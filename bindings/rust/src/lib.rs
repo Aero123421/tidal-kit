@@ -1,0 +1,448 @@
+//! A safe, std-only binding to Tidal Kit's Zig drawing and input engines.
+//!
+//! The caller owns the terminal lifecycle, raw mode, size queries and I/O.
+//! Coordinates start at zero. Colors use the low 24 bits, in RGB order.
+//!
+//! ```
+//! use tidal_kit::{Tidal, Style};
+//! let mut ui = Tidal::new(60, 8)?;
+//! ui.clear(0x0b0e18);
+//! assert_eq!(ui.text(2, 1, "海", Style::default())?, 2);
+//! let frame = ui.render()?.to_owned();
+//! assert!(!frame.is_empty());
+//! assert!(ui.render()?.is_empty());
+//! # Ok::<(), tidal_kit::Error>(())
+//! ```
+#![deny(unsafe_op_in_unsafe_fn)]
+
+mod ffi;
+mod input;
+pub use input::{Button, Event, Key, Modifiers, MouseKind, Parser};
+use std::{
+    ffi::c_void,
+    fmt,
+    io::{self, Write},
+    marker::PhantomData,
+    ops::{BitOr, BitOrAssign},
+    ptr::NonNull,
+    rc::Rc,
+    slice,
+};
+
+pub const MAX_TEXT_BYTES: usize = 1 << 20;
+pub const MAX_RECORDS: usize = 16384;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Error {
+    WrongAbi,
+    InvalidSize,
+    Allocation,
+    TextTooLong,
+    BatchFull,
+    BatchRejected,
+    Render,
+    UnsupportedMode,
+    Parser,
+}
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::WrongAbi => "expected Tidal ABI 1",
+            Self::InvalidSize => "expected axes of 1..8192 and at most 1,048,576 cells",
+            Self::Allocation => "Tidal allocation failed",
+            Self::TextTooLong => "text exceeds the 1 MiB UTF-8 limit",
+            Self::BatchFull => "batch exceeds 16,384 records",
+            Self::BatchRejected => "batch rejected before drawing",
+            Self::Render => "Tidal rendering failed",
+            Self::UnsupportedMode => "unsupported color mode",
+            Self::Parser => "input parser initialization failed",
+        })
+    }
+}
+impl std::error::Error for Error {}
+pub type Result<T> = std::result::Result<T, Error>;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Attrs(u32);
+impl Attrs {
+    pub const BOLD: Self = Self(1);
+    pub const DIM: Self = Self(2);
+    pub const ITALIC: Self = Self(4);
+    pub const UNDERLINE: Self = Self(8);
+    pub const REVERSE: Self = Self(16);
+    pub const STRIKE: Self = Self(32);
+}
+impl BitOr for Attrs {
+    type Output = Self;
+    fn bitor(self, rhs: Self) -> Self {
+        Self(self.0 | rhs.0)
+    }
+}
+impl BitOrAssign for Attrs {
+    fn bitor_assign(&mut self, rhs: Self) {
+        self.0 |= rhs.0;
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Style {
+    pub fg: u32,
+    pub bg: u32,
+    pub attrs: Attrs,
+}
+impl Style {
+    pub const fn new(fg: u32, bg: u32) -> Self {
+        Self {
+            fg,
+            bg,
+            attrs: Attrs(0),
+        }
+    }
+    pub const fn with(mut self, attrs: Attrs) -> Self {
+        self.attrs = attrs;
+        self
+    }
+}
+impl Default for Style {
+    fn default() -> Self {
+        Self::new(0xf2f1fc, 0x0b0e18)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Rect {
+    pub x: u32,
+    pub y: u32,
+    pub w: u32,
+    pub h: u32,
+}
+impl Rect {
+    pub const fn new(x: u32, y: u32, w: u32, h: u32) -> Self {
+        Self { x, y, w, h }
+    }
+}
+
+#[repr(u32)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    Rgb = 0,
+    Indexed = 1,
+    Mono = 2,
+}
+
+fn check_size(w: u32, h: u32) -> Result<()> {
+    if w == 0 || h == 0 || w > 8192 || h > 8192 || w * h > 1 << 20 {
+        Err(Error::InvalidSize)
+    } else {
+        Ok(())
+    }
+}
+
+fn check_abi() -> Result<()> {
+    // SAFETY: a parameterless query of the linked library.
+    if unsafe { ffi::tidal_version() } == 1 {
+        Ok(())
+    } else {
+        Err(Error::WrongAbi)
+    }
+}
+
+fn size(text: &str) -> Result<u32> {
+    if text.len() > MAX_TEXT_BYTES {
+        Err(Error::TextTooLong)
+    } else {
+        Ok(text.len() as u32)
+    }
+}
+
+fn permille(value: f32) -> u32 {
+    // Rust float-to-int conversion maps NaN to zero.
+    (value.clamp(0.0, 1.0) * 1000.0).round() as u32
+}
+
+/// Measure display columns with the same Unicode policy as the renderer.
+pub fn measure(text: &str) -> Result<u32> {
+    check_abi()?;
+    let len = size(text)?;
+    // SAFETY: text is a live immutable slice. The native call does not retain it.
+    Ok(unsafe { ffi::tidal_width(text.as_ptr(), len) })
+}
+
+/// An exclusive native screen. Rust's borrow checker prevents concurrent
+/// drawing or destruction while a frame is in use. No Clone, Send or Sync.
+///
+/// ```compile_fail
+/// fn sendable<T: Send>() {}
+/// sendable::<tidal_kit::Tidal>();
+/// ```
+pub struct Tidal {
+    ctx: NonNull<c_void>,
+    width: u32,
+    height: u32,
+    _single_owner: PhantomData<Rc<()>>,
+}
+impl Drop for Tidal {
+    fn drop(&mut self) {
+        // SAFETY: this is the sole owner, and no frame can still borrow it.
+        unsafe { ffi::tidal_destroy(self.ctx.as_ptr()) }
+    }
+}
+
+impl Tidal {
+    pub fn new(width: u32, height: u32) -> Result<Self> {
+        check_size(width, height)?;
+        check_abi()?;
+        // SAFETY: dimensions are validated and a null result is handled.
+        let ctx =
+            NonNull::new(unsafe { ffi::tidal_create(width, height) }).ok_or(Error::Allocation)?;
+        Ok(Self {
+            ctx,
+            width,
+            height,
+            _single_owner: PhantomData,
+        })
+    }
+
+    pub fn width(&self) -> u32 {
+        self.width
+    }
+    pub fn height(&self) -> u32 {
+        self.height
+    }
+
+    /// A changed size creates a blank grid. Failure keeps the previous grid.
+    pub fn resize(&mut self, width: u32, height: u32) -> Result<()> {
+        check_size(width, height)?;
+        if (width, height) == (self.width, self.height) {
+            return Ok(());
+        }
+        // SAFETY: exclusive access to a live context.
+        if unsafe { ffi::tidal_resize(self.ctx.as_ptr(), width, height) } != 1 {
+            return Err(Error::Allocation);
+        }
+        self.width = width;
+        self.height = height;
+        Ok(())
+    }
+    pub fn set_mode(&mut self, mode: Mode) -> Result<()> {
+        // SAFETY: the enum discriminants match the public ABI.
+        if unsafe { ffi::tidal_set_mode(self.ctx.as_ptr(), mode as u32) } == 1 {
+            Ok(())
+        } else {
+            Err(Error::UnsupportedMode)
+        }
+    }
+    pub fn clear(&mut self, bg: u32) {
+        // SAFETY: only scalar values and the exclusively held handle are passed.
+        unsafe { ffi::tidal_clear(self.ctx.as_ptr(), bg) }
+    }
+    pub fn fill(&mut self, r: Rect, ch: char, s: Style) {
+        // SAFETY: char is a valid scalar, and clipping is performed in Zig.
+        unsafe {
+            ffi::tidal_fill(
+                self.ctx.as_ptr(),
+                r.x,
+                r.y,
+                r.w,
+                r.h,
+                ch as u32,
+                s.fg,
+                s.bg,
+                s.attrs.0,
+            )
+        }
+    }
+    pub fn panel(&mut self, r: Rect, s: Style) {
+        // SAFETY: the native panel is clipped, and the context is exclusively held.
+        unsafe { ffi::tidal_panel(self.ctx.as_ptr(), r.x, r.y, r.w, r.h, s.fg, s.bg) }
+    }
+    /// Draw a single line and return its display width.
+    pub fn text(&mut self, x: u32, y: u32, text: &str, s: Style) -> Result<u32> {
+        self.text_clipped(x, y, self.width, text, s)
+    }
+    pub fn text_clipped(
+        &mut self,
+        x: u32,
+        y: u32,
+        columns: u32,
+        text: &str,
+        s: Style,
+    ) -> Result<u32> {
+        let n = size(text)?;
+        // SAFETY: Zig reads at most n bytes during this synchronous call.
+        Ok(unsafe {
+            ffi::tidal_text(
+                self.ctx.as_ptr(),
+                x,
+                y,
+                columns,
+                text.as_ptr(),
+                n,
+                s.fg,
+                s.bg,
+                s.attrs.0,
+            )
+        })
+    }
+    /// One terminal cell contains a 2 by 4 grid of Braille dots.
+    pub fn line(&mut self, a: (u32, u32), b: (u32, u32), fg: u32) {
+        // SAFETY: integer coordinates are clipped by the native library.
+        unsafe { ffi::tidal_line(self.ctx.as_ptr(), a.0, a.1, b.0, b.1, fg) }
+    }
+    /// Fraction clamped to 0..1. NaN displays as zero.
+    pub fn progress(&mut self, x: u32, y: u32, width: u32, value: f32, s: Style) {
+        // SAFETY: the native call accepts scalar arguments and a live handle.
+        unsafe { ffi::tidal_progress(self.ctx.as_ptr(), x, y, width, permille(value), s.fg, s.bg) }
+    }
+
+    /// Submit a reusable, validated batch in one call.
+    pub fn submit(&mut self, batch: &Batch) -> Result<()> {
+        // SAFETY: records contain exactly 9 little-endian u32 words each.
+        // Both buffers are immutable, disjoint from ctx and bounded by Batch.
+        let ok = unsafe {
+            ffi::tidal_batch(
+                self.ctx.as_ptr(),
+                batch.records.as_ptr().cast(),
+                batch.len() as u32,
+                batch.strings.as_ptr(),
+                batch.strings.len() as u32,
+            )
+        };
+        if ok == 1 {
+            Ok(())
+        } else {
+            Err(Error::BatchRejected)
+        }
+    }
+
+    /// Request a full repaint after losing a frame or switching outputs.
+    pub fn invalidate(&mut self) {
+        // SAFETY: exclusive access to a live context.
+        unsafe { ffi::tidal_invalidate(self.ctx.as_ptr()) }
+    }
+
+    /// Copy the current grid as plain UTF-8, retaining spaces and separating
+    /// rows with LF. This does not commit, invalidate or consume an ANSI diff.
+    pub fn snapshot(&self) -> Result<String> {
+        let ctx = self.ctx.as_ptr();
+        // SAFETY: the native query only reads this live, single-owner grid.
+        let n = unsafe { ffi::tidal_snapshot(ctx, std::ptr::null_mut(), 0) };
+        // Each cell holds at most seven UTF-8 scalars (28 bytes). The size
+        // limits enforced on create/resize keep this bound within u32.
+        if n == 0 || n > self.width * self.height * 28 + self.height - 1 {
+            return Err(Error::Render);
+        }
+        let mut bytes = Vec::new();
+        bytes
+            .try_reserve_exact(n as usize)
+            .map_err(|_| Error::Allocation)?;
+        bytes.resize(n as usize, 0);
+        // SAFETY: bytes owns n writable bytes. The synchronous native call
+        // retains no pointer, and no mutation can occur between the two calls.
+        if unsafe { ffi::tidal_snapshot(ctx, bytes.as_mut_ptr(), n) } != n {
+            return Err(Error::Render);
+        }
+        String::from_utf8(bytes).map_err(|_| Error::Render)
+    }
+
+    /// Commit the diff and borrow its bytes. Unchanged frames are empty.
+    /// Copy with .to_owned() if the bytes need to outlive this borrow.
+    ///
+    /// ```compile_fail
+    /// let mut ui = tidal_kit::Tidal::new(12, 2).unwrap();
+    /// let frame = ui.render().unwrap();
+    /// ui.resize(20, 2).unwrap();
+    /// println!("{:?}", frame);
+    /// ```
+    pub fn render(&mut self) -> Result<&[u8]> {
+        // SAFETY: ctx is exclusively owned. The native ABI returns a byte
+        // count, zero, or UINT32_MAX on error.
+        let n = unsafe { ffi::tidal_render(self.ctx.as_ptr()) };
+        if n == 0 {
+            return Ok(&[]);
+        }
+        if n == u32::MAX || u64::from(n) > isize::MAX as u64 {
+            self.invalidate();
+            return Err(Error::Render);
+        }
+        // SAFETY: the prior render succeeded and the context is still live.
+        let ptr = unsafe { ffi::tidal_output(self.ctx.as_ptr()) };
+        if ptr.is_null() {
+            self.invalidate();
+            return Err(Error::Render);
+        }
+        // SAFETY: the ABI guarantees n initialized contiguous bytes valid until
+        // the next render/resize/destroy. The returned slice borrows &mut self,
+        // so none of those operations is possible while it remains borrowed.
+        Ok(unsafe { slice::from_raw_parts(ptr, n as usize) })
+    }
+
+    /// Commit and write without flushing. A failed write invalidates the
+    /// diff baseline. Call invalidate yourself if an outer flush fails.
+    pub fn present<W: Write + ?Sized>(&mut self, out: &mut W) -> io::Result<usize> {
+        let data = self.render().map_err(io::Error::other)?;
+        let len = data.len();
+        if let Err(e) = out.write_all(data) {
+            self.invalidate();
+            return Err(e);
+        }
+        Ok(len)
+    }
+}
+
+/// Retained-capacity command storage. A batch never borrows drawing input.
+#[derive(Default)]
+pub struct Batch {
+    records: Vec<[u32; 9]>,
+    strings: Vec<u8>,
+}
+
+impl Batch {
+    pub fn new() -> Self {
+        Self::default()
+    }
+    pub fn len(&self) -> usize {
+        self.records.len()
+    }
+    pub fn is_empty(&self) -> bool {
+        self.records.is_empty()
+    }
+    pub fn clear(&mut self) {
+        self.records.clear();
+        self.strings.clear();
+    }
+
+    fn record(&mut self, op: u32, r: Rect, value: u32, s: Style) -> Result<()> {
+        if self.len() == MAX_RECORDS {
+            return Err(Error::BatchFull);
+        }
+        self.records.try_reserve(1).map_err(|_| Error::Allocation)?;
+        self.records
+            .push([op, r.x, r.y, r.w, r.h, value, s.fg, s.bg, s.attrs.0].map(u32::to_le));
+        Ok(())
+    }
+
+    pub fn fill(&mut self, r: Rect, ch: char, s: Style) -> Result<()> {
+        self.record(1, r, ch as u32, s)
+    }
+    pub fn text(&mut self, x: u32, y: u32, max_columns: u32, text: &str, s: Style) -> Result<()> {
+        let n = size(text)?;
+        let start = self.strings.len();
+        if text.len() > MAX_TEXT_BYTES - start {
+            return Err(Error::TextTooLong);
+        }
+        self.strings
+            .try_reserve(text.len())
+            .map_err(|_| Error::Allocation)?;
+        self.record(2, Rect::new(x, y, max_columns, n), start as u32, s)?;
+        self.strings.extend_from_slice(text.as_bytes());
+        Ok(())
+    }
+    pub fn line(&mut self, a: (u32, u32), b: (u32, u32), fg: u32) -> Result<()> {
+        self.record(3, Rect::new(a.0, a.1, b.0, b.1), 0, Style::new(fg, 0))
+    }
+    pub fn progress(&mut self, x: u32, y: u32, width: u32, value: f32, s: Style) -> Result<()> {
+        self.record(4, Rect::new(x, y, width, 1), permille(value), s)
+    }
+}

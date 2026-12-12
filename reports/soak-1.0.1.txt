@@ -1,0 +1,9 @@
+elapsed_ms=45 frames=1024 bytes=471414 epochs=1 peak_arena=695040
+elapsed_ms=60067 frames=1356800 bytes=524911786 epochs=1325 peak_arena=695040
+elapsed_ms=120073 frames=2712576 bytes=1049352158 epochs=2649 peak_arena=695040
+elapsed_ms=180080 frames=4033536 bytes=1560325028 epochs=3939 peak_arena=695040
+elapsed_ms=240124 frames=5374976 bytes=2079219958 epochs=5249 peak_arena=695040
+elapsed_ms=300125 frames=6737920 bytes=2606357740 epochs=6580 peak_arena=695040
+elapsed_ms=360137 frames=8094720 bytes=3131269526 epochs=7905 peak_arena=695040
+elapsed_ms=420001 frames=9458304 bytes=3658696719 epochs=9237 peak_arena=695040
+PASS requested_seconds=420

@@ -1,0 +1,98 @@
+{
+  "name": "tidal-kit",
+  "version": "1.2.0",
+  "description": "Zig/Wasm terminal UI, declarative layouts and optional pixel graphics",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "import": "./index.js"
+    },
+    "./pixels": {
+      "types": "./pixels.d.ts",
+      "import": "./pixels.js"
+    },
+    "./attachments": {
+      "types": "./attachments.d.ts",
+      "import": "./attachments.js"
+    },
+    "./markdown": {
+      "types": "./markdown.d.ts",
+      "import": "./markdown.js"
+    },
+    "./line-editor": {
+      "types": "./line-editor.d.ts",
+      "import": "./line-editor.js"
+    },
+    "./session": {
+      "types": "./session.d.ts",
+      "import": "./session.js"
+    },
+    "./captures": {
+      "types": "./captures.d.ts",
+      "import": "./captures.js"
+    },
+    "./testing": {
+      "types": "./testing.d.ts",
+      "import": "./testing.js"
+    }
+  },
+  "main": "./index.js",
+  "types": "./index.d.ts",
+  "files": [
+    "index.js",
+    "app.js",
+    "tty-output.js",
+    "index.d.ts",
+    "tidal.wasm",
+    "demo.js",
+    "README.md",
+    "cli.js",
+    "batch.js",
+    "batch.d.ts",
+    "starter.js",
+    "pixel-starter.js",
+    "NOTICE",
+    "pixels.js",
+    "pixels.d.ts",
+    "pixel.wasm",
+    "LICENSE-Inter.txt",
+    "attachments.js",
+    "attachments.d.ts",
+    "image-worker.js",
+    "review-view.js",
+    "agent-starter.js",
+    "markdown.js",
+    "markdown.d.ts",
+    "line-editor.js",
+    "line-editor.d.ts",
+    "session.js",
+    "session.d.ts",
+    "sixel.js",
+    "fit-kitty.js",
+    "sources.js",
+    "transcript.js",
+    "session-sample.js",
+    "session-starter.js",
+    "session-wrap.js",
+    "captures.js",
+    "captures.d.ts",
+    "testing.js",
+    "testing.d.ts",
+    "embed-app.js",
+    "embed-main.js",
+    "embed-check.js"
+  ],
+  "scripts": {
+    "test": "node --test",
+    "demo": "node demo.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "sideEffects": false,
+  "bin": {
+    "tidal": "./cli.js"
+  },
+  "license": "MIT"
+}

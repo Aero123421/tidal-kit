@@ -1,0 +1,7 @@
+.{
+    .fingerprint = 0xfb621df213aa15a3,
+    .name = .tidal,
+    .version = "1.2.0",
+    .minimum_zig_version = "0.14.1",
+    .paths = .{ "build.zig", "build.zig.zon", "src", "examples", "bench", "include", "README.md", "LICENSE", "NOTICE" },
+}

@@ -1,0 +1,12 @@
+[package]
+name = "tidal-kit"
+version = "1.2.0"
+edition = "2021"
+rust-version = "1.74"
+description = "Safe Rust bindings for the Tidal Kit terminal renderer and input parser"
+license = "MIT"
+publish = false
+links = "tidal"
+build = "build.rs"
+
+[dependencies]

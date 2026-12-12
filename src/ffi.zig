@@ -1,0 +1,388 @@
+//! C / WebAssembly drawing ABI v1. The caller owns the terminal and transport.
+//! Contexts are single-owner. Foreign callers must pass live handles, readable
+//! input buffers and the original pointer/length pair to tidal_free. The frame
+//! returned by tidal_output is borrowed until render, resize or destruction.
+//! WebAssembly callers must reacquire memory views after any allocation.
+const std = @import("std");
+const builtin = @import("builtin");
+const core = @import("core.zig");
+const widgets = @import("widgets.zig");
+const Pixels = @import("graphics.zig").Pixels;
+const Renderer = @import("renderer.zig").Renderer;
+
+const allocator = if (builtin.target.cpu.arch.isWasm()) std.heap.wasm_allocator else if (builtin.is_test) std.testing.allocator else std.heap.page_allocator;
+const max_text = 1 << 20;
+const failed = std.math.maxInt(u32);
+const Context = struct {
+    renderer: Renderer,
+    output: std.ArrayList(u8),
+};
+
+fn dimensions(w: u32, h: u32) bool {
+    return w != 0 and h != 0 and w <= 8192 and h <= 8192 and w * h <= 1 << 20;
+}
+
+fn rgb(value: u32) u32 {
+    return value & 0xffffff;
+}
+
+fn style(fg: u32, bg: u32, attrs: u32) core.Style {
+    return .{ .fg = rgb(fg), .bg = rgb(bg), .attrs = @bitCast(@as(u8, @intCast(attrs & 63))) };
+}
+
+fn region(ctx: *Context, x: u32, y: u32, w: u32, h: u32) core.Canvas {
+    const c = ctx.renderer.canvas();
+    const left = @min(x, c.w);
+    const top = @min(y, c.h);
+    return c.view(.{ .x = left, .y = top, .w = @min(w, c.w - left), .h = @min(h, c.h - top) });
+}
+
+fn point(n: u32) i32 {
+    return @intCast(@min(n, std.math.maxInt(i32)));
+}
+
+export fn tidal_version() u32 {
+    return 1;
+}
+
+export fn tidal_alloc(len: u32) ?[*]u8 {
+    if (len == 0) return null;
+    const bytes = allocator.alloc(u8, len) catch return null;
+    return bytes.ptr;
+}
+
+export fn tidal_free(data: ?[*]u8, len: u32) void {
+    if (data) |ptr| allocator.free(ptr[0..len]);
+}
+
+export fn tidal_create(w: u32, h: u32) ?*Context {
+    if (!dimensions(w, h)) return null;
+    const ctx = allocator.create(Context) catch return null;
+    ctx.* = .{
+        .renderer = Renderer.init(allocator, w, h) catch {
+            allocator.destroy(ctx);
+            return null;
+        },
+        .output = std.ArrayList(u8).init(allocator),
+    };
+    return ctx;
+}
+
+export fn tidal_destroy(handle: ?*Context) void {
+    const ctx = handle orelse return;
+    ctx.output.deinit();
+    ctx.renderer.deinit();
+    allocator.destroy(ctx);
+}
+
+export fn tidal_resize(handle: ?*Context, w: u32, h: u32) u32 {
+    const ctx = handle orelse return 0;
+    if (!dimensions(w, h)) return 0;
+    ctx.renderer.resize(w, h) catch return 0;
+    ctx.output.clearRetainingCapacity();
+    return 1;
+}
+
+export fn tidal_clear(handle: ?*Context, bg: u32) void {
+    const ctx = handle orelse return;
+    ctx.renderer.canvas().clear(.{ .bg = rgb(bg) });
+}
+
+export fn tidal_fill(handle: ?*Context, x: u32, y: u32, w: u32, h: u32, cp: u32, fg: u32, bg: u32, attrs: u32) void {
+    const ctx = handle orelse return;
+    const c = region(ctx, x, y, w, h);
+    c.fill(c.bounds(), if (cp <= 0x10ffff) @intCast(cp) else 0xfffd, style(fg, bg, attrs));
+}
+
+export fn tidal_text(handle: ?*Context, x: u32, y: u32, max_cells: u32, ptr: ?[*]const u8, len: u32, fg: u32, bg: u32, attrs: u32) u32 {
+    const ctx = handle orelse return 0;
+    if (len == 0 or len > max_text) return 0;
+    const bytes = ptr orelse return 0;
+    const c = region(ctx, x, y, max_cells, 1);
+    return @intCast(c.text(0, 0, bytes[0..len], style(fg, bg, attrs)));
+}
+
+export fn tidal_width(ptr: ?[*]const u8, len: u32) u32 {
+    if (len == 0 or len > max_text) return 0;
+    const bytes = ptr orelse return 0;
+    return @intCast(core.width(bytes[0..len]));
+}
+
+export fn tidal_panel(handle: ?*Context, x: u32, y: u32, w: u32, h: u32, fg: u32, bg: u32) void {
+    const ctx = handle orelse return;
+    _ = widgets.panel(region(ctx, x, y, w, h), "", .{ .fg = rgb(fg), .edge = rgb(fg), .bg = rgb(bg) });
+}
+
+export fn tidal_line(handle: ?*Context, x0: u32, y0: u32, x1: u32, y1: u32, fg: u32) void {
+    const ctx = handle orelse return;
+    Pixels.braille(ctx.renderer.canvas()).line(point(x0), point(y0), point(x1), point(y1), rgb(fg));
+}
+
+export fn tidal_progress(handle: ?*Context, x: u32, y: u32, w: u32, permille: u32, fg: u32, bg: u32) void {
+    const ctx = handle orelse return;
+    const value: f32 = @floatFromInt(@min(permille, 1000));
+    widgets.progress(region(ctx, x, y, w, 1), value / 1000, .{ .accent = rgb(fg), .edge = rgb(bg) });
+}
+
+export fn tidal_invalidate(handle: ?*Context) void {
+    if (handle) |ctx| ctx.renderer.invalidate();
+}
+
+export fn tidal_render(handle: ?*Context) u32 {
+    const ctx = handle orelse return failed;
+    ctx.output.clearRetainingCapacity();
+    _ = ctx.renderer.present(ctx.output.writer()) catch {
+        ctx.output.clearRetainingCapacity();
+        ctx.renderer.invalidate();
+        return failed;
+    };
+    return @intCast(ctx.output.items.len);
+}
+
+export fn tidal_output(handle: ?*Context) ?[*]const u8 {
+    const ctx = handle orelse return null;
+    return if (ctx.output.items.len == 0) null else ctx.output.items.ptr;
+}
+
+test "ABI limits, nulls and resize preserve a usable handle" {
+    try std.testing.expect(tidal_version() == 1 and tidal_alloc(0) == null);
+    try std.testing.expect(tidal_create(0, 1) == null and tidal_create(8193, 1) == null);
+    try std.testing.expect(tidal_create(1024, 1025) == null and tidal_create(failed, failed) == null);
+    try std.testing.expect(tidal_output(null) == null and tidal_render(null) == failed);
+    tidal_destroy(null);
+    tidal_free(null, 0);
+    const ctx = tidal_create(10, 4) orelse return error.OutOfMemory;
+    defer tidal_destroy(ctx);
+    try std.testing.expect(tidal_width(null, 1) == 0 and tidal_width("x", max_text + 1) == 0);
+    try std.testing.expect(tidal_resize(ctx, 0, 0) == 0);
+    try std.testing.expect(tidal_text(ctx, 9, 0, 2, "A", 1, 0, 0, 0) == 1);
+    try std.testing.expect(tidal_resize(ctx, 8, 2) == 1);
+    try std.testing.expect(tidal_text(ctx, 9, 0, 2, "A", 1, 0, 0, 0) == 0);
+    tidal_fill(ctx, failed, failed, failed, failed, failed, failed, failed, failed);
+    tidal_line(ctx, failed, failed, 0, 0, failed);
+}
+
+test "ABI clipped text, retained frame storage, diff, invalidation" {
+    const ctx = tidal_create(14, 5) orelse return error.OutOfMemory;
+    defer tidal_destroy(ctx);
+    const bytes = tidal_alloc(4) orelse return error.OutOfMemory;
+    defer tidal_free(bytes, 4);
+    @memcpy(bytes[0..4], "A海");
+    try std.testing.expect(tidal_width(bytes, 4) == 3);
+    tidal_clear(ctx, 0);
+    tidal_panel(ctx, 0, 0, 14, 5, 0xffffff, 0x111111);
+    tidal_line(ctx, 0, 8, 12, 8, 0x0099ff);
+    tidal_progress(ctx, 1, 3, 10, 500, 0x0099ff, 0x111111);
+    try std.testing.expect(tidal_text(ctx, 1, 1, 2, bytes, 4, 0xffffff, 0, 1) == 1);
+    try std.testing.expect(tidal_text(ctx, 1, 1, 3, bytes, 4, 0xffffff, 0, 1) == 3);
+    const n = tidal_render(ctx);
+    try std.testing.expect(n != 0 and n != failed);
+    const frame = tidal_output(ctx).?[0..n];
+    try std.testing.expect(std.mem.indexOf(u8, frame, "A海") != null and std.mem.endsWith(u8, frame, "\x1b[0m"));
+    const capacity = ctx.output.capacity;
+    try std.testing.expect(tidal_render(ctx) == 0 and tidal_output(ctx) == null);
+    tidal_invalidate(ctx);
+    try std.testing.expect(tidal_render(ctx) == n and ctx.output.capacity == capacity);
+}
+
+const input = @import("input.zig");
+const Parser = input.Parser;
+
+/// Opaque byte storage. No pointers or heap allocations are held by a parser.
+export fn tidal_parser_size() u32 {
+    return @sizeOf(Parser);
+}
+
+export fn tidal_parser_reset(storage: ?*anyopaque) u32 {
+    const p: *align(1) Parser = @ptrCast(storage orelse return 0);
+    p.* = .{ .buf = @splat(0) };
+    return 1;
+}
+
+fn eventMods(m: input.Mods) u32 {
+    return @as(u32, @intFromBool(m.ctrl)) | (@as(u32, @intFromBool(m.alt)) << 1) | (@as(u32, @intFromBool(m.shift)) << 2);
+}
+
+fn eventWords(e: input.Event) [6]u32 {
+    return switch (e) {
+        .key => |k| .{ 1, @intFromEnum(k.code), k.cp, eventMods(k.mods), 0, 0 },
+        .mouse => |m| .{ 2, @intFromEnum(m.button), @intFromEnum(m.kind), eventMods(m.mods), @intCast(m.x), @intCast(m.y) },
+        .focus => |focused| .{ 3, 0, @intFromBool(focused), 0, 0, 0 },
+        .paste_begin => .{ 4, 0, 0, 0, 0, 0 },
+        .paste_byte => |b| .{ 5, 0, b, 0, 0, 0 },
+        .paste_end => .{ 6, 0, 0, 0, 0, 0 },
+    };
+}
+
+/// Inputs 0..255 feed a byte, 256 drains pending events, 257 expires a
+/// partial sequence. Storage must be reset before use. Drain to zero before
+/// feeding another byte. The output words use little-endian byte order.
+export fn tidal_parser_step(storage: ?*anyopaque, byte_or_action: u32, out: ?[*]align(1) u32) u32 {
+    const p: *align(1) Parser = @ptrCast(storage orelse return 0);
+    const dst = out orelse return 0;
+    var parser = p.*;
+    const result = switch (byte_or_action) {
+        0...255 => parser.feed(@intCast(byte_or_action)),
+        256 => parser.drain(),
+        257 => parser.timeout(),
+        else => return 0,
+    };
+    p.* = parser;
+    const event = result orelse return 0;
+    for (eventWords(event), 0..) |word, i| dst[i] = std.mem.nativeToLittle(u32, word);
+    return 1;
+}
+
+test "ABI parser accepts byte-aligned storage and writes little-endian events" {
+    const n = tidal_parser_size() + 1;
+    const raw = tidal_alloc(n) orelse return error.OutOfMemory;
+    defer tidal_free(raw, n);
+    const p: *anyopaque = &raw[1];
+    var bytes: [25]u8 align(4) = @splat(0);
+    const out: [*]align(1) u32 = @ptrCast(&bytes[1]);
+    try std.testing.expect(tidal_parser_reset(null) == 0 and tidal_parser_reset(p) == 1);
+    try std.testing.expect(tidal_parser_step(null, 27, out) == 0);
+    try std.testing.expect(tidal_parser_step(p, 27, null) == 0);
+    try std.testing.expect(tidal_parser_step(p, 258, out) == 0);
+    try std.testing.expect(tidal_parser_step(p, 27, out) == 0);
+    try std.testing.expect(tidal_parser_step(p, 257, out) == 1);
+    try std.testing.expectEqualSlices(u8, &.{ 1, 0, 0, 0, 3, 0, 0, 0 }, bytes[1..9]);
+    for ("海", 0..) |b, i| try std.testing.expect(tidal_parser_step(p, b, out) == @intFromBool(i == 2));
+    try std.testing.expectEqualSlices(u8, &.{ 0x77, 0x6d, 0, 0 }, bytes[9..13]);
+    for ("\x1b[<30;45;71") |b| try std.testing.expect(tidal_parser_step(p, b, out) == 0);
+    try std.testing.expect(tidal_parser_step(p, 'm', out) == 1);
+    for ([_]u32{ 2, 2, 1, 7, 44, 70 }, 0..) |word, i| try std.testing.expectEqual(word, std.mem.littleToNative(u32, out[i]));
+    try std.testing.expect(bytes[0] == 0);
+}
+
+test "ABI parser focus, paste replay, and reset" {
+    var raw: [tidal_parser_size()]u8 = undefined;
+    var out: [6]u32 = undefined;
+    try std.testing.expect(tidal_parser_reset(&raw) == 1);
+    for ("\x1b[") |b| try std.testing.expect(tidal_parser_step(&raw, b, &out) == 0);
+    try std.testing.expect(tidal_parser_step(&raw, 'I', &out) == 1);
+    try std.testing.expect(std.mem.littleToNative(u32, out[0]) == 3 and std.mem.littleToNative(u32, out[2]) == 1);
+    for ("\x1b[200") |b| try std.testing.expect(tidal_parser_step(&raw, b, &out) == 0);
+    try std.testing.expect(tidal_parser_step(&raw, '~', &out) == 1 and std.mem.littleToNative(u32, out[0]) == 4);
+    for ("\x1b[") |b| try std.testing.expect(tidal_parser_step(&raw, b, &out) == 0);
+    for ("\x1b[\x03", 0..) |b, i| {
+        try std.testing.expect(tidal_parser_step(&raw, if (i == 0) 3 else 256, &out) == 1);
+        try std.testing.expect(std.mem.littleToNative(u32, out[0]) == 5 and std.mem.littleToNative(u32, out[2]) == b);
+    }
+    try std.testing.expect(tidal_parser_step(&raw, 256, &out) == 0);
+    for ("\x1b[201") |b| try std.testing.expect(tidal_parser_step(&raw, b, &out) == 0);
+    try std.testing.expect(tidal_parser_step(&raw, '~', &out) == 1 and std.mem.littleToNative(u32, out[0]) == 6);
+    try std.testing.expect(tidal_parser_step(&raw, 27, &out) == 0);
+    try std.testing.expect(tidal_parser_reset(&raw) == 1);
+    try std.testing.expect(tidal_parser_step(&raw, 257, &out) == 0);
+}
+// Validated packed draw calls. All records use little-endian words, so an
+// unaligned JavaScript ArrayBuffer and native clients can share the same ABI.
+export fn tidal_set_mode(handle: ?*Context, mode: u32) u32 {
+    const ctx = handle orelse return 0;
+    if (mode > 2) return 0;
+    ctx.renderer.setMode(@enumFromInt(mode));
+    return 1;
+}
+const BatchRecord = struct {
+    op: u32,
+    x: u32,
+    y: u32,
+    w: u32,
+    h: u32,
+    value: u32,
+    fg: u32,
+    bg: u32,
+    attrs: u32,
+    fn read(data: []const u8) @This() {
+        var record: @This() = undefined;
+        inline for (std.meta.fields(@This()), 0..) |field, i| @field(record, field.name) = std.mem.readInt(u32, data[i * 4 ..][0..4], .little);
+        return record;
+    }
+};
+export fn tidal_batch(handle: ?*Context, ptr: ?[*]const u8, count: u32, strings: ?[*]const u8, length: u32) u32 {
+    const ctx = handle orelse return 0;
+    if (count == 0) return 1;
+    if (count > 16384 or length > max_text or (length != 0 and strings == null)) return 0;
+    const records = ptr orelse return 0;
+    const bytes = records[0 .. count * 36];
+    // Preflight the whole list before drawing. Bound the total work, even for
+    // repeated references to the same rectangle or text.
+    var budget: usize = 16 * 1024 * 1024;
+    for (0..count) |i| {
+        const r = BatchRecord.read(bytes[36 * i ..]);
+        const cost: usize = switch (r.op) {
+            1 => region(ctx, r.x, r.y, r.w, r.h).w * region(ctx, r.x, r.y, r.w, r.h).h,
+            2 => if (r.value <= length and r.h <= length - r.value) r.h else return 0,
+            3 => @max(ctx.renderer.grid.w * 2, ctx.renderer.grid.h * 4),
+            4 => region(ctx, r.x, r.y, r.w, 1).w,
+            else => return 0,
+        };
+        if (cost > budget) return 0;
+        budget -= cost;
+    }
+    for (0..count) |i| {
+        const r = BatchRecord.read(bytes[36 * i ..]);
+        switch (r.op) {
+            1 => tidal_fill(ctx, r.x, r.y, r.w, r.h, r.value, r.fg, r.bg, r.attrs),
+            2 => if (r.h != 0) {
+                _ = tidal_text(ctx, r.x, r.y, r.w, strings.? + r.value, r.h, r.fg, r.bg, r.attrs);
+            },
+            3 => tidal_line(ctx, r.x, r.y, r.w, r.h, r.fg),
+            4 => tidal_progress(ctx, r.x, r.y, r.w, r.value, r.fg, r.bg),
+            else => unreachable,
+        }
+    }
+    return 1;
+}
+test "batch validates all records before mutating and uses explicit byte lengths" {
+    const ctx = tidal_create(20, 2) orelse return error.OutOfMemory;
+    defer tidal_destroy(ctx);
+    var raw: [72]u8 = @splat(0);
+    raw[0] = 1;
+    raw[12] = 5;
+    raw[16] = 1;
+    raw[20] = '*';
+    raw[36] = 2;
+    raw[40] = 1;
+    raw[48] = 5;
+    raw[52] = 4;
+    try std.testing.expectEqual(0, tidal_batch(ctx, &raw, 2, "猫", 3));
+    try std.testing.expect(ctx.renderer.canvas().get(0, 0).cp == ' ');
+    raw[52] = 3;
+    try std.testing.expectEqual(1, tidal_batch(ctx, &raw, 2, "猫", 3));
+    try std.testing.expect(ctx.renderer.canvas().get(0, 0).cp == '*' and ctx.renderer.canvas().get(1, 0).cp == '猫');
+    try std.testing.expect(tidal_set_mode(ctx, 3) == 0 and tidal_set_mode(ctx, 2) == 1);
+    try std.testing.expect(tidal_batch(ctx, &raw, 20000, null, 0) == 0);
+}
+
+const snapshot = @import("snapshot.zig");
+
+/// Query with null and 0, then copy into caller storage. Never modifies
+/// borrowed output or diff state. No partial writes on insufficient space.
+export fn tidal_snapshot(handle: ?*Context, dest: ?[*]u8, capacity: u32) u32 {
+    const ctx = handle orelse return failed;
+    const grid = &ctx.renderer.grid;
+    const n: u32 = @intCast(snapshot.length(grid));
+    if (capacity < n or dest == null) return n;
+    var out = std.io.fixedBufferStream(dest.?[0..n]);
+    snapshot.write(grid, out.writer()) catch return failed;
+    return n;
+}
+
+test "ABI snapshots are independent of ANSI output and reject short buffers atomically" {
+    const ctx = tidal_create(3, 1).?;
+    defer tidal_destroy(ctx);
+    _ = tidal_text(ctx, 0, 0, 3, "海!", 4, 0xffffff, 0, 0);
+    try std.testing.expectEqual(4, tidal_snapshot(ctx, null, 0));
+    var buf = [_]u8{0} ** 4;
+    try std.testing.expectEqual(4, tidal_snapshot(ctx, &buf, 3));
+    try std.testing.expectEqualSlices(u8, &.{ 0, 0, 0, 0 }, &buf);
+    try std.testing.expect(tidal_render(ctx) > 0);
+    const borrowed = tidal_output(ctx);
+    try std.testing.expectEqual(4, tidal_snapshot(ctx, &buf, 4));
+    try std.testing.expectEqualStrings("海!", &buf);
+    try std.testing.expect(borrowed == tidal_output(ctx));
+    try std.testing.expectEqual(0, tidal_render(ctx));
+    try std.testing.expectEqual(failed, tidal_snapshot(null, null, 0));
+}

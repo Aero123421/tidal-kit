@@ -1,0 +1,154 @@
+//go:build cgo && (linux || darwin)
+
+package tidal
+
+/*
+#include <tidal.h>
+*/
+import "C"
+
+import (
+	"encoding/binary"
+	"unsafe"
+)
+
+type EventKind uint32
+
+const (
+	Key EventKind = iota + 1
+	Mouse
+	Focus
+	PasteBegin
+	PasteByte
+	PasteEnd
+)
+
+type Modifiers uint32
+
+const (
+	Ctrl Modifiers = 1 << iota
+	Alt
+	Shift
+)
+
+type KeyCode uint32
+
+const (
+	Char KeyCode = iota
+	Enter
+	Tab
+	Escape
+	Backspace
+	Up
+	Down
+	Left
+	Right
+	Home
+	End
+	PageUp
+	PageDown
+	Insert
+	Delete
+	F1
+	F2
+	F3
+	F4
+	F5
+	F6
+	F7
+	F8
+	F9
+	F10
+	F11
+	F12
+)
+
+type MouseButton uint32
+
+const (
+	MouseLeft MouseButton = iota
+	MouseMiddle
+	MouseRight
+	MouseNone
+	WheelUp
+	WheelDown
+	WheelLeft
+	WheelRight
+)
+
+type MouseAction uint32
+
+const (
+	Press MouseAction = iota
+	Release
+	Move
+)
+
+// Event is a decoded VT input event. Fields apply according to Kind.
+// Byte is untrusted pasted data, not a shortcut or terminal output.
+type Event struct {
+	Kind    EventKind
+	Mods    Modifiers
+	Code    KeyCode
+	Rune    rune
+	Button  MouseButton
+	Action  MouseAction
+	X, Y    int
+	Focused bool
+	Byte    byte
+}
+
+// Parser stores a partial input sequence. Its zero value is ready to use.
+// Use it from one goroutine, do not copy it after first use, and never
+// call its methods within an emit callback.
+type Parser struct {
+	buf []byte
+	raw [6]C.uint32_t
+}
+
+func (p *Parser) Reset() {
+	if p.buf == nil {
+		p.buf = make([]byte, int(C.tidal_parser_size()))
+	}
+	C.tidal_parser_reset(unsafe.Pointer(&p.buf[0]))
+}
+
+// Feed emits events synchronously without retaining input.
+func (p *Parser) Feed(data []byte, emit func(Event)) {
+	for _, b := range data {
+		p.step(uint32(b), emit)
+	}
+}
+
+// Timeout resolves partial sequences after a short idle interval (e.g. 35 ms).
+func (p *Parser) Timeout(emit func(Event)) {
+	p.step(C.TIDAL_TIMEOUT, emit)
+}
+
+func (p *Parser) step(action uint32, emit func(Event)) {
+	if p.buf == nil {
+		p.Reset()
+	}
+	for {
+		ok := C.tidal_parser_step(unsafe.Pointer(&p.buf[0]), C.uint32_t(action), &p.raw[0])
+		if ok == 0 {
+			return
+		}
+		data := (*[24]byte)(unsafe.Pointer(&p.raw[0]))
+		word := func(i int) uint32 { return binary.LittleEndian.Uint32(data[4*i:]) }
+		e := Event{Kind: EventKind(word(0)), Mods: Modifiers(word(3))}
+		switch e.Kind {
+		case Key:
+			e.Code, e.Rune = KeyCode(word(1)), rune(word(2))
+		case Mouse:
+			e.Button, e.Action = MouseButton(word(1)), MouseAction(word(2))
+			e.X, e.Y = int(word(4)), int(word(5))
+		case Focus:
+			e.Focused = word(2) != 0
+		case PasteByte:
+			e.Byte = byte(word(2))
+		}
+		emit(e)
+		action = C.TIDAL_DRAIN
+	}
+}

@@ -1,0 +1,15 @@
+{
+  "workload": "Node + Wasm 120x40 RGB, 9 batches after warm-up, no terminal I/O",
+  "idle": {
+    "medianMicroseconds": 0.185,
+    "bytesPerFrame": 0
+  },
+  "oneCell": {
+    "medianMicroseconds": 0.356,
+    "bytesPerFrame": 46
+  },
+  "full": {
+    "medianMicroseconds": 62.08,
+    "bytesPerFrame": 5110
+  }
+}

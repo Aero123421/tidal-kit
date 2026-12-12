@@ -1,0 +1,9 @@
+* text=auto eol=lf
+*.wasm binary
+*.whl binary
+*.tgz binary
+*.exe binary
+*.dll binary
+*.png binary
+*.bin binary
+*.jpg binary

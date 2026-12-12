@@ -1,0 +1,173 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { Tidal } from "./index.js";
+import { PixelSurface } from "./pixels.js";
+
+async function surface(t, w = 96, h = 48) {
+  const ui = await PixelSurface.create(w, h);
+  t.after(() => ui.destroy());
+  return ui;
+}
+
+test("pixel module validates sizes, owns snapshots and survives a rejected resize", async t => {
+  await assert.rejects(PixelSurface.create(8193, 1), RangeError);
+  await assert.rejects(PixelSurface.create(4096, 2049), RangeError);
+  await assert.rejects(PixelSurface.create(1, 1,
+    await readFile(new URL("./tidal.wasm", import.meta.url))), /Pixels ABI/);
+  const ui = await surface(t, 2, 1);
+  assert.deepEqual([...ui.rgb()], [0, 0, 0, 0, 0, 0]);
+  const bytes = new Uint8Array([4, 6, 8, 9, 10, 11]);
+  ui.writeRGB(bytes);
+  const frame = ui.rgb();
+  bytes.fill(0);
+  assert.deepEqual([...ui.rgb()], [4, 6, 8, 9, 10, 11]);
+  assert.throws(() => ui.writeRGB(bytes.slice(1)), RangeError);
+  assert.throws(() => ui.resize(0, 2), RangeError);
+  ui.resize(2, 1);
+  assert.deepEqual(ui.rgb(), frame);
+  ui.resize(1, 2);
+  assert.deepEqual(ui.rgb(), bytes);
+  ui.destroy();
+  ui.destroy();
+  assert.deepEqual([...frame], [4, 6, 8, 9, 10, 11]);
+  assert.throws(() => ui.rgb(), /closed/);
+  assert.throws(() => ui.clear(), /closed/);
+  assert.throws(() => ui.measure("wow"), /closed/);
+});
+
+test("nested clips use absolute positions, unwind after errors and bound recursion", async t => {
+  const ui = await surface(t, 4, 1);
+  ui.clear(0x012345);
+  assert.throws(() => ui.clip(1, 0, 3, 1, panel => {
+    panel.clip(0, 0, 2, 1, box => box.clear(0xfedcba));
+    assert.throws(() => panel.resize(1, 1), /clip/);
+    assert.throws(() => panel.destroy(), /clip/);
+    assert.throws(() => panel.writeRGB(new Uint8Array(12)), /clip/);
+    throw Error("paint failure");
+  }), /paint failure/);
+  ui.pixel(0, 0, 0xffffff);
+  assert.deepEqual([...ui.rgb()], [255, 255, 255, 254, 220, 186, 1, 35, 69, 1, 35, 69]);
+  const recurse = c => c.clip(0, 0, 1, 1, recurse);
+  assert.throws(() => recurse(ui), /depth/);
+  ui.resize(2, 2);
+  assert.throws(() => ui.clip(0, 0, 2, 2, async () => {}), /synchronous/);
+});
+
+test("glass, glow, geometry, font metrics and compositing work together", async t => {
+  const ui = await surface(t);
+  const layer = await surface(t, 8, 8);
+  ui.gradient(0, 0, 96, 48, { top: 0x111222, bottom: 0x222233 })
+    .glow(24, 20, 26, { color: 0x60fed0 })
+    .circle(46, 25, 14, { color: 0xe159a9 })
+    .shadow(14, 8, 60, 34, { radius: 6 })
+    .line(4, 4, 92, 44, { thickness: 1.5 });
+  const original = ui.rgb();
+  ui.glass(14, 8, 60, 34, { blur: 5, opacity: 0 });
+  assert.notDeepEqual(ui.rgb(), original);
+  ui.rect(15, 10, 40, 4, { color: 0x33ccff, opacity: 0.4 })
+    .border(14, 8, 60, 34, { radius: 6 });
+  const style = { bold: true, size: 14.5, tracking: 0.5 };
+  const before = ui.rgb();
+  const advance = ui.measure("Tidal", style);
+  assert.ok(advance > 20);
+  assert.equal(ui.text(16, 14, "Tidal", style), advance);
+  assert.notDeepEqual(ui.rgb(), before);
+  assert.ok(ui.measure("WWW") > ui.measure("iii"));
+  layer.clear(0x6699cc);
+  ui.composite(layer, 85, 4, 8, 8);
+  const i = 3 * (6 * 96 + 88);
+  assert.deepEqual([...ui.rgb().slice(i, i + 3)], [102, 153, 204]);
+  layer.composite(layer, 0, 0, 8, 8);
+  assert.deepEqual([...layer.rgb().slice(0, 3)], [102, 153, 204]);
+});
+
+test("invalid inputs are rejected before touching pixels", async t => {
+  const ui = await surface(t);
+  const before = ui.rgb();
+  for (const invalid of [
+    () => ui.glow(0, 0, Infinity), () => ui.clear(-1),
+    () => ui.rect(0, 0, -1, 2), () => ui.measure("A", { size: 400 }),
+    () => ui.text(0, 0, "海".repeat(1366)), () => ui.pixel(2, 3, 0xffffff, 1.1),
+    () => ui.line(0, 0, 1, NaN), () => ui.glass(0, 0, 10, 10, { blur: 2.5 }),
+    () => ui.kitty(0, 1, 1), () => ui.removeKitty(2 ** 32),
+    () => ui.text(0, 0, "A", { tracking: -100 }),
+  ]) assert.throws(invalid, RangeError);
+  assert.deepEqual(ui.rgb(), before);
+});
+
+test("blit writes opaque RGBA and reuses storage until resize", async t => {
+  const ui = await surface(t, 2, 1);
+  let creations = 0, recorded;
+  const context = {
+    createImageData(w, h) {
+      creations++;
+      return { data: new Uint8ClampedArray(4 * w * h) };
+    },
+    putImageData(image, x, y) { recorded = [x, y, ...image.data]; },
+  };
+  ui.clear(0x123456).pixel(1, 0, 0x123abc).blit(context, -3, 4);
+  assert.deepEqual(recorded, [-3, 4, 0x12, 0x34, 0x56, 255, 0x12, 0x3a, 0xbc, 255]);
+  ui.blit(context);
+  assert.equal(creations, 1);
+  ui.resize(1, 1);
+  ui.blit(context);
+  assert.equal(creations, 2);
+});
+
+test("Kitty encodes RGB24 across multiple chunks, independently owned through resize", async t => {
+  const ui = await surface(t, 257, 18);
+  ui.gradient(0, 0, 257, 18, { top: 0xabc123, bottom: 0x871233 });
+  const expected = ui.rgb();
+  const frame = ui.kitty(412, 10, 9);
+  const deletion = ui.removeKitty(412);
+  ui.resize(1, 1);
+  assert.match(new TextDecoder().decode(deletion), /a=d,d=I,i=412,q=2/);
+  const bytes = new TextDecoder().decode(frame);
+  assert.ok(bytes.startsWith("\x1b_Ga=T,f=24,s=257,v=18,i=412,c=10,r=9,C=1,"));
+  const chunks = bytes.split("\x1b\\").filter(Boolean);
+  assert.ok(chunks.length > 1);
+  const data = chunks.map((chunk, i) => {
+    const [params, payload] = chunk.split(";");
+    assert.ok(params.endsWith(i === chunks.length - 1 ? "m=0" : "m=1"));
+    assert.ok(payload.length <= 4096);
+    return Buffer.from(payload, "base64");
+  });
+  assert.deepEqual(new Uint8Array(Buffer.concat(data)), expected);
+});
+
+test("drawTo composes pixels with native text and preserves zero-cost idle diffs", async t => {
+  const ui = await surface(t, 2, 2);
+  const target = await Tidal.create(10, 2);
+  t.after(() => target.destroy());
+  ui.clear(0x00ff00).pixel(0, 0, 0xff0000);
+  const draw = () => {
+    target.clear();
+    ui.drawTo(target, { width: 2, height: 1 });
+    target.text(3, 0, "海風");
+  };
+  draw();
+  const s = new TextDecoder().decode(target.render());
+  assert.ok(s.includes("38;2;255;0;0;48;2;0;255;0m▀"));
+  assert.ok(s.includes("海風"));
+  draw();
+  assert.equal(target.render().length, 0);
+});
+
+test("host rasterized masks support partial coverage, offsets and clips", async t => {
+  const ui = await surface(t, 3, 1);
+  const mask = new Uint8ClampedArray([0, 255, 128, 255]);
+  ui.clip(0, 0, 2, 1, c => c.mask(mask, 4, 1, -1, 0, { color: 0xff0000 }));
+  assert.deepEqual([...ui.rgb()], [255, 0, 0, 128, 0, 0, 0, 0, 0]);
+  assert.throws(() => ui.mask(mask, 4, 2, 0, 0), RangeError);
+});
+
+test("monochrome uses density glyphs with the same luma weights as Zig", async t => {
+  const s = await surface(t, 2, 2);
+  const ui = await Tidal.create(2, 1);
+  t.after(() => ui.destroy());
+  ui.setMode("mono");
+  s.clear(0).pixel(1, 0, 0xffffff).pixel(1, 1, 0xffffff).drawTo(ui, { monochrome: true });
+  assert.match(new TextDecoder().decode(ui.render()), / @/);
+  assert.throws(() => s.drawTo(ui, { monochrome: "yes" }), TypeError);
+});

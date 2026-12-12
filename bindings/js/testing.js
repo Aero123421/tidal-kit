@@ -1,0 +1,125 @@
+// A manually stepped Node host. No process state, TTY, timers or ANSI parser.
+import { Tidal } from "./index.js";
+import { codes } from "./app.js";
+
+const token = Symbol();
+function sync(result) {
+  if (typeof result?.then === "function") {
+    Promise.resolve(result).catch(() => {});
+    throw new TypeError("TestScreen draw and event callbacks must be synchronous");
+  }
+}
+
+export class TestScreen {
+  #ui;
+  #app;
+  #busy = false;
+  #closed = false;
+  #stopped = false;
+  #dirty = true;
+  #focused = true;
+  #time = 0;
+  #controls = Object.freeze({
+    stop: () => { this.#stopped = true; },
+    redraw: () => { this.#dirty = true; },
+  });
+
+  static async create(options) {
+    const { width = 80, height = 24, mode = "rgb", wasm, draw, overlay } = options;
+    if (typeof draw !== "function") throw new TypeError("Expected draw(ui, frame)");
+    if (overlay && (typeof overlay.present !== "function" || typeof overlay.close !== "function"))
+      throw new TypeError("Expected an overlay with present and close");
+    const ui = await Tidal.create(width, height, wasm);
+    try {
+      ui.setMode(mode);
+      return new TestScreen(token, ui, { ...options });
+    } catch (err) {
+      ui.destroy();
+      throw err;
+    }
+  }
+
+  constructor(t, ui, app) {
+    if (t !== token) throw new TypeError("Use TestScreen.create()");
+    this.#ui = ui;
+    this.#app = app;
+  }
+  get stopped() { return this.#stopped || this.#closed; }
+  get pending() { return !this.stopped && this.#dirty; }
+  #check() {
+    if (this.stopped) throw new Error("TestScreen stopped");
+    if (this.#busy) throw new Error("TestScreen is busy. Await the current frame first.");
+  }
+  resize(width, height) {
+    this.#check();
+    this.#ui.resize(width, height);
+    this.#invalidate();
+  }
+  #invalidate() {
+    this.#dirty = true;
+    this.#ui.invalidate();
+    this.#app.overlay?.invalidate?.();
+  }
+  dispatch(event) {
+    this.#check();
+    this.#busy = true;
+    try {
+      if (event.type === "focus") {
+        this.#focused = event.focused;
+        if (event.focused) this.#invalidate();
+      }
+      if ((this.#app.quitOnCtrlC ?? true) && event.type === "key" && event.ctrl &&
+          !event.alt && !event.shift && event.text === "c") return this.#controls.stop();
+      this.#dirty = true;
+      const { onEvent } = this.#app;
+      sync(onEvent?.(event, this.#controls));
+    } finally {
+      this.#busy = false;
+    }
+  }
+  press(key, { ctrl = false, shift = false, alt = false } = {}) {
+    if (typeof key !== "string") throw new TypeError("Expected a key");
+    const char = key.length <= 2 && [...key].length === 1 && !/^[\ud800-\udfff]$/u.test(key);
+    if (!char && (key === "char" || !codes.includes(key)))
+      throw new RangeError("Expected a named key or one Unicode scalar");
+    this.dispatch({ type: "key", code: char ? "char" : key, text: char ? key : "", ctrl, shift, alt });
+  }
+  paste(text, truncated = false) {
+    if (typeof text !== "string") throw new TypeError("Expected paste text");
+    this.dispatch({ type: "paste", text, truncated });
+  }
+  async render(delta = 0) {
+    this.#check();
+    if (!Number.isFinite(delta) || delta < 0 || !Number.isFinite(this.#time + delta))
+      throw new RangeError("Expected a finite nonnegative delta in seconds");
+    this.#busy = true;
+    this.#dirty = false;
+    const ui = this.#ui, { draw, overlay } = this.#app;
+    const time = this.#time + delta;
+    try {
+      sync(overlay?.begin?.());
+      sync(draw(ui, { ...this.#controls, focused: this.#focused, delta, time }));
+      sync(overlay?.prepare?.(ui));
+      const ansi = ui.render(), text = ui.snapshot();
+      let imageBytes = 0;
+      if (!this.stopped) await overlay?.present(async bytes => { imageBytes += bytes.byteLength; });
+      this.#time = time;
+      return { text, rows: text.split("\n"), ansi, imageBytes, time };
+    } catch (err) {
+      this.#invalidate();
+      throw err;
+    } finally {
+      this.#busy = false;
+    }
+  }
+  async close() {
+    if (this.#closed) return;
+    if (this.#busy) throw new Error("Await the current frame before closing");
+    this.#closed = true;
+    try { await this.#app.overlay?.close(async () => {}); }
+    finally {
+      this.#ui.destroy();
+      this.#app = null;
+    }
+  }
+}

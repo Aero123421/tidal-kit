@@ -1,0 +1,150 @@
+use std::io;
+use tidal_kit::*;
+#[test]
+fn text_lifetime_and_resize() -> Result<()> {
+    let mut ui = Tidal::new(30, 4)?;
+    let s = Style::default().with(Attrs::BOLD | Attrs::ITALIC);
+    ui.panel(Rect::new(0, 0, 30, 4), s);
+    assert_eq!(measure("海e\u{301}")?, 3);
+    assert_eq!(ui.text_clipped(2, 1, 2, "a海", s)?, 1);
+    assert_eq!(ui.text(29, 1, "猫", s)?, 0);
+    ui.text(2, 2, "海\x1b]source\x07", s)?;
+    let bytes = ui.render()?.to_owned();
+    let data = std::str::from_utf8(&bytes).unwrap();
+    assert!(data.contains("海") && !data.contains("\x1b]") && !data.contains('\x07'));
+    assert!(ui.render()?.is_empty());
+    ui.invalidate();
+    assert_eq!(ui.render()?, bytes);
+    assert_eq!(ui.resize(0, 2), Err(Error::InvalidSize));
+    assert_eq!((ui.width(), ui.height()), (30, 4));
+    assert!(ui.render()?.is_empty());
+    ui.resize(12, 3)?;
+    ui.set_mode(Mode::Mono)?;
+    assert!(!std::str::from_utf8(ui.render()?).unwrap().contains("38;"));
+    Ok(())
+}
+#[test]
+fn direct_and_batch_agree() -> Result<()> {
+    let mut a = Tidal::new(32, 8)?;
+    let mut b = Tidal::new(32, 8)?;
+    let mut batch = Batch::new();
+    let style = Style::new(0x74edbc, 0x090b1f);
+    let r = Rect::new(0, 0, 32, 8);
+    a.fill(r, ' ', style);
+    batch.fill(r, ' ', style)?;
+    a.text(0, 1, "日本語", style)?;
+    batch.text(0, 1, 32, "日本語", style)?;
+    a.text(9, 1, "hello", style)?;
+    batch.text(9, 1, 23, "hello", style)?;
+    a.line((1, 12), (49, 19), style.fg);
+    batch.line((1, 12), (49, 19), style.fg)?;
+    a.progress(2, 6, 24, 0.678, style);
+    batch.progress(2, 6, 24, 0.678, style)?;
+    assert_eq!(batch.len(), 5);
+    b.submit(&batch)?;
+    assert_eq!(a.render()?, b.render()?);
+    batch.clear();
+    assert!(batch.is_empty());
+    b.submit(&batch)?;
+    assert!(b.render()?.is_empty());
+    Ok(())
+}
+#[test]
+fn size_text_and_record_limits() -> Result<()> {
+    assert!(matches!(Tidal::new(u32::MAX, 2), Err(Error::InvalidSize)));
+    assert!(matches!(Tidal::new(1024, 1025), Err(Error::InvalidSize)));
+    assert_eq!(
+        measure(&"x".repeat(MAX_TEXT_BYTES + 1)),
+        Err(Error::TextTooLong)
+    );
+    let mut batch = Batch::new();
+    for _ in 0..MAX_RECORDS {
+        batch.line((0, 0), (1, 1), 0)?;
+    }
+    assert_eq!(batch.line((0, 0), (1, 1), 0), Err(Error::BatchFull));
+    assert_eq!(batch.len(), MAX_RECORDS);
+    let mut ui = Tidal::new(20, 300)?;
+    let _ = ui.render()?;
+    assert_eq!(ui.submit(&batch), Err(Error::BatchRejected));
+    assert!(ui.render()?.is_empty());
+    Ok(())
+}
+#[test]
+fn write_failure_requests_repaint() -> Result<()> {
+    let mut ui = Tidal::new(40, 9)?;
+    let mut tiny = [0u8; 4];
+    assert_eq!(
+        ui.present(&mut &mut tiny[..]).unwrap_err().kind(),
+        io::ErrorKind::WriteZero
+    );
+    let mut out = Vec::new();
+    assert!(ui.present(&mut out).unwrap() > 40 * 9);
+    assert_eq!(ui.present(&mut out).unwrap(), 0);
+    Ok(())
+}
+#[test]
+fn keyboard_mouse_focus_and_bracketed_paste() -> Result<()> {
+    let mut p = Parser::new()?;
+    let mut events = Vec::new();
+    for byte in "海\x1b[I\x1b[<0;12;3M\x1b[200~\x1b[\x03\x1b[201~\x1b".bytes() {
+        p.feed(&[byte], |e| events.push(e));
+    }
+    p.timeout(|e| events.push(e));
+    let mods = Modifiers {
+        ctrl: false,
+        alt: false,
+        shift: false,
+    };
+    assert_eq!(
+        events,
+        [
+            Event::Key {
+                key: Key::Character('海'),
+                mods
+            },
+            Event::Focus(true),
+            Event::Mouse {
+                kind: MouseKind::Press,
+                button: Button::Left,
+                x: 11,
+                y: 2,
+                mods
+            },
+            Event::PasteBegin,
+            Event::PasteByte(27),
+            Event::PasteByte(b'['),
+            Event::PasteByte(3),
+            Event::PasteEnd,
+            Event::Key {
+                key: Key::Escape,
+                mods
+            },
+        ]
+    );
+    p.feed(b"\x1b[", |_| panic!());
+    p.reset()?;
+    p.timeout(|_| panic!());
+    Ok(())
+}
+
+#[test]
+fn snapshot_owns_plain_text_and_preserves_pending_diff() -> Result<()> {
+    let mut ui = Tidal::new(6, 2)?;
+    let style = Style::default().with(Attrs::BOLD);
+    ui.text(1, 0, "海e\u{301}", style)?;
+    ui.text(0, 1, "👩‍💻!", style)?;
+    let first = ui.snapshot()?;
+    assert_eq!(first, " 海e\u{301}  \n👩‍💻!   ");
+    assert!(!ui.render()?.is_empty());
+    assert_eq!(ui.snapshot()?, first);
+    assert!(ui.render()?.is_empty());
+    ui.text(5, 1, "X", style)?;
+    assert!(ui.snapshot()?.ends_with('X'));
+    assert!(ui.render()?.contains(&b'X'));
+    assert!(ui.render()?.is_empty());
+    ui.resize(1, 1)?;
+    assert_eq!(ui.snapshot()?, " ");
+    drop(ui);
+    assert_eq!(first, " 海e\u{301}  \n👩‍💻!   ");
+    Ok(())
+}

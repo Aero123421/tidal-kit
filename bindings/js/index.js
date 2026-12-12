@@ -1,0 +1,687 @@
+import { submitBatch } from "./batch.js";
+// The same ABIv1 drawing core is used by the Zig and native clients.
+const MAX = 1 << 20;
+const FG = 0xf2f1fc;
+const BG = 0x0b0e18;
+const ACCENT = 0x69e1e5;
+const encoder = new TextEncoder();
+const key = Symbol("Tidal");
+let defaultModule;
+
+export const Attr = Object.freeze({
+  bold: 1, dim: 2, italic: 4, underline: 8, reverse: 16, strike: 32,
+});
+
+function uint(n, name, max = 0x7fffffff) {
+  if (!Number.isInteger(n) || n < 0 || n > max)
+    throw new RangeError(`${name} must be an integer in 0..${max}`);
+  return n;
+}
+
+const rgb = n => uint(n, "color", 0xffffff);
+const flags = n => uint(n, "attrs", 63);
+
+function checkSize(w, h) {
+  if (!uint(w, "width", 8192) || !uint(h, "height", 8192) || w * h > MAX)
+    throw new RangeError("Expected a nonempty grid with at most 1,048,576 cells");
+}
+
+async function loadDefault() {
+  const url = new URL("./tidal.wasm", import.meta.url);
+  if (url.protocol === "file:" && typeof process !== "undefined" && process.versions?.node) {
+    const { readFile } = await import("node:fs/promises");
+    return WebAssembly.compile(await readFile(url));
+  }
+  const response = await fetch(url);
+  if (!response.ok) throw new Error(`tidal.wasm: HTTP ${response.status}`);
+  return WebAssembly.compile(await response.arrayBuffer());
+}
+
+let inputCore;
+export class Tidal {
+  static { inputCore = ui => ui.#wasm; }
+  #wasm;
+  #ptr;
+  #width;
+  #height;
+  #scratch = 0;
+  #capacity = 0;
+
+  static async create(width, height, wasm) {
+    checkSize(width, height);
+    // Compile once per module, but each screen has its own linear memory.
+    const compiled = wasm === undefined
+      ? await (defaultModule ??= loadDefault().catch(e => { defaultModule = undefined; throw e; }))
+      : wasm instanceof WebAssembly.Module ? wasm : await WebAssembly.compile(wasm);
+    const { exports } = await WebAssembly.instantiate(compiled, {});
+    if (exports.tidal_version?.() !== 1 || !(exports.memory instanceof WebAssembly.Memory))
+      throw new Error("Expected Tidal ABI v1 with exported memory");
+    return new Tidal(key, exports, width, height);
+  }
+
+  constructor(token, wasm, width, height) {
+    if (token !== key) throw new TypeError("Use Tidal.create(width, height)");
+    this.#wasm = wasm;
+    this.#ptr = wasm.tidal_create(width, height) >>> 0;
+    if (!this.#ptr) throw new Error("Tidal grid allocation failed");
+    this.#width = width;
+    this.#height = height;
+  }
+
+  get width() { return this.#width; }
+  get height() { return this.#height; }
+
+  #open() {
+    if (!this.#ptr) throw new Error("Tidal screen is closed");
+  }
+
+  destroy() {
+    if (!this.#ptr) return;
+    if (this.#scratch) this.#wasm.tidal_free(this.#scratch, this.#capacity);
+    this.#wasm.tidal_destroy(this.#ptr);
+    this.#ptr = 0;
+    this.#wasm = undefined;
+  }
+
+  // Never cache a view across Wasm calls. memory.grow detaches old views.
+  #encode(value) {
+    if (typeof value !== "string") throw new TypeError("Expected text");
+    if (value.length > MAX) throw new RangeError("Text exceeds 1 MiB");
+    const needed = Math.min(MAX, value.length * 3);
+    if (this.#capacity < needed) {
+      const capacity = Math.max(256, needed, Math.min(MAX, 2 * this.#capacity));
+      const ptr = this.#wasm.tidal_alloc(capacity) >>> 0;
+      if (!ptr) throw new Error("Tidal text allocation failed");
+      if (this.#scratch) this.#wasm.tidal_free(this.#scratch, this.#capacity);
+      this.#scratch = ptr;
+      this.#capacity = capacity;
+    }
+    const target = new Uint8Array(this.#wasm.memory.buffer, this.#scratch, this.#capacity);
+    const { read, written } = encoder.encodeInto(value, target);
+    if (read !== value.length) throw new RangeError("UTF-8 text exceeds 1 MiB");
+    return written;
+  }
+
+  measure(value) {
+    this.#open();
+    const length = this.#encode(value);
+    return length ? this.#wasm.tidal_width(this.#scratch, length) >>> 0 : 0;
+  }
+
+  resize(width, height) {
+    this.#open();
+    checkSize(width, height);
+    if (width === this.width && height === this.height) return;
+    if (!this.#wasm.tidal_resize(this.#ptr, width, height))
+      throw new Error("Tidal resize failed");
+    this.#width = width;
+    this.#height = height;
+  }
+
+  clear(bg = BG) {
+    this.#open();
+    this.#wasm.tidal_clear(this.#ptr, rgb(bg));
+  }
+
+  fill(x, y, width, height, ch = " ", { fg = FG, bg = BG, attrs = 0 } = {}) {
+    this.#open();
+    if (typeof ch !== "string" || !ch || ch.length !== (ch.codePointAt(0) > 65535 ? 2 : 1))
+      throw new TypeError("fill expects a single code point");
+    this.#wasm.tidal_fill(this.#ptr, uint(x,"x"), uint(y,"y"), uint(width,"width"),
+      uint(height,"height"), ch.codePointAt(0), rgb(fg), rgb(bg), flags(attrs));
+  }
+
+  text(x, y, value, { fg = FG, bg = BG, attrs = 0, maxWidth = this.width } = {}) {
+    this.#open();
+    const length = this.#encode(value);
+    return length ? this.#wasm.tidal_text(this.#ptr, uint(x,"x"), uint(y,"y"),
+      uint(maxWidth,"maxWidth"), this.#scratch, length, rgb(fg), rgb(bg), flags(attrs)) >>> 0 : 0;
+  }
+
+  panel(x, y, width, height, { fg = ACCENT, bg = BG } = {}) {
+    this.#open();
+    this.#wasm.tidal_panel(this.#ptr, uint(x,"x"), uint(y,"y"),
+      uint(width,"width"), uint(height,"height"), rgb(fg), rgb(bg));
+  }
+
+  line(x0, y0, x1, y1, fg = ACCENT) {
+    this.#open();
+    this.#wasm.tidal_line(this.#ptr, uint(x0,"x0"), uint(y0,"y0"),
+      uint(x1,"x1"), uint(y1,"y1"), rgb(fg));
+  }
+
+  progress(x, y, width, value, { fg = ACCENT, bg = BG } = {}) {
+    this.#open();
+    if (!Number.isFinite(value)) throw new RangeError("Expected a finite fraction");
+    this.#wasm.tidal_progress(this.#ptr, uint(x,"x"), uint(y,"y"), uint(width,"width"),
+      Math.round(Math.max(0, Math.min(1, value)) * 1000), rgb(fg), rgb(bg));
+  }
+
+  draw(node, options = {}) {
+    this.#open();
+    try { paintTree(this, node, options); }
+    catch (error) {
+      // A partially drawn tree must never become an input surface.
+      if (options?.focus instanceof Focus) options.focus._sync([]);
+      throw error;
+    }
+  }
+
+  /** Compute visible geometry without touching the current frame or focus. */
+  inspect(node, options = {}) {
+    this.#open();
+    const trace = [];
+    paintTree(this, node, options, trace);
+    return trace;
+  }
+
+  batch(records) {
+    this.#open();
+    submitBatch(this.#wasm, this.#ptr, records);
+  }
+
+  setMode(mode) {
+    this.#open();
+    const value = ["rgb", "indexed", "mono"].indexOf(mode);
+    if (value < 0) throw new RangeError("Expected rgb, indexed or mono");
+    if (!this.#wasm.tidal_set_mode) return mode === "rgb";
+    return this.#wasm.tidal_set_mode(this.#ptr, value) === 1;
+  }
+
+  invalidate() {
+    this.#open();
+    this.#wasm.tidal_invalidate(this.#ptr);
+  }
+
+  /** Exact cell content without styles or overlays. Does not commit a diff. */
+  snapshot() {
+    this.#open();
+    const w = this.#wasm;
+    if (!w.tidal_snapshot) throw new Error("snapshot requires Tidal Wasm 1.2.0 or later");
+    const n = w.tidal_snapshot(this.#ptr,0,0) >>> 0;
+    if (n===0xffffffff || n>this.width*this.height*28+this.height) throw new Error("Tidal snapshot failed");
+    if (!n) return "";
+    const p = w.tidal_alloc(n) >>> 0;
+    if (!p) throw new Error("Tidal snapshot allocation failed");
+    try {
+      if ((w.tidal_snapshot(this.#ptr,p,n) >>> 0)!==n) throw new Error("Tidal snapshot size changed");
+      return new TextDecoder("utf-8",{fatal:true,ignoreBOM:true}).decode(new Uint8Array(w.memory.buffer,p,n));
+    } finally { w.tidal_free(p,n); }
+  }
+
+  render() {
+    this.#open();
+    const length = this.#wasm.tidal_render(this.#ptr) >>> 0;
+    if (length === 0xffffffff) throw new Error("Tidal render failed");
+    if (!length) return new Uint8Array(0);
+    const ptr = this.#wasm.tidal_output(this.#ptr) >>> 0;
+    if (!ptr) throw new Error("Missing Tidal frame");
+    // stdout may retain this buffer across resize, render and destroy.
+    return new Uint8Array(this.#wasm.memory.buffer, ptr, length).slice();
+  }
+}
+
+// Layout: fixed sizes first, then divide remaining cells by flex weights.
+// Text has intrinsic width in a row. Text and progress occupy one line in a column.
+export const text = (value, options = {}) => ({ kind: "text", value, options });
+export const progress = (value, options = {}) => ({ kind: "progress", value, options });
+export const spacer = (flex = 1) => ({ kind: "spacer", options: { flex } });
+export const row = (options, ...children) => ({ kind: "row", options, children });
+export const column = (options, ...children) => ({ kind: "column", options, children });
+export const box = (options, ...children) => ({ kind: "box", options, children });
+
+let active = false;
+
+/** Exclusive Node TTY session. Exits on Ctrl+C, stop(), EOF or termination signals. */
+export async function runApp(options) {
+  // A cancelled launch needs neither an interactive TTY nor a Wasm instance.
+  if (options?.signal instanceof AbortSignal && options.signal.aborted) return;
+  if (active) throw new Error("A Tidal app already owns the terminal");
+  active = true;
+  let ui;
+  try {
+    const { runSession } = await import("./app.js");
+    const { default: host } = await import("node:process");
+    const { stdin, stdout } = host;
+    if (!stdin.isTTY || !stdout.isTTY || stdin.readableEncoding)
+      throw new Error("Expected an interactive terminal with byte input");
+    ui = await Tidal.create(stdout.columns, stdout.rows, options.wasm);
+    await runSession(ui, inputCore(ui), options, host);
+  } finally {
+    active = false;
+    ui?.destroy();
+  }
+}
+
+export const grid = (options, ...children) => ({ kind: "grid", options, children });
+export const stack = (options, ...children) => ({ kind: "stack", options, children });
+export const modal = (options, ...children) => ({ kind: "modal", options, children });
+export const button = (value, options) => ({ kind: "button", value, options });
+/** A synchronous application-owned drawing callback or draw/handle controller. */
+export function view(painter, options = {}) {
+  if (typeof painter !== "function" && typeof painter?.draw !== "function")
+    throw new TypeError("Expected a view painter or an object with draw(ui, bounds)");
+  const interactive = typeof painter.handle === "function";
+  return { kind: "view", painter, options: { focusable: interactive, ...options } };
+}
+export const virtualList = (options, item) => ({ kind: "virtual", options, item });
+
+export const defaultTheme = Object.freeze({
+  fg: FG, bg: BG, accent: ACCENT, muted: 0x929fb9, surface: 0x1a2339,
+  edge: 0x37415a, attrs: 0,
+});
+
+function palette(parent, overrides) {
+  if (!overrides) return parent;
+  const result = { ...parent };
+  for (const name of ["fg", "bg", "accent", "muted", "surface", "edge"]) {
+    if (overrides[name] !== undefined) result[name] = rgb(overrides[name]);
+  }
+  if (overrides.attrs !== undefined) result.attrs = flags(overrides.attrs);
+  return result;
+}
+
+// An unfilled label only covers the cells on which it paints text.
+function textSpan(ui, rec) {
+  const width = Math.min(rec.w, ui.measure(rec.node.value));
+  const align = rec.node.options.align;
+  const extra = rec.w - width;
+  const pad = align === "right" ? extra : align === "center" ? Math.floor(extra / 2) : 0;
+  return { x: rec.x + pad, y: rec.y, w: width, h: 1 };
+}
+
+function noMods(e) { return !e.alt && !e.ctrl; }
+
+/** Keyboard and mouse dispatch for one tree. Active dialogs isolate input. */
+export class Focus {
+  #nodes = [];
+  #active;
+  #history = [];
+  #dialog;
+  #cells = new Int32Array(0);
+  #stride = 0;
+  #targets = [];
+  #pending = false;
+  #views = false;
+  get hasViews() { return this.#views; }
+  get id() { return this.#active?.node.options.id; }
+  get modalId() { return this.#dialog?.node.options.id; }
+
+  /** Hold events for existing controls until the next successful paint. */
+  invalidate() {
+    this.#pending = !!(this.#dialog || this.#stride);
+  }
+
+  focus(id) {
+    const item = this.#nodes.find(it => it.node.options.id === id);
+    if (!item) return false;
+    this.#active = item;
+    return true;
+  }
+
+  next(reverse = false) {
+    const n = this.#nodes.length;
+    if (!n) return false;
+    const i = this.#nodes.indexOf(this.#active);
+    this.#active = this.#nodes[(i + (reverse ? n - 1 : 1)) % n];
+    return true;
+  }
+
+  /** Returns true when handled. A modal consumes even unmatched keys. */
+  dispatch(event) {
+    if (this.#pending) return event.type !== "focus";
+    if (event.type === "key" && noMods(event)) {
+      if (event.code === "tab") return this.next(event.shift) || !!this.#dialog;
+      if (event.code === "escape" && this.#dialog) {
+        if (!this.#dialog.disabled) this.#dialog.node.options.onDismiss?.();
+        return true;
+      }
+    }
+    let current = this.#active;
+    const mouse = event.type === "mouse";
+    if (mouse) {
+      const { x, y } = event;
+      const cell = x >= 0 && x < this.#stride && y >= 0 ? this.#cells[y * this.#stride + x] : 0;
+      if (cell === -1) return true;
+      current = this.#targets[cell - 1];
+    }
+    if (current) {
+      const o = current.node.options;
+      const clicked = mouse && event.kind === "press" && event.button === "left";
+      if (clicked) this.#active = current;
+      // A handler may synchronously redraw or invalidate its own control.
+      const targets = this.#targets;
+      if (o.onEvent?.(event) === true || this.#pending || targets !== this.#targets) return true;
+      if (current.node.kind === "view" &&
+          (current.node.painter.handle?.(event) === true || this.#pending || targets !== this.#targets)) return true;
+      const activate = clicked || (event.type === "key" && noMods(event)
+        && (event.code === "enter" || event.text === " "));
+      if (activate && o.onActivate) { o.onActivate(); return true; }
+      if (clicked) return true;
+    }
+    return !!this.#dialog && event.type !== "focus";
+  }
+
+  // Save only the active dialog path, so opening many dialogs is bounded.
+  _sync(records, ui) {
+    let dialog;
+    this.#views = false;
+    for (const rec of records) {
+      if (rec.node.kind === "modal") dialog = rec;
+      if (rec.node.kind === "view") this.#views = true;
+    }
+    const path = [];
+    for (let rec = dialog; rec; rec = rec.parentDialog) path.push(rec.node.options.id);
+    path.reverse();
+    const history = this.#history;
+    let goal = this.id;
+    let shared = 0;
+    while (shared < path.length && shared < history.length && history[shared].id === path[shared]) shared++;
+    if (history.length > shared) goal = history[shared].previous;
+    history.length = shared;
+    for (; shared < path.length; shared++) {
+      history.push({ id: path[shared], previous: goal });
+      goal = undefined;
+    }
+    this.#dialog = dialog;
+    this.#stride = 0;
+    const targets = this.#targets = [];
+    const seen = new Set();
+    let blocks = false;
+    for (const rec of records) {
+      const o = rec.node.options;
+      if (rec.parentDialog !== dialog || rec.node.kind === "modal") continue;
+      if (rec.disabled) {
+        blocks = true;
+        rec.target = -1;
+      } else if (rec.node.kind === "button" || o.focusable) {
+        if (typeof o.id !== "string" || !o.id || seen.has(o.id))
+          throw new TypeError("Focusable controls need unique nonempty string ids");
+        seen.add(o.id);
+        rec.target = targets.push(rec);
+      } else rec.target = records[rec.parentIndex]?.target ?? 0;
+    }
+    // Flatten the paint order once. A positive cell identifies its control,
+    // -1 consumes input and zero leaves the event for the application.
+    // The reusable map is bounded by the same 1 Mi cells as the Wasm screen.
+    if (targets.length || blocks) {
+      const n = ui.width * ui.height;
+      if (this.#cells.length !== n) this.#cells = new Int32Array(n);
+      else this.#cells.fill(0);
+      const cells = this.#cells, stride = this.#stride = ui.width;
+      for (const rec of records) {
+        const { node, target } = rec;
+        const owns = rec.disabled || node.kind === "button" || node.options.focusable;
+        let rect = rec;
+        if (!owns && !rec.fill && node.kind !== "box" && node.kind !== "modal" && node.kind !== "view") {
+          if (node.kind === "text") rect = textSpan(ui, rec);
+          else if (node.kind === "progress") rect = { ...rec, h: 1 };
+          else continue; // Transparent layout grouping.
+        }
+        for (let y = rect.y; y < rect.y + rect.h; y++) {
+          const start = y * stride + rect.x;
+          cells.fill(target ?? 0, start, start + rect.w);
+        }
+      }
+      for (let i = 0; i < n; i++) {
+        if (cells[i] > 0) targets[cells[i] - 1].visible = true;
+      }
+    }
+    this.#nodes = targets.filter(rec => rec.visible);
+    this.#pending = false;
+    this.#active = this.#nodes[0];
+    if (goal !== undefined) this.focus(goal);
+    return this.#active;
+  }
+}
+
+/** Fixed-height rows. Navigation and resize keep the selected item on screen. */
+export class Viewport {
+  #count = 0;
+  #rows = 0;
+  #first = 0;
+  #selected = 0;
+  get first() { return this.#first; }
+  get selected() { return this.#selected; }
+  get rows() { return this.#rows; }
+  get count() { return this.#count; }
+
+  fit(count, rows) {
+    this.#count = uint(count, "count");
+    this.#rows = uint(rows, "rows");
+    this.select(this.selected);
+  }
+
+  select(index) {
+    this.#selected = Math.min(uint(index, "index"), Math.max(this.count - 1, 0));
+    const page = Math.max(1, this.rows);
+    this.#first = Math.max(0, Math.min(this.count - page, this.selected,
+      Math.max(this.first, this.selected - page + 1)));
+  }
+
+  handle(event) {
+    let delta;
+    if (event.type === "mouse" && event.kind === "press") {
+      if (event.button === "wheel_up") delta = -3;
+      if (event.button === "wheel_down") delta = 3;
+    } else if (event.type === "key" && noMods(event)) {
+      switch (event.code) {
+        case "home": this.select(0); return true;
+        case "end": this.select(this.count); return true;
+        case "up": delta = -1; break;
+        case "down": delta = 1; break;
+        case "page_up": delta = -this.rows; break;
+        case "page_down": delta = this.rows; break;
+      }
+    }
+    if (delta === undefined) return false;
+    this.select(Math.max(0, Math.min(this.count, this.selected + delta)));
+    return true;
+  }
+}
+
+function paintTree(ui, node, { x = 0, y = 0, width = ui.width, height = ui.height,
+                              theme, focus } = {}, trace) {
+  uint(x,"x"); uint(y,"y"); uint(width,"width"); uint(height,"height");
+  const w = Math.min(width, ui.width - x), h = Math.min(height, ui.height - y);
+  const base = palette(defaultTheme, theme);
+  if (focus && !(focus instanceof Focus)) throw new TypeError("Expected a Focus controller");
+  if (w <= 0 || h <= 0) {
+    if (!trace) focus?._sync([]);
+    return;
+  }
+  // Focus needs one deferred pass to select a visible control after layout.
+  // Plain paint and inspection never build the deferred command buffer.
+  const ctx = { ui, trace, records: focus && !trace ? [] : null };
+  if (!trace) ui.fill(x, y, w, h, " ", { bg: node.options.bg ?? node.options.theme?.bg ?? base.bg });
+  visit(ctx, node, x, y, w, h, { style: base, theme: base }, 0);
+  if (ctx.records) {
+    const selected = focus._sync(ctx.records, ui);
+    for (const rec of ctx.records) paint(ui, rec, rec === selected);
+  }
+}
+
+function paint(ui, rec, focused) {
+  const { node, x, y, w, h, style, theme } = rec;
+  const o = node.options;
+  if (node.kind === "modal" || node.kind === "box") {
+    ui.panel(x, y, w, h, { fg: focused ? theme.accent : o.border ?? theme.accent, bg: style.bg });
+    return;
+  }
+  if (node.kind === "button") {
+    const fg = rec.disabled ? theme.muted : focused ? theme.accent : style.fg;
+    const bg = o.bg ?? theme.surface;
+    // Reverse also leaves a visible cursor on terminals without color.
+    const attrs = focused ? Attr.reverse | Attr.bold : style.attrs;
+    const label = { fg, bg, attrs };
+    ui.fill(x, y, w, h, " ", label);
+    const dx = Math.max(0, Math.floor((w - ui.measure(node.value)) / 2));
+    ui.text(x + dx, y + Math.floor(h / 2), node.value, { ...label, maxWidth: w - dx });
+    return;
+  }
+  if (rec.fill || node.kind === "view") ui.fill(x, y, w, h, " ", style);
+  if (node.kind === "view") {
+    const bounds = { x, y, width: w, height: h, focused, disabled: rec.disabled, theme, style };
+    const painter = node.painter;
+    const result = typeof painter === "function" ? painter(ui, bounds) : painter.draw(ui, bounds);
+    if (typeof result?.then === "function") {
+      Promise.resolve(result).catch(() => {});
+      throw new TypeError("A view painter must be synchronous");
+    }
+    return;
+  }
+  if (node.kind === "text") {
+    const pad = o.align ? textSpan(ui, rec).x - x : 0;
+    ui.text(x + pad, y, node.value, { ...style, attrs: focused ? style.attrs | Attr.reverse : style.attrs, maxWidth: w - pad });
+  } else if (node.kind === "progress") ui.progress(x, y, w, node.value, style);
+}
+
+function visit(ctx, node, x, y, w, h, parent, depth) {
+  if (depth > 128) throw new RangeError("Layout exceeds 128 levels");
+  const o = node.options;
+  if (o.width !== undefined) w = Math.min(w, uint(o.width,"width"));
+  if (o.height !== undefined) h = Math.min(h, uint(o.height,"height"));
+  if (!w || !h) return;
+  if (ctx.trace) ctx.trace.push({ kind: node.kind, id: o.id, depth, x, y, width: w, height: h });
+  if (node.kind === "spacer") return;
+  const theme = palette(parent.theme, o.theme);
+  const style = { fg: o.fg ?? o.theme?.fg ?? parent.style.fg,
+                  bg: o.bg ?? o.theme?.bg ?? parent.style.bg,
+                  attrs: o.attrs ?? o.theme?.attrs ?? parent.style.attrs };
+  const rec = { node, x, y, w, h, style, theme, disabled: !!(parent.disabled || o.disabled),
+    fill: parent.style.bg !== style.bg || o.bg !== undefined || o.theme?.bg !== undefined,
+    parentDialog: parent.node?.kind === "modal" ? parent : parent.parentDialog };
+  if (ctx.records) {
+    rec.parentIndex = parent.index;
+    rec.index = ctx.records.push(rec) - 1;
+  } else if (!ctx.trace) paint(ctx.ui, rec, false);
+  if (["text", "button", "progress", "view"].includes(node.kind)) return;
+
+  if (node.kind === "box" || node.kind === "modal") {
+    x++; y++; w -= 2; h -= 2;
+  }
+  const px = uint(o.paddingX ?? o.padding ?? 0, "paddingX");
+  const py = uint(o.paddingY ?? o.padding ?? 0, "paddingY");
+  x += px; y += py; w -= px * 2; h -= py * 2;
+  if (w <= 0 || h <= 0) return;
+  const place = (child, dx, dy, dw, dh) => {
+    const width = Math.min(w - dx, dw), height = Math.min(h - dy, dh);
+    if (width > 0 && height > 0) visit(ctx, child, x + dx, y + dy, width, height, rec, depth + 1);
+  };
+  const gap = uint(o.gap ?? 0, "gap");
+  switch (node.kind) {
+    case "stack":
+      for (const child of node.children) {
+        const co = child.options;
+        const center = child.kind === "modal";
+        const cw = Math.min(w, uint(co.width ?? (center ? 52 : w), "width"));
+        const ch = Math.min(h, uint(co.height ?? (center ? 9 : h), "height"));
+        const dx = uint(co.x ?? (center ? Math.floor((w - cw) / 2) : 0), "x");
+        const dy = uint(co.y ?? (center ? Math.floor((h - ch) / 2) : 0), "y");
+        place(child, dx, dy, cw, ch);
+      }
+      break;
+    case "virtual": {
+      const count = uint(o.count, "count"), rows = Math.min(count, h);
+      const view = o.viewport;
+      if (view && !(view instanceof Viewport)) throw new TypeError("Expected a Viewport");
+      // Inspecting a different size never changes the real scroll position.
+      let first = Math.min(count - rows, uint(o.first ?? 0, "first"));
+      let selected = -1;
+      if (view) {
+        if (!ctx.trace) view.fit(count, h);
+        selected = Math.min(view.selected, count - 1);
+        first = Math.max(0, Math.min(count - rows, selected, Math.max(view.first, selected - h + 1)));
+      }
+      for (let i = 0; i < rows; i++)
+        place(node.item(first + i, first + i === selected, w), 0, i, w, 1);
+      break;
+    }
+    case "grid": {
+      const min = uint(o.minColumnWidth ?? 1, "minColumnWidth");
+      const max = uint(o.columns ?? (o.minColumnWidth === undefined ? 1 : 8192), "columns", 8192);
+      if (!min || !max) throw new RangeError("Grid sizes must be positive");
+      const cols = Math.min(max, Math.max(1, Math.floor((w + gap) / (min + gap))));
+      const rows = Math.ceil(node.children.length / cols);
+      if (!rows) break;
+      const freeW = w - (cols - 1) * gap;
+      const freeH = Math.max(rows, h - (rows - 1) * gap);
+      const rowH = o.rowHeight === undefined ? undefined : uint(o.rowHeight, "rowHeight");
+      if (rowH === 0) throw new RangeError("rowHeight must be positive");
+      for (let i = 0; i < node.children.length; i++) {
+        const r = Math.floor(i / cols), c = i % cols;
+        const top = rowH ? rowH * r : Math.floor(freeH * r / rows);
+        const dy = top + gap * r;
+        if (dy >= h) break;
+        const left = Math.floor(freeW * c / cols);
+        place(node.children[i], left + gap * c, dy,
+          Math.floor(freeW * (c + 1) / cols) - left, rowH ?? Math.floor(freeH * (r + 1) / rows) - top);
+      }
+      break;
+    }
+    case "row": case "column": case "box": case "modal":
+      flexLayout(ctx.ui, node, w, h, gap, place);
+      break;
+    default: throw new TypeError("Unsupported layout node");
+  }
+}
+
+// A basis reserves cells before flex distribution. A wrapped line receives
+// its own free space and independent weight sum, including the final line.
+function flexLayout(ui, node, w, h, gap, place) {
+  const o = node.options, horizontal = node.kind === "row";
+  const main = horizontal ? w : h, cross = horizontal ? h : w;
+  const lineGap = uint(o.lineGap ?? gap, "lineGap");
+  const lineSize = o.lineSize === undefined ? undefined : uint(o.lineSize, "lineSize");
+  if (lineSize === 0) throw new RangeError("lineSize must be positive");
+  const line = [];
+  let used = 0, weight = 0, extent = 1, offset = 0;
+  function flush() {
+    let free = Math.max(0, main - used), pos = 0;
+    if (!weight && o.justify === "center") pos = Math.floor(free / 2);
+    if (!weight && o.justify === "end") pos = free;
+    const size = o.wrap ? lineSize ?? extent : cross;
+    for (const item of line) {
+      if (pos >= main) break;
+      const add = item.flex ? Math.floor(free * item.flex / weight) : 0;
+      weight -= item.flex;
+      free -= add;
+      const n = Math.min(main - pos, item.base + add);
+      const available = Math.min(size, cross - offset);
+      const depth = Math.min(available, item.cross ?? available);
+      const room = available - depth;
+      const delta = o.alignItems === "center" ? Math.floor(room / 2) : o.alignItems === "end" ? room : 0;
+      const at = offset + delta;
+      if (horizontal) place(item.child, pos, at, n, depth);
+      else place(item.child, at, pos, depth, n);
+      pos += n + gap;
+    }
+    offset += size + lineGap;
+    line.length = used = weight = 0;
+    extent = 1;
+  }
+  for (const child of node.children) {
+    const co = child.options;
+    const fixed = horizontal ? co.width : co.height;
+    let base = fixed ?? co.basis;
+    const label = child.kind === "text" || child.kind === "button";
+    if (base === undefined && (o.wrap || co.flex === undefined)) {
+      if (label) base = horizontal ? ui.measure(child.value) + (child.kind === "button" ? 2 : 0) : 1;
+      else if (!horizontal && child.kind === "progress") base = 1;
+    }
+    const flex = fixed === undefined ? uint(co.flex ?? (base === undefined ? 1 : 0), "flex", 65535) : 0;
+    base = uint(base ?? 0, "basis");
+    if (o.wrap && line.length && used + gap + base > main) {
+      flush();
+      if (offset >= cross) return;
+    }
+    let other = horizontal ? co.height : co.width;
+    if (other !== undefined) other = uint(other, "cross size");
+    else if (o.wrap && !horizontal && label && lineSize === undefined) other = ui.measure(child.value) + (child.kind === "button" ? 2 : 0);
+    extent = Math.max(extent, other ?? 1);
+    used += base + (line.length ? gap : 0);
+    weight += flex;
+    line.push({ child, base, flex, cross: other });
+  }
+  if (line.length) flush();
+}

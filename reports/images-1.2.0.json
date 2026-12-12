@@ -1,0 +1,236 @@
+{
+  "version": "1.2.0",
+  "environment": {
+    "node": "v24.24.0",
+    "platform": "linux",
+    "arch": "x64",
+    "zlib": "1.4-02826db"
+  },
+  "input": {
+    "kind": "local PNG",
+    "bytes": 41410,
+    "width": 800,
+    "height": 480,
+    "sha256": "ebeaa70571026cc7e00b3890e3a26b0bda8f36d87ac8162072a32c423e819d7a"
+  },
+  "setup": {
+    "width": 800,
+    "height": 480,
+    "cols": 80,
+    "rows": 24,
+    "textSteps": 1000,
+    "edits": 100,
+    "badgePixels": [
+      18,
+      8
+    ]
+  },
+  "notes": [
+    "One fresh process per case. RSS includes Node, Wasm, workers, output buffers and allocator overhead.",
+    "Counting sink only. No terminal parsing, screen rendering or network I/O. Timings are one run.",
+    "First and partial timings include image encoding and dispatch. Text-only includes the ANSI grid update.",
+    "fullFrame encodes only first and changed images with PixelSurface.kitty. No idle baseline is assumed.",
+    "rawTiles and compressed use KittyPresenter. The latter attempts async zlib level 1 per eligible tile.",
+    "ImageDeck reuses one PNG under unique IDs, then holds three thumbnails while the text changes.",
+    "Heartbeat measures intervals between scheduled ANSI updates during worker decoding, excluding the terminal."
+  ],
+  "fullFrame": {
+    "decodeMs": 19.2221,
+    "first": {
+      "tiles": 1,
+      "sent": 1,
+      "compressed": 0,
+      "bytes": 1540923,
+      "elapsedMs": 8.9732
+    },
+    "textOnly": null,
+    "partial": {
+      "count": 100,
+      "totalMs": 212.5579,
+      "medianMs": 1.4678,
+      "p95Ms": 5.4886,
+      "bytes": 154092300,
+      "compressed": 0,
+      "meanBytes": 1540923,
+      "combinedFirstAndEditsBytes": 155633223
+    },
+    "cleanupBytes": 30,
+    "memory": {
+      "startRssBytes": 39915520,
+      "endRssBytes": 126910464,
+      "peakRssKiB": 125456
+    }
+  },
+  "rawTiles": {
+    "decodeMs": 8.8053,
+    "first": {
+      "tiles": 24,
+      "sent": 24,
+      "deleted": 0,
+      "compressed": 0,
+      "bytes": 1542515,
+      "elapsedMs": 6.0772
+    },
+    "textOnly": {
+      "steps": 1000,
+      "textBytes": 66874,
+      "imageBytes": 0,
+      "elapsedMs": 37.0861
+    },
+    "partial": {
+      "count": 100,
+      "totalMs": 22.0192,
+      "medianMs": 0.1578,
+      "p95Ms": 0.3761,
+      "bytes": 6427360,
+      "compressed": 0,
+      "meanBytes": 64273.6,
+      "combinedFirstAndEditsBytes": 7969875
+    },
+    "cleanupBytes": 720,
+    "memory": {
+      "startRssBytes": 39788544,
+      "endRssBytes": 68079616,
+      "peakRssKiB": 66484
+    }
+  },
+  "compressed": {
+    "decodeMs": 16.8337,
+    "first": {
+      "tiles": 24,
+      "sent": 24,
+      "deleted": 0,
+      "compressed": 24,
+      "bytes": 63156,
+      "elapsedMs": 17.3327
+    },
+    "textOnly": {
+      "steps": 1000,
+      "textBytes": 66874,
+      "imageBytes": 0,
+      "elapsedMs": 44.8455
+    },
+    "partial": {
+      "count": 100,
+      "totalMs": 60.1624,
+      "medianMs": 0.4155,
+      "p95Ms": 1.0824,
+      "bytes": 262508,
+      "compressed": 100,
+      "meanBytes": 2625.08,
+      "combinedFirstAndEditsBytes": 325664
+    },
+    "cleanupBytes": 720,
+    "memory": {
+      "startRssBytes": 40181760,
+      "endRssBytes": 63877120,
+      "peakRssKiB": 62380
+    }
+  },
+  "imageDeck": {
+    "limits": {
+      "mode": "kitty",
+      "maxWidth": 400,
+      "maxHeight": 240,
+      "maxBytes": 1152000,
+      "maxEntries": 6,
+      "compression": true,
+      "maxVisible": 3
+    },
+    "thumbnail": {
+      "width": 400,
+      "height": 240,
+      "bytes": 288000
+    },
+    "sequential": {
+      "count": 1024,
+      "totalMs": 8384.4196,
+      "medianMs": 7.6837,
+      "p95Ms": 10.9472,
+      "coldWorkerMs": 62.4284,
+      "rss": [
+        {
+          "loads": 128,
+          "rssBytes": 70828032
+        },
+        {
+          "loads": 256,
+          "rssBytes": 71876608
+        },
+        {
+          "loads": 384,
+          "rssBytes": 72794112
+        },
+        {
+          "loads": 512,
+          "rssBytes": 73842688
+        },
+        {
+          "loads": 640,
+          "rssBytes": 73842688
+        },
+        {
+          "loads": 768,
+          "rssBytes": 73842688
+        },
+        {
+          "loads": 896,
+          "rssBytes": 74235904
+        },
+        {
+          "loads": 1024,
+          "rssBytes": 73109504
+        }
+      ],
+      "heartbeat": {
+        "periodMs": 16,
+        "textBytes": 39517,
+        "intervals": {
+          "count": 516,
+          "totalMs": 8393.083,
+          "medianMs": 16.1832,
+          "p95Ms": 17.0076
+        },
+        "maxIntervalMs": 24.4298
+      },
+      "evictions": 1020,
+      "superseded": 0,
+      "decoded": 1024,
+      "reused": 0,
+      "sent": 0,
+      "bytes": 0,
+      "entries": 4,
+      "cachedBytes": 1152000,
+      "pending": 0
+    },
+    "burst": {
+      "submitted": 128,
+      "accepted": 2,
+      "superseded": 126,
+      "elapsedMs": 15.3282,
+      "newestPresent": true
+    },
+    "peakEntries": 4,
+    "peakCachedBytes": 1152000,
+    "peakPending": 2,
+    "visible": 3,
+    "first": {
+      "sent": 18,
+      "deleted": 0,
+      "bytes": 104607,
+      "compressed": 18
+    },
+    "textOnly": {
+      "steps": 1000,
+      "textBytes": 76674,
+      "imageBytes": 0,
+      "elapsedMs": 8.2042
+    },
+    "cleanupBytes": 540,
+    "memory": {
+      "startRssBytes": 40046592,
+      "endRssBytes": 70012928,
+      "peakRssKiB": 75108
+    }
+  }
+}

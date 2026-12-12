@@ -1,0 +1,234 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { LineEditor, copyText, osc52 } from "tidal-kit/line-editor";
+import { Tidal } from "./index.js";
+
+const key = (code, opts = {}) => ({ type: "key", code, text: "", ...opts });
+const ctrl = (text, shift = false) => key("char", { text, ctrl: true, shift });
+const paste = (text, truncated = false) => ({ type: "paste", text, truncated });
+const click = (x, y = 1, kind = "press") => ({ type: "mouse", kind, button: "left", x, y });
+const decode = bytes => new TextDecoder().decode(bytes);
+
+test("committed IME text, Japanese kana and emoji are edited at grapheme anchors", () => {
+  const editor = new LineEditor();
+  const units = ["変", "換", "か\u3099", "ｶﾞ", "葛\u{e0100}", "🇯🇵", "🧑🏾‍🤝‍🧑🏻", "👩‍👩‍👧‍👦"];
+  assert.ok(editor.handle(key("char", { text: units.join("") })));
+  assert.equal(editor.cursor, editor.value.length);
+  for (const expected of units.reverse()) {
+    assert.ok(editor.handle(key("left", { shift: true })));
+    assert.equal(editor.selectedText, expected);
+    editor.handle(key("backspace"));
+    assert.equal(editor.cursor, editor.anchor);
+  }
+  assert.equal(editor.value, "");
+  editor.value = "👩👩";
+  editor.select(2);
+  assert.ok(editor.insert("\u200d"));
+  assert.equal(editor.cursor, 5);
+  for (const offset of [1, 2, 3, 4, 6, -1, 1.5]) assert.throws(() => editor.select(offset), RangeError);
+  assert.equal(editor.cursor, 5);
+  editor.handle(key("left"));
+  assert.equal(editor.cursor, 0);
+  editor.handle(key("delete"));
+  assert.equal(editor.value, "");
+});
+
+test("byte limit, invalid controls and truncated paste preserve selection and undo state", () => {
+  const ed = new LineEditor({ value: "大阪A", maxBytes: 7 });
+  ed.select(2, 1);
+  for (const [event, issue] of [
+    [paste("東京"), "too_long"], [paste("a", true), "truncated"],
+    [paste("\x1b"), "control"], [paste("\x9b"), "control"],
+    [paste("\uDC00"), "unicode"], [key("char", { text: "\uD800" }), "unicode"],
+  ]) {
+    assert.ok(ed.handle(event));
+    assert.equal(ed.lastError, issue);
+    assert.equal(ed.value, "大阪A");
+    assert.equal(ed.selectedText, "阪");
+    assert.equal(ed.undo(), false);
+  }
+  assert.equal(ed.insert("\n"), false);
+  assert.equal(ed.insert("京"), true);
+  assert.equal(ed.value, "大京A");
+  assert.equal(ed.lastError, null);
+  assert.throws(() => { ed.value = "👩‍👩‍👧‍👦"; }, RangeError);
+  assert.equal(ed.value, "大京A");
+  ed.selectAll();
+  ed.handle(paste("a\r\nb\tc\nz"));
+  assert.equal(ed.value, "a b c z");
+  ed.selectAll();
+  ed.handle(paste(""));
+  assert.equal(ed.selectedText, "a b c z");
+  for (const maxBytes of [-1, 0, 1.1, Infinity, 65537]) assert.throws(() => new LineEditor({ maxBytes }));
+  assert.throws(() => new LineEditor({ historyLimit: 257 }));
+  assert.throws(() => new LineEditor({ value: 42 }), TypeError);
+});
+
+test("undo and redo restore oriented selections, honor bounds and invalidate branches", () => {
+  const ed = new LineEditor({ value: "a海b", historyLimit: 2 });
+  ed.select(2, 1);
+  ed.insert("猫");
+  ed.handle(ctrl("z"));
+  assert.deepEqual([ed.value, ed.anchor, ed.cursor], ["a海b", 2, 1]);
+  ed.handle(ctrl("y"));
+  assert.equal(ed.value, "a猫b");
+  ed.undo();
+  ed.handle(ctrl("z", true));
+  assert.equal(ed.value, "a猫b");
+  ed.insert("A");
+  ed.insert("B");
+  assert.ok(ed.undo());
+  assert.ok(ed.undo());
+  assert.equal(ed.value, "a猫b");
+  assert.equal(ed.undo(), false);
+  ed.insert("X");
+  assert.equal(ed.redo(), false);
+  ed.value = "reset";
+  assert.equal(ed.undo(), false);
+  const noHistory = new LineEditor({ historyLimit: 0 });
+  noHistory.insert("a");
+  assert.equal(noHistory.undo(), false);
+});
+
+test("event ownership, word editing, extension and selection collapse", () => {
+  const ed = new LineEditor({ value: "one two" });
+  for (const e of [key("escape"), key("enter"), key("tab"), key("up"), ctrl("c"), key("char", { text: "s", alt: true })])
+    assert.equal(ed.handle(e), false);
+  ed.handle(key("left", { ctrl: true, shift: true }));
+  assert.equal(ed.selectedText, "two");
+  ed.handle(key("right"));
+  assert.equal(ed.cursor, 7);
+  ed.handle(ctrl("w"));
+  assert.equal(ed.value, "one ");
+  ed.handle(ctrl("a"));
+  assert.equal(ed.selectedText, "one ");
+  ed.handle(key("left"));
+  assert.equal(ed.cursor, 0);
+  ed.handle(key("right", { ctrl: true }));
+  assert.equal(ed.cursor, 3);
+  ed.handle(key("home", { shift: true }));
+  assert.equal(ed.selectedText, "one");
+  ed.handle(key("end"));
+  assert.equal(ed.selectedText, "");
+  assert.equal(ed.cursor, 4);
+});
+
+function screen(t) {
+  const ui = { width: 14, height: 3 };
+  const host = Tidal.create(ui.width, ui.height);
+  return host.then(real => {
+    t.after(() => real.destroy());
+    const draws = [];
+    Object.assign(ui, {
+      draws, real, measure: s => real.measure(s),
+      fill: (...args) => real.fill(...args),
+      text(x, y, s, options) {
+        const width = real.measure(s);
+        assert.equal(options.maxWidth, width);
+        assert.ok(x >= 0 && x + width <= ui.width && y >= 0 && y < ui.height);
+        draws.push({ x, y, s, ...options });
+        return real.text(x, y, s, options);
+      },
+    });
+    return ui;
+  });
+}
+
+test("draw clips by cell, keeps caret visible and preserves zero-output idle frames", async t => {
+  const ui = await screen(t);
+  const ed = new LineEditor({ value: "abcか\u3099🌊" });
+  const view = { x: 2, y: 1, width: 5 };
+  ed.draw(ui, view);
+  assert.deepEqual(ui.draws.map(d => [d.x, d.s]), [[2, "か\u3099🌊"], [6, " "]]);
+  assert.equal(ui.draws[1].attrs, 16);
+  assert.ok(decode(ui.real.render()).includes("か\u3099🌊"));
+  ed.draw(ui, view);
+  assert.equal(ui.real.render().length, 0);
+  ed.select(5, 7);
+  ui.draws.length = 0;
+  ed.draw(ui, { ...view, selectionBg: 0x101010 });
+  assert.equal(ui.draws.find(d => d.s === "🌊").bg, 0x101010);
+  ed.select(5);
+  ui.draws.length = 0;
+  ed.draw(ui, { ...view, x: 13, cursorFg: 0xff0000 });
+  assert.deepEqual(ui.draws.map(d => [d.x, d.s, d.fg]), [[13, " ", 0xff0000]]);
+  ed.value = "";
+  ui.draws.length = 0;
+  ed.draw(ui, { ...view, focused: false, placeholder: "検索" });
+  assert.equal(ui.draws[0].s, "検索");
+  assert.equal(ui.draws[0].fg, 0x858894);
+  assert.throws(() => ed.draw(ui, { placeholder: "bad\x1b" }));
+  ed.draw(ui, { width: 0 });
+  ed.draw(ui, { x: 14 });
+  ed.draw(ui, { y: 3 });
+  assert.equal(ui.draws.length, 1);
+});
+
+test("pointer selection uses the last drawn row and aligns clicks to wide glyphs", async t => {
+  const ui = await screen(t);
+  const ed = new LineEditor({ value: "a海🐟b" });
+  assert.equal(ed.handle(click(2)), false);
+  ed.draw(ui, { x: 2, y: 1, width: 8 });
+  assert.equal(ed.handle(click(2, 0)), false);
+  assert.equal(ed.handle(click(3)), true);
+  assert.equal(ed.cursor, 1);
+  ed.handle(click(6, 1, "move"));
+  assert.equal(ed.selectedText, "海🐟");
+  assert.equal(ed.handle(click(6, 1, "release")), true);
+  assert.equal(ed.handle(click(8, 1, "move")), false);
+  ed.handle(click(4));
+  assert.equal(ed.cursor, 2);
+  ed.handle(click(12, 1, "move"));
+  assert.equal(ed.selectedText, "🐟b");
+  ed.handle({ type: "focus", focused: false });
+  assert.equal(ed.handle(click(4, 1, "move")), false);
+  ed.value = "";
+  ed.draw(ui, { x: 2, y: 1, width: 4, placeholder: "検索" });
+  assert.ok(ed.handle(click(4)));
+  assert.equal(ed.cursor, 0);
+});
+
+test("clipboard requires an explicit destination, bounded UTF-8 and no raw commands", async () => {
+  const sample = "a\t大阪\n🌊";
+  let sent;
+  await copyText(sample, async s => { sent = s; });
+  assert.equal(sent, sample);
+  assert.equal(decode(osc52(sample)), "\x1b]52;c;" + Buffer.from(sample).toString("base64") + "\x1b\\");
+  await assert.rejects(copyText("ok"), TypeError);
+  await assert.rejects(copyText("ok", () => { throw Error("offline"); }), /offline/);
+  for (const invalid of ["", "\uD800", "a\x1bb", "a\x9b", "🐟".repeat(4097)]) {
+    assert.throws(() => osc52(invalid), RangeError);
+    await assert.rejects(copyText(invalid, () => { sent = "changed"; }), RangeError);
+  }
+  assert.equal(sent, sample);
+  assert.ok(osc52("🐟".repeat(4096)).length);
+});
+
+test("mixed grapheme edits retain valid indices and measured cell positions", async t => {
+  const ed = new LineEditor({ value: "👩‍🇿", maxBytes: 64 });
+  const ui = await screen(t);
+  ed.draw(ui, { width: 10 });
+  const segments = new Intl.Segmenter();
+  const input = ["こ", "\u3099", "ｶ", "ﾞ", "🇿", "a", " ", "\u200d", "👩", "🏻", "🧑‍🤝‍🧑", "#", "\ufe0f", "\u20e3"];
+  let seed = 0x25e1;
+  function random(n) {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return (seed >>> 8) % n;
+  }
+  for (let i = 0; i < 1200; i++) {
+    const op = random(16);
+    if (op < 8) ed.insert(input[random(input.length)]);
+    else if (op < 9) ed.undo();
+    else if (op < 10) ed.redo();
+    else if (op < 11) ed.handle(click(random(12)));
+    else ed.handle(key(["left", "right", "home", "end", "backspace", "delete"][random(6)],
+      { ctrl: !!random(2), shift: !!random(2) }));
+    const parts = segments.segment(ed.value);
+    for (const offset of [ed.anchor, ed.cursor]) {
+      if (offset !== ed.value.length) assert.equal(parts.containing(offset).index, offset);
+    }
+    ui.draws.length = 0;
+    ed.draw(ui, { x: 1, y: 1, width: random(12) + 1, focused: !!random(2) });
+    ui.real.render();
+  }
+});

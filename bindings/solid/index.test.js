@@ -1,0 +1,207 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { Tidal } from "tidal-kit";
+import { SessionView } from "tidal-kit/session";
+import { ImageDeck } from "tidal-kit/attachments";
+import {
+  batch, button, createEffect, createMemo, createSignal, modal, mount, onCleanup,
+  render, row, stack, text, view, virtualList,
+} from "tidal-kit-solid";
+
+const key = code => ({ type: "key", code, text: "", alt: false, ctrl: false, shift: false });
+
+async function surface(t) {
+  const ui = await Tidal.create(48, 9);
+  const snapshot = () => {
+    ui.invalidate();
+    return new TextDecoder().decode(ui.render()).replace(/\x1b\[[0-9;]*[Hm]/g, "");
+  };
+  let root;
+  t.after(() => {
+    try { root?.dispose(); } finally { ui.destroy(); }
+  });
+  return { ui, snapshot, attach: (view, controls) => root = mount(ui, view, controls) };
+}
+
+test("external signals coalesce, effects run and unmount releases listeners", async t => {
+  const { ui, snapshot, attach } = await surface(t);
+  let redraws = 0, calls = 0;
+  const values = [], cleanups = [];
+  const [count, set] = createSignal(1);
+  const root = attach(({ onInput }) => {
+    const double = createMemo(() => count() * 2);
+    createEffect(() => {
+      const n = double();
+      values.push(n);
+      onCleanup(() => cleanups.push(n));
+    });
+    onInput(() => set(n => n + 1));
+    return () => { calls++; return text("潮位 " + double()); };
+  }, { redraw: () => redraws++ });
+  assert.match(snapshot(), /潮位 2/);
+  await Promise.resolve();
+  batch(() => { set(2); set(3); });
+  set(4);
+  assert.equal(redraws, 1);
+  root.draw();
+  assert.match(snapshot(), /潮位 8/);
+  root.draw();
+  assert.equal(ui.render().length, 0);
+  assert.equal(calls, 2);
+  root.dispatch(key("up"));
+  root.draw();
+  assert.match(snapshot(), /潮位 10/);
+  root.dispose();
+  root.dispose();
+  set(6);
+  assert.equal(redraws, 2);
+  assert.deepEqual(values, [2, 6, 8, 10]);
+  assert.deepEqual(cleanups, values);
+  assert.throws(() => root.dispatch(key("up")), /disposed/);
+  assert.equal(ui.measure("潮"), 2);
+});
+
+test("dependency changes, size and frame are reactive", async t => {
+  const { ui, snapshot, attach } = await surface(t);
+  const [enabled, toggle] = createSignal(false);
+  const [count, set] = createSignal(1);
+  let updates = 0;
+  const root = attach(({ size, frame }) => () =>
+    text(`${size().width} / ${enabled() ? count() + frame().time : "off"}`),
+  { redraw: () => updates++ });
+  set(10);
+  root.draw({ time: 2, delta: 2 });
+  assert.equal(updates, 0);
+  assert.match(snapshot(), /48 \/ off/);
+  toggle(true);
+  ui.resize(26, 5);
+  root.draw();
+  assert.match(snapshot(), /26 \/ 12/);
+  root.draw({ time: 3, delta: 1 });
+  assert.match(snapshot(), /26 \/ 13/);
+  toggle(false);
+  root.draw();
+  set(5);
+  assert.equal(updates, 2);
+});
+
+test("buttons, mouse, modal isolation and dismissal before the next frame", async t => {
+  const { attach, snapshot } = await surface(t);
+  const events = [];
+  const root = attach(({ onInput }) => {
+    const [open, show] = createSignal(false);
+    onInput(e => events.push(e.code));
+    return () => stack({},
+      row({}, button("A", { id: "a", onActivate: () => events.push("a") }),
+        button("Open", { id: "b", onActivate: () => show(true) })),
+      ...(open() ? [modal({ id: "pop", width: 18, height: 4, onDismiss: () => show(false) },
+        button("Inside", { id: "c", onActivate: () => events.push("c") }))] : []));
+  });
+  root.dispatch(key("tab"));
+  root.dispatch(key("enter"));
+  root.dispatch(key("enter"));
+  root.dispatch(key("left"));
+  root.draw();
+  assert.match(snapshot(), /Inside/);
+  assert.deepEqual(events, []); // No activation before the first modal paint.
+  root.dispatch(key("enter"));
+  root.dispatch(key("escape"));
+  const press = { type: "mouse", kind: "press", button: "left", x: 0, y: 0 };
+  root.dispatch(press);
+  assert.deepEqual(events, ["c"]); // No click through the closing modal.
+  root.draw();
+  assert.doesNotMatch(snapshot(), /Inside/);
+  root.dispatch(key("right"));
+  root.dispatch(press);
+  assert.deepEqual(events, ["c", "right", "a"]);
+});
+
+test("virtual rows track lazy reads and pasted text stays data", async t => {
+  const { attach, snapshot } = await surface(t);
+  let calls = 0, redraws = 0;
+  const root = attach(({ onInput }) => {
+    const [prefix, set] = createSignal("row");
+    onInput(e => { if (e.type === "paste") set(e.text); });
+    return () => virtualList({ first: 999990, count: 1_000_000 }, i => {
+      calls++;
+      return text(prefix() + i);
+    });
+  }, { redraw: () => redraws++ });
+  assert.equal(calls, 9);
+  assert.match(snapshot(), /row999998/);
+  root.dispatch({ type: "paste", text: "q\x1b]X\x07", truncated: false });
+  assert.equal(redraws, 1);
+  root.draw();
+  assert.match(snapshot(), /q�\]X�999990/);
+});
+
+test("setup and initial draw failures dispose the owner", async t => {
+  const { ui } = await surface(t);
+  let released = 0;
+  for (const broken of [true, false]) {
+    assert.throws(() => mount(ui, () => {
+      onCleanup(() => { released++; });
+      if (broken) throw new Error("bad setup");
+      return () => { throw new Error("bad view"); };
+    }), /bad/);
+  }
+  assert.equal(released, 2);
+});
+
+test("disabled foreground and pending replacement block activation", async t => {
+  const { attach, snapshot } = await surface(t);
+  let ran = 0;
+  const [waiting, set] = createSignal(false);
+  const root = attach(() => () => stack({},
+    button("Run job", { id: "run", onActivate: () => ran++ }),
+    ...(waiting() ? [button("Waiting", { id: "wait", disabled: true })] : [])));
+  set(true);
+  root.dispatch(key("enter"));
+  root.draw();
+  const frame = snapshot();
+  assert.match(frame, /Waiting/);
+  assert.doesNotMatch(frame, /Run job/);
+  root.dispatch({ type: "mouse", kind: "press", button: "left", x: 18, y: 4 });
+  root.dispatch(key("enter"));
+  root.dispatch(key("tab"));
+  root.dispatch({ ...key("char"), text: " " });
+  assert.equal(ran, 0);
+});
+
+test("view tracks painter reads and keeps SessionView placements across idle frames", async t => {
+  const { ui, attach, snapshot } = await surface(t);
+  ui.resize(120, 18);
+  const deck = await ImageDeck.create({ mode: "kitty", maxVisible: 1 });
+  t.after(() => deck.destroy());
+  deck.putRGB("1", 1, 1, Uint8Array.of(20, 50, 100));
+  const session = new SessionView(undefined, { deck });
+  session.transcript.push({ text: "embedded session", image: 1 });
+  const [title, set] = createSignal("Header");
+  let redraws = 0;
+  const first = view((screen, b) => screen.text(b.x, b.y, title(), { maxWidth: b.width }), { height: 1 });
+  deck.begin();
+  const root = attach(() => () => stack({}, first, view(session, { id: "log", y: 1 })),
+    { redraw: () => redraws++ });
+  deck.prepare(ui);
+  assert.match(snapshot(), /Header.*embedded session/);
+  assert.ok((await deck.present(async () => {})).sent > 0);
+  set("Updated");
+  assert.equal(redraws, 1);
+  for (let i = 0; i < 2; i++) {
+    deck.begin();
+    root.draw();
+    deck.prepare(ui);
+    assert.match(snapshot(), /Updated.*embedded session/);
+    const next = await deck.present(async () => {});
+    assert.equal(next.deleted, 0);
+    assert.equal(next.sent, 0);
+  }
+  root.dispatch(key("home"));
+  assert.equal(session.following, false);
+  root.dispatch(key("end"));
+  assert.equal(session.following, true);
+});
+
+test("a pre-aborted render skips Solid setup", async () => {
+  await render(() => assert.fail(), { signal: AbortSignal.abort(), interruptPaste: true });
+});

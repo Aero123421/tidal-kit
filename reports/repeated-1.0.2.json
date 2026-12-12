@@ -1,0 +1,14 @@
+{
+  "version": "1.0.2",
+  "node": "v24.24.0",
+  "platform": "linux",
+  "arch": "x64",
+  "fixtureBytes": 668657,
+  "firstImageBytes": 928869,
+  "repeatedFrames": 60,
+  "repeatedImageBytes": 0,
+  "decoded": 61,
+  "reused": 0,
+  "medianMs": 27.0033,
+  "p95Ms": 28.2449
+}

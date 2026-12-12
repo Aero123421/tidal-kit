@@ -1,0 +1,105 @@
+#!/bin/sh
+# Use npm_config_offline=true if the peers exist in npm's local cache.
+set -eu
+cd "$(dirname "$0")/.."
+root=$PWD
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+for name in js react solid; do
+  (cd "bindings/$name" && npm pack --ignore-scripts --silent --pack-destination "$tmp")
+done
+cd "$tmp"
+printf '%s\n' '{"private":true,"type":"module"}' > package.json
+npm install --no-audit --no-fund --ignore-scripts ./*.tgz react@19.2.3 solid-js@1.9.20 @types/react@19.2.8 typescript@5.9.3
+cp "$root/tests/consumer.mjs" .
+node --test consumer.mjs
+node_modules/.bin/tidal init notebook --embed
+(cd notebook && npm install --offline --ignore-scripts --no-fund --no-audit && npm test)
+if [ "$(uname -s)" = "Linux" ]; then
+  python3 "$root/tests/notebook.py" "$tmp/notebook"
+fi
+node --input-type=module <<'JS'
+import { Tidal } from "tidal-kit";
+import { PixelSurface } from "tidal-kit/pixels";
+import { createRoot, Text } from "tidal-kit-react";
+import { createElement } from "react";
+import { createSignal } from "tidal-kit-solid";
+import assert from "node:assert/strict";
+const pixels = await PixelSurface.create(64, 40);
+pixels.clear(0x101828).mask(Uint8Array.of(255), 1, 1, 0, 0, { color: 0xffaa22 });
+assert.equal(pixels.rgb()[0], 255);
+pixels.destroy();
+const ui = await Tidal.create(48,8);
+const root = createRoot(ui);
+const [label] = createSignal("三日月");
+root.render(createElement(Text, {}, label()));
+assert.match(new TextDecoder().decode(ui.render()), /三日月/);
+assert.equal(ui.render().length, 0);
+root.unmount();
+ui.destroy();
+JS
+cp "$root/bindings/react/counter.tsx" react-demo.tsx
+cp "$root/bindings/solid/counter.ts" solid-demo.ts
+sed 's#../bindings/js/index.js#tidal-kit#g' "$root/examples/counter.mts" > core-demo.mts
+echo 'import { PixelSurface } from "tidal-kit/pixels"; (await PixelSurface.create(100, 50)).clear().destroy();' > pixel-demo.mts
+cat >> pixel-demo.mts <<'TS'
+import { ImageDeck } from "tidal-kit/attachments";
+import { KittyPresenter } from "tidal-kit/pixels";
+import type { AppOptions } from "tidal-kit";
+const images = await ImageDeck.create({ mode: "cells" });
+const app: AppOptions = { overlay: images, maxRedrawFps: 30, draw(grid){ images.draw(grid, "A"); } };
+import { SessionView, Transcript } from "tidal-kit/session";
+import { LineEditor, osc52 } from "tidal-kit/line-editor";
+import { MarkdownStream } from "tidal-kit/markdown";
+const transcript = new Transcript({maxEntries: 512});
+transcript.push({id:"1", text:"日本語"});
+transcript.push({id:"1", delta:"テスト"});
+const view = new SessionView(transcript, {deck:images, onCopy:osc52});
+const session: AppOptions = { overlay: images, draw(grid){ view.draw(grid); }, onEvent(e){ view.handle(e); } };
+const line = new LineEditor(), stream = new MarkdownStream();
+const presenter = new KittyPresenter();
+import { view as coreView } from "tidal-kit";
+import { view as solidView } from "tidal-kit-solid";
+import { View } from "tidal-kit-react";
+import { TestScreen } from "tidal-kit/testing";
+import { CaptureStore } from "tidal-kit/captures";
+import type { ImageStats } from "tidal-kit/attachments";
+const captures = new CaptureStore(images);
+const record = {title:"before",...captures.reserve(1)};
+transcript.push(record);
+coreView(view, {id:"session"});
+solidView(view, {id:"session"});
+View({id:"session",painter:view});
+const oldStats: ImageStats = { entries:0,cachedBytes:0,pending:0,evictions:0,superseded:0,decoded:0,sent:0,bytes:0 };
+const labels: Record<import("tidal-kit/attachments").ImageMode, string> = {
+  auto:"自動",cells:"文字",mono:"白黒",kitty:"Kitty",sixel:"SIXEL"
+};
+const reused: number = images.stats.reused;
+const screen = await TestScreen.create({ ...session, width:120, height: 24 });
+screen.press("enter");
+(await screen.render()).rows[0].trim();
+await screen.close();
+await images.destroy();
+TS
+node_modules/.bin/tsc pixel-demo.mts --strict --noEmit --module NodeNext --target ES2022 --jsx react-jsx core-demo.mts react-demo.tsx solid-demo.ts
+node_modules/.bin/tidal doctor
+node_modules/.bin/tidal review --snapshot >agent.ansi
+test -s agent.ansi
+node_modules/.bin/tidal session --dark --snapshot >session.ansi
+grep -aq 'Gallery' session.ansi
+node_modules/.bin/tidal init session --session
+(cd session && npm install --offline --no-audit --no-fund --ignore-scripts && npm test > ../sample.txt)
+grep -aq 'Gallery' sample.txt
+node_modules/.bin/tidal init agent --agent
+(cd agent && npm install --offline --no-audit --no-fund --ignore-scripts && npm test > ../starter.txt)
+node_modules/.bin/tidal init demo
+cd demo
+npm install --offline --no-audit --no-fund --ignore-scripts
+npm test
+cd "$tmp"
+node_modules/.bin/tidal init artwork --pixels
+cd artwork
+npm install --offline --no-audit --no-fund --ignore-scripts
+npm test
+node main.js --frame > preview.ppm
+test "$(wc -c < preview.ppm)" -eq 691215

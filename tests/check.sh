@@ -1,0 +1,20 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/.."
+python3 tests/session.py sh demo.sh
+python3 tests/session.py node bindings/js/demo.js
+python3 bindings/python/test_tidal.py
+case "$(uname -s)/$(uname -m)" in
+ Darwin/arm64) target=macos-arm64 ;;
+  Linux/aarch64|Linux/arm64) target=linux-arm64 ;;
+ Linux/x86_64) target=linux-x64 ;;
+ *) target=other ;;
+esac
+lib=dist/$target/lib
+if [ -f zig-out/lib/libtidal.so ] || [ -f zig-out/lib/libtidal.dylib ]; then lib=zig-out/lib; fi
+scratch=$(mktemp -d)
+trap 'rm -rf "$scratch"' EXIT
+cc -std=c11 -Wall -Wextra -Werror -Iinclude tests/smoke.c -L"$lib" -ltidal -o "$scratch/smoke"
+LD_LIBRARY_PATH="$lib" DYLD_LIBRARY_PATH="$lib" "$scratch/smoke"
+(cd bindings/js; node --test)
+python3 tests/parity.py

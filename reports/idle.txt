@@ -1,0 +1,1 @@
+paused_demo seconds=5.006 output_bytes=0 cpu_ticks=0 ticks_per_sec=100

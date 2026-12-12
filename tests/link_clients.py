@@ -1,0 +1,118 @@
+"""Build real C11 consumers of Tidal's shipped libraries. Runtime checks are opt-in."""
+import argparse
+from hashlib import sha256
+from importlib.util import find_spec
+import json
+import os
+from pathlib import Path
+from platform import machine
+import re
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+
+ROOT = Path(__file__).resolve().parents[1]
+TESTS = ROOT / "tests"
+sys.path.insert(0, str(ROOT / "tools"))
+from verify import host
+
+TARGETS = {
+    "linux-x64": ("x86_64-linux-gnu", "lib/lib{}.so"),
+    "linux-arm64": ("aarch64-linux-gnu", "lib/lib{}.so"),
+    "macos-arm64": ("aarch64-macos", "lib/lib{}.dylib"),
+    "windows-x64": ("x86_64-windows-gnu", "bin/{}.dll"),
+}
+LIBRARIES = ("tidal", "tidal_pixels")
+
+
+def baseline(client):
+    # A reference for every C entry point prevents dead stripping from turning
+    # this into a check of just the two version functions used at runtime.
+    api = (TESTS / "compat.c").read_text(encoding="utf-8")
+    symbols = re.findall(r"^API\((tidal_\w+),", api, flags=re.MULTILINE)
+    if len(symbols) < 51 or len(symbols) != len(set(symbols)):
+        raise ValueError("Incomplete ABI 1 baseline")
+    refs = "\n".join(f"    slot = &check_{name};" for name in symbols)
+    client.write_text(
+        '#include "compat.c"\n'
+        'int main(void) {\n'
+        '    const void *volatile slot;\n' + refs + '\n'
+        '    return !slot || tidal_version() != TIDAL_ABI_VERSION ||\n'
+        '           tidal_pixels_version() != TIDAL_PIXELS_ABI_VERSION;\n'
+        '}\n', encoding="ascii")
+    return len(symbols)
+
+
+def check(target, prefix, execute, zig):
+    triple, pattern = TARGETS[target]
+    windows = target == "windows-x64"
+    dlls = [pattern.format(name) for name in LIBRARIES]
+    imports = [f"lib/{name}.lib" for name in LIBRARIES] if windows else []
+    with TemporaryDirectory(prefix="tidal consumers ") as folder:
+        scratch = Path(folder)
+        hashes = {}
+        for name in ["include/tidal.h", "include/tidal_pixels.h", *dlls, *imports]:
+            data = (prefix / name).read_bytes()
+            if name.startswith("include/") and data != (ROOT / name).read_bytes():
+                raise ValueError(f"Stale header {prefix / name}")
+            hashes[name] = sha256(data).hexdigest()
+            (scratch / Path(name).name).write_bytes(data)
+
+        # Only the copies next to the executables are used. Do not install
+        # anything or add the build tree to the system DLL search path.
+        libs = [Path(name).name for name in (imports or dlls)]
+        count = baseline(scratch / "abi.c")
+        jobs = [("abi", "abi.c", libs),
+                ("grid", TESTS / "smoke.c", libs[:1]),
+                ("pixels", TESTS / "pixel_smoke.c", libs[1:])]
+        if windows:
+            # Zig's GNU Windows linker can also consume PE export tables
+            # directly. A stale import library cannot mask a missing export.
+            jobs.append(("direct", "abi.c", [Path(name).name for name in dlls]))
+
+        for name, source, inputs in jobs:
+            out = scratch / (name + (".exe" if windows else ""))
+            subprocess.run([*zig, "cc", "-target", triple, "-std=c11", "-O2",
+                            "-Werror", "-DCHECK_PNG=1", "-DCHECK_PNG_STATUS=1", "-I.", "-I", TESTS,
+                            source, *inputs, "-o", out], cwd=scratch, check=True, timeout=180)
+            if execute:
+                env = os.environ.copy()
+                if not windows:
+                    key = "DYLD_LIBRARY_PATH" if sys.platform == "darwin" else "LD_LIBRARY_PATH"
+                    env[key] = str(scratch)
+                subprocess.run([out], cwd=scratch, stdin=subprocess.DEVNULL, env=env,
+                               check=True, timeout=30)
+        result = {"target": target, "abi_symbols": count, "linked": [j[0] for j in jobs],
+                  "execution": "native" if execute else "not-run", "sha256": hashes}
+        print(f"PASS {target}, {count} ABI names, {len(jobs)} C clients, "
+              f"execution={result['execution']}", flush=True)
+        return result
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    which = parser.add_mutually_exclusive_group()
+    which.add_argument("--target", choices=TARGETS, help="defaults to the current platform")
+    which.add_argument("--all-targets", action="store_true", help="link all four dist/ targets")
+    parser.add_argument("--prefix", type=Path, help="use a custom build, e.g. zig-out")
+    parser.add_argument("--run", action="store_true", help="also run clients on a matching host")
+    parser.add_argument("--report", type=Path, help="create a new JSON evidence file on success")
+    args = parser.parse_args()
+    if args.all_targets and (args.prefix or args.run):
+        parser.error("--all-targets uses dist/ and cannot be combined with --run or --prefix")
+    if args.run and args.target and args.target != host()[0]:
+        parser.error("--run requires a matching host")
+    targets = list(TARGETS) if args.all_targets else [args.target or host()[0]]
+    zig = [sys.executable, "-m", "ziglang"] if find_spec("ziglang") else ["zig"]
+    version = subprocess.check_output([*zig, "version"], text=True, timeout=15).strip()
+    checks = [check(t, (args.prefix or ROOT / "dist" / t).resolve(), args.run, zig)
+              for t in targets]
+    if args.report:
+        with args.report.open("x", encoding="utf-8") as output:
+            json.dump({"host": [sys.platform, machine()], "zig": version, "checks": checks},
+                      output, indent=2)
+            output.write("\n")
+
+
+if __name__ == "__main__":
+    main()

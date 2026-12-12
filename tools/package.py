@@ -1,0 +1,129 @@
+"""Build a local, deterministic ZIP of already compiled artifacts. Never publishes."""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+from zipfile import ZipFile, ZipInfo, ZIP_DEFLATED
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tools"))
+from zig_package import build as zig_package
+VERSION = json.loads((ROOT / "bindings/js/package.json").read_text())["version"]
+SKIP = {"node_modules", "target", "__pycache__", "zig-out", ".zig-cache", ".verify", ".venv", ".git"}
+APP_NAMES = ("demo", "studio", "hybrid", "gallery", "editor", "monitor", "momus")
+PLATFORMS = {
+    "linux-x64": ("lib/libtidal.so", "lib/libtidal_pixels.so"),
+    "linux-arm64": ("lib/libtidal.so", "lib/libtidal_pixels.so"),
+    "macos-arm64": ("lib/libtidal.dylib", "lib/libtidal_pixels.dylib"),
+    "windows-x64": ("lib/tidal.lib", "bin/tidal.dll", "lib/tidal_pixels.lib", "bin/tidal_pixels.dll"),
+}
+
+
+def collect():
+    names = set(map(Path, ("README.md", "README.en.md", "CHANGELOG.md", "SECURITY.md",
+        "CONTRIBUTING.md", "LICENSE", "NOTICE", "build.zig", "build.zig.zon", "demo.sh",
+        "demo.ps1", ".gitignore", ".gitattributes", "TidalKit.html", "TidalStudio.html", "TidalSession.html")))
+    for tree in ("src", "examples", "bench", "include", "docs", "bindings", "tests",
+                 "starter", "tools", "playground", ".github", "reports"):
+        for root, dirs, files in os.walk(tree):
+            dirs[:] = [d for d in dirs if d not in SKIP]
+            for name in files:
+                file = Path(root, name)
+                if file.suffix in {".pyc", ".o", ".tgz", ".whl", ".tmp"} or name == ".DS_Store":
+                    continue
+                if file.is_symlink():
+                    raise ValueError(f"Unexpected symlink {file}")
+                names.add(file)
+
+    for platform, libs in PLATFORMS.items():
+        base = Path("dist", platform)
+        suffix = ".exe" if platform.startswith("win") else ""
+        names.update(base / "bin" / (app + suffix) for app in APP_NAMES)
+        names.update(base / lib for lib in libs)
+        for file in ("include/tidal.h", "include/tidal_pixels.h"):
+            header = base / file
+            if header.read_bytes() != Path(file).read_bytes():
+                raise ValueError(f"Stale header in {base}")
+            names.add(header)
+
+    names.add(zig_package(Path("dist/zig"), VERSION))
+    # Use only the packages built now. Old files in dist are never bundled.
+    with tempfile.TemporaryDirectory() as temp:
+        dest = Path(temp).resolve()
+        subprocess.run([sys.executable, "bindings/python/build_wheels.py", "--out", temp], check=True)
+        for package in ("js", "react", "solid"):
+            path = Path("bindings", package)
+            info = json.loads((path / "package.json").read_text())
+            if info["version"] != VERSION or info["license"] != "MIT":
+                raise ValueError(f"Inconsistent package metadata in {path}")
+            subprocess.run(["npm", "pack", "--ignore-scripts", "--silent", "--pack-destination",
+                            str(dest)], cwd=path, check=True)
+        for ext, folder in (("whl", "wheels"), ("tgz", "npm")):
+            products = list(dest.glob("*." + ext))
+            if len(products) != (len(PLATFORMS) if ext == "whl" else 3):
+                raise ValueError(f"Unexpected number of {ext} packages")
+            for item in products:
+                target = Path("dist", folder, item.name)
+                target.parent.mkdir(exist_ok=True, parents=True)
+                target.write_bytes(item.read_bytes())
+                names.add(target)
+
+    for file in names:
+        if not file.is_file() or file.is_symlink():
+            raise ValueError(f"Missing or invalid source {file}")
+        if file.suffix == ".md":
+            prose = re.sub(r"^`{3}.*?^`{3}", "", file.read_text(encoding="utf-8"), flags=re.M | re.S)
+            prose = re.sub(r"`[^`\n]*`", "", prose)
+            for link in re.findall(r'\]\(([^)#\n ]+)', prose):
+                if "://" not in link:
+                    ref = (file.parent / link).resolve().relative_to(ROOT)
+                    if ref not in names and not any(ref in p.parents for p in names):
+                        raise ValueError(f"Missing local link from {file} to {ref}")
+    return sorted(names)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--out", type=Path, default=ROOT / "release")
+    out = parser.parse_args().out.resolve()
+    os.chdir(ROOT)
+    out.mkdir(parents=True, exist_ok=True)
+    if f'.version = "{VERSION}"' not in Path("build.zig.zon").read_text():
+        raise ValueError("Version mismatch")
+    subprocess.run([sys.executable, "playground/build.py"], check=True)
+    subprocess.run([sys.executable, "playground/session.py"], check=True)
+    subprocess.run([sys.executable, "playground/studio.py", "--verify"], check=True)
+    for name in ("tidal.wasm", "pixel.wasm"):
+        if Path("bindings/js", name).read_bytes() != Path("zig-out/lib", name).read_bytes():
+            raise ValueError(f"Outdated {name}. Rebuild with sh tools/build_dist.sh")
+    if Path("src/fonts/LICENSE-Inter.txt").read_bytes() != Path("bindings/js/LICENSE-Inter.txt").read_bytes():
+        raise ValueError("Font license mismatch")
+    files = collect()
+    target = out / f"TidalKit-{VERSION}.zip"
+    sums = []
+    with tempfile.TemporaryDirectory(dir=out) as tmp:
+        staged = Path(tmp, "bundle.zip")
+        with ZipFile(staged, "w", compression=ZIP_DEFLATED, compresslevel=9) as z:
+            def add(name, blob, executable=False):
+                record = ZipInfo("tidal-kit/" + name, (2026, 1, 1, 0, 0, 0))
+                record.create_system = 3
+                record.external_attr = (0o100755 if executable else 0o100644) << 16
+                z.writestr(record, blob, compress_type=ZIP_DEFLATED, compresslevel=9)
+            for source in files:
+                data = source.read_bytes()
+                name = source.as_posix()
+                add(name, data, "bin" in source.parts or source.suffix == ".sh" or name == "bindings/js/cli.js")
+                sums.append(f"{hashlib.sha256(data).hexdigest()}  {name}\n")
+            add("SHA256SUMS", "".join(sums).encode())
+        staged.replace(target)
+    print(f"{len(files)} files, {target.stat().st_size} bytes")
+    print(hashlib.sha256(target.read_bytes()).hexdigest(), target.name)
+
+
+if __name__ == "__main__":
+    main()

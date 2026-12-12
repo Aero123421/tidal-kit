@@ -1,0 +1,328 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { Tidal, Attr, box, column, row, text, progress, spacer } from "./index.js";
+
+const utf8 = new TextDecoder("utf-8", { fatal: true });
+
+async function screen(t, w = 40, h = 8, binary) {
+  const ui = await Tidal.create(w, h, binary);
+  t.after(() => ui.destroy());
+  return ui;
+}
+
+test("default module, explicit Wasm and independent screens", async t => {
+  const bytes = await readFile(new URL("./tidal.wasm", import.meta.url));
+  const a = await screen(t);
+  const b = await screen(t, 40, 8, bytes);
+  const c = await screen(t, 40, 8, await WebAssembly.compile(bytes));
+  for (const ui of [a, b, c]) ui.clear(0x123456);
+  a.text(1, 1, "Hello");
+  b.text(1, 1, "Other");
+  c.text(1, 1, "Hello");
+  const first = a.render();
+  assert.deepEqual(first, c.render());
+  assert.notDeepEqual(first, b.render());
+  assert.match(utf8.decode(first), /Hello/);
+  assert.equal(a.render().length, 0);
+  a.invalidate();
+  assert.deepEqual(a.render(), first);
+});
+
+test("Unicode width, cell clipping and text data boundaries", async t => {
+  const ui = await screen(t);
+  for (const [s, n] of [["",0],["ASCII",5],["大阪",4],["e\u0301",1],["🇯🇵",2]])
+    assert.equal(ui.measure(s), n);
+  assert.equal(ui.text(0, 0, "海風", { maxWidth: 3 }), 2);
+  assert.equal(ui.text(39, 0, "海"), 0);
+  assert.equal(ui.text(40, 0, "x"), 0);
+  assert.equal(ui.text(0, 0, "x", { maxWidth: 0 }), 0);
+  ui.text(0, 1, "A\x1b]2;title\x07B\r\n\u202e");
+  const frame = utf8.decode(ui.render());
+  assert.match(frame, /海/);
+  assert.doesNotMatch(frame, /風|\x1b\]|\x07|\u202e/);
+});
+
+test("owned output survives growth, resize, and teardown", async t => {
+  const ui = await screen(t);
+  ui.text(0, 0, "immutable");
+  const saved = ui.render();
+  const copy = saved.slice();
+  assert.equal(ui.measure("x".repeat(1 << 20)), 1 << 20);
+  assert.throws(() => ui.measure("海".repeat(360000)), RangeError);
+  ui.resize(120, 40);
+  assert.equal(ui.width, 120);
+  assert.equal(ui.height, 40);
+  ui.text(100, 1, "resized");
+  assert.match(utf8.decode(ui.render()), /resized/);
+  ui.destroy();
+  assert.deepEqual(saved, copy);
+  assert.throws(() => ui.render(), /closed/);
+  assert.throws(() => ui.measure("x"), /closed/);
+  ui.destroy();
+});
+
+test("declarative tree matches direct drawing, exact flex remainders", async t => {
+  const ui = await screen(t, 26, 5);
+  const manual = await screen(t, 26, 5);
+  const fg = 0xabcdef, bg = 0x181923, border = 0x123456;
+  const tree = box({ fg, bg, border, paddingX: 1 },
+    column({},
+      row({ height: 1, gap: 1 }, text("海"), spacer(), text("X", { attrs: Attr.bold })),
+      row({ height: 1, gap: 1 }, text("alpha", { flex: 1, align: "right" }),
+        text("beta", { flex: 2, align: "center" })),
+      progress(0.625)));
+  ui.draw(tree);
+  manual.panel(0, 0, 26, 5, { fg: border, bg });
+  manual.text(2, 1, "海", { fg, bg });
+  manual.text(23, 1, "X", { fg, bg, attrs: Attr.bold });
+  manual.text(4, 2, "alpha", { fg, bg });
+  manual.text(15, 2, "beta", { fg, bg });
+  manual.progress(2, 3, 22, 0.625, { fg, bg });
+  assert.deepEqual(ui.render(), manual.render());
+  ui.draw(tree);
+  assert.equal(ui.render().length, 0);
+});
+
+test("clipped subtrees, short rows and direct graphics", async t => {
+  const ui = await screen(t, 10, 4);
+  ui.fill(0, 0, 10, 4, ".");
+  ui.draw(row({}, text("abcdef"), text("Z")), { x: 7, y: 0, height: 1 });
+  ui.draw(box({ padding: 2 }, text("never")), { x: 8, y: 1, width: 2, height: 2 });
+  ui.line(0, 12, 17, 15, 0xabcdef);
+  const frame = utf8.decode(ui.render());
+  assert.match(frame, /abc/);
+  assert.doesNotMatch(frame, /def|Z|never/);
+  assert.match(frame, /[\u2801-\u28ff]/u);
+});
+
+test("reject unsupported dimensions and values before coercion", async t => {
+  for (const [w, h] of [[0,1],[-1,2],[1,1.2],[8193,1],[4096,4096]])
+    await assert.rejects(Tidal.create(w, h), RangeError);
+  const ui = await screen(t);
+  assert.throws(() => ui.resize(Infinity, 1), RangeError);
+  assert.throws(() => ui.text(-1, 0, "x"), RangeError);
+  assert.throws(() => ui.fill(0,0,1,1,"two"), TypeError);
+  assert.throws(() => ui.measure(42), TypeError);
+  assert.throws(() => ui.progress(0,0,1,NaN), RangeError);
+  assert.throws(() => ui.clear(0x1000000), RangeError);
+  assert.throws(() => ui.text(0,0,"x",{ attrs: 64 }), RangeError);
+  assert.throws(() => ui.draw(column({ gap: -1 }, text("x"))), RangeError);
+  assert.throws(() => new Tidal(), TypeError);
+  await assert.rejects(Tidal.create(1,1,new Uint8Array([0,97,115,109,1,0,0,0])), /ABI v1/);
+});
+
+import { EventEmitter } from "node:events";
+import { setImmediate as tick } from "node:timers/promises";
+import { decoder, runSession } from "./app.js";
+
+async function core() {
+  const bytes = await readFile(new URL("./tidal.wasm", import.meta.url));
+  return (await WebAssembly.instantiate(bytes, {})).instance.exports;
+}
+
+test("Zig input decoder handles chunk boundaries, modifiers, focus, mouse, ESC and bounded paste", async () => {
+  const wasm = await core();
+  const events = [];
+  const input = decoder(wasm, e => {
+    events.push(e);
+    if (events.length === 1) wasm.memory.grow(1);
+  }, 6);
+  try {
+    const raw = Buffer.from("海\x1b[1;5A\x1b[<4;20;9M\x1b[I\x1b[O\x1b[200~a\x1b[2z\x03q\x1b[201~u\x1b");
+    for (const byte of raw) input.feed(Uint8Array.of(byte));
+    input.timeout();
+    assert.equal(events.length, 8);
+    assert.equal(events[0].text, "海");
+    assert.equal(events[1].code, "up");
+    assert.ok(events[1].ctrl);
+    assert.deepEqual(events[2], { type: "mouse", kind: "press", x: 19, y: 8, button: "left",
+      shift: true, ctrl: false, alt: false });
+    assert.deepEqual(events[3], { type: "focus", focused: true });
+    assert.deepEqual(events[4], { type: "focus", focused: false });
+    assert.deepEqual(events[5], { type: "paste", text: "a\x1b[2z\x03", truncated: true });
+    assert.equal(events[6].text, "u");
+    assert.equal(events[7].code, "escape");
+  } finally { input.destroy(); }
+});
+
+function terminal() {
+  const host = new EventEmitter();
+  host.stdin = Object.assign(new EventEmitter(), {
+    setRawMode(raw) { this.isRaw = raw; },
+    resume() { this.readableFlowing = true; },
+    pause() { this.readableFlowing = false; },
+  });
+  host.stdout = Object.assign(new EventEmitter(), {
+    columns: 20, rows: 6, writable: true, output: [],
+    write(bytes) { this.output.push(bytes); return !this.writableNeedDrain; },
+  });
+  return host;
+}
+
+test("event-driven session coalesces redraws, respects backpressure and restores modes", async t => {
+  const host = terminal();
+  const { stdin, stdout } = host;
+  const ui = await screen(t);
+  const received = [];
+  let draws = 0;
+  const session = runSession(ui, await core(), {
+    mouse: true, focus: true,
+    draw(grid) { draws++; grid.text(0,0,"ready"); },
+    onEvent(e) { received.push(e); },
+  }, host);
+  await tick();
+  assert.equal(draws, 1);
+  assert.ok(stdin.isRaw);
+  assert.ok(stdout.output[0].includes("\x1b[?1004h"));
+  stdout.writableNeedDrain = true;
+  stdout.columns = 32;
+  stdout.emit("resize");
+  stdin.emit("data", Buffer.from("\x1b[200~\x03\x1b[201~xy"));
+  await tick();
+  assert.equal(draws, 1);
+  assert.equal(received[0].type, "paste");
+  assert.equal(received[2].text, "y");
+  stdout.writableNeedDrain = false;
+  stdout.emit("drain");
+  await tick();
+  assert.equal(ui.width, 32);
+  assert.equal(draws, 2);
+  stdin.emit("data", Buffer.of(3));
+  await session;
+  assert.equal(stdin.isRaw, false);
+  assert.equal(stdin.readableFlowing, false);
+  assert.equal(host.eventNames().length + stdout.eventNames().length + stdin.eventNames().length, 0);
+  assert.ok(stdout.output.at(-1).includes("\x1b[?1049l"));
+});
+
+test("handler failure rejects and restores the previous raw state", async t => {
+  const host = terminal();
+  host.stdin.isRaw = true;
+  const ui = await screen(t);
+  await assert.rejects(runSession(ui, await core(), {
+    draw() { throw new Error("draw failed"); },
+  }, host), /draw failed/);
+  assert.equal(host.stdin.isRaw, true);
+  assert.equal(host.stdin.listenerCount("data"), 0);
+  assert.equal(host.listenerCount("SIGINT"), 0);
+  assert.ok(host.stdout.output.at(-1).includes("\x1b[?2004l"));
+});
+
+test("session suspends idle animation and allows explicit Ctrl+C ownership", async t => {
+  const host = terminal();
+  const ui = await screen(t);
+  let hits = 0;
+  const states = [];
+  let finish;
+  const session = runSession(ui, await core(), {
+    fps: 120, focus: true, animating: () => false, quitOnCtrlC: false,
+    onEvent(e, {stop}) {
+      if (e.type === "key" && e.text === "c" && e.ctrl) hits++;
+      finish = stop;
+    },
+    draw(grid, frame) {
+      states.push(frame.focused);
+      grid.text(0,0,"active");
+    },
+  }, host);
+  await tick();
+  await new Promise(resolve => setTimeout(resolve, 42));
+  assert.deepEqual(states, [true]);
+  host.stdin.emit("data", Buffer.from("\x1b[O"));
+  await tick();
+  host.stdin.emit("data", Buffer.from("\x1b[I\x03"));
+  await tick();
+  assert.deepEqual(states, [true, false, true]);
+  assert.equal(hits, 1);
+  finish();
+  await session;
+});
+
+test("slow image output coalesces redraws and accepts input, then closes before TTY restoration", async t => {
+  const host = terminal();
+  const { stdin, stdout } = host;
+  const ui = await screen(t);
+  let frames = 0, events = 0, closed = false;
+  const session = runSession(ui, await core(), {
+    draw(grid) { frames++; grid.text(0,0,String(events)); },
+    onEvent() { events++; },
+    overlay: {
+      async present(write) {
+        if (frames === 1) stdout.writableNeedDrain = true;
+        await write(Buffer.from("image"));
+      },
+      async close(write) {
+        await write(Buffer.from("close"));
+        closed=true;
+      },
+    }
+  },host);
+  await tick();
+  stdin.emit("data", Buffer.from("x".repeat(128)));
+  await tick();
+  assert.equal(events,128);
+  assert.equal(frames,1);
+  stdout.writableNeedDrain = false;
+  stdout.emit("drain");
+  await tick(); await tick();
+  assert.equal(frames,2);
+  stdin.emit("data", Buffer.of(3));
+  await session;
+  assert.ok(closed);
+  assert.equal(stdout.output.at(-2).toString(),"close");
+  assert.equal(stdin.isRaw,false);
+});
+test("split Japanese over a slow PTY, bounded redraw rate, no spin at zero size", async t => {
+  const host = terminal();
+  const { stdin, stdout } = host;
+  const ui = await screen(t);
+  stdout.columns = 0;
+  let frames=0;
+  const keys=[];
+  const session = runSession(ui, await core(), {
+    maxRedrawFps:5,
+    draw(){frames++;},
+    onEvent(e){keys.push(e.text);}
+  },host);
+  await tick();
+  assert.equal(frames,0);
+  stdout.columns = 60;
+  stdout.emit("resize");
+  await tick();
+  const data = Buffer.from("語");
+  stdin.emit("data", data.subarray(0,1));
+  await new Promise(resolve => setTimeout(resolve,65));
+  stdin.emit("data", data.subarray(1));
+  stdin.emit("data", Buffer.from("xyz"));
+  assert.deepEqual(keys,["語","x","y","z"]);
+  assert.equal(frames,1);
+  stdin.emit("data", Buffer.of(3));
+  await session;
+  assert.equal(stdin.isRaw,false);
+});
+
+test("AbortSignal cancels active sessions and closes image placement before restoring the terminal", async t => {
+  const host = terminal();
+  const controller = new AbortController();
+  const ui = await screen(t);
+  const order = [];
+  const session = runSession(ui, await core(), {
+    signal: controller.signal, terminalOutput: "stream",
+    draw(grid) { grid.text(0,0,"active"); },
+    overlay: {
+      async present() { order.push("present"); },
+      async close() {
+        assert.ok(host.stdin.isRaw);
+        order.push("close");
+      },
+    },
+  }, host);
+  await tick();
+  controller.abort();
+  await session;
+  assert.deepEqual(order, ["present","close"]);
+  assert.equal(host.stdin.isRaw, false);
+  assert.ok(host.stdout.output.at(-1).includes("\x1b[?1049l"));
+  assert.equal(host.eventNames().length + host.stdout.eventNames().length + host.stdin.eventNames().length, 0);
+});

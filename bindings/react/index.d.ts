@@ -1,0 +1,63 @@
+import type { ReactElement, ReactNode } from "react";
+import type {
+  AppOptions, Box as BoxLayout, Container, Controls, InputEvent,
+  KeyEvent, Layout, Painter, TextLayout, Tidal,
+} from "tidal-kit";
+export { Attr } from "tidal-kit";
+export type { InputEvent, KeyEvent, MouseEvent, FocusEvent, PasteEvent, Painter, ViewBounds, ViewController } from "tidal-kit";
+export type BoxProps = BoxLayout & { children?: ReactNode };
+export type ContainerProps = Container & { children?: ReactNode };
+type Inline = string | number | bigint | null | boolean | undefined;
+export type TextProps = TextLayout & { gradient?: readonly number[]; children?: Inline | readonly Inline[] };
+export type GridProps = Parameters<typeof import("tidal-kit").grid>[0] & { children?: ReactNode };
+export type ButtonProps = Parameters<typeof import("tidal-kit").button>[1] & { children?: TextProps["children"] };
+export type StackProps = Parameters<typeof import("tidal-kit").stack>[0] & { children?: ReactNode };
+export type ModalProps = Parameters<typeof import("tidal-kit").modal>[0] & { children?: ReactNode };
+export type ViewProps = Layout & { painter: Painter };
+export type ProgressProps = Layout & { value: number };
+export type SpinnerProps = TextLayout & {
+  variant?: "dots" | "wave" | "ascii";
+  active?: boolean;
+  /** Milliseconds per glyph. Default 90. */
+  interval?: number;
+};
+export type VirtualListProps = Layout & {
+  itemCount: number;
+  start?: number;
+  rows: number;
+  renderItem(index: number): ReactNode;
+};
+export function Box(props: BoxProps): ReactElement;
+export function Column(props: ContainerProps): ReactElement;
+export function Row(props: ContainerProps): ReactElement;
+export function Grid(props: GridProps): ReactElement;
+export function Button(props: ButtonProps): ReactElement;
+export function Stack(props: StackProps): ReactElement;
+export function Modal(props: ModalProps): ReactElement;
+export function Text(props: TextProps): ReactElement;
+export function View(props: ViewProps): ReactElement;
+export function Progress(props: ProgressProps): ReactElement;
+export function Spacer(props: { flex?: number }): ReactElement;
+export function Spinner(props: SpinnerProps): ReactElement;
+export function VirtualList(props: VirtualListProps): ReactElement;
+export type RenderOptions = Omit<AppOptions, "draw" | "onEvent">;
+export interface Time { readonly time: number; readonly delta: number; readonly focused?: boolean }
+export interface Size { readonly width: number; readonly height: number }
+export function useApp(): Readonly<Controls>;
+export function useSize(): Size;
+export function useFrame(enabled?: boolean): Time & { readonly focused: boolean };
+export function useInput(callback: (event: InputEvent) => void, enabled?: boolean): void;
+export function useKey(callback: (event: KeyEvent) => void, enabled?: boolean): void;
+export interface Root {
+  /** Reconcile and draw. Call ui.render() separately to commit the frame. */
+  render(element: ReactNode): void;
+  /** Update time, size and any pending changes, then paint to the current surface. */
+  draw(frame?: Time): void;
+  dispatch(event: InputEvent): void;
+  /** Releases the React tree. Does not destroy the caller's Tidal instance. */
+  unmount(): void;
+}
+export function createRoot(ui: Tidal, controls?: Partial<Controls>): Root;
+/** Node TTY. Auto-animates only when a frame hook is active unless fps is explicit. */
+export function render(element: ReactNode, options?: RenderOptions): Promise<void>;
+export const App: Readonly<{ render: typeof render }>;

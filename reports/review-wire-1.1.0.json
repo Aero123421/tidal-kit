@@ -1,0 +1,87 @@
+{
+  "environment": {
+    "node": "v24.24.0",
+    "platform": "linux",
+    "arch": "x64",
+    "zlib": "1.4-02826db"
+  },
+  "idleMs": 300,
+  "textColor": "mono",
+  "imageFormat": "RGB24",
+  "current": {
+    "version": "1.1.0",
+    "samples": [
+      {
+        "cols": 120,
+        "rows": 33,
+        "firstBytes": 1157064,
+        "tiles": 24,
+        "compressedTiles": 24,
+        "idleBytes": 0,
+        "idleUploads": 0,
+        "textRedrawBytes": 25,
+        "textRedrawUploads": 0
+      },
+      {
+        "cols": 140,
+        "rows": 36,
+        "firstBytes": 1177128,
+        "tiles": 12,
+        "compressedTiles": 12,
+        "idleBytes": 0,
+        "idleUploads": 0,
+        "textRedrawBytes": 25,
+        "textRedrawUploads": 0
+      },
+      {
+        "cols": 190,
+        "rows": 38,
+        "firstBytes": 1155722,
+        "tiles": 32,
+        "compressedTiles": 32,
+        "idleBytes": 0,
+        "idleUploads": 0,
+        "textRedrawBytes": 25,
+        "textRedrawUploads": 0
+      }
+    ]
+  },
+  "baseline": {
+    "version": "1.0.2",
+    "samples": [
+      {
+        "cols": 120,
+        "rows": 33,
+        "firstBytes": 1157064,
+        "tiles": 24,
+        "compressedTiles": 24,
+        "idleBytes": 0,
+        "idleUploads": 0,
+        "textRedrawBytes": 25,
+        "textRedrawUploads": 0
+      },
+      {
+        "cols": 140,
+        "rows": 36,
+        "firstBytes": 1177128,
+        "tiles": 12,
+        "compressedTiles": 12,
+        "idleBytes": 0,
+        "idleUploads": 0,
+        "textRedrawBytes": 25,
+        "textRedrawUploads": 0
+      },
+      {
+        "cols": 190,
+        "rows": 38,
+        "firstBytes": 4476559,
+        "tiles": 2,
+        "compressedTiles": 1,
+        "idleBytes": 0,
+        "idleUploads": 0,
+        "textRedrawBytes": 25,
+        "textRedrawUploads": 0
+      }
+    ]
+  }
+}

@@ -1,0 +1,15 @@
+.zig-cache/
+zig-out/
+__pycache__/
+node_modules/
+*.tgz
+.venv/
+.verify/
+dist/
+bindings/rust/target/
+*.whl
+*.pyc
+release/
+
+/SHA256SUMS
+.DS_Store

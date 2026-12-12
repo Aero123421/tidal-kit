@@ -1,0 +1,214 @@
+//! Paper Tide. One simulation, two terminal views. See docs/HYBRID.md.
+const std = @import("std");
+const ui = @import("tidal");
+const ctl = ui.controls;
+const box = ctl.box;
+const sea = [_]u32{ 0x4f6591, 0x345a80, 0x235573, 0x13475d, 0x10384d, 0x0c2b41, 0x081d34 };
+const mint = 0x8fead4;
+const Id = enum { play, wind };
+const Group = ctl.Group(Id, 2);
+fn f(x: usize) f32 {
+    return @floatFromInt(x);
+}
+fn i(x: f32) i32 {
+    return @intFromFloat(@round(x));
+}
+
+const Tide = struct {
+    wind: f32 = 0.6,
+    time: f32 = 0,
+    last: ?f64 = null,
+    paused: bool = false,
+    reduced: bool = false,
+    can_switch: bool = false,
+    group: Group = .{},
+    pub fn modeChanged(m: *Tide, _: ui.hybrid.Mode) void {
+        m.group = .{};
+    }
+
+    pub fn animating(m: *Tide) bool {
+        return !m.paused;
+    }
+    fn tick(m: *Tide, frame: ui.app.Frame) void {
+        m.reduced = frame.reduced_motion;
+        if (m.reduced or m.paused or !frame.focused) {
+            m.last = null;
+            return;
+        }
+        const dt: f32 = @floatCast(std.math.clamp(frame.seconds - (m.last orelse frame.seconds), 0, 0.15));
+        m.time = @mod(m.time + dt * (0.25 + m.wind * 1.5), std.math.tau);
+        m.last = frame.seconds;
+    }
+    fn wave(m: *const Tide, x: f32, layer: usize) f32 {
+        const k = f(layer);
+        return 0.42 + 0.068 * k + (0.014 + 0.046 * m.wind) *
+            (@sin(8 * x + k - m.time) + 0.48 * @sin(13 * x - 1.6 * k + 2 * m.time));
+    }
+    fn play(m: *Tide) void {
+        if (m.reduced) m.time = @mod(m.time + 0.24, std.math.tau) else m.paused = !m.paused;
+        m.last = null;
+    }
+    fn label(m: *const Tide) []const u8 {
+        return if (m.reduced) "Step" else if (m.paused) "Play" else "Pause";
+    }
+    pub fn event(m: *Tide, e: ui.input.Event) ui.app.Action {
+        switch (e) {
+            .key => |k| switch (k.code) {
+                .escape => return .quit,
+                .left => m.wind = @max(0, m.wind - 0.05),
+                .right => m.wind = @min(1, m.wind + 0.05),
+                .tab => m.group.next(k.mods.shift),
+                .enter => if (m.group.focus == .wind) {
+                    m.wind = 0.6;
+                } else m.play(),
+                .char => switch (k.cp) {
+                    'q', 'Q' => return .quit,
+                    ' ' => m.play(),
+                    else => return .ignore,
+                },
+                else => return .ignore,
+            },
+            .mouse => |v| return m.interact(v, f(v.x) + 0.5, f(v.y) + 0.5),
+            .focus => |focused| if (!focused) {
+                _ = m.group.pointer(.cancel, 0, 0);
+            },
+            else => return .ignore,
+        }
+        return .redraw;
+    }
+    pub fn pointer(m: *Tide, p: ui.hybrid.Pointer) ui.app.Action {
+        return m.interact(p.mouse, p.x, p.y);
+    }
+    fn interact(m: *Tide, mouse: ui.input.Mouse, x: f32, y: f32) ui.app.Action {
+        if (mouse.kind == .press and mouse.button != .left) return .ignore;
+        const phase: ctl.Phase = switch (mouse.kind) {
+            .press => .down,
+            .move => .move,
+            .release => .up,
+        };
+        if (m.group.pointer(phase, x, y)) |change| switch (change.id) {
+            .wind => m.wind = change.value.?,
+            .play => m.play(),
+        };
+        return .redraw;
+    }
+
+    pub fn draw(m: *Tide, c: ui.Canvas, frame: ui.app.Frame) void {
+        m.tick(frame);
+        m.group.begin();
+        defer m.group.end();
+        const ink = ui.Style{ .fg = mint, .bg = 0x081529 };
+        c.clear(ink);
+        _ = c.text(1, 0, "Paper Tide", ink);
+        if (c.w < 38 or c.h < 10) return;
+        const pix = ui.graphics.Pixels.braille(c.view(.{ .y = 1, .w = c.w, .h = c.h - 4 }));
+        const w = f(c.w * 2);
+        const h = f((c.h - 4) * 4);
+        pix.disc(i(w * 0.74), i(h * 0.22), i(@min(w, h) * 0.095), 0xffdcab);
+        for (0..sea.len) |k| {
+            var prev = i(h * m.wave(0, k));
+            for (1..c.w * 2) |x| {
+                const y = i(h * m.wave(f(x) / w, k));
+                pix.line(@intCast(x - 1), prev, @intCast(x), y, ui.mix(sea[k], mint, 0.55));
+                prev = y;
+            }
+        }
+        const bx = i(w * 0.4);
+        const by = i(h * m.wave(0.4, 2));
+        for (0..9) |n| {
+            const y: i32 = @intCast(n);
+            pix.line(bx - y, by - 11 + y, bx, by - 11 + y, 0xfff2de);
+        }
+        pix.line(bx - 9, by - 1, bx + 8, by - 1, 0xffac88);
+        const row = c.h - 3;
+        m.group.add(.play, box(1, f(row), 7, 1), .button) catch unreachable;
+        m.group.add(.wind, box(16, f(row), f(c.w - 23), 1), .slider) catch unreachable;
+        _ = c.text(1, row, m.label(), .{ .bg = ink.bg, .fg = mint, .attrs = .{ .reverse = m.group.active(.play) } });
+        _ = c.text(10, row, "Wind", .{ .bg = ink.bg, .attrs = .{ .underline = m.group.active(.wind) } });
+        ui.widgets.progress(c.view(.{ .x = 16, .y = row, .w = c.w - 23, .h = 1 }), m.wind, .{ .accent = mint });
+        _ = c.print(c.w - 5, row, "{d}%", .{i(m.wind * 100)}, ink);
+        _ = c.text(1, row + 2, if (m.can_switch) "Space   < > wind   M pixels   Q quit" else "Space   < > wind   Q quit", ink);
+    }
+
+    pub fn drawPixels(m: *Tide, c: ui.raster.Canvas, frame: ui.hybrid.Frame) !void {
+        m.tick(frame.clock);
+        m.group.begin();
+        defer m.group.end();
+        const w = f(c.surface.w);
+        const h = f(c.surface.h);
+        c.gradient(box(0, 0, w, h), 0, 0x222644, 0xf89877, 255);
+        const r = @min(w, h) * 0.11;
+        c.glow(0.74 * w, 0.24 * h, 3.4 * r, 0xff975a, 150);
+        c.circle(0.74 * w, 0.24 * h, r, 0xffdfb3, 255);
+        var storage: [96]ui.vector.Vertex = undefined;
+        var p = ui.vector.Path.init(&storage);
+        for (sea, 0..) |color, k| {
+            p.reset();
+            try p.moveTo(0, h);
+            for (0..81) |n| {
+                const x = f(n) / 80;
+                try p.lineTo(w * x, h * m.wave(x, k));
+            }
+            try p.lineTo(w, h);
+            try p.fill(c, .{ .color = color });
+        }
+        // Draw the sail in local coordinates. The transform follows the waterline.
+        const s = r / 42;
+        const tilt = 0.1 * @sin(m.time) * m.wind;
+        const pose = (ui.vector.Transform{}).scaled(s, s).rotated(tilt).translated(w * 0.4, h * m.wave(0.4, 2));
+        p.reset();
+        try p.moveTo(-34, -14);
+        try p.lineTo(3, -68);
+        try p.quadraticTo(-3, -42, 3, -14);
+        try p.close();
+        try p.moveTo(8, -55);
+        try p.lineTo(32, -14);
+        try p.lineTo(8, -14);
+        try p.fill(c, .{ .transform = pose, .color = 0xfff1d8 });
+        p.reset();
+        try p.moveTo(-40, -9);
+        try p.lineTo(40, -9);
+        try p.lineTo(26, 3);
+        try p.lineTo(-29, 3);
+        try p.fill(c, .{ .transform = pose, .color = 0xff9374 });
+
+        if (w < 288 or h < 198) return;
+        _ = ui.typeface.text(c, 22, 22, "Paper Tide", .{ .bold = true, .size = @min(32, w * 0.065), .tracking = -0.6 });
+        const bar = box(@max(12, (w - 410) / 2), h - 85, @min(w - 24, 410), 50);
+        const theme = ctl.Style{ .accent = mint };
+        try theme.glass(c, bar, 25, 9, 102, frame.scratch);
+        const button = box(bar.x + 8, bar.y + 8, 70, 34);
+        const slider = box(bar.x + 165, bar.y + 10, bar.w - 187, 30);
+        try m.group.add(.play, button, .button);
+        try m.group.add(.wind, slider, .slider);
+        c.rect(button, 17, if (m.group.active(.play)) 0xffffff else mint, 255);
+        const face = ui.typeface.Style{ .size = 14, .color = 0x102239, .bold = true };
+        _ = ui.typeface.text(c, button.x + 35 - ui.typeface.width(m.label(), face) / 2, button.y + 10, m.label(), face);
+        var buf: [20]u8 = undefined;
+        const wind = try std.fmt.bufPrint(&buf, "Wind {d}%", .{i(100 * m.wind)});
+        _ = ui.typeface.text(c, bar.x + 89, bar.y + 18, wind, .{ .size = 13 });
+        theme.slider(c, slider, m.wind, m.group.active(.wind));
+        const hint = "Space    ←  →   wind    M   cells    Q   quit";
+        const style = ui.typeface.Style{ .size = 12, .color = 0xbcd2dc };
+        _ = ui.typeface.text(c, (w - ui.typeface.width(hint, style)) / 2, h - 24, hint, style);
+    }
+};
+
+pub fn main() !void {
+    const alloc = std.heap.page_allocator;
+    var args = try std.process.argsWithAllocator(alloc);
+    defer args.deinit();
+    _ = args.next();
+    var pixels = ui.presenter.autoKitty();
+    if (args.next()) |arg| {
+        if (std.mem.eql(u8, arg, "--cells")) pixels = false else if (std.mem.eql(u8, arg, "--kitty")) pixels = true else return error.ExpectedCellsOrKitty;
+    }
+    var m = Tide{ .can_switch = pixels };
+    try ui.hybrid.run(alloc, &m, .{
+        .mode = if (pixels) .kitty else .cells,
+        .toggle_key = 'm',
+        .app = .{ .fps = 24, .terminal = .{ .standalone = true, .quit_during_output = true, .mouse = true, .focus = true } },
+        .max_pixel_fps = 15,
+        .limit = .{ .w = 768, .h = 480 },
+    });
+}

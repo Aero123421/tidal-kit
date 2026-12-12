@@ -1,0 +1,375 @@
+//go:build cgo && (linux || darwin)
+
+// Package tidal draws terminal cells through Tidal Kit's native C ABI.
+// The host application owns terminal modes, the event loop and output.
+// Create a Surface with New and defer Close. All coordinates start at 0.
+package tidal
+
+/*
+#cgo CFLAGS: -I${SRCDIR}/../../include
+#cgo LDFLAGS: -L${SRCDIR}/../../zig-out/lib
+#cgo linux,amd64 LDFLAGS: -L${SRCDIR}/../../dist/linux-x64/lib
+#cgo linux,arm64 LDFLAGS: -L${SRCDIR}/../../dist/linux-arm64/lib
+#cgo darwin,arm64 LDFLAGS: -L${SRCDIR}/../../dist/macos-arm64/lib
+#cgo LDFLAGS: -ltidal
+#include <tidal.h>
+*/
+import "C"
+
+import (
+	"errors"
+	"io"
+	"math"
+	"sync"
+	"unicode/utf8"
+	"unsafe"
+)
+
+const (
+	MaxAxis  = 8192
+	MaxCells = 1 << 20
+	MaxText  = 1 << 20
+)
+
+var (
+	ErrABI    = errors.New("tidal: incompatible native ABI")
+	ErrSize   = errors.New("tidal: invalid grid size")
+	ErrClosed = errors.New("tidal: closed surface")
+	ErrMemory = errors.New("tidal: allocation failed")
+	ErrRender = errors.New("tidal: render failed")
+	ErrRange  = errors.New("tidal: invalid coordinate, style, mode, text size or drawing argument")
+)
+
+type Color uint32 // 0xRRGGBB
+type Attrs uint32
+
+const (
+	Bold Attrs = 1 << iota
+	Dim
+	Italic
+	Underline
+	Reverse
+	Strike
+)
+
+type Mode uint32
+
+const (
+	RGB Mode = iota
+	Indexed
+	Mono
+)
+
+type Style struct {
+	FG, BG Color
+	Attrs  Attrs
+}
+
+func (s Style) valid() bool {
+	return s.FG <= 0xffffff && s.BG <= 0xffffff && s.Attrs <= 63
+}
+
+func validSize(w, h int) bool {
+	return w > 0 && h > 0 && w <= MaxAxis && h <= MaxAxis && w*h <= MaxCells
+}
+
+func valid(nums ...int) bool {
+	for _, n := range nums {
+		if n < 0 || uint64(n) > 0x7fffffff {
+			return false
+		}
+	}
+	return true
+}
+
+// Surface wraps one native context. Copies share its lifetime and mutex.
+// Calls are serialized. Use one goroutine per frame for deterministic order.
+type Surface struct{ state *state }
+
+type state struct {
+	mu   sync.Mutex
+	ptr  *C.tidal_ctx
+	w, h int
+}
+
+// New allocates two cell grids and a retained native output buffer.
+func New(width, height int) (*Surface, error) {
+	if !validSize(width, height) {
+		return nil, ErrSize
+	}
+	if C.tidal_version() != C.TIDAL_ABI_VERSION {
+		return nil, ErrABI
+	}
+	ptr := C.tidal_create(C.uint32_t(width), C.uint32_t(height))
+	if ptr == nil {
+		return nil, ErrMemory
+	}
+	return &Surface{state: &state{ptr: ptr, w: width, h: height}}, nil
+}
+
+func (s *Surface) acquire() (*state, error) {
+	if s == nil || s.state == nil {
+		return nil, ErrClosed
+	}
+	st := s.state
+	st.mu.Lock()
+	if st.ptr == nil {
+		st.mu.Unlock()
+		return nil, ErrClosed
+	}
+	return st, nil
+}
+
+// Close releases the native allocation exactly once, including across aliases.
+func (s *Surface) Close() error {
+	st, err := s.acquire()
+	if err == nil {
+		C.tidal_destroy(st.ptr)
+		st.ptr = nil
+		st.mu.Unlock()
+	}
+	return nil
+}
+
+// Size returns zeroes for closed or uninitialized surfaces.
+func (s *Surface) Size() (width, height int) {
+	st, err := s.acquire()
+	if err != nil {
+		return 0, 0
+	}
+	defer st.mu.Unlock()
+	return st.w, st.h
+}
+
+// Resize starts with a blank grid if dimensions change. On failure the old
+// surface remains valid. Recompute any cached layout on a size change.
+func (s *Surface) Resize(width, height int) error {
+	if !validSize(width, height) {
+		return ErrSize
+	}
+	st, err := s.acquire()
+	if err != nil {
+		return err
+	}
+	defer st.mu.Unlock()
+	if width == st.w && height == st.h {
+		return nil
+	}
+	if C.tidal_resize(st.ptr, C.uint32_t(width), C.uint32_t(height)) == 0 {
+		return ErrMemory
+	}
+	st.w, st.h = width, height
+	return nil
+}
+
+func (s *Surface) SetMode(mode Mode) error {
+	st, err := s.acquire()
+	if err != nil {
+		return err
+	}
+	defer st.mu.Unlock()
+	if C.tidal_set_mode(st.ptr, C.uint32_t(mode)) == 0 {
+		return ErrRange
+	}
+	return nil
+}
+
+func (s *Surface) Clear(bg Color) error {
+	if bg > 0xffffff {
+		return ErrRange
+	}
+	st, err := s.acquire()
+	if err != nil {
+		return err
+	}
+	defer st.mu.Unlock()
+	C.tidal_clear(st.ptr, C.uint32_t(bg))
+	return nil
+}
+
+// Width measures a single line with the same Unicode rules as Text.
+func Width(text string) (int, error) {
+	if len(text) > MaxText {
+		return 0, ErrRange
+	}
+	// The C ABI consumes the supplied string during this call and never retains it.
+	n := C.tidal_width((*C.char)(unsafe.Pointer(unsafe.StringData(text))), C.uint32_t(len(text)))
+	return int(n), nil
+}
+
+// Text draws a single line and returns the number of cells actually written.
+func (s *Surface) Text(x, y int, text string, style Style) (int, error) {
+	return s.TextN(x, y, MaxAxis, text, style)
+}
+
+// TextN clips to maxColumns cells and the right edge. It accepts arbitrary
+// bytes, including embedded NULs. The core replaces invalid UTF-8 and controls.
+func (s *Surface) TextN(x, y, maxColumns int, text string, style Style) (int, error) {
+	if !valid(x, y, maxColumns) || !style.valid() || len(text) > MaxText {
+		return 0, ErrRange
+	}
+	st, err := s.acquire()
+	if err != nil {
+		return 0, err
+	}
+	defer st.mu.Unlock()
+	n := C.tidal_text(st.ptr, C.uint32_t(x), C.uint32_t(y), C.uint32_t(maxColumns),
+		(*C.char)(unsafe.Pointer(unsafe.StringData(text))), C.uint32_t(len(text)),
+		C.uint32_t(style.FG), C.uint32_t(style.BG), C.uint32_t(style.Attrs))
+	return int(n), nil
+}
+
+func (s *Surface) Fill(x, y, width, height int, ch rune, style Style) error {
+	if !valid(x, y, width, height) || !style.valid() || !utf8.ValidRune(ch) {
+		return ErrRange
+	}
+	st, err := s.acquire()
+	if err != nil {
+		return err
+	}
+	defer st.mu.Unlock()
+	C.tidal_fill(st.ptr, C.uint32_t(x), C.uint32_t(y), C.uint32_t(width), C.uint32_t(height),
+		C.uint32_t(ch), C.uint32_t(style.FG), C.uint32_t(style.BG), C.uint32_t(style.Attrs))
+	return nil
+}
+
+func (s *Surface) Panel(x, y, width, height int, border, bg Color) error {
+	if !valid(x, y, width, height) || border > 0xffffff || bg > 0xffffff {
+		return ErrRange
+	}
+	st, err := s.acquire()
+	if err != nil {
+		return err
+	}
+	defer st.mu.Unlock()
+	C.tidal_panel(st.ptr, C.uint32_t(x), C.uint32_t(y), C.uint32_t(width), C.uint32_t(height),
+		C.uint32_t(border), C.uint32_t(bg))
+	return nil
+}
+
+// Line uses Braille coordinates (2 horizontal, 4 vertical dots per cell).
+func (s *Surface) Line(x0, y0, x1, y1 int, fg Color) error {
+	if !valid(x0, y0, x1, y1) || fg > 0xffffff {
+		return ErrRange
+	}
+	st, err := s.acquire()
+	if err != nil {
+		return err
+	}
+	defer st.mu.Unlock()
+	C.tidal_line(st.ptr, C.uint32_t(x0), C.uint32_t(y0), C.uint32_t(x1), C.uint32_t(y1), C.uint32_t(fg))
+	return nil
+}
+
+// Progress accepts a finite fraction in [0, 1].
+func (s *Surface) Progress(x, y, width int, value float64, fg, bg Color) error {
+	if !valid(x, y, width) || fg > 0xffffff || bg > 0xffffff || math.IsNaN(value) || value < 0 || value > 1 {
+		return ErrRange
+	}
+	st, err := s.acquire()
+	if err != nil {
+		return err
+	}
+	defer st.mu.Unlock()
+	C.tidal_progress(st.ptr, C.uint32_t(x), C.uint32_t(y), C.uint32_t(width),
+		C.uint32_t(math.Round(value*1000)), C.uint32_t(fg), C.uint32_t(bg))
+	return nil
+}
+
+// Invalidate requests a full repaint, e.g. after dropping a rendered frame.
+func (s *Surface) Invalidate() error {
+	st, err := s.acquire()
+	if err != nil {
+		return err
+	}
+	defer st.mu.Unlock()
+	C.tidal_invalidate(st.ptr)
+	return nil
+}
+
+// Snapshot copies the current grid as plain UTF-8, preserving spaces and
+// separating rows with LF. It does not commit or invalidate an ANSI diff.
+func (s *Surface) Snapshot() (string, error) {
+	st, err := s.acquire()
+	if err != nil {
+		return "", err
+	}
+	defer st.mu.Unlock()
+	// Keep the same grid locked across both calls. Each cell holds at most
+	// seven UTF-8 scalars (28 bytes), plus one LF between adjacent rows.
+	n := C.tidal_snapshot(st.ptr, nil, 0)
+	if n == 0 || n > C.uint32_t(st.w*st.h*28+st.h-1) {
+		return "", ErrRender
+	}
+	data := make([]byte, int(n))
+	// The native function does not retain this pointer after the call.
+	if C.tidal_snapshot(st.ptr, (*C.uint8_t)(unsafe.Pointer(&data[0])), n) != n || !utf8.Valid(data) {
+		return "", ErrRender
+	}
+	return string(data), nil
+}
+
+// Render commits the diff and returns Go-owned ANSI bytes. The slice remains
+// valid after rendering again, resizing and closing. An unchanged frame is nil.
+func (s *Surface) Render() ([]byte, error) {
+	st, err := s.acquire()
+	if err != nil {
+		return nil, err
+	}
+	defer st.mu.Unlock()
+	n := C.tidal_render(st.ptr)
+	if n == 0 {
+		return nil, nil
+	}
+	if uint32(n) > 0x7fffffff {
+		C.tidal_invalidate(st.ptr)
+		return nil, ErrRender
+	}
+	data := C.tidal_output(st.ptr)
+	if data == nil {
+		C.tidal_invalidate(st.ptr)
+		return nil, ErrRender
+	}
+	return C.GoBytes(unsafe.Pointer(data), C.int(n)), nil
+}
+
+// Present writes one frame to w. On error or short write the next call will
+// repaint the full screen. If buffering, flush the writer yourself.
+func (s *Surface) Present(w io.Writer) error {
+	frame, err := s.Render()
+	if err != nil || len(frame) == 0 {
+		return err
+	}
+	n, err := w.Write(frame)
+	if err == nil && n != len(frame) {
+		err = io.ErrShortWrite
+	}
+	if err != nil {
+		_ = s.Invalidate()
+	}
+	return err
+}
+
+// Batch submits at most 16,384 commands in one cgo call. The native core
+// rejects excessive work before drawing. Small edits can use direct methods.
+func (s *Surface) Batch(records []Command) error {
+	st, err := s.acquire()
+	if err != nil {
+		return err
+	}
+	defer st.mu.Unlock()
+	if len(records) == 0 {
+		return nil
+	}
+	table, strings, err := encodeBatch(records)
+	if err != nil {
+		return err
+	}
+	ok := C.tidal_batch(st.ptr, (*C.uint8_t)(unsafe.Pointer(unsafe.SliceData(table))),
+		C.uint32_t(len(records)), (*C.uint8_t)(unsafe.Pointer(unsafe.SliceData(strings))),
+		C.uint32_t(len(strings)))
+	if ok == 0 {
+		return ErrRange
+	}
+	return nil
+}

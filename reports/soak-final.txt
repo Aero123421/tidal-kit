@@ -1,0 +1,7 @@
+elapsed_ms=45 frames=1024 bytes=471414 epochs=1 peak_arena=695040
+elapsed_ms=60061 frames=1343488 bytes=519687136 epochs=1312 peak_arena=695040
+elapsed_ms=120068 frames=2710528 bytes=1048559952 epochs=2647 peak_arena=695040
+elapsed_ms=180075 frames=4061184 bytes=1570944498 epochs=3966 peak_arena=695040
+elapsed_ms=240083 frames=5432320 bytes=2101401726 epochs=5305 peak_arena=695040
+elapsed_ms=300003 frames=6802560 bytes=2631424229 epochs=6644 peak_arena=695040
+PASS requested_seconds=300

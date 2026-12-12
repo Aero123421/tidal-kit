@@ -1,0 +1,579 @@
+//! Immediate-mode widgets. Pass a clipped Canvas view for each widget.
+//! All storage belongs to the caller. Frame and animation timing stay external.
+const std = @import("std");
+const core = @import("core.zig");
+const uni = @import("unicode.zig");
+const input = @import("input.zig");
+const Canvas = core.Canvas;
+const Style = core.Style;
+const Color = core.Color;
+const Text = []const u8;
+
+pub const Theme = struct {
+    bg: Color = 0x0b0e18,
+    fg: Color = 0xf2f1fc,
+    muted: Color = 0x959fbc,
+    edge: Color = 0x303a55,
+    accent: Color = 0x69e1e5,
+    selected: Color = 0x24223d,
+
+    pub fn normal(self: Theme) Style {
+        return .{ .fg = self.fg, .bg = self.bg };
+    }
+
+    fn bright(self: Theme) Style {
+        return .{ .fg = self.accent, .bg = self.bg, .attrs = .{ .bold = true } };
+    }
+
+    fn highlight(self: Theme) Style {
+        return .{ .fg = self.accent, .bg = self.selected, .attrs = .{ .bold = true } };
+    }
+};
+
+pub const Align = enum { left, center, right };
+
+fn row(c: Canvas, y: usize, x: usize, w: usize) Canvas {
+    return c.view(.{ .x = x, .y = y, .w = w, .h = 1 });
+}
+
+const Span = struct { bytes: usize = 0, cells: usize = 0 };
+
+/// Measure only the visible prefix. Keep glyph boundaries at both cut points.
+fn prefix(str: Text, limit: usize, reserve_ellipsis: bool) Span {
+    var out = Span{};
+    while (out.cells < limit) {
+        const glyph = uni.next(str[out.bytes..]) orelse break;
+        if (glyph.width > limit - out.cells) break;
+        if (reserve_ellipsis and glyph.width == limit - out.cells and out.bytes + glyph.len < str.len) break;
+        out.bytes += glyph.len;
+        out.cells += glyph.width;
+    }
+    return out;
+}
+
+/// One line of text on row 0. Other cells remain untouched.
+pub fn label(c: Canvas, str: Text, alignment: Align, style: Style) void {
+    if (c.w == 0 or c.h == 0) return;
+    const span = prefix(str, c.w, true);
+    const clipped = span.bytes < str.len;
+    const slack = c.w - span.cells - @as(usize, @intFromBool(clipped));
+    const x = switch (alignment) {
+        .left => 0,
+        .center => slack / 2,
+        .right => slack,
+    };
+    _ = c.text(x, 0, str[0..span.bytes], style);
+    if (clipped) c.put(x + span.cells, 0, '…', style);
+}
+
+/// Clear the view, draw a titled rounded border and return the inside canvas.
+pub fn panel(c: Canvas, title: Text, theme: Theme) Canvas {
+    c.clear(theme.normal());
+    const inside = c.view(c.bounds().inset(1, 1));
+    if (c.w < 2 or c.h < 2) return inside;
+    const border = Style{ .fg = theme.edge, .bg = theme.bg };
+    for ([_]usize{ 0, c.h - 1 }) |y| c.fill(.{ .x = 1, .y = y, .w = c.w - 2, .h = 1 }, '─', border);
+    for ([_]usize{ 0, c.w - 1 }) |x| c.fill(.{ .x = x, .y = 1, .w = 1, .h = c.h - 2 }, '│', border);
+    c.put(0, 0, '╭', border);
+    c.put(c.w - 1, 0, '╮', border);
+    c.put(0, c.h - 1, '╰', border);
+    c.put(c.w - 1, c.h - 1, '╯', border);
+    if (title.len > 0 and c.w >= 7) {
+        const n = c.w - 6;
+        const span = prefix(title, n, false);
+        const used = if (span.bytes < title.len) n else span.cells;
+        c.put(2, 0, ' ', border);
+        label(row(c, 0, 3, used), title, .left, theme.bright());
+        c.put(3 + used, 0, ' ', border);
+    }
+    return inside;
+}
+
+/// Draw wrapped text. Break at ASCII spaces when possible, otherwise split
+/// between glyphs. LF and CRLF always start a line. Returns rows consumed.
+pub fn paragraph(c: Canvas, str: Text, style: Style) usize {
+    if (c.w == 0) return 0;
+    var y: usize = 0;
+    var tail = str;
+    while (tail.len != 0 and y < c.h) : (y += 1) {
+        var pos: usize = 0;
+        var cells: usize = 0;
+        var space: usize = 0;
+        while (pos < tail.len and tail[pos] != '\n' and tail[pos] != '\r') {
+            if (tail[pos] == ' ') space = pos;
+            const g = uni.next(tail[pos..]) orelse break;
+            if (g.width > c.w - cells) break;
+            pos += g.len;
+            cells += g.width;
+        }
+        if (pos == tail.len or tail[pos] == '\n' or tail[pos] == '\r') {
+            _ = c.text(0, y, tail[0..pos], style);
+            tail = tail[pos..];
+            if (tail.len > 0 and tail[0] == '\r') tail = tail[1..];
+            if (tail.len > 0 and tail[0] == '\n') tail = tail[1..];
+        } else if (space > 0) {
+            _ = c.text(0, y, tail[0..space], style);
+            tail = std.mem.trimLeft(u8, tail[space..], " ");
+        } else if (pos == 0) {
+            // A two-cell glyph cannot fit in a one-cell view.
+            c.put(0, y, '…', style);
+            tail = tail[uni.next(tail).?.len..];
+        } else {
+            _ = c.text(0, y, tail[0..pos], style);
+            tail = tail[pos..];
+        }
+    }
+    return y;
+}
+
+/// Fill a button, with its label centered both horizontally and vertically.
+pub fn button(c: Canvas, str: Text, focused: bool, theme: Theme) void {
+    if (c.w == 0 or c.h == 0) return;
+    const style = if (focused) Style{ .fg = theme.bg, .bg = theme.accent, .attrs = .{ .bold = true } } else Style{ .fg = theme.fg, .bg = theme.selected };
+    c.clear(style);
+    label(row(c, (c.h - 1) / 2, 0, c.w), str, .center, style);
+}
+
+fn tabWidth(text: Text, limit: usize) usize {
+    const span = prefix(text, limit, false);
+    return if (span.bytes < text.len) limit else @min(limit, span.cells +| 2);
+}
+
+/// Show a tab strip on row 0. Slide the visible range to keep the active tab.
+pub fn tabs(c: Canvas, names: []const Text, active: usize, theme: Theme) void {
+    if (c.w == 0 or c.h == 0) return;
+    row(c, 0, 0, c.w).clear(theme.normal());
+    if (names.len == 0) return;
+    const current = @min(active, names.len - 1);
+    var first = current;
+    var space = c.w - tabWidth(names[current], c.w);
+    while (first != 0 and space > 1) {
+        const w = tabWidth(names[first - 1], c.w);
+        if (w >= space) break;
+        space -= w + 1;
+        first -= 1;
+    }
+    var x: usize = 0;
+    for (names[first..], first..) |name, i| {
+        if (x >= c.w) break;
+        const w = tabWidth(name, c.w - x);
+        const area = row(c, 0, x, w);
+        if (i == current) {
+            button(area, name, true, theme);
+        } else label(area, name, .center, .{ .fg = theme.muted, .bg = theme.bg });
+        x +|= w +| 1;
+    }
+}
+
+fn unit(value: f32) f32 {
+    if (!(value > 0)) return 0;
+    return @min(value, 1);
+}
+
+/// A horizontal 1/8-cell progress bar on row 0. NaN is treated as zero.
+pub fn progress(c: Canvas, value: f32, theme: Theme) void {
+    if (c.w == 0 or c.h == 0) return;
+    const n: usize = @intFromFloat(@round(unit(value) * @as(f32, @floatFromInt(c.w)) * 8));
+    const filled = @min(n / 8, c.w);
+    const style = Style{ .fg = theme.accent, .bg = theme.edge };
+    c.fill(.{ .w = filled, .h = 1 }, '█', style);
+    c.fill(.{ .x = filled, .w = c.w - filled, .h = 1 }, ' ', style);
+    if (filled < c.w and n % 8 != 0) c.put(filled, 0, @intCast(0x2590 - n % 8), style);
+}
+
+/// Draw the newest normalized [0, 1] samples on row 0, oldest at left.
+/// A nonpositive value or NaN leaves a gap.
+pub fn sparkline(c: Canvas, values: []const f32, theme: Theme) void {
+    if (c.w == 0 or c.h == 0) return;
+    const tail = values[values.len -| c.w..];
+    const style = Style{ .fg = theme.accent, .bg = theme.bg };
+    for (tail, 0..) |v, x| {
+        const block: u21 = @intFromFloat(@ceil(unit(v) * 8));
+        c.put(x, 0, if (block == 0) ' ' else 0x2580 + block, style);
+    }
+    c.fill(.{ .x = tail.len, .w = c.w - tail.len, .h = 1 }, ' ', style);
+}
+
+/// Draw one frame at (0, 0). A frame every 70–100 ms works well.
+pub fn spinner(c: Canvas, frame: usize, style: Style) void {
+    const frames = [_]u21{ '⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏' };
+    c.put(0, 0, frames[frame % frames.len], style);
+}
+
+pub const Selection = struct {
+    index: usize = 0,
+    first: usize = 0,
+
+    /// Clamp the index and keep it in the visible range, even after resize.
+    pub fn fit(self: *Selection, count: usize, rows: usize) void {
+        self.index = @min(self.index, count -| 1);
+        if (rows == 0) {
+            self.first = self.index;
+        } else {
+            self.first = @min(self.first, self.index, count -| rows);
+            self.first = @max(self.first, self.index -| (rows - 1));
+        }
+    }
+
+    /// Move without wrapping. Drawing a list or table will adjust first.
+    pub fn move(self: *Selection, delta: isize, count: usize) void {
+        const last = count -| 1;
+        self.index = @min(last, self.index);
+        self.index = if (delta < 0) self.index -| @abs(delta) else @min(last, self.index +| @abs(delta));
+    }
+};
+
+fn scaled(a: usize, b: usize, d: usize) usize {
+    const Wide = std.meta.Int(.unsigned, @bitSizeOf(usize) * 2);
+    return @intCast(@as(Wide, a) * b / d);
+}
+
+/// Draw a proportional scrollbar in the last column when content overflows.
+pub fn scrollbar(c: Canvas, total: usize, first: usize, theme: Theme) void {
+    if (c.w == 0 or c.h == 0 or total <= c.h) return;
+    const thumb = @max(1, scaled(c.h, c.h, total));
+    const last = total - c.h;
+    const y = scaled(@min(first, last), c.h - thumb, last);
+    c.fill(.{ .x = c.w - 1, .w = 1, .h = c.h }, '│', .{ .fg = theme.edge, .bg = theme.bg });
+    c.fill(.{ .x = c.w - 1, .y = y, .w = 1, .h = thumb }, '┃', .{ .fg = theme.accent, .bg = theme.bg });
+}
+
+/// One row per item. Only visible items are measured and painted.
+pub fn list(c: Canvas, names: []const Text, selection: *Selection, theme: Theme) void {
+    selection.fit(names.len, c.h);
+    c.clear(theme.normal());
+    if (c.w == 0 or c.h == 0) return;
+    const scroll = names.len > c.h and c.w >= 3;
+    const w = c.w - @as(usize, @intFromBool(scroll));
+    const pad: usize = if (w >= 4) 2 else 0;
+    for (0..@min(c.h, names.len)) |y| {
+        const i = y + selection.first;
+        const selected = i == selection.index;
+        const style = if (selected) theme.highlight() else theme.normal();
+        if (selected) {
+            row(c, y, 0, w).clear(style);
+            if (pad > 0) c.put(0, y, '›', style);
+        }
+        label(row(c, y, pad, w - pad), names[i], .left, style);
+    }
+    if (scroll) scrollbar(c, names.len, selection.first, theme);
+}
+
+pub const Column = struct {
+    title: Text,
+    /// Fixed cells, or zero to share remaining space with other flexible columns.
+    width: usize = 0,
+    alignment: Align = .left,
+};
+
+/// Draw a header and a virtualized table. Cells are row-major; the last row
+/// may be incomplete. A non-null selection enables scrolling and highlighting.
+pub fn table(c: Canvas, columns: []const Column, cells: []const Text, selection: ?*Selection, theme: Theme) void {
+    c.clear(theme.normal());
+    const count = if (columns.len == 0 or cells.len == 0) 0 else 1 + (cells.len - 1) / columns.len;
+    const h = c.h -| 1;
+    if (selection) |state| state.fit(count, h);
+    if (columns.len == 0 or c.w == 0 or c.h == 0) return;
+    const first = if (selection) |state| state.first else 0;
+    const scroll = selection != null and count > h and c.w > 1;
+    const w = c.w - @as(usize, @intFromBool(scroll));
+    const header = Style{ .fg = theme.muted, .bg = theme.bg, .attrs = .{ .bold = true } };
+    const n = @min(count, h);
+    if (selection) |state| if (n != 0) {
+        row(c, state.index - first + 1, 0, w).clear(theme.highlight());
+    };
+    // Keep the first column readable when even the gutters would not fit.
+    const visible = columns[0..@min(columns.len, (w + 1) / 2)];
+    var extra = w - (visible.len - 1);
+    var flex: usize = 0;
+    for (visible) |col| {
+        if (col.width == 0) flex += 1 else extra -|= col.width;
+    }
+    var x: usize = 0;
+    for (visible, 0..) |col, k| {
+        if (x >= w) break;
+        var width = col.width;
+        if (width == 0) {
+            width = @max(1, extra / flex + @as(usize, @intFromBool(extra % flex != 0)));
+            extra -|= width;
+            flex -= 1;
+        }
+        width = @min(w - x, width);
+        if (width == 0) continue;
+        label(row(c, 0, x, width), col.title, col.alignment, header);
+        for (0..n) |y| {
+            const index = first + y;
+            const base = index * columns.len;
+            if (k >= cells.len - base) break;
+            const selected = selection != null and selection.?.index == index;
+            label(row(c, y + 1, x, width), cells[base + k], col.alignment, if (selected) theme.highlight() else theme.normal());
+        }
+        x +|= width +| 1;
+    }
+    if (scroll) scrollbar(c.view(.{ .y = 1, .w = c.w, .h = h }), count, first, theme);
+}
+
+/// Single-line editor backed by caller-owned storage. Treat all fields as
+/// internal and keep the buffer alive for the duration of the editor.
+pub const Editor = struct {
+    storage: []u8,
+    len: usize = 0,
+    cursor: usize = 0,
+    first: usize = 0,
+    last_width: usize = 0,
+
+    pub fn init(storage: []u8) Editor {
+        return .{ .storage = storage };
+    }
+
+    pub fn text(self: *const Editor) Text {
+        return self.storage[0..self.len];
+    }
+
+    /// Reset the visible value. This leaves the old bytes in storage.
+    pub fn clear(self: *Editor) void {
+        self.* = init(self.storage);
+    }
+
+    // An edit can join glyphs across the cursor. Snap to the right edge of
+    // the resulting cluster. Appending plain ASCII needs no rescan.
+    fn snap(self: *Editor) void {
+        self.cursor = uni.snap(self.text(), self.cursor, true);
+        self.first = uni.snap(self.text(), @min(self.first, self.cursor), false);
+    }
+
+    /// Atomic insertion. Rejects overflow, overlap with storage, malformed
+    /// UTF-8, terminal controls and directional overrides. Buffer a bracketed
+    /// paste separately before passing it to this method.
+    pub fn insert(self: *Editor, bytes: Text) bool {
+        if (bytes.len == 0) return true;
+        if (bytes.len > self.storage.len - self.len) return false;
+        if (@intFromPtr(bytes.ptr) < @intFromPtr(self.storage.ptr) + self.storage.len and
+            @intFromPtr(self.storage.ptr) < @intFromPtr(bytes.ptr) + bytes.len) return false;
+        const view = std.unicode.Utf8View.init(bytes) catch return false;
+        var it = view.iterator();
+        while (it.nextCodepoint()) |cp| if (uni.continuation(cp) != cp) return false;
+        const at = self.cursor;
+        const after = at + bytes.len;
+        self.len += bytes.len;
+        std.mem.copyBackwards(u8, self.storage[after..self.len], self.storage[at .. self.len - bytes.len]);
+        @memcpy(self.storage[at..after], bytes);
+        self.cursor = after;
+        if (after != self.len or bytes[0] >= 0x80) self.snap();
+        return true;
+    }
+
+    fn previous(self: *const Editor) usize {
+        return uni.previous(self.text()[0..self.cursor]);
+    }
+
+    fn following(self: *const Editor) usize {
+        return if (uni.next(self.text()[self.cursor..])) |g| self.cursor + g.len else self.len;
+    }
+
+    fn erase(self: *Editor, start: usize, end: usize) void {
+        if (start == end) return;
+        std.mem.copyForwards(u8, self.storage[start..], self.storage[end..self.len]);
+        self.len -= end - start;
+        self.cursor = start;
+        self.snap();
+    }
+
+    /// Return true for a handled key. Other shortcuts remain with the app.
+    /// Use insert directly if the caller needs an explicit error on overflow.
+    pub fn handle(self: *Editor, key: input.Key) bool {
+        if (key.mods.alt) return false;
+        if (key.mods.ctrl) {
+            if (key.isCtrl('u')) {
+                self.clear();
+            } else if (key.isCtrl('a')) {
+                self.cursor = 0;
+            } else if (key.isCtrl('e')) {
+                self.cursor = self.len;
+            } else return false;
+            return true;
+        }
+        switch (key.code) {
+            .char => {
+                var buf: [4]u8 = undefined;
+                if (key.cp > 0x10ffff) return false;
+                const n = std.unicode.utf8Encode(key.cp, &buf) catch return false;
+                _ = self.insert(buf[0..n]);
+            },
+            .home => self.cursor = 0,
+            .end => self.cursor = self.len,
+            .left => self.cursor = self.previous(),
+            .right => self.cursor = self.following(),
+            .backspace => self.erase(self.previous(), self.cursor),
+            .delete => self.erase(self.cursor, self.following()),
+            else => return false,
+        }
+        return true;
+    }
+};
+
+/// Paint a horizontally scrolling input field on row 0. The focused cursor
+/// inverts the entire glyph under it, including both cells of wide glyphs.
+pub fn field(c: Canvas, editor: *Editor, placeholder: Text, focused: bool, theme: Theme) void {
+    if (c.w == 0 or c.h == 0) return;
+    const style = Style{ .fg = theme.fg, .bg = theme.selected };
+    const caret = Style{ .fg = theme.accent, .bg = theme.bg, .attrs = .{ .reverse = true } };
+    row(c, 0, 0, c.w).clear(style);
+    const str = editor.text();
+    if (str.len == 0) {
+        const x: usize = if (focused) @min(2, c.w) else 0;
+        label(row(c, 0, x, c.w - x), placeholder, .left, .{ .fg = theme.muted, .bg = style.bg });
+        if (focused) c.put(0, 0, ' ', caret);
+        return;
+    }
+    if (!focused) {
+        label(c, str, .left, style);
+        return;
+    }
+    if (editor.first > editor.cursor or c.w > editor.last_width) editor.first = 0;
+    editor.last_width = c.w;
+    const glyph = uni.next(str[editor.cursor..]);
+    const needed: usize = if (glyph) |g| g.width else 1;
+    var x = uni.width(str[editor.first..editor.cursor]);
+    while (x > c.w -| needed) {
+        const g = uni.next(str[editor.first..]).?;
+        editor.first += g.len;
+        x -= g.width;
+    }
+    _ = c.text(0, 0, str[editor.first..], style);
+    if (glyph != null and needed <= c.w) {
+        _ = c.text(x, 0, str[editor.cursor..][0..glyph.?.len], caret);
+    } else c.put(x, 0, ' ', caret);
+}
+
+const expect = std.testing.expect;
+
+test "widgets stay inside tiny and empty views" {
+    var grid = try core.Grid.init(std.testing.allocator, 12, 8);
+    defer grid.deinit();
+    const root = grid.canvas();
+    const names = [_]Text{ "あ", "x", "WIDE", "👩‍💻", "" };
+    var selection = Selection{ .index = 50 };
+    var storage: [48]u8 = undefined;
+    var editor = Editor.init(&storage);
+    try expect(editor.insert("世界🛰️！"));
+    for (0..7) |h| for (0..11) |w| {
+        root.clear(.{});
+        const c = root.view(.{ .x = 1, .y = 1, .w = w, .h = h });
+        _ = panel(c, "日本語題名", .{});
+        button(c, "yes", true, .{});
+        tabs(c, &names, 999, .{});
+        list(c, &names, &selection, .{});
+        table(c, &.{ .{ .title = "A" }, .{ .title = "B", .width = 2 } }, &names, &selection, .{});
+        progress(c, std.math.nan(f32), .{});
+        sparkline(c, &.{ std.math.inf(f32), -1, 0, 1, 0.5 }, .{});
+        spinner(c, w, .{});
+        scrollbar(c, std.math.maxInt(usize), std.math.maxInt(usize), .{});
+        _ = paragraph(c, "abc  hello\r\n日本語\n\xff", .{});
+        field(c, &editor, "", true, .{});
+        for (0..root.h) |y| for (0..root.w) |x| {
+            if (x == 0 or x > w or y == 0 or y > h) try expect(root.get(x, y).style.bg == 0);
+        };
+    };
+}
+
+test "word wrapping, clipped alignment and fractional bars" {
+    var grid = try core.Grid.init(std.testing.allocator, 6, 5);
+    defer grid.deinit();
+    const c = grid.canvas();
+    try expect(paragraph(c, "A B CCCC\r\n\n猫", .{}) == 4);
+    try expect(c.get(0, 1).cp == 'C' and c.get(0, 3).cp == '猫');
+    label(row(c, 4, 0, 6), "日本語です", .right, .{});
+    try expect(c.get(1, 4).cp == '日' and c.get(5, 4).cp == '…');
+    progress(c, 0.25, .{});
+    try expect(c.get(0, 0).cp == '█' and c.get(1, 0).cp == '▌' and c.get(2, 0).cp == ' ');
+    sparkline(c, &.{ 0, 0.1, 1 }, .{});
+    try expect(c.get(0, 0).cp == ' ' and c.get(1, 0).cp == '▁' and c.get(2, 0).cp == '█');
+}
+
+test "virtualized rows, partial rows, shrinking and empty selection" {
+    var grid = try core.Grid.init(std.testing.allocator, 12, 3);
+    defer grid.deinit();
+    const c = grid.canvas();
+    const items = [_]Text{ "a", "1", "b", "2", "c", "3", "d" };
+    var s = Selection{};
+    s.move(std.math.maxInt(isize), items.len);
+    list(c, &items, &s, .{});
+    try expect(s.index == 6 and s.first == 4 and c.get(2, 2).cp == 'd');
+    table(c, &.{ .{ .title = "label" }, .{ .title = "id", .width = 2, .alignment = .right } }, &items, &s, .{});
+    try expect(s.index == 3 and s.first == 2 and c.get(10, 1).cp == '3' and c.get(0, 2).cp == 'd');
+    s.move(std.math.minInt(isize), items.len);
+    s.fit(0, 0);
+    try expect(s.first == 0 and s.index == 0);
+}
+
+test "editor validates atomically, navigates glyphs and scrolls" {
+    var storage: [32]u8 = undefined;
+    var e = Editor.init(&storage);
+    try expect(e.insert("A海e\u{301}"));
+    try expect(!e.insert("\x1b[32m") and !e.insert("\xff") and !e.insert("\u{202e}") and !e.insert(" " ** 33));
+    try expect(!e.insert(e.text()));
+    try expect(e.handle(.{ .code = .backspace }));
+    try std.testing.expectEqualStrings("A海", e.text());
+    try expect(e.handle(.{ .code = .left }));
+    try expect(e.handle(.{ .code = .char, .cp = '猫' }));
+    try std.testing.expectEqualStrings("A猫海", e.text());
+    var grid = try core.Grid.init(std.testing.allocator, 3, 1);
+    defer grid.deinit();
+    const c = grid.canvas();
+    field(c, &e, "", true, .{});
+    try expect(c.get(0, 0).cp == '海' and c.get(0, 0).style.fg == (Theme{}).accent and c.get(0, 0).style.attrs.reverse);
+    try expect(e.handle(.{ .code = .delete }));
+    try std.testing.expectEqualStrings("A猫", e.text());
+    try expect(e.handle(.{ .code = .char, .cp = 'u', .mods = .{ .ctrl = true } }));
+    try expect(!e.handle(.{ .code = .tab }) and e.text().len == 0);
+}
+
+test "editor cursor and scroll stay on glyph boundaries through mixed edits" {
+    var grid = try core.Grid.init(std.testing.allocator, 16, 1);
+    defer grid.deinit();
+    const c = grid.canvas();
+    var storage: [80]u8 = undefined;
+    var editor = Editor.init(&storage);
+    var rng = std.Random.DefaultPrng.init(0x819bb0);
+    const random = rng.random();
+    const keys = [_]input.Code{ .home, .end, .left, .right, .delete, .backspace };
+    const parts = [_]Text{ "a", "日", "👩", "🏽", "🇯", "🇵", "\u{301}", "\u{200d}", "💻", "1️⃣" };
+    for (0..1200) |_| {
+        if (random.boolean()) {
+            _ = editor.handle(.{ .code = keys[random.uintLessThan(usize, keys.len)] });
+        } else {
+            _ = editor.insert(parts[random.uintLessThan(usize, parts.len)]);
+        }
+        const w = 1 + random.uintLessThan(usize, c.w);
+        field(row(c, 0, 0, w), &editor, "", true, .{});
+        try expect(std.unicode.utf8ValidateSlice(editor.text()));
+        try expect(editor.first <= editor.cursor and editor.cursor <= editor.len);
+        var i: usize = 0;
+        while (i < editor.first) i += uni.next(editor.text()[i..]).?.len;
+        try expect(i == editor.first);
+        while (i < editor.cursor) i += uni.next(editor.text()[i..]).?.len;
+        try expect(i == editor.cursor);
+        try expect(uni.width(editor.text()[editor.first..editor.cursor]) < w);
+    }
+}
+
+test "single-line field keeps voiced kana and joined emoji intact across edits and resize" {
+    var storage: [128]u8 = undefined;
+    var e = Editor.init(&storage);
+    try expect(e.insert("A🇯🇵ｶﾞ🧑🏾‍🤝‍🧑🏻"));
+    var grid = try core.Grid.init(std.testing.allocator, 8, 1);
+    defer grid.deinit();
+    const c = grid.canvas();
+    try expect(e.handle(.{ .code = .left }));
+    field(row(c, 0, 0, 2), &e, "", true, .{});
+    try expect(c.get(0, 0).cp == '🧑' and c.get(1, 0).cp == 0);
+    try expect(e.handle(.{ .code = .backspace }));
+    try std.testing.expectEqualStrings("A🇯🇵🧑🏾‍🤝‍🧑🏻", e.text());
+    field(c, &e, "", true, .{});
+    try expect(c.get(3, 0).cp == '🧑' and c.get(3, 0).style.attrs.reverse);
+    try expect(e.handle(.{ .code = .delete }));
+    try std.testing.expectEqualStrings("A🇯🇵", e.text());
+    try expect(e.insert("ﾊ") and e.insert("ﾟ"));
+    try expect(e.handle(.{ .code = .left }) and e.cursor == "A🇯🇵".len);
+}

@@ -1,0 +1,202 @@
+//! Decoder for terminal input, independent of terminal mode and I/O.
+use super::{check_abi, ffi, Error, Result};
+use std::mem::MaybeUninit;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Modifiers {
+    pub ctrl: bool,
+    pub alt: bool,
+    pub shift: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Key {
+    Character(char),
+    Enter,
+    Tab,
+    Escape,
+    Backspace,
+    Up,
+    Down,
+    Left,
+    Right,
+    Home,
+    End,
+    PageUp,
+    PageDown,
+    Insert,
+    Delete,
+    Function(u8),
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Button {
+    Left,
+    Middle,
+    Right,
+    None,
+    WheelUp,
+    WheelDown,
+    WheelLeft,
+    WheelRight,
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MouseKind {
+    Press,
+    Release,
+    Move,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Event {
+    Key {
+        key: Key,
+        mods: Modifiers,
+    },
+    Mouse {
+        button: Button,
+        kind: MouseKind,
+        x: u32,
+        y: u32,
+        mods: Modifiers,
+    },
+    Focus(bool),
+    PasteBegin,
+    /// Raw, untrusted paste content. Do not interpret as a keyboard shortcut.
+    PasteByte(u8),
+    PasteEnd,
+    Unknown([u32; 6]),
+}
+
+impl Event {
+    fn decode(words: [u32; 6]) -> Self {
+        let [tag, code, cp, m, x, y] = words;
+        let mods = Modifiers {
+            ctrl: m & 1 != 0,
+            alt: m & 2 != 0,
+            shift: m & 4 != 0,
+        };
+        match tag {
+            1 => {
+                let key = match code {
+                    0 => Key::Character(char::from_u32(cp).unwrap_or(char::REPLACEMENT_CHARACTER)),
+                    1 => Key::Enter,
+                    2 => Key::Tab,
+                    3 => Key::Escape,
+                    4 => Key::Backspace,
+                    5 => Key::Up,
+                    6 => Key::Down,
+                    7 => Key::Left,
+                    8 => Key::Right,
+                    9 => Key::Home,
+                    10 => Key::End,
+                    11 => Key::PageUp,
+                    12 => Key::PageDown,
+                    13 => Key::Insert,
+                    14 => Key::Delete,
+                    15..=26 => Key::Function((code - 14) as u8),
+                    _ => return Self::Unknown(words),
+                };
+                Self::Key { key, mods }
+            }
+            2 => {
+                let buttons = [
+                    Button::Left,
+                    Button::Middle,
+                    Button::Right,
+                    Button::None,
+                    Button::WheelUp,
+                    Button::WheelDown,
+                    Button::WheelLeft,
+                    Button::WheelRight,
+                ];
+                let kinds = [MouseKind::Press, MouseKind::Release, MouseKind::Move];
+                if let (Some(&button), Some(&kind)) =
+                    (buttons.get(code as usize), kinds.get(cp as usize))
+                {
+                    Self::Mouse {
+                        button,
+                        kind,
+                        x,
+                        y,
+                        mods,
+                    }
+                } else {
+                    Self::Unknown(words)
+                }
+            }
+            3 => Self::Focus(cp != 0),
+            4 => Self::PasteBegin,
+            5 if cp <= 255 => Self::PasteByte(cp as u8),
+            6 => Self::PasteEnd,
+            _ => Self::Unknown(words),
+        }
+    }
+}
+
+/// Mutable state for a single byte stream. The caller sets a timeout to
+/// distinguish a lone Escape from a sequence. No allocation after new().
+pub struct Parser {
+    // Native parser padding may contain uninitialized bytes. Rust never
+    // inspects this opaque storage as a scalar or an event.
+    storage: Vec<MaybeUninit<u8>>,
+}
+impl Parser {
+    pub fn new() -> Result<Self> {
+        check_abi()?;
+        // SAFETY: the native library supplies the required byte length.
+        let n = unsafe { ffi::tidal_parser_size() } as usize;
+        if n == 0 {
+            return Err(Error::Parser);
+        }
+        let mut storage = Vec::new();
+        storage
+            .try_reserve_exact(n)
+            .map_err(|_| Error::Allocation)?;
+        storage.resize_with(n, MaybeUninit::uninit);
+        let mut p = Self { storage };
+        p.reset()?;
+        Ok(p)
+    }
+    /// Discard a partial sequence when closing or replacing the stream.
+    pub fn reset(&mut self) -> Result<()> {
+        // SAFETY: storage has the correct length and the ABI accepts byte alignment.
+        let ok = unsafe { ffi::tidal_parser_reset(self.storage.as_mut_ptr().cast()) };
+        if ok == 1 {
+            Ok(())
+        } else {
+            Err(Error::Parser)
+        }
+    }
+    fn step(&mut self, action: u32) -> Option<Event> {
+        let mut out = [0u32; 6];
+        // SAFETY: storage is initialized by reset and never edited by Rust.
+        // out is an aligned, disjoint, writable array of six u32 words.
+        let ok = unsafe {
+            ffi::tidal_parser_step(self.storage.as_mut_ptr().cast(), action, out.as_mut_ptr())
+        };
+        (ok == 1).then(|| Event::decode(out.map(u32::from_le)))
+    }
+    fn drain(&mut self, emit: &mut impl FnMut(Event)) {
+        while let Some(e) = self.step(256) {
+            emit(e);
+        }
+    }
+    /// Feed any chunk size, including partial UTF-8 sequences.
+    pub fn feed(&mut self, bytes: &[u8], mut emit: impl FnMut(Event)) {
+        self.drain(&mut emit);
+        for &b in bytes {
+            if let Some(e) = self.step(u32::from(b)) {
+                emit(e);
+            }
+            self.drain(&mut emit);
+        }
+    }
+    /// Resolve incomplete input after an idle interval, typically 35 ms.
+    pub fn timeout(&mut self, mut emit: impl FnMut(Event)) {
+        self.drain(&mut emit);
+        if let Some(e) = self.step(257) {
+            emit(e);
+        }
+        self.drain(&mut emit);
+    }
+}

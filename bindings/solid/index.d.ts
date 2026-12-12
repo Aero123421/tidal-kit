@@ -1,0 +1,33 @@
+import type { Accessor } from "solid-js";
+import type { AppOptions, Controls, Focus, InputEvent, Tidal, Tree } from "tidal-kit";
+export {
+  batch, createEffect, createMemo, createSignal, onCleanup, onMount, untrack,
+} from "solid-js";
+export {
+  Attr, Viewport, box, button, column, grid, modal, progress, row, spacer, stack, text, view, virtualList,
+} from "tidal-kit";
+
+export type { Painter, ViewBounds, ViewController } from "tidal-kit";
+
+export interface Clock {
+  time: number;
+  delta: number;
+  focused?: boolean;
+}
+export interface Session extends Controls {
+  readonly size: Accessor<Readonly<{ width: number; height: number }>>;
+  readonly frame: Accessor<Readonly<Required<Clock>>>;
+  readonly focus: Focus;
+  /** Unhandled by the focused control. Returns an early unsubscribe function. */
+  onInput(fn: (event: InputEvent) => void): () => void;
+}
+export type Setup = (session: Session) => () => Tree;
+export interface Root {
+  /** Repaint the borrowed surface if needed. Call ui.render() separately. */
+  draw(frame?: Clock): void;
+  dispatch(event: InputEvent): void;
+  /** Idempotent. Releases the Solid owner but leaves the surface usable. */
+  dispose(): void;
+}
+export declare function mount(ui: Tidal, setup: Setup, controls?: Partial<Controls>): Root;
+export declare function render(setup: Setup, options?: Omit<AppOptions, "onEvent" | "draw">): Promise<void>;

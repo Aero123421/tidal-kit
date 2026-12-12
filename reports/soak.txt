@@ -1,0 +1,12 @@
+elapsed_ms=46 frames=1024 bytes=471414 epochs=1 peak_arena=695040
+elapsed_ms=60066 frames=1369088 bytes=529665022 epochs=1337 peak_arena=695040
+elapsed_ms=120086 frames=2738176 bytes=1059179422 epochs=2674 peak_arena=695040
+elapsed_ms=180100 frames=4106240 bytes=1588373030 epochs=4010 peak_arena=695040
+elapsed_ms=240110 frames=5476352 bytes=2118358844 epochs=5348 peak_arena=695040
+elapsed_ms=300119 frames=6829056 bytes=2641686218 epochs=6669 peak_arena=695040
+elapsed_ms=360154 frames=8187904 bytes=3167239588 epochs=7996 peak_arena=695040
+elapsed_ms=420193 frames=9548800 bytes=3693735786 epochs=9325 peak_arena=695040
+elapsed_ms=480226 frames=10906624 bytes=4218968364 epochs=10651 peak_arena=695040
+elapsed_ms=540260 frames=12277760 bytes=4749274970 epochs=11990 peak_arena=695040
+elapsed_ms=600001 frames=13638016 bytes=5275466929 epochs=13319 peak_arena=695040
+PASS requested_seconds=600

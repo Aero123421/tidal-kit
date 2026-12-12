@@ -1,0 +1,7 @@
+.{
+    .fingerprint = 0xf595e3d258411edc,
+    .name = .tidal_starter,
+    .version = "1.2.0",
+    .dependencies = .{ .tidal = .{ .path = ".." } },
+    .paths = .{ "build.zig", "build.zig.zon", "main.zig" },
+}

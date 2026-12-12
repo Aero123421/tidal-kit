@@ -1,0 +1,4 @@
+Linux x86-64 / Zig 0.14.1 / ReleaseSafe / bench/soak.zig / 60 seconds
+elapsed_ms=46 frames=1024 bytes=471414 epochs=1 peak_arena=695040
+elapsed_ms=60002 frames=1370752 bytes=530275225 epochs=1339 peak_arena=695040
+PASS requested_seconds=60

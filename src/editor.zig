@@ -1,0 +1,755 @@
+//! A bounded UTF-8 multiline text model with indexed lines, incremental
+//! updates and reversible replacements. The model owns the storage. Treat
+//! its fields as private. Returned slices borrow storage until the next edit.
+const std = @import("std");
+const uni = @import("unicode.zig");
+const core = @import("core.zig");
+const input = @import("input.zig");
+const rich = @import("richtext.zig");
+const mem = std.mem;
+const Bytes = []const u8;
+
+pub const Options = struct {
+    max_bytes: usize = 2 * 1024 * 1024,
+    tab_width: u8 = 4,
+};
+pub const Theme = struct {
+    syntax: rich.Theme = .{},
+    gutter: u32 = 0x687894,
+    active: u32 = 0x161f31,
+    selection: u32 = 0x5e4b88,
+};
+pub const View = struct {
+    language: rich.Language = .plain,
+    theme: Theme = .{},
+    numbers: bool = true,
+    focused: bool = true,
+};
+pub const Range = struct { start: usize, end: usize };
+/// All positions are zero-based. Columns are terminal cells after tab expansion.
+pub const Position = struct { row: usize, column: usize };
+pub const Result = enum { ignored, moved, edited, copied, cut, no_selection, empty_clipboard, no_undo, no_redo };
+const Mark = struct {
+    cursor: usize = 0,
+    anchor: usize = 0,
+    revision: u64 = 0,
+
+    fn span(m: Mark) Range {
+        return .{ .start = @min(m.cursor, m.anchor), .end = @max(m.cursor, m.anchor) };
+    }
+};
+const Change = struct {
+    before: Mark,
+    after: Mark,
+    start: usize,
+    payload: []u8,
+    removed: usize,
+    fn old(self: Change) Bytes {
+        return self.payload[0..self.removed];
+    }
+    fn new(self: Change) Bytes {
+        return self.payload[self.removed..];
+    }
+};
+const Viewport = struct {
+    x: usize = 0,
+    y: usize = 0,
+    w: usize = 0,
+    h: usize = 0,
+    gutter: usize = 0,
+    top: usize = 0,
+    left: usize = 0,
+    follow: bool = true,
+    dragging: bool = false,
+};
+const Step = struct { len: usize, width: usize };
+fn step(s: Bytes, col: usize, tab: usize) Step {
+    if (s[0] == '\t') return .{ .len = 1, .width = tab - col % tab };
+    const g = uni.next(s).?;
+    return .{ .len = g.len, .width = g.width };
+}
+
+fn validate(text: Bytes) !void {
+    const utf = std.unicode.Utf8View.init(text) catch return error.InvalidUtf8;
+    var it = utf.iterator();
+    while (it.nextCodepoint()) |cp| {
+        if (cp == '\n' or cp == '\t') continue;
+        if (cp == '\r' and it.i < text.len and text[it.i] == '\n') continue;
+        if (uni.continuation(cp) != cp) return error.UnsupportedControl;
+    }
+}
+
+pub const Editor = struct {
+    allocator: mem.Allocator,
+    options: Options,
+    data: std.ArrayList(u8),
+    starts: std.ArrayList(u32),
+    changes: std.ArrayList(Change),
+    applied: usize = 0,
+    history_bytes: usize = 0,
+    next_revision: u64 = 1,
+    saved: u64 = 0,
+    current: Mark = .{},
+    desired: ?usize = null,
+    clip: Bytes = "",
+    viewport: Viewport = .{},
+    crlf: bool = false,
+    pub const max_size = 32 * 1024 * 1024;
+    pub const history_limit = 256;
+
+    pub fn init(a: mem.Allocator, source: Bytes, options: Options) !Editor {
+        if (options.max_bytes == 0 or options.max_bytes > max_size or options.tab_width == 0 or options.tab_width > 32) return error.InvalidOptions;
+        if (source.len > options.max_bytes) return error.DocumentTooLarge;
+        try validate(source);
+        var e = Editor{ .allocator = a, .options = options, .data = std.ArrayList(u8).init(a), .starts = std.ArrayList(u32).init(a), .changes = std.ArrayList(Change).init(a) };
+        errdefer e.deinit();
+        try e.data.appendSlice(source);
+        try e.starts.ensureTotalCapacityPrecise(1 + mem.count(u8, source, "\n"));
+        e.starts.appendAssumeCapacity(0);
+        for (source, 0..) |byte, i| if (byte == '\n') {
+            if (e.starts.items.len == 1) e.crlf = i > 0 and source[i - 1] == '\r';
+            e.starts.appendAssumeCapacity(@intCast(i + 1));
+        };
+        return e;
+    }
+
+    pub fn deinit(e: *Editor) void {
+        for (e.changes.items) |change| e.allocator.free(change.payload);
+        e.changes.deinit();
+        e.allocator.free(e.clip);
+        e.starts.deinit();
+        e.data.deinit();
+        e.* = undefined;
+    }
+    pub fn text(e: *const Editor) Bytes {
+        return e.data.items;
+    }
+    pub fn lineCount(e: *const Editor) usize {
+        return e.starts.items.len;
+    }
+    pub fn line(e: *const Editor, row: usize) Bytes {
+        if (row >= e.lineCount()) return "";
+        return e.text()[e.starts.items[row]..e.lineEnd(row)];
+    }
+    pub fn selection(e: *const Editor) Range {
+        return e.current.span();
+    }
+    pub fn selected(e: *const Editor) Bytes {
+        const r = e.selection();
+        return e.text()[r.start..r.end];
+    }
+    pub fn clipboard(e: *const Editor) Bytes {
+        return e.clip;
+    }
+    pub fn modified(e: *const Editor) bool {
+        return e.current.revision != e.saved;
+    }
+    pub fn markSaved(e: *Editor) void {
+        e.saved = e.current.revision;
+    }
+    pub fn newline(e: *const Editor) Bytes {
+        return if (e.crlf) "\r\n" else "\n";
+    }
+    pub fn cursor(e: *const Editor) Position {
+        const r = e.rowAt(e.current.cursor);
+        return .{ .row = r, .column = e.column(r, e.current.cursor) };
+    }
+    fn lineEnd(e: *const Editor, row: usize) usize {
+        if (row + 1 >= e.lineCount()) return e.data.items.len;
+        const end = e.starts.items[row + 1] - 1;
+        return if (end > 0 and e.data.items[end - 1] == '\r') end - 1 else end;
+    }
+    fn rowAt(e: *const Editor, offset: usize) usize {
+        var lo: usize = 0;
+        var hi = e.lineCount();
+        while (lo + 1 < hi) {
+            const mid = lo + (hi - lo) / 2;
+            if (e.starts.items[mid] <= offset) lo = mid else hi = mid;
+        }
+        return lo;
+    }
+    fn offsetAt(e: *const Editor, row: usize, col: usize) usize {
+        var i: usize = e.starts.items[row];
+        const end = e.lineEnd(row);
+        var x: usize = 0;
+        while (i < end and x < col) {
+            const s = step(e.data.items[i..end], x, e.options.tab_width);
+            if (x + s.width > col) break;
+            i += s.len;
+            x += s.width;
+        }
+        return i;
+    }
+    fn column(e: *const Editor, row: usize, offset: usize) usize {
+        var i: usize = e.starts.items[row];
+        var x: usize = 0;
+        while (i < offset) {
+            const s = step(e.data.items[i..offset], x, e.options.tab_width);
+            x += s.width;
+            i += s.len;
+        }
+        return x;
+    }
+    fn previous(e: *const Editor, offset: usize) usize {
+        if (offset == 0) return 0;
+        const data = e.data.items;
+        if (data[offset - 1] == '\n' and offset > 1 and data[offset - 2] == '\r') return offset - 2;
+        return uni.previous(data[0..offset]);
+    }
+    fn following(e: *const Editor, offset: usize) usize {
+        if (offset == e.data.items.len) return offset;
+        const tail = e.data.items[offset..];
+        if (tail[0] == '\r') return offset + 2;
+        if (tail[0] == '\n' or tail[0] == '\t') return offset + 1;
+        return offset + uni.next(tail).?.len;
+    }
+    // Combining marks can join the text on either side of a replacement.
+    fn snap(e: *const Editor, offset: usize, right: bool) usize {
+        const data = e.data.items;
+        if (offset == 0 or offset == data.len) return offset;
+        if (data[offset] == '\n' and data[offset - 1] == '\r') return if (right) offset + 1 else offset - 1;
+        return uni.snap(data, offset, right);
+    }
+    fn seek(e: *Editor, offset: usize, extend: bool) void {
+        e.current.cursor = offset;
+        if (!extend) e.current.anchor = offset;
+        e.desired = null;
+        e.viewport.follow = true;
+    }
+    pub fn moveTo(e: *Editor, pos: Position, extend: bool) void {
+        e.seek(e.offsetAt(@min(e.lineCount() - 1, pos.row), pos.column), extend);
+    }
+    pub fn selectAll(e: *Editor) void {
+        e.current.anchor = 0;
+        e.seek(e.data.items.len, true);
+    }
+    fn vertical(e: *Editor, count: usize, up: bool, extend: bool) void {
+        const row = e.rowAt(e.current.cursor);
+        const col = e.desired orelse e.column(row, e.current.cursor);
+        e.moveTo(.{ .row = if (up) row -| count else row +| count, .column = col }, extend);
+        e.desired = col;
+    }
+    /// Find the next exact substring, with wrap-around. Selection is expanded
+    /// to whole display glyphs. A miss or empty query leaves the model intact.
+    pub fn find(e: *Editor, query: Bytes) bool {
+        if (query.len == 0 or !std.unicode.utf8ValidateSlice(query)) return false;
+        const at = mem.indexOfPos(u8, e.text(), e.selection().end, query) orelse mem.indexOf(u8, e.text(), query) orelse return false;
+        e.current.anchor = e.snap(at, false);
+        e.seek(e.snap(at + query.len, true), true);
+        return true;
+    }
+    fn release(e: *Editor, change: Change) void {
+        e.history_bytes -= change.payload.len;
+        e.allocator.free(change.payload);
+    }
+    /// Replace only the affected line starts and adjust the untouched suffix.
+    /// Deletion never shrinks allocated capacity, so undo/redo need no allocation.
+    fn apply(e: *Editor, at: usize, remove: usize, bytes: Bytes) void {
+        const start = e.rowAt(at) + 1;
+        const n = e.rowAt(at + remove) + 1 - start;
+        const m = mem.count(u8, bytes, "\n");
+        if (m > n) {
+            _ = e.starts.addManyAtAssumeCapacity(start + n, m - n);
+        } else if (n > m) {
+            e.starts.replaceRangeAssumeCapacity(start + m, n - m, &.{});
+        }
+        if (m != 0) {
+            var k = start;
+            for (bytes, 0..) |byte, i| if (byte == '\n') {
+                e.starts.items[k] = @intCast(at + i + 1);
+                k += 1;
+            };
+        }
+        if (remove != bytes.len) for (e.starts.items[start + m ..]) |*v| {
+            v.* = @intCast(@as(usize, v.*) - remove + bytes.len);
+        };
+        e.data.replaceRangeAssumeCapacity(at, remove, bytes);
+        e.desired = null;
+        e.viewport.follow = true;
+    }
+    fn replace(e: *Editor, range: Range, bytes: Bytes) !void {
+        const n = range.end - range.start;
+        if (bytes.len > e.options.max_bytes - (e.data.items.len - n)) return error.DocumentTooLarge;
+        try validate(bytes);
+        const old = e.data.items[range.start..range.end];
+        if (mem.eql(u8, old, bytes)) {
+            e.seek(range.end, false);
+            return;
+        }
+        const payload = try e.allocator.alloc(u8, n + bytes.len);
+        errdefer e.allocator.free(payload);
+        @memcpy(payload[0..n], old);
+        @memcpy(payload[n..], bytes);
+        const inserted = payload[n..];
+        const next_count = e.lineCount() - mem.count(u8, old, "\n") + mem.count(u8, inserted, "\n");
+        try e.starts.ensureTotalCapacity(next_count);
+        try e.changes.ensureTotalCapacity(@min(history_limit, e.applied + 1));
+        try e.data.ensureTotalCapacity(e.data.items.len - n + inserted.len);
+        // Commit only after every fallible operation is complete.
+        while (e.changes.items.len > e.applied) e.release(e.changes.pop().?);
+        while (e.applied >= history_limit or e.history_bytes + payload.len > 2 * e.options.max_bytes) {
+            e.release(e.changes.orderedRemove(0));
+            e.applied -= 1;
+        }
+        const before = e.current;
+        e.apply(range.start, n, inserted);
+        e.seek(e.snap(range.start + inserted.len, true), false);
+        e.current.revision = e.next_revision;
+        e.next_revision +%= 1;
+        e.changes.appendAssumeCapacity(.{ .start = range.start, .before = before, .after = e.current, .removed = n, .payload = payload });
+        e.applied += 1;
+        e.history_bytes += payload.len;
+    }
+    /// Insert valid UTF-8 at the cursor or replace the selection atomically.
+    /// Tabs, LF and CRLF are allowed. Isolated CR and controls are rejected.
+    pub fn insert(e: *Editor, bytes: Bytes) !void {
+        if (bytes.len == 0) return;
+        try e.replace(e.selection(), bytes);
+    }
+    pub fn eraseSelection(e: *Editor) !void {
+        try e.replace(e.selection(), "");
+    }
+    pub fn undo(e: *Editor) bool {
+        if (e.applied == 0) return false;
+        e.applied -= 1;
+        const change = e.changes.items[e.applied];
+        e.apply(change.start, change.new().len, change.old());
+        e.current = change.before;
+        return true;
+    }
+    pub fn redo(e: *Editor) bool {
+        if (e.applied == e.changes.items.len) return false;
+        const change = e.changes.items[e.applied];
+        e.apply(change.start, change.removed, change.new());
+        e.current = change.after;
+        e.applied += 1;
+        return true;
+    }
+    pub fn copy(e: *Editor) !bool {
+        const selected_bytes = e.selected();
+        if (selected_bytes.len == 0) return false;
+        const clip = try e.allocator.dupe(u8, selected_bytes);
+        e.allocator.free(e.clip);
+        e.clip = clip;
+        return true;
+    }
+    /// Keep the previous clipboard and document intact if allocation fails.
+    pub fn cut(e: *Editor) !bool {
+        const bytes = e.selected();
+        if (bytes.len == 0) return false;
+        const clip = try e.allocator.dupe(u8, bytes);
+        errdefer e.allocator.free(clip);
+        try e.eraseSelection();
+        e.allocator.free(e.clip);
+        e.clip = clip;
+        return true;
+    }
+    pub fn paste(e: *Editor) !bool {
+        if (e.clip.len == 0) return false;
+        try e.insert(e.clip);
+        return true;
+    }
+    fn wordByte(c: u8) bool {
+        return c >= 128 or std.ascii.isAlphanumeric(c) or c == '_';
+    }
+    fn word(e: *const Editor, left: bool) usize {
+        var i = e.current.cursor;
+        const s = e.text();
+        if (left) {
+            while (i > 0 and !wordByte(s[i - 1])) i -= 1;
+            while (i > 0 and wordByte(s[i - 1])) i -= 1;
+        } else {
+            while (i < s.len and wordByte(s[i])) i += 1;
+            while (i < s.len and !wordByte(s[i])) i += 1;
+        }
+        return e.snap(i, !left);
+    }
+    /// Ctrl+C copies internally. A host must forward Ctrl+C to use this binding.
+    /// Shift extends movement, including Ctrl+Left/Right and Ctrl+Home/End.
+    pub fn key(e: *Editor, k: input.Key) !Result {
+        const extend = k.mods.shift;
+        const i = e.current.cursor;
+        if (k.isCtrl('a')) {
+            e.selectAll();
+            return .moved;
+        }
+        if (k.isCtrl('c')) return if (try e.copy()) .copied else .no_selection;
+        if (k.isCtrl('x')) return if (try e.cut()) .cut else .no_selection;
+        if (k.isCtrl('v')) return if (try e.paste()) .edited else .empty_clipboard;
+        if (k.isCtrl('z')) return if (e.undo()) .edited else .no_undo;
+        if (k.isCtrl('y')) return if (e.redo()) .edited else .no_redo;
+        switch (k.code) {
+            .left, .right => {
+                const left = k.code == .left;
+                const r = e.selection();
+                const target = if (k.mods.ctrl or k.mods.alt) e.word(left) else if (!extend and r.start != r.end)
+                    (if (left) r.start else r.end)
+                else if (left) e.previous(i) else e.following(i);
+                e.seek(target, extend);
+            },
+            .home => e.seek(if (k.mods.ctrl) 0 else e.starts.items[e.rowAt(i)], extend),
+            .end => e.seek(if (k.mods.ctrl) e.data.items.len else e.lineEnd(e.rowAt(i)), extend),
+            .up, .down => e.vertical(1, k.code == .up, extend),
+            .page_up, .page_down => e.vertical(@max(1, e.viewport.h -| 1), k.code == .page_up, extend),
+            .escape => e.seek(i, false),
+            .delete, .backspace => {
+                var r = e.selection();
+                if (r.start == r.end) {
+                    if (k.code == .backspace) r.start = if (k.mods.ctrl or k.mods.alt) e.word(true) else e.previous(i) else r.end = if (k.mods.ctrl or k.mods.alt) e.word(false) else e.following(i);
+                }
+                if (r.start == r.end) return .ignored;
+                try e.replace(r, "");
+                return .edited;
+            },
+            .enter, .tab, .char => {
+                if (k.mods.ctrl or k.mods.alt) return .ignored;
+                var buf: [4]u8 = undefined;
+                const s: Bytes = if (k.code == .enter) e.newline() else if (k.code == .tab) "\t" else blk: {
+                    if (k.cp > 0x10ffff or k.cp < 32) return .ignored;
+                    const n = std.unicode.utf8Encode(k.cp, &buf) catch return error.InvalidUtf8;
+                    break :blk buf[0..n];
+                };
+                try e.insert(s);
+                return .edited;
+            },
+            else => return .ignored,
+        }
+        return .moved;
+    }
+    /// Scroll independently of the insertion point. Cursor input resumes tracking.
+    pub fn scroll(e: *Editor, lines: isize) void {
+        const v = &e.viewport;
+        v.follow = false;
+        v.top = if (lines < 0) v.top -| @abs(lines) else @min(e.lineCount() -| @max(v.h, 1), v.top +| @abs(lines));
+    }
+    /// Pass absolute terminal coordinates. The hit target is the last drawn view.
+    pub fn mouse(e: *Editor, m: input.Mouse) bool {
+        const v = &e.viewport;
+        if (v.h == 0 or v.w <= v.gutter) return false;
+        const inside = m.x >= v.x and m.x < v.x + v.w and m.y >= v.y and m.y < v.y + v.h;
+        var extend = m.mods.shift;
+        if (m.kind == .release) {
+            if (!v.dragging) return false;
+            v.dragging = false;
+            extend = true;
+        } else if (m.kind == .move) {
+            if (!v.dragging or m.button != .left) return false;
+            extend = true;
+        } else if (!inside) return false else switch (m.button) {
+            .wheel_up, .wheel_down => {
+                e.scroll(if (m.button == .wheel_up) -3 else 3);
+                return true;
+            },
+            .left => v.dragging = true,
+            else => return false,
+        }
+        if (m.y < v.y) e.scroll(-1);
+        if (m.y >= v.y + v.h) e.scroll(1);
+        const offset = if (m.y < v.y) 0 else @min(m.y - v.y, v.h - 1);
+        const target_row = @min(e.lineCount() - 1, v.top + offset);
+        const target_col = if (m.x < v.x + v.gutter) v.left -| 1 else v.left +| @min(m.x - v.x - v.gutter, v.w - v.gutter);
+        e.moveTo(.{ .row = target_row, .column = target_col }, extend);
+        return true;
+    }
+
+    fn syncViewport(e: *Editor, c: core.Canvas, gutter: usize) void {
+        const v = &e.viewport;
+        const resized = v.h != c.h or v.w != c.w or v.gutter != gutter;
+        v.x = c.ox;
+        v.y = c.oy;
+        v.w = c.w;
+        v.h = c.h;
+        v.gutter = gutter;
+        if (c.w <= gutter or c.h == 0) return;
+        v.top = @min(v.top, e.lineCount() -| v.h);
+        if (!v.follow and !resized) return;
+        const p = e.cursor();
+        if (p.row < v.top) v.top = p.row;
+        if (p.row >= v.top + v.h) v.top = p.row - v.h + 1;
+        const width = v.w - gutter;
+        const at = e.current.cursor;
+        const n = if (at >= e.lineEnd(p.row) or e.data.items[at] == '\t') @as(usize, 1) else step(e.data.items[at..], p.column, e.options.tab_width).width;
+        const need = @min(width, n);
+        if (resized) v.left = 0;
+        if (p.column < v.left) v.left = p.column;
+        if (p.column + need > v.left + width) v.left = p.column + need - width;
+    }
+    fn renderRow(e: *const Editor, c: core.Canvas, y: usize, row: usize, active: bool, view: View) void {
+        const theme = view.theme;
+        const syntax = theme.syntax;
+        const bg = if (active) theme.active else syntax.bg;
+        const gutter = e.viewport.gutter;
+        if (active) c.fill(.{ .y = y, .w = c.w, .h = 1 }, ' ', .{ .bg = bg });
+        if (gutter != 0) {
+            var buf: [16]u8 = undefined;
+            const number = std.fmt.bufPrint(&buf, "{d}", .{row + 1}) catch unreachable;
+            const style: core.Style = .{ .fg = if (active) syntax.accent else theme.gutter, .bg = bg, .attrs = .{ .bold = active } };
+            _ = c.text(gutter - number.len - 3, y, number, style);
+            c.put(gutter - 2, y, if (active) '┃' else '│', style);
+        }
+        const left = e.viewport.left;
+        const end = left + c.w - gutter;
+        const data = e.line(row);
+        const base = e.starts.items[row];
+        var lexer = rich.Lexer.init(data, view.language);
+        var token = lexer.next();
+        const r = e.selection();
+        var col: usize = 0;
+        var offset: usize = 0;
+        while (offset < data.len and col < end) {
+            const s = step(data[offset..], col, e.options.tab_width);
+            const next = col + s.width;
+            if (next > left) {
+                while (token != null and token.?.end <= offset) token = lexer.next();
+                var style = if (token) |tok| tok.style(syntax) else syntax.normal();
+                style.bg = bg;
+                const at = base + offset;
+                const has_caret = view.focused and at == e.current.cursor;
+                if (at >= r.start and at < r.end) style = .{ .fg = theme.selection, .bg = syntax.fg, .attrs = .{ .reverse = true } };
+                const x = gutter + (col -| left);
+                if (data[offset] == '\t') {
+                    c.fill(.{ .x = x, .y = y, .w = @min(end, next) - @max(col, left), .h = 1 }, ' ', style);
+                    if (has_caret) c.put(x, y, ' ', .{ .fg = syntax.accent, .bg = bg, .attrs = .{ .reverse = true } });
+                } else if (col >= left and next <= end) {
+                    if (has_caret) style = .{ .fg = syntax.accent, .bg = bg, .attrs = .{ .reverse = true } };
+                    _ = c.text(x, y, data[offset..][0..s.len], style);
+                } else if (has_caret) c.put(x, y, ' ', .{ .fg = syntax.accent, .bg = bg, .attrs = .{ .reverse = true } });
+            }
+            col = next;
+            offset += s.len;
+        }
+        if (col >= left and col < end) {
+            const at = base + offset;
+            if (view.focused and at == e.current.cursor) c.put(gutter + col - left, y, ' ', .{ .fg = syntax.accent, .bg = bg, .attrs = .{ .reverse = true } }) else if (at >= r.start and at < r.end) c.put(gutter + col - left, y, ' ', .{ .fg = theme.selection, .bg = bg, .attrs = .{ .reverse = true } });
+        }
+    }
+    /// Draw only rows in the viewport. Clipping never splits a wide glyph.
+    pub fn draw(e: *Editor, c: core.Canvas, view: View) void {
+        const digits = std.fmt.count("{d}", .{e.lineCount()});
+        const gutter = if (view.numbers and c.w >= digits + 9) @as(usize, @intCast(digits)) + 4 else 0;
+        e.syncViewport(c, gutter);
+        if (!view.focused) e.viewport.dragging = false;
+        c.clear(view.theme.syntax.normal());
+        if (c.w == 0 or c.h == 0) return;
+        const current_row = e.rowAt(e.current.cursor);
+        for (0..@min(c.h, e.lineCount() - e.viewport.top)) |y| {
+            const row = e.viewport.top + y;
+            e.renderRow(c, y, row, row == current_row, view);
+        }
+    }
+};
+
+const testing = std.testing;
+const expect = testing.expect;
+const eq = testing.expectEqualStrings;
+fn ctrl(cp: u21) input.Key {
+    return .{ .code = .char, .cp = cp, .mods = .{ .ctrl = true } };
+}
+test "editor indexes CRLF and navigates tabs, wide glyphs and combining marks" {
+    var e = try Editor.init(testing.allocator, "a\t海e\u{301}\r\nb\n\ta愛\n", .{});
+    defer e.deinit();
+    try expect(e.lineCount() == 4 and !e.modified());
+    try eq("a\t海e\u{301}", e.line(0));
+    try eq("\r\n", e.newline());
+    try eq("", e.line(3));
+    _ = try e.key(.{ .code = .end });
+    try expect(e.cursor().column == 7);
+    _ = try e.key(.{ .code = .down });
+    try expect(e.cursor().column == 1);
+    _ = try e.key(.{ .code = .down });
+    try expect(e.cursor().column == 7);
+    e.moveTo(.{ .row = 0, .column = 5 }, false);
+    try expect(e.cursor().column == 4);
+    _ = try e.key(.{ .code = .right, .mods = .{ .shift = true } });
+    try eq("海", e.selected());
+    _ = try e.key(.{ .code = .end });
+    _ = try e.key(.{ .code = .backspace });
+    try eq("a\t海", e.line(0));
+    _ = try e.key(.{ .code = .delete });
+    try eq("a\t海b", e.line(0));
+    _ = try e.key(.{ .code = .enter });
+    try eq("a\t海\r\nb\n\ta愛\n", e.text());
+    _ = try e.key(.{ .code = .backspace });
+    try expect(e.lineCount() == 3);
+    try eq("a\t海b", e.line(0));
+}
+test "editor clipboard, find, replacement and save point through history branches" {
+    var e = try Editor.init(testing.allocator, "alpha\ncat\nbeta\ncat", .{});
+    defer e.deinit();
+    try expect(e.find("cat") and e.cursor().row == 1);
+    try expect(e.find("cat") and e.cursor().row == 3);
+    try expect(e.find("cat") and e.cursor().row == 1);
+    try expect(!e.find("dog"));
+    try expect(try e.key(ctrl('x')) == .cut);
+    try eq("alpha\n\nbeta\ncat", e.text());
+    try expect(try e.key(ctrl('v')) == .edited);
+    try eq("alpha\ncat\nbeta\ncat", e.text());
+    e.markSaved();
+    try expect(!e.modified());
+    try expect(e.find("alpha\ncat"));
+    try e.insert("海");
+    try eq("海\nbeta\ncat", e.text());
+    try expect(e.undo() and !e.modified());
+    try eq("alpha\ncat", e.selected());
+    _ = try e.key(ctrl('c'));
+    try eq("alpha\ncat", e.clipboard());
+    try expect(e.redo() and e.modified());
+    try expect(e.undo() and e.undo());
+    try e.insert("cat2");
+    try expect(!e.redo() and e.modified());
+}
+test "editor rejects unsupported input and limits history without dropping redo on failed edits" {
+    try testing.expectError(error.InvalidUtf8, Editor.init(testing.allocator, "\xff", .{}));
+    try testing.expectError(error.UnsupportedControl, Editor.init(testing.allocator, "a\rb", .{}));
+    var e = try Editor.init(testing.allocator, "abcd", .{ .max_bytes = 4 });
+    defer e.deinit();
+    e.selectAll();
+    try e.insert("ok");
+    try expect(e.undo());
+    try testing.expectError(error.DocumentTooLarge, e.insert("abcde"));
+    try testing.expectError(error.UnsupportedControl, e.insert("\x1b"));
+    try expect(e.redo());
+    for (0..400) |i| {
+        e.selectAll();
+        try e.insert(if (i % 2 == 0) "abcd" else "ABCD");
+        try expect(e.history_bytes <= 8);
+    }
+    try expect(e.undo() and !e.undo());
+    try eq("abcd", e.text());
+}
+test "editor viewport handles nested views, wheel, mouse drag, resize and wide glyph clipping" {
+    var g = try core.Grid.init(testing.allocator, 20, 7);
+    defer g.deinit();
+    var e = try Editor.init(testing.allocator, "abc海\nx\ny\nz\n", .{});
+    defer e.deinit();
+    const c = g.canvas().view(.{ .x = 2, .y = 1, .w = 14, .h = 3 });
+    e.draw(c, .{ .language = .zig });
+    try expect(c.get(5, 0).cp == 'a' and c.get(5, 0).style.attrs.reverse);
+    try expect(e.mouse(.{ .button = .left, .kind = .press, .x = 7, .y = 1 }));
+    try expect(e.mouse(.{ .button = .left, .kind = .move, .x = 12, .y = 1 }));
+    try eq("abc海", e.selected());
+    try expect(e.mouse(.{ .button = .left, .kind = .release, .x = 8, .y = 2 }));
+    try eq("abc海\nx", e.selected());
+    try expect(e.mouse(.{ .button = .wheel_down, .kind = .press, .x = 5, .y = 1 }));
+    e.draw(c, .{});
+    try expect(c.get(5, 0).cp == 'y');
+    e.moveTo(.{ .row = 0, .column = 3 }, false);
+    const narrow = c.view(.{ .w = 2, .h = 1 });
+    e.draw(narrow, .{});
+    try expect(narrow.get(0, 0).cp == '海');
+    e.draw(c.view(.{ .w = 1, .h = 1 }), .{});
+    e.draw(c.view(.{}), .{});
+}
+test "editor document mutation remains atomic if any allocation fails" {
+    const trial = struct {
+        fn run(a: mem.Allocator) !void {
+            var e = try Editor.init(a, "abc\ndef", .{});
+            defer e.deinit();
+            e.selectAll();
+            e.insert("東京\n大阪\n神戸\n京都") catch |err| {
+                try eq("abc\ndef", e.selected());
+                try expect(!e.modified() and !e.undo() and e.lineCount() == 2);
+                return err;
+            };
+            try expect(e.undo());
+            try eq("abc\ndef", e.text());
+            try expect(e.redo());
+            try eq("神戸", e.line(2));
+        }
+    };
+    try testing.checkAllAllocationFailures(testing.allocator, trial.run, .{});
+}
+test "editor deterministic mixed actions keep indexed rows and selection on glyph boundaries" {
+    var e = try Editor.init(testing.allocator, "abc", .{ .max_bytes = 2048 });
+    defer e.deinit();
+    var prng = std.Random.DefaultPrng.init(7178221);
+    const r = prng.random();
+    const sample = [_]Bytes{ "\n", "\r\n", "🧑‍💻", "🏁", "a", "e\u{301}", "あ", "\t", "\u{301}", "1234" };
+    const moves = [_]input.Code{ .up, .down, .left, .right, .backspace, .delete, .home, .end };
+    for (0..2000) |_| {
+        switch (r.uintLessThan(u8, 12)) {
+            0 => _ = e.undo(),
+            1 => _ = e.redo(),
+            2 => _ = e.find(sample[r.uintLessThan(usize, sample.len)]),
+            3...5 => e.insert(sample[r.uintLessThan(usize, sample.len)]) catch |err| if (err != error.DocumentTooLarge) return err,
+            else => _ = try e.key(.{ .code = moves[r.uintLessThan(usize, moves.len)], .mods = .{ .shift = r.boolean(), .ctrl = r.boolean() } }),
+        }
+        try expect(e.lineCount() == mem.count(u8, e.text(), "\n") + 1);
+        var row: usize = 0;
+        for (e.text(), 0..) |b, i| if (b == '\n') {
+            row += 1;
+            try expect(e.starts.items[row] == i + 1);
+        };
+        const pos = e.cursor();
+        try expect(e.offsetAt(pos.row, pos.column) == e.current.cursor);
+        try expect(e.snap(e.current.anchor, true) == e.current.anchor);
+        try expect(std.unicode.utf8ValidateSlice(e.text()));
+    }
+}
+test "editor clips history count and safely replaces from its own borrowed slices" {
+    var e = try Editor.init(testing.allocator, "abc\n", .{});
+    defer e.deinit();
+    for (0..300) |_| try e.insert("x");
+    var count: usize = 0;
+    while (e.undo()) count += 1;
+    try expect(count == Editor.history_limit);
+    const before = e.text().len;
+    try e.insert(e.text());
+    try expect(e.text().len == 2 * before and !e.redo());
+    try expect(e.undo() and e.text().len == before);
+}
+test "editor cut failure preserves the clipboard and the text" {
+    const trial = struct {
+        fn run(a: std.mem.Allocator) !void {
+            var e = try Editor.init(a, "ab\ncd", .{});
+            defer e.deinit();
+            try expect(e.find("ab") and try e.copy());
+            try expect(e.find("cd"));
+            _ = e.cut() catch |err| {
+                try eq("ab", e.clipboard());
+                try eq("ab\ncd", e.text());
+                try eq("cd", e.selected());
+                return err;
+            };
+            try eq("cd", e.clipboard());
+            try eq("ab\n", e.text());
+        }
+    };
+    try testing.checkAllAllocationFailures(testing.allocator, trial.run, .{});
+}
+
+test "mixed Japanese editing and search preserve complex glyphs through undo" {
+    const first = "葛\u{e0100}ｶﾞ";
+    const last = "か\u{3099}🧑🏾‍🤝‍🧑🏻";
+    const sample = first ++ "\r\n" ++ last;
+    var e = try Editor.init(testing.allocator, sample, .{});
+    defer e.deinit();
+    e.moveTo(.{ .row = 0, .column = 3 }, false);
+    try expect(e.cursor().column == 2);
+    _ = try e.key(.{ .code = .delete });
+    try eq("葛\u{e0100}\r\n" ++ last, e.text());
+    try expect(e.undo() and e.find("ﾞ"));
+    try eq("ｶﾞ", e.selected());
+    try expect(e.find("\u{3099}"));
+    try eq("か\u{3099}", e.selected());
+    _ = try e.key(.{ .code = .end });
+    try expect(e.cursor().column == 4);
+    _ = try e.key(.{ .code = .backspace });
+    try eq(first ++ "\r\nか\u{3099}", e.text());
+    try expect(e.undo());
+    _ = try e.key(.{ .code = .left, .mods = .{ .shift = true } });
+    try eq("🧑🏾‍🤝‍🧑🏻", e.selected());
+    try eq(sample, e.text());
+}
+
+test "inserting a joiner snaps past the joined glyph and undo restores the gap" {
+    var e = try Editor.init(testing.allocator, "済👩🏽💻末", .{});
+    defer e.deinit();
+    e.moveTo(.{ .row = 0, .column = 4 }, false);
+    try e.insert("\u{200d}");
+    try expect(e.current.cursor == "済👩🏽‍💻".len and e.cursor().column == 4);
+    try expect(e.undo() and e.current.cursor == "済👩🏽".len);
+    try expect(e.redo());
+    _ = try e.key(.{ .code = .backspace });
+    try eq("済末", e.text());
+}

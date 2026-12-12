@@ -1,0 +1,241 @@
+// Run 'tidal review [--events run.jsonl] first.png second.png'.
+// The log can select a numbered file, never supply a new file path.
+import { readPNG, follow, sixelCells } from "./sources.js";
+import { basename } from "node:path";
+import { Tidal, runApp } from "tidal-kit";
+import { ImageDeck } from "tidal-kit/attachments";
+import { PixelSurface } from "tidal-kit/pixels";
+
+export async function start(argv = process.argv.slice(2)) {
+  const paths = [];
+  let events, html, cell, snapshot = false, compare = false, mode = "auto";
+  for (let i = 0; i < argv.length; i++) {
+    if (argv[i] === "--events") {
+      events = argv[++i];
+      if (!events) throw new Error("Provide a JSONL log after --events");
+    } else if (argv[i] === "--html") {
+      html = argv[++i];
+      if (!html || !/\.html?$/i.test(html)) throw new Error("Use --html OUTPUT.html");
+    } else if (argv[i] === "--compare") compare = true;
+    else if (argv[i] === "--snapshot") snapshot = true;
+    else if (argv[i] === "--cells") mode = process.env.NO_COLOR ? "mono" : "cells";
+    else if (argv[i] === "--sixel") { mode = "sixel"; cell = sixelCells(argv[++i]); }
+    else if (argv[i] === "--kitty") mode = "kitty";
+    else if (argv[i].startsWith("-")) throw new Error("Unknown review option");
+    else paths.push(argv[i]);
+  }
+  if (paths.length > 12) throw new Error("Provide up to 12 PNG paths");
+  if (html) {
+    if (snapshot || !paths.length) throw new Error("HTML export needs PNG paths and cannot use --snapshot");
+    const { exportReview } = await import("./review-view.js");
+    await exportReview(html, paths, readPNG);
+    console.log("Created offline PNG comparison. Open the .html file in a browser.");
+    return;
+  }
+  const deck = await ImageDeck.create({ ...cell, allowTall: true, mode: snapshot ? "cells" : mode, maxBytes: 16 * 1024 * 1024,
+    maxWidth: paths.length <= 4 ? 1280 : 800, maxHeight: paths.length <= 4 ? 960 : 540, background: 0xf9f8f3 });
+  const names = paths.length ? paths.map(path => basename(path).slice(0, 128)) : ["Sample sheet"];
+  const lines = [];
+  let selected = 0, latest = 0, followLatest = true, zoom = false, wake = () => {}, offset = 0;
+  const refresh = new Set(), failed = new Map();
+  const originals = new Map();
+  let loading;
+  let timer, reading, ended = false, logError = false;
+  function note(who, what) {
+    lines.push([String(who).slice(0, 48), String(what).slice(0, 512)]);
+    if (lines.length > 120) lines.shift();
+    if (offset) offset = Math.min(offset + 1, lines.length - 1);
+    wake();
+  }
+  function receive(entry) {
+    if (typeof entry.agent !== "string") return;
+    if (typeof entry.text === "string") note(entry.agent, entry.text);
+    const n = entry.image;
+    if (!Number.isInteger(n) || n < 1 || n > paths.length) return;
+    refresh.add(n - 1);
+    latest = n - 1;
+    if (followLatest) selected = latest;
+    wake();
+  }
+  const poll = events && follow(events, receive);
+  async function tick() {
+    if (poll) {
+      try { await poll(); logError = false; }
+      catch {
+        if (!logError) note("Log", "Waiting for the selected JSONL file");
+        logError = true;
+      }
+    }
+    for (const i of [...refresh]) {
+      if (ended) break;
+      refresh.delete(i);
+      loading = i;
+      wake();
+      try {
+        const bytes = await readPNG(paths[i]);
+        if (ended) return;
+        await deck.loadPNG(String(i), bytes);
+        const header = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+        originals.set(i, [header.getUint32(16), header.getUint32(20)]);
+        if (failed.delete(i)) note("Preview restored", names[i]);
+        else wake();
+      } catch (error) {
+        // Only display bounded decoder or source diagnostics, never a path
+        // from an OS error. Do not show the last image as this failed capture.
+        const reason = /^(?:PNG |Invalid PNG|Expected a regular PNG|File changed while reading)/.test(error.message)
+          ? error.message : "Cannot read PNG";
+        if (failed.get(i) !== reason) note(names[i], reason);
+        failed.set(i, reason);
+        deck.remove(String(i));
+        originals.delete(i);
+        wake();
+      } finally { loading = undefined; }
+    }
+  }
+  function schedule() {
+    if (ended || reading || timer || (!events && !refresh.size)) return;
+    timer = setTimeout(() => {
+      timer = undefined;
+      reading = tick().finally(() => { reading = undefined; schedule(); });
+    }, 150);
+  }
+  function draw(ui, frame) {
+    wake = frame.redraw;
+    const w = ui.width, h = ui.height;
+    const paper = 0xf9f8f3, ink = 0x202728, muted = 0x626863, accent = 0xa73314;
+    const label = (x, y, str, maxWidth, fg = ink, bg = paper, attrs = 0) => {
+      if (x < w && y < h && maxWidth > 0) ui.text(x, y, str, { maxWidth, fg, bg, attrs });
+    };
+    ui.clear(paper);
+    if (w < 38 || h < 12) {
+      label(0, 0, "Review   38 × 12   Q quit", w);
+      return;
+    }
+    const pair = compare && !zoom && names.length >= 2 && w >= 72;
+    const sidebar = w >= (pair ? 128 : 76) && !zoom ? Math.min(38, Math.floor(w / 3)) : 0;
+    label(2, 1, "Tidal   /   Review", 19, ink, paper, 1);
+    label(23, 1, names[selected], w - 38, accent, paper, 1);
+    label(w - 12, 1, followLatest ? "Following" : "Pinned", 10, muted);
+    const refreshing = i => loading === i || refresh.has(i);
+    const pending = i => refreshing(i) && !deck.info(String(i));
+    const hasPng = !refreshing(selected) && originals.get(selected);
+    const src = hasPng ? "   /   PNG " + hasPng.join(" × ") : "";
+    const modeLabel = deck.mode === "kitty" ? "Kitty graphics" : deck.mode === "sixel" ? "SIXEL" :
+      (deck.mode === "mono" ? "Mono preview" : "Cell preview");
+    const hintMode = ["cells", "mono"].includes(deck.mode) && paths.length && w >= 80 ? "   /   Original PNG via --html review.html" : "";
+    const reloading = refreshing(selected) && !pending(selected);
+    label(2, 2, reloading ? "Reloading · Previous preview" : modeLabel + src + hintMode, w - 4, reloading ? accent : muted);
+    ui.fill(0, 3, w, 1, "─", { fg: 0xb8bab6, bg: paper });
+    if (sidebar) {
+      const n = Math.min(names.length, Math.max(2, Math.floor((h - 10) * 0.45)));
+      const start = Math.min(Math.max(selected - n + 1, 0), names.length - n);
+      for (let i = 0; i < n; i++) {
+        const idx = i + start, active = idx === selected;
+        label(2, 5 + i, (active ? "▸ " : "  ") + (idx + 1) + "  " + names[idx],
+          sidebar - 3, active ? accent : ink, paper, active ? 1 : 0);
+      }
+      const top = 6 + n;
+      label(2, top, events ? "Activity" : "Images", sidebar - 3, ink, paper, 1);
+      const count = Math.max(0, Math.floor((h - top - 4) / 2));
+      const end = Math.max(count, lines.length - offset);
+      lines.slice(end - count, end).forEach(([who, what], j) => {
+        label(2, top + j * 2 + 2, who, sidebar - 3, muted);
+        label(2, top + j * 2 + 3, what, sidebar - 3);
+      });
+    }
+    const x = sidebar + 1, width = w - sidebar - 2;
+    function pane(i, left, cols) {
+      const rect = { x: left, y: 5, cols, rows: h - 9 };
+      if (pending(i)) label(left + 1, 6, "Loading…", cols - 2);
+      else if (!deck.draw(ui, String(i), rect)) {
+        const reason = failed.get(i) ?? "No preview";
+        label(left + 1, 5, reason, cols - 2, accent);
+        if (reason.length > cols - 2) label(left + 1, 6, reason.slice(cols - 2), cols - 2, accent);
+        label(left + 1, 7, "R to retry", cols - 2);
+      }
+      const size = !pending(i) && deck.info(String(i));
+      const dims = size ? size.width + " × " + size.height : "—";
+      const measure = size && deck.mode !== "kitty"
+        ? cols + " × " + rect.rows + " cells" : dims;
+      const text = size && refreshing(i) ? "Reloading · Previous preview"
+        : pair ? (i === selected ? "▸ " : "  ") + (i + 1) + "  " + names[i] + "   " + measure
+        : measure + "   /   " + deck.mode + "   /   " + (i + 1) + " of " + names.length;
+      label(left, h - 3, text, cols, pair && selected === i ? accent : muted);
+    }
+    if (pair) {
+      // Keep pane order stable when focus moves between the two images.
+      const a = Math.min(selected, names.length - 2), b = a + 1;
+      const ratio = i => {
+        const size = deck.info(String(i));
+        return size ? size.width / size.height : 1;
+      };
+      const split = Math.max(20, Math.min(width - 22,
+        Math.round((width - 2) * ratio(a) / (ratio(a) + ratio(b)))));
+      // Avoid uploading a full first image against a temporary split.
+      if (pending(a) || pending(b)) label(x + 1, 6, "Loading…", width - 2);
+      else {
+        pane(a, x, split);
+        pane(b, x + split + 2, width - split - 2);
+      }
+    } else pane(selected, x, width);
+    ui.fill(0, h - 1, w, 1, " ", { bg: ink });
+    const hint = w < 74 ? "Q quit   ← → image   Z zoom   F follow" :
+      "Q quit   ← → image   Z zoom   " + (names.length > 1 ? "C compare   " : "") + "F follow   R reload   ↑ ↓ history";
+    label(1, h - 1, hint, w - 2, paper, ink);
+  }
+
+  try {
+    if (!paths.length) {
+      const s = await PixelSurface.create(800, 480);
+      try {
+        s.clear(0xf1eee4).circle(573, 142, 90, {color: 0xc64725});
+        for (let j = 0; j < 9; j++) {
+          let old = 0;
+          for (let x = 0; x < 804; x += 4) {
+            const y = 356 + j * 13 - 110 * Math.sin(x / 206 + j * 0.06) - 30 * Math.sin(x / 59);
+            if (x) s.line(x - 4, old, x, y, { thickness: 5, color: 0x173954 });
+            old = y;
+          }
+        }
+        s.text(46, 44, "Sample", { size: 35, bold: true, color: 0x173954 });
+        deck.putRGB("0", s.width, s.height, s.rgb());
+        note("Sample", "Pass PNG paths to review");
+      } finally { s.destroy(); }
+    }
+    paths.forEach((_, i) => refresh.add(i));
+    if (snapshot) {
+      await tick();
+      if (failed.size) throw new Error([...failed].map(([i, reason]) => `Image ${i + 1} · ${reason}`).join("\n"));
+      const ui = await Tidal.create(110, 32);
+      try { draw(ui, { redraw() {} }); process.stdout.write(ui.render()); }
+      finally { ui.destroy(); }
+      return;
+    }
+    schedule();
+    await runApp({ draw, interruptPaste: true, maxRedrawFps: 30, overlay: deck, focus: true,
+      onEvent(event, { stop }) {
+        if (event.type !== "key") return;
+        const k = event.code === "char" ? event.text.toLowerCase() : event.code;
+        if (k === "q" || k === "escape") stop();
+        if (k === "z") zoom = !zoom;
+        if (k === "c" && names.length > 1) { compare = !compare; zoom = false; }
+        if (k === "f") {
+          followLatest = !followLatest;
+          if (followLatest) { selected = latest; offset = 0; }
+        }
+        if (k === "r" && paths.length) { refresh.add(selected); wake(); schedule(); }
+        if (k === "up") offset = Math.min(offset + 1, Math.max(0, lines.length - 1));
+        if (k === "down") offset = Math.max(offset - 1, 0);
+        if (k === "left" || k === "right") {
+          selected = (selected + (k === "left" ? -1 : 1) + names.length) % names.length;
+          followLatest = false;
+        }
+      }
+    });
+  } finally {
+    ended = true;
+    clearTimeout(timer);
+    await reading;
+    await deck.destroy();
+  }
+}

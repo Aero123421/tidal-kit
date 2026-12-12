@@ -1,0 +1,305 @@
+import { ttyOutput } from "./tty-output.js";
+// Single-owner Node session. Keyboard, pointer and paste use Zig's streaming decoder.
+export const codes = [
+  "char", "enter", "tab", "escape", "backspace", "up", "down", "left", "right",
+  "home", "end", "page_up", "page_down", "insert", "delete", "f1", "f2", "f3",
+  "f4", "f5", "f6", "f7", "f8", "f9", "f10", "f11", "f12",
+];
+const buttons = ["left", "middle", "right", "none", "wheel_up", "wheel_down", "wheel_left", "wheel_right"];
+const kinds = ["press", "release", "move"];
+const mods = m => ({ ctrl: !!(m & 1), alt: !!(m & 2), shift: !!(m & 4) });
+
+export function decoder(wasm, emit, limit) {
+  const size = wasm.tidal_parser_size() >>> 0;
+  const len = size + 24;
+  const ptr = wasm.tidal_alloc(len) >>> 0;
+  if (!ptr) throw new Error("Input allocation failed");
+  if (!wasm.tidal_parser_reset(ptr)) {
+    wasm.tidal_free(ptr, len);
+    throw new Error("Input initialization failed");
+  }
+  const out = ptr + size;
+  let view, bytes, used, truncated, pasting = false;
+  const utf8 = new TextDecoder();
+  function step(action) {
+    if (!wasm.tidal_parser_step(ptr, action, out)) return false;
+    // Rendering in an event handler may have grown memory.
+    if (!view || view.buffer !== wasm.memory.buffer)
+      view = new DataView(wasm.memory.buffer, out, 24);
+    const type = view.getUint32(0, true), cp = view.getUint32(8, true);
+    if (type === 5) {
+      if (used < limit) bytes[used++] = cp;
+      else truncated = true;
+      return true;
+    }
+    const code = view.getUint32(4, true), flags = view.getUint32(12, true);
+    switch (type) {
+      case 1:
+        emit({ type: "key", code: codes[code], text: code === 0 ? String.fromCodePoint(cp) : "", ...mods(flags) });
+        break;
+      case 2:
+        emit({ type: "mouse", button: buttons[code], kind: kinds[cp], x: view.getUint32(16, true),
+          y: view.getUint32(20, true), ...mods(flags) });
+        break;
+      case 3: emit({ type: "focus", focused: !!cp }); break;
+      case 4:
+        pasting = true;
+        bytes ??= new Uint8Array(limit);
+        used = 0;
+        truncated = false;
+        break;
+      case 6:
+        pasting = false;
+        // Even when full, consume through the terminator before handling keys.
+        emit({ type: "paste", text: utf8.decode(bytes.subarray(0, used)), truncated });
+        break;
+      default: throw new Error("Unknown input event");
+    }
+    return true;
+  }
+  return {
+    feed(chunk) {
+      if (!(chunk instanceof Uint8Array)) throw new TypeError("Input must be a byte stream");
+      for (const byte of chunk) {
+        step(byte);
+        while (step(256)) { /* drain false paste delimiters and UTF-8 recovery */ }
+      }
+    },
+    get pasting() { return pasting; },
+    timeout() { step(257); },
+    destroy() { wasm.tidal_free(ptr, len); },
+  };
+}
+
+function modes(mouse, focus, on) {
+  const set = n => "\x1b[?" + n + (on ? "h" : "l");
+  const reports = set(2004) + (focus ? set(1004) : "") + (mouse ? set(1006) + set(1002) : "");
+  return on
+    ? set(1049) + "\x1b[?25l\x1b[?7l" + reports
+    : "\x1b[0m" + reports + "\x1b[?7h\x1b[?25h" + set(1049);
+}
+
+export async function runSession(ui, wasm, {
+  draw, onEvent, mouse = false, focus = false, fps = 0, maxPasteBytes = 65536,
+  mode, quitOnCtrlC = true, animating, overlay, maxRedrawFps = 0,
+  signal, interruptPaste = false, terminalOutput = "auto",
+}, host) {
+  if (signal !== undefined && !(signal instanceof AbortSignal)) throw new TypeError("Expected AbortSignal");
+  if (!["auto", "stream"].includes(terminalOutput)) throw new RangeError("terminalOutput");
+  if (typeof interruptPaste !== "boolean") throw new TypeError("interruptPaste");
+  if (signal?.aborted) return;
+  if (!Number.isInteger(maxRedrawFps) || maxRedrawFps < 0 || maxRedrawFps > 240)
+    throw new RangeError("maxRedrawFps must be 0..240");
+  if (!Number.isInteger(fps) || fps < 0 || fps > 240)
+    throw new RangeError("fps must be 0..240");
+  if (!Number.isInteger(maxPasteBytes) || maxPasteBytes < 0 || maxPasteBytes > 1048576)
+    throw new RangeError("maxPasteBytes must be 0..1048576");
+  if (typeof draw !== "function") throw new TypeError("Expected draw(ui, frame)");
+  if (animating !== undefined && typeof animating !== "function")
+    throw new TypeError("Expected an animating() function");
+  if (overlay && (typeof overlay.present !== "function" || typeof overlay.close !== "function"))
+    throw new TypeError("Expected an overlay with present and close");
+  const { stdin, stdout, env = {} } = host;
+  const autoColor = env.NO_COLOR ? "mono"
+    : /^(truecolor|24bit)$/i.test(env.COLORTERM ?? "") ? "rgb"
+    : /-256color$/i.test(env.TERM ?? "") ? "indexed" : "rgb";
+  ui.setMode(mode ?? autoColor);
+  let focused = true, restartClock = false;
+  const wasRaw = !!stdin.isRaw;
+  const wasFlowing = stdin.readableFlowing === true;
+  let timer, idle, next, done = false, entered = false, resolve, reject;
+  const finish = new Promise((ok, fail) => { resolve = ok; reject = fail; });
+  const stop = () => { done = true; resolve(); };
+  const fail = error => { done = true; reject(error); };
+  // An overlay owns one or more reserved image regions. Serialize text and
+  // graphics, while continuing to dispatch input and coalescing redraw requests.
+  let drawing, closed = false, blocked, closing = false, output;
+  const endDrain = () => { blocked?.(); blocked = undefined; };
+  const abortOutput = () => { closed = true; endDrain(); };
+  function waitWritable() {
+    if (!stdout.writableNeedDrain || closed) return;
+    return new Promise(resolve => { blocked = resolve; });
+  }
+  async function write(chunk) {
+    if (stdout.writableNeedDrain && !closing) await waitWritable();
+    if (closed || stdout.destroyed || !stdout.writable) throw new Error("Terminal output closed");
+    if (output) await output.write(chunk);
+    else if (!stdout.write(chunk) && !closing) await waitWritable();
+    if (closed) throw new Error("Terminal output closed");
+  }
+  function invalidate() {
+    if (done) return;
+    ui.invalidate();
+    overlay?.invalidate?.();
+    redraw();
+  }
+  let pending = false, closeError, gate, earliest = 0;
+  const redraw = () => {
+    if (done) return;
+    pending = true;
+    if (next || gate || drawing || stdout.writableNeedDrain || !stdout.columns || !stdout.rows) return;
+    const delay = earliest - performance.now();
+    if (delay > 0) gate = setTimeout(() => { gate = undefined; redraw(); }, Math.ceil(delay));
+    else next = setImmediate(render);
+  };
+  const drain = () => { endDrain(); if (pending) redraw(); };
+  function sync(result) {
+    if (typeof result?.then === "function") {
+      Promise.resolve(result).catch(fail);
+      throw new TypeError("draw and onEvent must be synchronous");
+    }
+  }
+  const controls = { stop, redraw };
+  const start = performance.now();
+  let last = start;
+
+  function render() {
+    next = undefined;
+    if (done || drawing) return;
+    drawing = renderFrame();
+    drawing.then(() => {
+      drawing = undefined;
+      if (pending) redraw();
+    }, fail);
+  }
+  async function renderFrame() {
+    if (done || stdout.writableNeedDrain || !stdout.columns || !stdout.rows) return;
+    try {
+      pending = false;
+      ui.resize(stdout.columns, stdout.rows);
+      const now = performance.now();
+      if (maxRedrawFps) earliest = now + 1000 / maxRedrawFps;
+      const delta = restartClock ? 0 : (now - last) / 1000;
+      restartClock = false;
+      overlay?.begin?.();
+      sync(draw(ui, { ...controls, time: (now - start) / 1000, delta, focused }));
+      sync(overlay?.prepare?.(ui));
+      last = now;
+      const bytes = ui.render();
+      if (overlay) {
+        if (bytes.length) await write(bytes);
+        if (!done) await overlay.present(write);
+      } else if (bytes.length) await write(bytes);
+      if (fps && !done) {
+        clearTimeout(timer);
+        if (focused && (!animating || animating())) {
+          const delay = Math.max(1, 1000 / fps - (performance.now() - now));
+          timer = setTimeout(redraw, delay);
+        } else restartClock = true;
+      }
+    } catch (err) {
+      if (done && err.code === "TIDAL_DRAIN_TIMEOUT") abortOutput();
+      else fail(err);
+    }
+  }
+
+  const parser = decoder(wasm, event => {
+    if (done) return;
+    if (event.type === "focus") {
+      focused = event.focused;
+      if (focused) invalidate();
+    }
+    if (quitOnCtrlC && event.type === "key" && event.ctrl && !event.alt && !event.shift && event.text === "c") {
+      stop();
+      return;
+    }
+    sync(onEvent?.(event, controls));
+    redraw();
+  }, maxPasteBytes);
+
+  let lastChunk = 0;
+  function input(chunk) {
+    if (done) return;
+    clearTimeout(idle);
+    try {
+      const now = performance.now();
+      if (interruptPaste && quitOnCtrlC && parser.pasting &&
+          now-lastChunk >= 500 && chunk.length===1 && chunk[0]===3) {
+        stop();
+        return;
+      }
+      lastChunk = now;
+      parser.feed(chunk);
+      // Give split UTF-8 scalars more time than a standalone Escape.
+      const last = chunk.at(-1);
+      const delay = last >= 0x80 ? 500 : 35;
+      if (!done) idle = setTimeout(() => {
+        try { parser.timeout(); } catch (err) { fail(err); }
+      }, delay);
+    } catch (err) { fail(err); }
+  }
+
+  try {
+    output = ttyOutput(host, terminalOutput);
+    signal?.addEventListener("abort",stop,{once:true});
+    host.on("SIGINT", stop).on("SIGTERM", stop).on("SIGHUP", stop);
+    stdout.on("error", fail).on("close", stop).on("resize", invalidate).on("drain", drain);
+    stdin.on("error", fail).on("end", stop).on("close", stop);
+    stdin.setRawMode(true);
+    entered = true;
+    if (output) {
+      drawing = output.write(modes(mouse, focus, true));
+      drawing.then(() => { drawing = undefined; redraw(); }, fail);
+    } else stdout.write(modes(mouse, focus, true));
+    stdin.on("data", input);
+    stdin.resume();
+    redraw();
+    await finish;
+    if (stdout.destroyed) abortOutput();
+  } finally {
+    done = true;
+    signal?.removeEventListener("abort",stop);
+    output?.finish();
+    clearTimeout(timer);
+    clearTimeout(idle);
+    clearImmediate(next);
+    clearTimeout(gate);
+    // Finish a write already in flight before deleting images. A stopped
+    // reader must not leave the input side in raw mode indefinitely.
+    if (drawing) {
+      let deadline;
+      await Promise.race([drawing.catch(() => {}), new Promise(resolve => {
+        deadline = setTimeout(() => { abortOutput(); resolve(); }, 350);
+      })]);
+      clearTimeout(deadline);
+    }
+    closing = true;
+    if (entered && overlay && !closed && !stdout.destroyed && stdout.writable) {
+      try { await overlay.close(write); }
+      catch (error) {
+        if (error.code === "TIDAL_DRAIN_TIMEOUT") abortOutput();
+        else closeError = error;
+      }
+    }
+    const interrupted = closed;
+    abortOutput();
+    host.off("SIGINT", stop).off("SIGTERM", stop).off("SIGHUP", stop);
+    stdout.off("close", stop).off("resize", invalidate).off("drain", drain);
+    stdin.off("data", input).off("end", stop).off("close", stop);
+    try {
+      parser.destroy();
+      if (entered) {
+        if (!wasFlowing) stdin.pause();
+        try { stdin.setRawMode(wasRaw); }
+        finally {
+          if (!stdout.destroyed && stdout.writable) {
+            const reset=modes(mouse,focus,false);
+            if (!output) stdout.write(reset);
+            else {
+              // A stalled receiver may have only part of an image sequence.
+              try { await output.write((interrupted ? "\x18\x1b\\" : "")+reset,true); }
+              catch (error) {
+                if (error.code !== "TIDAL_DRAIN_TIMEOUT" && !interrupted) throw error;
+              }
+            }
+          }
+        }
+      }
+    } finally {
+      stdin.off("error", fail);
+      stdout.off("error", fail);
+      output?.close();
+    }
+  }
+  if (closeError) throw closeError;
+}

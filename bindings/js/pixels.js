@@ -1,0 +1,732 @@
+// Optional Tidal Pixels ABI. The ordinary text renderer never imports this file.
+const token = Symbol("PixelSurface");
+const encoder = new TextEncoder();
+const maxPixels = 8388608;
+const maxText = 4096;
+let modulePromise;
+let readSurface;
+
+function real(value, label, min = -1048576, max = 1048576) {
+  if (!Number.isFinite(value) || value < min || value > max)
+    throw new RangeError(`${label} must be a finite number in ${min}..${max}`);
+  return value;
+}
+function integer(value, label, min, max) {
+  if (!Number.isInteger(value)) throw new RangeError(`${label} must be an integer`);
+  return real(value, label, min, max);
+}
+function dimensions(width, height) {
+  integer(width, "width", 1, 8192);
+  integer(height, "height", 1, 8192);
+  if (width * height > maxPixels) throw new RangeError("Surface exceeds 8,388,608 pixels");
+}
+const rgb = n => integer(n, "color", 0, 0xffffff);
+const alpha = v => Math.round(real(v, "opacity", 0, 1) * 255);
+const pos = v => real(v, "position");
+const length = v => real(v, "length", 0);
+const imageId = v => integer(v, "image id", 1, 0xffffffff);
+
+function font({ size = 16, bold = false, tracking = 0 }) {
+  if (typeof bold !== "boolean") throw new TypeError("bold must be a boolean");
+  return [real(size, "size", 1, 256), Number(bold), real(tracking, "tracking", -64, 64)];
+}
+// See tidal_pixels.h. Only size/format/animation failures have a checked
+// IHDR. Read the staged bytes, even when the caller supplied shared memory.
+function pngFailure(status, memory, ptr, size, allowTall) {
+  if (status === 1) return new Error("Invalid PNG load options");
+  if (status === 2) return new Error("Invalid PNG data");
+  if (status === 6) return new Error("Insufficient memory for PNG");
+  if (size < 33 || ![3, 4, 5].includes(status)) return new Error("Could not load PNG");
+  const header = new DataView(memory.buffer, ptr, 33);
+  const width = header.getUint32(16), height = header.getUint32(20);
+  const image = `PNG ${width}×${height}`;
+  if (status === 4) {
+    if (width > 8192) return new RangeError(`${image} exceeds 8192 px width`);
+    if (height > 32768) return new RangeError(`${image} exceeds 32768 px height`);
+    if (width * height > 16777216) return new RangeError(`${image} exceeds 16,777,216 pixels`);
+    if (!allowTall && height > 8192)
+      return new RangeError(`${image} exceeds 8192 px height (set allowTall to true)`);
+    return new RangeError(`${image} exceeds source limits`);
+  }
+  if (status === 5) return new Error(`${image} is animated (APNG not supported)`);
+  const depth = header.getUint8(24), color = header.getUint8(25);
+  if (depth !== 8) return new Error(`${image} uses unsupported ${depth}-bit samples (expected 8-bit)`);
+  if (![0, 2, 3, 4, 6].includes(color)) return new Error(`${image} uses unsupported color type ${color}`);
+  if (header.getUint8(26) || header.getUint8(27))
+    return new Error(`${image} uses unsupported compression or filtering`);
+  if (header.getUint8(28)) return new Error(`${image} uses unsupported interlacing`);
+  return new Error(`${image} has an unsupported critical chunk`);
+}
+
+async function defaultModule() {
+  const url = new URL("./pixel.wasm", import.meta.url);
+  if (url.protocol === "file:" && typeof process !== "undefined" && process.versions?.node) {
+    const { readFile } = await import("node:fs/promises");
+    return WebAssembly.compile(await readFile(url));
+  }
+  const response = await fetch(url);
+  if (!response.ok) throw new Error(`pixel.wasm: HTTP ${response.status}`);
+  return WebAssembly.compile(await response.arrayBuffer());
+}
+
+export class PixelSurface {
+  #api;
+  #ptr;
+  #width;
+  #height;
+  #depth = 0;
+  #image;
+
+  // Private to this module. Only read these bytes during synchronous capture.
+  static {
+    readSurface = surface => ({
+      width: surface.#width, height: surface.#height, bytes: surface.#view(),
+    });
+  }
+
+  static async create(width, height, wasm) {
+    dimensions(width, height);
+    const module = wasm === undefined
+      ? await (modulePromise ??= defaultModule().catch(e => { modulePromise = undefined; throw e; }))
+      : wasm instanceof WebAssembly.Module ? wasm : await WebAssembly.compile(wasm);
+    const { exports: api } = await WebAssembly.instantiate(module, {});
+    if (api.tidal_pixels_version?.() !== 1 || !(api.memory instanceof WebAssembly.Memory))
+      throw new Error("Expected Tidal Pixels ABI 1");
+    return new PixelSurface(token, api, width, height);
+  }
+  constructor(key, api, width, height) {
+    if (key !== token) throw new TypeError("Use PixelSurface.create(width, height)");
+    this.#api = api;
+    this.#ptr = api.tidal_pixels_create(width, height) >>> 0;
+    if (!this.#ptr) throw new Error("Could not allocate pixel surface");
+    this.#width = width;
+    this.#height = height;
+  }
+  get width() { return this.#width; }
+  get height() { return this.#height; }
+  #open() {
+    if (!this.#ptr) throw new Error("Pixel surface is closed");
+  }
+  #outsideClip() {
+    if (this.#depth) throw new Error("Operation unavailable inside a clip");
+  }
+  destroy() {
+    if (!this.#ptr) return;
+    this.#outsideClip();
+    this.#api.tidal_pixels_destroy(this.#ptr);
+    this.#ptr = 0;
+    this.#api = undefined;
+    this.#image = undefined;
+  }
+  resize(width, height) {
+    this.#open();
+    this.#outsideClip();
+    dimensions(width, height);
+    if (width === this.#width && height === this.#height) return;
+    if (!this.#api.tidal_pixels_resize(this.#ptr, width, height))
+      throw new Error("Could not resize pixel surface");
+    this.#width = width;
+    this.#height = height;
+    this.#image = undefined;
+  }
+  #draw(op, ...args) {
+    this.#open();
+    if (!this.#api[op](this.#ptr, ...args)) throw new Error(`${op} rejected the draw request`);
+    return this;
+  }
+  clear(color = 0) {
+    return this.#draw("tidal_pixels_clear", rgb(color));
+  }
+  pixel(x, y, color, opacity = 1) {
+    return this.#draw("tidal_pixels_pixel", integer(x, "x", -1048576, 1048576),
+      integer(y, "y", -1048576, 1048576), rgb(color), alpha(opacity));
+  }
+  rect(x, y, w, h, { radius = 0, color = 0xffffff, opacity = 1 } = {}) {
+    return this.#draw("tidal_pixels_rect", pos(x), pos(y), length(w), length(h),
+      length(radius), rgb(color), alpha(opacity));
+  }
+  border(x, y, w, h, { radius = 0, thickness = 1, color = 0xffffff, opacity = 1 } = {}) {
+    return this.#draw("tidal_pixels_border", pos(x), pos(y), length(w), length(h),
+      length(radius), length(thickness), rgb(color), alpha(opacity));
+  }
+  gradient(x, y, w, h, { radius = 0, top, bottom, opacity = 1 }) {
+    return this.#draw("tidal_pixels_gradient", pos(x), pos(y), length(w), length(h),
+      length(radius), rgb(top), rgb(bottom), alpha(opacity));
+  }
+  shadow(x, y, w, h, { radius = 0, blur = 12, color = 0, opacity = 0.45 } = {}) {
+    return this.#draw("tidal_pixels_shadow", pos(x), pos(y), length(w), length(h),
+      length(radius), real(blur,"blur",0,256), rgb(color), alpha(opacity));
+  }
+  glass(x, y, w, h, { radius = 0, blur = 12, tint = 0xffffff, opacity = 0.15 } = {}) {
+    return this.#draw("tidal_pixels_glass", pos(x), pos(y), length(w), length(h),
+      length(radius), integer(blur, "blur", 0, 256), rgb(tint), alpha(opacity));
+  }
+  circle(x, y, radius, { color = 0xffffff, opacity = 1 } = {}) {
+    return this.#draw("tidal_pixels_circle", pos(x), pos(y), length(radius),
+      rgb(color), alpha(opacity));
+  }
+  glow(x, y, radius, { color = 0xffffff, opacity = 1 } = {}) {
+    return this.#draw("tidal_pixels_glow", pos(x), pos(y), length(radius),
+      rgb(color), alpha(opacity));
+  }
+  line(x0, y0, x1, y1, { thickness = 1, color = 0xffffff, opacity = 1 } = {}) {
+    return this.#draw("tidal_pixels_line", pos(x0), pos(y0), pos(x1), pos(y1),
+      length(thickness), rgb(color), alpha(opacity));
+  }
+  clip(x, y, w, h, draw) {
+    if (typeof draw !== "function") throw new TypeError("Expected a synchronous drawing callback");
+    if (this.#depth === 32) throw new RangeError("Maximum clip depth is 32");
+    this.#draw("tidal_pixels_push_clip", pos(x), pos(y), length(w), length(h));
+    this.#depth++;
+    try {
+      const result = draw(this);
+      if (typeof result?.then === "function") throw new TypeError("Clip callback must be synchronous");
+    } finally {
+      this.#depth--;
+      this.#draw("tidal_pixels_pop_clip");
+    }
+    return this;
+  }
+
+  // Transfer pointers and views stay private. Never retain a TypedArray
+  // across calls that could grow the instance's linear memory.
+  #input(n) {
+    this.#open();
+    const ptr = this.#api.tidal_pixels_input(this.#ptr, n) >>> 0;
+    if (!ptr) throw new Error("Could not allocate pixel input buffer");
+    return new Uint8Array(this.#api.memory.buffer, ptr, n);
+  }
+  #encode(value) {
+    if (typeof value !== "string") throw new TypeError("Expected a string");
+    if (value.length > maxText) throw new RangeError("Expected at most 4096 UTF-8 bytes");
+    const bytes = this.#input(maxText);
+    const { read, written } = encoder.encodeInto(value, bytes);
+    if (read !== value.length) throw new RangeError("Expected at most 4096 UTF-8 bytes");
+    return [bytes.byteOffset, written];
+  }
+  measure(value, style = {}) {
+    const args = font(style);
+    const data = this.#encode(value);
+    const n = this.#api.tidal_pixels_measure(...data, ...args);
+    if (n < 0) throw new Error("Cannot measure text");
+    return n;
+  }
+  text(x, y, value, style = {}) {
+    pos(x);
+    pos(y);
+    const args = [...font(style), rgb(style.color ?? 0xffffff), alpha(style.opacity ?? 1)];
+    const data = this.#encode(value);
+    const n = this.#api.tidal_pixels_text(this.#ptr, x, y, ...data, ...args);
+    if (n < 0) throw new Error("Cannot draw text");
+    return n;
+  }
+  #view() {
+    this.#open();
+    const ptr = this.#api.tidal_pixels_data(this.#ptr) >>> 0;
+    return new Uint8Array(this.#api.memory.buffer, ptr, 3 * this.#width * this.#height);
+  }
+  rgb() { return this.#view().slice(); }
+  copyRGB(output) {
+    const pixels = this.#view();
+    if (!(output instanceof Uint8Array || output instanceof Uint8ClampedArray) ||
+        output.byteLength !== pixels.byteLength) throw new RangeError("RGB24 output length mismatch");
+    output.set(pixels);
+    return output;
+  }
+  writeRGB(bytes) {
+    this.#outsideClip();
+    if (!(bytes instanceof Uint8Array) && !(bytes instanceof Uint8ClampedArray))
+      throw new TypeError("Expected RGB24 bytes");
+    const view = this.#view();
+    if (bytes.byteLength !== view.byteLength) throw new RangeError("RGB24 length mismatch");
+    view.set(bytes);
+    return this;
+  }
+  loadPNG(bytes, { maxWidth = 1280, maxHeight = 960, background = 0xffffff, allowTall = false } = {}) {
+    this.#open();
+    this.#outsideClip();
+    dimensions(maxWidth, maxHeight);
+    rgb(background);
+    if (!(bytes instanceof Uint8Array) && !(bytes instanceof Uint8ClampedArray))
+      throw new TypeError("Expected PNG bytes");
+    if (typeof allowTall !== "boolean") throw new TypeError("allowTall must be a boolean");
+    if (!bytes.byteLength || bytes.byteLength > 16 * 1024 * 1024)
+      throw new RangeError(`PNG input length ${bytes.byteLength} bytes outside 1..16,777,216 bytes (16 MiB max)`);
+    if (typeof this.#api.tidal_pixels_load_png !== "function")
+      throw new Error("This pixel.wasm does not support PNG. Use the matching Tidal Pixels build.");
+    const input = this.#input(bytes.byteLength);
+    input.set(bytes);
+    const ptr = input.byteOffset, size = input.length;
+    const load = this.#api.tidal_pixels_load_png_status;
+    if (typeof load === "function") {
+      const status = load(this.#ptr, ptr, size, maxWidth, maxHeight, background, Number(allowTall));
+      if (status) throw pngFailure(status, this.#api.memory, ptr, size, allowTall);
+    } else {
+      // Older ABI 1 modules still support the original operation.
+      if (allowTall) throw new Error("Use the matching pixel.wasm for tall PNGs");
+      if (!this.#api.tidal_pixels_load_png(this.#ptr, ptr, size, maxWidth, maxHeight, background))
+        throw new Error("Could not load PNG");
+    }
+    this.#width = this.#api.tidal_pixels_width(this.#ptr);
+    this.#height = this.#api.tidal_pixels_height(this.#ptr);
+    this.#image = undefined;
+    return this;
+  }
+  composite(source, x, y, w, h, { radius = 0, opacity = 1 } = {}) {
+    if (!(source instanceof PixelSurface)) throw new TypeError("Expected a PixelSurface");
+    source.#open();
+    const args = [pos(x), pos(y), length(w), length(h), length(radius), alpha(opacity)];
+    // Snapshot before painting. This also supports an overlapping self-copy.
+    const input = this.#input(source.#width * source.#height * 3);
+    input.set(source.#view());
+    return this.#draw("tidal_pixels_composite", input.byteOffset, input.length,
+      source.#width, source.#height, ...args);
+  }
+  mask(bytes, width, height, x, y, { color = 0xffffff, opacity = 1 } = {}) {
+    dimensions(width, height);
+    if (!(bytes instanceof Uint8Array) && !(bytes instanceof Uint8ClampedArray))
+      throw new TypeError("Expected 8-bit coverage bytes");
+    if (bytes.byteLength !== width * height) throw new RangeError("Mask length mismatch");
+    integer(x, "x", -1048576, 1048576);
+    integer(y, "y", -1048576, 1048576);
+    const tint = rgb(color), amount = alpha(opacity);
+    const input = this.#input(bytes.byteLength);
+    input.set(bytes);
+    return this.#draw("tidal_pixels_mask", input.byteOffset, input.length,
+      width, height, x, y, tint, amount);
+  }
+  blit(context, x = 0, y = 0) {
+    this.#open();
+    integer(x, "x", -1048576, 1048576);
+    integer(y, "y", -1048576, 1048576);
+    const image = this.#image ??= context.createImageData(this.#width, this.#height);
+    const dest = image.data;
+    const bytes = this.#view();
+    if (dest.length !== bytes.length / 3 * 4) throw new RangeError("Invalid image data");
+    for (let i = 0, j = 0; i < bytes.length;) {
+      dest[j++] = bytes[i++];
+      dest[j++] = bytes[i++];
+      dest[j++] = bytes[i++];
+      dest[j++] = 255;
+    }
+    context.putImageData(image, x, y);
+    return this;
+  }
+  #output(len) {
+    if (!len) throw new Error("Could not encode Kitty graphics");
+    const ptr = this.#api.tidal_pixels_output(this.#ptr) >>> 0;
+    if (!ptr) throw new Error("Missing Kitty graphics");
+    return new Uint8Array(this.#api.memory.buffer, ptr, len >>> 0).slice();
+  }
+  kitty(id, cols, rows) {
+    this.#open();
+    dimensions(cols, rows);
+    return this.#output(this.#api.tidal_pixels_kitty(this.#ptr, imageId(id), cols, rows));
+  }
+  removeKitty(id) {
+    this.#open();
+    return this.#output(this.#api.tidal_pixels_remove_kitty(this.#ptr, imageId(id)));
+  }
+
+  // One draw call per run, not per source pixel. The host owns the actual
+  // terminal, text overlays and frame diff, so pixel and cell UI can coexist.
+  drawTo(ui, { x = 0, y = 0, width, height, fit = "contain", background = 0, monochrome = false } = {}) {
+    this.#open();
+    integer(x, "x", 0, 8192);
+    integer(y, "y", 0, 8192);
+    rgb(background);
+    if (typeof monochrome !== "boolean") throw new TypeError("monochrome must be boolean");
+    if (!["contain", "cover", "stretch"].includes(fit)) throw new RangeError("Unknown image fit");
+    const cols = integer(ui.width, "columns", 1, 8192);
+    const rows = integer(ui.height, "rows", 1, 8192);
+    const w = integer(width ?? Math.max(0, cols - x), "width", 0, 8192);
+    const h = integer(height ?? Math.max(0, rows - y), "height", 0, 8192);
+    const nx = Math.min(w, cols - x), ny = Math.min(h, rows - y);
+    if (nx <= 0 || ny <= 0) return this;
+    const sw = this.#width, sh = this.#height;
+    const sx = sw / w, sy = sh / (2 * h);
+    const scale = fit === "contain" ? Math.max(sx, sy) : Math.min(sx, sy);
+    const dx = fit === "stretch" ? sx : scale;
+    const dy = fit === "stretch" ? sy : scale;
+    const bytes = this.#view();
+    const sample = (px, py) => {
+      if (px < 0 || py < 0 || px >= sw || py >= sh) return background;
+      const i = (py * sw + px) * 3;
+      return (bytes[i] << 16) | (bytes[i + 1] << 8) | bytes[i + 2];
+    };
+    const ramp = " .:-=+*#%@";
+    const luma = rgb => (rgb >> 16) * 54 + ((rgb >> 8) & 255) * 183 + (rgb & 255) * 19;
+    const style = { fg: 0, bg: 0 };
+    for (let row = 0; row < ny; row++) {
+      const py = Math.floor((2 * row + 0.5 - h) * dy + sh / 2);
+      const qy = Math.floor((2 * row + 1.5 - h) * dy + sh / 2);
+      if (monochrome) {
+        let line = "";
+        for (let col = 0; col < nx; col++) {
+          const px = Math.floor((col + 0.5 - w / 2) * dx + sw / 2);
+          const sum = luma(sample(px, py)) + luma(sample(px, qy));
+          line += ramp[Math.floor(sum * ramp.length / 131072)];
+        }
+        ui.text(x, y + row, line);
+        continue;
+      }
+      let start = 0;
+      for (let col = 0; col < nx; col++) {
+        const px = Math.floor((col + 0.5 - w / 2) * dx + sw / 2);
+        const fg = sample(px, py), bg = sample(px, qy);
+        if (col && (style.fg !== fg || style.bg !== bg)) {
+          ui.fill(x + start, y + row, col - start, 1, "▀", style);
+          start = col;
+        }
+        style.fg = fg;
+        style.bg = bg;
+      }
+      ui.fill(x + start, y + row, nx - start, 1, "▀", style);
+    }
+    return this;
+  }
+}
+
+// Incremental Kitty transport. Each presenter owns a single placement, an
+// exact snapshot and at most 16 × 16 tile IDs, regardless of frame count.
+const maxAxis = 16, idRange = maxAxis * maxAxis;
+const maxFirst = 0xffffffff - idRange + 1;
+const reservations = new Set();
+let nextId = 0x544a0000;
+
+function reserve(requested) {
+  // Reserve the entire range, including tiles a later resize might need.
+  function overlaps(first) {
+    for (const id of reservations) if (Math.abs(first - id) < idRange) return true;
+    return false;
+  }
+  let id = requested;
+  if (id === undefined) {
+    const start = nextId;
+    do {
+      id = nextId;
+      nextId = id + idRange > maxFirst ? idRange : id + idRange;
+      if (!overlaps(id)) break;
+      if (nextId === start) throw new RangeError("No free Kitty image IDs");
+    } while (true);
+  } else if (overlaps(id)) {
+    throw new RangeError("Kitty image ID range already reserved");
+  }
+  reservations.add(id);
+  return id;
+}
+
+// Derive both grids from the same integer units. Coprime sizes give one
+// unsplit span, rather than introducing seams at fractional cell edges.
+function spans(cells, pixels, target) {
+  let units = cells, n = pixels;
+  while (n) [units, n] = [n, units % n];
+  const count = Math.min(maxAxis, units, Math.ceil(cells / target));
+  return Array.from({ length: count }, (_, i) => {
+    const start = Math.floor(i * units / count);
+    const size = Math.floor((i + 1) * units / count) - start;
+    return { cell: start * cells / units, cells: size * cells / units,
+      pixel: start * pixels / units, pixels: size * pixels / units };
+  });
+}
+
+function placement({ x = 0, y = 0, cols, rows }) {
+  integer(x, "column", 0, 8191);
+  integer(y, "row", 0, 8191);
+  integer(cols, "columns", 1, 8192 - x);
+  integer(rows, "rows", 1, 8192 - y);
+  if (cols * rows > 1048576) throw new RangeError("Placement exceeds 1,048,576 cells");
+  return { x, y, cols, rows };
+}
+
+function layout({ width, height }, { x, y, cols, rows }) {
+  const tiles = [];
+  const xs = spans(cols, width, 14);
+  for (const b of spans(rows, height, 7)) {
+    for (const a of xs) {
+      tiles.push({
+        index: tiles.length, col: x + a.cell + 1, row: y + b.cell + 1,
+        cols: a.cells, rows: b.cells, width: a.pixels, height: b.pixels,
+        offset: (b.pixel * width + a.pixel) * 3, stride: width * 3,
+      });
+    }
+  }
+  return { x, y, cols, rows, width, height, tiles, across: xs.length };
+}
+
+function sameLayout(last, { width, height }, { x, y, cols, rows }) {
+  return last && last.width === width && last.height === height &&
+    last.x === x && last.y === y && last.cols === cols && last.rows === rows;
+}
+
+// Skip entire matching row bands, then compare only the differing scanlines.
+// This keeps a one-line change cheap even on a large capture. A full repaint
+// usually identifies all changed tiles on the first line of each band.
+function changes({ tiles, across }, src, prev) {
+  const B = globalThis.Buffer;
+  const view = typeof B?.prototype?.compare === "function"
+    ? B.from(src.buffer, src.byteOffset, src.byteLength) : null;
+  const equal = view
+    ? (a, b) => view.compare(prev, a, b, a, b) === 0
+    : (a, b) => {
+      for (let i = a; i < b; i++) if (src[i] !== prev[i]) return false;
+      return true;
+    };
+  let dirty;
+  for (let base = 0; base < tiles.length; base += across) {
+    const { offset, height, stride } = tiles[base];
+    if (equal(offset, offset + height * stride)) continue;
+    dirty ??= new Uint8Array(tiles.length);
+    let remaining = across;
+    for (let y = 0; y < height && remaining; y++) {
+      const start = offset + y * stride;
+      if (equal(start, start + stride)) continue;
+      for (let i = base; i < base + across; i++) {
+        if (dirty[i]) continue;
+        const tile = tiles[i];
+        const from = tile.offset + y * stride;
+        if (equal(from, from + tile.width * 3)) continue;
+        dirty[i] = 1;
+        remaining--;
+      }
+    }
+  }
+  return dirty ? tiles.filter((_, index) => dirty[index]) : [];
+}
+
+const packetSize = 3072; // 4096 bytes after Base64, no intermediate padding
+const stageLimit = 1024 * 1024;
+const streamBlock = 64 * 1024;
+const st = "\x1b\\";
+const syncBegin = "\x1b[?2026h", syncEnd = "\x1b[?2026l";
+
+function base64(bytes) {
+  if (typeof bytes.toBase64 === "function") return bytes.toBase64();
+  if (typeof globalThis.Buffer?.from === "function")
+    return globalThis.Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString("base64");
+  return btoa(String.fromCharCode(...bytes));
+}
+
+// Copy a logical slice of a strided tile into contiguous, reusable storage.
+function gather(tile, frame, scratch, start, length) {
+  const stride = tile.width * 3;
+  let offset = start % stride;
+  let row = tile.offset + Math.floor(start / stride) * tile.stride;
+  let cursor = 0;
+  while (cursor < length) {
+    const n = Math.min(length - cursor, stride - offset);
+    scratch.set(frame.subarray(row + offset, row + offset + n), cursor);
+    row += tile.stride;
+    cursor += n;
+    offset = 0;
+  }
+  return scratch.subarray(0, length);
+}
+
+// A tile can span the entire screenshot when the dimensions are coprime.
+// Feed the compressor bounded blocks even for a non-contiguous rectangle.
+// Pipeline owns cancellation of both ends if an asynchronous writer fails.
+async function deflateStream(zlib, tile, frame, size, consume) {
+  const { pipeline } = await import("node:stream/promises");
+  function* input() {
+    for (let offset = 0; offset < size; offset += streamBlock) {
+      const length = Math.min(streamBlock, size - offset);
+      if (tile.stride === tile.width * 3) {
+        yield frame.subarray(tile.offset + offset, tile.offset + offset + length);
+      } else {
+        // zlib may still own the preceding block. Never mutate queued input.
+        yield gather(tile, frame, new Uint8Array(length), offset, length);
+      }
+    }
+  }
+  await pipeline(input(), zlib.createDeflate({ level: 1 }), async output => {
+    for await (const chunk of output) await consume(chunk);
+  });
+}
+
+async function sendTile(tile, id, frame, scratch, zlib, emit) {
+  const size = tile.width * tile.height * 3;
+  let source = tile.stride === tile.width * 3
+    ? frame.subarray(tile.offset, tile.offset + size) : null;
+  let compressed = false, length = size;
+  if (zlib && size >= 64) {
+    let candidate, bytes = 0;
+    if (size <= stageLimit) {
+      source ??= gather(tile, frame, scratch, 0, size);
+      candidate = await new Promise((resolve, reject) => {
+        zlib.deflate(source, { level: 1 }, (err, result) => err ? reject(err) : resolve(result));
+      });
+      bytes = candidate.length;
+    } else {
+      // Measure before committing to o=z. Keep the compressed result if it
+      // fits, otherwise count only. No source-sized deflate allocation.
+      await deflateStream(zlib, tile, frame, size, chunk => {
+        if (bytes + chunk.length <= stageLimit) scratch.set(chunk, bytes);
+        bytes += chunk.length;
+      });
+      if (bytes <= stageLimit) candidate = scratch.subarray(0, bytes);
+    }
+    // Include the four extra control characters and Base64 padding.
+    if (Math.ceil(bytes / 3) + 1 < size / 3) {
+      source = candidate;
+      compressed = true;
+      length = bytes;
+    }
+  }
+  const header = `\x1b[${tile.row};${tile.col}H\x1b_Ga=T,f=24,s=${tile.width},v=${tile.height},` +
+    `i=${id},p=1,c=${tile.cols},r=${tile.rows},C=1,` + (compressed ? "o=z," : "");
+  function packet(begin, data) {
+    const prefix = begin === 0 ? header : "\x1b_G";
+    return emit(`${prefix}q=2,m=${begin + data.length < length ? 1 : 0};${base64(data)}${st}`);
+  }
+  if (compressed && !source) {
+    // Large compressed output that still saves bytes. Re-encode the frozen
+    // RGB snapshot directly into one in-flight packet, observing backpressure.
+    let sent = 0, used = 0;
+    await deflateStream(zlib, tile, frame, size, async chunk => {
+      if (sent + used + chunk.length > length) throw new Error("Inconsistent zlib length");
+      for (let start = 0; start < chunk.length;) {
+        const n = Math.min(packetSize - used, chunk.length - start);
+        scratch.set(chunk.subarray(start, start + n), used);
+        used += n;
+        start += n;
+        if (used === packetSize) {
+          await packet(sent, scratch.subarray(0, used));
+          sent += used;
+          used = 0;
+        }
+      }
+    });
+    if (sent + used !== length) throw new Error("Inconsistent zlib length");
+    if (used) await packet(sent, scratch.subarray(0, used));
+    return true;
+  }
+  for (let begin = 0; begin < length; begin += packetSize) {
+    const end = Math.min(begin + packetSize, length);
+    const data = source ? source.subarray(begin, end)
+      : gather(tile, frame, scratch, begin, end - begin);
+    await packet(begin, data);
+  }
+  return compressed;
+}
+
+export class KittyPresenter {
+  #preferred;
+  #first;
+  #maxPixels;
+  #compression;
+  #synchronized;
+  #layout;
+  #frame;
+  #scratch;
+  #owned = 0;
+  #busy = false;
+  #repair = false;
+
+  constructor({ firstId, maxPixels: limit = maxPixels, compression = false, synchronized = true } = {}) {
+    if (typeof compression !== "boolean" || typeof synchronized !== "boolean")
+      throw new TypeError("compression and synchronized must be booleans");
+    if (compression && !(typeof process !== "undefined" && process.versions?.node))
+      throw new Error("Kitty compression requires node:zlib");
+    if (firstId !== undefined) this.#preferred = integer(firstId, "firstId", 1, maxFirst);
+    this.#maxPixels = integer(limit, "maxPixels", 1, maxPixels);
+    this.#compression = compression;
+    this.#synchronized = synchronized;
+  }
+
+  // No Wasm view escapes this synchronous operation, even if write() mutates
+  // the original surface. Compare actual RGB bytes, without hash collisions.
+  #capture(surface, box) {
+    if (!(surface instanceof PixelSurface)) throw new TypeError("Expected a PixelSurface");
+    const src = readSurface(surface);
+    if (src.width * src.height > this.#maxPixels)
+      throw new RangeError("Kitty frame exceeds maxPixels");
+    const full = this.#repair || !sameLayout(this.#layout, src, box);
+    const next = full ? layout(src, box) : this.#layout;
+    const pending = full ? next.tiles : changes(next, src.bytes, this.#frame);
+    if (!pending.length) return { full, pending };
+
+    let needed = 0;
+    for (const t of pending) {
+      const size = t.width * t.height * 3;
+      if (this.#compression && size > stageLimit) needed = stageLimit;
+      else if (t.stride !== t.width * 3)
+        needed = Math.max(needed, this.#compression ? size : Math.min(size, packetSize));
+    }
+    const scratch = needed > (this.#scratch?.length ?? 0) ? new Uint8Array(needed) : this.#scratch;
+    const frame = this.#frame?.length === src.bytes.length ? this.#frame : new Uint8Array(src.bytes.length);
+    this.#first ??= reserve(this.#preferred);
+    frame.set(src.bytes);
+    this.#frame = frame;
+    this.#scratch = scratch;
+    this.#layout = next;
+    return { full, pending };
+  }
+
+  invalidate() {
+    if (this.#first !== undefined) this.#repair = true;
+  }
+
+  async present(surface, box, write) {
+    return this.#run(write, () => this.#capture(surface, placement(box)));
+  }
+
+  async close(write) {
+    return this.#run(write, null);
+  }
+
+  async #run(write, capture) {
+    if (this.#busy) throw new Error("Kitty presenter busy: await the previous operation");
+    if (typeof write !== "function") throw new TypeError("Expected a Kitty byte writer");
+    this.#busy = true;
+    try {
+      const { full, pending } = capture ? capture() : { full: true, pending: [] };
+      const stats = { tiles: capture ? this.#layout.tiles.length : 0, sent: 0,
+        deleted: 0, compressed: 0, bytes: 0 };
+      if (!full && !pending.length) return stats;
+      if (this.#first === undefined) return stats;
+
+      const emit = async text => {
+        const bytes = encoder.encode(text);
+        const length = bytes.length;
+        if (await write(bytes) === false)
+          throw new Error("Kitty writer returned false: await drain before resolving");
+        stats.bytes += length;
+      };
+      try {
+        const repair = this.#repair;
+        this.#repair = false;
+        // A previous writer may have failed after any byte, even within APC.
+        if (repair) await emit(st + (this.#synchronized ? syncEnd : ""));
+        const sync = this.#synchronized && pending.length > 0;
+        const zlib = this.#compression && pending.length ? await import("node:zlib") : null;
+        if (sync) await emit(syncBegin);
+        if (full) {
+          for (let i = 0; i < this.#owned; i++) {
+            await emit(`\x1b_Ga=d,d=I,i=${this.#first + i},q=2;${st}`);
+            stats.deleted++;
+          }
+          this.#owned = 0;
+        }
+        for (const tile of pending) {
+          this.#owned = Math.max(this.#owned, tile.index + 1);
+          const compressed = await sendTile(tile, this.#first + tile.index, this.#frame, this.#scratch, zlib, emit);
+          if (compressed) stats.compressed++;
+          stats.sent++;
+        }
+        if (stats.sent) await emit("\x1b[H" + (sync ? syncEnd : ""));
+      } catch (err) {
+        this.#repair = true;
+        throw err;
+      }
+      if (!capture) {
+        reservations.delete(this.#first);
+        this.#first = this.#frame = this.#layout = this.#scratch = undefined;
+        this.#repair = false;
+      }
+      return stats;
+    } finally {
+      this.#busy = false;
+    }
+  }
+}

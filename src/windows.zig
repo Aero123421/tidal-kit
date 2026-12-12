@@ -1,0 +1,566 @@
+//! Windows console backend. Input is consumed as UTF-16 console records.
+//! Only the output code page changes. A Terminal must own its console until
+//! restore(). Do not share or copy an active Terminal.
+const std = @import("std");
+const win = std.os.windows;
+const k32 = win.kernel32;
+const io = @import("terminal.zig");
+const input = @import("input.zig");
+const Options = io.Options;
+const Event = input.Event;
+const ms = std.time.ns_per_ms;
+const forever = std.math.maxInt(u64);
+const utf8 = 65001;
+
+const Flag = struct {
+    const processed: u32 = 0x01;
+    const line: u32 = 0x02;
+    const echo: u32 = 0x04;
+    const window: u32 = 0x08;
+    const mouse: u32 = 0x10;
+    const quick_edit: u32 = 0x40;
+    const extended: u32 = 0x80;
+    const vt_input: u32 = 0x200;
+};
+
+fn inputMode(saved: u32, mouse: bool) u32 {
+    const raw = saved & ~(Flag.processed | Flag.line | Flag.echo | Flag.quick_edit | Flag.mouse | Flag.vt_input);
+    return raw | Flag.extended | Flag.window | (if (mouse) Flag.mouse else 0);
+}
+
+// Win32 INPUT_RECORD and associated types. Verify the ABI even in the
+// host-independent input tests. All union members are 32-bit aligned.
+const KeyRecord = extern struct {
+    down: i32,
+    repeats: u16,
+    vk: u16,
+    scan: u16,
+    unit: u16,
+    state: u32,
+};
+const MouseRecord = extern struct {
+    position: win.COORD,
+    buttons: u32,
+    state: u32,
+    flags: u32,
+};
+const Record = extern struct {
+    tag: u16,
+    data: extern union {
+        key: KeyRecord,
+        mouse: MouseRecord,
+        focused: i32,
+        size: win.COORD,
+    },
+};
+const Cursor = extern struct { size: u32, visible: i32 };
+comptime {
+    if (@sizeOf(Record) != 20 or @offsetOf(Record, "data") != 4 or
+        @sizeOf(KeyRecord) != 16 or @sizeOf(MouseRecord) != 16 or
+        @offsetOf(KeyRecord, "unit") != 10 or @sizeOf(Cursor) != 8)
+        @compileError("Unexpected Windows console record layout");
+}
+extern "kernel32" fn ReadConsoleInputW(console: win.HANDLE, records: [*]Record, capacity: u32, read: *u32) callconv(.winapi) win.BOOL;
+extern "kernel32" fn GetConsoleCursorInfo(console: win.HANDLE, cursor: *Cursor) callconv(.winapi) win.BOOL;
+extern "kernel32" fn SetConsoleCursorInfo(console: win.HANDLE, cursor: *const Cursor) callconv(.winapi) win.BOOL;
+
+pub const Terminal = struct {
+    options: Options,
+    in: win.HANDLE,
+    out: win.HANDLE,
+    saved_in: u32,
+    saved_out: u32,
+    saved_cp: u32,
+    saved_cursor: Cursor,
+    saved_attr: u16,
+    clock: std.time.Timer,
+    decoder: Decoder = .{},
+    records: [64]Record = undefined,
+    cursor: usize = 0,
+    used: usize = 0,
+    last_input: u64 = 0,
+    active: bool = true,
+
+    /// Open attached Win32 console handles. Roll back setup if any later
+    /// step fails, including a partially written VT mode sequence.
+    pub fn init(options: Options) !Terminal {
+        const in = win.GetStdHandle(win.STD_INPUT_HANDLE) catch return error.NotATerminal;
+        const out = win.GetStdHandle(win.STD_OUTPUT_HANDLE) catch return error.NotATerminal;
+        var in_mode: u32 = undefined;
+        var out_mode: u32 = undefined;
+        var screen: win.CONSOLE_SCREEN_BUFFER_INFO = undefined;
+        var cursor: Cursor = undefined;
+        if (k32.GetConsoleMode(in, &in_mode) == 0 or k32.GetConsoleMode(out, &out_mode) == 0 or
+            k32.GetConsoleScreenBufferInfo(out, &screen) == 0 or GetConsoleCursorInfo(out, &cursor) == 0)
+            return error.NotATerminal;
+        const cp = k32.GetConsoleOutputCP();
+        if (cp == 0) return error.ConsoleEncodingUnavailable;
+        var self = Terminal{
+            .options = options,
+            .in = in,
+            .out = out,
+            .saved_in = in_mode,
+            .saved_out = out_mode,
+            .saved_cp = cp,
+            .saved_cursor = cursor,
+            .saved_attr = screen.wAttributes,
+            .clock = try std.time.Timer.start(),
+        };
+        if (k32.SetConsoleMode(out, out_mode | Flag.processed | win.ENABLE_VIRTUAL_TERMINAL_PROCESSING) == 0)
+            return error.VirtualTerminalUnavailable;
+        errdefer _ = k32.SetConsoleMode(out, out_mode);
+        if (cp != utf8 and k32.SetConsoleOutputCP(utf8) == 0) return error.ConsoleEncodingUnavailable;
+        errdefer if (cp != utf8) {
+            _ = k32.SetConsoleOutputCP(cp);
+        };
+        if (k32.SetConsoleMode(in, inputMode(in_mode, options.mouse)) == 0) return error.ConsoleInputMode;
+        errdefer {
+            self.setModes(false) catch {};
+            _ = SetConsoleCursorInfo(out, &cursor);
+            _ = k32.SetConsoleTextAttribute(out, screen.wAttributes);
+            _ = self.restoreInput();
+        }
+        try self.setModes(true);
+        return self;
+    }
+
+    fn restoreInput(self: *Terminal) bool {
+        // Quick Edit can only be changed with ENABLE_EXTENDED_FLAGS set.
+        const ext = k32.SetConsoleMode(self.in, self.saved_in | Flag.extended);
+        return k32.SetConsoleMode(self.in, self.saved_in) != 0 and ext != 0;
+    }
+
+    /// Restore the original modes, output code page, cursor and attributes.
+    /// Does not close the standard handles, which belong to the host process.
+    pub fn restore(self: *Terminal) !void {
+        if (!self.active) return;
+        // Attempt every restoration step, including when the output pipe fails.
+        const output = self.setModes(false);
+        const cursor = SetConsoleCursorInfo(self.out, &self.saved_cursor);
+        const attrs = k32.SetConsoleTextAttribute(self.out, self.saved_attr);
+        const restored_in = self.restoreInput();
+        const cp = self.saved_cp == utf8 or k32.SetConsoleOutputCP(self.saved_cp) != 0;
+        const restored_out = k32.SetConsoleMode(self.out, self.saved_out);
+        self.active = false;
+        try output;
+        if (!restored_in or !cp or restored_out == 0 or cursor == 0 or attrs == 0) return error.ConsoleRestoreFailed;
+    }
+
+    pub fn deinit(self: *Terminal) void {
+        self.restore() catch {};
+    }
+
+    /// Raw byte sink for rendering only. Draw external text via Canvas.text.
+    pub fn writer(self: *const Terminal) std.fs.File.Writer {
+        return (std.fs.File{ .handle = self.out }).writer();
+    }
+
+    fn setModes(self: *const Terminal, enable: bool) !void {
+        var buf: [96]u8 = undefined;
+        var stream = std.io.fixedBufferStream(&buf);
+        try io.writeModes(stream.writer(), self.options, enable);
+        try self.writer().writeAll(stream.getWritten());
+    }
+
+    pub fn size(self: *const Terminal) !io.Size {
+        if (!self.active) return error.TerminalClosed;
+        const rect = try self.window();
+        return windowSize(rect);
+    }
+
+    fn window(self: *const Terminal) !win.SMALL_RECT {
+        var screen: win.CONSOLE_SCREEN_BUFFER_INFO = undefined;
+        if (k32.GetConsoleScreenBufferInfo(self.out, &screen) == 0) return error.WindowSizeUnavailable;
+        return screen.srWindow;
+    }
+
+    /// Return one event. A finite wait also returns null on a resize, so the
+    /// host can re-query the visible window. A negative wait requires an event.
+    pub fn next(self: *Terminal, timeout_ms: i32) !?Event {
+        if (!self.active) return error.TerminalClosed;
+        const deadline = if (timeout_ms < 0) forever else self.clock.read() +| (@as(u64, @intCast(timeout_ms)) * ms);
+        var polled = false;
+        while (true) {
+            if (self.decoder.drain()) |ev| return ev;
+            if (self.cursor < self.used) {
+                const rec = &self.records[self.cursor];
+                switch (rec.tag) {
+                    1 => {
+                        const event = self.decoder.readKey(&rec.data.key);
+                        if (rec.data.key.repeats == 0) self.cursor += 1;
+                        if (self.decoder.needsTimeout() or self.decoder.retry != null)
+                            self.last_input = self.clock.read();
+                        if (event) |ev| return ev;
+                    },
+                    2 => {
+                        self.cursor += 1;
+                        if (self.options.mouse) {
+                            if (self.decoder.mouse(rec.data.mouse, try self.window())) |ev| return ev;
+                        }
+                    },
+                    4 => {
+                        // WINDOW_BUFFER_SIZE_EVENT is a wakeup. Its payload is
+                        // the backing buffer, which can exceed the visible area.
+                        self.cursor += 1;
+                        while (self.cursor < self.used and self.records[self.cursor].tag == 4)
+                            self.cursor += 1;
+                        if (timeout_ms >= 0) return null;
+                    },
+                    16 => {
+                        self.cursor += 1;
+                        if (rec.data.focused == 0) self.decoder.buttons = 0;
+                        if (self.options.focus) return .{ .focus = rec.data.focused != 0 };
+                    },
+                    else => self.cursor += 1,
+                }
+                continue;
+            }
+            const now = self.clock.read();
+            var expire = self.decoder.deadline(self.options, self.last_input);
+            if (now >= expire) {
+                expire = forever;
+                if (self.decoder.timeout()) |ev| return ev;
+            }
+            if (polled and now >= deadline) return null;
+            const delay = io.pollDelay(now, @min(deadline, expire));
+            polled = true;
+            switch (k32.WaitForSingleObject(self.in, if (delay < 0) win.INFINITE else @intCast(delay))) {
+                win.WAIT_OBJECT_0 => {},
+                win.WAIT_TIMEOUT => continue,
+                else => return error.ConsoleWaitFailed,
+            }
+            var n: u32 = 0;
+            if (ReadConsoleInputW(self.in, &self.records, self.records.len, &n) == 0 or n == 0) return error.EndOfStream;
+            self.used = n;
+            self.cursor = 0;
+        }
+    }
+};
+
+fn windowSize(r: win.SMALL_RECT) io.Size {
+    return .{
+        .w = @intCast(@max(0, @as(i32, r.Right) - r.Left + 1)),
+        .h = @intCast(@max(0, @as(i32, r.Bottom) - r.Top + 1)),
+    };
+}
+fn isHigh(unit: u16) bool {
+    return unit >= 0xd800 and unit <= 0xdbff;
+}
+fn isLow(unit: u16) bool {
+    return unit >= 0xdc00 and unit <= 0xdfff;
+}
+fn modifiers(state: u32) input.Mods {
+    return .{ .alt = state & 3 != 0, .ctrl = state & 12 != 0, .shift = state & 16 != 0 };
+}
+
+/// Consume raw key events as native keys and preserve unassociated VT input
+/// (e.g. bracketed paste boundaries relayed by a host) via the common parser.
+/// A lone Escape uses the same short deadline as the POSIX backend.
+const Decoder = struct {
+    parser: input.Parser = .{},
+    paste: bool = false,
+    high: ?u16 = null,
+    high_repeats: u16 = 1,
+    retry: ?KeyRecord = null,
+    utf8_buf: [4]u8 = undefined,
+    pos: usize = 0,
+    len: usize = 0,
+    buttons: u32 = 0,
+
+    fn track(self: *Decoder, event: Event) Event {
+        switch (event) {
+            .paste_begin => self.paste = true,
+            .paste_end => self.paste = false,
+            else => {},
+        }
+        return event;
+    }
+
+    fn drain(self: *Decoder) ?Event {
+        while (true) {
+            if (self.parser.drain()) |e| return self.track(e);
+            if (self.pos == self.len) break;
+            const b = self.utf8_buf[self.pos];
+            self.pos += 1;
+            if (self.parser.feed(b)) |e| return self.track(e);
+        }
+        if (self.retry) |k| {
+            self.retry = null;
+            return self.key(k);
+        }
+        return null;
+    }
+
+    fn byteStream(self: *Decoder, cp: u21) ?Event {
+        self.len = std.unicode.utf8Encode(cp, &self.utf8_buf) catch unreachable;
+        self.pos = 0;
+        return self.drain();
+    }
+
+    fn needsTimeout(self: *const Decoder) bool {
+        return self.high != null or self.parser.needsTimeout();
+    }
+
+    fn deadline(self: *const Decoder, options: Options, since: u64) u64 {
+        if (!self.needsTimeout()) return forever;
+        const gap: u64 = if (self.high != null or self.parser.pendingUtf8()) options.unicode_ms else options.escape_ms;
+        return since +| (gap * ms);
+    }
+
+    fn timeout(self: *Decoder) ?Event {
+        if (self.parser.timeout()) |ev| return ev;
+        if (self.high != null) {
+            self.high = null;
+            return self.byteStream(0xfffd);
+        }
+        return null;
+    }
+
+    // A UTF-16 surrogate pair can have repeat counts on both records.
+    // Replay the complete scalar from the low record, restoring the high
+    // unit for each repetition. No expanded queue or per-repeat allocation.
+    fn readKey(self: *Decoder, k: *KeyRecord) ?Event {
+        const pair: u16 = if (isLow(k.unit)) self.high orelse 0 else 0;
+        if (pair != 0) k.repeats = @max(k.repeats, self.high_repeats);
+        const event = self.key(k.*);
+        if (k.down != 0 and k.repeats > 1 and !isHigh(k.unit)) {
+            k.repeats -= 1;
+            if (pair != 0) {
+                self.high = pair;
+                self.high_repeats = 1;
+            }
+        } else k.repeats = 0;
+        return event;
+    }
+
+    fn key(self: *Decoder, k: KeyRecord) ?Event {
+        // Alt-numpad composition can deliver a scalar on Alt key release.
+        if (k.down == 0 and !(k.vk == 0x12 and k.unit != 0)) return null;
+        if (k.unit == 0 and (k.vk == 0x10 or k.vk == 0x11 or k.vk == 0x12 or k.vk == 0x14)) return null;
+        var cp: u21 = k.unit;
+        if (self.high) |hi| {
+            self.high = null;
+            if (!isLow(k.unit)) {
+                self.retry = k;
+                return self.byteStream(0xfffd);
+            }
+            cp = 0x10000 + (@as(u21, hi - 0xd800) << 10) + (k.unit - 0xdc00);
+        } else if (isHigh(k.unit)) {
+            self.high = k.unit;
+            self.high_repeats = k.repeats;
+            return null;
+        } else if (isLow(k.unit)) cp = 0xfffd;
+
+        if (self.paste or cp == 27 or self.parser.needsTimeout() or (cp != 0 and (k.vk == 0 or k.vk == 0xe7))) {
+            if (cp != 0 or (self.paste and (k.vk == 0 or k.vk == 0xe7 or k.vk == 0x20))) return self.byteStream(cp);
+            if (self.paste) return null;
+            if (self.parser.timeout()) |ev| {
+                self.retry = k;
+                return ev;
+            }
+        }
+        var mods = modifiers(k.state);
+        const code: input.Code = switch (k.vk) {
+            8 => .backspace,
+            9 => .tab,
+            13 => .enter,
+            27 => .escape,
+            0x21 => .page_up,
+            0x22 => .page_down,
+            0x23 => .end,
+            0x24 => .home,
+            0x25 => .left,
+            0x26 => .up,
+            0x27 => .right,
+            0x28 => .down,
+            0x2d => .insert,
+            0x2e => .delete,
+            0x70...0x7b => @enumFromInt(@intFromEnum(input.Code.f1) + k.vk - 0x70),
+            else => .char,
+        };
+        if (code != .char) return .{ .key = .{ .code = code, .mods = mods } };
+        if (cp >= 32 and mods.ctrl and k.state & 1 != 0) {
+            // AltGr text commonly sets RIGHT_ALT and LEFT_CTRL together.
+            mods.ctrl = false;
+            mods.alt = false;
+        } else if (mods.ctrl and k.vk >= 'A' and k.vk <= 'Z') {
+            cp = k.vk - 'A' + 'a';
+        } else if (cp == 0 and mods.ctrl and k.vk == 0x20) {
+            cp = ' ';
+        } else if (cp == 0) {
+            return null;
+        } else if (cp < 32 or cp == 127) {
+            return self.byteStream(cp);
+        }
+        return .{ .key = .{ .code = .char, .cp = cp, .mods = mods } };
+    }
+
+    fn mouse(self: *Decoder, m: MouseRecord, r: win.SMALL_RECT) ?Event {
+        const old = self.buttons;
+        const current = m.buttons & 7;
+        self.buttons = current;
+        const wheel = m.flags & 0x0c != 0;
+        const released = (old & ~current);
+        const pressed = (current & ~old);
+        const kind: input.MouseKind = if (wheel) .press else if (released != 0) .release else if (pressed != 0 or m.flags & 2 != 0) .press else .move;
+        const bits = if (released != 0) released else if (pressed != 0) pressed else current;
+        const negative = m.buttons & 0x80000000 != 0;
+        const button: input.MouseButton = if (m.flags & 4 != 0)
+            (if (negative) .wheel_down else .wheel_up)
+        else if (m.flags & 8 != 0)
+            (if (negative) .wheel_left else .wheel_right)
+        else if (bits & 1 != 0) .left else if (bits & 2 != 0) .right else if (bits & 4 != 0) .middle else return null;
+        const outside = m.position.X < r.Left or m.position.Y < r.Top or m.position.X > r.Right or m.position.Y > r.Bottom;
+        if (outside and kind != .release) return null;
+        // A drag can end outside the visible window after scrolling or a
+        // resize. Release capture without activating an edge control.
+        return .{ .mouse = .{
+            .x = if (outside) windowSize(r).w else @intCast(@as(i32, m.position.X) - r.Left),
+            .y = if (outside) windowSize(r).h else @intCast(@as(i32, m.position.Y) - r.Top),
+            .kind = kind,
+            .button = button,
+            .mods = modifiers(m.state),
+        } };
+    }
+};
+
+fn keyRecord(vk: u16, unit: u16, state: u32) KeyRecord {
+    return .{ .down = 1, .repeats = 1, .vk = vk, .scan = 0, .unit = unit, .state = state };
+}
+
+test "Windows raw mode mask preserves unrelated flags" {
+    const unknown: u32 = 0x1020;
+    const saved = unknown | Flag.processed | Flag.echo | Flag.line | Flag.mouse | Flag.quick_edit | Flag.vt_input;
+    try std.testing.expectEqual(unknown | Flag.window | Flag.extended, inputMode(saved, false));
+    try std.testing.expectEqual(unknown | Flag.window | Flag.extended | Flag.mouse, inputMode(saved, true));
+}
+
+test "Windows character and noncharacter keys preserve modifiers and ignore keyup" {
+    var d: Decoder = .{};
+    try std.testing.expect(d.key(keyRecord('C', 3, 8)).?.key.isCtrl('c'));
+    try std.testing.expect(d.key(keyRecord('C', 0, 4)).?.key.isCtrl('c'));
+    try std.testing.expectEqual(input.Code.f12, d.key(keyRecord(0x7b, 0, 0)).?.key.code);
+    const k = d.key(keyRecord(0x25, 0, 0x1a)).?.key;
+    try std.testing.expect(k.code == .left and k.mods.ctrl and k.mods.shift and k.mods.alt);
+    const tab = d.key(keyRecord(9, 9, 16)).?.key;
+    try std.testing.expect(tab.code == .tab and tab.mods.shift);
+    const altgr = d.key(keyRecord('Q', '@', 9)).?.key;
+    try std.testing.expect(altgr.code == .char and altgr.cp == '@' and !altgr.mods.ctrl and !altgr.mods.alt);
+    var rec = keyRecord('I', 'i', 0);
+    rec.down = 0;
+    try std.testing.expect(d.key(rec) == null);
+}
+
+test "Windows UTF-16 surrogates, invalid pairs, ESC timeout and VT packets" {
+    var d: Decoder = .{};
+    try std.testing.expect(d.key(keyRecord(0, 0xd83c, 0)) == null);
+    try std.testing.expectEqual('🌊', d.key(keyRecord(0, 0xdf0a, 0)).?.key.cp);
+    try std.testing.expect(d.key(keyRecord(0, 0xd800, 0)) == null and d.needsTimeout());
+    try std.testing.expectEqual(0xfffd, d.timeout().?.key.cp);
+    try std.testing.expectEqual(0xfffd, d.key(keyRecord(0, 0xdc00, 0)).?.key.cp);
+    try std.testing.expect(d.key(keyRecord(0, 0xd800, 0)) == null);
+    try std.testing.expectEqual(0xfffd, d.key(keyRecord(0, '海', 0)).?.key.cp);
+    try std.testing.expectEqual('海', d.drain().?.key.cp);
+    try std.testing.expect(d.key(keyRecord(27, 27, 0)) == null);
+    try std.testing.expectEqual(input.Code.escape, d.timeout().?.key.code);
+    for ("\x1b[1;5") |c| try std.testing.expect(d.key(keyRecord(0, c, 0)) == null);
+    const k = d.key(keyRecord(0, 'A', 0)).?.key;
+    try std.testing.expect(k.code == .up and k.mods.ctrl);
+}
+
+test "Windows forwarded bracketed paste keeps controls and multi-byte UTF-8 opaque" {
+    var d: Decoder = .{};
+    for ("\x1b[200") |c| try std.testing.expect(d.key(keyRecord(0, c, 0)) == null);
+    try std.testing.expect(d.key(keyRecord(0, '~', 0)).? == .paste_begin);
+    try std.testing.expectEqual(3, d.key(keyRecord('C', 3, 8)).?.paste_byte);
+    try std.testing.expectEqual(0, d.key(keyRecord(0, 0, 0)).?.paste_byte);
+    try std.testing.expectEqual("海"[0], d.key(keyRecord(0, '海', 0)).?.paste_byte);
+    for ("海"[1..]) |b| try std.testing.expectEqual(b, d.drain().?.paste_byte);
+    try std.testing.expect(d.drain() == null);
+    for ("\x1b[201") |c| try std.testing.expect(d.key(keyRecord(0, c, 0)) == null);
+    try std.testing.expect(d.key(keyRecord(0, '~', 0)).? == .paste_end);
+    try std.testing.expect(!d.paste and d.key(keyRecord('C', 3, 8)).?.key.isCtrl('c'));
+}
+
+test "Windows windows are inclusive and pointer records are viewport-relative" {
+    var d: Decoder = .{};
+    const rect = win.SMALL_RECT{ .Left = 5, .Top = 120, .Right = 84, .Bottom = 143 };
+    try std.testing.expectEqualDeep(io.Size{ .w = 80, .h = 24 }, windowSize(rect));
+    var rec = MouseRecord{ .position = .{ .X = 14, .Y = 121 }, .buttons = 1, .state = 0x10, .flags = 0 };
+    const k = d.mouse(rec, rect).?.mouse;
+    try std.testing.expect(k.x == 9 and k.y == 1 and k.kind == .press and k.button == .left and k.mods.shift);
+    rec.flags = 1;
+    try std.testing.expect(d.mouse(rec, rect).?.mouse.kind == .move);
+    rec.flags = 0;
+    rec.buttons = 0;
+    const up = d.mouse(rec, rect).?.mouse;
+    try std.testing.expect(up.kind == .release and up.button == .left);
+    rec.flags = 1;
+    try std.testing.expect(d.mouse(rec, rect) == null);
+    rec.flags = 4;
+    rec.buttons = 0xff880000;
+    try std.testing.expect(d.mouse(rec, rect).?.mouse.button == .wheel_down);
+    rec.flags = 8;
+    rec.buttons = 0x00780000;
+    try std.testing.expect(d.mouse(rec, rect).?.mouse.button == .wheel_right);
+    rec.position.Y = 119;
+    try std.testing.expect(d.mouse(rec, rect) == null);
+}
+
+test "Windows repeated packet scalars survive surrogate splits and keep ordinary repeats" {
+    const t = std.testing;
+    var d = Decoder{};
+    const opts = Options{ .escape_ms = 25, .unicode_ms = 500 };
+    for ([_][2]u16{ .{ 2, 2 }, .{ 1, 2 }, .{ 2, 1 } }) |count| {
+        var high = keyRecord(0xe7, 0xd83c, 0);
+        high.repeats = count[0];
+        try t.expect(d.readKey(&high) == null and high.repeats == 0);
+        try t.expectEqual(502 * ms, d.deadline(opts, 2 * ms));
+        var low = keyRecord(0xe7, 0xdf0a, 0);
+        low.repeats = count[1];
+        for (0..2) |i| {
+            try t.expectEqual('🌊', d.readKey(&low).?.key.cp);
+            try t.expectEqual(1 - i, low.repeats);
+            try t.expect(d.drain() == null);
+        }
+        try t.expectEqual(forever, d.deadline(opts, 0));
+    }
+    var native = keyRecord(0, '海', 0);
+    native.repeats = 3;
+    for (0..3) |_| try t.expectEqual('海', d.readKey(&native).?.key.cp);
+    try t.expectEqual(0, native.repeats);
+    var esc = keyRecord(27, 27, 0);
+    try t.expect(d.readKey(&esc) == null);
+    try t.expectEqual(27 * ms, d.deadline(opts, 2 * ms));
+}
+
+test "Windows repeated surrogate pair in paste drains all UTF-8 before the next record" {
+    const t = std.testing;
+    var d = Decoder{};
+    for ("\x1b[200~") |c| _ = d.key(keyRecord(0, c, 0));
+    var high = keyRecord(0xe7, 0xd83c, 0);
+    var low = keyRecord(0xe7, 0xdf0a, 0);
+    high.repeats = 2;
+    low.repeats = 2;
+    try t.expect(d.readKey(&high) == null);
+    for (0..2) |_| {
+        try t.expectEqual("🌊"[0], d.readKey(&low).?.paste_byte);
+        for ("🌊"[1..]) |b| try t.expectEqual(b, d.drain().?.paste_byte);
+        try t.expect(d.drain() == null);
+    }
+    try t.expect(!d.needsTimeout() and d.paste);
+}
+
+test "Windows mouse release beyond the viewport ends drag capture" {
+    const t = std.testing;
+    var d = Decoder{};
+    const rect = win.SMALL_RECT{ .Left = 5, .Top = 120, .Right = 84, .Bottom = 143 };
+    var rec = MouseRecord{ .position = .{ .X = 12, .Y = 125 }, .buttons = 1, .state = 0, .flags = 0 };
+    try t.expectEqual(input.MouseKind.press, d.mouse(rec, rect).?.mouse.kind);
+    rec.position.Y = 119;
+    rec.buttons = 0;
+    const release = d.mouse(rec, rect).?.mouse;
+    try t.expect(release.kind == .release and release.button == .left);
+    try t.expect(release.y >= windowSize(rect).h);
+    try t.expect(d.mouse(rec, rect) == null);
+}

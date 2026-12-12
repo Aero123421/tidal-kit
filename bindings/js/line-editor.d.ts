@@ -1,0 +1,52 @@
+import type { Color, Colors, InputEvent, Tidal } from "./index.js";
+
+export type LineEditError = "control" | "unicode" | "truncated" | "too_long";
+export interface LineEditorOptions {
+  /** A single line of committed Unicode text. */
+  value?: string;
+  /** UTF-8 bytes, 1–65536. Default 8192. */
+  maxBytes?: number;
+  /** 0–256 snapshots, default 64. Also capped at floor(1 MiB / maxBytes). */
+  historyLimit?: number;
+}
+export interface LineEditorView extends Colors {
+  /** All dimensions are terminal cells. */
+  x?: number;
+  y?: number;
+  width?: number;
+  /** Hides the caret when false. The host decides whether to dispatch input. */
+  focused?: boolean;
+  placeholder?: string;
+  placeholderFg?: Color;
+  selectionFg?: Color;
+  selectionBg?: Color;
+  cursorFg?: Color;
+  cursorBg?: Color;
+}
+
+/** Single line, with UTF-16 offsets snapped to grapheme boundaries. */
+export declare class LineEditor {
+  constructor(options?: LineEditorOptions);
+  /** Setting value resets the selection, cursor and undo history. Invalid input throws. */
+  value: string;
+  readonly cursor: number;
+  readonly anchor: number;
+  readonly selectedText: string;
+  readonly lastError: LineEditError | null;
+  /** Requires UTF-16 offsets at grapheme boundaries. Omitting cursor collapses selection. */
+  select(anchor: number, cursor?: number): void;
+  selectAll(): void;
+  /** Replaces the selection, preserving the previous value and selection on failure. */
+  insert(text: string): boolean;
+  clearHistory(): void;
+  undo(): boolean;
+  redo(): boolean;
+  /** True when consumed. Inspect lastError to distinguish a rejected edit. */
+  handle(event: InputEvent): boolean;
+  draw(ui: Pick<Tidal, "width" | "height" | "measure" | "fill" | "text">, view?: LineEditorView): void;
+}
+
+/** Sends 1–16384 bytes of UTF-8 text only to the supplied writer. */
+export declare function copyText(text: string, write: (text: string) => unknown): Promise<void>;
+/** Build a clipboard-only OSC 52 sequence. Never sent automatically. */
+export declare function osc52(text: string): Uint8Array;

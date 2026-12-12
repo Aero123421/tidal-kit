@@ -1,0 +1,3 @@
+elapsed=60.1s frames=120 tiles=1207 zlib=760 wire_bytes=43243392 resizes=1
+elapsed=120.2s frames=240 tiles=2477 zlib=1577 wire_bytes=87655726 resizes=3
+PASS 155.20s frames=310 tiles=3455 zlib=2033 wire_bytes=124270758 resizes=5 removed=61

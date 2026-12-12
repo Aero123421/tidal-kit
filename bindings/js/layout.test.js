@@ -1,0 +1,156 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { Tidal, Focus, Viewport, button, column, row, grid, virtualList,
+  stack, modal, text, Attr, box } from "./index.js";
+
+const key = (code, more = {}) => ({ type: "key", code, ...more });
+const click = (x,y) => ({ type: "mouse", x,y, kind: "press", button: "left" });
+async function screen(t, w = 32, h = 9) {
+  const ui = await Tidal.create(w, h);
+  t.after(() => ui.destroy());
+  return ui;
+}
+
+test("grid responds to constrained bounds, distributes exact cells, and inspect does not render", async t => {
+  const ui = await screen(t);
+  ui.render();
+  const tree = grid({ minColumnWidth: 5, columns: 3, gap: 1, rowHeight: 2 },
+    text("1"), text("2"), text("3"), text("4"), text("5"), text("6"));
+  const boxes = width => ui.inspect(tree, { width, x: 5, y: 2 })
+    .slice(1).map(r => [r.x, r.y, r.width, r.height]);
+  assert.deepEqual(boxes(18), [[5,2,5,2],[11,2,5,2],[17,2,6,2],[5,5,5,2],[11,5,5,2],[17,5,6,2]]);
+  assert.deepEqual(boxes(12), [[5,2,5,2],[11,2,6,2],[5,5,5,2],[11,5,6,2],[5,8,5,1],[11,8,6,1]]);
+  assert.deepEqual(boxes(2), [[5,2,2,2],[5,5,2,2],[5,8,2,1]]);
+  assert.equal(ui.render().length, 0);
+  assert.throws(() => ui.draw(grid({ columns: 0 })), RangeError);
+  assert.throws(() => ui.draw(grid({ minColumnWidth: 0 })), RangeError);
+  assert.throws(() => ui.draw(grid({ rowHeight: 0 }, text("x"))), RangeError);
+});
+
+test("wrapping flex respects basis, text width, gap and opposite-axis clipping", async t => {
+  const ui = await screen(t, 12, 6);
+  const nodes = ui.inspect(row({ wrap: true, gap: 1, lineGap: 1, lineSize: 2 },
+    text("東海"), text("a", { basis: 3, flex: 1 }), text("b", { basis: 3, flex: 2 }),
+    text("c", { basis: 2, flex: 1 })));
+  assert.deepEqual(nodes.slice(1).map(n => [n.x, n.y, n.width, n.height]),
+    [[0,0,4,2],[5,0,3,2],[9,0,3,2],[0,3,12,2]]);
+  const vertical = ui.inspect(column({ wrap: true, gap: 1, lineSize: 8 },
+    text("a", { height: 4 }), text("b", { height: 2 })));
+  assert.deepEqual(vertical.slice(1).map(n => [n.x,n.width]), [[0,8],[9,3]]);
+  const centered = ui.inspect(row({ justify: "center", alignItems: "end" },
+    text("AB", { height: 1 })));
+  assert.deepEqual([centered[1].x, centered[1].y], [5,5]);
+});
+
+test("modal traps keyboard and pointer, skips disabled controls and restores focus", async t => {
+  const ui = await screen(t);
+  const fired = [], focus = new Focus();
+  const act = id => button(id, { id, onActivate: () => fired.push(id) });
+  const first = row({ height: 1, gap: 1 }, act("One"), button("Two", { id: "Two", disabled: true }), act("Three"));
+  ui.draw(first, { focus });
+  assert.equal(focus.id, "One");
+  assert.equal(focus.dispatch(key("tab")), true);
+  assert.equal(focus.id, "Three");
+  const dialog = modal({ id: "help", width: 14, height: 5, onDismiss: () => fired.push("close") },
+    act("OK"), act("Cancel"));
+  ui.draw(stack({}, first, dialog), { focus });
+  assert.equal(focus.modalId, "help");
+  assert.equal(focus.id, "OK");
+  focus.dispatch(click(1,0));
+  assert.deepEqual(fired, []);
+  assert.equal(focus.dispatch(key("tab", { shift: true })), true);
+  assert.equal(focus.id, "Cancel");
+  focus.dispatch(key("enter"));
+  focus.dispatch(click(11,3));
+  assert.equal(focus.id, "OK");
+  assert.equal(focus.dispatch(key("escape")), true);
+  assert.deepEqual(fired, ["Cancel", "OK", "close"]);
+  ui.draw(first, { focus });
+  assert.equal(focus.id, "Three");
+  assert.equal(focus.dispatch(key("escape")), false);
+  focus.dispatch(click(3,0));
+  assert.equal(focus.id, "One");
+  assert.equal(fired.at(-1), "One");
+  assert.throws(() => ui.draw(row({}, act("x"), act("x")), { focus }), /unique/);
+  ui.draw(first, { focus, width: 0 });
+  assert.equal(focus.id, undefined);
+});
+
+test("nested dialog and single-control event delivery", async t => {
+  const ui = await screen(t);
+  const f = new Focus();
+  const events = [];
+  const input = text("input", { id: "query", focusable: true,
+    onEvent(event) { events.push(event); return true; } });
+  const yes = button("Yes", { id: "ok" });
+  const parent = (...children) => modal({ id:"outer" }, input, yes, ...children);
+  ui.draw(parent(), { focus:f });
+  assert.ok(f.dispatch({ type:"paste", text:"q" }));
+  assert.equal(events.length, 1);
+  assert.ok(f.focus("ok"));
+  ui.draw(parent(modal({id:"inner", height:3}, button("No", {id:"no"}))), { focus:f });
+  assert.equal(f.id,"no");
+  ui.draw(parent(), { focus:f });
+  assert.equal(f.id,"ok");
+});
+
+test("million-row virtual list invokes only visible factories and clamps after deletion", async t => {
+  const ui = await screen(t, 30, 6);
+  const visible = [], viewport = new Viewport();
+  const list = count => virtualList({ count, viewport }, (i, active, width) => {
+    visible.push([i,active,width]);
+    return text(String(i), { attrs: active ? Attr.bold : 0 });
+  });
+  ui.draw(list(1_000_000));
+  assert.equal(visible.length, 6);
+  assert.deepEqual(visible[0], [0,true,30]);
+  assert.equal(viewport.handle(key("end")), true);
+  assert.equal(viewport.first, 999994);
+  visible.length = 0;
+  ui.draw(list(1_000_000));
+  assert.equal(visible.length, 6);
+  assert.deepEqual(visible.at(-1), [999999,true,30]);
+  ui.inspect(list(5));
+  assert.equal(viewport.count, 1_000_000);
+  assert.equal(viewport.first, 999994);
+  viewport.handle(key("page_up"));
+  assert.equal(viewport.selected, 999993);
+  assert.equal(viewport.first, 999993);
+  viewport.handle({ type:"mouse", kind:"press", button:"wheel_up" });
+  assert.equal(viewport.selected, 999990);
+  ui.draw(list(3));
+  assert.equal(viewport.selected, 2);
+  assert.equal(viewport.first, 0);
+  ui.draw(list(0));
+  assert.equal(viewport.selected, 0);
+  assert.equal(viewport.first, 0);
+});
+
+test("theme cascades, explicit props win, paint stays in supplied bounds", async t => {
+  const ui = await screen(t);
+  const control = await screen(t);
+  const theme = { fg: 0xabc001, bg: 0x010203, accent: 0x0a0b0c };
+  const node = box({}, text("X"), text("Y", { theme: { fg: 0xaabbcc } }),
+    text("Z", { theme: { fg: 0x040506 }, fg: 0x778899 }));
+  ui.draw(node, { theme, x: 2, y: 1, width: 10, height: 7 });
+  control.panel(2,1,10,7,{fg:theme.accent,bg:theme.bg});
+  control.text(3,2,"X",theme);
+  control.text(3,3,"Y",{ fg:0xaabbcc,bg:theme.bg });
+  control.text(3,4,"Z",{ fg:0x778899,bg:theme.bg });
+  assert.deepEqual(ui.render(),control.render());
+  assert.throws(() => ui.draw(node,{ theme: { fg: -1 } }), RangeError);
+});
+
+test("mode change invalidates, mono preserves attributes", async t => {
+  const ui = await screen(t);
+  ui.text(0, 0, "ABC", { attrs:Attr.bold });
+  ui.render();
+  assert.equal(ui.setMode("mono"), true);
+  const decoder = new TextDecoder();
+  const frame = decoder.decode(ui.render());
+  assert.match(frame,/ABC/);
+  assert.doesNotMatch(frame,/38;|48;/);
+  assert.equal(ui.setMode("indexed"), true);
+  assert.match(decoder.decode(ui.render()),/38;5;/);
+  assert.throws(() => ui.setMode("invalid"), RangeError);
+});

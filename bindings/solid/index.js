@@ -1,0 +1,116 @@
+// Node resolves the "solid-js" entry to its SSR implementation. All reactive
+// primitives here must share Solid's client graph, including those used by apps.
+import { batch, createReaction, createRoot, createSignal, onCleanup } from "solid-js/dist/solid.js";
+import { Focus, runApp } from "tidal-kit";
+
+export {
+  batch, createEffect, createMemo, createSignal, onCleanup, onMount, untrack,
+} from "solid-js/dist/solid.js";
+export {
+  Attr, Viewport, box, button, column, grid, modal, progress, row, spacer, stack, text, view, virtualList,
+} from "tidal-kit";
+
+const noop = () => {};
+
+/** A reactive root on a caller-owned Tidal surface. Owns no timer or stream. */
+export function mount(ui, setup, controls = {}) {
+  return attach(ui, setup, controls);
+}
+
+function attach(ui, setup, { stop = noop, redraw = noop }, initialFrame) {
+  const focus = new Focus();
+  const listeners = new Set();
+  let dirty = true, painting = false, closed = false, dispose;
+  function check() {
+    if (closed) throw new Error("Solid view is disposed");
+  }
+  function invalidate() {
+    if (dirty || closed) return;
+    dirty = true;
+    if (!painting) redraw();
+  }
+  function onInput(fn) {
+    check();
+    listeners.add(fn);
+    const remove = () => { listeners.delete(fn); };
+    onCleanup(remove);
+    return remove;
+  }
+  function close() {
+    if (closed) return;
+    closed = true;
+    listeners.clear();
+    dispose?.();
+  }
+  try {
+    const root = createRoot(cleanup => {
+      dispose = cleanup;
+      const [size, resize] = createSignal({ width: ui.width, height: ui.height });
+      const [frame, tick] = createSignal({ time: 0, delta: 0, focused: true });
+      const view = setup({ size, frame, focus, stop, onInput, redraw: invalidate });
+      if (typeof view !== "function") throw new TypeError("Setup must return a function producing a Tidal tree");
+      // Invalidate once, then wait for the host's next frame before tracking
+      // again. This also tracks signals read lazily by virtual row painters.
+      const track = createReaction(() => {
+        focus.invalidate();
+        invalidate();
+      });
+      function draw(next) {
+        check();
+        painting = true;
+        try {
+          batch(() => {
+            const { width, height } = ui;
+            if (width !== size().width || height !== size().height) {
+              resize({ width, height });
+              dirty = true;
+            }
+            if (next) tick({ time: next.time, delta: next.delta, focused: next.focused ?? true });
+          });
+          // A deck needs its placements on every frame, including idle redraws.
+          if (dirty || focus.hasViews) {
+            track(() => ui.draw(view(), { focus }));
+            dirty = false;
+          }
+        } finally {
+          painting = false;
+        }
+      }
+      function dispatch(event) {
+        check();
+        // Painting here would route events to unshown controls and could race
+        // an in-flight overlay write.
+        if (size().width !== ui.width || size().height !== ui.height) focus.invalidate();
+        batch(() => {
+          if (focus.dispatch(event)) return invalidate();
+          for (const fn of [...listeners]) {
+            if (listeners.has(fn)) fn(event);
+          }
+        });
+      }
+      return { draw, dispatch, dispose: close };
+    });
+    root.draw(initialFrame);
+    return root;
+  } catch (error) {
+    close();
+    throw error;
+  }
+}
+
+/** Use Tidal's Node session for input decoding, terminal restoration and pacing. */
+export async function render(setup, options = {}) {
+  let root;
+  try {
+    await runApp({
+      ...options,
+      draw(ui, frame) {
+        if (!root) root = attach(ui, setup, frame, frame);
+        else root.draw(frame);
+      },
+      onEvent(event) { root?.dispatch(event); },
+    });
+  } finally {
+    root?.dispose();
+  }
+}

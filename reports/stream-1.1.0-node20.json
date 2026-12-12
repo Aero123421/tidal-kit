@@ -1,0 +1,65 @@
+{
+  "version": "1.1.0",
+  "node": "v20.20.2",
+  "platform": "linux",
+  "arch": "x64",
+  "columns": 120,
+  "rows": 32,
+  "warmup": 4,
+  "expandedTool": [
+    {
+      "startBytes": 7490,
+      "endBytes": 9618,
+      "samples": 24,
+      "medianMs": 7.078,
+      "p95Ms": 10.2,
+      "medianAnsiBytes": 3981,
+      "nextUpdateMeasureCalls": 5827
+    },
+    {
+      "startBytes": 30290,
+      "endBytes": 32418,
+      "samples": 24,
+      "medianMs": 79.172,
+      "p95Ms": 88.175,
+      "medianAnsiBytes": 4074,
+      "nextUpdateMeasureCalls": 19627
+    },
+    {
+      "startBytes": 60690,
+      "endBytes": 62818,
+      "samples": 24,
+      "medianMs": 247.072,
+      "p95Ms": 321.215,
+      "medianAnsiBytes": 4074,
+      "nextUpdateMeasureCalls": 38027
+    }
+  ],
+  "shortReply": {
+    "startBytes": 21,
+    "endBytes": 189,
+    "samples": 24,
+    "medianMs": 0.054,
+    "p95Ms": 0.206,
+    "medianAnsiBytes": 52,
+    "nextUpdateMeasureCalls": 64
+  },
+  "paragraphs": {
+    "startBytes": 61103,
+    "endBytes": 61271,
+    "samples": 24,
+    "medianMs": 14.997,
+    "p95Ms": 18.728,
+    "medianAnsiBytes": 53,
+    "nextUpdateMeasureCalls": 20564
+  },
+  "mixed": {
+    "startBytes": 38400,
+    "endBytes": 38624,
+    "samples": 24,
+    "medianMs": 20.338,
+    "p95Ms": 21.787,
+    "medianAnsiBytes": 55,
+    "nextUpdateMeasureCalls": 4832
+  }
+}

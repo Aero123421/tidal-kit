@@ -1,0 +1,115 @@
+"""Smoke-test TidalKit.html without a server, network access or package install."""
+from os import environ
+from pathlib import Path
+
+from playwright.sync_api import expect, sync_playwright
+
+root = Path(__file__).resolve().parent.parent
+url = (root / "TidalKit.html").as_uri()
+
+
+def fingerprint(page):
+    # Sample the art only. Header and meter changes cannot pass a motion test.
+    return page.locator("canvas").evaluate("""canvas => {
+        const ctx = canvas.getContext("2d");
+        const image = ctx.getImageData(0, 120, canvas.width, canvas.height - 280);
+        let hash = 0;
+        for (let i = 0; i < image.data.length; i += 4) {
+            hash = Math.imul(31, hash) + image.data[i] | 0;
+        }
+        return hash;
+    }""")
+
+
+def open_page(browser, errors, motion):
+    page = browser.new_page(viewport={"width": 1300, "height": 900},
+                            reduced_motion=motion, offline=True)
+    page.on("pageerror", lambda err: errors.append(str(err)))
+    page.on("console", lambda msg: errors.append(msg.text) if msg.type == "error" else None)
+    page.on("request", lambda req: errors.append(req.url) if req.url != url else None)
+    page.goto(url)
+    expect(page.locator("#status")).to_have_text("PAUSED" if motion == "reduce" else "LIVE")
+    assert not errors, errors
+    assert page.inner_text("#bytes").endswith(" B")
+    assert page.inner_text("#timing").endswith(" ms")
+    return page
+
+
+def check(browser):
+    errors = []
+    page = open_page(browser, errors, "reduce")
+    assert page.inner_text("#status") == "PAUSED"
+    assert int(page.inner_text("#bytes").split()[0]) > 0
+    for name in ("LICENSE", "NOTICE"):
+        assert page.text_content("#" + name.lower()) == (root / name).read_text(encoding="utf-8")
+
+    modes = {"Signal": ("振幅", "ui.line("), "Orbit": ("軌道の傾き", "ui.batch("),
+             "Monitor": ("最大負荷", "ui.draw(")}
+    for width, cols in ((1300, 86), (980, 66), (768, 66), (380, 42), (320, 42)):
+        page.set_viewport_size({"width": width, "height": 920})
+        expect(page.locator("#res")).to_have_text(f"{cols} × {18 if cols == 42 else 22}")
+        images = set()
+        for name, (label, api) in modes.items():
+            button = page.get_by_role("button", name=name, exact=True)
+            button.click()
+            assert button.get_attribute("aria-pressed") == "true"
+            assert page.inner_text("#amount") == label
+            sample = page.text_content("#code")
+            assert api in sample and "await runApp(" in sample
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+            before = fingerprint(page)
+            images.add(before)
+            page.click("#step")
+            assert page.inner_text("#status") == "PAUSED"
+            assert fingerprint(page) != before
+            assert not errors, errors
+        assert len(images) == len(modes)
+
+    # User text stays in a quoted string and never becomes markup.
+    title = '大阪 <script> "🌊" \u202e'
+    page.fill("#label", title)
+    page.get_by_role("button", name="Ember").click()
+    page.get_by_role("button", name="Orbit").click()
+    page.locator("#speed").press("End")
+    page.locator("#height").press("Home")
+    code = page.text_content("#code")
+    assert '大阪 <script> \\"🌊\\" \\u202e' in code and page.locator("#code script").count() == 0
+    assert "0xffc77b" in code and "speed: 3, amount: 0.05" in code
+    assert page.inner_text("#rate") == "3.00×" and page.inner_text("#percent") == "5%"
+    # Exercise clipboard and manual selection without touching the host clipboard.
+    page.evaluate("""Object.defineProperty(navigator, "clipboard", {
+        value: {writeText: async value => { window.copied = value; }}
+    })""")
+    page.click("#copy")
+    expect(page.locator("#copy")).to_have_text("コピー済み")
+    assert page.evaluate("window.copied") == code
+    page.evaluate("() => { navigator.clipboard.writeText = () => Promise.reject() }")
+    page.click("#copy")
+    expect(page.locator("#copy")).to_have_text("選択済み")
+    assert page.evaluate("getSelection().toString()") == code
+    page.close()
+
+    page = open_page(browser, errors, "no-preference")
+    assert page.inner_text("#status") == "LIVE"
+    previous = fingerprint(page)
+    page.wait_for_timeout(200)
+    assert previous != fingerprint(page)
+    page.click("#pause")
+    previous = fingerprint(page)
+    page.wait_for_timeout(150)
+    assert previous == fingerprint(page)
+    page.click("#pause")
+    assert page.inner_text("#status") == "LIVE"
+    page.close()
+    assert not errors, errors
+    print("Offline playground OK · 3 scenes · 5 widths · motion, controls, copy and attribution")
+
+
+if __name__ == "__main__":
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(executable_path=environ.get("CHROMIUM"),
+                                             args=["--no-sandbox"])
+        try:
+            check(browser)
+        finally:
+            browser.close()

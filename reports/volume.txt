@@ -1,0 +1,4 @@
+elapsed_ms=4 frames=1024 bytes=471414 epochs=1 peak_arena=695040
+elapsed_ms=60009 frames=15397888 bytes=5956276122 epochs=15037 peak_arena=695040
+elapsed_ms=60645 frames=15552000 bytes=6015850445 epochs=15188 peak_arena=695040
+PASS volume_only frames=15552000

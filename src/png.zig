@@ -1,0 +1,543 @@
+//! Bounded PNG thumbnails for static agent attachments. Pass file bytes to
+//! decode(), then defer bitmap.deinit(allocator). No file or network access.
+//! Supports noninterlaced 8-bit gray, RGB, indexed, gray-alpha and RGBA.
+//! PLTE and tRNS are applied. Optional color profiles and EXIF are ignored.
+//! The result is matted RGB24 in stored sample space. No gamma conversion.
+//! Rejects animations, unknown critical chunks and trailing bytes.
+//!
+//! Caps: 16 MiB file, 8192 wide, 8192 high (32768 with allow_tall),
+//! 16,777,216 source pixels. The output limits never change.
+//! No source-sized decoded image. In addition to zlib's fixed history and
+//! tables, decoding uses two filtered rows (<=64 KiB), one RGB sum row
+//! (<=96 KiB, only when reducing), and the returned RGB surface.
+const std = @import("std");
+const Image = @import("image.zig").Image;
+
+pub const Options = struct {
+    /// Bounding rectangle, 1..8192 each and at most 8,388,608 pixels total.
+    max_width: usize = 1280,
+    max_height: usize = 960,
+    /// RGB24 matte, 0xRRGGBB.
+    background: u32 = 0xffffff,
+    /// Accept full-page screenshots up to 32768 rows. Always reduced above 8192.
+    allow_tall: bool = false,
+};
+
+pub const Bitmap = struct {
+    width: usize,
+    height: usize,
+    rgb: []u8,
+
+    /// Borrowed view valid until deinit. The PNG input can already be freed.
+    pub fn image(self: Bitmap) Image {
+        return .{ .w = self.width, .h = self.height, .bytes = self.rgb };
+    }
+    pub fn deinit(self: *Bitmap, a: std.mem.Allocator) void {
+        a.free(self.rgb);
+        self.* = .{ .width = 0, .height = 0, .rgb = &.{} };
+    }
+};
+
+const signature = "\x89PNG\r\n\x1a\n";
+const max_file = 16 * 1024 * 1024;
+const max_pixels = 16 * 1024 * 1024;
+const RGB = [3]u8;
+const Sum = [3]u32;
+
+const Info = struct {
+    width: usize,
+    height: usize,
+    format: u8,
+    channels: usize,
+    palette: []const u8 = &.{},
+    alpha: []const u8 = &.{},
+    chunks: []const u8 = &.{},
+
+    fn header(data: []const u8, allow_tall: bool) !Info {
+        if (data.len != 13) return error.InvalidPng;
+        const w = std.mem.readInt(u32, data[0..4], .big);
+        const h = std.mem.readInt(u32, data[4..8], .big);
+        if (w == 0 or h == 0) return error.InvalidPng;
+        // Check both axes before multiplying, including on 32-bit hosts.
+        // The largest dimension product used for fitting is 32768 * 8192.
+        const height_limit: u32 = if (allow_tall) 32768 else 8192;
+        if (w > 8192 or h > height_limit or w * h > max_pixels) return error.ImageTooLarge;
+        if (data[8] != 8 or data[10] != 0 or data[11] != 0 or data[12] != 0) return error.UnsupportedPng;
+        return .{
+            .width = w,
+            .height = h,
+            .format = data[9],
+            .channels = switch (data[9]) {
+                0, 3 => 1,
+                2 => 3,
+                4 => 2,
+                6 => 4,
+                else => return error.UnsupportedPng,
+            },
+        };
+    }
+
+    // Validate the chunk envelope and CRCs before reserving the output.
+    // The IDAT run stays in caller memory, even if split into many chunks.
+    fn parse(bytes: []const u8, allow_tall: bool) !Info {
+        if (bytes.len > max_file) return error.ImageTooLarge;
+        if (!std.mem.startsWith(u8, bytes, signature)) return error.InvalidPng;
+        var info: Info = undefined;
+        var pos: usize = signature.len;
+        var first: ?usize = null;
+        var end: usize = 0;
+        while (pos < bytes.len) {
+            const start = pos;
+            const tail = bytes[pos..];
+            if (tail.len < 12) return error.InvalidPng;
+            const n: usize = std.mem.readInt(u32, tail[0..4], .big);
+            if (n > tail.len - 12) return error.InvalidPng;
+            const kind = tail[4..8];
+            for (kind) |ch| if (!std.ascii.isAlphabetic(ch)) return error.InvalidPng;
+            if (!std.ascii.isUpper(kind[2])) return error.InvalidPng;
+            const data = tail[8..][0..n];
+            if (std.hash.Crc32.hash(tail[4 .. 8 + n]) != std.mem.readInt(u32, tail[8 + n ..][0..4], .big))
+                return error.InvalidPng;
+            pos += n + 12;
+            const eql = std.mem.eql;
+            if (start == signature.len) {
+                if (!eql(u8, kind, "IHDR")) return error.InvalidPng;
+                info = try header(data, allow_tall);
+            } else if (eql(u8, kind, "IDAT")) {
+                if (first == null) {
+                    if (info.format == 3 and info.palette.len == 0) return error.InvalidPng;
+                    first = start;
+                } else if (start != end) return error.InvalidPng;
+                end = pos;
+            } else if (eql(u8, kind, "IEND")) {
+                if (pos != bytes.len or n != 0) return error.InvalidPng;
+                info.chunks = bytes[first orelse return error.InvalidPng .. end];
+                return info;
+            } else if (eql(u8, kind, "PLTE")) {
+                if (first != null or info.palette.len != 0 or info.alpha.len != 0 or
+                    info.format == 0 or info.format == 4 or n == 0 or n > 768 or n % 3 != 0) return error.InvalidPng;
+                info.palette = data;
+            } else if (eql(u8, kind, "tRNS")) {
+                if (first != null or info.alpha.len != 0) return error.InvalidPng;
+                switch (info.format) {
+                    0 => if (n != 2 or data[0] != 0) return error.InvalidPng,
+                    2 => if (n != 6 or data[0] != 0 or data[2] != 0 or data[4] != 0) return error.InvalidPng,
+                    3 => if (n == 0 or n > info.palette.len / 3) return error.InvalidPng,
+                    else => return error.InvalidPng,
+                }
+                info.alpha = data;
+            } else if (eql(u8, kind, "IHDR")) {
+                return error.InvalidPng;
+            } else if (eql(u8, kind, "acTL") or eql(u8, kind, "fcTL") or eql(u8, kind, "fdAT")) {
+                return error.AnimatedPng;
+            } else if (std.ascii.isUpper(kind[0])) return error.UnsupportedPng;
+        }
+        return error.InvalidPng;
+    }
+
+    inline fn pixel(info: *const Info, bytes: []const u8, bg: RGB) !RGB {
+        const v = bytes[0];
+        const transparent = info.alpha;
+        switch (info.format) {
+            0 => return if (transparent.len != 0 and transparent[1] == v) bg else @as(RGB, @splat(v)),
+            2 => {
+                if (transparent.len != 0 and transparent[1] == v and transparent[3] == bytes[1] and transparent[5] == bytes[2])
+                    return bg;
+                return bytes[0..3].*;
+            },
+            3 => {
+                const i = @as(usize, v) * 3;
+                if (i >= info.palette.len) return error.InvalidPng;
+                const color = info.palette[i..][0..3].*;
+                return if (v < transparent.len) matte(color, transparent[v], bg) else color;
+            },
+            4 => return matte(@splat(v), bytes[1], bg),
+            6 => return matte(bytes[0..3].*, bytes[3], bg),
+            else => unreachable,
+        }
+    }
+};
+
+fn matte(rgb: RGB, alpha: u8, bg: RGB) RGB {
+    if (alpha == 255) return rgb;
+    if (alpha == 0) return bg;
+    var result: RGB = undefined;
+    const a: u32 = alpha;
+    inline for (0..3) |i| result[i] = @intCast((rgb[i] * a + bg[i] * (255 - a) + 127) / 255);
+    return result;
+}
+
+// All chunks in this interval were checked by Info.parse. Supply continuous
+// compressed bytes to zlib even if the header or checksum spans chunks.
+const Idat = struct {
+    chunks: []const u8,
+    data: []const u8 = &.{},
+
+    fn read(self: *Idat, dest: []u8) error{}!usize {
+        while (self.data.len == 0) {
+            if (self.chunks.len == 0) return 0;
+            const n: usize = std.mem.readInt(u32, self.chunks[0..4], .big);
+            self.data = self.chunks[8..][0..n];
+            self.chunks = self.chunks[n + 12 ..];
+        }
+        const count = @min(self.data.len, dest.len);
+        @memcpy(dest[0..count], self.data[0..count]);
+        self.data = self.data[count..];
+        return count;
+    }
+    fn reader(self: *Idat) std.io.Reader(*Idat, error{}, read) {
+        return .{ .context = self };
+    }
+};
+
+fn paeth(left: u8, up: u8, diag: u8) u8 {
+    const dx = @as(i16, up) - diag;
+    const dy = @as(i16, left) - diag;
+    const x = @abs(dx);
+    const y = @abs(dy);
+    const d = @abs(dx + dy);
+    return if (x <= y and x <= d) left else if (y <= d) up else diag;
+}
+
+fn unfilter(filter: u8, row: []u8, prev: []const u8, step: usize) !void {
+    switch (filter) {
+        0 => {},
+        1 => for (step..row.len) |i| {
+            row[i] +%= row[i - step];
+        },
+        2 => for (row, prev) |*v, u| {
+            v.* +%= u;
+        },
+        3 => for (row, prev, 0..) |*v, u, i| {
+            const left: u16 = if (i < step) 0 else row[i - step];
+            v.* +%= @intCast((left + u) / 2);
+        },
+        4 => for (row, prev, 0..) |*v, u, i| {
+            v.* +%= if (i < step) u else paeth(row[i - step], u, prev[i - step]);
+        },
+        else => return error.InvalidPng,
+    }
+}
+
+// Each input pixel spans out_w × out_h integer units, and each output pixel
+// spans src_w × src_h. No rounding at fractional box boundaries. Even at the
+// source pixel limit, 255 * area + area/2 fits u32.
+fn add(dst: *Sum, rgb: RGB, weight: usize) void {
+    inline for (0..3) |i| dst[i] += @as(u32, rgb[i]) * @as(u32, @intCast(weight));
+}
+fn accumulate(info: *const Info, row: []const u8, bg: RGB, sums: []Sum, wy: usize) !void {
+    var dx: usize = 0;
+    var room = info.width;
+    for (0..info.width) |x| {
+        const rgb = try info.pixel(row[x * info.channels ..], bg);
+        const take = @min(room, sums.len);
+        add(&sums[dx], rgb, take * wy);
+        room -= take;
+        if (room == 0) {
+            dx += 1;
+            const spill = sums.len - take;
+            if (spill != 0) add(&sums[dx], rgb, spill * wy);
+            room = info.width - spill;
+        }
+    }
+}
+
+/// Returns a caller-owned thumbnail that fits the requested bounds. Retains
+/// the original dimensions when possible. Output dimensions round down with
+/// a minimum of one pixel. The input is borrowed only during the call.
+/// Reports InvalidOptions, InvalidPng, UnsupportedPng, ImageTooLarge or
+/// OutOfMemory. No partially decoded image escapes on error.
+pub fn decode(a: std.mem.Allocator, bytes: []const u8, opts: Options) !Bitmap {
+    return decodeDetailed(a, bytes, opts) catch |err| switch (err) {
+        error.AnimatedPng => error.UnsupportedPng,
+        else => |e| e,
+    };
+}
+
+/// Same as decode(), distinguishing AnimatedPng from other UnsupportedPng errors.
+pub fn decodeDetailed(a: std.mem.Allocator, bytes: []const u8, opts: Options) !Bitmap {
+    if (opts.max_width == 0 or opts.max_height == 0 or opts.max_width > 8192 or opts.max_height > 8192 or
+        opts.max_width * opts.max_height > 8 * 1024 * 1024 or opts.background > 0xffffff)
+        return error.InvalidOptions;
+    const info = try Info.parse(bytes, opts.allow_tall);
+    const bg: RGB = .{ @truncate(opts.background >> 16), @truncate(opts.background >> 8), @truncate(opts.background) };
+    var chunks = Idat{ .chunks = info.chunks };
+    var header = chunks;
+    const z = header.reader().readInt(u16, .big) catch return error.InvalidPng;
+    // PNG permits DEFLATE without a preset dictionary (RFC 1950).
+    if (z % 31 != 0 or z & 0x20 != 0 or z & 0xf00 != 0x800 or z >> 12 > 7) return error.InvalidPng;
+    // Zig 0.14.1 uses a fixed ~75 KiB zlib history / decoder on the stack.
+    var inflate = std.compress.zlib.decompressor(chunks.reader());
+    const reader = inflate.reader();
+
+    var w = info.width;
+    var h = info.height;
+    const reduce = w > opts.max_width or h > opts.max_height;
+    if (reduce) {
+        if (w * opts.max_height > h * opts.max_width) {
+            h = @max(1, h * opts.max_width / w);
+            w = opts.max_width;
+        } else {
+            w = @max(1, w * opts.max_height / h);
+            h = opts.max_height;
+        }
+    }
+    const rgb = try a.alloc(u8, w * h * 3);
+    errdefer a.free(rgb);
+    const stride = info.width * info.channels;
+    const lines = try a.alloc(u8, stride * 2);
+    defer a.free(lines);
+    var prev = lines[0..stride];
+    var row = lines[stride..];
+    @memset(prev, 0);
+    const sums = try a.alloc(Sum, if (reduce) w else 0);
+    defer a.free(sums);
+    @memset(sums, @splat(0));
+    const area: u32 = @intCast(info.width * info.height);
+    var room = info.height;
+    var offset: usize = 0;
+    for (0..info.height) |_| {
+        const filter = reader.readByte() catch return error.InvalidPng;
+        reader.readNoEof(row) catch return error.InvalidPng;
+        try unfilter(filter, row, prev, info.channels);
+        if (!reduce) {
+            if (info.format == 2 and info.alpha.len == 0) {
+                @memcpy(rgb[offset..][0..stride], row);
+                offset += stride;
+            } else {
+                for (0..info.width) |x| {
+                    rgb[offset..][0..3].* = try info.pixel(row[x * info.channels ..], bg);
+                    offset += 3;
+                }
+            }
+        } else {
+            const take = @min(room, h);
+            try accumulate(&info, row, bg, sums, take);
+            room -= take;
+            if (room == 0) {
+                for (sums) |sum| {
+                    inline for (0..3) |c| rgb[offset + c] = @intCast((sum[c] + area / 2) / area);
+                    offset += 3;
+                }
+                @memset(sums, @splat(0));
+                const spill = h - take;
+                if (spill != 0) try accumulate(&info, row, bg, sums, spill);
+                room = info.height - spill;
+            }
+        }
+        std.mem.swap([]u8, &prev, &row);
+    }
+    // Request one more byte to force the zlib footer/Adler check and reject
+    // both surplus decoded pixels and bytes after the single zlib stream.
+    if ((inflate.get(1) catch return error.InvalidPng).len != 0 or inflate.unreadBytes() != 0)
+        return error.InvalidPng;
+    var extra: [1]u8 = undefined;
+    if (try chunks.read(&extra) != 0 or offset != rgb.len) return error.InvalidPng;
+    return .{ .width = w, .height = h, .rgb = rgb };
+}
+
+const t = std.testing;
+
+const Fixture = struct {
+    buf: [2048]u8 = undefined,
+    n: usize = signature.len,
+
+    fn init(w: u32, h: u32, format: u8) Fixture {
+        var f = Fixture{};
+        @memcpy(f.buf[0..signature.len], signature);
+        var header: [13]u8 = @splat(0);
+        std.mem.writeInt(u32, header[0..4], w, .big);
+        std.mem.writeInt(u32, header[4..8], h, .big);
+        header[8] = 8;
+        header[9] = format;
+        f.chunk("IHDR", &header);
+        return f;
+    }
+
+    fn chunk(f: *Fixture, kind: *const [4]u8, bytes: []const u8) void {
+        const dest = f.buf[f.n..];
+        std.mem.writeInt(u32, dest[0..4], @intCast(bytes.len), .big);
+        @memcpy(dest[4..8], kind);
+        @memcpy(dest[8..][0..bytes.len], bytes);
+        const end = 8 + bytes.len;
+        std.mem.writeInt(u32, dest[end..][0..4], std.hash.Crc32.hash(dest[4..end]), .big);
+        f.n += end + 4;
+    }
+
+    // Single stored DEFLATE block with zlib framing.
+    fn rows(f: *Fixture, bytes: []const u8) void {
+        var block: [512]u8 = undefined;
+        block[0..3].* = .{ 0x78, 0x01, 1 };
+        const n: u16 = @intCast(bytes.len);
+        std.mem.writeInt(u16, block[3..5], n, .little);
+        std.mem.writeInt(u16, block[5..7], ~n, .little);
+        @memcpy(block[7..][0..n], bytes);
+        std.mem.writeInt(u32, block[7 + n ..][0..4], std.hash.Adler32.hash(bytes), .big);
+        f.chunk("IDAT", block[0 .. 11 + n]);
+    }
+    fn finish(f: *Fixture) []const u8 {
+        f.chunk("IEND", "");
+        return f.buf[0..f.n];
+    }
+    fn check(f: *Fixture, opts: Options, expected: []const u8) !void {
+        var out = try decode(t.allocator, f.finish(), opts);
+        defer out.deinit(t.allocator);
+        try t.expectEqualSlices(u8, expected, out.image().bytes);
+    }
+};
+
+test "PNG indexed color with alpha, multiple IDAT boundaries and empty chunks" {
+    var f = Fixture.init(3, 2, 3);
+    f.chunk("PLTE", &.{ 100, 32, 0, 255, 0, 0, 9, 8, 7 });
+    f.chunk("tRNS", &.{ 0, 128 });
+    f.chunk("tEXt", "Title\x00ignored");
+    const compressed = "\x78\x9c\x63\x60\x60\x64\x62\x60\x62\x64\x00\x00\x00\x20\x00\x07";
+    for (compressed) |b| {
+        f.chunk("IDAT", "");
+        f.chunk("IDAT", &.{b});
+    }
+    f.chunk("IDAT", "");
+    try f.check(.{ .background = 0x0000ff }, &.{ 0, 0, 255, 128, 0, 127, 9, 8, 7, 9, 8, 7, 128, 0, 127, 0, 0, 255 });
+}
+
+test "PNG gray and RGB transparency keys, gray alpha, RGBA and solid RGB" {
+    const bg = Options{ .background = 0x001122 };
+    var gray = Fixture.init(2, 1, 0);
+    gray.chunk("tRNS", &.{ 0, 42 });
+    gray.rows(&.{ 0, 42, 99 });
+    try gray.check(bg, &.{ 0, 17, 34, 99, 99, 99 });
+    var rgb = Fixture.init(2, 1, 2);
+    rgb.chunk("tRNS", &.{ 0, 10, 0, 20, 0, 30 });
+    rgb.rows(&.{ 0, 10, 20, 30, 10, 20, 31 });
+    try rgb.check(bg, &.{ 0, 17, 34, 10, 20, 31 });
+    var la = Fixture.init(2, 1, 4);
+    la.rows(&.{ 0, 255, 128, 100, 0 });
+    try la.check(.{ .background = 0 }, &.{ 128, 128, 128, 0, 0, 0 });
+    var rgba = Fixture.init(2, 1, 6);
+    rgba.rows(&.{ 0, 10, 20, 30, 255, 0, 0, 0, 128 });
+    try rgba.check(.{}, &.{ 10, 20, 30, 127, 127, 127 });
+    var solid = Fixture.init(2, 1, 2);
+    solid.rows(&.{ 0, 10, 20, 30, 10, 20, 31 });
+    try solid.check(.{}, &.{ 10, 20, 30, 10, 20, 31 });
+}
+
+test "PNG all filters, row dependencies and modulo-256 arithmetic" {
+    var f = Fixture.init(3, 5, 0);
+    f.rows(&.{
+        0, 10,  20,  30,
+        1, 254, 4,   98,
+        2, 12,  18,  186,
+        3, 5,   5,   5,
+        4, 9,   253, 6,
+    });
+    const expected = [_]u8{ 10, 20, 30, 254, 2, 100, 10, 20, 30, 10, 20, 30, 19, 17, 36 };
+    var out = try decode(t.allocator, f.finish(), .{});
+    defer out.deinit(t.allocator);
+    try t.expectEqual(3, out.width);
+    try t.expectEqual(5, out.height);
+    for (expected, 0..) |v, i| try t.expectEqualSlices(u8, &.{ v, v, v }, out.rgb[i * 3 ..][0..3]);
+}
+
+fn loadThumbnail(a: std.mem.Allocator, data: []const u8) !void {
+    var out = try decode(a, data, .{ .max_width = 2, .max_height = 4 });
+    defer out.deinit(a);
+    try t.expectEqual(2, out.width);
+    try t.expectEqual(2, out.height);
+    for ([_]u8{ 40, 80, 160, 200 }, 0..) |v, i| try t.expectEqualSlices(u8, &.{ v, v, v }, out.rgb[i * 3 ..][0..3]);
+}
+
+test "PNG fractional box filter and cleanup on every allocation failure" {
+    var f = Fixture.init(3, 3, 0);
+    f.rows(&.{ 0, 0, 30, 60, 0, 90, 120, 150, 0, 180, 210, 240 });
+    try t.checkAllAllocationFailures(t.allocator, loadThumbnail, .{f.finish()});
+}
+
+test "PNG dimension bounds and unsupported format checks precede output allocations" {
+    var f = Fixture.init(4096, 4097, 0);
+    try t.expectError(error.ImageTooLarge, decode(t.allocator, f.finish(), .{}));
+    var w = Fixture.init(8193, 1, 0);
+    try t.expectError(error.ImageTooLarge, decode(t.allocator, w.finish(), .{}));
+    var g = Fixture.init(1, 1, 0);
+    g.chunk("acTL", &.{ 0, 0, 0, 1, 0, 0, 0, 0 });
+    try t.expectError(error.UnsupportedPng, decode(t.allocator, g.finish(), .{}));
+    var unknown = Fixture.init(1, 1, 0);
+    unknown.chunk("XXYY", "");
+    try t.expectError(error.UnsupportedPng, decode(t.allocator, unknown.finish(), .{}));
+    for ([_]Options{ .{ .max_width = 0 }, .{ .max_height = std.math.maxInt(usize) }, .{ .max_width = 4096, .max_height = 3000 }, .{ .background = 0xffffffff } }) |opts|
+        try t.expectError(error.InvalidOptions, decode(t.allocator, "", opts));
+}
+
+test "PNG rejects invalid lengths, CRC, palette indices and surplus data" {
+    var f = Fixture.init(1, 1, 0);
+    f.rows(&.{ 0, 1 });
+    const data = f.finish();
+    for (0..data.len) |end| try t.expectError(error.InvalidPng, decode(t.allocator, data[0..end], .{}));
+    try t.expectError(error.InvalidPng, decode(t.allocator, f.buf[0 .. data.len + 1], .{}));
+    f.buf[43] ^= 1;
+    try t.expectError(error.InvalidPng, decode(t.allocator, data, .{}));
+    var g = Fixture.init(1, 1, 3);
+    g.chunk("PLTE", &.{ 1, 2, 3 });
+    g.rows(&.{ 0, 1 });
+    try t.expectError(error.InvalidPng, decode(t.allocator, g.finish(), .{}));
+    var h = Fixture.init(1, 1, 0);
+    h.rows(&.{ 0, 1, 2 });
+    try t.expectError(error.InvalidPng, decode(t.allocator, h.finish(), .{}));
+    var k = Fixture.init(1, 1, 0);
+    k.rows(&.{ 0, 1 });
+    k.chunk("IDAT", &.{99});
+    try t.expectError(error.InvalidPng, decode(t.allocator, k.finish(), .{}));
+    var m = Fixture.init(1, 1, 0);
+    m.rows(&.{ 0, 1 });
+    m.chunk("tEXt", "Title\x00ignored");
+    m.chunk("IDAT", "");
+    try t.expectError(error.InvalidPng, decode(t.allocator, m.finish(), .{}));
+}
+
+test "PNG large decoded payload uses only row storage plus thumbnail from allocator" {
+    // Python zlib.compress(bytes(257 * 256)), a dynamic Huffman block.
+    const payload = "\x78\x9c\xed\xc1\x01\x01\x00\x00\x00\x80\x90\xfe\xaf\xee\x08\x0a" ++
+        ("\x00" ** 63) ++ "\x18\x01\x0f\x00\x01";
+    var f = Fixture.init(256, 256, 0);
+    f.chunk("IDAT", payload);
+    var workspace: [1024]u8 = undefined;
+    var fixed = std.heap.FixedBufferAllocator.init(&workspace);
+    var out = try decode(fixed.allocator(), f.finish(), .{ .max_width = 8, .max_height = 32 });
+    defer out.deinit(fixed.allocator());
+    try t.expectEqual(8, out.width);
+    try t.expectEqual(8, out.height);
+    try t.expect(std.mem.allEqual(u8, out.rgb, 0));
+    var bad = Fixture.init(256, 256, 0);
+    bad.chunk("IDAT", payload[0 .. payload.len - 1] ++ "\x00");
+    try t.expectError(error.InvalidPng, decode(t.allocator, bad.finish(), .{}));
+}
+
+test "PNG full-page opt-in reduces all 32768 rows using a fixed buffer" {
+    // zlib.compress(b'\x00\x00' * 16384 + b'\x00\xff' * 16384)
+    const payload = "\x78\x9c\xed\xc1\x01\x01\x00\x00\x00\x82\x20\xff\x9f\xae\x23\x40\x01" ++
+        ("\x00" ** 31) ++ "\x4d" ++ ("\x55" ** 31) ++ "\x3d\x1e\x10\xc3\xb2";
+    var f = Fixture.init(1, 32768, 0);
+    f.chunk("IDAT", payload);
+    const bytes = f.finish();
+    try t.expectError(error.ImageTooLarge, decode(t.allocator, bytes, .{}));
+    var workspace: [32]u8 = undefined;
+    var fixed = std.heap.FixedBufferAllocator.init(&workspace);
+    var out = try decode(fixed.allocator(), bytes, .{ .allow_tall = true, .max_height = 3 });
+    defer out.deinit(fixed.allocator());
+    try t.expectEqual(1, out.width);
+    try t.expectEqual(3, out.height);
+    try t.expectEqualSlices(u8, &.{ 0, 0, 0, 128, 128, 128, 255, 255, 255 }, out.rgb);
+}
+
+test "PNG tall mode preserves source area, width and output limits" {
+    const opts = Options{ .allow_tall = true };
+    for ([_][2]u32{ .{ 1, 32769 }, .{ 8193, 1 }, .{ 513, 32768 }, .{ 0xffffffff, 0xffffffff } }) |size| {
+        var f = Fixture.init(size[0], size[1], 0);
+        try t.expectError(error.ImageTooLarge, decode(t.allocator, f.finish(), opts));
+    }
+    var f = Fixture.init(512, 32768, 0);
+    const bytes = f.finish();
+    // Exactly at the source area limit. The missing IDAT should be detected.
+    try t.expectError(error.InvalidPng, decode(t.allocator, bytes, opts));
+    try t.expectError(error.InvalidOptions, decode(t.allocator, bytes, .{ .allow_tall = true, .max_width = 1, .max_height = 8193 }));
+    try t.expectError(error.InvalidOptions, decode(t.allocator, bytes, .{ .allow_tall = true, .max_width = 4096, .max_height = 2049 }));
+}

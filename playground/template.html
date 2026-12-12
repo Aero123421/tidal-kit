@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-SCRIPT_DIGEST' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta name="license" content="MIT">
+<meta name="generator" content="Tidal Kit KIT_VERSION">
+<title>Tidal Kit · Playground</title>
+<style>
+:root{color-scheme:dark;--accent:#65ead9;--muted:#9daac0;--line:#293342;--surface:#141a23;--code:ui-monospace,"SFMono-Regular","DejaVu Sans Mono",monospace}
+*{box-sizing:border-box}body{margin:0;background:#0b0e13;color:#ebeff6;font:15px/1.5 system-ui,sans-serif}
+main{max-width:1250px;margin:auto;padding:0 4vw 24px}
+header,.bar,.spread,.brand,.stats{display:flex;align-items:center;justify-content:space-between}
+header{height:72px;border-bottom:1px solid var(--line);margin-bottom:32px}
+.brand{gap:12px;font-size:20px;letter-spacing:-.7px;font-weight:650}svg{color:var(--accent)}
+.meta,small,output{font:12px var(--code);color:var(--muted);letter-spacing:0}
+.meta{display:flex;align-items:center;gap:8px}.dot{height:7px;width:7px;border-radius:100%;background:var(--accent)}
+h1{font-size:clamp(32px,4.4vw,52px);letter-spacing:-.05em;line-height:1.06;margin:0 0 12px;font-weight:600}
+p{color:var(--muted);margin:0;font-size:14px}
+.grid{display:grid;grid-template-columns:minmax(0,1fr) 298px;gap:18px;margin:28px 0 18px}
+article,aside,section{border:1px solid var(--line);border-radius:14px;overflow:hidden;min-width:0;background:var(--surface)}
+article{display:flex;flex-direction:column;background:#0b101a}
+.bar{min-height:50px;padding:0 18px;background:#161c25;border-bottom:1px solid var(--line);font:13px var(--code);gap:8px}
+.display{margin:auto 0;display:grid;place-items:center;padding:4px}
+canvas{width:100%;display:block}
+.stats{justify-content:flex-start;gap:20px;font:12px var(--code);border-top:1px solid var(--line);padding:14px 18px;color:var(--muted);flex-wrap:wrap}
+#status{margin-left:auto;letter-spacing:.08em}
+b,output{font-weight:500;color:var(--accent)}
+aside{padding:22px;display:flex;flex-direction:column;justify-content:space-between;gap:20px}
+label,legend{display:block;font-size:13px;font-weight:500}
+fieldset{border:0;padding:0;margin:0;min-width:0}legend{padding:0}
+.palettes,.transport{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;margin-top:10px}
+input,button{font:inherit;color:inherit;border:1px solid #333c4c;border-radius:8px;background:#10141b}
+button{cursor:pointer;font-size:12px;padding:7px 12px}button:hover{border-color:var(--accent)}
+button:focus-visible,input:focus-visible,summary:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+.modes{display:flex;align-self:stretch;gap:18px}
+.modes button{padding:0 3px;background:none;border:0;border-radius:0;border-bottom:2px solid transparent;color:var(--muted);font-size:13px}
+.modes button[aria-pressed=true],.modes button:hover{border-color:var(--accent);color:var(--accent)}
+.modes button:focus-visible{outline-offset:-3px}
+.palettes button{padding:10px 0 7px;font:12px var(--code)}
+.palettes button:before{content:"";display:block;background:var(--swatch);margin:0 auto 8px;width:75%;height:12px;border-radius:3px}
+[aria-pressed=true]{border-color:var(--accent);color:var(--accent)}
+input{margin-top:8px;display:block;width:100%}input[type=text]{padding:10px 12px;font:14px var(--code)}
+input[type=range]{margin:11px 0 0;accent-color:var(--accent);cursor:pointer}
+.transport{margin:0}#pause{grid-column:span 2;background:var(--accent);color:#08121c;border:0;font-weight:600;font-size:14px;height:42px}
+section{background:#10151c}pre{margin:0;font:13px/1.7 var(--code);padding:18px 22px;overflow:auto;tab-size:2}
+#code{max-height:340px;color:#dce5f4;scrollbar-color:#394353 transparent}
+#code .kw{color:#c0a6ff}#code .str{color:var(--accent)}#code .num{color:#fdc891}#code .comment{color:var(--muted)}
+.run{font-size:12px;padding:12px 18px;border-top:1px solid var(--line)}.run code{font:12px var(--code);color:var(--accent)}
+footer{font-size:12px;color:var(--muted);padding:17px 0}
+summary{cursor:pointer;width:fit-content;margin-top:12px}
+footer pre{white-space:pre-wrap;overflow-wrap:anywhere;padding:12px 0}
+@media(max-width:930px){.grid{grid-template-columns:1fr}aside{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:center}.transport{grid-column:span 2}header{height:60px;margin-bottom:24px}}
+@media(max-width:550px){.grid{margin-top:20px}.brand small,.bar .help{display:none}.meta,small,.stats{font-size:10px}.stats{gap:12px;padding:11px}.bar{padding:0 13px}.modes{gap:12px}aside{display:flex;align-items:stretch;gap:14px;padding:16px}p{font-size:13px}pre{font-size:12px;padding:16px}.display{padding:0}}
+@media(max-width:355px){.modes{gap:7px}.modes button{font-size:12px}.bar{padding:0 8px}}
+</style>
+<main>
+<header><div class="brand"><svg width="33" height="30" viewBox="0 0 36 30" fill="none" stroke="currentColor" stroke-width="3.3" aria-hidden="true"><path d="M2 10Q10 0 18 7T34 4 M2 18Q10 8 18 15T34 12 M2 26Q10 16 18 23T34 20"/></svg>Tidal Kit <small>vKIT_VERSION</small></div><span class="meta"><i class="dot"></i> Zig / WebAssembly</span></header>
+<h1>Playground</h1>
+<p>波形、惑星、ダッシュボード。色や動きを変えて、端末に送る差分を 1 コマずつ確かめよう。</p>
+<div class="grid">
+<article>
+<div class="bar">
+<div class="modes" role="group" aria-label="シーン">
+<button aria-pressed="true">Signal</button>
+<button aria-pressed="false">Orbit</button>
+<button aria-pressed="false">Monitor</button>
+</div>
+<small id="res"></small>
+</div>
+<div class="display"><canvas aria-label="点字で描画した波形"></canvas></div>
+<div class="stats"><span>差分 <b id="bytes"></b></span><span>描画 <b id="timing"></b></span><b id="status" role="status"></b></div>
+</article>
+<aside>
+<div><label for="label">タイトル</label><input id="label" type="text" maxlength="32" value="TIDAL  /  Signal Studio" autocomplete="off"></div>
+<fieldset><legend>カラーパレット</legend><div class="palettes">
+<button aria-pressed="true" style="--swatch:linear-gradient(90deg,#65ead9,#5899fc,#9874f1)">Lagoon</button>
+<button aria-pressed="false" style="--swatch:linear-gradient(90deg,#ffc77b,#ff7875,#c261c5)">Ember</button>
+<button aria-pressed="false" style="--swatch:linear-gradient(90deg,#d4fc87,#61d6a5,#4580ae)">Moss</button>
+</div></fieldset>
+<div><div class="spread"><label for="speed">再生速度</label><output id="rate" for="speed"></output></div><input id="speed" type="range" min="0.25" max="3" step="0.25" value="1"></div>
+<div><div class="spread"><label id="amount" for="height">振幅</label><output id="percent" for="height"></output></div><input id="height" type="range" min="5" max="100" value="85"></div>
+<div class="transport"><button id="pause">一時停止</button><button id="step" title="一時停止して 1 コマ進める">1 コマ</button></div>
+</aside>
+</div>
+<section><div class="bar"><span>Node.js 20+ &nbsp; / &nbsp; main.mjs</span><small class="help">tidal-kit</small><button id="copy">コピー</button></div>
+<pre id="code" tabindex="0" aria-label="現在のシーンのコード"></pre>
+<p class="run">tidal-kit を導入済みのプロジェクトに main.mjs として保存し、端末で <code>node main.mjs</code> を実行します。Ctrl+C で終了します。</p>
+</section>
+<footer>画面は Tidal Kit が返す ANSI 差分から復元しています。描画時間は JS と Wasm で 1 フレームを作る時間です。Monitor の数値はシミュレーションです。
+<details><summary>ライセンスと帰属表示 &nbsp; / &nbsp; MIT・NOTICE</summary><pre id="license">KIT_LICENSE</pre><pre id="notice">KIT_NOTICE</pre></details>
+</footer>
+</main>
+<script type="module">/* MODULE */</script>
+</html>

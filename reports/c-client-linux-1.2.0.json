@@ -1,0 +1,25 @@
+{
+  "host": [
+    "linux",
+    "x86_64"
+  ],
+  "zig": "0.14.1",
+  "checks": [
+    {
+      "target": "linux-x64",
+      "abi_symbols": 51,
+      "linked": [
+        "abi",
+        "grid",
+        "pixels"
+      ],
+      "execution": "native",
+      "sha256": {
+        "include/tidal.h": "1a101ba6c37eb36d59a39529afef43122319e0e21a7453e6a1c2fa8d5c9e6c29",
+        "include/tidal_pixels.h": "27af48b75a7bc83a9d1ad2b20eff30b02e577b6788f0dd9b4046ef127d35b423",
+        "lib/libtidal.so": "3ad68314ca48dd50389c9d54054241705340493ef337f65e88ea8aa930e00bbd",
+        "lib/libtidal_pixels.so": "865c9f7e54d0b862015bb1a24c28c0f0b02051a4ab41c9ec6e8589a173b1e385"
+      }
+    }
+  ]
+}

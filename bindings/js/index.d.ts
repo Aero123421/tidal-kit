@@ -1,0 +1,221 @@
+export type { BatchRecord } from "./batch.js";
+/** RGB integer 0x000000–0xffffff. */
+export type Color = number;
+export declare const Attr: Readonly<{
+  bold: 1; dim: 2; italic: 4; underline: 8; reverse: 16; strike: 32;
+}>;
+export interface Colors { fg?: Color; bg?: Color }
+export interface Style extends Colors { attrs?: number }
+export interface Bounds { x?: number; y?: number; width?: number; height?: number }
+export interface Theme extends Style {
+  accent?: Color;
+  muted?: Color;
+  surface?: Color;
+  edge?: Color;
+}
+export declare const defaultTheme: Readonly<Required<Theme>>;
+export interface Layout extends Style, Bounds {
+  id?: string;
+  flex?: number;
+  basis?: number;
+  theme?: Theme;
+  focusable?: boolean;
+  disabled?: boolean;
+  onActivate?(): void;
+  /** Return true to consume an event before activation. */
+  onEvent?(e: InputEvent): boolean | void;
+}
+export interface TextLayout extends Layout { align?: "left" | "center" | "right" }
+export interface Container extends Layout {
+  padding?: number;
+  paddingX?: number;
+  paddingY?: number;
+  gap?: number;
+  wrap?: boolean;
+  lineGap?: number;
+  lineSize?: number;
+  justify?: "start" | "center" | "end";
+  alignItems?: "start" | "center" | "end";
+}
+export interface Box extends Container { border?: Color }
+export interface Grid extends Container {
+  columns?: number;
+  minColumnWidth?: number;
+  rowHeight?: number;
+}
+export interface Modal extends Box { id: string; onDismiss?(): void }
+export interface Button extends Layout { id: string }
+export interface Virtual extends Layout {
+  count: number;
+  first?: number;
+  viewport?: Viewport;
+}
+/** Absolute clipped cell bounds. The painter owns only this rectangle. */
+export interface ViewBounds extends Readonly<Required<Bounds>> {
+  readonly focused: boolean;
+  readonly disabled: boolean;
+  readonly style: Readonly<Required<Style>>;
+  readonly theme: Readonly<Required<Theme>>;
+}
+export interface ViewController {
+  draw(ui: Tidal, bounds: ViewBounds): void;
+  handle?(event: InputEvent): boolean | void;
+}
+export type Painter = ViewController | ((ui: Tidal, bounds: ViewBounds) => void);
+export type Item = (index: number, selected: boolean, width: number) => Tree;
+export type Tree =
+  | { kind: "text"; options: TextLayout; value: string }
+  | { kind: "progress"; options: Layout; value: number }
+  | { kind: "view"; options: Layout; painter: Painter }
+  | { kind: "button"; value: string; options: Button }
+  | { kind: "grid"; options: Grid; children: Tree[] }
+  | { kind: "stack"; options: Container; children: Tree[] }
+  | { kind: "modal"; options: Modal; children: Tree[] }
+  | { kind: "virtual"; options: Virtual; item: Item }
+  | { kind: "spacer"; options: { flex: number } }
+  | { kind: "row" | "column" | "box"; options: Box; children: Tree[] };
+export declare function text(value: string, options?: TextLayout): Tree;
+export declare function progress(value: number, options?: Layout): Tree;
+export declare function spacer(flex?: number): Tree;
+export declare function row(options: Container, ...children: Tree[]): Tree;
+export declare function column(options: Container, ...children: Tree[]): Tree;
+export declare function box(options: Box, ...children: Tree[]): Tree;
+
+export declare function grid(options: Grid, ...children: Tree[]): Tree;
+export declare function stack(options: Container, ...children: Tree[]): Tree;
+export declare function modal(options: Modal, ...children: Tree[]): Tree;
+export declare function button(value: string, options: Button): Tree;
+/** Controllers with handle() default to focusable and need a unique id. */
+export declare function view(painter: Painter, options?: Layout): Tree;
+export declare function virtualList(options: Virtual, item: Item): Tree;
+export declare class Focus {
+  readonly id: string | undefined;
+  readonly modalId: string | undefined;
+  /** The current layout contains at least one custom view. */
+  readonly hasViews: boolean;
+  /** Suppress stale control input until the next draw. Does not schedule a frame. */
+  invalidate(): void;
+  focus(id: string): boolean;
+  next(reverse?: boolean): boolean;
+  dispatch(event: InputEvent): boolean;
+}
+export declare class Viewport {
+  readonly first: number;
+  readonly selected: number;
+  readonly rows: number;
+  readonly count: number;
+  fit(count: number, rows: number): void;
+  select(index: number): void;
+  handle(event: InputEvent): boolean;
+}
+export interface DrawOptions extends Bounds { theme?: Theme; focus?: Focus }
+export interface Geometry extends Required<Bounds> {
+  kind: Tree["kind"];
+  id?: string;
+  depth: number;
+}
+export type Mode = "rgb" | "indexed" | "mono";
+
+export declare class Tidal {
+  private constructor();
+  /** Defaults to tidal.wasm next to the module. Each instance has separate memory. */
+  static create(width: number, height: number,
+    wasm?: ArrayBuffer | Uint8Array | WebAssembly.Module): Promise<Tidal>;
+  readonly width: number;
+  readonly height: number;
+  /** Idempotent. Releases the context, text scratch buffer and Wasm instance. */
+  destroy(): void;
+  /** Terminal cells, not UTF-16 units. */
+  measure(value: string): number;
+  resize(width: number, height: number): void;
+  clear(bg?: Color): void;
+  fill(x: number, y: number, width: number, height: number, ch?: string, style?: Style): void;
+  /** Draws one clipped line and returns its displayed width. */
+  text(x: number, y: number, value: string, options?: Style & { maxWidth?: number }): number;
+  panel(x: number, y: number, width: number, height: number, colors?: Colors): void;
+  /** Braille coordinates, 2 by 4 subpixels per cell. */
+  line(x0: number, y0: number, x1: number, y1: number, fg?: Color): void;
+  /** value is a fraction clamped to 0..1. */
+  progress(x: number, y: number, width: number, value: number, colors?: Colors): void;
+  /** Erase and lay out a clipped subtree. Defaults to the full screen. */
+  draw(node: Tree, bounds?: DrawOptions): void;
+  /** Visible, clipped geometry in paint order. Leaves frame and focus unchanged. */
+  inspect(node: Tree, bounds?: DrawOptions): Geometry[];
+  /** False for old Wasm modules missing color control. */
+  setMode(mode: Mode): boolean;
+  batch(records: readonly import('./batch.js').BatchRecord[]): void;
+  /** Request a full repaint on the next render, e.g. after a dropped frame. */
+  invalidate(): void;
+  /** Owns its bytes. An unchanged frame has length zero. Commits the diff. */
+  render(): Uint8Array;
+  /** Plain grid, LF between rows, spaces retained. Does not consume the next diff. */
+  snapshot(): string;
+}
+
+export type KeyCode = "char" | "enter" | "tab" | "escape" | "backspace" |
+  "up" | "down" | "left" | "right" | "home" | "end" | "page_up" | "page_down" |
+  "insert" | "delete" | "f1" | "f2" | "f3" | "f4" | "f5" | "f6" | "f7" |
+  "f8" | "f9" | "f10" | "f11" | "f12";
+export interface Modifiers { ctrl: boolean; alt: boolean; shift: boolean }
+export interface KeyEvent extends Modifiers {
+  type: "key";
+  code: KeyCode;
+  /** Unicode scalar for char, empty string for other keys. */
+  text: string;
+}
+export interface MouseEvent extends Modifiers {
+  type: "mouse";
+  kind: "press" | "release" | "move";
+  button: "left" | "middle" | "right" | "none" | "wheel_up" | "wheel_down" | "wheel_left" | "wheel_right";
+  x: number;
+  y: number;
+}
+export interface FocusEvent { type: "focus"; focused: boolean }
+export interface PasteEvent { type: "paste"; text: string; truncated: boolean }
+export type InputEvent = KeyEvent | MouseEvent | FocusEvent | PasteEvent;
+export interface Controls { stop(): void; redraw(): void }
+export interface Frame extends Controls {
+  /** Seconds since start. */
+  time: number;
+  /** Seconds since last draw. */
+  delta: number;
+  focused: boolean;
+}
+/** Draw cells first. The session serializes asynchronous image writes. */
+export interface Overlay {
+  begin?(): void;
+  /** Finalize placements after drawing and before committing the ANSI grid. */
+  prepare?(ui: Tidal): void;
+  invalidate?(): void;
+  present(write: (chunk: Uint8Array) => Promise<void>): Promise<unknown>;
+  close(write: (chunk: Uint8Array) => Promise<void>): Promise<unknown>;
+}
+export interface AppOptions {
+  overlay?: Overlay;
+  /** Coalesce burst and timer redraws, dispatching all input immediately. Default 0 (uncapped). */
+  maxRedrawFps?: number;
+  /** Synchronous. runApp owns render(), resize() and destroy(). */
+  draw(ui: Tidal, frame: Frame): void;
+  onEvent?(event: InputEvent, controls: Controls): void;
+  /** 0 for event-driven updates (default), or integer 1..240. */
+  fps?: number;
+  /** Color policy. Falls back to NO_COLOR and TERM when omitted. */
+  mode?: Mode;
+  /** Set false when Ctrl+C belongs to the application. */
+  quitOnCtrlC?: boolean;
+  /** Cancel the session and restore the terminal. Already-aborted signals skip setup. */
+  signal?: AbortSignal;
+  /** Allow an isolated Ctrl+C after 500 ms of paste silence to stop a CLI. Default false. */
+  interruptPaste?: boolean;
+  /** Auto tries nonblocking Linux TTY output. Use stream for a wrapped process.stdout. */
+  terminalOutput?: "auto" | "stream";
+  /** Skip periodic animation frames while this returns false. */
+  animating?(): boolean;
+  mouse?: boolean;
+  focus?: boolean;
+  /** Limit retained bytes per paste. Default 65536, maximum 1 MiB. */
+  maxPasteBytes?: number;
+  wasm?: ArrayBuffer | Uint8Array | WebAssembly.Module;
+}
+/** Node-only. Requires an exclusive interactive terminal. */
+export declare function runApp(options: AppOptions): Promise<void>;

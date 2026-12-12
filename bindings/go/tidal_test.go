@@ -1,0 +1,225 @@
+//go:build cgo && (linux || darwin)
+
+package tidal
+
+import (
+	"bytes"
+	"io"
+	"math"
+	"strings"
+	"sync"
+	"testing"
+)
+
+func surface(t *testing.T) *Surface {
+	t.Helper()
+	s, err := New(40, 8)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	return s
+}
+
+func check(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func frame(t *testing.T, s *Surface) []byte {
+	t.Helper()
+	b, err := s.Render()
+	check(t, err)
+	return b
+}
+
+func TestLifetime(t *testing.T) {
+	s := surface(t)
+	alias := *s
+	check(t, s.Clear(0x101010))
+	check(t, s.Panel(0, 0, 40, 8, 0x555555, 0x101010))
+	width, err := s.TextN(2, 2, 3, "A海! ", Style{FG: 0xffffff, Attrs: Bold | Underline})
+	check(t, err)
+	if width != 3 {
+		t.Fatalf("width %d", width)
+	}
+	first := frame(t, s)
+	if !bytes.Contains(first, []byte("A海")) || len(frame(t, s)) != 0 {
+		t.Fatal("unexpected first frame or diff")
+	}
+	check(t, s.Invalidate())
+	if !bytes.Equal(frame(t, s), first) {
+		t.Fatal("invalidated frame changed")
+	}
+	check(t, s.Resize(80, 24))
+	check(t, s.SetMode(Mono))
+	if bytes.Contains(frame(t, s), []byte("38;")) {
+		t.Fatal("unexpected color in mono")
+	}
+	check(t, alias.Close())
+	check(t, s.Close())
+	if _, err = s.Render(); err != ErrClosed || !bytes.Contains(first, []byte("A海")) {
+		t.Fatal("native lifetime leaked into caller-owned frame")
+	}
+}
+
+func TestBoundsAndText(t *testing.T) {
+	s := surface(t)
+	if _, err := New(1025, 1024); err != ErrSize {
+		t.Fatal(err)
+	}
+	if s.Resize(0, 0) != ErrSize || s.Progress(0, 0, 3, math.NaN(), 0, 0) != ErrRange {
+		t.Fatal("invalid dimensions or nonfinite fraction accepted")
+	}
+	if w, h := s.Size(); w != 40 || h != 8 {
+		t.Fatal("failed resize changed grid")
+	}
+	if _, err := Width(strings.Repeat("x", MaxText+1)); err != ErrRange {
+		t.Fatal("oversized text accepted")
+	}
+	if n, err := Width("e\u0301海"); err != nil || n != 3 {
+		t.Fatal(n, err)
+	}
+	if n, err := s.Text(39, 1, "海", Style{}); n != 0 || err != nil {
+		t.Fatal(n, err)
+	}
+	_, err := s.Text(0, 1, "abc\x00def\x1b]x\x07", Style{})
+	check(t, err)
+	f := frame(t, s)
+	if !bytes.Contains(f, []byte("def")) || bytes.Contains(f, []byte("\x1b]")) || bytes.IndexByte(f, 0) >= 0 {
+		t.Fatal("invalid control handling")
+	}
+}
+
+func TestBatch(t *testing.T) {
+	s, other := surface(t), surface(t)
+	style := Style{FG: 0x4cc0a0, BG: 0x0b101b}
+	cmd := []Command{
+		{Op: OpFill, Width: 40, Height: 8, Ch: '.', Style: style},
+		{Op: OpText, X: 1, Y: 1, Text: "Go", Style: style},
+		{Op: OpText, X: 1, Y: 2, Text: "海", Style: style},
+		{Op: OpLine, X: 3, Y: 14, X1: 70, Y1: 19, Style: style},
+		{Op: OpProgress, X: 2, Y: 6, Width: 28, Value: 0.75, Style: style},
+	}
+	check(t, s.Batch(cmd))
+	check(t, other.Fill(0, 0, 40, 8, '.', style))
+	_, err := other.Text(1, 1, "Go", style)
+	check(t, err)
+	_, err = other.Text(1, 2, "海", style)
+	check(t, err)
+	check(t, other.Line(3, 14, 70, 19, style.FG))
+	check(t, other.Progress(2, 6, 28, .75, style.FG, style.BG))
+	if !bytes.Equal(frame(t, s), frame(t, other)) {
+		t.Fatal("batch differs from immediate drawing")
+	}
+	cmd[0].Ch = 'X'
+	cmd[1].X = -1
+	if s.Batch(cmd) != ErrRange || len(frame(t, s)) != 0 {
+		t.Fatal("partially applied invalid batch")
+	}
+}
+
+type shortSink struct{}
+
+func (shortSink) Write(p []byte) (int, error) { return len(p) - 1, nil }
+
+func TestShortWrite(t *testing.T) {
+	s := surface(t)
+	if err := s.Present(shortSink{}); err != io.ErrShortWrite || len(frame(t, s)) == 0 {
+		t.Fatal("short write did not force repaint")
+	}
+}
+
+func TestConcurrentAliases(t *testing.T) {
+	s := surface(t)
+	var group sync.WaitGroup
+	for i := 0; i < 8; i++ {
+		group.Add(1)
+		go func(a Surface) {
+			defer group.Done()
+			for j := 0; j < 25; j++ {
+				_, _ = a.Render()
+				_, _ = a.Snapshot()
+				_, _ = a.Text(0, 0, "Hello", Style{})
+			}
+			_ = a.Close()
+		}(*s)
+	}
+	group.Wait()
+	if err := s.Clear(0); err != ErrClosed {
+		t.Fatalf("expected ErrClosed, got %v", err)
+	}
+}
+
+func TestEvents(t *testing.T) {
+	var parser Parser
+	var out []Event
+	emit := func(e Event) { out = append(out, e) }
+	for _, b := range []byte("波\x1b[1;5A\x1b[<0;3;2M\x1b[200~\x03\x1b[201~\x1b") {
+		parser.Feed([]byte{b}, emit)
+	}
+	parser.Timeout(emit)
+	if len(out) != 7 || out[0].Rune != '波' || out[1].Code != Up || out[1].Mods != Ctrl ||
+		out[2].Kind != Mouse || out[2].X != 2 || out[2].Y != 1 ||
+		out[3].Kind != PasteBegin || out[4].Kind != PasteByte || out[4].Byte != 3 ||
+		out[5].Kind != PasteEnd || out[6].Code != Escape {
+		t.Fatalf("events %+v", out)
+	}
+}
+
+func BenchmarkParser(b *testing.B) {
+	var p Parser
+	p.Reset()
+	n := 0
+	emit := func(Event) { n++ }
+	data := []byte("abc波\x1b[A\x1b[200~q\x1b[201~")
+	b.SetBytes(int64(len(data)))
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		p.Feed(data, emit)
+	}
+	if n != b.N*8 {
+		b.Fatal(n)
+	}
+}
+
+func TestSnapshot(t *testing.T) {
+	s := surface(t)
+	check(t, s.Resize(6, 2))
+	style := Style{Attrs: Bold}
+	_, err := s.Text(1, 0, "海e\u0301", style)
+	check(t, err)
+	_, err = s.Text(0, 1, "👩‍💻!", style)
+	check(t, err)
+	first, err := s.Snapshot()
+	check(t, err)
+	const want = " 海e\u0301  \n👩‍💻!   "
+	if first != want || len(frame(t, s)) == 0 {
+		t.Fatalf("snapshot %q or initial frame lost", first)
+	}
+	again, err := s.Snapshot()
+	check(t, err)
+	if again != first || len(frame(t, s)) != 0 {
+		t.Fatal("snapshot changed an idle frame")
+	}
+	_, err = s.Text(5, 1, "X", style)
+	check(t, err)
+	changed, err := s.Snapshot()
+	check(t, err)
+	if !strings.HasSuffix(changed, "X") || !bytes.Contains(frame(t, s), []byte("X")) || len(frame(t, s)) != 0 {
+		t.Fatal("snapshot consumed a pending diff")
+	}
+	check(t, s.Resize(1, 1))
+	blank, err := s.Snapshot()
+	check(t, err)
+	if blank != " " {
+		t.Fatalf("blank grid %q", blank)
+	}
+	check(t, s.Close())
+	if _, err := s.Snapshot(); err != ErrClosed || first != want {
+		t.Fatal("snapshot lifetime")
+	}
+}

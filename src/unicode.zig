@@ -1,0 +1,518 @@
+//! Allocation-free, single-line terminal text policy. A glyph occupies one
+//! or two columns. East Asian ambiguous characters use one column.
+//!
+//! This is a bounded approximation, not a full UAX #29 implementation:
+//! each glyph holds a base plus three tokens. Common emoji pairs fit in
+//! one token. Longer sequences split at the storage limit. Orphan marks
+//! and joiners become U+FFFD.
+//! Complex script shaping, emoji width and font fallback depend on the terminal.
+const std = @import("std");
+const replacement = 0xfffd;
+const joiner = 0x200d;
+
+/// Enough source bytes for any display glyph, including packed emoji.
+/// Useful when looking across a streaming or formatting boundary.
+pub const max_glyph_bytes = (1 + 2 * 3) * 4;
+
+pub const Glyph = struct {
+    cp: u21,
+    /// Number of source bytes consumed, even for malformed text.
+    len: usize,
+    width: u2,
+    /// Continuation tokens, zero-padded. Use unpack() before encoding.
+    extra: [3]u21 = .{ 0, 0, 0 },
+};
+
+const packed_join: u21 = 0x110000;
+const packed_pair: u21 = 0x130000;
+const suffixes = [_]u21{ joiner, 0xfe0f, 0x1f3fb, 0x1f3fc, 0x1f3fd, 0x1f3fe, 0x1f3ff };
+
+// A second pairing pattern is needed for a chain such as 🧑🏾‍🤝‍🧑🏻.
+// Store the suffix index above a 16-bit code. The pictographic table
+// leaves 4000..4AFF free for the supplementary 1F000..1FAFF block.
+fn packPair(first: u21, second: u21) ?u21 {
+    if (first == joiner and pictographic(second)) return packed_join + second;
+    if (first != 0xfe0f and !pictographic(first)) return null;
+    const short = if (first >= 0x1f000) first - 0x1f000 + 0x4000 else first;
+    for (suffixes, 0..) |suffix, i| {
+        if (suffix == second) return packed_pair + (@as(u21, @intCast(i)) << 16) + short;
+    }
+    return null;
+}
+
+/// Decode a continuation token into one or two sanitized scalars.
+/// A zero in the second slot means the token contains a single scalar.
+pub fn unpack(token: u21) [2]u21 {
+    if (token >= packed_pair) {
+        const index = (token - packed_pair) >> 16;
+        const short = token & 0xffff;
+        const first = if (short >= 0x4000 and short <= 0x4aff) short - 0x4000 + 0x1f000 else short;
+        if (index < suffixes.len and (first == 0xfe0f or pictographic(first))) return .{ first, suffixes[index] };
+    } else if (token >= packed_join and pictographic(token - packed_join)) {
+        return .{ joiner, token - packed_join };
+    }
+    return .{ continuation(token), 0 };
+}
+
+/// Some terminals advance separately for every pictograph in a ZWJ
+/// sequence. A packed token may put the joiner in either position.
+pub fn hasJoiner(token: u21) bool {
+    if (token < packed_join) return token == joiner;
+    const pair = unpack(token);
+    return pair[0] == joiner or pair[1] == joiner;
+}
+
+const Unit = struct { cp: u21, len: usize };
+
+/// Requires nonempty input. Invalid encodings consume one byte, never a
+/// following byte that could start a new codepoint.
+inline fn decode(bytes: []const u8) Unit {
+    if (bytes[0] < 0x80) return .{ .cp = bytes[0], .len = 1 };
+    const invalid: Unit = .{ .cp = replacement, .len = 1 };
+    const len = std.unicode.utf8ByteSequenceLength(bytes[0]) catch return invalid;
+    if (len > bytes.len) return invalid;
+    const cp = std.unicode.utf8Decode(bytes[0..len]) catch return invalid;
+    return .{ .cp = cp, .len = len };
+}
+
+fn regional(cp: u21) bool {
+    return cp >= 0x1f1e6 and cp <= 0x1f1ff;
+}
+
+fn tone(cp: u21) bool {
+    return cp >= 0x1f3fb and cp <= 0x1f3ff;
+}
+
+fn kanaVoice(cp: u21) bool {
+    return cp == 0xff9e or cp == 0xff9f;
+}
+
+fn keyBase(cp: u21) bool {
+    return cp == '#' or cp == '*' or (cp >= '0' and cp <= '9');
+}
+
+fn pictographic(cp: u21) bool {
+    return switch (cp) {
+        0xa9, 0xae, 0x203c, 0x2049, 0x2122, 0x2139, 0x2194...0x21ff, 0x2300...0x23ff, 0x24c2, 0x25aa...0x27ff, 0x2934, 0x2935, 0x2b00...0x2bff, 0x3030, 0x303d, 0x3297, 0x3299, 0x1f000...0x1faff => true,
+        else => false,
+    };
+}
+
+fn mark(cp: u21) bool {
+    if (cp < 0x300 or
+        (cp >= 0x2100 and cp < 0x2cef) or
+        (cp >= 0x3041 and cp < 0x3099) or
+        (cp >= 0x309b and cp < 0xa66f) or
+        (cp >= 0x1f000 and cp < 0x40000)) return false;
+    return contains(&marks, cp);
+}
+
+/// Sanitize a continuation *inside* a glyph. The only allowed format
+/// character is ZWJ, emitted by next() only between two pictographs.
+pub fn continuation(cp: u21) u21 {
+    if (cp < 0x7f) return if (cp < 0x20) replacement else cp;
+    if (cp > 0x10ffff or cp & 0xffff >= 0xfffe) return replacement;
+    return switch (cp) {
+        0x7f...0x9f, 0xad, 0x600...0x605, 0x61c, 0x6dd, 0x70f, 0x890...0x891, 0x8e2, 0x180e, 0x200b...0x200c, 0x200e...0x200f, 0x2028...0x202e, 0x2060...0x206f, 0xd800...0xdfff, 0xfdd0...0xfdef, 0xfeff, 0xfff9...0xfffb, 0x110bd, 0x110cd, 0x13430...0x1343f, 0x1bca0...0x1bca3, 0x1d173...0x1d17a, 0xe0000...0xe007f => replacement,
+        else => cp,
+    };
+}
+
+/// A standalone scalar with controls, isolated Mn/Me marks and ZWJ replaced.
+pub fn scalar(cp: u21) u21 {
+    if ((cp >= 0x20 and cp < 0x7f) or
+        (cp >= 0x2500 and cp < 0x2900) or
+        (cp >= 0x4e00 and cp <= 0x9fff)) return cp;
+    if (cp == joiner or mark(cp)) return replacement;
+    return continuation(cp);
+}
+
+/// Column width of an isolated scalar under the same policy as scalar().
+pub fn cellWidth(cp: u21) u2 {
+    if (cp < 0x1100 or (cp >= 0x2500 and cp < 0x25fd) or (cp >= 0x2800 and cp < 0x2900)) return 1;
+    if (cp >= 0x4e00 and cp <= 0x9fff) return 2;
+    if (cp >= 0x3041 and cp <= 0x3096) return 2;
+    if (cp >= 0x30a0 and cp <= 0x30ff) return 2;
+    return if (contains(&wide, cp)) 2 else 1;
+}
+
+/// Read the next display glyph. A nonempty slice always makes progress.
+/// The decoder examines only a bounded prefix, even on a very long line.
+pub fn next(bytes: []const u8) ?Glyph {
+    if (bytes.len == 0) return null;
+    if (bytes[0] >= 0x20 and bytes[0] < 0x7f and (bytes.len == 1 or bytes[1] < 0x80)) {
+        return .{ .cp = bytes[0], .len = 1, .width = 1 };
+    }
+    const unit = decode(bytes);
+    const base = scalar(unit.cp);
+    var g: Glyph = .{ .cp = base, .len = unit.len, .width = cellWidth(base) };
+    if (base == replacement or bytes.len == g.len or bytes[g.len] < 0x80) return g;
+    if (regional(base)) {
+        const second = decode(bytes[g.len..]);
+        if (regional(second.cp)) {
+            g.extra[0] = second.cp;
+            g.len += second.len;
+            g.width = 2;
+        }
+        return g;
+    }
+    // Halfwidth kana and their spacing voicing mark take two cells in
+    // total. Keep their original bytes together through clips and edits.
+    if (base >= 0xff66 and base <= 0xff9d) {
+        const second = decode(bytes[g.len..]);
+        if (kanaVoice(second.cp)) {
+            g.extra[0] = second.cp;
+            g.len += second.len;
+            g.width = 2;
+            return g;
+        }
+    }
+    if (pictographic(base)) return emojiGlyph(bytes, g);
+    for (&g.extra) |*slot| {
+        if (g.len == bytes.len or bytes[g.len] < 128) break;
+        const u = decode(bytes[g.len..]);
+        if (!mark(u.cp)) break;
+        if (u.cp == 0x20e3 and keyBase(base)) g.width = 2;
+        slot.* = u.cp;
+        g.len += u.len;
+    }
+    return g;
+}
+
+// Keep short sequences in literal form and prefer the original packed
+// ZWJ representation. Only re-pair scalars if it fits a longer chain.
+fn emojiGlyph(bytes: []const u8, first: Glyph) Glyph {
+    var g = first;
+    var raw: [6]u21 = undefined;
+    var n: usize = 0;
+    var used: usize = 0;
+    var pos = first.len;
+    while (n < raw.len and pos < bytes.len and bytes[pos] >= 128) {
+        const u = decode(bytes[pos..]);
+        var token = u.cp;
+        if (u.cp == joiner and n + 1 < raw.len and pos + u.len < bytes.len) {
+            const after = decode(bytes[pos + u.len ..]);
+            if (!pictographic(after.cp)) break;
+            raw[n] = joiner;
+            raw[n + 1] = after.cp;
+            n += 2;
+            pos += u.len + after.len;
+            token = packed_join + after.cp;
+        } else if (mark(u.cp) or tone(u.cp)) {
+            raw[n] = u.cp;
+            n += 1;
+            pos += u.len;
+        } else break;
+        if (used < g.extra.len) {
+            g.extra[used] = token;
+            used += 1;
+            if (u.cp == joiner or u.cp == 0xfe0f or tone(u.cp)) g.width = 2;
+            g.len = pos;
+        }
+    }
+    if (n <= g.extra.len) {
+        @memcpy(g.extra[0..n], raw[0..n]);
+    } else if (pos > g.len) {
+        var longer = first;
+        for (&longer.extra, 0..) |*slot, i| {
+            const at = 2 * i;
+            if (at >= n) break;
+            slot.* = if (at + 1 == n) raw[at] else packPair(raw[at], raw[at + 1]) orelse return g;
+        }
+        longer.len = pos;
+        longer.width = 2;
+        return longer;
+    }
+    return g;
+}
+
+// Reverse traversal starts at a scalar which cannot be part of an
+// earlier glyph. Replay next() from that anchor to preserve the pairing
+// of regional indicators, the bounded mark count and ZWJ packing.
+// Simple CJK and ASCII therefore do not need a scan from the line start.
+fn anchorBefore(bytes: []const u8, offset: usize) usize {
+    var i = offset;
+    while (i != 0) {
+        i -= 1;
+        while (i != 0 and bytes[i] & 0xc0 == 0x80) i -= 1;
+        if (bytes[i] < 128) break;
+        const cp = decode(bytes[i..]).cp;
+        if (mark(cp) or cp == joiner or kanaVoice(cp) or tone(cp) or regional(cp)) continue;
+        if (i >= 3 and std.mem.eql(u8, bytes[i - 3 .. i], "\u{200d}") and pictographic(cp)) continue;
+        break;
+    }
+    return i;
+}
+
+/// Start byte of the last display glyph of a single-line prefix, or 0
+/// for empty input. Repeated calls can pass bytes[0..previous(bytes)].
+pub fn previous(bytes: []const u8) usize {
+    if (bytes.len == 0) return 0;
+    if (bytes[bytes.len - 1] < 128) return bytes.len - 1;
+    var i = anchorBefore(bytes, bytes.len);
+    while (true) {
+        const end = i + next(bytes[i..]).?.len;
+        if (end == bytes.len) return i;
+        i = end;
+    }
+}
+
+/// Clamp a byte offset to the glyph boundary on its left or right.
+/// An offset which already lies on a boundary stays there.
+pub fn snap(bytes: []const u8, offset: usize, right: bool) usize {
+    if (offset >= bytes.len) return bytes.len;
+    if (offset == 0 or bytes[offset] < 128) return offset;
+    var i = anchorBefore(bytes, offset);
+    while (i < offset) {
+        const end = i + next(bytes[i..]).?.len;
+        if (end > offset) return if (right) end else i;
+        i = end;
+    }
+    return i;
+}
+
+/// Width measured by the same iterator as the renderer.
+pub fn width(bytes: []const u8) usize {
+    var cols: usize = 0;
+    var rem = bytes;
+    while (next(rem)) |g| {
+        cols +|= g.width;
+        rem = rem[g.len..];
+    }
+    return cols;
+}
+
+const Interval = [2]u21;
+
+fn contains(table: []const Interval, cp: u21) bool {
+    var lo: usize = 0;
+    var hi = table.len;
+    while (lo < hi) {
+        const mid = lo + (hi - lo) / 2;
+        const range = table[mid];
+        if (cp < range[0]) {
+            hi = mid;
+        } else if (cp > range[1]) {
+            lo = mid + 1;
+        } else return true;
+    }
+    return false;
+}
+
+// Coalesced intervals derived from Python unicodedata 15.0.0.
+// wide: assigned East Asian W/F, excluding marks; marks: category Mn/Me.
+// zig fmt: off
+const wide = [_]Interval{
+    .{0x1100,0x115f}, .{0x231a,0x231b}, .{0x2329,0x232a}, .{0x23e9,0x23ec}, .{0x23f0,0x23f0},
+    .{0x23f3,0x23f3}, .{0x25fd,0x25fe}, .{0x2614,0x2615}, .{0x2648,0x2653}, .{0x267f,0x267f},
+    .{0x2693,0x2693}, .{0x26a1,0x26a1}, .{0x26aa,0x26ab}, .{0x26bd,0x26be}, .{0x26c4,0x26c5},
+    .{0x26ce,0x26ce}, .{0x26d4,0x26d4}, .{0x26ea,0x26ea}, .{0x26f2,0x26f3}, .{0x26f5,0x26f5},
+    .{0x26fa,0x26fa}, .{0x26fd,0x26fd}, .{0x2705,0x2705}, .{0x270a,0x270b}, .{0x2728,0x2728},
+    .{0x274c,0x274c}, .{0x274e,0x274e}, .{0x2753,0x2755}, .{0x2757,0x2757}, .{0x2795,0x2797},
+    .{0x27b0,0x27b0}, .{0x27bf,0x27bf}, .{0x2b1b,0x2b1c}, .{0x2b50,0x2b50}, .{0x2b55,0x2b55},
+    .{0x2e80,0x2e99}, .{0x2e9b,0x2ef3}, .{0x2f00,0x2fd5}, .{0x2ff0,0x2ffb}, .{0x3000,0x3029},
+    .{0x302e,0x303e}, .{0x3041,0x3096}, .{0x309b,0x30ff}, .{0x3105,0x312f}, .{0x3131,0x318e},
+    .{0x3190,0x31e3}, .{0x31f0,0x321e}, .{0x3220,0x3247}, .{0x3250,0x4dbf}, .{0x4e00,0xa48c},
+    .{0xa490,0xa4c6}, .{0xa960,0xa97c}, .{0xac00,0xd7a3}, .{0xf900,0xfa6d}, .{0xfa70,0xfad9},
+    .{0xfe10,0xfe19}, .{0xfe30,0xfe52}, .{0xfe54,0xfe66}, .{0xfe68,0xfe6b}, .{0xff01,0xff60},
+    .{0xffe0,0xffe6}, .{0x16fe0,0x16fe3}, .{0x16ff0,0x16ff1}, .{0x17000,0x187f7}, .{0x18800,0x18cd5},
+    .{0x18d00,0x18d08}, .{0x1aff0,0x1aff3}, .{0x1aff5,0x1affb}, .{0x1affd,0x1affe}, .{0x1b000,0x1b122},
+    .{0x1b132,0x1b132}, .{0x1b150,0x1b152}, .{0x1b155,0x1b155}, .{0x1b164,0x1b167}, .{0x1b170,0x1b2fb},
+    .{0x1f004,0x1f004}, .{0x1f0cf,0x1f0cf}, .{0x1f18e,0x1f18e}, .{0x1f191,0x1f19a}, .{0x1f200,0x1f202},
+    .{0x1f210,0x1f23b}, .{0x1f240,0x1f248}, .{0x1f250,0x1f251}, .{0x1f260,0x1f265}, .{0x1f300,0x1f320},
+    .{0x1f32d,0x1f335}, .{0x1f337,0x1f37c}, .{0x1f37e,0x1f393}, .{0x1f3a0,0x1f3ca}, .{0x1f3cf,0x1f3d3},
+    .{0x1f3e0,0x1f3f0}, .{0x1f3f4,0x1f3f4}, .{0x1f3f8,0x1f43e}, .{0x1f440,0x1f440}, .{0x1f442,0x1f4fc},
+    .{0x1f4ff,0x1f53d}, .{0x1f54b,0x1f54e}, .{0x1f550,0x1f567}, .{0x1f57a,0x1f57a}, .{0x1f595,0x1f596},
+    .{0x1f5a4,0x1f5a4}, .{0x1f5fb,0x1f64f}, .{0x1f680,0x1f6c5}, .{0x1f6cc,0x1f6cc}, .{0x1f6d0,0x1f6d2},
+    .{0x1f6d5,0x1f6d7}, .{0x1f6dc,0x1f6df}, .{0x1f6eb,0x1f6ec}, .{0x1f6f4,0x1f6fc}, .{0x1f7e0,0x1f7eb},
+    .{0x1f7f0,0x1f7f0}, .{0x1f90c,0x1f93a}, .{0x1f93c,0x1f945}, .{0x1f947,0x1f9ff}, .{0x1fa70,0x1fa7c},
+    .{0x1fa80,0x1fa88}, .{0x1fa90,0x1fabd}, .{0x1fabf,0x1fac5}, .{0x1face,0x1fadb}, .{0x1fae0,0x1fae8},
+    .{0x1faf0,0x1faf8}, .{0x20000,0x2a6df}, .{0x2a700,0x2b739}, .{0x2b740,0x2b81d}, .{0x2b820,0x2cea1},
+    .{0x2ceb0,0x2ebe0}, .{0x2f800,0x2fa1d}, .{0x30000,0x3134a}, .{0x31350,0x323af},
+};
+const marks = [_]Interval{
+    .{0x0300,0x036f}, .{0x0483,0x0489}, .{0x0591,0x05bd}, .{0x05bf,0x05bf}, .{0x05c1,0x05c2},
+    .{0x05c4,0x05c5}, .{0x05c7,0x05c7}, .{0x0610,0x061a}, .{0x064b,0x065f}, .{0x0670,0x0670},
+    .{0x06d6,0x06dc}, .{0x06df,0x06e4}, .{0x06e7,0x06e8}, .{0x06ea,0x06ed}, .{0x0711,0x0711},
+    .{0x0730,0x074a}, .{0x07a6,0x07b0}, .{0x07eb,0x07f3}, .{0x07fd,0x07fd}, .{0x0816,0x0819},
+    .{0x081b,0x0823}, .{0x0825,0x0827}, .{0x0829,0x082d}, .{0x0859,0x085b}, .{0x0898,0x089f},
+    .{0x08ca,0x08e1}, .{0x08e3,0x0902}, .{0x093a,0x093a}, .{0x093c,0x093c}, .{0x0941,0x0948},
+    .{0x094d,0x094d}, .{0x0951,0x0957}, .{0x0962,0x0963}, .{0x0981,0x0981}, .{0x09bc,0x09bc},
+    .{0x09c1,0x09c4}, .{0x09cd,0x09cd}, .{0x09e2,0x09e3}, .{0x09fe,0x09fe}, .{0x0a01,0x0a02},
+    .{0x0a3c,0x0a3c}, .{0x0a41,0x0a42}, .{0x0a47,0x0a48}, .{0x0a4b,0x0a4d}, .{0x0a51,0x0a51},
+    .{0x0a70,0x0a71}, .{0x0a75,0x0a75}, .{0x0a81,0x0a82}, .{0x0abc,0x0abc}, .{0x0ac1,0x0ac5},
+    .{0x0ac7,0x0ac8}, .{0x0acd,0x0acd}, .{0x0ae2,0x0ae3}, .{0x0afa,0x0aff}, .{0x0b01,0x0b01},
+    .{0x0b3c,0x0b3c}, .{0x0b3f,0x0b3f}, .{0x0b41,0x0b44}, .{0x0b4d,0x0b4d}, .{0x0b55,0x0b56},
+    .{0x0b62,0x0b63}, .{0x0b82,0x0b82}, .{0x0bc0,0x0bc0}, .{0x0bcd,0x0bcd}, .{0x0c00,0x0c00},
+    .{0x0c04,0x0c04}, .{0x0c3c,0x0c3c}, .{0x0c3e,0x0c40}, .{0x0c46,0x0c48}, .{0x0c4a,0x0c4d},
+    .{0x0c55,0x0c56}, .{0x0c62,0x0c63}, .{0x0c81,0x0c81}, .{0x0cbc,0x0cbc}, .{0x0cbf,0x0cbf},
+    .{0x0cc6,0x0cc6}, .{0x0ccc,0x0ccd}, .{0x0ce2,0x0ce3}, .{0x0d00,0x0d01}, .{0x0d3b,0x0d3c},
+    .{0x0d41,0x0d44}, .{0x0d4d,0x0d4d}, .{0x0d62,0x0d63}, .{0x0d81,0x0d81}, .{0x0dca,0x0dca},
+    .{0x0dd2,0x0dd4}, .{0x0dd6,0x0dd6}, .{0x0e31,0x0e31}, .{0x0e34,0x0e3a}, .{0x0e47,0x0e4e},
+    .{0x0eb1,0x0eb1}, .{0x0eb4,0x0ebc}, .{0x0ec8,0x0ece}, .{0x0f18,0x0f19}, .{0x0f35,0x0f35},
+    .{0x0f37,0x0f37}, .{0x0f39,0x0f39}, .{0x0f71,0x0f7e}, .{0x0f80,0x0f84}, .{0x0f86,0x0f87},
+    .{0x0f8d,0x0f97}, .{0x0f99,0x0fbc}, .{0x0fc6,0x0fc6}, .{0x102d,0x1030}, .{0x1032,0x1037},
+    .{0x1039,0x103a}, .{0x103d,0x103e}, .{0x1058,0x1059}, .{0x105e,0x1060}, .{0x1071,0x1074},
+    .{0x1082,0x1082}, .{0x1085,0x1086}, .{0x108d,0x108d}, .{0x109d,0x109d}, .{0x135d,0x135f},
+    .{0x1712,0x1714}, .{0x1732,0x1733}, .{0x1752,0x1753}, .{0x1772,0x1773}, .{0x17b4,0x17b5},
+    .{0x17b7,0x17bd}, .{0x17c6,0x17c6}, .{0x17c9,0x17d3}, .{0x17dd,0x17dd}, .{0x180b,0x180d},
+    .{0x180f,0x180f}, .{0x1885,0x1886}, .{0x18a9,0x18a9}, .{0x1920,0x1922}, .{0x1927,0x1928},
+    .{0x1932,0x1932}, .{0x1939,0x193b}, .{0x1a17,0x1a18}, .{0x1a1b,0x1a1b}, .{0x1a56,0x1a56},
+    .{0x1a58,0x1a5e}, .{0x1a60,0x1a60}, .{0x1a62,0x1a62}, .{0x1a65,0x1a6c}, .{0x1a73,0x1a7c},
+    .{0x1a7f,0x1a7f}, .{0x1ab0,0x1ace}, .{0x1b00,0x1b03}, .{0x1b34,0x1b34}, .{0x1b36,0x1b3a},
+    .{0x1b3c,0x1b3c}, .{0x1b42,0x1b42}, .{0x1b6b,0x1b73}, .{0x1b80,0x1b81}, .{0x1ba2,0x1ba5},
+    .{0x1ba8,0x1ba9}, .{0x1bab,0x1bad}, .{0x1be6,0x1be6}, .{0x1be8,0x1be9}, .{0x1bed,0x1bed},
+    .{0x1bef,0x1bf1}, .{0x1c2c,0x1c33}, .{0x1c36,0x1c37}, .{0x1cd0,0x1cd2}, .{0x1cd4,0x1ce0},
+    .{0x1ce2,0x1ce8}, .{0x1ced,0x1ced}, .{0x1cf4,0x1cf4}, .{0x1cf8,0x1cf9}, .{0x1dc0,0x1dff},
+    .{0x20d0,0x20f0}, .{0x2cef,0x2cf1}, .{0x2d7f,0x2d7f}, .{0x2de0,0x2dff}, .{0x302a,0x302d},
+    .{0x3099,0x309a}, .{0xa66f,0xa672}, .{0xa674,0xa67d}, .{0xa69e,0xa69f}, .{0xa6f0,0xa6f1},
+    .{0xa802,0xa802}, .{0xa806,0xa806}, .{0xa80b,0xa80b}, .{0xa825,0xa826}, .{0xa82c,0xa82c},
+    .{0xa8c4,0xa8c5}, .{0xa8e0,0xa8f1}, .{0xa8ff,0xa8ff}, .{0xa926,0xa92d}, .{0xa947,0xa951},
+    .{0xa980,0xa982}, .{0xa9b3,0xa9b3}, .{0xa9b6,0xa9b9}, .{0xa9bc,0xa9bd}, .{0xa9e5,0xa9e5},
+    .{0xaa29,0xaa2e}, .{0xaa31,0xaa32}, .{0xaa35,0xaa36}, .{0xaa43,0xaa43}, .{0xaa4c,0xaa4c},
+    .{0xaa7c,0xaa7c}, .{0xaab0,0xaab0}, .{0xaab2,0xaab4}, .{0xaab7,0xaab8}, .{0xaabe,0xaabf},
+    .{0xaac1,0xaac1}, .{0xaaec,0xaaed}, .{0xaaf6,0xaaf6}, .{0xabe5,0xabe5}, .{0xabe8,0xabe8},
+    .{0xabed,0xabed}, .{0xfb1e,0xfb1e}, .{0xfe00,0xfe0f}, .{0xfe20,0xfe2f}, .{0x101fd,0x101fd},
+    .{0x102e0,0x102e0}, .{0x10376,0x1037a}, .{0x10a01,0x10a03}, .{0x10a05,0x10a06}, .{0x10a0c,0x10a0f},
+    .{0x10a38,0x10a3a}, .{0x10a3f,0x10a3f}, .{0x10ae5,0x10ae6}, .{0x10d24,0x10d27}, .{0x10eab,0x10eac},
+    .{0x10efd,0x10eff}, .{0x10f46,0x10f50}, .{0x10f82,0x10f85}, .{0x11001,0x11001}, .{0x11038,0x11046},
+    .{0x11070,0x11070}, .{0x11073,0x11074}, .{0x1107f,0x11081}, .{0x110b3,0x110b6}, .{0x110b9,0x110ba},
+    .{0x110c2,0x110c2}, .{0x11100,0x11102}, .{0x11127,0x1112b}, .{0x1112d,0x11134}, .{0x11173,0x11173},
+    .{0x11180,0x11181}, .{0x111b6,0x111be}, .{0x111c9,0x111cc}, .{0x111cf,0x111cf}, .{0x1122f,0x11231},
+    .{0x11234,0x11234}, .{0x11236,0x11237}, .{0x1123e,0x1123e}, .{0x11241,0x11241}, .{0x112df,0x112df},
+    .{0x112e3,0x112ea}, .{0x11300,0x11301}, .{0x1133b,0x1133c}, .{0x11340,0x11340}, .{0x11366,0x1136c},
+    .{0x11370,0x11374}, .{0x11438,0x1143f}, .{0x11442,0x11444}, .{0x11446,0x11446}, .{0x1145e,0x1145e},
+    .{0x114b3,0x114b8}, .{0x114ba,0x114ba}, .{0x114bf,0x114c0}, .{0x114c2,0x114c3}, .{0x115b2,0x115b5},
+    .{0x115bc,0x115bd}, .{0x115bf,0x115c0}, .{0x115dc,0x115dd}, .{0x11633,0x1163a}, .{0x1163d,0x1163d},
+    .{0x1163f,0x11640}, .{0x116ab,0x116ab}, .{0x116ad,0x116ad}, .{0x116b0,0x116b5}, .{0x116b7,0x116b7},
+    .{0x1171d,0x1171f}, .{0x11722,0x11725}, .{0x11727,0x1172b}, .{0x1182f,0x11837}, .{0x11839,0x1183a},
+    .{0x1193b,0x1193c}, .{0x1193e,0x1193e}, .{0x11943,0x11943}, .{0x119d4,0x119d7}, .{0x119da,0x119db},
+    .{0x119e0,0x119e0}, .{0x11a01,0x11a0a}, .{0x11a33,0x11a38}, .{0x11a3b,0x11a3e}, .{0x11a47,0x11a47},
+    .{0x11a51,0x11a56}, .{0x11a59,0x11a5b}, .{0x11a8a,0x11a96}, .{0x11a98,0x11a99}, .{0x11c30,0x11c36},
+    .{0x11c38,0x11c3d}, .{0x11c3f,0x11c3f}, .{0x11c92,0x11ca7}, .{0x11caa,0x11cb0}, .{0x11cb2,0x11cb3},
+    .{0x11cb5,0x11cb6}, .{0x11d31,0x11d36}, .{0x11d3a,0x11d3a}, .{0x11d3c,0x11d3d}, .{0x11d3f,0x11d45},
+    .{0x11d47,0x11d47}, .{0x11d90,0x11d91}, .{0x11d95,0x11d95}, .{0x11d97,0x11d97}, .{0x11ef3,0x11ef4},
+    .{0x11f00,0x11f01}, .{0x11f36,0x11f3a}, .{0x11f40,0x11f40}, .{0x11f42,0x11f42}, .{0x13440,0x13440},
+    .{0x13447,0x13455}, .{0x16af0,0x16af4}, .{0x16b30,0x16b36}, .{0x16f4f,0x16f4f}, .{0x16f8f,0x16f92},
+    .{0x16fe4,0x16fe4}, .{0x1bc9d,0x1bc9e}, .{0x1cf00,0x1cf2d}, .{0x1cf30,0x1cf46}, .{0x1d167,0x1d169},
+    .{0x1d17b,0x1d182}, .{0x1d185,0x1d18b}, .{0x1d1aa,0x1d1ad}, .{0x1d242,0x1d244}, .{0x1da00,0x1da36},
+    .{0x1da3b,0x1da6c}, .{0x1da75,0x1da75}, .{0x1da84,0x1da84}, .{0x1da9b,0x1da9f}, .{0x1daa1,0x1daaf},
+    .{0x1e000,0x1e006}, .{0x1e008,0x1e018}, .{0x1e01b,0x1e021}, .{0x1e023,0x1e024}, .{0x1e026,0x1e02a},
+    .{0x1e08f,0x1e08f}, .{0x1e130,0x1e136}, .{0x1e2ae,0x1e2ae}, .{0x1e2ec,0x1e2ef}, .{0x1e4ec,0x1e4ef},
+    .{0x1e8d0,0x1e8d6}, .{0x1e944,0x1e94a}, .{0xe0100,0xe01ef},
+};
+// zig fmt: on
+
+test "single line: ASCII, kana, kanji, combining, box drawing and braille" {
+    const expect = std.testing.expect;
+    try expect(next("") == null);
+    try expect(width("") == 0);
+    try expect(width("TIDAL / 星の海") == 14);
+    try expect(width("漢字カナｶﾅ") == 10);
+    try expect(width("┌⠳─╱█┐") == 6);
+    try expect(width("e\u{301}") == 1);
+    try expect(width("か\u{3099}") == 2);
+    try expect(next("a\u{301}b").?.extra[0] == 0x301);
+    try expect(next("\u{301}").?.cp == replacement);
+    try expect(next("✦").?.width == 1);
+    try expect(width("𠮷野家") == 6);
+}
+
+test "emoji, skin tones, paired flags, keycaps, joiners and variation" {
+    for ([_][]const u8{ "🇯🇵", "🌊", "👍🏽", "👨‍💻", "👩🏽‍💻", "❤️", "1️⃣", "🏳️‍🌈", "👨‍👩‍👧‍👦", "👩‍❤️‍👨", "🧑🏾‍🤝‍🧑", "🧑🏾‍🤝‍🧑🏻", "👩🏻‍❤️‍👨", "👨‍❤️‍👨🏽" }) |str| {
+        const glyph = next(str).?;
+        try std.testing.expectEqual(str.len, glyph.len);
+        try std.testing.expectEqual(@as(u2, 2), glyph.width);
+    }
+    try std.testing.expectEqual(@as(usize, 4), width("🇯🇵🇨🇦"));
+    try std.testing.expectEqual(@as(usize, 1), width("❤"));
+    try std.testing.expectEqual(@as(usize, 1), width("A\u{fe0f}"));
+    try std.testing.expectEqual(@as(usize, 3), width("A\u{200d}B"));
+    try std.testing.expectEqual(@as(u21, joiner), next("👩🏽‍💻").?.extra[1]);
+    try std.testing.expectEqual(@as(usize, 7), next("a\u{300}\u{301}\u{302}\u{303}").?.len);
+}
+
+test "malformed UTF-8 and controls are visible, bounded and inert" {
+    for ([_]u21{ 0, 1, 7, 9, 10, 13, 27, 31, 127, 0x9b, 0x9d, 0x61c, 0x200e, 0x202a, 0x202e, 0x2069, 0xd800, 0xdfff, 0xfeff, 0xfdd0, 0x10ffff, 0x110000, 0x1fffff }) |cp| {
+        try std.testing.expectEqual(@as(u21, replacement), scalar(cp));
+        try std.testing.expectEqual(@as(u21, replacement), continuation(cp));
+    }
+    try std.testing.expectEqual(@as(u21, replacement), scalar(joiner));
+    try std.testing.expectEqual(@as(u21, joiner), continuation(joiner));
+    for ([_][]const u8{ "\x80", "\xc0\xaf", "\xe2", "\xf0\x9f", "\xed\xa0\x80", "\xf4\x90\x80\x80", "\xff", "\xc2A" }) |str| {
+        const invalid = next(str).?;
+        try std.testing.expectEqual(@as(u21, replacement), invalid.cp);
+        try std.testing.expectEqual(@as(usize, 1), invalid.len);
+    }
+    try std.testing.expectEqual(@as(usize, 3), width("A\u{9b}B"));
+    try std.testing.expectEqual(@as(u21, replacement), next("\u{202e}").?.cp);
+    try std.testing.expectEqual(@as(usize, 1), next("a\u{202e}").?.len);
+    try std.testing.expectEqual(@as(usize, 4), width("\x1b[2J"));
+}
+
+test "all two-byte inputs advance and keep valid glyph invariants" {
+    for (0..65536) |i| {
+        const bytes = [_]u8{ @truncate(i >> 8), @truncate(i) };
+        const g = next(&bytes).?;
+        try std.testing.expect(g.len >= 1 and g.len <= 2);
+        try std.testing.expect(g.width == 1 or g.width == 2);
+        try std.testing.expect(std.unicode.utf8ValidCodepoint(g.cp));
+        try std.testing.expect(g.cp >= 0x20 and (g.cp < 0x7f or g.cp > 0x9f));
+    }
+}
+
+test "intervals sorted and disjoint" {
+    for ([_][]const Interval{ &wide, &marks }) |table| {
+        var last: u21 = 0;
+        for (table) |range| {
+            try std.testing.expect(last < range[0] and range[0] <= range[1]);
+            last = range[1];
+        }
+    }
+}
+
+test "halfwidth voiced kana are two cells and one editing unit" {
+    const expect = std.testing.expect;
+    try expect(width("ｶﾞﾊﾟｳﾞｫ") == 7);
+    for ([_][]const u8{ "ｶﾞ", "ﾊﾟ", "ｳﾞ", "ﾜﾞ" }) |pair| {
+        const g = next(pair).?;
+        try expect(g.len == pair.len and g.width == 2);
+        try expect(previous(pair) == 0);
+        try expect(snap(pair, 3, false) == 0);
+        try expect(snap(pair, 3, true) == pair.len);
+    }
+    try expect(next("Aﾞ").?.len == 1 and width("ﾞ") == 1);
+}
+
+test "reverse movement and snapping match forward iteration at every byte" {
+    const parts = [_][]const u8{
+        "a",            "e\u{301}",                  "🇯",     "🇵",                       "🇨",
+        "\u{200d}",     "💻",                      "🧑",     "🏿",                       "❤️",
+        "\u{fe0f}",     "#️⃣",                   "か",      "ｶ",                        "ﾞ",
+        "葛\u{e0100}", "👩‍👩‍👧‍👧", "\u{3099}", "\t",                         "\x80",
+        "\u{301}" ** 5, "\xff",                      "\xc2",     "👨🏽‍🤝‍👨🏻",
+    };
+    var prng = std.Random.DefaultPrng.init(4241592);
+    const rand = prng.random();
+    var buf: [160]u8 = undefined;
+    for (0..40) |_| {
+        var n: usize = 0;
+        while (true) {
+            const part = parts[rand.uintLessThan(usize, parts.len)];
+            if (part.len > buf.len - n) break;
+            @memcpy(buf[n..][0..part.len], part);
+            n += part.len;
+        }
+        const str = buf[0..n];
+        var i: usize = 0;
+        while (next(str[i..])) |g| {
+            const end = i + g.len;
+            try std.testing.expectEqual(i, previous(str[0..end]));
+            for (i..end) |at| {
+                try std.testing.expectEqual(i, snap(str, at, false));
+                try std.testing.expectEqual(if (at == i) i else end, snap(str, at, true));
+            }
+            i = end;
+        }
+    }
+}

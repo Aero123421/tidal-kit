@@ -1,0 +1,131 @@
+name: Tidal checks
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: tidal-checks-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+env:
+  PYTHONUTF8: '1'
+  PIP_DISABLE_PIP_VERSION_CHECK: '1'
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            target: linux-x64
+          - os: ubuntu-24.04-arm
+            target: linux-arm64
+          - os: macos-15
+            target: macos-arm64
+          - os: windows-2025
+            target: windows-x64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: "python -m pip install --only-binary=:all: ziglang==0.14.1"
+      - run: python -m ziglang build test test-apps --summary all
+      - run: python -m ziglang build test test-apps native apps wasm pixels studio-web -Doptimize=ReleaseSafe --summary all
+      - run: python tools/verify.py --build zig-out --expect-host ${{ matrix.target }}
+      - run: python tests/compat.py
+      - run: python tests/platform_console.py
+      - run: python tests/compat_wheel.py
+      - run: python -m ziglang build -Doptimize=ReleaseSafe
+        working-directory: starter
+      - run: python tests/local_agents_test.py
+      - run: python -m ziglang build bench -Doptimize=ReleaseSafe
+      - run: python -m ziglang build soak -Doptimize=ReleaseSafe -- 15
+      - name: POSIX terminal, native, Python and Wasm parity
+        if: runner.os != 'Windows'
+        run: |
+          sh tests/check.sh
+          sh tests/pixel_smoke.sh
+          python tests/review.py
+          python tests/session_view.py
+          python tests/studio.py zig-out/bin/studio -v
+          python tests/platform_images.py
+      - name: Windows C clients with import libraries and DLLs
+        if: runner.os == 'Windows'
+        run: |
+          python tests/link_clients.py --target windows-x64 --prefix zig-out --run --report windows-c-clients.json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-Content -LiteralPath windows-c-clients.json
+      - name: Windows native and Wasm parity
+        if: runner.os == 'Windows'
+        run: python tests/parity.py
+      - name: Windows Node integration
+        if: runner.os == 'Windows'
+        working-directory: bindings/js
+        run: node --test
+      - name: Linux release build and packaged assets
+        if: matrix.target == 'linux-x64'
+        run: |
+          python -m ziglang build docs
+          cmp zig-out/lib/tidal.wasm bindings/js/tidal.wasm
+          cmp zig-out/lib/pixel.wasm bindings/js/pixel.wasm
+          python playground/studio.py --verify
+          python playground/build.py
+          python playground/session.py
+          git diff --exit-code -- TidalKit.html TidalSession.html
+          python -m ziglang build apps native pixels -Doptimize=ReleaseSafe -Dtarget=x86_64-linux-gnu --prefix dist/linux-x64
+          python tools/verify.py --build dist/linux-x64 --expect-host linux-x64
+          python tests/integration.py -v
+          python tests/studio.py -v
+          python tests/idle.py
+          python tools/zig_package.py
+          python tests/zig_package.py
+          python tests/go_consumer.py
+          python -m ziglang build apps native pixels -Doptimize=ReleaseSafe -Dtarget=aarch64-linux-gnu --prefix dist/linux-arm64
+          python bindings/python/build_wheels.py --target linux-arm64
+      - name: Rust and cgo on Linux
+        if: runner.os == 'Linux'
+        run: |
+          export LD_LIBRARY_PATH="$PWD/zig-out/lib"
+          export TIDAL_LIB_DIR="$LD_LIBRARY_PATH"
+          cargo test --manifest-path bindings/rust/Cargo.toml --locked --offline --release
+          cd bindings/go
+          go test -race ./...
+          GOEXPERIMENT=cgocheck2 go test ./...
+          go vet ./...
+  javascript:
+    strategy:
+      fail-fast: false
+      matrix:
+        node: ['20', '22', '24']
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+      - run: |
+          npm test --prefix bindings/js
+          python3 tests/review.py
+          python3 tests/session_view.py
+          python3 tests/node_terminal.py
+          for dir in bindings/react bindings/solid; do
+            npm ci --prefix "$dir" --ignore-scripts
+            npm run check --prefix "$dir"
+            npm test --prefix "$dir"
+          done
+          (cd bindings/react && python3 test-session.py)
+          sh tests/packages.sh
+          python3 bench/review_wire.py
+          node bench/session.mjs --seconds 3

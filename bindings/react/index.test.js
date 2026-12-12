@@ -1,0 +1,245 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { createElement as h, Fragment, useEffect, useState } from "react";
+import { Tidal } from "tidal-kit";
+import { SessionView } from "tidal-kit/session";
+import { ImageDeck } from "tidal-kit/attachments";
+import {
+  createRoot, render, Box, View, Text, Row, Column, Progress, Spacer, Grid, Button, Stack, Modal,
+  Spinner, VirtualList, useInput, useKey, useSize, useApp,
+} from "tidal-kit-react";
+
+const key = code => ({ type: "key", code, text: "", alt: false, ctrl: false, shift: false });
+const decoder = new TextDecoder();
+
+async function harness(t, controls = {}) {
+  const ui = await Tidal.create(40, 10);
+  const root = createRoot(ui, controls);
+  t.after(() => {
+    try { root.unmount(); } finally { ui.destroy(); }
+  });
+  function snapshot() {
+    ui.invalidate();
+    return decoder.decode(ui.render()).replace(/\x1b\[[0-9;]*[Hm]/g, "");
+  }
+  return { ui, root, snapshot };
+}
+
+test("React state, keyboard updates, lifecycle cleanup and empty ANSI diffs", async t => {
+  let stopped = 0, mounts = 0;
+  const { ui, root, snapshot } = await harness(t, { stop: () => stopped++ });
+  function App() {
+    const [n, set] = useState(0);
+    const { stop } = useApp();
+    useEffect(() => { mounts++; return () => { mounts--; }; }, []);
+    useKey(k => { if (k.code === "enter") set(n + 1); else stop(); });
+    return h(Box, { paddingX: 1 }, h(Row, { height: 1 },
+      h(Text, {}, "潮位 ", n), h(Spacer), h(Text, {}, "meters")),
+      h(Progress, { value: n / 5, fg: 0xffccee }));
+  }
+  root.render(h(App));
+  assert.equal(mounts, 1);
+  assert.match(snapshot(), /潮位 0 +meters/);
+  root.dispatch(key("enter"));
+  root.dispatch(key("enter"));
+  root.draw();
+  assert.match(snapshot(), /潮位 2 +meters/);
+  assert.equal(ui.render().length, 0);
+  root.dispatch(key("escape"));
+  assert.equal(stopped, 1);
+  root.unmount();
+  assert.equal(mounts, 0);
+  assert.throws(() => root.draw(), /unmounted/);
+  assert.equal(ui.measure("海"), 2);
+});
+
+test("stable keyed order and conditional siblings", async t => {
+  const { root, snapshot } = await harness(t);
+  const tree = keys => h(Fragment, {}, ...keys.map(k => h(Text, { key: k }, k)));
+  root.render(tree(["a", "b", "c"]));
+  assert.match(snapshot(), /a +b +c/);
+  root.render(tree(["c", "a", "x", "b"]));
+  assert.match(snapshot(), /c +a +x +b/);
+  root.render(tree(["b", "a"]));
+  assert.match(snapshot(), /b +a/);
+  root.render(null);
+  assert.equal(snapshot().trim(), "");
+});
+
+test("time and size hooks with a deterministic clock", async t => {
+  const { ui, root, snapshot } = await harness(t);
+  function Probe() {
+    const { width } = useSize();
+    return h(Row, {}, h(Spinner, { interval: 100 }), h(Text, {}, width));
+  }
+  root.render(h(Probe));
+  assert.match(snapshot(), /⠋40/);
+  ui.resize(32, 5);
+  root.draw({ time: .26, delta: .26 });
+  assert.match(snapshot(), /⠹32/);
+  root.draw({ time: .26, delta: 0 });
+  assert.equal(ui.render().length, 0);
+  root.render(h(Spinner, { variant: "wave", active: false }));
+  root.draw({ time: 1.5, delta: 0 });
+  assert.match(snapshot(), /▁/);
+});
+
+test("million-item list creates visible children only", async t => {
+  const { root, snapshot } = await harness(t);
+  const seen = [];
+  root.render(h(VirtualList, {
+    itemCount: 1_000_000, rows: 150, start: 999_987,
+    renderItem: i => { seen.push(i); return h(Text, {}, i); },
+  }));
+  assert.equal(seen.length, 10);
+  assert.equal(seen[9], 999_996);
+  assert.match(snapshot(), /999987/);
+});
+
+test("focus isolates modal events and restores previous button", async t => {
+  const { root, snapshot } = await harness(t);
+  const taps = [];
+  function App() {
+    const [dialog, set] = useState(false);
+    useKey(e => taps.push(e.code));
+    return h(Stack, {},
+      h(Grid, { columns: 2, rowHeight: 1 },
+        h(Button, { id: "a", onActivate: () => taps.push("a") }, "First"),
+        h(Button, { id: "b", onActivate: () => set(true) }, "Open")),
+      dialog && h(Modal, { id: "pop", height: 4, width: 16, onDismiss: () => set(false) },
+        h(Button, { id: "c", onActivate: () => taps.push("c") }, "Inside")));
+  }
+  root.render(h(App));
+  root.dispatch(key("tab"));
+  root.dispatch(key("enter"));
+  root.dispatch(key("enter")); // No action on a dialog that has not been painted.
+  root.draw();
+  assert.match(snapshot(), /Inside/);
+  assert.deepEqual(taps, []);
+  root.dispatch(key("left"));
+  root.dispatch(key("enter"));
+  root.dispatch(key("escape"));
+  root.dispatch(key("enter")); // Cannot reopen through a closing dialog.
+  root.draw();
+  assert.doesNotMatch(snapshot(), /Inside/);
+  root.dispatch(key("enter")); // Focus returned to Open.
+  root.draw();
+  assert.match(snapshot(), /Inside/);
+  assert.deepEqual(taps, ["c"]);
+  root.dispatch(key("escape"));
+  const press = { type: "mouse", kind: "press", button: "left", x: 2, y: 0 };
+  root.dispatch(press);
+  assert.deepEqual(taps, ["c"]);
+  root.draw();
+  root.dispatch(press);
+  assert.deepEqual(taps, ["c", "a"]);
+});
+
+test("paste is a data event and terminal controls are replaced", async t => {
+  const { root, snapshot } = await harness(t);
+  function App() {
+    const [value, set] = useState("");
+    useInput(e => { if (e.type === "paste") set(e.text); });
+    return h(Column, {}, h(Text, {}, value));
+  }
+  root.render(h(App));
+  root.dispatch({ type: "paste", text: "q\x1b]Hi\x07", truncated: false });
+  root.draw();
+  assert.match(snapshot(), /q�\]Hi�/);
+});
+
+test("async state commits request redraw", async t => {
+  let redraw;
+  const requested = new Promise(resolve => { redraw = resolve; });
+  const { root, snapshot } = await harness(t, { redraw });
+  let setValue;
+  function App() {
+    const [value, update] = useState("first");
+    setValue = update;
+    return h(Text, {}, value);
+  }
+  root.render(h(App));
+  setValue("second");
+  await requested;
+  root.draw();
+  assert.match(snapshot(), /second/);
+});
+
+test("reports uncaught component errors to the caller", async t => {
+  const { root } = await harness(t);
+  function Broken() { throw new Error("component failed"); }
+  assert.throws(() => root.render(h(Broken)), /component failed/);
+});
+
+test("raw HTML elements are rejected", async t => {
+  const { root } = await harness(t);
+  assert.throws(() => root.render(h("div", {}, "Hello")), /Tidal Kit component/);
+});
+
+test("gradient uses whole glyphs, with an exact first and last color", async t => {
+  const { root, ui } = await harness(t);
+  root.render(h(Text, { gradient: [0xff0000, 0x0000ff] }, "海e\u0301"));
+  const frame = decoder.decode(ui.render());
+  assert.ok(frame.includes("38;2;255;0;0"));
+  assert.ok(frame.includes("38;2;0;0;255"));
+  assert.ok(frame.includes("e\u0301"));
+});
+
+test("a disabled foreground prevents click, keyboard and Tab access to Run", async t => {
+  const { root, snapshot } = await harness(t);
+  let ran = 0;
+  root.render(h(Stack, {},
+    h(Button, { id: "run", onActivate: () => ran++ }, "Run job"),
+    h(Button, { id: "wait", disabled: true }, "Waiting")));
+  const frame = snapshot();
+  assert.match(frame, /Waiting/);
+  assert.doesNotMatch(frame, /Run job/);
+  root.dispatch({ type: "mouse", kind: "press", button: "left", x: 18, y: 4 });
+  root.dispatch(key("enter"));
+  root.dispatch(key("tab"));
+  root.dispatch({ ...key("char"), text: " " });
+  assert.equal(ran, 0);
+});
+
+test("View embeds SessionView and reserves one Kitty placement per real frame", async t => {
+  const { ui, root, snapshot } = await harness(t);
+  ui.resize(120, 18);
+  const deck = await ImageDeck.create({ mode: "kitty", maxVisible: 1 });
+  t.after(() => deck.destroy());
+  deck.putRGB("1", 1, 1, Uint8Array.of(10, 140, 200));
+  const session = new SessionView(undefined, { deck });
+  session.transcript.push({ text: "embedded session", image: 1 });
+  const tree = h(Column, {}, h(Text, {}, "Header"), h(View, { painter: session, id: "log" }));
+  deck.begin();
+  root.render(tree);
+  deck.prepare(ui);
+  assert.match(snapshot(), /Header.*embedded session/);
+  let sent = false;
+  const stats = await deck.present(async () => {
+    if (sent) return;
+    sent = true;
+    root.dispatch(key("home"));
+    assert.equal(session.following, false);
+    root.dispatch(key("end")); // Painting here would fail with ImageDeck busy.
+  });
+  assert.ok(sent && stats.sent > 0);
+  assert.ok(session.following);
+  for (let i = 0; i < 2; i++) {
+    deck.begin();
+    root.draw();
+    deck.prepare(ui);
+    ui.render();
+    const next = await deck.present(async () => {});
+    assert.equal(next.deleted, 0);
+    assert.equal(next.sent, 0);
+  }
+  deck.begin();
+  root.render(null);
+  deck.prepare(ui);
+  ui.render();
+  assert.ok((await deck.present(async () => {})).deleted > 0);
+});
+
+test("a pre-aborted render never mounts the React component", async () => {
+  await render(h(() => assert.fail()), { signal: AbortSignal.abort(), interruptPaste: true });
+});
