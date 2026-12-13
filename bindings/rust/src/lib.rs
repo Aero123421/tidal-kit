@@ -199,6 +199,32 @@ pub enum Mode {
     Mono = 2,
 }
 
+/// How [Tidal::measure_image] determined the target size for this frame.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PaneKind {
+    /// Cell rendering, including monochrome screens and headless tests.
+    Cells,
+    /// A graphics pane estimated at 8 × 16 pixels per cell.
+    Estimated,
+    /// A graphics pane sized from the terminal's reported pixel dimensions.
+    Measured,
+}
+
+/// Pixel dimensions for the visible part of an image pane. Use the raster
+/// dimensions for allocation. The target dimensions can be much larger.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ImageMetrics {
+    /// Target width in pixels.
+    pub width: u32,
+    /// Target height in pixels.
+    pub height: u32,
+    /// Recommended source width for a generated bitmap.
+    pub raster_width: u32,
+    /// Recommended source height for a generated bitmap.
+    pub raster_height: u32,
+    pub kind: PaneKind,
+}
+
 /// Scaling inside a cell rectangle after clipping it to the screen.
 #[repr(u32)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -340,6 +366,48 @@ impl Tidal {
         // SAFETY: only scalar values and the exclusively held handle are passed.
         unsafe { ffi::tidal_clear(self.ctx.as_ptr(), bg) }
     }
+    /// Measure an image pane after clipping, or return None if nothing is visible.
+    /// Query just before drawing in [App::draw]. This leaves the frame untouched.
+    ///
+    /// Cell output uses a nominal 8 × 16 target and 4 × 8 source samples per cell.
+    /// Graphics output starts at the target resolution. In both cases the
+    /// recommended raster preserves the aspect ratio within 4096 pixels per
+    /// axis and 1,048,576 pixels total. Use [ImageFit::Stretch] to fill the pane.
+    /// The final presentation can still fall back to cells.
+    ///
+    /// ```
+    /// use tidal_kit::{PaneKind, Rect, Tidal};
+    /// let ui = Tidal::new(12, 6)?;
+    /// let pane = ui.measure_image(Rect::new(2, 1, 11, 3)).unwrap();
+    /// assert_eq!(pane.kind, PaneKind::Cells);
+    /// assert_eq!((pane.width, pane.height), (80, 48));
+    /// assert_eq!((pane.raster_width, pane.raster_height), (40, 24));
+    /// # Ok::<(), tidal_kit::Error>(())
+    /// ```
+    pub fn measure_image(&self, area: Rect) -> Option<ImageMetrics> {
+        let mut m = ffi::ImageMetrics::default();
+        // SAFETY: this query only reads the live context. The separate native
+        // output lives through the call and neither pointer is retained.
+        let ok = unsafe {
+            ffi::tidal_measure_image(self.ctx.as_ptr(), area.x, area.y, area.w, area.h, &mut m)
+        };
+        if ok != 1 {
+            return None;
+        }
+        Some(ImageMetrics {
+            width: m.width,
+            height: m.height,
+            raster_width: m.raster_width,
+            raster_height: m.raster_height,
+            kind: match m.kind {
+                0 => PaneKind::Cells,
+                1 => PaneKind::Estimated,
+                2 => PaneKind::Measured,
+                _ => return None,
+            },
+        })
+    }
+
     /// Place tightly packed RGB24 bytes in a cell rectangle without terminal I/O.
     /// In [App::draw], [App::image_protocol] can opt into native image panes.
     /// The input is borrowed only during this call. Standalone [Self::render]

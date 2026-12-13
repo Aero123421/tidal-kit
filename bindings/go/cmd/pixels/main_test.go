@@ -12,12 +12,8 @@ import (
 )
 
 func TestTideChart(t *testing.T) {
-	p, err := tidal.NewPixelSurface(width, height)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer p.Close()
-	c := chart{p: p}
+	var c chart
+	defer c.close()
 	var text, file bytes.Buffer
 	if err := c.snapshot(&text); err != nil {
 		t.Fatal(err)
@@ -25,7 +21,10 @@ func TestTideChart(t *testing.T) {
 	if !bytes.Contains(text.Bytes(), []byte("Simulated tide     00:00")) || bytes.Contains(text.Bytes(), []byte{27}) || text.Len() != rows*(columns+1) {
 		t.Fatalf("snapshot %q", text.String())
 	}
-	if err := writePNG(p, &file); err != nil {
+	if err := c.paintExport(); err != nil {
+		t.Fatal(err)
+	}
+	if err := writePNG(c.p, &file); err != nil {
 		t.Fatal(err)
 	}
 	img, err := png.Decode(&file)
@@ -68,12 +67,8 @@ func TestChartHeaderFits(t *testing.T) {
 }
 
 func TestChartPaneLayout(t *testing.T) {
-	p, err := tidal.NewPixelSurface(width, height)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer p.Close()
-	c := chart{p: p, hour: 9, images: tidal.ImagesAuto, mono: true}
+	c := chart{hour: 9, images: tidal.ImagesAuto, mono: true}
+	defer c.close()
 	s, err := tidal.NewTestScreen(&c, 1, 1, tidal.Options{})
 	if err != nil {
 		t.Fatal(err)
@@ -91,6 +86,9 @@ func TestChartPaneLayout(t *testing.T) {
 		}
 		if _, drew, err := s.Step(0); err != nil || !drew {
 			t.Fatal(drew, err)
+		}
+		if size.h == 1 && c.p != nil {
+			t.Fatal("allocated a hidden chart")
 		}
 		text, err := s.Snapshot()
 		if err != nil {
@@ -114,6 +112,74 @@ func TestChartPaneLayout(t *testing.T) {
 		}
 		if size.lastTick == "" && strings.Contains(lines[size.h-1], "21:00") {
 			t.Fatal(text)
+		}
+	}
+}
+
+func TestChartResizesAndReusesRaster(t *testing.T) {
+	c := chart{hour: 9}
+	defer c.close()
+	s, err := tidal.New(57, 16)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if err := c.Draw(s); err != nil {
+		t.Fatal(err)
+	}
+	if w, h := c.p.Size(); w != 228 || h != 112 {
+		t.Fatal("unexpected 57×16 pane", w, h)
+	}
+	original := c.p
+	for _, r := range []tidal.Rect{{Width: 57, Height: 14}, {Width: 30, Height: 6}, {Width: 1, Height: 1}, {Width: 80, Height: 1000}} {
+		size, ok, err := s.MeasureImage(r)
+		if err != nil || !ok {
+			t.Fatal(r, ok, err)
+		}
+		if err := c.drawPane(s, r); err != nil {
+			t.Fatal(err)
+		}
+		if w, h := c.p.Size(); c.p != original || w != size.RasterWidth || h != size.RasterHeight {
+			t.Fatal(r, w, h, size)
+		}
+	}
+}
+
+func TestPaneMarkerFits(t *testing.T) {
+	for _, size := range [][2]int{{120, 72}, {228, 112}, {456, 224}, {684, 210}, {456, 532}, {2048, 512}} {
+		w, h := size[0], size[1]
+		style := paneStyle(w, h)
+		if style.grid < 1 || style.cursor < style.grid || style.radius < style.cursor {
+			t.Fatal(size, style)
+		}
+		for hour := 0; hour < 24; hour++ {
+			x := hourX(hour, w)
+			y := style.baseline - style.perMeter*float32(tide(float64(hour)))
+			if x < style.radius || x+style.radius > float32(w) || y < style.radius || y+style.radius > float32(h) {
+				t.Fatalf("%dx%d: clipped marker at hour %d", w, h, hour)
+			}
+		}
+	}
+}
+
+func BenchmarkChartPane(b *testing.B) {
+	var c chart
+	defer c.close()
+	s, err := tidal.New(57, 16)
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer s.Close()
+	pane := tidal.Rect{Y: 1, Width: 57, Height: 14}
+	if err := c.drawPane(s, pane); err != nil {
+		b.Fatal(err)
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		c.hour = i % 24
+		if err := c.drawPane(s, pane); err != nil {
+			b.Fatal(err)
 		}
 	}
 }

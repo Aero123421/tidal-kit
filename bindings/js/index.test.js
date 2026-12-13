@@ -402,6 +402,52 @@ test("AbortSignal cancels active sessions and closes image placement before rest
   assert.equal(host.eventNames().length + host.stdout.eventNames().length + host.stdin.eventNames().length, 0);
 });
 
+test("measureImage clips to live screens and nested panes without committing a frame", async t => {
+  const ui = await screen(t, 12, 6);
+  const bounds = { x: 2, y: 1, width: 11, height: 3 };
+  const pane = ui.region({ x: 1, y: 1, width: 9, height: 4 }).region({ x: 2, y: 1 });
+  const small = { width: 16, height: 16, rasterWidth: 8, rasterHeight: 8, kind: "cells" };
+  ui.text(0, 0, "ready");
+  const saved = ui.measureImage(bounds);
+  assert.match(utf8.decode(ui.render()), /ready/);
+  assert.deepEqual(pane.measureImage(), {
+    width: 56, height: 48, rasterWidth: 28, rasterHeight: 24, kind: "cells",
+  });
+  assert.deepEqual(pane.measureImage({ x: 5, y: 2, width: 50 }), small);
+  assert.equal(pane.measureImage({ x: 7 }), null);
+  assert.equal(ui.measureImage({ y: 6 }), null);
+  assert.equal(ui.measureImage({ width: 0 }), null);
+  for (const target of [ui, pane]) {
+    assert.throws(() => target.measureImage("full"), TypeError);
+    assert.throws(() => target.measureImage({ width: "5" }), RangeError);
+    assert.throws(() => target.measureImage({ y: -1 }), RangeError);
+  }
+  assert.equal(ui.render().length, 0);
+  ui.measure("字".repeat(5000));
+  ui.resize(5, 3);
+  ui.setMode("mono");
+  assert.deepEqual(pane.measureImage(), small);
+  ui.resize(3, 2);
+  assert.equal(pane.measureImage(), null);
+  ui.destroy();
+  assert.throws(() => pane.measureImage(), /closed/);
+  assert.deepEqual(saved, { width: 80, height: 48, rasterWidth: 40, rasterHeight: 24, kind: "cells" });
+});
+
+test("image raster recommendations respect pixel and axis caps without shrinking the target", async t => {
+  const ui = await screen(t, 512, 256);
+  const square = ui.measureImage();
+  assert.equal(square.width, 4096);
+  assert.equal(square.height, 4096);
+  assert.equal(square.rasterWidth, square.rasterHeight);
+  assert.ok(square.rasterWidth > 0 && square.rasterWidth * square.rasterHeight <= 1048576);
+  ui.resize(8192, 1);
+  const strip = ui.measureImage();
+  assert.equal(strip.width, 65536);
+  assert.equal(strip.rasterWidth, 4096);
+  assert.equal(strip.rasterHeight, 1);
+});
+
 test("drawRGB fits after clipping, layers text and commits only changes", async t => {
   const ui = await screen(t, 5, 2);
   assert.equal(ui.supportsDrawRGB, true);

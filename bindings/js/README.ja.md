@@ -457,6 +457,27 @@ ui.batch([
 
 表示領域を画面内に切り詰めてから、既定の `fit: "contain"` で縦横比を保って全体を収めます。余白の色は `background`（既定は黒）で指定します。中央を切り抜く場合は `"cover"`、領域いっぱいに引き伸ばす場合は `"stretch"` を使います。既定の `mode: "quadrants"` は 1 セルを 4 分割し、2 色で近似します。動画には `"half"`、文字の濃淡で表示するには `"mono"` が使えます。画像の上に文字を重ねる場合は後から `ui.text` を呼んでください。
 
+### 描画領域に合わせて画像を生成する
+
+グラフなどを描く直前に `ui.measureImage(bounds)` を呼びます。領域内の座標には `pane.measureImage(localBounds)` を使います。引数を省略すると領域全体が対象です。表示できる範囲が空なら `null` が返ります。次の例では `pixels` を `await PixelSurface.create(1, 1)` で一度だけ作り、終了時に `pixels.destroy()` を呼びます。
+
+```js
+const plot = view((ui, bounds) => {
+  const pane = ui.region(bounds);
+  const size = pane.measureImage();
+  if (!size) return;
+  const { rasterWidth: w, rasterHeight: h } = size;
+  pixels.resize(w, h);
+  pixels.clear(0x121728)
+    .circle(w / 2, h / 2, Math.min(w, h) * 0.35, { color: 0x51e3c2 })
+    .drawTo(pane, { fit: "stretch", mode: "quadrants" });
+});
+```
+
+`width` と `height` は表示先の画素数です。画像の確保には `rasterWidth` と `rasterHeight` を使います。各辺は最大 4,096 画素、全体は最大 1,048,576 画素です。サイズが同じなら `resize` は何もしません。
+
+`kind` は描画時点の目標です。`"cells"` では 1 セルを 8 × 16 画素とみなし、画像には 4 × 8 画素を推奨します。Node の高解像度表示は `"estimated"` で、1 セルを 8 × 16 画素と推定します。`"measured"` は実測値を取得できる環境用です。後からメニューなどを重ねるとセル表示になることがあります。
+
 ### Node の高解像度画像
 
 `runApp({ images: "auto", draw })` では、ローカルの Kitty と Ghostty で `ui.drawRGB` と `pixels.drawTo` の画像を高解像度で表示します。毎フレーム、通常の描画順で呼び出してください。変更したタイルだけを転送し、描画しなくなった画像を自動で削除します。

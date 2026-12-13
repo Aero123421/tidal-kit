@@ -53,7 +53,7 @@ with Tidal(48, 6, mode=Mode.RGB) as ui:
 
 ## 対話型アプリを実行する
 
-端末で `python3 bindings/python/preview.py -i` を実行します。PNG のパスも指定できます。**f** キーかクリックで画像の収め方を切り替え、カラー表示では **m** でセル描画方式を変更します。**q** で終了します。以下を `counter.py` として保存すると、端末では対話操作、リダイレクト時にはプレーンテキスト出力を試せます。
+端末で `python3 bindings/python/preview.py -i` を実行します。PNG のパスも指定できます。**f** キーかクリックで画像の収め方を切り替え、カラー表示では **m** で最下行に示された次の表示方式に切り替えます。**q** で終了します。以下を `counter.py` として保存すると、端末では対話操作、リダイレクト時にはプレーンテキスト出力を試せます。
 
 ```python
 import sys
@@ -104,8 +104,43 @@ python3 bindings/python/preview.py -i --images=cells
 - 標準入力か標準出力をリダイレクトした場合、`preview.py -i` は制御端末を使ってセル表示します。
 - auto は環境変数からローカルの Kitty または Ghostty を判定します。端末への問い合わせは行いません。SSH、端末マルチプレクサ、空でない `NO_COLOR`、インライン表示、制御端末の利用時や、画像表示機能がない旧版のアプリ用ライブラリではセル表示に切り替えます。
 - `images="kitty"` または `--images=kitty` は Kitty Graphics 対応を確認した端末でのみ指定してください。標準入出力を使う全画面表示が必要です。モノクロ画面や `mode="mono"` を指定した画像では常にセルを使います。
-- 再描画のたびに画像を含む画面全体を描きます。重ならない画像を 8 枚まで高解像度で表示できます。画像に後から文字やメニューを重ねた場合、その画像はセル描画になり、手前の内容が見えます。上限を超えた分もセル描画です。プレビューでは **m** で mono を選ぶと、画像対応端末でも ASCII 表示を確認できます。
+- 再描画のたびに画像を含む画面全体を描きます。重ならない画像を 8 枚まで高解像度で表示できます。画像に後から文字やメニューを重ねた場合、その画像はセル描画になり、手前の内容が見えます。上限を超えた分もセル描画です。プレビューにはそのフレームの描画先を表示します。**m** を押すと画像表示時はピクセルとモノクロの 2 通り、セル表示時は四分割、上下分割、モノクロの 3 通りを順に切り替えます。モノクロ端末では **m** は表示されません。
 - 描画に必要なデータは呼び出し中にコピーします。次の描画から外れた画像は自動で削除し、終了時に残りの画像を消します。`ui.snapshot()` と `ui.render()` はそのフレームの未表示画像をセルに変換し、Kitty コマンドを出力しません。対話中の表示は `App` に任せてください。
+
+### 生成する画像の大きさを決める
+
+描画の直前に `ui.measure_image(x=0, y=0, width=None, height=None)` を呼びます。`draw_rgb` と同じセル領域を画面の範囲内に切り取り、空なら `None` を返します。計測にはコアライブラリだけが必要です。フレーム間で `PixelSurface` を再利用し、**raster_width** と **raster_height** に合わせてサイズを変更します。
+
+```python
+from tidal import PixelSurface, Tidal
+
+with PixelSurface(1, 1) as chart:
+    def draw(ui):
+        ui.clear()
+        ui.text(0, 0, "Backup  67%")
+        pane = (0, 1, ui.width, ui.height - 1)
+        target = ui.measure_image(*pane)
+        if target is None:
+            return
+        w, h = target.raster_width, target.raster_height
+        if (chart.width, chart.height) != (w, h):
+            chart.resize(w, h)
+        chart.clear(0x10243A)
+        chart.rect(0, 0, w * 0.67, h, 0x6BEBD2)
+        chart.draw_to(ui, *pane, fit="stretch")
+
+    with Tidal(24, 3, mode="mono") as ui:
+        draw(ui)
+        print(ui.snapshot())
+```
+
+`ImageMetrics` の `width` と `height` は描画先のピクセル数です。`kind` で算出方法が分かります。
+
+- `"measured"` は端末から取得したピクセル数を使います。
+- `"estimated"` はピクセル表示の 1 セルを 8 × 16 ピクセルと見積もります。
+- `"cells"` はセル表示で、端末なしのテストやモノクロ表示も含みます。描画先は 1 セル 8 × 16 ピクセル、推奨する画像は 1 セル 4 × 8 サンプルを基準にします。
+
+推奨サイズは各辺 4096 ピクセル以内、合計 1,048,576 ピクセル以内です。描画先はこれより大きい場合があります。計測はフレームを変更せず、画像の配置枠も予約しません。部品の重なり、モノクロ画像、メモリ不足などでセル表示になることがあります。この機能がない旧版ライブラリでは `NotImplementedError` が発生します。
 
 ## 候補を絞り込み、下書きを編集する
 

@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 import tidal
 
-from tidal import (Action, App, Attr, Batch, Decoder, FocusEvent, KeyEvent, Mode,
+from tidal import (Action, App, Attr, Batch, Decoder, FocusEvent, ImageMetrics, KeyEvent, Mode,
                    MouseEvent, PasteEvent, PixelSurface, PngError, PngStatus, Tidal,
                    TextArea, TextAreaState, Picker, CommandPalette, Command, Edit,
                    Choice, VirtualList, TestScreen, Theme, Focus, Region, Route, Split, SplitLayout)
@@ -437,7 +437,8 @@ class TestCellImages(unittest.TestCase):
                 self.library = cdll(path)
 
             def __getattr__(self, name):
-                if name in ("tidal_draw_rgb", "tidal_pixels_load_png_status", "tidal_split_layout"):
+                if name in ("tidal_draw_rgb", "tidal_measure_image", "tidal_pixels_load_png_status",
+                            "tidal_split_layout"):
                     raise AttributeError(name)
                 return getattr(self.library, name)
 
@@ -454,10 +455,45 @@ class TestCellImages(unittest.TestCase):
                     p.load_png(png, allow_tall=True)
                 with self.assertRaises(RuntimeError):
                     p.draw_to(ui)
+                with self.assertRaisesRegex(NotImplementedError, "image measurements"):
+                    ui.measure_image()
                 with self.assertRaisesRegex(RuntimeError, "Rebuild Tidal for split"):
                     Split()
                 self.assertEqual(ui.snapshot(), "OK")
 
+
+    def test_measure_image_is_clipped_and_read_only(self):
+        with patch("tidal._load_pixels", side_effect=AssertionError), Tidal(12, 6) as ui:
+            ui.text(0, 0, "pending")
+            pane = ui.measure_image(2, 1, 11, 3)
+            self.assertEqual(pane, ImageMetrics(80, 48, 40, 24, "cells"))
+            self.assertIn(b"pending", ui.render())
+            self.assertEqual(ui.measure_image(x=2, y=3), pane)
+            for area in ((12, 0), (0, 6), (1, 1, 0, 5), (2, 2, 1, 0)):
+                self.assertIsNone(ui.measure_image(*area))
+            for area in ((True,), ("1",), (1, None), (1, 2, 1.5)):
+                with self.assertRaises(TypeError):
+                    ui.measure_image(*area)
+            for area in ((-1,), (1, 2, -3), (0, 0, 3, 2**32)):
+                with self.assertRaises(ValueError):
+                    ui.measure_image(*area)
+            self.assertEqual(ui.render(), b"")
+            ui.resize(6, 2)
+            self.assertEqual(ui.measure_image(2, 1, 11, 3), ImageMetrics(32, 16, 16, 8, "cells"))
+            with ThreadPoolExecutor(1) as pool:
+                with self.assertRaises(RuntimeError):
+                    pool.submit(ui.measure_image).result()
+        self.assertEqual(pane.raster_width, 40)
+        with self.assertRaises(RuntimeError):
+            ui.measure_image()
+
+    def test_measure_image_bounds_generated_bitmaps(self):
+        with Tidal(8192, 1, mode=Mode.MONO) as ui:
+            self.assertEqual(ui.measure_image(), ImageMetrics(65536, 16, 4096, 1, "cells"))
+            ui.resize(256, 512)
+            size = ui.measure_image()
+            self.assertEqual(size, ImageMetrics(2048, 8192, 512, 2048, "cells"))
+            self.assertEqual(size.raster_width * size.raster_height, 1048576)
 
     def test_raw_rgb_without_pixels(self):
         with patch("tidal._load_pixels", side_effect=AssertionError), Tidal(4, 2) as ui:

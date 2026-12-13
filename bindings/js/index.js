@@ -23,6 +23,12 @@ function uint(n, name, max = 0x7fffffff) {
 const rgb = n => uint(n, "color", 0xffffff);
 const flags = n => uint(n, "attrs", 63);
 
+function imageBounds(bounds = {}) {
+  if (!bounds || typeof bounds !== "object" || Array.isArray(bounds))
+    throw new TypeError("Expected image bounds");
+  return bounds;
+}
+
 function checkSize(w, h) {
   if (!uint(w, "width", 8192) || !uint(h, "height", 8192) || w * h > MAX)
     throw new RangeError("Expected a nonempty grid with at most 1,048,576 cells");
@@ -175,6 +181,25 @@ export class Tidal {
     if (!Number.isFinite(value)) throw new RangeError("Expected a finite fraction");
     this.#wasm.tidal_progress(this.#ptr, uint(x,"x"), uint(y,"y"), uint(width,"width"),
       Math.round(Math.max(0, Math.min(1, value)) * 1000), rgb(fg), rgb(bg));
+  }
+
+  measureImage(bounds) {
+    const { x = 0, y = 0, width = this.width, height = this.height } = imageBounds(bounds);
+    this.#open();
+    const w = this.#wasm;
+    if (!w.tidal_measure_image) throw new Error("measureImage requires a matching tidal.wasm");
+    uint(x, "x"); uint(y, "y"); uint(width, "width"); uint(height, "height");
+    // Five aligned u32s. Copy out before another draw can reuse the buffer.
+    if (!this.#reserve(20 + 3)) throw new Error("Tidal image metrics allocation failed");
+    const ptr = Math.ceil(this.#scratch / 4) * 4;
+    if (!w.tidal_measure_image(this.#ptr, x, y, width, height, ptr)) return null;
+    const data = new DataView(w.memory.buffer, ptr, 20);
+    const kind = ["cells", "estimated", "measured"][data.getUint32(16, true)];
+    if (!kind) throw new Error("Unknown image target");
+    return {
+      width: data.getUint32(0, true), height: data.getUint32(4, true),
+      rasterWidth: data.getUint32(8, true), rasterHeight: data.getUint32(12, true), kind,
+    };
   }
 
   // A single Wasm call paints the entire clipped image. RGB and text share
@@ -359,6 +384,7 @@ export class Region {
   drawRGB(width, height, bytes, options = {}) {
     screenRGB.call(this.#ui, width, height, bytes, { ...options, ...cellRect(this, options) });
   }
+  measureImage(bounds) { return this.#ui.measureImage(cellRect(this, imageBounds(bounds))); }
   // Tree layout stays on the original grid. Painter bounds, focus and
   // inspection results all retain their usual absolute screen coordinates.
   draw(node, options = {}) {

@@ -227,6 +227,31 @@ The app loop reads this setting once at startup. `ImagesAuto` uses the Kitty gra
 
 Draw each image on every frame you want it visible. Keep widgets outside its rectangle as in the example above. The runtime manages up to eight image panes, copies borrowed inputs before returning from the draw call and removes retired images automatically. Later widgets can cover part of a pane, which switches that image to cells so the widgets remain visible. Extra placements and monochrome output also use cells. `TestScreen`, `Snapshot` and standalone `Render` produce cell output without graphics commands.
 
+### Size a chart to the visible pane
+
+Call `size, ok, err := s.MeasureImage(area)` in `Draw` after choosing the color mode. This core method works without build tags. It measures the intersection with the current grid. Check the error, then skip the image when `ok` is false. Measuring leaves the frame unchanged.
+
+- `Width` and `Height` describe the target in pixels. `Kind` is `PaneMeasured` when the terminal reports pixel dimensions. `PaneEstimated` uses 8×16 pixels per cell. `PaneCells` uses the same nominal size for cell output, including headless screens and mono mode. Presentation can still fall back to cells.
+- Allocate **`RasterWidth` by `RasterHeight`** for generated artwork. Pixel targets start at the target size, cell targets at four samples across and eight down per cell. Both scale down proportionally to at most 4,096 per axis and 1,048,576 pixels total.
+
+With `tidal_pixels`, keep one `PixelSurface` on the model and resize it only when the raster changes. This example draws a circular marker centered in the visible pane.
+
+```go
+func drawMarker(s *tidal.Surface, p *tidal.PixelSurface, area tidal.Rect) error {
+    m, ok, err := s.MeasureImage(area)
+    if err != nil || !ok { return err }
+    if w, h := p.Size(); w != m.RasterWidth || h != m.RasterHeight {
+        if err := p.Resize(m.RasterWidth, m.RasterHeight); err != nil { return err }
+    }
+    if err := p.Clear(0x0e152d); err != nil { return err }
+    x, y := float32(m.RasterWidth)/2, float32(m.RasterHeight)/2
+    if err := p.Circle(x, y, 4, 0xffefbf, 255); err != nil { return err }
+    return p.DrawTo(s, area, tidal.ImageOptions{Fit: tidal.ImageStretch})
+}
+```
+
+The [tide chart](cmd/pixels/main.go) measures just the space between its cell labels. It scales the curves and marker to the pane and keeps standalone PNG and Kitty exports at 640×240.
+
 ### Enable the optional RGB renderer
 
 Add the `tidal_pixels` build tag to use [PixelSurface](pixels.go). From the full SDK or checkout’s `bindings/go` directory, try the [simulated tide chart](cmd/pixels/main.go). The first two commands work without a terminal.

@@ -131,6 +131,10 @@ def image_panes():
               ui.clear();
               const box = { x: 2, y: 2, width: 6, height: 3, fit: "stretch" };
               image.clear(0x112233).drawTo(ui, box).clear(0);
+              // Measurement must leave the queued image intact.
+              const m = ui.region(box).measureImage();
+              if (m.kind !== "estimated" || m.width !== 48 || m.height !== 48 ||
+                  m.rasterWidth !== 48 || m.rasterHeight !== 48) throw Error("invalid image metrics");
               ui.drawRGB(1, 1, Uint8Array.of(17, 34, 51),
                 { ...box, x: ui.width - 8, width: state === "w" ? 4 : 6 });
               if (state === "m") ui.text(3, 3, "Menu");

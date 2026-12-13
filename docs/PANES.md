@@ -45,7 +45,21 @@ pub fn main() !void {
 
 Use `ui.run` for a cell-only app, or set `.protocol = .cells` in the last call. Standalone mode opts a single foreground CLI into POSIX signal handling. Omit it in an application that already owns its signals.
 
-For a chart generated on demand, call `frame.pixelSize(pane)` during draw. It returns the target pixel dimensions when graphics are enabled and `null` on cell screens. Use a smaller working surface on a cell screen, for example four samples across and eight down per cell. Bound the allocation before resizing it. See [the inspector's preview](../examples/inspect_view.zig) for a capped implementation.
+## Size a drawing surface
+
+Call `frame.measureImage(pane)` during draw, after layout and before painting. An empty view returns `null`. Allocate a working surface of **raster_w × raster_h** and reuse it until these dimensions change. Draw in those coordinates and pass `.fit = .stretch` to `frame.image`. The recommended raster tracks the shape of the pane so the terminal scales both axes together. Use contain or cover for an existing image with a different aspect ratio.
+
+| Target kind | Display size in pixels (`w`, `h`) | Raster size before limits |
+| --- | --- | --- |
+| `.measured` | A share of the reported terminal pixels | Display size |
+| `.estimated` | 8 × 16 per cell | Display size |
+| `.cells` | Nominal 8 × 16 per cell | 4 × 8 samples per cell |
+
+Each raster stays within 4,096 per axis and 1,048,576 pixels. The display dimensions may be much larger. On a 10 × 3 cell-only pane, draw to a 40 × 24 raster. On a measured pane with 10 × 21 pixel cells, draw to 100 × 63. Recheck each frame even when the **cell** dimensions stay the same. A change in font size can affect the pixel dimensions. Measurement never reserves a slot, sends a terminal query or guarantees a placement.
+
+See the [Zig inspector](../examples/inspect_view.zig), [Rust chart](../bindings/rust/examples/pixels.rs) and [Go chart](../bindings/go/cmd/pixels/main.go). The shorter `frame.pixelSize(pane)` query gives only the unbounded display dimensions and returns `null` on cell screens. The C method is `tidal_measure_image`. Rust and Python use `measure_image`, Go uses `MeasureImage`, and JS and TypeScript use `measureImage` on the screen or region.
+
+![Go chart in a 57-column Kitty window with a round selection marker and a time scale](go-chart.png)
 
 ## Pick a host
 

@@ -98,22 +98,50 @@ class Sessions(TerminalTest):
         self.addCleanup(self.reap)
 
     def test_viewer(self):
+        self.resize(30, 5)
         self.start_python(sdk / "preview.py", "-i", color=True)
         self.expect("Tide level")
         self.expect("Fit: contain")
+        self.expect("Target: 30x2  Cells: quadrants")
+        self.expect("q quit  f fit  m to half")
         self.command(paste("q\x03f") + b"\x1b[C", "Fit: cover")
         self.command(b"\x1b[<0;5;3M\x1b[<0;5;3m", "Fit: stretch")
         self.command(b"m", "Cells: half")
+        self.command(b"m", "Cells: mono")
+        self.expect("q quit  f fit  m to quadrants")
         self.resize(29, 4)
         self.expect("Need 30 x 5")
-        self.resize(60, 20)
+        self.resize(57, 16)
         self.expect("Fit: stretch")
+        self.expect("Target: 57x13  Cells: mono")
+        self.expect("q quit  f/click fit  m to quadrants")
+        self.finish()
+
+    def test_viewer_measured_target_and_mono_toggle(self):
+        import fcntl
+        import struct
+        import termios
+
+        # Ten by twenty device pixels per cell, with three rows of chrome.
+        fcntl.ioctl(self.slave, termios.TIOCSWINSZ, struct.pack("HHHH", 16, 57, 570, 320))
+        self.start_python(sdk / "preview.py", "-i", color=True, TERM="xterm-kitty")
+        self.expect("Target: 570x260 px (measured)")
+        self.expect("m to mono")
+        self.expect("\033_Ga=T")
+        self.expect("\033[?2026l")
+        self.command(b"m", "Target: 57x13  Cells: mono")
+        self.expect("m to pixels")
+        self.assertIn(b"\033_Ga=d,d=I,i=", self.output)
+        self.command(b"m", "Target: 570x260 px (measured)")
+        self.expect("\033_Ga=T")
+        self.expect("\033[?2026l")
         self.finish()
 
     def test_auto_viewer_retires_placement_on_exit(self):
         self.resize(40, 10)
         self.start_python(sdk / "preview.py", "-i", color=True, TERM="xterm-kitty")
         self.expect("Fit: contain")
+        self.expect("Target: 320x112 px (estimated)")
         self.expect("\033_Ga=T")
         self.expect("\033[?2026l")
         self.finish()
@@ -154,6 +182,8 @@ class Sessions(TerminalTest):
         self.start_python(sdk / "preview.py", "-i", "--images=auto", TERM="xterm-ghostty")
         self.expect("Cells: mono")
         self.finish()
+        self.assertNotIn(b"m to ", self.output)
+        self.assertNotIn(b"fallback", self.output)
         self.assertNotIn(b"\033_G", self.output)
 
     def test_paste_focus_ctrl_c(self):

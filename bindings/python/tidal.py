@@ -26,7 +26,7 @@ __all__ = ["Tidal", "Attr", "Mode", "Batch", "Decoder",
            "PixelSurface", "PngError", "PngStatus", "App", "Action",
            "TextArea", "TextAreaState", "Edit", "Picker", "Choice", "Command",
            "CommandPalette", "VirtualList", "Theme", "TestScreen", "Focus", "Region", "Route",
-           "Split", "SplitLayout"]
+           "Split", "SplitLayout", "ImageMetrics"]
 
 _BG, _FG, _ACCENT = 0x0B0E18, 0xF2F1FC, 0x69E1E5
 _MAX = 1 << 20
@@ -262,6 +262,26 @@ class _Owned:
             self._cleanup()
 
 
+class ImageMetrics(NamedTuple):
+    """Output pixels and bounded source pixels for a clipped image pane."""
+    width: int
+    height: int
+    raster_width: int
+    raster_height: int
+    kind: str  # cells, estimated or measured
+
+
+@lru_cache(maxsize=4)
+def _measure_image_api(lib):
+    try:
+        measure = lib.tidal_measure_image
+    except AttributeError as err:
+        raise NotImplementedError("Rebuild Tidal for image measurements") from err
+    u, p = C.c_uint32, C.c_void_p
+    measure.argtypes, measure.restype = (p, u, u, u, u, p), u
+    return measure
+
+
 class Tidal(_Owned):
     """An owned drawing surface. Use as a context manager or call close()."""
 
@@ -365,6 +385,28 @@ class Tidal(_Owned):
         self._lib.tidal_progress(self._ctx, _uint(x), _uint(y), _uint(width),
                                  level, _rgb(fg), _rgb(bg))
 
+    def _image_area(self, x, y, width, height):
+        # Let the native renderer clip the identical rectangle for both calls.
+        return (_uint(x), _uint(y), self.width if width is None else _uint(width),
+                self.height if height is None else _uint(height))
+
+    def measure_image(self, x=0, y=0, width=None, height=None) -> Optional[ImageMetrics]:
+        """Measure an image target before drawing. Empty areas return None.
+
+        Use raster_width and raster_height for a generated bitmap. The target
+        kind describes this draw's capabilities. An overlay can still force
+        cell rendering. No image library is needed and no frame is committed.
+        """
+        ctx = self._ctx
+        area = self._image_area(x, y, width, height)
+        out = (C.c_uint32 * 5)()
+        if not _measure_image_api(self._lib)(ctx, *area, out):
+            return None
+        w, h, rw, rh, kind = out
+        if kind > 2:
+            raise RuntimeError("Unknown Tidal image target")
+        return ImageMetrics(w, h, rw, rh, ("cells", "estimated", "measured")[kind])
+
     def draw_rgb(self, data, src_width, src_height, x=0, y=0, width=None, height=None,
                  *, fit="contain", mode="quadrants", background=0):
         """Draw packed RGB24 into a cell rectangle. No pixel library is required.
@@ -386,12 +428,10 @@ class Tidal(_Owned):
         if type(mode) is not str or mode not in modes:
             raise ValueError("Expected image mode to be quadrants, half or mono")
         fit, mode = fits.index(fit), modes.index(mode)
-        x, y = _uint(x), _uint(y)
-        width = max(0, self.width - x) if width is None else _uint(width)
-        height = max(0, self.height - y) if height is None else _uint(height)
+        area = self._image_area(x, y, width, height)
         background = _rgb(background)
         data, w, h = source._buffer() if isinstance(source, PixelSurface) else source
-        if not self._lib.tidal_draw_rgb(self._ctx, x, y, width, height, data, 3 * w * h,
+        if not self._lib.tidal_draw_rgb(self._ctx, *area, data, 3 * w * h,
                                         w, h, fit, mode, background):
             raise ValueError("Tidal rejected the RGB image or placement")
 

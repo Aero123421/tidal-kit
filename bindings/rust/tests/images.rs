@@ -1,9 +1,66 @@
 //! Cell drawing is available without the optional pixels library.
 use std::time::Duration;
 use tidal_kit::{
-    run, Action, App, Error, Event, ImageFit, ImageMode, ImageOptions, ImageProtocol, Mode,
-    Options, Rect, Result, Style, TerminalOptions, TestScreen, Tidal,
+    run, Action, App, Error, Event, ImageFit, ImageMetrics, ImageMode, ImageOptions, ImageProtocol,
+    Mode, Options, PaneKind, Rect, Result, Style, TerminalOptions, TestScreen, Tidal,
 };
+
+#[test]
+fn measure_clips_recomputes_on_resize_and_leaves_the_frame_clean() -> Result<()> {
+    let mut ui = Tidal::new(12, 6)?;
+    ui.text(0, 0, "untouched", Style::default())?;
+    let before = ui.snapshot()?;
+    ui.render()?;
+    let area = Rect::new(2, 1, 11, 3);
+    assert_eq!(
+        ui.measure_image(area),
+        Some(ImageMetrics {
+            kind: PaneKind::Cells,
+            width: 80,
+            height: 48,
+            raster_width: 40,
+            raster_height: 24,
+        })
+    );
+    for empty in [
+        Rect::new(0, 0, 0, 1),
+        Rect::new(0, 0, 1, 0),
+        Rect::new(12, 0, 1, 1),
+        Rect::new(u32::MAX, 1, u32::MAX, u32::MAX),
+    ] {
+        assert_eq!(ui.measure_image(empty), None);
+    }
+    assert_eq!(ui.snapshot()?, before);
+    assert!(ui.render()?.is_empty());
+
+    ui.set_mode(Mode::Mono)?;
+    ui.resize(5, 2)?;
+    let m = ui.measure_image(area).unwrap();
+    assert_eq!(m.kind, PaneKind::Cells);
+    assert_eq!((m.width, m.height), (24, 16));
+    assert_eq!((m.raster_width, m.raster_height), (12, 8));
+    assert_eq!(
+        ui.measure_image(Rect::new(2, 1, u32::MAX, u32::MAX)),
+        Some(m)
+    );
+    ui.resize(2, 1)?;
+    assert_eq!(ui.measure_image(area), None);
+    Ok(())
+}
+
+#[test]
+fn raster_limits_preserve_the_target_aspect_ratio() -> Result<()> {
+    for (w, h) in [(8192, 4), (16, 8192), (512, 256)] {
+        let ui = Tidal::new(w, h)?;
+        let m = ui.measure_image(ui.area()).unwrap();
+        assert_eq!((m.width, m.height), (8 * w, 16 * h));
+        assert!((1..=4096).contains(&m.raster_width));
+        assert!((1..=4096).contains(&m.raster_height));
+        assert!(m.raster_width * m.raster_height <= 1_048_576);
+        assert_eq!(m.width * m.raster_height, m.height * m.raster_width);
+    }
+    Ok(())
+}
 
 #[test]
 fn draw_in_clipped_area_overlay_and_diff() -> Result<()> {
@@ -83,6 +140,7 @@ impl App for Preview {
     }
 
     fn draw(&mut self, ui: &mut Tidal) -> Result<()> {
+        assert_eq!(ui.measure_image(ui.area()).unwrap().kind, PaneKind::Cells);
         let opts = ImageOptions {
             mode: ImageMode::Half,
             ..Default::default()

@@ -320,7 +320,28 @@ await runApp({
 - Use tightly packed RGB bytes in row order, three bytes per pixel. The source can be a `Uint8Array`, `Uint8ClampedArray` or Node `Buffer`. Each axis is limited to 8,192 pixels and the image to 16,777,216 pixels. You can reuse the source as soon as the call returns.
 - `drawRGB` clips the rectangle to the screen, then fits the image. Default `fit: "contain"` preserves aspect ratio with a black matte. Set `background` to another RGB color, use `"cover"` for a centered crop or `"stretch"` to fill both axes.
 - Default `mode: "quadrants"` averages four regions per cell and chooses two colors. Try `"half"` for faster animations or `"mono"` for density characters. Monochrome screens select density characters automatically. Draw text afterwards to overlay a label.
-- With a `PixelSurface`, use `pixels.drawTo(ui, { ...bounds, mode: "quadrants" })` to avoid creating an RGB snapshot. `drawTo` still defaults to half blocks. The normal cell renderer handles the diff for both paths. With a custom Wasm build, check `ui.supportsDrawRGB`. For direct browser imports keep `pixels.js`, `index.js` and `batch.js` together.
+- With a `PixelSurface`, use `pixels.drawTo(ui, { ...bounds, mode: "quadrants" })` to avoid creating an RGB snapshot. `drawTo` still defaults to half blocks. The normal cell renderer handles the diff for both paths. With a custom Wasm build, check `ui.supportsDrawRGB`. For direct browser imports keep `pixels.js`, `index.js`, `input.js` and `batch.js` together.
+
+### Size a generated image to its pane
+
+Call `ui.measureImage(bounds)` just before painting a chart or other generated image. On a region, bounds are local. Omit them for the entire pane. An empty intersection returns `null`. Create `pixels` once with `await PixelSurface.create(1, 1)` and destroy it after the session.
+
+```js
+const plot = view((ui, bounds) => {
+  const pane = ui.region(bounds);
+  const size = pane.measureImage();
+  if (!size) return;
+  const { rasterWidth: w, rasterHeight: h } = size;
+  pixels.resize(w, h);
+  pixels.clear(0x121728)
+    .circle(w / 2, h / 2, Math.min(w, h) * 0.35, { color: 0x51e3c2 })
+    .drawTo(pane, { fit: "stretch", mode: "quadrants" });
+});
+```
+
+Use `rasterWidth` and `rasterHeight` for allocation. They preserve the target aspect ratio within 4,096 pixels per axis and 1,048,576 pixels total. `resize` does nothing when the size is unchanged. The full target `width` and `height` can be larger.
+
+`kind` describes the target at draw time. With `"cells"`, each cell represents 8 × 16 target pixels and calls for 4 × 8 source samples before the caps. Node uses `"estimated"` for high-resolution panes, estimating 8 × 16 pixels per cell. `"measured"` is reserved for hosts that report physical pixels. A later overlay can still cause cell rendering.
 
 ### High-resolution image panes in Node
 

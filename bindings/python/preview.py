@@ -28,38 +28,66 @@ def tide(chart):
 
 def interact(image, title, images):
     fits = ("contain", "cover", "stretch")
-    modes = ("quadrants", "half", "mono")
-    fit = mode = 0
+    fit = 0
+    style = "quadrants"
+    modes = ()
 
     def draw(ui):
+        nonlocal modes, style
         ui.clear()
         if ui.width < 30 or ui.height < 5:
+            modes = ()
             ui.text(0, 0, "Need 30 x 5    q quits")
             return
-        shape = f"{image.width} x {image.height} px"
-        style = "mono" if ui.mode == Mode.MONO else modes[mode]
-        ui.text(0, 0, f"{title}   /   {shape}   /   Images: {images}", attrs=Attr.BOLD)
-        image.draw_to(ui, y=1, height=ui.height - 3, fit=fits[fit], mode=style)
-        fallback = images != "cells" and style != "mono"
-        status = f"Fit: {fits[fit]} Cells: {style}"
-        if fallback:
-            status += " (fallback)"
-        if len(status) > ui.width:
-            label = "fallback" if fallback else "cells"
-            status = f"{fits[fit]}  {label} {style}"
+        heading = f"{title}   {image.width}x{image.height} px"
+        sizing = f"Fit: {fits[fit]}"
+        if len(heading) + len(sizing) + 2 > ui.width:
+            heading = title
+        ui.text(0, 0, heading, attrs=Attr.BOLD)
+        ui.text(ui.width - len(sizing), 0, sizing)
+
+        rows = ui.height - 3
+        try:
+            target = ui.measure_image(y=1, height=rows)
+        except NotImplementedError:  # Earlier ABI 1 libraries
+            target = None
+        pixels = target is not None and target.kind != "cells"
+        # Quadrants and half blocks look identical when a pane uses graphics.
+        modes = ("quadrants", "mono") if pixels else ("quadrants", "half", "mono")
+        if ui.mode == Mode.MONO:
+            modes = ("mono",)
+        if style not in modes:
+            style = modes[0]
+        image.draw_to(ui, y=1, height=rows, fit=fits[fit], mode=style)
+        if pixels and style != "mono":
+            size = f"{target.width}x{target.height} px"
+            status = f"Target: {size} ({target.kind})"
+            if len(status) > ui.width:
+                status = f"{target.kind.title()}: {size}"
+        elif target is None and style != "mono":
+            status = f"Cell style: {style}"
+        else:
+            size = f"{ui.width}x{rows}"
+            status = f"Target: {size}  Cells: {style}"
+            if len(status) > ui.width:
+                status = f"{size}  Cells: {style}"
         ui.text(0, ui.height - 2, status, fg=0x6BEBD2)
-        keys = "q quit   f/click fit"
-        if ui.mode != Mode.MONO:
-            keys += "   m cells"
-        ui.text(0, ui.height - 1, keys)
+        change = ""
+        if len(modes) > 1:
+            following = modes[(modes.index(style) + 1) % len(modes)]
+            change = "  m to " + ("pixels" if pixels and following != "mono" else following)
+        # Keep shortcuts in place when cycling through longer mode names.
+        compact = change and ui.width < len("q quit  f/click fit  m to quadrants")
+        fit_key = "f" if compact else "f/click"
+        ui.text(0, ui.height - 1, f"q quit  {fit_key} fit{change}")
 
     def on_event(event):
-        nonlocal fit, mode
+        nonlocal fit, style
         if isinstance(event, KeyEvent):
             if event.code == "escape" or event.text == "q":
                 return Action.QUIT
-            if event.text == "m":
-                mode = (mode + 1) % len(modes)
+            if event.text == "m" and len(modes) > 1:
+                style = modes[(modes.index(style) + 1) % len(modes)]
             elif event.text == "f" or event.code == "right":
                 fit = (fit + 1) % len(fits)
             elif event.code == "left":

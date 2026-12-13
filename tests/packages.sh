@@ -31,9 +31,12 @@ node_modules/.bin/tsc query.mts node_modules/tidal-kit/pixels.d.ts --strict --mo
 node query.mjs --check
 # The cell and pixel APIs also work in hosts with just the ES2022 library.
 cat > rgb.mts <<'TS'
-import { Split, Tidal, type RGBPlacement, type SplitOptions } from "tidal-kit";
+import { Split, Tidal, type ImageMetrics, type RGBPlacement, type SplitOptions } from "tidal-kit";
 import { PixelSurface } from "tidal-kit/pixels";
 const ui = await Tidal.create(1, 1);
+const target: ImageMetrics | null = ui.region().measureImage();
+if (target?.kind !== "cells" || target.rasterWidth !== 4 || target.rasterHeight !== 8 ||
+    ui.measureImage({ width: 0 }) !== null) throw Error("Image metrics failed");
 const placement: RGBPlacement = { fit: "stretch", mode: "quadrants" };
 const bytes = Uint8ClampedArray.of(255,255,255, 0,0,0, 0,0,0, 255,255,255);
 ui.drawRGB(2, 2, bytes, placement);

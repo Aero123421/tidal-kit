@@ -4,8 +4,21 @@ package tidal
 
 /*
 #include <tidal.h>
+
+// Return by value to keep the output on the C stack. Go 1.20 also boxes
+// pointers to incomplete C types during cgo checks, so take the native
+// pointer as void * for this synchronous call.
+typedef struct { tidal_image_metrics metrics; uint32_t visible; } go_image_measurement;
+
+static go_image_measurement go_measure_image(void *ctx, tidal_rect r) {
+    go_image_measurement out = {0};
+    out.visible = tidal_measure_image((tidal_ctx *)ctx, r.x, r.y, r.w, r.h, &out.metrics);
+    return out;
+}
 */
 import "C"
+
+import "unsafe"
 
 // ImageFit controls how an image fits in the visible part of a cell rectangle.
 type ImageFit uint32
@@ -31,6 +44,52 @@ type ImageOptions struct {
 	Fit        ImageFit
 	Mode       ImageMode
 	Background Color
+}
+
+// PaneKind identifies the source of a pane's target dimensions.
+type PaneKind uint32
+
+const (
+	PaneCells     PaneKind = C.TIDAL_PANE_CELLS     // Terminal cells, including mono and headless output.
+	PaneEstimated PaneKind = C.TIDAL_PANE_ESTIMATED // Pixel target estimated from the grid.
+	PaneMeasured  PaneKind = C.TIDAL_PANE_MEASURED  // Pixel target based on measured window dimensions.
+)
+
+// ImageMetrics describes the visible portion of a pane. Width and Height
+// are target pixels, using nominal 8×16 cells unless measured. For a
+// generated image allocate RasterWidth by RasterHeight instead. This size
+// preserves the aspect ratio within rounding, samples cells at 4×8 and is
+// capped at 4096 per axis and 1,048,576 pixels in total.
+type ImageMetrics struct {
+	Width, Height             int
+	RasterWidth, RasterHeight int
+	Kind                      PaneKind
+}
+
+// MeasureImage reports a clipped pane's target and recommended raster for
+// this frame. Call after setting the color mode, just before drawing. An
+// empty or fully clipped area returns ok=false and no error. Measuring
+// changes no pixels or placements. A later overlay or presentation limit
+// can still cause a pixel target to fall back to cells.
+func (s *Surface) MeasureImage(area Rect) (metrics ImageMetrics, ok bool, err error) {
+	if !area.valid() {
+		return ImageMetrics{}, false, ErrRange
+	}
+	st, err := s.acquire()
+	if err != nil {
+		return ImageMetrics{}, false, err
+	}
+	defer st.mu.Unlock()
+	result := C.go_measure_image(unsafe.Pointer(st.ptr), area.native())
+	if result.visible == 0 {
+		return ImageMetrics{}, false, nil
+	}
+	m := result.metrics
+	return ImageMetrics{
+		Width: int(m.width), Height: int(m.height),
+		RasterWidth: int(m.raster_width), RasterHeight: int(m.raster_height),
+		Kind: PaneKind(m.kind),
+	}, true, nil
 }
 
 // DrawRGB fits a tightly packed RGB24 image into area after clipping to the

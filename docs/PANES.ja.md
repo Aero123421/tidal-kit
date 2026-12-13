@@ -17,7 +17,13 @@ frame.image(pane, self.photo, .{ .background = 0x10242e });
 
 1行目だけを操作案内に残します。`ui.run` はセルで描画し、`ui.panes.run` は端末の状況を見て画像転送を選びます。明示的にセルを使うなら後者に `.protocol = .cells` を渡します。`.standalone = true` はPOSIXのシグナルをアプリ自身で管理できる単体CLI向けです。
 
-自分で画像を作る場合は、描画中の `frame.pixelSize(pane)` で表示領域のピクセル寸法を取得できます。セル表示の場合は `null` です。端末が実寸を返さないときは1セルを8×16ピクセルとして見積もります。[比較画面の実装](../examples/inspect_view.zig)では、セル表示時は1セルあたり4×8サンプルを使い、画像全体にも上限を設けています。
+グラフなどを描く場合はレイアウトの直後に `frame.measureImage(pane)` を呼びます。空の領域では `null` が返ります。描画用の画像は **raster_w × raster_h** で確保し、寸法が変わるまで使い回します。この画像を `.fit = .stretch` で表示すると、ペインの縦横比に沿って描画できます。
+
+`kind` は実測値の `.measured`、1 セルを 8 × 16 ピクセルと見積もった `.estimated`、文字による表示の `.cells` のいずれかです。10 列 3 行のペインの例では、1 セルが 10 × 21 ピクセルとわかっていれば 100 × 63、文字表示なら 40 × 24 の画像を使います。各辺の上限は 4,096、総画素数の上限は 1,048,576 です。表示寸法の `w` と `h` はこの上限を超えることがあります。文字数が変わらなくてもフォントの変更で実寸が変わるので、描画ごとに確認します。
+
+[Zig の比較画面](../examples/inspect_view.zig)、[Rust](../bindings/rust/examples/pixels.rs) と [Go のグラフ](../bindings/go/cmd/pixels/main.go)がこの方法を使います。C は `tidal_measure_image`、Rust と Python は `measure_image`、Go は `MeasureImage`、JS と TypeScript は `measureImage` で取得できます。
+
+![57 列の Kitty で表示した Go のグラフ。選択した時刻に丸い印を表示する](go-chart.png)
 
 | 言語 | 画像を自動選択する設定 | 描画 |
 | --- | --- | --- |

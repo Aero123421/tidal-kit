@@ -142,3 +142,84 @@ func TestImageProtocolValidation(t *testing.T) {
 		check(t, s.Close())
 	}
 }
+
+func TestMeasureImageClippingAndResize(t *testing.T) {
+	s, err := New(12, 6)
+	check(t, err)
+	defer s.Close()
+	check(t, s.Fill(0, 0, 12, 6, 'x', Style{}))
+	_ = frame(t, s)
+	area := Rect{X: 2, Y: 1, Width: 11, Height: 3}
+	got, ok, err := s.MeasureImage(area)
+	check(t, err)
+	if !ok || got != (ImageMetrics{80, 48, 40, 24, PaneCells}) {
+		t.Fatal(got, ok)
+	}
+	for _, empty := range []Rect{{}, {Width: 2}, {Height: 2}, {X: 12, Width: 1, Height: 1}, {Y: 6, Width: 1, Height: 1}} {
+		if m, visible, err := s.MeasureImage(empty); m != (ImageMetrics{}) || visible || err != nil {
+			t.Fatal(empty, m, visible, err)
+		}
+	}
+	if len(frame(t, s)) != 0 {
+		t.Fatal("measurement changed the frame")
+	}
+	check(t, s.Resize(14, 3))
+	check(t, s.SetMode(Mono))
+	got, ok, err = s.MeasureImage(area)
+	check(t, err)
+	if !ok || got != (ImageMetrics{88, 32, 44, 16, PaneCells}) {
+		t.Fatal(got, ok)
+	}
+}
+
+func TestMeasureImageBudget(t *testing.T) {
+	s, err := New(1, 1)
+	check(t, err)
+	defer s.Close()
+	for _, tc := range []struct{ w, h, rw, rh int }{
+		{8192, 2, 4096, 2},     // horizontal limit
+		{4, 8192, 1, 4096},     // vertical limit
+		{512, 256, 1024, 1024}, // total pixel limit
+	} {
+		check(t, s.Resize(tc.w, tc.h))
+		m, ok, err := s.MeasureImage(s.Area())
+		check(t, err)
+		want := ImageMetrics{tc.w * 8, tc.h * 16, tc.rw, tc.rh, PaneCells}
+		if !ok || m != want {
+			t.Fatalf("measure %dx%d: got %+v, %t, want %+v", tc.w, tc.h, m, ok, want)
+		}
+	}
+}
+
+func TestMeasureImageInvalidInput(t *testing.T) {
+	s := surface(t)
+	invalid := []Rect{{X: -1}, {Y: -1}, {Width: -1}, {Height: -1}}
+	if math.MaxInt > math.MaxInt32 {
+		invalid = append(invalid, Rect{X: math.MaxInt, Width: 1, Height: 1})
+	}
+	for _, r := range invalid {
+		if got, ok, err := s.MeasureImage(r); got != (ImageMetrics{}) || ok || err != ErrRange {
+			t.Fatal(r, got, ok, err)
+		}
+	}
+	check(t, s.Close())
+	if _, ok, err := s.MeasureImage(Rect{}); ok || err != ErrClosed {
+		t.Fatal(ok, err)
+	}
+}
+
+func BenchmarkMeasureImage(b *testing.B) {
+	s, err := New(57, 16)
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer s.Close()
+	pane := Rect{Y: 1, Width: 57, Height: 14}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if _, ok, err := s.MeasureImage(pane); err != nil || !ok {
+			b.Fatal(ok, err)
+		}
+	}
+}

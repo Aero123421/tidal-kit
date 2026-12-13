@@ -13,6 +13,16 @@ export declare const Attr: Readonly<{
 export interface Colors { fg?: Color; bg?: Color }
 export interface Style extends Colors { attrs?: number }
 export interface Bounds { x?: number; y?: number; width?: number; height?: number }
+/** A clipped image target for this draw. Later overlays can force cell output. */
+export interface ImageMetrics {
+  /** Target pixels. Cells and estimated targets use 8 × 16 pixels per cell. */
+  width: number;
+  height: number;
+  /** Recommended bitmap, at most 4096 per axis and 1,048,576 total pixels. */
+  rasterWidth: number;
+  rasterHeight: number;
+  kind: "cells" | "estimated" | "measured";
+}
 /** Destination in terminal cells. Clips to the screen before fitting. */
 export interface RGBPlacement extends Bounds {
   fit?: "contain" | "cover" | "stretch";
@@ -167,6 +177,9 @@ export declare class Tidal {
   line(x0: number, y0: number, x1: number, y1: number, fg?: Color): void;
   /** value is a fraction clamped to 0..1. */
   progress(x: number, y: number, width: number, value: number, colors?: Colors): void;
+  /** Measure the current target without drawing. Bounds are in cells and default
+   * to the entire screen or region. Returns null for an empty intersection. */
+  measureImage(bounds?: Bounds): ImageMetrics | null;
   /** Draw tightly packed RGB24 (top row first) without committing a frame.
    * Source axes 1..8192, up to 16,777,216 pixels. Bytes are borrowed synchronously. */
   drawRGB(srcWidth: number, srcHeight: number, bytes: Uint8Array | Uint8ClampedArray,
@@ -196,7 +209,7 @@ export declare class Region {
 }
 export interface Region extends Pick<Tidal,
   "width" | "height" | "supportsDrawRGB" | "region" | "measure" | "clear" |
-  "fill" | "text" | "panel" | "progress" | "line" | "drawRGB" | "draw" | "inspect"> {}
+  "fill" | "text" | "panel" | "progress" | "line" | "drawRGB" | "measureImage" | "draw" | "inspect"> {}
 
 export interface SplitOptions {
   /** Default columns (left/right). Rows divide top/bottom. */

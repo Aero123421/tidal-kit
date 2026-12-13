@@ -1,6 +1,7 @@
 //! Inspect sample tide heights. Run with --snapshot to print a plain text chart.
 use std::{
     env,
+    fmt::Write as _,
     io::{self, Write},
 };
 use tidal_kit::{
@@ -16,31 +17,64 @@ const BG: u32 = 0x0a142a;
 const MINT: u32 = 0x70f4ce;
 
 struct Tides {
-    chart: PixelSurface,
+    chart: Option<PixelSurface>,
+    label: String,
     selected: usize,
     images: ImageProtocol,
 }
 
 impl Tides {
-    fn new() -> Result<Self> {
-        Ok(Self {
-            chart: PixelSurface::new(600, 180)?,
+    fn new() -> Self {
+        Self {
+            chart: None,
+            label: String::with_capacity(28),
             selected: 8,
             images: ImageProtocol::Auto,
-        })
+        }
     }
 
-    fn paint(&mut self) -> Result<()> {
-        let mut canvas = self.chart.canvas();
-        canvas.gradient(PixelRect::new(0., 0., 600., 180.), BG, 0x183457, 255)?;
-        let point = |i: usize| (12. + i as f32 * 48., 168. - HEIGHTS[i] * 50.);
+    fn plot(&mut self, ui: &mut Tidal, area: Rect) -> Result<()> {
+        let Some(pane) = ui.measure_image(area) else {
+            return Ok(());
+        };
+        let (width, height) = (pane.raster_width, pane.raster_height);
+        let chart = match &mut self.chart {
+            Some(surface) => surface,
+            None => self.chart.insert(PixelSurface::new(width, height)?),
+        };
+        if (chart.width(), chart.height()) != (width, height) {
+            chart.resize(width, height)?;
+        }
+
+        // Fit the data to both axes, but use one scale for a round marker.
+        let (w, h) = (width as f32, height as f32);
+        let short = w.min(h);
+        let stroke = (short / 34.).clamp(2.4, 6.);
+        let radius = (2.1 * stroke).min(short * 0.2);
+        let pad = (radius + 1.).min(short * 0.25);
+        let point = |i: usize| {
+            let x = pad + (w - 2. * pad) * i as f32 / (HEIGHTS.len() - 1) as f32;
+            let y = h - pad - (h - 2. * pad) * HEIGHTS[i] / 3.;
+            (x, y)
+        };
+
+        let mut canvas = chart.canvas();
+        canvas.gradient(PixelRect::new(0., 0., w, h), BG, 0x183457, 255)?;
         for i in 1..HEIGHTS.len() {
-            canvas.line(point(i - 1), point(i), 5., MINT, 255)?;
+            canvas.line(point(i - 1), point(i), stroke, MINT, 255)?;
         }
         let (x, y) = point(self.selected);
-        canvas.line((x, y), (x, 180.), 2., 0xffbf73, 210)?;
-        canvas.glow(x, y, 40., 0xffbc6b, 190)?;
-        canvas.circle(x, y, 10., 0xffdb95, 255)
+        canvas.line((x, y), (x, h), (stroke * 0.5).max(1.), 0xffbf73, 210)?;
+        canvas.glow(x, y, 4. * radius, 0xffbc6b, 190)?;
+        canvas.circle(x, y, radius, 0xffdb95, 255)?;
+        chart.draw_to(
+            ui,
+            area,
+            ImageOptions {
+                fit: ImageFit::Stretch,
+                ..Default::default()
+            },
+        )
     }
 }
 
@@ -64,33 +98,38 @@ impl App for Tides {
 
     fn draw(&mut self, ui: &mut Tidal) -> Result<()> {
         ui.clear(BG);
-        let label = format!(
-            "{:02}:00   {:.1} m   Sample tides",
-            self.selected * 2,
-            HEIGHTS[self.selected]
-        );
-        ui.text(0, 0, &label, Style::new(MINT, BG))?;
-        if ui.height() >= 3 {
-            self.paint()?;
-            let area = Rect::new(0, 1, ui.width(), ui.height() - 2);
-            let options = ImageOptions {
-                fit: ImageFit::Stretch,
-                ..Default::default()
+        let (w, h) = (ui.width(), ui.height());
+        let (hour, level) = (self.selected * 2, HEIGHTS[self.selected]);
+        self.label.clear();
+        if w < 13 {
+            write!(self.label, "{hour:02}:00 {level:.1}m")
+        } else {
+            write!(self.label, "{hour:02}:00   {level:.1} m")
+        }
+        .expect("formatting into a String cannot fail");
+        if w >= 28 {
+            self.label.push_str("   Sample tides");
+        }
+        ui.text(0, 0, &self.label, Style::new(MINT, BG))?;
+        if h > 2 {
+            self.plot(ui, Rect::new(0, 1, w, h - 2))?;
+        }
+        if h > 1 {
+            let hints = match w {
+                40.. => "Left / Right   Select time      q   Quit",
+                32.. => "Left/Right  Select time   q Quit",
+                16.. => "←/→ Time  q Quit",
+                11.. => "←/→  q Quit",
+                _ => "←→ q",
             };
-            self.chart.draw_to(ui, area, options)?;
-            ui.text(
-                0,
-                ui.height() - 1,
-                "Left / Right   Select time      q   Quit",
-                Style::new(0xc4d8ef, BG),
-            )?;
+            ui.text(0, h - 1, hints, Style::new(0xc4d8ef, BG))?;
         }
         Ok(())
     }
 }
 
 fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
-    let mut app = Tides::new()?;
+    let mut app = Tides::new();
     let mut snapshot = false;
     for arg in env::args().skip(1) {
         match arg.as_str() {
@@ -116,16 +155,30 @@ fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
 fn change_reading_and_resize() -> Result<()> {
     use std::time::Duration;
     use tidal_kit::TestScreen;
-    let mut app = Tides::new()?;
+    let mut app = Tides::new();
     assert_eq!(app.image_protocol(), ImageProtocol::Auto);
     let mut screen = TestScreen::new(&mut app, 72, 14, Options::default())?;
     screen.step(Duration::ZERO)?;
     assert!(screen.snapshot()?.contains("16:00   2.8 m"));
+    let first = screen.app().chart.as_ref().unwrap().rgb().as_ptr();
     screen.feed(b"\x1b[D");
     screen.step(Duration::ZERO)?;
     assert!(screen.snapshot()?.contains("14:00   1.8 m"));
+    assert_eq!(first, screen.app().chart.as_ref().unwrap().rgb().as_ptr());
+    for (w, h) in [(57, 16), (32, 8)] {
+        screen.resize(w, h)?;
+        screen.step(Duration::ZERO)?;
+        let frame = screen.snapshot()?;
+        assert!(frame.starts_with("14:00   1.8 m   Sample tides"));
+        let keys = frame.lines().last().unwrap();
+        assert!(["Left", "Right", "Select time", "q", "Quit"]
+            .iter()
+            .all(|s| keys.contains(s)));
+        let chart = screen.app().chart.as_ref().unwrap();
+        assert_eq!((chart.width(), chart.height()), (4 * w, 8 * (h - 2)));
+    }
     screen.resize(10, 1)?;
     screen.step(Duration::ZERO)?;
-    assert!(screen.snapshot()?.contains("14:00"));
+    assert_eq!(screen.snapshot()?, "14:00 1.8m");
     Ok(())
 }

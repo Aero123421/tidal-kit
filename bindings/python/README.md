@@ -43,7 +43,7 @@ with Tidal(26, 2) as ui:
 
 ## Run an interactive app
 
-Try `python3 bindings/python/preview.py -i` in a terminal. Add a PNG path to view it. Press **f** or click to change the fit, **m** to switch the cell renderer, and **q** to quit. To build your own app, save the following as `counter.py`. Redirecting its output produces a plain snapshot.
+Try `python3 bindings/python/preview.py -i` in a terminal. Add a PNG path to view it. Press **f** or click to change the fit, **m** to switch to the mode named in the footer, and **q** to quit. To build your own app, save the following as `counter.py`. Redirecting its output produces a plain snapshot.
 
 ```python
 import sys
@@ -93,8 +93,43 @@ python3 bindings/python/preview.py -i --images=cells
 
 - Auto uses local Kitty or Ghostty environment hints without probing. It falls back to cells over SSH, under a multiplexer, with nonempty `NO_COLOR`, in inline or controlling TTY sessions, and on older app libraries without pane support.
 - Only use `images="kitty"` or `--images=kitty` when the terminal is known to support Kitty Graphics. This setting requires a full-screen session on standard input and output. Monochrome screens and `mode="mono"` images always use cells.
-- Draw the full scene on each redraw. Tidal manages up to eight non-overlapping image panes. If a later widget covers part of a pane, that pane falls back to cells so the widget stays visible. Extra placements use cells too. The **m** key selects the cell renderer in the viewer. Choose mono to see ASCII shading even on a graphics terminal.
+- Draw the full scene on each redraw. Tidal manages up to eight non-overlapping image panes. If a later widget covers part of a pane, that pane falls back to cells so the widget stays visible. Extra placements use cells too. The preview labels the target for this frame. On a pixel target **m** switches between graphics and mono shading. On a cell target it cycles through quadrants, half blocks and mono. A monochrome terminal has just one mode, so the viewer hides **m**.
 - Tidal captures the source during the draw call, deletes retired placements, and removes remaining images on exit. Calling `ui.snapshot()` or `ui.render()` resolves pending panes to cells for that frame. Neither emits Kitty commands. Leave presentation to `App` for live graphics.
+
+### Size a generated image
+
+Call `ui.measure_image(x=0, y=0, width=None, height=None)` just before drawing. It uses the same cell rectangle as `draw_rgb`, clips to the screen and returns `None` for an empty area. It needs only the core library. Reuse a `PixelSurface` across frames and allocate from **raster_width** and **raster_height**.
+
+```python
+from tidal import PixelSurface, Tidal
+
+with PixelSurface(1, 1) as chart:
+    def draw(ui):
+        ui.clear()
+        ui.text(0, 0, "Backup  67%")
+        pane = (0, 1, ui.width, ui.height - 1)
+        target = ui.measure_image(*pane)
+        if target is None:
+            return
+        w, h = target.raster_width, target.raster_height
+        if (chart.width, chart.height) != (w, h):
+            chart.resize(w, h)
+        chart.clear(0x10243A)
+        chart.rect(0, 0, w * 0.67, h, 0x6BEBD2)
+        chart.draw_to(ui, *pane, fit="stretch")
+
+    with Tidal(24, 3, mode="mono") as ui:
+        draw(ui)
+        print(ui.snapshot())
+```
+
+`ImageMetrics.width` and `height` describe the target in pixels. The `kind` string tells you how to interpret them.
+
+- `"measured"` uses the terminal’s reported pixel size.
+- `"estimated"` assumes 8 × 16 pixels per cell for a graphics target.
+- `"cells"` includes headless and monochrome screens. The nominal target uses 8 × 16 pixels per cell and the suggested bitmap starts at 4 × 8 samples per cell.
+
+The suggested bitmap fits within 4096 pixels per axis and 1,048,576 pixels in total. The target itself can be much larger. Measuring leaves the frame unchanged and reserves no placement. An overlay, a mono image or a memory limit can still cause a cell fallback. Older libraries without this query raise `NotImplementedError`.
 
 ## Filter records and compose a draft
 

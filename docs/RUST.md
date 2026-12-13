@@ -112,7 +112,7 @@ cargo run --manifest-path bindings/rust/Cargo.toml --offline --locked --example 
 
 ソースから試す場合は先に `zig build native -Doptimize=ReleaseSafe` を実行し、上記の `TIDAL_LIB_DIR` を `$PWD/zig-out/lib` に変更します。macOS では実行時に `DYLD_LIBRARY_PATH` を使用し、Windows MSVC ではリンク時に `tidal.lib` を使い、実行ファイルと同じ場所に `tidal.dll` を置きます。`pixels` も指定した場合は `tidal_pixels.lib` と `tidal_pixels.dll` も必要です。Linux x86-64 では Rust 1.74.0 と 1.85.1 で検証しています。
 
-`TIDAL_LIB_DIR` はビルド時のリンク先を指定します。実行時の共有ライブラリ解決は OS が担当します。配布物にはアプリに対応する共有ライブラリを同梱し、信頼できるパスから読み込んでください。`tidal_app_*`、`tidal_waker_*`、`tidal_palette_*`、`tidal_focus_*`、`tidal_split_*`、`tidal_diff_*`、`tidal_pick_ex` を含む、この SDK と同じ版の ABI 1 ライブラリが必要です。
+`TIDAL_LIB_DIR` はビルド時のリンク先を指定します。実行時の共有ライブラリ解決は OS が担当します。配布物にはアプリに対応する共有ライブラリを同梱し、信頼できるパスから読み込んでください。`tidal_app_*`、`tidal_waker_*`、`tidal_palette_*`、`tidal_focus_*`、`tidal_split_*`、`tidal_measure_image`、`tidal_diff_*`、`tidal_pick_ex` を含む、この SDK と同じ版の ABI 1 ライブラリが必要です。
 
 共有リンクでは、アプリ側の `Cargo.toml` から SDK を直接参照し、`static` を外します。
 
@@ -174,6 +174,12 @@ fn main() -> tidal_kit::Result<()> {
 - [コマンド検索](COMMANDS.md) では `CommandPalette::handle` が `CommandResult::Chosen(i)` を返したときだけ実行します。`Disabled(i)` では理由を表示します。どちらの添字も絞り込み前の配列を 0 から数えます。
 - [差分表示](DIFF.md) の `DiffView::handle` は `Result<bool>` を返します。`Ok(true)` で再描画し、描画後に `info()?` で実際のレイアウトと選択位置を確認します。
 - [TestScreen](TEST-SCREEN.md) の `step` は `Result<Option<usize>>` を返します。`Ok(None)` は待機中または終了、`Ok(Some(0))` は描画した結果の差分が 0 バイトだったことを示します。
+
+## 画像を表示領域に合わせる
+
+`App::draw` 内で描画直前に `ui.measure_image(area)` を呼ぶと、画面に収まる部分の寸法が返ります。表示領域が空なら `None` です。計測には `pixels` 機能は不要です。
+
+`width` と `height` は出力先のピクセル数です。画像の生成には `raster_width` と `raster_height` を使います。各辺 4,096 ピクセル、全体で 1,048,576 ピクセル以内に収まり、セル表示では 1 セルあたり最大 4 × 8 点です。[潮位グラフ](../bindings/rust/examples/pixels.rs) は画像サイズが変わったときだけ `PixelSurface` をリサイズし、`ImageFit::Stretch` で表示します。[表示方式と寸法](../bindings/rust/README.md#size-a-generated-chart) も参照してください。
 
 ## 画面を描く
 

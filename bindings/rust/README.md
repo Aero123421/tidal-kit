@@ -173,6 +173,15 @@ If you already have packed RGB24 bytes, the core binding can display them direct
 
 The default uses Unicode quadrant blocks and preserves the image’s aspect ratio on black. Choose `ImageFit::Cover` to crop or `ImageFit::Stretch` to fill the area. For frequent updates, try `ImageMode::Half` to sample two colors per cell. Set `ui.set_mode(Mode::Mono)?` before drawing a text snapshot to get ASCII brightness levels.
 
+### Size a generated chart
+
+Call `ui.measure_image(area)` just before drawing. The core API returns `None` for an empty or fully clipped pane. Otherwise, `ImageMetrics` describes its visible size for this frame.
+
+- `width` and `height` are target pixels. `PaneKind::Measured` uses terminal dimensions. `Estimated` and `Cells` use 8 × 16 pixels per cell.
+- Allocate the bitmap using `raster_width` and `raster_height`. They preserve the aspect ratio within 4,096 pixels per axis and 1,048,576 pixels total. Cell rendering starts with four by eight samples per cell.
+
+The [tide chart](examples/pixels.rs) reuses its `PixelSurface`, resizes only when the raster dimensions change and uses `ImageFit::Stretch` to cover the pane. Resizing a window changes the plot’s proportions while the marker stays round. A target size does not guarantee graphics output. An overlay or an allocation failure can still trigger cell fallback.
+
 ### Opt into high-resolution panes
 
 Return `ImageProtocol::Auto` from `App::image_protocol`. The runtime reads the preference once when `run` or `run_with_waker` starts. This works with raw RGB and requires only the core library.

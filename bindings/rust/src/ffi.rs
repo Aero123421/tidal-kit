@@ -51,7 +51,25 @@ pub struct FocusResult {
     pub y: u32,
 }
 
+#[repr(C)]
+#[derive(Default)]
+pub struct ImageMetrics {
+    pub width: u32,
+    pub height: u32,
+    pub raster_width: u32,
+    pub raster_height: u32,
+    pub kind: u32,
+}
+
 extern "C" {
+    pub fn tidal_measure_image(
+        ctx: Context,
+        x: u32,
+        y: u32,
+        w: u32,
+        h: u32,
+        out: *mut ImageMetrics,
+    ) -> u32;
     pub fn tidal_split_layout(
         split: *mut Split,
         area: *const Rect,
