@@ -44,6 +44,32 @@ func pathScene() {
 	emit([]byte{byte(w), byte(h), hit(path.Contains(m, t.EvenOdd, 17, 12)),
 		hit(path.Contains(m, t.NonZero, 17, 12)), hit(path.ContainsStroke(m, 1.75, 9, 6))}, nil)
 	emit(p.RGB())
+
+	dst, err := t.NewPixelSurface(50, 26)
+	check(err)
+	defer dst.Close()
+	check(dst.Clear(0x03172f))
+	view, err := t.NewImageViewport(w, h, 20, 20)
+	check(err)
+	pixel := func(x, y float64, wantX, wantY int, wantHit bool) {
+		sx, sy, ok, err := view.PixelAt(x, y)
+		check(err)
+		if ok != wantHit || ok && (sx != wantX || sy != wantY) {
+			panic("unexpected source pixel")
+		}
+	}
+	pixel(2, 1, 0, 0, false)
+	pixel(10, 10, 24, 16, true)
+	check(dst.DrawView(p, view, 1, 2, t.SampleAuto, 255))
+	check(view.ZoomAt(4, 10, 10))
+	check(view.Drag(2.5, -1.25))
+	check(view.Resize(22, 18))
+	pixel(11, 9, 22, 16, true)
+	check(dst.DrawView(p, view, 24, 1, t.SampleNearest, 221))
+	check(dst.Clip(t.PixelRect{42, 15, 7, 9}, func() error {
+		return dst.DrawView(p, view, 39, 13, t.SampleLinear, 197)
+	}))
+	emit(dst.RGB())
 }
 
 func main() {

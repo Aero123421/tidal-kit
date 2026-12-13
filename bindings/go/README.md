@@ -650,6 +650,10 @@ The [tide chart](cmd/pixels/main.go) measures just the space between its cell la
 
 Add the `tidal_pixels` build tag to use [PixelSurface](pixels.go). From the full SDK or checkout’s `bindings/go` directory, try the [simulated tide chart](cmd/pixels/main.go). The first two commands work without a terminal.
 
+Upgrade the Go binding, `tidal_pixels.h` and the native pixel library together.
+With `tidal_pixels` enabled, cgo links the viewport functions even when your
+app only uses earlier drawing APIs.
+
 ```sh
 go run -tags tidal_static,tidal_pixels ./cmd/pixels --snapshot
 go run -tags tidal_static,tidal_pixels ./cmd/pixels --png tide.png
@@ -686,6 +690,43 @@ For repeated draws, keep `p` on your model, load only when the source changes, t
 - **Clipping.** Call `p.Clip(area, func() error { return p.Clear(0x101321) })`. Coordinates stay absolute. Clips intersect, nest up to 32 levels and unwind even on error or panic. Use one goroutine for the full callback. Finish clipping before resizing or loading a PNG.
 - **Transfer.** `RGB` returns an independent copy. `CopyRGB` reuses a caller buffer. `WriteRGB` replaces all pixels, bypassing the clip. `Composite` scales a packed RGB source into a rectangle.
 - **Kitty graphics.** `p.Kitty(id, cols, rows)` and `p.RemoveKitty(id)` return Go-owned command bytes without writing to a terminal. Reserve a unique nonzero image ID. Only send the bytes to a terminal known to support the protocol. Use `DrawTo` for app-managed graphics and cell fallback.
+
+### Zoom and pan an image
+
+Keep a source `PixelSurface` and a separate destination for the preview.
+Use `sw, sh := src.Size()`, then create
+`view, err := tidal.NewImageViewport(sw, sh, 320, 180)` once. Check the
+error and keep the [ImageViewport](viewport.go) value on your model.
+It holds only geometry, so you can copy it for an independent view.
+
+This example paints the preview at (8, 6) in the destination. On a click
+it zooms toward the clicked pixel. Mouse coordinates here are **destination
+pixel indices**. Subtract the drawing origin and add half a pixel to pick
+the center. A click in the margins leaves the view unchanged.
+
+```go
+func zoomPreview(dst, src *tidal.PixelSurface, view *tidal.ImageViewport, x, y int) error {
+    px, py := float64(x-8)+0.5, float64(y-6)+0.5
+    _, _, hit, err := view.PixelAt(px, py)
+    if err != nil { return err }
+    if hit {
+        if err := view.ZoomAt(view.Zoom()*2, px, py); err != nil { return err }
+    }
+    return dst.DrawView(src, *view, 8, 6, tidal.SampleAuto, 255)
+}
+```
+
+`DrawView` respects the destination clip and preserves the margins. Clear
+the preview area before repainting when the margins can change. `SampleAuto`
+averages source pixels when shrinking and keeps sharp edges when enlarging.
+Use `SampleNearest` to inspect individual pixels or `SampleLinear` for
+bilinear interpolation.
+
+Pass drag distances in display pixels to `view.Drag(dx, dy)`. Use
+`view.Resize(width, height)` when the preview changes size. It keeps zoom
+and center within the new pan limits. `view.Reset()` fits the whole image
+again. For annotations, `Project` maps a source position to preview pixels
+and `Unproject` maps back. Neither clips points outside the image.
 
 ### Draw and hit-test a vector path
 

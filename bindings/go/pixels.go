@@ -10,6 +10,7 @@ import "C"
 import (
 	"math"
 	"sync"
+	"sync/atomic"
 	"unsafe"
 )
 
@@ -30,8 +31,11 @@ type PixelRect struct{ X, Y, Width, Height float32 }
 // thicknesses are nonnegative. Colors are 0xRRGGBB, alpha is 0..255.
 type PixelSurface struct{ state *pixelState }
 
+var nextPixelID atomic.Uint64
+
 type pixelState struct {
 	mu    sync.Mutex
+	id    uint64 // Immutable lock order for draws involving two surfaces.
 	ptr   *C.tidal_pixels_ctx
 	w, h  int
 	depth int
@@ -54,7 +58,7 @@ func NewPixelSurface(width, height int) (*PixelSurface, error) {
 	if ptr == nil {
 		return nil, ErrMemory
 	}
-	return &PixelSurface{state: &pixelState{ptr: ptr, w: width, h: height}}, nil
+	return &PixelSurface{state: &pixelState{id: nextPixelID.Add(1), ptr: ptr, w: width, h: height}}, nil
 }
 
 func (s *PixelSurface) acquire() (*pixelState, error) {
