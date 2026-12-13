@@ -21,6 +21,9 @@ pub const Options = struct {
     /// Override the style at [start, end) before scrolling, even in plain
     /// mode. Touching either column of a wide glyph highlights both.
     highlight: ?Highlight = null,
+    /// Paint … in the last cell when further visible text is clipped.
+    /// Trailing control sequences alone never trigger the marker.
+    ellipsis: bool = false,
 };
 
 /// Paint row zero, returning the visible columns written. A tab or the visible
@@ -28,12 +31,21 @@ pub const Options = struct {
 /// untouched. A glyph spanning multiple styles uses the first scalar's style.
 pub fn drawLine(c: core.Canvas, bytes: []const u8, options: Options) usize {
     if (c.w == 0 or c.h == 0) return 0;
-    return walk(c, bytes, options);
+    const edge = options.scroll +| c.w;
+    const painted = walk(c, bytes, options, edge +| @intFromBool(options.ellipsis));
+    if (painted > c.w) c.put(c.w - 1, 0, '…', options.style);
+    return @min(painted, c.w);
 }
 
 /// Measure the same line without clipping. Saturates at maxInt(usize).
 pub fn width(bytes: []const u8, tab_stop: u8) usize {
-    return walk(null, bytes, .{ .tab_stop = tab_stop, .colors = .plain });
+    return widthAtMost(bytes, tab_stop, std.math.maxInt(usize));
+}
+
+/// Return the lesser of width and limit. Stop at the requested cell so
+/// panning one step does not need to measure an entire long record.
+pub fn widthAtMost(bytes: []const u8, tab_stop: u8, limit: usize) usize {
+    return walk(null, bytes, .{ .tab_stop = tab_stop, .colors = .plain }, limit);
 }
 
 /// Compile once for the entire log. Owns the folded pattern. Query.init
@@ -103,9 +115,8 @@ pub fn find(bytes: []const u8, query: *const Query, tab_stop: u8) ?Match {
     return null;
 }
 
-fn walk(canvas: ?core.Canvas, bytes: []const u8, options: Options) usize {
+fn walk(canvas: ?core.Canvas, bytes: []const u8, options: Options, stop: usize) usize {
     var reader = Reader{ .rest = bytes, .style = options.style };
-    const stop = if (canvas) |c| options.scroll +| c.w else std.math.maxInt(usize);
     var col: usize = 0;
     var buf: [uni.max_glyph_bytes]u8 = undefined;
     while (col < stop) {
@@ -119,6 +130,28 @@ fn walk(canvas: ?core.Canvas, bytes: []const u8, options: Options) usize {
         col = @min(stop, end);
     }
     return col -| options.scroll;
+}
+
+test "bounded width clips tabs, wide clusters and hidden segments at each cell" {
+    const bytes = "海\t\x1b[33mA\x1b[0m👩🏾‍💻\x1b]8;;hidden\x07B";
+    try std.testing.expectEqual(8, width(bytes, 4));
+    for (0..16) |limit| try std.testing.expectEqual(@min(limit, 8), widthAtMost(bytes, 4, limit));
+}
+
+test "ellipsis observes one visible column, leaves siblings and repairs wide glyphs" {
+    var grid = try core.Grid.init(t.allocator, 10, 1);
+    defer grid.deinit();
+    const full = grid.canvas();
+    full.fill(full.bounds(), '_', .{});
+    const c = full.view(.{ .x = 1, .w = 4, .h = 1 });
+    try t.expectEqual(4, drawLine(c, "a海b\x1b[m\x1b]8;;more\x07", .{ .ellipsis = true }));
+    try t.expectEqual('b', c.get(3, 0).cp);
+    try t.expectEqual(4, drawLine(c, "ab海x", .{ .ellipsis = true }));
+    try t.expectEqual(' ', c.get(2, 0).cp);
+    try t.expectEqual('…', c.get(3, 0).cp);
+    try t.expectEqual(4, drawLine(c, "abcde\t", .{ .ellipsis = true, .scroll = 1 }));
+    try t.expectEqual('…', c.get(3, 0).cp);
+    try t.expectEqual('_', full.get(5, 0).cp);
 }
 
 const Run = struct {
