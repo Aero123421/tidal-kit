@@ -162,6 +162,38 @@ else:
 - By default `App()` requires interactive stdin and stdout. Use `App(controlling_tty=True)` to keep both streams free for pipes. It opens the foreground `/dev/tty` on Linux and macOS or the process’s existing `CONIN$` and `CONOUT$` on Windows. A detached process gets `OSError`. Tidal never allocates a new console.
 - Only Linux and macOS support `inline_rows=1..8192`. This reserves rows below the prompt and requires mouse input off. On Windows, leave `inline_rows=0` for full-screen operation.
 
+### Request a frame while a value is changing
+
+Use the same draw callback with `App` or a manual clock. Create each `Transition` on the UI thread. Calling `retarget` with the same target, duration and curve keeps the original timeline. A new target starts at the current interpolated value.
+
+```python
+from tidal import Bezier, TestScreen, Tidal, Transition
+
+level = Transition(0)
+
+def draw(ui: Tidal) -> None:
+    ui.clear()
+    frame = ui.frame_info()
+    if frame is None:
+        ui.progress(0, 0, ui.width, 1)
+        return
+    level.retarget(frame.seconds, 1, 0.4, Bezier.LINEAR)
+    sample = level.sample(frame.seconds, frame.reduced_motion)
+    ui.progress(0, 0, ui.width, sample.value)
+    if sample.active:
+        ui.request_frame(60)
+
+with TestScreen(20, 1, draw, lambda event: None) as screen:
+    screen.advance(0.2)
+    assert screen.requested_fps == 60
+    screen.advance(0.2)
+    assert screen.requested_fps is None
+```
+
+`ui.frame_info()` returns monotonic seconds, focus and reduced motion during a draw. It returns `None` on a standalone surface, outside a draw or with an older app runtime. Use `Bezier.EASE` (default), `EASE_IN`, `EASE_OUT`, `EASE_IN_OUT`, `LINEAR` or a custom `Bezier(x1, y1, x2, y2)`. Call `curve.at(progress)` to evaluate it directly.
+
+`ui.request_frame(fps=60)` schedules **one** more draw without enabling ticks. The fastest request in a draw wins (1–240 fps). An earlier redraw replaces it. Requests return `False` while unfocused or when either `TIDAL_REDUCED_MOTION` or `REDUCE_MOTION` is `1`, `yes`, `true` or `on`. Time keeps advancing while unfocused. Sampling with reduced motion settles at the target immediately.
+
 ### Exit a standalone CLI on POSIX signals
 
 On Linux or macOS, opt in on the main thread when your command owns the process. Use the callbacks from the counter above. Check the reason **after** leaving the block, before printing a result or treating the exit as confirmation.
@@ -547,7 +579,7 @@ with Focus() as focus, Tidal(16, 2) as ui:
 
 ### Test the same callbacks without a terminal
 
-`TestScreen` draws on creation and needs no terminal or clock. Pass the same `draw`, `on_event` and optional `on_tick` and `on_wake` callbacks to `app.run` in a live terminal. To test a worker result, enqueue it and call `screen.wake()` on the test thread. It runs `on_wake()` once, applies the action immediately and returns it, even while unfocused.
+`TestScreen` draws on creation with a manual clock starting at zero. Pass the same `draw`, `on_event` and optional `on_tick` and `on_wake` callbacks to `app.run` in a live terminal. To test a worker result, enqueue it and call `screen.wake()` on the test thread. It runs `on_wake()` once, applies the action immediately and returns it, even while unfocused.
 
 ```python
 from tidal import Action, Choice, KeyEvent, Picker, TestScreen
@@ -574,6 +606,7 @@ with Picker(["Tokyo", "京都", "大阪"]) as cities:
 
 `feed(bytes)` runs the streaming VT decoder. It preserves split keys and bracketed paste across calls, and coalesces redraws within each input burst. Use `timeout()` to resolve a lone Escape or `send(event)` to inject a typed event.
 
+- `advance(seconds)` moves time forward and draws at most one due frame. It never triggers ticks. Check `requested_fps` for a pending frame or `None` when idle. Pass `reduced_motion=True` to test that preference independently of the environment.
 - With `on_tick=update`, the first tick now runs automatically before the first draw. If an existing test calls `tick()` to trigger the first update, remove that call. Each `tick()` simulates one **additional** interval and returns `Action.IGNORE` while unfocused.
 - After focus loss, a burst that ends focused triggers one tick after all its events and before the redraw. A repeated focus-in report forces a full repaint without an extra tick. A tick returning `Action.QUIT` sets `done` and skips that draw.
 - `resize(width, height)` repaints. `snapshot()` keeps trailing spaces and `assert_snapshot()` shows a line diff on mismatch. `render()` commits the ANSI diff and returns its bytes. It returns `b""` for an unchanged screen unless invalidated, for example by a focus-in report.

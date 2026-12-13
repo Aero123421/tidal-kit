@@ -16,6 +16,7 @@ from unittest.mock import patch
 import tidal
 
 from tidal import (Action, App, Attr, Batch, Cell, Decoder, FocusEvent, ImageMetrics, KeyEvent, Mode,
+                   Bezier, Transition, TransitionSample, FrameInfo,
                    color_scale, contrast_ratio, ink, wrapped_height, Popup, place_popup,
                    DataGrid, GridEffect, GridRect, GridSpan,
                    TracePlot, PixelTrace, SampleRange, Brush, BrushResult,
@@ -544,6 +545,166 @@ class TestCells(unittest.TestCase):
             self.assertEqual(ui.snapshot(), "  ")
 
 
+class TestMotion(unittest.TestCase):
+    def test_timing_curves(self):
+        self.assertEqual(Bezier.LINEAR.at(0.37), 0.37)
+        self.assertAlmostEqual(Bezier.EASE.at(0.5), 0.802403387584857, places=13)
+        self.assertAlmostEqual(Bezier.EASE_IN_OUT.at(0.5), 0.5)
+        self.assertAlmostEqual(Bezier.EASE_IN.at(0.3), 1 - Bezier.EASE_OUT.at(0.7))
+        curve = Bezier(0, 2, 1, 2)
+        self.assertGreater(curve.at(0.5), 1)
+        self.assertEqual((curve.at(-1), curve.at(2)), (0, 1))
+        for x, y in [(1.1, 0), (-1, 1), (0, -65537), (1, math.nan), (math.inf, 0)]:
+            with self.assertRaises(ValueError):
+                Bezier(x, y, 0, 1)
+        with self.assertRaises(ValueError):
+            curve.at(math.inf)
+
+    def test_retarget_and_settle(self):
+        x = Transition(0)
+        self.assertEqual(x.sample(0), TransitionSample(0, False))
+        x.retarget(10, 100, 2, Bezier.LINEAR)
+        self.assertEqual(x.sample(11), TransitionSample(50, True))
+        x.retarget(11, 100, 2, Bezier.LINEAR)
+        self.assertEqual(x.sample(11.5), TransitionSample(75, True))
+        x.retarget(11.5, -25, 2, Bezier.LINEAR)
+        self.assertEqual(x.sample(11.5), TransitionSample(75, True))
+        self.assertEqual(x.sample(12.5), TransitionSample(25, True))
+        self.assertEqual(x.sample(13.5), TransitionSample(-25, False))
+        self.assertEqual(x.sample(12), TransitionSample(-25, False))
+        x.retarget(14, 10, 3)
+        self.assertEqual(x.sample(15, reduced_motion=True), TransitionSample(10, False))
+        self.assertEqual(x.sample(15), TransitionSample(10, False))
+        x.retarget(16, 200, 0)
+        self.assertEqual(x.sample(16), TransitionSample(200, False))
+
+    def test_transition_validation(self):
+        with self.assertRaises(ValueError):
+            Transition(1e101)
+        x = Transition(0)
+        x.retarget(0, 10, 1, Bezier.LINEAR)
+        for args in [(-1, 5, 0), (0, math.nan, 0), (0, 0, -1), (0, 0, math.inf)]:
+            with self.assertRaises(ValueError):
+                x.retarget(*args)
+        with self.assertRaises(TypeError):
+            x.retarget(0, 1, 1, (0, 0, 1, 1))
+        with self.assertRaises(ValueError):
+            x.sample(math.nan, True)
+        with self.assertRaises(TypeError):
+            x.sample(0, 1)
+        with self.assertRaises(TypeError):
+            copy.copy(x)
+        with ThreadPoolExecutor(1) as pool, self.assertRaises(RuntimeError):
+            pool.submit(x.sample, 1).result()
+        self.assertEqual(x.sample(0.5), TransitionSample(5, True))
+
+    def test_clock_and_focus(self):
+        frames, ticks = [], []
+
+        def draw(ui):
+            frame = ui.frame_info()
+            frames.append(frame)
+            for fps in (12, 60, 30):
+                self.assertIs(ui.request_frame(fps), frame.focused)
+            self.assertEqual(ui.frame_info(), frame)
+
+        with TestScreen(8, 2, draw, lambda e: None, on_tick=lambda: ticks.append(1)) as screen:
+            self.assertEqual(frames, [FrameInfo(0, True, False)])
+            self.assertEqual(screen.requested_fps, 60)
+            self.assertIs(screen.advance(0.016666666), Action.IGNORE)
+            self.assertIs(screen.advance(0.000000001), Action.REDRAW)
+            self.assertEqual(frames[-1].seconds, 0.016666667)
+            screen.advance(3)  # one late frame, no catch-up or synthetic tick
+            self.assertEqual((len(frames), len(ticks)), (3, 1))
+            screen.send(FocusEvent(False))
+            self.assertIsNone(screen.requested_fps)
+            self.assertIs(screen.advance(1), Action.IGNORE)
+            screen.send(FocusEvent(True))
+            self.assertEqual(frames[-1], FrameInfo(4.016666667, True, False))
+            self.assertEqual(screen.requested_fps, 60)
+            self.assertEqual(len(ticks), 2)
+            screen.feed(b"\x03")
+            self.assertIsNone(screen.requested_fps)
+
+    def test_request_lifetime(self):
+        seen = []
+
+        def draw(ui):
+            seen.append(ui)
+            for fps in (0, 241):
+                with self.assertRaises(ValueError):
+                    ui.request_frame(fps)
+            if len(seen) == 1:
+                self.assertTrue(ui.request_frame())
+            elif len(seen) == 3:
+                ui.request_frame(240)
+                raise ArithmeticError
+
+        with TestScreen(8, 2, draw, lambda e: Action.REDRAW) as screen:
+            self.assertEqual(screen.requested_fps, 60)
+            for duration in (-1, math.nan, math.inf):
+                with self.assertRaises(ValueError):
+                    screen.advance(duration)
+            screen.feed(b"x")
+            self.assertIsNone(screen.requested_fps)
+            self.assertIs(screen.advance(1), Action.IGNORE)
+            with self.assertRaises(ArithmeticError):
+                screen.resize(6, 1)
+            self.assertIsNone(screen.requested_fps)
+            self.assertIsNone(seen[-1].frame_info())
+            with self.assertRaises(RuntimeError):
+                seen[-1].request_frame()
+
+        def settle(ui):
+            self.assertIs(ui.frame_info().reduced_motion, True)
+            self.assertFalse(ui.request_frame())
+
+        with TestScreen(8, 2, settle, lambda e: None, reduced_motion=True) as screen:
+            self.assertIsNone(screen.requested_fps)
+            self.assertIs(screen.advance(sys.float_info.max), Action.IGNORE)
+            with self.assertRaises(ValueError):
+                screen.advance(sys.float_info.max)
+
+    @unittest.skipUnless(sys.platform in ("linux", "darwin"), "Requires a POSIX PTY")
+    def test_app_requests_frame_without_ticks(self):
+        import subprocess
+        from pathlib import Path
+
+        # Only a requested frame can reach the second draw. No ticks or worker.
+        script = r"""
+import fcntl, os, struct, termios
+from tidal import Action, App
+master, slave = os.openpty()
+fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 3, 12, 0, 0))
+os.dup2(slave, 0)
+os.dup2(slave, 1)
+before = termios.tcgetattr(slave)
+for setting in (None, "TIDAL_REDUCED_MOTION", "REDUCE_MOTION"):
+    os.environ.pop("TIDAL_REDUCED_MOTION", None)
+    os.environ.pop("REDUCE_MOTION", None)
+    if setting:
+        os.environ[setting] = "yes"
+    frames = []
+    def draw(ui):
+        frame = ui.frame_info()
+        assert frame.focused and frame.reduced_motion == bool(setting)
+        frames.append(frame)
+        if len(frames) == 1:
+            assert ui.request_frame(60) == (setting is None)
+        if setting or len(frames) == 2:
+            os.write(master, b"q")
+    with App() as app:
+        app.run(draw, lambda event: Action.QUIT)
+    assert termios.tcgetattr(slave) == before
+    assert len(frames) == (1 if setting else 2)
+    if not setting:
+        assert frames[1].seconds > frames[0].seconds
+"""
+        flag = "-I" if sys.flags.isolated else "-E"
+        subprocess.run([sys.executable, flag, "-c", script], cwd=Path(tidal.__file__).parent,
+                       check=True, timeout=10)
+
+
 class TestApp(unittest.TestCase):
     def test_async_callbacks_fail_before_open(self):
         import asyncio
@@ -946,10 +1107,29 @@ assert asyncio.run(asyncio.to_thread(session, quit_on_ctrl_c=False)) == [
             api.tidal_waker_destroy.assert_called_once()
             api.tidal_app_present.assert_not_called()
 
+    def test_legacy_draw_without_motion(self):
+        def draw(ui):
+            self.assertIsNone(ui.frame_info())
+            with self.assertRaises(NotImplementedError):
+                ui.request_frame()
+            app.stop()
+
+        def poll(session, redraw, words, waker, timeout):
+            words[0], words[1] = 20, 4
+            return 3
+
+        with patch("tidal._app_api") as bind:
+            api = bind.return_value
+            del api.tidal_app_prepare_frame
+            api.tidal_app_poll.side_effect = poll
+            with App(images="auto") as app:
+                app.run(draw, lambda e: None)
+            api.tidal_app_images.assert_called_once()
+
     def test_legacy_image_protocol(self):
         with patch("tidal._app_api") as bind:
             api = bind.return_value
-            del api.tidal_app_images
+            del api.tidal_app_prepare_frame, api.tidal_app_images
             api.tidal_app_poll.return_value = 0
             with App(images="auto") as app:
                 app.run(lambda ui: None, lambda e: None)
@@ -975,6 +1155,7 @@ assert asyncio.run(asyncio.to_thread(session, quit_on_ctrl_c=False)) == [
                 with self.assertRaises(ValueError):
                     app.run(draw, lambda e: None, on_tick=lambda: Action.QUIT)
                 app.run(draw, lambda e: None)
+            api.tidal_app_prepare_frame.assert_called_once()
             api.tidal_app_images.assert_not_called()
             api.tidal_waker_notify.assert_called_once()
             api.tidal_app_present.assert_not_called()

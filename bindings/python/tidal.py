@@ -32,6 +32,7 @@ __all__ = ["Tidal", "Cell", "Attr", "Mode", "Batch", "Decoder",
            "VectorPath", "PathCommand", "Transform", "FillRule",
            "Document", "DocumentRange", "DocumentRow", "DocumentPosition", "DocumentHit", "DocumentSpan",
            "TracePlot", "PixelTrace", "SampleRange", "Brush", "BrushResult",
+           "Bezier", "Transition", "TransitionSample", "FrameInfo",
            "Field", "FieldResult", "FieldState", "FilterIndex", "find",
            "TextArea", "TextAreaState", "Edit", "Picker", "MultiPicker", "Choice", "Command",
            "CommandPalette", "VirtualList", "Theme", "TestScreen", "Focus", "Region", "Route",
@@ -424,10 +425,17 @@ def wrapped_height(label: Union[str, bytes], width: int, max_rows: Optional[int]
         data, len(data), _uint(width, 8192), limit, _wrap(wrap)))
 
 
+class FrameInfo(NamedTuple):
+    """Monotonic time and preferences for one draw."""
+    seconds: float
+    focused: bool
+    reduced_motion: bool
+
+
 class Tidal(_Owned):
     """An owned drawing surface. Use as a context manager or call close()."""
 
-    __slots__ = ("_width", "_height", "_mode", "_revision")
+    __slots__ = ("_width", "_height", "_mode", "_revision", "_frames")
 
     def __init__(self, width: int, height: int, *, library: _Library = None,
                  mode: _Mode = Mode.RGB) -> None:
@@ -435,6 +443,7 @@ class Tidal(_Owned):
         self._lib = _library(library)
         self._width, self._height = width, height
         self._revision = 0
+        self._frames: Optional[Union[App, TestScreen]] = None
         handle = self._lib.tidal_create(width, height)
         if not handle:
             raise MemoryError("Tidal allocation failed")
@@ -456,6 +465,20 @@ class Tidal(_Owned):
     @property
     def mode(self) -> Mode:
         return self._mode
+
+    def frame_info(self) -> Optional[FrameInfo]:
+        """Return the current App or TestScreen draw's clock, or None outside a draw."""
+        self._ctx
+        return self._frames._frame_info() if self._frames is not None else None
+
+    def request_frame(self, fps: int = 60) -> bool:
+        """Request one more draw. Return False while unfocused or motion is reduced."""
+        self._ctx
+        if not _uint(fps, 240):
+            raise ValueError("Frame rate must be in 1..240")
+        if self._frames is None:
+            raise RuntimeError("Request a frame only during draw")
+        return self._frames._request_frame(fps)
 
     def set_mode(self, mode: _Mode) -> None:
         """Set RGB, indexed or monochrome and repaint on the next change of mode."""
@@ -1018,6 +1041,107 @@ def _number(value, low=-_MAX, high=_MAX):
     if not low <= value <= high:
         raise ValueError(f"Expected a finite number in {low}..{high}")
     return value
+
+
+@lru_cache(maxsize=4)
+def _motion_api(lib):
+    u, p, d = C.c_uint32, C.c_void_p, C.c_double
+
+    def bind(name, *args):
+        fn = getattr(lib, "tidal_" + name)
+        fn.argtypes, fn.restype = args, u
+
+    if lib is None:
+        lib = _library(None)
+    try:
+        bind("ease", p, d, p)
+        bind("transition_init", p, d)
+        bind("transition_retarget", p, d, d, d, p)
+        bind("transition_sample", p, d, u, p)
+    except AttributeError as err:
+        raise NotImplementedError("Rebuild Tidal for timing curves and transitions") from err
+    return lib
+
+
+@dataclass(frozen=True)
+class Bezier:
+    """Cubic timing curve. The x axis is time. The y axis may overshoot."""
+    x1: float
+    y1: float
+    x2: float
+    y2: float
+    _data: Any = field(init=False, repr=False, compare=False)
+
+    LINEAR: ClassVar["Bezier"]
+    EASE: ClassVar["Bezier"]
+    EASE_IN: ClassVar["Bezier"]
+    EASE_OUT: ClassVar["Bezier"]
+    EASE_IN_OUT: ClassVar["Bezier"]
+
+    def __post_init__(self) -> None:
+        points = (C.c_double * 4)(_number(self.x1, 0, 1), _number(self.y1, -65536, 65536),
+                                  _number(self.x2, 0, 1), _number(self.y2, -65536, 65536))
+        object.__setattr__(self, "_data", points)
+
+    def at(self, progress: float, *, library: _Library = None) -> float:
+        """Evaluate at finite progress clamped to 0..1."""
+        t = _number(progress, -sys.float_info.max, sys.float_info.max)
+        out = C.c_double()
+        api = _motion_api(None if library is None else _library(library))
+        if not api.tidal_ease(self._data, t, C.byref(out)):
+            raise ValueError("Invalid timing curve")
+        return out.value
+
+
+Bezier.LINEAR = Bezier(0, 0, 1, 1)
+Bezier.EASE = Bezier(0.25, 0.1, 0.25, 1)
+Bezier.EASE_IN = Bezier(0.42, 0, 1, 1)
+Bezier.EASE_OUT = Bezier(0, 0, 0.58, 1)
+Bezier.EASE_IN_OUT = Bezier(0.42, 0, 0.58, 1)
+
+
+class TransitionSample(NamedTuple):
+    value: float
+    active: bool
+
+
+class Transition:
+    """One retargetable scalar on the creating thread. Times are monotonic seconds."""
+    __slots__ = ("_owner", "_api", "_state", "_out")
+
+    def __init__(self, initial: float, *, library: _Library = None) -> None:
+        self._owner = threading.current_thread()
+        self._api = _motion_api(None if library is None else _library(library))
+        self._state = (C.c_double * 8)()
+        self._out = C.c_double()
+        if not self._api.tidal_transition_init(self._state, _number(initial, -1e100, 1e100)):
+            raise ValueError("Invalid initial value")
+
+    def __reduce_ex__(self, protocol):
+        raise TypeError("Use a separate Transition for each value")
+
+    def _check(self):
+        if threading.current_thread() is not self._owner:
+            raise RuntimeError("Use Transition only on its creating thread")
+
+    def retarget(self, now: float, target: float, duration: float, curve: Bezier = Bezier.EASE) -> None:
+        """Continue from the current value. Identical requests keep the original timeline."""
+        self._check()
+        if not isinstance(curve, Bezier):
+            raise TypeError("Expected a Bezier timing curve")
+        if not self._api.tidal_transition_retarget(
+                self._state, _number(now, 0, sys.float_info.max), _number(target, -1e100, 1e100),
+                _number(duration, 0, sys.float_info.max), curve._data):
+            raise ValueError("Invalid transition target or timing")
+
+    def sample(self, now: float, reduced_motion: bool = False) -> TransitionSample:
+        """Settle permanently at the target on completion or reduced motion."""
+        self._check()
+        active = self._api.tidal_transition_sample(
+            self._state, _number(now, 0, sys.float_info.max), _flag(reduced_motion), C.byref(self._out))
+        if active == 0xFFFFFFFF:
+            raise ValueError("Invalid transition sample")
+        return TransitionSample(self._out.value, bool(active))
 
 
 def _integer(value, low=-(1 << 31), high=(1 << 31) - 1):
@@ -1696,13 +1820,21 @@ def _action(value):
     return value
 
 
-def _paint(draw, ui):
+def _paint(draw, ui, frames):
     owner, revision = ui._cleanup, ui._revision
-    result = draw(ui)
+    ui._frames = frames
+    try:
+        result = draw(ui)
+    finally:
+        ui._frames = None
     if not owner.alive or ui._cleanup is not owner or ui._revision != revision:
         raise RuntimeError("draw must leave the borrowed screen open and at its original size")
     if result is not None:
         raise TypeError("draw must return None")
+
+
+class _FrameData(C.Structure):
+    _fields_ = [("seconds", C.c_double), ("focused", C.c_uint32), ("reduced_motion", C.c_uint32)]
 
 
 @lru_cache(maxsize=4)
@@ -1719,7 +1851,11 @@ def _app_api(lib):
         bind("app_poll", u, p, u, p, p, u)
         if hasattr(lib, "tidal_app_mouse_pixels"):
             bind("app_mouse_pixels", u, p, p)
-        if hasattr(lib, "tidal_app_images"):
+        if hasattr(lib, "tidal_app_prepare_frame"):
+            bind("app_prepare_frame", u, p, p, u)
+            bind("frame_info", u, p, p)
+            bind("request_frame", u, p, u)
+        elif hasattr(lib, "tidal_app_images"):
             bind("app_images", u, p, p, u)
         bind("app_present", u, p, p)
         bind("app_close", u, p)
@@ -1851,7 +1987,10 @@ class App:
             if self._signals is not None:
                 self._install_signals()
             self._lib = _app_api(self._ui._lib)
-            if self._images and not hasattr(self._lib, "tidal_app_images"):
+            self._prepare = getattr(self._lib, "tidal_app_prepare_frame", None)
+            if self._prepare is not None:
+                self._frame = _FrameData()
+            elif self._images and not hasattr(self._lib, "tidal_app_images"):
                 if self._images == 2:
                     raise RuntimeError("Rebuild Tidal for Kitty image placement")
                 self._images = 0  # Auto on older ABI 1 builds uses cells.
@@ -1967,6 +2106,21 @@ class App:
                 self._ready = False
             self._running = False
 
+    def _frame_info(self) -> Optional[FrameInfo]:
+        if self._prepare is None:
+            return None
+        if not self._lib.tidal_frame_info(self._ui._ctx, C.byref(self._frame)):
+            raise RuntimeError("No active terminal frame")
+        return FrameInfo(self._frame.seconds, bool(self._frame.focused), bool(self._frame.reduced_motion))
+
+    def _request_frame(self, fps: int) -> bool:
+        if self._prepare is None:
+            raise NotImplementedError("Rebuild Tidal for on-demand frames")
+        result = self._lib.tidal_request_frame(self._ui._ctx, fps)
+        if result == 0xFFFFFFFF:
+            raise RuntimeError("No active terminal frame")
+        return bool(result)
+
     def _read_pixel(self) -> Optional[MousePixel]:
         # The native metadata expires at the next poll. Return an owned value.
         if self._lib.tidal_app_mouse_pixels(self._session, self._pixel_words):
@@ -1999,10 +2153,13 @@ class App:
                 action = on_tick()
             elif step == 3:
                 self._ui.resize(*_EVENT.unpack_from(words)[:2])
-                if self._images and not self._lib.tidal_app_images(
+                if self._prepare is not None:
+                    if not self._prepare(self._session, self._ui._ctx, self._images):
+                        raise OSError("Tidal could not prepare the terminal frame")
+                elif self._images and not self._lib.tidal_app_images(
                         self._session, self._ui._ctx, self._images):
                     raise OSError("Tidal could not prepare image placement")
-                _paint(draw, self._ui)
+                _paint(draw, self._ui, self)
                 if self._stopped:
                     return
                 if not self._lib.tidal_app_present(self._session, self._ui._ctx):
@@ -4037,7 +4194,7 @@ class VirtualList:
 
 
 class TestScreen:
-    """Drive App callbacks without a terminal or clock. Feed raw VT or typed events.
+    """Drive App callbacks with a manual clock. Feed raw VT or typed events.
 
     As in App, on_tick runs before the first draw and on regaining focus.
     Use tick() for subsequent intervals.
@@ -4048,8 +4205,11 @@ class TestScreen:
     def __init__(self, width: int, height: int, draw: _Draw, on_event: _OnEvent, *,
                  on_tick: Optional[_Callback] = None, on_wake: Optional[_Callback] = None,
                  mode: _Mode = Mode.RGB, max_paste_bytes: int = 65536, quit_on_ctrl_c: bool = True,
-                 library: _Library = None) -> None:
+                 reduced_motion: bool = False, library: _Library = None) -> None:
         _callbacks(draw, on_event, on_tick, on_wake)
+        self._reduced = bool(_flag(reduced_motion))
+        self._clock_ns = self._due_ns = 0
+        self._fps: Optional[int] = None
         self._quit_on_ctrl_c = _flag(quit_on_ctrl_c)
         self._draw, self._event, self._tick, self._wake = draw, on_event, on_tick, on_wake
         self._decoder = Decoder(max_paste_bytes=max_paste_bytes, library=library)
@@ -4074,6 +4234,7 @@ class TestScreen:
 
     def close(self) -> None:
         self._ui.close()
+        self._fps = None
 
     @property
     def done(self) -> bool:
@@ -4084,11 +4245,46 @@ class TestScreen:
         if self._done:
             raise RuntimeError("The test app has quit")
 
+    @property
+    def requested_fps(self) -> Optional[int]:
+        """Fastest request from the latest draw, or None when idle."""
+        return self._fps
+
+    def _frame_info(self) -> FrameInfo:
+        return FrameInfo(self._clock_ns / 1_000_000_000, self._focused, self._reduced)
+
+    def _request_frame(self, fps: int) -> bool:
+        if self._reduced or not self._focused:
+            return False
+        if self._fps is None or fps > self._fps:
+            self._fps = fps
+            self._due_ns = self._clock_ns + (1_000_000_000 + fps - 1) // fps
+        return True
+
+    def advance(self, seconds: float) -> Action:
+        """Advance by seconds, drawing at most one due frame. Ticks remain manual."""
+        self._check()
+        seconds = _number(seconds, 0, sys.float_info.max)
+        whole = int(seconds)
+        delta = whole * 1_000_000_000 + round((seconds - whole) * 1_000_000_000)
+        if self._clock_ns + delta > int(sys.float_info.max) * 1_000_000_000:
+            raise ValueError("Frame clock overflow")
+        self._clock_ns += delta
+        if self._fps is not None and self._clock_ns >= self._due_ns:
+            return self._apply(Action.REDRAW)
+        return Action.IGNORE
+
     def _apply(self, action):
         if action is Action.QUIT:
+            self._fps = None
             self._done = True
         elif action is Action.REDRAW:
-            _paint(self._draw, self._ui)
+            self._fps = None
+            try:
+                _paint(self._draw, self._ui, self)
+            except BaseException:
+                self._fps = None
+                raise
         return action
 
     def _restart(self):
@@ -4158,7 +4354,7 @@ class TestScreen:
     def resize(self, width: int, height: int) -> None:
         self._check()
         self._ui.resize(width, height)
-        _paint(self._draw, self._ui)
+        self._apply(Action.REDRAW)
 
     def cell_at(self, x: int, y: int) -> Optional[Cell]:
         return self._ui.cell_at(x, y)
