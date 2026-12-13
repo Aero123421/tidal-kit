@@ -129,6 +129,20 @@ In an app, use `focus.route(event)` for activation. Close on Esc or an outside p
 
 By default a popup starts below the anchor and flips if more fits above. Use `PopupPolicy::Around` to consider all four sides or `FixedSide` to keep one. A missing anchor or no available space returns `Ok(None)`.
 
+## Choose multiple rows
+
+Try the [Choose](examples/choose.rs) example from `bindings/rust` in the SDK. Press Tab to check **docs** and move down, type `test`, then press Tab and Enter. The output contains **docs** and **tests** in input order.
+
+```sh
+printf 'docs\nsrc\ntests\n' | cargo run --offline --features static --example choose -- --multi
+```
+
+Use `pick_many(&labels)?` for a full-screen checklist. It returns `Some(Vec<usize>)` of original indices or `None` on cancellation. For pipelines use `pick_many_with_options` with `controlling_tty: true`. Choose uses `pick_many_standalone` to clean up on termination signals. To let a worker cancel an embedded terminal prompt, give `pick_many_with_waker` a dedicated `Waker`.
+
+To embed a checklist in an app, keep a `MultiPicker`. Call `draw` each frame and forward events to `handle`. Tab toggles and advances. Shift+Tab toggles and moves back. When `FocusRouter` uses Tab for traversal, use F2 or a left click to toggle a row. Shift+Up/Down or Shift+click extends a range. Space stays part of the search. Ctrl+T checks all matches or clears them if all matches are already checked.
+
+`selected()` tracks the highlighted row. Check marks survive filtering, even on duplicate labels. On `MultiPickResult::Confirmed`, use `checked()?` to read all checked indices. Enter checks the highlighted row if nothing was checked. For a reusable buffer, `checked_into(&mut [u32])?` returns the required count and writes only if the full result fits. `reset()` clears both checks and filter.
+
 ## Paste clipboard bytes into a draft
 
 When your host reads the clipboard, pass the bytes and the reader's truncation flag to `TextArea::paste` in one call. A successful paste replaces the selection as one undo step. Bare CR becomes LF and CRLF stays intact.

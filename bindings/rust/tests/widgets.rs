@@ -1,6 +1,6 @@
 use tidal_kit::{
-    Align, Button, Error, Event, Key, MouseKind, PickResult, Picker, Rect, Result, TerminalOptions,
-    Theme, Tidal, Track::*,
+    Align, Button, Error, Event, Key, Modifiers, MouseKind, MultiPickResult, MultiPicker,
+    PickResult, Picker, Rect, Result, TerminalOptions, Theme, Tidal, Track::*,
 };
 
 fn key(k: Key) -> Event {
@@ -118,6 +118,154 @@ fn rejected_paste_is_atomic_and_large_lists_have_stable_indices() -> Result<()> 
 }
 
 #[test]
+fn checklist_keeps_original_indices_through_filtering() -> Result<()> {
+    use MultiPickResult::*;
+    let mut p = MultiPicker::new(&["海 1", "build", "海 1", "docs"])?;
+    p.set_checked(3, true)?;
+    p.set_checked(3, true)?;
+    assert_eq!(p.handle(key(Key::Character('海'))), Changed);
+    assert_eq!(p.handle(key(Key::Character(' '))), Changed);
+    assert_eq!(p.query(), "海 ");
+    assert_eq!(p.count(), 2);
+    assert_eq!(p.handle(key(Key::Tab)), Changed);
+    assert_eq!(p.selected(), Some(2));
+    assert_eq!(p.checked()?, [0, 3]);
+    let back = Event::Key {
+        key: Key::Tab,
+        mods: Modifiers {
+            shift: true,
+            ..Default::default()
+        },
+    };
+    assert_eq!(p.handle(back), Changed);
+    assert_eq!(p.selected(), Some(0));
+    assert_eq!(p.checked()?, [0, 2, 3]);
+
+    let toggle = Event::Key {
+        key: Key::Character('t'),
+        mods: Modifiers {
+            ctrl: true,
+            ..Default::default()
+        },
+    };
+    assert_eq!(p.handle(toggle), Changed);
+    assert_eq!(p.checked()?, [3]);
+    p.set_checked(2, true)?;
+    assert_eq!(p.handle(toggle), Changed);
+    assert_eq!(p.checked()?, [0, 2, 3]);
+    let mut out = [99; 4];
+    assert_eq!(p.checked_into(&mut out[..2])?, 3);
+    assert_eq!(out, [99; 4]);
+    assert_eq!(p.checked_into(&mut out)?, 3);
+    assert_eq!(out, [0, 2, 3, 99]);
+    assert_eq!(p.handle(key(Key::Character('x'))), Changed);
+    assert_eq!(p.selected(), None);
+    assert_eq!(p.handle(key(Key::Enter)), Confirmed);
+    assert_eq!(p.checked()?, [0, 2, 3]);
+    p.reset();
+    assert_eq!((p.count(), p.selected()), (4, Some(0)));
+    assert!(p.query().is_empty() && p.checked()?.is_empty());
+    assert_eq!(p.handle(key(Key::Enter)), Confirmed);
+    assert_eq!(p.checked()?, [0]);
+    Ok(())
+}
+
+#[test]
+fn checklist_toggles_painted_rows_and_blocks_rejected_pastes() -> Result<()> {
+    use MultiPickResult::*;
+    let mut p = MultiPicker::new(&["first", "second"])?;
+    let mut ui = Tidal::new(36, 8)?;
+    let area = Rect::new(3, 1, 30, 5);
+    p.draw(&mut ui, area, true, Theme::default())?;
+    assert!(ui.snapshot()?.contains("[ ] first"));
+    let click = |shift| Event::Mouse {
+        button: Button::Left,
+        kind: MouseKind::Press,
+        x: area.x + 2,
+        y: area.y + 1,
+        mods: Modifiers {
+            shift,
+            ..Default::default()
+        },
+    };
+    assert_eq!(p.handle(click(false)), Changed);
+    assert!(p.is_checked(0)? && !p.is_checked(1)?);
+    p.draw(&mut ui, area, true, Theme::default())?;
+    assert!(ui.snapshot()?.contains("[x] first"));
+    assert_eq!(p.handle(click(false)), Changed);
+    assert!(!p.is_checked(0)?);
+    assert_eq!(p.handle(key(Key::Function(2))), Changed);
+    assert_eq!(p.selected(), Some(0));
+    let extend = Event::Key {
+        key: Key::Down,
+        mods: Modifiers {
+            shift: true,
+            ..Default::default()
+        },
+    };
+    assert_eq!(p.handle(extend), Changed);
+    assert_eq!(p.checked()?, [0, 1]);
+    p.draw(&mut ui, area, true, Theme::default())?;
+    assert_eq!(p.handle(click(true)), Changed);
+    assert_eq!(p.checked()?, [0]);
+    p.reset();
+    p.set_checked(1, true)?;
+    p.handle(Event::PasteBegin);
+    p.handle(Event::PasteByte(0xff));
+    assert_eq!(p.handle(Event::PasteEnd), Rejected);
+    assert_eq!(p.handle(key(Key::Enter)), Rejected);
+    assert_eq!(p.checked()?, [1]);
+    assert_eq!(p.handle(key(Key::Escape)), Cancelled);
+    Ok(())
+}
+
+#[test]
+fn checklist_and_terminal_picker_validate_boundaries() -> Result<()> {
+    let mut empty = MultiPicker::new(&[] as &[&str])?;
+    assert_eq!(empty.handle(key(Key::Enter)), MultiPickResult::Ignored);
+    assert!(empty.checked()?.is_empty());
+    assert!(matches!(
+        MultiPicker::new(&["a\0b"]),
+        Err(Error::InvalidLabels)
+    ));
+    let labels = vec![""; 131073];
+    assert!(matches!(
+        MultiPicker::new(&labels),
+        Err(Error::InvalidLabels)
+    ));
+    let mut p = MultiPicker::new(&labels[..131072])?;
+    p.set_checked(131071, true)?;
+    for i in [131072, usize::MAX] {
+        assert_eq!(p.is_checked(i), Err(Error::InvalidLabels));
+        assert_eq!(p.set_checked(i, true), Err(Error::InvalidLabels));
+    }
+    assert_eq!(p.checked()?, [131071]);
+    p.set_checked(131071, false)?;
+    assert!(!p.is_checked(131071)?);
+    assert_eq!(
+        tidal_kit::pick_many(&labels[..0]),
+        Err(Error::InvalidLabels)
+    );
+    assert_eq!(
+        tidal_kit::pick_many(&labels[..16385]),
+        Err(Error::InvalidLabels)
+    );
+    assert_eq!(
+        tidal_kit::pick_many_standalone(&["a\0b"], Default::default()),
+        Err(Error::InvalidLabels)
+    );
+    let term = TerminalOptions {
+        inline_rows: 8193,
+        ..Default::default()
+    };
+    assert_eq!(
+        tidal_kit::pick_many_with_options(&["x"], term),
+        Err(Error::InvalidTerminalOptions)
+    );
+    Ok(())
+}
+
+#[test]
 fn validation_and_empty_results_are_deterministic() -> Result<()> {
     assert!(matches!(
         Picker::new(&["bad\0value"]),
@@ -195,7 +343,7 @@ fn diverging_bars_group_hits_and_validate_selection() -> Result<()> {
 
 #[test]
 fn word_keys_edit_fields_pickers_and_multiline_text() -> Result<()> {
-    use tidal_kit::{EditResult, Field, FieldResult, Modifiers, TextArea};
+    use tidal_kit::{EditResult, Field, FieldResult, TextArea};
     for ctrl in [true, false] {
         let word = |key, shift| Event::Key {
             key,

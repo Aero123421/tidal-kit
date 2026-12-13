@@ -416,17 +416,21 @@ pub fn pick_standalone(labels: &[impl AsRef<str>], term: TerminalOptions) -> Res
     choose(labels, term, true)
 }
 
-fn choose(
-    labels: &[impl AsRef<str>],
-    term: TerminalOptions,
-    standalone: bool,
-) -> Result<Option<usize>> {
+fn prompt_labels(labels: &[impl AsRef<str>], term: TerminalOptions) -> Result<Vec<u8>> {
     term.validate(false, ImageProtocol::Cells)?;
     super::check_abi()?;
     if labels.is_empty() || labels.len() > 16384 {
         return Err(Error::InvalidLabels);
     }
-    let data = super::widgets::pack_labels(labels, super::MAX_TEXT_BYTES)?;
+    super::widgets::pack_labels(labels, super::MAX_TEXT_BYTES)
+}
+
+fn choose(
+    labels: &[impl AsRef<str>],
+    term: TerminalOptions,
+    standalone: bool,
+) -> Result<Option<usize>> {
+    let data = prompt_labels(labels, term)?;
     // SAFETY: the bounded contiguous label buffer lives through this call.
     let choice = unsafe {
         ffi::tidal_pick_ex(
@@ -442,6 +446,71 @@ fn choose(
         i if i <= labels.len() => Ok(Some(i - 1)),
         _ => Err(Error::TerminalIo),
     }
+}
+
+/// Choose one or more rows using the terminal. Returns original zero-based
+/// indices in source order, or None on cancellation. Same limits as [pick].
+/// Tab toggles a row. Ctrl+T toggles matching rows. Enter confirms all
+/// checks, including hidden ones, or the current row if none are checked.
+/// See [crate::MultiPicker] to embed the checklist in your own screen.
+pub fn pick_many(labels: &[impl AsRef<str>]) -> Result<Option<Vec<usize>>> {
+    pick_many_with_options(labels, TerminalOptions::default())
+}
+
+/// Like [pick_many] with explicit I/O. Set [TerminalOptions::controlling_tty]
+/// to reserve standard input and output for application data.
+pub fn pick_many_with_options(
+    labels: &[impl AsRef<str>],
+    term: TerminalOptions,
+) -> Result<Option<Vec<usize>>> {
+    choose_many(labels, term, false, None)
+}
+
+/// Like [pick_many_with_options] with [pick_standalone] signal handling
+/// and stalled paste recovery for a foreground CLI.
+pub fn pick_many_standalone(
+    labels: &[impl AsRef<str>],
+    term: TerminalOptions,
+) -> Result<Option<Vec<usize>>> {
+    choose_many(labels, term, true, None)
+}
+
+/// Like [pick_many_with_options] with a dedicated cancellation [Waker].
+/// Call [Waker::notify] to request cancellation from another thread.
+/// A simultaneous selection can still win.
+pub fn pick_many_with_waker(
+    labels: &[impl AsRef<str>],
+    term: TerminalOptions,
+    cancel: &Waker,
+) -> Result<Option<Vec<usize>>> {
+    choose_many(labels, term, false, Some(cancel))
+}
+
+fn choose_many(
+    labels: &[impl AsRef<str>],
+    term: TerminalOptions,
+    standalone: bool,
+    cancel: Option<&Waker>,
+) -> Result<Option<Vec<usize>>> {
+    let data = prompt_labels(labels, term)?;
+    let indices =
+        super::widgets::read_indices(labels.len(), labels.len(), Error::TerminalIo, |out| {
+            // SAFETY: labels and the optional waker stay alive for the call. The
+            // disjoint output has one writable word per label. Nothing is retained.
+            unsafe {
+                ffi::tidal_pick_many(
+                    data.as_ptr(),
+                    data.len() as u32,
+                    default_mode() as u32,
+                    term.flags(standalone),
+                    term.inline_rows.into(),
+                    cancel.map_or(std::ptr::null_mut(), |w| w.0.ptr.as_ptr()),
+                    out.as_mut_ptr(),
+                    out.len() as u32,
+                )
+            }
+        })?;
+    Ok((!indices.is_empty()).then_some(indices))
 }
 
 #[test]

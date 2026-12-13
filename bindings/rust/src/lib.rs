@@ -41,7 +41,8 @@ mod viewport;
 mod virtual_list;
 mod widgets;
 pub use app::{
-    pick, pick_standalone, pick_with_options, run, run_standalone, run_standalone_with_waker,
+    pick, pick_many, pick_many_standalone, pick_many_with_options, pick_many_with_waker,
+    pick_standalone, pick_with_options, run, run_standalone, run_standalone_with_waker,
     run_with_waker, Action, App, ImageProtocol, MouseOptions, MousePixelMode, Options,
     TerminalOptions, Waker,
 };
@@ -88,8 +89,8 @@ pub use trace::{Brush, BrushResult, TraceOptions, TracePlot};
 pub use viewport::{ImageViewport, Sampling};
 pub use virtual_list::VirtualList;
 pub use widgets::{
-    Align, Bar, BarOptions, EditResult, PickResult, Picker, Plot, TextArea, TextAreaState, Theme,
-    Track,
+    Align, Bar, BarOptions, EditResult, MultiPickResult, MultiPicker, PickResult, Picker, Plot,
+    TextArea, TextAreaState, Theme, Track,
 };
 
 pub const MAX_TEXT_BYTES: usize = 1 << 20;
@@ -179,7 +180,7 @@ impl fmt::Display for Error {
             Self::InvalidDocument => "invalid document offset, style, span or search limit",
             Self::Diff => "diff operation failed (check unified patch format and limits)",
             Self::InvalidLabels => {
-                "invalid label count, NUL in a label, or label data exceeds the limit"
+                "invalid label count or index, NUL in a label, or label data exceeds the limit"
             }
             Self::InvalidInterval => "tick interval exceeds u32::MAX milliseconds",
         })

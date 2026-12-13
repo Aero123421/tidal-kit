@@ -267,6 +267,11 @@ pub(crate) fn pack_labels(labels: &[impl AsRef<str>], max_bytes: usize) -> Resul
     Ok(data)
 }
 
+// The ABI reserves one result per original index after TIDAL_PICK_CHOSEN.
+const PICKER_LIMIT: usize = 131_072;
+const PICK_CHOSEN: u32 = 4;
+const PICK_CONFIRMED: u32 = PICK_CHOSEN + PICKER_LIMIT as u32;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PickResult {
     Ignored,
@@ -304,34 +309,48 @@ impl Picker {
     /// Copy up to 131,072 UTF-8 labels. The packed buffer may be up to 16 MiB
     /// including one NUL separator per label. Empty lists are valid.
     pub fn new(labels: &[impl AsRef<str>]) -> Result<Self> {
+        Self::create(labels, false)
+    }
+
+    fn create(labels: &[impl AsRef<str>], multi: bool) -> Result<Self> {
         check_abi()?;
-        if labels.len() > 131072 {
+        if labels.len() > PICKER_LIMIT {
             return Err(Error::InvalidLabels);
         }
         let data = pack_labels(labels, 16 << 20)?;
+        let create = if multi {
+            ffi::tidal_picker_create_multi
+        } else {
+            ffi::tidal_picker_create
+        };
         // SAFETY: bounded bytes are copied into the new picker before return.
-        let handle =
-            NonNull::new(unsafe { ffi::tidal_picker_create(data.as_ptr(), data.len() as u32) })
-                .ok_or(Error::Allocation)?;
+        let handle = NonNull::new(unsafe { create(data.as_ptr(), data.len() as u32) })
+            .ok_or(Error::Allocation)?;
         Ok(Self {
             handle,
             _owner: PhantomData,
         })
     }
 
-    /// Forward input including all paste events. Mouse coordinates are absolute.
-    pub fn handle(&mut self, event: Event) -> PickResult {
+    fn send(&mut self, event: Event) -> u32 {
         let Some(words) = event.words() else {
-            return PickResult::Ignored;
+            return 0;
         };
         let raw = words.map(u32::to_le);
         // SAFETY: six aligned event words, no retained borrow.
-        match unsafe { ffi::tidal_picker_event(self.handle.as_ptr(), raw.as_ptr()) } {
+        unsafe { ffi::tidal_picker_event(self.handle.as_ptr(), raw.as_ptr()) }
+    }
+
+    /// Forward input including all paste events. Mouse coordinates are absolute.
+    pub fn handle(&mut self, event: Event) -> PickResult {
+        match self.send(event) {
             0 => PickResult::Ignored,
             1 => PickResult::Changed,
             2 => PickResult::Cancelled,
-            3 | u32::MAX => PickResult::Rejected,
-            n => PickResult::Chosen((n - 4) as usize),
+            n if (PICK_CHOSEN..PICK_CONFIRMED).contains(&n) => {
+                PickResult::Chosen((n - PICK_CHOSEN) as usize)
+            }
+            _ => PickResult::Rejected,
         }
     }
 
@@ -377,6 +396,168 @@ impl Picker {
         // SAFETY: exclusive access to the picker.
         unsafe { ffi::tidal_picker_reset(self.handle.as_ptr()) }
     }
+}
+
+/// Outcome of [MultiPicker::handle].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MultiPickResult {
+    Ignored,
+    Changed,
+    Cancelled,
+    /// Redraw to show the rejected input. No rows have been confirmed.
+    Rejected,
+    /// Read [MultiPicker::checked] for the confirmed original indices.
+    Confirmed,
+}
+
+/// A searchable checklist with no terminal I/O. For a standalone prompt see
+/// [crate::pick_many]. Tab toggles the highlighted row and advances. Shift+Tab
+/// toggles and moves back. Ctrl+T toggles all matches, keeping hidden checks.
+/// F2 or a left click toggles in place. Shift+Up/Down or Shift+click extends
+/// the range. Space filters, and Enter confirms the checked rows
+/// or checks the highlighted row if none are checked.
+///
+/// ```
+/// use tidal_kit::{Event, Key, MultiPicker, MultiPickResult};
+/// let mut files = MultiPicker::new(&["src", "tests", "docs"])?;
+/// files.set_checked(2, true)?;
+/// let key = |key| Event::Key { key, mods: Default::default() };
+/// files.handle(key(Key::Character('t'))); // Only "tests" matches.
+/// files.handle(key(Key::Tab));
+/// assert_eq!(files.handle(key(Key::Enter)), MultiPickResult::Confirmed);
+/// assert_eq!(files.checked()?, [1, 2]); // "docs" is still checked.
+/// # Ok::<(), tidal_kit::Error>(())
+/// ```
+pub struct MultiPicker {
+    picker: Picker,
+    len: usize,
+}
+
+impl MultiPicker {
+    /// Copy labels under the same limits as [Picker::new]. Starts unchecked.
+    pub fn new(labels: &[impl AsRef<str>]) -> Result<Self> {
+        Ok(Self {
+            picker: Picker::create(labels, true)?,
+            len: labels.len(),
+        })
+    }
+
+    /// Forward input including all paste events. Mouse coordinates are absolute.
+    pub fn handle(&mut self, event: Event) -> MultiPickResult {
+        match self.picker.send(event) {
+            0 => MultiPickResult::Ignored,
+            1 => MultiPickResult::Changed,
+            2 => MultiPickResult::Cancelled,
+            PICK_CONFIRMED => MultiPickResult::Confirmed,
+            _ => MultiPickResult::Rejected,
+        }
+    }
+
+    /// Clear the area, draw visible rows and update the mouse hit area.
+    pub fn draw(&mut self, ui: &mut Tidal, area: Rect, focused: bool, theme: Theme) -> Result<()> {
+        self.picker.draw(ui, area, focused, theme)
+    }
+
+    /// Original index of the highlighted row, independent of its check mark.
+    pub fn selected(&self) -> Option<usize> {
+        self.picker.selected()
+    }
+
+    /// Number of rows matching the query, including unchecked matches.
+    pub fn count(&self) -> usize {
+        self.picker.count()
+    }
+
+    /// Current UTF-8 filter, excluding a paste in progress.
+    pub fn query(&self) -> String {
+        self.picker.query()
+    }
+
+    /// Clear the filter and all checks and return to the first row.
+    pub fn reset(&mut self) {
+        self.picker.reset();
+    }
+
+    /// Check state at an original index, even when hidden by the filter.
+    pub fn is_checked(&self, index: usize) -> Result<bool> {
+        let index = u32::try_from(index).map_err(|_| Error::InvalidLabels)?;
+        // SAFETY: read-only query on a live multi-picker. Native code checks the index.
+        match unsafe { ffi::tidal_picker_is_checked(self.picker.handle.as_ptr(), index) } {
+            0 => Ok(false),
+            1 => Ok(true),
+            _ => Err(Error::InvalidLabels),
+        }
+    }
+
+    /// Set a check by original index. Repeating the same setting succeeds.
+    pub fn set_checked(&mut self, index: usize, checked: bool) -> Result<()> {
+        let index = u32::try_from(index).map_err(|_| Error::InvalidLabels)?;
+        // SAFETY: exclusive access to the picker. Native code checks the index.
+        if unsafe {
+            ffi::tidal_picker_set_checked(self.picker.handle.as_ptr(), index, checked.into())
+        } == 1
+        {
+            Ok(())
+        } else {
+            Err(Error::InvalidLabels)
+        }
+    }
+
+    /// All checked original indices in ascending order, including hidden rows.
+    pub fn checked(&self) -> Result<Vec<usize>> {
+        let n = self.checked_into(&mut [])?;
+        read_indices(n, self.len, Error::InvalidLabels, |out| {
+            self.copy_checks(out)
+        })
+    }
+
+    /// Return the total checked count. Copy indices in source order only if
+    /// the whole result fits, otherwise leave `out` untouched. Pass an empty
+    /// slice to count checks without allocating.
+    pub fn checked_into(&self, out: &mut [u32]) -> Result<usize> {
+        let n = self.copy_checks(out) as usize;
+        if n > self.len {
+            return Err(Error::InvalidLabels);
+        }
+        Ok(n)
+    }
+
+    fn copy_checks(&self, out: &mut [u32]) -> u32 {
+        let capacity = out.len().min(self.len) as u32;
+        // SAFETY: the output has room for capacity words and is never retained.
+        unsafe {
+            ffi::tidal_picker_checked(self.picker.handle.as_ptr(), out.as_mut_ptr(), capacity)
+        }
+    }
+}
+
+// Read ABI words into a bounded buffer, then expose indices usable directly
+// with the caller's original slice. Repeated queries can use checked_into.
+pub(crate) fn read_indices(
+    capacity: usize,
+    labels: usize,
+    invalid: Error,
+    read: impl FnOnce(&mut [u32]) -> u32,
+) -> Result<Vec<usize>> {
+    let mut words = Vec::new();
+    words
+        .try_reserve_exact(capacity)
+        .map_err(|_| Error::Allocation)?;
+    words.resize(capacity, 0);
+    let n = read(&mut words) as usize;
+    let rows = words.get(..n).ok_or(invalid)?;
+    let mut indices = Vec::new();
+    indices
+        .try_reserve_exact(n)
+        .map_err(|_| Error::Allocation)?;
+    for &word in rows {
+        let index = word as usize;
+        if index >= labels || indices.last().is_some_and(|&prev| prev >= index) {
+            return Err(invalid);
+        }
+        indices.push(index);
+    }
+    Ok(indices)
 }
 
 // The field and multiline editor report the required UTF-8 length before

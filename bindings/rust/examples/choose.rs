@@ -1,9 +1,16 @@
-//! Pipe UTF-8 lines in, search on the attached terminal, print one selected line.
+//! Pipe UTF-8 lines in and print the selected line. With `--multi`, Tab
+//! toggles rows and Enter prints all checked lines in input order.
 use std::io::{self, IsTerminal, Read, Write};
-use tidal_kit::{pick_standalone, TerminalOptions};
+use tidal_kit::{pick_many_standalone, pick_standalone, TerminalOptions};
 
 fn choose() -> Result<(), Box<dyn std::error::Error>> {
     const MAX: usize = 256 * 1024;
+    let mut args = std::env::args_os().skip(1);
+    let multi = match (args.next(), args.next()) {
+        (None, None) => false,
+        (Some(flag), None) if flag == "--multi" => true,
+        _ => return Err("usage: choose [--multi]".into()),
+    };
     let stdin = io::stdin();
     if stdin.is_terminal() {
         return Err("pipe or redirect UTF-8 lines into choose".into());
@@ -30,7 +37,14 @@ fn choose() -> Result<(), Box<dyn std::error::Error>> {
         controlling_tty: true,
         inline_rows: if cfg!(windows) { 0 } else { 6 },
     };
-    if let Some(i) = pick_standalone(&labels, terminal)? {
+    if multi {
+        if let Some(indices) = pick_many_standalone(&labels, terminal)? {
+            let mut out = io::stdout().lock();
+            for i in indices {
+                writeln!(out, "{}", labels[i])?;
+            }
+        }
+    } else if let Some(i) = pick_standalone(&labels, terminal)? {
         writeln!(io::stdout().lock(), "{}", labels[i])?;
     }
     Ok(())
