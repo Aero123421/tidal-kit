@@ -30,6 +30,17 @@ pub const Frame = struct {
     mode: render.Mode = .rgb,
     /// Borrowed for the current draw callback only. Use image() to paint.
     pictures: ?*@import("image_queue.zig").Queue = null,
+    /// Borrowed during draw only. Use requestFrame().
+    requested_fps: ?*u16 = null,
+
+    /// Request a single continuation from this draw. Call again while a
+    /// transition is active. Normal input and resize can paint sooner.
+    pub fn requestFrame(frame: Frame, fps: u16) bool {
+        const pending = frame.requested_fps orelse return false;
+        if (fps == 0 or fps > 240 or frame.reduced_motion or !frame.focused) return false;
+        pending.* = @max(pending.*, fps);
+        return true;
+    }
 
     /// Current display extent and recommended raster size, including cell
     /// fallback. Returns null only for an empty view. No I/O or allocation.
@@ -175,7 +186,7 @@ pub fn drive(tty: *terminal.Terminal, model: anytype, options: Options, hints: C
         // A frame cap can defer ordinary redraws, but a held input event
         // must see the new layout before another control handles it.
         if (loop.update(model, now) or (events.held != null and !loop.finished)) {
-            const stats = backend.draw(model, loop.frame, tty) catch |err| {
+            const stats = backend.draw(model, loop.drawingFrame(), tty) catch |err| {
                 if (terminal.stopRequested(tty)) break;
                 return err;
             };

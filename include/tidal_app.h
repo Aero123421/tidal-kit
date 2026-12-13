@@ -130,7 +130,7 @@ static inline const char *tidal_run(const tidal_program *p, void *model) {
                 break;
             }
             if (!ctx) error = "Cannot create drawing surface";
-            else if (p->images && !tidal_app_images(app, ctx, p->images)) error = "Cannot prepare images";
+            else if (!tidal_app_prepare_frame(app, ctx, p->images)) error = "Cannot prepare frame";
             else if (!p->draw(model, ctx, screen)) error = "Draw callback failed";
             else if (!tidal_app_present(app, ctx)) error = "Cannot present frame";
             if (error) break;

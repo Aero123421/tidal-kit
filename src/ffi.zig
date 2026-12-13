@@ -16,12 +16,16 @@ const Renderer = @import("renderer.zig").Renderer;
 const allocator = if (builtin.target.cpu.arch.isWasm()) std.heap.wasm_allocator else if (builtin.is_test) std.testing.allocator else std.heap.page_allocator;
 const max_text = 1 << 20;
 const failed = std.math.maxInt(u32);
+const FrameInfo = extern struct { seconds: f64, focused: u32, reduced_motion: u32 };
 pub const Context = struct {
     renderer: Renderer,
     output: std.ArrayList(u8),
     // Zero denotes the independent tidal_render destination. A nonzero
     // generation matches at most one surface in the active native session.
     terminal_frame: u64 = 0,
+    frame_ticket: usize = 0,
+    frame_info: FrameInfo = .{ .seconds = 0, .focused = 0, .reduced_motion = 0 },
+    requested_fps: u16 = 0,
     pictures: ?*images.Queue = null,
 
     fn prepare(ctx: *Context, extent: ?images.Size) ?*images.Queue {
@@ -709,6 +713,7 @@ comptime {
     _ = @import("split_ffi.zig");
     _ = @import("trace_ffi.zig");
     _ = @import("interaction_ffi.zig");
+    _ = @import("motion_ffi.zig");
     _ = @import("grid_ffi.zig");
     _ = @import("textarea_ffi.zig");
     _ = @import("picker_ffi.zig");
@@ -735,6 +740,9 @@ comptime {
         @export(&notifyWaker, .{ .name = "tidal_waker_notify" });
         @export(&destroyWaker, .{ .name = "tidal_waker_destroy" });
         @export(&appImages, .{ .name = "tidal_app_images" });
+        @export(&prepareAppFrame, .{ .name = "tidal_app_prepare_frame" });
+        @export(&appFrameInfo, .{ .name = "tidal_frame_info" });
+        @export(&requestFrame, .{ .name = "tidal_request_frame" });
         @export(&presentApp, .{ .name = "tidal_app_present" });
         @export(&closeApp, .{ .name = "tidal_app_close" });
     }
@@ -870,6 +878,39 @@ fn appImages(handle: ?*Session, surface: ?*Context, protocol: u32) callconv(.c) 
     return 1;
 }
 
+fn frameActive(ctx: *const Context) bool {
+    return ctx.frame_ticket != 0 and ctx.frame_ticket == draw_ticket.load(.monotonic);
+}
+
+fn prepareAppFrame(handle: ?*Session, surface: ?*Context, protocol: u32) callconv(.c) u32 {
+    if (appImages(handle, surface, protocol) != 1) return 0;
+    const session = handle.?;
+    const ctx = surface.?;
+    if (!frameActive(ctx)) ctx.requested_fps = 0;
+    ctx.frame_ticket = draw_ticket.load(.monotonic);
+    ctx.frame_info = .{
+        .seconds = @as(f64, @floatFromInt(session.frame_start)) / std.time.ns_per_s,
+        .focused = @intFromBool(session.loop.frame.focused),
+        .reduced_motion = @intFromBool(session.loop.frame.reduced_motion),
+    };
+    return 1;
+}
+
+fn appFrameInfo(surface: ?*const Context, out: ?*FrameInfo) callconv(.c) u32 {
+    const ctx = surface orelse return 0;
+    if (!frameActive(ctx)) return 0;
+    (out orelse return 0).* = ctx.frame_info;
+    return 1;
+}
+
+fn requestFrame(surface: ?*Context, fps: u32) callconv(.c) u32 {
+    const ctx = surface orelse return failed;
+    if (fps == 0 or fps > 240 or !frameActive(ctx)) return failed;
+    if (ctx.frame_info.focused == 0 or ctx.frame_info.reduced_motion != 0) return 0;
+    ctx.requested_fps = @max(ctx.requested_fps, @as(u16, @intCast(fps)));
+    return 1;
+}
+
 fn presentApp(handle: ?*Session, surface: ?*Context) callconv(.c) u32 {
     const session = handle orelse return 0;
     const ctx = surface orelse return 0;
@@ -877,6 +918,7 @@ fn presentApp(handle: ?*Session, surface: ?*Context) callconv(.c) u32 {
     if (ctx.pictures) |q| {
         if (q.ticket != draw_ticket.load(.monotonic) or session.pictures == null) ctx.resolve();
     }
+    session.loop.requested_fps = if (frameActive(ctx)) ctx.requested_fps else 0;
     session.presentWithImages(&ctx.renderer, ctx.pictures) catch |err| {
         session.invalidate();
         ctx.renderer.invalidate();
@@ -888,6 +930,8 @@ fn presentApp(handle: ?*Session, surface: ?*Context) callconv(.c) u32 {
     terminal_frame +%= 1;
     if (terminal_frame == 0) terminal_frame = 1;
     ctx.terminal_frame = terminal_frame;
+    // Invalidate even a second surface prepared during the same DRAW.
+    advanceDraw();
     return 1;
 }
 

@@ -136,7 +136,7 @@ pub fn Screen(comptime ModelPtr: type) type {
         pub fn stepTo(self: *Self, elapsed_ms: u32, writer: anytype) !?render.Stats {
             self.now +|= @as(u64, elapsed_ms) * std.time.ns_per_ms;
             if (!self.loop.update(self.model, self.now)) return null;
-            self.model.draw(self.renderer.canvas(), self.loop.frame);
+            self.model.draw(self.renderer.canvas(), self.loop.drawingFrame());
             errdefer self.loop.redraw = true;
             const stats = if (self.inline_rows != 0)
                 try self.renderer.presentInline(writer)
@@ -476,4 +476,90 @@ test "SVG captures the effective mode without consuming a pending diff" {
     try t.expectEqual(dirty, grid.dirty[0]);
     try t.expectEqual(rows, grid.rows);
     try t.expect((try screen.renderer.present(std.io.null_writer)).bytes > 0);
+}
+
+const FrameProbe = struct {
+    hz: u16 = 60,
+    draws: u16 = 0,
+    requested: bool = false,
+    pub fn draw(m: *FrameProbe, _: @import("core.zig").Canvas, frame: app.Frame) void {
+        m.draws += 1;
+        std.debug.assert(!frame.requestFrame(0) and !frame.requestFrame(241));
+        m.requested = frame.requestFrame(m.hz);
+        if (m.requested) _ = frame.requestFrame(1);
+    }
+    pub fn event(_: *FrameProbe, _: input.Event) app.Action {
+        return .redraw;
+    }
+    pub fn animating(_: *const FrameProbe) bool {
+        return false;
+    }
+};
+
+test "frame continuation is one-shot, fastest wins and an earlier input replaces it" {
+    const t = std.testing;
+    var m = FrameProbe{};
+    var s = try init(t.allocator, &m, 5, 1, .{ .fps = 240 });
+    defer s.deinit();
+    try t.expect(s.step(0) != null and m.requested);
+    try t.expectEqual(16_666_667, s.loop.requested_due.?);
+    try t.expect(s.step(16) == null);
+    m.hz = 0;
+    try t.expect(s.step(1) != null and !m.requested);
+    try t.expect(s.step(1000) == null);
+    m.hz = 50;
+    _ = s.press(.right);
+    try t.expect(s.step(0) != null);
+    try t.expect(s.step(5) == null);
+    m.hz = 0;
+    _ = s.press(.escape);
+    try t.expect(s.step(0) != null);
+    try t.expect(s.step(15) == null);
+    try t.expectEqual(4, m.draws);
+}
+
+test "frame continuation respects the redraw limit, blur and reduced motion" {
+    const t = std.testing;
+    var m = FrameProbe{ .hz = 240 };
+    var s = try init(t.allocator, &m, 5, 1, .{ .max_redraw_fps = 10 });
+    defer s.deinit();
+    _ = s.step(0);
+    try t.expect(s.step(99) == null);
+    try t.expect(s.step(1) != null and m.requested);
+    _ = s.dispatch(.{ .focus = false });
+    try t.expect(s.step(100) != null and !m.requested);
+    try t.expect(s.step(500) == null);
+    _ = s.dispatch(.{ .focus = true });
+    try t.expect(s.step(0) != null and m.requested);
+    var r = try init(t.allocator, &m, 5, 1, .{ .reduced_motion = true });
+    defer r.deinit();
+    try t.expect(r.step(0) != null and !m.requested);
+    try t.expect(r.step(1000) == null);
+    _ = r.press(.enter);
+    try t.expect(r.step(0) != null and !m.requested);
+}
+
+test "manual clock wakes a tween only until it settles" {
+    const Transition = @import("motion.zig").Transition;
+    const Model = struct {
+        offset: Transition,
+        pub fn draw(m: *@This(), c: @import("core.zig").Canvas, frame: app.Frame) void {
+            const state = m.offset.sample(frame.seconds, frame.reduced_motion) catch unreachable;
+            c.clear(.{});
+            c.put(@intFromFloat(@round(state.value)), 0, 'o', .{});
+            if (state.active) _ = frame.requestFrame(20);
+        }
+    };
+    const t = std.testing;
+    var m = Model{ .offset = try Transition.init(0) };
+    try m.offset.retarget(0, 4, 0.1, .ease_in_out);
+    var s = try init(t.allocator, &m, 5, 1, .{});
+    defer s.deinit();
+    _ = s.step(0);
+    try s.expectText("o    ");
+    _ = s.step(50);
+    try s.expectText("  o  ");
+    _ = s.step(50);
+    try s.expectText("    o");
+    try t.expect(s.step(5000) == null);
 }

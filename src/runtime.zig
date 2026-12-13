@@ -100,6 +100,8 @@ pub const Loop = struct {
     redraw: bool = true,
     finished: bool = false,
     last_tick: ?u64 = null,
+    requested_fps: u16 = 0,
+    requested_due: ?u64 = null,
 
     pub fn init(options: Options, mode: render.Mode, reduced: bool) Loop {
         return .{
@@ -156,6 +158,21 @@ pub const Loop = struct {
             (if (@hasDecl(@TypeOf(model.*), "animating")) model.animating() else true);
     }
 
+    /// The pointer to the request slot is borrowed by draw only. Do not
+    /// expose it to tick or retain it on the next frame.
+    pub fn drawingFrame(self: *Loop) Frame {
+        self.requested_fps = 0;
+        var frame = self.frame;
+        frame.requested_fps = &self.requested_fps;
+        return frame;
+    }
+
+    fn deadline(self: *const Loop, model: anytype) u64 {
+        const regular = self.pacer.deadline(self.redraw, self.motion(model));
+        if (self.redraw or !self.frame.focused or self.frame.reduced_motion) return regular;
+        return @min(regular, self.requested_due orelse return regular);
+    }
+
     fn tickDue(self: *const Loop, model: anytype) ?u64 {
         if (!@hasDecl(@TypeOf(model.*), "tickIntervalMs") or !self.frame.focused) return null;
         const ms: u32 = model.tickIntervalMs() orelse return null;
@@ -177,17 +194,22 @@ pub const Loop = struct {
                 }
             } else self.last_tick = null;
         }
-        return !self.finished and now >= self.pacer.deadline(self.redraw, self.motion(model));
+        return !self.finished and now >= self.deadline(model);
     }
 
     pub fn painted(self: *Loop, now: u64, stats: render.Stats, suggested: u64) void {
         self.frame.last = stats;
         self.redraw = false;
         self.pacer.painted(now, suggested);
+        self.requested_due = if (self.requested_fps != 0)
+            now +| @max(Pacer.interval(self.requested_fps), self.pacer.minimum, suggested)
+        else
+            null;
+        self.requested_fps = 0;
     }
 
     pub fn delay(self: *const Loop, model: anytype, now: u64) i32 {
-        const wait = self.pacer.delay(now, self.redraw, self.motion(model));
+        const wait = Pacer.waitUntil(now, self.deadline(model));
         const due = self.tickDue(model) orelse return wait;
         return @min(wait, terminal.pollDelay(0, due -| now));
     }
@@ -242,7 +264,11 @@ const Pacer = struct {
     }
 
     fn delay(p: Pacer, now: u64, dirty: bool, motion: bool) i32 {
-        const remaining = @min(p.deadline(dirty, motion) -| now, 200 * std.time.ns_per_ms);
+        return waitUntil(now, p.deadline(dirty, motion));
+    }
+
+    fn waitUntil(now: u64, due: u64) i32 {
+        const remaining = @min(due -| now, 200 * std.time.ns_per_ms);
         return terminal.pollDelay(0, remaining);
     }
 };

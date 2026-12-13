@@ -525,6 +525,31 @@ uint32_t tidal_slider_event(tidal_slider *slider, const uint32_t words[6], const
 uint32_t tidal_slider_draw(tidal_slider *slider, tidal_ctx *ctx, const tidal_rect *area,
                            uint32_t axis, uint32_t focused, const tidal_theme *theme);
 
+/* Cubic Bezier timing from (0,0) to (1,1). x1 and x2 lie in [0,1].
+ * y1 and y2 may overshoot up to magnitude 65536. Time is on the x axis.
+ * Clamp finite progress to [0,1] before evaluating. NULL curve selects
+ * CSS ease (0.25,0.1,0.25,1). All functions are pure arithmetic except
+ * writes to caller-owned state. No clock reads or memory allocation. */
+typedef struct tidal_bezier { double x1, y1, x2, y2; } tidal_bezier;
+typedef struct tidal_transition {
+    double from, target, start, duration;
+    tidal_bezier curve;
+} tidal_transition;
+uint32_t tidal_ease(const tidal_bezier *curve, double progress, double *out);
+/* Init to a constant. Retarget from the current interpolated value.
+ * Repeating the exact target, curve and duration keeps the original
+ * timeline. Duration 0 snaps. Use monotonic seconds for now and seconds
+ * for duration. Both are finite and nonnegative. Target and initial value
+ * are finite, magnitude <= 1e100. Init, ease and retarget return 1 on
+ * success or 0 on failure, leaving all outputs unchanged on failure. */
+uint32_t tidal_transition_init(tidal_transition *state, double value);
+uint32_t tidal_transition_retarget(tidal_transition *state, double now, double target,
+                                   double duration, const tidal_bezier *curve);
+/* Return 1 while another frame is needed, 0 at rest or UINT32_MAX on
+ * invalid input (state and output unchanged). Completion and reduced=1
+ * settle at the target, so a later change of preference cannot replay it. */
+uint32_t tidal_transition_sample(tidal_transition *state, double now, uint32_t reduced, double *out);
+
 /* An embeddable picker owns a copy of 0..131072 NUL-terminated UTF-8
  * labels packed into at most 16 MiB. A zero length means an empty list.
  * Use one thread at a time, destroy once. Query capacity is 1024 bytes.
@@ -855,6 +880,22 @@ uint32_t tidal_app_poll(tidal_app *app, uint32_t redraw, uint32_t out[6], tidal_
  * input pointer is retained. Returns 1 on success (including fallback). */
 enum tidal_image_protocol { TIDAL_IMAGES_CELLS = 0, TIDAL_IMAGES_AUTO = 1, TIDAL_IMAGES_KITTY = 2 };
 uint32_t tidal_app_images(tidal_app *app, tidal_ctx *ctx, uint32_t protocol);
+/* After DRAW, call prepare_frame once before drawing into ctx. It checks
+ * dimensions and prepares image output exactly like tidal_app_images,
+ * including protocol CELLS. It also stages a monotonic clock and the
+ * user's motion preference until present. Returns 1 on success, 0 on
+ * failure. The callback runner in tidal_app.h does this automatically.
+ * The older tidal_app_images remains supported. */
+typedef struct tidal_frame { double seconds; uint32_t focused, reduced_motion; } tidal_frame;
+uint32_t tidal_app_prepare_frame(tidal_app *app, tidal_ctx *ctx, uint32_t protocol);
+/* Returns 1 during a prepared draw, 0 otherwise (out untouched). */
+uint32_t tidal_frame_info(const tidal_ctx *ctx, tidal_frame *out);
+/* Request just one further draw at 1..240 fps. For multiple requests
+ * in one draw, the fastest wins. Any earlier redraw replaces the request.
+ * Returns 1 if accepted, 0 if unfocused or motion is reduced, UINT32_MAX
+ * outside a prepared draw or for invalid fps. No effect on TICK or WAKE.
+ * Call again from that draw only while something is still moving. */
+uint32_t tidal_request_frame(tidal_ctx *ctx, uint32_t fps);
 uint32_t tidal_app_present(tidal_app *app, tidal_ctx *ctx);
 uint32_t tidal_app_close(tidal_app *app);
 /* Standalone searchable list. Takes over the terminal until selection or

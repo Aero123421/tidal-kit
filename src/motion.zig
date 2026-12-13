@@ -1,6 +1,11 @@
 //! Time is supplied by the host. No hidden timers or per-frame allocations.
 const std = @import("std");
 const g = @import("graphics.zig");
+pub const Bezier = @import("bezier.zig").Bezier;
+pub const Transition = @import("bezier.zig").Transition;
+test {
+    _ = @import("bezier.zig");
+}
 pub const Repeat = enum { once, loop, ping_pong };
 
 pub const Tween = struct {

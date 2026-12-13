@@ -246,6 +246,12 @@ API(tidal_slider_sync, U, tidal_slider *, Area, U);
 API(tidal_slider_cancel, U, tidal_slider *);
 API(tidal_slider_event, U, tidal_slider *, const U *, const U *);
 API(tidal_slider_draw, U, tidal_slider *, Grid, Area, U, U, Colors);
+VALUE(sizeof(tidal_bezier), 32);
+VALUE(sizeof(tidal_transition), 64);
+API(tidal_ease, U, const tidal_bezier *, double, double *);
+API(tidal_transition_init, U, tidal_transition *, double);
+API(tidal_transition_retarget, U, tidal_transition *, double, double, double, const tidal_bezier *);
+API(tidal_transition_sample, U, tidal_transition *, double, U, double *);
 
 #if !defined(__wasm__)
 VALUE(TIDAL_DONE, 0);
@@ -344,6 +350,10 @@ VALUE(TIDAL_IMAGES_CELLS, 0);
 VALUE(TIDAL_IMAGES_AUTO, 1);
 VALUE(TIDAL_IMAGES_KITTY, 2);
 NATIVE_API(tidal_app_images, U, tidal_app *, Grid, U);
+VALUE(sizeof(tidal_frame), 16);
+NATIVE_API(tidal_app_prepare_frame, U, tidal_app *, Grid, U);
+NATIVE_API(tidal_frame_info, U, const tidal_ctx *, tidal_frame *);
+NATIVE_API(tidal_request_frame, U, Grid, U);
 NATIVE_API(tidal_app_poll, U, tidal_app *, U, U [6], tidal_waker *, U);
 NATIVE_API(tidal_app_next_with_waker, U, tidal_app *, U, U [6], tidal_waker *);
 NATIVE_API(tidal_waker_create, tidal_waker *, void);

@@ -18,6 +18,7 @@ pub const Session = struct {
     loop: runtime.Loop,
     tick_ms: u32,
     tick_pending: bool = false,
+    frame_start: u64 = 0,
     // A host can pass a surface already painted to a different terminal.
     repaint: bool = true,
     size: terminal.Size = .{ .w = 0, .h = 0 },
@@ -38,7 +39,7 @@ pub const Session = struct {
         return .{
             .tty = try terminal.Terminal.init(options),
             .clock = clock,
-            .loop = runtime.Loop.init(.{}, .rgb, false),
+            .loop = runtime.Loop.init(.{}, .rgb, app.Capabilities.detect().reduced_motion),
             .tick_ms = tick_ms,
         };
     }
@@ -89,7 +90,7 @@ pub const Session = struct {
             },
             .ticks => {
                 self.phase = .paint;
-                _ = self.loop.update(self, self.clock.read());
+                if (self.loop.update(self, self.clock.read())) self.loop.redraw = true;
                 if (self.tick_pending) {
                     self.tick_pending = false;
                     return .tick;
@@ -98,6 +99,7 @@ pub const Session = struct {
             .paint => {
                 if (self.loop.redraw) {
                     self.phase = .presenting;
+                    self.frame_start = self.clock.read();
                     return .{ .draw = self.size };
                 }
                 self.phase = .poll;
@@ -144,13 +146,12 @@ pub const Session = struct {
     pub fn presentWithImages(self: *Session, r: *Renderer, queue: ?*Queue) !void {
         if (!self.drawing(r)) return error.InvalidFrame;
         if (self.repaint) r.invalidate();
-        const now = self.clock.read();
         const stats = if (self.pictures) |out|
             try out.present(r, queue, terminal.frameWriter(&self.tty))
         else
             try terminal.present(&self.tty, r);
         self.repaint = false;
-        self.loop.painted(now, stats, 0);
+        self.loop.painted(self.frame_start, stats, 0);
         self.phase = .poll;
     }
 };
