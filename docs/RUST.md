@@ -91,6 +91,10 @@ cargo doc --offline
 
 API の説明は `target/doc/tidal_kit/index.html` で読めます。Rust では `tidal_kit` として参照します。新しいアプリなら下の「候補を選ぶ」のコードを `src/main.rs` に保存し、`cargo run --offline` で試せます。
 
+CLI を配布する場合は、対象機種ごとに静的リンクした実行ファイルを用意するか、`Cargo.lock` と生成した依存先を含めてソース一式を配布します。対応する機種なら、アプリのルートで `cargo install --path . --locked` を実行できます。ライセンスと NOTICE、ピクセル描画を使う場合は Inter のライセンスも同梱してください。
+
+このローカル依存はパス指定でのビルド用です。バージョンのないパス依存は `cargo package` でエラーになります。バージョンを追記しても公開時にパス指定が取り除かれるため、レジストリに対応するクレートが必要です。バインディング自体を `cargo package` で梱包しても、静的ライブラリと `tidal-target.txt` は入りません。これらは Rust 単体の配布アーカイブに含まれます。
+
 完全版 SDK の `bindings/rust` を直接参照する場合は共有リンクが既定です。静的リンクにするには、上の依存関係の代わりに次の行を使います。
 
 ```toml
@@ -164,7 +168,7 @@ Enter に対応する `GridEffect::Activate` の行番号は表示順で 0 か�
 
 ## 対話アプリを書く
 
-[カウンター](../bindings/rust/examples/counter.rs) は `App` を実装しています。`run(&mut model, Options::default())?` で開始します。
+[カウンター](../bindings/rust/examples/counter.rs) は `App` を実装し、`run_standalone` で起動します。既存のアプリに組み込む場合は `run(&mut model, Options::default())?` を使えます。
 
 - `event` は `Event` を受けて `Action::Ignore`、`Redraw`、`Quit` のいずれかを返します。クリックも使うには `Options { mouse: true, ..Options::default() }` を渡します。
 - ボタンを押さずにポインターを動かしたときも追跡するには、マウスを有効にして `App::mouse_options` から `MouseOptions { hover: true, pixels: MousePixelMode::Auto }` を返します。`App::mouse_event` 内の `event.mouse_position(pixels)` はセル単位の小数座標を返します。端末からピクセル位置を取得できないときはセルの中心です。[潮位グラフで試す](../bindings/rust/README.md#track-hover-and-subcell-motion)には `--hover` を指定します。
@@ -175,7 +179,15 @@ Enter に対応する `GridEffect::Activate` の行番号は表示順で 0 か�
 
 Ctrl+C をアプリで処理するには、`impl App` に `fn quit_on_ctrl_c(&self) -> bool { false }` を追加します。`event` に Ctrl 修飾付きの `Key::Character('c')` が届きます。Esc など別の終了キーを用意してください。`run`、`run_with_waker`、`TestScreen` はこの設定を開始時に一度だけ読み取ります。貼り付け中の `0x03` は引き続き `Event::PasteByte(3)` です。`pick` の動作は変わりません。
 
-標準入力から候補を読み、結果だけを標準出力に書く場合は、[choose](../bindings/rust/examples/choose.rs) のように `pick_with_options` と `TerminalOptions { controlling_tty: true, inline_rows: 0 }` を使います。Linux と macOS では `/dev/tty`、Windows では接続中のコンソールに全画面表示します。[PowerShell の実行例](../bindings/rust/README.md#windows-x64-preview) も参照してください。Linux と macOS では `inline_rows: 6` などで高さを制限できます。インライン表示ではマウスを無効にします。
+### 単独起動する CLI で端末を復元する
+
+フォアグラウンドで動き、プロセスのシグナル管理を引き受けられる場合は `run_standalone(&mut app, options)?`、`run_standalone_with_waker(&mut app, options, &waker)?`、`pick_standalone(&labels, terminal_options)?` を使います。プラグインやシグナルを管理するランタイム内では、既定の `run`、`run_with_waker`、`pick`、`pick_with_options` を使います。
+
+- Linux と macOS では SIGINT、SIGTERM、SIGHUP で終了を要求し、端末の復元後に通常どおり呼び出し元へ戻ります。選択の中断は `Ok(None)` です。SIGWINCH で再描画し、SIGTSTP と SIGCONT が既定の動作なら一時停止とフォアグラウンド復帰にも対応します。終了時に元のシグナルハンドラーを復元します。プロセスの終了までネイティブライブラリを読み込んだ状態にしてください。
+- Windows ではシグナルハンドラーを変更しません。
+- どの環境でも、貼り付けの終了通知が届かず 500 ミリ秒以上入力が途絶えたとき、Ctrl+C を単独で押すと終了できます。`quit_on_ctrl_c` が偽でも有効です。通常の貼り付けに含まれる Ctrl+C はデータとして扱います。
+
+標準入力から候補を読み、結果だけを標準出力に書く場合は、[choose](../bindings/rust/examples/choose.rs) のように `pick_standalone` と `TerminalOptions { controlling_tty: true, inline_rows: 0 }` を使います。Linux と macOS では `/dev/tty`、Windows では接続中のコンソールに全画面表示します。[PowerShell の実行例](../bindings/rust/README.md#windows-x64-preview) も参照してください。Linux と macOS では `inline_rows: 6` などで高さを制限できます。インライン表示ではマウスを無効にします。
 
 ### ペインの境界を動かす
 

@@ -22,6 +22,11 @@ pub struct TerminalOptions {
 }
 
 impl TerminalOptions {
+    fn flags(self, standalone: bool) -> u32 {
+        const TIDAL_STANDALONE: u32 = 0x20;
+        u32::from(self.controlling_tty) | if standalone { TIDAL_STANDALONE } else { 0 }
+    }
+
     // Headless tests enforce the same option combinations on every host.
     pub(crate) fn validate_session(self, mouse: bool, images: ImageProtocol) -> Result<()> {
         if self.inline_rows > 8192
@@ -160,7 +165,7 @@ pub trait App {
     fn tick(&mut self) -> Action {
         Action::Ignore
     }
-    /// Called by [run_with_waker] after one or more notifications, even
+    /// Called by [run_with_waker] or [run_standalone_with_waker] after notifications, even
     /// while unfocused. Read pending data without blocking the UI thread.
     fn wake(&mut self) -> Action {
         Action::Ignore
@@ -257,23 +262,54 @@ impl Drop for Session {
 /// No signal handlers are installed.
 /// Use a matching native library from Tidal Kit 2.0.0 or later in the 2.x line.
 pub fn run(app: &mut impl App, options: Options) -> Result<()> {
-    drive(app, options, None)
+    drive(app, options, None, false)
 }
 
 /// Run with the same terminal ownership and cleanup as [run], delivering
 /// notifications through [App::wake]. No tick interval is required. Only
 /// one session may run at a time, even when different wakers are supplied.
 pub fn run_with_waker(app: &mut impl App, options: Options, waker: &Waker) -> Result<()> {
-    drive(app, options, Some(waker))
+    drive(app, options, Some(waker), false)
 }
 
-fn drive(app: &mut impl App, options: Options, waker: Option<&Waker>) -> Result<()> {
+/// Like [run], for a foreground executable that owns process signal handling.
+///
+/// On Linux and macOS, SIGINT, SIGTERM and SIGHUP request a normal return
+/// after terminal cleanup. SIGWINCH requests a repaint. Default SIGTSTP and
+/// SIGCONT dispositions enable shell job control. Closing the session restores
+/// previous handlers. Keep the native library loaded for the process lifetime.
+/// Use [run] in an embedded host or when another runtime manages these signals.
+/// Windows installs no signal handlers.
+///
+/// On all platforms, an isolated Ctrl+C after 500 ms of silence inside an
+/// unfinished bracketed paste exits the session, even when
+/// [App::quit_on_ctrl_c] is false. A normal pasted Ctrl+C remains paste data.
+pub fn run_standalone(app: &mut impl App, options: Options) -> Result<()> {
+    drive(app, options, None, true)
+}
+
+/// Combine [run_standalone] signal handling and paste recovery with
+/// [run_with_waker] notifications.
+pub fn run_standalone_with_waker(
+    app: &mut impl App,
+    options: Options,
+    waker: &Waker,
+) -> Result<()> {
+    drive(app, options, Some(waker), true)
+}
+
+fn drive(
+    app: &mut impl App,
+    options: Options,
+    waker: Option<&Waker>,
+    standalone: bool,
+) -> Result<()> {
     let term = options.terminal;
     let images = app.image_protocol();
     term.validate(options.mouse, images)?;
     let mouse = app.mouse_options();
     const TIDAL_HANDLE_CTRL_C: u32 = 0x10;
-    let mut flags = u32::from(term.controlling_tty) | mouse.flags(options.mouse)?;
+    let mut flags = term.flags(standalone) | mouse.flags(options.mouse)?;
     if !app.quit_on_ctrl_c() {
         flags |= TIDAL_HANDLE_CTRL_C;
     }
@@ -370,6 +406,21 @@ pub fn pick_with_options(
     labels: &[impl AsRef<str>],
     term: TerminalOptions,
 ) -> Result<Option<usize>> {
+    choose(labels, term, false)
+}
+
+/// Like [pick_with_options], with the foreground signal handling and stalled
+/// paste recovery of [run_standalone]. An interrupted prompt returns None.
+/// Use [TerminalOptions::default] for a full-screen picker on standard I/O.
+pub fn pick_standalone(labels: &[impl AsRef<str>], term: TerminalOptions) -> Result<Option<usize>> {
+    choose(labels, term, true)
+}
+
+fn choose(
+    labels: &[impl AsRef<str>],
+    term: TerminalOptions,
+    standalone: bool,
+) -> Result<Option<usize>> {
     term.validate(false, ImageProtocol::Cells)?;
     super::check_abi()?;
     if labels.is_empty() || labels.len() > 16384 {
@@ -382,7 +433,7 @@ pub fn pick_with_options(
             data.as_ptr(),
             data.len() as u32,
             default_mode() as u32,
-            term.controlling_tty.into(),
+            term.flags(standalone),
             term.inline_rows.into(),
         )
     };

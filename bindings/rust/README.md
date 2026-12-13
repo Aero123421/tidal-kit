@@ -65,6 +65,16 @@ Ctrl+C normally closes the session before `App::event`. To handle it as a key, a
 
 `run`, `run_with_waker` and `TestScreen` read this setting once at startup. In a test, `screen.feed(b"\x03")` sends the key and `screen.paste(b"\x03")` delivers a paste byte instead. The setting leaves `pick` and process signal handlers unchanged.
 
+## Recover the terminal in a foreground CLI
+
+If your executable owns process signals, call `run_standalone(&mut app, options)?`, `run_standalone_with_waker(&mut app, options, &waker)?` or `pick_standalone(&labels, terminal_options)?`. See [Counter](examples/counter.rs) and [Choose](examples/choose.rs). In a plugin, a library or a runtime that already handles signals, keep using `run`, `run_with_waker`, `pick` or `pick_with_options`. These leave process handlers alone.
+
+- On Linux and macOS, SIGINT, SIGTERM and SIGHUP request a normal return after cleanup. A cancelled picker returns `Ok(None)`. SIGWINCH requests a repaint. With default SIGTSTP and SIGCONT dispositions the session yields the terminal when suspended and repaints on foreground resume. Previous handlers are restored on close. Keep the native library loaded for the process lifetime.
+- On Windows, standalone mode leaves process signal handlers alone.
+- On every platform, an isolated Ctrl+C after 500 ms of silence during an unfinished bracketed paste exits a standalone session, even with `quit_on_ctrl_c` disabled. Ctrl+C in an ordinary paste remains data.
+
+Keep callbacks short so the loop can service shutdown requests. Forced termination and `panic = "abort"` can prevent cleanup.
+
 ## Route input to multiple controls
 
 Keep a `FocusRouter` in your app. During each draw, call `sync` with the same rectangles you paint and one stable, nonzero `FocusRegion` ID per control. Use `current()` to draw focus. Call `route(event)` once per input and deliver the original event to the returned target, even if `consumed` blocks app shortcuts. For a button, `activates(id)` checks Enter, Space or a left press. While a dialog is open, mark its controls with `.modal()` and call `sync` with `true`. On close, **omit all modal regions** and pass `false` to restore the previous focus. When the dialog no longer fits, keep its modal scope with `sync(ui, &[], true)`. Hidden controls cannot activate, and the last focused button regains focus when it returns. Even a disabled modal region makes a nonmodal frame invalid. See [Projects](examples/projects.rs).
@@ -383,6 +393,10 @@ cargo doc --offline
 ```
 
 Open `target/doc/tidal_kit/index.html` for the local API guide. Use `tidal_kit` in imports. Try the example in `third_party/tidal/README.md` and run `cargo run --offline`. The [picker](examples/pick.rs) shows how `pick(&labels)?` returns the original zero-based index in `Some`, or `None` on cancellation.
+
+**Distributing your CLI.** Ship a binary built with the matching static archives for each target, or distribute the source tree including `Cargo.lock` and the whole generated dependency. From a checkout for the matching target, users can run `cargo install --path . --locked`. Include the license and notices, plus the Inter license if you enable pixel graphics.
+
+The local dependency is for path builds. `cargo package` rejects a versionless path dependency, and Cargo strips the path when publishing a versioned dependency. Adding a version alone requires a corresponding registry crate. Packaging the binding itself also omits the native archives and target marker. The standalone SDK tarball includes both.
 
 **Direct SDK path.** If you keep the full SDK alongside your app and point Cargo directly at `bindings/rust`, the default is shared linking. For static linking use this dependency entry instead.
 

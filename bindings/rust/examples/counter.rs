@@ -1,4 +1,6 @@
-use tidal_kit::{run, Action, App, Button, Event, Key, MouseKind, Options, Result, Style, Tidal};
+use tidal_kit::{
+    run_standalone, Action, App, Button, Event, Key, MouseKind, Options, Result, Style, Tidal,
+};
 
 #[derive(Default)]
 struct Counter(u64);
@@ -36,7 +38,7 @@ impl App for Counter {
 }
 
 fn main() -> Result<()> {
-    run(
+    run_standalone(
         &mut Counter::default(),
         Options {
             mouse: true,

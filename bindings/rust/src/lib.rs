@@ -41,8 +41,9 @@ mod viewport;
 mod virtual_list;
 mod widgets;
 pub use app::{
-    pick, pick_with_options, run, run_with_waker, Action, App, ImageProtocol, MouseOptions,
-    MousePixelMode, Options, TerminalOptions, Waker,
+    pick, pick_standalone, pick_with_options, run, run_standalone, run_standalone_with_waker,
+    run_with_waker, Action, App, ImageProtocol, MouseOptions, MousePixelMode, Options,
+    TerminalOptions, Waker,
 };
 pub use cells::{
     ansi_width, color_scale, contrast_ratio, ink, wrapped_height, AnsiColors, AnsiOptions, Cell,
