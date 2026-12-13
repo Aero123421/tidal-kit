@@ -3,7 +3,8 @@ import type {
   AppOptions, Box as BoxLayout, Container, Controls, InputEvent,
   KeyEvent, Layout, Painter, TextLayout, Tidal,
 } from "tidal-kit";
-export { Attr } from "tidal-kit";
+export { Attr, defaultTheme, themes } from "tidal-kit";
+export type { Theme } from "tidal-kit";
 export type { InputEvent, KeyEvent, MouseEvent, FocusEvent, PasteEvent, Painter, ViewBounds, ViewController } from "tidal-kit";
 export type BoxProps = BoxLayout & { children?: ReactNode };
 export type ContainerProps = Container & { children?: ReactNode };

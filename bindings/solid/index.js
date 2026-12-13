@@ -7,7 +7,7 @@ export {
   batch, createEffect, createMemo, createSignal, onCleanup, onMount, untrack,
 } from "solid-js/dist/solid.js";
 export {
-  Attr, Viewport, box, button, column, grid, modal, progress, row, spacer, stack, text, view, virtualList,
+  Attr, Viewport, box, button, column, defaultTheme, grid, modal, progress, row, spacer, stack, text, themes, view, virtualList,
 } from "tidal-kit";
 
 const noop = () => {};

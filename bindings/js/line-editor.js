@@ -1,5 +1,7 @@
 // Single-line text, selection and bounded history. No filesystem, terminal
 // ownership or clipboard side effects. Offsets are always UTF-16 boundaries.
+import { Attr, defaultTheme } from "./index.js";
+
 const utf8 = new TextEncoder();
 const MAX_LINE = 65536;
 const MAX_COPY = 16384;
@@ -268,8 +270,9 @@ export class LineEditor {
   }
 
   draw(ui, { x = 0, y = 0, width = Math.max(0, ui.width - x), focused = true,
-    fg = 0xf2f1fc, bg = 0x0b0e18, selectionFg = 0x0b0e18, selectionBg = 0xa8cce6,
-    cursorFg, cursorBg, placeholder = "", placeholderFg = 0x858894 } = {}) {
+    theme = defaultTheme, style, fg = style?.fg ?? theme.fg ?? defaultTheme.fg,
+    bg = style?.bg ?? theme.bg ?? defaultTheme.bg, selectionFg, selectionBg,
+    cursorFg, cursorBg, placeholder = "", placeholderFg } = {}) {
     limit(x, "x", 8192);
     limit(y, "y", 8192);
     limit(width, "width", 8192);
@@ -293,10 +296,15 @@ export class LineEditor {
     this.#bounds = { x, y, width };
     ui.fill(x, y, width, 1, " ", { fg, bg });
     const lo = Math.min(this.#cursor, this.#anchor), hi = Math.max(this.#cursor, this.#anchor);
-    const normal = { fg: empty ? placeholderFg : fg, bg };
-    const selected = { fg: selectionFg, bg: selectionBg, attrs: 8 };
+    const themed = theme !== defaultTheme;
+    const accent = themed ? theme.accent ?? fg : fg;
+    const hint = placeholderFg ?? (themed ? theme.muted ?? fg : 0x858894);
+    const normal = { fg: empty ? hint : fg, bg };
+    const selected = { fg: selectionFg ?? (themed ? accent : 0x0b0e18),
+      bg: selectionBg ?? (themed ? theme.surface ?? bg : 0xa8cce6), attrs: Attr.underline };
     const caret = cursorFg === undefined && cursorBg === undefined
-      ? { fg, bg, attrs: 16 } : { fg: cursorFg ?? bg, bg: cursorBg ?? fg, attrs: 8 };
+      ? { fg: accent, bg, attrs: Attr.reverse }
+      : { fg: cursorFg ?? bg, bg: cursorBg ?? fg, attrs: Attr.underline };
     // Batch adjacent graphemes with the same style. Only visible text is sent.
     const { cells } = row;
     for (let i = 0; i < cells.length;) {
@@ -313,7 +321,7 @@ export class LineEditor {
           i++;
         }
       }
-      const style = underCaret ? (active ? { ...caret, attrs: caret.attrs | 8 } : caret) : active ? selected : normal;
+      const style = underCaret ? (active ? { ...caret, attrs: caret.attrs | Attr.underline } : caret) : active ? selected : normal;
       const value = s.slice(cell.at, last.end) || " ";
       const maxWidth = last.col + last.count - cell.col;
       // A bounded Zig glyph and Intl.Segmenter may disagree at unusual

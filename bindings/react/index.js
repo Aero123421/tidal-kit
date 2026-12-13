@@ -4,7 +4,7 @@ import {
 import { runApp, Focus } from "tidal-kit";
 import { createHost, hostTree } from "./host.js";
 
-export { Attr } from "tidal-kit";
+export { Attr, defaultTheme, themes } from "tidal-kit";
 export const Box = props => h("tk-box", props);
 export const Row = props => h("tk-row", props);
 export const Column = props => h("tk-column", props);

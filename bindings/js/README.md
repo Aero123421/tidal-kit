@@ -244,6 +244,36 @@ For a custom overlay, keep `begin`, `prepare` and `invalidate` synchronous. On e
 
 Use `focus.bounds()` to position a popup beside the focused control or `focus.bounds("save")` to locate a button in a test. Both read the last draw without running layout again. The result is a copy of the clipped layout rectangle in absolute cells. Hidden, disabled and out-of-scope controls return `undefined`. For partially covered controls, only the uncovered cells accept presses.
 
+### Switch themes
+
+Choose `themes.dusk`, `themes.highContrastDark` or `themes.highContrastLight`. The original JavaScript palette is available as both `themes.default` and `defaultTheme`. In this example press Enter to switch between light and dark. Tab to **Quit** and press Enter to exit.
+
+```js
+import { box, button, Focus, progress, runApp, text, themes } from "tidal-kit";
+
+const focus = new Focus();
+let dark = true;
+await runApp({
+  mouse: true,
+  draw(ui, { stop }) {
+    const theme = dark ? themes.highContrastDark : themes.highContrastLight;
+    ui.draw(box({ paddingX: 1 },
+      text("Archive · 65%"),
+      progress(0.65),
+      button(dark ? "Use light" : "Use dark", {
+        id: "contrast", onActivate() { dark = !dark; },
+      }),
+      button("Quit", { id: "quit", onActivate: stop }),
+    ), { theme, focus });
+  },
+  onEvent(event) { focus.dispatch(event); },
+});
+```
+
+Pass a theme to `ui.draw`, `region.draw` or a subtree such as `column({ theme: themes.dusk }, ...)`. React and Solid both export `themes`. Use `<Column theme={themes.dusk}>` in React and the same `column` call in Solid. The presets are frozen. Copy one to customize it, for example `{ ...themes.dusk, accent: 0xffdfaa }`.
+
+The two high-contrast presets provide at least 7:1 for text and 3:1 for borders and progress bars in RGB and the standard xterm 256-color palette. Recheck contrast after overriding colors. Setting `edge` colors panel borders and the progress track, with `accent` for the fill. Buttons and selections use `surface`. A `LineEditor` in `view(editor, { id: "query" })` inherits the theme. In monochrome, focused buttons and carets use reverse video and selected text stays underlined. `SessionView` keeps its own `"light"` and `"dark"` themes.
+
 ### Clip a custom painter
 
 Use `ui.region(bounds)` when a long label, chart or image should stop at a widget's edge. Its drawing methods start at the region's own `(0, 0)`. The outer screen owns rendering and cleanup.

@@ -536,8 +536,27 @@ export const defaultTheme = Object.freeze({
   edge: 0x37415a, attrs: 0,
 });
 
+// Keep the existing JS default. The other palettes mirror widgets.Theme,
+// where the background for controls is called "selected".
+export const themes = Object.freeze({
+  default: defaultTheme,
+  dusk: Object.freeze({
+    fg: 0xe5e8f4, bg: 0x101321, accent: 0xffc18f, muted: 0x9da8ca,
+    surface: 0x252c45, edge: 0x343e59, attrs: 0,
+  }),
+  highContrastDark: Object.freeze({
+    fg: 0xffffff, bg: 0x000000, accent: 0x7cfff6, muted: 0xbcd6ed,
+    surface: 0x101528, edge: 0x626e79, attrs: 0,
+  }),
+  highContrastLight: Object.freeze({
+    fg: 0x081420, bg: 0xffffff, accent: 0x001756, muted: 0x30184a,
+    surface: 0xe5f0ff, edge: 0x72798a, attrs: 0,
+  }),
+});
+
 function palette(parent, overrides) {
   if (!overrides) return parent;
+  if (overrides === defaultTheme) return defaultTheme;
   const result = { ...parent };
   for (const name of ["fg", "bg", "accent", "muted", "surface", "edge"]) {
     if (overrides[name] !== undefined) result[name] = rgb(overrides[name]);
@@ -825,7 +844,8 @@ function paintTree(ui, node, { x = 0, y = 0, width = ui.width, height = ui.heigh
   // Plain paint and inspection never build the deferred command buffer.
   const ctx = { ui, trace, records: focus && !trace ? [] : null };
   if (!trace) ui.fill(x, y, w, h, " ", { bg: node.options.bg ?? node.options.theme?.bg ?? base.bg });
-  visit(ctx, node, x, y, w, h, { style: base, theme: base }, 0);
+  visit(ctx, node, x, y, w, h, { style: base, theme: base,
+    edge: theme === defaultTheme ? undefined : theme?.edge }, 0);
   if (ctx.records) {
     const selected = focus._sync(ctx.records, ui);
     for (const rec of ctx.records) paint(ui, rec, rec === selected);
@@ -836,12 +856,12 @@ function paint(ui, rec, focused) {
   const { node, x, y, w, h, style, theme } = rec;
   const o = node.options;
   if (node.kind === "modal" || node.kind === "box") {
-    ui.panel(x, y, w, h, { fg: focused ? theme.accent : o.border ?? theme.accent, bg: style.bg });
+    ui.panel(x, y, w, h, { fg: focused ? theme.accent : o.border ?? rec.edge ?? theme.accent, bg: style.bg });
     return;
   }
   if (node.kind === "button") {
     const fg = rec.disabled ? theme.muted : focused ? theme.accent : style.fg;
-    const bg = o.bg ?? theme.surface;
+    const bg = o.bg ?? (focused && rec.edge !== undefined ? theme.bg : theme.surface);
     // Reverse also leaves a visible cursor on terminals without color.
     const attrs = focused ? Attr.reverse | Attr.bold : style.attrs;
     const label = { fg, bg, attrs };
@@ -864,7 +884,10 @@ function paint(ui, rec, focused) {
   if (node.kind === "text") {
     const pad = o.align ? textSpan(ui, rec).x - x : 0;
     ui.text(x + pad, y, node.value, { ...style, attrs: focused ? style.attrs | Attr.reverse : style.attrs, maxWidth: w - pad });
-  } else if (node.kind === "progress") ui.progress(x, y, w, node.value, style);
+  } else if (node.kind === "progress") {
+    ui.progress(x, y, w, node.value, rec.edge === undefined ? style :
+      { fg: o.fg ?? theme.accent, bg: o.bg ?? rec.edge });
+  }
 }
 
 function visit(ctx, node, x, y, w, h, parent, depth) {
@@ -880,6 +903,9 @@ function visit(ctx, node, x, y, w, h, parent, depth) {
                   bg: o.bg ?? o.theme?.bg ?? parent.style.bg,
                   attrs: o.attrs ?? o.theme?.attrs ?? parent.style.attrs };
   const rec = { node, x, y, w, h, style, theme, disabled: !!(parent.disabled || o.disabled),
+    // An explicit edge opts into the widget palette. Keep legacy layouts
+    // with only fg/bg overrides and the default theme byte-for-byte stable.
+    edge: o.theme === defaultTheme ? undefined : o.theme?.edge ?? parent.edge,
     fill: parent.style.bg !== style.bg || o.bg !== undefined || o.theme?.bg !== undefined,
     parentDialog: parent.node?.kind === "modal" ? parent : parent.parentDialog };
   if (ctx.records) {

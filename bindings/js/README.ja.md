@@ -345,6 +345,36 @@ console.log(ui.inspect(chips, { width: 16 }));  // 端末を専有していな�
 - theme には fg、bg、attrs、accent、surface、muted、edge を指定できます。子の theme は一部だけ変更できます。個別の fg、bg、attrs が最優先です。
 - ui.inspect はレイアウトを計算して、表示される各ノードの kind、id、depth、x、y、width、height を返します。描画内容やフォーカス位置を変えません。ただし仮想リストの行コールバックは呼び出すため、副作用を持たせないでください。
 
+### 配色を切り替える
+
+`themes.dusk` は夕暮れの配色、`themes.highContrastDark` と `themes.highContrastLight` は高コントラストの配色です。`themes.default` は従来の `defaultTheme` と同じです。次の例では Enter で明暗を切り替え、Tab で「Quit」に移動して Enter で終了します。
+
+```js
+import { box, button, Focus, progress, runApp, text, themes } from "tidal-kit";
+
+const focus = new Focus();
+let dark = true;
+await runApp({
+  mouse: true,
+  draw(ui, { stop }) {
+    const theme = dark ? themes.highContrastDark : themes.highContrastLight;
+    ui.draw(box({ paddingX: 1 },
+      text("Archive · 65%"),
+      progress(0.65),
+      button(dark ? "Use light" : "Use dark", {
+        id: "contrast", onActivate() { dark = !dark; },
+      }),
+      button("Quit", { id: "quit", onActivate: stop }),
+    ), { theme, focus });
+  },
+  onEvent(event) { focus.dispatch(event); },
+});
+```
+
+画面全体には `ui.draw(tree, { theme })`、一部だけには `column({ theme: themes.dusk }, ...)` を使います。React では `<Column theme={themes.dusk}>`、Solid では `column({ theme: themes.dusk }, ...)` と書けます。どちらも各アダプターから `themes` を読み込めます。プリセットは変更できません。色を調整するには `{ ...themes.dusk, accent: 0xffdfaa }` のようにコピーします。
+
+高コントラストの 2 配色は、RGB と標準の xterm 256 色で文字を 7:1 以上、枠と進捗バーを 3:1 以上にしています。独自配色ではコントラストを再確認してください。`edge` を指定すると枠と進捗バーの背景に使われ、進捗部分は `accent` になります。`surface` はボタンと選択範囲の背景です。`view(editor, { id: "query" })` 内の `LineEditor` にも配色が引き継がれます。モノクロでもフォーカス中のボタンとカーソルは反転、選択部分は下線で区別できます。`SessionView` は独自の `"light"`、`"dark"` を使います。
+
 ## モーダルとフォーカス
 
 ```js

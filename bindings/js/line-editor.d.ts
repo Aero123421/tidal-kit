@@ -1,4 +1,4 @@
-import type { Color, Colors, InputEvent, Tidal } from "./index.js";
+import type { Color, Colors, InputEvent, Theme, Tidal } from "./index.js";
 
 export type LineEditError = "control" | "unicode" | "truncated" | "too_long";
 export interface LineEditorOptions {
@@ -10,6 +10,8 @@ export interface LineEditorOptions {
   historyLimit?: number;
 }
 export interface LineEditorView extends Colors {
+  /** Automatically inherited inside view(editor). Individual color options take priority. */
+  theme?: Theme;
   /** All dimensions are terminal cells. */
   x?: number;
   y?: number;

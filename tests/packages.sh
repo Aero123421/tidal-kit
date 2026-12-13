@@ -72,9 +72,9 @@ fi
 node --input-type=module <<'JS'
 import { Tidal } from "tidal-kit";
 import { PixelSurface } from "tidal-kit/pixels";
-import { createRoot, Text } from "tidal-kit-react";
+import { Button, Column, Progress, Text, createRoot, themes } from "tidal-kit-react";
 import { createElement } from "react";
-import { createSignal } from "tidal-kit-solid";
+import { button, column, createSignal, mount, progress, text, themes as solidThemes } from "tidal-kit-solid";
 import assert from "node:assert/strict";
 const pixels = await PixelSurface.create(64, 40);
 pixels.clear(0x101828).mask(Uint8Array.of(255), 1, 1, 0, 0, { color: 0xffaa22 });
@@ -86,7 +86,20 @@ const [label] = createSignal("三日月");
 root.render(createElement(Text, {}, label()));
 assert.match(new TextDecoder().decode(ui.render()), /三日月/);
 assert.equal(ui.render().length, 0);
+ui.setMode("indexed");
+root.render(createElement(Column, { theme: themes.highContrastLight },
+  createElement(Text, {}, label()), createElement(Button, { id: "ok" }, "OK"),
+  createElement(Progress, { value: 0.5 })));
+assert.match(new TextDecoder().decode(ui.render()), /0;1;7;38;5;17;48;5;231m +OK/);
 root.unmount();
+const [theme, change] = createSignal(solidThemes.highContrastLight);
+const solid = mount(ui, () => () => column({ theme: theme() },
+  text(label()), button("OK", { id: "ok" }), progress(0.5)));
+assert.equal(ui.render().length, 0, "adapters render identical themed controls");
+change(solidThemes.highContrastDark);
+solid.draw();
+assert.match(new TextDecoder().decode(ui.render()), /0;1;7;38;5;123;48;5;16m +OK/);
+solid.dispose();
 ui.destroy();
 JS
 cp "$root/bindings/react/counter.tsx" react-demo.tsx
@@ -119,13 +132,14 @@ const presenter = new KittyPresenter();
 await presenter.presentRGB(1, 1, Uint8Array.of(1, 2, 3), { cols: 1, rows: 1 }, () => {});
 await presenter.close(() => {});
 import { view as coreView } from "tidal-kit";
-import { view as solidView } from "tidal-kit-solid";
-import { View, createRoot } from "tidal-kit-react";
+import { view as solidView, themes as solidThemes } from "tidal-kit-solid";
+import { View, createRoot, themes as reactThemes } from "tidal-kit-react";
 const image = (grid: Tidal, bounds: import("tidal-kit").ViewBounds) =>
   grid.drawRGB(1, 1, Uint8Array.of(18, 52, 86), bounds);
-const root = createRoot(await Tidal.create(4, 2));
-root.render(View({ painter: image }), { time: 1, delta: 0 });
-solidView(image);
+const ui = await Tidal.create(4, 2), root = createRoot(ui);
+root.render(View({ painter: image, theme: reactThemes.dusk }), { time: 1, delta: 0 });
+solidView(image, { theme: solidThemes.highContrastDark });
+line.draw(ui.region(), { theme: solidThemes.highContrastLight });
 import { TestScreen } from "tidal-kit/testing";
 import { CaptureStore } from "tidal-kit/captures";
 import type { ImageStats } from "tidal-kit/attachments";

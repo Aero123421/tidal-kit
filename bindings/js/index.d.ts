@@ -34,10 +34,16 @@ export interface RGBPlacement extends Bounds {
 export interface Theme extends Style {
   accent?: Color;
   muted?: Color;
+  /** Background for buttons and selections. */
   surface?: Color;
+  /** Set to style panel borders and progress tracks, using accent for fill. */
   edge?: Color;
 }
 export declare const defaultTheme: Readonly<Required<Theme>>;
+/** Apply to a tree with ui.draw(tree, { theme: themes.highContrastLight }) or to a subtree. */
+export declare const themes: Readonly<Record<
+  "default" | "dusk" | "highContrastDark" | "highContrastLight", Readonly<Required<Theme>>
+>>;
 export interface Layout extends Style, Bounds {
   id?: string;
   flex?: number;

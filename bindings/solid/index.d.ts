@@ -4,10 +4,10 @@ export {
   batch, createEffect, createMemo, createSignal, onCleanup, onMount, untrack,
 } from "solid-js";
 export {
-  Attr, Viewport, box, button, column, grid, modal, progress, row, spacer, stack, text, view, virtualList,
+  Attr, Viewport, box, button, column, defaultTheme, grid, modal, progress, row, spacer, stack, text, themes, view, virtualList,
 } from "tidal-kit";
 
-export type { Painter, ViewBounds, ViewController } from "tidal-kit";
+export type { Painter, Theme, ViewBounds, ViewController } from "tidal-kit";
 
 export interface Clock {
   time: number;

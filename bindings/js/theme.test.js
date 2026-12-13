@@ -1,0 +1,133 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { Attr, Focus, Tidal, box, button, column, defaultTheme, progress, text, themes, view } from "tidal-kit";
+import { LineEditor } from "tidal-kit/line-editor";
+
+// Read the actual SGR stream, including partial color changes between runs.
+// Indexed colors use the fixed xterm cube and neutral ramp, never slots 0–15.
+function readColor(words) {
+  const mode = words.shift();
+  if (mode === 2) return words.splice(0, 3);
+  assert.equal(mode, 5);
+  const index = words.shift();
+  assert.ok(index >= 16 && index <= 255);
+  if (index >= 232) return Array(3).fill(8 + 10 * (index - 232));
+  return [36, 6, 1].map(step => [0, 95, 135, 175, 215, 255][Math.floor((index - 16) / step) % 6]);
+}
+
+function runs(ui) {
+  const ansi = new TextDecoder().decode(ui.render());
+  const result = {};
+  let fg, bg;
+  for (const [, sgr, segment] of ansi.matchAll(/\x1b\[([\d;]+)m|\x1b\[[\d;]+H|([^\x1b]+)/g)) {
+    if (segment) {
+      result[segment.trim()] = { fg, bg };
+      continue;
+    }
+    if (!sgr) continue;
+    const words = sgr.split(";").map(Number);
+    while (words.length) {
+      const code = words.shift();
+      if (!code) fg = bg = undefined;
+      if (code === 38) fg = readColor(words);
+      if (code === 48) bg = readColor(words);
+    }
+  }
+  return result;
+}
+
+function contrast({ fg, bg }) {
+  const luminance = rgb => rgb.reduce((sum, byte, i) => {
+    const c = byte / 255;
+    return sum + [0.2126, 0.7152, 0.0722][i] * (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+  }, 0);
+  const a = luminance(fg), b = luminance(bg);
+  return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+}
+
+const rgb = color => [color >> 16, color >> 8 & 255, color & 255];
+const decode = bytes => new TextDecoder().decode(bytes);
+
+test("the JS default retains original borders, buttons, and progress colors", async t => {
+  assert.equal(themes.default, defaultTheme);
+  assert.ok(Object.isFrozen(themes) && Object.values(themes).every(Object.isFrozen));
+  const ui = await Tidal.create(8, 4), reference = await Tidal.create(8, 4);
+  t.after(() => { ui.destroy(); reference.destroy(); });
+  const focus = new Focus();
+  const layout = box({}, button("Go", { id: "go" }), progress(0.5));
+  ui.draw(layout, { focus });
+  reference.panel(0, 0, 8, 4);
+  reference.text(1, 1, "  Go  ", { fg: 0x69e1e5, bg: 0x1a2339, attrs: Attr.reverse | Attr.bold });
+  reference.progress(1, 2, 6, 0.5, { fg: 0xf2f1fc, bg: 0x0b0e18 });
+  assert.deepEqual(ui.render(), reference.render());
+  ui.draw(layout, { focus, theme: themes.default });
+  assert.equal(ui.render().length, 0);
+});
+
+test("Dusk and both contrast palettes reach text, borders, buttons, progress and editors", async t => {
+  const ui = await Tidal.create(16, 9), focus = new Focus();
+  t.after(() => ui.destroy());
+  const field = new LineEditor({ value: "海A" });
+  field.select(0, 1);
+  const layout = box({}, text("Title"), button("Go", { id: "go" }),
+    button("Other", { id: "other" }), button("Offline", { id: "off", disabled: true }),
+    progress(0.5), view(field, { id: "field", height: 1 }));
+  for (const theme of [themes.dusk, themes.highContrastDark, themes.highContrastLight]) {
+    for (const mode of ["rgb", "indexed"]) {
+      ui.setMode(mode);
+      ui.draw(layout, { theme, focus });
+      const styles = runs(ui);
+      const border = styles["╭──────────────╮"];
+      const bar = styles["███████"];
+      const title = styles.Title;
+      assert.deepEqual(border.fg, bar.bg);
+      assert.deepEqual(bar.fg, styles.Go.fg);
+      assert.deepEqual(styles.Go.bg, title.bg);
+      assert.deepEqual(styles.Other.bg, styles.Offline.bg);
+      assert.deepEqual(styles.Other.fg, title.fg);
+      assert.deepEqual(styles["海"], { fg: bar.fg, bg: styles.Other.bg });
+      assert.deepEqual(styles.A, title);
+      if (mode === "rgb") {
+        assert.deepEqual(title, { fg: rgb(theme.fg), bg: rgb(theme.bg) });
+        assert.deepEqual(bar, { fg: rgb(theme.accent), bg: rgb(theme.edge) });
+        assert.deepEqual(styles.Offline, { fg: rgb(theme.muted), bg: rgb(theme.surface) });
+      }
+      if (theme !== themes.dusk) {
+        for (const label of ["Title", "Go", "Other", "Offline", "海", "A"])
+          assert.ok(contrast(styles[label]) >= 7, mode + " " + label);
+        assert.ok(contrast(border) >= 3 && contrast(bar) >= 3);
+      }
+      ui.draw(layout, { theme, focus });
+      assert.equal(ui.render().length, 0);
+    }
+  }
+  ui.setMode("mono");
+  ui.draw(layout, { theme: themes.highContrastLight, focus });
+  const out = decode(ui.render());
+  assert.doesNotMatch(out, /38;|48;/);
+  assert.match(out, /\x1b\[0;1;7m +Go/);
+  assert.match(out, /\x1b\[0;4m海/);
+  assert.ok(focus.focus("field"));
+  ui.draw(layout, { theme: themes.highContrastLight, focus });
+  assert.match(decode(ui.render()), /\x1b\[0;7mA/);
+});
+
+test("nested themes stay local to the region and explicit widget colors win", async t => {
+  const ui = await Tidal.create(24, 6);
+  t.after(() => ui.destroy());
+  const pane = ui.region({ x: 4, y: 1, width: 16, height: 4 });
+  ui.text(0, 0, "Outside");
+  pane.draw(column({ theme: themes.dusk },
+    text("Dusk"), column({ theme: themes.highContrastLight, height: 2 },
+      text("Day"), progress(0.5, { fg: 0xabcdef, bg: 0x123456 })),
+    text("Again")));
+  const ink = runs(ui);
+  assert.deepEqual(ink.Dusk, { fg: rgb(0xe5e8f4), bg: rgb(0x101321) });
+  assert.deepEqual(ink.Again, ink.Dusk);
+  assert.deepEqual(ink.Day, { fg: rgb(0x081420), bg: rgb(0xffffff) });
+  assert.deepEqual(ink["████████"], { fg: rgb(0xabcdef), bg: rgb(0x123456) });
+  assert.ok(ui.snapshot().startsWith("Outside"));
+  const editor = new LineEditor();
+  editor.draw(pane, { theme: themes.highContrastLight, placeholder: "Search", focused: false });
+  assert.deepEqual(runs(ui).Search, { fg: rgb(0x30184a), bg: rgb(0xffffff) });
+});
