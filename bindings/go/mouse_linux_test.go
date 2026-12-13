@@ -49,7 +49,7 @@ func TestMousePTY(t *testing.T) {
 
 func mousePTY(t *testing.T, mode string) {
 	stage := 0
-	out := runPTY(t, "TestMousePTY", "--mouse-pty", mode, func(out string) string {
+	out := runPTY(t, "TestMousePTY", "--mouse-pty", mode, func(_ *os.Process, out string) string {
 		switch {
 		case stage == 0 && mode == "remote" && strings.Contains(out, "\x1b[?1003h"):
 			stage = 2
@@ -110,7 +110,7 @@ func TestCtrlCPTY(t *testing.T) {
 	for _, mode := range []string{"quit", "handle"} {
 		t.Run(mode, func(t *testing.T) {
 			sent := false
-			out := runPTY(t, "TestCtrlCPTY", "--ctrl-pty", mode, func(out string) string {
+			out := runPTY(t, "TestCtrlCPTY", "--ctrl-pty", mode, func(_ *os.Process, out string) string {
 				if !sent && strings.Contains(out, "海0") {
 					sent = true
 					return "\x1b[200~\x03\x1b[201~\x03"
@@ -124,7 +124,7 @@ func TestCtrlCPTY(t *testing.T) {
 	}
 }
 
-func runPTY(t *testing.T, name, tag, mode string, respond func(string) string) string {
+func runPTY(t *testing.T, name, tag, mode string, respond func(*os.Process, string) string) string {
 	t.Helper()
 	master, err := os.OpenFile("/dev/ptmx", os.O_RDWR|syscall.O_NOCTTY, 0)
 	if err != nil {
@@ -148,6 +148,7 @@ func runPTY(t *testing.T, name, tag, mode string, respond func(string) string) s
 	defer cancel()
 	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^"+name+"$", "--", tag, mode)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = slave, slave, slave
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Setctty: true}
 	cmd.Env = []string{"LD_LIBRARY_PATH=" + os.Getenv("LD_LIBRARY_PATH"), "TERM=xterm-kitty", "KITTY_WINDOW_ID=1", "GORACE=atexit_sleep_ms=0"}
 	if mode == "remote" {
 		cmd.Env = append(cmd.Env, "SSH_TTY=/dev/pts/1")
@@ -167,7 +168,7 @@ func runPTY(t *testing.T, name, tag, mode string, respond func(string) string) s
 			break
 		}
 		transcript.Write(buf[:n])
-		if packet := respond(transcript.String()); packet != "" {
+		if packet := respond(cmd.Process, transcript.String()); packet != "" {
 			if _, err := master.WriteString(packet); err != nil {
 				break
 			}

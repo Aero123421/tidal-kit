@@ -123,3 +123,25 @@ func TestCancelInsideDrawSkipsPresentation(t *testing.T) {
 		t.Fatal(app.draws)
 	}
 }
+
+func TestPickContextPreflight(t *testing.T) {
+	cancelled, cancel := context.WithCancel(context.Background())
+	cancel()
+	expired, stop := context.WithDeadline(context.Background(), time.Unix(0, 0))
+	defer stop()
+	for _, tc := range []struct {
+		ctx  context.Context
+		want error
+	}{
+		{nil, ErrRange}, {cancelled, context.Canceled}, {expired, context.DeadlineExceeded},
+	} {
+		if index, ok, err := PickContext(tc.ctx, []string{"valid"}, TerminalOptions{}); index != 0 || ok || err != tc.want {
+			t.Fatal(index, ok, err)
+		}
+	}
+	for _, labels := range [][]string{nil, {"a\x00b"}, {"\xff"}} {
+		if _, ok, err := PickContext(context.Background(), labels, TerminalOptions{}); ok || err != ErrRange {
+			t.Fatal(labels, ok, err)
+		}
+	}
+}

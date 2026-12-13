@@ -138,7 +138,9 @@ func main() {
 }
 ```
 
-`ok` が真なら `i` は元のスライスの 0 始まりの位置です。Esc、Ctrl+C、入力終了では `ok=false`、`err=nil` です。1〜16,384 件、各項目の区切り 1 バイトを含めて合計 1 MiB までの UTF-8 を渡します。項目内の NUL は使えません。`Pick` と `PickWithOptions` の検索語は 4,096 バイトまでで、貼り付け時は末尾の改行を 1 つ取り除きます。画面に埋め込む `NewPicker` は検索語が 1,024 バイトまでで、改行を含む貼り付けを拒否します。
+`ok` が真なら `i` は元のスライスの 0 始まりの位置です。Esc、Ctrl+C、入力終了では `ok=false`、`err=nil` です。1〜16,384 件、各項目の区切り 1 バイトを含めて合計 1 MiB までの UTF-8 を渡します。項目内の NUL は使えません。`Pick`、`PickWithOptions`、`PickContext` の検索語は 4,096 バイトまでで、貼り付け時は末尾の改行を 1 つ取り除きます。画面に埋め込む `NewPicker` は検索語が 1,024 バイトまでで、改行を含む貼り付けを拒否します。
+
+CLI の終了時やタイムアウト時にも入力待ちを解除するには、`tidal.PickContext(ctx, labels, term)` に呼び出し元のコンテキストを渡します。[choose](../bindings/go/cmd/choose/main.go) では `signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)` を使います。コンテキストをキャンセルすると `ok=false` で `ctx.Err()` が返ります。端末の復元エラーが併せて返る場合もあるので、判定には `errors.Is` を使ってください。実行中の画面出力は完了を待ちます。
 
 ## 対話アプリを書く
 
@@ -148,7 +150,7 @@ func main() {
 - `Draw(*tidal.Surface) error` では `Size()` に合わせて 1 画面を描きます。`Resize`、`Present`、`Close` はランタイムが担当します。テストでは `tidal.New(40, 8)` の画面を `Draw` に渡し、`Snapshot()` で確認できます。
 - `tidal.Options{TickInterval: 100 * time.Millisecond}` を使う場合は `Tick() tidal.Action` を実装します。初回描画の直前と、フォーカス中の指定間隔ごとに呼ばれます。遅れた回はまとめて 1 回です。0 で無効、正の値はミリ秒単位で切り上げ、上限は `math.MaxUint32` ミリ秒です。
 
-既定の `Run` と `Pick` は対話端末の標準入出力を占有します。パイプには [choose](../bindings/go/cmd/choose/main.go) のように `PickWithOptions` と `TerminalOptions{ControllingTTY: true}` を使います。Linux と macOS では `InlineRows: 6` を追加して 6 行に収め、Windows では全画面で表示します。インライン表示でマウスは使えません。非空の `NO_COLOR` で単色になります。通常終了・エラー・同じ goroutine の panic で端末の復元を試みます。シグナルハンドラーは変更しません。`os.Exit` や `log.Fatal` は defer を実行しないため、コールバック内ではエラーを返し、`Run` の後に終了処理をしてください。
+既定の `Run` と `Pick` は対話端末の標準入出力を占有します。パイプには [choose](../bindings/go/cmd/choose/main.go) のように `PickContext` と `TerminalOptions{ControllingTTY: true}` を使います。Linux と macOS では `InlineRows: 6` を追加して 6 行に収め、Windows では全画面で表示します。インライン表示でマウスは使えません。非空の `NO_COLOR` で単色になります。通常終了・エラー・同じ goroutine の panic で端末の復元を試みます。ライブラリはシグナルハンドラーを変更しません。`os.Exit` や `log.Fatal` は defer を実行しないため、コールバック内ではエラーを返し、`Run` の後に終了処理をしてください。
 
 既定では Ctrl+C は `Event` に届く前にアプリを終了します。アプリ側で処理する場合は [QuitOnCtrlC() bool](../bindings/go/README.md#handle-ctrlc-in-your-app) を実装して `false` を返し、Esc など別の終了キーを用意します。`Run`、`RunContext`、`NewTestScreen` は開始時に 1 回だけ設定を読みます。貼り付け中のバイト値 3 は引き続き `PasteByte` で届きます。コンテキストのキャンセルや `Pick` の動作は変わりません。
 

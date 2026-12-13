@@ -137,9 +137,33 @@ go run -tags tidal_static ./cmd/projects --snapshot
 go test -tags tidal_static ./...
 ```
 
-The snapshot renders an 80 × 12 grid without opening a terminal. Omit `--snapshot` to type a filter, use ↑/↓ and press Enter to print the original label. Esc cancels. For a pipeline, `./cmd/choose` reads lines from stdin and prompts on the controlling terminal. The prompt uses six inline rows on Linux and macOS and the full screen on Windows. Check the error from `i, ok, err := tidal.PickWithOptions(labels, term)` first. Use the original zero-based index only when `ok` is true.
+The snapshot renders an 80 × 12 grid without opening a terminal. Omit `--snapshot` to type a filter, use ↑/↓ and press Enter to print the original label. Esc cancels. For a pipeline, [choose](cmd/choose/main.go) reads lines from stdin and prompts on the controlling terminal. The prompt uses six inline rows on Linux and macOS and the full screen on Windows.
 
 The full SDK includes `docs/GO-COMPONENTS.md` for layout, lists and editing, `docs/TEST-SCREEN.md` for headless tests and `docs/INSTALL-NATIVE.md` for platform and linking details. From your own module, use `go doc github.com/Aero123421/tidal-kit/bindings/go/v2` to browse the installed API.
+
+## Cancel a prompt during shutdown
+
+Use `PickContext` with your CLI's context or a deadline. For a command
+that handles process signals, use `context`, `os`, `os/signal` and
+`syscall` from the standard library.
+
+```go
+func choose(labels []string) (string, bool, error) {
+    ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+    defer stop()
+    term := tidal.TerminalOptions{ControllingTTY: true}
+    i, ok, err := tidal.PickContext(ctx, labels, term)
+    if err != nil || !ok { return "", false, err }
+    return labels[i], true, nil
+}
+```
+
+The index refers to the original slice. Esc, Ctrl+C typed in the prompt
+and EOF return `ok=false` with a nil error. Context cancellation interrupts
+an input wait and returns `ok=false` with `ctx.Err()`. Use `errors.Is` because
+terminal cleanup can also fail. An in-progress frame write must finish on
+its own. The package installs no process signal handlers. `Pick` and
+`PickWithOptions` use a background context.
 
 ## Handle Ctrl+C in your app
 

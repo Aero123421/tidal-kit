@@ -212,6 +212,26 @@ type wakeBridge struct {
 	err     error
 }
 
+func startWakeBridge(cancel, wake <-chan struct{}) (*wakeBridge, error) {
+	ptr := C.tidal_waker_create()
+	if ptr == nil {
+		return nil, ErrTerminalIO
+	}
+	b := &wakeBridge{ptr: ptr, stop: make(chan struct{}), done: make(chan struct{})}
+	go b.forward(cancel, wake)
+	return b, nil
+}
+
+// Join before releasing the native handle, even on early return or panic.
+func (b *wakeBridge) finish(err *error) {
+	close(b.stop)
+	<-b.done
+	C.tidal_waker_destroy(b.ptr)
+	if b.err != nil {
+		*err = errors.Join(*err, b.err)
+	}
+}
+
 func (b *wakeBridge) forward(cancel, wake <-chan struct{}) {
 	defer close(b.done)
 	for cancel != nil || wake != nil {
@@ -303,20 +323,11 @@ func RunContext(ctx context.Context, app App, options Options) (err error) {
 
 	var bridge *wakeBridge
 	if cancel := ctx.Done(); cancel != nil || options.Wake != nil {
-		ptr := C.tidal_waker_create()
-		if ptr == nil {
-			return ErrTerminalIO
+		bridge, err = startWakeBridge(cancel, options.Wake)
+		if err != nil {
+			return err
 		}
-		bridge = &wakeBridge{ptr: ptr, stop: make(chan struct{}), done: make(chan struct{})}
-		go bridge.forward(cancel, options.Wake)
-		defer func() {
-			close(bridge.stop)
-			<-bridge.done
-			C.tidal_waker_destroy(ptr)
-			if bridge.err != nil {
-				err = errors.Join(err, bridge.err)
-			}
-		}()
+		defer bridge.finish(&err)
 	}
 
 	var raw [6]C.uint32_t
@@ -427,6 +438,21 @@ func Pick(labels []string) (index int, ok bool, err error) {
 // PickWithOptions opens a terminal picker with explicit I/O options. A
 // controlling TTY keeps application data separate from terminal traffic.
 func PickWithOptions(labels []string, term TerminalOptions) (index int, ok bool, err error) {
+	return PickContext(context.Background(), labels, term)
+}
+
+// PickContext is PickWithOptions with cancellation. A cancelled context
+// interrupts an input wait and returns ok=false with ctx.Err(). Terminal
+// errors can accompany cancellation, so use errors.Is. A frame write already
+// in progress must finish on its own. Esc, Ctrl+C and EOF remain ordinary
+// dismissals with ok=false and a nil error. No signal handlers are installed.
+func PickContext(ctx context.Context, labels []string, term TerminalOptions) (index int, ok bool, err error) {
+	if ctx == nil {
+		return 0, false, ErrRange
+	}
+	if err := ctx.Err(); err != nil {
+		return 0, false, err
+	}
 	if term.InlineRows < 0 || term.InlineRows > MaxAxis {
 		return 0, false, ErrRange
 	}
@@ -447,7 +473,33 @@ func PickWithOptions(labels []string, term TerminalOptions) (index int, ok bool,
 	if os.Getenv("NO_COLOR") != "" {
 		mode = Mono
 	}
-	choice := C.tidal_pick_ex((*C.uint8_t)(unsafe.Pointer(&data[0])), C.uint32_t(len(data)), C.uint32_t(mode), term.flags(), C.uint32_t(term.InlineRows))
+	var cancel *C.tidal_waker
+	if done := ctx.Done(); done != nil {
+		if err := ctx.Err(); err != nil {
+			return 0, false, err
+		}
+		bridge, startErr := startWakeBridge(done, nil)
+		if startErr != nil {
+			return 0, false, startErr
+		}
+		cancel = bridge.ptr
+		defer func() {
+			bridge.finish(&err)
+			// Never publish a choice when cancellation raced with Enter.
+			if cause := ctx.Err(); cause != nil {
+				if err == nil {
+					err = cause
+				} else {
+					err = errors.Join(cause, err)
+				}
+			}
+			if err != nil {
+				index, ok = 0, false
+			}
+		}()
+	}
+	choice := C.tidal_pick_with_waker((*C.uint8_t)(unsafe.Pointer(&data[0])), C.uint32_t(len(data)),
+		C.uint32_t(mode), term.flags(), C.uint32_t(term.InlineRows), cancel)
 	if choice == 0 {
 		return 0, false, nil
 	}

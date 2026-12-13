@@ -2,12 +2,15 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"runtime"
 	"strings"
+	"syscall"
 	"unicode"
 	"unicode/utf8"
 
@@ -52,7 +55,9 @@ func choose() error {
 	if runtime.GOOS != "windows" {
 		term.InlineRows = 6
 	}
-	i, ok, err := tidal.PickWithOptions(labels, term)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	i, ok, err := tidal.PickContext(ctx, labels, term)
 	if err == nil && ok {
 		_, err = fmt.Println(labels[i])
 	}
