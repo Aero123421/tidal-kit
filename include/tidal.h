@@ -203,6 +203,45 @@ uint32_t tidal_parser_reset(void *storage);
 uint32_t tidal_parser_step(void *storage, uint32_t byte_or_action, uint32_t *out);
 
 typedef struct tidal_rect { uint32_t x, y, w, h; } tidal_rect;
+/* Local coordinates in, absolute clipped rectangle out. Keep these bounds
+ * for both drawing and focus. Empty views are valid. Saturate before adding
+ * the parent offset, including for windows too small to fit their padding. */
+static inline tidal_rect tidal_subrect(tidal_rect parent, tidal_rect local) {
+    if (parent.w > UINT32_MAX - parent.x) parent.w = UINT32_MAX - parent.x;
+    if (parent.h > UINT32_MAX - parent.y) parent.h = UINT32_MAX - parent.y;
+    if (local.x > parent.w) local.x = parent.w;
+    if (local.y > parent.h) local.y = parent.h;
+    if (local.w > parent.w - local.x) local.w = parent.w - local.x;
+    if (local.h > parent.h - local.y) local.h = parent.h - local.y;
+    local.x += parent.x;
+    local.y += parent.y;
+    return local;
+}
+static inline tidal_rect tidal_inset(tidal_rect parent, uint32_t dx, uint32_t dy) {
+    tidal_rect local = {dx, dy, UINT32_MAX, UINT32_MAX};
+    tidal_rect r = tidal_subrect(parent, local);
+    r.w = r.w > dx ? r.w - dx : 0;
+    r.h = r.h > dy ? r.h - dy : 0;
+    return r;
+}
+/* Like tidal_text with a local origin and the view's right edge as limit. */
+static inline uint32_t tidal_text_in(tidal_ctx *ctx, tidal_rect view, uint32_t x, uint32_t y,
+                                     const char *text, uint32_t len, uint32_t fg,
+                                     uint32_t bg, uint32_t attrs) {
+    tidal_rect local = {x, y, UINT32_MAX, 1};
+    tidal_rect r = tidal_subrect(view, local);
+    if (!r.w || !r.h) return 0;
+    return tidal_text(ctx, r.x, r.y, r.w, text, len, fg, bg, attrs);
+}
+
+/* Restyle complete glyphs in the clipped area. fg and bg are RGB or
+ * TIDAL_KEEP_COLOR. opacity is 0..255, applied only to colors. Remove
+ * attributes first, then add. Reserved image cells and the IME anchor
+ * are untouched. Redraw the base before repeating a translucent overlay.
+ * Returns 1 on success, 0 with no changes for invalid values or NULL. */
+#define TIDAL_KEEP_COLOR UINT32_MAX
+uint32_t tidal_restyle(tidal_ctx *ctx, const tidal_rect *area, uint32_t fg, uint32_t bg,
+                       uint32_t opacity, uint32_t add_attrs, uint32_t remove_attrs);
 /* Place a menu or tooltip beside the visible part of an anchor. All
  * rectangles use the same coordinate system. Keep the requested gap.
  * The candidate with the most visible cells wins, first wins ties.

@@ -25,6 +25,11 @@ static int label(tidal_ctx *ctx, tidal_rect box, const char *text) {
     return tidal_label(ctx, &box, text, (uint32_t)strlen(text), TIDAL_LEFT, NULL);
 }
 
+static uint32_t button_state(uint32_t id, uint32_t focus, uint32_t pressed) {
+    if (pressed == id) return TIDAL_BUTTON_PRESSED;
+    return focus == id ? TIDAL_BUTTON_FOCUSED : TIDAL_BUTTON_NORMAL;
+}
+
 /* Use the same rectangles for routing and painting. At 32 x 12 each
  * stacked panel still has three interior rows. */
 static int draw(void *model, tidal_ctx *ctx, tidal_rect screen) {
@@ -81,15 +86,13 @@ static int draw(void *model, tidal_ctx *ctx, tidal_rect screen) {
     tidal_rect inside;
     snprintf(title, sizeof title, "%s job?", action);
     uint32_t pressed = tidal_focus_pressed(q->focus);
-    if (pressed == APPLY) {
-        snprintf(line, sizeof line, "[ %s ]", action);
-        action = line;
-    }
-    const char *cancel = pressed == CANCEL ? "[ Cancel ]" : "Cancel";
-    return selected && tidal_panel_title(ctx, &box, title, (uint32_t)strlen(title), NULL, &inside) &&
+    /* Dim the fresh list without losing the job names. Keep the held
+     * caption in place even when its text has no upper-case form. */
+    return selected && tidal_restyle(ctx, &bands[1], 0x0b0e18, 0x0b0e18, 80, 0, 0) &&
+           tidal_panel_title(ctx, &box, title, (uint32_t)strlen(title), NULL, &inside) &&
            label(ctx, inside, jobs[selected - 1].name) &&
-           tidal_button(ctx, &pair[0], cancel, (uint32_t)strlen(cancel), focus == CANCEL, NULL) &&
-           tidal_button(ctx, &pair[1], action, (uint32_t)strlen(action), focus == APPLY, NULL) &&
+           tidal_button_ex(ctx, &pair[0], "Cancel", 6, button_state(CANCEL, focus, pressed), NULL) &&
+           tidal_button_ex(ctx, &pair[1], action, (uint32_t)strlen(action), button_state(APPLY, focus, pressed), NULL) &&
            label(ctx, bands[2], pressed ? "Drag away to cancel" : "Tab move  Enter choose  Esc back");
 }
 

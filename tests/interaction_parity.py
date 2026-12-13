@@ -5,11 +5,12 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "tests"), str(ROOT / "bindings/python")]
 from control_clients import compare
-from tidal import KeyEvent, MouseEvent, MousePixel, PaneMap, Slider, Tidal
+from tidal import Attr, KeyEvent, MouseEvent, MousePixel, PaneMap, Slider, Tidal
 
 FRAMES = ("page", "pixel press", "same-cell drag", "rollback", "bottom", "release above")
 RECORDS = ["pane"] + [f"{step} {field}" for step in FRAMES for field in ("state", "snapshot", "ANSI")]
 RECORDS += ["inline prompt", "inline idle", "back to absolute"]
+RECORDS += ["nested snapshot", "nested ANSI", "restyled ANSI", "clipped half idle"]
 
 
 def python_client(library):
@@ -61,7 +62,28 @@ def python_client(library):
         assert absolute.startswith(b"\x1b[1;1H")
         yield absolute
 
+        ui.clear(0x101820)
+        colors = dict(fg=0x90ABC0, bg=0x101820, attrs=Attr.DIM)
+        ui.text(8, 2, "NEXT", **colors)
+        child = ui.view(1, 1, 7, 4).view(1, 1, 20, 8)
+        assert child.bounds == (2, 2, 6, 3)
+        assert child.text(0, 0, "A海e\u0301B🌊", **colors) == 5
+        child.text(2, 1, "👩‍💻x", **colors)
+        snapshot = ui.snapshot()
+        assert snapshot.splitlines()[2] == "  A海e\u0301B NEXT"
+        yield snapshot.encode()
+        yield ui.render()
+        child.restyle(2, 0, 8, 2, bg=0x407080, opacity=128, add=Attr.UNDERLINE, remove=Attr.DIM)
+        assert ui.snapshot() == snapshot
+        assert child.cell_at(1, 0).bg == 0x101820 and ui.cell_at(8, 2).attrs == Attr.DIM
+        assert child.cell_at(2, 1).attrs == Attr.UNDERLINE and child.cell_at(2, 1).bg == 0x284450
+        yield ui.render()
+        child.restyle(1, 0, 1, 1, fg=0xFF0000)
+        idle = ui.render()
+        assert not idle
+        yield idle
+
 
 if __name__ == "__main__":
     compare(ROOT / "tests/interaction_parity", python_client, RECORDS, cpp=True)
-    print("PASS Zig, C, C++, Rust, Go, Python, JS and compiled TS: pane, slider, inline and absolute ANSI")
+    print("PASS Zig, C, C++, Rust, Go, Python, JS and compiled TS: pane, slider, inline, nested clipping and restyle")

@@ -101,6 +101,8 @@ If a selection and cancellation race, the selection may finish first. The return
 
 For actions that change data, let the user drag away before committing. [queue.c](../examples/queue.c) registers both dialog buttons with `TIDAL_FOCUS_CAPTURE | TIDAL_FOCUS_MODAL`. After `tidal_focus_event` succeeds, it checks `tidal_focus_confirmed(focus) == APPLY`. Plain Enter and Space confirm the focused control. A pointer must press and release over the same exposed button. Moving off the button disarms it. Moving back before release arms it again.
 
+The paint functions do not register hit targets. Check that a confirmation label fits before enabling the action. Use [clipped rectangles](CANVAS.md) for both input and drawing. The queue calls `tidal_restyle` on the list before drawing the dialog so job names remain legible behind it.
+
 Check the ID once per event, before the next sync, focus change or event. A label can change without moving. Use a new ID if it now performs a different action. Recheck the underlying record in the handler. During painting, `tidal_focus_pressed(focus)` identifies the captured control under the pointer. Both queries return zero for no match. Compare against your button IDs because captured editors can also report a press.
 
 Changing the button bounds or covering the press point cancels a click. If a tiny screen hides the whole dialog, still sync the empty modal scope. Restoring the old dimensions must never revive a previous press.

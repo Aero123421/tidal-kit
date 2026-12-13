@@ -1,7 +1,7 @@
 use std::io::{self, Write};
 use tidal_kit::{
-    Axis, Button, Event, Key, MapMode, Modifiers, MouseKind, MousePixels, PaneMap, Rect, Slider,
-    Tidal,
+    Attrs, Axis, Button, Event, Key, MapMode, Modifiers, MouseKind, MousePixels, PaneMap, Rect,
+    Slider, Style, StylePatch, Tidal,
 };
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -78,6 +78,39 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     out.write_all(&[0])?;
     out.write_all(ui.render_inline()?)?;
     out.write_all(&[0])?;
+    ui.present(&mut out)?;
+    out.write_all(&[0])?;
+    ui.clear(0x101820);
+    let style = Style::new(0x90abc0, 0x101820).with(Attrs::DIM);
+    ui.text(8, 2, "NEXT", style)?;
+    let area = Rect::new(1, 1, 7, 4);
+    let sub = Rect::new(1, 1, 20, 8);
+    let mut parent = ui.view(area);
+    let mut child = parent.view(sub);
+    assert_eq!(child.text(0, 0, "A海e\u{301}B🌊", style)?, 5);
+    child.text(2, 1, "👩‍💻x", style)?;
+    write!(out, "{}\0", ui.snapshot()?)?;
+    ui.present(&mut out)?;
+    out.write_all(&[0])?;
+    ui.view(area).view(sub).restyle(
+        Rect::new(2, 0, 8, 2),
+        StylePatch {
+            bg: Some(0x407080),
+            opacity: 128,
+            add: Attrs::UNDERLINE,
+            remove: Attrs::DIM,
+            ..Default::default()
+        },
+    )?;
+    ui.present(&mut out)?;
+    out.write_all(&[0])?;
+    ui.view(area).view(sub).restyle(
+        Rect::new(1, 0, 1, 1),
+        StylePatch {
+            fg: Some(0xff0000),
+            ..Default::default()
+        },
+    )?;
     ui.present(&mut out)?;
     out.write_all(&[0])?;
     Ok(())

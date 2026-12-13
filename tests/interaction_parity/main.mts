@@ -1,4 +1,4 @@
-import { Tidal } from "tidal-kit";
+import { Attr, Tidal } from "tidal-kit";
 
 export async function run(wasm = new Uint8Array()) {
   const ui = await Tidal.create(12, 7, wasm);
@@ -29,6 +29,18 @@ export async function run(wasm = new Uint8Array()) {
     return [[effect, active.value, +active.dragging].join(","), ui.snapshot(), ui.render()];
   });
   frames.push(ui.renderInline(), ui.renderInline(), ui.render());
+  ui.clear(0x101820);
+  const style = { fg: 0x90abc0, bg: 0x101820, attrs: Attr.dim };
+  ui.text(8, 2, "NEXT", style);
+  const child = ui.region({ x: 1, y: 1, width: 7, height: 4 }).region({ x: 1, y: 1, width: 20, height: 8 });
+  if (child.text(0, 0, "A海e\u0301B🌊", style) !== 5) throw new Error("bad fit");
+  child.text(2, 1, "👩‍💻x", style);
+  frames.push(ui.snapshot(), ui.render());
+  child.restyle({ x: 2, y: 0, width: 8, height: 2, bg: 0x407080, opacity: 128,
+                  add: Attr.underline, remove: Attr.dim });
+  frames.push(ui.render());
+  child.restyle({ x: 1, y: 0, width: 1, height: 1, fg: 0xff0000 });
+  frames.push(ui.render());
   ui.destroy();
   return [geometry, ...frames];
 }

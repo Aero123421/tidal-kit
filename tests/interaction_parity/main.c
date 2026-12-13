@@ -58,6 +58,39 @@ int main(void) {
         CHECK(n != TIDAL_RENDER_ERROR && (n == 0 || fwrite(tidal_output(ui), 1, n, stdout) == n));
         CHECK(putchar(0) != EOF);
     }
+    tidal_clear(ui, 0x101820);
+    const tidal_rect parent = {1, 1, 7, 4}, local = {1, 1, 20, 8};
+    tidal_rect child = tidal_subrect(parent, local);
+    CHECK(child.x == 2 && child.y == 2 && child.w == 6 && child.h == 3);
+    const tidal_rect none = tidal_inset(child, UINT32_MAX, UINT32_MAX);
+    CHECK(none.x == 8 && none.y == 5 && !none.w && !none.h);
+    const char name[] = "A海e\u0301B🌊", icon[] = "👩‍💻x";
+    CHECK(tidal_text(ui, 8, 2, 4, "NEXT", 4, 0x90abc0, 0x101820, TIDAL_DIM) == 4);
+    CHECK(tidal_text_in(ui, child, 0, 0, name, sizeof name - 1, 0x90abc0, 0x101820, TIDAL_DIM) == 5);
+    CHECK(tidal_text_in(ui, child, 2, 1, icon, sizeof icon - 1, 0x90abc0, 0x101820, TIDAL_DIM) == 3);
+    CHECK(!tidal_text_in(ui, child, 0, 3, name, sizeof name - 1, 0, 0, 0));
+    const tidal_rect range = {2, 0, 8, 2}, half = {1, 0, 1, 1};
+    tidal_rect highlight = tidal_subrect(child, range), cut = tidal_subrect(child, half);
+    CHECK(!tidal_restyle(NULL, &highlight, 0, 0, 0, 0, 0));
+    CHECK(!tidal_restyle(ui, NULL, 0, 0, 0, 0, 0));
+    CHECK(!tidal_restyle(ui, &highlight, 0x1000000, 0, 255, 0, 0));
+    CHECK(!tidal_restyle(ui, &highlight, 0, 0x1000000, 255, 0, 0));
+    CHECK(!tidal_restyle(ui, &highlight, 0, 0, 256, 0, 0));
+    CHECK(!tidal_restyle(ui, &highlight, 0, 0, 255, 64, 0));
+    CHECK(!tidal_restyle(ui, &highlight, 0, 0, 255, 0, 64));
+    CHECK(tidal_restyle(ui, &none, 0, 0, 255, 0, 0));
+    uint8_t snap[256];
+    uint32_t size = tidal_snapshot(ui, snap, sizeof snap);
+    CHECK(size <= sizeof snap && fwrite(snap, 1, size, stdout) == size && putchar(0) != EOF);
+    for (int i = 0; i < 3; ++i) {
+        if (i == 1)
+            CHECK(tidal_restyle(ui, &highlight, TIDAL_KEEP_COLOR, 0x407080, 128, TIDAL_UNDERLINE, TIDAL_DIM));
+        if (i == 2)
+            CHECK(tidal_restyle(ui, &cut, 0xff0000, TIDAL_KEEP_COLOR, 255, 0, 0));
+        uint32_t n = tidal_render(ui);
+        CHECK(n != TIDAL_RENDER_ERROR && (n == 0 || fwrite(tidal_output(ui), 1, n, stdout) == n));
+        CHECK(putchar(0) != EOF);
+    }
     tidal_destroy(ui);
     return fflush(stdout) == 0 ? 0 : 1;
 }

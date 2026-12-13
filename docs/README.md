@@ -30,6 +30,7 @@ The Zig source examples and tests run offline. Rust and Go can use a [standalone
 | Open a menu at a moving button or show a tooltip | [Anchored menus](POPOVERS.md) | [Dialog tests](../src/dialog_test.zig) |
 | Select overlapping shapes by their outlines | [Vector drawing and hit testing](VECTOR.md) | [Hit and render checks](../tests/image_parity.py) |
 | Add search, details and a confirmation step | [Forms, focus and layouts](COMPONENTS.md) | [Project review](../examples/projects.zig) |
+| Highlight a row without overwriting the next column | [Clipped drawing](CANVAS.md) · [日本語](CANVAS.ja.md) | [Dialog in C](../examples/queue.c) · [Compare all bindings](../tests/interaction_parity.py) |
 | Select files across searches and pipe the original paths | [Choose](CHOOSE.md) · [日本語](CHOOSE.ja.md) · [Terminal I/O](TERMINAL.md) | [NUL-delimited filenames and filters](../examples/choose.zig) |
 | Let people discover and run actions | [Command palette](COMMANDS.md) | [Command dashboard](../examples/commands.zig) |
 | Edit a message with undo and paste | [Multiline drafts](TEXTAREA.md) | [Compose](../examples/compose.zig) |

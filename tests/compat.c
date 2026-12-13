@@ -9,6 +9,7 @@
 VALUE(TIDAL_ABI_VERSION, 1);
 VALUE(TIDAL_PIXELS_ABI_VERSION, 1);
 VALUE(TIDAL_RENDER_ERROR, UINT32_MAX);
+VALUE(TIDAL_KEEP_COLOR, UINT32_MAX);
 VALUE(TIDAL_BOLD, 1);
 VALUE(TIDAL_DIM, 2);
 VALUE(TIDAL_ITALIC, 4);
@@ -92,8 +93,10 @@ VALUE(TIDAL_FIXED_SIDE, 2);
 #else
 #define IMPORT(name)
 #endif
+#define INLINE_API(symbol, result, ...) \
+    _Static_assert(_Generic(&(symbol), result (*)(__VA_ARGS__): 1, default: 0), #symbol)
 #define API(symbol, result, ...) \
-    _Static_assert(_Generic(&(symbol), result (*)(__VA_ARGS__): 1, default: 0), #symbol); \
+    INLINE_API(symbol, result, __VA_ARGS__); \
     extern result symbol(__VA_ARGS__) IMPORT(symbol); \
     result (*const check_##symbol)(__VA_ARGS__) __attribute__((used)) = &(symbol)
 
@@ -110,6 +113,9 @@ VALUE(TIDAL_ROWS, 1);
 VALUE(TIDAL_KEEP_FIRST, 0);
 VALUE(TIDAL_KEEP_SECOND, 1);
 VALUE(sizeof(tidal_rect), 16);
+INLINE_API(tidal_subrect, tidal_rect, tidal_rect, tidal_rect);
+INLINE_API(tidal_inset, tidal_rect, tidal_rect, U, U);
+INLINE_API(tidal_text_in, U, Grid, tidal_rect, U, U, Text, U, U, U, U);
 VALUE(TIDAL_WRAP_WORD, 0);
 VALUE(TIDAL_WRAP_GLYPH, 1);
 API(tidal_color_scale, U, const U *, U, U *, U);
@@ -175,6 +181,7 @@ VALUE(TIDAL_EDIT_MOVED, 1);
 VALUE(TIDAL_EDIT_EDITED, 2);
 VALUE(TIDAL_EDIT_REJECTED, 3);
 typedef const tidal_rect *Area;
+API(tidal_restyle, U, Grid, Area, U, U, U, U, U);
 typedef const tidal_theme *Colors;
 typedef tidal_textarea *Editor;
 API(tidal_textarea_create, Editor, Bytes, U, U);

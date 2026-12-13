@@ -23,7 +23,7 @@ In [`ui.view.UI`](../src/view.zig), Tab advances and Shift+Tab goes back. Disabl
 
 | Control | Keyboard | Visual cue |
 | --- | --- | --- |
-| Button or checkbox | Enter or Space | Reverse video on focus, dim emphasis when disabled, underline during an armed release gesture. Checkboxes also show `[x]` or `[ ]`. |
+| Button or checkbox | Plain Enter or Space | Reverse video on focus, underline during a held press. Disabled controls use dim or, with the high-contrast presets, italic. Checkboxes use `[x]` or `[ ]`, shortened to `x` or `-` in tight spaces. |
 | Field | Left and Right move the caret. Enter submits. | A reversed cell or wide glyph marks the caret. |
 | List or tabs | Up and Down for lists, Left and Right for tabs. Enter activates. | The selected item uses reverse video on focus and underline when focus leaves. An empty focused control reverses its first cell. |
 | [TextArea](TEXTAREA.md) | Enter inserts a line. Shift with arrows selects. Ctrl+Z undoes. | A reversed cell marks the caret. The selection also remains visible when focus moves. |
@@ -34,6 +34,8 @@ List and picker rows reserve space for a marker only when at least four content 
 Standalone [data views](DATA.md) rely on the app to route input. Tables and trees reverse the selected row. A log search reverses the matching row. Left and Right in a data table move the underline between column titles. Pressing `s` requests a sort. The arrow indicates the applied sort. When composing several views, identify the pane receiving keys in a heading or status line. Use a row's supplied style when painting custom cells.
 
 ### Allow a click to be cancelled
+
+A control can keep its focus while a resize hides its caption. In Zig's `ui.view` a button or labeled checkbox needs at least one visible non-space glyph before activation. The view reports the ID in `rejected` if the caption does not fit. For a destructive action, require enough room for the **whole** name and show which record will change. When you draw and route controls separately, enforce that rule in the handler as well as the layout. Terminal settings may suppress italic or dim. Explain unavailable actions in words.
 
 For a button that changes data, let the user press, drag away and release to cancel. Dragging back before release should restore the held feedback. Always offer a keyboard action and a visible way to back out. Confirm the record identity at the point of use.
 

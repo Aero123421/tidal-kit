@@ -50,4 +50,26 @@ pub fn main() !void {
     try out.writeByte(0);
     _ = try ui.present(out);
     try out.writeByte(0);
+    const c = ui.canvas();
+    c.clear(.{ .bg = 0x101820 });
+    const style = t.Style{ .fg = 0x90abc0, .bg = 0x101820, .attrs = .{ .dim = true } };
+    _ = c.text(8, 2, "NEXT", style);
+    const child = c.view(.{ .x = 1, .y = 1, .w = 7, .h = 4 }).view(.{ .x = 1, .y = 1, .w = 20, .h = 8 });
+    if (child.text(0, 0, "A海e\u{301}B🌊", style) != 5) return error.BadFit;
+    _ = child.text(2, 1, "👩‍💻x", style);
+    try t.snapshot.write(&ui.grid, out);
+    try out.writeByte(0);
+    _ = try ui.present(out);
+    try out.writeByte(0);
+    child.view(.{ .x = 2, .w = 8, .h = 2 }).restyle(.{
+        .bg = 0x407080,
+        .opacity = 128.0 / 255.0,
+        .add = .{ .underline = true },
+        .remove = .{ .dim = true },
+    });
+    _ = try ui.present(out);
+    try out.writeByte(0);
+    child.view(.{ .x = 1, .w = 1, .h = 1 }).restyle(.{ .fg = 0xff0000 });
+    _ = try ui.present(out);
+    try out.writeByte(0);
 }

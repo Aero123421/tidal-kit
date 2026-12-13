@@ -141,6 +141,8 @@ Children can be a runtime slice. For a dynamic form, fill a local `[n]V.Node` an
 
 Tab and Shift+Tab cycle through visible, enabled controls in declaration order. A left press focuses the target. `.disabled(true)` excludes a subtree. `.shortcut('g')` binds Alt+g within the active scope. It activates a button, toggles a checkbox or moves focus to the control. The terminal must report Alt.
 
+Use plain Enter or Space to activate a button or checkbox. When a [caption cannot fit](ACCESSIBILITY.md#allow-a-click-to-be-cancelled), `r.rejected` carries the control ID and focus stays put. Show a resize hint or stack the controls. For a custom row, pass each painter a [clipped canvas](CANVAS.md) and use `restyle` to show focus without rewriting its text.
+
 | Constructor | State field | Controls |
 | --- | --- | --- |
 | `V.button(.save, "Save")` | None | Enter, Space or left press |

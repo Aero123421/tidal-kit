@@ -59,4 +59,25 @@ func main() {
 		fmt.Printf("%d,%d,%d\x00%s\x00%s\x00", effect, s.Value(), drag, must(screen.Snapshot()), must(screen.Render()))
 	}
 	fmt.Printf("%s\x00%s\x00%s\x00", must(screen.RenderInline()), must(screen.RenderInline()), must(screen.Render()))
+	check := func(err error) {
+		if err != nil {
+			panic(err)
+		}
+	}
+	check(screen.Clear(0x101820))
+	style := ui.Style{FG: 0x90abc0, BG: 0x101820, Attrs: ui.Dim}
+	must(screen.Text(8, 2, "NEXT", style))
+	parent := must(screen.View(ui.Rect{X: 1, Y: 1, Width: 7, Height: 4}))
+	child := must(parent.View(ui.Rect{X: 1, Y: 1, Width: 20, Height: 8}))
+	if must(child.Text(0, 0, "A海e\u0301B🌊", style)) != 5 {
+		panic("bad fit")
+	}
+	must(child.Text(2, 1, "👩‍💻x", style))
+	fmt.Printf("%s\x00%s\x00", must(screen.Snapshot()), must(screen.Render()))
+	bg, fg := ui.Color(0x407080), ui.Color(0xff0000)
+	check(child.Restyle(ui.Rect{X: 2, Width: 8, Height: 2}, ui.StylePatch{
+		BG: &bg, Opacity: 128, Add: ui.Underline, Remove: ui.Dim}))
+	fmt.Printf("%s\x00", must(screen.Render()))
+	check(child.Restyle(ui.Rect{X: 1, Width: 1, Height: 1}, ui.StylePatch{FG: &fg, Opacity: 255}))
+	fmt.Printf("%s\x00", must(screen.Render()))
 }

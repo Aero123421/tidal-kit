@@ -7,6 +7,20 @@ const draw = @import("abi_draw.zig");
 const ffi = @import("ffi.zig");
 const failed = std.math.maxInt(u32);
 
+export fn tidal_restyle(ctx: ?*ffi.Context, area: ?*const draw.Rect, fg: u32, bg: u32, opacity: u32, add: u32, remove: u32) u32 {
+    if ((fg > 0xffffff and fg != failed) or (bg > 0xffffff and bg != failed) or
+        opacity > 255 or (add | remove) > 63) return 0;
+    const c = draw.canvas(ctx, area) orelse return 0;
+    c.restyle(.{
+        .fg = if (fg == failed) null else fg,
+        .bg = if (bg == failed) null else bg,
+        .opacity = @as(f32, @floatFromInt(opacity)) / 255,
+        .add = @bitCast(@as(u8, @intCast(add))),
+        .remove = @bitCast(@as(u8, @intCast(remove))),
+    });
+    return 1;
+}
+
 export fn tidal_contrast_ratio(a: u32, b: u32, mode: u32) f64 {
     if (mode > 2) return 0;
     return color.contrastRatio(a, b, @enumFromInt(mode)) orelse 0;
