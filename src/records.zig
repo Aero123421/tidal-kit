@@ -4,6 +4,11 @@ const std = @import("std");
 const unicode = @import("unicode.zig");
 const Query = @import("casefold.zig").LineQuery;
 const Text = []const u8;
+pub const Delimited = @import("delimited.zig");
+
+test {
+    _ = Delimited;
+}
 
 pub const max_bytes = 256 * 1024;
 pub const max_records = 4096;
