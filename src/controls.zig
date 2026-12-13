@@ -15,6 +15,19 @@ pub fn inside(r: Rect, x: f32, y: f32) bool {
 }
 pub const Phase = enum { move, down, up, cancel };
 pub const Kind = enum { button, slider };
+
+// Map the first and last cell centers inside the half-open track to 0 and
+// 1. A single addressable cell gets the midpoint. Drag beyond it to reach
+// either endpoint. Fractional bounds use the same center test as hit().
+fn cellFraction(r: Rect, x: f32) f32 {
+    const first = @ceil(r.x - 0.5) + 0.5;
+    const last = @ceil(r.x + r.w - 0.5) - 0.5;
+    if (x < first) return 0;
+    if (x > last) return 1;
+    if (last <= first) return 0.5;
+    return (x - first) / (last - first);
+}
+
 pub const Style = struct {
     accent: u32 = 0x85f8ea,
     ink: u32 = 0xf8fcff,
@@ -46,13 +59,26 @@ pub fn Group(comptime Id: type, comptime capacity: usize) type {
         focus: ?Id = null,
         hover: ?Id = null,
         held: ?Id = null,
+        slider_origin: ?Rect = null,
         pub fn begin(self: *Self) void {
             self.len = 0;
         }
         pub fn end(self: *Self) void {
             if (self.find(self.focus) == null) self.focus = null;
             if (self.find(self.hover) == null) self.hover = null;
-            if (self.find(self.held) == null) self.held = null;
+            // A layout change can move a different value under a stationary
+            // pointer. Keep a grab through reordering, but never remap it.
+            if (self.find(self.held)) |i| {
+                const t = self.targets[i];
+                const track: ?Rect = if (t.kind == .slider) t.r else null;
+                if (std.meta.eql(track, self.slider_origin)) return;
+                if (self.hover == self.held) self.hover = null;
+            }
+            self.release();
+        }
+        fn release(self: *Self) void {
+            self.held = null;
+            self.slider_origin = null;
         }
         fn find(self: *const Self, id: ?Id) ?usize {
             const key = id orelse return null;
@@ -89,21 +115,34 @@ pub fn Group(comptime Id: type, comptime capacity: usize) type {
             }
             return null;
         }
+        /// Continuous coordinates in the same units as the registered boxes.
         pub fn pointer(self: *Self, phase: Phase, x: f32, y: f32) ?Change {
+            return self.pointerAt(phase, x, y, false);
+        }
+        /// Zero-based terminal cells. Slider endpoints align with the first
+        /// and last cells. A one-cell slider reports 0.5 until dragged out.
+        pub fn pointerCell(self: *Self, phase: Phase, x: usize, y: usize) ?Change {
+            return self.pointerAt(phase, @as(f32, @floatFromInt(x)) + 0.5, @as(f32, @floatFromInt(y)) + 0.5, true);
+        }
+        fn pointerAt(self: *Self, phase: Phase, x: f32, y: f32, cells: bool) ?Change {
             if (phase == .cancel or !std.math.isFinite(x) or !std.math.isFinite(y)) {
-                self.held = null;
+                self.release();
                 self.hover = null;
                 return null;
             }
             self.hover = self.hit(x, y);
             if (phase == .down) {
+                self.release();
                 self.held = self.hover;
                 self.focus = null;
             }
             const id = self.held orelse return null;
-            if (phase == .up) self.held = null;
+            if (phase == .up) self.release();
             const t = self.targets[self.find(id) orelse return null];
-            if (t.kind == .slider) return .{ .id = id, .value = std.math.clamp((x - t.r.x) / t.r.w, 0, 1) };
+            if (t.kind == .slider) {
+                if (phase == .down) self.slider_origin = t.r;
+                return .{ .id = id, .value = if (cells) cellFraction(t.r, x) else std.math.clamp((x - t.r.x) / t.r.w, 0, 1) };
+            }
             if (phase == .up and self.hover == id) return .{ .id = id };
             return null;
         }
@@ -131,4 +170,52 @@ test "layer priority, stable focus and drag capture" {
     try expect(group.pointer(.up, 63, 25).?.id == 1);
     try expect(group.pointer(.down, 63, 25) == null);
     try expect(group.pointer(.up, 1, 1) == null);
+}
+
+test "cell sliders include endpoints and preserve continuous pixel precision" {
+    const t = std.testing;
+    var group = Group(u8, 1){};
+    for ([_]usize{ 1, 2, 3, 15, 80, 1024 }) |width| {
+        group.begin();
+        try group.add(1, box(4, 3, @floatFromInt(width), 1), .slider);
+        group.end();
+        try t.expect(group.pointerCell(.down, 3, 3) == null);
+        for (0..width) |x| {
+            const value = group.pointerCell(.down, x + 4, 3).?.value.?;
+            const expected = if (width == 1) 0.5 else @as(f32, @floatFromInt(x)) / @as(f32, @floatFromInt(width - 1));
+            try t.expectEqual(expected, value);
+        }
+        try t.expectEqual(0, group.pointerCell(.move, 3, 7).?.value.?);
+        try t.expectEqual(1, group.pointerCell(.up, width + 4, 7).?.value.?);
+        try t.expect(group.held == null);
+    }
+    group.begin();
+    try group.add(1, box(3.5, 1, 2, 2), .slider);
+    group.end();
+    try t.expectEqual(0, group.pointerCell(.down, 3, 1).?.value.?);
+    try t.expectEqual(1, group.pointerCell(.up, 4, 1).?.value.?);
+    try t.expect(group.pointerCell(.down, 5, 1) == null);
+    try t.expectEqual(0.125, group.pointer(.down, 3.75, 1.25).?.value.?);
+    try t.expectEqual(0.875, group.pointer(.up, 5.25, 1.25).?.value.?);
+}
+
+test "reordered sliders stay captured until their track or kind changes" {
+    const t = std.testing;
+    var group = Group(u8, 2){};
+    const track = box(10, 0, 20, 1);
+    try group.add(1, track, .slider);
+    try t.expectEqual(0.5, group.pointer(.down, 20, 0).?.value.?);
+    group.begin();
+    try group.add(2, box(0, 0, 5, 1), .button);
+    try group.add(1, track, .slider);
+    group.end();
+    try t.expectEqual(1, group.pointer(.move, 31, 0).?.value.?);
+    for ([_]Rect{ box(10, 0, 40, 1), box(15, 0, 40, 1), box(15, 0, 40, 1) }, [_]Kind{ .slider, .slider, .button }) |r, kind| {
+        _ = group.pointer(.down, 20, 0);
+        group.begin();
+        try group.add(1, r, kind);
+        group.end();
+        try t.expect(group.held == null);
+        try t.expect(group.pointer(.up, 20, 0) == null);
+    }
 }

@@ -68,7 +68,7 @@ const Tide = struct {
                 },
                 else => return .ignore,
             },
-            .mouse => |v| return m.interact(v, f(v.x) + 0.5, f(v.y) + 0.5),
+            .mouse => |v| return m.interact(v, null),
             .focus => |focused| if (!focused) {
                 _ = m.group.pointer(.cancel, 0, 0);
             },
@@ -77,16 +77,17 @@ const Tide = struct {
         return .redraw;
     }
     pub fn pointer(m: *Tide, p: ui.hybrid.Pointer) ui.app.Action {
-        return m.interact(p.mouse, p.x, p.y);
+        return m.interact(p.mouse, p);
     }
-    fn interact(m: *Tide, mouse: ui.input.Mouse, x: f32, y: f32) ui.app.Action {
-        if (mouse.kind == .press and mouse.button != .left) return .ignore;
+    fn interact(m: *Tide, mouse: ui.input.Mouse, pixel: ?ui.hybrid.Pointer) ui.app.Action {
+        if (mouse.button != .left and !(mouse.button == .none and mouse.kind != .press)) return .ignore;
         const phase: ctl.Phase = switch (mouse.kind) {
             .press => .down,
             .move => .move,
             .release => .up,
         };
-        if (m.group.pointer(phase, x, y)) |change| switch (change.id) {
+        const update = if (pixel) |p| m.group.pointer(phase, p.x, p.y) else m.group.pointerCell(phase, mouse.x, mouse.y);
+        if (update) |change| switch (change.id) {
             .wind => m.wind = change.value.?,
             .play => m.play(),
         };
@@ -125,9 +126,14 @@ const Tide = struct {
         m.group.add(.wind, box(16, f(row), f(c.w - 23), 1), .slider) catch unreachable;
         _ = c.text(1, row, m.label(), .{ .bg = ink.bg, .fg = mint, .attrs = .{ .reverse = m.group.active(.play) } });
         _ = c.text(10, row, "Wind", .{ .bg = ink.bg, .attrs = .{ .underline = m.group.active(.wind) } });
-        ui.widgets.progress(c.view(.{ .x = 16, .y = row, .w = c.w - 23, .h = 1 }), m.wind, .{ .accent = mint });
+        const track = c.view(.{ .x = 16, .y = row, .w = c.w - 23, .h = 1 });
+        if (frame.mode == .mono) {
+            // At zero, an unfilled progress bar would hide the entire target.
+            track.fill(track.bounds(), '─', ink);
+            track.put(@intFromFloat(@round(m.wind * f(track.w - 1))), 0, '◆', ink);
+        } else ui.widgets.progress(track, m.wind, .{ .accent = mint });
         _ = c.print(c.w - 5, row, "{d}%", .{i(m.wind * 100)}, ink);
-        _ = c.text(1, row + 2, if (m.can_switch) "Space   < > wind   M pixels   Q quit" else "Space   < > wind   Q quit", ink);
+        _ = c.text(1, row + 2, if (m.can_switch) "Space   ← → wind   M pixels   Q quit" else "Space   ← → wind   Q quit", ink);
     }
 
     pub fn drawPixels(m: *Tide, c: ui.raster.Canvas, frame: ui.hybrid.Frame) !void {
@@ -193,6 +199,27 @@ const Tide = struct {
         _ = ui.typeface.text(c, (w - ui.typeface.width(hint, style)) / 2, h - 24, hint, style);
     }
 };
+
+test "wind reaches both cell endpoints and keeps its last value through reflow" {
+    var m = Tide{};
+    var screen = try ui.testing.init(std.testing.allocator, &m, 38, 10, .{ .mode = .mono });
+    defer screen.deinit();
+    _ = screen.step(0);
+    screen.click(16, 7);
+    try std.testing.expectEqual(0, m.wind);
+    _ = screen.step(0);
+    try screen.expectContains("◆──────────────");
+    screen.click(30, 7);
+    try std.testing.expectEqual(1, m.wind);
+    _ = screen.step(0);
+    try screen.expectContains("──────────────◆");
+    _ = screen.dispatch(.{ .mouse = .{ .x = 23, .y = 7, .kind = .press, .button = .left } });
+    try std.testing.expectEqual(0.5, m.wind);
+    try screen.resize(83, 10);
+    _ = screen.step(0);
+    _ = screen.dispatch(.{ .mouse = .{ .x = 23, .y = 7, .kind = .release, .button = .left } });
+    try std.testing.expectEqual(0.5, m.wind);
+}
 
 pub fn main() !void {
     const alloc = std.heap.page_allocator;
