@@ -25,6 +25,14 @@ pub const Box = struct {
     stack_below: usize = 0,
 };
 
+pub const FlowOptions = struct {
+    gap: usize = 1,
+    /// Preferred space between lines. Shrinks before clipping rows.
+    row_gap: usize = 0,
+    /// Position each line independently.
+    alignment: widgets.Align = .left,
+};
+
 pub const max_depth = 24;
 pub const max_children = 64;
 pub const max_nodes = 1024;
@@ -131,6 +139,7 @@ pub fn UI(comptime Id: type) type {
         pub const Node = struct {
             content: union(enum) {
                 group: struct { axis: layout.Axis, options: Box, children: []const Node, title: ?Text = null },
+                flow: Flow,
                 scroll_column: struct { column: forms.Column, children: []const Node },
                 label: Text,
                 paragraph: Text,
@@ -231,10 +240,10 @@ pub fn UI(comptime Id: type) type {
                 return out;
             }
 
-            fn track(node: *const Node, axis: layout.Axis, parent: Canvas) layout.Track {
+            fn track(node: *const Node, axis: layout.Axis, parent: Canvas, auto_fit: bool) layout.Track {
                 if (if (axis == .horizontal) node.horizontal else node.vertical) |value| return value;
                 if (node.size) |size| return size;
-                if (node.intrinsic) {
+                if (auto_fit or node.intrinsic) {
                     const x = node.pad_x *| 2;
                     const y = node.pad_y *| 2;
                     switch (node.content) {
@@ -259,6 +268,10 @@ pub fn UI(comptime Id: type) type {
                             const rows = widgets.paragraphHeight(label, parent.w -| x, parent.h -| y);
                             return .{ .fixed = y +| rows };
                         },
+                        .flow => |spec| if (axis == .vertical) {
+                            const inner = parent.view(parent.bounds().inset(node.pad_x, node.pad_y));
+                            return .{ .fixed = y +| spec.place(inner, null) };
+                        },
                         else => {},
                     }
                 }
@@ -267,6 +280,71 @@ pub fn UI(comptime Id: type) type {
                     else => {},
                 };
                 return .{ .flex = 1 };
+            }
+        };
+
+        const Flow = struct {
+            options: FlowOptions,
+            children: []const Node,
+
+            // The parent column measures with no output. Only measure direct
+            // children so cyclic trees still reach walk's depth guard.
+            fn place(spec: Flow, c: Canvas, output: ?[]Canvas) usize {
+                if (output) |areas| @memset(areas, c.view(.{}));
+                if (c.w == 0 or c.h == 0 or spec.children.len > max_children) return 0;
+                var wrap = layout.Wrap{ .c = c, .gap_x = spec.options.gap };
+                var breaks: usize = 0;
+                for (spec.children, 0..) |*child, i| {
+                    const w = switch (child.track(.horizontal, c, true)) {
+                        .fixed => |n| @min(c.w, n),
+                        .percent => |p| if (p == 0) 0 else @max(1, c.w * @min(p, 100) / 100),
+                        .flex => |weight| if (weight == 0) 0 else c.w,
+                    };
+                    if (w == 0) continue;
+                    const y = child.pad_y *| 2;
+                    const h = if (child.vertical) |height| switch (height) {
+                        .fixed => |n| @min(c.h, n),
+                        else => continue, // Rejected during validation.
+                    } else @min(c.h, y +| switch (child.content) {
+                        .paragraph => |label| widgets.paragraphHeight(label, w -| child.pad_x *| 2, c.h -| y),
+                        else => 1,
+                    });
+                    if (h == 0) continue;
+                    const top = wrap.y;
+                    const area = wrap.next(w, h);
+                    if (wrap.y >= c.h) break;
+                    if (wrap.y != top) breaks += 1;
+                    if (output) |areas| areas[i] = area;
+                }
+                const rows = @min(c.h, wrap.y + wrap.row_h);
+                const gap = if (breaks == 0) 0 else @min(spec.options.row_gap, (c.h - rows) / breaks);
+                // Last item on each line determines its unused width. The
+                // reverse pass applies alignment and gutters without a buffer.
+                if (output) |areas| {
+                    if (gap == 0 and spec.options.alignment == .left) return rows;
+                    var line_top = c.oy + c.h;
+                    var dy = (breaks + 1) * gap;
+                    var dx: usize = 0;
+                    var i = areas.len;
+                    while (i > 0) {
+                        i -= 1;
+                        const area = &areas[i];
+                        if (area.h == 0) continue;
+                        if (area.oy != line_top) {
+                            line_top = area.oy;
+                            dy -= gap;
+                            const spare = c.ox + c.w - area.ox - area.w;
+                            dx = switch (spec.options.alignment) {
+                                .left => 0,
+                                .center => spare / 2,
+                                .right => spare,
+                            };
+                        }
+                        area.ox += dx;
+                        area.oy += dy;
+                    }
+                }
+                return rows + gap * breaks;
             }
         };
 
@@ -284,6 +362,12 @@ pub fn UI(comptime Id: type) type {
         }
         pub fn row(options: Box, children: []const Node) Node {
             return .{ .content = .{ .group = .{ .axis = .horizontal, .options = options, .children = children } } };
+        }
+        /// Pack controls left to right, wrapping whole items onto new lines.
+        /// Fits labels, buttons and checkboxes by default. In a column this
+        /// reserves the packed height. Use fixed heights for multiline groups.
+        pub fn flow(options: FlowOptions, children: []const Node) Node {
+            return .{ .content = .{ .flow = .{ .options = options, .children = children } }, .intrinsic = true };
         }
         pub fn panel(title: Text, children: []const Node) Node {
             var node = column(.{}, children);
@@ -534,16 +618,29 @@ pub fn UI(comptime Id: type) type {
                 }
             }
             c = c.view(c.bounds().inset(node.pad_x, node.pad_y));
-            if (node.content == .group or node.content == .scroll_column) {
+            if (node.content == .group or node.content == .scroll_column or node.content == .flow) {
                 const scrolling = node.content == .scroll_column;
-                const children = if (scrolling) node.content.scroll_column.children else node.content.group.children;
+                const children = switch (node.content) {
+                    .group => |spec| spec.children,
+                    .scroll_column => |spec| spec.children,
+                    .flow => |spec| spec.children,
+                    else => unreachable,
+                };
                 if (children.len > max_children) return error.TooManyChildren;
+                var areas: [max_children]Canvas = undefined;
+                const views = areas[0..children.len];
+                if (node.content == .flow) {
+                    _ = node.content.flow.place(c, views);
+                    for (children, views) |*child, area| {
+                        if (child.vertical) |height| if (height != .fixed) return error.InvalidControl;
+                        try self.walk(model, pass, area, child, t, inactive, depth + 1);
+                    }
+                    return;
+                }
                 const axis: layout.Axis = if (scrolling or c.w < node.content.group.options.stack_below) .vertical else node.content.group.axis;
                 var tracks: [max_children]layout.Track = undefined;
-                var areas: [max_children]Canvas = undefined;
                 const sizes = tracks[0..children.len];
-                const views = areas[0..children.len];
-                for (children, sizes) |*child, *track| track.* = child.track(axis, c);
+                for (children, sizes) |*child, *track| track.* = child.track(axis, c, false);
                 if (scrolling) {
                     if (pass.slot.column != 0) return error.NestedScroll;
                     const spec = node.content.scroll_column.column;
@@ -629,7 +726,7 @@ pub fn UI(comptime Id: type) type {
                 .accent => core.Style{ .fg = t.accent, .bg = t.bg, .attrs = .{ .bold = true } },
             };
             switch (node.content) {
-                .group, .scroll_column => unreachable,
+                .group, .scroll_column, .flow => unreachable,
                 .spacer => {},
                 .label => |label| widgets.label(c, label, node.alignment, style),
                 .paragraph => |label| _ = widgets.paragraph(c, label, style),
@@ -1015,7 +1112,8 @@ pub fn UI(comptime Id: type) type {
     };
 }
 
-const TestUI = UI(enum { query, group, save, done, menu, other, status, cancel });
+const TestId = enum { query, group, save, done, menu, other, status, cancel };
+const TestUI = UI(TestId);
 const TestModel = struct {
     query: Field,
     group: widgets.Selection = .{},
@@ -1725,4 +1823,106 @@ test "field rejection survives traversal and interrupted paste even after focus 
     try t.expect(v.handle(&m, keyEvent(.enter)).rejected == .query);
     try t.expect(v.handle(&m, keyEvent(.backspace)).changed == .query);
     try t.expect(v.handle(&m, keyEvent(.enter)).activated == .query);
+}
+
+test "flow wraps multilingual actions, preserves focus and drops clipped shortcuts on resize" {
+    const V = TestUI;
+    const expect = std.testing.expect;
+    var grid = try core.Grid.init(std.testing.allocator, 45, 6);
+    defer grid.deinit();
+    var m = struct {}{};
+    var v = V{};
+    const actions = V.flow(.{}, &.{
+        V.button(.menu, "資料を選択").fit(),
+        V.button(.query, "Compare"),
+        V.button(.status, "Details"),
+        V.button(.save, "Export").shortcut('e'),
+    });
+    const root = V.column(.{}, &.{ actions, V.button(.cancel, "Close") });
+    const c = grid.canvas().view(.{ .x = 2, .y = 1, .w = 41, .h = 4 });
+    v.draw(&m, c, root);
+    try expect(v.bounds(.save).?.x == 35 and v.bounds(.cancel).?.y == 2);
+    const small = c.view(.{ .w = 26, .h = 3 });
+    v.draw(&m, small, root);
+    try expect(c.get(1, 0).cp == '資' and c.get(2, 0).cp == 0);
+    try expect(v.hit(4, 1) == .menu and v.hit(14, 1) == null);
+    try std.testing.expectEqual(core.Rect{ .x = 12, .y = 2, .w = 8, .h = 1 }, v.bounds(.save).?);
+    try expect(v.bounds(.cancel).?.y == 3);
+    for ([_]TestId{ .query, .status, .save, .cancel }) |id| {
+        _ = v.handle(&m, keyEvent(.tab));
+        try expect(v.focused() == id);
+    }
+    _ = v.handle(&m, .{ .key = .{ .code = .tab, .mods = .{ .shift = true } } });
+    try expect(v.focused() == .save);
+    v.draw(&m, c, root);
+    try expect(v.focused() == .save and v.hit(12, 2) == .cancel);
+    const shortcut = input.Event{ .key = .{ .code = .char, .cp = 'e', .mods = .{ .alt = true } } };
+    v.draw(&m, small.view(.{ .w = 26, .h = 1 }), root);
+    try expect(v.bounds(.save) == null and !v.focus(.save));
+    try expect(v.handle(&m, shortcut).activated == null);
+    v.draw(&m, small, root);
+    try expect(v.handle(&m, shortcut).activated == .save);
+    try expect(v.handle(&m, mouseEvent(2, 2, .left)).activated == .status);
+}
+
+test "flow aligns each line, measures padded paragraphs and compacts row gaps" {
+    const V = TestUI;
+    const expect = std.testing.expect;
+    var grid = try core.Grid.init(std.testing.allocator, 18, 8);
+    defer grid.deinit();
+    var m = struct { done: bool = false }{};
+    var v = V{};
+    const body = V.flow(.{ .alignment = .right, .gap = 2, .row_gap = 2 }, &.{
+        V.paragraph("水水水").fixed(6).padding(1, 0),
+        V.button(.menu, "Hidden").fixed(0),
+        V.checkbox(.done, "e\u{301}"),
+        V.button(.save, "OK").fixed(2).width(.{ .fixed = 6 }).height(.{ .fixed = 2 }),
+    }).padding(1, 0);
+    const root = V.column(.{}, &.{ body, V.button(.cancel, "Close") });
+    const c = grid.canvas();
+    v.draw(&m, c, root);
+    try expect(c.get(5, 0).cp == '水' and c.get(5, 1).cp == '水');
+    try expect(v.bounds(.done).?.x == 12 and v.bounds(.menu) == null);
+    try std.testing.expectEqual(core.Rect{ .x = 11, .y = 4, .w = 6, .h = 2 }, v.bounds(.save).?);
+    try expect(v.bounds(.cancel).?.y == 6);
+    for (4..7) |h| {
+        v.draw(&m, c.view(.{ .w = 18, .h = h }), body);
+        try expect(v.bounds(.save).?.y == h - 2 and v.bounds(.save).?.h == 2);
+        try expect(v.handle(&m, mouseEvent(16, 0, .left)).changed == .done);
+    }
+}
+
+test "flow centers whole items at tiny widths and validates hidden children" {
+    const V = TestUI;
+    const expect = std.testing.expect;
+    var grid = try core.Grid.init(std.testing.allocator, 16, 3);
+    defer grid.deinit();
+    var m = struct {}{};
+    var v = V{};
+    const actions = V.flow(.{ .alignment = .center, .gap = 0 }, &.{
+        V.button(.menu, "水"), V.button(.save, "OK"), V.button(.cancel, "Close").flex(1),
+    });
+    const c = grid.canvas();
+    for (0..17) |w| {
+        v.draw(&m, c.view(.{ .w = w, .h = 3 }), actions);
+        if (w == 0) {
+            try expect(v.focused() == null);
+            continue;
+        }
+        const top = v.bounds(.menu).?;
+        const next = v.bounds(.save).?;
+        try expect(top.w == @min(4, w) and next.w == top.w);
+        const occupied = if (w < 8) top.w else 8;
+        try expect(top.x == (w - occupied) / 2);
+        try expect(if (w < 8) next.x == top.x and next.y == 1 else next.x == top.x + 4 and next.y == 0);
+        try expect(v.bounds(.cancel).?.y == next.y + 1 and v.bounds(.cancel).?.w == w);
+        try expect(v.hit(next.x + next.w - 1, next.y) == .save);
+    }
+    v.draw(&m, c.view(.{ .w = 7, .h = 2 }), V.flow(.{ .gap = 0 }, &.{
+        V.button(.menu, "水"), V.button(.save, "OK"), V.button(.cancel, "x").percent(50),
+    }));
+    try std.testing.expectEqual(core.Rect{ .x = 4, .y = 1, .w = 3, .h = 1 }, v.bounds(.cancel).?);
+    const item = V.button(.menu, "水");
+    try std.testing.expectError(error.DuplicateId, v.tryDraw(&m, c, V.flow(.{}, &.{ item, item.fixed(0) }), null));
+    try std.testing.expectError(error.InvalidControl, v.tryDraw(&m, c, V.flow(.{}, &.{item.height(.{ .flex = 1 })}), null));
 }
