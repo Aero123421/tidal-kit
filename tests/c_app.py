@@ -173,7 +173,7 @@ int main(void) {
         assert(!sigaction(signals[i], &action, NULL));
     assert(!tidal_app_open_ex(1, 0, TIDAL_STANDALONE, 5));
     assert(!tidal_app_open_ex(0, 0, TIDAL_STANDALONE | 0x80, 0));
-    assert(tidal_pick_ex((const uint8_t *)"a", 2, 0, TIDAL_STANDALONE, 0) == UINT32_MAX);
+    assert(tidal_pick_ex((const uint8_t *)"a", 2, 0, TIDAL_HANDLE_CTRL_C, 0) == UINT32_MAX);
     check_handlers();
     int copied = 0;
     const tidal_program app = {.draw = draw, .update = update,

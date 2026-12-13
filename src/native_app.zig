@@ -157,7 +157,7 @@ pub const Session = struct {
 
 /// Run the same picker used by Zig applications, returning one-based indices.
 /// The packed label buffer stays borrowed only for the duration of this call.
-pub fn choose(session: *Session, allocator: std.mem.Allocator, packed_labels: []const u8, mode: @import("renderer.zig").Mode) !u32 {
+pub fn choose(session: *Session, allocator: std.mem.Allocator, packed_labels: []const u8, mode: @import("renderer.zig").Mode, cancel: ?*Waker) !u32 {
     const Picker = @import("picker.zig").Picker;
     const count = std.mem.count(u8, packed_labels, "\x00");
     if (count == 0 or count > 16384 or packed_labels[packed_labels.len - 1] != 0 or
@@ -177,11 +177,11 @@ pub fn choose(session: *Session, allocator: std.mem.Allocator, packed_labels: []
 
     var redraw = false;
     while (true) {
-        const step = try session.next(redraw);
+        const step = try session.nextWithWaker(redraw, cancel);
         redraw = false;
         switch (step) {
-            .done => return 0,
-            .tick, .wake => {},
+            .done, .wake => return 0,
+            .tick => {},
             .event => |e| switch (picker.handle(e)) {
                 .chosen => |index| return @intCast(index + 1),
                 .cancelled => return 0,

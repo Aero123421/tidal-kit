@@ -17,11 +17,13 @@ import struct
 import subprocess
 import sys
 import termios
+import threading
 import time
 import unittest
 
 FAIL = 0xffffffff
 TTY = 1
+STANDALONE = 0x20
 LIMIT = 6
 LABELS = "alpha\n東京\ncharlie\n".encode()
 
@@ -43,6 +45,12 @@ def worker(library, slave, case, control):
     lib = c.CDLL(str(library))
     lib.tidal_pick.argtypes = [c.c_char_p, c.c_uint32, c.c_uint32]
     lib.tidal_pick_ex.argtypes = [c.c_char_p] + [c.c_uint32] * 4
+    lib.tidal_pick_with_waker.argtypes = lib.tidal_pick_ex.argtypes + [c.c_void_p]
+    lib.tidal_pick_with_waker.restype = c.c_uint32
+    lib.tidal_waker_create.restype = c.c_void_p
+    lib.tidal_waker_notify.argtypes = [c.c_void_p]
+    lib.tidal_waker_destroy.argtypes = [c.c_void_p]
+    lib.tidal_waker_destroy.restype = None
     lib.tidal_app_open_ex.argtypes = [c.c_uint32] * 4
     lib.tidal_pick.restype = lib.tidal_pick_ex.restype = c.c_uint32
     lib.tidal_app_open_ex.restype = c.c_void_p
@@ -75,6 +83,34 @@ def worker(library, slave, case, control):
             os.waitpid(pid, 0)
             raise AssertionError("background job suspended")
         assert status == 0
+    elif case in ("wake", "pending"):
+        cancel = lib.tidal_waker_create()
+        assert cancel
+        received = []
+
+        def send():
+            if case == "wake":
+                assert os.read(control, 1) == b"w"
+            received.append(lib.tidal_waker_notify(cancel))
+
+        if case == "pending":
+            send()
+        else:
+            sender = threading.Thread(target=send, daemon=True)
+            sender.start()
+        result = lib.tidal_pick_with_waker(*args, TTY, 3, cancel)
+        if case == "wake":
+            sender.join(LIMIT)
+            assert not sender.is_alive()
+        lib.tidal_waker_destroy(cancel)
+        assert result == 0 and received == [1]
+    elif case == "standalone":
+        seen = []
+        signal.signal(signal.SIGTERM, lambda sig, frame: seen.append(sig))
+        assert lib.tidal_pick_ex(*args, TTY | STANDALONE, 3) == 0
+        assert not seen
+        signal.raise_signal(signal.SIGTERM)
+        assert seen == [signal.SIGTERM]
     elif case in ("reuse", "alternate", "poll"):
         # Pre-render a same-size surface to an independent destination.
         lib.tidal_create.restype = c.c_void_p
@@ -315,6 +351,24 @@ class TerminalIO(unittest.TestCase):
     def test_no_controlling_terminal(self):
         self.start("detached")
         self.finish(drawn=False)
+
+    def test_picker_wake_after_blur(self):
+        self.start("wake")
+        self.expect(b"alpha")
+        os.write(self.master, b"\x1b[O")
+        self.control.sendall(b"w")
+        self.finish()
+
+    def test_picker_pending_notify(self):
+        self.start("pending")
+        self.finish()
+        self.assertNotIn(b"alpha", self.raw)
+
+    def test_standalone_picker_restores_signal_handlers(self):
+        self.start("standalone")
+        self.expect(b"alpha")
+        self.child.send_signal(signal.SIGTERM)
+        self.finish()
 
     @unittest.skipUnless(sys.platform.startswith("linux"), "fork after loading Python libraries on Linux")
     def test_background(self):

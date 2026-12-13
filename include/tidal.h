@@ -733,7 +733,7 @@ tidal_app *tidal_app_open(uint32_t mouse, uint32_t tick_ms);
  * SIGTSTP/SIGCONT dispositions enable job control. Close restores handlers.
  * Keep the library loaded for the process lifetime. On Windows this does
  * not install signal handlers. On all platforms an isolated Ctrl+C after
- * a stalled paste requests DONE. For app sessions only, not tidal_pick_ex. */
+ * a stalled paste requests DONE. Pickers return zero for these requests. */
 #define TIDAL_STANDALONE 0x20u
 /* Additional flags for tidal_app_open_ex with mouse=1. Hover requests
  * unpressed moves (TIDAL_MOUSE_NONE). Select at most one pixel flag.
@@ -790,9 +790,17 @@ uint32_t tidal_app_close(tidal_app *app);
  * Color mode as in tidal_set_mode. Returns the
  * original index plus one, zero on cancellation, or UINT32_MAX on failure. */
 uint32_t tidal_pick(const uint8_t *labels, uint32_t length, uint32_t mode);
-/* Same return values as tidal_pick. Inline pickers disable mouse tracking. */
+/* Same return values as tidal_pick. Inline pickers disable mouse tracking.
+ * TIDAL_STANDALONE and TIDAL_CONTROLLING_TTY are independent here too.
+ * TIDAL_HANDLE_CTRL_C is invalid, as the picker has no event callback. */
 uint32_t tidal_pick_ex(const uint8_t *labels, uint32_t length, uint32_t mode,
                        uint32_t flags, uint32_t inline_rows);
+/* As tidal_pick_ex. A notification on cancel requests cancellation and
+ * returns zero when consumed, including while unfocused. NULL disables it.
+ * Give the picker its own waker. A selection may win a race with notify.
+ * Join producers and wait for the picker to return before destroying it. */
+uint32_t tidal_pick_with_waker(const uint8_t *labels, uint32_t length, uint32_t mode,
+                              uint32_t flags, uint32_t inline_rows, tidal_waker *cancel);
 #endif
 
 #ifdef __cplusplus

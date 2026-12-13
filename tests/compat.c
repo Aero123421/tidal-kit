@@ -326,6 +326,7 @@ NATIVE_API(tidal_app_present, U, tidal_app *, Grid);
 NATIVE_API(tidal_app_close, U, tidal_app *);
 NATIVE_API(tidal_pick, U, Bytes, U, U);
 NATIVE_API(tidal_pick_ex, U, Bytes, U, U, U, U);
+NATIVE_API(tidal_pick_with_waker, U, Bytes, U, U, U, U, tidal_waker *);
 #endif
 
 API(tidal_version, U, void);

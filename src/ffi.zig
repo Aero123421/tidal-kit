@@ -721,6 +721,7 @@ comptime {
         _ = @import("native_review.zig");
         @export(&pickApp, .{ .name = "tidal_pick" });
         @export(&pickAppOptions, .{ .name = "tidal_pick_ex" });
+        @export(&pickWithWaker, .{ .name = "tidal_pick_with_waker" });
         @export(&openApp, .{ .name = "tidal_app_open" });
         @export(&openAppOptions, .{ .name = "tidal_app_open_ex" });
         @export(&nextStep, .{ .name = "tidal_app_next" });
@@ -805,17 +806,20 @@ fn pollStep(handle: ?*Session, redraw: u32, out: ?*[6]u32, waker: ?*Waker, timeo
     return sessionStep(handle, redraw, out, waker, timeout_ms);
 }
 
+// Both pull sessions and one-call pickers use zero for a normal exit.
+// Discard paste bytes after an explicit recovery gesture.
+fn sessionFailure(session: *Session, err: anyerror) u32 {
+    if (err == error.PasteInterrupted or terminal.stopRequested(&session.tty)) return 0;
+    return failed;
+}
+
 fn sessionStep(handle: ?*Session, redraw: u32, out: ?*[6]u32, waker: ?*Waker, timeout_ms: ?u32) u32 {
     const session = handle orelse return failed;
     session.mouse_pixel = null;
     const dst = out orelse return failed;
     if (redraw > 1) return failed;
-    const step = (session.poll(redraw == 1, waker, timeout_ms) catch |err| {
-        // Like a standalone Zig model without a pasteRecovery callback,
-        // stop on an explicit recovery gesture. Never replay paste bytes.
-        if (@as(anyerror, err) == error.PasteInterrupted or terminal.stopRequested(&session.tty)) return 0;
-        return failed;
-    }) orelse return 5;
+    const step = (session.poll(redraw == 1, waker, timeout_ms) catch |err|
+        return sessionFailure(session, err)) orelse return 5;
     const words: [6]u32 = switch (step) {
         .done => return 0,
         .event => |e| blk: {
@@ -909,10 +913,15 @@ fn pickApp(bytes: ?[*]const u8, len: u32, mode: u32) callconv(.c) u32 {
 }
 
 fn pickAppOptions(bytes: ?[*]const u8, len: u32, mode: u32, flags: u32, inline_rows: u32) callconv(.c) u32 {
-    if (len == 0 or len > max_text or mode > 2 or flags & 0x20 != 0) return failed;
+    return pickWithWaker(bytes, len, mode, flags, inline_rows, null);
+}
+
+fn pickWithWaker(bytes: ?[*]const u8, len: u32, mode: u32, flags: u32, inline_rows: u32, cancel: ?*Waker) callconv(.c) u32 {
+    if (len == 0 or len > max_text or mode > 2 or flags & 0x10 != 0) return failed;
     const labels = (bytes orelse return failed)[0..len];
     const session = openAppOptions(@intFromBool(inline_rows == 0), 0, flags, inline_rows) orelse return failed;
-    const result = @import("native_app.zig").choose(session, allocator, labels, @enumFromInt(mode)) catch failed;
+    const result = @import("native_app.zig").choose(session, allocator, labels, @enumFromInt(mode), cancel) catch |err|
+        sessionFailure(session, err);
     if (closeApp(session) != 1) return failed;
     return result;
 }

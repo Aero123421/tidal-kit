@@ -82,7 +82,7 @@ With a nonempty `NO_COLOR`, `tidal_run` starts the drawing surface in monochrome
 
 ## Run a foreground CLI
 
-If your program owns the process and its signals, set `.flags = TIDAL_STANDALONE` as in [queue.c](../examples/queue.c). The same flag works with `tidal_app_open_ex`. Leave it off in an embedded runtime or a library that can be unloaded. Keep Tidal loaded for the life of the process. The blocking picker `tidal_pick_ex` rejects this flag.
+If your program owns the process and its signals, set `.flags = TIDAL_STANDALONE` as in [queue.c](../examples/queue.c). The same flag works with `tidal_app_open_ex`, `tidal_pick_ex` and `tidal_pick_with_waker`. Leave it off in an embedded runtime or a library that can be unloaded. Keep Tidal loaded for the life of the process.
 
 On Linux and macOS the session temporarily handles SIGINT, SIGTERM, SIGHUP and SIGWINCH. Closing restores the previous handlers. Keep these signals unblocked. Signal handlers only set flags. The loop acts on them when it regains control.
 
@@ -90,6 +90,12 @@ On Linux and macOS the session temporarily handles SIGINT, SIGTERM, SIGHUP and S
 - SIGWINCH forces a full repaint even if the terminal returns to the same size. With default SIGTSTP and SIGCONT dispositions, the app yields the terminal before suspension and repaints on foreground resume. See [job control](JOB-CONTROL.md) for limits including forced stops. Raw Ctrl+Z remains a key.
 
 Windows keeps its console signal policy. On all three platforms, standalone mode also lets the user abandon an unfinished bracketed paste. After at least 500 ms without input, pressing Ctrl+C alone ends the session. Windows requires a native Ctrl+C key record. Discard any partial paste on exit. This gesture also applies when `TIDAL_HANDLE_CTRL_C` routes ordinary Ctrl+C keys to your callback.
+
+### Cancel a picker from another thread
+
+Use `tidal_pick_with_waker(labels, length, mode, flags, inline_rows, cancel)` in a host that already handles signals or timeouts. Create a dedicated `tidal_waker` before starting the worker. On cancellation the worker calls `tidal_waker_notify(cancel)`. The picker consumes the notification even when unfocused, restores the terminal and returns zero. With no worker, pass NULL or use `tidal_pick_ex`.
+
+If a selection and cancellation race, the selection may finish first. The return value is the one-based index in the original list, zero for cancellation or `UINT32_MAX` for failure. Join the worker and let the picker return before destroying the waker. Never use this function as a signal handler.
 
 ## Route input to controls
 
