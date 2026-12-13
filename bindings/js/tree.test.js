@@ -286,3 +286,33 @@ test("capture opt-out and consumed presses preserve custom pointer handling", as
   }
   assert.throws(() => draw(view(controller, { id: "custom", capturePointer: 1 })), /boolean/);
 });
+
+test("last-draw bounds and hit testing stay absolute for small embedded trees", async t => {
+  const { focus, ui } = await setup(t, 250, 60);
+  let paints = 0, hits = 0;
+  const tree = column({ width: 12, height: 2 },
+    view(() => { paints++; }, { id: "preview", height: 1, focusable: true }),
+    button("Save", { id: "save", onActivate() { hits++; } }));
+  assert.equal(focus.bounds(), undefined);
+  ui.draw(tree, { x: 244, y: 58, focus });
+  assert.deepEqual(focus.bounds(), { x: 244, y: 58, width: 6, height: 1 });
+  const save = focus.bounds("save");
+  assert.deepEqual(save, { x: 244, y: 59, width: 6, height: 1 });
+  assert.equal(focus.bounds("gone"), undefined);
+  assert.equal(paints, 1);
+  assert.equal(focus.dispatch(press(243, 59)), false);
+  assert.equal(focus.dispatch(press(250, 58)), false);
+  assert.equal(focus.dispatch(press(244, 60)), false);
+  assert.equal(focus.dispatch(press(save.x + save.width - 1, save.y)), true);
+  assert.equal(hits, 1);
+  save.x = 0;
+  assert.equal(focus.bounds().x, 244);
+  ui.draw(tree, { x: 5, y: 1, width: 6, focus });
+  assert.equal(focus.dispatch(press(244, 59)), false);
+  assert.equal(focus.dispatch(press(5, 2)), true);
+  assert.equal(hits, 2);
+  ui.draw(stack({}, tree, modal({ id: "front" })), { focus });
+  assert.equal(focus.bounds("save"), undefined);
+  ui.draw(tree, { height: 0, focus });
+  assert.equal(focus.bounds(), undefined);
+});

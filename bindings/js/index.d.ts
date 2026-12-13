@@ -116,6 +116,9 @@ export declare class Focus {
   readonly capturedId: string | undefined;
   /** The current layout contains at least one custom view. */
   readonly hasViews: boolean;
+  /** Absolute clipped layout rectangle for a visible control in the last draw.
+   * Defaults to the focused control. Does not re-run painters or row factories. */
+  bounds(id?: string): Readonly<Required<Bounds>> | undefined;
   /** Suppress stale control input until the next draw. Does not schedule a frame. */
   invalidate(): void;
   focus(id: string): boolean;

@@ -307,6 +307,8 @@ await runApp({
 });
 ```
 
+`focus.bounds()` でフォーカス中の部品、`focus.bounds("save")` で指定した部品の配置を、再描画せずに取得できます。戻り値は直前の描画で表示領域内に収めた矩形のコピーで、座標は画面の左上を基準にします。非表示、無効、モーダルの対象外なら `undefined` です。部分的に隠れた部品では見えているセルだけがクリックに反応します。
+
 ドラッグには同じ `Focus` とコントローラーを使い続け、`mouse: true` と `focus: true` を指定します。`view(editor, { id: "search", height: 1 })` のように配置した `LineEditor` や `SessionView` は、左ボタンの押下を処理すると、領域外でもドラッグとボタンを離す操作を受け取ります。ホイールとホバーはポインターの下の部品に届きます。
 
 独自の部品では `capturePointer: true` で `onEvent` に絶対座標が届きます。ビューの `handle` が左ボタンの押下に true を返すと自動で有効になり、`capturePointer: false` で無効にできます。`focus.capturedId` で対象を確認できます。フォーカスの移動、部品の削除・無効化・完全な遮蔽、モーダルの切り替えで解除されます。`onPointerCancel()` またはコントローラーの `cancelPointer()` で一時状態を解除してください。エディターを包む場合はこのメソッドも転送します。

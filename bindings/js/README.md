@@ -176,6 +176,8 @@ For side-by-side review, use `tidal review --compare before.png after.png`. The 
 
 For a custom overlay, keep `begin`, `prepare` and `invalidate` synchronous. On exit, `runApp` waits up to 350 ms for an in-flight frame. If that finishes, it allows up to 350 ms for `overlay.close`. A stalled close revokes the writer and rejects the session after terminal restoration. Keep slow work, such as saving files, outside that callback.
 
+Use `focus.bounds()` to position a popup beside the focused control or `focus.bounds("save")` to locate a button in a test. Both read the last draw without running layout again. The result is a copy of the clipped layout rectangle in absolute cells. Hidden, disabled and out-of-scope controls return `undefined`. For partially covered controls, only the uncovered cells accept presses.
+
 ### Drag across controls
 
 Keep a single `Focus` and one editor instance between frames. Enable `mouse: true` and `focus: true`, call `ui.draw(view(editor, { id: "search", height: 1 }), { focus })` and forward events to `focus.dispatch(event)`. A `LineEditor` or `SessionView` that accepts a left press keeps receiving drag and release events outside its bounds. Wheels and hover still follow the pointer.

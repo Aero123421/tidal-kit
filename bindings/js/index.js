@@ -360,6 +360,8 @@ export class Focus {
   #dialog;
   #cells = new Int32Array(0);
   #stride = 0;
+  #left = 0;
+  #top = 0;
   #targets = [];
   #pending = false;
   #views = false;
@@ -381,6 +383,12 @@ export class Focus {
   get hasViews() { return this.#views; }
   get id() { return this.#active?.node.options.id; }
   get modalId() { return this.#dialog?.node.options.id; }
+
+  /** Clipped layout rectangle of a visible control from the last draw. */
+  bounds(id = this.id) {
+    const rec = id === this.id ? this.#active : this.#nodes.find(it => it.node.options.id === id);
+    if (rec) return { x: rec.x, y: rec.y, width: rec.w, height: rec.h };
+  }
 
   /** Hold events for existing controls until the next successful paint. */
   invalidate() {
@@ -431,7 +439,7 @@ export class Focus {
     let current = owner || this.#active;
     if (released) this.#capture = undefined;
     if (mouse && !owner) {
-      const { x, y } = event;
+      const x = event.x - this.#left, y = event.y - this.#top;
       const cell = x >= 0 && x < this.#stride && y >= 0 ? this.#cells[y * this.#stride + x] : 0;
       if (cell === -1) return true;
       current = this.#targets[cell - 1];
@@ -509,12 +517,16 @@ export class Focus {
     }
     // Flatten the paint order once. A positive cell identifies its control,
     // -1 consumes input and zero leaves the event for the application.
-    // The reusable map is bounded by the same 1 Mi cells as the Wasm screen.
+    // Descendants are clipped to the root. A small embedded control needs
+    // a hit map only for its own cells, even on a much larger screen.
     if (targets.length || blocks) {
-      const n = ui.width * ui.height;
+      const root = records[0];
+      this.#left = root.x;
+      this.#top = root.y;
+      const n = root.w * root.h;
       if (this.#cells.length !== n) this.#cells = new Int32Array(n);
       else this.#cells.fill(0);
-      const cells = this.#cells, stride = this.#stride = ui.width;
+      const cells = this.#cells, stride = this.#stride = root.w;
       for (const rec of records) {
         const { node, target } = rec;
         const owns = rec.disabled || node.kind === "button" || node.options.focusable;
@@ -525,7 +537,7 @@ export class Focus {
           else continue; // Transparent layout grouping.
         }
         for (let y = rect.y; y < rect.y + rect.h; y++) {
-          const start = y * stride + rect.x;
+          const start = (y - root.y) * stride + rect.x - root.x;
           cells.fill(target ?? 0, start, start + rect.w);
         }
       }
