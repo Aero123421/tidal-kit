@@ -22,11 +22,15 @@ type testSession struct {
 
 // NewTestScreen uses physical terminal dimensions. InlineRows caps the grid
 // height and requires Mouse to be false, as in Run. No terminal is opened.
-// ControllingTTY has no effect. Defer Close on success.
+// ImageProtocol is validated as in Run, but images always use cells.
+// ControllingTTY only affects validation. Defer Close on success.
 func NewTestScreen(app App, width, height int, options Options) (*TestScreen, error) {
 	rows := options.Terminal.InlineRows
 	ticker, waker, ms, err := options.callbacks(app)
 	if err != nil {
+		return nil, err
+	}
+	if _, err := options.Terminal.imageProtocol(app); err != nil {
 		return nil, err
 	}
 	ui, err := New(width, testHeight(height, rows))

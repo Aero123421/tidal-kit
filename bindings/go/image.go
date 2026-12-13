@@ -36,7 +36,9 @@ type ImageOptions struct {
 // DrawRGB fits a tightly packed RGB24 image into area after clipping to the
 // grid. Source dimensions are 1..8192 each with at most 16,777,216 pixels.
 // The call borrows exactly 3*width*height bytes in R,G,B row order. It needs
-// only the core library. Overlay text and present the frame as usual.
+// only the core library. In Run with ImagesAuto or ImagesKitty, draw the
+// image again each frame and keep text outside area to allow a pixel pane.
+// Obscured images, monochrome output and headless screens use cells.
 func (s *Surface) DrawRGB(area Rect, src []byte, width, height int, opts ImageOptions) error {
 	if !area.valid() || width <= 0 || height <= 0 || width > MaxAxis || height > MaxAxis ||
 		width*height > 16<<20 || len(src) != 3*width*height || opts.Background > 0xffffff {

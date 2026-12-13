@@ -1,5 +1,5 @@
 //! Manual turns for an App, using the native input parser and renderer.
-use super::{check_size, Action, App, Error, Event, Key, Options, Parser, Result, Tidal};
+use super::{check_size, Action, App, Event, Key, Options, Parser, Result, Tidal};
 use std::time::Duration;
 
 /// A caller-owned app on an RGB grid. No terminal, environment reads or sleeps.
@@ -73,13 +73,14 @@ fn viewport_height(height: u32, inline_rows: u32) -> Result<u32> {
 
 impl<'a, A: App> TestScreen<'a, A> {
     /// Supply the physical terminal size and the tick interval used by [crate::run].
-    /// Inline mode caps the grid height and disallows mouse reporting. Terminal
-    /// ownership and platform-specific setup are skipped on every host.
+    /// Inline mode caps the grid height and disallows mouse reporting. As in
+    /// [crate::run], forced Kitty requires a full-screen session on standard I/O.
+    /// The harness validates these choices, then draws only cells on every host.
     pub fn new(app: &'a mut A, width: u32, height: u32, options: Options) -> Result<Self> {
+        options
+            .terminal
+            .validate_session(options.mouse, app.image_protocol())?;
         let inline_rows = u32::from(options.terminal.inline_rows);
-        if inline_rows > 8192 || (inline_rows != 0 && options.mouse) {
-            return Err(Error::InvalidTerminalOptions);
-        }
         let interval = Duration::from_millis(options.tick_ms()?.into());
         Ok(Self {
             inline_rows,

@@ -35,10 +35,22 @@ const (
 
 // App methods run serially on the calling goroutine. Draw paints the entire
 // surface. Run owns it, including resizing, presenting, and closing it.
+// Implement ImageProtocol() ImageProtocol to opt into embedded image panes.
 type App interface {
 	Draw(*Surface) error
 	Event(Event) Action
 }
+
+// ImageProtocol controls how Run presents images drawn with Surface.DrawRGB.
+// An optional ImageProtocol() ImageProtocol method on the App selects the
+// protocol once at startup. The default is ImagesCells.
+type ImageProtocol uint32
+
+const (
+	ImagesCells ImageProtocol = C.TIDAL_IMAGES_CELLS // Always use terminal cells.
+	ImagesAuto  ImageProtocol = C.TIDAL_IMAGES_AUTO  // Allow graphics on a local Kitty or Ghostty terminal.
+	ImagesKitty ImageProtocol = C.TIDAL_IMAGES_KITTY // Force the protocol on a known compatible terminal.
+)
 
 // TerminalOptions selects how a session uses the terminal on Linux and macOS.
 // The zero value requires interactive stdin and stdout.
@@ -55,6 +67,18 @@ func (o TerminalOptions) flags() C.uint32_t {
 		return C.TIDAL_CONTROLLING_TTY
 	}
 	return 0
+}
+
+func (o TerminalOptions) imageProtocol(app App) (ImageProtocol, error) {
+	source, ok := app.(interface{ ImageProtocol() ImageProtocol })
+	if !ok {
+		return ImagesCells, nil
+	}
+	protocol := source.ImageProtocol()
+	if protocol > ImagesKitty || (protocol == ImagesKitty && (o.InlineRows != 0 || o.ControllingTTY)) {
+		return ImagesCells, ErrRange
+	}
+	return protocol, nil
 }
 
 // Options defaults to an event-driven app with no mouse reporting.
@@ -145,6 +169,10 @@ func RunContext(ctx context.Context, app App, options Options) (err error) {
 	if err != nil {
 		return err
 	}
+	images, err := term.imageProtocol(app)
+	if err != nil {
+		return err
+	}
 	ui, err := New(1, 1)
 	if err != nil {
 		return err
@@ -219,6 +247,11 @@ func RunContext(ctx context.Context, app App, options Options) (err error) {
 			if err := ui.Resize(int(size[0]), int(size[1])); err != nil {
 				return err
 			}
+			if images != ImagesCells {
+				if err := ui.prepareImages(session, images); err != nil {
+					return err
+				}
+			}
 			if err := ui.drawAndPresent(ctx, app, session); err != nil {
 				return err
 			}
@@ -236,6 +269,18 @@ func RunContext(ctx context.Context, app App, options Options) (err error) {
 			return ErrRange
 		}
 	}
+}
+
+func (s *Surface) prepareImages(session *C.tidal_app, protocol ImageProtocol) error {
+	st, err := s.acquire()
+	if err != nil {
+		return err
+	}
+	defer st.mu.Unlock()
+	if C.tidal_app_images(session, st.ptr, C.uint32_t(protocol)) != 1 {
+		return ErrTerminalIO
+	}
+	return nil
 }
 
 func (s *Surface) drawAndPresent(ctx context.Context, app App, session *C.tidal_app) error {

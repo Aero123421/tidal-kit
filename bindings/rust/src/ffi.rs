@@ -181,6 +181,7 @@ extern "C" {
         out: *mut u32,
         waker: *mut c_void,
     ) -> u32;
+    pub fn tidal_app_images(app: *mut c_void, ctx: Context, protocol: u32) -> u32;
     pub fn tidal_app_present(app: *mut c_void, ctx: Context) -> u32;
     pub fn tidal_app_close(app: *mut c_void) -> u32;
     pub fn tidal_version() -> u32;

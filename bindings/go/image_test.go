@@ -77,3 +77,68 @@ func TestDrawRGBRejectsInvalidInput(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+type imageApp struct {
+	protocol ImageProtocol
+	calls    int
+}
+
+func (a *imageApp) ImageProtocol() ImageProtocol {
+	a.calls++
+	return a.protocol
+}
+
+func (a *imageApp) Event(Event) Action { return Redraw }
+
+func (a *imageApp) Draw(s *Surface) error {
+	return s.DrawRGB(s.Area(), []byte{255, 255, 255, 0, 0, 0}, 1, 2, ImageOptions{Mode: ImageHalf})
+}
+
+func TestImageProtocol(t *testing.T) {
+	if got, err := (TerminalOptions{}).imageProtocol(noopApp{}); err != nil || got != ImagesCells {
+		t.Fatal("missing hook", got, err)
+	}
+	for _, protocol := range []ImageProtocol{ImagesCells, ImagesAuto, ImagesKitty} {
+		app := &imageApp{protocol: protocol}
+		s, err := NewTestScreen(app, 1, 1, Options{})
+		check(t, err)
+		for i := 0; i < 2; i++ {
+			_, err = s.Dispatch(Event{Kind: Key, Code: Right})
+			check(t, err)
+			n, drew, err := s.Step(0)
+			check(t, err)
+			if !drew || (n != 0) != (i == 0) {
+				t.Fatalf("protocol %d step %d: drew=%t n=%d", protocol, i, drew, n)
+			}
+			text, err := s.Snapshot()
+			check(t, err)
+			if text != "▀" {
+				t.Fatalf("headless output %q", text)
+			}
+		}
+		check(t, s.Close())
+		if app.calls != 1 {
+			t.Fatalf("ImageProtocol called %d times", app.calls)
+		}
+	}
+}
+
+func TestImageProtocolValidation(t *testing.T) {
+	for _, term := range []TerminalOptions{{InlineRows: 1}, {ControllingTTY: true}, {}} {
+		options := Options{Terminal: term}
+		app := &imageApp{protocol: ImagesKitty}
+		if term == (TerminalOptions{}) {
+			app.protocol = ImagesKitty + 1
+		}
+		if err := Run(app, options); err != ErrRange {
+			t.Fatalf("Run with %+v: %v", term, err)
+		}
+		if _, err := NewTestScreen(app, 4, 2, options); err != ErrRange {
+			t.Fatalf("NewTestScreen with %+v: %v", term, err)
+		}
+		app.protocol = ImagesAuto
+		s, err := NewTestScreen(app, 4, 2, options)
+		check(t, err)
+		check(t, s.Close())
+	}
+}

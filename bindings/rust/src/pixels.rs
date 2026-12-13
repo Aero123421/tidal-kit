@@ -319,7 +319,8 @@ impl PixelSurface {
         PixelCanvas { image: self }
     }
 
-    /// Draw into a terminal cell grid without copying or sending image bytes.
+    /// Draw into a terminal cell rectangle. Uses the same presentation and
+    /// fallback rules as [Tidal::draw_rgb], including opt-in native panes.
     pub fn draw_to(&self, ui: &mut Tidal, area: Rect, options: ImageOptions) -> Result<()> {
         ui.draw_rgb(area, self.rgb(), self.width(), self.height(), options)
     }

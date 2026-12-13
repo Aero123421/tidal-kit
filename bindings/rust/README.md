@@ -108,6 +108,41 @@ If you already have packed RGB24 bytes, the core binding can display them direct
 
 The default uses Unicode quadrant blocks and preserves the image’s aspect ratio on black. Choose `ImageFit::Cover` to crop or `ImageFit::Stretch` to fill the area. For frequent updates, try `ImageMode::Half` to sample two colors per cell. Set `ui.set_mode(Mode::Mono)?` before drawing a text snapshot to get ASCII brightness levels.
 
+### Opt into high-resolution panes
+
+Return `ImageProtocol::Auto` from `App::image_protocol`. The runtime reads the preference once when `run` or `run_with_waker` starts. This works with raw RGB and requires only the core library.
+
+```rust
+use tidal_kit::{Action, App, Event, ImageOptions, ImageProtocol, Result, Tidal};
+
+struct Preview {
+    rgb: Vec<u8>,
+    width: u32,
+    height: u32,
+}
+
+impl App for Preview {
+    fn image_protocol(&self) -> ImageProtocol {
+        ImageProtocol::Auto
+    }
+
+    fn draw(&mut self, ui: &mut Tidal) -> Result<()> {
+        ui.draw_rgb(ui.area(), &self.rgb, self.width, self.height, ImageOptions::default())
+    }
+
+    fn event(&mut self, event: Event) -> Action {
+        match event {
+            Event::Key { .. } => Action::Quit,
+            _ => Action::Ignore,
+        }
+    }
+}
+```
+
+`Auto` uses Kitty Graphics on recognized local Kitty and Ghostty terminals. It falls back to cells over SSH, in a multiplexer, in an inline prompt or when using the controlling TTY. Existing apps default to `Cells`. Use `Kitty` only on a known compatible terminal. Forcing it with inline or controlling TTY options returns `Error::InvalidTerminalOptions`. A nonempty `NO_COLOR` starts the renderer in monochrome and keeps images in cells.
+
+Reissue each image inside every `App::draw`. The runtime presents up to eight unobscured panes and deletes retired placements. An obscured image, an extra placement or limited memory can make the runtime draw cells instead. Keep labels outside the image area for high resolution. Let the app loop present the frame. Calling `ui.render()` or `ui.snapshot()` yourself resolves any pending images to cells. `TestScreen` always uses cells.
+
 ### Paint a chart or load a PNG
 
 Enable the optional `pixels` feature for the drawing canvas, PNG thumbnails and Kitty Graphics encoding. From `bindings/rust` in a full SDK or checkout with static libraries, run the [tide chart](examples/pixels.rs).
@@ -119,7 +154,7 @@ cargo test --offline --features static,pixels
 cargo doc --offline --features static,pixels --no-deps
 ```
 
-The first command prints a monochrome chart without opening a terminal. In the interactive chart, press Left or Right to inspect the next reading and q to quit. Both paths use ordinary terminal cells.
+The first command prints a monochrome chart without opening a terminal. In the interactive chart, press Left or Right to inspect the next reading and q to quit. The interactive example uses `--images=auto` by default. Append `-- --images=cells` for portable output or `-- --images=kitty` on a known compatible terminal. Try `NO_COLOR=1 cargo run --offline --features static,pixels --example pixels` to inspect the monochrome fallback.
 
 The static build needs `libtidal_static.a` and `libtidal_pixels_static.a` in the same directory. Bundled dependencies with `tidal-target.txt` select static linking automatically, so use `features = ["pixels"]` in your path dependency. With a shared SDK, use `pixels` alone and make both `tidal` and `tidal_pixels` available to the loader. To build both shared libraries from source, run `zig build native pixels -Doptimize=ReleaseSafe` at the repository root.
 
@@ -147,7 +182,7 @@ Use `image.rgb()` to borrow pixels and `image.rgb_mut()` to edit them directly. 
 
 To open a thumbnail from memory, call `PixelSurface::from_png(&bytes, PngOptions::default())?`. The default fits within 1280 × 960 on white. Use `image.load_png(&bytes, options)?` to replace the image only on success. Match `Error::Pixels(PixelError::PngTooLarge)` to report an oversized file or source image separately from malformed data. The decoder accepts static non-interlaced 8-bit PNGs up to 16 MiB and 16,777,216 source pixels.
 
-For a terminal known to support Kitty Graphics, `image.kitty(id, cols, rows)?` returns borrowed bytes for placement at the cursor. Allocate a unique nonzero ID and send `image.remove_kitty(id)?` to delete it. The host controls output. Copy with `.to_vec()` if the bytes must outlive the borrow.
+When managing terminal output yourself on a known Kitty Graphics terminal, `image.kitty(id, cols, rows)?` returns borrowed bytes for placement at the cursor. Allocate a unique nonzero ID and send `image.remove_kitty(id)?` to delete it. The host controls output. Copy with `.to_vec()` if the bytes must outlive the borrow.
 
 ## Draw a clickable bar chart
 

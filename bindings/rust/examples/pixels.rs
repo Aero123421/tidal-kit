@@ -4,8 +4,8 @@ use std::{
     io::{self, Write},
 };
 use tidal_kit::{
-    run, Action, App, Event, ImageFit, ImageOptions, Key, Mode, Options, PixelRect, PixelSurface,
-    Rect, Result, Style, Tidal,
+    run, Action, App, Event, ImageFit, ImageOptions, ImageProtocol, Key, Mode, Options, PixelRect,
+    PixelSurface, Rect, Result, Style, Tidal,
 };
 
 // Synthetic readings every two hours in metres, midnight to midnight.
@@ -18,6 +18,7 @@ const MINT: u32 = 0x70f4ce;
 struct Tides {
     chart: PixelSurface,
     selected: usize,
+    images: ImageProtocol,
 }
 
 impl Tides {
@@ -25,6 +26,7 @@ impl Tides {
         Ok(Self {
             chart: PixelSurface::new(600, 180)?,
             selected: 8,
+            images: ImageProtocol::Auto,
         })
     }
 
@@ -43,6 +45,10 @@ impl Tides {
 }
 
 impl App for Tides {
+    fn image_protocol(&self) -> ImageProtocol {
+        self.images
+    }
+
     fn event(&mut self, event: Event) -> Action {
         let Event::Key { key, .. } = event else {
             return Action::Ignore;
@@ -85,15 +91,23 @@ impl App for Tides {
 
 fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
     let mut app = Tides::new()?;
-    match env::args().skip(1).collect::<Vec<_>>().as_slice() {
-        [] => run(&mut app, Options::default())?,
-        [arg] if arg == "--snapshot" => {
-            let mut ui = Tidal::new(72, 14)?;
-            ui.set_mode(Mode::Mono)?;
-            app.draw(&mut ui)?;
-            write!(io::stdout().lock(), "{}", ui.snapshot()?)?;
+    let mut snapshot = false;
+    for arg in env::args().skip(1) {
+        match arg.as_str() {
+            "--snapshot" => snapshot = true,
+            "--images=auto" => app.images = ImageProtocol::Auto,
+            "--images=cells" => app.images = ImageProtocol::Cells,
+            "--images=kitty" => app.images = ImageProtocol::Kitty,
+            _ => return Err("usage: pixels [--images=auto|cells|kitty] [--snapshot]".into()),
         }
-        _ => return Err("usage: pixels [--snapshot]".into()),
+    }
+    if snapshot {
+        let mut ui = Tidal::new(72, 14)?;
+        ui.set_mode(Mode::Mono)?;
+        app.draw(&mut ui)?;
+        write!(io::stdout().lock(), "{}", ui.snapshot()?)?;
+    } else {
+        run(&mut app, Options::default())?;
     }
     Ok(())
 }
@@ -103,6 +117,7 @@ fn change_reading_and_resize() -> Result<()> {
     use std::time::Duration;
     use tidal_kit::TestScreen;
     let mut app = Tides::new()?;
+    assert_eq!(app.image_protocol(), ImageProtocol::Auto);
     let mut screen = TestScreen::new(&mut app, 72, 14, Options::default())?;
     screen.step(Duration::ZERO)?;
     assert!(screen.snapshot()?.contains("16:00   2.8 m"));

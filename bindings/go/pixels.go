@@ -458,8 +458,8 @@ func (st *pixelState) output(n C.uint32_t) ([]byte, error) {
 	return C.GoBytes(unsafe.Pointer(data), C.int(n)), nil
 }
 
-// DrawTo draws the image into ordinary terminal cells without copying RGB
-// into Go memory. It leaves presentation and any text overlays to the caller.
+// DrawTo draws the image through Surface.DrawRGB without copying RGB into
+// Go memory. It uses cells or an embedded image pane as selected by Run.
 func (s *PixelSurface) DrawTo(dst *Surface, area Rect, opts ImageOptions) error {
 	st, err := s.acquire()
 	if err != nil {

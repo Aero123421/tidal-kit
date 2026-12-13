@@ -20,11 +20,21 @@ pub struct TerminalOptions {
 }
 
 impl TerminalOptions {
-    fn validate(self, mouse: bool) -> Result<()> {
+    // Headless tests enforce the same option combinations on every host.
+    pub(crate) fn validate_session(self, mouse: bool, images: ImageProtocol) -> Result<()> {
         if self.inline_rows > 8192
             || (self.inline_rows != 0 && mouse)
-            || ((self.inline_rows != 0 || self.controlling_tty)
-                && !cfg!(any(target_os = "linux", target_os = "macos")))
+            || (images == ImageProtocol::Kitty && (self.inline_rows != 0 || self.controlling_tty))
+        {
+            return Err(Error::InvalidTerminalOptions);
+        }
+        Ok(())
+    }
+
+    fn validate(self, mouse: bool, images: ImageProtocol) -> Result<()> {
+        self.validate_session(mouse, images)?;
+        if (self.inline_rows != 0 || self.controlling_tty)
+            && !cfg!(any(target_os = "linux", target_os = "macos"))
         {
             return Err(Error::InvalidTerminalOptions);
         }
@@ -48,8 +58,35 @@ impl Options {
     }
 }
 
+/// How [run] and [run_with_waker] present images drawn with [Tidal::draw_rgb].
+/// This is available in the core library, including without the `pixels` feature.
+#[repr(u32)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum ImageProtocol {
+    /// Portable cell rendering, the default for existing applications.
+    #[default]
+    Cells = 0,
+    /// Use Kitty Graphics on recognized local terminals, otherwise use cells.
+    /// Inline prompts, controlling TTYs, SSH and multiplexers use cells.
+    Auto = 1,
+    /// Request Kitty Graphics explicitly. Only use on known compatible
+    /// terminals. Inline and controlling TTY sessions reject this option.
+    Kitty = 2,
+}
+
 /// All methods run on the calling thread. Keep callbacks short.
 pub trait App {
+    /// Choose the image protocol once at startup. The default is
+    /// [ImageProtocol::Cells]. Return [ImageProtocol::Auto] to opt in.
+    ///
+    /// Draw each image again on every frame. The runtime handles presentation
+    /// and removes retired images. Up to eight unobscured panes can use pixels.
+    /// Overlaid widgets, low memory or monochrome rendering can cause a pane
+    /// to use cells. [crate::TestScreen] always draws cells.
+    fn image_protocol(&self) -> ImageProtocol {
+        ImageProtocol::Cells
+    }
+
     /// Paint the entire surface at its current size. The runtime presents it.
     fn draw(&mut self, ui: &mut Tidal) -> Result<()>;
     fn event(&mut self, event: Event) -> Action;
@@ -148,7 +185,8 @@ pub fn run_with_waker(app: &mut impl App, options: Options, waker: &Waker) -> Re
 
 fn drive(app: &mut impl App, options: Options, waker: Option<&Waker>) -> Result<()> {
     let term = options.terminal;
-    term.validate(options.mouse)?;
+    let images = app.image_protocol();
+    term.validate(options.mouse, images)?;
     let interval = options.tick_ms()?;
     let mut ui = Tidal::new(1, 1)?;
     ui.set_mode(default_mode())?;
@@ -188,6 +226,16 @@ fn drive(app: &mut impl App, options: Options, waker: Option<&Waker>) -> Result<
             4 => app.wake(),
             3 => {
                 ui.resize(u32::from_le(words[0]), u32::from_le(words[1]))?;
+                if images != ImageProtocol::Cells {
+                    // SAFETY: both handles are live and exclusive. This DRAW
+                    // has a matching resized surface and no drawing yet.
+                    let ready = unsafe {
+                        ffi::tidal_app_images(ptr.as_ptr(), ui.ctx.as_ptr(), images as u32)
+                    };
+                    if ready != 1 {
+                        return Err(Error::InvalidTerminalOptions);
+                    }
+                }
                 app.draw(&mut ui)?;
                 // SAFETY: the surface and session are live and exclusively owned.
                 if unsafe { ffi::tidal_app_present(ptr.as_ptr(), ui.ctx.as_ptr()) } != 1 {
@@ -222,7 +270,7 @@ pub fn pick_with_options(
     labels: &[impl AsRef<str>],
     term: TerminalOptions,
 ) -> Result<Option<usize>> {
-    term.validate(false)?;
+    term.validate(false, ImageProtocol::Cells)?;
     super::check_abi()?;
     if labels.is_empty() || labels.len() > 16384 {
         return Err(Error::InvalidLabels);

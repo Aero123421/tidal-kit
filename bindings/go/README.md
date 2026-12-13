@@ -107,7 +107,7 @@ The full SDK includes `docs/GO-COMPONENTS.md` for layout, lists and editing, `do
 
 ## Draw images in terminal cells
 
-Use [Surface.DrawRGB](image.go) with the core library alone. Supply exactly three bytes per pixel (red, green, blue) in row order, without row padding. For example, this `Draw` method fills the available cells with a two-by-two image and overlays a label.
+Use [Surface.DrawRGB](image.go) with the core library alone. Supply exactly three bytes per pixel (red, green, blue) in row order, without row padding. For example, this `Draw` method reserves one row for a label and fills the remaining cells with a two-by-two image.
 
 ```go
 func (m *model) Draw(s *tidal.Surface) error {
@@ -115,7 +115,9 @@ func (m *model) Draw(s *tidal.Surface) error {
         12, 27, 55,  39, 94, 153,
         32, 88, 99,  81, 221, 195,
     }
-    if err := s.DrawRGB(s.Area(), rgb, 2, 2, tidal.ImageOptions{Fit: tidal.ImageStretch}); err != nil {
+    width, height := s.Size()
+    pane := tidal.Rect{Y: 1, Width: width, Height: height - 1}
+    if err := s.DrawRGB(pane, rgb, 2, 2, tidal.ImageOptions{Fit: tidal.ImageStretch}); err != nil {
         return err
     }
     _, err := s.Text(0, 0, "Palette", tidal.Style{FG: 0xffffff})
@@ -128,6 +130,20 @@ func (m *model) Draw(s *tidal.Surface) error {
 - `ImageOptions{}` preserves aspect ratio, pads with black and samples four quadrants per cell. Use `Background` for a different padding color. Set `Fit` to `ImageCover` for a centered crop or `ImageStretch` to fill without cropping.
 - Set `Mode` to `ImageHalf` for two vertical samples per cell, or `ImageMono` for ASCII luminance. Calling `s.SetMode(tidal.Mono)` before drawing forces the latter, including when `Run` selects monochrome for `NO_COLOR`.
 
+### Mix high-resolution images and cell widgets
+
+By default, `Run` and `RunContext` use ordinary cells. To allow embedded graphics for `DrawRGB` and `PixelSurface.DrawTo`, add one method to your app. This works with the core library alone for packed RGB input.
+
+```go
+func (*model) ImageProtocol() tidal.ImageProtocol {
+    return tidal.ImagesAuto
+}
+```
+
+The app loop reads this setting once at startup. `ImagesAuto` uses the Kitty graphics protocol on recognized local Kitty and Ghostty terminals. It falls back to cells over SSH, in multiplexers, on unknown terminals, in inline sessions and with `ControllingTTY`. To always use cells, omit the method or return `ImagesCells`. Choose `ImagesKitty` only when you know the terminal supports it. That setting with inline rows or `ControllingTTY` returns `ErrRange` before opening the terminal.
+
+Draw each image on every frame you want it visible. Keep widgets outside its rectangle as in the example above. The runtime manages up to eight image panes, copies borrowed inputs before returning from the draw call and removes retired images automatically. Later widgets can cover part of a pane, which switches that image to cells so the widgets remain visible. Extra placements and monochrome output also use cells. `TestScreen`, `Snapshot` and standalone `Render` produce cell output without graphics commands.
+
 ### Enable the optional RGB renderer
 
 Add the `tidal_pixels` build tag to use [PixelSurface](pixels.go). From the full SDK or checkout’s `bindings/go` directory, try the [simulated tide chart](cmd/pixels/main.go). The first two commands work without a terminal.
@@ -139,7 +155,10 @@ go run -tags tidal_static,tidal_pixels ./cmd/pixels
 go test -tags tidal_static,tidal_pixels ./...
 ```
 
-The snapshot is plain text. The PNG command creates a new file and refuses to overwrite an existing one. In the interactive app, use ← and → to change the selected hour and Esc to quit. Use `--kitty` only on a compatible terminal with space for 80 columns and 16 rows.
+The snapshot is plain text. The PNG command creates a new file and refuses to overwrite an existing one. In the interactive app, use ← and → to change the selected hour and Esc to quit.
+
+- The interactive chart defaults to `--images=auto`. Use `--images=cells` for a portable color preview or `--mono` for a luminance plot. Use `--images=kitty` only on a known compatible terminal.
+- For a single image at the cursor outside the app loop, use `--kitty` on a compatible terminal with space for 80 columns and 16 rows.
 
 For a standalone or generated Go dependency, use `go build -tags tidal_pixels ./...` in your app. It already links statically. For shared builds in a checkout, run `zig build native pixels -Doptimize=ReleaseSafe` at the root and make both shared libraries available at runtime. Use `-tags tidal_pixels` without `tidal_static`.
 
@@ -164,7 +183,7 @@ For repeated draws, keep `p` on your model, load only when the source changes, t
 - **Drawing.** Pixel surfaces hold up to 8,388,608 pixels with axes of 1–8192. Use `PixelRect` for geometry, `Color` for 0xRRGGBB and alpha 0–255. `PixelFont.Measure` and `Text` share the same advance. For host-shaped text, pass an 8-bit coverage bitmap to `Mask`.
 - **Clipping.** Call `p.Clip(area, func() error { return p.Clear(0x101321) })`. Coordinates stay absolute. Clips intersect, nest up to 32 levels and unwind even on error or panic. Use one goroutine for the full callback. Finish clipping before resizing or loading a PNG.
 - **Transfer.** `RGB` returns an independent copy. `CopyRGB` reuses a caller buffer. `WriteRGB` replaces all pixels, bypassing the clip. `Composite` scales a packed RGB source into a rectangle.
-- **Kitty graphics.** `p.Kitty(id, cols, rows)` and `p.RemoveKitty(id)` return Go-owned command bytes without writing to a terminal. Reserve a unique nonzero image ID. Only send the bytes to a terminal known to support the protocol. Use `DrawTo` for normal TUI frames.
+- **Kitty graphics.** `p.Kitty(id, cols, rows)` and `p.RemoveKitty(id)` return Go-owned command bytes without writing to a terminal. Reserve a unique nonzero image ID. Only send the bytes to a terminal known to support the protocol. Use `DrawTo` for app-managed graphics and cell fallback.
 
 ## Draw a clickable bar chart
 

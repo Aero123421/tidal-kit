@@ -29,7 +29,8 @@ mod testing;
 mod virtual_list;
 mod widgets;
 pub use app::{
-    pick, pick_with_options, run, run_with_waker, Action, App, Options, TerminalOptions, Waker,
+    pick, pick_with_options, run, run_with_waker, Action, App, ImageProtocol, Options,
+    TerminalOptions, Waker,
 };
 pub use diff::{DiffInfo, DiffView};
 pub use input::{Button, Event, Key, Modifiers, MouseKind, Parser};
@@ -329,12 +330,16 @@ impl Tidal {
         // SAFETY: only scalar values and the exclusively held handle are passed.
         unsafe { ffi::tidal_clear(self.ctx.as_ptr(), bg) }
     }
-    /// Place tightly packed RGB24 bytes into the cell grid without terminal I/O.
+    /// Place tightly packed RGB24 bytes in a cell rectangle without terminal I/O.
+    /// In [App::draw], [App::image_protocol] can opt into native image panes.
+    /// The input is borrowed only during this call. Standalone [Self::render]
+    /// and [Self::snapshot] resolve pending panes to cells.
     ///
     /// Supply exactly `3 * width * height` bytes in row order. Each source axis
     /// must be 1..=8192, with at most 16,777,216 pixels. The destination is
     /// clipped before fitting. A monochrome screen always uses the brightness
-    /// ramp. Draw labels afterwards and call [Self::render] as usual.
+    /// ramp. Draw labels afterwards. When running an [App], let the runtime
+    /// present the frame.
     ///
     /// ```
     /// use tidal_kit::{ImageOptions, Tidal};

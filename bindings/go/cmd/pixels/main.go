@@ -25,9 +25,13 @@ const (
 )
 
 type chart struct {
-	p    *tidal.PixelSurface
-	hour int
+	p      *tidal.PixelSurface
+	hour   int
+	images tidal.ImageProtocol
+	mono   bool
 }
+
+func (c *chart) ImageProtocol() tidal.ImageProtocol { return c.images }
 
 func (c *chart) Event(e tidal.Event) tidal.Action {
 	if e.Kind != tidal.Key {
@@ -88,28 +92,78 @@ func (c *chart) paint() error {
 	return p.Circle(x, y, 8, 0xffefbf, 255)
 }
 
+// Keep complete controls alongside the reading, or move them to a second
+// row when the chart has enough height. All labels here are single-cell ASCII.
+func (c *chart) header(w, h int) []string {
+	reading := fmt.Sprintf("%02d:00  %.2f m", c.hour, tide(float64(c.hour)))
+	title := "Simulated tide  " + reading
+	controls := "Left/Right hour  Esc quit"
+	wide := c.label() + "     Left/Right  hour     Esc  quit"
+	switch {
+	case w >= len(wide):
+		return []string{wide}
+	case w >= len(title)+2+len(controls):
+		return []string{title + strings.Repeat(" ", w-len(title)-len(controls)) + controls}
+	case w >= 20 && h >= 6:
+		if w < len(title) {
+			title = "Tide  " + reading
+		}
+		if w < len(controls) {
+			controls = "Left/Right  Esc quit"
+		}
+		return []string{title, controls}
+	}
+	for _, line := range []string{
+		reading + "  Arrows  Esc quit", reading + "  Esc quit", reading + "  Esc",
+		fmt.Sprintf("%02d:00  Esc quit", c.hour), "Esc quit", "Esc",
+	} {
+		if len(line) <= w {
+			return []string{line}
+		}
+	}
+	return []string{"~"}
+}
+
 // Draw reuses the same RGB allocation on every frame. Real cell text stays
 // legible even on small terminals and is part of the normal frame diff.
 func (c *chart) Draw(s *tidal.Surface) error {
 	if err := c.paint(); err != nil {
 		return err
 	}
-	if err := c.p.DrawTo(s, s.Area(), tidal.ImageOptions{Fit: tidal.ImageStretch}); err != nil {
-		return err
+	if c.mono {
+		if err := s.SetMode(tidal.Mono); err != nil {
+			return err
+		}
 	}
+	// Keep the title and axis outside the image so it can be a native pane.
 	w, h := s.Size()
+	header := c.header(w, h)
+	area := tidal.Rect{Y: len(header), Width: w, Height: h - len(header)}
+	showAxis := w >= 24 && h >= 6
+	if showAxis {
+		area.Height--
+	}
+	if err := c.p.DrawTo(s, area, tidal.ImageOptions{Fit: tidal.ImageStretch}); err != nil {
+		return err
+	}
 	style := tidal.Style{FG: 0xffefbf, BG: 0x0e152d}
-	if err := s.Fill(0, 0, w, 1, ' ', style); err != nil {
+	if err := s.Fill(0, 0, w, len(header), ' ', style); err != nil {
 		return err
 	}
-	if _, err := s.Text(0, 0, c.label()+"     Left/Right  hour     Esc  quit", style); err != nil {
-		return err
+	for row, line := range header {
+		if _, err := s.Text(0, row, line, style); err != nil {
+			return err
+		}
 	}
-	if w >= 48 && h >= 6 {
+	if showAxis {
 		if err := s.Fill(0, h-1, w, 1, ' ', style); err != nil {
 			return err
 		}
-		for hour := 0; hour < 24; hour += 3 {
+		step := 3
+		if w < 48 {
+			step = 6
+		}
+		for hour := 0; hour < 24; hour += step {
 			if _, err := s.Text(hour*w/24, h-1, fmt.Sprintf("%02d:00", hour), style); err != nil {
 				return err
 			}
@@ -156,16 +210,31 @@ func run() error {
 	snapshot := flag.Bool("snapshot", false, "print a plain-text preview")
 	path := flag.String("png", "", "save a new PNG file")
 	kitty := flag.Bool("kitty", false, "emit a Kitty image at the cursor (compatible terminals only)")
+	images := flag.String("images", "auto", "interactive protocol: auto, cells or kitty (compatible terminals only)")
+	mono := flag.Bool("mono", false, "use monochrome terminal cells")
 	flag.Parse()
 	if flag.NArg() != 0 || (*snapshot && (*path != "" || *kitty)) || (*kitty && *path != "") {
 		return fmt.Errorf("choose at most one of --snapshot, --png FILE or --kitty")
+	}
+	if (*images != "auto" || *mono) && (*path != "" || *kitty || *snapshot) {
+		return fmt.Errorf("--images and --mono apply only to the interactive chart")
+	}
+	protocol := tidal.ImagesAuto
+	switch *images {
+	case "auto":
+	case "cells":
+		protocol = tidal.ImagesCells
+	case "kitty":
+		protocol = tidal.ImagesKitty
+	default:
+		return fmt.Errorf("--images must be auto, cells or kitty")
 	}
 	p, err := tidal.NewPixelSurface(width, height)
 	if err != nil {
 		return err
 	}
 	defer p.Close()
-	c := chart{p: p, hour: 9}
+	c := chart{p: p, hour: 9, images: protocol, mono: *mono}
 	if *snapshot {
 		return c.snapshot(os.Stdout)
 	}
