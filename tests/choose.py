@@ -61,10 +61,13 @@ os.execv(sys.argv[2], sys.argv[2:])
 
 
 class Choose(unittest.TestCase):
-    def exercise(self, exe, data, keys=None, expected=b"", *, repaint=False, rejected=None, args=()):
+    def exercise(self, exe, data, keys=None, expected=b"", *, repaint=False, rejected=None, args=(), tiny=False):
         master, slave = pty.openpty()
         try:
-            fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 16, 52, 0, 0))
+            def resize(rows, cols):
+                fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
+
+            resize(*(1, 28) if tiny else (16, 52))
             before = termios.tcgetattr(slave)
             cmd = [sys.executable, "-c", ATTACH, str(slave), exe, *args]
             with subprocess.Popen(cmd, env=env, cwd=sdk, start_new_session=True, pass_fds=(slave,),
@@ -76,15 +79,34 @@ class Choose(unittest.TestCase):
                         child.stdin.write(data)
                         child.stdin.close()
                         child.stdin = None
-                        end = time.monotonic() + TIMEOUT
-                        while b"\x1b[5A" not in raw:
-                            wait = end - time.monotonic()
-                            if child.poll() is not None:
-                                self.fail(child.stderr.read())
-                            if wait <= 0:
-                                self.fail(f"missing six-row picker in {raw[-160:]!r}")
-                            if select.select([master], [], [], min(.1, wait))[0]:
-                                raw.extend(os.read(master, 65536))
+
+                        def wait_for(marker):
+                            start = len(raw)
+                            end = time.monotonic() + TIMEOUT
+                            while raw.find(marker, start) < 0:
+                                wait = end - time.monotonic()
+                                if child.poll() is not None:
+                                    self.fail(f"exited before showing {marker!r}: {child.stderr.read()!r}")
+                                self.assertGreater(wait, 0, f"missing {marker!r} in {raw[-160:]!r}")
+                                if select.select([master], [], [], min(.1, wait))[0]:
+                                    raw.extend(os.read(master, 65536))
+
+                        if tiny:
+                            wait_for(b"alpha")
+                            self.assertIn(b"Filter", raw)
+                            resize(1, 5)
+                            wait_for(b"Grow")
+                            # Enter cannot accept alpha. Down still moves the
+                            # selection to beta for the next visible preview.
+                            os.write(master, b"\r\x1b[B")
+                            with self.assertRaises(subprocess.TimeoutExpired):
+                                child.wait(timeout=.2)
+                            resize(1, 28)
+                            wait_for(b"beta")
+                            os.write(master, b"\x1b[B")
+                            wait_for("東京".encode())
+                        else:
+                            wait_for(b"\x1b[5A")
                         if repaint:
                             # A rapid round trip can leave geometry unchanged
                             # and the previous screen contents destroyed.
@@ -99,13 +121,7 @@ class Choose(unittest.TestCase):
                             self.assertFalse(select.select([master], [], [], .25)[0])
                         if rejected is not None:
                             os.write(master, b"\x1b[200~" + rejected + b"\x1b[201~\r")
-                            end = time.monotonic() + TIMEOUT
-                            while b"Input rejected" not in raw:
-                                wait = end - time.monotonic()
-                                self.assertIsNone(child.poll(), "Enter accepted the old selection")
-                                self.assertGreater(wait, 0, raw[-128:])
-                                if select.select([master], [], [], min(.1, wait))[0]:
-                                    raw.extend(os.read(master, 65536))
+                            wait_for(b"Input rejected")
                         sent = 0
                         while sent < len(keys):
                             sent += os.write(master, keys[sent:])
@@ -208,6 +224,12 @@ class Choose(unittest.TestCase):
                                    (b"char\r", b"charlie\n"), (b"\x1b", b""), (b"\x03", b"")]:
                 with self.subTest(client=name, keys=keys):
                     self.exercise(exe, LINES, keys, expected)
+
+    def test_single_row_preview_resize_and_recovery(self):
+        for name, exe in clients.items():
+            for keys, expected in [(b"\r", "東京\n".encode()), (b"\x1b", b"")]:
+                with self.subTest(client=name, keys=keys):
+                    self.exercise(exe, "alpha\nbeta\n東京\n".encode(), keys, expected, tiny=True)
 
     def test_clipboard_lines(self):
         # Exactly 4096 bytes plus the copied CRLF must still fit.

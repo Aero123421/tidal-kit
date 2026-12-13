@@ -22,6 +22,9 @@ pub const Picker = struct {
         area: core.Rect = .{},
         first: usize = 0,
         count: usize = 0,
+        // Before the first draw, headless clients may submit directly.
+        // A compact preview permits only its painted source index.
+        confirmation: union(enum) { any, only: ?usize } = .any,
     } = .{},
     stale_press: bool = false,
     /// Keep the original query and selection visible. Enter cannot confirm
@@ -104,9 +107,13 @@ pub const Picker = struct {
 
     /// The original item index that Enter would choose right now. Read at
     /// activation time, even if a button was enabled in the previous draw.
+    /// A one-line preview must be repainted after filtering or moving.
     pub fn confirmable(self: *const Picker) ?usize {
         if (self.rejected or self.paste.active or self.stale_press) return null;
-        return self.selected();
+        return switch (self.painted.confirmation) {
+            .any => self.selected(),
+            .only => |index| if (self.area.h != 0 and self.selected() == index) index else null,
+        };
     }
 
     fn filter(self: *Picker) void {
@@ -238,7 +245,7 @@ pub const Picker = struct {
     /// Share the picker with other focusable controls. Keep the selection
     /// visible when another control owns the keyboard.
     pub fn drawFocused(self: *Picker, c: core.Canvas, theme: widgets.Theme, focused: bool) void {
-        self.drawRows(c, theme, focused, {}, drawLabel);
+        self.drawRows(c, theme, focused, self, drawLabel);
     }
 
     pub const Row = struct {
@@ -250,10 +257,17 @@ pub const Picker = struct {
         style: core.Style,
     };
 
-    fn drawLabel(_: void, row: core.Canvas, item: Row) void {
+    fn drawLabel(self: *Picker, row: core.Canvas, item: Row) void {
         const pad: usize = if (row.w >= 4) 2 else 0;
         if (item.selected and pad > 0) row.put(0, 0, '>', item.style);
-        widgets.label(row.view(.{ .x = pad, .w = row.w - pad, .h = 1 }), item.label, .left, item.style);
+        const label = row.view(.{ .x = pad, .w = row.w - pad, .h = 1 });
+        // Prefer a complete wide glyph to a lone ellipsis. A single
+        // column may fit an ASCII label but never half a wide glyph.
+        if (label.w <= 2) {
+            const shown = label.text(0, 0, item.label, item.style) != 0;
+            if (!shown) label.put(0, 0, '↔', item.style);
+            if (label.w == 1 and item.selected) self.painted.confirmation = .{ .only = if (shown) item.index else null };
+        } else widgets.label(label, item.label, .left, item.style);
     }
 
     /// For hosts painting their own list. Call once before drawing rows.
@@ -279,24 +293,39 @@ pub const Picker = struct {
         self.rows = area.h;
         self.selection.fit(self.count, area.h);
         self.painted = .{ .area = area, .first = self.selection.first, .count = self.count };
-        if (area.w != 0 and area.h != 0) self.stale_press = false;
+        if (area.w == 0 or area.h == 0) {
+            self.painted.confirmation = .{ .only = null };
+        } else self.stale_press = false;
     }
 
     /// Keep the built-in query, selection, scroll and hit testing, and
     /// paint your own one-line rows. Each row is already clipped and
     /// cleared to item.style. Draw a visible selection cue in mono too.
+    /// On one line, share the row between the query and selected item.
+    /// Fewer than six columns cannot fit both. Enter waits for a resize.
     pub fn drawRows(self: *Picker, c: core.Canvas, theme: widgets.Theme, focused: bool, ctx: anytype, comptime paint: fn (@TypeOf(ctx), core.Canvas, Row) void) void {
         c.clear(theme.normal());
+        const compact = c.h == 1;
+        if (compact and c.w < 6) {
+            self.beginRowsWithQuery(.{}, c.view(.{}), focused);
+            _ = c.text(0, 0, if (c.w >= 4) "Grow" else "↔", theme.normal());
+            return;
+        }
+        const query_width = if (compact) c.w / 3 else c.w;
+        const field = c.view(.{ .w = query_width, .h = 1 });
         if (self.rejected) {
-            const warning = c.view(.{ .w = c.w, .h = 1 });
-            const text: []const u8 = if (c.w >= 32) "! Input rejected   Edit or move" else if (c.w >= 16) "! Edit or move" else "! Retry";
-            widgets.label(warning, text, .left, .{ .fg = theme.accent, .bg = theme.bg, .attrs = .{ .bold = true } });
-        } else widgets.field(c, &self.editor, "Filter", focused, theme);
-        const list = c.view(.{ .y = 1, .w = c.w, .h = c.h -| 1 });
-        const scroll = list.w >= 3 and self.count > list.h;
+            const text: []const u8 = if (field.w >= 32) "! Input rejected   Edit or move" else if (field.w >= 16) "! Edit or move" else "! Retry";
+            widgets.label(field, text, .left, .{ .fg = theme.accent, .bg = theme.bg, .attrs = .{ .bold = true } });
+        } else widgets.field(field, &self.editor, "Filter", focused, theme);
+        const list = if (compact) blk: {
+            c.put(query_width, 0, '│', .{ .fg = theme.muted, .bg = theme.bg });
+            break :blk c.view(.{ .x = query_width + 1, .w = c.w - query_width - 1, .h = 1 });
+        } else c.view(.{ .y = 1, .w = c.w, .h = c.h -| 1 });
+        const scroll = !compact and list.w >= 3 and self.count > list.h;
         const width = list.w - @as(usize, @intFromBool(scroll));
-        self.beginRowsWithQuery(.{ .x = list.ox, .y = list.oy, .w = width, .h = list.h }, c, focused);
+        self.beginRowsWithQuery(.{ .x = list.ox, .y = list.oy, .w = width, .h = list.h }, field, focused);
         if (list.h == 0 or width == 0) return;
+        if (compact) self.painted.confirmation = .{ .only = self.selected() };
         if (self.count == 0) {
             widgets.label(list, "No matches", .left, .{ .fg = theme.muted, .bg = theme.bg });
             return;
@@ -566,9 +595,12 @@ test "only discarded left presses on previously painted items block activation" 
     }
     try t.expect(p.handle(.{ .mouse = click }) == .ignored);
     try t.expect(p.handle(.{ .key = .{ .code = .left } }) == .changed);
-    p.draw(c.view(.{ .w = 8, .h = 1 }), .{});
     try t.expect(p.handle(enter) == .ignored);
+    p.draw(c.view(.{ .w = 5, .h = 1 }), .{}); // no preview
+    try t.expect(p.stale_press and p.handle(enter) == .ignored);
     try t.expect(p.handle(.{ .key = .{ .code = .down } }) == .changed);
+    try t.expect(!p.stale_press and p.handle(enter) == .ignored);
+    p.draw(c.view(.{ .w = 8, .h = 1 }), .{});
     try t.expectEqual(2, p.handle(enter).chosen);
 }
 
@@ -670,4 +702,80 @@ test "query warning cannot move the cursor and a displaced paste cannot overwrit
     p.draw(g.canvas(), .{});
     try t.expect(p.handle(press) == .ignored);
     try t.expect(p.confirmable() == null);
+}
+
+test "one line previews one source item and holds Enter until a changed selection is painted" {
+    const t = std.testing;
+    var storage: Picker.Storage(3, 32) = .{};
+    var p = try storage.init(&.{ "alpha", "beta", "東京" });
+    var grid = try core.Grid.init(t.allocator, 30, 4);
+    defer grid.deinit();
+    const row = grid.canvas().view(.{ .x = 2, .y = 1, .w = 24, .h = 1 });
+    const enter = input.Event{ .key = .{ .code = .enter } };
+    const down = input.Event{ .key = .{ .code = .down } };
+    try t.expectEqual(0, p.handle(enter).chosen); // headless
+    p.draw(row, .{});
+    try t.expectEqual('│', row.get(8, 0).cp);
+    try t.expectEqual('a', row.get(11, 0).cp);
+    try t.expectEqual(0, p.handle(enter).chosen);
+    try t.expect(p.handle(down) == .changed);
+    try t.expect(p.selected() == 1 and p.confirmable() == null);
+    try t.expect(p.handle(enter) == .ignored and !p.rejected);
+    p.drawFocused(row, .{}, false);
+    try t.expect(row.get(11, 0).cp == 'b' and row.get(11, 0).style.attrs.underline);
+    try t.expectEqual(1, p.confirmable().?);
+    try t.expect(feedPaste(&p, "東") == .changed);
+    try t.expect(p.handle(enter) == .ignored);
+    p.draw(row, .{});
+    try t.expect(row.get(11, 0).cp == '東' and row.get(11, 0).style.attrs.reverse);
+    try t.expectEqual(2, p.handle(enter).chosen);
+
+    const click = input.Event{ .mouse = .{ .x = 13, .y = 1, .kind = .press, .button = .left } };
+    try t.expect(p.handle(click) == .changed and p.query_pointer.drag == null);
+    try t.expect(p.handle(.{ .mouse = .{ .x = 2, .y = 1, .kind = .press, .button = .left } }) == .changed);
+    try t.expect(p.editor.cursor == 0 and p.query_pointer.drag != null);
+    _ = p.handle(.{ .key = .{ .code = .char, .cp = 'u', .mods = .{ .ctrl = true } } });
+    try t.expect(p.handle(click) == .ignored and p.confirmable() == null);
+    p.draw(row, .{});
+    try t.expectEqual(0, p.confirmable().?);
+    try t.expect(feedPaste(&p, "bad\n") == .rejected);
+    p.draw(row, .{});
+    try t.expect(row.get(0, 0).cp == '!' and p.handle(enter) == .rejected);
+    p.draw(grid.canvas(), .{});
+    _ = p.handle(down);
+    try t.expectEqual(1, p.handle(enter).chosen); // normal batched keys
+}
+
+test "tiny previews require visible results and recover through resize without losing query" {
+    const t = std.testing;
+    var storage: Picker.Storage(2, 16) = .{};
+    var p = try storage.init(&.{ "東京", "大阪" });
+    var grid = try core.Grid.init(t.allocator, 20, 3);
+    defer grid.deinit();
+    const enter = input.Event{ .key = .{ .code = .enter } };
+    try t.expect(feedPaste(&p, "東") == .changed);
+    for (0..12) |w| {
+        const row = grid.canvas().view(.{ .w = w, .h = 1 });
+        p.draw(row, .{});
+        if (w < 6) {
+            if (w > 0) try t.expectEqual(@as(u21, if (w >= 4) 'G' else '↔'), row.get(0, 0).cp);
+            try t.expect(p.confirmable() == null and p.handle(enter) == .ignored);
+            try t.expect(p.handle(.{ .key = .{ .code = .escape } }) == .cancelled);
+        } else {
+            var shown = false;
+            for (w / 3 + 1..w) |x| if (row.get(x, 0).cp == '東') {
+                try t.expectEqual(0, row.get(x + 1, 0).cp);
+                shown = true;
+            };
+            try t.expect(shown and p.handle(enter).chosen == 0);
+        }
+    }
+    for ([_]core.Rect{ .{ .w = 8, .h = 0 }, .{ .w = 0, .h = 3 }, .{ .w = 1, .h = 3 } }) |size| {
+        p.draw(grid.canvas().view(size), .{});
+        try t.expect(p.handle(enter) == .ignored);
+    }
+    p.draw(grid.canvas().view(.{ .w = 2, .h = 3 }), .{});
+    try t.expectEqual('東', grid.canvas().get(0, 1).cp);
+    try t.expectEqualStrings("東", p.query());
+    try t.expectEqual(0, p.handle(enter).chosen);
 }
