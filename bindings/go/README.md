@@ -141,6 +141,34 @@ The snapshot renders an 80 × 12 grid without opening a terminal. Omit `--snapsh
 
 The full SDK includes `docs/GO-COMPONENTS.md` for layout, lists and editing, `docs/TEST-SCREEN.md` for headless tests and `docs/INSTALL-NATIVE.md` for platform and linking details. From your own module, use `go doc github.com/Aero123421/tidal-kit/bindings/go/v2` to browse the installed API.
 
+## Track hover and subcell positions
+
+Pass `tidal.Options{Mouse: true}` to `Run` or `RunContext` for presses, drags, releases and wheel events. To receive motion without a pressed button, add `MouseOptions() tidal.MouseOptions` and return `tidal.MouseOptions{Hover: true}`. Your ordinary `Event` method receives hover as `Mouse`, `MouseNone`, `Move`.
+
+For a chart crosshair, request pixel samples too. Store `x` and `y` as `float64` on your model. This example tracks hover and delegates clicks and drags to your existing event handler.
+
+```go
+func (m *model) MouseOptions() tidal.MouseOptions {
+    return tidal.MouseOptions{Hover: true, Pixels: tidal.MousePixelsAuto}
+}
+
+func (m *model) MouseEvent(e tidal.Event, p tidal.MousePixels) tidal.Action {
+    if e.Action == tidal.Move && e.Button == tidal.MouseNone {
+        m.x, m.y = e.MousePosition(p)
+        return tidal.Redraw
+    }
+    return m.Event(e)
+}
+```
+
+When present, `MouseEvent` receives each mouse event **instead of** `Event`, including cell-only reports. The other events still go to `Event`. Pass the original `e` to widgets and focus routing. Its `X` and `Y` are always absolute zero-based cells. Check bounds before indexing, as a release can land outside the screen.
+
+`MousePosition` returns fractional cells at the pixel center or, without a sample, the cell center. For example, pixel (19, 68) in an 8 × 16 grid of pixels per cell maps to (2.4375, 4.28125). A cell-only report for (2, 4) gives (2.5, 4.5). Use `p.Available()` when you need to distinguish the two. When available, `p.X` and `p.Y` are absolute zero-based pixels.
+
+- `MousePixelsAuto` probes local Kitty on Linux and macOS. It stays in cells over SSH, inside multiplexers and with `ControllingTTY`. Use `MousePixelsZero` or `MousePixelsOne` only for a terminal with a known reporting origin. Every pixel mode requires a confirmed terminal response and an exact pixel grid. Windows supports hover and uses cell positions.
+- The app loop reads `MouseOptions` once. Mouse tracking requires a full screen. Nonzero settings without `Options.Mouse`, or a pixel request without `MouseEvent`, return `ErrRange`. Omit the optional methods to keep the default behavior.
+- For headless tests, `TestScreen.DispatchMouse(e, sample)` accepts a pixel sample inside the specified cell. Use `Dispatch(e)` or `Feed` to exercise cell fallback.
+
 ## Resize two panes
 
 Keep a [Split](split.go) on your app model. Its zero value works immediately, copies are independent and there is no `Close`. Call `Layout` in every `Draw`. This example gives the list 40% of the usable width. Below 21 columns only the preview remains visible.

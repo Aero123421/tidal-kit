@@ -37,6 +37,9 @@ const (
 
 // App methods run serially on the calling goroutine. Draw paints the entire
 // surface. Run owns it, including resizing, presenting, and closing it.
+// With Options.Mouse, implement MouseOptions() MouseOptions to opt into hover
+// or pixel reporting. If implemented, MouseEvent(Event, MousePixels) Action
+// receives mouse events in place of Event, even on cell-only terminals.
 // Implement ImageProtocol() ImageProtocol to opt into embedded image panes.
 type App interface {
 	Draw(*Surface) error
@@ -53,6 +56,74 @@ const (
 	ImagesAuto  ImageProtocol = C.TIDAL_IMAGES_AUTO  // Allow graphics on a local Kitty or Ghostty terminal.
 	ImagesKitty ImageProtocol = C.TIDAL_IMAGES_KITTY // Force the protocol on a known compatible terminal.
 )
+
+// MousePixelMode controls optional subcell input. All modes preserve
+// zero-based cell coordinates in Event and fall back to cells automatically.
+type MousePixelMode uint32
+
+const (
+	MouseCells      MousePixelMode = 0                         // No pixel negotiation.
+	MousePixelsAuto MousePixelMode = C.TIDAL_MOUSE_PIXELS_AUTO // Probe a local Kitty session.
+	MousePixelsZero MousePixelMode = C.TIDAL_MOUSE_PIXELS_ZERO // Probe a known zero-based terminal.
+	MousePixelsOne  MousePixelMode = C.TIDAL_MOUSE_PIXELS_ONE  // Probe a known one-based terminal.
+)
+
+// MouseOptions is read once at startup from an optional MouseOptions() MouseOptions
+// method on an App. Nonzero settings require Options.Mouse and a full screen.
+type MouseOptions struct {
+	// Hover requests unpressed moves (MouseNone, Move).
+	Hover bool
+	// Pixels requires MouseEvent(Event, MousePixels) Action. Exact samples
+	// need a confirmed pixel mode and an integral cell grid on Linux or macOS.
+	Pixels MousePixelMode
+}
+
+type appMouse interface {
+	MouseEvent(Event, MousePixels) Action
+}
+
+type mouseInput struct {
+	handler appMouse
+	flags   C.uint32_t
+}
+
+func (o Options) mouseInput(app App) (mouseInput, error) {
+	var m mouseInput
+	m.handler, _ = app.(appMouse)
+	source, ok := app.(interface{ MouseOptions() MouseOptions })
+	if !ok {
+		return m, nil
+	}
+	opts := source.MouseOptions()
+	if !o.Mouse && opts != (MouseOptions{}) {
+		return mouseInput{}, ErrRange
+	}
+	switch opts.Pixels {
+	case MouseCells:
+	case MousePixelsAuto, MousePixelsZero, MousePixelsOne:
+		if m.handler == nil {
+			return mouseInput{}, ErrRange
+		}
+		m.flags = C.uint32_t(opts.Pixels)
+	default:
+		return mouseInput{}, ErrRange
+	}
+	if opts.Hover {
+		m.flags |= C.TIDAL_MOUSE_HOVER
+	}
+	return m, nil
+}
+
+func (m mouseInput) wantsPixels() bool {
+	return m.flags&^C.TIDAL_MOUSE_HOVER != 0
+}
+
+func (m mouseInput) dispatch(app App, e Event, p MousePixels) Action {
+	if e.Kind == Mouse && m.handler != nil {
+		return m.handler.MouseEvent(e, p)
+	}
+	return app.Event(e)
+}
 
 // TerminalOptions selects how a session uses the terminal. The zero value
 // requires interactive stdin and stdout. TestScreen can emulate all modes.
@@ -185,6 +256,10 @@ func RunContext(ctx context.Context, app App, options Options) (err error) {
 	if err != nil {
 		return err
 	}
+	input, err := options.mouseInput(app)
+	if err != nil {
+		return err
+	}
 	if err := term.checkPlatform(); err != nil {
 		return err
 	}
@@ -202,7 +277,7 @@ func RunContext(ctx context.Context, app App, options Options) (err error) {
 	if options.Mouse {
 		mouse = 1
 	}
-	session := C.tidal_app_open_ex(mouse, C.uint32_t(ms), term.flags(), C.uint32_t(term.InlineRows))
+	session := C.tidal_app_open_ex(mouse, C.uint32_t(ms), term.flags()|input.flags, C.uint32_t(term.InlineRows))
 	if session == nil {
 		return ErrTerminalUnavailable
 	}
@@ -250,7 +325,14 @@ func RunContext(ctx context.Context, app App, options Options) (err error) {
 		case C.TIDAL_DONE:
 			return nil
 		case C.TIDAL_EVENT:
-			action = app.Event(decodeEvent(decodeWords(&raw)))
+			e := decodeEvent(decodeWords(&raw))
+			var pixels MousePixels
+			// Reuse the event buffer only after decoding its six words.
+			if e.Kind == Mouse && input.wantsPixels() && C.tidal_app_mouse_pixels(session, &raw[0]) == 1 {
+				v := decodeWords(&raw)
+				pixels = MousePixels{int(v[0]), int(v[1]), int(v[2]), int(v[3])}
+			}
+			action = input.dispatch(app, e, pixels)
 		case C.TIDAL_TICK:
 			action = ticker.Tick()
 		case C.TIDAL_WAKE:

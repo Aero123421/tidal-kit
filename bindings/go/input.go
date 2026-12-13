@@ -98,6 +98,29 @@ type Event struct {
 	Byte    byte
 }
 
+// MousePixels is an optional sample paired with a mouse event. X and Y are
+// absolute zero-based terminal pixels, independent of the wire origin.
+// The zero value means only cell coordinates are available.
+type MousePixels struct {
+	X, Y                  int
+	CellWidth, CellHeight int
+}
+
+// Available reports whether the terminal supplied an exact sample.
+func (p MousePixels) Available() bool {
+	return p.CellWidth > 0 && p.CellHeight > 0
+}
+
+// MousePosition returns the center of the reported pixel in fractional
+// terminal cells, or the center of the event's cell without a sample.
+// Like X and Y, a release position can be outside the screen.
+func (e Event) MousePosition(p MousePixels) (x, y float64) {
+	if p.Available() {
+		return (float64(p.X) + 0.5) / float64(p.CellWidth), (float64(p.Y) + 0.5) / float64(p.CellHeight)
+	}
+	return float64(e.X) + 0.5, float64(e.Y) + 0.5
+}
+
 // Parser stores a partial input sequence. Its zero value is ready to use.
 // Use it from one goroutine, do not copy it after first use, and never
 // call its methods within an emit callback.

@@ -13,6 +13,7 @@ type testSession struct {
 	app                        App
 	ui                         *Surface
 	parser                     Parser
+	mouse                      mouseInput
 	ticker                     appTicker
 	waker                      appWaker
 	interval, remaining        time.Duration
@@ -33,12 +34,16 @@ func NewTestScreen(app App, width, height int, options Options) (*TestScreen, er
 	if _, err := options.Terminal.imageProtocol(app); err != nil {
 		return nil, err
 	}
+	mouse, err := options.mouseInput(app)
+	if err != nil {
+		return nil, err
+	}
 	ui, err := New(width, testHeight(height, rows))
 	if err != nil {
 		return nil, err
 	}
 	return &TestScreen{&testSession{
-		app: app, ui: ui, ticker: ticker, waker: waker, interval: time.Duration(ms) * time.Millisecond,
+		app: app, ui: ui, mouse: mouse, ticker: ticker, waker: waker, interval: time.Duration(ms) * time.Millisecond,
 		inlineRows: rows, physicalHeight: height,
 		focused: true, redraw: true,
 	}}, nil
@@ -87,7 +92,28 @@ func (s *TestScreen) accept(action Action) error {
 }
 
 // Dispatch delivers one normalized event. Ctrl+C alone quits before App.Event.
+// Mouse events delivered by Dispatch and Feed use cell coordinates only.
 func (s *TestScreen) Dispatch(e Event) (Action, error) {
+	return s.dispatch(e, MousePixels{})
+}
+
+// DispatchMouse delivers a mouse event and an optional zero-based pixel
+// sample. A nonzero sample requires a configured pixel mode and must fall
+// inside the cell named by e. Invalid input returns Ignore and ErrRange.
+func (s *TestScreen) DispatchMouse(e Event, p MousePixels) (Action, error) {
+	if !s.Finished() {
+		if _, err := encodeEvent(e); e.Kind != Mouse || err != nil {
+			return Ignore, ErrRange
+		}
+		if p != (MousePixels{}) && (!s.mouse.wantsPixels() || !p.Available() ||
+			!valid(p.X, p.Y, p.CellWidth, p.CellHeight) || p.X/p.CellWidth != e.X || p.Y/p.CellHeight != e.Y) {
+			return Ignore, ErrRange
+		}
+	}
+	return s.dispatch(e, p)
+}
+
+func (s *TestScreen) dispatch(e Event, p MousePixels) (Action, error) {
 	if s.closed() {
 		return Quit, ErrClosed
 	}
@@ -107,7 +133,7 @@ func (s *TestScreen) Dispatch(e Event) (Action, error) {
 			return Quit, err
 		}
 	}
-	action := s.app.Event(e)
+	action := s.mouse.dispatch(s.app, e, p)
 	if err := s.accept(action); err != nil {
 		return Quit, err
 	}
