@@ -28,6 +28,8 @@ With the full SDK, use `sh demo.sh inspect before.png after.png` or call the bin
 | Show shortcuts | **?**, then **Esc** to dismiss | Click to dismiss. |
 | Quit | **q** or **Esc** | |
 
+Add `--hover` to inspect colors without clicking. In a local Kitty session, move slowly within a letter's width. The sample point can change several times in that one cell. On a cell terminal the sample follows the cell center. Use the arrow keys in Before, After or Changes to address individual source pixels on either kind of terminal. [Pointer setup and fallbacks](TERMINAL.md#pointer-precision) apply to dragging and wheel zoom too.
+
 The readout shows zero-based source coordinates, the two RGB values and the largest absolute channel difference. A blank area beyond one image is marked as missing. **1x** means the whole image fits the window. Each zoom step doubles or halves the magnification. At one or more display pixels per source pixel, the preview samples exact colors. Cell previews approximate these colors using terminal glyphs.
 
 The jump keys take you to one changed pixel per 32 × 32 block in reading order, then wrap. A moved line can cross several blocks. Use **D** to see its full shape. The mask uses yellow for changed colors, coral for a pixel only in A and turquoise for a pixel only in B.

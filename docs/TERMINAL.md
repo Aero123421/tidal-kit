@@ -79,6 +79,40 @@ With `controlling_tty`, the driver leaves standard streams alone and never falls
 - On **Windows**, use an attached console with VT output. The driver opens separate handles to `CONIN$` and `CONOUT$` and closes them on exit. A detached command fails without creating a window. Private sessions read one console record at a time so keystrokes queued after an accepted choice remain available to the next reader. Use `inline_rows = 0`. A positive height is rejected at startup.
 - In **WebAssembly**, the host owns the terminal and its streams.
 
+## Pointer precision
+
+Use integer cells to hit-test controls. For a crosshair, zoom anchor or drawing surface, use the center of the reported pixel when available. [Inspect](INSPECT.md) demonstrates both in one screen. Run `zig build inspect -- --hover` and move over the map. Its redraw limit is 60 frames per second. Input can arrive much faster.
+
+```zig
+const ui = @import("tidal");
+const std = @import("std");
+
+test "measure a point inside a pane at column 10" {
+    const options: ui.terminal.Options = .{
+        .mouse = true, .hover = true, .mouse_pixels = .auto,
+    };
+    const m: ui.input.Mouse = .{
+        .x = 12, .y = 3, .kind = .move, .button = .none,
+        .pixel = .{ .x = 96, .y = 57, .cell_w = 8, .cell_h = 16 },
+    };
+    try std.testing.expect(options.hover);
+    try std.testing.expectEqual(2.0625, m.position().x - 10);
+    var ordinary = m;
+    ordinary.pixel = null;
+    try std.testing.expectEqual(2.5, ordinary.position().x - 10);
+}
+```
+
+Pass these settings under `ui.app.Options.terminal` in a full-screen app. All three are off by default. Set `mouse` to receive buttons, drags and wheel events. Add `hover` to receive unpressed motion as `.move` with `.none`. Hover works independently of pixel precision. Request it only on screens that use motion.
+
+- `m.x` and `m.y` are zero-based cells. `m.pixel` is optional and contains zero-based absolute pixels. `m.position()` returns fractional cells. Subtract the pane's origin to get a local point. Hit-test the pane before using that point as an index.
+- `.auto` probes only in a local full-screen Kitty session with `TERM=xterm-kitty` and `KITTY_WINDOW_ID` set. A controlling TTY, SSH or a multiplexer disables this probe. Windows uses console cell events. Node uses cells and supports hover through `runApp`.
+- For a terminal with a known origin, `.zero_based` (Kitty 0.41.1) or `.one_based` (xterm 398) can request mode 1016 on POSIX. Both need an exact cell grid from the window size ioctl. An xterm border can prevent this. Selecting the wrong origin shifts the pointer by one pixel.
+- Startup never waits for a reply. An unsupported mode, a missing initial reply or a drag already in progress keeps cell input. When switching units, the driver waits for confirmation before delivering positions. It suppresses ambiguous moves and clicks and requests cell mode again if confirmation times out or geometry is lost.
+- Always clear a drag on release or focus loss. A release outside the viewport can have coordinates beyond the last cell, with no pixel sample. Use keyboard alternatives for every precision action.
+
+The image protocol and the mouse protocol are independent. The native event words still carry cells. For higher precision see the [C runner](C.md#track-hover-and-precise-pointer-positions), [Rust](../bindings/rust/README.md#track-hover-and-subcell-motion), [Go](../bindings/go/README.md#track-hover-and-subcell-positions) and [Python](../bindings/python/README.md#track-hover-and-subcell-positions).
+
 ## Inline drawing
 
 Start at column one on a **fresh line**, with the space below it available to the UI. The first frame expands downward and scrolls naturally if needed. Each completed frame returns to the first UI row. A text field on that row can [position the input cursor](IME.md) horizontally. A full repaint and normal cleanup erase from that row through the bottom of the screen. Earlier output stays above the block or in scrollback. There is no alternate-screen switch, absolute cursor positioning or cursor-position query. A terminal may still reflow its own scrollback during a resize.
@@ -129,7 +163,7 @@ If the terminal reports more than 8,192 cells on either axis or more than 1,048,
 
 The native API and default Zig loop leave process signal handlers alone. Raw Ctrl+C is an input key and normally ends the loop. An externally delivered signal follows the host's own policy. Zig applications that own process signals can opt into [standalone mode](PLATFORMS.md). When using `Terminal.init` directly, immediately pair it with `defer tty.deinit();` and call `try tty.restore();` on normal exit to check for cleanup errors.
 
-On Linux and macOS a private terminal is opened nonblocking and close-on-exec. The frame writer in an embedded session fails after about five seconds without write progress. Standalone sessions can instead be stopped by signal while waiting. The Zig app and hybrid loops treat a stop during terminal setup as a normal shutdown, including when the initial VT write stalls. Cleanup allows up to 80 ms of extra waiting on blocked private output, then prioritizes restoring input attributes. Direct `tty.writer()` access is a raw file writer and may return `WouldBlock`. An interrupted frame, a disconnect, a panic or a killed process can leave visual state behind. Once back at a shell, `stty sane` and `reset` can help recover.
+On Linux and macOS a private terminal is opened nonblocking and close-on-exec. The frame writer in an embedded session fails after about five seconds without write progress. Standalone sessions can be stopped by signal while waiting. In a viewer where Q and Ctrl+C always quit, `quit_during_output` checks up to 128 queued events while output is stalled. Only when all 128 slots fill, consecutive moves with the same button and modifiers share the latest position. Leave this feature off for freehand drawing or other tools that need every sample. If other events fill the queue, input pauses until output resumes. A pasted Q stays literal. The Zig app and hybrid loops treat a stop during terminal setup as a normal shutdown, including when the initial VT write stalls. Cleanup allows up to 80 ms of extra waiting on blocked private output, then prioritizes restoring input attributes. Direct `tty.writer()` access is a raw file writer and may return `WouldBlock`. An interrupted frame, a disconnect, a panic or a killed process can leave visual state behind. Once back at a shell, `stty sane` and `reset` can help recover.
 
 ## Check the integration
 

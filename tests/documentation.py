@@ -171,7 +171,9 @@ test "render a patch" {
             command(work, [*zig, "build-exe", "-fno-emit-bin", "--dep", "tidal",
                            "-Mroot=GRAPHICS.zig", "-Mtidal=" + str(sdk)])
         print(f"PASS Zig {name}")
-    for action, source, expected in (("test", "glint", "All 1 tests passed"),
+    (work / "pointer.zig").write_text(blocks("docs/TERMINAL.md", "zig")[-1], encoding="utf-8")
+    for action, source, expected in (("test", "pointer", "All 1 tests passed"),
+                                     ("test", "glint", "All 1 tests passed"),
                                      ("test", "build_view", "All 1 tests passed"),
                                      ("test", "readme", "complete the invoice project...OK"),
                                      ("test", "skill", "All 3 tests passed"),

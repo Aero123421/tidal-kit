@@ -61,8 +61,8 @@ pub const Options = struct {
     standalone: bool = false,
     /// Standalone viewers where Q and Ctrl+C always quit. Inspect bounded
     /// input while a stalled frame waits for room, without calling the model.
-    /// Only during a stall, adjacent moves with the same button and modifiers
-    /// share a slot and keep their most recent position.
+    /// Only on a full queue, adjacent moves with the same button and
+    /// modifiers share a slot and keep their most recent position.
     quit_during_output: bool = false,
 };
 
@@ -172,18 +172,28 @@ const ReadAhead = struct {
 
     fn push(self: *ReadAhead, ev: input.Event) void {
         std.debug.assert(!self.full());
-        const tail = self.head + self.len;
-        if (self.len != 0 and ev == .mouse and ev.mouse.kind == .move) {
-            const last = &self.entries[(tail - 1) % capacity];
-            if (last.* == .mouse and last.mouse.kind == .move and last.mouse.button == ev.mouse.button and
-                std.meta.eql(last.mouse.mods, ev.mouse.mods))
+        self.entries[(self.head + self.len) % capacity] = ev;
+        self.len += 1;
+        if (!self.full()) return;
+
+        // An EAGAIN may last only a few microseconds, even on a local PTY.
+        // Keep every sample until the read-ahead space is actually exhausted.
+        // Compact in place, handling wrapped runs as one sequence.
+        var kept: usize = 1;
+        for (1..capacity) |i| {
+            const current = self.entries[(self.head + i) % capacity];
+            const last = &self.entries[(self.head + kept - 1) % capacity];
+            if (current == .mouse and current.mouse.kind == .move and last.* == .mouse and
+                last.mouse.kind == .move and last.mouse.button == current.mouse.button and
+                std.meta.eql(last.mouse.mods, current.mouse.mods))
             {
-                last.* = ev;
-                return;
+                last.* = current;
+            } else {
+                if (kept != i) self.entries[(self.head + kept) % capacity] = current;
+                kept += 1;
             }
         }
-        self.entries[tail % capacity] = ev;
-        self.len += 1;
+        self.len = kept;
     }
 
     fn pop(self: *ReadAhead) ?input.Event {
@@ -808,7 +818,7 @@ test "output stalls retain the latest compatible move and all input boundaries" 
     for (0..ReadAhead.capacity - 1) |i| queue.push(.{ .paste_byte = @intCast(i) });
     for (0..ReadAhead.capacity - 1) |i| try t.expectEqual(i, queue.pop().?.paste_byte);
     var m = input.Mouse{ .kind = .move, .button = .none, .x = 0, .y = 42 };
-    for (0..8192) |i| {
+    for (0..ReadAhead.capacity - 8) |i| {
         m.x = i;
         queue.push(.{ .mouse = m });
     }
@@ -829,7 +839,7 @@ test "output stalls retain the latest compatible move and all input boundaries" 
     m.kind = .release;
     queue.push(.{ .mouse = m });
     queue.push(.{ .key = .{ .code = .char, .cp = 'x' } });
-    try t.expectEqual(8191, queue.pop().?.mouse.x);
+    try t.expectEqual(ReadAhead.capacity - 9, queue.pop().?.mouse.x);
     try t.expectEqual(.press, queue.pop().?.mouse.kind);
     const moved = queue.pop().?.mouse;
     try t.expectEqual(151, moved.pixel.?.x);
@@ -841,6 +851,12 @@ test "output stalls retain the latest compatible move and all input boundaries" 
     try t.expectEqual(.release, queue.pop().?.mouse.kind);
     try t.expectEqual('x', queue.pop().?.key.cp);
     try t.expect(queue.pop() == null);
+    m.kind = .move;
+    for (0..ReadAhead.capacity - 1) |i| {
+        m.x = i;
+        queue.push(.{ .mouse = m });
+    }
+    for (0..ReadAhead.capacity - 1) |i| try t.expectEqual(i, queue.pop().?.mouse.x);
     for (0..ReadAhead.capacity) |_| queue.push(.paste_end);
     try t.expect(queue.full());
 }
