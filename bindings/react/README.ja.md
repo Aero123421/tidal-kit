@@ -113,9 +113,34 @@ function Intro() {
 
 `{ mouse: true, mousePixels: "auto", images: "auto" }` を渡すと、対応する端末でマウスのピクセル座標と高解像度の画像出力を個別に利用できます。`event.x` と `event.y` は常にセル座標です。ピクセルモードが確認できた場合だけ `event.pixel` に画面左上を原点とする 0 始まりの `x`、`y` と `cellWidth`、`cellHeight` が入ります。画像の描画先はペインター内の `ui.measureImage(bounds)` で確認できます。
 
-更新後のツリーを描画するまでは、未表示のボタンを誤って操作しないよう、フォーカス中の入力を抑止することがあります。連続入力には `tidal-kit/line-editor` の `LineEditor` を一つ作り、同じ ID の `View` で使い続けてください。確定時に `editor.value` をアプリの状態に反映できます。
-
 端末を使う `render` には `signal: controller.signal` を渡せます。`AbortController` の abort で終了を要求し、終了処理が完了するまで render を await します。開始時にすでに中止されていればマウントしません。貼り付け終了通知が欠けたときに、500 ms 以上入力が途切れた後の単独の Ctrl+C で終了するには `interruptPaste: true` を指定します。既定は false です。
+
+## 連続入力と確定
+
+入力欄ごとに同じエディターと ID を使い続けます。`onEdit` で絞り込み条件を更新し、`onSubmit` で Enter を押した時点の値を読み取ります。
+
+```tsx
+import { useState } from "react";
+import { App, Column, Text, View } from "tidal-kit-react";
+import { LineEditor } from "tidal-kit/line-editor";
+
+function Search() {
+  const [line] = useState(() => new LineEditor());
+  const [query, setQuery] = useState("");
+  const [submitted, submit] = useState("");
+  return <Column>
+    <View id="query" painter={line} height={1}
+      onEdit={() => setQuery(line.value)} onSubmit={() => submit(line.value)} />
+    <Text>絞り込み {query}</Text>
+    <Text>確定 {submitted}</Text>
+  </Column>;
+}
+await App.render(<Search />);
+```
+
+次の描画を待つ間も、同じ入力欄が表示されフォーカスを保っていれば、連続したキー入力や貼り付けを処理できます。`value` に代入すると新しい入力内容とみなし、再描画までは確定できません。入力拒否後は有効な編集で復帰するまで確定できません。`TextArea` でも `onEdit` を使えます。Enter は改行になります。
+
+独自の `onEvent` を使う入力欄や仮想リスト内の行では、再描画前の連続入力を抑止します。Tab やクリックなどで入力先が変わる可能性がある場合も同様です。
 
 ## 自作のビューと画像付きセッション
 

@@ -100,11 +100,36 @@ Place `Modal` layers last in a `Stack` and give sibling dialogs distinct, stable
 
 Attach a menu to an earlier button with ID `file` using `<Modal id="menu" anchor="file" width={18} height={4} dismissOnOutsidePress onDismiss={close}>`. Placement follows the current layout. If the trigger disappears the menu stays modal but invisible, so keep a dismissal handler or close it with its trigger. Outside dismissal consumes the entire left click.
 
-After a reactive change, input to focused controls can be suppressed until the next paint to prevent actions on unseen replacements. For fast typing, keep one `LineEditor` from `tidal-kit/line-editor` in a `View` with a stable ID. Commit `editor.value` to application state on submit.
-
 Await `App.render` before writing to stdout. It uses the terminal exclusively and unmounts the React root on exit. Pass `signal: controller.signal` to request shutdown with an `AbortController`. For an incomplete bracketed paste, `interruptPaste: true` lets a standalone Ctrl+C end the session after at least 500 ms of input silence.
 
 For RGB24 bytes already in memory, use `<View painter={(ui, bounds) => ui.drawRGB(width, height, rgb, bounds)} />`. The source dimensions are in pixels. The bounds are in terminal cells and follow layout changes. A monochrome screen automatically uses density characters.
+
+## Type and submit between frames
+
+Keep one editor and a stable ID per field. Update a live filter in `onEdit` and read the current value in `onSubmit` when the user presses Enter.
+
+```tsx
+import { useState } from "react";
+import { App, Column, Text, View } from "tidal-kit-react";
+import { LineEditor } from "tidal-kit/line-editor";
+
+function Search() {
+  const [line] = useState(() => new LineEditor());
+  const [query, setQuery] = useState("");
+  const [submitted, submit] = useState("");
+  return <Column>
+    <View id="query" painter={line} height={1}
+      onEdit={() => setQuery(line.value)} onSubmit={() => submit(line.value)} />
+    <Text>Filter: {query}</Text>
+    <Text>Submitted: {submitted}</Text>
+  </Column>;
+}
+await App.render(<Search />);
+```
+
+Typing and paste can continue through reactive updates while the same field stays visible and focused. Assigning `value` loads a replacement and blocks submission until repaint. After a rejected edit, submission stays blocked until recovery. A multiline `TextArea` also supports `onEdit`, with Enter inserting a newline.
+
+Fields with custom `onEvent` handlers and virtual rows skip this between-frame routing. A Tab or click during a pending update also blocks further input until paint.
 
 ## Embed a session with a preview
 

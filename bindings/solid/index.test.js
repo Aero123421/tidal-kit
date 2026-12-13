@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Tidal, Attr } from "tidal-kit";
 import { TestScreen } from "tidal-kit/testing";
+import { LineEditor } from "tidal-kit/line-editor";
 import { SessionView } from "tidal-kit/session";
 import { ImageDeck } from "tidal-kit/attachments";
 import {
@@ -546,4 +547,114 @@ test("custom Solid clocks expire after a failed mount or interrupted paint", asy
   assert.equal(saved(), false);
   root.dispose();
   assert.equal(saved(), false);
+});
+
+const letter = text => ({ ...key("char"), text });
+
+test("a background update and per-edit rerenders preserve a whole command before the next draw", async t => {
+  const { attach, ui } = await surface(t);
+  const [status, update] = createSignal("idle");
+  const line = new LineEditor();
+  const edits = [], sent = [];
+  let paints = 0;
+  const root = attach(({ onInput }) => {
+    onInput(assert.fail);
+    const [query, setQuery] = createSignal("");
+    return () => {
+      const state = status(), filter = query();
+      return column({},
+        text(state + filter),
+        view(line, { id: "query", height: 1,
+          onEdit() { edits.push(line.value); setQuery(line.value); },
+          onSubmit() { sent.push([state, filter, line.value]); } }),
+        view(() => { paints++; }));
+    };
+  });
+  ui.render();
+  await update("ready");
+  for (const ch of "git ") root.dispatch(letter(ch));
+  root.dispatch({ type: "paste", text: "海x", truncated: false });
+  root.dispatch(key("left"));
+  root.dispatch(key("delete"));
+  root.dispatch(key("enter"));
+  assert.deepEqual(edits, ["g", "gi", "git", "git ", "git 海x", "git 海"]);
+  assert.deepEqual(sent, [["ready", "git 海", "git 海"]]);
+  assert.equal(paints, 1);
+  assert.equal(ui.render().length, 0);
+  root.draw();
+  assert.equal(paints, 2);
+  root.dispatch(letter("!"));
+  root.dispatch({ type: "paste", text: "partial", truncated: true });
+  root.dispatch(key("left"));
+  root.dispatch(key("enter"));
+  assert.equal(line.value, "git 海!");
+  assert.equal(sent.length, 1);
+  assert.equal(edits.length, 7);
+  root.dispatch(key("delete"));
+  root.dispatch(key("enter"));
+  assert.equal(edits.length, 8);
+  assert.deepEqual(sent[1], ["ready", "git 海", "git 海"]);
+});
+
+test("multiline edits continue in a stable modal and Enter inserts a newline", async t => {
+  const { attach, ui } = await surface(t);
+  const body = ui.textArea();
+  const changes = [];
+  const root = attach(() => {
+    const [rows, set] = createSignal(1);
+    return () => stack({}, modal({ id: "compose", width: 26, height: 6 },
+      column({}, text(String(rows())), view(body, { id: "body", onSubmit: assert.fail,
+        onEdit() { changes.push(body.value); set(body.state.lineCount); } }))));
+  });
+  root.dispatch(letter("a"));
+  root.dispatch(key("enter"));
+  root.dispatch({ type: "paste", text: "海", truncated: false });
+  root.dispatch(key("enter"));
+  root.dispatch(letter("b"));
+  assert.deepEqual(changes, ["a", "a\n", "a\n海", "a\n海\n", "a\n海\nb"]);
+  root.draw();
+  assert.equal(body.state.row, 2);
+});
+
+test("pending input cannot cross identities, disabled fields, dialogs or a stale pointer press", async t => {
+  const { attach } = await surface(t);
+  const [status, update] = createSignal("idle");
+  const line = new LineEditor(), other = new LineEditor();
+  const actions = [];
+  function field(mode) {
+    return {
+      id: mode === "id" ? "other" : "query", disabled: mode === "disabled", height: 1,
+      onEdit: () => actions.push("edit"), onSubmit: () => actions.push("submit"),
+    };
+  }
+  const root = attach(({ onInput }) => {
+    onInput(assert.fail);
+    return () => stack({},
+      view(status() === "instance" ? other : line, field(status())),
+      text(status(), { y: 2 }),
+      ...(status() === "modal" ? [modal({ id: "dialog", width: 18, height: 4 },
+        button("Confirm", { id: "ok", onActivate: assert.fail }))] : []));
+  });
+  for (const mode of ["id", "instance", "disabled", "modal", "reset", "click", "tab", "escape"]) {
+    await update(mode);
+    if (mode === "reset") line.value = "";
+    if (mode === "tab" || mode === "escape") root.dispatch(key(mode));
+    if (mode === "click") root.dispatch({ type: "mouse", kind: "press", button: "left", x: 0, y: 0 });
+    root.dispatch(letter("x"));
+    root.dispatch(key("enter"));
+    assert.deepEqual(actions, [], mode);
+    assert.equal(line.value, "", mode);
+    assert.equal(other.value, "", mode);
+    root.draw();
+    await update("idle");
+    root.draw();
+  }
+  // A mutable controller can load a new command without a reactive update.
+  line.value = "new target";
+  root.dispatch(key("enter"));
+  assert.deepEqual(actions, []);
+  root.draw();
+  root.dispatch(letter("y"));
+  root.dispatch(key("enter"));
+  assert.deepEqual(actions, ["edit", "submit"]);
 });
