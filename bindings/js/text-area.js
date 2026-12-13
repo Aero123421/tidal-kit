@@ -25,7 +25,8 @@ export class TextArea {
   #owner;
   #ptr;
   #limit;
-  #revision;
+  #screenRevision;
+  #pasteBarrier = 0;
   #rejected = false;
   #cursor = Symbol();
 
@@ -86,6 +87,43 @@ export class TextArea {
   set value(text) { this.#change("tidal_textarea_set", text); }
   insert(text) { this.#change("tidal_textarea_insert", text); }
 
+  get revision() {
+    const { wasm } = this.#open();
+    if (!wasm.tidal_textarea_revision) throw new Error("revision requires a matching tidal.wasm");
+    const token = wasm.tidal_textarea_revision(this.#ptr);
+    if (!token) throw new Error("Cannot read TextArea revision");
+    return BigInt.asUintN(64, token);
+  }
+
+  get modified() {
+    const { wasm } = this.#open();
+    if (!wasm.tidal_textarea_modified) throw new Error("modified requires a matching tidal.wasm");
+    const result = wasm.tidal_textarea_modified(this.#ptr);
+    if (result !== 0 && result !== 1) throw new Error("Cannot read TextArea modified state");
+    return result === 1;
+  }
+
+  markSaved(revision = this.revision) {
+    const { wasm } = this.#open();
+    if (!wasm.tidal_textarea_mark_saved) throw new Error("markSaved requires a matching tidal.wasm");
+    if (typeof revision !== "bigint") throw new TypeError("Expected a bigint revision");
+    return revision > 0n && revision <= 0xffffffffffffffffn &&
+      !!wasm.tidal_textarea_mark_saved(this.#ptr, revision);
+  }
+
+  find(query, { backward = false, ignoreCase = false, wrap = true } = {}) {
+    const owner = this.#open();
+    if (!owner.wasm.tidal_textarea_find) throw new Error("find requires a matching tidal.wasm");
+    if (typeof backward !== "boolean" || typeof ignoreCase !== "boolean" || typeof wrap !== "boolean")
+      throw new TypeError("Expected boolean backward, ignoreCase and wrap");
+    const flags = (backward ? 1 : 0) | (ignoreCase ? 2 : 0) | (wrap ? 0 : 4);
+    const data = areaInput(owner, query, 512);
+    const result = data && owner.wasm.tidal_textarea_find(this.#ptr, ...data, flags);
+    if (result !== 0 && result !== 1) throw new RangeError("Expected a Unicode query of at most 512 UTF-8 bytes");
+    if (result) this.#pasteBarrier = owner.inputSequence();
+    return result === 1;
+  }
+
   selectBytes(anchor, cursor = anchor) {
     const { wasm } = this.#open();
     if (!wasm.tidal_textarea_select) throw new Error("selectBytes requires a matching tidal.wasm");
@@ -93,6 +131,7 @@ export class TextArea {
         !Number.isInteger(cursor) || cursor < 0 || cursor > this.#limit ||
         !wasm.tidal_textarea_select(this.#ptr, anchor, cursor))
       throw new RangeError("Expected UTF-8 byte offsets on code point boundaries");
+    this.#pasteBarrier = this.#owner.inputSequence();
   }
 
   moveTo(row, column, extend = false) {
@@ -103,6 +142,7 @@ export class TextArea {
       throw new RangeError("Expected nonnegative row and cell column");
     if (!wasm.tidal_textarea_move_to(this.#ptr, Math.min(row, 0xffffffff), Math.min(column, 0xffffffff), Number(extend)))
       throw new Error("Cannot move TextArea cursor");
+    this.#pasteBarrier = this.#owner.inputSequence();
   }
 
   #change(op, text) {
@@ -110,6 +150,7 @@ export class TextArea {
     const data = areaInput(owner, text, this.#limit);
     if (!data || !owner.wasm[op](this.#ptr, ...data))
       throw new RangeError("TextArea rejected text. Check Unicode, control characters and byte limit.");
+    this.#pasteBarrier = owner.inputSequence();
     if (text.length || op === "tidal_textarea_set") this.#rejected = false;
   }
 
@@ -138,10 +179,13 @@ export class TextArea {
     const owner = this.#open();
     let result;
     if (input.type === "paste") {
+      // The Node decoder buffers a whole paste outside the native editor.
+      // Discard one that began before we changed its destination.
+      if ((owner.pasteStarts.get(event) ?? Infinity) < this.#pasteBarrier) return "ignored";
       const data = input.truncated ? undefined : areaInput(owner, input.text, this.#limit);
       result = owner.wasm.tidal_textarea_paste(this.#ptr, ...(data ?? [0, 0]), Number(!data));
     } else {
-      if (input.type === "mouse" && (input.cancelled || this.#revision !== owner.revision())) {
+      if (input.type === "mouse" && (input.cancelled || this.#screenRevision !== owner.revision())) {
         this.cancelPointer();
         return "ignored";
       }
@@ -158,9 +202,9 @@ export class TextArea {
 
   draw(area, options = {}) {
     const owner = this.#open();
-    if (this.#revision !== undefined && this.#revision !== owner.revision()) this.cancelPointer();
+    if (this.#screenRevision !== undefined && this.#screenRevision !== owner.revision()) this.cancelPointer();
     owner.drawEditor(area, options, this.#cursor, (rect, focused, colors) =>
       this.#open().wasm.tidal_textarea_draw(this.#ptr, owner.ctx, rect, focused, colors));
-    this.#revision = owner.revision();
+    this.#screenRevision = owner.revision();
   }
 }

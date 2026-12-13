@@ -449,6 +449,14 @@ export interface TextAreaOptions {
   /** UTF-8 byte limit, 1..1,048,576. Default 65,536. */
   maxBytes?: number;
 }
+export interface TextAreaFindOptions {
+  /** Search before the selection and put the caret at the left. */
+  backward?: boolean;
+  /** Unicode simple case folding. Default false. */
+  ignoreCase?: boolean;
+  /** Wrap once at the document edge. Default true. */
+  wrap?: boolean;
+}
 export interface TextAreaDrawOptions extends Bounds {
   /** Defaults to true. */
   focused?: boolean;
@@ -469,6 +477,16 @@ export declare class TextArea {
   /** Assignment resets history, selection and the editor's private clipboard. */
   value: string;
   readonly state: TextAreaState;
+  /** Content token local to this editor. Undo and redo restore previous tokens. */
+  readonly revision: bigint;
+  /** True when the current revision differs from the saved one. */
+  readonly modified: boolean;
+  /** Record a successful save of this editor's revision (default current).
+   * Returns false for invalid tokens, including those from before a value assignment. */
+  markSaved(revision?: bigint): boolean;
+  /** Select the next literal match as whole glyphs and CRLF. Limit 512 UTF-8 bytes.
+   * Returns false on a miss or empty query, preserving the selection. */
+  find(query: string, options?: TextAreaFindOptions): boolean;
   /** False after a rejected input or truncated paste, including via view().
    * Only a successful edit, undo, redo or value assignment clears rejection.
    * Always false after destroy(). Check again in the submit callback. */

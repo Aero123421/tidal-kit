@@ -1,4 +1,6 @@
 import test from "node:test";
+import { readFile } from "node:fs/promises";
+import { decoder } from "./app.js";
 import assert from "node:assert/strict";
 import { Focus, TextArea, Tidal, button, column, modal, themes, view } from "tidal-kit";
 import { TestScreen } from "tidal-kit/testing";
@@ -223,7 +225,8 @@ test("older editors still accept input without the optional cursor operations", 
   t.mock.method(WebAssembly, "instantiate", async (...args) => {
     const { exports: api } = await instantiate(...args);
     return { exports: { ...api, tidal_textarea_select: undefined, tidal_textarea_selected: undefined,
-      tidal_textarea_move_to: undefined } };
+      tidal_textarea_move_to: undefined, tidal_textarea_revision: undefined, tidal_textarea_modified: undefined,
+      tidal_textarea_mark_saved: undefined, tidal_textarea_find: undefined } };
   });
   const ui = await screen(t);
   const area = ui.textArea({ value: "old" });
@@ -231,6 +234,10 @@ test("older editors still accept input without the optional cursor operations", 
   assert.throws(() => area.selectedText, /matching/);
   assert.throws(() => area.selectBytes(1), /matching/);
   assert.throws(() => area.moveTo(0, 1), /matching/);
+  assert.throws(() => area.revision, /matching/);
+  assert.throws(() => area.modified, /matching/);
+  assert.throws(() => area.markSaved(1n), /matching/);
+  assert.throws(() => area.find("old"), /matching/);
   assert.equal(area.value, "old!");
 });
 
@@ -315,4 +322,138 @@ test("view exposes rejected edits to a Save handler even before the next frame",
   assert.equal(draft.canSubmit, true);
   draft.destroy();
   assert.equal(draft.canSubmit, false);
+});
+
+test("an async save marks the written revision even after edits, undo and redo", async t => {
+  const area = (await screen(t)).textArea({ value: "A" });
+  const initial = area.revision;
+  assert.equal(typeof initial, "bigint");
+  assert.equal(area.modified, false);
+  area.insert("B");
+  assert.equal(area.modified, true);
+  const revision = area.revision, text = area.value;
+  const write = Promise.resolve(text).then(saved => {
+    assert.equal(saved, "AB");
+    return area.markSaved(revision);
+  });
+  area.insert("C");
+  const newer = area.revision;
+  assert.equal(await write, true);
+  assert.equal(area.value, "ABC");
+  assert.equal(area.modified, true);
+  area.handle(ctrl("z"));
+  assert.equal(area.revision, revision);
+  assert.equal(area.modified, false);
+  area.handle(ctrl("z"));
+  assert.equal(area.revision, initial);
+  assert.equal(area.modified, true);
+  area.handle(ctrl("y"));
+  assert.equal(area.modified, false);
+  area.handle(ctrl("y"));
+  assert.equal(area.revision, newer);
+  assert.equal(area.modified, true);
+  assert.equal(area.markSaved(), true);
+  assert.equal(area.modified, false);
+  assert.throws(() => { area.value = "\0"; }, RangeError);
+  assert.equal(area.revision, newer);
+  area.value = area.value;
+  assert.notEqual(area.revision, newer);
+  for (const invalid of [initial, revision, newer, 0n, -1n, area.revision + 1n, area.revision + (1n << 64n)])
+    assert.equal(area.markSaved(invalid), false);
+  assert.throws(() => area.markSaved(1), TypeError);
+  assert.equal(area.modified, false);
+  area.destroy();
+  assert.throws(() => area.revision, /closed/);
+  assert.throws(() => area.modified, /closed/);
+  assert.throws(() => area.markSaved(newer), /closed/);
+});
+
+test("reverse Unicode search wraps once, expands CRLF and combining glyphs, and scrolls a clipped pane", async t => {
+  const ui = await screen(t, 6, 2);
+  const area = ui.textArea({ value: "海É\r\nxé\r\nxE\u0301" });
+  const revision = area.revision;
+  const prev = { backward: true, ignoreCase: true };
+  assert.equal(area.find("é", { wrap: false }), false);
+  assert.equal(area.find("é", prev), true);
+  assert.deepEqual(area.state, { row: 1, column: 1, lineCount: 3, selectionStart: 8, selectionEnd: 10 });
+  assert.equal(area.find("é", { backward: true, wrap: false }), false);
+  assert.equal(area.find("é", prev), true);
+  assert.equal(area.selectedText, "É");
+  assert.equal(area.find("é", { ...prev, wrap: false }), false);
+  assert.deepEqual(area.state, { row: 0, column: 2, lineCount: 3, selectionStart: 3, selectionEnd: 5 });
+  const pane = ui.region({ x: 3, y: 1, width: 12, height: 4 });
+  area.draw(pane);
+  assert.deepEqual(ui.textCursor, { x: 5, y: 1 });
+  assert.equal(area.find("\n"), true);
+  assert.equal(area.selectedText, "\r\n");
+  area.draw(pane);
+  assert.deepEqual(ui.textCursor, { x: 3, y: 1 });
+  assert.equal(area.find("\u0301", { backward: true }), true);
+  assert.equal(area.selectedText, "E\u0301");
+  assert.equal(area.state.column, 1);
+  assert.equal(area.revision, revision);
+  assert.equal(area.modified, false);
+  area.insert("Z");
+  assert.equal(area.value, "海É\r\nxé\r\nxZ");
+  area.handle(ctrl("z"));
+  assert.equal(area.selectedText, "E\u0301");
+  assert.equal(area.modified, false);
+});
+
+test("find validates before touching selection and cancels only an existing drag on a hit", async t => {
+  const ui = await screen(t), area = ui.textArea({ value: "ab\ncd", maxBytes: 5 });
+  area.draw(ui);
+  area.handle(mouse(0, 0));
+  const before = area.state;
+  for (const q of ["", "missing", "🌊".repeat(128)]) assert.equal(area.find(q), false);
+  for (const q of ["\ud800", "🌊".repeat(128) + "a"]) assert.throws(() => area.find(q), RangeError);
+  assert.throws(() => area.find(null), TypeError);
+  for (const field of ["backward", "ignoreCase", "wrap"]) assert.throws(() => area.find("a", { [field]: 1 }), TypeError);
+  assert.deepEqual(area.state, before);
+  assert.equal(area.handle(mouse(1, 0, "move")), "moved");
+  assert.equal(area.selectedText, "a");
+  assert.equal(area.find("cd"), true);
+  assert.equal(area.handle(mouse(2, 0, "move")), "ignored");
+  assert.equal(area.handle(mouse(0, 0, "release")), "ignored");
+  assert.equal(area.selectedText, "cd");
+  area.draw(ui);
+  assert.equal(area.handle(mouse(1, 1)), "moved");
+  assert.equal(area.state.column, 1);
+  assert.equal(area.handle(paste("partial", true)), "rejected");
+  assert.equal(area.find("ab"), true);
+  assert.equal(area.markSaved(), true);
+  assert.equal(area.canSubmit, false);
+  assert.throws(() => area.find("a", { get wrap() { area.destroy(); return true; } }), /closed/);
+});
+
+test("a delayed terminal paste cannot replace a newer search selection or document", async t => {
+  const ui = await screen(t), area = ui.textArea({ value: "abc" }), focus = new Focus();
+  const bytes = await readFile(new URL("./tidal.wasm", import.meta.url));
+  const { instance } = await WebAssembly.instantiate(bytes);
+  const parser = decoder(instance.exports, event => focus.dispatch(event), 64);
+  t.after(() => parser.destroy());
+  ui.draw(view(area, { id: "draft" }), { focus });
+  const begin = () => parser.feed(Buffer.from("\x1b[200~x"));
+  const finish = () => parser.feed(Buffer.from("\x1b[201~"));
+  for (const redirect of [
+    () => assert.equal(area.find("b"), true),
+    () => area.selectBytes(0, 1),
+    () => area.moveTo(0, 2),
+    () => { area.value = "def"; },
+  ]) {
+    begin();
+    await Promise.resolve();
+    redirect();
+    const state = area.state, revision = area.revision;
+    finish();
+    assert.equal(area.revision, revision);
+    assert.deepEqual(area.state, state);
+  }
+  begin();
+  assert.equal(area.find("abc"), false);
+  assert.throws(() => area.find("\udfff"), RangeError);
+  area.markSaved();
+  finish();
+  assert.equal(area.value, "defx");
+  assert.equal(area.modified, true);
 });

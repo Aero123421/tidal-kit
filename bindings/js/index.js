@@ -331,6 +331,7 @@ export class Tidal {
     return {
       ui: this,
       wasm: this.#wasm, ctx: this.#ptr, owned: this.#owned, eventWords, syncResult,
+      inputSequence, pasteStarts,
       revision: () => this.#revision,
       words: values => {
         this.#open();

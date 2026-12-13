@@ -170,10 +170,15 @@ if (result !== undefined) process.stdout.write(result);
 Create the editor once on its own screen. The screen releases it on shutdown. Call `draft.destroy()` earlier when removing an editor permanently. To put it in a focusable layout, use `view(draft, { id: "body" })` and route events through `focus.dispatch(event)`. Tab then moves focus. In direct use, Tab inserts a tab. Mouse events use absolute screen cells even when drawing in a region.
 
 - `draft.state` reports zero-based `row` and terminal-cell `column`, plus `lineCount`. The half-open `selectionStart` and `selectionEnd` count UTF-8 bytes. Read `draft.selectedText` to get the selected string.
-- Use `const hit = ui.find(draft.value, "café")` and, only on a match, `draft.selectBytes(hit.start, hit.end)`. Nonempty ranges expand to whole display glyphs and CRLF. Reverse the offsets to move the caret to the start. An invalid offset throws and keeps the previous selection. Apply the match to the same revision you searched.
+- `draft.find("café")` selects the next literal match, wrapping once. Use `{ backward: true, ignoreCase: true, wrap: false }` to search toward the start with Unicode simple case folding. A hit selects whole glyphs and CRLF, cancels a pending drag or terminal paste and returns `true`. A miss or empty query returns `false` without moving. Invalid Unicode or more than 512 UTF-8 bytes throws.
+- For an external search result use `draft.selectBytes(hit.start, hit.end)`. Nonempty ranges expand to whole display glyphs and CRLF. Reverse the offsets to move the caret to the start. An invalid offset throws and keeps the previous selection. Apply the match to the same revision you searched.
 - `draft.moveTo(row, column)` clamps to the document. Pass `true` as the third argument to extend a selection. Inside a tab or a wide character, the caret stops at the left edge. Redraw to show it.
 - Setting `draft.value` resets history and puts the cursor at the end. `draft.insert(text)` replaces a selection or inserts at the cursor. Both throw on invalid input. Use plain text with tabs, LF or CRLF. The UTF-8 limit defaults to 65,536 bytes and can be set from 1 to 1,048,576.
 - `handle` returns `"ignored"`, `"moved"`, `"edited"` or `"rejected"`. Forward a paste as one event. Bare carriage returns become line breaks. Truncated, oversized or invalid pastes leave the note and selection intact. Check `draft.canSubmit` in the Save handler even when using `view(draft, …)`. After a rejection it stays false across navigation, Tab and redraws until a successful edit, undo, redo or assignment to `value`.
+
+Use `draft.modified` for an unsaved indicator. Undo and redo restore the original `bigint` revision. Each token belongs to one editor. Assigning `value` starts a clean document and invalidates older tokens.
+
+For asynchronous saves, serialize writes and capture `const { revision, value } = draft` together after checking `draft.canSubmit`. Only after the write succeeds, call `draft.markSaved(revision)` on the same live editor. It returns `false` for an invalid token. If editing continued, newer changes remain unsaved. Use `draft.markSaved()` only when saving the current revision synchronously.
 
 ## Keep stdout clean for pipelines
 
