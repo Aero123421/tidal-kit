@@ -96,8 +96,8 @@ class Exports(unittest.TestCase):
                 self.assertIn("Position  68.3%", "".join(rows))
 
 
-# At 96×24 the cell graph shows the ease preset's A at column 18, row 14.
-DRAG = b"\x1b[<0;18;14M\x1b[<32;28;14M\x1b[<32;77;14M"
+# At 96×24 the cell graph shows the ease preset's A at column 20, row 14.
+DRAG = b"\x1b[<0;20;14M\x1b[<32;28;14M\x1b[<32;77;14M"
 RELEASE = b"\x1b[<0;96;1m"
 PREVIEW = "480ms cubic-bezier(1, 0.1, 0.25, 1)"
 

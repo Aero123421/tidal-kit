@@ -11,8 +11,8 @@ import sys
 from tempfile import TemporaryDirectory
 
 BASE = Path(__file__).resolve().parents[1]
-APPS = ("demo", "studio", "hybrid", "inspect", "scroll-form", "gallery", "editor", "logs", "sheet", "timings", "projects", "commands",
-        "jobs", "worker", "stream", "choose", "changes", "compose", "tidal-review")
+APPS = ("demo", "studio", "hybrid", "inspect", "scroll-form", "gallery", "editor", "logs", "sheet", "timings",
+        "easing", "projects", "commands", "jobs", "worker", "stream", "choose", "changes", "compose", "tidal-review")
 POSIX_TARGETS = ("linux-x64", "linux-arm64", "macos-arm64")
 STATIC_TARGETS = (*POSIX_TARGETS, "windows-x64")
 
@@ -182,6 +182,12 @@ def smoke(build=None, expect=None):
                 "max_ms": 10, "peak": 4, "over": 1, "budget_ms": 6}:
             raise ValueError(f"Unexpected timing summary: {result!r}")
         print(f"PASS {name} timings --range --budget")
+        binary = dist / "bin" / ("easing.exe" if sys.platform == "win32" else "easing")
+        result = subprocess.run([str(binary), "--curve", ".42, 0, .58, 1", "--duration", "275", "--css"],
+                                capture_output=True, cwd=tmp, timeout=10, check=True)
+        if result.stderr or result.stdout != b"275ms cubic-bezier(0.42, 0, 0.58, 1)\n":
+            raise ValueError(f"Unexpected timing curve: {result!r}")
+        print(f"PASS {name} easing --css")
         binary = dist / "bin" / ("stream.exe" if sys.platform == "win32" else "stream")
         summary = subprocess.check_output([str(binary), "--once"], input="海\r\nERROR\nend".encode(),
                                           stderr=subprocess.PIPE, cwd=tmp, timeout=10)

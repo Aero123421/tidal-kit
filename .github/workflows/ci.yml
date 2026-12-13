@@ -54,6 +54,7 @@ jobs:
       - run: python tests/logs.py --prefix zig-out -v
       - run: python tests/sheet.py --prefix zig-out -v
       - run: python tests/timings.py --prefix zig-out -v
+      - run: python tests/easing.py --prefix zig-out -v
       - run: python tests/platform_console.py
       - name: Install a typed Python wheel and check an external application
         if: runner.os == 'Linux'

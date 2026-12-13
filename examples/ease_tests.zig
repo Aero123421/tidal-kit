@@ -1,0 +1,175 @@
+const std = @import("std");
+const t = std.testing;
+const ui = @import("tidal");
+const Curve = @import("ease_curve.zig");
+const Model = @import("ease_model.zig");
+const Plot = @import("ease_plot.zig");
+
+const frame = ui.app.Frame{ .seconds = 0, .focused = true, .last = .{} };
+
+fn checkBounds(area: ui.Rect, c: ui.Canvas) !void {
+    try t.expect(area.x >= c.ox and area.x + area.w <= c.ox + c.w);
+    try t.expect(area.y >= c.oy and area.y + area.h <= c.oy + c.h);
+    try t.expect(area.w > 0 and area.h > 0);
+}
+
+test "an offset pane keeps every control visible at layout boundaries" {
+    var model = Model.init(t.allocator, .{ .curve = try Curve.parse("1, -.5, 0, 1.5"), .duration = 2500 });
+    defer model.deinit();
+    var grid = try ui.Grid.init(t.allocator, 148, 40);
+    defer grid.deinit();
+    const root = grid.canvas();
+    const blank = root.get(0, 0);
+    for ([_]usize{ 1, 16, 33, 34, 35, 40, 48, 70, 71, 72, 73, 81, 96, 100, 104, 131 }) |w| {
+        for ([_]usize{ 1, 2, 8, 9, 10, 11, 14, 16, 17, 18, 19, 20, 22, 23, 24, 35 }) |h| {
+            const c = root.view(.{ .x = 3, .y = 2, .w = w, .h = h });
+            model.draw(c, frame);
+            try t.expectEqualDeep(blank, root.get(2, 2));
+            try t.expectEqualDeep(blank, root.get(3, 1));
+            const layout = model.layout;
+            if (w < 34 or h < 10) {
+                try t.expectEqualDeep(Model.Layout{}, layout);
+                try t.expectEqual(.ignore, model.event(.{ .key = .{ .code = .enter } }));
+                try t.expectEqual(.ignore, model.event(.{ .key = .{ .code = .right } }));
+                continue;
+            }
+            try checkBounds(layout.plot.?.map.area, c);
+            try checkBounds(layout.time, c);
+            try checkBounds(layout.duration, c);
+            try checkBounds(layout.play, c);
+            for (layout.handles) |r| try checkBounds(r, c);
+            for (layout.choices) |r| {
+                if (w >= 72 and h >= 17) try checkBounds(r, c) else try t.expectEqual(0, r.w);
+            }
+            try t.expectEqual(0, model.pixels.capacity);
+        }
+    }
+}
+
+test "animation sleeps when complete, reduced or interrupted" {
+    for ([_]bool{ false, true }) |reduced| {
+        var model = Model.init(t.allocator, .{ .duration = 500 });
+        defer model.deinit();
+        var screen = try ui.testing.init(t.allocator, &model, 88, 22, .{ .reduced_motion = reduced });
+        defer screen.deinit();
+        _ = screen.step(0);
+        try t.expect(screen.step(1000) == null);
+        screen.feed(" ");
+        try t.expect(screen.step(0) != null);
+        if (!reduced) {
+            try t.expect(model.playing and model.time.value == 0);
+            try t.expect(screen.step(10) == null);
+            try t.expect(screen.step(240) != null);
+            try t.expectEqual(500, model.time.value);
+            try t.expect(screen.step(250) != null);
+        }
+        try t.expectEqual(1000, model.time.value);
+        try t.expect(!model.playing and screen.step(4000) == null);
+        screen.feed(" ");
+        _ = screen.step(0);
+        _ = screen.dispatch(.{ .focus = false });
+        _ = screen.step(0);
+        try t.expect(!model.playing and screen.step(4000) == null);
+    }
+}
+
+fn mouse(x: usize, y: usize, kind: ui.input.MouseKind) ui.input.Event {
+    return .{ .mouse = .{ .x = x, .y = y, .kind = kind, .button = .left } };
+}
+
+test "second press aborts a lost release, changing reporting precision cancels a drag" {
+    var model = Model.init(t.allocator, .{});
+    defer model.deinit();
+    var screen = try ui.testing.init(t.allocator, &model, 96, 24, .{});
+    defer screen.deinit();
+    _ = screen.step(0);
+    const plot = model.layout.plot.?;
+    const at = plot.map.project(plot.handle(model.curve.a));
+    const x: usize = @intFromFloat(at.x);
+    const y: usize = @intFromFloat(at.y);
+    const before = model.settings();
+    _ = screen.dispatch(mouse(x, y, .press));
+    _ = screen.dispatch(mouse(x + 6, y - 2, .move));
+    try t.expect(model.curve.a.x > before.curve.a.x);
+    _ = screen.dispatch(mouse(x, y, .press));
+    try t.expectEqualDeep(before, model.settings());
+    _ = screen.dispatch(mouse(x + 3, y, .move));
+    var release = mouse(x + 2, y, .release);
+    release.mouse.pixel = .{ .x = @intCast((x + 2) * 10), .y = @intCast(y * 18), .cell_w = 10, .cell_h = 18 };
+    _ = screen.dispatch(release);
+    try t.expectEqualDeep(before, model.settings());
+    try t.expect(model.drag == null and model.past.len == 0);
+}
+
+test "one duration gesture uses one undo step, cancellation preserves redo" {
+    var model = Model.init(t.allocator, .{});
+    defer model.deinit();
+    var screen = try ui.testing.init(t.allocator, &model, 96, 24, .{});
+    defer screen.deinit();
+    _ = screen.step(0);
+    const d = model.layout.duration;
+    const initial = model.settings();
+    _ = screen.dispatch(mouse(d.x, d.y, .press));
+    for (0..d.w) |i| {
+        _ = screen.dispatch(mouse(d.x + i, d.y, .move));
+        _ = screen.step(0);
+    }
+    _ = screen.dispatch(mouse(300, d.y, .release));
+    try t.expectEqual(2500, model.settings().duration);
+    try t.expectEqual(1, model.past.len);
+    screen.feed("u");
+    try t.expectEqualDeep(initial, model.settings());
+    _ = screen.dispatch(mouse(d.x, d.y, .press));
+    _ = screen.dispatch(mouse(d.x + 1, d.y, .move));
+    try screen.resize(110, 26);
+    _ = screen.step(0);
+    try t.expectEqualDeep(initial, model.settings());
+    try screen.expectContains("480 ms");
+    screen.feed("U");
+    try t.expectEqual(2500, model.settings().duration);
+}
+
+test "the active handle wins exact ties, arrow keys preserve thousandth precision" {
+    var model = Model.init(t.allocator, .{ .curve = try Curve.parse(".5,.5,.5,.5") });
+    defer model.deinit();
+    var screen = try ui.testing.init(t.allocator, &model, 80, 25, .{});
+    defer screen.deinit();
+    _ = screen.step(0);
+    screen.feed("b");
+    _ = screen.step(0);
+    const plot = model.layout.plot.?;
+    const at = plot.map.project(plot.handle(model.curve.b));
+    screen.click(@intFromFloat(at.x), @intFromFloat(at.y));
+    screen.feed("\x1b[1;3D\x1b[1;2A");
+    try t.expectEqualDeep(Curve.Point{ .x = 500, .y = 500 }, model.curve.a);
+    try t.expectEqualDeep(Curve.Point{ .x = 499, .y = 600 }, model.curve.b);
+}
+
+test "RGB and Braille share transforms and keep both movement extremes hittable" {
+    var grid = try ui.Grid.init(t.allocator, 80, 20);
+    defer grid.deinit();
+    const c = grid.canvas().view(.{ .x = 6, .y = 1, .w = 60, .h = 14 });
+    var buf: [480 * 224 * 3]u8 = undefined;
+    var surface = try ui.raster.Surface.init(480, 224, &buf);
+    var previous: ?u64 = null;
+    for ([_]bool{ true, false }) |rgb| {
+        const plot = try Plot.init(c, if (rgb) .{ .w = 480, .h = 224 } else .{ .w = 120, .h = 56 }, rgb);
+        for (Curve.presets) |p| {
+            const state = Plot.State{ .curve = p.curve, .selected = .b, .progress = 0.63 };
+            if (rgb) {
+                try plot.render(surface.canvas(), state);
+                const digest = std.hash.Wyhash.hash(123, &buf);
+                try t.expect(previous == null or digest != previous.?);
+                previous = digest;
+            } else plot.cells(c, state, false);
+            for ([_]Curve.Point{ p.curve.a, p.curve.b, .{ .x = 0, .y = -500 }, .{ .x = 1000, .y = 1500 } }) |point| {
+                const pos = plot.handle(point);
+                const cell = plot.map.project(pos);
+                const target = plot.map.unproject(cell, .inside).?;
+                try t.expect(plot.hit(target, point) != null);
+                try t.expectEqual(@as(u32, @intCast(point.x)), plot.timeAt(target));
+                try t.expectEqualDeep(point, plot.move(point, pos, pos, true));
+            }
+        }
+    }
+}

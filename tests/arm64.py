@@ -71,7 +71,11 @@ def packaged_tests(runner, work, apps):
     recorded = json.loads(sample.stdout)
     if sample.stderr or (recorded["count"], recorded["peak"], recorded["over"]) != (434, 1, 7):
         raise AssertionError(("timings", sample.stdout, sample.stderr))
-    print("PASS packaged logs, stream, sheet and timings summaries", flush=True)
+    css = subprocess.run([*runner, apps / "easing", "--curve", "ease-in", "--duration", "200", "--css"],
+                         cwd=work, capture_output=True, check=True, timeout=10)
+    if css.stderr or css.stdout != b"200ms cubic-bezier(0.42, 0, 1, 1)\n":
+        raise AssertionError(("easing", css.stdout, css.stderr))
+    print("PASS packaged logs, stream, sheet, timings and easing exports", flush=True)
 
 
 def terminal_tests(runner, work, choose):
