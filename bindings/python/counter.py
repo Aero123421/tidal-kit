@@ -1,5 +1,6 @@
 """Press Enter or click to increment the counter. Esc quits."""
 import argparse
+import os
 import sys
 
 from tidal import Action, App, KeyEvent, MouseEvent, TestScreen
@@ -39,9 +40,14 @@ def main():
         with TestScreen(33, 2, counter.draw, counter.on_event) as screen:
             sys.stdout.buffer.write((screen.snapshot() + "\n").encode("utf-8"))
         return
-    with App(mouse=True) as app:
+    with App(mouse=True, handle_signals=os.name == "posix") as app:
         app.run(counter.draw, counter.on_event)
+    if app.termination_signal is not None:
+        raise SystemExit(128 + app.termination_signal)
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except KeyboardInterrupt:
+        raise SystemExit(130)

@@ -1,5 +1,6 @@
 """Filter reusable snippets and compose a local draft. No file or network access."""
 import argparse
+import os
 import sys
 
 from tidal import (Action, App, Attr, Choice, Edit, Focus, FocusEvent, KeyEvent,
@@ -181,8 +182,10 @@ def main():
             with TestScreen(76, 10, composer.draw, composer.on_event) as scene:
                 emit(scene.snapshot())
             return
-        with App(mouse=True, controlling_tty=redirected) as app:
+        with App(mouse=True, controlling_tty=redirected, handle_signals=os.name == "posix") as app:
             app.run(composer.draw, composer.on_event)
+        if app.termination_signal is not None:
+            raise SystemExit(128 + app.termination_signal)
         if composer.saved:
             emit(draft.text)
 

@@ -1,6 +1,7 @@
 """Preview a PNG or sample tide chart. Default output is plain text."""
 import argparse
 import math
+import os
 from pathlib import Path
 import sys
 
@@ -101,8 +102,11 @@ def interact(image, title, images):
         return Action.REDRAW
 
     redirected = not (sys.stdin.isatty() and sys.stdout.isatty())
-    with App(mouse=True, images=images, controlling_tty=redirected) as app:
+    with App(mouse=True, images=images, controlling_tty=redirected,
+             handle_signals=os.name == "posix") as app:
         app.run(draw, on_event)
+    if app.termination_signal is not None:
+        raise SystemExit(128 + app.termination_signal)
 
 
 def main():

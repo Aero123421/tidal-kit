@@ -125,6 +125,7 @@ On both `Tidal` and `TestScreen`, `cell_at(x, y)` and `text_cursor` inspect the 
 Try `python3 bindings/python/preview.py -i` in a terminal. Add a PNG path to view it. Press **f** or click to change the fit, **m** to switch to the mode named in the footer, and **q** to quit. To build your own app, save the following as `counter.py`. Redirecting its output produces a plain snapshot.
 
 ```python
+import os
 import sys
 from tidal import Action, App, KeyEvent, MouseEvent, Tidal
 
@@ -144,8 +145,10 @@ def on_event(event):
         return Action.REDRAW
 
 if sys.stdin.isatty() and sys.stdout.isatty():
-    with App(mouse=True) as app:
+    with App(mouse=True, handle_signals=os.name == "posix") as app:
         app.run(draw, on_event)
+    if app.termination_signal is not None:
+        raise SystemExit(128 + app.termination_signal)
 else:
     with Tidal(40, 1) as ui:
         draw(ui)
@@ -196,7 +199,7 @@ with TestScreen(20, 1, draw, lambda event: None) as screen:
 
 ### Exit a standalone CLI on POSIX signals
 
-On Linux or macOS, opt in on the main thread when your command owns the process. Use the callbacks from the counter above. Check the reason **after** leaving the block, before printing a result or treating the exit as confirmation.
+On Linux or macOS, opt in on the main thread when your command owns the process. The counter, snippets editor, image preview and color picker use this pattern. They exit with status 143 on SIGTERM or 129 on SIGHUP. Check the reason **after** leaving the block, before printing a result or treating the exit as confirmation.
 
 ```python
 with App(mouse=True, handle_signals=True) as app:
@@ -221,7 +224,7 @@ Start producers **after entering** `with app:`. Only `app.notify()` and `app.sto
 
 ### Use an asyncio data source
 
-Run `python3 bindings/python/async_dashboard.py` in a terminal. Press **q** or **Esc** to quit. A pipe gets one disk reading. The [dashboard](async_dashboard.py) calls `await run_async(build, readings)` from its asyncio loop.
+Run `python3 bindings/python/async_dashboard.py` in a terminal. Press **q** or **Esc** to quit. A pipe gets one disk reading. The [dashboard](async_dashboard.py) calls `await run_async(build, readings)` from its asyncio loop. Only the standalone entry point installs SIGTERM and SIGHUP handlers on the main loop on Linux and macOS. They cancel the task and wait for terminal restoration before exit. Importing `dashboard(readings)` leaves signal handling to your application.
 
 - `build(resources)` runs on a dedicated UI thread before terminal entry. Create widgets there with `field = resources.enter_context(Field())`. The supplied `ExitStack` closes them on that thread even if startup fails. Return `AsyncUI(draw, on_event, on_update=receive)`. All callbacks are synchronous. Pass `App` options to `run_async`, pairing `tick_ms` with `AsyncUI(..., on_tick=tick)`. Leave `handle_signals` off.
 - After entry, the caller loop pulls one item from the async iterable and waits for `receive(item)` to return before requesting another. Send immutable values. The callback returns an action like `on_event`. Updates arrive in order, even when unfocused. Paints can coalesce. Exhaustion leaves the UI interactive. Omit both the iterable and `on_update` for a keyboard-only session.
