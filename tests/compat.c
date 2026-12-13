@@ -190,6 +190,24 @@ API(tidal_textarea_state, U, const tidal_textarea *, U [5]);
 API(tidal_textarea_event, U, Editor, const U [6]);
 API(tidal_textarea_draw, U, Editor, Grid, Area, U, Colors);
 
+VALUE(sizeof(tidal_sample_range), 8);
+VALUE(sizeof(tidal_trace_plot), 32);
+VALUE(sizeof(tidal_trace_options), 44);
+VALUE(sizeof(tidal_brush), 64);
+VALUE(TIDAL_BRUSH_IGNORED, 0);
+VALUE(TIDAL_BRUSH_PREVIEW, 1);
+VALUE(TIDAL_BRUSH_CHANGED, 2);
+VALUE(TIDAL_BRUSH_CANCELLED, 3);
+API(tidal_trace_draw, U, Grid, const tidal_rect *, const F *, U, const tidal_trace_options *, tidal_brush *, tidal_trace_plot *);
+API(tidal_trace_hit, U, const tidal_trace_plot *, U, U, U, tidal_sample_range *);
+API(tidal_trace_band, U, const tidal_trace_plot *, U, U, tidal_rect *);
+API(tidal_trace_dot, U, const tidal_trace_plot *, U, F, U *);
+API(tidal_trace_value, U, const tidal_trace_plot *, U, U, F *);
+API(tidal_brush_sync, U, tidal_brush *, const tidal_rect *, U);
+API(tidal_brush_set, U, tidal_brush *, U, U);
+API(tidal_brush_cancel, U, tidal_brush *);
+API(tidal_brush_event, U, tidal_brush *, const U *, const U *);
+
 #if !defined(__wasm__)
 VALUE(TIDAL_DONE, 0);
 VALUE(TIDAL_EVENT, 1);

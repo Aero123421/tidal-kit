@@ -30,7 +30,7 @@ def baseline(client):
     # this into a check of just the functions used at runtime.
     api = (TESTS / "compat.c").read_text(encoding="utf-8")
     symbols = re.findall(r"^(?:NATIVE_)?API\((tidal_\w+),", api, flags=re.MULTILINE)
-    if len(symbols) < 191 or len(symbols) != len(set(symbols)):
+    if len(symbols) < 200 or len(symbols) != len(set(symbols)):
         raise ValueError("Incomplete ABI 1 baseline")
     refs = "\n".join(f"    slot = &check_{name};" for name in symbols)
     client.write_text(

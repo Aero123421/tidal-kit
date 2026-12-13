@@ -416,6 +416,68 @@ uint32_t tidal_textarea_event(tidal_textarea *editor, const uint32_t words[6]);
 uint32_t tidal_textarea_draw(tidal_textarea *editor, tidal_ctx *ctx, const tidal_rect *area,
                              uint32_t focused, const tidal_theme *theme);
 
+/* Uniformly timed samples, with non-finite values marking gaps. Zero-based
+ * half-open sample ranges [first,end). Only draw borrows the samples and
+ * only until it returns. All coordinates are absolute, including dot
+ * coordinates (2 by 4 per cell). Numeric records below use host byte order. */
+typedef struct tidal_sample_range { uint32_t first, end; } tidal_sample_range;
+typedef struct tidal_trace_plot {
+    tidal_rect area;
+    uint32_t count, has_extent;
+    float min, max;
+} tidal_trace_plot;
+typedef struct tidal_trace_options {
+    uint32_t fg, bg, attrs, selected_fg, selected_bg, selected_attrs;
+    uint32_t first, end, has_extent;
+    float min, max;
+} tidal_trace_options;
+/* Zero initialize. Read the current selection (including preview), moving
+ * endpoint and drag flag. first == end means no selection. Leave reserved
+ * fields and the rest of this structure unchanged between calls. */
+typedef struct tidal_brush {
+    uint32_t first, end, cursor, dragging;
+    uint32_t reserved[12];
+} tidal_brush;
+enum tidal_brush_result {
+    TIDAL_BRUSH_IGNORED = 0, TIDAL_BRUSH_PREVIEW,
+    TIDAL_BRUSH_CHANGED, TIDAL_BRUSH_CANCELLED
+};
+/* Replace the clipped canvas with a Braille trace. Up to 1,048,576 float
+ * samples. NULL values only for count=0. NULL options select the default
+ * styles, automatic extent and no highlight. Otherwise set has_extent=1
+ * for finite min <= max. Equal bounds center the line. Require first <= end
+ * even with a brush. Ordered ranges clip to the source. Automatic extent is
+ * absent if no finite values are present. Optional brush replaces the
+ * options' highlight with its selection and syncs to the visible area.
+ * Returns 1 on success, 0 on invalid input without modifying any outputs. */
+uint32_t tidal_trace_draw(tidal_ctx *ctx, const tidal_rect *area, const float *values,
+                           uint32_t count, const tidal_trace_options *options,
+                           tidal_brush *brush, tidal_trace_plot *out);
+/* Geometry from a successful draw. Coordinates are cells when dots=0 or
+ * Braille dots when dots=1. band covers all columns intersecting [first,end).
+ * dot projects one finite, in-range sample value (x,y). value returns the
+ * value at the center of the given row. All four return 1 on success, 0 on
+ * a miss or invalid input without modifying the destination. */
+uint32_t tidal_trace_hit(const tidal_trace_plot *plot, uint32_t x, uint32_t y, uint32_t dots,
+                          tidal_sample_range *out);
+uint32_t tidal_trace_band(const tidal_trace_plot *plot, uint32_t first, uint32_t end, tidal_rect *out);
+uint32_t tidal_trace_dot(const tidal_trace_plot *plot, uint32_t index, float value, uint32_t out[2]);
+uint32_t tidal_trace_value(const tidal_trace_plot *plot, uint32_t y, uint32_t dots, float *out);
+/* Sync manually for a custom layout or before setting an initial selection.
+ * A change in area or count cancels any drag. Both sync and set clamp to
+ * the source count and return 1 on success, 0 if invalid. Set accepts
+ * first <= end. An empty range clears the selection. */
+uint32_t tidal_brush_sync(tidal_brush *brush, const tidal_rect *area, uint32_t count);
+uint32_t tidal_brush_set(tidal_brush *brush, uint32_t first, uint32_t end);
+/* Both return a tidal_brush_result, or UINT32_MAX on invalid input without
+ * changes. Cancel on lost capture or source replacement. The event uses
+ * parser_step's six little-endian words. An optional mouse pixel record
+ * uses x, y, cell_w and cell_h in host byte order. On big-endian hosts
+ * convert the little-endian result from tidal_app_mouse_pixels first.
+ * Pass NULL on other events. Escape rolls back an active drag. */
+uint32_t tidal_brush_cancel(tidal_brush *brush);
+uint32_t tidal_brush_event(tidal_brush *brush, const uint32_t words[6], const uint32_t pixel[4]);
+
 #if !defined(__wasm__)
 /* Native cell components. Rectangles use absolute, zero-based cells and are
  * clipped to the surface. Structures use native uint32_t, events remain the
