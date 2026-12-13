@@ -5,10 +5,8 @@ opens or changes its own controlling terminal. No external Python packages.
 """
 import argparse
 import ctypes as c
-import fcntl
 import os
 from pathlib import Path
-import pty
 import re
 import select
 import signal
@@ -16,10 +14,14 @@ import socket
 import struct
 import subprocess
 import sys
-import termios
 import threading
 import time
 import unittest
+
+if os.name == "posix":
+    import fcntl
+    import pty
+    import termios
 
 FAIL = 0xffffffff
 TTY = 1
@@ -37,6 +39,115 @@ def restored(control):
     # and drained the PTY. Darwin waits for output, then revokes the slave.
     os.write(control, b"!")
     assert os.read(control, 1) == b"!"
+
+
+def stop_worker(lib, slave, case, control):
+    # Use both /dev/tty and real stdin/stdout. Only the private session
+    # leader redirects its streams, never the test driver.
+    stdio = case in ("stalled", "reset", "wake")
+    if stdio:
+        os.dup2(slave, 0)
+        os.dup2(slave, 1)
+    os.close(slave)
+    before = streams()
+    fds = Path("/proc/self/fd")
+    original = set(fds.iterdir()) if fds.is_dir() else None
+
+    lib.tidal_app_request_stop.argtypes = [c.c_void_p]
+    lib.tidal_app_request_stop.restype = None
+    lib.tidal_app_next_with_waker.argtypes = [c.c_void_p, c.c_uint32, c.POINTER(c.c_uint32), c.c_void_p]
+    lib.tidal_app_present.argtypes = [c.c_void_p, c.c_void_p]
+    lib.tidal_create.restype = c.c_void_p
+    lib.tidal_destroy.argtypes = [c.c_void_p]
+    lib.tidal_destroy.restype = None
+    lib.tidal_text.argtypes = [c.c_void_p, c.c_uint32, c.c_uint32, c.c_uint32, c.c_char_p] + [c.c_uint32] * 4
+    app = wake = sender = None
+    sent = []
+
+    def request():
+        assert os.read(control, 1) == b"s"
+        assert streams() == before
+        if app and case != "paste":
+            lib.tidal_app_request_stop(app)
+            lib.tidal_app_request_stop(app)
+        if wake:
+            assert lib.tidal_waker_notify(wake) == 1
+        if case == "paste":
+            os.write(control, b"w")
+        sent.append(True)
+
+    if case not in ("reset", "routed"):
+        if case != "idle":
+            wake = lib.tidal_waker_create()
+            assert wake
+        sender = threading.Thread(target=request)
+
+    if case == "picker":
+        # A standalone picker treats a blocked VT reset as best effort.
+        labels = (b"START" + b"x" * 500 + b"\0") * 256
+        sender.start()
+        assert lib.tidal_pick_with_waker(labels, len(labels), 2, TTY | STANDALONE, 0, wake) == 0
+    else:
+        flags = 0 if stdio else TTY
+        if case == "routed":
+            flags |= 0x10  # TIDAL_HANDLE_CTRL_C
+        app = lib.tidal_app_open_ex(0, 0, flags, 0)
+        assert app and streams() == before
+        words = (c.c_uint32 * 6)()
+
+        def step():
+            return lib.tidal_app_next_with_waker(app, 0, words, wake)
+
+        assert step() == 3
+        width, height = words[:2]
+        ctx = lib.tidal_create(width, height)
+        assert ctx
+        row = b"START".ljust(width, b"x")
+        for y in range(height):
+            if y == height - 1:
+                row = b"END".rjust(width, b"x")
+            assert lib.tidal_text(ctx, 0, y, width, row, width, 0xffffff, 0, 0) == width
+        if sender:
+            sender.start()
+        assert lib.tidal_app_present(app, ctx) == 1
+        if case in ("idle", "wake"):
+            os.write(control, b"i")
+        if case in ("paste", "routed"):
+            # A normal waker must survive a blocked frame. Preserve q and
+            # literal pasted Ctrl+C, and deliver a routed Ctrl+C as a key.
+            expected = [(1, 0, ord("q"), 0), (4, 0, 0, 0), (5, 0, 3, 0), (6, 0, 0, 0)]
+            if case == "routed":
+                expected.append((1, 0, ord("c"), 1))
+            events = []
+            woke = False
+            for _ in range(len(expected) + int(bool(wake))):
+                kind = step()
+                if kind == 4:
+                    woke = True
+                else:
+                    assert kind == 1, kind
+                    events.append(tuple(words[:4]))
+            assert events == expected and woke == bool(wake), (events, woke)
+            lib.tidal_app_request_stop(app)
+        assert step() == 0
+        assert step() == 0
+        if case == "stalled":
+            os.write(control, b"d")
+            assert os.read(control, 1) == b"c"
+        lib.tidal_destroy(ctx)
+    if sender:
+        sender.join(LIMIT)
+        assert not sender.is_alive() and sent == [True]
+    if app:
+        assert lib.tidal_app_close(app) == int(case != "reset")
+    if wake:
+        lib.tidal_waker_destroy(wake)
+    assert streams() == before
+    if original is not None:
+        assert set(fds.iterdir()) == original
+    if case in ("reset", "picker"):
+        os.write(control, b"d")
+    restored(control)
 
 
 def worker(library, slave, case, control):
@@ -57,6 +168,8 @@ def worker(library, slave, case, control):
     lib.tidal_app_close.argtypes = [c.c_void_p]
     if slave >= 0:
         fcntl.ioctl(slave, termios.TIOCSCTTY, 0)
+        if case.startswith("stop-"):
+            return stop_worker(lib, slave, case[5:], control)
         os.close(slave)
 
     labels = sys.stdin.buffer.readline().strip().split(b"|")
@@ -221,12 +334,16 @@ def worker(library, slave, case, control):
     assert sys.stdin.buffer.read() == b"tail"
 
 
+@unittest.skipUnless(os.name == "posix", "requires a POSIX PTY")
 class TerminalIO(unittest.TestCase):
     def start(self, case="inline"):
         self.master, self.slave = pty.openpty()
         self.addCleanup(os.close, self.slave)
         self.addCleanup(lambda: self.master is None or os.close(self.master))
-        self.resize(50, 12)
+        if case.startswith("stop-") and case not in ("stop-idle", "stop-wake"):
+            self.resize(512, 256)  # first frame exceeds PTY output capacity
+        else:
+            self.resize(50, 12)
         self.before = termios.tcgetattr(self.slave)
         self.raw = bytearray()
         self.offset = 0
@@ -241,6 +358,8 @@ class TerminalIO(unittest.TestCase):
                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             )
         self.addCleanup(self.reap)
+        if case.startswith("stop-"):
+            return
         self.child.stdin.write(b"|".join(LABELS.splitlines()) + b"\n")
         self.child.stdin.flush()
 
@@ -269,7 +388,7 @@ class TerminalIO(unittest.TestCase):
             self.raw.extend(os.read(self.master, 65536))
         self.offset = self.raw.index(marker, self.offset) + len(marker)
 
-    def finish(self, expected=b"", *, inline=True, drawn=True, tail=b"tail"):
+    def finish(self, expected=b"", *, inline=True, drawn=True, tail=b"tail", stalled=False):
         end = time.monotonic() + LIMIT
         inputs = [self.control] if self.master is None else [self.control, self.master]
         while True:
@@ -291,7 +410,9 @@ class TerminalIO(unittest.TestCase):
         self.assertEqual(actual, expected)
         if self.master is None:
             return
-        if not drawn:
+        if stalled:
+            self.assertIn(b"START", self.raw)
+        elif not drawn:
             self.assertFalse(self.raw)
         elif inline:
             self.assertNotRegex(self.raw, rb"\x1b\[(?:\?1049|\?100[26]|[0-9;]*[Hf]|[23]J)")
@@ -306,6 +427,72 @@ class TerminalIO(unittest.TestCase):
         else:
             self.assertIn(b"\x1b[?1049h", self.raw)
             self.assertTrue(self.raw.endswith(b"\x1b[?1049l"))
+
+    def stopping(self, case):
+        self.start("stop-" + case)
+        self.expect(b"START")
+        self.control.settimeout(LIMIT)
+        if case in ("idle", "wake"):
+            self.assertEqual(self.control.recv(1), b"i")
+
+    def test_stop_idle(self):
+        self.stopping("idle")
+        self.control.sendall(b"s")
+        self.finish(inline=False, tail=None)
+
+    def test_stop_idle_with_waker(self):
+        self.stopping("wake")
+        self.control.sendall(b"s")
+        self.finish(inline=False, tail=None)
+
+    def test_stop_while_presenting(self):
+        self.stopping("stalled")
+        self.control.sendall(b"s")
+        # DONE must precede drainage. Allow reset only after relieving pressure.
+        self.assertEqual(self.control.recv(1), b"d")
+        while select.select([self.master], [], [], 0)[0]:
+            self.raw.extend(os.read(self.master, 65536))
+        self.control.sendall(b"c")
+        self.finish(inline=False, tail=None)
+        self.assertNotIn(b"END", self.raw)
+
+    def test_stalled_picker_waker(self):
+        self.stopping("picker")
+        self.control.sendall(b"s")
+        self.assertEqual(self.control.recv(1), b"d")
+        self.finish(inline=False, tail=None, stalled=True)
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux TCOOFF blocks even short PTY writes")
+    def test_stalled_ctrl_c_reports_failed_reset(self):
+        self.stopping("reset")
+        # Even a saturated PTY may have room for a short VT reset.
+        termios.tcflow(self.slave, termios.TCOOFF)
+        try:
+            os.write(self.master, b"\x03")
+            self.assertEqual(self.control.recv(1), b"d")
+        finally:
+            termios.tcflow(self.slave, termios.TCOON)
+        self.finish(inline=False, tail=None, stalled=True)
+        self.assertNotIn(b"\x1b[?1049l", self.raw)
+
+    def test_stalled_paste_and_worker_wake(self):
+        self.stopping("paste")
+        self.control.sendall(b"s")
+        self.assertEqual(self.control.recv(1), b"w")
+        os.write(self.master, b"q\x1b[200~\x03\x1b[201~")
+        # Wait for read-ahead while the frame is still blocked.
+        end = time.monotonic() + LIMIT
+        while select.select([self.slave], [], [], 0)[0]:
+            self.assertLess(time.monotonic(), end)
+            time.sleep(.005)
+        self.expect(b"END")
+        self.finish(inline=False, tail=None)
+
+    def test_stalled_routed_ctrl_c(self):
+        self.stopping("routed")
+        os.write(self.master, b"q\x1b[200~\x03\x1b[201~\x03")
+        self.expect(b"END")
+        self.finish(inline=False, tail=None)
 
     def test_filter_and_resize(self):
         self.start()
