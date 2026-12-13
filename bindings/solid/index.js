@@ -55,10 +55,11 @@ function attach(ui, setup, { stop = noop, redraw = noop }, initialFrame) {
         focus.invalidate();
         invalidate();
       });
-      function draw(next) {
+      function draw(next, hover) {
         check();
         painting = true;
         try {
+          if (hover) dispatch(hover);
           batch(() => {
             const { width, height } = ui;
             if (width !== size().width || height !== size().height) {
@@ -100,15 +101,22 @@ function attach(ui, setup, { stop = noop, redraw = noop }, initialFrame) {
 
 /** Use Tidal's Node session for input decoding, terminal restoration and pacing. */
 export async function render(setup, options = {}) {
-  let root;
+  let root, hover;
   try {
     await runApp({
       ...options,
       draw(ui, frame) {
         if (!root) root = attach(ui, setup, frame, frame);
-        else root.draw(frame);
+        else root.draw(frame, hover);
+        hover = undefined;
       },
-      onEvent(event) { root?.dispatch(event); },
+      onEvent(event) {
+        // A hover-driven commit can invalidate the hit map before the next
+        // key or click. Keep only trailing unpressed motion for the next draw.
+        hover = options.hover && event.type === "mouse" && event.kind === "move" &&
+          event.button === "none" ? event : undefined;
+        if (!hover) root?.dispatch(event);
+      },
     });
   } finally {
     root?.dispose();

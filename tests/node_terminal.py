@@ -29,9 +29,15 @@ def probe(action):
             import { runApp } from "./bindings/js/index.js";
             import { randomBytes } from "node:crypto";
             const pixels = randomBytes(1024 * 512 * 3);
+            let moves = 0;
             await runApp({
-              terminal: "stderr", images: "kitty",
+              terminal: "stderr", images: "kitty", mouse: true, hover: true,
               draw(ui) { ui.drawRGB(1024, 512, pixels, {fit: "stretch"}); },
+              onEvent(event, {stop}) {
+                if (event.type === "mouse" && event.kind === "move" && event.button === "none" &&
+                    event.x === moves % 2 && event.y === 1) moves++;
+                if (event.type === "key" && event.text === "海" && moves === 256) stop();
+              },
             });
         """]
         stdout, stderr = subprocess.PIPE, slave
@@ -51,6 +57,12 @@ def probe(action):
             start = time.monotonic()
             if action == "stalled":
                 os.write(master, b"q")
+            elif action == "stderr":
+                assert b"\x1b[?1006h\x1b[?1003h" in data
+                assert b"\x1b[?1002" not in data and b"\x1b[?1016" not in data
+                # The key must still reach the application before output drains.
+                burst = b"\x1b[<35;1;2M\x1b[<35;2;2M" * 128 + "海".encode()
+                assert os.write(master, burst) == len(burst)
             else:
                 proc.send_signal(signal.SIGTERM)
             proc.wait(timeout=2)

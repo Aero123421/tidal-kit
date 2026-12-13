@@ -188,6 +188,21 @@ function attach(ui, { stop = noop, redraw = noop, onClock = noop }) {
     ui.draw(hostTree(root), { focus });
     dirty = false;
   }
+  function dispatch(event) {
+    check();
+    // Input may arrive during an asynchronous overlay write. Never paint here.
+    if (ui.width !== size.get().width || ui.height !== size.get().height) focus.invalidate();
+    host.sync(() => {
+      if (focus.dispatch(event)) {
+        requestPaint();
+        return;
+      }
+      for (const listener of [...listeners]) {
+        if (listeners.has(listener)) listener(event);
+      }
+    });
+    check();
+  }
   return {
     render(element, frame) {
       check();
@@ -200,31 +215,18 @@ function attach(ui, { stop = noop, redraw = noop, onClock = noop }) {
         painting = false;
       }
     },
-    draw(frame) {
+    draw(frame, hover) {
       check();
       painting = true;
       try {
+        if (hover) dispatch(hover);
         refresh(frame);
         paint();
       } finally {
         painting = false;
       }
     },
-    dispatch(event) {
-      check();
-      // Input may arrive during an asynchronous overlay write. Never paint here.
-      if (ui.width !== size.get().width || ui.height !== size.get().height) focus.invalidate();
-      host.sync(() => {
-        if (focus.dispatch(event)) {
-          requestPaint();
-          return;
-        }
-        for (const listener of [...listeners]) {
-          if (listeners.has(listener)) listener(event);
-        }
-      });
-      check();
-    },
+    dispatch,
     unmount() {
       if (closed) return;
       closed = true;
@@ -247,7 +249,7 @@ export async function render(element, options = {}) {
   const { fps, animating, ...settings } = options;
   if (animating !== undefined && typeof animating !== "function")
     throw new TypeError("Expected an animating() function");
-  let root, observed = false;
+  let root, hover, observed = false;
   try {
     await runApp({
       ...settings, fps: fps ?? 24,
@@ -260,9 +262,16 @@ export async function render(element, options = {}) {
             onClock(active) { observed = active; },
           });
           root.render(element, frame);
-        } else root.draw(frame);
+        } else root.draw(frame, hover);
+        hover = undefined;
       },
-      onEvent(event) { root?.dispatch(event); },
+      onEvent(event) {
+        // A hover-driven commit can invalidate the hit map before the next
+        // key or click. Keep only trailing unpressed motion for the next draw.
+        hover = options.hover && event.type === "mouse" && event.kind === "move" &&
+          event.button === "none" ? event : undefined;
+        if (!hover) root?.dispatch(event);
+      },
     });
   } finally {
     root?.unmount();

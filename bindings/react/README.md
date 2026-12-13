@@ -68,6 +68,10 @@ Use **Tab** and **Shift+Tab** to move focus. Press **Enter** or **Space** to act
 
 By default, `App.render` targets 24 fps while a frame hook or active spinner is subscribed. Set `fps: 0` for event-driven rendering or choose a fixed rate up to 240. Enable `focus: true` for terminal focus reports.
 
+Pass `{ mouse: true, hover: true }` to `render` to request unpressed motion in terminal cells (`kind: "move"`, `button: "none"`). Only the latest hover reaches the next draw. Any intervening event, including a key or click, discards the pending hover and is dispatched immediately. In a custom loop, `root.dispatch` stays immediate.
+
+After a reactive change, input to focused controls can be suppressed until the next paint to prevent actions on unseen replacements. For fast typing, keep one `LineEditor` from `tidal-kit/line-editor` in a `View` with a stable ID. Commit `editor.value` to application state on submit.
+
 Await `App.render` before writing to stdout. It uses the terminal exclusively and unmounts the React root on exit. Pass `signal: controller.signal` to request shutdown with an `AbortController`. For an incomplete bracketed paste, `interruptPaste: true` lets a standalone Ctrl+C end the session after at least 500 ms of input silence.
 
 For RGB24 bytes already in memory, use `<View painter={(ui, bounds) => ui.drawRGB(width, height, rgb, bounds)} />`. The source dimensions are in pixels. The bounds are in terminal cells and follow layout changes. A monochrome screen automatically uses density characters.

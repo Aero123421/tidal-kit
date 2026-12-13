@@ -67,6 +67,7 @@ node_modules/.bin/tidal init notebook --embed
 (cd notebook && npm install --offline --ignore-scripts --no-fund --no-audit && npm test)
 if [ "$(uname -s)" = "Linux" ]; then
   python3 "$root/tests/notebook.py" "$tmp/notebook"
+  python3 "$root/tests/node_hover.py"
 fi
 node --input-type=module <<'JS'
 import { Tidal } from "tidal-kit";
@@ -110,7 +111,9 @@ const transcript = new Transcript({maxEntries: 512});
 transcript.push({id:"1", text:"日本語"});
 transcript.push({id:"1", delta:"テスト"});
 const view = new SessionView(transcript, {deck:images, onCopy:osc52});
-const session: AppOptions = { overlay: images, draw(grid){ view.draw(grid); }, onEvent(e){ view.handle(e); } };
+const session: AppOptions = { overlay: images, mouse: true, hover: true, draw(grid){ view.draw(grid); }, onEvent(e){ view.handle(e); } };
+const pointer = { mouse: true, hover: true } satisfies
+  import("tidal-kit-react").RenderOptions & NonNullable<Parameters<typeof import("tidal-kit-solid").render>[1]>;
 const line = new LineEditor(), stream = new MarkdownStream();
 const presenter = new KittyPresenter();
 await presenter.presentRGB(1, 1, Uint8Array.of(1, 2, 3), { cols: 1, rows: 1 }, () => {});

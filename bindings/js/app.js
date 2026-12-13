@@ -67,16 +67,18 @@ export function decoder(wasm, emit, limit) {
   };
 }
 
-function modes(mouse, focus, on) {
+function modes(motion, focus, on) {
   const set = n => "\x1b[?" + n + (on ? "h" : "l");
-  const reports = set(2004) + (focus ? set(1004) : "") + (mouse ? set(1006) + set(1002) : "");
+  // Stop motion before turning off SGR coordinates to avoid legacy reports.
+  const mouse = !motion ? "" : on ? set(1006) + set(motion) : set(motion) + set(1006);
+  const reports = set(2004) + (focus ? set(1004) : "") + mouse;
   return on
     ? set(1049) + "\x1b[?25l\x1b[?7l" + reports
     : "\x1b[0m" + reports + "\x1b[?7h\x1b[?25h" + set(1049);
 }
 
 export async function runSession(ui, wasm, {
-  draw, onEvent, mouse = false, focus = false, fps = 0, maxPasteBytes = 65536,
+  draw, onEvent, mouse = false, hover = false, focus = false, fps = 0, maxPasteBytes = 65536,
   mode, quitOnCtrlC = true, animating, overlay, maxRedrawFps = 0,
   signal, interruptPaste = false, terminalOutput = "auto",
   images = "cells",
@@ -85,6 +87,9 @@ export async function runSession(ui, wasm, {
   if (!["auto", "stream"].includes(terminalOutput)) throw new RangeError("terminalOutput");
   if (typeof interruptPaste !== "boolean") throw new TypeError("interruptPaste");
   if (signal?.aborted) return;
+  if (typeof hover !== "boolean") throw new TypeError("Expected boolean hover");
+  if (hover && mouse !== true) throw new RangeError("hover requires mouse: true");
+  const motion = hover ? 1003 : mouse ? 1002 : 0;
   if (!Number.isInteger(maxRedrawFps) || maxRedrawFps < 0 || maxRedrawFps > 240)
     throw new RangeError("maxRedrawFps must be 0..240");
   if (!Number.isInteger(fps) || fps < 0 || fps > 240)
@@ -252,9 +257,9 @@ export async function runSession(ui, wasm, {
     if (done) return await finish; // setRawMode may emit an error synchronously.
     entered = true;
     if (output) {
-      drawing = output.write(modes(mouse, focus, true));
+      drawing = output.write(modes(motion, focus, true));
       drawing.then(() => { drawing = undefined; redraw(); }, fail);
-    } else stdout.write(modes(mouse, focus, true));
+    } else stdout.write(modes(motion, focus, true));
     stdin.on("data", input);
     stdin.resume();
     redraw();
@@ -306,7 +311,7 @@ export async function runSession(ui, wasm, {
         try { stdin.setRawMode(wasRaw); }
         finally {
           if (!stdout.destroyed && stdout.writable) {
-            const reset=modes(mouse,focus,false);
+            const reset=modes(motion,focus,false);
             if (!output) stdout.write(reset);
             else {
               // A stalled receiver may have only part of an image sequence.

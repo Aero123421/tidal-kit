@@ -191,6 +191,8 @@ test("event-driven session coalesces redraws, respects backpressure and restores
   assert.equal(draws, 1);
   assert.ok(stdin.isRaw);
   assert.ok(stdout.output[0].includes("\x1b[?1004h"));
+  assert.ok(stdout.output[0].includes("\x1b[?1006h\x1b[?1002h"));
+  assert.ok(!stdout.output[0].includes("1003"));
   stdout.writableNeedDrain = true;
   stdout.columns = 32;
   stdout.emit("resize");
@@ -210,6 +212,50 @@ test("event-driven session coalesces redraws, respects backpressure and restores
   assert.equal(stdin.readableFlowing, false);
   assert.equal(host.eventNames().length + stdout.eventNames().length + stdin.eventNames().length, 0);
   assert.ok(stdout.output.at(-1).includes("\x1b[?1049l"));
+  assert.ok(stdout.output.at(-1).includes("\x1b[?1002l\x1b[?1006l"));
+});
+
+test("hover is opt-in and preserves event order while output is blocked", async t => {
+  const ui = await screen(t);
+  const host = terminal(), wasm = await core();
+  const { stdin, stdout } = host;
+  const events = [];
+  let draws = 0;
+  const options = {
+    hover: true,
+    draw() { draws++; },
+    onEvent(event) {
+      if (event.text === "q") throw Error("event failed");
+      events.push(event);
+    },
+  };
+  await assert.rejects(runSession(ui, wasm, options, host), /requires mouse/);
+  await assert.rejects(runSession(ui, wasm, { ...options, mouse: true, hover: 1 }, host), TypeError);
+  assert.deepEqual(stdout.output, []);
+  assert.equal(stdin.isRaw, undefined);
+  const session = runSession(ui, wasm, { ...options, mouse: true }, host);
+  await tick();
+  assert.ok(stdout.output[0].includes("\x1b[?1006h\x1b[?1003h"));
+  assert.doesNotMatch(stdout.output[0], /1002|1016/);
+  stdout.writableNeedDrain = true;
+  stdin.emit("data", Buffer.from("\x1b[<39;7;"));
+  stdin.emit("data", Buffer.from("4M" + "\x1b[<35;3;2M".repeat(512) +
+    "\x1b[<0;3;2M\x1b[<32;4;4M\x1b[<0;5;5m海"));
+  assert.deepEqual(events[0], { type: "mouse", kind: "move", button: "none",
+    x: 6, y: 3, shift: true, alt: false, ctrl: false });
+  assert.equal(events.length, 517);
+  assert.deepEqual(events.slice(-5).map(e => e.kind ?? e.text), ["move", "press", "move", "release", "海"]);
+  assert.equal(events.at(-3).button, "left");
+  assert.equal(draws, 1);
+  stdout.writableNeedDrain = false;
+  stdout.emit("drain");
+  await tick();
+  assert.equal(draws, 2);
+  stdin.emit("data", Buffer.from("q"));
+  await assert.rejects(session, /event failed/);
+  assert.ok(stdout.output.at(-1).includes("\x1b[?1003l\x1b[?1006l"));
+  assert.doesNotMatch(stdout.output.at(-1), /1002|1016/);
+  assert.equal(stdin.isRaw, false);
 });
 
 test("handler failure rejects and restores the previous raw state", async t => {

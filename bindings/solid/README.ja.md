@@ -51,6 +51,10 @@ await render(({ onInput, stop, size }) => {
 
 既定の `fps` は 0 で、定期描画は行いません。時間で変化する画面には `{ fps: 24, focus: true }` を指定し、描画関数内で `frame().time` を読み取れます。デモは別の例として、effect で再生中だけ動くタイマーを作成し、停止時と終了時に解除します。
 
+`render` に `{ mouse: true, hover: true }` を渡すと、ボタンを押さずに動かしたときもセル座標が届きます（`kind: "move"`、`button: "none"`）。次の描画直前に最後のホバーだけを処理します。途中でキーやクリックなど別の入力が来たら、保留中のホバーを破棄してそちらを先に処理します。独自ループの `root.dispatch` は毎回すぐに処理します。
+
+更新後のツリーを描画するまでは、未表示のボタンを誤って操作しないよう、フォーカス中の入力を抑止することがあります。連続入力には `tidal-kit/line-editor` の `LineEditor` を一つ作り、同じ ID の `view` で使い続けてください。確定時に `editor.value` をアプリの状態に反映できます。
+
 端末を使う `render` には `signal: controller.signal` を渡せます。`AbortController` の abort で終了を要求し、終了処理が完了するまで render を await します。開始時にすでに中止されていればマウントしません。貼り付け終了通知が欠けたときに、500 ms 以上入力が途切れた後の単独の Ctrl+C で終了するには `interruptPaste: true` を指定します。既定は false です。
 
 ## 自作のビューと画像付きセッション

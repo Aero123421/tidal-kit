@@ -251,8 +251,10 @@ export interface KeyEvent extends Modifiers {
 }
 export interface MouseEvent extends Modifiers {
   type: "mouse";
+  /** Unpressed hover events have kind "move" and button "none". */
   kind: "press" | "release" | "move";
   button: "left" | "middle" | "right" | "none" | "wheel_up" | "wheel_down" | "wheel_left" | "wheel_right";
+  /** Absolute zero-based terminal cell coordinates. */
   x: number;
   y: number;
 }
@@ -303,7 +305,10 @@ export interface AppOptions {
   terminalOutput?: "auto" | "stream";
   /** Skip periodic animation frames while this returns false. */
   animating?(): boolean;
+  /** Request mouse buttons, wheel and drags. */
   mouse?: boolean;
+  /** Also request unpressed motion. Requires mouse: true. Default false. */
+  hover?: boolean;
   focus?: boolean;
   /** Limit retained bytes per paste. Default 65536, maximum 1 MiB. */
   maxPasteBytes?: number;

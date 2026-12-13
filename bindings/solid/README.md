@@ -53,6 +53,10 @@ await render(({ onInput, stop, size }) => {
 
 Rendering is event-driven by default. For animation, pass `{ fps: 24, focus: true }` and read `frame().time` inside the returned function. The packaged demo uses an effect to run a timer only during playback while focused.
 
+Pass `{ mouse: true, hover: true }` to `render` to request unpressed motion in terminal cells (`kind: "move"`, `button: "none"`). Only the latest hover reaches the next draw. Any intervening event, including a key or click, discards the pending hover and is dispatched immediately. In a custom loop, `root.dispatch` stays immediate.
+
+After a reactive change, input to focused controls can be suppressed until the next paint to prevent actions on unseen replacements. For fast typing, keep one `LineEditor` from `tidal-kit/line-editor` in a `view` with a stable ID. Commit `editor.value` to application state on submit.
+
 The app owns the terminal until `await render(...)` finishes. Save other stdout writes until then. For cancellation, pass `signal: controller.signal` and call `controller.abort()`. When a terminal omits a bracketed paste terminator, `interruptPaste: true` lets a standalone Ctrl+C stop the app after at least 500 ms of input silence.
 
 For an RGB24 image signal, return `view((ui, bounds) => ui.drawRGB(width, height, rgb(), bounds))`. The source dimensions are in pixels and the layout supplies terminal cell bounds. Updating the signal with a new byte array schedules a repaint.

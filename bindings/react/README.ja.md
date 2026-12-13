@@ -85,6 +85,10 @@ await App.render(<Panel />, { mouse: true, focus: true });
 
 自動描画は fps を省略すると useFrame または Spinner の購読中だけ最大 24 fps を目標にします。fps に 0 を設定するとイベント駆動になります。明示できる上限は 240 です。端末からのフォーカス通知を受け取る場合は focus を有効にします。
 
+`render` に `{ mouse: true, hover: true }` を渡すと、ボタンを押さずに動かしたときもセル座標が届きます（`kind: "move"`、`button: "none"`）。次の描画直前に最後のホバーだけを処理します。途中でキーやクリックなど別の入力が来たら、保留中のホバーを破棄してそちらを先に処理します。独自ループの `root.dispatch` は毎回すぐに処理します。
+
+更新後のツリーを描画するまでは、未表示のボタンを誤って操作しないよう、フォーカス中の入力を抑止することがあります。連続入力には `tidal-kit/line-editor` の `LineEditor` を一つ作り、同じ ID の `View` で使い続けてください。確定時に `editor.value` をアプリの状態に反映できます。
+
 端末を使う `render` には `signal: controller.signal` を渡せます。`AbortController` の abort で終了を要求し、終了処理が完了するまで render を await します。開始時にすでに中止されていればマウントしません。貼り付け終了通知が欠けたときに、500 ms 以上入力が途切れた後の単独の Ctrl+C で終了するには `interruptPaste: true` を指定します。既定は false です。
 
 ## 自作のビューと画像付きセッション
