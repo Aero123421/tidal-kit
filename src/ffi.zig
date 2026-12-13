@@ -511,6 +511,7 @@ var active_session = std.atomic.Value(bool).init(false);
 var terminal_frame: u64 = 0;
 var draw_ticket: u64 = 0;
 comptime {
+    _ = @import("split_ffi.zig");
     if (!builtin.target.cpu.arch.isWasm()) {
         _ = @import("native_widgets.zig");
         _ = @import("native_focus.zig");

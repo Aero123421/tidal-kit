@@ -128,15 +128,38 @@ uint32_t tidal_parser_size(void);
 uint32_t tidal_parser_reset(void *storage);
 uint32_t tidal_parser_step(void *storage, uint32_t byte_or_action, uint32_t *out);
 
+typedef struct tidal_rect { uint32_t x, y, w, h; } tidal_rect;
+enum tidal_axis { TIDAL_COLUMNS = 0, TIDAL_ROWS = 1 };
+/* Resizable pair of panes. Zero-initialize once per divider. No allocation.
+ * position is the preferred first share in basis points (1..9999), or 0
+ * for initial_percent. Save and restore this value only, in a fresh zeroed
+ * state. Treat dragging (0/1) as read-only and leave reserved untouched.
+ * Layout writes three disjoint absolute rectangles in first, divider, second
+ * order. Both endpoints of area must fit the 8192 by 8192 coordinate space.
+ * Both minima are 1..8192. initial_percent is 1..99. If both panes and a
+ * one-cell divider cannot fit, narrow selects the only visible pane.
+ * A change of area or options cancels a drag. Use an empty area to hide.
+ * Returns 1 on success, 0 on invalid arguments. Input, state and output
+ * must not overlap. No pointer is retained. */
+enum tidal_narrow_pane { TIDAL_KEEP_FIRST = 0, TIDAL_KEEP_SECOND = 1 };
+typedef struct tidal_split { uint32_t position, dragging, reserved[10]; } tidal_split;
+uint32_t tidal_split_layout(tidal_split *split, const tidal_rect *area, uint32_t axis,
+                            uint32_t min_first, uint32_t min_second, uint32_t initial_percent,
+                            uint32_t narrow, tidal_rect out[3]);
+/* Use the six little-endian parser words. Returns 1 if consumed (redraw),
+ * 0 if ignored and UINT32_MAX on invalid arguments. focused=1 enables keys
+ * along the axis, Shift to step by five, Home/End for limits, Enter to reset.
+ * Forward the left drag and release outside the divider too. Esc cancels.
+ * Middle press resets. Focus loss and paste begin cancel without consuming. */
+uint32_t tidal_split_event(tidal_split *split, const uint32_t event[6], uint32_t focused);
+
 #if !defined(__wasm__)
 /* Native cell components. Rectangles use absolute, zero-based cells and are
  * clipped to the surface. Structures use native uint32_t, events remain the
  * six little-endian words emitted by tidal_parser_step. Theme colors use
  * 0xRRGGBB. Pass NULL for the default theme. No pointers are retained. */
-typedef struct tidal_rect { uint32_t x, y, w, h; } tidal_rect;
 typedef struct tidal_track { uint32_t kind, value; } tidal_track;
 typedef struct tidal_theme { uint32_t bg, fg, muted, edge, accent, selected; } tidal_theme;
-enum tidal_axis { TIDAL_COLUMNS = 0, TIDAL_ROWS = 1 };
 enum tidal_track_kind { TIDAL_FIXED = 0, TIDAL_PERCENT = 1, TIDAL_FLEX = 2 };
 enum tidal_alignment { TIDAL_LEFT = 0, TIDAL_CENTER = 1, TIDAL_RIGHT = 2 };
 /* Focus routing for native controls. One owner, capacity 1..1024. Create

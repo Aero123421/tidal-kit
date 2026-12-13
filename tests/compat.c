@@ -91,6 +91,15 @@ typedef tidal_pixels_ctx *Pixels;
 typedef const uint8_t *Bytes;
 typedef const char *Text;
 
+VALUE(TIDAL_COLUMNS, 0);
+VALUE(TIDAL_ROWS, 1);
+VALUE(TIDAL_KEEP_FIRST, 0);
+VALUE(TIDAL_KEEP_SECOND, 1);
+VALUE(sizeof(tidal_rect), 16);
+VALUE(sizeof(tidal_split), 48);
+API(tidal_split_layout, U, tidal_split *, const tidal_rect *, U, U, U, U, U, tidal_rect [3]);
+API(tidal_split_event, U, tidal_split *, const U [6], U);
+
 #if !defined(__wasm__)
 VALUE(TIDAL_DONE, 0);
 VALUE(TIDAL_EVENT, 1);
@@ -98,8 +107,6 @@ VALUE(TIDAL_TICK, 2);
 VALUE(TIDAL_DRAW, 3);
 VALUE(TIDAL_CONTROLLING_TTY, 1);
 #define NATIVE_API API
-VALUE(TIDAL_COLUMNS, 0);
-VALUE(TIDAL_ROWS, 1);
 VALUE(TIDAL_FIXED, 0);
 VALUE(TIDAL_PERCENT, 1);
 VALUE(TIDAL_FLEX, 2);
@@ -115,7 +122,6 @@ VALUE(TIDAL_EDIT_IGNORED, 0);
 VALUE(TIDAL_EDIT_MOVED, 1);
 VALUE(TIDAL_EDIT_EDITED, 2);
 VALUE(TIDAL_EDIT_REJECTED, 3);
-VALUE(sizeof(tidal_rect), 16);
 VALUE(sizeof(tidal_track), 8);
 VALUE(sizeof(tidal_theme), 24);
 typedef const tidal_rect *Area;

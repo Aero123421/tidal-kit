@@ -31,8 +31,10 @@ test {
 pub const app = @import("app.zig");
 pub const run = app.run;
 pub const layout = @import("layout.zig");
+pub const Split = @import("split.zig");
 test {
     _ = layout;
+    _ = Split;
     _ = @import("ffi.zig");
 }
 pub const motion = @import("motion.zig");
