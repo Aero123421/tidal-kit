@@ -185,7 +185,7 @@ the app may print a completed digest before it recognizes a lone Esc.
 	if err != nil || !info.Mode().IsRegular() {
 		return "", errors.New("redirect a regular file to stdin")
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	defer stop()
 	return run(ctx, os.Stdin, false)
 }

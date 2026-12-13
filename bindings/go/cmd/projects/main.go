@@ -389,7 +389,8 @@ func run(snapshot bool) error {
 		_, err = fmt.Print(text)
 		return err
 	}
-	if err := ui.Run(app, ui.Options{Mouse: true}); err != nil {
+	term := ui.TerminalOptions{ControllingTTY: !ui.StandardTTY()}
+	if err := ui.RunCLI(app, ui.Options{Mouse: true, Terminal: term}); err != nil {
 		return err
 	}
 	if app.err != nil {

@@ -254,7 +254,7 @@ func run(args []string, stdin *os.File) (string, error) {
 		}
 		return screen.Snapshot()
 	}
-	if err := ui.Run(app, options); err != nil {
+	if err := ui.RunCLI(app, options); err != nil {
 		return "", err
 	}
 	if app.choice == "" {

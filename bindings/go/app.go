@@ -4,6 +4,21 @@ package tidal
 
 /*
 #include <tidal.h>
+
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+static int tidal_go_standard_tty(void) {
+    DWORD mode;
+    return GetConsoleMode(GetStdHandle(STD_INPUT_HANDLE), &mode) &&
+           GetConsoleMode(GetStdHandle(STD_OUTPUT_HANDLE), &mode);
+}
+#else
+#include <unistd.h>
+static int tidal_go_standard_tty(void) {
+    return isatty(STDIN_FILENO) && isatty(STDOUT_FILENO);
+}
+#endif
 */
 import "C"
 
@@ -11,9 +26,12 @@ import (
 	"context"
 	"errors"
 	"math"
+	"os"
+	"os/signal"
 	"runtime"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"time"
 	"unicode/utf8"
 	"unsafe"
@@ -127,6 +145,12 @@ func (m mouseInput) dispatch(app App, e Event, p MousePixels) Action {
 	}
 	return app.Event(e)
 }
+
+// StandardTTY reports whether both standard input and standard output are
+// terminals. It does not check foreground ownership or open a session.
+// To keep a prompt separate from redirected streams, use
+// TerminalOptions{ControllingTTY: !StandardTTY()}.
+func StandardTTY() bool { return C.tidal_go_standard_tty() != 0 }
 
 // TerminalOptions selects how a session uses the terminal. The zero value
 // requires interactive stdin and stdout. TestScreen can emulate all modes.
@@ -261,6 +285,17 @@ func (b *wakeBridge) forward(cancel, wake <-chan struct{}) {
 // process signal handlers.
 func Run(app App, options Options) error {
 	return RunContext(context.Background(), app, options)
+}
+
+// RunCLI runs a standalone command with scoped process signal handling.
+// It calls RunContext with a context cancelled on interrupt, SIGTERM or
+// SIGHUP. Typed Ctrl+C keeps the app's ordinary quit or shortcut behavior.
+// Signal notification stops before return, including on setup errors.
+// If the host already manages signals or cancellation, use RunContext.
+func RunCLI(app App, options Options) error {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+	defer stop()
+	return RunContext(ctx, app, options)
 }
 
 // RunContext is Run with cancellation. It returns ctx.Err() on cancellation,

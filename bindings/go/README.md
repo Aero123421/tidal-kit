@@ -1,6 +1,6 @@
 # Tidal Kit for Go
 
-Use [`tidal.Pick`](app.go) to add a searchable prompt to a CLI. For a full app, implement `tidal.App` and let `tidal.Run` handle the terminal. Go dependencies are limited to the standard library. The binding calls a native runtime through cgo.
+Use [`tidal.Pick`](app.go) to add a searchable prompt to a CLI. For a standalone command, implement `tidal.App` and use [`tidal.RunCLI`](#restore-the-terminal-on-shutdown). Go dependencies are limited to the standard library. The binding calls a native runtime through cgo.
 
 Use Go 1.20+, `CGO_ENABLED=1` and a C compiler for your target. Keep the Go package, headers and native libraries from the same 2.0.0 SDK. Prebuilt packages cover Linux x86-64, a Linux ARM64 preview tested under QEMU and cross-built previews for macOS ARM64 and Windows x64. Neither the standalone Go package nor the full SDK ZIP requires Zig. From a source checkout, build the static archive at the root with Zig 0.14.1 and `zig build native-static -Doptimize=ReleaseSafe`.
 
@@ -37,7 +37,7 @@ Remove `--snapshot` to use the terminal. To start from another template, replace
 | `jobs` | Press End to reach job 100,000. Enter prints its ID. | `--snapshot` or `--tsv --snapshot < queue.tsv` |
 | `compose` | Enter adds a line. Ctrl+S prints the draft. | `--snapshot` |
 
-Jobs takes tab-separated ID, name and status fields without a header. Try `printf 'ci-42\tBuild API\trunning\n' | go run . --tsv --snapshot` in the generated Jobs app. Interactive Jobs and Compose use the controlling terminal so you can redirect stdout, including on Windows with an attached console.
+Jobs takes tab-separated ID, name and status fields without a header. Try `printf 'ci-42\tBuild API\trunning\n' | go run . --tsv --snapshot` in the generated Jobs app. Interactive Jobs and Compose use the controlling terminal so you can redirect stdout, including on Windows with an attached console. Projects and Pick use the controlling terminal when input or output is redirected.
 
 ## Windows x64 preview
 
@@ -166,6 +166,33 @@ toggles a row, and Shift+Up or Shift+Down extends the range. Use
 read `indices, err := picker.Checked()`.
 `Selected()` tracks the preview row separately. `Reset()` clears all checks.
 
+## Restore the terminal on shutdown
+
+Use `tidal.RunCLI(app, opts)` in a standalone command. It calls
+`RunContext` with a context that Go cancels on interrupt, SIGTERM or
+SIGHUP where supported. A signal interrupts an input wait and lets the
+app restore the terminal before returning an error matching
+`context.Canceled`. Typed Ctrl+C in the prompt still uses the app's
+[Ctrl+C policy](#handle-ctrlc-in-your-app). If your host already handles
+signals, pass its context to `RunContext`. Plain `Run` and `RunContext`
+install no signal handlers.
+
+For example, [Projects](cmd/projects/main.go) can write a selection to a pipe.
+
+```go
+term := tidal.TerminalOptions{ControllingTTY: !tidal.StandardTTY()}
+if err := tidal.RunCLI(app, tidal.Options{Mouse: true, Terminal: term}); err != nil {
+    return err
+}
+// Now write the result to stdout.
+```
+
+`StandardTTY()` checks whether both stdin and stdout are terminals.
+It does not check foreground ownership. With `ControllingTTY: true` the
+UI uses `/dev/tty` or the attached Windows console. If your command should
+run unattended when redirected, use the same check to choose a headless
+path instead. Keep the UI out of pipelines and report errors after return.
+
 ## Cancel a prompt during shutdown
 
 Use `PickContext` with your CLI's context or a deadline. For a command
@@ -174,7 +201,7 @@ that handles process signals, use `context`, `os`, `os/signal` and
 
 ```go
 func choose(labels []string) (string, bool, error) {
-    ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+    ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
     defer stop()
     term := tidal.TerminalOptions{ControllingTTY: true}
     i, ok, err := tidal.PickContext(ctx, labels, term)
@@ -187,8 +214,10 @@ The index refers to the original slice. Esc, Ctrl+C typed in the prompt
 and EOF return `ok=false` with a nil error. Context cancellation interrupts
 an input wait and returns `ok=false` with `ctx.Err()`. Use `errors.Is` because
 terminal cleanup can also fail. An in-progress frame write must finish on
-its own. The package installs no process signal handlers. `Pick` and
-`PickWithOptions` use a background context.
+its own. The picker installs no process signal handlers. `Pick` and
+`PickWithOptions` use a background context. Keep `defer stop()` inside
+the prompt helper so notification ends before the caller prints results.
+Otherwise a process blocked writing to a slow pipe may ignore Ctrl+C.
 
 `Run` and `Pick` use `tidal.TerminalMode()`. A nonempty `NO_COLOR` or `TERM=dumb` selects monochrome. Truecolor hints and Windows Terminal take priority over a `-256color` suffix. Offscreen surfaces start in RGB. Use `s.SetMode(tidal.TerminalMode())` to preview the terminal palette.
 
@@ -199,7 +228,7 @@ add `func (m *model) QuitOnCtrlC() bool { return false }`. Then handle
 `e.Kind == tidal.Key && e.Code == tidal.Char && e.Rune == 'c' && e.Mods == tidal.Ctrl`
 in `Event`. Keep another exit key such as Esc.
 
-`Run`, `RunContext` and `NewTestScreen` read the setting once per session.
+`Run`, `RunCLI`, `RunContext` and `NewTestScreen` read the setting once per session.
 A bracketed paste still delivers byte 3 as `PasteByte`. Context cancellation,
 process signals and the standalone `Pick` prompt are unaffected.
 

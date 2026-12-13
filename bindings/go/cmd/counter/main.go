@@ -39,7 +39,7 @@ func (c *counter) Draw(ui *tidal.Surface) error {
 }
 
 func main() {
-	if err := tidal.Run(&counter{}, tidal.Options{Mouse: true}); err != nil {
+	if err := tidal.RunCLI(&counter{}, tidal.Options{Mouse: true}); err != nil {
 		log.Fatal(err)
 	}
 }

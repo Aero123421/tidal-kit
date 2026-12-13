@@ -61,29 +61,34 @@ func choose(args []string) error {
 		input = rest
 	}
 
+	indices, err := prompt(labels, multi)
+	if err != nil {
+		return err
+	}
+	for _, i := range indices {
+		if _, err := fmt.Println(labels[i]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Stop handling signals before writing results to a possibly blocked pipe.
+func prompt(labels []string, multi bool) ([]uint32, error) {
 	term := tidal.TerminalOptions{ControllingTTY: true}
 	if runtime.GOOS != "windows" {
 		term.InlineRows = 6
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	defer stop()
 	if multi {
-		indices, err := tidal.PickManyContext(ctx, labels, term)
-		if err != nil {
-			return err
-		}
-		for _, i := range indices {
-			if _, err := fmt.Println(labels[i]); err != nil {
-				return err
-			}
-		}
-		return nil
+		return tidal.PickManyContext(ctx, labels, term)
 	}
 	i, ok, err := tidal.PickContext(ctx, labels, term)
-	if err == nil && ok {
-		_, err = fmt.Println(labels[i])
+	if err != nil || !ok {
+		return nil, err
 	}
-	return err
+	return []uint32{uint32(i)}, nil
 }
 
 func main() {

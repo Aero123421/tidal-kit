@@ -309,7 +309,7 @@ func run() error {
 		return c.snapshot(os.Stdout)
 	}
 	if *path == "" && !*kitty {
-		return tidal.Run(&c, tidal.Options{})
+		return tidal.RunCLI(&c, tidal.Options{})
 	}
 
 	if err := c.paintExport(); err != nil {
