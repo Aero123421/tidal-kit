@@ -105,6 +105,55 @@ python3 bindings/python/preview.py -i --images=cells
 - 再描画のたびに画像を含む画面全体を描きます。重ならない画像を 8 枚まで高解像度で表示できます。画像に後から文字やメニューを重ねた場合、その画像はセル描画になり、手前の内容が見えます。上限を超えた分もセル描画です。プレビューでは **m** で mono を選ぶと、画像対応端末でも ASCII 表示を確認できます。
 - 描画に必要なデータは呼び出し中にコピーします。次の描画から外れた画像は自動で削除し、終了時に残りの画像を消します。`ui.snapshot()` と `ui.render()` はそのフレームの未表示画像をセルに変換し、Kitty コマンドを出力しません。対話中の表示は `App` に任せてください。
 
+## 候補を絞り込み、下書きを編集する
+
+端末で [snippets.py](../bindings/python/snippets.py) を実行します。文字を入力して候補を絞り込み、矢印キーまたはクリックで選んで **Enter** でカーソル位置に挿入します。**Tab** で入力先を切り替え、**Ctrl+S** で端末を復元してから下書きを出力します。**Esc** でキャンセルします。ファイルへの保存や外部への送信はありません。標準入力か標準出力をリダイレクトした場合はプレーンテキストのプレビューを出力します。
+
+```sh
+python3 bindings/python/snippets.py
+python3 bindings/python/snippets.py --snapshot --filter 日本
+```
+
+ネイティブの部品は `with` で管理します。`control.draw(ui, x, y, width, height)` は画面上の絶対セル座標を使います。領域を省略すると画面全体に描きます。配色は `theme=Theme(accent=0x66D9CF)` のように変更できます。入力はフォーカスのある部品の `control.handle(event)` に渡します。画面と部品は同じスレッドで、同じ共有ライブラリを使ってください。
+
+| 部品 | 使い方 |
+| --- | --- |
+| `Picker(labels)` | 最大 131,072 件、区切りを含め 16 MiB 以内の候補をコピーします。`count` は一致した件数、`selected` は元の配列の 0 始まりの位置です。同じラベルも区別できます。該当なしは `None` です。 |
+| `CommandPalette(commands)` | `Command("開く", shortcut="Ctrl+O", aliases=("load",))` のように登録します。`disabled` に理由を指定すると検索はできますが選択を確定できません。最大 8,192 件、別名は合計 65,536 件、全体で 1 MiB 以内です。 |
+| `TextArea(text="", max_bytes=65536)` | 複数行の編集、選択、取り消しに対応します。`text` への代入は履歴を初期化します。`insert(value)` は選択範囲を 1 回の操作で置き換えます。`state.row` は行番号、`state.column` は表示セル単位の列番号で、どちらも 0 始まりです。`state.selection_start` から `state.selection_end` の直前までが UTF-8 のバイト単位の選択範囲です。 |
+| `VirtualList(length)` | 1 行 1 件で、元のデータを保持しません。`rows.draw(ui, lambda i: f"Job {i}")` は表示する行だけのラベルを要求します。`rows.visible` は Python の range、`rows.handle(event)` は選択が動いたかどうかを返します。並べ替えや件数変更の後は `set_length(n)` を呼んで再描画します。 |
+
+検索部品では `Choice.CHOSEN` を確認してから `selected` に対応する処理を実行します。検索語は UTF-8 で 1,024 バイト以内です。`Choice.REJECTED` の場合は再描画し、検索語の編集、選択の移動、初期化のいずれかを行ってから確定します。`TextArea.handle` の戻り値は `Edit.EDITED`、`MOVED`、`IGNORED`、`REJECTED` です。途中で切れた貼り付けや拒否された編集は文書を変更しません。文書の上限は 1 MiB です。入力先ではない Picker や TextArea には描画時に `focused=False` を渡します。
+
+### 同じコールバックを端末なしで試す
+
+`TestScreen` は作成時に 1 回描画します。同じ `draw` と `on_event` を実際の端末の `app.run` に渡せます。
+
+```python
+from tidal import Action, Choice, KeyEvent, Picker, TestScreen
+
+with Picker(["Tokyo", "京都", "大阪"]) as cities:
+    def draw(ui):
+        cities.draw(ui)
+
+    def on_event(event):
+        result = cities.handle(event)
+        if result in (Choice.CHOSEN, Choice.CANCELLED):
+            return Action.QUIT
+        if result is not Choice.IGNORED:
+            return Action.REDRAW
+
+    with TestScreen(8, 2, draw, on_event) as scene:
+        scene.feed("京".encode())
+        scene.assert_snapshot("京      \n> 京都  ")
+        assert cities.count == 1
+        assert cities.selected == 1
+        scene.send(KeyEvent("enter"))
+        assert scene.done
+```
+
+`feed(bytes)` は VT デコーダを使い、分割されたキーや貼り付けの続きを次の呼び出しまで保持し、入力ごとに再描画をまとめます。単独の Esc は `timeout()` で確定し、イベントを直接渡す場合は `send(event)` を使います。`resize(width, height)` は画面を再描画します。`on_tick=update` を渡して `tick()` を呼ぶと、フォーカス中の定期更新を手動で試せます。`snapshot()` は行末の空白を残し、`assert_snapshot()` は不一致を行単位の差分で示します。`render()` では ANSI のバイト列も確認できます。いずれも端末を開きません。
+
 ## 画像と文字を同じ画面に描く
 
 [preview.py](../bindings/python/preview.py) は潮位のサンプルグラフを描きます。ファイル名を指定すると、代わりに PNG を読み込みます。既定ではプレーンテキストを出力します。カラー端末では `--ansi`、画像の保存には `--ppm` を使えます。

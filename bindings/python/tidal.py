@@ -17,11 +17,14 @@ from dataclasses import dataclass
 from enum import Enum, IntFlag, IntEnum
 from functools import lru_cache
 from pathlib import Path
+from types import SimpleNamespace
 
 __version__ = "2.0.0"
 __all__ = ["Tidal", "Attr", "Mode", "Batch", "Decoder",
            "KeyEvent", "MouseEvent", "FocusEvent", "PasteEvent",
-           "PixelSurface", "PngError", "PngStatus", "App", "Action"]
+           "PixelSurface", "PngError", "PngStatus", "App", "Action",
+           "TextArea", "TextAreaState", "Edit", "Picker", "Choice", "Command",
+           "CommandPalette", "VirtualList", "Theme", "TestScreen"]
 
 _BG, _FG, _ACCENT = 0x0B0E18, 0xF2F1FC, 0x69E1E5
 _MAX = 1 << 20
@@ -922,6 +925,19 @@ class Action(Enum):
     QUIT = 2
 
 
+def _action(value):
+    if value is None:
+        return Action.IGNORE
+    if not isinstance(value, Action):
+        raise TypeError("Expected an Action or None from event or tick callback")
+    return value
+
+
+def _paint(draw, ui):
+    if draw(ui) is not None:
+        raise TypeError("draw must return None")
+
+
 @lru_cache(maxsize=4)
 def _app_api(lib):
     """Bind only on entry, using the exact library that owns the screen."""
@@ -1084,8 +1100,7 @@ class App:
                 if self._images and not self._lib.tidal_app_images(
                         self._session, self._ui._ctx, self._images):
                     raise OSError("Tidal could not prepare image placement")
-                if draw(self._ui) is not None:
-                    raise TypeError("draw must return None")
+                _paint(draw, self._ui)
                 if self._stopped:
                     return
                 if not self._lib.tidal_app_present(self._session, self._ui._ctx):
@@ -1095,9 +1110,519 @@ class App:
                 continue
             else:
                 raise OSError("Tidal terminal poll failed")
+            action = _action(action)
             if action is Action.QUIT:
                 return
+            redraw = int(action is Action.REDRAW)
+
+
+# Native controls share the same absolute cell geometry and event format.
+@dataclass(frozen=True)
+class Theme:
+    bg: int = _BG
+    fg: int = _FG
+    muted: int = 0x959FBC
+    edge: int = 0x303A55
+    accent: int = _ACCENT
+    selected: int = 0x24223D
+
+
+def _area(ui, x, y, width, height):
+    if not isinstance(ui, Tidal):
+        raise TypeError("Expected a Tidal screen")
+    ui._ctx
+    x, y = _uint(x), _uint(y)
+    w, h = max(0, ui.width - x), max(0, ui.height - y)
+    if width is not None:
+        w = min(w, _uint(width))
+    if height is not None:
+        h = min(h, _uint(height))
+    return x, y, w, h
+
+
+def _flag(value):
+    if type(value) is not bool:
+        raise TypeError("Expected a bool")
+    return int(value)
+
+
+def _event_words(event):
+    if isinstance(event, FocusEvent):
+        return _EVENT.pack(3, 0, _flag(event.focused), 0, 0, 0)
+    if not isinstance(event, (KeyEvent, MouseEvent)):
+        raise TypeError("Expected a Tidal input event")
+    mods = _flag(event.ctrl) | (_flag(event.alt) << 1) | (_flag(event.shift) << 2)
+    if isinstance(event, KeyEvent):
+        code = _KEYS.index(event.code)
+        if code and event.text != "":
+            raise ValueError("Only char events carry text")
+        return _EVENT.pack(1, code, 0 if code else _scalar(event.text), mods, 0, 0)
+    return _EVENT.pack(2, _BUTTONS.index(event.button), _MOUSE_KINDS.index(event.kind),
+                       mods, _uint(event.x), _uint(event.y))
+
+
+@lru_cache(maxsize=12)
+def _widget_api(lib, kind):
+    api = SimpleNamespace()
+    u, p, b = C.c_uint32, C.c_void_p, C.c_char_p
+
+    def bind(name, result, *args):
+        try:
+            fn = getattr(lib, f"tidal_{kind}_{name}")
+        except AttributeError as err:
+            raise RuntimeError(f"Rebuild Tidal for {kind}") from err
+        fn.argtypes, fn.restype = args, result
+        setattr(api, name, fn)
+
+    bind("destroy", None, p)
+    bind("event", u, p, p)
+    if kind == "palette":
+        bind("draw", u, p, p, p, p)
+    else:
+        bind("draw", u, p, p, p, u, p)
+    if kind == "textarea":
+        bind("create", p, b, u, u)
+        bind("set", u, p, b, u)
+        bind("insert", u, p, b, u)
+        bind("text", u, p, p, u)
+        bind("state", u, p, p)
+    else:
+        bind("create", p, b, u)
+        bind("reset", None, p)
+        bind("query", u, p, p, u)
+        bind("selected", u, p)
+        bind("count", u, p)
+    return api
+
+
+class _Widget:
+    def _open(self, library, kind, data, *args):
+        self._owner = threading.current_thread()
+        self._lib = _library(library)
+        self._api = _widget_api(self._lib, kind)
+        self._handle = self._api.create(data, len(data), *args)
+        if not self._handle:
+            raise ValueError(f"Cannot create {kind}: invalid input or insufficient memory")
+        self._cleanup = weakref.finalize(self, self._api.destroy, self._handle)
+
+    @property
+    def _ctx(self):
+        if threading.current_thread() is not self._owner:
+            raise RuntimeError("Use this widget only on its creating thread")
+        if not self._cleanup.alive:
+            raise RuntimeError("Widget is closed")
+        return self._handle
+
+    def __reduce_ex__(self, protocol):
+        raise TypeError("Native widgets cannot be copied or serialized")
+
+    def __enter__(self):
+        self._ctx
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+
+    def close(self):
+        if self._cleanup.alive:
+            self._ctx
+            self._cleanup()
+
+    def _read(self, fn):
+        n = fn(self._ctx, None, 0)
+        if n > _MAX:
+            raise RuntimeError("Invalid widget text length")
+        if not n:
+            return ""
+        buf = C.create_string_buffer(n)
+        if fn(self._ctx, buf, n) != n:
+            raise RuntimeError("Widget changed while reading")
+        return buf.raw.decode("utf-8")
+
+    def _draw(self, ui, area, theme, *flags):
+        if self._lib._handle != ui._lib._handle:
+            raise ValueError("Widget and screen must use the same native library")
+        colors = None
+        if theme is not None:
+            if not isinstance(theme, Theme):
+                raise TypeError("Expected a Theme")
+            colors = (C.c_uint32 * 6)(_rgb(theme.bg), _rgb(theme.fg), _rgb(theme.muted),
+                                      _rgb(theme.edge), _rgb(theme.accent), _rgb(theme.selected))
+        rect = (C.c_uint32 * 4)(*area)
+        if not self._api.draw(self._ctx, ui._ctx, rect, *flags, colors):
+            raise RuntimeError("Widget drawing failed")
+
+    def _dispatch(self, words):
+        result = self._api.event(self._ctx, words)
+        if result == 0xFFFFFFFF:
+            raise RuntimeError("Widget input failed")
+        return result
+
+
+class Edit(Enum):
+    IGNORED = 0
+    MOVED = 1
+    EDITED = 2
+    REJECTED = 3
+
+
+@dataclass(frozen=True)
+class TextAreaState:
+    """Zero-based row and cell column. Selection is a half-open UTF-8 byte range."""
+    row: int
+    column: int
+    line_count: int
+    selection_start: int
+    selection_end: int
+
+
+class TextArea(_Widget):
+    """Bounded multiline editor with selection, undo and a private clipboard."""
+
+    def __init__(self, text="", *, max_bytes=65536, library=None):
+        if not _uint(max_bytes, _MAX):
+            raise ValueError("A text area needs at least one byte")
+        self._open(library, "textarea", _encode(text), max_bytes)
+
+    @property
+    def text(self) -> str:
+        return self._read(self._api.text)
+
+    @text.setter
+    def text(self, value):
+        """Replace the document and clear edit history."""
+        data = _encode(value)
+        if not self._api.set(self._ctx, data, len(data)):
+            raise ValueError("Text area rejected the document")
+
+    @property
+    def state(self) -> TextAreaState:
+        words = (C.c_uint32 * 5)()
+        if not self._api.state(self._ctx, words):
+            raise RuntimeError("Cannot read editor state")
+        return TextAreaState(*words)
+
+    def insert(self, value):
+        """Replace the selection as one undoable operation."""
+        data = _encode(value)
+        if not self._api.insert(self._ctx, data, len(data)):
+            raise ValueError("Text area rejected the insertion")
+
+    def handle(self, event) -> Edit:
+        if not isinstance(event, PasteEvent):
+            return Edit(self._dispatch(_event_words(event)))
+        self._ctx
+        if type(event.data) is not bytes:
+            raise TypeError("Expected pasted bytes")
+        if _flag(event.truncated) or len(event.data) > _MAX:
+            return Edit.REJECTED
+        if not event.data:
+            return Edit.IGNORED
+        # A complete paste is one atomic insert. Match native line endings
+        # without crossing the FFI once per byte for a multi-line document.
+        data = event.data
+        if b"\r" in data:
+            # Only bare CR becomes LF. Preserve CRLF and reject embedded NUL.
+            if b"\0" in data:
+                return Edit.REJECTED
+            data = data.replace(b"\r\n", b"\0").replace(b"\r", b"\n").replace(b"\0", b"\r\n")
+        return Edit.EDITED if self._api.insert(self._ctx, data, len(data)) else Edit.REJECTED
+
+    def draw(self, ui, x=0, y=0, width=None, height=None, *, focused=True, theme=None):
+        self._draw(ui, _area(ui, x, y, width, height), theme, _flag(focused))
+
+
+class Choice(Enum):
+    """Only CHOSEN confirms a choice. Read selected for the original index."""
+    IGNORED = 0
+    CHANGED = 1
+    CANCELLED = 2
+    REJECTED = 3
+    CHOSEN = 4
+    DISABLED = 5
+
+
+class _Filter(_Widget):
+    @property
+    def query(self) -> str:
+        return self._read(self._api.query)
+
+    @property
+    def count(self) -> int:
+        """Number of matches."""
+        return self._api.count(self._ctx)
+
+    @property
+    def selected(self):
+        """Zero-based original index or None when there are no matches."""
+        index = self._api.selected(self._ctx)
+        return index - 1 if index else None
+
+    def reset(self):
+        self._api.reset(self._ctx)
+
+    def handle(self, event) -> Choice:
+        if isinstance(event, PasteEvent):
+            if type(event.data) is not bytes:
+                raise TypeError("Expected pasted bytes")
+            # Force the native rejection latch for truncated/oversized input.
+            # A following Enter must never accept the previous selection.
+            data = b"\xff" if _flag(event.truncated) or len(event.data) > 1024 else event.data
+            self._dispatch(_EVENT.pack(4, 0, 0, 0, 0, 0))
+            for byte in data:
+                self._dispatch(_EVENT.pack(5, 0, byte, 0, 0, 0))
+            result = self._dispatch(_EVENT.pack(6, 0, 0, 0, 0, 0))
+        else:
+            result = self._dispatch(_event_words(event))
+        if isinstance(self, Picker) and result >= 4:
+            return Choice.CHOSEN
+        return Choice(result)
+
+
+def _field(out, value, limit, *, required=False):
+    if type(value) is not str:
+        raise TypeError("Expected a string field")
+    if len(value) >= limit or "\0" in value or (required and not value):
+        raise ValueError("Invalid or oversized field")
+    data = value.encode()
+    if len(out) + len(data) + 1 > limit:
+        raise ValueError(f"Registry exceeds {limit} bytes")
+    out.extend(data)
+    out.append(0)
+
+
+class Picker(_Filter):
+    """Search a copied list of UTF-8 labels, retaining duplicate indices."""
+
+    def __init__(self, labels, *, library=None):
+        if isinstance(labels, str):
+            raise TypeError("Expected a collection of labels")
+        data = bytearray()
+        for index, label in enumerate(labels):
+            if index >= 131072:
+                raise ValueError("Too many labels")
+            _field(data, label, 16 * _MAX)
+        self._open(library, "picker", bytes(data))
+
+    def draw(self, ui, x=0, y=0, width=None, height=None, *, focused=True, theme=None):
+        self._draw(ui, _area(ui, x, y, width, height), theme, _flag(focused))
+
+
+@dataclass(frozen=True)
+class Command:
+    title: str
+    shortcut: str = ""
+    disabled: str = ""
+    aliases: tuple = ()
+
+
+class CommandPalette(_Filter):
+    """Search command titles and aliases. The host decides what to execute."""
+
+    def __init__(self, commands, *, library=None):
+        data = bytearray()
+        aliases = 0
+        for index, command in enumerate(commands):
+            if index >= 8192:
+                raise ValueError("Too many commands")
+            if not isinstance(command, Command) or isinstance(command.aliases, str):
+                raise TypeError("Expected Command objects with a collection of aliases")
+            _field(data, command.title, _MAX, required=True)
+            _field(data, command.shortcut, _MAX)
+            _field(data, command.disabled, _MAX)
+            for alias in command.aliases:
+                aliases += 1
+                if aliases > 65536:
+                    raise ValueError("Too many command aliases")
+                _field(data, alias, _MAX, required=True)
+            _field(data, "", _MAX)
+        self._open(library, "palette", bytes(data))
+
+    def draw(self, ui, x=0, y=0, width=None, height=None, *, theme=None):
+        self._draw(ui, _area(ui, x, y, width, height), theme)
+
+
+class VirtualList:
+    """Fixed-height rows backed by a caller-owned data source. No row cache."""
+
+    def __init__(self, length):
+        self._index = self._first = 0
+        self._area = (0, 0, 0, 0)
+        self.set_length(length)
+
+    def set_length(self, length):
+        """Clamp selection. Also call after reordering to invalidate old mouse hits."""
+        self._length = _uint(length, sys.maxsize)
+        self._painted = range(0)
+        self.select(self._index)
+
+    @property
+    def selected(self):
+        return self._index if self._length else None
+
+    @property
+    def visible(self) -> range:
+        return range(self._first, min(self._length, self._first + self._area[3]))
+
+    def select(self, index) -> bool:
+        """Clamp and scroll just enough to reveal index. Return whether it moved."""
+        old = self._index
+        self._index = min(_uint(index, sys.maxsize), max(0, self._length - 1))
+        height = self._area[3]
+        self._first = min(self._first, self._index, max(0, self._length - height))
+        if height:
+            self._first = max(self._first, self._index + 1 - height)
+        return old != self._index
+
+    def handle(self, event) -> bool:
+        """Move selection only. The application decides how to activate a row."""
+        if not isinstance(event, (KeyEvent, MouseEvent)) or event.alt or event.ctrl or event.shift:
+            return False
+        x, y, w, h = self._area
+        i = self._index
+        if isinstance(event, KeyEvent):
+            page = max(1, h)
+            target = {"up": i - 1, "down": i + 1, "home": 0, "end": self._length,
+                      "page_up": i - page, "page_down": i + page}.get(event.code)
+        elif (event.kind == "press" and self._painted and
+              x <= event.x < x + w and y <= event.y < y + h):
+            target = {"wheel_up": i - 3, "wheel_down": i + 3}.get(event.button)
+            if event.button == "left" and event.y - y < len(self._painted):
+                target = self._painted[event.y - y]
+        else:
+            return False
+        return target is not None and self.select(max(0, min(target, self._length)))
+
+    def draw(self, ui, label, x=0, y=0, width=None, height=None, *, focused=True, theme=Theme()):
+        """Call label(index) only for visible records. Use absolute screen coordinates."""
+        x, y, w, h = _area(ui, x, y, width, height)
+        self._area = (x, y, w, h if w else 0)
+        self.select(self._index)
+        self._painted = range(0)
+        visible = self.visible
+        ui.fill(x, y, w, h, bg=theme.bg)
+        for offset, index in enumerate(visible):
+            active = index == self.selected
+            fg, bg = (theme.accent, theme.selected) if active else (theme.fg, theme.bg)
+            attrs = (Attr.REVERSE if focused else Attr.UNDERLINE) if active else 0
+            ui.text(x, y + offset, (">" if active else " "), fg=fg, bg=bg, attrs=attrs)
+            if w > 2:
+                ui.text(x + 2, y + offset, label(index), max_width=w - 2,
+                        fg=fg, bg=bg, attrs=attrs)
+        self._painted = visible
+
+
+class TestScreen:
+    """Drive App callbacks without a terminal or clock. Feed raw VT or typed events."""
+
+    __test__ = False  # Do not let test runners collect the harness itself.
+
+    def __init__(self, width, height, draw, on_event, *, on_tick=None,
+                 mode=Mode.RGB, max_paste_bytes=65536, library=None):
+        if (not callable(draw) or not callable(on_event)
+                or (on_tick is not None and not callable(on_tick))):
+            raise TypeError("Expected callable draw, on_event and optional on_tick")
+        self._draw, self._event, self._tick = draw, on_event, on_tick
+        self._decoder = Decoder(max_paste_bytes=max_paste_bytes, library=library)
+        self._ui = Tidal(width, height, mode=mode, library=library)
+        self._done = False
+        self._focused = True
+        try:
+            _paint(draw, self._ui)
+        except BaseException:
+            self.close()
+            raise
+
+    def __reduce_ex__(self, protocol):
+        raise TypeError("Test screens cannot be copied or serialized")
+
+    def __enter__(self):
+        self._ui._ctx
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+
+    def close(self):
+        self._ui.close()
+
+    @property
+    def done(self):
+        return self._done
+
+    def _check(self):
+        self._ui._ctx
+        if self._done:
+            raise RuntimeError("The test app has quit")
+
+    def _apply(self, action):
+        if action is Action.QUIT:
+            self._done = True
+        elif action is Action.REDRAW:
+            _paint(self._draw, self._ui)
+        return action
+
+    def _dispatch(self, events):
+        # Like App, coalesce a burst of input into a single completed draw.
+        result = Action.IGNORE
+        interrupt = KeyEvent("char", "c", ctrl=True)
+        for event in events:
+            if event == interrupt:
+                return self._apply(Action.QUIT)
+            if isinstance(event, FocusEvent):
+                self._focused = event.focused
+                result = Action.REDRAW
+            action = _action(self._event(event))
+            if action is Action.QUIT:
+                return self._apply(action)
             if action is Action.REDRAW:
-                redraw = 1
-            elif action is not None and action is not Action.IGNORE:
-                raise TypeError("Expected an Action or None from event or tick callback")
+                result = action
+        return self._apply(result)
+
+    def send(self, event) -> Action:
+        self._check()
+        if isinstance(event, PasteEvent):
+            if type(event.data) is not bytes or type(event.truncated) is not bool:
+                raise TypeError("Expected pasted bytes and a bool truncation flag")
+            limit = self._decoder._events.limit
+            if len(event.data) > limit:
+                event = PasteEvent(event.data[:limit], truncated=True)
+        else:
+            _event_words(event)  # Validate hand-built events before calling application code.
+        return self._dispatch((event,))
+
+    def feed(self, data) -> Action:
+        self._check()
+        return self._dispatch(self._decoder.feed(data))
+
+    def timeout(self) -> Action:
+        """Resolve a pending Escape or incomplete key sequence."""
+        self._check()
+        return self._dispatch(self._decoder.timeout())
+
+    def tick(self) -> Action:
+        self._check()
+        if self._tick is None:
+            raise RuntimeError("Supply on_tick to enable manual ticks")
+        return self._apply(_action(self._tick())) if self._focused else Action.IGNORE
+
+    def resize(self, width, height):
+        self._check()
+        self._ui.resize(width, height)
+        _paint(self._draw, self._ui)
+
+    def snapshot(self) -> str:
+        return self._ui.snapshot()
+
+    def assert_snapshot(self, expected: str):
+        """Compare every row including trailing spaces. Works under python -O."""
+        actual = self.snapshot()
+        if actual != expected:
+            from difflib import unified_diff
+            lines = unified_diff(expected.split("\n"), actual.split("\n"),
+                                 fromfile="expected", tofile="actual", lineterm="")
+            raise AssertionError("\n".join(lines))
+
+    def render(self) -> bytes:
+        """Commit a cell diff for an ANSI assertion without writing it."""
+        return self._ui.render()

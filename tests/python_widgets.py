@@ -1,0 +1,83 @@
+"""Drive the snippets example as a standalone cell-only client."""
+import argparse
+import os
+from pathlib import Path
+import select
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+from integration import ROOT, TIMEOUT, TerminalTest, paste
+
+PREFIX = ROOT / "zig-out"
+
+
+def setUpModule():
+    global client, env
+    if sys.platform not in ("linux", "darwin"):
+        raise unittest.SkipTest("Requires a POSIX PTY")
+    tmp = tempfile.TemporaryDirectory(prefix="tidal python controls ")
+    unittest.addModuleCleanup(tmp.cleanup)
+    sdk = Path(tmp.name)
+    client = sdk / "snippets.py"
+    lib = "libtidal.dylib" if sys.platform == "darwin" else "libtidal.so"
+    shutil.copyfile(PREFIX / "lib" / lib, sdk / lib)
+    for name in ("tidal.py", "snippets.py"):
+        shutil.copyfile(ROOT / "bindings/python" / name, sdk / name)
+    env = dict(os.environ, TERM="xterm-256color", NO_COLOR="1", PYTHONUTF8="1")
+
+
+class Snapshots(unittest.TestCase):
+    def test_pipe_and_explicit_snapshot_agree(self):
+        frames = []
+        for flags in ([], ["--snapshot"]):
+            result = subprocess.run([sys.executable, client, *flags, "--filter", "日本"],
+                                    input=b"unused", capture_output=True, timeout=TIMEOUT,
+                                    env=env, start_new_session=True, check=True)
+            self.assertEqual(result.stderr, b"")
+            self.assertNotIn(b"\033", result.stdout)
+            self.assertIn("> 日本語 / Follow-up".encode(), result.stdout)
+            self.assertNotIn(b"Meeting notes", result.stdout)
+            frames.append(result.stdout)
+        self.assertEqual(*frames)
+
+
+class Composer(TerminalTest):
+    def setUp(self):
+        super().setUp()
+        self.color = False
+        self.proc = subprocess.Popen([sys.executable, client], cwd=self.cwd, env=env,
+                                     stdin=self.slave, stdout=self.slave, stderr=self.slave)
+        self.addCleanup(self.reap)
+        self.expect("Enter insert")
+
+    def result(self, key):
+        self.finish(key)
+        while select.select([self.master], [], [], 0)[0]:
+            self.output.extend(os.read(self.master, 65536))
+        return bytes(self.output[self.cursor:]).replace(b"\r\n", b"\n")
+
+    def test_filter_insert_resize_and_print(self):
+        self.command("日本\r".encode(), "本日はありがとうございました。")
+        self.resize(30, 5)
+        self.expect("Resize to 48 x 6")
+        self.resize(100, 20)
+        self.expect("次のステップ：")
+        self.command(paste("テスト\r\n海"), "テスト")
+        self.assertEqual(self.result(b"\x13"),
+                         "本日はありがとうございました。\n次のステップ：テスト\r\n海\n".encode())
+
+    def test_mouse_and_cancel(self):
+        self.command(b"\033[<0;3;4M\033[<0;3;4m\r", "Decisions:")
+        self.command(paste("q\x13"), "Edit rejected")
+        self.assertEqual(self.result(b"\x1b"), b"")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(add_help=False)
+    parser.add_argument("--prefix", type=Path, default=PREFIX)
+    args, remaining = parser.parse_known_args()
+    PREFIX = args.prefix
+    unittest.main(argv=[sys.argv[0], *remaining])

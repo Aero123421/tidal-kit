@@ -12,7 +12,9 @@ from unittest.mock import patch
 import tidal
 
 from tidal import (Action, App, Attr, Batch, Decoder, FocusEvent, KeyEvent, Mode,
-                   MouseEvent, PasteEvent, PixelSurface, PngError, PngStatus, Tidal)
+                   MouseEvent, PasteEvent, PixelSurface, PngError, PngStatus, Tidal,
+                   TextArea, TextAreaState, Picker, CommandPalette, Command, Edit,
+                   Choice, VirtualList, TestScreen, Theme)
 
 
 class TestTidal(unittest.TestCase):
@@ -474,6 +476,195 @@ class TestCellImages(unittest.TestCase):
             self.assertNotIn(b"38;", ui.render())
             with self.assertRaises(RuntimeError):
                 p.draw_to(ui)
+
+
+class TestWidgets(unittest.TestCase):
+    def test_edit_and_undo_unicode_selection(self):
+        original = "A\r\n海e\u0301"
+        with TextArea(original, max_bytes=32) as editor:
+            self.assertEqual(editor.handle(KeyEvent("left", shift=True)), Edit.MOVED)
+            self.assertEqual(editor.state, TextAreaState(1, 2, 2, 6, 9))
+            editor.insert("!")
+            self.assertEqual(editor.text, "A\r\n海!")
+            self.assertEqual(editor.handle(KeyEvent("char", "z", ctrl=True)), Edit.EDITED)
+            self.assertEqual(editor.text, original)
+            editor.text = "draft"
+            editor.handle(KeyEvent("char", "z", ctrl=True))
+            self.assertEqual(editor.text, "draft")
+
+    def test_paste_is_atomic(self):
+        with TextArea("a", max_bytes=8) as editor:
+            self.assertEqual(editor.handle(PasteEvent("海\r\n\r".encode())), Edit.EDITED)
+            self.assertEqual(editor.text, "a海\r\n\n")
+            for event in (PasteEvent(b"x", True), PasteEvent(b"\xff"), PasteEvent(b"\x03"),
+                          PasteEvent(b"full"), KeyEvent("char", "海")):
+                self.assertEqual(editor.handle(event), Edit.REJECTED)
+            with self.assertRaises(ValueError):
+                editor.text = "\x1b"
+            with self.assertRaises(ValueError):
+                editor.insert("long")
+            self.assertEqual(editor.text, "a海\r\n\n")
+            editor.handle(KeyEvent("char", "z", ctrl=True))
+            self.assertEqual(editor.text, "a")
+
+    def test_textarea_absolute_mouse_and_clip(self):
+        with TextArea("abc\ndef") as editor, Tidal(14, 6) as ui:
+            editor.draw(ui, 2, 1, 8, 3, theme=Theme(accent=0xFFCC00))
+            for kind, x in (("press", 3), ("move", 5), ("release", 5)):
+                editor.handle(MouseEvent("left", kind, x, 1))
+            editor.insert("X")
+            self.assertEqual(editor.text, "aX\ndef")
+            ui.resize(1, 1)
+            editor.draw(ui)
+            ui.resize(10, 3)
+            editor.draw(ui, focused=False)
+            self.assertIn("aX", ui.snapshot())
+            self.assertIn("def", ui.snapshot())
+
+    def test_picker_duplicate_labels_and_rejected_paste(self):
+        with Picker(["abc", "海", "xyz", "海"]) as p, Tidal(20, 7) as ui:
+            self.assertEqual(p.handle(PasteEvent("海".encode())), Choice.CHANGED)
+            self.assertEqual((p.query, p.count, p.selected), ("海", 2, 1))
+            p.draw(ui, 2, 2)
+            self.assertEqual(p.handle(MouseEvent("left", "press", 3, 4)), Choice.CHANGED)
+            self.assertEqual(p.handle(KeyEvent("enter")), Choice.CHOSEN)
+            self.assertEqual(p.selected, 3)
+            for bad in (PasteEvent(b"x", True), PasteEvent(b"y" * 1025), PasteEvent(b"a\n")):
+                self.assertEqual(p.handle(bad), Choice.REJECTED)
+                self.assertEqual(p.handle(KeyEvent("enter")), Choice.REJECTED)
+                self.assertEqual(p.query, "海")
+            p.reset()
+            self.assertEqual((p.query, p.count, p.selected), ("", 4, 0))
+            self.assertEqual(p.handle(KeyEvent("escape")), Choice.CANCELLED)
+
+    def test_palette_preserves_disabled_state(self):
+        commands = [Command("Open", "Ctrl+O", aliases=("load",)),
+                    Command("Share", disabled="Offline", aliases=("送信",))]
+        with CommandPalette(commands) as palette, Tidal(36, 8) as ui:
+            palette.handle(PasteEvent("送信".encode()))
+            palette.draw(ui)
+            self.assertIn("Offline", ui.snapshot())
+            self.assertEqual(palette.handle(KeyEvent("enter")), Choice.DISABLED)
+            self.assertEqual(palette.selected, 1)
+            palette.reset()
+            palette.handle(PasteEvent(b"LOAD"))
+            self.assertEqual(palette.handle(KeyEvent("enter")), Choice.CHOSEN)
+            self.assertEqual(palette.selected, 0)
+            self.assertEqual(palette.handle(PasteEvent(b"x", True)), Choice.REJECTED)
+            self.assertEqual(palette.handle(KeyEvent("enter")), Choice.REJECTED)
+
+    def test_empty_widgets_invalid_data_and_lifetime(self):
+        for fn in (lambda: TextArea("\r"), lambda: TextArea("海", max_bytes=2),
+                   lambda: Picker(["a\0b"]), lambda: Picker("labels"),
+                   lambda: CommandPalette([Command("")]),
+                   lambda: CommandPalette([Command("Open", aliases=("",))]),
+                   lambda: CommandPalette([Command("Close", disabled="\x1b")])):
+            with self.assertRaises((TypeError, ValueError)):
+                fn()
+        with Tidal(8, 2) as ui, ThreadPoolExecutor(1) as pool:
+            for widget in (TextArea(), Picker([]), CommandPalette([])):
+                with widget:
+                    if not isinstance(widget, TextArea):
+                        self.assertEqual(widget.count, 0)
+                        self.assertIsNone(widget.selected)
+                    with self.assertRaises(TypeError):
+                        copy.copy(widget)
+                    with self.assertRaises(RuntimeError):
+                        pool.submit(widget.close).result()
+                    for bad in (KeyEvent("char", "ab"), KeyEvent("invalid"),
+                                MouseEvent("left", "press", -1, 0)):
+                        with self.assertRaises(ValueError):
+                            widget.handle(bad)
+                widget.close()
+                with self.assertRaises(RuntimeError):
+                    widget.draw(ui)
+
+    def test_virtual_list_never_materializes_invisible_rows(self):
+        seen = []
+        def label(i):
+            seen.append(i)
+            return f"{i} 東京"
+
+        rows = VirtualList(10**8)
+        with Tidal(24, 6) as ui:
+            rows.draw(ui, label, 2, 1, 30, 3)
+            self.assertEqual(seen, [0, 1, 2])
+            self.assertTrue(rows.handle(KeyEvent("end")))
+            self.assertEqual(rows.selected, 10**8 - 1)
+            # Before the repaint a click targets the original visible rows.
+            self.assertTrue(rows.handle(MouseEvent("left", "press", 3, 2)))
+            self.assertEqual(rows.selected, 1)
+            rows.handle(KeyEvent("end"))
+            rows.draw(ui, label, 2, 1, 30, 3)
+            self.assertEqual(seen[3:], list(range(10**8 - 3, 10**8)))
+            self.assertIn("> 99999999 東京", ui.snapshot())
+            rows.set_length(2)
+            self.assertFalse(rows.handle(MouseEvent("left", "press", 2, 1)))
+            self.assertEqual(rows.selected, 1)
+            rows.set_length(0)
+            self.assertIsNone(rows.selected)
+            self.assertEqual(len(rows.visible), 0)
+
+    def test_callbacks_drive_bounded_paste_and_snapshot(self):
+        with Picker(["x", "波浪", "波"]) as picker:
+            def draw(ui):
+                picker.draw(ui)
+
+            def event(e):
+                return Action.QUIT if picker.handle(e) is Choice.CHOSEN else Action.REDRAW
+
+            with TestScreen(8, 3, draw, event, max_paste_bytes=3) as screen:
+                encoded = "波".encode()
+                screen.feed(encoded[:1])
+                screen.feed(encoded[1:])
+                screen.assert_snapshot("波      \n> 波浪  \n  波    ")
+                self.assertTrue(screen.render())
+                self.assertEqual(screen.render(), b"")
+                screen.feed(b"\x1b[200~xyzq\x1b[201~\r")
+                self.assertFalse(screen.done)
+                self.assertEqual(picker.query, "波")
+                screen.resize(12, 5)
+                screen.send(MouseEvent("left", "press", 1, 2))
+                self.assertEqual(screen.feed(b"\r"), Action.QUIT)
+                self.assertTrue(screen.done)
+                self.assertEqual(picker.selected, 2)
+                with self.assertRaises(RuntimeError):
+                    screen.feed(b"more")
+
+    def test_hand_built_events_and_snapshot_diagnostics(self):
+        events = []
+        with TestScreen(3, 1, lambda ui: None, events.append, max_paste_bytes=2) as scene:
+            scene.send(PasteEvent(b"abc"))
+            self.assertEqual(events, [PasteEvent(b"ab", truncated=True)])
+            with self.assertRaises(ValueError):
+                scene.send(KeyEvent("bad"))
+            with self.assertRaisesRegex(AssertionError, "--- expected"):
+                scene.assert_snapshot("  ")
+            with self.assertRaises(TypeError):
+                copy.copy(scene)
+
+    def test_headless_tick_focus_timeout_and_cancellation(self):
+        calls = []
+        def draw(ui):
+            ui.text(0, 0, str(len(calls)))
+
+        def update():
+            calls.append("tick")
+            return Action.REDRAW
+
+        with TestScreen(3, 1, draw, calls.append, on_tick=update) as screen:
+            self.assertEqual(screen.tick(), Action.REDRAW)
+            self.assertEqual(screen.snapshot(), "1  ")
+            screen.send(FocusEvent(False))
+            self.assertEqual(screen.tick(), Action.IGNORE)
+            screen.send(FocusEvent(True))
+            screen.feed(b"\x1b")
+            screen.timeout()
+            self.assertEqual(calls[-1], KeyEvent("escape"))
+            self.assertEqual(screen.feed(b"\x03"), Action.QUIT)
+            self.assertEqual(len(calls), 4)
+        with self.assertRaises(RuntimeError):
+            screen.snapshot()
 
 
 if __name__ == "__main__":

@@ -95,6 +95,55 @@ python3 bindings/python/preview.py -i --images=cells
 - Draw the full scene on each redraw. Tidal manages up to eight non-overlapping image panes. If a later widget covers part of a pane, that pane falls back to cells so the widget stays visible. Extra placements use cells too. The **m** key selects the cell renderer in the viewer. Choose mono to see ASCII shading even on a graphics terminal.
 - Tidal captures the source during the draw call, deletes retired placements, and removes remaining images on exit. Calling `ui.snapshot()` or `ui.render()` resolves pending panes to cells for that frame. Neither emits Kitty commands. Leave presentation to `App` for live graphics.
 
+## Filter records and compose a draft
+
+Run [snippets.py](snippets.py) in a terminal. Type to filter the list, use arrows or click to select a snippet, then press **Enter** to insert it at the cursor. **Tab** switches focus. **Ctrl+S** closes the session and prints the draft. **Esc** cancels. Nothing is sent or saved. With either stream redirected, the example prints a plain snapshot.
+
+```sh
+python3 bindings/python/snippets.py
+python3 bindings/python/snippets.py --snapshot --filter 日本
+```
+
+Use `with` to own a native control. Call `control.draw(ui, x, y, width, height)` with absolute cell coordinates. Omit the rectangle to fill the screen. Pass `theme=Theme(accent=0x66D9CF)` to customize colors. Route input to the focused control with `control.handle(event)`. Keep the control and screen on the same thread and use the same native library.
+
+| Control | How to use it |
+| --- | --- |
+| `Picker(labels)` | Copies up to 131,072 labels in 16 MiB including separators. `count` is the number of matches. `selected` is the original zero-based index or `None`, even when labels repeat. |
+| `CommandPalette(commands)` | Use `Command("Open", shortcut="Ctrl+O", aliases=("load",))`. A nonempty `disabled` reason keeps a command searchable. The registry holds up to 8,192 commands and 65,536 aliases in 1 MiB. |
+| `TextArea(text="", max_bytes=65536)` | A multiline editor with undo and selection. Assign `text` to reset history. `insert(value)` replaces the selection in one undo step. `state.row` and `state.column` start at zero, with column measured in terminal cells. Slice `editor.text.encode()` using `state.selection_start:state.selection_end` for the selected UTF-8 bytes. |
+| `VirtualList(length)` | A fixed-height list that keeps no records. `rows.draw(ui, lambda i: f"Job {i}")` requests only visible labels. `rows.visible` is a Python range. `rows.handle(event)` returns whether selection moved. Call `set_length(n)` after changing or reordering the records, then redraw. |
+
+For both search controls, check for `Choice.CHOSEN` before using `selected` to dispatch. A highlighted, disabled or rejected choice never authorizes an action. Queries are limited to 1,024 UTF-8 bytes. After `Choice.REJECTED`, redraw the control and edit, navigate or reset it before confirming. `TextArea.handle` returns `Edit.EDITED`, `MOVED`, `IGNORED` or `REJECTED`. Truncated pastes and rejected edits leave the document intact. The maximum document size is 1 MiB. Use `focused=False` when drawing an inactive picker or editor.
+
+### Test the same callbacks without a terminal
+
+`TestScreen` draws once on creation. Pass the same `draw` and `on_event` callbacks to `app.run` in a live terminal.
+
+```python
+from tidal import Action, Choice, KeyEvent, Picker, TestScreen
+
+with Picker(["Tokyo", "京都", "大阪"]) as cities:
+    def draw(ui):
+        cities.draw(ui)
+
+    def on_event(event):
+        result = cities.handle(event)
+        if result in (Choice.CHOSEN, Choice.CANCELLED):
+            return Action.QUIT
+        if result is not Choice.IGNORED:
+            return Action.REDRAW
+
+    with TestScreen(8, 2, draw, on_event) as scene:
+        scene.feed("京".encode())
+        scene.assert_snapshot("京      \n> 京都  ")
+        assert cities.count == 1
+        assert cities.selected == 1
+        scene.send(KeyEvent("enter"))
+        assert scene.done
+```
+
+`feed(bytes)` runs the streaming VT decoder. It preserves split keys and bracketed paste across calls, and coalesces redraws within each input burst. Use `timeout()` to resolve a lone Escape or `send(event)` to inject a typed event. `resize(width, height)` repaints. Pass `on_tick=update` and call `tick()` to simulate time while focused. `snapshot()` keeps trailing spaces, `assert_snapshot()` shows a line diff on mismatch, and `render()` returns ANSI bytes for output tests. No method opens a terminal.
+
 ## Draw images alongside text
 
 [preview.py](preview.py) draws a sample tide chart or loads a local PNG. The default preview is plain text. Use `--ansi` for a single color frame or redirect `--ppm` to save an uncompressed image. From the SDK root or a built checkout, run
