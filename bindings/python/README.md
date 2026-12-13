@@ -1,10 +1,10 @@
 # Tidal Kit for Python
 
-Draw a terminal grid, capture plain text for tests, or send ANSI updates through your own output loop. The `tidal` module uses standard-library `ctypes`. Your application controls terminal modes, input and output.
+Draw a terminal grid, capture plain text for tests, or send ANSI updates through your own output loop. The `tidal` module uses standard-library `ctypes`. Use `App` for a native terminal loop or `Tidal` for a grid with no terminal I/O.
 
 ## Install offline
 
-Use 64-bit Python 3.9 or later with `ctypes`. The full SDK ZIP includes wheels for Linux x86-64 and arm64, macOS 13+ on Apple silicon, and Windows x64. Each wheel bundles its native library. You can use it without Zig.
+Use 64-bit Python 3.9 or later with `ctypes`. The full SDK ZIP includes wheels for Linux x86-64 and arm64, macOS 13+ on Apple silicon, and Windows x64. Each wheel bundles both native libraries. The pixel library loads on the first `PixelSurface` construction. You can use it without Zig.
 
 From the extracted SDK root, run the following on Linux or macOS.
 
@@ -41,12 +41,89 @@ with Tidal(26, 2) as ui:
 
 `snapshot()` preserves spaces and separates rows with LF. It leaves the next frame pending. `render()` commits the frame and returns an independent copy of the ANSI and UTF-8 bytes. For live output, write each frame in order to a terminal you control and flush it. Call `ui.invalidate()` after a dropped frame to force a full repaint.
 
-## Build from a source checkout
+## Run an interactive app
 
-From the repository root with Zig 0.14.1, build the shared library and run the [demo](demo.py).
+Try `python3 bindings/python/preview.py -i` in a terminal. Add a PNG path to view it. Press **f** or click to change the fit, **m** to change the color view, and **q** to quit. To build your own app, save the following as `counter.py`. Redirecting its output produces a plain snapshot.
+
+```python
+import sys
+from tidal import Action, App, KeyEvent, MouseEvent, Tidal
+
+count = 0
+
+def draw(ui):
+    ui.clear()
+    ui.text(0, 0, f"Count {count}   + or click   q to quit")
+
+def on_event(event):
+    global count
+    if isinstance(event, KeyEvent) and event.text == "q":
+        return Action.QUIT
+    if ((isinstance(event, KeyEvent) and event.text == "+") or
+            (isinstance(event, MouseEvent) and event.kind == "press" and event.button == "left")):
+        count += 1
+        return Action.REDRAW
+
+if sys.stdin.isatty() and sys.stdout.isatty():
+    with App(mouse=True) as app:
+        app.run(draw, on_event)
+else:
+    with Tidal(40, 1) as ui:
+        draw(ui)
+        print(ui.snapshot())
+```
+
+- `App` reserves the terminal when the context opens and restores it on exit, including callback exceptions. Run once on the entering thread. Keep prints outside the block. An unavailable or busy terminal raises `OSError`.
+- `draw(ui)` receives a borrowed, automatically resized screen. Paint a full frame and return `None`. The loop handles presentation and closes the screen on context exit. For a headless test, call the same function with your own `Tidal`.
+- `on_event` receives a `KeyEvent`, `MouseEvent`, `FocusEvent` or complete `PasteEvent`. It returns `Action.REDRAW`, `Action.QUIT`, `Action.IGNORE` or `None`. The default paste limit is 65,536 bytes. Set `max_paste_bytes` up to 1 MiB, check `event.truncated`, and treat pasted bytes as data. Exit discards an incomplete paste.
+- Ticks are off by default. Pair `App(tick_ms=250)` with `app.run(draw, on_event, on_tick=update)` for periodic updates while focused. `update()` returns the same actions as the event handler.
+- Ctrl+C and EOF end the loop. A worker can call `app.stop()` to wake an idle session. It cannot interrupt a running callback or blocked output. No signal handlers are installed. The native input wait returns to Python at least every 200 ms when idle so the main thread can handle signals. Forced process termination can prevent cleanup.
+- By default nonempty `NO_COLOR` or `TERM=dumb` selects mono. Truecolor `COLORTERM` takes precedence over a `-256color` TERM suffix. Otherwise the default is RGB. Pass `mode="mono"`, `"indexed"` or `"rgb"` to override.
+- On Linux and macOS, `App(controlling_tty=True)` uses the foreground `/dev/tty` and leaves pipes available. `inline_rows=1..8192` reserves rows below the prompt and requires mouse input off.
+
+## Draw images alongside text
+
+[preview.py](preview.py) draws a sample tide chart or loads a local PNG. The default preview is plain text. Use `--ansi` for a single color frame or redirect `--ppm` to save an uncompressed image. From the SDK root or a built checkout, run
 
 ```sh
-zig build native -Doptimize=ReleaseSafe
+python3 bindings/python/preview.py
+python3 bindings/python/preview.py chart.png --ansi
+python3 bindings/python/preview.py --ppm > tide.ppm
+```
+
+A `PixelSurface` is an offscreen RGB image. Draw it into ordinary cells before adding labels. It can close before you send the frame.
+
+```python
+from tidal import PixelSurface, Tidal
+
+with Tidal(40, 11) as ui:
+    with PixelSurface(160, 80) as image:
+        image.gradient(0, 0, 160, 80, 0x101935, 0x20658A)
+        with image.clip(4, 4, 152, 72):
+            image.line(0, 64, 132, 18, 0x7DEFD1, thickness=5)
+            image.circle(132, 18, 9, 0xFFCD75)
+        image.draw_to(ui, height=10)
+    ui.text(0, 10, "Water level")
+    frame = ui.render()
+    assert frame and ui.render() == b""
+```
+
+If you already have packed RGB24 data, use `ui.draw_rgb(data, src_width, src_height, x=0, y=0, width=None, height=None)`. Supply exactly three bytes per pixel in row order. Source axes are 1–8,192 with up to 16,777,216 pixels. This path only loads the cell library. `image.draw_to(ui, ...)` borrows the image during the call. Both routes participate in ordinary frame diffing.
+
+- Placement uses cells. Omitted dimensions extend to the grid edge. Tidal clips the rectangle before fitting. Use `fit="contain"` (default, black padding or set `background`), `"cover"` (crop), or `"stretch"`.
+- The default `mode="quadrants"` uses up to four regions per cell. Use `"half"` for upper half blocks or `"mono"` for ASCII shading. Choose the screen's color mode before drawing. A monochrome screen always uses shading.
+- Surface dimensions are 1–8,192 with up to 8,388,608 pixels. Drawing coordinates stay absolute inside `clip()`, which intersects up to 32 nested rectangles and restores on exit. Finish clips before `resize()`, `write_rgb()` or `load_png()`.
+- Colors are `0xRRGGBB`. Set `alpha` from 0 to 255. Combine `pixel`, `rect`, `border`, `gradient`, `shadow`, `glass`, `circle`, `glow` and `line`. `text` and `measure` use the bundled font and return pixels of advance. Pass up to 4,096 UTF-8 bytes, `size=1..256`, `bold=True` or `False` and `tracking=-64..64`. Use `mask(data, width, height, x, y, color)` with one coverage byte per pixel for externally shaped glyphs.
+- `rgb()` returns owned bytes. Reuse a contiguous `bytearray(3 * width * height)` with `copy_rgb(output)` or replace all pixels with `write_rgb(data)`. Scale another surface with `composite(source, x, y, width, height)`, or use `composite_rgb(data, src_width, src_height, x, y, width, height)`.
+- `load_png(data, max_width=1280, max_height=960, background=0xFFFFFF)` fits a static 8-bit non-interlaced PNG without enlargement, flattens alpha and updates `width` and `height`. Limit input to 16 MiB and 16,777,216 pixels. Axes are at most 8,192, or up to 32,768 high with `allow_tall=True`. The output bounds must fit the surface limits. Decode failures preserve the image. Catch `PngError` and check its `status` against `PngStatus`.
+- For a known Kitty Graphics terminal, `kitty(image_id, cols, rows)` and `remove_kitty(image_id)` return independent command bytes. Use a unique nonzero 32-bit ID you own. The library sends nothing and never probes the terminal.
+
+## Build from a source checkout
+
+From the repository root with Zig 0.14.1, build the shared libraries and run the [demo](demo.py).
+
+```sh
+zig build native pixels -Doptimize=ReleaseSafe
 python3 bindings/python/demo.py
 ```
 
@@ -54,7 +131,7 @@ The demo runs for five seconds in a terminal. Redirecting stdout captures one AN
 
 ## Practical limits
 
-- Use each screen and `Decoder` on its creating thread. Close screens with `with` or `close()`.
+- Use each screen, pixel surface and `Decoder` on its creating thread. Close screens and pixel surfaces with `with` or `close()`.
 - Each grid dimension is 1–8,192 cells, with at most 1,048,576 cells total. Resizing to different dimensions clears the grid.
 - `text()` draws one line of `str` or UTF-8 `bytes`, up to 1 MiB. It returns the number of columns drawn. Pass `max_width` to clip the line.
 - `Decoder.feed()` accepts up to 65,536 bytes per call. It recognizes bracketed paste when the terminal supplies the delimiters. Check `PasteEvent.truncated` before accepting a paste. Keep pasted data separate from keyboard shortcuts.

@@ -61,25 +61,38 @@ def platform_tag(target, blob):
 
 def native(prefix, target):
     path = prefix / target / TARGETS[target]
-    blob = path.read_bytes()
-    tag = platform_tag(target, blob)
-    # Catch accidentally staged binaries from an earlier release.
-    for feature in (b"tidal_version", b"tidal_batch", b"tidal_set_mode", b"tidal_parser_step"):
-        if feature not in blob:
-            raise ValueError(f"{path} appears to be missing {feature.decode()}")
-    return path.name, blob, f"py3-none-{tag}"
+    pixels = path.with_name(path.name.replace("tidal.", "tidal_pixels."))
+    libraries = {}
+    tags = set()
+    for library, features in (
+        (path, ("version", "batch", "set_mode", "parser_step", "snapshot", "draw_rgb",
+                "app_open_ex", "app_poll", "app_present", "app_close", "waker_notify")),
+        (pixels, ("pixels_version", "pixels_load_png_status", "pixels_mask", "pixels_kitty")),
+    ):
+        blob = library.read_bytes()
+        tags.add(platform_tag(target, blob))
+        # Catch accidentally staged binaries from an earlier release.
+        for feature in features:
+            symbol = "tidal_" + feature
+            if symbol.encode("ascii") not in blob:
+                raise ValueError(f"{library} appears to be missing {symbol}")
+        libraries["tidal/" + library.name] = blob
+    if len(tags) != 1:
+        raise ValueError(f"Native libraries disagree on platform tag for {target}")
+    return libraries, f"py3-none-{tags.pop()}"
 
 
-def contents(name, blob, tag):
+def contents(libraries, tag):
     metadata = (
         "Metadata-Version: 2.4\n"
         "Name: tidal-kit\n"
         f"Version: {VERSION}\n"
-        "Summary: Tidal terminal drawing and VT input with a bundled Zig core\n"
+        "Summary: Tidal terminal drawing, RGB graphics and VT input with bundled Zig libraries\n"
         "Requires-Python: >=3.9\n"
-        "License-Expression: MIT\n"
+        "License-Expression: MIT AND OFL-1.1\n"
         "License-File: LICENSE\n"
         "License-File: NOTICE\n"
+        "License-File: LICENSE-Inter.txt\n"
         "Description-Content-Type: text/markdown\n\n"
     ).encode()
     wheel = (
@@ -90,7 +103,8 @@ def contents(name, blob, tag):
     ).encode()
     files = {
         "tidal/__init__.py": SOURCE,
-        f"tidal/{name}": blob,
+        **libraries,
+        f"{INFO}/licenses/LICENSE-Inter.txt": (ROOT / "src/fonts/LICENSE-Inter.txt").read_bytes(),
         f"{INFO}/licenses/LICENSE": (ROOT / "LICENSE").read_bytes(),
         f"{INFO}/licenses/NOTICE": (ROOT / "NOTICE").read_bytes(),
         f"{INFO}/METADATA": metadata + (ROOT / "docs" / "PYTHON.md").read_bytes(),
@@ -107,9 +121,9 @@ def contents(name, blob, tag):
     return files
 
 
-def emit(folder, name, blob, tag):
+def emit(folder, libraries, tag):
     destination = folder / f"{DIST}-{tag}.whl"
-    files = contents(name, blob, tag)
+    files = contents(libraries, tag)
     # Write with fixed timestamps and POSIX mode bits for repeatable packaging.
     folder.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=folder) as tmp:
@@ -118,7 +132,7 @@ def emit(folder, name, blob, tag):
             for path, data in files.items():
                 entry = ZipInfo(path)
                 entry.create_system = 3
-                entry.external_attr = (0o100755 if path == f"tidal/{name}" else 0o100644) << 16
+                entry.external_attr = (0o100755 if path in libraries else 0o100644) << 16
                 archive.writestr(entry, data, compress_type=ZIP_DEFLATED, compresslevel=9)
         staging.replace(destination)
     print(destination)
@@ -135,8 +149,8 @@ def main():
     options = parser.parse_args()
     try:
         builds = [native(options.prefix, t) for t in dict.fromkeys(options.target or TARGETS)]
-        for name, blob, tag in builds:
-            emit(options.out_dir or options.prefix / "wheels", name, blob, tag)
+        for libraries, tag in builds:
+            emit(options.out_dir or options.prefix / "wheels", libraries, tag)
     except (OSError, ValueError, struct.error) as err:
         parser.error(str(err))
 

@@ -1,10 +1,18 @@
 """Run python3 bindings/python/test_tidal.py from the repository root."""
 import copy
+import ctypes
+import pickle
+import struct
 import unittest
+import zlib
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
+from unittest.mock import patch
 
-from tidal import (Attr, Batch, Decoder, FocusEvent, KeyEvent, Mode,
-                   MouseEvent, PasteEvent, Tidal)
+import tidal
+
+from tidal import (Action, App, Attr, Batch, Decoder, FocusEvent, KeyEvent, Mode,
+                   MouseEvent, PasteEvent, PixelSurface, PngError, PngStatus, Tidal)
 
 
 class TestTidal(unittest.TestCase):
@@ -159,6 +167,284 @@ class TestTidal(unittest.TestCase):
         self.assertEqual(d.feed(b"\x1b[200~a"), [])
         d.reset()
         self.assertEqual(d.feed(b"\x1b[200~\xff\x1b[201~")[0].text, "\ufffd")
+
+
+def rgba_png(width, height, pixels):
+    def chunk(tag, payload):
+        return (struct.pack(">I", len(payload)) + tag + payload
+                + struct.pack(">I", zlib.crc32(tag + payload)))
+
+    header = struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0)
+    stride = width * 4
+    rows = b"".join(b"\0" + pixels[i:i + stride] for i in range(0, len(pixels), stride))
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header)
+            + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
+
+
+class TestApp(unittest.TestCase):
+    def test_options_and_mode(self):
+        for kwargs in (dict(mouse=1), dict(inline_rows=1, mouse=True), dict(tick_ms=-1),
+                       dict(controlling_tty=1), dict(inline_rows=8193), dict(tick_ms=2**32),
+                       dict(max_paste_bytes=1048577)):
+            with self.assertRaises((TypeError, ValueError)):
+                App(**kwargs)
+        with patch.dict("os.environ", TERM="xterm-256color", NO_COLOR="", COLORTERM=""):
+            self.assertEqual(tidal._terminal_mode(), Mode.INDEXED)
+            with patch.dict("os.environ", COLORTERM="truecolor"):
+                self.assertEqual(tidal._terminal_mode(), Mode.RGB)
+                with patch.dict("os.environ", NO_COLOR="1"):
+                    self.assertEqual(tidal._terminal_mode(), Mode.MONO)
+        with self.assertRaises(RuntimeError):
+            App().run(lambda ui: None, lambda e: None)
+        with self.assertRaises(TypeError):
+            copy.copy(App())
+
+    def test_session_contract(self):
+        # Test callbacks without taking ownership of the test process's TTY.
+        with patch("tidal._app_api") as bind:
+            api = bind.return_value
+            api.tidal_app_poll.return_value = 2  # tick
+            with App(tick_ms=1) as app:
+                with self.assertRaises(TypeError):
+                    app.run(lambda ui: None, lambda e: None)
+                with ThreadPoolExecutor(1) as pool:
+                    with self.assertRaises(RuntimeError):
+                        pool.submit(app.run, lambda ui: None, lambda e: None,
+                                    on_tick=lambda: Action.QUIT).result()
+                with self.assertRaises(TypeError):
+                    app.run(lambda ui: None, lambda e: None, on_tick=lambda: True)
+                with self.assertRaises(RuntimeError):
+                    app.run(lambda ui: None, lambda e: None, on_tick=lambda: Action.QUIT)
+            api.tidal_app_close.assert_called_once()
+            api.tidal_waker_destroy.assert_called_once()
+            api.tidal_app_present.assert_not_called()
+
+    def test_stop_discards_draw(self):
+        def request(app, redraw, words, waker, timeout):
+            words[0], words[1] = 20, 4
+            return 3  # draw
+
+        def draw(ui):
+            self.assertEqual((ui.width, ui.height), (20, 4))
+            app.stop()
+
+        with patch("tidal._app_api") as bind:
+            api = bind.return_value
+            api.tidal_app_poll.side_effect = request
+            with App() as app:
+                with self.assertRaises(ValueError):
+                    app.run(draw, lambda e: None, on_tick=lambda: Action.QUIT)
+                app.run(draw, lambda e: None)
+            api.tidal_waker_notify.assert_called_once()
+            api.tidal_app_present.assert_not_called()
+
+
+class TestPixels(unittest.TestCase):
+    def test_rgb_lifetime_and_resize(self):
+        with PixelSurface(2, 1) as p:
+            self.assertEqual(p.rgb(), bytes(6))
+            data = bytearray(b"\0abcde")
+            p.write_rgb(memoryview(data))
+            saved = p.rgb()
+            data[:] = bytes(6)
+            self.assertEqual(p.rgb(), saved)
+            self.assertIs(p.copy_rgb(data), data)
+            p.resize(2, 1)
+            self.assertEqual(p.rgb(), saved)
+            with self.assertRaises(ValueError):
+                p.resize(8192, 8192)
+            self.assertEqual(p.rgb(), saved)
+            p.resize(1, 1)
+            self.assertEqual(p.rgb(), bytes(3))
+        self.assertEqual(saved, b"\0abcde")
+        self.assertEqual(data, saved)
+        p.close()
+        for operation in (p.rgb, p.clear, lambda: p.width, lambda: p.measure("a")):
+            with self.assertRaises(RuntimeError):
+                operation()
+
+    def test_ownership(self):
+        with PixelSurface(2, 1) as p, ThreadPoolExecutor(1) as pool:
+            for fn in (copy.copy, copy.deepcopy, pickle.dumps):
+                with self.assertRaises(TypeError):
+                    fn(p)
+            for fn in (p.rgb, p.close, lambda: p.pixel(1, 0, 1)):
+                with self.assertRaises(RuntimeError):
+                    pool.submit(fn).result()
+            self.assertEqual(p.rgb(), bytes(6))
+
+    def test_clips(self):
+        with PixelSurface(3, 2) as p:
+            with self.assertRaisesRegex(LookupError, "stop"):
+                with p.clip(1, 0, 2, 2), p.clip(0, 1, 2, 1):
+                    p.clear(0xFFFFFF)
+                    with self.assertRaises(RuntimeError):
+                        p.resize(3, 2)
+                    with self.assertRaises(RuntimeError):
+                        p.load_png(b"")
+                    with self.assertRaises(RuntimeError):
+                        p.write_rgb(bytes(18))
+                    raise LookupError("stop")
+            self.assertEqual(p.rgb(), bytes(12) + b"\xff" * 3 + bytes(3))
+            with ExitStack() as clips:
+                for _ in range(32):
+                    clips.enter_context(p.clip(0, 0, 1, 1))
+                with self.assertRaises(ValueError):
+                    clips.enter_context(p.clip(0, 0, 1, 1))
+            p.clear(0x010203)
+            self.assertEqual(p.rgb(), b"\1\2\3" * 6)
+            p.resize(1, 1)
+
+    def test_composite_mask_and_alpha(self):
+        with PixelSurface(2, 1) as p, PixelSurface(1, 1) as layer:
+            layer.pixel(0, 0, 0x123456)
+            p.composite(layer, 0, 0, 2, 1)
+            self.assertEqual(p.rgb(), bytes.fromhex("123456123456"))
+            p.composite_rgb(bytes(3), 1, 1, 0, 0, 2, 1)
+            p.mask(bytearray([0, 255, 128]), 3, 1, -1, 0, 0xFFFFFF)
+            self.assertEqual(p.rgb(), bytes.fromhex("ffffff808080"))
+            p.composite(p, 0, 0, 2, 1, alpha=0)
+            self.assertEqual(p.rgb(), bytes.fromhex("ffffff808080"))
+
+    def test_drawing_and_type(self):
+        with PixelSurface(80, 32) as p:
+            for draw, args, options in [
+                (p.rect, (2, 2, 40, 20, 0xFFFFFF), dict(radius=4)),
+                (p.border, (1, 1, 48, 22, 0xDECADE), dict(thickness=2)),
+                (p.gradient, (0, 0, 80, 32, 0xABCDEF, 0x123456), {}),
+                (p.shadow, (10, 10, 20, 10, 0xFFFFFF), dict(blur=3.5)),
+                (p.glass, (0, 0, 80, 32), dict(blur=5)),
+                (p.line, (-1, 0, 79, 30, 0xFFFFFF), dict(thickness=1.5)),
+                (p.circle, (40, 16, 8, 0xFFFFFF), {}),
+                (p.glow, (40, 16, 16, 0xFFFFFF), dict(alpha=190)),
+            ]:
+                with self.subTest(draw=draw.__name__):
+                    p.clear()
+                    draw(*args, **options)
+                    self.assertTrue(any(p.rgb()))
+            p.clear()
+            style = dict(size=18, bold=True, tracking=0.5)
+            width = p.measure("Sea", **style)
+            self.assertGreater(width, 0)
+            self.assertEqual(p.text(0, 0, b"Sea", **style), width)
+            self.assertTrue(any(p.rgb()))
+
+    def test_limits_do_not_wrap_or_mutate(self):
+        for dims in ((0, 1), (1, 8193), (4096, 2049), (2**32 + 1, 1)):
+            with self.assertRaises(ValueError):
+                PixelSurface(*dims)
+        with PixelSurface(2, 1) as p:
+            for fn in (
+                lambda: p.clear(0x1000000), lambda: p.pixel(1 << 32, 0, 0),
+                lambda: p.pixel(0, 0, 1, alpha=256), lambda: p.pixel(0, 0, True),
+                lambda: p.rect(float("nan"), 0, 1, 1, 0),
+                lambda: p.line(1, 1, 2, float("inf"), 0),
+                lambda: p.circle(1, 1, -1e-50, 0), lambda: p.glass(0, 0, 1, 1, blur=257),
+                lambda: p.measure("海" * 1366), lambda: p.measure(b"\xff"),
+                lambda: p.text(0, 0, "a", size=257), lambda: p.write_rgb(b"abc"),
+                lambda: p.copy_rgb(bytes(6)), lambda: p.copy_rgb(bytearray(7)),
+                lambda: p.composite_rgb(bytes(6), 1, 1, 0, 0, 2, 1),
+                lambda: p.mask(bytes(1), 2, 1, 0, 0, 0), lambda: p.kitty(0, 1, 1),
+                lambda: p.kitty(1, 8193, 1), lambda: p.remove_kitty(2**32 + 1),
+            ):
+                with self.subTest(line=fn.__code__.co_firstlineno):
+                    with self.assertRaises((TypeError, ValueError)):
+                        fn()
+            self.assertEqual(p.rgb(), bytes(6))
+
+    def test_png_replacement_is_atomic(self):
+        png = rgba_png(2, 1, bytes.fromhex("ff000000ff0000ff"))
+        with PixelSurface(1, 1) as p:
+            p.load_png(memoryview(png), background=0x112233)
+            self.assertEqual((p.width, p.height), (2, 1))
+            saved = p.rgb()
+            self.assertEqual(saved, bytes.fromhex("112233ff0000"))
+            with self.assertRaises(PngError) as failure:
+                p.load_png(png[:-3])
+            self.assertEqual(failure.exception.status, PngStatus.INVALID)
+            self.assertEqual((p.width, p.height, p.rgb()), (2, 1, saved))
+            tall = rgba_png(1, 8193, b"\xff" * (4 * 8193))
+            with self.assertRaises(PngError) as failure:
+                p.load_png(tall)
+            self.assertEqual(failure.exception.status, PngStatus.TOO_LARGE)
+            self.assertEqual(p.rgb(), saved)
+            p.load_png(tall, allow_tall=True, max_height=3)
+            self.assertEqual((p.width, p.height, p.rgb()), (1, 3, b"\xff" * 9))
+
+    def test_kitty_owned_bytes(self):
+        with PixelSurface(1, 1) as p:
+            p.clear(0x010203)
+            transfer = p.kitty(9, 2, 3)
+            remove = p.remove_kitty(9)
+            p.resize(64, 32)
+            self.assertIn(b"m=1;", p.kitty(0xffffffff, 64, 16))
+        self.assertEqual(transfer, b"\x1b_Ga=T,f=24,s=1,v=1,i=9,c=2,r=3,C=1,q=2,m=0;AQID\x1b\\")
+        self.assertEqual(remove, b"\x1b_Ga=d,d=I,i=9,q=2;\x1b\\")
+
+
+class TestCellImages(unittest.TestCase):
+    def test_legacy_libraries(self):
+        # Exercise the actual symbol binding code without relying on old binaries.
+        cdll = ctypes.CDLL
+
+        class Legacy:
+            def __init__(self, path):
+                self.library = cdll(path)
+
+            def __getattr__(self, name):
+                if name in ("tidal_draw_rgb", "tidal_pixels_load_png_status"):
+                    raise AttributeError(name)
+                return getattr(self.library, name)
+
+        with ExitStack() as stack:
+            stack.enter_context(patch("tidal.C.CDLL", Legacy))
+            stack.enter_context(patch("tidal._load", tidal._load.__wrapped__))
+            stack.enter_context(patch("tidal._load_pixels", tidal._load_pixels.__wrapped__))
+            with Tidal(2, 1) as ui, PixelSurface(1, 1) as p:
+                ui.text(0, 0, "OK")
+                png = rgba_png(1, 1, b"abc\xff")
+                p.load_png(png)
+                self.assertEqual(p.rgb(), b"abc")
+                with self.assertRaises(RuntimeError):
+                    p.load_png(png, allow_tall=True)
+                with self.assertRaises(RuntimeError):
+                    p.draw_to(ui)
+                self.assertEqual(ui.snapshot(), "OK")
+
+
+    def test_raw_rgb_without_pixels(self):
+        with patch("tidal._load_pixels", side_effect=AssertionError), Tidal(4, 2) as ui:
+            rgb = b"\0\xff\0\xff\0\0"
+            ui.draw_rgb(rgb, 1, 2, 1, 1, 6, 1, mode="half", fit="stretch")
+            self.assertEqual(ui.snapshot(), "    \n ▀▀▀")
+            self.assertIn(b"0;255;0", ui.render())
+            ui.draw_rgb(rgb, 1, 2, x=4)
+            for options in (dict(fit="bad"), dict(mode="bad"), dict(x=-1), dict(background=-1)):
+                with self.assertRaises(ValueError):
+                    ui.draw_rgb(rgb, 1, 2, **options)
+            with self.assertRaises(ValueError):
+                ui.draw_rgb(rgb, 2, 2)
+            self.assertEqual(ui.render(), b"")
+
+    def test_draw_to_matches_raw_and_diff(self):
+        with Tidal(5, 3) as ui, PixelSurface(6, 4) as p:
+            p.gradient(0, 0, 6, 4, 0, 0xFFFFFF)
+            for fit in ("contain", "cover", "stretch"):
+                for mode in ("quadrants", "half", "mono"):
+                    opts = dict(x=1, width=3, height=2, fit=fit, mode=mode, background=0x888888)
+                    p.draw_to(ui, **opts)
+                    ui.render()
+                    ui.draw_rgb(p.rgb(), p.width, p.height, **opts)
+                    self.assertEqual(ui.render(), b"")
+            ui.set_mode("mono")
+            p.clear(0xFFFFFF)
+            p.draw_to(ui, mode="half", fit="stretch")
+            p.close()
+            ui.text(0, 0, "OK")
+            self.assertEqual(ui.snapshot(), "OK@@@\n@@@@@\n@@@@@")
+            self.assertNotIn(b"38;", ui.render())
+            with self.assertRaises(RuntimeError):
+                p.draw_to(ui)
 
 
 if __name__ == "__main__":

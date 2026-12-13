@@ -61,9 +61,13 @@ def bundles(version):
         with ZipFile(wheel) as archive:
             require_bytes(archive.read("tidal/__init__.py"), ROOT / "bindings/python/tidal.py")
             require_bytes(archive.read("tidal/" + Path(library).name), DIST / target / library)
+            pixels = library.replace("tidal.", "tidal_pixels.")
+            require_bytes(archive.read("tidal/" + Path(pixels).name), DIST / target / pixels)
+            require_bytes(archive.read(f"tidal_kit-{version}.dist-info/licenses/LICENSE-Inter.txt"),
+                          ROOT / "src/fonts/LICENSE-Inter.txt")
             for name in ("LICENSE", "NOTICE"):
                 require_bytes(archive.read(f"tidal_kit-{version}.dist-info/licenses/{name}"), ROOT / name)
-        print(f"PASS {wheel.name} matches the Python wrapper, library and license")
+        print(f"PASS {wheel.name} matches the Python wrapper, libraries and licenses")
 
     with ZipFile(DIST / "skills/tidal-kit.zip") as archive:
         for name in ("skills/tidal-kit/SKILL.md", "LICENSE", "NOTICE"):

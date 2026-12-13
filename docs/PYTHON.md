@@ -2,7 +2,7 @@
 
 [English quick start and installation](../bindings/python/README.md)
 
-Python 3.9 以降向けの描画ライブラリです。標準ライブラリの ctypes から Zig の ABI 1 を呼び出します。端末のモード変更や入力の読み取り、出力先の決定はアプリ側で行います。ライブラリ単体での通信や端末への自動書き込みはありません。
+Python 3.9 以降向けの描画ライブラリです。標準ライブラリの ctypes から Zig の ABI 1 を呼び出します。`Tidal` 単体では端末への入出力は行いません。端末の設定、入力待ち、表示と復元をまとめて任せる場合は `App` を使います。
 
 1.2.0 の `ui.snapshot()` は画面の全文字を `str` で取得します。行の間は LF、末尾に改行は付きません。スタイルを含まず、次の `ui.render()` の差分は変化しません。
 
@@ -20,12 +20,12 @@ Windows では `.venv/Scripts/python.exe` を使用してください。wheel �
 
 | 配布先 | 同梱ファイル | wheel のプラットフォーム |
 | --- | --- | --- |
-| Linux x86-64 | libtidal.so | linux_x86_64 |
-| Linux arm64 | libtidal.so | linux_aarch64 |
-| macOS Apple Silicon | libtidal.dylib | macosx_N_0_arm64。N はビルドしたライブラリの最小 OS メジャー版 |
-| Windows x64 | tidal.dll | win_amd64 |
+| Linux x86-64 | libtidal.so、libtidal_pixels.so | linux_x86_64 |
+| Linux arm64 | libtidal.so、libtidal_pixels.so | linux_aarch64 |
+| macOS Apple Silicon | libtidal.dylib、libtidal_pixels.dylib | macosx_N_0_arm64。N はビルドしたライブラリの最小 OS メジャー版 |
+| Windows x64 | tidal.dll、tidal_pixels.dll | win_amd64 |
 
-ソースツリーからも `python3 bindings/python/demo.py` で試せます。通常は Python ファイルの隣のライブラリを使います。ソースツリーの場合のみ zig-out、対応 OS の dist の順にも探します。独自のライブラリを指定する場合は、信頼できるファイルのパスを `Tidal(..., library=path)` または `Decoder(library=path)` に渡します。
+画像用ライブラリは最初の `PixelSurface` 作成時に読み込みます。ソースからビルドする場合は Zig 0.14.1 で `zig build native pixels -Doptimize=ReleaseSafe` を実行します。ソースツリーからも `python3 bindings/python/demo.py` で試せます。通常は Python ファイルの隣のライブラリを使います。ソースツリーの場合のみ zig-out、対応 OS の dist の順にも探します。独自のライブラリを指定する場合は、信頼できるファイルのパスを `Tidal(..., library=path)`、`App(library=path)`、`Decoder(library=path)` または `PixelSurface(..., library=path)` に渡します。
 
 ## 既存のアプリに描画を追加する
 
@@ -50,6 +50,83 @@ with Tidal(48, 6, mode=Mode.RGB) as ui:
 - `ui.measure("海")` は端末の表示列を数えます。`text` は単行に限り、文字列と UTF-8 の bytes を受け取ります。制御文字や不正な符号化は表示時に置き換えます。幅の計算は端末や絵文字の種類により異なる場合があります。
 - `line` の座標だけは点字 1 セルを横 2、縦 4 に分割した点単位です。`progress` の値は 0〜1 の範囲に収めます。
 - Tidal と Decoder は作成したスレッドで使用します。Tidal は with を使うか、明示的に close してください。
+
+## 対話型アプリを実行する
+
+端末で `python3 bindings/python/preview.py -i` を実行します。PNG のパスも指定できます。**f** キーかクリックで画像の収め方を切り替え、カラー表示では **m** で描画方式を変更します。**q** で終了します。以下を `counter.py` として保存すると、端末では対話操作、リダイレクト時にはプレーンテキスト出力を試せます。
+
+```python
+import sys
+from tidal import Action, App, KeyEvent, MouseEvent, Tidal
+
+count = 0
+
+def draw(ui):
+    ui.clear()
+    ui.text(0, 0, f"Count {count}   + or click   q to quit")
+
+def on_event(event):
+    global count
+    if isinstance(event, KeyEvent) and event.text == "q":
+        return Action.QUIT
+    if ((isinstance(event, KeyEvent) and event.text == "+") or
+            (isinstance(event, MouseEvent) and event.kind == "press" and event.button == "left")):
+        count += 1
+        return Action.REDRAW
+
+if sys.stdin.isatty() and sys.stdout.isatty():
+    with App(mouse=True) as app:
+        app.run(draw, on_event)
+else:
+    with Tidal(40, 1) as ui:
+        draw(ui)
+        print(ui.snapshot())
+```
+
+- `App` は `with` に入ると端末を専有し、コールバックで例外が起きてもブロックを抜けるときに復元します。ブロックを開始したスレッドから `run` を 1 回だけ呼びます。端末を確保できない場合は `OSError` が発生します。標準出力への書き込みはブロックの外で行います。
+- `draw(ui)` は自動でサイズを調整した画面を受け取ります。画面全体を描いて `None` を返します。表示と画面の解放はループに任せます。同じ関数に自分で用意した `Tidal` を渡せば、端末なしでテストできます。
+- `on_event` は `KeyEvent`、`MouseEvent`、`FocusEvent`、完結した `PasteEvent` を受け取り、`Action.REDRAW`、`Action.QUIT`、`Action.IGNORE` または `None` を返します。貼り付けの保持上限は既定 65,536 バイト、`max_paste_bytes` で最大 1 MiB まで指定できます。`event.truncated` を確認し、貼り付けはデータとして扱います。未完の貼り付けは終了時に破棄します。
+- 定期更新は既定で無効です。`App(tick_ms=250)` と `app.run(draw, on_event, on_tick=update)` を組み合わせるとフォーカス中に定期的に `update()` を呼びます。戻り値はイベント処理と同じです。
+- Ctrl+C、EOF、別スレッドからの `app.stop()` で入力待ちを終了できます。実行中のコールバックや書き込みの完了は待ちます。独自のシグナルハンドラは設定しません。入力待ちでは最大 200 ミリ秒ごとに Python に戻るため、メインスレッドでシグナルを処理できます。強制終了時には端末を復元できない場合があります。
+- 空でない `NO_COLOR` または `TERM=dumb` でモノクロを選びます。次に `COLORTERM` の truecolor または 24bit、`TERM` の末尾の -256color の順に確認し、どちらもなければ RGB にします。`mode` で明示指定もできます。
+- Linux と macOS では `App(controlling_tty=True)` でフォアグラウンドの `/dev/tty` を使い、標準入出力をパイプ用に残せます。`inline_rows=1..8192` はプロンプトの下に行を確保します。マウス入力とは併用できません。
+
+## 画像と文字を同じ画面に描く
+
+[preview.py](../bindings/python/preview.py) は潮位のサンプルグラフを描きます。ファイル名を指定すると、代わりに PNG を読み込みます。既定ではプレーンテキストを出力します。カラー端末では `--ansi`、画像の保存には `--ppm` を使えます。
+
+```sh
+python3 bindings/python/preview.py
+python3 bindings/python/preview.py chart.png --ansi
+python3 bindings/python/preview.py --ppm > tide.ppm
+```
+
+`PixelSurface` はメモリ上の RGB 画像です。`draw_to()` でセルに変換してから、通常のテキストを重ねます。画像を閉じた後でも描画済みのセルは残ります。
+
+```python
+from tidal import PixelSurface, Tidal
+
+with Tidal(40, 11) as ui:
+    with PixelSurface(160, 80) as image:
+        image.gradient(0, 0, 160, 80, 0x101935, 0x20658A)
+        with image.clip(4, 4, 152, 72):
+            image.line(0, 64, 132, 18, 0x7DEFD1, thickness=5)
+            image.circle(132, 18, 9, 0xFFCD75)
+        image.draw_to(ui, height=10)
+    ui.text(0, 10, "水位")
+    frame = ui.render()
+    assert frame and ui.render() == b""
+```
+
+手元に RGB24 データがある場合は、セル用ライブラリだけで `ui.draw_rgb(data, src_width, src_height, x=0, y=0, width=None, height=None)` を使えます。データは上から行順に、各画素を RGB の 3 バイトで隙間なく並べます。入力は各辺 1〜8,192、合計 16,777,216 画素以内です。`image.draw_to(ui, ...)` は呼び出し中だけ画像を参照します。どちらも通常の差分描画に含まれます。
+
+- 配置はセル単位です。幅と高さを省略すると画面の端まで使います。画面内に収まる領域を求めてから、`fit="contain"`（全体を表示し、余白を `background` で塗る。既定は黒）、`"cover"`（切り抜き）、`"stretch"`（引き伸ばし）で合わせます。
+- 既定の `mode="quadrants"` はセルを 4 分割して近似します。`"half"` は上下 2 分割、`"mono"` は明度を ASCII 文字で表します。画面の色モードは描画前に選びます。モノクロ画面では常に明度表示です。
+- `PixelSurface` は各辺 1〜8,192、合計 8,388,608 画素以内です。作成したスレッドで使い、`with` または `close()` で解放します。`clip()` は 32 段まで重ねられ、座標は常に画像左上が原点です。例外時も範囲を復元します。`resize()`、`write_rgb()`、`load_png()` はクリップの外で呼びます。
+- 色は `0xRRGGBB`、`alpha` は 0〜255 です。`pixel`、`rect`、`border`、`gradient`、`shadow`、`glass`、`circle`、`glow`、`line` を組み合わせられます。`text` と `measure` は内蔵フォントの送り幅を画素単位で返します。文字列は UTF-8 で 4,096 バイト以内、`size` は 1〜256、`tracking` は −64〜64 です。外部で整形した文字は `mask(data, width, height, x, y, color)` に画素ごとに 1 バイトの濃度を渡せます。
+- `rgb()` は独立したバイト列を返します。`copy_rgb(output)` なら `bytearray(3 * width * height)` を再利用できます。`write_rgb(data)` は全画素を置き換えます。別の画像を拡大縮小して重ねるには `composite(source, x, y, width, height)`、RGB24 データには `composite_rgb(data, src_width, src_height, x, y, width, height)` を使います。
+- `load_png(data, max_width=1280, max_height=960, background=0xFFFFFF)` は 8 ビット、非インターレースの静止 PNG を読み込みます。縦横比を保ち、必要な場合だけ縮小し、透過部分を背景色と合成して寸法を更新します。入力は 16 MiB、16,777,216 画素以内で各辺 8,192 以下です。`allow_tall=True` では入力の高さだけ 32,768 まで許可します。出力の上限には画像の寸法制限が適用されます。失敗時は元の画像が残ります。`PngError` の `status` を `PngStatus` と比較して原因を判定できます。
+- `kitty(image_id, cols, rows)` と `remove_kitty(image_id)` は Kitty Graphics 用の独立したバイト列を返します。対応を確認済みの端末だけに送り、アプリが所有する重複しない 1〜4,294,967,295 の ID を使います。自動送信や端末の検出は行いません。
 
 ## 複数の命令を一括で送る
 
@@ -92,4 +169,4 @@ python3 bindings/python/build_wheels.py --prefix dist
 python3 bindings/python/test_tidal.py
 ```
 
-Python 標準ライブラリだけで、各プラットフォームの共有ライブラリを wheel に収めます。入力は dist/linux-x64/lib/libtidal.so、dist/macos-arm64/lib/libtidal.dylib、dist/windows-x64/bin/tidal.dll です。`--target linux-x64` のように対象を選択できます。出力先を変更する場合は `--out-dir` を使用します。ビルド補助スクリプトはリモートへの送信や公開を行いません。
+Python 標準ライブラリだけで、各プラットフォームの共有ライブラリを wheel に収めます。入力は各 dist 配下のセル用と画像用の共有ライブラリです。Inter のライセンスも同梱します。`--target linux-x64` のように対象を選択できます。出力先を変更する場合は `--out-dir` を使用します。ビルド補助スクリプトはリモートへの送信や公開を行いません。

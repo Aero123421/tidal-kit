@@ -22,6 +22,7 @@ def main():
     source.add_argument("--wheel", type=Path, help="install the exact wheel from a distribution")
     args = parser.parse_args()
     target, shared = host()
+    pixels = shared.replace("tidal.", "tidal_pixels.")
     with TemporaryDirectory(prefix="tidal wheel ") as tmp:
         temp = Path(tmp)
         if args.wheel is not None:
@@ -32,6 +33,7 @@ def main():
             library = temp / target / shared
             library.parent.mkdir(parents=True)
             copyfile(args.prefix / shared, library)
+            copyfile(args.prefix / pixels, temp / target / pixels)
             subprocess.run([sys.executable, ROOT / "bindings/python/build_wheels.py",
                             "--prefix", temp, "--target", target], cwd=temp, check=True)
             wheel, = (temp / "wheels").glob("*.whl")
@@ -39,9 +41,14 @@ def main():
             metadata, = (name for name in archive.namelist() if name.endswith(".dist-info/METADATA"))
             info = metadata.rsplit("/", 1)[0]
             declared = BytesParser().parsebytes(archive.read(metadata)).get_all("License-File", [])
-            for name in ("LICENSE", "NOTICE"):
-                if name not in declared or archive.read(f"{info}/licenses/{name}") != (ROOT / name).read_bytes():
+            for path in (ROOT / "LICENSE", ROOT / "NOTICE", ROOT / "src/fonts/LICENSE-Inter.txt"):
+                name = path.name
+                if name not in declared or archive.read(f"{info}/licenses/{name}") != path.read_bytes():
                     raise ValueError(f"{wheel.name}: missing or stale {name}")
+            for path in (shared, pixels):
+                entry = "tidal/" + Path(path).name
+                if not archive.read(entry):
+                    raise ValueError(f"{wheel.name}: empty {entry}")
         env = temp / "venv"
         venv.EnvBuilder(with_pip=True).create(env)
         python = env / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
@@ -49,6 +56,18 @@ def main():
                         "install", "--no-index", "--no-deps", wheel], cwd=temp, check=True)
         subprocess.run([python, "-I", ROOT / "bindings/python/test_tidal.py"],
                        cwd=temp, check=True)
+        preview = [python, "-I", ROOT / "bindings/python/preview.py"]
+        plain = subprocess.check_output(preview, cwd=temp)
+        if b"\x1b" in plain or b"Tide level" not in plain:
+            raise ValueError("Expected a plain preview without terminal controls")
+        ppm = subprocess.check_output([*preview, "--ppm"], cwd=temp)
+        header = b"P6\n384 144\n255\n"
+        if not ppm.startswith(header) or len(ppm) != len(header) + 384 * 144 * 3:
+            raise ValueError("Unexpected PPM preview")
+        no_tty = subprocess.run([*preview, "-i"], input=b"", capture_output=True,
+                                cwd=temp, timeout=10)
+        if not no_tty.returncode or no_tty.stdout or b"exclusive TTY" not in no_tty.stderr:
+            raise ValueError("Interactive preview should reject redirected input/output")
         print(f"PASS isolated wheel {wheel.name}")
 
 
