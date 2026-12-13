@@ -219,7 +219,7 @@ def stderr_picker():
         assert.equal(process.stdin.isRaw, false);
         console.log("done");
     """
-    for mode in ("pipe", "file", "cancel", "signal"):
+    for mode in ("pipe", "file", "filter", "reject", "cancel", "signal"):
         master, slave = pty.openpty()
         def configure():
             os.setsid()
@@ -237,7 +237,7 @@ def stderr_picker():
                     data.extend(os.read(master, 65536))
                 elif time.monotonic() >= until or proc.poll() is not None:
                     raise AssertionError((mode, marker, data[-500:]))
-        items = "Lagoon\n海風\nCoral\n".encode()
+        items = "Lagoon\n海風\nCoral\n海Kſ\n".encode()
         with tempfile.NamedTemporaryFile() as file:
             file.write(items)
             file.flush()
@@ -265,8 +265,20 @@ def stderr_picker():
                     expected = b"done\n"
                 else:
                     wait(b"Coral")
-                    os.write(master, b"\x1b" if mode == "cancel" else b"\x1b[B\r")
-                    expected = b"" if mode == "cancel" else "海風\n".encode()
+                    if mode == "filter":
+                        # Query and submit in one read, before a new frame.
+                        os.write(master, b"ks\r")
+                        expected = "海Kſ\n".encode()
+                    elif mode == "reject":
+                        os.write(master, b"\x1b[200~" + b"x" * 513 + b"\x1b[201~\r")
+                        wait(b"Input rejected")
+                        os.write(master, b"zzz\r")
+                        wait(b"No matches")
+                        os.write(master, b"\x1b")
+                        expected = b""
+                    else:
+                        os.write(master, b"\x1b" if mode == "cancel" else b"\x1b[B\r")
+                        expected = b"" if mode == "cancel" else "海風\n".encode()
                 wait(b"\x1b[?1049l")
                 assert proc.wait(timeout=4) == 0, data[-500:]
                 while select.select([master], [], [], .02)[0]:

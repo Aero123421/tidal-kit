@@ -128,32 +128,54 @@ Replace the final error branch with your existing noninteractive behavior for pi
 
 ## Keep stdout clean for pipelines
 
-Set `terminal: "stderr"` to read keys from stdin and send frames and terminal restoration to stderr. Both must be interactive TTYs. Save this example as `pick.mjs`. It reads a small UTF-8 list, skips empty lines and lets you choose with ↑↓ and Enter. Esc cancels without printing a result.
+Set `terminal: "stderr"` to read keys from stdin and send frames and terminal restoration to stderr. Both must be interactive TTYs. Save this example as `pick.mjs`. It reads a UTF-8 list, skipping empty lines. Type to filter, then choose with ↑↓ and Enter. Esc cancels without printing a result.
 
 ```js
 import { readFileSync } from "node:fs";
-import { runApp, text, virtualList, Viewport } from "tidal-kit";
+import { FilterIndex, runApp, text, virtualList, Viewport } from "tidal-kit";
+import { LineEditor } from "tidal-kit/line-editor";
 
 const source = process.argv[2] === "--pipe" ? 3 : process.argv[2];
 if (!source) throw new Error("Pass a file path or --pipe");
 const lines = readFileSync(source, "utf8").split(/\r?\n/).filter(Boolean);
-const list = new Viewport();
-let result;
-if (lines.length) await runApp({
-  terminal: "stderr",
-  draw(ui) {
-    ui.draw(virtualList({ count: lines.length, viewport: list }, (i, active) =>
-      text((active ? "› " : "  ") + lines[i], { fg: active ? 0x51e3c2 : 0xbbc7da })));
-  },
-  onEvent(event, { stop }) {
-    if (event.type === "key" && event.code === "escape") return stop();
-    if (event.type === "key" && event.code === "enter") {
-      result = lines[list.selected];
-      return stop();
-    }
-    list.handle(event);
-  },
-});
+const list = new Viewport(), query = new LineEditor({ maxBytes: 512 });
+const index = await FilterIndex.create(lines);
+const hits = new Uint32Array(index.length);
+let previous, count, result;
+function refresh() {
+  if (previous === query.value) return;
+  count = index.filterInto(query.value, hits);
+  previous = query.value;
+  list.fit(count, list.rows);
+  list.select(0);
+}
+
+try {
+  if (lines.length) await runApp({
+    terminal: "stderr",
+    draw(ui) {
+      refresh();
+      query.draw(ui, { placeholder: "Type to filter" });
+      const message = query.lastError ? "Input rejected" : !count ? "No matches" : "";
+      ui.region({ y: 1 }).draw(message ? text(message) :
+        virtualList({ count, viewport: list }, (i, active) =>
+          text((active ? "› " : "  ") + lines[hits[i]], { fg: active ? 0x51e3c2 : 0xbbc7da })));
+    },
+    onEvent(event, { stop }) {
+      if (event.type === "key" && event.code === "escape") return stop();
+      if (event.type === "key" && event.code === "enter") {
+        refresh();
+        if (!query.lastError && count) {
+          result = lines[hits[list.selected]];
+          stop();
+        }
+      } else if (!query.handle(event)) {
+        refresh();
+        list.handle(event);
+      }
+    },
+  });
+} finally { index.destroy(); }
 if (result !== undefined) console.log(result);
 ```
 
@@ -168,6 +190,15 @@ Run the last command in a foreground POSIX shell with a controlling terminal. Or
 Keep logs off the selected terminal while drawing and keep stderr separate from stdout. With stderr, `images: "auto"` stays in cells. Only set `images: "kitty"` after verifying support on the actual output terminal.
 
 On Linux, `runApp` tries a separate nonblocking descriptor for either TTY output. If a reader stalls, shutdown restores keyboard mode but the last screen reset might never reach the terminal. Use `terminalOutput: "stream"` for wrapped streams. Normal Node stream writes can block on some platforms.
+
+### Search changing lists
+
+`FilterIndex` copies each label once into its own Wasm memory. Keep your records in JavaScript. The picker above refreshes matches before drawing, moving or submitting, so a burst of typing followed by Enter uses the latest query. Only visible rows become views.
+
+- `index.filter(query)` returns an independent `Uint32Array` of matching row numbers in input order. `filterInto(query, hits)` returns the total count, writes only as many matches as fit and leaves the unused suffix untouched. An empty query matches every row.
+- For live data, start with `await FilterIndex.create()` and declare `hits` with `let`. Each `index.append(record.name)` returns its zero-based row. After a batch, grow `hits` if needed, reset `previous` and request a redraw. To replace or reorder records, `index.clear()` and append the new labels in order. Clearing reuses capacity. `destroy()` drops the instance and its storage.
+- `ui.find("海Kſ", "ks")` returns `{ start: 3, end: 8 }`. `index.find(row, query)` searches an already packed label. A miss returns `null`. Offsets are UTF-8 bytes, end exclusive. Use a byte slice for highlighting. JavaScript string indices count UTF-16 units.
+- Search uses Unicode 15 simple case folding, without normalization or expansions. `σ` matches `ς`, but `ß` does not match `ss`. Pass strings or UTF-8 `Uint8Array` values. Invalid label bytes never match. Queries must be valid UTF-8 up to 512 bytes. Each index holds at most 1,048,576 rows and 64 MiB of labels. Appending can grow memory and move the offsets table. Packed labels stay in place. Scans are synchronous, so reuse results while navigating.
 
 ## Start from a working application
 

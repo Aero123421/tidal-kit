@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { readFile } from "node:fs/promises";
-import { Tidal, Attr, box, column, row, text, progress, spacer } from "./index.js";
+import { Tidal, Attr, FilterIndex, box, column, row, text, progress, spacer, virtualList } from "./index.js";
 
 const utf8 = new TextDecoder("utf-8", { fatal: true });
 
@@ -696,4 +696,94 @@ test("nested panes clip styled lines and expose only their own cursor and cells"
   ui.destroy();
   assert.throws(() => ui.cellAt(0, 0), /closed/);
   assert.throws(() => ui.ansiWidth("a"), /closed/);
+});
+
+test("find returns original UTF-8 byte ranges without changing the screen or diff", async t => {
+  const ui = await screen(t, 3, 1);
+  ui.text(0, 0, "yes");
+  ui.render();
+  assert.deepEqual(ui.find("海Kſ", "ks"), { start: 3, end: 8 });
+  assert.deepEqual(ui.region().find("ςσ", "Σ"), { start: 0, end: 2 });
+  assert.deepEqual(ui.find("a\0\nb", "\0\n"), { start: 1, end: 3 });
+  assert.deepEqual(ui.find("", ""), { start: 0, end: 0 });
+  assert.equal(ui.find("ß", "SS"), null);
+  assert.equal(ui.find("é", "e\u0301"), null);
+  assert.equal(ui.find(Uint8Array.of(0xff), "�"), null);
+  assert.throws(() => ui.find("a", Uint8Array.of(0xff)), RangeError);
+  assert.throws(() => ui.find("\ud800", ""), RangeError);
+  assert.throws(() => ui.find("a", "海".repeat(171)), RangeError);
+  const large = new Uint8Array((1 << 20) + 1);
+  large[large.length - 1] = 65;
+  assert.deepEqual(ui.find(large, "a"), { start: large.length - 1, end: large.length });
+  assert.equal(ui.snapshot(), "yes");
+  assert.equal(ui.render().length, 0);
+  ui.destroy();
+  assert.throws(() => ui.find("a", "b"), /closed/);
+});
+
+test("FilterIndex copies labels, preserves row order and only writes matched slots", async t => {
+  const raw = Uint8Array.of(255, 75, 83);
+  const wasm = await WebAssembly.compile(await readFile(new URL("./tidal.wasm", import.meta.url)));
+  const index = await FilterIndex.create(["", "海Kſ", "k", "s", raw, "kS", "", "a\0\nb"], wasm);
+  t.after(() => index.destroy());
+  raw.fill(0);
+  const matches = index.filter("ks");
+  assert.deepEqual(matches, Uint32Array.of(1, 4, 5));
+  assert.deepEqual(index.find(1, "KS"), { start: 3, end: 8 });
+  assert.deepEqual(index.find(4, "ks"), { start: 1, end: 3 });
+  assert.equal(index.find(4, "�"), null);
+  assert.deepEqual(index.filter("\0\n"), Uint32Array.of(7));
+  assert.deepEqual(index.find(0, ""), { start: 0, end: 0 });
+  assert.throws(() => index.find(index.length, "ks"), RangeError);
+  const out = Uint32Array.of(8, 9, 10, 11);
+  assert.equal(index.filterInto(Uint8Array.of(75, 83), out.subarray(1, 3)), 3);
+  assert.deepEqual(out, Uint32Array.of(8, 1, 4, 11));
+  assert.equal(index.filterInto("", new Uint32Array(0)), 8);
+  assert.equal(index.filterInto("海", out), 1);
+  assert.deepEqual(out, Uint32Array.of(1, 1, 4, 11));
+  for (const query of ["\udfff", Uint8Array.of(255), "a".repeat(513), "é".repeat(257)]) {
+    assert.throws(() => index.filterInto(query, out), RangeError);
+    assert.deepEqual(out, Uint32Array.of(1, 1, 4, 11));
+  }
+  assert.throws(() => index.filterInto("", new Uint8Array(4)), TypeError);
+  assert.throws(() => index.append(22), TypeError);
+  assert.equal(index.length, 8);
+  index.clear();
+  assert.deepEqual(index.filter(""), new Uint32Array());
+  assert.equal(index.append("é".repeat(256)), 0);
+  assert.deepEqual(index.filter("É".repeat(256)), Uint32Array.of(0));
+  index.destroy();
+  assert.throws(() => index.filter(""), /closed/);
+  assert.throws(() => index.append("a"), /closed/);
+  assert.deepEqual(matches, Uint32Array.of(1, 4, 5));
+});
+
+test("host records can grow between queries while only visible matches become views", async t => {
+  const ui = await screen(t, 20, 4);
+  const index = await FilterIndex.create();
+  t.after(() => index.destroy());
+  const rows = [], hits = new Uint32Array(100000);
+  for (const limit of [100, 5000, 100000]) {
+    while (rows.length < limit) {
+      const name = (rows.length % 10 === 0 ? "海" : "山") + rows.length;
+      index.append(name);
+      rows.push({ name });
+    }
+    assert.equal(index.filterInto("海", hits), limit / 10);
+    assert.equal(hits[limit / 10 - 1], limit - 10);
+    assert.equal(index.filterInto("", hits), limit);
+    assert.equal(hits[limit - 1], limit - 1);
+  }
+  const count = index.filterInto("海", hits);
+  let rendered = 0;
+  ui.draw(virtualList({ count, first: count - 4 }, i => {
+    rendered++;
+    return text(rows[hits[i]].name);
+  }));
+  assert.equal(rendered, 4);
+  assert.equal(ui.snapshot().split("\n")[3].trim(), "海99990");
+  assert.deepEqual(index.find(hits[0], "海"), { start: 0, end: 3 });
+  assert.equal(index.append("海".repeat(300000)), 100000);
+  assert.deepEqual(index.filter("海海"), Uint32Array.of(100000));
+  assert.equal(index.filterInto("海", hits), count + 1);
 });

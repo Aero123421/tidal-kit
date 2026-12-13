@@ -45,6 +45,17 @@ async function loadDefault() {
   return WebAssembly.compile(await response.arrayBuffer());
 }
 
+async function instantiateCore(wasm) {
+  // Share compiled code only. Each screen or search index owns its memory.
+  const compiled = wasm === undefined
+    ? await (defaultModule ??= loadDefault().catch(e => { defaultModule = undefined; throw e; }))
+    : wasm instanceof WebAssembly.Module ? wasm : await WebAssembly.compile(wasm);
+  const { exports } = await WebAssembly.instantiate(compiled, {});
+  if (exports.tidal_version?.() !== 1 || !(exports.memory instanceof WebAssembly.Memory))
+    throw new Error("Expected Tidal ABI v1 with exported memory");
+  return exports;
+}
+
 let inputCore, inputContext, splitScratch, regionScreen;
 export class Tidal {
   static {
@@ -65,14 +76,7 @@ export class Tidal {
 
   static async create(width, height, wasm) {
     checkSize(width, height);
-    // Compile once per module, but each screen has its own linear memory.
-    const compiled = wasm === undefined
-      ? await (defaultModule ??= loadDefault().catch(e => { defaultModule = undefined; throw e; }))
-      : wasm instanceof WebAssembly.Module ? wasm : await WebAssembly.compile(wasm);
-    const { exports } = await WebAssembly.instantiate(compiled, {});
-    if (exports.tidal_version?.() !== 1 || !(exports.memory instanceof WebAssembly.Memory))
-      throw new Error("Expected Tidal ABI v1 with exported memory");
-    return new Tidal(key, exports, width, height);
+    return new Tidal(key, await instantiateCore(wasm), width, height);
   }
 
   constructor(token, wasm, width, height) {
@@ -219,6 +223,26 @@ export class Tidal {
     this.#open();
     const length = this.#encode(value);
     return length ? this.#wasm.tidal_width(this.#scratch, length) >>> 0 : 0;
+  }
+
+  find(label, query) {
+    this.#open();
+    const w = this.#wasm;
+    if (!w.tidal_find) throw new Error("find requires a matching tidal.wasm");
+    const limit = searchSize(label, LABEL_BYTES);
+    const size = limit + SEARCH_HEADER + 3;
+    const keep = size <= MAX && this.#reserve(size);
+    const ptr = keep ? this.#scratch : w.tidal_alloc(size) >>> 0;
+    if (!ptr) throw new Error("Tidal search allocation failed");
+    try {
+      const bytes = new Uint8Array(w.memory.buffer);
+      const scratch = Math.ceil(ptr / 4) * 4;
+      const data = scratch + SEARCH_HEADER;
+      const length = writeSearch(bytes, data, label, limit);
+      return searchHit(w, bytes, scratch, data, length, query);
+    } finally {
+      if (!keep) w.tidal_free(ptr, size);
+    }
   }
 
   resize(width, height) {
@@ -443,6 +467,7 @@ export class Region {
   get supportsDrawRGB() { return this.#ui.supportsDrawRGB; }
   region(bounds) { return new Region(key, this.#ui, cellRect(this, bounds)); }
   measure(value) { return this.#ui.measure(value); }
+  find(label, query) { return this.#ui.find(label, query); }
   ansiWidth(value, options) { return this.#ui.ansiWidth(value, options); }
   ansiLine(x, y, value, { maxWidth = this.width, ...options } = {}) {
     const r = cellRect(this, { x, y, width: maxWidth, height: 1 });
@@ -518,6 +543,149 @@ export class Region {
   }
   inspect(node, options = {}) {
     return this.#ui.inspect(node, { ...options, ...cellRect(this, options) });
+  }
+}
+
+const LABEL_BYTES = 64 * MAX, QUERY_BYTES = 512;
+const SEARCH_HEADER = QUERY_BYTES + 8; // Query followed by two aligned hit offsets.
+const littleEndian = new Uint8Array(Uint32Array.of(1).buffer)[0] === 1;
+
+function searchSize(value, limit) {
+  if (typeof value !== "string" && !(value instanceof Uint8Array))
+    throw new TypeError("Expected a string or UTF-8 bytes");
+  if (value.length > limit) throw new RangeError("Search byte limit exceeded");
+  if (typeof value !== "string") return value.length;
+  if (/[\ud800-\udfff]/u.test(value)) throw new RangeError("Invalid Unicode text");
+  return Math.min(limit, value.length * 3);
+}
+
+function writeSearch(bytes, at, value, limit) {
+  const target = bytes.subarray(at, at + limit);
+  if (typeof value !== "string") {
+    target.set(value);
+    return value.length;
+  }
+  const { read, written } = encoder.encodeInto(value, target);
+  if (read !== value.length) throw new RangeError("Search byte limit exceeded");
+  return written;
+}
+
+function searchHit(w, bytes, scratch, label, length, query) {
+  const n = writeSearch(bytes, scratch, query, searchSize(query, QUERY_BYTES));
+  const out = scratch + QUERY_BYTES;
+  const result = w.tidal_find(label, length, scratch, n, out);
+  if (result === -1) throw new RangeError("Invalid UTF-8 query");
+  if (!result) return null;
+  const hit = new DataView(bytes.buffer, out, 8);
+  return { start: hit.getUint32(0, true), end: hit.getUint32(4, true) };
+}
+
+/** Packed UTF-8 labels. No screen, terminal or per-record Wasm calls. */
+export class FilterIndex {
+  #wasm;
+  #bytes;
+  #view;
+  #data;
+  #offsets;
+  #used = 0;
+  #count = 0;
+
+  static async create(labels = [], wasm) {
+    if (typeof labels === "string") throw new TypeError("Expected an iterable of labels");
+    const w = await instantiateCore(wasm);
+    if (!w.tidal_filter || !w.tidal_find) throw new Error("FilterIndex requires a matching tidal.wasm");
+    const index = new FilterIndex(key, w);
+    for (const label of labels) index.append(label);
+    return index;
+  }
+
+  constructor(token, wasm) {
+    if (token !== key) throw new TypeError("Use FilterIndex.create()");
+    this.#wasm = wasm;
+    this.#data = this.#offsets = wasm.memory.buffer.byteLength + SEARCH_HEADER;
+    this.#reserve(0, 0, 0);
+  }
+
+  get length() { return this.#count; }
+
+  #open() {
+    if (!this.#wasm) throw new Error("Filter index is closed");
+  }
+
+  // This private instance calls only the allocation-free find/filter exports.
+  // Own the pages after the initial memory, never mix with Zig's allocator:
+  // [query + hit][label bytes][count + 1 LE offsets][temporary LE results].
+  // Growing the byte area moves only offsets. Refresh views on every grow.
+  #reserve(size, count, capacity) {
+    const room = this.#offsets - this.#data;
+    const next = size <= room ? this.#offsets :
+      this.#data + Math.min(LABEL_BYTES, Math.max(1024, room * 2, Math.ceil(size / 4) * 4));
+    const output = next + (count + 1) * 4;
+    const end = output + capacity * 4;
+    if (!this.#bytes || end > this.#bytes.length) {
+      const { memory } = this.#wasm;
+      memory.grow(Math.ceil((end - memory.buffer.byteLength) / 65536));
+      this.#bytes = new Uint8Array(memory.buffer);
+      this.#view = new DataView(memory.buffer);
+    }
+    if (next !== this.#offsets) {
+      this.#bytes.copyWithin(next, this.#offsets, this.#offsets + (this.#count + 1) * 4);
+      this.#offsets = next;
+    }
+    return output;
+  }
+
+  append(label) {
+    this.#open();
+    if (this.#count >= MAX) throw new RangeError("Too many filter labels");
+    const limit = searchSize(label, LABEL_BYTES - this.#used);
+    this.#reserve(this.#used + limit, this.#count + 1, 0);
+    this.#used += writeSearch(this.#bytes, this.#data + this.#used, label, limit);
+    this.#view.setUint32(this.#offsets + (this.#count + 1) * 4, this.#used, true);
+    return this.#count++;
+  }
+
+  clear() {
+    this.#open();
+    this.#used = this.#count = 0;
+  }
+
+  find(row, query) {
+    this.#open();
+    if (!Number.isInteger(row) || row < 0 || row >= this.#count)
+      throw new RangeError("Row outside filter index");
+    const p = this.#offsets + row * 4;
+    const from = this.#view.getUint32(p, true), to = this.#view.getUint32(p + 4, true);
+    return searchHit(this.#wasm, this.#bytes, this.#data - SEARCH_HEADER,
+      this.#data + from, to - from, query);
+  }
+
+  filter(query) { return this.#run(query); }
+
+  filterInto(query, output) {
+    if (!(output instanceof Uint32Array)) throw new TypeError("Expected a Uint32Array");
+    return this.#run(query, output);
+  }
+
+  #run(query, output) {
+    this.#open();
+    const cap = Math.min(this.#count, output?.length ?? this.#count);
+    const ptr = this.#reserve(this.#used, this.#count, cap);
+    const q = this.#data - SEARCH_HEADER;
+    const n = writeSearch(this.#bytes, q, query, searchSize(query, QUERY_BYTES));
+    const total = this.#wasm.tidal_filter(this.#data, this.#used, this.#offsets, this.#count,
+      q, n, ptr, cap);
+    if (total === -1) throw new RangeError("Invalid UTF-8 query");
+    const count = Math.min(total, cap);
+    const dest = output ?? new Uint32Array(count);
+    if (littleEndian) Uint32Array.prototype.set.call(dest, new Uint32Array(this.#bytes.buffer, ptr, count));
+    else for (let i = 0; i < count; i++) dest[i] = this.#view.getUint32(ptr + 4 * i, true);
+    return output ? total : dest;
+  }
+
+  destroy() {
+    this.#bytes = this.#view = this.#wasm = undefined;
+    this.#used = this.#count = 0;
   }
 }
 

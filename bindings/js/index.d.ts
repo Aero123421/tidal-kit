@@ -19,6 +19,8 @@ export interface Cell extends Required<Style> {
   width: 0 | 1 | 2;
 }
 export interface TextCursor { x: number; y: number }
+/** Offsets in the original label's UTF-8 bytes, end exclusive. */
+export interface MatchRange { start: number; end: number }
 export interface AnsiLineOptions extends Style {
   /** Visible columns. Partially visible wide glyphs become styled spaces. */
   maxWidth?: number;
@@ -189,6 +191,8 @@ export declare class Tidal {
   destroy(): void;
   /** Terminal cells, not UTF-16 units. */
   measure(value: string): number;
+  /** First Unicode simple case-insensitive hit, without normalization. */
+  find(label: string | Uint8Array, query: string | Uint8Array): MatchRange | null;
   /** Width up to the first LF, with SGR skipped and tabs expanded. */
   ansiWidth(value: string | Uint8Array, options?: Pick<AnsiLineOptions, "tabStop">): number;
   /** Draw one line with SGR styling. Other terminal commands are skipped.
@@ -246,9 +250,30 @@ export declare class Region {
   readonly y: number;
 }
 export interface Region extends Pick<Tidal,
-  "width" | "height" | "supportsDrawRGB" | "region" | "measure" | "clear" |
+  "width" | "height" | "supportsDrawRGB" | "region" | "measure" | "find" | "clear" |
   "ansiLine" | "ansiWidth" | "cellAt" | "textCursor" | "setTextCursor" | "clearTextCursor" |
   "fill" | "text" | "panel" | "progress" | "line" | "drawRGB" | "measureImage" | "draw" | "inspect"> {}
+
+/** Pack up to 1,048,576 labels and 64 MiB of UTF-8 once. Queries use Unicode
+ * simple case folding and take up to 512 UTF-8 bytes. No terminal required. */
+export declare class FilterIndex {
+  private constructor();
+  static create(labels?: Iterable<string | Uint8Array>, wasm?: WasmSource): Promise<FilterIndex>;
+  readonly length: number;
+  /** Copy one label and return its zero-based row index. */
+  append(label: string | Uint8Array): number;
+  /** Reset the row count, retaining storage for reuse. */
+  clear(): void;
+  /** Search a packed row without re-encoding it. Returns UTF-8 byte offsets. */
+  find(row: number, query: string | Uint8Array): MatchRange | null;
+  /** Return an independent array of matching row indices in input order. */
+  filter(query: string | Uint8Array): Uint32Array;
+  /** Fill as many matches as fit. Returns the total even when output is short.
+   * The unused suffix is untouched. */
+  filterInto(query: string | Uint8Array, output: Uint32Array): number;
+  /** Drop the private Wasm instance and storage. Safe to call twice. */
+  destroy(): void;
+}
 
 export interface SplitOptions {
   /** Default columns (left/right). Rows divide top/bottom. */

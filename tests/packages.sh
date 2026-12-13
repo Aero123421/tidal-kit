@@ -31,7 +31,7 @@ node_modules/.bin/tsc query.mts node_modules/tidal-kit/pixels.d.ts --strict --mo
 node query.mjs --check
 # The cell and pixel APIs also work in hosts with just the ES2022 library.
 cat > rgb.mts <<'TS'
-import { Split, Tidal, type ImageMetrics, type RGBPlacement, type SplitOptions } from "tidal-kit";
+import { FilterIndex, Split, Tidal, type MatchRange, type ImageMetrics, type RGBPlacement, type SplitOptions } from "tidal-kit";
 import { PixelSurface } from "tidal-kit/pixels";
 const ui = await Tidal.create(1, 1);
 const target: ImageMetrics | null = ui.region().measureImage();
@@ -51,6 +51,14 @@ const pane: SplitOptions = { initialPercent: 40, minFirst: 8, minSecond: 12, nar
 split.layout(ui, pane).divider.clear(0x51e3c2);
 split.handle({ type: "key", code: "right", text: "", shift: true, ctrl: false, alt: false }, true);
 if (split.layout(ui.region(), pane).first.width !== 21) throw Error("Divider did not move");
+const index = await FilterIndex.create(["海Kſ", "σ"]);
+const row = index.append(Uint8Array.of(75, 83));
+const hits = new Uint32Array(index.length);
+const range: MatchRange | null = ui.region().find("海Kſ", "ks");
+if (range?.start !== 3 || index.find(0, "ks")?.end !== 8 || index.filter("ς")[0] !== 1 ||
+    index.filterInto("ks", hits) !== 2 || hits[1] !== row) throw Error("Unicode search failed");
+index.clear();
+index.destroy();
 ui.destroy();
 TS
 node_modules/.bin/tsc rgb.mts --strict --module NodeNext --target ES2022 --lib ES2022 --typeRoots ./empty-types \
