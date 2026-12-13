@@ -58,6 +58,8 @@ fn palette_copies_registry_and_never_activates_disabled_or_stale_entries() -> Re
     assert_eq!(paste(&mut menu, " éq".as_bytes()), Changed);
     assert_eq!(menu.count(), 1);
     assert_eq!(menu.handle(press), Ignored); // stale hit area
+    assert_eq!(menu.handle(key(Key::Enter)), Ignored);
+    menu.draw(&mut ui, area, Theme::default())?;
     assert_eq!(menu.handle(key(Key::Enter)), Chosen(1));
     for invalid in [&b"\xff"[..], b"\r", &vec![b'x'; 1025]] {
         assert_eq!(paste(&mut menu, invalid), Rejected);

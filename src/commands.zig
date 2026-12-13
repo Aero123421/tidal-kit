@@ -151,9 +151,7 @@ pub const CommandPalette = struct {
         const list = c.view(.{ .y = 1, .w = c.w, .h = (c.h -| 1) - footer });
         const scroll = p.count > list.h and c.w >= 4;
         const width = list.w - @as(usize, @intFromBool(scroll));
-        p.area = .{ .x = list.ox, .y = list.oy, .w = width, .h = list.h };
-        p.rows = list.h;
-        p.selection.fit(p.count, list.h);
+        p.beginRows(.{ .x = list.ox, .y = list.oy, .w = width, .h = list.h });
         if (width == 0 or list.h == 0) return;
         const selected_command = self.selected() orelse {
             widgets.label(list, "No matches", .left, muted);
@@ -264,6 +262,8 @@ test "disabled rows, bounded mouse input, resize and empty registries" {
     try t.expectEqual(3, p.handle(enter).chosen);
     _ = paste(&p, "ex");
     try t.expect(p.handle(click) == .ignored);
+    try t.expect(p.handle(enter) == .ignored);
+    p.draw(c, .{});
     try t.expectEqual(0, p.handle(enter).chosen);
     for (0..32) |w| for (0..6) |h| p.draw(c.view(.{ .w = w, .h = h }), .{});
     p = try storage.init(&.{});
@@ -285,4 +285,29 @@ test "command search reranks equal-length typed and pasted replacements" {
     _ = p.handle(select);
     _ = paste(&p, "x");
     try std.testing.expect(p.handle(enter).chosen == 10);
+}
+
+test "a stale command press cannot activate a different ID after same-count reranking" {
+    const t = std.testing;
+    var storage: CommandPalette.Storage(3, 16) = undefined;
+    var p = try storage.init(&.{
+        .{ .id = 11, .title = "Open Café" },
+        .{ .id = 22, .title = "Café" },
+        .{ .id = 33, .title = "Reload", .aliases = &.{"café"} },
+    });
+    var grid = try core.Grid.init(t.allocator, 20, 4);
+    defer grid.deinit();
+    const c = grid.canvas();
+    const click = input.Event{ .mouse = .{ .x = 1, .y = 1, .kind = .press, .button = .left } };
+    p.draw(c, .{});
+    try t.expect(paste(&p, "café") == .changed);
+    try t.expectEqual(22, p.selected().?.id);
+    try t.expect(p.handle(click) == .ignored);
+    try t.expect(p.handle(enter) == .ignored);
+    try t.expect(p.handle(.{ .key = .{ .code = .down } }) == .changed);
+    try t.expectEqual(11, p.handle(enter).chosen);
+    try t.expect(p.handle(click) == .ignored);
+    try t.expect(p.handle(enter) == .ignored);
+    try t.expect(paste(&p, " ") == .changed);
+    try t.expectEqual(22, p.handle(enter).chosen);
 }

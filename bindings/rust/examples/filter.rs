@@ -5,8 +5,9 @@ use std::{
     time::Duration,
 };
 use tidal_kit::{
-    run, Action, Align, App, Attrs, Error, Event, Field, FieldResult, FilterIndex, Key, Options,
-    Result, Style, TerminalOptions, TestScreen, Theme, Tidal, Track::*, VirtualList,
+    run, Action, Align, App, Attrs, Button, Error, Event, Field, FieldResult, FilterIndex, Key,
+    MouseKind, Options, Result, Style, TerminalOptions, TestScreen, Theme, Tidal, Track::*,
+    VirtualList,
 };
 
 struct Jobs {
@@ -14,6 +15,8 @@ struct Jobs {
     labels: FilterIndex,
     hits: Vec<u32>,
     list: VirtualList,
+    rows_changed: bool,
+    stale_click: bool,
     choice: Option<usize>,
     error: Option<Error>,
 }
@@ -25,6 +28,8 @@ impl Jobs {
             labels: FilterIndex::new(),
             hits: Vec::new(),
             list: VirtualList::default(),
+            rows_changed: true,
+            stale_click: false,
             choice: None,
             error: None,
         })
@@ -40,6 +45,7 @@ impl Jobs {
         let query = self.query.text_into(&mut buffer)?;
         let count = self.labels.filter_into(query, &mut self.hits)?;
         self.list.set_len(count);
+        self.rows_changed = true;
         // IDs stay sorted. Only the first count slots describe this query.
         let row = previous.and_then(|id| self.hits[..count].binary_search(&(id as u32)).ok());
         self.list.select(row.unwrap_or(0));
@@ -59,6 +65,7 @@ impl Jobs {
     fn input(&mut self, event: Event) -> Result<Action> {
         match self.query.handle(event)? {
             FieldResult::Edited => self.refresh()?,
+            FieldResult::Submitted if self.stale_click => return Ok(Action::Redraw),
             FieldResult::Submitted => {
                 self.choice = self.selected();
                 if self.choice.is_some() {
@@ -68,6 +75,13 @@ impl Jobs {
             FieldResult::Cancelled => return Ok(Action::Quit),
             FieldResult::Moved | FieldResult::Rejected => {}
             FieldResult::Ignored => match event {
+                // set_len invalidates the old hit map. A queued click followed
+                // by Enter must not print a different job before the repaint.
+                Event::Mouse {
+                    button: Button::Left,
+                    kind: MouseKind::Press,
+                    ..
+                } if self.rows_changed => self.stale_click = true,
                 Event::Key {
                     key: Key::Function(5),
                     mods,
@@ -111,6 +125,8 @@ impl App for Jobs {
             }
             Ok(())
         })?;
+        self.rows_changed = false;
+        self.stale_click = false;
         if self.list.is_empty() {
             ui.label(rows, "No matches", Align::Left, theme)?;
         }
@@ -197,6 +213,44 @@ fn append_during_filter_and_reject_before_submit() -> Result<()> {
     assert!(!screen.finished());
     assert!(screen.snapshot()?.contains("! Rejected"));
     screen.feed(b"\x15\r"); // Ctrl+U, Enter
+    assert!(screen.finished());
+    assert_eq!(screen.app().choice, Some(5));
+    Ok(())
+}
+
+#[test]
+fn stale_click_blocks_enter_until_repaint() -> Result<()> {
+    let mut jobs = Jobs::new()?;
+    jobs.append(40)?;
+    let mut screen = TestScreen::new(
+        &mut jobs,
+        72,
+        10,
+        Options {
+            mouse: true,
+            ..Default::default()
+        },
+    )?;
+    screen.step(Duration::ZERO)?;
+    screen.paste("café".as_bytes());
+    screen.feed(b"\x1b[<0;4;5M\r");
+    assert!(!screen.finished());
+    assert_eq!(screen.app().choice, None);
+    screen.step(Duration::ZERO)?;
+    screen.feed(b"\x1b[<0;4;5M\r");
+    assert!(screen.finished());
+    assert_eq!(screen.app().choice, Some(13));
+    Ok(())
+}
+
+#[test]
+fn keyboard_burst_can_select_before_repaint() -> Result<()> {
+    let mut jobs = Jobs::new()?;
+    jobs.append(40)?;
+    let mut screen = TestScreen::new(&mut jobs, 72, 10, Options::default())?;
+    screen.step(Duration::ZERO)?;
+    screen.paste("café".as_bytes());
+    screen.feed(b"\x1b[B\x1b[B\x1b[A\r");
     assert!(screen.finished());
     assert_eq!(screen.app().choice, Some(5));
     Ok(())

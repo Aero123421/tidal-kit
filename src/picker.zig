@@ -16,6 +16,13 @@ pub const Picker = struct {
     paste: Paste,
     area: core.Rect = .{},
     rows: usize = 0,
+    // Filtering invalidates area but the terminal still shows these rows.
+    painted: struct {
+        area: core.Rect = .{},
+        first: usize = 0,
+        count: usize = 0,
+    } = .{},
+    stale_press: bool = false,
     /// Keep the original query and selection visible. Enter cannot confirm
     /// a stale selection after a failed edit.
     rejected: bool = false,
@@ -94,6 +101,7 @@ pub const Picker = struct {
 
     fn filter(self: *Picker) void {
         self.rejected = false;
+        self.stale_press = false;
         self.selection = .{};
         self.area = .{};
         self.count = 0;
@@ -107,6 +115,7 @@ pub const Picker = struct {
 
     fn move(self: *Picker, delta: isize) Result {
         self.rejected = false;
+        self.stale_press = false;
         self.selection.move(delta, self.count);
         return .changed;
     }
@@ -119,6 +128,8 @@ pub const Picker = struct {
     }
 
     /// Pass terminal coordinates. A click selects a painted row, Enter accepts.
+    /// A discarded press on a previous result blocks Enter until rows are
+    /// redrawn or the user explicitly moves the selection or edits the query.
     pub fn handle(self: *Picker, ev: input.Event) Result {
         const result = self.process(ev);
         if (result == .rejected) self.rejected = true;
@@ -145,16 +156,24 @@ pub const Picker = struct {
         }
         if (ev == .mouse) {
             const m = ev.mouse;
-            const a = self.area;
+            const a = self.painted.area;
             if (m.kind != .press or m.x < a.x or m.y < a.y or m.x - a.x >= a.w or m.y - a.y >= a.h) return .ignored;
+            const row = m.y - a.y;
+            if (self.area.h == 0 or self.count != self.painted.count) {
+                // Only a press over a former item can imply an attempted
+                // choice. Ignore empty space, the scrollbar and wheel input.
+                if (m.button == .left and row < self.painted.count -| self.painted.first)
+                    self.stale_press = true;
+                return .ignored;
+            }
             switch (m.button) {
                 .wheel_up => return self.move(-3),
                 .wheel_down => return self.move(3),
                 .left => {
-                    const i = self.selection.first + (m.y - a.y);
-                    if (i >= self.count) return .ignored;
+                    if (row >= self.count -| self.painted.first) return .ignored;
                     self.rejected = false;
-                    self.selection.index = i;
+                    self.stale_press = false;
+                    self.selection = .{ .first = self.painted.first, .index = self.painted.first + row };
                     return .changed;
                 },
                 else => return .ignored,
@@ -166,6 +185,7 @@ pub const Picker = struct {
             .escape => return .cancelled,
             .enter => {
                 if (self.rejected or self.paste.active) return .rejected;
+                if (self.stale_press) return .ignored;
                 return .{ .chosen = self.selected() orelse return .ignored };
             },
             .up => return self.move(-1),
@@ -211,6 +231,17 @@ pub const Picker = struct {
         widgets.label(row.view(.{ .x = pad, .w = row.w - pad, .h = 1 }), item.label, .left, item.style);
     }
 
+    /// For hosts painting their own list. Call once before drawing rows.
+    /// Pass the absolute content rectangle excluding the query and scrollbar.
+    /// Snapshot the visible origin independently of subsequent keyboard moves.
+    pub fn beginRows(self: *Picker, area: core.Rect) void {
+        self.area = area;
+        self.rows = area.h;
+        self.selection.fit(self.count, area.h);
+        self.painted = .{ .area = area, .first = self.selection.first, .count = self.count };
+        if (area.w != 0 and area.h != 0) self.stale_press = false;
+    }
+
     /// Keep the built-in query, selection, scroll and hit testing, and
     /// paint your own one-line rows. Each row is already clipped and
     /// cleared to item.style. Draw a visible selection cue in mono too.
@@ -224,9 +255,7 @@ pub const Picker = struct {
         const list = c.view(.{ .y = 1, .w = c.w, .h = c.h -| 1 });
         const scroll = list.w >= 3 and self.count > list.h;
         const width = list.w - @as(usize, @intFromBool(scroll));
-        self.area = .{ .x = list.ox, .y = list.oy, .w = width, .h = list.h };
-        self.rows = list.h;
-        self.selection.fit(self.count, list.h);
+        self.beginRows(.{ .x = list.ox, .y = list.oy, .w = width, .h = list.h });
         if (list.h == 0 or width == 0) return;
         if (self.count == 0) {
             widgets.label(list, "No matches", .left, .{ .fg = theme.muted, .bg = theme.bg });
@@ -438,4 +467,82 @@ test "custom rows retain filtering, original indices and clipped click targets" 
     try t.expectEqual('>', c.get(1, 2).cp);
     try t.expect(c.get(1, 2).style.attrs.underline);
     try t.expectEqual(' ', grid.canvas().get(10, 2).cp);
+}
+
+test "a stale press cannot confirm the first new match in a batch" {
+    const t = std.testing;
+    const labels = [_][]const u8{ "zero", "one", "Café A", "three", "four", "Café B" };
+    var storage: Picker.Storage(labels.len, 12) = undefined;
+    var p = try storage.init(&labels);
+    var grid = try core.Grid.init(t.allocator, 24, 6);
+    defer grid.deinit();
+    const c = grid.canvas().view(.{ .x = 4, .y = 1, .w = 10, .h = 3 });
+    const click = input.Event{ .mouse = .{ .x = 5, .y = 3, .kind = .press, .button = .left } };
+    const enter = input.Event{ .key = .{ .code = .enter } };
+    for ([_]bool{ false, true }) |focused| {
+        p.reset();
+        p.drawFocused(c, .{}, focused);
+        try t.expect(feedPaste(&p, "café") == .changed);
+        try t.expect(p.handle(click) == .ignored);
+        try t.expect(p.selected() == 2);
+        try t.expect(p.handle(enter) == .ignored);
+        try t.expect(p.handle(enter) == .ignored and !p.rejected);
+        p.drawFocused(c, .{}, focused);
+        try t.expectEqual(2, p.handle(enter).chosen);
+        try t.expect(p.handle(click) == .changed);
+        try t.expectEqual(5, p.handle(enter).chosen);
+    }
+}
+
+test "only discarded left presses on previously painted items block activation" {
+    const t = std.testing;
+    var storage: Picker.Storage(3, 16) = undefined;
+    var p = try storage.init(&.{ "other", "aa", "ab" });
+    var grid = try core.Grid.init(t.allocator, 16, 6);
+    defer grid.deinit();
+    const c = grid.canvas().view(.{ .x = 2, .y = 1, .w = 8, .h = 5 });
+    const click = input.Mouse{ .x = 2, .y = 2, .button = .left, .kind = .press };
+    const enter = input.Event{ .key = .{ .code = .enter } };
+    // A keyboard-only prompt can submit even before its first frame.
+    try t.expect(feedPaste(&p, "a") == .changed);
+    try t.expectEqual(1, p.handle(enter).chosen);
+    p.reset();
+    p.draw(c, .{});
+    try t.expect(feedPaste(&p, "a") == .changed);
+    for ([_]input.Mouse{
+        .{ .x = 2, .y = 2, .button = .left, .kind = .release },
+        .{ .x = 2, .y = 2, .button = .left, .kind = .move },
+        .{ .x = 2, .y = 2, .button = .right, .kind = .press },
+        .{ .x = 2, .y = 2, .button = .wheel_down, .kind = .press },
+        .{ .x = 2, .y = 1, .button = .left, .kind = .press }, // query
+        .{ .x = 2, .y = 5, .button = .left, .kind = .press }, // blank
+        .{ .x = 10, .y = 2, .button = .left, .kind = .press }, // outside
+    }) |m| {
+        try t.expect(p.handle(.{ .mouse = m }) == .ignored);
+        try t.expectEqual(1, p.handle(enter).chosen);
+    }
+    try t.expect(p.handle(.{ .mouse = click }) == .ignored);
+    try t.expect(p.handle(.{ .key = .{ .code = .left } }) == .changed);
+    p.draw(c.view(.{ .w = 8, .h = 1 }), .{});
+    try t.expect(p.handle(enter) == .ignored);
+    try t.expect(p.handle(.{ .key = .{ .code = .down } }) == .changed);
+    try t.expectEqual(2, p.handle(enter).chosen);
+}
+
+test "a queued click after page navigation resolves the painted slice" {
+    const t = std.testing;
+    var storage: Picker.Storage(8, 16) = undefined;
+    var p = try storage.init(&.{ "0", "1", "2", "3", "4", "5", "6", "7" });
+    var grid = try core.Grid.init(t.allocator, 16, 3);
+    defer grid.deinit();
+    p.selection.index = 4;
+    p.draw(grid.canvas(), .{});
+    try t.expectEqual(3, p.selection.first);
+    try t.expect(p.handle(.{ .key = .{ .code = .page_down } }) == .changed);
+    p.selection.fit(p.count, p.rows); // Host has already revealed the next viewport.
+    try t.expectEqual(5, p.selection.first);
+    const click = input.Event{ .mouse = .{ .x = 0, .y = 1, .button = .left, .kind = .press } };
+    try t.expect(p.handle(click) == .changed);
+    try t.expectEqual(3, p.handle(.{ .key = .{ .code = .enter } }).chosen);
+    try t.expectEqual(3, p.selection.first);
 }
