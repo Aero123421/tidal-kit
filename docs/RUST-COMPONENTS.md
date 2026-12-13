@@ -4,6 +4,8 @@ Use [`pick`](../bindings/rust/examples/pick.rs) for a single menu. Use `Picker` 
 
 Using a standalone Rust archive? [Unpack the dependency](INSTALL-NATIVE.md#choose-a-package) and skip to [the headless example](#test-a-selection-in-your-own-app). The named examples such as Projects and Jobs are in the full SDK.
 
+The Dusk theme pairs the preview with a [seven-day chart](CHARTS.md) of sample additions and deletions for the selected file. The bars and totals update when the selection changes. At small sizes Markdown takes priority. Below 24 columns or 10 rows the picker fills the screen.
+
 ## Try Projects
 
 Start at the root of the full SDK ZIP with Rust 1.74+, Cargo and a native linker. It includes static libraries for Linux x86-64, Linux ARM64 and a macOS ARM64 preview. Unset `TIDAL_LIB_DIR` if it points to an older build. In a source checkout, first run `zig build native-static -Doptimize=ReleaseSafe` with Zig 0.14.1. See [linking and installation](INSTALL-NATIVE.md) for an app outside the checkout and for other platforms.
@@ -136,6 +138,8 @@ Use `TextArea::new("", 65_536)?` for a 64 KiB editor. Route events, including ev
 ## Review a patch with a command menu
 
 Create a [DiffView](DIFF.md) from a UTF-8 unified patch and request paired rows with `view.set_split(true)?`. In `App::event`, `view.handle(event)` returns `Result<bool>`. Redraw on `Ok(true)`. After `view.draw(ui, area, theme)?`, read `view.info()?` for the effective layout and change counts. A view narrower than 72 columns shows unified rows. `selected` is the zero-based unified row and `hunk` is the zero-based hunk. Both are optional.
+
+Use `view.draw_dusk(ui, area)?` to add syntax colors, inline edits and a hunk overview. On a mouse press call `view.select_at(x, y)` with absolute cell coordinates. Use `Theme::DUSK` for adjacent controls. For an overview of several files, draw a [clickable chart](CHARTS.md) with `ui.diverging_bars(area, &bars, options)?`.
 
 For a [command palette](COMMANDS.md), keep your actions in the same order as the commands passed to `CommandPalette::new`. While it is open, route input to the palette and draw it last. Dispatch only on `CommandResult::Chosen(i)`. Both `Chosen(i)` and `Disabled(i)` refer to the original registry, even after filtering. Use `Disabled(i)` to show the reason. See the [Rust component tests](../bindings/rust/tests/components.rs) for aliases, disabled commands, paste rejection and layout changes.
 

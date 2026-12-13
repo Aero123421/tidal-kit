@@ -71,6 +71,8 @@ pub const Listing = struct {
     picker: ui.Picker,
     added: usize = 0,
     removed: usize = 0,
+    max_added: usize = 0,
+    max_removed: usize = 0,
     viewed: usize = 0,
 
     pub fn load(a: Allocator, repo: git.Repo, source: git.Source) !*Listing {
@@ -93,6 +95,8 @@ pub const Listing = struct {
             self.labels[i] = try displayPath(mem, file.path);
             self.added += file.added orelse 0;
             self.removed += file.removed orelse 0;
+            self.max_added = @max(self.max_added, file.added orelse 0);
+            self.max_removed = @max(self.max_removed, file.removed orelse 0);
         }
         self.picker = try ui.Picker.init(self.labels, try mem.alloc(usize, self.files.len), try mem.alloc(u8, 2048));
         return self;

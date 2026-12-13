@@ -32,13 +32,12 @@ Only counts go to stdout in summary mode. Invalid input returns a nonzero status
 Press **s** to switch between unified lines and two panes. The split view
 aligns each run of removed lines with the following additions in order.
 An unmatched line leaves a gap. Context appears on both sides. Each hunk
-shows its range and function on the left and the file path on the right.
+shows its range on the left. In a single file the path stays in the title and the function can use the right pane. In a multi-file patch the right pane shows the path.
 The `>` marker stays beside the selected range. Missing-newline notes span
 both panes.
 
 Below 72 columns the view returns to unified lines. Widen it to restore the
-split. The selected source line survives both transitions. When a path is too
-long for a hunk heading, the viewer shows the filename alone if it fits.
+split. The selected source line survives both transitions. Long paths keep the filename and as much of its parent directory as fits. A middle ellipsis preserves the extension when possible.
 The bottom bar shows only complete shortcuts.
 
 `--snapshot` prints a plain text preview. `--svg` exports the same frame as
@@ -79,8 +78,8 @@ const ui = @import("tidal");
 fn preview(allocator: std.mem.Allocator, bytes: []const u8, canvas: ui.Canvas) !void {
     var patch = try ui.diff.Patch.parse(allocator, bytes, .{ .max_rows = 20_000 });
     defer patch.deinit();
-    var view = ui.diff.View{ .patch = &patch };
-    view.draw(canvas, .{});
+    var view = try patch.splitView();
+    view.draw(canvas, ui.diff.Theme.dusk);
 }
 ```
 
@@ -94,6 +93,23 @@ Subsequent calls reuse it. A unified-only `View` needs no alignment index.
 For an interactive model, keep the patch at a stable address and retain the view between frames. Keep the UTF-8 input alive and immutable until `patch.deinit()`. The patch owns the index and borrows the text. Its raw slices may contain control bytes. Draw them with Tidal instead of sending them directly to a terminal.
 
 Pass input to `view.handle(event)` and request a redraw when it returns true. The host handles quitting. Call `view.draw(canvas, theme)` on resize too. Pass a clipped canvas for a smaller pane. The theme accepts a `widgets.Theme` in `.base` and separate `.added` and `.removed` colors.
+
+### Make changes stand out
+
+[Changes](../examples/changes.zig) and the [Git reviewer](GIT-REVIEW.md) use `ui.diff.Theme.dusk`. For the original single-color text treatment, call `view.draw(canvas, .{})`. A custom theme can enable each feature separately.
+
+| Option | Behavior |
+| --- | --- |
+| `.code = .{}` | [Line-local syntax colors](../src/code_tokens.zig) based on filename extensions. Customize `ui.diff.CodeColors` to match your palette. |
+| `.inline_changes = true` | Emphasize changed spans within a paired replacement. Initialize with `try patch.splitView()` even when you want `view.layout = .unified`. |
+| `.overview = true` | Show a clickable strip of hunk counts when at least two groups fit. Each pair has deletions on the left and additions on the right. |
+| `.compact = true` | Keep one line number in unified views under 60 columns. When code has 56 columns or less, an overflowing hunk can fold four or more leading spaces shared by its nonempty lines. The `┊` guide marks the fold. |
+
+The [inline comparison](../src/diff_spans.zig) aligns short runs of words, punctuation and wide glyphs. It marks changed whitespace with `·` for spaces and `→` for tabs when the changed span consists only of whitespace. Normal spaces stay blank. Oversized or unrelated pairs keep the line tint. The limits per side are 1,024 bytes, 96 tokens and 16 changed spans. The syntax pass treats unknown extensions and lines over 4,096 bytes as plain text. Each line starts fresh, so multiline strings and comments can look different from a full parser.
+
+On a mouse press call `view.selectAt(mouse.x, mouse.y)` after drawing and request a redraw on `true`. Coordinates are absolute, including inside a clipped pane. The right side of a split pair selects the addition. The overview combines adjacent hunks into at most 16 groups and uses a square-root scale. Clicking a group jumps to its first hunk. Use **n** or **p** for individual hunks. **Changes** also accepts mouse wheel scrolling.
+
+The [Rust](../bindings/rust/README.md) and [Go](../bindings/go/README.md) bindings expose the same drawing and selection through `draw_dusk` / `select_at` and `DrawDusk` / `SelectAt`. See the [standalone consumers](../tests/review_widgets) and [shared screen checks](../tests/review_parity.py).
 
 ### Jump to a row or search source text
 
@@ -148,7 +164,7 @@ many nearly identical matches. Longer queries are accepted, but repeated
 prefixes can make them slower. For interactive search, limit the query to
 512 bytes.
 
-Parsing validates UTF-8, indexes rows and hunks, and measures source lines once. Printable ASCII lines use direct byte offsets. For other source lines, the index stores a byte position and display column every 128 source columns. This costs at most one checkpoint per 32 source bytes even for all-tab input. Storage depends on actual text, independent of declared hunk counts. The default `ui.diff.Limits` cap input at 8 MiB, 100,000 rows including hunk headers and notes, and 10,000 hunks. The example reads at most one extra byte to detect overflow. Limit errors reject the snapshot without showing partial totals. Navigation uses indexed offsets. Drawing allocates nothing and visits only visible rows. Even after a long pan it scans at most one extra 128-column block per visible line before the viewport.
+Parsing validates UTF-8, indexes rows and hunks, and measures source lines once. Printable ASCII lines use direct byte offsets. For other source lines, the index stores a byte position and display column every 128 source columns. This costs at most one checkpoint per 32 source bytes even for all-tab input. Storage depends on actual text, independent of declared hunk counts. The default `ui.diff.Limits` cap input at 8 MiB, 100,000 rows including hunk headers and notes, and 10,000 hunks. The example reads at most one extra byte to detect overflow. Limit errors reject the snapshot without showing partial totals. Navigation uses indexed offsets. Drawing allocates nothing and visits only visible rows. Locating a horizontal offset scans at most one extra 128-column block per visible line before the viewport. The optional code and inline passes use the separate bounds above.
 
 ## Input and counting rules
 

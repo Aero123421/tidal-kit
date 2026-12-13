@@ -8,7 +8,8 @@ const Text = []const u8;
 
 const usage =
     \\usage: tidal-review [--repo DIR] [--staged | --unstaged | --base REF]
-    \\                    [--file PATH] [--unified] [--list [-z] | --snapshot | --svg]
+    \\                    [--file PATH] [--unified] [--map]
+    \\                    [--list [-z] | --snapshot | --svg]
     \\                    [--width COLS] [--height ROWS]
     \\
     \\Review tracked changes in a local Git worktree. No staging or editing.
@@ -18,6 +19,7 @@ const usage =
     \\  --base REF     Compare the merge base of REF and HEAD with HEAD
     \\  --file PATH    Start at this exact repository-relative path
     \\  --unified      Start with a single column instead of automatic split
+    \\  --map          Explore additions and deletions by file
     \\  --list         Print escaped paths, or raw NUL-separated paths with -z
     \\  --snapshot     Print a plain text screen (default 120 by 24)
     \\  --svg          Export the same screen as a standalone SVG
@@ -37,6 +39,7 @@ const Options = struct {
     height: ?usize = null,
     nul: bool = false,
     unified: bool = false,
+    map: bool = false,
 
     fn parse(args: []const Text) !Options {
         const eq = std.mem.eql;
@@ -51,6 +54,8 @@ const Options = struct {
                 opts.source = .unstaged;
             } else if (eq(u8, arg, "--unified") and !opts.unified) {
                 opts.unified = true;
+            } else if (eq(u8, arg, "--map") and !opts.map) {
+                opts.map = true;
             } else if (eq(u8, arg, "-z") and !opts.nul) {
                 opts.nul = true;
             } else if (eq(u8, arg, "--list") and opts.output == .auto) {
@@ -79,7 +84,7 @@ const Options = struct {
         if ((opts.width != null or opts.height != null) and opts.output != .snapshot and opts.output != .svg) return error.Usage;
         if ((opts.width orelse 120) > ui.Grid.max_cells / (opts.height orelse 24)) return error.Usage;
         if (opts.nul and opts.output != .list) return error.Usage;
-        if (opts.output == .list and (opts.file != null or opts.unified)) return error.Usage;
+        if (opts.output == .list and (opts.file != null or opts.unified or opts.map)) return error.Usage;
         return opts;
     }
 
@@ -106,7 +111,7 @@ fn review() !void {
     } else 0;
     if (opts.output == .list or (opts.output == .auto and !stdout.isTty())) {
         defer list.destroy();
-        if (opts.file != null or opts.unified) return error.Usage;
+        if (opts.file != null or opts.unified or opts.map) return error.Usage;
         var out = std.io.bufferedWriter(stdout.writer());
         for (list.files, 0..) |file, i| {
             try out.writer().writeAll(if (opts.nul) file.path else list.labels[i]);
@@ -127,7 +132,9 @@ fn review() !void {
     };
     defer model.deinit();
     const interactive = opts.output == .auto;
-    if (list.files.len != 0) {
+    if (opts.map) {
+        model.showMap();
+    } else if (list.files.len != 0) {
         if (store.Preview.load(a, repo, opts.source, list.files[initial])) |preview| {
             model.attach(preview);
         } else |err| {
@@ -144,7 +151,9 @@ fn review() !void {
             .max_redraw_fps = 60,
         });
     }
-    var screen = try ui.testing.init(a, &model, opts.width orelse 120, opts.height orelse 24, .{});
+    var screen = try ui.testing.init(a, &model, opts.width orelse 120, opts.height orelse 24, .{
+        .mode = if (opts.output == .svg) .rgb else .mono,
+    });
     defer screen.deinit();
     _ = screen.step(0);
     if (opts.output == .svg) {

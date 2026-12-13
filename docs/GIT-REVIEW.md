@@ -3,12 +3,22 @@
 Start at the root of a trusted Tidal Kit checkout with Zig 0.14.1 and Git on your path. With at least two commits in your clone, you can review the latest commit even if your working tree is clean.
 
 ```sh
-zig build review -- --base HEAD~1
+zig build review -- --base HEAD~1 --map
 ```
 
-![Tidal Kit reviewing its own split-pane fix, with nine changed files on the left and the selected Zig hunk on the right.](git-review.svg)
+![A file map for Tidal Kit with additions above the axis and deletions below it.](git-review-map.svg)
 
-This is the [change to Tidal's hunk headings](https://github.com/Aero123421/tidal-kit/commit/fd93e85a48cb7cba75fc02145d164e7b8ec1cbe7). The image comes from the application's `--svg` output at 136 × 12 cells with `--unified --file src/diff.zig`.
+The [file map](../examples/review/map.zig) opens from Git's file statistics, so you can browse a large comparison before loading any patch. Use **←** or **→** to move and **Enter** to zoom into a group or open a file. A mouse click focuses a bar or a row. Click the selection again to open it. **Esc** backs out one level. **m** closes the map.
+
+- The top chart and table follow Git's path order. Labels under the axis mark directories. The amber diamond marks the selection. A muted bar indicates that every file it represents is marked viewed.
+- Additions and deletions use the same [scale](CHARTS.md). Press **s** to switch between logarithmic and linear. The numbers beside each path are exact totals. Binary files have no line counts. A binary-only group is labeled `binary`.
+- Adjacent paths share a bar when they outnumber the available columns, up to 160 columns. On the [48-column screen](git-review-map-narrow.svg) the same 57 files fit in 15 groups. The selection follows a file through resizing and zooming.
+
+![Tidal Kit with src/diff.zig open, a hunk chart above the code and the file list under a lighthouse.](git-review.svg)
+
+The images compare [fd93e85 and 4d355ac](https://github.com/Aero123421/tidal-kit/compare/fd93e85...4d355ac). The diamond on the map marks `src/diff.zig`. In the patch view the bar pairs above the code summarize hunks. Click one to jump to the start of its group. Click either side of a split replacement to choose the exact source row.
+
+In color at 100 × 20 cells or larger, the [harbor](../examples/review/harbor.zig) occupies the top of the sidebar. The boat moves with the number of files viewed. The scene uses no timer. Press **v** to give that space back to the list. With `NO_COLOR=1` the numeric progress and selection markers remain visible. Below 100 columns the [patch](git-review-narrow.svg) gets the full width.
 
 Press **f**, type part of a path, then press **Enter**. Use **n** to jump to the next hunk. Press **/**, enter a search term and press **Enter**. A hit on a long line scrolls into view. The marker follows the matching side of a replacement when the window shrinks. Press **Space** to mark the file as viewed and open the next unread one. Press **q** to leave.
 
@@ -28,6 +38,7 @@ The executable needs Git at runtime. It works from a subdirectory and uses paths
 | `tidal-review` | **a** | Net tracked changes between HEAD and the working tree. Staged and unstaged edits can cancel each other. |
 | `tidal-review --staged` | **i** | What is in the index relative to HEAD. |
 | `tidal-review --unstaged` | **u** | Changes on disk relative to the index. |
+| `tidal-review --base HEAD~1` | **l** | Changes in the latest commit relative to its first parent. Also works from a clean worktree. |
 | `tidal-review --base main` | **b** | Committed changes from the merge base of the supplied local revision and HEAD to HEAD. The key returns to the base supplied at launch. |
 
 The first two comparisons start from the empty tree before the first commit. The reviewer excludes untracked files. Renames appear as deletion and addition so each path can be loaded separately. Uncommitted changes inside submodules are excluded. The unstaged view uses the index's "ours" side for conflicts. A binary or mode-only change shows its Git metadata.
@@ -36,6 +47,8 @@ The first two comparisons start from the empty tree before the first commit. The
 
 | Key | Effect |
 | --- | --- |
+| **m** | Open or close the file map. When open, **j** / **k**, arrow keys, **PgUp** / **PgDn** and **g** / **G** move through groups. |
+| **v** | Toggle the harbor illustration. |
 | **Tab** | Move between the file list and the patch. Below 100 columns, the list takes the whole pane. |
 | **f** or **Ctrl+P** | Filter paths with [Unicode search](TEXT-SEARCH.md). Use the arrows and Enter to open a result. |
 | **[** / **]** | Open the previous or next file. An unchanged patch remembers its selected row. |
@@ -57,9 +70,21 @@ tidal-review --staged --list
 tidal-review --base main --list -z
 tidal-review --staged --file src/main.zig --snapshot --width 80 --height 18
 tidal-review --base main --file src/main.zig --svg > review.svg
+tidal-review --base main --map --svg > file-map.svg
 ```
 
 Redirecting standard output selects `--list` by default. It prints one path per line, escaping tabs, line breaks, backslashes, control characters and invalid bytes. Use `--list -z` for the original path bytes terminated by NUL. Pass the original repository-relative path to `--file`. The snapshots include visible source text and default to 120 × 24 cells. Inspect them before sharing.
+
+## Reproduce the screenshots
+
+With a full clone of Tidal Kit, run `zig build apps -Doptimize=ReleaseSafe` and `python3 -I tests/showcase.py`. The [check](../tests/showcase.py) makes a temporary local clone named `tidal-kit` at `4d355ac`. It compares exports at desktop and narrow sizes against the tracked SVGs. Add `--write` to update them after changing the design.
+
+To inspect the two large frames manually, set `REPO` to the path of a checkout at `4d355ac` and run the current reviewer from the repository root.
+
+```sh
+zig-out/bin/tidal-review --repo "$REPO" --base fd93e85 --file src/diff.zig --map --width 120 --height 29 --svg > map.svg
+zig-out/bin/tidal-review --repo "$REPO" --base fd93e85 --file src/diff.zig --unified --width 124 --height 24 --svg > patch.svg
+```
 
 ## How it works
 

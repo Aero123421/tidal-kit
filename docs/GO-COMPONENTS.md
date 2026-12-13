@@ -5,6 +5,8 @@ with a Markdown preview. It switches from columns to rows below 60 cells.
 Type to filter, use the arrow keys or click to select, then press Enter to
 print the original label after terminal restoration. Esc cancels.
 
+The Dusk theme pairs the preview with a [seven-day chart](CHARTS.md) of sample additions and deletions for the selected file. The bars and totals update when the selection changes. At small sizes Markdown takes priority. Below 24 columns or 10 rows the picker fills the screen.
+
 ## Run the example offline
 
 Use Go 1.20+ with cgo and a C compiler. Keep the Go package, header and
@@ -266,6 +268,8 @@ Only `ui.CommandChosen` authorizes dispatch. A disabled result carries
 the original index so the app can explain why the command is unavailable.
 For patch navigation, read `info, err := view.Info()` after drawing. The
 active layout depends on the available width.
+
+Use `view.DrawDusk(s, area)` for syntax colors, inline edits and a hunk overview. Pass absolute mouse coordinates to `view.SelectAt(event.X, event.Y)` and redraw on a hit. Handle the error from each call. Use `tidal.DuskTheme()` for adjacent controls. For an overview of several files, draw a [clickable chart](CHARTS.md) with `s.DivergingBars(area, bars, options)`.
 
 For [background work](../bindings/go/README.md#run-a-worker-without-polling),
 publish progress before signalling `Options.Wake`. Update the model in

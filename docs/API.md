@@ -94,9 +94,11 @@ C は `tidal_snapshot(ctx, NULL, 0)` で必要なバイト数を確認し、同�
 
 ## 外部言語と ABI 1
 
-2.0.0 ではネイティブ専用に 50 関数を追加し、文字描画と画像の両ライブラリで計 101 関数を公開します。うち 8 関数は [TextArea](TEXTAREA.md) 用です。`tidal_textarea_state` のカーソル列はセル単位、選択範囲の両端は UTF-8 のバイト単位です。`tidal_textarea_text` は内容を保持したまま何度でも読み出せます。
+2.0.0 ではネイティブ専用に 55 関数を追加し、文字描画と画像の両ライブラリで計 106 関数を公開します。うち 8 関数は [TextArea](TEXTAREA.md) 用です。`tidal_textarea_state` のカーソル列はセル単位、選択範囲の両端は UTF-8 のバイト単位です。`tidal_textarea_text` は内容を保持したまま何度でも読み出せます。
 
 ウィジェット、レイアウト、テーマ、埋め込み用の候補リストは [ヘッダー](../include/tidal.h) のネイティブ専用部分を参照してください。`tidal_app_open` で端末を開き、`tidal_app_next` から入力・定期更新・描画要求を受け取ります。描画要求には指定された大きさの画面で `tidal_app_present` を呼び、終了時にはエラー経路も含め `tidal_app_close` を 1 回呼びます。`tidal_pick` は単独で端末を使い、検索結果の元の位置に 1 を足した値を返します。[Rust](RUST.md) と [Go](GO.md) では 0 始まりに変換します。`tidal_app_open_ex` と `tidal_pick_ex` は制御端末とインライン表示を選べます。Wasm の公開関数は従来通りです。
+
+[Dusk テーマ](DIFF.md#make-changes-stand-out)には `tidal_diff_draw_dusk` を使います。クリック位置を `tidal_diff_select_at` に渡すと、変更箇所のグラフや左右のペインから行を選択できます。[上下に伸びる棒グラフ](CHARTS.md)は `tidal_diverging_bars` で描き、`tidal_plot_at` でセルから元データの範囲、`tidal_plot_band` でデータの位置からセルの矩形を取得します。
 
 `tidal_palette_*` で別名や複数語を検索し、`TIDAL_COMMAND_CHOSEN` と `TIDAL_COMMAND_DISABLED` を区別できます。`tidal_diff_*` で変更前後を比較し、画面が狭くなると選択中の行を保ったまま縦に並べます。C の選択位置とハンク番号は 1 始まり、0 は未選択です。`tidal_app_next_with_waker` と `tidal_waker_notify` を組み合わせると、フォーカスを失っていても [ワーカーの完了通知](WORKERS.md) を受け取れます。
 

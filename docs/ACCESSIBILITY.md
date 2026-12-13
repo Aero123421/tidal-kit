@@ -28,12 +28,16 @@ The default palette is unchanged. Assign a preset to a Zig view’s `theme` or p
 | [Rust](../bindings/rust/README.md) | `Theme::HIGH_CONTRAST_DARK` | `Theme::HIGH_CONTRAST_LIGHT` |
 | [Go](../bindings/go/README.md) | `tidal.HighContrastDark()` | `tidal.HighContrastLight()` |
 
-[Widget tests](../src/widgets.zig) calculate relative luminance from linearized sRGB for both presets. They also model the renderer’s six-level indexed conversion with the standard xterm color cube.
+[Widget tests](../src/widgets.zig) calculate relative luminance from linearized sRGB for both presets. Indexed output picks the nearest RGB match among the standard xterm six-level color cube and its 24 grayscale entries. Theme tests use that same conversion.
 
 | Pairs tested in each palette | Minimum ratio required by the test |
 | --- | --- |
 | Foreground, muted text and accent against both background and selection | 7∶1 |
 | Edge against background and progress fill against edge | 3∶1 |
+
+For a softer dark palette, use `ui.widgets.Theme.dusk`, `Theme::DUSK` or `tidal.DuskTheme()`. The [diff view](DIFF.md#make-changes-stand-out) also has a separate Dusk preset with syntax and inline changes. Its tests check readable text and change signs against their actual backgrounds at 4.5∶1 or better in RGB and indexed modes.
+
+To check a custom palette in Zig, call `ui.testing.contrastRatio(foreground, background, mode)`. The result is an optional ratio from 1 to 21. Indexed mode compares the colors after mapping them to the standard palette. Monochrome returns `null` because the terminal supplies the colors. Pair color with a shape, a text label or emphasis. For example, the [file map](CHARTS.md) has a selection diamond and explicit signed counts.
 
 These checks cover the named colors before effects such as modal dimming. Actual terminal palettes, transparency and font rendering can change the result. In monochrome mode the terminal supplies both colors.
 

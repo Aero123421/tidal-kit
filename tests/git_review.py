@@ -4,6 +4,7 @@ import fcntl
 import os
 from pathlib import Path
 import pty
+import re
 import select
 import struct
 import subprocess
@@ -173,10 +174,51 @@ class GitReview(unittest.TestCase):
         self.assertIn("Mode 100644 -> 100755", frame)
         self.assertIn("second", frame)
 
+    def test_file_map(self):
+        for i in range(57):
+            self.write(f"src/海{i:02d}.zig", "before\n")
+        self.commit("initial")
+        self.assertIn("No tracked changes", self.review("--map", "--snapshot"))
+        for i in range(57):
+            self.write(f"src/海{i:02d}.zig", "after\n" * (i + 1))
+        bad = "src/海42.zig"
+        (self.repo / bad).write_bytes(b"private \xff\n")
+        before = self.state()
+        args = ["--map", "--file", bad]
+        # Reading this patch as text fails. The map only needs the listing.
+        self.assertIn(b"UTF-8", self.review("--snapshot", "--file", bad, reject=True))
+        wide = self.review(*args, "--snapshot", "--width", "120", "--height", "29")
+        self.assertIn("File map   57 files", wide)
+        self.assertIn("↑ additions", wide)
+        self.assertIn("> M " + bad, wide)
+        self.assertIn("Enter open", wide)
+        self.assertNotIn("private", wide)
+        narrow = self.review(*args, "--snapshot", "--width", "48", "--height", "15")
+        self.assertIn("File map   15 groups", narrow)
+        self.assertIn("Enter zoom", narrow)
+        self.assertIn("src/", narrow)
+        self.assertIn("◆", narrow)
+        frame = self.review(*args, "--svg", "--width", "48", "--height", "15")
+        self.assertEqual(ElementTree.fromstring(frame).get("viewBox"), "0 0 480 300")
+        self.assertEqual(self.state(), before)
+
+    def test_binary_map(self):
+        self.write("readme", "main\n")
+        self.commit("initial")
+        for i in range(32):
+            (self.repo / f"image{i:02d}").write_bytes(b"\0image")
+        self.git("add", "-A")
+        view = self.review("--staged", "--map", "--width", "28", "--height", "16", "--snapshot")
+        self.assertIn("groups", view)
+        self.assertIn("binary", view)
+        self.assertNotIn("+0 -0", view)
+        self.assertNotIn("scale", view)
+
     def test_errors(self):
         self.write("keep", "unchanged\n")
         self.commit("initial")
-        for args in (["--wrong"], ["--base"], ["--repo"], ["--file"], ["--staged", "--unstaged"],
+        for args in (["--wrong"], ["--map"], ["--map", "--list"], ["--map", "--map", "--svg"],
+                     ["--base"], ["--repo"], ["--file"], ["--staged", "--unstaged"],
                      ["--base", "HEAD", "--staged"], ["--list", "--svg"], ["--svg", "--snapshot"],
                      ["--width", "0", "--snapshot"], ["--svg", "--height", "x"],
                      ["--snapshot", "--width", "8192", "--height", "129"],
@@ -224,6 +266,11 @@ class GitReview(unittest.TestCase):
                     continue
                 pending.extend(os.read(master, 65536))
                 self.assertLess(len(pending), 1024 * 1024)
+                # Inline changes can switch bold on and off inside a word.
+                # Remove only monochrome SGR. Keep cursor motion, mode
+                # changes and the final restoration sequences observable.
+                self.assertNotRegex(bytes(pending), rb"\x1b\[[0-9;]*(?:38|48);[25];")
+                pending[:] = re.sub(rb"\x1b\[[0-9;]*m", b"", pending)
             del pending[:pending.index(token) + len(token)]
 
         def command(keys, text):
@@ -240,6 +287,10 @@ class GitReview(unittest.TestCase):
                 expect("Hunk 1/2")
                 expect("new top")
                 self.assertFalse(termios.tcgetattr(slave)[3] & (termios.ECHO | termios.ICANON))
+                command(b"m", "File map   3 files")
+                command(b"s", "linear")
+                command(b"G\r", "This patch is not UTF-8.")
+                command(b"mg\r", "new top")
                 command(b"n", "Hunk 2/2")
                 command(b"p", "Hunk 1/2")
                 command(b"/needle\r", "Hunk 2/2")
@@ -265,6 +316,7 @@ class GitReview(unittest.TestCase):
                 command(b"", "0/3 viewed")  # The updated file must clear the review progress.
                 expect("refreshed second")
                 command(b"i", "No staged changes")
+                command(b"l", "needs its parent")
                 command(b"u", "new top")
                 command(b"s", "Unified")
                 os.write(master, b"q")

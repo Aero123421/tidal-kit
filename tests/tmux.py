@@ -143,7 +143,17 @@ def review(path):
                 run("resize-window", "-x", str(w), "-y", str(h))
                 # capture-pane strips trailing spaces and ends each row with LF.
                 expect(exact="".join(row.rstrip(" ") + "\n" for row in frame.decode().split("\n")))
+            run("send-keys", "m")
+            for w, h in [(120, 20), (48, 15), (26, 6), (80, 18), (120, 20)]:
+                frame = subprocess.check_output([*argv, "--map", "--snapshot", "--width", str(w),
+                                                 "--height", str(h)], env=env, timeout=10)
+                run("resize-window", "-x", str(w), "-y", str(h))
+                expect(exact="".join(row.rstrip(" ") + "\n" for row in frame.decode().split("\n")))
             monochrome(run)
+            run("send-keys", "G", "Enter")
+            expect("new second")
+            run("send-keys", "m", "g", "Enter")
+            expect("new top")
             run("send-keys", "-l", "/needle")
             run("send-keys", "Enter")
             expect("Hunk 2/2", "Match")
@@ -164,7 +174,7 @@ def review(path):
             run("send-keys", "q")
         if index != (repo / ".git/index").read_bytes():
             raise AssertionError("review modified the Git index")
-    print("PASS review snapshots, incremental search and reload", path)
+    print("PASS review and file map snapshots, incremental search and reload", path)
 
 
 def native_projects(path):

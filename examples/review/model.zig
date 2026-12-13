@@ -5,6 +5,7 @@ const git = @import("git.zig");
 const store = @import("store.zig");
 const render = @import("render.zig");
 const Model = @This();
+const FileMap = @import("map.zig");
 const Text = []const u8;
 const Action = ui.app.Action;
 const Event = ui.input.Event;
@@ -21,8 +22,11 @@ failure: ?anyerror = null,
 notice: Text = "",
 split: bool = true,
 zoom: bool = false,
+compact: bool = false,
 files_focused: bool = false,
-overlay: enum { none, help, files, search } = .none,
+overlay: enum { none, help, files, search, map } = .none,
+map: FileMap = undefined,
+map_size: ui.Rect = .{ .w = 80, .h = 23 },
 help_first: usize = 0,
 files_rect: ui.Rect = .{},
 patch_rect: ui.Rect = .{},
@@ -52,6 +56,7 @@ pub fn deinit(self: *Model) void {
 
 pub fn attach(self: *Model, preview: *store.Preview) void {
     self.list.restore(self.selection.index, preview);
+    if (self.overlay == .map) self.map.cached = false;
     self.preview = preview;
     self.failure = null;
     if (self.search_on_load) |backwards| self.find(backwards);
@@ -91,6 +96,10 @@ fn failed(self: *Model, err: anyerror) void {
         // leave an empty pane in a perpetual loading state if both fail.
         if (self.preview == null and self.list.files.len != 0) {
             self.failure = err;
+        } else if (err == error.InvalidRevision and self.load.source == .branch and
+            std.mem.eql(u8, self.load.source.branch, "HEAD~1"))
+        {
+            self.notice = "Reviewing the last commit needs its parent in this clone.";
         } else self.notice = store.describe(err);
     } else self.failure = err;
 }
@@ -131,7 +140,12 @@ pub fn onWake(self: *Model) Action {
             self.list = fresh;
             self.notice = if (old.viewed != 0) "Comparison reloaded. Review marks cleared." else "";
             old.destroy();
-            if (fresh.files.len > 0) self.request(.file) else self.search_on_load = null;
+            if (fresh.files.len > 0) {
+                self.request(.file);
+            } else {
+                self.search_on_load = null;
+                self.files_focused = false;
+            }
         },
         .empty => unreachable,
     }
@@ -145,7 +159,7 @@ fn refreshing(self: *const Model) bool {
 
 fn open(self: *Model, index: usize) void {
     if (index >= self.list.files.len or self.refreshing()) return;
-    if (self.selection.index == index and self.failure == null) return;
+    if (self.selection.index == index and self.failure == null and (self.preview != null or self.worker != null)) return;
     self.detach();
     self.selection.index = index;
     self.request(.file);
@@ -256,7 +270,7 @@ fn mouse(self: *Model, m: ui.input.Mouse) Action {
         .left => 0,
         else => return .ignore,
     };
-    if (m.x < r.w and m.y >= r.y and m.y - r.y < r.h) {
+    if (m.x >= r.x and m.x - r.x < r.w and m.y >= r.y and m.y - r.y < r.h) {
         if (dy != 0) {
             self.move(dy);
         } else {
@@ -265,18 +279,49 @@ fn mouse(self: *Model, m: ui.input.Mouse) Action {
             self.open(index);
             self.files_focused = false;
         }
+        self.notice = "";
         return .redraw;
     }
     const p = self.patch_rect;
     if (m.x < p.x or m.x - p.x >= p.w or m.y < p.y or m.y - p.y >= p.h) return .ignore;
     self.files_focused = false;
     if (self.view()) |v| {
-        for (0..@abs(dy)) |_| _ = v.handle(.{ .key = .{ .code = if (dy < 0) .up else .down } });
+        if (dy == 0 and v.selectAt(m.x, m.y)) self.notice = "";
+        for (0..@abs(dy)) |_| {
+            if (v.handle(.{ .key = .{ .code = if (dy < 0) .up else .down } })) self.notice = "";
+        }
+    }
+    return .redraw;
+}
+
+pub fn showMap(self: *Model) void {
+    if (self.list.files.len == 0 or self.refreshing()) return;
+    self.map = FileMap.init(self.list, self.selection.index, self.map_size);
+    self.overlay = .map;
+}
+
+fn navigateMap(self: *Model, ev: Event) Action {
+    switch (self.map.handle(ev)) {
+        .ignore => return .ignore,
+        .redraw => {},
+        .quit => return .quit,
+        .cancel => {
+            self.overlay = .none;
+            // --map starts without loading any patch.
+            if (self.preview == null and self.failure == null) self.open(self.selection.index);
+        },
+        .open => |i| {
+            self.overlay = .none;
+            self.notice = "";
+            self.files_focused = false;
+            self.open(i);
+        },
     }
     return .redraw;
 }
 
 pub fn event(self: *Model, ev: Event) Action {
+    if (self.overlay == .map) return self.navigateMap(ev);
     if (self.overlay == .files) return self.filter(ev);
     if (self.overlay == .search) return self.edit(ev);
     if (self.overlay == .help) {
@@ -310,6 +355,7 @@ pub fn event(self: *Model, ev: Event) Action {
         return .redraw;
     }
     if (k.code == .tab) {
+        if (self.list.files.len == 0) return .ignore;
         self.files_focused = !self.files_focused;
         return .redraw;
     }
@@ -355,6 +401,9 @@ fn shortcut(self: *Model, ev: Event) Action {
             self.files_focused = false;
             self.zoom = !self.zoom;
         },
+        'm' => self.showMap(),
+        'v' => self.compact = !self.compact,
+        'l' => self.request(.{ .list = .{ .branch = "HEAD~1" } }),
         'r' => self.request(.{ .list = self.source }),
         'a' => self.request(.{ .list = .worktree }),
         'i' => self.request(.{ .list = .staged }),
@@ -375,8 +424,8 @@ fn shortcut(self: *Model, ev: Event) Action {
     return .redraw;
 }
 
-pub fn draw(self: *Model, c: ui.Canvas, _: ui.app.Frame) void {
-    render.draw(self, c);
+pub fn draw(self: *Model, c: ui.Canvas, frame: ui.app.Frame) void {
+    render.draw(self, c, frame);
 }
 
 test "narrow reflow, mouse, query cancellation, paste and per-file progress" {
@@ -389,6 +438,8 @@ test "narrow reflow, mouse, query cancellation, paste and per-file progress" {
         .files = &.{.{ .path = labels[0], .added = 1, .removed = 1 }},
         .labels = &labels,
         .visits = &state,
+        .added = 1,
+        .removed = 1,
         .picker = try storage.init(&labels),
     };
     defer listing.arena.deinit();
@@ -449,6 +500,33 @@ test "narrow reflow, mouse, query cancellation, paste and per-file progress" {
         _ = screen.press(.escape);
     }
     try t.expect(!screen.finished());
+    try screen.resize(120, 24);
+    _ = screen.step(0);
+    const first_file = m.files_rect.y;
+    screen.feed("v");
+    _ = screen.step(0);
+    try t.expect(m.files_rect.y < first_file);
+    screen.feed("vm");
+    _ = screen.step(0);
+    try screen.expectContains("File map");
+    try t.expectEqual(0, m.patch_rect.w);
+    try t.expectEqual(0, m.files_rect.w);
+    screen.feed("s");
+    _ = screen.step(0);
+    try screen.expectContains("linear");
+    const band = m.map.plot.band(0).?;
+    screen.click(band.x, band.y);
+    try t.expect(m.overlay == .none and m.preview == &p);
+    _ = screen.step(0);
+    try t.expectEqual(first_file, m.files_rect.y);
+    screen.feed("m");
+    for (1..162) |width| {
+        try screen.resize(width, 1 + width % 28);
+        _ = screen.step(0);
+        try t.expectEqual(0, m.map.anchor);
+    }
+    _ = screen.press(.escape);
+    try t.expect(m.overlay == .none and m.preview == &p);
     // A changed patch invalidates both the mark and the saved cursor.
     p.fingerprint = 1;
     listing.restore(0, &p);
