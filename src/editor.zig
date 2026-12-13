@@ -39,17 +39,55 @@ const Mark = struct {
         return .{ .start = @min(m.cursor, m.anchor), .end = @max(m.cursor, m.anchor) };
     }
 };
+// Keep small edits inside their undo record. With a page allocator, even
+// one typed byte would otherwise retain a page until it left the history.
+const Payload = union(enum) {
+    small: struct { len: u8, data: [capacity]u8 },
+    owned: []u8,
+
+    // Length and data together fit in the space of a 64-bit slice.
+    const capacity = 15;
+
+    fn capture(a: mem.Allocator, removed: Bytes, inserted: Bytes) !Payload {
+        const n = removed.len + inserted.len;
+        var p: Payload = if (n <= capacity)
+            .{ .small = .{ .len = @intCast(n), .data = undefined } }
+        else
+            .{ .owned = try a.alloc(u8, n) };
+        const dest = switch (p) {
+            .small => |*s| s.data[0..s.len],
+            .owned => |buf| buf,
+        };
+        @memcpy(dest[0..removed.len], removed);
+        @memcpy(dest[removed.len..], inserted);
+        return p;
+    }
+
+    // History can move when the list grows or an older record is evicted.
+    // Borrow inline bytes from their current address, never a saved slice.
+    fn bytes(p: *const Payload) Bytes {
+        return switch (p.*) {
+            .small => |*s| s.data[0..s.len],
+            .owned => |buf| buf,
+        };
+    }
+
+    fn deinit(p: Payload, a: mem.Allocator) void {
+        if (p == .owned) a.free(p.owned);
+    }
+};
 const Change = struct {
     before: Mark,
     after: Mark,
-    start: usize,
-    payload: []u8,
-    removed: usize,
-    fn old(self: Change) Bytes {
-        return self.payload[0..self.removed];
+    // The offset and length are bounded by Editor.max_size, as for the line index.
+    start: u32,
+    removed: u32,
+    payload: Payload,
+    fn old(self: *const Change) Bytes {
+        return self.payload.bytes()[0..self.removed];
     }
-    fn new(self: Change) Bytes {
-        return self.payload[self.removed..];
+    fn new(self: *const Change) Bytes {
+        return self.payload.bytes()[self.removed..];
     }
 };
 const Viewport = struct {
@@ -119,7 +157,7 @@ pub const Editor = struct {
     }
 
     pub fn deinit(e: *Editor) void {
-        for (e.changes.items) |change| e.allocator.free(change.payload);
+        for (e.changes.items) |change| change.payload.deinit(e.allocator);
         e.changes.deinit();
         e.allocator.free(e.clip);
         e.starts.deinit();
@@ -250,8 +288,8 @@ pub const Editor = struct {
         return true;
     }
     fn release(e: *Editor, change: Change) void {
-        e.history_bytes -= change.payload.len;
-        e.allocator.free(change.payload);
+        e.history_bytes -= change.payload.bytes().len;
+        change.payload.deinit(e.allocator);
     }
     /// Replace only the affected line starts and adjust the untouched suffix.
     /// Deletion never shrinks allocated capacity, so undo/redo need no allocation.
@@ -293,18 +331,17 @@ pub const Editor = struct {
             e.seek(range.end, false);
             return;
         }
-        const payload = try e.allocator.alloc(u8, n + bytes.len);
-        errdefer e.allocator.free(payload);
-        @memcpy(payload[0..n], old);
-        @memcpy(payload[n..], bytes);
-        const inserted = payload[n..];
+        const payload = try Payload.capture(e.allocator, old, bytes);
+        errdefer payload.deinit(e.allocator);
+        const encoded = payload.bytes();
+        const inserted = encoded[n..];
         const next_count = e.lineCount() - mem.count(u8, old, "\n") + mem.count(u8, inserted, "\n");
         try e.starts.ensureTotalCapacity(next_count);
         try e.changes.ensureTotalCapacity(@min(history_limit, e.applied + 1));
         try e.data.ensureTotalCapacity(e.data.items.len - n + inserted.len);
         // Commit only after every fallible operation is complete.
         while (e.changes.items.len > e.applied) e.release(e.changes.pop().?);
-        while (e.applied >= history_limit or e.history_bytes + payload.len > 2 * e.options.max_bytes) {
+        while (e.applied >= history_limit or e.history_bytes + encoded.len > 2 * e.options.max_bytes) {
             e.release(e.changes.orderedRemove(0));
             e.applied -= 1;
         }
@@ -313,9 +350,15 @@ pub const Editor = struct {
         e.seek(e.snap(range.start + inserted.len, true), false);
         e.current.revision = e.next_revision;
         e.next_revision +%= 1;
-        e.changes.appendAssumeCapacity(.{ .start = range.start, .before = before, .after = e.current, .removed = n, .payload = payload });
+        e.changes.appendAssumeCapacity(.{
+            .start = @intCast(range.start),
+            .before = before,
+            .after = e.current,
+            .removed = @intCast(n),
+            .payload = payload,
+        });
         e.applied += 1;
-        e.history_bytes += payload.len;
+        e.history_bytes += encoded.len;
     }
     /// Insert valid UTF-8 at the cursor or replace the selection atomically.
     /// Tabs, LF and CRLF are allowed. Isolated CR and controls are rejected.
@@ -329,14 +372,14 @@ pub const Editor = struct {
     pub fn undo(e: *Editor) bool {
         if (e.applied == 0) return false;
         e.applied -= 1;
-        const change = e.changes.items[e.applied];
+        const change = &e.changes.items[e.applied];
         e.apply(change.start, change.new().len, change.old());
         e.current = change.before;
         return true;
     }
     pub fn redo(e: *Editor) bool {
         if (e.applied == e.changes.items.len) return false;
-        const change = e.changes.items[e.applied];
+        const change = &e.changes.items[e.applied];
         e.apply(change.start, change.removed, change.new());
         e.current = change.after;
         e.applied += 1;
@@ -924,4 +967,43 @@ test "explicit Ctrl Shift Z redoes a change without consuming Alt shortcuts" {
         try expect(try e.key(.{ .code = .char, .cp = cp, .mods = .{ .ctrl = true, .shift = true } }) == .edited);
         try eq("海", e.text());
     }
+}
+
+test "short replacements need no payload allocation and failed spill preserves redo" {
+    var fail = testing.FailingAllocator.init(testing.allocator, .{});
+    var e = try Editor.init(fail.allocator(), "東京", .{});
+    defer e.deinit();
+    try e.changes.ensureTotalCapacity(1);
+    try e.data.ensureTotalCapacity(32);
+    fail.fail_index = fail.alloc_index;
+    e.selectAll();
+    try e.insert("abcdefghi"); // 6 removed + 9 inserted fits inline.
+    try expect(e.history_bytes == 15 and e.undo());
+    try eq("東京", e.selected());
+    try testing.expectError(error.OutOfMemory, e.insert("abcdefghij"));
+    try eq("東京", e.selected());
+    try expect(e.history_bytes == 15 and e.redo());
+    try eq("abcdefghi", e.text());
+}
+
+test "inline and owned undo bytes survive list growth, eviction and branching" {
+    var e = try Editor.init(testing.allocator, "", .{});
+    defer e.deinit();
+    const pair = "海" ++ "0123456789abcdef";
+    for (0..Editor.history_limit / 2 + 1) |_| {
+        try e.insert("海");
+        try e.insert("0123456789abcdef");
+    }
+    const all = pair ** (Editor.history_limit / 2 + 1);
+    try eq(all, e.text());
+    try expect(e.history_bytes == all.len - pair.len);
+    for (0..Editor.history_limit) |_| try expect(e.undo());
+    try expect(!e.undo());
+    try eq(pair, e.text());
+    for (0..Editor.history_limit) |_| try expect(e.redo());
+    try eq(all, e.text());
+    try expect(e.undo() and e.undo());
+    try e.insert("!");
+    try expect(!e.redo());
+    try eq(pair ** (Editor.history_limit / 2) ++ "!", e.text());
 }
