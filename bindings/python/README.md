@@ -418,19 +418,24 @@ with Picker(["Build", "Test"]) as jobs, TextArea("Build passed") as log:
 Declare the visible hit areas in Tab and paint order. Use a stable positive integer ID per control. The router clips each rectangle to the screen, keeps focus by ID after a resize, and skips disabled or empty controls. `sync()` returns the focused ID, or `None`. Paint a button with `ui.button(x, y, width, height, label, focused=...)`.
 
 ```python
-from tidal import Focus, KeyEvent, Region, Tidal
+from tidal import Focus, KeyEvent, MouseEvent, Region, Tidal
 
 with Focus(4) as focus, Tidal(40, 8) as ui:
     editor = Region(1, 0, 0, 40, 6, capture=True)
-    clear = Region(2, 0, 7, 10, 1)
+    clear = Region(2, 0, 7, 10, 1, capture=True)
     controls = [editor, clear]
     focus.sync(ui, controls)
     route = focus.route(KeyEvent("tab"))
     assert route.focused == clear.id
     ui.button(*clear.area, "Clear", focused=focus.current == clear.id)
 
-    keep = Region(3, 5, 3, 12, 1, modal=True)
-    discard = Region(4, 20, 3, 12, 1, modal=True)
+    focus.route(MouseEvent("left", "press", 2, 7))
+    assert focus.pressed == clear.id and focus.confirmed is None
+    focus.route(MouseEvent("left", "release", 2, 7))
+    assert focus.confirmed == clear.id
+
+    keep = Region(3, 5, 3, 12, 1, capture=True, modal=True)
+    discard = Region(4, 20, 3, 12, 1, capture=True, modal=True)
     focus.sync(ui, [*controls, keep, discard], modal=True)
     assert focus.current == keep.id
     assert focus.bounds(editor.id) is None
@@ -442,6 +447,8 @@ with Focus(4) as focus, Tidal(40, 8) as ui:
 - Send the **original** event to `route.target` when present, even if `route.consumed` is true. Check `consumed` before running fallback shortcuts. Tab and Shift+Tab traverse the active scope.
 - Keep the same router and stable IDs across frames. If focus moves, the control disappears or the modal scope changes during a bracketed paste, `focus.route(event)` returns `target=None, consumed=True` even if focus returns. The callback still receives the complete event. A manually created `PasteEvent` targets the currently focused control.
 - Mouse coordinates in the event are absolute. For custom controls, `route.x` and `route.y` are clamped local coordinates and `route.inside` reports a hit. The last overlapping region wins. A disabled region blocks clicks through it. Set `capture=True` for a drag that can leave its original region. Forward `FocusEvent(False)` to an editor losing focus to end a drag.
+- For a button, set `capture=True` and call `focus.route(event)` once. Act only if `focus.confirmed == button.id` immediately afterwards, before another event, `sync()` or `set()`. Plain Enter or Space works even without capture. A left click confirms on release over the original topmost button. Editors can also return IDs, so always compare against a specific button.
+- Redraw when `focus.pressed` changes. It reports the held ID while inside, `None` outside, and the ID again on dragging back. A blur, key, paste, lost capture, change of clipped bounds or overlay covering the press point cancels the click. The snippets app marks a held button with `*` and keyboard focus with `>`.
 - `modal=True` restricts input to modal regions until the next non-modal sync. In [snippets.py](snippets.py), choose **Clear** and press Tab to switch between **Keep editing** and **Discard**. Esc returns to Clear without changing the draft.
 
 ### Place a tooltip

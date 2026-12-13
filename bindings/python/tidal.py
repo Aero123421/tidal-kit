@@ -2216,6 +2216,8 @@ def _widget_api(lib, kind):
         bind("create", p, u)
         bind("sync", u, p, p, p, u, u)
         bind("current", u, p)
+        bind("pressed", u, p, optional=True)
+        bind("confirmed", u, p, optional=True)
         bind("set", u, p, u)
         bind("bounds", u, p, u, p)
         bind("event", u, p, p, p)
@@ -2691,6 +2693,19 @@ class Focus(_Owned):
     @property
     def current(self) -> Optional[int]:
         return self._api.current(self._ctx) or None
+
+    @property
+    def pressed(self) -> Optional[int]:
+        """ID under a held left press inside its captured region, or None."""
+        return self._api.pressed(self._ctx) or None
+
+    @property
+    def confirmed(self) -> Optional[int]:
+        """Read immediately after route() for Enter, Space or a captured click.
+
+        Compare with an explicit button ID. Editors can also receive these events.
+        """
+        return self._api.confirmed(self._ctx) or None
 
     def _remember(self, current, *, scope_changed=False):
         if scope_changed or self._active != current:

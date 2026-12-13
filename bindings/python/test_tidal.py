@@ -1980,6 +1980,87 @@ class TestPopup(unittest.TestCase):
 
 
 class TestFocus(unittest.TestCase):
+    def test_confirm_on_release_over_original_button(self):
+        button = Region(1, 0, 0, 6, 1, capture=True)
+        regions = [button, Region(2, 4, 0, 4, 1, capture=True)]
+        press = MouseEvent("left", "press", 2, 0)
+        release = replace(press, kind="release")
+        with Focus() as focus, Tidal(8, 1) as ui:
+            self.assertIsNone(focus.confirmed)
+            self.assertIsNone(focus.pressed)
+            focus.sync(ui, regions)
+            focus.route(press)
+            self.assertIsNone(focus.confirmed)
+            self.assertEqual(focus.pressed, 1)
+            focus.sync(ui, regions)
+            self.assertEqual(focus.pressed, 1)
+            # The pointer remains in the rectangle but the other button is on top.
+            self.assertEqual(focus.route(replace(press, kind="move", x=5)).captured, 1)
+            self.assertIsNone(focus.pressed)
+            focus.route(replace(press, kind="move", x=0))
+            self.assertEqual(focus.pressed, 1)
+            focus.route(release)
+            self.assertIsNone(focus.pressed)
+            self.assertEqual(focus.confirmed, 1)
+            focus.route(release)
+            self.assertIsNone(focus.confirmed)
+            focus.route(press)
+            focus.route(replace(release, x=5))
+            self.assertIsNone(focus.confirmed)
+            self.assertIsNone(focus.pressed)
+            # A new layer swallows a stale release, even after a keyboard confirmation.
+            focus.route(press)
+            focus.sync(ui, [button, replace(button, id=2)])
+            focus.route(KeyEvent("enter"))
+            self.assertEqual(focus.confirmed, 2)
+            self.assertIsNone(focus.route(release).target)
+            self.assertIsNone(focus.confirmed)
+        for attr in ("pressed", "confirmed"):
+            with self.assertRaises(RuntimeError):
+                getattr(focus, attr)
+
+    def test_keyboard_and_orphan_events_never_repeat_confirmation(self):
+        with Focus() as focus, Tidal(8, 1) as ui:
+            regions = [Region(1, 0, 0, 4, 1), Region(2, 4, 0, 4, 1)]
+            focus.sync(ui, regions)
+            stale, = Decoder().feed(b"\x1b[200~old\x1b[201~")
+            focus.set(2)
+            focus.route(KeyEvent("enter"))
+            self.assertEqual(focus.confirmed, 2)
+            # Python drops the paste begin when the old owner lost focus.
+            self.assertIsNone(focus.route(stale).target)
+            self.assertIsNone(focus.confirmed)
+            focus.route(KeyEvent("char", " "))
+            self.assertEqual(focus.confirmed, 2)
+            focus.sync(ui, regions)
+            self.assertIsNone(focus.confirmed)
+            focus.route(KeyEvent("enter"))
+            focus.set(1)
+            self.assertIsNone(focus.confirmed)
+            for event in (KeyEvent("enter", alt=True), KeyEvent("char", " ", shift=True),
+                          MouseEvent("left", "press", 0, 0), MouseEvent("left", "release", 0, 0)):
+                focus.route(event)
+                self.assertIsNone(focus.pressed)
+                self.assertIsNone(focus.confirmed)
+
+    def test_cancel_button_hold_and_ignore_stale_release(self):
+        button = Region(1, 0, 0, 6, 1, capture=True)
+        press = MouseEvent("left", "press", 2, 0)
+        release = replace(press, kind="release")
+        with Focus() as focus, Tidal(8, 1) as ui:
+            for interruption in (FocusEvent(False), KeyEvent("left"), PasteEvent(b" "),
+                                 replace(button, x=1), replace(button, disabled=True)):
+                with self.subTest(interruption=interruption):
+                    focus.sync(ui, [button])
+                    focus.route(press)
+                    if isinstance(interruption, Region):
+                        focus.sync(ui, [interruption])
+                    else:
+                        focus.route(interruption)
+                    self.assertIsNone(focus.pressed)
+                    focus.route(release)
+                    self.assertIsNone(focus.confirmed)
+
     def test_streaming_decoder_routes_tab_before_paste(self):
         decoder = Decoder()
         data = bytearray(b"\t\x1b[200~new\x1b[201~")

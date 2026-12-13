@@ -216,6 +216,19 @@ class Composer(TerminalTest):
         self.command(b"\t\r", "> Clear")
         self.assertEqual(self.result(b"\x13"), b"Completed:\nNext steps:\nBlockers:\n\n")
 
+    def test_mouse_confirmation_and_drag_cancel(self):
+        self.command(b"\r", "Completed:")
+        # At 120x36 the last two buttons start at columns 103 and 112.
+        self.command(b"\033[<0;103;36M", "* Clear")
+        self.command(b"\033[<32;112;36M", "> Clear")
+        self.command(b"\033[<0;112;36m", "Completed:")
+        self.command(b"\033[<0;103;36M\033[<0;103;36m", "> Keep editing")
+        self.command(b"\033[<0;62;19M", "* Discard")
+        self.command(b"\033[<0;44;19m", "> Discard")
+        self.command(b"\033[Z ", "Completed:")
+        self.command(b"\033[<0;112;36M", "* Print")
+        self.assertEqual(self.result(b"\033[<0;112;36m"), b"Completed:\nNext steps:\nBlockers:\n\n")
+
     def test_clear_is_explicit(self):
         self.command(b"\r", "Completed:")
         self.command(b"\t\r", "> Keep editing")

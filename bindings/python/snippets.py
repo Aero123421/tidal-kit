@@ -3,7 +3,7 @@ import argparse
 import sys
 
 from tidal import (Action, App, Attr, Choice, Edit, Focus, FocusEvent, KeyEvent,
-                   MouseEvent, PasteEvent, Picker, Region, TestScreen, TextArea, Theme)
+                   PasteEvent, Picker, Region, TestScreen, TextArea, Theme)
 
 SNIPPETS = (
     ("Project update", "Completed:\nNext steps:\nBlockers:\n"),
@@ -54,13 +54,13 @@ class Composer:
         left = min(w // 2, 28)
         search = Region(FILTER, 0, 1, left, h - 2)
         body = Region(DRAFT, left + 1, 1, w - left - 1, h - 2, capture=True)
-        clear = Region(CLEAR, w - 18, h - 1, 8, 1)
-        output = Region(PRINT, w - 9, h - 1, 8, 1)
+        clear = Region(CLEAR, w - 18, h - 1, 8, 1, capture=True)
+        output = Region(PRINT, w - 9, h - 1, 8, 1, capture=True)
         regions = [search, body, clear, output]
         if self.confirming:
             x, y = (w - 38) // 2, (h - 5) // 2
-            keep = Region(KEEP, x + 2, y + 3, 16, 1, modal=True)
-            discard = Region(DISCARD, x + 20, y + 3, 16, 1, modal=True)
+            keep = Region(KEEP, x + 2, y + 3, 16, 1, capture=True, modal=True)
+            discard = Region(DISCARD, x + 20, y + 3, 16, 1, capture=True, modal=True)
             regions.extend((keep, discard))
         active = self.focus.sync(ui, regions, modal=self.confirming)
         if self.suspended is not None:
@@ -70,7 +70,8 @@ class Composer:
 
         def button(region, label):
             focused = active == region.id
-            ui.button(*region.area, ("> " if focused else "") + label, focused=focused, theme=theme)
+            marker = "* " if self.focus.pressed == region.id else "> " if focused else ""
+            ui.button(*region.area, marker + label, focused=focused, theme=theme)
 
         if self.confirming:
             ui.panel(x, y, 38, 5, fg=theme.accent, bg=theme.bg)
@@ -113,8 +114,9 @@ class Composer:
             self.saved = True
             return Action.QUIT
 
-        old = self.focus.current
+        old, held = self.focus.current, self.focus.pressed
         route = self.focus.route(event)
+        confirmed = self.focus.confirmed
         if old == DRAFT and route.focused != old:
             self.draft.handle(FocusEvent(False))  # End a drag, even before repaint.
         target = route.target
@@ -133,17 +135,16 @@ class Composer:
                 self.message = "Edit rejected. Size or input."
                 return Action.REDRAW
         else:
-            activate = event in (KeyEvent("enter"), KeyEvent("char", " ")) or (
-                isinstance(event, MouseEvent) and event.kind == "press" and event.button == "left")
-            if activate and target == PRINT:
+            if confirmed == PRINT:
                 self.saved = True
                 return Action.QUIT
-            if activate and target in (CLEAR, KEEP, DISCARD):
-                if target == DISCARD:
+            if confirmed in (CLEAR, KEEP, DISCARD):
+                if confirmed == DISCARD:
                     self.draft.text = ""
-                return self.dialog(target == CLEAR)
+                return self.dialog(confirmed == CLEAR)
             result = None
-        if old != route.focused or result not in (None, Choice.IGNORED, Edit.IGNORED):
+        if (old != route.focused or held != self.focus.pressed
+                or result not in (None, Choice.IGNORED, Edit.IGNORED)):
             self.message = ""
             return Action.REDRAW
 

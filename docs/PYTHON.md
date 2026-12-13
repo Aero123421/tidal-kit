@@ -425,19 +425,24 @@ with Picker(["Build", "Test"]) as jobs, TextArea("Build passed") as log:
 各部品に重複しない正の整数 ID を割り当て、再描画後も同じ ID を使います。Tab で移動する順番と描画順をそろえて領域を登録します。画面からはみ出した部分は切り取り、無効な部品と空の領域は移動先から外します。`sync()` は現在のフォーカス ID、該当なしの場合は `None` を返します。ボタンは `ui.button(x, y, width, height, label, focused=...)` で描画できます。
 
 ```python
-from tidal import Focus, KeyEvent, Region, Tidal
+from tidal import Focus, KeyEvent, MouseEvent, Region, Tidal
 
 with Focus(4) as focus, Tidal(40, 8) as ui:
     editor = Region(1, 0, 0, 40, 6, capture=True)
-    clear = Region(2, 0, 7, 10, 1)
+    clear = Region(2, 0, 7, 10, 1, capture=True)
     controls = [editor, clear]
     focus.sync(ui, controls)
     route = focus.route(KeyEvent("tab"))
     assert route.focused == clear.id
     ui.button(*clear.area, "Clear", focused=focus.current == clear.id)
 
-    keep = Region(3, 5, 3, 12, 1, modal=True)
-    discard = Region(4, 20, 3, 12, 1, modal=True)
+    focus.route(MouseEvent("left", "press", 2, 7))
+    assert focus.pressed == clear.id and focus.confirmed is None
+    focus.route(MouseEvent("left", "release", 2, 7))
+    assert focus.confirmed == clear.id
+
+    keep = Region(3, 5, 3, 12, 1, capture=True, modal=True)
+    discard = Region(4, 20, 3, 12, 1, capture=True, modal=True)
     focus.sync(ui, [*controls, keep, discard], modal=True)
     assert focus.current == keep.id
     assert focus.bounds(editor.id) is None
@@ -449,6 +454,8 @@ with Focus(4) as focus, Tidal(40, 8) as ui:
 - `route.target` があれば `route.consumed` が真でもその部品に元のイベントを渡します。共通ショートカットの処理前に `consumed` を確認します。Tab と Shift+Tab は現在の範囲内で移動します。
 - 再描画しても同じ `Focus` と部品 ID を使い続けます。貼り付けの途中でフォーカスが移動したり、入力先が隠れたり、モーダルの範囲が切り替わったりすると、元の部品に戻っても `focus.route(event)` は `target=None, consumed=True` を返します。コールバックには完結したイベントが届きます。手動で作成した `PasteEvent` はその時点でフォーカスのある部品に届きます。
 - 元のマウスイベントは絶対座標です。独自の部品には領域内に収めた相対座標 `route.x`、`route.y` と実際に領域内かどうかを表す `route.inside` が使えます。重なった領域では最後の登録が優先され、無効な部品の下にもクリックは届きません。`capture=True` で領域外までドラッグできます。エディタからフォーカスが移ったら `FocusEvent(False)` を渡してドラッグを終了します。
+- ボタンには `capture=True` を指定し、`focus.route(event)` を 1 回呼びます。直後に `focus.confirmed == button.id` を確認してから実行します。次のイベントや `sync()`、`set()` より前に確認してください。修飾キーなしの Enter と Space はキャプチャなしでも使えます。左クリックは押し始めたボタンが最前面にある位置で離すと確定します。エディタの ID が返る場合もあるので、必ず目的のボタンの ID と比較します。
+- `focus.pressed` が変わったら再描画します。押している間はボタンの ID、外にドラッグすると `None`、中に戻すと再び ID になります。フォーカスやキャプチャの喪失、キー入力、貼り付け、クリップ後の矩形の変更、押し始めた位置が覆われるといった場合はクリックを取り消します。サンプルでは押しているボタンを `*`、フォーカスを `>` で示します。
 - `modal=True` を解除するまで入力はダイアログ内に限定されます。[snippets.py](../bindings/python/snippets.py) の **Clear** を選び、Tab で **Keep editing** と **Discard** を切り替えられます。Esc で下書きを残して Clear に戻ります。
 
 ### ツールチップを配置する
