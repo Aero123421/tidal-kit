@@ -1,12 +1,52 @@
 //! Private native declarations for include/tidal_pixels.h (ABI 1).
 //! Rust passes slices directly and uses the detailed PNG status entry point.
-use crate::{PathCommand, Transform};
+use crate::{ImageViewport, PathCommand, Transform};
 use std::ffi::c_void;
 
 type Context = *mut c_void;
 
 extern "C" {
     pub fn tidal_pixels_version() -> u32;
+    pub fn tidal_pixels_view_init(
+        view: *mut ImageViewport,
+        source_w: u32,
+        source_h: u32,
+        width: u32,
+        height: u32,
+    ) -> u32;
+    pub fn tidal_pixels_view_resize(view: *mut ImageViewport, width: u32, height: u32) -> u32;
+    pub fn tidal_pixels_view_reset(view: *mut ImageViewport) -> u32;
+    pub fn tidal_pixels_view_move_to(view: *mut ImageViewport, x: f64, y: f64) -> u32;
+    pub fn tidal_pixels_view_drag(view: *mut ImageViewport, dx: f64, dy: f64) -> u32;
+    pub fn tidal_pixels_view_zoom_at(view: *mut ImageViewport, zoom: f64, x: f64, y: f64) -> u32;
+    pub fn tidal_pixels_view_scale(view: *const ImageViewport) -> f64;
+    pub fn tidal_pixels_view_project(
+        view: *const ImageViewport,
+        x: f64,
+        y: f64,
+        out: *mut [f64; 2],
+    ) -> u32;
+    pub fn tidal_pixels_view_unproject(
+        view: *const ImageViewport,
+        x: f64,
+        y: f64,
+        out: *mut [f64; 2],
+    ) -> u32;
+    pub fn tidal_pixels_view_pixel_at(
+        view: *const ImageViewport,
+        x: f64,
+        y: f64,
+        out: *mut [u32; 2],
+    ) -> u32;
+    pub fn tidal_pixels_draw_view(
+        ctx: Context,
+        source: *const c_void,
+        view: *const ImageViewport,
+        x: i32,
+        y: i32,
+        sampling: u32,
+        alpha: u32,
+    ) -> u32;
     pub fn tidal_pixels_path_create(
         commands: *const PathCommand,
         count: u32,

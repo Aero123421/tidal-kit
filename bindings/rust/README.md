@@ -500,6 +500,37 @@ To open a thumbnail from memory, call `PixelSurface::from_png(&bytes, PngOptions
 
 When managing terminal output yourself on a known Kitty Graphics terminal, `image.kitty(id, cols, rows)?` returns borrowed bytes for placement at the cursor. Allocate a unique nonzero ID and send `image.remove_kitty(id)?` to delete it. The host controls output. Copy with `.to_vec()` if the bytes must outlive the borrow.
 
+### Zoom around the pointer
+
+With `pixels` enabled, keep an `ImageViewport` alongside the original image. This preview starts with the whole image fitted into an 80 × 80 target. Zooming holds the marked source pixel under the pointer when the image bounds allow it.
+
+```rust
+use tidal_kit::{PixelSurface, Result, Sampling};
+
+fn main() -> Result<()> {
+    let mut source = PixelSurface::new(160, 80)?;
+    source.canvas().pixel(81, 41, 0xffbd70, 255)?;
+    let mut view = source.viewport(80, 80)?;
+    let mut preview = PixelSurface::new(96, 96)?;
+
+    // The pointer is over pixel (48, 48). The target starts at (8, 8).
+    let (x, y) = (48.5 - 8., 48.5 - 8.);
+    assert_eq!(view.pixel_at(x, y)?, Some((81, 41)));
+    view.zoom_at(4., x, y)?;
+    assert_eq!(view.pixel_at(x, y)?, Some((81, 41)));
+    preview.canvas().draw_view(&source, &view, (8, 8), Sampling::Auto, 255)?;
+    let i = 3 * (48 * 96 + 48);
+    assert_eq!(&preview.rgb()[i..i + 3], &[0xff, 0xbd, 0x70]);
+    Ok(())
+}
+```
+
+- **Coordinates.** Convert terminal input to preview pixels first. Subtract the target origin before calling `pixel_at` or `zoom_at`. A margin or outside point returns `Ok(None)` from `pixel_at`. Use `project` and `unproject` for continuous positions, including offscreen annotations.
+- **Interaction.** `view.drag(dx, dy)?` moves the picture by a target-pixel displacement. `view.move_to(x, y)?` centers on a source point as far as the bounds allow. `view.zoom()` is relative to fit. `view.scale()` is target pixels per source pixel. Use `resize` to keep the zoom when layout changes and `reset` to fit again.
+- **Drawing.** `Auto` averages the source area when shrinking and keeps sharp pixels when enlarging. Use `Nearest` to inspect individual pixels or `Linear` for bilinear filtering. Reuse the preview between frames. Clear it first if the margins need a fresh background.
+
+The viewport stores geometry alone. Construct a new one when the source dimensions change. Keep source and destination surfaces separate. Use the matching Tidal Pixels library from the SDK. Older ABI 1 binaries may lack the viewport functions.
+
 ### Reuse a vector path
 
 With `pixels` enabled, compile a shape once, then reuse it across frames and surfaces. This example draws two markers and checks a point on each. Use the same transform for drawing and for pointer coordinates mapped into image pixels.

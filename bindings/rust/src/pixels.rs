@@ -1,5 +1,7 @@
 //! Optional RGB drawing. See include/tidal_pixels.h for the underlying ABI.
-use crate::{pixel_ffi as ffi, Error, ImageOptions, Rect, Result, Tidal};
+use crate::{
+    pixel_ffi as ffi, viewport, Error, ImageOptions, ImageViewport, Rect, Result, Sampling, Tidal,
+};
 use std::{ffi::c_void, fmt, ptr::NonNull, slice};
 
 /// Details of an [Error::Pixels] failure.
@@ -12,6 +14,7 @@ pub enum PixelError {
     Clip,
     Draw,
     Path,
+    Viewport,
     Text,
     Kitty,
     PngInvalidOptions,
@@ -35,6 +38,7 @@ impl fmt::Display for PixelError {
             Self::Path => {
                 "path creation or hit test failed (check geometry, complexity and available memory)"
             }
+            Self::Viewport => "invalid image viewport dimensions, source size or coordinates",
             Self::Text => "invalid pixel text, font, position or color (maximum 4096 UTF-8 bytes)",
             Self::Kitty => {
                 "Kitty encoding failed (check nonzero ID, placement and available memory)"
@@ -298,6 +302,12 @@ impl PixelSurface {
         unsafe { ffi::tidal_pixels_height(self.ctx.as_ptr()) }
     }
 
+    /// Fit this image into a target measured in pixels. The viewport stores
+    /// the source size and can be reused with any image of that size.
+    pub fn viewport(&self, width: u32, height: u32) -> Result<ImageViewport> {
+        ImageViewport::new((self.width(), self.height()), (width, height))
+    }
+
     fn byte_len(&self) -> usize {
         // The native surface limits this to 3 * 8,388,608 bytes.
         (self.width() * self.height() * 3) as usize
@@ -539,6 +549,42 @@ impl PixelCanvas<'_> {
                 to.1,
                 thickness,
                 rgb,
+                alpha.into(),
+            )
+        })
+    }
+
+    /// Paint a fitted or zoomed image at an absolute pixel origin. Drawing
+    /// respects the current clip and leaves margins untouched. Each origin
+    /// coordinate must be within ±1,048,576. An invalid origin or mismatched
+    /// source size returns [PixelError::Viewport] without drawing.
+    ///
+    /// The source must be distinct from the destination.
+    ///
+    /// ```compile_fail
+    /// use tidal_kit::{PixelSurface, Sampling};
+    /// let mut image = PixelSurface::new(4, 2).unwrap();
+    /// let view = image.viewport(4, 2).unwrap();
+    /// image.canvas().draw_view(&image, &view, (0, 0), Sampling::Auto, 255).unwrap();
+    /// ```
+    pub fn draw_view(
+        &mut self,
+        source: &PixelSurface,
+        view: &ImageViewport,
+        origin: (i32, i32),
+        sampling: Sampling,
+        alpha: u8,
+    ) -> Result<()> {
+        // SAFETY: exclusive destination and disjoint, borrowed source and
+        // viewport. Neither pointer is retained after this call.
+        viewport::checked(unsafe {
+            ffi::tidal_pixels_draw_view(
+                self.ctx(),
+                source.ctx.as_ptr(),
+                view,
+                origin.0,
+                origin.1,
+                sampling as u32,
                 alpha.into(),
             )
         })

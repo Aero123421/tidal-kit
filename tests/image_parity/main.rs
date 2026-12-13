@@ -3,8 +3,8 @@ use tidal_kit::{
     FillRule::{EvenOdd, NonZero},
     ImageFit::*,
     ImageMode::*,
-    ImageOptions, Mode, PathCommand as P, PixelRect, PixelSurface, Rect, Tidal, Transform,
-    VectorPath,
+    ImageOptions, Mode, PathCommand as P, PixelRect, PixelSurface, Rect, Sampling, Tidal,
+    Transform, VectorPath,
 };
 
 fn path_scene(out: &mut impl Write) -> Result<(), Box<dyn std::error::Error>> {
@@ -35,6 +35,23 @@ fn path_scene(out: &mut impl Write) -> Result<(), Box<dyn std::error::Error>> {
         path.contains_stroke(9., 6., t, 1.75)? as u8,
     ])?;
     out.write_all(image.rgb())?;
+
+    let mut dest = PixelSurface::new(50, 26)?;
+    let mut canvas = dest.canvas();
+    canvas.clear(0x03172f)?;
+    let mut view = image.viewport(20, 20)?;
+    assert_eq!(view.pixel_at(2., 1.)?, None);
+    assert_eq!(view.pixel_at(10., 10.)?, Some((24, 16)));
+    canvas.draw_view(&image, &view, (1, 2), Sampling::Auto, 255)?;
+    view.zoom_at(4., 10., 10.)?;
+    view.drag(2.5, -1.25)?;
+    view.resize(22, 18)?;
+    assert_eq!(view.pixel_at(11., 9.)?, Some((22, 16)));
+    canvas.draw_view(&image, &view, (24, 1), Sampling::Nearest, 221)?;
+    canvas.with_clip(PixelRect::new(42., 15., 7., 9.), |c| {
+        c.draw_view(&image, &view, (39, 13), Sampling::Linear, 197)
+    })?;
+    out.write_all(dest.rgb())?;
     Ok(())
 }
 

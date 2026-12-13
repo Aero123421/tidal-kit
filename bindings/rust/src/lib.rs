@@ -34,6 +34,8 @@ mod pixel_ffi;
 mod pixels;
 mod split;
 mod testing;
+#[cfg(feature = "pixels")]
+mod viewport;
 mod virtual_list;
 mod widgets;
 pub use app::{
@@ -72,6 +74,8 @@ use std::{
     slice,
 };
 pub use testing::TestScreen;
+#[cfg(feature = "pixels")]
+pub use viewport::{ImageViewport, Sampling};
 pub use virtual_list::VirtualList;
 pub use widgets::{
     Align, Bar, BarOptions, EditResult, PickResult, Picker, Plot, TextArea, TextAreaState, Theme,
