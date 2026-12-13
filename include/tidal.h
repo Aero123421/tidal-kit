@@ -513,6 +513,17 @@ uint32_t tidal_focus_sync(tidal_focus *focus, tidal_ctx *ctx, const tidal_focus_
  * 0 without changes. For a partly exposed control, bounds return the entire
  * clipped rectangle in absolute cells. Use hit to check an individual cell. */
 uint32_t tidal_focus_current(const tidal_focus *focus);
+/* Optional release-inside activation. Register buttons with CAPTURE and
+ * stable IDs. pressed is the held ID while inside its topmost cells, else
+ * 0. It may refer to any captured region. confirmed is the target of a
+ * plain Enter or Space, or a matching left release over the original
+ * button after an uninterrupted press. It is 0 for every other event.
+ * Check it immediately after each successful tidal_focus_event, before
+ * another event, sync or set. Only handle IDs that are buttons. A blur,
+ * lost capture, new key, paste, covered press point or change in the
+ * clipped bounds cancels the pointer gesture. */
+uint32_t tidal_focus_pressed(const tidal_focus *focus);
+uint32_t tidal_focus_confirmed(const tidal_focus *focus);
 /* Topmost eligible ID at an absolute cell, or 0. Ignores pointer capture
  * and does not change focus. Disabled controls block hits below them. */
 uint32_t tidal_focus_hit(const tidal_focus *focus, uint32_t x, uint32_t y);

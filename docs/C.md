@@ -99,6 +99,12 @@ If a selection and cancellation race, the selection may finish first. The return
 
 ## Route input to controls
 
+For actions that change data, let the user drag away before committing. [queue.c](../examples/queue.c) registers both dialog buttons with `TIDAL_FOCUS_CAPTURE | TIDAL_FOCUS_MODAL`. After `tidal_focus_event` succeeds, it checks `tidal_focus_confirmed(focus) == APPLY`. Plain Enter and Space confirm the focused control. A pointer must press and release over the same exposed button. Moving off the button disarms it. Moving back before release arms it again.
+
+Check the ID once per event, before the next sync, focus change or event. A label can change without moving. Use a new ID if it now performs a different action. Recheck the underlying record in the handler. During painting, `tidal_focus_pressed(focus)` identifies the captured control under the pointer. Both queries return zero for no match. Compare against your button IDs because captured editors can also report a press.
+
+Changing the button bounds or covering the press point cancels a click. If a tiny screen hides the whole dialog, still sync the empty modal scope. Restoring the old dimensions must never revive a previous press.
+
 On `TIDAL_EVENT`, inspect `e->kind` before reading the corresponding field. Every typed field uses host byte order. The event pointer is valid for the callback. Copy `*e` by value if needed later.
 
 | Kind | Fields |

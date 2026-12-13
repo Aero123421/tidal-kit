@@ -410,6 +410,31 @@ class Queue(TerminalTest):
         self.command(b"\033[<0;46;8M\033[<0;46;8m", "Ready for print")
         self.finish(b"\033")
 
+    def test_drag_off_apply_cancels_only_the_press(self):
+        self.resize(72, 14)
+        self.launch()
+        self.expect("Esc clear/quit")
+        self.command(b"\r", "Release job?")
+        self.command(b"\033[<0;46;8M", "Drag away to cancel")
+        self.command(b"\033[<32;28;8M", "Tab move")
+        self.command(b"\033[<0;28;8m\033", "Esc clear/quit")
+        self.assertNotIn(b"Ready for print", self.output)
+        self.finish(b"\033")
+
+    def test_returning_to_old_geometry_does_not_rearm(self):
+        self.resize(72, 14)
+        self.launch()
+        self.expect("Esc clear/quit")
+        self.command(b"\r", "Release job?")
+        self.command(b"\033[<0;46;8M", "Drag away to cancel")
+        self.resize(22, 6)
+        self.expect("Resize to 32")
+        self.resize(72, 14)
+        self.expect("Release job?")
+        self.command(b"\033[<0;46;8m\033", "Esc clear/quit")
+        self.assertNotIn(b"Ready for print", self.output)
+        self.finish(b"\033")
+
     def test_guide_counter(self):
         self.launch("counter")
         self.expect("Count 0")

@@ -109,6 +109,7 @@ const Focus = struct {
     ready: bool = false,
     paste_owner: ?scene.Id = null,
     cancelled_drag: bool = false,
+    press: scene.Press = .{},
 
     // A new layer must not receive the tail of a drag it never started.
     fn stale(self: *Focus, m: @import("input.zig").Mouse) bool {
@@ -150,6 +151,7 @@ const Focus = struct {
         if (hideCovered(s)) self.cancelled_drag = true;
         s.endFrame();
         self.reconcile();
+        self.press.sync(s);
         self.ready = true;
         return true;
     }
@@ -184,6 +186,14 @@ export fn tidal_focus_current(handle: ?*const Focus) u32 {
     return @intCast((handle orelse return 0).router.focused_id orelse 0);
 }
 
+export fn tidal_focus_pressed(handle: ?*const Focus) u32 {
+    return @intCast((handle orelse return 0).press.pressed() orelse 0);
+}
+
+export fn tidal_focus_confirmed(handle: ?*const Focus) u32 {
+    return @intCast((handle orelse return 0).press.confirmed orelse 0);
+}
+
 export fn tidal_focus_hit(handle: ?*const Focus, x: u32, y: u32) u32 {
     const f = handle orelse return 0;
     if (!f.ready) return 0;
@@ -194,6 +204,7 @@ export fn tidal_focus_set(handle: ?*Focus, id: u32) u32 {
     const self = handle orelse return 0;
     if (!self.router.focus(id)) return 0;
     self.reconcile();
+    self.press.sync(&self.router);
     return 1;
 }
 
@@ -234,6 +245,7 @@ export fn tidal_focus_event(handle: ?*Focus, words: ?*const [6]u32, out: ?*Resul
     }
     if (event == .paste_end) self.paste_owner = null;
     self.reconcile();
+    self.press.update(s, event, if (result.target == 0) null else result.target);
     result.focused = @intCast(s.focused_id orelse 0);
     result.captured = @intCast(s.captured_id orelse 0);
     dest.* = result;

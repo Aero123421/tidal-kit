@@ -11,6 +11,7 @@ const Canvas = core.Canvas;
 const Point = layout.Point;
 
 pub const Id = u64;
+pub const Press = @import("press.zig");
 pub const root_scope: Id = 0;
 
 pub const Options = struct {

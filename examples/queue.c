@@ -32,8 +32,11 @@ static int draw(void *model, tidal_ctx *ctx, tidal_rect screen) {
     tidal_clear(ctx, 0x0b0e18);
     q->drawn_modal = q->modal;
     q->small = screen.w < 32 || screen.h < 12;
-    if (q->small)
+    if (q->small) {
+        /* Drop a held button even if the dialog returns at the same size. */
+        if (q->modal && !tidal_focus_sync(q->focus, ctx, NULL, 0, 1)) return 0;
         return label(ctx, screen, "Resize to 32 x 12 or Esc to quit");
+    }
 
     char title[80], line[100];
     unsigned held = JOBS;
@@ -67,9 +70,8 @@ static int draw(void *model, tidal_ctx *ctx, tidal_rect screen) {
     tidal_rect box = {(screen.w - w) / 2, (screen.h - 5) / 2, w, 5};
     tidal_rect buttons = {box.x + 1, box.y + 3, w - 2, 1}, pair[2];
     if (!tidal_layout_split(ctx, &buttons, TIDAL_COLUMNS, 1, halves, 2, pair)) return 0;
-    tidal_focus_region controls[] = {
-        {LIST, list, 0}, {CANCEL, pair[0], TIDAL_FOCUS_MODAL}, {APPLY, pair[1], TIDAL_FOCUS_MODAL}
-    };
+    uint32_t flags = TIDAL_FOCUS_MODAL | TIDAL_FOCUS_CAPTURE;
+    tidal_focus_region controls[] = {{LIST, list, 0}, {CANCEL, pair[0], flags}, {APPLY, pair[1], flags}};
     if (!tidal_focus_sync(q->focus, ctx, controls, q->modal ? 3 : 1, q->modal)) return 0;
     uint32_t focus = tidal_focus_current(q->focus);
     if (!tidal_picker_draw(q->picker, ctx, &list, focus == LIST, NULL)) return 0;
@@ -79,11 +81,17 @@ static int draw(void *model, tidal_ctx *ctx, tidal_rect screen) {
 
     tidal_rect inside;
     snprintf(title, sizeof title, "%s job?", action);
+    uint32_t pressed = tidal_focus_pressed(q->focus);
+    if (pressed == APPLY) {
+        snprintf(line, sizeof line, "[ %s ]", action);
+        action = line;
+    }
+    const char *cancel = pressed == CANCEL ? "[ Cancel ]" : "Cancel";
     return selected && tidal_panel_title(ctx, &box, title, (uint32_t)strlen(title), NULL, &inside) &&
            label(ctx, inside, jobs[selected - 1].name) &&
-           tidal_button(ctx, &pair[0], "Cancel", 6, focus == CANCEL, NULL) &&
+           tidal_button(ctx, &pair[0], cancel, (uint32_t)strlen(cancel), focus == CANCEL, NULL) &&
            tidal_button(ctx, &pair[1], action, (uint32_t)strlen(action), focus == APPLY, NULL) &&
-           label(ctx, bands[2], "Tab move  Enter choose  Esc back");
+           label(ctx, bands[2], pressed ? "Drag away to cancel" : "Tab move  Enter choose  Esc back");
 }
 
 static enum tidal_action update(void *model, enum tidal_step step, const tidal_event *e) {
@@ -102,11 +110,9 @@ static enum tidal_action update(void *model, enum tidal_step step, const tidal_e
     tidal_focus_result r;
     if (!tidal_focus_event(q->focus, e->words, &r)) return TIDAL_FAIL;
     if (q->modal) {
-        int press = (e->kind == TIDAL_KEY && e->key.code == TIDAL_KEY_ENTER) ||
-                    (e->kind == TIDAL_MOUSE && e->mouse.kind == TIDAL_MOUSE_PRESS &&
-                     e->mouse.button == TIDAL_MOUSE_LEFT);
-        if (escape || (press && r.target == CANCEL)) q->modal = 0;
-        else if (press && r.target == APPLY) {
+        uint32_t confirmed = tidal_focus_confirmed(q->focus);
+        if (escape || confirmed == CANCEL) q->modal = 0;
+        else if (confirmed == APPLY) {
             unsigned i = tidal_picker_selected(q->picker) - 1;
             q->released[i] = !q->released[i];
             q->modal = 0;
