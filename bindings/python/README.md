@@ -74,6 +74,35 @@ with Tidal(26, 2) as ui:
 
 `snapshot()` preserves spaces and separates rows with LF. It leaves the next frame pending. `render()` commits the frame and returns an independent copy of the ANSI and UTF-8 bytes. For live output, write each frame in order to a terminal you control and flush it. Call `ui.invalidate()` after a dropped frame to force a full repaint.
 
+## Clip a custom control
+
+Give each control a `Canvas` from `ui.view(x, y, width, height)`. Coordinates inside it start at zero. Views share the grid and clip independently, so the parent and adjacent controls can keep drawing.
+
+```python
+from tidal import Attr, Tidal
+
+with Tidal(12, 3) as ui:
+    status = ui.view(0, 0, 4, 1)
+    ui.text(5, 0, "Preview")
+    assert status.text(0, 0, "Ready 🌊") == 4
+    assert ui.snapshot().splitlines()[0] == "Read Preview"
+
+    detail = ui.view(0, 1, 12, 2).inset(1, 0)
+    row = detail.view(0, 0, 20, 1)
+    assert row.bounds == (1, 1, 10, 1)
+    row.text(0, 0, "海 Tokyo")
+    row.restyle(1, 0, 1, 1, add=Attr.DIM)  # Only half of 海 fits, so skip it.
+    assert row.cell_at(0, 0).attrs == 0
+    row.restyle(0, 0, row.width, 1, bg=0x225588, opacity=128, add=Attr.BOLD)
+    assert row.cell_at(1, 0).attrs == Attr.BOLD
+    assert detail.inset(10, 0).text(0, 0, "hidden") == 0
+```
+
+- Use nonnegative cell coordinates. Nested views clip to their parent. `inset(dx, dy)` trims opposite edges equally. Empty views draw nothing. Use `Region(id, *row.bounds)` to pass the absolute rectangle to `Focus`.
+- `fill`, `text`, `label`, `button`, `checkbox`, `progress` and `cell_at` use local coordinates. `text` stops before a glyph that cannot fit. `label` reserves room for an ellipsis. Overwriting half of an existing wide glyph clears its other half to keep the row valid.
+- On a view or the full screen, `restyle(x, y, width, height, *, fg=None, bg=None, opacity=255, add=0, remove=0)` skips partial glyphs and pending image cells. It preserves the text cursor. Omitted colors stay unchanged. Opacity from 0 to 255 affects colors only. Attributes are removed before adding. Repaint the base before repeating a translucent overlay.
+- Recreate views after resizing. A view expires when its screen closes or its `App` or `TestScreen` draw callback returns. Keep the `bounds` tuple if you need coordinates later. Accessing an expired view raises `RuntimeError`.
+
 ## Color a reading and scroll its details
 
 ```python

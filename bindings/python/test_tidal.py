@@ -24,11 +24,126 @@ from tidal import (Action, App, Attr, Batch, Cell, Decoder, FocusEvent, ImageMet
                    Document, DocumentRange, DocumentRow, DocumentHit, DocumentPosition, DocumentSpan,
                    Field, FieldResult, FieldState, FilterIndex, find,
                    MouseEvent, MousePixel, PasteEvent, PixelSurface, ImageViewport, Sampling,
-                   PngError, PngStatus, Tidal,
+                   PngError, PngStatus, Tidal, Canvas,
                    VectorPath, PathCommand as P, Transform, FillRule,
                    TextArea, TextAreaState, Picker, MultiPicker, CommandPalette, Command, Edit,
                    Choice, VirtualList, TestScreen, Theme, Focus, Region, Route, Split, SplitLayout,
                    PaneMap, Slider, SliderResult)
+
+
+class TestCanvas(unittest.TestCase):
+    def test_adjacent_and_nested_views(self):
+        with Tidal(12, 3) as ui:
+            left = ui.view(0, 0, 4, 3)
+            right = ui.view(4, 0, 100, 100)
+            self.assertIsInstance(left, Canvas)
+            self.assertEqual(right.bounds, (4, 0, 8, 3))
+            right.text(0, 0, "Preview")
+            self.assertEqual(left.text(0, 0, "Ready 🌊"), 4)
+            self.assertEqual(left.text(0, 1, "ABC海"), 3)
+            self.assertEqual(left.text(0, 2, "🌊!?", max_width=3), 3)
+            self.assertEqual(left.measure("🌊!"), 3)
+            self.assertEqual(left.fitted_width("A🌊", 2), 1)
+            self.assertEqual(ui.snapshot(), "ReadPreview \nABC         \n🌊!         ")
+            self.assertIsNone(left.cell_at(4, 0))
+            self.assertEqual(left.cell_at(1, 2).width, 0)
+            child = right.inset(1, 1).view(2, 0, 40, 2)
+            self.assertEqual(child.bounds, (7, 1, 4, 1))
+            self.assertEqual((child.width, child.height), (4, 1))
+            child.label(0, 0, 10, 2, "Ready 🌊")
+            self.assertEqual(ui.snapshot().splitlines()[1], "ABC    Rea… ")
+            self.assertEqual(child.cell_at(3, 0), ui.cell_at(10, 1))
+
+    def test_controls_and_empty_edges(self):
+        with Tidal(12, 5) as ui:
+            ui.fill(0, 0, 12, 5, ".")
+            pane = ui.view(2, 0, 7, 4)
+            pane.fill(0, 0, 50, 1, "海")
+            pane.progress(2, 1, 50, 1)
+            pane.button(0, 2, 50, 1, "Go", pressed=True)
+            pane.checkbox(0, 3, 50, 2, "Done", checked=True)
+            self.assertTrue(pane.cell_at(3, 2).attrs & Attr.UNDERLINE)
+            self.assertEqual(ui.snapshot(), "..海海海 ...\n....█████...\n..  Go   ...\n"
+                                            "..[x] Do…...\n............")
+            self.assertEqual(pane.inset(10, 10).bounds, (9, 4, 0, 0))
+            self.assertEqual(pane.view(10, 1, 1, 1).bounds, (9, 1, 0, 1))
+            ui.render()
+            for empty in (pane.inset(0, 2), pane.view(9, 1, 1, 1), pane.view(1, 8, 2, 2)):
+                self.assertEqual(empty.text(0, 0, "late"), 0)
+                empty.fill(0, 0, 20, 20, "x")
+                empty.label(0, 0, 10, 1, "late")
+                empty.button(0, 0, 10, 1, "late")
+                empty.checkbox(0, 0, 10, 1, "late")
+                empty.restyle(0, 0, 20, 20, add=Attr.BOLD)
+                empty.progress(0, 0, 2, 1)
+                self.assertIsNone(empty.cell_at(0, 0))
+            self.assertEqual(ui.render(), b"")
+
+    def test_restyle_whole_glyphs_only(self):
+        with Tidal(6, 1) as ui:
+            ui.text(0, 0, "A海🌊Z", fg=0xff0000, bg=0, attrs=Attr.BOLD)
+            ui.set_text_cursor(3, 0)
+            ui.render()
+            ui.view(2, 0, 2, 1).restyle(0, 0, 50, 1, bg=1, add=Attr.ITALIC)
+            self.assertEqual(ui.render(), b"")
+            pane = ui.view(1, 0, 3, 1)
+            pane.restyle(0, 0, 4, 2, fg=0xffffff, opacity=128,
+                         add=Attr.BOLD | Attr.DIM, remove=Attr.BOLD)
+            self.assertEqual(pane.cell_at(0, 0), Cell("海", 2, 0xff8080, 0, Attr.BOLD | Attr.DIM))
+            self.assertEqual(pane.cell_at(1, 0), Cell("", 0, 0xff8080, 0, Attr.BOLD | Attr.DIM))
+            self.assertEqual(pane.cell_at(2, 0), Cell("🌊", 2, 0xff0000, 0, Attr.BOLD))
+            ui.restyle(1, 0, 2, 1, bg=0xffffff, opacity=0, remove=Attr.DIM)
+            self.assertEqual(pane.cell_at(0, 0), Cell("海", 2, 0xff8080, 0, Attr.BOLD))
+            self.assertEqual(ui.text_cursor, (3, 0))
+            self.assertEqual(ui.snapshot(), "A海🌊Z")
+            self.assertTrue(ui.render())
+
+    def test_lifetime_and_validation(self):
+        with Tidal(8, 2) as ui:
+            view = ui.view(0, 0, 8, 1)
+            ui.render()
+            for options in (dict(fg=-1), dict(bg=0xffffffff), dict(add=64),
+                            dict(remove=-1), dict(opacity=256), dict(opacity=True)):
+                with self.assertRaises((TypeError, ValueError)):
+                    view.restyle(0, 0, 8, 1, **options)
+            with self.assertRaises(ValueError):
+                view.view(-1, 0, 1, 1)
+            with self.assertRaises(TypeError):
+                view.inset(False, 1)
+            with ThreadPoolExecutor(1) as worker:
+                with self.assertRaises(RuntimeError):
+                    worker.submit(view.text, 0, 0, "late").result()
+            self.assertEqual(ui.render(), b"")
+            ui.resize(1, 2)
+            ui.resize(8, 2)
+            with self.assertRaises(RuntimeError):
+                view.fill(0, 0, 1, 1)
+            fresh = ui.view(0, 0, 8, 2)
+        with self.assertRaises(RuntimeError):
+            fresh.cell_at(0, 0)
+        ui.__init__(8, 2)
+        with ui, self.assertRaises(RuntimeError):
+            fresh.restyle(0, 0, 1, 1, bg=1)
+
+    def test_frame_views_expire_but_region_bounds_are_absolute(self):
+        previous = []
+        with Focus() as focus:
+            def draw(ui):
+                if previous:
+                    with self.assertRaises(RuntimeError):
+                        previous[-1].text(0, 0, "late")
+                button = ui.view(1, 0, 6, 3).inset(1, 1)
+                focus.sync(ui, [Region(1, *button.bounds, capture=True)])
+                button.button(0, 0, 4, 1, "GO")
+                previous.append(button)
+
+            with TestScreen(8, 3, draw, lambda _: Action.REDRAW) as scene:
+                self.assertEqual(focus.hit(2, 1), 1)
+                self.assertIsNone(focus.hit(1, 0))
+                with self.assertRaises(RuntimeError):
+                    previous[-1].label(0, 0, 4, 1, "late")
+                scene.feed(b"x")
+                self.assertEqual(len(previous), 2)
 
 
 class TestTidal(unittest.TestCase):
@@ -1761,6 +1876,7 @@ class TestCellImages(unittest.TestCase):
                             "tidal_set_text_cursor", "tidal_ansi_line", "tidal_ansi_width",
                             "tidal_field_can_submit", "tidal_field_cancel_paste", "tidal_textarea_cancel_paste",
                             "tidal_label_style", "tidal_checkbox", "tidal_button_ex", "tidal_fitted_width",
+                            "tidal_restyle",
                             "tidal_find", "tidal_filter", "tidal_grid_create",
                             "tidal_focus_invalidate", "tidal_picker_create_multi", "tidal_picker_checked",
                             "tidal_picker_is_checked", "tidal_picker_set_checked",
@@ -1785,6 +1901,8 @@ class TestCellImages(unittest.TestCase):
                     ui.label(0, 0, 8, 1, "new")
                 with self.assertRaises(NotImplementedError):
                     ui.fitted_width("new", 2)
+                with self.assertRaises(NotImplementedError):
+                    ui.view(0, 0, 2, 1).restyle(0, 0, 1, 1, add=Attr.BOLD)
                 focus.sync(ui, [Region(1, 0, 0, 8, 1)])
                 with self.assertRaisesRegex(NotImplementedError, "focus.invalidate"):
                     focus.invalidate()

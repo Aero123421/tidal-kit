@@ -25,7 +25,7 @@ from typing import (TYPE_CHECKING, Any, AsyncIterable, Callable, ClassVar, Conte
                     Iterable, Iterator, Literal, NamedTuple, Optional, Sequence, TypeVar, Union, overload)
 
 __version__ = "2.0.0"
-__all__ = ["Tidal", "Cell", "Attr", "Mode", "Batch", "Decoder",
+__all__ = ["Tidal", "Canvas", "Cell", "Attr", "Mode", "Batch", "Decoder",
            "color_scale", "contrast_ratio", "ink", "wrapped_height",
            "Event", "KeyEvent", "MouseEvent", "MousePixel", "FocusEvent", "PasteEvent",
            "PixelSurface", "ImageViewport", "Sampling", "PngError", "PngStatus", "App", "Action", "AsyncUI", "run_async",
@@ -116,6 +116,8 @@ def _load(path):
     # draw directly. A requested extension must be present.
     if hasattr(lib, "tidal_set_mode"):
         bind("set_mode", u, p, u)
+    if hasattr(lib, "tidal_restyle"):
+        bind("restyle", u, p, p, u, u, u, u, u)
     if hasattr(lib, "tidal_button"):
         bind("button", u, p, p, b, u, u, p)
     if hasattr(lib, "tidal_button_ex"):
@@ -454,7 +456,89 @@ class FrameInfo(NamedTuple):
     reduced_motion: bool
 
 
-class Tidal(_Owned):
+def _clip(bounds: tuple[int, int, int, int], x: int, y: int,
+          width: int, height: int) -> tuple[int, int, int, int]:
+    """Translate a local rectangle, saturating both edges inside the parent."""
+    ox, oy, w, h = bounds
+    x, y = min(_uint(x), w), min(_uint(y), h)
+    return ox + x, oy + y, min(_uint(width), w - x), min(_uint(height), h - y)
+
+
+class _Controls:
+    """Rectangular native drawing shared by the full screen and local canvases."""
+    __slots__ = ()
+    _lib: C.CDLL
+
+    @property
+    def bounds(self) -> tuple[int, int, int, int]:
+        raise NotImplementedError
+
+    @property
+    def _ctx(self):
+        raise NotImplementedError
+
+    def _rect(self, x, y, width, height):
+        return (C.c_uint32 * 4)(*_clip(self.bounds, x, y, width, height))
+
+    def restyle(self, x: int, y: int, width: int, height: int, *,
+                fg: Optional[int] = None, bg: Optional[int] = None, opacity: int = 255,
+                add: int = 0, remove: int = 0) -> None:
+        """Blend colors on whole glyphs. Remove attributes before adding, even at opacity zero."""
+        if not hasattr(self._lib, "tidal_restyle"):
+            raise NotImplementedError("Rebuild Tidal for restyling")
+        rect = self._rect(x, y, width, height)
+        ink = 0xFFFFFFFF if fg is None else _rgb(fg)
+        paper = 0xFFFFFFFF if bg is None else _rgb(bg)
+        if not self._lib.tidal_restyle(self._ctx, rect, ink, paper, _uint(opacity, 255),
+                                       _attrs(add), _attrs(remove)):
+            raise ValueError("Tidal rejected style patch")
+
+    def label(self, x: int, y: int, width: int, height: int, label: _Text, *,
+              align: Literal["left", "center", "right"] = "left", fg: int = _FG,
+              bg: int = _BG, attrs: int = 0) -> None:
+        """Align one line on the first row, clipping at whole glyphs with an ellipsis."""
+        if not hasattr(self._lib, "tidal_label_style"):
+            raise NotImplementedError("Rebuild Tidal for styled labels")
+        if type(align) is not str or align not in _ALIGNMENTS:
+            raise ValueError("Expected 'left', 'center' or 'right'")
+        rect = self._rect(x, y, width, height)
+        data = _encode(label)
+        if not self._lib.tidal_label_style(self._ctx, rect, data, len(data), _ALIGNMENTS.index(align),
+                                           _rgb(fg), _rgb(bg), _attrs(attrs)):
+            raise ValueError("Tidal rejected label")
+
+    def button(self, x: int, y: int, width: int, height: int, label: _Text, *, focused: bool = False,
+               pressed: bool = False, disabled: bool = False, theme: Optional["Theme"] = None) -> None:
+        """Paint a centered button. Disabled overrides pressed, which overrides focused."""
+        state = _button_state(focused, pressed, disabled)
+        draw = getattr(self._lib, "tidal_button_ex", None)
+        if draw is None:
+            if state > 1:
+                raise NotImplementedError("Rebuild Tidal for pressed and disabled buttons")
+            if not hasattr(self._lib, "tidal_button"):
+                raise RuntimeError("Rebuild Tidal for buttons")
+            draw = self._lib.tidal_button
+        rect = self._rect(x, y, width, height)
+        data = _encode(label)
+        colors = _colors(theme)
+        if not draw(self._ctx, rect, data, len(data), state, colors):
+            raise RuntimeError("Button drawing failed")
+
+    def checkbox(self, x: int, y: int, width: int, height: int, label: _Text, *, checked: bool = False,
+                 focused: bool = False, pressed: bool = False, disabled: bool = False,
+                 theme: Optional["Theme"] = None) -> None:
+        """Draw one row using button states. The caller owns the checked value and input."""
+        if not hasattr(self._lib, "tidal_checkbox"):
+            raise NotImplementedError("Rebuild Tidal for checkboxes")
+        state = _button_state(focused, pressed, disabled)
+        rect = self._rect(x, y, width, height)
+        data = _encode(label)
+        colors = _colors(theme)
+        if not self._lib.tidal_checkbox(self._ctx, rect, data, len(data), _flag(checked), state, colors):
+            raise ValueError("Tidal rejected checkbox")
+
+
+class Tidal(_Owned, _Controls):
     """An owned drawing surface. Use as a context manager or call close()."""
 
     __slots__ = ("_width", "_height", "_mode", "_revision", "_frames")
@@ -487,6 +571,15 @@ class Tidal(_Owned):
     @property
     def mode(self) -> Mode:
         return self._mode
+
+    @property
+    def bounds(self) -> tuple[int, int, int, int]:
+        self._ctx
+        return 0, 0, self.width, self.height
+
+    def view(self, x: int, y: int, width: int, height: int) -> "Canvas":
+        """Borrow a clipped region until resize, close or the end of this draw callback."""
+        return Canvas(self, x, y, width, height)
 
     def frame_info(self) -> Optional[FrameInfo]:
         """Return the current App or TestScreen draw's clock, or None outside a draw."""
@@ -620,50 +713,6 @@ class Tidal(_Owned):
               bg: int = _BG) -> None:
         self._lib.tidal_panel(self._ctx, _uint(x), _uint(y), _uint(width),
                               _uint(height), _rgb(fg), _rgb(bg))
-
-    def label(self, x: int, y: int, width: int, height: int, label: _Text, *,
-              align: Literal["left", "center", "right"] = "left", fg: int = _FG,
-              bg: int = _BG, attrs: int = 0) -> None:
-        """Align one line on the first row, clipping at whole glyphs with an ellipsis."""
-        if not hasattr(self._lib, "tidal_label_style"):
-            raise NotImplementedError("Rebuild Tidal for styled labels")
-        if type(align) is not str or align not in _ALIGNMENTS:
-            raise ValueError("Expected 'left', 'center' or 'right'")
-        rect = (C.c_uint32 * 4)(*_area(self, x, y, width, height))
-        data = _encode(label)
-        if not self._lib.tidal_label_style(self._ctx, rect, data, len(data), _ALIGNMENTS.index(align),
-                                           _rgb(fg), _rgb(bg), _attrs(attrs)):
-            raise ValueError("Tidal rejected label")
-
-    def button(self, x: int, y: int, width: int, height: int, label: _Text, *, focused: bool = False,
-               pressed: bool = False, disabled: bool = False, theme: Optional["Theme"] = None) -> None:
-        """Paint a centered button. Disabled overrides pressed, which overrides focused."""
-        state = _button_state(focused, pressed, disabled)
-        draw = getattr(self._lib, "tidal_button_ex", None)
-        if draw is None:
-            if state > 1:
-                raise NotImplementedError("Rebuild Tidal for pressed and disabled buttons")
-            if not hasattr(self._lib, "tidal_button"):
-                raise RuntimeError("Rebuild Tidal for buttons")
-            draw = self._lib.tidal_button
-        rect = (C.c_uint32 * 4)(*_area(self, x, y, width, height))
-        data = _encode(label)
-        colors = _colors(theme)
-        if not draw(self._ctx, rect, data, len(data), state, colors):
-            raise RuntimeError("Button drawing failed")
-
-    def checkbox(self, x: int, y: int, width: int, height: int, label: _Text, *, checked: bool = False,
-                 focused: bool = False, pressed: bool = False, disabled: bool = False,
-                 theme: Optional["Theme"] = None) -> None:
-        """Draw one row using button states. The caller owns the checked value and input."""
-        if not hasattr(self._lib, "tidal_checkbox"):
-            raise NotImplementedError("Rebuild Tidal for checkboxes")
-        state = _button_state(focused, pressed, disabled)
-        rect = (C.c_uint32 * 4)(*_area(self, x, y, width, height))
-        data = _encode(label)
-        colors = _colors(theme)
-        if not self._lib.tidal_checkbox(self._ctx, rect, data, len(data), _flag(checked), state, colors):
-            raise ValueError("Tidal rejected checkbox")
 
     def line(self, x0: int, y0: int, x1: int, y1: int, fg: int = _ACCENT) -> None:
         """Draw in Braille subpixels. Each cell is 2 wide by 4 high."""
@@ -825,6 +874,79 @@ class Tidal(_Owned):
         if not data:
             raise RuntimeError("Tidal returned no data")
         return C.string_at(data, n)
+
+
+class Canvas(_Controls):
+    """A local drawing area. The screen owns its cells, native handle and lifetime."""
+
+    __slots__ = ("_ui", "_lib", "_owner", "_revision", "_bounds")
+    _ui: Tidal
+
+    def __init__(self, parent: Union[Tidal, "Canvas"], x: int, y: int, width: int, height: int) -> None:
+        if not isinstance(parent, (Tidal, Canvas)):
+            raise TypeError("Expected a Tidal screen or Canvas")
+        self._bounds = _clip(parent.bounds, x, y, width, height)
+        self._ui = parent if isinstance(parent, Tidal) else parent._ui
+        self._lib = self._ui._lib
+        self._owner, self._revision = self._ui._cleanup, self._ui._revision
+
+    @property
+    def _ctx(self):
+        if self._ui._cleanup is not self._owner or self._ui._revision != self._revision:
+            raise RuntimeError("Canvas expired after draw, resize or screen replacement")
+        return self._ui._ctx
+
+    @property
+    def bounds(self) -> tuple[int, int, int, int]:
+        """Absolute (x, y, width, height), suitable for a focus region."""
+        self._ctx
+        return self._bounds
+
+    @property
+    def width(self) -> int:
+        return self.bounds[2]
+
+    @property
+    def height(self) -> int:
+        return self.bounds[3]
+
+    def view(self, x: int, y: int, width: int, height: int) -> "Canvas":
+        """Clip a rectangle relative to this canvas."""
+        return Canvas(self, x, y, width, height)
+
+    def inset(self, dx: int, dy: int) -> "Canvas":
+        """Trim equal margins from opposite sides, allowing an empty result."""
+        _, _, w, h = self.bounds
+        return self.view(dx, dy, max(0, w - 2 * _uint(dx)), max(0, h - 2 * _uint(dy)))
+
+    def measure(self, value: _Text) -> int:
+        self._ctx
+        return self._ui.measure(value)
+
+    def fitted_width(self, value: _Text, limit: int) -> int:
+        self._ctx
+        return self._ui.fitted_width(value, limit)
+
+    def cell_at(self, x: int, y: int) -> Optional[Cell]:
+        """Inspect one local cell, returning None outside this canvas."""
+        x, y, w, h = _clip(self.bounds, x, y, 1, 1)
+        return self._ui.cell_at(x, y) if w and h else None
+
+    def fill(self, x: int, y: int, width: int, height: int, ch: str = " ", *, fg: int = _FG,
+             bg: int = _BG, attrs: int = 0) -> None:
+        self._ui.fill(*_clip(self.bounds, x, y, width, height), ch, fg=fg, bg=bg, attrs=attrs)
+
+    def text(self, x: int, y: int, value: _Text, *, fg: int = _FG, bg: int = _BG, attrs: int = 0,
+             max_width: Optional[int] = None) -> int:
+        """Draw the whole glyphs that fit on this row and return the number of cells written."""
+        bounds = self.bounds
+        x, y, w, h = _clip(bounds, x, y, bounds[2] if max_width is None else max_width, 1)
+        return self._ui.text(x, y, value, fg=fg, bg=bg, attrs=attrs, max_width=w if h else 0)
+
+    def progress(self, x: int, y: int, width: int, value: float, *, fg: int = _ACCENT,
+                 bg: int = _BG) -> None:
+        x, y, w, h = _clip(self.bounds, x, y, width, 1)
+        self._ui.progress(x, y, w if h else 0, value, fg=fg, bg=bg)
 
 
 @dataclass(frozen=True)
@@ -1903,7 +2025,9 @@ def _paint(draw, ui, frames):
         result = draw(ui)
     finally:
         ui._frames = None
-    if not owner.alive or ui._cleanup is not owner or ui._revision != revision:
+        resized = ui._revision != revision
+        ui._revision += 1  # Retire borrowed canvases even if the next frame has the same dimensions.
+    if not owner.alive or ui._cleanup is not owner or resized:
         raise RuntimeError("draw must leave the borrowed screen open and at its original size")
     if result is not None:
         raise TypeError("draw must return None")
