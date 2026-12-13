@@ -74,6 +74,8 @@ int main(void) {
 
 `tidal_run` calls both functions serially on the calling thread. Your model and any widget handles belong to you. The runner owns the terminal session and drawing surface.
 
+With a nonempty `NO_COLOR`, `tidal_run` starts the drawing surface in monochrome. To honor an explicit application preference, call `tidal_set_mode(ctx, mode)` in the draw callback. Use 0 for RGB, 1 for indexed color or 2 for monochrome. Surfaces created directly with `tidal_create` start in RGB.
+
 - **Draw** receives a borrowed surface and its current rectangle in cells. Paint the whole frame and return nonzero on success. Clear first to erase old text. The renderer sends only changed cells. Leave resizing, presenting and destroying this surface to the runner.
 - **Update** returns `TIDAL_IGNORE`, `TIDAL_REDRAW`, `TIDAL_QUIT` or `TIDAL_FAIL`. Several updates can arrive before a draw. The queue checks that the visible dialog matches its state before acting on another key.
 - **Cleanup** runs on Ctrl+C, EOF, a quit action or a reported error. Return normally from callbacks. Avoid `exit`, `longjmp` and C++ exceptions across the runner. Print diagnostics after `tidal_run` returns. Its result is NULL on success or a static message on failure. There are no installed process signal handlers.

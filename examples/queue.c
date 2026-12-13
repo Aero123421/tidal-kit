@@ -18,7 +18,7 @@ typedef struct {
     tidal_picker *picker;
     tidal_focus *focus;
     int released[JOBS];
-    int modal, drawn_modal, small, mono;
+    int modal, drawn_modal, small;
 } Queue;
 
 static int label(tidal_ctx *ctx, tidal_rect box, const char *text) {
@@ -29,7 +29,6 @@ static int label(tidal_ctx *ctx, tidal_rect box, const char *text) {
  * stacked panel still has three interior rows. */
 static int draw(void *model, tidal_ctx *ctx, tidal_rect screen) {
     Queue *q = model;
-    if (q->mono && !tidal_set_mode(ctx, 2)) return 0;
     tidal_clear(ctx, 0x0b0e18);
     q->drawn_modal = q->modal;
     q->small = screen.w < 32 || screen.h < 12;
@@ -156,8 +155,6 @@ int main(int argc, char **argv) {
         used += len;
     }
     Queue q = {0};
-    const char *no_color = getenv("NO_COLOR");
-    q.mono = no_color && *no_color;
     q.picker = tidal_picker_create((const uint8_t *)labels, (uint32_t)used);
     q.focus = tidal_focus_create(3);
     const char *error = NULL;

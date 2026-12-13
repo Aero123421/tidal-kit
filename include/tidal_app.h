@@ -6,6 +6,7 @@
 #include <string.h>
 
 #if !defined(__wasm__)
+#include <stdlib.h>
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -83,6 +84,18 @@ typedef struct tidal_program {
     tidal_waker *waker; /* borrowed for the duration of tidal_run */
 } tidal_program;
 
+/* Default for the first draw only. An application may explicitly choose
+ * a different mode with tidal_set_mode in its draw callback. */
+static inline int tidal_no_color(void) {
+#if defined(_MSC_VER)
+    size_t size = 0;
+    return getenv_s(&size, NULL, 0, "NO_COLOR") == 0 && size > 1;
+#else
+    const char *value = getenv("NO_COLOR");
+    return value && *value;
+#endif
+}
+
 /* NULL on success, otherwise a static diagnostic. Report it after returning,
  * when the session has closed. Callbacks must return normally for cleanup. */
 static inline const char *tidal_run(const tidal_program *p, void *model) {
@@ -106,8 +119,13 @@ static inline const char *tidal_run(const tidal_program *p, void *model) {
         if (step == TIDAL_DONE) break;
         if (step == TIDAL_DRAW) {
             tidal_rect screen = {0, 0, tidal_read_word(words), tidal_read_word(words + 1)};
-            if (!ctx) ctx = tidal_create(screen.w, screen.h);
-            else if (!tidal_resize(ctx, screen.w, screen.h)) {
+            if (!ctx) {
+                ctx = tidal_create(screen.w, screen.h);
+                if (ctx && tidal_no_color() && !tidal_set_mode(ctx, 2)) {
+                    error = "Cannot set monochrome mode";
+                    break;
+                }
+            } else if (!tidal_resize(ctx, screen.w, screen.h)) {
                 error = "Cannot resize drawing surface";
                 break;
             }

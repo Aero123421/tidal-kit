@@ -1,10 +1,9 @@
 #include <tidal_app.h>
 #include <inttypes.h>
 #include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
 
-typedef struct { uint64_t count; int mono; } Counter;
+typedef struct { uint64_t count; } Counter;
 
 static int draw(void *model, tidal_ctx *ctx, tidal_rect screen) {
     const Counter *c = model;
@@ -15,7 +14,6 @@ static int draw(void *model, tidal_ctx *ctx, tidal_rect screen) {
     if (n > 0 && (uint32_t)n > screen.w)
         n = snprintf(line, sizeof line, "%" PRIu64, c->count);
     if (n < 0 || (size_t)n >= sizeof line) return 0;
-    if (c->mono && !tidal_set_mode(ctx, 2)) return 0;
     tidal_clear(ctx, bg);
     tidal_text(ctx, 0, 0, screen.w, line, (uint32_t)n, 0x69e1e5, bg, TIDAL_BOLD);
     if (screen.h > 1)
@@ -47,8 +45,7 @@ static int snapshot(Counter *c) {
 }
 
 int main(int argc, char **argv) {
-    const char *no_color = getenv("NO_COLOR");
-    Counter c = {0, no_color && *no_color};
+    Counter c = {0};
     const tidal_program app = {.draw = draw, .update = update, .mouse = 1};
     const char *error;
     if (argc == 1) error = tidal_run(&app, &c);

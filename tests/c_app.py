@@ -182,7 +182,9 @@ def setUpModule():
     guide = (ROOT / "docs/C.md").read_text(encoding="utf-8")
     snippets = [block.split("```", 1)[0] for block in guide.split("```c\n")[1:]]
     counter.write_text(snippets[0])
-    for source in (ROOT / "examples/queue.c", probe, pointer, counter, interrupt):
+    override = work / "override.c"
+    override.write_text(snippets[0].replace("tidal_clear(ctx,", "if (!tidal_set_mode(ctx, 0)) return 0;\n    tidal_clear(ctx,"))
+    for source in (ROOT / "examples/queue.c", probe, pointer, counter, interrupt, override):
         subprocess.run([*shlex.split(os.environ.get("CC", "cc")), "-std=c11", *flags,
                         source, *links, "-o", work / source.stem], check=True)
     hover = "#include <tidal_app.h>\n" + snippets[1] + "\nint main() { tidal_event e{}; return over_handle(&e); }"
@@ -191,9 +193,9 @@ def setUpModule():
 
 
 class Queue(TerminalTest):
-    def launch(self, name="queue"):
+    def launch(self, name="queue", *, no_color="1"):
         self.color = False
-        self.proc = subprocess.Popen([work / name], cwd=self.cwd, env=env,
+        self.proc = subprocess.Popen([work / name], cwd=self.cwd, env=dict(env, NO_COLOR=no_color),
                                      stdin=self.slave, stdout=self.slave, stderr=self.slave)
         self.addCleanup(self.reap)
 
@@ -284,6 +286,24 @@ class Queue(TerminalTest):
         self.expect("\033[?1049l")
         self.assertEqual(self.proc.wait(timeout=TIMEOUT), 0)
         self.assertEqual(termios.tcgetattr(self.slave), self.before)
+        self.assertNotIn(b"38;", self.output)
+        self.assertNotIn(b"48;", self.output)
+
+    def test_empty_no_color_retains_rgb(self):
+        self.launch("counter", no_color="")
+        self.expect("Count 0")
+        self.assertIn(b"38;2;", self.output)
+        self.assertIn(b"48;2;", self.output)
+        self.command(b"\033", "\033[?1049l")
+        self.assertEqual(self.proc.wait(timeout=TIMEOUT), 0)
+
+    def test_callback_can_override_no_color(self):
+        self.launch("override")
+        self.expect("Count 0")
+        self.command(b"\r", "Count 1")
+        self.assertIn(b"38;2;", self.output)
+        self.command(b"\033", "\033[?1049l")
+        self.assertEqual(self.proc.wait(timeout=TIMEOUT), 0)
 
     def test_callback_errors_restore_and_reopen(self):
         self.launch("probe")
