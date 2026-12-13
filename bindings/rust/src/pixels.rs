@@ -320,6 +320,14 @@ impl PixelSurface {
         unsafe { slice::from_raw_parts(ffi::tidal_pixels_data(self.ctx.as_ptr()), self.byte_len()) }
     }
 
+    /// Read one absolute 0xRRGGBB pixel, or None outside the surface.
+    pub fn color_at(&self, x: u32, y: u32) -> Option<u32> {
+        // SAFETY: the shared borrow keeps the handle alive and the native
+        // operation checks both coordinates before reading.
+        let color = unsafe { ffi::tidal_pixels_color_at(self.ctx.as_ptr(), x, y) };
+        (color != u32::MAX).then_some(color)
+    }
+
     /// Borrow all RGB bytes exclusively for in-place edits.
     pub fn rgb_mut(&mut self) -> &mut [u8] {
         // SAFETY: same layout as rgb(), with the only live mutable borrow.

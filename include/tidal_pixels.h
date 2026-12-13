@@ -50,6 +50,9 @@ uint32_t tidal_pixels_height(tidal_pixels_ctx *ctx);
 /* Mutable tightly packed RGB24 in row order. Handle-owned 3*w*h bytes,
  * valid until resize or destroy. Writes bypass the drawable clip. */
 uint8_t *tidal_pixels_data(tidal_pixels_ctx *ctx);
+/* Sample one absolute pixel in the surface, independent of the draw clip.
+ * Returns 0xRRGGBB or UINT32_MAX for bad coordinates or a null handle. */
+uint32_t tidal_pixels_color_at(const tidal_pixels_ctx *ctx, uint32_t x, uint32_t y);
 
 /* Optional input staging area, mainly for Wasm. Max 25,165,824 bytes.
  * The next input request, resize or destroy can invalidate the pointer. */

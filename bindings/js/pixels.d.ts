@@ -103,6 +103,8 @@ export declare class PixelSurface {
   destroy(): void;
   clear(color?: number): this;
   pixel(x: number, y: number, color: number, opacity?: number): this;
+  /** Read one absolute 0xRRGGBB pixel. Throws RangeError outside the image. */
+  colorAt(x: number, y: number): number;
   rect(x: number, y: number, w: number, h: number, style?: RoundPaint): this;
   border(x: number, y: number, w: number, h: number, style?: RoundPaint & StrokePaint): this;
   gradient(x: number, y: number, w: number, h: number,

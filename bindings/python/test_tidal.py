@@ -960,6 +960,12 @@ class TestPixels(unittest.TestCase):
             data = bytearray(b"\0abcde")
             p.write_rgb(memoryview(data))
             saved = p.rgb()
+            self.assertEqual(p.color_at(1, 0), 0x636465)
+            with self.assertRaises((TypeError, ValueError)):
+                p.color_at(True, 0)
+            for x, y in ((-1, 0), (2, 0), (0, 1), (1 << 32, 0)):
+                with self.assertRaises(ValueError):
+                    p.color_at(x, y)
             data[:] = bytes(6)
             self.assertEqual(p.rgb(), saved)
             self.assertIs(p.copy_rgb(data), data)
@@ -970,10 +976,13 @@ class TestPixels(unittest.TestCase):
             self.assertEqual(p.rgb(), saved)
             p.resize(1, 1)
             self.assertEqual(p.rgb(), bytes(3))
+            self.assertEqual(p.color_at(0, 0), 0)
+            with self.assertRaises(ValueError):
+                p.color_at(1, 0)
         self.assertEqual(saved, b"\0abcde")
         self.assertEqual(data, saved)
         p.close()
-        for operation in (p.rgb, p.clear, lambda: p.width, lambda: p.measure("a")):
+        for operation in (p.rgb, p.clear, lambda: p.width, lambda: p.measure("a"), lambda: p.color_at(0, 0)):
             with self.assertRaises(RuntimeError):
                 operation()
 
@@ -1121,6 +1130,7 @@ class TestCellImages(unittest.TestCase):
 
             def __getattr__(self, name):
                 if name in ("tidal_draw_rgb", "tidal_measure_image", "tidal_pixels_load_png_status",
+                            "tidal_pixels_color_at",
                             "tidal_split_layout", "tidal_cell_at", "tidal_text_cursor",
                             "tidal_set_text_cursor", "tidal_ansi_line", "tidal_ansi_width",
                             "tidal_field_create", "tidal_find", "tidal_filter", "tidal_grid_create",
@@ -1146,6 +1156,9 @@ class TestCellImages(unittest.TestCase):
                 png = rgba_png(1, 1, b"abc\xff")
                 p.load_png(png)
                 self.assertEqual(p.rgb(), b"abc")
+                self.assertEqual(p.color_at(0, 0), 0x616263)
+                with self.assertRaises(ValueError):
+                    p.color_at(1, 0)
                 with self.assertRaises(RuntimeError):
                     p.load_png(png, allow_tall=True)
                 with self.assertRaises(RuntimeError):

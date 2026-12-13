@@ -7,6 +7,7 @@ type Context = *mut c_void;
 
 extern "C" {
     pub fn tidal_pixels_version() -> u32;
+    pub fn tidal_pixels_color_at(ctx: *const c_void, x: u32, y: u32) -> u32;
     pub fn tidal_pixels_view_init(
         view: *mut ImageViewport,
         source_w: u32,

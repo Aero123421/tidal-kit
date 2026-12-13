@@ -422,6 +422,14 @@ export class PixelSurface {
     return new Uint8Array(this.#api.memory.buffer, ptr, 3 * this.#width * this.#height);
   }
   rgb() { return this.#view().slice(); }
+  colorAt(x, y) {
+    this.#open();
+    integer(x, "x", 0, this.#width - 1);
+    integer(y, "y", 0, this.#height - 1);
+    const bytes = this.#view();
+    const i = 3 * (x + y * this.#width);
+    return (bytes[i] << 16) | (bytes[i + 1] << 8) | bytes[i + 2];
+  }
   copyRGB(output) {
     const pixels = this.#view();
     if (!(output instanceof Uint8Array || output instanceof Uint8ClampedArray) ||

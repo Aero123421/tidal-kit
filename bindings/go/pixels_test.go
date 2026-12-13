@@ -45,6 +45,14 @@ func TestPixelSurfaceStorage(t *testing.T) {
 	assertRGB(t, p, 2, 1, make([]byte, 6))
 	src := []byte{1, 2, 3, 4, 5, 6}
 	check(t, p.WriteRGB(src))
+	if got, err := alias.ColorAt(1, 0); err != nil || got != 0x040506 {
+		t.Fatal(got, err)
+	}
+	for _, point := range [][2]int{{-1, 0}, {2, 0}, {0, 1}, {0, math.MaxInt}} {
+		if _, err := p.ColorAt(point[0], point[1]); err != ErrRange {
+			t.Fatal(point, err)
+		}
+	}
 	src[0] = 0
 	snap, err := alias.RGB()
 	check(t, err)
@@ -59,9 +67,15 @@ func TestPixelSurfaceStorage(t *testing.T) {
 	assertRGB(t, p, 2, 1, want)
 	check(t, alias.Resize(1, 2))
 	assertRGB(t, p, 1, 2, make([]byte, 6))
+	if _, err := p.ColorAt(1, 0); err != ErrRange {
+		t.Fatal(err)
+	}
 	check(t, alias.Close())
 	for _, closed := range []*PixelSurface{p, &alias, {}, nil} {
 		check(t, closed.Close())
+		if _, err := closed.ColorAt(0, 0); err != ErrClosed {
+			t.Fatal("read after close")
+		}
 		if w, h := closed.Size(); w != 0 || h != 0 {
 			t.Fatal(w, h)
 		}

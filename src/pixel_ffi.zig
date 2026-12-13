@@ -112,6 +112,12 @@ export fn tidal_pixels_height(handle: ?*Context) u32 {
 export fn tidal_pixels_data(handle: ?*Context) ?[*]u8 {
     return (handle orelse return null).surface.bytes.ptr;
 }
+export fn tidal_pixels_color_at(handle: ?*const Context, x: u32, y: u32) u32 {
+    const invalid = std.math.maxInt(u32);
+    const ctx = handle orelse return invalid;
+    if (x >= ctx.surface.w or y >= ctx.surface.h) return invalid;
+    return ctx.surface.image().pixel(x, y);
+}
 export fn tidal_pixels_input(handle: ?*Context, n: u32) ?[*]u8 {
     const ctx = handle orelse return null;
     if (n == 0 or n > 3 * max_pixels) return null;

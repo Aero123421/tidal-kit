@@ -883,6 +883,8 @@ def _load_pixels(path):
     bind("width", u, p)
     bind("height", u, p)
     bind("data", p, p)
+    if hasattr(lib, "tidal_pixels_color_at"):
+        bind("color_at", u, p, u, u)
     bind("push_clip", u, p, f, f, f, f)
     bind("pop_clip", u, p)
     bind("clear", u, p, u)
@@ -1308,6 +1310,20 @@ class PixelSurface(_Owned):
         """Copy tightly packed RGB bytes in row order."""
         data, w, h = self._buffer()
         return C.string_at(data, w * h * 3)
+
+    def color_at(self, x: int, y: int) -> int:
+        """Read one 0xRRGGBB pixel in absolute coordinates, ignoring drawing clips."""
+        x, y = _integer(x, 0, 8191), _integer(y, 0, 8191)
+        sample = getattr(self._lib, "tidal_pixels_color_at", None)
+        if sample is None:
+            data, w, h = self._buffer()
+            if x < w and y < h:
+                return int.from_bytes(C.string_at(data + 3 * (y * w + x), 3), "big")
+        else:
+            color = sample(self._ctx, x, y)
+            if color != 0xFFFFFFFF:
+                return color
+        raise ValueError("Pixel outside the image")
 
     def copy_rgb(self, output):
         """Copy to a caller-owned writable contiguous buffer of exactly 3*w*h bytes."""

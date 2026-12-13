@@ -41,6 +41,9 @@ static int path_scene(void) {
     tidal_image_view view;
     uint32_t hit[2] = {0, 0};
     CHECK(dest && tidal_pixels_clear(dest, 0x03172f));
+    CHECK(tidal_pixels_color_at(NULL, 0, 0) == UINT32_MAX);
+    CHECK(tidal_pixels_color_at(dest, 50, 0) == UINT32_MAX);
+    CHECK(tidal_pixels_color_at(dest, 0, UINT32_MAX) == UINT32_MAX);
     CHECK(tidal_pixels_view_init(&view, 48, 32, 20, 20));
     CHECK(tidal_pixels_view_pixel_at(&view, 2, 1, hit) == 0);
     CHECK(tidal_pixels_view_pixel_at(&view, 10, 10, hit) == 1 && hit[0] == 24 && hit[1] == 16);
@@ -51,6 +54,7 @@ static int path_scene(void) {
     CHECK(tidal_pixels_view_pixel_at(&view, 11, 9, hit) == 1 && hit[0] == 22 && hit[1] == 16);
     CHECK(tidal_pixels_draw_view(dest, p, &view, 24, 1, TIDAL_SAMPLE_NEAREST, 221));
     CHECK(tidal_pixels_push_clip(dest, 42, 15, 7, 9));
+    CHECK(tidal_pixels_color_at(dest, 0, 0) == 0x03172f);
     CHECK(tidal_pixels_draw_view(dest, p, &view, 39, 13, TIDAL_SAMPLE_LINEAR, 197));
     CHECK(tidal_pixels_pop_clip(dest));
     CHECK(fwrite(tidal_pixels_data(dest), 50 * 26 * 3, 1, stdout) == 1);

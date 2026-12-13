@@ -131,6 +131,20 @@ func (s *PixelSurface) RGB() ([]byte, error) {
 	return append([]byte(nil), st.rgb()...), nil
 }
 
+// ColorAt reads one absolute 0xRRGGBB pixel without copying the surface.
+// It returns ErrRange outside the image. Drawing clips do not affect reads.
+func (s *PixelSurface) ColorAt(x, y int) (Color, error) {
+	st, err := s.acquire()
+	if err != nil {
+		return 0, err
+	}
+	defer st.mu.Unlock()
+	if x < 0 || x >= st.w || y < 0 || y >= st.h {
+		return 0, ErrRange
+	}
+	return Color(C.tidal_pixels_color_at(st.ptr, C.uint32_t(x), C.uint32_t(y))), nil
+}
+
 // CopyRGB copies all pixels to dst, which must have length 3*width*height.
 func (s *PixelSurface) CopyRGB(dst []byte) error {
 	st, err := s.acquire()

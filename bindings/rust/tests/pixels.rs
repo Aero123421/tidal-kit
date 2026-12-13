@@ -17,6 +17,10 @@ fn rgb_resize_and_cell_output() -> Result<()> {
     let mut image = PixelSurface::new(2, 2)?;
     assert_eq!(image.rgb(), &[0; 12]);
     image.rgb_mut()[..3].fill(255);
+    assert_eq!(image.color_at(0, 0), Some(0xffffff));
+    assert_eq!(image.color_at(1, 1), Some(0));
+    assert_eq!(image.color_at(2, 0), None);
+    assert_eq!(image.color_at(u32::MAX, 1), None);
     image.resize(2, 2)?;
     assert_eq!(
         image.resize(0, 0),
@@ -31,6 +35,8 @@ fn rgb_resize_and_cell_output() -> Result<()> {
     ui.draw_rgb(area, image.rgb(), 2, 2, ImageOptions::default())?;
     assert!(ui.render()?.is_empty());
     image.resize(1, 3)?;
+    assert_eq!(image.color_at(0, 0), Some(0));
+    assert_eq!(image.color_at(1, 1), None);
     assert_eq!((image.width(), image.height()), (1, 3));
     assert_eq!(image.rgb(), &[0; 9]);
     Ok(())

@@ -30,6 +30,7 @@ const dest = surface.layer(50, 26);
 assert.equal(view.pixelAt(2, 1), null);
 assert.deepEqual(view.pixelAt(10, 10), { x: 24, y: 16 });
 dest.clear(0x03172f).drawView(surface, view, { x: 1, y: 2 });
+assert.equal(dest.colorAt(0, 0), 0x03172f);
 view.zoomAt(4, 10, 10).drag(2.5, -1.25).resize(22, 18);
 assert.deepEqual(view.pixelAt(11, 9), { x: 22, y: 16 });
 dest.drawView(surface, view, { x: 24, y: 1, sampling: "nearest", opacity: 221 / 255 });

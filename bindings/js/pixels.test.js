@@ -21,6 +21,9 @@ test("pixel module validates sizes, owns snapshots and survives a rejected resiz
   ui.writeRGB(bytes);
   const frame = ui.rgb();
   bytes.fill(0);
+  assert.equal(ui.colorAt(1, 0), 0x090a0b);
+  for (const x of [1.5, -1, 2, NaN, 2 ** 32]) assert.throws(() => ui.colorAt(x, 0), RangeError);
+  assert.throws(() => ui.colorAt(0, 1), RangeError);
   assert.deepEqual([...ui.rgb()], [4, 6, 8, 9, 10, 11]);
   assert.throws(() => ui.writeRGB(bytes.slice(1)), RangeError);
   assert.throws(() => ui.resize(0, 2), RangeError);
@@ -28,10 +31,13 @@ test("pixel module validates sizes, owns snapshots and survives a rejected resiz
   assert.deepEqual(ui.rgb(), frame);
   ui.resize(1, 2);
   assert.deepEqual(ui.rgb(), bytes);
+  assert.equal(ui.colorAt(0, 1), 0);
+  assert.throws(() => ui.colorAt(1, 0), RangeError);
   ui.destroy();
   ui.destroy();
   assert.deepEqual([...frame], [4, 6, 8, 9, 10, 11]);
   assert.throws(() => ui.rgb(), /closed/);
+  assert.throws(() => ui.colorAt(0, 0), /closed/);
   assert.throws(() => ui.clear(), /closed/);
   assert.throws(() => ui.measure("wow"), /closed/);
 });

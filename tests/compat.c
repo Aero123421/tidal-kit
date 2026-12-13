@@ -335,6 +335,7 @@ API(tidal_pixels_destroy, void, Pixels);
 API(tidal_pixels_width, U, Pixels);
 API(tidal_pixels_height, U, Pixels);
 API(tidal_pixels_data, uint8_t *, Pixels);
+API(tidal_pixels_color_at, U, const tidal_pixels_ctx *, U, U);
 API(tidal_pixels_input, uint8_t *, Pixels, U);
 API(tidal_pixels_push_clip, U, Pixels, F, F, F, F);
 API(tidal_pixels_pop_clip, U, Pixels);
