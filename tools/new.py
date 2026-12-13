@@ -1,5 +1,6 @@
-"""Create an offline Rust or Go app or library dependency from the local Tidal Kit SDK. Python 3.9+."""
+"""Create an offline Rust, Go, C or Python app or library dependency from the local Tidal Kit SDK. Python 3.9+."""
 import argparse
+from contextlib import ExitStack, suppress
 from hashlib import sha256
 from pathlib import Path
 import sys
@@ -7,7 +8,9 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 try:
-    from doctor import BINDING_FILES, archive_names, native_files, require_file
+    from doctor import (BINDING_FILES, TEMPLATES as SUPPORTED, archive_names, c_commands,
+                        native_files, python_commands, require_file)
+    from native_artifacts import TARGETS as LIBRARIES, python_libraries
     from verify import STATIC_TARGETS, host
     from versions import read_version, sdk_version
 except ImportError as exc:
@@ -16,6 +19,8 @@ except ImportError as exc:
 TEMPLATES = {
     "counter": "Press Enter or click to increment the counter. Esc quits.",
     "projects": "Type a filter, move with the arrows and press Enter to print a selection. Esc cancels.",
+    "queue": "Filter with gallery and press Enter. Tab to Release and press Enter to change the simulated print job. Esc backs out.",
+    "snippets": "Type meeting and press Enter to insert a snippet. Edit it and press Ctrl+S to print the draft. Esc cancels.",
     "jobs": "Jump to the last of 100,000 jobs with End. Enter prints its ID. Esc cancels.",
     "compose": "Enter inserts a line. Ctrl+S submits the draft. Esc cancels.",
 }
@@ -177,8 +182,126 @@ import "C"
 """.encode()
 
 
+def portable_library(lang, prefix, target):
+    """C headers and archives or a Python package with adjacent shared libraries."""
+    version = sdk_version()
+    notices = {name: require_file(ROOT / name).read_bytes() for name in ("LICENSE", "NOTICE")}
+    notices["LICENSE-Inter.txt"] = require_file(ROOT / "src/fonts/LICENSE-Inter.txt").read_bytes()
+    if lang == "python":
+        if read_version("bindings/python/tidal.py", r'^__version__ = "([^"]+)"') != version:
+            raise ValueError("Restore the Python binding matching this SDK version.")
+        files, tag = python_libraries(ROOT, prefix, target)
+        keep = list(files)
+        files["tidal/__init__.py"] = (ROOT / "bindings/python/tidal.py").read_bytes()
+        files.update({f"tidal/{name}": data for name, data in notices.items()})
+        ignore = "__pycache__/\n"
+        description = f"""Copy the [tidal package](tidal/__init__.py) and its directory contents
+beside your program. Import it with `from tidal import App, TestScreen`.
+Python 3.9+ can run it offline. The native libraries match `{tag}`.
+`PixelSurface` loads the separate drawing library on first use.
+To update, replace the whole `tidal` folder with the one for your target."""
+    else:
+        dependency = native_files(prefix, target, app_header=True)
+        files = {("include/" if name.endswith(".h") else "lib/") + name: data
+                 for name, data in dependency.items()}
+        files.update(notices)
+        core, pixels = archive_names(target)
+        keep = ["lib/" + core, "lib/" + pixels]
+        ignore = ""
+        description = f"""Add `include` to the compiler search path and link [the core archive](lib/{core}).
+[tidal_app.h](include/tidal_app.h) supplies a callback loop over [tidal.h](include/tidal.h).
+For raster drawing, also include [tidal_pixels.h](include/tidal_pixels.h) and
+link [the pixel archive](lib/{pixels}). The archives are independent.
+Keep the headers and archives together when replacing the SDK."""
+    files["README.md"] = f"""# Tidal Kit {version} for {target}
+
+{description}
+
+Keep the license and notices with redistributed copies.
+""".encode()
+    files[".gitignore"] = (ignore + "".join(f"!/{name}\n" for name in keep)).encode()
+    return files
+
+
+def portable_starter(lang, template, target, prefix):
+    dep = portable_library(lang, prefix, target)
+    if lang == "python":
+        commands = python_commands(target, template)
+        entry = template + ".py"
+        test = "test_" + entry
+        files = dep
+        library = "tidal/__init__.py"
+        for name in (entry, test):
+            files[name] = require_file(ROOT / "bindings/python" / name).read_bytes()
+        usage = f"""Use Python 3.9+. The [local package]({library}) includes native libraries
+for {target}. Run the [screen test]({test}) without a terminal, print a
+snapshot, then open the interactive app. Python uses the local `tidal` folder.
+Keep it beside the program when moving this project."""
+    else:
+        commands = c_commands(target, template)
+        entry = template + ".c"
+        files = {"sdk/" + name: data for name, data in dep.items()}
+        files[entry] = require_file(ROOT / "examples" / entry).read_bytes()
+        files[".gitignore"] = f"/{template}\n/{template}.exe\n/{template}.obj\n".encode()
+        compiler = ("a Visual Studio x64 Developer Command Prompt with C11 and the Windows SDK"
+                    if target == "windows-x64" else "a C11 compiler and the system linker")
+        usage = f"""Use {compiler}. Compile with the
+[bundled SDK](sdk/README.md) for {target}, print a snapshot without opening a
+terminal, then run the app interactively. The executable links Tidal statically."""
+    files["skills/tidal-kit/SKILL.md"] = require_file(ROOT / "skills/tidal-kit/SKILL.md").read_bytes()
+    block = "bat" if target == "windows-x64" else "sh"
+    steps = "\n".join(commands)
+    files["README.md"] = f"""# {template.title()}
+
+{usage}
+
+```{block}
+{steps}
+```
+
+{TEMPLATES[template]}
+
+Edit [{entry}]({entry}) and repeat the commands above.
+See the [coding skill](skills/tidal-kit/SKILL.md) for API guidance.
+Keep the license and notices with redistributed copies.
+""".encode()
+    return files, commands
+
+
+def write_project(destination, files):
+    """Use exclusive writes and roll back only files this invocation created."""
+    with ExitStack() as rollback:
+        destination.mkdir()
+        rollback.callback(remove_created, destination, True)
+        directories = {destination}
+        for name, data in files.items():
+            path = destination / name
+            parent = destination
+            for component in Path(name).parts[:-1]:
+                parent /= component
+                if parent not in directories:
+                    parent.mkdir()
+                    directories.add(parent)
+                    rollback.callback(remove_created, parent, True)
+            with path.open("xb") as output:
+                rollback.callback(remove_created, path, False)
+                output.write(data)
+        rollback.pop_all()
+
+
+def remove_created(path, directory):
+    # Leave directories containing unrelated files intact on an interrupted write.
+    with suppress(OSError):
+        if directory:
+            path.rmdir()
+        else:
+            path.unlink()
+
+
 def library_files(lang, prefix, target):
     """Keep all build inputs in the module, including after go mod vendor."""
+    if lang in ("c", "python"):
+        return portable_library(lang, prefix, target)
     files = dependency_files(lang, prefix, target)
     if lang == "rust":
         files["tidal-target.txt"] = (target + "\n").encode("ascii")
@@ -191,6 +314,10 @@ def library_files(lang, prefix, target):
 
 
 def starter_files(lang, template, target, prefix):
+    if template not in SUPPORTED[lang]:
+        raise ValueError(f"Choose a {lang} template from {', '.join(SUPPORTED[lang])}.")
+    if lang in ("c", "python"):
+        return portable_starter(lang, template, target, prefix)
     version = sdk_version()
     binding = ROOT / "bindings" / lang
     dependency = library_files(lang, prefix, target)
@@ -275,13 +402,13 @@ See the [coding skill](skills/tidal-kit/SKILL.md) for development guidance.
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("language", choices=("rust", "go"))
+    parser.add_argument("language", choices=("rust", "go", "c", "python"))
     parser.add_argument("directory", type=Path, help="new directory with an existing parent")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--template", choices=TEMPLATES, help="create an app (default counter)")
     mode.add_argument("--library", action="store_true", help="create a movable dependency for an existing app")
-    parser.add_argument("--target", choices=STATIC_TARGETS, help="include this target's archive, default to host")
-    parser.add_argument("--prefix", type=Path, help="native build directory with include/ and lib/")
+    parser.add_argument("--target", choices=STATIC_TARGETS, help="select native libraries, default to host")
+    parser.add_argument("--prefix", type=Path, help="native build directory, e.g. zig-out")
     args = parser.parse_args()
     try:
         if args.directory.exists() or args.directory.is_symlink():
@@ -296,21 +423,17 @@ def main():
             native = None
         target = args.target or native
         if target not in STATIC_TARGETS:
-            raise ValueError("This host has no static SDK. Use --target for a supported distribution.")
+            raise ValueError("This host has no native SDK. Use --target for a supported distribution.")
         prefix = args.prefix or ROOT / "dist" / target
-        if not args.prefix and target == native and not (prefix / "lib" / archive_names(target)[0]).is_file():
+        primary = LIBRARIES[target] if args.language == "python" else Path("lib") / archive_names(target)[0]
+        if not args.prefix and target == native and not (prefix / primary).is_file():
             prefix = ROOT / "zig-out"
         if args.library:
             files = library_files(args.language, prefix, target)
         else:
             template = args.template or "counter"
             files, commands = starter_files(args.language, template, target, prefix)
-        args.directory.mkdir()
-        for name, data in files.items():
-            path = args.directory / name
-            path.parent.mkdir(parents=True, exist_ok=True)
-            with path.open("xb") as output:
-                output.write(data)
+        write_project(args.directory, files)
     except (ValueError, OSError) as error:
         parser.exit(1, f"Cannot create project. {error}\n")
     if args.library:

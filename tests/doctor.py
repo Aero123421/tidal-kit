@@ -43,7 +43,7 @@ class Doctor(unittest.TestCase):
             mock.start()
             self.addCleanup(mock.stop)
         for name in ("build.zig", "src/root.zig", "src/ffi.zig", "starter/build.zig", "tools/new.zig", "examples/projects.zig", "LICENSE",
-                     "NOTICE", "skills/tidal-kit/SKILL.md", "tools/new.py", "tools/verify.py", "tools/versions.py",
+                     "NOTICE", "skills/tidal-kit/SKILL.md", "tools/new.py", "tools/native_artifacts.py", "tools/verify.py", "tools/versions.py",
                      "include/tidal.h", "include/tidal_pixels.h", "src/fonts/LICENSE-Inter.txt",
                      "bindings/rust/examples/projects.rs", "bindings/rust/examples/pixels.rs",
                      "bindings/go/cmd/projects/main.go", "bindings/go/cmd/projects/main_test.go"):
@@ -62,6 +62,8 @@ class Doctor(unittest.TestCase):
         self.assertEqual(env["CARGO_NET_OFFLINE"], "true")
         if args[0] not in self.tools:
             raise FileNotFoundError(args[0])
+        if args[:2] == ("node", "-p"):
+            return self.tools.get("types", "false")
         return json.dumps(self.go) if args[0] == "go" else self.tools[args[0]]
 
     def write(self, name, data):
@@ -200,6 +202,69 @@ class Doctor(unittest.TestCase):
         self.blocked("rust", "Cargo 1.86")
         self.go["GOVERSION"] = "go1.21.13"
         self.blocked("go", "Go 1.22")
+
+    def test_compiler_and_header_for_c(self):
+        self.sdk()
+        for name in ("examples/counter.c", "examples/queue.c", "include/tidal_app.h"):
+            self.write(name, b"fixture")
+        self.blocked("c", "tidal_app.h")
+        self.write("dist/linux-x64/include/tidal_app.h", b"other")
+        self.blocked("c", "differs")
+        self.write("dist/linux-x64/include/tidal_app.h", b"fixture")
+        report = doctor.check("c", "queue")
+        self.assertEqual(report["status"], "ready", report)
+        self.assertEqual(report["commands"][-1], "./queue --snapshot")
+        self.assertIn("sdk/lib/libtidal_static.a", report["commands"][-2])
+        self.tools.pop("cc")
+        self.blocked("c", "compiler")
+
+    def test_python_uses_shared_libraries_and_checks_both(self):
+        for name in ("tidal", "counter", "test_counter", "snippets", "test_snippets"):
+            self.write(f"bindings/python/{name}.py", b"fixture")
+        self.sdk()
+        # A static archive cannot be loaded with ctypes.
+        build = doctor.check("python")
+        self.assertEqual(build["status"], "build", build)
+        self.assertIn("native pixels", build["commands"][0])
+        self.tools.pop("zig")
+        header = b"\x7fELF\x02\x01" + bytes(10) + b"\x03\x00\x3e\x00"
+        self.write("dist/linux-x64/lib/libtidal.so", header + SYMBOLS[0])
+        self.blocked("python", "libtidal_pixels.so")
+        self.write("dist/linux-x64/lib/libtidal_pixels.so", header + SYMBOLS[1].partition(b"\0")[2])
+        self.blocked("python", "missing tidal_pixels_path_contains")
+        self.write("dist/linux-x64/lib/libtidal_pixels.so", header + SYMBOLS[1])
+        ready = doctor.check("python", "snippets")
+        self.assertEqual(ready["status"], "ready", ready)
+        self.assertEqual(ready["commands"][-1], "python3 snippets.py --snapshot")
+        self.assertNotIn("pip", " ".join(ready["commands"]))
+        self.write("dist/linux-x64/lib/libtidal.so", header[:-2] + b"\xb7\0" + SYMBOLS[0])
+        self.blocked("python", "linux-x64")
+
+    def test_node_and_typescript_start_offline(self):
+        self.tools.update(node="v20.13.0", npm="npm")
+        files = ["index.js", "app.js", "cli.js", "testing.js", "index.d.ts",
+                 "typescript-starter.mts", "typescript-run.mjs", "tidal.wasm", "pixel.wasm"]
+        self.write("bindings/js/package.json", json.dumps({"files": files}).encode())
+        for name in ["LICENSE", *files]:
+            self.write("bindings/js/" + name, b"\0asm\1\0\0\0" if name.endswith(".wasm") else b"source")
+        js = doctor.check("js")
+        self.assertEqual(js["status"], "ready", js)
+        self.assertIn("--offline", js["commands"][-2])
+        self.assertEqual(doctor.check("js", "pixels")["commands"][0],
+                         "node bindings/js/cli.js init my-js-app --pixels")
+        self.blocked("ts", "tsc")
+        self.tools["tsc"] = "Version 5.4.5"
+        self.blocked("ts", "5.5")
+        self.tools["tsc"] = "Version 5.5.0"
+        self.assertEqual(doctor.check("ts")["status"], "ready")
+        self.tools.pop("tsc")
+        self.tools.update(node="v24.1.0", types="true")
+        self.assertIn("--typescript", doctor.check("ts")["commands"][0])
+        self.tools["node"] = "v18.1.3"
+        self.blocked("js", "20.0")
+        self.write("bindings/js/tidal.wasm", b"broken")
+        self.blocked("js", "Invalid WebAssembly")
+        self.assertEqual(doctor.check("ts", "counter")["status"], "blocked")
 
     def test_compiler_and_target(self):
         self.sdk()

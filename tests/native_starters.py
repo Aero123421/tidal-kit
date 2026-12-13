@@ -1,4 +1,4 @@
-"""Generate, relocate, and build standalone Rust and Go apps offline on Linux x64."""
+"""Relocate and test standalone C, Python, Rust and Go apps offline on Linux x64."""
 import os
 from pathlib import Path
 import re
@@ -57,6 +57,79 @@ class NativeStarters(unittest.TestCase):
             self.assertFalse(dest.exists())
         self.generate("go", dest / "child", reject=True)
         self.assertFalse(dest.exists())
+        for language, template in (("c", "snippets"), ("python", "queue"), ("rust", "queue")):
+            self.generate(language, dest, "--template", template, reject=True)
+            self.assertFalse(dest.exists())
+        for language in ("c", "python"):
+            self.generate(language, existing, reject=True)
+            self.generate(language, dest, "--prefix", prefix, reject=True)
+            self.assertFalse(dest.exists())
+            self.assertEqual(list(existing.iterdir()), [marker])
+
+    def standalone(self, lang, name, *args):
+        fresh = self.work / "新規"
+        self.generate(lang, fresh, *args)
+        app = fresh.rename(self.work / f"移動 {lang} {name}")
+        self.assertFalse(any(p.is_symlink() for p in app.rglob("*")))
+        for guide in app.rglob("README.md"):
+            for link in re.findall(r"\]\(([^)]+)\)", guide.read_text(encoding="utf-8")):
+                target = (guide.parent / link).resolve()
+                self.assertTrue(target.is_relative_to(app) and target.is_file(), (guide, link))
+        dep = (app / "tidal" if lang == "python" else (app if "--library" in args else app / "sdk"))
+        for notice in ("LICENSE", "NOTICE", "src/fonts/LICENSE-Inter.txt"):
+            self.assertEqual((dep / Path(notice).name).read_bytes(), (ROOT / notice).read_bytes())
+        return app
+
+    def invoke(self, app, *cmd):
+        env = self.env.copy()
+        for key in ("LD_LIBRARY_PATH", "PYTHONPATH", "PYTHONHOME"):
+            env.pop(key, None)
+        return subprocess.check_output(cmd, cwd=app, env=env, stdin=subprocess.DEVNULL, timeout=30)
+
+    def test_c_starters(self):
+        for template in ("counter", "queue"):
+            with self.subTest(template=template):
+                args = [] if template == "counter" else ["--template", template]
+                app = self.standalone("c", template, *args)
+                self.assertEqual((app / "sdk" / ARCHIVE).read_bytes(), (PREFIX / ARCHIVE).read_bytes())
+                self.assertEqual((app / "sdk/include/tidal_app.h").read_bytes(),
+                                 (ROOT / "include/tidal_app.h").read_bytes())
+                self.invoke(app, "cc", "-std=c11", "-Wall", "-Wextra", "-Werror", "-Isdk/include",
+                            f"{template}.c", "sdk/lib/libtidal_static.a", "-o", template)
+                binary = (app / template).rename(self.work / template)
+                frame = self.invoke(self.work, binary, "--snapshot")
+                self.assertNotIn(b"\x1b", frame)
+                if template == "counter":
+                    self.assertEqual([line.rstrip() for line in frame.splitlines()],
+                                     [b"Count   0", b"Enter / click  +1       Esc  quit"])
+                else:
+                    self.assertIn(b"Night bus maps", frame)
+                    self.assertIn(b"PRINT ROOM", self.invoke(self.work, binary, "--snapshot", "32", "12"))
+
+    def test_python_starters_without_installed_packages(self):
+        for template in ("counter", "snippets"):
+            with self.subTest(template=template):
+                args = [] if template == "counter" else ["--template", template]
+                app = self.standalone("python", template, *args)
+                self.invoke(app, sys.executable, "-S", "-m", "unittest", f"test_{template}")
+                frame = self.invoke(app, sys.executable, "-S", f"{template}.py", "--snapshot")
+                self.assertNotIn(b"\x1b", frame)
+                self.assertIn("カウント".encode() if template == "counter" else b"Project update", frame)
+                self.assertEqual(self.invoke(app, sys.executable, "-S", f"{template}.py"), frame)
+
+    def test_c_and_python_dependencies(self):
+        c = self.standalone("c", "library", "--library")
+        py = self.standalone("python", "library", "--library")
+        for folder, name in ((c / "lib", "libtidal_static.a"), (c / "lib", "libtidal_pixels_static.a"),
+                             (py / "tidal", "libtidal.so"), (py / "tidal", "libtidal_pixels.so")):
+            self.assertEqual((folder / name).read_bytes(), (PREFIX / "lib" / name).read_bytes())
+        self.invoke(c, "cc", "-std=c11", "-Iinclude", ROOT / "examples/counter.c", ARCHIVE, "-o", "copy")
+        self.assertIn(b"Count", self.invoke(c, "./copy", "--snapshot"))
+        code = ("from tidal import Tidal, PixelSurface\n"
+                "with Tidal(4, 2) as grid, PixelSurface(4, 4) as pixels:\n"
+                "    pixels.clear(0x123456)\n"
+                "    assert pixels.rgb() == bytes.fromhex('123456') * 16\n")
+        self.invoke(py, sys.executable, "-S", "-c", code)
 
     def build(self, language, template):
         dest = self.work / f"新規 {template}"

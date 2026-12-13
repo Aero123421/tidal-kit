@@ -1,0 +1,60 @@
+#include <tidal_app.h>
+#include <inttypes.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+typedef struct { uint64_t count; int mono; } Counter;
+
+static int draw(void *model, tidal_ctx *ctx, tidal_rect screen) {
+    const Counter *c = model;
+    const char help[] = "Enter / click  +1       Esc  quit";
+    const uint32_t bg = 0x0b0e18;
+    char line[32];
+    int n = snprintf(line, sizeof line, "Count   %" PRIu64, c->count);
+    if (n > 0 && (uint32_t)n > screen.w)
+        n = snprintf(line, sizeof line, "%" PRIu64, c->count);
+    if (n < 0 || (size_t)n >= sizeof line) return 0;
+    if (c->mono && !tidal_set_mode(ctx, 2)) return 0;
+    tidal_clear(ctx, bg);
+    tidal_text(ctx, 0, 0, screen.w, line, (uint32_t)n, 0x69e1e5, bg, TIDAL_BOLD);
+    if (screen.h > 1)
+        tidal_text(ctx, 0, 1, screen.w, help, sizeof help - 1, 0xf2f1fc, bg, 0);
+    return 1;
+}
+
+static enum tidal_action update(void *model, enum tidal_step step, const tidal_event *e) {
+    Counter *c = model;
+    if (step != TIDAL_EVENT) return TIDAL_IGNORE;
+    if (e->kind == TIDAL_KEY && e->key.code == TIDAL_KEY_ESCAPE) return TIDAL_QUIT;
+    if ((e->kind == TIDAL_KEY && e->key.code == TIDAL_KEY_ENTER) ||
+        (e->kind == TIDAL_MOUSE && e->mouse.button == TIDAL_MOUSE_LEFT &&
+         e->mouse.kind == TIDAL_MOUSE_PRESS)) {
+        if (c->count < UINT64_MAX) ++c->count;
+        return TIDAL_REDRAW;
+    }
+    return TIDAL_IGNORE;
+}
+
+static int snapshot(Counter *c) {
+    const tidal_rect screen = {0, 0, 36, 2};
+    tidal_ctx *ctx = tidal_create(screen.w, screen.h);
+    if (!ctx) return 0;
+    uint8_t text[256];
+    uint32_t n = draw(c, ctx, screen) ? tidal_snapshot(ctx, text, sizeof text) : 0;
+    tidal_destroy(ctx);
+    return n && n <= sizeof text && fwrite(text, 1, n, stdout) == n && fflush(stdout) == 0;
+}
+
+int main(int argc, char **argv) {
+    const char *no_color = getenv("NO_COLOR");
+    Counter c = {0, no_color && *no_color};
+    const tidal_program app = {.draw = draw, .update = update, .mouse = 1};
+    const char *error;
+    if (argc == 1) error = tidal_run(&app, &c);
+    else if (argc == 2 && !strcmp(argv[1], "--snapshot"))
+        error = snapshot(&c) ? NULL : "Cannot export counter";
+    else error = "Usage: counter [--snapshot]";
+    if (error) fprintf(stderr, "%s\n", error);
+    return error != NULL;
+}

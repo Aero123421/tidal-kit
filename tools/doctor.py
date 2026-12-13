@@ -11,7 +11,18 @@ import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
-LANGUAGES = ("zig", "rust", "go")
+sys.path.insert(0, str(ROOT / "tools"))
+try:
+    from native_artifacts import TARGETS as LIBRARIES, missing_symbols, python_libraries
+except ImportError as exc:
+    raise SystemExit(f"Cannot load SDK checks ({exc}). Restore the SDK tools directory.") from None
+
+LANGUAGES = ("zig", "rust", "go", "c", "python", "js", "ts")
+COMMON_TEMPLATES = ("counter", "projects", "jobs", "compose")
+TEMPLATES = {name: COMMON_TEMPLATES for name in ("zig", "rust", "go")}
+TEMPLATES.update(c=("counter", "queue"), python=("counter", "snippets"),
+                 js=("dashboard", "pixels", "agent", "session", "embed"), ts=("palette",))
+DEFAULTS = {lang: "projects" if "projects" in options else options[0] for lang, options in TEMPLATES.items()}
 TARGETS = {
     ("linux", "x86_64"): ("linux-x64", "linux/amd64", "x86_64-unknown-linux"),
     ("linux", "aarch64"): ("linux-arm64", "linux/arm64", "aarch64-unknown-linux"),
@@ -101,25 +112,24 @@ def archive(path, target) -> bytes:
         "windows-x64": b"\x64\x86.{18}\x2etext\x00",
         "macos-arm64": b"\xcf\xfa\xed\xfe\x0c\x00\x00\x01",
     }[target]
-    # The two installed headers contain plain C declarations. Check all of
-    # them, including optional APIs this revision's pixel bindings import.
-    # Exact names matter, e.g. path_contains_stroke cannot replace path_contains.
     header = "tidal_pixels.h" if path.name == archive_names(target)[1] else "tidal.h"
-    text = require_file(ROOT / "include" / header).read_bytes()
-    declarations = re.sub(rb"/\*.*?\*/", b"", text, flags=re.S)
-    api = set(re.findall(rb"\b(tidal_\w+)\s*\(", declarations))
-    symbols = set(re.findall(rb"\b_?(tidal_\w+)\0", data))
-    if not (data.startswith(b"!<arch>\n") and api and api <= symbols
+    missing = missing_symbols(data, require_file(ROOT / "include" / header))
+    if not (data.startswith(b"!<arch>\n") and not missing
             and re.search(marker, data, re.S)):
-        raise ValueError(f"Expected a Tidal {target} archive at {path}. Restore the matching SDK.")
+        reason = f" Missing {missing[0]}." if missing else ""
+        raise ValueError(f"Expected a Tidal {target} archive at {path}.{reason} Restore the matching SDK.")
     return data
 
 
-def native_files(prefix, target):
+def native_files(prefix, target, *, app_header=False):
     """Check both archives and matching headers before generating a dependency."""
     files = {}
-    for lib, header in zip(archive_names(target), ("tidal.h", "tidal_pixels.h")):
+    for lib in archive_names(target):
         files[lib] = archive(require_file(prefix / "lib" / lib), target)
+    headers = ["tidal.h", "tidal_pixels.h"]
+    if app_header:
+        headers.append("tidal_app.h")
+    for header in headers:
         path = require_file(prefix / "include" / header)
         files[header] = require_file(ROOT / "include" / header).read_bytes()
         if path.read_bytes() != files[header]:
@@ -127,7 +137,25 @@ def native_files(prefix, target):
     return files
 
 
-def native(language, details, commands):
+def c_commands(target, template):
+    archive = "sdk/lib/" + archive_names(target)[0]
+    if target == "windows-x64":
+        compile_app = (f"cl /nologo /std:c11 /utf-8 /W4 /Isdk/include {template}.c "
+                       f"{archive} kernel32.lib /Fe:{template}.exe")
+        binary = f".\\{template}.exe"
+    else:
+        compile_app = f"cc -std=c11 -Wall -Wextra -Isdk/include {template}.c {archive} -o {template}"
+        binary = "./" + template
+    return (compile_app, binary + " --snapshot", binary)
+
+
+def python_commands(target, template):
+    interpreter = "python" if target == "windows-x64" else "python3"
+    entry = f"{interpreter} {template}.py"
+    return (f"{interpreter} -m unittest test_{template}", entry + " --snapshot", entry)
+
+
+def native_host():
     machine = platform.machine().lower()
     if sys.platform == "linux" and machine == "arm64":
         machine = "aarch64"
@@ -135,25 +163,48 @@ def native(language, details, commands):
         machine = "amd64"
     host = TARGETS.get((sys.platform, machine))
     if not host:
-        raise ValueError("Static starters require Linux x64/arm64, macOS arm64 or Windows x64.")
+        raise ValueError("Native starters require Linux x64/arm64, macOS arm64 or Windows x64.")
+    return host
+
+
+def native(language, details, commands, host):
     target, go_target, rust_target = host
     core, pixels = archive_names(target)
     details.append(target)
     prefix = Path("dist") / target
-    if not (ROOT / prefix / "lib" / core).is_file():
+    shared = language == "python"
+    primary = LIBRARIES[target] if shared else Path("lib") / core
+    if not (ROOT / prefix / primary).is_file():
         prefix = Path("zig-out")
-    library = ROOT / prefix / "lib" / core
+    library = ROOT / prefix / primary
     build = not library.is_file()
-    if not build:
-        native_files(ROOT / prefix, target)
+    if not build and shared:
+        files, tag = python_libraries(ROOT, ROOT / prefix, target)
+        details.append(tag)
+        details.extend(str(prefix / primary.parent / Path(name).name) for name in files)
+    elif not build:
+        native_files(ROOT / prefix, target, app_header=language == "c")
         details.extend(str(prefix / "lib" / lib) for lib in (core, pixels))
     else:
-        details.append("No host archive. Build from source or use the full SDK ZIP.")
+        details.append("No host library. Build from source or use the full SDK ZIP.")
         if not (ROOT / "build.zig").is_file() or not (ROOT / "src/ffi.zig").is_file():
             raise ValueError("Missing native sources. Restore the SDK files.")
         details.append(zig())
-        commands.append("zig build native-static -Doptimize=ReleaseSafe -j2")
-    if language == "rust":
+        step = "native pixels" if shared else "native-static"
+        commands.append(f"zig build {step} -Doptimize=ReleaseSafe -j2")
+    if shared:
+        if sys.version_info < (3, 9):
+            raise ValueError("Use Python 3.9 or newer.")
+        details.append(f"Python {platform.python_version()} with a local tidal package")
+        return "build" if build else "ready"
+    if language == "c":
+        if sys.platform == "win32":
+            if not shutil.which("cl") or not shutil.which("link"):
+                raise ValueError("Use a Visual Studio x64 Developer Command Prompt with C11 and the Windows SDK.")
+            details.append("cl and link on PATH")
+            return "build" if build else "ready"
+        compiler = ["cc"]
+    elif language == "rust":
         required = field("bindings/rust/Cargo.toml", r'^rust-version = "([\d.]+)"')
         rust = query("rustc", "-vV")
         details.append("rustc " + minimum("rustc", rust, required))
@@ -201,34 +252,79 @@ def native(language, details, commands):
     return "build" if build else "ready"
 
 
-def check(language, template="projects"):
+def node_project(language, template, details, commands):
+    base = ROOT / "bindings/js"
+    package = json.loads(require_file(base / "package.json").read_text(encoding="utf-8"))
+    assets = package["files"]
+    required = {"index.js", "cli.js", "app.js", "testing.js", "tidal.wasm", "pixel.wasm"}
+    if language == "ts":
+        required.update(("index.d.ts", "typescript-starter.mts", "typescript-run.mjs"))
+    if not isinstance(assets, list) or not required.issubset(assets):
+        raise ValueError("Restore the complete Tidal Kit npm package manifest.")
+    for name in [*assets, "LICENSE"]:
+        path = require_file(base / name)
+        if path.stat().st_size == 0:
+            raise ValueError(f"Empty {path}. Restore the npm package files.")
+        if path.suffix == ".wasm" and path.read_bytes()[:8] != b"\0asm\1\0\0\0":
+            raise ValueError(f"Invalid WebAssembly file {path}. Restore the matching package.")
+    details.append("Node.js " + minimum("Node.js", query("node", "--version").lstrip("v"), "20.0"))
+    if not shutil.which("npm"):
+        raise ValueError("Put npm on PATH to install the vendored package offline.")
+    if language == "ts":
+        if query("node", "-p", "Boolean(process.features.typescript)") == "true":
+            details.append("Node.js can strip TypeScript types")
+        else:
+            details.append("TypeScript " + minimum("TypeScript", query("tsc", "--version"), "5.5"))
+    option = "" if template == "dashboard" else " --typescript" if language == "ts" else " --" + template
+    app = f"my-{language}-app"
+    commands.extend([f"node bindings/js/cli.js init {app}{option}", f"cd {app}",
+                     "npm install --offline --ignore-scripts --no-audit --no-fund", "npm test"])
+
+
+def check(language, template=None):
     details, commands = [], []
     try:
+        template = template or DEFAULTS[language]
+        if template not in TEMPLATES[language]:
+            raise ValueError(f"Choose a {language} template from {', '.join(TEMPLATES[language])}.")
+        if language in ("js", "ts"):
+            node_project(language, template, details, commands)
+            return dict(status="ready", details=details, commands=commands)
         files = ["build.zig.zon", "skills/tidal-kit/SKILL.md", "LICENSE", "NOTICE"]
         if language == "zig":
             example = "starter/main.zig" if template == "counter" else f"examples/{template}.zig"
             files.extend(["build.zig", "src/root.zig", "tools/new.zig", "starter/build.zig", example])
         else:
-            files.extend(["tools/new.py", "tools/verify.py", "tools/versions.py", "include/tidal.h",
+            files.extend(["tools/new.py", "tools/native_artifacts.py", "tools/verify.py", "tools/versions.py", "include/tidal.h",
                           "include/tidal_pixels.h", "src/fonts/LICENSE-Inter.txt"])
-            files.extend(f"bindings/{language}/{name}" for name in BINDING_FILES[language])
+            files.extend(f"bindings/{language}/{name}" for name in BINDING_FILES.get(language, ()))
             if language == "rust":
                 files.extend([f"bindings/rust/examples/{template}.rs", "bindings/rust/examples/pixels.rs"])
-            else:
+            elif language == "go":
                 files.extend([f"bindings/go/cmd/{template}/main.go",
                               f"bindings/go/cmd/{template}/main_test.go"])
+            elif language == "c":
+                files.extend(["include/tidal_app.h", f"examples/{template}.c"])
+            else:
+                files.extend(["bindings/python/tidal.py", f"bindings/python/{template}.py",
+                              f"bindings/python/test_{template}.py"])
         for name in files:
             require_file(ROOT / name)
         if language == "zig":
             details.append(zig())
             status = "ready"
         else:
-            status = native(language, details, commands)
+            host = native_host()
+            status = native(language, details, commands, host)
         app = "my-" + language + "-app"
         create = "zig build new -j2 --" if language == "zig" else ("python " if sys.platform == "win32" else "python3 ") + "tools/new.py " + language
-        test = {"zig": "zig build test -j2", "rust": "cargo test --offline -j 2",
-                "go": "go test -p 2 -tags tidal_static ./..."}[language]
-        commands.extend([f"{create} {app} --template {template}", f"cd {app}", test])
+        commands.extend([f"{create} {app} --template {template}", f"cd {app}"])
+        if language in ("c", "python"):
+            steps = c_commands if language == "c" else python_commands
+            commands.extend(steps(host[0], template)[:2])
+        else:
+            commands.append({"zig": "zig build test -j2", "rust": "cargo test --offline -j 2",
+                             "go": "go test -p 2 -tags tidal_static ./..."}[language])
     except (OSError, ValueError, KeyError, TypeError) as exc:
         status, commands = "blocked", []
         details.append(str(exc))
@@ -237,14 +333,15 @@ def check(language, template="projects"):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("languages", nargs="*", metavar="LANG", help="zig, rust or go (default all)")
+    parser.add_argument("languages", nargs="*", metavar="LANG", help=", ".join(LANGUAGES) + " (default all matching)")
     parser.add_argument("--json", action="store_true", help="print a machine-readable report")
-    parser.add_argument("--template", choices=("projects", "jobs", "compose", "counter"), default="projects",
-                        help="example to generate next (default projects)")
+    parser.add_argument("--template", choices=sorted(set().union(*TEMPLATES.values())),
+                        help="check starters offering this example")
     args = parser.parse_args()
     if set(args.languages) - set(LANGUAGES):
-        parser.error("choose zig, rust or go")
-    results = {lang: check(lang, args.template) for lang in dict.fromkeys(args.languages or LANGUAGES)}
+        parser.error("choose " + ", ".join(LANGUAGES))
+    languages = args.languages or [lang for lang in LANGUAGES if not args.template or args.template in TEMPLATES[lang]]
+    results = {lang: check(lang, args.template) for lang in dict.fromkeys(languages)}
     host = f"{sys.platform} {platform.machine()}"
     if args.json:
         print(json.dumps(dict(host=host, checks=results), indent=2))

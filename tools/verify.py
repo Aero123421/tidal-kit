@@ -31,7 +31,10 @@ def verify_files():
     required = {"LICENSE", "NOTICE", "bindings/js/tidal.wasm", "bindings/js/pixel.wasm",
                 "TidalDemo.html", "TidalKit.html", "TidalSession.html", "TidalStudio.html", "src/fonts/LICENSE-Inter.txt",
                 "skills/tidal-kit/SKILL.md", "dist/skills/tidal-kit.zip",
-                "bindings/go/go.mod", "bindings/rust/Cargo.toml", "tools/new.py", "tools/versions.py"}
+                "bindings/go/go.mod", "bindings/rust/Cargo.toml", "tools/new.py", "tools/versions.py",
+                "tools/native_artifacts.py", "tools/doctor.py", "examples/counter.c", "examples/queue.c",
+                "bindings/python/tidal.py", "bindings/python/counter.py", "bindings/python/snippets.py",
+                "bindings/python/test_counter.py", "bindings/python/test_snippets.py"}
     for target in POSIX_TARGETS:
         required.add(f"dist/{target}/lib/libtidal_static.a")
         required.add(f"dist/{target}/lib/libtidal_pixels_static.a")
