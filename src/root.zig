@@ -108,3 +108,8 @@ test {
     _ = Waker;
     _ = Mailbox;
 }
+
+pub const records = @import("records.zig");
+test {
+    _ = records;
+}

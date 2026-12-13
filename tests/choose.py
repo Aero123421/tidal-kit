@@ -61,12 +61,12 @@ os.execv(sys.argv[2], sys.argv[2:])
 
 
 class Choose(unittest.TestCase):
-    def exercise(self, exe, data, keys=None, expected=b"", *, repaint=False, rejected=None):
+    def exercise(self, exe, data, keys=None, expected=b"", *, repaint=False, rejected=None, args=()):
         master, slave = pty.openpty()
         try:
             fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 16, 52, 0, 0))
             before = termios.tcgetattr(slave)
-            cmd = [sys.executable, "-c", ATTACH, str(slave), exe]
+            cmd = [sys.executable, "-c", ATTACH, str(slave), exe, *args]
             with subprocess.Popen(cmd, env=env, cwd=sdk, start_new_session=True, pass_fds=(slave,),
                                   stdin=slave if data is None else subprocess.PIPE,
                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE) as child:
@@ -123,12 +123,84 @@ class Choose(unittest.TestCase):
                     self.assertFalse(raw)
                 else:
                     self.assertEqual((child.returncode, err), (0, b""))
-                    self.assertIn(data.splitlines()[0][:8], raw)
+                    first = data.split(b"\0", 1)[0] if "--read0" in args else data.splitlines()[0]
+                    self.assertIn(first[:8], raw)
                     self.assertNotIn(b"\x1b[?1049", raw)
                     self.assertTrue(raw.endswith(b"\x1b[?25h"))
+                    return bytes(raw)
         finally:
             os.close(master)
             os.close(slave)
+
+    def test_zig_filename_selection(self):
+        danger = b"doc\nname\t\xff\x1b]9;unsafe\x07\r"
+        literal = br"doc\nname"
+        data = b"first\0" + danger + b"\0" + literal + b"\0"
+        args = ("--read0", "--print0")
+        raw = self.exercise(clients["zig"], data, br"doc\n" + b"\r", danger + b"\0", args=args)
+        self.assertIn(br"doc\nname\t\xff\x1b]9;unsafe\x07\r", raw)
+        self.assertIn(br"doc\\nname", raw)
+        self.assertNotIn(b"\x1b]9;", raw)
+        self.assertNotIn(b"\xff", raw)
+        self.exercise(clients["zig"], data, br"doc\\n" + b"\r", literal + b"\0", args=args)
+        self.exercise(clients["zig"], data, b"\x1b", args=args)
+        self.exercise(clients["zig"], data, b"\x1b[B\r",
+                      br"doc\nname\t\xff\x1b]9;unsafe\x07\r" + b"\n", args=("--read0",))
+        self.exercise(clients["zig"], b"first\0\0", args=args)
+
+    def test_zig_raw_output_refuses_terminal(self):
+        master, slave = pty.openpty()
+        try:
+            before = termios.tcgetattr(slave)
+            for args in [[], ["--filter", ""]]:
+                with self.subTest(args=args):
+                    p = subprocess.run([clients["zig"], "--read0", "--print0", *args],
+                                       input=b"\x1b]9;unsafe\x07\0", stdout=slave, stderr=subprocess.PIPE,
+                                       cwd=sdk, env=env, start_new_session=True, timeout=TIMEOUT)
+                    self.assertNotEqual(p.returncode, 0)
+                    self.assertIn(b"--print0 requires redirected stdout", p.stderr)
+                    self.assertFalse(select.select([master], [], [], 0)[0])
+                    self.assertEqual(termios.tcgetattr(slave), before)
+        finally:
+            os.close(master)
+            os.close(slave)
+
+    def test_zig_filter_and_help_without_terminal(self):
+        def run(*args, data=LINES):
+            return subprocess.run([clients["zig"], *args], input=data, capture_output=True,
+                                  cwd=sdk, env=env, start_new_session=True, timeout=TIMEOUT)
+
+        help_result = run("--help", data=b"")
+        self.assertEqual((help_result.returncode, help_result.stderr), (0, b""))
+        self.assertIn(b"--print0", help_result.stdout)
+        p = run("--filter=ALPHA")
+        self.assertEqual((p.returncode, p.stdout, p.stderr), (0, b"alpha\nalpha\n", b""))
+        p = run("--filter", "no match")
+        self.assertEqual((p.returncode, p.stdout, p.stderr), (1, b"", b""))
+        p = run("--filter", "京", "--print0")
+        self.assertEqual((p.returncode, p.stdout, p.stderr), (0, " 東京 \0".encode(), b""))
+
+        # Include every byte legal in a POSIX filename record, without a trailing separator.
+        data = b"other\0" + "é".encode() + bytes(range(1, 256))
+        p = run("--read0", "--print0", "--filter", "É", data=data)
+        self.assertEqual((p.returncode, p.stdout, p.stderr), (0, data[6:] + b"\0", b""))
+        p = run("--read0", "--filter", "", data=b" \x9b\x01\xff\0\\xff\0")
+        self.assertEqual((p.returncode, p.stdout, p.stderr),
+                         (0, br"\x20\x9b\x01\xff" + b"\n" + br"\\xff" + b"\n", b""))
+
+        for args, data in [
+            (["--bad"], LINES), (["--filter"], LINES), (["--filter", "x\n"], LINES),
+            (["--filter", "x" * 4097], LINES), (["--filter", ""], b"match\nbad\x1b"),
+            (["--read0", "--filter", ""], b"first\0\0"),
+            (["--read0", "--filter", ""], b"x" * 4097),
+            (["--read0", "--filter", ""], b"x\0" * 4097),
+            (["--read0", "--filter", ""], (b"x" * 4095 + b"\0") * 64 + b"x"),
+        ]:
+            with self.subTest(args=args[0], length=len(data)):
+                p = run(*args, data=data)
+                self.assertEqual((p.returncode, p.stdout), (2, b""))
+                self.assertTrue(p.stderr.startswith(b"choose:"))
+                self.assertNotIn(b"\x1b", p.stderr)
 
     def test_interactive(self):
         for name, exe in clients.items():
