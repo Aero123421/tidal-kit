@@ -50,6 +50,29 @@ uint32_t tidal_text(tidal_ctx *ctx, uint32_t x, uint32_t y, uint32_t max_cells,
                     const char *text, uint32_t len, uint32_t fg, uint32_t bg,
                     uint32_t attrs);
 uint32_t tidal_width(const char *text, uint32_t len);
+/* Draw one line with SGR styling and tab expansion. Neither call writes
+ * escape sequences to the terminal. The first LF ends the line. Other
+ * terminal commands are skipped. ALL accepts color and attribute changes,
+ * FOREGROUND protects background and reverse, PLAIN uses the base style.
+ * Scroll and the result count cells. tab_stop is 0..255 (0 means 1).
+ * Pass at most 1 MiB, NULL only with len=0. Invalid input arguments return
+ * TIDAL_RENDER_ERROR without drawing. */
+enum tidal_ansi_colors { TIDAL_ANSI_ALL = 0, TIDAL_ANSI_FOREGROUND, TIDAL_ANSI_PLAIN };
+uint32_t tidal_ansi_line(tidal_ctx *ctx, uint32_t x, uint32_t y, uint32_t max_cells,
+                         const char *bytes, uint32_t len, uint32_t fg, uint32_t bg,
+                         uint32_t attrs, uint32_t scroll, uint32_t tab_stop, uint32_t colors);
+uint32_t tidal_ansi_width(const char *bytes, uint32_t len, uint32_t tab_stop);
+/* Inspect the cell buffer without rendering or changing the diff. Fourteen
+ * little-endian words contain ten zero-padded Unicode scalars, cell width
+ * (0 for a continuation column), original RGB foreground and background,
+ * and attributes. Returns 1 or 0 with out unchanged if outside the grid,
+ * null, or covered by a pending high-resolution picture. */
+uint32_t tidal_cell_at(tidal_ctx *ctx, uint32_t x, uint32_t y, uint32_t out[14]);
+/* Read the requested text cursor as two little-endian x,y cell coordinates.
+ * Returns 1 when present or 0 with out unchanged. Set visible=1 to anchor
+ * it inside the grid, 0 to clear it. Returns 0 on invalid arguments. */
+uint32_t tidal_text_cursor(tidal_ctx *ctx, uint32_t out[2]);
+uint32_t tidal_set_text_cursor(tidal_ctx *ctx, uint32_t x, uint32_t y, uint32_t visible);
 void tidal_panel(tidal_ctx *ctx, uint32_t x, uint32_t y, uint32_t width,
                  uint32_t height, uint32_t fg, uint32_t bg);
 /* Line coordinates are Braille subpixels, 2 by 4 per cell. */

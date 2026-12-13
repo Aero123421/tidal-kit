@@ -6,6 +6,7 @@
 const std = @import("std");
 const builtin = @import("builtin");
 const core = @import("core.zig");
+const ansi = @import("ansi.zig");
 const image = @import("image.zig");
 const images = @import("image_queue.zig");
 const widgets = @import("widgets.zig");
@@ -146,6 +147,71 @@ export fn tidal_width(ptr: ?[*]const u8, len: u32) u32 {
     if (len == 0 or len > max_text) return 0;
     const bytes = ptr orelse return 0;
     return @intCast(core.width(bytes[0..len]));
+}
+
+fn ansiBytes(ptr: ?[*]const u8, len: u32, tab_stop: u32) ?[]const u8 {
+    if (len > max_text or tab_stop > 255) return null;
+    if (len == 0) return "";
+    return (ptr orelse return null)[0..len];
+}
+
+export fn tidal_ansi_line(handle: ?*Context, x: u32, y: u32, max_cells: u32, ptr: ?[*]const u8, len: u32, fg: u32, bg: u32, attrs: u32, scroll: u32, tab_stop: u32, colors: u32) u32 {
+    const ctx = handle orelse return failed;
+    const bytes = ansiBytes(ptr, len, tab_stop) orelse return failed;
+    if (colors > 2) return failed;
+    return @intCast(ansi.drawLine(region(ctx, x, y, max_cells, 1), bytes, .{
+        .style = style(fg, bg, attrs),
+        .scroll = scroll,
+        .tab_stop = @intCast(tab_stop),
+        .colors = @enumFromInt(colors),
+    }));
+}
+
+export fn tidal_ansi_width(ptr: ?[*]const u8, len: u32, tab_stop: u32) u32 {
+    const bytes = ansiBytes(ptr, len, tab_stop) orelse return failed;
+    return @intCast(ansi.width(bytes, @intCast(tab_stop)));
+}
+
+export fn tidal_cell_at(handle: ?*Context, x: u32, y: u32, out: ?*[14]u32) u32 {
+    const ctx = handle orelse return 0;
+    const dst = out orelse return 0;
+    const c = ctx.renderer.canvas();
+    if (x >= c.w or y >= c.h) return 0;
+    const cell = c.get(x, y);
+    // Never expose an internal image marker or force a pane into cell mode.
+    if (cell.style.attrs._pad != 0) return 0;
+    dst.* = @splat(0);
+    dst[0] = std.mem.nativeToLittle(u32, cell.cp);
+    var n: usize = 1;
+    for ([_]u21{ cell.tail.a, cell.tail.b, cell.tail.c }) |token| {
+        if (token == 0) break;
+        for (@import("unicode.zig").expand(token)) |cp| {
+            if (cp == 0) continue;
+            dst[n] = std.mem.nativeToLittle(u32, cp);
+            n += 1;
+        }
+    }
+    dst[10] = std.mem.nativeToLittle(u32, if (cell.cp == 0) 0 else if (cell.tail.wide) 2 else 1);
+    dst[11] = std.mem.nativeToLittle(u32, rgb(cell.style.fg));
+    dst[12] = std.mem.nativeToLittle(u32, rgb(cell.style.bg));
+    dst[13] = std.mem.nativeToLittle(u32, @as(u8, @bitCast(cell.style.attrs)));
+    return 1;
+}
+
+export fn tidal_text_cursor(handle: ?*Context, out: ?*[2]u32) u32 {
+    const ctx = handle orelse return 0;
+    const point_at = ctx.renderer.grid.text_cursor orelse return 0;
+    const dst = out orelse return 0;
+    dst.* = .{ std.mem.nativeToLittle(u32, point_at.x), std.mem.nativeToLittle(u32, point_at.y) };
+    return 1;
+}
+
+export fn tidal_set_text_cursor(handle: ?*Context, x: u32, y: u32, visible: u32) u32 {
+    const ctx = handle orelse return 0;
+    const c = ctx.renderer.canvas();
+    if (visible > 1 or (visible == 1 and (x >= c.w or y >= c.h))) return 0;
+    if (visible == 1) c.setTextCursor(x, y) else c.clearTextCursor();
+    return 1;
 }
 
 export fn tidal_panel(handle: ?*Context, x: u32, y: u32, w: u32, h: u32, fg: u32, bg: u32) void {
@@ -742,4 +808,70 @@ test "extended ABI rejects unsupported settings without taking terminal ownershi
     try t.expect(openAppOptions(0, 0, 0, 8193) == null);
     try t.expectEqual(failed, pickAppOptions("a\x00", 2, 2, 3, 0));
     try t.expect(!active_session.load(.acquire));
+}
+
+test "cell inspection expands all ten scalars and leaves output, cursor and image staging alone" {
+    const t = std.testing;
+    const ctx = tidal_create(10, 2).?;
+    defer tidal_destroy(ctx);
+    var cell = [_]u32{99} ** 14;
+    var cursor = [_]u32{88} ** 2;
+    try t.expectEqual(0, tidal_cell_at(ctx, 10, 0, &cell));
+    try t.expectEqual(0, tidal_cell_at(null, 0, 0, &cell));
+    try t.expectEqual(0, tidal_cell_at(ctx, 0, 0, null));
+    try t.expectEqual([_]u32{99} ** 14, cell);
+    try t.expectEqual(0, tidal_text_cursor(ctx, &cursor));
+    try t.expectEqual([_]u32{88} ** 2, cursor);
+    const msg = "👩🏻‍❤️‍💋‍👨🏾";
+    try t.expectEqual(2, tidal_text(ctx, 3, 1, 2, msg, msg.len, 0x1188ab, 0x223344, 17));
+    try t.expectEqual(1, tidal_set_text_cursor(ctx, 3, 1, 1));
+    try t.expectEqual(0, tidal_set_text_cursor(ctx, 0, 2, 1));
+    try t.expectEqual(0, tidal_set_text_cursor(ctx, 2, 0, 2));
+    const n = tidal_render(ctx);
+    try t.expect(n != 0 and n != failed);
+    const borrowed = tidal_output(ctx).?;
+    try t.expectEqual(1, tidal_text_cursor(ctx, &cursor));
+    try t.expectEqual(std.mem.nativeToLittle(u32, 3), cursor[0]);
+    try t.expectEqual(std.mem.nativeToLittle(u32, 1), cursor[1]);
+    try t.expectEqual(1, tidal_cell_at(ctx, 3, 1, &cell));
+    var it = std.unicode.Utf8View.initComptime(msg).iterator();
+    for (cell[0..10]) |cp| try t.expectEqual(it.nextCodepoint().?, std.mem.littleToNative(u32, cp));
+    for ([_]u32{ 2, 0x1188ab, 0x223344, 17 }, cell[10..]) |want, got| try t.expectEqual(want, std.mem.littleToNative(u32, got));
+    try t.expectEqual(1, tidal_cell_at(ctx, 4, 1, &cell));
+    for (cell[0..11]) |cp| try t.expectEqual(0, cp);
+    try t.expect(borrowed == tidal_output(ctx).?);
+    try t.expectEqual(0, tidal_render(ctx));
+    try t.expectEqual(1, tidal_set_text_cursor(ctx, 2, 0, 1));
+    try t.expect(tidal_render(ctx) > 0);
+    try t.expectEqual(1, tidal_set_text_cursor(ctx, 100, 100, 0));
+    try t.expectEqual(0, tidal_text_cursor(ctx, &cursor));
+    const q = ctx.prepare(null).?;
+    const c = ctx.renderer.canvas().view(.{ .w = 1, .h = 1 });
+    q.draw(c, .{ .bytes = &.{ 255, 0, 0 }, .w = 1, .h = 1 }, .{});
+    const saved = cell;
+    try t.expectEqual(0, tidal_cell_at(ctx, 0, 0, &cell));
+    try t.expectEqual(saved, cell);
+    try t.expect(q.active and q.used == 1);
+    try t.expectEqual(1, tidal_cell_at(ctx, 1, 0, &cell));
+    try t.expect(q.active and q.used == 1);
+}
+
+test "ANSI C and Wasm entry points validate bounds before writing" {
+    const t = std.testing;
+    const ctx = tidal_create(10, 2).?;
+    defer tidal_destroy(ctx);
+    const msg = "\x1b[2J\x1b[1;38;2;0;255;0mA\t海\x1b[mB\nC";
+    try t.expectEqual(7, tidal_ansi_width(msg, msg.len, 4));
+    try t.expectEqual(failed, tidal_ansi_width(null, 1, 4));
+    try t.expectEqual(failed, tidal_ansi_width(msg, 1048577, 4));
+    try t.expectEqual(failed, tidal_ansi_width(null, 0, 256));
+    try t.expectEqual(0, tidal_ansi_width(null, 0, 0));
+    try t.expectEqual(failed, tidal_ansi_line(ctx, 2, 1, 8, msg, msg.len, 1, 2, 0, 0, 4, 3));
+    try t.expectEqual(failed, tidal_ansi_line(ctx, 2, 1, 8, msg, msg.len, 1, 2, 0, 0, 256, 0));
+    try t.expectEqual(failed, tidal_ansi_line(ctx, 2, 1, 8, null, 1, 1, 2, 0, 0, 4, 0));
+    try t.expectEqual(' ', ctx.renderer.canvas().get(2, 1).cp);
+    try t.expectEqual(3, tidal_ansi_line(ctx, 2, 1, 8, msg, msg.len, 1, 2, 0, 4, 4, 0));
+    const wide = ctx.renderer.canvas().get(2, 1);
+    try t.expect(wide.cp == '海' and wide.tail.wide and wide.style.fg == 0xff00 and wide.style.attrs.bold);
+    try t.expectEqual(1, ctx.renderer.canvas().get(4, 1).style.fg);
 }

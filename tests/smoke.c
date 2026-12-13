@@ -25,6 +25,23 @@ int main(void) {
     CHECK(tidal_width(scratch, 4) == 3);
     ui = tidal_create(40, 8);
     CHECK(ui);
+    {
+        const char raw[] = "\033[2J\033[1;38;2;17;34;51mA\t\xe6\xb5\xb7\033[mB\nx";
+        uint32_t cell[14] = {0}, cursor[2] = {0};
+        CHECK(tidal_ansi_width(raw, sizeof raw - 1, 4) == 7);
+        CHECK(tidal_ansi_width(NULL, 1, 4) == TIDAL_RENDER_ERROR);
+        CHECK(tidal_ansi_line(ui, 0, 0, 8, raw, sizeof raw - 1, 1, 2, 0, 4, 4, TIDAL_ANSI_ALL) == 3);
+        CHECK(tidal_cell_at(ui, 0, 0, cell));
+        CHECK(cell[0] == 0x6d77 && cell[1] == 0 && cell[10] == 2);
+        CHECK(cell[11] == 0x112233 && cell[12] == 2 && cell[13] == TIDAL_BOLD);
+        CHECK(tidal_cell_at(ui, 1, 0, cell) && !cell[0] && !cell[10]);
+        CHECK(!tidal_text_cursor(ui, cursor));
+        CHECK(tidal_set_text_cursor(ui, 1, 2, 1));
+        CHECK(!tidal_set_text_cursor(ui, 0, 8, 1));
+        CHECK(tidal_text_cursor(ui, cursor) && cursor[0] == 1 && cursor[1] == 2);
+        tidal_clear(ui, 0);
+        CHECK(!tidal_text_cursor(ui, cursor));
+    }
     tidal_clear(ui, 0x101118);
     tidal_panel(ui, 0, 0, 40, 8, 0x8090cc, 0x101118);
     tidal_fill(ui, 2, 2, 30, 1, '.', 0xabcdef, 0x101118, TIDAL_DIM);
