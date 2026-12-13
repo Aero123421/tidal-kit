@@ -63,6 +63,16 @@ Projects, Jobs and Compose all accept `--snapshot`. For the complete setup and p
 
 Keep a `FocusRouter` in your app. During each draw, call `sync` with the same rectangles you paint and one stable, nonzero `FocusRegion` ID per control. Use `current()` to draw focus. Call `route(event)` once per input and deliver the original event to the returned target, even if `consumed` blocks app shortcuts. For a button, `activates(id)` checks Enter, Space or a left press. The Projects example shows how to trap focus in a dialog and restore it on close.
 
+## Track hover and subcell motion
+
+Run `cargo run --offline --features static,pixels --example pixels -- --hover --images=cells` and move the pointer across the [tide chart](examples/pixels.rs). The marker tracks the nearest reading. Press q to exit. Input precision is independent of graphics output. The mouse API itself works without the `pixels` feature.
+
+1. Pass `Options { mouse: true, ..Default::default() }` to `run` or `run_with_waker`. Use a full-screen session.
+2. Return `MouseOptions { hover: true, pixels: MousePixelMode::Auto }` from `App::mouse_options(&self)`. This is read once at startup. For hover alone, set `pixels` to `MousePixelMode::Off`. Unpressed motion arrives as `MouseKind::Move` with `Button::None`.
+3. Override `App::mouse_event(&mut self, event: Event, pixels: Option<MousePixels>) -> Action` for precision input. The default forwards each mouse event to `event` once. Use `event.mouse_position(pixels)` for fractional cell coordinates at the pixel center or, without a report, the cell center. Integer `Event::Mouse` coordinates stay in cells. Check bounds before indexing because a release can land outside the grid.
+
+`Auto` probes local Kitty on Linux and macOS. SSH, multiplexers, controlling terminals and Windows use cells in this mode. Use `ZeroBased` or `OneBased` only if you know the terminal’s pixel origin. Either still requires a confirmed mode switch and an integral cell size. `TestScreen` delivers ordinary cell reports with `pixels: None`. For a precise synthetic report, call the app’s `mouse_event` directly, as in the chart test.
+
 ## Resize two panes
 
 Keep a `Split` for each divider. It returns three rectangles in absolute cells. Your app paints them. Try this in a binary crate with the local dependency. Run `cargo run --offline` in a terminal.

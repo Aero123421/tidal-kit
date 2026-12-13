@@ -1,5 +1,5 @@
 //! Event-driven terminal applications.
-use super::{ffi, Error, Event, Mode, Result, Tidal};
+use super::{ffi, Error, Event, Mode, MousePixels, Result, Tidal};
 use std::{env, ffi::c_void, ptr::NonNull, sync::Arc, time::Duration};
 
 /// What the runtime should do after an event, tick or wake.
@@ -48,7 +48,7 @@ impl TerminalOptions {
 #[derive(Debug, Default, Clone, Copy)]
 pub struct Options {
     pub terminal: TerminalOptions,
-    /// Request mouse events, including drags and scrolling.
+    /// Request mouse events, including drags and scrolling. See [App::mouse_options].
     pub mouse: bool,
     /// Zero disables ticks. Other durations round up to whole milliseconds.
     pub tick_interval: Duration,
@@ -77,8 +77,62 @@ pub enum ImageProtocol {
     Kitty = 2,
 }
 
+/// How to request subcell input on Linux and macOS. All modes retain cell
+/// events when negotiation fails or an exact cell size is unavailable.
+/// Windows always reports cells. Independent of [ImageProtocol].
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum MousePixelMode {
+    /// Ordinary cell reports.
+    #[default]
+    Off,
+    /// Probe recognized local Kitty sessions on standard I/O.
+    Auto,
+    /// Probe a known terminal that counts pixels from (0, 0).
+    ZeroBased,
+    /// Probe a known terminal that counts pixels from (1, 1).
+    OneBased,
+}
+
+/// Additional reports for mouse-enabled apps. See [App::mouse_options].
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct MouseOptions {
+    /// Request unpressed motion ([crate::MouseKind::Move] with [crate::Button::None]).
+    pub hover: bool,
+    pub pixels: MousePixelMode,
+}
+
+impl MouseOptions {
+    pub(crate) fn flags(self, mouse: bool) -> Result<u32> {
+        let flags = if self.hover { 0x100 } else { 0 }
+            | match self.pixels {
+                MousePixelMode::Off => 0,
+                MousePixelMode::Auto => 0x200,
+                MousePixelMode::ZeroBased => 0x400,
+                MousePixelMode::OneBased => 0x800,
+            };
+        if !mouse && flags != 0 {
+            return Err(Error::InvalidTerminalOptions);
+        }
+        Ok(flags)
+    }
+}
+
 /// All methods run on the calling thread. Keep callbacks short.
 pub trait App {
+    /// Choose extra mouse reports once at startup. If either option is
+    /// enabled, set [Options::mouse] to true and use a full-screen session.
+    fn mouse_options(&self) -> MouseOptions {
+        MouseOptions::default()
+    }
+
+    /// Receives every [Event::Mouse] instead of [Self::event]. The default
+    /// forwards it there unchanged. Use [Event::mouse_position] for fractional
+    /// cells, or keep using the integer cell coordinates for ordinary widgets.
+    /// `pixels` is absent on cell reports, outside releases and in [crate::TestScreen].
+    fn mouse_event(&mut self, event: Event, _pixels: Option<MousePixels>) -> Action {
+        self.event(event)
+    }
+
     /// Choose the image protocol once at startup. The default is
     /// [ImageProtocol::Cells]. Return [ImageProtocol::Auto] to opt in.
     ///
@@ -155,6 +209,23 @@ impl Waker {
 struct Session(Option<NonNull<c_void>>);
 
 impl Session {
+    fn mouse_pixels(&self) -> Option<MousePixels> {
+        let ptr = self.0?;
+        let mut out = [0; 4];
+        // SAFETY: the session is live. The call borrows four writable
+        // words and copies the report before the next terminal step.
+        let ok = unsafe { ffi::tidal_app_mouse_pixels(ptr.as_ptr(), out.as_mut_ptr()) };
+        (ok == 1).then(|| {
+            let [x, y, cell_width, cell_height] = out.map(u32::from_le);
+            MousePixels {
+                x,
+                y,
+                cell_width,
+                cell_height,
+            }
+        })
+    }
+
     fn close(&mut self) -> Result<()> {
         if let Some(ptr) = self.0.take() {
             // SAFETY: taking the unique handle prevents a second close in Drop.
@@ -190,6 +261,8 @@ fn drive(app: &mut impl App, options: Options, waker: Option<&Waker>) -> Result<
     let term = options.terminal;
     let images = app.image_protocol();
     term.validate(options.mouse, images)?;
+    let mouse = app.mouse_options();
+    let flags = u32::from(term.controlling_tty) | mouse.flags(options.mouse)?;
     let interval = options.tick_ms()?;
     let mut ui = Tidal::new(1, 1)?;
     ui.set_mode(default_mode())?;
@@ -198,7 +271,7 @@ fn drive(app: &mut impl App, options: Options, waker: Option<&Waker>) -> Result<
         ffi::tidal_app_open_ex(
             options.mouse.into(),
             interval,
-            term.controlling_tty.into(),
+            flags,
             term.inline_rows.into(),
         )
     })
@@ -224,7 +297,17 @@ fn drive(app: &mut impl App, options: Options, waker: Option<&Waker>) -> Result<
         };
         action = match step {
             0 => break,
-            1 => app.event(Event::decode(words.map(u32::from_le))),
+            1 => match Event::decode(words.map(u32::from_le)) {
+                event @ Event::Mouse { .. } => {
+                    let pixels = if mouse.pixels == MousePixelMode::Off {
+                        None
+                    } else {
+                        session.mouse_pixels()
+                    };
+                    app.mouse_event(event, pixels)
+                }
+                event => app.event(event),
+            },
             2 => app.tick(),
             4 => app.wake(),
             3 => {
@@ -317,5 +400,27 @@ fn controlling_terminal_options() {
         assert_eq!(result, Err(Error::InvalidTerminalOptions));
         #[cfg(unix)]
         assert_eq!(result, Ok(()));
+    }
+}
+
+#[test]
+fn mouse_flags_require_reporting() {
+    assert_eq!(MouseOptions::default().flags(false), Ok(0));
+    for (pixels, expected) in [
+        (MousePixelMode::Off, 0),
+        (MousePixelMode::Auto, 0x200),
+        (MousePixelMode::ZeroBased, 0x400),
+        (MousePixelMode::OneBased, 0x800),
+    ] {
+        for hover in [false, true] {
+            let options = MouseOptions { hover, pixels };
+            assert_eq!(
+                options.flags(true),
+                Ok(expected | if hover { 0x100 } else { 0 })
+            );
+            if options != MouseOptions::default() {
+                assert_eq!(options.flags(false), Err(Error::InvalidTerminalOptions));
+            }
+        }
     }
 }

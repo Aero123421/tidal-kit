@@ -31,12 +31,12 @@ mod testing;
 mod virtual_list;
 mod widgets;
 pub use app::{
-    pick, pick_with_options, run, run_with_waker, Action, App, ImageProtocol, Options,
-    TerminalOptions, Waker,
+    pick, pick_with_options, run, run_with_waker, Action, App, ImageProtocol, MouseOptions,
+    MousePixelMode, Options, TerminalOptions, Waker,
 };
 pub use diff::{DiffInfo, DiffView};
 pub use focus::{FocusRegion, FocusResult, FocusRouter};
-pub use input::{Button, Event, Key, Modifiers, MouseKind, Parser};
+pub use input::{Button, Event, Key, Modifiers, MouseKind, MousePixels, Parser};
 pub use palette::{Command, CommandPalette, CommandResult};
 #[cfg(feature = "pixels")]
 pub use pixels::{PixelCanvas, PixelError, PixelFont, PixelRect, PixelSurface, PngOptions};

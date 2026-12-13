@@ -1,12 +1,13 @@
-//! Inspect sample tide heights. Run with --snapshot to print a plain text chart.
+//! Inspect sample tide heights. Try --hover for pointer input or --snapshot for text.
 use std::{
     env,
     fmt::Write as _,
     io::{self, Write},
 };
 use tidal_kit::{
-    run, Action, App, Event, ImageFit, ImageOptions, ImageProtocol, Key, Mode, Options, PixelRect,
-    PixelSurface, Rect, Result, Style, Tidal,
+    run, Action, App, Button, Event, ImageFit, ImageOptions, ImageProtocol, Key, Mode, MouseKind,
+    MouseOptions, MousePixelMode, MousePixels, Options, PixelRect, PixelSurface, Rect, Result,
+    Style, Tidal,
 };
 
 // Synthetic readings every two hours in metres, midnight to midnight.
@@ -21,6 +22,9 @@ struct Tides {
     label: String,
     selected: usize,
     images: ImageProtocol,
+    hover: bool,
+    area: Rect,
+    inset: f64,
 }
 
 impl Tides {
@@ -30,10 +34,14 @@ impl Tides {
             label: String::with_capacity(28),
             selected: 8,
             images: ImageProtocol::Auto,
+            hover: false,
+            area: Rect::default(),
+            inset: 0.,
         }
     }
 
-    fn plot(&mut self, ui: &mut Tidal, area: Rect) -> Result<()> {
+    fn plot(&mut self, ui: &mut Tidal) -> Result<()> {
+        let area = self.area;
         let Some(pane) = ui.measure_image(area) else {
             return Ok(());
         };
@@ -52,6 +60,7 @@ impl Tides {
         let stroke = (short / 34.).clamp(2.4, 6.);
         let radius = (2.1 * stroke).min(short * 0.2);
         let pad = (radius + 1.).min(short * 0.25);
+        self.inset = f64::from(pad / w) * f64::from(area.w);
         let point = |i: usize| {
             let x = pad + (w - 2. * pad) * i as f32 / (HEIGHTS.len() - 1) as f32;
             let y = h - pad - (h - 2. * pad) * HEIGHTS[i] / 3.;
@@ -79,6 +88,47 @@ impl Tides {
 }
 
 impl App for Tides {
+    fn mouse_options(&self) -> MouseOptions {
+        if self.hover {
+            MouseOptions {
+                hover: true,
+                pixels: MousePixelMode::Auto,
+            }
+        } else {
+            MouseOptions::default()
+        }
+    }
+
+    fn mouse_event(&mut self, event: Event, pixels: Option<MousePixels>) -> Action {
+        if !self.hover {
+            return Action::Ignore;
+        }
+        let Event::Mouse {
+            button: Button::None | Button::Left,
+            kind: MouseKind::Move | MouseKind::Press,
+            ..
+        } = event
+        else {
+            return Action::Ignore;
+        };
+        let Some((x, y)) = event.mouse_position(pixels) else {
+            return Action::Ignore;
+        };
+        let (x, y) = (x - f64::from(self.area.x), y - f64::from(self.area.y));
+        let width = f64::from(self.area.w);
+        if !(0.0..width).contains(&x) || !(0.0..f64::from(self.area.h)).contains(&y) {
+            return Action::Ignore;
+        }
+        // Invert the plotted x scale and redraw only on a new reading.
+        let t = ((x - self.inset) / (width - 2. * self.inset)).clamp(0., 1.);
+        let index = (t * (HEIGHTS.len() - 1) as f64).round() as usize;
+        if index == self.selected {
+            return Action::Ignore;
+        }
+        self.selected = index;
+        Action::Redraw
+    }
+
     fn image_protocol(&self) -> ImageProtocol {
         self.images
     }
@@ -111,9 +161,8 @@ impl App for Tides {
             self.label.push_str("   Sample tides");
         }
         ui.text(0, 0, &self.label, Style::new(MINT, BG))?;
-        if h > 2 {
-            self.plot(ui, Rect::new(0, 1, w, h - 2))?;
-        }
+        self.area = Rect::new(0, 1, w, h.saturating_sub(2));
+        self.plot(ui)?;
         if h > 1 {
             let hints = match w {
                 40.. => "Left / Right   Select time      q   Quit",
@@ -134,10 +183,15 @@ fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
     for arg in env::args().skip(1) {
         match arg.as_str() {
             "--snapshot" => snapshot = true,
+            "--hover" => app.hover = true,
             "--images=auto" => app.images = ImageProtocol::Auto,
             "--images=cells" => app.images = ImageProtocol::Cells,
             "--images=kitty" => app.images = ImageProtocol::Kitty,
-            _ => return Err("usage: pixels [--images=auto|cells|kitty] [--snapshot]".into()),
+            _ => {
+                return Err(
+                    "usage: pixels [--images=auto|cells|kitty] [--hover] [--snapshot]".into(),
+                )
+            }
         }
     }
     if snapshot {
@@ -146,7 +200,11 @@ fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
         app.draw(&mut ui)?;
         write!(io::stdout().lock(), "{}", ui.snapshot()?)?;
     } else {
-        run(&mut app, Options::default())?;
+        let options = Options {
+            mouse: app.hover,
+            ..Default::default()
+        };
+        run(&mut app, options)?;
     }
     Ok(())
 }
@@ -180,5 +238,55 @@ fn change_reading_and_resize() -> Result<()> {
     screen.resize(10, 1)?;
     screen.step(Duration::ZERO)?;
     assert_eq!(screen.snapshot()?, "14:00 1.8m");
+    Ok(())
+}
+
+#[test]
+fn hover_selects_the_nearest_reading() -> Result<()> {
+    use std::time::Duration;
+    use tidal_kit::{Error, TestScreen};
+
+    let mut app = Tides::new();
+    app.hover = true;
+    assert!(matches!(
+        TestScreen::new(&mut app, 32, 8, Options::default()),
+        Err(Error::InvalidTerminalOptions)
+    ));
+    {
+        let mut screen = TestScreen::new(
+            &mut app,
+            32,
+            8,
+            Options {
+                mouse: true,
+                ..Default::default()
+            },
+        )?;
+        screen.step(Duration::ZERO)?;
+        screen.feed(b"\x1b[<35;18;2M");
+        assert!(screen.step(Duration::ZERO)?.is_some());
+        assert!(screen.snapshot()?.starts_with("14:00"));
+        // The same reading, the header and the footer need no new frame.
+        screen.feed(b"\x1b[<35;18;2M\x1b[<35;1;1M\x1b[<35;32;8M");
+        assert_eq!(screen.step(Duration::ZERO)?, None);
+    }
+    // Two positions within the same terminal cell straddle the midpoint.
+    let event = Event::Mouse {
+        button: Button::None,
+        kind: MouseKind::Move,
+        x: 17,
+        y: 1,
+        mods: Default::default(),
+    };
+    for (x, index) in [(136, 6), (143, 7)] {
+        let pixels = MousePixels {
+            x,
+            y: 22,
+            cell_width: 8,
+            cell_height: 16,
+        };
+        assert_eq!(app.mouse_event(event, Some(pixels)), Action::Redraw);
+        assert_eq!(app.selected, index);
+    }
     Ok(())
 }

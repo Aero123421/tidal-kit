@@ -156,3 +156,44 @@ fn stops_mid_paste_on_tick_and_on_draw_error() -> Result<()> {
     assert_eq!(s.step(Duration::ZERO)?, None);
     Ok(())
 }
+
+#[test]
+fn ordinary_mouse_events_keep_integer_cells_and_forward_once() -> Result<()> {
+    use tidal_kit::{Button, MouseKind, MousePixels};
+    let mut app = Probe::default();
+    let mut screen = TestScreen::new(
+        &mut app,
+        8,
+        4,
+        Options {
+            mouse: true,
+            ..Default::default()
+        },
+    )?;
+    screen.feed(b"\x1b[<35;3;2M");
+    let event = Event::Mouse {
+        button: Button::None,
+        kind: MouseKind::Move,
+        x: 2,
+        y: 1,
+        mods: Modifiers::default(),
+    };
+    assert_eq!(screen.app().events, [event]);
+    assert_eq!(event.mouse_position(None), Some((2.5, 1.5)));
+    let p = MousePixels {
+        x: 17,
+        y: 31,
+        cell_width: 8,
+        cell_height: 16,
+    };
+    assert_eq!(event.mouse_position(Some(p)), Some((17.5 / 8., 31.5 / 16.)));
+    assert_eq!(
+        event.mouse_position(Some(MousePixels {
+            cell_height: 0,
+            ..p
+        })),
+        Some((2.5, 1.5))
+    );
+    assert_eq!(Event::PasteEnd.mouse_position(Some(p)), None);
+    Ok(())
+}

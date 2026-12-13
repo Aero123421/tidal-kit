@@ -155,6 +155,7 @@ fn main() -> tidal_kit::Result<()> {
 [カウンター](../bindings/rust/examples/counter.rs) は `App` を実装しています。`run(&mut model, Options::default())?` で開始します。
 
 - `event` は `Event` を受けて `Action::Ignore`、`Redraw`、`Quit` のいずれかを返します。クリックも使うには `Options { mouse: true, ..Options::default() }` を渡します。
+- ボタンを押さずにポインターを動かしたときも追跡するには、マウスを有効にして `App::mouse_options` から `MouseOptions { hover: true, pixels: MousePixelMode::Auto }` を返します。`App::mouse_event` 内の `event.mouse_position(pixels)` はセル単位の小数座標を返します。端末からピクセル位置を取得できないときはセルの中心です。[潮位グラフで試す](../bindings/rust/README.md#track-hover-and-subcell-motion)には `--hover` を指定します。
 - `draw` は `&mut Tidal` の `width()` と `height()` に合わせて 1 画面を描きます。`resize`、`render`、`present` はランタイムが担当します。テストでは `Tidal::new(40, 8)?` を `draw` に渡し、`snapshot()?` で確認できます。
 - `Options { tick_interval: std::time::Duration::from_millis(100), ..Options::default() }` と `fn tick(&mut self) -> Action` で定期更新できます。初回描画の直前と、フォーカス中の指定間隔ごとに呼ばれます。遅れた回はまとめて 1 回です。0 で無効、正の値はミリ秒単位で切り上げ、上限は `u32::MAX` ミリ秒です。
 

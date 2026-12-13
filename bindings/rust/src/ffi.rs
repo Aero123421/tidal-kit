@@ -226,6 +226,7 @@ extern "C" {
     pub fn tidal_pick_ex(labels: *const u8, len: u32, mode: u32, flags: u32, rows: u32) -> u32;
     pub fn tidal_app_open_ex(mouse: u32, tick_ms: u32, flags: u32, rows: u32) -> *mut c_void;
     pub fn tidal_app_next(app: *mut c_void, redraw: u32, out: *mut u32) -> u32;
+    pub fn tidal_app_mouse_pixels(app: *mut c_void, out: *mut u32) -> u32;
     pub fn tidal_waker_create() -> *mut c_void;
     pub fn tidal_waker_notify(waker: *mut c_void) -> u32;
     pub fn tidal_waker_destroy(waker: *mut c_void);

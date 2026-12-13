@@ -48,6 +48,16 @@ pub enum MouseKind {
     Move,
 }
 
+/// An absolute, zero-based pixel and the measured size of one terminal cell.
+/// Supplied to [crate::App::mouse_event] only for a confirmed pixel report.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MousePixels {
+    pub x: u32,
+    pub y: u32,
+    pub cell_width: u32,
+    pub cell_height: u32,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Event {
     Key {
@@ -70,6 +80,23 @@ pub enum Event {
 }
 
 impl Event {
+    /// Fractional cell coordinates at the center of the reported pixel.
+    /// Pass the pixels from this event's [crate::App::mouse_event] callback.
+    /// Falls back to the center of the cell. Returns `None` for other events.
+    /// A release outside the window can lie beyond the grid.
+    pub fn mouse_position(self, pixels: Option<MousePixels>) -> Option<(f64, f64)> {
+        let Self::Mouse { x, y, .. } = self else {
+            return None;
+        };
+        if let Some(p) = pixels.filter(|p| p.cell_width != 0 && p.cell_height != 0) {
+            return Some((
+                (f64::from(p.x) + 0.5) / f64::from(p.cell_width),
+                (f64::from(p.y) + 0.5) / f64::from(p.cell_height),
+            ));
+        }
+        Some((f64::from(x) + 0.5, f64::from(y) + 0.5))
+    }
+
     /// Encode only actual events. Unknown and invalid keys never become shortcuts.
     pub(crate) fn words(self) -> Option<[u32; 6]> {
         let bits = |m: Modifiers| (m.ctrl as u32) | ((m.alt as u32) << 1) | ((m.shift as u32) << 2);

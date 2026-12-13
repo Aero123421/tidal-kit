@@ -54,7 +54,10 @@ impl<A: App> Session<'_, A> {
             }
             _ => {}
         }
-        let action = self.app.event(event);
+        let action = match event {
+            Event::Mouse { .. } => self.app.mouse_event(event, None),
+            _ => self.app.event(event),
+        };
         self.accept(action);
         action
     }
@@ -80,6 +83,7 @@ impl<'a, A: App> TestScreen<'a, A> {
         options
             .terminal
             .validate_session(options.mouse, app.image_protocol())?;
+        app.mouse_options().flags(options.mouse)?;
         let inline_rows = u32::from(options.terminal.inline_rows);
         let interval = Duration::from_millis(options.tick_ms()?.into());
         Ok(Self {
