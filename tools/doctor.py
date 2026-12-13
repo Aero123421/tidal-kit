@@ -46,7 +46,8 @@ BINDING_FILES = {
              "src/cells.rs", "src/diff.rs", "src/document.rs", "src/ffi.rs", "src/field.rs", "src/filter.rs", "src/grid.rs", "src/focus.rs", "src/split.rs", "src/trace.rs", "src/input.rs", "src/palette.rs", "src/testing.rs",
              "src/virtual_list.rs", "src/widgets.rs", "src/paths.rs", "src/pixels.rs", "src/pixel_ffi.rs", "src/viewport.rs"),
     "go": ("go.mod", "LICENSE", "NOTICE", "tidal.go", "link.go", "focus.go", "split.go", "app.go", "batch.go", "cells.go", "diff.go", "document.go", "field.go", "filter.go", "grid.go",
-           "image.go", "input.go", "palette.go", "paths.go", "pixels.go", "testing.go", "textarea.go", "trace.go", "viewport.go", "virtual_list.go", "widgets.go"),
+           "image.go", "input.go", "palette.go", "paths.go", "pixels.go", "pixel_trace.go",
+           "testing.go", "textarea.go", "trace.go", "viewport.go", "virtual_list.go", "widgets.go"),
 }
 
 
