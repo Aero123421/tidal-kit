@@ -25,6 +25,9 @@ pub const Session = struct {
     batch: usize = 0,
     // Native extensions allocate this only for hosts that opt into graphics.
     pictures: ?*panes.Output = null,
+    /// Extra precision for the most recent foreign event. The regular
+    /// six-word ABI always uses cell coordinates.
+    mouse_pixel: ?input.Mouse.Pixel = null,
 
     pub fn init(mouse: bool, tick_ms: u32) !Session {
         return initOptions(.{ .focus = true, .mouse = mouse }, tick_ms);

@@ -1,8 +1,10 @@
 """Build the native C11 queue and exercise both snapshots and real PTYs."""
 import argparse
+import fcntl
 import os
 from pathlib import Path
 import shlex
+import struct
 import subprocess
 import sys
 import tempfile
@@ -33,6 +35,8 @@ static void check_events(void) {
     assert(e.kind == TIDAL_MOUSE && e.mouse.button == TIDAL_MOUSE_LEFT);
     assert(e.mouse.kind == TIDAL_MOUSE_MOVE && e.mods == TIDAL_SHIFT);
     assert(e.mouse.x == 513 && e.mouse.y == 1027 && !memcmp(e.words, raw, sizeof raw));
+    assert(!e.mouse.cell_w && !e.mouse.cell_h && !e.mouse.pixel_x && !e.mouse.pixel_y);
+    assert(tidal_mouse_center_x(&e) == 513.5 && tidal_mouse_center_y(&e) == 1027.5);
 
     void *p = tidal_alloc(tidal_parser_size());
     assert(p && tidal_parser_reset(p));
@@ -83,6 +87,40 @@ int main(void) {
 """
 
 
+# Run the same callback on a cell terminal and on a simulated pixel terminal.
+POINTER = r"""
+#include <tidal_app.h>
+#include <assert.h>
+#include <stdio.h>
+
+static int draw(void *model, tidal_ctx *ctx, tidal_rect screen) {
+    return model && ctx && screen.w && screen.h;
+}
+static enum tidal_action update(void *model, enum tidal_step step, const tidal_event *e) {
+    if (step != TIDAL_EVENT || e->kind != TIDAL_MOUSE) return TIDAL_IGNORE;
+    assert(e->mouse.kind == TIDAL_MOUSE_MOVE && e->mouse.button == TIDAL_MOUSE_NONE);
+    assert(e->mouse.x == 2 && e->mouse.y == 1);
+    assert(tidal_read_word(e->words + 4) == 2 && tidal_read_word(e->words + 5) == 1);
+    *(tidal_event *)model = *e;
+    return TIDAL_QUIT;
+}
+int main(void) {
+    tidal_event event = {0};
+    tidal_program app = {
+        .draw = draw, .update = update, .mouse = 1, .images = TIDAL_IMAGES_KITTY,
+        .flags = TIDAL_MOUSE_HOVER | TIDAL_MOUSE_PIXELS_ZERO,
+    };
+    const char *error = tidal_run(&app, &event);
+    if (error) { puts(error); return 1; }
+    assert(event.kind == TIDAL_MOUSE);
+    printf("pointer %u %u %u %u %.5f %.5f\n",
+           event.mouse.pixel_x, event.mouse.pixel_y, event.mouse.cell_w, event.mouse.cell_h,
+           tidal_mouse_center_x(&event), tidal_mouse_center_y(&event));
+    return 0;
+}
+"""
+
+
 def setUpModule():
     global work, env
     tmp = tempfile.TemporaryDirectory(prefix="tidal C client ")
@@ -99,14 +137,18 @@ def setUpModule():
     flags = ["-I", include, "-Wall", "-Wextra", "-Werror", "-pedantic"]
     probe = work / "probe.c"
     probe.write_text(PROBE)
+    pointer = work / "pointer.c"
+    pointer.write_text(POINTER)
     counter = work / "counter.c"
     guide = (ROOT / "docs/C.md").read_text(encoding="utf-8")
-    counter.write_text(guide.split("```c\n", 1)[1].split("```", 1)[0])
-    for source in (ROOT / "examples/queue.c", probe, counter):
+    snippets = [block.split("```", 1)[0] for block in guide.split("```c\n")[1:]]
+    counter.write_text(snippets[0])
+    for source in (ROOT / "examples/queue.c", probe, pointer, counter):
         subprocess.run([*shlex.split(os.environ.get("CC", "cc")), "-std=c11", *flags,
                         source, *links, "-o", work / source.stem], check=True)
+    hover = "#include <tidal_app.h>\n" + snippets[1] + "\nint main() { tidal_event e{}; return over_handle(&e); }"
     subprocess.run([*shlex.split(os.environ.get("CXX", "c++")), "-std=c++11", *flags,
-                    "-x", "c++", "-fsyntax-only", "-"], input=b"#include <tidal_app.h>\n", check=True)
+                    "-x", "c++", "-fsyntax-only", "-"], input=hover.encode(), check=True)
 
 
 class Queue(TerminalTest):
@@ -115,6 +157,31 @@ class Queue(TerminalTest):
         self.proc = subprocess.Popen([work / name], cwd=self.cwd, env=env,
                                      stdin=self.slave, stdout=self.slave, stderr=self.slave)
         self.addCleanup(self.reap)
+
+    def test_hover_falls_back_to_cells(self):
+        self.launch("pointer")
+        self.expect("\033[?1003h")
+        os.write(self.master, b"\033[<35;3;2M")
+        self.expect("\033[?1003l")
+        self.expect("pointer 0 0 0 0 2.50000 1.50000")
+        self.assertEqual(self.proc.wait(timeout=TIMEOUT), 0)
+        self.assertEqual(termios.tcgetattr(self.slave), self.before)
+
+    def test_hover_pixel_centers(self):
+        # 80 x 24 cells, each exactly 8 x 16 pixels. Confirm SGR pixel mode
+        # before sending zero-based coordinates for a point in cell (2, 1).
+        fcntl.ioctl(self.slave, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 80, 640, 384))
+        self.launch("pointer")
+        self.expect("\033[?1003h")
+        self.expect("\033[?1016$p")
+        os.write(self.master, b"\033[?1016;2$y")
+        self.expect("\033[?1016h\033[?1016$p")
+        os.write(self.master, b"\033[?1016;1$y\033[<35;17;24M")
+        self.expect("\033[?1016l")
+        self.expect("\033[?1003l")
+        self.expect("pointer 17 24 8 16 2.18750 1.53125")
+        self.assertEqual(self.proc.wait(timeout=TIMEOUT), 0)
+        self.assertEqual(termios.tcgetattr(self.slave), self.before)
 
     def test_snapshot(self):
         for w, h in [(72, 14), (64, 12), (63, 12), (32, 12), (31, 12), (1, 1)]:

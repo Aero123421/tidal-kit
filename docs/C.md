@@ -1,6 +1,6 @@
 # Write a terminal app in C11
 
-Try the [print queue](../examples/queue.c) with a C compiler and the matching native Tidal Kit SDK. The app uses one library, `libtidal`. The optional [tidal_app.h](../include/tidal_app.h) header handles the event loop, terminal cleanup and resizing. It adds no shared-library symbols. Keep it with [tidal.h](../include/tidal.h) and the library from the same release. Older ABI 1 builds can lack the focus, polling and image functions.
+Try the [print queue](../examples/queue.c) with a C compiler and the matching native Tidal Kit SDK. The app uses one library, `libtidal`. The optional [tidal_app.h](../include/tidal_app.h) header handles the event loop, terminal cleanup and resizing. It adds no shared-library symbols. Keep it with [tidal.h](../include/tidal.h) and the library from the same release. Older ABI 1 builds can lack the focus, polling, image or pixel mouse functions.
 
 ## Run the queue
 
@@ -79,9 +79,29 @@ For multiple controls, follow the queue's layout and routing pattern.
 3. Mark dialog controls with `TIDAL_FOCUS_MODAL` and pass 1 for the modal argument while open. Closing restores the previous eligible control. A focus change drops any remaining paste bytes. If a retained child already received paste-begin, send it focus-out and paste-end directly to abandon the edit. The queue prevents opening a dialog mid-paste.
 4. Destroy the handles once after the run. The picker copies packed NUL-terminated labels. Its selected value is the original job index plus one, or zero for no match. Filtering never changes which job a ticket represents.
 
+## Track hover and precise pointer positions
+
+For a canvas or a draggable divider, set `.mouse = 1` and `.flags = TIDAL_MOUSE_HOVER | TIDAL_MOUSE_PIXELS_AUTO` in the program. Hover reports motion without a pressed button. You can use either option independently. For example, this helper tests a narrow drag handle centered on a divider at column 12. Call it only on `TIDAL_EVENT`.
+
+```c
+static int over_handle(const tidal_event *e) {
+    if (e->kind != TIDAL_MOUSE || e->mouse.kind != TIDAL_MOUSE_MOVE ||
+        e->mouse.button != TIDAL_MOUSE_NONE) return 0;
+    double x = tidal_mouse_center_x(e);
+    double y = tidal_mouse_center_y(e);
+    return x >= 12.25 && x < 12.75 && y >= 2 && y < 8;
+}
+```
+
+The helpers return the center of a reported pixel in cell units. On a cell-only terminal, cell (2, 1) gives (2.5, 1.5). With 8 × 16 pixels per cell, pixel (17, 24) in that cell gives (2.1875, 1.53125). Both reports keep `e->mouse.x == 2` and `e->mouse.y == 1` for hit testing.
+
+- Check `e->mouse.cell_w != 0` before using `pixel_x`, `pixel_y`, `cell_w` and `cell_h`. These fields give zero-based absolute pixel coordinates and cell dimensions in pixels. All four are zero without a pixel report. A release outside the grid can have out-of-bounds cell coordinates and no pixel data.
+- AUTO probes local Kitty sessions with an exact pixel grid. For a known zero-based or one-based terminal, choose `TIDAL_MOUSE_PIXELS_ZERO` or `TIDAL_MOUSE_PIXELS_ONE` instead. Select at most one pixel flag. Motion stays in cells when the terminal lacks support. Windows supports hover in cells. Pointer flags are independent of image mode.
+- The runner copies optional pixel data into the event. `tidal_decode_event(words)` alone has only cell coordinates. With a raw app loop call `tidal_app_mouse_pixels` immediately after a mouse event and before requesting another step. On success it returns four little-endian words in the order above.
+
 ## Schedule work without a busy loop
 
-The zero-initialized program blocks for input. The following options are independent. For steps other than `TIDAL_EVENT`, the update callback receives a NULL event pointer.
+The zero-initialized program blocks for input. Use the options below for scheduling, input and presentation. For steps other than `TIDAL_EVENT`, the update callback receives a NULL event pointer.
 
 | Option | Behavior |
 | --- | --- |
@@ -89,8 +109,8 @@ The zero-initialized program blocks for input. The following options are indepen
 | `.tick_ms = 250` | Receive `TIDAL_TICK` before the first draw and periodically while focused. |
 | `.waker = signal` | Publish work to your synchronized queue, then call `tidal_waker_notify(signal)` from a worker. Drain on `TIDAL_WAKE`. Notifications can coalesce. Create the waker before running and destroy it after the runner and workers stop. |
 | `.poll_ms = 50` | Receive `TIDAL_IDLE` after a wait times out. Useful for servicing another loop. Zero selects blocking mode. |
-| `.inline_rows = 4` or `.flags = TIDAL_CONTROLLING_TTY` | On Linux and macOS, draw below a prompt or keep stdin/stdout available to a pipeline. |
-| `.images = TIDAL_IMAGES_AUTO` | Prepare embedded images before each draw. Reissue `tidal_draw_rgb` on every frame. The default uses cells. |
+| `.inline_rows = 4` or `.flags = TIDAL_CONTROLLING_TTY` | Inline rows draw below a prompt on Linux and macOS. The controlling terminal keeps stdin/stdout available to a pipeline, including in an attached Windows console. |
+| `.images = TIDAL_IMAGES_AUTO` | Prepare embedded images before each draw. Reissue `tidal_draw_rgb` on every frame. The default uses cells. Forced Kitty images require full screen and standard terminal streams. |
 
 If another loop owns the thread, use `tidal_app_open_ex`, `tidal_app_poll`, `tidal_app_present` and `tidal_app_close` directly. The raw poll API permits a zero timeout for a nonblocking check.
 

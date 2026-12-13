@@ -393,8 +393,22 @@ tidal_app *tidal_app_open(uint32_t mouse, uint32_t tick_ms);
  * screens. Inline sessions require mouse=0. Zero flags and rows preserve
  * the default behavior. Unsupported requests fail before entering raw mode. */
 #define TIDAL_CONTROLLING_TTY 1u
+/* Additional flags for tidal_app_open_ex with mouse=1. Hover requests
+ * unpressed moves (TIDAL_MOUSE_NONE). Select at most one pixel flag.
+ * AUTO probes local Kitty only. ZERO and ONE select a known wire origin
+ * for other POSIX sessions. All three require confirmed pixel mode and
+ * an integral pixel grid. Ordinary cell coordinates remain available. */
+#define TIDAL_MOUSE_HOVER 0x100u
+#define TIDAL_MOUSE_PIXELS_AUTO 0x200u
+#define TIDAL_MOUSE_PIXELS_ZERO 0x400u
+#define TIDAL_MOUSE_PIXELS_ONE 0x800u
 tidal_app *tidal_app_open_ex(uint32_t mouse, uint32_t tick_ms, uint32_t flags, uint32_t inline_rows);
 uint32_t tidal_app_next(tidal_app *app, uint32_t redraw, uint32_t out[6]);
+/* After a TIDAL_MOUSE event from next, next_with_waker or poll, read
+ * the optional pixel coordinates before requesting the next step.
+ * Returns 1 and four little-endian words (zero-based absolute pixel x,
+ * pixel y, cell width and height in pixels) or 0 with out unchanged. */
+uint32_t tidal_app_mouse_pixels(tidal_app *app, uint32_t out[4]);
 /* Wake a blocked UI even when unfocused, without periodic ticks. The UI
  * thread calls next_with_waker instead of next. NULL behaves like next.
  * On TIDAL_WAKE drain your own synchronized queue. out is unchanged.

@@ -20,7 +20,10 @@ typedef struct tidal_event {
         struct {
             enum tidal_mouse_button button;
             enum tidal_mouse_kind kind;
-            uint32_t x, y;
+            uint32_t x, y; /* zero-based cells for widget routing */
+            /* Absolute zero-based pixels when available. Both cell
+             * dimensions are zero for a cell-only report. */
+            uint32_t pixel_x, pixel_y, cell_w, cell_h;
         } mouse;
         uint32_t focused;
         uint8_t byte;
@@ -50,12 +53,22 @@ static inline tidal_event tidal_decode_event(const uint32_t words[6]) {
         e.mouse.kind = (enum tidal_mouse_kind)cp;
         e.mouse.x = tidal_read_word(words + 4);
         e.mouse.y = tidal_read_word(words + 5);
+        e.mouse.pixel_x = e.mouse.pixel_y = e.mouse.cell_w = e.mouse.cell_h = 0;
         break;
     case TIDAL_FOCUS: e.focused = cp; break;
     case TIDAL_PASTE_BYTE: e.byte = (uint8_t)cp; break;
     default: break;
     }
     return e;
+}
+
+/* For TIDAL_MOUSE only. Fractional cell coordinates at the center of
+ * the reported pixel, falling back to the center of the reported cell. */
+static inline double tidal_mouse_center_x(const tidal_event *e) {
+    return e->mouse.cell_w ? (e->mouse.pixel_x + 0.5) / e->mouse.cell_w : e->mouse.x + 0.5;
+}
+static inline double tidal_mouse_center_y(const tidal_event *e) {
+    return e->mouse.cell_h ? (e->mouse.pixel_y + 0.5) / e->mouse.cell_h : e->mouse.y + 0.5;
 }
 
 enum tidal_action { TIDAL_IGNORE, TIDAL_REDRAW, TIDAL_QUIT, TIDAL_FAIL };
@@ -74,7 +87,7 @@ typedef struct tidal_program {
  * when the session has closed. Callbacks must return normally for cleanup. */
 static inline const char *tidal_run(const tidal_program *p, void *model) {
     if (!p || !p->draw || !p->update || p->images > TIDAL_IMAGES_KITTY ||
-        (p->images == TIDAL_IMAGES_KITTY && (p->flags || p->inline_rows)) ||
+        (p->images == TIDAL_IMAGES_KITTY && ((p->flags & TIDAL_CONTROLLING_TTY) || p->inline_rows)) ||
         (p->mouse && p->inline_rows))
         return "Invalid Tidal program or terminal options";
     tidal_app *app = tidal_app_open_ex(p->mouse, p->tick_ms, p->flags, p->inline_rows);
@@ -82,6 +95,7 @@ static inline const char *tidal_run(const tidal_program *p, void *model) {
 
     tidal_ctx *ctx = NULL;
     const char *error = NULL;
+    const uint32_t pixel_flags = TIDAL_MOUSE_PIXELS_AUTO | TIDAL_MOUSE_PIXELS_ZERO | TIDAL_MOUSE_PIXELS_ONE;
     uint32_t redraw = 0;
     for (;;) {
         uint32_t words[6];
@@ -109,7 +123,18 @@ static inline const char *tidal_run(const tidal_program *p, void *model) {
             break;
         }
         tidal_event e;
-        if (step == TIDAL_EVENT) e = tidal_decode_event(words);
+        if (step == TIDAL_EVENT) {
+            e = tidal_decode_event(words);
+            if (e.kind == TIDAL_MOUSE && (p->flags & pixel_flags)) {
+                uint32_t pixels[4];
+                if (tidal_app_mouse_pixels(app, pixels)) {
+                    e.mouse.pixel_x = tidal_read_word(pixels);
+                    e.mouse.pixel_y = tidal_read_word(pixels + 1);
+                    e.mouse.cell_w = tidal_read_word(pixels + 2);
+                    e.mouse.cell_h = tidal_read_word(pixels + 3);
+                }
+            }
+        }
         enum tidal_action action = p->update(model, (enum tidal_step)step, step == TIDAL_EVENT ? &e : NULL);
         if (action == TIDAL_QUIT) break;
         if (action == TIDAL_REDRAW) redraw = 1;

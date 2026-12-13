@@ -198,6 +198,7 @@ NATIVE_API(tidal_textarea_draw, U, Editor, Grid, Area, U, Colors);
 NATIVE_API(tidal_app_open, tidal_app *, U, U);
 NATIVE_API(tidal_app_open_ex, tidal_app *, U, U, U, U);
 NATIVE_API(tidal_app_next, U, tidal_app *, U, U [6]);
+NATIVE_API(tidal_app_mouse_pixels, U, tidal_app *, U [4]);
 VALUE(TIDAL_WAKE, 4);
 VALUE(TIDAL_IDLE, 5);
 VALUE(TIDAL_IMAGES_CELLS, 0);

@@ -557,6 +557,7 @@ comptime {
         @export(&nextStep, .{ .name = "tidal_app_next" });
         @export(&nextWithWaker, .{ .name = "tidal_app_next_with_waker" });
         @export(&pollStep, .{ .name = "tidal_app_poll" });
+        @export(&mousePixels, .{ .name = "tidal_app_mouse_pixels" });
         @export(&createWaker, .{ .name = "tidal_waker_create" });
         @export(&notifyWaker, .{ .name = "tidal_waker_notify" });
         @export(&destroyWaker, .{ .name = "tidal_waker_destroy" });
@@ -571,7 +572,15 @@ fn openApp(mouse: u32, tick_ms: u32) callconv(.c) ?*Session {
 }
 
 fn openAppOptions(mouse: u32, tick_ms: u32, flags: u32, inline_rows: u32) callconv(.c) ?*Session {
-    if (flags > 1 or inline_rows > 8192 or (inline_rows != 0 and mouse != 0)) return null;
+    if (inline_rows > 8192 or (inline_rows != 0 and mouse != 0)) return null;
+    if (flags & ~@as(u32, 0xf01) != 0 or (flags & 0xf00 != 0 and mouse == 0)) return null;
+    const pixels: @import("terminal.zig").MousePixels = switch (flags & 0xe00) {
+        0 => .off,
+        0x200 => .auto,
+        0x400 => .zero_based,
+        0x800 => .one_based,
+        else => return null,
+    };
     if (mouse > 1 or active_session.swap(true, .acquire)) return null;
     const session = allocator.create(Session) catch {
         active_session.store(false, .release);
@@ -580,7 +589,9 @@ fn openAppOptions(mouse: u32, tick_ms: u32, flags: u32, inline_rows: u32) callco
     session.* = Session.initOptions(.{
         .focus = true,
         .mouse = mouse == 1,
-        .controlling_tty = flags == 1,
+        .hover = flags & 0x100 != 0,
+        .mouse_pixels = pixels,
+        .controlling_tty = flags & 1 != 0,
         .inline_rows = @intCast(inline_rows),
     }, tick_ms) catch {
         allocator.destroy(session);
@@ -625,12 +636,16 @@ fn pollStep(handle: ?*Session, redraw: u32, out: ?*[6]u32, waker: ?*Waker, timeo
 
 fn sessionStep(handle: ?*Session, redraw: u32, out: ?*[6]u32, waker: ?*Waker, timeout_ms: ?u32) u32 {
     const session = handle orelse return failed;
+    session.mouse_pixel = null;
     const dst = out orelse return failed;
     if (redraw > 1) return failed;
     const step = (session.poll(redraw == 1, waker, timeout_ms) catch return failed) orelse return 5;
     const words: [6]u32 = switch (step) {
         .done => return 0,
-        .event => |e| eventWords(e),
+        .event => |e| blk: {
+            if (e == .mouse) session.mouse_pixel = e.mouse.pixel;
+            break :blk eventWords(e);
+        },
         .tick => return 2,
         .wake => return 4,
         .draw => |size| .{ @intCast(size.w), @intCast(size.h), 0, 0, 0, 0 },
@@ -639,6 +654,15 @@ fn sessionStep(handle: ?*Session, redraw: u32, out: ?*[6]u32, waker: ?*Waker, ti
     if (step == .event) return 1;
     advanceDraw();
     return 3;
+}
+
+fn mousePixels(handle: ?*Session, out: ?*[4]u32) callconv(.c) u32 {
+    const session = handle orelse return 0;
+    const pixel = session.mouse_pixel orelse return 0;
+    const dst = out orelse return 0;
+    for ([_]u32{ pixel.x, pixel.y, pixel.cell_w, pixel.cell_h }, 0..) |word, i|
+        dst[i] = std.mem.nativeToLittle(u32, word);
+    return 1;
 }
 
 fn appImages(handle: ?*Session, surface: ?*Context, protocol: u32) callconv(.c) u32 {
