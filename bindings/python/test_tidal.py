@@ -32,6 +32,45 @@ from tidal import (Action, App, Attr, Batch, Cell, Decoder, FocusEvent, ImageMet
 
 
 class TestTidal(unittest.TestCase):
+    def test_fitted_width_and_styled_labels(self):
+        with Tidal(8, 3) as ui:
+            self.assertEqual(ui.fitted_width("A海", 2), 1)
+            self.assertEqual(ui.fitted_width("e\u0301海".encode(), 3), 3)
+            self.assertEqual(ui.fitted_width("🇯🇵", 1), 0)
+            self.assertEqual(ui.fitted_width("", 0), 0)
+            with self.assertRaises(ValueError):
+                ui.fitted_width("a", -1)
+            ui.label(0, 0, 8, 1, "海", align="center", fg=0x123456, bg=7, attrs=Attr.BOLD)
+            ui.label(1, 1, 4, 1, "海海海", align="right")
+            ui.label(6, 2, 9, 1, b"abc")
+            self.assertEqual(ui.snapshot(), "   海   \n  海…   \n      a…")
+            self.assertEqual(ui.cell_at(3, 0), Cell("海", 2, 0x123456, 7, Attr.BOLD))
+
+    def test_form_controls_in_mono(self):
+        focus = Attr.BOLD | Attr.REVERSE
+        with Tidal(12, 5, mode="mono") as ui:
+            for y, attrs in enumerate((0, focus, focus | Attr.UNDERLINE, Attr.DIM)):
+                flags = dict(focused=y >= 1, pressed=y >= 2, disabled=y == 3, theme=Theme.DUSK)
+                ui.button(0, y, 4, 1, "OK", **flags)
+                ui.checkbox(4, y, 8, 2, "海", checked=y % 2 == 1, **flags)
+                self.assertEqual(ui.cell_at(1, y).attrs, attrs)
+                self.assertEqual(ui.cell_at(5, y).attrs, attrs)
+            ui.checkbox(0, 4, 1, 1, "tiny")
+            ui.checkbox(1, 4, 2, 1, "tiny", checked=True)
+            self.assertEqual(ui.snapshot(), " OK [ ] 海  \n OK [x] 海  \n" * 2 + "-x          ")
+            self.assertEqual(ui.cell_at(1, 3).fg, Theme.DUSK.muted)
+            self.assertIn(b"\x1b[0;1;4;7m OK ", ui.render())
+
+    def test_invalid_form_options_leave_cells_unchanged(self):
+        with Tidal(8, 1) as ui:
+            ui.text(0, 0, "original")
+            for draw, kwargs in ((ui.button, dict(pressed=1, disabled=True)),
+                                 (ui.checkbox, dict(checked=None)), (ui.checkbox, dict(disabled=1)),
+                                 (ui.label, dict(align="end")), (ui.label, dict(attrs=64))):
+                with self.assertRaises((TypeError, ValueError)):
+                    draw(0, 0, 8, 1, "change", **kwargs)
+                self.assertEqual(ui.snapshot(), "original")
+
     def test_snapshot(self):
         with Tidal(6, 2) as ui:
             ui.text(1, 0, "海e\u0301")
@@ -1707,16 +1746,22 @@ class TestCellImages(unittest.TestCase):
         cdll = ctypes.CDLL
 
         class Legacy:
+            has_field = False
+
             def __init__(self, path):
                 self.library = cdll(path)
 
             def __getattr__(self, name):
+                if name == "tidal_field_create" and not self.has_field:
+                    raise AttributeError(name)
                 if name in ("tidal_draw_rgb", "tidal_measure_image", "tidal_pixels_load_png_status",
                             "tidal_pixels_color_at",
                             "tidal_split_layout", "tidal_slider_init", "tidal_pane_project",
                             "tidal_cell_at", "tidal_text_cursor",
                             "tidal_set_text_cursor", "tidal_ansi_line", "tidal_ansi_width",
-                            "tidal_field_create", "tidal_find", "tidal_filter", "tidal_grid_create",
+                            "tidal_field_can_submit", "tidal_field_cancel_paste", "tidal_textarea_cancel_paste",
+                            "tidal_label_style", "tidal_checkbox", "tidal_button_ex", "tidal_fitted_width",
+                            "tidal_find", "tidal_filter", "tidal_grid_create",
                             "tidal_focus_invalidate", "tidal_picker_create_multi", "tidal_picker_checked",
                             "tidal_picker_is_checked", "tidal_picker_set_checked",
                             "tidal_textarea_revision", "tidal_textarea_modified",
@@ -1730,6 +1775,16 @@ class TestCellImages(unittest.TestCase):
             stack.enter_context(patch("tidal._load", tidal._load.__wrapped__))
             stack.enter_context(patch("tidal._load_pixels", tidal._load_pixels.__wrapped__))
             with Focus() as focus, Tidal(8, 1) as ui:
+                ui.button(0, 0, 8, 1, "old", focused=True)
+                self.assertEqual(ui.snapshot(), "  old   ")
+                with self.assertRaises(NotImplementedError):
+                    ui.button(0, 0, 8, 1, "new", pressed=True)
+                with self.assertRaises(NotImplementedError):
+                    ui.checkbox(0, 0, 8, 1, "new")
+                with self.assertRaises(NotImplementedError):
+                    ui.label(0, 0, 8, 1, "new")
+                with self.assertRaises(NotImplementedError):
+                    ui.fitted_width("new", 2)
                 focus.sync(ui, [Region(1, 0, 0, 8, 1)])
                 with self.assertRaisesRegex(NotImplementedError, "focus.invalidate"):
                     focus.invalidate()
@@ -1740,6 +1795,8 @@ class TestCellImages(unittest.TestCase):
                 MultiPicker(["one"])
             with TextArea("old") as editor:
                 editor.insert("!")
+                with self.assertRaises(NotImplementedError):
+                    editor.cancel_paste()
                 with self.assertRaisesRegex(NotImplementedError, "textarea.select"):
                     editor.select_bytes(0, 1)
                 with self.assertRaisesRegex(NotImplementedError, "textarea.selected"):
@@ -1783,6 +1840,13 @@ class TestCellImages(unittest.TestCase):
                     PaneMap((0, 0, 1, 1), 1, 1)
                 with self.assertRaisesRegex(RuntimeError, "Rebuild Tidal for field"):
                     Field()
+                Legacy.has_field = True
+                with Field("old") as field:
+                    with self.assertRaises(NotImplementedError):
+                        field.submission()
+                    with self.assertRaises(NotImplementedError):
+                        field.cancel_paste()
+                    self.assertEqual(field.text, "old")
                 with self.assertRaisesRegex(NotImplementedError, "Unicode filtering"):
                     FilterIndex()
                 with self.assertRaisesRegex(RuntimeError, "Rebuild Tidal for grid"):
@@ -3079,6 +3143,58 @@ class TestSearch(unittest.TestCase):
 
 
 class TestField(unittest.TestCase):
+    def test_submission_per_key_and_atomic_paste(self):
+        with Field("abc", max_bytes=4) as field:
+            packet = "海a".encode()
+            results = [field.handle(k) for k in Decoder().feed(packet)]
+            self.assertEqual(results, [FieldResult.REJECTED, FieldResult.EDITED])
+            self.assertEqual(field.submission(), "abca")
+            field.text = "abc"
+            paste, = Decoder().feed(b"\x1b[200~" + packet + b"\x1b[201~")
+            self.assertEqual(field.handle(paste), FieldResult.REJECTED)
+            self.assertIsNone(field.submission())
+            self.assertEqual(field.text, "abc")
+
+    def test_external_submission_checks_current_value(self):
+        with Field(max_bytes=4) as field:
+            self.assertTrue(field.can_submit)
+            self.assertEqual(field.submission(), "")
+            field.text = "海"
+            self.assertEqual(field.handle(PasteEvent(b"xy")), FieldResult.REJECTED)
+            self.assertFalse(field.can_submit)
+            self.assertIsNone(field.submission())
+            self.assertEqual(field.text, "海")
+            field.cancel_paste()
+            self.assertIsNone(field.submission())
+            self.assertEqual(field.insert("!"), FieldResult.EDITED)
+            self.assertEqual(field.submission(), "海!")
+        with self.assertRaises(RuntimeError):
+            field.submission()
+
+    def test_cancel_pending_native_paste(self):
+        with Field("old") as field, TextArea("old") as area:
+            area.insert("!")
+            for widget in (field, area):
+                widget.select_bytes(0, 2)
+                widget.cancel_paste()
+                # Python normally delivers a complete PasteEvent. Exercise an
+                # unfinished native stream directly, then a late end marker.
+                widget._dispatch(tidal._EVENT.pack(4, 0, 0, 0, 0, 0))
+                widget._dispatch(tidal._EVENT.pack(5, 0, ord("x"), 0, 0, 0))
+            self.assertFalse(field.state.rejected)
+            self.assertIsNone(field.submission())
+            before = area.state, area.revision
+            for widget in (field, area):
+                widget.cancel_paste()
+                widget._dispatch(tidal._EVENT.pack(6, 0, 0, 0, 0, 0))
+                self.assertEqual(widget.selected_text, "ol")
+            self.assertTrue(field.state.rejected)
+            self.assertFalse(field.can_submit)
+            self.assertEqual((area.state, area.revision), before)
+            self.assertEqual(area.text, "old!")
+            area.handle(KeyEvent("char", "z", ctrl=True))
+            self.assertEqual(area.text, "old")
+
     def test_word_keys_in_fields_pickers_and_drafts(self):
         for modifier in ("ctrl", "alt"):
             with Field("東京　大阪") as field, TextArea(field.text) as editor, Picker([field.text]) as picker:

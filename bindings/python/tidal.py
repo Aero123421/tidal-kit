@@ -69,6 +69,7 @@ _Fit = Literal["contain", "stretch", "cover"]
 _ImageMode = Literal["quadrants", "half", "mono"]
 _MousePixels = Literal["off", "auto", "zero_based", "one_based"]
 _Images = Literal["cells", "auto", "kitty"]
+_ALIGNMENTS = ("left", "center", "right")
 
 # Python 3.9 has no runtime Buffer ABC. Keep type hints introspectable
 # without importing typing_extensions in a standalone installation.
@@ -117,6 +118,12 @@ def _load(path):
         bind("set_mode", u, p, u)
     if hasattr(lib, "tidal_button"):
         bind("button", u, p, p, b, u, u, p)
+    if hasattr(lib, "tidal_button_ex"):
+        bind("button_ex", u, p, p, b, u, u, p)
+    if hasattr(lib, "tidal_checkbox"):
+        bind("checkbox", u, p, p, b, u, u, u, p)
+    if hasattr(lib, "tidal_label_style"):
+        bind("label_style", u, p, p, b, u, u, u, u, u)
     if hasattr(lib, "tidal_draw_rgb"):
         bind("draw_rgb", u, p, u, u, u, u, p, u, u, u, u, u, u)
     if hasattr(lib, "tidal_batch"):
@@ -132,6 +139,8 @@ def _load(path):
     bind("fill", None, p, u, u, u, u, u, u, u, u)
     bind("text", u, p, u, u, u, b, u, u, u, u)
     bind("width", u, b, u)
+    if hasattr(lib, "tidal_fitted_width"):
+        bind("fitted_width", u, b, u, u)
     bind("panel", None, p, u, u, u, u, u, u)
     bind("line", None, p, u, u, u, u, u)
     bind("progress", None, p, u, u, u, u, u, u)
@@ -510,6 +519,14 @@ class Tidal(_Owned):
         data = _encode(value)
         return self._lib.tidal_width(data, len(data)) if data else 0
 
+    def fitted_width(self, value: _Text, limit: int) -> int:
+        """Count cells in the longest whole-glyph prefix that fits, without an ellipsis."""
+        self._ctx
+        if not hasattr(self._lib, "tidal_fitted_width"):
+            raise NotImplementedError("Rebuild Tidal for fitted widths")
+        data = _encode(value)
+        return self._lib.tidal_fitted_width(data, len(data), _uint(limit, 0xFFFFFFFF))
+
     def resize(self, width: int, height: int) -> None:
         _size(width, height)
         ctx = self._ctx
@@ -604,16 +621,49 @@ class Tidal(_Owned):
         self._lib.tidal_panel(self._ctx, _uint(x), _uint(y), _uint(width),
                               _uint(height), _rgb(fg), _rgb(bg))
 
+    def label(self, x: int, y: int, width: int, height: int, label: _Text, *,
+              align: Literal["left", "center", "right"] = "left", fg: int = _FG,
+              bg: int = _BG, attrs: int = 0) -> None:
+        """Align one line on the first row, clipping at whole glyphs with an ellipsis."""
+        if not hasattr(self._lib, "tidal_label_style"):
+            raise NotImplementedError("Rebuild Tidal for styled labels")
+        if type(align) is not str or align not in _ALIGNMENTS:
+            raise ValueError("Expected 'left', 'center' or 'right'")
+        rect = (C.c_uint32 * 4)(*_area(self, x, y, width, height))
+        data = _encode(label)
+        if not self._lib.tidal_label_style(self._ctx, rect, data, len(data), _ALIGNMENTS.index(align),
+                                           _rgb(fg), _rgb(bg), _attrs(attrs)):
+            raise ValueError("Tidal rejected label")
+
     def button(self, x: int, y: int, width: int, height: int, label: _Text, *, focused: bool = False,
-               theme: Optional["Theme"] = None) -> None:
-        """Paint a centered button. Use Focus to route keyboard and pointer input."""
-        if not hasattr(self._lib, "tidal_button"):
-            raise RuntimeError("Rebuild Tidal for buttons")
+               pressed: bool = False, disabled: bool = False, theme: Optional["Theme"] = None) -> None:
+        """Paint a centered button. Disabled overrides pressed, which overrides focused."""
+        state = _button_state(focused, pressed, disabled)
+        draw = getattr(self._lib, "tidal_button_ex", None)
+        if draw is None:
+            if state > 1:
+                raise NotImplementedError("Rebuild Tidal for pressed and disabled buttons")
+            if not hasattr(self._lib, "tidal_button"):
+                raise RuntimeError("Rebuild Tidal for buttons")
+            draw = self._lib.tidal_button
         rect = (C.c_uint32 * 4)(*_area(self, x, y, width, height))
         data = _encode(label)
         colors = _colors(theme)
-        if not self._lib.tidal_button(self._ctx, rect, data, len(data), _flag(focused), colors):
+        if not draw(self._ctx, rect, data, len(data), state, colors):
             raise RuntimeError("Button drawing failed")
+
+    def checkbox(self, x: int, y: int, width: int, height: int, label: _Text, *, checked: bool = False,
+                 focused: bool = False, pressed: bool = False, disabled: bool = False,
+                 theme: Optional["Theme"] = None) -> None:
+        """Draw one row using button states. The caller owns the checked value and input."""
+        if not hasattr(self._lib, "tidal_checkbox"):
+            raise NotImplementedError("Rebuild Tidal for checkboxes")
+        state = _button_state(focused, pressed, disabled)
+        rect = (C.c_uint32 * 4)(*_area(self, x, y, width, height))
+        data = _encode(label)
+        colors = _colors(theme)
+        if not self._lib.tidal_checkbox(self._ctx, rect, data, len(data), _flag(checked), state, colors):
+            raise ValueError("Tidal rejected checkbox")
 
     def line(self, x0: int, y0: int, x1: int, y1: int, fg: int = _ACCENT) -> None:
         """Draw in Braille subpixels. Each cell is 2 wide by 4 high."""
@@ -2450,6 +2500,11 @@ def _flag(value):
     return int(value)
 
 
+def _button_state(focused, pressed, disabled):
+    focus, hold, inactive = _flag(focused), _flag(pressed), _flag(disabled)
+    return 3 if inactive else 2 if hold else focus
+
+
 def _event_words(event):
     if isinstance(event, FocusEvent):
         return _EVENT.pack(3, 0, _flag(event.focused), 0, 0, 0)
@@ -2582,7 +2637,10 @@ def _widget_api(lib, kind):
         bind("insert", u, p, b, u)
         bind("select", u, p, u, u, optional=True)
         bind("selected", u, p, p, u, optional=True)
-        if kind == "textarea":
+        bind("cancel_paste", None, p, optional=True)
+        if kind == "field":
+            bind("can_submit", u, p, optional=True)
+        else:
             bind("revision", C.c_uint64, p, optional=True)
             bind("modified", u, p, optional=True)
             bind("mark_saved", u, p, C.c_uint64, optional=True)
@@ -3555,6 +3613,10 @@ class FieldState:
 
 
 class _Editable(_Widget):
+    def cancel_paste(self) -> None:
+        """Abandon a pending native paste. A Field then rejects submission until corrected."""
+        self._api.cancel_paste(self._ctx)
+
     @property
     def selected_text(self) -> str:
         """The selection in document order, or an empty string at a caret."""
@@ -3604,6 +3666,15 @@ class Field(_Editable):
         if not self._api.state(self._ctx, words):
             raise RuntimeError("Cannot read field state")
         return FieldState(words[0], words[1], words[2], bool(words[3]))
+
+    @property
+    def can_submit(self) -> bool:
+        """Whether Enter could submit the current text, including an empty value."""
+        return bool(self._api.can_submit(self._ctx))
+
+    def submission(self) -> Optional[str]:
+        """Read the value for an external action, or None for a pending paste or rejection."""
+        return self.text if self.can_submit else None
 
     def insert(self, value: Union[str, bytes]) -> FieldResult:
         """Replace the selection in one operation. An empty insertion is ignored."""
@@ -4040,7 +4111,6 @@ class FilterIndex:
 _GridOrder = Literal["ascending", "descending"]
 _GridText = Union[str, bytes]
 _GRID_ORDERS: tuple[Optional[_GridOrder], ...] = (None, "ascending", "descending")
-_GRID_ALIGN = ("left", "center", "right")
 
 
 @dataclass(frozen=True)
@@ -4253,7 +4323,7 @@ class DataGrid(_Owned):
                 raise ValueError("Expected one alignment per grid column")
             try:
                 align = (C.c_uint32 * self._columns)(
-                    *(_GRID_ALIGN.index(alignments[i]) for i in range(self._columns)))
+                    *(_ALIGNMENTS.index(alignments[i]) for i in range(self._columns)))
             except ValueError:
                 raise ValueError("Expected 'left', 'center' or 'right' for each column") from None
         paint = align, _flag(focused), _colors(theme)

@@ -459,7 +459,7 @@ with Field() as query, Focus() as focus:
                 rows.handle(event)
         elif target == 2:
             rows.handle(event)
-        if target in (1, 2) and event == KeyEvent("enter") and not query.state.rejected:
+        if target in (1, 2) and event == KeyEvent("enter") and query.can_submit:
             i = rows.activation_index
             if i is not None:
                 opened.append(jobs[hits[i]][0])
@@ -471,11 +471,13 @@ with Field() as query, Focus() as focus:
         assert find(jobs[2][1], query.text) == (0, 3)
 ```
 
-- Use `rows.selected` to inspect the cursor and `rows.activation_index` for Enter or other actions. Also check `query.state.rejected`, even after focus moves to the results. Draw the list with zero height when hidden. An empty list, hidden viewport or failed draw gives no activation index.
+- Use `rows.selected` to inspect the cursor and `rows.activation_index` for Enter or other actions. Check `query.can_submit` at activation time, even after focus moves to the results. Draw the list with zero height when hidden. An empty list, hidden viewport or failed draw gives no activation index.
 - Call `set_length` on every filter or reorder, including same-size changes. Keyboard navigation and Enter still work before repaint in a previously visible list. Forward left presses to `rows.handle` even if the selection stays put. A click inside the list after a data change could target an old row, so it blocks activation until the next successful draw. Request that redraw even when `handle` returns `False`.
 - `Field(text="", max_bytes=512)` accepts 1–65,536 bytes of capacity. It draws one row with optional `placeholder` text. Route the entire `PasteEvent` to the focused field. `insert(value)` replaces the selection atomically. Assign `text` to replace the whole value. Read `state.cursor`, `state.selection_start` and `state.selection_end` as UTF-8 byte offsets.
 - Both `Field` and `TextArea` expose `selected_text`. To select the first case-insensitive match in a field, use `hit = find(field.text, query)`, then `field.select_bytes(*hit)` only when `hit is not None` and the text has not changed. This expands a match to whole display glyphs and CRLF. A single offset places the caret. Out-of-bounds offsets and offsets inside a UTF-8 code point raise `ValueError` without moving the selection.
-- Submit only on `FieldResult.SUBMITTED` (Enter). A truncated paste, overflow, malformed UTF-8, terminal control (including Tab and newlines) or directional override leaves the previous text intact. A rejected edit returns `REJECTED`, and failed assignment raises `ValueError`. Show a warning while `state.rejected` is true. Enter stays blocked until a successful edit, assignment or Esc (`CANCELLED`). Cursor movement returns `MOVED`. Forward `IGNORED` events such as Up/Down to the list.
+- On Enter, submit only on `FieldResult.SUBMITTED`. For a Save button or shortcut, read `value = field.submission()` and proceed only if `value is not None`. An empty string is valid. An unresolved rejection or pending native paste blocks both submission paths. Show a warning while `state.rejected` is true. A successful edit, assignment or Esc (`CANCELLED`) clears rejection. Cursor movement returns `MOVED`. Forward `IGNORED` events such as Up/Down to the list.
+- A truncated `PasteEvent`, overflow, malformed UTF-8, terminal control or directional override rejects the entire pasted edit. Failed assignment raises `ValueError`. Unbracketed input, including IME commits, arrives one key at a time. The decoder replaces malformed bytes with `�`. With one byte free, typing `海a` rejects `海` then accepts `a`, clearing the warning. If partial input matters, remember each `REJECTED` result until the user reviews the value.
+- `Field.cancel_paste()` rejects an unfinished native paste. `TextArea.cancel_paste()` abandons one without changing text, history or selection. Both are harmless when idle. Python delivers completed paste events, so these methods cannot cancel bytes still buffering in the decoder. Use `Focus.route` to prevent delivery to another control during a focus change.
 - `index.filter(query)` returns an independent `array('I')` of zero-based indices in source order, including duplicates. An empty query matches all rows. `len(index)` counts all labels. `append(label)` returns the new row number. Use `rebuild(labels)` after sorting or replacing records, or `clear()` to release the buffers. Keep the index on its creating thread. It needs no `close()`.
 - Both search functions take `str` or `bytes`. Queries must be valid UTF-8 up to 512 bytes. Labels can include NUL and newlines. A malformed byte breaks a match. The limit is 64 MiB per `find` label or per entire index, with up to 1,048,576 rows. `find` returns the first half-open byte range or `None`. Unicode 15 simple case folding matches `Kſ` with `ks` and `σ` with `ς`. It leaves `ß` distinct from `ss` and performs no normalization.
 
@@ -563,6 +565,23 @@ with Tidal(20, 4, mode="indexed") as ui, Picker(["Build", "Test"]) as jobs:
 
 The picker underlines its selection while the button has keyboard focus. In mono, underline and reverse video still distinguish selection from focus. `snapshot()` contains only text. Use `render()` to inspect the styled output. Presets are immutable. To customize one, use `dataclasses.replace(Theme.DUSK, accent=0xFFDB91)`.
 
+### Draw a form
+
+```python
+from tidal import Attr, Field, Tidal
+
+with Tidal(24, 3) as ui, Field("東京") as city:
+    ui.label(0, 0, 8, 1, "City", align="right", attrs=Attr.BOLD)
+    city.draw(ui, 9, 0, 15, 1)
+    ui.checkbox(0, 1, 24, 1, "Remember city", checked=True)
+    ui.button(0, 2, 24, 1, "Save", disabled=not city.can_submit)
+    assert ui.fitted_width("A海", 2) == 1
+```
+
+`label` aligns text on the first row with `align="left"`, `"center"` or `"right"`. It accepts `fg`, `bg` and `attrs`, and reserves space for an ellipsis when clipped. Use `ui.fitted_width(text, limit)` to measure how many cells `ui.text` can fill without splitting a glyph or adding an ellipsis.
+
+Buttons and checkboxes only paint. Set `disabled` on the matching `Region` too. Disabled takes priority over `pressed`, then `focused`. Pressed adds an underline even in mono. Keep the checkbox value in your model and toggle it when `focus.confirmed` matches its ID.
+
 ### Resize a pair of panes
 
 Keep one `Split` per divider. Call `layout((x, y, width, height), ...)` on every draw. It returns a `SplitLayout` of three absolute rectangles you can unpack directly into drawing calls. In this example Shift+Right widens the job list by five cells. A narrow window shows just the log. Widen the window again to restore the split.
@@ -611,10 +630,10 @@ with Focus(4) as focus, Tidal(40, 8) as ui:
     focus.sync(ui, controls)
     route = focus.route(KeyEvent("tab"))
     assert route.focused == clear.id
-    ui.button(*clear.area, "Clear", focused=focus.current == clear.id)
-
     focus.route(MouseEvent("left", "press", 2, 7))
     assert focus.pressed == clear.id and focus.confirmed is None
+    ui.button(*clear.area, "Clear", focused=focus.current == clear.id,
+              pressed=focus.pressed == clear.id)
     focus.route(MouseEvent("left", "release", 2, 7))
     assert focus.confirmed == clear.id
 
