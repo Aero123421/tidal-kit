@@ -97,6 +97,66 @@ export fn tidal_markdown(ctx: ?*Context, area: ?*const Rect, raw: ?[*]const u8, 
     }));
 }
 
+const charts = @import("charts.zig");
+const max_bars = 131072;
+const Bar = extern struct {
+    up: u32,
+    down: u32,
+    muted: u8,
+
+    fn read(value: Bar) charts.Bar {
+        return .{ .up = value.up, .down = value.down, .muted = value.muted != 0 };
+    }
+};
+const BarOptions = extern struct { selected: u32 = 0, logarithmic: u32 = 0, monochrome: u32 = 0 };
+const BarRange = extern struct { first: u32, end: u32 };
+const Plot = extern struct {
+    area: Rect,
+    count: u32,
+    columns: u32,
+    axis: u32,
+
+    // Foreign callers can supply arbitrary geometry. Bound all products
+    // used in Plot.at and Plot.band, including on 32-bit targets.
+    fn checked(self: Plot) ?charts.Plot {
+        const a = self.area;
+        if (self.count > max_bars) return null;
+        const plot = charts.Plot.init(.{ .x = a.x, .y = a.y, .w = a.w, .h = a.h }, self.count);
+        if (self.columns != plot.columns or self.columns == 0 or self.axis < a.y or self.axis >= a.y + a.h) return null;
+        return plot;
+    }
+};
+
+export fn tidal_diverging_bars(ctx: ?*Context, area: ?*const Rect, raw: ?[*]const Bar, count: u32, options: ?*const BarOptions, out: ?*Plot) u32 {
+    const c = canvas(ctx, area) orelse return 0;
+    const dest = out orelse return 0;
+    const opts = if (options) |o| o.* else BarOptions{};
+    if (count > max_bars or opts.selected > count or opts.logarithmic > 1 or opts.monochrome > 1) return 0;
+    const bars: []const Bar = if (count == 0) &.{} else (raw orelse return 0)[0..count];
+    for (bars) |b| if (b.muted > 1) return 0;
+    const plot = charts.divergingBarsFrom(c, bars, .{
+        .selected = if (opts.selected == 0) null else opts.selected - 1,
+        .scale = if (opts.logarithmic == 1) .logarithmic else .linear,
+        .monochrome = opts.monochrome == 1 or ctx.?.renderer.mode == .mono,
+    }, Bar.read);
+    dest.* = .{ .area = Rect.from(c), .count = count, .columns = @intCast(plot.columns), .axis = @intCast(plot.axis) };
+    return 1;
+}
+
+export fn tidal_plot_at(raw: ?*const Plot, x: u32, y: u32, out: ?*BarRange) u32 {
+    const plot = (raw orelse return 0).checked() orelse return 0;
+    const hit = plot.at(x, y) orelse return 0;
+    (out orelse return 0).* = .{ .first = @intCast(hit.first), .end = @intCast(hit.end) };
+    return 1;
+}
+
+export fn tidal_plot_band(raw: ?*const Plot, index: u32, out: ?*Rect) u32 {
+    const plot = (raw orelse return 0).checked() orelse return 0;
+    const b = plot.band(index) orelse return 0;
+    (out orelse return 0).* = .{ .x = @intCast(b.x), .y = @intCast(b.y), .w = @intCast(b.w), .h = @intCast(b.h) };
+    return 1;
+}
+
 const OwnedPicker = struct {
     arena: std.heap.ArenaAllocator,
     picker: Picker,
@@ -328,4 +388,37 @@ test "native layout clips the parent before partitioning and does not partially 
     try t.expectEqual(failed, tidal_markdown(&ctx, &area, null, 1, 0, null));
     try t.expectEqual(1, tidal_panel_title(&ctx, &area, "Pane", 4, null, &out[0]));
     try t.expectEqualDeep(Rect{ .x = 9, .y = 6, .w = 30, .h = 5 }, out[0]);
+}
+
+test "native bar chart validates input before drawing and rejects forged plot geometry" {
+    const t = std.testing;
+    var ctx = Context{ .renderer = try @import("renderer.zig").Renderer.init(t.allocator, 8, 6), .output = std.ArrayList(u8).init(t.allocator) };
+    defer ctx.renderer.deinit();
+    const r = Rect{ .x = 7, .y = 1, .w = failed, .h = failed };
+    var bars = [_]Bar{ .{ .up = failed, .down = 1, .muted = 0 }, .{ .up = failed, .down = 2, .muted = 0 } };
+    var plot: Plot = undefined;
+    try t.expectEqual(1, tidal_diverging_bars(&ctx, &r, &bars, 2, &.{ .selected = 2 }, &plot));
+    try t.expectEqual(1, plot.columns);
+    const saved = plot;
+    var hit: BarRange = undefined;
+    try t.expectEqual(1, tidal_plot_at(&plot, 7, 5, &hit));
+    try t.expectEqualDeep(BarRange{ .first = 0, .end = 2 }, hit);
+    try t.expectEqual(0, tidal_diverging_bars(&ctx, &r, &bars, 2, &.{ .selected = 3 }, &plot));
+    try t.expectEqual(0, tidal_diverging_bars(&ctx, &r, &bars, 2, &.{ .logarithmic = 2 }, &plot));
+    try t.expectEqual(0, tidal_diverging_bars(&ctx, &r, &bars, 2, &.{ .monochrome = 2 }, &plot));
+    bars[1].muted = 2;
+    try t.expectEqual(0, tidal_diverging_bars(&ctx, &r, &bars, 2, null, &plot));
+    try t.expectEqualDeep(saved, plot);
+    try t.expectEqual('◆', ctx.renderer.canvas().get(7, plot.axis).cp);
+    var band: Rect = undefined;
+    plot.columns = failed;
+    try t.expectEqual(0, tidal_plot_band(&plot, 1, &band));
+    plot = saved;
+    plot.area.w = failed;
+    try t.expectEqual(0, tidal_plot_at(&plot, 7, 5, &hit));
+    try t.expectEqual(0, tidal_plot_band(&plot, 0, &band));
+    ctx.renderer.setMode(.mono);
+    bars = .{ .{ .up = 0, .down = 8, .muted = 0 }, .{ .up = 0, .down = 1, .muted = 0 } };
+    try t.expectEqual(1, tidal_diverging_bars(&ctx, &.{ .x = 0, .y = 0, .w = 2, .h = 2 }, &bars, 2, null, &plot));
+    try t.expectEqual('▀', ctx.renderer.canvas().get(1, 1).cp);
 }

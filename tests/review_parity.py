@@ -1,4 +1,4 @@
-"""Compare Zig, Rust and Go command palette and diff snapshots without a terminal."""
+"""Compare Zig, Rust and Go command palette, diff and chart snapshots without a terminal."""
 import argparse
 import os
 from pathlib import Path
@@ -86,15 +86,30 @@ replace github.com/Aero123421/tidal-kit/bindings/go/v2 => ../sdk/bindings/go
 
 
 def compare(zig, rust, go):
+    # Each frame is its plain grid, NUL, the ANSI delta, NUL. Check
+    # emitted color as well as text, including incremental repaints.
+    chunks = zig.split(b"\0")
+    if len(chunks) != 2 * 18 + 1 or chunks[-1]:
+        raise AssertionError("Expected 18 text and ANSI frame pairs")
     for name, actual in (("Rust", rust), ("Go", go)):
-        if actual != zig:
-            for i, (a, b) in enumerate(zip(zig.split(b"\n"), actual.split(b"\n")), 1):
-                if a != b:
-                    raise AssertionError(f"row {i}: Zig {a!r}, {name} {b!r}")
-            raise AssertionError(f"{name} emitted {len(actual)} bytes, expected {len(zig)}")
+        if actual == zig:
+            continue
+        for i, (a, b) in enumerate(zip(chunks, actual.split(b"\0"))):
+            if a != b:
+                offset = next((j for j, (x, y) in enumerate(zip(a, b)) if x != y), min(len(a), len(b)))
+                kind = "ANSI" if i % 2 else "text"
+                raise AssertionError(
+                    f"{name} {kind} frame {i // 2 + 1}, byte {offset}: "
+                    f"Zig {a[offset:offset+64]!r}, {name} {b[offset:offset+64]!r}")
+        raise AssertionError(f"{name} emitted {len(actual)} bytes, expected {len(zig)}")
 
+    deltas = chunks[1::2]
+    if b"38;2;" not in deltas[-2] or b"48;2;" not in deltas[-2]:
+        raise AssertionError("Missing RGB foreground or background in the chart")
+    if not 0 < len(deltas[13]) < len(deltas[12]):
+        raise AssertionError("Switching sides should repaint only part of the Dusk pane")
     # Independently verify content so three identical empty frames cannot pass.
-    rows = zig.decode("utf-8").split("\n")
+    rows = b"".join(chunks[::2]).decode("utf-8").split("\n")
 
     def frame(height, *expected):
         lines = rows[:height]
@@ -126,6 +141,23 @@ def compare(zig, rust, go):
     if frame(10, "│", "café") != split:
         raise AssertionError("Resize changed the restored split view")
     frame(10, "Hunk 2/2", "> @@ -20 +21 @@")
+
+    for side in (0, 1):
+        paired = frame(10, "Hunk 1/2")[3].split("│")
+        if (len(paired) != 2 or "old 海" not in paired[0] or "new 👩‍💻" not in paired[1]
+                or not paired[side].startswith(">") or ">" in paired[1 - side]):
+            raise AssertionError(f"Pointer should mark only pane {side}: {paired!r}")
+    frame(10, "Hunk 2/2", "> @@ -20 +21 @@", "│")
+    unified = frame(10, "Hunk 1/2", "> @@ -1,2 +1,3 @@", "new 👩‍💻")
+    if any("│" in row for row in unified):
+        raise AssertionError("Dusk overview jump lost the narrow layout")
+
+    wide = frame(10, "█", "─")
+    if wide[6][5] != "◆" or wide[6][9] != "x" or wide[6][13] != "·":
+        raise AssertionError(f"Unexpected chart markers: {wide[6]!r}")
+    grouped = frame(10, "▀")
+    if grouped[5] != "◆x·":
+        raise AssertionError(f"Unexpected grouped axis: {grouped[5]!r}")
     if rows != [""]:
         raise AssertionError("Unexpected row count or missing final newline")
 
@@ -138,4 +170,4 @@ if __name__ == "__main__":
     args = cli.parse_args()
     with tempfile.TemporaryDirectory(prefix="tidal review ") as tmp:
         compare(*run_clients(args.prefix.resolve(), Path(tmp), args.static))
-    print("Zig, Rust and Go match across 12 command palette and diff frames")
+    print("Zig, Rust and Go match in text and RGB ANSI across 18 command palette, diff and chart frames")

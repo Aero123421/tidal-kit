@@ -52,6 +52,25 @@ int main(void) {
     CHECK(tidal_resize(ui, 20, 4) == 1);
     n = tidal_render(ui);
     CHECK(n != 0 && n != TIDAL_RENDER_ERROR);
+    {
+        const tidal_bar bars[] = {{10, 5, 0}, {0, 2, 0}, {1, 1, 1}, {0, 0, 0}};
+        const tidal_rect area = {17, 1, 10, 5};
+        const tidal_bar_options opts = {2, 1, 1};
+        tidal_plot plot;
+        tidal_rect band;
+        tidal_bar_range hit;
+        CHECK(!tidal_diverging_bars(ui, &area, NULL, 1, NULL, &plot));
+        CHECK(!tidal_diverging_bars(ui, &area, bars, 131073, NULL, &plot));
+        CHECK(tidal_diverging_bars(ui, &area, bars, 4, &opts, &plot));
+        CHECK(plot.columns == 3 && plot.count == 4 && plot.area.h == 3);
+        CHECK(tidal_plot_at(&plot, 17, plot.axis, &hit));
+        CHECK(!tidal_plot_at(&plot, 16, plot.axis, &hit));
+        CHECK(hit.first == 0 && hit.end == 2);
+        CHECK(tidal_plot_band(&plot, 1, &band) && band.x == 17 && band.w == 1);
+        CHECK(!tidal_plot_band(&plot, 4, &band));
+        CHECK(tidal_diverging_bars(ui, &area, NULL, 0, NULL, &plot));
+        CHECK(!plot.columns && !tidal_plot_at(&plot, 17, 2, &hit));
+    }
     CHECK(check_palette() == 0);
     CHECK(check_diff() == 0);
 done:
@@ -179,6 +198,10 @@ static int check_diff(void) {
     CHECK(!tidal_diff_set_split(diff, 2));
     CHECK(tidal_diff_event(diff, (uint32_t[6]){0}) == UINT32_MAX);
 
+    CHECK(!tidal_diff_select_at(diff, 4, 3));
+    CHECK(!tidal_diff_draw_dusk(diff, NULL, &area));
+    CHECK(!tidal_diff_draw_dusk(diff, ui, NULL));
+
     /* Select the addition in unified mode. The clipped width determines
      * whether it shares a display row with the preceding deletion. */
     CHECK(tidal_diff_set_split(diff, 1));
@@ -223,6 +246,20 @@ static int check_diff(void) {
     CHECK(tidal_diff_find(diff, (const uint8_t *)"EXTRA", 5, 0) == 1);
     tidal_diff_clear_match(diff);
     CHECK(tidal_diff_get_info(diff, &info) && info.selected == 5 && !info.offset);
+
+    CHECK(tidal_diff_draw_dusk(diff, ui, &area));
+    {
+        uint32_t n = tidal_render(ui);
+        CHECK(n && n < sizeof plain && tidal_output(ui));
+        memcpy(plain, tidal_output(ui), n);
+        plain[n] = 0;
+        CHECK(strstr(plain, "38;2;114;229;188")); /* Dusk addition */
+    }
+    CHECK(tidal_diff_select_at(diff, 5, 3));
+    CHECK(tidal_diff_get_info(diff, &info) && info.selected == 3);
+    CHECK(tidal_diff_select_at(diff, 60, 3));
+    CHECK(!tidal_diff_select_at(diff, area.w, 3));
+    CHECK(tidal_diff_get_info(diff, &info) && info.selected == 4);
 done:
     if (diff) tidal_diff_destroy(diff);
     if (ui) tidal_destroy(ui);

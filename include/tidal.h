@@ -145,6 +145,26 @@ uint32_t tidal_paragraph(tidal_ctx *ctx, const tidal_rect *area, const char *tex
 uint32_t tidal_markdown(tidal_ctx *ctx, const tidal_rect *area, const char *text, uint32_t len,
                         uint32_t first_row, const tidal_theme *theme);
 
+/* Diverging bars use unsigned magnitudes and Dusk colors. Supply 0..131072
+ * samples. Muted, logarithmic and monochrome must be 0 or 1. Pass NULL
+ * options for linear scaling with no selection. A monochrome renderer
+ * always uses monochrome glyphs. selected is the source
+ * index + 1, or 0 for none. Bars may be NULL when count is 0.
+ * The plot stores clipped geometry by value. axis is an absolute row
+ * when columns > 0. Redraw after resizing. All three functions return
+ * 1 on success, 0 for invalid input or a miss, leaving output unchanged. */
+typedef struct tidal_bar { uint32_t up, down; uint8_t muted; } tidal_bar;
+typedef struct tidal_bar_options { uint32_t selected, logarithmic, monochrome; } tidal_bar_options;
+typedef struct tidal_plot { tidal_rect area; uint32_t count, columns, axis; } tidal_plot;
+typedef struct tidal_bar_range { uint32_t first, end; } tidal_bar_range;
+uint32_t tidal_diverging_bars(tidal_ctx *ctx, const tidal_rect *area, const tidal_bar *bars,
+                              uint32_t count, const tidal_bar_options *options, tidal_plot *out);
+/* Absolute grid coordinates map to a zero-based half-open source range
+ * [first, end). band maps a zero-based source index to its full column,
+ * including the gap. Grouped samples share a band. */
+uint32_t tidal_plot_at(const tidal_plot *plot, uint32_t x, uint32_t y, tidal_bar_range *out);
+uint32_t tidal_plot_band(const tidal_plot *plot, uint32_t index, tidal_rect *out);
+
 /* An embeddable picker owns a copy of 0..131072 NUL-terminated UTF-8
  * labels packed into at most 16 MiB. A zero length means an empty list.
  * Use one thread at a time, destroy once. Query capacity is 1024 bytes.
@@ -216,6 +236,10 @@ uint32_t tidal_diff_set_split(tidal_diff *diff, uint32_t enabled);
  * selection resets the horizontal offset and highlight and returns 1.
  * Zero or an out-of-range row returns 0 without changing the view. */
 uint32_t tidal_diff_select_row(tidal_diff *diff, uint32_t selected);
+/* Use absolute zero-based grid coordinates after either draw call. Returns
+ * 1 for a row or Dusk overview hit (redraw), 0 before drawing or on a miss.
+ * In a split pair the right pane selects the addition. */
+uint32_t tidal_diff_select_at(tidal_diff *diff, uint32_t x, uint32_t y);
 /* Borrow a UTF-8 literal for this call. Search context and changed lines
  * after (backwards=0) or before (1) the selection, wrapping once, with
  * Unicode simple case folding. Returns 1 to select and highlight a hit,
@@ -228,6 +252,10 @@ void tidal_diff_clear_match(tidal_diff *diff);
 uint32_t tidal_diff_event(tidal_diff *diff, const uint32_t words[6]);
 uint32_t tidal_diff_draw(tidal_diff *diff, tidal_ctx *ctx, const tidal_rect *area,
                          const tidal_theme *theme);
+/* Paint syntax colors, inline changes and a hunk overview without changing
+ * the requested layout. Returns 1 on success, 0 on invalid arguments or
+ * failure to allocate the alignment index. */
+uint32_t tidal_diff_draw_dusk(tidal_diff *diff, tidal_ctx *ctx, const tidal_rect *area);
 uint32_t tidal_diff_get_info(const tidal_diff *diff, tidal_diff_info *out);
 
 /* Plain multiline UTF-8. max_bytes is 1..1048576. Tab, LF and CRLF are

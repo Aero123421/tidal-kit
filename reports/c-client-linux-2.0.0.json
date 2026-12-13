@@ -7,7 +7,7 @@
   "checks": [
     {
       "target": "linux-x64",
-      "abi_symbols": 101,
+      "abi_symbols": 106,
       "linked": [
         "abi",
         "grid",
@@ -15,9 +15,9 @@
       ],
       "execution": "native",
       "sha256": {
-        "include/tidal.h": "b15790b759a87d353a7d47672f9bb1ecdbebb7f3e1c3d944b28ac7e485cdf941",
+        "include/tidal.h": "10d37a52563653e4bdab95fbda82ec6fa537218a8b24acf669a6cfc7c2eb1aaf",
         "include/tidal_pixels.h": "27af48b75a7bc83a9d1ad2b20eff30b02e577b6788f0dd9b4046ef127d35b423",
-        "lib/libtidal.so": "fba26736b47b3d45e6e107277e1f6d923a7c5331294b199172ae23de728993d6",
+        "lib/libtidal.so": "67733ed920c570c308b1ffd38c4326bc0f0029004a74e7359d7b48412a8ae793",
         "lib/libtidal_pixels.so": "865c9f7e54d0b862015bb1a24c28c0f0b02051a4ab41c9ec6e8589a173b1e385"
       }
     }

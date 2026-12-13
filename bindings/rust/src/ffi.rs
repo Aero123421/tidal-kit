@@ -1,6 +1,6 @@
 //! Private declarations for the subset of include/tidal.h used by this crate.
 //! Use the matching library from this release (ABI 1 including snapshot).
-use super::{Rect, Theme};
+use super::{Bar, Plot, Rect, Theme};
 use std::ffi::c_void;
 
 #[repr(C)]
@@ -25,7 +25,31 @@ pub struct DiffInfo {
 
 pub type Context = *mut c_void;
 
+#[repr(C)]
+pub struct BarOptions {
+    pub selected: u32,
+    pub logarithmic: u32,
+    pub monochrome: u32,
+}
+
+#[repr(C)]
+#[derive(Default)]
+pub struct BarRange {
+    pub first: u32,
+    pub end: u32,
+}
+
 extern "C" {
+    pub fn tidal_diverging_bars(
+        ctx: Context,
+        area: *const Rect,
+        bars: *const Bar,
+        count: u32,
+        options: *const BarOptions,
+        out: *mut Plot,
+    ) -> u32;
+    pub fn tidal_plot_at(plot: *const Plot, x: u32, y: u32, out: *mut BarRange) -> u32;
+    pub fn tidal_plot_band(plot: *const Plot, index: u32, out: *mut Rect) -> u32;
     pub fn tidal_layout_split(
         ctx: Context,
         area: *const Rect,
@@ -105,6 +129,7 @@ extern "C" {
     pub fn tidal_diff_destroy(diff: Context);
     pub fn tidal_diff_set_split(diff: Context, enabled: u32) -> u32;
     pub fn tidal_diff_select_row(diff: Context, selected: u32) -> u32;
+    pub fn tidal_diff_select_at(diff: Context, x: u32, y: u32) -> u32;
     pub fn tidal_diff_find(diff: Context, query: *const u8, length: u32, backwards: u32) -> u32;
     pub fn tidal_diff_clear_match(diff: Context);
     pub fn tidal_diff_event(diff: Context, words: *const u32) -> u32;
@@ -114,6 +139,7 @@ extern "C" {
         area: *const Rect,
         theme: *const Theme,
     ) -> u32;
+    pub fn tidal_diff_draw_dusk(diff: Context, ctx: Context, area: *const Rect) -> u32;
     pub fn tidal_diff_get_info(diff: Context, out: *mut DiffInfo) -> u32;
     pub fn tidal_textarea_create(text: *const u8, len: u32, max_bytes: u32) -> Context;
     pub fn tidal_textarea_destroy(editor: Context);

@@ -43,11 +43,11 @@ The packaged Zig app and the statically linked Rust and Go examples ran on Linux
 
 | Compose | Short | 960 lines | 60 KiB on one line |
 | --- | ---: | ---: | ---: |
-| Zig | 66.06 / 187.48 | 83.00 / 198.98 | 63.13 / 155.81 |
-| Rust | 72.51 / 181.13 | 83.94 / 182.45 | 62.80 / 185.96 |
-| Go | 90.61 / 179.48 | 87.03 / 195.31 | 84.80 / 192.20 |
+| Zig | 70.29 / 171.09 | 82.77 / 149.15 | 66.78 / 133.81 |
+| Rust | 61.98 / 151.40 | 81.82 / 180.40 | 62.68 / 165.92 |
+| Go | 73.55 / 268.73 | 86.50 / 189.15 | 66.08 / 166.93 |
 
-Individual samples reached 1.21 ms on this host. The [complete report](../reports/typing-2.0.0.json) includes the p99 and maximum for each case. For actual text conversion and caret placement, see the separate [IME checks](IME.md).
+Individual samples reached 1.46 ms on this host. The [complete report](../reports/typing-2.0.0.json) includes the p99 and maximum for each case. For actual text conversion and caret placement, see the separate [IME checks](IME.md).
 
 ## How the editor handles long lines
 

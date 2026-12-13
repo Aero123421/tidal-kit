@@ -190,6 +190,11 @@ export fn tidal_diff_select_row(handle: ?*OwnedDiff, selected: u32) u32 {
     return @intFromBool(selected != 0 and self.view.selectRow(selected - 1));
 }
 
+export fn tidal_diff_select_at(handle: ?*OwnedDiff, x: u32, y: u32) u32 {
+    const self = handle orelse return 0;
+    return @intFromBool(self.view.selectAt(x, y));
+}
+
 export fn tidal_diff_find(handle: ?*OwnedDiff, raw: ?[*]const u8, len: u32, backwards: u32) u32 {
     const self = handle orelse return failed;
     if (backwards > 1) return failed;
@@ -210,6 +215,15 @@ export fn tidal_diff_event(handle: ?*OwnedDiff, raw: ?*const [6]u32) u32 {
 export fn tidal_diff_draw(handle: ?*OwnedDiff, ctx: ?*Context, area: ?*const Rect, colors: ?*const Theme) u32 {
     const self = handle orelse return 0;
     self.view.draw(native.canvas(ctx, area) orelse return 0, .{ .base = native.theme(colors) });
+    return 1;
+}
+
+export fn tidal_diff_draw_dusk(handle: ?*OwnedDiff, ctx: ?*Context, area: ?*const Rect) u32 {
+    const self = handle orelse return 0;
+    const canvas = native.canvas(ctx, area) orelse return 0;
+    // Inline edits need the cached alignment even in unified mode.
+    _ = self.patch.splitView() catch return 0;
+    self.view.draw(canvas, diff.Theme.dusk);
     return 1;
 }
 
@@ -320,6 +334,26 @@ test "owned patch preserves new-side selection through split and clipped draws" 
     try t.expectEqual(2, result.hunk);
     try t.expectEqual(4, result.selected);
     try t.expectEqual(0, tidal_diff_event(view, &words(1, 0, 'n')));
+}
+
+test "native Dusk aligns unified edits and only exposes the overview while drawn" {
+    const view = tidal_diff_create(patch_data, patch_data.len).?;
+    defer tidal_diff_destroy(view);
+    var ctx = Context{ .renderer = try @import("renderer.zig").Renderer.init(t.allocator, 100, 10), .output = std.ArrayList(u8).init(t.allocator) };
+    defer ctx.renderer.deinit();
+    const area = Rect{ .x = 5, .y = 1, .w = 90, .h = 8 };
+    try t.expectEqual(0, tidal_diff_select_at(null, 5, 3));
+    try t.expectEqual(0, tidal_diff_draw_dusk(null, &ctx, &area));
+    try t.expectEqual(1, tidal_diff_draw_dusk(view, &ctx, &area));
+    try t.expect(view.patch.alignment != null and !view.view.split_active);
+    const chart = view.view.overview_rect;
+    try t.expect(chart.w > 0);
+    const x: u32 = @intCast(chart.x + chart.w - 1);
+    const y: u32 = @intCast(chart.y);
+    try t.expectEqual(1, tidal_diff_select_at(view, x, y));
+    try t.expectEqual(3, view.view.selectedRow().?);
+    try t.expectEqual(1, tidal_diff_draw(view, &ctx, &area, null));
+    try t.expectEqual(0, tidal_diff_select_at(view, x, y));
 }
 
 test "native diff search borrows the query and rejects invalid calls without changing a hit" {

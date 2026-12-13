@@ -29,10 +29,14 @@ type widget interface {
 func main() {
 	screen := must(ui.New(1, 1))
 	defer screen.Close()
+	emit := func() {
+		fmt.Println(must(screen.Snapshot()))
+		fmt.Printf("\x00%s\x00", must(screen.Render()))
+	}
 	frame := func(v widget, w, h int) {
 		check(screen.Resize(w, h))
 		check(v.Draw(screen, screen.Area(), ui.DefaultTheme()))
-		fmt.Println(must(screen.Snapshot()))
+		emit()
 	}
 
 	palette := must(ui.NewCommandPalette([]ui.PaletteCommand{
@@ -115,5 +119,44 @@ func main() {
 	info = must(view.Info())
 	if info.Split || !info.HasSelection || info.Selected != 5 || !info.HasHunk || info.Hunk != 1 {
 		panic(info)
+	}
+	// Hit each side of a replacement, then the overview in both layouts.
+	check(view.SetSplit(true))
+	for _, click := range []struct{ width, x, y, row, hunk int }{
+		{84, 12, 3, 2, 0},
+		{84, 54, 3, 3, 0},
+		{84, 82, 0, 5, 1},
+		{71, 66, 0, 0, 0},
+	} {
+		check(screen.Resize(click.width, 10))
+		check(view.DrawDusk(screen, screen.Area()))
+		if !must(view.SelectAt(click.x, click.y)) {
+			panic(click)
+		}
+		check(view.DrawDusk(screen, screen.Area()))
+		info = must(view.Info())
+		if info.Split != (click.width >= 72) || !info.HasSelection || info.Selected != click.row || !info.HasHunk || info.Hunk != click.hunk {
+			panic(info)
+		}
+		emit()
+	}
+
+	bars := []ui.Bar{{Up: 10, Down: 5}, {Down: 2}, {Up: 1, Down: 1, Muted: true}, {}}
+	selected := 1
+	for _, width := range []int{16, 3} {
+		check(screen.Resize(width, 10))
+		grouped := width < len(bars)
+		plot := must(screen.DivergingBars(screen.Area(), bars, ui.BarOptions{
+			Selected: &selected, Logarithmic: grouped, Monochrome: grouped,
+		}))
+		band, ok := plot.Band(selected)
+		if !ok {
+			panic(plot)
+		}
+		first, end, ok := plot.At(band.X+band.Width-1, plot.Axis)
+		if !ok || end != 2 || (grouped && first != 0) || (!grouped && first != 1) {
+			panic(plot)
+		}
+		emit()
 	}
 }

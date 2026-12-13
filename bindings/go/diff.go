@@ -109,6 +109,20 @@ func (v *DiffView) SelectRow(row int) (bool, error) {
 	return C.tidal_diff_select_row(st.ptr, C.uint32_t(row)+1) == 1, nil
 }
 
+// SelectAt selects a row or Dusk overview group at absolute, zero-based grid
+// coordinates. Redraw on true. It returns false before drawing or on a miss.
+func (v *DiffView) SelectAt(x, y int) (bool, error) {
+	st, err := v.acquire()
+	if err != nil {
+		return false, err
+	}
+	defer st.mu.Unlock()
+	if x < 0 || y < 0 || x >= MaxAxis || y >= MaxAxis {
+		return false, nil
+	}
+	return C.tidal_diff_select_at(st.ptr, C.uint32_t(x), C.uint32_t(y)) == 1, nil
+}
+
 // Find selects and highlights the next (or previous if backwards) matching
 // context or changed line. It wraps once and uses Unicode simple case folding.
 // Redraw even on a miss, including an empty query, which clears the highlight
@@ -193,7 +207,17 @@ func (v *DiffView) Handle(e Event) (bool, error) {
 
 // Draw paints the patch into the clipped region and refits the viewport.
 func (v *DiffView) Draw(s *Surface, area Rect, theme Theme) error {
-	if !area.valid() || !theme.valid() {
+	return v.draw(s, area, &theme)
+}
+
+// DrawDusk paints syntax colors, inline edits and a hunk overview. The first
+// call builds the pairing index even when the layout is unified.
+func (v *DiffView) DrawDusk(s *Surface, area Rect) error {
+	return v.draw(s, area, nil)
+}
+
+func (v *DiffView) draw(s *Surface, area Rect, theme *Theme) error {
+	if !area.valid() || (theme != nil && !theme.valid()) {
 		return ErrRange
 	}
 	ds, err := v.acquire()
@@ -206,7 +230,14 @@ func (v *DiffView) Draw(s *Surface, area Rect, theme Theme) error {
 		return err
 	}
 	defer st.mu.Unlock()
-	r, t := area.native(), theme.native()
+	r := area.native()
+	if theme == nil {
+		if C.tidal_diff_draw_dusk(ds.ptr, st.ptr, &r) != 1 {
+			return ErrMemory
+		}
+		return nil
+	}
+	t := theme.native()
 	if C.tidal_diff_draw(ds.ptr, st.ptr, &r, &t) != 1 {
 		return ErrRange
 	}

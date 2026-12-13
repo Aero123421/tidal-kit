@@ -6,7 +6,7 @@
     "bindings/js/captures.js": "04797f248ddf5f819cb1ff95fc629f59844d4fe5a323566270c1a97396cf26b3",
     "bindings/js/image-worker.js": "e696adfecc3e9be59972a2eb98d7543cf2abab67f4552d643710da443e00fdab",
     "bindings/js/index.js": "4a7342d708d5a3dc34302dc0e8d0bba877c7271147735af17187b232c18d7ee9",
-    "bindings/js/tidal.wasm": "eeb2d0eaad40e1c5d26bfb600a2fba90d1832a267679366f925e2f68aebf4297",
+    "bindings/js/tidal.wasm": "6d67ca4d6f480ef703bd072c69a5f855db5d65cd897d0940d71450e6c6b4ced2",
     "bindings/js/pixel.wasm": "d7637012fe8115d39c147a995daf5dc835b01662cf9a8a47e599662021a5263a"
   },
   "node": "v24.22.3",
@@ -41,8 +41,8 @@
     "evictions": 59,
     "entries": 3,
     "cachedBytes": 506880,
-    "medianMs": 33.847,
-    "p95Ms": 73.9037
+    "medianMs": 18.7926,
+    "p95Ms": 51.0343
   },
   "pinned": {
     "decoded": 2,
@@ -50,7 +50,7 @@
     "evictions": 59,
     "entries": 3,
     "cachedBytes": 506880,
-    "medianMs": 1.3338,
-    "p95Ms": 6.1044
+    "medianMs": 0.9359,
+    "p95Ms": 1.8005
   }
 }

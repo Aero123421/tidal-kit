@@ -274,3 +274,51 @@ func TestPickerAliasesAndConcurrentClose(t *testing.T) {
 	}
 	check(t, empty.Close())
 }
+
+func TestDivergingBars(t *testing.T) {
+	s := surface(t)
+	area := Rect{X: 37, Y: 1, Width: 8, Height: 20}
+	bars := []Bar{{Up: 10, Down: 5}, {Down: 2}, {Up: 1, Down: 1, Muted: true}, {}}
+	i := 1
+	opts := BarOptions{Selected: &i, Logarithmic: true, Monochrome: true}
+	plot, err := s.DivergingBars(area, bars, opts)
+	check(t, err)
+	if plot.Area != (Rect{X: 37, Y: 1, Width: 3, Height: 7}) || plot.Columns != 3 || plot.Count != 4 || plot.Axis != 4 {
+		t.Fatal(plot)
+	}
+	if first, end, ok := plot.At(37, 4); !ok || first != 0 || end != 2 {
+		t.Fatal(first, end, ok)
+	}
+	if band, ok := plot.Band(1); !ok || band != (Rect{X: 37, Y: 1, Width: 1, Height: 7}) {
+		t.Fatal(band, ok)
+	}
+	if _, _, ok := plot.At(-1, 4); ok {
+		t.Fatal("negative coordinate")
+	}
+	if _, ok := plot.Band(4); ok {
+		t.Fatal("invalid source index")
+	}
+	text, err := s.Snapshot()
+	check(t, err)
+	if !strings.Contains(text, "◆x·") {
+		t.Fatal(text)
+	}
+	for _, bad := range []int{-1, 4} {
+		i = bad
+		if _, err := s.DivergingBars(area, bars, opts); err != ErrRange {
+			t.Fatal(err)
+		}
+	}
+	if _, err := s.DivergingBars(area, make([]Bar, 131073), BarOptions{}); err != ErrRange {
+		t.Fatal(err)
+	}
+	empty, err := s.DivergingBars(area, nil, BarOptions{})
+	check(t, err)
+	if _, _, ok := empty.At(37, 4); ok {
+		t.Fatal(empty)
+	}
+	check(t, s.Close())
+	if _, err := s.DivergingBars(area, nil, BarOptions{}); err != ErrClosed {
+		t.Fatal(err)
+	}
+}

@@ -14,7 +14,7 @@
     "bindings/js/tty-output.js": "7901456aca0f84d4b4319b1c355c27b359672a84561bcfbac31da96468d45437",
     "bindings/js/attachments.js": "5862db72ebb38e10acbe44a1851eacd7bed63e590d45cdf120b0948f1674ec39",
     "bindings/js/session.js": "af7eaed33d0e3048a07416e1644792bc057eb1ec7f80e3801780b91ff55b57b5",
-    "bindings/js/tidal.wasm": "eeb2d0eaad40e1c5d26bfb600a2fba90d1832a267679366f925e2f68aebf4297",
+    "bindings/js/tidal.wasm": "6d67ca4d6f480ef703bd072c69a5f855db5d65cd897d0940d71450e6c6b4ced2",
     "bindings/js/pixel.wasm": "d7637012fe8115d39c147a995daf5dc835b01662cf9a8a47e599662021a5263a",
     "examples/review/desktop.png": "d2c543222a16af4c8132ce573e60dfe24b441dff91e53c2f63087913f03572aa",
     "examples/review/mobile.png": "cc9af04a25a7f9bb9e3ab470b3b8006aa2d064a6be79c2927454fcd640514cf7"
@@ -26,9 +26,9 @@
       "maxFps": 30,
       "keys": 96,
       "replacements": 12,
-      "p50ms": 33.92,
-      "p95ms": 153.0,
-      "maxms": 177.95,
+      "p50ms": 33.75,
+      "p95ms": 146.79,
+      "maxms": 155.61,
       "ptyBytes": 8094511
     },
     {
@@ -37,10 +37,10 @@
       "maxFps": 30,
       "keys": 96,
       "replacements": 12,
-      "p50ms": 33.95,
-      "p95ms": 35.52,
-      "maxms": 37.31,
-      "ptyBytes": 1405002
+      "p50ms": 33.88,
+      "p95ms": 34.93,
+      "maxms": 45.06,
+      "ptyBytes": 1404864
     },
     {
       "round": 1,
@@ -48,10 +48,10 @@
       "maxFps": 120,
       "keys": 96,
       "replacements": 12,
-      "p50ms": 8.83,
-      "p95ms": 12.37,
-      "maxms": 15.51,
-      "ptyBytes": 1405328
+      "p50ms": 8.87,
+      "p95ms": 10.23,
+      "maxms": 53.02,
+      "ptyBytes": 1405289
     },
     {
       "round": 2,
@@ -59,10 +59,10 @@
       "maxFps": 30,
       "keys": 96,
       "replacements": 12,
-      "p50ms": 33.93,
-      "p95ms": 35.42,
-      "maxms": 44.45,
-      "ptyBytes": 1404956
+      "p50ms": 33.89,
+      "p95ms": 35.76,
+      "maxms": 58.44,
+      "ptyBytes": 1404910
     },
     {
       "round": 2,
@@ -70,10 +70,10 @@
       "maxFps": 120,
       "keys": 96,
       "replacements": 12,
-      "p50ms": 8.81,
-      "p95ms": 10.84,
-      "maxms": 13.16,
-      "ptyBytes": 1405367
+      "p50ms": 8.85,
+      "p95ms": 12.12,
+      "maxms": 28.78,
+      "ptyBytes": 1405250
     },
     {
       "round": 2,
@@ -81,9 +81,9 @@
       "maxFps": 30,
       "keys": 96,
       "replacements": 12,
-      "p50ms": 33.72,
-      "p95ms": 154.39,
-      "maxms": 171.45,
+      "p50ms": 33.85,
+      "p95ms": 143.32,
+      "maxms": 159.31,
       "ptyBytes": 8094649
     },
     {
@@ -92,10 +92,10 @@
       "maxFps": 120,
       "keys": 96,
       "replacements": 12,
-      "p50ms": 8.73,
-      "p95ms": 9.86,
-      "maxms": 12.57,
-      "ptyBytes": 1405328
+      "p50ms": 8.81,
+      "p95ms": 9.71,
+      "maxms": 11.57,
+      "ptyBytes": 1405289
     },
     {
       "round": 3,
@@ -103,9 +103,9 @@
       "maxFps": 30,
       "keys": 96,
       "replacements": 12,
-      "p50ms": 33.85,
-      "p95ms": 138.8,
-      "maxms": 153.9,
+      "p50ms": 33.82,
+      "p95ms": 142.99,
+      "maxms": 154.24,
       "ptyBytes": 8094603
     },
     {
@@ -114,10 +114,10 @@
       "maxFps": 30,
       "keys": 96,
       "replacements": 12,
-      "p50ms": 33.91,
-      "p95ms": 37.16,
-      "maxms": 115.97,
-      "ptyBytes": 1404956
+      "p50ms": 33.81,
+      "p95ms": 35.21,
+      "maxms": 54.73,
+      "ptyBytes": 1404910
     }
   ]
 }

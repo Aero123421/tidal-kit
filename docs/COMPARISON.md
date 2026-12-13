@@ -10,12 +10,12 @@ The values are median wall-clock microseconds per frame across eight trial means
 
 | 96 × 28 cells | Tidal Kit 2.0.0 JS/Wasm | @opentui/core 0.9.17 |
 | --- | ---: | ---: |
-| Redraw all visible rows | 33.28 | 136.81 |
-| Redraw and read back the grid | 61.64 | 162.45 |
-| Replace one row | 0.97 | 4.31 |
-| Replace one row and read back the grid | 14.23 | 58.24 |
+| Redraw all visible rows | 30.72 | 116.51 |
+| Redraw and read back the grid | 42.22 | 165.68 |
+| Replace one row | 0.80 | 4.17 |
+| Replace one row and read back the grid | 13.08 | 49.44 |
 
-On this host, the median was lower for Tidal in 4 of the 4 cases. One-row painting varied from 0.65 to 3.37 µs for Tidal and from 3.52 to 24.68 µs for OpenTUI. This run supports a conclusion about these four JS operations on one machine. For interactive performance, measure the actual app, layout, diff generation, transport and terminal. The comparison package is confined to [bench/compare](../bench/compare/) and is absent from the Tidal runtime.
+On this host, the median was lower for Tidal in 4 of the 4 cases. One-row painting varied from 0.67 to 4.27 µs for Tidal and from 3.75 to 5.94 µs for OpenTUI. This run supports a conclusion about these four JS operations on one machine. For interactive performance, measure the actual app, layout, diff generation, transport and terminal. The comparison package is confined to [bench/compare](../bench/compare/) and is absent from the Tidal runtime.
 
 ## Reproduce
 

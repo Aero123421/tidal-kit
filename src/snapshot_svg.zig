@@ -1,5 +1,5 @@
 //! Static, allocation-free SVG snapshots of a terminal Grid. Text uses
-//! local fonts. Panel borders and meters use exact cell geometry.
+//! local fonts. Panel borders, meters and pixel art use exact cell geometry.
 const std = @import("std");
 const core = @import("core.zig");
 const unicode = @import("unicode.zig");
@@ -9,6 +9,11 @@ const ch = 20;
 
 fn background(s: core.Style) core.Color {
     return (if (s.attrs.reverse) s.fg else s.bg) & 0xffffff;
+}
+
+fn foreground(s: core.Style) core.Color {
+    const fg = (if (s.attrs.reverse) s.bg else s.fg) & 0xffffff;
+    return if (s.attrs.dim) core.mix(fg, background(s), 0.5) else fg;
 }
 
 fn scalar(writer: anytype, cp: u21) !void {
@@ -68,8 +73,7 @@ fn shapes(writer: anytype, cells: []const core.Cell, border: bool, bold: bool) !
 fn run(writer: anytype, cells: []const core.Cell, x: usize, y: usize, k: Kind) !void {
     const s = cells[0].style;
     const a = s.attrs;
-    const fg = (if (a.reverse) s.bg else s.fg) & 0xffffff;
-    const color = if (a.dim) core.mix(fg, background(s), 0.5) else fg;
+    const color = foreground(s);
     const width = cells.len * cw;
     // A nested viewport clips font overhang without IDs or a defs table.
     try writer.print("<svg x=\"{d}\" y=\"{d}\" width=\"{d}\" height=\"20\" overflow=\"hidden\" color=\"#{x:0>6}\" fill=\"currentColor\">", .{ x * cw, y * ch, width, color });
@@ -102,6 +106,66 @@ fn blank(c: core.Cell) bool {
     return c.cp == ' ' and c.tail.a == 0 and !c.style.attrs.underline and !c.style.attrs.strike;
 }
 
+// Bit order matches image.zig: top left, top right, bottom left, bottom right.
+fn quadrants(c: core.Cell) u4 {
+    if (c.tail.wide or c.tail.a != 0) return 0;
+    return switch (c.cp) {
+        '▀' => 3,
+        '▄' => 12,
+        '▌' => 5,
+        '▐' => 10,
+        '█' => 15,
+        '▖'...'▟' => ([_]u4{ 4, 8, 1, 13, 9, 7, 11, 2, 6, 14 })[c.cp - '▖'],
+        else => 0,
+    };
+}
+
+// Keep the existing compact meter paths for rows of ordinary sparklines.
+fn hasPixels(row: []const core.Cell) bool {
+    for (row) |c| switch (c.cp) {
+        '▀', '▐', '▖'...'▟' => if (quadrants(c) != 0) return true,
+        else => {},
+    };
+    return false;
+}
+
+// Draw in the root coordinate system. Adjacent nested viewports can leave
+// hairline gaps when the browser scales the image to a fractional size.
+fn pixels(writer: anytype, row: []const core.Cell, y: usize) !void {
+    var x: usize = 0;
+    while (x < row.len) {
+        const cell = row[x];
+        const mask = quadrants(cell);
+        const start = x;
+        x += 1;
+        if (mask == 0) continue;
+        const color = foreground(cell.style);
+        if (color == background(cell.style)) continue;
+        const attrs = cell.style.attrs;
+        // A solid upper scanline often spans many different lower colors.
+        while (x < row.len and quadrants(row[x]) == mask and foreground(row[x].style) == color and
+            row[x].style.attrs.underline == attrs.underline and row[x].style.attrs.strike == attrs.strike) x += 1;
+        try writer.print("<path fill=\"#{x:0>6}\" d=\"", .{color});
+        const left = start * cw;
+        const right = x * cw;
+        for ([_]u4{ mask & 3, mask >> 2 }, 0..) |bits, half| {
+            const top = y * ch + half * (ch / 2);
+            switch (bits) {
+                0 => {},
+                1, 2 => {
+                    const offset: usize = if (bits == 1) 0 else cw / 2;
+                    for (start..x) |col| try writer.print("M{d} {d}h5v10h-5Z", .{ col * cw + offset, top });
+                },
+                3 => try writer.print("M{d} {d}H{d}v10H{0d}Z", .{ left, top, right }),
+                else => unreachable,
+            }
+        }
+        if (attrs.underline) try writer.print("M{d} {d}H{d}v1H{0d}Z", .{ left, y * ch + 17, right });
+        if (attrs.strike) try writer.print("M{d} {d}H{d}v1H{0d}Z", .{ left, y * ch + 10, right });
+        try writer.writeAll("\"/>\n");
+    }
+}
+
 /// Write a self-contained SVG at 10 × 20 pixels per column and row.
 /// Does not consume dirty spans. Use a buffered writer for file output.
 pub fn write(grid: *const core.Grid, writer: anytype) !void {
@@ -110,6 +174,8 @@ pub fn write(grid: *const core.Grid, writer: anytype) !void {
     try writer.print("<rect width=\"100%\" height=\"100%\" fill=\"#{x:0>6}\"/>\n", .{base});
     for (0..grid.h) |y| {
         const row = grid.cells[y * grid.w ..][0..grid.w];
+        const art = hasPixels(row);
+        if (art) try writer.writeAll("<g shape-rendering=\"crispEdges\">\n");
         var x: usize = 0;
         while (x < row.len) {
             const start = x;
@@ -117,18 +183,23 @@ pub fn write(grid: *const core.Grid, writer: anytype) !void {
             while (x < row.len and background(row[x].style) == bg) x += 1;
             if (bg != base) try writer.print("<rect x=\"{d}\" y=\"{d}\" width=\"{d}\" height=\"20\" fill=\"#{x:0>6}\"/>\n", .{ start * cw, y * ch, (x - start) * cw, bg });
         }
+        if (art) {
+            try pixels(writer, row, y);
+            try writer.writeAll("</g>\n");
+        }
         x = 0;
         while (x < row.len) {
             const start = x;
             const cell = row[x];
             x += 1;
-            if (cell.cp == 0 or blank(cell)) continue;
+            if (cell.cp == 0 or blank(cell) or (art and quadrants(cell) != 0)) continue;
             const k = kind(cell);
             // Isolate wide clusters so fallback fonts cannot shift adjacent text.
             if (k == .wide) {
                 if (x < row.len and row[x].cp == 0) x += 1;
             } else {
                 while (x < row.len and row[x].cp != 0 and cell.style.eql(row[x].style) and kind(row[x]) == k) : (x += 1) {
+                    if (art and quadrants(row[x]) != 0) break;
                     // Some HTML and SVG renderers collapse spaces. Give
                     // indented code and distant labels independent origins.
                     if (blank(row[x]) and x + 1 < row.len and blank(row[x + 1])) break;
@@ -230,4 +301,56 @@ test "SVG gives labels after a gap independent positions in inline HTML" {
         "x=\"130\" y=\"0\" width=\"120\"",
         ">Sort by name</text>",
     }) |part| try std.testing.expect(std.mem.indexOf(u8, bytes.items, part) != null);
+}
+
+test "SVG draws quadrant masks on the cell grid and clips adjacent wide text" {
+    const blocks = [_]u21{ ' ', '▘', '▝', '▀', '▖', '▌', '▞', '▛', '▗', '▚', '▐', '▜', '▄', '▙', '▟', '█' };
+    for (blocks, 0..) |cp, mask| try std.testing.expectEqual(mask, quadrants(.{ .cp = cp }));
+
+    var grid = try core.Grid.init(std.testing.allocator, 10, 1);
+    defer grid.deinit();
+    const clip = grid.canvas().view(.{ .x = 1, .y = 0, .w = 8, .h = 1 });
+    _ = clip.text(0, 0, "A▀海▄▐▚海", .{});
+    var buf: [2048]u8 = undefined;
+    var stream = std.io.fixedBufferStream(&buf);
+    try write(&grid, stream.writer());
+    const svg = stream.getWritten();
+    for ([_][]const u8{
+        "<g shape-rendering=\"crispEdges\">",
+        "M20 0H30v10H20Z",
+        "M50 10H60v10H50Z",
+        "M65 0h5v10h-5ZM65 10h5v10h-5Z",
+        "M70 0h5v10h-5ZM75 10h5v10h-5Z",
+        ">A</text>",
+        "x=\"30\" y=\"0\" width=\"20\" height=\"20\" overflow=\"hidden\"",
+    }) |part| try std.testing.expect(std.mem.indexOf(u8, svg, part) != null);
+    try std.testing.expectEqual(1, std.mem.count(u8, svg, "海"));
+    try std.testing.expectEqual(2, std.mem.count(u8, svg, "<text"));
+}
+
+test "SVG merges upper pixels across backgrounds and respects dim reversed decorations" {
+    var grid = try core.Grid.init(std.testing.allocator, 160, 2);
+    defer grid.deinit();
+    const c = grid.canvas();
+    c.fill(.{ .x = 0, .y = 0, .w = 160, .h = 1 }, '▀', .{ .fg = 0xabcdef });
+    c.put(49, 0, '▀', .{ .fg = 0xabcdef, .bg = 0x123456 });
+    _ = c.text(1, 1, "▀▀", .{
+        .fg = 0xff0000,
+        .bg = 0x0000ff,
+        .attrs = .{ .reverse = true, .dim = true, .underline = true, .strike = true },
+    });
+    c.put(3, 1, '▀', .{ .fg = 0x800080 });
+    var buf: [1024]u8 = undefined;
+    var stream = std.io.fixedBufferStream(&buf);
+    try write(&grid, stream.writer());
+    const svg = stream.getWritten();
+    for ([_][]const u8{
+        "x=\"490\" y=\"0\" width=\"10\" height=\"20\" fill=\"#123456\"",
+        "fill=\"#abcdef\" d=\"M0 0H1600v10H0Z\"",
+        "x=\"10\" y=\"20\" width=\"20\" height=\"20\" fill=\"#ff0000\"",
+        "fill=\"#800080\" d=\"M10 20H30v10H10ZM10 37H30v1H10ZM10 30H30v1H10Z\"",
+        "M30 20H40v10H30Z",
+    }) |part| try std.testing.expect(std.mem.indexOf(u8, svg, part) != null);
+    try std.testing.expectEqual(3, std.mem.count(u8, svg, "<path"));
+    try std.testing.expect(std.mem.indexOf(u8, svg, "<text") == null);
 }

@@ -43,6 +43,11 @@ func DefaultTheme() Theme {
 	return Theme{BG: 0x0b0e18, FG: 0xf2f1fc, Muted: 0x959fbc, Edge: 0x303a55, Accent: 0x69e1e5, Selected: 0x24223d}
 }
 
+// DuskTheme matches the Dusk diff pane and diverging bar charts.
+func DuskTheme() Theme {
+	return Theme{BG: 0x101321, FG: 0xe5e8f4, Muted: 0x9da8ca, Edge: 0x343e59, Accent: 0xffc18f, Selected: 0x252c45}
+}
+
 // HighContrastDark returns bright text and cyan focus on black.
 func HighContrastDark() Theme {
 	return Theme{BG: 0x000000, FG: 0xffffff, Muted: 0xbcd6ed, Edge: 0x626e79, Accent: 0x7cfff6, Selected: 0x101528}
@@ -422,4 +427,84 @@ func (p *Picker) Draw(s *Surface, area Rect, focused bool, theme Theme) error {
 		return ErrRange
 	}
 	return nil
+}
+
+// Bar holds unsigned magnitudes above and below a common axis.
+// A fully muted group carries an x on the axis.
+type Bar struct {
+	Up, Down uint32
+	Muted    bool
+}
+
+// BarOptions defaults to linear scaling with color and no selection.
+type BarOptions struct {
+	Selected    *int // optional zero-based source index, read only during the call
+	Logarithmic bool // scale both directions by log2(1 + value)
+	Monochrome  bool // use explicit directional glyphs for colorless terminals
+}
+
+// Plot stores clipped geometry by value. Draw again after resizing.
+type Plot struct {
+	Area           Rect
+	Count, Columns int
+	Axis           int // absolute row of the axis when Columns is nonzero
+}
+
+func (p Plot) native() (C.tidal_plot, bool) {
+	if !p.Area.valid() || !valid(p.Count, p.Columns, p.Axis) {
+		return C.tidal_plot{}, false
+	}
+	return C.tidal_plot{area: p.Area.native(), count: C.uint32_t(p.Count), columns: C.uint32_t(p.Columns), axis: C.uint32_t(p.Axis)}, true
+}
+
+// At returns the half-open source range [first, end) under absolute,
+// zero-based grid coordinates.
+func (p Plot) At(x, y int) (first, end int, ok bool) {
+	plot, validPlot := p.native()
+	var hit C.tidal_bar_range
+	if !validPlot || !valid(x, y) || C.tidal_plot_at(&plot, C.uint32_t(x), C.uint32_t(y), &hit) != 1 {
+		return 0, 0, false
+	}
+	return int(hit.first), int(hit.end), true
+}
+
+// Band returns the full hit target of a zero-based item, including the gap.
+func (p Plot) Band(index int) (Rect, bool) {
+	plot, ok := p.native()
+	var area C.tidal_rect
+	if !ok || !valid(index) || C.tidal_plot_band(&plot, C.uint32_t(index), &area) != 1 {
+		return Rect{}, false
+	}
+	return rectFrom(area), true
+}
+
+// DivergingBars draws up to 131072 paired magnitudes in Dusk colors. Adjacent
+// samples are grouped when the clipped area has too few columns.
+func (s *Surface) DivergingBars(area Rect, bars []Bar, options BarOptions) (Plot, error) {
+	if !area.valid() || len(bars) > 131072 {
+		return Plot{}, ErrRange
+	}
+	opts := C.tidal_bar_options{logarithmic: flag(options.Logarithmic), monochrome: flag(options.Monochrome)}
+	if options.Selected != nil {
+		i := *options.Selected
+		if i < 0 || i >= len(bars) {
+			return Plot{}, ErrRange
+		}
+		opts.selected = C.uint32_t(i + 1)
+	}
+	st, err := s.acquire()
+	if err != nil {
+		return Plot{}, err
+	}
+	defer st.mu.Unlock()
+	data := make([]C.tidal_bar, len(bars))
+	for i, b := range bars {
+		data[i] = C.tidal_bar{up: C.uint32_t(b.Up), down: C.uint32_t(b.Down), muted: C.uint8_t(flag(b.Muted))}
+	}
+	r := area.native()
+	var out C.tidal_plot
+	if C.tidal_diverging_bars(st.ptr, &r, unsafe.SliceData(data), C.uint32_t(len(data)), &opts, &out) != 1 {
+		return Plot{}, ErrRange
+	}
+	return Plot{Area: rectFrom(out.area), Count: int(out.count), Columns: int(out.columns), Axis: int(out.axis)}, nil
 }

@@ -86,6 +86,7 @@ pub const Picker = @import("picker.zig").Picker;
 pub const testing = @import("testing.zig");
 pub const view = @import("view.zig");
 pub const data = @import("data.zig");
+pub const charts = @import("charts.zig");
 pub const CommandPalette = @import("commands.zig").CommandPalette;
 pub const VirtualList = @import("virtual_list.zig");
 pub const diff = @import("diff.zig");
@@ -95,6 +96,7 @@ test {
     _ = stream;
     _ = view;
     _ = data;
+    _ = charts;
     _ = CommandPalette;
     _ = VirtualList;
     _ = @import("runtime.zig");

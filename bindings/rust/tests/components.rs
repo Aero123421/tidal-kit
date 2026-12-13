@@ -252,3 +252,30 @@ fn empty_malformed_and_oversized_patches() -> Result<()> {
     assert!(matches!(DiffView::new(&large), Err(Error::Diff)));
     Ok(())
 }
+
+#[test]
+fn patch_dusk_and_pointer_selection() -> Result<()> {
+    let patch = "--- a/n.rs\n+++ b/n.rs\n@@ -1 +1 @@\n-let n = 1;\n+let n = 2;\n";
+    let mut diff = DiffView::new(patch)?;
+    let mut ui = Tidal::new(90, 8)?;
+    let area = Rect::new(3, 1, 80, 6);
+    assert!(!diff.select_at(70, 3));
+    diff.draw_dusk(&mut ui, area)?;
+    assert!(!diff.info()?.split);
+    let frame = std::str::from_utf8(ui.render()?).unwrap();
+    assert!(frame.contains("38;2;199;171;255")); // Dusk keyword
+    assert!(diff.select_at(7, 4));
+    assert_eq!(diff.info()?.selected, Some(2));
+    diff.set_split(true)?;
+    diff.draw_dusk(&mut ui, area)?;
+    assert!(diff.select_at(7, 3));
+    assert_eq!(diff.info()?.selected, Some(1));
+    assert!(diff.select_at(70, 3));
+    assert!(!diff.select_at(83, 3));
+    assert!(!diff.select_at(7, 4));
+    assert_eq!(diff.info()?.selected, Some(2));
+    diff.draw(&mut ui, area, Theme::default())?;
+    assert!(diff.select_at(7, 3));
+    assert_eq!(diff.info()?.selected, Some(1));
+    Ok(())
+}

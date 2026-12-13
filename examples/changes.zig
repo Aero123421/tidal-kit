@@ -2,6 +2,7 @@
 const std = @import("std");
 const builtin = @import("builtin");
 const ui = @import("tidal");
+const chrome = @import("review/chrome.zig");
 
 const sample =
     \\diff --git a/src/prompt.zig b/src/prompt.zig
@@ -28,6 +29,17 @@ const Model = struct {
     view: ui.diff.View,
 
     pub fn event(self: *Model, ev: ui.input.Event) ui.app.Action {
+        if (ev == .mouse and ev.mouse.kind == .press) {
+            const m = ev.mouse;
+            switch (m.button) {
+                .left => return if (self.view.selectAt(m.x, m.y)) .redraw else .ignore,
+                .wheel_up, .wheel_down => {
+                    for (0..3) |_| _ = self.view.handle(.{ .key = .{ .code = if (m.button == .wheel_up) .up else .down } });
+                    return .redraw;
+                },
+                else => return .ignore,
+            }
+        }
         if (ev == .key) {
             const k = ev.key;
             if (k.code == .char and !k.mods.alt and !k.mods.ctrl and k.cp == 's') {
@@ -40,42 +52,59 @@ const Model = struct {
         return if (self.view.handle(ev)) .redraw else .ignore;
     }
 
-    pub fn draw(self: *Model, c: ui.Canvas, _: ui.app.Frame) void {
+    fn heading(self: *Model, c: ui.Canvas) void {
         const stats = self.view.patch.stats;
-        const theme = ui.widgets.Theme{};
+        const theme = chrome.theme;
+        const bg = chrome.rail;
+        c.clear(chrome.ink(theme.fg, bg));
+        const split = self.view.layout == .split;
+        const mode: []const u8 = if (split and c.w >= ui.diff.View.split_min_width)
+            "Split   Old │ New"
+        else if (split and c.w >= 54)
+            "Unified (narrow)"
+        else
+            "Unified";
+        const start: usize = @intFromBool(c.w > 1);
+        var x = start + c.text(start, 0, "Changes", chrome.bold(theme.accent, bg)) + 2;
+        var right = c.w -| 1;
+        if (x + ui.width(mode) <= right) {
+            right -= ui.width(mode);
+            if (split and c.w >= ui.diff.View.split_min_width) {
+                _ = c.text(right, 0, "Split", chrome.bold(theme.fg, bg));
+                _ = c.text(right + 8, 0, "Old", chrome.ink(chrome.palette.removed, bg));
+                c.put(right + 12, 0, '│', chrome.ink(theme.muted, bg));
+                _ = c.text(right + 14, 0, "New", chrome.ink(chrome.palette.added, bg));
+            } else _ = c.text(right, 0, mode, chrome.bold(theme.fg, bg));
+            right -|= 2;
+        }
+        const totals = chrome.Counts{ .added = stats.additions, .removed = stats.deletions };
+        const count = totals.width();
+        if (x + count > right) return;
+        totals.draw(chrome.part(c, x, count), bg);
+        x += count + 2;
+        var buf: [80]u8 = undefined;
+        const text = std.fmt.bufPrint(&buf, "{d} file{s}   {d} hunk{s}", .{
+            stats.files, if (stats.files == 1) "" else "s", stats.hunks, if (stats.hunks == 1) "" else "s",
+        }) catch unreachable;
+        if (x + text.len + 12 <= right) {
+            totals.bar(chrome.part(c, x, 10), bg);
+            x += 12;
+        }
+        if (x + text.len <= right) _ = c.text(x, 0, text, chrome.ink(0xb8c3dc, bg));
+    }
+
+    pub fn draw(self: *Model, c: ui.Canvas, frame: ui.app.Frame) void {
         const header: usize = @intFromBool(c.h >= 5);
         const footer: usize = @intFromBool(c.h >= 6);
-        if (header != 0) {
-            const bar = c.view(.{ .w = c.w, .h = 1 });
-            const style = ui.Style{ .fg = theme.bg, .bg = theme.accent, .attrs = .{ .bold = true } };
-            bar.clear(style);
-            const used = bar.print(0, 0, " Changes   +{d} -{d}   {d} file{s}   {d} hunk{s}", .{
-                stats.additions, stats.deletions,
-                stats.files,     if (stats.files == 1) "" else "s",
-                stats.hunks,     if (stats.hunks == 1) "" else "s",
-            }, style);
-            const narrow = "Unified (narrow)  ";
-            const mode: []const u8 = if (self.view.layout == .split and c.w >= ui.diff.View.split_min_width)
-                "Split   Old │ New  "
-            else if (self.view.layout == .split and c.w > used + ui.width(narrow))
-                narrow
-            else
-                "Unified  ";
-            if (c.w > used + ui.width(mode)) ui.widgets.label(bar, mode, .right, style);
-        }
-        self.view.draw(c.view(.{ .y = header, .w = c.w, .h = c.h - header - footer }), .{});
+        if (header != 0) self.heading(chrome.line(c, 0));
+        self.view.draw(c.view(.{ .y = header, .w = c.w, .h = c.h - header - footer }), chrome.palette);
         if (footer != 0) {
-            const bar = c.view(.{ .y = c.h - 1, .w = c.w, .h = 1 });
-            const style = ui.Style{ .fg = theme.fg, .bg = theme.selected };
-            bar.clear(style);
-            // Keep key and action together. The arrows occupy one cell each.
-            const hints = [_][]const u8{ "q quit", "s split", "n/p hunk", "j/k line", "←/→ pan", "0 reset", "PgUp/PgDn page", "g/G ends" };
-            var x: usize = @intFromBool(bar.w > hints[0].len);
-            for (hints) |hint| {
-                if (x + ui.width(hint) > bar.w) break;
-                x += bar.text(x, 0, hint, style) + 2;
-            }
-            if (bar.w < hints[0].len) bar.put(0, 0, 'q', style);
+            const bar = chrome.line(c, c.h - 1);
+            bar.clear(chrome.ink(chrome.theme.muted, chrome.rail));
+            chrome.hints(bar, &.{
+                .{ "q", "quit" },      .{ "s", "layout" }, .{ "n/p", "hunk" },       .{ "j/k", "line" },
+                .{ "←/→", "pan" }, .{ "0", "reset" },  .{ "PgUp/PgDn", "page" }, .{ "g/G", "ends" },
+            }, frame.mode == .mono);
         }
     }
 };
@@ -144,7 +173,8 @@ fn review() !void {
 
     const tty = builtin.os.tag == .linux or builtin.os.tag == .macos;
     if (output == .snapshot or output == .svg) {
-        var app = Model{ .view = if (split) try patch.splitView() else .{ .patch = &patch } };
+        var app = Model{ .view = try patch.splitView() };
+        if (!split) app.view.layout = .unified;
         var screen = try ui.testing.init(allocator, &app, cols, rows, .{});
         defer screen.deinit();
         _ = screen.step(0);
@@ -165,6 +195,7 @@ fn review() !void {
     if (!split) model.view.layout = .unified;
     try ui.run(allocator, &model, .{ .terminal = .{
         .controlling_tty = !stdin.isTty(),
+        .mouse = true,
         .standalone = true,
         .focus = true,
         .quit_during_output = true,
@@ -215,6 +246,14 @@ test "new-side selection survives switching layouts and resizing" {
     defer screen.deinit();
     _ = screen.step(0);
     try screen.expectContains("Split   Old │ New");
+    screen.click(76, 4);
+    try t.expectEqual(@as(?usize, 3), model.view.selectedRow());
+    screen.click(21, 4);
+    try t.expectEqual(@as(?usize, 2), model.view.selectedRow());
+    const chart = model.view.overview_rect;
+    screen.click(chart.x + chart.w - 1, chart.y);
+    try t.expectEqual(@as(?usize, patch.hunks[2].row), model.view.selectedRow());
+    screen.click(chart.x, chart.y);
     screen.feed("s");
     _ = screen.step(0);
     try screen.expectContains("Unified");

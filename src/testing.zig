@@ -4,9 +4,39 @@ const std = @import("std");
 const app = @import("app.zig");
 const input = @import("input.zig");
 const Grid = @import("core.zig").Grid;
+const Color = @import("core.zig").Color;
 const render = @import("renderer.zig");
 const runtime = @import("runtime.zig");
 const snapshot = @import("snapshot.zig");
+
+/// Ratio of relative luminance from 1 (identical) to 21 (black on
+/// white). Indexed mode uses the renderer's standard xterm mapping.
+/// Monochrome leaves both colors to the terminal, so returns null.
+pub fn contrastRatio(a: Color, b: Color, mode: render.Mode) ?f64 {
+    if (mode == .mono) return null;
+    const x = luminance(if (mode == .indexed) render.indexedColor(a).color else a);
+    const y = luminance(if (mode == .indexed) render.indexedColor(b).color else b);
+    return (@max(x, y) + 0.05) / (@min(x, y) + 0.05);
+}
+
+fn luminance(rgb: Color) f64 {
+    return 0.2126 * channel(@truncate(rgb >> 16)) +
+        0.7152 * channel(@truncate(rgb >> 8)) +
+        0.0722 * channel(@truncate(rgb));
+}
+
+fn channel(value: u8) f64 {
+    const x = @as(f64, @floatFromInt(value)) / 255;
+    return if (x <= 0.04045) x / 12.92 else std.math.pow(f64, (x + 0.055) / 1.055, 2.4);
+}
+
+test "contrast uses emitted colors, respects palette collisions and defers to monochrome" {
+    const t = std.testing;
+    try t.expectEqual(21, contrastRatio(0xffffff, 0, .rgb).?);
+    try t.expectEqual(1, contrastRatio(0x111111, 0x121212, .indexed).?);
+    try t.expect(contrastRatio(0x111111, 0x121212, .rgb).? > 1);
+    try t.expect(contrastRatio(0, 0xffffff, .mono) == null);
+}
 
 /// Defaults to RGB and motion enabled regardless of the host environment.
 pub fn init(allocator: std.mem.Allocator, model: anytype, width: usize, height: usize, options: app.Options) !Screen(@TypeOf(model)) {

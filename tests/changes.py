@@ -66,9 +66,9 @@ def check(binary):
         assert len(rows) == height and "Enter to continue" in rows[-3]
         assert "←/→ pan" in rows[-1] and all("…" not in row for row in rows)
         if width == 48:
-            assert "Unified" in rows[0] and "fn draw() void {  prompt.zig" in rows[8]
+            assert "Unified" in rows[0] and "fn draw() void {  src/prompt.zig" in rows[8]
 
-    hints = ("q quit", "s split", "n/p hunk", "j/k line", "←/→ pan", "0 reset", "PgUp/PgDn page", "g/G ends")
+    hints = ("q quit", "s layout", "n/p hunk", "j/k line", "←/→ pan", "0 reset", "PgUp/PgDn page", "g/G ends")
     # These labels and hunk headers use only single-cell glyphs.
     footers = ["q"] + ["  ".join(hints[:i]) for i in range(1, len(hints) + 1)]
     for width in (1, 5, 6, 7, 15, 44, 45, 48, 71, 72, 73, 79, 80, 95, 96, 97, 100, 101):

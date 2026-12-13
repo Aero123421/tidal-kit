@@ -1,6 +1,12 @@
 // Independent Rust consumer for review_parity.py.
 use tidal_kit::{Command, CommandPalette, CommandResult, DiffView, Parser, Result, Theme, Tidal};
 
+fn emit(screen: &mut Tidal) -> Result<()> {
+    println!("{}", screen.snapshot()?);
+    print!("\0{}\0", std::str::from_utf8(screen.render()?).unwrap());
+    Ok(())
+}
+
 fn main() -> Result<()> {
     let mut screen = Tidal::new(1, 1)?;
     let theme = Theme::default();
@@ -29,7 +35,7 @@ fn main() -> Result<()> {
         screen.resize(w, h)?;
         let area = screen.area();
         p.draw(&mut screen, area, theme)?;
-        println!("{}", screen.snapshot()?);
+        emit(&mut screen)?;
         Ok(())
     };
     assert_eq!(
@@ -61,7 +67,7 @@ fn main() -> Result<()> {
         screen.resize(w, h)?;
         let area = screen.area();
         view.draw(&mut screen, area, theme)?;
-        println!("{}", screen.snapshot()?);
+        emit(&mut screen)?;
         Ok(())
     };
     let info = view.info()?;
@@ -99,5 +105,58 @@ fn main() -> Result<()> {
         (info.split, info.selected, info.hunk),
         (false, Some(5), Some(1))
     );
+
+    // Hit each side of a replacement, then the overview in both layouts.
+    view.set_split(true)?;
+    for (width, x, y, row, hunk) in [
+        (84, 12, 3, 2, 0),
+        (84, 54, 3, 3, 0),
+        (84, 82, 0, 5, 1),
+        (71, 66, 0, 0, 0),
+    ] {
+        screen.resize(width, 10)?;
+        let area = screen.area();
+        view.draw_dusk(&mut screen, area)?;
+        assert!(view.select_at(x, y));
+        view.draw_dusk(&mut screen, area)?;
+        let info = view.info()?;
+        assert_eq!(info.split, width >= 72);
+        assert_eq!(info.selected, Some(row));
+        assert_eq!(info.hunk, Some(hunk));
+        emit(&mut screen)?;
+    }
+
+    use tidal_kit::{Bar, BarOptions};
+    let bars = [
+        Bar {
+            up: 10,
+            down: 5,
+            muted: false,
+        },
+        Bar {
+            down: 2,
+            ..Bar::default()
+        },
+        Bar {
+            up: 1,
+            down: 1,
+            muted: true,
+        },
+        Bar::default(),
+    ];
+    for width in [16, 3] {
+        screen.resize(width, 10)?;
+        let grouped = width < bars.len() as u32;
+        let opts = BarOptions {
+            selected: Some(1),
+            logarithmic: grouped,
+            monochrome: grouped,
+        };
+        let plot = screen.diverging_bars(screen.area(), &bars, opts)?;
+        let band = plot.band(1).unwrap();
+        let hit = plot.at(band.x + band.w - 1, plot.axis).unwrap();
+        assert_eq!(hit, if grouped { 0..2 } else { 1..2 });
+        emit(&mut screen)?;
+    }
     Ok(())
 }

@@ -41,7 +41,10 @@ use std::{
 };
 pub use testing::TestScreen;
 pub use virtual_list::VirtualList;
-pub use widgets::{Align, EditResult, PickResult, Picker, TextArea, TextAreaState, Theme, Track};
+pub use widgets::{
+    Align, Bar, BarOptions, EditResult, PickResult, Picker, Plot, TextArea, TextAreaState, Theme,
+    Track,
+};
 
 pub const MAX_TEXT_BYTES: usize = 1 << 20;
 pub const MAX_RECORDS: usize = 16384;
@@ -67,6 +70,7 @@ pub enum Error {
     Diff,
     InvalidLabels,
     InvalidLayout,
+    InvalidBars,
     TextArea,
 }
 impl fmt::Display for Error {
@@ -88,6 +92,7 @@ impl fmt::Display for Error {
             Self::TerminalIo => "terminal I/O or restoration failed",
             Self::InvalidTerminalOptions => "unsupported terminal mode or invalid inline size",
             Self::TextArea => "text area operation failed (check text and byte limit)",
+            Self::InvalidBars => "use up to 131,072 bars and select an existing index",
             Self::InvalidLayout => "use 1..64 tracks and percentages up to 100",
             Self::InvalidCommands => "invalid command fields or registry exceeds limits",
             Self::Diff => "diff operation failed (check unified patch format and limits)",

@@ -90,6 +90,13 @@ impl DiffView {
         unsafe { ffi::tidal_diff_select_row(self.handle.as_ptr(), row as u32 + 1) == 1 }
     }
 
+    /// Select a row or Dusk overview group at absolute, zero-based grid
+    /// coordinates. Redraw on true. Returns false before drawing or on a miss.
+    pub fn select_at(&mut self, x: u32, y: u32) -> bool {
+        // SAFETY: exclusive access to the live view and scalar coordinates.
+        unsafe { ffi::tidal_diff_select_at(self.handle.as_ptr(), x, y) == 1 }
+    }
+
     /// Select and highlight the next (or previous if `backwards`) matching
     /// context or changed line. Wraps once, using Unicode simple case folding.
     /// Redraw even on `Ok(false)` since a miss, including an empty query,
@@ -131,6 +138,13 @@ impl DiffView {
     pub fn draw(&mut self, ui: &mut Tidal, area: Rect, theme: Theme) -> Result<()> {
         // SAFETY: distinct, exclusive handles with borrowed geometry and colors.
         drawn(unsafe { ffi::tidal_diff_draw(self.handle.as_ptr(), ui.ctx.as_ptr(), &area, &theme) })
+    }
+
+    /// Paint syntax colors, inline edits and a hunk overview. The first
+    /// call builds the pairing index even when the layout is unified.
+    pub fn draw_dusk(&mut self, ui: &mut Tidal, area: Rect) -> Result<()> {
+        // SAFETY: distinct, exclusive handles and geometry borrowed for this call.
+        drawn(unsafe { ffi::tidal_diff_draw_dusk(self.handle.as_ptr(), ui.ctx.as_ptr(), &area) })
     }
 
     /// Read the current status. Empty patches have no selected row or hunk.

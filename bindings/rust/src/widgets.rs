@@ -42,6 +42,16 @@ pub struct Theme {
     pub selected: u32,
 }
 impl Theme {
+    /// Match the Dusk diff pane and diverging bar charts.
+    pub const DUSK: Self = Self {
+        bg: 0x101321,
+        fg: 0xe5e8f4,
+        muted: 0x9da8ca,
+        edge: 0x343e59,
+        accent: 0xffc18f,
+        selected: 0x252c45,
+    };
+
     /// Bright text and cyan focus on black. See the SDK accessibility guide.
     pub const HIGH_CONTRAST_DARK: Self = Self {
         bg: 0x000000,
@@ -515,5 +525,91 @@ impl TextArea {
                 &theme,
             )
         })
+    }
+}
+
+/// Unsigned magnitudes above and below a common axis. A fully muted group
+/// carries an x on the axis.
+#[repr(C)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct Bar {
+    pub up: u32,
+    pub down: u32,
+    pub muted: bool,
+}
+
+/// Default to a linear scale with color and no selection.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct BarOptions {
+    /// Zero-based index in the source slice.
+    pub selected: Option<usize>,
+    /// Scale both directions by log2(1 + value).
+    pub logarithmic: bool,
+    /// Use explicit directional glyphs for colorless terminals.
+    pub monochrome: bool,
+}
+
+/// Geometry of the last draw, independent of the input and screen.
+/// Draw again after resizing.
+#[repr(C)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct Plot {
+    pub area: Rect,
+    pub count: u32,
+    pub columns: u32,
+    /// Absolute row of the axis when columns is nonzero.
+    pub axis: u32,
+}
+
+impl Plot {
+    /// Half-open source range at absolute, zero-based grid coordinates.
+    pub fn at(&self, x: u32, y: u32) -> Option<std::ops::Range<usize>> {
+        let mut hit = ffi::BarRange::default();
+        // SAFETY: a borrowed value and a distinct writable output record.
+        let ok = unsafe { ffi::tidal_plot_at(self, x, y, &mut hit) };
+        (ok == 1).then_some(hit.first as usize..hit.end as usize)
+    }
+
+    /// Full hit target of a zero-based source item, including the trailing gap.
+    pub fn band(&self, index: usize) -> Option<Rect> {
+        let index = u32::try_from(index).ok()?;
+        let mut area = Rect::default();
+        // SAFETY: a borrowed value and a distinct writable rectangle.
+        let ok = unsafe { ffi::tidal_plot_band(self, index, &mut area) };
+        (ok == 1).then_some(area)
+    }
+}
+
+impl Tidal {
+    /// Draw up to 131,072 paired magnitudes with Dusk colors. Adjacent
+    /// samples are grouped when the clipped area has too few columns.
+    pub fn diverging_bars(
+        &mut self,
+        area: Rect,
+        bars: &[Bar],
+        options: BarOptions,
+    ) -> Result<Plot> {
+        if bars.len() > 131_072 || options.selected.is_some_and(|i| i >= bars.len()) {
+            return Err(Error::InvalidBars);
+        }
+        let opts = ffi::BarOptions {
+            selected: options.selected.map_or(0, |i| i as u32 + 1),
+            logarithmic: options.logarithmic.into(),
+            monochrome: options.monochrome.into(),
+        };
+        let mut plot = Plot::default();
+        // SAFETY: repr(C) bars use a one-byte bool matching uint8_t. Inputs
+        // are borrowed only for the call and the count fits u32.
+        drawn(unsafe {
+            ffi::tidal_diverging_bars(
+                self.ctx.as_ptr(),
+                &area,
+                bars.as_ptr(),
+                bars.len() as u32,
+                &opts,
+                &mut plot,
+            )
+        })?;
+        Ok(plot)
     }
 }

@@ -171,6 +171,51 @@ pub const Renderer = struct {
         return stats;
     }
 };
+
+const cube = [_]u8{ 0, 95, 135, 175, 215, 255 };
+
+inline fn squaredDifference(a: u32, b: u32) u32 {
+    const delta = @as(i32, @intCast(a)) - @as(i32, @intCast(b));
+    return @intCast(delta * delta);
+}
+
+// Squared distance separates by channel. Cache the closest cube coordinate
+// and its error for each byte so the renderer only compares two candidates.
+const cubeLookup = blk: {
+    @setEvalBranchQuota(4096);
+    var table: [256]struct { index: u8, level: u8, err: u16 } = undefined;
+    var i: u8 = 0;
+    for (&table, 0..) |*entry, value| {
+        const v: u32 = @intCast(value);
+        if (i + 1 < cube.len and 2 * v > @as(u32, cube[i]) + cube[i + 1]) i += 1;
+        entry.* = .{ .index = i, .level = cube[i], .err = @intCast(squaredDifference(v, cube[i])) };
+    }
+    break :blk table;
+};
+
+/// Nearest standard xterm color in squared sRGB distance. Skip the sixteen
+/// user-configurable entries and break ties in favor of the lowest index.
+pub fn indexedColor(rgb: core.Color) struct { index: u8, color: core.Color } {
+    const r = rgb >> 16 & 255;
+    const g = rgb >> 8 & 255;
+    const b = rgb & 255;
+    const red = cubeLookup[r];
+    const green = cubeLookup[g];
+    const blue = cubeLookup[b];
+    const cube_err = @as(u32, red.err) + green.err + blue.err;
+
+    // The closest gray is the mean rounded to 8 + 10*k. Work with the
+    // channel sum so 39 (mean 13) still rounds down to the first gray.
+    const k: u32 = @min(23, ((r + g + b) -| 10) / 30);
+    const gray = 8 + 10 * k;
+    const gray_err = squaredDifference(r, gray) + squaredDifference(g, gray) + squaredDifference(b, gray);
+    if (gray_err < cube_err) return .{ .index = @intCast(232 + k), .color = gray * 0x010101 };
+    return .{
+        .index = 16 + 36 * red.index + 6 * green.index + blue.index,
+        .color = @as(u32, red.level) << 16 | @as(u32, green.level) << 8 | blue.level,
+    };
+}
+
 // Per glyph: CUP (12), SGR (<56), UTF-8 (40), reset (4) and final CUP (12).
 const Buffer = struct {
     data: [8192]u8 = undefined,
@@ -216,19 +261,16 @@ const Buffer = struct {
         b.n += n;
     }
     fn rgb(b: *Buffer, c: u32, mode: Mode) void {
-        const red = c >> 16 & 255;
-        const green = c >> 8 & 255;
-        const blue = c & 255;
         if (mode == .indexed) {
             b.str("5;");
-            b.num(16 + 36 * ((red + 25) / 51) + 6 * ((green + 25) / 51) + (blue + 25) / 51);
+            b.num(indexedColor(c).index);
         } else {
             b.str("2;");
-            b.num(red);
+            b.num(c >> 16 & 255);
             b.byte(';');
-            b.num(green);
+            b.num(c >> 8 & 255);
             b.byte(';');
-            b.num(blue);
+            b.num(c & 255);
         }
     }
     fn sgr(b: *Buffer, s: core.Style, prev: ?core.Style, mode: Mode) void {
@@ -517,4 +559,50 @@ test "long emoji format atomically and re-anchor following text after a tone edi
     _ = try r.present(out.writer());
     try check(std.mem.indexOf(u8, out.getWritten(), new ++ "\x1b[1;243Habcd") != null);
     try check((try r.present(out.writer())).bytes == 0);
+}
+
+test "indexed SGR uses the neutral ramp for dark backgrounds and ignores upper bits" {
+    var buf: Buffer = .{};
+    buf.sgr(.{ .fg = 0xff101321, .bg = 0x1b2138 }, null, .indexed);
+    try std.testing.expectEqualStrings("\x1b[0;38;5;233;48;5;235m", buf.data[0..buf.n]);
+}
+
+test "indexed colors match a full xterm palette search including ties" {
+    const Reference = struct {
+        fn palette(index: u32) u32 {
+            if (index >= 232) return (8 + (index - 232) * 10) * 0x010101;
+            const levels = [_]u32{ 0, 95, 135, 175, 215, 255 };
+            const n = index - 16;
+            return levels[n / 36] << 16 | levels[n / 6 % 6] << 8 | levels[n % 6];
+        }
+
+        fn verify(rgb: u32) !void {
+            var best: u32 = 16;
+            var distance: u32 = std.math.maxInt(u32);
+            for (16..256) |i| {
+                const color = palette(@intCast(i));
+                var sum: u32 = 0;
+                inline for (.{ 0, 8, 16 }) |shift| {
+                    const a: i32 = @intCast(rgb >> shift & 255);
+                    const b: i32 = @intCast(color >> shift & 255);
+                    sum += @intCast((a - b) * (a - b));
+                }
+                if (sum < distance) {
+                    best = @intCast(i);
+                    distance = sum;
+                }
+            }
+            const actual = indexedColor(rgb);
+            try std.testing.expectEqual(best, actual.index);
+            try std.testing.expectEqual(palette(best), actual.color);
+        }
+    };
+    for (16..256) |i| try Reference.verify(Reference.palette(@intCast(i)));
+    for (0..256) |i| try Reference.verify(@as(u32, @intCast(i)) * 0x010101);
+    const edges = [_]u32{ 0, 47, 48, 115, 116, 155, 156, 195, 196, 235, 236, 255 };
+    for (edges) |r| for (edges) |g| for (edges) |b| {
+        try Reference.verify(r << 16 | g << 8 | b);
+    };
+    var prng = std.Random.DefaultPrng.init(0);
+    for (0..1024) |_| try Reference.verify(prng.random().int(u24));
 }

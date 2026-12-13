@@ -5,6 +5,8 @@ const widgets = @import("widgets.zig");
 const input = @import("input.zig");
 const uni = @import("unicode.zig");
 const LineQuery = @import("casefold.zig").LineQuery;
+const tokens = @import("code_tokens.zig");
+const spans = @import("diff_spans.zig");
 const Text = []const u8;
 
 pub const Limits = struct {
@@ -23,6 +25,23 @@ pub const Stats = struct {
 pub const Hunk = struct {
     row: usize,
     path: Text,
+    // Prefix sums let the overview combine thousands of hunks in O(columns).
+    additions_before: usize = 0,
+    deletions_before: usize = 0,
+    // Compact panes only fold spaces shared by every nonempty source row.
+    common_spaces: usize = std.math.maxInt(usize),
+    widest: usize = 0,
+
+    fn include(self: *Hunk, row: Row) void {
+        self.widest = @max(self.widest, row.width);
+        if (row.text.len == 0 or self.common_spaces == 0) return;
+        const rest = std.mem.trimLeft(u8, row.text, " ");
+        var i = row.text.len - rest.len;
+        // A combining mark can belong to the last space. Leave that glyph
+        // intact, and never fold a change consisting only of whitespace.
+        if (i > 0 and uni.next(row.text[i - 1 ..]).?.len > 1) i -= 1;
+        self.common_spaces = if (rest.len == 0) 0 else @min(self.common_spaces, i);
+    }
 };
 
 // Resume no more than one block before the requested display column.
@@ -209,7 +228,12 @@ pub const Patch = struct {
                 first = false;
                 row.kind = .header;
                 row.hunk = hunks.items.len;
-                try hunks.append(.{ .row = rows.items.len, .path = path });
+                try hunks.append(.{
+                    .row = rows.items.len,
+                    .path = path,
+                    .additions_before = stats.additions,
+                    .deletions_before = stats.deletions,
+                });
                 stats.hunks += 1;
             } else {
                 if (starts(line, "diff ")) {
@@ -226,7 +250,10 @@ pub const Patch = struct {
                 continue;
             }
             if (rows.items.len >= limits.max_rows) return error.TooManyRows;
-            if (row.kind != .header and row.kind != .note) try row.measure(&stops);
+            if (row.kind != .header and row.kind != .note) {
+                try row.measure(&stops);
+                hunks.items[row.hunk].include(row);
+            }
             try rows.append(row);
         }
         if (old.left != 0 or new.left != 0) return error.IncompleteHunk;
@@ -243,6 +270,14 @@ pub const Patch = struct {
             .stats = stats,
             .digits = @intCast(std.fmt.count("{d}", .{largest})),
         };
+    }
+
+    // The prefix at index hunks.len is the total for the patch.
+    fn tally(self: *const Patch, first: usize, end: usize) [2]usize {
+        const start = self.hunks[first];
+        const removed = if (end == self.hunks.len) self.stats.deletions else self.hunks[end].deletions_before;
+        const added = if (end == self.hunks.len) self.stats.additions else self.hunks[end].additions_before;
+        return .{ removed - start.deletions_before, added - start.additions_before };
     }
 
     /// Index side-by-side alignment once, shared by views borrowing this
@@ -336,10 +371,53 @@ const Range = struct {
     }
 };
 
+/// Opt-in line-local syntax colors. Unknown paths keep ordinary text.
+pub const CodeColors = struct {
+    keyword: core.Color = 0xc7abff,
+    number: core.Color = 0xffaa8e,
+    string: core.Color = 0xffd597,
+    comment: core.Color = 0x99a9c7,
+    function: core.Color = 0x89d5f6,
+    type_name: core.Color = 0x8ed8d2,
+    operator: core.Color = 0xb0b8d3,
+
+    fn foreground(self: CodeColors, kind: tokens.Kind, normal: core.Color) core.Color {
+        return switch (kind) {
+            .keyword, .builtin => self.keyword,
+            .number => self.number,
+            .string => self.string,
+            .comment => self.comment,
+            .function, .key => self.function,
+            .type_name => self.type_name,
+            .operator => self.operator,
+            .plain => normal,
+        };
+    }
+};
+
 pub const Theme = struct {
     base: widgets.Theme = .{},
     added: core.Color = 0x86e5ad,
     removed: core.Color = 0xff9b98,
+    code: ?CodeColors = null,
+    /// Emphasize edits within paired lines. Requires a splitView index,
+    /// even if the current layout is unified.
+    inline_changes: bool = false,
+    /// Draw a clickable chart of deletions and additions in the heading.
+    overview: bool = false,
+    /// In narrow panes, use one number column and fold shared leading
+    /// spaces on overflowing hunks. A vertical guide marks the fold.
+    compact: bool = false,
+
+    pub const dusk = Theme{
+        .base = widgets.Theme.dusk,
+        .added = 0x72e5bc,
+        .removed = 0xff9195,
+        .code = .{},
+        .inline_changes = true,
+        .overview = true,
+        .compact = true,
+    };
 };
 
 pub const Layout = enum { unified, split };
@@ -364,6 +442,11 @@ pub const View = struct {
     viewport_width: usize = 0,
     available: usize = 0,
     measured_first: ?usize = null,
+    /// Absolute grid coordinates recorded by draw, empty when hidden.
+    overview_rect: core.Rect = .{},
+    body_rect: core.Rect = .{},
+    title_visible: bool = false,
+    compact: bool = false,
 
     fn count(self: *const View) usize {
         return if (self.split_active) self.patch.alignment.?.count else self.patch.rows.len;
@@ -405,6 +488,7 @@ pub const View = struct {
     }
 
     pub fn clearMatch(self: *View) void {
+        if (self.match != null) self.measured_first = null;
         self.match = null;
     }
 
@@ -434,6 +518,16 @@ pub const View = struct {
         return @min(self.count(), self.selection.first +| self.page);
     }
 
+    fn folded(self: *const View, row: Row) usize {
+        if (!self.compact or self.available > 56) return 0;
+        const h = self.patch.hunks[row.hunk];
+        if (h.widest <= self.available or h.common_spaces < 4) return 0;
+        if (self.match) |hit| {
+            if (self.patch.rows[hit.row].hunk == row.hunk and hit.start < h.common_spaces) return 0;
+        }
+        return h.common_spaces;
+    }
+
     fn fitOffset(self: *View) void {
         // On an even canvas the right pane gets the spare column. Context
         // appears on both sides, so it must fit the narrower pane.
@@ -444,15 +538,17 @@ pub const View = struct {
             const pair = self.pairAt(index);
             const row = self.patch.rows[pair.first];
             const capacity = if (row.kind == .added) right else left;
-            overflow = @max(overflow, row.width -| capacity);
-            if (pair.added != Pair.none) overflow = @max(overflow, self.patch.rows[pair.added].width -| right);
+            const indent = self.folded(row);
+            overflow = @max(overflow, row.width -| indent -| capacity);
+            if (pair.added != Pair.none) overflow = @max(overflow, self.patch.rows[pair.added].width -| indent -| right);
         }
         self.max_offset = overflow;
         if (self.match) |hit| {
             const row = self.patch.rows[hit.row];
             const capacity = if (row.kind == .added) right else left;
             const margin = (capacity -| (hit.end - hit.start)) / 2;
-            self.offset = if (hit.end <= capacity) 0 else @min(hit.start -| margin, row.width -| capacity);
+            const indent = self.folded(row);
+            self.offset = if (hit.end - indent <= capacity) 0 else @min(hit.start - indent -| margin, row.width -| indent -| capacity);
         }
         self.offset = @min(self.offset, self.max_offset);
         self.measured_first = self.selection.first;
@@ -466,7 +562,7 @@ pub const View = struct {
         const pane_width = if (split) (width - 1) / 2 else width;
         const lead: usize = if (width >= 5) 2 else 0;
         const d = self.patch.digits;
-        const two = !split and width >= lead + 2 * d + 12;
+        const two = !split and (!self.compact or width >= 60) and width >= lead + 2 * d + 12;
         const one = width >= lead + d + 7;
         const gutter_width = if (two) 2 * (d + 1) else if (one) d + 1 else 0;
         const sign_width: usize = if (width >= 4) 2 else 1;
@@ -507,7 +603,7 @@ pub const View = struct {
         } else key.code;
         // Navigation and a pan can arrive in one input batch. Refit just
         // the new visible window before using its horizontal limit.
-        if ((code == .left or code == .right) and self.measured_first != null) {
+        if ((code == .left or code == .right) and self.viewport_width != 0) {
             sel.fit(self.count(), self.page);
             if (sel.first != self.measured_first) self.fitOffset();
         }
@@ -545,14 +641,78 @@ pub const View = struct {
         return moved;
     }
 
+    /// Select the line under a pointer, or jump to the first hunk in an
+    /// overview column. Coordinates are absolute, like input.Mouse. The
+    /// host decides whether a press or drag belongs to this view.
+    pub fn selectAt(self: *View, x: usize, y: usize) bool {
+        const chart = self.overview_rect;
+        if (y == chart.y and x >= chart.x and x - chart.x < chart.w) {
+            const i = (x - chart.x) / 3 * self.patch.hunks.len / (chart.w / 3);
+            const row = self.patch.hunks[i].row;
+            self.focus(row, null);
+            self.selection.first = self.selection.index;
+            self.selection.fit(self.count(), self.page);
+            return true;
+        }
+        const body = self.body_rect;
+        if (x < body.x or x - body.x >= body.w or y < body.y or y - body.y >= body.h) return false;
+        const index = self.selection.first + (y - body.y);
+        if (index >= self.count()) return false;
+        const pair = self.pairAt(index);
+        self.selection.index = index;
+        self.prefer_added = pair.added != Pair.none and x - body.x > (body.w - 1) / 2;
+        self.clearMatch();
+        return true;
+    }
+
+    // Two bars per group, deletions on the left and additions on the right.
+    // A group covers a contiguous, nonempty range even when the hunk count
+    // is not a multiple of the chart width. No source rows are visited.
+    fn drawChart(self: *View, c: core.Canvas, active: usize, theme: Theme) usize {
+        const patch = self.patch;
+        const n = patch.hunks.len;
+        const groups: usize = @min(n, 16, (c.w -| 34) / 4);
+        if (groups < 2) return 0;
+        const width = groups * 3;
+        const start = c.w - 1 - width;
+        self.overview_rect = .{ .x = c.ox + start, .y = c.oy, .w = width, .h = 1 };
+        var counts: [16][2]usize = undefined;
+        var peak: usize = 1;
+        for (0..groups) |i| {
+            counts[i] = patch.tally(i * n / groups, (i + 1) * n / groups);
+            peak = @max(peak, counts[i][0], counts[i][1]);
+        }
+        for (counts[0..groups], 0..) |pair, i| {
+            const x = start + i * 3;
+            const selected = active >= i * n / groups and active < (i + 1) * n / groups;
+            const bg = if (selected) core.mix(theme.base.selected, theme.base.accent, 0.2) else theme.base.selected;
+            if (selected) c.put(x, 0, '›', .{ .fg = theme.base.accent, .bg = bg, .attrs = .{ .bold = true } });
+            for (pair, 0..) |value, j| {
+                const color = if (j == 0) theme.removed else theme.added;
+                // Square-root scale keeps small edits legible beside a large insertion.
+                const ratio = @as(f64, @floatFromInt(value)) / @as(f64, @floatFromInt(peak));
+                const level: u21 = @intFromFloat(@ceil(@sqrt(ratio) * 8));
+                c.put(x + j + 1, 0, if (level == 0) ' ' else '▁' + level - 1, .{
+                    .bg = bg,
+                    .fg = if (selected) color else core.mix(color, bg, 0.20),
+                });
+            }
+        }
+        return width + 2;
+    }
+
     /// Refit on every frame, including when the parent changes the viewport.
     pub fn draw(self: *View, canvas: core.Canvas, theme: Theme) void {
         const patch = self.patch;
         const base = theme.base;
         canvas.clear(base.normal());
+        self.overview_rect = .{};
+        self.body_rect = .{};
         const title: usize = @intFromBool(canvas.h >= 3);
+        self.title_visible = title != 0;
         self.page = @max(1, canvas.h - title);
         self.viewport_width = canvas.w;
+        self.compact = theme.compact;
         _ = self.reflow();
         self.selection.fit(self.count(), self.page);
         if (canvas.w == 0 or canvas.h == 0) return;
@@ -560,6 +720,7 @@ pub const View = struct {
             widgets.label(canvas, "No changes", .left, base.normal());
             return;
         }
+        self.body_rect = .{ .x = canvas.ox, .y = canvas.oy + title, .w = canvas.w, .h = canvas.h - title };
         const first = self.selection.first;
         const split = self.split_active;
         const columns = self.fitColumns();
@@ -571,28 +732,69 @@ pub const View = struct {
             var x: usize = 0;
             if (self.offset != 0) x += canvas.print(x, 0, "+{d} cols  ", .{self.offset}, style);
             if (canvas.w - x >= 24) x += canvas.print(x, 0, " Hunk {d}/{d}  ", .{ h + 1, patch.hunks.len }, style);
-            widgets.label(canvas.view(.{ .x = x, .w = canvas.w - x, .h = 1 }), patch.hunks[h].path, .left, style);
+            const reserve = if (theme.overview) self.drawChart(canvas, h, theme) else 0;
+            const space = canvas.view(.{ .x = x, .w = canvas.w -| x -| reserve, .h = 1 });
+            const path = patch.hunks[h].path;
+            if (theme.code != null) {
+                // A long Git context can consume the whole unified header.
+                // Keep the path in the title unless it has room below too.
+                const header_index = patch.hunks[h].row;
+                const named_below = patch.stats.files > 1 and self.position(header_index) >= first and
+                    (split or patch.rows[header_index].text.len <= canvas.w -| 12);
+                const counts = patch.tally(h, h + 1);
+                const size = std.fmt.count("+{d} -{d}", .{ counts[1], counts[0] });
+                const show_stats = space.w >= size and ((named_below and canvas.w >= 40) or space.w >= size + 30);
+                if (show_stats) {
+                    const at = if (named_below) 0 else space.w - size - 1;
+                    const plus = space.print(at, 0, "+{d}", .{counts[1]}, .{ .fg = theme.added, .bg = base.selected });
+                    _ = space.print(at + plus + 1, 0, "-{d}", .{counts[0]}, .{ .fg = theme.removed, .bg = base.selected });
+                }
+                if (!named_below or !show_stats) {
+                    widgets.pathLabel(space.view(.{ .w = if (show_stats) space.w - size - 3 else space.w, .h = 1 }), path, .{ .fg = base.muted, .bg = base.selected }, style);
+                }
+            } else widgets.label(space, path, .left, style);
         }
         for (first..self.end(), 0..) |index, y| {
             const c = canvas.view(.{ .y = y + title, .w = canvas.w, .h = 1 });
             const pair = self.pairAt(index);
             const row = patch.rows[pair.first];
             const active = index == self.selection.index;
+            const edits = if (theme.inline_changes and (row.kind == .removed or row.kind == .added))
+                self.inlineEdits(pair.first)
+            else
+                spans.Result{};
+            const changes = if (row.kind == .added) edits.new.slice() else edits.old.slice();
             if (split and row.kind != .note) {
                 const left = c.view(.{ .w = pane_width, .h = 1 });
                 const right = tail(c, pane_width + 1);
                 c.put(pane_width, 0, '│', .{ .fg = base.edge, .bg = base.bg });
-                if (row.kind != .added) self.paintRow(left, theme, pair.first, active, .old);
+                if (row.kind != .added) {
+                    self.paintRow(left, theme, pair.first, active, .old, changes);
+                } else if (theme.code != null) gap(left, base);
                 if (pair.added != Pair.none) {
-                    self.paintRow(right, theme, pair.added, active, .new);
-                } else if (row.kind != .removed) self.paintRow(right, theme, pair.first, active, .new);
-            } else self.paintRow(c, theme, pair.first, active, columns.gutter);
+                    self.paintRow(right, theme, pair.added, active, .new, edits.new.slice());
+                } else if (row.kind != .removed) {
+                    self.paintRow(right, theme, pair.first, active, .new, changes);
+                } else if (theme.code != null) gap(right, base);
+            } else self.paintRow(c, theme, pair.first, active, columns.gutter, changes);
         }
     }
 
     const Gutter = enum { none, single, both, old, new };
 
-    fn paintRow(self: *const View, c: core.Canvas, theme: Theme, index: usize, selected: bool, numbers: Gutter) void {
+    fn inlineEdits(self: *const View, row: usize) spans.Result {
+        const a = self.patch.alignment orelse return .{};
+        const pair = a.pairs[a.positions[row]];
+        if (pair.added == Pair.none) return .{};
+        return spans.compare(self.patch.rows[pair.first].text, self.patch.rows[pair.added].text);
+    }
+
+    fn gap(c: core.Canvas, base: widgets.Theme) void {
+        // A missing side is different from a real, empty source line.
+        c.put(3, 0, '·', .{ .fg = base.edge, .bg = base.bg });
+    }
+
+    fn paintRow(self: *const View, c: core.Canvas, theme: Theme, index: usize, selected: bool, numbers: Gutter, changes: []const spans.Span) void {
         const row = self.patch.rows[index];
         const active = selected and (self.match == null or self.match.?.row == index);
         const base = theme.base;
@@ -603,27 +805,62 @@ pub const View = struct {
             .removed => theme.removed,
             .note => base.muted,
         };
-        const bg = if (active) base.selected else switch (row.kind) {
+        const rich = theme.code != null;
+        const changed = row.kind == .added or row.kind == .removed;
+        const bg = if (rich and changed)
+            core.mix(base.bg, fg, if (active) 0.22 else 0.115)
+        else if (rich and row.kind == .header)
+            core.mix(base.bg, if (active) base.accent else base.selected, if (active) 0.08 else 0.48)
+        else if (active)
+            base.selected
+        else switch (row.kind) {
             .header, .added, .removed => core.mix(base.bg, fg, 0.085),
             else => base.bg,
         };
-        const style = core.Style{ .fg = fg, .bg = bg, .attrs = .{ .bold = row.kind == .header } };
+        const header = row.kind == .header;
+        const style = core.Style{
+            .fg = if (rich and header and !active) base.muted else fg,
+            .bg = bg,
+            .attrs = .{ .bold = header and !rich },
+        };
         c.clear(style);
         var x: usize = if (c.w >= 5) 2 else 0;
         // A split header has a single selection marker, beside the range.
         const path_only = row.kind == .header and numbers == .new;
-        if (active and x != 0 and !path_only) c.put(0, 0, '>', style);
+        const cursor = if (rich) core.Style{ .fg = base.accent, .bg = bg, .attrs = .{ .bold = true } } else style;
+        if (active and x != 0 and !path_only) {
+            const points_here = self.selectedRow().? == index and (numbers != .new or row.kind == .added);
+            if (!rich or points_here) c.put(0, 0, '>', cursor);
+        }
         if (row.kind == .header) {
+            // In a single-file view the title keeps the path visible. Use
+            // the right pane for function context instead of repeating it.
+            if (rich and self.patch.stats.files == 1 and self.title_visible and self.viewport_width >= 24) {
+                if (numbers == .old or path_only) {
+                    const stop = if (std.mem.indexOfPos(u8, row.text[0..@min(row.text.len, 96)], 2, "@@")) |pos| pos + 2 else row.text.len;
+                    const label = if (path_only) row.text[stop + @as(usize, @intFromBool(stop < row.text.len)) ..] else row.text[0..stop];
+                    return widgets.label(tail(c, x), label, .left, style);
+                }
+                return widgets.label(tail(c, x), row.text, .left, style);
+            }
             if (numbers == .old) return widgets.label(tail(c, x), row.text, .left, style);
             if (!path_only) x += c.text(x, 0, row.text, style) + 2;
             if (x + 1 < c.w) {
                 const space = tail(c, x);
                 const path = self.patch.hunks[row.hunk].path;
-                widgets.label(space, compactPath(path, space.w), .left, style);
+                if (rich) {
+                    // A conventional Git side prefix can be dropped if doing
+                    // so makes the complete repository path fit. Otherwise
+                    // keep whole trailing folders to disambiguate basenames.
+                    const trim = (starts(path, "a/") or starts(path, "b/")) and
+                        path.len > space.w and path.len <= (space.w + 2) * uni.max_glyph_bytes and
+                        uni.width(path) > space.w and uni.width(path[2..]) <= space.w;
+                    widgets.pathLabel(space, if (trim) path[2..] else path, style, style);
+                } else widgets.label(space, compactPath(path, space.w), .left, style);
             }
             return;
         }
-        const gutter = core.Style{ .fg = base.muted, .bg = bg };
+        const gutter = core.Style{ .fg = if (rich and changed) fg else if (rich and active) base.fg else base.muted, .bg = bg };
         const d = self.patch.digits;
         switch (numbers) {
             .both => {
@@ -645,8 +882,24 @@ pub const View = struct {
             .removed => '-',
             else => ' ',
         }, style);
-        if (self.offset != 0 and row.width > 0 and sign_width == 2) c.put(x + 1, 0, '<', gutter);
-        source(tail(c, x + sign_width), row, self.patch.stops, self.offset, style, if (active) self.match else null);
+        const indent = self.folded(row);
+        if (row.width > 0 and sign_width == 2) {
+            if (self.offset != 0) {
+                c.put(x + 1, 0, '<', gutter);
+            } else if (indent > 0) c.put(x + 1, 0, '┊', .{ .fg = base.muted, .bg = bg });
+        }
+        const lang = if (rich and row.text.len <= tokens.max_line_bytes)
+            tokens.language(self.patch.hunks[row.hunk].path)
+        else
+            .plain;
+        var syntax = Syntax{
+            .lexer = tokens.Lexer.init(row.text, lang),
+            .colors = if (lang == .plain) null else theme.code,
+            .edits = changes,
+            .ink = .{ .fg = if (lang == .plain) fg else base.fg, .bg = bg },
+            .emphasis = .{ .fg = base.fg, .bg = core.mix(bg, fg, 0.26), .attrs = .{ .bold = true } },
+        };
+        source(tail(c, x + sign_width), row, self.patch.stops, self.offset +| indent, &syntax, if (active) self.match else null);
     }
 };
 
@@ -678,10 +931,36 @@ fn advance(rest: Text, column: usize, g: uni.Glyph) usize {
     return if (rest[0] == '\t') 4 - column % 4 else g.width;
 }
 
+const Syntax = struct {
+    lexer: tokens.Lexer,
+    colors: ?CodeColors,
+    edits: []const spans.Span,
+    ink: core.Style,
+    emphasis: core.Style,
+    whitespace: bool = false,
+
+    fn at(self: *Syntax, byte: usize, marked: bool) core.Style {
+        var style = self.ink;
+        self.whitespace = false;
+        if (marked) {
+            style.attrs.reverse = true;
+            return style;
+        }
+        while (self.edits.len != 0 and byte >= self.edits[0].end) self.edits = self.edits[1..];
+        if (self.edits.len != 0 and byte >= self.edits[0].start) {
+            self.whitespace = self.edits[0].whitespace;
+            return self.emphasis;
+        }
+        if (self.colors) |colors| style.fg = colors.foreground(self.lexer.kindAt(byte), style.fg);
+        return style;
+    }
+};
+
 // Keep tabs anchored to the original line and skip a partial leading glyph.
-fn source(c: core.Canvas, row: Row, stops: []const Stop, offset: usize, style: core.Style, hit: ?Match) void {
+fn source(c: core.Canvas, row: Row, stops: []const Stop, offset: usize, syntax: *Syntax, hit: ?Match) void {
     if (offset >= row.width or c.w == 0) return;
-    if (row.direct and hit == null) {
+    const style = syntax.ink;
+    if (row.direct and hit == null and syntax.colors == null and syntax.edits.len == 0) {
         const clipped = c.w > 2 and row.width - offset > c.w;
         const end = if (clipped) offset + c.w - 1 else row.width;
         _ = c.text(0, 0, row.text[offset..end], style);
@@ -703,11 +982,15 @@ fn source(c: core.Canvas, row: Row, stops: []const Stop, offset: usize, style: c
                 c.put(x, 0, '…', style);
                 return;
             }
-            var ink = style;
-            ink.attrs.reverse = marked;
-            if (rest[0] != '\t') {
+            const ink = syntax.at(row.text.len - rest.len, marked);
+            if (syntax.whitespace) {
+                // Only pure whitespace edits get glyphs. Preserve ordinary
+                // spaces inside renamed phrases and the original tab stops.
+                if (w > 1) c.fill(.{ .x = x, .w = w, .h = 1 }, ' ', ink);
+                c.put(x, 0, if (rest[0] == '\t') '→' else '·', ink);
+            } else if (rest[0] != '\t') {
                 _ = c.text(x, 0, rest[0..g.len], ink);
-            } else if (marked) c.fill(.{ .x = x, .w = w, .h = 1 }, ' ', ink);
+            } else if (marked or ink.bg != style.bg) c.fill(.{ .x = x, .w = w, .h = 1 }, ' ', ink);
         }
         rest = rest[g.len..];
         column += w;
@@ -1238,4 +1521,216 @@ test "search reveals long lines across tab stops, glyph boundaries and resizes" 
     try t.expect(view.match == null);
     try t.expect(view.selectRow(0));
     try t.expectEqual(0, view.offset);
+}
+
+test "dusk pointer selection uses cropped absolute coordinates, preserves pan and expires on resize" {
+    const t = std.testing;
+    const delta = "@@ -1 +1 @@\n-old " ++ "x" ** 60 ++ "\n+new " ++ "x" ** 60;
+    var patch = try Patch.parse(t.allocator, delta, .{});
+    defer patch.deinit();
+    var view = try patch.splitView();
+    var grid = try core.Grid.init(t.allocator, 86, 6);
+    defer grid.deinit();
+    const c = grid.canvas().view(.{ .x = 6, .y = 2, .w = 100, .h = 20 });
+    try t.expect(!view.selectAt(6, 4));
+    view.draw(c, Theme.dusk);
+    try t.expect(view.find("new", false));
+    try t.expect(view.selectAt(c.ox, c.oy + 2) and view.match == null);
+    try t.expectEqual(1, view.selectedRow().?);
+    try t.expect(view.handle(.{ .key = .{ .code = .right } }));
+    const offset = view.offset;
+    view.draw(c, Theme.dusk);
+    try t.expect(view.selectAt(c.ox + c.w / 2, c.oy + 2));
+    try t.expectEqual(2, view.selectedRow().?);
+    try t.expectEqual(offset, view.offset);
+    try t.expect(!view.selectAt(c.ox - 1, c.oy + 2));
+    try t.expect(!view.selectAt(c.ox + c.w, c.oy + 2));
+    try t.expect(!view.selectAt(c.ox, c.oy + 3)); // empty row inside the view
+    try t.expect(!view.selectAt(c.ox, c.oy + c.h));
+    view.draw(c.view(.{ .w = 1, .h = 1 }), Theme.dusk);
+    try t.expect(!view.selectAt(c.ox, c.oy + 2));
+    try t.expect(view.selectAt(c.ox, c.oy));
+    try t.expectEqual(2, view.selectedRow().?);
+}
+
+test "dusk separates file and function headings and prioritizes search over inline changes" {
+    const t = std.testing;
+    const delta = "--- a/lib.zig\n+++ b/lib.zig\n@@ -1 +1 @@ fn display()\n-\tconst value = \"猫\";\n+    const value = \"海\";";
+    var patch = try Patch.parse(t.allocator, delta, .{});
+    defer patch.deinit();
+    var view = try patch.splitView();
+    var grid = try core.Grid.init(t.allocator, 100, 4);
+    defer grid.deinit();
+    const c = grid.canvas();
+    view.draw(c, Theme.dusk);
+    var buf: [512]u8 = undefined;
+    var lines = std.mem.splitScalar(u8, buf[0..@import("snapshot.zig").copy(&grid, &buf)], '\n');
+    const title = lines.first();
+    try t.expect(std.mem.indexOf(u8, title, "lib.zig") != null and std.mem.indexOf(u8, title, "+1 -1") != null);
+    const header = lines.next().?;
+    try t.expect(std.mem.indexOf(u8, header, "@@ -1 +1 @@") != null);
+    try t.expect(std.mem.indexOf(u8, header, "fn display()") != null and std.mem.indexOf(u8, header, "lib.zig") == null);
+
+    const left = 6; // marker, single number gutter, sign
+    const right = c.w / 2 + left;
+    const glyph = 4 + "const value = \"".len;
+    for ([_]usize{ left, right }) |x| {
+        for (0..4) |col| try t.expect(c.get(x + col, 2).style.attrs.bold);
+        try t.expectEqual(Theme.dusk.code.?.keyword, c.get(x + 4, 2).style.fg);
+        try t.expectEqual(Theme.dusk.code.?.string, c.get(x + glyph - 1, 2).style.fg);
+        try t.expect(c.get(x + glyph, 2).style.attrs.bold and c.get(x + glyph + 1, 2).style.attrs.bold);
+        try t.expect(c.get(x + glyph, 2).style.bg != c.get(x + 4, 2).style.bg);
+    }
+    try t.expect(view.find("海", false));
+    view.draw(c, Theme.dusk);
+    for (0..2) |i| {
+        const hit = c.get(right + glyph + i, 2).style;
+        try t.expect(hit.attrs.reverse and !hit.attrs.bold);
+        try t.expect(!c.get(left + glyph + i, 2).style.attrs.reverse);
+    }
+    try t.expectEqual(Theme.dusk.code.?.string, c.get(right + glyph + 2, 2).style.fg);
+    view.clearMatch();
+    const narrow = c.view(.{ .w = 48, .h = 4 });
+    view.draw(narrow, Theme.dusk);
+    try t.expect(narrow.get(left + glyph, 2).style.attrs.bold);
+    try t.expect(narrow.get(left + glyph, 3).style.attrs.bold);
+    view.draw(c, .{});
+    try t.expect(!c.get(right + glyph, 2).style.attrs.bold);
+}
+
+test "dusk overview groups uneven hunk counts, tracks the selection and clears stale targets" {
+    const t = std.testing;
+    var grid = try core.Grid.init(t.allocator, 110, 7);
+    defer grid.deinit();
+    const c = grid.canvas().view(.{ .x = 5, .y = 1, .w = 100, .h = 6 });
+    const deletion = "@@ -1 +0,0 @@\n-old\n";
+    const addition = "@@ -0,0 +1 @@\n+new\n";
+    for ([_]Text{ deletion ** 16 ++ addition, deletion ** 439 ++ addition }) |delta| {
+        var patch = try Patch.parse(t.allocator, delta, .{});
+        defer patch.deinit();
+        var view = try patch.splitView();
+        view.draw(c, Theme.dusk);
+        const chart = view.overview_rect;
+        try t.expectEqual(16 * 3, chart.w);
+        const root = grid.canvas();
+        try t.expectEqual('›', root.get(chart.x, chart.y).cp);
+        try t.expectEqual(' ', root.get(chart.x + 2, chart.y).cp);
+        const last = chart.x + chart.w - 1;
+        const bar = root.get(last, chart.y).cp;
+        try t.expect(bar >= '▁' and bar <= '█'); // only the last hunk adds a line
+        try t.expect(view.selectRow(patch.rows.len - 1));
+        view.draw(c, Theme.dusk);
+        try t.expectEqual('›', root.get(last - 2, chart.y).cp);
+        try t.expectEqual(Theme.dusk.added, root.get(last, chart.y).style.fg);
+        try t.expect(!view.selectAt(last + 1, chart.y));
+        for (0..16) |i| {
+            const x = chart.x + 3 * i;
+            try t.expect(view.selectAt(x + 2, chart.y));
+            try t.expectEqual(patch.hunks[i * patch.hunks.len / 16].row, view.selectedRow().?);
+            view.draw(c, Theme.dusk);
+            try t.expectEqual('›', root.get(x, chart.y).cp);
+        }
+        for ([_]core.Rect{ .{ .w = 0, .h = 6 }, .{ .w = 100, .h = 0 } }) |rect| {
+            view.draw(c.view(rect), Theme.dusk);
+            try t.expect(!view.selectAt(last, chart.y) and !view.selectAt(c.ox, c.oy + 1));
+            view.draw(c, Theme.dusk);
+        }
+        view.draw(c, .{});
+        try t.expect(!view.selectAt(last, chart.y));
+    }
+}
+
+test "compact code keeps relative indentation, search columns and full whitespace changes" {
+    const t = std.testing;
+    const text =
+        \\--- a/job.zig
+        \\+++ b/job.zig
+        \\@@ -102,2 +102,2 @@
+        \\         const root = "東京";
+        \\-            try startJob(root, .{ .title = "North" });
+        \\+            try startJob(root, .{ .title = "South" });
+        \\@@ -110,1 +110,1 @@
+    ++ "\n-    \n+    const name = \"the changed whitespace must stay visible\";";
+    var patch = try Patch.parse(t.allocator, text, .{});
+    defer patch.deinit();
+    try t.expectEqual(8, patch.hunks[0].common_spaces);
+    try t.expectEqual(0, patch.hunks[1].common_spaces);
+    var view = View{ .patch = &patch };
+    var grid = try core.Grid.init(t.allocator, 96, 9);
+    defer grid.deinit();
+    const c = grid.canvas();
+    const narrow = c.view(.{ .w = 48, .h = 9 });
+    view.draw(narrow, Theme.dusk);
+    try t.expectEqual(40, view.available);
+    try t.expectEqual('┊', c.get(7, 2).cp);
+    try t.expectEqual('c', c.get(8, 2).cp);
+    try t.expectEqual('t', c.get(12, 3).cp);
+    try t.expectEqual(' ', c.get(7, 6).cp);
+    try t.expect(view.find("South", false));
+    const hit = view.match.?;
+    try t.expect(view.offset > 0);
+    view.draw(narrow, Theme.dusk);
+    const x = hit.start - view.offset;
+    try t.expect(c.get(x, 4).style.attrs.reverse);
+    try t.expectEqual('S', c.get(x, 4).cp);
+    try t.expect(view.find("        const", false));
+    view.draw(narrow, Theme.dusk);
+    try t.expectEqual(0, view.offset);
+    try t.expect(c.get(8, 2).style.attrs.reverse);
+    try t.expectEqual('c', c.get(16, 2).cp);
+    view.clearMatch();
+    view.draw(c, Theme.dusk);
+    try t.expectEqual('c', c.get(20, 2).cp);
+    view.draw(narrow, .{});
+    try t.expectEqual('c', c.get(20, 2).cp);
+}
+
+test "dusk code and sign colors remain readable on selected changes in RGB and indexed modes" {
+    const t = std.testing;
+    const ratio = @import("testing.zig").contrastRatio;
+    const theme = Theme.dusk;
+    const base = theme.base;
+    const colors = theme.code.?;
+    for ([_]@import("renderer.zig").Mode{ .rgb, .indexed }) |mode| {
+        for ([_]core.Color{ base.fg, base.muted, base.accent }) |fg| {
+            try t.expect(ratio(fg, base.bg, mode).? >= 4.5);
+            try t.expect(ratio(fg, base.selected, mode).? >= 4.5);
+        }
+        for ([_]core.Color{ theme.added, theme.removed }) |sign| {
+            for ([_]f32{ 0.115, 0.22 }) |weight| {
+                const bg = core.mix(base.bg, sign, weight);
+                try t.expect(ratio(sign, bg, mode).? >= 4.5);
+                try t.expect(ratio(base.fg, core.mix(bg, sign, 0.26), mode).? >= 4.5);
+                inline for (std.meta.fields(CodeColors)) |field|
+                    try t.expect(ratio(@field(colors, field.name), bg, mode).? >= 4.5);
+            }
+        }
+    }
+}
+
+test "dusk preserves a distinguishing folder and renders space-only and tab-only edits" {
+    const t = std.testing;
+    const text = "--- a/packages/something-very-long/0/nested/index.ts\n" ++
+        "+++ b/packages/something-very-long/0/nested/index.ts\n" ++
+        "@@ -1,2 +1,2 @@\n     same\n-        \n+\t\n" ++
+        "--- a/packages/something-very-long/1/nested/index.ts\n" ++
+        "+++ b/packages/something-very-long/1/nested/index.ts\n" ++
+        "@@ -1 +1 @@\n-    \u{301}same very long line 1234567890\n+    \u{302}same very long line 1234567890";
+    var patch = try Patch.parse(t.allocator, text, .{});
+    defer patch.deinit();
+    try t.expectEqual(0, patch.hunks[0].common_spaces);
+    try t.expectEqual(3, patch.hunks[1].common_spaces);
+    var view = try patch.splitView();
+    var grid = try core.Grid.init(t.allocator, 72, 8);
+    defer grid.deinit();
+    const c = grid.canvas();
+    view.draw(c, Theme.dusk);
+    try t.expectEqual('·', c.get(6, 3).cp);
+    try t.expectEqual('·', c.get(13, 3).cp);
+    try t.expectEqual('→', c.get(42, 3).cp);
+    try t.expectEqual(' ', c.get(43, 3).cp);
+    var buffer: [2048]u8 = undefined;
+    const rendered = buffer[0..@import("snapshot.zig").copy(&grid, &buffer)];
+    try t.expect(std.mem.indexOf(u8, rendered, "…/0/nested/index.ts") != null);
+    try t.expect(std.mem.indexOf(u8, rendered, "…/1/nested/index.ts") != null);
 }

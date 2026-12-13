@@ -102,9 +102,17 @@ The generator prefers the host archive under `dist` and falls back to `zig-out`.
 
 For shared linking, use the full SDK binding without the `static` feature. Select the matching library directory at build time with `TIDAL_LIB_DIR`. At runtime, make the same library available to the loader, for example through `LD_LIBRARY_PATH` on Linux or `DYLD_LIBRARY_PATH` on macOS. On Windows x64 MSVC, link with `tidal.lib` and place `tidal.dll` beside your executable.
 
+## Draw a clickable bar chart
+
+Pass a slice of `Bar` values to `ui.diverging_bars(area, &bars, BarOptions::default())?`. Each bar has unsigned `up` and `down` magnitudes and a `muted` flag. For example, use `Bar { up: 24, down: 7, muted: false }` for 24 additions and seven deletions. Set `selected: Some(i)` to highlight a zero-based source index. Use `logarithmic: true` for large differences in scale or `monochrome: true` to choose glyphs that indicate direction without color. A monochrome renderer selects these glyphs automatically and suppresses color escapes. Use `Theme::DUSK` for widgets beside the chart.
+
+Keep the returned `Plot` until the next draw. On a mouse press, `plot.at(x, y)` returns an optional half-open source range. Narrow charts group neighboring bars, so a single click may cover several items. Use `plot.band(i)` to position a tooltip for item `i`. See the [widget tests](tests/widgets.rs).
+
 ## Add commands to a patch review screen
 
 Create a [`DiffView`](src/diff.rs) with `DiffView::new(patch)?` and call `view.set_split(true)?` for paired changes. In `App::event`, match on `view.handle(event)`. Return `Action::Redraw` for `Ok(true)` and handle errors in your app. Use `view.draw(ui, area, theme)?`, then read `view.info()?` for counts, the selected unified row, hunk and horizontal offset. Below 72 columns the view automatically falls back to unified lines. The row and hunk indices are zero-based. Use n and p to jump between hunks and the left and right arrows to pan.
+
+Use `view.draw_dusk(ui, area)?` for syntax colors, inline changes and a clickable hunk overview. After either draw method, pass absolute, zero-based grid coordinates from a mouse press to `view.select_at(x, y)` and redraw when it returns `true`. Clicking the right side of a paired change selects the addition.
 
 Use `let found = view.find("CAFÉ", false)?;` to highlight the next matching context, removed or added line. Pass `true` to search backwards. Search uses Unicode simple case folding and wraps once. Redraw after a miss too, since it clears the highlight. Use `view.clear_match()` to remove the highlight without moving, or `view.select_row(row)` to restore a saved zero-based unified row. An invalid row returns `false` and leaves the view unchanged.
 

@@ -17,6 +17,16 @@ pub const Theme = struct {
     accent: Color = 0x69e1e5,
     selected: Color = 0x24223d,
 
+    /// Shared by the review pane and the signed bar chart.
+    pub const dusk = Theme{
+        .bg = 0x101321,
+        .fg = 0xe5e8f4,
+        .muted = 0x9da8ca,
+        .accent = 0xffc18f,
+        .selected = 0x252c45,
+        .edge = 0x343e59,
+    };
+
     pub const highContrastDark = Theme{
         .bg = 0x000000,
         .fg = 0xffffff,
@@ -86,6 +96,73 @@ pub fn label(c: Canvas, str: Text, alignment: Align, style: Style) void {
     };
     _ = c.text(x, 0, str[0..span.bytes], style);
     if (clipped) c.put(x + span.cells, 0, '…', style);
+}
+
+/// Draw a literal slash-separated path on row 0. Keep whole trailing
+/// directories after …/ when possible. Git prefixes belong to the caller.
+pub fn pathLabel(c: Canvas, path: Text, directory: Style, name: Style) void {
+    if (c.w == 0 or c.h == 0 or path.len == 0) return;
+    // Even the densest visible suffix fits in this window. Never search
+    // an entire multi-megabyte line for a separator or a glyph boundary.
+    const window = (c.w +| 1) *| uni.max_glyph_bytes;
+    var offset = path.len -| window;
+    // Back up at most one UTF-8 scalar, even for malformed input.
+    const earliest = offset -| 3;
+    while (offset > earliest and path[offset] & 0xc0 == 0x80) offset -= 1;
+    const tail = path[offset..];
+    var slash = std.mem.lastIndexOfScalar(u8, tail, '/');
+    // Keep any combining marks attached to the separator.
+    const base = if (slash) |i| i + uni.next(tail[i..]).?.len else 0;
+    const filename = tail[base..];
+    const cells = uni.width(filename);
+    if (cells > c.w) {
+        // If even the last separator is out of reach, the start of this
+        // component is unknown. Only its distinguishing end is reliable.
+        return clippedName(c, filename, cells, base != 0 or path.len == tail.len, name);
+    }
+
+    var x: usize = 0;
+    var start: usize = 0;
+    if (tail.len < path.len or prefix(tail[0..base], c.w - cells, false).bytes < base) {
+        start = base;
+        var room = c.w - cells;
+        while (slash) |i| {
+            const part = uni.width(tail[i..start]);
+            if (part >= room) break; // reserve the ellipsis
+            room -= part;
+            start = i;
+            slash = std.mem.lastIndexOfScalar(u8, tail[0..i], '/');
+        }
+        if (start < base or filename.len == 0) {
+            c.put(0, 0, '…', directory);
+            x = 1;
+        }
+    }
+    x += c.text(x, 0, tail[start..base], directory);
+    _ = c.text(x, 0, filename, name);
+}
+
+fn clippedName(c: Canvas, filename: Text, cells: usize, known_start: bool, style: Style) void {
+    const room = c.w - 1;
+    // Keep roughly a third for the end, including a short extension
+    // and up to two preceding characters (often a version or serial).
+    var keep = if (known_start) (room + 1) / 3 else room;
+    if (std.mem.lastIndexOfScalar(u8, filename, '.')) |dot| {
+        const ext = uni.width(filename[dot..]);
+        if (ext <= room / 2) keep = @max(keep, @min(ext + 2, (room + 1) / 2));
+    }
+    var end = filename;
+    var remaining = cells;
+    while (remaining > keep) {
+        const g = uni.next(end).?;
+        if (g.len == end.len and g.width == 2 and room >= 2) break;
+        remaining -= g.width;
+        end = end[g.len..];
+    }
+    const head = if (known_start) prefix(filename, room - remaining, false) else Span{};
+    _ = c.text(0, 0, filename[0..head.bytes], style);
+    c.put(head.cells, 0, '…', style);
+    _ = c.text(head.cells + 1, 0, end, style);
 }
 
 /// Clear the view, draw a titled rounded border and return the inside canvas.
@@ -508,6 +585,43 @@ test "widgets stay inside tiny and empty views" {
     };
 }
 
+fn checkPath(width: usize, path: Text, dirs: Text, file: Text) !void {
+    var grid = try core.Grid.init(std.testing.allocator, width + 2, 2);
+    defer grid.deinit();
+    const c = grid.canvas();
+    const directory = Style{ .fg = 1 };
+    const name = Style{ .fg = 2, .attrs = .{ .bold = true } };
+    pathLabel(row(c, 0, 1, width), path, directory, name);
+    const x = c.text(1, 1, dirs, directory);
+    const n = c.text(1 + x, 1, file, name);
+    try expect(x + n == uni.width(dirs) + uni.width(file) and x + n <= width);
+    for (0..c.w) |i| try expect(c.get(i, 0).eql(c.get(i, 1)));
+}
+
+test "path label keeps distinguishing directory components, literal prefixes and exact fits" {
+    try checkPath(12, "b/a/index.ts", "b/a/", "index.ts");
+    try checkPath(20, "b/packages/0/nested/index.ts", "…/0/nested/", "index.ts");
+    try checkPath(20, "b/packages/1/nested/index.ts", "…/1/nested/", "index.ts");
+    try checkPath(18, "b/packages/1/nested/index.ts", "…/nested/", "index.ts");
+    try checkPath(10, "b/packages/1/nested/index.ts", "…/", "index.ts");
+    try checkPath(8, "b/packages/1/nested/index.ts", "", "index.ts");
+    try checkPath(12, "src/\x1b\\t\xff", "src/", "�\\t�");
+    try checkPath(12, "a/\u{301}x", "a/\u{301}", "x");
+}
+
+test "path label clips filenames between glyphs and retains the distinguishing end" {
+    try checkPath(23, "reports/diff-report-1.20260114.json", "", "diff-report-1.2…14.json");
+    try checkPath(9, "dir/👩🏽‍💻e\u{301}xylong猫.ts", "", "👩🏽‍💻e\u{301}xy….ts");
+    try checkPath(10, "very/long/道/犬.ts", "…/道/", "犬.ts");
+    try checkPath(3, "資料", "", "…料");
+    try checkPath(1, "資料", "", "…");
+    try checkPath(1, "src/", "…", "");
+    try checkPath(0, "資料", "", "");
+    try checkPath(5, "", "", "");
+    try checkPath(10, "a" ** 8192 ++ "/index.ts", "…/", "index.ts");
+    try checkPath(10, "a" ** 8192 ++ "1234.json", "", "…1234.json");
+}
+
 test "word wrapping, clipped alignment and fractional bars" {
     var grid = try core.Grid.init(std.testing.allocator, 6, 5);
     defer grid.deinit();
@@ -610,33 +724,15 @@ test "single-line field keeps voiced kana and joined emoji intact across edits a
 }
 
 test "contrast themes keep text at 7:1 and borders and progress at 3:1" {
-    const Check = struct {
-        fn channel(value: u8, indexed: bool) f64 {
-            // Renderer rounds to six bins. Assume the standard xterm cube.
-            const cube = [_]u8{ 0, 95, 135, 175, 215, 255 };
-            const level = if (indexed) cube[(@as(usize, value) + 25) / 51] else value;
-            const x = @as(f64, @floatFromInt(level)) / 255;
-            return if (x <= 0.04045) x / 12.92 else std.math.pow(f64, (x + 0.055) / 1.055, 2.4);
-        }
-        fn luminance(rgb: Color, indexed: bool) f64 {
-            return 0.2126 * channel(@truncate(rgb >> 16), indexed) +
-                0.7152 * channel(@truncate(rgb >> 8), indexed) +
-                0.0722 * channel(@truncate(rgb), indexed);
-        }
-        fn ratio(a: Color, b: Color, indexed: bool) f64 {
-            const x = luminance(a, indexed);
-            const y = luminance(b, indexed);
-            return (@max(x, y) + 0.05) / (@min(x, y) + 0.05);
-        }
-    };
+    const ratio = @import("testing.zig").contrastRatio;
     for ([_]Theme{ Theme.highContrastDark, Theme.highContrastLight }) |t| {
-        for ([_]bool{ false, true }) |indexed| {
+        for ([_]@import("renderer.zig").Mode{ .rgb, .indexed }) |mode| {
             for ([_]Color{ t.fg, t.muted, t.accent }) |ink| {
-                try expect(Check.ratio(ink, t.bg, indexed) >= 7);
-                try expect(Check.ratio(ink, t.selected, indexed) >= 7);
+                try expect(ratio(ink, t.bg, mode).? >= 7);
+                try expect(ratio(ink, t.selected, mode).? >= 7);
             }
-            try expect(Check.ratio(t.edge, t.bg, indexed) >= 3);
-            try expect(Check.ratio(t.edge, t.accent, indexed) >= 3);
+            try expect(ratio(t.edge, t.bg, mode).? >= 3);
+            try expect(ratio(t.edge, t.accent, mode).? >= 3);
         }
     }
 }

@@ -145,3 +145,50 @@ fn validation_and_empty_results_are_deterministic() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn diverging_bars_group_hits_and_validate_selection() -> Result<()> {
+    use tidal_kit::{Bar, BarOptions};
+    let mut ui = Tidal::new(10, 10)?;
+    let bars = [
+        Bar {
+            up: 10,
+            down: 5,
+            muted: false,
+        },
+        Bar {
+            down: 2,
+            ..Bar::default()
+        },
+        Bar {
+            up: 1,
+            down: 1,
+            muted: true,
+        },
+        Bar::default(),
+    ];
+    let area = Rect::new(7, 1, 8, 20);
+    let opts = BarOptions {
+        selected: Some(1),
+        logarithmic: true,
+        monochrome: true,
+    };
+    let plot = ui.diverging_bars(area, &bars, opts)?;
+    assert_eq!(plot.area, Rect::new(7, 1, 3, 9));
+    assert_eq!((plot.count, plot.columns, plot.axis), (4, 3, 5));
+    assert_eq!(plot.at(7, 5), Some(0..2));
+    assert_eq!(plot.at(8, 1), Some(2..3));
+    assert_eq!(plot.at(9, 9), Some(3..4));
+    assert_eq!(plot.at(7, 0), None);
+    assert_eq!(plot.band(1), Some(Rect::new(7, 1, 1, 9)));
+    assert_eq!(plot.band(usize::MAX), None);
+    let text = ui.snapshot()?;
+    assert!(text.contains("◆x·") && text.contains('▀'));
+    assert_eq!(ui.diverging_bars(area, &[], opts), Err(Error::InvalidBars));
+    assert_eq!(ui.snapshot()?, text);
+    assert_eq!(
+        ui.diverging_bars(area, &[], BarOptions::default())?.columns,
+        0
+    );
+    Ok(())
+}

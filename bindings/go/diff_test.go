@@ -197,6 +197,12 @@ func TestPaletteAndDiffLifetime(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, closed := range []*DiffView{nil, {}, &va} {
+		if _, err := closed.SelectAt(0, 0); err != ErrDiffClosed {
+			t.Fatal(err)
+		}
+		if err := closed.DrawDusk(s, area); err != ErrDiffClosed {
+			t.Fatal(err)
+		}
 		if _, err := closed.SelectRow(0); err != ErrDiffClosed {
 			t.Fatal(err)
 		}
@@ -207,4 +213,40 @@ func TestPaletteAndDiffLifetime(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+}
+
+func TestDiffViewDuskAndPointer(t *testing.T) {
+	v, err := NewDiffView("--- a/n.go\n+++ b/n.go\n@@ -1 +1 @@\n-var n = 1\n+var n = 2\n")
+	check(t, err)
+	defer v.Close()
+	s := surface(t)
+	check(t, s.Resize(90, 8))
+	area := Rect{X: 3, Y: 1, Width: 80, Height: 6}
+	click := func(x, y int, hit bool, row int) {
+		t.Helper()
+		ok, err := v.SelectAt(x, y)
+		check(t, err)
+		info, err := v.Info()
+		check(t, err)
+		if ok != hit || !info.HasSelection || info.Selected != row {
+			t.Fatalf("SelectAt(%d, %d) = %v, info %+v", x, y, ok, info)
+		}
+	}
+	click(70, 3, false, 0)
+	check(t, v.DrawDusk(s, area))
+	frame, err := s.Render()
+	check(t, err)
+	if !strings.Contains(string(frame), "38;2;199;171;255") {
+		t.Fatal("missing Dusk keyword color")
+	}
+	click(7, 4, true, 2)
+	check(t, v.SetSplit(true))
+	check(t, v.DrawDusk(s, area))
+	click(7, 3, true, 1)
+	click(70, 3, true, 2)
+	click(-1, 3, false, 2)
+	click(83, 3, false, 2)
+	click(7, 4, false, 2)
+	check(t, v.Draw(s, area, DefaultTheme()))
+	click(7, 3, true, 1)
 }

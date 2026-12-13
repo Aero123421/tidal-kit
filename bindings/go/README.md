@@ -104,6 +104,12 @@ The snapshot renders an 80 × 12 grid without opening a terminal. Omit `--snapsh
 
 The full SDK includes `docs/GO-COMPONENTS.md` for layout, lists and editing, `docs/TEST-SCREEN.md` for headless tests and `docs/INSTALL-NATIVE.md` for platform and linking details. From your own module, use `go doc github.com/Aero123421/tidal-kit/bindings/go/v2` to browse the installed API.
 
+## Draw a clickable bar chart
+
+Use `plot, err := s.DivergingBars(area, bars, tidal.BarOptions{})` with a slice of `tidal.Bar` values. Each bar has unsigned `Up` and `Down` magnitudes and a `Muted` flag. For example, use `tidal.Bar{Up: 24, Down: 7}` for 24 additions and seven deletions. Set `Selected: &i` to highlight a zero-based source index. Use `Logarithmic: true` for large differences in scale or `Monochrome: true` to choose glyphs that indicate direction without color. A monochrome renderer selects these glyphs automatically and suppresses color escapes. Use `tidal.DuskTheme()` for widgets beside the chart.
+
+Check the error and keep the plot until the next draw. On a mouse press, use `first, end, ok := plot.At(event.X, event.Y)`. When `ok` is true, `bars[first:end]` contains the clicked items. Narrow charts group neighboring bars. Use `rect, ok := plot.Band(i)` to position a tooltip for item `i`.
+
 ## Choose a command and review a patch
 
 In a function that takes a unified diff string named `patch` and returns an error, keep the palette and diff view on your UI goroutine. Each constructor copies the input into the native runtime. Use the matching SDK and defer `Close` on each handle. Closing a copy closes every alias.
@@ -133,6 +139,7 @@ Route events to the active component, including paste boundaries and bytes. Use 
 
 - **Palette.** Dispatch only when `result.Kind == tidal.CommandChosen`. For example, index 0 above opens the review. Both `CommandChosen` and `CommandDisabled` carry the original zero-based `result.Index`. `Selected` gives a preview. A rejected paste blocks Enter until the user edits, moves or resets. Shortcuts are labels and the host binds the keys. See [the palette API](palette.go) and the full SDK’s `bindings/go/palette_test.go`.
 - **Diff.** Redraw when `view.Handle` reports a change. Use ↑/↓ to move, n/p to jump between hunks, ←/→ to pan and 0 to reset the horizontal offset. Split mode needs 72 visible columns. Check `info, err := view.Info()` after drawing for the active layout, counts and offset in cells. Check `HasSelection` and `HasHunk` before using the zero-based unified row and hunk indices. See [the diff API](diff.go) and the full SDK’s `bindings/go/diff_test.go`.
+- **Dusk and mouse input.** Use `view.DrawDusk(s, area)` for syntax colors, inline changes and a clickable hunk overview. After either draw method, pass absolute, zero-based grid coordinates from a mouse press to `hit, err := view.SelectAt(event.X, event.Y)`. Handle errors and redraw on a hit. Clicking the right side of a paired change selects the addition.
 
 Call `found, err := view.Find("CAFÉ", false)` to highlight the next matching context, removed or added line. Pass `true` to search backwards. Search uses Unicode simple case folding and wraps once. After checking `err`, redraw even on a miss because it clears the highlight. Use `view.ClearMatch()` to remove the highlight without moving. To restore a saved zero-based unified row, call `ok, err := view.SelectRow(row)`. An invalid row returns `false, nil` and leaves the view unchanged.
 
