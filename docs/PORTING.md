@@ -71,6 +71,12 @@ test "a joined emoji occupies one editing step" {
 
 If replacing a custom filter with [Picker](TEXT-SEARCH.md), test your expected matches. The default uses contiguous substrings and Unicode 15.0 simple case folding. `afé` matches `CAFÉ`. `STRASSE` misses `Straße`, and precomposed `é` differs from `e` plus U+0301. Duplicate labels retain their original order. Use the original item index for actions.
 
+## Check focus when controls overlap
+
+In the C, Rust, Go and Python focus routers, submit controls in paint order. A later rectangle, even a disabled one, blocks the cells it covers. A control needs at least one exposed cell to receive focus. Partly covered controls still report their entire clipped bounds. Use the router's hit test for a particular cell. If an overlay hides a drag owner completely, the router consumes the remaining drag and release. Honor the consumed flag even when there is no target.
+
+In Node, a mounted modal keeps input inside its scope even when its layout shrinks to zero. Mount dialogs outside lazy row factories. A focusable virtual list now selects the painted row before activation. Use `pointer: false` if you handle those gestures yourself. For a searchable picker, `pointer: true` and a stable `id` allow row clicks while the query field keeps keyboard focus. Call `viewport.fit(count, viewport.rows)` after changing the records, including when the count stays the same.
+
 ## Recheck scripts and snapshots
 
 Remove `zig build monitor` and `zig build momus` from scripts. Their demos and dedicated fixtures were removed. The reusable `ui.metrics`, `ui.virtual` and `ui.richtext` modules remain. New [Jobs](../examples/jobs.zig) accepts headerless UTF-8 TSV on stdin. The Node session command adds an optional pixel preview limit.

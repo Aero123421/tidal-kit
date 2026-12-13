@@ -498,8 +498,9 @@ tidal_focus *tidal_focus_create(uint32_t capacity);
 void tidal_focus_destroy(tidal_focus *focus);
 /* Unique stable nonzero IDs, count <= capacity, regions may be NULL for 0.
  * All unsigned rectangles clip to ctx. Empty areas are skipped. Last hit
- * wins, even a disabled region blocks clicks below it. Only visible enabled
- * controls in the active scope can focus or report bounds. Focus persists
+ * wins, even a disabled region blocks clicks below it. At least one cell
+ * must be exposed after all later regions in the active scope. Only enabled
+ * controls that pass this check can focus or report bounds. Focus persists
  * by ID, falling back to the first eligible control. An empty scope keeps
  * the preferred ID for the next eligible frame, with no current target
  * or captured pointer until then. modal=1 activates only
@@ -509,7 +510,8 @@ void tidal_focus_destroy(tidal_focus *focus);
 uint32_t tidal_focus_sync(tidal_focus *focus, tidal_ctx *ctx, const tidal_focus_region *regions,
                           uint32_t count, uint32_t modal);
 /* Current ID or 0 for none. Set and bounds return 1 on success, otherwise
- * 0 without changes. Bounds are clipped absolute cells, ignoring overlap. */
+ * 0 without changes. For a partly exposed control, bounds return the entire
+ * clipped rectangle in absolute cells. Use hit to check an individual cell. */
 uint32_t tidal_focus_current(const tidal_focus *focus);
 /* Topmost eligible ID at an absolute cell, or 0. Ignores pointer capture
  * and does not change focus. Disabled controls block hits below them. */
@@ -527,6 +529,8 @@ uint32_t tidal_focus_bounds(const tidal_focus *focus, uint32_t id, tidal_rect *o
  * Plain Tab/Shift+Tab traverse without reaching children. Left press focuses.
  * CAPTURE keeps motion and left release on the pressed control until release,
  * blur, loss of focus/eligibility, removal of CAPTURE or a modal transition.
+ * If full coverage hides a captured control, held motion and release are
+ * consumed so the drag cannot end on the covering control.
  * A focus change drops the rest of a bracketed paste. To abandon a pending
  * paste in a retained child, send it focus-out then paste-end directly. */
 uint32_t tidal_focus_event(tidal_focus *focus, const uint32_t event[6], tidal_focus_result *out);
