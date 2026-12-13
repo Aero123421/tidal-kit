@@ -1,7 +1,7 @@
 import { kittyDecks, localGraphics, localKitty } from "./fit-kitty.js";
 import { ttyOutput } from "./tty-output.js";
 // Single-owner Node session. Keyboard, pointer and paste use Zig's streaming decoder.
-import { codes, buttons, kinds, syncResult, drawFrame, inputSequence, pasteStarts } from "./input.js";
+import { codes, buttons, kinds, syncResult, drawFrame, rowLimit, inputSequence, pasteStarts } from "./input.js";
 const mods = m => ({ ctrl: !!(m & 1), alt: !!(m & 2), shift: !!(m & 4) });
 
 function probeMode(wasm, stdout, env, measure, mousePixels) {
@@ -112,26 +112,33 @@ export function decoder(wasm, emit, limit, probe, notify, waitingForLayout) {
   };
 }
 
-function modes(motion, focus, on) {
+function modes(motion, focus, on, inlineRows) {
   const set = n => "\x1b[?" + n + (on ? "h" : "l");
   // Stop motion before turning off SGR coordinates to avoid legacy reports.
   const mouse = !motion ? "" : on ? set(1006) + set(motion) : set(motion) + set(1006);
   const reports = set(2004) + (focus ? set(1004) : "") + mouse;
+  const screen = inlineRows ? "" : set(1049);
   return on
-    ? set(1049) + "\x1b[?25l\x1b[?7l" + reports
-    : "\x1b[0m" + reports + "\x1b[?7h\x1b[?25h" + set(1049);
+    ? screen + "\x1b[?25l\x1b[?7l" + reports
+    : "\x1b[0m" + (inlineRows ? "\r\x1b[J" : "") + reports + "\x1b[?7h\x1b[?25h" + screen;
 }
 
 export async function runSession(ui, wasm, {
   draw, onEvent, mouse = false, hover = false, focus = false, fps = 0, maxPasteBytes = 65536,
   mode, quitOnCtrlC = true, animating, overlay, maxRedrawFps = 0, reducedMotion,
   signal, interruptPaste = false, terminalOutput = "auto",
-  images = "cells", measureCells = false, mousePixels = "off",
+  images = "cells", measureCells = false, mousePixels = "off", inlineRows = 0,
 }, host, ctx, stdout = host.stdout) {
   if (signal !== undefined && !(signal instanceof AbortSignal)) throw new TypeError("Expected AbortSignal");
   if (!["auto", "stream"].includes(terminalOutput)) throw new RangeError("terminalOutput");
   if (typeof interruptPaste !== "boolean") throw new TypeError("interruptPaste");
   if (signal?.aborted) return;
+  const maxRows = rowLimit(inlineRows, { mouse, hover, mousePixels, overlay, images });
+  if (inlineRows) {
+    if (host.platform === "win32") throw new Error("inlineRows is unsupported on Windows");
+    if (typeof wasm.tidal_render_inline !== "function")
+      throw new Error("inlineRows requires a matching tidal.wasm");
+  }
   if (typeof hover !== "boolean") throw new TypeError("Expected boolean hover");
   if (hover && mouse !== true) throw new RangeError("hover requires mouse: true");
   if (typeof measureCells !== "boolean") throw new TypeError("Expected boolean measureCells");
@@ -169,7 +176,7 @@ export async function runSession(ui, wasm, {
     if (signal?.aborted) return;
     if (panes) overlay = panes;
   }
-  if (color !== "mono" && !overlay &&
+  if (!inlineRows && color !== "mono" && !overlay &&
       (images === "kitty" || (images === "auto" && stdout.fd !== 2 && stdout.isTTY && localGraphics(env)))) {
     if (ctx && wasm._tidal_images_begin && wasm._tidal_images_at && wasm._tidal_images_end) {
       const { imagePanes } = await import("./image-panes.js");
@@ -245,7 +252,9 @@ export async function runSession(ui, wasm, {
   let writingGrid = false;
   let layout = 0, painted = -1, stalePress = false, discardDrag, held;
   let queued = [], pasteUnits = 0;
-  const wrongSize = () => ui.width !== stdout.columns || ui.height !== stdout.rows;
+  // A resize can reflow the prompt even when both heights exceed the cap.
+  let physicalRows = ui.height;
+  const wrongSize = () => ui.width !== stdout.columns || (inlineRows ? physicalRows : ui.height) !== stdout.rows;
   // Cancel only a delivered hold, in the old layout at its last known cell.
   function cancelHold() {
     if (!held) return;
@@ -271,6 +280,7 @@ export async function runSession(ui, wasm, {
     invalidate();
   }
   function deliver(event) {
+    if (inlineRows && event.type === "mouse") return; // Coordinates are window-relative.
     if (!onEvent) return redraw();
     if (painted === layout && wrongSize()) resize();
     if (done) return;
@@ -361,7 +371,9 @@ export async function runSession(ui, wasm, {
       clearTimeout(timer);
       pending = false;
       paintedCell = cellPixels;
-      ui.resize(stdout.columns, stdout.rows);
+      if (inlineRows && physicalRows !== stdout.rows) ui.invalidate();
+      physicalRows = stdout.rows;
+      ui.resize(stdout.columns, Math.min(physicalRows, maxRows));
       const now = performance.now();
       if (maxRedrawFps) earliest = now + 1000 / maxRedrawFps;
       const delta = restartClock ? 0 : (now - last) / 1000;
@@ -374,7 +386,7 @@ export async function runSession(ui, wasm, {
       sync(overlay?.prepare?.(ui));
       if (!focused) ui._editorCursor();
       last = now;
-      const bytes = ui.render();
+      const bytes = inlineRows ? ui.renderInline() : ui.render();
       if (bytes.length) {
         writingGrid = true;
         try { await write(bytes); }
@@ -457,10 +469,11 @@ export async function runSession(ui, wasm, {
     stdin.setRawMode(true);
     if (done) return await finish; // setRawMode may emit an error synchronously.
     entered = true;
+    const setup = modes(motion, focus, true, inlineRows);
     if (output) {
-      drawing = output.write(modes(motion, focus, true));
+      drawing = output.write(setup);
       drawing.then(() => { drawing = undefined; redraw(); }, fail);
-    } else stdout.write(modes(motion, focus, true));
+    } else stdout.write(setup);
     stdin.on("data", input);
     stdin.resume();
     redraw();
@@ -515,7 +528,7 @@ export async function runSession(ui, wasm, {
         try { stdin.setRawMode(wasRaw); }
         finally {
           if (!stdout.destroyed && stdout.writable) {
-            const reset = (parser.touched ? "\x1b[?1016l" : "") + modes(motion, focus, false);
+            const reset = (parser.touched ? "\x1b[?1016l" : "") + modes(motion, focus, false, inlineRows);
             if (!output) stdout.write(reset);
             else {
               // A stalled receiver may have only part of an image sequence.

@@ -1,4 +1,4 @@
-import { codes, buttons, kinds, syncResult, inputSequence, pasteStarts } from "./input.js";
+import { codes, buttons, kinds, syncResult, rowLimit, inputSequence, pasteStarts } from "./input.js";
 import { submitBatch } from "./batch.js";
 import { DataGrid, createDataGrid } from "./data-grid.js";
 import { TextArea, createTextArea } from "./text-area.js";
@@ -642,7 +642,17 @@ export class Tidal {
   }
 
   render(destination) {
+    return this.#render(destination, false);
+  }
+
+  renderInline(destination) {
+    return this.#render(destination, true);
+  }
+
+  #render(destination, relative) {
     this.#open();
+    const render = relative ? this.#wasm.tidal_render_inline : this.#wasm.tidal_render;
+    if (!render) throw new Error("Inline rendering requires a matching tidal.wasm");
     if (destination !== this.#destination) {
       if (destination !== undefined && typeof destination !== "symbol")
         throw new TypeError("Expected a symbol identifying the output destination");
@@ -651,7 +661,7 @@ export class Tidal {
       this.invalidate();
       this.#destination = destination;
     }
-    const length = this.#wasm.tidal_render(this.#ptr) >>> 0;
+    const length = render(this.#ptr) >>> 0;
     if (length === 0xffffffff) throw new Error("Tidal render failed");
     if (!length) return new Uint8Array(0);
     const ptr = this.#wasm.tidal_output(this.#ptr) >>> 0;
@@ -1640,7 +1650,8 @@ export async function runApp(options) {
       throw new Error("Expected an interactive terminal with byte input");
     // A newly opened PTY can start at 0 × 0. runSession waits for a real
     // size before dispatching the first draw.
-    ui = await Tidal.create(stdout.columns || 1, stdout.rows || 1, options.wasm);
+    const rows = Math.min(stdout.rows || 1, rowLimit(options.inlineRows));
+    ui = await Tidal.create(stdout.columns || 1, rows, options.wasm);
     await runSession(ui, inputCore(ui), options, host, inputContext(ui), stdout);
   } finally {
     active = false;

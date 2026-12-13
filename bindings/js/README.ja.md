@@ -146,6 +146,36 @@ if (result !== undefined) process.stdout.write(result);
 
 非同期保存は一件ずつ実行します。`draft.canSubmit` を確認してから `const { revision, value } = draft` で両方を同時に取得します。書き込みに成功したら、同じエディターが開いている間に `draft.markSaved(revision)` を呼びます。無効なリビジョンでは `false` を返します。書き込み中に加えた変更は未保存のまま残ります。引数なしの `draft.markSaved()` は現在の内容を同期的に保存した場合に使います。
 
+## 直前の出力を残してファイルを選ぶ
+
+次のコードを `choose.mjs` に保存し、ファイルのあるディレクトリで `node choose.mjs *.csv` を実行します。文字入力で絞り込み、↑↓ と Enter で 1 件を選びます。標準出力にはファイル名を JSON 文字列で返します。Esc で取り消すと出力はありません。画面の描画と復元には標準エラー出力を使います。
+
+```js
+import { runApp } from "tidal-kit";
+
+const files = process.argv.slice(2);
+let picker, choice;
+if (files.length) await runApp({
+  terminal: "stderr",
+  inlineRows: process.platform === "win32" ? 0 : 4,
+  draw(ui) {
+    picker ??= ui.picker(files);
+    picker.draw(ui);
+  },
+  onEvent(event, { stop }) {
+    const result = picker.handle(event);
+    if (result.type === "cancelled") stop();
+    if (result.type === "chosen") {
+      choice = files[result.index];
+      stop();
+    }
+  },
+});
+if (choice !== undefined) console.log(JSON.stringify(choice));
+```
+
+Linux と macOS では、空行の先頭から下を描画用に空けておきます。`inlineRows` は端末の高さを上限として 1〜8192 行を指定できます。終了時に先頭行から画面下端までを消去します。マウスや画像の重ね描きは使えません。`images: "auto"` はセル描画になります。Windows では `0`（既定値）で全画面にします。ホストが端末を管理する場合は [`ui.renderInline()` の利用条件](../../docs/TERMINAL.md#inline-drawing)も確認してください。
+
 ## 標準出力に選択結果だけを返す
 
 `terminal: "stderr"` を指定すると、キーボード入力には標準入力、描画と画面復元には標準エラー出力を使います。両方とも端末に接続してください。次の例を `pick.mjs` として保存します。UTF-8 ファイルの空行以外を一覧にし、文字を入力して絞り込みます。↑↓ で移動、Enter で確定、Esc で取り消します。

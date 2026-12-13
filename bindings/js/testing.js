@@ -1,9 +1,12 @@
 // A manually stepped Node host. No process state, TTY, timers or ANSI parser.
 import { kittyDecks } from "./fit-kitty.js";
 import { Tidal } from "./index.js";
-import { codes, drawFrame, syncResult } from "./input.js";
+import { codes, drawFrame, rowLimit, syncResult } from "./input.js";
 
 const token = Symbol();
+function heightWithin(height, maxRows) {
+  return Number.isInteger(height) ? Math.min(height, maxRows) : height;
+}
 function sync(result) {
   syncResult(result, "TestScreen draw and event callbacks");
 }
@@ -29,11 +32,13 @@ export class TestScreen {
     if (typeof draw !== "function") throw new TypeError("Expected draw(ui, frame)");
     if (overlay && (typeof overlay.present !== "function" || typeof overlay.close !== "function"))
       throw new TypeError("Expected an overlay with present and close");
-    const ui = await Tidal.create(width, height, wasm);
+    const { inlineRows = 0 } = options;
+    const maxRows = rowLimit(inlineRows, options);
+    const ui = await Tidal.create(width, heightWithin(height, maxRows), wasm);
     try {
       ui.setMode(mode);
       const panes = kittyDecks.has(overlay) && await ui._deckPanes(overlay);
-      return new TestScreen(token, ui, { ...options, reducedMotion, overlay: panes || overlay });
+      return new TestScreen(token, ui, { ...options, inlineRows, maxRows, reducedMotion, overlay: panes || overlay });
     } catch (err) {
       ui.destroy();
       throw err;
@@ -53,7 +58,8 @@ export class TestScreen {
   }
   get textCursor() {
     this.#check();
-    return this.#ui.textCursor;
+    const cursor = this.#ui.textCursor;
+    return this.#app.inlineRows && cursor?.y ? null : cursor;
   }
   #check() {
     if (this.stopped) throw new Error("TestScreen stopped");
@@ -61,7 +67,7 @@ export class TestScreen {
   }
   resize(width, height) {
     this.#check();
-    this.#ui.resize(width, height);
+    this.#ui.resize(width, heightWithin(height, this.#app.maxRows));
     this.#invalidate();
   }
   #invalidate() {
@@ -71,6 +77,7 @@ export class TestScreen {
   }
   dispatch(event) {
     this.#check();
+    if (this.#app.inlineRows && event.type === "mouse") return;
     this.#busy = true;
     try {
       if (event.type === "focus") {
@@ -111,7 +118,8 @@ export class TestScreen {
       const requestedFps = drawFrame(ui, draw, frame, this.#running);
       sync(overlay?.prepare?.(ui));
       if (!this.#focused) ui._editorCursor();
-      const ansi = ui.render(), text = ui.snapshot();
+      const ansi = this.#app.inlineRows ? ui.renderInline() : ui.render();
+      const text = ui.snapshot();
       let imageBytes = 0;
       if (!this.stopped) await overlay?.present(async bytes => { imageBytes += bytes.byteLength; });
       this.#time = time;

@@ -9,6 +9,7 @@ from tidal import KeyEvent, MouseEvent, MousePixel, PaneMap, Slider, Tidal
 
 FRAMES = ("page", "pixel press", "same-cell drag", "rollback", "bottom", "release above")
 RECORDS = ["pane"] + [f"{step} {field}" for step in FRAMES for field in ("state", "snapshot", "ANSI")]
+RECORDS += ["inline prompt", "inline idle", "back to absolute"]
 
 
 def python_client(library):
@@ -49,8 +50,18 @@ def python_client(library):
             ansi = ui.render()
             assert ansi.startswith(b"\x1b[")
             yield ansi
+        prompt = ui.render_inline()
+        assert prompt.startswith(b"\r\x1b[0m\x1b[J") and prompt.endswith(b"\r\x1b[6A")
+        assert b"\x1b[1;1H" not in prompt and prompt.count(b"\n") == 6
+        yield prompt
+        idle = ui.render_inline()
+        assert not idle
+        yield idle
+        absolute = ui.render()
+        assert absolute.startswith(b"\x1b[1;1H")
+        yield absolute
 
 
 if __name__ == "__main__":
     compare(ROOT / "tests/interaction_parity", python_client, RECORDS, cpp=True)
-    print("PASS Zig, C, C++, Rust, Go, Python, JS and compiled TS: matching pane coordinates, slider steps and ANSI")
+    print("PASS Zig, C, C++, Rust, Go, Python, JS and compiled TS: pane, slider, inline and absolute ANSI")

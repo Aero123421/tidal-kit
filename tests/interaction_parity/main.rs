@@ -74,5 +74,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         out.write_all(ui.render()?)?;
         out.write_all(&[0])?;
     }
+    ui.present_inline(&mut out)?;
+    out.write_all(&[0])?;
+    out.write_all(ui.render_inline()?)?;
+    out.write_all(&[0])?;
+    ui.present(&mut out)?;
+    out.write_all(&[0])?;
     Ok(())
 }

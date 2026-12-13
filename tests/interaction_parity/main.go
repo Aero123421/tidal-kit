@@ -58,4 +58,5 @@ func main() {
 		}
 		fmt.Printf("%d,%d,%d\x00%s\x00%s\x00", effect, s.Value(), drag, must(screen.Snapshot()), must(screen.Render()))
 	}
+	fmt.Printf("%s\x00%s\x00%s\x00", must(screen.RenderInline()), must(screen.RenderInline()), must(screen.Render()))
 }

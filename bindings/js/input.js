@@ -7,6 +7,17 @@ export const codes = [
 export const buttons = ["left", "middle", "right", "none", "wheel_up", "wheel_down", "wheel_left", "wheel_right"];
 export const kinds = ["press", "release", "move"];
 
+// Inline prompts share one height limit and coordinate policy in runApp
+// and TestScreen. Apply the limit even to the initial Wasm allocation.
+export function rowLimit(inlineRows = 0, options) {
+  if (!Number.isInteger(inlineRows) || inlineRows < 0 || inlineRows > 8192)
+    throw new RangeError("inlineRows must be an integer in 0..8192");
+  if (inlineRows && options && (options.mouse || options.hover || options.overlay ||
+      options.images === "kitty" || (options.mousePixels ?? "off") !== "off"))
+    throw new RangeError("inlineRows cannot use mouse tracking, Kitty images or overlays");
+  return inlineRows || Infinity;
+}
+
 // Logical order across input chunks and independent focus routers. Keep the
 // public event shape unchanged and retain neither events nor their targets.
 let sequence = 0;

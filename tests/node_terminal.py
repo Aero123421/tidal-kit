@@ -3,6 +3,7 @@ import fcntl
 import os
 from pathlib import Path
 import pty
+import re
 import select
 import signal
 import struct
@@ -500,6 +501,95 @@ def failed_session_callback():
     print("PASS rejected session callback and terminal reset")
 
 
+def inline_picker():
+    """Exercise the exact documented Node prompt on a shell's stderr."""
+    bindings = ROOT / "bindings/js"
+
+    def recipe(name):
+        source = (bindings / name).read_text(encoding="utf-8")
+        return next(code.split("\n```", 1)[0] for code in source.split("```js\n")[1:]
+                    if "\nconst files = process.argv.slice(2);" in code.split("\n```", 1)[0])
+
+    code = recipe("README.md")
+    assert code == recipe("README.ja.md")
+    for mode in ("keyboard", "mouse", "interrupt", "cancel"):
+        master, slave = pty.openpty()
+
+        def own_terminal():
+            os.setsid()
+            fcntl.ioctl(2, termios.TIOCSCTTY, 0)
+
+        def size(cols, rows):
+            fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
+
+        size(50, 11)
+        before = termios.tcgetattr(slave)
+        flags = fcntl.fcntl(slave, fcntl.F_GETFL)
+        args = ["node", "--input-type=module", "-e", code, "choose.mjs", "alpha.csv", "海.csv", "ink.csv"]
+        proc = subprocess.Popen(args, cwd=bindings, stdin=slave, stdout=subprocess.PIPE,
+                                stderr=slave, preexec_fn=own_terminal, env=dict(os.environ, TERM="xterm-256color"))
+        data = bytearray()
+        offset = 0
+
+        def wait(marker):
+            nonlocal offset
+            deadline = time.monotonic() + 6
+            while True:
+                start = data.find(marker, offset)
+                if start >= 0:
+                    offset = start + len(marker)
+                    return
+                if time.monotonic() > deadline or not select.select([master], [], [], .2)[0]:
+                    if time.monotonic() > deadline or proc.poll() is not None:
+                        raise AssertionError((mode, marker, data[-300:]))
+                    continue
+                data.extend(os.read(master, 65536))
+
+        try:
+            wait(b"alpha.csv")
+            wait(b"\x1b[3A")
+            expected = b""
+            if mode == "keyboard":
+                size(50, 8)  # same logical height but the block may have moved
+                wait(b"alpha.csv")
+                wait(b"\x1b[3A")
+                size(18, 2)
+                wait(b"alpha.csv")
+                wait(b"\x1b[1A")
+                size(50, 1)
+                wait(b"alpha.csv")
+                os.write(master, "\x1b[200~海\x1b[201~".encode())
+                wait("海".encode())
+                os.write(master, b"\r")
+                expected = '"海.csv"\n'.encode()
+            elif mode == "mouse":
+                os.write(master, b"\x1b[<65;4;2M\x1b[<0;4;3M\x1b[<0;4;3m\r")
+                expected = b'"alpha.csv"\n'
+            elif mode == "cancel":
+                os.write(master, b"\x1b")
+            else:
+                proc.send_signal(signal.SIGTERM)
+            wait(b"\x1b[?25h")
+            assert proc.wait(timeout=4) == 0, data[-500:]
+            assert proc.stdout.read() == expected, mode
+            assert termios.tcgetattr(slave) == before and fcntl.fcntl(slave, fcntl.F_GETFL) == flags
+            assert b"\r\x1b[J" in data and b"\x1b[?2004l" in data
+            assert not re.search(rb"\x1b\[(?:\?1049|\?100[236]|[0-9;]*[Hf]|[23]J)", data)
+            row = 0
+            for movement in re.findall(rb"\n|\x1b\[\d+A", data):
+                row += 1 if movement == b"\n" else -int(movement[2:-1])
+                assert 0 <= row < 4
+            assert row == 0
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+            proc.wait()
+            proc.stdout.close()
+            os.close(slave)
+            os.close(master)
+    print("PASS inline picker resize, one-row paste, inherited mouse, signals, cancellation and clean stdout")
+
+
 def stderr_picker():
     """Run the README picker with separate data, keyboard and UI channels."""
     bindings = ROOT / "bindings/js"
@@ -638,6 +728,7 @@ if __name__ == "__main__":
         failed_command()
         failed_session_callback()
         paste_ownership()
+        inline_picker()
         stderr_picker()
     else:
         print("SKIP Linux procfs terminal tests")

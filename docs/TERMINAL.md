@@ -124,6 +124,20 @@ Start at column one on a **fresh line**, with the space below it available to th
 - Inline mode rejects mouse tracking because mouse coordinates are window-relative. Hybrid auto mode uses cells. Explicit pixel output requires the full window.
 - For a manual Zig loop, call `ui.terminal.viewport(&tty)` each turn. Resize your renderer to the returned `size`, handle zero dimensions, and call `renderer.invalidate()` if `invalidate` is true. Present with `ui.terminal.present(&tty, &renderer)`. Direct `renderer.present(writer)` uses absolute coordinates. Use a finite timeout on `tty.next` to notice resizes while idle. A partial write may leave the physical cursor below the first row. The renderer marks the next frame for a full repaint, but it cannot infer the lost starting row. Close the inline session or restore that row before retrying.
 
+For [Node.js](../bindings/js/README.md#pick-a-file-below-the-previous-command), pass `inlineRows: 4` to `runApp` on Linux or macOS. `terminal: "stderr"` keeps stdout available for a selected value. `images: "auto"` uses cells. Pass neither an overlay nor mouse tracking. An inherited mouse report from another application cannot identify a row in this prompt, so inline sessions discard it. On Windows use the full screen with `inlineRows: 0`.
+
+If your host already controls raw mode and output, the following calls produce the same relative VT bytes. An unchanged frame produces no bytes. Switching between absolute and relative rendering repaints once. The host must disable wrapping, own the space from the first row down and restore terminal modes on exit. Keep log output off that terminal between frames. To move the block, erase it from the first row, write your text on complete lines, invalidate and repaint at the new row.
+
+| Host | Render for a custom destination |
+| --- | --- |
+| Zig | `renderer.presentInline(writer)` |
+| C | `tidal_render_inline(ctx)` and `tidal_output(ctx)` |
+| Rust | `ui.render_inline()?` or `ui.present_inline(&mut writer)?` |
+| Go | `s.RenderInline()` or `s.PresentInline(w)` |
+| Python | `ui.render_inline()` |
+| JavaScript and TypeScript | `ui.renderInline()` |
+| Zig 0.17.1 adapter | `canvas.renderInline()` |
+
 ## Native hosts
 
 In [Python](PYTHON.md), use `App(controlling_tty=True)` for a full-screen app. Rust and Go expose the same options on their event loops and pickers. Both picker wrappers return **zero-based** indices into the original list. Set the height in these Linux and macOS examples to `0` for a full-screen picker on any of the three platforms.

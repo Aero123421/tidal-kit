@@ -44,4 +44,10 @@ pub fn main() !void {
         _ = try ui.present(out);
         try out.writeByte(0);
     }
+    _ = try ui.presentInline(out);
+    try out.writeByte(0);
+    _ = try ui.presentInline(out);
+    try out.writeByte(0);
+    _ = try ui.present(out);
+    try out.writeByte(0);
 }

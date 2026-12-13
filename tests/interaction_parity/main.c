@@ -53,6 +53,11 @@ int main(void) {
         n = tidal_render(ui);
         CHECK(n && n != TIDAL_RENDER_ERROR && fwrite(tidal_output(ui), 1, n, stdout) == n && putchar(0) != EOF);
     }
+    for (int i = 0; i < 3; ++i) {
+        uint32_t n = i < 2 ? tidal_render_inline(ui) : tidal_render(ui);
+        CHECK(n != TIDAL_RENDER_ERROR && (n == 0 || fwrite(tidal_output(ui), 1, n, stdout) == n));
+        CHECK(putchar(0) != EOF);
+    }
     tidal_destroy(ui);
     return fflush(stdout) == 0 ? 0 : 1;
 }

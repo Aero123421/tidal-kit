@@ -346,6 +346,10 @@ export declare class Tidal {
   /** Owns its bytes. An unchanged frame has length zero. A switch between
    * destinations (including the default) starts with a full repaint. */
   render(destination?: symbol): Uint8Array;
+  /** ANSI relative to a fresh line with wrap disabled. The host owns the
+   * display below that line. After a complete frame the cursor returns to
+   * the first row. For a managed Node prompt, use runApp({ inlineRows }). */
+  renderInline(destination?: symbol): Uint8Array;
   /** Plain grid, LF between rows, spaces retained. Does not consume the next diff. */
   snapshot(): string;
 }
@@ -866,6 +870,11 @@ export interface AppOptions {
   interruptPaste?: boolean;
   /** Use stdin with stdout (default) or stderr. Both selected streams must be TTYs. */
   terminal?: "stdio" | "stderr";
+  /** 0 (default) uses the alternate screen. On Linux and macOS, 1..8192
+   * caps a prompt at the terminal height. Start on a fresh line with the
+   * space below available for clearing. No mouse tracking or overlays.
+   * Automatic images use cells. Only the first row supports the IME cursor. */
+  inlineRows?: number;
   /** Auto tries nonblocking Linux TTY output. Use stream for a wrapped terminal stream. */
   terminalOutput?: "auto" | "stream";
   /** Skip periodic animation frames while this returns false. */

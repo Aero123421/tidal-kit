@@ -26,8 +26,9 @@ export async function run(wasm = new Uint8Array()) {
     const effect = ["ignored", "preview", "changed", "cancelled"].indexOf(step());
     h.draw(ui, { x: 3, y: 2, width: 11, height: 1, focused: active === h, theme });
     v.draw(ui, { x: 1, y: 1, width: 1, height: 8, axis: "rows", focused: active === v, theme });
-    return [[effect, active.value, +active.dragging].join(","), ui.snapshot(), ui.render().slice()];
+    return [[effect, active.value, +active.dragging].join(","), ui.snapshot(), ui.render()];
   });
+  frames.push(ui.renderInline(), ui.renderInline(), ui.render());
   ui.destroy();
   return [geometry, ...frames];
 }

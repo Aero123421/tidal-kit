@@ -43,7 +43,7 @@ methods(ui.Tidal, "create");
 methods(CanvasRenderer.prototype, "present invalidate point");
 methods(ui.Tidal.prototype, "textArea dataGrid");
 methods(ui.TextArea.prototype, "destroy handle insert draw cancelPointer");
-methods(ui.Tidal.prototype, "destroy measure resize clear fill text panel line progress drawRGB draw inspect batch setMode invalidate render snapshot");
+methods(ui.Tidal.prototype, "destroy measure resize clear fill text panel line progress drawRGB draw inspect batch setMode invalidate render renderInline snapshot");
 methods(ui.Focus.prototype, "focus next dispatch invalidate");
 methods(CaptureStore.prototype, "reserve info status expire loadPNG remove clear");
 methods(Transcript.prototype, "at get indexOf clear push find selection");

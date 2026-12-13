@@ -1,10 +1,11 @@
 import type { AppOptions, Cell, InputEvent, KeyCode, Modifiers, TextCursor } from "./index.js";
 
 export interface TestOptions extends Pick<AppOptions,
-  "draw" | "onEvent" | "mode" | "overlay" | "wasm" | "quitOnCtrlC"> {
+  "draw" | "onEvent" | "mode" | "overlay" | "wasm" | "quitOnCtrlC" | "inlineRows"> {
   /** Defaults to false independently of the environment. */
   reducedMotion?: boolean;
   width?: number;
+  /** Terminal height before the optional inlineRows cap. */
   height?: number;
 }
 export interface TestFrame {
@@ -28,6 +29,7 @@ export declare class TestScreen {
   readonly pending: boolean;
   /** Inspect the current grid between frames without repainting. */
   cellAt(x: number, y: number): Cell | null;
+  /** Inline prompts report cursor anchors on the first row only. */
   readonly textCursor: TextCursor | null;
   resize(width: number, height: number): void;
   dispatch(event: InputEvent): void;

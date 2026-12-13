@@ -180,6 +180,36 @@ Use `draft.modified` for an unsaved indicator. Undo and redo restore the origina
 
 For asynchronous saves, serialize writes and capture `const { revision, value } = draft` together after checking `draft.canSubmit`. Only after the write succeeds, call `draft.markSaved(revision)` on the same live editor. It returns `false` for an invalid token. If editing continued, newer changes remain unsaved. Use `draft.markSaved()` only when saving the current revision synchronously.
 
+## Pick a file below the previous command
+
+Save this as `choose.mjs`. In a directory with CSV files run `node choose.mjs *.csv`. Type to filter and use the arrow keys and Enter to select. The program prints the filename as a JSON string on stdout. Esc cancels without printing. Frames and terminal cleanup go to stderr.
+
+```js
+import { runApp } from "tidal-kit";
+
+const files = process.argv.slice(2);
+let picker, choice;
+if (files.length) await runApp({
+  terminal: "stderr",
+  inlineRows: process.platform === "win32" ? 0 : 4,
+  draw(ui) {
+    picker ??= ui.picker(files);
+    picker.draw(ui);
+  },
+  onEvent(event, { stop }) {
+    const result = picker.handle(event);
+    if (result.type === "cancelled") stop();
+    if (result.type === "chosen") {
+      choice = files[result.index];
+      stop();
+    }
+  },
+});
+if (choice !== undefined) console.log(JSON.stringify(choice));
+```
+
+On Linux and macOS, start on a fresh line and reserve the space below. `inlineRows` takes 1 to 8192 rows, capped at the terminal height. Exit clears from the first prompt line to the bottom of the display. Mouse tracking and overlays are unavailable. `images: "auto"` uses cells. On Windows use the full screen with `0`, the default. When your own host manages the terminal, see the [`ui.renderInline()` contract](../../docs/TERMINAL.md#inline-drawing).
+
 ## Keep stdout clean for pipelines
 
 Set `terminal: "stderr"` to read keys from stdin and send frames and terminal restoration to stderr. Both must be interactive TTYs. Save this example as `pick.mjs`. It reads a UTF-8 list, skipping empty lines. Type to filter, then choose with ↑↓ and Enter. Esc cancels without printing a result.
