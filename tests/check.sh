@@ -14,7 +14,9 @@ lib=dist/$target/lib
 if [ -f zig-out/lib/libtidal.so ] || [ -f zig-out/lib/libtidal.dylib ]; then lib=zig-out/lib; fi
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
-cc -std=c11 -Wall -Wextra -Werror -Iinclude tests/smoke.c -L"$lib" -ltidal -o "$scratch/smoke"
-LD_LIBRARY_PATH="$lib" DYLD_LIBRARY_PATH="$lib" "$scratch/smoke"
+for client in smoke native_focus; do
+    cc -std=c11 -Wall -Wextra -Werror -Iinclude "tests/$client.c" -L"$lib" -ltidal -o "$scratch/$client"
+    LD_LIBRARY_PATH="$lib" DYLD_LIBRARY_PATH="$lib" "$scratch/$client"
+done
 (cd bindings/js; node --test)
 python3 tests/parity.py

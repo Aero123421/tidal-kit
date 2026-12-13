@@ -513,6 +513,7 @@ var draw_ticket: u64 = 0;
 comptime {
     if (!builtin.target.cpu.arch.isWasm()) {
         _ = @import("native_widgets.zig");
+        _ = @import("native_focus.zig");
         _ = @import("native_review.zig");
         @export(&pickApp, .{ .name = "tidal_pick" });
         @export(&pickAppOptions, .{ .name = "tidal_pick_ex" });

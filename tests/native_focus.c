@@ -1,0 +1,191 @@
+/* Exercise the installed C API with a real context, picker and text area. */
+#include <tidal.h>
+#include <assert.h>
+#include <stddef.h>
+#include <stdio.h>
+
+static uint32_t le(uint32_t n) {
+    uint32_t word;
+    unsigned char *p = (unsigned char *)&word;
+    for (int i = 0; i < 4; ++i) p[i] = (unsigned char)(n >> (8 * i));
+    return word;
+}
+
+static tidal_focus_result route(tidal_focus *focus, uint32_t tag, uint32_t code,
+                                uint32_t cp, uint32_t mods, uint32_t x, uint32_t y) {
+    uint32_t words[] = {le(tag), le(code), le(cp), le(mods), le(x), le(y)};
+    tidal_focus_result result;
+    assert(tidal_focus_event(focus, words, &result));
+    return result;
+}
+
+static tidal_focus_result mouse(tidal_focus *focus, uint32_t kind, uint32_t x, uint32_t y) {
+    return route(focus, TIDAL_MOUSE, TIDAL_MOUSE_LEFT, kind, 0, x, y);
+}
+
+static void routing(tidal_ctx *ctx, tidal_focus *focus) {
+    tidal_focus_region controls[] = {
+        {UINT32_MAX, {2, 1, 9, 3}, TIDAL_FOCUS_CAPTURE},
+        {3, {8, 1, 2, 2}, TIDAL_FOCUS_DISABLED},
+        {7, {20, 0, 1, 1}, 0}, /* entirely clipped */
+        {42, {9, 2, UINT32_MAX, UINT32_MAX}, 0},
+        {1, {2, 1, 4, 2}, TIDAL_FOCUS_MODAL},
+    };
+    assert(tidal_focus_sync(focus, ctx, controls, 4, 0));
+    assert(tidal_focus_current(focus) == UINT32_MAX);
+    tidal_rect b;
+    assert(tidal_focus_bounds(focus, 42, &b));
+    assert(b.x == 9 && b.y == 2 && b.w == 11 && b.h == 4);
+    assert(!tidal_focus_bounds(focus, 7, &b) && !tidal_focus_bounds(focus, 3, &b) && b.x == 9);
+    assert(!tidal_focus_set(focus, 7) && !tidal_focus_set(focus, 3));
+    tidal_focus_result r = route(focus, TIDAL_KEY, TIDAL_KEY_TAB, 0, TIDAL_SHIFT, 0, 0);
+    assert(!r.target && r.focused == 42 && r.consumed);
+    r = route(focus, TIDAL_KEY, TIDAL_KEY_TAB, 0, TIDAL_CTRL, 0, 0);
+    assert(r.target == 42 && !r.consumed);
+    r = route(focus, TIDAL_KEY, TIDAL_KEY_TAB, 0, 0, 0, 0);
+    assert(!r.target && r.focused == UINT32_MAX && r.consumed);
+    assert(!mouse(focus, TIDAL_MOUSE_PRESS, 8, 1).target);
+    r = mouse(focus, TIDAL_MOUSE_PRESS, 9, 2);
+    assert(r.target == 42 && r.focused == 42 && r.inside && r.consumed);
+    r = mouse(focus, TIDAL_MOUSE_PRESS, 3, 2);
+    assert(r.target == UINT32_MAX && r.captured == r.target && r.x == 1 && r.y == 1);
+    assert(tidal_focus_sync(focus, ctx, controls, 4, 0));
+    r = mouse(focus, TIDAL_MOUSE_MOVE, UINT32_MAX, 0);
+    assert(r.target == UINT32_MAX && !r.inside && r.x == 8 && r.y == 0);
+    r = mouse(focus, TIDAL_MOUSE_RELEASE, 11, 4);
+    assert(r.target == UINT32_MAX && !r.captured && !r.inside);
+    assert(mouse(focus, TIDAL_MOUSE_MOVE, 11, 4).target == 42);
+
+    /* Every cancellation path must also release a drag before the next move. */
+    for (int i = 0; i < 7; ++i) {
+        controls[0].flags = TIDAL_FOCUS_CAPTURE;
+        assert(tidal_focus_sync(focus, ctx, controls, 4, 0));
+        assert(mouse(focus, TIDAL_MOUSE_PRESS, 3, 2).captured == UINT32_MAX);
+        switch (i) {
+        case 0: assert(!route(focus, TIDAL_FOCUS, 0, 0, 0, 0, 0).captured); break;
+        case 1: assert(tidal_focus_set(focus, 42)); break;
+        case 2: assert(tidal_focus_sync(focus, ctx, controls + 1, 3, 0)); break;
+        case 3: case 4:
+            controls[0].flags = i == 3 ? TIDAL_FOCUS_DISABLED : 0;
+            assert(tidal_focus_sync(focus, ctx, controls, 4, 0));
+            break;
+        case 5:
+            assert(tidal_focus_sync(focus, ctx, controls, 5, 1));
+            assert(tidal_focus_current(focus) == 1 && !tidal_focus_set(focus, 42));
+            assert(!tidal_focus_bounds(focus, 42, &b));
+            r = mouse(focus, TIDAL_MOUSE_PRESS, 11, 4);
+            assert(!r.target && !r.captured && r.consumed);
+            assert(tidal_focus_sync(focus, ctx, controls, 4, 0));
+            assert(tidal_focus_current(focus) == UINT32_MAX);
+            break;
+        case 6: assert(route(focus, TIDAL_KEY, TIDAL_KEY_TAB, 0, 0, 0, 0).focused == 42); break;
+        }
+        assert(mouse(focus, TIDAL_MOUSE_MOVE, 11, 4).target == 42);
+    }
+    assert(tidal_focus_set(focus, 42));
+    assert(tidal_focus_sync(focus, ctx, controls, 4, 1));
+    assert(!tidal_focus_current(focus));
+    r = route(focus, TIDAL_KEY, TIDAL_KEY_ENTER, 0, 0, 0, 0);
+    assert(!r.target && r.consumed);
+    assert(tidal_focus_sync(focus, ctx, controls, 4, 0));
+    assert(tidal_focus_current(focus) == 42);
+}
+
+static void invalid(tidal_ctx *ctx, tidal_focus *focus) {
+    tidal_focus_region region = {10, {0, 0, 4, 1}, 0};
+    uint32_t words[] = {le(TIDAL_KEY), le(TIDAL_KEY_TAB), 0, 0, 0, 0};
+    tidal_focus_result r = { .target = 123 };
+    assert(!tidal_focus_event(focus, words, &r) && r.target == 123);
+    assert(!tidal_focus_sync(focus, ctx, NULL, 1, 0));
+    assert(!tidal_focus_sync(focus, ctx, &region, 1, 2));
+    assert(!tidal_focus_sync(focus, NULL, &region, 1, 0));
+    tidal_focus_region too_many[6] = {0};
+    assert(!tidal_focus_sync(focus, ctx, too_many, 6, 0));
+    assert(tidal_focus_sync(focus, ctx, &region, 1, 0));
+    assert(tidal_focus_current(focus) == 10 && !tidal_focus_set(focus, 0));
+    const uint32_t bad[][6] = {
+        {0}, {TIDAL_KEY, 99}, {TIDAL_KEY, 0, 0xd800}, {TIDAL_MOUSE, 8},
+        {TIDAL_MOUSE, 0, 3}, {TIDAL_KEY, 0, 0, 8}, {TIDAL_FOCUS, 0, 2}, {TIDAL_PASTE_BYTE, 0, 256}
+    };
+    for (size_t i = 0; i < sizeof bad / sizeof *bad; ++i) {
+        for (int j = 0; j < 6; ++j) words[j] = le(bad[i][j]);
+        assert(!tidal_focus_event(focus, words, &r));
+        assert(r.target == 123 && tidal_focus_current(focus) == 10);
+    }
+    tidal_focus_region duplicate[] = {region, region};
+    assert(!tidal_focus_sync(focus, ctx, duplicate, 2, 0));
+    assert(!tidal_focus_current(focus) && !tidal_focus_set(focus, 10));
+    region.flags = 8;
+    assert(!tidal_focus_sync(focus, ctx, &region, 1, 0));
+    region.flags = TIDAL_FOCUS_MODAL;
+    assert(!tidal_focus_sync(focus, ctx, &region, 1, 0));
+    region.flags = 0;
+    region.id = 0;
+    assert(!tidal_focus_sync(focus, ctx, &region, 1, 0));
+    assert(tidal_focus_sync(focus, ctx, NULL, 0, 0));
+    r = route(focus, TIDAL_KEY, TIDAL_KEY_ENTER, 0, 0, 0, 0);
+    assert(!r.target && !r.focused && !r.consumed);
+}
+
+static void children(tidal_ctx *ctx, tidal_focus *focus) {
+    tidal_focus_region fields[] = {{5, {2, 1, 6, 4}, 0}, {6, {10, 1, 9, 4}, TIDAL_FOCUS_CAPTURE}};
+    tidal_picker *picker = tidal_picker_create((const uint8_t *)"A\0B", 4);
+    tidal_textarea *editor = tidal_textarea_create((const uint8_t *)"Draft", 5, 32);
+    assert(picker && editor && tidal_focus_sync(focus, ctx, fields, 2, 0));
+    assert(tidal_picker_draw(picker, ctx, &fields[0].area, 1, NULL));
+    assert(tidal_textarea_draw(editor, ctx, &fields[1].area, 0, NULL));
+    uint32_t press[] = {le(TIDAL_MOUSE), le(TIDAL_MOUSE_LEFT), le(TIDAL_MOUSE_PRESS), 0, le(3), le(3)};
+    tidal_focus_result r;
+    assert(tidal_focus_event(focus, press, &r) && r.target == 5 && r.x == 1 && r.y == 2);
+    assert(tidal_picker_event(picker, press) == TIDAL_PICK_CHANGED && tidal_picker_selected(picker) == 2);
+    press[4] = le(11);
+    press[5] = le(1);
+    assert(tidal_focus_event(focus, press, &r) && r.target == 6 && r.captured == 6 && r.x == 1 && r.y == 0);
+    assert(tidal_textarea_event(editor, press) == TIDAL_EDIT_MOVED);
+    uint32_t state[5];
+    assert(tidal_textarea_state(editor, state) && state[1] == 1);
+
+    /* A blur is forwarded, so the child rejects the interrupted paste. */
+    uint32_t paste[][6] = {
+        {le(TIDAL_PASTE_BEGIN)}, {le(TIDAL_PASTE_BYTE), 0, le('X')},
+        {le(TIDAL_FOCUS)}, {le(TIDAL_PASTE_END)}
+    };
+    for (int i = 0; i < 4; ++i) {
+        assert(tidal_focus_event(focus, paste[i], &r) && r.target == 6);
+        uint32_t edit = tidal_textarea_event(editor, paste[i]);
+        if (i == 3) assert(edit == TIDAL_EDIT_REJECTED);
+    }
+    assert(tidal_textarea_text(editor, NULL, 0) == 5);
+    /* A displaced tail never reaches another control or a re-focused owner. */
+    assert(tidal_focus_event(focus, paste[0], &r) && r.target == 6);
+    assert(tidal_focus_set(focus, 5));
+    assert(tidal_focus_event(focus, paste[1], &r) && !r.target && r.consumed);
+    assert(tidal_focus_set(focus, 6));
+    assert(tidal_focus_event(focus, paste[3], &r) && !r.target && r.consumed);
+    assert(tidal_resize(ctx, 8, 6));
+    assert(tidal_focus_sync(focus, ctx, fields, 2, 0));
+    assert(tidal_focus_current(focus) == 5);
+    fields[0].area.w = 0;
+    assert(tidal_focus_sync(focus, ctx, fields, 2, 0));
+    assert(!tidal_focus_current(focus));
+    tidal_textarea_destroy(editor);
+    tidal_picker_destroy(picker);
+}
+
+int main(void) {
+    assert(!tidal_focus_create(0) && !tidal_focus_create(1025));
+    tidal_focus_destroy(NULL);
+    tidal_focus *maximum = tidal_focus_create(1024);
+    assert(maximum);
+    tidal_focus_destroy(maximum);
+    tidal_focus *focus = tidal_focus_create(5);
+    tidal_ctx *ctx = tidal_create(20, 6);
+    assert(ctx && focus);
+    invalid(ctx, focus);
+    routing(ctx, focus);
+    children(ctx, focus);
+    tidal_destroy(ctx);
+    tidal_focus_destroy(focus);
+    puts("PASS native focus routing");
+    return 0;
+}

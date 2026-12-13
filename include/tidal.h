@@ -139,6 +139,47 @@ typedef struct tidal_theme { uint32_t bg, fg, muted, edge, accent, selected; } t
 enum tidal_axis { TIDAL_COLUMNS = 0, TIDAL_ROWS = 1 };
 enum tidal_track_kind { TIDAL_FIXED = 0, TIDAL_PERCENT = 1, TIDAL_FLEX = 2 };
 enum tidal_alignment { TIDAL_LEFT = 0, TIDAL_CENTER = 1, TIDAL_RIGHT = 2 };
+/* Focus routing for native controls. One owner, capacity 1..1024. Create
+ * returns NULL for invalid capacity or allocation failure. No allocation
+ * per frame or event. Supply all controls in Tab and paint order to sync
+ * before painting, after resizing and before routing to changed controls.
+ * Neither the context nor region pointers are retained. */
+typedef struct tidal_focus tidal_focus;
+typedef struct tidal_focus_region { uint32_t id; tidal_rect area; uint32_t flags; } tidal_focus_region;
+enum tidal_focus_flags { TIDAL_FOCUS_DISABLED = 1, TIDAL_FOCUS_CAPTURE = 2, TIDAL_FOCUS_MODAL = 4 };
+typedef struct tidal_focus_result { uint32_t target, focused, captured, consumed, inside, x, y; } tidal_focus_result;
+tidal_focus *tidal_focus_create(uint32_t capacity);
+void tidal_focus_destroy(tidal_focus *focus);
+/* Unique stable nonzero IDs, count <= capacity, regions may be NULL for 0.
+ * All unsigned rectangles clip to ctx. Empty areas are skipped. Last hit
+ * wins, even a disabled region blocks clicks below it. Only visible enabled
+ * controls in the active scope can focus or report bounds. Focus persists
+ * by ID, falling back to the first eligible control. modal=1 activates only
+ * MODAL regions (even an empty modal blocks input). modal=0 restores root
+ * focus and forbids MODAL regions. Returns 1 on success. Invalid arguments,
+ * IDs or flags return 0 and clear routing until a successful sync. */
+uint32_t tidal_focus_sync(tidal_focus *focus, tidal_ctx *ctx, const tidal_focus_region *regions,
+                          uint32_t count, uint32_t modal);
+/* Current ID or 0 for none. Set and bounds return 1 on success, otherwise
+ * 0 without changes. Bounds are clipped absolute cells, ignoring overlap. */
+uint32_t tidal_focus_current(const tidal_focus *focus);
+uint32_t tidal_focus_set(tidal_focus *focus, uint32_t id);
+uint32_t tidal_focus_bounds(const tidal_focus *focus, uint32_t id, tidal_rect *out);
+/* Route a parser event. Returns 1 even on a miss. Returns 0 without changes
+ * before sync, for NULL arguments or invalid tags, codes, modifiers, scalars
+ * or payload values. Unused fields are ignored. Result IDs are 0 for none.
+ * Forward the ORIGINAL event to target when nonzero, including when consumed.
+ * Picker and TextArea expect absolute mouse coordinates. For custom controls,
+ * x,y are clamped local coordinates, inside=1 for a hit within the rectangle.
+ * All three are 0 without a mouse target. focused and captured are post-event.
+ * consumed=1 prevents fallback (traversal, focus change, modal, orphan paste).
+ * Plain Tab/Shift+Tab traverse without reaching children. Left press focuses.
+ * CAPTURE keeps motion and left release on the pressed control until release,
+ * blur, loss of focus/eligibility, removal of CAPTURE or a modal transition.
+ * A focus change drops the rest of a bracketed paste. To abandon a pending
+ * paste in a retained child, send it focus-out then paste-end directly. */
+uint32_t tidal_focus_event(tidal_focus *focus, const uint32_t event[6], tidal_focus_result *out);
+
 /* Split into 1..64 rectangles. Fixed tracks first, percentages of gap-free
  * space next, weighted flex tracks last. Percentages are 0..100. Weights
  * are 0..65535. Returns 1 on success, 0 with unchanged output on error. */
