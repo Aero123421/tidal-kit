@@ -121,6 +121,7 @@ fn consoleHandle(comptime input_side: bool, private: bool) !win.HANDLE {
 
 pub const Terminal = struct {
     options: Options,
+    external_stop: std.atomic.Value(bool) = .init(false),
     in: win.HANDLE,
     out: win.HANDLE,
     owns_handles: bool = false,

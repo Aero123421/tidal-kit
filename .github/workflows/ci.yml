@@ -80,6 +80,7 @@ jobs:
           python tests/terminal_io.py --prefix zig-out -v
           python tests/python_app.py --prefix zig-out -v
           python tests/python_widgets.py --prefix zig-out -v
+          python tests/python_cli.py --prefix zig-out -v
           python tests/panes.py --prefix zig-out -v
           python tests/pointer.py --prefix zig-out -v
           python tests/resize_input.py --prefix zig-out -v

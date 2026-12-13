@@ -1886,6 +1886,8 @@ def _app_api(lib):
         elif hasattr(lib, "tidal_app_images"):
             bind("app_images", u, p, p, u)
         bind("app_present", u, p, p)
+        if hasattr(lib, "tidal_app_request_stop"):
+            bind("app_request_stop", None, p)
         bind("app_close", u, p)
         bind("waker_create", p)
         bind("waker_notify", u, p)
@@ -2067,7 +2069,7 @@ class App:
                 raise exc.with_traceback(traceback) from cleanup
 
     def _close(self):
-        # A notifier borrows the handle only while holding this lock.
+        # A notifier or stop request borrows handles only under this lock.
         with self._lock:
             self._ready = False
             waker, self._waker = self._waker, None
@@ -2102,10 +2104,17 @@ class App:
             return True
 
     def stop(self) -> None:
-        """Request exit from any thread. Already running callbacks can finish."""
+        """Request exit from any thread. Already running callbacks can finish.
+
+        On Linux and macOS, also interrupt a stalled managed frame write
+        when the library has a private output descriptor.
+        """
         with self._lock:
             self._stopped = True
             if self._ready:
+                request = getattr(self._lib, "tidal_app_request_stop", None)
+                if request is not None:
+                    request(self._session)
                 self._notify_locked()
 
     def _validate(self, draw, on_event, on_tick, on_wake=None):

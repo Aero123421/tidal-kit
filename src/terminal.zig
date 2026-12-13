@@ -177,7 +177,7 @@ fn waitControlling(fds: []posix.pollfd, timeout: i32) !usize {
     return @intCast(rc);
 }
 
-// This FIFO is only used by viewers that inspect input while writing.
+// This FIFO is only used by loops that inspect input while writing.
 // A stalled mouse stream must leave room behind it for a quit key.
 const ReadAhead = struct {
     const capacity = 128;
@@ -189,11 +189,11 @@ const ReadAhead = struct {
         return self.len == capacity;
     }
 
-    fn push(self: *ReadAhead, ev: input.Event) void {
+    fn push(self: *ReadAhead, ev: input.Event, coalesce: bool) void {
         std.debug.assert(!self.full());
         self.entries[(self.head + self.len) % capacity] = ev;
         self.len += 1;
-        if (!self.full()) return;
+        if (!coalesce or !self.full()) return;
 
         // An EAGAIN may last only a few microseconds, even on a local PTY.
         // Keep every sample until the read-ahead space is actually exhausted.
@@ -228,6 +228,11 @@ const PosixTerminal = struct {
     const Self = @This();
     options: Options,
     private_fd: ?posix.fd_t = null,
+    // Embedded stdio hosts keep their descriptors' original blocking mode.
+    private_output: ?posix.fd_t = null,
+    external_stop: std.atomic.Value(bool) = .init(false),
+    ctrl_c_during_output: bool = false,
+    cancel_output: ?*Waker = null,
     last_window: ?Size = null,
     saved: posix.termios,
     clock: std.time.Timer,
@@ -272,11 +277,15 @@ const PosixTerminal = struct {
             const saved = try posix.tcgetattr(fd);
             var guard = if (options.standalone) try standalone.Guard.install(if (private) fd else null) else null;
             errdefer if (guard) |*g| g.release() catch {};
-            if (private) standalone.flushInput(fd);
-            try posix.tcsetattr(fd, if (private) .NOW else .FLUSH, rawMode(saved));
+            const output = if (private or guard != null) null else standalone.independentOutput();
+            errdefer if (output) |out| posix.close(out);
+            const interruptible = private or guard != null or output != null;
+            if (interruptible) standalone.flushInput(fd);
+            try posix.tcsetattr(fd, if (interruptible) .NOW else .FLUSH, rawMode(saved));
             break :blk Self{
                 .options = options,
                 .private_fd = if (private) fd else null,
+                .private_output = output,
                 .saved = saved,
                 .clock = clock,
                 .guard = guard,
@@ -308,6 +317,7 @@ const PosixTerminal = struct {
         if (!self.active) return;
         defer self.active = false;
         defer if (self.private_fd) |fd| posix.close(fd);
+        defer if (self.private_output) |fd| posix.close(fd);
         const modes = if (!self.suspended) self.leaveModes() else {};
         const flags = if (self.guard) |*guard| guard.release() else {};
         try modes;
@@ -318,7 +328,7 @@ const PosixTerminal = struct {
         if (!try foreground(self.inputFd(), self.private_fd != null)) return error.NotForeground;
         beginCleanup(self);
         const output = self.setModes(false);
-        if (self.guard != null or self.private_fd != null) {
+        if (self.interruptibleFd() != null) {
             standalone.flushInput(self.inputFd());
             try posix.tcsetattr(self.inputFd(), .NOW, self.saved);
             if (builtin.os.tag == .macos and self.saved.lflag.ICANON and !self.saved.lflag.PENDIN) {
@@ -377,21 +387,25 @@ const PosixTerminal = struct {
     }
 
     fn stopped(self: *const Self) bool {
-        return self.cancelled or if (self.guard) |*guard| guard.stopped() else false;
+        return self.external_stop.load(.acquire) or self.cancelled or if (self.guard) |*guard| guard.stopped() else false;
+    }
+
+    fn interruptibleFd(self: *const Self) ?posix.fd_t {
+        if (self.guard) |*g| return g.out;
+        return self.private_fd orelse self.private_output;
     }
 
     const FrameWriter = std.io.Writer(*Self, anyerror, writeFrame);
 
     fn poll(self: *const Self, fds: []posix.pollfd, timeout: i32) !usize {
         if (builtin.os.tag == .macos and self.private_fd != null) return waitControlling(fds, timeout);
-        return if (self.guard != null) standalone.poll(fds, timeout) else posix.poll(fds, timeout);
+        return standalone.poll(fds, timeout);
     }
 
     fn writeFrame(self: *Self, bytes: []const u8) !usize {
         if (!self.active or self.suspended) return error.TerminalClosed;
-        const fd = if (self.guard) |*guard| guard.out else self.private_fd orelse return self.writer().write(bytes);
-        // A detached reader must not strand an embedded host in raw mode.
-        const deadline_ns = if (self.guard == null) self.clock.read() +| 5 * std.time.ns_per_s else forever;
+        const fd = self.interruptibleFd() orelse return self.writer().write(bytes);
+        var stalled_since: ?u64 = null;
         while (true) {
             if (self.cleanup_deadline == null and self.stopped()) return error.TerminalStopped;
             return posix.write(fd, bytes) catch |err| switch (err) {
@@ -404,8 +418,13 @@ const PosixTerminal = struct {
                         // absolute deadline before giving up on cleanup.
                         _ = try self.poll(&fds, delay);
                     } else {
-                        if (self.guard == null and self.clock.read() >= deadline_ns) return error.OutputStalled;
-                        try self.waitOutput(fd);
+                        // Bound a complete loss of progress even during entry
+                        // before a host has a live session to cancel.
+                        const now = self.clock.read();
+                        if (stalled_since == null) stalled_since = now;
+                        const stalled = now -| stalled_since.?;
+                        if (self.guard == null and stalled >= 2 * std.time.ns_per_s) return error.OutputStalled;
+                        try self.waitOutput(fd, stalled);
                     }
                     continue;
                 },
@@ -416,8 +435,15 @@ const PosixTerminal = struct {
 
     // Only read ahead for models with unconditional quit keys. Do not run
     // application callbacks recursively in the middle of a presentation.
-    fn waitOutput(self: *Self, fd: posix.fd_t) !void {
-        const inspect = self.options.quit_during_output and !self.pending.full();
+    fn waitOutput(self: *Self, fd: posix.fd_t, stalled: u64) !void {
+        // Only a one-shot picker's waker signals cancellation. Worker
+        // notifications must remain available to the next event batch.
+        if (self.cancel_output) |cancel| if (try cancel.take()) {
+            self.cancelled = true;
+            return error.TerminalStopped;
+        };
+        const viewer = self.options.quit_during_output;
+        const inspect = (viewer or (self.ctrl_c_during_output and stalled >= 64 * ms)) and !self.pending.full();
         var fds = [_]posix.pollfd{
             .{ .fd = fd, .events = posix.POLL.OUT, .revents = 0 },
             .{ .fd = self.inputFd(), .events = posix.POLL.IN, .revents = 0 },
@@ -438,12 +464,12 @@ const PosixTerminal = struct {
                 else => return err,
             }) orelse return;
             if (ev == .key and (ev.key.isCtrl('c') or
-                (ev.key.code == .char and !ev.key.mods.ctrl and !ev.key.mods.alt and (ev.key.cp == 'q' or ev.key.cp == 'Q'))))
+                (viewer and ev.key.code == .char and !ev.key.mods.ctrl and !ev.key.mods.alt and (ev.key.cp == 'q' or ev.key.cp == 'Q'))))
             {
                 self.cancelled = true;
                 return error.TerminalStopped;
             }
-            self.pending.push(ev);
+            self.pending.push(ev, viewer);
         }
     }
 
@@ -698,12 +724,26 @@ pub fn frameWriter(tty: *Terminal) if (builtin.os.tag == .windows) std.fs.File.W
 
 /// Share one bounded wait for Kitty repair, deletion and VT mode resets.
 pub fn beginCleanup(tty: *Terminal) void {
-    if (builtin.os.tag != .windows and (tty.guard != null or tty.private_fd != null) and tty.cleanup_deadline == null)
+    if (builtin.os.tag != .windows and tty.interruptibleFd() != null and tty.cleanup_deadline == null)
         tty.cleanup_deadline = tty.clock.read() +| 80 * ms;
 }
 
 pub fn stopRequested(tty: *const Terminal) bool {
-    return builtin.os.tag != .windows and tty.stopped();
+    if (builtin.os.tag == .windows) return tty.external_stop.load(.acquire);
+    return tty.stopped();
+}
+
+/// One-way thread-safe stop. Keep tty alive until all callers finish.
+/// Notify a waker as well to end a blocking input wait immediately.
+pub fn requestStop(tty: *Terminal) void {
+    tty.external_stop.store(true, .release);
+}
+
+/// Match the host's key policy even under terminal output backpressure.
+pub fn outputCancellation(tty: *Terminal, ctrl_c: bool, cancel: ?*Waker) void {
+    if (builtin.os.tag == .windows) return;
+    tty.ctrl_c_during_output = ctrl_c;
+    tty.cancel_output = cancel;
 }
 
 /// Convert a monotonic deadline in ns to a bounded poll timeout in ms.
@@ -887,34 +927,43 @@ test "inline overrides alternate screen and rejects absolute mouse input before 
     }
 }
 
+test "ordinary applications retain every queued move under backpressure" {
+    var queue: ReadAhead = .{};
+    for (0..ReadAhead.capacity) |i| {
+        queue.push(.{ .mouse = .{ .kind = .move, .button = .left, .x = i, .y = 4 } }, false);
+    }
+    try std.testing.expect(queue.full());
+    for (0..ReadAhead.capacity) |i| try std.testing.expectEqual(i, queue.pop().?.mouse.x);
+}
+
 test "output stalls retain the latest compatible move and all input boundaries" {
     var queue: ReadAhead = .{};
     const t = std.testing;
     // Advance the last three slots across the end of the ring buffer.
-    for (0..ReadAhead.capacity - 1) |i| queue.push(.{ .paste_byte = @intCast(i) });
+    for (0..ReadAhead.capacity - 1) |i| queue.push(.{ .paste_byte = @intCast(i) }, true);
     for (0..ReadAhead.capacity - 1) |i| try t.expectEqual(i, queue.pop().?.paste_byte);
     var m = input.Mouse{ .kind = .move, .button = .none, .x = 0, .y = 42 };
     for (0..ReadAhead.capacity - 8) |i| {
         m.x = i;
-        queue.push(.{ .mouse = m });
+        queue.push(.{ .mouse = m }, true);
     }
     m.button = .left;
     m.kind = .press;
-    queue.push(.{ .mouse = m });
+    queue.push(.{ .mouse = m }, true);
     m.kind = .move;
-    queue.push(.{ .mouse = m });
+    queue.push(.{ .mouse = m }, true);
     m.x = 18;
     m.pixel = .{ .x = 151, .y = 672, .cell_w = 8, .cell_h = 16 };
-    queue.push(.{ .mouse = m });
+    queue.push(.{ .mouse = m }, true);
     m.mods.shift = true;
-    queue.push(.{ .mouse = m });
+    queue.push(.{ .mouse = m }, true);
     m.button = .right;
-    queue.push(.{ .mouse = m });
-    queue.push(.{ .focus = false });
-    queue.push(.{ .mouse = m });
+    queue.push(.{ .mouse = m }, true);
+    queue.push(.{ .focus = false }, true);
+    queue.push(.{ .mouse = m }, true);
     m.kind = .release;
-    queue.push(.{ .mouse = m });
-    queue.push(.{ .key = .{ .code = .char, .cp = 'x' } });
+    queue.push(.{ .mouse = m }, true);
+    queue.push(.{ .key = .{ .code = .char, .cp = 'x' } }, true);
     try t.expectEqual(ReadAhead.capacity - 9, queue.pop().?.mouse.x);
     try t.expectEqual(.press, queue.pop().?.mouse.kind);
     const moved = queue.pop().?.mouse;
@@ -930,9 +979,9 @@ test "output stalls retain the latest compatible move and all input boundaries" 
     m.kind = .move;
     for (0..ReadAhead.capacity - 1) |i| {
         m.x = i;
-        queue.push(.{ .mouse = m });
+        queue.push(.{ .mouse = m }, true);
     }
     for (0..ReadAhead.capacity - 1) |i| try t.expectEqual(i, queue.pop().?.mouse.x);
-    for (0..ReadAhead.capacity) |_| queue.push(.paste_end);
+    for (0..ReadAhead.capacity) |_| queue.push(.paste_end, true);
     try t.expect(queue.full());
 }

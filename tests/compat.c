@@ -370,6 +370,7 @@ NATIVE_API(tidal_waker_create, tidal_waker *, void);
 NATIVE_API(tidal_waker_notify, U, tidal_waker *);
 NATIVE_API(tidal_waker_destroy, void, tidal_waker *);
 NATIVE_API(tidal_app_present, U, tidal_app *, Grid);
+NATIVE_API(tidal_app_request_stop, void, tidal_app *);
 NATIVE_API(tidal_app_close, U, tidal_app *);
 NATIVE_API(tidal_pick, U, Bytes, U, U);
 NATIVE_API(tidal_pick_ex, U, Bytes, U, U, U, U);

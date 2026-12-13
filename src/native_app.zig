@@ -129,7 +129,7 @@ pub const Session = struct {
                     self.phase = .update;
                     continue;
                 };
-                if (!self.loop.receive(self, event)) return .done;
+                if (terminal.stopRequested(&self.tty) or !self.loop.receive(self, event)) return .done;
                 return .{ .event = event };
             },
         };
@@ -182,6 +182,8 @@ pub fn choose(session: *Session, allocator: std.mem.Allocator, packed_labels: []
     defer r.deinit();
     r.setMode(mode);
 
+    terminal.outputCancellation(&session.tty, session.loop.quit_on_ctrl_c, cancel);
+    defer terminal.outputCancellation(&session.tty, session.loop.quit_on_ctrl_c, null);
     var redraw = false;
     while (true) {
         const step = try session.nextWithWaker(redraw, cancel);

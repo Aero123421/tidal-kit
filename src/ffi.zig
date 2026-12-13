@@ -755,6 +755,7 @@ comptime {
         @export(&appFrameInfo, .{ .name = "tidal_frame_info" });
         @export(&requestFrame, .{ .name = "tidal_request_frame" });
         @export(&presentApp, .{ .name = "tidal_app_present" });
+        @export(&requestStop, .{ .name = "tidal_app_request_stop" });
         @export(&closeApp, .{ .name = "tidal_app_close" });
     }
 }
@@ -796,6 +797,7 @@ fn openAppOptions(mouse: u32, tick_ms: u32, flags: u32, inline_rows: u32) callco
         return null;
     };
     session.loop.quit_on_ctrl_c = flags & 0x10 == 0;
+    terminal.outputCancellation(&session.tty, session.loop.quit_on_ctrl_c, null);
     return session;
 }
 
@@ -968,6 +970,10 @@ fn presentApp(handle: ?*Session, surface: ?*Context) callconv(.c) u32 {
     // Invalidate even a second surface prepared during the same DRAW.
     advanceDraw();
     return 1;
+}
+
+fn requestStop(handle: ?*Session) callconv(.c) void {
+    terminal.requestStop(&(handle orelse return).tty);
 }
 
 fn closeApp(handle: ?*Session) callconv(.c) u32 {

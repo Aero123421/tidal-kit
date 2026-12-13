@@ -725,10 +725,23 @@ def legacy_app_api():
     """Exercise fallback on ABI 1 releases predating caller-owned slots."""
     api = MagicMock()
     del api.tidal_app_open_into
+    del api.tidal_app_request_stop
     return patch("tidal._app_api", return_value=api)
 
 
 class TestApp(unittest.TestCase):
+    def test_stop_borrows_handles_only_until_close(self):
+        api = MagicMock()
+        del api.tidal_app_open_into
+        with patch("tidal._app_api", return_value=api):
+            with App() as app:
+                app.stop()
+                api.tidal_app_request_stop.assert_called_once_with(api.tidal_app_open_ex.return_value)
+                api.tidal_waker_notify.assert_called_once_with(api.tidal_waker_create.return_value)
+            app.stop()
+            api.tidal_app_request_stop.assert_called_once()
+            api.tidal_waker_notify.assert_called_once()
+
     def test_native_open_owns_handles_even_on_interrupted_return(self):
         for interrupted in (False, True):
             closed = []

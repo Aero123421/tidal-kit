@@ -955,6 +955,11 @@ uint32_t tidal_frame_info(const tidal_ctx *ctx, tidal_frame *out);
  * Call again from that draw only while something is still moving. */
 uint32_t tidal_request_frame(tidal_ctx *ctx, uint32_t fps);
 uint32_t tidal_app_present(tidal_app *app, tidal_ctx *ctx);
+/* One-way cancellation for a live session. May be called repeatedly from
+ * other threads. Signal a waker too to interrupt an input wait immediately.
+ * The UI thread still owns polling (DONE) and close. Stop or join every
+ * caller before close. Does not install or replace signal handlers. */
+void tidal_app_request_stop(tidal_app *app);
 uint32_t tidal_app_close(tidal_app *app);
 /* Standalone searchable list. Takes over the terminal until selection or
  * cancellation. Supply 1..16384 NUL-terminated UTF-8 labels concatenated

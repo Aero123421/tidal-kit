@@ -1,5 +1,5 @@
 //! POSIX support for a single, foreground, standalone terminal application.
-//! This module is dormant unless the host explicitly opts in. No allocation,
+//! Only Guard installs handlers, and only with explicit opt-in. No allocation,
 //! terminal I/O, cleanup or callbacks run on a signal handler's stack.
 const std = @import("std");
 const builtin = @import("builtin");
@@ -138,7 +138,7 @@ pub fn poll(fds: []posix.pollfd, timeout: i32) !usize {
 
 // Reopen the same TTY with a private file description. dup() would share
 // O_NONBLOCK with a parent shell. A PTY need not be the controlling terminal.
-fn independentOutput() ?posix.fd_t {
+pub fn independentOutput() ?posix.fd_t {
     var path: [std.fs.max_path_bytes]u8 = undefined;
     const name = switch (builtin.os.tag) {
         .linux => "/proc/self/fd/1",
@@ -158,7 +158,11 @@ fn independentOutput() ?posix.fd_t {
         posix.close(fd);
         return null;
     }
-    return fd;
+    // Do not leave a private terminal on stderr if the host closed it.
+    if (fd > posix.STDERR_FILENO) return fd;
+    defer posix.close(fd);
+    const dup_cloexec = if (builtin.os.tag == .linux) 1030 else if (builtin.os.tag == .macos) posix.F.DUPFD_CLOEXEC else return null;
+    return @intCast(posix.fcntl(fd, dup_cloexec, 3) catch return null);
 }
 
 /// TCSA.FLUSH can wait for output indefinitely, even during shutdown.

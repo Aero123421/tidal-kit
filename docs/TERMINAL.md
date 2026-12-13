@@ -227,7 +227,16 @@ If Ctrl+C should copy a selection, dismiss a search or cancel a task, opt in whe
 | Python | `quit_on_ctrl_c=False` on `App` and `TestScreen` |
 | JavaScript / TypeScript | `quitOnCtrlC: false` on the app |
 
-On Linux and macOS a private terminal is opened nonblocking and close-on-exec. The frame writer in an embedded session fails after about five seconds without write progress. Standalone sessions can be stopped by signal while waiting. In a viewer where Q and Ctrl+C always quit, `quit_during_output` checks up to 128 queued events while output is stalled. Only when all 128 slots fill, consecutive moves with the same button and modifiers share the latest position. Leave this feature off for freehand drawing or other tools that need every sample. If other events fill the queue, input pauses until output resumes. A pasted Q stays literal. The Zig app and hybrid loops treat a stop during terminal setup as a normal shutdown, including when the initial VT write stalls. Cleanup allows up to 80 ms of extra waiting on blocked private output, then prioritizes restoring input attributes. Direct `tty.writer()` access is a raw file writer and may return `WouldBlock`. An interrupted frame, a disconnect, a panic or a killed process can leave visual state behind. Once back at a shell, `stty sane` and `reset` can help recover.
+### When a terminal stops reading
+
+On Linux and macOS the built-in loops use a private nonblocking file description for the controlling terminal. For attached stdio they try to reopen the **same** output terminal, without changing the host's blocking flags. If the path cannot be reopened, embedded stdio falls back to the host's writer, which can block. These guarantees also exclude a raw `tty.writer()` and synchronous Windows console writes.
+
+- On a managed descriptor an embedded frame write fails after about two seconds **without progress**. A slow terminal that still accepts bytes can take longer. Standalone sessions can be stopped by signal while waiting. Cancellation of a pull session via `tidal_app_request_stop`, or a picker via its dedicated cancel waker, interrupts a blocked write independently of the timeout.
+- If Ctrl+C always exits, the loop checks for that key during sustained output stalls. A paste or an app handling its own Ctrl+C keeps the normal input semantics. Up to 128 events can wait for dispatch. When the queue fills, input pauses until output resumes.
+- A viewer where Q and Ctrl+C always quit can opt into `quit_during_output`. Only in this mode and only when all 128 slots fill, consecutive moves with the same button and modifiers share the latest position. Keep this off for drawing tools that need every sample. A pasted Q stays literal.
+- Cleanup allows up to 80 ms of extra waiting for display resets before prioritizing input settings. An embedded session can report a cleanup error after restoring input. The Zig app and hybrid loops treat a standalone stop during VT setup as a normal shutdown.
+
+An interrupted frame, a disconnect, a panic or a killed process can leave visual state behind. Once back at a shell, `stty sane` and `reset` can help recover.
 
 ## Check the integration
 

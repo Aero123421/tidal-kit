@@ -150,6 +150,8 @@ fn drawingSize(size: terminal.Size) terminal.Size {
 /// interval after each draw. Return zero to follow the configured frame rates.
 pub fn drive(tty: *terminal.Terminal, model: anytype, options: Options, hints: Capabilities, backend: anytype) !void {
     try validateWaker(@TypeOf(model.*), options);
+    terminal.outputCancellation(tty, options.quit_on_ctrl_c, null);
+    defer terminal.outputCancellation(tty, false, null);
     var clock = try std.time.Timer.start();
     var loop = runtime.Loop.init(options, hints.mode, hints.reduced_motion);
     var previous: ?terminal.Size = null;

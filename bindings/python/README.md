@@ -219,6 +219,7 @@ if app.termination_signal is not None:
 Start producers **after entering** `with app:`. Only `app.notify()` and `app.stop()` can be called from other threads. Publish a result to a bounded queue first, then call `app.notify()`. In `app.run(draw, on_event, on_wake=receive)`, the synchronous `receive()` runs on the UI thread even when unfocused. It can run before the first draw. Return the same actions as `on_event`.
 
 - Notifications coalesce. Accept an empty queue, drain a bounded batch without waiting and call `app.notify()` again if more work remains.
+- `app.stop()` asks the loop to finish even if it is waiting to write a frame on Linux or macOS with a private terminal descriptor. The current callback can finish. A fully blocked terminal might refuse the display reset. Keep the `with` block so the library can restore input settings and report a cleanup failure as `OSError`.
 - `True` means the wake was signalled. Exit can still win. `False` means the session has yet to open, was stopped or has finished running. A native notification failure raises `OSError`. Receiving a wake without `on_wake` raises `RuntimeError`.
 - Cancel producers, release blocked queue writers and join workers on every exit path. Use a fresh `App` for each session.
 
