@@ -273,3 +273,46 @@ test("select a search result by UTF-8 bytes, extend in display cells and undo a 
   assert.throws(() => area.moveTo(0, 0), /closed/);
   assert.throws(() => area.selectBytes(0), /closed/);
 });
+
+test("view exposes rejected edits to a Save handler even before the next frame", async t => {
+  const ui = await screen(t), focus = new Focus(), saved = [];
+  const draft = ui.textArea({ value: "old", maxBytes: 4 });
+  const draw = () => ui.draw(column({}, view(draft, { id: "draft", height: 3 }),
+    button("Save", { id: "save", onActivate() { if (draft.canSubmit) saved.push(draft.value); } })), { focus });
+  draw();
+  assert.equal(draft.canSubmit, true);
+  for (const bad of [paste("partial", true), paste("rejected"), key("char", { text: "\ud800" })]) {
+    draft.value = "old";
+    focus.focus("draft");
+    assert.ok(focus.dispatch(bad));
+    assert.equal(draft.canSubmit, false);
+    focus.dispatch(key("left"));
+    focus.dispatch(key("tab"));
+    focus.dispatch(key("enter"));
+    draw();
+    focus.dispatch(key("enter"));
+    assert.equal(draft.canSubmit, false);
+    assert.equal(draft.value, "old");
+    assert.deepEqual(saved, []);
+  }
+  draft.selectBytes(0, 3);
+  draft.insert("");
+  assert.equal(draft.canSubmit, false);
+  focus.focus("draft");
+  focus.dispatch(paste("new"));
+  assert.equal(draft.canSubmit, true);
+  focus.dispatch(key("tab"));
+  focus.dispatch(key("enter"));
+  assert.deepEqual(saved, ["new"]);
+  for (const action of [ctrl("z"), ctrl("y")]) {
+    draft.handle(paste("", true));
+    assert.equal(draft.canSubmit, false);
+    assert.equal(draft.handle(action), "edited");
+    assert.equal(draft.canSubmit, true);
+  }
+  draft.handle(paste("too large"));
+  draft.insert("!");
+  assert.equal(draft.canSubmit, true);
+  draft.destroy();
+  assert.equal(draft.canSubmit, false);
+});

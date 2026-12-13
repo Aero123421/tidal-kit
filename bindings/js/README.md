@@ -143,28 +143,25 @@ Save this as `note.mjs`. Run `node note.mjs > note.txt` in a POSIX shell with st
 import { runApp } from "tidal-kit";
 
 let draft, result;
-let rejected = false;
 await runApp({
   terminal: "stderr", mouse: true, focus: true,
   draw(ui, frame) {
     draft ??= ui.textArea({ maxBytes: 65536 });
     ui.clear();
     const y = ui.height > 1 ? 1 : 0;
-    if (y) ui.text(0, 0, rejected ? "Input rejected · edit or Esc" : "Ctrl+D save · Esc cancel");
+    if (y) ui.text(0, 0, !draft.canSubmit ? "Input rejected · edit or Esc" : "Ctrl+D save · Esc cancel");
     draft.draw(ui, { y, focused: frame.focused });
   },
   onEvent(event, { stop }) {
     if (event.type === "key" && event.code === "escape") return stop();
     if (event.type === "key" && event.ctrl && event.text === "d") {
-      if (!rejected) {
+      if (draft.canSubmit) {
         result = draft.value;
         stop();
       }
       return;
     }
-    const effect = draft.handle(event);
-    if (effect === "rejected") rejected = true;
-    if (effect === "edited") rejected = false;
+    draft.handle(event);
   },
 });
 if (result !== undefined) process.stdout.write(result);
@@ -176,7 +173,7 @@ Create the editor once on its own screen. The screen releases it on shutdown. Ca
 - Use `const hit = ui.find(draft.value, "café")` and, only on a match, `draft.selectBytes(hit.start, hit.end)`. Nonempty ranges expand to whole display glyphs and CRLF. Reverse the offsets to move the caret to the start. An invalid offset throws and keeps the previous selection. Apply the match to the same revision you searched.
 - `draft.moveTo(row, column)` clamps to the document. Pass `true` as the third argument to extend a selection. Inside a tab or a wide character, the caret stops at the left edge. Redraw to show it.
 - Setting `draft.value` resets history and puts the cursor at the end. `draft.insert(text)` replaces a selection or inserts at the cursor. Both throw on invalid input. Use plain text with tabs, LF or CRLF. The UTF-8 limit defaults to 65,536 bytes and can be set from 1 to 1,048,576.
-- `handle` returns `"ignored"`, `"moved"`, `"edited"` or `"rejected"`. Forward a paste as one event. Bare carriage returns become line breaks. Truncated, oversized or invalid pastes leave the note and selection intact. The example blocks submission until the next edit.
+- `handle` returns `"ignored"`, `"moved"`, `"edited"` or `"rejected"`. Forward a paste as one event. Bare carriage returns become line breaks. Truncated, oversized or invalid pastes leave the note and selection intact. Check `draft.canSubmit` in the Save handler even when using `view(draft, …)`. After a rejection it stays false across navigation, Tab and redraws until a successful edit, undo, redo or assignment to `value`.
 
 ## Keep stdout clean for pipelines
 

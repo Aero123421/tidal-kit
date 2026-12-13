@@ -413,6 +413,10 @@ export declare class TextArea {
   /** Assignment resets history, selection and the editor's private clipboard. */
   value: string;
   readonly state: TextAreaState;
+  /** False after a rejected input or truncated paste, including via view().
+   * Only a successful edit, undo, redo or value assignment clears rejection.
+   * Always false after destroy(). Check again in the submit callback. */
+  readonly canSubmit: boolean;
   /** Selected text in document order, or an empty string at a caret. */
   readonly selectedText: string;
   /** UTF-8 byte offsets, like a search match. Expands to whole glyphs and CRLF in either direction.

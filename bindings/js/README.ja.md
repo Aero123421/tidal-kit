@@ -111,28 +111,25 @@ Enter で確定する前に `line.canSubmit` を確認します。編集が拒�
 import { runApp } from "tidal-kit";
 
 let draft, result;
-let rejected = false;
 await runApp({
   terminal: "stderr", mouse: true, focus: true,
   draw(ui, frame) {
     draft ??= ui.textArea({ maxBytes: 65536 });
     ui.clear();
     const y = ui.height > 1 ? 1 : 0;
-    if (y) ui.text(0, 0, rejected ? "Input rejected · edit or Esc" : "Ctrl+D save · Esc cancel");
+    if (y) ui.text(0, 0, !draft.canSubmit ? "Input rejected · edit or Esc" : "Ctrl+D save · Esc cancel");
     draft.draw(ui, { y, focused: frame.focused });
   },
   onEvent(event, { stop }) {
     if (event.type === "key" && event.code === "escape") return stop();
     if (event.type === "key" && event.ctrl && event.text === "d") {
-      if (!rejected) {
+      if (draft.canSubmit) {
         result = draft.value;
         stop();
       }
       return;
     }
-    const effect = draft.handle(event);
-    if (effect === "rejected") rejected = true;
-    if (effect === "edited") rejected = false;
+    draft.handle(event);
   },
 });
 if (result !== undefined) process.stdout.write(result);
@@ -142,7 +139,7 @@ if (result !== undefined) process.stdout.write(result);
 
 - `draft.state` の `row` と `column` は 0 起点の行と端末のセル列、`lineCount` は総行数です。選択範囲の `selectionStart` と `selectionEnd` は UTF-8 のバイト位置で、終端を含みません。日本語を含むメモは UTF-8 に変換してから切り出します。
 - `draft.value` に代入すると履歴を消し、カーソルを末尾に移します。`draft.insert(text)` は選択範囲を置き換えるか、カーソル位置に挿入します。どちらも不正な入力では例外を投げます。タブ、LF、CRLF を含むプレーンテキストを使えます。UTF-8 の上限は既定で 65,536 バイト、1～1,048,576 バイトで指定できます。
-- `handle` の戻り値は `"ignored"`、`"moved"`、`"edited"`、`"rejected"` のいずれかです。貼り付けは 1 イベントとして渡します。単独の CR は改行になります。途中で切れた貼り付け、上限超過、不正な入力では内容と選択範囲を維持します。この例では次の編集まで確定を止めます。
+- `handle` の戻り値は `"ignored"`、`"moved"`、`"edited"`、`"rejected"` のいずれかです。貼り付けは 1 イベントとして渡します。単独の CR は改行になります。途中で切れた貼り付け、上限超過、不正な入力では内容と選択範囲を維持します。`view(draft, …)` を使う場合も保存時に `draft.canSubmit` を確認してください。入力拒否の後は、カーソル移動、Tab、再描画を行っても `false` のままです。編集、取り消し、やり直し、または `value` への代入に成功すると再び保存できます。
 
 ## 標準出力に選択結果だけを返す
 

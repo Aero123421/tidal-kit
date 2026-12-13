@@ -33,6 +33,7 @@ export class TextArea {
   #ptr;
   #limit;
   #revision;
+  #rejected = false;
   #cursor = Symbol();
 
   constructor(token, owner, { value = "", maxBytes = 65536 } = {}) {
@@ -88,6 +89,7 @@ export class TextArea {
   }
   get value() { return this.#read("tidal_textarea_text"); }
   get selectedText() { return this.#read("tidal_textarea_selected"); }
+  get canSubmit() { return !!this.#owner && !this.#rejected; }
   set value(text) { this.#change("tidal_textarea_set", text); }
   insert(text) { this.#change("tidal_textarea_insert", text); }
 
@@ -115,6 +117,7 @@ export class TextArea {
     const data = areaInput(owner, text, this.#limit);
     if (!data || !owner.wasm[op](this.#ptr, ...data))
       throw new RangeError("TextArea rejected text. Check Unicode, control characters and byte limit.");
+    if (text.length || op === "tidal_textarea_set") this.#rejected = false;
   }
 
   // Cancel the native gesture without extending the selection to a guessed
@@ -129,6 +132,15 @@ export class TextArea {
   }
 
   handle(event) {
+    // Focus.dispatch exposes consumption, not the native edit effect. Keep
+    // rejection visible across navigation, focus changes and redraws.
+    const effect = this.#handle(event);
+    if (effect === "rejected") this.#rejected = true;
+    if (effect === "edited") this.#rejected = false;
+    return effect;
+  }
+
+  #handle(event) {
     const input = { ...event };
     const owner = this.#open();
     let result;
