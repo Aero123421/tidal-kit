@@ -405,6 +405,12 @@ For a custom overlay, keep `begin`, `prepare` and `invalidate` synchronous. On e
 
 Use `focus.bounds()` to position a popup beside the focused control or `focus.bounds("save")` to locate a button in a test. Both read the last draw without running layout again. The result is a copy of the clipped layout rectangle in absolute cells. Hidden, disabled and out-of-scope controls return `undefined`. For partially covered controls, only the uncovered cells accept presses.
 
+### Let users drag away to cancel a click
+
+Buttons activate on left press by default. For a consequential action, use `button("Publish", { id: "publish", activateOn: "release", onActivate: publish })`. Keep a `Focus` across draws and forward events to `focus.dispatch(event)`. Enable `mouse: true` and `focus: true`. Enter and Space still activate immediately.
+
+A release button captures the pointer automatically. Dragging out removes the underline and clears `focus.pressedId`. Dragging back in restores both. Releasing outside the button or over a covering control cancels the click. A key, paste, lost focus, resize, changed label or position, modal switch or `focus.invalidate()` ends the gesture. Use a new ID when the action changes. Returning true from `onEvent` consumes the press or release before activation. Disabled buttons use muted text and dim emphasis, including in monochrome.
+
 ### Attach a menu to a control
 
 Use an earlier visible control’s ID inside a `stack`. The layout resolves it again on every draw. Press Enter to open the menu. Esc or a left press outside the border closes it. The matching release is consumed, even over the newly exposed button.

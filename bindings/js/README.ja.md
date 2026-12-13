@@ -610,6 +610,10 @@ await runApp({
 
 ドラッグには同じ `Focus` とコントローラーを使い続け、`mouse: true` と `focus: true` を指定します。`view(editor, { id: "search", height: 1 })` のように配置した `LineEditor` や `SessionView` は、左ボタンの押下を処理すると、領域外でもドラッグとボタンを離す操作を受け取ります。ホイールとホバーはポインターの下の部品に届きます。
 
+ボタンは既定で左ボタンを押した時点で実行します。`button("公開", { id: "publish", activateOn: "release", onActivate: publish })` とすると、同じボタンの上で離したときに実行します。`mouse: true` と `focus: true` を設定し、毎回同じ `Focus` にイベントを渡します。Enter と Space ではすぐに実行します。
+
+押すと自動でポインターを捕捉します。外にドラッグすると下線が消えて `focus.pressedId` が `undefined` になり、戻すと再び有効になります。外や別の部品に覆われた位置で離すと実行しません。キー入力、貼り付け、フォーカス喪失、リサイズ、ラベルや位置の変更、モーダルの切り替え、`focus.invalidate()` でも取り消します。処理が変わる場合は ID も変えてください。`onEvent` で押下か解放に true を返すと実行を抑止できます。無効なボタンは単色でも薄く表示します。
+
 独自の部品では `capturePointer: true` で `onEvent` に絶対座標が届きます。ビューの `handle` が左ボタンの押下に true を返すと自動で有効になり、`capturePointer: false` で無効にできます。`focus.capturedId` で対象を確認できます。フォーカスの移動、部品の削除・無効化・完全な遮蔽、モーダルの切り替えで解除されます。`onPointerCancel()` またはコントローラーの `cancelPointer()` で一時状態を解除してください。エディターや区切り線、表を包む場合は `cancelPointer() { table.cancelPointer(); }` のようにこのメソッドも転送します。
 
 - `stack` は子を順に重ね、各子の `x`、`y` は領域内の位置を示します。`modal` は最後に置き、同じ階層のダイアログには一意で安定した `id` を付けます。既定では中央に置きます。領域が縮むと位置指定したモーダルは内側に移動し、ほかの層は端で切れます。

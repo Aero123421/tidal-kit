@@ -132,7 +132,12 @@ export interface Modal extends Box {
   dismissOnOutsidePress?: boolean;
   onDismiss?(): void;
 }
-export interface Button extends Layout { id: string }
+export interface Button extends Layout {
+  id: string;
+  /** Default "press". "release" captures the pointer and activates only
+   * on release inside the same button. Enter and Space activate immediately. */
+  activateOn?: "press" | "release";
+}
 export interface Virtual extends Layout {
   count: number;
   first?: number;
@@ -189,6 +194,8 @@ export declare class Focus {
   readonly modalId: string | undefined;
   /** The current owner of a left-button drag, if any. */
   readonly capturedId: string | undefined;
+  /** A release button held inside its hit area. Undefined while dragged outside. */
+  readonly pressedId: string | undefined;
   /** The current layout contains at least one custom view. */
   readonly hasViews: boolean;
   /** Absolute clipped layout rectangle for a visible control in the last draw.

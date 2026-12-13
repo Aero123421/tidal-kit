@@ -1458,6 +1458,16 @@ function listCurrent(list) {
   return listBindings.get(list.view) === list && list.first === list.view.first && listLive(list);
 }
 
+// Release buttons may be rebuilt every frame. Check the painted identity,
+// not handler or node object identity, and reject stale virtual rows.
+function liveButton(rec) {
+  const { ui, revision, id, label } = rec.release;
+  const { node } = rec;
+  return inputCore(ui) && inputRevision(ui) === revision &&
+    node.options.id === id && node.value === label && !node.options.disabled &&
+    node.options.activateOn === "release" && (!rec.rowList || listCurrent(rec.rowList));
+}
+
 /** Keyboard and mouse dispatch for one tree. Active dialogs isolate input. */
 export class Focus {
   #nodes = [];
@@ -1476,6 +1486,10 @@ export class Focus {
   #capture;
   #cancelled = false;
   get capturedId() { return this.#capture?.target.node.options.id; }
+  get pressedId() {
+    const rec = this.#capture?.target;
+    return rec?.armed && liveButton(rec) ? rec.release.id : undefined;
+  }
 
   #cancelPointer() {
     if (!this.#capture) return;
@@ -1509,6 +1523,23 @@ export class Focus {
     return this.#targets[this.#cell(x, y) - 1]?.node.options.id;
   }
 
+  #over(rec, x, y) {
+    return Number.isInteger(x) && Number.isInteger(y) && this.#cell(x, y) === rec.target;
+  }
+
+  #remapButton(rec) {
+    const { target: old, startX, startY, x, y } = this.#capture;
+    if (!rec.release || !liveButton(rec) ||
+        rec.release.ui !== old.release.ui || rec.release.revision !== old.release.revision ||
+        rec.release.id !== old.release.id || rec.release.label !== old.release.label ||
+        rec.x !== old.x || rec.y !== old.y || rec.w !== old.w || rec.h !== old.h ||
+        rec.rowList?.view !== old.rowList?.view || rec.rowList?.first !== old.rowList?.first ||
+        !this.#over(rec, startX, startY)) return false;
+    rec.armed = this.#over(rec, x, y);
+    // A move outside is reversible. An overlay covering the held cell is not.
+    return rec.armed || !old.armed;
+  }
+
   #dismiss(dialog) {
     this.#cancelPointer();
     if (this.#dialog === dialog && !dialog.disabled && dialog.node.options.onDismiss) {
@@ -1523,6 +1554,7 @@ export class Focus {
   /** Hold events for existing controls until the next successful paint. */
   invalidate() {
     this.#pending = !!(this.#dialog || this.#stride);
+    if (this.#capture?.target.release) this.#cancelPointer();
   }
 
   #select(item) {
@@ -1546,6 +1578,13 @@ export class Focus {
 
   /** Returns true when handled. A modal consumes even unmatched keys. */
   dispatch(event) {
+    // A button requires one uninterrupted left-button gesture. Custom
+    // controllers retain their own policies for keys and other buttons.
+    const held = this.#capture?.target;
+    if (held?.release && (!liveButton(held) || event.type === "key" || event.type === "paste" ||
+        (event.type === "mouse" && event.button !== "left" &&
+          !(event.kind === "release" && event.button === "none"))))
+      this.#cancelPointer();
     // A bracketed paste can span many redraws. Never hand it to a different
     // editor or through a modal, even after focus has moved away and back.
     if (event.type === "paste" && (pasteStarts.get(event) ?? Infinity) < this.#changed) return true;
@@ -1588,6 +1627,11 @@ export class Focus {
       if (event.code === "escape") dismiss = this.#dialog;
     }
     const owner = dragging && this.#capture?.target;
+    if (owner?.release) {
+      this.#capture.x = event.x;
+      this.#capture.y = event.y;
+      owner.armed = this.#over(owner, event.x, event.y);
+    }
     let current = owner || this.#active;
     // Give the focused controller a chance to cancel its own editor or
     // selection. During a drag, route Escape directly to cancellation.
@@ -1619,7 +1663,7 @@ export class Focus {
         }
         if (!list || o.focusable) {
           this.#select(current);
-          if (o.capturePointer) this.#capture = { target: current };
+          if (o.capturePointer && !current.release) this.#capture = { target: current };
         }
       }
       // A handler may synchronously redraw or invalidate its own control.
@@ -1654,7 +1698,17 @@ export class Focus {
         }
         if (handled || this.#pending || targets !== this.#targets) return true;
       }
-      const activate = clicked || (event.type === "key" && noMods(event)
+      if (clicked && current.release) {
+        // An onEvent handler may consume the press or move focus instead.
+        if (this.#active === current && liveButton(current)) {
+          const { x, y } = event;
+          this.#capture = { target: current, startX: x, startY: y, x, y };
+          current.armed = true;
+        }
+        return true;
+      }
+      const commit = released && owner?.release && current.armed && this.#active === current && liveButton(current);
+      const activate = clicked || commit || (event.type === "key" && noMods(event)
         && (event.code === "enter" || event.text === " "));
       if (activate && list && !list.view.count) return true;
       if (activate && o.onActivate) { syncResult(o.onActivate(), "onActivate"); return true; }
@@ -1710,6 +1764,8 @@ export class Focus {
         if (o.capturePointer !== undefined && typeof o.capturePointer !== "boolean")
           throw new TypeError("capturePointer must be a boolean");
         seen.add(o.id);
+        if (rec.node.kind === "button" && o.activateOn === "release")
+          rec.release = { ui, revision: inputRevision(ui), id: o.id, label: rec.node.value };
         rec.target = targets.push(rec);
         if (rec.list) {
           rec.list.revision = inputRevision(ui);
@@ -1754,7 +1810,8 @@ export class Focus {
       (before.painter === after.painter || (typeof before.painter === "function" && typeof after.painter === "function"))));
     if (!sameOwner) this.#changed = inputSequence();
     if (this.#capture) {
-      if (sameOwner && after && before.options.capturePointer === after.options.capturePointer)
+      if (sameOwner && after && before.options.capturePointer === after.options.capturePointer &&
+          (this.#capture.target.release ? this.#remapButton(this.#active) : !this.#active.release))
         this.#capture.target = this.#active;
       else this.#cancelPointer();
     }
@@ -1851,7 +1908,8 @@ function paint(ui, rec, focused) {
     const fg = rec.disabled ? theme.muted : focused ? theme.accent : style.fg;
     const bg = o.bg ?? (focused && rec.edge !== undefined ? theme.bg : theme.surface);
     // Reverse also leaves a visible cursor on terminals without color.
-    const attrs = focused ? Attr.reverse | Attr.bold : style.attrs;
+    const attrs = focused ? Attr.reverse | Attr.bold | (rec.armed ? Attr.underline : 0)
+      : rec.disabled ? flags(style.attrs) | Attr.dim : style.attrs;
     const label = { fg, bg, attrs };
     ui.fill(x, y, w, h, " ", label);
     const dx = Math.max(0, Math.floor((w - ui.measure(node.value)) / 2));
@@ -1899,6 +1957,8 @@ function clipped(ctx, node, parent, depth, disabled = parent.disabled) {
 function visit(ctx, node, x, y, w, h, parent, depth) {
   if (depth > 128) throw new RangeError("Layout exceeds 128 levels");
   const o = node.options;
+  if (node.kind === "button" && o.activateOn !== undefined && o.activateOn !== "press" && o.activateOn !== "release")
+    throw new TypeError("Button activateOn must be press or release");
   if (o.width !== undefined) w = Math.min(w, uint(o.width,"width"));
   if (o.height !== undefined) h = Math.min(h, uint(o.height,"height"));
   if (!w || !h) return clipped(ctx, node, parent, depth);

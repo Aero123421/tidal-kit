@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { readFile } from "node:fs/promises";
-import { Tidal, Attr, FilterIndex, Focus, Split, button, view, box, column, row, stack, modal, text, progress, spacer, virtualList } from "./index.js";
+import { Tidal, Attr, FilterIndex, Focus, Split, Viewport, button, view, box, column, row, stack, modal, text, progress, spacer, virtualList } from "./index.js";
 
 const utf8 = new TextDecoder("utf-8", { fatal: true });
 
@@ -898,6 +898,168 @@ test("startup and resize paste typeahead respects preceding Tab and subsequent f
   send("\x1b[201~");
   assert.equal(first.value, "");
   assert.equal(second.value, "startmore");
+  send("\x03");
+  await session;
+});
+
+const pointer = (kind, x = 1, y = 0, button = "left") => ({ type: "mouse", kind, x, y, button });
+
+test("release buttons preview in mono, rearm after leaving, and preserve keyboard and press actions", async t => {
+  const ui = await screen(t, 12, 3), focus = new Focus(), actions = [], events = [];
+  ui.setMode("mono");
+  function paint() {
+    ui.draw(column({},
+      button("Apply", { id: "apply", activateOn: "release",
+        onEvent(e) { events.push(e.kind ?? e.code); }, onActivate() { actions.push("apply"); } }),
+      button("Wait", { id: "wait", disabled: true }),
+      button("Other", { id: "other", onActivate() { actions.push("other"); } }),
+    ), { focus });
+    return utf8.decode(ui.render());
+  }
+  const first = paint();
+  assert.match(first, /\x1b\[0;1;7m +Apply/);
+  assert.match(first, /\x1b\[0;2m +Wait/);
+  assert.match(first, /\x1b\[0m +Other/);
+  assert.ok(focus.dispatch(pointer("press")));
+  assert.equal(focus.capturedId, "apply");
+  assert.equal(focus.pressedId, "apply");
+  assert.match(paint(), /\x1b\[0;1;4;7m +Apply/);
+  assert.ok(focus.dispatch(pointer("move", 1, 2)));
+  assert.equal(focus.capturedId, "apply");
+  assert.equal(focus.pressedId, undefined);
+  assert.match(paint(), /\x1b\[0;1;7m +Apply/);
+  assert.ok(focus.dispatch(pointer("move")));
+  assert.equal(focus.pressedId, "apply");
+  assert.match(paint(), /\x1b\[0;1;4;7m +Apply/);
+  assert.deepEqual(actions, []);
+  assert.ok(focus.dispatch(pointer("release", 2, 0, "none")));
+  assert.equal(focus.capturedId, undefined);
+  assert.match(paint(), /\x1b\[0;1;7m +Apply/);
+  assert.deepEqual(events, ["press", "move", "move", "release"]);
+  focus.dispatch(pointer("release")); // no second activation
+  focus.dispatch(pointer("press"));
+  focus.dispatch(pointer("release", 1, 2)); // outside, never sent to Other
+  assert.deepEqual(actions, ["apply"]);
+  focus.dispatch({ type: "key", code: "enter" });
+  focus.dispatch({ type: "key", code: "char", text: " " });
+  focus.dispatch(pointer("press", 1, 2));
+  assert.deepEqual(actions, ["apply", "apply", "apply", "other"]);
+  assert.throws(() => ui.draw(button("Bad", { id: "bad", activateOn: "drag" }), { focus }), /activateOn/);
+});
+
+test("release buttons disarm on interruption or stale layout even if the same ID returns", async t => {
+  const ui = await screen(t, 12, 3), focus = new Focus();
+  let cancels = 0;
+  const apply = (props, label = "Apply") => button(label, {
+    id: "a", width: 6, height: 1, activateOn: "release", onActivate: assert.fail,
+    onPointerCancel() { cancels++; }, ...props,
+  });
+  const draw = (node = apply(), ...overlays) => ui.draw(stack({}, node,
+    button("Back", { id: "b", y: 1, height: 1 }), ...overlays), { focus });
+  for (const interrupt of [
+    () => focus.dispatch({ type: "focus", focused: false }),
+    () => focus.dispatch({ type: "key", code: "escape" }),
+    () => focus.dispatch({ type: "paste", text: "x", truncated: false }),
+    () => focus.dispatch({ ...pointer("release"), cancelled: true }),
+    () => focus.dispatch(pointer("move", 1, 0, "none")),
+    () => focus.dispatch(pointer("press", 1, 0, "right")),
+    () => focus.focus("b"),
+    () => focus.invalidate(),
+    () => draw(text("gone")),
+    () => draw(apply({ height: 0 })),
+    () => draw(apply({ disabled: true })),
+    () => draw(apply({ id: "new" })),
+    () => draw(apply({}, "Retry")),
+    () => draw(apply({ activateOn: "press" })),
+    () => draw(apply({ width: 5 })),
+    () => draw(apply({ x: 1 })),
+    () => draw(apply(), modal({ id: "dialog" }, apply())),
+    () => draw(apply(), text("X", { x: 1 })),
+    () => { ui.resize(13, 3); draw(); }, // fixed button still fits
+  ]) {
+    draw();
+    focus.dispatch(pointer("press"));
+    assert.equal(focus.capturedId, "a");
+    const before = cancels;
+    interrupt();
+    assert.equal(cancels, before + 1, String(interrupt));
+    assert.equal(focus.pressedId, undefined);
+    assert.equal(focus.capturedId, undefined);
+    draw();
+    assert.ok(focus.dispatch(pointer("release")));
+  }
+  draw(apply(), button("X", { id: "cover", x: 3, width: 2, disabled: true }));
+  focus.dispatch(pointer("press"));
+  assert.equal(focus.capturedId, "a");
+  focus.dispatch(pointer("release", 3)); // inside bounds but over a disabled overlay
+  draw();
+  focus.dispatch(pointer("press"));
+  ui.resize(12, 3);
+  focus.dispatch(pointer("release")); // even before the new draw
+  assert.equal(focus.capturedId, undefined);
+});
+
+test("release-button handlers can consume either edge and invalidate the action synchronously", async t => {
+  const ui = await screen(t), focus = new Focus();
+  const draw = onEvent => ui.draw(button("Apply", {
+    id: "apply", activateOn: "release", onEvent, onActivate: assert.fail,
+  }), { focus });
+  for (const handler of [
+    e => e.kind === "press",
+    e => e.kind === "release",
+    e => { if (e.kind === "release") focus.invalidate(); },
+    e => { if (e.kind === "release") draw(); },
+    e => { if (e.kind === "press") focus.invalidate(); },
+  ]) {
+    draw(handler);
+    focus.dispatch(pointer("press"));
+    focus.dispatch(pointer("release"));
+    assert.equal(focus.capturedId, undefined);
+  }
+});
+
+test("a release over a reused virtual row cannot act on the new record", async t => {
+  const ui = await screen(t, 12, 1), focus = new Focus(), viewport = new Viewport();
+  const draw = () => ui.draw(virtualList({ id: "list", viewport, pointer: true, count: 4 },
+    () => button("Apply", { id: "slot", activateOn: "release", onActivate: assert.fail })), { focus });
+  draw();
+  focus.dispatch(pointer("press"));
+  assert.equal(focus.pressedId, "slot");
+  viewport.select(1);
+  draw();
+  assert.equal(focus.capturedId, undefined);
+  focus.dispatch(pointer("release"));
+  focus.dispatch(pointer("press"));
+  viewport.fit(4, 1); // even if the replacement has the same number of rows
+  focus.dispatch(pointer("release"));
+  assert.equal(focus.capturedId, undefined);
+});
+
+test("terminal release reports activate once and resize interrupts a real hold", async t => {
+  const host = terminal(), ui = await screen(t), focus = new Focus();
+  let applied = 0;
+  const session = runSession(ui, await core(), {
+    mouse: true,
+    draw(grid) {
+      grid.draw(button("Apply", { id: "a", width: 8, height: 1, activateOn: "release",
+        onActivate() { applied++; } }), { focus });
+    },
+    onEvent(e) { focus.dispatch(e); },
+  }, host);
+  const send = bytes => host.stdin.emit("data", Buffer.from(bytes));
+  const down = "\x1b[<0;2;1M", up = "\x1b[<0;2;1m";
+  await tick();
+  send(down);
+  await tick();
+  assert.equal(focus.pressedId, "a");
+  assert.equal(applied, 0);
+  host.stdout.columns++;
+  host.stdout.emit("resize");
+  await tick();
+  send(up);
+  assert.equal(applied, 0);
+  send(down + up);
+  assert.equal(applied, 1);
   send("\x03");
   await session;
 });
