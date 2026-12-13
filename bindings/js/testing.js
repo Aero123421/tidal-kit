@@ -1,13 +1,10 @@
 // A manually stepped Node host. No process state, TTY, timers or ANSI parser.
 import { Tidal } from "./index.js";
-import { codes } from "./input.js";
+import { codes, syncResult } from "./input.js";
 
 const token = Symbol();
 function sync(result) {
-  if (typeof result?.then === "function") {
-    Promise.resolve(result).catch(() => {});
-    throw new TypeError("TestScreen draw and event callbacks must be synchronous");
-  }
+  syncResult(result, "TestScreen draw and event callbacks");
 }
 
 export class TestScreen {

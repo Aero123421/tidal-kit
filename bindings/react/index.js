@@ -91,7 +91,7 @@ export function useInput(callback, enabled = true) {
   }, [listeners, enabled]);
 }
 export function useKey(callback, enabled = true) {
-  useInput(event => { if (event.type === "key") callback(event); }, enabled);
+  useInput(event => { if (event.type === "key") return callback(event); }, enabled);
 }
 const symbols = {
   dots: [..."⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"],
@@ -169,9 +169,10 @@ function attach(ui, { stop = noop, redraw = noop, onClock = noop }) {
     root.dirty();
   });
 
+  const sameSize = () => ui.width === size.get().width && ui.height === size.get().height;
   function refresh(frame) {
     const { width, height } = ui;
-    const resized = size.get().width !== width || size.get().height !== height;
+    const resized = !sameSize();
     if (resized) dirty = true;
     if (frame || resized) {
       host.sync(() => {
@@ -191,14 +192,19 @@ function attach(ui, { stop = noop, redraw = noop, onClock = noop }) {
   function dispatch(event) {
     check();
     // Input may arrive during an asynchronous overlay write. Never paint here.
-    if (ui.width !== size.get().width || ui.height !== size.get().height) focus.invalidate();
+    if (!sameSize()) focus.invalidate();
     host.sync(() => {
       if (focus.dispatch(event)) {
         requestPaint();
         return;
       }
       for (const listener of [...listeners]) {
-        if (listeners.has(listener)) listener(event);
+        if (!listeners.has(listener)) continue;
+        const result = listener(event);
+        if (typeof result?.then === "function") {
+          Promise.resolve(result).catch(() => {});
+          throw new TypeError("useInput and useKey callbacks must be synchronous");
+        }
       }
     });
     check();
@@ -219,7 +225,7 @@ function attach(ui, { stop = noop, redraw = noop, onClock = noop }) {
       check();
       painting = true;
       try {
-        if (hover) dispatch(hover);
+        if (hover && sameSize()) dispatch(hover);
         refresh(frame);
         paint();
       } finally {

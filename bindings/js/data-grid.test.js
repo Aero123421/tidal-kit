@@ -151,10 +151,19 @@ test("selection drag, resize, scrolling and cancellation use published geometry"
   assert.equal(grid.state.rowEnd, 3);
   assert.equal(grid.state.columnEnd, 2);
   grid.handle(mouse(9, 3, "release"));
+  const cancel = { ...mouse(9, 3, "release"), cancelled: true };
+  assert.equal(grid.handle(cancel).type, "ignored");
+  grid.cancelPointer();
+  assert.equal(grid.state.columnEnd, 2);
   assert.equal(grid.state.dragging, false);
   grid.handle(mouse(6, 0));
   grid.handle(mouse(10, 0, "move"));
   assert.equal(grid.width(0), 10);
+  assert.equal(grid.handle(cancel).type, "changed");
+  assert.equal(grid.width(0), 6);
+  draw();
+  grid.handle(mouse(6, 0));
+  grid.handle(mouse(10, 0, "move"));
   assert.equal(grid.handle({ type: "focus", focused: false }).type, "changed");
   assert.equal(grid.width(0), 6);
   draw();
@@ -207,7 +216,7 @@ test("custom frames publish once on success and never expose tickets", async t =
   grid.handle(mouse(11, 2));
   grid.handle(mouse(11, 2, "release"));
   assert.equal(grid.state.column, 1);
-  for (const painter of [() => { throw Error("cancel"); }, async () => {}]) {
+  for (const painter of [() => { throw Error("cancel"); }, async () => {}, async () => { throw Error("oops"); }]) {
     assert.throws(() => grid.withLayout(ui, painter), /cancel|synchronous/);
     assert.equal(grid.handle(mouse(1, 1)).type, "ignored");
   }
@@ -238,7 +247,7 @@ test("failed providers leave no published targets or partial default paint", asy
   grid.draw(ui, { cell });
   const original = ui.snapshot();
   for (const bad of [
-    () => { throw Error("provider failed"); }, () => undefined, async () => "",
+    () => { throw Error("provider failed"); }, () => undefined, async () => "", async () => { throw Error("oops"); },
     () => grid.draw(ui, { cell }), () => grid.select(0, 0), () => grid.handle(key("down")),
     () => grid.setRows(3), () => grid.withLayout(ui, () => {}),
   ]) {

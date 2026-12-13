@@ -391,6 +391,9 @@ await runApp({
 - `runApp` は Node の標準入出力を専有し、代替画面、raw モード、画面サイズ、差分出力を管理します。Ctrl+C、`stop()`、入力終了、SIGTERM、SIGHUP、コールバック例外で復帰処理を試みます。強制終了や端末の切断時には復帰できない場合があります。
 - 初回、入力時、リサイズ時と `redraw()` 時に描画します。`fps` の既定値は 0 です。アニメーションには `fps: 30` など 1〜240 を指定し、`draw(ui, { time, delta })` の経過秒数と前フレームからの秒数を使います。
 - `draw` と `onEvent` は同期関数です。外部処理の完了時に状態を更新し、コールバックの第 2 引数の `redraw()` で再描画を要求できます。`render()`、`resize()`、`destroy()` はホストが呼びます。
+- 起動時とサイズ変更時は、新しい画面を出力してからキー、ペースト、フォーカスのイベントを順に渡します。既定では Ctrl+C ですぐに終了できます。待機中にイベントが 4,096 件、またはペーストの合計が UTF-16 で 1,048,576 コード単位を超えるとセッションはエラーで終了します。
+- 左ボタンを押したままサイズが変わると、最後の有効なセルで `kind: "release", cancelled: true` が届きます。イベントを直接処理するときは確定前に `event.cancelled` を確認してください。`Focus` は通常のボタン解放処理を呼ばず、キャプチャ中の部品に取り消しを通知します。`Split` と `DataGrid` はプレビュー前の状態に戻ります。新しい画面を出力するまではマウス入力と、無視した左クリックに続く Enter を破棄します。ドラッグを再開するにはもう一度押してください。
+- コントロールのコールバックも同期関数です。TypeScript で戻り値が `void` の箇所に `async` を指定できても、`onActivate`、`onDismiss`、`handle` や描画関数が Promise を返すと実行時に `TypeError` になります。非同期処理は `onActivate() { void save().then(showSaved, showError); }` のように成功時と失敗時を処理し、どちらでも状態を更新して再描画を要求します。終了時に残った処理はキャンセルしてください。
 - `onEvent` には Zig のパーサーがデコードしたイベントが届きます。`key` は `code` と `text`、`mouse` は 0 起点の `x`、`y`、`button`、`kind` を持ちます。マウスとフォーカスの報告要求は `mouse: true`、`focus: true` で有効になります。Esc 単体は 35 ミリ秒の待機後に確定します。
 - `mouse: true, hover: true` を指定すると、対応端末ではボタンを押していないときの移動も `type: "mouse"`、`kind: "move"`、`button: "none"` で届きます。ドラッグでは押しているボタンの種類が入ります。Node はセル座標を使い、画素座標は要求しません。移動中の描画負荷が高い場合は `maxRedrawFps: 30` などで再描画の頻度を抑えられます。
 - 括弧付きペーストのデータは `paste` イベントにまとめて渡します。`maxPasteBytes` は既定 65,536、最大 1,048,576 バイトで、超過部分を捨てて `truncated: true` を返します。区切りは端末依存です。貼り付け内容には制御文字が含まれ得るため、表示は `text` を通してください。
@@ -533,7 +536,7 @@ await runApp({
 
 ドラッグには同じ `Focus` とコントローラーを使い続け、`mouse: true` と `focus: true` を指定します。`view(editor, { id: "search", height: 1 })` のように配置した `LineEditor` や `SessionView` は、左ボタンの押下を処理すると、領域外でもドラッグとボタンを離す操作を受け取ります。ホイールとホバーはポインターの下の部品に届きます。
 
-独自の部品では `capturePointer: true` で `onEvent` に絶対座標が届きます。ビューの `handle` が左ボタンの押下に true を返すと自動で有効になり、`capturePointer: false` で無効にできます。`focus.capturedId` で対象を確認できます。フォーカスの移動、部品の削除・無効化・完全な遮蔽、モーダルの切り替えで解除されます。`onPointerCancel()` またはコントローラーの `cancelPointer()` で一時状態を解除してください。エディターを包む場合はこのメソッドも転送します。
+独自の部品では `capturePointer: true` で `onEvent` に絶対座標が届きます。ビューの `handle` が左ボタンの押下に true を返すと自動で有効になり、`capturePointer: false` で無効にできます。`focus.capturedId` で対象を確認できます。フォーカスの移動、部品の削除・無効化・完全な遮蔽、モーダルの切り替えで解除されます。`onPointerCancel()` またはコントローラーの `cancelPointer()` で一時状態を解除してください。エディターや区切り線、表を包む場合は `cancelPointer() { table.cancelPointer(); }` のようにこのメソッドも転送します。
 
 stack は子を順に重ねて描画します。各子の x、y は stack 内の位置です。モーダルは既定で中央に寄せます。モーダルを最後に配置すると、手前のダイアログ内で Tab / Shift+Tab が循環し、Esc は onDismiss を呼びます。ダイアログが閉じた後は元の入力先を復元します。button のほか、focusable を true にしたノードも入力先になります。各入力先には同じ領域内で一意の id が必要です。disabled は選択対象から外れます。onEvent が true を返すと既定の処理を省きます。1 個の Focus は 1 回の draw に渡すツリーごとに管理します。
 
@@ -604,7 +607,13 @@ ui.batch([
 
 ## ブラウザとテスト
 
-ブラウザでは `await Tidal.create(80, 24, wasmBytes)` のように検証済みの自前の Wasm バイト列またはコンパイル済み `WebAssembly.Module` を渡せます。省略すると同じディレクトリの `tidal.wasm` を読み込みます。出力は ANSI 対応端末エミュレーターに渡してください。
+ブラウザでは `await Tidal.create(80, 24, wasmBytes)` のように検証済みの自前の Wasm バイト列またはコンパイル済み `WebAssembly.Module` を渡せます。省略すると同じディレクトリの `tidal.wasm` を読み込みます。出力は ANSI 対応端末エミュレーターに渡してください。`runApp` は Node 専用です。
+
+ブラウザで直接読み込むには、`node_modules/tidal-kit` の次のファイルを同じディレクトリで配信します。`Tidal` は `./index.js` から、`PixelSurface` は `./pixels.js` から読み込みます。`PixelSurface` を使わない場合は末尾の 2 ファイルを省略できます。
+
+```text
+index.js input.js batch.js data-grid.js tidal.wasm pixels.js pixel.wasm
+```
 
 ソース配布でのテストは、同梱の Wasm ファイルを使って `node --test` を実行します。自分でコアを再ビルドした場合は、生成された `zig-out/lib/tidal.wasm` を `index.js` と同じフォルダに配置してから実行します。
 
@@ -665,6 +674,6 @@ try {
 }
 ```
 
-ブラウザで直接読み込む場合は `pixels.js`、`index.js`、`batch.js` を同じディレクトリに置いてください。ブラウザで表示するなら `pixels.blit(ctx)` に Canvas 2D のコンテキストを渡せます。文字画面に合成する場合は `pixels.drawTo(ui, { mode: "quadrants" })` の後に ui.render を呼びます。`drawTo` では互換性のため半ブロックが既定です。モノクロ画面では自動的に文字の濃淡で表示します。Kitty Graphics を直接扱う場合は kitty と removeKitty が送信用バイト列を返します。送信、位置、入力、終了処理は呼び出し側が管理します。
+ブラウザで表示するなら `pixels.blit(ctx)` に Canvas 2D のコンテキストを渡せます。文字画面に合成する場合は `pixels.drawTo(ui, { mode: "quadrants" })` の後に ui.render を呼びます。`drawTo` では互換性のため半ブロックが既定です。モノクロ画面では自動的に文字の濃淡で表示します。Kitty Graphics を直接扱う場合は kitty と removeKitty が送信用バイト列を返します。送信、位置、入力、終了処理は呼び出し側が管理します。
 
 文字経路は tidal.wasm、ピクセル経路は pixel.wasm を使います。型定義は pixels.d.ts にあります。内蔵書体は Inter の欧文サブセットです。日本語などはホストで文字を整形し、1画素1バイトの濃淡データを mask で描けます。内蔵書体を再配布するときは同梱の LICENSE-Inter.txt を保持してください。

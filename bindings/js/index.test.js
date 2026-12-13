@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { readFile } from "node:fs/promises";
-import { Tidal, Attr, FilterIndex, box, column, row, text, progress, spacer, virtualList } from "./index.js";
+import { Tidal, Attr, FilterIndex, Focus, Split, button, view, box, column, row, text, progress, spacer, virtualList } from "./index.js";
 
 const utf8 = new TextDecoder("utf-8", { fatal: true });
 
@@ -199,13 +199,15 @@ test("event-driven session coalesces redraws, respects backpressure and restores
   stdin.emit("data", Buffer.from("\x1b[200~\x03\x1b[201~xy"));
   await tick();
   assert.equal(draws, 1);
-  assert.equal(received[0].type, "paste");
-  assert.equal(received[2].text, "y");
+  assert.deepEqual(received, []);
   stdout.writableNeedDrain = false;
   stdout.emit("drain");
   await tick();
   assert.equal(ui.width, 32);
   assert.equal(draws, 2);
+  assert.equal(received[0].type, "paste");
+  assert.equal(received[0].text, "\x03");
+  assert.equal(received[2].text, "y");
   stdin.emit("data", Buffer.of(3));
   await session;
   assert.equal(stdin.isRaw, false);
@@ -238,6 +240,7 @@ test("hover is opt-in and preserves event order while output is blocked", async 
   assert.ok(stdout.output[0].includes("\x1b[?1006h\x1b[?1003h"));
   assert.doesNotMatch(stdout.output[0], /1002|1016/);
   stdout.writableNeedDrain = true;
+  stdout.emit("resize"); // A notification with unchanged geometry cannot block input.
   stdin.emit("data", Buffer.from("\x1b[<39;7;"));
   stdin.emit("data", Buffer.from("4M" + "\x1b[<35;3;2M".repeat(512) +
     "\x1b[<0;3;2M\x1b[<32;4;4M\x1b[<0;5;5m海"));
@@ -786,4 +789,223 @@ test("host records can grow between queries while only visible matches become vi
   assert.equal(index.append("海".repeat(300000)), 100000);
   assert.deepEqual(index.filter("海海"), Uint32Array.of(100000));
   assert.equal(index.filterInto("海", hits), count + 1);
+});
+
+test("startup typeahead waits for the first usable layout, including paste, focus and Escape timeout", async t => {
+  const host = terminal(), ui = await screen(t);
+  const { stdin, stdout } = host;
+  stdout.columns = 0;
+  const received = [];
+  let draws = 0;
+  const session = runSession(ui, await core(), {
+    focus: true,
+    draw(grid) { draws++; grid.text(0, 0, "ready"); },
+    onEvent(e) {
+      assert.equal(draws, 1);
+      assert.equal(ui.width, 30);
+      received.push(e.type === "focus" ? e.focused : e.text || e.code);
+    },
+  }, host);
+  stdin.emit("data", Buffer.from("ab\x1b[O\x1b[200~検索\x1b[201~\x1b[I\r\x1b"));
+  await new Promise(resolve => setTimeout(resolve, 60));
+  assert.equal(draws, 0);
+  assert.deepEqual(received, []);
+  stdout.columns = 30;
+  stdout.emit("resize");
+  await tick();
+  assert.deepEqual(received, ["a", "b", false, "検索", true, "enter", "escape"]);
+  stdin.emit("data", Buffer.of(3));
+  await session;
+  assert.equal(stdin.isRaw, false);
+});
+
+test("a resized control never receives the old press or its following Enter", async t => {
+  const ui = await screen(t), host = terminal(), focus = new Focus(), activated = [];
+  const { stdin, stdout } = host;
+  const session = runSession(ui, await core(), {
+    mouse: true,
+    draw(grid) {
+      const id = grid.width > 15 ? "apply" : "cancel";
+      grid.draw(button(id, { id, onActivate() { activated.push(id); } }), { focus });
+    },
+    onEvent(e) { focus.dispatch(e); },
+  }, host);
+  await tick();
+  stdout.writableNeedDrain = true;
+  stdout.columns = 12;
+  stdout.emit("resize");
+  stdin.emit("data", Buffer.from("\x1b[<0;3;2M\x1b[<0;3;2m\r"));
+  assert.deepEqual(activated, []);
+  stdout.writableNeedDrain = false;
+  stdout.emit("drain");
+  await tick();
+  assert.equal(focus.id, "cancel");
+  assert.deepEqual(activated, []);
+  stdin.emit("data", Buffer.from("\x1b[<0;3;2M\x1b[<0;3;2m"));
+  assert.deepEqual(activated, ["cancel"]);
+  stdin.emit("data", Buffer.of(3));
+  await session;
+});
+
+test("resize cancels a visible grid width preview in a fixed captured pane", async t => {
+  const ui = await screen(t), host = terminal(), focus = new Focus(), received = [];
+  const { stdin, stdout } = host;
+  const table = ui.dataGrid({ rows: 5, widths: [5, 5] });
+  const paints = [], commits = [];
+  let cancels = 0;
+  const control = {
+    draw(screen, bounds) {
+      table.draw(screen, { ...bounds, cell: String });
+      paints.push(table.width(0));
+    },
+    handle(e) {
+      const result = table.handle(e);
+      if (result.type === "resized") commits.push(result.width);
+      return result.type !== "ignored";
+    },
+    cancelPointer() { cancels++; table.cancelPointer(); },
+  };
+  const session = runSession(ui, await core(), {
+    mouse: true,
+    draw(grid) { grid.draw(view(control, { id: "data" }), { width: 13, height: 5, focus }); },
+    onEvent(e) { received.push(e); focus.dispatch(e); },
+  }, host);
+  await tick();
+  stdin.emit("data", Buffer.from("\x1b[<0;6;1M\x1b[<32;9;1M"));
+  await tick();
+  assert.deepEqual(paints, [5, 8]);
+  assert.equal(focus.capturedId, "data");
+  assert.ok(table.state.dragging);
+  stdout.columns = 30;
+  stdout.emit("resize");
+  stdout.emit("resize");
+  assert.equal(received.length, 3);
+  assert.deepEqual(received[2], { ...received[1], kind: "release", cancelled: true });
+  assert.equal(cancels, 1);
+  assert.equal(focus.capturedId, undefined);
+  assert.equal(table.state.dragging, false);
+  assert.equal(table.width(0), 5);
+  await tick();
+  assert.equal(paints.at(-1), 5);
+  stdin.emit("data", Buffer.from("\x1b[<32;4;4M\x1b[<0;4;4m\r"));
+  assert.equal(received.length, 4);
+  assert.equal(received[3].code, "enter");
+  assert.deepEqual(commits, []);
+  stdin.emit("data", Buffer.from("\x1b[<0;6;1M\x1b[<0;8;1m"));
+  assert.deepEqual(commits, [7]);
+  stdin.emit("data", Buffer.of(3));
+  await session;
+});
+
+test("a raw fixed divider rolls back on resize without a focus change or normal release", async t => {
+  const ui = await screen(t), host = terminal(), split = new Split();
+  const { stdin, stdout } = host;
+  const widths = [], actions = [];
+  const session = runSession(ui, await core(), {
+    mouse: true,
+    draw(grid) { widths.push(split.layout(grid.region({ width: 13, height: 4 })).first.width); },
+    onEvent(e) {
+      split.handle(e);
+      if (e.type === "focus") actions.push("blur");
+      if (e.kind === "release") actions.push(e.cancelled ? "cancel" : "commit");
+    },
+  }, host);
+  await tick();
+  stdin.emit("data", Buffer.from("\x1b[<0;7;1M\x1b[<32;9;1M"));
+  await tick();
+  assert.deepEqual(widths, [6, 8]);
+  assert.ok(split.dragging);
+  stdout.columns = 24;
+  stdout.emit("resize");
+  await tick();
+  assert.equal(split.dragging, false);
+  assert.equal(widths.at(-1), 6);
+  assert.deepEqual(actions, ["cancel"]);
+  stdin.emit("data", Buffer.from("\x1b[<0;9;1m\x1b[<0;7;1M\x1b[<0;10;1m"));
+  await tick();
+  assert.equal(widths.at(-1), 9);
+  assert.deepEqual(actions, ["cancel", "commit"]);
+  stdin.emit("data", Buffer.of(3));
+  await session;
+});
+
+test("an old in-flight write cannot release input after a second resize", async t => {
+  const host = terminal(), ui = await screen(t);
+  const { stdin, stdout } = host;
+  let writes = 0;
+  stdout.write = bytes => {
+    if (bytes instanceof Uint8Array && ++writes === 1) stdout.writableNeedDrain = true;
+    return !stdout.writableNeedDrain;
+  };
+  const sizes = [];
+  const session = runSession(ui, await core(), {
+    draw(grid) { grid.text(0, 0, String(grid.width)); },
+    onEvent(e) { sizes.push([ui.width, e.text]); },
+  }, host);
+  await tick();
+  assert.equal(stdout.writableNeedDrain, true);
+  stdin.emit("data", Buffer.from("a"));
+  stdout.columns = 32;
+  stdout.emit("resize");
+  stdin.emit("data", Buffer.from("b"));
+  stdout.columns = 27;
+  stdout.emit("resize");
+  stdout.writableNeedDrain = false;
+  stdout.emit("drain");
+  await tick();
+  await tick();
+  assert.deepEqual(sizes, [[27, "a"], [27, "b"]]);
+  assert.equal(writes, 2);
+  stdin.emit("data", Buffer.of(3));
+  await session;
+});
+
+test("an early stop or callback error discards the rest of startup input", async t => {
+  for (const throws of [false, true]) {
+    const host = terminal(), ui = await screen(t), received = [];
+    const session = runSession(ui, await core(), {
+      draw() {},
+      onEvent(e, { stop }) {
+        received.push(e.text);
+        if (throws) throw Error("command failed");
+        stop();
+      },
+    }, host);
+    host.stdin.emit("data", Buffer.from("abc"));
+    if (throws) await assert.rejects(session, /command failed/);
+    else await session;
+    assert.deepEqual(received, ["a"]);
+    assert.equal(host.stdin.isRaw, false);
+  }
+});
+
+test("a blocked startup queue is bounded and never prevents shutdown or leaks events", async t => {
+  for (const stop of ["ctrl", "signal", "abort", "overflow"]) {
+    const host = terminal(), ui = await screen(t), controller = new AbortController();
+    const { stdin, stdout } = host;
+    stdout.writableNeedDrain = true;
+    const session = runSession(ui, await core(), {
+      signal: controller.signal, fps: 30, maxRedrawFps: 10, draw: assert.fail, onEvent: assert.fail,
+    }, host);
+    stdin.emit("data", Buffer.from(stop === "ctrl" ? "pending" : "pending\x1b"));
+    if (stop === "ctrl") stdin.emit("data", Buffer.of(3));
+    if (stop === "signal") host.emit("SIGTERM");
+    if (stop === "abort") controller.abort();
+    if (stop === "overflow") {
+      stdin.emit("data", Buffer.from("x".repeat(5000)));
+      await assert.rejects(session, /Too much input/);
+    } else await session;
+    stdout.writableNeedDrain = false;
+    stdout.emit("drain");
+    assert.equal(stdin.isRaw, false);
+    assert.equal(host.eventNames().length + stdout.eventNames().length + stdin.eventNames().length, 0);
+  }
+});
+
+test("an asynchronous frame policy rejects and restores the terminal", async t => {
+  const host = terminal(), ui = await screen(t);
+  await assert.rejects(runSession(ui, await core(), {
+    draw() {}, fps: 30, async animating() { throw Error("unavailable"); },
+  }, host), /animating must be synchronous/);
+  assert.equal(host.stdin.isRaw, false);
 });

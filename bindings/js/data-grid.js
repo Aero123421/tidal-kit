@@ -109,11 +109,25 @@ export class DataGrid {
     return width;
   }
 
+  cancelPointer() {
+    this.#dispatch(undefined, true);
+  }
+
   handle(event) {
+    return this.#dispatch(event, event.type === "mouse" && event.cancelled);
+  }
+
+  #dispatch(event, cancel) {
+    // Escape rolls back a drag, but would collapse a committed selection if
+    // sent when idle or after a resize had already invalidated the old drag.
+    if (cancel) {
+      if (!this.state.dragging) return { type: "ignored" };
+      event = { type: "key", code: "escape" };
+    }
     const words = this.#open(true).eventWords(event);
     const owner = this.#open(true);
     // A resize can arrive before the next draw. Retire the old pointer map.
-    if (this.#revision !== owner.revision()) this.#begin({ x: 0, y: 0, width: 0, height: 0 });
+    if (!cancel && this.#revision !== owner.revision()) this.#begin({ x: 0, y: 0, width: 0, height: 0 });
     const ptr = owner.scratch(9);
     gridWrite(owner.wasm, ptr, words);
     const result = owner.wasm.tidal_grid_event(this.#ptr, ptr, ptr + 24);
@@ -170,8 +184,7 @@ export class DataGrid {
     try {
       const { ticket, frame } = this.#begin(owner.bounds(area, options));
       if (paint) {
-        const result = paint(frame);
-        if (typeof result?.then === "function") throw new TypeError("Grid painter must be synchronous");
+        owner.syncResult(paint(frame), "Grid painter");
         const { wasm } = this.#current();
         if (!wasm.tidal_grid_commit(this.#ptr, ticket)) throw new Error("Grid frame expired");
       } else this.#paint(frame, ticket, options);
@@ -202,15 +215,18 @@ export class DataGrid {
     // Finish all user code before borrowing shared memory. A provider may
     // measure text, draw a sibling grid or query this grid's selection.
     const labels = [];
+    const owner = this.#current();
     let units = 0;
     const add = value => {
+      if (typeof value !== "string") {
+        owner.syncResult(value, "Grid cell provider");
+        throw new TypeError("Grid labels must be strings");
+      }
       this.#current();
-      if (typeof value !== "string") throw new TypeError("Grid labels must be strings");
       units += value.length;
       if (units > gridTextLimit) throw new RangeError("Grid labels exceed 16 MiB");
       labels.push(value);
     };
-    this.#current();
     if (frame.header.height)
       for (const span of frame.spans) add(headers === undefined ? "" : headers[span.column]);
     for (let row = frame.first; row < frame.end; row++)
@@ -218,7 +234,7 @@ export class DataGrid {
 
     // One block: theme, optional alignments, count+1 byte offsets and UTF-8.
     // Small batches reuse screen scratch. Release oversized batches immediately.
-    const owner = this.#current(), w = owner.wasm;
+    const w = this.#current().wasm;
     const table = (6 + align.length + labels.length + 1) * 4;
     const words = Math.ceil((table + Math.min(gridTextLimit, units * 3)) / 4);
     const size = words * 4 + 3;

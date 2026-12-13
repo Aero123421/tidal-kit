@@ -18,7 +18,7 @@ export interface Session extends Controls {
   readonly size: Accessor<Readonly<{ width: number; height: number }>>;
   readonly frame: Accessor<Readonly<Required<Clock>>>;
   readonly focus: Focus;
-  /** Unhandled by the focused control. Returns an early unsubscribe function. */
+  /** Synchronous callback for unhandled input. Returns an early unsubscribe function. */
   onInput(fn: (event: InputEvent) => void): () => void;
 }
 export type Setup = (session: Session) => () => Tree;

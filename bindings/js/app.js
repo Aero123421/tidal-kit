@@ -1,7 +1,7 @@
 import { localGraphics } from "./fit-kitty.js";
 import { ttyOutput } from "./tty-output.js";
 // Single-owner Node session. Keyboard, pointer and paste use Zig's streaming decoder.
-import { codes, buttons, kinds } from "./input.js";
+import { codes, buttons, kinds, syncResult } from "./input.js";
 const mods = m => ({ ctrl: !!(m & 1), alt: !!(m & 2), shift: !!(m & 4) });
 
 export function decoder(wasm, emit, limit) {
@@ -162,14 +162,73 @@ export async function runSession(ui, wasm, {
   };
   const drain = () => { endDrain(); if (pending) redraw(); };
   function sync(result) {
-    if (typeof result?.then === "function") {
-      Promise.resolve(result).catch(fail);
-      throw new TypeError("draw, onEvent and overlay begin/prepare/invalidate must be synchronous");
-    }
+    syncResult(result, "draw, onEvent and overlay begin/prepare/invalidate");
   }
   const controls = { stop, redraw };
   const start = performance.now();
   let last = start;
+
+  // Before the first layout (and after resize) there is no reliable target
+  // for input. Keep decoding so Ctrl+C and paste framing remain responsive.
+  // A slow write at a stable size does not stall normal interaction.
+  let layout = 0, painted = -1, stalePress = false, discardDrag = false, held;
+  let queued = [], pasteUnits = 0;
+  const wrongSize = () => ui.width !== stdout.columns || ui.height !== stdout.rows;
+  function resize() {
+    if (done) return;
+    if (wrongSize()) {
+      layout++;
+      discardDrag = true;
+      // A fixed pane may retain its capture even as the screen changes.
+      // Cancel only a delivered hold, in the old layout at its last known cell.
+      if (held) {
+        const cancel = { ...held, kind: "release", cancelled: true };
+        held = undefined;
+        try { sync(onEvent(cancel, controls)); } catch (err) { return fail(err); }
+      }
+    }
+    invalidate();
+  }
+  function deliver(event) {
+    if (!onEvent) return redraw();
+    if (painted === layout && wrongSize()) resize();
+    if (done) return;
+    if (event.type === "mouse") {
+      // Never reinterpret an old coordinate on a new control. In particular
+      // do not let a stale click followed by Enter submit its replacement.
+      if (event.kind === "press" && event.button === "left") {
+        discardDrag = painted !== layout;
+        if (discardDrag) stalePress = true;
+      }
+      if (painted !== layout || (discardDrag && (event.button === "left" ||
+          (event.kind === "release" && event.button === "none")))) return;
+      if (event.kind === "release" && (event.button === "left" || event.button === "none")) held = undefined;
+      else if (event.button === "left" && (event.kind === "press" || held)) held = event;
+    }
+    if (event.type === "focus" && !event.focused) held = undefined;
+    if (painted !== layout) {
+      if (stalePress && event.type === "key" && event.code === "enter") return;
+      if (event.type === "paste") pasteUnits += event.text.length;
+      if (queued.length >= 4096 || pasteUnits > 1048576)
+        throw new RangeError("Too much input waiting for the terminal to repaint");
+      queued.push(event);
+    } else sync(onEvent?.(event, controls));
+    redraw();
+  }
+  function publish(revision) {
+    if (done || revision !== layout) return;
+    if (wrongSize()) return resize();
+    if (painted === layout) return;
+    painted = revision;
+    stalePress = false;
+    const events = queued;
+    queued = [];
+    pasteUnits = 0;
+    for (const event of events) {
+      if (done) break;
+      deliver(event);
+    }
+  }
 
   function render() {
     next = undefined;
@@ -184,6 +243,7 @@ export async function runSession(ui, wasm, {
     if (done || stdout.writableNeedDrain || !stdout.columns || !stdout.rows) return;
     try {
       pending = false;
+      const revision = layout;
       ui.resize(stdout.columns, stdout.rows);
       const now = performance.now();
       if (maxRedrawFps) earliest = now + 1000 / maxRedrawFps;
@@ -195,13 +255,12 @@ export async function runSession(ui, wasm, {
       if (!focused) ui._editorCursor();
       last = now;
       const bytes = ui.render();
-      if (overlay) {
-        if (bytes.length) await write(bytes);
-        if (!done) await overlay.present(write);
-      } else if (bytes.length) await write(bytes);
+      if (bytes.length) await write(bytes);
+      publish(revision);
+      if (overlay && !done) await overlay.present(write);
       if (fps && !done) {
         clearTimeout(timer);
-        if (focused && (!animating || animating())) {
+        if (focused && (!animating || syncResult(animating(), "animating"))) {
           const delay = Math.max(1, 1000 / fps - (performance.now() - now));
           timer = setTimeout(redraw, delay);
         } else restartClock = true;
@@ -222,8 +281,7 @@ export async function runSession(ui, wasm, {
       stop();
       return;
     }
-    sync(onEvent?.(event, controls));
-    redraw();
+    deliver(event);
   }, maxPasteBytes);
 
   let lastChunk = 0;
@@ -252,7 +310,7 @@ export async function runSession(ui, wasm, {
     output = ttyOutput(host, terminalOutput, stdout);
     signal?.addEventListener("abort",stop,{once:true});
     host.on("SIGINT", stop).on("SIGTERM", stop).on("SIGHUP", stop);
-    stdout.on("error", fail).on("close", stop).on("resize", invalidate).on("drain", drain);
+    stdout.on("error", fail).on("close", stop).on("resize", resize).on("drain", drain);
     stdin.on("error", fail).on("end", stop).on("close", stop);
     stdin.setRawMode(true);
     if (done) return await finish; // setRawMode may emit an error synchronously.
@@ -303,7 +361,7 @@ export async function runSession(ui, wasm, {
     const interrupted = closed;
     abortOutput();
     host.off("SIGINT", stop).off("SIGTERM", stop).off("SIGHUP", stop);
-    stdout.off("close", stop).off("resize", invalidate).off("drain", drain);
+    stdout.off("close", stop).off("resize", resize).off("drain", drain);
     stdin.off("data", input).off("end", stop).off("close", stop);
     try {
       parser.destroy();

@@ -1,4 +1,4 @@
-import { codes, buttons, kinds } from "./input.js";
+import { codes, buttons, kinds, syncResult } from "./input.js";
 import { submitBatch } from "./batch.js";
 import { DataGrid, createDataGrid } from "./data-grid.js";
 export { DataGrid };
@@ -265,7 +265,7 @@ export class Tidal {
   dataGrid(options) {
     this.#open();
     return createDataGrid({
-      wasm: this.#wasm, ctx: this.#ptr, owned: this.#grids, eventWords,
+      wasm: this.#wasm, ctx: this.#ptr, owned: this.#grids, eventWords, syncResult,
       revision: () => this.#revision,
       scratch: n => { this.#open(); return this.#words(n); },
       theme: value => palette(defaultTheme, value),
@@ -788,6 +788,10 @@ export class Split {
     if (typeof focused !== "boolean") throw new TypeError("Expected boolean focused");
     const ui = this.#screen?.deref();
     if (!ui || !inputCore(ui)) return false;
+    if (event.type === "mouse" && event.cancelled) {
+      if (!this.dragging) return false;
+      event = { type: "key", code: "escape" };
+    }
     const words = eventWords(event);
     const w = inputCore(ui), ptr = splitScratch(ui);
     const bytes = new Uint8Array(w.memory.buffer, ptr, 48);
@@ -801,7 +805,7 @@ export class Split {
   }
 
   cancelPointer() {
-    if (this.dragging) this.handle({ type: "focus", focused: false });
+    if (this.dragging) this.handle({ type: "key", code: "escape" });
   }
 }
 
@@ -915,8 +919,8 @@ export class Focus {
     // Ignore the remainder of a cancelled stream, including over a new
     // modal that happens to reuse the old control's ID.
     this.#cancelled = true;
-    node.painter?.cancelPointer?.();
-    node.options.onPointerCancel?.();
+    syncResult(node.painter?.cancelPointer?.(), "cancelPointer");
+    syncResult(node.options.onPointerCancel?.(), "onPointerCancel");
   }
 
   get hasViews() { return this.#views; }
@@ -958,6 +962,12 @@ export class Focus {
     const clicked = mouse && event.kind === "press" && event.button === "left";
     const released = mouse && event.kind === "release" &&
       (event.button === "left" || event.button === "none");
+    if (released && event.cancelled) {
+      // No hit test or mouse-up callback. A control may commit on release.
+      const consumed = !!this.#capture || this.#cancelled;
+      this.#cancelPointer();
+      return consumed;
+    }
     const dragging = released || (mouse && event.kind === "move" && event.button === "left");
     if (clicked || (event.type === "focus" && !event.focused) || (released && this.#pending))
       this.#cancelPointer();
@@ -970,7 +980,7 @@ export class Focus {
     if (event.type === "key" && noMods(event)) {
       if (event.code === "tab") return this.next(event.shift) || !!this.#dialog;
       if (event.code === "escape" && this.#dialog) {
-        if (!this.#dialog.disabled) this.#dialog.node.options.onDismiss?.();
+        if (!this.#dialog.disabled) syncResult(this.#dialog.node.options.onDismiss?.(), "onDismiss");
         return true;
       }
     }
@@ -991,8 +1001,8 @@ export class Focus {
       }
       // A handler may synchronously redraw or invalidate its own control.
       const targets = this.#targets;
-      if (o.onEvent?.(event) === true || this.#pending || targets !== this.#targets) {
-        if (owner && released) current.node.painter?.cancelPointer?.();
+      if (syncResult(o.onEvent?.(event), "onEvent") === true || this.#pending || targets !== this.#targets) {
+        if (owner && released) syncResult(current.node.painter?.cancelPointer?.(), "cancelPointer");
         return true;
       }
       if (current.node.kind === "view" && current.node.painter.handle) {
@@ -1000,13 +1010,16 @@ export class Focus {
         // redraw can revoke or remap it. Only keep an accepted press.
         const tentative = clicked && o.capturePointer === undefined && this.#active === current
           ? (this.#capture = { target: current }) : undefined;
-        const handled = current.node.painter.handle(event) === true;
-        if (!handled && tentative && this.#capture === tentative) this.#capture = undefined;
+        let handled = false;
+        try { handled = syncResult(current.node.painter.handle(event), "handle") === true; }
+        finally {
+          if (!handled && tentative && this.#capture === tentative) this.#capture = undefined;
+        }
         if (handled || this.#pending || targets !== this.#targets) return true;
       }
       const activate = clicked || (event.type === "key" && noMods(event)
         && (event.code === "enter" || event.text === " "));
-      if (activate && o.onActivate) { o.onActivate(); return true; }
+      if (activate && o.onActivate) { syncResult(o.onActivate(), "onActivate"); return true; }
       if (clicked || owner) return true;
     }
     return !!this.#dialog && event.type !== "focus";
@@ -1190,10 +1203,7 @@ function paint(ui, rec, focused) {
     const bounds = { x, y, width: w, height: h, focused, disabled: rec.disabled, theme, style };
     const painter = node.painter;
     const result = typeof painter === "function" ? painter(ui, bounds) : painter.draw(ui, bounds);
-    if (typeof result?.then === "function") {
-      Promise.resolve(result).catch(() => {});
-      throw new TypeError("A view painter must be synchronous");
-    }
+    syncResult(result, "A view painter");
     return;
   }
   if (node.kind === "text") {
@@ -1266,7 +1276,7 @@ function visit(ctx, node, x, y, w, h, parent, depth) {
         first = Math.max(0, Math.min(count - rows, selected, Math.max(view.first, selected - h + 1)));
       }
       for (let i = 0; i < rows; i++)
-        place(node.item(first + i, first + i === selected, w), 0, i, w, 1);
+        place(syncResult(node.item(first + i, first + i === selected, w), "virtualList item"), 0, i, w, 1);
       break;
     }
     case "grid": {

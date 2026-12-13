@@ -180,6 +180,10 @@ test("pointer selection uses the last drawn row and aligns clicks to wide glyphs
   assert.equal(ed.cursor, 2);
   ed.handle(click(12, 1, "move"));
   assert.equal(ed.selectedText, "🐟b");
+  assert.ok(ed.handle({ ...click(4, 1, "release"), cancelled: true }));
+  assert.equal(ed.handle(click(4, 1, "move")), false);
+  assert.equal(ed.selectedText, "🐟b");
+  ed.handle(click(12));
   ed.handle({ type: "focus", focused: false });
   assert.equal(ed.handle(click(4, 1, "move")), false);
   ed.value = "";

@@ -47,7 +47,9 @@ export interface Size { readonly width: number; readonly height: number }
 export function useApp(): Readonly<Controls>;
 export function useSize(): Size;
 export function useFrame(enabled?: boolean): Time & { readonly focused: boolean };
+/** Synchronous callback. Returning a promise is a runtime error. */
 export function useInput(callback: (event: InputEvent) => void, enabled?: boolean): void;
+/** Synchronous callback. Returning a promise is a runtime error. */
 export function useKey(callback: (event: KeyEvent) => void, enabled?: boolean): void;
 export interface Root {
   /** Reconcile and draw. Call ui.render() separately to commit the frame. */

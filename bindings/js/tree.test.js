@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { Focus, Tidal, box, button, column, modal, runApp, stack, text, view } from "tidal-kit";
+import { Focus, Tidal, box, button, column, modal, runApp, stack, text, view, virtualList } from "tidal-kit";
 import { LineEditor } from "tidal-kit/line-editor";
 import { SessionView } from "tidal-kit/session";
 
@@ -315,4 +315,26 @@ test("last-draw bounds and hit testing stay absolute for small embedded trees", 
   assert.equal(focus.bounds("save"), undefined);
   ui.draw(tree, { height: 0, focus });
   assert.equal(focus.bounds(), undefined);
+});
+
+test("async control callbacks fail synchronously without activating a fallback or leaking rejections", async t => {
+  const { focus, draw } = await setup(t);
+  const bad = async () => { await Promise.resolve(); throw Error("operation failed"); };
+  const enter = key("enter");
+  draw(button("save", { id: "save", onActivate: bad }));
+  assert.throws(() => focus.dispatch(enter), /onActivate must be synchronous/);
+  draw(button("save", { id: "save", onEvent: bad, onActivate: assert.fail }));
+  assert.throws(() => focus.dispatch(enter), /onEvent must be synchronous/);
+  draw(modal({ id: "pop", onDismiss: bad }, text("message")));
+  assert.throws(() => focus.dispatch(key("escape")), /onDismiss must be synchronous/);
+  draw(view({ draw() {}, handle: bad }, { id: "field", onActivate: assert.fail }));
+  assert.throws(() => focus.dispatch(press(1, 1)), /handle must be synchronous/);
+  assert.equal(focus.capturedId, undefined);
+  draw(button("drag", { id: "drag", capturePointer: true, onPointerCancel: bad }));
+  focus.dispatch(press(2, 1));
+  assert.throws(() => focus.dispatch({ type: "focus", focused: false }), /onPointerCancel must be synchronous/);
+  assert.equal(focus.capturedId, undefined);
+  assert.throws(() => draw(virtualList({ count: 1 }, bad)), /virtualList item must be synchronous/);
+  assert.throws(() => draw(view(bad)), /view painter must be synchronous/);
+  await new Promise(resolve => setImmediate(resolve));
 });

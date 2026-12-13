@@ -255,3 +255,52 @@ test("View fits borrowed RGB pixels into the assigned cells and respects mono", 
   root.draw();
   assert.equal(ui.snapshot(), "A=B ");
 });
+
+test("resize discards a pending hover before it reaches global listeners", async t => {
+  const events = [];
+  const { ui, root } = await harness(t);
+  function App() {
+    useInput(e => events.push(e));
+    return h(Text, null, "map");
+  }
+  root.render(h(App));
+  const hover = { type: "mouse", kind: "move", button: "none", x: 7, y: 1 };
+  ui.resize(24, 5);
+  root.draw(undefined, hover);
+  assert.deepEqual(events, []);
+  root.draw(undefined, hover);
+  assert.deepEqual(events, [hover]);
+});
+
+test("a rejected useKey callback reaches the host synchronously", async t => {
+  const { root } = await harness(t);
+  function App() {
+    useKey(async () => { throw Error("save failed"); });
+    return h(Text, null, "save");
+  }
+  root.render(h(App));
+  assert.throws(() => root.dispatch(key("enter")), /useKey callbacks must be synchronous/);
+});
+
+test("a cancelled hold uses the capture hook without activating or releasing the button", async t => {
+  const seen = [];
+  const options = {
+    id: "drag", capturePointer: true,
+    onEvent(e) { seen.push(e.kind); return true; },
+    onActivate: assert.fail,
+    onPointerCancel() { seen.push("cancel"); },
+  };
+  const { root } = await harness(t);
+  function App() {
+    useInput(assert.fail);
+    return h(Button, options, "drag");
+  }
+  root.render(h(App));
+  const press = { type: "mouse", kind: "press", button: "left", x: 1, y: 0 };
+  root.dispatch(press);
+  root.dispatch({ ...press, kind: "release", cancelled: true });
+  assert.deepEqual(seen, ["press", "cancel"]);
+  root.dispatch(press);
+  root.dispatch({ ...press, kind: "release" });
+  assert.deepEqual(seen, ["press", "cancel", "press", "release"]);
+});

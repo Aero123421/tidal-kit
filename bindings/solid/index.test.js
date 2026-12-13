@@ -221,3 +221,62 @@ test("view redraws RGB bytes when the image signal changes", async t => {
   root.draw();
   assert.equal(ui.snapshot(), "A B");
 });
+
+test("resize discards a pending hover before it reaches global listeners", async t => {
+  const events = [];
+  const { ui, attach } = await surface(t);
+  const root = attach(({ onInput }) => {
+    onInput(e => events.push(e));
+    return () => text("map");
+  });
+  const hover = { type: "mouse", kind: "move", button: "none", x: 7, y: 1 };
+  ui.resize(24, 5);
+  root.draw(undefined, hover);
+  assert.deepEqual(events, []);
+  root.draw(undefined, hover);
+  assert.deepEqual(events, [hover]);
+});
+
+test("a rejected onInput callback reaches the host synchronously", async t => {
+  const { attach } = await surface(t);
+  const root = attach(({ onInput }) => {
+    onInput(async () => { throw Error("save failed"); });
+    return () => text("save");
+  });
+  assert.throws(() => root.dispatch(key("enter")), /onInput callbacks must be synchronous/);
+});
+
+test("rejected setup and view promises cannot bypass disposal", async t => {
+  const { attach } = await surface(t);
+  let closed = 0;
+  const error = async () => { throw Error("load failed"); };
+  for (const setup of [error, () => error]) {
+    assert.throws(() => attach(() => {
+      onCleanup(() => closed++);
+      return setup();
+    }), /must be synchronous/);
+  }
+  assert.equal(closed, 2);
+});
+
+test("a cancelled hold uses the capture hook without activating or releasing the button", async t => {
+  const seen = [];
+  const options = {
+    id: "drag", capturePointer: true,
+    onEvent(e) { seen.push(e.kind); return true; },
+    onActivate: assert.fail,
+    onPointerCancel() { seen.push("cancel"); },
+  };
+  const { attach } = await surface(t);
+  const root = attach(({ onInput }) => {
+    onInput(assert.fail);
+    return () => button("drag", options);
+  });
+  const press = { type: "mouse", kind: "press", button: "left", x: 1, y: 0 };
+  root.dispatch(press);
+  root.dispatch({ ...press, kind: "release", cancelled: true });
+  assert.deepEqual(seen, ["press", "cancel"]);
+  root.dispatch(press);
+  root.dispatch({ ...press, kind: "release" });
+  assert.deepEqual(seen, ["press", "cancel", "press", "release"]);
+});

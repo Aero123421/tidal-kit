@@ -6,3 +6,13 @@ export const codes = [
 ];
 export const buttons = ["left", "middle", "right", "none", "wheel_up", "wheel_down", "wheel_left", "wheel_right"];
 export const kinds = ["press", "release", "move"];
+
+// Observe a rejected promise before throwing through the host's synchronous
+// error path. Otherwise the orphan rejection can interrupt terminal cleanup.
+export function syncResult(value, callback) {
+  if (typeof value?.then === "function") {
+    Promise.resolve(value).catch(() => {});
+    throw new TypeError(callback + " must be synchronous");
+  }
+  return value;
+}

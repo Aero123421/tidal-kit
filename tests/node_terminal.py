@@ -216,6 +216,35 @@ def data_grid():
     print("PASS Node data grid guide, sort and activation")
 
 
+def failed_command():
+    """A rejected activation must unwind through runApp, including TTY reset."""
+    from session_view import session
+
+    script = """
+        import assert from "node:assert/strict";
+        import { runApp, Focus, button } from "./bindings/js/index.js";
+        const focus = new Focus();
+        await assert.rejects(runApp({
+          mouse: true,
+          draw(ui) {
+            ui.draw(button("Publish", {
+              id: "publish",
+              async onActivate() { await Promise.resolve(); throw Error("failed"); },
+            }), { focus });
+          },
+          onEvent(e) { focus.dispatch(e); },
+        }), /onActivate must be synchronous/);
+    """
+
+    def run(size, wait, send, append, output):
+        wait(b"Publish")
+        send(b"\r")
+
+    output = session(None, ["node", "--unhandled-rejections=strict", "--input-type=module", "-e", script], run)
+    assert b"\x1b[?1002l" in output
+    print("PASS rejected command, synchronous callback error and terminal reset")
+
+
 def stderr_picker():
     """Run the README picker with separate data, keyboard and UI channels."""
     bindings = ROOT / "bindings/js"
@@ -336,6 +365,7 @@ if __name__ == "__main__":
         typing_during_upload()
         image_panes()
         data_grid()
+        failed_command()
         stderr_picker()
     else:
         print("SKIP Linux procfs terminal tests")

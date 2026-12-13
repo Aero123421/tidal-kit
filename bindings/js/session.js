@@ -282,7 +282,10 @@ export class SessionView {
   // Host handles application exit. This consumes q and other shortcut keys
   // as input while searching or composing a line.
   handle(e) {
-    if (e.type === "focus") { this.cancelPointer(); return false; }
+    if (e.type === "focus" || (e.type === "mouse" && e.cancelled)) {
+      this.cancelPointer();
+      return false;
+    }
     this.#notice="";
     const key=e.type === "key" ? e.code==="char" ? e.text.toLowerCase() : e.code : "";
     if (this.#mode) {

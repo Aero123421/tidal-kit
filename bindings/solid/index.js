@@ -12,6 +12,14 @@ export {
 
 const noop = () => {};
 
+function sync(result, callback) {
+  if (typeof result?.then === "function") {
+    Promise.resolve(result).catch(() => {});
+    throw new TypeError(callback + " must be synchronous");
+  }
+  return result;
+}
+
 /** A reactive root on a caller-owned Tidal surface. Owns no timer or stream. */
 export function mount(ui, setup, controls = {}) {
   return attach(ui, setup, controls);
@@ -47,7 +55,7 @@ function attach(ui, setup, { stop = noop, redraw = noop }, initialFrame) {
       dispose = cleanup;
       const [size, resize] = createSignal({ width: ui.width, height: ui.height });
       const [frame, tick] = createSignal({ time: 0, delta: 0, focused: true });
-      const view = setup({ size, frame, focus, stop, onInput, redraw: invalidate });
+      const view = sync(setup({ size, frame, focus, stop, onInput, redraw: invalidate }), "Solid setup");
       if (typeof view !== "function") throw new TypeError("Setup must return a function producing a Tidal tree");
       // Invalidate once, then wait for the host's next frame before tracking
       // again. This also tracks signals read lazily by virtual row painters.
@@ -55,14 +63,15 @@ function attach(ui, setup, { stop = noop, redraw = noop }, initialFrame) {
         focus.invalidate();
         invalidate();
       });
+      const sameSize = () => ui.width === size().width && ui.height === size().height;
       function draw(next, hover) {
         check();
         painting = true;
         try {
-          if (hover) dispatch(hover);
+          if (hover && sameSize()) dispatch(hover);
           batch(() => {
             const { width, height } = ui;
-            if (width !== size().width || height !== size().height) {
+            if (!sameSize()) {
               resize({ width, height });
               dirty = true;
             }
@@ -70,7 +79,7 @@ function attach(ui, setup, { stop = noop, redraw = noop }, initialFrame) {
           });
           // A deck needs its placements on every frame, including idle redraws.
           if (dirty || focus.hasViews) {
-            track(() => ui.draw(view(), { focus }));
+            track(() => ui.draw(sync(view(), "Solid view"), { focus }));
             dirty = false;
           }
         } finally {
@@ -81,11 +90,11 @@ function attach(ui, setup, { stop = noop, redraw = noop }, initialFrame) {
         check();
         // Painting here would route events to unshown controls and could race
         // an in-flight overlay write.
-        if (size().width !== ui.width || size().height !== ui.height) focus.invalidate();
+        if (!sameSize()) focus.invalidate();
         batch(() => {
           if (focus.dispatch(event)) return invalidate();
           for (const fn of [...listeners]) {
-            if (listeners.has(fn)) fn(event);
+            if (listeners.has(fn)) sync(fn(event), "onInput callbacks");
           }
         });
       }

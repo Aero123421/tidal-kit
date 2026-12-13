@@ -64,6 +64,7 @@ export declare const defaultTheme: Readonly<Required<Theme>>;
 export declare const themes: Readonly<Record<
   "default" | "dusk" | "highContrastDark" | "highContrastLight", Readonly<Required<Theme>>
 >>;
+/** Control callbacks are synchronous. Handle background tasks without returning a promise. */
 export interface Layout extends Style, Bounds {
   id?: string;
   flex?: number;
@@ -76,6 +77,7 @@ export interface Layout extends Style, Bounds {
   capturePointer?: boolean;
   /** End a captured drag without committing it, e.g. on blur or removal. */
   onPointerCancel?(): void;
+  /** Synchronous. Returning a promise is a runtime error. */
   onActivate?(): void;
   /** Return true to consume an event before activation. */
   onEvent?(e: InputEvent): boolean | void;
@@ -112,6 +114,7 @@ export interface ViewBounds extends Readonly<Required<Bounds>> {
   readonly style: Readonly<Required<Style>>;
   readonly theme: Readonly<Required<Theme>>;
 }
+/** Drawing and input handling must finish synchronously. */
 export interface ViewController {
   draw(ui: Tidal, bounds: ViewBounds): void;
   handle?(event: InputEvent): boolean | void;
@@ -327,6 +330,8 @@ export declare class DataGrid {
   width(column: number): number;
   /** Pointer events use absolute screen coordinates. Only ignored is unhandled. */
   handle(event: InputEvent): DataGridEffect;
+  /** Roll back a drag without committing. Forward this from custom view controllers. */
+  cancelPointer(): void;
   /** Paint and publish pointer targets. Bounds are local to area. */
   draw(area: Tidal | Region, options: DataGridDrawOptions): DataGridFrame;
   /** Paint custom content synchronously. Throw to abandon the frame. */
@@ -399,6 +404,8 @@ export interface MouseEvent extends Modifiers {
   type: "mouse";
   /** Unpressed hover events have kind "move" and button "none". */
   kind: "press" | "release" | "move";
+  /** A resize interrupted a left drag. Cancel the gesture without committing on release. */
+  cancelled?: true;
   button: "left" | "middle" | "right" | "none" | "wheel_up" | "wheel_down" | "wheel_left" | "wheel_right";
   /** Absolute zero-based terminal cell coordinates. */
   x: number;
@@ -430,10 +437,12 @@ export interface AppOptions {
    * "kitty" requires a matching Wasm build and exclusive overlay ownership. */
   images?: "cells" | "auto" | "kitty";
   overlay?: Overlay;
-  /** Coalesce burst and timer redraws, dispatching all input immediately. Default 0 (uncapped). */
+  /** Coalesce redraws. At a stable size, input stays immediate. Default 0 (uncapped). */
   maxRedrawFps?: number;
   /** Synchronous. runApp owns render(), resize() and destroy(). */
   draw(ui: Tidal, frame: Frame): void;
+  /** Synchronous. During startup and resize, keys, paste and focus wait for the new layout.
+   * Stale pointer reports and Enter after a discarded left press are ignored until repaint. */
   onEvent?(event: InputEvent, controls: Controls): void;
   /** 0 for event-driven updates (default), or integer 1..240. */
   fps?: number;

@@ -23,6 +23,27 @@ esac
 cd "$tmp"
 printf '%s\n' '{"private":true,"type":"module"}' > package.json
 npm install --no-audit --no-fund --ignore-scripts ./*.tgz react@19.2.3 solid-js@1.9.20 @types/react@19.2.8 typescript@5.9.3 @types/node@22.20.8
+# Load just the documented static browser files, without process or network access.
+mkdir browser
+files='index.js input.js batch.js data-grid.js tidal.wasm pixels.js pixel.wasm'
+for guide in README.md README.ja.md; do
+  grep -Fxq "$files" "node_modules/tidal-kit/$guide"
+done
+for file in $files; do cp "node_modules/tidal-kit/$file" browser/; done
+node --input-type=module <<'JS'
+import { readFile } from "node:fs/promises";
+globalThis.process = undefined;
+globalThis.fetch = url => ({ ok: true, arrayBuffer: () => readFile(url) });
+const { Tidal } = await import("./browser/index.js");
+const { PixelSurface } = await import("./browser/pixels.js");
+const screen = await Tidal.create(4, 2);
+const surface = await PixelSurface.create(2, 2);
+surface.clear(0x55aaff);
+surface.drawTo(screen);
+if (!screen.render().length) throw Error("Empty browser frame");
+surface.destroy();
+screen.destroy();
+JS
 # Compile the shipped CLI recipe without browser globals, then run it headlessly.
 awk '/^```ts$/ { recipe=1; next } recipe && /^```$/ { exit } recipe' node_modules/tidal-kit/README.md > query.mts
 test -s query.mts
@@ -62,6 +83,12 @@ index.clear();
 index.destroy();
 const table: DataGrid = ui.dataGrid({ rows: 1000000, widths: [6, 9], frozen: 1 });
 table.select(10, 1);
+const cancelled: import("tidal-kit").MouseEvent = {
+  type: "mouse", kind: "release", button: "left", cancelled: true, x: 1, y: 2,
+  shift: false, ctrl: false, alt: false,
+};
+if (table.handle(cancelled).type !== "ignored") throw Error("Unexpected grid cancellation");
+table.cancelPointer();
 const state: DataGridState = table.state;
 const sort: DataGridEffect = table.handle({ type: "key", code: "char", text: "s",
   shift: false, ctrl: false, alt: false });

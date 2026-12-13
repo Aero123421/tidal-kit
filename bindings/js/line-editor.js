@@ -210,7 +210,7 @@ export class LineEditor {
     const box = this.#bounds;
     if (e.kind === "release" && (e.button === "left" || e.button === "none")) {
       const active = this.#drag;
-      this.#drag = false;
+      this.cancelPointer();
       return active;
     }
     if (!box || (e.kind !== "press" && e.kind !== "move") || e.button !== "left") return false;

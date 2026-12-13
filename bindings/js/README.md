@@ -344,7 +344,10 @@ For side-by-side review, use `tidal review --compare before.png after.png`. The 
 - `virtualList` calls its renderer only for visible single-row items. Keep the `Viewport` between frames. `view` embeds a synchronous painter or a controller with `draw` and optional `handle`. Keep drawing within the supplied bounds.
 - Coordinates start at zero. Colors use `0xRRGGBB`. Measure terminal columns with `ui.measure`. Emoji and combined characters can occupy different widths across terminals. Send untrusted text through `text` or `ui.text` and avoid writing raw escape sequences.
 - `draw` and `onEvent` are synchronous. Store `frame.redraw` from `draw(ui, frame)` and call it after asynchronous state changes. The default is event-driven. `fps` requests periodic frames and `maxRedrawFps` caps redraws while continuing to deliver events.
+- Keep control callbacks synchronous too. Returning a promise from `onActivate`, `onDismiss`, `handle` or a painter raises a `TypeError`, even when TypeScript accepts `async` for a `void` callback. For a background command, handle success and failure explicitly, for example `onActivate() { void save().then(showSaved, showError); }`. Both handlers should update state and request a redraw. Cancel outstanding work when the session ends.
 - Use `mouse: true` and `focus: true` to request terminal reports. By default Ctrl+C stops the app. You can also abort with `signal`. Await cleanup before starting another session. A disconnected or stalled terminal may miss reset commands.
+- At startup and after a size change, `runApp` delivers keys, paste and focus events in order after writing the new grid. Ctrl+C still stops immediately by default. The session rejects if more than 4,096 events or 1,048,576 UTF-16 code units of paste accumulate while waiting.
+- A resize cancels a held left button at its last valid cell. Raw handlers receive `kind: "release", cancelled: true`. Check `event.cancelled` before committing on release. `Focus` routes cancellation to the captured control’s cancellation hooks, bypassing normal release handlers. `Split` and `DataGrid` roll back previews. Until the new grid is written, `runApp` ignores mouse reports and any Enter following a discarded left press. A fresh press starts a new drag.
 - Add `hover: true` alongside `mouse: true` to request unpressed motion on supporting terminals. Look for `event.type === "mouse" && event.kind === "move" && event.button === "none"`. Drags identify the held button. Node uses zero-based cells and never requests pixel coordinates. For busy views, try `maxRedrawFps: 30` to limit repaint work while `runApp` continues delivering input.
 
 For a custom overlay, keep `begin`, `prepare` and `invalidate` synchronous. On exit, `runApp` waits up to 350 ms for an in-flight frame. If that finishes, it allows up to 350 ms for `overlay.close`. A stalled close revokes the writer and rejects the session after terminal restoration. Keep slow work, such as saving files, outside that callback.
@@ -453,7 +456,7 @@ Nest another split inside `second` or `ui.region(bounds)`. Save and restore `spl
 
 Keep a single `Focus` and one editor instance between frames. Enable `mouse: true` and `focus: true`, call `ui.draw(view(editor, { id: "search", height: 1 }), { focus })` and forward events to `focus.dispatch(event)`. A `LineEditor` or `SessionView` that accepts a left press keeps receiving drag and release events outside its bounds. Wheels and hover still follow the pointer.
 
-For a custom focusable control, set `capturePointer: true` and handle absolute coordinates in `onEvent`. A view controller captures automatically when `handle` returns true for the press. Set `capturePointer: false` to opt out. `focus.capturedId` identifies the owner. Keep its ID and controller stable across draws. Blur, focus changes, removal, disabling, full occlusion and modal changes cancel capture. Clear transient drag state in `onPointerCancel()` or the controller's `cancelPointer()`. If you wrap an editor, forward that method too.
+For a custom focusable control, set `capturePointer: true` and handle absolute coordinates in `onEvent`. A view controller captures automatically when `handle` returns true for the press. Set `capturePointer: false` to opt out. `focus.capturedId` identifies the owner. Keep its ID and controller stable across draws. Blur, focus changes, removal, disabling, full occlusion and modal changes cancel capture. Clear transient drag state in `onPointerCancel()` or the controller's `cancelPointer()`. If you wrap an editor, divider or grid, forward that method too, for example `cancelPointer() { table.cancelPointer(); }`.
 
 ### Draw RGB images in a layout
 
@@ -477,7 +480,7 @@ await runApp({
 - Use tightly packed RGB bytes in row order, three bytes per pixel. The source can be a `Uint8Array`, `Uint8ClampedArray` or Node `Buffer`. Each axis is limited to 8,192 pixels and the image to 16,777,216 pixels. You can reuse the source as soon as the call returns.
 - `drawRGB` clips the rectangle to the screen, then fits the image. Default `fit: "contain"` preserves aspect ratio with a black matte. Set `background` to another RGB color, use `"cover"` for a centered crop or `"stretch"` to fill both axes.
 - Default `mode: "quadrants"` averages four regions per cell and chooses two colors. Try `"half"` for faster animations or `"mono"` for density characters. Monochrome screens select density characters automatically. Draw text afterwards to overlay a label.
-- With a `PixelSurface`, use `pixels.drawTo(ui, { ...bounds, mode: "quadrants" })` to avoid creating an RGB snapshot. `drawTo` still defaults to half blocks. The normal cell renderer handles the diff for both paths. With a custom Wasm build, check `ui.supportsDrawRGB`. For direct browser imports keep `pixels.js`, `index.js`, `input.js` and `batch.js` together.
+- With a `PixelSurface`, use `pixels.drawTo(ui, { ...bounds, mode: "quadrants" })` to avoid creating an RGB snapshot. `drawTo` still defaults to half blocks. The normal cell renderer handles the diff for both paths. With a custom Wasm build, check `ui.supportsDrawRGB`.
 
 ### Size a generated image to its pane
 
@@ -530,7 +533,13 @@ try {
 }
 ```
 
-`snapshot()` returns plain text without consuming the next diff. `render()` returns owned UTF-8 ANSI bytes and advances the baseline. A second unchanged render emits zero bytes. Send frames in order, respect backpressure and call `invalidate()` after dropping output. In a browser, pass trusted Wasm bytes or a compiled module to `Tidal.create` and route the output to a terminal emulator. `runApp` requires Node.
+`snapshot()` returns plain text without consuming the next diff. `render()` returns owned UTF-8 ANSI bytes and advances the baseline. A second unchanged render emits zero bytes. Send frames in order, respect backpressure and call `invalidate()` after dropping output. In a browser, route the output to a terminal emulator. `runApp` requires Node.
+
+For direct browser imports, serve these files from `node_modules/tidal-kit` in one directory. Import `Tidal` from `./index.js` and `PixelSurface` from `./pixels.js`. A cell-only application can omit the last two files. Each `create` method fetches its Wasm file unless you supply trusted bytes or a compiled module.
+
+```text
+index.js input.js batch.js data-grid.js tidal.wasm pixels.js pixel.wasm
+```
 
 ### Limits to plan around
 
