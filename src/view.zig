@@ -222,8 +222,10 @@ pub fn UI(comptime Id: type) type {
                 out.vertical = value;
                 return out;
             }
-            /// Fit static labels, buttons and checkboxes including padding, or
-            /// reserve the wrapped height of a paragraph in a column.
+            /// Fit labels, buttons and checkboxes including padding. In a
+            /// column, reserve the wrapped height of a paragraph or the
+            /// current height of a row, column or panel. Fit nested groups
+            /// individually. Explicit tracks take precedence.
             pub fn fit(node: Node) Node {
                 var out = node;
                 out.intrinsic = true;
@@ -274,7 +276,21 @@ pub fn UI(comptime Id: type) type {
                 return out;
             }
 
-            fn track(node: *const Node, axis: layout.Axis, parent: Canvas, auto_fit: bool) layout.Track {
+            fn groupAxis(node: *const Node, width_cells: usize) layout.Axis {
+                const group = node.content.group;
+                return if (width_cells < group.options.stack_below) .vertical else group.axis;
+            }
+
+            // Fitting and painting must agree on widths at every breakpoint.
+            fn placeGroup(node: *const Node, c: Canvas, sizes: []layout.Track, views: []Canvas, sizing: *Sizing) DrawError!void {
+                const axis = node.groupAxis(c.w);
+                const group = node.content.group;
+                for (group.children, sizes) |*child, *size_spec| size_spec.* = try child.track(axis, c, false, sizing);
+                const gap = layout.compactGap(if (axis == .horizontal) c.w else c.h, group.options.gap, sizes);
+                _ = layout.splitInto(c, axis, gap, sizes, views) catch unreachable;
+            }
+
+            fn track(node: *const Node, axis: layout.Axis, parent: Canvas, auto_fit: bool, sizing: *Sizing) DrawError!layout.Track {
                 if (if (axis == .horizontal) node.horizontal else node.vertical) |value| return value;
                 if (node.size) |size| return size;
                 if (node.content == .slider and node.content.slider != axis)
@@ -300,14 +316,8 @@ pub fn UI(comptime Id: type) type {
                             }
                             return .{ .fixed = n };
                         },
-                        .paragraph => |label| if (axis == .vertical) {
-                            const rows = widgets.paragraphHeight(label, parent.w -| x, parent.h -| y);
-                            return .{ .fixed = y +| rows };
-                        },
-                        .flow => |spec| if (axis == .vertical) {
-                            const inner = parent.view(parent.bounds().inset(node.pad_x, node.pad_y));
-                            return .{ .fixed = y +| spec.place(inner, null) };
-                        },
+                        .paragraph, .flow, .group => if (axis == .vertical)
+                            return .{ .fixed = try sizing.height(node, parent) },
                         else => {},
                     }
                 }
@@ -319,32 +329,90 @@ pub fn UI(comptime Id: type) type {
             }
         };
 
+        // A fit request can look ahead through nested groups before walk
+        // validates them. Share one budget across each container's children,
+        // including sibling subtrees that alias the same borrowed storage.
+        const Sizing = struct {
+            depth: usize,
+            remaining: usize = max_nodes,
+
+            // Cross-axis height of a side-by-side item. Its main-axis size
+            // has already been spent on width, never reuse it as a height.
+            fn height(self: *Sizing, node: *const Node, c: Canvas) DrawError!usize {
+                const y = node.pad_y *| 2;
+                if (node.content == .paragraph)
+                    return y +| widgets.paragraphHeight(node.content.paragraph, c.w -| node.pad_x *| 2, c.h -| y);
+                if (!node.intrinsic or (node.content != .group and node.content != .flow)) return y +| 1;
+
+                const is_flow = node.content == .flow;
+                const count = if (is_flow) node.content.flow.children.len else node.content.group.children.len;
+                if (self.depth >= max_depth) return error.TooDeep;
+                if (count > max_children) return error.TooManyChildren;
+                if (count > self.remaining) return error.TooManyNodes;
+                self.remaining -= count;
+                self.depth += 1;
+                defer self.depth -= 1;
+
+                const border: usize = @intFromBool(!is_flow and node.content.group.title != null);
+                const inner = c.view(c.bounds().inset(node.pad_x +| border, node.pad_y +| border));
+                const rows = if (is_flow) try node.content.flow.place(inner, null, self) else try self.groupHeight(node, inner);
+                return @min(c.h, y +| (2 * border) +| rows);
+            }
+
+            fn groupHeight(self: *Sizing, node: *const Node, c: Canvas) DrawError!usize {
+                const group = node.content.group;
+                const children = group.children;
+                const gap = group.options.gap;
+                if (node.groupAxis(c.w) == .vertical) {
+                    var rows = gap *| (children.len -| 1);
+                    for (children) |*child| {
+                        const track = try child.track(.vertical, c, false, self);
+                        // As in compactGap, reserve one row per positive
+                        // relative track. Actual shares still use splitInto.
+                        rows +|= switch (track) {
+                            .fixed => |n| n,
+                            .percent => |p| @intFromBool(p != 0),
+                            .flex => |weight| @intFromBool(weight != 0),
+                        };
+                    }
+                    return rows;
+                }
+
+                // A child's stack threshold or wrapping width depends on the
+                // real horizontal split, including gutters and rounding.
+                var tracks: [max_children]layout.Track = undefined;
+                var areas: [max_children]Canvas = undefined;
+                const views = areas[0..children.len];
+                try node.placeGroup(c, tracks[0..children.len], views, self);
+                var rows: usize = 0;
+                for (children, views) |*child, area| {
+                    if (area.w != 0) rows = @max(rows, try self.height(child, area));
+                }
+                return rows;
+            }
+        };
+
         const Flow = struct {
             options: FlowOptions,
             children: []const Node,
 
-            // The parent column measures with no output. Only measure direct
-            // children so cyclic trees still reach walk's depth guard.
-            fn place(spec: Flow, c: Canvas, output: ?[]Canvas) usize {
+            // The parent column measures with no output.
+            fn place(spec: Flow, c: Canvas, output: ?[]Canvas, sizing: *Sizing) DrawError!usize {
                 if (output) |areas| @memset(areas, c.view(.{}));
                 if (c.w == 0 or c.h == 0 or spec.children.len > max_children) return 0;
                 var wrap = layout.Wrap{ .c = c, .gap_x = spec.options.gap };
                 var breaks: usize = 0;
                 for (spec.children, 0..) |*child, i| {
-                    const w = switch (child.track(.horizontal, c, true)) {
+                    const w = switch (try child.track(.horizontal, c, true, sizing)) {
                         .fixed => |n| @min(c.w, n),
                         .percent => |p| if (p == 0) 0 else @max(1, c.w * @min(p, 100) / 100),
                         .flex => |weight| if (weight == 0) 0 else c.w,
                     };
                     if (w == 0) continue;
-                    const y = child.pad_y *| 2;
                     const h = if (child.vertical) |height| switch (height) {
                         .fixed => |n| @min(c.h, n),
                         else => continue, // Rejected during validation.
-                    } else @min(c.h, y +| switch (child.content) {
-                        .paragraph => |label| widgets.paragraphHeight(label, w -| child.pad_x *| 2, c.h -| y),
-                        else => 1,
-                    });
+                    } else @min(c.h, try sizing.height(child, c.view(.{ .w = w, .h = c.h })));
                     if (h == 0) continue;
                     const top = wrap.y;
                     const area = wrap.next(w, h);
@@ -401,7 +469,7 @@ pub fn UI(comptime Id: type) type {
         }
         /// Pack controls left to right, wrapping whole items onto new lines.
         /// Fits labels, buttons and checkboxes by default. In a column this
-        /// reserves the packed height. Use fixed heights for multiline groups.
+        /// reserves the packed height. Multiline groups may use fit() or fixed heights.
         pub fn flow(options: FlowOptions, children: []const Node) Node {
             return .{ .content = .{ .flow = .{ .options = options, .children = children } }, .intrinsic = true };
         }
@@ -696,20 +764,20 @@ pub fn UI(comptime Id: type) type {
                 if (children.len > max_children) return error.TooManyChildren;
                 var areas: [max_children]Canvas = undefined;
                 const views = areas[0..children.len];
+                var sizing = Sizing{ .depth = depth };
                 if (node.content == .flow) {
-                    _ = node.content.flow.place(c, views);
+                    _ = try node.content.flow.place(c, views, &sizing);
                     for (children, views) |*child, area| {
                         if (child.vertical) |height| if (height != .fixed) return error.InvalidControl;
                         try self.walk(model, pass, area, child, t, inactive, depth + 1);
                     }
                     return;
                 }
-                const axis: layout.Axis = if (scrolling or c.w < node.content.group.options.stack_below) .vertical else node.content.group.axis;
                 var tracks: [max_children]layout.Track = undefined;
                 const sizes = tracks[0..children.len];
-                for (children, sizes) |*child, *track| track.* = child.track(axis, c, false);
                 if (scrolling) {
                     if (pass.slot.column != 0) return error.NestedScroll;
+                    for (children, sizes) |*child, *track| track.* = try child.track(.vertical, c, false, &sizing);
                     const spec = node.content.scroll_column.column;
                     pass.columns += 1;
                     const reveal: ?usize = if (pass.columns == pass.reveal.column) pass.reveal.child else null;
@@ -723,8 +791,7 @@ pub fn UI(comptime Id: type) type {
                     pass.slot = .{};
                     if (pass.painting) spec.state.* = range;
                 } else {
-                    const gap = layout.compactGap(if (axis == .horizontal) c.w else c.h, node.content.group.options.gap, sizes);
-                    _ = layout.splitInto(c, axis, gap, sizes, views) catch unreachable;
+                    try node.placeGroup(c, sizes, views, &sizing);
                     for (children, views) |*child, area| try self.walk(model, pass, area, child, t, inactive, depth + 1);
                 }
                 return;
@@ -2365,4 +2432,91 @@ test "slider capture is reconciled before a changed tree paints, even when the s
         try t.expect(v.handle(&m, release).adjustment == null);
         try t.expectEqual(12, m.other.value);
     }
+}
+
+test "fitted panels measure nested breakpoints at the actual split width" {
+    const V = TestUI;
+    const t = std.testing;
+    var grid = try core.Grid.init(t.allocator, 32, 12);
+    defer grid.deinit();
+    var v = V{};
+    var m = struct {}{};
+    const pair = V.row(.{ .stack_below = 10, .gap = 1 }, &.{
+        V.button(.save, "Save"), V.button(.cancel, "Back"),
+    }).fit();
+    const panel = V.panel("Edit", &.{ pair, V.text("Status") }).padding(1, 1).fit();
+    const row = V.row(.{ .gap = 1 }, &.{ V.text("Label").fixed(6), panel }).fit();
+    const root = V.column(.{}, &.{ row, V.button(.menu, "More") });
+    // 6 label + 1 gutter + 2 border + 2 padding leaves exactly ten at 21.
+    for (12..31) |w| {
+        const c = grid.canvas().view(.{ .x = 2, .y = 1, .w = w, .h = 10 });
+        try v.tryDraw(&m, c, root, null);
+        const stacked = w < 21;
+        const rows: usize = if (stacked) 8 else 6;
+        try t.expect(v.bounds(.save).?.y == 3);
+        try t.expect(v.bounds(.cancel).?.y == if (stacked) @as(usize, 5) else 3);
+        try t.expect(v.bounds(.menu).?.y == 1 + rows);
+        try t.expect(c.get(7, rows - 1).cp == '╰');
+    }
+}
+
+test "fitted row measures wrapped paragraphs and respects track overrides in flow" {
+    const V = TestUI;
+    const t = std.testing;
+    var grid = try core.Grid.init(t.allocator, 24, 6);
+    defer grid.deinit();
+    var v = V{};
+    var m = struct {}{};
+    const row = V.row(.{}, &.{
+        V.paragraph("水水水").width(.{ .fixed = 4 }).fit(),
+        V.button(.save, "Go"),
+    }).fit();
+    const c = grid.canvas();
+    const root = V.column(.{}, &.{ row, V.button(.menu, "Menu") });
+    try v.tryDraw(&m, c, root, null);
+    try t.expect(v.bounds(.save).?.h == 2 and v.bounds(.menu).?.y == 2);
+    try t.expect(c.get(0, 1).cp == '水');
+    const pair = V.row(.{ .stack_below = 9 }, &.{ V.button(.done, "A"), V.button(.cancel, "B") }).fit();
+    for ([_]usize{ 8, 9 }) |w| {
+        const lines = V.flow(.{}, &.{ pair.fixed(w), V.button(.menu, "Details").flex(1) });
+        try v.tryDraw(&m, c, lines, null);
+        try t.expect(v.bounds(.menu).?.y == if (w < 9) @as(usize, 2) else 1);
+    }
+    try v.tryDraw(&m, c, V.flow(.{}, &.{pair.fixed(8).height(.{ .fixed = 1 })}), null);
+    try t.expect(v.bounds(.cancel) == null);
+    try v.tryDraw(&m, c, V.column(.{}, &.{ row.height(.{ .fixed = 3 }), V.button(.menu, "Menu") }), null);
+    try t.expect(v.bounds(.menu).?.y == 3);
+}
+
+test "fitted group lookahead is bounded and never invokes custom painters" {
+    const V = TestUI;
+    const t = std.testing;
+    const Probe = struct {
+        calls: usize = 0,
+        fn paint(self: *@This(), _: Canvas, _: Theme, _: bool) void {
+            self.calls += 1;
+        }
+    };
+    var grid = try core.Grid.init(t.allocator, 16, 5);
+    defer grid.deinit();
+    const c = grid.canvas();
+    var m = Probe{};
+    var v = V{};
+    var chain: [max_depth]V.Node = undefined;
+    chain[0] = V.custom(.menu, &m, Probe.paint);
+    for (1..max_depth) |i| {
+        const child = chain[i - 1 .. i];
+        chain[i] = if (i % 2 == 0) V.row(.{}, child).fit() else V.column(.{}, child).fit();
+    }
+    try v.tryDraw(&m, c, chain[max_depth - 1], null);
+    try t.expect(m.calls == 1 and v.focused() == .menu);
+    var cycle: [1]V.Node = undefined;
+    cycle[0] = V.column(.{}, &cycle).fit();
+    try t.expectError(error.TooDeep, v.tryDraw(&m, c, cycle[0], null));
+    cycle[0] = V.flow(.{}, &cycle);
+    try t.expectError(error.TooDeep, v.tryDraw(&m, c, cycle[0], null));
+    const leaves = [_]V.Node{chain[0]} ** max_children;
+    const many = [_]V.Node{V.column(.{}, &leaves).fit()} ** max_children;
+    try t.expectError(error.TooManyNodes, v.tryDraw(&m, c, V.column(.{}, &many), null));
+    try t.expect(m.calls == 1 and v.focused() == null);
 }

@@ -307,3 +307,43 @@ test "scroll form batches picker and text area page keys like a redraw after Tab
         }
     }
 }
+
+test "fitted rows stack inside a scrolling form without stranding keyboard focus" {
+    var grid = try core.Grid.init(t.allocator, 36, 6);
+    defer grid.deinit();
+    var v = V{};
+    var m = struct {}{};
+    var window = view.Scroll{};
+    const pair = V.row(.{ .stack_below = 21 }, &.{
+        V.button(.one, "First"), V.button(.two, "Second").shortcut('s'),
+    }).fit();
+    const root = V.column(.{}, &.{
+        V.scrollColumn(&window, .{}, &.{
+            pair, V.button(.three, "Third"), V.button(.four, "Fourth"), V.button(.five, "Fifth"),
+        }),
+        V.button(.save, "Save"),
+    });
+    const canvas = grid.canvas().view(.{ .x = 2, .y = 1, .w = 32, .h = 4 });
+    try v.tryDraw(&m, canvas, root, null);
+    try t.expect(v.focus(.two));
+    for ([_]usize{ 21, 20, 1, 32, 20 }) |w| {
+        try v.tryDraw(&m, canvas.view(.{ .w = w, .h = 4 }), root, null);
+        try t.expect(v.focused() == .two and v.bounds(.save).?.y == 4);
+        const second = v.bounds(.two).?;
+        try t.expect(second.y == @as(usize, if (w < 21) 2 else 1));
+        try t.expect(second.x == if (w < 21) 2 else 2 + w / 2);
+        try t.expect(v.hit(second.x, second.y) == .two);
+        try t.expectEqual(@as(usize, if (w < 21) 2 else 3), window.end);
+    }
+    const narrow = canvas.view(.{ .w = 20, .h = 4 });
+    _ = v.handle(&m, tab);
+    _ = v.handle(&m, tab);
+    try v.tryDraw(&m, narrow, root, null);
+    try t.expect(v.focused() == .four and v.bounds(.two) == null);
+    try t.expect(v.handle(&m, alt('s')).activated == .two);
+    try v.tryDraw(&m, narrow, root, null);
+    try t.expect(v.focused() == .two and v.bounds(.two).?.y == 2);
+    try t.expect(v.handle(&m, mouse(2, 2, .left)).activated == .two);
+    _ = v.handle(&m, back);
+    try t.expect(v.focused() == .one);
+}

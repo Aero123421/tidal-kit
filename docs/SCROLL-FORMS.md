@@ -60,3 +60,20 @@ When a resize or a new focus moves the selection outside the window, the view sc
 - Scrolling columns can sit side by side or inside a dialog. Nesting one scrolling column inside another returns `error.NestedScroll` from `tryDraw`. For a long document or dataset, use a text area or a list. Decorative rows alone do not create Tab stops.
 
 The view measures the bounded tree using the existing canvas. It never allocates a document-sized grid. Hidden controls still participate in validation, including duplicate ID and shortcut checks. Custom painters run only for visible controls, once per draw. The usual view limits of 64 children per group, 24 levels and 1,024 nodes apply.
+
+## Fit a row that stacks
+
+Use `.fit()` on a group when its height should follow its contents. In the example above, you can replace the first two fields with this single child of `V.scrollColumn`.
+
+```zig
+V.row(.{ .stack_below = 24 }, &.{
+    V.field(.name, "Name"),
+    V.field(.city, "City").shortcut('c'),
+}).fit(),
+```
+
+At 24 columns the fields share one row. At 23 they stack and the group reserves two rows, so both fields stay reachable in a two-row window. The breakpoint uses the group's available width after layout and padding. The whole group scrolls together. If the window itself can shrink to one row, keep the fields as separate children instead.
+
+- A fitted row uses the tallest side-by-side child, measuring paragraphs at the width each child receives. A fitted column or stacked row adds its child tracks and preferred gaps. Panel borders and group padding count toward the height.
+- Fit each nested group that should measure its contents, for example `V.panel("Contact", &.{ pair }).fit()` with a fitted row named `pair`. Groups without `.fit()` keep their normal flexible sizing. In a column use `.fit()` on a paragraph to reserve its wrapped height.
+- Explicit track sizes take precedence. Use `.width(.{ .fixed = 10 })` for a label that should take ten columns beside a field and one row when stacked. In a fitted group, each positive percentage or flex track contributes one row to the height estimate. Normal splitting still determines its actual share. Give controls that need several rows an explicit height.
