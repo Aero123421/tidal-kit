@@ -66,7 +66,10 @@ pub use palette::{Command, CommandPalette, CommandResult};
 #[cfg(feature = "pixels")]
 pub use paths::{FillRule, PathCommand, Transform, VectorPath};
 #[cfg(feature = "pixels")]
-pub use pixels::{PixelCanvas, PixelError, PixelFont, PixelRect, PixelSurface, PngOptions};
+pub use pixels::{
+    PixelCanvas, PixelError, PixelFont, PixelRect, PixelSurface, PixelTrace, PixelTraceOptions,
+    PngOptions,
+};
 pub use split::{Axis, NarrowPane, Split, SplitLayout, SplitOptions};
 use std::{
     ffi::c_void,

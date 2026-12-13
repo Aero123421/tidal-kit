@@ -79,6 +79,55 @@ impl Default for PngOptions {
     }
 }
 
+/// Stroke and horizontal alignment for [PixelCanvas::trace].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PixelTraceOptions {
+    /// Use 0 for a standalone plot. To align with a [crate::Brush], pass
+    /// the width in cells (1..=8192) and allow at least two pixels per cell.
+    pub columns: u32,
+    /// RGB24 stroke color.
+    pub color: u32,
+    /// Stroke width in pixels, greater than zero and at most 16.
+    pub thickness: f32,
+    /// Opacity per segment. Overlapping strokes blend separately.
+    pub alpha: u8,
+}
+
+impl Default for PixelTraceOptions {
+    fn default() -> Self {
+        Self {
+            columns: 0,
+            color: 0x69e1e5,
+            thickness: 1.75,
+            alpha: 255,
+        }
+    }
+}
+
+/// Projection from a [PixelCanvas::trace] draw. Retains neither the surface
+/// nor the samples. Use it to position a marker over a selected sample.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PixelTrace {
+    area: Rect,
+    columns: u32,
+    count: u32,
+    min: f32,
+    max: f32,
+}
+
+impl PixelTrace {
+    /// Map a sample to its absolute pixel center before canvas clipping.
+    /// Returns None for an invalid index, a gap or a value outside the extent.
+    pub fn point(&self, index: usize, value: f32) -> Option<(f32, f32)> {
+        let index = u32::try_from(index).ok()?;
+        let mut out = [0.; 2];
+        // SAFETY: the borrowed C-layout plot and writable float pair are disjoint.
+        let ok = unsafe { ffi::tidal_pixels_trace_point(self, index, value, &mut out) };
+        (ok == 1).then_some((out[0], out[1]))
+    }
+}
+
 /// A rectangle in absolute pixel coordinates with an optional corner radius.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct PixelRect {
@@ -411,8 +460,9 @@ impl PixelSurface {
 
 /// Exclusive drawing access from [PixelSurface::canvas]. Coordinates are
 /// absolute, even within clips. Colors are `0xRRGGBB`, alpha runs from
-/// transparent (0) to opaque (255). Floats must be finite with magnitude at
-/// most 1,048,576. Dimensions, thicknesses and radii must be nonnegative.
+/// transparent (0) to opaque (255). Floating-point drawing coordinates must be
+/// finite with magnitude at most 1,048,576. Dimensions, thicknesses and radii
+/// must be nonnegative.
 /// Drawing offscreen is valid.
 pub struct PixelCanvas<'a> {
     image: &'a mut PixelSurface,
@@ -584,6 +634,64 @@ impl PixelCanvas<'_> {
                 alpha.into(),
             )
         })
+    }
+
+    /// Stroke up to 1,048,576 regularly spaced samples over the existing
+    /// pixels. The nonempty area uses absolute integer pixels and must fit
+    /// within 8192 × 8192. Drawing intersects the current clip. NaN and
+    /// infinite samples break the line. Supply finite (min, max) bounds
+    /// with min <= max. Equal bounds center the line.
+    ///
+    /// Samples are borrowed only during this call. Invalid input returns
+    /// [PixelError::Draw] without changing pixels.
+    ///
+    /// ```
+    /// use tidal_kit::{Brush, PixelSurface, PixelTraceOptions, Rect, Tidal};
+    /// let samples = [1., 3., 2., f32::NAN, 4.];
+    /// let mut ui = Tidal::new(8, 2)?;
+    /// let mut brush = Brush::default();
+    /// let plot = brush.draw(&mut ui, Rect::new(0, 0, 8, 2), &samples, Default::default())?;
+    /// brush.set(Some(1..2))?;
+    /// let mut image = PixelSurface::new(64, 32)?;
+    /// let options = PixelTraceOptions { columns: plot.area.w, ..Default::default() };
+    /// let trace = image.canvas().trace(Rect::new(0, 0, 64, 32), &samples, plot.extent().unwrap(), options)?;
+    /// if let Some(i) = brush.cursor() {
+    ///     if let Some((x, y)) = trace.point(i, samples[i]) {
+    ///         image.canvas().circle(x, y, 2., 0xffcc66, 255)?;
+    ///     }
+    /// }
+    /// # Ok::<(), tidal_kit::Error>(())
+    /// ```
+    pub fn trace(
+        &mut self,
+        area: Rect,
+        values: &[f32],
+        extent: (f32, f32),
+        options: PixelTraceOptions,
+    ) -> Result<PixelTrace> {
+        if values.len() > crate::TracePlot::MAX_SAMPLES {
+            return Err(Error::Pixels(PixelError::Draw));
+        }
+        let plot = PixelTrace {
+            area,
+            columns: options.columns,
+            count: values.len() as u32,
+            min: extent.0,
+            max: extent.1,
+        };
+        // SAFETY: the exclusive canvas, C-layout projection and aligned
+        // slice of exactly count samples live through the synchronous call.
+        drawn(unsafe {
+            ffi::tidal_pixels_trace(
+                self.ctx(),
+                &plot,
+                values.as_ptr(),
+                options.thickness,
+                options.color,
+                options.alpha.into(),
+            )
+        })?;
+        Ok(plot)
     }
 
     /// Paint a fitted or zoomed image at an absolute pixel origin. Drawing

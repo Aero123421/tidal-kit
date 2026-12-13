@@ -500,6 +500,12 @@ To open a thumbnail from memory, call `PixelSurface::from_png(&bytes, PngOptions
 
 When managing terminal output yourself on a known Kitty Graphics terminal, `image.kitty(id, cols, rows)?` returns borrowed bytes for placement at the cursor. Allocate a unique nonzero ID and send `image.remove_kitty(id)?` to delete it. The host controls output. Copy with `.to_vec()` if the bytes must outlive the borrow.
 
+### Align an RGB trace with a terminal brush
+
+Draw the cell lane with `brush.draw(&mut ui, lane, &samples, Default::default())?`. Its `TracePlot` supplies both the clipped width and the vertical scale. If `plot.extent()` returns `Some(extent)`, set `PixelTraceOptions { columns: plot.area.w, ..Default::default() }` and call `image.canvas().trace(pixel_area, &samples, extent, options)?`. Use an integer `Rect` in absolute pixels. The stroke respects the active clip and leaves the background intact. Nonfinite samples break the line.
+
+For exact pointer correspondence, display the raster over the same lane with a whole number of pixels per cell, at least two horizontally. Pass the event and optional pixel report to `brush.handle_with_pixels`. For a selected index `i`, `trace.point(i, samples[i])` returns the pixel center for a marker, or `None` for a gap or a value outside the scale. The projection keeps no sample or canvas references. See the runnable example in the API docs for `PixelCanvas::trace`.
+
 ### Zoom around the pointer
 
 With `pixels` enabled, keep an `ImageViewport` alongside the original image. This preview starts with the whole image fitted into an 80 × 80 target. Zooming holds the marked source pixel under the pointer when the image bounds allow it.
