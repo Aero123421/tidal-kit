@@ -2,14 +2,24 @@
 
 Use a local SDK for the unpublished 2.0.0 candidate. Static linking embeds the Tidal runtime in your executable, so you can deploy it without a separate Tidal shared library or loader path. The target still needs a compatible OS, CPU and system libraries.
 
+For a new app, start with [the generator](#generate-a-movable-app). To try the SDK first, [run Projects](#run-projects-directly-from-the-sdk). Use the [offline setup check](DOCTOR.md) to diagnose a missing tool or archive.
+
 ## Add Tidal to an existing CLI
 
 Keep one target’s static dependency with your source. Build and move your project without the full SDK or a Zig installation. Run the commands below **from the app root**. For offline builds, have any other dependencies available locally.
 
 ### Choose a package
 
-- **Standalone archive.** Choose `rust` or `go` for your language and `linux-x64`, `linux-arm64` or `macos-arm64` for your target. These packages need no Python. The local [packaging step](../CONTRIBUTING.md) writes them beside the full SDK ZIP. Each contains the binding, header, static archive, notices and a README with a runnable example. Linux arm64 and macOS arm64 are [previews](VALIDATION.md).
-- **Full SDK or source checkout.** Generate the same files with Python 3.9+ and `tools/new.py --library`. From a checkout, first run `zig build native-static -Doptimize=ReleaseSafe` at the SDK root. The examples assume the app and `tidal-kit` share a parent directory.
+**Standalone archives** require only your language toolchain and native build tools. The [packaging step](../CONTRIBUTING.md) writes eight packages beside the full SDK ZIP. Pick one column and one target. Each package includes the binding, core and pixel archives, headers, licenses, notices and a runnable README.
+
+| Target | Rust | Go |
+| --- | --- | --- |
+| Linux x86-64 | `tidal-kit-rust-2.0.0-linux-x64.tar.gz` | `tidal-kit-go-2.0.0-linux-x64.tar.gz` |
+| Linux ARM64 | `tidal-kit-rust-2.0.0-linux-arm64.tar.gz` | `tidal-kit-go-2.0.0-linux-arm64.tar.gz` |
+| macOS ARM64 | `tidal-kit-rust-2.0.0-macos-arm64.tar.gz` | `tidal-kit-go-2.0.0-macos-arm64.tar.gz` |
+| Windows x64 | `tidal-kit-rust-2.0.0-windows-x64.tar.gz` | `tidal-kit-go-2.0.0-windows-x64.tar.gz` |
+
+**Full SDK or source checkout.** Generate the same dependency with Python 3.9+ and `tools/new.py --library`. From a checkout, first run `zig build native-static -Doptimize=ReleaseSafe` with Zig 0.14.1 at the SDK root. The examples assume the app and `tidal-kit` share a parent directory. See [platform coverage](#platform-coverage) for preview targets.
 
 For a standalone archive, place the matching tarball and its `.sha256` file in the app root. Check the checksum against an independently trusted copy. For example, on Linux x86-64, use the following with `language=rust` or `language=go`.
 
@@ -22,7 +32,20 @@ sha256sum -c "$file.sha256" &&
   tar -xzf "$file" --strip-components=1 -C third_party/tidal
 ```
 
-On macOS arm64 change the target suffix and use `shasum -a 256 -c "$file.sha256"`. If you extracted an archive, skip the Python command below and go straight to the manifest for your language.
+On macOS arm64 change the target suffix and use `shasum -a 256 -c "$file.sha256"`. On Windows x64 use PowerShell with `tar.exe` and the trusted checksum for your language.
+
+```powershell
+$language = 'rust'
+$file = "tidal-kit-$language-2.0.0-windows-x64.tar.gz"
+$expected = ((Get-Content -Raw "$file.sha256") -split '\s+')[0]
+if ((Get-FileHash $file -Algorithm SHA256).Hash -ne $expected) { throw 'Checksum mismatch' }
+New-Item -ItemType Directory -Path third_party -Force -ErrorAction Stop | Out-Null
+New-Item -ItemType Directory -Path third_party/tidal -ErrorAction Stop | Out-Null
+tar.exe -xzf $file --strip-components=1 -C third_party/tidal
+if ($LASTEXITCODE) { throw 'Extraction failed' }
+```
+
+After extraction, skip the Python generator and go straight to the manifest for [Rust](#rust-path-dependency) or [Go](#go-local-module).
 
 Both formats select the bundled static library automatically. You can omit the `static` feature and `tidal_static` build tag. Existing static flags still work. [Direct imports of the full SDK](#link-directly-to-a-sibling-sdk) have different defaults.
 
@@ -61,11 +84,24 @@ replace github.com/Aero123421/tidal-kit/bindings/go/v2 => ./third_party/tidal
 
 Import `github.com/Aero123421/tidal-kit/bindings/go/v2` as in the [picker example](../bindings/go/cmd/pick/main.go). Run `go test ./...` and `go build ./...`.
 
-If you already use Go vendoring, run `go mod vendor` after adding the import. It copies both `tidal.h` and `libtidal_static.a` into the vendored package. You can build with `go build -mod=vendor ./...` without any SDK paths or extra cgo flags. Keep the generated module available for future vendor refreshes.
+If you already use Go vendoring, run `go mod vendor` after adding the import. It copies both headers and both static archives into the vendored package. You can build with `go build -mod=vendor ./...` without any SDK paths or extra cgo flags. Keep the generated module available for future vendor refreshes.
+
+### Core and optional pixels
+
+You can display packed RGB24 images in terminal cells with just the core library. Enable the pixel renderer for a drawing surface, PNG decoding and font rendering. Use both libraries from one SDK version and target.
+
+| Native files | Core | Optional renderer |
+| --- | --- | --- |
+| Header | `tidal.h` | `tidal_pixels.h` |
+| Linux and macOS | `libtidal_static.a` | `libtidal_pixels_static.a` |
+| Windows x64 | `tidal_static.lib` | `tidal_pixels_static.lib` |
+
+- For Rust add `features = ["pixels"]` to the bundled dependency in `Cargo.toml`. When using the original SDK binding directly, use `features = ["static", "pixels"]`.
+- For Go use `go build -tags tidal_pixels ./...` with a bundled dependency. When using the original SDK binding directly, use `go build -tags 'tidal_static,tidal_pixels' ./...`.
 
 ### Commit and update the dependency
 
-Commit the directory including `libtidal_static.a`, `tidal.h`, `LICENSE` and `NOTICE`. Check that your repository’s ignore rules allow the archive in every copy you ship. Distribute the license and notices with the executable. Each dependency contains one target's native code. Use `--target linux-x64`, `--target linux-arm64` or `--target macos-arm64` with the full SDK to select a different target. You can also pass `--prefix` with the path to a matching local build.
+Commit the whole dependency directory, including both headers and archives. Check that your repository’s ignore rules allow the archives in every copy you ship. Distribute `LICENSE` and `NOTICE` with the executable. Include `LICENSE-Inter.txt` when shipping the pixel renderer. In the full SDK the font license is in `src/fonts/`.
 
 To upgrade, generate the dependency from the new SDK in a fresh directory. For example, for Go run the following from your app root.
 
@@ -77,32 +113,63 @@ For Rust use `rust` in place of `go`. Point your manifest to `third_party/tidal-
 
 ## Generate a movable app
 
-Use Python 3.9+ at the SDK root and either Rust 1.74+ with Cargo and a native linker or Go 1.20+ with cgo and a C compiler. No Zig compiler is needed with the full SDK ZIP. From a checkout, build `zig build native-static -Doptimize=ReleaseSafe` first.
+Use Python 3.9+ at the SDK root and either Rust 1.74+ with Cargo and a native linker or Go 1.20+ with cgo and a C compiler. The full SDK ZIP supplies both archives. From a checkout, run `zig build native-static -Doptimize=ReleaseSafe` first. Choose the commands for your language.
+
+**Linux or macOS**
 
 ```sh
+python3 tools/doctor.py rust --template projects
 python3 tools/new.py rust queue --template projects
 (cd queue && cargo test --offline && cargo run --offline -- --snapshot)
 
+CGO_ENABLED=1 python3 tools/doctor.py go --template compose
 python3 tools/new.py go draft --template compose
 (cd draft && CGO_ENABLED=1 go test ./... && CGO_ENABLED=1 go run . --snapshot)
 ```
 
-Omit `-- --snapshot` on Rust or `--snapshot` on Go to run interactively. Both languages have the same four starting points.
+**Windows x64 preview** in PowerShell. For Rust, select `x86_64-pc-windows-msvc` and install Visual Studio C++ Build Tools and the Windows SDK. For Go, use 64-bit Go with cgo and a MinGW-w64 compiler. The Go example uses Zig 0.14.1 as the C compiler. If you already have an x64 MinGW-w64 GCC toolchain, set `$env:CC = 'gcc'` instead.
+
+```powershell
+Remove-Item Env:TIDAL_LIB_DIR -ErrorAction SilentlyContinue
+python tools/doctor.py rust --template projects
+python tools/new.py rust rust-queue --template projects
+Push-Location rust-queue
+cargo test --offline
+cargo run --offline -- --snapshot
+Pop-Location
+```
+
+```powershell
+$env:CGO_ENABLED = '1'
+$env:CC = 'zig cc -target x86_64-windows-gnu'
+python tools/doctor.py go --template projects
+python tools/new.py go go-queue --template projects
+Push-Location go-queue
+go test ./...
+go run . --snapshot
+Pop-Location
+```
+
+For an existing app, create `third_party` first, then run `python ../tidal-kit/tools/new.py rust third_party/tidal --library` or replace `rust` with `go`. Follow the same manifest instructions above.
+
+Omit the snapshot argument to try Projects in a terminal. Both languages have the same four starting points.
 
 | Template | Try it | The generated test checks |
 | --- | --- | --- |
 | `counter` (default) | Enter or click to count. Esc quits. | Enter changes the visible count. |
-| `projects` | Search the list and press Enter. | A Japanese query updates the preview and selects the original record. |
+| `projects` | Enter prints the selection. Tab then Enter opens Review. | Filtering, confirmation, cancellation and focus restoration. |
 | `jobs` | Press End to jump to the last of 100,000 jobs, then Enter. | The selection returns the expected ID. |
 | `compose` | Type multiple lines, then Ctrl+S. Esc cancels. | Pasting a control key cannot submit the draft. |
 
-Edit `src/main.rs` or `main.go`. Keep `sdk/` in your source tree. It includes the binding, header, notices and a single target's static library. Every generated project includes `skills/tidal-kit/SKILL.md`. Include `sdk/bindings/rust/libtidal_static.a` or `sdk/bindings/go/libtidal_static.a` in version control. The binding's `.gitignore` has an exception for the archive.
+Edit `src/main.rs` or `main.go`. Keep `sdk/` in your source tree. The binding directory under `sdk/bindings/` includes both archives, both headers and a `.gitignore` exception for each archive. Every generated project includes `skills/tidal-kit/SKILL.md`.
 
-In a generated Go app, run `go mod vendor` and `go test -mod=vendor ./...` at the app root to test a vendored build. The header and archive travel with the module. Refresh the vendor directory when you upgrade.
+In a generated Go app, run `go mod vendor` and `go test -mod=vendor ./...` at the app root to test a vendored build. Both headers and archives travel with the module. Refresh the vendor directory when you upgrade.
 
 There are no absolute SDK paths. You can rename or move the directory. Change the initial package name `tidal-app` in Cargo or module path `example.com/tidalapp` in Go to suit your project. The generator refuses existing destinations. The parent directory must exist. A write error can leave a partial directory.
 
-By default the [generator](../tools/new.py) takes the host archive in `dist`, falling back to `zig-out` when absent. Add `--prefix zig-out` to insist on the local build. Use `--target linux-x64`, `--target linux-arm64` or `--target macos-arm64` to prepare sources for a different host. Only copy an archive built for that target. Build and test on a matching host. For a Rust MSVC app use the [Windows shared library](../bindings/rust/README.md). Unset `TIDAL_LIB_DIR` before building a generated Rust app if you used it for a different SDK.
+The [generator](../tools/new.py) selects `dist/<target>` for the host, falling back to `zig-out` only if the host core archive is missing. Use `--prefix zig-out` to select a local build explicitly. The prefix must contain `include/` and `lib/`. Clear `TIDAL_LIB_DIR` to keep Rust on the generated app’s own archives.
+
+To prepare files for another machine, pass `--target linux-x64`, `linux-arm64`, `macos-arm64` or `windows-x64`. For example, `python3 tools/new.py rust win-queue --template projects --target windows-x64` copies the Windows dependency from the full SDK. This selects the files to ship. Build and test on a matching host or configure a cross-toolchain separately.
 
 ### Build inside an existing workspace
 
@@ -192,7 +259,7 @@ For a local source build use `prefix="$PWD/../tidal-kit/zig-out"` instead. Keep 
 
 ### Switch from the bundled archive to a local build
 
-If you already built your app with the SDK archive in `dist`, creating `zig-out/lib/libtidal_static.a` with `zig build native-static -Doptimize=ReleaseSafe` can leave your app linked to the old archive. After running Zig at the SDK root, return to your app directory and run the command for your language.
+If you already built your app with the SDK archives in `dist`, updating `zig-out/lib` with `zig build native-static -Doptimize=ReleaseSafe` can leave your app linked to the old archive. After running Zig at the SDK root, return to your app directory and run the command for your language.
 
 ```sh
 # Rust — tell Cargo which archive directory to use
@@ -213,11 +280,16 @@ Go can reuse an existing executable when only the native library changes. Use `g
 | `dist/linux-x64` | Static and shared | Primary runtime target, including offline installs |
 | `dist/linux-arm64` | Static and shared | [Selected checks under QEMU](ARM64.md), including shared Go tests |
 | `dist/macos-arm64` | Static and shared | Cross-built preview |
-| `dist/windows-x64` | Shared for Rust MSVC only | Cross-built preview |
+| `dist/windows-x64` | Static and shared | [Rust MSVC](../bindings/rust/README.md#windows-x64-preview) and [Go cgo](../bindings/go/README.md#windows-x64-preview) preview, cross-built and tested headlessly under Wine |
 
 ## Select the native library
 
-For a native static build, both bindings first look in the generated library directory, then in `zig-out/lib` and `dist/<platform>/lib`. Rust skips `zig-out` when the host and target differ. An explicit `TIDAL_LIB_DIR` takes priority in Rust. For a Go cross-build, explicitly set `CGO_CFLAGS` and `CGO_LDFLAGS` to the target SDK as shown below. This avoids selecting an existing host build in `zig-out`. Also set `GOOS`, `GOARCH`, `CGO_ENABLED=1` and a target C compiler. Keep the header, binding and library at the same version. If you copy only a binding without its native files, set the relevant paths in your build shell. From the SDK root, substitute the directory for your target.
+Generated apps and standalone dependencies select their local static archives. For the original bindings in a checkout or full SDK, these rules apply.
+
+- Rust prefers a complete native build in `zig-out/lib`, then `dist/<platform>/lib`. Cross-builds skip `zig-out`. The `TIDAL_LIB_DIR` override always takes priority, including for generated apps.
+- Go searches `zig-out/lib` before the target SDK on Linux and macOS. On Windows it prefers `dist/windows-x64/lib`. For a fresh Windows source build, run `$env:CGO_LDFLAGS = '"-L' + (Resolve-Path ./zig-out/lib).Path + '"'` from the SDK root and rebuild with `-a`.
+
+For a Go cross-build, explicitly set `CGO_CFLAGS` and `CGO_LDFLAGS` to the target SDK as shown below. This avoids selecting an existing host build in `zig-out`. Also set `GOOS`, `GOARCH`, `CGO_ENABLED=1` and a target C compiler. Keep the header, binding and library at the same version. If you copy only a binding without its native files, set the relevant paths in your build shell. From the SDK root, substitute the directory for your target.
 
 ```sh
 prefix="$PWD/dist/linux-x64"
@@ -250,7 +322,9 @@ cargo test --manifest-path bindings/rust/Cargo.toml --locked --offline
 (cd bindings/go && CGO_ENABLED=1 go test -count=1 ./...)
 ```
 
-For the full Linux x86-64 SDK ZIP, skip Zig and use `$PWD/dist/linux-x64/lib` instead. On macOS use `DYLD_LIBRARY_PATH`. On Windows, Rust links against `tidal.lib` and needs `tidal.dll` at runtime. See the [Rust](../bindings/rust/README.md) and [Go](../bindings/go/README.md) guides for details.
+For the full Linux x86-64 SDK ZIP, skip Zig and use `$PWD/dist/linux-x64/lib` instead. On macOS use `DYLD_LIBRARY_PATH`. On Windows, Rust and Go link against the import library `lib/tidal.lib`. Copy `bin/tidal.dll` beside the executable. For the pixel renderer, also use `lib/tidal_pixels.lib` and `bin/tidal_pixels.dll`. The static archives use different names.
+
+For a source build with both shared libraries run `zig build native pixels -Doptimize=ReleaseSafe`. Use Rust’s `pixels` feature or Go’s `tidal_pixels` tag and make both libraries available to the loader. See the [Rust](../bindings/rust/README.md) and [Go](../bindings/go/README.md) guides for details.
 
 ## Offline release checks
 
