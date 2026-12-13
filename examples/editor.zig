@@ -192,7 +192,7 @@ fn fixCR(s: []u8) Bytes {
 const App = struct {
     doc: *Document,
     paste: ui.interaction.Paste,
-    query: w.Editor,
+    query: ui.Field,
     mode: Mode = .editor,
     notice: Bytes = "",
     warn: bool = false,
@@ -214,10 +214,16 @@ const App = struct {
         a.mode = .editor;
         a.show("");
     }
+    fn prompting(a: *App) bool {
+        return switch (a.mode) {
+            .find, .save_as, .go_to => true,
+            else => false,
+        };
+    }
     fn prompt(a: *App, mode: Mode) void {
         a.mode = mode;
         a.prompt_ignore_case = a.ignore_case;
-        a.query.clear();
+        _ = a.query.set("");
         a.show("");
     }
     fn nextMatch(a: *App, backward: bool) void {
@@ -263,7 +269,10 @@ const App = struct {
         a.show("Saved");
     }
     fn submit(a: *App) void {
-        const s = a.query.text();
+        // A rejected suffix must never save under the previous name, even
+        // when paste and Enter arrive before the next draw.
+        if (a.paste.active) return a.fail("Finish pasting first");
+        const s = a.query.submission() orelse return a.fail("Edit the value or Esc");
         if (s.len == 0) {
             a.fail("Type a value or press Esc");
             return;
@@ -316,10 +325,11 @@ const App = struct {
         if (a.mode != .editor) {
             if (a.mode == .find and k.code == .f4) {
                 a.prompt_ignore_case = !a.prompt_ignore_case;
-                a.show("");
+                if (a.query.submission() != null) a.show("");
             } else if (k.code == .escape or k.isCtrl('c')) a.edit() else if (k.code == .enter) a.submit() else {
-                a.show("");
-                _ = a.query.handle(k);
+                if (a.query.handle(.{ .key = k }) == .rejected) {
+                    a.fail("Edit the value or Esc");
+                } else if (a.query.submission() != null) a.show("");
             }
             return .redraw;
         }
@@ -355,6 +365,7 @@ const App = struct {
     }
     /// Never commit a partial paste or discard an unsaved edit on recovery.
     pub fn pasteRecovery(a: *App, discarding: bool) void {
+        if (a.prompting()) _ = a.query.reject();
         a.paste = .{ .storage = a.paste.storage };
         a.show(if (discarding) "Paste cancelled  /  Wait 0.5s, Ctrl+C to resume" else "Input resumed");
     }
@@ -375,15 +386,16 @@ const App = struct {
         switch (a.paste.feed(ev)) {
             .pending => return .ignore,
             .rejected => {
+                if (a.prompting()) _ = a.query.reject();
                 a.fail(if (a.paste.displaced) "Paste cancelled  /  focus changed" else "Paste rejected  /  64 KiB limit");
                 return .redraw;
             },
             .complete => |s| {
-                if (a.small) return .ignore;
+                if (a.small or s.len == 0) return .ignore;
                 a.show("");
                 switch (a.mode) {
                     .editor => a.doc.model.insert(fixCR(a.paste.storage[0..s.len])) catch |err| a.fail(@errorName(err)),
-                    .save_as, .find, .go_to => if (!a.query.insert(s)) {
+                    .save_as, .find, .go_to => if (a.query.insert(s) == .rejected) {
                         a.fail("Paste one short line");
                     },
                     else => {},
@@ -455,10 +467,7 @@ const App = struct {
             return;
         }
         a.header(c);
-        const prompt_active = switch (a.mode) {
-            .find, .go_to, .save_as => true,
-            else => false,
-        };
+        const prompt_active = a.prompting();
         const model = &a.doc.model;
         const inset: usize = if (c.h >= 20) 1 else 0;
         const content = c.view(.{ .x = 1, .y = 1 + inset, .w = c.w - 2, .h = c.h - 3 - inset * 2 - @as(usize, @intFromBool(prompt_active)) });
@@ -472,7 +481,7 @@ const App = struct {
             const field_bg = 0x222941;
             c.fill(.{ .y = c.h - 3, .w = c.w, .h = 1 }, ' ', style(ink, field_bg));
             _ = c.text(1, c.h - 3, title, style(accent, field_bg));
-            w.field(slot(c, 10, c.h - 3, c.w - 11), &a.query, "", true, .{ .accent = accent, .selected = field_bg });
+            a.query.draw(slot(c, 10, c.h - 3, c.w - 11), "", true, .{ .accent = accent, .selected = field_bg });
         }
         const status = slot(c, 0, c.h - 2, c.w);
         status.clear(style(ink, bar));
@@ -487,7 +496,9 @@ const App = struct {
                 _ = status.print(c.w - 15, 0, "UTF-8   {s}", .{if (model.newline().len == 2) @as(Bytes, "CRLF") else "LF"}, style(muted, bar));
             }
         }
-        const hints: Bytes = if (a.mode == .find)
+        const hints: Bytes = if (prompt_active and a.query.submission() == null)
+            "Edit to retry   Esc cancel"
+        else if (a.mode == .find)
             if (c.w < 46) "Enter find   F4 case   Esc" else if (a.prompt_ignore_case) "Enter find   F4 match case   Esc cancel" else "Enter find   F4 ignore case   Esc cancel"
         else if (prompt_active) "Enter  accept   Esc  cancel" else if (c.w >= 78) "^S  Save     ^F  Find     ^L  Line     ^Z  Undo     F1  Help     ^Q  Quit" else if (c.w >= 45) "^S Save    ^F Find    F1 Help    ^Q Quit" else "^S Save   F1 Help   ^Q Quit";
         w.label(slot(c, 1, c.h - 1, c.w - 2), hints, .left, style(muted, bg));
@@ -505,9 +516,9 @@ pub fn main() !void {
     }
     var doc = try Document.open(alloc, std.fs.cwd(), if (args.len == 2) args[1] else null);
     defer doc.deinit();
-    var query: [cap]u8 = undefined;
+    var query: [cap * 2]u8 = undefined;
     var paste: [64 * 1024]u8 = undefined;
-    var app = App{ .doc = &doc, .query = w.Editor.init(&query), .paste = .{ .storage = &paste } };
+    var app = App{ .doc = &doc, .query = ui.Field.init(&query), .paste = .{ .storage = &paste } };
     try ui.run(alloc, &app, .{ .quit_on_ctrl_c = false, .terminal = .{ .standalone = true, .mouse = true, .focus = true } });
 }
 
@@ -551,9 +562,9 @@ test "save preserves original UTF-8 BOM and CRLF and resets save point" {
 test "repeated quit never discards changes, even in tiny windows" {
     var d = try Document.open(std.testing.allocator, std.fs.cwd(), null);
     defer d.deinit();
-    var query: [cap]u8 = undefined;
+    var query: [cap * 2]u8 = undefined;
     var paste: [16]u8 = undefined;
-    var app = App{ .doc = &d, .query = w.Editor.init(&query), .paste = .{ .storage = &paste } };
+    var app = App{ .doc = &d, .query = ui.Field.init(&query), .paste = .{ .storage = &paste } };
     var grid = try ui.Grid.init(std.testing.allocator, 80, 24);
     defer grid.deinit();
     const q: ui.input.Event = .{ .key = .{ .code = .char, .cp = 'q', .mods = .{ .ctrl = true } } };
@@ -568,9 +579,9 @@ test "repeated quit never discards changes, even in tiny windows" {
 test "paste is inert, atomic on overflow, and controls are rejected" {
     var d = try Document.open(std.testing.allocator, std.fs.cwd(), null);
     defer d.deinit();
-    var query: [cap]u8 = undefined;
+    var query: [cap * 2]u8 = undefined;
     var paste: [8]u8 = undefined;
-    var app = App{ .doc = &d, .query = w.Editor.init(&query), .paste = .{ .storage = &paste } };
+    var app = App{ .doc = &d, .query = ui.Field.init(&query), .paste = .{ .storage = &paste } };
     d.model.selectAll();
     for ([_]Bytes{ "abc\x11", "abcdefghi", "\x1b\x13" }) |in| {
         _ = app.event(.paste_begin);
@@ -592,11 +603,11 @@ test "case folding is explicit and Shift+F3 finds the previous match" {
     var d = try Document.open(t.allocator, std.fs.cwd(), null);
     defer d.deinit();
     try d.model.reload("ks\n海Kſ\nKS");
-    var query: [cap]u8 = undefined;
+    var query: [cap * 2]u8 = undefined;
     var paste: [16]u8 = undefined;
-    var app = App{ .doc = &d, .query = w.Editor.init(&query), .paste = .{ .storage = &paste } };
+    var app = App{ .doc = &d, .query = ui.Field.init(&query), .paste = .{ .storage = &paste } };
     app.prompt(.find);
-    try t.expect(app.query.insert("ks"));
+    try t.expect(app.query.insert("ks") == .edited);
     _ = app.keyboard(.{ .code = .f4 });
     _ = app.keyboard(.{ .code = .enter });
     try t.expectEqualStrings("ks", d.model.selected());
@@ -617,9 +628,9 @@ test "a draft hidden during a paste cannot receive it after growing" {
     const t = std.testing;
     var d = try Document.open(t.allocator, std.fs.cwd(), null);
     defer d.deinit();
-    var query: [cap]u8 = undefined;
+    var query: [cap * 2]u8 = undefined;
     var paste: [16]u8 = undefined;
-    var app = App{ .doc = &d, .query = w.Editor.init(&query), .paste = .{ .storage = &paste } };
+    var app = App{ .doc = &d, .query = ui.Field.init(&query), .paste = .{ .storage = &paste } };
     var s = try ui.testing.init(t.allocator, &app, 60, 14, .{});
     defer s.deinit();
     _ = s.step(0);
@@ -636,4 +647,43 @@ test "a draft hidden during a paste cannot receive it after growing" {
     }
     s.paste("Y");
     try t.expect(d.model.modified());
+}
+
+test "a rejected prompt edit blocks Enter through navigation until corrected or cancelled" {
+    const t = std.testing;
+    var d = try Document.open(t.allocator, std.fs.cwd(), null);
+    defer d.deinit();
+    var query: [4]u8 = undefined; // two editable bytes
+    var paste: [3]u8 = undefined;
+    var app = App{ .doc = &d, .query = ui.Field.init(&query), .paste = .{ .storage = &paste } };
+    const enter = ui.input.Key{ .code = .enter };
+    app.prompt(.go_to);
+    _ = app.keyboard(.{ .code = .char, .cp = '1' });
+    for ([_]Bytes{ "\n", "1234", "00" }) |bad| {
+        _ = app.event(.paste_begin);
+        for (bad) |b| _ = app.event(.{ .paste_byte = b });
+        _ = app.event(.paste_end);
+        _ = app.keyboard(.{ .code = .left });
+        _ = app.keyboard(enter);
+        try t.expect(app.warn and app.mode == .go_to);
+        try t.expectEqualStrings("1", app.query.value());
+        _ = app.keyboard(.{ .code = .char, .cp = '0' });
+        _ = app.keyboard(.{ .code = .backspace });
+        try t.expect(app.query.submission() != null);
+    }
+    _ = app.keyboard(.{ .code = .char, .cp = '0' });
+    _ = app.keyboard(.{ .code = .char, .cp = '9' });
+    _ = app.keyboard(enter);
+    try t.expect(app.warn and app.mode == .go_to);
+    _ = app.keyboard(.{ .code = .escape });
+    app.prompt(.go_to);
+    _ = app.keyboard(.{ .code = .char, .cp = '2' });
+    app.pasteRecovery(true);
+    app.pasteRecovery(false);
+    _ = app.keyboard(enter);
+    try t.expect(app.mode == .go_to);
+    _ = app.keyboard(.{ .code = .backspace });
+    _ = app.keyboard(.{ .code = .char, .cp = '2' });
+    _ = app.keyboard(enter);
+    try t.expect(app.mode == .editor and d.model.cursor().row == 1);
 }

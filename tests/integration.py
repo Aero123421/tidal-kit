@@ -253,6 +253,19 @@ class ReleaseTests(TerminalTest):
         self.assertEqual(output, b"file=1 lines=2 error_lines=1 warn_lines=1 first_error=2\n"
                                  b"file=2 failure=FileNotFound\n")
 
+    def test_editor_save_as_rejected_suffix(self):
+        source = self.cwd / "source.txt"
+        source.write_bytes(b"OriginalText")
+        self.start("editor", source.name, "28 x 7", source.name)
+        self.command(b"\033OQreport", "Save as")  # F2
+        self.command(paste(".txt\n") + b"\r", "Edit the value or Esc")
+        self.command(b"\033[D\033[C\r", "Edit the value or Esc")
+        self.assertFalse((self.cwd / "report").exists())
+        self.command(paste(".txt") + b"\r", "Saved")
+        self.finish(b"\x11")
+        self.assertEqual((self.cwd / "report.txt").read_bytes(), source.read_bytes())
+        self.assertFalse((self.cwd / "report").exists())
+
     def test_editor(self):
         path = self.cwd / "下書き draft.txt"
         original = "\ufeff先頭\r\nOriginalText\r\n".encode()
