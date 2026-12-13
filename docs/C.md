@@ -171,6 +171,8 @@ The zero-initialized program blocks for input. Use the options below for schedul
 
 If another loop owns the thread, use `tidal_app_open_ex`, `tidal_app_poll`, `tidal_app_present` and `tidal_app_close` directly. The raw poll API permits a zero timeout for a nonblocking check.
 
+When embedding in a runtime that can interrupt a foreign function on return, install cleanup **before** calling `tidal_app_open_into`. Start with `tidal_app *app = NULL` and optionally `tidal_waker *wake = NULL`. Pass `&app, &wake` as the last two arguments, or `&app, NULL` without a waker. The native call fills both slots on success and leaves both empty on failure. Cleanup can now find the handles even if an exception interrupts the assignment of the return value. Close a non-null app once, stop all producers, then destroy a non-null waker.
+
 ## Test from a checkout
 
 ```sh

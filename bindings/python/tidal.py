@@ -1848,6 +1848,8 @@ def _app_api(lib):
 
     try:
         bind("app_open_ex", p, u, u, u, u)
+        if hasattr(lib, "tidal_app_open_into"):
+            bind("app_open_into", u, u, u, u, u, C.POINTER(p), C.POINTER(p))
         bind("app_poll", u, p, u, p, p, u)
         if hasattr(lib, "tidal_app_mouse_pixels"):
             bind("app_mouse_pixels", u, p, p)
@@ -1932,8 +1934,8 @@ class App:
         self._library = library
         self._lock = threading.Lock()
         self._owner: Optional[threading.Thread] = None
-        self._session: Optional[int] = None
-        self._waker: Optional[int] = None
+        self._session: Optional[Union[int, C.c_void_p]] = None
+        self._waker: Optional[Union[int, C.c_void_p]] = None
         self._ready = False
         self._stopped = self._started = self._running = False
 
@@ -2003,12 +2005,23 @@ class App:
             flags = self._tty | (0x100 if self._hover else 0) | self._mouse_pixels
             if not self._quit_on_ctrl_c:
                 flags |= 0x10  # TIDAL_HANDLE_CTRL_C
-            self._waker = self._lib.tidal_waker_create()
-            if not self._waker:
-                raise OSError("Could not create a terminal waker")
-            self._session = self._lib.tidal_app_open_ex(
-                self._mouse, self._tick_ms, flags, self._rows)
-            if not self._session:
+            args = (self._mouse, self._tick_ms, flags, self._rows)
+            open_into = getattr(self._lib, "tidal_app_open_into", None)
+            if open_into is not None:
+                # KeyboardInterrupt can arrive after native entry into raw mode
+                # but before Python stores the return value. Install both slots
+                # first so _close() can recover them even in that interval.
+                self._session = C.c_void_p()
+                self._waker = C.c_void_p()
+                opened = open_into(*args, C.byref(self._session), C.byref(self._waker))
+            else:
+                # Earlier ABI 1 libraries return each handle directly.
+                self._waker = self._lib.tidal_waker_create()
+                if not self._waker:
+                    raise OSError("Could not create a terminal waker")
+                self._session = self._lib.tidal_app_open_ex(*args)
+                opened = bool(self._session)
+            if not opened:
                 if self._tty:
                     raise OSError("Could not open an exclusive TTY. Run in a foreground terminal "
                                   "or an attached Windows console")

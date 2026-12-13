@@ -11,7 +11,7 @@ from array import array
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 from dataclasses import astuple, replace
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import tidal
 
@@ -705,7 +705,49 @@ for setting in (None, "TIDAL_REDUCED_MOTION", "REDUCE_MOTION"):
                        check=True, timeout=10)
 
 
+def legacy_app_api():
+    """Exercise fallback on ABI 1 releases predating caller-owned slots."""
+    api = MagicMock()
+    del api.tidal_app_open_into
+    return patch("tidal._app_api", return_value=api)
+
+
 class TestApp(unittest.TestCase):
+    def test_native_open_owns_handles_even_on_interrupted_return(self):
+        for interrupted in (False, True):
+            closed = []
+
+            def open_into(mouse, tick, flags, rows, session, waker):
+                self.assertEqual((mouse, tick, flags, rows), (1, 0, 0x101, 0))
+                for slot, handle in ((session, 42), (waker, 17)):
+                    pointer = ctypes.cast(slot, ctypes.POINTER(ctypes.c_void_p))
+                    self.assertIsNone(pointer[0])
+                    pointer[0] = handle
+                if interrupted:
+                    raise KeyboardInterrupt
+                return 1
+
+            def close(handle):
+                closed.append(handle.value)
+                return 1
+
+            with self.subTest(interrupted=interrupted), patch("tidal._app_api") as bind:
+                api = bind.return_value
+                api.tidal_app_open_into.side_effect = open_into
+                api.tidal_app_close.side_effect = close
+                api.tidal_waker_destroy.side_effect = close
+                app = App(mouse=True, hover=True, controlling_tty=True)
+                if interrupted:
+                    with self.assertRaises(KeyboardInterrupt), app:
+                        self.fail("Interrupted session entered")
+                else:
+                    with app:
+                        self.assertEqual(closed, [])
+                self.assertEqual(closed, [42, 17])
+                self.assertFalse(app.notify())
+                api.tidal_waker_create.assert_not_called()
+                api.tidal_app_open_ex.assert_not_called()
+
     def test_async_callbacks_fail_before_open(self):
         import asyncio
 
@@ -721,7 +763,7 @@ class TestApp(unittest.TestCase):
 
         with self.assertRaisesRegex(TypeError, "on_event must be synchronous"):
             TestScreen(4, 1, ignore, accidental)
-        with patch("tidal._app_api") as bind:
+        with legacy_app_api() as bind:
             for name, factory, updates in (
                     ("factory", accidental, None),
                     ("draw", lambda stack: tidal.AsyncUI(accidental, ignore), None),
@@ -771,7 +813,7 @@ class TestApp(unittest.TestCase):
             self.assertEqual(len(closed), 1)
             self.assertFalse(closed[0].is_alive())
 
-        with patch("tidal._app_api") as bind:
+        with legacy_app_api() as bind:
             for fail in (False, True):
                 asyncio.run(check(fail))
             bind.assert_not_called()
@@ -869,7 +911,7 @@ class TestApp(unittest.TestCase):
             TestScreen(1, 1, draw, receive, quit_on_ctrl_c=0)
         with self.assertRaises(TypeError):
             App(quit_on_ctrl_c=0)
-        with patch("tidal._app_api") as bind:
+        with legacy_app_api() as bind:
             with App(mouse=True, hover=True, controlling_tty=True, quit_on_ctrl_c=False):
                 bind.return_value.tidal_app_open_ex.assert_called_once_with(1, 0, 0x111, 0)
 
@@ -926,7 +968,7 @@ assert asyncio.run(asyncio.to_thread(session, quit_on_ctrl_c=False)) == [
             pool.submit(app.stop).result(timeout=2)
             return 1
 
-        with ThreadPoolExecutor(1) as pool, patch("tidal._app_api") as bind:
+        with ThreadPoolExecutor(1) as pool, legacy_app_api() as bind:
             api = bind.return_value
             api.tidal_app_open_ex.side_effect = opening
             api.tidal_app_poll.side_effect = poll
@@ -956,7 +998,7 @@ assert asyncio.run(asyncio.to_thread(session, quit_on_ctrl_c=False)) == [
                     self.fail("App was reused")
 
     def test_worker_wake_validation_and_stop(self):
-        with patch("tidal._app_api") as bind:
+        with legacy_app_api() as bind:
             api = bind.return_value
             api.tidal_app_poll.return_value = 4
             with App() as app:
@@ -1016,7 +1058,7 @@ assert asyncio.run(asyncio.to_thread(session, quit_on_ctrl_c=False)) == [
         for draw in (resize_twice, lambda ui: ui.close()):
             with self.assertRaisesRegex(RuntimeError, "borrowed screen"):
                 TestScreen(4, 1, draw, lambda e: None)
-            with patch("tidal._app_api") as bind:
+            with legacy_app_api() as bind:
                 api = bind.return_value
                 api.tidal_app_poll.side_effect = poll
                 with self.assertRaisesRegex(RuntimeError, "borrowed screen"):
@@ -1029,7 +1071,7 @@ assert asyncio.run(asyncio.to_thread(session, quit_on_ctrl_c=False)) == [
         def fail():
             raise LookupError("source failed")
 
-        with patch("tidal._app_api") as bind:
+        with legacy_app_api() as bind:
             api = bind.return_value
             api.tidal_app_poll.return_value = 4
             api.tidal_app_close.return_value = 0
@@ -1063,7 +1105,7 @@ assert asyncio.run(asyncio.to_thread(session, quit_on_ctrl_c=False)) == [
 
     def test_windows_attached_console(self):
         # Test the Windows option path without claiming the runner’s console.
-        with patch("tidal._app_api") as bind:
+        with legacy_app_api() as bind:
             api = bind.return_value
             api.tidal_app_poll.return_value = 0
             with patch.object(tidal.sys, "platform", "win32"):
@@ -1081,11 +1123,11 @@ assert asyncio.run(asyncio.to_thread(session, quit_on_ctrl_c=False)) == [
             with self.assertRaises((ValueError, TypeError)):
                 App(**invalid)
         for mode, flag in (("off", 0), ("auto", 0x200), ("zero_based", 0x400), ("one_based", 0x800)):
-            with patch("tidal._app_api") as bind:
+            with legacy_app_api() as bind:
                 api = bind.return_value
                 with App(mouse=True, hover=True, controlling_tty=True, mouse_pixels=mode):
                     api.tidal_app_open_ex.assert_called_once_with(1, 0, 0x101 | flag, 0)
-        with patch("tidal._app_api") as bind:
+        with legacy_app_api() as bind:
             api = bind.return_value
             del api.tidal_app_mouse_pixels
             with App(mouse=True, mouse_pixels="auto"):
@@ -1150,7 +1192,7 @@ assert asyncio.run(asyncio.to_thread(session, quit_on_ctrl_c=False)) == [
             return 1
 
         seen = []
-        with patch("tidal._app_api") as bind:
+        with legacy_app_api() as bind:
             api = bind.return_value
             api.tidal_app_poll.side_effect = poll
             api.tidal_app_mouse_pixels.side_effect = read
@@ -1164,7 +1206,7 @@ assert asyncio.run(asyncio.to_thread(session, quit_on_ctrl_c=False)) == [
 
     def test_session_contract(self):
         # Test callbacks without taking ownership of the test process's TTY.
-        with patch("tidal._app_api") as bind:
+        with legacy_app_api() as bind:
             api = bind.return_value
             api.tidal_app_poll.return_value = 2  # tick
             with App(tick_ms=1) as app:
@@ -1193,7 +1235,7 @@ assert asyncio.run(asyncio.to_thread(session, quit_on_ctrl_c=False)) == [
             words[0], words[1] = 20, 4
             return 3
 
-        with patch("tidal._app_api") as bind:
+        with legacy_app_api() as bind:
             api = bind.return_value
             del api.tidal_app_prepare_frame
             api.tidal_app_poll.side_effect = poll
@@ -1202,7 +1244,7 @@ assert asyncio.run(asyncio.to_thread(session, quit_on_ctrl_c=False)) == [
             api.tidal_app_images.assert_called_once()
 
     def test_legacy_image_protocol(self):
-        with patch("tidal._app_api") as bind:
+        with legacy_app_api() as bind:
             api = bind.return_value
             del api.tidal_app_prepare_frame, api.tidal_app_images
             api.tidal_app_poll.return_value = 0
@@ -1223,7 +1265,7 @@ assert asyncio.run(asyncio.to_thread(session, quit_on_ctrl_c=False)) == [
             self.assertEqual((ui.width, ui.height), (20, 4))
             app.stop()
 
-        with patch("tidal._app_api") as bind:
+        with legacy_app_api() as bind:
             api = bind.return_value
             api.tidal_app_poll.side_effect = request
             with App() as app:

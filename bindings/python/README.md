@@ -207,6 +207,7 @@ if app.termination_signal is not None:
 ```
 
 - `SIGTERM` and `SIGHUP` request a normal return from `run()`. The first handled signal number remains in `app.termination_signal`, otherwise it is `None`. `SIGWINCH` requests a full repaint even if the terminal returns to its previous size during a callback. Ctrl+C and the process's `SIGINT` handler are unchanged.
+- Use the matching native library for interruption-safe startup. It stores the terminal and wake handles before returning to Python. If `KeyboardInterrupt` arrives at that boundary, `App` can still restore the terminal. Older libraries missing `tidal_app_open_into` have a brief interruption window during entry.
 - The context temporarily replaces Python handlers and default or ignored dispositions for these three signals. It restores them on exit, including startup and callback failures. It does not chain handlers or change the signal wakeup fd. Python's `signal.signal()` can reset system call restart settings. An unknown native handler prevents entry.
 - Keep the default in embedded applications and asyncio. Opting in from a worker thread or a running asyncio loop raises `RuntimeError`. This option does not manage job control. Like `stop()`, shutdown waits for callbacks and blocked output. A forced stop, `SIGKILL` or a disconnected terminal can prevent cleanup.
 

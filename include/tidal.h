@@ -843,6 +843,7 @@ uint32_t tidal_field_draw(tidal_field *field, tidal_ctx *ctx, const tidal_rect *
  * including on application-requested exit. present and close return 1 on
  * success. The default session installs no process signal handlers. */
 typedef struct tidal_app tidal_app;
+typedef struct tidal_waker tidal_waker;
 enum tidal_step { TIDAL_DONE = 0, TIDAL_EVENT, TIDAL_TICK, TIDAL_DRAW, TIDAL_WAKE, TIDAL_IDLE };
 tidal_app *tidal_app_open(uint32_t mouse, uint32_t tick_ms);
 /* TIDAL_CONTROLLING_TTY opens /dev/tty in foreground Linux/macOS jobs or
@@ -873,6 +874,14 @@ tidal_app *tidal_app_open(uint32_t mouse, uint32_t tick_ms);
 #define TIDAL_MOUSE_PIXELS_ZERO 0x400u
 #define TIDAL_MOUSE_PIXELS_ONE 0x800u
 tidal_app *tidal_app_open_ex(uint32_t mouse, uint32_t tick_ms, uint32_t flags, uint32_t inline_rows);
+/* Same options as open_ex. Pass an empty pointer slot (*out == NULL).
+ * Set wake_out to NULL or pass a second, distinct empty slot to create a
+ * waker too. Returns 1 after storing all requested handles, 0 on failure
+ * with both slots unchanged. Close the app and destroy the waker separately.
+ * Runtimes that can raise exceptions on return from native code can register
+ * cleanup for the slots before opening the terminal. */
+uint32_t tidal_app_open_into(uint32_t mouse, uint32_t tick_ms, uint32_t flags, uint32_t inline_rows,
+                             tidal_app **out, tidal_waker **wake_out);
 uint32_t tidal_app_next(tidal_app *app, uint32_t redraw, uint32_t out[6]);
 /* After a TIDAL_MOUSE event from next, next_with_waker or poll, read
  * the optional pixel coordinates before requesting the next step.
@@ -886,7 +895,6 @@ uint32_t tidal_app_mouse_pixels(tidal_app *app, uint32_t out[4]);
  * nonblocking and may be called from any thread (1 success, 0 failure).
  * A waker has a single receiver. The session never retains it. Destroy
  * once after the receiver and all producers stop. create may return NULL. */
-typedef struct tidal_waker tidal_waker;
 tidal_waker *tidal_waker_create(void);
 uint32_t tidal_waker_notify(tidal_waker *waker);
 void tidal_waker_destroy(tidal_waker *waker);

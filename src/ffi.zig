@@ -732,6 +732,7 @@ comptime {
         @export(&pickMany, .{ .name = "tidal_pick_many" });
         @export(&openApp, .{ .name = "tidal_app_open" });
         @export(&openAppOptions, .{ .name = "tidal_app_open_ex" });
+        @export(&openAppInto, .{ .name = "tidal_app_open_into" });
         @export(&nextStep, .{ .name = "tidal_app_next" });
         @export(&nextWithWaker, .{ .name = "tidal_app_next_with_waker" });
         @export(&pollStep, .{ .name = "tidal_app_poll" });
@@ -782,6 +783,26 @@ fn openAppOptions(mouse: u32, tick_ms: u32, flags: u32, inline_rows: u32) callco
     };
     session.loop.quit_on_ctrl_c = flags & 0x10 == 0;
     return session;
+}
+
+// A runtime may deliver a pending exception as the foreign call returns,
+// before the caller can store a return value. Publish both handles directly
+// to slots that the caller has already arranged to clean up.
+fn openAppInto(mouse: u32, tick_ms: u32, flags: u32, inline_rows: u32, out: ?*?*Session, wake_out: ?*?*Waker) callconv(.c) u32 {
+    const slot = out orelse return 0;
+    if (slot.* != null) return 0;
+    var wake: ?*Waker = null;
+    if (wake_out) |dest| {
+        if (@intFromPtr(slot) == @intFromPtr(dest) or dest.* != null) return 0;
+        wake = createWaker() orelse return 0;
+    }
+    const app = openAppOptions(mouse, tick_ms, flags, inline_rows) orelse {
+        if (wake) |w| destroyWaker(w);
+        return 0;
+    };
+    if (wake_out) |dest| dest.* = wake;
+    slot.* = app;
+    return 1;
 }
 
 fn createWaker() callconv(.c) ?*Waker {
@@ -997,6 +1018,12 @@ test "extended ABI rejects unsupported settings without taking terminal ownershi
     try t.expect(openAppOptions(1, 0, 0, 4) == null);
     try t.expect(openAppOptions(0, 0, 2, 0) == null);
     try t.expect(openAppOptions(0, 0, 0, 8193) == null);
+    var session: ?*Session = null;
+    var waker: ?*Waker = null;
+    try t.expectEqual(0, openAppInto(0, 0, 0, 0, null, &waker));
+    try t.expectEqual(0, openAppInto(0, 0, 0, 0, &session, @ptrCast(&session)));
+    try t.expectEqual(0, openAppInto(1, 0, 0, 4, &session, &waker));
+    try t.expect(session == null and waker == null);
     try t.expectEqual(failed, pickAppOptions("a\x00", 2, 2, 3, 0));
     var result = [_]u32{777};
     try t.expectEqual(failed, pickMany("a\x00b\x00", 4, 2, 0, 0, null, &result, 1));
