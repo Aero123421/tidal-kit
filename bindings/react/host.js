@@ -164,6 +164,7 @@ export function createHost(root, onError) {
       reconciler.flushSyncWork();
     },
     sync: callback => reconciler.flushSyncFromReconciler(callback),
+    flushEffects: () => reconciler.flushPassiveEffects(),
     unmount() {
       reconciler.updateContainerSync(null, fiber, null, null);
       reconciler.flushSyncWork();

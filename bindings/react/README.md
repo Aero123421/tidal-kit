@@ -66,7 +66,27 @@ Use **Tab** and **Shift+Tab** to move focus. Press **Enter** or **Space** to act
 | Track the terminal | `useSize()` returns `width` and `height`. `useFrame()` returns `time` and `delta` in seconds plus `focused`. |
 | Control the session | `useApp()` provides `stop` and `redraw`. Call `redraw` after changing a mutable controller outside React. |
 
-By default, `App.render` targets 24 fps while a frame hook or active spinner is subscribed. Set `fps: 0` for event-driven rendering or choose a fixed rate up to 240. Enable `focus: true` for terminal focus reports.
+By default, `App.render` targets 24 fps while an automatic frame hook or animated spinner is subscribed. Set `fps: 0` for event-driven rendering or choose a fixed rate up to 240. Enable `focus: true` for terminal focus reports.
+
+For a short transition, `useFrame("manual")` reads the host clock without starting a periodic timer. Request one more draw from a layout effect while the transition is active. For example, fill a progress bar over the first half second of a session.
+
+```tsx
+import { useLayoutEffect } from "react";
+import { Progress, useFrame } from "tidal-kit-react";
+
+function Intro() {
+  const frame = useFrame("manual");
+  const value = frame.reducedMotion ? 1 : Math.min(1, frame.time * 2);
+  useLayoutEffect(() => {
+    if (value < 1) frame.requestFrame(30);
+  }, [frame, value]);
+  return <Progress value={value} />;
+}
+```
+
+`useReducedMotion()` observes only the preference. Set `reducedMotion: true` or use `TIDAL_REDUCED_MOTION=1` or `REDUCE_MOTION=1` in Node. A reduced-motion `Spinner` stays still and releases its automatic clock. Ordinary `useFrame()` and explicit periodic data updates continue. `frame.requestFrame(fps)` defaults to 60 (1–240). It returns false after the draw, on focus loss or with reduced motion. For async work, use `useApp().redraw` instead.
+
+A custom host can pass the current frame to `root.render(element, frame)` or `root.draw(frame)`. Include `requestFrame` to support one-shot requests. After painting, read `root.clockActive` to decide whether any automatic subscriber still needs ticks. Keep accepting redraw notifications while idle.
 
 Keep `useKey`, `useInput` and control callbacks synchronous. Returning a promise raises a `TypeError`. To start a background command, handle both outcomes inside the callback, for example `() => { void save().then(showSaved, showError); }`.
 

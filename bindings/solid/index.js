@@ -12,11 +12,16 @@ export {
 
 const noop = () => {};
 
-// Publish just the clock and optional geometry. Session controls stay separate.
-function clockFrame({ time, delta, focused, cellPixels }) {
-  const value = { time, delta, focused: focused ?? true };
+// Publish clock values, never the host frame itself. A retained request
+// cannot schedule work after this draw, even in a custom host.
+function clockFrame({ time = 0, delta = 0, focused = true, cellPixels, reducedMotion = false, requestFrame } = {}) {
+  const value = { time, delta, focused, reducedMotion,
+    requestFrame(fps = 60) {
+      return focused && !reducedMotion && !!requestFrame?.(fps);
+    },
+  };
   if (cellPixels) value.cellPixels = cellPixels;
-  return value;
+  return { value: Object.freeze(value), end() { requestFrame = undefined; } };
 }
 
 function sync(result, callback) {
@@ -28,8 +33,8 @@ function sync(result, callback) {
 }
 
 /** A reactive root on a caller-owned Tidal surface. Owns no timer or stream. */
-export function mount(ui, setup, controls = {}) {
-  return attach(ui, setup, controls);
+export function mount(ui, setup, controls = {}, initialFrame) {
+  return attach(ui, setup, controls, initialFrame);
 }
 
 function attach(ui, setup, { stop = noop, redraw = noop }, initialFrame) {
@@ -60,11 +65,12 @@ function attach(ui, setup, { stop = noop, redraw = noop }, initialFrame) {
     try { focus.reset(); }
     finally { dispose?.(); }
   }
+  const first = clockFrame(initialFrame);
   try {
     const root = createRoot(cleanup => {
       dispose = cleanup;
       const [size, resize] = createSignal({ width: ui.width, height: ui.height });
-      const [frame, tick] = createSignal(clockFrame(initialFrame ?? { time: 0, delta: 0 }));
+      const [frame, tick] = createSignal(first.value);
       const view = sync(setup({ size, frame, focus, stop, onInput, redraw: invalidate }), "Solid setup");
       if (typeof view !== "function") throw new TypeError("Setup must return a function producing a Tidal tree");
       // Invalidate once, then wait for the host's next frame before tracking
@@ -78,6 +84,7 @@ function attach(ui, setup, { stop = noop, redraw = noop }, initialFrame) {
       const sameSize = () => ui.width === size().width && ui.height === size().height;
       function draw(next, hover) {
         check();
+        const current = next && clockFrame(next);
         painting = true;
         try {
           if (hover && sameSize()) dispatch(hover);
@@ -86,10 +93,13 @@ function attach(ui, setup, { stop = noop, redraw = noop }, initialFrame) {
             const { width, height } = ui;
             if (!sameSize()) {
               resize({ width, height });
-              if (!next) tick(old => old.cellPixels ? clockFrame({ ...old, cellPixels: undefined }) : old);
+              if (!next && frame().cellPixels) {
+                const { cellPixels, ...rest } = frame();
+                tick(Object.freeze(rest));
+              }
               dirty = true;
             }
-            if (next) tick(clockFrame(next));
+            if (current) tick(current.value);
           });
           publishingClock = false;
           // A deck needs its placements on every frame, including idle redraws.
@@ -102,6 +112,7 @@ function attach(ui, setup, { stop = noop, redraw = noop }, initialFrame) {
           throw error;
         } finally {
           publishingClock = false;
+          current?.end();
           painting = false;
         }
       }
@@ -123,8 +134,10 @@ function attach(ui, setup, { stop = noop, redraw = noop }, initialFrame) {
       return { draw, dispatch, dispose: close };
     });
     root.draw();
+    first.end();
     return root;
   } catch (error) {
+    first.end();
     close();
     throw error;
   }

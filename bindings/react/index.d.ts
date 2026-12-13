@@ -42,16 +42,21 @@ export function Spacer(props: { flex?: number }): ReactElement;
 export function Spinner(props: SpinnerProps): ReactElement;
 export function VirtualList(props: VirtualListProps): ReactElement;
 export type RenderOptions = Omit<AppOptions, "draw" | "onEvent">;
-export interface Time extends Pick<Frame, "cellPixels"> { readonly time: number; readonly delta: number; readonly focused?: boolean }
+export interface Time extends Partial<Pick<Frame, "cellPixels" | "reducedMotion" | "requestFrame">> { readonly time: number; readonly delta: number; readonly focused?: boolean }
 export interface Size { readonly width: number; readonly height: number }
 export function useApp(): Readonly<Controls>;
 export function useSize(): Size;
-export function useFrame(enabled?: boolean): Time & { readonly focused: boolean };
+/** "manual" observes draws without starting a periodic clock. */
+export function useFrame(enabled?: boolean | "manual"): Readonly<Time & Pick<Frame, "focused" | "reducedMotion" | "requestFrame">>;
+/** Observe only preference changes, without starting the clock. */
+export function useReducedMotion(): boolean;
 /** Synchronous callback. Returning a promise is a runtime error. */
 export function useInput(callback: (event: InputEvent) => void, enabled?: boolean): void;
 /** Synchronous callback. Returning a promise is a runtime error. */
 export function useKey(callback: (event: KeyEvent) => void, enabled?: boolean): void;
 export interface Root {
+  /** Automatic clock subscribers remain. False for manual-only or unmounted roots. */
+  readonly clockActive: boolean;
   /** Reconcile and draw. Call ui.render() separately to commit the frame. */
   render(element: ReactNode, frame?: Time): void;
   /** Update time, size and any pending changes, then paint to the current surface. */

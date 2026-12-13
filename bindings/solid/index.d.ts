@@ -9,14 +9,15 @@ export {
 
 export type { Painter, Theme, ViewBounds, ViewController } from "tidal-kit";
 
-export interface Clock extends Pick<Frame, "cellPixels"> {
+export interface Clock extends Partial<Pick<Frame, "cellPixels" | "reducedMotion" | "requestFrame">> {
   time: number;
   delta: number;
   focused?: boolean;
 }
 export interface Session extends Controls {
   readonly size: Accessor<Readonly<{ width: number; height: number }>>;
-  readonly frame: Accessor<Readonly<Clock & { focused: boolean }>>;
+  /** Reading the frame is passive. Request a continuation while drawing. */
+  readonly frame: Accessor<Readonly<Clock & Pick<Frame, "focused" | "reducedMotion" | "requestFrame">>>;
   readonly focus: Focus;
   /** Synchronous callback for unhandled input. Returns an early unsubscribe function. */
   onInput(fn: (event: InputEvent) => void): () => void;
@@ -29,5 +30,5 @@ export interface Root {
   /** Idempotent. Releases the Solid owner but leaves the surface usable. */
   dispose(): void;
 }
-export declare function mount(ui: Tidal, setup: Setup, controls?: Partial<Controls>): Root;
+export declare function mount(ui: Tidal, setup: Setup, controls?: Partial<Controls>, initialFrame?: Clock): Root;
 export declare function render(setup: Setup, options?: Omit<AppOptions, "onEvent" | "draw">): Promise<void>;

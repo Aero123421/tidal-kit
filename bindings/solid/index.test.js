@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Tidal, Attr } from "tidal-kit";
+import { TestScreen } from "tidal-kit/testing";
 import { SessionView } from "tidal-kit/session";
 import { ImageDeck } from "tidal-kit/attachments";
 import {
@@ -235,7 +236,7 @@ test("optional cell measurements follow the host and pointer pixels remain absol
   assert.ok(!("cellPixels" in last));
   const cellPixels = { width: 9, height: 17 };
   root.draw({ time: 1, delta: 1, focused: false, cellPixels });
-  assert.deepEqual(last, { time: 1, delta: 1, focused: false, cellPixels });
+  assert.deepEqual(last, { reducedMotion: false, requestFrame: last.requestFrame, time: 1, delta: 1, focused: false, cellPixels });
   assert.match(ui.snapshot(), /^9/);
   const pixel = { x: 19, y: 24, cellWidth: 9, cellHeight: 17 };
   root.dispatch({ type: "mouse", kind: "press", button: "left", x: 2, y: 1, pixel });
@@ -244,11 +245,11 @@ test("optional cell measurements follow the host and pointer pixels remain absol
   assert.deepEqual(last.cellPixels, cellPixels);
   ui.resize(30, 6);
   root.draw();
-  assert.deepEqual(last, { time: 1, delta: 1, focused: false });
+  assert.deepEqual(last, { reducedMotion: false, requestFrame: last.requestFrame, time: 1, delta: 1, focused: false });
   assert.match(ui.snapshot(), /^waiting/);
   root.draw({ time: 2, delta: 1, cellPixels });
   root.draw({ time: 3, delta: 1 });
-  assert.deepEqual(last, { time: 3, delta: 1, focused: true });
+  assert.deepEqual(last, { reducedMotion: false, requestFrame: last.requestFrame, time: 3, delta: 1, focused: true });
 });
 
 test("resize discards a pending hover before it reaches global listeners", async t => {
@@ -481,4 +482,68 @@ test("a failed Solid cancellation still disposes effects and never double cancel
   assert.deepEqual(seen, ["cancel", "cleanup"]);
   assert.equal(router.hit(0, 0), undefined);
   assert.equal(ui.measure("海"), 2);
+});
+
+test("manual Solid frames schedule a finite transition from the initial mount", async t => {
+  let root, old;
+  const accepted = [];
+  const setup = ({ frame }) => () => {
+    const current = frame();
+    if (old) assert.equal(old(), false);
+    old = current.requestFrame;
+    if (current.time < 0.1) accepted.push(current.requestFrame(20));
+    return text(String(current.time));
+  };
+  const screen = await TestScreen.create({
+    draw(ui, frame) {
+      if (!root) root = mount(ui, setup, frame, frame);
+      else root.draw(frame);
+      assert.equal(old(), false); // even while the outer frame is still live
+    },
+  });
+  t.after(async () => { root?.dispose(); await screen.close(); });
+  assert.equal((await screen.render()).requestedFps, 20);
+  assert.equal((await screen.render(.05)).requestedFps, 20);
+  assert.equal((await screen.render(.05)).requestedFps, 0);
+  assert.deepEqual(accepted, [true, true]);
+  assert.equal(screen.pending, false);
+});
+
+test("Solid honors reduced motion and blur while data ticks keep advancing", async t => {
+  const { attach, ui } = await surface(t);
+  const accepted = [], rates = [];
+  const root = attach(({ frame }) => () => {
+    accepted.push(frame().requestFrame());
+    return text((frame().reducedMotion ? "still " : "live ") + frame().time);
+  });
+  const input = { time: .2, delta: .1, requestFrame(fps) { rates.push(fps); return true; } };
+  root.draw({ ...input, reducedMotion: true });
+  assert.match(ui.snapshot(), /^still 0\.2/);
+  root.draw({ ...input, time: .5, reducedMotion: true });
+  assert.match(ui.snapshot(), /^still 0\.5/);
+  root.draw({ ...input, focused: false });
+  root.draw(input);
+  assert.deepEqual(accepted, [false, false, false, false, true]);
+  assert.deepEqual(rates, [60]);
+});
+
+test("custom Solid clocks expire after a failed mount or interrupted paint", async t => {
+  const { ui, attach } = await surface(t);
+  const input = { time: 1, delta: 1, requestFrame: assert.fail };
+  let saved;
+  const setup = ({ frame }) => () => {
+    saved = frame().requestFrame;
+    if (frame().time) throw Error("paint failed");
+    return text("ready");
+  };
+  assert.throws(() => mount(ui, session => {
+    onCleanup(() => { assert.equal(saved(), false); });
+    return setup(session);
+  }, {}, input), /paint failed/);
+  assert.equal(saved(), false);
+  const root = attach(setup);
+  assert.throws(() => root.draw(input), /paint failed/);
+  assert.equal(saved(), false);
+  root.dispose();
+  assert.equal(saved(), false);
 });

@@ -20,14 +20,19 @@ export const Progress = props => h("tk-progress", props);
 
 const noop = () => {};
 
-// Publish just the clock and optional geometry. Session controls stay separate.
-function clockFrame({ time, delta, focused, cellPixels }) {
-  const value = { time, delta, focused: focused ?? true };
+// Publish clock values, never the host frame itself. A retained request
+// cannot schedule work after this draw, even in a custom host.
+function clockFrame({ time = 0, delta = 0, focused = true, cellPixels, reducedMotion = false, requestFrame } = {}) {
+  const value = { time, delta, focused, reducedMotion,
+    requestFrame(fps = 60) {
+      return focused && !reducedMotion && !!requestFrame?.(fps);
+    },
+  };
   if (cellPixels) value.cellPixels = cellPixels;
-  return value;
+  return { value: Object.freeze(value), end() { requestFrame = undefined; } };
 }
 const idle = () => noop;
-const initial = Object.freeze({ time: 0, delta: 0, focused: true });
+const initial = clockFrame().value;
 const Session = createContext(null);
 function useSession() {
   const value = useContext(Session);
@@ -84,7 +89,15 @@ export function useSize() {
 }
 export function useFrame(enabled = true) {
   const clock = useSession().clock;
+  // A late commit may wake a host before passive subscriptions run.
+  // Publish demand at commit so the next tick cannot be lost.
+  const automatic = enabled && enabled !== "manual";
+  useLayoutEffect(() => automatic ? clock.observe() : undefined, [automatic, clock]);
   return useSyncExternalStore(enabled ? clock.subscribe : idle, enabled ? clock.get : () => initial);
+}
+export function useReducedMotion() {
+  const clock = useSession().clock;
+  return useSyncExternalStore(clock.subscribe, () => clock.get().reducedMotion);
 }
 export function useInput(callback, enabled = true) {
   const { listeners } = useSession();
@@ -120,23 +133,27 @@ export function VirtualList({ itemCount, start = 0, rows, renderItem, ...options
   return h(Column, { ...options, height: limit }, children);
 }
 export function Spinner({ variant = "dots", active = true, interval = 90, ...options }) {
-  const { time } = useFrame(active);
+  const reduced = useReducedMotion();
+  const { time } = useFrame(active && !reduced);
   if (!Object.hasOwn(symbols, variant)) throw new TypeError("Unknown spinner variant");
   if (!Number.isFinite(interval) || interval < 1) throw new RangeError("interval must be at least 1 ms");
   const glyphs = symbols[variant];
   return h(Text, options, glyphs[Math.floor(time * 1000 / interval) % glyphs.length]);
 }
 
-function store(value, onActivity = noop) {
+function store(value) {
   const listeners = new Set();
+  let active = 0;
   return {
     get: () => value,
+    get active() { return active > 0; },
+    observe() {
+      active++;
+      return () => { active--; };
+    },
     subscribe(fn) {
       listeners.add(fn);
-      if (listeners.size === 1) onActivity(true);
-      return () => {
-        if (listeners.delete(fn) && listeners.size === 0) onActivity(false);
-      };
+      return () => { listeners.delete(fn); };
     },
     publish(next) {
       value = Object.freeze(next);
@@ -145,13 +162,13 @@ function store(value, onActivity = noop) {
   };
 }
 
-function attach(ui, { stop = noop, redraw = noop, onClock = noop }) {
+function attach(ui, { stop = noop, redraw = noop }) {
   let dirty = true, closed = false, painting = false, failure;
   let publishingClock = false;
   const listeners = new Set();
   const focus = new Focus();
   const size = store(Object.freeze({ width: ui.width, height: ui.height }));
-  const clock = store(initial, onClock);
+  const clock = store(initial);
   const session = {
     controls: Object.freeze({ stop, redraw }), listeners, size, clock, measure: s => ui.measure(s),
   };
@@ -185,8 +202,11 @@ function attach(ui, { stop = noop, redraw = noop, onClock = noop }) {
     if (frame || resized) {
       host.sync(() => {
         if (resized) size.publish({ width, height });
-        if (frame) clock.publish(clockFrame(frame));
-        else if (clock.get().cellPixels) clock.publish(clockFrame({ ...clock.get(), cellPixels: undefined }));
+        if (frame) clock.publish(frame.value);
+        else if (clock.get().cellPixels) {
+          const { cellPixels, ...rest } = clock.get();
+          clock.publish(rest);
+        }
       });
     }
   }
@@ -220,24 +240,31 @@ function attach(ui, { stop = noop, redraw = noop, onClock = noop }) {
     check();
   }
   return {
+    get clockActive() { return !closed && clock.active; },
     render(element, frame) {
       check();
+      const current = frame && clockFrame(frame);
       painting = true;
       try {
-        refresh(frame);
+        refresh(current);
         host.update(h(Session.Provider, { value: session }, element));
         paint();
       } finally {
+        current?.end();
         painting = false;
       }
     },
     draw(frame, hover) {
       check();
+      const current = frame && clockFrame(frame);
       painting = true;
       try {
         if (hover && sameSize()) dispatch(hover);
+        // An asynchronous commit can wake us before useSyncExternalStore
+        // has subscribed. Deliver this tick to newly mounted children too.
+        if (dirty && frame) host.flushEffects();
         publishingClock = !!frame && frame.focused !== false && sameSize();
-        refresh(frame);
+        refresh(current);
         publishingClock = false;
         paint();
       } catch (error) {
@@ -245,6 +272,7 @@ function attach(ui, { stop = noop, redraw = noop, onClock = noop }) {
         throw error;
       } finally {
         publishingClock = false;
+        current?.end();
         painting = false;
       }
     },
@@ -270,18 +298,14 @@ export async function render(element, options = {}) {
   const { fps, animating, ...settings } = options;
   if (animating !== undefined && typeof animating !== "function")
     throw new TypeError("Expected an animating() function");
-  let root, hover, observed = false;
+  let root, hover;
   try {
     await runApp({
       ...settings, fps: fps ?? 24,
-      animating: () => (fps !== undefined || observed) && (animating?.() ?? true),
+      animating: () => (fps !== undefined || root?.clockActive) && (animating?.() ?? true),
       draw(ui, frame) {
         if (!root) {
-          root = attach(ui, {
-            stop: frame.stop,
-            redraw: frame.redraw,
-            onClock(active) { observed = active; },
-          });
+          root = createRoot(ui, frame);
           root.render(element, frame);
         } else root.draw(frame, hover);
         hover = undefined;

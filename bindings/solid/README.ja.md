@@ -51,6 +51,23 @@ await render(({ onInput, stop, size }) => {
 
 既定の `fps` は 0 で、定期描画は行いません。時間で変化する画面には `{ fps: 24, focus: true }` を指定し、描画関数内で `frame().time` を読み取れます。デモは別の例として、effect で再生中だけ動くタイマーを作成し、停止時と終了時に解除します。
 
+`frame()` を読むだけではタイマーは起動しません。短いアニメーションでは、進行中だけ次のフレームを予約します。次の例は起動後の 0.5 秒間だけ進捗バーを動かします。
+
+```js
+import { progress, render } from "tidal-kit-solid";
+
+await render(({ frame }) => () => {
+  const now = frame();
+  const value = now.reducedMotion ? 1 : Math.min(1, now.time * 2);
+  if (value < 1) now.requestFrame(30);
+  return progress(value);
+});
+```
+
+`requestFrame(fps)` は既定 60（1〜240）で、描画後やフォーカス喪失時、動きを抑える設定では `false` を返します。`reducedMotion: true` または Node の環境変数 `TIDAL_REDUCED_MOTION=1`、`REDUCE_MOTION=1` で動きを抑えます。データ更新用に指定した `fps` は有効です。非同期処理の完了時は signal を更新するか `redraw()` を呼びます。
+
+独自ループでは初回を `mount(ui, setup, controls, frame)`、以降を `root.draw(frame)` で描画できます。次回の予約を受け取る場合は `frame` に `requestFrame` を含めてください。
+
 `onInput` とコントロールのコールバックは同期関数です。Promise を返すと `TypeError` になります。非同期処理を開始する場合は `() => { void save().then(showSaved, showError); }` のように成功時と失敗時を処理してください。
 
 `render` に `{ mouse: true, hover: true }` を渡すと、ボタンを押さずに動かしたときもセル座標が届きます（`kind: "move"`、`button: "none"`）。次の描画直前に最後のホバーだけを処理します。サイズ変更や別の入力があると保留中のホバーを破棄します。通常、キーやクリックはすぐに処理します。起動時やサイズ変更時は新しい画面を描画してからキーを処理し、古い座標のマウス入力は無視します。独自ループの `root.dispatch` は毎回すぐに処理します。

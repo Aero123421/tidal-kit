@@ -53,6 +53,23 @@ await render(({ onInput, stop, size }) => {
 
 Rendering is event-driven by default. For animation, pass `{ fps: 24, focus: true }` and read `frame().time` inside the returned function. The packaged demo uses an effect to run a timer only during playback while focused.
 
+Reading `frame()` starts no timer. For a short transition, request one more draw only while it is active. This progress bar fills over the first half second of a session.
+
+```js
+import { progress, render } from "tidal-kit-solid";
+
+await render(({ frame }) => () => {
+  const now = frame();
+  const value = now.reducedMotion ? 1 : Math.min(1, now.time * 2);
+  if (value < 1) now.requestFrame(30);
+  return progress(value);
+});
+```
+
+`requestFrame(fps)` defaults to 60 (1–240). It returns false after the draw, on focus loss or with reduced motion. Set `reducedMotion: true` or use `TIDAL_REDUCED_MOTION=1` or `REDUCE_MOTION=1` in Node. Explicit `fps` updates still run for data. For async work, update a signal or call `redraw()`.
+
+A custom host can pass the first frame to `mount(ui, setup, controls, frame)` and subsequent frames to `root.draw(frame)`. Include `requestFrame` when the host can schedule a continuation.
+
 Keep `onInput` and control callbacks synchronous. Returning a promise raises a `TypeError`. To start a background command, handle both outcomes inside the callback, for example `() => { void save().then(showSaved, showError); }`.
 
 Pass `{ mouse: true, hover: true }` to `render` to request unpressed motion in terminal cells (`kind: "move"`, `button: "none"`). Only the latest hover reaches the next draw. Resizing or receiving any other event discards the pending hover. Keys and clicks are dispatched immediately at a stable size. During startup and resize, Node waits for the new layout before dispatching keys and drops stale pointer reports. In a custom loop, `root.dispatch` stays immediate.

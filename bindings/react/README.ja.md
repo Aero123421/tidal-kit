@@ -83,7 +83,27 @@ await App.render(<Panel />, { mouse: true, focus: true });
 | 画面情報 | `useSize()` が width と height を返します。`useFrame(enabled?)` は time、delta を秒で、focused を真偽値で返します。 |
 | 制御 | `useApp()` で stop と redraw を取得します。 |
 
-自動描画は fps を省略すると useFrame または Spinner の購読中だけ最大 24 fps を目標にします。fps に 0 を設定するとイベント駆動になります。明示できる上限は 240 です。端末からのフォーカス通知を受け取る場合は focus を有効にします。
+自動描画は fps を省略すると 自動更新の useFrame または動作中の Spinner の購読中だけ最大 24 fps を目標にします。fps に 0 を設定するとイベント駆動になります。明示できる上限は 240 です。端末からのフォーカス通知を受け取る場合は focus を有効にします。
+
+短いアニメーションでは `useFrame("manual")` を使うと、周期タイマーを起動せずに時刻を読めます。たとえば起動後の 0.5 秒間だけ進捗バーを動かすには、描画中に `useLayoutEffect` で次のフレームを予約します。
+
+```tsx
+import { useLayoutEffect } from "react";
+import { Progress, useFrame } from "tidal-kit-react";
+
+function Intro() {
+  const frame = useFrame("manual");
+  const value = frame.reducedMotion ? 1 : Math.min(1, frame.time * 2);
+  useLayoutEffect(() => {
+    if (value < 1) frame.requestFrame(30);
+  }, [frame, value]);
+  return <Progress value={value} />;
+}
+```
+
+設定だけを読むには `useReducedMotion()` を使います。`reducedMotion: true` または Node の環境変数 `TIDAL_REDUCED_MOTION=1`、`REDUCE_MOTION=1` で動きを抑えると、`Spinner` は静止して自動更新を解除します。通常の `useFrame()` や明示した周期更新は継続します。`frame.requestFrame(fps)` は既定 60（1〜240）で、描画後やフォーカス喪失時、動きを抑える設定では `false` を返します。非同期処理の完了時は `useApp().redraw` で更新します。
+
+独自ループでは `root.render(element, frame)` や `root.draw(frame)` に現在のフレームを渡します。単発の予約を受け取るには `requestFrame` を含めてください。描画後の `root.clockActive` が真の間だけ定期描画が必要です。停止中も再描画の通知を受け取ってください。
 
 `useKey`、`useInput` とコントロールのコールバックは同期関数です。Promise を返すと `TypeError` になります。非同期処理を開始する場合は `() => { void save().then(showSaved, showError); }` のように成功時と失敗時を処理してください。
 

@@ -1,12 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createElement as h, Fragment, useEffect, useState } from "react";
+import { createElement as h, Fragment, useEffect, useLayoutEffect, useState } from "react";
 import { Tidal, Attr } from "tidal-kit";
+import { TestScreen } from "tidal-kit/testing";
 import { SessionView } from "tidal-kit/session";
 import { ImageDeck } from "tidal-kit/attachments";
 import {
   createRoot, render, Box, View, Text, Row, Column, Progress, Spacer, Grid, Button, Stack, Modal,
-  Spinner, VirtualList, useInput, useKey, useSize, useFrame, useApp,
+  Spinner, VirtualList, useInput, useKey, useSize, useFrame, useReducedMotion, useApp,
 } from "tidal-kit-react";
 
 const key = code => ({ type: "key", code, text: "", alt: false, ctrl: false, shift: false });
@@ -268,7 +269,7 @@ test("optional cell measurements follow the host and pointer pixels remain absol
   assert.ok(!("cellPixels" in last));
   const cellPixels = { width: 9, height: 17 };
   root.draw({ time: 1, delta: 1, focused: false, cellPixels });
-  assert.deepEqual(last, { time: 1, delta: 1, focused: false, cellPixels });
+  assert.deepEqual(last, { reducedMotion: false, requestFrame: last.requestFrame, time: 1, delta: 1, focused: false, cellPixels });
   assert.match(ui.snapshot(), /^9/);
   const pixel = { x: 19, y: 24, cellWidth: 9, cellHeight: 17 };
   root.dispatch({ type: "mouse", kind: "press", button: "left", x: 2, y: 1, pixel });
@@ -277,11 +278,11 @@ test("optional cell measurements follow the host and pointer pixels remain absol
   assert.deepEqual(last.cellPixels, cellPixels);
   ui.resize(30, 6);
   root.draw();
-  assert.deepEqual(last, { time: 1, delta: 1, focused: false });
+  assert.deepEqual(last, { reducedMotion: false, requestFrame: last.requestFrame, time: 1, delta: 1, focused: false });
   assert.match(ui.snapshot(), /^waiting/);
   root.draw({ time: 2, delta: 1, cellPixels });
   root.draw({ time: 3, delta: 1 });
-  assert.deepEqual(last, { time: 3, delta: 1, focused: true });
+  assert.deepEqual(last, { reducedMotion: false, requestFrame: last.requestFrame, time: 3, delta: 1, focused: true });
 });
 
 test("resize discards a pending hover before it reaches global listeners", async t => {
@@ -507,4 +508,122 @@ test("a failed React cancellation still unmounts effects and never double cancel
   root.unmount();
   assert.deepEqual(seen, ["cancel", "cleanup"]);
   assert.equal(ui.measure("海"), 2);
+});
+
+test("manual frames schedule a finite transition without starting the automatic clock", async t => {
+  let root, old;
+  const accepted = [];
+  function ProgressLabel() {
+    const frame = useFrame("manual");
+    useLayoutEffect(() => {
+      if (old) assert.equal(old(), false);
+      old = frame.requestFrame;
+      if (frame.time < 0.1) accepted.push(frame.requestFrame(20));
+    }, [frame]);
+    return h(Text, {}, String(frame.time));
+  }
+  const screen = await TestScreen.create({
+    draw(ui, frame) {
+      if (!root) {
+        root = createRoot(ui, frame);
+        root.render(h(ProgressLabel), frame);
+      } else root.draw(frame);
+      assert.equal(root.clockActive, false);
+      assert.equal(old(), false); // even while the outer frame is still live
+    },
+  });
+  t.after(async () => { root?.unmount(); await screen.close(); });
+  assert.equal((await screen.render()).requestedFps, 20);
+  assert.equal((await screen.render(.05)).requestedFps, 20);
+  assert.equal((await screen.render(.05)).requestedFps, 0);
+  assert.deepEqual(accepted, [true, true]);
+  assert.equal(screen.pending, false);
+});
+
+test("reduced motion leaves decorative spinners asleep without freezing data ticks", async t => {
+  const { ui, root } = await harness(t);
+  const settings = { time: .2, delta: .1, reducedMotion: true, requestFrame: assert.fail };
+  function Data({ mode }) {
+    const frame = useFrame(mode);
+    assert.equal(frame.reducedMotion, useReducedMotion());
+    if (frame.reducedMotion) assert.equal(frame.requestFrame(), false);
+    return h(Text, {}, String(frame.time));
+  }
+  const panel = mode => h(Column, {}, h(Spinner), h(Data, { mode }));
+  root.render(panel("manual"), settings);
+  assert.equal(root.clockActive, false);
+  assert.match(ui.snapshot(), /^⠋ +\n0\.2/);
+  root.draw({ ...settings, time: .5 });
+  assert.match(ui.snapshot(), /^⠋ +\n0\.5/);
+  root.render(panel(true));
+  assert.equal(root.clockActive, true);
+  root.draw({ ...settings, time: .8 });
+  assert.match(ui.snapshot(), /^⠋ +\n0\.8/);
+  root.render(panel("manual"));
+  assert.equal(root.clockActive, false);
+  root.draw({ time: .2, delta: .1 });
+  assert.equal(root.clockActive, true);
+  assert.match(ui.snapshot(), /^⠹/);
+  root.draw(settings);
+  assert.equal(root.clockActive, false);
+});
+
+test("a late React update wakes an idle host and the last automatic subscriber releases it", async t => {
+  let update, wake;
+  const { root } = await harness(t, { redraw: () => wake?.() });
+  function App() {
+    const [count, set] = useState(0);
+    update = set;
+    return h(Column, {}, Array.from({ length: count }, (_, key) => h(Spinner, { key })));
+  }
+  root.render(h(App));
+  assert.equal(root.clockActive, false);
+  for (const n of [2, 1, 0, 1]) {
+    await new Promise(resolve => { wake = resolve; update(n); });
+    root.draw({ time: n, delta: 0 });
+    assert.equal(root.clockActive, n > 0);
+  }
+  root.unmount();
+  assert.equal(root.clockActive, false);
+});
+
+test("custom React clocks cannot outlive an interrupted paint or run on blur", async t => {
+  const { root } = await harness(t);
+  let saved;
+  function App() {
+    const frame = useFrame("manual");
+    return h(View, { painter() {
+      saved = frame.requestFrame;
+      if (!frame.focused) assert.equal(saved(), false);
+      else throw Error("paint failed");
+    } });
+  }
+  const input = { time: 0, delta: 0, requestFrame: assert.fail };
+  root.render(h(App), { ...input, focused: false });
+  assert.throws(() => root.draw(input), /paint failed/);
+  assert.equal(saved(), false);
+  root.unmount();
+  assert.equal(saved(), false);
+});
+
+test("a manual subscriber mounted asynchronously can request its first continuation", async t => {
+  let open, wake;
+  const { root, ui } = await harness(t, { redraw: () => wake?.() });
+  const asks = [];
+  function Preview() {
+    const frame = useFrame("manual");
+    useLayoutEffect(() => { frame.requestFrame(15); }, [frame]);
+    return h(Text, {}, String(frame.time));
+  }
+  function App() {
+    const [visible, set] = useState(false);
+    open = () => set(true);
+    return visible ? h(Preview) : null;
+  }
+  root.render(h(App));
+  await new Promise(resolve => { wake = resolve; open(); });
+  root.draw({ time: 1, delta: 1, requestFrame(fps) { asks.push(fps); return true; } });
+  assert.equal(root.clockActive, false);
+  assert.match(ui.snapshot(), /^1/);
+  assert.deepEqual(asks, [15]);
 });
