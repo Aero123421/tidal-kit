@@ -3,6 +3,7 @@
 package tidal
 
 import (
+	"math"
 	"strings"
 	"sync"
 	"testing"
@@ -81,6 +82,45 @@ func TestFieldAtomicRejection(t *testing.T) {
 	fieldEvent(t, f, Event{Kind: Key, Code: Enter}, FieldSubmitted)
 	if got, err := f.Text(); err != nil || got != "eight12" || owned != "海xy" {
 		t.Fatal(got, owned, err)
+	}
+}
+
+func TestFieldSelectBytes(t *testing.T) {
+	const text = "海e\u0301x"
+	f := testField(t, text, 16)
+	check(t, f.SelectBytes(4, 3)) // Backwards, starting inside the accented glyph.
+	want := FieldState{Cursor: 3, SelectionStart: 3, SelectionEnd: 6}
+	selected, err := f.SelectedText()
+	check(t, err)
+	if selected != "e\u0301" {
+		t.Fatal(selected)
+	}
+	for _, pair := range [][2]int{{1, 3}, {3, 5}, {-1, 0}, {0, len(text) + 1}, {math.MaxInt, 3}} {
+		if err := f.SelectBytes(pair[0], pair[1]); err != ErrRange {
+			t.Fatal(pair, err)
+		}
+		if s, err := f.State(); err != nil || s != want {
+			t.Fatal(pair, s, err)
+		}
+	}
+	check(t, f.SelectBytes(4, 4))
+	if s, err := f.State(); err != nil || s != (FieldState{Cursor: 3, SelectionStart: 3, SelectionEnd: 3}) {
+		t.Fatal(s, err)
+	}
+	if got, err := f.SelectedText(); err != nil || got != "" {
+		t.Fatal(got, err)
+	}
+	fieldEvent(t, f, Event{Kind: PasteBegin}, FieldIgnored)
+	fieldEvent(t, f, Event{Kind: PasteByte, Byte: 'X'}, FieldIgnored)
+	check(t, f.SelectBytes(0, 3))
+	fieldEvent(t, f, Event{Kind: PasteEnd}, FieldRejected)
+	check(t, f.SelectBytes(4, 6))
+	fieldEvent(t, f, Event{Kind: Key, Code: Enter}, FieldRejected)
+	if kind, err := f.Insert("!"); err != nil || kind != FieldEdited {
+		t.Fatal(kind, err)
+	}
+	if got, err := f.Text(); err != nil || got != "海!x" || selected != "e\u0301" {
+		t.Fatal(got, selected, err)
 	}
 }
 
@@ -204,6 +244,8 @@ func TestFieldAliasesAndClose(t *testing.T) {
 			ready.Done()
 			for j := 0; j < 100; j++ {
 				_, _ = alias.Text()
+				_ = alias.SelectBytes(0, 1)
+				_, _ = alias.SelectedText()
 				_, _ = alias.State()
 				_, _ = alias.Handle(Event{Kind: Key, Code: Left})
 				_ = alias.Draw(s, s.Area(), "", true, DefaultTheme())
@@ -214,6 +256,12 @@ func TestFieldAliasesAndClose(t *testing.T) {
 	check(t, f.Close())
 	wg.Wait()
 	if _, err := alias.Text(); err != ErrFieldClosed {
+		t.Fatal(err)
+	}
+	if err := alias.SelectBytes(0, 0); err != ErrFieldClosed {
+		t.Fatal(err)
+	}
+	if _, err := alias.SelectedText(); err != ErrFieldClosed {
 		t.Fatal(err)
 	}
 	if _, err := alias.Insert("x"); err != ErrFieldClosed {

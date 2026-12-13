@@ -300,6 +300,37 @@ same modifiers delete to a word boundary. For example, Ctrl+Backspace at
 the end of `東京　大阪` removes `大阪` if the terminal reports Ctrl.
 An ordinary Backspace removes only `阪`.
 
+### Select a search result
+
+Both `Field` and `TextArea` accept the UTF-8 byte offsets returned by `Find`.
+Use both offsets because a case-insensitive match can have a different byte
+length from the query. Keep the search and selection on the UI goroutine
+so the text stays the same between calls.
+
+```go
+func selectMatch(draft *tidal.TextArea, query string) (string, error) {
+    text, err := draft.Text()
+    if err != nil { return "", err }
+    start, end, found, err := tidal.Find(text, query)
+    if err != nil || !found { return "", err }
+    if err := draft.SelectBytes(start, end); err != nil { return "", err }
+    return draft.SelectedText()
+}
+```
+
+For example, searching for `373 k` in `Boiling point: 373 K` selects
+`373 K`. Only after a nonempty result, call `draft.Insert("373 K")` to
+replace that selection in one edit. A miss leaves any old selection intact.
+Use `SelectBytes(end, start)` to leave the caret at the beginning.
+Selections expand to whole display glyphs and CRLF pairs. Equal offsets
+place the caret at the left boundary. An offset inside a UTF-8 encoding or
+outside the text returns `ErrRange` without changing the selection.
+
+For a line and display column, use `draft.MoveTo(row, column, false)`.
+Both count from zero. Pass `true` to extend from the current anchor.
+Columns inside a tab or wide glyph snap left. Use `math.MaxInt` as the
+column to jump to the end of a line.
+
 ## Filter a changing list
 
 Use [Field](field.go) for a single editable line and [FilterIndex](filter.go)

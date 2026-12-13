@@ -4,6 +4,8 @@ package tidal
 
 import (
 	"bytes"
+	"fmt"
+	"math"
 	"strings"
 	"sync"
 	"testing"
@@ -31,6 +33,108 @@ func wantText(t *testing.T, a *TextArea, want string) {
 	if got != want {
 		t.Fatalf("text = %q, want %q", got, want)
 	}
+}
+
+func ExampleTextArea_SelectBytes() {
+	const draft = "Boiling point: 373 K"
+	editor, err := NewTextArea(draft, 128)
+	if err != nil {
+		panic(err)
+	}
+	defer editor.Close()
+
+	start, end, found, err := Find(draft, "373 k")
+	if err != nil {
+		panic(err)
+	}
+	if found {
+		if err := editor.SelectBytes(start, end); err != nil {
+			panic(err)
+		}
+		match, err := editor.SelectedText()
+		if err != nil {
+			panic(err)
+		}
+		fmt.Println(match)
+	}
+	// Output: 373 K
+}
+
+func TestTextAreaSelectSearchResult(t *testing.T) {
+	const draft = "line\r\nKe\u0301海"
+	a := testEditor(t, draft, 64)
+	start, end, found, err := Find(draft, "ke")
+	if err != nil || !found || start != 6 || end != 10 {
+		t.Fatal(start, end, found, err)
+	}
+	check(t, a.SelectBytes(end, start)) // Include the accent and put the caret first.
+	before := TextAreaState{Row: 1, Column: 0, LineCount: 2, SelectionStart: 6, SelectionEnd: 12}
+	for _, pair := range [][2]int{{7, 10}, {6, 13}, {0, -1}, {len(draft) + 1, 0}, {0, math.MaxInt}} {
+		if err := a.SelectBytes(pair[0], pair[1]); err != ErrRange {
+			t.Fatal(pair, err)
+		}
+		if s, err := a.State(); err != nil || s != before {
+			t.Fatal(pair, s, err)
+		}
+	}
+	match, err := a.SelectedText()
+	check(t, err)
+	check(t, a.Insert("!"))
+	wantText(t, a, "line\r\n!海")
+	if match != "Ke\u0301" {
+		t.Fatal(match)
+	}
+	edit(t, a, Event{Kind: Key, Rune: 'z', Mods: Ctrl})
+	wantText(t, a, draft)
+	if s, err := a.State(); err != nil || s != before {
+		t.Fatal(s, err)
+	}
+}
+
+func TestTextAreaMoveTo(t *testing.T) {
+	a := testEditor(t, "a\t海z\r\nend!", 64)
+	want := func(row, column int, text string) {
+		t.Helper()
+		if s, err := a.State(); err != nil || s.Row != row || s.Column != column {
+			t.Fatal(s, err)
+		}
+		if got, err := a.SelectedText(); err != nil || got != text {
+			t.Fatalf("selection = %q, %v, want %q", got, err, text)
+		}
+	}
+	check(t, a.SelectBytes(7, 7))
+	want(0, 7, "")
+	check(t, a.SelectBytes(6, 7))
+	want(1, 0, "\r\n")
+	check(t, a.SelectBytes(8, 7))
+	want(0, 7, "\r\n")
+
+	edit(t, a, Event{Kind: PasteBegin})
+	edit(t, a, Event{Kind: PasteByte, Byte: 'X'})
+	check(t, a.MoveTo(0, 5, false)) // Inside 海.
+	if edit(t, a, Event{Kind: PasteEnd}) != EditRejected {
+		t.Fatal("accepted interrupted paste")
+	}
+	want(0, 4, "")
+	check(t, a.MoveTo(math.MaxInt, 2, true))
+	want(1, 2, "海z\r\nen")
+	check(t, a.MoveTo(0, 3, true)) // Inside the tab, across the original anchor.
+	want(0, 1, "\t")
+	if a.MoveTo(-1, 0, false) != ErrRange || a.MoveTo(0, -1, true) != ErrRange {
+		t.Fatal("accepted negative coordinates")
+	}
+	want(0, 1, "\t")
+	if huge := uint64(math.MaxUint32) + 1; huge <= math.MaxInt {
+		// Narrowing this value directly to uint32 would put the caret at (0, 0).
+		check(t, a.MoveTo(int(huge), int(huge), false))
+		want(1, 4, "")
+		if err := a.SelectBytes(0, int(huge)); err != ErrRange {
+			t.Fatal(err)
+		}
+		want(1, 4, "")
+	}
+	check(t, a.MoveTo(math.MaxInt, math.MaxInt, false))
+	want(1, 4, "")
 }
 
 func TestTextAreaSelectionAndHistory(t *testing.T) {
@@ -224,6 +328,9 @@ func TestTextAreaSharedLifetime(t *testing.T) {
 		go func(copy TextArea) {
 			defer wg.Done()
 			for n := 0; n < 50; n++ {
+				_ = copy.SelectBytes(0, 2)
+				_ = copy.MoveTo(0, 1, true)
+				_, _ = copy.SelectedText()
 				_, err := copy.Text()
 				if err != nil && err != ErrTextAreaClosed {
 					t.Error(err)
@@ -239,6 +346,15 @@ func TestTextAreaSharedLifetime(t *testing.T) {
 	for _, closed := range []*TextArea{a, &alias, nil, {}} {
 		check(t, closed.Close())
 		if _, err := closed.State(); err != ErrTextAreaClosed {
+			t.Fatal(err)
+		}
+		if err := closed.SelectBytes(0, 0); err != ErrTextAreaClosed {
+			t.Fatal(err)
+		}
+		if err := closed.MoveTo(0, 0, false); err != ErrTextAreaClosed {
+			t.Fatal(err)
+		}
+		if _, err := closed.SelectedText(); err != ErrTextAreaClosed {
 			t.Fatal(err)
 		}
 		if _, err := closed.Paste(nil, false); err != ErrTextAreaClosed {

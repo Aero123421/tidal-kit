@@ -123,8 +123,32 @@ func (f *Field) Insert(text string) (FieldKind, error) {
 	return fieldKind(C.tidal_field_insert(st.ptr, p, n))
 }
 
+// SelectBytes sets the anchor and active cursor at UTF-8 byte offsets.
+// Either direction is valid. A nonempty range expands to whole display
+// glyphs. Equal offsets place the cursor at the glyph's left boundary.
+// An out-of-range offset or one inside a UTF-8 encoding returns ErrRange
+// without moving the cursor. A successful selection ends a drag and rejects
+// an unfinished paste. It does not clear a previous rejection.
+func (f *Field) SelectBytes(anchor, cursor int) error {
+	st, err := f.acquire()
+	if err != nil {
+		return err
+	}
+	defer st.mu.Unlock()
+	if !valid(anchor, cursor) || C.tidal_field_select(st.ptr, C.uint32_t(anchor), C.uint32_t(cursor)) != 1 {
+		return ErrRange
+	}
+	return nil
+}
+
 // Text returns a Go-owned copy of the current value.
-func (f *Field) Text() (string, error) {
+func (f *Field) Text() (string, error) { return f.readText(false) }
+
+// SelectedText copies the selected text in document order, or returns
+// an empty string if there is no selection.
+func (f *Field) SelectedText() (string, error) { return f.readText(true) }
+
+func (f *Field) readText(selected bool) (string, error) {
 	st, err := f.acquire()
 	if err != nil {
 		return "", err
@@ -133,7 +157,13 @@ func (f *Field) Text() (string, error) {
 	if st.buf == nil {
 		st.buf = make([]byte, st.limit)
 	}
-	n := C.tidal_field_text(st.ptr, (*C.uint8_t)(&st.buf[0]), C.uint32_t(st.limit))
+	out, capacity := (*C.uint8_t)(&st.buf[0]), C.uint32_t(st.limit)
+	var n C.uint32_t
+	if selected {
+		n = C.tidal_field_selected(st.ptr, out, capacity)
+	} else {
+		n = C.tidal_field_text(st.ptr, out, capacity)
+	}
 	if n > C.uint32_t(st.limit) || !utf8.Valid(st.buf[:n]) {
 		return "", ErrABI
 	}

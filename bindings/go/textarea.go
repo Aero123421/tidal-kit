@@ -96,14 +96,69 @@ func (a *TextArea) write(text string, insert bool) error {
 	return nil
 }
 
+// SelectBytes sets the anchor and active cursor at UTF-8 byte offsets.
+// Either direction is valid. A nonempty range expands to whole display
+// glyphs and CRLF pairs. Equal offsets snap left to a boundary. An offset
+// outside the document or inside a UTF-8 encoding returns ErrRange and
+// leaves the selection unchanged. Success ends any drag or unfinished paste.
+func (a *TextArea) SelectBytes(anchor, cursor int) error {
+	st, err := a.acquire()
+	if err != nil {
+		return err
+	}
+	defer st.mu.Unlock()
+	if !valid(anchor, cursor) || C.tidal_textarea_select(st.ptr, C.uint32_t(anchor), C.uint32_t(cursor)) != 1 {
+		return ErrRange
+	}
+	return nil
+}
+
+// MoveTo places the cursor at a zero-based document row and display column.
+// Set extend to keep the current anchor. A position inside a tab or wide
+// glyph snaps to its start. Large coordinates clamp to the last row and
+// the end of the chosen line. Negative coordinates return ErrRange.
+// Success ends any drag or unfinished paste.
+func (a *TextArea) MoveTo(row, column int, extend bool) error {
+	st, err := a.acquire()
+	if err != nil {
+		return err
+	}
+	defer st.mu.Unlock()
+	if row < 0 || column < 0 {
+		return ErrRange
+	}
+	coord := func(n int) C.uint32_t {
+		if uint64(n) > math.MaxUint32 {
+			return math.MaxUint32
+		}
+		return C.uint32_t(n)
+	}
+	if C.tidal_textarea_move_to(st.ptr, coord(row), coord(column), flag(extend)) != 1 {
+		return ErrABI
+	}
+	return nil
+}
+
 // Text returns a Go-owned copy, preserving tabs and line endings.
-func (a *TextArea) Text() (string, error) {
+func (a *TextArea) Text() (string, error) { return a.readText(false) }
+
+// SelectedText copies just the selection in document order, preserving
+// line endings. With no selection it returns an empty string.
+func (a *TextArea) SelectedText() (string, error) { return a.readText(true) }
+
+func (a *TextArea) readText(selected bool) (string, error) {
 	st, err := a.acquire()
 	if err != nil {
 		return "", err
 	}
 	defer st.mu.Unlock()
-	n := C.tidal_textarea_text(st.ptr, nil, 0)
+	read := func(out *C.uint8_t, capacity C.uint32_t) C.uint32_t {
+		if selected {
+			return C.tidal_textarea_selected(st.ptr, out, capacity)
+		}
+		return C.tidal_textarea_text(st.ptr, out, capacity)
+	}
+	n := read(nil, 0)
 	if n > MaxText {
 		return "", ErrABI
 	}
@@ -111,7 +166,7 @@ func (a *TextArea) Text() (string, error) {
 		return "", nil
 	}
 	buf := make([]byte, n)
-	if C.tidal_textarea_text(st.ptr, (*C.uint8_t)(unsafe.Pointer(&buf[0])), n) != n || !utf8.Valid(buf) {
+	if read((*C.uint8_t)(&buf[0]), n) != n || !utf8.Valid(buf) {
 		return "", ErrABI
 	}
 	return string(buf), nil
