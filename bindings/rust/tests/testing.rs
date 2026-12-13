@@ -253,3 +253,86 @@ fn ordinary_mouse_events_keep_integer_cells_and_forward_once() -> Result<()> {
     assert_eq!(Event::PasteEnd.mouse_position(Some(p)), None);
     Ok(())
 }
+
+#[test]
+fn synthetic_pixels_follow_the_native_wire_limits() -> Result<()> {
+    use tidal_kit::{Button, MouseKind, MouseOptions, MousePixelMode, MousePixels};
+
+    struct Pointer(usize);
+    impl App for Pointer {
+        fn mouse_options(&self) -> MouseOptions {
+            MouseOptions {
+                hover: true,
+                pixels: MousePixelMode::Auto,
+            }
+        }
+        fn mouse_event(&mut self, _: Event, pixels: Option<MousePixels>) -> Action {
+            self.0 += 1;
+            if pixels.is_some() {
+                Action::Redraw
+            } else {
+                Action::Quit
+            }
+        }
+        fn event(&mut self, _: Event) -> Action {
+            panic!("unexpected dispatch")
+        }
+        fn draw(&mut self, _: &mut Tidal) -> Result<()> {
+            Ok(())
+        }
+    }
+    let mouse = |x, y| Event::Mouse {
+        button: Button::None,
+        kind: MouseKind::Move,
+        x,
+        y,
+        mods: Modifiers::default(),
+    };
+    let options = Options {
+        mouse: true,
+        ..Default::default()
+    };
+    let mut app = Pointer(0);
+    let mut screen = TestScreen::new(&mut app, 4, 4, options)?;
+    screen.step(Duration::ZERO)?;
+    let invalid = Err(Error::InvalidMouseReport);
+    assert_eq!(screen.dispatch_mouse(Event::Focus(false), None), invalid);
+    for (event, x, y, w, h) in [
+        (mouse(0, 0), 0, 0, 0, 1),
+        (mouse(0, 0), 0, 0, 1, 0),
+        (mouse(2, 0), 65536, 0, 32768, 1),
+        (mouse(0, 2), 0, 65536, 1, 32768),
+        (mouse(0, 0), 0, 0, 65536, 1),
+        (mouse(0, 0), 0, 0, 1, 65536),
+        (mouse(0, 0), 8, 0, 8, 16),
+        (mouse(0, 0), 0, 16, 8, 16),
+    ] {
+        let sample = Some(MousePixels {
+            x,
+            y,
+            cell_width: w,
+            cell_height: h,
+        });
+        assert_eq!(screen.dispatch_mouse(event, sample), invalid);
+        assert_eq!(event.mouse_position(sample), event.mouse_position(None));
+    }
+    assert_eq!(screen.app().0, 0);
+    assert_eq!(screen.step(Duration::ZERO)?, None);
+    let max = Some(MousePixels {
+        x: 65535,
+        y: 65535,
+        cell_width: 65535,
+        cell_height: 65535,
+    });
+    assert_eq!(screen.dispatch_mouse(mouse(1, 1), max)?, Action::Redraw);
+    assert!(screen.step(Duration::ZERO)?.is_some());
+    assert_eq!(screen.dispatch_mouse(mouse(1, 1), None)?, Action::Quit);
+    assert_eq!(screen.dispatch_mouse(mouse(1, 1), max)?, Action::Quit);
+    assert_eq!(screen.app().0, 2);
+
+    let mut cells = Probe::default();
+    let mut ordinary = TestScreen::new(&mut cells, 4, 4, options)?;
+    assert_eq!(ordinary.dispatch_mouse(mouse(1, 1), max), invalid);
+    assert!(ordinary.app().events.is_empty());
+    Ok(())
+}

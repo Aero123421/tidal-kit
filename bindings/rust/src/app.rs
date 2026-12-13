@@ -143,7 +143,8 @@ pub trait App {
     /// Receives every [Event::Mouse] instead of [Self::event]. The default
     /// forwards it there unchanged. Use [Event::mouse_position] for fractional
     /// cells, or keep using the integer cell coordinates for ordinary widgets.
-    /// `pixels` is absent on cell reports, outside releases and in [crate::TestScreen].
+    /// `pixels` is absent on cell reports and outside releases. For synthetic
+    /// pixel input, see [crate::TestScreen::dispatch_mouse].
     fn mouse_event(&mut self, event: Event, _pixels: Option<MousePixels>) -> Action {
         self.event(event)
     }

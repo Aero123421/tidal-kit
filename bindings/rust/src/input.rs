@@ -49,13 +49,24 @@ pub enum MouseKind {
 }
 
 /// An absolute, zero-based pixel and the measured size of one terminal cell.
-/// Supplied to [crate::App::mouse_event] only for a confirmed pixel report.
+/// Native reports use 16-bit values, positive cell dimensions and coordinates
+/// within the cell named by the corresponding [Event::Mouse].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MousePixels {
     pub x: u32,
     pub y: u32,
     pub cell_width: u32,
     pub cell_height: u32,
+}
+
+impl MousePixels {
+    pub(super) fn matches(self, x: u32, y: u32) -> bool {
+        (self.x | self.y | self.cell_width | self.cell_height) <= u16::MAX as u32
+            && self.cell_width != 0
+            && self.cell_height != 0
+            && self.x / self.cell_width == x
+            && self.y / self.cell_height == y
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -82,13 +93,14 @@ pub enum Event {
 impl Event {
     /// Fractional cell coordinates at the center of the reported pixel.
     /// Pass the pixels from this event's [crate::App::mouse_event] callback.
-    /// Falls back to the center of the cell. Returns `None` for other events.
+    /// Absent, invalid or mismatched reports fall back to the cell center.
+    /// Returns `None` for other events.
     /// A release outside the window can lie beyond the grid.
     pub fn mouse_position(self, pixels: Option<MousePixels>) -> Option<(f64, f64)> {
         let Self::Mouse { x, y, .. } = self else {
             return None;
         };
-        if let Some(p) = pixels.filter(|p| p.cell_width != 0 && p.cell_height != 0) {
+        if let Some(p) = pixels.filter(|p| p.matches(x, y)) {
             return Some((
                 (f64::from(p.x) + 0.5) / f64::from(p.cell_width),
                 (f64::from(p.y) + 0.5) / f64::from(p.cell_height),

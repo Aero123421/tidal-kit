@@ -120,6 +120,7 @@ pub enum Error {
     Parser,
     TerminalUnavailable,
     InvalidTerminalOptions,
+    InvalidMouseReport,
     TerminalIo,
     Waker,
     InvalidInterval,
@@ -169,6 +170,7 @@ impl fmt::Display for Error {
             Self::Waker => "could not create or notify the application waker",
             Self::TerminalIo => "terminal I/O or restoration failed",
             Self::InvalidTerminalOptions => "unsupported terminal mode or invalid inline size",
+            Self::InvalidMouseReport => "invalid mouse event or incompatible pixel report",
             Self::TextArea => "text area operation failed (check text and byte limit)",
             Self::Field => "field operation failed (check single-line text and byte limit)",
             Self::InvalidFilter => {

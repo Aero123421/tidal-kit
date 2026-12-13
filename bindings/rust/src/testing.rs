@@ -1,6 +1,7 @@
 //! Manual turns for an App, using the native input parser and renderer.
 use super::{
-    check_size, Action, App, Cell, Event, FrameInfo, Key, Mode, Options, Parser, Result, Tidal,
+    check_size, Action, App, Cell, Error, Event, FrameInfo, Key, Mode, MousePixelMode, MousePixels,
+    Options, Parser, Result, Tidal,
 };
 use std::{rc::Rc, time::Duration};
 
@@ -9,6 +10,7 @@ use std::{rc::Rc, time::Duration};
 pub struct TestScreen<'a, A: App> {
     inline_rows: u32,
     physical_height: u32,
+    pixels_enabled: bool,
     parser: Parser,
     session: Session<'a, A>,
 }
@@ -47,7 +49,7 @@ impl<A: App> Session<'_, A> {
         }
     }
 
-    fn dispatch(&mut self, event: Event) -> Action {
+    fn dispatch(&mut self, event: Event, pixels: Option<MousePixels>) -> Action {
         if self.finished {
             return Action::Quit;
         }
@@ -71,7 +73,7 @@ impl<A: App> Session<'_, A> {
             _ => {}
         }
         let action = match event {
-            Event::Mouse { .. } => self.app.mouse_event(event, None),
+            Event::Mouse { .. } => self.app.mouse_event(event, pixels),
             _ => self.app.event(event),
         };
         self.accept(action);
@@ -99,12 +101,14 @@ impl<'a, A: App> TestScreen<'a, A> {
         options
             .terminal
             .validate_session(options.mouse, app.image_protocol())?;
-        app.mouse_options().flags(options.mouse)?;
+        let mouse = app.mouse_options();
+        mouse.flags(options.mouse)?;
         let inline_rows = u32::from(options.terminal.inline_rows);
         let interval = Duration::from_millis(options.tick_ms()?.into());
         Ok(Self {
             inline_rows,
             physical_height: height,
+            pixels_enabled: mouse.pixels != MousePixelMode::Off,
             session: Session {
                 quit_on_ctrl_c: app.quit_on_ctrl_c(),
                 app,
@@ -174,14 +178,33 @@ impl<'a, A: App> TestScreen<'a, A> {
 
     /// Send a normalized event. Ctrl+C follows [App::quit_on_ctrl_c].
     pub fn dispatch(&mut self, event: Event) -> Action {
-        self.session.dispatch(event)
+        self.session.dispatch(event, None)
+    }
+
+    /// Deliver a normalized mouse event with optional zero-based pixel data.
+    /// A report requires [App::mouse_options] to enable pixels on startup.
+    /// Its four values must fit in 16 bits, with positive cell dimensions
+    /// and coordinates in the event's cell. Invalid input returns
+    /// [Error::InvalidMouseReport] before any callback or state change.
+    /// Finished screens always return [Action::Quit].
+    pub fn dispatch_mouse(&mut self, event: Event, pixels: Option<MousePixels>) -> Result<Action> {
+        if self.finished() {
+            return Ok(Action::Quit);
+        }
+        let Event::Mouse { x, y, .. } = event else {
+            return Err(Error::InvalidMouseReport);
+        };
+        if pixels.is_some_and(|p| !self.pixels_enabled || !p.matches(x, y)) {
+            return Err(Error::InvalidMouseReport);
+        }
+        Ok(self.session.dispatch(event, pixels))
     }
 
     /// Decode a chunk of terminal input. Partial sequences survive across calls.
     pub fn feed(&mut self, bytes: &[u8]) {
         let session = &mut self.session;
         self.parser.feed(bytes, |event| {
-            session.dispatch(event);
+            session.dispatch(event, None);
         });
     }
 
@@ -189,7 +212,7 @@ impl<'a, A: App> TestScreen<'a, A> {
     pub fn timeout(&mut self) {
         let session = &mut self.session;
         self.parser.timeout(|event| {
-            session.dispatch(event);
+            session.dispatch(event, None);
         });
     }
 

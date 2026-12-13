@@ -253,24 +253,22 @@ fn hover_selects_the_nearest_reading() -> Result<()> {
         TestScreen::new(&mut app, 32, 8, Options::default()),
         Err(Error::InvalidTerminalOptions)
     ));
-    {
-        let mut screen = TestScreen::new(
-            &mut app,
-            32,
-            8,
-            Options {
-                mouse: true,
-                ..Default::default()
-            },
-        )?;
-        screen.step(Duration::ZERO)?;
-        screen.feed(b"\x1b[<35;18;2M");
-        assert!(screen.step(Duration::ZERO)?.is_some());
-        assert!(screen.snapshot()?.starts_with("14:00"));
-        // The same reading, the header and the footer need no new frame.
-        screen.feed(b"\x1b[<35;18;2M\x1b[<35;1;1M\x1b[<35;32;8M");
-        assert_eq!(screen.step(Duration::ZERO)?, None);
-    }
+    let mut screen = TestScreen::new(
+        &mut app,
+        32,
+        8,
+        Options {
+            mouse: true,
+            ..Default::default()
+        },
+    )?;
+    screen.step(Duration::ZERO)?;
+    screen.feed(b"\x1b[<35;18;2M");
+    assert!(screen.step(Duration::ZERO)?.is_some());
+    assert!(screen.snapshot()?.starts_with("14:00"));
+    // The same reading, the header and the footer need no new frame.
+    screen.feed(b"\x1b[<35;18;2M\x1b[<35;1;1M\x1b[<35;32;8M");
+    assert_eq!(screen.step(Duration::ZERO)?, None);
     // Two positions within the same terminal cell straddle the midpoint.
     let event = Event::Mouse {
         button: Button::None,
@@ -286,8 +284,9 @@ fn hover_selects_the_nearest_reading() -> Result<()> {
             cell_width: 8,
             cell_height: 16,
         };
-        assert_eq!(app.mouse_event(event, Some(pixels)), Action::Redraw);
-        assert_eq!(app.selected, index);
+        assert_eq!(screen.dispatch_mouse(event, Some(pixels))?, Action::Redraw);
+        assert_eq!(screen.app().selected, index);
+        assert!(screen.step(Duration::ZERO)?.is_some());
     }
     Ok(())
 }
