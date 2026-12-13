@@ -3,8 +3,8 @@ use tidal_kit::{
     FillRule::{EvenOdd, NonZero},
     ImageFit::*,
     ImageMode::*,
-    ImageOptions, Mode, PathCommand as P, PixelRect, PixelSurface, Rect, Sampling, Tidal,
-    Transform, VectorPath,
+    ImageOptions, Mode, PathCommand as P, PixelRect, PixelSurface, PixelTraceOptions, Rect,
+    Sampling, Tidal, Transform, VectorPath,
 };
 
 fn path_scene(out: &mut impl Write) -> Result<(), Box<dyn std::error::Error>> {
@@ -55,9 +55,58 @@ fn path_scene(out: &mut impl Write) -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
+fn trace_scene(out: &mut impl Write) -> Result<(), Box<dyn std::error::Error>> {
+    let sparse = [0., 7., f32::NAN, 4., f32::INFINITY, -2., 9.];
+    let mut dense = [1.; 97];
+    dense[6] = 7.;
+    dense[81] = 6.;
+    dense[96] = 0.;
+    dense[32..58].fill(f32::NAN);
+    let mut image = PixelSurface::new(36, 27)?;
+    let mut p = image.canvas();
+    p.clear(0x07101f)?;
+    let area = Rect::new(2, 1, 32, 11);
+    let extent = (0., 7.);
+    let invalid = PixelTraceOptions {
+        thickness: 17.,
+        ..Default::default()
+    };
+    assert!(p.trace(area, &sparse, extent, invalid).is_err());
+    let normal = PixelTraceOptions {
+        columns: 4,
+        ..Default::default()
+    };
+    let top = p.trace(area, &sparse, extent, normal)?;
+    let bottom = p.with_clip(PixelRect::new(2., 15., 25., 11.), |c| {
+        c.trace(
+            Rect::new(2, 15, 28, 11),
+            &dense,
+            extent,
+            PixelTraceOptions {
+                columns: 4,
+                thickness: 2.25,
+                color: 0xe68047,
+                alpha: 183,
+            },
+        )
+    })?;
+    for (lane, values) in [(top, &sparse[..]), (bottom, &dense[..])] {
+        for (i, &v) in values.iter().enumerate() {
+            let pt = match lane.point(i, v) {
+                Some((x, y)) => [(4. * x) as u8, (4. * y) as u8],
+                None => [255, 255],
+            };
+            out.write_all(&pt)?;
+        }
+    }
+    out.write_all(image.rgb())?;
+    Ok(())
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut out = io::stdout().lock();
     path_scene(&mut out)?;
+    trace_scene(&mut out)?;
     let mut image = PixelSurface::new(13, 7)?;
     let mut p = image.canvas();
     p.gradient(PixelRect::new(0., 0., 13., 7.), 0x123456, 0x341142, 255)?;

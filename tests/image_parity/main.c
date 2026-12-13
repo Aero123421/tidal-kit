@@ -2,6 +2,7 @@
 #include <fcntl.h>
 #include <io.h>
 #endif
+#include <math.h>
 #include <stdio.h>
 #include <tidal.h>
 #include <tidal_pixels.h>
@@ -64,11 +65,42 @@ static int path_scene(void) {
     return 0;
 }
 
+static int trace_scene(void) {
+    const float sparse[] = {0, 7, NAN, 4, INFINITY, -2, 9};
+    float dense[97];
+    for (int i = 0; i < 97; ++i) dense[i] = (i >= 32 && i < 58) ? NAN : 1;
+    dense[6] = 7;
+    dense[81] = 6;
+    dense[96] = 0;
+    const float *values[] = {sparse, dense};
+    const tidal_pixels_plot plots[] = {{2, 1, 32, 11, 4, 7, 0, 7}, {2, 15, 28, 11, 4, 97, 0, 7}};
+    tidal_pixels_ctx *p = tidal_pixels_create(36, 27);
+    CHECK(p && tidal_pixels_clear(p, 0x07101f));
+    CHECK(!tidal_pixels_trace(p, &plots[0], sparse, 17, 0x69e1e5, 255));
+    CHECK(tidal_pixels_trace(p, &plots[0], sparse, 1.75f, 0x69e1e5, 255));
+    CHECK(tidal_pixels_push_clip(p, 2, 15, 25, 11));
+    CHECK(tidal_pixels_trace(p, &plots[1], dense, 2.25f, 0xe68047, 183));
+    CHECK(tidal_pixels_pop_clip(p));
+    for (int lane = 0; lane < 2; ++lane) {
+        for (uint32_t i = 0; i < plots[lane].count; ++i) {
+            float pt[2] = {-1, -1};
+            uint32_t hit = tidal_pixels_trace_point(&plots[lane], i, values[lane][i], pt);
+            CHECK(hit == 1 || (hit == 0 && pt[0] == -1 && pt[1] == -1));
+            CHECK(putchar(hit ? (int)(4 * pt[0]) : 255) != EOF);
+            CHECK(putchar(hit ? (int)(4 * pt[1]) : 255) != EOF);
+        }
+    }
+    CHECK(fwrite(tidal_pixels_data(p), 36 * 27 * 3, 1, stdout) == 1);
+    tidal_pixels_destroy(p);
+    return 0;
+}
+
 int main(void) {
 #ifdef _WIN32
     CHECK(_setmode(_fileno(stdout), _O_BINARY) >= 0);
 #endif
     CHECK(path_scene() == 0);
+    CHECK(trace_scene() == 0);
     tidal_pixels_ctx *p = tidal_pixels_create(13, 7);
     CHECK(p);
     CHECK(tidal_pixels_gradient(p, 0, 0, 13, 7, 0, 0x123456, 0x341142, 255));

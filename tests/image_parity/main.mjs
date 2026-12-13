@@ -37,6 +37,9 @@ try {
   dest.destroy();
 }
 
+const { traceScene } = await import(process.argv[4]);
+process.stdout.write(await traceScene(readFileSync(process.argv[3])));
+
 p.resize(13, 7);
 p.gradient(0, 0, 13, 7, { top: 0x123456, bottom: 0x341142 })
   .clip(2, 1, 9, 5, c => {

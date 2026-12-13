@@ -1,6 +1,7 @@
 package main
 
 import (
+	"math"
 	"os"
 
 	t "github.com/Aero123421/tidal-kit/bindings/go/v2"
@@ -72,8 +73,51 @@ func pathScene() {
 	emit(dst.RGB())
 }
 
+func traceScene() {
+	nan := float32(math.NaN())
+	sparse := []float32{0, 7, nan, 4, float32(math.Inf(1)), -2, 9}
+	dense := make([]float32, 97)
+	for i := range dense {
+		dense[i] = 1
+		if i >= 32 && i < 58 {
+			dense[i] = nan
+		}
+	}
+	dense[6], dense[81], dense[96] = 7, 6, 0
+	p, err := t.NewPixelSurface(36, 27)
+	check(err)
+	defer p.Close()
+	check(p.Clear(0x07101f))
+	area, extent := t.Rect{2, 1, 32, 11}, t.TraceExtent{0, 7}
+	if _, err := p.Trace(area, sparse, extent, t.PixelTraceOptions{Thickness: 17}); err == nil {
+		panic("invalid stroke accepted")
+	}
+	top, err := p.Trace(area, sparse, extent, t.PixelTraceOptions{Columns: 4, Color: 0x69e1e5})
+	check(err)
+	var bottom t.PixelTrace
+	check(p.Clip(t.PixelRect{2, 15, 25, 11}, func() error {
+		alpha := uint8(183)
+		bottom, err = p.Trace(t.Rect{2, 15, 28, 11}, dense, extent,
+			t.PixelTraceOptions{Columns: 4, Thickness: 2.25, Color: 0xe68047, Alpha: &alpha})
+		return err
+	}))
+	var points []byte
+	for lane, plot := range []t.PixelTrace{top, bottom} {
+		for i, v := range [][]float32{sparse, dense}[lane] {
+			if x, y, ok := plot.Point(i, v); ok {
+				points = append(points, byte(4*x), byte(4*y))
+			} else {
+				points = append(points, 255, 255)
+			}
+		}
+	}
+	emit(points, nil)
+	emit(p.RGB())
+}
+
 func main() {
 	pathScene()
+	traceScene()
 	p, err := t.NewPixelSurface(13, 7)
 	check(err)
 	defer p.Close()

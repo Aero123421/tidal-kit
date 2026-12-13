@@ -1,4 +1,4 @@
-"""Compare paths, hit tests, raster drawing and 12 cell placements via public APIs.
+"""Compare paths, traces, hit tests, raster drawing and 12 cell placements via public APIs.
 
 Use --prefix zig-out or --prefix dist/linux-x64. With --static, C, C++, Rust and Go
 link archives. Python still loads shared libraries. No network or TTY required.
@@ -15,13 +15,15 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 CLIENTS = ROOT / "tests/image_parity"
 sys.path.insert(0, str(ROOT / "bindings/python"))
-from tidal import FillRule, ImageViewport, PathCommand as P, PixelSurface, Sampling, Tidal, Transform, VectorPath
+from tidal import (Brush, FillRule, ImageViewport, MouseEvent, MousePixel, PathCommand as P,
+                   PixelSurface, Sampling, Tidal, Transform, VectorPath)
 
 FITS = ("contain", "stretch", "cover")
 MODES = ("quadrants", "half", "mono", "auto")
 RGB_LEN = 13 * 7 * 3
 PATH_LEN = 48 * 32 * 3
 VIEW_LEN = 50 * 26 * 3
+TRACE_HASH = "c937f5ec68523fa9d8f8fe1a00db3650afc02d2c54e6e1fc8bcdd10a504282d8"
 VIEW_HASH = "616000cddaff8a4ce1f09e950e481f2d22b90935c6b8a4985d65cf853f64e0eb"
 PATH_HASH = "094569f334080fb6902f19cc2ab855c3368dbd0306baf267a2c2772b52e0436f"
 # Width, height, then even-odd, non-zero and stroke hit results.
@@ -56,10 +58,56 @@ def path_scene(library):
             return {"path metadata": meta, "path RGB": p.rgb(), "viewport RGB": dest.rgb()}
 
 
+def trace_scene(core, pixels):
+    # Sparse lane with an isolated point and a segment crossing the full extent.
+    # Dense lane with one-sample spikes, an interior gap and an outer clip.
+    sparse = [0, 7, float("nan"), 4, float("inf"), -2, 9]
+    dense = [1] * 97
+    dense[6], dense[81], dense[96] = 7, 6, 0
+    dense[32:58] = [float("nan")] * 26
+    points = bytearray()
+    with PixelSurface(36, 27, library=pixels) as p, Tidal(4, 1, library=core) as ui:
+        p.clear(0x07101f)
+        try:
+            p.trace(sparse, 2, 1, 32, 11, extent=(0, 7), thickness=17)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("Invalid stroke accepted")
+        top = p.trace(sparse, 2, 1, 32, 11, extent=(0, 7), columns=4)
+        with p.clip(2, 15, 25, 11):
+            bottom = p.trace(dense, 2, 15, 28, 11, extent=(0, 7), columns=4,
+                             thickness=2.25, color=0xe68047, alpha=183)
+
+        # A click at a projected point must select its source bucket, including
+        # the extra pixel belonging to the right half of an odd-width cell.
+        brush = Brush(library=core)
+        for values, lane, cell_w in ((sparse, top, 8), (dense, bottom, 7)):
+            plot = ui.trace(values, extent=(0, 7), brush=brush)
+            for i, value in enumerate(values):
+                point = lane.point(i, value)
+                if point is None:
+                    assert not 0 <= value <= 7
+                    points.extend((255, 255))
+                    continue
+                x, y = point
+                points.extend((int(4 * x), int(4 * y)))  # quarter-pixel coordinates
+                # Projection covers the whole lane, even outside the paint clip.
+                assert abs(y - (lane.area.y + 0.5 + (7 - value) * 10 / 7)) < 1e-5
+                pixel = MousePixel(int(x) - lane.area.x, int(y) - lane.area.y, cell_w, 11)
+                for kind in ("press", "release"):
+                    brush.handle(MouseEvent("left", kind, pixel.x // cell_w, 0, pixel=pixel))
+                dot, _ = plot.dot(i, value)
+                assert brush.range == plot.dot_at(dot, 0)
+                assert brush.range.first <= i < brush.range.end
+        return {"trace points": bytes(points), "trace RGB": p.rgb()}
+
+
 def python_client(lib):
     suffix = ".dylib" if sys.platform == "darwin" else ".so"
     pixels = lib / ("libtidal_pixels" + suffix)
     result = path_scene(pixels)
+    result.update(trace_scene(lib / ("libtidal" + suffix), pixels))
     with PixelSurface(13, 7, library=pixels) as p:
         p.gradient(0, 0, 13, 7, 0x123456, 0x341142)
         with p.clip(2, 1, 9, 5):
@@ -87,7 +135,7 @@ def python_client(lib):
     return result
 
 
-def clients(prefix, static, work):
+def clients(prefix, static, work, typescript):
     lib = prefix / "lib"
     env = dict(os.environ, CGO_ENABLED="1", GOTOOLCHAIN="local", GOPROXY="off",
                GOWORK="off", GOENV="off", GOSUMDB="off", TIDAL_LIB_DIR=str(lib),
@@ -101,7 +149,7 @@ def clients(prefix, static, work):
     def run(*args, cwd=ROOT):
         return subprocess.check_output(args, cwd=cwd, env=env, stdin=subprocess.DEVNULL, timeout=180)
 
-    run("zig", "build-exe", "--dep", "tidal", f"-Mroot={CLIENTS}/main.zig",
+    run("zig", "build-exe", "-j1", "--dep", "tidal", f"-Mroot={CLIENTS}/main.zig",
         "-Mtidal=src/root.zig", f"-femit-bin={work}/zig-client")
     yield "Zig", run(work / "zig-client")
 
@@ -116,7 +164,22 @@ def clients(prefix, static, work):
     core = lib / "tidal.wasm"
     if not core.exists():
         core = ROOT / "bindings/js/tidal.wasm"
-    yield "JS/Wasm", run("node", CLIENTS / "main.mjs", core, lib / "pixel.wasm")
+    # The trace fixture runs as plain JavaScript and also as strict TypeScript.
+    (work / "node_modules").mkdir()
+    (work / "node_modules/tidal-kit").symlink_to(ROOT / "bindings/js", target_is_directory=True)
+    shutil.copyfile(CLIENTS / "trace.mts", work / "trace.mjs")
+    js = ("node", CLIENTS / "main.mjs", core, lib / "pixel.wasm")
+    yield "JS/Wasm", run(*js, (work / "trace.mjs").as_uri())
+    if typescript:
+        tsc = (shutil.which(os.environ.get("TSC", "tsc"))
+               or ROOT / "bindings/react/node_modules/.bin/tsc")
+        if not Path(tsc).is_file():
+            raise SystemExit("TypeScript compiler not found. Set TSC to the path to tsc.")
+        shutil.copyfile(CLIENTS / "trace.mts", work / "trace.mts")
+        subprocess.run([Path(tsc).resolve(), "trace.mts", "--strict", "--module", "NodeNext",
+                        "--target", "ES2022", "--outDir", "compiled"], cwd=work, env=env,
+                       check=True, timeout=180)
+        yield "TypeScript/Wasm", run(*js, (work / "compiled/trace.mjs").as_uri())
 
     # Isolate the bindings from any other SDK libraries in the checkout.
     (work / "zig-out").symlink_to(prefix, target_is_directory=True)
@@ -142,11 +205,13 @@ tidal-kit = { path = "tidal", features = ["pixels"] }
 
 def compare(name, data, expected):
     # Fixed-length binary records precede the NUL-terminated text and ANSI.
-    header = len(PATH_META)
-    end = header + PATH_LEN
-    view = end + VIEW_LEN
-    records = [data[:header], data[header:end], data[end:view], data[view:view + RGB_LEN],
-               *data[view + RGB_LEN:].split(b"\0")]
+    records = []
+    offset = 0
+    for label in ("path metadata", "path RGB", "viewport RGB", "trace points", "trace RGB", "RGB"):
+        end = offset + len(expected[label])
+        records.append(data[offset:end])
+        offset = end
+    records.extend(data[offset:].split(b"\0"))
     if len(records) != len(expected) + 1 or records.pop():
         raise AssertionError(f"{name} malformed output ({len(data)} bytes)")
     for (label, want), got in zip(expected.items(), records):
@@ -161,6 +226,7 @@ def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--prefix", type=Path, default=ROOT / "zig-out")
     cli.add_argument("--static", action="store_true")
+    cli.add_argument("--typescript", action="store_true", help="also run strict tsc on the trace client")
     args = cli.parse_args()
     prefix = args.prefix.resolve()
     expected = python_client(prefix / "lib")
@@ -173,6 +239,9 @@ def main():
     view = expected["viewport RGB"]
     if len(view) != VIEW_LEN or sha256(view).hexdigest() != VIEW_HASH:
         raise AssertionError(f"Python viewport RGB: {len(view)} bytes, SHA-256 {sha256(view).hexdigest()}")
+    trace = expected["trace RGB"]
+    if len(trace) != 36 * 27 * 3 or sha256(trace).hexdigest() != TRACE_HASH:
+        raise AssertionError(f"Python trace RGB: {len(trace)} bytes, SHA-256 {sha256(trace).hexdigest()}")
     # Catch shared regressions, including an accidental no-op or ignored fit.
     rgb = expected["RGB"]
     assert len(rgb) == RGB_LEN and rgb[:3] == b"\x12\x34\x56" and rgb[36:39] == b"\xff\0\x99"
@@ -189,11 +258,12 @@ def main():
             ansi = expected[f"{fit}/{mode} ANSI"]
             assert ansi.startswith(b"\x1b[") and b"\x1b_G" not in ansi
     with tempfile.TemporaryDirectory(prefix="tidal-parity-") as tmp:
-        for name, data in clients(prefix, args.static, Path(tmp)):
+        for name, data in clients(prefix, args.static, Path(tmp), args.typescript):
             compare(name, data, expected)
-    print(f"PASS Zig, C, C++, JS/Wasm, Python, Go and Rust ({'static' if args.static else 'shared'}): "
+    wasm = "JS + strict TS" if args.typescript else "JS"
+    print(f"PASS Zig, C, C++, {wasm}/Wasm, Python, Go and Rust ({'static' if args.static else 'shared'}): "
           f"48x32 paths ({PATH_LEN:,} RGB bytes), fills and stroke hits, {VIEW_LEN:,} viewport bytes, "
-          "raster RGB, 12 snapshots, ANSI and idle redraws")
+          "trace points, brush hits, trace and raster RGB, 12 snapshots, ANSI and idle redraws")
 
 
 if __name__ == "__main__":

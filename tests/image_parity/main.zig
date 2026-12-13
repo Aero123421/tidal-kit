@@ -51,9 +51,39 @@ fn pathScene(out: anytype) !void {
     try out.writeAll(&bytes);
 }
 
+fn traceScene(out: anytype) !void {
+    const nan = std.math.nan(f32);
+    const sparse = [_]f32{ 0, 7, nan, 4, std.math.inf(f32), -2, 9 };
+    var dense = [_]f32{1} ** 97;
+    dense[6] = 7;
+    dense[81] = 6;
+    dense[96] = 0;
+    @memset(dense[32..58], nan);
+    var rgb: [36 * 27 * 3]u8 = undefined;
+    const p = (try t.raster.Surface.init(36, 27, &rgb)).canvas();
+    p.clear(0x07101f);
+    const extent = t.trace.Extent{ .min = 0, .max = 7 };
+    const top = try t.trace.Raster.init(.{ .x = 2, .y = 1, .w = 32, .h = 11 }, sparse.len, extent, 4);
+    try std.testing.expectError(error.InvalidStroke, top.draw(p, &sparse, .{ .thickness = 17 }));
+    try top.draw(p, &sparse, .{});
+    const bottom = try t.trace.Raster.init(.{ .x = 2, .y = 15, .w = 28, .h = 11 }, dense.len, extent, 4);
+    const clip = p.clip(.{ .x = 2, .y = 15, .w = 25, .h = 11 });
+    try bottom.draw(clip, &dense, .{ .thickness = 2.25, .color = 0xe68047, .alpha = 183 });
+    for ([_]t.trace.Raster{ top, bottom }, [_][]const f32{ &sparse, &dense }) |lane, values| {
+        for (values, 0..) |v, i| {
+            if (lane.point(i, v)) |pt| {
+                try out.writeByte(@intFromFloat(4 * pt.x));
+                try out.writeByte(@intFromFloat(4 * pt.y));
+            } else try out.writeAll(&.{ 255, 255 });
+        }
+    }
+    try out.writeAll(&rgb);
+}
+
 pub fn main() !void {
     const out = std.io.getStdOut().writer();
     try pathScene(out);
+    try traceScene(out);
     var rgb = [_]u8{0} ** (13 * 7 * 3);
     const surface = try t.raster.Surface.init(13, 7, &rgb);
     const p = surface.canvas();
