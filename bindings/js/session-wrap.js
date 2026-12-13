@@ -62,7 +62,7 @@ function wrapSameStyles(a, b, until) {
   return false;
 }
 
-function wrapLine(ui, rows, widths, capacity, gutter, line, styles, start, base) {
+function wrapLine(ui, add, widths, capacity, gutter, line, styles, start, base) {
   const text = line.spans.length === 1 ? line.spans[0].text : line.spans.map(s => s.text).join("");
   const field = gutter / 2 - 1;
   const numbers = gutter && !start
@@ -72,8 +72,7 @@ function wrapLine(ui, rows, widths, capacity, gutter, line, styles, start, base)
     spans: [], used: 0,
   });
   let row = next(start);
-  rows.push(row);
-  if (rows.length > wrapLimit || !text.length) return;
+  if (!add(row) || !text.length) return;
 
   const tail = text.slice(start);
   if (styles.length === 1) {
@@ -93,8 +92,7 @@ function wrapLine(ui, rows, widths, capacity, gutter, line, styles, start, base)
         row.used = end - start;
         if (end === text.length) return;
         start = end;
-        rows.push(row = next(start));
-        if (rows.length > wrapLimit) return;
+        if (!add(row = next(start))) return;
       }
     }
   }
@@ -117,8 +115,7 @@ function wrapLine(ui, rows, widths, capacity, gutter, line, styles, start, base)
     }
     if (row.used && row.used + n > capacity) {
       flush();
-      rows.push(row = next(index));
-      if (rows.length > wrapLimit) return;
+      if (!add(row = next(index))) return;
     }
     if (index >= styles[run].end) {
       flush();
@@ -140,6 +137,104 @@ function wrapLine(ui, rows, widths, capacity, gutter, line, styles, start, base)
   flush();
 }
 
+// Beyond the styled-row budget keep one UTF-16 offset per display row
+// (at most one per input code unit plus the final empty line) and a parser
+// checkpoint every 128 rows. Only the requested window needs styled spans.
+class IndexedBody {
+  constructor(ui, entry, w, gutter, mode, old) {
+    this.entry = entry;
+    this.w = w;
+    this.gutter = gutter;
+    this.mode = mode;
+    const text = entry.text;
+    const capacity = w - gutter;
+    const starts = this.starts = new Uint32Array(text.length + 1);
+    // The final logical line is provisional. Re-read it after an append,
+    // including Markdown delimiters, hunk state and any changed graphemes.
+    let { offset = 0, state, row = 0, blocks = 0 } = old?.tail ?? {};
+    // Soft breaks are independent of inline styles. Replay the final two
+    // rows of a long provisional line in case its last grapheme changes.
+    const keep = old && old.total > row + 2 ? old.total - 2 : row;
+    if (old) starts.set(old.starts.subarray(0, keep));
+    const checkpoints = this.checkpoints = old ? old.checkpoints.slice(0, blocks) : [];
+    const widths = new Map();
+    const index = line => { starts[row++] = offset + line.offset; return true; };
+    for (;;) {
+      const end = text.indexOf("\n", offset);
+      const value = text.slice(offset, end < 0 ? text.length : end);
+      if (end < 0) this.tail = { offset, state, row, blocks: checkpoints.length };
+      if (!checkpoints.length || row - checkpoints.at(-1).row >= 128)
+        checkpoints.push({ row, offset, state });
+      const from = keep > row ? old.starts[keep] - offset : 0;
+      if (from) row = keep;
+      const line = mode === "text" || (!value && !state?.hunk) ? undefined : formatLine(value, state, mode);
+      if (value.length * 2 <= capacity || /^[ -~\t]*$/.test(value)) {
+        // At most two cells per UTF-16 unit. Printable ASCII and tabs
+        // (expanded to one space here) can be indexed arithmetically.
+        starts[row++] = offset + from;
+        for (let i = from + capacity; i < value.length; i += capacity) starts[row++] = offset + i;
+      } else {
+        const formatted = line ?? formatLine(value, state, mode);
+        wrapLine(ui, index, widths, capacity, gutter, formatted, wrapStyles(formatted), from, 0);
+      }
+      if (end < 0) break;
+      state = line?.state ?? state;
+      offset = end + 1;
+    }
+    this.total = row;
+  }
+
+  // Search positions are NFC/lowercase UTF-16 offsets. Terminal rows break
+  // at graphemes, so normalizing a prefix preserves the boundary length.
+  normalized(row) {
+    return this.entry.text.slice(0, this.starts[row]).normalize("NFC").toLowerCase().length;
+  }
+  locate(offset) {
+    let lo = 0, hi = this.total;
+    while (hi - lo > 1) {
+      const mid = (lo + hi) >>> 1;
+      if (this.normalized(mid) <= offset) lo = mid;
+      else hi = mid;
+    }
+    return lo;
+  }
+
+  window(ui, first, count) {
+    const old = this.page;
+    if (old && first >= old.start && first + count <= old.start + old.rows.length) return old;
+    const start = Math.max(0, first - Math.min(16, wrapLimit - count));
+    const limit = Math.min(wrapLimit, Math.max(64, first + count - start));
+    const rows = [], widths = new Map(), text = this.entry.text;
+    const add = line => rows.push(line) <= limit;
+    let { offset, state } = this.checkpoints.findLast(item => item.row <= start);
+    while (rows.length < limit) {
+      const end = text.indexOf("\n", offset);
+      const line = formatLine(text.slice(offset, end < 0 ? text.length : end), state, this.mode);
+      if (end < 0 || end >= this.starts[start]) {
+        const from = Math.max(0, this.starts[start] - offset);
+        wrapLine(ui, add, widths, this.w - this.gutter, this.gutter, line, wrapStyles(line), from, 0);
+      }
+      if (end < 0) break;
+      state = line.state;
+      offset = end + 1;
+    }
+    if (rows.length > limit) rows.pop();
+    return this.page = { start, rows, index: this };
+  }
+}
+
+// Skip building 4096 disposable styled rows for large logs.
+function exceedsBudget(text, capacity) {
+  if (text.length < wrapLimit) return false;
+  if (text.length > wrapLimit * capacity && /^[ -~\t]+$/.test(text)) return true;
+  let end = -1;
+  for (let i = 0; i < wrapLimit; i++) {
+    end = text.indexOf("\n", end + 1);
+    if (end < 0) return false;
+  }
+  return true;
+}
+
 export function wrap(ui, entry, w, old) {
   if (!Number.isInteger(w) || w < 1) throw new RangeError("Expected a positive wrap width");
   const { text, kind } = entry;
@@ -147,14 +242,19 @@ export function wrap(ui, entry, w, old) {
   const gutter = mode === "diff" && w >= 34 ? wrapGutter(text) : 0;
   const reuse = old && old.w === w && old.gutter === gutter && old.entry.seq === entry.seq &&
     old.entry.kind === kind && old.entry.omittedBytes === entry.omittedBytes && text.startsWith(old.entry.text);
-  // With no mutable tail in view, appending cannot change the omitted rows.
-  if (reuse && (text.length === old.entry.text.length || !old.tail))
-    return { entry, w, gutter, rows: old.rows, tail: old.tail, truncated: old.truncated };
+  if (reuse && old instanceof IndexedBody) {
+    const body = new IndexedBody(ui, entry, w, gutter, mode, old);
+    return body.total > wrapLimit ? body : wrap(ui, entry, w);
+  }
+  if (!reuse && exceedsBudget(text, w - gutter)) return new IndexedBody(ui, entry, w, gutter, mode);
+  if (reuse && text.length === old.entry.text.length)
+    return { entry, w, gutter, rows: old.rows, tail: old.tail };
 
   const resume = reuse ? old.tail : undefined;
   let offset = resume?.offset ?? 0, state = resume?.state, tail;
   const rows = resume ? old.rows.slice(0, resume.index) : [];
   const widths = new Map();
+  const add = line => rows.push(line) <= wrapLimit;
   while (true) {
     const end = text.indexOf("\n", offset === resume?.offset ? old.entry.text.length : offset);
     // Replay two rows: the last grapheme can change width on append,
@@ -172,18 +272,9 @@ export function wrap(ui, entry, w, old) {
       for (let i = resume.index; i < keep; i++) rows.push(old.rows[i]);
       start = boundary - base;
     }
-    wrapLine(ui, rows, widths, w - gutter, gutter, line, styles, start, base);
-    if (rows.length > wrapLimit) {
-      const first = rows[wrapLimit - 1].first;
-      rows.length = wrapLimit - 1;
-      rows.push({ kind: "meta", first, omitted: true, gutter: "",
-        spans: [{ text: "…  Split this entry to see more", kind: "meta" }] });
-      // A provisional line crossing the cap can still change on append.
-      // Otherwise the omitted region starts after a fixed prefix.
-      if (end >= 0 || tail.index >= wrapLimit) tail = undefined;
-      return { entry, w, gutter, rows, tail, truncated: true };
-    }
-    if (end < 0) return { entry, w, gutter, rows, tail, truncated: false };
+    wrapLine(ui, add, widths, w - gutter, gutter, line, styles, start, base);
+    if (rows.length > wrapLimit) return new IndexedBody(ui, entry, w, gutter, mode);
+    if (end < 0) return { entry, w, gutter, rows, tail };
     offset = end + 1;
     state = line.state;
   }

@@ -426,7 +426,7 @@ test("a search hit across a soft wrap scrolls to the matching lines", async t =>
   assert.match(frame(ui, view), /あ{13}東 +京/);
 });
 
-test("all 4096 rows fit exactly and overflow is signaled only on the next row", async t => {
+test("live tail follows a delta past the 4096-row layout budget", async t => {
   const ui = await screen(t);
   const view = new SessionView();
   view.transcript.push({ id: "log", text: "a\n".repeat(4095) + "最終行" });
@@ -434,7 +434,7 @@ test("all 4096 rows fit exactly and overflow is signaled only on the next row", 
   assert.match(exact, /最終行/);
   assert.doesNotMatch(exact, /Split this entry/);
   view.transcript.push({ id: "log", delta: "\n追加" });
-  assert.match(frame(ui, view), /Split this entry/);
+  assert.match(frame(ui, view), /4097.*最終行.*追加/);
 });
 
 test("a final delta retains the diagnostic, state and exact omission count on a small screen", async t => {
@@ -582,12 +582,12 @@ test("search advances by normalized occurrence, across entries, on resize and in
   assert.ok(view.following);
 });
 
-test("a source match beyond the row cap is identified at the omission marker", async t => {
+test("a source match beyond the styled row budget is visible at its actual position", async t => {
   const ui = await screen(t);
   const view = new SessionView();
   view.transcript.push({ text: "x\n".repeat(4096) + "needle" });
   assert.ok(view.find("needle"));
-  assert.match(frame(ui, view), /Split this entry.*Match omitted +L4097 C1/);
+  assert.match(frame(ui, view), /needle.*L4097 C1/);
   assert.equal(view.find("Split this entry"), false);
 });
 
@@ -858,4 +858,53 @@ test("image callbacks cannot leave a stale action target or asynchronous work", 
   const chat = new SessionView(log, { deck, imageStatus() { log.push({ text: "another" }); } });
   assert.throws(() => chat.draw(ui), /changed during image drawing/);
   assert.equal(chat.imageCurrent, false);
+});
+
+test("one retained tool result supports Home, End, paging, search and copy at 5001 lines", async t => {
+  const ui = await screen(t, 34, 9);
+  const copies = [];
+  const view = new SessionView(undefined, { onCopy: s => copies.push(s) });
+  const log = view.transcript;
+  log.push({ id: "db", kind: "tool", state: "error", text: "opening\n" +
+    ".\n".repeat(4093) + "check A\na\nb\nc\nd\n" + ".\n".repeat(900) + "check B" });
+  assert.match(frame(ui, view), /check B/);
+  view.handle(key("home"));
+  assert.match(frame(ui, view), /opening/);
+  const final = log.push({ id: "db", delta: "\nFATAL database unavailable" });
+  assert.match(frame(ui, view), /opening/);
+  view.handle(key("end"));
+  assert.match(frame(ui, view), /error.*FATAL database unavailable/);
+  view.handle(char("y"));
+  assert.deepEqual(copies, [final.text]);
+  assert.ok(view.find("check"));
+  assert.match(frame(ui, view), /check A.*L4095 C1/);
+  view.handle(key("page_down"));
+  assert.match(frame(ui, view), /b +c +d/);
+  view.handle(key("page_up"));
+  assert.match(frame(ui, view), /check A/);
+  view.handle(char("n"));
+  assert.match(frame(ui, view), /check B.*L5000 C1/);
+  view.handle(char("p"));
+  assert.match(frame(ui, view), /check A.*L4095 C1/);
+  assert.ok(view.find("fatal"));
+  assert.match(frame(ui, view), /FATAL database unavailable.*L5001 C1/);
+});
+
+test("a normalized match spans the old cutoff on a single long line and survives reflow", async t => {
+  const ui = await screen(t, 34, 9);
+  const log = new Transcript({ maxEntryBytes: 256 * 1024 });
+  const view = new SessionView(log);
+  log.push({ kind: "tool", state: "error", text: "か\u3099" + "x".repeat(4096 * 28 - 4) +
+    "東京" + "x".repeat(3500) + "END" });
+  assert.match(frame(ui, view), /END/);
+  assert.ok(view.find("東京"));
+  assert.match(frame(ui, view), /東 +京.*L1 C114686/);
+  assert.equal(ui.cellAt(4, 4).bg, 0xffdd88);
+  assert.equal(ui.cellAt(4, 5).bg, 0xffdd88);
+  ui.resize(110, 20);
+  assert.match(frame(ui, view), /東京.*L1 C114686/);
+  ui.resize(34, 9);
+  assert.match(frame(ui, view), /東 +京.*L1 C114686/);
+  view.handle(key("end"));
+  assert.match(frame(ui, view), /END/);
 });

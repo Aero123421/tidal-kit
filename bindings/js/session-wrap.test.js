@@ -114,18 +114,18 @@ test("cache invalidates on revised source, kind, width and rolling prefix", asyn
   }
 });
 
-test("the row limit distinguishes a hidden soft wrap from a new logical line", async t => {
+test("indexed pages distinguish a soft wrap from a new logical line", async t => {
   const ui = await screen(t);
   for (const [text, more, first] of [["日".repeat(4096), "字", false],
     ["a\n".repeat(4095) + "a", "\nb", true], ["a".repeat(8192), "b", false]]) {
     const exact = wrap(ui, entry(text), 2);
     assert.equal(exact.rows.length, 4096);
-    assert.equal(exact.truncated, false);
     assert.equal(source(exact.rows), text);
     const extra = wrap(ui, entry(text + more), 2, exact);
-    assert.equal(extra.rows.length, 4096);
-    assert.ok(extra.truncated && extra.rows.at(-1).omitted);
-    assert.equal(extra.rows.at(-1).first, first);
+    assert.equal(extra.total, 4097);
+    const end = extra.window(ui, 4095, 2).rows.at(-1);
+    assert.equal(content(end), more.trim());
+    assert.equal(end.first, first);
   }
 });
 
@@ -153,17 +153,66 @@ test("appends remeasure the active tail, including after coalesced updates", asy
   }
 });
 
-test("a fixed overflow marker is reusable, while a pending final line can shrink back under the cap", async t => {
+test("indexed append replays a provisional line even when a grapheme shrinks it under the cap", async t => {
   const ui = await screen(t);
   const bulk = "a\n".repeat(4096);
-  const hidden = wrap(ui, entry(bulk + "x"), 3);
-  assert.equal(hidden.rows, wrap(ui, entry(bulk + "xy"), 3, hidden).rows);
+  const initial = wrap(ui, entry(bulk + "x"), 3);
+  const updated = wrap(ui, entry(bulk + "xy"), 3, initial);
+  assert.equal(content(updated.window(ui, 4096, 1).rows.at(-1)), "xy");
   for (const prefix of ["a\n".repeat(4095), "a".repeat(4095 * 3)]) {
     const old = wrap(ui, entry(prefix + "g👩‍"), 3);
-    assert.equal(old.truncated, true);
+    assert.equal(old.total, 4097);
     const value = entry(prefix + "g👩‍💻");
     const after = wrap(ui, value, 3, old);
-    assert.equal(after.truncated, false);
     assert.deepEqual(after.rows, wrap(ui, value, 3).rows);
   }
+});
+
+test("large entries keep one bounded page, row offsets and sparse parser state", async t => {
+  const ui = await screen(t);
+  const text = "\n".repeat(256 * 1024);
+  const body = wrap(ui, entry(text), 28);
+  assert.equal(body.total, text.length + 1);
+  assert.equal(body.starts.byteLength, 4 * body.total);
+  assert.ok(body.checkpoints.length <= Math.ceil(body.total / 128));
+  for (const row of [0, 4090, 4100, 51000, body.total - 20, 8000, 0]) {
+    const page = body.window(ui, row, 20);
+    assert.equal(page, body.page);
+    assert.ok(page.rows.length <= 64);
+    assert.equal(page, body.window(ui, row, 15));
+    assert.equal(source(page.rows.slice(row - page.start, row - page.start + 20)), "\n".repeat(19));
+  }
+});
+
+test("distant pages recover fenced code, links and both hunk counters", async t => {
+  const ui = await screen(t);
+  const markdown = wrap(ui, entry("```js\n" + "x\n".repeat(5000) +
+    "**verbatim**\n```\n[docs](https://example.org)", "message"), 40);
+  const last = markdown.window(ui, 5001, 3).rows.slice(-3);
+  assert.deepEqual(last.map(row => row.spans[0].kind), ["code", "fence", "link"]);
+  const diff = wrap(ui, entry("@@ -30,5001 +50,5001 @@\n" + " context\n".repeat(5000) +
+    "-old\n+new", "diff"), 40);
+  const [left, right] = diff.window(ui, 5001, 2).rows.slice(-2);
+  assert.equal(left.gutter.trim(), "5030");
+  assert.equal(right.gutter.trim(), "5050");
+  assert.equal(left.kind, "removed");
+  assert.equal(right.kind, "added");
+});
+
+test("an indexed Unicode line remeasures only its provisional tail on append", async t => {
+  const ui = await screen(t);
+  let text = Array.from({ length: 5200 }, (_, i) => String.fromCharCode(0x4e00 + i) + "か\u3099").join("") + "👩‍";
+  let body = wrap(ui, entry(text), 4);
+  const measure = ui.measure.bind(ui);
+  let calls = 0;
+  ui.measure = s => { calls++; return measure(s); };
+  for (const delta of ["💻", "!", "\nstart", " again"]) {
+    body = wrap(ui, entry(text += delta), 4, body);
+    assert.ok(body.window(ui, body.total - 10, 10).rows.length <= 64);
+  }
+  assert.ok(calls < 160, "measure calls " + calls);
+  const fresh = wrap(ui, entry(text), 4);
+  assert.deepEqual(body.starts, fresh.starts);
+  const last = body.window(ui, body.total - 10, 10);
+  assert.match(source(last.rows), /👩‍💻!\nstart again$/);
 });

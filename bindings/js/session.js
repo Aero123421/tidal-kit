@@ -42,23 +42,30 @@ function search(log, index, term, direction, previous) {
   }
 }
 
-// Keep source offsets for jumping across soft wraps. The generated omission
-// marker has no searchable text. Its row represents the rest of the source.
+const rowBudget = 4096;
+const rowCount = body => body.total ?? body.rows.length;
+const cacheCost = body => body.window ? rowBudget : body.rows.length;
+
+// For an indexed window include matches that cross either edge. All offsets
+// use the same normalized source as find(), regardless of the current page.
 function matches(body,term) {
   if (body.search===term) return body.hits;
   const {rows}=body, hits=new Set(), starts=[];
+  const base=body.index?.normalized(body.start) ?? 0;
   let source="";
   for (let i=0; i<rows.length; i++) {
     const row=rows[i];
     if (i && row.first!==false) source+="\n";
-    starts.push(source.length);
+    starts.push(base+source.length);
     if (!row.omitted) source+=normal(row.spans.map(span=>span.text).join(""));
     else if (row.omittedText) source+=normal(row.omittedText);
   }
   // Once a row is marked we only need to find matches that can reach
   // the next row, even for a dense run of overlapping occurrences.
+  const limit=base+source.length;
+  if (body.index) source=bodySource(body.index.entry);
   let row=0;
-  for (let p=source.indexOf(term); p>=0;) {
+  for (let p=source.indexOf(term,Math.max(0,base-term.length+1)); p>=0 && p<limit;) {
     while (starts[row+1]<=p) row++;
     while (row<rows.length && starts[row]<p+term.length) {
       if (!rows[row].omitted) hits.add(rows[row]);
@@ -418,11 +425,11 @@ export class SessionView {
     const old=this.#cache.get(e.seq);
     if (old && old.entry===e && old.w===w) return old;
     const value=wrap(ui,e,w,old);
-    if (old) { this.#cache.delete(e.seq); this.#rowCount-=old.rows.length; }
-    this.#cache.set(e.seq,value); this.#rowCount+=value.rows.length;
+    if (old) { this.#cache.delete(e.seq); this.#rowCount-=cacheCost(old); }
+    this.#cache.set(e.seq,value); this.#rowCount+=cacheCost(value);
     while(this.#cache.size>64 || this.#rowCount>8192) {
       const id=this.#cache.keys().next().value;
-      this.#rowCount-=this.#cache.get(id).rows.length;
+      this.#rowCount-=cacheCost(this.#cache.get(id));
       this.#cache.delete(id);
     }
     return value;
@@ -446,7 +453,7 @@ export class SessionView {
       const i=log.indexOf(seq);
       if (i<0) {
         this.#cache.delete(seq);
-        this.#rowCount-=cached.rows.length;
+        this.#rowCount-=cacheCost(cached);
       }
     }
     this.#compact=w<34 || h<9;
@@ -512,35 +519,42 @@ export class SessionView {
       const current=log.at(selected);
       painted={entry:current,anchor:this.#anchor,focus:this.#focus,live:this.#end,version:log.version};
       const first=this.#layout(ui,current,bodyWidth);
-      this.#bodyRows=room-1;
-      this.#lastPage=Math.max(0,first.rows.length-this.#bodyRows);
+      this.#bodyRows=Math.min(room-1,rowBudget);
+      this.#lastPage=Math.max(0,rowCount(first)-this.#bodyRows);
       const needle=normal(this.#term);
       const hit=this.#matchFor(current);
       if (hit) {
-        let row=0;
-        if (hit.offset>=0 && first.rows.length) {
-          matches(first,needle);
-          row=Math.max(0,first.starts.findLastIndex(p=>p<=hit.offset));
-        }
-        const omitted=hit.offset>=0 && (first.rows[row]?.omitted ||
-          (first.truncated && hit.offset+needle.length>first.starts.at(-1)));
-        position=(omitted ? "Match omitted   " : "")+hit.label+"   ";
-        if (hit.width!==bodyWidth || hit.height!==room) {
+        if (hit.width!==bodyWidth || hit.height!==room || hit.gutter!==first.gutter) {
+          let row=0;
+          hit.omitted=false;
+          if (hit.offset>=0 && rowCount(first)) {
+            if (first.window) {
+              row=first.locate(hit.offset);
+              const page=first.window(ui,row,1);
+              hit.omitted=page.rows[row-page.start]?.omitted;
+            } else {
+              matches(first,needle);
+              row=Math.max(0,first.starts.findLastIndex(p=>p<=hit.offset));
+              hit.omitted=first.rows[row]?.omitted;
+            }
+          }
           this.#page=Math.max(0,row-1);
           hit.width=bodyWidth;
           hit.height=room;
+          hit.gutter=first.gutter;
         }
+        position=(hit.omitted ? "Match omitted   " : "")+hit.label+"   ";
       } else if (this.#match) position="Match changed   ";
       this.#page=this.#end ? this.#lastPage : bounded(this.#page,0,this.#lastPage);
-      const count=Math.min(first.rows.length,this.#bodyRows);
+      const count=Math.min(rowCount(first),this.#bodyRows);
       const visible=[{i:selected,body:first,skip:this.#page,count}];
       let free=room-count-1;
       // A stable, page-sized neighborhood around the selection. No traversal
       // through rows preceding the first visible event.
       const before=(i,cap) => {
         const body=this.#layout(ui,log.at(i),bodyWidth);
-        const take=Math.min(body.rows.length,cap-2);
-        visible.unshift({i,body,skip:Math.max(0,body.rows.length-take),count:take});
+        const take=Math.min(rowCount(body),rowBudget,cap-2);
+        visible.unshift({i,body,skip:Math.max(0,rowCount(body)-take),count:take});
         free-=take+2;
       };
       let i=selected-1;
@@ -548,7 +562,7 @@ export class SessionView {
       while (i>=0 && free-reserve>=2) before(i--,free-reserve);
       for (let j=selected+1;j<log.length && free>=2;j++) {
         const body=this.#layout(ui,log.at(j),bodyWidth);
-        const take=Math.min(body.rows.length,free-2);
+        const take=Math.min(rowCount(body),rowBudget,free-2);
         visible.push({i:j,body,skip:0,count:take}); free-=take+2;
       }
       while (i>=0 && free>=2) before(i--,free);
@@ -562,7 +576,7 @@ export class SessionView {
         if(active) ui.fill(x,y+row,divider,1+v.count," ",{bg:base});
         const tint=e.state==="error"?t.removed:e.state==="running"?t.accent:e.kind==="tool"?t.added:t.code;
         const tag=e.state==="done" ? (e.kind==="diff" ? "diff" : e.kind==="tool"?"done":"") : e.state;
-        const page=v.count && v.body.rows.length>v.count ? (v.skip+1)+"–"+(v.skip+v.count)+" / "+v.body.rows.length : "";
+        const page=v.count && rowCount(v.body)>v.count ? (v.skip+1)+"–"+(v.skip+v.count)+" / "+rowCount(v.body) : "";
         const omitted=e.omittedBytes ? "truncated "+e.omittedBytes+" B" : "";
         let suffix=[tag,omitted,page].filter(Boolean).join("   ");
         if (suffix.length>divider-12 && (tag || omitted)) suffix=[tag,omitted].filter(Boolean).join("  ");
@@ -573,8 +587,10 @@ export class SessionView {
         if (e.title) print(end+2,row,e.title,t.ink,base,stop-end-3,1);
         if (suffix) print(stop,row,suffix,tint,base);
         row++;
-        for (const line of v.body.rows.slice(v.skip,v.skip+v.count)) {
-          const highlight=needle && matches(v.body,needle).has(line);
+        const body=v.body.window ? v.body.window(ui,v.skip,v.count) : v.body;
+        const from=v.skip-(body.start ?? 0);
+        for (const line of body.rows.slice(from,from+v.count)) {
+          const highlight=needle && matches(body,needle).has(line);
           const bg=highlight?t.mark:line.kind==="added"?t.addBg:line.kind==="removed"?t.delBg:base;
           if(bg!==base) fill(3,row,divider-4," ",t.ink,bg);
           let col=4;
