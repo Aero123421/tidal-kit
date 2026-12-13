@@ -95,8 +95,17 @@ pub const Picker = struct {
         return self.editor.text();
     }
 
+    /// Highlighted item for previews. Use confirmable() for a separate
+    /// submit button or shortcut, since the visible value can be stale.
     pub fn selected(self: *const Picker) ?usize {
         return if (self.count == 0) null else self.matches[self.selection.index];
+    }
+
+    /// The original item index that Enter would choose right now. Read at
+    /// activation time, even if a button was enabled in the previous draw.
+    pub fn confirmable(self: *const Picker) ?usize {
+        if (self.rejected or self.paste.active or self.stale_press) return null;
+        return self.selected();
     }
 
     fn filter(self: *Picker) void {
@@ -184,9 +193,8 @@ pub const Picker = struct {
         if (!k.mods.ctrl) switch (k.code) {
             .escape => return .cancelled,
             .enter => {
-                if (self.rejected or self.paste.active) return .rejected;
-                if (self.stale_press) return .ignored;
-                return .{ .chosen = self.selected() orelse return .ignored };
+                if (self.confirmable()) |i| return .{ .chosen = i };
+                return if (self.rejected or self.paste.active) .rejected else .ignored;
             },
             .up => return self.move(-1),
             .down => return self.move(1),
@@ -304,8 +312,10 @@ test "picker maps duplicate labels, keeps paste atomic, rejects stale hit region
     try t.expectEqual(3, p.selected().?);
     for ([_][]const u8{ "1234567", "xx", "\r", "\xff" }) |bad| {
         _ = p.handle(.paste_begin);
+        try t.expect(p.confirmable() == null);
         for (bad) |b| _ = p.handle(.{ .paste_byte = b });
         try t.expect(p.handle(.paste_end) == .rejected);
+        try t.expect(p.confirmable() == null);
         try t.expectEqualStrings("波 b", p.query());
         try t.expectEqual(3, p.selected().?);
     }
@@ -484,10 +494,11 @@ test "a stale press cannot confirm the first new match in a batch" {
         p.drawFocused(c, .{}, focused);
         try t.expect(feedPaste(&p, "café") == .changed);
         try t.expect(p.handle(click) == .ignored);
-        try t.expect(p.selected() == 2);
+        try t.expect(p.selected() == 2 and p.confirmable() == null);
         try t.expect(p.handle(enter) == .ignored);
         try t.expect(p.handle(enter) == .ignored and !p.rejected);
         p.drawFocused(c, .{}, focused);
+        try t.expectEqual(2, p.confirmable().?);
         try t.expectEqual(2, p.handle(enter).chosen);
         try t.expect(p.handle(click) == .changed);
         try t.expectEqual(5, p.handle(enter).chosen);

@@ -26,9 +26,18 @@ pub fn init(bytes: []u8) Field {
     return .{ .editor = widgets.Editor.init(bytes[0..n]), .paste = .{ .storage = bytes[n..] } };
 }
 
-/// Borrow the single-line UTF-8 until the next edit.
+/// Borrow the visible single-line UTF-8 until the next edit. Use
+/// submission() when accepting input from a button or shortcut.
 pub fn value(self: *const Field) []const u8 {
     return self.editor.text();
+}
+
+/// Borrow the value Enter would submit right now, including an empty
+/// string. A pending paste or unresolved rejection returns null. Checking
+/// does not interrupt a paste or clear an error. Apply app rules separately.
+pub fn submission(self: *const Field) ?[]const u8 {
+    if (self.paste.active or (self.rejected and self.editor.revision == self.rejected_revision)) return null;
+    return self.value();
 }
 
 /// Place the cursor at the end. A failed replacement preserves text, cursor
@@ -118,7 +127,7 @@ pub fn handle(self: *Field, event: input.Event) Result {
     // Existing view.Field callers can also edit through the public editor.
     if (self.editor.revision != self.rejected_revision) self.rejected = false;
     if (plain and key.code == .enter) {
-        if (self.paste.active or self.rejected) return self.reject();
+        if (self.submission() == null) return self.reject();
         return .submitted;
     }
     const revision = self.editor.revision;
@@ -211,6 +220,7 @@ test "failed input blocks stale submission until edit, cancel or reset" {
     try t.expectEqual(Result.submitted, f.handle(enter));
     try t.expectEqual(Result.rejected, try pasteText(&f, "\r"));
     try t.expect(f.editor.insert("x"));
+    try t.expectEqualStrings("海x", f.submission().?);
     try t.expectEqual(Result.submitted, f.handle(enter));
 }
 
@@ -304,4 +314,55 @@ test "host paste and explicit rejection share selection and submission rules" {
     try t.expectEqual(Result.edited, f.insert("1234"));
     try t.expectEqualStrings("a1234", f.value());
     try t.expectEqual(Result.submitted, f.handle(enter));
+}
+
+test "submission observes paste and recovery without changing the field" {
+    var buf: [8]u8 = undefined;
+    var f = init(&buf);
+    try t.expectEqualStrings("", f.submission().?);
+    try t.expect(f.set("old"));
+    _ = f.handle(.paste_begin);
+    _ = f.handle(.{ .paste_byte = '!' });
+    try t.expect(f.submission() == null);
+    try t.expectEqualStrings("old", f.value());
+    try t.expectEqual(Result.edited, f.handle(.paste_end));
+    try t.expectEqualStrings("old!", f.submission().?);
+    try t.expect(!f.set("overflow"));
+    try t.expect(f.submission() == null and f.rejected);
+    _ = f.handle(escape);
+    try t.expectEqualStrings("old!", f.submission().?);
+    try t.expectEqual(Result.rejected, f.insert("\n"));
+    try t.expect(f.submission() == null);
+    try t.expect(f.set("new"));
+    try t.expectEqualStrings("new", f.submission().?);
+}
+
+test "a shortcut on the previous form cannot submit a rejected or pending edit" {
+    const V = @import("view.zig").UI(enum { name, save });
+    var form = V{};
+    var buf: [8]u8 = undefined;
+    var model = .{ .name = init(&buf) };
+    try t.expect(model.name.set("old"));
+    var grid = try core.Grid.init(t.allocator, 24, 2);
+    defer grid.deinit();
+    form.draw(&model, grid.canvas(), V.column(.{}, &.{
+        V.field(.name, "Name"), V.button(.save, "Save").shortcut('s'),
+    }));
+    const save = input.Event{ .key = .{ .code = .char, .cp = 's', .mods = .{ .alt = true } } };
+    _ = form.handle(&model, .paste_begin);
+    _ = form.handle(&model, .{ .paste_byte = '!' });
+    try t.expect(form.handle(&model, save).activated == .save);
+    try t.expect(model.name.submission() == null);
+    try t.expect(form.handle(&model, .paste_end).rejected == .name);
+    try t.expect(form.handle(&model, enter).activated == .save);
+    try t.expect(model.name.submission() == null);
+    try t.expect(form.focus(.name));
+    try t.expect(form.handle(&model, typeChar('a')).changed == .name);
+    try t.expect(form.handle(&model, typeChar('b')).rejected == .name);
+    try t.expect(form.handle(&model, save).activated == .save);
+    try t.expect(model.name.submission() == null);
+    try t.expect(form.focus(.name));
+    _ = form.handle(&model, .{ .key = .{ .code = .backspace } });
+    try t.expect(form.handle(&model, save).activated == .save);
+    try t.expectEqualStrings("old", model.name.submission().?);
 }

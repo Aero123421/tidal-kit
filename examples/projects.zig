@@ -36,22 +36,25 @@ const Projects = struct {
 
     pub fn event(self: *Projects, ev: ui.input.Event) ui.app.Action {
         if (ev == .key and ev.key.code == .char and ev.key.cp == 'Q' and !ev.key.mods.alt and !ev.key.mods.ctrl) return .quit;
-        // Several inputs can arrive before the next draw.
-        if (self.screen.modalActive() != (self.reviewing != null)) return .redraw;
+        // During a transition, block events on the old controls. A tiny
+        // screen has no controls and still needs Escape to dismiss a review.
+        if (self.screen.focused() != null and self.screen.modalActive() != (self.reviewing != null)) return .redraw;
         const r = self.screen.handle(self, ev);
         if (self.reviewing) |index| {
             if (r.activated == .confirm) self.done[index] = !self.done[index];
-            if (r.cancelled or r.activated == .confirm or r.activated == .back) self.reviewing = null;
+            if (r.cancelled or r.activated == .confirm or r.activated == .back) {
+                self.reviewing = null;
+                return .redraw;
+            }
         } else if (r.cancelled) {
             if (self.search.query().len == 0) return .quit;
             self.search.reset();
             _ = self.screen.focus(.search);
             return .redraw;
         } else if (r.activated == .search or r.activated == .review) {
-            // The button may still be enabled in the previous frame. The
-            // retained selection is only a preview after a rejected paste.
-            if (!self.search.rejected and !self.search.paste.active)
-                self.reviewing = self.search.selected();
+            // The old button may still be enabled after a failed paste
+            // or a click on results that have just been filtered away.
+            self.reviewing = self.search.confirmable();
         }
         return r.action;
     }
@@ -136,8 +139,15 @@ const Projects = struct {
     }
 
     pub fn draw(self: *Projects, c: ui.Canvas, _: ui.app.Frame) void {
-        if (c.w < 30 or c.h < 9)
-            return self.screen.draw(self, c, V.paragraph("Resize to 30×14 for details. Q to quit.").accent());
+        if (c.w < 30 or c.h < 9) {
+            // Suspend interaction without losing the preferred focus or
+            // the modal's return target, particularly when Cancel is focused.
+            _ = self.screen.invalidate();
+            c.clear(ink.normal());
+            const hint = if (self.reviewing != null) "Esc cancels review. Resize to 30×14 for details." else "Resize to 30×14 for details. Q to quit.";
+            _ = ui.widgets.paragraph(c, hint, .{ .fg = ink.accent, .bg = ink.bg, .attrs = .{ .bold = true } });
+            return;
+        }
 
         const wide = c.w >= 60;
         const roomy = wide and c.h >= 17;
@@ -404,4 +414,59 @@ test "every project keeps its full next step and review action across layout cha
             model.search.reset();
         }
     }
+}
+
+test "Review and picker Enter both refuse a click on a previous result until redraw" {
+    const t = std.testing;
+    var storage: Storage = undefined;
+    var model = try init(&storage);
+    var screen = try ui.testing.init(t.allocator, &model, 80, 22, .{});
+    defer screen.deinit();
+    _ = screen.step(0);
+    const q = model.screen.bounds(.search).?;
+    screen.paste("invoic");
+    screen.click(q.x + 2, q.y + 2);
+    screen.feed("\r\t\r");
+    try t.expect(model.reviewing == null and model.search.selected() == 3);
+    try t.expect(model.screen.focused() == .review and model.search.confirmable() == null);
+    _ = screen.step(0);
+    _ = screen.press(.enter);
+    try t.expect(model.reviewing == 3);
+}
+
+test "a tiny window suspends review, preserves Cancel focus and still allows Escape" {
+    const t = std.testing;
+    var storage: Storage = undefined;
+    var model = try init(&storage);
+    var screen = try ui.testing.init(t.allocator, &model, 80, 22, .{});
+    defer screen.deinit();
+    _ = screen.step(0);
+    screen.feed("invoic\t\r");
+    _ = screen.step(0);
+    _ = screen.press(.tab);
+    try t.expect(model.screen.focused() == .back);
+    try screen.resize(20, 6);
+    _ = screen.step(0);
+    try screen.expectContains("Esc cancels review");
+    try t.expect(model.screen.focused() == null);
+    screen.feed("\r\t\r");
+    try t.expect(model.reviewing == 3 and !model.done[3]);
+    try screen.resize(80, 22);
+    _ = screen.step(0);
+    try t.expect(model.screen.focused() == .back);
+    try screen.resize(1, 1);
+    _ = screen.step(0);
+    _ = screen.press(.escape);
+    try t.expect(model.reviewing == null and !model.done[3]);
+    try screen.resize(80, 22);
+    _ = screen.step(0);
+    try t.expect(model.screen.focused() == .review and model.search.selected() == 3);
+    // Resize before even the first frame of a new modal.
+    _ = screen.press(.enter);
+    try screen.resize(20, 6);
+    _ = screen.step(0);
+    _ = screen.press(.escape);
+    _ = screen.step(0);
+    try screen.expectContains("Resize to 30×14");
+    try t.expect(model.reviewing == null and !model.done[3]);
 }

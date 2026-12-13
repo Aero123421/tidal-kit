@@ -45,12 +45,20 @@ const Form = struct {
     excited: bool = false,
     greeting: bool = false,
 
+    fn nameProblem(self: *const Form) ?[]const u8 {
+        const name = self.name.submission() orelse return "Check name (one line, 64 bytes max)";
+        if (std.mem.trim(u8, name, " ").len == 0) return "Enter a name";
+        return null;
+    }
+
     pub fn event(self: *Form, ev: ui.input.Event) ui.app.Action {
         const r = self.screen.handle(self, ev);
         if (r.cancelled) return .quit;
-        if (r.changed == .name) self.greeting = false;
-        if (r.activated == .greet or r.activated == .name)
-            self.greeting = self.name.value().len != 0;
+        if (r.changed == .name or r.rejected == .name) self.greeting = false;
+        if (r.activated == .greet or r.activated == .name) {
+            self.greeting = self.nameProblem() == null;
+            if (!self.greeting) _ = self.screen.focus(.name);
+        }
         return r.action;
     }
 
@@ -59,11 +67,13 @@ const Form = struct {
         const line = std.fmt.bufPrint(&buf, "Hello, {s}{s}", .{
             self.name.value(), if (self.excited) "!" else ".",
         }) catch unreachable;
+        const problem = self.nameProblem();
+        const status = if (self.greeting) line else "Tab to move, Esc to quit";
         self.screen.draw(self, c, V.panel("Greeting", &.{
             V.field(.name, "Your name"),
             V.checkbox(.excited, "Add an exclamation mark"),
-            V.button(.greet, "Greet  (Alt+g)").shortcut('g').disabled(self.name.value().len == 0),
-            V.text(if (self.greeting) line else "Tab to move, Esc to quit").accent(),
+            V.button(.greet, "Greet  (Alt+g)").shortcut('g').disabled(problem != null),
+            V.text(problem orelse status).accent(),
         }).padding(1, 0));
     }
 };
@@ -78,6 +88,12 @@ pub fn main() !void {
 ```
 
 The app owns all storage. `Field.init` splits the buffer between the editor and an atomic paste buffer, so this example accepts 64 UTF-8 bytes. If a field, text area, picker or the terminal itself loses focus mid-paste, the view discards the whole paste and reports the original ID in `r.rejected` at the end. A dedicated state struct or fields containing mutable pointers work too. Supply the same state to both calls.
+
+### Validate at submission time
+
+Use `field.value()` for a live preview. Use `field.submission()` when a button or shortcut accepts the form. It returns the UTF-8 text Enter would submit, or `null` during a paste or after a rejected edit. A successful edit, a successful `set`, or Escape handled by the field clears a rejection. Both methods borrow the text until the next edit. An empty string can be valid, so the example checks for a blank name separately.
+
+A disabled button gives feedback on the next draw. A paste and Alt+g can arrive in one batch while the previous button is still enabled. The handler checks the same rule again, focuses the invalid field and shows the reason on the status line. For several fields, check in form order and focus the first one that fails. A [scroll column](SCROLL-FORMS.md) reveals it on the next draw.
 
 For a multiline draft, add `.body` to the enum and `body: ui.TextArea` to the form. Initialize it with `.body = try ui.TextArea.init(allocator, "", 4096)` and call `defer form.body.deinit();` after constructing the form. Add `V.textArea(.body)` to the column to share the remaining height, or use `.fixed(4)` for four rows. Enter inserts a newline. Tab and Shift+Tab move focus. Read `form.body.text()` when the user activates a separate Save button. See [TextArea](TEXTAREA.md) for editing shortcuts and storage limits.
 
@@ -138,9 +154,9 @@ Tab and Shift+Tab cycle through visible, enabled controls in declaration order. 
 
 When a list or picker overflows at three or more columns, click the scrollbar above or below its thumb to move one page. Drag the thumb to scroll while keeping the selected item at the same screen row. Release anywhere to finish. If the track moves or resizes, the item count changes, the control loses focus, or keyboard input takes over, the view cancels the drag. These gestures move the selection. Only Enter confirms it. A one-row track has no drag travel, so use the wheel or keyboard. Custom controls can call `ui.widgets.Scrollbar.init(total, rows, first)` for the same optional geometry as `ui.widgets.scrollbar`. Its `top` and `thumb` are in rows, and `firstAt(top)` converts a dragged thumb position to the first visible item.
 
-`r.activated` identifies a submission or button action. Read a selection from `.index` or call `picker.selected()` for the original item index. `r.changed` identifies an edit, toggle or selection/navigation request, including navigation at an edge. `r.rejected` identifies rejected input such as an overflowing paste. `r.cancelled` reports Esc. Return `r.action` unless your app needs a redraw or quit of its own.
+`r.activated` identifies a submission or button action. Read a list or tab selection from `.index`. For a picker, call `picker.confirmable()` for the original item index at activation. `r.changed` identifies an edit, toggle or selection/navigation request, including navigation at an edge. `r.rejected` identifies rejected input such as an overflowing paste. `r.cancelled` reports Esc. Return `r.action` unless your app needs a redraw or quit of its own.
 
-A rejected paste leaves the previous selection visible. In [Projects](../examples/projects.zig), the Review button is disabled while `search.rejected` is set. The event handler also checks `search.rejected` and `search.paste.active` before opening the dialog. Check at activation time because Tab and Enter can arrive together before the next draw.
+Use `picker.selected()` for a preview. In [Projects](../examples/projects.zig), both picker Enter and the Review button use `search.confirmable()` before opening the dialog. It returns `null` when there is no match, a paste is pending, input was rejected, or the user clicked a result that filtering had already replaced. A stale click blocks confirmation until the new rows are drawn or the user edits the query or moves the selection.
 
 Use `form.screen.bounds(.greet)` to get a control’s absolute hit rectangle in terminal cells after drawing. It returns `null` for missing, disabled, zero-sized or modal-blocked controls and after invalidation or a failed draw. In a [headless test](TEST-SCREEN.md#zig), `try screen.clickId(&form.screen, .greet);` uses this geometry to click the center of the button after it becomes enabled.
 
