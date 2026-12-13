@@ -375,6 +375,21 @@ export class Tidal {
     return createPicker(this.#controlOwner("Picker"), labels, options);
   }
 
+  ease(progress, curve = Bezier.ease) {
+    const ptr = motionScratch(this);
+    const w = this.#wasm;
+    if (!w.tidal_ease) throw new Error("Easing requires a matching tidal.wasm");
+    new Uint8Array(w.memory.buffer, ptr, 32).set(curveBytes(curve));
+    if (!Number.isFinite(progress) || !w.tidal_ease(ptr, progress, ptr + 32))
+      throw new RangeError("Invalid easing progress");
+    return new DataView(w.memory.buffer, ptr + 32, 8).getFloat64(0, true);
+  }
+
+  transition(initial = 0) {
+    this.#open();
+    return new Transition(key, this, initial);
+  }
+
   slider(maximum, value = 0, page = 0) {
     this.#open();
     return new Slider(key, this, maximum, value, page);
@@ -1075,6 +1090,81 @@ function eventWords(event) {
     case "focus": return [3, 0, event.focused ? 1 : 0, 0, 0, 0];
     case "paste": return [4, 0, 0, 0, 0, 0];
     default: throw new TypeError("Unknown input event");
+  }
+}
+
+// Encode immutable controls once, without binding them to one Wasm instance.
+let curveBytes;
+export class Bezier {
+  #bytes = new Uint8Array(32);
+  static { curveBytes = curve => curve.#bytes; }
+
+  constructor(x1, y1, x2, y2) {
+    if (!Number.isFinite(x1) || x1 < 0 || x1 > 1 || !Number.isFinite(x2) || x2 < 0 || x2 > 1 ||
+        !Number.isFinite(y1) || Math.abs(y1) > 65536 || !Number.isFinite(y2) || Math.abs(y2) > 65536)
+      throw new RangeError("Invalid Bezier timing controls");
+    this.x1 = x1;
+    this.y1 = y1;
+    this.x2 = x2;
+    this.y2 = y2;
+    const data = new DataView(this.#bytes.buffer);
+    data.setFloat64(0, x1, true);
+    data.setFloat64(8, y1, true);
+    data.setFloat64(16, x2, true);
+    data.setFloat64(24, y2, true);
+    Object.freeze(this);
+  }
+
+  static linear = new Bezier(0, 0, 1, 1);
+  static ease = new Bezier(0.25, 0.1, 0.25, 1);
+  static easeIn = new Bezier(0.42, 0, 1, 1);
+  static easeOut = new Bezier(0, 0, 0.58, 1);
+  static easeInOut = new Bezier(0.42, 0, 0.58, 1);
+}
+Object.freeze(Bezier);
+
+// 64-byte state followed by a curve or sampled value. Align f64 storage.
+function motionScratch(ui) {
+  return Math.ceil(screenScratch(ui, 25) / 8) * 8;
+}
+
+export class Transition {
+  #screen;
+  #state = new Uint8Array(64);
+
+  constructor(token, ui, initial) {
+    if (token !== key) throw new TypeError("Use ui.transition(initial)");
+    const w = inputCore(ui);
+    if (!w?.tidal_transition_init || !w.tidal_transition_retarget || !w.tidal_transition_sample)
+      throw new Error("Transition requires a matching tidal.wasm");
+    const ptr = motionScratch(ui);
+    if (!Number.isFinite(initial) || !w.tidal_transition_init(ptr, initial))
+      throw new RangeError("Invalid initial transition value");
+    this.#screen = ui;
+    this.#state.set(new Uint8Array(w.memory.buffer, ptr, 64));
+  }
+
+  retarget(now, target, duration, curve = Bezier.ease) {
+    const ptr = motionScratch(this.#screen), w = inputCore(this.#screen);
+    const state = new Uint8Array(w.memory.buffer, ptr, 64);
+    state.set(this.#state);
+    new Uint8Array(w.memory.buffer, ptr + 64, 32).set(curveBytes(curve));
+    if (!Number.isFinite(now) || !Number.isFinite(target) || !Number.isFinite(duration) ||
+        !w.tidal_transition_retarget(ptr, now, target, duration, ptr + 64))
+      throw new RangeError("Invalid transition time, target or duration");
+    this.#state.set(state);
+  }
+
+  sample(now, reducedMotion = false) {
+    if (typeof reducedMotion !== "boolean") throw new TypeError("Expected boolean reducedMotion");
+    if (!Number.isFinite(now)) throw new RangeError("Invalid transition time");
+    const ptr = motionScratch(this.#screen), w = inputCore(this.#screen);
+    const state = new Uint8Array(w.memory.buffer, ptr, 64);
+    state.set(this.#state);
+    const active = w.tidal_transition_sample(ptr, now, reducedMotion, ptr + 64);
+    if (active !== 0 && active !== 1) throw new RangeError("Invalid transition time");
+    this.#state.set(state);
+    return { value: new DataView(w.memory.buffer, ptr + 64, 8).getFloat64(0, true), active: !!active };
   }
 }
 
