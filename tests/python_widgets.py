@@ -32,7 +32,7 @@ def setUpModule():
 class Snapshots(unittest.TestCase):
     def test_pipe_and_explicit_snapshot_agree(self):
         frames = []
-        for flags in ([], ["--snapshot"]):
+        for flags in ([], ["--snapshot"], ["--theme", "dusk"], ["--theme", "dark"], ["--theme", "light"]):
             result = subprocess.run([sys.executable, client, *flags, "--filter", "日本"],
                                     input=b"unused", capture_output=True, timeout=TIMEOUT,
                                     env=env, start_new_session=True, check=True)
@@ -41,7 +41,8 @@ class Snapshots(unittest.TestCase):
             self.assertIn("> 日本語 / Follow-up".encode(), result.stdout)
             self.assertNotIn(b"Meeting notes", result.stdout)
             frames.append(result.stdout)
-        self.assertEqual(*frames)
+        for frame in frames[1:]:
+            self.assertEqual(frame, frames[0])
 
     def test_interactive_requires_an_attached_terminal(self):
         for flags, status, error in ((["-i"], 1, b"exclusive TTY"),
@@ -116,6 +117,26 @@ assert trace == expected, (trace, expected)
         self.finish(b"\x03")
 
 
+class LightTheme(TerminalTest):
+    def test_filter_dialog_and_resize_warning(self):
+        self.resize(48, 6)
+        self.color = True
+        self.proc = subprocess.Popen([sys.executable, client, "--theme", "light"], cwd=self.cwd,
+                                     env=dict(env, NO_COLOR="", COLORTERM="truecolor"),
+                                     stdin=self.slave, stdout=self.slave, stderr=self.slave)
+        self.addCleanup(self.reap)
+        self.expect("38;2;48;24;74mFilter")
+        self.expect("Enter insert")
+        self.command(b"\r", "Completed:")
+        self.command(b"\t\r", "38;2;8;20;32;48;2;255;255;255mClear the entire draft?")
+        self.expect("1;7;38;2;0;23;86;48;2;255;255;255m > Keep editing")
+        self.expect("Esc return")
+        self.resize(16, 3)
+        self.expect("38;2;8;20;32;48;2;255;255;255mResize to 48 x 6")
+        self.finish(b"\x03")
+        self.assertNotIn(b"48;2;11;14;24m", self.output)
+
+
 class Composer(TerminalTest):
     def setUp(self):
         super().setUp()
@@ -156,6 +177,21 @@ class Composer(TerminalTest):
         self.command(b"\t\r", "> Keep editing")
         self.command(b"\t\r", "> Clear")
         self.assertEqual(self.result(b"\x13"), b"\n")
+
+    def test_dismiss_while_too_small_restores_clear(self):
+        self.resize(48, 6)
+        self.expect("Enter insert  Tab  Esc cancel")
+        self.command(b"\t\t\r", "> Keep editing")
+        self.expect("Tab select   Enter confirm   Esc return")
+        self.resize(16, 3)
+        self.expect("Resize to 48 x 6")
+        self.expect("Esc return")
+        os.write(self.master, b"\x1b")
+        self.expect("cancel")
+        self.resize(48, 6)
+        self.expect("Enter clear  Tab  Esc cancel")
+        self.expect("> Clear")
+        self.assertEqual(self.result(b"\x1b"), b"")
 
     def test_mouse_and_cancel(self):
         self.command(b"\033[<0;3;4M\033[<0;3;4m\r", "Decisions:")

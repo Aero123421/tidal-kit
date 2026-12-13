@@ -7,6 +7,7 @@ import unittest
 import zlib
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
+from dataclasses import astuple, replace
 from unittest.mock import patch
 
 import tidal
@@ -823,6 +824,64 @@ class TestFocus(unittest.TestCase):
                 scene.assert_snapshot("xab     \n  Done  ")
                 scene.feed(b"\033[Z\r")
                 self.assertTrue(scene.done)
+
+
+class TestTheme(unittest.TestCase):
+    def test_presets_preserve_default_and_positional_fields(self):
+        self.assertEqual(Theme(), Theme(0x0B0E18, 0xF2F1FC, 0x959FBC, 0x303A55, 0x69E1E5, 0x24223D))
+        self.assertEqual(astuple(Theme.DUSK),
+                         (0x101321, 0xE5E8F4, 0x9DA8CA, 0x343E59, 0xFFC18F, 0x252C45))
+        self.assertEqual(astuple(Theme.HIGH_CONTRAST_DARK),
+                         (0x000000, 0xFFFFFF, 0xBCD6ED, 0x626E79, 0x7CFFF6, 0x101528))
+        self.assertEqual(astuple(Theme.HIGH_CONTRAST_LIGHT),
+                         (0xFFFFFF, 0x081420, 0x30184A, 0x72798A, 0x001756, 0xE5F0FF))
+        with self.assertRaises(AttributeError):
+            Theme.DUSK.accent = 0
+        self.assertEqual(replace(Theme.DUSK, accent=0).accent, 0)
+        self.assertEqual(Theme.DUSK.accent, 0xFFC18F)
+
+    def test_picker_selection_and_button_focus(self):
+        # Expected xterm indices for background, selection and accent.
+        for theme, indices in ((Theme.DUSK, (233, 236, 216)),
+                               (Theme.HIGH_CONTRAST_DARK, (16, 234, 123)),
+                               (Theme.HIGH_CONTRAST_LIGHT, (231, 255, 17))):
+            with Tidal(7, 4) as ui, Picker(["One", "Two"]) as picker:
+                picker.draw(ui, 0, 0, 7, 3, focused=False, theme=theme)
+                ui.button(0, 3, 7, 1, "Go", focused=True, theme=theme)
+                self.assertEqual(ui.snapshot(), "Filter \n> One  \n  Two  \n  Go   ")
+                for mode in Mode:
+                    ui.set_mode(mode)
+                    frame = ui.render().decode()
+                    if mode == Mode.MONO:
+                        self.assertNotIn("38;", frame)
+                        self.assertNotIn("48;", frame)
+                        self.assertIn("\x1b[0;1;4m> One  ", frame)
+                        self.assertIn("\x1b[0;1;7m  Go   ", frame)
+                        continue
+                    if mode == Mode.INDEXED:
+                        bg, selected, accent = (f"5;{i}" for i in indices)
+                    else:
+                        bg, selected, accent = ("2;" + ";".join(map(str, rgb.to_bytes(3, "big")))
+                                                for rgb in (theme.bg, theme.selected, theme.accent))
+                    self.assertIn(f"\x1b[0;1;4;38;{accent};48;{selected}m> One  ", frame)
+                    self.assertIn(f"\x1b[0;1;7;38;{accent};48;{bg}m  Go   ", frame)
+
+    def test_narrow_virtual_list_keeps_label_and_highlight(self):
+        rows = VirtualList(2)
+        label = ("猫", "abc").__getitem__
+        with Tidal(3, 2, mode="mono") as ui:
+            rows.draw(ui, label, theme=Theme.DUSK)
+            self.assertEqual(ui.snapshot(), "猫 \nabc")
+            self.assertIn("\x1b[0;1;7m猫 ", ui.render().decode())
+            ui.resize(2, 2)
+            rows.draw(ui, label, focused=False, theme=Theme.HIGH_CONTRAST_LIGHT)
+            self.assertEqual(ui.snapshot(), "猫\nab")
+            self.assertIn("\x1b[0;1;4m猫", ui.render().decode())
+            ui.resize(1, 2)
+            rows.draw(ui, label, theme=None)
+            self.assertEqual(ui.snapshot(), "…\na")
+            with self.assertRaises(TypeError):
+                rows.draw(ui, label, theme="dusk")
 
 
 class TestWidgets(unittest.TestCase):

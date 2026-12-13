@@ -168,6 +168,7 @@ Run [snippets.py](snippets.py) in a terminal. Type to filter the list, use arrow
 
 ```sh
 python3 bindings/python/snippets.py
+python3 bindings/python/snippets.py --theme light
 python3 bindings/python/snippets.py --snapshot --filter 日本
 python3 bindings/python/snippets.py -i --filter 日本 > draft.txt
 ```
@@ -188,6 +189,23 @@ Use `with` to own a native control. Call `control.draw(ui, x, y, width, height)`
 | `VirtualList(length)` | A fixed-height list that keeps no records. `rows.draw(ui, lambda i: f"Job {i}")` requests only visible labels. `rows.visible` is a Python range. `rows.handle(event)` returns whether selection moved. Call `set_length(n)` after changing or reordering the records, then redraw. |
 
 For both search controls, check for `Choice.CHOSEN` before using `selected` to dispatch. A highlighted, disabled or rejected choice never authorizes an action. Queries are limited to 1,024 UTF-8 bytes. After `Choice.REJECTED`, redraw the control and edit, navigate or reset it before confirming. `TextArea.handle` returns `Edit.EDITED`, `MOVED`, `IGNORED` or `REJECTED`. Truncated pastes and rejected edits leave the document intact. The maximum document size is 1 MiB. Use `focused=False` when drawing an inactive picker or editor.
+
+### Choose a widget palette
+
+`Theme()` keeps the standard colors. Use `Theme.DUSK` for peach accents on navy, `Theme.HIGH_CONTRAST_DARK` for cyan focus on black, or `Theme.HIGH_CONTRAST_LIGHT` for blue focus on white. Preview the presets in `snippets.py` with `--theme dusk`, `--theme dark` or `--theme light`. When drawing your own screen, clear it with the same background you pass to controls.
+
+```python
+from tidal import Picker, Theme, Tidal
+
+theme = Theme.HIGH_CONTRAST_LIGHT
+with Tidal(20, 4, mode="indexed") as ui, Picker(["Build", "Test"]) as jobs:
+    ui.clear(theme.bg)
+    jobs.draw(ui, 0, 0, 20, 3, focused=False, theme=theme)
+    ui.button(0, 3, 20, 1, "Run job", focused=True, theme=theme)
+    frame = ui.render()
+```
+
+The picker underlines its selection while the button has keyboard focus. In mono, underline and reverse video still distinguish selection from focus. `snapshot()` contains only text. Use `render()` to inspect the styled output. Presets are immutable. To customize one, use `dataclasses.replace(Theme.DUSK, accent=0xFFDB91)`.
 
 ### Resize a pair of panes
 

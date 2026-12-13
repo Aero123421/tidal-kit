@@ -18,7 +18,7 @@ from enum import Enum, IntFlag, IntEnum
 from functools import lru_cache
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Literal, NamedTuple, Optional
+from typing import ClassVar, Literal, NamedTuple, Optional
 
 __version__ = "2.0.0"
 __all__ = ["Tidal", "Attr", "Mode", "Batch", "Decoder",
@@ -1235,12 +1235,25 @@ class App:
 # Native controls share the same absolute cell geometry and event format.
 @dataclass(frozen=True)
 class Theme:
+    """Six immutable 0xRRGGBB colors, shared by native and Python controls."""
     bg: int = _BG
     fg: int = _FG
     muted: int = 0x959FBC
     edge: int = 0x303A55
     accent: int = _ACCENT
     selected: int = 0x24223D
+
+    DUSK: ClassVar["Theme"]
+    HIGH_CONTRAST_DARK: ClassVar["Theme"]
+    HIGH_CONTRAST_LIGHT: ClassVar["Theme"]
+
+
+Theme.DUSK = Theme(bg=0x101321, fg=0xE5E8F4, muted=0x9DA8CA,
+                   edge=0x343E59, accent=0xFFC18F, selected=0x252C45)
+Theme.HIGH_CONTRAST_DARK = Theme(bg=0x000000, fg=0xFFFFFF, muted=0xBCD6ED,
+                                 edge=0x626E79, accent=0x7CFFF6, selected=0x101528)
+Theme.HIGH_CONTRAST_LIGHT = Theme(bg=0xFFFFFF, fg=0x081420, muted=0x30184A,
+                                  edge=0x72798A, accent=0x001756, selected=0xE5F0FF)
 
 
 def _colors(theme):
@@ -1813,19 +1826,31 @@ class VirtualList:
     def draw(self, ui, label, x=0, y=0, width=None, height=None, *, focused=True, theme=Theme()):
         """Call label(index) only for visible records. Use absolute screen coordinates."""
         x, y, w, h = _area(ui, x, y, width, height)
+        _flag(focused)
+        if theme is None:
+            theme = Theme()
+        if not isinstance(theme, Theme):
+            raise TypeError("Expected a Theme")
         self._area = (x, y, w, h if w else 0)
         self.select(self._index)
         self._painted = range(0)
         visible = self.visible
-        ui.fill(x, y, w, h, bg=theme.bg)
+        ui.fill(x, y, w, h, fg=theme.fg, bg=theme.bg)
+        # As in Picker, prioritize the label over the marker on narrow rows.
+        pad = 2 if w >= 4 else 0
         for offset, index in enumerate(visible):
             active = index == self.selected
             fg, bg = (theme.accent, theme.selected) if active else (theme.fg, theme.bg)
-            attrs = (Attr.REVERSE if focused else Attr.UNDERLINE) if active else 0
-            ui.text(x, y + offset, (">" if active else " "), fg=fg, bg=bg, attrs=attrs)
-            if w > 2:
-                ui.text(x + 2, y + offset, label(index), max_width=w - 2,
-                        fg=fg, bg=bg, attrs=attrs)
+            attrs = 0
+            if active:
+                attrs = Attr.BOLD | (Attr.REVERSE if focused else Attr.UNDERLINE)
+                ui.fill(x, y + offset, w, 1, fg=fg, bg=bg, attrs=attrs)
+                if pad:
+                    ui.text(x, y + offset, ">", fg=fg, bg=bg, attrs=attrs)
+            value = label(index)
+            used = ui.text(x + pad, y + offset, value, max_width=w - pad, fg=fg, bg=bg, attrs=attrs)
+            if not used and value and w == 1:
+                ui.text(x, y + offset, "…", fg=fg, bg=bg, attrs=attrs)
         self._painted = visible
 
 

@@ -3,7 +3,7 @@ import argparse
 import sys
 
 from tidal import (Action, App, Attr, Choice, Edit, Focus, FocusEvent, KeyEvent,
-                   MouseEvent, PasteEvent, Picker, Region, TestScreen, TextArea)
+                   MouseEvent, PasteEvent, Picker, Region, TestScreen, TextArea, Theme)
 
 SNIPPETS = (
     ("Project update", "Completed:\nNext steps:\nBlockers:\n"),
@@ -15,23 +15,40 @@ SNIPPETS = (
 
 
 FILTER, DRAFT, CLEAR, PRINT, KEEP, DISCARD = range(1, 7)
+THEMES = {"dusk": Theme.DUSK, "dark": Theme.HIGH_CONTRAST_DARK, "light": Theme.HIGH_CONTRAST_LIGHT}
 
 
 class Composer:
-    def __init__(self, picker, draft, focus):
+    def __init__(self, picker, draft, focus, *, theme=None):
         self.picker, self.draft, self.focus = picker, draft, focus
+        self.theme = theme or Theme()
+        self.hint_color = theme.accent if theme else 0x6BEBD2
+        self.divider_color = theme.edge if theme else 0x46576B
         self.saved = self.confirming = self.pending = False
         self.suspended = None
         self.message = ""
 
     def draw(self, ui):
-        ui.clear()
+        theme = self.theme
+        ui.clear(theme.bg)
+
+        def text(x, y, value, *, fg=theme.fg, **options):
+            ui.text(x, y, value, fg=fg, bg=theme.bg, **options)
+
         self.pending = False
         w, h = ui.width, ui.height
         if w < 48 or h < 6:
             self.suspended = self.focus.current or self.suspended
             self.focus.sync(ui, [], modal=self.confirming)
-            ui.text(0, 0, "Resize to 48 x 6 or Esc to cancel")
+            size = "Resize to 48 x 6" if w >= 16 else "48x6"
+            escape = "Esc return" if self.confirming else "Esc cancel"
+            if w < len(size):
+                text(0, 0, "Esc")
+            elif w >= len(size) + len(escape) + 2:
+                text(0, 0, f"{size}  {escape}")
+            else:
+                text(0, 0, size)
+                text(0, 1, escape if w >= len(escape) else "Esc")
             return
 
         left = min(w // 2, 28)
@@ -53,29 +70,34 @@ class Composer:
 
         def button(region, label):
             focused = active == region.id
-            ui.button(*region.area, ("> " if focused else "") + label, focused=focused)
+            ui.button(*region.area, ("> " if focused else "") + label, focused=focused, theme=theme)
 
-        ui.text(0, 0, "SNIPPETS", attrs=Attr.REVERSE if active == FILTER else Attr.BOLD)
-        state = self.draft.state
-        ui.text(left + 1, 0, f"DRAFT   {state.row + 1}:{state.column + 1}",
-                attrs=Attr.REVERSE if active == DRAFT else Attr.BOLD)
-        ui.fill(left, 0, 1, h - 1, "│", fg=0x46576B)
-        self.picker.draw(ui, *search.area, focused=active == FILTER)
-        self.draft.draw(ui, *body.area, focused=active == DRAFT)
-        hint = "Enter insert" if active == FILTER else "Ctrl+S print"
-        hint += "   Tab switch   Esc cancel"
         if self.confirming:
-            hint = "Tab select   Enter confirm   Esc return"
-        ui.text(0, h - 1, self.message or hint, fg=0x6BEBD2, max_width=w - 19)
-        button(clear, "Clear")
-        button(output, "Print")
-        if self.confirming:
-            ui.panel(x, y, 38, 5)
-            ui.text(x + 2, y + 1, "Clear the entire draft?", attrs=Attr.BOLD)
+            ui.panel(x, y, 38, 5, fg=theme.accent, bg=theme.bg)
+            text(x + 2, y + 1, "Clear the entire draft?", attrs=Attr.BOLD)
             button(keep, "Keep editing")
             button(discard, "Discard")
+            text(0, h - 1, "Tab select   Enter confirm   Esc return", fg=self.hint_color)
+            return
+
+        text(0, 0, "SNIPPETS", attrs=Attr.REVERSE if active == FILTER else Attr.BOLD)
+        state = self.draft.state
+        text(left + 1, 0, f"DRAFT   {state.row + 1}:{state.column + 1}",
+             attrs=Attr.REVERSE if active == DRAFT else Attr.BOLD)
+        ui.fill(left, 0, 1, h - 1, "│", fg=self.divider_color, bg=theme.bg)
+        self.picker.draw(ui, *search.area, focused=active == FILTER, theme=theme)
+        self.draft.draw(ui, *body.area, focused=active == DRAFT, theme=theme)
+        action = {FILTER: "Enter insert", DRAFT: "Ctrl+S print",
+                  CLEAR: "Enter clear", PRINT: "Enter print"}[active]
+        hint = action + ("   Tab switch   Esc cancel" if w >= 57 else "  Tab  Esc cancel")
+        text(0, h - 1, self.message or hint, fg=self.hint_color, max_width=w - 19)
+        button(clear, "Clear")
+        button(output, "Print")
 
     def dialog(self, opened):
+        if not opened and self.suspended in (KEEP, DISCARD):
+            # Esc can dismiss the dialog while all regions are hidden.
+            self.suspended = CLEAR
         self.confirming = opened
         # Never route a second event to a layout that is about to disappear.
         self.pending = True
@@ -108,7 +130,7 @@ class Composer:
         elif target == DRAFT:
             result = self.draft.handle(event)
             if result == Edit.REJECTED:
-                self.message = "Edit rejected. Check size and control characters."
+                self.message = "Edit rejected. Size or input."
                 return Action.REDRAW
         else:
             activate = event in (KeyEvent("enter"), KeyEvent("char", " ")) or (
@@ -141,10 +163,11 @@ def main():
     output.add_argument("-i", "--interactive", action="store_true",
                         help="edit on the attached terminal even when stdin or stdout is redirected")
     parser.add_argument("--filter", default="", help="initial snippet filter")
+    parser.add_argument("--theme", choices=THEMES, help="use Dusk or a high-contrast dark or light palette")
     args = parser.parse_args()
     labels = [title for title, _ in SNIPPETS]
     with Picker(labels) as picker, TextArea() as draft, Focus(6) as focus:
-        composer = Composer(picker, draft, focus)
+        composer = Composer(picker, draft, focus, theme=THEMES.get(args.theme))
         if args.filter and picker.handle(PasteEvent(args.filter.encode())) is Choice.REJECTED:
             parser.error("Use a single filter line up to 1024 UTF-8 bytes")
         redirected = not (sys.stdin.isatty() and sys.stdout.isatty())

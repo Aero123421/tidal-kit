@@ -179,6 +179,7 @@ with PixelSurface(1, 1) as chart:
 
 ```sh
 python3 bindings/python/snippets.py
+python3 bindings/python/snippets.py --theme light
 python3 bindings/python/snippets.py --snapshot --filter 日本
 python3 bindings/python/snippets.py -i --filter 日本 > draft.txt
 ```
@@ -199,6 +200,23 @@ Windows のコマンドプロンプトでは SDK のルートで次のコマン�
 | `VirtualList(length)` | 1 行 1 件で、元のデータを保持しません。`rows.draw(ui, lambda i: f"Job {i}")` は表示する行だけのラベルを要求します。`rows.visible` は Python の range、`rows.handle(event)` は選択が動いたかどうかを返します。並べ替えや件数変更の後は `set_length(n)` を呼んで再描画します。 |
 
 検索部品では `Choice.CHOSEN` を確認してから `selected` に対応する処理を実行します。検索語は UTF-8 で 1,024 バイト以内です。`Choice.REJECTED` の場合は再描画し、検索語の編集、選択の移動、初期化のいずれかを行ってから確定します。`TextArea.handle` の戻り値は `Edit.EDITED`、`MOVED`、`IGNORED`、`REJECTED` です。途中で切れた貼り付けや拒否された編集は文書を変更しません。文書の上限は 1 MiB です。入力先ではない Picker や TextArea には描画時に `focused=False` を渡します。
+
+### 部品の配色を選ぶ
+
+`Theme()` は従来の標準色です。紺地に淡いオレンジのアクセントを使う `Theme.DUSK`、黒地に水色でフォーカスを示す `Theme.HIGH_CONTRAST_DARK`、白地に青を使う `Theme.HIGH_CONTRAST_LIGHT` を選べます。`snippets.py` に `--theme dusk`、`--theme dark`、`--theme light` のいずれかを付けて試せます。自分の画面を描くときは、画面を消去するときも部品と同じ背景色を使います。
+
+```python
+from tidal import Picker, Theme, Tidal
+
+theme = Theme.HIGH_CONTRAST_LIGHT
+with Tidal(20, 4, mode="indexed") as ui, Picker(["Build", "Test"]) as jobs:
+    ui.clear(theme.bg)
+    jobs.draw(ui, 0, 0, 20, 3, focused=False, theme=theme)
+    ui.button(0, 3, 20, 1, "Run job", focused=True, theme=theme)
+    frame = ui.render()
+```
+
+ボタンにキーボードフォーカスがある間、候補一覧の選択行には下線が付きます。モノクロでも下線と反転表示で選択とフォーカスを区別できます。`snapshot()` は文字だけを返すので、装飾は `render()` の出力で確認します。プリセットは変更できません。色を調整するときは `dataclasses.replace(Theme.DUSK, accent=0xFFDB91)` で新しい配色を作ります。
 
 ### 2 つの領域の大きさを調整する
 
