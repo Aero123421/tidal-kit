@@ -36,19 +36,23 @@ pub fn build(b: *std.Build) void {
     const native = b.addInstallArtifact(lib, .{});
     b.getInstallStep().dependOn(&native.step);
     b.step("native", "Build shared library and C header").dependOn(&native.step);
-    const archive = b.addStaticLibrary(.{
-        .name = "tidal_static",
-        .root_source_file = b.path("src/ffi.zig"),
-        .target = target,
-        .optimize = opt,
-        .strip = opt != .Debug,
-        .pic = true,
-    });
-    archive.bundle_compiler_rt = true;
-    if (macos) archive.linkLibC();
-    if (windows) archive.linkSystemLibrary("kernel32");
-    archive.installHeader(b.path("include/tidal.h"), "tidal.h");
-    b.step("native-static", "Build linkable archive and C header").dependOn(&b.addInstallArtifact(archive, .{}).step);
+    // Keep the rasterizer, PNG decoder and font data out of cell-only binaries.
+    const static = b.step("native-static", "Build separate terminal and pixel archives with C headers");
+    inline for (.{ .{ "tidal", "ffi" }, .{ "tidal_pixels", "pixel_ffi" } }) |library| {
+        const archive = b.addStaticLibrary(.{
+            .name = library[0] ++ "_static",
+            .root_source_file = b.path("src/" ++ library[1] ++ ".zig"),
+            .target = target,
+            .optimize = opt,
+            .strip = opt != .Debug,
+            .pic = true,
+        });
+        archive.bundle_compiler_rt = true;
+        if (macos) archive.linkLibC();
+        if (windows) archive.linkSystemLibrary("kernel32");
+        archive.installHeader(b.path("include/" ++ library[0] ++ ".h"), library[0] ++ ".h");
+        static.dependOn(&b.addInstallArtifact(archive, .{}).step);
+    }
     const wasm = b.addExecutable(.{ .name = "tidal", .root_source_file = b.path("src/ffi.zig"), .target = b.resolveTargetQuery(.{ .cpu_arch = .wasm32, .os_tag = .freestanding }), .optimize = .ReleaseSafe, .strip = true });
     wasm.entry = .disabled;
     wasm.rdynamic = true;

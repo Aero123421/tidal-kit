@@ -54,7 +54,15 @@ pub const Session = struct {
     }
 
     pub fn nextWithWaker(self: *Session, redraw: bool, waker: ?*Waker) !Step {
+        return (try self.poll(redraw, waker, null)).?;
+    }
+
+    /// Like nextWithWaker, but let an embedding host service its own event loop
+    /// or check for cancellation. Incomplete input stays in the terminal parser.
+    pub fn poll(self: *Session, redraw: bool, waker: ?*Waker, timeout_ms: ?u32) !?Step {
         if (redraw) self.loop.redraw = true;
+        const deadline = if (timeout_ms) |ms| self.clock.read() +| @as(u64, ms) * std.time.ns_per_ms else null;
+        var polled = false;
         while (true) switch (self.phase) {
             .update => {
                 const area = try terminal.viewport(&self.tty);
@@ -86,7 +94,18 @@ pub const Session = struct {
             },
             .presenting => return error.MissingFrame,
             .poll => {
-                const wait = if (self.batch == 0) self.loop.delay(self, self.clock.read()) else 0;
+                const now = self.clock.read();
+                var wait = if (self.batch == 0) self.loop.delay(self, now) else 0;
+                if (deadline) |end| {
+                    // Try input at least once even for timeout 0. After a wait
+                    // check resize, wake, tick and draw before reporting idle.
+                    if (polled and now >= end) {
+                        self.phase = .update;
+                        return null;
+                    }
+                    wait = @min(wait, terminal.pollDelay(now, end));
+                    polled = true;
+                }
                 const event = (self.tty.nextWithWaker(wait, waker) catch |err| switch (err) {
                     error.EndOfStream => return .done,
                     else => return err,

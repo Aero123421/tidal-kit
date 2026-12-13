@@ -2,7 +2,18 @@
 //! Pixel encoders are explicit and must be sent to a terminal that supports them.
 const std = @import("std");
 const core = @import("core.zig");
-pub const Fit = enum { contain, stretch, cover };
+pub const Fit = enum(u32) { contain, stretch, cover };
+pub const Mode = enum(u32) { quadrants, half, mono };
+
+/// Use the same image in a text pane, an indexed terminal or a monochrome log.
+/// Set monochrome from the output device, independently of the preferred mode.
+pub const Options = struct {
+    fit: Fit = .contain,
+    mode: Mode = .quadrants,
+    background: core.Color = 0,
+    monochrome: bool = false,
+};
+
 pub const Image = struct {
     w: usize,
     h: usize,
@@ -25,6 +36,16 @@ pub const Image = struct {
         const py = (@as(f64, @floatFromInt(y)) + 0.5 - @as(f64, @floatFromInt(h)) * 0.5) / s + @as(f64, @floatFromInt(im.h)) * 0.5;
         if (px < 0 or py < 0 or px >= @as(f64, @floatFromInt(im.w)) or py >= @as(f64, @floatFromInt(im.h))) return bg;
         return im.pixel(@intFromFloat(px), @intFromFloat(py));
+    }
+    /// Draw into a clipped view. The default area filter preserves fine details.
+    /// Use .half for animation, .mono for output without color information.
+    pub fn drawTo(im: Image, c: core.Canvas, options: Options) void {
+        const bg = options.background & 0xffffff;
+        switch (if (options.monochrome) Mode.mono else options.mode) {
+            .quadrants => im.drawQuadrants(c, options.fit, bg),
+            .half => im.draw(c, options.fit, bg),
+            .mono => im.drawMono(c, options.fit, bg),
+        }
     }
     /// Portable, participates in normal frame diffing. A cell represents two pixels.
     pub fn draw(im: Image, c: core.Canvas, fit: Fit, bg: core.Color) void {

@@ -16,7 +16,10 @@ for pair in x86_64-linux-gnu:linux-x64 aarch64-linux-gnu:linux-arm64 aarch64-mac
     esac
     run_zig build "$@" -Doptimize=ReleaseSafe "-Dtarget=${pair%:*}" --prefix "dist/${pair#*:}" -j3 --summary all
     case "$pair" in
-        *linux*) python3 tools/normalize_archive.py "dist/${pair#*:}/lib/libtidal_static.a" ;;
+        *linux*)
+            for library in tidal tidal_pixels; do
+                python3 tools/normalize_archive.py "dist/${pair#*:}/lib/lib${library}_static.a"
+            done ;;
     esac
 done
 run_zig build wasm pixels studio-web demo-web -Doptimize=ReleaseSafe

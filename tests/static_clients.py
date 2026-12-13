@@ -1,4 +1,4 @@
-"""Link the C grid smoke test with each shipped POSIX archive and run it on a matching host."""
+"""Link separate and combined C clients against each shipped POSIX archive."""
 from importlib.util import find_spec
 import os
 from pathlib import Path
@@ -6,41 +6,45 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 
-from link_clients import ROOT, TARGETS, TESTS
+from link_clients import ROOT, TARGETS, TESTS, LIBRARIES, baseline
 from verify import POSIX_TARGETS, host
 
 
 def check(target, execute, zig):
     prefix = ROOT / "dist" / target
-    header = prefix / "include/tidal.h"
-    archive = prefix / "lib/libtidal_static.a"
-    data = header.read_bytes()
-    if data != (ROOT / "include/tidal.h").read_bytes():
-        raise ValueError(f"Stale header {header}")
-
-    # Stage only the public grid header and archive. An explicit .a argument
-    # prevents the linker from choosing a shared library from dist or zig-out.
     with TemporaryDirectory(prefix="tidal static ") as folder:
         scratch = Path(folder)
-        (scratch / header.name).write_bytes(data)
-        (scratch / archive.name).write_bytes(archive.read_bytes())
-        (scratch / "smoke.c").write_bytes((TESTS / "smoke.c").read_bytes())
-        # Compare full names, including any leaked build/cache directories.
-        members = subprocess.check_output([*zig, "ar", "t", archive.name],
-                                          cwd=scratch, text=True, timeout=60).splitlines()
-        if sorted(members) != ["compiler_rt.o", "libtidal_static.a.o"]:
-            raise ValueError(f"Unexpected archive members in {archive}: {members!r}")
+        archives = []
+        for lib in LIBRARIES:
+            header = prefix / "include" / (lib + ".h")
+            archive = prefix / "lib" / ("lib" + lib + "_static.a")
+            if header.read_bytes() != (ROOT / "include" / header.name).read_bytes():
+                raise ValueError(f"Stale header {header}")
+            (scratch / header.name).write_bytes(header.read_bytes())
+            (scratch / archive.name).write_bytes(archive.read_bytes())
+            archives.append(archive.name)
+            members = subprocess.check_output([*zig, "ar", "t", archive.name],
+                                              cwd=scratch, text=True, timeout=60).splitlines()
+            if sorted(members) != ["compiler_rt.o", archive.name + ".o"]:
+                raise ValueError(f"Unexpected archive members in {archive}: {members!r}")
 
-        subprocess.run([*zig, "cc", "-target", TARGETS[target][0], "-std=c11",
-                        "-O2", "-Werror", "-I.", "smoke.c", archive.name, "-o", "smoke"],
-                       cwd=scratch, check=True, timeout=180)
-        if execute:
-            env = os.environ.copy()
-            for key in ("LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH", "LD_PRELOAD", "DYLD_INSERT_LIBRARIES"):
-                env.pop(key, None)
-            subprocess.run([scratch / "smoke"], cwd=scratch, env=env,
-                           stdin=subprocess.DEVNULL, check=True, timeout=30)
-        print(f"PASS {target} static C client, execution={'native' if execute else 'not-run'}",
+        baseline(scratch / "abi.c")
+        # Separate links catch accidental dependencies between the two libraries.
+        # The combined link exercises every exported function signature.
+        for source, inputs in (("smoke.c", archives[:1]), ("pixel_smoke.c", archives[1:]),
+                               ("abi.c", archives)):
+            if source != "abi.c":
+                (scratch / source).write_bytes((TESTS / source).read_bytes())
+            subprocess.run([*zig, "cc", "-target", TARGETS[target][0], "-std=c11", "-O2",
+                            "-Werror", "-DCHECK_PNG=1", "-DCHECK_PNG_STATUS=1", "-I.", "-I", TESTS,
+                            source, *inputs, "-o", "smoke"], cwd=scratch, check=True, timeout=180)
+            if execute:
+                env = os.environ.copy()
+                for key in ("LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH", "LD_PRELOAD", "DYLD_INSERT_LIBRARIES"):
+                    env.pop(key, None)
+                subprocess.run([scratch / "smoke"], cwd=scratch, env=env,
+                               stdin=subprocess.DEVNULL, check=True, timeout=30)
+        print(f"PASS {target} static grid, pixels and ABI, execution={'native' if execute else 'not-run'}",
               flush=True)
 
 

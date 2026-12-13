@@ -58,6 +58,19 @@ void tidal_line(tidal_ctx *ctx, uint32_t x0, uint32_t y0, uint32_t x1,
 void tidal_progress(tidal_ctx *ctx, uint32_t x, uint32_t y, uint32_t width,
                     uint32_t permille, uint32_t fg, uint32_t bg);
 
+/* Since 2.0. Draw borrowed, tightly packed RGB24 into ordinary cells.
+ * No terminal I/O, image protocol or pixel library required. Clip the
+ * destination to the grid before fitting. An empty destination is a no-op.
+ * Source axes 1..8192, at most 16,777,216 pixels, len = 3*src_w*src_h.
+ * data must not alias the grid. The mono renderer always uses a luminance
+ * ramp. Set the renderer mode before drawing. Returns 1 on success or 0
+ * without drawing if any input is invalid. */
+enum tidal_image_fit { TIDAL_IMAGE_CONTAIN = 0, TIDAL_IMAGE_STRETCH = 1, TIDAL_IMAGE_COVER = 2 };
+enum tidal_image_mode { TIDAL_IMAGE_QUADRANTS = 0, TIDAL_IMAGE_HALF = 1, TIDAL_IMAGE_MONO = 2 };
+uint32_t tidal_draw_rgb(tidal_ctx *ctx, uint32_t x, uint32_t y, uint32_t w, uint32_t h,
+                        const uint8_t *data, uint32_t len, uint32_t src_w, uint32_t src_h,
+                        uint32_t fit, uint32_t mode, uint32_t background);
+
 /* Commits the ANSI diff. Returns 0 if unchanged or TIDAL_RENDER_ERROR on
  * failure. If output is dropped, invalidate before rendering again.
  * Output is borrowed, not NUL-terminated, and only valid until the next
@@ -294,7 +307,7 @@ uint32_t tidal_textarea_draw(tidal_textarea *editor, tidal_ctx *ctx, const tidal
  * including on application-requested exit. present and close return 1 on
  * success. No process signal handlers are installed. */
 typedef struct tidal_app tidal_app;
-enum tidal_step { TIDAL_DONE = 0, TIDAL_EVENT, TIDAL_TICK, TIDAL_DRAW, TIDAL_WAKE };
+enum tidal_step { TIDAL_DONE = 0, TIDAL_EVENT, TIDAL_TICK, TIDAL_DRAW, TIDAL_WAKE, TIDAL_IDLE };
 tidal_app *tidal_app_open(uint32_t mouse, uint32_t tick_ms);
 /* Linux and macOS foreground sessions. TIDAL_CONTROLLING_TTY opens
  * /dev/tty, leaving stdin/stdout available to an application or pipeline.
@@ -316,6 +329,11 @@ tidal_waker *tidal_waker_create(void);
 uint32_t tidal_waker_notify(tidal_waker *waker);
 void tidal_waker_destroy(tidal_waker *waker);
 uint32_t tidal_app_next_with_waker(tidal_app *app, uint32_t redraw, uint32_t out[6], tidal_waker *waker);
+/* As next_with_waker with a time limit on waiting for input. Zero checks
+ * immediately. Only poll can return TIDAL_IDLE (out unchanged). It neither
+ * forces a repaint nor discards pending key sequences on timeout. */
+uint32_t tidal_app_poll(tidal_app *app, uint32_t redraw, uint32_t out[6], tidal_waker *waker,
+                        uint32_t timeout_ms);
 uint32_t tidal_app_present(tidal_app *app, tidal_ctx *ctx);
 uint32_t tidal_app_close(tidal_app *app);
 /* Standalone searchable list. Takes over the terminal until selection or

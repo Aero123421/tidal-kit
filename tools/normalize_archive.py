@@ -16,11 +16,11 @@ def normalize(archive):
     # Zig emits an ordinary GNU archive with absolute cache paths. Reindex
     # using plain filenames, preserving object order and every byte of code.
     names = [Path(line).name for line in ar("t", archive).decode().splitlines()]
-    if sorted(names) != ["compiler_rt.o", "libtidal_static.a.o"]:
+    if sorted(names) != ["compiler_rt.o", archive.name + ".o"]:
         raise ValueError(f"Unexpected archive members in {archive}: {names}")
     with TemporaryDirectory(dir=archive.parent) as folder:
         tmp = Path(folder)
-        result = tmp / "libtidal_static.a"
+        result = tmp / archive.name
         objects = []
         for name in names:
             data = ar("p", archive, name)

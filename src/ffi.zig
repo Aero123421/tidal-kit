@@ -6,6 +6,7 @@
 const std = @import("std");
 const builtin = @import("builtin");
 const core = @import("core.zig");
+const image = @import("image.zig");
 const widgets = @import("widgets.zig");
 const Pixels = @import("graphics.zig").Pixels;
 const Renderer = @import("renderer.zig").Renderer;
@@ -127,6 +128,20 @@ export fn tidal_progress(handle: ?*Context, x: u32, y: u32, w: u32, permille: u3
     widgets.progress(region(ctx, x, y, w, 1), value / 1000, .{ .accent = rgb(fg), .edge = rgb(bg) });
 }
 
+export fn tidal_draw_rgb(handle: ?*Context, x: u32, y: u32, w: u32, h: u32, ptr: ?[*]const u8, len: u32, src_w: u32, src_h: u32, fit: u32, mode: u32, background: u32) u32 {
+    const ctx = handle orelse return 0;
+    const bytes = ptr orelse return 0;
+    if (fit > @intFromEnum(image.Fit.cover) or mode > @intFromEnum(image.Mode.mono)) return 0;
+    const im = image.Image.init(src_w, src_h, bytes[0..len]) catch return 0;
+    im.drawTo(region(ctx, x, y, w, h), .{
+        .fit = @enumFromInt(fit),
+        .mode = @enumFromInt(mode),
+        .background = background,
+        .monochrome = ctx.renderer.mode == .mono,
+    });
+    return 1;
+}
+
 export fn tidal_invalidate(handle: ?*Context) void {
     if (handle) |ctx| ctx.renderer.invalidate();
 }
@@ -190,6 +205,37 @@ test "ABI clipped text, retained frame storage, diff, invalidation" {
     try std.testing.expect(tidal_render(ctx) == 0 and tidal_output(ctx) == null);
     tidal_invalidate(ctx);
     try std.testing.expect(tidal_render(ctx) == n and ctx.output.capacity == capacity);
+}
+
+test "RGB draws clip before fitting, honor monochrome, and reject invalid inputs atomically" {
+    const ctx = tidal_create(4, 2) orelse return error.OutOfMemory;
+    defer tidal_destroy(ctx);
+    const pixels = [_]u8{ 0, 0, 0, 255, 255, 255, 0, 0, 0, 255, 255, 255 };
+    const draw = tidal_draw_rgb;
+    const c = ctx.renderer.canvas();
+    tidal_fill(ctx, 0, 0, 4, 2, '.', 0xffffff, 0, 0);
+    try std.testing.expect(draw(ctx, 2, 1, failed, failed, &pixels, 12, 2, 2, 1, 1, 0) == 1);
+    try std.testing.expectEqual('.', c.get(1, 1).cp);
+    try std.testing.expectEqual('.', c.get(2, 0).cp);
+    try std.testing.expectEqual('▀', c.get(2, 1).cp);
+    try std.testing.expectEqual(0, c.get(2, 1).style.fg);
+    try std.testing.expectEqual(0xffffff, c.get(3, 1).style.bg);
+    try std.testing.expect(tidal_render(ctx) > 0);
+    try std.testing.expect(draw(ctx, 4, 0, 1, 1, &pixels, 12, 2, 2, 0, 0, 0) == 1);
+    try std.testing.expect(draw(ctx, 0, 0, 1, 1, null, 12, 2, 2, 0, 0, 0) == 0);
+    try std.testing.expect(draw(ctx, 0, 0, 1, 1, &pixels, 11, 2, 2, 0, 0, 0) == 0);
+    try std.testing.expect(draw(ctx, 0, 0, 1, 1, &pixels, 12, failed, failed, 0, 0, 0) == 0);
+    try std.testing.expect(draw(ctx, 0, 0, 1, 1, &pixels, 12, 2, 2, 3, 0, 0) == 0);
+    try std.testing.expect(draw(ctx, 0, 0, 1, 1, &pixels, 12, 2, 2, 0, failed, 0) == 0);
+    try std.testing.expectEqual(0, tidal_render(ctx));
+    try std.testing.expect(draw(ctx, 0, 0, 1, 1, &pixels, 12, 2, 2, 1, 0, 0) == 1);
+    try std.testing.expectEqual('▐', c.get(0, 0).cp);
+    try std.testing.expect(tidal_set_mode(ctx, 2) == 1);
+    for (0..3) |mode| {
+        try std.testing.expect(draw(ctx, 0, 0, 2, 1, &pixels, 12, 2, 2, 1, @intCast(mode), 0) == 1);
+        try std.testing.expectEqual(' ', c.get(0, 0).cp);
+        try std.testing.expectEqual('@', c.get(1, 0).cp);
+    }
 }
 
 const input = @import("input.zig");
@@ -408,6 +454,7 @@ comptime {
         @export(&openAppOptions, .{ .name = "tidal_app_open_ex" });
         @export(&nextStep, .{ .name = "tidal_app_next" });
         @export(&nextWithWaker, .{ .name = "tidal_app_next_with_waker" });
+        @export(&pollStep, .{ .name = "tidal_app_poll" });
         @export(&createWaker, .{ .name = "tidal_waker_create" });
         @export(&notifyWaker, .{ .name = "tidal_waker_notify" });
         @export(&destroyWaker, .{ .name = "tidal_waker_destroy" });
@@ -466,10 +513,18 @@ fn nextStep(handle: ?*Session, redraw: u32, out: ?*[6]u32) callconv(.c) u32 {
 }
 
 fn nextWithWaker(handle: ?*Session, redraw: u32, out: ?*[6]u32, waker: ?*Waker) callconv(.c) u32 {
+    return sessionStep(handle, redraw, out, waker, null);
+}
+
+fn pollStep(handle: ?*Session, redraw: u32, out: ?*[6]u32, waker: ?*Waker, timeout_ms: u32) callconv(.c) u32 {
+    return sessionStep(handle, redraw, out, waker, timeout_ms);
+}
+
+fn sessionStep(handle: ?*Session, redraw: u32, out: ?*[6]u32, waker: ?*Waker, timeout_ms: ?u32) u32 {
     const session = handle orelse return failed;
     const dst = out orelse return failed;
     if (redraw > 1) return failed;
-    const step = session.nextWithWaker(redraw == 1, waker) catch return failed;
+    const step = (session.poll(redraw == 1, waker, timeout_ms) catch return failed) orelse return 5;
     const words: [6]u32 = switch (step) {
         .done => return 0,
         .event => |e| eventWords(e),

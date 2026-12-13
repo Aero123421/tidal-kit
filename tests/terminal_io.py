@@ -75,7 +75,7 @@ def worker(library, slave, case, control):
             os.waitpid(pid, 0)
             raise AssertionError("background job suspended")
         assert status == 0
-    elif case in ("reuse", "alternate"):
+    elif case in ("reuse", "alternate", "poll"):
         # Pre-render a same-size surface to an independent destination.
         lib.tidal_create.restype = c.c_void_p
         lib.tidal_destroy.argtypes = [c.c_void_p]
@@ -89,6 +89,37 @@ def worker(library, slave, case, control):
         assert session and lib.tidal_app_next(session, 0, words) == 3
         assert words[:2] == [50, 3]
         assert lib.tidal_app_present(session, ctx) == 1
+        if case == "poll":
+            lib.tidal_app_poll.argtypes = lib.tidal_app_next.argtypes + [c.c_void_p, c.c_uint32]
+            lib.tidal_app_poll.restype = c.c_uint32
+            lib.tidal_waker_create.restype = c.c_void_p
+            lib.tidal_waker_notify.argtypes = lib.tidal_waker_destroy.argtypes = [c.c_void_p]
+            lib.tidal_waker_destroy.restype = None
+            wake = lib.tidal_waker_create()
+            assert wake
+            try:
+                words[:] = list(range(6))
+                poll = lib.tidal_app_poll
+                assert poll(session, 2, words, None, 0) == FAIL
+                assert poll(session, 0, words, None, 0) == 5
+                start = time.monotonic()
+                assert poll(session, 0, words, wake, 30) == 5
+                assert time.monotonic() - start >= .025
+                assert lib.tidal_waker_notify(wake) == 1
+                assert poll(session, 0, words, wake, 0) == 4
+                assert list(words) == list(range(6))
+                assert poll(session, 1, words, wake, 0) == 3
+                assert words[:2] == [50, 3]
+                assert lib.tidal_app_present(session, ctx) == 1
+                # Leave the parser halfway through a UTF-8 character.
+                os.write(control, b"U")
+                assert os.read(control, 1) == b"u"
+                assert poll(session, 0, words, None, 0) == 5
+                os.write(control, b"V")
+                assert poll(session, 0, words, None, 1500) == 1
+                assert words[:3] == [1, 0, ord("海")]
+            finally:
+                lib.tidal_waker_destroy(wake)
         if case == "alternate":
             # The terminal needs a fresh baseline when switching same-size
             # contexts or alternating direct ANSI rendering and presentation.
@@ -294,6 +325,16 @@ class TerminalIO(unittest.TestCase):
         self.start("reuse")
         self.finish()
         self.assertIn(b"\x1b[2A", self.raw)
+
+    def test_poll_timeout_and_split_input(self):
+        self.start("poll")
+        self.control.settimeout(LIMIT)
+        self.assertEqual(self.control.recv(1), b"U")
+        os.write(self.master, "海".encode()[:1])
+        self.control.sendall(b"u")
+        self.assertEqual(self.control.recv(1), b"V")
+        os.write(self.master, "海".encode()[1:])
+        self.finish()
 
     def test_reopen(self):
         self.start("reopen")
