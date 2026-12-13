@@ -331,6 +331,78 @@ def failed_command():
     print("PASS rejected command, synchronous callback error and terminal reset")
 
 
+def paste_ownership():
+    """A partial paste must never move from a hidden editor into its sibling."""
+    from session_view import session
+
+    script = """
+        import assert from "node:assert/strict";
+        import { runApp, Focus, column, view } from "./bindings/js/index.js";
+        const focus = new Focus();
+        let a, b, count = 0;
+        await runApp({
+          draw(ui) {
+            a ??= ui.textArea();
+            b ??= ui.textArea();
+            const wide = ui.width >= 80;
+            ui.draw(column({}, view(a, {id:"a"}), ...(wide ? [view(b, {id:"b"})] : [])), { focus });
+            ui.text(0, 10, !wide ? "narrow" : focus.id === "b" ? "waiting" : "ready");
+          },
+          onEvent(e, { stop }) {
+            focus.dispatch(e);
+            if (e.type !== "paste") return;
+            assert.equal(b.value, "");
+            if (++count === 1) {
+              assert.equal(e.text, "old text");
+              assert.equal(a.value, "");
+            } else {
+              assert.equal(a.value, "fresh");
+              stop();
+            }
+          },
+        });
+    """
+
+    def run(size, wait, send, append, output):
+        wait(b"ready")
+        send(b"\t\x1b[200~old ")
+        wait(b"waiting")
+        size(45, 20)
+        wait(b"narrow")
+        send(b"text\x1b[201~\x1b[200~fresh\x1b[201~")
+
+    session(None, ["node", "--input-type=module", "-e", script], run)
+    print("PASS paste across resize, focus change and fresh paste")
+
+
+def failed_session_callback():
+    """A rejected note must not bypass the normal raw mode cleanup path."""
+    from session_view import session
+
+    script = """
+        import assert from "node:assert/strict";
+        import { runApp } from "./bindings/js/index.js";
+        import { SessionView } from "./bindings/js/session.js";
+        const chat = new SessionView(undefined, {
+          async onSubmit() { throw Error("failed"); },
+        });
+        chat.transcript.push({ text: "Chat ready" });
+        await assert.rejects(runApp({
+          mouse: true,
+          draw(ui) { chat.draw(ui); },
+          onEvent(e) { chat.handle(e); },
+        }), /onSubmit must be synchronous/);
+    """
+
+    def run(size, wait, send, append, output):
+        wait(b"Chat ready")
+        send(b":hello\r")
+
+    output = session(None, ["node", "--unhandled-rejections=strict", "--input-type=module", "-e", script], run)
+    assert b"\x1b[?1002l" in output
+    print("PASS rejected session callback and terminal reset")
+
+
 def stderr_picker():
     """Run the README picker with separate data, keyboard and UI channels."""
     bindings = ROOT / "bindings/js"
@@ -453,6 +525,8 @@ if __name__ == "__main__":
         measured_pointer()
         data_grid()
         failed_command()
+        failed_session_callback()
+        paste_ownership()
         stderr_picker()
     else:
         print("SKIP Linux procfs terminal tests")

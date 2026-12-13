@@ -7,6 +7,12 @@ export const codes = [
 export const buttons = ["left", "middle", "right", "none", "wheel_up", "wheel_down", "wheel_left", "wheel_right"];
 export const kinds = ["press", "release", "move"];
 
+// Logical order across input chunks and independent focus routers. Keep the
+// public event shape unchanged and retain neither events nor their targets.
+let sequence = 0;
+export function inputSequence() { return ++sequence; }
+export const pasteStarts = new WeakMap();
+
 // Observe a rejected promise before throwing through the host's synchronous
 // error path. Otherwise the orphan rejection can interrupt terminal cleanup.
 export function syncResult(value, callback) {

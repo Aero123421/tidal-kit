@@ -1,7 +1,7 @@
 import { localGraphics, localKitty } from "./fit-kitty.js";
 import { ttyOutput } from "./tty-output.js";
 // Single-owner Node session. Keyboard, pointer and paste use Zig's streaming decoder.
-import { codes, buttons, kinds, syncResult } from "./input.js";
+import { codes, buttons, kinds, syncResult, inputSequence, pasteStarts } from "./input.js";
 const mods = m => ({ ctrl: !!(m & 1), alt: !!(m & 2), shift: !!(m & 4) });
 
 function probeMode(wasm, stdout, env, measure, mousePixels) {
@@ -13,7 +13,7 @@ function probeMode(wasm, stdout, env, measure, mousePixels) {
   if (measure || !auto) throw new Error("Cell measurement and pixel mouse require a matching tidal.wasm");
 }
 
-export function decoder(wasm, emit, limit, probe, notify) {
+export function decoder(wasm, emit, limit, probe, notify, waitingForLayout) {
   const active = probe !== undefined;
   const size = (active ? wasm._tidal_host_size() : wasm.tidal_parser_size()) >>> 0;
   const capacity = active ? 64 : 24;
@@ -26,7 +26,7 @@ export function decoder(wasm, emit, limit, probe, notify) {
   }
   const out = ptr + size;
   const advance = active ? wasm._tidal_host_step : wasm.tidal_parser_step;
-  let view, bytes, used, truncated, pasting = false;
+  let view, bytes, used, truncated, started, pasting = false;
   let touched = false;
   // A leading U+FEFF belongs to the pasted text.
   const utf8 = new TextDecoder("utf-8", { ignoreBOM: true });
@@ -62,15 +62,19 @@ export function decoder(wasm, emit, limit, probe, notify) {
       case 3: emit({ type: "focus", focused: !!cp }); break;
       case 4:
         pasting = true;
+        started = waitingForLayout?.() ? undefined : inputSequence();
         bytes ??= new Uint8Array(limit);
         used = 0;
         truncated = false;
         break;
-      case 6:
+      case 6: {
         pasting = false;
         // Even when full, consume through the terminator before handling keys.
-        emit({ type: "paste", text: utf8.decode(bytes.subarray(0, used)), truncated });
+        const event = { type: "paste", text: utf8.decode(bytes.subarray(0, used)), truncated };
+        if (started !== undefined) pasteStarts.set(event, started);
+        emit(event);
         break;
+      }
       case 7: notify(); break;
       default: throw new Error("Unknown input event");
     }
@@ -100,6 +104,9 @@ export function decoder(wasm, emit, limit, probe, notify) {
       }
     },
     get pasting() { return pasting; },
+    // Typeahead begins on the first usable layout, after earlier keys like
+    // Tab have run. Only a still-open paste needs a claim for future chunks.
+    claimPaste() { if (pasting) started ??= inputSequence(); },
     timeout() { step(257); },
     destroy() { wasm.tidal_free(ptr, len); },
   };
@@ -286,6 +293,7 @@ export async function runSession(ui, wasm, {
       if (done) break;
       deliver(event);
     }
+    if (painted === layout) parser.claimPaste();
   }
 
   function render() {
@@ -367,7 +375,7 @@ export async function runSession(ui, wasm, {
       return;
     }
     deliver(event);
-  }, maxPasteBytes, probe, notify);
+  }, maxPasteBytes, probe, notify, () => painted !== layout);
 
   let lastChunk = 0;
   function input(chunk) {

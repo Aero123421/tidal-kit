@@ -1,4 +1,4 @@
-import { codes, buttons, kinds, syncResult } from "./input.js";
+import { codes, buttons, kinds, syncResult, inputSequence, pasteStarts } from "./input.js";
 import { submitBatch } from "./batch.js";
 import { DataGrid, createDataGrid } from "./data-grid.js";
 import { TextArea, createTextArea } from "./text-area.js";
@@ -1065,6 +1065,7 @@ function noMods(e) { return !e.alt && !e.ctrl; }
 export class Focus {
   #nodes = [];
   #active;
+  #changed = 0;
   #history = new Map();
   #dialog;
   #cells = new Int32Array(0);
@@ -1128,6 +1129,7 @@ export class Focus {
 
   #select(item) {
     if (!item) return false;
+    if (this.#active !== item) this.#changed = inputSequence();
     this.#active = item;
     if (this.#capture && this.#capture.target !== item) this.#cancelPointer();
     return true;
@@ -1146,6 +1148,10 @@ export class Focus {
 
   /** Returns true when handled. A modal consumes even unmatched keys. */
   dispatch(event) {
+    // A bracketed paste can span many redraws. Never hand it to a different
+    // editor or through a modal, even after focus has moved away and back.
+    if (event.type === "paste" && (pasteStarts.get(event) ?? Infinity) < this.#changed) return true;
+    if (event.type === "focus" && !event.focused) this.#changed = inputSequence();
     const mouse = event.type === "mouse";
     const clicked = mouse && event.kind === "press" && event.button === "left";
     const released = mouse && event.kind === "release" &&
@@ -1196,7 +1202,7 @@ export class Focus {
     if (current) {
       const o = current.node.options;
       if (clicked) {
-        this.#active = current;
+        this.#select(current);
         if (o.capturePointer) this.#capture = { target: current };
       }
       // A handler may synchronously redraw or invalidate its own control.
@@ -1306,13 +1312,15 @@ export class Focus {
     }
     this.#nodes = targets.filter(rec => rec.visible);
     this.#pending = false;
+    const before = this.#active?.node;
     this.#active = this.#nodes.find(rec => rec.node.options.id === goal) ?? this.#nodes[0];
+    const after = this.#active?.node;
+    const sameOwner = sameScope && (before === after || (before && after &&
+      before.options.id === after.options.id && before.kind === after.kind &&
+      (before.painter === after.painter || (typeof before.painter === "function" && typeof after.painter === "function"))));
+    if (!sameOwner) this.#changed = inputSequence();
     if (this.#capture) {
-      const before = this.#capture.target.node;
-      const after = this.#active?.node;
-      if (sameScope && after && before.options.id === after.options.id &&
-          before.kind === after.kind && before.options.capturePointer === after.options.capturePointer &&
-          (typeof before.painter !== "object" || before.painter === after.painter))
+      if (sameOwner && after && before.options.capturePointer === after.options.capturePointer)
         this.#capture.target = this.#active;
       else this.#cancelPointer();
     }

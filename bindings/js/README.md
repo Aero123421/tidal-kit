@@ -326,6 +326,10 @@ npm start -- /path/to/screenshot.png
 
 The notebook accepts up to eight PNGs. Press **:** to write a note and **Enter** to save it in memory. **q** exits and prints the latest 512 notes as JSON lines. Replace `onNote` in `main.js` to integrate with your application. The UI and its test live in `review.js` and `review.test.js`.
 
+While you type, the heading shows the original entry number and the first eight characters of its image digest. The notebook keeps your draft and blocks saving if that entry or capture goes away. Press **Esc** to cancel. A pane smaller than 34 × 9 suspends editing. Enlarge it and press **Enter** again to save.
+
+When embedding `SessionView`, read `session.draftTarget` during composition or inside `onSubmit`. It holds the original `{ seq, image, imageKey }` or is `undefined` without an entry. Check the current entry and capture before saving, as in `review.js`. Keep callbacks synchronous. Queue asynchronous work in your host and handle failures there.
+
 `init` creates a new directory and copies the package into `vendor/tidal-kit`. It refuses to overwrite an existing directory. Pass `--local PATH` after the starter option to reference a trusted package directory or tarball instead.
 
 | CLI command | What to try |
@@ -549,6 +553,10 @@ Drag the divider or use ← → for one cell and Shift for five. Esc cancels a d
 Nest another split inside `second` or `ui.region(bounds)`. Save and restore `split.position` in basis points from 1 to 9999. For example, 3500 means 35%, and 0 follows `initialPercent`. Draw again after assigning it before sending more input.
 
 ### Drag across controls
+
+Pass the original event to `focus.dispatch(event)`. If the focused control or modal changes during a bracketed paste, `Focus` consumes the paste without inserting it, even when focus returns. A raw `onEvent` still receives the complete event. Manually created or copied paste events target the current control.
+
+When drawing a `LineEditor` or `SessionView` directly in a region, use local draw coordinates and absolute screen cells for mouse events. Pass `focused: false` when inactive so the focused pane keeps the caret.
 
 Keep a single `Focus` and one editor instance between frames. Enable `mouse: true` and `focus: true`, call `ui.draw(view(editor, { id: "search", height: 1 }), { focus })` and forward events to `focus.dispatch(event)`. A `LineEditor` or `SessionView` that accepts a left press keeps receiving drag and release events outside its bounds. Wheels and hover still follow the pointer.
 

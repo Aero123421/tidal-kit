@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { readFile } from "node:fs/promises";
-import { Tidal, Attr, FilterIndex, Focus, Split, button, view, box, column, row, text, progress, spacer, virtualList } from "./index.js";
+import { Tidal, Attr, FilterIndex, Focus, Split, button, view, box, column, row, modal, text, progress, spacer, virtualList } from "./index.js";
 
 const utf8 = new TextDecoder("utf-8", { fatal: true });
 
@@ -817,6 +817,89 @@ test("startup typeahead waits for the first usable layout, including paste, focu
   stdin.emit("data", Buffer.of(3));
   await session;
   assert.equal(stdin.isRaw, false);
+});
+
+test("paste follows an uninterrupted focus owner across asynchronous chunks and redraws", async t => {
+  const ui = await screen(t), focus = new Focus(), other = new Focus();
+  const first = ui.textArea(), second = ui.textArea(), replacement = ui.textArea();
+  const tree = (editor = first) => column({}, view(editor, { id: "a" }), view(second, { id: "b" }));
+  const events = [];
+  const parser = decoder(await core(), event => {
+    events.push(event);
+    assert.ok(focus.dispatch(event));
+  }, 64);
+  t.after(() => parser.destroy());
+  const begin = value => parser.feed(Buffer.from("\x1b[200~" + value));
+  const finish = () => parser.feed(Buffer.from("\x1b[201~"));
+  ui.draw(tree(), { focus });
+  begin("kept");
+  await tick();
+  ui.draw(tree(), { focus });
+  ui.draw(tree(), { focus: other }); // An independent router cannot steal or invalidate the paste.
+  other.next();
+  finish();
+  assert.equal(first.value, "kept");
+
+  begin("wrong editor");
+  await tick();
+  focus.next();
+  finish();
+  assert.equal(second.value, "");
+  assert.deepEqual(events.at(-1), { type: "paste", text: "wrong editor", truncated: false });
+  begin("returned");
+  focus.focus("a");
+  focus.focus("b");
+  finish();
+  assert.equal(second.value, "");
+
+  focus.focus("a");
+  begin("dialog");
+  ui.draw(modal({ id: "dialog" }, tree()), { focus });
+  ui.draw(tree(), { focus });
+  finish();
+  begin("replacement");
+  ui.draw(tree(replacement), { focus });
+  finish();
+  assert.equal(first.value, "kept");
+  assert.equal(replacement.value, "");
+  begin("removed");
+  ui.draw(text("loading"), { focus });
+  ui.draw(tree(), { focus });
+  finish();
+  assert.equal(first.value, "kept");
+  parser.feed(Buffer.from("\t\x1b[200~ok\x1b[201~"));
+  assert.equal(second.value, "ok");
+  focus.dispatch({ type: "paste", text: "!", truncated: false });
+  assert.equal(second.value, "ok!");
+});
+
+test("startup and resize paste typeahead respects preceding Tab and subsequent focus changes", async t => {
+  const host = terminal(), ui = await screen(t), focus = new Focus();
+  const first = ui.textArea(), second = ui.textArea();
+  const send = data => host.stdin.emit("data", Buffer.from(data));
+  const session = runSession(ui, await core(), {
+    draw(grid) {
+      grid.draw(column({}, view(first, { id: "a" }), view(second, { id: "b" })), { focus });
+    },
+    onEvent(e) { focus.dispatch(e); },
+  }, host);
+  send("\t\x1b[200~start\x1b[201~\x1b[200~more");
+  await tick();
+  assert.equal(second.value, "start");
+  send("\x1b[201~");
+  assert.equal(second.value, "startmore");
+
+  host.stdout.columns = 30;
+  host.stdout.emit("resize");
+  send("\t\x1b[200~held");
+  await tick();
+  assert.equal(focus.id, "a");
+  focus.next();
+  send("\x1b[201~");
+  assert.equal(first.value, "");
+  assert.equal(second.value, "startmore");
+  send("\x03");
+  await session;
 });
 
 test("a resized control never receives the old press or its following Enter", async t => {
