@@ -219,6 +219,29 @@ cat colors.txt | node pick.mjs --pipe 3<&0 </dev/tty | wc -c
 - `ui.find("海Kſ", "ks")` は `{ start: 3, end: 8 }` を返します。`index.find(row, query)` なら登録済みのラベルを検索できます。一致しない場合は `null` です。位置は UTF-8 のバイト単位で、末尾は範囲に含みません。強調表示にはバイト配列を切り出します。JavaScript の文字列添字は UTF-16 単位です。
 - Unicode 15 の単純な大文字・小文字変換で比較し、正規化や複数文字への展開は行いません。`σ` と `ς` は一致し、`ß` と `ss` は一致しません。文字列または UTF-8 の `Uint8Array` を渡します。ラベル内の不正なバイトは一致しません。検索語は 512 バイト以内の正しい UTF-8、ラベルは最大 1,048,576 行、合計 64 MiB までです。追加時にメモリの拡張とオフセット表の移動が発生する場合があります。登録済みのラベルはそのまま保持します。検索は同期処理なので、行の移動中は結果を再利用します。
 
+## 1 件または複数の項目を選ぶ
+
+画面ごとにピッカーを一度だけ作ります。ラベルをコピーし、元の配列の 0 始まりの添字を返すので、同名の項目も区別できます。次の例では 2 件目にチェックを付け、絞り込んだ 2 件を追加します。
+
+```js
+import { Tidal } from "tidal-kit";
+
+const ui = await Tidal.create(40, 6);
+const ports = ui.picker(["北港", "South", "北港"], { multiple: true });
+ports.setChecked(1);
+ports.handle({ type: "paste", text: "北", truncated: false });
+ports.handle({ type: "key", code: "char", text: "t", ctrl: true });
+ports.draw(ui);
+const result = ports.handle({ type: "key", code: "enter" });
+if (result.type === "confirmed") console.log(result.indices); // [0, 1, 2]
+ui.destroy();
+```
+
+- `multiple` を省略すると、Enter で `{ type: "chosen", index }` が返ります。複数選択では F2 またはクリックで 1 件、Ctrl+T で検索結果全体のチェックを切り替えます。Shift+上下で範囲を広げ、Space で空白を入力します。Enter で非表示の項目も含めて元の順序で確定します。チェックが 0 件なら現在の項目を選びます。
+- フォームでは `Focus` と `view(ports, { id: "ports", onActivate() { save(ports.checked); } })` を組み合わせます。単一選択では `ports.selected` を読みます。Tab はフォーカスを移し、Esc はダイアログに渡ります。複数選択で `handle` に Tab または Shift+Tab を直接渡すと、チェックを切り替えて次または前の項目に移ります。
+- 入力後に再描画し、`chosen`、`confirmed` または `onActivate` でのみ確定します。編集の拒否や貼り付けの切り詰めがあると、復旧するまで Enter で確定できません。`reset()` は検索語とチェックを消します。ピッカーを交換するときは `destroy()` を呼びます。残りは画面が解放します。
+- ラベルは最大 131,072 件、各項目の区切り 1 バイトを含めて UTF-8 で 16 MiB までです。ラベルに NUL は使えません。検索語は UTF-8 で 1,024 バイトまでです。
+
 ## 表を表示して並べ替える
 
 次の例を `orders.mjs` に保存して `node orders.mjs` で起動します。最初は **West** が選択されています。**→** で Orders 列に移り、**s** で注文数順に並べ替え、**↓** と **Enter** で East の行を出力します。見出しのクリックでも並べ替えを要求できます。見出しの境界をドラッグするか **Alt+←/→** で列幅を変更し、**Shift+矢印** またはドラッグで範囲を選択します。**Esc** でドラッグの取り消し、範囲選択の解除、終了ができます。
@@ -701,7 +724,7 @@ ui.batch([
 ブラウザで直接読み込むには、`node_modules/tidal-kit` の次のファイルを同じディレクトリで配信します。`Tidal` は `./index.js` から、`PixelSurface` は `./pixels.js` から読み込みます。`PixelSurface` を使わない場合は末尾の 2 ファイルを省略できます。
 
 ```text
-index.js input.js batch.js data-grid.js text-area.js tidal.wasm pixels.js pixel.wasm
+index.js input.js batch.js data-grid.js text-area.js picker.js tidal.wasm pixels.js pixel.wasm
 ```
 
 ソース配布でのテストは、同梱の Wasm ファイルを使って `node --test` を実行します。自分でコアを再ビルドした場合は、生成された `zig-out/lib/tidal.wasm` を `index.js` と同じフォルダに配置してから実行します。

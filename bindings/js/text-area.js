@@ -17,13 +17,6 @@ function areaInput(owner, text, limit) {
   if (read === text.length) return [ptr, written];
 }
 
-function areaWords(owner, values) {
-  const ptr = owner.scratch(values.length);
-  const view = new DataView(owner.wasm.memory.buffer, ptr, values.length * 4);
-  for (let i = 0; i < values.length; i++) view.setUint32(4 * i, values[i], true);
-  return ptr;
-}
-
 export function createTextArea(owner, options) {
   return new TextArea(areaToken, owner, options);
 }
@@ -128,7 +121,7 @@ export class TextArea {
 
   #event(words) {
     const owner = this.#open();
-    return owner.wasm.tidal_textarea_event(this.#ptr, areaWords(owner, words));
+    return owner.wasm.tidal_textarea_event(this.#ptr, owner.words(words));
   }
 
   handle(event) {
@@ -165,22 +158,9 @@ export class TextArea {
 
   draw(area, options = {}) {
     const owner = this.#open();
-    const { focused = true, theme } = options;
-    if (typeof focused !== "boolean") throw new TypeError("Expected boolean focused");
-    const colors = owner.theme(theme);
-    const r = owner.bounds(area, options);
-    this.#open();
     if (this.#revision !== undefined && this.#revision !== owner.revision()) this.cancelPointer();
-    const ptr = areaWords(owner, [r.x, r.y, r.width, r.height,
-      colors.bg, colors.fg, colors.muted, colors.edge, colors.accent, colors.surface]);
-    owner.ui._editorCursor(this.#cursor);
-    if (!owner.wasm.tidal_textarea_draw(this.#ptr, owner.ctx, ptr, Number(focused), ptr + 16))
-      throw new Error("Cannot draw TextArea");
+    owner.drawEditor(area, options, this.#cursor, (rect, focused, colors) =>
+      this.#open().wasm.tidal_textarea_draw(this.#ptr, owner.ctx, rect, focused, colors));
     this.#revision = owner.revision();
-    // The native editor already scrolled the caret into view. Track its
-    // actual cell so JS can retire the anchor on blur, removal or repaint.
-    const cursor = focused && owner.ui.textCursor;
-    if (cursor && cursor.x >= r.x && cursor.x < r.x + r.width && cursor.y >= r.y && cursor.y < r.y + r.height)
-      owner.ui._editorCursor(this.#cursor, cursor.x, cursor.y);
   }
 }

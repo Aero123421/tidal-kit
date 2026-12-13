@@ -18,14 +18,15 @@ def read(path):
 def build():
     page = read(here / 'template.html')
     version = json.loads(read(js / 'package.json'))['version']
-    core, count = re.subn(r"^import .*(?:batch|input|data-grid|text-area)\.js.*$", '', read(js / 'index.js'), flags=re.M)
-    if count != 4:
-        raise ValueError('Expected batch.js, input.js, data-grid.js and text-area.js imports in index.js')
+    core, count = re.subn(r"^import .*(?:batch|input|data-grid|text-area|picker)\.js.*$", '', read(js / 'index.js'), flags=re.M)
+    if count != 5:
+        raise ValueError('Expected batch.js, input.js, data-grid.js, text-area.js and picker.js imports in index.js')
     wasm = b64encode((js / 'tidal.wasm').read_bytes()).decode('ascii')
     demo = read(here / 'show.js').replace('WASM_BYTES', wasm)
     grid = re.sub(r'^export ', '', read(js / 'data-grid.js'), flags=re.M)
     area = re.sub(r'^export ', '', read(js / 'text-area.js'), flags=re.M)
-    module = '\n'.join((read(js / 'batch.js'), read(js / 'input.js'), grid, area, core, read(here / "language.js"), demo))
+    picker = re.sub(r'^export ', '', read(js / 'picker.js'), flags=re.M)
+    module = '\n'.join((read(js / 'batch.js'), read(js / 'input.js'), grid, area, picker, core, read(here / "language.js"), demo))
     if '</script' in module.lower():
         raise ValueError('Unexpected script end tag in bundled sources')
 

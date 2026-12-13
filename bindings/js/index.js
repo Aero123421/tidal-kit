@@ -2,7 +2,8 @@ import { codes, buttons, kinds, syncResult, inputSequence, pasteStarts } from ".
 import { submitBatch } from "./batch.js";
 import { DataGrid, createDataGrid } from "./data-grid.js";
 import { TextArea, createTextArea } from "./text-area.js";
-export { DataGrid, TextArea };
+import { Picker, createPicker } from "./picker.js";
+export { DataGrid, Picker, TextArea };
 // The same ABIv1 drawing core is used by the Zig and native clients.
 const MAX = 1 << 20;
 const FG = 0xf2f1fc;
@@ -331,12 +332,33 @@ export class Tidal {
       ui: this,
       wasm: this.#wasm, ctx: this.#ptr, owned: this.#owned, eventWords, syncResult,
       revision: () => this.#revision,
+      words: values => {
+        this.#open();
+        const ptr = this.#words(values.length);
+        writeWords(new DataView(this.#wasm.memory.buffer), ptr, values);
+        return ptr;
+      },
       scratch: n => { this.#open(); return this.#words(n); },
       theme: value => palette(defaultTheme, value),
       bounds: (area, options) => {
         if (area !== this && (!(area instanceof Region) || regionScreen(area) !== this))
           throw new TypeError(kind + " requires its original screen or a region of it");
         return cellRect(area, options);
+      },
+      // TextArea and Picker share a native draw signature. The actual caret
+      // cell is known only after the editor has scrolled and clipped its text.
+      drawEditor(area, options, cursorToken, draw) {
+        const { focused = true, theme } = options;
+        if (typeof focused !== "boolean") throw new TypeError("Expected boolean focused");
+        const colors = this.theme(theme);
+        const r = this.bounds(area, options);
+        const ptr = this.words([r.x, r.y, r.width, r.height,
+          colors.bg, colors.fg, colors.muted, colors.edge, colors.accent, colors.surface]);
+        this.ui._editorCursor(cursorToken);
+        if (!draw(ptr, Number(focused), ptr + 16)) throw new Error("Cannot draw " + kind);
+        const cursor = focused && this.ui.textCursor;
+        if (cursor && cursor.x >= r.x && cursor.x < r.x + r.width && cursor.y >= r.y && cursor.y < r.y + r.height)
+          this.ui._editorCursor(cursorToken, cursor.x, cursor.y);
       },
     };
   }
@@ -347,6 +369,10 @@ export class Tidal {
 
   textArea(options) {
     return createTextArea(this.#controlOwner("TextArea"), options);
+  }
+
+  picker(labels, options) {
+    return createPicker(this.#controlOwner("Picker"), labels, options);
   }
 
   trace(values, options) { return drawTrace(this, this, values, options); }
@@ -1691,7 +1717,14 @@ export class Focus {
           const editor = painter instanceof TextArea;
           const before = editor && event.type === "key" && event.code === "escape" ? painter.state : undefined;
           const result = syncResult(painter.handle(event), "handle");
-          handled = editor ? result !== "ignored" &&
+          if (painter instanceof Picker) {
+            // Only the picker may authorize Enter. Escape belongs to the
+            // enclosing modal or app, and Tab still traverses controls.
+            if (result.type === "chosen" || result.type === "confirmed")
+              syncResult(o.onActivate?.(), "onActivate");
+            handled = result.type !== "cancelled" && (result.type !== "ignored" ||
+              (event.type === "key" && event.code === "enter"));
+          } else handled = editor ? result !== "ignored" &&
             (!before || before.selectionStart !== before.selectionEnd) : result === true;
         } finally {
           if (!handled && tentative && this.#capture === tentative) this.#capture = undefined;
@@ -1711,7 +1744,10 @@ export class Focus {
       const activate = clicked || commit || (event.type === "key" && noMods(event)
         && (event.code === "enter" || event.text === " "));
       if (activate && list && !list.view.count) return true;
-      if (activate && o.onActivate) { syncResult(o.onActivate(), "onActivate"); return true; }
+      if (activate && o.onActivate && !(current.node.painter instanceof Picker)) {
+        syncResult(o.onActivate(), "onActivate");
+        return true;
+      }
       if (clicked || owner) return true;
     }
     if (dismiss) return this.#dismiss(dismiss);

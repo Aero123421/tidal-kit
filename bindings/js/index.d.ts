@@ -161,7 +161,7 @@ export interface ViewController {
   /** Drop drag state on losing capture without a matching release. */
   cancelPointer?(): void;
 }
-export type Painter = TextArea | ViewController | ((ui: Tidal, bounds: ViewBounds) => void);
+export type Painter = Picker | TextArea | ViewController | ((ui: Tidal, bounds: ViewBounds) => void);
 export type Item = (index: number, selected: boolean, width: number) => Tree;
 export type Tree =
   | { kind: "text"; options: TextLayout; value: string }
@@ -283,6 +283,8 @@ export declare class Tidal {
   dataGrid(options: DataGridOptions): DataGrid;
   /** Create once per multiline editor. Destroying the screen closes all of its editors. */
   textArea(options?: TextAreaOptions): TextArea;
+  /** Copy up to 131,072 labels (16 MiB UTF-8 including one NUL separator per label). */
+  picker(labels: Iterable<string>, options?: PickerOptions): Picker;
   /** Replace the clipped area with a chronological Braille trace. Up to
    * 1,048,576 float32 samples. NaN and infinities leave gaps. */
   trace(values: Float32Array | readonly number[], options?: TraceOptions): TracePlot;
@@ -391,6 +393,41 @@ export declare class TextDocument {
   /** Paint visible rows without reflow or clearing. Returns rows painted. */
   draw(area: Tidal | Region, options?: DocumentDrawOptions): number;
   /** Release early. Safe to call more than once. */
+  destroy(): void;
+}
+
+export interface PickerOptions {
+  /** Enable independent checks, retained when filtering. Default false. */
+  multiple?: boolean;
+}
+export type PickerDrawOptions = TextAreaDrawOptions;
+export type PickerEffect =
+  | { type: "ignored" | "changed" | "cancelled" | "rejected" }
+  | { type: "chosen"; index: number }
+  | { type: "confirmed"; indices: number[] };
+/** Searchable list with zero-based source indices. Checks require multiple: true. */
+export declare class Picker {
+  private constructor();
+  readonly multiple: boolean;
+  /** Number of current matches. */
+  readonly count: number;
+  /** Filter text, at most 1,024 UTF-8 bytes. */
+  readonly query: string;
+  /** Highlighted source index, or null when no labels match. */
+  readonly selected: number | null;
+  readonly checkedCount: number;
+  /** Snapshot in source order, including checks hidden by the filter. */
+  readonly checked: number[];
+  isChecked(index: number): boolean;
+  setChecked(index: number, checked?: boolean): void;
+  /** Clear the query, highlight position and all checks. */
+  reset(): void;
+  /** Pass absolute pointer coordinates and complete paste events. Commit only
+   * on chosen or confirmed. In a view(), the equivalent is onActivate. */
+  handle(event: InputEvent): PickerEffect;
+  draw(area: Tidal | Region, options?: PickerDrawOptions): void;
+  cancelPointer(): void;
+  /** Safe to repeat. The owning screen releases remaining pickers. */
   destroy(): void;
 }
 

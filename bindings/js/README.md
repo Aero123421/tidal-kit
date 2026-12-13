@@ -255,6 +255,29 @@ On Linux, `runApp` tries a separate nonblocking descriptor for either TTY output
 - `ui.find("海Kſ", "ks")` returns `{ start: 3, end: 8 }`. `index.find(row, query)` searches an already packed label. A miss returns `null`. Offsets are UTF-8 bytes, end exclusive. Use a byte slice for highlighting. JavaScript string indices count UTF-16 units.
 - Search uses Unicode 15 simple case folding, without normalization or expansions. `σ` matches `ς`, but `ß` does not match `ss`. Pass strings or UTF-8 `Uint8Array` values. Invalid label bytes never match. Queries must be valid UTF-8 up to 512 bytes. Each index holds at most 1,048,576 rows and 64 MiB of labels. Appending can grow memory and move the offsets table. Packed labels stay in place. Scans are synchronous, so reuse results while navigating.
 
+## Choose one or more records
+
+Create the picker once per screen. It copies the labels and returns zero-based indices into the original list, so duplicate names are safe. This example checks the second record, filters the list and adds both matching records.
+
+```js
+import { Tidal } from "tidal-kit";
+
+const ui = await Tidal.create(40, 6);
+const ports = ui.picker(["北港", "South", "北港"], { multiple: true });
+ports.setChecked(1);
+ports.handle({ type: "paste", text: "北", truncated: false });
+ports.handle({ type: "key", code: "char", text: "t", ctrl: true });
+ports.draw(ui);
+const result = ports.handle({ type: "key", code: "enter" });
+if (result.type === "confirmed") console.log(result.indices); // [0, 1, 2]
+ui.destroy();
+```
+
+- Without `multiple`, Enter returns `{ type: "chosen", index }`. In multiple mode, F2 or a click toggles a row, Shift+arrows extends the range and Ctrl+T toggles all matches. Space types a space. Enter includes hidden checks in source order, or checks the highlighted row if nothing is checked.
+- For a form, use `view(ports, { id: "ports", onActivate() { save(ports.checked); } })` with `Focus`. Read `ports.selected` in single mode. Tab moves focus and Escape bubbles to the dialog. When calling `handle` directly, Tab and Shift+Tab toggle and move in multiple mode.
+- Redraw after input. Commit only on `chosen`, `confirmed` or `onActivate`. A rejected edit or truncated paste blocks Enter until recovery. `reset()` clears the query and checks. Call `destroy()` when replacing a picker. The screen releases any remaining pickers.
+- Allow up to 131,072 labels and 16 MiB of UTF-8 including one separator byte per label. Labels cannot contain NUL. The query fits 1,024 UTF-8 bytes.
+
 ## Browse and sort a table
 
 Save this as `orders.mjs` and run `node orders.mjs`. The grid starts on **West**. Press **→** to reach Orders, **s** to sort by order count, then **↓** and **Enter** to print the East record. Clicking a header also requests a sort. Drag a header separator to resize, or use **Alt+←/→**. **Shift+arrows** or dragging selects a rectangle. **Esc** cancels a drag, collapses a selection or quits.
@@ -722,7 +745,7 @@ try {
 For direct browser imports, serve these files from `node_modules/tidal-kit` in one directory. Import `Tidal` from `./index.js` and `PixelSurface` from `./pixels.js`. A cell-only application can omit the last two files. Each `create` method fetches its Wasm file unless you supply trusted bytes or a compiled module.
 
 ```text
-index.js input.js batch.js data-grid.js text-area.js tidal.wasm pixels.js pixel.wasm
+index.js input.js batch.js data-grid.js text-area.js picker.js tidal.wasm pixels.js pixel.wasm
 ```
 
 ### Limits to plan around

@@ -43,6 +43,7 @@
     "index.js",
     "data-grid.js",
     "text-area.js",
+    "picker.js",
     "app.js",
     "input.js",
     "tty-output.js",

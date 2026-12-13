@@ -24,7 +24,8 @@ def build():
     modules = [text(js / "batch.js"), text(js / "input.js"),
                re.sub(r'^export ', '', text(js / "data-grid.js"), flags=re.M),
                re.sub(r'^export ', '', text(js / "text-area.js"), flags=re.M),
-               re.sub(r'^import .*(?:batch|input|data-grid|text-area)\.js.*$', '', text(js / "index.js"), flags=re.M)]
+               re.sub(r'^export ', '', text(js / "picker.js"), flags=re.M),
+               re.sub(r'^import .*(?:batch|input|data-grid|text-area|picker)\.js.*$', '', text(js / "index.js"), flags=re.M)]
     for filename, name in [
         ("line-editor", "LineEditor"), ("transcript", "Transcript"), ("markdown", "formatLine"),
         ("session-wrap", "wrap"), ("session", "SessionView"), ("session-sample", "sampleEntries"),

@@ -25,7 +25,7 @@ printf '%s\n' '{"private":true,"type":"module"}' > package.json
 npm install --no-audit --no-fund --ignore-scripts ./*.tgz react@19.2.3 solid-js@1.9.20 @types/react@19.2.8 typescript@5.9.3 @types/node@22.20.8
 # Load just the documented static browser files, without process or network access.
 mkdir browser
-files='index.js input.js batch.js data-grid.js text-area.js tidal.wasm pixels.js pixel.wasm'
+files='index.js input.js batch.js data-grid.js text-area.js picker.js tidal.wasm pixels.js pixel.wasm'
 for guide in README.md README.ja.md; do
   grep -Fxq "$files" "node_modules/tidal-kit/$guide"
 done
@@ -43,6 +43,11 @@ if (note.handle({ type: "paste", text: "\r次", truncated: false }) !== "edited"
 note.draw(screen);
 if (note.value !== "海\n次" || !screen.snapshot().includes("次")) throw Error("Browser editor lost text");
 note.destroy();
+const choices = screen.picker(["sea", "海"], { multiple: true });
+choices.handle({ type: "paste", text: "海", truncated: false });
+const selected = choices.handle({ type: "key", code: "enter" });
+if (selected.type !== "confirmed" || selected.indices[0] !== 1) throw Error("Browser picker failed");
+choices.destroy();
 const surface = await PixelSurface.create(2, 2);
 surface.clear(0x55aaff);
 surface.drawTo(screen);
@@ -63,6 +68,7 @@ cat > rgb.mts <<'TS'
 import { FilterIndex, Split, Tidal, type MatchRange, type ImageMetrics, type RGBPlacement, type SplitOptions } from "tidal-kit";
 import type { DataGrid, DataGridEffect, DataGridFrame, DataGridState } from "tidal-kit";
 import type { TextArea, TextAreaEffect, TextAreaState } from "tidal-kit";
+import { view, type Picker, type PickerEffect } from "tidal-kit";
 import { PixelSurface } from "tidal-kit/pixels";
 const ui = await Tidal.create(1, 1);
 const target: ImageMetrics | null = ui.region().measureImage();
@@ -87,6 +93,13 @@ draft.insert("界");
 draft.draw(ui.region({ x: 2, y: 1 }));
 if (draft.value !== "a界" || ui.textCursor?.x !== 5) throw Error("Unexpected editor caret");
 draft.destroy();
+const choices: Picker = ui.picker(["海", "空"], { multiple: true });
+choices.setChecked(1);
+ui.draw(view(choices, { id: "places" }));
+const choice: PickerEffect = choices.handle({ type: "key", code: "enter", text: "",
+  shift: false, ctrl: false, alt: false });
+if (choice.type !== "confirmed" || choice.indices[0] !== 1) throw Error("Picker confirmation failed");
+choices.destroy();
 const split = new Split();
 const pane: SplitOptions = { initialPercent: 40, minFirst: 8, minSecond: 12, narrow: "second" };
 split.layout(ui, pane).divider.clear(0x51e3c2);
