@@ -1,0 +1,305 @@
+//! Multiple choice over Picker's stable, borrowed labels. Reserve two bits
+//! per source item. The second bit remembers state while extending a range.
+//! Filtering never reorders or removes checks. Painting and navigation
+//! visit only visible rows. All storage belongs to the caller.
+const std = @import("std");
+const core = @import("core.zig");
+const input = @import("input.zig");
+const widgets = @import("widgets.zig");
+const Picker = @import("picker.zig").Picker;
+const MultiPicker = @This();
+
+/// Read selected(), count and query() here. Mutate through MultiPicker only.
+picker: Picker,
+bits: []u8,
+total: usize = 0,
+visible: usize = 0,
+range: ?Range = null,
+usable: bool = true,
+/// Standalone prompts can consume Tab. In forms, let the focus router
+/// consume it and advertise F2 instead.
+tab_hint: bool = false,
+
+const Range = struct { anchor: usize, end: usize, value: bool };
+pub const Result = enum { ignored, changed, rejected, cancelled, confirmed };
+
+pub fn bytesFor(len: usize) usize {
+    return len / 4 + @as(usize, @intFromBool(len % 4 != 0));
+}
+
+pub fn Storage(comptime items: usize, comptime query_bytes: usize) type {
+    return struct {
+        base: Picker.Storage(items, query_bytes) = .{},
+        bits: [bytesFor(items)]u8 = undefined,
+
+        pub fn init(self: *@This(), labels: []const []const u8) !MultiPicker {
+            return fromPicker(try self.base.init(labels), &self.bits);
+        }
+    };
+}
+
+/// Transfer a freshly initialized Picker (including initLinePrompt).
+/// Keep its label, index, query and check buffers disjoint and in place.
+/// Custom filtering is unsupported. This control relies on source order.
+pub fn fromPicker(picker: Picker, storage: []u8) !MultiPicker {
+    const n = bytesFor(picker.labels.len);
+    if (storage.len < n) return error.InsufficientStorage;
+    if (picker.matches.len != picker.labels.len) return error.CustomPicker;
+    @memset(storage[0..n], 0);
+    return .{ .picker = picker, .bits = storage[0..n] };
+}
+
+pub fn reset(self: *MultiPicker) void {
+    self.picker.reset();
+    self.clearChecked();
+}
+
+/// Keep the current query, cursor and position in the list.
+pub fn clearChecked(self: *MultiPicker) void {
+    self.range = null;
+    @memset(self.bits, 0);
+    self.total = 0;
+    self.visible = 0;
+}
+
+fn mask(i: usize) u8 {
+    return @as(u8, 1) << @as(u3, @intCast((i % 4) * 2));
+}
+
+pub fn isChecked(self: *const MultiPicker, i: usize) bool {
+    return i < self.picker.labels.len and self.bits[i / 4] & mask(i) != 0;
+}
+
+/// Set a check on a source row, even if the current filter hides it.
+/// Returns false only for an out-of-bounds index.
+pub fn setChecked(self: *MultiPicker, i: usize, value: bool) bool {
+    if (i >= self.picker.labels.len) return false;
+    self.range = null;
+    const matches = self.picker.matches[0..self.picker.count];
+    const shown = matches.len == self.picker.labels.len or
+        std.sort.binarySearch(usize, matches, i, struct {
+            fn order(a: usize, b: usize) std.math.Order {
+                return std.math.order(a, b);
+            }
+        }.order) != null;
+    self.set(i, value, shown);
+    return true;
+}
+
+fn set(self: *MultiPicker, i: usize, value: bool, shown: bool) void {
+    if (self.isChecked(i) == value) return;
+    self.bits[i / 4] ^= mask(i);
+    if (value) {
+        self.total += 1;
+        if (shown) self.visible += 1;
+    } else {
+        self.total -= 1;
+        if (shown) self.visible -= 1;
+    }
+}
+
+pub const Iterator = struct {
+    bits: []const u8,
+    offset: usize = 0,
+    remaining: u8 = 0,
+
+    pub fn next(it: *Iterator) ?usize {
+        while (it.remaining == 0) {
+            if (it.offset >= it.bits.len) return null;
+            it.remaining = it.bits[it.offset] & 0x55;
+            it.offset += 1;
+        }
+        const i: usize = @ctz(it.remaining);
+        it.remaining &= it.remaining - 1;
+        return (it.offset - 1) * 4 + i / 2;
+    }
+};
+
+/// Yields original zero-based indices. Do not mutate until iteration ends.
+pub fn checked(self: *const MultiPicker) Iterator {
+    return .{ .bits = self.bits };
+}
+
+pub fn collect(self: *const MultiPicker, out: []usize) error{InsufficientStorage}![]usize {
+    if (out.len < self.total) return error.InsufficientStorage;
+    var it = self.checked();
+    for (out[0..self.total]) |*i| i.* = it.next().?;
+    return out[0..self.total];
+}
+
+fn refresh(self: *MultiPicker) void {
+    self.range = null;
+    self.visible = 0;
+    if (self.total == 0) return;
+    for (self.picker.matches[0..self.picker.count]) |i| self.visible += @intFromBool(self.isChecked(i));
+}
+
+// Range coordinates are offsets in the filtered list. Snapshot on entry,
+// restore on exit, including when the user crosses the original anchor.
+fn cover(self: *MultiPicker, row: usize, value: bool) void {
+    const i = self.picker.matches[row];
+    const bit = mask(i) << 1;
+    const pair = &self.bits[i / 4];
+    pair.* = if (self.isChecked(i)) pair.* | bit else pair.* & ~bit;
+    self.set(i, value, true);
+}
+
+fn startRange(self: *MultiPicker, anchor: usize, value: bool) void {
+    self.range = .{ .anchor = anchor, .end = anchor, .value = value };
+    self.cover(anchor, value);
+}
+
+fn extend(self: *MultiPicker, from: usize) void {
+    if (self.range == null) self.startRange(from, true);
+    const r = &self.range.?;
+    const target = self.picker.selection.index;
+    while (r.end != target) {
+        const step = if (r.end < target) r.end + 1 else r.end - 1;
+        if ((r.end < r.anchor and target > r.end) or (r.end > r.anchor and target < r.end)) {
+            const i = self.picker.matches[r.end];
+            self.set(i, self.bits[i / 4] & (mask(i) << 1) != 0, true);
+        } else self.cover(step, r.value);
+        r.end = step;
+    }
+}
+
+/// Check every match unless they are all checked already. Preserve hidden
+/// checks. Hosts that invoke this action directly must guard stale input.
+pub fn toggleMatches(self: *MultiPicker) void {
+    self.range = null;
+    const value = self.visible != self.picker.count;
+    for (self.picker.matches[0..self.picker.count]) |i| self.set(i, value, true);
+}
+
+/// Keys, paste and pointer input use Picker's normal validation and
+/// absolute coordinates. Space remains available for the query.
+pub fn handle(self: *MultiPicker, ev: input.Event) Result {
+    const p = &self.picker;
+    const from = p.selection.index;
+    const before = p.editor.revision;
+    if (ev == .key) {
+        const k = ev.key;
+        const plain = !k.mods.ctrl and !k.mods.alt;
+        const toggle = plain and (k.code == .tab or (k.code == .f2 and !k.mods.shift));
+        const accept = plain and k.code == .enter;
+        if (toggle or accept or k.isCtrl('t')) {
+            p.query_pointer.cancel();
+            if (p.paste.active or p.rejected) {
+                p.rejected = true;
+                return .rejected;
+            }
+            if (!self.usable or p.stale_press) return .ignored;
+            if (accept and self.total != 0) {
+                self.range = null;
+                return .confirmed;
+            }
+            const i = p.confirmable() orelse return .ignored;
+            if (accept) {
+                self.range = null;
+                self.set(i, true, true);
+                return .confirmed;
+            }
+            if (toggle) {
+                self.startRange(from, !self.isChecked(i));
+                if (k.code == .tab) {
+                    self.range = null;
+                    p.selection.move(if (k.mods.shift) -1 else 1, p.count);
+                }
+            } else self.toggleMatches();
+            return .changed;
+        }
+    }
+    const result = p.handle(ev);
+    if (before != p.editor.revision or (ev == .key and ev.key.isCtrl('u'))) self.refresh();
+    switch (result) {
+        .chosen => unreachable, // Enter is intercepted above.
+        .cancelled => return .cancelled,
+        .rejected => return .rejected,
+        .ignored => return .ignored,
+        .changed => {},
+    }
+    if (ev == .mouse) {
+        const m = ev.mouse;
+        const a = p.area;
+        if (m.kind == .press and m.button == .left and m.x >= a.x and m.x - a.x < a.w and
+            m.y >= a.y and m.y - a.y < a.h)
+        {
+            if (p.confirmable()) |i| {
+                if (m.mods.shift) self.extend(from) else self.startRange(p.selection.index, !self.isChecked(i));
+            }
+        } else if (p.selection.index != from) self.range = null;
+    } else if (ev == .key and p.selection.index != from and p.editor.revision == before) {
+        const mods = ev.key.mods;
+        if (mods.shift and !mods.alt and !mods.ctrl and self.usable and !p.paste.active) {
+            self.extend(from);
+        } else self.range = null;
+    }
+    return .changed;
+}
+
+pub fn draw(self: *MultiPicker, c: core.Canvas, theme: widgets.Theme) void {
+    self.drawFocused(c, theme, true);
+}
+
+pub fn drawFocused(self: *MultiPicker, c: core.Canvas, theme: widgets.Theme, focused: bool) void {
+    var buf: [64]u8 = undefined;
+    const hidden = self.total - self.visible;
+    const summary = if (hidden == 0)
+        std.fmt.bufPrint(&buf, "{d} checked", .{self.total}) catch unreachable
+    else
+        std.fmt.bufPrint(&buf, "{d} checked  {d} hidden", .{ self.total, hidden }) catch unreachable;
+    const inline_status = c.h == 1;
+    const min_picker: usize = if (inline_status) 12 else if (c.h == 2) 10 else 6;
+    const room = if (inline_status) c.w -| (min_picker + 1) else c.w;
+    var compact: [48]u8 = undefined;
+    const status = if (room >= summary.len) summary else if (hidden == 0)
+        std.fmt.bufPrint(&compact, "[x] {d}", .{self.total}) catch unreachable
+    else
+        std.fmt.bufPrint(&compact, "{d} ({d}h)", .{ self.total, hidden }) catch unreachable;
+    self.usable = c.h != 0 and c.w >= min_picker and room >= status.len;
+    if (!self.usable) {
+        c.clear(theme.normal());
+        self.picker.beginRowsWithQuery(.{}, c.view(.{}), focused);
+        _ = c.text(0, 0, if (c.w >= 4) "Grow" else "↔", theme.normal());
+        return;
+    }
+    const width = if (inline_status) c.w - status.len - 1 else c.w;
+    const pane = c.view(.{ .w = width, .h = @max(1, c.h - 1) });
+    const PaintContext = struct {
+        owner: *MultiPicker,
+        theme: widgets.Theme,
+        fn paintRow(ctx: @This(), area: core.Canvas, row: Picker.Row) void {
+            ctx.owner.paint(area, row, ctx.theme);
+        }
+    };
+    self.picker.drawRows(pane, theme, focused, PaintContext{ .owner = self, .theme = theme }, PaintContext.paintRow);
+    const x = if (inline_status) width + 1 else 0;
+    const y = c.h - 1;
+    c.view(.{ .x = x -| 1, .y = y, .w = c.w, .h = 1 }).clear(theme.normal());
+    _ = c.text(x, y, status, .{ .fg = theme.accent, .bg = theme.bg, .attrs = .{ .bold = true } });
+    if (inline_status) return;
+    const toggle: []const u8 = if (self.tab_hint) "Tab check" else "F2 check";
+    const hints = [_][]const u8{ toggle, "Enter accept", "Ctrl+T matches", "Esc cancel" };
+    var pos = status.len;
+    for (hints) |hint| {
+        if (pos + 2 + hint.len > c.w) break;
+        pos += 2 + c.text(pos + 2, y, hint, .{ .fg = theme.muted, .bg = theme.bg });
+    }
+}
+
+fn paint(self: *MultiPicker, c: core.Canvas, row: Picker.Row, theme: widgets.Theme) void {
+    const full = c.w >= 8;
+    const on = self.isChecked(row.index);
+    const pad: usize = if (full) 6 else 2;
+    _ = c.text(0, 0, if (row.selected) ">" else " ", row.style);
+    const check_style: core.Style = if (row.selected) row.style else .{ .fg = if (on) theme.accent else theme.muted, .bg = theme.bg, .attrs = .{ .bold = on } };
+    _ = c.text(if (full) 2 else 1, 0, if (full) (if (on) "[x]" else "[ ]") else (if (on) "x" else " "), check_style);
+    const label = c.view(.{ .x = pad, .w = c.w -| pad, .h = 1 });
+    if (label.w <= 2) {
+        if (label.text(0, 0, row.label, row.style) == 0) label.put(0, 0, '↔', row.style);
+    } else widgets.label(label, row.label, .left, row.style);
+}
+
+test {
+    _ = @import("multi_picker_test.zig");
+}

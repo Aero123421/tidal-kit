@@ -12,6 +12,7 @@ pub const ScrollOptions = forms.Options;
 const input = @import("input.zig");
 const TextArea = @import("textarea.zig");
 const Picker = @import("picker.zig").Picker;
+const MultiPicker = @import("multi_picker.zig");
 pub const Field = @import("field.zig");
 const Action = @import("app.zig").Action;
 const Canvas = core.Canvas;
@@ -38,7 +39,21 @@ pub const max_children = 64;
 pub const max_nodes = 1024;
 pub const DrawError = error{ TooDeep, TooManyChildren, TooManyNodes, InvalidControl, MissingState, DuplicateId, DuplicateShortcut, NestedScroll };
 
-const Kind = enum { button, checkbox, field, text_area, picker, list, tabs, custom };
+const Kind = enum {
+    button,
+    checkbox,
+    field,
+    text_area,
+    picker,
+    multi_picker,
+    list,
+    tabs,
+    custom,
+
+    fn isPicker(kind: Kind) bool {
+        return kind == .picker or kind == .multi_picker;
+    }
+};
 // Compact indices into this draw only. No borrowed nodes or Scroll pointers
 // survive draw. Column 0 denotes an ordinary control.
 const Slot = struct { column: u16 = 0, child: u8 = 0, offscreen: bool = false };
@@ -419,6 +434,8 @@ pub fn UI(comptime Id: type) type {
         pub fn tabs(id: Id, labels: []const Text) Node {
             return .{ .id = id, .content = .{ .tabs = labels } };
         }
+        /// Bind a Picker or MultiPicker. In a form, Tab traverses controls.
+        /// F2 toggles a check. Read checked() on activation.
         pub fn picker(id: Id) Node {
             return .{ .id = id, .content = .picker };
         }
@@ -718,8 +735,14 @@ pub fn UI(comptime Id: type) type {
                 },
                 .checkbox => _ = try binding(bool, model, id),
                 .picker => {
-                    control.count = (try binding(Picker, model, id)).count;
-                    control.visible = c.h -| 1; // The query occupies the first row.
+                    if (binding(MultiPicker, model, id)) |m| {
+                        control.kind = .multi_picker;
+                        control.count = m.picker.count;
+                        control.visible = c.h -| 2; // Query and check summary.
+                    } else |_| {
+                        control.count = (try binding(Picker, model, id)).count;
+                        control.visible = c.h -| 1;
+                    }
                 },
                 .list, .tabs => {
                     _ = try binding(widgets.Selection, model, id);
@@ -788,8 +811,14 @@ pub fn UI(comptime Id: type) type {
                     state.draw(c, label, active, t);
                 },
                 .picker => {
-                    const state = try binding(Picker, model, node.id.?);
-                    state.drawFocused(c, t, active);
+                    const id = node.id.?;
+                    if (self.controls[Index.indexOf(id)].kind == .multi_picker) {
+                        const state = try binding(MultiPicker, model, id);
+                        const saved = state.tab_hint;
+                        state.tab_hint = false;
+                        defer state.tab_hint = saved;
+                        state.drawFocused(c, t, active);
+                    } else (try binding(Picker, model, id)).drawFocused(c, t, active);
                 },
                 .list, .tabs => |labels| {
                     const sel = try binding(widgets.Selection, model, node.id.?);
@@ -830,6 +859,10 @@ pub fn UI(comptime Id: type) type {
             }
         }
 
+        fn pickerBase(model: anytype, id: Id, kind: Kind) DrawError!*Picker {
+            return if (kind == .multi_picker) &(try binding(MultiPicker, model, id)).picker else binding(Picker, model, id);
+        }
+
         // Input may span multiple layout passes. Never finish a prefix or
         // suffix in a control that lost ownership, even if it reappeared.
         fn abandonPaste(self: *Self, model: anytype) void {
@@ -838,8 +871,8 @@ pub fn UI(comptime Id: type) type {
             const pending = switch (owner.kind) {
                 .field => return (binding(Field, model, owner.id) catch return).cancelPaste(),
                 .text_area => return (binding(TextArea, model, owner.id) catch return).cancelPaste(),
-                .picker => blk: {
-                    const picker_state = binding(Picker, model, owner.id) catch return;
+                .picker, .multi_picker => blk: {
+                    const picker_state = pickerBase(model, owner.id, owner.kind) catch return;
                     // The old selection is a preview after any failed paste,
                     // even if the picker regained focus before the delimiter.
                     picker_state.rejected = true;
@@ -894,7 +927,7 @@ pub fn UI(comptime Id: type) type {
             // Input interleaved by a host must never commit a paste into a
             // selection created after that paste started.
             if (self.paste_owner) |*owner| {
-                if (owner.kind == .field or owner.kind == .picker) {
+                if (owner.kind == .field or owner.kind.isPicker()) {
                     if (ev == .key or (ev == .mouse and ev.mouse.kind == .press and ev.mouse.button == .left))
                         owner.lost = true;
                 }
@@ -996,7 +1029,7 @@ pub fn UI(comptime Id: type) type {
         fn selectText(self: *Self, model: anytype, s: *scene.Scene, msg: scene.Routed, result: *Result) bool {
             const m = msg.event.mouse;
             const ctrl = self.controls[@intCast(msg.current)];
-            if (ctrl.kind != .field and ctrl.kind != .picker) return false;
+            if (ctrl.kind != .field and !ctrl.kind.isPicker()) return false;
             if (m.kind == .press) {
                 if (m.button != .left or msg.local.?.y != 0) return false;
             } else {
@@ -1009,7 +1042,11 @@ pub fn UI(comptime Id: type) type {
                 const state = binding(Field, model, id) catch return false;
                 if (state.handle(msg.event) != .moved) return false;
             } else {
-                const state = binding(Picker, model, id) catch return false;
+                const state = pickerBase(model, id, ctrl.kind) catch return false;
+                // Compact layouts share the query row with a result and
+                // possibly the summary. Only the query starts a text drag.
+                const query_rect = state.query_pointer.area;
+                if (m.kind == .press and (m.x < query_rect.x or m.x - query_rect.x >= query_rect.w)) return false;
                 if (state.handle(msg.event) != .changed) return false;
             }
             if (m.kind == .press and s.capture(msg.current)) self.drag_state = .{ .bounds = msg.bounds };
@@ -1024,11 +1061,11 @@ pub fn UI(comptime Id: type) type {
             const dragging = self.drag_state != null and self.drag_state.?.thumb_offset != null and self.captured_id == msg.current;
             if (m.kind != .press and !dragging) return false;
             const ctrl = self.controls[@intCast(msg.current)];
-            if (ctrl.kind != .picker and ctrl.kind != .list) return false;
+            if (!ctrl.kind.isPicker() and ctrl.kind != .list) return false;
             const id = result.target.?;
-            const picker_state = if (ctrl.kind == .picker) binding(Picker, model, id) catch return false else null;
+            const picker_state = if (ctrl.kind.isPicker()) pickerBase(model, id, ctrl.kind) catch return false else null;
             const inset: usize = @intFromBool(picker_state != null);
-            const rows = msg.bounds.h -| inset;
+            const rows = ctrl.visible;
             const count = if (picker_state) |p| p.count else ctrl.count;
             // A filter edit clears the painted hit area until the next draw.
             if (picker_state) |p| if (p.area.h == 0) return false;
@@ -1038,7 +1075,7 @@ pub fn UI(comptime Id: type) type {
             const y = msg.clamped.?.y -| inset;
             if (m.kind == .press) {
                 const point = msg.local orelse return false;
-                if (point.x != msg.bounds.w - 1 or point.y < inset) return false;
+                if (point.x != msg.bounds.w - 1 or point.y < inset or point.y - inset >= rows) return false;
                 const page: isize = @intCast(rows);
                 switch (m.button) {
                     .wheel_up => sel.move(-3, count),
@@ -1060,7 +1097,10 @@ pub fn UI(comptime Id: type) type {
                 sel.first = bar.firstAt(top);
                 sel.index = sel.first + visible_row;
             }
-            if (picker_state) |p| p.rejected = false;
+            if (picker_state) |p| {
+                p.rejected = false;
+                if (ctrl.kind == .multi_picker) (binding(MultiPicker, model, id) catch return false).range = null;
+            }
             result.changed = id;
             result.action = .redraw;
             return true;
@@ -1132,6 +1172,16 @@ pub fn UI(comptime Id: type) type {
                     switch (handleMeasured(state, &state.rows, ctrl, ev)) {
                         .changed => result.changed = id,
                         .chosen => result.activated = id,
+                        .rejected => result.rejected = id,
+                        .cancelled, .ignored => {},
+                    }
+                },
+                .multi_picker => {
+                    const state = try binding(MultiPicker, model, id);
+                    if (ev == .mouse and ev.mouse.kind != .press) return;
+                    switch (handleMeasured(state, &state.picker.rows, ctrl, ev)) {
+                        .changed => result.changed = id,
+                        .confirmed => result.activated = id,
                         .rejected => result.rejected = id,
                         .cancelled, .ignored => {},
                     }
@@ -2064,4 +2114,63 @@ test "a released pointer cannot confirm a different control, label, frame or ges
     try t.expect(v.handle(&m, keyEvent(.enter)).activated == .save);
     v.draw(&m, c, V.button(.save, "Apply"));
     try t.expect(v.handle(&m, mouseEvent(3, 0, .left)).activated == .save);
+}
+
+test "multi picker keeps Tab for focus, owns F2, and scrolls only the result rows" {
+    const t = std.testing;
+    const labels = [_]Text{"result"} ** 16;
+    var storage = MultiPicker.Storage(labels.len, 16){};
+    var m = struct { other: MultiPicker }{ .other = try storage.init(&labels) };
+    m.other.tab_hint = true;
+    var g = try core.Grid.init(t.allocator, 46, 7);
+    defer g.deinit();
+    const c = g.canvas();
+    const V = TestUI;
+    const root = V.column(.{}, &.{ V.picker(.other).fixed(6), V.button(.save, "Save") });
+    var v = V{};
+    v.draw(&m, c, root);
+    try t.expect(v.focused() == .other);
+    try t.expect(m.other.tab_hint);
+    try t.expectEqual(@as(u21, 'F'), c.get(11, 5).cp);
+    try t.expect(v.handle(&m, keyEvent(.f2)).changed == .other);
+    try t.expectEqual(1, m.other.total);
+    _ = v.handle(&m, keyEvent(.tab));
+    try t.expect(v.focused() == .save and m.other.isChecked(0));
+    _ = v.handle(&m, keyEvent(.tab));
+    try t.expect(v.focused() == .other and m.other.total == 1);
+    try t.expect(v.handle(&m, keyEvent(.enter)).activated == .other);
+    v.draw(&m, c, root);
+    _ = v.handle(&m, mouseEvent(45, 5, .left));
+    try t.expect(v.captured_id == null and m.other.picker.selected() == 0);
+    _ = v.handle(&m, mouseEvent(45, 1, .left));
+    var drag = mouseEvent(2, 5, .left);
+    drag.mouse.kind = .move;
+    try t.expect(v.handle(&m, drag).changed == .other);
+    try t.expect(m.other.picker.selected() == 12 and m.other.isChecked(0));
+    v.draw(&m, c, root);
+    _ = v.handle(&m, .paste_begin);
+    _ = v.handle(&m, .{ .paste_byte = 'r' });
+    _ = v.handle(&m, keyEvent(.tab));
+    _ = v.handle(&m, keyEvent(.tab));
+    try t.expect(v.handle(&m, .paste_end).rejected == .other);
+    try t.expect(v.handle(&m, keyEvent(.enter)).activated == null);
+    try t.expectEqualStrings("", m.other.picker.query());
+    try t.expectEqual(1, m.other.total);
+}
+
+test "compact picker accepts a click on its preview without capturing a text drag" {
+    const t = std.testing;
+    const labels = [_]Text{ "海", "空" };
+    var storage = MultiPicker.Storage(labels.len, 16){};
+    var m = struct { other: MultiPicker }{ .other = try storage.init(&labels) };
+    var g = try core.Grid.init(t.allocator, 48, 1);
+    defer g.deinit();
+    var v = TestUI{};
+    v.draw(&m, g.canvas(), TestUI.picker(.other));
+    _ = v.handle(&m, mouseEvent(20, 0, .left));
+    try t.expect(m.other.isChecked(0) and v.captured_id == null);
+    _ = v.handle(&m, mouseEvent(45, 0, .left));
+    try t.expect(m.other.isChecked(0) and v.captured_id == null);
+    _ = v.handle(&m, mouseEvent(2, 0, .left));
+    try t.expect(v.captured_id != null);
 }

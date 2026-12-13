@@ -710,6 +710,7 @@ comptime {
     _ = @import("trace_ffi.zig");
     _ = @import("grid_ffi.zig");
     _ = @import("textarea_ffi.zig");
+    _ = @import("picker_ffi.zig");
     _ = @import("document_ffi.zig");
     _ = @import("style_ffi.zig");
     _ = @import("popup_ffi.zig");
@@ -722,6 +723,7 @@ comptime {
         @export(&pickApp, .{ .name = "tidal_pick" });
         @export(&pickAppOptions, .{ .name = "tidal_pick_ex" });
         @export(&pickWithWaker, .{ .name = "tidal_pick_with_waker" });
+        @export(&pickMany, .{ .name = "tidal_pick_many" });
         @export(&openApp, .{ .name = "tidal_app_open" });
         @export(&openAppOptions, .{ .name = "tidal_app_open_ex" });
         @export(&nextStep, .{ .name = "tidal_app_next" });
@@ -917,10 +919,29 @@ fn pickAppOptions(bytes: ?[*]const u8, len: u32, mode: u32, flags: u32, inline_r
 }
 
 fn pickWithWaker(bytes: ?[*]const u8, len: u32, mode: u32, flags: u32, inline_rows: u32, cancel: ?*Waker) callconv(.c) u32 {
+    return prompt(bytes, len, mode, flags, inline_rows, cancel, null);
+}
+
+fn pickMany(bytes: ?[*]const u8, len: u32, mode: u32, flags: u32, inline_rows: u32, cancel: ?*Waker, out: ?[*]u32, capacity: u32) callconv(.c) u32 {
+    const dest = out orelse return failed;
+    if (len == 0 or len > max_text) return failed;
+    const labels = (bytes orelse return failed)[0..len];
+    const count = std.mem.count(u8, labels, "\x00");
+    if (count == 0 or count > 16384 or capacity < count) return failed;
+    // Publish only once the terminal is restored. Cancellation, allocation
+    // errors and even a failed close leave the host's buffer untouched.
+    const result = allocator.alloc(u32, count) catch return failed;
+    defer allocator.free(result);
+    const n = prompt(bytes, len, mode, flags, inline_rows, cancel, result);
+    if (n != failed) @memcpy(dest[0..n], result[0..n]);
+    return n;
+}
+
+fn prompt(bytes: ?[*]const u8, len: u32, mode: u32, flags: u32, inline_rows: u32, cancel: ?*Waker, result_indices: ?[]u32) u32 {
     if (len == 0 or len > max_text or mode > 2 or flags & 0x10 != 0) return failed;
     const labels = (bytes orelse return failed)[0..len];
     const session = openAppOptions(@intFromBool(inline_rows == 0), 0, flags, inline_rows) orelse return failed;
-    const result = @import("native_app.zig").choose(session, allocator, labels, @enumFromInt(mode), cancel) catch |err|
+    const result = @import("native_app.zig").choose(session, allocator, labels, @enumFromInt(mode), cancel, result_indices) catch |err|
         sessionFailure(session, err);
     if (closeApp(session) != 1) return failed;
     return result;
@@ -932,6 +953,10 @@ test "extended ABI rejects unsupported settings without taking terminal ownershi
     try t.expect(openAppOptions(0, 0, 2, 0) == null);
     try t.expect(openAppOptions(0, 0, 0, 8193) == null);
     try t.expectEqual(failed, pickAppOptions("a\x00", 2, 2, 3, 0));
+    var result = [_]u32{777};
+    try t.expectEqual(failed, pickMany("a\x00b\x00", 4, 2, 0, 0, null, &result, 1));
+    try t.expectEqual(failed, pickMany("a\x00", 2, 2, 0, 0, null, null, 1));
+    try t.expectEqual(777, result[0]);
     try t.expect(!active_session.load(.acquire));
 }
 

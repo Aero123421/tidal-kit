@@ -478,6 +478,43 @@ uint32_t tidal_brush_set(tidal_brush *brush, uint32_t first, uint32_t end);
 uint32_t tidal_brush_cancel(tidal_brush *brush);
 uint32_t tidal_brush_event(tidal_brush *brush, const uint32_t words[6], const uint32_t pixel[4]);
 
+/* An embeddable picker owns a copy of 0..131072 NUL-terminated UTF-8
+ * labels packed into at most 16 MiB. A zero length means an empty list.
+ * Use one thread at a time, destroy once. Query capacity is 1024 bytes.
+ * Redraw after TIDAL_PICK_REJECTED. Enter remains blocked until the
+ * user edits, clears, navigates or resets the picker.
+ * Selected returns original index + 1 or 0. A choice event returns
+ * TIDAL_PICK_CHOSEN + the original zero-based index. Invalid events return
+ * UINT32_MAX. Query returns the required length, copying only if it fits. */
+typedef struct tidal_picker tidal_picker;
+enum tidal_pick_event { TIDAL_PICK_IGNORED = 0, TIDAL_PICK_CHANGED, TIDAL_PICK_CANCELLED,
+                        TIDAL_PICK_REJECTED, TIDAL_PICK_CHOSEN, TIDAL_PICK_CONFIRMED = 131076 };
+tidal_picker *tidal_picker_create(const uint8_t *labels, uint32_t length);
+void tidal_picker_destroy(tidal_picker *picker);
+void tidal_picker_reset(tidal_picker *picker);
+uint32_t tidal_picker_count(const tidal_picker *picker);
+uint32_t tidal_picker_selected(const tidal_picker *picker);
+uint32_t tidal_picker_query(const tidal_picker *picker, uint8_t *out, uint32_t capacity);
+uint32_t tidal_picker_event(tidal_picker *picker, const uint32_t words[6]);
+uint32_t tidal_picker_draw(tidal_picker *picker, tidal_ctx *ctx, const tidal_rect *area,
+                           uint32_t focused, const tidal_theme *theme);
+
+/* Multiple selection uses the same query, draw, reset, event and destroy
+ * functions. Reset clears the query and all checks. Filtering keeps checks,
+ * including those on hidden rows. F2 toggles the current row. Tab and
+ * Shift+Tab also move. Ctrl+T toggles all matches. Shift+arrows and
+ * Shift+click extend a range. Enter checks the current row when none are
+ * checked, then returns TIDAL_PICK_CONFIRMED. Read the result with checked.
+ * All three inspection/update calls below use original zero-based indices.
+ * checked returns the total, writing all indices in source order only when
+ * out != NULL and capacity suffices. is_checked returns 1 or 0. Both return
+ * UINT32_MAX on error. set_checked takes 0 or 1 and returns 1 on success.
+ * These calls reject a single-select picker or out-of-bounds index. */
+tidal_picker *tidal_picker_create_multi(const uint8_t *labels, uint32_t length);
+uint32_t tidal_picker_checked(const tidal_picker *picker, uint32_t *out, uint32_t capacity);
+uint32_t tidal_picker_is_checked(const tidal_picker *picker, uint32_t index);
+uint32_t tidal_picker_set_checked(tidal_picker *picker, uint32_t index, uint32_t checked);
+
 #if !defined(__wasm__)
 /* Native cell components. Rectangles use absolute, zero-based cells and are
  * clipped to the surface. Structures use native uint32_t, events remain the
@@ -585,27 +622,6 @@ uint32_t tidal_diverging_bars(tidal_ctx *ctx, const tidal_rect *area, const tida
  * including the gap. Grouped samples share a band. */
 uint32_t tidal_plot_at(const tidal_plot *plot, uint32_t x, uint32_t y, tidal_bar_range *out);
 uint32_t tidal_plot_band(const tidal_plot *plot, uint32_t index, tidal_rect *out);
-
-/* An embeddable picker owns a copy of 0..131072 NUL-terminated UTF-8
- * labels packed into at most 16 MiB. A zero length means an empty list.
- * Use one thread at a time, destroy once. Query capacity is 1024 bytes.
- * Redraw after TIDAL_PICK_REJECTED. Enter remains blocked until the
- * user edits, clears, navigates or resets the picker.
- * Selected returns original index + 1 or 0. A choice event returns
- * TIDAL_PICK_CHOSEN + the original zero-based index. Invalid events return
- * UINT32_MAX. Query returns the required length, copying only if it fits. */
-typedef struct tidal_picker tidal_picker;
-enum tidal_pick_event { TIDAL_PICK_IGNORED = 0, TIDAL_PICK_CHANGED, TIDAL_PICK_CANCELLED,
-                        TIDAL_PICK_REJECTED, TIDAL_PICK_CHOSEN };
-tidal_picker *tidal_picker_create(const uint8_t *labels, uint32_t length);
-void tidal_picker_destroy(tidal_picker *picker);
-void tidal_picker_reset(tidal_picker *picker);
-uint32_t tidal_picker_count(const tidal_picker *picker);
-uint32_t tidal_picker_selected(const tidal_picker *picker);
-uint32_t tidal_picker_query(const tidal_picker *picker, uint8_t *out, uint32_t capacity);
-uint32_t tidal_picker_event(tidal_picker *picker, const uint32_t words[6]);
-uint32_t tidal_picker_draw(tidal_picker *picker, tidal_ctx *ctx, const tidal_rect *area,
-                           uint32_t focused, const tidal_theme *theme);
 
 /* A command palette copies a packed UTF-8 registry. Each record contains
  * title, shortcut, disabled reason and zero or more aliases. Terminate each
@@ -812,6 +828,13 @@ uint32_t tidal_pick_ex(const uint8_t *labels, uint32_t length, uint32_t mode,
  * Join producers and wait for the picker to return before destroying it. */
 uint32_t tidal_pick_with_waker(const uint8_t *labels, uint32_t length, uint32_t mode,
                               uint32_t flags, uint32_t inline_rows, tidal_waker *cancel);
+/* As tidal_pick_with_waker with multiple selection. Supply space for one
+ * uint32_t per label. Returns the count and writes original zero-based
+ * indices in source order. Zero means cancellation, UINT32_MAX failure.
+ * Neither cancellation nor failure writes to out. */
+uint32_t tidal_pick_many(const uint8_t *labels, uint32_t length, uint32_t mode,
+                         uint32_t flags, uint32_t inline_rows, tidal_waker *cancel,
+                         uint32_t *out, uint32_t capacity);
 #endif
 
 #ifdef __cplusplus

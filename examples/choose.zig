@@ -3,34 +3,39 @@ const std = @import("std");
 const ui = @import("tidal");
 
 const Model = struct {
-    picker: ui.Picker,
-    chosen: ?usize = null,
+    picker: union(enum) { single: ui.Picker, multi: ui.MultiPicker },
+    accepted: bool = false,
 
     pub fn event(self: *Model, ev: ui.input.Event) ui.app.Action {
-        switch (self.picker.handle(ev)) {
-            .chosen => |i| {
-                self.chosen = i;
-                return .quit;
+        switch (self.picker) {
+            inline else => |*p| switch (p.handle(ev)) {
+                .cancelled => return .quit,
+                .changed, .rejected => return .redraw,
+                .ignored => return .ignore,
+                else => self.accepted = true,
             },
-            .cancelled => return .quit,
-            .changed, .rejected => return .redraw,
-            .ignored => return .ignore,
         }
+        return .quit;
     }
 
     pub fn draw(self: *Model, canvas: ui.Canvas, _: ui.app.Frame) void {
-        self.picker.draw(canvas, .{});
+        switch (self.picker) {
+            inline else => |*p| p.draw(canvas, .{}),
+        }
     }
 };
 
 const usage =
-    \\Usage: choose [--read0] [--print0] [--filter QUERY]
+    \\Usage: choose [--read0] [--print0] [--multi | --filter QUERY]
     \\
     \\Read a pipe or file. Search in the terminal, then press Enter to select
     \\or Esc to cancel. Default input and output are UTF-8 lines.
     \\
     \\  --read0         Read NUL-separated bytes. Escape names for display.
     \\  --print0        Write original records with NUL to a pipe or file only.
+    \\  --multi         Tab checks and advances. Shift+Tab checks and goes back.
+    \\                  Ctrl+T toggles all matches. Enter writes checked records
+    \\                  in input order, or the current record if none are checked.
     \\  --filter QUERY  Print matching records in order without a terminal.
     \\                  Match a case-insensitive substring of the display label.
     \\  -h, --help      Show this help.
@@ -46,6 +51,7 @@ const usage =
 const Options = struct {
     format: ui.records.Format = .lines,
     print0: bool = false,
+    multi: bool = false,
     filter: ?[]const u8 = null,
     help: bool = false,
 
@@ -59,6 +65,8 @@ const Options = struct {
                 opts.format = .nul;
             } else if (eq(u8, arg, "--print0") and !opts.print0) {
                 opts.print0 = true;
+            } else if (eq(u8, arg, "--multi") and !opts.multi) {
+                opts.multi = true;
             } else if (eq(u8, arg, "--filter") and opts.filter == null) {
                 i += 1;
                 if (i == args.len) return error.Usage;
@@ -69,6 +77,7 @@ const Options = struct {
                 opts.help = true;
             } else return error.Usage;
         }
+        if (opts.multi and opts.filter != null) return error.Usage;
         return opts;
     }
 };
@@ -94,7 +103,13 @@ fn choose(opts: Options) !u8 {
     var indices: [ui.records.max_records]usize = undefined;
     const selected = if (opts.filter) |query| try list.matching(query, &indices) else interactive: {
         var scratch: ui.Picker.LineBuffer = undefined;
-        var model = Model{ .picker = try ui.Picker.initLinePrompt(list.labels, &indices, &scratch) };
+        var checks: [ui.MultiPicker.bytesFor(ui.records.max_records)]u8 = undefined;
+        const base = try ui.Picker.initLinePrompt(list.labels, &indices, &scratch);
+        var model = Model{ .picker = if (opts.multi)
+            .{ .multi = try ui.MultiPicker.fromPicker(base, &checks) }
+        else
+            .{ .single = base } };
+        if (opts.multi) model.picker.multi.tab_hint = true;
         try ui.run(allocator, &model, .{
             .terminal = .{
                 .controlling_tty = true,
@@ -103,7 +118,9 @@ fn choose(opts: Options) !u8 {
                 .standalone = true,
             },
         });
-        indices[0] = model.chosen orelse return 0;
+        if (!model.accepted) return 0;
+        if (opts.multi) break :interactive try model.picker.multi.collect(&indices);
+        indices[0] = model.picker.single.selected().?;
         break :interactive indices[0..1];
     };
     if (selected.len == 0) return 1;

@@ -95,6 +95,7 @@ pub const TextArea = @import("textarea.zig");
 pub const Document = @import("document.zig");
 pub const Field = @import("field.zig");
 pub const Picker = @import("picker.zig").Picker;
+pub const MultiPicker = @import("multi_picker.zig");
 pub const testing = @import("testing.zig");
 pub const view = @import("view.zig");
 pub const data = @import("data.zig");
@@ -121,6 +122,7 @@ test {
     _ = Document;
     _ = Field;
     _ = Picker;
+    _ = MultiPicker;
     _ = Waker;
     _ = Mailbox;
 }

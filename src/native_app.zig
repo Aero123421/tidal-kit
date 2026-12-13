@@ -155,13 +155,15 @@ pub const Session = struct {
     }
 };
 
-/// Run the same picker used by Zig applications, returning one-based indices.
-/// The packed label buffer stays borrowed only for the duration of this call.
-pub fn choose(session: *Session, allocator: std.mem.Allocator, packed_labels: []const u8, mode: @import("renderer.zig").Mode, cancel: ?*Waker) !u32 {
+/// Return an index plus one, or fill many with zero-based indices and return
+/// their count. Both modes use zero for cancellation.
+pub fn choose(session: *Session, allocator: std.mem.Allocator, packed_labels: []const u8, mode: @import("renderer.zig").Mode, cancel: ?*Waker, many: ?[]u32) !u32 {
     const Picker = @import("picker.zig").Picker;
+    const MultiPicker = @import("multi_picker.zig");
     const count = std.mem.count(u8, packed_labels, "\x00");
     if (count == 0 or count > 16384 or packed_labels[packed_labels.len - 1] != 0 or
         !std.unicode.utf8ValidateSlice(packed_labels)) return error.InvalidLabels;
+    if (many) |out| if (out.len < count) return error.InsufficientStorage;
 
     const labels = try allocator.alloc([]const u8, count);
     defer allocator.free(labels);
@@ -171,6 +173,10 @@ pub fn choose(session: *Session, allocator: std.mem.Allocator, packed_labels: []
     defer allocator.free(indices);
     var scratch: Picker.LineBuffer = undefined;
     var picker = try Picker.initLinePrompt(labels, indices, &scratch);
+    const bits = try allocator.alloc(u8, if (many != null) MultiPicker.bytesFor(count) else 0);
+    defer allocator.free(bits);
+    var multi: ?MultiPicker = if (many != null) try MultiPicker.fromPicker(picker, bits) else null;
+    if (multi) |*m| m.tab_hint = true;
     var r = try Renderer.init(allocator, 1, 1);
     defer r.deinit();
     r.setMode(mode);
@@ -182,7 +188,16 @@ pub fn choose(session: *Session, allocator: std.mem.Allocator, packed_labels: []
         switch (step) {
             .done, .wake => return 0,
             .tick => {},
-            .event => |e| switch (picker.handle(e)) {
+            .event => |e| if (multi) |*m| switch (m.handle(e)) {
+                .confirmed => {
+                    var it_checked = m.checked();
+                    for (many.?[0..m.total]) |*index| index.* = @intCast(it_checked.next().?);
+                    return @intCast(m.total);
+                },
+                .cancelled => return 0,
+                .changed, .rejected => redraw = true,
+                .ignored => {},
+            } else switch (picker.handle(e)) {
                 .chosen => |index| return @intCast(index + 1),
                 .cancelled => return 0,
                 .changed, .rejected => redraw = true,
@@ -190,7 +205,7 @@ pub fn choose(session: *Session, allocator: std.mem.Allocator, packed_labels: []
             },
             .draw => |size| {
                 try r.resize(size.w, size.h);
-                picker.draw(r.canvas(), .{});
+                if (multi) |*m| m.draw(r.canvas(), .{}) else picker.draw(r.canvas(), .{});
                 try session.present(&r);
             },
         }

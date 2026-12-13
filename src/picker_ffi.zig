@@ -1,0 +1,230 @@
+//! Owned single and multi selection shared by all hosts.
+const std = @import("std");
+const builtin = @import("builtin");
+const allocator = if (builtin.target.cpu.arch.isWasm()) std.heap.wasm_allocator else if (builtin.is_test) std.testing.allocator else std.heap.page_allocator;
+const failed = std.math.maxInt(u32);
+const Context = @import("ffi.zig").Context;
+const draw = @import("abi_draw.zig");
+const Rect = draw.Rect;
+const Theme = draw.Theme;
+const theme = draw.theme;
+const canvas = draw.canvas;
+const Picker = @import("picker.zig").Picker;
+const MultiPicker = @import("multi_picker.zig");
+const confirmed = 131076;
+
+const OwnedPicker = struct {
+    arena: std.heap.ArenaAllocator,
+    value: union(enum) { single: Picker, multi: MultiPicker },
+    scratch: [2048]u8,
+
+    fn picker(self: *const OwnedPicker) *const Picker {
+        return switch (self.value) {
+            .single => |*p| p,
+            .multi => |*m| &m.picker,
+        };
+    }
+
+    fn init(bytes: []const u8, multiple: bool) !*OwnedPicker {
+        const count = std.mem.count(u8, bytes, "\x00");
+        if (count > 131072 or (bytes.len != 0 and bytes[bytes.len - 1] != 0) or
+            !std.unicode.utf8ValidateSlice(bytes)) return error.InvalidLabels;
+        const self = try allocator.create(OwnedPicker);
+        errdefer allocator.destroy(self);
+        self.arena = std.heap.ArenaAllocator.init(allocator);
+        errdefer self.arena.deinit();
+        const mem = self.arena.allocator();
+        const labels = try mem.alloc([]const u8, count);
+        const copy = try mem.dupe(u8, bytes);
+        var it = std.mem.splitScalar(u8, copy, 0);
+        for (labels) |*label| label.* = it.next().?;
+        const base = try Picker.init(labels, try mem.alloc(usize, count), &self.scratch);
+        self.value = if (multiple)
+            .{ .multi = try MultiPicker.fromPicker(base, try mem.alloc(u8, MultiPicker.bytesFor(count))) }
+        else
+            .{ .single = base };
+        return self;
+    }
+};
+
+export fn tidal_picker_create(bytes: ?[*]const u8, len: u32) ?*OwnedPicker {
+    return create(bytes, len, false);
+}
+
+export fn tidal_picker_create_multi(bytes: ?[*]const u8, len: u32) ?*OwnedPicker {
+    return create(bytes, len, true);
+}
+
+fn create(bytes: ?[*]const u8, len: u32, multiple: bool) ?*OwnedPicker {
+    if (len > 16 << 20) return null;
+    const packed_labels = if (len == 0) "" else (bytes orelse return null)[0..len];
+    return OwnedPicker.init(packed_labels, multiple) catch null;
+}
+
+export fn tidal_picker_destroy(handle: ?*OwnedPicker) void {
+    const self = handle orelse return;
+    self.arena.deinit();
+    allocator.destroy(self);
+}
+
+export fn tidal_picker_reset(handle: ?*OwnedPicker) void {
+    const self = handle orelse return;
+    switch (self.value) {
+        inline else => |*p| p.reset(),
+    }
+}
+
+export fn tidal_picker_count(handle: ?*const OwnedPicker) u32 {
+    const self = handle orelse return 0;
+    return @intCast(self.picker().count);
+}
+
+export fn tidal_picker_selected(handle: ?*const OwnedPicker) u32 {
+    const self = handle orelse return 0;
+    return @intCast((self.picker().selected() orelse return 0) + 1);
+}
+
+export fn tidal_picker_query(handle: ?*const OwnedPicker, out: ?[*]u8, capacity: u32) u32 {
+    const self = handle orelse return failed;
+    const s = self.picker().query();
+    if (capacity >= s.len) if (out) |ptr| {
+        @memcpy(ptr[0..s.len], s);
+    };
+    return @intCast(s.len);
+}
+
+pub const eventFromWords = @import("abi_input.zig").eventFromWords;
+
+export fn tidal_picker_event(handle: ?*OwnedPicker, in: ?*const [6]u32) u32 {
+    const self = handle orelse return failed;
+    const event = eventFromWords(in) orelse return failed;
+    if (self.value == .multi) return switch (self.value.multi.handle(event)) {
+        .ignored => 0,
+        .changed => 1,
+        .cancelled => 2,
+        .rejected => 3,
+        .confirmed => confirmed,
+    };
+    return switch (self.value.single.handle(event)) {
+        .ignored => 0,
+        .changed => 1,
+        .cancelled => 2,
+        .rejected => 3,
+        .chosen => |i| @intCast(4 + i),
+    };
+}
+
+export fn tidal_picker_draw(handle: ?*OwnedPicker, ctx: ?*Context, area: ?*const Rect, focused: u32, colors: ?*const Theme) u32 {
+    const self = handle orelse return 0;
+    if (focused > 1) return 0;
+    const c = canvas(ctx, area) orelse return 0;
+    switch (self.value) {
+        inline else => |*p| p.drawFocused(c, theme(colors), focused == 1),
+    }
+    return 1;
+}
+
+export fn tidal_picker_checked(handle: ?*const OwnedPicker, out: ?[*]u32, capacity: u32) u32 {
+    const self = handle orelse return failed;
+    if (self.value != .multi) return failed;
+    const m = &self.value.multi;
+    if (capacity >= m.total) if (out) |ptr| {
+        var it = m.checked();
+        for (ptr[0..m.total]) |*i| i.* = @intCast(it.next().?);
+    };
+    return @intCast(m.total);
+}
+
+export fn tidal_picker_is_checked(handle: ?*const OwnedPicker, index: u32) u32 {
+    const self = handle orelse return failed;
+    if (self.value != .multi or index >= self.picker().labels.len) return failed;
+    return @intFromBool(self.value.multi.isChecked(index));
+}
+
+export fn tidal_picker_set_checked(handle: ?*OwnedPicker, index: u32, value: u32) u32 {
+    const self = handle orelse return 0;
+    if (self.value != .multi or value > 1) return 0;
+    return @intFromBool(self.value.multi.setChecked(index, value == 1));
+}
+
+fn dispatch(handle: *OwnedPicker, words: [6]u32) u32 {
+    var v: [6]u32 = undefined;
+    for (words, 0..) |word, i| v[i] = std.mem.nativeToLittle(u32, word);
+    return tidal_picker_event(handle, &v);
+}
+
+test "owned native picker rejects malformed data and invalid event codes without changing state" {
+    const t = std.testing;
+    try t.expect(tidal_picker_create("abc", 3) == null);
+    try t.expect(tidal_picker_create("\xff\x00", 2) == null);
+    try t.expect(tidal_picker_create(null, 1) == null);
+    try t.expect(tidal_picker_create(null, 1 << 25) == null);
+    const p = tidal_picker_create(null, 0).?;
+    defer tidal_picker_destroy(p);
+    try t.expectEqual(0, tidal_picker_count(p));
+    try t.expectEqual(0, tidal_picker_selected(p));
+    for ([_][6]u32{
+        .{ 1, 28, 0, 0, 0, 0 },  .{ 1, 0, 0xd800, 0, 0, 0 }, .{ 2, 0, 3, 0, 0, 0 },
+        .{ 2, 8, 0, 0, 0, 0 },   .{ 3, 0, 99, 0, 0, 0 },     .{ 5, 0, 256, 0, 0, 0 },
+        .{ 1, 0, 'j', 8, 0, 0 }, .{ 9, 0, 0, 0, 0, 0 },
+    }) |invalid| try t.expectEqual(failed, dispatch(p, invalid));
+    try t.expectEqual(0, tidal_picker_query(p, null, 0));
+}
+
+test "native picker preserves duplicates, copies bytes and records clicks in screen coordinates" {
+    const t = std.testing;
+    var labels = "one\x00海\x00two\x00海\x00".*;
+    const p = tidal_picker_create(&labels, labels.len).?;
+    defer tidal_picker_destroy(p);
+    @memset(&labels, 0);
+    try t.expectEqual(1, dispatch(p, .{ 1, 0, '海', 0, 0, 0 }));
+    try t.expectEqual(2, tidal_picker_count(p));
+    try t.expectEqual(2, tidal_picker_selected(p));
+    var small = [_]u8{ 42, 42, 42 };
+    try t.expectEqual(3, tidal_picker_query(p, &small, 2));
+    try t.expectEqual(42, small[0]);
+    try t.expectEqual(3, tidal_picker_query(p, &small, 3));
+    try t.expectEqualStrings("海", &small);
+    var ctx = Context{ .renderer = try @import("renderer.zig").Renderer.init(t.allocator, 40, 12), .output = std.ArrayList(u8).init(t.allocator) };
+    defer ctx.renderer.deinit();
+    const r = Rect{ .x = 7, .y = 3, .w = 20, .h = 6 };
+    try t.expectEqual(1, tidal_picker_draw(p, &ctx, &r, 1, null));
+    try t.expectEqual(1, dispatch(p, .{ 2, 0, 0, 0, 10, 5 }));
+    try t.expectEqual(4, tidal_picker_selected(p));
+    try t.expectEqual(4 + 3, dispatch(p, .{ 1, 1, 0, 0, 0, 0 }));
+    tidal_picker_reset(p);
+    try t.expectEqual(4, tidal_picker_count(p));
+    try t.expectEqual(1, tidal_picker_selected(p));
+}
+
+test "multi selection copies complete, ordered results to a sufficient destination" {
+    const t = std.testing;
+    const labels = "same\x00京\x00same\x00";
+    const single = tidal_picker_create(labels, labels.len).?;
+    defer tidal_picker_destroy(single);
+    const p = tidal_picker_create_multi(labels, labels.len).?;
+    defer tidal_picker_destroy(p);
+    try t.expectEqual(failed, tidal_picker_checked(single, null, 0));
+    try t.expectEqual(failed, tidal_picker_is_checked(single, 0));
+    try t.expectEqual(0, tidal_picker_set_checked(single, 0, 1));
+    try t.expectEqual(failed, tidal_picker_checked(null, null, 0));
+    try t.expectEqual(failed, tidal_picker_is_checked(p, 3));
+    try t.expectEqual(0, tidal_picker_set_checked(p, 3, 1));
+    try t.expectEqual(0, tidal_picker_set_checked(p, 0, 2));
+    try t.expectEqual(1, tidal_picker_set_checked(p, 2, 1));
+    try t.expectEqual(1, tidal_picker_is_checked(p, 2));
+    try t.expectEqual(1, tidal_picker_set_checked(p, 0, 1));
+    try t.expectEqual(1, dispatch(p, .{ 1, 0, '京', 0, 0, 0 }));
+    try t.expectEqual(confirmed, dispatch(p, .{ 1, 1, 0, 0, 0, 0 }));
+    try t.expectEqual(2, tidal_picker_checked(p, null, 0));
+    var out = [_]u32{ 97, 97, 97 };
+    try t.expectEqual(2, tidal_picker_checked(p, &out, 1));
+    try t.expectEqual([_]u32{ 97, 97, 97 }, out);
+    try t.expectEqual(2, tidal_picker_checked(p, &out, out.len));
+    try t.expectEqual([_]u32{ 0, 2, 97 }, out);
+    tidal_picker_reset(p);
+    try t.expectEqual(0, tidal_picker_checked(p, &out, out.len));
+    try t.expectEqual(confirmed, dispatch(p, .{ 1, 1, 0, 0, 0, 0 }));
+    try t.expectEqual(1, tidal_picker_checked(p, &out, out.len));
+    try t.expectEqual(0, out[0]);
+}
