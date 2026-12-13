@@ -207,13 +207,21 @@ class GitReview(unittest.TestCase):
         def resize(cols, rows):
             fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
 
-        def expect(text):
+        def expect(text, *, repaint=False):
             token = text.encode()
             end = time.monotonic() + TIMEOUT
             while token not in pending:
                 left = end - time.monotonic()
-                if left <= 0 or not select.select([master], [], [], left)[0]:
+                if left <= 0:
                     self.fail(f"waiting for {text!r}, exit={child.poll()}, output={pending[-400:]!r}")
+                # Git can finish after the focus event. Its incremental frame
+                # may skip unchanged cells in the middle of the expected text.
+                # Ask for a complete frame after a quiet interval, only during
+                # commands. Startup, resize and terminal restore must work unaided.
+                if not select.select([master], [], [], min(left, 0.15) if repaint else left)[0]:
+                    if repaint:
+                        os.write(master, b"\x1b[I")
+                    continue
                 pending.extend(os.read(master, 65536))
                 self.assertLess(len(pending), 1024 * 1024)
             del pending[:pending.index(token) + len(token)]
@@ -221,7 +229,7 @@ class GitReview(unittest.TestCase):
         def command(keys, text):
             # Focus-in requests a full repaint even for a one-digit hunk change.
             os.write(master, keys + b"\x1b[I")
-            expect(text)
+            expect(text, repaint=True)
 
         resize(120, 20)
         # The session leader checks the restored termios before Darwin revokes the slave.
@@ -248,12 +256,14 @@ class GitReview(unittest.TestCase):
                 expect("new second")
                 command(b"[", "Hunk 2/2")  # Restore the last selected row in the first file.
                 command(b" ", "1/3 viewed")
-                expect("new second")
+                expect("new second", repaint=True)
                 command(b"\tk\r", "Hunk 2/2")
                 command(b"fsecond\r", "new second")
                 self.write("second", "refreshed second\n")
                 files[Path("second")] = b"refreshed second\n"
                 command(b"r", "refreshed second")
+                command(b"", "0/3 viewed")  # The updated file must clear the review progress.
+                expect("refreshed second")
                 command(b"i", "No staged changes")
                 command(b"u", "new top")
                 command(b"s", "Unified")

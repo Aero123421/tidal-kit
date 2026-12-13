@@ -101,15 +101,14 @@ pub const Repo = struct {
         try args.append("--");
         if (path) |p| {
             try args.append(try std.mem.concat(arena, u8, &.{ ":(literal)", p }));
-            // Even a literal pathspec recurses if a file becomes a directory.
-            // Exclude descendants while retaining the exact file or gitlink.
+            // A literal path also selects its descendants. Within that set,
+            // exclude anything deeper, e.g. */*/** for "src/foo". This keeps
+            // gitlinks and avoids backslash escapes that Git for Windows
+            // interprets as path separators.
             var exclude = std.ArrayList(u8).init(arena);
             try exclude.appendSlice(":(exclude,glob)");
-            for (p) |b| {
-                if (std.mem.indexOfScalar(u8, "*?[\\", b) != null) try exclude.append('\\');
-                try exclude.append(b);
-            }
-            try exclude.appendSlice("/**");
+            for (0..std.mem.count(u8, p, "/") + 1) |_| try exclude.appendSlice("*/");
+            try exclude.appendSlice("**");
             try args.append(exclude.items);
         }
         return git(arena, self.root, args.items, max_output, error.GitFailed);
@@ -321,6 +320,16 @@ test "unborn worktree, literal paths, lazy patches and output limit" {
     const deletion = try repo.patch(a, .staged, name);
     try std.testing.expect(std.mem.indexOf(u8, deletion, "-original") != null);
     try std.testing.expect(std.mem.indexOf(u8, deletion, "+nested") == null);
+    const child = try repo.patch(a, .staged, name ++ "/child");
+    try std.testing.expect(std.mem.indexOf(u8, child, "+nested") != null);
+    try std.testing.expect(std.mem.indexOf(u8, child, "-original") == null);
+
+    // An exclusion ending in a literal "/" would hide a gitlink as well.
+    const module = "deps/lib [z]";
+    const head = try repo.revision(a, "HEAD", error.NoHead);
+    _ = try git(a, root, &.{ "update-index", "--add", "--cacheinfo", "160000", head, module }, 4096, error.GitFailed);
+    const submodule = try repo.patch(a, .staged, module);
+    try std.testing.expect(std.mem.indexOf(u8, submodule, "+Subproject commit") != null);
 }
 
 fn initTestRepo(a: Allocator, dir: std.fs.Dir) !Repo {
