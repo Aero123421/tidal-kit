@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { Tidal, Focus, Viewport, button, column, row, grid, virtualList,
-  stack, modal, text, Attr, box } from "./index.js";
+  stack, modal, text, view, Attr, box } from "./index.js";
 
 const key = (code, more = {}) => ({ type: "key", code, ...more });
 const click = (x,y) => ({ type: "mouse", x,y, kind: "press", button: "left" });
@@ -323,4 +323,106 @@ test("pointer routing can be disabled for applications with custom list gestures
   draw({ focusable: true, viewport, pointer: false });
   assert.ok(focus.dispatch(click(1, 3)));
   assert.equal(viewport.selected, 0);
+});
+
+test("a viewport activates only after a successful draw in a nonempty clip", async t => {
+  const ui = await screen(t, 12, 4), viewport = new Viewport();
+  const items = (count, render = i => text(String(i))) => virtualList({ count, viewport }, render);
+  const pane = ui.region({ x: 3, y: 1 });
+  const max = 0x7fffffff;
+  viewport.fit(max, 3);
+  assert.equal(viewport.activationIndex, null);
+  pane.draw(items(0));
+  assert.equal(viewport.activationIndex, null);
+  viewport.fit(max, 3);
+  viewport.handle(key("end"));
+  assert.equal(viewport.activationIndex, max - 1);
+  const seen = [];
+  pane.draw(items(max, i => {
+    assert.equal(viewport.activationIndex, null); // still building the row
+    seen.push(i);
+    return text("row");
+  }));
+  assert.deepEqual(seen, [max - 3, max - 2, max - 1]);
+  ui.inspect(items(1), { width: 0 });
+  assert.equal(viewport.activationIndex, max - 1);
+  for (const options of [{ width: 0 }, { height: 0 }, { x: 9 }, { y: 3 }]) {
+    pane.draw(items(4), options);
+    assert.equal(viewport.activationIndex, null);
+    pane.draw(items(4));
+    assert.equal(viewport.activationIndex, 3);
+  }
+  pane.draw(column({}, text("Title", { height: 3 }), items(4)));
+  assert.equal(viewport.activationIndex, null);
+  pane.draw(items(4));
+  assert.throws(() => pane.draw(items(4, i => {
+    if (i === 2) throw Error("bad row");
+    return text("item");
+  })), /bad row/);
+  assert.equal(viewport.activationIndex, null);
+  pane.draw(items(4));
+  assert.throws(() => pane.draw(items(-1)), /count/);
+  assert.equal(viewport.activationIndex, null);
+  pane.draw(items(4));
+  ui.resize(14, 4);
+  assert.equal(viewport.activationIndex, null);
+  ui.draw(items(4));
+  assert.equal(viewport.activationIndex, 3);
+  ui.destroy();
+  assert.equal(viewport.activationIndex, null);
+});
+
+test("a stale press blocks activation through refits, edits and movement, only inside the last clip", async t => {
+  const ui = await screen(t, 10, 4), viewport = new Viewport();
+  const draw = () => ui.region({ x: 2, y: 1, width: 100 }).draw(
+    virtualList({ count: 2, viewport }, i => text(String(i))));
+  for (const size of [2, 0]) {
+    draw();
+    viewport.fit(size, viewport.rows);
+    for (const e of [click(2, 0), click(1, 2), click(10, 1), click(2, 4),
+      { ...click(3, 2), shift: true }, { ...click(2, 1), button: "right" }])
+      assert.equal(viewport.handle(e), false);
+    viewport.fit(2, viewport.rows);
+    viewport.handle(key("down"));
+    assert.equal(viewport.activationIndex, 1);
+    viewport.fit(size, viewport.rows);
+    assert.equal(viewport.handle(click(9, 3)), false);
+    viewport.fit(3, viewport.rows);
+    viewport.handle(key("home"));
+    assert.equal(viewport.selected, 0);
+    assert.equal(viewport.activationIndex, null);
+    draw();
+    assert.equal(viewport.activationIndex, 0);
+  }
+});
+
+test("focused picks use painted rows across keyboard scrolling and retire blocked maps", async t => {
+  const ui = await screen(t, 14, 4), focus = new Focus(), viewport = new Viewport();
+  const items = virtualList({ id: "results", pointer: true, viewport, count: 50 }, i => text(String(i)));
+  const draw = (...layers) => ui.draw(stack({}, items, ...layers), { focus });
+  draw();
+  viewport.handle(key("end"));
+  assert.equal(viewport.activationIndex, 49);
+  assert.equal(focus.dispatch(click(0, 1)), true);
+  assert.equal(viewport.activationIndex, 1);
+  draw();
+  viewport.fit(50, 4);
+  assert.equal(focus.dispatch(click(2, 2)), true);
+  assert.equal(viewport.activationIndex, null);
+  viewport.fit(1, 4);
+  assert.equal(viewport.activationIndex, null);
+  draw(button("Covered", { id: "cover", height: 4 }));
+  assert.equal(viewport.activationIndex, null);
+  draw(modal({ id: "dialog" }));
+  assert.equal(viewport.activationIndex, null);
+  draw();
+  assert.equal(viewport.activationIndex, 0);
+  ui.draw(text("gone"), { focus });
+  assert.equal(viewport.activationIndex, null);
+  draw();
+  assert.throws(() => draw(view(() => { throw Error("failed overlay"); })), /failed overlay/);
+  assert.equal(viewport.activationIndex, null);
+  draw();
+  focus.reset();
+  assert.equal(viewport.activationIndex, null);
 });

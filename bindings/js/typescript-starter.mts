@@ -20,6 +20,12 @@ export function createPicker(choose: (value: string) => void): AppOptions {
   const list = new Viewport();
   let matches = palette;
   let visible = false;
+  function refresh() {
+    const query = filter.value.trim().toLowerCase();
+    matches = palette.filter(item => item.name.toLowerCase().includes(query));
+    list.fit(matches.length, list.rows);
+    list.select(0);
+  }
 
   return {
     mouse: true, focus: true,
@@ -29,7 +35,8 @@ export function createPicker(choose: (value: string) => void): AppOptions {
         ui.draw(text("24 × 4 minimum   Esc quit"), { focus });
         return;
       }
-      const colors = virtualList({ id: "colors", pointer: true, count: matches.length, viewport: list }, (index, active) => {
+      const count = filter.canSubmit ? matches.length : 0;
+      const colors = virtualList({ id: "colors", pointer: true, count, viewport: list }, (index, active) => {
         const item = matches[index]!;
         return row({ bg: active ? 0x23314a : 0x0b0e18 },
           text(active ? "› " : "  "),
@@ -39,26 +46,17 @@ export function createPicker(choose: (value: string) => void): AppOptions {
       });
       ui.draw(column({},
         text("PICK A COLOR", { attrs: Attr.bold, fg: 0x51e3c2 }),
-        row({ height: 1 }, text("Filter  "), view(filter, { id: "filter", flex: 1 })),
-        !filter.canSubmit ? text("Input rejected · edit filter", { flex: 1 }) :
-          matches.length ? colors : text("No matching colors", { flex: 1 }),
+        row({ height: 1 }, text("Filter  "), view(filter, { id: "filter", flex: 1, onEdit: refresh })),
+        colors,
         text("↑↓ move  Enter pick  Esc", { fg: 0x91a1bf }),
       ), { focus });
+      if (!count) ui.text(0, 2, filter.canSubmit ? "No matching colors" : "Input rejected · edit filter");
     },
     onEvent(event, { stop }) {
       if (event.type === "key" && event.code === "escape") return stop();
-      if (!visible) return;
-      const before = filter.value;
-      if (focus.dispatch(event)) {
-        if (filter.value !== before) {
-          const query = filter.value.trim().toLowerCase();
-          matches = palette.filter(item => item.name.toLowerCase().includes(query));
-          list.fit(matches.length, list.rows);
-          list.select(0);
-        }
-        return;
-      }
-      const item = matches[list.selected];
+      if (!visible || focus.dispatch(event)) return;
+      const i = list.activationIndex;
+      const item = i === null ? undefined : matches[i];
       if (event.type === "key" && event.code === "enter" && item && filter.canSubmit) {
         choose(hex(item.color));
         stop();

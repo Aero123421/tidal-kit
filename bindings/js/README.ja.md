@@ -152,7 +152,7 @@ if (result !== undefined) process.stdout.write(result);
 
 ```js
 import { readFileSync } from "node:fs";
-import { FilterIndex, runApp, text, virtualList, Viewport } from "tidal-kit";
+import { column, FilterIndex, Focus, runApp, text, view, virtualList, Viewport } from "tidal-kit";
 import { LineEditor } from "tidal-kit/line-editor";
 
 const source = process.argv[2] === "--pipe" ? 3 : process.argv[2];
@@ -161,44 +161,37 @@ const lines = readFileSync(source, "utf8").split(/\r?\n/).filter(Boolean);
 const list = new Viewport(), query = new LineEditor({ maxBytes: 512 });
 const index = await FilterIndex.create(lines);
 const hits = new Uint32Array(index.length);
-let previous, painted, count, result;
-let stalePress = false;
+const focus = new Focus();
+let count, result;
 function refresh() {
-  if (previous === query.value) return;
   count = index.filterInto(query.value, hits);
-  previous = query.value;
   list.fit(count, list.rows);
   list.select(0);
 }
 
 try {
+  refresh();
   if (lines.length) await runApp({
-    terminal: "stderr",
+    terminal: "stderr", mouse: true,
     draw(ui) {
-      refresh();
-      query.draw(ui, { placeholder: "Type to filter" });
-      const message = !query.canSubmit ? "Input rejected" : !count ? "No matches" : "";
-      ui.region({ y: 1 }).draw(message ? text(message) :
-        virtualList({ count, viewport: list }, (i, active) =>
-          text((active ? "› " : "  ") + lines[hits[i]], { fg: active ? 0x51e3c2 : 0xbbc7da })));
-      painted = query.value;
-      stalePress = false;
+      const rows = query.canSubmit ? count : 0;
+      ui.draw(column({},
+        view(query, { id: "query", height: 1, onEdit: refresh }),
+        virtualList({ id: "results", pointer: true, count: rows, viewport: list }, (i, active) =>
+          text((active ? "› " : "  ") + lines[hits[i]], { fg: active ? 0x51e3c2 : 0xbbc7da })),
+      ), { focus });
+      if (!rows && ui.height > 1) ui.text(0, 1, query.canSubmit ? "No matches" : "Input rejected");
     },
     onEvent(event, { stop }) {
       if (event.type === "key" && event.code === "escape") return stop();
-      if (event.type === "mouse" && event.kind === "press" && event.button === "left" &&
-          painted !== query.value && event.y >= 1 && event.y <= list.rows)
-        stalePress = true;
-      if (event.type === "key" && event.code === "enter") {
-        refresh();
-        if (query.canSubmit && count && !stalePress) {
-          result = lines[hits[list.selected]];
+      if (focus.dispatch(event) || event.type !== "key") return;
+      if (event.code === "enter") {
+        const i = list.activationIndex;
+        if (query.canSubmit && i !== null) {
+          result = lines[hits[i]];
           stop();
         }
-      } else if (!query.handle(event)) {
-        refresh();
-        list.handle(event);
-      }
+      } else list.handle(event);
     },
   });
 } finally { index.destroy(); }
@@ -217,11 +210,11 @@ cat colors.txt | node pick.mjs --pipe 3<&0 </dev/tty | wc -c
 
 ### 更新される一覧を検索する
 
-`FilterIndex` はラベルを 1 回だけ専用の Wasm メモリにコピーします。レコード本体は JavaScript 側で管理します。上の例では描画・移動・確定の前に検索結果を更新するので、続けて文字を入力し、すぐ Enter を押しても最新の検索語で選択できます。表示中の行だけを描画します。更新前の行をクリックした場合は次の描画まで Enter を無視します。行にボタンがある場合は、データを入れ替えたときに `focus.invalidate()` を呼び、再描画前に古いコールバックが実行されるのを防ぎます。
+`FilterIndex` はラベルを 1 回だけ専用の Wasm メモリにコピーします。レコード本体は JavaScript 側で管理します。上の例では編集のたびに `onEdit` で検索結果を更新するので、続けて文字を入力し、すぐ Enter を押しても最新の検索語で選択できます。絞り込み欄にフォーカスを残したまま行をクリックして選択できます。Enter で確定するには検索欄の下に 1 行以上必要です。更新前の行をクリックした場合は次の描画まで Enter を無視します。行にボタンがある場合は、データを入れ替えたときに `focus.invalidate()` を呼び、再描画前に古いコールバックが実行されるのを防ぎます。
 
 - `index.filter(query)` は一致した行番号を入力順に格納した独立の `Uint32Array` を返します。`filterInto(query, hits)` は一致した総数を返し、収まる分だけ先頭から書き込みます。残りの要素は変更しません。検索語が空なら全行が一致します。
 - 末尾に行が増える一覧では、追加前に `const first = index.length` を記録します。検索語が同じなら `index.filter(query, first)` で追加分だけを検索でき、行番号は一覧全体の番号のままです。`hits` に全行分の空きがあれば `count += index.filterInto(query, hits.subarray(count), first)` で結果に追記できます。検索語や以前の行が変わったら先頭から検索し直します。
-- レコードを順次追加するには `await FilterIndex.create()` で開始し、`hits` は `let` で宣言します。`index.append(record.name)` は 0 から始まる行番号を返します。まとめて追加したら、必要に応じて `hits` を大きくし、`previous` をリセットして再描画を要求します。入れ替えや並べ替えの際は `index.clear()` の後に新しい順序で追加します。クリアすると確保済みの領域を再利用し、`destroy()` でインスタンスと記憶領域を手放します。
+- レコードを順次追加するには `await FilterIndex.create()` で開始し、`hits` は `let` で宣言します。`index.append(record.name)` は 0 から始まる行番号を返します。まとめて追加したら、必要に応じて `hits` を大きくし、`refresh()` を呼んでから再描画を要求します。入れ替えや並べ替えの際は `index.clear()` の後に新しい順序で追加します。クリアすると確保済みの領域を再利用し、`destroy()` でインスタンスと記憶領域を手放します。
 - `ui.find("海Kſ", "ks")` は `{ start: 3, end: 8 }` を返します。`index.find(row, query)` なら登録済みのラベルを検索できます。一致しない場合は `null` です。位置は UTF-8 のバイト単位で、末尾は範囲に含みません。強調表示にはバイト配列を切り出します。JavaScript の文字列添字は UTF-16 単位です。
 - Unicode 15 の単純な大文字・小文字変換で比較し、正規化や複数文字への展開は行いません。`σ` と `ς` は一致し、`ß` と `ss` は一致しません。文字列または UTF-8 の `Uint8Array` を渡します。ラベル内の不正なバイトは一致しません。検索語は 512 バイト以内の正しい UTF-8、ラベルは最大 1,048,576 行、合計 64 MiB までです。追加時にメモリの拡張とオフセット表の移動が発生する場合があります。登録済みのラベルはそのまま保持します。検索は同期処理なので、行の移動中は結果を再利用します。
 
@@ -746,6 +739,8 @@ await runApp({
 行は 1 セル高です。表示される行だけをその場で作り、画面外のデータはライブラリに保持しません。各フレームで自動的に件数と高さを反映します。初回描画前に行位置を指定する場合は、先に `viewport.fit(count, rows)` を呼んでから `viewport.select(index)` を使います。選択が不要なら viewport の代わりに先頭行の first を渡せます。
 
 絞り込み欄にフォーカスを残す場合は、`Focus` と `mouse: true` を使い、`virtualList({ id: "results", count, viewport, pointer: true }, renderRow)` と指定します。`focus.dispatch(e)` はクリックした行を選んでから `onActivate` を呼び、リスト上のホイール操作も処理します。リスト自体にフォーカスを移すには `focusable: true, onEvent: e => viewport.handle(e)` を使います。この場合はマウス操作も有効になります。独自に処理する場合は `pointer: false` を指定してください。
+
+移動には `viewport.selected` を使います。Enter で確定する前に `viewport.activationIndex` が `null` でないことと、絞り込み欄の `canSubmit` を確認します。行がない場合や表示領域がゼロの場合、サイズ変更直後、描画が完了していない場合は確定できません。非表示にするにはリストの高さを 0 にします。
 
 行を差し替えたら、同じ件数でも `viewport.fit(count, viewport.rows)` を呼んでください。古い表示へのクリックとそれに続く Enter を再描画まで無効にします。ダイアログは行の生成関数の外に配置すると、スクロール後も開いたままになります。表示領域がゼロになっても、ツリー内にあるダイアログは同じ `Focus` に属する背後の操作をブロックします。
 

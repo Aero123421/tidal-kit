@@ -186,7 +186,7 @@ Set `terminal: "stderr"` to read keys from stdin and send frames and terminal re
 
 ```js
 import { readFileSync } from "node:fs";
-import { FilterIndex, runApp, text, virtualList, Viewport } from "tidal-kit";
+import { column, FilterIndex, Focus, runApp, text, view, virtualList, Viewport } from "tidal-kit";
 import { LineEditor } from "tidal-kit/line-editor";
 
 const source = process.argv[2] === "--pipe" ? 3 : process.argv[2];
@@ -195,44 +195,37 @@ const lines = readFileSync(source, "utf8").split(/\r?\n/).filter(Boolean);
 const list = new Viewport(), query = new LineEditor({ maxBytes: 512 });
 const index = await FilterIndex.create(lines);
 const hits = new Uint32Array(index.length);
-let previous, painted, count, result;
-let stalePress = false;
+const focus = new Focus();
+let count, result;
 function refresh() {
-  if (previous === query.value) return;
   count = index.filterInto(query.value, hits);
-  previous = query.value;
   list.fit(count, list.rows);
   list.select(0);
 }
 
 try {
+  refresh();
   if (lines.length) await runApp({
-    terminal: "stderr",
+    terminal: "stderr", mouse: true,
     draw(ui) {
-      refresh();
-      query.draw(ui, { placeholder: "Type to filter" });
-      const message = !query.canSubmit ? "Input rejected" : !count ? "No matches" : "";
-      ui.region({ y: 1 }).draw(message ? text(message) :
-        virtualList({ count, viewport: list }, (i, active) =>
-          text((active ? "› " : "  ") + lines[hits[i]], { fg: active ? 0x51e3c2 : 0xbbc7da })));
-      painted = query.value;
-      stalePress = false;
+      const rows = query.canSubmit ? count : 0;
+      ui.draw(column({},
+        view(query, { id: "query", height: 1, onEdit: refresh }),
+        virtualList({ id: "results", pointer: true, count: rows, viewport: list }, (i, active) =>
+          text((active ? "› " : "  ") + lines[hits[i]], { fg: active ? 0x51e3c2 : 0xbbc7da })),
+      ), { focus });
+      if (!rows && ui.height > 1) ui.text(0, 1, query.canSubmit ? "No matches" : "Input rejected");
     },
     onEvent(event, { stop }) {
       if (event.type === "key" && event.code === "escape") return stop();
-      if (event.type === "mouse" && event.kind === "press" && event.button === "left" &&
-          painted !== query.value && event.y >= 1 && event.y <= list.rows)
-        stalePress = true;
-      if (event.type === "key" && event.code === "enter") {
-        refresh();
-        if (query.canSubmit && count && !stalePress) {
-          result = lines[hits[list.selected]];
+      if (focus.dispatch(event) || event.type !== "key") return;
+      if (event.code === "enter") {
+        const i = list.activationIndex;
+        if (query.canSubmit && i !== null) {
+          result = lines[hits[i]];
           stop();
         }
-      } else if (!query.handle(event)) {
-        refresh();
-        list.handle(event);
-      }
+      } else list.handle(event);
     },
   });
 } finally { index.destroy(); }
@@ -253,11 +246,11 @@ On Linux, `runApp` tries a separate nonblocking descriptor for either TTY output
 
 ### Search changing lists
 
-`FilterIndex` copies each label once into its own Wasm memory. Keep your records in JavaScript. The picker above refreshes matches before drawing, moving or submitting, so a burst of typing followed by Enter uses the latest query. Only visible rows become views. A click on old rows blocks Enter until the next draw. If your virtual rows contain buttons, call `focus.invalidate()` when replacing the data so the old callbacks cannot run before repaint.
+`FilterIndex` copies each label once into its own Wasm memory. Keep your records in JavaScript. The picker above refreshes matches in `onEdit`, so a burst of typing followed by Enter uses the latest query. Click a row to select it without leaving the filter. Enter needs room for at least one result below the query. A click on old rows blocks Enter until the next draw. If your virtual rows contain buttons, call `focus.invalidate()` when replacing the data so the old callbacks cannot run before repaint.
 
 - `index.filter(query)` returns an independent `Uint32Array` of matching row numbers in input order. `filterInto(query, hits)` returns the total count, writes only as many matches as fit and leaves the unused suffix untouched. An empty query matches every row.
 - For an append-only stream, save `const first = index.length` before adding labels. With the same query, `index.filter(query, first)` returns just the new matches in original row numbers. If `hits` has room for every row, extend the result with `count += index.filterInto(query, hits.subarray(count), first)`. Recompute from zero when the query or earlier records change.
-- For live data, start with `await FilterIndex.create()` and declare `hits` with `let`. Each `index.append(record.name)` returns its zero-based row. After a batch, grow `hits` if needed, reset `previous` and request a redraw. To replace or reorder records, `index.clear()` and append the new labels in order. Clearing reuses capacity. `destroy()` drops the instance and its storage.
+- For live data, start with `await FilterIndex.create()` and declare `hits` with `let`. Each `index.append(record.name)` returns its zero-based row. After a batch, grow `hits` if needed, call `refresh()` and request a redraw. To replace or reorder records, `index.clear()` and append the new labels in order. Clearing reuses capacity. `destroy()` drops the instance and its storage.
 - `ui.find("海Kſ", "ks")` returns `{ start: 3, end: 8 }`. `index.find(row, query)` searches an already packed label. A miss returns `null`. Offsets are UTF-8 bytes, end exclusive. Use a byte slice for highlighting. JavaScript string indices count UTF-16 units.
 - Search uses Unicode 15 simple case folding, without normalization or expansions. `σ` matches `ς`, but `ß` does not match `ss`. Pass strings or UTF-8 `Uint8Array` values. Invalid label bytes never match. Queries must be valid UTF-8 up to 512 bytes. Each index holds at most 1,048,576 rows and 64 MiB of labels. Appending can grow memory and move the offsets table. Packed labels stay in place. Scans are synchronous, so reuse results while navigating.
 
@@ -420,6 +413,7 @@ For side-by-side review, use `tidal review --compare before.png after.png`. The 
 - A focused view controller can consume **Esc** to cancel an edit. Otherwise **Esc** calls the dialog’s `onDismiss`. During a drag it cancels capture before dismissal. Further input to those controls is ignored until redraw. If your own action opens or replaces a layer, call `focus.invalidate()` when changing state to guard against another key or click before redraw.
 - `virtualList` builds only visible rows, each one cell high. Keep one `Viewport` per list. Mount dialogs outside the row factory so they stay open when the row scrolls away. A mounted dialog keeps blocking other controls in its `Focus` tree even when its pane shrinks to zero.
 - For a picker, use `virtualList({ id: "results", count, viewport, pointer: true }, renderRow)` with `Focus` and `mouse: true`. A press selects the row before `onActivate`, and the wheel works over the list. Keyboard focus stays in the filter. For a list with its own keyboard focus, use `focusable: true, onEvent: e => viewport.handle(e)`. This enables pointer routing by default. Set `pointer: false` for custom gestures.
+- Use `viewport.selected` for navigation and `viewport.activationIndex` for Enter. Check for `null` and check the filter’s `canSubmit`. Empty, clipped, resized and incompletely painted lists cannot activate. Keep the list mounted at zero height when hidden.
 - When replacing rows, call `viewport.fit(count, viewport.rows)` even if the count is unchanged. A press on stale rows then blocks activation and subsequent Enter until repaint. For changes to the whole control tree, use `focus.invalidate()`.
 - `view` embeds a synchronous painter or a controller with `draw` and optional `handle`. Keep drawing within the supplied bounds.
 - Coordinates start at zero. Colors use `0xRRGGBB`. Measure terminal columns with `ui.measure`. Emoji and combined characters can occupy different widths across terminals. Send untrusted text through `text` or `ui.text` and avoid writing raw escape sequences.

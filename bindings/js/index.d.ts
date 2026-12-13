@@ -223,6 +223,10 @@ export declare class Focus {
 export declare class Viewport {
   readonly first: number;
   readonly selected: number;
+  /** Current selection for Enter, or null for an empty, hidden or unpainted
+   * list, after resize, or after a stale press until a successful redraw.
+   * Keyboard navigation after a data change can still submit immediately. */
+  readonly activationIndex: number | null;
   readonly rows: number;
   readonly count: number;
   /** Called by virtualList. After replacing data, call fit(count, list.rows)

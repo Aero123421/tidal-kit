@@ -1742,10 +1742,12 @@ function noMods(e) { return !e.alt && !e.ctrl; }
 // pointer report. Route clicks using only the last painted row identities.
 const listBindings = new WeakMap();
 function listLive(list) {
-  return list?.ui && inputCore(list.ui) && inputRevision(list.ui) === list.revision;
+  const ui = list?.frame.screen.deref();
+  return ui && inputCore(ui) && inputRevision(ui) === list.frame.revision;
 }
 function listCurrent(list) {
-  return listBindings.get(list.view) === list && list.first === list.view.first && listLive(list);
+  return listBindings.get(list.view) === list && !list.stale &&
+    (list.keyFirst ?? list.first) === list.view.first && listLive(list);
 }
 
 // Release buttons may be rebuilt every frame. Check the painted identity,
@@ -2061,6 +2063,8 @@ export class Focus {
         // The old row cannot confirm a new result. A pointer-only list
         // leaves a separate query field live for editing and navigation.
         this.#cancelled = true;
+        if (!noMods(event) || event.shift) return true;
+        current.rowList.blocked = true;
         if (list && !o.focusable && !this.#active?.rowList && listLive(list)) this.#stalePick = true;
         else this.invalidate();
         return true;
@@ -2193,9 +2197,7 @@ export class Focus {
           rec.release = { ui, revision: inputRevision(ui), id: o.id, label: rec.node.value };
         rec.target = targets.push(rec);
         if (rec.list) {
-          rec.list.revision = inputRevision(ui);
-          rec.list.ui = ui;
-          rec.list.focus = this;
+          rec.list.focus = new WeakRef(this);
           rec.list.id = o.id;
         }
       } else rec.target = records[rec.owner]?.target ?? 0;
@@ -2221,7 +2223,11 @@ export class Focus {
         }
       }
       for (let i = 0; i < n; i++) {
-        if (cells[i] > 0) targets[cells[i] - 1].visible = true;
+        if (cells[i] <= 0) continue;
+        const target = targets[cells[i] - 1];
+        if (target.visible) continue;
+        target.visible = true;
+        if (target.rowList) target.rowList.visible = true;
       }
     }
     this.#nodes = targets.filter(rec => rec.visible && (!rec.list || rec.node.options.focusable));
@@ -2260,10 +2266,18 @@ export class Viewport {
   get rows() { return this.#rows; }
   get count() { return this.#count; }
 
+  get activationIndex() {
+    const list = listBindings.get(this);
+    if (!this.count || !this.rows || !list?.frame.painted || !listLive(list) || list.blocked) return null;
+    if (list.pointer && !list.visible) return null;
+    return this.selected;
+  }
+
   fit(count, rows) {
     uint(count, "count");
     uint(rows, "rows");
-    if (listBindings.has(this)) listBindings.set(this, null);
+    const list = listBindings.get(this);
+    if (list) list.stale = true;
     this.#count = count;
     this.#rows = rows;
     this.select(this.selected);
@@ -2284,17 +2298,22 @@ export class Viewport {
 
   handle(event) {
     let delta;
+    const list = listBindings.get(this);
     if (event.type === "mouse" && event.kind === "press") {
-      if (listBindings.has(this)) {
-        const list = listBindings.get(this);
-        if (!listLive(list) || list.focus.hit(event.x, event.y) !== list.id) return false;
+      if (list === null || (list?.pointer && (!list.focus || !listLive(list) ||
+          list.focus.deref()?.hit(event.x, event.y) !== list.id))) return false;
+      if (list?.stale) {
+        if (event.button === "left" && noMods(event) && !event.shift &&
+            event.x >= list.x && event.x < list.x + list.w && event.y >= list.y && event.y < list.y + list.h)
+          list.blocked = true;
+        if (list.pointer) return false;
       }
       if (event.button === "wheel_up") delta = -3;
       if (event.button === "wheel_down") delta = 3;
     } else if (event.type === "key" && noMods(event)) {
       switch (event.code) {
-        case "home": this.select(0); return true;
-        case "end": this.select(this.count); return true;
+        case "home": delta = -this.selected; break;
+        case "end": delta = this.count; break;
         case "up": delta = -1; break;
         case "down": delta = 1; break;
         case "page_up": delta = -this.rows; break;
@@ -2302,7 +2321,10 @@ export class Viewport {
       }
     }
     if (delta === undefined) return false;
+    // Moving the cursor does not change which records are still on screen.
+    const keyboard = event.type === "key" && list && listCurrent(list);
     this.select(Math.max(0, Math.min(this.count, this.selected + delta)));
+    if (keyboard) list.keyFirst = this.first;
     return true;
   }
 }
@@ -2320,13 +2342,15 @@ function paintTree(ui, node, { x = 0, y = 0, width = ui.width, height = ui.heigh
   if (w > 0 && h > 0) {
     if (!trace) ui.fill(x, y, w, h, " ", { bg: node.options.bg ?? node.options.theme?.bg ?? base.bg });
     visit(ctx, node, x, y, w, h, parent, 0);
-  } else if (ctx.records) clipped(ctx, node, {}, 0);
+  } else if (!trace) clipped(ctx, node, {}, 0);
   if (ctx.records) {
     const selected = focus._sync(ctx.records, ui, {
       ui, revision: inputRevision(ui), bounds: { x, y, width: w, height: h }, parent,
     });
     for (const rec of ctx.records) if (rec.w && rec.h) paint(ui, rec, rec === selected);
   }
+  // Even a later sibling's painter may fail after all rows were laid out.
+  if (ctx.listFrame) ctx.listFrame.painted = true;
 }
 
 function paint(ui, rec, focused) {
@@ -2379,6 +2403,8 @@ function registerDialog(ctx, rec) {
 function clipped(ctx, node, parent, depth, disabled = parent.disabled) {
   if (depth > 128) throw new RangeError("Layout exceeds 128 levels");
   disabled ||= node.options.disabled;
+  if (node.kind === "virtual" && !ctx.trace && !ctx.probe && node.options.viewport instanceof Viewport)
+    listBindings.set(node.options.viewport, null);
   if (node.kind === "modal") {
     parent = { node, x: 0, y: 0, w: 0, h: 0, disabled,
       parentDialog: parent.node?.kind === "modal" ? parent : parent.parentDialog };
@@ -2391,6 +2417,8 @@ function clipped(ctx, node, parent, depth, disabled = parent.disabled) {
 function visit(ctx, node, x, y, w, h, parent, depth) {
   if (depth > 128) throw new RangeError("Layout exceeds 128 levels");
   const o = node.options;
+  if (node.kind === "virtual" && !ctx.trace && !ctx.probe && o.viewport instanceof Viewport)
+    listBindings.set(o.viewport, null);
   if (node.kind === "button" && o.activateOn !== undefined && o.activateOn !== "press" && o.activateOn !== "release")
     throw new TypeError("Button activateOn must be press or release");
   if (o.width !== undefined) w = Math.min(w, uint(o.width,"width"));
@@ -2489,10 +2517,13 @@ function visit(ctx, node, x, y, w, h, parent, depth) {
         first = Math.max(0, Math.min(count - rows, selected, Math.max(view.first, selected - h + 1)));
         if (ctx.probe && (o.pointer ?? o.focusable)) {
           rec.rowList = true;
-        } else if (ctx.records && (o.pointer ?? o.focusable)) {
-          rec.rowList = rec.list = { view, first, rows, x, y, w };
-          listBindings.set(view, rec.list);
-        } else if (!ctx.trace && !ctx.probe) listBindings.delete(view);
+        } else if (!ctx.trace && !ctx.probe) {
+          const frame = ctx.listFrame ??= { screen: new WeakRef(ctx.ui), revision: inputRevision(ctx.ui), painted: false };
+          const pointer = !!(ctx.records && (o.pointer ?? o.focusable));
+          const list = { view, first, rows, x, y, w, h, frame, pointer, blocked: rec.disabled };
+          listBindings.set(view, list);
+          if (pointer) rec.rowList = rec.list = list;
+        }
       }
       for (let i = 0; i < rows; i++)
         place(syncResult(node.item(first + i, first + i === selected, w), "virtualList item"), 0, i, w, 1);

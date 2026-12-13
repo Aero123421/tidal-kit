@@ -152,3 +152,61 @@ test("TypeScript init vendors the SDK and the runner explains a missing compiler
     assert.equal(linked.dependencies["tidal-kit"], "file:../typed app 水/vendor/tidal-kit");
   } finally { rmSync(scratch, { recursive: true, force: true }); }
 });
+
+test("the pipeline guide rejects hidden and stale results, including after a rejected paste", () => {
+  const recipe = name => readFileSync(new URL(name, import.meta.url), "utf8")
+    .split("```js\n").find(block => block.startsWith("import { readFileSync }")).split("\n```")[0];
+  const source = recipe("README.md");
+  assert.equal(source, recipe("README.ja.md"));
+  // Keep the actual file reader, filter and console output. Substitute only
+  // the terminal host so edits and clicks can share one exact input batch.
+  async function drive(app) {
+    const { TestScreen } = await import("tidal-kit/testing");
+    const { strict: check } = await import("node:assert");
+    const screen = await TestScreen.create({ ...app, width: 24, height: 1 });
+    const pick = () => screen.dispatch({ type: "mouse", kind: "press", button: "left", x: 1, y: 1 });
+    try {
+      await screen.render();
+      screen.press("enter");
+      check.equal(screen.stopped, false);
+      screen.resize(24, 2);
+      check.match((await screen.render()).rows[1], /Lagoon/);
+      screen.paste("partial", true);
+      screen.press("left");
+      screen.press("enter");
+      check.equal(screen.stopped, false);
+      check.match((await screen.render()).rows[1], /Input rejected/);
+      screen.paste("blue");
+      pick();
+      screen.press("enter");
+      check.equal(screen.stopped, false);
+      check.match((await screen.render()).rows[1], /Deep blue/);
+      screen.press("x");
+      check.match((await screen.render()).rows[1], /No matches/);
+      screen.press("backspace");
+      pick();
+      screen.press("down");
+      screen.press("enter");
+      check.equal(screen.stopped, false);
+      check.match((await screen.render()).rows[1], /Ice blue/);
+      screen.resize(24, 1);
+      await screen.render();
+      screen.press("enter");
+      check.equal(screen.stopped, false);
+      screen.resize(24, 3);
+      await screen.render();
+      screen.press("backspace");
+      screen.press("down");
+      screen.press("enter");
+      check.equal(screen.stopped, true);
+    } finally { await screen.close(); }
+  }
+  const program = drive.toString() + "\n" + source.replace("await runApp(", "await drive(");
+  const scratch = mkdtempSync(join(tmpdir(), "tidal-pick-"));
+  try {
+    const file = join(scratch, "items.txt");
+    writeFileSync(file, "Lagoon\nDeep blue\nIce blue\n");
+    assert.equal(execFileSync(process.execPath, ["--input-type=module", "-e", program, "pick.mjs", file],
+      { cwd: new URL(".", import.meta.url), encoding: "utf8", stdio: "pipe" }), "Ice blue\n");
+  } finally { rmSync(scratch, { recursive: true, force: true }); }
+});
