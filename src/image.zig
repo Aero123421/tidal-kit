@@ -36,10 +36,20 @@ pub const Image = struct {
         const sw = @as(f64, @floatFromInt(w)) / @as(f64, @floatFromInt(im.w));
         const sh = @as(f64, @floatFromInt(h)) / @as(f64, @floatFromInt(im.h));
         const s = if (fit == .cover) @max(sw, sh) else @min(sw, sh);
-        const px = (@as(f64, @floatFromInt(x)) + 0.5 - @as(f64, @floatFromInt(w)) * 0.5) / s + @as(f64, @floatFromInt(im.w)) * 0.5;
-        const py = (@as(f64, @floatFromInt(y)) + 0.5 - @as(f64, @floatFromInt(h)) * 0.5) / s + @as(f64, @floatFromInt(im.h)) * 0.5;
-        if (px < 0 or py < 0 or px >= @as(f64, @floatFromInt(im.w)) or py >= @as(f64, @floatFromInt(im.h))) return bg;
-        return im.pixel(@intFromFloat(px), @intFromFloat(py));
+        const px = sampleAxis(x, w, im.w, s) orelse return bg;
+        const py = sampleAxis(y, h, im.h, s) orelse return bg;
+        return im.pixel(px, py);
+    }
+
+    fn sampleAxis(pos: usize, dest: usize, source: usize, scale: f64) ?usize {
+        const extent: f64 = @floatFromInt(source);
+        // A hairline fitted between two sample centers would otherwise
+        // disappear. Pick one deterministic central sample, including when
+        // the destination has an even number of rows or columns.
+        if (extent * scale <= 1) return if (pos == (dest - 1) / 2) source / 2 else null;
+        const nominal = @as(f64, @floatFromInt(pos)) + 0.5 - @as(f64, @floatFromInt(dest)) / 2;
+        const value = nominal / scale + extent / 2;
+        return if (value >= 0 and value < extent) @intFromFloat(value) else null;
     }
     /// Draw into a clipped view. The default area filter preserves fine details.
     /// Use .half for animation, .mono for output without color information.
@@ -423,4 +433,24 @@ test "quadrants honor empty and nested views and extreme aspect ratios" {
     const wide = try Image.init(8192, 1, &data);
     wide.drawQuadrants(column.canvas(), .cover, 0);
     for (column.cells) |cell| try std.testing.expectEqual(0xffffff, cell.style.bg);
+}
+
+test "thin images remain visible in half-block and mono contain previews" {
+    const a = std.testing.allocator;
+    const white = [_]u8{255} ** (96 * 3);
+    var g = try core.Grid.init(a, 8, 4);
+    defer g.deinit();
+    for ([_]Image{ try Image.init(96, 1, &white), try Image.init(1, 96, &white) }) |im| {
+        im.drawMono(g.canvas(), .contain, 0);
+        var visible: usize = 0;
+        for (g.cells) |cell| visible += @intFromBool(cell.cp != ' ');
+        try std.testing.expectEqual(if (im.h == 1) @as(usize, 8) else 4, visible);
+        im.draw(g.canvas(), .contain, 0);
+        visible = 0;
+        for (g.cells) |cell| {
+            visible += @intFromBool(cell.style.fg == 0xffffff);
+            visible += @intFromBool(cell.style.bg == 0xffffff);
+        }
+        try std.testing.expectEqual(8, visible);
+    }
 }

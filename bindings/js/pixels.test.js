@@ -199,3 +199,33 @@ test("custom pixel hosts retain half blocks and ASCII without receiving private 
   assert.throws(() => s.drawTo(ui, { mode: "quadrants" }), /drawRGB/);
   assert.throws(() => s.clip(0, 0, 1, 1, async () => { throw Error("async"); }), /synchronous/);
 });
+
+test("custom hosts fit the clipped rectangle like Wasm, including one-sample axes", async t => {
+  const image = await surface(t, 2, 2);
+  const native = await Tidal.create(6, 4);
+  const fallback = await Tidal.create(6, 4);
+  t.after(() => { native.destroy(); fallback.destroy(); });
+  const host = {
+    width: fallback.width, height: fallback.height,
+    fill: fallback.fill.bind(fallback),
+    // Use the native monochrome ink so we can compare complete ANSI frames.
+    text(x, y, line) { fallback.text(x, y, line, { fg: 0xffffff, bg: 0 }); },
+  };
+  image.clear(0xffffff).drawTo(host, { x: 5, y: 3, width: 4, height: 1, mode: "mono" });
+  assert.ok(fallback.snapshot().endsWith("="));
+  fallback.clear();
+
+  for (const [w, h] of [[2, 2], [7, 5], [31, 1], [1, 31]]) {
+    image.resize(w, h);
+    image.writeRGB(Uint8Array.from({ length: w * h * 3 }, (_, i) => i * 53));
+    for (const fit of ["contain", "cover", "stretch"]) {
+      for (const mode of ["mono", "half"]) {
+        const options = { x: 2, y: 1, width: 9, height: 8, fit, mode, background: 0x344958 };
+        native.clear();
+        fallback.clear();
+        image.drawTo(native, options).drawTo(host, options);
+        assert.deepEqual(fallback.render(), native.render(), `${w}x${h} ${fit} ${mode}`);
+      }
+    }
+  }
+});

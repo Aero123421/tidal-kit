@@ -146,6 +146,21 @@ test("Zig input decoder handles chunk boundaries, modifiers, focus, mouse, ESC a
   } finally { input.destroy(); }
 });
 
+test("bracketed paste preserves a leading U+FEFF in consecutive payloads", async t => {
+  const events = [];
+  const input = decoder(await core(), event => events.push(event), 4);
+  t.after(() => input.destroy());
+  const paste = text => "\x1b[200~" + text + "\x1b[201~";
+  const raw = Buffer.from(paste("\ufeffA") + paste("\ufeff") + paste("\ufeffBC"));
+  input.feed(raw.subarray(0, 7)); // Split the first UTF-8 sequence.
+  input.feed(raw.subarray(7));
+  assert.deepEqual(events, [
+    { type: "paste", text: "\ufeffA", truncated: false },
+    { type: "paste", text: "\ufeff", truncated: false },
+    { type: "paste", text: "\ufeffB", truncated: true },
+  ]);
+});
+
 function terminal() {
   const host = new EventEmitter();
   host.stdin = Object.assign(new EventEmitter(), {

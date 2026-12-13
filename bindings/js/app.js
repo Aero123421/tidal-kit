@@ -21,7 +21,8 @@ export function decoder(wasm, emit, limit) {
   }
   const out = ptr + size;
   let view, bytes, used, truncated, pasting = false;
-  const utf8 = new TextDecoder();
+  // A leading U+FEFF belongs to the pasted text.
+  const utf8 = new TextDecoder("utf-8", { ignoreBOM: true });
   function step(action) {
     if (!wasm.tidal_parser_step(ptr, action, out)) return false;
     // Rendering in an event handler may have grown memory.

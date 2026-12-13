@@ -361,10 +361,16 @@ export class PixelSurface {
       return this;
     }
     if (mode === "quadrants") throw new Error("Quadrants require a Tidal screen with drawRGB support");
-    const sx = sw / w, sy = sh / (2 * h);
-    const scale = fit === "contain" ? Math.max(sx, sy) : Math.min(sx, sy);
-    const dx = fit === "stretch" ? sx : scale;
-    const dy = fit === "stretch" ? sy : scale;
+    // Match Image.sample in src/image.zig, fitting to the visible rectangle.
+    const sx = nx / sw, sy = (2 * ny) / sh;
+    const scale = fit === "contain" ? Math.min(sx, sy) : Math.max(sx, sy);
+    const axis = (size, source) => {
+      if (fit === "stretch") return pos => Math.floor(pos * source / size);
+      if (scale * source <= 1)
+        return pos => pos === Math.floor((size - 1) / 2) ? Math.floor(source / 2) : -1;
+      return pos => Math.floor((pos + 0.5 - size / 2) / scale + source / 2);
+    };
+    const sourceX = axis(nx, sw), sourceY = axis(2 * ny, sh);
     const bytes = this.#view();
     const sample = (px, py) => {
       if (px < 0 || py < 0 || px >= sw || py >= sh) return background;
@@ -375,12 +381,11 @@ export class PixelSurface {
     const luma = rgb => (rgb >> 16) * 54 + ((rgb >> 8) & 255) * 183 + (rgb & 255) * 19;
     const style = { fg: 0, bg: 0 };
     for (let row = 0; row < ny; row++) {
-      const py = Math.floor((2 * row + 0.5 - h) * dy + sh / 2);
-      const qy = Math.floor((2 * row + 1.5 - h) * dy + sh / 2);
+      const py = sourceY(2 * row), qy = sourceY(2 * row + 1);
       if (mode === "mono") {
         let line = "";
         for (let col = 0; col < nx; col++) {
-          const px = Math.floor((col + 0.5 - w / 2) * dx + sw / 2);
+          const px = sourceX(col);
           const sum = luma(sample(px, py)) + luma(sample(px, qy));
           line += ramp[Math.floor(sum * ramp.length / 131072)];
         }
@@ -389,7 +394,7 @@ export class PixelSurface {
       }
       let start = 0;
       for (let col = 0; col < nx; col++) {
-        const px = Math.floor((col + 0.5 - w / 2) * dx + sw / 2);
+        const px = sourceX(col);
         const fg = sample(px, py), bg = sample(px, qy);
         if (col && (style.fg !== fg || style.bg !== bg)) {
           ui.fill(x + start, y + row, col - start, 1, "▀", style);
