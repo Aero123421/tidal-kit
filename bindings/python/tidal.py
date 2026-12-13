@@ -4245,7 +4245,11 @@ class VirtualList:
     def draw(self, ui: Tidal, label: Callable[[int], _Text], x: int = 0, y: int = 0,
              width: Optional[int] = None, height: Optional[int] = None, *, focused: bool = True,
              theme: Optional[Theme] = Theme()) -> None:
-        """Call label(index) only for visible records. Use absolute screen coordinates."""
+        """Draw bounded single-line previews. Request only visible records.
+
+        Labels may exceed the Tidal.text size limit. Only a prefix large enough
+        for the available columns is encoded. Use absolute screen coordinates.
+        """
         x, y, w, h = _area(ui, x, y, width, height)
         _flag(focused)
         if theme is None:
@@ -4269,6 +4273,13 @@ class VirtualList:
                 if pad:
                     ui.text(x, y + offset, ">", fg=fg, bg=bg, attrs=attrs)
             value = label(index)
+            # src/unicode.zig bounds one glyph to 10 scalars / 40 bytes.
+            # Include one more glyph for lookahead. Native text still clips
+            # to cells, so a byte cut in the invisible tail cannot be shown.
+            if type(value) is str:
+                value = value[:(w - pad + 1) * 10]
+            elif type(value) is bytes:
+                value = value[:(w - pad + 1) * 40]
             used = ui.text(x + pad, y + offset, value, max_width=w - pad, fg=fg, bg=bg, attrs=attrs)
             if not used and value and w == 1:
                 ui.text(x, y + offset, "…", fg=fg, bg=bg, attrs=attrs)

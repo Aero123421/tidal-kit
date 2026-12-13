@@ -449,6 +449,8 @@ with Field() as query, Tidal(24, 3) as ui:
 - `index.filter(query)` returns an independent `array('I')` of zero-based indices in source order, including duplicates. An empty query matches all rows. `len(index)` counts all labels. `append(label)` returns the new row number. Use `rebuild(labels)` after sorting or replacing records, or `clear()` to release the buffers. Keep the index on its creating thread. It needs no `close()`.
 - Both search functions take `str` or `bytes`. Queries must be valid UTF-8 up to 512 bytes. Labels can include NUL and newlines. A malformed byte breaks a match. The limit is 64 MiB per `find` label or per entire index, with up to 1,048,576 rows. `find` returns the first half-open byte range or `None`. Unicode 15 simple case folding matches `Kſ` with `ks` and `σ` with `ς`. It leaves `ß` distinct from `ss` and performs no normalization.
 
+For large log records, pass the original `str` or UTF-8 `bytes` to the list. `VirtualList.draw` requests only visible rows and previews each on one line. It reads a bounded prefix based on the available columns, even when a row exceeds the 1 MiB limit of a direct `ui.text` call. Invalid bytes and control characters display as replacement characters. `FilterIndex` still searches the entire label, so a match can be beyond the preview. Open the original record for details.
+
 ### Filter only new rows in a stream
 
 When the query stays the same, save the row count before each batch and extend the previous hits. `first` includes that row and skips earlier labels and offsets. Use `first=len(index)` for an empty suffix. After changing the query or rebuilding the index, replace the hits with a full `index.filter(term)` search.

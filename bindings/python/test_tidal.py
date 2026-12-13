@@ -3581,6 +3581,31 @@ class TestWidgets(unittest.TestCase):
                 with self.assertRaises(RuntimeError):
                     widget.draw(ui)
 
+    def test_virtual_list_previews_large_filtered_logs(self):
+        labels = ["A海e\u0301" + "東京" * 200000 + "error",
+                  b"a\xff" + "🌊".encode() * 300000 + b"ERROR"]
+        hits = FilterIndex(labels).filter("error")
+        self.assertEqual(list(hits), [0, 1])
+        rows = VirtualList(len(hits))
+        with Tidal(10, 2) as ui:
+            rows.draw(ui, lambda i: labels[hits[i]], x=2, width=6)
+            self.assertEqual(ui.snapshot(), "  > A海e\u0301  \n    a�🌊  ")
+            with self.assertRaises(ValueError):
+                ui.text(0, 0, labels[0], max_width=4)
+            with self.assertRaises(TypeError):
+                rows.draw(ui, lambda i: bytearray())
+
+    def test_virtual_list_preview_matches_native_glyph_clipping(self):
+        rows = VirtualList(1)
+        for unit in ("a\u0308\u0301\u0302", "🧑🏾‍🤝‍🧑🏻", "e\u0301海", "🌊界", "漢字"):
+            label = unit * 128
+            for value in (label, label.encode()):
+                with self.subTest(unit=unit, binary=isinstance(value, bytes)), Tidal(25, 2) as ui:
+                    rows.draw(ui, lambda i: value, height=1)
+                    ui.text(2, 1, value)
+                    first, second = ui.snapshot().split("\n")
+                    self.assertEqual(first[2:], second[2:])
+
     def test_virtual_list_never_materializes_invisible_rows(self):
         seen = []
         def label(i):
