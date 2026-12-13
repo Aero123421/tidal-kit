@@ -36,6 +36,18 @@ python3 -m venv .venv
 
 On Windows, use `py -3 -m venv .venv` and replace `.venv/bin/python` with `.venv\Scripts\python.exe`. If you have a single wheel, pass its path to `pip install --no-index --no-deps`.
 
+### Install directly from a checkout
+
+In a virtual environment, run this from the repository root or an extracted SDK. Use a recent pip with in-place local builds (21.3+). No Python build packages or registry access are needed.
+
+```sh
+python -m pip install --no-index --no-deps ./bindings/python
+```
+
+The local [wheel builder](build_wheels.py) uses `dist/<host>` if the host's shared library is present. In a fresh checkout it runs Zig 0.14.1 from your PATH to build both native libraries. To select a specific build, run `zig build native pixels -Doptimize=ReleaseSafe` and add `--config-settings=tidal-prefix=zig-out` to the pip command. Relative prefixes start at the repository root. Keep `bindings/python` inside the source tree during installation. For other machines, use `pip wheel` on that tree or transfer a matching wheel from the SDK.
+
+Wheels and generated projects include `py.typed`. Type an event handler as `def update(event: Event) -> Optional[Action]` with `Event` and `Action` from `tidal` and `Optional` from `typing`. Narrow with `isinstance(event, KeyEvent)` before reading keyboard fields. See the [external type-checking example](../../tests/python_consumer.py).
+
 ## Render a status line
 
 Save this as `status.py` and run `.venv/bin/python status.py`. It prints a plain snapshot and checks that rendering an unchanged grid produces no extra output. It works without a terminal.

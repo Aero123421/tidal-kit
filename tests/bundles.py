@@ -60,6 +60,8 @@ def bundles(version):
         wheel, = (DIST / "wheels").glob(f"tidal_kit-{version}-py3-none-{tag}.whl")
         with ZipFile(wheel) as archive:
             require_bytes(archive.read("tidal/__init__.py"), ROOT / "bindings/python/tidal.py")
+            if archive.read("tidal/py.typed") != b"":
+                raise ValueError(f"Unexpected type marker in {wheel.name}")
             require_bytes(archive.read("tidal/" + Path(library).name), DIST / target / library)
             pixels = library.replace("tidal.", "tidal_pixels.")
             require_bytes(archive.read("tidal/" + Path(pixels).name), DIST / target / pixels)

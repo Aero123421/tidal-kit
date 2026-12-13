@@ -11,6 +11,8 @@ import hashlib
 from io import StringIO
 from pathlib import Path
 import re
+import shutil
+import subprocess
 import sys
 import tempfile
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
@@ -51,6 +53,7 @@ def contents(libraries, tag):
     ).encode()
     files = {
         "tidal/__init__.py": SOURCE,
+        "tidal/py.typed": b"",
         **libraries,
         f"{INFO}/licenses/LICENSE-Inter.txt": (ROOT / "src/fonts/LICENSE-Inter.txt").read_bytes(),
         f"{INFO}/licenses/LICENSE": (ROOT / "LICENSE").read_bytes(),
@@ -83,7 +86,41 @@ def emit(folder, libraries, tag):
                 entry.external_attr = (0o100755 if path in libraries else 0o100644) << 16
                 archive.writestr(entry, data, compress_type=ZIP_DEFLATED, compresslevel=9)
         staging.replace(destination)
-    print(destination)
+    return destination
+
+
+def build_wheel(wheel_directory, config_settings=None, metadata_directory=None):
+    """PEP 517 entry point for a local checkout or the extracted SDK.
+
+    Build only for the current interpreter's host. The explicit cross-target
+    packager below never loads or executes a target library.
+    """
+    from verify import host
+    target, shared = host()
+    settings = dict(config_settings or {})
+    requested = settings.pop("tidal-prefix", None)
+    if settings:
+        raise ValueError("Unknown build setting. Use -Ctidal-prefix=PATH for a local SDK prefix.")
+    if requested is not None and (not isinstance(requested, str) or not requested):
+        raise ValueError("Pass a single nonempty tidal-prefix")
+
+    with tempfile.TemporaryDirectory(prefix="tidal native ") as tmp:
+        if requested is not None:
+            prefix = ROOT / requested
+        elif (ROOT / "dist" / target / shared).is_file():
+            prefix = ROOT / "dist" / target
+        else:
+            # Use Zig's incremental cache so a modified checkout never picks
+            # up unrelated or stale libraries from a previous zig-out build.
+            zig = shutil.which("zig")
+            if zig is None:
+                raise RuntimeError("Need Zig 0.14.1 on PATH, the full SDK or -Ctidal-prefix=zig-out "
+                                   "after building native and pixels.")
+            prefix = Path(tmp)
+            subprocess.run([zig, "build", "native", "pixels", "-Doptimize=ReleaseSafe", "--prefix", prefix],
+                           cwd=ROOT, check=True)
+        libraries, tag = python_libraries(ROOT, prefix, target)
+        return emit(Path(wheel_directory), libraries, tag).name
 
 
 def main():
@@ -98,7 +135,7 @@ def main():
     try:
         builds = [native(options.prefix, t) for t in dict.fromkeys(options.target or TARGETS)]
         for libraries, tag in builds:
-            emit(options.out_dir or options.prefix / "wheels", libraries, tag)
+            print(emit(options.out_dir or options.prefix / "wheels", libraries, tag))
     except (OSError, ValueError) as err:
         parser.error(str(err))
 

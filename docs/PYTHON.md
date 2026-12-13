@@ -36,6 +36,16 @@ python3 -m venv .venv
 
 Windows では `.venv/Scripts/python.exe` を使用してください。wheel ファイルを個別に取得した場合は `python -m pip install --no-index --no-deps ファイル名.whl` でも導入できます。
 
+リポジトリまたは展開した SDK から直接導入する場合は、仮想環境を有効にし、ルートで次を実行します。ローカルでのビルドに対応した pip 21.3 以降を使います。Python のビルド用パッケージや外部レジストリへの接続は不要です。
+
+```sh
+python -m pip install --no-index --no-deps ./bindings/python
+```
+
+`dist/<host>` に実行環境向けの共有ライブラリがあれば、それを使用します。新しく取得したソースでは PATH 上の Zig 0.14.1 を使ってネイティブライブラリを 2 個ビルドします。自分で `zig build native pixels -Doptimize=ReleaseSafe` を実行した場合は、pip に `--config-settings=tidal-prefix=zig-out` を付けるとその成果物を指定できます。相対パスの起点はリポジトリのルートです。インストール時は `bindings/python` をソースツリー内に置いたままにします。
+
+wheel と生成したプロジェクトには `py.typed` を含めています。`tidal` から `Event` と `Action`、`typing` から `Optional` をインポートすると、イベントハンドラーを `def update(event: Event) -> Optional[Action]` と書けます。`isinstance(event, KeyEvent)` でキー入力かどうかを判断してから、キー固有の値を読みます。[型検査の実例](../tests/python_consumer.py)も参照してください。
+
 | 配布先 | 同梱ファイル | wheel のプラットフォーム |
 | --- | --- | --- |
 | Linux x86-64 | libtidal.so、libtidal_pixels.so | linux_x86_64 |

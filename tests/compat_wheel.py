@@ -20,6 +20,7 @@ def main():
     source = parser.add_mutually_exclusive_group()
     source.add_argument("--prefix", type=Path, default=ROOT / "zig-out")
     source.add_argument("--wheel", type=Path, help="install the exact wheel from a distribution")
+    parser.add_argument("--types", action="store_true", help="check an external consumer with mypy on Python 3.12")
     args = parser.parse_args()
     target, shared = host()
     pixels = shared.replace("tidal.", "tidal_pixels.")
@@ -38,6 +39,8 @@ def main():
                             "--prefix", temp, "--target", target], cwd=temp, check=True)
             wheel, = (temp / "wheels").glob("*.whl")
         with ZipFile(wheel) as archive:
+            if archive.read("tidal/py.typed") != b"":
+                raise ValueError(f"{wheel.name}: expected a PEP 561 marker")
             metadata, = (name for name in archive.namelist() if name.endswith(".dist-info/METADATA"))
             info = metadata.rsplit("/", 1)[0]
             declared = BytesParser().parsebytes(archive.read(metadata)).get_all("License-File", [])
@@ -52,10 +55,28 @@ def main():
         env = temp / "venv"
         venv.EnvBuilder(with_pip=True).create(env)
         python = env / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+        if args.wheel is None:
+            # The PEP 517 frontend should consume the very same SDK files as
+            # the cross-platform packager. Build isolation stays enabled.
+            local = temp / "local wheels"
+            subprocess.run([python, "-I", "-m", "pip", "--isolated", "--disable-pip-version-check",
+                            "wheel", "--no-index", "--no-deps", "--no-cache-dir", "--wheel-dir", local,
+                            "--config-settings", f"tidal-prefix={args.prefix.resolve()}",
+                            ROOT / "bindings/python"], cwd=temp, check=True)
+            if (local / wheel.name).read_bytes() != wheel.read_bytes():
+                raise ValueError("pip wheel changed the SDK wheel contents")
         subprocess.run([python, "-I", "-m", "pip", "--isolated", "--disable-pip-version-check",
-                        "install", "--no-index", "--no-deps", wheel], cwd=temp, check=True)
+                        "install", "--no-cache-dir", "--no-index", "--no-deps", wheel], cwd=temp, check=True)
         subprocess.run([python, "-I", ROOT / "bindings/python/test_tidal.py"],
                        cwd=temp, check=True)
+        if args.types:
+            # Import from the temporary venv's site-packages, without exposing
+            # the checkout on the consumer's module search path.
+            consumer = copyfile(ROOT / "tests/python_consumer.py", temp / "consumer.py")
+            check = [sys.executable, "-m", "mypy", "--no-incremental", "--cache-dir", os.devnull,
+                     "--strict", "--python-executable", python, consumer]
+            subprocess.run(check, cwd=temp, check=True)
+            subprocess.run([python, "-I", consumer], cwd=temp, check=True)
         preview = [python, "-I", ROOT / "bindings/python/preview.py"]
         plain = subprocess.check_output(preview, cwd=temp)
         if b"\x1b" in plain or b"Tide level" not in plain:
