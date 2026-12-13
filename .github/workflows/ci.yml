@@ -208,6 +208,12 @@ jobs:
           (cd bindings/go && GODEBUG=cgocheck=2 go test ./... && GODEBUG=cgocheck=2 go test -tags tidal_static ./...)
           python -I tests/native_starters.py
           python -I tests/native_library.py
+      - name: Install Go for macOS cgo tests
+        if: runner.os == 'macOS'
+        uses: actions/setup-go@v6
+        with:
+          go-version: '1.24.4'
+          cache: false
       - name: macOS arm64 Rust and cgo smoke tests
         if: runner.os == 'macOS'
         run: |
