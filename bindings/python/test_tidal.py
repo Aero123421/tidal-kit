@@ -18,6 +18,7 @@ import tidal
 from tidal import (Action, App, Attr, Batch, Cell, Decoder, FocusEvent, ImageMetrics, KeyEvent, Mode,
                    color_scale, contrast_ratio, ink, wrapped_height, Popup, place_popup,
                    DataGrid, GridEffect, GridRect, GridSpan,
+                   TracePlot, SampleRange, Brush, BrushResult,
                    Document, DocumentRange, DocumentRow, DocumentHit, DocumentPosition, DocumentSpan,
                    Field, FieldResult, FieldState, FilterIndex, find,
                    MouseEvent, MousePixel, PasteEvent, PixelSurface, ImageViewport, Sampling,
@@ -1420,6 +1421,196 @@ class TestCellImages(unittest.TestCase):
             self.assertNotIn(b"38;", ui.render())
             with self.assertRaises(RuntimeError):
                 p.draw_to(ui)
+
+
+class TestTrace(unittest.TestCase):
+    def test_geometry_after_clipping_and_close(self):
+        with Tidal(6, 4) as ui:
+            samples = array("f", range(80))
+            plot = ui.trace(samples, 2, 2, 10, 4, extent=(0, 80))
+            self.assertIsInstance(plot, TracePlot)
+            del samples[:]
+        self.assertEqual(plot.area, GridRect(2, 2, 4, 2))
+        self.assertEqual((plot.count, plot.extent), (80, (0, 80)))
+        self.assertEqual(plot.at(2, 3), SampleRange(0, 20))
+        self.assertEqual(plot.dot_at(4, 8), (0, 10))
+        self.assertEqual(plot.dot_at(5, 8), (10, 20))
+        self.assertEqual(plot.selection(19, 41), (2, 2, 3, 2))
+        self.assertEqual(plot.band(79), plot.selection(79, 100))
+        self.assertEqual(plot.dot(0, 0), (4, 15))
+        self.assertEqual(plot.dot(79, 80), (11, 8))
+        self.assertEqual(plot.value_at_dot(15), 0)
+        self.assertAlmostEqual(plot.value_at(2), 80 * 5.5 / 7, places=5)
+        for miss in (plot.at(6, 3), plot.dot_at(4, 7), plot.band(80), plot.selection(0, 0),
+                     plot.dot(0, math.nan), plot.dot(0, 81), plot.value_at(1), plot.value_at_dot(16)):
+            self.assertIsNone(miss)
+
+    def test_gaps_extent_and_styles(self):
+        with Tidal(1, 2) as ui:
+            plot = ui.trace(iter([1, math.nan, 0, math.inf, 1, -math.inf]))
+            self.assertEqual(plot.extent, (0, 1))
+            self.assertEqual(ui.snapshot(), "⠉\n⡀")
+            ui.trace([-2, 2], extent=(-1, 1))
+            self.assertEqual(ui.snapshot(), "⢸\n⡇")
+            ui.trace([2, 3, 4], extent=(-1, 1))
+            self.assertEqual(ui.snapshot(), " \n ")
+        with Tidal(9, 2, mode=Mode.MONO) as ui:
+            plot = ui.trace([7], extent=(7, 7))
+            self.assertEqual(plot.band(0), (0, 0, 9, 2))
+            self.assertEqual(plot.dot(0, 7), (8, 3))
+            gaps = ui.trace([math.inf, math.nan, -math.inf], highlight=(1, 2), attrs=Attr.BOLD)
+            self.assertIsNone(gaps.extent)
+            self.assertIsNone(gaps.value_at(0))
+            self.assertEqual(gaps.at(4, 1), (1, 2))
+            self.assertEqual(ui.cell_at(4, 1).attrs, Attr.REVERSE)
+            self.assertEqual(ui.cell_at(0, 1).attrs, Attr.BOLD)
+            ui.trace([1], highlight=(0, 8), selected_fg=0x123456, selected_bg=7, selected_attrs=63)
+            self.assertEqual(ui.cell_at(1, 1), Cell(" ", 1, 0x123456, 7, Attr(63)))
+            self.assertIsNone(ui.trace([]).at(0, 0))
+            self.assertEqual(ui.snapshot(), " " * 9 + "\n" + " " * 9)
+
+    def test_pinned_samples_and_copy_fallbacks(self):
+        values = array("f", [-3, 1, 8, 5])
+        with Tidal(4, 1) as ui:
+            api = tidal._widget_api(ui._lib, "trace")
+            borrow = api.borrow
+
+            def check_pin(ctx, area, data, count, *args):
+                self.assertEqual((data, count), (values.buffer_info()[0] + 4, 3))
+                with self.assertRaises(BufferError):
+                    values.append(1)
+                return borrow(ctx, area, data, count, *args)
+
+            if getattr(sys, "_is_gil_enabled", lambda: True)():
+                with patch.object(api, "borrow", side_effect=check_pin) as borrowed:
+                    self.assertEqual(ui.trace(memoryview(values)[1:]).extent, (1, 8))
+                    borrowed.assert_called_once()
+            # Cast an offset byte slice to float32 without assuming native alignment.
+            raw = array("f", [0] * 5)
+            unaligned = memoryview(raw).cast("B")[1:17]
+            unaligned[:] = values.tobytes()
+            external = memoryview(bytearray(values.tobytes())).cast("f")
+            with patch.object(api, "borrow", side_effect=AssertionError("unsafe borrow")):
+                for data in (unaligned.cast("f"), external, memoryview(values).toreadonly()):
+                    self.assertEqual(ui.trace(data).extent, (-3, 8))
+                self.assertEqual(ui.trace(memoryview(values)[1::2]).extent, (1, 5))
+            large = array("f", [0]) * (1 << 20)
+            large[2] = 1
+            plot = ui.trace(large)
+            self.assertEqual((plot.count, plot.extent), (1 << 20, (0, 1)))
+            self.assertEqual(ui.cell_at(0, 0).text, "⣇")  # narrow peak and the next baseline dot
+
+    def test_atomic_errors_and_reentrant_input(self):
+        brush = Brush()
+        with Tidal(3, 1) as ui:
+            ui.trace([0, 1], brush=brush)
+            brush.set(0, 1)
+            before = ui.snapshot()
+            for options in (dict(extent=(1, 0)), dict(extent=(-math.inf, 1)), dict(extent=(0, math.nan)),
+                            dict(extent=(0, 1e40)), dict(highlight=(1, 0)), dict(highlight=(0, 2**32)),
+                            dict(fg=-1), dict(selected_bg=0x1000000), dict(selected_attrs=64)):
+                with self.assertRaises(ValueError):
+                    ui.trace([], brush=brush, **options)
+            with self.assertRaises(ValueError):
+                ui.trace(array("f", [0]) * (2**20 + 1))
+            for values in (b"abc", [None], [False], memoryview(b"bad")):
+                with self.assertRaises(TypeError):
+                    ui.trace(values)
+            with self.assertRaises(ValueError):
+                ui.trace([1, 1e40])
+            self.assertEqual((ui.snapshot(), brush.range), (before, (0, 1)))
+
+            def changed_screen():
+                ui.resize(2, 2)
+                yield 10
+
+            self.assertEqual(ui.trace(changed_screen()).area, (0, 0, 2, 2))
+
+            def closed_screen():
+                ui.close()
+                yield 1
+
+            with self.assertRaises(RuntimeError):
+                ui.trace(closed_screen())
+
+    def test_brush_navigation_and_rollback(self):
+        brush = Brush()
+        self.assertIsNone(brush.cursor)
+        self.assertEqual(brush.handle(KeyEvent("home")), BrushResult.IGNORED)
+        brush.sync((3, 1, 10, 2), 100)
+        press = MouseEvent("left", "press", 5, 2)
+        release = MouseEvent("left", "release", 3, 2)
+        self.assertEqual(brush.handle(press), BrushResult.PREVIEW)
+        self.assertTrue(brush.dragging)
+        self.assertEqual(brush.range, (20, 30))
+        self.assertEqual(brush.handle(MouseEvent("left", "move", 8, 4)), BrushResult.PREVIEW)
+        self.assertEqual(brush.range, (20, 60))
+        self.assertEqual(brush.handle(release), BrushResult.CHANGED)
+        self.assertEqual((brush.range, brush.cursor), ((0, 30), 0))
+        self.assertEqual(brush.handle(KeyEvent("right")), BrushResult.CHANGED)
+        self.assertEqual(brush.range, (29, 30))
+        brush.handle(KeyEvent("page_up", shift=True))
+        self.assertEqual((brush.range, brush.cursor), ((19, 30), 19))
+        for event in (FocusEvent(False), KeyEvent("escape"), MouseEvent("none", "move", 1, 1)):
+            brush.handle(press)
+            self.assertEqual(brush.handle(event), BrushResult.CANCELLED)
+            self.assertEqual(brush.handle(release), BrushResult.IGNORED)
+            self.assertEqual(brush.range, (19, 30))
+        self.assertFalse(brush.dragging)
+        self.assertEqual(brush.handle(KeyEvent("escape")), BrushResult.IGNORED)
+        self.assertEqual(brush.handle(PasteEvent(b"abc")), BrushResult.IGNORED)
+        brush.handle(press)
+        self.assertEqual(brush.cancel(), BrushResult.CANCELLED)
+        self.assertEqual(brush.cancel(), BrushResult.IGNORED)
+
+    def test_brush_pixels_and_stale_geometry(self):
+        brush = Brush()
+        values = array("f", range(80))
+        press = MouseEvent("left", "press", 2, 2, pixel=MousePixel(20, 32, 8, 16))
+        release = MouseEvent("left", "release", 2, 2, pixel=MousePixel(19, 32, 8, 16))
+        with Tidal(6, 3) as ui:
+            ui.trace(values, 2, 2, brush=brush)
+            self.assertEqual(brush.handle(press), BrushResult.PREVIEW)
+            self.assertEqual(brush.range, (10, 20))
+            self.assertEqual(brush.handle(release), BrushResult.CHANGED)
+            self.assertEqual((brush.range, brush.cursor), ((0, 20), 0))
+            brush.handle(press)
+            self.assertEqual(brush.handle(MouseEvent("left", "release", 2, 2)), BrushResult.CANCELLED)
+            brush.handle(press)
+            changed = MouseEvent("left", "move", 2, 2, pixel=MousePixel(25, 32, 10, 16))
+            self.assertEqual(brush.handle(changed), BrushResult.CANCELLED)
+            self.assertEqual(brush.handle(release), BrushResult.IGNORED)
+            brush.handle(press)
+            ui.trace(values, 2, 2, extent=(1, 2), brush=brush, highlight=(20, 80))
+            self.assertTrue(brush.dragging)
+            self.assertEqual(ui.cell_at(2, 2).attrs, Attr.REVERSE)
+            self.assertEqual(ui.cell_at(3, 2).attrs, 0)
+            ui.trace(values, 1, 2, brush=brush)
+            self.assertEqual(brush.handle(release), BrushResult.IGNORED)
+            self.assertEqual(brush.range, (0, 20))
+            brush.handle(press)
+            ui.trace(values[:9], 1, 2, brush=brush)
+            self.assertEqual((brush.range, brush.dragging), ((0, 9), False))
+            brush.set(1, 99)
+            self.assertEqual(brush.range, (1, 9))
+            brush.set(2, 2)
+            self.assertIsNone(brush.range)
+
+    def test_invalid_brush_input(self):
+        brush = Brush()
+        brush.sync((0, 0, 5, 2), 10)
+        brush.set(4, 6)
+        malformed = MouseEvent("left", "press", 0, 0, pixel=MousePixel(0, 0, 65536, 16))
+        for call in (lambda: brush.handle(malformed), lambda: brush.set(9, 4),
+                     lambda: brush.sync((8191, 0, 2, 1), 4), lambda: brush.sync((0, 0, 4, 4), 2**20 + 1)):
+            with self.assertRaises(ValueError):
+                call()
+        self.assertEqual(brush.range, (4, 6))
+        with ThreadPoolExecutor(1) as pool:
+            with self.assertRaises(RuntimeError):
+                pool.submit(brush.cancel).result()
+        with self.assertRaises(TypeError):
+            copy.copy(brush)
 
 
 class TestSplit(unittest.TestCase):

@@ -29,6 +29,7 @@ __all__ = ["Tidal", "Cell", "Attr", "Mode", "Batch", "Decoder",
            "PixelSurface", "ImageViewport", "Sampling", "PngError", "PngStatus", "App", "Action",
            "VectorPath", "PathCommand", "Transform", "FillRule",
            "Document", "DocumentRange", "DocumentRow", "DocumentPosition", "DocumentHit", "DocumentSpan",
+           "TracePlot", "SampleRange", "Brush", "BrushResult",
            "Field", "FieldResult", "FieldState", "FilterIndex", "find",
            "TextArea", "TextAreaState", "Edit", "Picker", "Choice", "Command",
            "CommandPalette", "VirtualList", "Theme", "TestScreen", "Focus", "Region", "Route",
@@ -543,6 +544,43 @@ class Tidal(_Owned):
     def line(self, x0, y0, x1, y1, fg=_ACCENT):
         """Draw in Braille subpixels. Each cell is 2 wide by 4 high."""
         self._lib.tidal_line(self._ctx, _uint(x0), _uint(y0), _uint(x1), _uint(y1), _rgb(fg))
+
+    def trace(self, values: Iterable[float], x=0, y=0, width=None, height=None, *,
+              extent: Optional[tuple[float, float]] = None, highlight: Optional[tuple[int, int]] = None,
+              brush: Optional["Brush"] = None, fg=_ACCENT, bg=_BG, attrs=0,
+              selected_fg=_ACCENT, selected_bg=_BG, selected_attrs=Attr.REVERSE) -> "TracePlot":
+        """Replace a lane with up to 1,048,576 regularly spaced float32 samples.
+
+        NaN and infinities mark gaps. An optional Brush supplies the highlight
+        instead of [first, end). Keep array('f') data unchanged during this call.
+        """
+        self._ctx
+        api = _widget_api(self._lib, "trace")
+        if brush is not None:
+            if not isinstance(brush, Brush):
+                raise TypeError("Expected a Brush")
+            if brush._lib._handle != self._lib._handle:
+                raise ValueError("Brush and screen must use the same Tidal library")
+        if extent is None:
+            low = high = 0
+        else:
+            low, high = (_number(v, -_F32_MAX, _F32_MAX) for v in extent)
+            if low > high:
+                raise ValueError("Expected extent minimum <= maximum")
+        first, end = (0, 0) if highlight is None else highlight
+        _sample_range(first, end)
+        options = _TraceOptions((_rgb(fg), _rgb(bg), _attrs(attrs),
+                                 _rgb(selected_fg), _rgb(selected_bg), _attrs(selected_attrs)),
+                                first, end, int(extent is not None), low, high)
+        plot = _TraceData()
+        with _trace_samples(values) as (address, count, borrowed):
+            # A user iterator could resize or close the screen during conversion.
+            area = (C.c_uint32 * 4)(*_area(self, x, y, width, height))
+            state = None if brush is None else brush._state
+            draw = api.borrow if borrowed else api.draw
+            if not draw(self._ctx, area, address, count, C.byref(options), state, C.byref(plot)):
+                raise ValueError("Invalid trace area, options or brush")
+        return TracePlot(api, plot)
 
     def progress(self, x, y, width, value, *, fg=_ACCENT, bg=_BG):
         """Draw a fraction, clamped to the interval [0, 1]."""
@@ -1917,6 +1955,21 @@ def _widget_api(lib, kind):
         bind("layout", u, p, p, u, u, u, u, u, p)
         bind("event", u, p, p, u)
         return api
+    if kind == "trace":
+        bind("draw", u, p, p, p, u, p, p, p)
+        # Keep the GIL while borrowing a Python-owned mutable array.
+        api.borrow = C.PYFUNCTYPE(u, *api.draw.argtypes)(("tidal_trace_draw", lib))
+        bind("hit", u, p, u, u, u, p)
+        bind("band", u, p, u, u, p)
+        bind("dot", u, p, u, C.c_float, p)
+        bind("value", u, p, u, u, p)
+        return api
+    if kind == "brush":
+        bind("sync", u, p, p, u)
+        bind("set", u, p, u, u)
+        bind("cancel", u, p)
+        bind("event", u, p, p, p)
+        return api
     bind("destroy", None, p)
     if kind == "document":
         bind("create", p, b, u, u, u)
@@ -2080,6 +2133,202 @@ class GridRect(NamedTuple):
     y: int
     width: int
     height: int
+
+
+class SampleRange(NamedTuple):
+    """Half-open sample indices. Use values[first:end] on the original series."""
+    first: int
+    end: int
+
+
+_F32_MAX = float.fromhex("0x1.fffffep127")
+
+
+class _TraceData(C.Structure):
+    _fields_ = [("area", C.c_uint32 * 4), ("count", C.c_uint32), ("has_extent", C.c_uint32),
+                ("low", C.c_float), ("high", C.c_float)]
+
+
+class _TraceOptions(C.Structure):
+    _fields_ = [("styles", C.c_uint32 * 6), ("first", C.c_uint32), ("end", C.c_uint32),
+                ("has_extent", C.c_uint32), ("low", C.c_float), ("high", C.c_float)]
+
+
+def _sample_range(first, end):
+    if _uint(first, 0xFFFFFFFF) > _uint(end, 0xFFFFFFFF):
+        raise ValueError("Expected first <= end")
+    return first, end
+
+
+def _sample(value):
+    if type(value) not in (float, int):
+        raise TypeError("Expected numeric trace samples")
+    if abs(value) > _F32_MAX and not (type(value) is float and math.isinf(value)):
+        raise ValueError("Sample outside the float32 range")
+    return value
+
+
+@contextmanager
+def _trace_samples(values):
+    if type(values) is memoryview or (type(values) is array and values.typecode == "f"):
+        with memoryview(values) as view:
+            if view.ndim != 1 or view.format not in ("f", "@f", "=f") or view.itemsize != 4:
+                raise TypeError("Expected a one-dimensional native float32 view")
+            count = _uint(len(view), _MAX)
+            if (count and view.c_contiguous and not view.readonly and type(view.obj) is array
+                    and view.obj.typecode == "f" and getattr(sys, "_is_gil_enabled", lambda: True)()):
+                address = C.addressof(C.c_ubyte.from_buffer(view))
+                if address % C.alignment(C.c_float) == 0:
+                    yield address, count, True
+                    return
+            # Read-only, strided, unaligned or potentially externally shared.
+            samples = array("f")
+            samples.frombytes(view.tobytes())
+    else:
+        if isinstance(values, (str, bytes, bytearray)):
+            raise TypeError("Expected an iterable of numeric trace samples")
+        samples = array("f", map(_sample, islice(values, _MAX + 1)))
+        if len(samples) > _MAX:
+            raise ValueError("Expected at most 1,048,576 trace samples")
+    yield samples.buffer_info()[0], len(samples), False
+
+
+class TracePlot:
+    """Geometry from one trace draw, independent of the screen and source values.
+
+    All coordinates are absolute. Each cell contains two by four Braille dots.
+    """
+    __slots__ = ("_api", "_data")
+
+    def __init__(self, api, data):
+        self._api, self._data = api, data
+
+    @property
+    def area(self) -> GridRect:
+        return GridRect(*self._data.area)
+
+    @property
+    def count(self) -> int:
+        return self._data.count
+
+    @property
+    def extent(self) -> Optional[tuple[float, float]]:
+        return (self._data.low, self._data.high) if self._data.has_extent else None
+
+    def _hit(self, x, y, dots):
+        out = (C.c_uint32 * 2)()
+        if self._api.hit(C.byref(self._data), _uint(x, 0xFFFFFFFF), _uint(y, 0xFFFFFFFF), dots, out):
+            return SampleRange(*out)
+        return None
+
+    def at(self, x: int, y: int) -> Optional[SampleRange]:
+        return self._hit(x, y, 0)
+
+    def dot_at(self, x: int, y: int) -> Optional[SampleRange]:
+        return self._hit(x, y, 1)
+
+    def band(self, index: int) -> Optional[GridRect]:
+        """Cell rectangle for one sample's hit target."""
+        return self.selection(index, index + 1) if _uint(index, 0xFFFFFFFF) < self.count else None
+
+    def selection(self, first: int, end: int) -> Optional[GridRect]:
+        """Union of cell hit targets for [first, end), clipped to the series."""
+        out = (C.c_uint32 * 4)()
+        if self._api.band(C.byref(self._data), *_sample_range(first, end), out):
+            return GridRect(*out)
+        return None
+
+    def dot(self, index: int, value: float) -> Optional[tuple[int, int]]:
+        """Project a visible sample to its absolute dot position."""
+        out = (C.c_uint32 * 2)()
+        if self._api.dot(C.byref(self._data), _uint(index, 0xFFFFFFFF), _sample(value), out):
+            return out[0], out[1]
+        return None
+
+    def _value(self, y, dots):
+        value = C.c_float()
+        if self._api.value(C.byref(self._data), _uint(y, 0xFFFFFFFF), dots, C.byref(value)):
+            return value.value
+        return None
+
+    def value_at(self, y: int) -> Optional[float]:
+        return self._value(y, 0)
+
+    def value_at_dot(self, y: int) -> Optional[float]:
+        return self._value(y, 1)
+
+
+class BrushResult(Enum):
+    IGNORED = 0
+    PREVIEW = 1
+    CHANGED = 2
+    CANCELLED = 3
+
+
+class Brush:
+    """Sample selection for one timeline. Use on the creating thread.
+
+    Forward absolute pointer events, including captured motion and releases.
+    Cancel on lost capture or source replacement. A preview is not committed.
+    """
+    __slots__ = ("_owner", "_lib", "_api", "_storage")
+
+    def __init__(self, *, library=None):
+        self._owner = threading.current_thread()
+        self._lib = _library(library)
+        self._api = _widget_api(self._lib, "brush")
+        self._storage = (C.c_uint32 * 16)()
+
+    def __reduce_ex__(self, protocol):
+        raise TypeError("Use a separate Brush for each timeline")
+
+    @property
+    def _state(self):
+        if threading.current_thread() is not self._owner:
+            raise RuntimeError("Use Brush only on its creating thread")
+        return self._storage
+
+    @property
+    def range(self) -> Optional[SampleRange]:
+        """Selected samples, including an active preview."""
+        first, end = self._state[:2]
+        return SampleRange(first, end) if first != end else None
+
+    @property
+    def cursor(self) -> Optional[int]:
+        return self._state[2] if self.range is not None else None
+
+    @property
+    def dragging(self) -> bool:
+        return bool(self._state[3])
+
+    def sync(self, area: tuple[int, int, int, int], count: int) -> Optional[SampleRange]:
+        """Publish custom geometry or initialize before set(). trace() syncs automatically."""
+        if not self._api.sync(self._state, _layout_rect("area", area), _uint(count, _MAX)):
+            raise ValueError("Invalid brush area or sample count")
+        return self.range
+
+    def set(self, first: int, end: int) -> None:
+        """Set [first, end), clamped to the current source. Equal endpoints clear."""
+        if not self._api.set(self._state, *_sample_range(first, end)):
+            raise ValueError("Invalid brush selection")
+
+    def cancel(self) -> BrushResult:
+        """Roll back an active preview."""
+        return BrushResult(self._api.cancel(self._state))
+
+    def handle(self, event) -> BrushResult:
+        """Use navigation keys or drag to select. Shift extends and Escape cancels."""
+        data = _EVENT.pack(4, 0, 0, 0, 0, 0) if isinstance(event, PasteEvent) else _event_words(event)
+        words = (C.c_uint32 * 6).from_buffer_copy(data)
+        pixel = None
+        if isinstance(event, MouseEvent) and event.pixel is not None:
+            p = event.pixel
+            pixel = (C.c_uint32 * 4)(p.x, p.y, p.cell_w, p.cell_h)
+        result = self._api.event(self._state, words, pixel)
+        if result == 0xFFFFFFFF:
+            raise ValueError("Invalid brush event or mouse pixel coordinates")
+        return BrushResult(result)
 
 
 class Popup(NamedTuple):
