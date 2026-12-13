@@ -291,6 +291,28 @@ test("a stale list press also blocks Enter until repaint, keyboard-only navigati
   assert.equal(viewport.handle(wheel(1, 2)), false);
 });
 
+test("a stale click on a picker blocks Enter without dropping edits or navigation", async t => {
+  const ui = await screen(t, 20, 4);
+  const focus = new Focus(), viewport = new Viewport(), events = [];
+  const draw = () => ui.draw(column({},
+    button("Filter", { id: "filter", onEvent: e => { events.push(e.code); } }),
+    virtualList({ id: "results", count: 4, viewport, pointer: true }, i => text(String(i)))),
+  { focus });
+  draw();
+  viewport.fit(4, 3); // same count, new query
+  assert.ok(focus.dispatch(click(1, 2)));
+  assert.ok(focus.dispatch(key("enter")));
+  assert.equal(focus.dispatch(key("down")), false);
+  focus.dispatch({ ...key("char"), text: "x" });
+  assert.deepEqual(events, ["down", "char"]);
+  assert.equal(focus.id, "filter");
+  draw();
+  assert.ok(focus.dispatch(click(1, 2)));
+  assert.equal(viewport.selected, 1);
+  focus.dispatch(key("enter"));
+  assert.equal(events.at(-1), "enter");
+});
+
 test("pointer routing can be disabled for applications with custom list gestures", async t => {
   const ui = await screen(t);
   const focus = new Focus(), viewport = new Viewport();

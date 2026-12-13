@@ -1463,6 +1463,7 @@ export class Focus {
   #top = 0;
   #targets = [];
   #pending = false;
+  #stalePick = false;
   #views = false;
   #capture;
   #cancelled = false;
@@ -1563,6 +1564,7 @@ export class Focus {
       if (clicked) this.#cancelled = true;
       return event.type !== "focus";
     }
+    if (this.#stalePick && (mouse || (event.type === "key" && event.code === "enter"))) return true;
     const dialog = this.#dialog;
     if (clicked && dialog?.node.options.dismissOnOutsidePress &&
         (event.x < dialog.x || event.x >= dialog.x + dialog.w ||
@@ -1594,9 +1596,11 @@ export class Focus {
       const wheel = list && mouse && event.kind === "press" &&
         (event.button === "wheel_up" || event.button === "wheel_down");
       if (clicked && current.rowList && !listCurrent(current.rowList)) {
-        // Swallow a stale press and a following Enter in the same packet.
+        // The old row cannot confirm a new result. A pointer-only list
+        // leaves a separate query field live for editing and navigation.
         this.#cancelled = true;
-        this.invalidate();
+        if (list && !o.focusable && !this.#active?.rowList && listLive(list)) this.#stalePick = true;
+        else this.invalidate();
         return true;
       }
       if (clicked) {
@@ -1733,6 +1737,7 @@ export class Focus {
     }
     this.#nodes = targets.filter(rec => rec.visible && (!rec.list || rec.node.options.focusable));
     this.#pending = false;
+    this.#stalePick = false;
     const before = this.#active?.node;
     this.#active = this.#nodes.find(rec => rec.node.options.id === goal) ?? this.#nodes[0];
     const after = this.#active?.node;
