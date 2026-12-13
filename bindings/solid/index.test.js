@@ -280,3 +280,28 @@ test("a cancelled hold uses the capture hook without activating or releasing the
   root.dispatch({ ...press, kind: "release" });
   assert.deepEqual(seen, ["press", "cancel", "press", "release"]);
 });
+
+test("a positioned menu survives resize and restores focus after a sibling dialog", async t => {
+  const { ui, attach } = await surface(t);
+  const actions = [];
+  const root = attach(() => {
+    const [confirm, set] = createSignal(false);
+    return () => stack({},
+      button("Delete", { id: "base", onActivate: assert.fail }),
+      modal({ id: "menu", x: 24, y: 3, width: 16, height: 6 },
+        button("Publish", { id: "publish", onActivate: assert.fail }),
+        button("Exit", { id: "exit", onActivate() { actions.push("exit"); set(true); } })),
+      ...(confirm() ? [modal({ id: "confirm", onDismiss: () => set(false) },
+        button("Cancel", { id: "cancel" }))] : []));
+  });
+  root.dispatch(key("tab"));
+  ui.resize(20, 8);
+  root.draw();
+  root.dispatch({ type: "mouse", kind: "press", button: "left", x: 0, y: 0 });
+  root.dispatch(key("enter"));
+  root.draw();
+  root.dispatch(key("escape"));
+  root.draw();
+  root.dispatch(key("enter"));
+  assert.deepEqual(actions, ["exit", "exit"]);
+});

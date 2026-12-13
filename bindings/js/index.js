@@ -985,7 +985,7 @@ function noMods(e) { return !e.alt && !e.ctrl; }
 export class Focus {
   #nodes = [];
   #active;
-  #history = [];
+  #history = new Map();
   #dialog;
   #cells = new Int32Array(0);
   #stride = 0;
@@ -1063,15 +1063,16 @@ export class Focus {
       return true;
     }
     if (this.#pending) return event.type !== "focus";
+    let dismiss;
     if (event.type === "key" && noMods(event)) {
       if (event.code === "tab") return this.next(event.shift) || !!this.#dialog;
-      if (event.code === "escape" && this.#dialog) {
-        if (!this.#dialog.disabled) syncResult(this.#dialog.node.options.onDismiss?.(), "onDismiss");
-        return true;
-      }
+      if (event.code === "escape") dismiss = this.#dialog;
     }
     const owner = dragging && this.#capture?.target;
     let current = owner || this.#active;
+    // Give the focused controller a chance to cancel its own editor or
+    // selection. During a drag, route Escape directly to cancellation.
+    if (dismiss && (this.#capture || !current?.node.painter?.handle)) current = undefined;
     if (released) this.#capture = undefined;
     if (mouse && !owner) {
       const x = event.x - this.#left, y = event.y - this.#top;
@@ -1108,31 +1109,45 @@ export class Focus {
       if (activate && o.onActivate) { syncResult(o.onActivate(), "onActivate"); return true; }
       if (clicked || owner) return true;
     }
+    if (dismiss) {
+      this.#cancelPointer();
+      if (this.#dialog === dismiss && !dismiss.disabled && dismiss.node.options.onDismiss) {
+        // A dismissal can remove the whole layer. Do not route later input
+        // from this packet to its controls while the next draw is pending.
+        this.invalidate();
+        syncResult(dismiss.node.options.onDismiss(), "onDismiss");
+      }
+      return true;
+    }
     return !!this.#dialog && event.type !== "focus";
   }
 
-  // Save only the active dialog path, so opening many dialogs is bounded.
+  // A stack may keep several sibling dialogs mounted. Remember each open
+  // scope's last control, including the base layer, but never a closed dialog.
   _sync(records, ui) {
-    let dialog;
+    let dialog, open;
     this.#views = false;
     for (const rec of records) {
-      if (rec.node.kind === "modal") dialog = rec;
+      if (rec.node.kind === "modal") {
+        // Quoting each ID keeps paths unambiguous even with embedded slashes.
+        rec.scope = (rec.parentDialog?.scope ?? "") + JSON.stringify(rec.node.options.id ?? "");
+        (open ??= new Set()).add(rec.scope);
+        dialog = rec;
+      }
       if (rec.node.kind === "view") this.#views = true;
     }
-    const path = [];
-    for (let rec = dialog; rec; rec = rec.parentDialog) path.push(rec.node.options.id);
-    path.reverse();
+    const previous = this.#dialog?.scope;
+    const sameScope = previous === dialog?.scope;
+    // A temporary collapse has no active target but must not overwrite
+    // the saved control ID. The base layer uses the undefined scope.
     const history = this.#history;
-    let goal = this.id;
-    let shared = 0;
-    while (shared < path.length && shared < history.length && history[shared].id === path[shared]) shared++;
-    const sameScope = shared === history.length && shared === path.length;
-    if (history.length > shared) goal = history[shared].previous;
-    history.length = shared;
-    for (; shared < path.length; shared++) {
-      history.push({ id: path[shared], previous: goal });
-      goal = undefined;
+    if (this.id !== undefined) history.set(previous, this.id);
+    if (this.#dialog) {
+      for (const scope of history.keys()) {
+        if (scope !== undefined && !open?.has(scope)) history.delete(scope);
+      }
     }
+    const goal = history.get(dialog?.scope);
     this.#dialog = dialog;
     this.#stride = 0;
     const targets = this.#targets = [];
@@ -1341,12 +1356,15 @@ function visit(ctx, node, x, y, w, h, parent, depth) {
     case "stack":
       for (const child of node.children) {
         const co = child.options;
-        const center = child.kind === "modal";
-        const cw = Math.min(w, uint(co.width ?? (center ? 52 : w), "width"));
-        const ch = Math.min(h, uint(co.height ?? (center ? 9 : h), "height"));
-        const dx = uint(co.x ?? (center ? Math.floor((w - cw) / 2) : 0), "x");
-        const dy = uint(co.y ?? (center ? Math.floor((h - ch) / 2) : 0), "y");
-        place(child, dx, dy, cw, ch);
+        const isModal = child.kind === "modal";
+        const cw = Math.min(w, uint(co.width ?? (isModal ? 52 : w), "width"));
+        const ch = Math.min(h, uint(co.height ?? (isModal ? 9 : h), "height"));
+        const dx = uint(co.x ?? (isModal ? Math.floor((w - cw) / 2) : 0), "x");
+        const dy = uint(co.y ?? (isModal ? Math.floor((h - ch) / 2) : 0), "y");
+        // Keep a positioned dialog inside the stack on shrink. Dropping the
+        // dialog would silently hand keyboard and pointer input to its parent.
+        if (isModal) place(child, Math.min(dx, w - cw), Math.min(dy, h - ch), cw, ch);
+        else place(child, dx, dy, cw, ch);
       }
       break;
     case "virtual": {

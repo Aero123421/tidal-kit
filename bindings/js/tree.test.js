@@ -338,3 +338,133 @@ test("async control callbacks fail synchronously without activating a fallback o
   assert.throws(() => draw(view(bad)), /view painter must be synchronous/);
   await new Promise(resolve => setImmediate(resolve));
 });
+
+test("a positioned modal stays in a shrinking stack, including a one-cell viewport", async t => {
+  const { ui, focus, draw } = await setup(t, 44, 10);
+  const events = [];
+  const tree = stack({},
+    button("Delete", { id: "base", onActivate: assert.fail }),
+    text("ordinary", { x: 30, y: 7 }),
+    modal({ id: "menu", x: 28, y: 5, width: 16, height: 5, onDismiss: () => events.push("dismiss") },
+      button("Back", { id: "back", onActivate: () => events.push("back") })));
+  draw(tree);
+  assert.equal(focus.bounds().x, 29);
+  ui.resize(24, 6);
+  draw(tree);
+  assert.equal(focus.modalId, "menu");
+  assert.equal(focus.bounds().x, 9);
+  assert.equal(focus.bounds().y, 2);
+  assert.equal(ui.inspect(tree).some(rec => rec.kind === "text"), false);
+  assert.equal(focus.dispatch(press(0, 0)), true);
+  focus.dispatch(key("enter"));
+  ui.resize(1, 1);
+  draw(tree);
+  assert.equal(focus.id, undefined);
+  assert.equal(focus.modalId, "menu");
+  assert.equal(focus.dispatch(key("enter")), true);
+  assert.equal(focus.dispatch(press(0, 0)), true);
+  focus.dispatch(key("escape"));
+  assert.deepEqual(events, ["back", "dismiss"]);
+});
+
+test("stacked sibling and nested dialogs restore each open scope, then forget closed ones", async t => {
+  const { ui, focus, draw } = await setup(t, 54, 13);
+  const action = id => button(id, { id });
+  const base = column({}, action("A"), action("B"));
+  const menu = (...children) => modal({ id: "menu", width: 36, height: 10 },
+    action("publish"), action("exit"), ...children);
+  const confirm = modal({ id: "close", width: 22, height: 5 }, action("accept"), action("cancel"));
+  const show = (...layers) => draw(stack({}, base, ...layers));
+  show();
+  assert.ok(focus.focus("B"));
+  show(menu());
+  assert.ok(focus.focus("exit"));
+  show(menu(), confirm);
+  assert.equal(focus.id, "accept");
+  assert.ok(focus.focus("cancel"));
+  ui.resize(1, 1);
+  show(menu(), confirm);
+  ui.resize(54, 13);
+  show(menu(), confirm);
+  assert.equal(focus.id, "cancel");
+  show(menu());
+  assert.equal(focus.id, "exit");
+  show(menu(confirm));
+  assert.equal(focus.id, "accept");
+  show(menu());
+  assert.equal(focus.id, "exit");
+  show();
+  assert.equal(focus.id, "B");
+  show(menu());
+  assert.equal(focus.id, "publish");
+});
+
+test("Escape rolls a capture back before dismissal and guards input until repaint", async t => {
+  const { focus, draw } = await setup(t);
+  const calls = [];
+  const control = {
+    draw() {},
+    handle(e) { calls.push(e.kind ?? e.code); return true; },
+    cancelPointer() { calls.push("cancel"); },
+  };
+  draw(modal({ id: "edit", onDismiss() { calls.push("dismiss"); } }, view(control, { id: "slider" })));
+  focus.dispatch(press(3, 1));
+  focus.dispatch(key("escape"));
+  assert.equal(focus.capturedId, undefined);
+  focus.dispatch(release(4, 2));
+  focus.dispatch(key("enter"));
+  focus.dispatch(key("escape"));
+  assert.deepEqual(calls, ["press", "cancel", "dismiss"]);
+  draw(button("Back", { id: "base", onActivate() { calls.push("back"); } }));
+  focus.dispatch(key("enter"));
+  assert.equal(calls.at(-1), "back");
+});
+
+test("temporary loss of every target restores the last base focus without retaining old actions", async t => {
+  const { ui, draw, focus } = await setup(t);
+  const seen = [];
+  const base = callback => column({},
+    button("Delete", { id: "delete", onActivate: assert.fail }),
+    button("Cancel", { id: "cancel", onActivate: callback }));
+  draw(base(assert.fail));
+  assert.ok(focus.focus("cancel"));
+  ui.draw(base(assert.fail), { height: 0, focus });
+  assert.equal(focus.id, undefined);
+  assert.equal(focus.bounds("cancel"), undefined);
+  assert.equal(focus.dispatch(key("enter")), false);
+  draw(base(() => seen.push("new")));
+  assert.equal(focus.id, "cancel");
+  focus.dispatch(key("enter"));
+  assert.deepEqual(seen, ["new"]);
+});
+
+test("Escape cancels a session search before dismissing its dialog", async t => {
+  const { focus, draw } = await setup(t, 80, 20);
+  const log = new SessionView();
+  let dismissed = 0;
+  const dialog = modal({ id: "review", onDismiss() { dismissed++; } }, view(log, { id: "log" }));
+  draw(dialog);
+  focus.dispatch(key("char", "/"));
+  focus.dispatch({ type: "paste", text: "draft" });
+  draw(dialog);
+  assert.equal(log.editing, "find");
+  assert.ok(focus.dispatch(key("escape")));
+  assert.equal(log.editing, "");
+  assert.equal(dismissed, 0);
+  draw(dialog);
+  assert.ok(focus.dispatch(key("escape")));
+  assert.equal(dismissed, 1);
+});
+
+test("a controller ignoring Escape never traps the dialog, even on immediate redraw", async t => {
+  const { focus, draw } = await setup(t);
+  const events = [];
+  const control = { draw() {}, handle(e) { events.push(e.code); } };
+  draw(modal({ id: "help", onDismiss() {
+    draw(button("Back", { id: "base", onActivate() { events.push("back"); } }));
+  } }, view(control, { id: "details" })));
+  focus.dispatch(key("escape"));
+  assert.equal(focus.id, "base");
+  focus.dispatch(key("enter"));
+  assert.deepEqual(events, ["escape", "back"]);
+});

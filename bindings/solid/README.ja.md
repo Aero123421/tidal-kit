@@ -83,6 +83,7 @@ try {
 
 - `handle(event)` を持つ painter は既定でフォーカス対象になり、一意の id が必要です。関数の場合は focusable と id を指定して onEvent で入力を受け取れます。onEvent が true を返すと handle や onActivate は呼びません。
 - `bounds` の x・y は絶対セル座標です。width・height、focused・disabled、theme・style も取得できます。描画前に区画を消去します。ui は実画面のため、maxWidth などで自分の範囲に収めてください。描画内で読む signal も追跡します。外部データを直接書き換えた場合は setup で受け取った redraw で描画を予約します。
+- `stack` の末尾に `modal` を置き、同じ階層のダイアログには一意で安定した ID を付けます。領域が縮むと位置指定したダイアログは内側に移動します。外側のクリックは背面に届きません。選択中のビューが Esc を処理しなければ `onDismiss` が呼ばれます。閉じると元の層の入力先に戻ります。
 - 完全に隠れた部品は Tab やクリックの対象から外れます。無効な部品は背面へのクリックも遮ります。コントロールがある画面で追跡対象が変わると、次の描画までの入力を消費します。モーダルの開閉直後に続けて届いた Enter が別のボタンを実行することを防ぎます。
 
 RGB24 の配列を signal で扱う場合は `view((ui, bounds) => ui.drawRGB(width, height, rgb(), bounds))` を返します。元画像の寸法は画素単位、表示領域はセル単位です。新しい配列を signal に渡すと再描画を予約します。

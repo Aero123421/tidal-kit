@@ -533,12 +533,12 @@ import { runApp, stack, modal, button, text, Focus } from "tidal-kit";
 
 const focus = new Focus();
 let open = false;
-const close = () => { open = false; };
+const close = () => { open = false; focus.invalidate(); };
 await runApp({
   mouse: true,
   draw(ui) {
     const base = button("Help", { id: "show", width: 12, height: 1,
-      onActivate: () => { open = true; } });
+      onActivate: () => { open = true; focus.invalidate(); } });
     const popup = modal({ id: "help", width: 40, height: 5, onDismiss: close },
       text("Tab / Shift+Tab    Move"),
       text("Enter              Activate"),
@@ -560,7 +560,10 @@ await runApp({
 
 独自の部品では `capturePointer: true` で `onEvent` に絶対座標が届きます。ビューの `handle` が左ボタンの押下に true を返すと自動で有効になり、`capturePointer: false` で無効にできます。`focus.capturedId` で対象を確認できます。フォーカスの移動、部品の削除・無効化・完全な遮蔽、モーダルの切り替えで解除されます。`onPointerCancel()` またはコントローラーの `cancelPointer()` で一時状態を解除してください。エディターや区切り線、表を包む場合は `cancelPointer() { table.cancelPointer(); }` のようにこのメソッドも転送します。
 
-stack は子を順に重ねて描画します。各子の x、y は stack 内の位置です。モーダルは既定で中央に寄せます。モーダルを最後に配置すると、手前のダイアログ内で Tab / Shift+Tab が循環し、Esc は onDismiss を呼びます。ダイアログが閉じた後は元の入力先を復元します。button のほか、focusable を true にしたノードも入力先になります。各入力先には同じ領域内で一意の id が必要です。disabled は選択対象から外れます。onEvent が true を返すと既定の処理を省きます。1 個の Focus は 1 回の draw に渡すツリーごとに管理します。
+- `stack` は子を順に重ね、各子の `x`、`y` は領域内の位置を示します。`modal` は最後に置き、同じ階層のダイアログには一意で安定した `id` を付けます。既定では中央に置きます。領域が縮むと位置指定したモーダルは内側に移動し、ほかの層は端で切れます。
+- 手前のダイアログ内で Tab / Shift+Tab が循環し、外側のクリックは背面に届きません。閉じると元の層の入力先に戻ります。入力先が一時的にすべて隠れた層でも、最後の ID は記憶されます。
+- 選択中のビューが Esc を処理すれば編集中の検索などを取り消せます。処理しない場合はダイアログの `onDismiss` を呼びます。ドラッグ中は先にキャプチャを解除します。閉じる操作の後は再描画まで入力を抑えます。自分で層を開いたり交換したりするときは `focus.invalidate()` で古い部品への入力を防ぎます。
+- `button` のほか、`focusable: true` のノードも入力先になります。同じ領域内で一意の `id` が必要です。`disabled` は選択対象から外れます。`onEvent` が true を返すと既定の処理を省きます。`Focus` は 1 回の draw に渡すツリーごとに管理します。
 
 ## ドラッグでペインの幅を変える
 

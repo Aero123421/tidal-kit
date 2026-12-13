@@ -57,6 +57,8 @@ Keep `onInput` and control callbacks synchronous. Returning a promise raises a `
 
 Pass `{ mouse: true, hover: true }` to `render` to request unpressed motion in terminal cells (`kind: "move"`, `button: "none"`). Only the latest hover reaches the next draw. Resizing or receiving any other event discards the pending hover. Keys and clicks are dispatched immediately at a stable size. During startup and resize, Node waits for the new layout before dispatching keys and drops stale pointer reports. In a custom loop, `root.dispatch` stays immediate.
 
+Place `modal` layers last in a `stack` and give sibling dialogs distinct, stable IDs. Positioned dialogs shift inside the stack on resize. Outside clicks stay blocked. **Esc** first lets the focused view cancel an edit, then calls `onDismiss` if unhandled. Closing a dialog restores focus in the layer below.
+
 After a reactive change, input to focused controls can be suppressed until the next paint to prevent actions on unseen replacements. For fast typing, keep one `LineEditor` from `tidal-kit/line-editor` in a `view` with a stable ID. Commit `editor.value` to application state on submit.
 
 The app owns the terminal until `await render(...)` finishes. Save other stdout writes until then. For cancellation, pass `signal: controller.signal` and call `controller.abort()`. When a terminal omits a bracketed paste terminator, `interruptPaste: true` lets a standalone Ctrl+C stop the app after at least 500 ms of input silence.
