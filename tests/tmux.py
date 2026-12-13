@@ -117,6 +117,56 @@ test "$summary" = "lines=3 errors=2 clipped=0 repaired=0"
     print("PASS stream", path)
 
 
+def review(path):
+    # tmux reconstructs the screen from incremental updates. Don't send
+    # focus events here: a forced redraw can conceal a missed worker wakeup.
+    with tempfile.TemporaryDirectory(prefix="tidal git ") as home:
+        env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+        env.update(HOME=home, XDG_CONFIG_HOME=home, GIT_CONFIG_NOSYSTEM="1")
+        repo = Path(home) / "worktree"
+        repo.mkdir()
+        first, second = repo / "first.txt", repo / "海辺 [x].zig"
+        gap = "context\n" * 24
+        first.write_text("old top\n" + gap + "old bottom\n", encoding="utf-8")
+        second.write_text("old second\n", encoding="utf-8")
+        for args in (["init", "-q", "--template="], ["add", "--", "."]):
+            subprocess.run(["git", *args], cwd=repo, env=env, timeout=10, check=True)
+        index = (repo / ".git/index").read_bytes()
+        first.write_text("new top\n" + gap + "needle\n", encoding="utf-8")
+        second.write_text("new second\n", encoding="utf-8")
+        argv = [str(path.resolve()), "--repo", str(repo), "--unstaged"]
+        with pane(shlex.join(argv)) as (run, expect):
+            for w, h in [(86, 22), (26, 6), (48, 12), (71, 18), (72, 18),
+                         (99, 20), (100, 20), (136, 14), (120, 20)]:
+                frame = subprocess.check_output([*argv, "--snapshot", "--width", str(w),
+                                                 "--height", str(h)], env=env, timeout=10)
+                run("resize-window", "-x", str(w), "-y", str(h))
+                # capture-pane strips trailing spaces and ends each row with LF.
+                expect(exact="".join(row.rstrip(" ") + "\n" for row in frame.decode().split("\n")))
+            monochrome(run)
+            run("send-keys", "-l", "/needle")
+            run("send-keys", "Enter")
+            expect("Hunk 2/2", "Match")
+            run("send-keys", "-l", "]/query")
+            run("send-keys", "Enter")
+            expect("new second", "No match in this file")
+            run("send-keys", "-l", "[")
+            expect("Hunk 2/2")
+            run("send-keys", "Space")
+            expect("1/2 viewed", "new second")
+            second.write_text("refreshed second\n", encoding="utf-8")
+            run("send-keys", "r")
+            expect("0/2 viewed", "refreshed second")
+            run("send-keys", "-l", "f海辺")
+            expect("Find file", second.name)
+            run("send-keys", "Enter")
+            expect("refreshed second")
+            run("send-keys", "q")
+        if index != (repo / ".git/index").read_bytes():
+            raise AssertionError("review modified the Git index")
+    print("PASS review snapshots, incremental search and reload", path)
+
+
 def native_projects(path):
     with pane(shlex.quote(str(path.resolve()))) as (run, expect):
         expect("Build pipeline", "日本語ガイド")
@@ -136,6 +186,7 @@ if __name__ == "__main__":
     args = parser.parse_args()
     projects(args.bin / "projects")
     stream(args.bin / "stream")
+    review(args.bin / "tidal-review")
     for binary in [args.bin / "choose", *args.native_choose]:
         choose(binary)
     for binary in args.native_projects:

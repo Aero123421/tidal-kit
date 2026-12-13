@@ -1,6 +1,6 @@
 # Testing the examples in tmux
 
-Run from the source tree on Linux with Zig 0.14.1, Python 3, tmux, a C.UTF-8 locale and `stty`.
+Run from the source tree on Linux with Zig 0.14.1, Python 3.9+, Git, tmux, a C.UTF-8 locale and `stty`.
 The test uses a temporary home and a private Unix socket for each case. It starts a detached tmux server with an empty configuration, drives its pane through tmux clients and stops that server on exit. A graphical terminal is unnecessary.
 
 ```sh
@@ -32,6 +32,7 @@ python3 tests/tmux.py \
 - Rust and Go Projects show the Japanese guide's details after filtering and print its name after Enter.
 - Each `choose` example reads a pipe inside shell command substitution. The inline picker stays on the main screen. Selecting the matching line preserves surrounding spaces, Escape returns an empty value and the picker clears its rows on exit.
 - Zig `stream` produces exact counts under command substitution. With terminal output it displays the same piped data, including the final unterminated line, reaches EOF and accepts Q.
+- [Git review](GIT-REVIEW.md) compares the captured pane with `--snapshot` at nine sizes. These include the split threshold of 72 columns and the sidebar threshold of 100. Keyboard input tests Unicode paths, a search during file loading, selection recovery and a reload after an external edit. The test checks the final Git index and sends no focus events to force repaints.
 - The harness checks tmux's captured styles under `NO_COLOR=1`, compares `stty -g` before and after each case and checks that the main screen and visible cursor return with mouse reporting off.
 
 These checks exercise tmux's terminal parser and decoded UTF-8 input. Desktop IME composition, font rendering, SSH transport and long-running sessions require separate verification.
