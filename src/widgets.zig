@@ -503,6 +503,47 @@ pub const Editor = struct {
         self.first = @min(self.first, at);
     }
 
+    /// Use the painted origin, but resnap if a batched edit changed the string.
+    pub fn placeCaret(editor: *Editor, first: usize, bounds: core.Rect, mouse: input.Mouse, extend: bool) void {
+        const value = editor.text();
+        var offset = uni.snap(value, first, false);
+        if (mouse.x < bounds.x) {
+            editor.moveTo(uni.previous(value[0..offset]), extend);
+            return;
+        }
+        const x = @min(mouse.x - bounds.x, bounds.w);
+        var column: usize = 0;
+        while (uni.next(value[offset..])) |g| {
+            if (column + g.width > x) {
+                // Dragging past the edge can advance over a clipped wide glyph.
+                if (x == bounds.w and column < x) offset += g.len;
+                break;
+            }
+            offset += g.len;
+            column += g.width;
+        }
+        editor.moveTo(offset, extend);
+    }
+
+    fn valid(bytes: Text) bool {
+        const view = std.unicode.Utf8View.init(bytes) catch return false;
+        var it = view.iterator();
+        while (it.nextCodepoint()) |cp| if (uni.continuation(cp) != cp) return false;
+        return true;
+    }
+
+    /// Replace the entire value atomically, accepting slices of the current
+    /// value. The cursor moves to the end and selection and scroll reset.
+    pub fn set(self: *Editor, bytes: Text) bool {
+        if (bytes.len > self.storage.len or !valid(bytes)) return false;
+        const dest = self.storage[0..bytes.len];
+        if (@intFromPtr(bytes.ptr) < @intFromPtr(dest.ptr)) {
+            std.mem.copyBackwards(u8, dest, bytes);
+        } else std.mem.copyForwards(u8, dest, bytes);
+        self.* = .{ .storage = self.storage, .len = bytes.len, .cursor = bytes.len, .revision = self.revision +% 1 };
+        return true;
+    }
+
     // An edit can join glyphs across the cursor. Snap to the right edge of
     // the resulting cluster. Appending plain ASCII needs no rescan.
     fn snap(self: *Editor) void {
@@ -521,9 +562,7 @@ pub const Editor = struct {
         if (bytes.len > self.storage.len - remaining) return false;
         if (@intFromPtr(bytes.ptr) < @intFromPtr(self.storage.ptr) + self.storage.len and
             @intFromPtr(self.storage.ptr) < @intFromPtr(bytes.ptr) + bytes.len) return false;
-        const view = std.unicode.Utf8View.init(bytes) catch return false;
-        var it = view.iterator();
-        while (it.nextCodepoint()) |cp| if (uni.continuation(cp) != cp) return false;
+        if (!valid(bytes)) return false;
         const after = range.start + bytes.len;
         const new_len = remaining + bytes.len;
         const tail = self.storage[range.end..self.len];

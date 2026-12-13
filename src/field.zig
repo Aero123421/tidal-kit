@@ -1,0 +1,307 @@
+//! Single-line input with bounded UTF-8 editing, selection and atomic paste.
+//! Route keys to the focused field and pointer events in terminal coordinates.
+//! Read editor.selected() for host-managed copy. No text leaves the process.
+const std = @import("std");
+const core = @import("core.zig");
+const input = @import("input.zig");
+const widgets = @import("widgets.zig");
+const Paste = @import("interaction.zig").Paste;
+
+const Field = @This();
+pub const Result = enum(u32) { ignored, moved, edited, rejected, submitted, cancelled };
+
+editor: widgets.Editor,
+paste: Paste,
+/// After a rejected edit, Enter cannot submit the previous value.
+rejected: bool = false,
+rejected_revision: usize = 0,
+area: core.Rect = .{},
+first: usize = 0,
+dragging: bool = false,
+
+/// Keep the buffer alive. Each byte of value capacity needs two bytes of
+/// storage, one in the editor and one for staging a bracketed paste.
+pub fn init(bytes: []u8) Field {
+    const n = bytes.len / 2;
+    return .{ .editor = widgets.Editor.init(bytes[0..n]), .paste = .{ .storage = bytes[n..] } };
+}
+
+/// Borrow the single-line UTF-8 until the next edit.
+pub fn value(self: *const Field) []const u8 {
+    return self.editor.text();
+}
+
+/// Place the cursor at the end. A failed replacement preserves text, cursor
+/// and selection, and blocks submission until recovery, just like a bad paste.
+pub fn set(self: *Field, bytes: []const u8) bool {
+    self.cancelDrag();
+    self.cancelPaste();
+    if (!self.editor.set(bytes)) {
+        _ = self.reject();
+        return false;
+    }
+    self.rejected = false;
+    return true;
+}
+
+/// Insert a complete paste, replacing any selection. The bytes must not
+/// overlap editor storage. An empty paste leaves the selection unchanged.
+pub fn insert(self: *Field, bytes: []const u8) Result {
+    self.cancelDrag();
+    self.cancelPaste();
+    if (bytes.len == 0) return .ignored;
+    if (!self.editor.insert(bytes)) return self.reject();
+    self.rejected = false;
+    return .edited;
+}
+
+/// A host can reject invalid or oversized input before passing any bytes.
+/// Ends capture and pending paste, preserving the value and selection.
+pub fn reject(self: *Field) Result {
+    self.cancelDrag();
+    self.paste = .{ .storage = self.paste.storage };
+    self.rejected = true;
+    self.rejected_revision = self.editor.revision;
+    return .rejected;
+}
+
+/// Call when the host stops routing an in-flight transaction. An interrupted
+/// paste is rejected, even if the field regains focus before the next key.
+pub fn cancelPaste(self: *Field) void {
+    if (self.paste.active) _ = self.reject();
+}
+
+/// End capture without changing the selection.
+pub fn cancelDrag(self: *Field) void {
+    self.dragging = false;
+}
+
+fn mouse(self: *Field, m: input.Mouse) Result {
+    const r = self.area;
+    if (m.kind == .press) {
+        if (m.button != .left) return .ignored;
+        self.cancelDrag();
+        if (self.paste.active) self.paste.displaced = true;
+        if (r.h == 0 or m.y != r.y or m.x < r.x or m.x - r.x >= r.w) return .ignored;
+        self.dragging = true;
+    } else {
+        if (!self.dragging) return .ignored;
+        if (m.button != .left and !(m.kind == .release and m.button == .none)) return .ignored;
+        if (m.kind == .release) self.cancelDrag();
+    }
+    self.editor.placeCaret(self.first, r, m, m.kind != .press or m.mods.shift);
+    return .moved;
+}
+
+/// Paste bytes are ignored until the terminating event commits or rejects
+/// the entire edit. Escape acknowledges a rejection without clearing text.
+/// Unhandled shortcuts (including Tab) belong to the host.
+pub fn handle(self: *Field, event: input.Event) Result {
+    if (event == .key or event == .paste_begin or (event == .focus and !event.focus)) self.cancelDrag();
+    if (event == .paste_begin and self.paste.active) self.cancelPaste();
+    switch (self.paste.feed(event)) {
+        .pending => return .ignored,
+        .rejected => return self.reject(),
+        .complete => |bytes| return self.insert(bytes),
+        .other => {},
+    }
+    if (event == .mouse) return self.mouse(event.mouse);
+    if (event != .key) return .ignored;
+    const key = event.key;
+    const plain = !key.mods.ctrl and !key.mods.alt;
+    if (self.paste.active) self.paste.displaced = true;
+    if (plain and key.code == .escape) {
+        self.cancelPaste();
+        self.rejected = false;
+        return .cancelled;
+    }
+    // Existing view.Field callers can also edit through the public editor.
+    if (self.editor.revision != self.rejected_revision) self.rejected = false;
+    if (plain and key.code == .enter) {
+        if (self.paste.active or self.rejected) return self.reject();
+        return .submitted;
+    }
+    const revision = self.editor.revision;
+    const handled = self.editor.handle(key);
+    if (self.editor.revision != revision) {
+        self.rejected = false;
+        return .edited;
+    }
+    if (plain and key.code == .char) return self.reject();
+    return if (handled) .moved else .ignored;
+}
+
+/// Paint only row zero. An unfocused draw preserves the selection but ends
+/// capture and displaces any pending paste. Geometry changes also end drags.
+pub fn draw(self: *Field, c: core.Canvas, placeholder: []const u8, focused: bool, theme: widgets.Theme) void {
+    const area = core.Rect{ .x = c.ox, .y = c.oy, .w = c.w, .h = @min(1, c.h) };
+    if (!focused or !std.meta.eql(self.area, area)) self.cancelDrag();
+    if (!focused and self.paste.active) self.paste.displaced = true;
+    self.area = area;
+    widgets.field(c, &self.editor, placeholder, focused, theme);
+    self.first = if (focused) self.editor.first else 0;
+}
+
+const t = std.testing;
+const enter = input.Event{ .key = .{ .code = .enter } };
+const escape = input.Event{ .key = .{ .code = .escape } };
+
+fn typeChar(cp: u21) input.Event {
+    return .{ .key = .{ .code = .char, .cp = cp } };
+}
+
+fn pasteText(f: *Field, bytes: []const u8) !Result {
+    try t.expectEqual(Result.ignored, f.handle(.paste_begin));
+    for (bytes) |b| try t.expectEqual(Result.ignored, f.handle(.{ .paste_byte = b }));
+    return f.handle(.paste_end);
+}
+
+test "set is atomic, handles self-aliases and recovers from rejection" {
+    var buf: [17]u8 = undefined;
+    var f = init(&buf);
+    try t.expectEqual(8, f.editor.storage.len);
+    try t.expect(f.set("a海e\u{301}x"));
+    try t.expectEqual(8, f.editor.cursor);
+    _ = f.handle(.{ .key = .{ .code = .left } });
+    _ = f.handle(.{ .key = .{ .code = .left, .mods = .{ .shift = true } } });
+    for ([_][]const u8{ "123456789", "a\nb", "\x1b", "\xff", "\u{202e}" }) |s| {
+        try t.expect(!f.set(s));
+        try t.expectEqualStrings("a海e\u{301}x", f.value());
+        try t.expectEqualStrings("e\u{301}", f.editor.selected());
+        try t.expectEqual(Result.rejected, f.handle(enter));
+    }
+    try t.expect(f.set(f.editor.selected()));
+    try t.expectEqualStrings("e\u{301}", f.value());
+    try t.expect(f.set(f.value()));
+    try t.expectEqual(3, f.editor.cursor);
+    try t.expect(f.editor.anchor == null);
+    try t.expectEqual(Result.submitted, f.handle(enter));
+    try t.expect(f.set(""));
+    try t.expectEqualStrings("", f.value());
+
+    var empty = init(buf[0..0]);
+    try t.expect(empty.set(""));
+    try t.expectEqual(Result.rejected, empty.handle(typeChar('x')));
+    try t.expectEqual(Result.rejected, empty.handle(enter));
+    try t.expectEqual(Result.cancelled, empty.handle(escape));
+    try t.expectEqual(Result.submitted, empty.handle(enter));
+}
+
+test "failed input blocks stale submission until edit, cancel or reset" {
+    var buf: [8]u8 = undefined;
+    var f = init(&buf);
+    try t.expect(f.set("a海"));
+    try t.expectEqual(Result.rejected, f.handle(typeChar('!')));
+    try t.expectEqual(Result.moved, f.handle(.{ .key = .{ .code = .home } }));
+    try t.expectEqual(Result.ignored, f.handle(.{ .key = .{ .code = .tab } }));
+    try t.expectEqual(Result.ignored, try pasteText(&f, ""));
+    try t.expectEqual(Result.rejected, f.handle(enter));
+    try t.expectEqual(Result.moved, f.handle(.{ .key = .{ .code = .end, .mods = .{ .shift = true } } }));
+    for ([_][]const u8{ "abcde", "a\nb", "\xc3", "a\x1bb" }) |s| {
+        try t.expectEqual(Result.rejected, try pasteText(&f, s));
+        try t.expectEqualStrings("a海", f.editor.selected());
+        try t.expectEqual(Result.rejected, f.handle(enter));
+    }
+    try t.expectEqual(Result.edited, try pasteText(&f, "海b"));
+    try t.expectEqualStrings("海b", f.value());
+    try t.expectEqual(Result.submitted, f.handle(enter));
+    try t.expectEqual(Result.rejected, f.handle(typeChar(0x110000)));
+    try t.expectEqual(Result.rejected, f.handle(enter));
+    try t.expectEqual(Result.edited, f.handle(.{ .key = .{ .code = .backspace } }));
+    try t.expectEqual(Result.submitted, f.handle(enter));
+    try t.expectEqual(Result.rejected, try pasteText(&f, "\r"));
+    try t.expect(f.editor.insert("x"));
+    try t.expectEqual(Result.submitted, f.handle(enter));
+}
+
+test "focus, click or key interrupts a pending paste without committing a suffix" {
+    var grid = try core.Grid.init(t.allocator, 12, 1);
+    defer grid.deinit();
+    var buf: [32]u8 = undefined;
+    var f = init(&buf);
+    for (0..5) |interruption| {
+        try t.expect(f.set("abc"));
+        f.draw(grid.canvas(), "", true, .{});
+        _ = f.handle(.paste_begin);
+        _ = f.handle(.{ .paste_byte = 'X' });
+        switch (interruption) {
+            0 => _ = f.handle(.{ .focus = false }),
+            1 => f.draw(grid.canvas(), "", false, .{}),
+            2 => _ = f.handle(.{ .mouse = .{ .x = 1, .y = 0, .button = .left, .kind = .press } }),
+            3 => _ = f.handle(.{ .key = .{ .code = .home } }),
+            else => try t.expectEqual(Result.rejected, f.handle(enter)),
+        }
+        _ = f.handle(.{ .focus = true });
+        f.draw(grid.canvas(), "", true, .{});
+        _ = f.handle(.{ .paste_byte = 'Y' });
+        try t.expectEqual(Result.rejected, f.handle(.paste_end));
+        try t.expectEqualStrings("abc", f.value());
+        try t.expectEqual(Result.rejected, f.handle(enter));
+        try t.expectEqual(Result.cancelled, f.handle(escape));
+        try t.expectEqual(Result.submitted, f.handle(enter));
+    }
+    _ = f.handle(.paste_begin);
+    f.cancelPaste();
+    try t.expectEqual(Result.rejected, f.handle(enter));
+}
+
+test "nested canvas caret, wide glyph clipping and absolute Shift drag" {
+    var grid = try core.Grid.init(t.allocator, 16, 3);
+    defer grid.deinit();
+    const c = grid.canvas().view(.{ .x = 3, .y = 1, .w = 7, .h = 2 });
+    const tiny = c.view(.{ .w = 1, .h = 1 });
+    var buf: [32]u8 = undefined;
+    var f = init(&buf);
+    f.draw(c, "Hint", true, .{});
+    try t.expectEqual('H', c.get(2, 0).cp);
+    try t.expectEqual(core.Grid.TextCursor{ .x = 3, .y = 1 }, grid.text_cursor.?);
+    try t.expect(f.set("海e\u{301}z"));
+    f.draw(c, "", false, .{});
+    try t.expect(grid.text_cursor == null);
+    var press = input.Mouse{ .x = 4, .y = 1, .button = .left, .kind = .press };
+    try t.expectEqual(Result.moved, f.handle(.{ .mouse = press }));
+    try t.expectEqual(0, f.editor.cursor);
+    f.draw(c, "", true, .{});
+    try t.expect(c.get(0, 0).style.attrs.reverse and c.get(1, 0).style.attrs.reverse);
+    var drag = input.Mouse{ .x = 6, .y = 2, .button = .left, .kind = .move };
+    try t.expectEqual(Result.moved, f.handle(.{ .mouse = drag }));
+    try t.expectEqualStrings("海e\u{301}", f.editor.selected());
+    drag.button = .none;
+    drag.kind = .release;
+    drag.x = 99;
+    try t.expectEqual(Result.moved, f.handle(.{ .mouse = drag }));
+    try t.expectEqualStrings(f.value(), f.editor.selected());
+    try t.expectEqual(Result.ignored, f.handle(.{ .mouse = drag }));
+    press.mods.shift = true;
+    press.x = 5;
+    _ = f.handle(.{ .mouse = press });
+    try t.expectEqualStrings("海", f.editor.selected());
+    f.draw(tiny, "", true, .{});
+    try t.expectEqual(Result.ignored, f.handle(.{ .mouse = drag }));
+    _ = f.handle(.{ .key = .{ .code = .home } });
+    f.draw(tiny, "", true, .{});
+    try t.expectEqual(' ', tiny.get(0, 0).cp);
+    try t.expect(tiny.get(0, 0).style.attrs.reverse);
+    try t.expectEqual(core.Grid.TextCursor{ .x = 3, .y = 1 }, grid.text_cursor.?);
+    for (grid.cells[32..]) |cell| try t.expect(cell.eql(.{}));
+    f.draw(c.view(.{}), "", true, .{});
+    try t.expectEqual(Result.ignored, f.handle(.{ .mouse = press }));
+}
+
+test "host paste and explicit rejection share selection and submission rules" {
+    var buf: [10]u8 = undefined;
+    var f = init(&buf);
+    try t.expect(f.set("a海x"));
+    f.editor.moveTo(1, true);
+    _ = f.handle(.paste_begin);
+    _ = f.handle(.{ .paste_byte = 'y' });
+    try t.expectEqual(Result.rejected, f.reject());
+    try t.expect(!f.paste.active and !f.dragging);
+    try t.expectEqual(Result.ignored, f.insert(""));
+    try t.expectEqual(Result.rejected, f.handle(enter));
+    try t.expectEqual(Result.rejected, f.insert("12345"));
+    try t.expectEqualStrings("海x", f.editor.selected());
+    try t.expectEqual(Result.edited, f.insert("1234"));
+    try t.expectEqualStrings("a1234", f.value());
+    try t.expectEqual(Result.submitted, f.handle(enter));
+}

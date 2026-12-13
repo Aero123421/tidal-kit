@@ -12,27 +12,11 @@ pub const ScrollOptions = forms.Options;
 const input = @import("input.zig");
 const TextArea = @import("textarea.zig");
 const Picker = @import("picker.zig").Picker;
-const Paste = @import("interaction.zig").Paste;
+pub const Field = @import("field.zig");
 const Action = @import("app.zig").Action;
 const Canvas = core.Canvas;
 const Theme = widgets.Theme;
 const Text = []const u8;
-
-/// Single-line input with atomic bracketed paste. Each half of the borrowed
-/// buffer holds one full value. Keep the buffer alive while using the field.
-pub const Field = struct {
-    editor: widgets.Editor,
-    paste: Paste,
-
-    pub fn init(bytes: []u8) Field {
-        const n = bytes.len / 2;
-        return .{ .editor = widgets.Editor.init(bytes[0..n]), .paste = .{ .storage = bytes[n..] } };
-    }
-
-    pub fn value(self: *const Field) Text {
-        return self.editor.text();
-    }
-};
 
 pub const Box = struct {
     /// Preferred uniform gutter. Shrinks before clipping fixed tracks.
@@ -45,28 +29,6 @@ pub const max_depth = 24;
 pub const max_children = 64;
 pub const max_nodes = 1024;
 pub const DrawError = error{ TooDeep, TooManyChildren, TooManyNodes, InvalidControl, MissingState, DuplicateId, DuplicateShortcut, NestedScroll };
-
-// Use the painted origin, but resnap if a batched edit changed the string.
-fn placeCaret(editor: *widgets.Editor, first: usize, bounds: core.Rect, mouse: input.Mouse, extend: bool) void {
-    const value = editor.text();
-    var offset = unicode.snap(value, first, false);
-    if (mouse.x < bounds.x) {
-        editor.moveTo(unicode.previous(value[0..offset]), extend);
-        return;
-    }
-    const x = @min(mouse.x - bounds.x, bounds.w);
-    var column: usize = 0;
-    while (unicode.next(value[offset..])) |g| {
-        if (column + g.width > x) {
-            // Dragging past the edge can advance over a clipped wide glyph.
-            if (x == bounds.w and column < x) offset += g.len;
-            break;
-        }
-        offset += g.len;
-        column += g.width;
-    }
-    editor.moveTo(offset, extend);
-}
 
 const Kind = enum { button, checkbox, field, text_area, picker, list, tabs, custom };
 // Compact indices into this draw only. No borrowed nodes or Scroll pointers
@@ -612,8 +574,7 @@ pub fn UI(comptime Id: type) type {
                 .text_area => (try binding(TextArea, model, node.id.?)).draw(c, active, t),
                 .field => |label| {
                     const state = try binding(Field, model, node.id.?);
-                    widgets.field(c, &state.editor, label, active, t);
-                    self.controls[Index.indexOf(node.id.?)].first = if (active) state.editor.first else 0;
+                    state.draw(c, label, active, t);
                 },
                 .picker => {
                     const state = try binding(Picker, model, node.id.?);
@@ -665,7 +626,7 @@ pub fn UI(comptime Id: type) type {
             const owner = self.paste_owner orelse return;
             self.paste_owner = null;
             const pending = switch (owner.kind) {
-                .field => &(binding(Field, model, owner.id) catch return).paste,
+                .field => return (binding(Field, model, owner.id) catch return).cancelPaste(),
                 .text_area => return (binding(TextArea, model, owner.id) catch return).cancelPaste(),
                 .picker => blk: {
                     const picker_state = binding(Picker, model, owner.id) catch return;
@@ -795,12 +756,14 @@ pub fn UI(comptime Id: type) type {
                 if (m.button != .left and !(m.kind == .release and m.button == .none)) return false;
             }
             const id = result.target.?;
-            const editor = if (ctrl.kind == .field)
-                &(binding(Field, model, id) catch return false).editor
-            else
-                &(binding(Picker, model, id) catch return false).editor;
+            if (ctrl.kind == .field) {
+                const state = binding(Field, model, id) catch return false;
+                if (state.handle(msg.event) != .moved) return false;
+            } else {
+                const state = binding(Picker, model, id) catch return false;
+                state.editor.placeCaret(ctrl.first, msg.bounds, m, m.kind != .press or m.mods.shift);
+            }
             if (m.kind == .press and s.capture(msg.current)) self.drag_state = .{ .bounds = msg.bounds };
-            placeCaret(editor, ctrl.first, msg.bounds, m, m.kind != .press or m.mods.shift);
             result.action = .redraw;
             return true;
         }
@@ -901,25 +864,15 @@ pub fn UI(comptime Id: type) type {
                 },
                 .field => {
                     const state = try binding(Field, model, id);
-                    switch (state.paste.feed(ev)) {
-                        .complete => |bytes| if (bytes.len == 0) return else if (state.editor.insert(bytes)) {
-                            result.changed = id;
-                        } else {
-                            result.rejected = id;
-                        },
+                    // Only selectText owns captured mouse events. A stale release
+                    // can otherwise arrive here after Tab or invalidation.
+                    if (ev == .mouse) return;
+                    switch (state.handle(ev)) {
+                        .submitted => result.activated = id,
+                        .edited => result.changed = id,
+                        .moved => result.action = .redraw,
                         .rejected => result.rejected = id,
-                        .pending => {},
-                        .other => if (enter) {
-                            if (state.paste.active) result.rejected = id else result.activated = id;
-                        } else if (ev == .key) {
-                            const before = state.editor.revision;
-                            if (!state.editor.handle(ev.key)) return;
-                            if (before != state.editor.revision) {
-                                result.changed = id;
-                            } else if (plain and ev.key.code == .char) {
-                                result.rejected = id;
-                            } else result.action = .redraw;
-                        },
+                        .cancelled, .ignored => {},
                     }
                 },
                 .picker => {
@@ -1649,4 +1602,32 @@ test "view bounds follow clipped nested controls and disappear on invalidation o
 
 test {
     _ = @import("scroll_form_test.zig");
+}
+
+test "field rejection survives traversal and interrupted paste even after focus returns" {
+    const V = TestUI;
+    const t = std.testing;
+    var bytes: [8]u8 = undefined;
+    var m = struct { query: Field }{ .query = Field.init(&bytes) };
+    var v = V{};
+    var grid = try core.Grid.init(t.allocator, 16, 2);
+    defer grid.deinit();
+    const root = V.column(.{}, &.{ V.field(.query, ""), V.button(.save, "Save") });
+    v.draw(&m, grid.canvas(), root);
+    try t.expect(pasteInto(&v, &m, "test").changed == .query);
+    try t.expect(v.handle(&m, .{ .key = .{ .code = .char, .cp = 'X' } }).rejected == .query);
+    _ = v.handle(&m, keyEvent(.tab));
+    v.draw(&m, grid.canvas(), root);
+    _ = v.handle(&m, keyEvent(.tab));
+    const stale = v.handle(&m, keyEvent(.enter));
+    try t.expect(stale.rejected == .query and stale.activated == null);
+    try t.expect(v.handle(&m, keyEvent(.escape)).cancelled);
+    try t.expect(v.handle(&m, keyEvent(.enter)).activated == .query);
+    _ = v.handle(&m, .paste_begin);
+    _ = v.handle(&m, .{ .paste_byte = 'a' });
+    try t.expect(v.focus(.save) and v.focus(.query));
+    try t.expect(v.handle(&m, .paste_end).rejected == .query);
+    try t.expect(v.handle(&m, keyEvent(.enter)).rejected == .query);
+    try t.expect(v.handle(&m, keyEvent(.backspace)).changed == .query);
+    try t.expect(v.handle(&m, keyEvent(.enter)).activated == .query);
 }
