@@ -402,7 +402,9 @@ Open `target/doc/tidal_kit/index.html` for the local API guide. Use `tidal_kit` 
 
 **Distributing your CLI.** Ship a binary built with the matching static archives for each target, or distribute the source tree including `Cargo.lock` and the whole generated dependency. From a checkout for the matching target, users can run `cargo install --path . --locked`. Include the license and notices, plus the Inter license if you enable pixel graphics.
 
-The local dependency is for path builds. `cargo package` rejects a versionless path dependency, and Cargo strips the path when publishing a versioned dependency. Adding a version alone requires a corresponding registry crate. Packaging the binding itself also omits the native archives and target marker. The standalone SDK tarball includes both.
+**Package the dependency for offline use.** From a clean `--library` directory on the matching target, run `cargo package --offline`. Add `--features pixels` to verify pixel support too. Both commands include the target marker, both static libraries, headers and licenses. The default output is `target/package/tidal-kit-2.0.0.crate`. Keep each target's file separate because Cargo uses the same filename for every platform. Unpack it with `tar -xzf tidal-kit-2.0.0.crate` and point the path dependency at the extracted directory. The full SDK's `bindings/rust` directory by itself lacks the bundled libraries.
+
+Registry publication is disabled. Packaging your **app** with `cargo package` does not bundle its path dependencies. Cargo rejects a versionless path dependency and strips the path from a versioned one, which then requires a registry crate.
 
 **Direct SDK path.** If you keep the full SDK alongside your app and point Cargo directly at `bindings/rust`, the default is shared linking. For static linking use this dependency entry instead.
 
