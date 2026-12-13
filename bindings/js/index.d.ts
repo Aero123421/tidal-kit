@@ -263,6 +263,9 @@ export declare class Tidal {
   dataGrid(options: DataGridOptions): DataGrid;
   /** Create once per multiline editor. Destroying the screen closes all of its editors. */
   textArea(options?: TextAreaOptions): TextArea;
+  /** Index up to 1 MiB of UTF-8 once. Width defaults to the screen. Destroying
+   * the screen closes all documents created on it. */
+  document(text: string, width?: number, options?: DocumentOptions): TextDocument;
   clear(bg?: Color): void;
   fill(x: number, y: number, width: number, height: number, ch?: string, style?: Style): void;
   /** Draws one clipped line and returns its displayed width. */
@@ -307,6 +310,66 @@ export interface Region extends Pick<Tidal,
   "wrappedHeight" | "wrappedText" | "colorScale" | "contrastRatio" | "ink" |
   "ansiLine" | "ansiWidth" | "cellAt" | "textCursor" | "setTextCursor" | "clearTextCursor" |
   "fill" | "text" | "panel" | "progress" | "line" | "drawRGB" | "measureImage" | "draw" | "inspect"> {}
+
+export interface DocumentOptions {
+  /** Default word for a new document. Reflow keeps the previous mode by default. */
+  wrap?: Wrap;
+}
+export interface DocumentRow extends MatchRange {
+  /** Byte after any spaces or line break omitted at the end of this row. */
+  next: number;
+}
+export interface DocumentPosition { row: number; column: number }
+export interface DocumentHit extends MatchRange {
+  /** Tag of the first span touching this glyph, or zero. */
+  tag: number;
+}
+export interface DocumentSpan extends MatchRange, Style {
+  /** Unsigned 32-bit application tag. Defaults to zero. */
+  tag?: number;
+}
+export interface DocumentDrawOptions extends Bounds, Style {
+  /** Inherited inside view(document). Explicit fg, bg and attrs take priority. */
+  style?: Style;
+  /** First wrapped row, zero-based. */
+  first?: number;
+  /** Overrides styling on whole glyphs. A bare range swaps the base colors.
+   * The tag has no effect on hit testing. Empty ranges are allowed. */
+  highlight?: DocumentSpan;
+}
+
+/** Read-only indexed text. All offsets are UTF-8 bytes at Unicode scalar
+ * boundaries. Ranges are half-open. Positions are zero-based terminal cells. */
+export declare class TextDocument {
+  private constructor();
+  readonly text: string;
+  readonly byteLength: number;
+  readonly rows: number;
+  readonly width: number;
+  readonly wrap: Wrap;
+  /** Change the wrap width (0..8192), preserving spans. Zero hides all rows.
+   * Returns the new row count. */
+  reflow(width: number, options?: DocumentOptions): number;
+  row(row: number): DocumentRow | null;
+  /** Interior offsets map to a glyph's start. Hidden and empty documents return null. */
+  locate(offset: number): DocumentPosition | null;
+  /** Both halves of a wide glyph return its full range. Blank margins return null. */
+  hit(column: number, row: number): DocumentHit | null;
+  /** Replace all styles with up to 65,536 sorted non-overlapping, nonempty spans.
+   * The first span touching a glyph styles it in full. Pass [] to clear. */
+  setSpans(spans: readonly DocumentSpan[]): void;
+  /** Accepts either direction, expands to whole display glyphs and CRLF.
+   * An empty selection snaps to the left boundary. */
+  selection(anchor: number, cursor: number): MatchRange;
+  selectedText(anchor: number, cursor: number): string;
+  /** Unicode simple case folding. Returns exact, non-overlapping byte ranges.
+   * Query up to 512 UTF-8 bytes. Default limit 4096. Resume at the last end. */
+  find(query: string, options?: { start?: number; limit?: number }): MatchRange[];
+  /** Paint visible rows without reflow or clearing. Returns rows painted. */
+  draw(area: Tidal | Region, options?: DocumentDrawOptions): number;
+  /** Release early. Safe to call more than once. */
+  destroy(): void;
+}
 
 export interface TextAreaOptions {
   /** Plain Unicode with tabs, LF or CRLF. The cursor starts at the end. */

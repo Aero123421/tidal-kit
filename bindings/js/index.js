@@ -339,6 +339,15 @@ export class Tidal {
     return createTextArea(this.#controlOwner("TextArea"), options);
   }
 
+  document(text, width = this.width, { wrap = "word" } = {}) {
+    const owner = this.#controlOwner("TextDocument");
+    if (typeof text !== "string") throw new TypeError("Expected document text");
+    if (text.length > MAX) throw new RangeError("Text exceeds 1 MiB");
+    if (/[\ud800-\udfff]/u.test(text)) throw new RangeError("Invalid Unicode text");
+    const size = this.#encode(text);
+    return new TextDocument(key, owner, this.#scratch, size, width, wrap);
+  }
+
   region(bounds) {
     this.#open();
     return new Region(key, this, cellRect(this, bounds));
@@ -724,6 +733,165 @@ function searchHit(w, bytes, scratch, label, length, query) {
   if (!result) return null;
   const hit = new DataView(bytes.buffer, out, 8);
   return { start: hit.getUint32(0, true), end: hit.getUint32(4, true) };
+}
+
+const docOps = ["create", "destroy", "data", "rows", "reflow", "row", "locate", "hit",
+  "set_spans", "selection", "find", "draw"];
+
+function docSpan(span, size, foreground = FG, background = BG) {
+  const { start, end, fg = foreground, bg = background, attrs = 0, tag = 0 } = span;
+  return [uint(start, "start", size), uint(end, "end", size), rgb(fg), rgb(bg), flags(attrs), uint(tag, "tag", 0xffffffff)];
+}
+
+function docWords(data, offset, words) {
+  for (let i = 0; i < words.length; i++) data.setUint32(offset + i * 4, words[i], true);
+}
+
+/** Indexed immutable UTF-8. Drawing and reflow share the screen's Wasm instance. */
+export class TextDocument {
+  #owner;
+  #ptr;
+  #size;
+  #width;
+  #wrap;
+
+  constructor(token, owner, input, size, width, wrap) {
+    if (token !== key) throw new TypeError("Use ui.document(text, width)");
+    const { wasm } = owner;
+    if (docOps.some(op => typeof wasm["tidal_document_" + op] !== "function"))
+      throw new Error("TextDocument requires a matching tidal.wasm");
+    this.#ptr = wasm.tidal_document_create(input, size, uint(width, "width", 8192), wrapMode(wrap)) >>> 0;
+    if (!this.#ptr) throw new Error("Could not create TextDocument");
+    this.#owner = owner;
+    this.#size = size;
+    this.#width = width;
+    this.#wrap = wrap;
+    owner.owned.add(this.#release);
+  }
+
+  #release = () => {
+    if (!this.#owner) return;
+    this.#owner.owned.delete(this.#release);
+    this.#owner.wasm.tidal_document_destroy(this.#ptr);
+    this.#owner = undefined;
+    this.#ptr = 0;
+  };
+  destroy() { this.#release(); }
+  #open() {
+    if (!this.#owner) throw new Error("TextDocument is closed");
+    return this.#owner;
+  }
+
+  get byteLength() { this.#open(); return this.#size; }
+  get width() { this.#open(); return this.#width; }
+  get wrap() { this.#open(); return this.#wrap; }
+  get text() { return this.#slice(0, this.#size); }
+  get rows() {
+    const count = this.#open().wasm.tidal_document_rows(this.#ptr);
+    if (count === -1) throw new Error("Cannot read document rows");
+    return count;
+  }
+  reflow(width, { wrap = this.#wrap } = {}) {
+    const { wasm } = this.#open();
+    const count = wasm.tidal_document_reflow(this.#ptr, uint(width, "width", 8192), wrapMode(wrap));
+    if (count === -1) throw new Error("Cannot reflow document");
+    this.#width = width;
+    this.#wrap = wrap;
+    return count;
+  }
+
+  #query(op, ...args) {
+    const { wasm, scratch } = this.#open();
+    const ptr = scratch(3);
+    const result = wasm["tidal_document_" + op](this.#ptr, ...args, ptr);
+    if (!result && op !== "selection") return null;
+    if (result !== 1) throw new RangeError("Expected a UTF-8 byte offset on a code point boundary");
+    const out = new DataView(wasm.memory.buffer, ptr, 12);
+    const start = out.getUint32(0, true), end = out.getUint32(4, true);
+    if (op === "locate") return { row: start, column: end };
+    if (op === "row") return { start, end, next: out.getUint32(8, true) };
+    if (op === "hit") return { start, end, tag: out.getUint32(8, true) };
+    return { start, end };
+  }
+  row(row) { return this.#query("row", uint(row, "row", 0xffffffff)); }
+  locate(offset) { return this.#query("locate", uint(offset, "offset", this.#size)); }
+  hit(column, row) {
+    return this.#query("hit", uint(column, "column", 0xffffffff), uint(row, "row", 0xffffffff));
+  }
+  selection(anchor, cursor) { return this.#selection(anchor, cursor); }
+  #selection(anchor, cursor) {
+    return this.#query("selection", uint(anchor, "anchor", this.#size), uint(cursor, "cursor", this.#size));
+  }
+  #slice(start, end) {
+    const { wasm } = this.#open();
+    if (start === end) return "";
+    const ptr = wasm.tidal_document_data(this.#ptr) >>> 0;
+    if (!ptr) throw new Error("Cannot read document text");
+    return snapshotDecoder.decode(new Uint8Array(wasm.memory.buffer, ptr + start, end - start));
+  }
+  selectedText(anchor, cursor) {
+    const { start, end } = this.#selection(anchor, cursor);
+    return this.#slice(start, end);
+  }
+
+  setSpans(spans) {
+    this.#open();
+    if (!Array.isArray(spans)) throw new TypeError("Expected an array of document spans");
+    const count = uint(spans.length, "span count", 65536);
+    // Read user getters before touching shared scratch. A getter can draw,
+    // grow memory or even destroy this screen.
+    const packed = new Uint8Array(count * 24);
+    const view = new DataView(packed.buffer);
+    for (let i = 0; i < count; i++) docWords(view, i * 24, docSpan(spans[i], this.#size));
+    const { wasm, scratch } = this.#open();
+    // Don't retain a 1.5 MiB maximum span table on every screen.
+    const temporary = packed.length > MAX;
+    const raw = temporary ? wasm.tidal_alloc(packed.length + 3) >>> 0 : scratch(count * 6);
+    if (!raw) throw new Error("Cannot allocate document spans");
+    const ptr = Math.ceil(raw / 4) * 4;
+    try {
+      new Uint8Array(wasm.memory.buffer, ptr, packed.length).set(packed);
+      if (!wasm.tidal_document_set_spans(this.#ptr, ptr, count))
+        throw new RangeError("Expected sorted, nonempty, non-overlapping UTF-8 spans");
+    } finally {
+      if (temporary) wasm.tidal_free(raw, packed.length + 3);
+    }
+  }
+
+  find(query, { start = 0, limit = 4096 } = {}) {
+    const { wasm, scratch } = this.#open();
+    uint(start, "start", this.#size);
+    uint(limit, "limit", 4096);
+    if (typeof query !== "string") throw new TypeError("Expected a document search string");
+    const n = searchSize(query, QUERY_BYTES);
+    const ptr = scratch(QUERY_BYTES / 4 + 2 * limit);
+    const length = writeSearch(new Uint8Array(wasm.memory.buffer), ptr, query, n);
+    const out = ptr + QUERY_BYTES;
+    const count = wasm.tidal_document_find(this.#ptr, ptr, length, start, out, limit);
+    if (count === -1) throw new RangeError("Expected a UTF-8 search start on a code point boundary");
+    const data = new DataView(wasm.memory.buffer, out, count * 8);
+    const hits = [];
+    for (let i = 0; i < count * 8; i += 8)
+      hits.push({ start: data.getUint32(i, true), end: data.getUint32(i + 4, true) });
+    return hits;
+  }
+
+  draw(area, { x, y, width, height, first = 0, style, fg = style?.fg ?? FG,
+    bg = style?.bg ?? BG, attrs = style?.attrs ?? 0, highlight } = {}) {
+    uint(first, "first", 0xffffffff);
+    rgb(fg); rgb(bg); flags(attrs);
+    const mark = highlight === undefined ? undefined : docSpan(highlight, this.#size, bg, fg);
+    const owner = this.#open();
+    const r = owner.bounds(area, { x, y, width, height });
+    this.#open();
+    const ptr = owner.scratch(10);
+    const data = new DataView(owner.wasm.memory.buffer, ptr, 40);
+    docWords(data, 0, [r.x, r.y, r.width, r.height]);
+    if (mark) docWords(data, 16, mark);
+    const rows = owner.wasm.tidal_document_draw(this.#ptr, owner.ctx, ptr, first, fg, bg, attrs, mark ? ptr + 16 : 0);
+    if (rows === -1) throw new RangeError("Invalid document draw or highlight range");
+    return rows;
+  }
 }
 
 /** Packed UTF-8 labels. No screen, terminal or per-record Wasm calls. */
