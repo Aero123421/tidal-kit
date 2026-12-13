@@ -4,7 +4,7 @@ import { Tidal, Attr } from "tidal-kit";
 import { SessionView } from "tidal-kit/session";
 import { ImageDeck } from "tidal-kit/attachments";
 import {
-  batch, button, createEffect, createMemo, createSignal, modal, mount, onCleanup,
+  batch, button, column, createEffect, createMemo, createSignal, modal, mount, onCleanup,
   render, row, stack, text, view, virtualList,
 } from "tidal-kit-solid";
 
@@ -385,4 +385,55 @@ test("unhandled keys disarm release buttons and still reach onInput", async t =>
   root.draw();
   root.dispatch(up);
   assert.equal(runs, 1);
+});
+
+test("clock ticks preserve held release buttons, including a drag out and back", async t => {
+  const { attach, ui } = await surface(t);
+  let calls = 0;
+  const root = attach(({ frame }) => () => column({},
+    button("Publish", { id: "ship", activateOn: "release", onActivate: () => calls++ }),
+    text(String(frame().time))));
+  const down = { type: "mouse", kind: "press", button: "left", x: 2, y: 0 };
+  root.dispatch(down);
+  root.draw({ time: 0.2, delta: 0.2, focused: true });
+  assert.ok(ui.cellAt(2, 0).attrs & Attr.underline);
+  root.dispatch({ ...down, kind: "release" });
+  assert.equal(calls, 1);
+  root.dispatch(down);
+  root.dispatch({ ...down, kind: "move", y: 1 });
+  root.draw({ time: 0.4, delta: 0.2, focused: true });
+  assert.equal(ui.cellAt(2, 0).attrs & Attr.underline, 0);
+  root.dispatch({ ...down, kind: "move" });
+  root.draw({ time: 0.6, delta: 0.2, focused: true });
+  root.dispatch({ ...down, kind: "release" });
+  assert.equal(calls, 2);
+});
+
+test("frame replacement and pending external signals cancel held buttons", async t => {
+  const { attach } = await surface(t);
+  const [n, change] = createSignal(0);
+  let cancels = 0;
+  const root = attach(({ frame }) => () => {
+    const { time } = frame();
+    return stack({},
+      button(time === 3 ? "Replace" : "Publish", { id: time === 1 ? "other" : "ship",
+        x: time === 2 ? 1 : 0, width: 10, height: 1, activateOn: "release",
+        onActivate: assert.fail, onPointerCancel: () => cancels++ }),
+      ...(time === 4 ? [text("Busy", { width: 4, height: 1 })] : []),
+      text(String(n()), { y: 2 }));
+  });
+  const down = { type: "mouse", kind: "press", button: "left", x: 2, y: 0 };
+  const up = { ...down, kind: "release" };
+  for (const time of [1, 2, 3, 4]) {
+    root.dispatch(down);
+    root.draw({ time, delta: 1 });
+    root.draw({ time: 0, delta: 1 });
+    root.dispatch(up);
+    assert.equal(cancels, time);
+  }
+  root.dispatch(down);
+  change(1);
+  assert.equal(cancels, 5);
+  root.draw({ time: 5, delta: 1 });
+  root.dispatch(up);
 });

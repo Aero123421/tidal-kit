@@ -36,6 +36,7 @@ function attach(ui, setup, { stop = noop, redraw = noop }, initialFrame) {
   const focus = new Focus();
   const listeners = new Set();
   let dirty = true, painting = false, closed = false, dispose;
+  let publishingClock = false;
   function check() {
     if (closed) throw new Error("Solid view is disposed");
   }
@@ -67,7 +68,9 @@ function attach(ui, setup, { stop = noop, redraw = noop }, initialFrame) {
       // Invalidate once, then wait for the host's next frame before tracking
       // again. This also tracks signals read lazily by virtual row painters.
       const track = createReaction(() => {
-        focus.invalidate();
+        // Clock changes go straight to paint, where Focus checks the held
+        // button against the new hit map. Other signals must block input now.
+        if (!publishingClock) focus.invalidate();
         invalidate();
       });
       const sameSize = () => ui.width === size().width && ui.height === size().height;
@@ -76,6 +79,7 @@ function attach(ui, setup, { stop = noop, redraw = noop }, initialFrame) {
         painting = true;
         try {
           if (hover && sameSize()) dispatch(hover);
+          publishingClock = !!next && next.focused !== false && sameSize();
           batch(() => {
             const { width, height } = ui;
             if (!sameSize()) {
@@ -85,12 +89,17 @@ function attach(ui, setup, { stop = noop, redraw = noop }, initialFrame) {
             }
             if (next) tick(clockFrame(next));
           });
+          publishingClock = false;
           // A deck needs its placements on every frame, including idle redraws.
           if (dirty || focus.hasViews) {
             track(() => ui.draw(sync(view(), "Solid view"), { focus }));
             dirty = false;
           }
+        } catch (error) {
+          focus.invalidate();
+          throw error;
         } finally {
+          publishingClock = false;
           painting = false;
         }
       }
@@ -99,7 +108,7 @@ function attach(ui, setup, { stop = noop, redraw = noop }, initialFrame) {
         const pressed = focus.pressedId;
         // Painting here would route events to unshown controls and could race
         // an in-flight overlay write.
-        if (!sameSize()) focus.invalidate();
+        if (publishingClock || !sameSize()) focus.invalidate();
         batch(() => {
           const handled = focus.dispatch(event);
           if (handled || pressed !== focus.pressedId) invalidate();

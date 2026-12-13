@@ -147,6 +147,7 @@ function store(value, onActivity = noop) {
 
 function attach(ui, { stop = noop, redraw = noop, onClock = noop }) {
   let dirty = true, closed = false, painting = false, failure;
+  let publishingClock = false;
   const listeners = new Set();
   const focus = new Focus();
   const size = store(Object.freeze({ width: ui.width, height: ui.height }));
@@ -161,9 +162,9 @@ function attach(ui, { stop = noop, redraw = noop, onClock = noop }) {
   const root = {
     children: [],
     dirty() {
-      // A React commit can change the action under the pointer or open a
-      // dialog. Never dispatch to the replacement before its first paint.
-      focus.invalidate();
+      // A clock commit goes straight to paint. Let Focus compare the new
+      // hit map with the held button. Queued commits must block input now.
+      if (!publishingClock) focus.invalidate();
       requestPaint();
     },
   };
@@ -201,7 +202,7 @@ function attach(ui, { stop = noop, redraw = noop, onClock = noop }) {
     check();
     const pressed = focus.pressedId;
     // Input may arrive during an asynchronous overlay write. Never paint here.
-    if (!sameSize()) focus.invalidate();
+    if (publishingClock || !sameSize()) focus.invalidate();
     host.sync(() => {
       const handled = focus.dispatch(event);
       // An unrelated shortcut can disarm a held button and still belong to the app.
@@ -235,9 +236,15 @@ function attach(ui, { stop = noop, redraw = noop, onClock = noop }) {
       painting = true;
       try {
         if (hover && sameSize()) dispatch(hover);
+        publishingClock = !!frame && frame.focused !== false && sameSize();
         refresh(frame);
+        publishingClock = false;
         paint();
+      } catch (error) {
+        focus.invalidate();
+        throw error;
       } finally {
+        publishingClock = false;
         painting = false;
       }
     },

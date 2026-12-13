@@ -409,3 +409,56 @@ test("unhandled keys disarm release buttons and still reach useKey", async t => 
   root.dispatch(up);
   assert.equal(runs, 1);
 });
+
+test("spinner ticks preserve held release buttons, including a drag out and back", async t => {
+  const { root, ui } = await harness(t);
+  let calls = 0;
+  root.render(h(Column, {},
+    h(Button, { id: "ship", activateOn: "release", onActivate: () => calls++ }, "Publish"),
+    h(Spinner)));
+  const down = { type: "mouse", kind: "press", button: "left", x: 2, y: 0 };
+  root.dispatch(down);
+  root.draw({ time: 0.2, delta: 0.2, focused: true });
+  assert.ok(ui.cellAt(2, 0).attrs & Attr.underline);
+  root.dispatch({ ...down, kind: "release" });
+  assert.equal(calls, 1);
+  root.dispatch(down);
+  root.dispatch({ ...down, kind: "move", y: 1 });
+  root.draw({ time: 0.4, delta: 0.2, focused: true });
+  assert.equal(ui.cellAt(2, 0).attrs & Attr.underline, 0);
+  root.dispatch({ ...down, kind: "move" });
+  root.draw({ time: 0.6, delta: 0.2, focused: true });
+  root.dispatch({ ...down, kind: "release" });
+  assert.equal(calls, 2);
+});
+
+test("frame replacement and pending external commits cancel held buttons", async t => {
+  let change, notify, cancels = 0;
+  const { root } = await harness(t, { redraw: () => notify?.() });
+  function App() {
+    const { time } = useFrame();
+    const [n, set] = useState(0);
+    change = set;
+    return h(Stack, {},
+      h(Button, { id: time === 1 ? "other" : "ship", x: time === 2 ? 1 : 0,
+        width: 10, height: 1, activateOn: "release", onActivate: assert.fail,
+        onPointerCancel: () => cancels++ }, time === 3 ? "Replace" : "Publish"),
+      time === 4 && h(Text, { width: 4, height: 1 }, "Busy"),
+      h(Text, { y: 2 }, n));
+  }
+  root.render(h(App));
+  const down = { type: "mouse", kind: "press", button: "left", x: 2, y: 0 };
+  const up = { ...down, kind: "release" };
+  for (const time of [1, 2, 3, 4]) {
+    root.dispatch(down);
+    root.draw({ time, delta: 1 });
+    root.draw({ time: 0, delta: 1 });
+    root.dispatch(up);
+    assert.equal(cancels, time);
+  }
+  root.dispatch(down);
+  await new Promise(resolve => { notify = resolve; change(1); });
+  assert.equal(cancels, 5);
+  root.draw({ time: 5, delta: 1 });
+  root.dispatch(up);
+});
