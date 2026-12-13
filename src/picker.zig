@@ -22,10 +22,12 @@ pub const Picker = struct {
         area: core.Rect = .{},
         first: usize = 0,
         count: usize = 0,
+        scrollbar: bool = false,
         // Before the first draw, headless clients may submit directly.
         // A compact preview permits only its painted source index.
         confirmation: union(enum) { any, only: ?usize } = .any,
     } = .{},
+    thumb_offset: ?usize = null,
     stale_press: bool = false,
     /// Keep the original query and selection visible. Enter cannot confirm
     /// a stale selection after a failed edit.
@@ -121,6 +123,7 @@ pub const Picker = struct {
         self.stale_press = false;
         self.selection = .{};
         self.area = .{};
+        self.thumb_offset = null;
         self.query_pointer = .{};
         self.count = 0;
         const q = Query.init(self.query());
@@ -149,7 +152,10 @@ pub const Picker = struct {
     /// A discarded press on a previous result blocks Enter until rows are
     /// redrawn or the user explicitly moves the selection or edits the query.
     pub fn handle(self: *Picker, ev: input.Event) Result {
-        if (ev == .key or ev == .paste_begin or (ev == .focus and !ev.focus)) self.query_pointer.cancel();
+        if (ev == .key or ev == .paste_begin or (ev == .focus and !ev.focus)) {
+            self.query_pointer.cancel();
+            self.thumb_offset = null;
+        }
         const cursor = self.editor.cursor;
         const anchor = self.editor.anchor;
         const revision = self.editor.revision;
@@ -166,6 +172,43 @@ pub const Picker = struct {
         }
         if (result == .rejected) self.rejected = true;
         return result;
+    }
+
+    // Match View's track paging and preserve the highlighted row within
+    // the viewport while dragging. A track is never a selectable item.
+    fn handleScrollbar(self: *Picker, m: input.Mouse) Result {
+        const a = self.painted.area;
+        if (!self.painted.scrollbar or self.area.h == 0 or self.count != self.painted.count) return .ignored;
+        if (m.kind == .press) {
+            if (m.x < a.x or m.x - a.x != a.w or m.y < a.y or m.y - a.y >= a.h) return .ignored;
+            const bar = widgets.Scrollbar.init(self.count, a.h, self.painted.first) orelse return .ignored;
+            switch (m.button) {
+                .wheel_up => return self.move(-3),
+                .wheel_down => return self.move(3),
+                .left => {
+                    const row = m.y - a.y;
+                    const page: isize = @intCast(a.h);
+                    if (row < bar.top) return self.move(-page);
+                    if (row >= bar.top + bar.thumb) return self.move(page);
+                    if (bar.travel == 0) return .ignored;
+                    self.thumb_offset = row - bar.top;
+                    return .changed;
+                },
+                else => return .ignored,
+            }
+        }
+        const offset = self.thumb_offset orelse return .ignored;
+        if (m.button != .left and !(m.kind == .release and m.button == .none)) return .ignored;
+        if (m.kind == .release) self.thumb_offset = null;
+        const bar = widgets.Scrollbar.init(self.count, a.h, self.selection.first) orelse return .ignored;
+        const top = @min(bar.travel, m.y -| a.y -| offset);
+        if (top == bar.top) return .ignored;
+        const visible_row = @min(self.selection.index -| self.selection.first, a.h - 1);
+        self.selection.first = bar.firstAt(top);
+        self.selection.index = self.selection.first + visible_row;
+        self.stale_press = false;
+        self.rejected = false;
+        return .changed;
     }
 
     fn process(self: *Picker, ev: input.Event) Result {
@@ -188,9 +231,10 @@ pub const Picker = struct {
         }
         if (ev == .mouse) {
             const m = ev.mouse;
+            if (m.kind == .press) self.thumb_offset = null;
             if (self.query_pointer.handle(&self.editor, m)) return .changed;
             const a = self.painted.area;
-            if (m.kind != .press or m.x < a.x or m.y < a.y or m.x - a.x >= a.w or m.y - a.y >= a.h) return .ignored;
+            if (m.kind != .press or m.x < a.x or m.y < a.y or m.x - a.x >= a.w or m.y - a.y >= a.h) return self.handleScrollbar(m);
             const row = m.y - a.y;
             if (self.area.h == 0 or self.count != self.painted.count) {
                 // Only a press over a former item can imply an attempted
@@ -261,12 +305,19 @@ pub const Picker = struct {
         const pad: usize = if (row.w >= 4) 2 else 0;
         if (item.selected and pad > 0) row.put(0, 0, '>', item.style);
         const label = row.view(.{ .x = pad, .w = row.w - pad, .h = 1 });
+        self.paintLabel(label, item);
+    }
+
+    /// Draw the label after custom row decorations. At one column Enter
+    /// must wait if the first glyph does not fit on screen.
+    pub fn paintLabel(self: *Picker, label: core.Canvas, item: Row) void {
         // Prefer a complete wide glyph to a lone ellipsis. A single
         // column may fit an ASCII label but never half a wide glyph.
         if (label.w <= 2) {
             const shown = label.text(0, 0, item.label, item.style) != 0;
             if (!shown) label.put(0, 0, '↔', item.style);
-            if (label.w == 1 and item.selected) self.painted.confirmation = .{ .only = if (shown) item.index else null };
+            if (item.selected and (label.w == 1 or !shown))
+                self.painted.confirmation = .{ .only = if (shown) item.index else null };
         } else widgets.label(label, item.label, .left, item.style);
     }
 
@@ -284,11 +335,15 @@ pub const Picker = struct {
         if (self.rejected) {
             self.query_pointer = .{};
         } else self.query_pointer.painted(&self.editor, c, focused);
-        if (!focused and self.paste.active) self.paste.displaced = true;
+        if (!focused) {
+            self.thumb_offset = null;
+            if (self.paste.active) self.paste.displaced = true;
+        }
         self.recordRows(area);
     }
 
     fn recordRows(self: *Picker, area: core.Rect) void {
+        if (self.count != self.painted.count or !std.meta.eql(area, self.area)) self.thumb_offset = null;
         self.area = area;
         self.rows = area.h;
         self.selection.fit(self.count, area.h);
@@ -296,6 +351,13 @@ pub const Picker = struct {
         if (area.w == 0 or area.h == 0) {
             self.painted.confirmation = .{ .only = null };
         } else self.stale_press = false;
+    }
+
+    /// Paint and enable the track directly beside a beginRows area.
+    /// Pass the full list canvas, including the last column for the track.
+    pub fn drawScrollbar(self: *Picker, list: core.Canvas, theme: widgets.Theme) void {
+        self.painted.scrollbar = true;
+        widgets.scrollbar(list, self.count, self.selection.first, theme);
     }
 
     /// Keep the built-in query, selection, scroll and hit testing, and
@@ -343,7 +405,7 @@ pub const Picker = struct {
                 .style = style,
             });
         }
-        if (scroll) widgets.scrollbar(list, self.count, first, theme);
+        if (scroll) self.drawScrollbar(list, theme);
     }
 };
 

@@ -21,6 +21,10 @@ pub const CommandPalette = struct {
         shortcut: Text = "",
         /// A disabled command remains discoverable. Enter returns its reason.
         disabled: ?Text = null,
+
+        fn displayTitle(self: *const Command) Text {
+            return std.mem.trimLeft(u8, self.title, " ");
+        }
     };
 
     pub const Result = union(enum) {
@@ -130,6 +134,8 @@ pub const CommandPalette = struct {
             .chosen => |i| {
                 const cmd = self.commands[i];
                 if (cmd.disabled) |reason| return .{ .disabled = reason };
+                // A queued press or key can change rows before the next draw.
+                if (self.picker.painted.area.h != 0 and cmd.displayTitle().len == 0) return .ignored;
                 return .{ .chosen = cmd.id };
             },
         }
@@ -170,17 +176,20 @@ pub const CommandPalette = struct {
             const active = first + y == p.selection.index;
             const style = if (active) theme.selectionStyle(true) else if (cmd.disabled != null) muted else theme.normal();
             if (active) row.clear(style);
-            const pad: usize = if (width >= 4) 2 else 0;
+            // Give tiny titles both cells of a wide glyph before spending
+            // space on a marker. The reverse selection survives mono output.
+            const pad: usize = if (width >= 6) 2 else 0;
             if (pad != 0) {
                 if (active) row.put(0, 0, '>', style);
                 if (cmd.disabled != null) row.put(@intFromBool(active), 0, '!', style);
             }
             const shortcut = if (width >= 24) @min(width / 3, core.width(cmd.shortcut)) else 0;
             const gap: usize = @intFromBool(shortcut != 0);
-            widgets.label(row.view(.{ .x = pad, .w = width - pad - shortcut - gap, .h = 1 }), cmd.title, .left, style);
+            const label = row.view(.{ .x = pad, .w = width - pad - shortcut - gap, .h = 1 });
+            p.paintLabel(label, .{ .index = index, .label = cmd.displayTitle(), .selected = active, .style = style });
             if (shortcut != 0) widgets.label(row.view(.{ .x = width - shortcut, .w = shortcut, .h = 1 }), cmd.shortcut, .right, if (active) style else muted);
         }
-        if (scroll) widgets.scrollbar(list, p.count, first, theme);
+        if (scroll) p.drawScrollbar(list, theme);
     }
 };
 
@@ -328,4 +337,91 @@ test "replacing a palette selection of the same byte length refreshes the rankin
     try t.expect(paste(&p, "end") == .changed);
     try t.expectEqualStrings("Send", p.query());
     try t.expectEqual(1, p.handle(enter).chosen);
+}
+
+test "narrow commands draw a whole glyph or wait for a visible title" {
+    const t = std.testing;
+    var storage: CommandPalette.Storage(4, 16) = .{};
+    var p = try storage.init(&.{
+        .{ .id = 7, .title = "削除" },
+        .{ .id = 8, .title = "Open" },
+        .{ .id = 9, .title = "👩‍💻 Edit" },
+        .{ .id = 10, .title = " " },
+    });
+    var g = try core.Grid.init(t.allocator, 12, 6);
+    defer g.deinit();
+    const c = g.canvas().view(.{ .x = 2, .y = 1, .w = 8, .h = 4 });
+    try t.expectEqual(7, p.handle(enter).chosen);
+    for ([_]usize{ 2, 4 }) |h| {
+        for (0..9) |w| {
+            const view = c.view(.{ .w = w, .h = h });
+            p.draw(view, .{});
+            if (w < 2) {
+                try t.expect(p.handle(enter) == .ignored);
+                if (w == 1) try t.expectEqual('↔', view.get(0, 1).cp);
+            } else {
+                const x: usize = if (w >= 7) 2 else 0;
+                try t.expectEqual('削', view.get(x, 1).cp);
+                try t.expect(view.get(x, 1).style.attrs.reverse);
+                try t.expectEqual(0, view.get(x + 1, 1).cp);
+                if (w == 5) try t.expectEqual('除', view.get(2, 1).cp);
+                try t.expectEqual(7, p.handle(enter).chosen);
+            }
+        }
+    }
+    const tiny = c.view(.{ .w = 1, .h = 2 });
+    p.draw(tiny, .{});
+    const down = input.Event{ .key = .{ .code = .down } };
+    _ = p.handle(down);
+    try t.expect(p.handle(enter) == .ignored);
+    p.draw(tiny, .{});
+    try t.expectEqual('O', tiny.get(0, 1).cp);
+    try t.expectEqual(8, p.handle(enter).chosen);
+    _ = p.handle(down);
+    try t.expect(p.handle(enter) == .ignored);
+    p.draw(c.view(.{ .w = 2, .h = 2 }), .{});
+    try t.expectEqual(9, p.handle(enter).chosen);
+    _ = p.handle(down);
+    try t.expect(p.handle(enter) == .ignored);
+    p.draw(c, .{});
+    try t.expect(p.handle(enter) == .ignored);
+    try t.expect(p.handle(.{ .key = .{ .code = .escape } }) == .cancelled);
+}
+
+test "command scrollbar pages, wheels and drags without choosing or hitting the footer" {
+    const t = std.testing;
+    var storage: CommandPalette.Storage(12, 16) = .{};
+    const commands = [_]CommandPalette.Command{.{ .id = 7, .title = "Open" }} ** 12;
+    var p = try storage.init(&commands);
+    var g = try core.Grid.init(t.allocator, 24, 10);
+    defer g.deinit();
+    const c = g.canvas().view(.{ .x = 2, .y = 1, .w = 16, .h = 6 });
+    p.draw(c, .{});
+    const wheel = input.Event{ .mouse = .{ .x = 17, .y = 3, .kind = .press, .button = .wheel_down } };
+    try t.expect(p.handle(wheel) == .changed);
+    try t.expectEqual(3, p.picker.selected().?);
+    var click = input.Event{ .mouse = .{ .x = 17, .y = 6, .kind = .press, .button = .left } };
+    try t.expect(p.handle(click) == .ignored);
+    click.mouse.y = 5;
+    try t.expect(p.handle(click) == .changed);
+    try t.expectEqual(7, p.picker.selected().?);
+    p.draw(c, .{});
+    click.mouse.y = 2;
+    try t.expect(p.handle(click) == .changed);
+    try t.expectEqual(3, p.picker.selected().?);
+    p.draw(c, .{});
+    click.mouse.y = 3;
+    try t.expectEqual('┃', c.get(15, 2).cp);
+    try t.expect(p.handle(click) == .changed);
+    p.draw(c, .{});
+    const drag = input.Event{ .mouse = .{ .x = 0, .y = 9, .kind = .move, .button = .left } };
+    try t.expect(p.handle(drag) == .changed);
+    try t.expectEqual(8, p.picker.selected().?);
+    try t.expect(p.handle(.{ .mouse = .{ .x = 0, .y = 0, .kind = .release, .button = .none } }) == .changed);
+    try t.expectEqual(0, p.picker.selected().?);
+    try t.expect(p.handle(drag) == .ignored);
+    try t.expect(paste(&p, "op") == .changed);
+    try t.expect(p.handle(wheel) == .ignored and p.handle(click) == .ignored);
+    try t.expectEqual(0, p.picker.selected().?);
+    try t.expectEqual(7, p.handle(enter).chosen);
 }

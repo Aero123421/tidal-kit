@@ -13,7 +13,7 @@ From the repository root with Zig 0.14.1, run `zig build commands`. For a reprod
 
 ## Register commands
 
-Give each action a unique, stable `usize` ID. Duplicate titles are allowed. The ID can come from `@intFromEnum` on an application enum. Shortcut text is a display hint. Register the corresponding keys in the host.
+Give each action a nonblank title and a unique, stable `usize` ID. The palette skips leading spaces when displaying a title. Duplicate titles are allowed. The ID can come from `@intFromEnum` on an application enum. Shortcut text is a display hint. Register the corresponding keys in the host.
 
 ```zig
 const Palette = ui.CommandPalette;
@@ -43,7 +43,9 @@ Call `palette.reset()` when opening. Route events to `palette.handle(ev)` while 
 
 Draw the dashboard first, then call `palette.draw(body, theme)` on a clipped canvas. Use `ui.widgets.panel` for a border or pass a small canvas directly. The first line is the query. Three lines allow a query, a result and a footer with a disabled reason or keyboard help. Shortcut hints disappear below 24 available result columns. A one-line view has room only for the query. Use `palette.selected()` for a preview, `palette.query()` for the current borrowed text and `palette.count()` for the number of matches.
 
-Up, Down, Page Up and Page Down move the result selection. The wheel moves three entries. A left press on a result selects that row. Only Enter can yield `.chosen`.
+When space is tight, the palette drops the selection marker and keeps the highlight in reverse video. Two columns can show a whole wide glyph. If even the first glyph cannot fit, `↔` asks for more space and Enter waits for a visible result. In a single result column, repaint after moving or filtering before confirming. Before the first draw, keyboard-only callers can still submit a selection.
+
+Up, Down, Page Up and Page Down move the result selection. The wheel moves three entries over the results or scrollbar. Click above or below the thumb to page, or drag the thumb to keep the highlighted row in the same position in the window. A left press on a result selects that row. Only Enter can yield `.chosen`.
 
 Home and End move the query cursor. Use Ctrl or Alt with ← or → to move by word. Shift extends the selection. Enable `.terminal.mouse` and forward absolute pointer events through release to edit the query by dragging. A drag that starts on the query stays there even if it ends on a result. Only an edit changes the ranking.
 

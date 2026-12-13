@@ -181,3 +181,37 @@ test "multi picker bit packing, short output and empty storage" {
         }
     }
 }
+
+test "scrollbar tracks the thumb without checking rows and cancels on keyboard, blur or resize" {
+    var storage = Fixture{};
+    var m = try storage.init(&labels);
+    var g = try core.Grid.init(t.allocator, 48, 12);
+    defer g.deinit();
+    const c = g.canvas().view(.{ .x = 3, .y = 2, .w = 40, .h = 6 });
+    m.draw(c, .{});
+    const thumb = click(42, 4, true); // second cell of a two-row thumb
+    const slide = input.Event{ .mouse = .{ .x = 7, .y = 5, .button = .left, .kind = .move } };
+    try t.expectEqual(R.changed, m.handle(thumb));
+    try t.expectEqual(R.changed, m.handle(slide));
+    try t.expectEqual(1, m.picker.selected().?);
+    m.draw(c, .{});
+    const end = input.Event{ .mouse = .{ .x = 0, .y = 8, .button = .none, .kind = .release } };
+    try t.expectEqual(R.changed, m.handle(end));
+    try t.expectEqual(2, m.picker.selected().?);
+    try t.expectEqual(R.ignored, m.handle(slide));
+    try verify(&m, &.{}, 0);
+
+    m.reset();
+    m.draw(c, .{});
+    _ = m.handle(thumb);
+    _ = m.handle(.{ .focus = false });
+    try t.expectEqual(R.ignored, m.handle(end));
+    _ = m.handle(thumb);
+    m.draw(c.view(.{ .w = 20, .h = 6 }), .{});
+    try t.expectEqual(R.ignored, m.handle(end));
+    m.draw(c, .{});
+    _ = m.handle(thumb);
+    _ = m.handle(key(.f2));
+    try t.expectEqual(R.ignored, m.handle(end));
+    try verify(&m, &.{0}, 1);
+}

@@ -184,6 +184,7 @@ pub fn handle(self: *MultiPicker, ev: input.Event) Result {
         const accept = plain and k.code == .enter;
         if (toggle or accept or k.isCtrl('t')) {
             p.query_pointer.cancel();
+            p.thumb_offset = null;
             if (p.paste.active or p.rejected) {
                 p.rejected = true;
                 return .rejected;
@@ -295,9 +296,7 @@ fn paint(self: *MultiPicker, c: core.Canvas, row: Picker.Row, theme: widgets.The
     const check_style: core.Style = if (row.selected) row.style else .{ .fg = if (on) theme.accent else theme.muted, .bg = theme.bg, .attrs = .{ .bold = on } };
     _ = c.text(if (full) 2 else 1, 0, if (full) (if (on) "[x]" else "[ ]") else (if (on) "x" else " "), check_style);
     const label = c.view(.{ .x = pad, .w = c.w -| pad, .h = 1 });
-    if (label.w <= 2) {
-        if (label.text(0, 0, row.label, row.style) == 0) label.put(0, 0, '↔', row.style);
-    } else widgets.label(label, row.label, .left, row.style);
+    self.picker.paintLabel(label, row);
 }
 
 test {
