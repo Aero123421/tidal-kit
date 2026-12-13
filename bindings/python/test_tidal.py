@@ -544,6 +544,76 @@ class TestCells(unittest.TestCase):
 
 
 class TestApp(unittest.TestCase):
+    def test_async_callbacks_fail_before_open(self):
+        import asyncio
+
+        async def accidental(value):
+            pass
+
+        async def source():
+            self.fail("Stream must not start before terminal entry")
+            yield 1
+
+        def ignore(value):
+            pass
+
+        with self.assertRaisesRegex(TypeError, "on_event must be synchronous"):
+            TestScreen(4, 1, ignore, accidental)
+        with patch("tidal._app_api") as bind:
+            for name, factory, updates in (
+                    ("factory", accidental, None),
+                    ("draw", lambda stack: tidal.AsyncUI(accidental, ignore), None),
+                    ("on_event", lambda stack: tidal.AsyncUI(ignore, accidental), None),
+                    ("on_update", lambda stack: tidal.AsyncUI(ignore, ignore, accidental), source()),
+                    ("on_update", lambda stack: tidal.AsyncUI(ignore, ignore), source()),
+                    ("on_tick", lambda stack: tidal.AsyncUI(ignore, ignore, on_tick=accidental), None)):
+                with self.subTest(name=name), self.assertRaisesRegex(TypeError, name):
+                    asyncio.run(tidal.run_async(factory, updates))
+            with self.assertRaisesRegex(ValueError, "handle_signals"):
+                asyncio.run(tidal.run_async(ignore, handle_signals=True))
+            with self.assertRaisesRegex(TypeError, "async iterable"):
+                asyncio.run(tidal.run_async(ignore, [1]))
+            with self.assertRaisesRegex(TypeError, "AsyncUI"):
+                asyncio.run(tidal.run_async(ignore))
+            with self.assertRaisesRegex(RuntimeError, "StopIteration"):
+                asyncio.run(tidal.run_async(lambda stack: next(iter(()))))
+            bind.assert_not_called()
+            with App() as app, self.assertRaisesRegex(TypeError, "draw must be synchronous"):
+                app.run(accidental, ignore)
+
+    def test_async_startup_cancel_and_failure(self):
+        import asyncio
+        import threading
+
+        async def check(fail):
+            loop = asyncio.get_running_loop()
+            started, release = asyncio.Event(), threading.Event()
+            closed = []
+
+            def build(stack):
+                stack.callback(closed.append, threading.current_thread())
+                loop.call_soon_threadsafe(started.set)
+                self.assertTrue(release.wait(5))
+                if fail:
+                    raise LookupError("startup")
+                return tidal.AsyncUI(lambda ui: None, lambda event: None)
+
+            task = asyncio.create_task(tidal.run_async(build))
+            await started.wait()
+            task.cancel()
+            await asyncio.sleep(0)
+            self.assertFalse(task.done())
+            release.set()
+            with self.assertRaises(LookupError if fail else asyncio.CancelledError):
+                await task
+            self.assertEqual(len(closed), 1)
+            self.assertFalse(closed[0].is_alive())
+
+        with patch("tidal._app_api") as bind:
+            for fail in (False, True):
+                asyncio.run(check(fail))
+            bind.assert_not_called()
+
     def test_ctrl_c_input(self):
         ctrl_c = KeyEvent("char", "c", ctrl=True)
         seen = []

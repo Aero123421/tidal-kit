@@ -5,6 +5,7 @@ path explicitly. Keep each surface on its creating thread. Consume render()
 bytes in your own output loop, or use App to manage a terminal session.
 """
 import ctypes as C
+import inspect
 import math
 import os
 import struct
@@ -20,13 +21,14 @@ from functools import lru_cache
 from itertools import count, islice
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Callable, ClassVar, ContextManager, Iterable, Iterator, Literal, NamedTuple, Optional, Sequence, Union
+from typing import (AsyncIterable, Callable, ClassVar, ContextManager, Generic, Iterable, Iterator,
+                    Literal, NamedTuple, Optional, Sequence, TypeVar, Union)
 
 __version__ = "2.0.0"
 __all__ = ["Tidal", "Cell", "Attr", "Mode", "Batch", "Decoder",
            "color_scale", "contrast_ratio", "ink", "wrapped_height",
            "KeyEvent", "MouseEvent", "MousePixel", "FocusEvent", "PasteEvent",
-           "PixelSurface", "ImageViewport", "Sampling", "PngError", "PngStatus", "App", "Action",
+           "PixelSurface", "ImageViewport", "Sampling", "PngError", "PngStatus", "App", "Action", "AsyncUI", "run_async",
            "VectorPath", "PathCommand", "Transform", "FillRule",
            "Document", "DocumentRange", "DocumentRow", "DocumentPosition", "DocumentHit", "DocumentSpan",
            "TracePlot", "PixelTrace", "SampleRange", "Brush", "BrushResult",
@@ -1610,6 +1612,23 @@ class Action(Enum):
     QUIT = 2
 
 
+def _sync_callback(name, callback):
+    if not callable(callback):
+        raise TypeError(f"Expected callable {name}")
+    for fn in (callback, getattr(callback, "__call__", None)):
+        if inspect.iscoroutinefunction(fn) or inspect.isasyncgenfunction(fn):
+            raise TypeError(f"{name} must be synchronous. Use run_async for async data sources")
+
+
+def _callbacks(draw, on_event, on_tick, on_wake=None):
+    _sync_callback("draw", draw)
+    _sync_callback("on_event", on_event)
+    if on_tick is not None:
+        _sync_callback("on_tick", on_tick)
+    if on_wake is not None:
+        _sync_callback("on_wake", on_wake)
+
+
 def _action(value):
     if value is None:
         return Action.IGNORE
@@ -1857,6 +1876,13 @@ class App:
             if self._ready:
                 self._notify_locked()
 
+    def _validate(self, draw, on_event, on_tick, on_wake=None):
+        _callbacks(draw, on_event, on_tick, on_wake)
+        if self._tick_ms and on_tick is None:
+            raise TypeError("A positive tick_ms requires an on_tick callback")
+        if not self._tick_ms and on_tick is not None:
+            raise ValueError("Set tick_ms to enable on_tick")
+
     def run(self, draw, on_event, *, on_tick=None, on_wake=None):
         """Run until QUIT, stop(), EOF, a handled exit signal or (by default) Ctrl+C.
 
@@ -1868,14 +1894,7 @@ class App:
             raise RuntimeError("Use run() on the thread that entered the App context")
         if self._started:
             raise RuntimeError("Call run() only once per App")
-        if not callable(draw) or not callable(on_event):
-            raise TypeError("Expected draw and on_event callbacks")
-        if self._tick_ms and not callable(on_tick):
-            raise TypeError("A positive tick_ms requires an on_tick callback")
-        if not self._tick_ms and on_tick is not None:
-            raise ValueError("Set tick_ms to enable on_tick")
-        if on_wake is not None and not callable(on_wake):
-            raise TypeError("Expected a callable on_wake")
+        self._validate(draw, on_event, on_tick, on_wake)
         self._started = self._running = True
         try:
             self._loop(draw, on_event, on_tick, on_wake)
@@ -1937,6 +1956,128 @@ class App:
             if action is Action.QUIT:
                 return
             redraw = int(action is Action.REDRAW)
+
+
+_Update = TypeVar("_Update")
+
+
+@dataclass(frozen=True)
+class AsyncUI(Generic[_Update]):
+    """Synchronous callbacks created on the UI thread by run_async."""
+    draw: Callable[[Tidal], None]
+    on_event: Callable[[Union[KeyEvent, MouseEvent, PasteEvent, FocusEvent]], Optional[Action]]
+    on_update: Optional[Callable[[_Update], Optional[Action]]] = None
+    on_tick: Optional[Callable[[], Optional[Action]]] = None
+
+
+async def run_async(factory: Callable[[ExitStack], AsyncUI[_Update]],
+                    updates: Optional[AsyncIterable[_Update]] = None, **options) -> None:
+    """Run a terminal on a dedicated thread. Pass App options as keywords.
+
+    factory(resources) returns AsyncUI. Use resources.enter_context for widgets.
+    An optional async iterable runs on the caller loop after terminal startup.
+    Each item waits for on_update to return before requesting the next one.
+    Exhaustion leaves the UI interactive. Exit closes the iterator if possible.
+    Cancellation waits for callbacks, terminal restoration and producer cleanup.
+    """
+    import asyncio
+    from collections import deque
+    from concurrent.futures import ThreadPoolExecutor
+
+    _sync_callback("factory", factory)
+    app = App(**options)
+    if app._signals is not None:
+        raise ValueError("Leave handle_signals off with run_async")
+    if updates is not None and not hasattr(updates, "__aiter__"):
+        raise TypeError("Expected an async iterable of updates")
+    loop = asyncio.get_running_loop()
+    ready, received = asyncio.Event(), asyncio.Event()
+    pending = deque()  # A single outstanding item, including None.
+
+    def terminal():
+        try:
+            run_session()
+        except StopIteration as exc:
+            # asyncio Futures cannot transport StopIteration.
+            raise RuntimeError("A UI callback raised StopIteration") from exc
+
+    def run_session():
+        with ExitStack() as resources:
+            ui = factory(resources)
+            if not isinstance(ui, AsyncUI):
+                raise TypeError("factory must return AsyncUI")
+            app._validate(ui.draw, ui.on_event, ui.on_tick)
+            if updates is not None or ui.on_update is not None:
+                _sync_callback("on_update", ui.on_update)
+                if updates is None:
+                    raise ValueError("Supply updates with on_update")
+
+            def receive():
+                if pending:
+                    action = _action(ui.on_update(pending.popleft()))
+                    if action is not Action.QUIT:
+                        loop.call_soon_threadsafe(received.set)
+                    return action
+
+            if not app._stopped:
+                with app:
+                    loop.call_soon_threadsafe(ready.set)
+                    app.run(ui.draw, ui.on_event, on_tick=ui.on_tick, on_wake=receive)
+
+    async def publish():
+        await ready.wait()
+        iterator = updates.__aiter__()
+        try:
+            while True:
+                try:
+                    item = await iterator.__anext__()
+                except StopAsyncIteration:
+                    return
+                received.clear()
+                pending.append(item)
+                if not app.notify():
+                    return
+                await received.wait()
+        finally:
+            if hasattr(iterator, "aclose"):
+                await iterator.aclose()
+
+    # A dedicated worker leaves the default executor available for async I/O.
+    # Never cancel its future. Only App.stop can wake the native terminal.
+    with ThreadPoolExecutor(max_workers=1, thread_name_prefix="tidal") as pool:
+        owner = loop.run_in_executor(pool, terminal)
+        producer = cancelled = None
+        tasks = (owner,)
+        try:
+            if updates is not None:
+                producer = asyncio.create_task(publish())
+                tasks = (owner, producer)
+            await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+            if producer and producer.done():
+                if producer.cancelled():
+                    raise asyncio.CancelledError
+                if producer.exception() is None:
+                    await asyncio.wait((owner,))
+        except asyncio.CancelledError as exc:
+            cancelled = exc
+        finally:
+            if producer:
+                producer.cancel()
+            try:
+                app.stop()
+            finally:
+                # A second cancel must not detach a still-running terminal.
+                finished = asyncio.gather(*tasks, return_exceptions=True)
+                while not finished.done():
+                    try:
+                        await asyncio.shield(finished)
+                    except asyncio.CancelledError as exc:
+                        cancelled = exc
+        owner.result()
+        if producer and not producer.cancelled():
+            producer.result()
+        if cancelled is not None:
+            raise cancelled
 
 
 # Native controls share the same absolute cell geometry and event format.
@@ -3557,11 +3698,7 @@ class TestScreen:
 
     def __init__(self, width, height, draw, on_event, *, on_tick=None, on_wake=None,
                  mode=Mode.RGB, max_paste_bytes=65536, quit_on_ctrl_c: bool = True, library=None):
-        if (not callable(draw) or not callable(on_event)
-                or (on_tick is not None and not callable(on_tick))):
-            raise TypeError("Expected callable draw, on_event and optional on_tick")
-        if on_wake is not None and not callable(on_wake):
-            raise TypeError("Expected a callable on_wake")
+        _callbacks(draw, on_event, on_tick, on_wake)
         self._quit_on_ctrl_c = _flag(quit_on_ctrl_c)
         self._draw, self._event, self._tick, self._wake = draw, on_event, on_tick, on_wake
         self._decoder = Decoder(max_paste_bytes=max_paste_bytes, library=library)

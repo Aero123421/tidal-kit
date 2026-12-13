@@ -521,6 +521,93 @@ task.result()
         self.assertEqual(self.proc.wait(timeout=TIMEOUT), 0)
         self.assertEqual(termios.tcgetattr(self.slave), self.before)
 
+    def test_async_delivery_and_owner(self):
+        self.start_python("-c", """
+import asyncio, termios, threading
+from tidal import Action, AsyncUI, Field, run_async
+before = termios.tcgetattr(0)
+main = threading.current_thread()
+seen, closed = [], []
+def build(resources):
+    owner = threading.current_thread()
+    assert owner is not main
+    field = resources.enter_context(Field("starting"))
+    def cleanup():
+        assert threading.current_thread() is owner
+        closed.append("owner")
+    resources.callback(cleanup)
+    def draw(ui):
+        field.draw(ui)
+    def update(value):
+        assert threading.current_thread() is owner
+        seen.append(value)
+        field.text = str(value)
+        if value == 24:
+            return Action.QUIT
+    return AsyncUI(draw, lambda event: None, on_update=update)
+async def source():
+    try:
+        assert threading.current_thread() is main
+        assert termios.tcgetattr(0) != before
+        yield None
+        for i in range(25):
+            assert seen == [None] + list(range(i))
+            yield i
+        raise AssertionError("read past QUIT")
+    finally:
+        await asyncio.sleep(0)
+        closed.append("source")
+asyncio.run(run_async(build, source()))
+assert seen == [None] + list(range(25))
+assert sorted(closed) == ["owner", "source"]
+assert termios.tcgetattr(0) == before
+print("Ordered updates complete")
+""")
+        self.expect("Ordered updates complete")
+        self.assertEqual(self.proc.wait(timeout=TIMEOUT), 0)
+
+    def test_async_repeated_cancel_during_callback(self):
+        self.start_python("-c", """
+import asyncio, termios, threading
+from tidal import Action, AsyncUI, run_async
+before = termios.tcgetattr(0)
+async def check(fail):
+    loop = asyncio.get_running_loop()
+    busy = asyncio.Event()
+    release = threading.Event()
+    def update(item):
+        loop.call_soon_threadsafe(busy.set)
+        assert release.wait(5)
+        if fail:
+            raise LookupError("ui failed")
+        return Action.REDRAW
+    def build(resources):
+        return AsyncUI(lambda ui: None, lambda event: None, update)
+    async def source():
+        yield "one"
+    task = asyncio.create_task(run_async(build, source()))
+    await busy.wait()
+    for _ in range(2):
+        task.cancel()
+        await asyncio.sleep(0)
+        assert not task.done()
+    release.set()
+    try:
+        await task
+    except LookupError:
+        assert fail
+    except asyncio.CancelledError:
+        assert not fail
+    else:
+        raise AssertionError("missing cancellation or callback error")
+    assert termios.tcgetattr(0) == before
+for fail in (True, False):
+    asyncio.run(check(fail))
+print("Restored after cancellation")
+""")
+        self.expect("Restored after cancellation")
+        self.assertEqual(self.proc.wait(timeout=TIMEOUT), 0)
+
     def test_async_cleanup(self):
         self.start_python("-c", """
 import asyncio, termios

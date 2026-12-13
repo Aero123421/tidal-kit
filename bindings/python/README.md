@@ -174,9 +174,13 @@ Start producers **after entering** `with app:`. Only `app.notify()` and `app.sto
 - `True` means the wake was signalled. Exit can still win. `False` means the session has yet to open, was stopped or has finished running. A native notification failure raises `OSError`. Receiving a wake without `on_wake` raises `RuntimeError`.
 - Cancel producers, release blocked queue writers and join workers on every exit path. Use a fresh `App` for each session.
 
-**Using asyncio.** Run `python3 bindings/python/async_dashboard.py` from the checkout. Press **q** or **Esc** to quit. A pipe gets one disk reading. The [dashboard](async_dashboard.py) takes an async iterable of strings and keeps only the latest progress value. Use a queue instead for results you must retain.
+### Use an asyncio data source
 
-`App.run` blocks its thread. The example puts the **entire** `with app:` block in one dedicated worker, leaving the main asyncio loop and its default executor available for I/O. After opening the terminal, the worker signals readiness with `loop.call_soon_threadsafe(ready.set)`. If startup fails the waiting producer is cancelled. On cancellation or a producer failure the example calls `app.stop()` and awaits terminal restoration before propagating the exception. Cancelling an executor future alone cannot stop its running thread.
+Run `python3 bindings/python/async_dashboard.py` in a terminal. Press **q** or **Esc** to quit. A pipe gets one disk reading. The [dashboard](async_dashboard.py) calls `await run_async(build, readings)` from its asyncio loop.
+
+- `build(resources)` runs on a dedicated UI thread before terminal entry. Create widgets there with `field = resources.enter_context(Field())`. The supplied `ExitStack` closes them on that thread even if startup fails. Return `AsyncUI(draw, on_event, on_update=receive)`. All callbacks are synchronous. Pass `App` options to `run_async`, pairing `tick_ms` with `AsyncUI(..., on_tick=tick)`. Leave `handle_signals` off.
+- After entry, the caller loop pulls one item from the async iterable and waits for `receive(item)` to return before requesting another. Send immutable values. The callback returns an action like `on_event`. Updates arrive in order, even when unfocused. Paints can coalesce. Exhaustion leaves the UI interactive. Omit both the iterable and `on_update` for a keyboard-only session.
+- Exit may discard a pending update. It cancels the producer and awaits the iterator’s `aclose()` if available. Cancelling the task wakes the terminal and waits for restoration before raising `CancelledError`. Startup, callback and source errors propagate after cleanup and take precedence over cancellation. Keep callbacks short and the source cancellation-friendly. A blocked output stream can delay exit.
 
 ### Track hover and subcell positions
 
