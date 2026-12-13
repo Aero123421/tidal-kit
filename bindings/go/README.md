@@ -229,6 +229,21 @@ When present, `MouseEvent` receives each mouse event **instead of** `Event`, inc
 - The app loop reads `MouseOptions` once. Mouse tracking requires a full screen. Nonzero settings without `Options.Mouse`, or a pixel request without `MouseEvent`, return `ErrRange`. Omit the optional methods to keep the default behavior.
 - For headless tests, `TestScreen.DispatchMouse(e, sample)` accepts a pixel sample inside the specified cell. Use `Dispatch(e)` or `Feed` to exercise cell fallback.
 
+## Add a slider
+
+Initialize a model field once with `gain, err := tidal.NewSlider(100, 25)`.
+Check the error and keep the slider between frames. In `Draw`, call
+`result, err := gain.Draw(s, track, tidal.SplitColumns, focused, theme)`.
+`SplitRows` puts the maximum at the top. For custom painting, use
+`gain.Sync(track, axis)` and draw at `gain.Fraction()`.
+
+Pass focused keys to `gain.Handle(e)` and mouse events to
+`gain.Handle(e, p)`. While `gain.Dragging()`, forward moves and releases
+even outside the track. Redraw on `SliderPreview`, `SliderChanged` or
+`SliderCancelled`. Save `gain.Value()` on `SliderChanged`. A resized track
+can return `SliderCancelled` from `Draw` itself, restoring the pre-drag value.
+Call `gain.Cancel()` on focus transfer.
+
 ## Resize two panes
 
 Keep a [Split](split.go) on your app model. Its zero value works immediately, copies are independent and there is no `Close`. Call `Layout` in every `Draw`. This example gives the list 40% of the usable width. Below 21 columns only the preview remains visible.
@@ -740,6 +755,15 @@ func drawMarker(s *tidal.Surface, p *tidal.PixelSurface, area tidal.Rect) error 
 ```
 
 The [tide chart](cmd/pixels/main.go) measures just the space between its cell labels. It scales the curves and marker to the pane and keeps standalone PNG and Kitty exports at 640×240.
+
+For pointer input, keep a `tidal.PaneMap{Area: visible, Width: m.RasterWidth,
+Height: m.RasterHeight}` for the last drawn frame. Use the clipped cell
+rectangle and the raster size you actually stretched over it. In
+`MouseEvent`, `x, y, hit := pane.Pointer(e, p)` gives local pixel coordinates.
+Without a pixel sample, `pane.Pointer(e)` uses the center of the cell.
+During a captured drag, `pane.PointerMode(e, tidal.MapClamp, p)` stays inside
+the raster. For a zoomed image, pass the result to `view.PixelAt(x, y)`
+to identify a source pixel.
 
 ### Enable the optional RGB renderer
 

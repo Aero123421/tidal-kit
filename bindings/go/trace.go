@@ -288,22 +288,14 @@ func (b *Brush) Cancel() BrushResult {
 // Left, Right, Home, End and page keys navigate. Shift extends the selection.
 // Redraw for every result except BrushIgnored.
 func (b *Brush) Handle(e Event, pixels ...MousePixels) (BrushResult, error) {
-	if b == nil || len(pixels) > 1 {
+	if b == nil {
 		return BrushIgnored, ErrRange
 	}
-	raw, err := encodeEvent(e)
+	input, err := encodePointerEvent(e, pixels)
 	if err != nil {
 		return BrushIgnored, err
 	}
-	input := C.go_brush_input{words: raw}
-	if len(pixels) == 1 && pixels[0] != (MousePixels{}) {
-		p := pixels[0]
-		if e.Kind != Mouse || !p.Available() || !valid(p.X, p.Y, p.CellWidth, p.CellHeight) {
-			return BrushIgnored, ErrRange
-		}
-		input.pixel = [4]C.uint32_t{C.uint32_t(p.X), C.uint32_t(p.Y), C.uint32_t(p.CellWidth), C.uint32_t(p.CellHeight)}
-	}
-	r := C.go_brush_handle(b.state, input, 0)
+	r := C.go_brush_handle(b.state, C.go_brush_input{words: input.words, pixel: input.pixel}, 0)
 	if r.status > C.TIDAL_BRUSH_CANCELLED {
 		return BrushIgnored, ErrRange
 	}
