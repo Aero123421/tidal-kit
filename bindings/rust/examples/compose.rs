@@ -36,29 +36,43 @@ impl App for Compose {
             if key == Key::Escape {
                 return Action::Quit;
             }
+            if self.rejected && key == Key::Function(2) && mods == Default::default() {
+                self.rejected = false;
+                return Action::Redraw;
+            }
             if key == Key::Character('s') && mods.ctrl && !mods.alt && !mods.shift {
+                if self.rejected {
+                    return Action::Ignore;
+                }
                 self.output = Some(self.editor.text());
                 return Action::Quit;
             }
         }
         match self.editor.handle(event) {
-            Ok(EditResult::Ignored) => Action::Ignore,
-            Ok(change) => {
-                self.rejected = change == EditResult::Rejected;
-                Action::Redraw
-            }
+            Ok(EditResult::Ignored) => return Action::Ignore,
+            Ok(EditResult::Moved) => {}
+            Ok(EditResult::Edited) => self.rejected = false,
+            Ok(EditResult::Rejected) => self.rejected = true,
             Err(error) => {
                 self.output = Some(Err(error));
-                Action::Quit
+                return Action::Quit;
             }
         }
+        Action::Redraw
     }
 
     fn draw(&mut self, ui: &mut Tidal) -> Result<()> {
         let theme = Theme::HIGH_CONTRAST_DARK;
         ui.clear(theme.bg);
         let [body, footer] = ui.rows(ui.area(), 0, [Flex(1), Fixed(1)])?;
-        let inner = ui.titled_panel(body, "Compose", theme)?;
+        if ui.height() == 1 && !self.rejected {
+            return self.editor.draw(ui, footer, self.focused, theme);
+        }
+        let inner = if body.h >= 3 && body.w >= 5 {
+            ui.titled_panel(body, "Compose", theme)?
+        } else {
+            body
+        };
         self.editor.draw(ui, inner, self.focused, theme)?;
         let help = footer_hint(footer.w, self.rejected);
         ui.label(footer, help, Align::Center, theme)
@@ -69,10 +83,12 @@ fn footer_hint(width: u32, rejected: bool) -> &'static str {
     // These labels are ASCII, so each byte takes one cell.
     let hints: &[&str] = if rejected {
         &[
-            "Input rejected   Plain UTF-8 up to 64 KiB",
-            "Input rejected  64 KiB max",
-            "Input rejected",
-            "Rejected",
+            "Input rejected   UTF-8, 64 KiB max   Edit or F2 Keep",
+            "Input rejected  64 KiB max  F2 Keep",
+            "Input rejected  F2 Keep",
+            "Input rejected  F2",
+            "Rejected F2",
+            "Err F2",
         ]
     } else {
         &[
@@ -87,7 +103,7 @@ fn footer_hint(width: u32, rejected: bool) -> &'static str {
         .iter()
         .copied()
         .find(|hint| hint.len() <= width as usize)
-        .unwrap_or(if rejected { "Error" } else { "Esc" })
+        .unwrap_or(if rejected { "Err" } else { "Esc" })
 }
 
 fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
@@ -120,6 +136,37 @@ fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rejected_input_requires_edit_or_explicit_keep() -> Result<()> {
+        for (recovery, expected) in [
+            (&b"\x1bOQ"[..], Some("abc")),
+            (&b"!"[..], Some("abc!")),
+            (&b"\x1b"[..], None),
+        ] {
+            let mut app = Compose::new()?;
+            let mut screen = TestScreen::new(&mut app, 60, 6, Options::default())?;
+            screen.feed(b"abc");
+            screen.paste(b"bad\x00");
+            screen.feed(b"\x13\x1b[D\x1b[C\x13");
+            screen.paste(b"");
+            screen.resize(12, 1)?;
+            screen.step(Duration::ZERO)?;
+            assert!(screen.snapshot()?.contains("Rejected F2"));
+            assert!(!screen.finished());
+            screen.feed(recovery);
+            screen.timeout();
+            if let Some(text) = expected {
+                screen.step(Duration::ZERO)?;
+                assert!(!screen.finished());
+                assert!(screen.snapshot()?.contains(text));
+                screen.feed(b"\x13");
+            }
+            assert!(screen.finished());
+            assert_eq!(app.output.transpose()?.as_deref(), expected);
+        }
+        Ok(())
+    }
 
     #[test]
     fn submit_or_cancel_only_on_keys() -> Result<()> {

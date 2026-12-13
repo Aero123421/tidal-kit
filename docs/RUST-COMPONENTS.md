@@ -180,7 +180,7 @@ cargo run --locked --offline --features static --example compose -- --snapshot
 cargo run --locked --offline --features static --example compose | wc -c
 ```
 
-Compose starts empty. Enter inserts a newline. Ctrl+S closes the session and writes the exact UTF-8 bytes to stdout. Esc and Ctrl+C write nothing. The pipeline counts the submitted bytes, including newlines.
+Compose starts empty. Enter inserts a newline. Ctrl+S closes the session and writes the exact UTF-8 bytes to stdout. Esc and Ctrl+C write nothing. The pipeline counts the submitted bytes, including newlines. If an edit or paste is rejected, Ctrl+S stays blocked until you edit the draft or press F2 to keep the previous text. F2 leaves the editor open.
 
 Use `TextArea::new("", 65_536)?` for a 64 KiB editor. Route events, including every paste byte, through `handle`, which returns `Result<EditResult>`. Handle errors in your app. Redraw on `EditResult::Moved` or `Edited` and show feedback on `Rejected`. Pass the current focus and rectangle to `draw`. Read `state()?.column` in terminal cells and slice `text()?` with `state()?.selection` in bytes. `insert` replaces that selection and `set` resets history. See [TextArea](TEXTAREA.md) for editing keys and limits.
 
