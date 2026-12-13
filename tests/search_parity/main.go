@@ -43,6 +43,21 @@ func main() {
 		if n != len(hits) || n > 0 && first[0] != hits[0] {
 			panic("bad bounded results")
 		}
+		for start, before := 0, 0; start <= len(labels); start++ {
+			for before < len(hits) && hits[before] < uint32(start) {
+				before++
+			}
+			suffix, err := index.FilterFrom(q, start, nil)
+			check(err)
+			if len(suffix) != len(hits)-before {
+				panic("wrong suffix length")
+			}
+			for j, id := range suffix {
+				if id != hits[before+j] {
+					panic("wrong suffix IDs")
+				}
+			}
+		}
 		for _, row := range hits {
 			start, end, ok, err := ui.Find(labels[row], q)
 			check(err)

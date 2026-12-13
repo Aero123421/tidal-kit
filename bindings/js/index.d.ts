@@ -586,11 +586,12 @@ export declare class FilterIndex {
   clear(): void;
   /** Search a packed row without re-encoding it. Returns UTF-8 byte offsets. */
   find(row: number, query: string | Uint8Array): MatchRange | null;
-  /** Return an independent array of matching row indices in input order. */
-  filter(query: string | Uint8Array): Uint32Array;
+  /** Return original matching row indices in input order, starting at first
+   * (inclusive, default 0). Pass the pre-append length for a stable query. */
+  filter(query: string | Uint8Array, first?: number): Uint32Array;
   /** Fill as many matches as fit. Returns the total even when output is short.
-   * The unused suffix is untouched. */
-  filterInto(query: string | Uint8Array, output: Uint32Array): number;
+   * Search only [first, length). The unused suffix of output is untouched. */
+  filterInto(query: string | Uint8Array, output: Uint32Array, first?: number): number;
   /** Drop the private Wasm instance and storage. Safe to call twice. */
   destroy(): void;
 }

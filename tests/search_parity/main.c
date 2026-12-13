@@ -20,6 +20,14 @@ int main(void) {
         assert(total <= count);
         assert(tidal_filter(labels, sizeof labels, labels_at, count, q, n, first, 1) == total);
         assert(first[0] == (total ? hits[0] : 99) && first[1] == 99);
+        for (uint32_t start = 0; start <= count; ++start) {
+            uint32_t suffix[ROWS(labels_at)], before = 0;
+            while (before < total && hits[before] < start) ++before;
+            assert(tidal_filter_from(labels, sizeof labels, labels_at, count, start,
+                                     q, n, suffix, count) == total - before);
+            for (uint32_t j = before; j < total; ++j)
+                assert(suffix[j - before] == hits[j]);
+        }
         for (uint32_t j = 0; j < total; j++) {
             uint32_t k = hits[j];
             assert(k < count);

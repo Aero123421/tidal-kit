@@ -724,6 +724,31 @@ test("find returns original UTF-8 byte ranges without changing the screen or dif
   assert.throws(() => ui.find("a", "b"), /closed/);
 });
 
+test("an appended batch can be searched alone with original row indices", async t => {
+  const index = await FilterIndex.create(["CAFÉ", "sea", "café"]);
+  t.after(() => index.destroy());
+  const hits = new Uint32Array(6).fill(99);
+  const count = index.filterInto("afé", hits);
+  const first = index.length;
+  for (const label of ["", "海".repeat(25000), "café", "Café", "cafE"]) index.append(label);
+  const added = index.filterInto("afé", hits.subarray(count), first);
+  assert.equal(added, 2);
+  assert.deepEqual(hits, Uint32Array.of(0, 2, 5, 6, 99, 99));
+  assert.deepEqual(index.filter("afé"), hits.slice(0, count + added));
+  assert.deepEqual(index.filter("afé", first), Uint32Array.of(5, 6));
+  assert.deepEqual(index.filter("", index.length), new Uint32Array());
+  assert.equal(index.filterInto("", hits.subarray(2, 3), first), 5);
+  assert.deepEqual(hits, Uint32Array.of(0, 2, 3, 6, 99, 99));
+  assert.equal(index.filterInto("CAFÉ", new Uint32Array(), first), 2);
+  for (const invalid of [-1, null, 2.5, NaN, "1", index.length + 1, 2 ** 32]) {
+    assert.throws(() => index.filterInto("", hits, invalid), RangeError);
+  }
+  assert.throws(() => index.filterInto(Uint8Array.of(255), hits, index.length), RangeError);
+  assert.deepEqual(hits, Uint32Array.of(0, 2, 3, 6, 99, 99));
+  index.clear();
+  assert.throws(() => index.filter("q", first), RangeError);
+});
+
 test("FilterIndex copies labels, preserves row order and only writes matched slots", async t => {
   const raw = Uint8Array.of(255, 75, 83);
   const wasm = await WebAssembly.compile(await readFile(new URL("./tidal.wasm", import.meta.url)));

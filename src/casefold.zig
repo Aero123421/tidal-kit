@@ -306,7 +306,42 @@ pub const LineQuery = struct {
         if (q.compiled.len == 0) return q.base.indexOf(label);
         return if (q.compiled.find(label)) |hit| hit.start else null;
     }
+
+    /// Test a short row without computing a display range. Bound the work
+    /// on long inputs with repeated prefixes by switching to the line matcher.
+    pub inline fn matches(q: *const LineQuery, label: []const u8) bool {
+        if (label.len <= 128 and q.base.text.len <= 16) return q.base.indexOf(label) != null;
+        return q.indexOf(label) != null;
+    }
+
+    /// Match rows from first (inclusive) to the end. Return the total number
+    /// of matches, even if output is short. Write the original row indices
+    /// that fit, in order. Pass the old length after appending to a list.
+    pub fn filterFrom(q: *const LineQuery, labels: []const []const u8, first: usize, output: []usize) error{IndexOutOfBounds}!usize {
+        if (first > labels.len) return error.IndexOutOfBounds;
+        var found: usize = 0;
+        for (labels[first..], first..) |label, i| {
+            if (!q.matches(label)) continue;
+            if (found < output.len) output[found] = i;
+            found += 1;
+        }
+        return found;
+    }
 };
+
+test "an append-only filter preserves IDs and leaves unused output alone" {
+    const t = std.testing;
+    const rows = [_][]const u8{ "Kſ", "e", "ks", "Other", "x" ** 500 ++ "kS" };
+    var hits = [_]usize{99} ** 4;
+    const q = LineQuery.init("ks");
+    const first_count = try q.filterFrom(rows[0..2], 0, &hits);
+    try t.expectEqual(1, first_count);
+    try t.expectEqual(2, try q.filterFrom(&rows, 2, hits[first_count..]));
+    try t.expectEqual([_]usize{ 0, 2, 4, 99 }, hits);
+    try t.expectEqual(1, try q.filterFrom(&rows, 3, hits[0..0]));
+    try t.expectEqual(0, try q.filterFrom(&rows, rows.len, &hits));
+    try t.expectError(error.IndexOutOfBounds, q.filterFrom(&rows, rows.len + 1, &hits));
+}
 
 test "matched ranges cover the input spelling in both folding directions" {
     const t = std.testing;

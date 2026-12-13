@@ -31,6 +31,21 @@ The portable batch API accepts up to 1,048,576 rows, 64 MiB of labels and 512 by
 
 Refresh the filter on edits or data changes. Retain the ordered result across paints and keyboard navigation. After replacing rows, invalidate previous pointer targets even if the count is unchanged. A press on a stale picker row blocks Enter until a new paint, edit or selection movement. A keyboard-only edit followed by Enter can still accept the first match.
 
+## Keep up with an append-only stream
+
+For a growing test log or job queue, save the row count as `first` before appending a batch. If the query and earlier records are unchanged, scan only `[first, count)`. Append the new hits to your previous result. For example, after 500,000 records the first new hit can be `500003`. Use it directly to fetch the label and metadata.
+
+| Host | Search the newly appended rows |
+| --- | --- |
+| Zig | `try query.filterFrom(labels, first, out)` with `ui.search.LineQuery` |
+| C | `tidal_filter_from(data, len, offsets, count, first, query, query_len, out, capacity)` |
+| Rust | `index.filter_from_into(query, first, out)?` |
+| Go | `index.FilterFromInto(query, first, out)` |
+| Python | `index.filter_into(query, out, first=first)` with an `array('I')` |
+| JS and TypeScript | `index.filterInto(query, out, first)` with a `Uint32Array` |
+
+Pass an output slice with space for the new matches. Each call returns the total number of matches in the new batch, including any that did not fit. Use the total to grow the buffer and retry if needed. An empty batch returns zero. Rebuild the result from row zero after a new query, deletion, replacement or sort. Keep the previous query alongside its last scanned row if a worker can finish after another search starts.
+
 ## Select the match
 
 Use both offsets in the original text. A one-byte query like `k` can match the three-byte Kelvin sign `K`. With a decomposed accent, the editor can select more bytes than the search found. Read the selection before replacing if the exact spelling matters. Skip the edit on a miss. If a worker searched an older revision, discard the result or search the current text again.

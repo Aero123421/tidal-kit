@@ -383,6 +383,7 @@ API(tidal_ansi_line, U, Grid, U, U, U, Text, U, U, U, U, U, U, U);
 API(tidal_ansi_width, U, Text, U, U);
 API(tidal_find, U, Bytes, U, Bytes, U, U [2]);
 API(tidal_filter, U, Bytes, U, const U *, U, Bytes, U, U *, U);
+API(tidal_filter_from, U, Bytes, U, const U *, U, U, Bytes, U, U *, U);
 API(tidal_cell_at, U, Grid, U, U, U [14]);
 API(tidal_text_cursor, U, Grid, U [2]);
 API(tidal_set_text_cursor, U, Grid, U, U, U);

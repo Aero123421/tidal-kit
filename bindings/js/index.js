@@ -1042,21 +1042,28 @@ export class FilterIndex {
       this.#data + from, to - from, query);
   }
 
-  filter(query) { return this.#run(query); }
+  filter(query, first = 0) { return this.#run(query, first); }
 
-  filterInto(query, output) {
+  filterInto(query, output, first = 0) {
     if (!(output instanceof Uint32Array)) throw new TypeError("Expected a Uint32Array");
-    return this.#run(query, output);
+    return this.#run(query, first, output);
   }
 
-  #run(query, output) {
+  #run(query, first, output) {
     this.#open();
-    const cap = Math.min(this.#count, output?.length ?? this.#count);
+    if (!Number.isInteger(first) || first < 0 || first > this.#count)
+      throw new RangeError("First row outside filter index");
+    if (first && !this.#wasm.tidal_filter_from)
+      throw new Error("Suffix filtering requires a matching tidal.wasm");
+    const cap = Math.min(this.#count - first, output?.length ?? this.#count);
     const ptr = this.#reserve(this.#used, this.#count, cap);
     const q = this.#data - SEARCH_HEADER;
     const n = writeSearch(this.#bytes, q, query, searchSize(query, QUERY_BYTES));
-    const total = this.#wasm.tidal_filter(this.#data, this.#used, this.#offsets, this.#count,
-      q, n, ptr, cap);
+    const total = first
+      ? this.#wasm.tidal_filter_from(this.#data, this.#used, this.#offsets, this.#count,
+        first, q, n, ptr, cap)
+      : this.#wasm.tidal_filter(this.#data, this.#used, this.#offsets, this.#count,
+        q, n, ptr, cap);
     if (total === -1) throw new RangeError("Invalid UTF-8 query");
     const count = Math.min(total, cap);
     const dest = output ?? new Uint32Array(count);

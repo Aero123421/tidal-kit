@@ -81,6 +81,14 @@ uint32_t tidal_find(const uint8_t *label, uint32_t len, const uint8_t *query,
 uint32_t tidal_filter(const uint8_t *data, uint32_t len, const uint32_t *offsets,
                       uint32_t count, const uint8_t *query, uint32_t query_len,
                       uint32_t *indices, uint32_t capacity);
+/* Search rows [first, count) of the same packed index. Pass the original
+ * bases and the new count after appending. Checks offsets[first..count]
+ * inclusive and returns original row indices, without visiting earlier rows.
+ * first == count is valid. As for tidal_filter, the caller owns all storage
+ * and the return value counts matches even if indices is too small. */
+uint32_t tidal_filter_from(const uint8_t *data, uint32_t len, const uint32_t *offsets,
+                           uint32_t count, uint32_t first, const uint8_t *query,
+                           uint32_t query_len, uint32_t *indices, uint32_t capacity);
 /* Inspect the cell buffer without rendering or changing the diff. Fourteen
  * little-endian words contain ten zero-padded Unicode scalars, cell width
  * (0 for a continuation column), original RGB foreground and background,

@@ -21,6 +21,15 @@ export async function search(labels: Uint8Array[], queries: Uint8Array[], wasm: 
       const rows = index.filter(query), first = new Uint32Array([99]);
       if (index.filterInto(query, first) !== rows.length || first[0] !== (rows[0] ?? 99))
         throw new Error("bad bounded results");
+      for (let start = 0; start <= labels.length; start++) {
+        const expected = rows.filter(id => id >= start);
+        const suffix = index.filter(query, start);
+        if (suffix.length !== expected.length || suffix.some((id, i) => id !== expected[i]))
+          throw new Error("wrong suffix IDs");
+        first[0] = 99;
+        if (index.filterInto(query, first, start) !== expected.length || first[0] !== (expected[0] ?? 99))
+          throw new Error("bad bounded suffix");
+      }
       console.log(Array.from(rows, i => {
         const hit = index.find(i, query);
         if (!hit) throw new Error("missing span");

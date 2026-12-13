@@ -14,6 +14,10 @@ fn main() -> tidal_kit::Result<()> {
         let mut first = [99];
         assert_eq!(index.filter_into(query, &mut first)?, hits.len());
         assert_eq!(first[0], hits.first().copied().unwrap_or(99));
+        for start in 0..=index.len() {
+            let before = hits.partition_point(|&row| (row as usize) < start);
+            assert_eq!(index.filter_from(query, start)?, hits[before..]);
+        }
         for row in hits {
             let label = index.get_bytes(row as usize).unwrap();
             let span = find(label, query)?.unwrap();

@@ -52,6 +52,9 @@ def python_client(lib):
         hits = index.filter(query)
         if list(hits) != [i for i, span in enumerate(spans) if span is not None]:
             raise AssertionError("Python find and filter disagree")
+        for start in range(len(LABELS) + 1):
+            if list(index.filter(query, first=start)) != [i for i in hits if i >= start]:
+                raise AssertionError(f"Python changed row IDs after {start}")
         yield " ".join(f"{i}:{spans[i][0]}:{spans[i][1]}" for i in hits)
 
 
@@ -120,7 +123,7 @@ def main():
             for (query, expected), got in zip(CASES, actual):
                 if got != expected:
                     raise AssertionError(f"{name} {query!r}: expected {expected!r}, got {got!r}")
-    print(f"PASS Zig, C, Rust, Go, Python and JS/TypeScript: {len(CASES)} search cases")
+    print(f"PASS Zig, C, Rust, Go, Python and JS/TypeScript: {len(CASES)} queries including every suffix boundary")
 
 
 if __name__ == "__main__":
