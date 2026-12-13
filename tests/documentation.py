@@ -134,7 +134,7 @@ test "documentation controls receive real input" {
     (work / "textarea.zig").write_text(area, encoding="utf-8")
     (data,) = blocks("docs/DATA.md", "zig")
     (work / "data.zig").write_text(data, encoding="utf-8")
-    for name in ("JOBS", "TEST-SCREEN", "TEXT-WIDTH", "TEXT-SEARCH", "COMMANDS", "DIFF", "CHARTS", "WORKERS", "GRAPHICS"):
+    for name in ("JOBS", "TEST-SCREEN", "TEXT-WIDTH", "TEXT-SEARCH", "COMMANDS", "DIFF", "CHARTS", "WORKERS", "GRAPHICS", "INSPECT", "PANES"):
         snippets = blocks(f"docs/{name}.md", "zig")
         if name == "DIFF":
             viewer, search = snippets
@@ -164,7 +164,7 @@ test "render a patch" {
 }
 """
         (work / f"{name}.zig").write_text(source, encoding="utf-8")
-        action = "build-exe" if name == "WORKERS" else "test"
+        action = "build-exe" if name in ("WORKERS", "PANES") else "test"
         command(work, [*zig, action, "--dep", "tidal", "-Mroot=" + name + ".zig",
                        "-Mtidal=" + str(sdk)], expected="tests passed" if action == "test" else None)
         if name == "GRAPHICS":

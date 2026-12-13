@@ -1,0 +1,93 @@
+# Text and pixels in the same window
+
+[日本語](PANES.ja.md) · [Screenshot inspector](INSPECT.md) · [Raster drawing](RASTER.md) · [Terminal transport](PRESENTER.md)
+
+Keep a filename, an editable command and its shortcuts in terminal cells. Give the rectangle between them to an RGB picture. The same draw function can produce a portable block preview in a log viewer, a high-resolution chart on a local Kitty terminal or a text snapshot in a test.
+
+![A sample walking map with a movable divider between two route revisions, surrounded by ordinary terminal text](inspect.png)
+
+## Start with a borrowed image
+
+This complete Zig app reads a local PNG once. Its dimensions stay independent of the window. Resizing changes only the destination. Use the [Zig starter](STARTERS.md) and replace its main file. Put a static 8-bit PNG named `preview.png` in the app directory.
+
+```zig
+const std = @import("std");
+const ui = @import("tidal");
+
+const Preview = struct {
+    photo: ui.image.Image,
+
+    pub fn event(_: *Preview, ev: ui.input.Event) ui.app.Action {
+        if (ev == .key and (ev.key.code == .escape or
+            (ev.key.code == .char and ev.key.cp == 'q'))) return .quit;
+        return .ignore;
+    }
+
+    pub fn draw(self: *Preview, c: ui.Canvas, frame: ui.app.Frame) void {
+        const bg = 0x10242e;
+        c.clear(.{ .bg = bg });
+        _ = c.text(1, 0, "Preview    q quit", .{ .fg = 0xffd075, .bg = bg });
+        const pane = c.view(.{ .y = 1, .w = c.w, .h = c.h -| 1 });
+        frame.image(pane, self.photo, .{ .background = bg });
+    }
+};
+
+pub fn main() !void {
+    const a = std.heap.page_allocator;
+    const file = try std.fs.cwd().readFileAlloc(a, "preview.png", 16 * 1024 * 1024);
+    defer a.free(file);
+    var bitmap = try ui.png.decode(a, file, .{ .background = 0x10242e });
+    defer bitmap.deinit(a);
+    var model = Preview{ .photo = bitmap.image() };
+    try ui.panes.run(a, &model, .{ .app = .{ .terminal = .{ .standalone = true } } });
+}
+```
+
+Use `ui.run` for a cell-only app, or set `.protocol = .cells` in the last call. Standalone mode opts a single foreground CLI into POSIX signal handling. Omit it in an application that already owns its signals.
+
+For a chart generated on demand, call `frame.pixelSize(pane)` during draw. It returns the target pixel dimensions when graphics are enabled and `null` on cell screens. Use a smaller working surface on a cell screen, for example four samples across and eight down per cell. Bound the allocation before resizing it. See [the inspector's preview](../examples/inspect_view.zig) for a capped implementation.
+
+## Pick a host
+
+All paths accept tightly packed, top-to-bottom RGB24. There are three bytes per pixel, in red, green, blue order. Keep the bytes valid through the draw call. A raster library is optional when your app already has pixels.
+
+| Application | Request automatic graphics | Draw in the frame |
+| --- | --- | --- |
+| [Zig](../examples/inspect_view.zig) | `ui.panes.run(a, &model, .{})` | `frame.image(pane, photo, .{})` |
+| [C11](../include/tidal.h) | After resizing on each DRAW, call `tidal_app_images(app, ctx, TIDAL_IMAGES_AUTO)` | `tidal_draw_rgb` |
+| [Rust](../bindings/rust/examples/pixels.rs) | Return `ImageProtocol::Auto` from `App::image_protocol` | `ui.draw_rgb(area, &rgb, w, h, ImageOptions::default())?` |
+| [Go](../bindings/go/cmd/pixels/main.go) | Return `tidal.ImagesAuto` from `ImageProtocol()` | `ui.DrawRGB(area, rgb, w, h, tidal.ImageOptions{})` |
+| [Python](../bindings/python/preview.py) | `App(images="auto")` | `ui.draw_rgb(data, w, h, x, y, cols, rows)` |
+| [JavaScript and TypeScript](../bindings/js/README.md) | Pass `images: "auto"` to `runApp` | `ui.drawRGB(w, h, bytes, { x, y, width, height })` |
+
+The usual app loops default to cells. The separate Zig entry point `ui.panes.run` defaults to automatic selection. Use the pixel package for gradients, antialiased paths, proportional type and alpha compositing. A PNG decoded to RGB is already flattened against its chosen background.
+
+## What happens on each draw
+
+1. **Lay out in cells.** The destination is clipped to the grid before fitting. Contain preserves the entire source with padding. Cover crops to fill. Stretch fills both axes independently.
+2. **Draw back to front.** Reissue every visible image on every draw. A menu painted over an image wins. Tidal resolves that pane in cells and keeps the other pictures at full resolution when possible. Redraw without the menu to restore the placement.
+3. **Let the app present.** The runtime retires stale placements, reuses unchanged image IDs and restores the text cursor. The native backend can update just the dirty tiles when exact cell edges and device pixels align. No image changes and no cell changes produce no output. Keep image draw order stable to minimize retransmission.
+4. **Test portable output.** Headless screens use cells. Explicit snapshot or direct rendering during a queued draw resolves pending panes to cells for that draw. A grid snapshot taken after a graphics present contains the text layer only. Use the original RGB buffer or `ui.png.encode` for pixel assertions.
+
+Sources accept up to 8,192 pixels per axis and 16,777,216 pixels total. A frame can promote up to eight pictures. Each transfer is bounded to 4,096 per axis and 1,048,576 pixels. An image may be resampled or scaled by the terminal. Scaled placements keep an exact cell fallback for at most 65,536 cells per pane. Larger previews, over-budget placements and failed staging allocations use cells. Staging memory is retained per slot until the surface is destroyed. The limit applies to transferred pixels, independent of how much memory the application allocates.
+
+## When to use a protocol
+
+| Choice | Behavior |
+| --- | --- |
+| Cells | Area-filtered quadrant blocks by default. Half blocks prioritize fast updates. Mono uses a brightness ramp. The result participates in the ordinary terminal diff. |
+| Auto | Checks local TTY and environment hints for Kitty and Ghostty. SSH, multiplexers, unknown terminals and nonempty `NO_COLOR` select cells. It sends no capability queries. |
+| Kitty | Explicitly select a known-compatible terminal. Forced graphics require a full-screen session on standard input and output. Monochrome still uses cells. |
+
+An application can override the color mode. Set it **before drawing images**. Without measured screen pixels, including in Node, the backend estimates an 8 × 16 cell. Pixel aspect can differ with terminal fonts. Check [supported terminals](PLATFORMS.md) before forcing graphics. For an explicit full-screen RGB presenter or SIXEL encoding, see [graphics](GRAPHICS.md).
+
+## Try both paths
+
+```sh
+zig build inspect -Doptimize=ReleaseSafe
+zig build inspect -Doptimize=ReleaseSafe -- --images=cells
+```
+
+The sample draws its place names in terminal cells when fine lettering would otherwise disappear. File comparisons display your pixels unchanged apart from fitting and the inspection cursor.
+
+![Portable cell version of the same walking map with text labels](inspect-cells.png)

@@ -1,0 +1,88 @@
+# Compare two PNGs
+
+[日本語](INSPECT.ja.md) · [Image panes](PANES.md) · [Run the example](../examples/inspect.zig) · [Controls and drawing](../examples/inspect_view.zig) · [Comparison API](../src/compare.zig)
+
+A small visual regression can vanish in a thumbnail. Inspect compares the full images first. Switch to **Changes** to find a shifted line, zoom in, then toggle **Before** and **After** without moving the viewport.
+
+![The changed portion of a trail stands out in yellow on the dimmed map](inspect-difference.png)
+
+## Open a pair of screenshots
+
+From a checkout with Zig 0.14.1, run the first command for the included map or the second for two local screenshots.
+
+```sh
+zig build inspect -Doptimize=ReleaseSafe
+zig build inspect -Doptimize=ReleaseSafe -- before.png after.png
+```
+
+With the full SDK, use `sh demo.sh inspect before.png after.png` or call the binary in `dist/<target>/bin` directly. Use `--` before a filename beginning with a dash. The app reads the two files once. The sample draws [two versions of a fictional walking route](../examples/inspect_map.zig) in memory.
+
+| Task | Keys | Pointer |
+| --- | --- | --- |
+| Compare sides | **W**, then **Left / Right**. Hold **Shift** for a larger step. | Drag the divider or click the picture in Wipe. |
+| Highlight changes | **D** | Select Changes in the toolbar. |
+| Compare one spot | **A** for Before, **B** for After. **Space** toggles. | Select either tab, then click a pixel. |
+| Inspect a source coordinate | **Arrows** outside Wipe. **Shift** moves ten pixels. | Drag to pan outside Wipe. |
+| Find the next or previous changed block | **]** or **[** | |
+| Zoom, then return to fit | **+**, **−**, **0** or **Home** | Scroll at the point of interest. |
+| Show shortcuts | **?**, then **Esc** to dismiss | Click to dismiss. |
+| Quit | **q** or **Esc** | |
+
+The readout shows zero-based source coordinates, the two RGB values and the largest absolute channel difference. A blank area beyond one image is marked as missing. **1x** means the whole image fits the window. Each zoom step doubles or halves the magnification. At one or more display pixels per source pixel, the preview samples exact colors. Cell previews approximate these colors using terminal glyphs.
+
+The jump keys take you to one changed pixel per 32 × 32 block in reading order, then wrap. A moved line can cross several blocks. Use **D** to see its full shape. The mask uses yellow for changed colors, coral for a pixel only in A and turquoise for a pixel only in B.
+
+## Use the result in CI
+
+Build the applications once with `zig build apps -Doptimize=ReleaseSafe`. Call the executable directly when its exit status matters.
+
+```sh
+zig-out/bin/inspect --check --threshold 2 before.png after.png
+```
+
+`--check` prints one JSON object. Status **0** means no differences exceeded the threshold. **1** means at least one change. **2** means an input, usage or output error. Without a TTY the default action also prints JSON and returns **0** for a successful comparison, including a difference. No terminal controls or filenames appear in JSON.
+
+For example, changing only the blue byte of a single black pixel to 3 produces this result at threshold 2.
+
+```json
+{"before":{"width":1,"height":1},"after":{"width":1,"height":1},"threshold":2,"pixels":1,"changed":1,"unpaired":0,"max_delta":3,"bounds":{"x":0,"y":0,"w":1,"h":1}}
+```
+
+- Align the top-left corners. Count each coordinate present in either image once. Ignore the empty corner if one image is wider and the other taller.
+- Compare the three channel bytes independently. A difference strictly greater than the threshold in **any** channel counts once. The default threshold is 0. The largest accepted threshold is 255.
+- A pixel in only one image counts as a change at every threshold. `unpaired` counts these pixels. `max_delta` covers common coordinates only, including changes within the threshold.
+- `bounds` is the smallest rectangle containing all changes. Right and bottom are exclusive. With no changes it is `null`.
+
+Save a full-resolution difference mask as a CI artifact or capture the cell interface as SVG or text. PNG output requires redirection. Use a binary-safe shell, such as Bash or PowerShell 7.4+.
+
+```sh
+zig-out/bin/inspect --diff-png --threshold 2 before.png after.png > difference.png
+zig-out/bin/inspect --mode difference --svg --width 80 --height 22 before.png after.png > review.svg
+zig-out/bin/inspect --snapshot --mono --width 60 --height 14 before.png after.png
+```
+
+## Embed the comparison
+
+```zig
+const std = @import("std");
+const ui = @import("tidal");
+
+test "tolerate a two-level blue difference" {
+    const pair = ui.compare.Pair{
+        .before = try ui.image.Image.init(1, 1, &.{ 0, 0, 0 }),
+        .after = try ui.image.Image.init(1, 1, &.{ 0, 0, 3 }),
+    };
+    const stats = pair.measure(2);
+    try std.testing.expectEqual(1, stats.changed);
+    try std.testing.expectEqual(3, stats.max_delta);
+    try std.testing.expect(pair.measure(3).bounds == null);
+}
+```
+
+`Pair.measure` borrows the RGB bytes and allocates nothing. For an interactive viewer, keep the inputs unchanged and build `ui.compare.Index.init(pair, threshold)` once. It uses 8 KiB of change flags. Pass a `ui.image.Viewport` and a separate RGB surface to `ui.compare.paint`. A reduced difference view projects isolated changes back onto the preview so that a single changed pixel still has a mark. Color reduction and the final terminal output can make that mark subtle. The JSON and original-size mask remain authoritative.
+
+## Limits
+
+Use static, non-interlaced 8-bit PNGs in gray, gray-alpha, indexed, RGB or RGBA. Each file may be up to 16 MiB, each dimension up to 8,192 and the total up to 8,388,608 decoded pixels per input. Alpha is flattened onto white. The comparison uses stored channel values without applying embedded color profiles, gamma or EXIF rotation. Changes to invisible RGB values may disappear after alpha compositing. Use a dedicated color-managed tool when those details matter.
+
+The mask encoder streams rows with uncompressed DEFLATE blocks. Its maximum dimensions are the largest width and height of the two inputs. Large masks may exceed the input limits above. See [tests](../tests/inspect_cli.py) for independent CRC, decoding, threshold and terminal checks.
