@@ -4198,17 +4198,28 @@ class VirtualList:
     def __init__(self, length: int) -> None:
         self._index = self._first = 0
         self._area = (0, 0, 0, 0)
+        self._painted: Optional[range] = None
+        self._activation_ready = False
         self.set_length(length)
 
     def set_length(self, length: int) -> None:
         """Clamp selection. Also call after reordering to invalidate old mouse hits."""
         self._length = _uint(length, sys.maxsize)
-        self._painted = range(0)
+        self._painted = None
         self.select(self._index)
 
     @property
     def selected(self) -> Optional[int]:
         return self._index if self._length else None
+
+    @property
+    def activation_index(self) -> Optional[int]:
+        """Row for Enter or another action. Check the query is valid separately.
+
+        A usable viewport permits keyboard selection across filter changes.
+        A stale click blocks activation until the next successful draw.
+        """
+        return self.selected if self._activation_ready else None
 
     @property
     def visible(self) -> range:
@@ -4234,8 +4245,13 @@ class VirtualList:
             page = max(1, h)
             target = {"up": i - 1, "down": i + 1, "home": 0, "end": self._length,
                       "page_up": i - page, "page_down": i + page}.get(event.code)
-        elif (event.kind == "press" and self._painted and
-              x <= event.x < x + w and y <= event.y < y + h):
+        elif event.kind == "press" and x <= event.x < x + w and y <= event.y < y + h:
+            if self._painted is None:
+                if event.button == "left":
+                    self._activation_ready = False
+                return False
+            if not self._painted:
+                return False
             target = {"wheel_up": i - 3, "wheel_down": i + 3}.get(event.button)
             if event.button == "left" and event.y - y < len(self._painted):
                 target = self._painted[event.y - y]
@@ -4251,7 +4267,11 @@ class VirtualList:
         Labels may exceed the Tidal.text size limit. Only a prefix large enough
         for the available columns is encoded. Use absolute screen coordinates.
         """
+        # Don't expose a partial frame if validation or a label callback fails.
+        self._activation_ready = False
+        self._painted = painting = range(0)
         x, y, w, h = _area(ui, x, y, width, height)
+        revision = ui._revision
         _flag(focused)
         if theme is None:
             theme = Theme()
@@ -4259,7 +4279,6 @@ class VirtualList:
             raise TypeError("Expected a Theme")
         self._area = (x, y, w, h if w else 0)
         self.select(self._index)
-        self._painted = range(0)
         visible = self.visible
         ui.fill(x, y, w, h, fg=theme.fg, bg=theme.bg)
         # As in Picker, prioritize the label over the marker on narrow rows.
@@ -4274,6 +4293,11 @@ class VirtualList:
                 if pad:
                     ui.text(x, y + offset, ">", fg=fg, bg=bg, attrs=attrs)
             value = label(index)
+            # A callback can replace the records or resize the screen mid-draw.
+            if self._painted is not painting or ui._revision != revision:
+                self._painted = None
+                self._activation_ready = False
+                return
             # src/unicode.zig bounds one glyph to 10 scalars / 40 bytes.
             # Include one more glyph for lookahead. Native text still clips
             # to cells, so a byte cut in the invisible tail cannot be shown.
@@ -4285,6 +4309,7 @@ class VirtualList:
             if not used and value and w == 1:
                 ui.text(x, y + offset, "…", fg=fg, bg=bg, attrs=attrs)
         self._painted = visible
+        self._activation_ready = bool(w and h)
 
 
 class TestScreen:
