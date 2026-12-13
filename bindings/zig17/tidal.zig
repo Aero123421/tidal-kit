@@ -53,7 +53,17 @@ pub const Canvas = struct {
     /// Commits an ANSI diff for a custom output stream. The slice is borrowed
     /// until the next render, resize or deinit. Invalidate if output is lost.
     pub fn render(self: Canvas) ![]const u8 {
-        const n = c.tidal_render(self.ctx);
+        return self.frame(false);
+    }
+
+    /// Borrow relative VT output for an inline prompt. Begin on a fresh
+    /// line with wrap disabled and reserve the display from that line down.
+    pub fn renderInline(self: Canvas) ![]const u8 {
+        return self.frame(true);
+    }
+
+    fn frame(self: Canvas, relative: bool) ![]const u8 {
+        const n = if (relative) c.tidal_render_inline(self.ctx) else c.tidal_render(self.ctx);
         if (n == std.math.maxInt(u32)) return error.RenderFailed;
         if (n == 0) return "";
         return c.tidal_output(self.ctx)[0..n];

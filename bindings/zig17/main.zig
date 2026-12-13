@@ -43,6 +43,9 @@ test "counter canvas" {
     try std.testing.expectEqualStrings("Count 42     \n+ add  q quit", try canvas.snapshot(&buf));
     try std.testing.expect((try canvas.render()).len > 0);
     try std.testing.expectEqual(0, (try canvas.render()).len);
+    try std.testing.expect(std.mem.startsWith(u8, try canvas.renderInline(), "\r\x1b[0m\x1b[J"));
+    try std.testing.expectEqual(0, (try canvas.renderInline()).len);
+    try std.testing.expect(std.mem.startsWith(u8, try canvas.render(), "\x1b[1;1H"));
     canvas.invalidate();
     try std.testing.expect((try canvas.render()).len > 0);
 }

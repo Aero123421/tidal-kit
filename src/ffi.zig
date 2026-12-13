@@ -20,7 +20,7 @@ const FrameInfo = extern struct { seconds: f64, focused: u32, reduced_motion: u3
 pub const Context = struct {
     renderer: Renderer,
     output: std.ArrayList(u8),
-    // Zero denotes the independent tidal_render destination. A nonzero
+    // Zero denotes an independent in-memory render. A nonzero
     // generation matches at most one surface in the active native session.
     terminal_frame: u64 = 0,
     frame_ticket: usize = 0,
@@ -280,6 +280,14 @@ export fn tidal_invalidate(handle: ?*Context) void {
 }
 
 export fn tidal_render(handle: ?*Context) u32 {
+    return renderFrame(handle, false);
+}
+
+export fn tidal_render_inline(handle: ?*Context) u32 {
+    return renderFrame(handle, true);
+}
+
+fn renderFrame(handle: ?*Context, comptime relative: bool) u32 {
     const ctx = handle orelse return failed;
     ctx.resolve();
     ctx.output.clearRetainingCapacity();
@@ -287,7 +295,8 @@ export fn tidal_render(handle: ?*Context) u32 {
         ctx.terminal_frame = 0;
         ctx.renderer.invalidate();
     }
-    _ = ctx.renderer.present(ctx.output.writer()) catch {
+    const present = if (relative) Renderer.presentInline else Renderer.present;
+    _ = present(&ctx.renderer, ctx.output.writer()) catch {
         ctx.output.clearRetainingCapacity();
         ctx.renderer.invalidate();
         return failed;

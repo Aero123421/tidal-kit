@@ -91,6 +91,12 @@ test "split UTF-8 paste filters projects and prints the original label" {
     try std.testing.expectEqual(1, model.picker.selected().?);
     try screen.resize(1, 1);
     try std.testing.expect(try screen.step());
+    // The selection is preserved, but Enter must never pick an invisible label.
+    try screen.feed("\r");
+    try std.testing.expect(!screen.finished and model.choice == null);
+    try screen.resize(40, 1);
+    try std.testing.expect(try screen.step());
+    try std.testing.expect(std.mem.find(u8, try screen.snapshot(&buf), "日本語ガイド") != null);
     try screen.feed("\r");
     try std.testing.expect(screen.finished);
     try std.testing.expectEqual(1, model.choice.?);

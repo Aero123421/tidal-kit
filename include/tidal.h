@@ -141,6 +141,14 @@ uint32_t tidal_draw_rgb(tidal_ctx *ctx, uint32_t x, uint32_t y, uint32_t w, uint
  * render, resize or destroy. Never free it. It can be NULL for length 0. */
 void tidal_invalidate(tidal_ctx *ctx);
 uint32_t tidal_render(tidal_ctx *ctx);
+/* Like tidal_render, using relative VT motion for a host-owned prompt.
+ * Begin at a fresh line, with auto-wrap disabled. The host must fit the
+ * grid within the terminal and reserve everything below the starting
+ * line. A full paint clears from that line to the end of the display.
+ * Each complete frame returns to the first row (possibly at an editor
+ * column). Switching to or from absolute output forces a full repaint.
+ * On a failed write restore the row before invalidating and retrying. */
+uint32_t tidal_render_inline(tidal_ctx *ctx);
 const uint8_t *tidal_output(tidal_ctx *ctx);
 /* Plain UTF-8 grid, LF between rows, spaces retained, no final LF or NUL.
  * Returns required length, or TIDAL_RENDER_ERROR. Query with NULL,0.

@@ -334,6 +334,14 @@ class TerminalIO(unittest.TestCase):
         os.write(self.master, b"\x1b[B\r")
         self.finish("東京\n".encode(), inline=False)
 
+    def test_inline_ignores_mouse_reports_from_an_outer_session(self):
+        self.start()
+        self.expect(b"alpha")
+        # The prompt can start at any screen row. A window-relative report
+        # must neither scroll the list nor confirm a row behind the prompt.
+        os.write(self.master, b"\x1b[<65;4;2M\x1b[<0;4;3M\x1b[<0;4;3m\r")
+        self.finish(b"alpha\n")
+
     def test_escape(self):
         self.start()
         self.expect(b"alpha")

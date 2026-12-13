@@ -9,6 +9,7 @@ pub const Renderer = struct {
     grid: core.Grid,
     previous: []Cell,
     full: bool = true,
+    inline_frame: bool = false,
     mode: Mode = .rgb,
     last_cursor: ?core.Grid.TextCursor = null,
     pub fn init(a: std.mem.Allocator, w: usize, h: usize) !Renderer {
@@ -59,6 +60,12 @@ pub const Renderer = struct {
     }
 
     fn paint(r: *Renderer, writer: anytype, comptime relative: bool) !Stats {
+        // Absolute and relative output address different parts of the
+        // terminal. Never reuse a diff or cursor baseline across the two.
+        if (r.inline_frame != relative) {
+            r.inline_frame = relative;
+            r.invalidate();
+        }
         const first = if (r.full) 0 else r.grid.rows.lo;
         const last = if (r.full) r.grid.h else r.grid.rows.hi;
         if (first >= last) {
@@ -448,6 +455,24 @@ test "joined emoji re-anchor the next run and repair adjacent unchanged columns"
     _ = try r.present(stream.writer());
     try check(std.mem.indexOf(u8, stream.getWritten(), "👩‍👩‍👧‍👦\x1b[1;3H next") != null);
     try check((try r.present(stream.writer())).bytes == 0);
+}
+
+test "switching between prompt-relative and absolute destinations repaints even a clean screen" {
+    var r = try Renderer.init(std.testing.allocator, 8, 2);
+    defer r.deinit();
+    var frame = std.ArrayList(u8).init(std.testing.allocator);
+    defer frame.deinit();
+    for (0..3) |_| {
+        try std.testing.expectEqual(16, (try r.present(frame.writer())).glyphs);
+        try std.testing.expect(std.mem.startsWith(u8, frame.items, "\x1b[1;1H"));
+        try std.testing.expectEqual(0, (try r.present(frame.writer())).bytes);
+        frame.clearRetainingCapacity();
+        try std.testing.expectEqual(16, (try r.presentInline(frame.writer())).glyphs);
+        try std.testing.expect(std.mem.startsWith(u8, frame.items, "\r\x1b[0m\x1b[J"));
+        try std.testing.expect(std.mem.endsWith(u8, frame.items, "\r\x1b[1A"));
+        try std.testing.expectEqual(0, (try r.presentInline(frame.writer())).bytes);
+        frame.clearRetainingCapacity();
+    }
 }
 
 test "inline sparse runs return to the first row and failed writes trigger a full paint" {

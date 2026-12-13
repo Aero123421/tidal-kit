@@ -682,9 +682,27 @@ impl Tidal {
     /// println!("{:?}", frame);
     /// ```
     pub fn render(&mut self) -> Result<&[u8]> {
+        self.render_frame(false)
+    }
+
+    /// Borrow relative VT output for a prompt on a fresh line. Disable
+    /// wrapping and reserve the display from that line down. A complete
+    /// frame returns to the first row. Use TerminalOptions::inline_rows
+    /// instead when Tidal owns the terminal.
+    pub fn render_inline(&mut self) -> Result<&[u8]> {
+        self.render_frame(true)
+    }
+
+    fn render_frame(&mut self, inline: bool) -> Result<&[u8]> {
         // SAFETY: ctx is exclusively owned. The native ABI returns a byte
         // count, zero, or UINT32_MAX on error.
-        let n = unsafe { ffi::tidal_render(self.ctx.as_ptr()) };
+        let n = unsafe {
+            if inline {
+                ffi::tidal_render_inline(self.ctx.as_ptr())
+            } else {
+                ffi::tidal_render(self.ctx.as_ptr())
+            }
+        };
         if n == 0 {
             return Ok(&[]);
         }
@@ -707,7 +725,17 @@ impl Tidal {
     /// Commit and write without flushing. A failed write invalidates the
     /// diff baseline. Call invalidate yourself if an outer flush fails.
     pub fn present<W: Write + ?Sized>(&mut self, out: &mut W) -> io::Result<usize> {
-        let data = self.render().map_err(io::Error::other)?;
+        self.present_frame(out, false)
+    }
+
+    /// Write a relative frame without flushing. If a write fails, reestablish
+    /// a fresh starting line before retrying. See [Self::render_inline].
+    pub fn present_inline<W: Write + ?Sized>(&mut self, out: &mut W) -> io::Result<usize> {
+        self.present_frame(out, true)
+    }
+
+    fn present_frame<W: Write + ?Sized>(&mut self, out: &mut W, inline: bool) -> io::Result<usize> {
+        let data = self.render_frame(inline).map_err(io::Error::other)?;
         let len = data.len();
         if let Err(e) = out.write_all(data) {
             self.invalidate();

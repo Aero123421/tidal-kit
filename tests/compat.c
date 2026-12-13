@@ -408,6 +408,7 @@ API(tidal_measure_image, U, Grid, U, U, U, U, tidal_image_metrics *);
 API(tidal_draw_rgb, U, Grid, U, U, U, U, Bytes, U, U, U, U, U, U);
 API(tidal_invalidate, void, Grid);
 API(tidal_render, U, Grid);
+API(tidal_render_inline, U, Grid);
 API(tidal_output, Bytes, Grid);
 API(tidal_snapshot, U, Grid, uint8_t *, U);
 API(tidal_parser_size, U, void);

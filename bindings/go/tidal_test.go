@@ -131,6 +131,20 @@ func TestShortWrite(t *testing.T) {
 	if err := s.Present(shortSink{}); err != io.ErrShortWrite || len(frame(t, s)) == 0 {
 		t.Fatal("short write did not force repaint")
 	}
+	if err := s.PresentInline(shortSink{}); err != io.ErrShortWrite {
+		t.Fatal("expected a short inline write", err)
+	}
+	var out bytes.Buffer
+	check(t, s.PresentInline(&out))
+	if !bytes.HasPrefix(out.Bytes(), []byte("\r\x1b[0m\x1b[J")) || !bytes.HasSuffix(out.Bytes(), []byte("\r\x1b[7A")) {
+		t.Fatal("missing full inline repaint")
+	}
+	if idle, err := s.RenderInline(); idle != nil || err != nil {
+		t.Fatal("inline idle", idle, err)
+	}
+	if !bytes.HasPrefix(frame(t, s), []byte("\x1b[1;1H")) {
+		t.Fatal("absolute output after inline")
+	}
 }
 
 func TestConcurrentAliases(t *testing.T) {

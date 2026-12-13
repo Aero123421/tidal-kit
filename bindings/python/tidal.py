@@ -137,6 +137,8 @@ def _load(path):
     bind("progress", None, p, u, u, u, u, u, u)
     bind("invalidate", None, p)
     bind("render", u, p)
+    if hasattr(lib, "tidal_render_inline"):
+        bind("render_inline", u, p)
     bind("output", p, p)
     if hasattr(lib, "tidal_snapshot"):
         bind("snapshot", u, p, p, u)
@@ -750,8 +752,21 @@ class Tidal(_Owned):
 
     def render(self) -> bytes:
         """Commit the ANSI diff and copy it into owned bytes. Empty if unchanged."""
+        return self._render(self._lib.tidal_render)
+
+    def render_inline(self) -> bytes:
+        """Commit a relative ANSI diff for a prompt on a fresh line.
+
+        Disable wrapping and reserve the display below that line. A complete
+        frame returns to the first row. For a managed app use inline_rows.
+        """
+        if not hasattr(self._lib, "tidal_render_inline"):
+            raise RuntimeError("Rebuild Tidal for inline rendering")
+        return self._render(self._lib.tidal_render_inline)
+
+    def _render(self, render) -> bytes:
         ctx = self._ctx
-        n = self._lib.tidal_render(ctx)
+        n = render(ctx)
         if n == 0xFFFFFFFF:
             raise RuntimeError("Tidal rendering failed")
         if not n:

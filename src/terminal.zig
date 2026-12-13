@@ -571,6 +571,9 @@ const PosixTerminal = struct {
                 if (timeout_ms >= 0) return null;
             }
             if (self.buffered()) |e| {
+                // An outer host may have enabled mouse reporting. Inline
+                // prompts have no window-relative origin for those events.
+                if (e == .mouse and self.options.inline_rows != 0) continue;
                 if (!self.discarding_paste) return e;
                 if (e == .paste_end) {
                     self.discarding_paste = false;

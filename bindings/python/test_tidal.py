@@ -39,6 +39,22 @@ class TestTidal(unittest.TestCase):
             ui.snapshot()
             self.assertEqual(ui.render(), b"")
 
+    def test_relative_frames(self):
+        with Tidal(10, 3) as ui:
+            ui.text(3, 2, "海")
+            full = ui.render_inline()
+            self.assertTrue(full.startswith(b"\r\x1b[0m\x1b[J"))
+            self.assertEqual(ui.render_inline(), b"")
+            ui.text(4, 2, "!")
+            patch = ui.render_inline()
+            self.assertNotIn(b"\x1b[J", patch)
+            self.assertIn(b"!", patch)
+            self.assertTrue(patch.endswith(b"\r\x1b[2A"))
+            self.assertTrue(ui.render().startswith(b"\x1b[1;1H"))
+        self.assertIn("海".encode(), full)
+        with self.assertRaises(RuntimeError):
+            ui.render_inline()
+
     def test_frame_lifetime(self):
         with Tidal(40, 8) as ui:
             ui.clear()

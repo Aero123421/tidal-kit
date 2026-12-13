@@ -314,12 +314,29 @@ func (s *Surface) Snapshot() (string, error) {
 // Render commits the diff and returns Go-owned ANSI bytes. The slice remains
 // valid after rendering again, resizing and closing. An unchanged frame is nil.
 func (s *Surface) Render() ([]byte, error) {
+	return s.render(false)
+}
+
+// RenderInline returns owned relative VT output for a prompt on a fresh
+// line. Disable wrapping and reserve the display from that line down.
+// A complete frame returns to the first row. For managed apps, use
+// TerminalOptions.InlineRows.
+func (s *Surface) RenderInline() ([]byte, error) {
+	return s.render(true)
+}
+
+func (s *Surface) render(inline bool) ([]byte, error) {
 	st, err := s.acquire()
 	if err != nil {
 		return nil, err
 	}
 	defer st.mu.Unlock()
-	n := C.tidal_render(st.ptr)
+	var n C.uint32_t
+	if inline {
+		n = C.tidal_render_inline(st.ptr)
+	} else {
+		n = C.tidal_render(st.ptr)
+	}
 	if n == 0 {
 		return nil, nil
 	}
@@ -338,7 +355,17 @@ func (s *Surface) Render() ([]byte, error) {
 // Present writes one frame to w. On error or short write the next call will
 // repaint the full screen. If buffering, flush the writer yourself.
 func (s *Surface) Present(w io.Writer) error {
-	frame, err := s.Render()
+	return s.present(w, false)
+}
+
+// PresentInline writes one frame as in RenderInline, without flushing w.
+// If a write fails, restore a fresh starting line before retrying.
+func (s *Surface) PresentInline(w io.Writer) error {
+	return s.present(w, true)
+}
+
+func (s *Surface) present(w io.Writer, inline bool) error {
+	frame, err := s.render(inline)
 	if err != nil || len(frame) == 0 {
 		return err
 	}

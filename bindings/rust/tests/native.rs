@@ -80,6 +80,15 @@ fn write_failure_requests_repaint() -> Result<()> {
     let mut out = Vec::new();
     assert!(ui.present(&mut out).unwrap() > 40 * 9);
     assert_eq!(ui.present(&mut out).unwrap(), 0);
+    assert_eq!(
+        ui.present_inline(&mut &mut tiny[..]).unwrap_err().kind(),
+        io::ErrorKind::WriteZero
+    );
+    out.clear();
+    assert!(ui.present_inline(&mut out).unwrap() > 40 * 9);
+    assert!(out.starts_with(b"\r\x1b[0m\x1b[J") && out.ends_with(b"\r\x1b[8A"));
+    assert!(ui.render_inline()?.is_empty());
+    assert!(ui.render()?.starts_with(b"\x1b[1;1H"));
     Ok(())
 }
 #[test]

@@ -630,6 +630,7 @@ extern "C" {
     ) -> u32;
     pub fn tidal_invalidate(ctx: Context);
     pub fn tidal_render(ctx: Context) -> u32;
+    pub fn tidal_render_inline(ctx: Context) -> u32;
     pub fn tidal_output(ctx: Context) -> *const u8;
     pub fn tidal_snapshot(ctx: Context, out: *mut u8, capacity: u32) -> u32;
     pub fn tidal_parser_size() -> u32;
