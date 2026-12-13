@@ -75,7 +75,8 @@ test("folded search, keyboard selection and document links route to the chosen d
   screen.press("/");
   screen.paste("TRACE\n");
   press(screen, 2, 5); // old sidebar, before repaint
-  assert.match((await screen.render()).rows[0], /1 \/ 5/);
+  const total = book.entries.filter(e => e.name.includes("trace")).length;
+  assert.ok((await screen.render()).rows[0].endsWith("1 / " + total + " "));
   screen.press("down");
   screen.press("enter");
   const { rows } = await screen.render();
