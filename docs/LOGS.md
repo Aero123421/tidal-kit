@@ -31,7 +31,8 @@ Read each record for per-file failures. The process can exit successfully even w
 
 - Read up to 64 local regular files, 4 MiB each. Use `--` before filenames that begin with a dash. **F5** reloads the selected file. Returning to a file reads it again and restores the line number when possible.
 - **Enter** prints the selected file summary after restoring the terminal. **F1** shows keys. Use arrows to scroll short help panels.
-- Type in the file pane to filter names. **Ctrl+U** clears the filter. In the document, **/** edits the search. The first match on each matching line is highlighted. Search wraps. An empty query clears it.
+- Type in the file pane to filter names. Drag across the filter to select text for replacement. **Ctrl+U** clears the filter.
+- **Ctrl+F** searches the selected document from either pane. In the document, **/** edits the search. The first match on each matching line is highlighted. Search wraps. After you return to the file pane with **Tab**, **Esc** still clears the search. Press it again to quit.
 - **F2** switches errors and warnings. **F3** and **Shift+F3** visit them. Click a histogram column to go to the corresponding group of lines. In the document use **e** or **w** to choose a level, **[** and **]** to jump, **←** and **→** to pan and **0** to return to column one.
 - Drag the divider or press **F4** and use the arrows. Hold **Shift** for larger steps. Enter resets the split while the divider has focus.
 

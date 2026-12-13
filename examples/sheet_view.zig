@@ -14,6 +14,8 @@ const Text = []const u8;
 
 pub const Storage = struct {
     cell: [Table.field_limit]u8 = undefined,
+    // One preview row plus odd-width centering and ellipsis detection.
+    preview: [(paint.max_width + 2) * ui.unicode.max_glyph_bytes]u8 = undefined,
     address: [128]u8 = undefined,
 };
 pub const Options = struct {
@@ -154,7 +156,8 @@ fn promptEvent(self: *View, ev: Event) Action {
             self.close();
         },
         .cancelled => self.close(),
-        .edited, .moved => self.notice = "",
+        .edited => self.notice = "",
+        .moved => {},
     }
     return .redraw;
 }

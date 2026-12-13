@@ -16,6 +16,34 @@ fn sample(storage: *Model.Storage) !Model {
     return view;
 }
 
+test "compact file hints follow search, filter and pointer selection" {
+    var storage = Model.Storage{};
+    var view = try sample(&storage);
+    defer view.deinit();
+    var screen = try ui.testing.init(t.allocator, &view, 35, 9, .{});
+    defer screen.deinit();
+    _ = screen.step(0);
+    try screen.expectContains("F1");
+    try screen.expectContains("Ctrl+F find");
+    screen.feed("\x06S19\r\t");
+    _ = screen.step(0);
+    try screen.expectContains("Esc clear search");
+    _ = screen.press(.escape);
+    try t.expect(!screen.finished() and view.hits == null);
+    screen.feed("zzzz");
+    _ = screen.step(0);
+    try screen.expectContains("Ctrl+U clear");
+    _ = screen.press(.enter);
+    try t.expect(!screen.finished());
+    _ = screen.dispatch(.{ .mouse = .{ .button = .left, .kind = .press, .x = 0, .y = 2 } });
+    _ = screen.step(0);
+    _ = screen.dispatch(.{ .mouse = .{ .button = .left, .kind = .move, .x = 4, .y = 2 } });
+    _ = screen.dispatch(.{ .mouse = .{ .button = .left, .kind = .release, .x = 4, .y = 2 } });
+    try t.expectEqualStrings("zzzz", view.picker.editor.selected());
+    screen.feed("\x15");
+    try t.expectEqual(0, view.selected.?);
+}
+
 test "search, edit, rejected paste, cancel and next result do not activate the file" {
     var storage = Model.Storage{};
     var view = try sample(&storage);

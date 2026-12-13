@@ -6,8 +6,10 @@ Run `zig build sheet` with Zig 0.14.1, or run `sheet` from the SDK's `bin` direc
 
 <picture>
   <source media="(max-width: 700px)" srcset="sheet-narrow.png">
-  <img src="sheet.png" alt="Reykjavík on April 15. The sun rises at 04:36 and sets at 19:23 in the solar model. A heatmap below compares 15 latitudes and 12 months.">
+  <img src="sheet.png" alt="A heatmap of daylight hours by city and month, with Reykjavík selected.">
 </picture>
+
+In Reykjavík, daylight increases from 14 h 47 min on April 15 to 18 h 03 min on May 15. Press **Right** once to move from April to May, as in the [narrow capture](sheet-narrow.png). Press **g**, type `E3:F4` and press **Enter** to include both months and Stockholm. The four displayed values average 15.95 hours. Narrow windows show only the statistics that fit.
 
 The sample uses the 15th of each month in a non-leap year. The [model](../examples/sheet_sun.zig) approximates solar declination with a sine wave and a 23.44° tilt. The center of the sun crosses a level horizon at the two highlighted points. Times use **local solar noon**, without time zones, terrain or atmospheric refraction. Table cells show hours rounded to one decimal. Range statistics use the displayed data. The chart uses the unrounded model.
 
@@ -33,7 +35,7 @@ zig-out/bin/sheet routes.csv
 | Show keys | **?** or F1 |
 | Cancel | Esc backs out of an operation. **q** in the grid quits without output. |
 
-Sheet opens the source for reading. The first row supplies the headings. Use `--no-header` to include it in the data. `A1` is always the first **displayed data** cell. `IV` is column 256. Range endpoints are inclusive and can be entered in either direction. The overview shows the corresponding 1-based source record number, including the header. A quoted multiline field still belongs to one record.
+Sheet opens the source for reading. The first row supplies the headings. Use `--no-header` to include it in the data. `A1` is always the first **displayed data** cell. `IV` is column 256. Range endpoints are inclusive and can be entered in either direction. The overview shows the corresponding 1-based source record number, including the header, when space permits. A quoted multiline field still belongs to one record. In the grid, **↵** marks a line break and **⇥** marks a tab. These markers have no effect on the exported bytes.
 
 ## Use it in a script
 

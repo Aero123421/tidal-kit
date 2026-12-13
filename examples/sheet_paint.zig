@@ -7,6 +7,7 @@ const sun = @import("sheet_sun.zig");
 const Canvas = ui.Canvas;
 const Text = []const u8;
 const label = ui.widgets.label;
+pub const max_width = 172;
 const bg = 0x101523;
 const paper = 0xf6f5ee;
 const muted = 0xacbbd2;
@@ -34,9 +35,32 @@ fn fmt(buf: []u8, comptime pattern: Text, values: anytype) Text {
     return std.fmt.bufPrint(buf, pattern, values) catch "…";
 }
 
+// Distinguish valid multiline fields from damaged text in a one-line view.
+// Never touch the borrowed value or scan beyond the visible prefix.
+fn preview(self: *View, text: Text) Text {
+    const buf = &self.storage.preview;
+    const start = std.mem.indexOfAny(u8, text[0..@min(text.len, buf.len)], "\r\n\t") orelse return text;
+    @memcpy(buf[0..start], text[0..start]);
+    var pos = start;
+    var i = start;
+    while (i < text.len and pos + 3 <= buf.len) : (i += 1) {
+        const b = text[i];
+        if (b == '\r' or b == '\n' or b == '\t') {
+            if (b == '\r' and i + 1 < text.len and text[i + 1] == '\n') i += 1;
+            @memcpy(buf[pos..][0..3], if (b == '\t') "⇥" else "↵");
+            pos += 3;
+        } else {
+            buf[pos] = b;
+            pos += 1;
+        }
+    }
+    return buf[0..pos];
+}
+
 fn textCell(self: *View, row: ?usize, col: usize) Text {
     const scratch = &self.storage.cell;
-    return if (row) |i| self.table.value(i, col, scratch) orelse "" else self.table.heading(col, scratch);
+    const value = if (row) |i| self.table.value(i, col, scratch) orelse "" else self.table.heading(col, scratch);
+    return preview(self, value);
 }
 
 pub fn heat(hours: f32) u32 {
@@ -130,9 +154,12 @@ fn solar(self: *View, c: Canvas, frame: ui.app.Frame) void {
     const set = rise + minutes;
     var tmp: [128]u8 = undefined;
     if (c.h < 5) {
-        label(line(c, 0, 0), fmt(&tmp, "Daylight   {s}   15 {s}   {d}h {d:0>2}m", .{
-            site.name, sun.months[month], minutes / 60, minutes % 60,
-        }), .left, keyStyle());
+        const args = .{ site.name, sun.months[month], minutes / 60, minutes % 60 };
+        const full = fmt(&tmp, "Daylight   {s}   15 {s}   {d}h {d:0>2}m", args);
+        if (ui.width(full) <= c.w) return label(c, full, .left, keyStyle());
+        const short = fmt(&tmp, "{s}  15 {s}  {d}h {d:0>2}m", args);
+        if (ui.width(short) <= c.w) return label(c, short, .left, keyStyle());
+        label(c, fmt(&tmp, "{d}h {d:0>2}m  {s}", .{ minutes / 60, minutes % 60, sun.months[month] }), .left, keyStyle());
         return;
     }
     const plot_x: usize = if (c.w >= 62) 31 else 0;
@@ -159,11 +186,9 @@ fn solar(self: *View, c: Canvas, frame: ui.app.Frame) void {
 
 fn title(self: *View, c: Canvas) void {
     var tmp: [96]u8 = undefined;
-    const prefix = fmt(&tmp, " {s}   {d} rows   {d} columns    ", .{
-        if (self.table.delimiter == ',') "CSV" else "TSV",
-        self.grid.rows,
-        self.grid.columns,
-    });
+    const args = .{ if (self.table.delimiter == ',') "CSV" else "TSV", self.grid.rows, self.grid.columns };
+    const prefix = fmt(&tmp, " {s}   {d} rows   {d} columns    ", args);
+    if (prefix.len > c.w) return label(c, fmt(&tmp, "{s}  {d} × {d}", args), .left, keyStyle());
     const start = c.text(0, 0, prefix, keyStyle());
     label(line(c, start, 0), self.options.name, .left, style(muted, bg, false));
 }
@@ -181,17 +206,24 @@ fn status(self: *View, c: Canvas) void {
     const start = Table.address(g.anchor, &a);
     const end = Table.address(g.cursor, &b);
     if (count > 1) {
-        const x = c.text(0, 0, fmt(&tmp, "{s}:{s}   {d} cells   ", .{ start, end, count }), keyStyle());
+        const range = fmt(&tmp, "{s}:{s}   {d} cells", .{ start, end, count });
+        if (range.len > c.w) return label(c, fmt(&tmp, "{s}:{s}", .{ start, end }), .left, keyStyle());
+        const x = c.text(0, 0, range, keyStyle()) + 3;
         if (self.table.stats(selection)) |st| {
             if (st.count != 0) {
                 const avg = st.sum / @as(f64, @floatFromInt(st.count));
-                label(line(c, x, 0), fmt(&tmp, "{d} numbers   sum {d:.2}   mean {d:.2}   min {d:.2}   max {d:.2}", .{ st.count, st.sum, avg, st.low, st.high }), .left, style(mint, bg, false));
+                const room = c.w -| x;
+                var stats = fmt(&tmp, "{d} numbers   sum {d:.2}   mean {d:.2}   min {d:.2}   max {d:.2}", .{ st.count, st.sum, avg, st.low, st.high });
+                if (stats.len > room) stats = fmt(&tmp, "sum {d:.2}  mean {d:.2}", .{ st.sum, avg });
+                if (stats.len > room) stats = fmt(&tmp, "sum {d:.2}", .{st.sum});
+                if (stats.len <= room) label(line(c, x, 0), stats, .left, style(mint, bg, false));
             }
         }
         return;
     }
     if (self.options.sample) {
-        _ = c.text(0, 0, fmt(&tmp, "{s}   Day length in hours", .{end}), keyStyle());
+        const description = if (c.w >= end.len + "   Day length in hours".len) "   Day length in hours" else if (c.w >= end.len + 7) "  Hours" else "";
+        _ = c.text(0, 0, fmt(&tmp, "{s}{s}", .{ end, description }), keyStyle());
         if (c.w >= 58) {
             const n = @min(32, c.w - 40);
             const x = c.w - n - 9;
@@ -204,9 +236,10 @@ fn status(self: *View, c: Canvas) void {
         }
         return;
     }
-    const x = c.text(0, 0, fmt(&tmp, "{s}   record {d}   ", .{ end, self.table.order.source(g.cursor.row) + 1 }), keyStyle());
+    const prefix = fmt(&tmp, "{s}   record {d}   ", .{ end, self.table.order.source(g.cursor.row) + 1 });
+    const x = if (prefix.len + 4 <= c.w) c.text(0, 0, prefix, keyStyle()) else c.text(0, 0, end, keyStyle()) + 2;
     const value = self.table.value(g.cursor.row, g.cursor.column, &self.storage.cell);
-    label(line(c, x, 0), if (value) |s| if (s.len != 0) s else "(empty)" else "(missing)", .left, style(paper, bg, false));
+    label(line(c, x, 0), if (value) |s| if (s.len != 0) preview(self, s) else "(empty)" else "(missing)", .left, style(paper, bg, false));
 }
 
 fn hints(self: *View, c: Canvas) void {
@@ -215,6 +248,7 @@ fn hints(self: *View, c: Canvas) void {
     const wide = fmt(&tmp, "Arrows move   Shift range   g go to   s sort   +/- width   {s}   ? help   q quit", .{action});
     for ([_]Text{
         wide,
+        if (self.options.emit) "Shift range   g go to   s sort   Enter export   ? help   q quit" else "Shift range   g go to   s sort   Enter inspect   ? help   q quit",
         if (self.options.emit) "Shift range   s sort   Enter export   ? help   q quit" else "Shift range   s sort   Enter inspect   ? help   q quit",
         if (self.options.emit) "Enter export  ? help  q quit" else "Enter inspect  ? help  q quit",
         "? help  q quit",
@@ -255,7 +289,10 @@ fn modal(self: *View, c: Canvas) void {
     var tmp: [96]u8 = undefined;
     var addr: [16]u8 = undefined;
     const source = if (help_visible) null else self.table.data.cell(self.table.order.source(current.row), current.column);
-    const heading = if (help_visible) "Sheet controls" else fmt(&tmp, "{s}    {s}    Tab switches view", .{ Table.address(current, &addr), if (self.raw) "CSV spelling" else "Value" });
+    const heading = if (help_visible) "Sheet controls" else if (c.w >= 48)
+        fmt(&tmp, "{s}    {s}    Tab switches view", .{ Table.address(current, &addr), if (self.raw) "CSV spelling" else "Value" })
+    else
+        fmt(&tmp, "{s}  {s}", .{ Table.address(current, &addr), if (self.raw) "Raw  Tab value" else "Value  Tab raw" });
     const text = if (help_visible) help else if (source) |field| blk: {
         const bytes = if (self.raw) field.raw() else field.value(&self.storage.cell) catch unreachable;
         break :blk if (bytes.len == 0) "(empty)" else bytes;
@@ -271,7 +308,10 @@ fn modal(self: *View, c: Canvas) void {
     self.scroll.fit(self.line_count, pane.h);
     _ = body.draw(pane, self.scroll.first, theme.normal());
     if (frame.w >= 4) ui.widgets.scrollbar(frame.view(.{ .w = frame.w, .h = pane.h, .y = header }), self.line_count, self.scroll.first, theme);
-    if (foot != 0) label(line(frame, 0, frame.h - 1), "Esc back    ↑↓ scroll    PgUp/PgDn page", .left, style(muted, bg, false));
+    if (foot != 0) {
+        const hint = if (frame.w >= 39) "Esc back    ↑↓ scroll    PgUp/PgDn page" else if (frame.w >= 19) "Esc back  ↑↓ scroll" else "Esc  ↑↓";
+        label(line(frame, 0, frame.h - 1), hint, .left, style(muted, bg, false));
+    }
 }
 
 pub fn draw(self: *View, c: Canvas, frame: ui.app.Frame) void {
@@ -280,7 +320,7 @@ pub fn draw(self: *View, c: Canvas, frame: ui.app.Frame) void {
     if (self.mode == .details or self.mode == .help) return modal(self, c);
     const narrow = c.w < 64;
     const margin: usize = @intFromBool(c.w >= 24);
-    const inner = c.view(c.bounds().inset(@max(margin, (c.w -| 172) / 2), 0));
+    const inner = c.view(c.bounds().inset(@max(margin, (c.w -| max_width) / 2), 0));
     const footer: usize = if (c.h >= 6) 2 else if (c.h >= 3) 1 else 0;
     const top: usize = if (self.options.sample and !narrow and c.h >= 16) 6 else @intFromBool(c.h >= 5);
     const mid = inner.view(.{ .y = top, .w = inner.w, .h = c.h - top - footer });
@@ -294,9 +334,14 @@ pub fn draw(self: *View, c: Canvas, frame: ui.app.Frame) void {
         _ = self.grid.draw(mid, .{ .theme = theme, .focused = self.mode == .grid }, self, textCell);
     }
     if (self.mode == .location) {
-        if (footer == 2 and self.notice.len != 0) label(line(inner, 0, c.h - 2), self.notice, .left, keyStyle());
+        if (self.notice.len != 0 and c.h >= 2) {
+            const message = line(inner, 0, c.h - 2);
+            message.clear(theme.normal());
+            label(message, self.notice, .left, keyStyle());
+        }
         const prompt = line(inner, 0, c.h - 1);
         prompt.clear(theme.normal());
+        if (self.notice.len != 0 and c.h == 1) return label(prompt, self.notice, .left, keyStyle());
         const x = if (inner.w > 15) prompt.text(0, 0, "Go to  ", keyStyle()) else 0;
         self.prompt.draw(line(prompt, x, 0), "B2 or B2:D8", true, theme);
     } else {

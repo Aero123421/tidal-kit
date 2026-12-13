@@ -277,7 +277,11 @@ fn results(v: *const View, c: Canvas) void {
         ui.widgets.label(c, status, .center, info);
         return;
     }
-    const hints = best(c.w -| ui.width(status) -| 17, &.{ "n next   N previous   / edit   Esc clear", "n/N jump   Esc clear", "n/N  Esc" });
+    const can_jump = if (v.hits) |*hits| hits.marks.count() > 0 else false;
+    const hints = best(c.w -| ui.width(status) -| 17, if (can_jump)
+        &.{ "n next   N previous   / edit   Esc clear", "n/N jump   Esc clear", "n/N  Esc" }
+    else
+        &.{ "/ edit   Esc clear", "Esc clear", "Esc" });
     const reserve = if (hints.len == 0) @as(usize, 1) else hints.len + 3;
     if (hints.len != 0) _ = c.text(c.w - hints.len - 1, 0, hints, style(white, sea, false));
     const after = 3 + c.text(1, 0, status, info);
@@ -285,20 +289,43 @@ fn results(v: *const View, c: Canvas) void {
     ui.widgets.label(c.view(.{ .x = x, .w = c.w -| x -| reserve, .h = 1 }), v.query.value(), .left, style(white, sea, true));
 }
 
+fn fileHints(v: *const View, room: usize) Text {
+    if (v.selected == null) return best(room, &.{ "Ctrl+U clear filter   Esc quit", "Ctrl+U clear filter", "Ctrl+U clear", "Ctrl+U" });
+    if (v.picker.rejected) return best(room, &.{ "Edit filter   Ctrl+U clear", "Ctrl+U clear", "Ctrl+U" });
+    // Esc still clears a search when the file pane hides the results.
+    if (v.query.len > 0) return best(room, &.{ "Type to filter   Tab results   Enter print   Esc clear search", "Tab results  Esc clear search", "Tab  Esc clear", "Esc clear", "Esc" });
+    if (v.pending) return best(room, &.{ "Type to filter   Tab lines   Esc quit", "Tab lines   Esc quit", "Tab lines", "Tab" });
+    if (v.document == null) return best(room, &.{ "Tab lines  Enter print  Esc quit", "Enter print  Esc quit", "Esc quit", "Esc" });
+    return best(room, &.{
+        "Type to filter  Tab lines  Ctrl+F find  Enter print  Esc quit",
+        "Tab lines   Ctrl+F find   Enter print   Esc quit",
+        "Tab lines  Enter print  Esc quit",
+        "Tab lines  Ctrl+F find",
+        "Tab lines",
+        "Tab",
+    });
+}
+
 fn footer(v: *View, c: Canvas) void {
     c.clear(style(dim, sea, false));
     if (v.finding) return findBar(v, c);
     if (v.query.len > 0 and v.focus == .lines) return results(v, c);
     const room = c.w -| 2;
+    // Keep F1 discoverable even when the longer hotkey descriptions fit exactly.
+    const available = if (room >= 13) room - 4 else room;
     const tips = if (v.focus == .divider)
         best(room, &.{ "Arrows resize   Shift fast   Enter reset   Esc done", "Arrows resize   Esc done", "↔ resize  Esc", "Esc done", "Esc" })
-    else if (v.focus == .files)
-        best(room, &.{ "Type to filter   Tab lines   Enter print   Esc quit", "Tab lines  Enter print  Esc quit", "Tab lines  Enter print", "Tab lines", "Tab" })
+    else if (v.focus == .files or v.selected == null)
+        fileHints(v, available)
+    else if (v.document == null)
+        best(available, &.{ "Tab files   Esc quit", "Tab files", "Tab" })
     else
-        best(room, &.{ "↑↓ line   / find   [ ] jump   e/w level   Tab files", "/ find   [ ] jump   Tab files", "/ find   Tab files", "/ find", "/" });
+        best(available, &.{ "↑↓ line   / find   [ ] jump   e/w level   Tab files", "/ find   [ ] jump   Tab files", "/ find   Tab files", "/ find", "/" });
     _ = c.text(1, 0, tips, style(white, sea, false));
     const space = room -| ui.width(tips) -| 2;
-    const suffix = if (v.focus == .divider) @as(Text, "") else if (v.has_divider)
+    const suffix = if (v.focus == .divider) @as(Text, "") else if (v.selected == null)
+        best(space, &.{ "F1 help", "F1" })
+    else if (v.has_divider)
         best(space, &.{ "F4 resize   F5 reload   F1 help", "F5 reload   F1 help", "F1 help", "F1" })
     else
         best(space, &.{ "F5 reload   F1 help", "F1 help", "F1" });
@@ -312,12 +339,12 @@ const keys = [_][2]Text{
     .{ "Ctrl+F", "Find in file" },
     .{ "/", "Find from lines" },
     .{ "n / N", "Next / previous match" },
-    .{ "F2", "Switch errors and warnings" },
-    .{ "F3", "Next issue   Shift+F3 back" },
+    .{ "F2", "Errors or warnings" },
+    .{ "F3", "Next issue  Shift+F3 back" },
     .{ "[ ]", "Jump between issues" },
     .{ "e / w", "Errors / warnings" },
     .{ "← →", "Pan by 8 cells   0 reset" },
-    .{ "F4", "Resize panes   Enter reset" },
+    .{ "F4", "Resize panes  Enter reset" },
     .{ "F5", "Reread file" },
     .{ "Enter", "Print selected summary" },
     .{ "Esc", "Cancel or quit" },
@@ -331,12 +358,12 @@ fn shortcuts(v: *View, c: Canvas) void {
     const h = body.h - @as(usize, @intFromBool(body.h > 1));
     v.help_top = @min(v.help_top, keys.len -| h);
     for (keys[v.help_top..][0..@min(h, keys.len)], 0..) |item, y| {
-        const x = if (body.w < 22) @as(usize, 7) else 10;
+        const x = if (body.w < 36) @as(usize, 7) else 10;
         _ = body.text(0, y, item[0], style(teal, rail, true));
         ui.widgets.label(columns(row(body, y), x), item[1], .left, theme.normal());
     }
     if (body.h > 1) {
-        const tip = if (h < keys.len) best(body.w, &.{ "↑↓ more   Esc close", "↑↓  Esc close", "↑↓ Esc", "Esc" }) else "Press any key to return";
+        const tip = if (h < keys.len) best(body.w, &.{ "↑↓ more   Esc close", "↑↓  Esc close", "↑↓ Esc", "Esc" }) else "Esc close";
         _ = body.text(0, body.h - 1, tip, style(gold, rail, true));
     }
 }

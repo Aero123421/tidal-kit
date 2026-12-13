@@ -41,6 +41,26 @@ test "range prompt rejects a partial paste and needs a new frame before output" 
     try t.expectEqualStrings("5,6\n8,9\n", out.getWritten());
 }
 
+test "short prompts keep errors through movement and preview controls without changing the field" {
+    var table = try Table.init(t.allocator, "id,note\n1,\"東\r\n京\t45\"\n", ',', true, null);
+    defer table.deinit();
+    var storage = View.Storage{};
+    var v = try View.init(t.allocator, &table, &storage, null, .{});
+    defer v.deinit();
+    var screen = try ui.testing.init(t.allocator, &v, 40, 5, .{});
+    defer screen.deinit();
+    _ = screen.step(0);
+    try screen.expectContains("東↵京⇥45");
+    screen.feed("gZ999\r");
+    _ = screen.press(.left);
+    _ = screen.step(0);
+    try screen.expectContains("Outside this table");
+    screen.feed("\x15B1\r");
+    _ = screen.step(0);
+    try screen.expectContains("record 2   東↵京⇥45");
+    try t.expectEqualStrings("東\r\n京\t45", table.value(0, 1, &storage.cell).?);
+}
+
 test "superseded sorts release their orders and the current result follows the live cursor" {
     const Worker = @import("sheet_worker.zig");
     var table = try Table.init(t.allocator, "id,amount\nb,8\na,10\nc,9", ',', true, null);
@@ -170,4 +190,11 @@ test "daylight fits whole month labels, retains the active cell and restores ide
     _ = screen.step(0);
     try screen.expectContains("E3:F4");
     try screen.expectContains("mean 15.95");
+    try screen.resize(35, 9);
+    _ = screen.step(0);
+    try screen.expectContains("Stockholm  15 May  16h 44m");
+    try screen.expectContains("E3:F4   4 cells   sum 63.80");
+    try screen.resize(51, 9);
+    _ = screen.step(0);
+    try screen.expectContains("sum 63.80  mean 15.95");
 }

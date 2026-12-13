@@ -28,6 +28,9 @@ hover: bool = false,
 canvas: ui.Rect = .{},
 drag: ?Viewport.Position = null,
 help: bool = false,
+help_scroll: ui.virtual.Viewport = .{},
+help_lines: usize = 0,
+help_rows: usize = 0,
 tabs: [4]ui.Rect = @splat(.{}),
 pixels: std.ArrayListUnmanaged(u8) = .empty,
 
@@ -104,12 +107,13 @@ fn mouse(self: *Viewer, m: ui.input.Mouse) ui.app.Action {
 pub fn event(self: *Viewer, ev: ui.input.Event) ui.app.Action {
     if (ev == .focus and !ev.focus) self.drag = null;
     if (self.help) {
+        if (self.help_scroll.handle(ev, self.help_lines, self.help_rows)) return .redraw;
         if (ev == .mouse and ev.mouse.kind == .press) {
             self.help = false;
             return .redraw;
         }
         if (ev != .key) return .ignore;
-        if (ev.key.code == .char and ev.key.cp == 'q') return .quit;
+        if (ev.key.code == .char and (ev.key.cp == 'q' or ev.key.cp == 'Q')) return .quit;
         self.help = false;
         return .redraw;
     }
@@ -145,14 +149,17 @@ pub fn event(self: *Viewer, ev: ui.input.Event) ui.app.Action {
             self.mode = modes[next];
         },
         .char => switch (key.cp) {
-            'q' => return .quit,
-            'w' => self.mode = .wipe,
-            'd' => self.mode = .difference,
-            'a' => self.mode = .before,
-            'b' => self.mode = .after,
+            'q', 'Q' => return .quit,
+            'w', 'W' => self.mode = .wipe,
+            'd', 'D' => self.mode = .difference,
+            'a', 'A' => self.mode = .before,
+            'b', 'B' => self.mode = .after,
             ' ' => self.mode = if (self.mode == .after) .before else .after,
             '0' => self.fit(),
-            '?', 'h' => self.help = true,
+            '?', 'h', 'H' => {
+                self.help_scroll.home();
+                self.help = true;
+            },
             '+', '=', '-' => self.view.zoomAt(self.view.zoom * (if (key.cp == '-') @as(f64, 0.5) else 2), self.project()),
             '[', ']' => {
                 const previous = if (self.marked) self.cursor else null;
@@ -368,7 +375,7 @@ fn preview(self: *Viewer, c: Canvas, frame: ui.app.Frame) !void {
         @import("inspect_map.zig").legend(c, self.view);
 }
 
-fn shortcuts(c: Canvas) void {
+fn shortcuts(self: *Viewer, c: Canvas) void {
     const lines = [_][]const u8{
         "Compare images",
         "W  Wipe     D  Changes",
@@ -386,6 +393,36 @@ fn shortcuts(c: Canvas) void {
     const h = @min(c.h, lines.len + 2);
     const box = c.view(.{ .x = (c.w - w) / 2, .y = (c.h - h) / 2, .w = w, .h = h });
     box.clear(style(paper, panel, false));
+    if (w < 28 or h < lines.len) {
+        const text =
+            \\W Wipe
+            \\D Changes
+            \\A Before
+            \\B After
+            \\Space toggle A/B
+            \\Tab next mode
+            \\Arrows slide or inspect
+            \\Shift larger steps
+            \\+ - zoom at cursor
+            \\[ ] jump to a change
+            \\0 fit to window
+            \\Drag slide or pan
+            \\Wheel zoom at pointer
+            \\Q quit
+        ;
+        const compact = ui.widgets.WrappedText{ .text = text };
+        self.help_rows = h - @as(usize, @intFromBool(h > 1));
+        self.help_lines = compact.height(w, std.math.maxInt(usize));
+        self.help_scroll.fit(self.help_lines, self.help_rows);
+        _ = compact.draw(box.view(.{ .w = w, .h = self.help_rows }), self.help_scroll.first, style(paper, panel, false));
+        if (h > 1) {
+            const tip = if (w >= 19) "↑↓ more   Esc close" else if (w >= 6) "↑↓ Esc" else "Esc";
+            _ = box.text(0, h - 1, tip, style(accent, panel, true));
+        }
+        return;
+    }
+    self.help_lines = lines.len;
+    self.help_rows = h;
     const pad: usize = if (h >= lines.len + 2) 1 else 0;
     for (lines, 0..) |s, i| {
         if (i + pad >= h) break;
@@ -412,7 +449,7 @@ pub fn draw(self: *Viewer, c: Canvas, frame: ui.app.Frame) void {
     }
     if (bottom == 2) self.status(c.view(.{ .y = c.h - 2, .w = c.w, .h = 1 }), frame.mode == .mono);
     if (bottom >= 1) self.hints(c.view(.{ .y = c.h - 1, .w = c.w, .h = 1 }));
-    if (self.help) shortcuts(c);
+    if (self.help) self.shortcuts(c);
 }
 
 const testing = std.testing;
@@ -447,6 +484,20 @@ test "screen, pointer, jump, zoom, tabs, help and resize" {
         _ = screen.step(17);
         try testing.expect(!screen.finished());
     }
-    screen.feed("q");
+    screen.feed("D");
+    try testing.expectEqual(Mode.difference, view.mode);
+    screen.feed("ABWH");
+    try testing.expectEqual(Mode.wipe, view.mode);
+    try screen.resize(23, 7);
+    _ = screen.step(0);
+    try screen.expectContains("Esc close");
+    try screen.expectContains("W Wipe");
+    _ = screen.press(.end);
+    _ = screen.step(0);
+    try screen.expectContains("Q quit");
+    try screen.resize(96, 24);
+    _ = screen.step(0);
+    try screen.expectContains("Compare images");
+    screen.feed("Q");
     try testing.expect(screen.finished());
 }

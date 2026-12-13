@@ -300,7 +300,8 @@ pub fn event(self: *View, ev: Event) Action {
     }
     if (ev == .mouse) {
         const m = ev.mouse;
-        if (m.kind != .press) return .ignore;
+        // Finish a drag in the file filter even outside the file pane.
+        if (m.kind != .press) return if (self.focus == .files) self.fileEvent(ev) else .ignore;
         if (in(self.files_area, m)) {
             self.focus = .files;
             _ = self.fileEvent(ev);

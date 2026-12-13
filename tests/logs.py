@@ -113,7 +113,10 @@ class Browse(TerminalTest):
 
     def test_search_and_reflow(self):
         self.launch(color=True)
-        self.expect("Ferry Road")
+        # Async load can paint a diff that skips spaces already on screen.
+        # After the document arrives, ask for a full repaint via focus-in.
+        self.expect("Ferry")
+        self.command(b"", "Ferry Road")
         self.command(b"\x06" + paste("S19") + b"\r", "2/6")
         self.command(b"n", "3/6")
         self.resize(26, 6)
