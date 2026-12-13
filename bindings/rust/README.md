@@ -59,9 +59,15 @@ The generated app already enables the `static` feature in its manifest. Edit `sr
 
 Projects, Jobs and Compose all accept `--snapshot`. For the complete setup and platform notes, see `docs/INSTALL-NATIVE.md` in the full SDK.
 
+## Handle Ctrl+C in your app
+
+Ctrl+C normally closes the session before `App::event`. To handle it as a key, add `fn quit_on_ctrl_c(&self) -> bool { false }` to your `impl App`. In `event`, match `Event::Key { key: Key::Character('c'), mods }` with `mods.ctrl && !mods.alt && !mods.shift`. Provide another exit key such as Esc that returns `Action::Quit`.
+
+`run`, `run_with_waker` and `TestScreen` read this setting once at startup. In a test, `screen.feed(b"\x03")` sends the key and `screen.paste(b"\x03")` delivers a paste byte instead. The setting leaves `pick` and process signal handlers unchanged.
+
 ## Route input to multiple controls
 
-Keep a `FocusRouter` in your app. During each draw, call `sync` with the same rectangles you paint and one stable, nonzero `FocusRegion` ID per control. Use `current()` to draw focus. Call `route(event)` once per input and deliver the original event to the returned target, even if `consumed` blocks app shortcuts. For a button, `activates(id)` checks Enter, Space or a left press. While a dialog is open, mark its controls with `.modal()` and call `sync` with `true`. On close, **omit all modal regions** and pass `false` to restore the previous focus. Even a disabled modal region makes a nonmodal frame invalid. See [Projects](examples/projects.rs).
+Keep a `FocusRouter` in your app. During each draw, call `sync` with the same rectangles you paint and one stable, nonzero `FocusRegion` ID per control. Use `current()` to draw focus. Call `route(event)` once per input and deliver the original event to the returned target, even if `consumed` blocks app shortcuts. For a button, `activates(id)` checks Enter, Space or a left press. While a dialog is open, mark its controls with `.modal()` and call `sync` with `true`. On close, **omit all modal regions** and pass `false` to restore the previous focus. When the dialog no longer fits, keep its modal scope with `sync(ui, &[], true)`. Hidden controls cannot activate, and the last focused button regains focus when it returns. Even a disabled modal region makes a nonmodal frame invalid. See [Projects](examples/projects.rs).
 
 ## Filter a growing list
 

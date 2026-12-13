@@ -141,6 +141,17 @@ The snapshot renders an 80 × 12 grid without opening a terminal. Omit `--snapsh
 
 The full SDK includes `docs/GO-COMPONENTS.md` for layout, lists and editing, `docs/TEST-SCREEN.md` for headless tests and `docs/INSTALL-NATIVE.md` for platform and linking details. From your own module, use `go doc github.com/Aero123421/tidal-kit/bindings/go/v2` to browse the installed API.
 
+## Handle Ctrl+C in your app
+
+By default Ctrl+C quits before `Event` runs. To use it for a shortcut,
+add `func (m *model) QuitOnCtrlC() bool { return false }`. Then handle
+`e.Kind == tidal.Key && e.Code == tidal.Char && e.Rune == 'c' && e.Mods == tidal.Ctrl`
+in `Event`. Keep another exit key such as Esc.
+
+`Run`, `RunContext` and `NewTestScreen` read the setting once per session.
+A bracketed paste still delivers byte 3 as `PasteByte`. Context cancellation,
+process signals and the standalone `Pick` prompt are unaffected.
+
 ## Track hover and subcell positions
 
 Pass `tidal.Options{Mouse: true}` to `Run` or `RunContext` for presses, drags, releases and wheel events. To receive motion without a pressed button, add `MouseOptions() tidal.MouseOptions` and return `tidal.MouseOptions{Hover: true}`. Your ordinary `Event` method receives hover as `Mouse`, `MouseNone`, `Move`.
@@ -194,7 +205,7 @@ Forward left drags and releases outside the divider too. Middle-click resets the
 
 ## Route focus between controls
 
-In [Projects](cmd/projects/main.go), type a filter, then press Tab and Enter or click **Review**. Use Tab or Shift+Tab to switch between Print and Cancel. Esc closes the dialog and restores focus to Review. Tab back to the picker to edit the same query. With the picker focused, Enter still prints immediately.
+In [Projects](cmd/projects/main.go), type a filter, then press Tab and Enter or click **Review**. Use Tab or Shift+Tab to switch between Print and Cancel. Esc closes the dialog and restores focus to Review. Tab back to the picker to edit the same query. With the picker focused, Enter prints immediately when the results list is visible. If only the filter fits, enlarge the terminal to confirm.
 
 Use [FocusRouter](focus.go) when a screen has more than one interactive control. Allocate it once with `focus, err := tidal.NewFocusRouter(2)`, check the error and defer `focus.Close()`. Keep stable nonzero IDs on the model. In `Draw`, register the current cell rectangles in paint order before drawing the controls.
 
@@ -214,7 +225,7 @@ return s.Button(button, "Review", focused == reviewID, theme)
 
 In `Event`, call `r, err := focus.Handle(e)`. After checking the error, forward the original event to the picker if `r.Target == searchID`. Open the dialog if `r.Activated == reviewID`. Deliver the target event even when `r.Consumed` blocks application shortcuts. Request a redraw on focus changes.
 
-For a dialog, call `Sync` with the last argument set to `true` and mark its children `Modal: true`. The next nonmodal sync restores the previous control if still available. See the full SDK’s `docs/GO-COMPONENTS.md` for capture, paste handling and headless tests.
+For a dialog, call `Sync` with the last argument set to `true` and mark its children `Modal: true`. If a resize hides all buttons, call `Sync(s, nil, true)` to block input behind the dialog. The focused ID returns when the buttons reappear. The next nonmodal sync restores the previous control if still available. See the full SDK’s `docs/GO-COMPONENTS.md` for capture, paste handling and headless tests.
 
 ## Filter a changing list
 

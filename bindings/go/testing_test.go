@@ -204,3 +204,36 @@ func TestScreenLifetimeAndValidation(t *testing.T) {
 		}
 	}
 }
+
+type ctrlCProbe struct {
+	screenProbe
+	quit  bool
+	calls int
+}
+
+func (p *ctrlCProbe) QuitOnCtrlC() bool {
+	p.calls++
+	return p.quit
+}
+
+func TestScreenCtrlCPolicy(t *testing.T) {
+	for _, quit := range []bool{true, false} {
+		p := &ctrlCProbe{quit: quit}
+		s, err := NewTestScreen(p, 10, 2, Options{})
+		check(t, err)
+		defer s.Close()
+		p.quit = !quit // Session policy is read once.
+		check(t, s.Feed([]byte("\x1b[200~\x03\x1b[201~\x03")))
+		key := Event{Kind: Key, Code: Char, Rune: 'c', Mods: Ctrl}
+		want := []Event{{Kind: PasteBegin}, {Kind: PasteByte, Byte: 3}, {Kind: PasteEnd}}
+		action, err := s.Dispatch(key)
+		check(t, err)
+		if !quit {
+			want = append(want, key, key)
+		}
+		if !reflect.DeepEqual(p.events, want) || s.Finished() != quit || p.calls != 1 ||
+			(quit && action != Quit) || (!quit && action != Redraw) {
+			t.Fatal(quit, p, action)
+		}
+	}
+}

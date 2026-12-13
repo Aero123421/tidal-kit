@@ -171,7 +171,9 @@ Enter に対応する `GridEffect::Activate` の行番号は表示順で 0 か�
 - `draw` は `&mut Tidal` の `width()` と `height()` に合わせて 1 画面を描きます。`resize`、`render`、`present` はランタイムが担当します。テストでは `Tidal::new(40, 8)?` を `draw` に渡し、`snapshot()?` で確認できます。
 - `Options { tick_interval: std::time::Duration::from_millis(100), ..Options::default() }` と `fn tick(&mut self) -> Action` で定期更新できます。初回描画の直前と、フォーカス中の指定間隔ごとに呼ばれます。遅れた回はまとめて 1 回です。0 で無効、正の値はミリ秒単位で切り上げ、上限は `u32::MAX` ミリ秒です。
 
-既定の `run` と `pick` は対話端末の標準入出力を占有します。非空の `NO_COLOR` で単色になります。Ctrl+C はランタイムが受け取り、通常終了・エラー・Rust のアンワインドで復元を試みます。プロセスのシグナルハンドラーは変更しません。強制終了や `panic=abort` では復元を保証できません。
+既定の `run` と `pick` は対話端末の標準入出力を占有します。非空の `NO_COLOR` で単色になります。既定では Ctrl+C で終了します。通常終了・エラー・Rust のアンワインドで端末の復元を試みます。プロセスのシグナルハンドラーは変更しません。強制終了や `panic=abort` では復元を保証できません。
+
+Ctrl+C をアプリで処理するには、`impl App` に `fn quit_on_ctrl_c(&self) -> bool { false }` を追加します。`event` に Ctrl 修飾付きの `Key::Character('c')` が届きます。Esc など別の終了キーを用意してください。`run`、`run_with_waker`、`TestScreen` はこの設定を開始時に一度だけ読み取ります。貼り付け中の `0x03` は引き続き `Event::PasteByte(3)` です。`pick` の動作は変わりません。
 
 標準入力から候補を読み、結果だけを標準出力に書く場合は、[choose](../bindings/rust/examples/choose.rs) のように `pick_with_options` と `TerminalOptions { controlling_tty: true, inline_rows: 0 }` を使います。Linux と macOS では `/dev/tty`、Windows では接続中のコンソールに全画面表示します。[PowerShell の実行例](../bindings/rust/README.md#windows-x64-preview) も参照してください。Linux と macOS では `inline_rows: 6` などで高さを制限できます。インライン表示ではマウスを無効にします。
 

@@ -325,7 +325,9 @@ void tidal_focus_destroy(tidal_focus *focus);
  * All unsigned rectangles clip to ctx. Empty areas are skipped. Last hit
  * wins, even a disabled region blocks clicks below it. Only visible enabled
  * controls in the active scope can focus or report bounds. Focus persists
- * by ID, falling back to the first eligible control. modal=1 activates only
+ * by ID, falling back to the first eligible control. An empty scope keeps
+ * the preferred ID for the next eligible frame, with no current target
+ * or captured pointer until then. modal=1 activates only
  * MODAL regions (even an empty modal blocks input). modal=0 restores root
  * focus and forbids MODAL regions. Returns 1 on success. Invalid arguments,
  * IDs or flags return 0 and clear routing until a successful sync. */
@@ -545,7 +547,7 @@ uint32_t tidal_textarea_draw(tidal_textarea *editor, tidal_ctx *ctx, const tidal
  * Changing surfaces forces a full repaint. Switching a surface between
  * present and tidal_render also repaints once per destination change.
  * TICK runs immediately and then at the interval while focused. DONE means
- * Ctrl+C or EOF. Stop on UINT32_MAX or failed present. Always close once,
+ * Ctrl+C (by default) or EOF. Stop on UINT32_MAX or failed present. Always close once,
  * including on application-requested exit. present and close return 1 on
  * success. No process signal handlers are installed. */
 typedef struct tidal_app tidal_app;
@@ -558,6 +560,10 @@ tidal_app *tidal_app_open(uint32_t mouse, uint32_t tick_ms);
  * screens. Inline sessions require mouse=0. Zero flags and rows preserve
  * the default behavior. Unsupported requests fail before entering raw mode. */
 #define TIDAL_CONTROLLING_TTY 1u
+/* Deliver Ctrl+C as a regular key for copy, clear, or cancel. Provide a
+ * separate way to quit. Does not intercept signals or change paste events.
+ * This flag is for app sessions only, not tidal_pick_ex. */
+#define TIDAL_HANDLE_CTRL_C 0x10u
 /* Additional flags for tidal_app_open_ex with mouse=1. Hover requests
  * unpressed moves (TIDAL_MOUSE_NONE). Select at most one pixel flag.
  * AUTO probes local Kitty only. ZERO and ONE select a known wire origin

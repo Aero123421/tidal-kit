@@ -149,6 +149,23 @@ int main(void) {
 
 Each label ends in a NUL, including the implicit terminator of the C string. The picker returns the original one-based index after filtering. Cancellation produces no stdout in this example. A pull-loop host must call `tidal_app_close` exactly once for every successful open, including after a failed frame.
 
+## Keyboard input across reads
+
+The native terminal loops decode UTF-8, CSI and SS3 keys across reads,
+including the Linux console's F1–F5 sequences. In application keypad mode,
+`ESC O M` produces the same Enter key as Return. Tidal does not switch
+keypad modes. In Zig, `.terminal.escape_ms`
+defaults to 35 ms and `.terminal.unicode_ms` defaults to 500 ms. The latter
+also applies to split UTF-16 surrogate pairs on Windows.
+
+When a host callback runs past a deadline, the next input call checks once
+for a queued continuation before discarding an incomplete key sequence or
+replacing an incomplete character with U+FFFD. The terminal cannot tell
+when those bytes arrived. A lone Escape still becomes a separate key at its
+deadline. Once a bracketed paste begins, its bytes have no idle timeout.
+On a slow link, increase `escape_ms` if split sequences expire while the UI
+is waiting for input. This also delays standalone Escape.
+
 ## Rapid resizes
 
 A window can shrink and grow back between size queries. The final dimensions may match the previous frame even though the terminal discarded some of its contents.
@@ -162,6 +179,17 @@ If the terminal reports more than 8,192 cells on either axis or more than 1,048,
 ## Cleanup and failure
 
 The native API and default Zig loop leave process signal handlers alone. Raw Ctrl+C is an input key and normally ends the loop. An externally delivered signal follows the host's own policy. Zig applications that own process signals can opt into [standalone mode](PLATFORMS.md). When using `Terminal.init` directly, immediately pair it with `defer tty.deinit();` and call `try tty.restore();` on normal exit to check for cleanup errors.
+
+If Ctrl+C should copy a selection, dismiss a search or cancel a task, opt in when starting the app. Provide another exit key. Bracketed paste delivers byte 3 as data in both modes.
+
+| Host | Receive Ctrl+C in the application |
+| --- | --- |
+| Zig | `.quit_on_ctrl_c = false` |
+| C | [`TIDAL_HANDLE_CTRL_C`](C.md#let-the-app-handle-ctrlc) in the app flags |
+| Rust | Return `false` from `App::quit_on_ctrl_c` |
+| Go | Implement `QuitOnCtrlC() bool` returning `false` |
+| Python | `quit_on_ctrl_c=False` on `App` and `TestScreen` |
+| JavaScript / TypeScript | `quitOnCtrlC: false` on the app |
 
 On Linux and macOS a private terminal is opened nonblocking and close-on-exec. The frame writer in an embedded session fails after about five seconds without write progress. Standalone sessions can be stopped by signal while waiting. In a viewer where Q and Ctrl+C always quit, `quit_during_output` checks up to 128 queued events while output is stalled. Only when all 128 slots fill, consecutive moves with the same button and modifiers share the latest position. Leave this feature off for freehand drawing or other tools that need every sample. If other events fill the queue, input pauses until output resumes. A pasted Q stays literal. The Zig app and hybrid loops treat a stop during terminal setup as a normal shutdown, including when the initial VT write stalls. Cleanup allows up to 80 ms of extra waiting on blocked private output, then prioritizes restoring input attributes. Direct `tty.writer()` access is a raw file writer and may return `WouldBlock`. An interrupted frame, a disconnect, a panic or a killed process can leave visual state behind. Once back at a shell, `stty sane` and `reset` can help recover.
 

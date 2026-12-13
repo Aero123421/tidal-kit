@@ -20,6 +20,7 @@ struct Session<'a, A> {
     focused: bool,
     redraw: bool,
     finished: bool,
+    quit_on_ctrl_c: bool,
 }
 
 impl<A: App> Session<'_, A> {
@@ -39,7 +40,7 @@ impl<A: App> Session<'_, A> {
             Event::Key {
                 key: Key::Character('c'),
                 mods,
-            } if mods.ctrl && !mods.alt && !mods.shift => {
+            } if self.quit_on_ctrl_c && mods.ctrl && !mods.alt && !mods.shift => {
                 self.finished = true;
                 return Action::Quit;
             }
@@ -90,6 +91,7 @@ impl<'a, A: App> TestScreen<'a, A> {
             inline_rows,
             physical_height: height,
             session: Session {
+                quit_on_ctrl_c: app.quit_on_ctrl_c(),
                 app,
                 ui: Tidal::new(width, viewport_height(height, inline_rows)?)?,
                 interval,
@@ -142,7 +144,7 @@ impl<'a, A: App> TestScreen<'a, A> {
         action
     }
 
-    /// Send a normalized event. Ctrl+C alone quits before the app sees it.
+    /// Send a normalized event. Ctrl+C follows [App::quit_on_ctrl_c].
     pub fn dispatch(&mut self, event: Event) -> Action {
         self.session.dispatch(event)
     }

@@ -99,7 +99,9 @@ pub const App = struct {
     pub const Options = struct {
         mouse: bool = false,
         tick_ms: u32 = 0,
-        /// Use the foreground /dev/tty, leaving stdin and stdout available.
+        /// Set false to deliver Ctrl+C to update. Offer another way to quit.
+        quit_on_ctrl_c: bool = true,
+        /// Use the foreground terminal or attached Windows console.
         controlling_tty: bool = false,
         /// Reserve up to 8192 rows below the prompt. Requires mouse off.
         /// Zero uses the alternate screen.
@@ -145,7 +147,8 @@ pub const App = struct {
     pub fn open(options: Options) !App {
         try checkAbi();
         if (options.inline_rows > 8192 or (options.inline_rows != 0 and options.mouse)) return error.InvalidOptions;
-        const flags: u32 = if (options.controlling_tty) c.TIDAL_CONTROLLING_TTY else 0;
+        var flags: u32 = if (options.controlling_tty) c.TIDAL_CONTROLLING_TTY else 0;
+        if (!options.quit_on_ctrl_c) flags |= c.TIDAL_HANDLE_CTRL_C;
         const handle = c.tidal_app_open_ex(@intFromBool(options.mouse), options.tick_ms, flags, options.inline_rows) orelse return error.OpenFailed;
         return .{ .handle = handle };
     }
@@ -154,7 +157,7 @@ pub const App = struct {
         if (c.tidal_app_close(self.handle) == 0) return error.CloseFailed;
     }
 
-    /// Blocks for input, a tick, a draw request or EOF/Ctrl+C. Present a
+    /// Blocks for input, a tick, a draw request or EOF. By default, Ctrl+C quits. Present a
     /// canvas of the requested size after each draw before calling next again.
     pub fn next(self: App, redraw: bool) !Step {
         var words: [6]u32 = undefined;
@@ -256,6 +259,7 @@ pub fn TestScreen(comptime Model: type) type {
         parser: *anyopaque,
         dirty: bool = true,
         finished: bool = false,
+        quit_on_ctrl_c: bool = true,
 
         /// Borrow model until deinit. This screen owns its canvas and parser.
         pub fn init(model: *Model, w: u32, h: u32) !Self {
@@ -272,12 +276,12 @@ pub fn TestScreen(comptime Model: type) type {
             self.canvas.deinit();
         }
 
-        /// Deliver a normalized event or an explicit tick. Ctrl+C quits first.
+        /// Deliver a normalized event or an explicit tick. Ctrl+C quits by default.
         pub fn dispatch(self: *Self, input: App.Input) !void {
             if (self.finished) return;
             if (input == .event) {
                 const e = input.event;
-                if (e.kind == c.TIDAL_KEY and e.code == c.TIDAL_KEY_CHAR and e.cp == 'c' and e.mods == c.TIDAL_CTRL) {
+                if (self.quit_on_ctrl_c and e.kind == c.TIDAL_KEY and e.code == c.TIDAL_KEY_CHAR and e.cp == 'c' and e.mods == c.TIDAL_CTRL) {
                     self.finished = true;
                     return;
                 }

@@ -3,6 +3,7 @@ import copy
 import ctypes
 import pickle
 import struct
+import sys
 import unittest
 import zlib
 from array import array
@@ -373,6 +374,76 @@ class TestCells(unittest.TestCase):
 
 
 class TestApp(unittest.TestCase):
+    def test_ctrl_c_input(self):
+        ctrl_c = KeyEvent("char", "c", ctrl=True)
+        seen = []
+
+        def receive(event):
+            seen.append(event)
+            return Action.REDRAW
+
+        def draw(ui):
+            ui.text(0, 0, str(len(seen)))
+
+        for quit_on_ctrl_c in (True, False):
+            seen.clear()
+            with TestScreen(1, 1, draw, receive, quit_on_ctrl_c=quit_on_ctrl_c) as screen:
+                self.assertEqual(screen.feed(b"\x1b[200~\x03\x1b[201~"), Action.REDRAW)
+                self.assertEqual(seen, [PasteEvent(b"\x03")])
+                if quit_on_ctrl_c:
+                    self.assertEqual(screen.feed(b"\x03"), Action.QUIT)
+                    self.assertTrue(screen.done)
+                    screen.assert_snapshot("1")
+                    self.assertEqual(len(seen), 1)
+                else:
+                    self.assertEqual(screen.feed(b"\x03"), Action.REDRAW)
+                    self.assertEqual(screen.send(ctrl_c), Action.REDRAW)
+                    self.assertFalse(screen.done)
+                    screen.assert_snapshot("3")
+                    self.assertEqual(seen[1:], [ctrl_c, ctrl_c])
+        with self.assertRaises(TypeError):
+            TestScreen(1, 1, draw, receive, quit_on_ctrl_c=0)
+        with self.assertRaises(TypeError):
+            App(quit_on_ctrl_c=0)
+        with patch("tidal._app_api") as bind:
+            with App(mouse=True, hover=True, controlling_tty=True, quit_on_ctrl_c=False):
+                bind.return_value.tidal_app_open_ex.assert_called_once_with(1, 0, 0x111, 0)
+
+    @unittest.skipUnless(sys.platform in ("linux", "darwin"), "Requires a POSIX PTY")
+    def test_ctrl_c_terminal(self):
+        import subprocess
+        from pathlib import Path
+
+        # Give the child its own tiny terminal. Send bytes only after raw mode is active.
+        script = r"""
+import asyncio, fcntl, os, struct, termios
+from tidal import Action, App, KeyEvent, PasteEvent
+master, slave = os.openpty()
+fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 3, 12, 0, 0))
+os.dup2(slave, 0)
+os.dup2(slave, 1)
+before = termios.tcgetattr(slave)
+def session(**options):
+    seen = []
+    def draw(ui):
+        os.write(master, b"\x1b[200~\x03\x1b[201~\x03" + (b"q" if options else b""))
+    def receive(event):
+        seen.append(event)
+        if event == KeyEvent("char", "q"):
+            return Action.QUIT
+    with App(**options) as app:
+        app.run(draw, receive)
+    assert termios.tcgetattr(slave) == before
+    return seen
+paste = PasteEvent(b"\x03")
+assert session() == [paste]
+assert asyncio.run(asyncio.to_thread(session, quit_on_ctrl_c=False)) == [
+    paste, KeyEvent("char", "c", ctrl=True), KeyEvent("char", "q")]
+"""
+        flag = "-I" if sys.flags.isolated else "-E"
+        subprocess.run([sys.executable, flag, "-c", script], cwd=Path(tidal.__file__).parent,
+                       check=True, timeout=10)
+
     def test_worker_wake_and_shutdown(self):
         seen = []
 

@@ -126,6 +126,62 @@ fn parser_paste_and_shortcuts() -> Result<()> {
 }
 
 #[test]
+fn ctrl_c_policy_is_sampled_once_and_does_not_change_paste() -> Result<()> {
+    #[derive(Default)]
+    struct CopyApp {
+        sampled: std::cell::Cell<bool>,
+        events: Vec<Event>,
+    }
+    impl App for CopyApp {
+        fn quit_on_ctrl_c(&self) -> bool {
+            assert!(!self.sampled.replace(true));
+            false
+        }
+        fn event(&mut self, event: Event) -> Action {
+            self.events.push(event);
+            match event {
+                Event::Key {
+                    key: Key::Escape, ..
+                } => Action::Quit,
+                _ => Action::Redraw,
+            }
+        }
+        fn draw(&mut self, _: &mut Tidal) -> Result<()> {
+            Ok(())
+        }
+    }
+    let mut app = CopyApp::default();
+    let mut screen = TestScreen::new(&mut app, 8, 2, Options::default())?;
+    assert!(screen.app().sampled.get());
+    let ctrl_c = Event::Key {
+        key: Key::Character('c'),
+        mods: Modifiers {
+            ctrl: true,
+            ..Default::default()
+        },
+    };
+    screen.feed(b"\x03\x1b[200~\x03\x1b[201~");
+    screen.resize(10, 2)?;
+    screen.step(Duration::ZERO)?;
+    assert_eq!(screen.dispatch(ctrl_c), Action::Redraw);
+    assert_eq!(
+        screen.app().events,
+        [
+            ctrl_c,
+            Event::PasteBegin,
+            Event::PasteByte(3),
+            Event::PasteEnd,
+            ctrl_c
+        ]
+    );
+    assert!(!screen.finished());
+    screen.feed(b"\x1b");
+    screen.timeout();
+    assert!(screen.finished());
+    Ok(())
+}
+
+#[test]
 fn stops_mid_paste_on_tick_and_on_draw_error() -> Result<()> {
     let mut app = Probe::default();
     assert!(matches!(

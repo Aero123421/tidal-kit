@@ -107,6 +107,10 @@ The helpers return the center of a reported pixel in cell units. On a cell-only 
 - AUTO probes local Kitty sessions with an exact pixel grid. For a known zero-based or one-based terminal, choose `TIDAL_MOUSE_PIXELS_ZERO` or `TIDAL_MOUSE_PIXELS_ONE` instead. Select at most one pixel flag. Motion stays in cells when the terminal lacks support. Windows supports hover in cells. Pointer flags are independent of image mode.
 - The runner copies optional pixel data into the event. `tidal_decode_event(words)` alone has only cell coordinates. With a raw app loop call `tidal_app_mouse_pixels` immediately after a mouse event and before requesting another step. On success it returns four little-endian words in the order above.
 
+## Let the app handle Ctrl+C
+
+The default loop exits on Ctrl+C. Use `.flags = TIDAL_HANDLE_CTRL_C` in a `tidal_program` to receive that key in the event callback. This lets an editor copy its selection or a search cancel its current request. Provide a separate exit such as Esc. Bytes inside a bracketed paste remain paste data. The flag changes terminal input only. Signal handlers belong to the host process.
+
 ## Schedule work without a busy loop
 
 The zero-initialized program blocks for input. Use the options below for scheduling, input and presentation. For steps other than `TIDAL_EVENT`, the update callback receives a NULL event pointer.

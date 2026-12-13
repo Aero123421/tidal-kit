@@ -41,6 +41,10 @@ const (
 // or pixel reporting. If implemented, MouseEvent(Event, MousePixels) Action
 // receives mouse events in place of Event, even on cell-only terminals.
 // Implement ImageProtocol() ImageProtocol to opt into embedded image panes.
+//
+// By default Ctrl+C quits before Event. Implement QuitOnCtrlC() bool and
+// return false to receive it as a key. Provide another way to quit. Run,
+// RunContext and NewTestScreen read this setting once per session.
 type App interface {
 	Draw(*Surface) error
 	Event(Event) Action
@@ -177,6 +181,11 @@ type Options struct {
 	Wake <-chan struct{}
 }
 
+func quitOnCtrlC(app App) bool {
+	source, ok := app.(interface{ QuitOnCtrlC() bool })
+	return !ok || source.QuitOnCtrlC()
+}
+
 type appTicker interface{ Tick() Action }
 type appWaker interface{ Wake() Action }
 
@@ -228,8 +237,9 @@ func (b *wakeBridge) forward(cancel, wake <-chan struct{}) {
 	}
 }
 
-// Run owns the selected terminal until Quit, Ctrl+C, EOF or an error. It restores
-// the terminal on return or panic. No process signal handlers are installed.
+// Run owns the selected terminal until Quit, EOF or an error. Ctrl+C quits
+// by default. Run restores the terminal on return or panic and installs no
+// process signal handlers.
 func Run(app App, options Options) error {
 	return RunContext(context.Background(), app, options)
 }
@@ -263,6 +273,10 @@ func RunContext(ctx context.Context, app App, options Options) (err error) {
 	if err := term.checkPlatform(); err != nil {
 		return err
 	}
+	flags := term.flags() | input.flags
+	if !quitOnCtrlC(app) {
+		flags |= C.TIDAL_HANDLE_CTRL_C
+	}
 	ui, err := New(1, 1)
 	if err != nil {
 		return err
@@ -277,7 +291,7 @@ func RunContext(ctx context.Context, app App, options Options) (err error) {
 	if options.Mouse {
 		mouse = 1
 	}
-	session := C.tidal_app_open_ex(mouse, C.uint32_t(ms), term.flags()|input.flags, C.uint32_t(term.InlineRows))
+	session := C.tidal_app_open_ex(mouse, C.uint32_t(ms), flags, C.uint32_t(term.InlineRows))
 	if session == nil {
 		return ErrTerminalUnavailable
 	}

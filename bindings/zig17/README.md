@@ -23,6 +23,10 @@ zig build run
 ```
 
 Press **+** to increment and **q** to quit. The tests run without a terminal.
+Ctrl+C also quits by default. To use it for copy or cancel, pass
+`.quit_on_ctrl_c = false` to `App.run` or `App.open` and set
+`screen.quit_on_ctrl_c = false` on the test screen. Keep another exit key.
+
 For a standalone project, copy this directory, edit [main.zig](main.zig)
 and run `zig build -Dsdk=/absolute/path/to/dist/linux-x64` on Linux x86-64.
 The examples in `zig-out/bin/` are `counter`, `projects`, `compose` and `jobs`.

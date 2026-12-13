@@ -19,6 +19,7 @@ type testSession struct {
 	interval, remaining        time.Duration
 	inlineRows, physicalHeight int
 	focused, redraw, finished  bool
+	quitOnCtrlC                bool
 }
 
 // NewTestScreen uses physical terminal dimensions. InlineRows caps the grid
@@ -38,6 +39,7 @@ func NewTestScreen(app App, width, height int, options Options) (*TestScreen, er
 	if err != nil {
 		return nil, err
 	}
+	quit := quitOnCtrlC(app)
 	ui, err := New(width, testHeight(height, rows))
 	if err != nil {
 		return nil, err
@@ -45,7 +47,7 @@ func NewTestScreen(app App, width, height int, options Options) (*TestScreen, er
 	return &TestScreen{&testSession{
 		app: app, ui: ui, mouse: mouse, ticker: ticker, waker: waker, interval: time.Duration(ms) * time.Millisecond,
 		inlineRows: rows, physicalHeight: height,
-		focused: true, redraw: true,
+		focused: true, redraw: true, quitOnCtrlC: quit,
 	}}, nil
 }
 
@@ -91,7 +93,7 @@ func (s *TestScreen) accept(action Action) error {
 	return nil
 }
 
-// Dispatch delivers one normalized event. Ctrl+C alone quits before App.Event.
+// Dispatch delivers one normalized event. By default Ctrl+C quits before App.Event.
 // Mouse events delivered by Dispatch and Feed use cell coordinates only.
 func (s *TestScreen) Dispatch(e Event) (Action, error) {
 	return s.dispatch(e, MousePixels{})
@@ -120,7 +122,7 @@ func (s *TestScreen) dispatch(e Event, p MousePixels) (Action, error) {
 	if s.finished {
 		return Quit, nil
 	}
-	if e.Kind == Key && e.Code == Char && e.Rune == 'c' && e.Mods == Ctrl {
+	if s.quitOnCtrlC && e.Kind == Key && e.Code == Char && e.Rune == 'c' && e.Mods == Ctrl {
 		s.finished = true
 		return Quit, nil
 	}

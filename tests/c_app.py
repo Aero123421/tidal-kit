@@ -87,6 +87,43 @@ int main(void) {
 """
 
 
+# A copied byte and a shortcut can have the same numeric value. Only a bare
+# Ctrl+C may stop the default loop. Opt-in hosts must receive one key instead.
+INTERRUPT = r"""
+#include <tidal_app.h>
+#include <assert.h>
+#include <stdio.h>
+
+static int draw(void *model, tidal_ctx *ctx, tidal_rect screen) {
+    const char *msg = *(int *)model ? "own" : "default";
+    return tidal_text(ctx, 0, 0, screen.w, msg, *(int *)model ? 3 : 7, 0xffffff, 0, 0) != 0;
+}
+static enum tidal_action update(void *model, enum tidal_step step, const tidal_event *e) {
+    int *state = model;
+    if (step != TIDAL_EVENT) return TIDAL_IGNORE;
+    if (e->kind == TIDAL_PASTE_BYTE) {
+        assert(e->byte == 3 && state[1]++ == 0);
+    } else if (e->kind == TIDAL_KEY) {
+        assert(state[0] && state[1] == 1);
+        if (e->key.cp == 'q') return TIDAL_QUIT;
+        assert(e->mods == TIDAL_CTRL && e->key.code == TIDAL_KEY_CHAR && e->key.cp == 'c');
+        ++state[2];
+    }
+    return TIDAL_IGNORE;
+}
+int main(void) {
+    for (int i = 0; i <= 1; ++i) {
+        int state[3] = { i, 0, 0 };
+        tidal_program app = {.draw = draw, .update = update, .flags = i ? TIDAL_HANDLE_CTRL_C : 0};
+        assert(tidal_run(&app, state) == NULL);
+        assert(state[1] == 1 && state[2] == i);
+    }
+    puts("handled one shortcut");
+    return 0;
+}
+"""
+
+
 # Run the same callback on a cell terminal and on a simulated pixel terminal.
 POINTER = r"""
 #include <tidal_app.h>
@@ -139,11 +176,13 @@ def setUpModule():
     probe.write_text(PROBE)
     pointer = work / "pointer.c"
     pointer.write_text(POINTER)
+    interrupt = work / "interrupt.c"
+    interrupt.write_text(INTERRUPT)
     counter = work / "counter.c"
     guide = (ROOT / "docs/C.md").read_text(encoding="utf-8")
     snippets = [block.split("```", 1)[0] for block in guide.split("```c\n")[1:]]
     counter.write_text(snippets[0])
-    for source in (ROOT / "examples/queue.c", probe, pointer, counter):
+    for source in (ROOT / "examples/queue.c", probe, pointer, counter, interrupt):
         subprocess.run([*shlex.split(os.environ.get("CC", "cc")), "-std=c11", *flags,
                         source, *links, "-o", work / source.stem], check=True)
     hover = "#include <tidal_app.h>\n" + snippets[1] + "\nint main() { tidal_event e{}; return over_handle(&e); }"
@@ -157,6 +196,14 @@ class Queue(TerminalTest):
         self.proc = subprocess.Popen([work / name], cwd=self.cwd, env=env,
                                      stdin=self.slave, stdout=self.slave, stderr=self.slave)
         self.addCleanup(self.reap)
+
+    def test_app_owned_interrupt(self):
+        self.launch("interrupt")
+        self.expect("default")
+        self.command(paste("\x03") + b"\x03", "own")
+        self.command(paste("\x03") + b"\x03q", "handled one shortcut")
+        self.assertEqual(self.proc.wait(timeout=TIMEOUT), 0)
+        self.assertEqual(termios.tcgetattr(self.slave), self.before)
 
     def test_hover_falls_back_to_cells(self):
         self.launch("pointer")

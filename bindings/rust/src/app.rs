@@ -119,6 +119,13 @@ impl MouseOptions {
 
 /// All methods run on the calling thread. Keep callbacks short.
 pub trait App {
+    /// Read once at startup. By default Ctrl+C quits before [Self::event].
+    /// Return false to handle it as a key and provide another way to quit.
+    /// Bracketed paste and process signals are unaffected.
+    fn quit_on_ctrl_c(&self) -> bool {
+        true
+    }
+
     /// Choose extra mouse reports once at startup. If either option is
     /// enabled, set [Options::mouse] to true and use a full-screen session.
     fn mouse_options(&self) -> MouseOptions {
@@ -243,8 +250,9 @@ impl Drop for Session {
     }
 }
 
-/// Own the chosen terminal until Quit, Ctrl+C, EOF or an error. Requires an interactive
-/// terminal. Restoration also runs on unwind. No signal handlers are installed.
+/// Own the interactive terminal until Quit, EOF or an error. Ctrl+C quits
+/// by default. See [App::quit_on_ctrl_c]. Restoration also runs on unwind.
+/// No signal handlers are installed.
 /// Use a matching native library from Tidal Kit 2.0.0 or later in the 2.x line.
 pub fn run(app: &mut impl App, options: Options) -> Result<()> {
     drive(app, options, None)
@@ -262,7 +270,11 @@ fn drive(app: &mut impl App, options: Options, waker: Option<&Waker>) -> Result<
     let images = app.image_protocol();
     term.validate(options.mouse, images)?;
     let mouse = app.mouse_options();
-    let flags = u32::from(term.controlling_tty) | mouse.flags(options.mouse)?;
+    const TIDAL_HANDLE_CTRL_C: u32 = 0x10;
+    let mut flags = u32::from(term.controlling_tty) | mouse.flags(options.mouse)?;
+    if !app.quit_on_ctrl_c() {
+        flags |= TIDAL_HANDLE_CTRL_C;
+    }
     let interval = options.tick_ms()?;
     let mut ui = Tidal::new(1, 1)?;
     ui.set_mode(default_mode())?;

@@ -643,7 +643,7 @@ fn openApp(mouse: u32, tick_ms: u32) callconv(.c) ?*Session {
 
 fn openAppOptions(mouse: u32, tick_ms: u32, flags: u32, inline_rows: u32) callconv(.c) ?*Session {
     if (inline_rows > 8192 or (inline_rows != 0 and mouse != 0)) return null;
-    if (flags & ~@as(u32, 0xf01) != 0 or (flags & 0xf00 != 0 and mouse == 0)) return null;
+    if (flags & ~@as(u32, 0xf11) != 0 or (flags & 0xf00 != 0 and mouse == 0)) return null;
     const pixels: @import("terminal.zig").MousePixels = switch (flags & 0xe00) {
         0 => .off,
         0x200 => .auto,
@@ -668,6 +668,7 @@ fn openAppOptions(mouse: u32, tick_ms: u32, flags: u32, inline_rows: u32) callco
         active_session.store(false, .release);
         return null;
     };
+    session.loop.quit_on_ctrl_c = flags & 0x10 == 0;
     return session;
 }
 

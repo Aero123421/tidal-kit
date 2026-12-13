@@ -1234,11 +1234,12 @@ class App:
     local terminals. Use "kitty" only when compatibility is known.
     With mouse=True, hover=True also reports motion without a button.
     mouse_pixels="auto" requests subcell input on supported local terminals.
+    Set quit_on_ctrl_c=False to receive Ctrl+C in on_event. Provide another exit key.
     """
 
     def __init__(self, *, mouse: bool = False, hover: bool = False,
                  mouse_pixels: Literal["off", "auto", "zero_based", "one_based"] = "off",
-                 mode=None, tick_ms=0, max_paste_bytes=65536,
+                 mode=None, tick_ms=0, max_paste_bytes=65536, quit_on_ctrl_c: bool = True,
                  controlling_tty=False, inline_rows=0, images="cells", library=None):
         if type(mouse) is not bool or type(hover) is not bool or type(controlling_tty) is not bool:
             raise TypeError("Expected mouse, hover and controlling_tty to be bools")
@@ -1261,6 +1262,7 @@ class App:
         self._hover = hover
         self._mouse_pixels = _MOUSE_PIXELS[mouse_pixels]
         self._tty = int(controlling_tty)
+        self._quit_on_ctrl_c = _flag(quit_on_ctrl_c)
         self._tick_ms = _uint(tick_ms, 0xFFFFFFFF)
         self._events = _Events(max_paste_bytes)
         self._mode = mode
@@ -1292,6 +1294,8 @@ class App:
             if self._mouse_pixels:
                 self._pixel_words = (C.c_uint32 * 4)()
             flags = self._tty | (0x100 if self._hover else 0) | self._mouse_pixels
+            if not self._quit_on_ctrl_c:
+                flags |= 0x10  # TIDAL_HANDLE_CTRL_C
             self._waker = self._lib.tidal_waker_create()
             if not self._waker:
                 raise OSError("Could not create a terminal waker")
@@ -1363,7 +1367,7 @@ class App:
                 self._notify_locked()
 
     def run(self, draw, on_event, *, on_tick=None, on_wake=None):
-        """Run until QUIT, stop(), Ctrl+C or EOF. A redraw follows each resize.
+        """Run until QUIT, stop(), EOF or (by default) Ctrl+C. Redraw after each resize.
 
         draw(ui) paints the borrowed screen and returns None. on_event(event)
         and optional on_tick() and on_wake() return an Action or None.
@@ -2510,12 +2514,13 @@ class TestScreen:
     __test__ = False  # Do not let test runners collect the harness itself.
 
     def __init__(self, width, height, draw, on_event, *, on_tick=None, on_wake=None,
-                 mode=Mode.RGB, max_paste_bytes=65536, library=None):
+                 mode=Mode.RGB, max_paste_bytes=65536, quit_on_ctrl_c: bool = True, library=None):
         if (not callable(draw) or not callable(on_event)
                 or (on_tick is not None and not callable(on_tick))):
             raise TypeError("Expected callable draw, on_event and optional on_tick")
         if on_wake is not None and not callable(on_wake):
             raise TypeError("Expected a callable on_wake")
+        self._quit_on_ctrl_c = _flag(quit_on_ctrl_c)
         self._draw, self._event, self._tick, self._wake = draw, on_event, on_tick, on_wake
         self._decoder = Decoder(max_paste_bytes=max_paste_bytes, library=library)
         self._ui = Tidal(width, height, mode=mode, library=library)
@@ -2568,7 +2573,7 @@ class TestScreen:
         paused = not self._focused
         interrupt = KeyEvent("char", "c", ctrl=True)
         for event in events:
-            if event == interrupt:
+            if self._quit_on_ctrl_c and event == interrupt:
                 return self._apply(Action.QUIT)
             if isinstance(event, FocusEvent):
                 self._focused = event.focused

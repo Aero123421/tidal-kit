@@ -87,3 +87,27 @@ test "headless shortcuts, focused redraw and Ctrl+C" {
     try std.testing.expectEqual(1, model.count);
     try std.testing.expect(!try screen.step());
 }
+
+test "an app can own Ctrl+C and still receive literal paste bytes" {
+    const Model = struct {
+        keys: usize = 0,
+        bytes: usize = 0,
+
+        pub fn update(self: *@This(), input: t.App.Input) !t.App.Action {
+            const e = input.event;
+            if (e.kind == t.c.TIDAL_KEY and e.mods == t.c.TIDAL_CTRL and e.cp == 'c') self.keys += 1;
+            if (e.kind == t.c.TIDAL_PASTE_BYTE and e.cp == 3) self.bytes += 1;
+            return if (e.plainChar() == 'q') .quit else .keep;
+        }
+    };
+    var model: Model = .{};
+    var screen = try t.TestScreen(Model).init(&model, 1, 1);
+    defer screen.deinit();
+    screen.quit_on_ctrl_c = false;
+    try screen.feed("\x1b[200~\x03\x1b[201~\x03");
+    try std.testing.expect(!screen.finished);
+    try std.testing.expectEqual(1, model.keys);
+    try std.testing.expectEqual(1, model.bytes);
+    try screen.feed("q");
+    try std.testing.expect(screen.finished);
+}
