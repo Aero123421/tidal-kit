@@ -9,9 +9,10 @@ import { dashboard } from "./starter.js";
 
 const root = dirname(fileURLToPath(import.meta.url));
 const pkg = JSON.parse(await readFile(join(root, "package.json"), "utf8"));
+const initUsage = "tidal init PROJECT [--typescript | --pixels | --agent | --session | --embed] [--local PATH]";
 const usage = `tidal-kit ${pkg.version}
   tidal doctor                         Check Node, TTY, Wasm and text width
-  tidal init PROJECT [--pixels | --agent | --session | --embed] [--local PATH]     Create a new offline starter
+  ${initUsage}   Create an offline starter
   tidal inspect [COLS ROWS]             Inspect the starter geometry as JSON
   tidal bench                           Time in-memory Wasm rendering
   tidal dev [FILE]                      Restart a trusted JS app on file changes
@@ -29,9 +30,11 @@ async function init(args) {
   const pixels = args[1] === "--pixels";
   const agent = args[1] === "--agent", session = args[1] === "--session";
   const embed = args[1] === "--embed";
-  if (pixels || agent || session || embed) args = [args[0], ...args.slice(2)];
-  if (!args[0] || !(args.length === 1 || args.length === 3 && args[1] === "--local"))
-    throw new Error("Usage: tidal init PROJECT [--pixels | --agent | --session | --embed] [--local PATH]");
+  const typescript = args[1] === "--typescript";
+  if (pixels || agent || session || embed || typescript) args = [args[0], ...args.slice(2)];
+  if (!args[0] || args[0].startsWith("--") ||
+      !(args.length === 1 || args.length === 3 && args[1] === "--local" && args[2]))
+    throw new Error("Usage: " + initUsage);
   const target = resolve(args[0]);
   let dependency = "file:./vendor/tidal-kit";
   if (args[2]) {
@@ -61,7 +64,23 @@ async function init(args) {
   if (agent || session || embed) await copyFile(join(root, "sources.js"), join(target, "sources.js"), constants.COPYFILE_EXCL);
   if (session) await copyFile(join(root, "session-sample.js"), join(target, "session-sample.js"), constants.COPYFILE_EXCL);
   if (agent) await copyFile(join(root, "review-view.js"), join(target, "review-view.js"), constants.COPYFILE_EXCL);
-  if (embed) {
+  if (typescript) {
+    project.scripts = {
+      start: "node run.mjs", test: "node run.mjs --check",
+      typecheck: "tsc --noEmit", build: "tsc",
+    };
+    const config = {
+      compilerOptions: {
+        target: "ES2022", module: "NodeNext", lib: ["ES2022"], types: [],
+        strict: true, exactOptionalPropertyTypes: true, noUncheckedIndexedAccess: true,
+        verbatimModuleSyntax: true, noEmitOnError: true, outDir: "dist",
+      },
+      include: ["main.mts"],
+    };
+    await writeFile(join(target, "tsconfig.json"), JSON.stringify(config, null, 2) + "\n", { flag: "wx" });
+    await copyFile(join(root, "typescript-starter.mts"), join(target, "main.mts"), constants.COPYFILE_EXCL);
+    await copyFile(join(root, "typescript-run.mjs"), join(target, "run.mjs"), constants.COPYFILE_EXCL);
+  } else if (embed) {
     project.scripts.test = "node --test review.test.js";
     for (const [src, dest] of [["embed-main.js","main.js"], ["embed-app.js","review.js"], ["embed-check.js","review.test.js"]])
       await copyFile(join(root, src), join(target, dest), constants.COPYFILE_EXCL);
@@ -70,6 +89,7 @@ async function init(args) {
     await writeFile(join(target, "main.js"), starter + "\nawait start();\n", { flag: "wx" });
   }
   await writeFile(join(target, "package.json"), JSON.stringify(project, null, 2) + "\n", { flag: "wx" });
+  if (typescript) console.log("Edit main.mts. Use Node 22.18+ or TypeScript 5.5+ (tsc on PATH).");
   console.log("Created a new project. In its directory run:\n  npm install --offline --ignore-scripts --no-audit --no-fund\n  npm test\n  npm start");
 }
 

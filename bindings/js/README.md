@@ -40,6 +40,24 @@ await runApp({
 
 `runApp` owns the terminal until its promise settles. Start it before `readline` or another input consumer. Use byte-mode stdin and a TTY for both stdin and stdout. Print results after `await runApp(...)` so they appear on the restored screen.
 
+## Build a TypeScript color picker
+
+With the SDK installed locally, generate a project and run its headless test. Initialization copies local files without downloading tools.
+
+```sh
+npx --no-install tidal init palette --typescript
+cd palette
+npm install --offline --ignore-scripts --no-audit --no-fund
+npm test
+npm start
+```
+
+Type **blue** to filter the palette. Press **↓** and **Enter** to choose Ice blue. The app restores the terminal and prints `#96e4ff`. **Esc** cancels. Edit the colors and interaction in `main.mts`. The entry point `run.mjs` runs the same app interactively or through `TestScreen` for filtering, resize, selection and idle-frame checks.
+
+Node 22.18+ and 24 can run this source with native type stripping. On Node 20 or with type stripping disabled, the runner invokes **TypeScript 5.5+** from your project's tools or `PATH` before running `dist/main.mjs`. Have `tsc` available on those hosts before working offline. To add a local compiler with a populated npm cache, use `npm install --offline --save-dev --ignore-scripts typescript@5.9.3`.
+
+With the compiler installed, run `npm run typecheck` for strict validation without output or `npm run build` to emit JavaScript. The starter uses the SDK's own declarations and requires no additional type packages.
+
 ## Add a prompt to a TypeScript CLI
 
 Save the following as `query.mts`. **Enter** accepts the value and **Esc** cancels. The `--check` branch drives the same editor without a TTY. It pastes three Japanese characters, deletes one and checks both the visible row and the submitted value.
@@ -119,6 +137,7 @@ The notebook accepts up to eight PNGs. Press **:** to write a note and **Enter**
 | CLI command | What to try |
 | --- | --- |
 | `tidal init list` | Navigate a million virtual rows with arrows, Page Up, Page Down, Home and End. |
+| `tidal init palette --typescript` | Filter a typed color list, select a swatch and print the hex value. |
 | `tidal init art --pixels` | Render pixels interactively or export with `node main.js --frame > halo.ppm` in a POSIX shell. |
 | `tidal init review --agent` | Adapt the screenshot reviewer and its log reader. |
 | `tidal init history --session` | Embed the transcript viewer and sample replay. |

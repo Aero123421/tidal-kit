@@ -52,6 +52,8 @@
     "batch.js",
     "batch.d.ts",
     "starter.js",
+    "typescript-starter.mts",
+    "typescript-run.mjs",
     "pixel-starter.js",
     "NOTICE",
     "pixels.js",

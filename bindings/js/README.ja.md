@@ -6,6 +6,24 @@
 
 Zig 製の描画エンジンを WebAssembly で呼び出す ESM パッケージです。実行時の npm 依存はありません。画面の配置をツリーで記述して、グラフや文字を座標で重ねられます。Node の画面管理と入力処理は `runApp` に任せることも、`Tidal` を直接組み込むこともできます。
 
+## TypeScript でカラーピッカーを作る
+
+SDK をインストールしたプロジェクトで次のコマンドを実行します。初期化時に外部からのダウンロードは行いません。
+
+```sh
+npx --no-install tidal init palette --typescript
+cd palette
+npm install --offline --ignore-scripts --no-audit --no-fund
+npm test
+npm start
+```
+
+**blue** と入力して色を絞り込み、**↓** と **Enter** で Ice blue を選ぶと、端末を復元してから `#96e4ff` を出力します。**Esc** で取り消します。色や入力処理は `main.mts` を編集してください。`run.mjs` は対話実行と `TestScreen` による絞り込み、サイズ変更、選択、差分のテストを切り替えます。
+
+Node 22.18 以降と 24 では標準の型除去機能を利用します。Node 20 または型除去を無効にした環境では、プロジェクトまたは `PATH` 上の TypeScript 5.5 以上の `tsc` でビルドして `dist/main.mjs` を実行します。オフラインで作業する前にコンパイラーを用意してください。npm キャッシュにあれば、`npm install --offline --save-dev --ignore-scripts typescript@5.9.3` で追加できます。
+
+コンパイラーがあれば `npm run typecheck` で厳密な型検査、`npm run build` で JavaScript の出力ができます。SDK 同梱の型定義を使うため、別の型パッケージは不要です。
+
 ## 既存の TypeScript CLI に入力欄を追加する
 
 Node.js 20 以降で、アプリのフォルダから手元の配布ファイルをインストールします。次の例は `query.mts` として保存します。TypeScript と Node の型定義は開発時だけ使います。
@@ -156,10 +174,11 @@ npm start
 | `tidal inspect 80 24` | サンプルの可視ノードと配置を JSON で確認 |
 | `tidal bench` | 120 × 40 の Node + Wasm の処理時間を端末出力なしで測定 |
 | `tidal init my-app` | 新しいフォルダを作成 |
+| `tidal init palette --typescript` | TypeScript 製のカラーピッカーを作成 |
 | `tidal demo` | 波形のデモを実行 |
 | `tidal dev main.js` | 信頼するローカルアプリを Node の watch モードで再起動 |
 
-上の表の tidal はインストールされたパッケージのコマンド名です。生成したアプリでは `npm run dev` で変更を監視できます。再起動するとアプリ内の状態は初期化されます。アプリ終了後、監視のみが続いている場合は Ctrl+C で停止します。
+上の表の tidal はインストールされたパッケージのコマンド名です。標準の JavaScript テンプレートでは `npm run dev` で変更を監視できます。再起動するとアプリ内の状態は初期化されます。アプリ終了後、監視のみが続いている場合は Ctrl+C で停止します。
 
 ## 画像とログを一緒に表示する
 

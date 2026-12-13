@@ -3,7 +3,7 @@ import { strict as assert } from "node:assert";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { join } from "node:path";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 
 const cli = fileURLToPath(new URL("./cli.js", import.meta.url));
@@ -66,4 +66,36 @@ test("offline review preserves original PNGs, excludes logs and refuses to overw
     assert.equal(readFileSync(out, "utf8"), page);
     assert.throws(() => run("review", "--html", join(scratch, "bad.html"), log), /PNG/);
   } finally { rmSync(scratch, { recursive:true, force:true }); }
+});
+
+test("TypeScript init vendors the SDK and the runner explains a missing compiler", () => {
+  const scratch = mkdtempSync(join(tmpdir(), "tidal-ts-"));
+  try {
+    const cwd = join(scratch, "typed app");
+    assert.match(run("--help"), /--typescript/);
+    assert.throws(() => run("init", cwd, "--typescript", "--pixels"), /Usage/);
+    assert.match(run("init", cwd, "--typescript"), /main\.mts/);
+    const json = file => JSON.parse(readFileSync(join(cwd, file), "utf8"));
+    assert.deepEqual(json("package.json").dependencies, { "tidal-kit": "file:./vendor/tidal-kit" });
+    assert.equal(json("tsconfig.json").compilerOptions.strict, true);
+    const main = readFileSync(join(cwd, "main.mts"), "utf8");
+    assert.match(main, /: AppOptions/);
+    assert.throws(() => run("init", cwd, "--typescript"), /EEXIST/);
+    assert.equal(readFileSync(join(cwd, "main.mts"), "utf8"), main);
+
+    // Use the vendored files without invoking npm or reaching the registry.
+    mkdirSync(join(cwd, "node_modules"));
+    symlinkSync(join(cwd, "vendor", "tidal-kit"), join(cwd, "node_modules", "tidal-kit"), "junction");
+    const check = (...flags) => execFileSync(process.execPath, [...flags, "run.mjs", "--check"], {
+      cwd, env: { ...process.env, PATH: scratch }, stdio: "pipe", encoding: "utf8",
+    });
+    if (process.features.typescript) check();
+    const disable = process.features.typescript ? ["--no-experimental-strip-types"] : [];
+    assert.throws(() => check(...disable), err => err.status === 1 && err.stderr.includes("tsc on PATH"));
+
+    const local = join(scratch, "linked");
+    run("init", local, "--typescript", "--local", join(cwd, "vendor", "tidal-kit"));
+    const linked = JSON.parse(readFileSync(join(local, "package.json"), "utf8"));
+    assert.equal(linked.dependencies["tidal-kit"], "file:../typed app/vendor/tidal-kit");
+  } finally { rmSync(scratch, { recursive: true, force: true }); }
 });

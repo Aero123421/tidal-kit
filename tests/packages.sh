@@ -49,6 +49,11 @@ node_modules/.bin/tsc rgb.mts --strict --module NodeNext --target ES2022 --lib E
 node rgb.mjs
 cp "$root/tests/consumer.mjs" .
 node --test consumer.mjs
+# Compile the generated TypeScript starter using the parent project's pinned
+# compiler. On Node 20 the runner also builds before executing the test.
+node_modules/.bin/tidal init palette --typescript
+(cd palette && npm install --offline --ignore-scripts --no-fund --no-audit &&
+  npm run typecheck && npm run build && npm test)
 node_modules/.bin/tidal init notebook --embed
 (cd notebook && npm install --offline --ignore-scripts --no-fund --no-audit && npm test)
 if [ "$(uname -s)" = "Linux" ]; then
