@@ -777,6 +777,28 @@ try {
 
 マウスの `x`、`y` は引き続き 0 起点のセル座標です。画素単位が確認できた場合のみ、`event.pixel` に画面左上から 0 起点の画素座標とセルの寸法が入ります。左端が `left` 列の領域では `event.pixel.x - left * event.pixel.cellWidth` が領域内の横位置（画面上の画素数）です。単位を確認中の移動は届かないことがあります。イベントごとに `event.pixel` の有無を確認し、キャンセルされた操作は当たり判定の前に処理してください。
 
+### 画像上の位置を求め、値を調整する
+
+画像を領域いっぱいに引き伸ばすときは、描画時に `const map = pane.paneMap(pixels.width, pixels.height)` を保存します。空の領域では `null` です。端末が画像を拡大・縮小しても、描画に使ったラスターの寸法を渡します。マウスイベントに対する `map?.pointer(event)` は画像内の座標を返し、領域外なら `null` になります。`path.contains` や `camera.pixelAt` に使えます。ドラッグを領域内に収めるには第 2 引数に `"clamp"` を渡します。`map.project(x, y)` で画面全体の小数セル座標に戻せます。
+
+スライダーで同じ画像や独自の部品を操作できます。再描画のたびに作り直さず、イベントを `focus` に送ります。
+
+```js
+import { Focus, Tidal, view } from "tidal-kit";
+
+const ui = await Tidal.create(28, 6);
+const focus = new Focus();
+const gain = ui.slider(100, 35); // 最大値、初期値、ページ幅（省略可）
+const track = view(gain, { id: "gain", height: 1 });
+ui.draw(track, { focus });
+focus.dispatch({ type: "key", code: "right", shift: true });
+ui.draw(track, { focus });
+console.log(gain.value); // 45
+ui.destroy();
+```
+
+矢印で 1 段階、Shift+矢印で 1 ページ移動します。Esc でドラッグ前の値に戻ります。縦向きに描くには `gain.draw(pane, { axis: "rows" })`、独自に描画するには `gain.sync(pane)` の後に `gain.fraction` を使います。どちらもフォーカス中のキー、フォーカス喪失、ドラッグ中の全イベントを `gain.handle(event)` に渡します。`"preview"`、`"changed"`、`"cancelled"` で再描画し、`"changed"` で確定します。
+
 ### 描画領域に合わせて画像を生成する
 
 グラフなどを描く直前に `ui.measureImage(bounds)` を呼びます。領域内の座標には `pane.measureImage(localBounds)` を使います。引数を省略すると領域全体が対象です。表示できる範囲が空なら `null` が返ります。次の例では `pixels` を `await PixelSurface.create(1, 1)` で一度だけ作り、終了時に `pixels.destroy()` を呼びます。

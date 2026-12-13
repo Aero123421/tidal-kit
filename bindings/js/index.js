@@ -375,6 +375,19 @@ export class Tidal {
     return createPicker(this.#controlOwner("Picker"), labels, options);
   }
 
+  slider(maximum, value = 0, page = 0) {
+    this.#open();
+    return new Slider(key, this, maximum, value, page);
+  }
+
+  paneMap(width, height, bounds) {
+    const area = cellRect(this, imageBounds(bounds));
+    this.#open();
+    if (!uint(width, "width", 65535) || !uint(height, "height", 65535))
+      throw new RangeError("Expected a nonempty raster");
+    return area.width && area.height ? new PaneMap(key, this, area, width, height) : null;
+  }
+
   trace(values, options) { return drawTrace(this, this, values, options); }
 
   document(text, width = this.width, { wrap = "word" } = {}) {
@@ -653,6 +666,7 @@ export class Region {
   get supportsDrawRGB() { return this.#ui.supportsDrawRGB; }
   region(bounds) { return new Region(key, this.#ui, cellRect(this, bounds)); }
   measure(value) { return this.#ui.measure(value); }
+  paneMap(width, height, bounds) { return this.#ui.paneMap(width, height, cellRect(this, imageBounds(bounds))); }
   trace(values, options) { return drawTrace(this.#ui, this, values, options); }
   colorScale(stops, size) { return this.#ui.colorScale(stops, size); }
   contrastRatio(a, b, mode) { return this.#ui.contrastRatio(a, b, mode); }
@@ -1064,7 +1078,161 @@ function eventWords(event) {
   }
 }
 
-const traceEffects = ["ignored", "preview", "changed", "cancelled"];
+// Pointer-aware controls add the optional absolute pixel record after the
+// standard six event words. Resolve getters before borrowing Wasm scratch.
+function pointerWords(input) {
+  const words = eventWords(input);
+  const pixel = input.type === "mouse" && input.pixel;
+  if (pixel) words.push(...[pixel.x, pixel.y, pixel.cellWidth, pixel.cellHeight].map(n => uint(n, "pixel", 65535)));
+  return words;
+}
+
+const paneModes = ["free", "inside", "clamp"];
+
+/** Map a stretched raster to its final, clipped terminal rectangle. */
+export class PaneMap {
+  #screen;
+  #revision;
+
+  constructor(token, ui, area, width, height) {
+    if (token !== key) throw new TypeError("Use ui.paneMap(width, height)");
+    const w = inputCore(ui);
+    if (!w?.tidal_pane_project || !w.tidal_pane_unproject || !w.tidal_pane_pointer)
+      throw new Error("PaneMap requires a matching tidal.wasm");
+    this.#screen = ui;
+    this.#revision = inputRevision(ui);
+    this.area = Object.freeze(area);
+    this.width = width;
+    this.height = height;
+    Object.freeze(this);
+  }
+
+  #query(op, x, y, mode, words) {
+    const m = paneModes.indexOf(mode);
+    if (m < 0) throw new RangeError("Expected free, inside or clamp");
+    if (!Number.isFinite(x) || !Number.isFinite(y) || Math.abs(x) > 2 ** 40 || Math.abs(y) > 2 ** 40)
+      throw new RangeError("Invalid pane coordinates");
+    // Map, six event words, four optional pixel words, aligned f64 pair.
+    const ui = this.#screen, ptr = Math.ceil(screenScratch(ui, 21) / 8) * 8;
+    const w = inputCore(ui), data = new DataView(w.memory.buffer, ptr, 80);
+    const a = this.area;
+    writeWords(data, 0, [a.x, a.y, a.width, a.height, this.width, this.height]);
+    if (words) writeWords(data, 24, words);
+    const ok = words ? w.tidal_pane_pointer(ptr, ptr + 24, words.length > 6 ? ptr + 48 : 0, m, ptr + 64)
+      : op === "project" ? w.tidal_pane_project(ptr, x, y, ptr + 64)
+      : w.tidal_pane_unproject(ptr, x, y, m, ptr + 64);
+    if (!ok) return null;
+    return { x: data.getFloat64(64, true), y: data.getFloat64(72, true) };
+  }
+
+  project(x, y) { return this.#query("project", x, y, "free"); }
+  unproject(x, y, mode = "free") { return this.#query("unproject", x, y, mode); }
+  pointer(event, mode = "inside") {
+    const input = { ...event };
+    if (input.type !== "mouse") throw new TypeError("Expected a mouse event");
+    if (input.cancelled) return null;
+    const words = pointerWords(input);
+    if (inputRevision(this.#screen) !== this.#revision) return null;
+    return this.#query("pointer", 0, 0, mode, words);
+  }
+}
+
+const dragEffects = ["ignored", "preview", "changed", "cancelled"];
+const sliderOps = ["init", "set", "sync", "draw", "event", "cancel"];
+
+/** One step slider. All persistent state is local to JS. */
+export class Slider {
+  #screen;
+  #revision;
+  #state = new Uint8Array(48);
+  #words = new DataView(this.#state.buffer);
+  #committed;
+
+  constructor(token, ui, maximum, value, page) {
+    if (token !== key) throw new TypeError("Use ui.slider(maximum, value, page)");
+    const w = inputCore(ui);
+    if (sliderOps.some(op => !w?.["tidal_slider_" + op])) throw new Error("Slider requires a matching tidal.wasm");
+    this.#screen = ui;
+    this.#revision = inputRevision(ui);
+    const ptr = screenScratch(ui, 12);
+    if (!w.tidal_slider_init(ptr, uint(maximum, "maximum"), uint(value, "value"), uint(page, "page")))
+      throw new RangeError("Invalid slider maximum, value or page");
+    this.#accept(ptr, 0);
+  }
+
+  get maximum() { return this.#words.getUint32(16, true); }
+  get value() { return this.dragging ? this.#words.getUint32(20, true) : this.#committed; }
+  get page() { return this.#words.getUint32(24, true); }
+  get fraction() { return this.value / this.maximum; }
+  get dragging() {
+    return !!this.#words.getUint32(32, true) && !!inputCore(this.#screen) && this.#revision === inputRevision(this.#screen);
+  }
+
+  #stage(words) {
+    const ui = this.#screen, ptr = screenScratch(ui, 22);
+    const w = inputCore(ui);
+    new Uint8Array(w.memory.buffer, ptr, 48).set(this.#state);
+    // Even a resize back to identical geometry interrupts a capture.
+    if (this.#revision !== inputRevision(ui)) w.tidal_slider_cancel(ptr);
+    if (words) writeWords(new DataView(w.memory.buffer, ptr + 48, 40), 0, words);
+    return { w, ptr };
+  }
+
+  #accept(ptr, n, layout = false) {
+    if (!dragEffects[n]) throw new RangeError("Invalid slider input");
+    const ui = this.#screen;
+    const interrupted = this.#words.getUint32(32, true) && this.#revision !== inputRevision(ui);
+    this.#state.set(new Uint8Array(inputCore(ui).memory.buffer, ptr, 48));
+    if (layout) this.#revision = inputRevision(ui);
+    if (!this.dragging) this.#committed = this.#words.getUint32(20, true);
+    return interrupted && !n ? "cancelled" : dragEffects[n];
+  }
+
+  set(value) {
+    const { w, ptr } = this.#stage();
+    if (!w.tidal_slider_set(ptr, uint(value, "value"))) throw new RangeError("Invalid slider value");
+    this.#accept(ptr, 0);
+  }
+
+  #layout(area, options, axis, focused) {
+    const ui = this.#screen;
+    if (area !== ui && (!(area instanceof Region) || regionScreen(area) !== ui))
+      throw new TypeError("Slider requires its original screen or a region of it");
+    if (axis !== "columns" && axis !== "rows") throw new RangeError("Invalid slider axis");
+    const colors = options && palette(defaultTheme, options.theme);
+    const r = cellRect(area, options);
+    const words = [r.x, r.y, r.width, r.height];
+    if (colors) words.push(colors.bg, colors.fg, colors.muted, colors.edge, colors.accent, colors.surface);
+    const { w, ptr } = this.#stage(words);
+    const result = colors
+      ? w.tidal_slider_draw(ptr, inputContext(ui), ptr + 48, axis === "rows", focused, ptr + 64)
+      : w.tidal_slider_sync(ptr, ptr + 48, axis === "rows");
+    return this.#accept(ptr, result, true);
+  }
+
+  sync(area, axis = "columns") { return this.#layout(area, undefined, axis); }
+  draw(area, options = {}) {
+    const { axis = "columns", focused = true } = options;
+    if (typeof options !== "object" || Array.isArray(options)) throw new TypeError("Expected slider options");
+    if (typeof focused !== "boolean") throw new TypeError("Expected boolean focused");
+    return this.#layout(area, options, axis, focused);
+  }
+  cancel() {
+    if (!this.#words.getUint32(32, true) || !inputCore(this.#screen)) return "ignored";
+    const { w, ptr } = this.#stage();
+    return this.#accept(ptr, w.tidal_slider_cancel(ptr));
+  }
+  cancelPointer() { this.cancel(); }
+  handle(event) {
+    const input = { ...event };
+    if (input.type === "mouse" && input.cancelled) return this.cancel();
+    const words = pointerWords(input);
+    if (input.type === "mouse" && this.#revision !== inputRevision(this.#screen)) return this.cancel();
+    const { w, ptr } = this.#stage(words);
+    return this.#accept(ptr, w.tidal_slider_event(ptr, ptr + 48, words.length > 6 ? ptr + 72 : 0));
+  }
+}
+
 const traceOps = ["draw", "hit", "band", "dot", "value"];
 const brushOps = ["sync", "set", "event", "cancel"];
 let stageBrush, acceptBrush;
@@ -1244,9 +1412,9 @@ export class Brush {
     this.#accept(ui, ptr);
   }
   #result(ui, ptr, result) {
-    if (!traceEffects[result]) throw new RangeError("Invalid brush event");
+    if (!dragEffects[result]) throw new RangeError("Invalid brush event");
     this.#accept(ui, ptr);
-    return traceEffects[result];
+    return dragEffects[result];
   }
   cancel() {
     if (!this.#preview) return "ignored";
@@ -1259,13 +1427,11 @@ export class Brush {
   handle(event) {
     const input = { ...event };
     if (input.type === "mouse" && input.cancelled) return this.cancel();
-    const words = eventWords(input);
-    const pixel = input.type === "mouse" && input.pixel;
-    if (pixel) words.push(...[pixel.x, pixel.y, pixel.cellWidth, pixel.cellHeight].map(n => uint(n, "pixel", 65535)));
+    const words = pointerWords(input);
     const ui = this.#screen;
     if (!ui || !inputCore(ui) || inputRevision(ui) !== this.#revision) return this.cancel();
     const { w, ptr } = this.#prepare(ui, words);
-    return this.#result(ui, ptr, w.tidal_brush_event(ptr, ptr + 64, pixel ? ptr + 88 : 0));
+    return this.#result(ui, ptr, w.tidal_brush_event(ptr, ptr + 64, words.length > 6 ? ptr + 88 : 0));
   }
 }
 
@@ -1494,6 +1660,10 @@ function liveButton(rec) {
     node.options.activateOn === "release" && (!rec.rowList || listCurrent(rec.rowList));
 }
 
+function sameBounds(a, b) {
+  return a.x === b.x && a.y === b.y && a.w === b.w && a.h === b.h;
+}
+
 /** Keyboard and mouse dispatch for one tree. Active dialogs isolate input. */
 export class Focus {
   #nodes = [];
@@ -1558,7 +1728,7 @@ export class Focus {
     if (!rec.release || !liveButton(rec) ||
         rec.release.ui !== old.release.ui || rec.release.revision !== old.release.revision ||
         rec.release.id !== old.release.id || rec.release.label !== old.release.label ||
-        rec.x !== old.x || rec.y !== old.y || rec.w !== old.w || rec.h !== old.h ||
+        !sameBounds(rec, old) ||
         rec.rowList?.view !== old.rowList?.view || rec.rowList?.first !== old.rowList?.first ||
         !this.#over(rec, startX, startY)) return false;
     rec.armed = this.#over(rec, x, y);
@@ -1649,6 +1819,14 @@ export class Focus {
     }
     let dismiss;
     if (event.type === "key" && noMods(event)) {
+      // A slider grab is a reversible preview. Escape cancels only the
+      // preview first. Tab also cancels when the slider is the sole target.
+      const slider = this.#capture?.target.node.painter;
+      if (slider instanceof Slider && (event.code === "tab" || event.code === "escape")) {
+        const preview = slider.dragging;
+        this.#cancelPointer();
+        if (preview && event.code === "escape") return true;
+      }
       if (event.code === "tab") return this.next(event.shift) || !!this.#dialog;
       if (event.code === "escape") dismiss = this.#dialog;
     }
@@ -1724,6 +1902,9 @@ export class Focus {
               syncResult(o.onActivate?.(), "onActivate");
             handled = result.type !== "cancelled" && (result.type !== "ignored" ||
               (event.type === "key" && event.code === "enter"));
+          } else if (painter instanceof Slider) {
+            handled = result !== "ignored";
+            if (result === "cancelled" && this.#capture?.target === current) this.#cancelPointer();
           } else handled = editor ? result !== "ignored" &&
             (!before || before.selectionStart !== before.selectionEnd) : result === true;
         } finally {
@@ -1846,8 +2027,10 @@ export class Focus {
       (before.painter === after.painter || (typeof before.painter === "function" && typeof after.painter === "function"))));
     if (!sameOwner) this.#changed = inputSequence();
     if (this.#capture) {
+      const old = this.#capture.target;
       if (sameOwner && after && before.options.capturePointer === after.options.capturePointer &&
-          (this.#capture.target.release ? this.#remapButton(this.#active) : !this.#active.release))
+          (!(after.painter instanceof Slider) || (after.painter.dragging && sameBounds(old, this.#active))) &&
+          (old.release ? this.#remapButton(this.#active) : !this.#active.release))
         this.#capture.target = this.#active;
       else this.#cancelPointer();
     }

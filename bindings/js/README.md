@@ -690,6 +690,28 @@ Use `mouse: true, mousePixels: "auto"` for subcell input in a direct local Kitty
 
 Mouse `x` and `y` stay zero-based cells. After confirmation, `event.pixel` adds absolute zero-based pixel coordinates and the cell size. For a pane starting at cell `(left, top)`, its local x in screen pixels is `event.pixel.x - left * event.pixel.cellWidth`. Check for `event.pixel` on each event. Motion can be dropped while units are uncertain. Handle cancelled releases before hit testing.
 
+### Map pointer input and adjust a value
+
+For an image stretched over a region, save `const map = pane.paneMap(pixels.width, pixels.height)` at draw time. An empty region returns `null`. Pass the same raster dimensions you drew, even when the terminal scales them. For mouse events, `map?.pointer(event)` gives local raster coordinates or `null` on a miss. Use this point with `path.contains` or `camera.pixelAt`. For captured drags, pass `"clamp"` as the second argument. `map.project(x, y)` converts back to absolute fractional cells.
+
+A slider can drive the same image or a custom control. Keep it between draws and dispatch events to `focus`.
+
+```js
+import { Focus, Tidal, view } from "tidal-kit";
+
+const ui = await Tidal.create(28, 6);
+const focus = new Focus();
+const gain = ui.slider(100, 35); // maximum, value, optional page
+const track = view(gain, { id: "gain", height: 1 });
+ui.draw(track, { focus });
+focus.dispatch({ type: "key", code: "right", shift: true });
+ui.draw(track, { focus });
+console.log(gain.value); // 45
+ui.destroy();
+```
+
+Arrows step by one, Shift+arrows by a page. Escape rolls back a drag. For a vertical track, call `gain.draw(pane, { axis: "rows" })`. For a custom painter, call `gain.sync(pane)` and paint from `gain.fraction`. In either direct mode, forward focused keys, blur and all drag events to `gain.handle(event)`. Redraw on `"preview"`, `"changed"` and `"cancelled"`. Commit on `"changed"`.
+
 ### Size a generated image to its pane
 
 Call `ui.measureImage(bounds)` just before painting a chart or other generated image. On a region, bounds are local. Omit them for the entire pane. An empty intersection returns `null`. Create `pixels` once with `await PixelSurface.create(1, 1)` and destroy it after the session.

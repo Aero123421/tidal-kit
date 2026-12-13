@@ -161,7 +161,7 @@ export interface ViewController {
   /** Drop drag state on losing capture without a matching release. */
   cancelPointer?(): void;
 }
-export type Painter = Picker | TextArea | ViewController | ((ui: Tidal, bounds: ViewBounds) => void);
+export type Painter = Picker | Slider | TextArea | ViewController | ((ui: Tidal, bounds: ViewBounds) => void);
 export type Item = (index: number, selected: boolean, width: number) => Tree;
 export type Tree =
   | { kind: "text"; options: TextLayout; value: string }
@@ -285,6 +285,9 @@ export declare class Tidal {
   textArea(options?: TextAreaOptions): TextArea;
   /** Copy up to 131,072 labels (16 MiB UTF-8 including one NUL separator per label). */
   picker(labels: Iterable<string>, options?: PickerOptions): Picker;
+  /** An integer control over 0..maximum (1..2^31−1). Value defaults to 0.
+   * Page defaults to one tenth of the travel rounded up. */
+  slider(maximum: number, value?: number, page?: number): Slider;
   /** Replace the clipped area with a chronological Braille trace. Up to
    * 1,048,576 float32 samples. NaN and infinities leave gaps. */
   trace(values: Float32Array | readonly number[], options?: TraceOptions): TracePlot;
@@ -303,6 +306,9 @@ export declare class Tidal {
   /** Measure the current target without drawing. Bounds are in cells and default
    * to the entire screen or region. Returns null for an empty intersection. */
   measureImage(bounds?: Bounds): ImageMetrics | null;
+  /** Map an actual raster (1..65535 per axis) stretched over these cells.
+   * Bounds are local to this screen or region. Empty areas return null. */
+  paneMap(width: number, height: number, bounds?: Bounds): PaneMap | null;
   /** Draw tightly packed RGB24 (top row first) without committing a frame.
    * Source axes 1..8192, up to 16,777,216 pixels. Bytes are borrowed synchronously. */
   drawRGB(srcWidth: number, srcHeight: number, bytes: Uint8Array | Uint8ClampedArray,
@@ -334,7 +340,7 @@ export interface Region extends Pick<Tidal,
   "width" | "height" | "supportsDrawRGB" | "region" | "measure" | "find" | "clear" |
   "wrappedHeight" | "wrappedText" | "trace" | "colorScale" | "contrastRatio" | "ink" |
   "ansiLine" | "ansiWidth" | "cellAt" | "textCursor" | "setTextCursor" | "clearTextCursor" |
-  "fill" | "text" | "panel" | "progress" | "line" | "drawRGB" | "measureImage" | "draw" | "inspect"> {}
+  "fill" | "text" | "panel" | "progress" | "line" | "drawRGB" | "measureImage" | "paneMap" | "draw" | "inspect"> {}
 
 export interface DocumentOptions {
   /** Default word for a new document. Reflow keeps the previous mode by default. */
@@ -618,7 +624,55 @@ export declare class TracePlot {
   valueAtDot(y: number): number | null;
 }
 
+export type PaneMode = "free" | "inside" | "clamp";
+export interface PanePoint { x: number; y: number }
+/** Geometry for one painted pane. Query while the creating screen is open.
+ * Cell and raster origins are zero. Centers are at n + 0.5. */
+export declare class PaneMap {
+  private constructor();
+  readonly area: Readonly<Required<Bounds>>;
+  readonly width: number;
+  readonly height: number;
+  /** Raster coordinates to absolute fractional cells, without clipping. */
+  project(x: number, y: number): PanePoint;
+  /** Absolute fractional cells to raster. Default free extends the plane.
+   * Inside rejects misses. Clamp keeps a drag within the half-open raster. */
+  unproject(x: number, y: number, mode?: PaneMode): PanePoint | null;
+  /** Use the reported pixel center, or the cell center. Default inside.
+   * Returns null for cancelled releases and after a screen resize. */
+  pointer(event: MouseEvent, mode?: PaneMode): PanePoint | null;
+}
+
 export type BrushEffect = "ignored" | "preview" | "changed" | "cancelled";
+export type SliderEffect = BrushEffect;
+export type SliderAxis = "columns" | "rows";
+export interface SliderDrawOptions extends Bounds {
+  /** Columns increase rightwards (default), rows upwards. */
+  axis?: SliderAxis;
+  focused?: boolean;
+  theme?: Theme;
+}
+/** Keep one per track. Use view(slider, { id }) for a horizontal control.
+ * Query value or fraction after dispatch, including during a live preview. */
+export declare class Slider {
+  private constructor();
+  readonly maximum: number;
+  readonly value: number;
+  readonly page: number;
+  readonly fraction: number;
+  readonly dragging: boolean;
+  /** Replace the value and abandon any drag. */
+  set(value: number): void;
+  /** Publish the hit area for a custom painter. A geometry change rolls back a drag. */
+  sync(area: Tidal | Region, axis?: SliderAxis): "ignored" | "cancelled";
+  /** Paint the rail and thumb and sync the visible track. */
+  draw(area: Tidal | Region, options?: SliderDrawOptions): "ignored" | "cancelled";
+  /** Pass keys when focused, absolute pointer events including captured
+   * releases outside the track, and focus loss. Redraw on non-ignored results. */
+  handle(event: InputEvent): SliderEffect;
+  cancel(): "ignored" | "cancelled";
+  cancelPointer(): void;
+}
 /** Keep one per timeline. Pass brush.range as highlight on related lanes. */
 export declare class Brush {
   /** Includes any live preview. Both range and cursor are null without a selection. */
