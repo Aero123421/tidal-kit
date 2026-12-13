@@ -224,7 +224,8 @@ Run `python3 bindings/python/async_dashboard.py` in a terminal. Press **q** or *
 
 - `build(resources)` runs on a dedicated UI thread before terminal entry. Create widgets there with `field = resources.enter_context(Field())`. The supplied `ExitStack` closes them on that thread even if startup fails. Return `AsyncUI(draw, on_event, on_update=receive)`. All callbacks are synchronous. Pass `App` options to `run_async`, pairing `tick_ms` with `AsyncUI(..., on_tick=tick)`. Leave `handle_signals` off.
 - After entry, the caller loop pulls one item from the async iterable and waits for `receive(item)` to return before requesting another. Send immutable values. The callback returns an action like `on_event`. Updates arrive in order, even when unfocused. Paints can coalesce. Exhaustion leaves the UI interactive. Omit both the iterable and `on_update` for a keyboard-only session.
-- Exit may discard a pending update. It cancels the producer and awaits the iterator’s `aclose()` if available. Cancelling the task wakes the terminal and waits for restoration before raising `CancelledError`. Startup, callback and source errors propagate after cleanup and take precedence over cancellation. Keep callbacks short and the source cancellation-friendly. A blocked output stream can delay exit.
+- Exit may discard a pending update. Closing the UI or cancelling `run_async` interrupts the producer and waits for the iterator’s `aclose()` if available. If `aclose()` has already started, it runs to completion. Keep reads cancellation-friendly and give cleanup I/O a timeout.
+- Cancelling the task wakes the terminal and waits for restoration before raising `CancelledError`. Startup, callback, source and iterator cleanup errors propagate after shutdown and take precedence over cancellation. A blocked output stream can delay exit.
 
 ### Track hover and subcell positions
 

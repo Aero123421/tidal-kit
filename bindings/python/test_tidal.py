@@ -776,6 +776,68 @@ class TestApp(unittest.TestCase):
                 asyncio.run(check(fail))
             bind.assert_not_called()
 
+    def test_async_exit_during_iterator_close(self):
+        import asyncio
+        import threading
+
+        async def check(cancel, failure):
+            closing, release, stopping = asyncio.Event(), asyncio.Event(), asyncio.Event()
+            quit_ui = threading.Event()
+            closed = []
+
+            class Source:
+                def __aiter__(self):
+                    return self
+
+                async def __anext__(self):
+                    if failure == "source":
+                        raise LookupError("source")
+                    raise StopAsyncIteration
+
+                async def aclose(self):
+                    closing.set()
+                    await release.wait()
+                    closed.append(True)
+                    if failure == "close":
+                        raise LookupError("close")
+
+            def stop():
+                quit_ui.set()
+                stopping.set()
+
+            def build(stack):
+                return tidal.AsyncUI(lambda ui: None, lambda event: None, lambda value: None)
+
+            with patch("tidal.App") as create:
+                app = create.return_value
+                app._signals, app._stopped = None, False
+                app.run.side_effect = lambda *args, **kwargs: self.assertTrue(quit_ui.wait(5))
+                app.stop.side_effect = stop
+                task = asyncio.create_task(tidal.run_async(build, Source()))
+                await asyncio.wait_for(closing.wait(), 5)
+                if cancel:
+                    task.cancel()
+                else:
+                    quit_ui.set()
+                await asyncio.wait_for(stopping.wait(), 5)
+                if cancel:
+                    task.cancel()  # even a second cancellation must join the cleanup
+                release.set()
+                if failure:
+                    with self.assertRaisesRegex(LookupError, failure):
+                        await task
+                elif cancel:
+                    with self.assertRaises(asyncio.CancelledError):
+                        await task
+                else:
+                    await task
+                self.assertEqual(closed, [True])
+
+        for cancel in (True, False):
+            for failure in (None, "source", "close"):
+                with self.subTest(cancel=cancel, failure=failure):
+                    asyncio.run(check(cancel, failure))
+
     def test_ctrl_c_input(self):
         ctrl_c = KeyEvent("char", "c", ctrl=True)
         seen = []

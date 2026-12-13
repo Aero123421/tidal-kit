@@ -2205,6 +2205,7 @@ async def run_async(factory: Callable[[ExitStack], AsyncUI[_Update]],
     Each item waits for on_update to return before requesting the next one.
     Exhaustion leaves the UI interactive. Exit closes the iterator if possible.
     Cancellation waits for callbacks, terminal restoration and producer cleanup.
+    If iterator.aclose() has started, exit waits for it without cancelling it.
     """
     import asyncio
     from collections import deque
@@ -2254,7 +2255,10 @@ async def run_async(factory: Callable[[ExitStack], AsyncUI[_Update]],
                     loop.call_soon_threadsafe(ready.set)
                     app.run(ui.draw, ui.on_event, on_tick=ui.on_tick, on_wake=receive)
 
+    closing = False
+
     async def publish(source: AsyncIterable[_Update]) -> None:
+        nonlocal closing
         await ready.wait()
         iterator = source.__aiter__()
         try:
@@ -2270,6 +2274,9 @@ async def run_async(factory: Callable[[ExitStack], AsyncUI[_Update]],
                 await received.wait()
         finally:
             if hasattr(iterator, "aclose"):
+                # Both this transition and producer.cancel() run on the caller
+                # loop. Never interrupt cleanup already underway after EOF/error.
+                closing = True
                 await iterator.aclose()
 
     # A dedicated worker leaves the default executor available for async I/O.
@@ -2291,7 +2298,7 @@ async def run_async(factory: Callable[[ExitStack], AsyncUI[_Update]],
         except asyncio.CancelledError as exc:
             cancelled = exc
         finally:
-            if producer:
+            if producer and not closing:
                 producer.cancel()
             try:
                 app.stop()
