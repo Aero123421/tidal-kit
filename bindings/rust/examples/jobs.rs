@@ -242,7 +242,7 @@ fn jobs() -> std::result::Result<(), Box<dyn std::error::Error>> {
         write!(io::stdout().lock(), "{}", screen.snapshot()?)?;
     } else {
         let terminal = TerminalOptions {
-            controlling_tty: tsv || cfg!(any(target_os = "linux", target_os = "macos")),
+            controlling_tty: true,
             ..TerminalOptions::default()
         };
         run(

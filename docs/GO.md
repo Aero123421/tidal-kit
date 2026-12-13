@@ -28,11 +28,11 @@ go run . --snapshot
 | [jobs](../bindings/go/cmd/jobs/main.go) | 10 万件のうち表示中の行だけを描きます。`--tsv` でヘッダーのない ID・名前・状態の 3 列を標準入力から読み、Enter で ID を出力します。 |
 | [compose](../bindings/go/cmd/compose/main.go) | Enter で改行し、Ctrl+S で本文を標準出力に書き出します。 |
 
-`counter` 以外の 3 種類は `--snapshot` に対応します。Linux と macOS の Jobs と Compose は制御端末を使うので、対話中でも標準出力をファイルに保存できます。Windows ではこの 2 種類は `--snapshot` で試してください。
+`counter` 以外の 3 種類は `--snapshot` に対応します。Jobs と Compose は制御端末を使うので、対話中でも標準出力をファイルに保存できます。
 
 ## Windows x64 プレビュー
 
-Go 1.24.4 と Zig 0.14.1 の C コンパイラで Windows x64 向けにクロスビルドし、Wine 上で端末を開かずにテストしました。Windows 実機での Go アプリの入力、リサイズ、終了時のコンソール復元は未検証です。
+Go 1.24.4 と Zig 0.14.1 の C コンパイラで Windows x64 向けにクロスビルドし、Wine 上で端末を使わない描画テストを実行しました。独立した Win32 コンソールでは Compose、Jobs、Projects、Choose、Worker の操作と終了時の復元を確認しました。Windows 実機での検証は残っています。
 
 64 ビット版の Go を使い、フル SDK のルートから PowerShell で実行します。ソースから試す場合は、その前にルートで `zig build native pixels native-static -Doptimize=ReleaseSafe` を実行してください。
 
@@ -49,7 +49,11 @@ go run -tags 'tidal_static,tidal_pixels' ./cmd/pixels --png tide.png
 
 `dist/windows-x64/lib` と `zig-out/lib` の両方がある場合は前者を優先します。ローカルビルドの指定方法は [Windows x64 の手順](../bindings/go/README.md#windows-x64-preview)を参照してください。プロジェクトを生成するには、同じコンパイラ設定で SDK のルートから `python tools/new.py go go-projects --template projects` を実行します。`go-projects` に移動して `go test ./...` と `go run . --snapshot` を試せます。
 
-対話モードでは標準入出力をコンソールにつなぎ、`TerminalOptions{}` を使います。`ControllingTTY` と `InlineRows` は Linux と macOS 専用です。Windows で有効にすると `Run`、`RunContext`、`PickWithOptions` は `ErrTerminalUnsupported` を返します。`NewTestScreen` は Windows でもインライン表示を再現できます。
+既定では標準入出力をコンソールにつなぎます。`TerminalOptions{ControllingTTY: true}` を指定すると、接続済みのコンソールの `CONIN$` と `CONOUT$` を開くため、標準入出力にパイプを使えます。コンソールに接続していないプロセスでは失敗します。
+
+[Worker](../bindings/go/cmd/worker/main.go) は標準入力にリダイレクトした通常ファイルの SHA-256 を計算します。PowerShell からは `bindings/go` で `go build -tags tidal_static -o worker.exe ./cmd/worker` の後に `cmd.exe /d /c ".\worker.exe < go.mod"` を実行し、Enter を押します。
+
+Windows の対話モードでは `InlineRows` を 0 にしてください。正の行数を指定すると `Run`、`RunContext`、`PickWithOptions` は `ErrTerminalUnsupported` を返します。`NewTestScreen` は Windows でもインライン表示を再現できます。
 
 ## フル SDK のサンプルを試す
 
@@ -142,7 +146,7 @@ func main() {
 - `Draw(*tidal.Surface) error` では `Size()` に合わせて 1 画面を描きます。`Resize`、`Present`、`Close` はランタイムが担当します。テストでは `tidal.New(40, 8)` の画面を `Draw` に渡し、`Snapshot()` で確認できます。
 - `tidal.Options{TickInterval: 100 * time.Millisecond}` を使う場合は `Tick() tidal.Action` を実装します。初回描画の直前と、フォーカス中の指定間隔ごとに呼ばれます。遅れた回はまとめて 1 回です。0 で無効、正の値はミリ秒単位で切り上げ、上限は `math.MaxUint32` ミリ秒です。
 
-既定の `Run` と `Pick` は対話端末の標準入出力を占有します。Linux と macOS のパイプには [choose](../bindings/go/cmd/choose/main.go) のように `PickWithOptions` と `TerminalOptions{ControllingTTY: true, InlineRows: 6}` を使います。インライン表示でマウスは使えません。非空の `NO_COLOR` で単色になります。Ctrl+C はランタイムが受け取ります。通常終了・エラー・同じ goroutine の panic で端末の復元を試みます。シグナルハンドラーは変更しません。`os.Exit` や `log.Fatal` は defer を実行しないため、コールバック内ではエラーを返し、`Run` の後に終了処理をしてください。
+既定の `Run` と `Pick` は対話端末の標準入出力を占有します。パイプには [choose](../bindings/go/cmd/choose/main.go) のように `PickWithOptions` と `TerminalOptions{ControllingTTY: true}` を使います。Linux と macOS では `InlineRows: 6` を追加して 6 行に収め、Windows では全画面で表示します。インライン表示でマウスは使えません。非空の `NO_COLOR` で単色になります。Ctrl+C はランタイムが受け取ります。通常終了・エラー・同じ goroutine の panic で端末の復元を試みます。シグナルハンドラーは変更しません。`os.Exit` や `log.Fatal` は defer を実行しないため、コールバック内ではエラーを返し、`Run` の後に終了処理をしてください。
 
 ### バックグラウンド処理と画面部品
 

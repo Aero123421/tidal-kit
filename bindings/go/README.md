@@ -37,11 +37,11 @@ Remove `--snapshot` to use the terminal. To start from another template, replace
 | `jobs` | Press End to reach job 100,000. Enter prints its ID. | `--snapshot` or `--tsv --snapshot < queue.tsv` |
 | `compose` | Enter adds a line. Ctrl+S prints the draft. | `--snapshot` |
 
-Jobs takes tab-separated ID, name and status fields without a header. Try `printf 'ci-42\tBuild API\trunning\n' | go run . --tsv --snapshot` in the generated Jobs app. On Linux and macOS, interactive Jobs and Compose use the controlling terminal so you can redirect stdout. On Windows use their snapshots or start with Projects.
+Jobs takes tab-separated ID, name and status fields without a header. Try `printf 'ci-42\tBuild API\trunning\n' | go run . --tsv --snapshot` in the generated Jobs app. Interactive Jobs and Compose use the controlling terminal so you can redirect stdout, including on Windows with an attached console.
 
 ## Windows x64 preview
 
-Use 64-bit Go with cgo and a Windows GNU C compiler. The commands below use Zig 0.14.1 as the C compiler. The preview was cross-built with Go 1.24.4 and tested headlessly under Wine. Native console input, resize and restoration still need verification on Windows.
+Use 64-bit Go with cgo and a Windows GNU C compiler. The commands below use Zig 0.14.1 as the C compiler. The preview was cross-built with Go 1.24.4. Tests under Wine covered headless rendering plus Compose, Jobs, Projects, Choose and Worker in an isolated Win32 console. Testing on a native Windows host is still pending.
 
 Start in the full SDK root in PowerShell. In a source checkout first run `zig build native pixels native-static -Doptimize=ReleaseSafe` from the root.
 
@@ -66,7 +66,13 @@ If both `dist/windows-x64/lib` and `zig-out/lib` exist, Windows builds prefer th
 
 To generate a self-contained project, run `python tools/new.py go go-projects --template projects` at the SDK root with the same compiler settings. Run `go test ./...` and `go run . --snapshot` inside `go-projects`. Generated projects link statically by default.
 
-For a full-screen app, use `Run` with interactive console input and output and leave `TerminalOptions` at its zero value. `Run`, `RunContext` and `PickWithOptions` return `ErrTerminalUnsupported` for otherwise valid requests using `ControllingTTY` or nonzero `InlineRows`. `NewTestScreen` emulates these modes on every supported platform. Use `--images=cells` for the interactive chart in Windows Terminal.
+By default `Run` and `Pick` require interactive console input and output. To keep stdin and stdout free for pipelines, set `TerminalOptions{ControllingTTY: true}`. This opens `CONIN$` and `CONOUT$` on the process’s existing console. A detached process cannot open a session. From `bindings/go` in PowerShell, pipe two records into Jobs, select a row and press Enter. Only its ID goes to stdout.
+
+```powershell
+"ci-1`tBuild`tReady", "ci-2`tTest`tQueued" | go run -tags tidal_static ./cmd/jobs --tsv
+```
+
+Windows supports full-screen sessions. `Run`, `RunContext` and `PickWithOptions` return `ErrTerminalUnsupported` for otherwise valid requests with nonzero `InlineRows`. `NewTestScreen` emulates inline sessions on every supported platform. Use `--images=cells` for the interactive chart in Windows Terminal.
 
 ## Add Tidal to an existing module
 
@@ -131,7 +137,7 @@ go run -tags tidal_static ./cmd/projects --snapshot
 go test -tags tidal_static ./...
 ```
 
-The snapshot renders an 80 × 12 grid without opening a terminal. Omit `--snapshot` to type a filter, use ↑/↓ and press Enter to print the original label. Esc cancels. For a Linux or macOS pipeline, `./cmd/choose` reads lines from stdin and runs a prompt on `/dev/tty`. Check the error from `i, ok, err := tidal.PickWithOptions(labels, term)` first. Use the original zero-based index only when `ok` is true.
+The snapshot renders an 80 × 12 grid without opening a terminal. Omit `--snapshot` to type a filter, use ↑/↓ and press Enter to print the original label. Esc cancels. For a pipeline, `./cmd/choose` reads lines from stdin and prompts on the controlling terminal. The prompt uses six inline rows on Linux and macOS and the full screen on Windows. Check the error from `i, ok, err := tidal.PickWithOptions(labels, term)` first. Use the original zero-based index only when `ok` is true.
 
 The full SDK includes `docs/GO-COMPONENTS.md` for layout, lists and editing, `docs/TEST-SCREEN.md` for headless tests and `docs/INSTALL-NATIVE.md` for platform and linking details. From your own module, use `go doc github.com/Aero123421/tidal-kit/bindings/go/v2` to browse the installed API.
 
@@ -283,13 +289,21 @@ A palette accepts up to 8,192 commands and 65,536 aliases in 1 MiB including sep
 ## Run a worker without polling
 
 The full SDK’s `bindings/go/cmd/worker` example reads a regular file on a worker
-goroutine. It shows progress in one row on `/dev/tty` and prints the SHA-256
+goroutine. It shows progress in one inline row on Linux and macOS or on
+the full screen on Windows. It prints the SHA-256
 digest to stdout after terminal restoration. From `bindings/go`, try it with
 the module file or substitute a larger file to watch the byte count advance.
 
 ```sh
 go run -tags tidal_static ./cmd/worker --snapshot
 go run -tags tidal_static ./cmd/worker < go.mod
+```
+
+On Windows, use `cmd.exe` for file redirection. From PowerShell in `bindings/go` run these commands.
+
+```powershell
+go build -tags tidal_static -o worker.exe ./cmd/worker
+cmd.exe /d /c ".\worker.exe < go.mod"
 ```
 
 The snapshot shows the initial row without a terminal. In interactive mode,

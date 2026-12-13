@@ -1,4 +1,4 @@
-// Pipe UTF-8 lines in, search on /dev/tty, print one selected line.
+// Pipe UTF-8 lines in, search on the controlling terminal, print one selected line.
 package main
 
 import (
@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"runtime"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -47,7 +48,10 @@ func choose() error {
 		input = rest
 	}
 
-	term := tidal.TerminalOptions{ControllingTTY: true, InlineRows: 6}
+	term := tidal.TerminalOptions{ControllingTTY: true}
+	if runtime.GOOS != "windows" {
+		term.InlineRows = 6
+	}
 	i, ok, err := tidal.PickWithOptions(labels, term)
 	if err == nil && ok {
 		_, err = fmt.Println(labels[i])

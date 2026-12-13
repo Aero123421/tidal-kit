@@ -124,7 +124,7 @@ Supply 1–100,000 UTF-8 records totaling at most 16 MiB, including separators. 
 | Name | 1–4,096 UTF-8 bytes without control characters |
 | Status | 1–4,096 UTF-8 bytes without control characters |
 
-LF and CRLF are accepted. The final newline is optional. Blank rows, empty fields and C0, DEL or C1 controls inside fields are invalid. Spaces, duplicate IDs and input order are preserved. Invalid input exits with status 1 and a diagnostic on stderr before opening the terminal. Interactive TSV selection requires a controlling terminal on Linux or macOS. The flags `--snapshot` and `--tsv` work in either order.
+LF and CRLF are accepted. The final newline is optional. Blank rows, empty fields and C0, DEL or C1 controls inside fields are invalid. Spaces, duplicate IDs and input order are preserved. Invalid input exits with status 1 and a diagnostic on stderr before opening the terminal. Interactive TSV selection requires a foreground terminal on Linux or macOS, or an attached console on Windows x64. The flags `--snapshot` and `--tsv` work in either order.
 
 ### Connect your CLI's data
 
@@ -135,7 +135,7 @@ LF and CRLF are accepted. The final newline is optional. Blank rows, empty field
 
 ## Edit multiline text
 
-From `bindings/rust`, try [Compose](../bindings/rust/examples/compose.rs) with the same static library. The first command uses `TestScreen` to print a 60 × 12 snapshot. The second keeps the interface on the controlling terminal on Linux and macOS.
+From `bindings/rust`, try [Compose](../bindings/rust/examples/compose.rs) with the same static library. The first command uses `TestScreen` to print a 60 × 12 snapshot. The second keeps the interface on the controlling terminal on Linux and macOS. With stdout redirected on Windows, Compose uses the attached console.
 
 ```sh
 cargo run --locked --offline --features static --example compose -- --snapshot
@@ -161,6 +161,6 @@ For a [command palette](COMMANDS.md), keep your actions in the same order as the
 - Forward the entire paste sequence to the same control. A pasted shortcut is data. Route mouse input in absolute cell coordinates. `draw` updates the hit area. Recompute rectangles on every frame and set `mouse: true` in `Options` to request mouse events.
 - `rows` and `columns` accept 1–64 tracks. Fixed tracks take space first. Percentages use the space after gaps. Flexible weights divide the remainder. Each panel returns its interior. A clipped empty rectangle is valid. A `button` paints a state while your app decides how input activates it.
 - `run` owns presentation and cleanup. In a custom renderer, `render()?` borrows the ANSI bytes until the next mutable operation. Copy before retaining. `snapshot()?` returns an owned UTF-8 string and leaves the diff untouched. A redraw with no visual changes can send zero bytes.
-- For `result=$(...)` on Linux and macOS, use [`choose`](../bindings/rust/examples/choose.rs) with `TerminalOptions { controlling_tty: true, inline_rows: 6 }`. It takes input from the pipe and keeps the interface on the controlling terminal. An inline view cannot enable mouse reporting. See [terminal ownership](TERMINAL.md).
+- For `result=$(...)` on Linux and macOS, use [`choose`](../bindings/rust/examples/choose.rs) with `TerminalOptions { controlling_tty: true, inline_rows: 6 }`. It takes input from the pipe and keeps the interface on the controlling terminal. An inline view cannot enable mouse reporting. On Windows use `inline_rows: 0` for full-screen input from the attached console. See the [PowerShell example](../bindings/rust/README.md#windows-x64-preview). See [terminal ownership](TERMINAL.md).
 
 See [the screen testing guide](TEST-SCREEN.md), [the corresponding Go app](GO-COMPONENTS.md) and [the shared snapshot checks](../tests/widgets_parity.py).

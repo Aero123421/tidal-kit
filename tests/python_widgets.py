@@ -43,6 +43,38 @@ class Snapshots(unittest.TestCase):
             frames.append(result.stdout)
         self.assertEqual(*frames)
 
+    def test_interactive_requires_an_attached_terminal(self):
+        for flags, status, error in ((["-i"], 1, b"exclusive TTY"),
+                                     (["-i", "--snapshot"], 2, b"--snapshot")):
+            result = subprocess.run([sys.executable, client, *flags], input=b"unread",
+                                    capture_output=True, timeout=TIMEOUT, env=env,
+                                    start_new_session=True)
+            self.assertEqual(result.returncode, status)
+            self.assertEqual(result.stdout, b"")
+            self.assertIn(error, result.stderr)
+            self.assertNotIn(b"Traceback", result.stderr)
+
+
+class Pipeline(TerminalTest):
+    def test_redirected_draft_is_utf8_without_terminal_output(self):
+        from tty_session import attached
+
+        command = [sys.executable, client, "-i", "--filter", "日本"]
+        with subprocess.Popen(attached(command, self.slave), start_new_session=True,
+                              pass_fds=(self.slave,), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE, env=dict(env, PYTHONIOENCODING="cp437")) as proc:
+            self.proc = proc
+            try:
+                self.expect("Enter insert")
+                self.command(b"\r", "本日はありがとうございました。")
+                os.write(self.master, b"\x13")
+                output, errors = proc.communicate(timeout=TIMEOUT)
+                self.assertEqual(proc.returncode, 0, errors)
+                self.assertEqual(errors, b"")
+                self.assertEqual(output, "本日はありがとうございました。\n次のステップ：\n".encode())
+            finally:
+                if proc.poll() is None:
+                    proc.terminate()
 
 class FocusTiming(TerminalTest):
     def test_live_and_headless_callbacks_agree(self):

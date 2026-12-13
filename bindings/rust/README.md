@@ -24,7 +24,16 @@ When **Review** is visible, click it or press Tab then Enter. In the dialog, Tab
 
 Use the `x86_64-pc-windows-msvc` Rust toolchain with Visual Studio C++ Build Tools and the Windows SDK. Open PowerShell in `bindings/rust` and use the commands above. The full SDK supplies `dist/windows-x64/lib/tidal_static.lib` and `tidal_pixels_static.lib`. The `static` feature embeds the Tidal code so you can run without Tidal DLLs. Windows system and C runtime dependencies still apply.
 
-To exercise both libraries, run `cargo test --locked --offline --features static,pixels --all-targets`. The preview has been cross-built with Rust 1.74 and tested headlessly under Wine. Native MSVC linking and interactive console behavior need separate validation.
+To exercise both libraries, run `cargo test --locked --offline --features static,pixels --all-targets`. The preview has been cross-built with Rust 1.74. Tests under Wine cover headless rendering and selected console interactions. Native Windows linking and console behavior need separate validation.
+
+To pipe input and capture the selected value in PowerShell, run these commands in an attached console. Press Down and Enter to select `beta`.
+
+```powershell
+$choice = 'alpha', 'beta' | cargo run --quiet --locked --offline --features static --example choose
+$choice
+```
+
+[Choose](examples/choose.rs) uses `TerminalOptions { controlling_tty: true, inline_rows: 0 }` on Windows. The UI uses the attached console while stdin and stdout carry application data. Interactive inline mode is available on Linux and macOS only.
 
 ## Start a new app
 
@@ -99,7 +108,7 @@ Open `target/doc/tidal_kit/index.html` for the local API guide. Use `tidal_kit` 
 tidal-kit = { path = "../tidal-kit/bindings/rust", features = ["static"] }
 ```
 
-For input from a pipe on Linux and macOS, see [Choose](examples/choose.rs). It keeps the prompt on the controlling terminal and stdout free for the result. The full SDK includes an end-to-end selection test in `docs/RUST-COMPONENTS.md` and manual-clock examples in `docs/TEST-SCREEN.md`.
+For input from a pipe, see [Choose](examples/choose.rs). It keeps stdout free for the result and draws on the controlling terminal on Linux and macOS or the attached console on Windows. The full SDK includes an end-to-end selection test in `docs/RUST-COMPONENTS.md` and manual-clock examples in `docs/TEST-SCREEN.md`.
 
 ## Choose the target library
 
@@ -221,7 +230,7 @@ cargo test --offline --features static --example worker
 cargo run --offline --features static --example worker -- --exit-on-done
 ```
 
-At **Ready**, press Enter. The worker counts the primes through 100,000. With `--exit-on-done`, the app restores the terminal and prints `Done   9592 primes through 100000`. Omit `--exit-on-done` to keep the result on screen until Esc or q. Ctrl+C cancels. The worker can finish even while the terminal is unfocused. The test sends focus loss before Enter, delivers several updates per wake and checks both exit modes without a terminal.
+At **Ready**, press Enter. The worker counts the primes through 100,000. With `--exit-on-done`, the app restores the terminal and prints `Done   9592 primes through 100000`. With stdout redirected, this mode uses the controlling terminal or attached console for interaction. Omit `--exit-on-done` to keep the result on screen until Esc or q. Ctrl+C cancels. The worker can finish even while the terminal is unfocused. The test sends focus loss before Enter, delivers several updates per wake and checks both exit modes without a terminal.
 
 ### Adapt an existing CLI
 
@@ -295,4 +304,4 @@ fn main() -> Result<()> {
 
 ## Test an inline prompt
 
-On Linux and macOS, pass the physical terminal dimensions to `TestScreen::new` and `resize`. With `options.terminal.inline_rows = 3`, a 60 × 20 terminal gives the app a 60 × 3 grid. Resizing to 60 × 10 keeps the grid and forces a repaint because the prompt can move. Resizing to 60 × 2 clears and shrinks the grid. Set `options.mouse = false` for inline mode. The harness counts the grid diff from `Tidal::render` and skips terminal-specific cursor positioning and cleanup.
+The headless `TestScreen` can simulate inline prompts on any host. Pass the physical terminal dimensions to `TestScreen::new` and `resize`. With `options.terminal.inline_rows = 3`, a 60 × 20 terminal gives the app a 60 × 3 grid. Resizing to 60 × 10 keeps the grid and forces a repaint because the prompt can move. Resizing to 60 × 2 clears and shrinks the grid. Set `options.mouse = false` for inline mode. The harness counts the grid diff from `Tidal::render` and skips terminal-specific cursor positioning and cleanup.

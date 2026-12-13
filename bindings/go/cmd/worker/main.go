@@ -1,5 +1,5 @@
 // Command worker hashes a redirected regular file after Enter. The UI stays
-// on /dev/tty and only the completed SHA-256 digest goes to stdout.
+// on the controlling terminal and only the completed SHA-256 digest goes to stdout.
 package main
 
 import (
@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"runtime"
 	"syscall"
 	"time"
 
@@ -141,7 +142,10 @@ func run(ctx context.Context, src io.Reader, snapshot bool) (string, error) {
 	}()
 	opts := ui.Options{
 		Wake:     a.box.wake,
-		Terminal: ui.TerminalOptions{ControllingTTY: true, InlineRows: 1},
+		Terminal: ui.TerminalOptions{ControllingTTY: true},
+	}
+	if snapshot || runtime.GOOS != "windows" {
+		opts.Terminal.InlineRows = 1
 	}
 	if snapshot {
 		screen, err := ui.NewTestScreen(a, 60, 24, opts)

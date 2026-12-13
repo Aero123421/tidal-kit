@@ -980,6 +980,9 @@ class App:
 
     Only stop() may be called from another thread. The native loop owns
     input, presentation and terminal modes until the context exits.
+    controlling_tty=True leaves standard streams available for pipelines.
+    It opens the attached Windows console or the foreground /dev/tty on
+    Linux and macOS. Inline rows are available only on Linux and macOS.
     images="cells" is portable. "auto" allows image panes on supported
     local terminals. Use "kitty" only when compatibility is known.
     """
@@ -989,6 +992,8 @@ class App:
         if type(mouse) is not bool or type(controlling_tty) is not bool:
             raise TypeError("Expected mouse and controlling_tty to be bools")
         self._rows = _uint(inline_rows, 8192)
+        if self._rows and sys.platform == "win32":
+            raise ValueError("Inline sessions are unavailable on Windows")
         if self._rows and mouse:
             raise ValueError("Inline sessions do not support mouse input")
         protocols = ("cells", "auto", "kitty")
@@ -1028,6 +1033,9 @@ class App:
             self._session = self._lib.tidal_app_open_ex(
                 self._mouse, self._tick_ms, self._tty, self._rows)
             if not self._session:
+                if self._tty:
+                    raise OSError("Could not open an exclusive TTY. Run in a foreground terminal "
+                                  "or an attached Windows console")
                 raise OSError("Could not open an exclusive TTY with the requested options")
             return self
         except BaseException:

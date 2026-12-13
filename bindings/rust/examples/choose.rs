@@ -1,4 +1,4 @@
-//! Pipe UTF-8 lines in, search on /dev/tty, print one selected line.
+//! Pipe UTF-8 lines in, search on the attached terminal, print one selected line.
 use std::io::{self, IsTerminal, Read, Write};
 use tidal_kit::{pick_with_options, TerminalOptions};
 
@@ -28,7 +28,7 @@ fn choose() -> Result<(), Box<dyn std::error::Error>> {
 
     let terminal = TerminalOptions {
         controlling_tty: true,
-        inline_rows: 6,
+        inline_rows: if cfg!(windows) { 0 } else { 6 },
     };
     if let Some(i) = pick_with_options(&labels, terminal)? {
         writeln!(io::stdout().lock(), "{}", labels[i])?;

@@ -201,7 +201,8 @@ race-detector target with the shared library configured, or add
 run `go run -tags tidal_static ./cmd/compose` or add `--snapshot` for a
 60×12 preview using `TestScreen`. Enter adds a line. Ctrl+S writes the exact
 text to stdout after terminal restoration, with no added newline. Esc and
-Ctrl+C cancel silently. You can redirect stdout while editing on `/dev/tty`.
+Ctrl+C cancel silently. You can redirect stdout while editing on `/dev/tty`
+on Linux and macOS or on the attached console on Windows.
 
 Create `editor, err := ui.NewTextArea(text, maxBytes)` with a limit of
 1–1,048,576 bytes. After checking the error, defer `editor.Close()`. Copies
@@ -324,6 +325,7 @@ Use `view.DrawDusk(s, area)` for syntax colors, inline edits and a hunk overview
 For [background work](../bindings/go/README.md#run-a-worker-without-polling),
 publish progress before signalling `Options.Wake`. Update the model in
 `Wake() ui.Action` on the UI goroutine. The [checksum example](../bindings/go/cmd/worker/main.go)
-uses a one-row prompt and `RunContext` for cancellation.
+uses `RunContext` for cancellation and shows a one-row prompt on Linux and
+macOS or a full-screen status on Windows.
 [TestScreen](TEST-SCREEN.md) lets you drive input, wake notifications
 and elapsed time without opening a terminal.

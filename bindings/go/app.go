@@ -21,7 +21,7 @@ import (
 )
 
 var (
-	ErrTerminalUnsupported = errors.New("tidal: ControllingTTY and InlineRows require Linux or macOS")
+	ErrTerminalUnsupported = errors.New("tidal: InlineRows requires Linux or macOS")
 	ErrTerminalUnavailable = errors.New("tidal: could not open terminal (need exclusive TTY input and output)")
 	ErrTerminalIO          = errors.New("tidal: terminal I/O or restoration failed")
 )
@@ -55,19 +55,20 @@ const (
 )
 
 // TerminalOptions selects how a session uses the terminal. The zero value
-// requires interactive stdin and stdout. On Windows only the zero value is
-// supported by Run and PickWithOptions. TestScreen can emulate all modes.
+// requires interactive stdin and stdout. TestScreen can emulate all modes.
 type TerminalOptions struct {
-	// ControllingTTY uses the foreground /dev/tty, leaving stdin and stdout alone.
+	// ControllingTTY leaves stdin and stdout available for pipelines. It uses
+	// /dev/tty on Linux and macOS or the attached console on Windows.
 	ControllingTTY bool
 	// InlineRows reserves up to this many rows on the current screen,
 	// starting on a fresh blank line. Zero uses the alternate screen.
+	// On Windows a nonzero value returns ErrTerminalUnsupported.
 	InlineRows int
 }
 
 // Validate real terminal access separately so headless tests stay portable.
 func (o TerminalOptions) checkPlatform() error {
-	if runtime.GOOS == "windows" && (o.ControllingTTY || o.InlineRows != 0) {
+	if runtime.GOOS == "windows" && o.InlineRows != 0 {
 		return ErrTerminalUnsupported
 	}
 	return nil

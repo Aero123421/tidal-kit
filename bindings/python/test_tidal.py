@@ -202,6 +202,20 @@ class TestApp(unittest.TestCase):
         with self.assertRaises(TypeError):
             copy.copy(App())
 
+    def test_windows_attached_console(self):
+        # Test the Windows option path without claiming the runner’s console.
+        with patch("tidal._app_api") as bind:
+            api = bind.return_value
+            api.tidal_app_poll.return_value = 0
+            with patch.object(tidal.sys, "platform", "win32"):
+                with self.assertRaisesRegex(ValueError, "Inline"):
+                    App(controlling_tty=True, inline_rows=1)
+                app = App(mouse=True, controlling_tty=True)
+            with app:
+                app.run(lambda ui: None, lambda e: None)
+            api.tidal_app_open_ex.assert_called_once_with(1, 0, 1, 0)
+            api.tidal_app_close.assert_called_once()
+
     def test_session_contract(self):
         # Test callbacks without taking ownership of the test process's TTY.
         with patch("tidal._app_api") as bind:

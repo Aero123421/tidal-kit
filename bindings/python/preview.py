@@ -72,7 +72,8 @@ def interact(image, title, images):
             return
         return Action.REDRAW
 
-    with App(mouse=True, images=images) as app:
+    redirected = not (sys.stdin.isatty() and sys.stdout.isatty())
+    with App(mouse=True, images=images, controlling_tty=redirected) as app:
         app.run(draw, on_event)
 
 
@@ -83,7 +84,7 @@ def main():
     output.add_argument("--ansi", action="store_true", help="emit one RGB terminal frame")
     output.add_argument("--ppm", action="store_true", help="emit a binary PPM image")
     output.add_argument("-i", "--interactive", action="store_true",
-                        help="open the terminal viewer (q to quit)")
+                        help="open the attached terminal viewer even with redirected streams (q to quit)")
     parser.add_argument("--images", choices=("auto", "cells", "kitty"),
                         help="interactive display (default auto, force kitty only on compatible terminals)")
     args = parser.parse_args()

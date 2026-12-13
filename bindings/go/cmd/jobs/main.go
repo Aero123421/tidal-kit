@@ -1,4 +1,4 @@
-// Command jobs browses a generated or tab-separated queue on /dev/tty and prints a chosen ID.
+// Command jobs browses a generated or tab-separated queue on the controlling terminal and prints a chosen ID.
 package main
 
 import (

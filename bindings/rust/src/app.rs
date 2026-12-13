@@ -12,10 +12,12 @@ pub enum Action {
 
 #[derive(Debug, Default, Clone, Copy)]
 pub struct TerminalOptions {
-    /// Open the foreground /dev/tty and leave stdin and stdout to the caller.
+    /// Leave stdin and stdout to the caller. Requires a foreground
+    /// `/dev/tty` on Linux or macOS, or an attached console on Windows.
     pub controlling_tty: bool,
     /// Reserve up to this many rows, starting on a blank line. Zero uses
-    /// the alternate screen. Inline mode does not support mouse reporting.
+    /// the alternate screen. Interactive inline mode requires Linux or
+    /// macOS and does not support mouse reporting.
     pub inline_rows: u16,
 }
 
@@ -33,8 +35,9 @@ impl TerminalOptions {
 
     fn validate(self, mouse: bool, images: ImageProtocol) -> Result<()> {
         self.validate_session(mouse, images)?;
-        if (self.inline_rows != 0 || self.controlling_tty)
-            && !cfg!(any(target_os = "linux", target_os = "macos"))
+        let posix_tty = cfg!(any(target_os = "linux", target_os = "macos"));
+        if (self.inline_rows != 0 && !posix_tty)
+            || (self.controlling_tty && !posix_tty && !cfg!(windows))
         {
             return Err(Error::InvalidTerminalOptions);
         }
@@ -264,8 +267,8 @@ pub fn pick(labels: &[impl AsRef<str>]) -> Result<Option<usize>> {
     pick_with_options(labels, TerminalOptions::default())
 }
 
-/// A picker with explicit terminal I/O. On Linux and macOS, opt into
-/// `controlling_tty` to print just the chosen value to a downstream process.
+/// A picker with explicit terminal I/O. Set [TerminalOptions::controlling_tty]
+/// to print just the chosen value to a downstream process.
 pub fn pick_with_options(
     labels: &[impl AsRef<str>],
     term: TerminalOptions,
@@ -290,5 +293,29 @@ pub fn pick_with_options(
         0 => Ok(None),
         i if i <= labels.len() => Ok(Some(i - 1)),
         _ => Err(Error::TerminalIo),
+    }
+}
+
+#[test]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+fn controlling_terminal_options() {
+    let mut term = TerminalOptions {
+        controlling_tty: true,
+        inline_rows: 0,
+    };
+    assert_eq!(term.validate(false, ImageProtocol::Cells), Ok(()));
+    assert_eq!(term.validate(true, ImageProtocol::Auto), Ok(()));
+    assert_eq!(
+        term.validate(false, ImageProtocol::Kitty),
+        Err(Error::InvalidTerminalOptions)
+    );
+    term.inline_rows = 6;
+    for controlling in [false, true] {
+        term.controlling_tty = controlling;
+        let result = term.validate(false, ImageProtocol::Cells);
+        #[cfg(windows)]
+        assert_eq!(result, Err(Error::InvalidTerminalOptions));
+        #[cfg(unix)]
+        assert_eq!(result, Ok(()));
     }
 }

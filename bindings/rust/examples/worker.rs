@@ -1,7 +1,7 @@
 //! Kick off a CPU-bound job on Enter. No periodic ticks or shared UI state.
 use std::{
     env,
-    io::{self, Write},
+    io::{self, IsTerminal, Write},
     sync::mpsc::{sync_channel, Receiver, SyncSender},
     thread,
 };
@@ -133,7 +133,9 @@ fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
         latest: Progress::default(),
         exit_on_done,
     };
-    let result = run_with_waker(&mut app, Options::default(), &signal);
+    let mut options = Options::default();
+    options.terminal.controlling_tty = exit_on_done && !io::stdout().is_terminal();
+    let result = run_with_waker(&mut app, options, &signal);
     let output = (exit_on_done && app.latest.through == LIMIT).then(|| app.status());
     // Release a worker waiting for Enter or blocked on a full queue before joining.
     drop(app);

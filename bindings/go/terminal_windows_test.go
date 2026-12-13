@@ -5,11 +5,15 @@ package tidal
 import "testing"
 
 func TestWindowsTerminalOptions(t *testing.T) {
-	if err := (TerminalOptions{}).checkPlatform(); err != nil {
-		t.Fatal(err)
+	for _, term := range []TerminalOptions{{}, {ControllingTTY: true}} {
+		if err := term.checkPlatform(); err != nil {
+			t.Errorf("full-screen session with %+v returned %v", term, err)
+		}
+		if (term.flags() != 0) != term.ControllingTTY {
+			t.Errorf("unexpected flags for %+v", term)
+		}
 	}
 	for _, term := range []TerminalOptions{
-		{ControllingTTY: true},
 		{InlineRows: 1},
 		{ControllingTTY: true, InlineRows: 6},
 	} {

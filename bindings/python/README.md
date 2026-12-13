@@ -79,11 +79,12 @@ else:
 - Ticks are off by default. Pair `App(tick_ms=250)` with `app.run(draw, on_event, on_tick=update)` for periodic updates while focused. The first tick runs before the first draw. Losing focus pauses ticks, and regaining it triggers an immediate tick before repainting. `update()` returns the same actions as the event handler.
 - Ctrl+C and EOF end the loop. A worker can call `app.stop()` to wake an idle session. It cannot interrupt a running callback or blocked output. No signal handlers are installed. The native input wait returns to Python at least every 200 ms when idle so the main thread can handle signals. Forced process termination can prevent cleanup.
 - By default nonempty `NO_COLOR` or `TERM=dumb` selects mono. Truecolor `COLORTERM` takes precedence over a `-256color` TERM suffix. Otherwise the default is RGB. Pass `mode="mono"`, `"indexed"` or `"rgb"` to override.
-- On Linux and macOS, `App(controlling_tty=True)` uses the foreground `/dev/tty` and leaves pipes available. `inline_rows=1..8192` reserves rows below the prompt and requires mouse input off.
+- By default `App()` requires interactive stdin and stdout. Use `App(controlling_tty=True)` to keep both streams free for pipes. It opens the foreground `/dev/tty` on Linux and macOS or the process’s existing `CONIN$` and `CONOUT$` on Windows. A detached process gets `OSError`. Tidal never allocates a new console.
+- Only Linux and macOS support `inline_rows=1..8192`. This reserves rows below the prompt and requires mouse input off. On Windows, leave `inline_rows=0` for full-screen operation.
 
 ### Enable image panes
 
-`App()` uses `images="cells"` by default. For higher resolution on supported terminals, use `with App(images="auto") as app:` and call `image.draw_to(ui, ...)` or `ui.draw_rgb(...)` inside `draw`. The interactive preview opts into auto. To compare both paths, run
+`App()` uses `images="cells"` by default. For higher resolution on supported terminals, use `with App(images="auto") as app:` and call `image.draw_to(ui, ...)` or `ui.draw_rgb(...)` inside `draw`. The interactive preview opts into auto. With either stream redirected, `preview.py -i` opens the controlling terminal and uses cells. To compare both paths on an interactive terminal, run
 
 ```sh
 python3 bindings/python/preview.py -i --images=auto
@@ -97,11 +98,18 @@ python3 bindings/python/preview.py -i --images=cells
 
 ## Filter records and compose a draft
 
-Run [snippets.py](snippets.py) in a terminal. Type to filter the list, use arrows or click to select a snippet, then press **Enter** to insert it at the cursor. **Tab** switches focus. **Ctrl+S** closes the session and prints the draft. **Esc** cancels. Nothing is sent or saved. With either stream redirected, the example prints a plain snapshot.
+Run [snippets.py](snippets.py) in a terminal. Type to filter the list, use arrows or click to select a snippet, then press **Enter** to insert it at the cursor. **Tab** switches focus. **Ctrl+S** closes the session and prints the draft. **Esc** cancels. Nothing is sent or saved. With either stream redirected, the default is a plain UTF-8 snapshot. Add `-i` to edit on the attached terminal and write only the submitted UTF-8 draft to stdout. Cancellation writes nothing.
 
 ```sh
 python3 bindings/python/snippets.py
 python3 bindings/python/snippets.py --snapshot --filter 日本
+python3 bindings/python/snippets.py -i --filter 日本 > draft.txt
+```
+
+In Windows Command Prompt, run the following from the SDK root. Press **Enter**, then **Ctrl+S**. The terminal stays interactive and `draft.txt` contains just the Japanese text. Shell redirection creates or truncates the file before the editor starts.
+
+```bat
+.venv\Scripts\python.exe bindings\python\snippets.py -i --filter 日本 > draft.txt
 ```
 
 Use `with` to own a native control. Call `control.draw(ui, x, y, width, height)` with absolute cell coordinates. Omit the rectangle to fill the screen. Pass `theme=Theme(accent=0x66D9CF)` to customize colors. Route input to the focused control with `control.handle(event)`. Keep the control and screen on the same thread and use the same native library.

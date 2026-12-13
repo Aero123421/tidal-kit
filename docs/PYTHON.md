@@ -89,7 +89,8 @@ else:
 - 定期更新は既定で無効です。`App(tick_ms=250)` と `app.run(draw, on_event, on_tick=update)` を組み合わせるとフォーカス中に定期的に `update()` を呼びます。初回は最初の描画前に呼びます。フォーカスを失うと停止し、復帰すると再描画前にすぐ呼びます。戻り値はイベント処理と同じです。
 - Ctrl+C、EOF、別スレッドからの `app.stop()` で入力待ちを終了できます。実行中のコールバックや書き込みの完了は待ちます。独自のシグナルハンドラは設定しません。入力待ちでは最大 200 ミリ秒ごとに Python に戻るため、メインスレッドでシグナルを処理できます。強制終了時には端末を復元できない場合があります。
 - 空でない `NO_COLOR` または `TERM=dumb` でモノクロを選びます。次に `COLORTERM` の truecolor または 24bit、`TERM` の末尾の -256color の順に確認し、どちらもなければ RGB にします。`mode` で明示指定もできます。
-- Linux と macOS では `App(controlling_tty=True)` でフォアグラウンドの `/dev/tty` を使い、標準入出力をパイプ用に残せます。`inline_rows=1..8192` はプロンプトの下に行を確保します。マウス入力とは併用できません。
+- 既定の `App()` は標準入力と標準出力の両方が端末である必要があります。`App(controlling_tty=True)` なら標準入出力をパイプに使えます。Linux と macOS ではフォアグラウンドの `/dev/tty`、Windows ではプロセスが接続しているコンソールの `CONIN$` と `CONOUT$` を開きます。制御端末やコンソールがない場合は、新規に作成せず `OSError` を送出します。
+- `inline_rows=1..8192` は Linux と macOS のみ対応し、プロンプトの下に行を確保します。マウス入力とは併用できません。Windows では既定の `inline_rows=0` で全画面表示を使用してください。
 
 ### 端末の画像表示を有効にする
 
@@ -100,6 +101,7 @@ python3 bindings/python/preview.py -i --images=auto
 python3 bindings/python/preview.py -i --images=cells
 ```
 
+- 標準入力か標準出力をリダイレクトした場合、`preview.py -i` は制御端末を使ってセル表示します。
 - auto は環境変数からローカルの Kitty または Ghostty を判定します。端末への問い合わせは行いません。SSH、端末マルチプレクサ、空でない `NO_COLOR`、インライン表示、制御端末の利用時や、画像表示機能がない旧版のアプリ用ライブラリではセル表示に切り替えます。
 - `images="kitty"` または `--images=kitty` は Kitty Graphics 対応を確認した端末でのみ指定してください。標準入出力を使う全画面表示が必要です。モノクロ画面や `mode="mono"` を指定した画像では常にセルを使います。
 - 再描画のたびに画像を含む画面全体を描きます。重ならない画像を 8 枚まで高解像度で表示できます。画像に後から文字やメニューを重ねた場合、その画像はセル描画になり、手前の内容が見えます。上限を超えた分もセル描画です。プレビューでは **m** で mono を選ぶと、画像対応端末でも ASCII 表示を確認できます。
@@ -107,11 +109,18 @@ python3 bindings/python/preview.py -i --images=cells
 
 ## 候補を絞り込み、下書きを編集する
 
-端末で [snippets.py](../bindings/python/snippets.py) を実行します。文字を入力して候補を絞り込み、矢印キーまたはクリックで選んで **Enter** でカーソル位置に挿入します。**Tab** で入力先を切り替え、**Ctrl+S** で端末を復元してから下書きを出力します。**Esc** でキャンセルします。ファイルへの保存や外部への送信はありません。標準入力か標準出力をリダイレクトした場合はプレーンテキストのプレビューを出力します。
+端末で [snippets.py](../bindings/python/snippets.py) を実行します。文字を入力して候補を絞り込み、矢印キーまたはクリックで選んで **Enter** でカーソル位置に挿入します。**Tab** で入力先を切り替え、**Ctrl+S** で端末を復元してから下書きを出力します。**Esc** でキャンセルします。ファイルへの保存や外部への送信はありません。標準入力か標準出力をリダイレクトした場合、既定ではプレーンテキストのプレビューを UTF-8 で出力します。`-i` を付けると端末で編集し、確定した下書きだけを UTF-8 で標準出力に書き込みます。キャンセル時の出力はありません。
 
 ```sh
 python3 bindings/python/snippets.py
 python3 bindings/python/snippets.py --snapshot --filter 日本
+python3 bindings/python/snippets.py -i --filter 日本 > draft.txt
+```
+
+Windows のコマンドプロンプトでは SDK のルートで次のコマンドを実行し、**Enter**、**Ctrl+S** の順に押します。端末で操作しながら、`draft.txt` には日本語の本文だけを保存できます。リダイレクト先のファイルはエディタが起動する前に作成され、既存の内容は消去されます。
+
+```bat
+.venv\Scripts\python.exe bindings\python\snippets.py -i --filter 日本 > draft.txt
 ```
 
 ネイティブの部品は `with` で管理します。`control.draw(ui, x, y, width, height)` は画面上の絶対セル座標を使います。領域を省略すると画面全体に描きます。配色は `theme=Theme(accent=0x66D9CF)` のように変更できます。入力はフォーカスのある部品の `control.handle(event)` に渡します。画面と部品は同じスレッドで、同じ共有ライブラリを使ってください。

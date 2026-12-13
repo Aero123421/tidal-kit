@@ -1,4 +1,4 @@
-// Command compose edits a message on /dev/tty and prints it on Ctrl+S.
+// Command compose edits a message on the controlling terminal and prints it on Ctrl+S.
 package main
 
 import (

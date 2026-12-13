@@ -126,9 +126,20 @@ class Composer:
             return Action.REDRAW
 
 
+def emit(text):
+    if sys.stdout.isatty():
+        print(text)
+    else:
+        # A Windows pipe may use a code page that cannot represent the draft.
+        sys.stdout.buffer.write(text.encode("utf-8") + b"\n")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--snapshot", action="store_true", help="print a plain 76 x 10 preview")
+    output = parser.add_mutually_exclusive_group()
+    output.add_argument("--snapshot", action="store_true", help="print a plain 76 x 10 preview")
+    output.add_argument("-i", "--interactive", action="store_true",
+                        help="edit on the attached terminal even when stdin or stdout is redirected")
     parser.add_argument("--filter", default="", help="initial snippet filter")
     args = parser.parse_args()
     labels = [title for title, _ in SNIPPETS]
@@ -136,15 +147,21 @@ def main():
         composer = Composer(picker, draft, focus)
         if args.filter and picker.handle(PasteEvent(args.filter.encode())) is Choice.REJECTED:
             parser.error("Use a single filter line up to 1024 UTF-8 bytes")
-        if args.snapshot or not (sys.stdin.isatty() and sys.stdout.isatty()):
+        redirected = not (sys.stdin.isatty() and sys.stdout.isatty())
+        if args.snapshot or (redirected and not args.interactive):
             with TestScreen(76, 10, composer.draw, composer.on_event) as scene:
-                print(scene.snapshot())
+                emit(scene.snapshot())
             return
-        with App(mouse=True) as app:
+        with App(mouse=True, controlling_tty=redirected) as app:
             app.run(composer.draw, composer.on_event)
         if composer.saved:
-            print(draft.text)
+            emit(draft.text)
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except OSError as error:
+        raise SystemExit(f"snippets: {error}") from None
+    except KeyboardInterrupt:
+        raise SystemExit(130)

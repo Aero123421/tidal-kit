@@ -25,7 +25,7 @@ cargo test --manifest-path bindings/rust/Cargo.toml --locked --offline --feature
 
 Rust の `x86_64-pc-windows-msvc` ツールチェーン、Visual Studio の C++ ビルドツール、Windows SDK を用意し、PowerShell で上記の Cargo コマンドを実行します。`static` を指定すると、完全版 SDK の `dist/windows-x64/lib/tidal_static.lib` をリンクします。`pixels` も指定した場合は同じ場所の `tidal_pixels_static.lib` を使います。実行時に Tidal の DLL は不要です。Windows のシステムライブラリと C ランタイムは使用します。
 
-両ライブラリをまとめて試すには `bindings/rust` で `cargo test --locked --offline --features static,pixels --all-targets` を実行します。Rust 1.74 でクロスビルドし、Wine 上で端末を使わずにテストしました。Windows 実機での MSVC リンクと対話操作は別途確認が必要です。
+両ライブラリをまとめて試すには `bindings/rust` で `cargo test --locked --offline --features static,pixels --all-targets` を実行します。Rust 1.74 でクロスビルドし、Wine 上で画面の描画とコンソール操作の一部を確認しました。Windows 実機での MSVC リンクと対話操作は別途確認が必要です。
 
 ## 新しいアプリを作る
 
@@ -158,7 +158,9 @@ fn main() -> tidal_kit::Result<()> {
 - `draw` は `&mut Tidal` の `width()` と `height()` に合わせて 1 画面を描きます。`resize`、`render`、`present` はランタイムが担当します。テストでは `Tidal::new(40, 8)?` を `draw` に渡し、`snapshot()?` で確認できます。
 - `Options { tick_interval: std::time::Duration::from_millis(100), ..Options::default() }` と `fn tick(&mut self) -> Action` で定期更新できます。初回描画の直前と、フォーカス中の指定間隔ごとに呼ばれます。遅れた回はまとめて 1 回です。0 で無効、正の値はミリ秒単位で切り上げ、上限は `u32::MAX` ミリ秒です。
 
-既定の `run` と `pick` は対話端末の標準入出力を占有します。非空の `NO_COLOR` で単色になります。Ctrl+C はランタイムが受け取り、通常終了・エラー・Rust のアンワインドで復元を試みます。プロセスのシグナルハンドラーは変更しません。強制終了や `panic=abort` では復元を保証できません。Linux と macOS で結果だけをパイプに渡す場合は [choose](../bindings/rust/examples/choose.rs) のように `pick_with_options` と `TerminalOptions { controlling_tty: true, inline_rows: 6 }` を使い、終了後に書き出します。インライン表示ではマウスを無効にします。
+既定の `run` と `pick` は対話端末の標準入出力を占有します。非空の `NO_COLOR` で単色になります。Ctrl+C はランタイムが受け取り、通常終了・エラー・Rust のアンワインドで復元を試みます。プロセスのシグナルハンドラーは変更しません。強制終了や `panic=abort` では復元を保証できません。
+
+標準入力から候補を読み、結果だけを標準出力に書く場合は、[choose](../bindings/rust/examples/choose.rs) のように `pick_with_options` と `TerminalOptions { controlling_tty: true, inline_rows: 0 }` を使います。Linux と macOS では `/dev/tty`、Windows では接続中のコンソールに全画面表示します。[PowerShell の実行例](../bindings/rust/README.md#windows-x64-preview) も参照してください。Linux と macOS では `inline_rows: 6` などで高さを制限できます。インライン表示ではマウスを無効にします。
 
 ### 入力と描画を組み合わせる
 
