@@ -57,6 +57,7 @@ pub const Options = struct {
     /// Standalone foreground POSIX apps only. Scope SIGTERM, SIGHUP and
     /// SIGINT handlers to this session and use interruptible frame output.
     /// SIGWINCH also invalidates the next viewport, even at the same size.
+    /// Yield to the shell on SIGTSTP and repaint in the foreground on SIGCONT.
     /// An isolated Ctrl+C after 500 ms of paste silence requests recovery.
     standalone: bool = false,
     /// Standalone viewers where Q and Ctrl+C always quit. Inspect bounded
@@ -71,6 +72,31 @@ pub const Terminal = if (builtin.os.tag == .windows) windows_backend.Terminal el
 
 extern "c" fn tcgetpgrp(fd: c_int) posix.pid_t;
 extern "c" fn getpgrp() posix.pid_t;
+
+// A harness can attach a PTY without making it the controlling terminal.
+// In that case ordinary stdio has no job-control group to compare against.
+fn foreground(fd: posix.fd_t, private: bool) !bool {
+    if (builtin.os.tag != .linux and builtin.os.tag != .macos) return true;
+    const syscall = builtin.os.tag == .linux and !builtin.link_libc;
+    while (true) {
+        // A disconnected Linux PTY may report EIO, including during
+        // teardown. Zig 0.14's posix.tcgetpgrp treats it as unexpected.
+        var group: posix.pid_t = undefined;
+        const result = if (syscall) std.os.linux.tcgetpgrp(fd, &group) else blk: {
+            group = tcgetpgrp(fd);
+            break :blk group;
+        };
+        switch (posix.errno(result)) {
+            .SUCCESS => return if (syscall)
+                group > 0 and @as(usize, @intCast(group)) == std.os.linux.syscall1(.getpgid, 0)
+            else
+                group == getpgrp(),
+            .INTR => continue,
+            .NOTTY => return if (private) error.NotATerminal else true,
+            else => return error.NotATerminal,
+        }
+    }
+}
 
 fn openControlling() !posix.fd_t {
     if (builtin.os.tag != .linux and builtin.os.tag != .macos) return error.UnsupportedTerminalOptions;
@@ -94,14 +120,6 @@ fn openControlling() !posix.fd_t {
         }
     };
     errdefer posix.close(fd);
-    // Do not let tcsetattr stop a background job with SIGTTOU. Neither
-    // change the foreground group nor override the caller's job control.
-    if (builtin.os.tag == .linux and !builtin.link_libc) {
-        const group = std.os.linux.syscall1(.getpgid, 0);
-        if (group != @as(usize, @intCast(try posix.tcgetpgrp(fd)))) return error.NotForeground;
-    } else {
-        if (tcgetpgrp(fd) != getpgrp()) return error.NotForeground;
-    }
     if (fd > posix.STDERR_FILENO) return fd;
     // A caller may have deliberately closed one of its standard streams.
     const dup_cloexec = if (builtin.os.tag == .linux) 1030 else posix.F.DUPFD_CLOEXEC;
@@ -220,6 +238,7 @@ const PosixTerminal = struct {
     used: usize = 0,
     last_input: u64 = 0,
     active: bool = true,
+    suspended: bool = false,
     guard: ?standalone.Guard = null,
     cleanup_deadline: ?u64 = null,
     cancelled: bool = false,
@@ -246,6 +265,9 @@ const PosixTerminal = struct {
         const fd = if (private) try openControlling() else posix.STDIN_FILENO;
         var self = blk: {
             errdefer if (private) posix.close(fd);
+            // A background tcsetattr can stop the job or, if SIGTTOU is
+            // ignored, silently put the foreground shell into raw mode.
+            if (!try foreground(fd, private)) return error.NotForeground;
             const saved = try posix.tcgetattr(fd);
             var guard = if (options.standalone) try standalone.Guard.install(if (private) fd else null) else null;
             errdefer if (guard) |*g| g.release() catch {};
@@ -260,12 +282,7 @@ const PosixTerminal = struct {
             };
         };
         errdefer self.deinit();
-        if (options.mouse and options.mouse_pixels != .off) {
-            if (originFor(options)) |origin| {
-                if (self.pixelGrid() != null) self.tracking = pointer.Tracker.start(origin, self.clock.read());
-            }
-        }
-        self.setModes(true) catch |err| {
+        self.enterModes() catch |err| {
             // The built-in loops accept a stop as success only if the
             // original input settings could also be restored.
             if (err == error.TerminalStopped) try self.restore();
@@ -274,19 +291,35 @@ const PosixTerminal = struct {
         return self;
     }
 
+    fn enterModes(self: *Self) !void {
+        self.tracking = .{};
+        if (self.options.mouse and self.options.mouse_pixels != .off) {
+            if (originFor(self.options)) |origin| {
+                if (self.pixelGrid() != null) self.tracking = pointer.Tracker.start(origin, self.clock.read());
+            }
+        }
+        try self.setModes(true);
+    }
+
     /// Restore saved termios and return the VT modes touched here to their
     /// conventional shell defaults. Both are attempted even if output fails.
     pub fn restore(self: *Self) !void {
         if (!self.active) return;
+        defer self.active = false;
+        defer if (self.private_fd) |fd| posix.close(fd);
+        const modes = if (!self.suspended) self.leaveModes() else {};
+        const flags = if (self.guard) |*guard| guard.release() else {};
+        try modes;
+        try flags;
+    }
+
+    fn leaveModes(self: *Self) !void {
+        if (!try foreground(self.inputFd(), self.private_fd != null)) return error.NotForeground;
         beginCleanup(self);
         const output = self.setModes(false);
         if (self.guard != null or self.private_fd != null) {
-            defer if (self.private_fd) |fd| posix.close(fd);
             standalone.flushInput(self.inputFd());
-            const input_mode = posix.tcsetattr(self.inputFd(), .NOW, self.saved);
-            const flags = if (self.guard) |*guard| guard.release() else {};
-            self.active = false;
-            try input_mode;
+            try posix.tcsetattr(self.inputFd(), .NOW, self.saved);
             if (builtin.os.tag == .macos and self.saved.lflag.ICANON and !self.saved.lflag.PENDIN) {
                 // Darwin sets PENDIN when TCSANOW restores canonical input.
                 // Ask the line discipline to process it without reading any
@@ -295,15 +328,40 @@ const PosixTerminal = struct {
                 var available: c_int = 0;
                 _ = std.c.ioctl(self.inputFd(), FIONREAD, &available);
             }
-            try flags;
             // Saturated output cannot accept VT cleanup. After the
             // shared deadline, termios takes priority over further writes.
             output catch |err| if (err != error.WouldBlock or self.guard == null) return err;
         } else {
             try posix.tcsetattr(self.inputFd(), .FLUSH, self.saved);
-            self.active = false;
             try output;
         }
+    }
+
+    // Only at an input or viewport boundary, never inside a partial write
+    // or a signal handler. Keep the application and its input parser alive.
+    fn serviceJob(self: *Self) !bool {
+        const g = if (self.guard) |*guard| guard else return false;
+        switch (g.takeJob()) {
+            .running => return false,
+            .suspend_requested => {
+                try self.leaveModes();
+                self.cleanup_deadline = null;
+                self.suspended = true;
+                try g.pause();
+            },
+            .continued => {}, // SIGSTOP bypassed the normal suspend path.
+        }
+        // "bg" sends SIGCONT too. Stay stopped until the shell actually
+        // gives us the terminal. Never change the foreground process group.
+        while (!g.stopped() and !try foreground(self.inputFd(), self.private_fd != null))
+            try posix.raise(posix.SIG.STOP);
+        if (g.stopped()) return true;
+        try g.resumed();
+        try posix.tcsetattr(self.inputFd(), .NOW, rawMode(self.saved));
+        if (!self.suspended and self.tracking.touched) try frameWriter(self).writeAll(pointer.reset);
+        self.suspended = false;
+        try self.enterModes();
+        return true;
     }
 
     /// Idempotent best-effort cleanup. Use restore() to check for errors.
@@ -329,7 +387,7 @@ const PosixTerminal = struct {
     }
 
     fn writeFrame(self: *Self, bytes: []const u8) !usize {
-        if (!self.active) return error.TerminalClosed;
+        if (!self.active or self.suspended) return error.TerminalClosed;
         const fd = if (self.guard) |*guard| guard.out else self.private_fd orelse return self.writer().write(bytes);
         // A detached reader must not strand an embedded host in raw mode.
         const deadline_ns = if (self.guard == null) self.clock.read() +| 5 * std.time.ns_per_s else forever;
@@ -507,6 +565,10 @@ const PosixTerminal = struct {
         var polled = false;
         while (true) {
             if (self.stopped()) return error.EndOfStream;
+            if (!reading_during_output and try self.serviceJob()) {
+                if (self.stopped()) return error.EndOfStream;
+                if (timeout_ms >= 0) return null;
+            }
             if (self.buffered()) |e| {
                 if (!self.discarding_paste) return e;
                 if (e == .paste_end) {
@@ -606,6 +668,7 @@ pub fn viewport(tty: *Terminal) !Viewport {
     }
     // Consume before querying size, so a concurrent signal survives until
     // the next frame instead of hiding a second geometry change.
+    _ = try tty.serviceJob();
     const resized = if (tty.guard) |*g| g.takeResize() else false;
     if (tty.options.inline_rows == 0) return .{ .size = try tty.size(), .invalidate = resized };
     const current = try tty.window();

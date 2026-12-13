@@ -5,17 +5,22 @@ const std = @import("std");
 const builtin = @import("builtin");
 const posix = std.posix;
 const stdout = posix.STDOUT_FILENO;
-const signals = [_]u6{ posix.SIG.TERM, posix.SIG.HUP, posix.SIG.INT, posix.SIG.WINCH };
+const nonblock = @as(usize, 1) << @bitOffsetOf(posix.O, "NONBLOCK");
+const signals = [_]u6{ posix.SIG.TERM, posix.SIG.HUP, posix.SIG.INT, posix.SIG.WINCH, posix.SIG.TSTP, posix.SIG.CONT };
+const Job = enum(u8) { running, suspend_requested, continued };
 
 var in_use = std.atomic.Value(bool).init(false);
 var cancelled = std.atomic.Value(bool).init(false);
 var resized = std.atomic.Value(bool).init(false);
+var job = std.atomic.Value(Job).init(.running);
 
 fn handleSignal(sig: i32) callconv(.c) void {
-    if (sig == posix.SIG.WINCH)
-        resized.store(true, .monotonic)
-    else
-        cancelled.store(true, .monotonic);
+    switch (sig) {
+        posix.SIG.WINCH => resized.store(true, .monotonic),
+        posix.SIG.TSTP => job.store(.suspend_requested, .monotonic),
+        posix.SIG.CONT => job.store(.continued, .monotonic),
+        else => cancelled.store(true, .monotonic),
+    }
 }
 
 pub const Guard = struct {
@@ -30,12 +35,20 @@ pub const Guard = struct {
         var g: Guard = .{};
         cancelled.store(false, .monotonic);
         resized.store(false, .monotonic);
+        job.store(.running, .monotonic);
         const action: posix.Sigaction = .{
             .handler = .{ .handler = handleSignal },
             .mask = posix.empty_sigset,
             .flags = 0,
         };
-        for (signals, &g.previous) |sig, *old| posix.sigaction(sig, &action, old);
+        for (signals, &g.previous) |sig, *old| {
+            if (sig == posix.SIG.TSTP or sig == posix.SIG.CONT) {
+                // Respect inherited ignores and existing job-control handlers.
+                posix.sigaction(sig, null, old);
+                if (old.handler.handler != null) continue;
+            }
+            posix.sigaction(sig, &action, old);
+        }
         errdefer g.release() catch {};
         if (borrowed_out) |fd| {
             g.out = fd;
@@ -46,9 +59,8 @@ pub const Guard = struct {
             // Hosts without /proc or a reopenable terminal path. Like raw
             // input, exclusive access to this file description is required.
             const flags = try posix.fcntl(stdout, posix.F.GETFL, 0);
-            const mask = @as(usize, 1) << @bitOffsetOf(posix.O, "NONBLOCK");
-            if (flags & mask == 0) {
-                _ = try posix.fcntl(stdout, posix.F.SETFL, flags | mask);
+            if (flags & nonblock == 0) {
+                _ = try posix.fcntl(stdout, posix.F.SETFL, flags | nonblock);
                 g.original_flags = flags;
             }
         }
@@ -57,6 +69,33 @@ pub const Guard = struct {
 
     pub fn stopped(_: *const Guard) bool {
         return cancelled.load(.monotonic);
+    }
+
+    pub fn takeJob(_: *Guard) Job {
+        if (job.load(.monotonic) == .running) return .running;
+        return job.swap(.running, .monotonic);
+    }
+
+    /// Called after returning the terminal to the shell. Stop only this
+    /// process, never its parent, sibling jobs or the whole process group.
+    pub fn pause(g: *Guard) !void {
+        if (g.original_flags) |flags| _ = try posix.fcntl(stdout, posix.F.SETFL, flags);
+        if (g.stopped() or job.load(.monotonic) == .continued) return;
+        const normal: posix.Sigaction = .{
+            .handler = .{ .handler = null },
+            .mask = posix.empty_sigset,
+            .flags = 0,
+        };
+        var ours: posix.Sigaction = undefined;
+        posix.sigaction(posix.SIG.TSTP, &normal, &ours);
+        defer posix.sigaction(posix.SIG.TSTP, &ours, null);
+        try posix.raise(posix.SIG.TSTP);
+    }
+
+    pub fn resumed(g: *Guard) !void {
+        _ = job.cmpxchgStrong(.continued, .running, .monotonic, .monotonic);
+        if (g.original_flags) |flags| _ = try posix.fcntl(stdout, posix.F.SETFL, flags | nonblock);
+        g.repaint = true;
     }
 
     // Wake a finite input wait once per burst. A caller that only uses
@@ -157,6 +196,14 @@ test "standalone coalesces resizes without requesting stop and restores the prio
         try t.expect(!guard.latchResize());
         try t.expect(guard.takeResize());
         try t.expect(!guard.takeResize() and !guard.stopped());
+        handleSignal(posix.SIG.TSTP);
+        handleSignal(posix.SIG.CONT);
+        try t.expect(guard.takeJob() == .continued);
+        try t.expect(guard.takeJob() == .running);
+        handleSignal(posix.SIG.TSTP);
+        try guard.resumed();
+        try t.expect(guard.takeJob() == .suspend_requested);
+        try t.expect(guard.takeResize() and !guard.stopped());
     }
     var restored: posix.Sigaction = undefined;
     posix.sigaction(posix.SIG.WINCH, null, &restored);
