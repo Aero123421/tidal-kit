@@ -141,6 +141,46 @@ class Library(unittest.TestCase):
                 finally:
                     moved.rename(source)
 
+    def test_relocated_cargo_package(self):
+        # Verify the archive Cargo actually extracts. Neither the original SDK
+        # nor the generated path dependency should be available to this client.
+        dep = self.work / "library source"
+        self.generate("rust", dep)
+        shutil.rmtree(self.sdk)
+        run(dep, self.env, "cargo", "package", "--offline", "--features", "pixels")
+        package = self.work / "target/package" / ("tidal-kit-" + VERSION)
+        for name in ("tidal-target.txt", "tidal.h", "tidal_pixels.h", "LICENSE", "NOTICE",
+                     "LICENSE-Inter.txt", ARCHIVE, "libtidal_pixels_static.a"):
+            self.assertEqual((package / name).read_bytes(), (dep / name).read_bytes(), name)
+        app = self.work / "relocated 日本語"
+        (app / "src").mkdir(parents=True)
+        package.rename(app / "tidal")
+        shutil.rmtree(dep)
+        (app / "Cargo.toml").write_text("""[package]
+name = "offline"
+version = "0.1.0"
+edition = "2021"
+[dependencies]
+tidal-kit = { path = "tidal", features = ["pixels"] }
+""", encoding="utf-8")
+        source = """use tidal_kit::{PixelSurface, Style, Tidal};
+
+fn main() -> tidal_kit::Result<()> {
+    let mut screen = Tidal::new(8, 1)?;
+    screen.text(1, 0, "海 v2", Style::default())?;
+    print!("{}", screen.snapshot()?);
+    let mut image = PixelSurface::new(4, 5)?;
+    image.canvas().clear(0xab4321)?;
+    assert_eq!(image.color_at(2, 3), Some(0xab4321));
+    Ok(())
+}
+"""
+        (app / "src/main.rs").write_text(source, encoding="utf-8")
+        env = dict(self.env, CARGO_TARGET_DIR=str(app / "fresh"))
+        run(app, env, "cargo", "build", "--offline")
+        data = subprocess.check_output([app / "fresh/debug/offline"], env={}, cwd=app, timeout=15)
+        self.assertEqual(data, " 海 v2  ".encode())
+
     def test_existing_cli(self):
         app = self.work / "existing app"
         (app / "src").mkdir(parents=True)
@@ -215,8 +255,11 @@ replace {MODULE} => ./third_party/go
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__, add_help=False)
+    parser.add_argument("--prefix", type=Path, help="use these host headers and archives for generated dependencies")
     parser.add_argument("--archives", type=Path, help="verify standalone release packages and use them for the CLI test")
     options, remaining = parser.parse_known_args()
+    if options.prefix:
+        PREFIX = options.prefix.resolve()
     if options.archives:
         PACKAGES = options.archives.resolve()
         check_packages(PACKAGES)

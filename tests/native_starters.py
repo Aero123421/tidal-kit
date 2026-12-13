@@ -76,6 +76,8 @@ class NativeStarters(unittest.TestCase):
                 target = (guide.parent / link).resolve()
                 self.assertTrue(target.is_relative_to(app) and target.is_file(), (guide, link))
         dep = (app / "tidal" if lang == "python" else (app if "--library" in args else app / "sdk"))
+        if lang == "python":
+            self.assertEqual((dep / "py.typed").read_bytes(), b"")
         for notice in ("LICENSE", "NOTICE", "src/fonts/LICENSE-Inter.txt"):
             self.assertEqual((dep / Path(notice).name).read_bytes(), (ROOT / notice).read_bytes())
         return app

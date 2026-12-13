@@ -40,6 +40,12 @@ The dependency selects static linking automatically. Unset `TIDAL_LIB_DIR` to us
 run `cargo test --offline` and `cargo build --offline`. Use `cargo doc --offline`
 to read the API in `target/doc/tidal_kit/index.html`.
 
+To check a package for offline redistribution, run `cargo package --offline --features pixels`
+inside the generated library directory, outside another Cargo workspace. Cargo
+builds the extracted crate with both static archives. It is specific to this
+target. The crate is unpublished. For an application with a path dependency,
+distribute its executable or include the library directory with its source.
+
 ## Check the result
 
 In a new binary project, put this in `src/main.rs`. Run `cargo run --offline`
@@ -69,6 +75,8 @@ The bundled library links statically by default. From the **app root**,
 run `go test ./...` and `go build ./...`. Use `go doc {module}` to read the API.
 If you use `go mod vendor`, run it again after adding the import or
 updating the dependency. Keep `link.go` with the matching archive.
+Use a relative path without spaces after `=>`. Parent directories outside
+the replacement path can contain spaces.
 
 ## Check the result
 
@@ -193,11 +201,13 @@ def portable_library(lang, prefix, target):
         files, tag = python_libraries(ROOT, prefix, target)
         keep = list(files)
         files["tidal/__init__.py"] = (ROOT / "bindings/python/tidal.py").read_bytes()
+        files["tidal/py.typed"] = b""
         files.update({f"tidal/{name}": data for name, data in notices.items()})
         ignore = "__pycache__/\n"
         description = f"""Copy the [tidal package](tidal/__init__.py) and its directory contents
 beside your program. Import it with `from tidal import App, TestScreen`.
 Python 3.9+ can run it offline. The native libraries match `{tag}`.
+Keep `py.typed` for type discovery in editors and static checks.
 `PixelSurface` loads the separate drawing library on first use.
 To update, replace the whole `tidal` folder with the one for your target."""
     else:

@@ -66,9 +66,15 @@ tidal-kit = { path = "third_party/tidal" }
 
 Use `tidal_kit` in imports, as in the [picker example](../bindings/rust/examples/pick.rs). Unset `TIDAL_LIB_DIR` if it points at another SDK. Run `cargo test --offline` and `cargo build --offline`.
 
+The generated library also works as a local Cargo package. To verify an archive, put a clean copy outside other Cargo workspaces and run `cargo package --offline --features pixels` inside it. Cargo extracts the crate and checks that it builds. Its target marker, headers, two archives, license and font notices travel with the source. The package works only for the stated target. Store packages for different targets separately because the crate filenames are identical.
+
+This is an unpublished dependency. To distribute your own app today, ship its executable and notices or include the path dependency with its sources. Cargo requires a registry version of each dependency for an app published to a registry.
+
 ### Go local module
 
 Use Go 1.20+, cgo and a C compiler. If starting from the full SDK or a checkout, generate the dependency first.
+
+With `go mod vendor` keep the relative replacement path after `=>` free of spaces. This also applies to a dependency generated with `--library`. Go 1.20 and 1.24.4 can build with a quoted space in that path and then report “inconsistent vendoring” after you vendor. A parent directory such as `~/My Projects` is fine when the replacement itself reads `./third_party/tidal`.
 
 ```sh
 mkdir -p third_party
