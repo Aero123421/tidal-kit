@@ -1,6 +1,12 @@
-# Build a project review app with Zig
+# Create an offline starter app
 
-For Rust or Go, use the [native starter commands](#start-with-rust-or-go). For Zig, start in the root of a Tidal Kit checkout or unpacked Zig SDK with Zig 0.14.1. The generator and the app work offline.
+[日本語](STARTERS.ja.md)
+
+Choose [C or Python](#start-with-c-or-python), [Rust or Go](#start-with-rust-or-go), or follow the Zig walkthrough below. The [setup check](DOCTOR.md) also lists the JavaScript and TypeScript templates.
+
+## Build a project review app with Zig
+
+Start in the root of a Tidal Kit checkout or unpacked Zig SDK with Zig 0.14.1. The generator and the app work offline.
 
 ```sh
 zig build new -- my-app --template projects
@@ -52,6 +58,25 @@ Run `zig build new -- notes --template compose` and switch to `notes`. Try `zig 
 ## Move or update the app
 
 Keep the whole generated directory together, including `vendor/tidal`. The manifest points to this relative path. The [build script](../starter/build.zig) imports the local `tidal` module into both the application and its tests. Commit the vendored sources and licenses along with your code. To upgrade, replace `vendor/tidal` with a compatible unpacked SDK containing `build.zig` at its root, then rerun `zig build test install`. Your edited `main.zig` stays separate.
+
+## Start with C or Python
+
+From the full SDK root, use Python 3.9+ to create a new directory for each app. On Linux or macOS these commands run the smallest examples without taking over the terminal. With a source checkout, run any Zig build shown by the [setup check](DOCTOR.md) before generating the app.
+
+```sh
+python3 tools/doctor.py c python --template counter
+python3 tools/new.py c my-c-app
+(cd my-c-app && cc -std=c11 -Wall -Wextra -Isdk/include counter.c sdk/lib/libtidal_static.a -o counter && ./counter --snapshot)
+```
+
+```sh
+python3 tools/new.py python my-python-app
+(cd my-python-app && python3 -m unittest test_counter && python3 counter.py --snapshot)
+```
+
+In the app directory, run `./counter` or `python3 counter.py` in a terminal. Enter or a left click increments the count. Esc quits. Edit `counter.c` or `counter.py` and keep the local `sdk/` or `tidal/` folder with it. The generated README includes commands for the selected target. Windows x64 users can run `python tools/doctor.py c python` in a Visual Studio x64 Developer Command Prompt.
+
+For an app with multiple controls, choose the [C print queue](C.md) with `--template queue` or the [Python draft editor](../bindings/python/README.md#generate-a-local-app) with `--template snippets`. Use `--library` instead of a template for only the dependency. Use `--target linux-x64`, `linux-arm64`, `macos-arm64` or `windows-x64` to prepare files for another host with matching binaries in `dist/`. Build and test on that host.
 
 ## Start with Rust or Go
 

@@ -1,53 +1,55 @@
 # Check your setup before creating an app
 
-Run the [offline check](../tools/doctor.py) from a source checkout or the extracted full SDK ZIP with Python 3.9+. Pick only the languages you intend to use. The Zig-only archive has its own [quick start](../starter/README.md) and needs no Python.
+[日本語](DOCTOR.ja.md)
+
+From a source checkout or the extracted full SDK ZIP, run the [offline check](../tools/doctor.py) with Python 3.9+. Select the language and template you want. The check prints commands to create a project and try it without a terminal. Run each sequence from the SDK root and choose a new directory under an existing parent.
 
 ```sh
-python3 tools/doctor.py zig
+python3 tools/doctor.py c python
+python3 tools/doctor.py --template snippets
 python3 tools/doctor.py rust go --template jobs
 python3 tools/doctor.py --json
 ```
 
-On Windows x64, use PowerShell. Choose the check for your language. The Go example uses Zig 0.14.1 as the C compiler. With x64 MinGW-w64 GCC on PATH, set `$env:CC = 'gcc'` instead.
+With no arguments, the check covers all seven languages. With only `--template`, it checks the languages that offer that template. Naming an incompatible pair explicitly, such as `c --template snippets`, gives a blocked result. The first template in each row is the **doctor default**. The separate `tools/new.py` generator defaults to `counter` for all four languages it supports.
+
+| Language | Templates | What to have installed |
+| --- | --- | --- |
+| [Zig](STARTERS.md) | `projects`, `counter`, `jobs`, `compose` | Zig 0.14.1 on PATH. The [Zig-only archive](../starter/README.md) works directly without Python. The [Zig 0.17.1 adapter](../bindings/zig17/README.md) is separate. |
+| [Rust](INSTALL-NATIVE.md) | `projects`, `counter`, `jobs`, `compose` | Rust 1.74+, Cargo and native linking tools. Use MSVC with the Windows SDK on Windows x64. |
+| [Go](INSTALL-NATIVE.md) | `projects`, `counter`, `jobs`, `compose` | Go 1.20+, native `GOOS` and `GOARCH`, `CGO_ENABLED=1` and a C compiler with a linker. |
+| [C](C.md) | `counter`, `queue` | C11 compiler and linker. Use `cc` and `ld` on Linux or macOS. On Windows use a Visual Studio x64 Developer Command Prompt with `cl`, `link` and the Windows SDK. |
+| [Python](../bindings/python/README.md) | `counter`, `snippets` | 64-bit Python 3.9+ with `ctypes`. The generator copies a local package. No pip install is needed. |
+| JavaScript (`js`) | `dashboard`, `pixels`, `agent`, `session`, `embed` | Node.js 20+ and npm. The SDK supplies the [local package](../bindings/js/README.md) and Wasm files. |
+| TypeScript (`ts`) | `palette` | Same as JavaScript, plus Node.js with type stripping enabled or `tsc` 5.5+ on PATH. |
+
+On Windows x64 use `python` for the check. For Go, the PowerShell example uses Zig 0.14.1 as a C compiler with a bundled linker. With x64 MinGW-w64 GCC on PATH, use `$env:CC = 'gcc'` instead.
 
 ```powershell
+python tools/doctor.py python --template snippets
 python tools/doctor.py rust --template projects
 $env:CGO_ENABLED = '1'
 $env:CC = 'zig cc -target x86_64-windows-gnu'
 python tools/doctor.py go --template projects
 ```
 
-The Zig check covers the source framework with Zig 0.14.1.
-Users of Zig 0.17.1 on Linux x64, Linux ARM64 and macOS ARM64 can [link the separate adapter](../bindings/zig17/README.md)
-against a prebuilt SDK. The adapter has a smaller API.
+## Read the result
 
-Without language arguments the check covers all three. Choose `--template projects` (default) to search a review queue, `--template jobs` to browse 100,000 rows, `--template compose` for a multiline draft, or `--template counter` for the smallest example. The tool prints commands to create and test the selected app. Run each sequence from the SDK root. Pick a fresh directory name if the suggested one exists.
-
-| Result | What to do |
+| Result | Next step |
 | --- | --- |
-| `ready` | Follow the printed commands to generate the app and run its headless tests. |
-| `build` | Run the printed Zig command once to build the core and pixel archives, then generate the app. Rust and Go can share that build. |
+| `ready` | Follow the printed commands. For C, compile and check the plain snapshot. For Python, run the bundled unit test and snapshot. |
+| `build` | Run the printed Zig 0.14.1 build first. Rust, Go and C share `native-static`. Python needs `native pixels`. A matching full SDK already contains these libraries. |
 | `blocked` | Fix the reported prerequisite and repeat the check. Other languages have independent results. |
 
-For CI, `--json` returns `host` and a `checks` object keyed by language. Each entry contains `status`, `details` and `commands`. Exit code 0 means every requested path is ready or buildable, 1 means at least one is blocked, and 2 means invalid arguments. Require `status == "ready"` if your job expects prebuilt archives. Reports can contain local paths.
-
-## What the check covers
-
-The Rust and Go checks cover Linux x64, Linux ARM64, macOS ARM64 and Windows x64. They check the current host. To prepare a dependency for another machine, [generate it with `--target`](INSTALL-NATIVE.md#generate-a-movable-app) and test it on that machine.
-
-| Language | What the check looks for |
-| --- | --- |
-| Zig | The version in `build.zig.zon` on PATH. A source build of the native archives also needs this version. |
-| Rust | Rust 1.74+, Cargo and a matching native toolchain. Linux and macOS checks query `cc` and `ld`. On Windows use `x86_64-pc-windows-msvc` with Visual Studio C++ Build Tools and the Windows SDK. Rust can find MSVC outside PATH, so only a build confirms that the linker works. |
-| Go | Go 1.20+, native `GOOS` and `GOARCH`, `CGO_ENABLED=1`, the configured C compiler and `ld`. Using `zig cc` supplies its own linker. On Windows use a MinGW-w64 x64 target. |
-
-The check looks for the selected template, generator helpers, binding sources and notices. With a full SDK and an installed toolchain, no separate Zig build is required. The [eight standalone packages](INSTALL-NATIVE.md#choose-a-package) can be used directly without Python or the setup check.
+For CI, `--json` returns `host` and `checks` keyed by language. Each entry contains `status`, `details` and `commands`. Reports can include local paths. Exit code 0 means every requested starter is ready or buildable, 1 means at least one is blocked, and 2 means invalid arguments. Require `status == "ready"` for prebuilt libraries.
 
 ## Fix a blocked result
 
-- **Missing archive or header.** The generator prefers `dist/<host>`. It falls back to `zig-out` only if the host core archive is absent. Both archives are required for generation, even when the app uses only the core. Check [the filenames](INSTALL-NATIVE.md#core-and-optional-pixels) and restore both headers and both static archives from one SDK version. The check compares header contents, object formats and API markers. A Windows DLL import library cannot substitute for a static archive.
-- **Outdated SDK.** Rebuild from source with `zig build native-static -Doptimize=ReleaseSafe` and pass `--prefix zig-out` to `tools/new.py` to select it explicitly. To use the default setup check again, restore or update the matching directory under `dist/`.
-- **Rust override.** An absolute `TIDAL_LIB_DIR` can override even a generated dependency. The check validates the core archive at that path. Clear it with `unset TIDAL_LIB_DIR` or `Remove-Item Env:TIDAL_LIB_DIR` in PowerShell. Clear a stale `CARGO_BUILD_TARGET` too.
-- **Wrong Go target.** Inspect `go env GOOS GOARCH CGO_ENABLED CC`. Clear cross-build overrides, enable cgo and check the compiler’s target before retrying.
+The Rust, Go, C and Python checks target the current host on Linux x64 or ARM64, macOS ARM64 and Windows x64. To prepare another machine’s dependency, use `tools/new.py` with `--target` and test there.
 
-The script reads SDK files and queries installed tools. It does not install dependencies, create projects, compile, link or open a terminal. Custom compiler wrappers and toolchain managers on PATH control their own behavior. Use [the release checks](COMPATIBILITY.md) for complete file verification and run the generated tests to confirm linking.
+- **Missing or stale binaries.** The generator prefers `dist/<target>`. It only falls back to `zig-out` when the host’s core library of the required kind is absent. Restore the core and pixel libraries from one SDK. Rust, Go and C need both static archives and matching headers. C also needs `tidal_app.h`. Python needs both shared libraries for the same platform. A Windows DLL import library cannot replace a static archive.
+- **Local rebuild.** Use `zig build native-static -Doptimize=ReleaseSafe` for Rust, Go or C, or `zig build native pixels -Doptimize=ReleaseSafe` for Python. Pass `--prefix zig-out` to `tools/new.py` to use it explicitly. To make the default check pass again, update the matching directory under `dist/`.
+- **Rust override.** An absolute `TIDAL_LIB_DIR` can override a generated dependency. Clear it with `unset TIDAL_LIB_DIR` or `Remove-Item Env:TIDAL_LIB_DIR` in PowerShell. Clear a stale `CARGO_BUILD_TARGET` too.
+- **Wrong Go target.** Inspect `go env GOOS GOARCH CGO_ENABLED CC`. Clear cross-build overrides, enable cgo and check the compiler target.
+
+The check inspects SDK files and queries installed tools. It does not install dependencies, create projects, compile, link, load the native libraries or open a terminal. Toolchain managers and wrappers on PATH control their own behavior. Run the printed commands to verify the setup. See the [release checks](COMPATIBILITY.md) for distribution verification.

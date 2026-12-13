@@ -1,6 +1,26 @@
 # Write a terminal app in C11
 
+[日本語](C.ja.md)
+
 Try the [print queue](../examples/queue.c) with a C compiler and the matching native Tidal Kit SDK. The app uses one library, `libtidal`. The optional [tidal_app.h](../include/tidal_app.h) header handles the event loop, terminal cleanup and resizing. It adds no shared-library symbols. Keep it with [tidal.h](../include/tidal.h) and the library from the same release. Older ABI 1 builds can lack the focus, polling, image or pixel mouse functions.
+
+## Generate a standalone queue
+
+Start in the extracted full SDK root with Python 3.9+ and a C11 compiler. The [setup check](DOCTOR.md) prints commands for your host. On Linux or macOS, use a new directory and try the plain snapshot first.
+
+```sh
+python3 tools/doctor.py c --template queue
+python3 tools/new.py c print-queue --template queue
+cd print-queue
+cc -std=c11 -Wall -Wextra -Isdk/include queue.c sdk/lib/libtidal_static.a -o queue
+./queue --snapshot
+```
+
+Run `./queue` in a terminal. Edit `queue.c` and recompile after changes. Keep the local `sdk/` directory with the source when moving the project. The executable links Tidal statically. On Windows x64 use a Visual Studio x64 Developer Command Prompt, replace `python3` with `python` and use the generated README’s `cl` command.
+
+For the smallest app, run `python3 tools/new.py c my-counter` from the SDK root. For an existing project, `python3 tools/new.py c my-sdk --library` writes headers in `my-sdk/include`, both static archives in `my-sdk/lib` and the accompanying notices. Only link the pixel archive if you use its API.
+
+Return to the SDK root for the direct build below.
 
 ## Run the queue
 

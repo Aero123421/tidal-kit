@@ -2,6 +2,24 @@
 
 Draw a terminal grid, capture plain text for tests, or send ANSI updates through your own output loop. The `tidal` module uses standard-library `ctypes`. Use `App` for a native terminal loop or `Tidal` for a grid with no terminal I/O.
 
+## Generate a local app
+
+From the extracted full SDK root, use 64-bit Python 3.9+ with `ctypes`. On Windows x64 use `python` in place of `python3`. Choose a new directory. The test and snapshot run without a terminal or pip install.
+
+```sh
+python3 tools/doctor.py python --template snippets
+python3 tools/new.py python my-notes --template snippets
+cd my-notes
+python3 -m unittest test_snippets
+python3 snippets.py --snapshot
+```
+
+Run `python3 snippets.py` in a terminal. Type `meeting`, press Enter to insert the notes and edit the draft. Ctrl+S prints the text after the terminal closes. Esc cancels. The app prints a preview when redirected. To edit and pipe the result, use `python3 snippets.py -i > draft.txt` with an attached terminal.
+
+Keep the local `tidal/` package beside the script. It includes both shared libraries for one target and the notices. From the SDK root, `python3 tools/new.py python my-counter` generates the smaller Enter/click counter and `test_counter.py`. For an existing app, run `python3 tools/new.py python my-deps --library` and copy `my-deps/tidal/` beside your entry point.
+
+To install a wheel instead, return to the SDK root.
+
 ## Install offline
 
 Use 64-bit Python 3.9 or later with `ctypes`. The full SDK ZIP includes wheels for Linux x86-64 and arm64, macOS 13+ on Apple silicon, and Windows x64. Each wheel bundles both native libraries. The pixel library loads when you first create a `PixelSurface` or `VectorPath`. You can use it without Zig.
@@ -11,6 +29,7 @@ From the extracted SDK root, run the following on Linux or macOS.
 ```sh
 python3 -m venv .venv
 .venv/bin/python -m pip install --no-index --no-deps --find-links dist/wheels tidal-kit==2.0.0
+.venv/bin/python -c 'from tidal import Tidal; print(Tidal)'
 ```
 
 On Windows, use `py -3 -m venv .venv` and replace `.venv/bin/python` with `.venv\Scripts\python.exe`. If you have a single wheel, pass its path to `pip install --no-index --no-deps`.
@@ -99,13 +118,13 @@ count = 0
 
 def draw(ui):
     ui.clear()
-    ui.text(0, 0, f"Count {count}   + or click   q to quit")
+    ui.text(0, 0, f"Count {count}   Enter or click   Esc quit")
 
 def on_event(event):
     global count
-    if isinstance(event, KeyEvent) and event.text == "q":
+    if event == KeyEvent("escape"):
         return Action.QUIT
-    if ((isinstance(event, KeyEvent) and event.text == "+") or
+    if (event == KeyEvent("enter") or
             (isinstance(event, MouseEvent) and event.kind == "press" and event.button == "left")):
         count += 1
         return Action.REDRAW
@@ -532,7 +551,7 @@ with VectorPath(pin) as path, PixelSurface(72, 36) as image:
 
 ## Build from a source checkout
 
-From the repository root with Zig 0.14.1, build the shared libraries and run the [demo](demo.py).
+From the repository root with Zig 0.14.1, build the shared libraries and run the [demo](demo.py). To use this build with `tools/new.py`, pass `--prefix zig-out`.
 
 ```sh
 zig build native pixels -Doptimize=ReleaseSafe
@@ -540,6 +559,15 @@ python3 bindings/python/demo.py
 ```
 
 The demo runs for five seconds in a terminal. Redirecting stdout captures one ANSI frame. To run `status.py` from the checkout without a wheel, use `PYTHONPATH=bindings/python python3 status.py` on Linux or macOS. The source module looks for the library beside `tidal.py`, then in `zig-out`, then in the matching `dist` directory.
+
+## Rebuild the wheels
+
+With all four targets in `dist/`, package their shared libraries. The second command tests the source binding on this host, preferring a local `zig-out` build over `dist/`. Use `--target linux-x64` to package just one target or `--out-dir` to change the default `dist/wheels` output directory.
+
+```sh
+python3 bindings/python/build_wheels.py --prefix dist
+python3 bindings/python/test_tidal.py
+```
 
 ## Practical limits
 

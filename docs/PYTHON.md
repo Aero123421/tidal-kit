@@ -4,7 +4,25 @@
 
 Python 3.9 以降向けの描画ライブラリです。標準ライブラリの ctypes から Zig の ABI 1 を呼び出します。`Tidal` 単体では端末への入出力は行いません。端末の設定、入力待ち、表示と復元をまとめて任せる場合は `App` を使います。
 
-1.2.0 の `ui.snapshot()` は画面の全文字を `str` で取得します。行の間は LF、末尾に改行は付きません。スタイルを含まず、次の `ui.render()` の差分は変化しません。
+`ui.snapshot()` は画面の全文字を `str` で取得します。行の間は LF、末尾に改行は付きません。スタイルを含まず、次の `ui.render()` の差分は変化しません。
+
+## アプリのひな形を作る
+
+展開したフル SDK のルートで、`ctypes` が使える 64 ビット版 Python 3.9 以降を使います。Windows x64 では `python3` を `python` に読み替えてください。[環境を確認](DOCTOR.ja.md)してから、新しいディレクトリを指定します。テストとプレビューには端末も pip でのインストールも不要です。
+
+```sh
+python3 tools/doctor.py python --template snippets
+python3 tools/new.py python my-notes --template snippets
+cd my-notes
+python3 -m unittest test_snippets
+python3 snippets.py --snapshot
+```
+
+端末で `python3 snippets.py` を実行し、`meeting` と入力して Enter で議事録のひな形を挿入します。下書きを編集して Ctrl+S を押すと、端末を復元してから本文を出力します。Esc で取り消します。リダイレクト時は既定でプレビューを表示します。端末で編集して結果をファイルに保存するには `python3 snippets.py -i > draft.txt` を使います。
+
+移動するときは、対象環境用の共有ライブラリ 2 個とライセンスを含む `tidal/` をスクリプトの隣に置きます。SDK のルートで `python3 tools/new.py python my-counter` を実行すると、Enter またはクリックで数える小さなアプリと `test_counter.py` が生成されます。既存のアプリには `python3 tools/new.py python my-deps --library` で生成した `my-deps/tidal/` を起動スクリプトの隣にコピーします。
+
+wheel を使う場合は SDK のルートに戻り、次の手順で導入します。
 
 ## オフラインで導入する
 
@@ -25,7 +43,7 @@ Windows では `.venv/Scripts/python.exe` を使用してください。wheel �
 | macOS Apple Silicon | libtidal.dylib、libtidal_pixels.dylib | macosx_N_0_arm64。N はビルドしたライブラリの最小 OS メジャー版 |
 | Windows x64 | tidal.dll、tidal_pixels.dll | win_amd64 |
 
-画像用ライブラリは最初に `PixelSurface` または `VectorPath` を作成したときに読み込みます。ソースからビルドする場合は Zig 0.14.1 で `zig build native pixels -Doptimize=ReleaseSafe` を実行します。ソースツリーからも `python3 bindings/python/demo.py` で試せます。通常は Python ファイルの隣のライブラリを使います。ソースツリーの場合のみ zig-out、対応 OS の dist の順にも探します。独自のライブラリを指定する場合は、信頼できるファイルのパスを `Tidal(..., library=path)`、`App(library=path)`、`Decoder(library=path)` または `PixelSurface(..., library=path)` に渡します。
+画像用ライブラリは最初に `PixelSurface` または `VectorPath` を作成したときに読み込みます。通常は Python ファイルの隣のライブラリを使います。ソースツリーの場合のみ zig-out、対応 OS の dist の順にも探します。独自のライブラリを指定する場合は、信頼できるファイルのパスを `Tidal(..., library=path)`、`App(library=path)`、`Decoder(library=path)` または `PixelSurface(..., library=path)` に渡します。
 
 ## 既存のアプリに描画を追加する
 
@@ -109,13 +127,13 @@ count = 0
 
 def draw(ui):
     ui.clear()
-    ui.text(0, 0, f"Count {count}   + or click   q to quit")
+    ui.text(0, 0, f"Count {count}   Enter or click   Esc quit")
 
 def on_event(event):
     global count
-    if isinstance(event, KeyEvent) and event.text == "q":
+    if event == KeyEvent("escape"):
         return Action.QUIT
-    if ((isinstance(event, KeyEvent) and event.text == "+") or
+    if (event == KeyEvent("enter") or
             (isinstance(event, MouseEvent) and event.kind == "press" and event.button == "left")):
         count += 1
         return Action.REDRAW
@@ -575,6 +593,15 @@ assert decoder.feed(b"\x1b[200~abc\x1b[201~") == [PasteEvent(b"abc")]
 
 貼り付けは端末の bracketed paste が有効なときに識別できます。保持するバイト数は既定 65,536、最大 1,048,576 です。超過時は `truncated` が真になり、終端までの超過分を捨てます。`data` は元のバイト列、`text` は不正な UTF-8 を置換した文字列です。入力は信頼せず、表示には `ui.text` を使ってください。貼り付けの区切りは送信元を保証しません。
 
+## ソースツリーで試す
+
+Zig 0.14.1 を使い、リポジトリのルートで共有ライブラリをビルドしてデモを実行します。`tools/new.py` でこのビルドを使うには `--prefix zig-out` を指定します。
+
+```sh
+zig build native pixels -Doptimize=ReleaseSafe
+python3 bindings/python/demo.py
+```
+
 ## 配布物を再作成する
 
 ```sh
@@ -582,4 +609,4 @@ python3 bindings/python/build_wheels.py --prefix dist
 python3 bindings/python/test_tidal.py
 ```
 
-Python 標準ライブラリだけで、各プラットフォームの共有ライブラリを wheel に収めます。入力は各 dist 配下のセル用と画像用の共有ライブラリです。Inter のライセンスも同梱します。`--target linux-x64` のように対象を選択できます。出力先を変更する場合は `--out-dir` を使用します。ビルド補助スクリプトはリモートへの送信や公開を行いません。
+最初のコマンドは Python 標準ライブラリだけで各プラットフォームの共有ライブラリを wheel に収めます。2 番目はソースの Python バインディングをテストし、`dist/` より手元の `zig-out` を優先します。入力は各 dist 配下のセル用と画像用の共有ライブラリです。Inter のライセンスも同梱します。`--target linux-x64` のように対象を選択できます。出力先を変更する場合は `--out-dir` を使用します。ビルド補助スクリプトはリモートへの送信や公開を行いません。

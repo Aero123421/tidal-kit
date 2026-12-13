@@ -1,0 +1,156 @@
+# C11 で端末アプリを作る
+
+[English](C.md)
+
+C コンパイラと対象環境に合う Tidal Kit SDK で[印刷キュー](../examples/queue.c)を試します。使うライブラリは `libtidal` だけです。任意で使えるヘッダー [tidal_app.h](../include/tidal_app.h) がイベントループ、端末の復元、リサイズを処理します。共有ライブラリにシンボルは追加しません。[tidal.h](../include/tidal.h) とライブラリは同じリリースのものを使います。古い ABI 1 のビルドにはフォーカス、ポーリング、画像、ピクセル単位のマウス入力に関する関数がない場合があります。
+
+## 印刷キューを独立したアプリとして生成する
+
+Python 3.9 以降と C11 コンパイラを用意し、展開したフル SDK のルートから始めます。[環境確認](DOCTOR.ja.md)でホスト用のコマンドが表示されます。Linux と macOS では新しいディレクトリを指定して、まずプレーンテキストで表示を確認します。
+
+```sh
+python3 tools/doctor.py c --template queue
+python3 tools/new.py c print-queue --template queue
+cd print-queue
+cc -std=c11 -Wall -Wextra -Isdk/include queue.c sdk/lib/libtidal_static.a -o queue
+./queue --snapshot
+```
+
+端末で `./queue` を実行します。`queue.c` を編集したら再コンパイルします。移動するときは `sdk/` をソースと一緒に移します。実行ファイルには Tidal が静的にリンクされます。Windows x64 では Visual Studio の x64 開発者コマンドプロンプトで `python3` を `python` に読み替え、生成された README にある `cl` コマンドを使います。
+
+最小のアプリを作るには SDK のルートで `python3 tools/new.py c my-counter` を実行します。既存のプロジェクトには `python3 tools/new.py c my-sdk --library` を使えます。`my-sdk/include` にヘッダー、`my-sdk/lib` に 2 つの静的ライブラリが入り、ライセンスも付属します。画像用ライブラリのリンクはその API を使う場合だけ必要です。
+
+次の手順で直接ビルドする場合は SDK のルートに戻ります。
+
+## キューを実行する
+
+Linux x86-64 ではリポジトリのルートから静的ライブラリをリンクします。Linux ARM64 は `dist/linux-arm64`、macOS ARM64 は `dist/macos-arm64` を指定します。手元で SDK をビルドするには Zig 0.14.1 で `zig build native native-static -Doptimize=ReleaseSafe` を実行し、`sdk=zig-out` に変更します。
+
+```sh
+sdk=dist/linux-x64
+cc -std=c11 -Wall -Wextra -I"$sdk/include" examples/queue.c "$sdk/lib/libtidal_static.a" -o queue
+./queue --snapshot 72 14
+./queue
+```
+
+`gallery` と入力して絞り込むか、矢印キーやマウスでジョブを選びます。Enter で確認画面を開くと **Cancel** にフォーカスがあります。Tab で **Release** に移動して Enter を押すと、保留中のジョブが実行可能になります。繰り返すと保留に戻ります。Esc で戻る、検索解除、終了の操作ができます。Ctrl+C はどこからでも終了します。変更はメモリ内だけで、プリンターには送信しません。
+
+64 列では詳細が一覧の横に並びます。`./queue --snapshot 32 12` では一覧の下に移ります。スナップショットには対話時と同じ描画関数を使いますが、端末の初期化やエスケープシーケンスの出力はありません。行末の空白を保持し、最後の行に改行は付きません。
+
+Linux で共有ライブラリを使うには静的ライブラリの指定を `-L"$sdk/lib" -ltidal` に変更し、`LD_LIBRARY_PATH="$sdk/lib" ./queue` で実行します。macOS では `DYLD_LIBRARY_PATH` を使います。ヘッダーは C11 と C++11 に対応し、サンプルは C11 です。
+
+## 2 つのコールバックから始める
+
+以下を `counter.c` として保存し、上のコンパイルコマンドで入力を `counter.c`、出力を `-o counter` に変更します。Enter で加算、Esc で終了します。
+
+```c
+#include <tidal_app.h>
+#include <stdio.h>
+
+static int draw(void *model, tidal_ctx *ctx, tidal_rect screen) {
+    char line[64];
+    int n = snprintf(line, sizeof line, "Count %u    Enter +1    Esc quit", *(unsigned *)model);
+    tidal_clear(ctx, 0x0b0e18);
+    return n >= 0 && (size_t)n < sizeof line &&
+           tidal_label(ctx, &screen, line, (uint32_t)n, TIDAL_CENTER, NULL);
+}
+
+static enum tidal_action update(void *model, enum tidal_step step, const tidal_event *e) {
+    if (step != TIDAL_EVENT || e->kind != TIDAL_KEY) return TIDAL_IGNORE;
+    if (e->key.code == TIDAL_KEY_ESCAPE) return TIDAL_QUIT;
+    if (e->key.code != TIDAL_KEY_ENTER) return TIDAL_IGNORE;
+    ++*(unsigned *)model;
+    return TIDAL_REDRAW;
+}
+
+int main(void) {
+    unsigned count = 0;
+    const tidal_program app = {.draw = draw, .update = update};
+    const char *error = tidal_run(&app, &count);
+    if (error) fprintf(stderr, "%s\n", error);
+    return error != NULL;
+}
+```
+
+`tidal_run` は呼び出し元のスレッドで両方の関数を順番に呼びます。モデルと部品のハンドルはアプリが管理し、端末セッションと描画面はランナーが管理します。
+
+- **描画**　`draw` には借用中の描画面とセル単位の矩形が渡ります。古い文字を消すために最初にクリアし、画面全体を描いて成功時は 0 以外を返します。レンダラーが変更したセルだけを送ります。リサイズ、表示、破棄はランナーに任せます。
+- **更新**　`update` は `TIDAL_IGNORE`、`TIDAL_REDRAW`、`TIDAL_QUIT`、`TIDAL_FAIL` のいずれかを返します。次の描画までに複数の更新が届くことがあります。キューでは次のキーを処理する前に、表示中のダイアログと内部状態の一致を確認します。
+- **終了処理**　Ctrl+C、EOF、終了要求、エラー報告で復元します。コールバックからは通常の手順で戻ります。ランナーをまたぐ `exit`、`longjmp`、C++ 例外は避けます。診断メッセージは `tidal_run` が戻った後に出力します。戻り値は成功時に NULL、失敗時に静的メッセージです。プロセスのシグナルハンドラーは登録しません。
+
+## 入力を部品に渡す
+
+`TIDAL_EVENT` のとき、まず `e->kind` を確認して対応するフィールドを読みます。型付きフィールドはホストのバイト順です。イベントポインターの有効期間はコールバック内だけなので、後で必要なら `*e` を値としてコピーします。
+
+| 種類 | フィールド |
+| --- | --- |
+| `TIDAL_KEY` | `e->key.code`、`TIDAL_KEY_CHAR` の Unicode スカラー値 `e->key.cp`、`e->mods` |
+| `TIDAL_MOUSE` | `e->mouse.kind`、`button`、0 始まりの絶対座標 `x` と `y`、`e->mods` |
+| `TIDAL_FOCUS` | `e->focused` はフォーカス取得時に 1、喪失時に 0 |
+| `TIDAL_PASTE_BEGIN`、`TIDAL_PASTE_END` | 1 回の貼り付けの開始と終了 |
+| `TIDAL_PASTE_BYTE` | `e->byte` は 1 バイト。0 や UTF-8 文字の一部の場合もある |
+
+貼り付けたバイト列をショートカットとして解釈したり、そのまま端末に送ったりしないでください。開始から終了までを 1 つのエディタに渡します。`e->words` は `tidal_focus_event`、`tidal_picker_event`、`tidal_textarea_event` に渡す **リトルエンディアン**の 6 ワードです。低レベルのパーサーを使う場合は `tidal_parser_step` が有効なイベントを返したときだけ `tidal_decode_event(words)` を呼びます。
+
+複数の部品を扱うには印刷キューの例を参考にします。
+
+1. `tidal_layout_split` で矩形を計算し、描画と入力領域の登録で同じ座標を使います。毎回の描画時に、変化しない 0 以外の ID を Tab 順に並べて `tidal_focus_sync` を呼び、`tidal_focus_current` で選択中の部品を強調します。重なりは最後に描いた部品が優先され、無効な部品の下にはクリックが届きません。
+2. 各イベントを `tidal_focus_event` に渡します。`target` が 0 以外なら、`consumed` で他のショートカット処理が抑止されていても元のワード列をその部品に渡します。Tab と Shift+Tab でフォーカスを移動します。独自のドラッグ処理には範囲内に丸めた相対座標 `x,y` と `inside` が便利です。組み込み部品には元の絶対座標を渡します。
+3. ダイアログ内の部品に `TIDAL_FOCUS_MODAL` を設定し、開いている間は modal 引数を 1 にします。閉じると元の部品が有効ならフォーカスが戻ります。フォーカス移動後は貼り付けの残りが破棄されます。既に開始を受けた部品が残る場合は、フォーカス喪失と貼り付け終了を直接送って編集を中断します。キューの例は貼り付け中のダイアログ表示を防ぎます。
+4. 終了後にハンドルを一度だけ破棄します。選択リストは NUL 終端のラベル列をコピーします。選択値は元のジョブの添字に 1 を足した値で、該当なしなら 0 です。絞り込みで詳細が指すジョブは変わりません。
+
+## 表示範囲の行を描く
+
+表にはアプリのレコードを使う[データグリッド](DATA-GRID.ja.md)があります。描画のたびに `tidal_grid_begin` を呼び、表示中の見出しとデータを行優先順に 1 つのバイトバッファへ詰めます。返された列範囲から元の列番号を調べます。固定列の後には飛び越した列がある場合があります。末尾を含むオフセット列を `tidal_grid_paint` に渡します。[C テスト](../tests/smoke.c)は `UINT32_MAX` 行の仮想表の最終行まで移動し、4 個のラベルを渡します。
+
+長文は単語単位なら `TIDAL_WRAP_WORD`、空白を残すなら `TIDAL_WRAP_GLYPH` を使います。`tidal_wrapped_height` と `tidal_wrapped_text` に同じ表示幅と折り返し方法を指定します。後者の開始行は折り返し後の 0 始まりです。短い文で古い表示を置き換える場合は先に領域を消します。戻り値はどちらも行数または `TIDAL_RENDER_ERROR` です。
+
+ヒートマップでは `tidal_color_scale` で RGB の配色を一度だけ作り、各背景色に対して `tidal_color_ink` でコントラストの高い前景色を選びます。`tidal_contrast_ratio` はインデックスカラーで標準の xterm パレットを使います。0 は判定不能です。[色がなくても](ACCESSIBILITY.md)分かるようにラベル、記号、下線を使います。
+
+## ホバーと精密なポインター位置
+
+キャンバスやドラッグできる区切り線には `.mouse = 1` と `.flags = TIDAL_MOUSE_HOVER | TIDAL_MOUSE_PIXELS_AUTO` を設定します。ホバーはボタンを押さない移動も報告します。2 つのフラグは別々にも使えます。以下は 12 列目にある細いハンドルを判定する例です。`TIDAL_EVENT` の場合だけ呼びます。
+
+```c
+static int over_handle(const tidal_event *e) {
+    if (e->kind != TIDAL_MOUSE || e->mouse.kind != TIDAL_MOUSE_MOVE ||
+        e->mouse.button != TIDAL_MOUSE_NONE) return 0;
+    double x = tidal_mouse_center_x(e);
+    double y = tidal_mouse_center_y(e);
+    return x >= 12.25 && x < 12.75 && y >= 2 && y < 8;
+}
+```
+
+ヘルパーは報告されたピクセルの中心をセル単位で返します。セルのみの端末ではセル (2, 1) は (2.5, 1.5) です。セルの大きさが 8 × 16 ピクセルで、同じセル内のピクセル (17, 24) なら (2.1875, 1.53125) です。どちらも部品の判定用に `e->mouse.x == 2` と `e->mouse.y == 1` を保持します。
+
+- `pixel_x`、`pixel_y`、`cell_w`、`cell_h` を使う前に `e->mouse.cell_w != 0` を調べます。0 始まりの絶対ピクセル座標とセルの寸法です。ピクセル報告がなければ 4 つとも 0 です。画面外でボタンを離すと、セル座標が範囲外でピクセル情報がない場合があります。
+- AUTO は正確なセル寸法が得られるローカルの Kitty で問い合わせます。座標の起点が分かっていれば `TIDAL_MOUSE_PIXELS_ZERO` または `TIDAL_MOUSE_PIXELS_ONE` を選択できます。ピクセル用のフラグは 1 つまでです。未対応の端末ではセル単位になり、Windows ではセル単位のホバーに対応します。これらのフラグは画像モードとは独立しています。
+- ランナーがピクセル情報をイベントにコピーします。`tidal_decode_event(words)` だけではセル座標しか得られません。自分でループを管理する場合は、マウスイベント直後、次のステップを要求する前に `tidal_app_mouse_pixels` を呼びます。成功時は上記の順でリトルエンディアンの 4 ワードが返ります。
+
+## Ctrl+C をアプリで処理する
+
+既定では Ctrl+C で終了します。`tidal_program` に `.flags = TIDAL_HANDLE_CTRL_C` を設定すると、キーがイベントコールバックに届くので、エディタのコピーや検索の取り消しに使えます。Esc など別の終了手段を用意します。貼り付け内のバイト列はデータのままです。フラグが変えるのは端末入力だけで、シグナル処理はホスト側が管理します。
+
+## 入力待ち中に処理を実行する
+
+ゼロ初期化したプログラムは入力を待ちます。処理のタイミング、入力、表示は以下で指定します。`TIDAL_EVENT` 以外のステップでは更新コールバックのイベントポインターは NULL です。
+
+| オプション | 動作 |
+| --- | --- |
+| `.mouse = 1` | マウス入力を有効にします。インライン表示とは併用できません。 |
+| `.tick_ms = 250` | 最初の描画前とフォーカス中の一定間隔で `TIDAL_TICK` を受け取ります。 |
+| `.waker = signal` | 同期したキューに結果を入れ、ワーカーから `tidal_waker_notify(signal)` を呼びます。`TIDAL_WAKE` でキューから取り出します。複数の通知がまとまることがあります。ワーカー起動前に作成し、ランナーとワーカーが両方終了してから破棄します。 |
+| `.poll_ms = 50` | 待機がタイムアウトすると `TIDAL_IDLE` を受け取ります。別のループの処理に使えます。0 なら入力まで待ちます。 |
+| `.inline_rows = 4` または `.flags = TIDAL_CONTROLLING_TTY` | Linux と macOS ではプロンプトの下でインライン表示できます。制御端末を使うと、Windows の接続済みコンソールを含め、標準入出力をパイプ用に確保できます。 |
+| `.images = TIDAL_IMAGES_AUTO` | 描画前に画像表示を準備します。毎回 `tidal_draw_rgb` を呼びます。既定はセル表示です。Kitty を強制する場合は全画面で標準の端末入出力が必要です。 |
+
+別のループがスレッドを管理している場合は、`tidal_app_open_ex`、`tidal_app_poll`、`tidal_app_present`、`tidal_app_close` を直接使います。`tidal_app_poll` のタイムアウトに 0 を指定すると待機せずに確認できます。
+
+## ソースツリーでのテスト
+
+```sh
+python3 tests/c_app.py --prefix "$sdk"
+python3 tests/c_app.py --prefix "$sdk" --static
+```
+
+[C クライアントテスト](../tests/c_app.py)は選択した SDK にリンクし、Linux または macOS の疑似端末でスナップショット、マウスとキー入力、リサイズ、Unicode の貼り付け、コールバックの失敗、端末の復元を確認します。
