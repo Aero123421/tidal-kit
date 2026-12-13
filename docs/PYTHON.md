@@ -304,6 +304,7 @@ Windows のコマンドプロンプトでは SDK のルートで次のコマン�
 | 部品 | 使い方 |
 | --- | --- |
 | `Picker(labels)` | 最大 131,072 件、区切りを含め 16 MiB 以内の候補をコピーします。`count` は一致した件数、`selected` は元の配列の 0 始まりの位置です。同じラベルも区別できます。該当なしは `None` です。 |
+| [`MultiPicker(labels)`](CHOOSE.ja.md) | F2 でチェックを切り替え、Ctrl+T で検索結果をまとめて選びます。`Choice.CHOSEN` で `checked` を読むと、非表示の項目も含む元の位置が入力順に並びます。`selected` はカーソル位置です。 |
 | `CommandPalette(commands)` | `Command("開く", shortcut="Ctrl+O", aliases=("load",))` のように登録します。`disabled` に理由を指定すると検索はできますが選択を確定できません。最大 8,192 件、別名は合計 65,536 件、全体で 1 MiB 以内です。 |
 | `TextArea(text="", max_bytes=65536)` | 複数行の編集、選択、取り消しに対応します。`text` への代入は履歴を初期化します。`insert(value)` は選択範囲を 1 回の操作で置き換えます。`state.row` は行番号、`state.column` は表示セル単位の列番号で、どちらも 0 始まりです。`state.selection_start` から `state.selection_end` の直前までが UTF-8 のバイト単位の選択範囲です。 |
 | `VirtualList(length)` | 1 行 1 件で、元のデータを保持しません。`rows.draw(ui, lambda i: f"Job {i}")` は表示する行だけのラベルを要求します。`rows.visible` は Python の range、`rows.handle(event)` は選択が動いたかどうかを返します。並べ替えや件数変更の後は `set_length(n)` を呼んで再描画します。 |

@@ -1,6 +1,6 @@
 # Interactive commands in a pipeline
 
-A command can read candidates from a pipe, draw a picker on the user's terminal and return one value to its caller. Tidal leaves that choice to the application. The defaults still require both stdin and stdout to be terminals.
+A command can read candidates from a pipe, draw a picker on the user's terminal and return selected records to its caller. The defaults require both stdin and stdout to be terminals.
 
 ## Try a six-row picker
 
@@ -22,6 +22,8 @@ printf '%s\n' London 東京 Lima | zig-out/bin/choose
 printf '%s\n' London 東京 Lima | zig-out/rust/debug/examples/choose
 printf '%s\n' London 東京 Lima | zig-out/bin/go-choose
 ```
+
+Each `choose` example accepts [`--multi`](CHOOSE.md#collect-files-across-several-searches). Tab toggles and advances, Ctrl+T toggles all matches and Enter accepts checks across filters. Only the Zig example also accepts raw filename and noninteractive filter flags.
 
 On Windows, build with `zig build apps` and use an attached console. This **cmd.exe** example opens a full-screen picker, including when both standard streams are redirected. Enter writes the selected line to the file. Use a fresh destination because the shell opens it before launching the picker.
 
@@ -118,7 +120,7 @@ The image protocol and the mouse protocol are independent. The native event word
 Start at column one on a **fresh line**, with the space below it available to the UI. The first frame expands downward and scrolls naturally if needed. Each completed frame returns to the first UI row. A text field on that row can [position the input cursor](IME.md) horizontally. A full repaint and normal cleanup erase from that row through the bottom of the screen. Earlier output stays above the block or in scrollback. There is no alternate-screen switch, absolute cursor positioning or cursor-position query. A terminal may still reflow its own scrollback during a resize.
 
 - A positive height overrides `alt_screen`. Setting only `alt_screen = false` retains the existing full-window coordinate system.
-- The canvas height follows the smaller of the requested and physical heights. The built-in loops use at least one cell per axis for an uninitialized PTY size. At a height of one the picker can show only its filter. Resize to see the matches.
+- The canvas height follows the smaller of the requested and physical heights. The built-in loops use at least one cell per axis for an uninitialized PTY size. On one row the picker shares the line between the query and a preview. If space runs out, expand the terminal to regain the list and enable confirmation.
 - Inline mode rejects mouse tracking because mouse coordinates are window-relative. Hybrid auto mode uses cells. Explicit pixel output requires the full window.
 - For a manual Zig loop, call `ui.terminal.viewport(&tty)` each turn. Resize your renderer to the returned `size`, handle zero dimensions, and call `renderer.invalidate()` if `invalidate` is true. Present with `ui.terminal.present(&tty, &renderer)`. Direct `renderer.present(writer)` uses absolute coordinates. Use a finite timeout on `tty.next` to notice resizes while idle. A partial write may leave the physical cursor below the first row. The renderer marks the next frame for a full repaint, but it cannot infer the lost starting row. Close the inline session or restore that row before retrying.
 
@@ -130,6 +132,8 @@ In [Python](PYTHON.md), use `App(controlling_tty=True)` for a full-screen app. R
 | --- | --- | --- |
 | [Rust](../bindings/rust/src/app.rs) | `pick_with_options(&labels, TerminalOptions { controlling_tty: true, inline_rows: 6 })` | `Ok(None)` |
 | [Go](../bindings/go/app.go) | `tidal.PickWithOptions(labels, tidal.TerminalOptions{ControllingTTY: true, InlineRows: 6})` | `ok == false` with a nil error |
+
+Pass the same options to Rust `pick_many_with_options` or Go `PickManyWithOptions` for all checked indices in source order. Cancellation returns `Ok(None)` in Rust and `nil, nil` in Go. The C function `tidal_pick_many` accepts one output slot per label and returns a count. Cancellation returns zero and failure returns `UINT32_MAX`. Either leaves the destination untouched.
 
 The [C API](../include/tidal.h) adds `tidal_app_open_ex(mouse, tick_ms, flags, inline_rows)` and `tidal_pick_ex(labels, length, mode, flags, inline_rows)`. Pass `TIDAL_CONTROLLING_TTY` for private terminal I/O. Passing zero for both new arguments preserves the original behavior. Inline apps must pass zero for mouse. Inline pickers disable tracking automatically.
 

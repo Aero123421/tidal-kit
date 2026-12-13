@@ -1,0 +1,103 @@
+# パイプから受け取ったファイルを選ぶ
+
+[English](CHOOSE.md) · [端末の入出力](TERMINAL.md) · [Zig の実装](../examples/choose.zig)
+
+ファイル一覧を標準入力から渡し、端末で検索します。選択が終わると画面を元に戻し、結果だけを標準出力に書き出します。Linux と macOS ではシェルの続きに最大6行、Windows では接続中のコンソール全体を使います。
+
+## 選んだファイルの最終更新を調べる
+
+Zig 0.14.1 を用意し、Linux か macOS の Bash でリポジトリのルートから実行します。
+
+```bash
+zig build apps
+git ls-files -z | zig-out/bin/choose --read0 --print0 |
+  while IFS= read -r -d '' path; do
+    git --literal-pathspecs log -1 --format='%h %cs' -- "$path"
+  done
+```
+
+ファイル名の一部を入力し、↑ と ↓ で候補を移動します。Enter で選んだファイルのコミットと日付が表示されます。Esc または Ctrl+C で中止すると、ループ本体は実行されません。候補が多い場合は `git ls-files -z -- src/` などで範囲を絞ってください。
+
+`--read0` と `--print0` を組み合わせると、途中に空白、改行、バックスラッシュ、不正な UTF-8 を含むパスもそのまま渡せます。出力を NUL で区切って読み取り、引用符で囲んで1つの引数として渡します。`git --literal-pathspecs` はワイルドカードを文字どおりに扱います。シェルのコマンド置換では NUL や末尾の改行が失われます。
+
+## 絞り込みを変えながら複数のファイルを選ぶ
+
+```sh
+git ls-files -z -- src/ tests/ | zig-out/bin/choose --multi --read0 --print0 |
+  python3 -c 'import sys
+for path in sys.stdin.buffer.read().split(b"\0"):
+    if path:
+        print(repr(path))'
+```
+
+1. `picker.zig` と入力します。**Tab** で現在の行のチェックを切り替えて次へ、**Shift+Tab** で切り替えて前へ移動します。**F2** はカーソルを動かさずに切り替えます。
+2. **Ctrl+U** で検索語を消し、`choose.py` と入力します。絞り込みで隠れた項目もチェックが残ります。下部にはチェックの総数と隠れた件数が表示されます。
+3. **Ctrl+T** で検索に一致する全件をチェックします。すべてチェック済みなら、一致した行だけを解除します。
+4. **Enter** でチェック済みの全件を、入力時の順に渡します。同名の行はそれぞれ独立しています。チェックが1つもなければ現在の行を選びます。Esc で全体を中止します。
+
+**Shift+↑/↓** で範囲を広げ、逆向きに戻すと元のチェック状態を復元します。画面に組み込んだ部品ではクリックや Shift+クリックにも対応します。シェルの続きに出すプロンプトではマウス入力を使いません。空白文字は検索語に使えます。
+
+## 端末を開かずに選別する
+
+```sh
+printf 'London\n東京\nLima\n' | zig-out/bin/choose --filter '京'
+git ls-files -z | zig-out/bin/choose --read0 --filter '.zig'
+```
+
+`--filter QUERY` または `--filter=QUERY` で一致した全件を入力順に返します。空文字は全件に一致します。`--multi` と同時には使えません。検索は対話時も含め、表示ラベルに対する Unicode の単純ケースフォールディングによる部分一致です。正規化や正規表現の展開は行いません。
+
+| 入力 | 既定の出力 | `--print0` |
+| --- | --- | --- |
+| UTF-8 の行 | 元の行と LF | 元の行と NUL |
+| `--read0` | 表示用にエスケープした1行と LF | 元のバイト列と NUL |
+
+行入力は LF と CRLF に対応し、C0、DEL、C1 制御文字と不正な UTF-8 を拒否します。NUL 入力では改行を `\n`、タブを `\t`、復帰を `\r`、バックスラッシュを `\\`、制御文字や不正なバイトなどを `\xff` の形式で表示します。どちらも最後の区切りは省略できます。空の項目は指定できません。
+
+- 区切りを含む入力は1バイト以上 256 KiB 以下、最大4,096件、各項目はエスケープ前で最大4,096バイトです。全体を検証してから処理を始めます。
+- 検索語は UTF-8 で最大4,096バイトです。`--print0` は標準出力が端末の場合に拒否されます。エラーは標準エラー出力に送ります。
+- 対話時は選択と中止が終了コード 0、処理エラーが 1、引数エラーが 2 です。`--filter` は一致が 0、該当なしが 1、エラーが 2 です。
+
+## Zig アプリに組み込む
+
+[`ui.records`](../src/records.zig) は入力を借用します。`list.deinit()` まで元のバイト列を変更せずに保持してください。ラベルは表示用、`list.values[index]` は処理に渡す生の値です。
+
+固定リストでは `ui.MultiPicker.Storage` を使います。`ui.Picker.initLinePrompt` の結果を `ui.MultiPicker.fromPicker` で包む場合は、項目あたり2ビットに相当する `ui.MultiPicker.bytesFor(count)` バイトを用意します。どちらの場合も使用中のバッファを移動しないでください。フォームの `UI.picker(.files)` は単一選択と複数選択の両方に対応します。Tab はフォーカス移動、F2 はチェックの切り替えです。
+
+```zig
+const std = @import("std");
+const ui = @import("tidal");
+
+test "select a filename with an embedded newline" {
+    var list = try ui.records.parse(std.testing.allocator, "a\x00notes\n2026\x00", .nul);
+    defer list.deinit();
+    var indices: [2]usize = undefined;
+    const hits = try list.matching("NOTES", &indices);
+    try std.testing.expectEqual(1, hits.len);
+    try std.testing.expectEqualStrings("notes\\n2026", list.labels[hits[0]]);
+    try std.testing.expectEqualStrings("notes\n2026", list.values[hits[0]]);
+}
+
+test "pick two distinct files with the same label" {
+    const labels = [_][]const u8{ "main.zig", "task.py", "main.zig" };
+    var storage = ui.MultiPicker.Storage(labels.len, 64){};
+    var files = try storage.init(&labels);
+    _ = files.handle(.{ .key = .{ .code = .char, .cp = 'z' } });
+    _ = files.handle(.{ .key = .{ .code = .char, .cp = 't', .mods = .{ .ctrl = true } } });
+    try std.testing.expect(files.handle(.{ .key = .{ .code = .enter } }) == .confirmed);
+    var indices: [labels.len]usize = undefined;
+    try std.testing.expectEqualSlices(usize, &.{ 0, 2 }, try files.collect(&indices));
+}
+```
+
+## 各言語でチェックを取得する
+
+元の候補の位置を 0 始まりで返します。現在のカーソル位置とチェック済みの一覧は別々に取得できます。確定後に一覧を読み、再利用時はリセットすると検索語もチェックも消えます。
+
+| 言語 | 初期化 | チェック済みの一覧 |
+| --- | --- | --- |
+| [Zig](../src/multi_picker.zig) | `try storage.init(&labels)` | `files.checked()` または `try files.collect(&out)` |
+| [Rust](../bindings/rust/README.md) | `MultiPicker::new(&labels)?` | `picker.checked()?` |
+| [Go](../bindings/go/README.md) | `tidal.NewMultiPicker(labels)` | `picker.Checked()` |
+| [Python](../bindings/python/README.md) | `MultiPicker(labels)` | `picker.checked` |
+| [JavaScript and TypeScript](../bindings/js/README.md) | `ui.picker(labels, {multiple: true})` | `picker.checked` |
+| [C](../include/tidal.h) | `tidal_picker_create_multi(bytes, len)` | `tidal_picker_checked(p, out, capacity)` |

@@ -1,4 +1,6 @@
-# Choose a filename from a pipeline
+# Choose files from a pipeline
+
+[日本語](CHOOSE.ja.md) · [Terminal I/O](TERMINAL.md) · [Example](../examples/choose.zig)
 
 The [Zig chooser](../examples/choose.zig) reads candidates from stdin, searches on the foreground terminal and writes the result to stdout after restoring the terminal. Use `--read0` and `--print0` together to preserve filenames that contain spaces, newlines, backslashes or invalid UTF-8. The [Go and Rust examples](TERMINAL.md) support the default UTF-8 line workflow.
 
@@ -21,6 +23,25 @@ Type part of a filename, move with ↑ or ↓ and press Enter. Git prints the mo
 The loop reads through the NUL separator and keeps the filename in one quoted argument. `--literal-pathspecs` makes Git treat wildcard characters literally. Avoid shell command substitution for raw output because it cannot retain NUL bytes and strips trailing newlines. Keep the downstream command safe for arbitrary filenames too.
 
 For a readable preview, omit `--print0`. For example, search the working directory with `find . -type f -print0 | zig-out/bin/choose --read0`. The selected label prints on one line. Use `--help` to see the options without reading stdin.
+
+## Collect files across several searches
+
+Select a test and its source file even when their names differ. The prompt keeps its checks when the query changes. Two rows with the same label remain independent.
+
+```sh
+git ls-files -z -- src/ tests/ | zig-out/bin/choose --multi --read0 --print0 |
+  python3 -c 'import sys
+for path in sys.stdin.buffer.read().split(b"\0"):
+    if path:
+        print(repr(path))'
+```
+
+1. Type `picker.zig`. Press **Tab** to check a row and move down. **Shift+Tab** toggles and moves up. **F2** toggles in place.
+2. Press **Ctrl+U** to clear the query. Search for `choose.py`. The footer counts every check, including any hidden by the search.
+3. Press **Ctrl+T** to check every match. A second press clears those matches. Checks outside the filter stay as they were.
+4. Press **Enter** to emit the checked records in original input order, including hidden ones. If nothing is checked, Enter takes the current row. Esc cancels the whole selection.
+
+**Shift+Up/Down** extends a range. Reverse direction to shrink it and restore the previous checks. Embedded pickers also accept clicks and Shift+click. Inline prompts leave mouse tracking off. Space remains searchable text. `--multi` and `--filter` are mutually exclusive.
 
 ## Search without opening a terminal
 
@@ -48,13 +69,15 @@ In NUL mode, a newline appears as `\n`, a tab as `\t`, a carriage return as `\r`
 
 | Command | Exit 0 | Exit 1 | Exit 2 |
 | --- | --- | --- | --- |
-| Interactive | Selected one record or cancelled with empty stdout | Input, terminal or output error | Invalid arguments |
+| Interactive | Selected records or cancelled with empty stdout | Input, terminal or output error | Invalid arguments |
 | `--filter` | One or more matches | No match, empty stdout | Invalid arguments, input or output error |
 | `--help` | Printed help | Output error | Invalid arguments |
 
 ## Use the record parser from Zig
 
 [ui.records](../src/records.zig) borrows the input. Keep it immutable and alive until `list.deinit()`. Pass `list.labels` to `ui.Picker.initLinePrompt`. Use the original index from `.chosen` to access `list.values[index]`. The helper never opens a terminal or writes to a file.
+
+For multiple selection, `ui.MultiPicker` adds two bits of scratch space per label. Use `ui.MultiPicker.Storage` for fixed lists. For a piped prompt, wrap the initialized line picker with `ui.MultiPicker.fromPicker` and supply `ui.MultiPicker.bytesFor(count)` bytes. Keep the storage in place. The filter, keyboard and mouse share one state. A form can use `UI.picker(.files)` for either model. Tab traverses controls there, so use F2 to toggle.
 
 ```zig
 const std = @import("std");
@@ -69,6 +92,30 @@ test "select a filename with an embedded newline" {
     try std.testing.expectEqualStrings("notes\\n2026", list.labels[hits[0]]);
     try std.testing.expectEqualStrings("notes\n2026", list.values[hits[0]]);
 }
+
+test "pick two distinct files with the same label" {
+    const labels = [_][]const u8{ "main.zig", "task.py", "main.zig" };
+    var storage = ui.MultiPicker.Storage(labels.len, 64){};
+    var files = try storage.init(&labels);
+    _ = files.handle(.{ .key = .{ .code = .char, .cp = 'z' } });
+    _ = files.handle(.{ .key = .{ .code = .char, .cp = 't', .mods = .{ .ctrl = true } } });
+    try std.testing.expect(files.handle(.{ .key = .{ .code = .enter } }) == .confirmed);
+    var indices: [labels.len]usize = undefined;
+    try std.testing.expectEqualSlices(usize, &.{ 0, 2 }, try files.collect(&indices));
+}
 ```
 
 For one arbitrary byte string, `try ui.records.writeLabel(writer, bytes)` writes the escaped label without a delimiter. A buffer of four times the input length suffices.
+
+## Embed a picker
+
+All indices below refer to the original list and start at zero. Read the checked set after confirmation. The highlighted row is only a preview. Reset clears both query and checks.
+
+| Host | Create | Read checks |
+| --- | --- | --- |
+| [Zig](../src/multi_picker.zig) | `try storage.init(&labels)` | `files.checked()` iterator or `try files.collect(&out)` |
+| [Rust](../bindings/rust/README.md) | `MultiPicker::new(&labels)?` | `picker.checked()?` |
+| [Go](../bindings/go/README.md) | `tidal.NewMultiPicker(labels)` | `picker.Checked()` |
+| [Python](../bindings/python/README.md) | `MultiPicker(labels)` | `picker.checked` |
+| [JavaScript and TypeScript](../bindings/js/README.md) | `ui.picker(labels, {multiple: true})` | `picker.checked` |
+| [C](../include/tidal.h) | `tidal_picker_create_multi(bytes, len)` | `tidal_picker_checked(p, out, capacity)` |
