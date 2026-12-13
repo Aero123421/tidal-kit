@@ -151,3 +151,32 @@ fn maximum_capacity_and_oversized_edits() -> Result<()> {
     assert_eq!(field.text()?.len(), Field::MAX_BYTES);
     Ok(())
 }
+
+#[test]
+fn byte_selections_expand_glyphs_and_keep_rejection() -> Result<()> {
+    let mut field = Field::new("A海e\u{301}", 32)?;
+    field.select_bytes(7, 5)?;
+    let selected = field.state()?;
+    assert_eq!(selected.selection, 4..7);
+    assert_eq!(selected.cursor, 4);
+    assert_eq!(field.selected_text()?, "e\u{301}");
+    // A truncating conversion on 64-bit hosts would turn this into offset 0.
+    let overflow = 1usize.checked_shl(32).unwrap_or(usize::MAX);
+    for bad in [2, 6, 8, overflow] {
+        assert_eq!(field.select_bytes(bad, 0), Err(Error::Field));
+        assert_eq!(field.select_bytes(0, bad), Err(Error::Field));
+        assert_eq!(field.state()?, selected);
+    }
+    field.handle(Event::PasteBegin)?;
+    field.handle(Event::PasteByte(b'x'))?;
+    field.select_bytes(5, 5)?;
+    assert_eq!(field.state()?.selection, 4..4);
+    assert_eq!(field.selected_text()?, "");
+    assert!(field.state()?.rejected);
+    field.select_bytes(1, 4)?;
+    assert_eq!(field.selected_text()?, "海");
+    assert_eq!(field.handle(key(Key::Enter))?, Rejected);
+    assert_eq!(field.insert("B")?, Edited);
+    assert_eq!(field.text()?, "ABe\u{301}");
+    Ok(())
+}

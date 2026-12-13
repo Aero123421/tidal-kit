@@ -1,5 +1,9 @@
 //! Bounded, single-line input.
-use super::{check_abi, ffi, size, widgets::drawn, Error, Event, Rect, Result, Theme, Tidal};
+use super::{
+    check_abi, ffi, size,
+    widgets::{copy_editor_text, drawn},
+    Error, Event, Rect, Result, Theme, Tidal,
+};
 use std::{ffi::c_void, ops::Range, ptr::NonNull};
 
 /// Outcome of routing one event to a [Field].
@@ -128,38 +132,50 @@ impl Field {
         })
     }
 
-    fn read(&self, buffer: &mut [u8]) -> Result<usize> {
+    /// Select a half-open UTF-8 byte range in either direction. The second
+    /// offset is the caret. Ranges expand to whole display glyphs and equal
+    /// offsets snap left. Offsets past the end or inside a scalar return
+    /// [Error::Field] without changes. Success ends a drag, rejects any
+    /// pending paste and leaves earlier rejections in effect.
+    pub fn select_bytes(&mut self, anchor: usize, cursor: usize) -> Result<()> {
+        let anchor = u32::try_from(anchor).map_err(|_| Error::Field)?;
+        let cursor = u32::try_from(cursor).map_err(|_| Error::Field)?;
+        // SAFETY: exclusive field and checked offsets validated against the native text.
+        match unsafe { ffi::tidal_field_select(self.handle.as_ptr(), anchor, cursor) } {
+            1 => Ok(()),
+            _ => Err(Error::Field),
+        }
+    }
+
+    /// Copy just the selection in text order. Empty if nothing is selected.
+    pub fn selected_text(&self) -> Result<String> {
+        copy_editor_text(Self::MAX_BYTES, Error::Field, |buf| {
+            // SAFETY: live field and at most 64 KiB of writable storage, never retained.
+            unsafe {
+                ffi::tidal_field_selected(self.handle.as_ptr(), buf.as_mut_ptr(), buf.len() as u32)
+            }
+        })
+    }
+
+    fn read(&self, buffer: &mut [u8]) -> u32 {
         let capacity = buffer.len().min(Self::MAX_BYTES) as u32;
         // SAFETY: the native reader writes at most capacity bytes and
         // returns the required length even if the output is too small.
-        let n =
-            unsafe { ffi::tidal_field_text(self.handle.as_ptr(), buffer.as_mut_ptr(), capacity) }
-                as usize;
-        if n > Self::MAX_BYTES {
-            Err(Error::Field)
-        } else {
-            Ok(n)
-        }
+        unsafe { ffi::tidal_field_text(self.handle.as_ptr(), buffer.as_mut_ptr(), capacity) }
     }
 
     /// Copy the committed value, excluding any paste in progress.
     pub fn text(&self) -> Result<String> {
-        let len = self.read(&mut [])?;
-        let mut bytes = Vec::new();
-        bytes
-            .try_reserve_exact(len)
-            .map_err(|_| Error::Allocation)?;
-        bytes.resize(len, 0);
-        if self.read(&mut bytes)? != len {
-            return Err(Error::Field);
-        }
-        String::from_utf8(bytes).map_err(|_| Error::Field)
+        copy_editor_text(Self::MAX_BYTES, Error::Field, |buf| self.read(buf))
     }
 
     /// Copy the value into reusable storage and borrow the filled prefix.
     /// A short buffer is untouched and returns [Error::Field].
     pub fn text_into<'a>(&self, buffer: &'a mut [u8]) -> Result<&'a str> {
-        let n = self.read(buffer)?;
+        let n = self.read(buffer) as usize;
+        if n > Self::MAX_BYTES {
+            return Err(Error::Field);
+        }
         let bytes = buffer.get(..n).ok_or(Error::Field)?;
         std::str::from_utf8(bytes).map_err(|_| Error::Field)
     }

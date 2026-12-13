@@ -133,6 +133,34 @@ An empty, complete paste returns `Ignored`. Truncated input, invalid UTF-8, disa
 
 When your terminal reports the modifiers, `Field`, `Picker` and `TextArea` support Ctrl or Alt with Left/Right to move by word. Add Shift to select. Ctrl or Alt with Backspace/Delete removes the selection or deletes to the previous/next word boundary. Underscores stay in identifiers. Unicode spaces separate words.
 
+## Select a search result and replace it
+
+`find` returns byte offsets in the original UTF-8 text. Use both endpoints. Here one ASCII query byte matches the three-byte Kelvin sign. Undo restores the original spelling and selection.
+
+```rust
+use tidal_kit::{find, Event, Key, Modifiers, Result, TextArea};
+
+fn main() -> Result<()> {
+    let mut draft = TextArea::new("Temperature: 20 K", 64)?;
+    if let Some(hit) = find(draft.text()?, "k")? {
+        draft.select_bytes(hit.start, hit.end)?;
+        assert_eq!(draft.selected_text()?, "K");
+        draft.insert("K")?;
+        assert_eq!(draft.text()?, "Temperature: 20 K");
+        draft.handle(Event::Key {
+            key: Key::Character('z'),
+            mods: Modifiers { ctrl: true, ..Default::default() },
+        })?;
+        assert_eq!(draft.selected_text()?, "K");
+    }
+    Ok(())
+}
+```
+
+`Field` and `TextArea` accept `select_bytes(anchor, cursor)` in either direction. Ranges expand to whole display glyphs and CRLF pairs. Equal offsets place the caret at the left edge. Offsets past the end or inside a UTF-8 character return an error and leave the selection intact. `selected_text()` copies only the selected bytes, in document order.
+
+For a line and column, use `draft.move_to(row, column, extend)?`. Both coordinates start at zero. The column counts terminal cells. Inside a tab or wide glyph the caret stops at its left edge. Pass `true` to extend from the current anchor.
+
 ## Filter a growing list
 
 Use `Picker` for a fixed menu. For a changing collection, keep a `Field` for the query, a `FilterIndex` for the labels and a `VirtualList` for the visible results. Try the [job filter](examples/filter.rs) in the full SDK or a checkout.

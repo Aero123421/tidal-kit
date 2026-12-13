@@ -192,3 +192,68 @@ fn complete_paste_cancels_partial_input_even_on_rejection() -> Result<()> {
     assert_eq!(draft.text()?, "ok");
     Ok(())
 }
+
+#[test]
+fn byte_ranges_and_cell_positions_preserve_crlf_and_whole_glyphs() -> Result<()> {
+    let mut draft = TextArea::new("A海\r\n\te\u{301}Z", 32)?;
+    draft.select_bytes(6, 5)?;
+    let selected = draft.state()?;
+    assert_eq!(selected.selection, 4..6);
+    assert_eq!((selected.row, selected.column), (0, 3));
+    assert_eq!(draft.selected_text()?, "\r\n");
+    let overflow = 1usize.checked_shl(32).unwrap_or(usize::MAX);
+    for bad in [2, 9, 12, overflow] {
+        assert!(draft.select_bytes(bad, 0).is_err());
+        assert!(draft.select_bytes(0, bad).is_err());
+        assert_eq!(draft.state()?, selected);
+    }
+    draft.select_bytes(5, 5)?;
+    assert_eq!(draft.state()?.selection, 4..4);
+    assert_eq!(draft.selected_text()?, "");
+    draft.select_bytes(7, 8)?;
+    assert_eq!(draft.selected_text()?, "e\u{301}");
+    draft.move_to(1, 2, false)?; // Inside a tab.
+    assert_eq!(draft.state()?.selection, 6..6);
+    draft.move_to(0, 2, true)?; // Inside a wide glyph.
+    assert_eq!(draft.selected_text()?, "海\r\n");
+    assert_eq!(draft.state()?.column, 1);
+    draft.move_to(overflow, overflow, true)?;
+    assert_eq!(draft.selected_text()?, "\te\u{301}Z");
+    assert_eq!(draft.state()?.selection, 6..11);
+    Ok(())
+}
+
+#[test]
+fn find_replace_and_undo_restore_the_original_match() -> Result<()> {
+    let mut draft = TextArea::new("海\r\nTemperature: 20 K", 64)?;
+    let hit = tidal_kit::find(draft.text()?, "k")?.unwrap();
+    draft.select_bytes(hit.start, hit.end)?;
+    assert_eq!(draft.selected_text()?, "K");
+    draft.insert("K")?;
+    assert_eq!(draft.text()?, "海\r\nTemperature: 20 K");
+    assert_eq!(draft.handle(ctrl('z'))?, Edited);
+    assert_eq!(draft.state()?.selection, hit);
+    assert_eq!(draft.selected_text()?, "K");
+    Ok(())
+}
+
+#[test]
+fn only_successful_repositioning_interrupts_a_paste() -> Result<()> {
+    let mut draft = TextArea::new("海", 32)?;
+    draft.handle(Event::PasteBegin)?;
+    draft.handle(Event::PasteByte(b'!'))?;
+    assert!(draft.select_bytes(0, 1).is_err());
+    assert_eq!(draft.handle(Event::PasteEnd)?, Edited);
+    for use_cells in [false, true] {
+        draft.handle(Event::PasteBegin)?;
+        draft.handle(Event::PasteByte(b'x'))?;
+        if use_cells {
+            draft.move_to(0, 2, false)?;
+        } else {
+            draft.select_bytes(0, 3)?;
+        }
+        assert_eq!(draft.handle(Event::PasteEnd)?, Rejected);
+        assert_eq!(draft.text()?, "海!");
+    }
+    Ok(())
+}

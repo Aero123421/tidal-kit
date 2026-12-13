@@ -285,6 +285,8 @@ extern "C" {
     pub fn tidal_field_destroy(field: Context);
     pub fn tidal_field_set(field: Context, text: *const u8, length: u32) -> u32;
     pub fn tidal_field_insert(field: Context, text: *const u8, length: u32) -> u32;
+    pub fn tidal_field_select(field: Context, anchor: u32, cursor: u32) -> u32;
+    pub fn tidal_field_selected(field: *const c_void, out: *mut u8, capacity: u32) -> u32;
     pub fn tidal_field_text(field: *const c_void, out: *mut u8, capacity: u32) -> u32;
     pub fn tidal_field_state(field: *const c_void, out: *mut [u32; 4]) -> u32;
     pub fn tidal_field_event(field: Context, words: *const [u32; 6]) -> u32;
@@ -331,6 +333,9 @@ extern "C" {
     pub fn tidal_textarea_set(editor: Context, text: *const u8, len: u32) -> u32;
     pub fn tidal_textarea_insert(editor: Context, text: *const u8, len: u32) -> u32;
     pub fn tidal_textarea_paste(editor: Context, text: *const u8, len: u32, truncated: u32) -> u32;
+    pub fn tidal_textarea_select(editor: Context, anchor: u32, cursor: u32) -> u32;
+    pub fn tidal_textarea_selected(editor: *const c_void, out: *mut u8, capacity: u32) -> u32;
+    pub fn tidal_textarea_move_to(editor: Context, row: u32, column: u32, extend: u32) -> u32;
     pub fn tidal_textarea_text(editor: *const c_void, out: *mut u8, capacity: u32) -> u32;
     pub fn tidal_textarea_state(editor: *const c_void, out: *mut u32) -> u32;
     pub fn tidal_textarea_event(editor: Context, words: *const u32) -> u32;

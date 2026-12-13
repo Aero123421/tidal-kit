@@ -379,6 +379,26 @@ impl Picker {
     }
 }
 
+// The field and multiline editor report the required UTF-8 length before
+// copying. A read-only borrow keeps both calls on the same document.
+pub(crate) fn copy_editor_text(
+    limit: usize,
+    invalid: Error,
+    read: impl Fn(&mut [u8]) -> u32,
+) -> Result<String> {
+    let n = read(&mut []) as usize;
+    if n > limit {
+        return Err(invalid);
+    }
+    let mut bytes = Vec::new();
+    bytes.try_reserve_exact(n).map_err(|_| Error::Allocation)?;
+    bytes.resize(n, 0);
+    if read(&mut bytes) as usize != n {
+        return Err(invalid);
+    }
+    String::from_utf8(bytes).map_err(|_| invalid)
+}
+
 /// Outcome of routing one event to a [TextArea].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EditResult {
@@ -501,24 +521,70 @@ impl TextArea {
         })
     }
 
+    /// Select a half-open UTF-8 byte range in either direction. The second
+    /// offset is the caret. Ranges expand to whole display glyphs and CRLF.
+    /// Equal offsets place the caret at the left boundary. Offsets past the
+    /// end or inside a UTF-8 scalar return [Error::TextArea] without changes.
+    /// A successful call ends any drag or unfinished paste.
+    ///
+    /// ```
+    /// use tidal_kit::{find, TextArea};
+    /// let mut draft = TextArea::new("Temperature: 20 K", 64)?;
+    /// if let Some(hit) = find(draft.text()?, "k")? {
+    ///     draft.select_bytes(hit.start, hit.end)?;
+    ///     assert_eq!(draft.selected_text()?, "K");
+    ///     draft.insert("K")?;
+    /// }
+    /// assert_eq!(draft.text()?, "Temperature: 20 K");
+    /// # Ok::<(), tidal_kit::Error>(())
+    /// ```
+    pub fn select_bytes(&mut self, anchor: usize, cursor: usize) -> Result<()> {
+        let anchor = u32::try_from(anchor).map_err(|_| Error::TextArea)?;
+        let cursor = u32::try_from(cursor).map_err(|_| Error::TextArea)?;
+        // SAFETY: exclusive editor and checked offsets validated against the native text.
+        match unsafe { ffi::tidal_textarea_select(self.handle.as_ptr(), anchor, cursor) } {
+            1 => Ok(()),
+            _ => Err(Error::TextArea),
+        }
+    }
+
+    /// Move to a zero-based logical row and terminal cell column, clamped
+    /// to the document. Inside a tab or wide glyph the caret stops at its
+    /// left edge. Set `extend` to keep the anchor. Ends a drag or pending paste.
+    pub fn move_to(&mut self, row: usize, column: usize, extend: bool) -> Result<()> {
+        let row = u32::try_from(row).unwrap_or(u32::MAX);
+        let column = u32::try_from(column).unwrap_or(u32::MAX);
+        // SAFETY: live exclusive handle. The editor clamps both scalar coordinates.
+        match unsafe {
+            ffi::tidal_textarea_move_to(self.handle.as_ptr(), row, column, extend.into())
+        } {
+            1 => Ok(()),
+            _ => Err(Error::TextArea),
+        }
+    }
+
+    /// Copy just the selection in document order. Empty if nothing is selected.
+    pub fn selected_text(&self) -> Result<String> {
+        copy_editor_text(super::MAX_TEXT_BYTES, Error::TextArea, |buf| {
+            // SAFETY: live editor and at most 1 MiB of writable storage, never retained.
+            unsafe {
+                ffi::tidal_textarea_selected(
+                    self.handle.as_ptr(),
+                    buf.as_mut_ptr(),
+                    buf.len() as u32,
+                )
+            }
+        })
+    }
+
     /// Copy the document, excluding any paste in progress.
     pub fn text(&self) -> Result<String> {
-        let editor = self.handle.as_ptr();
-        // SAFETY: zero capacity requests only the byte count.
-        let n = unsafe { ffi::tidal_textarea_text(editor, std::ptr::null_mut(), 0) };
-        if n as usize > super::MAX_TEXT_BYTES {
-            return Err(Error::TextArea);
-        }
-        let mut bytes = Vec::new();
-        bytes
-            .try_reserve_exact(n as usize)
-            .map_err(|_| Error::Allocation)?;
-        bytes.resize(n as usize, 0);
-        // SAFETY: the editor is immutably borrowed and the buffer has n bytes.
-        if unsafe { ffi::tidal_textarea_text(editor, bytes.as_mut_ptr(), n) } != n {
-            return Err(Error::TextArea);
-        }
-        String::from_utf8(bytes).map_err(|_| Error::TextArea)
+        copy_editor_text(super::MAX_TEXT_BYTES, Error::TextArea, |buf| {
+            // SAFETY: live editor and at most 1 MiB of writable storage, never retained.
+            unsafe {
+                ffi::tidal_textarea_text(self.handle.as_ptr(), buf.as_mut_ptr(), buf.len() as u32)
+            }
+        })
     }
 
     /// Read cursor and selection without copying the document.
