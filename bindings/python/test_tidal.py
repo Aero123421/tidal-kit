@@ -18,6 +18,7 @@ import tidal
 from tidal import (Action, App, Attr, Batch, Cell, Decoder, FocusEvent, ImageMetrics, KeyEvent, Mode,
                    color_scale, contrast_ratio, ink, wrapped_height, Popup, place_popup,
                    DataGrid, GridEffect, GridRect, GridSpan,
+                   Document, DocumentRange, DocumentRow, DocumentHit, DocumentPosition, DocumentSpan,
                    Field, FieldResult, FieldState, FilterIndex, find,
                    MouseEvent, MousePixel, PasteEvent, PixelSurface, ImageViewport, Sampling,
                    PngError, PngStatus, Tidal,
@@ -270,6 +271,171 @@ class TestStyle(unittest.TestCase):
                     ui.wrapped_text(0, 0, 2, 1, data, wrap=wrap)
             with self.assertRaises(ValueError):
                 ui.wrapped_text(0, 0, 2, 1, "x", offset=2**32)
+
+
+class TestDocument(unittest.TestCase):
+    def test_search_reveal_and_scrolled_click(self):
+        with Document("aaa abcdeXy bla", 10) as doc:
+            self.assertEqual(doc.rows, 3)
+            self.assertEqual(doc.row(0), DocumentRow(0, 3, 4))
+            self.assertEqual(doc.row(1), DocumentRow(4, 11, 12))
+            self.assertIsNone(doc.row(3))
+            self.assertIsNone(doc.hit(3, 0))
+            self.assertEqual(doc.locate(3), (0, 3))
+            self.assertEqual(doc.locate(doc.byte_length), (2, 3))
+            match, = doc.find("x")
+            self.assertEqual(match, DocumentRange(9, 10))
+            # The rest of the word pushes X to the next row despite room in the prefix.
+            pos = doc.locate(match.start)
+            self.assertEqual(pos, DocumentPosition(1, 5))
+            doc.set_spans([DocumentSpan(4, 11, attrs=Attr.UNDERLINE, tag=17)])
+            clicked = []
+
+            def draw(ui):
+                ui.fill(0, 0, ui.width, ui.height, "#")
+                count = doc.draw(ui, 1, 1, 6, 2, first=pos.row, highlight=match)
+                self.assertEqual(count, 2)
+
+            def receive(event):
+                clicked.append(doc.hit(event.x - 1, pos.row + event.y - 1))
+
+            with TestScreen(8, 3, draw, receive, mode=Mode.MONO) as screen:
+                screen.assert_snapshot("########\n#abcdeX#\n#bla####")
+                self.assertEqual(screen.cell_at(5, 1).attrs, Attr.UNDERLINE)
+                self.assertEqual(screen.cell_at(6, 1).attrs, Attr.REVERSE)
+                screen.send(MouseEvent("left", "press", 6, 1))
+                self.assertEqual(clicked, [DocumentHit(9, 10, 17)])
+            self.assertEqual(doc.reflow(15), 1)
+            self.assertEqual(doc.locate(match.start), (0, 9))
+            self.assertEqual(doc.hit(9, 0), clicked[0])
+            self.assertEqual(doc.selected_text(12, 0), "aaa abcdeXy ")
+
+    def test_whole_glyphs_exact_matches_and_highlight(self):
+        label = "👩‍🔧fix e\u0301cho\r\n海"
+        with Document(label.encode(), 20) as doc, Tidal(12, 2) as ui:
+            self.assertEqual(doc.text, label)
+            self.assertEqual(doc.byte_length, 26)
+            match, = doc.find("🔧")
+            self.assertEqual(match, (7, 11))
+            self.assertEqual(doc.locate(7), (0, 0))
+            self.assertEqual(doc.selection(11, 7), (0, 11))
+            self.assertEqual(doc.selected_text(*match), "👩‍🔧")
+            self.assertEqual(doc.selected_text(*doc.find("E")[0]), "e\u0301")
+            self.assertEqual(doc.selection(16, 16), (15, 15))
+            self.assertEqual(doc.selected_text(23, 22), "\r\n")
+            self.assertEqual(doc.row(0), (0, 21, 23))
+            spans = [DocumentSpan(0, 4, tag=3), DocumentSpan(7, 11, tag=7),
+                     DocumentSpan(16, 18, 0x123456, 0x456789, Attr.BOLD, 0xFFFFFFFF)]
+            doc.set_spans(iter(spans))
+            spans.clear()
+            self.assertEqual(doc.hit(0, 0), DocumentHit(0, 11, 3))
+            self.assertEqual(doc.hit(1, 0), doc.hit(0, 0))
+            self.assertEqual(doc.hit(6, 0), (15, 18, 0xFFFFFFFF))
+            mark = DocumentSpan(*match, 0x112233, 0x334455, Attr.ITALIC, 42)
+            self.assertEqual(doc.draw(ui, highlight=mark), 2)
+            self.assertEqual(ui.cell_at(0, 0), Cell("👩‍🔧", 2, mark.fg, mark.bg, mark.attrs))
+            self.assertEqual(ui.cell_at(6, 0), Cell("e\u0301", 1, 0x123456, 0x456789, Attr.BOLD))
+            self.assertEqual(doc.hit(0, 0).tag, 3)
+            doc.draw(ui, highlight=DocumentSpan(7, 7, attrs=Attr.REVERSE))
+            self.assertEqual(ui.cell_at(0, 0).attrs, 0)
+            doc.set_spans([])
+            self.assertEqual(doc.hit(1, 0).tag, 0)
+
+    def test_empty_hidden_and_narrow_layouts(self):
+        with Document("", 8) as doc:
+            self.assertEqual((doc.rows, doc.text, doc.selection(0, 0)), (0, "", (0, 0)))
+            self.assertIsNone(doc.locate(0))
+            self.assertEqual(doc.find("a"), [])
+        with Document("海\r\n", 0, wrap="glyph") as doc, Tidal(3, 1) as ui:
+            doc.set_spans([DocumentSpan(0, 3, tag=1)])
+            self.assertEqual(doc.rows, 0)
+            self.assertIsNone(doc.locate(0))
+            self.assertIsNone(doc.row(0))
+            self.assertIsNone(doc.hit(0, 0))
+            self.assertEqual(doc.draw(ui), 0)
+            self.assertEqual(doc.selected_text(*doc.find("海")[0]), "海")
+            self.assertEqual(doc.reflow(1), 1)
+            self.assertEqual((doc.width, doc.wrap), (1, "glyph"))
+            self.assertEqual(doc.draw(ui), 1)
+            self.assertEqual(ui.snapshot(), "…  ")
+            self.assertEqual(doc.hit(0, 0), (0, 3, 1))
+            self.assertEqual(doc.row(0), (0, 3, 5))
+            self.assertEqual(doc.draw(ui, first=0xFFFFFFFF), 0)
+            self.assertEqual(doc.reflow(2, wrap="word"), 1)
+            self.assertEqual(doc.wrap, "word")
+            self.assertEqual(doc.hit(1, 0), (0, 3, 1))
+
+    def test_clipping_stops_at_a_partial_wide_glyph(self):
+        with Document("a海z", 4) as doc, Tidal(2, 1) as ui:
+            # A new style after the clipped glyph must not squeeze z into its place.
+            doc.draw(ui, highlight=DocumentRange(4, 5))
+            self.assertEqual(ui.snapshot(), "a ")
+            doc.set_spans([DocumentSpan(1, 4, attrs=Attr.BOLD)])
+            doc.draw(ui)
+            self.assertEqual(ui.snapshot(), "a ")
+        with Document("one   \r\ntwo", 3) as doc:
+            self.assertEqual(doc.row(0), DocumentRow(0, 3, 8))
+            self.assertEqual(doc.rows, 2)
+            self.assertEqual(doc.selected_text(3, 8), "   \r\n")
+
+    def test_bounded_search_and_resume(self):
+        with Document("KſKS\0ks", 8) as doc:
+            self.assertEqual(doc.text, "KſKS\0ks")
+            page = doc.find("ks", limit=2)
+            self.assertEqual(page, [(0, 5), (5, 7)])
+            self.assertEqual(doc.find(b"ks", start=page[-1].end), [(8, 10)])
+            self.assertEqual(doc.find("ks", limit=0), [])
+            self.assertEqual(doc.find(""), [])
+        with Document("A" * 8195, 80) as doc:
+            page = doc.find("aa", limit=4096)
+            self.assertEqual(len(page), 4096)
+            self.assertEqual(doc.find("aa", start=page[-1].end), [(8192, 8194)])
+
+    def test_failure_preserves_layout_spans_and_screen(self):
+        for data, width in ((b"\xff", 1), ("", 8193), ("x" * (2**20 + 1), 1)):
+            with self.assertRaises(ValueError):
+                Document(data, width)
+        with Document("海ab", 6) as doc, Tidal(6, 1) as ui:
+            valid = DocumentSpan(0, 3, tag=12)
+            doc.set_spans([valid])
+            ui.fill(0, 0, 6, 1, "#")
+            for spans in ([valid, valid], [DocumentSpan(3, 4), valid], [DocumentSpan(3, 3)],
+                          [DocumentSpan(1, 3)], [DocumentSpan(0, 6)], [valid] * 65537,
+                          [valid._replace(fg=2**24)], [valid._replace(attrs=64)], [valid._replace(tag=2**32)]):
+                with self.assertRaises(ValueError):
+                    doc.set_spans(spans)
+            for call in (lambda: doc.reflow(8193), lambda: doc.reflow(2, wrap="line"),
+                         lambda: doc.locate(1), lambda: doc.locate(6), lambda: doc.selection(0, 2),
+                         lambda: doc.find(b"\xff"), lambda: doc.find("z" * 513),
+                         lambda: doc.find("a", start=1), lambda: doc.find("a", limit=4097),
+                         lambda: doc.draw(ui, highlight=DocumentSpan(1, 3)),
+                         lambda: doc.draw(ui, highlight=DocumentRange(4, 3)),
+                         lambda: doc.draw(ui, bg=2**24)):
+                with self.assertRaises(ValueError):
+                    call()
+            with self.assertRaises(TypeError):
+                doc.set_spans([valid._replace(tag=True)])
+            self.assertEqual((doc.width, doc.wrap, doc.rows), (6, "word", 1))
+            self.assertEqual(doc.hit(1, 0).tag, 12)
+            self.assertEqual(ui.snapshot(), "######")
+
+    def test_ownership(self):
+        with Document("code", 5) as doc, ThreadPoolExecutor(1) as pool:
+            with self.assertRaises(TypeError):
+                copy.copy(doc)
+            with self.assertRaises(RuntimeError):
+                pool.submit(doc.selected_text, 0, 4).result()
+            saved = doc.selected_text(0, 4)
+
+            def interrupted():
+                doc.close()
+                yield DocumentSpan(0, 4)
+
+            with self.assertRaises(RuntimeError):
+                doc.set_spans(interrupted())
+        self.assertEqual(saved, "code")
+        with self.assertRaises(RuntimeError):
+            doc.find("x")
 
 
 class TestCells(unittest.TestCase):

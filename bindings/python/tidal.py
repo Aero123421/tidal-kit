@@ -28,6 +28,7 @@ __all__ = ["Tidal", "Cell", "Attr", "Mode", "Batch", "Decoder",
            "KeyEvent", "MouseEvent", "MousePixel", "FocusEvent", "PasteEvent",
            "PixelSurface", "ImageViewport", "Sampling", "PngError", "PngStatus", "App", "Action",
            "VectorPath", "PathCommand", "Transform", "FillRule",
+           "Document", "DocumentRange", "DocumentRow", "DocumentPosition", "DocumentHit", "DocumentSpan",
            "Field", "FieldResult", "FieldState", "FilterIndex", "find",
            "TextArea", "TextAreaState", "Edit", "Picker", "Choice", "Command",
            "CommandPalette", "VirtualList", "Theme", "TestScreen", "Focus", "Region", "Route",
@@ -1917,6 +1918,19 @@ def _widget_api(lib, kind):
         bind("event", u, p, p, u)
         return api
     bind("destroy", None, p)
+    if kind == "document":
+        bind("create", p, b, u, u, u)
+        bind("data", p, p)
+        bind("rows", u, p)
+        bind("reflow", u, p, u, u)
+        bind("row", u, p, u, p)
+        bind("locate", u, p, u, p)
+        bind("hit", u, p, u, u, p)
+        bind("set_spans", u, p, p, u)
+        bind("selection", u, p, u, u, p)
+        bind("find", u, p, b, u, u, p, u)
+        bind("draw", u, p, p, p, u, u, u, u, p)
+        return api
     if kind == "grid":
         bind("create", p, u, p, u, u)
         bind("set_rows", u, p, u)
@@ -2280,6 +2294,188 @@ class _Widget(_Owned):
         if result == 0xFFFFFFFF:
             raise RuntimeError("Widget input failed")
         return result
+
+
+class DocumentRange(NamedTuple):
+    """Half-open UTF-8 byte offsets in the original document."""
+    start: int
+    end: int
+
+
+class DocumentRow(NamedTuple):
+    """Displayed bytes [start, end). next skips dropped spaces or a hard break."""
+    start: int
+    end: int
+    next: int
+
+
+class DocumentPosition(NamedTuple):
+    row: int
+    column: int
+
+
+class DocumentHit(NamedTuple):
+    """The complete source glyph at a cell, plus its application-defined tag."""
+    start: int
+    end: int
+    tag: int
+
+
+class DocumentSpan(NamedTuple):
+    """Style a half-open UTF-8 byte range. The first span touching a glyph wins."""
+    start: int
+    end: int
+    fg: int = _FG
+    bg: int = _BG
+    attrs: int = 0
+    tag: int = 0
+
+
+_DocWrap = Literal["word", "glyph"]
+_DocSpan = C.c_uint32 * 6
+
+
+def _span_words(span):
+    if not isinstance(span, DocumentSpan):
+        raise TypeError("Expected a DocumentSpan")
+    return (_uint(span.start, _MAX), _uint(span.end, _MAX), _rgb(span.fg), _rgb(span.bg),
+            _attrs(span.attrs), _uint(span.tag, 0xFFFFFFFF))
+
+
+class Document(_Owned):
+    """Indexed read-only UTF-8. Keep it across paints and reflow on width changes.
+
+    Rows and columns are zero-based document coordinates. Offsets are UTF-8
+    bytes at scalar boundaries. Use on the creating thread with 'with' or close().
+    """
+    __slots__ = ("_api", "_length", "_width", "_wrap")
+
+    def __init__(self, text: Union[str, bytes], width: int, *, wrap: _DocWrap = "word", library=None):
+        if hasattr(self, "_cleanup"):
+            raise RuntimeError("Document is already initialized")
+        data = _encode(text)
+        options = _uint(width, 8192), _wrap(wrap)
+        self._lib = _library(library)
+        self._api = _widget_api(self._lib, "document")
+        handle = self._api.create(data, len(data), *options)
+        if not handle:
+            raise ValueError("Cannot create document: invalid UTF-8 or insufficient memory")
+        self._adopt(handle, self._api.destroy)
+        self._length, self._width, self._wrap = len(data), width, wrap
+
+    @property
+    def byte_length(self) -> int:
+        self._ctx
+        return self._length
+
+    @property
+    def width(self) -> int:
+        self._ctx
+        return self._width
+
+    @property
+    def wrap(self) -> _DocWrap:
+        self._ctx
+        return self._wrap
+
+    @property
+    def rows(self) -> int:
+        return _wrapped_rows(self._api.rows(self._ctx))
+
+    def _slice(self, start, end):
+        ctx = self._ctx
+        if start == end:
+            return ""
+        data = self._api.data(ctx)
+        if not data or not 0 <= start < end <= self._length:
+            raise RuntimeError("Invalid document byte range")
+        return C.string_at(data + start, end - start).decode("utf-8")
+
+    @property
+    def text(self) -> str:
+        """Copy the original text, including whitespace and line endings."""
+        return self._slice(0, self._length)
+
+    def reflow(self, width: int, *, wrap: Optional[_DocWrap] = None) -> int:
+        """Rebuild the row index. Width zero hides rows without dropping spans or text."""
+        if wrap is None:
+            wrap = self._wrap
+        options = _uint(width, 8192), _wrap(wrap)
+        count = self._api.reflow(self._ctx, *options)
+        if count == 0xFFFFFFFF:
+            raise ValueError("Document reflow failed")
+        self._width, self._wrap = width, wrap
+        return count
+
+    def _lookup(self, fn, kind, *args):
+        out = (C.c_uint32 * 3)()
+        result = fn(self._ctx, *args, out)
+        if result == 0xFFFFFFFF:
+            raise ValueError("Invalid document coordinate or UTF-8 byte offset")
+        return kind(*out[:len(kind._fields)]) if result else None
+
+    def row(self, index: int) -> Optional[DocumentRow]:
+        """Return the indexed row or None outside the layout."""
+        return self._lookup(self._api.row, DocumentRow, _uint(index, 0xFFFFFFFF))
+
+    def locate(self, offset: int) -> Optional[DocumentPosition]:
+        """Map a byte offset to a glyph start or row end. Empty or hidden layouts return None."""
+        return self._lookup(self._api.locate, DocumentPosition, _uint(offset, self._length))
+
+    def hit(self, column: int, row: int) -> Optional[DocumentHit]:
+        """Map either half of a wide glyph back to its bytes. Return None on a miss."""
+        return self._lookup(self._api.hit, DocumentHit, _uint(column, 0xFFFFFFFF), _uint(row, 0xFFFFFFFF))
+
+    def set_spans(self, spans: Iterable[DocumentSpan]) -> None:
+        """Replace all styles and tags. Pass an empty iterable to clear them."""
+        self._ctx
+        items = list(islice(spans, 65537))
+        if len(items) > 65536:
+            raise ValueError("Expected at most 65,536 document spans")
+        records = (_DocSpan * len(items))()
+        for target, span in zip(records, items):
+            target[:] = _span_words(span)
+        if not self._api.set_spans(self._ctx, records, len(items)):
+            raise ValueError("Expected sorted, non-overlapping, nonempty spans on UTF-8 boundaries")
+
+    def selection(self, anchor: int, cursor: int) -> DocumentRange:
+        """Order the endpoints and expand to whole glyphs and CRLF. A caret snaps left."""
+        out = (C.c_uint32 * 2)()
+        if not self._api.selection(self._ctx, _uint(anchor, self._length), _uint(cursor, self._length), out):
+            raise ValueError("Expected document offsets on UTF-8 boundaries")
+        return DocumentRange(*out)
+
+    def selected_text(self, anchor: int, cursor: int) -> str:
+        """Copy only the selected bytes, in document order and without soft line breaks."""
+        return self._slice(*self.selection(anchor, cursor))
+
+    def find(self, query: Union[str, bytes], *, start: int = 0, limit: int = 256) -> list[DocumentRange]:
+        """Return exact, non-overlapping simple-folded matches. Resume at the last end."""
+        data = _encode(query, 512)
+        out = (C.c_uint32 * 2 * _uint(limit, 4096))()
+        count = self._api.find(self._ctx, data, len(data), _uint(start, self._length), out, limit)
+        if count == 0xFFFFFFFF:
+            raise ValueError("Expected a valid UTF-8 query and start offset")
+        return [DocumentRange(*out[i]) for i in range(count)]
+
+    def draw(self, ui: Tidal, x: int = 0, y: int = 0, width: Optional[int] = None,
+             height: Optional[int] = None, *, first: int = 0, fg: int = _FG, bg: int = _BG,
+             attrs: int = 0, highlight: Optional[Union[DocumentRange, DocumentSpan]] = None) -> int:
+        """Paint visible rows without clearing or reflowing. Return the number painted.
+
+        A DocumentRange reverses the base style. A DocumentSpan supplies a
+        custom highlight. Neither changes the hit tags.
+        """
+        self._check_screen(ui)
+        area = (C.c_uint32 * 4)(*_area(ui, x, y, width, height))
+        fg, bg, attrs = _rgb(fg), _rgb(bg), _attrs(attrs)
+        if isinstance(highlight, DocumentRange):
+            highlight = DocumentSpan(*highlight, fg, bg, attrs ^ Attr.REVERSE)
+        mark = None if highlight is None else _DocSpan(*_span_words(highlight))
+        count = self._api.draw(self._ctx, ui._ctx, area, _uint(first, 0xFFFFFFFF), fg, bg, attrs, mark)
+        if count == 0xFFFFFFFF:
+            raise ValueError("Invalid document area or highlight range")
+        return count
 
 
 class FieldResult(Enum):
