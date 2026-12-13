@@ -50,4 +50,18 @@ pub fn main() !void {
     try frame(&area, &renderer, narrow);
     area.moveTo(.{ .row = 0, .column = 2 }, true);
     try frame(&area, &renderer, narrow);
+
+    try area.set("ks\n海Kſ\nkS");
+    for (0..2) |_| try std.testing.expect(try area.find("ks", .{ .backward = true, .ignore_case = true }));
+    try std.testing.expect(!area.modified());
+    try frame(&area, &renderer, narrow);
+    try area.insert("A");
+    const writing = area.revision();
+    try area.insert("B");
+    try area.markSavedAt(writing);
+    try std.testing.expect(area.modified());
+    try frame(&area, &renderer, narrow);
+    _ = try area.handle(.{ .key = .{ .code = .char, .cp = 'z', .mods = .{ .ctrl = true } } });
+    try std.testing.expect(!area.modified() and area.revision() == writing);
+    try frame(&area, &renderer, narrow);
 }

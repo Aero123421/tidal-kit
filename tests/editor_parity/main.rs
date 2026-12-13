@@ -79,5 +79,28 @@ fn main() -> Result {
     assert_eq!(draft.selected_text()?, "e\u{301}");
     frame(&mut out, &mut ui, &mut draft, area)?;
     draft.move_to(0, 2, true)?;
+    frame(&mut out, &mut ui, &mut draft, area)?;
+
+    draft.set("ks\n海Kſ\nkS")?;
+    for _ in 0..2 {
+        assert!(draft.find(
+            "ks",
+            tidal_kit::SearchOptions {
+                backward: true,
+                ignore_case: true,
+                ..Default::default()
+            }
+        )?);
+    }
+    assert!(!draft.modified()?);
+    frame(&mut out, &mut ui, &mut draft, area)?;
+    draft.insert("A")?;
+    let writing = draft.revision()?;
+    draft.insert("B")?;
+    draft.mark_saved(writing)?;
+    assert!(draft.modified()?);
+    frame(&mut out, &mut ui, &mut draft, area)?;
+    draft.handle(ctrl(Key::Character('z'), false))?;
+    assert!(!draft.modified()? && draft.revision()? == writing);
     frame(&mut out, &mut ui, &mut draft, area)
 }

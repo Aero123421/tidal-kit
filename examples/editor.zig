@@ -199,6 +199,8 @@ const App = struct {
     small: bool = false,
     search: [cap]u8 = undefined,
     search_len: usize = 0,
+    ignore_case: bool = false,
+    prompt_ignore_case: bool = false,
 
     fn show(a: *App, msg: Bytes) void {
         a.notice = msg;
@@ -214,17 +216,29 @@ const App = struct {
     }
     fn prompt(a: *App, mode: Mode) void {
         a.mode = mode;
+        a.prompt_ignore_case = a.ignore_case;
         a.query.clear();
         a.show("");
     }
-    fn nextMatch(a: *App) void {
+    fn nextMatch(a: *App, backward: bool) void {
         if (a.search_len == 0) {
             a.prompt(.find);
             return;
         }
-        if (a.doc.model.find(a.search[0..a.search_len])) {
+        const needle = a.search[0..a.search_len];
+        const doc = &a.doc.model;
+        const found = if (a.ignore_case)
+            doc.findWithOptions(needle, .{ .ignore_case = true, .backward = backward }) catch {
+                a.fail("Invalid search");
+                return;
+            }
+        else if (backward)
+            doc.findPrevious(needle)
+        else
+            doc.find(needle);
+        if (found) {
             a.edit();
-            a.show("Match selected  /  F3 next");
+            a.show("Match selected  /  F3 next   Shift+F3 previous");
         } else a.fail("No match");
     }
     fn save(a: *App, new_path: ?Bytes) void {
@@ -256,9 +270,14 @@ const App = struct {
         }
         switch (a.mode) {
             .find => {
+                if (a.prompt_ignore_case and s.len > ui.search.Pattern.capacity) {
+                    a.fail("Ignore case accepts up to 512 bytes");
+                    return;
+                }
                 @memcpy(a.search[0..s.len], s);
                 a.search_len = s.len;
-                a.nextMatch();
+                a.ignore_case = a.prompt_ignore_case;
+                a.nextMatch(false);
             },
             .save_as => a.save(s),
             .go_to => {
@@ -295,14 +314,29 @@ const App = struct {
             return .redraw;
         }
         if (a.mode != .editor) {
-            if (k.code == .escape or k.isCtrl('c')) a.edit() else if (k.code == .enter) a.submit() else {
+            if (a.mode == .find and k.code == .f4) {
+                a.prompt_ignore_case = !a.prompt_ignore_case;
+                a.show("");
+            } else if (k.code == .escape or k.isCtrl('c')) a.edit() else if (k.code == .enter) a.submit() else {
                 a.show("");
                 _ = a.query.handle(k);
             }
             return .redraw;
         }
         a.show("");
-        if (k.isCtrl('s')) a.save(null) else if (k.isCtrl('f')) a.prompt(.find) else if (k.isCtrl('l')) a.prompt(.go_to) else if (k.code == .f1) a.prompt(.help) else if (k.code == .f2) a.prompt(.save_as) else if (k.code == .f3) a.nextMatch() else {
+        if (k.isCtrl('s')) {
+            a.save(null);
+        } else if (k.isCtrl('f')) {
+            a.prompt(.find);
+        } else if (k.isCtrl('l')) {
+            a.prompt(.go_to);
+        } else if (k.code == .f1) {
+            a.prompt(.help);
+        } else if (k.code == .f2) {
+            a.prompt(.save_as);
+        } else if (k.code == .f3) {
+            a.nextMatch(k.mods.shift);
+        } else {
             const result = model.key(k) catch |err| {
                 a.fail(@errorName(err));
                 return .redraw;
@@ -326,7 +360,12 @@ const App = struct {
     }
 
     pub fn event(a: *App, ev: ui.input.Event) action {
-        if (ev == .focus and !ev.focus) a.doc.model.cancelDrag();
+        if (ev == .paste_begin or (ev == .focus and !ev.focus)) a.doc.model.cancelDrag();
+        if (a.small and ev == .paste_begin) {
+            _ = a.paste.feed(ev);
+            a.paste.displaced = true;
+            return .ignore;
+        }
         if (a.small and ev == .key) {
             const k = ev.key;
             if (k.isCtrl('q') or k.isCtrl('c') or k.code == .escape or (a.mode == .confirm and k.code == .char and (k.cp == 'd' or k.cp == 'D'))) return a.keyboard(k);
@@ -336,7 +375,7 @@ const App = struct {
         switch (a.paste.feed(ev)) {
             .pending => return .ignore,
             .rejected => {
-                a.fail("Paste rejected  /  64 KiB limit");
+                a.fail(if (a.paste.displaced) "Paste cancelled  /  focus changed" else "Paste rejected  /  64 KiB limit");
                 return .redraw;
             },
             .complete => |s| {
@@ -368,7 +407,8 @@ const App = struct {
             const hints = [_]Bytes{
                 "Ctrl+S            Save",
                 "F2                Save as a new file",
-                "Ctrl+F  /  F3      Find  /  find next",
+                "Ctrl+F            Find, F4 toggles case",
+                "F3 / Shift+F3     Next / previous match",
                 "Ctrl+L            Jump to line",
                 "Shift + arrows    Select",
                 "Ctrl + arrows     Move by word (left / right)",
@@ -407,6 +447,8 @@ const App = struct {
         c.clear(style(ink, bg));
         a.small = c.w < 28 or c.h < 7;
         if (a.small) {
+            a.doc.model.cancelDrag();
+            if (a.paste.active) a.paste.displaced = true;
             _ = c.text(0, 0, "Editor  /  28 x 7 minimum", style(accent, bg));
             _ = c.text(0, 1, "Ctrl+Q  exit", style(muted, bg));
             if (a.mode == .confirm) _ = c.text(0, 2, "D discard  /  Esc cancel", style(coral, bg));
@@ -423,7 +465,7 @@ const App = struct {
         model.draw(content, .{ .focused = frame.focused and a.mode == .editor, .language = ui.richtext.language(a.doc.label()), .theme = .{ .syntax = .{ .accent = accent } } });
         if (prompt_active) {
             const title: Bytes = switch (a.mode) {
-                .find => "Find",
+                .find => if (a.prompt_ignore_case) "Any case" else "Find",
                 .go_to => "Line",
                 else => "Save as",
             };
@@ -445,7 +487,9 @@ const App = struct {
                 _ = status.print(c.w - 15, 0, "UTF-8   {s}", .{if (model.newline().len == 2) @as(Bytes, "CRLF") else "LF"}, style(muted, bar));
             }
         }
-        const hints: Bytes = if (prompt_active) "Enter  accept   Esc  cancel" else if (c.w >= 78) "^S  Save     ^F  Find     ^L  Line     ^Z  Undo     F1  Help     ^Q  Quit" else if (c.w >= 45) "^S Save    ^F Find    F1 Help    ^Q Quit" else "^S Save   F1 Help   ^Q Quit";
+        const hints: Bytes = if (a.mode == .find)
+            if (c.w < 46) "Enter find   F4 case   Esc" else if (a.prompt_ignore_case) "Enter find   F4 match case   Esc cancel" else "Enter find   F4 ignore case   Esc cancel"
+        else if (prompt_active) "Enter  accept   Esc  cancel" else if (c.w >= 78) "^S  Save     ^F  Find     ^L  Line     ^Z  Undo     F1  Help     ^Q  Quit" else if (c.w >= 45) "^S Save    ^F Find    F1 Help    ^Q Quit" else "^S Save   F1 Help   ^Q Quit";
         w.label(slot(c, 1, c.h - 1, c.w - 2), hints, .left, style(muted, bg));
         if (a.mode == .help or a.mode == .confirm) a.overlay(c);
     }
@@ -541,4 +585,55 @@ test "paste is inert, atomic on overflow, and controls are rejected" {
     try std.testing.expectEqualStrings("猫\n犬", d.model.text());
     try std.testing.expect(d.model.undo());
     try std.testing.expectEqualStrings(sample, d.model.text());
+}
+
+test "case folding is explicit and Shift+F3 finds the previous match" {
+    const t = std.testing;
+    var d = try Document.open(t.allocator, std.fs.cwd(), null);
+    defer d.deinit();
+    try d.model.reload("ks\n海Kſ\nKS");
+    var query: [cap]u8 = undefined;
+    var paste: [16]u8 = undefined;
+    var app = App{ .doc = &d, .query = w.Editor.init(&query), .paste = .{ .storage = &paste } };
+    app.prompt(.find);
+    try t.expect(app.query.insert("ks"));
+    _ = app.keyboard(.{ .code = .f4 });
+    _ = app.keyboard(.{ .code = .enter });
+    try t.expectEqualStrings("ks", d.model.selected());
+    _ = app.keyboard(.{ .code = .f3 });
+    try t.expectEqualStrings("Kſ", d.model.selected());
+    _ = app.keyboard(.{ .code = .f3, .mods = .{ .shift = true } });
+    try t.expectEqualStrings("ks", d.model.selected());
+    try t.expectEqual(0, d.model.cursor().column);
+    app.prompt(.find);
+    _ = app.keyboard(.{ .code = .f4 });
+    _ = app.keyboard(.{ .code = .escape });
+    _ = app.keyboard(.{ .code = .f3, .mods = .{ .shift = true } });
+    try t.expectEqualStrings("KS", d.model.selected());
+    try t.expect(!d.model.modified());
+}
+
+test "a draft hidden during a paste cannot receive it after growing" {
+    const t = std.testing;
+    var d = try Document.open(t.allocator, std.fs.cwd(), null);
+    defer d.deinit();
+    var query: [cap]u8 = undefined;
+    var paste: [16]u8 = undefined;
+    var app = App{ .doc = &d, .query = w.Editor.init(&query), .paste = .{ .storage = &paste } };
+    var s = try ui.testing.init(t.allocator, &app, 60, 14, .{});
+    defer s.deinit();
+    _ = s.step(0);
+    for ([_]bool{ true, false }) |start_visible| {
+        if (start_visible) _ = s.dispatch(.paste_begin);
+        try s.resize(16, 4);
+        _ = s.step(0);
+        if (!start_visible) _ = s.dispatch(.paste_begin);
+        _ = s.dispatch(.{ .paste_byte = 'X' });
+        try s.resize(60, 14);
+        _ = s.step(0);
+        _ = s.dispatch(.paste_end);
+        try t.expect(!d.model.modified());
+    }
+    s.paste("Y");
+    try t.expect(d.model.modified());
 }

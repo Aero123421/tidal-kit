@@ -11,7 +11,8 @@ sys.path[:0] = [str(ROOT / "tests"), str(ROOT / "bindings/python")]
 from control_clients import compare
 from tidal import Attr, Edit, KeyEvent, MouseEvent, PasteEvent, TextArea, Tidal, find
 
-FRAMES = ("select", "paste", "undo", "redo", "narrow click", "search", "extend by cells")
+FRAMES = ("select", "paste", "undo", "redo", "narrow click", "search", "extend by cells",
+          "previous match", "edit during save", "undo to saved")
 RECORDS = [f"{frame} {kind}" for frame in FRAMES for kind in ("state", "document", "snapshot", "ANSI")]
 
 
@@ -67,7 +68,22 @@ def python_client(library):
         assert editor.selected_text == "海\r\ne\u0301"
         yield from frame((0, 1, 2, 1, 9, 3, 1), text)
 
+        editor.text = text = "ks\n海Kſ\nkS"
+        for _ in range(2):
+            assert editor.find("ks", backward=True, ignore_case=True)
+        assert not editor.modified and editor.selected_text == "Kſ"
+        yield from frame((1, 2, 3, 6, 11, 4, 2), text)
+        editor.insert("A")
+        writing = editor.revision
+        editor.insert("B")
+        editor.mark_saved(writing)
+        assert editor.modified
+        yield from frame((1, 4, 3, 8, 8, 6, 2), "ks\n海AB\nkS")
+        editor.handle(KeyEvent("char", "z", ctrl=True))
+        assert not editor.modified and editor.revision == writing
+        yield from frame((1, 3, 3, 7, 7, 5, 2), "ks\n海A\nkS")
+
 
 if __name__ == "__main__":
-    compare(ROOT / "tests/editor_parity", python_client, RECORDS)
-    print("PASS Zig, C, Rust, Go, Python, JS and compiled TS: seven matching editor states, text and ANSI")
+    compare(ROOT / "tests/editor_parity", python_client, RECORDS, cpp=True)
+    print(f"PASS Zig, C, C++, Rust, Go, Python, JS and compiled TS: {len(FRAMES)} matching editor states, text and ANSI")

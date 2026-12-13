@@ -79,4 +79,28 @@ func main() {
 	frame()
 	check(editor.MoveTo(0, 2, true))
 	frame()
+
+	check(editor.Set("ks\n海Kſ\nkS"))
+	for i := 0; i < 2; i++ {
+		if !must(editor.Find("ks", ui.SearchOptions{Backward: true, IgnoreCase: true})) {
+			panic("missing previous match")
+		}
+	}
+	if must(editor.Modified()) {
+		panic("search changed document")
+	}
+	frame()
+	check(editor.Insert("A"))
+	writing := must(editor.Revision())
+	check(editor.Insert("B"))
+	check(editor.MarkSaved(writing))
+	if !must(editor.Modified()) {
+		panic("new edits incorrectly marked saved")
+	}
+	frame()
+	must(editor.Handle(ui.Event{Kind: ui.Key, Rune: 'z', Mods: ui.Ctrl}))
+	if must(editor.Modified()) || must(editor.Revision()) != writing {
+		panic("undo did not restore saved revision")
+	}
+	frame()
 }

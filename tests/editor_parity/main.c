@@ -144,6 +144,21 @@ int main(void) {
     frame(editor, ui, &small);
     CHECK(tidal_textarea_move_to(editor, 0, 2, 1));
     frame(editor, ui, &small);
+
+    const uint8_t newer[] = "ks\n海Kſ\nkS", term[] = "ks", a[] = "A", b[] = "B";
+    CHECK(tidal_textarea_set(editor, newer, sizeof newer - 1));
+    for (unsigned i = 0; i < 2; ++i)
+        CHECK(tidal_textarea_find(editor, term, 2, TIDAL_SEARCH_BACKWARD | TIDAL_SEARCH_IGNORE_CASE) == 1);
+    CHECK(tidal_textarea_modified(editor) == 0);
+    frame(editor, ui, &small);
+    CHECK(tidal_textarea_insert(editor, a, 1));
+    const uint64_t writing = tidal_textarea_revision(editor);
+    CHECK(tidal_textarea_insert(editor, b, 1));
+    CHECK(tidal_textarea_mark_saved(editor, writing) == 1 && tidal_textarea_modified(editor) == 1);
+    frame(editor, ui, &small);
+    CHECK(event(editor, TIDAL_KEY, TIDAL_KEY_CHAR, 'z', TIDAL_CTRL, 0, 0) == TIDAL_EDIT_EDITED);
+    CHECK(tidal_textarea_modified(editor) == 0 && tidal_textarea_revision(editor) == writing);
+    frame(editor, ui, &small);
     tidal_textarea_destroy(editor);
     tidal_destroy(ui);
     return fflush(stdout) == 0 ? 0 : 1;

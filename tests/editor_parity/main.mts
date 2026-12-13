@@ -48,6 +48,21 @@ export async function run(wasm = new Uint8Array()) {
   result.push(...frame());
   editor.moveTo(0, 2, true);
   result.push(...frame());
+  editor.value = "ks\n海Kſ\nkS";
+  for (let i = 0; i < 2; i++) {
+    if (!editor.find("ks", { backward: true, ignoreCase: true })) throw new Error("Missing previous match");
+  }
+  if (editor.modified) throw new Error("Search changed document");
+  result.push(...frame());
+  editor.insert("A");
+  const writing = editor.revision;
+  editor.insert("B");
+  editor.markSaved(writing);
+  if (!editor.modified) throw new Error("New edits incorrectly marked saved");
+  result.push(...frame());
+  editor.handle({ type: "key", code: "char", text: "z", ctrl: true, shift: false, alt: false });
+  if (editor.modified || editor.revision !== writing) throw new Error("Undo did not restore saved revision");
+  result.push(...frame());
   screen.destroy();
   return result;
 }

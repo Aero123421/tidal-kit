@@ -57,6 +57,40 @@ Pass `b < a` to put the cursor at the beginning of a selection. A nonempty selec
 
 Cell movement clamps to the document. Inside a tab or a double-width glyph the cursor stops at its left edge. To extend a selection from its anchor, pass true as the final argument (`extend=True` in Python, `1` in C). A successful move or selection ends an active drag and cancels an unfinished paste. It leaves undo and redo history intact. Redraw to reveal the cursor. The [single-line field](COMPONENTS.md) also supports selecting and reading bytes in Zig, C, Rust, Go and Python.
 
+## Search without copying the draft
+
+Search starts after the selection and wraps once. A backward search starts before the selection and places the caret on the left side of a hit. Exact matching is the default. Enable [Unicode simple case folding](TEXT-SEARCH.md) to find `Kſ` with `ks`. Disable wrapping to stop at a boundary.
+
+Queries can contain up to 512 UTF-8 bytes. A hit selects whole display glyphs and CRLF pairs. It ends a pending drag or paste. An empty query, a miss or an error leaves the previous selection in place. Replace only after a successful match.
+
+| Host | Select the previous case-insensitive match |
+| --- | --- |
+| Zig | `try draft.find("ks", .{ .backward = true, .ignore_case = true })` |
+| C | `tidal_textarea_find(draft, query, n, TIDAL_SEARCH_BACKWARD \| TIDAL_SEARCH_IGNORE_CASE) == 1` |
+| Rust | `draft.find("ks", SearchOptions { backward: true, ignore_case: true, ..Default::default() })?` |
+| Go | `draft.Find("ks", tidal.SearchOptions{Backward: true, IgnoreCase: true})` |
+| Python | `draft.find("ks", backward=True, ignore_case=True)` |
+| JS and TypeScript | `draft.find("ks", { backward: true, ignoreCase: true })` |
+
+## Know when it is safe to close
+
+A revision is a token for one version of one editor. Selecting text leaves it alone. Undo and redo restore earlier tokens, so undoing to the saved version clears the modified flag. A new edit on another branch gets its own token even if it produces the same bytes.
+
+1. Read the revision and copy the text on the owning thread without processing another event in between. Go's `TextWithRevision()` returns the pair under a single lock. In Zig, copy the borrowed slice before sending work to a background writer.
+2. Serialize writes to the same file. Only after a write succeeds, pass its captured revision to the editor. If the user typed during the write, the newer content stays marked as modified.
+3. For a quit prompt, inspect the modified flag again after acknowledging the write. A successful `set` loads a clean document and invalidates older tokens. Discard results from a previous editor instance.
+
+| Host | Version | Acknowledge a write | Unsaved edits |
+| --- | --- | --- | --- |
+| Zig | `draft.revision()` | `try draft.markSavedAt(rev)` | `draft.modified()` |
+| C | `tidal_textarea_revision(draft)` | `tidal_textarea_mark_saved(draft, rev)` | `tidal_textarea_modified(draft)` |
+| Rust | `draft.revision()?` | `draft.mark_saved(rev)?` | `draft.modified()?` |
+| Go | `draft.Revision()` | `draft.MarkSaved(rev)` | `draft.Modified()` |
+| Python | `draft.revision` | `draft.mark_saved(rev)` | `draft.modified` |
+| JS and TypeScript | `draft.revision` (bigint) | `draft.markSaved(rev)` | `draft.modified` |
+
+For C, a valid revision is nonzero. Check that `mark_saved` returned 1. `modified` returns 0 or 1 on success and `UINT32_MAX` on an invalid handle. For an example that also checks for external file changes see [the file editor](../examples/editor.zig).
+
 ## Test the editing contract
 
 The following Zig test exercises paste and undo without opening the terminal. It imports the same `tidal` module as a [generated app](STARTERS.md).
@@ -75,7 +109,18 @@ test "multiline paste and undo preserve the draft" {
     try std.testing.expectEqualStrings("海\nhello", draft.text());
     try std.testing.expectEqual(@as(usize, 1), draft.state().row);
 
-    _ = try draft.handle(.{ .key = .{ .code = .char, .cp = 'z', .mods = .{ .ctrl = true } } });
+    const writing = draft.revision();
+    try std.testing.expect(try draft.find("HELLO", .{ .ignore_case = true }));
+    try draft.insert("updated");
+    try draft.markSavedAt(writing);
+    try std.testing.expect(draft.modified());
+    const undo = ui.input.Event{ .key = .{ .code = .char, .cp = 'z', .mods = .{ .ctrl = true } } };
+    _ = try draft.handle(undo);
+    try std.testing.expect(!draft.modified());
+    try std.testing.expectEqualStrings("海\nhello", draft.text());
+
+    _ = try draft.handle(undo);
+    try std.testing.expect(draft.modified());
     try std.testing.expectEqualStrings("海", draft.text());
     try std.testing.expectEqual(@as(usize, 2), draft.state().column);
 }
@@ -85,7 +130,7 @@ To generate the full app, run `zig build new -- notes --template compose` from a
 
 For long documents, the [typing benchmark](TYPING.md) measures input through the running Zig, Rust and Go examples on Linux. Run `zig build bench-data -Doptimize=ReleaseSafe` to measure warm redraws at the right edge of 32 lines of 25,000 characters each. The editor caches up to 64 line positions in fixed storage. Jumping to a new area can require a scan. Only the plain text editor is timed here, without syntax highlighting or a real terminal.
 
-The [seven-language comparison](../tests/editor_parity.py) uses the same selection color in every client. It checks the draft, byte ranges, cursor, visible cells, ANSI output and empty repeat frames after a rejected paste, a multiline replacement, undo, redo, a click in a five-column pane, a backwards search selection and an extension across CRLF.
+The [seven-language comparison](../tests/editor_parity.py) uses the same selection color in every client. It checks the draft, byte ranges, cursor, visible cells, ANSI output and empty repeat frames. Cases include rejecting a paste, replacing several lines, undo and redo, clicking in a five-column pane, extending a selection across CRLF, finding a previous match with a different byte length and undoing to a saved version after a delayed write.
 
 ## Storage and input rules
 
