@@ -211,12 +211,12 @@ jobs:
           export LD_LIBRARY_PATH="$PWD/zig-out/lib"
           export TIDAL_LIB_DIR="$LD_LIBRARY_PATH"
           cargo fmt --manifest-path bindings/rust/Cargo.toml -- --check
-          python tests/image_parity.py --prefix zig-out
-          python tests/image_parity.py --prefix zig-out --static
           python -I tests/search_parity.py --prefix zig-out
           python -I tests/search_parity.py --prefix zig-out --static
           npm ci --prefix bindings/react --ignore-scripts
           export TSC="$PWD/bindings/react/node_modules/.bin/tsc"
+          python tests/image_parity.py --prefix zig-out --typescript
+          python tests/image_parity.py --prefix zig-out --static
           python -I tests/grid_parity.py --prefix zig-out
           python -I tests/grid_parity.py --prefix zig-out --static
           python -I tests/editor_parity.py --prefix zig-out
