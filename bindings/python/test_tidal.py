@@ -1010,7 +1010,8 @@ class TestCellImages(unittest.TestCase):
                 if name in ("tidal_draw_rgb", "tidal_measure_image", "tidal_pixels_load_png_status",
                             "tidal_split_layout", "tidal_cell_at", "tidal_text_cursor",
                             "tidal_set_text_cursor", "tidal_ansi_line", "tidal_ansi_width",
-                            "tidal_field_create", "tidal_find", "tidal_filter", "tidal_grid_create"):
+                            "tidal_field_create", "tidal_find", "tidal_filter", "tidal_grid_create",
+                            "tidal_textarea_select", "tidal_textarea_selected", "tidal_textarea_move_to"):
                     raise AttributeError(name)
                 return getattr(self.library, name)
 
@@ -1018,6 +1019,15 @@ class TestCellImages(unittest.TestCase):
             stack.enter_context(patch("tidal.C.CDLL", Legacy))
             stack.enter_context(patch("tidal._load", tidal._load.__wrapped__))
             stack.enter_context(patch("tidal._load_pixels", tidal._load_pixels.__wrapped__))
+            with TextArea("old") as editor:
+                editor.insert("!")
+                with self.assertRaisesRegex(NotImplementedError, "textarea.select"):
+                    editor.select_bytes(0, 1)
+                with self.assertRaisesRegex(NotImplementedError, "textarea.selected"):
+                    _ = editor.selected_text
+                with self.assertRaisesRegex(NotImplementedError, "textarea.move_to"):
+                    editor.move_to(0, 1)
+                self.assertEqual("old!", editor.text)
             with Tidal(2, 1) as ui, PixelSurface(1, 1) as p:
                 ui.text(0, 0, "OK")
                 png = rgba_png(1, 1, b"abc\xff")
@@ -1972,6 +1982,47 @@ class TestWidgets(unittest.TestCase):
             self.assertEqual(editor.text, "a海\r\n\n")
             editor.handle(KeyEvent("char", "z", ctrl=True))
             self.assertEqual(editor.text, "a")
+
+    def test_select_a_search_result_without_splitting_a_display_glyph(self):
+        for kind in Field, TextArea:
+            with kind("海e\u0301岸") as editor:
+                start, end = find(editor.text, "E")
+                editor.select_bytes(end, start)
+                before = editor.state
+                self.assertEqual(editor.selected_text, "e\u0301")
+                for bad in (1, 2, 5, -1, 10, 1 << 32):
+                    with self.assertRaises(ValueError):
+                        editor.select_bytes(bad)
+                    with self.assertRaises(ValueError):
+                        editor.select_bytes(0, bad)
+                with self.assertRaises(TypeError):
+                    editor.select_bytes(False)
+                self.assertEqual(editor.state, before)
+                editor.insert("辺")
+                self.assertEqual(editor.text, "海辺岸")
+                self.assertEqual(editor.selected_text, "")
+                if kind is TextArea:
+                    editor.handle(KeyEvent("char", "z", ctrl=True))
+                    self.assertEqual(editor.state, before)
+                    self.assertEqual(editor.selected_text, "e\u0301")
+
+    def test_move_to_display_columns_and_preserve_crlf(self):
+        with TextArea("a海\r\ne\u0301\t東京") as editor:
+            editor.select_bytes(5)
+            self.assertEqual(editor.state, TextAreaState(0, 3, 2, 4, 4))
+            editor.move_to(1, 3, extend=True)
+            self.assertEqual(editor.selected_text, "\r\ne\u0301")
+            editor.move_to(0, 2)
+            self.assertEqual(editor.state.column, 1)
+            editor.move_to(1 << 64, 1 << 64, extend=True)
+            self.assertEqual(editor.selected_text, "海\r\ne\u0301\t東京")
+            with self.assertRaises(ValueError):
+                editor.move_to(-1, 0)
+            with self.assertRaises(TypeError):
+                editor.move_to(0, False)
+            with self.assertRaises(TypeError):
+                editor.move_to(0, 1, extend=1)
+            self.assertEqual(editor.state.column, 8)
 
     def test_textarea_absolute_mouse_and_clip(self):
         with TextArea("abc\ndef") as editor, Tidal(14, 6) as ui:

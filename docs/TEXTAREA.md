@@ -34,11 +34,28 @@ Route shortcuts such as Submit before forwarding normal key events. Route all pa
 
 If the host already buffers an entire paste, submit the bytes in a single call. Zig uses `pasteBytes(bytes, truncated)`, Rust uses `paste(bytes, truncated)`, Go uses `Paste(data, truncated)` and C uses `tidal_textarea_paste`. Python and JavaScript receive a complete paste event. Set the truncation flag if the host lost any bytes. The editor rejects that paste, preserves the selection and ends the drag. Feed each paste once, through either the stream or the complete event.
 
-JavaScript and TypeScript editors share their creating screen's Wasm memory. Call `editor.destroy()` to release an editor early. Destroying the screen closes any remaining editors. The selection offsets count UTF-8 bytes. To slice the value in JavaScript, use a `TextEncoder` and take the byte range before decoding it.
+JavaScript and TypeScript editors share their creating screen's Wasm memory. Call `editor.destroy()` to release an editor early. Destroying the screen closes any remaining editors. Read `editor.selectedText` for the selected substring. The selection offsets count UTF-8 bytes, so passing them to `String.slice` can return unrelated text.
 
 Draw into the available area on every frame. Request a redraw for a move or edit. On rejection, show a brief message and keep the draft. Enter inserts a line break.
 
 Mouse events use absolute terminal coordinates from the last draw. Forward a left drag through release, including events outside the view. Drag past an edge to scroll the selection. A stationary click places the cursor even if the active line scrolls horizontally between press and release. Shift+click extends the selection. A reversed, underlined cursor means the character under it is selected. A key, paste, wheel scroll, changed bounds or loss of focus ends the drag.
+
+## Jump to a search result or a diagnostic
+
+Use the two byte offsets from [a search match](TEXT-SEARCH.md#select-the-match) or your parser. Apply them to the same document revision. For an error reported as a line and a display column, use the last column of the table. Rows and columns start at zero.
+
+| Host | Select from `a` to `b` | Read selected text | Move to a cell |
+| --- | --- | --- | --- |
+| Zig | `try d.selectBytes(a, b)` | `d.selected()` | `d.moveTo(.{ .row = r, .column = c }, false)` |
+| Rust | `d.select_bytes(a, b)?` | `d.selected_text()?` | `d.move_to(r, c, false)?` |
+| Go | `d.SelectBytes(a, b)` | `d.SelectedText()` | `d.MoveTo(r, c, false)` |
+| Python | `d.select_bytes(a, b)` | `d.selected_text` | `d.move_to(r, c)` |
+| JavaScript and TypeScript | `d.selectBytes(a, b)` | `d.selectedText` | `d.moveTo(r, c)` |
+| C | `tidal_textarea_select(d, a, b)` | `tidal_textarea_selected(d, out, capacity)` | `tidal_textarea_move_to(d, r, c, 0)` |
+
+Pass `b < a` to put the cursor at the beginning of a selection. A nonempty selection expands to whole [display glyphs](TEXT-WIDTH.md) and CRLF pairs. With `a == b`, a caret inside a glyph or CRLF moves to its left edge. An offset inside a UTF-8 code point or past the end fails without moving the previous selection. Check the result before replacing anything. Go returns an error and C returns zero for an invalid selection. In C, the selected-text call returns the required byte count, leaves a short buffer untouched and adds no terminator.
+
+Cell movement clamps to the document. Inside a tab or a double-width glyph the cursor stops at its left edge. To extend a selection from its anchor, pass true as the final argument (`extend=True` in Python, `1` in C). A successful move or selection ends an active drag and cancels an unfinished paste. It leaves undo and redo history intact. Redraw to reveal the cursor. The [single-line field](COMPONENTS.md) also supports selecting and reading bytes in Zig, C, Rust, Go and Python.
 
 ## Test the editing contract
 
@@ -68,7 +85,7 @@ To generate the full app, run `zig build new -- notes --template compose` from a
 
 For long documents, the [typing benchmark](TYPING.md) measures input through the running Zig, Rust and Go examples on Linux.
 
-The [seven-language comparison](../tests/editor_parity.py) uses the same selection color in every client. It checks the draft, byte ranges, cursor, visible cells, ANSI output and empty repeat frames after a rejected paste, a multiline replacement, undo, redo and a click in a five-column pane.
+The [seven-language comparison](../tests/editor_parity.py) uses the same selection color in every client. It checks the draft, byte ranges, cursor, visible cells, ANSI output and empty repeat frames after a rejected paste, a multiline replacement, undo, redo, a click in a five-column pane, a backwards search selection and an extension across CRLF.
 
 ## Storage and input rules
 

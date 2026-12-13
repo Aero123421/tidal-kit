@@ -48,13 +48,20 @@ export fn tidal_field_insert(handle: ?*Field, raw: ?[*]const u8, len: u32) u32 {
     return @intFromEnum(h.insert(bytes));
 }
 
+export fn tidal_field_select(handle: ?*Field, anchor: u32, cursor: u32) u32 {
+    const h = handle orelse return 0;
+    h.selectBytes(anchor, cursor) catch return 0;
+    return 1;
+}
+
+export fn tidal_field_selected(handle: ?*const Field, out: ?[*]u8, capacity: u32) u32 {
+    const h = handle orelse return failed;
+    return @import("ffi.zig").copyText(h.selected(), out, capacity);
+}
+
 export fn tidal_field_text(handle: ?*const Field, out: ?[*]u8, capacity: u32) u32 {
     const h = handle orelse return failed;
-    const bytes = h.value();
-    if (capacity >= bytes.len) if (out) |ptr| {
-        @memcpy(ptr[0..bytes.len], bytes);
-    };
-    return @intCast(bytes.len);
+    return @import("ffi.zig").copyText(h.value(), out, capacity);
 }
 
 export fn tidal_field_state(handle: ?*const Field, out: ?*[4]u32) u32 {
@@ -111,4 +118,21 @@ test "owned field protects the last value across invalid API inputs and partial 
     try t.expectEqual(1, tidal_field_set(h, null, 0));
     try t.expectEqual(1, tidal_field_state(h, &state));
     try t.expectEqual([_]u32{ 0, 0, 0, 0 }, state);
+}
+
+test "selected field bytes copy in document order only when they fit" {
+    const t = std.testing;
+    const h = tidal_field_create("a海", 4, 4).?;
+    defer tidal_field_destroy(h);
+    var out = [_]u8{'_'} ** 4;
+    try t.expectEqual(0, tidal_field_select(null, 1, 1));
+    try t.expectEqual(failed, tidal_field_selected(null, null, 0));
+    try t.expectEqual(1, tidal_field_select(h, 4, 1));
+    try t.expectEqual(0, tidal_field_select(h, 1, 2));
+    try t.expectEqual(0, tidal_field_select(h, failed, 0));
+    try t.expectEqual(3, tidal_field_selected(h, null, 0));
+    try t.expectEqual(3, tidal_field_selected(h, &out, 2));
+    try t.expectEqualStrings("____", &out);
+    try t.expectEqual(3, tidal_field_selected(h, &out, 4));
+    try t.expectEqualStrings("海_", &out);
 }

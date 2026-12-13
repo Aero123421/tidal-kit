@@ -253,10 +253,7 @@ pub const Editor = struct {
     }
     // Combining marks can join the text on either side of a replacement.
     fn snap(e: *const Editor, offset: usize, right: bool) usize {
-        const data = e.data.items;
-        if (offset == 0 or offset == data.len) return offset;
-        if (data[offset] == '\n' and data[offset - 1] == '\r') return if (right) offset + 1 else offset - 1;
-        return uni.snap(data, offset, right);
+        return motion.snap(e.text(), offset, right);
     }
     fn seek(e: *Editor, offset: usize, extend: bool) void {
         e.cancelDrag();
@@ -267,6 +264,13 @@ pub const Editor = struct {
     }
     pub fn moveTo(e: *Editor, pos: Position, extend: bool) void {
         e.seek(e.offsetAt(@min(e.lineCount() - 1, pos.row), pos.column), extend);
+    }
+    /// Select UTF-8 bytes in either direction. Invalid offsets leave the
+    /// document, cursor and history untouched. See edit_motion.selection.
+    pub fn selectBytes(e: *Editor, anchor: usize, caret: usize) error{InvalidOffset}!void {
+        const sel = try motion.selection(e.text(), anchor, caret);
+        e.current.anchor = sel.anchor;
+        e.seek(sel.cursor, true);
     }
     pub fn selectAll(e: *Editor) void {
         e.current.anchor = 0;
@@ -283,8 +287,7 @@ pub const Editor = struct {
     pub fn find(e: *Editor, query: Bytes) bool {
         if (query.len == 0 or !std.unicode.utf8ValidateSlice(query)) return false;
         const at = mem.indexOfPos(u8, e.text(), e.selection().end, query) orelse mem.indexOf(u8, e.text(), query) orelse return false;
-        e.current.anchor = e.snap(at, false);
-        e.seek(e.snap(at + query.len, true), true);
+        e.selectBytes(at, at + query.len) catch unreachable;
         return true;
     }
     fn release(e: *Editor, change: Change) void {

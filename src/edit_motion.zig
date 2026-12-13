@@ -3,6 +3,25 @@
 const std = @import("std");
 const uni = @import("unicode.zig");
 
+/// Resolve byte offsets from a UTF-8 search or diagnostic. A cursor is
+/// left-biased. A range covers every display glyph touched, in the
+/// original direction. CRLF is indivisible even when matching just LF.
+pub fn selection(s: []const u8, anchor: usize, cursor: usize) error{InvalidOffset}!struct { anchor: usize, cursor: usize } {
+    for ([_]usize{ anchor, cursor }) |at| {
+        if (at > s.len or (at < s.len and s[at] & 0xc0 == 0x80)) return error.InvalidOffset;
+    }
+    return .{
+        .anchor = snap(s, anchor, anchor > cursor),
+        .cursor = snap(s, cursor, cursor > anchor),
+    };
+}
+
+pub fn snap(s: []const u8, offset: usize, right: bool) usize {
+    if (offset > 0 and offset < s.len and s[offset] == '\n' and s[offset - 1] == '\r')
+        return if (right) offset + 1 else offset - 1;
+    return uni.snap(s, offset, right);
+}
+
 pub fn boundary(s: []const u8, at: usize, left: bool, by_word: bool) usize {
     if (by_word) return word(s, at, left);
     if (!left) return following(s, at);
@@ -98,4 +117,40 @@ test "every horizontal motion lands on the expected glyph in mixed runs" {
             try std.testing.expectEqual(offsets[right], boundary(s, at, false, true));
         }
     }
+}
+
+test "byte ranges preserve direction without splitting scalars, glyphs or CRLF" {
+    const t = std.testing;
+    const units = [_][]const u8{ "1", "海", "e\u{301}", "\r\n", "👩🏾‍🔧", "\t", "🇨🇦", "か\u{3099}", "\n", "ｶﾞ" };
+    const data = comptime blk: {
+        var all: []const u8 = "";
+        for (units) |unit| all = all ++ unit;
+        break :blk all;
+    };
+    var first: [data.len + 1]usize = undefined;
+    var last: [data.len + 1]usize = undefined;
+    var i: usize = 0;
+    for (units) |unit| {
+        @memset(first[i..][0..unit.len], i);
+        last[i] = i;
+        @memset(last[i + 1 ..][0 .. unit.len - 1], i + unit.len);
+        i += unit.len;
+    }
+    first[i] = i;
+    last[i] = i;
+    for (0..i + 1) |a| {
+        for (0..i + 1) |b| {
+            const result = selection(data, a, b);
+            if (!std.unicode.utf8ValidateSlice(data[0..a]) or !std.unicode.utf8ValidateSlice(data[0..b])) {
+                try t.expectError(error.InvalidOffset, result);
+                continue;
+            }
+            const sel = try result;
+            try t.expectEqual(if (a > b) last[a] else first[a], sel.anchor);
+            try t.expectEqual(if (a < b) last[b] else first[b], sel.cursor);
+        }
+    }
+    try t.expectError(error.InvalidOffset, selection(data, i + 1, i));
+    try t.expectError(error.InvalidOffset, selection(data, i, std.math.maxInt(usize)));
+    try t.expectEqual(0, (try selection("", 0, 0)).cursor);
 }

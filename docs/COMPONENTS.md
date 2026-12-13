@@ -183,7 +183,9 @@ The focused line underlines the selection. Both cells of a wide glyph belong to 
 
 Fields, picker queries and [multiline drafts](TEXTAREA.md#storage-and-input-rules) use the same word boundaries. At the end of `東京　大阪`, Ctrl+Shift+← selects `大阪`. At the start of `src/main.zig`, Ctrl+→ moves to `main`. These bindings require the terminal to report the modifier. A bare Backspace always removes one glyph or the selection.
 
-To support an explicit Copy action, read `self.name.editor.selected()` or `self.search.editor.selected()` for a field or picker. The returned UTF-8 slice borrows storage until the next edit. Copy it into your own buffer to retain it. The editor leaves clipboard access and shortcut choice to the application. The default runtime uses Ctrl+C to quit.
+To support an explicit Copy action, read `self.name.selected()` for a field or `self.search.editor.selected()` for a picker. The returned UTF-8 slice borrows storage until the next edit. Copy it into your own buffer to retain it. The editor leaves clipboard access and shortcut choice to the application. The default runtime uses Ctrl+C to quit.
+
+After validation, focus the first invalid field and call `try self.name.selectBytes(start, end)` with its offending UTF-8 byte range. The user can fix it with the next keystroke. Moving the selection alone cannot clear a rejected edit. [Selection rules](TEXTAREA.md#jump-to-a-search-result-or-a-diagnostic)
 
 For programmatic selection, call `editor.moveTo(start, false)` followed by `editor.moveTo(end, true)`. Both arguments are byte offsets. The editor clamps them to the text and snaps to the glyph boundary on the left. `editor.selection()` returns the ordered half-open byte range. A custom filter can compare `editor.revision` before and after input to detect a replacement even when the byte count stays the same.
 

@@ -334,6 +334,13 @@ export declare class TextArea {
   /** Assignment resets history, selection and the editor's private clipboard. */
   value: string;
   readonly state: TextAreaState;
+  /** Selected text in document order, or an empty string at a caret. */
+  readonly selectedText: string;
+  /** UTF-8 byte offsets, like a search match. Expands to whole glyphs and CRLF in either direction.
+   * A single offset places the caret on the left. Invalid offsets throw without changing selection. */
+  selectBytes(anchor: number, cursor?: number): void;
+  /** Zero-based row and display column, clamped to the document. Pass true to retain the anchor. */
+  moveTo(row: number, column: number, extend?: boolean): void;
   /** Replace the selection or insert at the cursor. Invalid edits throw without changing the text. */
   insert(text: string): void;
   /** Absolute screen pointer coordinates. Pass a complete paste as one event. */

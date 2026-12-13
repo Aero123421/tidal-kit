@@ -55,13 +55,27 @@ export fn tidal_textarea_paste(handle: ?*TextArea, raw: ?[*]const u8, len: u32, 
     return @intFromEnum(h.pasteBytes(bytes, discard) catch return failed);
 }
 
+export fn tidal_textarea_select(handle: ?*TextArea, anchor: u32, cursor: u32) u32 {
+    const h = handle orelse return 0;
+    h.selectBytes(anchor, cursor) catch return 0;
+    return 1;
+}
+
+export fn tidal_textarea_move_to(handle: ?*TextArea, row: u32, column: u32, extend: u32) u32 {
+    const h = handle orelse return 0;
+    if (extend > 1) return 0;
+    h.moveTo(.{ .row = row, .column = column }, extend == 1);
+    return 1;
+}
+
+export fn tidal_textarea_selected(handle: ?*const TextArea, out: ?[*]u8, capacity: u32) u32 {
+    const h = handle orelse return failed;
+    return @import("ffi.zig").copyText(h.selected(), out, capacity);
+}
+
 export fn tidal_textarea_text(handle: ?*const TextArea, out: ?[*]u8, capacity: u32) u32 {
     const h = handle orelse return failed;
-    const bytes = h.text();
-    if (capacity >= bytes.len) if (out) |ptr| {
-        @memcpy(ptr[0..bytes.len], bytes);
-    };
-    return @intCast(bytes.len);
+    return @import("ffi.zig").copyText(h.text(), out, capacity);
 }
 
 export fn tidal_textarea_state(handle: ?*const TextArea, out: ?*[5]u32) u32 {

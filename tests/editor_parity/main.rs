@@ -71,5 +71,13 @@ fn main() -> Result {
         })?;
     }
     draft.insert("Y")?;
+    frame(&mut out, &mut ui, &mut draft, area)?;
+
+    draft.set("a海\r\ne\u{301}\t東京")?;
+    let hit = tidal_kit::find(draft.text()?, "E")?.unwrap();
+    draft.select_bytes(hit.end, hit.start)?;
+    assert_eq!(draft.selected_text()?, "e\u{301}");
+    frame(&mut out, &mut ui, &mut draft, area)?;
+    draft.move_to(0, 2, true)?;
     frame(&mut out, &mut ui, &mut draft, area)
 }

@@ -42,4 +42,12 @@ pub fn main() !void {
     }
     try area.insert("Y");
     try frame(&area, &renderer, narrow);
+
+    try area.set("a海\r\ne\u{301}\t東京");
+    const hit = t.search.Query.init("E").find(area.text()) orelse return error.MissingMatch;
+    try area.selectBytes(hit.end, hit.start);
+    try std.testing.expectEqualStrings("e\u{301}", area.selected());
+    try frame(&area, &renderer, narrow);
+    area.moveTo(.{ .row = 0, .column = 2 }, true);
+    try frame(&area, &renderer, narrow);
 }

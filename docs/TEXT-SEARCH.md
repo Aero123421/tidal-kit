@@ -31,6 +31,24 @@ The portable batch API accepts up to 1,048,576 rows, 64 MiB of labels and 512 by
 
 Refresh the filter on edits or data changes. Retain the ordered result across paints and keyboard navigation. After replacing rows, invalidate previous pointer targets even if the count is unchanged. A press on a stale picker row blocks Enter until a new paint, edit or selection movement. A keyboard-only edit followed by Enter can still accept the first match.
 
+## Select the match
+
+Use both offsets in the original text. A one-byte query like `k` can match the three-byte Kelvin sign `K`. With a decomposed accent, the editor can select more bytes than the search found. Read the selection before replacing if the exact spelling matters. Skip the edit on a miss. If a worker searched an older revision, discard the result or search the current text again.
+
+The [editor guide](TEXTAREA.md#jump-to-a-search-result-or-a-diagnostic) maps byte selections and cell coordinates to each host language. This Python example uses a precomposed character to replace a base letter and its combining accent in one undoable edit.
+
+```python
+from tidal import TextArea, find
+
+with TextArea("海辺\r\nCafe\u0301") as draft:
+    hit = find(draft.text, "E")
+    if hit is not None:
+        draft.select_bytes(*hit)
+        if draft.selected_text == "e\u0301":
+            draft.insert("é")
+    assert draft.text == "海辺\r\nCafé"
+```
+
 ## Try it in a Zig test
 
 ```zig
@@ -47,6 +65,16 @@ test "a Greek query returns the original item index" {
     try std.testing.expectEqualStrings("οδος", picker.query());
     try std.testing.expectEqualSlices(usize, &.{ 1, 2 }, picker.matches[0..picker.count]);
     try std.testing.expectEqual(1, picker.handle(.{ .key = .{ .code = .enter } }).chosen);
+}
+
+test "replace only the bytes found in this revision" {
+    var draft = try ui.TextArea.init(std.testing.allocator, "海K", 64);
+    defer draft.deinit();
+    const hit = ui.search.Query.init("k").find(draft.text()) orelse return error.MissingMatch;
+    try draft.selectBytes(hit.start, hit.end);
+    try std.testing.expectEqualStrings("K", draft.selected());
+    try draft.insert("K");
+    try std.testing.expectEqualStrings("海K", draft.text());
 }
 ```
 

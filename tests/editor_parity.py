@@ -9,9 +9,9 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "tests"), str(ROOT / "bindings/python")]
 from control_clients import compare
-from tidal import Attr, Edit, KeyEvent, MouseEvent, PasteEvent, TextArea, Tidal
+from tidal import Attr, Edit, KeyEvent, MouseEvent, PasteEvent, TextArea, Tidal, find
 
-FRAMES = ("select", "paste", "undo", "redo", "narrow click")
+FRAMES = ("select", "paste", "undo", "redo", "narrow click", "search", "extend by cells")
 RECORDS = [f"{frame} {kind}" for frame in FRAMES for kind in ("state", "document", "snapshot", "ANSI")]
 
 
@@ -58,7 +58,16 @@ def python_client(library):
         yield from frame((0, 4, 2, 4, 4, 6, 1), "abcY\nabcdefghij")
         assert screen.cell_at(8, 1).text == "🚢" and screen.cell_at(7, 2).text == "2"
 
+        editor.text = text = "a海\r\ne\u0301\t東京"
+        start, end = find(text, "E", library=library)
+        editor.select_bytes(end, start)
+        assert editor.selected_text == "e\u0301"
+        yield from frame((1, 0, 2, 6, 9, 2, 2), text)
+        editor.move_to(0, 2, extend=True)
+        assert editor.selected_text == "海\r\ne\u0301"
+        yield from frame((0, 1, 2, 1, 9, 3, 1), text)
+
 
 if __name__ == "__main__":
     compare(ROOT / "tests/editor_parity", python_client, RECORDS)
-    print("PASS Zig, C, Rust, Go, Python, JS and compiled TS: five matching editor states, text and ANSI")
+    print("PASS Zig, C, Rust, Go, Python, JS and compiled TS: seven matching editor states, text and ANSI")

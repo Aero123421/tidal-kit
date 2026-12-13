@@ -184,3 +184,22 @@ test "whole pastes preserve CRLF and undo in one step even after a rejected past
     try testing.expect(try area.undo());
     try testing.expectEqualStrings("a", try area.text(&buf));
 }
+
+test "select search bytes and navigate by display cells without splitting CRLF or wide text" {
+    const area = try t.TextArea.init("a海\r\ne\u{301}", 16);
+    defer area.deinit();
+    var buf: [16]u8 = undefined;
+    try area.selectBytes(7, 6);
+    try testing.expectError(error.InvalidOffset, area.selectBytes(2, 4));
+    try testing.expectError(error.InvalidOffset, area.selectBytes(0, std.math.maxInt(usize)));
+    try testing.expectError(error.BufferTooSmall, area.selected(buf[0..2]));
+    try testing.expectEqualStrings("e\u{301}", try area.selected(&buf));
+    try testing.expectEqual(0, (try area.state()).column);
+    try area.insert("x");
+    try testing.expect(try area.undo());
+    try testing.expectEqualStrings("e\u{301}", try area.selected(&buf));
+    try area.moveTo(0, 2, false);
+    try testing.expectEqual(1, (try area.state()).column);
+    try area.moveTo(std.math.maxInt(usize), std.math.maxInt(usize), true);
+    try testing.expectEqualStrings("海\r\ne\u{301}", try area.selected(&buf));
+}

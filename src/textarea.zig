@@ -47,6 +47,26 @@ pub fn text(self: *const TextArea) []const u8 {
     return self.model.text();
 }
 
+/// Selected UTF-8 borrowed until the next edit.
+pub fn selected(self: *const TextArea) []const u8 {
+    return self.model.selected();
+}
+
+/// Select a range of UTF-8 bytes in either direction. A nonempty range
+/// expands to whole display glyphs and CRLF. Equal offsets set a caret
+/// on the left boundary. Invalid offsets leave even a pending paste intact.
+pub fn selectBytes(self: *TextArea, anchor: usize, cursor: usize) error{InvalidOffset}!void {
+    try self.model.selectBytes(anchor, cursor);
+    self.cancelPaste();
+}
+
+/// Move to a zero-based row and cell column, clamped to the document.
+/// Inside a wide glyph or tab, stop at its left edge.
+pub fn moveTo(self: *TextArea, pos: editor.Position, extend: bool) void {
+    self.model.moveTo(pos, extend);
+    self.cancelPaste();
+}
+
 /// Cursor coordinates are zero-based terminal cells. Selection offsets
 /// form a half-open byte range suitable for slicing text().
 pub fn state(self: *const TextArea) State {
@@ -394,4 +414,38 @@ test "a complete paste displaces a stream, even if rejected" {
     const value = a.text();
     try t.expectEqual(Result.edited, try a.pasteBytes(value[1..], false));
     try t.expectEqualStrings("bc", a.text());
+}
+
+test "search result selection and cell navigation preserve undo, direction and atomic paste" {
+    var area = try init(t.allocator, "a海\r\ne\u{301}\t東京", 64);
+    defer area.deinit();
+    const span = @import("casefold.zig").Query.init("E").find(area.text()).?;
+    try area.selectBytes(span.end, span.start);
+    try t.expectEqualStrings("e\u{301}", area.selected());
+    const reverse = area.state();
+    try t.expectEqual(0, reverse.column);
+    _ = try area.handle(.paste_begin);
+    _ = try area.handle(.{ .paste_byte = '!' });
+    try t.expectError(error.InvalidOffset, area.selectBytes(2, 5));
+    try t.expectEqual(reverse, area.state());
+    try t.expectEqual(Result.edited, try area.handle(.paste_end));
+    try t.expectEqualStrings("a海\r\n!\t東京", area.text());
+    try t.expectEqual(Result.edited, try area.handle(ctrl('z')));
+    try t.expectEqual(reverse, area.state());
+    try t.expectEqualStrings("e\u{301}", area.selected());
+    for (0..2) |i| {
+        _ = try area.handle(.paste_begin);
+        _ = try area.handle(.{ .paste_byte = '!' });
+        if (i == 0) {
+            try area.selectBytes(5, 5);
+            try t.expectEqual(0, area.state().row);
+            try t.expectEqual(3, area.state().column);
+        } else {
+            area.moveTo(.{ .row = 1, .column = 3 }, true);
+            try t.expectEqualStrings("\r\ne\u{301}", area.selected());
+        }
+        try t.expectEqual(Result.rejected, try area.handle(.paste_end));
+    }
+    try t.expectEqual(Result.edited, try area.handle(ctrl('y')));
+    try t.expectEqualStrings("a海\r\n!\t東京", area.text());
 }

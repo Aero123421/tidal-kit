@@ -65,4 +65,18 @@ func main() {
 	must(editor.Handle(ui.Event{Kind: ui.Mouse, Button: ui.MouseLeft, Action: ui.Release, X: 2, Y: 1}))
 	check(editor.Insert("Y"))
 	frame()
+
+	check(editor.Set("a海\r\ne\u0301\t東京"))
+	start, end, found, err := ui.Find(must(editor.Text()), "E")
+	check(err)
+	if !found {
+		panic("expected a folded match")
+	}
+	check(editor.SelectBytes(end, start))
+	if must(editor.SelectedText()) != "e\u0301" {
+		panic("split combining mark")
+	}
+	frame()
+	check(editor.MoveTo(0, 2, true))
+	frame()
 }

@@ -338,6 +338,17 @@ tidal_textarea *tidal_textarea_create(const uint8_t *text, uint32_t length, uint
 void tidal_textarea_destroy(tidal_textarea *editor);
 uint32_t tidal_textarea_set(tidal_textarea *editor, const uint8_t *text, uint32_t length);
 uint32_t tidal_textarea_insert(tidal_textarea *editor, const uint8_t *text, uint32_t length);
+/* Select a half-open range by UTF-8 byte offsets, in either direction.
+ * The cursor follows the second offset. Nonempty ranges expand to whole
+ * display glyphs and CRLF. Equal offsets place the caret on the left
+ * boundary. Return 0 without changes for offsets beyond the text or inside
+ * a UTF-8 scalar. Move_to takes a zero-based row and cell column, clamped
+ * to the document. Set extend=1 to keep the anchor or 0 to clear it.
+ * Both return 1 on success and cancel any drag or unfinished paste.
+ * Selected uses the same buffer convention as text. */
+uint32_t tidal_textarea_select(tidal_textarea *editor, uint32_t anchor, uint32_t cursor);
+uint32_t tidal_textarea_move_to(tidal_textarea *editor, uint32_t row, uint32_t column, uint32_t extend);
+uint32_t tidal_textarea_selected(const tidal_textarea *editor, uint8_t *out, uint32_t capacity);
 /* Submit one complete paste. Bare CR becomes LF. Pass truncated=1 to
  * discard the entire input without reading text. Returns tidal_edit_event
  * or UINT32_MAX on API errors. Do not also send the same paste as events. */
@@ -557,6 +568,11 @@ tidal_field *tidal_field_create(const uint8_t *text, uint32_t length, uint32_t m
 void tidal_field_destroy(tidal_field *field);
 uint32_t tidal_field_set(tidal_field *field, const uint8_t *text, uint32_t length);
 uint32_t tidal_field_insert(tidal_field *field, const uint8_t *bytes, uint32_t length);
+/* Same offset and buffer rules as textarea_select and textarea_selected.
+ * Moving the caret does not clear a rejection. Interrupting a pending paste
+ * with a successful selection rejects that paste. */
+uint32_t tidal_field_select(tidal_field *field, uint32_t anchor, uint32_t cursor);
+uint32_t tidal_field_selected(const tidal_field *field, uint8_t *out, uint32_t capacity);
 uint32_t tidal_field_text(const tidal_field *field, uint8_t *out, uint32_t capacity);
 uint32_t tidal_field_state(const tidal_field *field, uint32_t out[4]);
 uint32_t tidal_field_event(tidal_field *field, const uint32_t words[6]);

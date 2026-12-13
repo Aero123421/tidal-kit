@@ -39,6 +39,15 @@ export async function run(wasm = new Uint8Array()) {
   editor.handle({ ...mouse, type: "mouse", kind: "release", button: "left" });
   editor.insert("Y");
   result.push(...frame());
+
+  editor.value = "a海\r\ne\u0301\t東京";
+  const hit = screen.find(editor.value, "E");
+  if (!hit) throw new Error("Expected a folded match");
+  editor.selectBytes(hit.end, hit.start);
+  if (editor.selectedText !== "e\u0301") throw new Error("Split combining mark");
+  result.push(...frame());
+  editor.moveTo(0, 2, true);
+  result.push(...frame());
   screen.destroy();
   return result;
 }

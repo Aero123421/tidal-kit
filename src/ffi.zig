@@ -57,6 +57,15 @@ fn rgb(value: u32) u32 {
     return value & 0xffffff;
 }
 
+/// Return the byte count even for a size query or a short destination.
+/// No partial copy, trailing NUL or allocation at the language boundary.
+pub fn copyText(bytes: []const u8, out: ?[*]u8, capacity: u32) u32 {
+    if (capacity >= bytes.len) if (out) |ptr| {
+        @memcpy(ptr[0..bytes.len], bytes);
+    };
+    return @intCast(bytes.len);
+}
+
 pub fn style(fg: u32, bg: u32, attrs: u32) core.Style {
     return .{ .fg = rgb(fg), .bg = rgb(bg), .attrs = @bitCast(@as(u8, @intCast(attrs & 63))) };
 }

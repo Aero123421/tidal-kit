@@ -4,6 +4,7 @@
 #endif
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <tidal_app.h>
 
 #define CHECK(expr) do { if (!(expr)) { \
@@ -72,6 +73,18 @@ int main(void) {
     CHECK(tidal_textarea_draw(editor, ui, &small, 1, NULL));
     CHECK(event(editor, TIDAL_MOUSE, TIDAL_MOUSE_LEFT, TIDAL_MOUSE_RELEASE, 0, 2, 1) == TIDAL_EDIT_MOVED);
     CHECK(tidal_textarea_insert(editor, insert, sizeof insert - 1));
+    frame(editor, ui, &small);
+
+    const uint8_t draft[] = "a海\r\ne\xcc\x81\t東京", query[] = "E";
+    uint32_t span[2];
+    uint8_t selected[3];
+    CHECK(tidal_textarea_set(editor, draft, sizeof draft - 1));
+    CHECK(tidal_find(draft, sizeof draft - 1, query, sizeof query - 1, span) == 1);
+    CHECK(tidal_textarea_select(editor, span[1], span[0]));
+    CHECK(tidal_textarea_selected(editor, selected, sizeof selected) == sizeof selected);
+    CHECK(!memcmp(selected, "e\xcc\x81", sizeof selected));
+    frame(editor, ui, &small);
+    CHECK(tidal_textarea_move_to(editor, 0, 2, 1));
     frame(editor, ui, &small);
     tidal_textarea_destroy(editor);
     tidal_destroy(ui);

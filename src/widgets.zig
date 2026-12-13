@@ -525,6 +525,15 @@ pub const Editor = struct {
         return self.text()[range.start..range.end];
     }
 
+    /// Select a range of UTF-8 bytes in either direction, expanding to
+    /// whole display glyphs. Equal offsets set a left-biased caret.
+    pub fn selectBytes(self: *Editor, anchor: usize, cursor: usize) error{InvalidOffset}!void {
+        const sel = try motion.selection(self.text(), anchor, cursor);
+        self.anchor = if (sel.anchor == sel.cursor) null else sel.anchor;
+        self.cursor = sel.cursor;
+        self.first = @min(self.first, sel.cursor);
+    }
+
     /// Move to a byte offset, snapping left to a full glyph. Set extend to
     /// keep the original anchor while moving either end of a selection.
     pub fn moveTo(self: *Editor, offset: usize, extend: bool) void {

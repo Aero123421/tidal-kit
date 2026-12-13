@@ -1714,10 +1714,15 @@ def _widget_api(lib, kind):
     api = SimpleNamespace()
     u, p, b = C.c_uint32, C.c_void_p, C.c_char_p
 
-    def bind(name, result, *args):
+    def bind(name, result, *args, optional=False):
         try:
             fn = getattr(lib, f"tidal_{kind}_{name}")
         except AttributeError as err:
+            if optional:
+                def missing(*_args):
+                    raise NotImplementedError(f"Rebuild Tidal for {kind}.{name}")
+                setattr(api, name, missing)
+                return
             raise RuntimeError(f"Rebuild Tidal for {kind}") from err
         fn.argtypes, fn.restype = args, result
         setattr(api, name, fn)
@@ -1760,7 +1765,10 @@ def _widget_api(lib, kind):
         bind("create", p, b, u, u)
         bind("set", u, p, b, u)
         bind("insert", u, p, b, u)
+        bind("select", u, p, u, u, optional=True)
+        bind("selected", u, p, p, u, optional=True)
         if kind == "textarea":
+            bind("move_to", u, p, u, u, u, optional=True)
             bind("paste", u, p, b, u, u)
         bind("text", u, p, p, u)
         bind("state", u, p, p)
@@ -2108,7 +2116,25 @@ class FieldState:
     rejected: bool
 
 
-class Field(_Widget):
+class _Editable(_Widget):
+    @property
+    def selected_text(self) -> str:
+        """The selection in document order, or an empty string at a caret."""
+        return self._read(self._api.selected)
+
+    def select_bytes(self, anchor: int, cursor: Optional[int] = None) -> None:
+        """Select UTF-8 bytes in either direction, expanding to whole glyphs.
+
+        One offset sets a left-biased caret. A byte inside a code point
+        or beyond the text raises ValueError without moving the cursor.
+        """
+        start = _uint(anchor, _MAX)
+        end = start if cursor is None else _uint(cursor, _MAX)
+        if not self._api.select(self._ctx, start, end):
+            raise ValueError("Expected UTF-8 byte offsets on code point boundaries")
+
+
+class Field(_Editable):
     """Single-line input with selection and atomic pasted edits."""
 
     def __init__(self, text="", *, max_bytes=512, library=None):
@@ -2179,7 +2205,7 @@ class TextAreaState:
     selection_end: int
 
 
-class TextArea(_Widget):
+class TextArea(_Editable):
     """Bounded multiline editor with selection, undo and a private clipboard."""
 
     def __init__(self, text="", *, max_bytes=65536, library=None):
@@ -2204,6 +2230,15 @@ class TextArea(_Widget):
         if not self._api.state(self._ctx, words):
             raise RuntimeError("Cannot read editor state")
         return TextAreaState(*words)
+
+    def move_to(self, row: int, column: int, *, extend: bool = False) -> None:
+        """Move to a zero-based row and cell column, clamped to the document."""
+        if type(row) is not int or type(column) is not int:
+            raise TypeError("Expected an integer row and cell column")
+        if row < 0 or column < 0:
+            raise ValueError("Expected nonnegative row and cell column")
+        if not self._api.move_to(self._ctx, min(row, 0xFFFFFFFF), min(column, 0xFFFFFFFF), _flag(extend)):
+            raise RuntimeError("Cannot move text area cursor")
 
     def insert(self, value):
         """Replace the selection as one undoable operation."""

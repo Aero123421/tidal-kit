@@ -217,3 +217,59 @@ test("invalid options, closed or foreign screens and partial older binaries are 
   assert.throws(() => old.textArea(), /matching/);
   assert.equal(old.measure("海"), 2);
 });
+
+test("older editors still accept input without the optional cursor operations", async t => {
+  const instantiate = WebAssembly.instantiate;
+  t.mock.method(WebAssembly, "instantiate", async (...args) => {
+    const { exports: api } = await instantiate(...args);
+    return { exports: { ...api, tidal_textarea_select: undefined, tidal_textarea_selected: undefined,
+      tidal_textarea_move_to: undefined } };
+  });
+  const ui = await screen(t);
+  const area = ui.textArea({ value: "old" });
+  area.insert("!");
+  assert.throws(() => area.selectedText, /matching/);
+  assert.throws(() => area.selectBytes(1), /matching/);
+  assert.throws(() => area.moveTo(0, 1), /matching/);
+  assert.equal(area.value, "old!");
+});
+
+test("select a search result by UTF-8 bytes, extend in display cells and undo a replacement", async t => {
+  const ui = await screen(t, 5, 1);
+  const area = ui.textArea({ value: "a海\r\ne\u0301\t東京" });
+  const match = ui.find(area.value, "E");
+  assert.deepEqual(match, { start: 6, end: 7 });
+  area.selectBytes(match.end, match.start);
+  assert.equal(area.selectedText, "e\u0301");
+  const reverse = area.state;
+  assert.deepEqual(reverse, { row: 1, column: 0, lineCount: 2, selectionStart: 6, selectionEnd: 9 });
+  for (const n of [2, 3, 8, -1, 17, 2 ** 32, Number.NaN, true, 0.2]) {
+    assert.throws(() => area.selectBytes(n), RangeError);
+    assert.throws(() => area.selectBytes(0, n), RangeError);
+  }
+  assert.throws(() => area.moveTo(0, 1, 1), TypeError);
+  assert.throws(() => area.moveTo(-1, 0), RangeError);
+  assert.throws(() => area.moveTo(0, Number.MAX_VALUE), RangeError);
+  assert.deepEqual(area.state, reverse);
+  area.insert("E");
+  assert.equal(area.value, "a海\r\nE\t東京");
+  assert.equal(area.handle(ctrl("z")), "edited");
+  assert.deepEqual(area.state, reverse);
+  area.selectBytes(5);
+  assert.equal(area.selectedText, "");
+  assert.equal(area.state.column, 3);
+  area.moveTo(1, 3, true);
+  assert.equal(area.selectedText, "\r\ne\u0301");
+  area.moveTo(0, 2);
+  area.draw(ui);
+  assert.deepEqual(ui.textCursor, { x: 1, y: 0 });
+  area.moveTo(2 ** 40, 2 ** 40, true);
+  assert.equal(area.selectedText, "海\r\ne\u0301\t東京");
+  area.draw(ui);
+  assert.equal(area.state.column, 8);
+  assert.equal(area.handle(ctrl("y")), "edited");
+  area.destroy();
+  assert.throws(() => area.selectedText, /closed/);
+  assert.throws(() => area.moveTo(0, 0), /closed/);
+  assert.throws(() => area.selectBytes(0), /closed/);
+});

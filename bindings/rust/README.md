@@ -131,6 +131,8 @@ fn main() -> Result<()> {
 
 An empty, complete paste returns `Ignored`. Truncated input, invalid UTF-8, disallowed control characters and oversized edits return `Rejected` and preserve the draft and selection. For bracketed terminal paste, forward `PasteBegin`, every `PasteByte` and `PasteEnd` to `handle` once. Calling `paste` cancels any unfinished stream.
 
+If a resize or dialog moves focus mid-paste, `FocusRouter` consumes the remaining bytes. A retained editor may still hold the prefix. Send `Event::Focus(false)` and then `Event::PasteEnd` directly to that original control to discard the unfinished edit.
+
 When your terminal reports the modifiers, `Field`, `Picker` and `TextArea` support Ctrl or Alt with Left/Right to move by word. Add Shift to select. Ctrl or Alt with Backspace/Delete removes the selection or deletes to the previous/next word boundary. Underscores stay in identifiers. Unicode spaces separate words.
 
 ## Select a search result and replace it

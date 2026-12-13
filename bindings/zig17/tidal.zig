@@ -383,6 +383,20 @@ pub const TextArea = struct {
         if (c.tidal_textarea_insert(self.handle, value.ptr, @intCast(value.len)) != 1) return error.TextAreaInsertFailed;
     }
 
+    /// Half-open UTF-8 byte offsets in either direction. A single caret
+    /// snaps left. A selection expands to whole display glyphs and CRLF.
+    pub fn selectBytes(self: TextArea, anchor: usize, cursor: usize) !void {
+        if (anchor > self.max_bytes or cursor > self.max_bytes) return error.InvalidOffset;
+        if (c.tidal_textarea_select(self.handle, @intCast(anchor), @intCast(cursor)) != 1) return error.InvalidOffset;
+    }
+
+    /// Zero-based row and cell column. Values past the end clamp.
+    pub fn moveTo(self: TextArea, row: usize, column: usize, extend: bool) !void {
+        const max = std.math.maxInt(u32);
+        if (c.tidal_textarea_move_to(self.handle, @intCast(@min(row, max)), @intCast(@min(column, max)), @intFromBool(extend)) != 1)
+            return error.TextAreaMoveFailed;
+    }
+
     pub fn textLen(self: TextArea) !usize {
         const n = c.tidal_textarea_text(self.handle, null, 0);
         if (n > self.max_bytes) return error.TextAreaReadFailed;
@@ -391,7 +405,16 @@ pub const TextArea = struct {
 
     /// Copy without a terminator. A short buffer stays untouched.
     pub fn text(self: TextArea, buf: []u8) ![]const u8 {
-        const n = c.tidal_textarea_text(self.handle, buf.ptr, @intCast(@min(buf.len, self.max_bytes)));
+        return self.read(buf, c.tidal_textarea_text);
+    }
+
+    /// Copy only the selected bytes in document order.
+    pub fn selected(self: TextArea, buf: []u8) ![]const u8 {
+        return self.read(buf, c.tidal_textarea_selected);
+    }
+
+    fn read(self: TextArea, buf: []u8, comptime get: anytype) ![]const u8 {
+        const n = get(self.handle, buf.ptr, @intCast(@min(buf.len, self.max_bytes)));
         if (n > self.max_bytes) return error.TextAreaReadFailed;
         if (n > buf.len) return error.BufferTooSmall;
         return buf[0..n];

@@ -30,6 +30,20 @@ pub fn value(self: *const Field) []const u8 {
     return self.editor.text();
 }
 
+/// Selected UTF-8 borrowed until the next edit.
+pub fn selected(self: *const Field) []const u8 {
+    return self.editor.selected();
+}
+
+/// Select UTF-8 bytes, expanding outwards to display glyphs. An empty
+/// range places the cursor on the left boundary. Moving the cursor
+/// interrupts an unfinished paste and never clears a rejection.
+pub fn selectBytes(self: *Field, anchor: usize, cursor: usize) error{InvalidOffset}!void {
+    try self.editor.selectBytes(anchor, cursor);
+    self.cancelDrag();
+    self.cancelPaste();
+}
+
 /// Borrow the value Enter would submit right now, including an empty
 /// string. A pending paste or unresolved rejection returns null. Checking
 /// does not interrupt a paste or clear an error. Apply app rules separately.
@@ -403,4 +417,24 @@ test "single line word edits work with reported modifiers and keep host shortcut
         try t.expectEqual(Result.ignored, f.handle(.{ .key = .{ .code = .char, .cp = 'w', .mods = mods } }));
         try t.expectEqual(Result.ignored, f.handle(.{ .key = .{ .code = .enter, .mods = mods } }));
     }
+}
+
+test "host selection validates before cancelling and cannot accept stale text" {
+    var buf: [32]u8 = undefined;
+    var f = init(&buf);
+    try t.expect(f.set("海e\u{301}"));
+    _ = f.handle(.paste_begin);
+    _ = f.handle(.{ .paste_byte = '!' });
+    try t.expectError(error.InvalidOffset, f.selectBytes(3, 2));
+    try t.expect(f.paste.active);
+    try f.selectBytes(4, 3);
+    try t.expect(!f.paste.active and f.rejected and f.submission() == null);
+    try t.expectEqual(Result.rejected, f.handle(.paste_end));
+    try t.expectEqualStrings("e\u{301}", f.selected());
+    try f.selectBytes(4, 4);
+    try t.expectEqual(3, f.editor.cursor);
+    try t.expect(f.submission() == null);
+    try f.selectBytes(3, 4);
+    try t.expectEqual(Result.edited, f.insert("岸"));
+    try t.expectEqualStrings("海岸", f.submission().?);
 }

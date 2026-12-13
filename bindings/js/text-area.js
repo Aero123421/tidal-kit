@@ -76,17 +76,39 @@ export class TextArea {
       selectionStart: view.getUint32(12, true), selectionEnd: view.getUint32(16, true) };
   }
 
-  get value() {
+  #read(op) {
     const { wasm, scratch } = this.#open();
-    const n = wasm.tidal_textarea_text(this.#ptr, 0, 0) >>> 0;
+    if (!wasm[op]) throw new Error("Reading selected text requires a matching tidal.wasm");
+    const n = wasm[op](this.#ptr, 0, 0) >>> 0;
     if (n > this.#limit) throw new Error("Invalid TextArea length");
     if (!n) return "";
     const ptr = scratch(Math.ceil(n / 4));
-    if (wasm.tidal_textarea_text(this.#ptr, ptr, n) !== n) throw new Error("Cannot read TextArea value");
+    if (wasm[op](this.#ptr, ptr, n) !== n) throw new Error("Cannot read TextArea value");
     return areaDecoder.decode(new Uint8Array(wasm.memory.buffer, ptr, n));
   }
+  get value() { return this.#read("tidal_textarea_text"); }
+  get selectedText() { return this.#read("tidal_textarea_selected"); }
   set value(text) { this.#change("tidal_textarea_set", text); }
   insert(text) { this.#change("tidal_textarea_insert", text); }
+
+  selectBytes(anchor, cursor = anchor) {
+    const { wasm } = this.#open();
+    if (!wasm.tidal_textarea_select) throw new Error("selectBytes requires a matching tidal.wasm");
+    if (!Number.isInteger(anchor) || anchor < 0 || anchor > this.#limit ||
+        !Number.isInteger(cursor) || cursor < 0 || cursor > this.#limit ||
+        !wasm.tidal_textarea_select(this.#ptr, anchor, cursor))
+      throw new RangeError("Expected UTF-8 byte offsets on code point boundaries");
+  }
+
+  moveTo(row, column, extend = false) {
+    const { wasm } = this.#open();
+    if (!wasm.tidal_textarea_move_to) throw new Error("moveTo requires a matching tidal.wasm");
+    if (typeof extend !== "boolean") throw new TypeError("Expected boolean extend");
+    if (!Number.isSafeInteger(row) || row < 0 || !Number.isSafeInteger(column) || column < 0)
+      throw new RangeError("Expected nonnegative row and cell column");
+    if (!wasm.tidal_textarea_move_to(this.#ptr, Math.min(row, 0xffffffff), Math.min(column, 0xffffffff), Number(extend)))
+      throw new Error("Cannot move TextArea cursor");
+  }
 
   #change(op, text) {
     const owner = this.#open();
