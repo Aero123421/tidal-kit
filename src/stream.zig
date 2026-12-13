@@ -11,8 +11,8 @@ pub const supports_pipe = builtin.os.tag == .linux or builtin.os.tag == .macos;
 
 /// One-shot worker. The owner calls start, drain, cancel and deinit from
 /// one thread. The callback alone uses Sender. Messages are shallow copies;
-/// prefer inline data. If values own resources, cancel and drain through
-/// done before deinit, releasing every delivered value.
+/// prefer inline data. If values own resources, release every delivered
+/// value and use deinitWith to dispose of any remaining messages.
 pub fn Worker(comptime T: type, comptime capacity: usize) type {
     return struct {
         const Self = @This();
@@ -168,7 +168,54 @@ pub fn Worker(comptime T: type, comptime capacity: usize) type {
                 self.wake = null;
             };
         }
+
+        /// Cancel and join like deinit, then dispose of each message that
+        /// the producer successfully sent but the consumer never drained.
+        /// The disposer runs on the caller's thread without the queue lock.
+        /// A failed send is always the producer's responsibility.
+        pub fn deinitWith(self: *Self, context: anytype, comptime dispose: fn (@TypeOf(context), T) void) void {
+            self.deinit();
+            while (self.sender.inbox.tryReceive() catch null) |message| {
+                dispose(context, message);
+            }
+        }
     };
+}
+
+test "owned messages are released exactly once on cancellation and early return" {
+    if (builtin.single_threaded) return error.SkipZigTest;
+    const t = std.testing;
+    const Job = Worker(*u8, 2);
+    const Owner = struct {
+        full: std.Thread.ResetEvent = .{},
+        dropped: u8 = 0,
+
+        fn run(self: *@This(), sender: *Job.Sender) !void {
+            for (0..4) |i| {
+                const value = try t.allocator.create(u8);
+                errdefer t.allocator.destroy(value);
+                value.* = @intCast(i);
+                if (i == 2) self.full.set();
+                try sender.send(value);
+            }
+        }
+        fn drop(self: *@This(), value: *u8) void {
+            self.dropped |= @as(u8, 1) << @intCast(value.*);
+            t.allocator.destroy(value);
+        }
+    };
+    var owner = Owner{};
+    var job = Job{};
+    try job.start(&owner, Owner.run);
+    defer job.deinitWith(&owner, Owner.drop);
+    try owner.full.timedWait(5 * std.time.ns_per_s);
+    job.cancel();
+    var batch: [1]*u8 = undefined;
+    try t.expectEqual(1, job.drain(&batch).count);
+    try t.expectEqual(0, batch[0].*);
+    t.allocator.destroy(batch[0]);
+    job.deinitWith(&owner, Owner.drop);
+    try t.expectEqual(2, owner.dropped);
 }
 
 test "a full queue cancels without losing its buffered value" {

@@ -193,6 +193,28 @@ pub const Picker = struct {
     /// Share the picker with other focusable controls. Keep the selection
     /// visible when another control owns the keyboard.
     pub fn drawFocused(self: *Picker, c: core.Canvas, theme: widgets.Theme, focused: bool) void {
+        self.drawRows(c, theme, focused, {}, drawLabel);
+    }
+
+    pub const Row = struct {
+        /// Original source index, independent of sorting or filtering.
+        index: usize,
+        /// Empty for an externally supplied match without a label.
+        label: []const u8,
+        selected: bool,
+        style: core.Style,
+    };
+
+    fn drawLabel(_: void, row: core.Canvas, item: Row) void {
+        const pad: usize = if (row.w >= 4) 2 else 0;
+        if (item.selected and pad > 0) row.put(0, 0, '>', item.style);
+        widgets.label(row.view(.{ .x = pad, .w = row.w - pad, .h = 1 }), item.label, .left, item.style);
+    }
+
+    /// Keep the built-in query, selection, scroll and hit testing, and
+    /// paint your own one-line rows. Each row is already clipped and
+    /// cleared to item.style. Draw a visible selection cue in mono too.
+    pub fn drawRows(self: *Picker, c: core.Canvas, theme: widgets.Theme, focused: bool, ctx: anytype, comptime paint: fn (@TypeOf(ctx), core.Canvas, Row) void) void {
         c.clear(theme.normal());
         if (self.rejected) {
             const warning = c.view(.{ .w = c.w, .h = 1 });
@@ -211,17 +233,17 @@ pub const Picker = struct {
             return;
         }
         const first = self.selection.first;
-        const pad: usize = if (width >= 4) 2 else 0;
         for (self.matches[first..][0..@min(self.count - first, list.h)], 0..) |index, y| {
-            if (index >= self.labels.len) continue;
             const row = list.view(.{ .y = y, .w = width, .h = 1 });
             const active = first + y == self.selection.index;
             const style = if (active) theme.selectionStyle(focused) else theme.normal();
-            if (active) {
-                row.clear(style);
-                if (pad > 0) row.put(0, 0, '>', style);
-            }
-            widgets.label(row.view(.{ .x = pad, .w = width - pad, .h = 1 }), self.labels[index], .left, style);
+            if (active) row.clear(style);
+            paint(ctx, row, .{
+                .index = index,
+                .label = if (index < self.labels.len) self.labels[index] else "",
+                .selected = active,
+                .style = style,
+            });
         }
         if (scroll) widgets.scrollbar(list, self.count, first, theme);
     }
@@ -382,4 +404,38 @@ test "custom picker delegates rows and resets the host's matches after edits" {
     p.draw(grid.canvas(), .{});
     try std.testing.expect(feedPaste(&p, "π") == .changed);
     try std.testing.expect(p.selected() == null and p.count == 0);
+}
+
+test "custom rows retain filtering, original indices and clipped click targets" {
+    const t = std.testing;
+    const Counter = struct {
+        calls: usize = 0,
+        last: usize = 0,
+        fn paint(self: *@This(), c: core.Canvas, item: Picker.Row) void {
+            self.calls += 1;
+            self.last = item.index;
+            _ = c.print(0, 0, "{d}{s}{s}", .{ item.index, if (item.selected) @as([]const u8, ">") else " ", item.label }, item.style);
+        }
+    };
+    var grid = try core.Grid.init(t.allocator, 15, 5);
+    defer grid.deinit();
+    const c = grid.canvas().view(.{ .x = 2, .y = 1, .w = 8, .h = 3 });
+    var storage = Picker.Storage(4, 32){};
+    var p = try storage.init(&.{ "one", "中文", "test", "two" });
+    var count = Counter{};
+    p.drawRows(c, .{}, true, &count, Counter.paint);
+    try t.expectEqual(2, count.calls);
+    try t.expectEqual('0', c.get(0, 1).cp);
+    try t.expect(p.handle(.{ .key = .{ .code = .char, .cp = 't' } }) == .changed);
+    const click = input.Event{ .mouse = .{ .x = 3, .y = 3, .button = .left, .kind = .press } };
+    try t.expect(p.handle(click) == .ignored);
+    p.drawRows(c, .{}, true, &count, Counter.paint);
+    try t.expectEqual(4, count.calls);
+    try t.expectEqual(3, count.last);
+    try t.expectEqual('2', c.get(0, 1).cp);
+    try t.expect(p.handle(click) == .changed and p.selected() == 3);
+    p.drawRows(c, .{}, false, &count, Counter.paint);
+    try t.expectEqual('>', c.get(1, 2).cp);
+    try t.expect(c.get(1, 2).style.attrs.underline);
+    try t.expectEqual(' ', grid.canvas().get(10, 2).cp);
 }

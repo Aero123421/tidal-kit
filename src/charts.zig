@@ -108,11 +108,24 @@ fn identity(bar: Bar) Bar {
 /// Draw a slice of application records without allocating an intermediate
 /// bar array. The reader must return the same sample on both passes.
 pub fn divergingBarsFrom(c: Canvas, bars: anytype, opts: Options, comptime read: fn (@TypeOf(bars[0])) Bar) Plot {
+    const Reader = struct {
+        fn sum(values: @TypeOf(bars), indices: Range) Bar {
+            return aggregate(values, indices, read);
+        }
+    };
+    return divergingRanges(c, bars.len, opts, bars, Reader.sum);
+}
+
+/// Query an index once per visible column on each of two passes.
+/// Return the combined magnitudes over [first, end). A caller with prefix
+/// totals can plot millions of records in time proportional to the width.
+/// The range reported by Plot.at is exactly the one supplied here.
+pub fn divergingRanges(c: Canvas, count: usize, opts: Options, ctx: anytype, comptime read: fn (@TypeOf(ctx), Range) Bar) Plot {
     c.clear(opts.theme.normal());
-    var plot = Plot.init(.{ .x = c.ox, .y = c.oy, .w = c.w, .h = c.h }, bars.len);
+    var plot = Plot.init(.{ .x = c.ox, .y = c.oy, .w = c.w, .h = c.h }, count);
     if (plot.columns == 0) return plot;
     for (0..plot.columns) |i| {
-        const sample = aggregate(bars, plot.range(i), read);
+        const sample = read(ctx, plot.range(i));
         plot.peak_up = @max(plot.peak_up, sample.up);
         plot.peak_down = @max(plot.peak_down, sample.down);
     }
@@ -130,7 +143,7 @@ pub fn divergingBarsFrom(c: Canvas, bars: anytype, opts: Options, comptime read:
     c.fill(.{ .y = axis, .w = c.w, .h = 1 }, '─', .{ .fg = t.edge, .bg = t.bg });
     for (0..plot.columns) |i| {
         const indices = plot.range(i);
-        const bar = aggregate(bars, indices, read);
+        const bar = read(ctx, indices);
         const b = plot.band(indices.first).?;
         const x = b.x - c.ox;
         const w = b.w - @intFromBool(b.w >= 3);
@@ -255,4 +268,34 @@ test "shared scale, saturation, binary-only data and full block directions" {
     for (1..10) |y| try t.expectEqual('█', c.get(0, y).cp);
     try t.expectEqual(0, divergingBars(c, &.{}, opts).columns);
     try t.expectEqual(4, divergingBars(c, &.{.{}}, opts).axis);
+}
+
+test "a range source reads two summaries per column regardless of record count" {
+    const Reader = struct {
+        ranges: [26]Range = undefined,
+        calls: usize = 0,
+        fn read(self: *@This(), items: Range) Bar {
+            self.ranges[self.calls] = items;
+            self.calls += 1;
+            return .{ .up = items.end - items.first, .down = @intFromBool(items.first == 0) };
+        }
+    };
+    const t = std.testing;
+    var grid = try core.Grid.init(t.allocator, 20, 8);
+    defer grid.deinit();
+    var reader = Reader{};
+    const c = grid.canvas().view(.{ .x = 1, .y = 2, .w = 13, .h = 5 });
+    const plot = divergingRanges(c, std.math.maxInt(usize), .{}, &reader, Reader.read);
+    try t.expectEqual(26, reader.calls);
+    var first: usize = 0;
+    for (0..13) |i| {
+        const bucket = plot.at(i + 1, plot.axis).?;
+        try t.expectEqual(bucket, reader.ranges[i]);
+        try t.expectEqual(bucket, reader.ranges[i + 13]);
+        try t.expectEqual(first, bucket.first);
+        first = bucket.end;
+    }
+    try t.expectEqual(std.math.maxInt(usize), first);
+    _ = divergingRanges(c, 0, .{}, &reader, Reader.read);
+    try t.expectEqual(26, reader.calls);
 }
