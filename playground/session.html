@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-SCRIPT_DIGEST' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
-<title>Tidal Session — 双鯉</title>
+<title data-en="Tidal Session — Twin Koi">Tidal Session — 双鯉</title>
 <style>
 *{box-sizing:border-box}
 :root{--paper:#f8f7f2;--ink:#232824;--muted:#60655f;--line:#c8c9c0;--accent:#a43a1f;--mat:#e6e5dd;--pad:clamp(16px,2.8vw,54px)}
@@ -64,30 +64,44 @@ footer{height:auto;min-height:48px}.metric{font-size:11px}#message{font-size:12p
 #stage img{top:3%;height:94%}.reader .bar{padding-right:7px}
 }
 @media(max-width:420px){.controls button{font-size:12px}button{padding-inline:6px}.brand{gap:0}.wordmark{font-size:21px}footer #message{max-width:210px}header{padding-inline:12px}.search svg{display:none}.reader .group button{padding-inline:6px}}
+#language{font-size:13px;color:var(--muted)}
+@media(max-width:490px){
+  header{height:auto;min-height:92px;flex-wrap:wrap;padding-block:6px;position:relative}
+  .tag{display:inline;font-size:12px;margin-left:10px;padding-left:10px}
+  #language{position:absolute;right:var(--pad);top:6px}
+  .controls{width:100%;justify-content:space-between;gap:4px}
+  #play{min-width:98px}
+  body.zoom .proof{height:calc(100svh - 92px)}
+}
+@media(max-width:380px){
+  .proof .bar button{padding-inline:5px}
+  .reader .bar,.bottom{padding-inline:7px}.reader .group button{padding-inline:5px}
+  .search{font-size:12px}.bottom{gap:6px}#position{font-size:10px}
+}
 </style>
 </head>
 <body>
 <header>
  <div class="brand"><span class="wordmark"><svg class="logo" aria-hidden="true" viewBox="0 0 32 32"><circle cx="21.5" cy="10.5" r="9.5" fill="#da4524"/><path fill="currentColor" d="M1 11h20v3H1zm0 5h15v3H1zm0 5h18v3H1zm0 5h23v3H1z"/></svg>Tidal</span><span class="tag">Session</span><span class="version">vKIT_VERSION</span></div>
- <div class="controls"><button id="theme">ダーク</button><button id="reset">初期表示</button><button id="play">▶ 再生</button></div>
+ <div class="controls"><button id="language" type="button">English</button><button id="theme">ダーク</button><button id="reset" data-en="Reset">初期表示</button><button id="play">再生</button></div>
 </header>
 <main>
- <section class="reader" aria-label="作業記録">
+ <section class="reader" aria-label="作業記録" data-en-aria-label="Activity log">
   <div class="bar">
-   <label class="search"><svg width="19" height="19" viewBox="0 0 20 20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="8" cy="8" r="6"/><path d="m12 12 6 6"/></svg><input type="search" placeholder="ログを検索" aria-label="ログを検索" maxlength="200"></label>
-   <div class="group"><button id="prev" aria-label="前の記録">↑</button><button id="next" aria-label="次の記録">↓</button><button id="fold">折りたたむ</button><button id="end">末尾</button></div>
+   <label class="search"><svg width="19" height="19" viewBox="0 0 20 20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="8" cy="8" r="6"/><path d="m12 12 6 6"/></svg><input type="search" placeholder="ログを検索" data-en-placeholder="Search log" aria-label="ログを検索" data-en-aria-label="Search log" maxlength="200"></label>
+   <div class="group"><button id="prev" aria-label="前の記録" data-en-aria-label="Previous entry">↑</button><button id="next" aria-label="次の記録" data-en-aria-label="Next entry">↓</button><button id="fold">折りたたむ</button><button id="end" data-en="Follow">末尾</button></div>
   </div>
-  <div id="session"><canvas tabindex="0" role="img" aria-label="Zig で描画した会話と差分。上下キーで選択し、Enter で開閉します。"></canvas></div>
+  <div id="session"><canvas tabindex="0" role="img" aria-label="Zig で描画した会話と差分。上下キーで選択し、Enter で開閉します。" data-en-aria-label="Conversation and code changes. Use the up and down arrows to select an entry and Enter to expand or collapse it."></canvas></div>
   <div class="bottom"><span class="metric" id="readerStatus">Zig / Wasm</span><span id="position" class="metric"></span></div>
   <div class="sr" id="accessible" aria-live="polite"></div>
  </section>
- <section class="proof" aria-label="元画像">
-  <div class="bar"><div class="group"><button id="desktop" aria-pressed="true">Desktop</button><button id="mobile" aria-pressed="false">Mobile</button></div><button id="zoom">原寸で見る ↗</button></div>
-  <button id="stage" aria-label="原寸と全体表示を切り替える"><img alt="双鯉の二色刷り。右側にインク設定を置いた横長画面" src="data:image/png;base64,DESKTOP_PNG"><img hidden alt="作品の下に設定を置いた縦長画面" src="data:image/png;base64,MOBILE_PNG"></button>
-  <div class="bottom"><span id="caption">双鯉</span><span id="file" class="metric">desktop.png</span><span id="size" class="metric"></span></div>
+ <section class="proof" aria-label="元画像" data-en-aria-label="Original image">
+  <div class="bar"><div class="group"><button id="desktop" aria-pressed="true">Desktop</button><button id="mobile" aria-pressed="false">Mobile</button></div><button id="zoom">原寸で見る</button></div>
+  <button id="stage" aria-label="原寸と全体表示を切り替える" data-en-aria-label="Toggle actual size and fit to window"><img alt="双鯉の二色刷り。右側にインク設定を置いた横長画面" data-en-alt="Two-color koi print with ink settings on the right" src="data:image/png;base64,DESKTOP_PNG"><img hidden alt="作品の下に設定を置いた縦長画面" data-en-alt="Portrait layout with settings below the print" src="data:image/png;base64,MOBILE_PNG"></button>
+  <div class="bottom"><span id="caption" data-en="Twin Koi">双鯉</span><span id="file" class="metric">desktop.png</span><span id="size" class="metric"></span></div>
  </section>
 </main>
-<footer><span id="message">サンプルの作業記録です。項目を選ぶと関連する原稿を表示します。</span><button id="license">Tidal Kit · MIT</button></footer>
-<dialog><button id="close">閉じる</button><pre>KIT_LICENSE</pre></dialog>
+<footer><span id="message" data-en="Sample session. Select a log entry to see its screenshot.">サンプルの作業記録です。項目を選ぶと関連する原稿を表示します。</span><button id="license">Tidal Kit · MIT</button></footer>
+<dialog aria-label="Tidal Kit · MIT"><button id="close" data-en="Close">閉じる</button><pre>KIT_LICENSE</pre></dialog>
 <script type="module">/* MODULE */</script>
 </body></html>

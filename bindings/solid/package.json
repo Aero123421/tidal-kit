@@ -1,6 +1,6 @@
 {
   "name": "tidal-kit-solid",
-  "version": "1.2.0",
+  "version": "2.0.0",
   "description": "Reactive terminal views with Solid signals and Tidal Kit",
   "type": "module",
   "main": "./index.js",
@@ -8,7 +8,7 @@
   "exports": {
     ".": { "types": "./index.d.ts", "import": "./index.js" }
   },
-  "files": ["index.js", "index.d.ts", "demo.mjs", "counter.ts", "README.md"],
+  "files": ["index.js", "index.d.ts", "demo.mjs", "counter.ts", "README.md", "README.ja.md"],
   "engines": { "node": ">=20" },
   "sideEffects": false,
   "scripts": {
@@ -18,7 +18,7 @@
   },
   "peerDependencies": {
     "solid-js": "~1.9.0",
-    "tidal-kit": "^1.2.0"
+    "tidal-kit": "^2.0.0"
   },
   "devDependencies": {
     "solid-js": "1.9.20",

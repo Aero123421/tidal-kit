@@ -65,6 +65,7 @@ def run(master, slave, proc, seconds, before, resize):
     report = 60
     wire = bytearray()
     received = updates = frames = tiles = compressed = removals = 0
+    scaled = 0
     while True:
         now = time.monotonic()
         elapsed = now - started
@@ -90,6 +91,11 @@ def run(master, slave, proc, seconds, before, resize):
         require(len(wire) < 2 * 1024 * 1024, "Frame exceeds PTY budget")
         while (end := wire.find(END, start)) != -1:
             sent, zipped, deleted = frame(wire[:end])
+            # 64 × 20 cells on the large display exceed both --eco caps.
+            # Interpolation cannot create an interior edge in one placement.
+            if wire.find(b",s=640,v=400,", 0, end) != -1:
+                require(sent == 1, "Enlarged frame contains multiple placements")
+                scaled += 1
             if sent:
                 frames += 1
                 last_frame = time.monotonic()
@@ -99,6 +105,8 @@ def run(master, slave, proc, seconds, before, resize):
             del wire[:end + len(END)]
             start = 0
     require(frames >= seconds / 3 and compressed and removals and updates, "Missing image or resize work")
+    require(scaled, "Did not receive a full image on the larger display")
+    print(f"scaled_frames={scaled}", flush=True)
     os.write(master, b"q")
     end = time.monotonic() + 10
     while RESTORED not in wire:
@@ -123,8 +131,9 @@ def main():
     master, slave = pty.openpty()
 
     def resize(step):
-        cols, rows = (48, 14) if step % 2 else (64, 20)
-        dimensions = struct.pack("HHHH", rows, cols, cols * 8, rows * 16)
+        # Last to first simulates a change in pixel density at the same grid.
+        cols, rows, scale = ((64, 20, 1), (48, 14, 1), (64, 20, 2))[step % 3]
+        dimensions = struct.pack("HHHH", rows, cols, cols * 8 * scale, rows * 16 * scale)
         fcntl.ioctl(slave, termios.TIOCSWINSZ, dimensions)
 
     try:

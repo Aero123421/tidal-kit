@@ -1,0 +1,53 @@
+"""Check the README replay in an offline Chromium document, including motion opt-out."""
+from os import environ
+from pathlib import Path
+from playwright.sync_api import sync_playwright
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def check(browser, motion):
+    page = browser.new_page(viewport={"width": 920, "height": 480},
+                            reduced_motion=motion, offline=True)
+    page.set_content('<style>body{margin:0}</style>' +
+                     (ROOT / "docs/tour.svg").read_text(encoding="utf-8"))
+    assert page.locator("script, image, foreignObject, use").count() == 0
+    assert page.locator("body > svg > title").text_content() == "Tidal Kit · Project review"
+    assert page.locator("body > svg > desc").text_content().startswith("Type invoice")
+    count = page.evaluate("""() => {
+        const animations = document.getAnimations()
+        for (const a of animations) a.pause()
+        return animations.length
+    }""")
+    assert count == (0 if motion == "reduce" else 3)
+    captures = []
+    steps = ((10, "start", "6 of 6 projects"), (1600, "filter", "In progress"),
+             (2900, "review", "Update project"), (4100, "complete", "100%"),
+             (5100, "start", "6 of 6 projects"))
+    for now, layer, text in steps:
+        top = page.evaluate("""(t) => {
+            for (const a of document.getAnimations()) a.currentTime = t
+            const frames = [...document.querySelectorAll("body > svg > g[class]")]
+            return frames.filter(f => getComputedStyle(f).opacity === "1").at(-1).getAttribute("class")
+        }""", now)
+        if motion == "reduce":
+            assert top == "start"
+        else:
+            assert top == layer
+            assert text in page.locator(f"g.{layer}").text_content()
+        captures.append(page.screenshot())
+    assert len(set(captures)) == (1 if motion == "reduce" else 4)
+    assert captures[0] == captures[-1]
+    page.close()
+
+
+if __name__ == "__main__":
+    if not __debug__:
+        raise RuntimeError("Assertions required")
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(executable_path=environ.get("CHROMIUM"))
+        for motion in ("reduce", "no-preference"):
+            check(browser, motion)
+        browser.close()
+    print("PASS tour four distinct captures, return to start and reduced motion")

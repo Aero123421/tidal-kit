@@ -1,0 +1,275 @@
+# Compose terminal components in Go
+
+[Projects](../bindings/go/cmd/projects/main.go) combines a searchable list
+with a Markdown preview. It switches from columns to rows below 60 cells.
+Type to filter, use the arrow keys or click to select, then press Enter to
+print the original label after terminal restoration. Esc cancels.
+
+## Run the example offline
+
+Use Go 1.20+ with cgo and a C compiler. Keep the Go package, header and
+library from the same 2.0.0 SDK. Start in the full SDK root for Linux x86-64,
+Linux ARM64 ([QEMU coverage](ARM64.md)) or the macOS ARM64 preview. From
+a checkout, first build the archive with Zig 0.14.1 and
+`zig build native-static -Doptimize=ReleaseSafe`.
+
+Choose your setup before running the examples.
+
+- For a new app, use one of [four templates](../bindings/go/README.md#start-an-app).
+  For an existing app, unpack a [standalone Go archive](INSTALL-NATIVE.md#choose-a-package)
+  or generate a [local module](INSTALL-NATIVE.md#go-local-module) with `--library`.
+  All three options link Tidal statically, including in vendor mode.
+  Use `go test ./...`, `go build ./...` and `go run .` for an executable.
+  In a generated Projects app, run `go run . --snapshot`.
+- The examples below run from the full SDK’s `bindings/go` directory.
+  This binding defaults to shared linking and needs `-tags tidal_static`
+  for static builds. If you copied only this package, [configure native paths](../bindings/go/README.md#build-with-an-installed-or-copied-package).
+
+Start at the full SDK root.
+
+```sh
+cd bindings/go
+export CGO_ENABLED=1 GOTOOLCHAIN=local GOPROXY=off
+go run -tags tidal_static ./cmd/projects
+go run -tags tidal_static ./cmd/projects --snapshot
+go test -tags tidal_static -count=1 ./...
+```
+
+The `--snapshot` command renders an 80×12 plain-text snapshot with no trailing
+newline or terminal session. For shared linking, build `zig build native`
+from the repository root or use the matching shared library from the SDK.
+Omit `-tags tidal_static` and point the loader at the library directory
+using `LD_LIBRARY_PATH` on Linux or `DYLD_LIBRARY_PATH` on macOS. See
+[installation instructions](INSTALL-NATIVE.md) for a local Go module.
+
+## Build a frame
+
+Import `ui "github.com/Aero123421/tidal-kit/bindings/go/v2"`. Allocate the
+picker once, before `ui.Run`. A picker owns a native copy of its labels.
+Keep a Go slice of the same order if you need to map selections back to
+your records.
+
+```go
+picker, err := ui.NewPicker([]string{"Build pipeline", "日本語ガイド", "Release notes"})
+if err != nil { return err }
+defer picker.Close()
+```
+
+Use the current surface for layout on every draw. This example reserves a
+footer row and passes the panel's content rectangle directly to the picker.
+
+```go
+func draw(s *ui.Surface, picker *ui.Picker) error {
+    theme := ui.DefaultTheme()
+    theme.Accent = 0x7dd3fc
+    if err := s.Clear(theme.BG); err != nil { return err }
+
+    rows, err := s.Rows(s.Area(), 0, ui.Flex(1), ui.Fixed(1))
+    if err != nil { return err }
+    inside, err := s.TitledPanel(rows[0], "Projects", theme)
+    if err != nil { return err }
+    if err := picker.Draw(s, inside, true, theme); err != nil { return err }
+    return s.Label(rows[1], "Enter select   Esc quit", ui.AlignCenter, theme)
+}
+```
+
+- `Rect{X, Y, Width, Height}` uses absolute zero-based cell coordinates.
+  The surface clips rectangles, including empty regions after a resize.
+  Negative arguments are invalid.
+- `Rows` and `Columns` take a rectangle, a gap in cells and 1–64 tracks.
+  Gaps reserve space first. Fixed sizes take priority. Percentages (0–100)
+  use the full gap-free extent. Flex weights (0–65535) divide what remains.
+  To pass a slice, call `s.Columns(area, gap, tracks...)`.
+- `Label(area, text, align, theme)` uses `AlignLeft`, `AlignCenter` or
+  `AlignRight`. `Button(area, text, focused, theme)` draws the button.
+  The application decides when to activate it.
+- `Paragraph(area, text, theme)` wraps plain text.
+  `Markdown(area, text, firstRow, theme)` starts at a zero-based visual
+  row. Both return the number of rows painted and an error.
+- Component text accepts up to 1 MiB of valid UTF-8. Colors in
+  `Theme{BG, FG, Muted, Edge, Accent, Selected}` use `0xRRGGBB`. Invalid
+  drawing arguments return `ui.ErrRange`.
+
+## Route input
+
+Call `result, err := picker.Handle(event)` from your app's `Event` method.
+Enable mouse input with `ui.Options{Mouse: true}`. The last draw determines
+the click region. The `focused` drawing flag controls appearance. Route
+events to the active component yourself. Pass bracketed paste events in
+order so the picker can validate the entire paste before applying it.
+
+| Result kind | Suggested action |
+| --- | --- |
+| `ui.PickIgnored` | Return `ui.Ignore`. |
+| `ui.PickChanged` | Return `ui.Redraw` and refresh the preview. |
+| `ui.PickChosen` | Read `result.Index`, the original zero-based label index. |
+| `ui.PickCancelled` | Close the picker view or return `ui.Quit`. |
+| `ui.PickRejected` | Return `ui.Redraw` for the warning. Enter is blocked until an edit, Ctrl+U, list navigation or reset. The query remains unchanged. |
+
+An invalid Go event returns `ui.ErrRange`. To propagate an error from an
+event handler, store it on the model and return `ui.Quit`. Check the error
+after `ui.Run` returns. This gives the runtime a chance to restore the
+terminal before the application reports the failure.
+
+`picker.Selected()` returns `(index, ok, err)`. When there are no matches,
+`ok` is false. `Count()` returns `(int, error)` for the number of matches.
+`Query()` returns `(string, error)` with a Go-owned copy. `Reset()` clears
+the filter, returns to the first available item and returns an error if closed.
+Search matches substrings with [simple Unicode case folding](TEXT-SEARCH.md). Duplicate labels retain
+their distinct original indices.
+
+The embedded picker accepts 0–131,072 UTF-8 labels with no embedded NUL and
+at most 16 MiB including one separator per label. The query holds 1,024
+bytes. For a separate prompt, `i, ok, err := ui.Pick(labels)` opens a terminal
+session and accepts 1–16,384 labels up to 1 MiB including separators.
+Check `err` first. Esc, Ctrl+C and EOF return `ok == false` with a nil
+error. On success, `i` indexes the original slice. The 4,096-byte
+query accepts one [trailing pasted line ending](TERMINAL.md). Embedded
+pickers reject newlines.
+
+## Ownership and tests
+
+Picker copies share one mutex and native allocation. `Close()` is
+idempotent across copies. Later calls on a closed picker report
+`ui.ErrPickerClosed`. Calls are serialized individually. Use one goroutine
+per frame for predictable ordering. During `ui.Run`, the runtime owns the
+surface. When drawing headlessly, allocate with `ui.New`, defer
+`surface.Close()` and inspect `surface.Snapshot()`.
+
+The [Go component tests](../bindings/go/widgets_test.go) cover layout,
+clipping, narrow screens, Unicode paste, 100,000 labels, empty results,
+pointer lifetimes and concurrent closure. Run `go test -race ./...` on a
+race-detector target with the shared library configured, or add
+`-tags tidal_static` to use the archive.
+
+## Edit multiline text
+
+[Compose](../bindings/go/cmd/compose/main.go) opens an empty 64 KiB
+[TextArea](TEXTAREA.md) on the controlling terminal. From `bindings/go`,
+run `go run -tags tidal_static ./cmd/compose` or add `--snapshot` for a
+60×12 preview using `TestScreen`. Enter adds a line. Ctrl+S writes the exact
+text to stdout after terminal restoration, with no added newline. Esc and
+Ctrl+C cancel silently. You can redirect stdout while editing on `/dev/tty`.
+
+Create `editor, err := ui.NewTextArea(text, maxBytes)` with a limit of
+1–1,048,576 bytes. After checking the error, defer `editor.Close()`. Copies
+share ownership. Call `editor.Draw(s, area, focused, theme)` each frame.
+Handle shortcuts first, then pass events in order,
+including complete bracketed pastes. Check the error from
+`kind, err := editor.Handle(e)` before using the result. Redraw on `ui.EditMoved` or
+`ui.EditEdited`, show a hint on `ui.EditRejected` and skip `ui.EditIgnored`.
+
+`Text()` returns `(string, error)` with a Go-owned copy. `State()` returns
+`(ui.TextAreaState, error)` with a zero-based row and cell column, line count
+and half-open selection in bytes. `Insert(text)` replaces the selection.
+`Set(text)` resets history and moves to the end. Both return an error on failure.
+
+## Browse a large collection
+
+[Jobs](../bindings/go/cmd/jobs/main.go) displays a generated queue of
+100,000 jobs. It formats just ten records for an 80×12 screen, leaving
+one row each for the header and keyboard hints. Run it from `bindings/go`
+after the offline setup above.
+
+```sh
+go run -tags tidal_static ./cmd/jobs --snapshot
+go run -tags tidal_static ./cmd/jobs > chosen-job.txt
+```
+
+The snapshot needs no terminal. The interactive command uses the controlling
+terminal for input and display. Enter writes the selected ID, such as
+`#000001`, and a newline to stdout after terminal restoration. Esc cancels
+without printing an ID. Narrow screens hide the status column below 32 cells.
+Screens shorter than three rows give the entire grid to the list.
+
+### Read your own queue
+
+Pass `--tsv` to load a file or pipe before opening the terminal. Include
+one job per line with three tab-separated fields in the order ID, name,
+status. Omit the header. For example, the first command previews two jobs
+without a terminal. The second lets you pick a job and save its ID.
+
+```sh
+printf 'ci-42\tBuild API\trunning\nci-43\tTest 日本語\tqueued\n' |
+  go run -tags tidal_static ./cmd/jobs --tsv --snapshot
+go run -tags tidal_static ./cmd/jobs --tsv < queue.tsv > selected-id.txt
+```
+
+The reader accepts 1–100,000 UTF-8 records totaling up to 16 MiB, including
+separators. Use LF or CRLF. The final newline is optional. Blank lines
+and control characters in fields are invalid. IDs contain 1–64 ASCII
+letters, digits or characters from `#._:/-`. Names and statuses each
+use 1–4,096 bytes. Spaces, duplicate IDs and input order are preserved.
+Enter prints the full original ID plus LF, even when the display clips it.
+Invalid input or arguments produce a diagnostic on stderr and exit status
+1 with empty stdout. Run `go run -tags tidal_static ./cmd/jobs --help`
+for a summary.
+
+### Add a virtual list to an app
+
+Keep a single `list := ui.NewVirtualList(len(names))` on your app. The
+list stores a count, selection, scroll offset and viewport. The application
+owns the data and can look up each visible record by index. A list needs
+no `Close`. The zero value is ready to use. Use one goroutine for drawing,
+input and changes to the collection.
+
+```go
+func drawNames(s *ui.Surface, list *ui.VirtualList, names []string) error {
+    theme := ui.DefaultTheme()
+    if err := s.Clear(theme.BG); err != nil { return err }
+    list.SetLen(len(names))
+    return list.Draw(s, s.Area(), func(s *ui.Surface, row ui.Rect, i int, selected bool) error {
+        marker := "  "
+        if selected { marker = "> " }
+        return s.Label(row, marker+names[i], ui.AlignLeft, theme)
+    })
+}
+```
+
+`Draw` clips the viewport and calls the function once per visible item in
+ascending order. Use the supplied single-row rectangle for labels or split
+it with `s.Columns` for a table. Clear the background each frame to remove
+stale rows after a shrink. The first callback error stops drawing. Avoid
+mutating the list or resizing the grid inside the callback.
+
+- Route events to the focused list. Return `ui.Redraw` when
+  `list.Handle(e)` returns true. Unmodified Up and Down move one item,
+  PageUp and PageDown move one viewport (minimum one item), and Home
+  and End jump to the first and last items. With `Options.Mouse` enabled,
+  a left press selects a row and the wheel moves three items inside the
+  last clipped viewport. Handle Enter and Esc in the app.
+- `list.Selected()` returns a zero-based index and an availability flag.
+  `list.Select(i)` clamps to the available range and reports any change.
+  `SetLen` keeps the index when possible and selects the last remaining
+  item if needed. A nonpositive length clears selection. Growing an empty
+  list selects the first item.
+- After reordering or replacing data, call `SetLen` even if the count is
+  unchanged. It disables pointer selection until the next successful draw.
+  To keep the same record selected after sorting, map its ID to the new
+  index and call `Select`. A click after a navigation key in the same
+  batch targets the row shown in the last completed draw.
+- `start, end := list.Visible()` gives the half-open range for the current
+  selection using the last draw geometry. It returns `0, 0` before the
+  first draw or when no cells fit. A resize takes effect on the next
+  draw, which reveals the selection.
+
+The [list tests](../bindings/go/virtual_list_test.go) check callback counts,
+Unicode clipping and selection after resizing. The
+[queue tests](../bindings/go/cmd/jobs/main_test.go) use `TestScreen` to
+drive keyboard and mouse input without opening a terminal.
+
+## Add a command palette, patch review or background task
+
+Use [CommandPalette and DiffView](../bindings/go/README.md#choose-a-command-and-review-a-patch)
+to search commands by title or alias and review unified text patches.
+Only `ui.CommandChosen` authorizes dispatch. A disabled result carries
+the original index so the app can explain why the command is unavailable.
+For patch navigation, read `info, err := view.Info()` after drawing. The
+active layout depends on the available width.
+
+For [background work](../bindings/go/README.md#run-a-worker-without-polling),
+publish progress before signalling `Options.Wake`. Update the model in
+`Wake() ui.Action` on the UI goroutine. The [checksum example](../bindings/go/cmd/worker/main.go)
+uses a one-row prompt and `RunContext` for cancellation.
+[TestScreen](TEST-SCREEN.md) lets you drive input, wake notifications
+and elapsed time without opening a terminal.

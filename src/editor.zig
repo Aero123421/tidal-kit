@@ -62,6 +62,9 @@ const Viewport = struct {
     follow: bool = true,
     dragging: bool = false,
 };
+// A glyph boundary near the visible part of the active line. Keep offsets,
+// never slices, so appending to the document can relocate its allocation.
+const LineHint = struct { base: usize, byte: usize, column: usize, tab: u8 };
 const Step = struct { len: usize, width: usize };
 fn step(s: Bytes, col: usize, tab: usize) Step {
     if (s[0] == '\t') return .{ .len = 1, .width = tab - col % tab };
@@ -93,6 +96,7 @@ pub const Editor = struct {
     desired: ?usize = null,
     clip: Bytes = "",
     viewport: Viewport = .{},
+    hint: ?LineHint = null,
     crlf: bool = false,
     pub const max_size = 32 * 1024 * 1024;
     pub const history_limit = 256;
@@ -168,10 +172,19 @@ pub const Editor = struct {
         }
         return lo;
     }
+    fn scanStart(e: *const Editor, row: usize, end: usize, col: usize) LineHint {
+        const base = e.starts.items[row];
+        if (e.hint) |h| {
+            if (base == h.base and h.tab == e.options.tab_width and h.byte <= end and h.column <= col) return h;
+        }
+        return .{ .base = base, .byte = base, .column = 0, .tab = e.options.tab_width };
+    }
+
     fn offsetAt(e: *const Editor, row: usize, col: usize) usize {
-        var i: usize = e.starts.items[row];
         const end = e.lineEnd(row);
-        var x: usize = 0;
+        const start = e.scanStart(row, end, col);
+        var i = start.byte;
+        var x = start.column;
         while (i < end and x < col) {
             const s = step(e.data.items[i..end], x, e.options.tab_width);
             if (x + s.width > col) break;
@@ -181,8 +194,9 @@ pub const Editor = struct {
         return i;
     }
     fn column(e: *const Editor, row: usize, offset: usize) usize {
-        var i: usize = e.starts.items[row];
-        var x: usize = 0;
+        const start = e.scanStart(row, offset, std.math.maxInt(usize));
+        var i = start.byte;
+        var x = start.column;
         while (i < offset) {
             const s = step(e.data.items[i..offset], x, e.options.tab_width);
             x += s.width;
@@ -245,6 +259,11 @@ pub const Editor = struct {
     /// Replace only the affected line starts and adjust the untouched suffix.
     /// Deletion never shrinks allocated capacity, so undo/redo need no allocation.
     fn apply(e: *Editor, at: usize, remove: usize, bytes: Bytes) void {
+        // Edits, undo and redo share this path. Even an edit just past a
+        // boundary can regroup combining marks or a joined emoji nearby.
+        if (e.hint) |h| {
+            if (at <= h.byte + uni.max_glyph_bytes) e.hint = null;
+        }
         const start = e.rowAt(at) + 1;
         const n = e.rowAt(at + remove) + 1 - start;
         const m = mem.count(u8, bytes, "\n");
@@ -349,20 +368,49 @@ pub const Editor = struct {
         try e.insert(e.clip);
         return true;
     }
-    fn wordByte(c: u8) bool {
-        return c >= 128 or std.ascii.isAlphanumeric(c) or c == '_';
+    // Keep ASCII identifier rules. Of the Unicode White_Space characters,
+    // only space separators can occur here in addition to ASCII whitespace.
+    fn wordSeparator(cp: u21) bool {
+        if (cp < 128) return !std.ascii.isAlphanumeric(@intCast(cp)) and cp != '_';
+        return switch (cp) {
+            0xa0, 0x1680, 0x2000...0x200a, 0x202f, 0x205f, 0x3000 => true,
+            else => false,
+        };
     }
+
     fn word(e: *const Editor, left: bool) usize {
         var i = e.current.cursor;
         const s = e.text();
         if (left) {
-            while (i > 0 and !wordByte(s[i - 1])) i -= 1;
-            while (i > 0 and wordByte(s[i - 1])) i -= 1;
-        } else {
-            while (i < s.len and wordByte(s[i])) i += 1;
-            while (i < s.len and !wordByte(s[i])) i += 1;
+            // Walk valid UTF-8 backwards once. Calling previous() per glyph
+            // can repeatedly rescan a long run of flags or combining marks.
+            var end = i;
+            while (i != 0) {
+                const limit = i;
+                i -= 1;
+                while (s[i] & 0xc0 == 0x80) i -= 1;
+                const cp = if (s[i] < 128) s[i] else std.unicode.utf8Decode(s[i..limit]) catch unreachable;
+                if (!wordSeparator(cp)) continue;
+                // A separator is always a base. Skip its attached marks
+                // too, so a selection cannot start inside a display glyph.
+                const after = e.following(i);
+                if (after < end) return after;
+                end = i;
+            }
+            return 0;
         }
-        return e.snap(i, !left);
+
+        var separators = false;
+        while (i < s.len) {
+            const g = uni.next(s[i..]).?;
+            // next() renders tabs and line breaks as replacement characters.
+            const cp = if (s[i] < 128) s[i] else g.cp;
+            if (wordSeparator(cp)) {
+                separators = true;
+            } else if (separators) break;
+            i += g.len;
+        }
+        return i;
     }
     /// Ctrl+C copies internally. A host must forward Ctrl+C to use this binding.
     /// Shift extends movement, including Ctrl+Left/Right and Ctrl+Home/End.
@@ -422,6 +470,11 @@ pub const Editor = struct {
         v.follow = false;
         v.top = if (lines < 0) v.top -| @abs(lines) else @min(e.lineCount() -| @max(v.h, 1), v.top +| @abs(lines));
     }
+    /// End pointer capture on blur, even if focus returns before another draw.
+    pub fn cancelDrag(e: *Editor) void {
+        e.viewport.dragging = false;
+    }
+
     /// Pass absolute terminal coordinates. The hit target is the last drawn view.
     pub fn mouse(e: *Editor, m: input.Mouse) bool {
         const v = &e.viewport;
@@ -462,7 +515,16 @@ pub const Editor = struct {
         v.gutter = gutter;
         if (c.w <= gutter or c.h == 0) return;
         v.top = @min(v.top, e.lineCount() -| v.h);
-        if (!v.follow and !resized) return;
+        if (!v.follow) {
+            // Horizontal scrolling follows the insertion point. Once that row
+            // leaves the screen, show the starts of the lines being browsed.
+            // Keep drag coordinates relative to the last painted viewport.
+            const row = e.rowAt(e.current.cursor);
+            if (row < v.top or row >= v.top + v.h) {
+                if (!v.dragging) v.left = 0;
+                return;
+            }
+        }
         const p = e.cursor();
         if (p.row < v.top) v.top = p.row;
         if (p.row >= v.top + v.h) v.top = p.row - v.h + 1;
@@ -471,10 +533,10 @@ pub const Editor = struct {
         const n = if (at >= e.lineEnd(p.row) or e.data.items[at] == '\t') @as(usize, 1) else step(e.data.items[at..], p.column, e.options.tab_width).width;
         const need = @min(width, n);
         if (resized) v.left = 0;
-        if (p.column < v.left) v.left = p.column;
+        if (p.column < v.left) v.left = if (p.column < width) 0 else p.column;
         if (p.column + need > v.left + width) v.left = p.column + need - width;
     }
-    fn renderRow(e: *const Editor, c: core.Canvas, y: usize, row: usize, active: bool, view: View) void {
+    fn renderRow(e: *Editor, c: core.Canvas, y: usize, row: usize, active: bool, view: View) void {
         const theme = view.theme;
         const syntax = theme.syntax;
         const bg = if (active) theme.active else syntax.bg;
@@ -494,11 +556,17 @@ pub const Editor = struct {
         var lexer = rich.Lexer.init(data, view.language);
         var token = lexer.next();
         const r = e.selection();
-        var col: usize = 0;
-        var offset: usize = 0;
+        const origin = e.scanStart(row, base + data.len, left);
+        var col = origin.column;
+        var offset = origin.byte - base;
+        // Keep some text before the viewport for backspace and small pans.
+        const anchor = left -| (2 * uni.max_glyph_bytes);
         while (offset < data.len and col < end) {
             const s = step(data[offset..], col, e.options.tab_width);
             const next = col + s.width;
+            if (active and col != 0 and col <= anchor and next > anchor) {
+                e.hint = .{ .base = base, .byte = base + offset, .column = col, .tab = e.options.tab_width };
+            }
             if (next > left) {
                 while (token != null and token.?.end <= offset) token = lexer.next();
                 var style = if (token) |tok| tok.style(syntax) else syntax.normal();
@@ -507,6 +575,7 @@ pub const Editor = struct {
                 const has_caret = view.focused and at == e.current.cursor;
                 if (at >= r.start and at < r.end) style = .{ .fg = theme.selection, .bg = syntax.fg, .attrs = .{ .reverse = true } };
                 const x = gutter + (col -| left);
+                if (has_caret) c.setTextCursor(x, y);
                 if (data[offset] == '\t') {
                     c.fill(.{ .x = x, .y = y, .w = @min(end, next) - @max(col, left), .h = 1 }, ' ', style);
                     if (has_caret) c.put(x, y, ' ', .{ .fg = syntax.accent, .bg = bg, .attrs = .{ .reverse = true } });
@@ -520,7 +589,11 @@ pub const Editor = struct {
         }
         if (col >= left and col < end) {
             const at = base + offset;
-            if (view.focused and at == e.current.cursor) c.put(gutter + col - left, y, ' ', .{ .fg = syntax.accent, .bg = bg, .attrs = .{ .reverse = true } }) else if (at >= r.start and at < r.end) c.put(gutter + col - left, y, ' ', .{ .fg = theme.selection, .bg = bg, .attrs = .{ .reverse = true } });
+            const x = gutter + col - left;
+            if (view.focused and at == e.current.cursor) {
+                c.put(x, y, ' ', .{ .fg = syntax.accent, .bg = bg, .attrs = .{ .reverse = true } });
+                c.setTextCursor(x, y);
+            } else if (at >= r.start and at < r.end) c.put(x, y, ' ', .{ .fg = theme.selection, .bg = bg, .attrs = .{ .reverse = true } });
         }
     }
     /// Draw only rows in the viewport. Clipping never splits a wide glyph.
@@ -528,7 +601,7 @@ pub const Editor = struct {
         const digits = std.fmt.count("{d}", .{e.lineCount()});
         const gutter = if (view.numbers and c.w >= digits + 9) @as(usize, @intCast(digits)) + 4 else 0;
         e.syncViewport(c, gutter);
-        if (!view.focused) e.viewport.dragging = false;
+        if (!view.focused or c.h == 0 or c.w <= gutter) e.cancelDrag();
         c.clear(view.theme.syntax.normal());
         if (c.w == 0 or c.h == 0) return;
         const current_row = e.rowAt(e.current.cursor);
@@ -752,4 +825,118 @@ test "inserting a joiner snaps past the joined glyph and undo restores the gap" 
     try expect(e.redo());
     _ = try e.key(.{ .code = .backspace });
     try eq("済末", e.text());
+}
+
+test "long line hint matches full scans across edits, undo, mouse placement and resize" {
+    const text_sample = "A\t猫🇺🇸e\u{301}👩‍💻Z" ** 128;
+    var e = try Editor.init(testing.allocator, "head\n" ++ text_sample ++ "\r\n" ++ text_sample, .{});
+    defer e.deinit();
+    var full = try core.Grid.init(testing.allocator, 91, 4);
+    defer full.deinit();
+    var fast = try core.Grid.init(testing.allocator, 91, 4);
+    defer fast.deinit();
+
+    e.moveTo(.{ .row = 1, .column = 1139 }, false);
+    e.draw(fast.canvas(), .{});
+    @memcpy(full.cells, fast.cells);
+    try expect(e.hint != null and e.hint.?.column > 900);
+    try e.insert("界");
+    try expect(e.hint != null);
+
+    var prng = std.Random.DefaultPrng.init(709115);
+    const rng = prng.random();
+    const samples = [_]Bytes{ "あ", "\t", "x", "\u{301}", "🇫🇮", "\r\n", "👩‍💻" };
+    for (0..500) |i| {
+        switch (rng.uintLessThan(u8, 16)) {
+            0 => _ = e.undo(),
+            1 => _ = e.redo(),
+            2 => _ = try e.key(.{ .code = .backspace }),
+            3 => _ = try e.key(.{ .code = .end }),
+            4 => _ = try e.key(.{ .code = .left, .mods = .{ .shift = true } }),
+            5 => e.moveTo(.{ .row = rng.uintLessThan(usize, e.lineCount()), .column = rng.uintLessThan(usize, 2400) }, false),
+            6 => _ = e.mouse(.{ .kind = .press, .button = .left, .x = 6, .y = 1 }),
+            7 => e.scroll(if (i % 2 == 0) 1 else -1),
+            else => try e.insert(samples[rng.uintLessThan(usize, samples.len)]),
+        }
+        var reference = e;
+        reference.hint = null;
+        try testing.expectEqual(reference.cursor(), e.cursor());
+        const row = e.cursor().row;
+        const x = rng.uintLessThan(usize, 2200);
+        try testing.expectEqual(reference.offsetAt(row, x), e.offsetAt(row, x));
+
+        const r = core.Rect{ .w = 1 + rng.uintLessThan(usize, fast.w), .h = 4 };
+        const view = View{ .numbers = i % 2 == 0, .language = if (i % 3 == 0) .zig else .plain };
+        reference.draw(full.canvas().view(r), view);
+        e.draw(fast.canvas().view(r), view);
+        try testing.expectEqualSlices(core.Cell, full.cells, fast.cells);
+        if (i == 0) {
+            e.moveTo(.{ .row = 0, .column = 1 }, false);
+            try e.insert("shift\n");
+            try expect(e.hint == null);
+        }
+    }
+}
+
+test "word movement, selection and deletion respect Unicode spaces in both directions" {
+    const first = "東京";
+    const last = "大阪";
+    for ([_]u21{ 0x20, 0xa0, 0x1680, 0x2000, 0x2001, 0x2002, 0x2003, 0x2004, 0x2005, 0x2006, 0x2007, 0x2008, 0x2009, 0x200a, 0x202f, 0x205f, 0x3000 }) |space| {
+        var buf: [32]u8 = undefined;
+        const text_sample = try std.fmt.bufPrint(&buf, first ++ "{u}" ++ last, .{space});
+        const prefix = text_sample[0 .. text_sample.len - last.len];
+        var e = try Editor.init(testing.allocator, text_sample, .{});
+        defer e.deinit();
+
+        _ = try e.key(.{ .code = .right, .mods = .{ .ctrl = true, .shift = true } });
+        try eq(prefix, e.selected());
+        _ = try e.key(.{ .code = .left, .mods = .{ .alt = true } });
+        try expect(e.selection().end == 0);
+        _ = try e.key(.{ .code = .delete, .mods = .{ .ctrl = true } });
+        try eq(last, e.text());
+        try expect(e.undo());
+        try eq(text_sample, e.text());
+
+        _ = try e.key(.{ .code = .end });
+        _ = try e.key(.{ .code = .left, .mods = .{ .ctrl = true, .shift = true } });
+        try eq(last, e.selected());
+        _ = try e.key(.{ .code = .right, .mods = .{ .alt = true } });
+        try expect(e.selection().start == text_sample.len);
+        _ = try e.key(.{ .code = .backspace, .mods = .{ .ctrl = true } });
+        try eq(prefix, e.text());
+        try expect(e.undo());
+        try eq(text_sample, e.text());
+        try expect(e.selection().start == text_sample.len);
+    }
+}
+
+test "word moves keep mixed separators, CRLF and combining sequences intact" {
+    const first = "file_42";
+    const gap = ".\t\r\n\u{a0}\u{3000}\u{301}";
+    const last = "e\u{301}한👩🏻‍❤️‍💋‍👨🏾";
+    var e = try Editor.init(testing.allocator, first ++ gap ++ last, .{});
+    defer e.deinit();
+    _ = try e.key(.{ .code = .right, .mods = .{ .ctrl = true } });
+    try expect(e.selection().start == first.len + gap.len);
+    _ = try e.key(.{ .code = .backspace, .mods = .{ .alt = true } });
+    try eq(last, e.text());
+    try expect(e.undo());
+    _ = try e.key(.{ .code = .end });
+    _ = try e.key(.{ .code = .left, .mods = .{ .alt = true, .shift = true } });
+    try eq(last, e.selected());
+    _ = try e.key(.{ .code = .delete });
+    try eq(first ++ gap, e.text());
+    try expect(e.undo());
+    try eq(last, e.selected());
+}
+
+test "word moves across long regional indicator and space runs" {
+    const flags = "🇨🇦" ** 4096;
+    const spaces = "\u{202f}" ** 4096;
+    var e = try Editor.init(testing.allocator, flags ++ spaces ++ flags, .{});
+    defer e.deinit();
+    _ = try e.key(.{ .code = .right, .mods = .{ .ctrl = true } });
+    try expect(e.selection().start == flags.len + spaces.len);
+    _ = try e.key(.{ .code = .left, .mods = .{ .ctrl = true } });
+    try expect(e.selection().start == 0);
 }

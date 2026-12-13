@@ -1,43 +1,25 @@
-# Tidal Kit React
+# Tidal Kit for React
 
-React 19.2 用のオプションパッケージです。React の state や effect を使って端末画面を組み立てます。React が更新したツリーを Tidal Kit に渡し、Zig 製 Wasm が ANSI 差分を生成します。React を使わないアプリにはこの依存関係は不要です。
+English · [日本語](README.ja.md) · [API types](index.d.ts) · [MIT](LICENSE)
 
-## 体験する
+Build terminal apps with React state, effects and JSX. The reconciler sends a tree of terminal components to Tidal Kit. Its Zig/Wasm renderer computes the ANSI changes. Use this adapter when you want React to own the component lifecycle.
 
-ソース一式のルートから実行します。対話可能な端末と Node.js 20 以上が必要です。初回の npm ci は npm レジストリから依存パッケージを取得します。
+**Unpublished 2.0.0 release candidate.** Requires Node.js 20+, ES modules, `tidal-kit@^2.0.0` and React 19.2.x. The adapter uses `react-reconciler@0.33.0`. React DOM, HTML elements and nested `Text` components are unsupported.
 
-```sh
-cd bindings/react
-npm ci --ignore-scripts
-npm run demo
-```
+## Try the packaged demo
 
-デモは仮想的な 100 万件のレコードを開きます。画面に表示する行だけをその場で生成します。上下キーやホイールで移動、行をクリックして選択、Home / End で先頭・末尾、Space で動きの切り替え、q または Ctrl+C で終了します。48 列 × 14 行以上を推奨します。
+Copy both tarballs from the full SDK’s `dist/npm/` directory to your project. npm also needs the React dependencies in its cache or access to your configured registry.
 
 ```sh
-npm run build:example
-node .verify/counter.js
+npm install --ignore-scripts react@19.2.3 ./tidal-kit-2.0.0.tgz ./tidal-kit-react-2.0.0.tgz
+node node_modules/tidal-kit-react/demo.mjs
 ```
 
-こちらは [counter.tsx](counter.tsx) の例です。音量を模したメーターを左右キーで調整します。システムの音量には触れません。
+The demo generates only the visible rows of a million-record list. Use the arrows, wheel or a click to select a record, **Home** and **End** to jump, **Space** to pause motion and **q** to quit. Use an interactive terminal of at least 48 × 14 cells.
 
-## 他のアプリに組み込む
+## Build a counter
 
-本体の peer 範囲は `tidal-kit@^1.2.0` です。手元のソースで配布用ファイルを作る場合は `bindings/react` で次を実行します。
-
-```sh
-npm pack ../js --ignore-scripts
-npm pack --ignore-scripts
-```
-
-生成した 2 つの tgz をアプリ側のディレクトリに置きます。ESM のアプリで次を実行します。
-
-```sh
-npm install --ignore-scripts react@19.2.3 ./tidal-kit-1.2.0.tgz ./tidal-kit-react-1.2.0.tgz
-npm install --ignore-scripts --save-dev typescript@5.9.3 @types/react@19.2.8
-```
-
-package.json の type は module、TypeScript の jsx は react-jsx、module は NodeNext を指定します。以下を .tsx に保存し、TypeScript でコンパイルして Node.js から実行できます。
+Use a project with `"type": "module"` in `package.json`. Save this as `panel.tsx`.
 
 ```tsx
 import { useState } from "react";
@@ -51,11 +33,11 @@ function Panel() {
       <Row gap={1} height={1}>
         <Spinner variant="wave" fg={0x69e1e5} />
         <Text gradient={[0x69e1e5, 0xbe94ff]}>TIDAL</Text>
-        <Text>カウント {count}</Text>
+        <Text>Count {count}</Text>
       </Row>
       <Row height={1} gap={2}>
-        <Button id="add" onActivate={() => setCount(n => n + 1)}>加算</Button>
-        <Button id="exit" onActivate={stop}>閉じる</Button>
+        <Button id="add" onActivate={() => setCount(n => n + 1)}>Add</Button>
+        <Button id="exit" onActivate={stop}>Quit</Button>
       </Row>
     </Box>
   );
@@ -64,28 +46,33 @@ function Panel() {
 await App.render(<Panel />, { mouse: true, focus: true });
 ```
 
-## API
+```sh
+npm install --save-dev --ignore-scripts typescript@5.9.3 @types/react@19.2.8
+npx --no-install tsc panel.tsx --strict --module NodeNext --target ES2022 --jsx react-jsx
+node panel.js
+```
 
-| 用途 | 使い方 |
+Use **Tab** and **Shift+Tab** to move focus. Press **Enter** or **Space** to activate the selected button. The example enables mouse clicks. **Ctrl+C** also exits. See the [meter example](counter.tsx) for arrow keys and a progress bar.
+
+## Components and hooks
+
+| Goal | API |
 | --- | --- |
-| 端末を開く | `render(element, options)` または `App.render`。終了まで待てる Promise を返します。 |
-| 配置 | `Box` は枠付きの縦配置、`Column` は縦、`Row` は横。固定寸法、flex、wrap、gap、padding などを指定します。`Spacer` は空きを埋めます。 |
-| 分割と重ね合わせ | `Grid` に columns や minColumnWidth を指定します。`Stack` 内に `Modal` を置くと手前のダイアログにフォーカスを限定できます。 |
-| 単行テキスト | `Text` に文字や数値を渡します。gradient は 2〜256 色の 0xRRGGBB 配列。文字色は fg、背景は bg、装飾は attrs に Attr.bold などを指定します。 |
-| ボタン | `Button` に重複しない id と onActivate を指定します。Tab / Shift+Tab で移動、Enter / Space で確定します。クリックには mouse オプションが必要です。 |
-| 進捗と動き | `Progress` の value は 0〜1 です。`Spinner` は dots、wave、ascii の 3 種、interval はミリ秒です。active が false なら停止します。 |
-| 仮想リスト | `VirtualList` は itemCount、start、rows、renderItem(index) を受け取ります。1 項目は 1 行です。表示位置をアプリ側で管理します。 |
-| 入力 | `useInput(callback, enabled?)` はキー・マウス・フォーカス・貼り付けを区別します。`useKey` はキーだけを受け取ります。選択中のボタンやダイアログが処理したイベントは届きません。 |
-| 画面情報 | `useSize()` が width と height を返します。`useFrame(enabled?)` は time、delta を秒で、focused を真偽値で返します。 |
-| 制御 | `useApp()` で stop と redraw を取得します。 |
+| Arrange a screen | `Box` adds a border to a vertical layout. Use `Column`, `Row`, `Spacer` and `Grid` for spacing, wrapping and responsive columns. Sizes are in cells. |
+| Add controls | Give each `Button` a unique `id` and an `onActivate` callback. A `Modal` inside a `Stack` limits focus to the front dialog. |
+| Display values | `Text` accepts inline strings and numbers. Colors use `0xRRGGBB`. Use `Progress` with a value from 0 to 1. `Spinner` supports `dots`, `wave` and `ascii`. |
+| Show a large list | `VirtualList` takes `itemCount`, `start`, `rows` and `renderItem(index)`. Each item occupies one row. Your component owns scrolling. |
+| Handle events | `useKey` receives keys. `useInput` also receives mouse, paste and focus events. Focused controls get the first chance to consume events. |
+| Track the terminal | `useSize()` returns `width` and `height`. `useFrame()` returns `time` and `delta` in seconds plus `focused`. |
+| Control the session | `useApp()` provides `stop` and `redraw`. Call `redraw` after changing a mutable controller outside React. |
 
-自動描画は fps を省略すると useFrame または Spinner の購読中だけ最大 24 fps を目標にします。fps に 0 を設定するとイベント駆動になります。明示できる上限は 240 です。端末からのフォーカス通知を受け取る場合は focus を有効にします。
+By default, `App.render` targets 24 fps while a frame hook or active spinner is subscribed. Set `fps: 0` for event-driven rendering or choose a fixed rate up to 240. Enable `focus: true` for terminal focus reports.
 
-端末を使う `render` には `signal: controller.signal` を渡せます。`AbortController` の abort で終了を要求し、終了処理が完了するまで render を await します。開始時にすでに中止されていればマウントしません。貼り付け終了通知が欠けたときに、500 ms 以上入力が途切れた後の単独の Ctrl+C で終了するには `interruptPaste: true` を指定します。既定は false です。
+Await `App.render` before writing to stdout. It uses the terminal exclusively and unmounts the React root on exit. Pass `signal: controller.signal` to request shutdown with an `AbortController`. For an incomplete bracketed paste, `interruptPaste: true` lets a standalone Ctrl+C end the session after at least 500 ms of input silence.
 
-## 自作のビューと画像付きセッション
+## Embed a session with a preview
 
-`View` の painter に同期関数 `(ui, bounds) => void` または `draw(ui, bounds)` を持つオブジェクトを渡します。次の例は `SessionView` の上下移動や検索をそのまま使えます。100 列以上でプレビューを併記します。Ctrl+C で終了します。
+Save this as a separate `.tsx` file and use the same compiler options. The preview appears alongside the log at 100 columns or wider. Use **/** to search and **Ctrl+C** to exit.
 
 ```tsx
 import { ImageDeck } from "tidal-kit/attachments";
@@ -109,11 +96,9 @@ try {
 }
 ```
 
-- `handle(event)` を持つ painter は既定でフォーカス対象になり、一意の id が必要です。関数の場合は focusable と id を指定して onEvent で入力を受け取れます。onEvent が true を返すと handle や onActivate は呼びません。
-- `bounds` に絶対セル座標の x・y、width・height、focused・disabled、theme・style が入ります。描画前にこの区画を消去します。ui は実画面のため、maxWidth などで自分の範囲に収めてください。コントローラーはレンダー間で保持し、外部データ更新後に `useApp().redraw` で描画を予約します。呼び出し側で購読や画像を解放します。
-- 完全に隠れた部品は Tab やクリックの対象から外れます。無効な部品は背面へのクリックも遮ります。コントロールがある画面で React が変更をコミットすると、次の描画までの入力を消費します。モーダルの開閉直後に続けて届いた Enter が別のボタンを実行することを防ぎます。
+A `View` painter can be a synchronous function or a persistent object with `draw` and optional `handle`. Controllers with `handle` take focus by default and need a unique ID. Keep drawing within the absolute cell coordinates supplied in `bounds`. The host clears that area before the call. Own your subscriptions and release any externally created image deck after rendering stops.
 
-## ヘッドレスで確かめる
+## Test without a terminal
 
 ```tsx
 import { Tidal } from "tidal-kit";
@@ -132,11 +117,8 @@ try {
 }
 ```
 
-独自ループからは `root.dispatch(event)`、`root.draw(frame)`、`ui.render()` の順で呼びます。別の画面サイズを使う場合は ui.resize の後に root.draw を実行します。非同期の state 更新は createRoot の第 2 引数の redraw コールバックで次の描画を予約できます。画面は呼び出し側が所有し、root.unmount 後に ui.destroy が必要です。
+`createRoot(ui, { redraw })` works with a caller-owned surface. For an external event loop, call `root.dispatch(event)`, `root.draw(frame)` and `ui.render()` in order. After `ui.resize`, call `root.draw` again. Unmount the root before destroying the surface.
 
-## 対応範囲と確認方法
+## From a source checkout
 
-- Node.js 24、React 19.2.3、react-reconciler 0.33.0、TypeScript 5.9.3 で確認しました。React の peer 範囲は 19.2.x に限定しています。
-- React DOM、HTML タグ、入れ子の Text、ブラウザ上での端末セッションには対応していません。グラデーションは Intl.Segmenter で分割するため、複雑な結合文字はフォントや端末により列幅がずれることがあります。
-- マウント時にエラーが起きた場合は例外を親に返します。端末を使っている間は console.log で同じ画面に直接書き込まないでください。
-- ソースディレクトリで `npm test`、`npm run check` を実行します。POSIX では任意で `python3 test-session.py` を使い、実際の疑似端末でキー入力・リサイズ・復帰を確認できます。
+With `bindings/js/tidal.wasm` present, run `npm ci --ignore-scripts`, `npm test` and `npm run check` in `bindings/react`. Use `npm run demo` for the interactive list or `npm run build:example` followed by `node .verify/counter.js`. On POSIX, `python3 test-session.py` checks input, resizing and terminal restoration. To produce local tarballs, run `npm pack ../js --ignore-scripts` and `npm pack --ignore-scripts` from that directory.

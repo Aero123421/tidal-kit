@@ -294,6 +294,15 @@ export class ImageDeck {
       this.#dispatch();
     });
   }
+  // A pin only selects a candidate. The worker still hashes the copied input
+  // and rejects mismatches before reporting an unchanged PNG.
+  #candidate({id, sha256}) {
+    const current = this.#cache.get(id);
+    if (!sha256 || current?.digest === sha256) return current;
+    for (const entry of this.#cache.values()) {
+      if (entry.digest === sha256) return entry;
+    }
+  }
   #dispatch() {
     if (this.#active || !this.#waiting || this.#disposed) return;
     const job = this.#active = this.#waiting;
@@ -321,7 +330,7 @@ export class ImageDeck {
       bytes.set(job.copy);
       job.copy = undefined;
       job.input = bytes;
-      this.#worker.postMessage({ bytes, options: this.#config, sha256: job.sha256, previous: this.#cache.get(job.id)?.digest });
+      this.#worker.postMessage({ bytes, options: this.#config, sha256: job.sha256, previous: this.#candidate(job)?.digest });
     } catch (error) {
       this.#worker?.unref();
       this.#complete({ error: error.message });
@@ -335,17 +344,21 @@ export class ImageDeck {
         this.#stats.superseded++;
         job.resolve(false);
       } else if (message.unchanged) {
-        const entry = this.#cache.get(job.id);
+        // Recheck after the worker round trip. Evicted buffers can be recycled.
+        const entry = this.#candidate(job);
         if (entry?.digest !== message.digest) {
-          // Another putRGB may have evicted this image during the worker
-          // round trip. Retain ownership of the input until decoding finishes.
+          // Decode the owned input before releasing the waiting slot.
           this.#worker.ref();
           this.#worker.postMessage({bytes: job.input, options: this.#config, sha256: job.sha256});
           this.#active = job;
           return;
         }
-        this.#cache.delete(job.id);
-        this.#cache.set(job.id, entry);
+        if (job.sha256 && entry !== this.#cache.get(job.id)) {
+          this.#commit(job.id, job.seq, entry);
+        } else {
+          this.#cache.delete(job.id);
+          this.#cache.set(job.id, entry);
+        }
         this.#stats.reused++;
         job.resolve(true);
       } else {

@@ -101,6 +101,11 @@ pub const Grid = struct {
     cells: []Cell,
     dirty: []Dirty,
     rows: Dirty = .{},
+    /// Requested input position in grid coordinates. The rendered caret is
+    /// still part of the cells, independent of terminal cursor visibility.
+    text_cursor: ?TextCursor = null,
+
+    pub const TextCursor = struct { x: u16, y: u16 };
 
     pub const max_axis = 8192;
     pub const max_cells = 1024 * 1024;
@@ -159,6 +164,21 @@ pub const Canvas = struct {
         return self.grid.cells[(self.oy + y) * self.grid.w + self.ox + x];
     }
 
+    /// Anchor input method popups to a visible insertion point. Draw the
+    /// caret separately. Requests outside this view are ignored. The last
+    /// request wins, and clearing the containing view releases it.
+    pub fn setTextCursor(self: Canvas, x: usize, y: usize) void {
+        if (x >= self.w or y >= self.h) return;
+        self.grid.text_cursor = .{ .x = @intCast(self.ox + x), .y = @intCast(self.oy + y) };
+    }
+
+    /// Release a cursor in this view without changing any text or colors.
+    pub fn clearTextCursor(self: Canvas) void {
+        const pos = self.grid.text_cursor orelse return;
+        if (pos.x >= self.ox and pos.x - self.ox < self.w and pos.y >= self.oy and pos.y - self.oy < self.h)
+            self.grid.text_cursor = null;
+    }
+
     /// Mark a replacement span and repair any old wide glyph crossing an edge.
     inline fn replace(row: []Cell, dirty: *Dirty, start: usize, end: usize) void {
         var lo = start;
@@ -185,7 +205,7 @@ pub const Canvas = struct {
     /// Draw a single scalar. A wide glyph that cannot fit is skipped.
     pub fn put(self: Canvas, x: usize, y: usize, cp: u21, style: Style) void {
         if (x >= self.w or y >= self.h) return;
-        const safe = unicode.scalar(cp);
+        const safe = @call(.always_inline, unicode.scalar, .{cp});
         const wide = unicode.cellWidth(safe) == 2;
         if (wide and x + 1 >= self.w) return;
         const gy = self.oy + y;
@@ -200,7 +220,7 @@ pub const Canvas = struct {
     pub fn fill(self: Canvas, rect: Rect, cp: u21, style: Style) void {
         const r = self.bounds().intersect(rect);
         if (r.w == 0 or r.h == 0) return;
-        const safe = unicode.scalar(cp);
+        const safe = @call(.always_inline, unicode.scalar, .{cp});
         const wide = unicode.cellWidth(safe) == 2;
         const cell: Cell = .{ .cp = safe, .style = style, .tail = .{ .wide = wide } };
         const left = self.ox + r.x;
@@ -227,6 +247,7 @@ pub const Canvas = struct {
     }
 
     pub fn clear(self: Canvas, style: Style) void {
+        self.clearTextCursor();
         self.fill(self.bounds(), ' ', style);
     }
 

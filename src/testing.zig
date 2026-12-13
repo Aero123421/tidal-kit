@@ -1,0 +1,382 @@
+//! Drive an app with events, terminal bytes and a manual clock. No TTY,
+//! environment reads, sleeping, or global state. The model stays caller-owned.
+const std = @import("std");
+const app = @import("app.zig");
+const input = @import("input.zig");
+const Grid = @import("core.zig").Grid;
+const render = @import("renderer.zig");
+const runtime = @import("runtime.zig");
+const snapshot = @import("snapshot.zig");
+
+/// Defaults to RGB and motion enabled regardless of the host environment.
+pub fn init(allocator: std.mem.Allocator, model: anytype, width: usize, height: usize, options: app.Options) !Screen(@TypeOf(model)) {
+    try app.validateWaker(@TypeOf(model.*), options);
+    const loop = runtime.Loop.init(options, .rgb, false);
+    const rows = options.terminal.inline_rows;
+    if (rows > Grid.max_axis or height > Grid.max_axis) return error.InvalidSize;
+    if (rows != 0 and options.terminal.mouse) return error.InlineMouseUnsupported;
+    var renderer = try render.Renderer.init(allocator, width, if (rows == 0) height else @min(rows, height));
+    renderer.setMode(loop.frame.mode);
+    return .{ .model = model, .renderer = renderer, .loop = loop, .inline_rows = rows, .physical_height = height };
+}
+
+pub fn Screen(comptime ModelPtr: type) type {
+    return struct {
+        const Self = @This();
+        model: ModelPtr,
+        renderer: render.Renderer,
+        loop: runtime.Loop,
+        parser: input.Parser = .{},
+        inline_rows: u16,
+        physical_height: usize,
+        now: u64 = 0,
+
+        pub fn deinit(self: *Self) void {
+            self.renderer.deinit();
+            self.* = undefined;
+        }
+
+        pub fn finished(self: *const Self) bool {
+            return self.loop.finished;
+        }
+
+        /// Deliver one worker signal. This harness never polls a real waker.
+        pub fn wake(self: *Self) app.Action {
+            return self.loop.wake(self.model);
+        }
+
+        pub fn dispatch(self: *Self, ev: input.Event) app.Action {
+            return self.loop.dispatch(self.model, runtime.CellBackend{ .r = &self.renderer }, ev);
+        }
+
+        pub fn press(self: *Self, code: input.Code) app.Action {
+            return self.dispatch(.{ .key = .{ .code = code } });
+        }
+
+        /// Feed a fragment of the terminal byte stream. UTF-8, escape and
+        /// paste sequences can span calls. No clock or drawing is advanced.
+        pub fn feed(self: *Self, bytes: []const u8) void {
+            for (bytes) |b| {
+                if (self.finished()) return;
+                if (self.parser.feed(b)) |ev| {
+                    if (self.dispatch(ev) == .quit) return;
+                }
+                while (self.parser.drain()) |ev| {
+                    if (self.dispatch(ev) == .quit) return;
+                }
+            }
+        }
+
+        /// Expire an incomplete sequence (for example a standalone Escape).
+        /// Step and resize never expire input. Paste has no idle deadline.
+        pub fn timeout(self: *Self) void {
+            if (self.finished()) return;
+            if (self.parser.timeout()) |ev| _ = self.dispatch(ev);
+        }
+
+        /// Send a left press followed by a release at zero-based coordinates.
+        pub fn click(self: *Self, x: usize, y: usize) void {
+            for ([_]input.MouseKind{ .press, .release }) |kind| {
+                if (self.dispatch(.{ .mouse = .{ .x = x, .y = y, .kind = kind, .button = .left } }) == .quit) return;
+            }
+        }
+
+        /// Deliver bracketed paste as bytes, never as keyboard shortcuts.
+        pub fn paste(self: *Self, bytes: []const u8) void {
+            if (self.dispatch(.paste_begin) == .quit) return;
+            for (bytes) |b| if (self.dispatch(.{ .paste_byte = b }) == .quit) return;
+            _ = self.dispatch(.paste_end);
+        }
+
+        pub fn resize(self: *Self, width: usize, height: usize) !void {
+            if (height > Grid.max_axis) return error.InvalidSize;
+            const backend = runtime.CellBackend{ .r = &self.renderer };
+            const h = if (self.inline_rows == 0) height else @min(height, self.inline_rows);
+            if (try backend.resize(width, h)) {
+                self.loop.redraw = true;
+            } else if (self.inline_rows != 0 and self.physical_height != height) {
+                // Even a change below the reserved rows can move the prompt.
+                backend.invalidate();
+                self.loop.redraw = true;
+            }
+            self.physical_height = height;
+        }
+
+        /// Run one turn. null means no draw. A draw with bytes == 0 means
+        /// the renderer found no changes. Large jumps skip missed ticks.
+        pub fn step(self: *Self, elapsed_ms: u32) ?render.Stats {
+            return self.stepTo(elapsed_ms, std.io.null_writer) catch unreachable;
+        }
+
+        /// Like step, but write the actual terminal diff. A failed write
+        /// requests a full repaint on the next turn. Time and events stay
+        /// consumed. Terminal setup and teardown are outside the harness.
+        pub fn stepTo(self: *Self, elapsed_ms: u32, writer: anytype) !?render.Stats {
+            self.now +|= @as(u64, elapsed_ms) * std.time.ns_per_ms;
+            if (!self.loop.update(self.model, self.now)) return null;
+            self.model.draw(self.renderer.canvas(), self.loop.frame);
+            errdefer self.loop.redraw = true;
+            const stats = if (self.inline_rows != 0)
+                try self.renderer.presentInline(writer)
+            else
+                try self.renderer.present(writer);
+            self.loop.painted(self.now, stats, 0);
+            return stats;
+        }
+
+        /// Absolute text input anchor from the last draw, if any.
+        pub fn textCursor(self: *const Self) ?Grid.TextCursor {
+            return self.renderer.grid.text_cursor;
+        }
+
+        /// Export the grid without consuming the next terminal diff.
+        pub fn writeSvg(self: *const Self, writer: anytype) !void {
+            try snapshot.writeSvg(&self.renderer.grid, writer);
+        }
+
+        /// Plain text of the current grid. Free with the supplied allocator.
+        pub fn text(self: *const Self, allocator: std.mem.Allocator) ![]u8 {
+            const grid = &self.renderer.grid;
+            const bytes = try allocator.alloc(u8, snapshot.length(grid));
+            var out = std.io.fixedBufferStream(bytes);
+            snapshot.write(grid, out.writer()) catch unreachable;
+            return bytes;
+        }
+
+        pub fn expectText(self: *const Self, expected: []const u8) !void {
+            const allocator = self.renderer.grid.allocator;
+            const bytes = try self.text(allocator);
+            defer allocator.free(bytes);
+            try std.testing.expectEqualStrings(expected, bytes);
+        }
+
+        pub fn expectContains(self: *const Self, needle: []const u8) !void {
+            const allocator = self.renderer.grid.allocator;
+            const bytes = try self.text(allocator);
+            defer allocator.free(bytes);
+            if (std.mem.indexOf(u8, bytes, needle) == null) {
+                std.debug.print("Missing '{s}' in screen:\n{s}\n", .{ needle, bytes });
+                return error.TestExpectedEqual;
+            }
+        }
+    };
+}
+
+const Probe = struct {
+    count: u32 = 0,
+    period: ?u32 = 50,
+    action: app.Action = .redraw,
+    keys: usize = 0,
+    pasted: usize = 0,
+    last: app.Frame = undefined,
+    pub fn tickIntervalMs(self: *Probe) ?u32 {
+        return self.period;
+    }
+    pub fn onTick(self: *Probe, _: app.Frame) app.Action {
+        self.count += 1;
+        return self.action;
+    }
+    pub fn event(self: *Probe, ev: input.Event) app.Action {
+        switch (ev) {
+            .key => self.keys += 1,
+            .paste_byte => self.pasted += 1,
+            else => return .ignore,
+        }
+        return .redraw;
+    }
+    pub fn draw(self: *Probe, c: @import("core.zig").Canvas, frame: app.Frame) void {
+        self.last = frame;
+        c.clear(.{});
+        _ = c.print(0, 0, "海{d}", .{self.count}, .{});
+    }
+};
+
+test "manual clock: data ticks outlive reduced motion, coalesce, pause, and quit" {
+    const t = std.testing;
+    var model = Probe{};
+    var s = try init(t.allocator, &model, 5, 1, .{ .fps = 60, .reduced_motion = true, .max_redraw_fps = 10 });
+    defer s.deinit();
+    const first = s.step(0).?;
+    try s.expectText("海1  ");
+    try t.expect(first.bytes > 0 and model.last.reduced_motion);
+    try t.expectEqual(50, s.loop.delay(&model, 0));
+    try t.expect(s.step(49) == null and model.count == 1);
+    try t.expect(s.step(1) == null and model.count == 2);
+    try t.expect(s.step(50).?.bytes > 0 and model.count == 3);
+    try t.expectEqual(first, model.last.last);
+    try t.expect(s.step(5000) != null and model.count == 4);
+    model.period = null;
+    try t.expect(s.step(1000) == null and model.count == 4);
+    model.period = 0;
+    model.action = .ignore;
+    try t.expect(s.step(0) == null and model.count == 5);
+    try t.expect(s.step(0) == null and model.count == 5);
+    model.action = .quit;
+    try t.expect(s.step(1) == null and s.finished());
+    try t.expect(s.press(.enter) == .quit and s.step(1000) == null and model.keys == 0);
+}
+
+test "manual clock: paste, focus, diff, resize failure and Ctrl+C follow the host" {
+    const t = std.testing;
+    var model = Probe{};
+    var s = try init(t.allocator, &model, 8, 2, .{ .mode = .mono });
+    defer s.deinit();
+    _ = s.step(0);
+    s.paste("海\x03");
+    try t.expect(model.keys == 0 and model.pasted == 4);
+    try t.expect(s.step(0).?.bytes == 0 and model.last.mode == .mono);
+    _ = s.dispatch(.{ .focus = false });
+    try t.expect(s.step(1000).?.bytes == 0 and model.count == 1 and !model.last.focused);
+    try t.expect(s.step(1000) == null);
+    _ = s.dispatch(.{ .focus = true });
+    try t.expect(s.step(0).?.glyphs > 5 and model.count == 2);
+    try t.expectError(error.InvalidSize, s.resize(0, 1));
+    try s.expectContains("海2");
+    try s.resize(3, 1);
+    try t.expect(s.step(0).?.bytes != 0);
+    try s.expectText("海2");
+    const ctrl_c = input.Event{ .key = .{ .code = .char, .cp = 'c', .mods = .{ .ctrl = true } } };
+    try t.expect(s.dispatch(ctrl_c) == .quit and model.keys == 0);
+    var other = try init(t.allocator, &model, 4, 1, .{ .quit_on_ctrl_c = false });
+    defer other.deinit();
+    try t.expect(other.dispatch(ctrl_c) == .redraw and model.keys == 1);
+}
+
+test "feed replays split UTF-8 and drains false paste terminators" {
+    const t = std.testing;
+    const Model = struct {
+        events: [32]input.Event = undefined,
+        count: usize = 0,
+        pub fn event(self: *@This(), ev: input.Event) app.Action {
+            self.events[self.count] = ev;
+            self.count += 1;
+            return .redraw;
+        }
+        pub fn draw(_: *@This(), c: @import("core.zig").Canvas, _: app.Frame) void {
+            c.setTextCursor(5, 1);
+        }
+    };
+    var model: Model = .{};
+    var s = try init(t.allocator, &model, 8, 2, .{});
+    defer s.deinit();
+    const wire = "海\x1b[A\x1b[200~\x1b[20X\x03\x1b[201~\x1b";
+    for (wire) |b| s.feed(&.{b});
+    try t.expectEqual(@as(usize, 10), model.count);
+    try t.expectEqual(@as(u21, '海'), model.events[0].key.cp);
+    try t.expectEqual(input.Code.up, model.events[1].key.code);
+    try t.expect(model.events[2] == .paste_begin and model.events[9] == .paste_end);
+    for ("\x1b[20X\x03", 3..) |b, i| try t.expectEqual(b, model.events[i].paste_byte);
+    _ = s.step(10_000);
+    try t.expectEqual(Grid.TextCursor{ .x = 5, .y = 1 }, s.textCursor().?);
+    try t.expectEqual(@as(usize, 10), model.count);
+    s.timeout();
+    try t.expectEqual(input.Code.escape, model.events[10].key.code);
+    s.click(1, 0);
+    try t.expectEqual(input.MouseKind.press, model.events[11].mouse.kind);
+    try t.expectEqual(input.MouseKind.release, model.events[12].mouse.kind);
+    s.feed("\xe3x\x03tail");
+    try t.expectEqual(@as(u21, 0xfffd), model.events[13].key.cp);
+    try t.expectEqual(@as(u21, 'x'), model.events[14].key.cp);
+    try t.expect(s.finished() and model.count == 15);
+}
+
+test "failed capture retries a complete paint, inline presentation handles resize and idle" {
+    const t = std.testing;
+    var model = Probe{ .period = null };
+    var s = try init(t.allocator, &model, 9, 20, .{ .terminal = .{ .inline_rows = 2 } });
+    defer s.deinit();
+    var buffer: [1]u8 = undefined;
+    var short = std.io.fixedBufferStream(&buffer);
+    try t.expectError(error.NoSpaceLeft, s.stepTo(0, short.writer()));
+    var bytes = std.ArrayList(u8).init(t.allocator);
+    defer bytes.deinit();
+    const first = (try s.stepTo(0, bytes.writer())).?;
+    try t.expectEqual(first.bytes, bytes.items.len);
+    try t.expect(std.mem.startsWith(u8, bytes.items, "\r\x1b[0m\x1b[J"));
+    try t.expectEqual(@as(usize, 2), s.renderer.grid.h);
+    try t.expect(s.textCursor() == null);
+    const initial = try t.allocator.dupe(u8, bytes.items);
+    defer t.allocator.free(initial);
+    bytes.clearRetainingCapacity();
+    try t.expect(try s.stepTo(20, bytes.writer()) == null);
+    s.feed("\x1b[200~");
+    s.timeout();
+    s.feed("\x03\x1b[201~");
+    try t.expectEqual(@as(usize, 1), model.pasted);
+    try t.expectEqual(@as(usize, 0), (try s.stepTo(0, bytes.writer())).?.bytes);
+    try t.expectEqual(@as(usize, 0), bytes.items.len);
+    try s.resize(9, 8);
+    _ = try s.stepTo(0, bytes.writer());
+    try t.expectEqualStrings(initial, bytes.items);
+    bytes.clearRetainingCapacity();
+    try s.writeSvg(bytes.writer());
+    try t.expect(std.mem.indexOf(u8, bytes.items, "海") != null);
+    try t.expect(s.step(0) == null);
+    try s.resize(9, 1);
+    try s.expectText(" " ** 9);
+    _ = s.step(0);
+    try s.expectContains("海");
+    try t.expectError(error.InlineMouseUnsupported, init(t.allocator, &model, 5, 5, .{ .terminal = .{ .inline_rows = 2, .mouse = true } }));
+}
+
+test "manual wake while unfocused neither advances time nor reads the OS waker" {
+    const Model = struct {
+        wakes: usize = 0,
+        ticks: usize = 0,
+
+        pub fn onWake(self: *@This()) app.Action {
+            self.wakes += 1;
+            return if (self.wakes == 2) .quit else .redraw;
+        }
+
+        pub fn tickIntervalMs(_: *@This()) ?u32 {
+            return 10;
+        }
+
+        pub fn onTick(self: *@This(), _: app.Frame) app.Action {
+            self.ticks += 1;
+            return .ignore;
+        }
+
+        pub fn event(_: *@This(), _: input.Event) app.Action {
+            return .ignore;
+        }
+
+        pub fn draw(self: *@This(), c: @import("core.zig").Canvas, _: app.Frame) void {
+            c.clear(.{});
+            _ = c.print(0, 0, "{d} updates", .{self.wakes}, .{});
+        }
+    };
+    const t = std.testing;
+    var waker = try @import("waker.zig").init();
+    defer waker.deinit();
+    var model = Model{};
+    var screen = try init(t.allocator, &model, 16, 2, .{ .waker = &waker, .reduced_motion = true });
+    defer screen.deinit();
+    screen.feed("\x1b[O");
+    try waker.notify();
+    _ = screen.step(0);
+    try screen.expectContains("0 updates");
+    try t.expect(screen.step(5000) == null);
+    try t.expect(screen.wake() == .redraw);
+    _ = screen.step(0);
+    try screen.expectContains("1 updates");
+    try t.expect(try waker.take());
+    try t.expectEqual(@as(usize, 0), model.ticks);
+    try t.expect(screen.wake() == .quit);
+    try t.expect(screen.wake() == .quit);
+    try t.expect(screen.finished());
+    try t.expectEqual(@as(usize, 2), model.wakes);
+    var other = Probe{};
+    try t.expectError(error.MissingWakeHandler, init(t.allocator, &other, 5, 1, .{ .waker = &waker }));
+}
+
+test "an existing method of the same name is not registered as a wake handler" {
+    const Other = struct {
+        pub fn onWake(_: *@This(), _: u8) void {}
+    };
+    var other = Other{};
+    var screen = try init(std.testing.allocator, &other, 3, 1, .{});
+    defer screen.deinit();
+    try std.testing.expectEqual(app.Action.ignore, screen.wake());
+}

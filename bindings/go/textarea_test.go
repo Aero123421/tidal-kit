@@ -1,0 +1,179 @@
+//go:build cgo && (linux || darwin)
+
+package tidal
+
+import (
+	"strings"
+	"sync"
+	"testing"
+)
+
+func testEditor(t *testing.T, text string, limit int) *TextArea {
+	t.Helper()
+	a, err := NewTextArea(text, limit)
+	check(t, err)
+	t.Cleanup(func() { _ = a.Close() })
+	return a
+}
+
+func edit(t *testing.T, a *TextArea, event Event) EditKind {
+	t.Helper()
+	kind, err := a.Handle(event)
+	check(t, err)
+	return kind
+}
+
+func wantText(t *testing.T, a *TextArea, want string) {
+	t.Helper()
+	got, err := a.Text()
+	check(t, err)
+	if got != want {
+		t.Fatalf("text = %q, want %q", got, want)
+	}
+}
+
+func TestTextAreaSelectionAndHistory(t *testing.T) {
+	const initial = "A\r\n海e\u0301"
+	a := testEditor(t, initial, 32)
+	if edit(t, a, Event{Kind: Key, Code: Left, Mods: Shift}) != EditMoved {
+		t.Fatal("expected selection change")
+	}
+	state, err := a.State()
+	check(t, err)
+	if state != (TextAreaState{Row: 1, Column: 2, LineCount: 2, SelectionStart: 6, SelectionEnd: 9}) {
+		t.Fatalf("selection = %+v", state)
+	}
+	check(t, a.Insert("!"))
+	wantText(t, a, "A\r\n海!")
+	ctrl := func(r rune) EditKind {
+		return edit(t, a, Event{Kind: Key, Rune: r, Mods: Ctrl})
+	}
+	if ctrl('z') != EditEdited {
+		t.Fatal("expected undo")
+	}
+	wantText(t, a, initial)
+	ctrl('y')
+	wantText(t, a, "A\r\n海!")
+	ctrl('a')
+	ctrl('x')
+	wantText(t, a, "")
+	ctrl('v')
+	wantText(t, a, "A\r\n海!")
+	check(t, a.Set("new"))
+	ctrl('z')
+	wantText(t, a, "new")
+	edit(t, a, Event{Kind: Key, Code: Enter})
+	wantText(t, a, "new\n")
+}
+
+func TestTextAreaLimits(t *testing.T) {
+	for _, tc := range []struct {
+		text  string
+		limit int
+	}{{"", -1}, {"", 0}, {"", MaxText + 1}, {"海", 2}, {"\r", 1}, {"\x00", 1}, {"\xff", 1}} {
+		if a, err := NewTextArea(tc.text, tc.limit); err != ErrRange {
+			_ = a.Close()
+			t.Fatalf("NewTextArea(%q, %d) error = %v", tc.text, tc.limit, err)
+		}
+	}
+	full := strings.Repeat("a", MaxText)
+	a := testEditor(t, full, MaxText)
+	wantText(t, a, full)
+	if a.Insert("x") != ErrRange || a.Set(full+"x") != ErrRange || a.Set("\x1b") != ErrRange {
+		t.Fatal("accepted invalid write")
+	}
+	wantText(t, a, full)
+	check(t, a.Set(""))
+	wantText(t, a, "")
+	b := testEditor(t, "x", 1)
+	if edit(t, b, Event{Kind: Key, Rune: 'y'}) != EditRejected {
+		t.Fatal("accepted oversized edit")
+	}
+	wantText(t, b, "x")
+	if _, err := b.Handle(Event{Kind: Mouse, X: -1}); err != ErrRange {
+		t.Fatal(err)
+	}
+}
+
+func TestTextAreaPaste(t *testing.T) {
+	a := testEditor(t, "", 8)
+	paste := func(text string) EditKind {
+		edit(t, a, Event{Kind: PasteBegin})
+		for _, b := range []byte(text) {
+			edit(t, a, Event{Kind: PasteByte, Byte: b})
+		}
+		return edit(t, a, Event{Kind: PasteEnd})
+	}
+	if paste("海\r\t") != EditEdited {
+		t.Fatal("expected paste")
+	}
+	wantText(t, a, "海\n\t")
+	for _, bad := range []string{"abcd", "a\xff", "\x13"} {
+		if paste(bad) != EditRejected {
+			t.Fatalf("accepted paste %q", bad)
+		}
+		wantText(t, a, "海\n\t")
+	}
+	edit(t, a, Event{Kind: Key, Rune: 'z', Mods: Ctrl})
+	wantText(t, a, "")
+	edit(t, a, Event{Kind: PasteBegin})
+	edit(t, a, Event{Kind: PasteByte, Byte: 'X'})
+	edit(t, a, Event{Kind: Focus, Focused: false})
+	edit(t, a, Event{Kind: PasteEnd})
+	wantText(t, a, "")
+}
+
+func TestTextAreaMouseAndResize(t *testing.T) {
+	a := testEditor(t, "abc\ndef", 32)
+	s := surface(t)
+	theme := DefaultTheme()
+	check(t, a.Draw(s, Rect{2, 1, 8, 3}, true, theme))
+	edit(t, a, Event{Kind: Mouse, X: 3, Y: 1, Button: MouseLeft, Action: Press})
+	edit(t, a, Event{Kind: Mouse, X: 5, Y: 1, Button: MouseLeft, Action: Move})
+	edit(t, a, Event{Kind: Mouse, X: 5, Y: 1, Button: MouseLeft, Action: Release})
+	check(t, a.Insert("X"))
+	wantText(t, a, "aX\ndef")
+	check(t, s.Resize(1, 1))
+	check(t, a.Draw(s, s.Area(), true, theme))
+	check(t, s.Resize(10, 3))
+	check(t, a.Draw(s, s.Area(), false, theme))
+	grid, err := s.Snapshot()
+	check(t, err)
+	if !strings.Contains(grid, "aX") || !strings.Contains(grid, "def") {
+		t.Fatalf("resized grid = %q", grid)
+	}
+	check(t, s.Close())
+	if err := a.Draw(s, Rect{}, true, theme); err != ErrClosed {
+		t.Fatal(err)
+	}
+}
+
+func TestTextAreaSharedLifetime(t *testing.T) {
+	a := testEditor(t, "abc", 64)
+	s := surface(t)
+	alias := *a
+	var wg sync.WaitGroup
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func(copy TextArea) {
+			defer wg.Done()
+			for n := 0; n < 50; n++ {
+				_, err := copy.Text()
+				if err != nil && err != ErrTextAreaClosed {
+					t.Error(err)
+				}
+				if err := copy.Draw(s, s.Area(), true, DefaultTheme()); err != nil && err != ErrTextAreaClosed {
+					t.Error(err)
+				}
+			}
+			_ = copy.Close()
+		}(alias)
+	}
+	wg.Wait()
+	for _, closed := range []*TextArea{a, &alias, nil, {}} {
+		check(t, closed.Close())
+		if _, err := closed.State(); err != ErrTextAreaClosed {
+			t.Fatal(err)
+		}
+	}
+}

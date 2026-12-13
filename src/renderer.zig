@@ -10,6 +10,7 @@ pub const Renderer = struct {
     previous: []Cell,
     full: bool = true,
     mode: Mode = .rgb,
+    last_cursor: ?core.Grid.TextCursor = null,
     pub fn init(a: std.mem.Allocator, w: usize, h: usize) !Renderer {
         var g = try core.Grid.init(a, w, h);
         errdefer g.deinit();
@@ -41,17 +42,40 @@ pub const Renderer = struct {
         }
     }
     pub fn present(r: *Renderer, writer: anytype) !Stats {
-        const first = if (r.full) 0 else r.grid.rows.lo;
-        const last = if (r.full) r.grid.h else r.grid.rows.hi;
-        if (first >= last) return .{};
-        return r.emit(writer, first, last);
+        return r.paint(writer, false);
     }
 
-    fn emit(r: *Renderer, writer: anytype, first: usize, last: usize) !Stats {
+    /// Relative output for terminal.present. Each completed frame ends on
+    /// the first owned row, at a requested input column or column one.
+    /// No position queries or saved cursor slots are needed.
+    pub fn presentInline(r: *Renderer, writer: anytype) !Stats {
+        return r.paint(writer, true);
+    }
+
+    fn textCursor(r: *const Renderer, comptime relative: bool) ?core.Grid.TextCursor {
+        const point = r.grid.text_cursor orelse return null;
+        if (relative and point.y != 0) return null;
+        return point;
+    }
+
+    fn paint(r: *Renderer, writer: anytype, comptime relative: bool) !Stats {
+        const first = if (r.full) 0 else r.grid.rows.lo;
+        const last = if (r.full) r.grid.h else r.grid.rows.hi;
+        if (first >= last) {
+            if (std.meta.eql(r.last_cursor, r.textCursor(relative))) return .{};
+            // Custom widgets can change the input position alone.
+            return r.emit(writer, 0, 0, relative);
+        }
+        return r.emit(writer, first, last, relative);
+    }
+
+    fn emit(r: *Renderer, writer: anytype, first: usize, last: usize, comptime relative: bool) !Stats {
         errdefer r.invalidate();
         var buf: Buffer = .{};
         var stats: Stats = .{};
         var style: ?core.Style = null;
+        var row: usize = 0;
+        if (relative and r.full) buf.str("\r\x1b[0m\x1b[J");
         for (r.grid.dirty[first..last], first..) |*d, y| {
             const start = if (r.full) 0 else d.lo;
             const end = if (r.full) r.grid.w else d.hi;
@@ -68,17 +92,28 @@ pub const Renderer = struct {
                 if (c.cp == 0) continue;
                 if (buf.n + 128 > buf.data.len) try buf.flush(writer, &stats);
                 if (next != x) {
-                    buf.str("\x1b[");
-                    buf.num(y + 1);
-                    buf.byte(';');
-                    buf.num(x + 1);
-                    buf.byte('H');
+                    if (relative) {
+                        // LF scrolls only when the block needs space. Dirty
+                        // runs arrive in ascending row order even after gaps.
+                        buf.byte('\r');
+                        while (row < y) : (row += 1) {
+                            if (buf.n + 128 > buf.data.len) try buf.flush(writer, &stats);
+                            buf.byte('\n');
+                        }
+                        if (x != 0) {
+                            buf.str("\x1b[");
+                            buf.num(x);
+                            buf.byte('C');
+                        }
+                    } else {
+                        buf.position(x, y);
+                    }
                     stats.moves += 1;
                 }
                 next = x + 1 + @as(usize, @intFromBool(c.tail.wide));
                 buf.sgr(c.style, style, r.mode);
                 style = c.style;
-                buf.scalar(uni.scalar(c.cp));
+                buf.scalar(@call(.always_inline, uni.scalar, .{c.cp}));
                 if (c.tail.a != 0) {
                     buf.token(c.tail.a);
                     if (c.tail.b != 0) buf.token(c.tail.b);
@@ -100,14 +135,43 @@ pub const Renderer = struct {
         }
         if (style != null) {
             buf.str("\x1b[0m");
-            try buf.flush(writer, &stats);
+            if (relative) {
+                buf.byte('\r');
+                if (row != 0) {
+                    buf.str("\x1b[");
+                    buf.num(row);
+                    buf.byte('A');
+                }
+            }
         }
+        // XIM and other input methods can follow the terminal's hidden
+        // cursor. Anchor it after the last changed cell, even on a full
+        // repaint. Inline output uses only first-row horizontal movement.
+        const cursor = r.textCursor(relative);
+        if (style != null or !std.meta.eql(cursor, r.last_cursor)) {
+            if (relative and style == null) buf.byte('\r');
+            if (cursor) |point| {
+                if (relative) {
+                    if (point.x != 0) {
+                        buf.str("\x1b[");
+                        buf.num(point.x);
+                        buf.byte('C');
+                        stats.moves += 1;
+                    }
+                } else {
+                    buf.position(point.x, point.y);
+                    stats.moves += 1;
+                }
+            }
+        }
+        if (buf.n > 0) try buf.flush(writer, &stats);
+        r.last_cursor = cursor;
         r.grid.rows = .{};
         r.full = false;
         return stats;
     }
 };
-// Per glyph: CUP (12), SGR (<56), UTF-8 (28), plus final reset (4).
+// Per glyph: CUP (12), SGR (<56), UTF-8 (40), reset (4) and final CUP (12).
 const Buffer = struct {
     data: [8192]u8 = undefined,
     n: usize = 0,
@@ -130,10 +194,18 @@ const Buffer = struct {
         if (v >= 10) b.byte('0' + @as(u8, @intCast(v / 10 % 10)));
         b.byte('0' + @as(u8, @intCast(v % 10)));
     }
+    fn position(b: *Buffer, x: usize, y: usize) void {
+        b.str("\x1b[");
+        b.num(y + 1);
+        b.byte(';');
+        b.num(x + 1);
+        b.byte('H');
+    }
     fn token(b: *Buffer, v: u21) void {
-        const t = uni.unpack(v);
-        b.scalar(t[0]);
-        if (t[1] != 0) b.scalar(t[1]);
+        for (uni.expand(v)) |cp| {
+            if (cp == 0) break;
+            b.scalar(cp);
+        }
     }
     fn scalar(b: *Buffer, cp: u21) void {
         if (cp < 128) {
@@ -334,4 +406,115 @@ test "joined emoji re-anchor the next run and repair adjacent unchanged columns"
     _ = try r.present(stream.writer());
     try check(std.mem.indexOf(u8, stream.getWritten(), "👩‍👩‍👧‍👦\x1b[1;3H next") != null);
     try check((try r.present(stream.writer())).bytes == 0);
+}
+
+test "inline sparse runs return to the first row and failed writes trigger a full paint" {
+    const t = std.testing;
+    var r = try Renderer.init(t.allocator, 4, 3);
+    defer r.deinit();
+    r.setMode(.mono);
+    var bytes: [256]u8 = undefined;
+    var out = std.io.fixedBufferStream(&bytes);
+    const first = try r.presentInline(out.writer());
+    try t.expectEqual(out.pos, first.bytes);
+    try t.expectEqualStrings("\r\x1b[0m\x1b[J\r\x1b[0m    \r\n    \r\n    \x1b[0m\r\x1b[2A", out.getWritten());
+    out.reset();
+    r.canvas().put(1, 2, 'x', .{});
+    const next = try r.presentInline(out.writer());
+    try t.expectEqual(1, next.glyphs);
+    try t.expectEqualStrings("\r\n\n\x1b[1C\x1b[0mx\x1b[0m\r\x1b[2A", out.getWritten());
+    try t.expectEqual(0, (try r.presentInline(out.writer())).bytes);
+
+    r.canvas().put(0, 1, 'y', .{});
+    var short = std.io.fixedBufferStream(bytes[0..2]);
+    try t.expectError(error.NoSpaceLeft, r.presentInline(short.writer()));
+    out.reset();
+    try t.expectEqual(12, (try r.presentInline(out.writer())).glyphs);
+}
+
+test "inline output tolerates a sparse run at the maximum row" {
+    const rows = core.Grid.max_axis;
+    var r = try Renderer.init(std.testing.allocator, 1, rows);
+    defer r.deinit();
+    _ = try r.presentInline(std.io.null_writer);
+    r.canvas().put(0, rows - 1, 'x', .{});
+    const stats = try r.presentInline(std.io.null_writer);
+    try check(stats.glyphs == 1 and stats.bytes > rows);
+}
+
+test "input position follows clipped child views, survives a retry and stays silent when idle" {
+    const t = std.testing;
+    var r = try Renderer.init(t.allocator, 9, 4);
+    defer r.deinit();
+    var bytes: [1024]u8 = undefined;
+    var out = std.io.fixedBufferStream(&bytes);
+    const c = r.canvas();
+    const child = c.view(.{ .x = 2, .y = 1, .w = 5, .h = 2 });
+    child.setTextCursor(1, 1);
+    child.setTextCursor(5, 0); // outside the view
+    c.view(.{ .w = 2, .h = 4 }).clear(.{});
+    _ = try r.present(out.writer());
+    try t.expect(std.mem.endsWith(u8, out.getWritten(), "\x1b[3;4H"));
+    try t.expectEqual(0, (try r.present(out.writer())).bytes);
+    c.clear(.{});
+    child.setTextCursor(1, 1);
+    try t.expectEqual(0, (try r.present(out.writer())).bytes);
+    out.reset();
+    child.setTextCursor(3, 0);
+    const stats = try r.present(out.writer());
+    try t.expectEqual(1, stats.moves);
+    try t.expectEqual(0, stats.glyphs);
+    try t.expectEqualStrings("\x1b[2;6H", out.getWritten());
+    child.setTextCursor(0, 0);
+    var short = std.io.fixedBufferStream(bytes[0..3]);
+    try t.expectError(error.NoSpaceLeft, r.present(short.writer()));
+    out.reset();
+    try t.expectEqual(36, (try r.present(out.writer())).glyphs);
+    try t.expect(std.mem.endsWith(u8, out.getWritten(), "\x1b[2;3H"));
+    child.clear(.{});
+    try t.expect(r.grid.text_cursor == null);
+    try t.expectEqual(0, (try r.present(out.writer())).bytes);
+    c.setTextCursor(8, 3);
+    try r.resize(1, 1);
+    try t.expect(r.grid.text_cursor == null);
+}
+
+test "input on an inline prompt stays on the first row without an absolute move" {
+    const t = std.testing;
+    var r = try Renderer.init(t.allocator, 8, 3);
+    defer r.deinit();
+    var bytes: [1024]u8 = undefined;
+    var out = std.io.fixedBufferStream(&bytes);
+    const c = r.canvas();
+    c.setTextCursor(3, 0);
+    _ = try r.presentInline(out.writer());
+    try t.expect(std.mem.endsWith(u8, out.getWritten(), "\r\x1b[2A\x1b[3C"));
+    try t.expectEqual(0, (try r.presentInline(out.writer())).bytes);
+    c.setTextCursor(2, 0);
+    out.reset();
+    _ = try r.presentInline(out.writer());
+    try t.expectEqualStrings("\r\x1b[2C", out.getWritten());
+    c.setTextCursor(2, 1);
+    out.reset();
+    _ = try r.presentInline(out.writer());
+    try t.expectEqualStrings("\r", out.getWritten());
+}
+
+test "long emoji format atomically and re-anchor following text after a tone edit" {
+    var r = try Renderer.init(std.testing.allocator, 246, 1);
+    defer r.deinit();
+    const c = r.canvas();
+    const old = "👩🏻‍❤️‍💋‍👨🏾";
+    const new = "👩🏻‍❤️‍💋‍👨🏻";
+    try check(c.text(245, 0, old, .{}) == 0);
+    try check(c.print(0, 0, "{s}{s}abcd", .{ "x" ** 240, old }, .{}) == 246);
+    var buf: [1024]u8 = undefined;
+    var out = std.io.fixedBufferStream(&buf);
+    _ = try r.present(out.writer());
+    try check(std.mem.indexOf(u8, out.getWritten(), old ++ "\x1b[1;243Habcd") != null);
+    out.reset();
+    try check(c.text(240, 0, new, .{}) == 2);
+    _ = try r.present(out.writer());
+    try check(std.mem.indexOf(u8, out.getWritten(), new ++ "\x1b[1;243Habcd") != null);
+    try check((try r.present(out.writer())).bytes == 0);
 }

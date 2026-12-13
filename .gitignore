@@ -4,6 +4,7 @@ __pycache__/
 node_modules/
 *.tgz
 .venv/
+.venv-ssh/
 .verify/
 dist/
 bindings/rust/target/

@@ -5,6 +5,7 @@ const FG = 0xf2f1fc;
 const BG = 0x0b0e18;
 const ACCENT = 0x69e1e5;
 const encoder = new TextEncoder();
+const snapshotDecoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 const key = Symbol("Tidal");
 let defaultModule;
 
@@ -83,19 +84,23 @@ export class Tidal {
     this.#wasm = undefined;
   }
 
-  // Never cache a view across Wasm calls. memory.grow detaches old views.
+  // Text input and snapshot output are synchronous and never overlap.
+  // Keep at most 1 MiB per screen and never cache a view across memory.grow.
+  #reserve(needed) {
+    if (this.#capacity >= needed) return true;
+    const capacity = Math.max(256, needed, Math.min(MAX, 2 * this.#capacity));
+    const ptr = this.#wasm.tidal_alloc(capacity) >>> 0;
+    if (!ptr) return false;
+    if (this.#scratch) this.#wasm.tidal_free(this.#scratch, this.#capacity);
+    this.#scratch = ptr;
+    this.#capacity = capacity;
+    return true;
+  }
+
   #encode(value) {
     if (typeof value !== "string") throw new TypeError("Expected text");
     if (value.length > MAX) throw new RangeError("Text exceeds 1 MiB");
-    const needed = Math.min(MAX, value.length * 3);
-    if (this.#capacity < needed) {
-      const capacity = Math.max(256, needed, Math.min(MAX, 2 * this.#capacity));
-      const ptr = this.#wasm.tidal_alloc(capacity) >>> 0;
-      if (!ptr) throw new Error("Tidal text allocation failed");
-      if (this.#scratch) this.#wasm.tidal_free(this.#scratch, this.#capacity);
-      this.#scratch = ptr;
-      this.#capacity = capacity;
-    }
+    if (!this.#reserve(Math.min(MAX, value.length * 3))) throw new Error("Tidal text allocation failed");
     const target = new Uint8Array(this.#wasm.memory.buffer, this.#scratch, this.#capacity);
     const { read, written } = encoder.encodeInto(value, target);
     if (read !== value.length) throw new RangeError("UTF-8 text exceeds 1 MiB");
@@ -198,15 +203,27 @@ export class Tidal {
     this.#open();
     const w = this.#wasm;
     if (!w.tidal_snapshot) throw new Error("snapshot requires Tidal Wasm 1.2.0 or later");
-    const n = w.tidal_snapshot(this.#ptr,0,0) >>> 0;
-    if (n===0xffffffff || n>this.width*this.height*28+this.height) throw new Error("Tidal snapshot failed");
+    // Up to ten UTF-8 scalars per cell plus row separators. With enough
+    // space, the core can encode immediately without a separate length pass.
+    const limit = this.#width * this.#height * 40 + this.#height - 1;
+    if (limit <= MAX) this.#reserve(limit);
+    const n = w.tidal_snapshot(this.#ptr, this.#scratch, this.#capacity) >>> 0;
+    if (n > limit) throw new Error("Tidal snapshot failed");
     if (!n) return "";
-    const p = w.tidal_alloc(n) >>> 0;
-    if (!p) throw new Error("Tidal snapshot allocation failed");
+    if (n <= this.#capacity)
+      return snapshotDecoder.decode(new Uint8Array(w.memory.buffer, this.#scratch, n));
+
+    // A short destination is untouched. Retry at the exact size, retaining
+    // only small allocations even after an unusually large frame.
+    const keep = n <= MAX && this.#reserve(n);
+    const ptr = keep ? this.#scratch : w.tidal_alloc(n) >>> 0;
+    if (!ptr) throw new Error("Tidal snapshot allocation failed");
     try {
-      if ((w.tidal_snapshot(this.#ptr,p,n) >>> 0)!==n) throw new Error("Tidal snapshot size changed");
-      return new TextDecoder("utf-8",{fatal:true,ignoreBOM:true}).decode(new Uint8Array(w.memory.buffer,p,n));
-    } finally { w.tidal_free(p,n); }
+      if ((w.tidal_snapshot(this.#ptr, ptr, n) >>> 0) !== n) throw new Error("Tidal snapshot size changed");
+      return snapshotDecoder.decode(new Uint8Array(w.memory.buffer, ptr, n));
+    } finally {
+      if (!keep) w.tidal_free(ptr, n);
+    }
   }
 
   render() {

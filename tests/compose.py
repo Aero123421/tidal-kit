@@ -1,0 +1,164 @@
+"""Exercise the Zig, Rust and Go Compose examples with a redirected pipeline."""
+import argparse
+import fcntl
+import os
+from pathlib import Path
+import select
+import subprocess
+import sys
+import unittest
+
+from cli_examples import Pipeline, build
+from integration import ROOT, TIMEOUT, paste
+from native_apps import TARGET, cell_width
+
+prefix = ROOT / "dist" / (TARGET or "linux-x64")
+static = False
+
+
+def setUpModule():
+    global env, clients
+    env, clients = build("compose", prefix, static)
+
+
+class Cases:
+    def test_snapshot(self):
+        result = subprocess.run([clients[self.name], "--snapshot"], cwd=self.cwd, env=env,
+                                stdin=subprocess.DEVNULL, start_new_session=True,
+                                capture_output=True, check=True, timeout=TIMEOUT)
+        self.assertEqual(result.stderr, b"")
+        self.assertNotIn(b"\033", result.stdout)
+        rows = result.stdout.decode().splitlines()
+        self.assertEqual(len(rows), 12)
+        for row in rows:
+            self.assertEqual(sum(map(cell_width, row)), 60, row)
+        self.assertIn("Compose", rows[0])
+        self.assertIn("Release notes", rows[1])
+        self.assertIn("日本語のガイド", rows[2])
+
+    def start_editor(self):
+        self.start_client(clients[self.name], env, "Compose", 60, 12)
+
+    def close_editor(self, expected="", key=b"\x13"):
+        self.finish_client(key, expected)
+
+    def test_input_anchor(self):
+        self.start_editor()
+        # XIM follows the physical cursor, including after a repaint.
+        self.expect("\x1b[0m\x1b[2;2H")
+        self.command(b"XYZ\x1b[D", "\x1b[0m\x1b[2;4H")
+        self.command("日本語".encode(), "\x1b[0m\x1b[2;10H")
+        self.resize(36, 8)
+        self.expect("\x1b[0m\x1b[2;10H")
+        self.close_editor("XY日本語Z")
+
+    def test_footer_resize(self):
+        self.start_editor()
+        self.expect("Ctrl+S Submit   Enter New line   Esc Cancel")
+        self.resize(36, 8)
+        self.expect("Ctrl+S Submit  Enter Newline  Esc")
+        self.command(paste("bad\x13"), "Input rejected  64 KiB max")
+        self.resize(18, 6)
+        self.expect("Input rejected")
+        self.command(b"!", "Ctrl+S Esc")
+        self.resize(28, 7)
+        self.expect("Ctrl+S Submit  Esc Cancel")
+        self.close_editor("!")
+
+    def test_multiline_resize(self):
+        self.start_editor()
+        self.command("東京\r".encode() + paste("the coast\r\n波と風"), "波と風")
+        self.resize(34, 7)
+        self.expect("Compose")
+        self.expect("波と風")
+        self.expect("╰" + "─" * 32 + "╯")
+        self.resize(80, 15)
+        self.expect("Compose")
+        self.expect("東京")
+        self.expect("╰" + "─" * 78 + "╯")
+        self.close_editor("東京\nthe coast\r\n波と風")
+
+    def test_select_undo_redo(self):
+        self.start_editor()
+        self.command(paste("before\n東京"), "東京")
+        self.command(b"\x01" + paste("after\n京都"), "京都")
+        self.command(b"\x1a", "東京")
+        self.command(b"\x19", "京都")
+        self.close_editor("after\n京都")
+
+    def test_select_word_after_unicode_space(self):
+        self.start_editor()
+        selection = b"\033[1;6D"  # Ctrl+Shift+Left
+        self.command(paste("東京　大阪"), "大阪")
+        self.command(selection + paste("京都"), "京都")
+        self.command(b"\r" + paste("São\u00a0Paulo"), "Paulo")
+        self.command(selection + paste("Tomé"), "Tomé")
+        self.close_editor("東京　京都\nSão\u00a0Tomé")
+
+    def test_mouse(self):
+        self.start_editor()
+        self.command(paste("ab東京cd"), "ab東京cd")
+        self.command(b"\033[<0;4;2M\033[<0;4;2m!", "!")
+        # Drag over two double-width characters, then replace the selection.
+        self.command(b"\033[<0;5;2M\033[<32;7;2M\033[<0;9;2m" + paste("海"), "海")
+        self.close_editor("ab!海cd")
+
+    def test_mouse_release_after_focus_loss(self):
+        self.start_editor()
+        self.command(b"abcdef", "abcdef")
+        # The release belongs to a press from before the terminal lost focus.
+        # End moves the reverse-video caret off the text before matching ANSI.
+        self.command(b"\033[<0;3;2M\033[O\033[I\033[<0;6;2m!\033[F", "a!bcdef")
+        self.close_editor("a!bcdef")
+
+    def test_pasted_shortcuts_reject_entire_paste(self):
+        self.start_editor()
+        self.command(b"keep", "keep")
+        self.command(paste("bad\x13\x1b\x03") + b"!", "keep!")
+        self.close_editor("keep!")
+
+    def test_full_document(self):
+        self.start_editor()
+        # Backpressure makes a submit-before-restore bug observable on Linux.
+        if hasattr(fcntl, "F_SETPIPE_SZ"):
+            fcntl.fcntl(self.proc.stdout, fcntl.F_SETPIPE_SZ, 4096)
+        text = ("x" * 31 + "\n") * 2048
+        packet = memoryview(paste(text))
+        while packet:
+            self.assertTrue(select.select([], [self.master], [], TIMEOUT)[1])
+            packet = packet[os.write(self.master, packet[:512]):]
+        self.expect("xxxxxxxx")
+        self.command(b"!", "rejected")
+        self.close_editor(text)
+
+    def test_escape(self):
+        self.start_editor()
+        self.command(b"discard", "discard")
+        self.close_editor(key=b"\033")
+
+    def test_ctrl_c(self):
+        self.start_editor()
+        self.command(b"discard", "discard")
+        self.close_editor(key=b"\x03")
+
+
+class Zig(Cases, Pipeline):
+    name = "zig"
+
+
+class Rust(Cases, Pipeline):
+    name = "rust"
+
+
+class Go(Cases, Pipeline):
+    name = "go"
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--prefix", type=Path, default=prefix)
+    parser.add_argument("--static", action="store_true", help="link Rust and Go against the SDK archive")
+    options, remaining = parser.parse_known_args()
+    prefix = options.prefix.resolve()
+    static = options.static
+    unittest.main(argv=[sys.argv[0], *remaining])

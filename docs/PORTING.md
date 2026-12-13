@@ -1,0 +1,85 @@
+# Move a 1.x application to Tidal Kit 2.0
+
+[日本語](MIGRATION.md) · [Changes](../CHANGELOG.md) · [Installation](INSTALL-NATIVE.md)
+
+This guide compares 1.2.0 with the local 2.0.0 candidate. If you started on 1.0 or 1.1, also review the [1.2 changes](../CHANGELOG.md#120), especially image history and exhaustive TypeScript unions. Keep a working copy of the old dependency and capture a representative screen and your CLI’s stdout before upgrading.
+
+## Replace the SDK
+
+- **Zig** uses 0.14.1. Replace the contents of your vendored dependency with the [Zig SDK](../starter/README.md), keeping its license files. Preserve your application sources. `zig build new` creates a fresh project and refuses an existing directory.
+- **Rust** needs Rust 1.74+ with Cargo and a native linker. **Go** needs Go 1.20+, cgo and a C compiler. The [static dependency generator](INSTALL-NATIVE.md#add-tidal-to-an-existing-cli) needs Python 3.9+. The full SDK includes native archives. From a checkout, build one with `zig build native-static -Doptimize=ReleaseSafe`.
+- **Node.js** requires 20+. Update the core and any [React](../bindings/react/README.md) or [Solid](../bindings/solid/README.md) adapters together from `dist/npm` in the full ZIP. The adapters' core requirement moves from `^1.2.0` to `^2.0.0`. React stays at `~19.2.0` and Solid at `~1.9.0`. [Python](../bindings/python/README.md) wheels require Python 3.9+.
+
+Linux x86-64 is the primary runtime target. Linux arm64, macOS arm64 and Windows x64 are previews. Static Rust and Go archives cover Linux x86-64, Linux arm64 and macOS arm64. Windows Rust uses MSVC and the shared library. Go supports Linux and macOS.
+
+## Update native dependencies
+
+Both the grid and pixel interfaces retain **ABI 1**. The [compatibility baseline](../tests/compat.c) covers 51 functions shared with Wasm and 47 additions for native clients. Existing drawing signatures remain available. ABI 1 alone does not guarantee that a library exports the new functions. Replace the headers, runtime and bindings together. The new Rust and Go prompts use `tidal_pick_ex`. This and other native calls such as `tidal_app_open_ex`, `tidal_textarea_create`, `tidal_app_next_with_waker`, `tidal_palette_create` and `tidal_diff_create` are outside the Wasm interface. See the [ABI checks](COMPATIBILITY.md).
+
+**Go** changed its module path. Replace `tidal.local/kit` in every import, `require` and `replace`. With a full SDK at `../tidal-kit`, add these entries to `go.mod`.
+
+```go
+require github.com/Aero123421/tidal-kit/bindings/go/v2 v2.0.0
+replace github.com/Aero123421/tidal-kit/bindings/go/v2 => ../tidal-kit/bindings/go
+```
+
+Import `tidal "github.com/Aero123421/tidal-kit/bindings/go/v2"`. Keep the `/v2` suffix on the module path. A local directory still ends in `bindings/go`. If you use `go mod vendor`, follow the [vendoring steps](INSTALL-NATIVE.md#go-vendoring-with-a-sibling-sdk).
+
+**Rust** keeps the package name `tidal-kit` and import `tidal_kit`. Update any 1.x version constraint. To link statically, use this entry under `[dependencies]` in the same sibling SDK layout.
+
+```toml
+tidal-kit = { path = "../tidal-kit/bindings/rust", features = ["static"] }
+```
+
+The standalone packages and newly generated `--library` dependencies select the bundled archive automatically. Full SDK bindings keep shared linking as their default. For static builds with those bindings, keep the Cargo feature or Go `-tags tidal_static` on every build and test. Unset any stale `TIDAL_LIB_DIR` in Rust. After replacing an archive, use `go build -a -tags tidal_static ./...` to force relinking.
+
+You can keep owning terminal I/O with Rust `Tidal` or Go `Surface`. To adopt Rust `run` or Go `Run`, give that loop exclusive terminal ownership and remove your own raw-mode setup and input reader for the session.
+
+## Review Zig model methods and terminal handling
+
+The `event`, `draw` and optional `animating` methods still work. In 2.0, `ui.run` detects a public `tickIntervalMs` by name. Rename an unrelated method with that name or implement both callbacks.
+
+- `pub fn tickIntervalMs(self: *const Model) ?u32` returns the interval in milliseconds. Return `null` to pause. Zero is clamped to one millisecond.
+- `pub fn onTick(self: *Model, frame: ui.app.Frame) ui.app.Action` updates state. Return `.redraw` when the visible result changes.
+
+Move periodic polling out of `draw`. The first enabled tick runs before drawing. Ticks pause on blur, skip missed intervals and continue with reduced motion or `fps = 0`. See [Logs](../examples/logs.zig). For a manual inline renderer use `ui.terminal.viewport(&tty)` and `ui.terminal.present(&tty, &renderer)`. Honor the viewport’s invalidation flag even when the size stays the same.
+
+## Check Unicode and text input
+
+Display widths and editing steps can change even when the source spelling stays intact. These measurements use `ui.width` on the full string.
+
+| Input | 1.2.0 columns | 2.0 columns |
+| --- | ---: | ---: |
+| `한` (U+1112 U+1161 U+11AB) | 4 | 2 |
+| `👩🏻‍❤️‍💋‍👨🏾` | 5 | 2 |
+
+Custom encoders that iterate `Glyph.extra` should replace `ui.unicode.unpack(token)` with `ui.unicode.expand(token)`. Stop at the first zero token and skip zero padding in each result. The older two-slot decoder yields U+FFFD for a three-scalar token. Size lookahead buffers with `ui.unicode.max_glyph_bytes`, which grew from 28 to 40. C clients can query `tidal_snapshot(ctx, NULL, 0)` for the exact byte count.
+
+```zig
+const ui = @import("tidal");
+const expect = @import("std").testing.expect;
+
+test "a joined emoji occupies one editing step" {
+    const text = "👩🏻‍❤️‍💋‍👨🏾";
+    const glyph = ui.unicode.next(text).?;
+    try expect(glyph.len == text.len and glyph.width == 2);
+    try expect(ui.unicode.expand(glyph.extra[0])[2] != 0);
+}
+```
+
+[Text width](TEXT-WIDTH.md) describes the bounded glyph model. For custom focused text inputs, call `canvas.setTextCursor(x, y)` in cell coordinates when drawing the caret. Built-in fields and editors already request the [IME position](IME.md). Moving only the text cursor can produce ANSI output even when the visible characters stay the same. Keep `ui.widgets.Editor` for single-line editing. The new [TextArea](TEXTAREA.md) accepts a byte limit of 1 to 1,048,576. Route a complete bracketed paste to one owner and check for rejection before submitting.
+
+If replacing a custom filter with [Picker](TEXT-SEARCH.md), test your expected matches. The default uses contiguous substrings and Unicode 15.0 simple case folding. `afé` matches `CAFÉ`. `STRASSE` misses `Straße`, and precomposed `é` differs from `e` plus U+0301. Duplicate labels retain their original order. Use the original item index for actions.
+
+## Recheck scripts and snapshots
+
+Remove `zig build monitor` and `zig build momus` from scripts. Their demos and dedicated fixtures were removed. The reusable `ui.metrics`, `ui.virtual` and `ui.richtext` modules remain. New [Jobs](../examples/jobs.zig) accepts headerless UTF-8 TSV on stdin. The Node session command adds an optional pixel preview limit.
+
+Run these previews from the SDK root without a terminal.
+
+```sh
+printf 'AZ5\t東京\tqueued\n' | zig build jobs -- --tsv --snapshot
+node bindings/js/cli.js session --preview-max 640x480 --snapshot
+```
+
+Run your application tests, then compare wrapping, cursor placement and selected IDs with your saved results. Check cancellation with stdout redirected. In [Compose](TEXTAREA.md), Ctrl+S emits the draft without a trailing newline. Both cancellation and an empty submission produce zero bytes.

@@ -134,21 +134,33 @@ func (p *Parser) step(action uint32, emit func(Event)) {
 		if ok == 0 {
 			return
 		}
-		data := (*[24]byte)(unsafe.Pointer(&p.raw[0]))
-		word := func(i int) uint32 { return binary.LittleEndian.Uint32(data[4*i:]) }
-		e := Event{Kind: EventKind(word(0)), Mods: Modifiers(word(3))}
-		switch e.Kind {
-		case Key:
-			e.Code, e.Rune = KeyCode(word(1)), rune(word(2))
-		case Mouse:
-			e.Button, e.Action = MouseButton(word(1)), MouseAction(word(2))
-			e.X, e.Y = int(word(4)), int(word(5))
-		case Focus:
-			e.Focused = word(2) != 0
-		case PasteByte:
-			e.Byte = byte(word(2))
-		}
-		emit(e)
+		emit(decodeEvent(decodeWords(&p.raw)))
 		action = C.TIDAL_DRAIN
 	}
+}
+
+func decodeWords(raw *[6]C.uint32_t) [6]uint32 {
+	data := (*[24]byte)(unsafe.Pointer(raw))
+	var words [6]uint32
+	for i := range words {
+		words[i] = binary.LittleEndian.Uint32(data[4*i:])
+	}
+	return words
+}
+
+func decodeEvent(words [6]uint32) Event {
+	e := Event{Kind: EventKind(words[0]), Mods: Modifiers(words[3])}
+	switch e.Kind {
+	case Key:
+		e.Code, e.Rune = KeyCode(words[1]), rune(words[2])
+	case Mouse:
+		e.Button, e.Action = MouseButton(words[1]), MouseAction(words[2])
+		e.X, e.Y = int(words[4]), int(words[5])
+	case Focus:
+		e.Focused = words[2] != 0
+	case PasteByte:
+		e.Byte = byte(words[2])
+	}
+
+	return e
 }

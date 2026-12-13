@@ -195,6 +195,33 @@ class TerminalTests(unittest.TestCase):
         self.quiet()
         self.finish(kitty=True)
 
+    def test_scaled_raster_has_no_interior_tile_edges(self):
+        # A terminal can change its pixel dimensions without changing the
+        # number of cells. Tiled images interpolate against their own borders
+        # when Kitty enlarges them, leaving dark lines inside a smooth image.
+        self.start("--kitty", "--still", "--scene", "3")
+        self.until(SYNC)
+        self.assertGreater(self.output.count(KITTY + b"a=T,"), 1)
+        self.resize(96, 27)  # 960 x 540 exactly fits the default raster cap
+        self.until(SYNC)
+
+        def redraw(width, height):
+            previous = self.pos
+            size = struct.pack("HHHH", 27, 96, width, height)
+            fcntl.ioctl(self.slave, termios.TIOCSWINSZ, size)
+            self.until(SYNC)
+            return self.output[previous:self.pos]
+
+        enlarged = redraw(1440, 810)
+        self.assertEqual(enlarged.count(KITTY + b"a=T,"), 1)
+        self.assertIn(b"s=960,v=540", enlarged)
+        self.assertIn(DELETE, enlarged)
+        normal = redraw(960, 540)
+        self.assertGreater(normal.count(KITTY + b"a=T,"), 1)
+        self.assertIn(DELETE, normal)
+        self.quiet()
+        self.finish(kitty=True)
+
     def test_live_switch_keeps_state_and_recomputes_geometry(self):
         self.start("--auto", "--still", "--eco")
         self.until(SYNC)

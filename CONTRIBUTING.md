@@ -1,46 +1,114 @@
-# Tidal Kit 開発ガイド
+# Contributing to Tidal Kit
 
-## ローカル開発
+[日本語](CONTRIBUTING.ja.md) · [Documentation](docs/README.md) · [Release evidence](docs/VALIDATION.md) · [Security reporting](SECURITY.md)
 
-Zig 0.14.1 を使用します。互換性を確認しているコンパイラはこの版です。ビルド時の外部 Zig パッケージはありません。Python の ziglang パッケージで用意した場合は `zig` を `python -m ziglang` に置き換えられます。
+Welcome. A short reproduction on an unfamiliar terminal is as useful as a code change. Contributions in English and Japanese are welcome.
+
+## Report a problem or propose a feature
+
+- Describe the task and the smallest input that reproduces the behavior. Include your Tidal version, toolchain, OS, terminal name and version, viewport in columns and rows, and whether SSH, a multiplexer or an input method is involved.
+- For text issues, include a short synthetic example that preserves the original code points. For a pipe, include what you expected on stdout, the actual result and the exit status. Remove tokens, personal paths and private transcripts. Send sensitive reports through the [private channel](SECURITY.md).
+- For a new component, show how it would fit into a real application. Describe who owns the data, what cancellation does and how it should behave without a terminal.
+
+## Make a small change
+
+Use **Zig 0.14.1** for the source framework. There are no external Zig package dependencies. If you use the `ziglang==0.14.1` Python wheel, `python -m ziglang` can replace `zig` for direct commands. Some scripts invoke `zig` on PATH.
 
 ```sh
-zig fmt --check build.zig build.zig.zon starter/*.zig src/*.zig examples/*.zig bench/*.zig
+zig build projects
+zig fmt --check build.zig build.zig.zon starter src examples bench tools/new.zig tools/check_emoji.zig
 zig build test test-apps --summary all
 zig build test test-apps -Doptimize=ReleaseSafe --summary all
-zig build native apps wasm pixels studio-web -Doptimize=ReleaseSafe
-zig build docs
-(cd starter && zig build)
+(cd starter && zig build test install)
 ```
 
-`src/root.zig` が Zig モジュール、`src/ffi.zig` と `include/tidal.h` がホスト用の境界です。Zig 内部のセル構造は ABI に露出しません。描画処理を変えるときは、未変更時の出力、全角セルの片側を上書きする場合、リサイズと出力失敗後の再送を確認します。イベントループと描画は独立してテストできます。
+Skip the interactive command on a headless machine. Use `zig build projects -- --snapshot 60 17` to get a text grid. The [public Zig module](src/root.zig) links to the implementations. [Projects](examples/projects.zig) includes the model, input handling, drawing and tests in one file.
 
-## クライアントの検証
+Choose the smallest test that can reproduce the problem.
+
+| Change | Check |
+| --- | --- |
+| Layout, focus or state | [Drive the real model](docs/TEST-SCREEN.md) at a normal and narrow size. Cover cancellation and a burst of input. |
+| Text | Check clipping at each side of a wide glyph, cursor placement and split input. See [width](docs/TEXT-WIDTH.md) and [search](docs/TEXT-SEARCH.md). |
+| Renderer | Check an unchanged frame, an overwrite, a resize and retry after a failed write. Count emitted bytes. |
+| Terminal I/O | Add a pseudo-terminal case. Verify stdout, input mode, cursor visibility and restoration after both success and cancellation. |
+| C, Rust or Go | Keep headers, native code, wrappers, examples and the [ABI baseline](tests/compat.c) in sync. Run an external consumer against both linkage modes. |
+| Guide or starter | Run the commands outside the repository. Keep the [English](README.md) and [Japanese](README.ja.md) snippets in sync. |
+
+## Check the affected clients
+
+These examples use a POSIX shell. Select the checks that apply to your change. They assume Python 3.9+, a C11 compiler, Node.js 20+ and npm. Rust and Go setup is covered in [native installation](docs/INSTALL-NATIVE.md). See the [workflow](.github/workflows/ci.yml) for platform-specific commands.
+
+```sh
+python3 tools/versions.py
+zig build native native-static apps wasm pixels studio-web -Doptimize=ReleaseSafe
+zig build docs
+python3 tests/compat.py
+python3 tests/projects.py
+python3 tests/terminal_io.py --prefix zig-out
+python3 tests/commands.py zig-out/bin/commands
+```
+
+For the JavaScript and browser clients, update the bundled assets after changing the renderer. Rebuild the tour after changing Projects. Review generated changes before submitting them.
 
 ```sh
 cp zig-out/lib/tidal.wasm zig-out/lib/pixel.wasm bindings/js/
-python3 playground/studio.py
-sh tests/pixel_smoke.sh
 python3 playground/build.py
+python3 playground/session.py
+python3 playground/studio.py
+zig build tour > docs/tour.svg
 sh tests/check.sh
-python3 tests/local_agents_test.py
-(cd bindings/react && npm ci --ignore-scripts && npm run check && npm test && python3 test-session.py)
+sh tests/pixel_smoke.sh
+(cd bindings/react && npm ci --ignore-scripts && npm run check && npm test && npm run build:example && python3 test-session.py)
 (cd bindings/solid && npm ci --ignore-scripts && npm run check && npm test)
 sh tests/packages.sh
 ```
 
-上の手順は POSIX、Python 3.9 以上、C11 コンパイラ、Node 20 以上、npm を使います。React と Solid の依存パッケージを取得するにはレジストリまたは既存の npm キャッシュが必要です。`npm_config_offline=true` でキャッシュに限定できます。ブラウザ試験は [playground](playground/README.md)、ネイティブの追加試験は [Rust](docs/RUST.md) と [Go](docs/GO.md) の手順に従ってください。
+React, Solid and the package tests need their npm dependencies. Set `npm_config_offline=true` to use an already populated cache. The [browser tests](playground/README.md) also need Playwright and Chromium.
 
-## 配布物を手元で作る
+## Rehearse a release
+
+These commands build local artifacts on Linux x86-64. They do not publish packages or sign binaries. The full SDK contains prebuilt native libraries for four targets, static archives for the three POSIX targets, local package archives, sources, guides and the AI coding skill. Use `python3 tools/zig_package.py` to build only the Zig source archive.
 
 ```sh
 sh tools/build_dist.sh
-python3 tests/integration.py -v
-python3 tests/studio.py -v
-python3 tests/idle.py
+python3 tests/zig_package.py
+python3 tests/embed_zig.py
+python3 -I tests/doctor.py
+python3 -I tests/native_starters.py
+python3 -I tests/native_library.py
+python3 -I tests/doc_links.py
+python3 tests/documentation.py --prefix dist/linux-x64
+python3 tests/widgets_parity.py --prefix dist/linux-x64
+for suite in native_apps jobs workers compose review_parity; do
+  python3 "tests/$suite.py" --prefix dist/linux-x64
+  python3 "tests/$suite.py" --prefix dist/linux-x64 --static
+done
+python3 tests/static_clients.py
+python3 tests/link_clients.py --all-targets
+python3 tests/link_clients.py --run
 python3 tools/package.py --out release
+(cd release && sha256sum -c TidalKit-2.0.0.zip.sha256 tidal-kit-*-2.0.0-*.tar.gz.sha256)
+python3 -I tests/native_library.py --archives release -v
 ```
 
-配布物の作成は Linux x86-64 で検証しています。1行目が4環境のアプリと共有ライブラリ、Wasm、HTMLを作ります。2行目から4行目は Linux の擬似端末を使用します。最後の行でプラットフォーム別 wheel、npm アーカイブ、ソースを含む ZIP を作ります。生成した ZIP 内では `sha256sum -c SHA256SUMS` で各ファイルを確認できます。過去の測定値を自動で更新する処理は含みません。配布時は [測定条件](docs/PERFORMANCE.md) をそろえて実測し直してください。
+The six [standalone archives](docs/INSTALL-NATIVE.md#choose-a-package) sit beside the SDK ZIP. The archive test compares each member with its SDK source, unpacks the host archives and builds the Rust and Go examples in their READMEs. It moves the local dependencies, runs without a shared Tidal library and exercises Go vendoring.
 
-CI の定義は [.github/workflows/ci.yml](.github/workflows/ci.yml) です。ビルドと試験だけを行います。署名、GitHub への転送、レジストリへの公開は実行しません。
+Extract the SDK ZIP to a new directory and test the copies a user would receive.
+
+```sh
+temp=$(mktemp -d)
+unzip -q release/TidalKit-2.0.0.zip -d "$temp"
+cd "$temp/tidal-kit"
+python3 tools/verify.py --terminal --expect-host linux-x64
+python3 -I tools/host_check.py --require-all
+python3 -I tests/bundles.py
+python3 tests/compat_wheel.py --wheel dist/wheels/*linux_x86_64.whl
+sh tests/packages.sh --archives
+```
+
+For the exact candidate, add `--reports` to `tests/bundles.py` to compare the binaries and benchmark inputs with the recorded hashes. Different toolchains can produce different bytes. Document the environment for any new measurements and retain the underlying reports.
+
+## Send a pull request
+
+Explain what users can do after the change, how to reproduce it and which checks ran. Include a text snapshot or a short recording for a visual change and a migration example for a public API change. Distinguish native, emulated, cross-linked and untested platforms. Report failures and limitations explicitly. The [pull request template](.github/PULL_REQUEST_TEMPLATE.md) has a short checklist.

@@ -38,7 +38,7 @@ const show = n => { n.hidden = false; };
 let priority = NoEventPriority;
 const reconciler = Reconciler({
   rendererPackageName: "tidal-kit-react",
-  rendererVersion: "1.2.0",
+  rendererVersion: "2.0.0",
   isPrimaryRenderer: false,
   supportsMutation: true,
   supportsPersistence: false,

@@ -2,6 +2,7 @@
 import fcntl
 import os
 import pty
+import re
 import select
 import signal
 import struct
@@ -15,13 +16,30 @@ def resize(fd, width, height):
     fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", height, width, 0, 0))
 
 
-def read(fd, duration=0.18):
-    end = time.monotonic() + duration
+ENTER, LEAVE = b"\x1b[?1049h", b"\x1b[?1049l"
+
+
+def read_until(fd, child, *markers, timeout=5):
+    """Wait for the actual frame, including markers split across PTY reads."""
+    end = time.monotonic() + timeout
     data = bytearray()
-    while time.monotonic() < end:
-        if select.select([fd], [], [], 0.015)[0]:
-            data.extend(os.read(fd, 65536))
-    return bytes(data)
+    while (remaining := end - time.monotonic()) > 0:
+        if not select.select([fd], [], [], min(remaining, 0.1))[0]:
+            if child.poll() is not None:
+                break
+            continue
+        chunk = os.read(fd, 65536)
+        if not chunk:
+            break
+        data.extend(chunk)
+        if LEAVE not in markers and LEAVE in data:
+            raise AssertionError(f"early exit while waiting for {markers!r}: {data[-1200:]!r}")
+        if all(marker in data if isinstance(marker, bytes) else marker.search(data)
+               for marker in markers):
+            return
+        if len(data) > 4 * 1024 * 1024:
+            break
+    raise AssertionError(f"missing {markers!r}, exit={child.poll()}: {data[-1200:]!r}")
 
 
 def test(program):
@@ -30,29 +48,32 @@ def test(program):
     previous = termios.tcgetattr(tty)
     child = subprocess.Popen(["node", program], stdin=tty, stdout=tty, stderr=tty)
     try:
-        start = read(master, 0.75)
-        assert b"\x1b[?1049h" in start and b"\x1b[?1049l" not in start, start[-1200:]
         if program.endswith("demo.mjs"):
-            assert b"1,000,000 records" in start and b"0528624" in start
+            read_until(master, child, ENTER, b"1,000,000 records", b"0528624")
             os.write(master, b"\x1b[F")
-            assert b"1000000" in read(master)
+            read_until(master, child, b"1000000")
+            # A pasted q must leave the demo alive for the resize and Home.
             os.write(master, b"\x1b[200~q\x1b[201~")
-            read(master)
-            assert child.poll() is None
             resize(tty, 40, 9)
             child.send_signal(signal.SIGWINCH)
-            assert b"minimum" in read(master)
+            read_until(master, child, b"minimum")
             resize(tty, 105, 25)
             child.send_signal(signal.SIGWINCH)
-            assert b"1000000" in read(master)
+            read_until(master, child, b"1000000")
+            os.write(master, b"\x1b[H")
+            read_until(master, child, b"0000001")
         else:
-            assert b"40%" in start
+            read_until(master, child, ENTER, b"40%")
             os.write(master, b"\x1b[C")
-            assert b"5" in read(master)
+            # Only the changed digit in 45% is painted. Ignore CSI parameters.
+            read_until(master, child, re.compile(rb"\x1b\[3;93H(?:\x1b\[[0-9;]*m)*5"))
         os.write(master, b"q")
-        end = read(master, 0.4)
-        assert child.wait(timeout=1) == 0 and b"\x1b[?1049l" in end, end[-1200:]
-        assert termios.tcgetattr(tty) == previous
+        read_until(master, child, LEAVE)
+        code = child.wait(timeout=5)
+        if code:
+            raise AssertionError(f"{program} exited with {code}")
+        if termios.tcgetattr(tty) != previous:
+            raise AssertionError("React demo did not restore terminal settings")
         print("PASS", program)
     finally:
         if child.poll() is None:

@@ -1,4 +1,30 @@
-# 1.2.0 への移行
+# 2.0.0 への移行
+
+[English migration guide](PORTING.md) · [変更履歴](../CHANGELOG.md) · [Rust と Go の導入](INSTALL-NATIVE.md)
+
+1.x の監視デモ（`monitor`、`momus`）と専用のローカル推論サンプルは配布対象から外しました。公開 API の `ui.metrics`、`ui.virtual`、`ui.richtext` は引き続き利用できます。
+
+1.2.0 から移行する場合、次の順に確認します。旧版の記録は後半に残しています。
+
+1. **Zig** は 0.14.1 を使います。モデルが `event`、`draw`、必要に応じて `animating` を実装している場合、呼び出し方は同じです。既存の公開メソッドに `tickIntervalMs` があるとフレームワークが周期更新として認識します。独自の用途なら改名し、使う場合は `pub fn tickIntervalMs(self: *const Model) ?u32` と `pub fn onTick(self: *Model, frame: ui.app.Frame) ui.app.Action` をセットで実装します。
+2. **定期処理** を `draw` で行っていたら `onTick` に移します。データを更新したときだけ `.redraw` を返します。`fps` はアニメーションにだけ使い、収集を続ける目的の `.reduced_motion = false` は外せます。[ログ集計の例](../examples/logs.zig) ではワーカーの完了後に定期更新を停止します。
+3. **既存の Zig アプリ** はアプリ側のコードを残して SDK を差し替え、以下の文字幅やコールバックの変更を確認します。新規作成用の `zig build new` は既存ディレクトリを更新しません。MIT とフォントのライセンスを含む `vendor/tidal` を維持し、アプリ固有のテストを実行します。[導入ガイド](ZIG.md) に最小例があります。
+4. **Node.js** の React / Solid アダプター 2.0.0 は `tidal-kit@^2.0.0` を要求します。1.x コアと 2.x アダプターの混在を避け、配布 ZIP の `dist/npm` から使う組を同時に更新します。Node 20 以上、React ~19.2.0、Solid ~1.9.0 の条件は継続します。
+5. **C、Wasm、Python、Rust、Go** では C ABI 1 が継続します。製品バージョンと ABI バージョンは独立しています。ヘッダー、バイナリ、ラッパーは同じ配布物から揃えます。[Rust](RUST.md) と [Go](GO.md) の対話 API は 2.0.0 のネイティブ拡張 `tidal_app_open_ex` や `tidal_pick_ex` を使います。1.x の共有ライブラリは先に更新してください。既存の描画関数のシグネチャは同じです。型・定数・公開名の検査は [互換性試験](COMPATIBILITY.md) を参照してください。
+6. **Go の import パス** は `tidal.local/kit` から `github.com/Aero123421/tidal-kit/bindings/go/v2` に変更します。`go.mod` の `require` と `replace` も同じパスに揃え、`require` のバージョンは `v2.0.0` を指定します。[ローカル SDK の例](INSTALL-NATIVE.md) はタグやレジストリがなくても利用できます。
+7. **静的リンク** は新しいひな形・単体版・`--library` で自動的に選択します。フル SDK のバインディングを直接使うときは Rust で `features = ["static"]`、Go で `-tags tidal_static` を指定します。既存の共有ライブラリ方式は既定のままです。既存アプリには [`--library` で生成した依存ディレクトリ](INSTALL-NATIVE.md#add-tidal-to-an-existing-cli) を組み込めます。Rust では以前の SDK を指す `TIDAL_LIB_DIR` を解除し、Go ではライブラリ差し替え後の最初のビルドに `-a` を付けてください。
+
+## 文字幅と入力の確認
+
+- [文字幅と編集単位](TEXT-WIDTH.md) が変わる場合があります。例えば分解形の `한` は 1.2.0 の 4 列から 2 列になり、元の UTF-8 は 9 バイトのままです。行の折り返し、カーソル位置、削除範囲を再確認してください。
+- `Glyph.extra` を自分で復号するときは、`ui.unicode.unpack(token)` を `ui.unicode.expand(token)` に変更します。最大 3 個のスカラー値を順に読み、末尾の 0 を除きます。従来の `unpack` は 3 個の値を含むトークンに対して U+FFFD を返します。`ui.unicode.max_glyph_bytes` は 28 から 40 に増えました。
+- 新しい [Picker](TEXT-SEARCH.md) は Unicode 15.0 の単純ケースフォールディングで連続する部分文字列を探します。`afé` は `CAFÉ` に一致します。正規化や複数文字への展開は行わず、`STRASSE` は `Straße` に一致しません。確定時の番号は絞り込み前の配列に対応します。
+- 独自の入力欄ではフォーカス中の描画時に `canvas.setTextCursor(x, y)` で [IME の表示位置](IME.md) を指定できます。カーソルだけの移動でも ANSI 出力が生じます。[TextArea](TEXTAREA.md) には貼り付けの開始から終了までを同じ入力欄に渡してください。
+- [Jobs](../examples/jobs.zig) は `--tsv` で見出しなしの ID・名前・状態を標準入力から受け取ります。Node の `tidal session` では `--preview-max 640x480` のように画像プレビューの上限を指定できます。
+
+---
+
+## 旧版 1.2.0 への移行
 
 1.1.0 または 1.0.2 の利用者向けです。導入後は [パッケージ試験](../tests/packages.sh) と [7 件の回帰試験](../tests/consumer.mjs) を参考に、アプリ固有の操作を確認してください。
 

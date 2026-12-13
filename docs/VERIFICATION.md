@@ -1,4 +1,40 @@
-# Tidal Kit 1.2.0 の検証記録
+# Tidal Kit の検証記録
+
+## 2.0.0 公開前候補
+
+2026 年 12 月 12 日、Linux x86-64 上で実施しました。[公開判断の基準](V2.md) · [再現手順](../CONTRIBUTING.ja.md) · [English summary](VALIDATION.md)。ここに記すのはローカルでの実測です。ホスト型 CI の実行は含みません。
+
+| 対象 | 今回確認したこと |
+| --- | --- |
+| Zig 0.14.1 | Debug と ReleaseSafe の各 316 件（コア 288、アプリ 28）。starter 1 件、API リファレンス生成、整形。ソースを他の Zig でビルドした場合の診断を確認。[0.17.1 アダプター](../bindings/zig17/README.md) は Counter・Projects・Compose・Jobs の 4 例を Linux x64 と ARM64（QEMU）で実行し、macOS arm64 にクロスリンク |
+| Zig 専用 tar.gz | [外部利用試験](../tests/zig_package.py) でローカル fetch、4 テンプレートの生成、空白を含むパス、上書き拒否、SDK の全ファイル照合、元の SDK を移動した後のビルドとプレビュー引数を検査 |
+| [単体の静的依存](INSTALL-NATIVE.md#choose-a-package) | Rust と Go の各 3 環境向けを SDK からの生成結果と全件照合。Linux x64 向けは単体版の README から取り出したコードを、SDK を外した後でビルド・実行。Go では vendor のみのビルドも確認 |
+| ひな形の外部利用 | [Rust と Go の各 4 本](../tests/native_starters.py) を生成し、日本語と空白を含む新しい場所でテストとビルドをオフライン実行。SDK なしで動くこと、Projects、Compose、Jobs の両言語のスナップショットが一致することを確認。Go は 4 本とも `go mod vendor` の後で `sdk/` を外し、テスト・ビルド・実行を再検査 |
+| Linux x64 の端末 | [統合試験](../tests/integration.py) 7 件、Studio 10 件、[端末 I/O](../tests/terminal_io.py) 11 件。パイプ切断や出力停止、貼り付け、終了時の復元、差分、ストリームの停止と再開を確認 |
+| エミュレーターと日本語変換 | [xterm 398](XTERM.md) の 4 件で Projects（カラー・単色）、Compose、Editor を検査。[Fcitx 5 と Anthy](IME.md) では変換中のキャンセル、`にほんご` → `日本語` の変換確定、改行と送信を検査。Xvfb 上で X11 にキーを送り、画面、13 B の出力と termios の復元を確認 |
+| 端末上の画像 | Xvfb で [kitty 0.41.1](KITTY-JS.md) と [xterm 398 の SIXEL](SIXEL.md) を使用。画像切替やリサイズの後で元に戻し、表示の復元と終了後の端末設定を確認 |
+| 独立した表示と接続 | [libvterm](VTERM.md) 18 件で表示文字列を照合。Compose では入力位置も検査。[tmux](TMUX.md) 7 件と [AsyncSSH](SSH.md) 3 件。SSH は同一ホスト内のソケットペアと PTY を使用 |
+| Rust 1.85.1 と Go 1.24.4 | Rust 統合 31 件、ドキュメント 9 件、サンプル 9 件。Go 本体 40 件、サンプル 15 件、race、cgocheck2、vet。共有・静的リンクを確認。Rust 1.100.1 と Go 1.27.5 でも両リンク方式、プロジェクトの生成・移動、既存アプリへの導入、静的リンクでの Jobs・Worker と 3 言語の差分・コマンドの照合に合格。下限の Rust 1.74.0 と Go 1.20 も日本語と空白を含む展開パスで確認。Go 1.20 は `GODEBUG=cgocheck=2`、Go の回帰試験は `-buildvcs=false` で VCS 情報の付与を省略。別途、通常の Git 作業ツリーで Jobs を生成し、フラグなしの `go build .` と vendor モードを検査 |
+| 外部アプリ | [Rust・Go の端末試験](../tests/native_apps.py) 19 件と [3 言語の複数行入力](../tests/compose.py) 36 件、[Jobs](../tests/jobs.py) 29 件、[Worker](../tests/workers.py) 16 件、[コマンド検索と差分](../tests/review_parity.py) 12 画面を各リンク方式で実施。400 サイズの [表示一致](../tests/widgets_parity.py)、[SDK を取り除いた静的実行](../tests/install_native.py)、[ガイドと AI スキルの実行例](../tests/documentation.py) を確認 |
+| C と Wasm | ABI 1 のネイティブ 98、Wasm 51 シンボルと型。ANSI 183 フレームと RGB 172,800 B が一致。[Linux x64 C クライアント](../reports/c-client-linux-2.0.0.json) 3 本を実行。[4 ターゲットのリンク](../reports/c-client-links-2.0.0.json) は合計 13 本、[静的リンク](../tests/static_clients.py) は別に 3 本 |
+| プレビュー | [Linux arm64](ARM64.md) は QEMU でコア 288 件、配布アプリ 9 本、Go 40 件、Rust 1.74 の統合 31 件・端末 9 件と C を実行。Jobs の Go 7 件・Rust 5 件も両リンク方式で検査。[Windows x64](WINDOWS-QA.md) は Wine 10 で Linux と非対話出力 17 件を照合し、DLL クライアント 4 本、専用コンソール 39 件、通知 12,000 回を実行。Jobs の入力診断変更後、同アプリの 4 セッションと CLI 15 件を再検査。macOS arm64 はクロスビルドとリンクまで |
+| Node.js 20.20.2・22.24.0・24.22.3 と Python 3.12.14 | Node 各版でコア 158、React 13、Solid 8、インストール後 7、生成アプリ 1 件。型と端末試験。画像更新を要求した直後の[入力と再描画](SESSION-PERFORMANCE.md)は 3 設定で計 864 回を計測。画像送信の開始前に入力が返る場合もあります。別途、[転送途中に文字を送る試験](../tests/node_terminal.py)でも順序と端末復元を検査。Python は独立した wheel 9 件。3.9.25 と 3.15.2 でも wheel、環境診断、Rust と Go のひな形・静的依存を検査 |
+| ブラウザ | オフライン HTML 3 本を Chromium で検査。`file://` に制限があるためファイルの内容をメモリ上で読み込んだ。Kit の 3 画面・5 幅、Session の 4 幅とダウンロード、Studio のマウス・タッチ・動きの抑制・PNG を確認。日本語と英語、Wasm がない場合の表示、README の再生 4 枚と動きの抑制も検査 |
+| 配布物の検証手順 | `tools/package.py` でビルドした ZIP を空の場所に展開。Linux x64 で `tools/verify.py --terminal` と [ホスト検査](HOST-CHECK.md) を実行し、マニフェスト、ネイティブ API、コンソール、ABI、セッションを個別に確認。[同梱ファイル](../tests/bundles.py) は 9 アーカイブ、C と JS の計測入力、Zig 版 Compose のハッシュと測定項目の欠落を検査。Node.js がない場合は通常のホスト検査で `partial`、`--require-all` で終了コード 1 を確認 |
+
+ビルド出力を除いたソースを別のディレクトリに複製し、空の Zig キャッシュから `sh tools/build_dist.sh` を再実行しました。最初の照合ではライブラリ・ヘッダー、Wasm 2 本と HTML 3 本は一致し、実行ファイルは 56 本中 7 本が異なりました。Zig 0.14.1 で Compose を繰り返しコンパイルすると、最適化前の LLVM IR が一致していても最適化後に 2 通りの出力が生じました。公開関数の型を維持したまま、Unicode 処理のインライン展開を呼び出し側で指定しました。対象 7 本を各 5 回ビルドすると同一対象ごとにすべて一致しました。4 環境の配布物を再ビルドした結果もネイティブ 81 ファイル、Wasm 2 本、HTML 3 本が一致しました。同じ Linux ホストとツールチェーンでの結果です。
+
+[連続試験](PERFORMANCE.md) は文字、擬似端末の画像送信、画像付き会話を各 1 時間実行しました。会話側の画像読み込み時にはフレームの遅れがありました。過去の結果は今回の成績に含めていません。
+
+初回の Node 24 セッション試験で、最終画像の送信中に終了を指示した際、画像削除マーカーを受信できないことが 1 回ありました。通常終了の試験は最後の画面の送信完了を待つように変更し、3 バージョンで再実行しました。送信が詰まった場合の終了と入力設定の復元は [別の試験](../tests/node_terminal.py) で確認しています。受信側が停止したままの画面の消去は保証できません。
+
+ビルドと並行した Node 20 の React デモ試験では、最初の出力が従来の待ち時間 750 ms に間に合わないケースを再現しました。試験を [画面の内容と端末復元の信号を待つ方式](../bindings/react/test-session.py) に変更し、Node 20・22・24 でデモを各 3 回、カウンターをカラーと単色で各 1 回ずつ検査しました。
+
+物理キーボードでの日本語入力、ほかの IME、実在するリモートサーバーへの SSH、Kitty・SIXEL の物理画面での確認、署名、公証、タグの作成と公開は未実施です。
+
+---
+
+## 旧版 1.2.0 の検証記録
 
 2026 年 12 月 12 日の配布用ビルドの記録です。テスト結果と、利用できる環境を区別します。実行した Linux の試験はこのビルドの結果です。他の OS 向けに同梱したワークフローは、実行済み結果には含めていません。
 

@@ -1,0 +1,9 @@
+Tidal | Zig 0.14.1 | x86_64-linux | ReleaseSafe | 120x40 RGB, in-memory ANSI
+Cell 24 B | renderer heap 231040 B (two grids + dirty spans) | separate sink 460804 B | stack excluded
+2 warm-up batches + 9 measured batches per workload. Times are ns/frame (batch means).
+workload        frames     median         min         max      B/frame  cells checked  glyphs sent    last frame hash
+idle            200000        3.3         2.9         3.7          0.0            0.0          0.0   0409638ee2bde459
+one_cell         50000      124.5       119.3       139.8         48.0            1.0          1.0   643ee6e381ad2b85
+redraw_same        256    50168.1     46644.5     55418.9          0.0         4800.0          0.0   0409638ee2bde459
+change_all         128    75701.9     72188.5     90268.2       5851.0         4800.0       4800.0   ad8b291fba3ef42e
+waves              128   184944.3    166271.8    226560.1      13643.8         4800.0       1134.7   5b1ddd22e113f5af

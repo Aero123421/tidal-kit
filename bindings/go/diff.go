@@ -1,0 +1,164 @@
+//go:build cgo && (linux || darwin)
+
+package tidal
+
+/*
+#include <tidal.h>
+*/
+import "C"
+
+import (
+	"errors"
+	"math"
+	"sync"
+	"unicode/utf8"
+	"unsafe"
+)
+
+// ErrDiffClosed reports use of a closed or uninitialized DiffView.
+var ErrDiffClosed = errors.New("tidal: closed diff view")
+
+// DiffInfo describes the indexed patch and current display. Rows counts
+// unified rows including hunk headers and notes. Selected and Hunk are
+// zero-based and valid only when HasSelection and HasHunk respectively are
+// true. Offset counts horizontal display cells. Split is the active layout.
+type DiffInfo struct {
+	Files, Hunks, Additions, Deletions, Rows int
+	Selected, Hunk                           int
+	HasSelection, HasHunk                    bool
+	Split                                    bool
+	Offset                                   int
+}
+
+// DiffView owns a read-only native patch and navigation state. Copies share a
+// lock and lifetime. Call Close after use and coordinate frames on one goroutine.
+type DiffView struct{ state *diffState }
+
+type diffState struct {
+	mu  sync.Mutex
+	ptr *C.tidal_diff
+}
+
+// NewDiffView copies a UTF-8 unified patch of up to 8 MiB, 100000 indexed
+// rows and 10000 hunks. An empty patch is valid. ErrRange includes malformed
+// or excessive patches and native allocation failure during parsing.
+func NewDiffView(patch string) (*DiffView, error) {
+	if C.tidal_version() != C.TIDAL_ABI_VERSION {
+		return nil, ErrABI
+	}
+	if len(patch) > 8<<20 || !utf8.ValidString(patch) {
+		return nil, ErrRange
+	}
+	// Only the native parser knows which input lines become indexed rows.
+	ptr := C.tidal_diff_create((*C.uint8_t)(unsafe.Pointer(unsafe.StringData(patch))), C.uint32_t(len(patch)))
+	if ptr == nil {
+		return nil, ErrRange
+	}
+	return &DiffView{state: &diffState{ptr: ptr}}, nil
+}
+
+func (v *DiffView) acquire() (*diffState, error) {
+	if v == nil || v.state == nil {
+		return nil, ErrDiffClosed
+	}
+	st := v.state
+	st.mu.Lock()
+	if st.ptr == nil {
+		st.mu.Unlock()
+		return nil, ErrDiffClosed
+	}
+	return st, nil
+}
+
+// Close releases the patch and view once across all copies.
+func (v *DiffView) Close() error {
+	st, err := v.acquire()
+	if err == nil {
+		C.tidal_diff_destroy(st.ptr)
+		st.ptr = nil
+		st.mu.Unlock()
+	}
+	return nil
+}
+
+// SetSplit requests paired rows. Draw falls back to unified mode below
+// 72 columns. Read Info after drawing to check the effective layout.
+func (v *DiffView) SetSplit(enabled bool) error {
+	st, err := v.acquire()
+	if err != nil {
+		return err
+	}
+	defer st.mu.Unlock()
+	if C.tidal_diff_set_split(st.ptr, flag(enabled)) != 1 {
+		return ErrMemory
+	}
+	return nil
+}
+
+// Info returns the patch counts, original unified row, hunk and viewport.
+func (v *DiffView) Info() (DiffInfo, error) {
+	st, err := v.acquire()
+	if err != nil {
+		return DiffInfo{}, err
+	}
+	defer st.mu.Unlock()
+	var info C.tidal_diff_info
+	if C.tidal_diff_get_info(st.ptr, &info) != 1 || info.selected > info.rows || info.hunk > info.hunks || info.split > 1 {
+		return DiffInfo{}, ErrABI
+	}
+	out := DiffInfo{
+		Files: int(info.files), Hunks: int(info.hunks), Additions: int(info.additions), Deletions: int(info.deletions), Rows: int(info.rows),
+		Split: info.split == 1, Offset: int(info.offset),
+	}
+	if info.selected != 0 {
+		out.Selected, out.HasSelection = int(info.selected)-1, true
+	}
+	if info.hunk != 0 {
+		out.Hunk, out.HasHunk = int(info.hunk)-1, true
+	}
+	return out, nil
+}
+
+// Handle applies navigation and reports whether a redraw is needed.
+// The host decides which keys switch layouts or close the view.
+func (v *DiffView) Handle(e Event) (bool, error) {
+	raw, err := encodeEvent(e)
+	if err != nil {
+		return false, err
+	}
+	st, err := v.acquire()
+	if err != nil {
+		return false, err
+	}
+	defer st.mu.Unlock()
+	n := C.tidal_diff_event(st.ptr, &raw[0])
+	if n == math.MaxUint32 {
+		return false, ErrRange
+	}
+	if n > 1 {
+		return false, ErrABI
+	}
+	return n == 1, nil
+}
+
+// Draw paints the patch into the clipped region and refits the viewport.
+func (v *DiffView) Draw(s *Surface, area Rect, theme Theme) error {
+	if !area.valid() || !theme.valid() {
+		return ErrRange
+	}
+	ds, err := v.acquire()
+	if err != nil {
+		return err
+	}
+	defer ds.mu.Unlock()
+	st, err := s.acquire()
+	if err != nil {
+		return err
+	}
+	defer st.mu.Unlock()
+	r, t := area.native(), theme.native()
+	if C.tidal_diff_draw(ds.ptr, st.ptr, &r, &t) != 1 {
+		return ErrRange
+	}
+	return nil
+}

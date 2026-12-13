@@ -1,0 +1,276 @@
+//go:build cgo && (linux || darwin)
+
+package tidal
+
+import (
+	"reflect"
+	"strings"
+	"sync"
+	"testing"
+)
+
+func newTestPicker(t *testing.T, labels []string) *Picker {
+	t.Helper()
+	p, err := NewPicker(labels)
+	check(t, err)
+	t.Cleanup(func() { _ = p.Close() })
+	return p
+}
+
+func sendEvent(t *testing.T, p *Picker, e Event) PickResult {
+	t.Helper()
+	r, err := p.Handle(e)
+	check(t, err)
+	return r
+}
+
+func TestProjectComposition(t *testing.T) {
+	s := surface(t)
+	p := newTestPicker(t, []string{"Archive", "海 Project", "Tide"})
+	theme := DefaultTheme()
+	for _, size := range [][2]int{{80, 12}, {36, 18}, {1, 1}, {3, 2}, {64, 10}} {
+		w, h := size[0], size[1]
+		check(t, s.Resize(w, h))
+		check(t, s.Clear(theme.BG))
+		if s.Area() != (Rect{0, 0, w, h}) {
+			t.Fatal(s.Area())
+		}
+		bands, err := s.Rows(s.Area(), 0, Flex(1), Fixed(1))
+		check(t, err)
+		if bands[1] != (Rect{0, h - 1, w, 1}) {
+			t.Fatal(bands)
+		}
+		split := s.Columns
+		if w < 60 {
+			split = s.Rows
+		}
+		panes, err := split(bands[0], 1, Flex(2), Flex(3))
+		check(t, err)
+		list, err := s.TitledPanel(panes[0], "Projects", theme)
+		check(t, err)
+		details, err := s.TitledPanel(panes[1], "Details", theme)
+		check(t, err)
+		check(t, p.Draw(s, list, true, theme))
+		_, err = s.Markdown(details, "# Preview\n\nBuild", 0, theme)
+		check(t, err)
+		check(t, s.Label(bands[1], "Select", AlignCenter, theme))
+		view, err := s.Snapshot()
+		check(t, err)
+		if w >= 36 {
+			for _, needle := range []string{"Projects", "海 Project", "Details", "Preview", "Build", "Select"} {
+				if !strings.Contains(view, needle) {
+					t.Fatalf("%q missing from\n%s", needle, view)
+				}
+			}
+			r := sendEvent(t, p, Event{Kind: Mouse, Button: MouseLeft, Action: Press, X: list.X + 1, Y: list.Y + 2})
+			if r.Kind != PickChanged {
+				t.Fatal(r)
+			}
+			if index, ok, err := p.Selected(); err != nil || !ok || index != 1 {
+				t.Fatal(index, ok, err)
+			}
+		}
+	}
+}
+
+func TestWidgetClipping(t *testing.T) {
+	s := surface(t)
+	th := DefaultTheme()
+	areas, err := s.Columns(Rect{2, 1, 100, 100}, 1, Fixed(4), Percent(50), Flex(1))
+	check(t, err)
+	want := []Rect{{2, 1, 4, 7}, {7, 1, 18, 7}, {26, 1, 14, 7}}
+	if !reflect.DeepEqual(areas, want) {
+		t.Fatalf("got %v want %v", areas, want)
+	}
+	inside, err := s.TitledPanel(areas[1], "Title", th)
+	check(t, err)
+	if inside != (Rect{8, 2, 16, 5}) {
+		t.Fatal(inside)
+	}
+	if n, err := s.Paragraph(inside, "a\nb", th); err != nil || n != 2 {
+		t.Fatal(n, err)
+	}
+	check(t, s.Button(areas[2], "Apply", true, th))
+	check(t, s.Label(Rect{38, 0, 7, 1}, "XYmore", AlignLeft, th))
+	check(t, s.Label(Rect{41, 1, 10, 10}, "outside", AlignLeft, th))
+	if n, err := s.Markdown(areas[0], "a\nb", 99, th); err != nil || n != 0 {
+		t.Fatal(n, err)
+	}
+	view, err := s.Snapshot()
+	check(t, err)
+	if !strings.HasPrefix(view, strings.Repeat(" ", 38)+"X…\n") || !strings.Contains(view, "Apply") || strings.Contains(view, "outside") {
+		t.Fatal(view)
+	}
+}
+
+func TestComponentValidation(t *testing.T) {
+	s := surface(t)
+	a := s.Area()
+	th := DefaultTheme()
+	for _, tracks := range [][]Track{nil, make([]Track, 65), {Percent(101)}, {Flex(65536)}, {Fixed(-1)}, {Flex(-1)}, {Percent(-1)}} {
+		if _, err := s.Rows(a, 0, tracks...); err != ErrRange {
+			t.Fatal(tracks, err)
+		}
+	}
+	if _, err := s.Columns(a, -1, Flex(1)); err != ErrRange {
+		t.Fatal(err)
+	}
+	if _, err := s.Markdown(a, "text", -1, th); err != ErrRange {
+		t.Fatal(err)
+	}
+	if _, err := s.Paragraph(a, strings.Repeat("a", MaxText+1), th); err != ErrRange {
+		t.Fatal(err)
+	}
+	if s.Label(a, "text", 3, th) != ErrRange || s.Button(Rect{X: -1}, "text", true, th) != ErrRange || s.Label(a, "\xff", AlignLeft, th) != ErrRange {
+		t.Fatal("invalid label or rectangle")
+	}
+	th.Muted = 0x1000000
+	if _, err := s.TitledPanel(a, "title", th); err != ErrRange {
+		t.Fatal(err)
+	}
+	for _, labels := range [][]string{{"\xff"}, {"a\x00b"}, make([]string, 131073), {strings.Repeat("x", 16<<20)}} {
+		if p, err := NewPicker(labels); p != nil || err != ErrRange {
+			t.Fatalf("%d labels: %v", len(labels), err)
+		}
+	}
+	p := newTestPicker(t, nil)
+	for _, e := range []Event{{}, {Kind: Key, Rune: -1}, {Kind: Key, Rune: 0xd800}, {Kind: Key, Code: F12 + 1}, {Kind: Mouse, Button: WheelRight + 1}, {Kind: Mouse, X: -1}, {Kind: Mouse, Action: Move + 1}, {Kind: Key, Mods: 8}} {
+		if _, err := p.Handle(e); err != ErrRange {
+			t.Fatal(e, err)
+		}
+	}
+}
+
+func TestPickerLargeUnicodePaste(t *testing.T) {
+	labels := make([]string, 100000)
+	for i := range labels {
+		labels[i] = "Project"
+	}
+	labels[81], labels[99999] = "海 Build", "海 Build"
+	p := newTestPicker(t, labels)
+	labels[81] = "changed"
+	if n, err := p.Count(); err != nil || n != len(labels) {
+		t.Fatal(n, err)
+	}
+	var parser Parser
+	var result PickResult
+	feed := func(input string) {
+		parser.Feed([]byte(input), func(e Event) { result = sendEvent(t, p, e) })
+	}
+	feed("\x1b[200~海 b")
+	if q, err := p.Query(); err != nil || q != "" {
+		t.Fatal(q, err)
+	}
+	feed("\x1b[201~")
+	if result.Kind != PickChanged {
+		t.Fatal(result)
+	}
+	if n, err := p.Count(); err != nil || n != 2 {
+		t.Fatal(n, err)
+	}
+	if i, ok, err := p.Selected(); err != nil || !ok || i != 81 {
+		t.Fatal(i, ok, err)
+	}
+	feed("\x1b[B\r")
+	if result != (PickResult{Kind: PickChosen, Index: 99999}) {
+		t.Fatal(result)
+	}
+	for _, bad := range []string{"\xff", "\r", strings.Repeat("a", 1025)} {
+		feed("\x1b[200~" + bad + "\x1b[201~")
+		if result.Kind != PickRejected {
+			t.Fatal(result)
+		}
+		feed("\r")
+		if result.Kind != PickRejected {
+			t.Fatal("stale selection after rejected paste", result)
+		}
+	}
+	query, err := p.Query()
+	check(t, err)
+	check(t, p.Reset())
+	if query != "海 b" {
+		t.Fatal(query)
+	}
+	if q, err := p.Query(); err != nil || q != "" {
+		t.Fatal(q, err)
+	}
+	if n, err := p.Count(); err != nil || n != 100000 {
+		t.Fatal(n, err)
+	}
+}
+
+func TestPickerEmptyAndEventEncoding(t *testing.T) {
+	s := surface(t)
+	p := newTestPicker(t, nil)
+	check(t, p.Draw(s, s.Area(), false, DefaultTheme()))
+	if text, err := s.Snapshot(); err != nil || !strings.Contains(text, "No matches") {
+		t.Fatal(text, err)
+	}
+	if _, ok, err := p.Selected(); err != nil || ok {
+		t.Fatal(ok, err)
+	}
+	if sendEvent(t, p, Event{Kind: Key, Code: Enter}).Kind != PickIgnored || sendEvent(t, p, Event{Kind: Key, Code: Escape}).Kind != PickCancelled {
+		t.Fatal("empty picker accepted a choice")
+	}
+	for _, e := range []Event{
+		{Kind: Key, Code: Char, Rune: '🌊', Mods: Ctrl | Alt},
+		{Kind: Mouse, Button: WheelDown, Action: Press, Mods: Shift, X: 300, Y: 256},
+		{Kind: Focus, Focused: true}, {Kind: PasteBegin}, {Kind: PasteByte, Byte: 0xff}, {Kind: PasteEnd},
+	} {
+		raw, err := encodeEvent(e)
+		check(t, err)
+		if got := decodeEvent(decodeWords(&raw)); got != e {
+			t.Fatalf("got %+v want %+v", got, e)
+		}
+	}
+}
+
+func TestPickerAliasesAndConcurrentClose(t *testing.T) {
+	s := surface(t)
+	p := newTestPicker(t, []string{"a", "b"})
+	alias := *p
+	copySurface := *s
+	var wg, ready sync.WaitGroup
+	ready.Add(4)
+	start := make(chan struct{})
+	for i := 0; i < 4; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			for j := 0; j < 100; j++ {
+				if j == 50 {
+					ready.Done()
+				}
+				if err := alias.Draw(&copySurface, Rect{0, 0, 10, 5}, true, DefaultTheme()); err != nil && err != ErrClosed && err != ErrPickerClosed {
+					t.Error(err)
+				}
+				if _, err := p.Handle(Event{Kind: Key, Code: Down}); err != nil && err != ErrPickerClosed {
+					t.Error(err)
+				}
+				_, _ = p.Query()
+				_ = alias.Reset()
+			}
+		}()
+	}
+	close(start)
+	ready.Wait()
+	check(t, s.Close())
+	check(t, p.Close())
+	wg.Wait()
+	check(t, alias.Close())
+	if _, err := alias.Query(); err != ErrPickerClosed {
+		t.Fatal(err)
+	}
+	if err := p.Reset(); err != ErrPickerClosed {
+		t.Fatal(err)
+	}
+	if a := s.Area(); a != (Rect{}) {
+		t.Fatal(a)
+	}
+	var empty *Picker
+	if _, err := empty.Count(); err != ErrPickerClosed {
+		t.Fatal(err)
+	}
+	check(t, empty.Close())
+}

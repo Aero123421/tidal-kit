@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"os"
 
-	tidal "tidal.local/kit"
+	tidal "github.com/Aero123421/tidal-kit/bindings/go/v2"
 )
 
 func draw() error {

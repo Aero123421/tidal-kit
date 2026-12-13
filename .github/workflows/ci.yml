@@ -26,7 +26,7 @@ jobs:
           - os: windows-2025
             target: windows-x64
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 35
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@v4
         with:
@@ -38,16 +38,21 @@ jobs:
         with:
           node-version: '24'
       - run: "python -m pip install --only-binary=:all: ziglang==0.14.1"
+      - name: Use the pinned Zig compiler for shell and Python scripts
+        if: runner.os != 'Windows'
+        run: python -c 'import pathlib, ziglang; print(pathlib.Path(ziglang.__file__).parent)' >> "$GITHUB_PATH"
+      - run: python tools/versions.py
+      - run: python -m ziglang fmt --check build.zig build.zig.zon starter src examples bench tools/new.zig tools/check_emoji.zig
       - run: python -m ziglang build test test-apps --summary all
       - run: python -m ziglang build test test-apps native apps wasm pixels studio-web -Doptimize=ReleaseSafe --summary all
       - run: python tools/verify.py --build zig-out --expect-host ${{ matrix.target }}
       - run: python tests/compat.py
+      - run: python tests/projects.py
       - run: python tests/platform_console.py
       - run: python tests/compat_wheel.py
-      - run: python -m ziglang build -Doptimize=ReleaseSafe
+      - run: python -m ziglang build test install -Doptimize=ReleaseSafe
         working-directory: starter
-      - run: python tests/local_agents_test.py
-      - run: python -m ziglang build bench -Doptimize=ReleaseSafe
+      - run: python -m ziglang build bench bench-data -Doptimize=ReleaseSafe
       - run: python -m ziglang build soak -Doptimize=ReleaseSafe -- 15
       - name: POSIX terminal, native, Python and Wasm parity
         if: runner.os != 'Windows'
@@ -58,6 +63,9 @@ jobs:
           python tests/session_view.py
           python tests/studio.py zig-out/bin/studio -v
           python tests/platform_images.py
+          python tests/terminal_io.py --prefix zig-out -v
+          python tests/streaming.py zig-out/bin/stream
+          python tests/changes.py zig-out/bin/changes
       - name: Windows C clients with import libraries and DLLs
         if: runner.os == 'Windows'
         run: |
@@ -75,32 +83,155 @@ jobs:
         if: matrix.target == 'linux-x64'
         run: |
           python -m ziglang build docs
+          python -m ziglang build tour > "$RUNNER_TEMP/tour.svg"
+          cmp "$RUNNER_TEMP/tour.svg" docs/tour.svg
           cmp zig-out/lib/tidal.wasm bindings/js/tidal.wasm
           cmp zig-out/lib/pixel.wasm bindings/js/pixel.wasm
           python playground/studio.py --verify
           python playground/build.py
           python playground/session.py
           git diff --exit-code -- TidalKit.html TidalSession.html
-          python -m ziglang build apps native pixels -Doptimize=ReleaseSafe -Dtarget=x86_64-linux-gnu --prefix dist/linux-x64
+          python -m ziglang build apps native native-static pixels -Doptimize=ReleaseSafe -Dtarget=x86_64-linux-gnu --prefix dist/linux-x64
           python tools/verify.py --build dist/linux-x64 --expect-host linux-x64
           python tests/integration.py -v
           python tests/studio.py -v
           python tests/idle.py
+          python bench/typing.py --rounds 1
           python tools/zig_package.py
           python tests/zig_package.py
+          python tests/embed_zig.py
+          python -I tests/doctor.py
           python tests/go_consumer.py
-          python -m ziglang build apps native pixels -Doptimize=ReleaseSafe -Dtarget=aarch64-linux-gnu --prefix dist/linux-arm64
+          python tests/native_apps.py -v
+          python tests/native_apps.py --static -v
+          python tests/install_native.py
+          python -I tests/native_starters.py
+          python -I tests/native_library.py
+          python -I tests/doc_links.py
+          python tests/documentation.py --prefix dist/linux-x64
+          python tests/widgets_parity.py --prefix dist/linux-x64
+          python -I tests/review_parity.py --prefix dist/linux-x64
+          python -I tests/review_parity.py --prefix dist/linux-x64 --static
+          python tests/choose.py --prefix dist/linux-x64 -v
+          python tests/compose.py --prefix dist/linux-x64
+          python tests/compose.py --prefix dist/linux-x64 --static
+          python tests/jobs.py --prefix dist/linux-x64
+          python tests/jobs.py --prefix dist/linux-x64 --static
+          python tests/workers.py --prefix dist/linux-x64
+          python tests/workers.py --prefix dist/linux-x64 --static
+          if command -v tmux >/dev/null; then python tests/tmux.py --bin dist/linux-x64/bin; fi
+          python -m ziglang build apps native native-static pixels -Doptimize=ReleaseSafe -Dtarget=aarch64-linux-gnu --prefix dist/linux-arm64
+          python -m ziglang build native-static -Doptimize=ReleaseSafe -Dtarget=aarch64-macos --prefix dist/macos-arm64
           python bindings/python/build_wheels.py --target linux-arm64
+      - name: Check the standalone Zig 0.17.1 adapter
+        if: matrix.target == 'linux-x64'
+        run: |
+          python -m pip install --only-binary=:all: --target "$RUNNER_TEMP/zig17" ziglang==0.17.1
+          export ZIG17="$RUNNER_TEMP/zig17/ziglang/zig"
+          export ZIG_GLOBAL_CACHE_DIR="$RUNNER_TEMP/zig17-cache"
+          "$ZIG17" fmt --check bindings/zig17/*.zig
+          python tests/zig17.py -v
+      - name: Rehearse the full release without publishing
+        if: matrix.target == 'linux-x64' && github.event_name == 'workflow_dispatch'
+        run: |
+          sh tools/build_dist.sh
+          git diff --exit-code -- bindings/js/*.wasm TidalKit.html TidalSession.html TidalStudio.html
+          python tests/link_clients.py --all-targets
+          python tests/static_clients.py
+          python tests/link_clients.py --run
+          python tools/package.py
+          (cd release && sha256sum -c *.zip.sha256 *.tar.gz.sha256)
+          python -I tests/native_library.py --archives release -v
+          unzip -q 'release/*.zip' -d "$RUNNER_TEMP/rehearsal"
+          cd "$RUNNER_TEMP/rehearsal/tidal-kit"
+          python tools/verify.py --terminal --expect-host linux-x64
+          python -I tests/doctor.py
+          python -I tools/doctor.py --template jobs --json
+          python -I tools/host_check.py --require-all
+          python tests/bundles.py
+          python tests/compat_wheel.py --wheel dist/wheels/*linux_x86_64.whl
+          sh tests/packages.sh --archives
+          python tests/zig_package.py
+          python tests/native_apps.py --static -v
+          python tests/install_native.py
+          python -I tests/native_starters.py
+          python -I tests/native_library.py
+          python tests/widgets_parity.py --prefix dist/linux-x64
+          python -I tests/review_parity.py --prefix dist/linux-x64
+          python -I tests/review_parity.py --prefix dist/linux-x64 --static
+          python tests/choose.py --prefix dist/linux-x64 -v
+          python tests/compose.py --prefix dist/linux-x64
+          python tests/compose.py --prefix dist/linux-x64 --static
+          python tests/jobs.py --prefix dist/linux-x64
+          python tests/jobs.py --prefix dist/linux-x64 --static
+          python tests/workers.py --prefix dist/linux-x64
+          python tests/workers.py --prefix dist/linux-x64 --static
       - name: Rust and cgo on Linux
         if: runner.os == 'Linux'
         run: |
+          python -m ziglang build native-static -Doptimize=ReleaseSafe
           export LD_LIBRARY_PATH="$PWD/zig-out/lib"
           export TIDAL_LIB_DIR="$LD_LIBRARY_PATH"
+          cargo fmt --manifest-path bindings/rust/Cargo.toml -- --check
           cargo test --manifest-path bindings/rust/Cargo.toml --locked --offline --release
+          cargo test --manifest-path bindings/rust/Cargo.toml --locked --offline --release --features static
+          cargo test --manifest-path bindings/rust/Cargo.toml --locked --offline --release --examples
+          cargo test --manifest-path bindings/rust/Cargo.toml --locked --offline --release --features static --examples
+          RUSTDOCFLAGS="-D warnings" cargo doc --manifest-path bindings/rust/Cargo.toml --locked --offline --no-deps
           cd bindings/go
+          test -z "$(gofmt -l .)"
           go test -race ./...
+          go test -race -tags tidal_static ./...
           GOEXPERIMENT=cgocheck2 go test ./...
+          GOEXPERIMENT=cgocheck2 go test -tags tidal_static ./...
           go vet ./...
+          go vet -tags tidal_static ./...
+      - name: Set up the minimum Go release series
+        if: matrix.target == 'linux-x64'
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.20.14'
+          cache: false
+      - name: Verify Rust 1.74 and Go 1.20 consumers
+        if: matrix.target == 'linux-x64'
+        run: |
+          rustup toolchain install 1.74.0 --profile minimal
+          export RUSTUP_TOOLCHAIN=1.74.0
+          export LD_LIBRARY_PATH="$PWD/zig-out/lib"
+          export TIDAL_LIB_DIR="$LD_LIBRARY_PATH"
+          cargo test --manifest-path bindings/rust/Cargo.toml --locked --offline
+          cargo test --manifest-path bindings/rust/Cargo.toml --locked --offline --features static
+          (cd bindings/go && GODEBUG=cgocheck=2 go test ./... && GODEBUG=cgocheck=2 go test -tags tidal_static ./...)
+          python -I tests/native_starters.py
+          python -I tests/native_library.py
+      - name: macOS arm64 Rust and cgo smoke tests
+        if: runner.os == 'macOS'
+        run: |
+          python -m ziglang build native-static -Doptimize=ReleaseSafe
+          export TIDAL_LIB_DIR="$PWD/zig-out/lib"
+          cargo test --manifest-path bindings/rust/Cargo.toml --locked --offline --release --features static
+          (cd bindings/go && go test -tags tidal_static ./...)
+          python tests/native_apps.py --prefix zig-out --static -v
+          python tests/workers.py --prefix zig-out --static
+          python -I tests/review_parity.py --prefix zig-out --static
+  browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install playwright==1.62.0
+      - name: Exercise local files, language switching and reduced motion
+        run: |
+          export CHROMIUM="$(command -v google-chrome)"
+          python playground/check.py
+          python playground/session_check.py
+          python playground/studio_check.py
+          python playground/tour_check.py
   javascript:
     strategy:
       fail-fast: false
@@ -117,6 +248,7 @@ jobs:
           node-version: ${{ matrix.node }}
       - run: |
           npm test --prefix bindings/js
+          node bench/captures.mjs
           python3 tests/review.py
           python3 tests/session_view.py
           python3 tests/node_terminal.py
@@ -125,7 +257,7 @@ jobs:
             npm run check --prefix "$dir"
             npm test --prefix "$dir"
           done
-          (cd bindings/react && python3 test-session.py)
+          (cd bindings/react && npm run build:example && python3 test-session.py && python3 test-session.py .verify/counter.js)
           sh tests/packages.sh
           python3 bench/review_wire.py
           node bench/session.mjs --seconds 3

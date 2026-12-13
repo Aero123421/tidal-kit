@@ -1,0 +1,157 @@
+//! Pull interface to the same scheduler as app.run. A host handles events
+//! between calls. No foreign callbacks or retained pointers into host memory.
+const std = @import("std");
+const terminal = @import("terminal.zig");
+const runtime = @import("runtime.zig");
+const app = @import("app.zig");
+const input = @import("input.zig");
+const Waker = @import("waker.zig");
+const Renderer = @import("renderer.zig").Renderer;
+
+pub const Step = union(enum) { done, event: input.Event, tick, wake, draw: terminal.Size };
+
+pub const Session = struct {
+    tty: terminal.Terminal,
+    clock: std.time.Timer,
+    loop: runtime.Loop,
+    tick_ms: u32,
+    tick_pending: bool = false,
+    // A host can pass a surface already painted to a different terminal.
+    repaint: bool = true,
+    size: terminal.Size = .{ .w = 0, .h = 0 },
+    phase: enum { update, ticks, paint, presenting, poll } = .update,
+    batch: usize = 0,
+
+    pub fn init(mouse: bool, tick_ms: u32) !Session {
+        return initOptions(.{ .focus = true, .mouse = mouse }, tick_ms);
+    }
+
+    pub fn initOptions(options: terminal.Options, tick_ms: u32) !Session {
+        const clock = try std.time.Timer.start();
+        return .{
+            .tty = try terminal.Terminal.init(options),
+            .clock = clock,
+            .loop = runtime.Loop.init(.{}, .rgb, false),
+            .tick_ms = tick_ms,
+        };
+    }
+
+    pub fn tickIntervalMs(self: *const Session) ?u32 {
+        return if (self.tick_ms == 0) null else self.tick_ms;
+    }
+
+    pub fn onTick(self: *Session, _: app.Frame) app.Action {
+        self.tick_pending = true;
+        return .ignore;
+    }
+
+    pub fn invalidate(self: *Session) void {
+        self.repaint = true;
+    }
+
+    pub fn next(self: *Session, redraw: bool) !Step {
+        return self.nextWithWaker(redraw, null);
+    }
+
+    pub fn nextWithWaker(self: *Session, redraw: bool, waker: ?*Waker) !Step {
+        if (redraw) self.loop.redraw = true;
+        while (true) switch (self.phase) {
+            .update => {
+                const area = try terminal.viewport(&self.tty);
+                const w = @max(1, area.size.w);
+                const h = @max(1, area.size.h);
+                if (area.invalidate or w != self.size.w or h != self.size.h) {
+                    self.invalidate();
+                    self.loop.redraw = true;
+                }
+                self.size = .{ .w = w, .h = h };
+                self.batch = 0;
+                self.phase = .ticks;
+                if (waker) |signal| if (try signal.take()) return .wake;
+            },
+            .ticks => {
+                self.phase = .paint;
+                _ = self.loop.update(self, self.clock.read());
+                if (self.tick_pending) {
+                    self.tick_pending = false;
+                    return .tick;
+                }
+            },
+            .paint => {
+                if (self.loop.redraw) {
+                    self.phase = .presenting;
+                    return .{ .draw = self.size };
+                }
+                self.phase = .poll;
+            },
+            .presenting => return error.MissingFrame,
+            .poll => {
+                const wait = if (self.batch == 0) self.loop.delay(self, self.clock.read()) else 0;
+                const event = (self.tty.nextWithWaker(wait, waker) catch |err| switch (err) {
+                    error.EndOfStream => return .done,
+                    else => return err,
+                }) orelse {
+                    self.phase = .update;
+                    continue;
+                };
+                self.batch += 1;
+                if (self.batch == runtime.max_input_batch) self.phase = .update;
+                if (!self.loop.receive(self, event)) return .done;
+                return .{ .event = event };
+            },
+        };
+    }
+
+    pub fn present(self: *Session, r: *Renderer) !void {
+        if (self.phase != .presenting or self.size.w != r.grid.w or self.size.h != r.grid.h)
+            return error.InvalidFrame;
+        if (self.repaint) r.invalidate();
+        const now = self.clock.read();
+        const stats = try terminal.present(&self.tty, r);
+        self.repaint = false;
+        self.loop.painted(now, stats, 0);
+        self.phase = .poll;
+    }
+};
+
+/// Run the same picker used by Zig applications, returning one-based indices.
+/// The packed label buffer stays borrowed only for the duration of this call.
+pub fn choose(session: *Session, allocator: std.mem.Allocator, packed_labels: []const u8, mode: @import("renderer.zig").Mode) !u32 {
+    const Picker = @import("picker.zig").Picker;
+    const count = std.mem.count(u8, packed_labels, "\x00");
+    if (count == 0 or count > 16384 or packed_labels[packed_labels.len - 1] != 0 or
+        !std.unicode.utf8ValidateSlice(packed_labels)) return error.InvalidLabels;
+
+    const labels = try allocator.alloc([]const u8, count);
+    defer allocator.free(labels);
+    var it = std.mem.splitScalar(u8, packed_labels, 0);
+    for (labels) |*label| label.* = it.next().?;
+    const indices = try allocator.alloc(usize, count);
+    defer allocator.free(indices);
+    var scratch: Picker.LineBuffer = undefined;
+    var picker = try Picker.initLinePrompt(labels, indices, &scratch);
+    var r = try Renderer.init(allocator, 1, 1);
+    defer r.deinit();
+    r.setMode(mode);
+
+    var redraw = false;
+    while (true) {
+        const step = try session.next(redraw);
+        redraw = false;
+        switch (step) {
+            .done => return 0,
+            .tick, .wake => {},
+            .event => |e| switch (picker.handle(e)) {
+                .chosen => |index| return @intCast(index + 1),
+                .cancelled => return 0,
+                .changed, .rejected => redraw = true,
+                .ignored => {},
+            },
+            .draw => |size| {
+                try r.resize(size.w, size.h);
+                picker.draw(r.canvas(), .{});
+                try session.present(&r);
+            },
+        }
+    }
+}

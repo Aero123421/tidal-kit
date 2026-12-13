@@ -1,17 +1,11 @@
 //go:build cgo && (linux || darwin)
 
 // Package tidal draws terminal cells through Tidal Kit's native C ABI.
-// The host application owns terminal modes, the event loop and output.
+// Use Run for an interactive App with terminal I/O and cleanup, or manage a Surface yourself.
 // Create a Surface with New and defer Close. All coordinates start at 0.
 package tidal
 
 /*
-#cgo CFLAGS: -I${SRCDIR}/../../include
-#cgo LDFLAGS: -L${SRCDIR}/../../zig-out/lib
-#cgo linux,amd64 LDFLAGS: -L${SRCDIR}/../../dist/linux-x64/lib
-#cgo linux,arm64 LDFLAGS: -L${SRCDIR}/../../dist/linux-arm64/lib
-#cgo darwin,arm64 LDFLAGS: -L${SRCDIR}/../../dist/macos-arm64/lib
-#cgo LDFLAGS: -ltidal
 #include <tidal.h>
 */
 import "C"
@@ -296,9 +290,9 @@ func (s *Surface) Snapshot() (string, error) {
 	}
 	defer st.mu.Unlock()
 	// Keep the same grid locked across both calls. Each cell holds at most
-	// seven UTF-8 scalars (28 bytes), plus one LF between adjacent rows.
+	// ten UTF-8 scalars (40 bytes), plus one LF between adjacent rows.
 	n := C.tidal_snapshot(st.ptr, nil, 0)
-	if n == 0 || n > C.uint32_t(st.w*st.h*28+st.h-1) {
+	if n == 0 || n > C.uint32_t(st.w*st.h*40+st.h-1) {
 		return "", ErrRender
 	}
 	data := make([]byte, int(n))

@@ -18,7 +18,7 @@ npm install --offline --ignore-scripts --no-audit --no-fund
 npm start
 ```
 
-現在のパッケージを新しいディレクトリにコピーするため、公開前の版でも動きます。文字だけの場合、画像モジュールや画像ワーカーを読み込みません。既存プロジェクトには `npm install /path/to/tidal-kit/dist/npm/tidal-kit-1.2.0.tgz` で導入できます。
+現在のパッケージを新しいディレクトリにコピーするため、公開前の版でも動きます。文字だけの場合、画像モジュールや画像ワーカーを読み込みません。既存プロジェクトには `npm install /path/to/tidal-kit/dist/npm/tidal-kit-2.0.0.tgz` で導入できます。
 
 ```js
 import { runApp } from "tidal-kit";
@@ -111,6 +111,7 @@ Y は直近の描画時の選択を対象にします。次の描画前に別の
 最小 34 列 × 9 行です。100 列未満では画像欄を自動的に隠し、Z で表示できます。選択中の項目に画像がなく、追従中の場合には、直近の画像に `Recent` と付けて表示します。
 
 - `--events` では明示的な `image` ごとに撮影 ID を割り当てます。別の撮影で同じ番号を使っても古い ID の画像は置き換えません。読み込み中は `Capture pending`、画像が失われたときは `Capture expired` と表示します。ハッシュが分かっていれば、R で同じ内容の PNG を再読み込みできます。パスの上書き前に読み込めなかった画像は復元できないため、記録用には生成側で原本を保存し、`imageSHA256` を付けてください。
+- `--max-fps N` で再描画を毎秒 1〜240 回に制限します。既定値は 30 です。ローカルでは `--max-fps 120 --preview-max 480x360` のように入力待ちと転送量を調整できます。[測定条件と結果](SESSION-PERFORMANCE.md) を参照してください。
 - `--live-images` を加えると、過去の項目でも同じ番号の最新画像を表示します。監視用のモードで、`imageSHA256` の照合は行いません。サンプルもこの方式です。
 
 組み込み時は `SessionView` の `deck` と `runApp` の `overlay` に同じ `ImageDeck` を渡し、終了時に `await deck.destroy()` を呼びます。`image: 1` だけなら ID `"1"` のライブ表示です。[CaptureStore](CAPTURES.md) の `reserve()` が返す `image` と `imageKey` を一緒に履歴に渡すと、後者が描画用 ID になります。`imageKey` はホストが発行し、CLI は JSONL の同名の値を無視します。`imageStatus(slot, key)` が空でない文字列を返す間は画像の代わりにその文言を出します。`view.setImage(slot, key)` で代替画像を指定できます。再読み込みの前には `view.imageCurrent` で、選択した版と画像参照が直近の描画から変わっていないことを確認できます。

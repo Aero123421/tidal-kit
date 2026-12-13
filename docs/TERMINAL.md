@@ -1,0 +1,129 @@
+# Interactive commands in a pipeline
+
+A command can read candidates from a pipe, draw a picker on the user's terminal and return one value to its caller. Tidal leaves that choice to the application. The defaults still require both stdin and stdout to be terminals.
+
+## Try a six-row picker
+
+From the project root in a foreground Linux or macOS terminal, build the [Zig](../examples/choose.zig), [Rust](../bindings/rust/examples/choose.rs) and [Go](../bindings/go/cmd/choose/main.go) examples. The Rust and Go commands use the matching shared library.
+
+```sh
+zig build native apps
+export TIDAL_LIB_DIR="$PWD/zig-out/lib"
+export LD_LIBRARY_PATH="$TIDAL_LIB_DIR${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+export DYLD_LIBRARY_PATH="$TIDAL_LIB_DIR${DYLD_LIBRARY_PATH:+:$DYLD_LIBRARY_PATH}"
+cargo build --offline --manifest-path bindings/rust/Cargo.toml --example choose --target-dir zig-out/rust
+(cd bindings/go && go build -o ../../zig-out/bin/go-choose ./cmd/choose)
+```
+
+Run any one of these commands. Type a substring to filter, move with the arrow keys and press Enter to accept. Escape or Ctrl+C cancels.
+
+```sh
+printf '%s\n' London 東京 Lima | zig-out/bin/choose
+printf '%s\n' London 東京 Lima | zig-out/rust/debug/examples/choose
+printf '%s\n' London 東京 Lima | zig-out/bin/go-choose
+```
+
+The following shell example captures only the result. The shell removes the trailing newline.
+
+```sh
+if city=$(printf '%s\n' London 東京 Lima | zig-out/bin/choose); then
+    if [ -n "$city" ]; then printf 'Selected %s\n' "$city"; fi
+fi
+```
+
+All three commands read a complete pipe or file before opening the UI. Supply 1 to 4,096 nonempty UTF-8 lines, up to 4,096 bytes per label and 256 KiB total including separators. LF and CRLF are accepted and the final newline is optional. Spaces and duplicates are preserved. Control characters (C0, DEL and C1, including tabs and embedded escapes) are rejected, since the selected text may be printed directly to a terminal. The Go example rejects character devices as input.
+
+To filter by a whole label, copy a single line and paste it into the prompt. All three prompts accept a 4,096-byte query and strip one trailing CR, LF or CRLF from a bracketed paste. Embedded line breaks, invalid UTF-8, control characters and overflow reject the whole edit. The picker shows a warning and blocks Enter so a failed filter cannot confirm an old selection. Type a valid edit, clear with Ctrl+U or move through the list to continue. Esc still cancels. This only works when the terminal sends bracketed paste boundaries.
+
+In Zig, `Picker.initLinePrompt` takes a caller-owned `Picker.LineBuffer` and an index per label. The ordinary `Picker.init` has a caller-sized query buffer and rejects every pasted line ending. Both support the same recovery behavior.
+
+Selection writes the exact label followed by LF. Cancellation writes nothing. Both exit successfully. Invalid input or a missing foreground terminal produces a diagnostic on stderr and a nonzero status.
+
+## Choose the device and the drawing area separately
+
+| Zig terminal option | Default | When enabled |
+| --- | --- | --- |
+| `controlling_tty` | `false` | Read keys, query size and send all terminal output, including setup and cleanup, through a private read/write handle to `/dev/tty`. |
+| `inline_rows` | `0` | Use at most the requested number of rows on the main screen. Valid heights are 1 through 8192. |
+| `standalone` | `false` | In a foreground Zig program, handle SIGWINCH for repaint and SIGINT, SIGTERM and SIGHUP for shutdown. |
+
+For example, a Zig model can keep its existing event and drawing methods.
+
+```zig
+try ui.run(allocator, &model, .{
+    .terminal = .{
+        .controlling_tty = true,
+        .inline_rows = 6,
+        .focus = true,
+    },
+});
+if (model.chosen) |index| {
+    try std.io.getStdOut().writer().print("{d}\n", .{index});
+}
+```
+
+Read candidates before the call or arrange a separate producer for streaming input. Write the selected result **after** the session ends. In particular, stderr can point to the same terminal even when stdout is captured. Logging there during a frame can move the cursor.
+
+Use `try ui.terminal.writeUtf8(std.io.getStdOut(), value)` after cleanup for a plain UTF-8 result. The function checks the entire slice first. Attached Win32 consoles receive UTF-16 through `WriteConsoleW`, even if the restored console code page is 437. Files, pipes and POSIX terminals receive exactly the original bytes. It does not add a newline or escape terminal control characters. Validate the content for its destination.
+
+Linux and macOS support both private terminal I/O and inline drawing. Your process must be in the controlling terminal’s foreground group to use `/dev/tty`. A detached process, a background job or an unavailable device causes an error with no fallback to a pipe. The driver leaves the standard descriptors and their file status flags alone. Terminal attributes such as echo belong to the device, so other handles to the same terminal will also see raw mode. Give the UI exclusive access until it has closed. Windows rejects these options before changing console modes. The portable WebAssembly renderer has no terminal driver.
+
+## Inline drawing
+
+Start at column one on a **fresh line**, with the space below it available to the UI. The first frame expands downward and scrolls naturally if needed. Each completed frame returns to the first UI row. A text field on that row can [position the input cursor](IME.md) horizontally. A full repaint and normal cleanup erase from that row through the bottom of the screen. Earlier output stays above the block or in scrollback. There is no alternate-screen switch, absolute cursor positioning or cursor-position query. A terminal may still reflow its own scrollback during a resize.
+
+- A positive height overrides `alt_screen`. Setting only `alt_screen = false` retains the existing full-window coordinate system.
+- The canvas height follows the smaller of the requested and physical heights. The built-in loops use at least one cell per axis for an uninitialized PTY size. At a height of one the picker can show only its filter. Resize to see the matches.
+- Inline mode rejects mouse tracking because mouse coordinates are window-relative. Hybrid auto mode uses cells. Explicit pixel output requires the full window.
+- For a manual Zig loop, call `ui.terminal.viewport(&tty)` each turn. Resize your renderer to the returned `size`, handle zero dimensions, and call `renderer.invalidate()` if `invalidate` is true. Present with `ui.terminal.present(&tty, &renderer)`. Direct `renderer.present(writer)` uses absolute coordinates. Use a finite timeout on `tty.next` to notice resizes while idle. A partial write may leave the physical cursor below the first row. The renderer marks the next frame for a full repaint, but it cannot infer the lost starting row. Close the inline session or restore that row before retrying.
+
+## Native hosts
+
+Rust and Go expose the same options on their event loops and pickers. Both picker wrappers return **zero-based** indices into the original list.
+
+| Binding | Picker call | Cancellation |
+| --- | --- | --- |
+| [Rust](../bindings/rust/src/app.rs) | `pick_with_options(&labels, TerminalOptions { controlling_tty: true, inline_rows: 6 })` | `Ok(None)` |
+| [Go](../bindings/go/app.go) | `tidal.PickWithOptions(labels, tidal.TerminalOptions{ControllingTTY: true, InlineRows: 6})` | `ok == false` with a nil error |
+
+The [C API](../include/tidal.h) adds `tidal_app_open_ex(mouse, tick_ms, flags, inline_rows)` and `tidal_pick_ex(labels, length, mode, flags, inline_rows)`. Pass `TIDAL_CONTROLLING_TTY` for private terminal I/O. Passing zero for both new arguments preserves the original behavior. Inline apps must pass zero for mouse. Inline pickers disable tracking automatically.
+
+```c
+#include "tidal.h"
+#include <stdio.h>
+
+int main(void) {
+    static const uint8_t labels[] = "dev\0staging\0production";
+    uint32_t choice = tidal_pick_ex(labels, sizeof labels, 0,
+                                    TIDAL_CONTROLLING_TTY, 4);
+    if (choice == UINT32_MAX) return 2;
+    if (choice == 0) return 1;
+    return printf("%u\n", (unsigned)choice) < 0;
+}
+```
+
+Each label ends in a NUL, including the implicit terminator of the C string. The picker returns the original one-based index after filtering. Cancellation produces no stdout in this example. A pull-loop host must call `tidal_app_close` exactly once for every successful open, including after a failed frame.
+
+## Rapid resizes
+
+A window can shrink and grow back between size queries. The final dimensions may match the previous frame even though the terminal discarded some of its contents.
+
+- **Standalone Zig** temporarily handles SIGWINCH. The handler sets an atomic flag. A finite input wait can return early with `null`, and `viewport` takes the pending request on the next turn. The built-in loop repaints even at the same dimensions. Multiple notifications can share a repaint. Idle sessions do not periodically retransmit frames. Closing the session restores the previous handlers.
+- **Embedded Zig, C, Rust and Go** keep the host’s signal policy. Size polling alone can miss an entire shrink-and-restore cycle. Hosts that already receive resize notifications can mark a pending repaint and act on it from a normal event or tick. Request a redraw and invalidate the previous frame with Zig `renderer.invalidate()`, C `tidal_invalidate(ctx)`, Rust `ui.invalidate()` or Go `ui.Invalidate()`. Keep terminal I/O and rendering out of signal handlers. The blocking native picker has no host callback, so a missed resize can leave stale contents until another resize or a focus refresh.
+
+## Cleanup and failure
+
+The native API and default Zig loop leave process signal handlers alone. Raw Ctrl+C is an input key and normally ends the loop. An externally delivered signal follows the host's own policy. Zig applications that own process signals can opt into [standalone mode](PLATFORMS.md). When using `Terminal.init` directly, immediately pair it with `defer tty.deinit();` and call `try tty.restore();` on normal exit to check for cleanup errors.
+
+A private terminal is opened nonblocking and close-on-exec. The frame writer in an embedded session fails after about five seconds without write progress. Standalone sessions can instead be stopped by signal while waiting. Cleanup allows up to 80 ms of extra waiting on blocked private output, then prioritizes restoring input attributes. Direct `tty.writer()` access is a raw file writer and may return `WouldBlock`. An interrupted frame, a disconnect, a panic or a killed process can leave visual state behind. Once back at a shell, `stty sane` and `reset` can help recover.
+
+## Check the integration
+
+```sh
+zig build native
+python3 tests/terminal_io.py --prefix zig-out -v
+zig build apps
+python3 tests/choose.py --prefix zig-out -v
+```
+
+The tests attach child sessions to private pseudo-terminals. They check redirected input and output, exact cancellation behavior, caller-owned signal handling, resizing, repeated opens and cleanup paths. They never take control of the invoking shell's terminal.

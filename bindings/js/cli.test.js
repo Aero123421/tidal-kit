@@ -11,6 +11,18 @@ const run = (...args) => execFileSync(process.execPath, [cli, ...args], {
   encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
 });
 
+test("session redraw ceilings validate before opening a terminal and preserve snapshots", () => {
+  const expected = run("session", "--snapshot");
+  assert.ok(expected.trim().length > 0);
+  for (const hz of ["1", "120", "240"]) {
+    assert.equal(run("session", "--max-fps", hz, "--snapshot"), expected);
+  }
+  for (const args of [[], ["0"], ["-5"], ["2.5"], ["241"], ["1e2"], ["60Hz"]]) {
+    assert.throws(() => run("session", "--max-fps", ...args),
+      err => err.status === 1 && !err.stdout && err.stderr.includes("--max-fps N"));
+  }
+});
+
 test("CLI doctor and inspect work headlessly", () => {
   const info = JSON.parse(run("doctor"));
   assert.equal(info.pixels, true);

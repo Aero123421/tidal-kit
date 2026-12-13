@@ -1,4 +1,4 @@
-/* cc -std=c99 -Iinclude tests/smoke.c -Lzig-out/lib -ltidal -o smoke */
+/* cc -std=c11 -Iinclude tests/smoke.c -Lzig-out/lib -ltidal -o smoke */
 #include <tidal.h>
 #include <stdio.h>
 #include <string.h>
@@ -7,6 +7,9 @@
     fprintf(stderr, "Failed at line %d: %s\n", __LINE__, #expr); \
     status = 1; goto done; \
 } } while (0)
+
+static int check_palette(void);
+static int check_diff(void);
 
 int main(void) {
     tidal_ctx *ui = NULL;
@@ -49,8 +52,163 @@ int main(void) {
     CHECK(tidal_resize(ui, 20, 4) == 1);
     n = tidal_render(ui);
     CHECK(n != 0 && n != TIDAL_RENDER_ERROR);
+    CHECK(check_palette() == 0);
+    CHECK(check_diff() == 0);
 done:
     if (ui) tidal_destroy(ui);
     if (scratch) tidal_free(scratch, 4);
+    return status;
+}
+
+/* The static archive test stages just this source file and tidal.h. */
+static int check_frame(tidal_ctx *ui, char *plain, uint32_t capacity) {
+    int status = 0;
+    uint32_t n = tidal_snapshot(ui, NULL, 0);
+    CHECK(n > 0 && n < capacity);
+    plain[0] = '~';
+    CHECK(tidal_snapshot(ui, (uint8_t *)plain, n - 1) == n && plain[0] == '~');
+    CHECK(tidal_snapshot(ui, (uint8_t *)plain, n) == n);
+    plain[n] = 0;
+    CHECK(!strchr(plain, '\x1b'));
+    n = tidal_render(ui);
+    CHECK(n && n != TIDAL_RENDER_ERROR && tidal_output(ui));
+    CHECK(tidal_render(ui) == 0);
+done:
+    return status;
+}
+
+static uint32_t paste(tidal_palette *palette, const char *text) {
+    if (tidal_palette_event(palette, (uint32_t[6]){TIDAL_PASTE_BEGIN}) != TIDAL_COMMAND_IGNORED)
+        return UINT32_MAX;
+    for (; *text; text++) {
+        const uint32_t byte[6] = {TIDAL_PASTE_BYTE, 0, (uint8_t)*text};
+        if (tidal_palette_event(palette, byte) != TIDAL_COMMAND_IGNORED)
+            return UINT32_MAX;
+    }
+    return tidal_palette_event(palette, (uint32_t[6]){TIDAL_PASTE_END});
+}
+
+static int check_palette(void) {
+    /* Duplicate titles, distinct aliases and only one enabled match. */
+    uint8_t registry[] = "Other\0\0\0\0"
+                         "表示 🌊\0Alt+S\0\0Équipe\0海辺\0\0"
+                         "表示 🌊\0\0接続が必要\0Σχέδιο\0\0";
+    const uint8_t bad[] = "Bad\nTitle\0\0\0\0";
+    const char query[] = "éq 海";
+    const uint32_t size = sizeof query - 1;
+    const uint32_t enter[6] = {TIDAL_KEY, TIDAL_KEY_ENTER};
+    const tidal_rect area = {1, 0, 40, 6};
+    uint8_t out[sizeof query] = {0xff};
+    char plain[2048], large[1026];
+    int status = 0;
+    tidal_ctx *ui = tidal_create(42, 6);
+    tidal_palette *palette = tidal_palette_create(NULL, 0);
+    CHECK(ui && palette);
+    CHECK(!tidal_palette_count(palette) && !tidal_palette_selected(palette));
+    CHECK(tidal_palette_event(palette, enter) == TIDAL_COMMAND_IGNORED);
+    tidal_palette_destroy(palette);
+    palette = tidal_palette_create(registry, sizeof registry - 1);
+    CHECK(!tidal_palette_create(registry, sizeof registry - 2));
+    CHECK(!tidal_palette_create(bad, sizeof bad - 1));
+    CHECK(!tidal_palette_create((const uint8_t *)"\xff\0\0\0\0", 5));
+    memset(registry, 0, sizeof registry); /* The palette owns its copy. */
+    CHECK(palette && tidal_palette_count(palette) == 3 && tidal_palette_selected(palette) == 1);
+    CHECK(tidal_palette_draw(palette, ui, &area, NULL));
+    CHECK(check_frame(ui, plain, sizeof plain) == 0);
+    CHECK(strstr(plain, "表示 🌊") && strstr(plain, "Alt+S"));
+
+    CHECK(paste(palette, query) == TIDAL_COMMAND_CHANGED);
+    CHECK(tidal_palette_count(palette) == 1);
+    CHECK(tidal_palette_query(palette, out, size - 1) == size && out[0] == 0xff);
+    CHECK(tidal_palette_query(palette, out, size) == size && !memcmp(out, query, size));
+    CHECK(tidal_palette_event(palette, enter) == TIDAL_COMMAND_CHOSEN);
+    CHECK(tidal_palette_selected(palette) == 2);
+    CHECK(paste(palette, "\xff") == TIDAL_COMMAND_REJECTED);
+    CHECK(tidal_palette_event(palette, enter) == TIDAL_COMMAND_REJECTED);
+    CHECK(tidal_palette_query(palette, out, size) == size && !memcmp(out, query, size));
+
+    tidal_palette_reset(palette);
+    CHECK(paste(palette, "σχέ") == TIDAL_COMMAND_CHANGED);
+    CHECK(tidal_palette_event(palette, enter) == TIDAL_COMMAND_DISABLED);
+    CHECK(tidal_palette_selected(palette) == 3);
+    CHECK(tidal_palette_draw(palette, ui, &area, NULL));
+    CHECK(check_frame(ui, plain, sizeof plain) == 0);
+    CHECK(strstr(plain, "接続が必要"));
+    CHECK(tidal_palette_event(palette, (uint32_t[6]){999}) == UINT32_MAX);
+    CHECK(tidal_palette_event(palette, (uint32_t[6]){TIDAL_KEY, TIDAL_KEY_ESCAPE}) == TIDAL_COMMAND_CANCELLED);
+
+    tidal_palette_reset(palette);
+    memset(large, 'a', sizeof large);
+    large[1025] = 0;
+    CHECK(paste(palette, large) == TIDAL_COMMAND_REJECTED);
+    CHECK(tidal_palette_query(palette, NULL, 0) == 0);
+    large[1024] = 0;
+    CHECK(paste(palette, large) == TIDAL_COMMAND_CHANGED);
+    CHECK(tidal_palette_query(palette, NULL, 0) == 1024);
+done:
+    if (palette) tidal_palette_destroy(palette);
+    if (ui) tidal_destroy(ui);
+    return status;
+}
+
+static int check_diff(void) {
+    uint8_t patch[] = "--- a/海\n+++ b/海\n"
+                      "@@ -1,2 +1,3 @@\n 同じ\n-古い\n+新しい 🌊\n+extra\n"
+                      "\\ No newline at end of file\n"
+                      "@@ -9 +10 @@\n-x\n+0123456789012345678901234567890123456789終\n";
+    const uint8_t broken[] = "@@ -1 +1 @@\n-a\n";
+    const uint32_t widths[] = {71, 72, 71, 72};
+    const uint32_t down[6] = {TIDAL_KEY, TIDAL_KEY_DOWN};
+    const tidal_rect area = {0, 0, 72, 11};
+    char plain[4096];
+    int status = 0;
+    tidal_diff_info info;
+    tidal_ctx *ui = tidal_create(71, 11);
+    tidal_diff *diff = tidal_diff_create(NULL, 0);
+    CHECK(ui && diff && tidal_diff_get_info(diff, &info));
+    CHECK(!info.selected && !info.hunk && !info.rows);
+    tidal_diff_destroy(diff);
+    diff = tidal_diff_create(patch, sizeof patch - 1);
+    memset(patch, 0, sizeof patch);
+    CHECK(!tidal_diff_create(broken, sizeof broken - 1));
+    CHECK(!tidal_diff_create((const uint8_t *)"\xff", 1));
+    CHECK(diff && tidal_diff_get_info(diff, &info));
+    CHECK(info.files == 1 && info.hunks == 2 && info.rows == 9);
+    CHECK(info.deletions == 2 && info.additions == 3);
+    CHECK(!tidal_diff_get_info(diff, NULL));
+    CHECK(!tidal_diff_set_split(diff, 2));
+    CHECK(tidal_diff_event(diff, (uint32_t[6]){0}) == UINT32_MAX);
+
+    /* Select the addition in unified mode. The clipped width determines
+     * whether it shares a display row with the preceding deletion. */
+    CHECK(tidal_diff_set_split(diff, 1));
+    CHECK(tidal_diff_draw(diff, ui, &area, NULL));
+    for (int i = 0; i < 3; i++)
+        CHECK(tidal_diff_event(diff, down) == 1);
+    for (size_t i = 0; i < sizeof widths / sizeof widths[0]; i++) {
+        CHECK(tidal_resize(ui, widths[i], area.h));
+        CHECK(tidal_diff_draw(diff, ui, &area, NULL));
+        CHECK(tidal_diff_get_info(diff, &info));
+        CHECK(info.selected == 4 && info.hunk == 1 && info.split == (widths[i] == 72));
+        CHECK(check_frame(ui, plain, sizeof plain) == 0);
+        CHECK(strstr(plain, "b/海") && strstr(plain, "古い") && strstr(plain, "新しい 🌊"));
+        CHECK(strstr(plain, "No newline") && (strstr(plain, "│") != NULL) == info.split);
+    }
+
+    CHECK(tidal_diff_event(diff, (uint32_t[6]){TIDAL_KEY, TIDAL_KEY_CHAR, 'n'}) == 1);
+    CHECK(tidal_diff_event(diff, (uint32_t[6]){TIDAL_KEY, TIDAL_KEY_RIGHT}) == 1);
+    CHECK(tidal_diff_draw(diff, ui, &area, NULL));
+    CHECK(tidal_diff_get_info(diff, &info));
+    CHECK(info.hunk == 2 && info.selected == 7 && info.offset == 8);
+    CHECK(check_frame(ui, plain, sizeof plain) == 0);
+    CHECK(tidal_diff_event(diff, (uint32_t[6]){TIDAL_KEY, TIDAL_KEY_CHAR, 'p'}) == 1);
+    CHECK(tidal_diff_set_split(diff, 0));
+    CHECK(tidal_diff_event(diff, down) == 1);
+    CHECK(tidal_diff_draw(diff, ui, &area, NULL));
+    CHECK(tidal_diff_get_info(diff, &info));
+    CHECK(!info.split && !info.offset && info.selected == 2 && info.hunk == 1);
+done:
+    if (diff) tidal_diff_destroy(diff);
+    if (ui) tidal_destroy(ui);
     return status;
 }

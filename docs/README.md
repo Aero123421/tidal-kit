@@ -1,0 +1,51 @@
+# Tidal Kit documentation
+
+[Home](../README.md) · [日本語](../README.ja.md) · [What's changed](../CHANGELOG.md) · [Upgrade from 1.x](PORTING.md) · [Contributor guide](../CONTRIBUTING.md)
+
+Start with a [working app](STARTERS.md) or [check your toolchain](DOCTOR.md). Tidal Kit 2.0.0 is an unpublished candidate. Commands that use `dist/` assume an unpacked full SDK or a [local distribution build](../CONTRIBUTING.md#rehearse-a-release). For supported hosts and the checks completed on each, see [validation](VALIDATION.md).
+
+## Choose your entry point
+
+| Host | What it provides | Begin here |
+| --- | --- | --- |
+| Zig 0.14.1 | Full source framework, typed layouts, widgets, event loop, raw cell and pixel rendering | [Start a new app](STARTERS.md) · [Use your build](EMBED.md) · [Public module](../src/root.zig) |
+| Zig 0.17.1 | Native adapter with an app loop, picker, multiline editor, virtual list and test screen | [Adapter guide and target requirements](../bindings/zig17/README.md) |
+| Rust 1.74+ | Native terminal loop, components, worker wakeups and headless screens | [Install](INSTALL-NATIVE.md) · [Compose a view](RUST-COMPONENTS.md) · [Examples](../bindings/rust/README.md) |
+| Go 1.20+ | Native components, event loop with context cancellation, headless screens. Requires cgo. | [Install](INSTALL-NATIVE.md) · [Compose a view](GO-COMPONENTS.md) · [Examples](../bindings/go/README.md) |
+| C11 | ABI 1 with opaque handles. Native apps can use the event loop or own terminal I/O. | [Terminal guide](TERMINAL.md) · [Cells and input](../include/tidal.h) · [Pixels](../include/tidal_pixels.h) |
+| Node.js 20+ | JS and TypeScript APIs over Wasm, transcripts, local screenshots and terminal controls | [Core](../bindings/js/README.md) · [React](../bindings/react/README.md) · [Solid](../bindings/solid/README.md) |
+| Python 3.9+ | Native cell drawing and input decoding through a packaged library | [Python guide](../bindings/python/README.md) · [Demo](../bindings/python/demo.py) |
+
+The Zig source examples and tests run offline. Rust and Go can use a [standalone archive](INSTALL-NATIVE.md#choose-a-package) for the target or generate a local dependency from the full SDK. The Node package contains its Wasm modules. Framework adapters need their peer dependencies. To help a coding agent work with a local SDK, share the [implementation guide](AI.md) and [skill](../skills/tidal-kit/SKILL.md).
+
+## Build by task
+
+| I want to… | Read | Try or inspect |
+| --- | --- | --- |
+| Add search, details and a confirmation step | [Forms, focus and layouts](COMPONENTS.md) | [Project review](../examples/projects.zig) |
+| Return one choice to a shell script | [Control the terminal separately from stdin and stdout](TERMINAL.md) | [Choose](../examples/choose.zig) |
+| Let people discover and run actions | [Command palette](COMMANDS.md) | [Command dashboard](../examples/commands.zig) |
+| Edit a message with undo and paste | [Multiline drafts](TEXTAREA.md) | [Compose](../examples/compose.zig) |
+| Browse a large queue or tree | [Virtual lists](JOBS.md) · [Tables, trees and logs](DATA.md) | [Jobs](../examples/jobs.zig) |
+| Keep the UI responsive as data arrives | [Streaming](STREAMING.md) · [Wake an idle loop](WORKERS.md) | [Build log](../examples/stream.zig) · [File hash](../examples/worker.zig) |
+| Inspect a patch | [Unified and side-by-side diff](DIFF.md) | [Changes](../examples/changes.zig) |
+| Review a coding session with screenshots | [Node.js event stream and notes](AGENT-UI.md) | [Local viewer](../TidalSession.html) · [Session example](../examples/session.mjs) |
+| Draw an animated panel | [Cells and pixels in Zig](GRAPHICS.md) · [JS and Wasm](../bindings/js/README.md) · [Native pixel API](../include/tidal_pixels.h) | [Gallery](../TidalKit.html) · [Studio](../TidalStudio.html) |
+| Reproduce a bug without a terminal | [Manual time, raw input and snapshots](TEST-SCREEN.md) | [Tour generator](../examples/tour.zig) · [Cross-language tests](../tests/review_parity.py) |
+
+## Ship and maintain
+
+- **Access and input.** [Keyboard navigation and color](ACCESSIBILITY.md), [search across scripts](TEXT-SEARCH.md), [text width and editing boundaries](TEXT-WIDTH.md), [Japanese IME](IME.md).
+- **Terminal behavior.** [xterm](XTERM.md), [tmux](TMUX.md), [SSH](SSH.md) and [libvterm](VTERM.md) cover different parts of a terminal session. [ARM64](ARM64.md) documents emulated runs.
+- **Performance.** [Measure a keystroke](TYPING.md), [type during image updates](SESSION-PERFORMANCE.md) and [compare JS buffer operations](COMPARISON.md). Each measures a different workload. See [raw reports](../reports) and [design tradeoffs](ECOSYSTEM.md) when evaluating a fit.
+- **Releases.** [Compatibility and validation](VALIDATION.md), [security policy](../SECURITY.md), [licensing](../NOTICE), [workflow](../.github/workflows/ci.yml).
+
+## 日本語のガイド
+
+日本語で読める導入手順と、実装の仕組みを詳しく扱う資料です。上の英語のガイドには、同じSDKで試せるアプリとテストが載っています。
+
+- **導入**　[採用の進め方](ADOPTION.md) · [Zig](ZIG.md) · [Rust](RUST.md) · [Go](GO.md) · [Python](PYTHON.md) · [Node.js](../bindings/js/README.ja.md) · [React](../bindings/react/README.ja.md) · [Solid](../bindings/solid/README.ja.md)
+- **基本設計**　[構成](ARCHITECTURE.md) · [API](API.md) · [フォーカスとモーダル](SCENE.md) · [UIツリー](TREE.md) · [日本語とUnicode](UNICODE.md) · [取り扱い上の注意](SAFETY.md)
+- **エディタと作業履歴**　[エディタ](EDITOR.md) · [1行入力](LINE-EDITOR.md) · [履歴](SESSION.md) · [Markdown](MARKDOWN.md) · [装飾と仮想スクロール](RICHTEXT.md) · [画像添付](ATTACHMENTS.md) · [キャプチャ](CAPTURES.md)
+- **画像とアニメーション**　[ギャラリー](GALLERY.md) · [セルとピクセル](HYBRID.md) · [Studio](STUDIO.md) · [操作デモ](FILM.md) · [ピクセルAPI](PIXELS.md) · [RGB画像](IMAGES.md) · [ラスタライズ](RASTER.md) · [ベクター](VECTOR.md) · [文字](TYPEFACE.md) · [端末への送信](PRESENTER.md) · [Kitty](KITTY-JS.md) · [SIXEL](SIXEL.md)
+- **運用と移行**　[2.0の対象](V2.md) · [移行](MIGRATION.md) · [OS別の対応](PLATFORMS.md) · [互換性](COMPATIBILITY.md) · [ホスト診断](HOST-CHECK.md) · [Windows](WINDOWS-QA.md) · [性能](PERFORMANCE.md) · [ストリーム](STREAM.md) · [検証記録](VERIFICATION.md) · [開発への参加](../CONTRIBUTING.ja.md)

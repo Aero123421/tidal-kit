@@ -1,0 +1,205 @@
+# Tidal Kit for Go
+
+Use [`tidal.Pick`](app.go) to add a searchable prompt to a CLI. For a full app, implement `tidal.App` and let `tidal.Run` handle the terminal. Go dependencies are limited to the standard library. The binding calls a native runtime through cgo.
+
+Use Go 1.20+, `CGO_ENABLED=1` and a C compiler for your target. Keep the Go package, `tidal.h` and native library from the same 2.0.0 SDK. Prebuilt packages cover Linux x86-64, a Linux ARM64 preview tested under QEMU and a macOS ARM64 cross-built preview. Neither the standalone Go package nor the full SDK ZIP requires Zig. From a source checkout, build the static archive at the root with Zig 0.14.1 and `zig build native-static -Doptimize=ReleaseSafe`.
+
+- **Starting a project?** Use the [app generator](#start-an-app) with the full SDK or checkout.
+- **Adding a dependency?** Use a [local module](#add-tidal-to-an-existing-module) for the unpublished 2.0.0 candidate.
+- **Already have the Go package?** Check the [native files](#build-with-an-installed-or-copied-package) before building.
+
+| Where the binding comes from | Linking the Tidal runtime |
+| --- | --- |
+| Standalone Go archive, generated app or `--library` dependency | Always static, including in vendor mode. Use plain Go commands. The `tidal_static` tag is optional. |
+| Full SDK or checkout’s `bindings/go` | Shared by default. Add `-tags tidal_static` to build, run and test with the static archive. |
+
+## Start an app
+
+With Python 3.9+ at the SDK root, choose a new directory for your app. The check reports prerequisites without installing anything.
+
+```sh
+export CGO_ENABLED=1
+python3 tools/doctor.py go --template jobs
+python3 tools/new.py go go-jobs --template jobs
+cd go-jobs
+go test ./...
+go run . --snapshot
+```
+
+Remove `--snapshot` to use the terminal. To start from another template, replace `jobs` in both `--template` arguments. Edit `main.go` and `main_test.go`. Keep `sdk/` with the app, including the archive for your target. The generated module can move independently of the full SDK. To vendor it, run `go mod vendor` and `go test -mod=vendor ./...` in the app directory. The header and static archive live inside `sdk/bindings/go/` and travel with the module. The original examples live under `bindings/go/cmd/` in the full SDK. If a parent workspace excludes it, add it to `go.work` or set `GOWORK=off` for a standalone build.
+
+| Template | Try it | Headless preview |
+| --- | --- | --- |
+| `counter` (default) | Press Enter or click to count. | Run the generated test. |
+| `projects` | Search and preview Markdown. Enter prints the selected label. | `--snapshot` |
+| `jobs` | Press End to reach job 100,000. Enter prints its ID. | `--snapshot` or `--tsv --snapshot < queue.tsv` |
+| `compose` | Enter adds a line. Ctrl+S prints the draft. | `--snapshot` |
+
+Jobs takes tab-separated ID, name and status fields without a header. Try `printf 'ci-42\tBuild API\trunning\n' | go run . --tsv --snapshot` in the generated Jobs app. In interactive mode, Jobs and Compose use the controlling terminal so you can redirect stdout.
+
+## Add Tidal to an existing module
+
+From the directory containing your app’s `go.mod`, choose **one** way to create a fresh `third_party/tidal` directory.
+
+**Standalone Go archive.** No Python or full SDK is needed. On Linux x86-64, put the tarball and its trusted checksum file beside your `go.mod`.
+
+```sh
+file=tidal-kit-go-2.0.0-linux-x64.tar.gz
+sha256sum -c "$file.sha256" &&
+  mkdir -p third_party &&
+  mkdir third_party/tidal &&
+  tar -xzf "$file" --strip-components=1 -C third_party/tidal
+```
+
+For Linux ARM64 or macOS ARM64, use the matching `linux-arm64` or `macos-arm64` suffix. On macOS, verify with `shasum -a 256 -c "$file.sha256"`. The full SDK guide `docs/INSTALL-NATIVE.md` covers package selection.
+
+**Full SDK or checkout.** With Python 3.9+ and the SDK alongside your app in `../tidal-kit`, generate the dependency.
+
+```sh
+mkdir -p third_party
+python3 ../tidal-kit/tools/new.py go third_party/tidal --library
+```
+
+After either step, add these lines to your app’s `go.mod`.
+
+```go
+require github.com/Aero123421/tidal-kit/bindings/go/v2 v2.0.0
+replace github.com/Aero123421/tidal-kit/bindings/go/v2 => ./third_party/tidal
+```
+
+Import `"github.com/Aero123421/tidal-kit/bindings/go/v2"` as `tidal`. Keep the `/v2` suffix. For a first program, see `third_party/tidal/README.md`. Run `go test ./...` and `go build ./...` from your app root. For a single main package use `go run .`.
+
+Keep the dependency together, including `tidal.h`, `libtidal_static.a` and `link.go`. The generated `link.go` includes the archive digest. Upgrade the whole package together so Go sees the new build input. If you vendor dependencies, run `go mod vendor` after adding the import and after each upgrade. It copies all three files. Include `LICENSE` and `NOTICE` with your binary.
+
+## Build with an installed or copied package
+
+If you installed the standalone or generated dependency above, you’re ready to build. No additional cgo paths are needed.
+
+To use the full SDK in place, change the replacement path to `../tidal-kit/bindings/go`. This binding defaults to shared linking. Keep the SDK in place and use `-tags tidal_static` for static builds and tests.
+
+If you copied or vendored the full SDK’s Go package, the header and archive live outside the module. Point cgo to the matching native SDK. For example, from an app beside the full SDK on Linux x86-64 run these commands in a fresh shell.
+
+```sh
+prefix="$PWD/../tidal-kit/dist/linux-x64"
+export CGO_ENABLED=1
+export CGO_CFLAGS="\"-I$prefix/include\""
+export CGO_LDFLAGS="\"-L$prefix/lib\""
+go build -tags tidal_static ./...
+```
+
+Use `linux-arm64` or `macos-arm64` for the corresponding target, or set `prefix` to the absolute path of a local `zig-out` build. After swapping an archive, use `go build -a -tags tidal_static ./...` once to bypass cached objects. For shared linking, omit the tag and provide the matching shared library at runtime. In a development shell set `LD_LIBRARY_PATH` on Linux or `DYLD_LIBRARY_PATH` on macOS to `$prefix/lib`.
+
+## Explore the full SDK
+
+From the full SDK root, try the examples directly without generating an app.
+
+```sh
+cd bindings/go
+export CGO_ENABLED=1
+go run -tags tidal_static ./cmd/projects --snapshot
+go test -tags tidal_static ./...
+```
+
+The snapshot renders an 80 × 12 grid without opening a terminal. Omit `--snapshot` to type a filter, use ↑/↓ and press Enter to print the original label. Esc cancels. For a pipeline, `./cmd/choose` reads lines from stdin and runs a prompt on `/dev/tty`. Check the error from `i, ok, err := tidal.PickWithOptions(labels, term)` first. Use the original zero-based index only when `ok` is true.
+
+The full SDK includes `docs/GO-COMPONENTS.md` for layout, lists and editing, `docs/TEST-SCREEN.md` for headless tests and `docs/INSTALL-NATIVE.md` for platform and linking details. From your own module, use `go doc github.com/Aero123421/tidal-kit/bindings/go/v2` to browse the installed API.
+
+## Choose a command and review a patch
+
+In a function that takes a unified diff string named `patch` and returns an error, keep the palette and diff view on your UI goroutine. Each constructor copies the input into the native runtime. Use the matching SDK and defer `Close` on each handle. Closing a copy closes every alias.
+
+```go
+commands := []tidal.PaletteCommand{
+    {Title: "Review patch", Aliases: []string{"diff", "changes"}, Shortcut: "F4"},
+    {Title: "Publish", DisabledReason: "Sign in first"},
+}
+palette, err := tidal.NewCommandPalette(commands)
+if err != nil {
+    return err
+}
+defer palette.Close()
+
+view, err := tidal.NewDiffView(patch)
+if err != nil {
+    return err
+}
+defer view.Close()
+if err := view.SetSplit(true); err != nil {
+    return err
+}
+```
+
+Route events to the active component, including paste boundaries and bytes. Use `result, err := palette.Handle(event)` or `changed, err := view.Handle(event)`. Check the error before using either result. In `Draw`, call `palette.Draw(s, s.Area(), tidal.DefaultTheme())` or the equivalent on `view`.
+
+- **Palette.** Dispatch only when `result.Kind == tidal.CommandChosen`. For example, index 0 above opens the review. Both `CommandChosen` and `CommandDisabled` carry the original zero-based `result.Index`. `Selected` gives a preview. A rejected paste blocks Enter until the user edits, moves or resets. Shortcuts are labels and the host binds the keys. See [the palette API](palette.go) and the full SDK’s `bindings/go/palette_test.go`.
+- **Diff.** Redraw when `view.Handle` reports a change. Use ↑/↓ to move, n/p to jump between hunks, ←/→ to pan and 0 to reset the horizontal offset. Split mode needs 72 visible columns. Check `info, err := view.Info()` after drawing for the active layout, counts and offset in cells. Check `HasSelection` and `HasHunk` before using the zero-based unified row and hunk indices. See [the diff API](diff.go) and the full SDK’s `bindings/go/diff_test.go`.
+
+A palette accepts up to 8,192 commands and 65,536 aliases in 1 MiB including separators. Use UTF-8 without control characters and nonempty titles and aliases. Queries fit 1,024 bytes. The read-only viewer accepts UTF-8 unified patches up to 8 MiB, 100,000 indexed rows and 10,000 hunks. `NewDiffView` returns `tidal.ErrRange` if the native parser rejects the patch or cannot allocate it.
+
+## Run a worker without polling
+
+The full SDK’s `bindings/go/cmd/worker` example reads a regular file on a worker
+goroutine. It shows progress in one row on `/dev/tty` and prints the SHA-256
+digest to stdout after terminal restoration. From `bindings/go`, try it with
+the module file or substitute a larger file to watch the byte count advance.
+
+```sh
+go run -tags tidal_static ./cmd/worker --snapshot
+go run -tags tidal_static ./cmd/worker < go.mod
+```
+
+The snapshot shows the initial row without a terminal. In interactive mode,
+press Enter to begin. Esc or Ctrl+C cancels without printing a digest.
+Cancellation is cooperative between reads. The example requires a regular
+file because cancelling a context cannot interrupt an arbitrary blocked read.
+
+### Deliver work to the UI
+
+Keep the model on the goroutine that calls `Run` or `RunContext`. It runs
+`Event`, `Draw`, `Tick` and `Wake` serially. Never give a worker the borrowed
+`Surface`. The example uses a buffered channel for reports and a second
+channel for notifications.
+
+1. Set `Options.Wake` to a channel created with `make(chan struct{}, 1)`.
+   Send the data to a synchronized queue first. Signal afterward with
+   `select { case wake <- struct{}{}: default: }`. Pending signals can
+   coalesce, so use a separate queue or synchronized state for data.
+2. Implement `Wake() tidal.Action` on the model. Drain ready data without
+   blocking, update the model and return `Redraw`, `Ignore` or `Quit`.
+   The example has room for one report. It skips intermediate progress
+   when full and waits for space or cancellation to deliver the final result.
+3. Use `tidal.RunContext(ctx, model, options)` for external cancellation.
+   The example obtains its context with `signal.NotifyContext`. Cancel
+   and join your workers on every exit, including terminal setup failure.
+   Report errors after returning from the loop so the terminal is restored.
+
+A wake interrupts a terminal wait even while focus is elsewhere. Periodic
+`Tick` callbacks pause on focus loss. Closing the wake channel disables
+further notifications without quitting the app. A cancellable context and
+a wake channel share one helper goroutine. Plain `Run` without a wake
+channel creates none.
+
+`RunContext` returns `ctx.Err()` on cancellation, including when cancelled
+before startup. Cancellation interrupts waits for input. If the context
+is cancelled during `Draw`, the loop skips presenting that frame. A
+callback, frame write or blocking file read already in progress must
+return on its own.
+A missing `Wake` method with a configured channel returns `tidal.ErrRange`.
+Terminal I/O or restoration failures can accompany another error, so use
+`errors.Is`. Use a matching header and native library with waker support.
+
+### Test worker updates and inline layouts
+
+`NewTestScreen` uses physical terminal dimensions. With `InlineRows: 1`, a
+60 × 24 terminal gives the model a 60 × 1 grid. Changing only the physical
+height still requests a full repaint because the prompt can move. Both
+live and test sessions reject mouse reporting in inline mode. The byte
+count from `Step` measures the grid diff from `Surface.Render`, excluding
+terminal positioning for the inline session.
+
+[TestScreen](testing.go) never consumes `Options.Wake`. Queue a result yourself,
+call `action, err := screen.Wake()` and check the error. The manual call works
+without a configured channel. If the model has no handler, it returns
+`tidal.Ignore` and a nil error. Then call `bytes, drew, err := screen.Step(0)`
+to draw any requested changes. See the full SDK’s `bindings/go/cmd/worker/main_test.go`
+for focus loss, read failures and cancellation with a full queue.

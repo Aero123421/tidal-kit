@@ -1,5 +1,5 @@
 param(
-    [ValidateSet("demo","studio","hybrid","editor","monitor","momus","gallery")]
+    [ValidateSet("projects","commands","jobs","worker","changes","compose","stream","choose","logs","editor","gallery","demo","studio","hybrid")]
     [string]$App = "demo",
     [Parameter(ValueFromRemainingArguments=$true)] [string[]]$AppArgs
 )

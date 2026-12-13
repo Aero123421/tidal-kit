@@ -106,6 +106,8 @@ def inspect_release(work):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, help="create a new JSON file instead of printing")
+    parser.add_argument("--require-all", action="store_true",
+                        help="return exit code 1 for a partial report if any checks were skipped")
     args = parser.parse_args()
     try:
         with TemporaryDirectory(prefix="tidal host ") as folder:
@@ -118,7 +120,7 @@ def main():
             sys.stdout.write(body)
     except OSError:
         parser.error("Cannot use temporary storage or create a new output file")
-    return int(result["status"] == "fail")
+    return int(result["status"] == "fail" or (args.require_all and result["status"] != "pass"))
 
 
 if __name__ == "__main__":

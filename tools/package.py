@@ -1,4 +1,4 @@
-"""Build a local, deterministic ZIP of already compiled artifacts. Never publishes."""
+"""Build the local SDK ZIP and standalone Rust and Go archives. Never publishes."""
 import argparse
 import hashlib
 import json
@@ -12,10 +12,14 @@ from zipfile import ZipFile, ZipInfo, ZIP_DEFLATED
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
-from zig_package import build as zig_package
-VERSION = json.loads((ROOT / "bindings/js/package.json").read_text())["version"]
+from zig_package import build as zig_package, write_archive
+from new import library_files
+from verify import POSIX_TARGETS
+from skill_package import build as skill_package
+import versions
+VERSION = versions.sdk_version()
 SKIP = {"node_modules", "target", "__pycache__", "zig-out", ".zig-cache", ".verify", ".venv", ".git"}
-APP_NAMES = ("demo", "studio", "hybrid", "gallery", "editor", "monitor", "momus")
+APP_NAMES = ("demo", "studio", "hybrid", "gallery", "editor", "logs", "projects", "commands", "jobs", "worker", "stream", "choose", "changes", "compose")
 PLATFORMS = {
     "linux-x64": ("lib/libtidal.so", "lib/libtidal_pixels.so"),
     "linux-arm64": ("lib/libtidal.so", "lib/libtidal_pixels.so"),
@@ -25,11 +29,11 @@ PLATFORMS = {
 
 
 def collect():
-    names = set(map(Path, ("README.md", "README.en.md", "CHANGELOG.md", "SECURITY.md",
-        "CONTRIBUTING.md", "LICENSE", "NOTICE", "build.zig", "build.zig.zon", "demo.sh",
+    names = set(map(Path, ("README.md", "README.en.md", "README.ja.md", "CHANGELOG.md", "SECURITY.md",
+        "CONTRIBUTING.md", "CONTRIBUTING.ja.md", "LICENSE", "NOTICE", "build.zig", "build.zig.zon", "demo.sh",
         "demo.ps1", ".gitignore", ".gitattributes", "TidalKit.html", "TidalStudio.html", "TidalSession.html")))
     for tree in ("src", "examples", "bench", "include", "docs", "bindings", "tests",
-                 "starter", "tools", "playground", ".github", "reports"):
+                 "starter", "tools", "playground", ".github", "reports", "skills"):
         for root, dirs, files in os.walk(tree):
             dirs[:] = [d for d in dirs if d not in SKIP]
             for name in files:
@@ -45,6 +49,8 @@ def collect():
         suffix = ".exe" if platform.startswith("win") else ""
         names.update(base / "bin" / (app + suffix) for app in APP_NAMES)
         names.update(base / lib for lib in libs)
+        if not platform.startswith("win"):
+            names.add(base / "lib/libtidal_static.a")
         for file in ("include/tidal.h", "include/tidal_pixels.h"):
             header = base / file
             if header.read_bytes() != Path(file).read_bytes():
@@ -52,6 +58,7 @@ def collect():
             names.add(header)
 
     names.add(zig_package(Path("dist/zig"), VERSION))
+    names.add(skill_package(Path("dist/skills")))
     # Use only the packages built now. Old files in dist are never bundled.
     with tempfile.TemporaryDirectory() as temp:
         dest = Path(temp).resolve()
@@ -87,14 +94,24 @@ def collect():
     return sorted(names)
 
 
+def native_packages(staging):
+    """Prepare standalone dependencies beside the ZIP, one target per archive."""
+    for language in ("rust", "go"):
+        for target in POSIX_TARGETS:
+            base = f"tidal-kit-{language}-{VERSION}-{target}"
+            archive = staging / (base + ".tar.gz")
+            files = library_files(language, ROOT / "dist" / target, target)
+            write_archive(archive, base, files)
+            yield archive
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, default=ROOT / "release")
     out = parser.parse_args().out.resolve()
     os.chdir(ROOT)
     out.mkdir(parents=True, exist_ok=True)
-    if f'.version = "{VERSION}"' not in Path("build.zig.zon").read_text():
-        raise ValueError("Version mismatch")
+    versions.check()
     subprocess.run([sys.executable, "playground/build.py"], check=True)
     subprocess.run([sys.executable, "playground/session.py"], check=True)
     subprocess.run([sys.executable, "playground/studio.py", "--verify"], check=True)
@@ -107,7 +124,7 @@ def main():
     target = out / f"TidalKit-{VERSION}.zip"
     sums = []
     with tempfile.TemporaryDirectory(dir=out) as tmp:
-        staged = Path(tmp, "bundle.zip")
+        staged = Path(tmp, target.name)
         with ZipFile(staged, "w", compression=ZIP_DEFLATED, compresslevel=9) as z:
             def add(name, blob, executable=False):
                 record = ZipInfo("tidal-kit/" + name, (2026, 1, 1, 0, 0, 0))
@@ -120,9 +137,18 @@ def main():
                 add(name, data, "bin" in source.parts or source.suffix == ".sh" or name == "bindings/js/cli.js")
                 sums.append(f"{hashlib.sha256(data).hexdigest()}  {name}\n")
             add("SHA256SUMS", "".join(sums).encode())
-        staged.replace(target)
-    print(f"{len(files)} files, {target.stat().st_size} bytes")
-    print(hashlib.sha256(target.read_bytes()).hexdigest(), target.name)
+        staging = Path(tmp)
+        products = list(native_packages(staging))
+        products.append(staged)
+        for product in products:
+            digest = hashlib.sha256(product.read_bytes()).hexdigest()
+            (staging / (product.name + ".sha256")).write_bytes(f"{digest}  {product.name}\n".encode())
+        for product in products:
+            name = product.name
+            print(f"{product.stat().st_size} bytes  {name}")
+            product.replace(out / name)
+            (staging / (name + ".sha256")).replace(out / (name + ".sha256"))
+    print(f"{len(files)} SDK files, {len(products) - 1} native dependencies")
 
 
 if __name__ == "__main__":

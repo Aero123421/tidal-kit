@@ -1,5 +1,6 @@
 """Test the current host's native wheel from a fresh install prefix, offline."""
 import argparse
+from email.parser import BytesParser
 import os
 from pathlib import Path
 from shutil import copyfile
@@ -7,6 +8,7 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import venv
+from zipfile import ZipFile
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
@@ -15,17 +17,31 @@ from verify import host
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--prefix", type=Path, default=ROOT / "zig-out")
+    source = parser.add_mutually_exclusive_group()
+    source.add_argument("--prefix", type=Path, default=ROOT / "zig-out")
+    source.add_argument("--wheel", type=Path, help="install the exact wheel from a distribution")
     args = parser.parse_args()
     target, shared = host()
     with TemporaryDirectory(prefix="tidal wheel ") as tmp:
         temp = Path(tmp)
-        library = temp / target / shared
-        library.parent.mkdir(parents=True)
-        copyfile(args.prefix / shared, library)
-        subprocess.run([sys.executable, ROOT / "bindings/python/build_wheels.py",
-                        "--prefix", temp, "--target", target], cwd=temp, check=True)
-        wheel, = (temp / "wheels").glob("*.whl")
+        if args.wheel is not None:
+            wheel = args.wheel.resolve(strict=True)
+            if not wheel.is_file() or wheel.suffix != ".whl":
+                parser.error("expected a local .whl file")
+        else:
+            library = temp / target / shared
+            library.parent.mkdir(parents=True)
+            copyfile(args.prefix / shared, library)
+            subprocess.run([sys.executable, ROOT / "bindings/python/build_wheels.py",
+                            "--prefix", temp, "--target", target], cwd=temp, check=True)
+            wheel, = (temp / "wheels").glob("*.whl")
+        with ZipFile(wheel) as archive:
+            metadata, = (name for name in archive.namelist() if name.endswith(".dist-info/METADATA"))
+            info = metadata.rsplit("/", 1)[0]
+            declared = BytesParser().parsebytes(archive.read(metadata)).get_all("License-File", [])
+            for name in ("LICENSE", "NOTICE"):
+                if name not in declared or archive.read(f"{info}/licenses/{name}") != (ROOT / name).read_bytes():
+                    raise ValueError(f"{wheel.name}: missing or stale {name}")
         env = temp / "venv"
         venv.EnvBuilder(with_pip=True).create(env)
         python = env / ("Scripts/python.exe" if os.name == "nt" else "bin/python")

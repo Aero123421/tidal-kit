@@ -1,0 +1,58 @@
+"""Offline checks for the two Projects exports and their published examples."""
+import argparse
+from pathlib import Path
+import re
+import subprocess
+import sys
+import unicodedata
+import xml.etree.ElementTree as XML
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def export(exe, *args):
+    p = subprocess.run([exe, *args], stdin=subprocess.DEVNULL, capture_output=True, timeout=10, check=True)
+    if p.stderr or b"\x1b" in p.stdout:
+        raise AssertionError(p.stderr or "Unexpected terminal output")
+    return p.stdout
+
+
+def check(exe):
+    if not __debug__:
+        raise RuntimeError("Assertions required")
+    svg = export(exe, "--svg")
+    assert (ROOT / "docs/projects.svg").read_bytes() == svg, "Regenerate docs/projects.svg with projects --svg 84 20"
+    example = (ROOT / "docs/COMPONENTS.md").read_text(encoding="utf-8")
+    sample = re.search(r"^```text\n(.+?)\n```", example, re.M | re.S).group(1)
+    for w, h in ((1, 1), (24, 5), (30, 14), (31, 16), (59, 17), (60, 17), (84, 20), (120, 36)):
+        size = str(w), str(h)
+        text = export(exe, "--snapshot", *size).decode("utf-8")
+        rows = text.split("\n")
+        assert len(rows) == h and all(
+            sum(2 if unicodedata.east_asian_width(c) in ("F", "W") else 1 for c in row) == w
+            for row in rows
+        ), (size, rows)
+        data = export(exe, "--svg", *size)
+        node = XML.fromstring(data)
+        assert node.tag == "{http://www.w3.org/2000/svg}svg"
+        assert node.get("viewBox") == f"0 0 {w * 10} {h * 20}"
+        if w >= 30:
+            assert "In review" in text and "Release notes" in text
+            assert "In review" in "".join(node.itertext())
+            assert any("Projects" in line and "Details" in line for line in rows) == (w >= 60)
+        if (w, h) == (84, 20):
+            assert data == svg and export(exe, "--snapshot").decode("utf-8") == text
+        if (w, h) == (60, 17):
+            assert "\n".join(line.rstrip() for line in rows) == sample, "Update the first Projects frame in COMPONENTS.md"
+    for args in (("--svg", "0", "30"), ("--snapshot", "8000", "8000"),
+                 ("--snapshot", "20"), ("--svg", "2", "3", "extra"), ("--bad",)):
+        run = subprocess.run([exe, *args], stdin=subprocess.DEVNULL, capture_output=True, timeout=10)
+        assert run.returncode != 0 and not run.stdout, (args, run.returncode, run.stdout[:50])
+    print("PASS Projects text and SVG at 8 sizes, docs match, invalid arguments fail")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--prefix", type=Path, default=ROOT / "zig-out")
+    options = parser.parse_args()
+    check(options.prefix / "bin" / ("projects.exe" if sys.platform == "win32" else "projects"))

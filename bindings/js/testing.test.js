@@ -92,3 +92,32 @@ test("failed frames can be retried without advancing the clock", async t => {
   assert.equal(next.time,.25);
   assert.ok(next.ansi.length);
 });
+
+test("snapshots survive scratch reuse, resizing, and a UTF-8 frame larger than 1 MiB", async t => {
+  const ui = await Tidal.create(65, 1);
+  t.after(() => ui.destroy());
+  ui.text(63, 0, "👨‍👩‍👧‍👦");
+  const first = ui.snapshot();
+  assert.equal(first, " ".repeat(63) + "👨‍👩‍👧‍👦");
+  assert.equal(ui.measure("海".repeat(20000)), 40000);
+  assert.equal(ui.snapshot(), first);
+
+  // The grid no longer fits a worst-case scratch allocation. Exercise both
+  // the exact-size retry and the temporary allocation above the retention cap.
+  ui.resize(512, 200);
+  ui.clear();
+  const blank = Array(200).fill(" ".repeat(512)).join("\n");
+  assert.equal(ui.snapshot(), blank);
+  const row = "👨‍👩‍👧‍👦".repeat(256);
+  for (let y = 0; y < 200; y++) assert.equal(ui.text(0, y, row), 512);
+  const large = ui.snapshot();
+  assert.ok(Buffer.byteLength(large) > 1 << 20);
+  assert.equal(large, Array(200).fill(row).join("\n"));
+  assert.equal(ui.snapshot(), large);
+  ui.clear();
+  assert.equal(ui.snapshot(), blank);
+  ui.resize(4, 1);
+  ui.text(0, 0, "e\u0301海!");
+  assert.equal(ui.snapshot(), "e\u0301海!");
+  assert.equal(first, " ".repeat(63) + "👨‍👩‍👧‍👦");
+});

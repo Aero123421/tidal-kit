@@ -10,7 +10,6 @@
 - Keep untrusted text inside text widgets or the canvas API. Renderer-generated control sequences have a different role from display text. Avoid printing raw input or output from subprocesses directly to the terminal.
 - Treat application code, callbacks, native libraries, Wasm modules and render trees as trusted. The renderer is not a sandbox. Use valid pointers and lengths with C and avoid concurrent mutations of a single context.
 - Set application-specific resource limits. A terminal screen is limited to 1,048,576 cells. A batch is limited to 16,384 records and 1 MiB of text. The editor stores retained history and does not wipe buffers.
-- The optional local model example sends requests to the selected loopback service. The model server's retention and network behavior are outside this kit. Logs can contain private content.
 
 [日本語の利用上の注意](docs/SAFETY.md) · [検証範囲](docs/VERIFICATION.md)
 

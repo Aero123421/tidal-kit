@@ -2,7 +2,7 @@
 //! or two columns. East Asian ambiguous characters use one column.
 //!
 //! This is a bounded approximation, not a full UAX #29 implementation:
-//! each glyph holds a base plus three tokens. Common emoji pairs fit in
+//! each glyph holds a base plus three tokens. Selected emoji pairs and triples fit in
 //! one token. Longer sequences split at the storage limit. Orphan marks
 //! and joiners become U+FFFD.
 //! Complex script shaping, emoji width and font fallback depend on the terminal.
@@ -12,14 +12,14 @@ const joiner = 0x200d;
 
 /// Enough source bytes for any display glyph, including packed emoji.
 /// Useful when looking across a streaming or formatting boundary.
-pub const max_glyph_bytes = (1 + 2 * 3) * 4;
+pub const max_glyph_bytes = (1 + 3 * 3) * 4;
 
 pub const Glyph = struct {
     cp: u21,
     /// Number of source bytes consumed, even for malformed text.
     len: usize,
     width: u2,
-    /// Continuation tokens, zero-padded. Use unpack() before encoding.
+    /// Continuation tokens, zero-padded. Use expand() before encoding.
     extra: [3]u21 = .{ 0, 0, 0 },
 };
 
@@ -27,12 +27,16 @@ const packed_join: u21 = 0x110000;
 const packed_pair: u21 = 0x130000;
 const suffixes = [_]u21{ joiner, 0xfe0f, 0x1f3fb, 0x1f3fc, 0x1f3fd, 0x1f3fe, 0x1f3ff };
 
+inline fn pairStart(cp: u21) bool {
+    return cp == 0xfe0f or tone(cp) or pictographic(cp);
+}
+
 // A second pairing pattern is needed for a chain such as 🧑🏾‍🤝‍🧑🏻.
 // Store the suffix index above a 16-bit code. The pictographic table
-// leaves 4000..4AFF free for the supplementary 1F000..1FAFF block.
+// leaves 4000..4FFF free for the supplementary 1F000..1FFFF block.
 fn packPair(first: u21, second: u21) ?u21 {
     if (first == joiner and pictographic(second)) return packed_join + second;
-    if (first != 0xfe0f and !pictographic(first)) return null;
+    if (!pairStart(first)) return null;
     const short = if (first >= 0x1f000) first - 0x1f000 + 0x4000 else first;
     for (suffixes, 0..) |suffix, i| {
         if (suffix == second) return packed_pair + (@as(u21, @intCast(i)) << 16) + short;
@@ -40,26 +44,49 @@ fn packPair(first: u21, second: u21) ?u21 {
     return null;
 }
 
-/// Decode a continuation token into one or two sanitized scalars.
+/// Legacy one- or two-scalar decoder. A triple yields U+FFFD.
+/// Use expand() to preserve every supported emoji sequence.
 /// A zero in the second slot means the token contains a single scalar.
 pub fn unpack(token: u21) [2]u21 {
     if (token >= packed_pair) {
         const index = (token - packed_pair) >> 16;
         const short = token & 0xffff;
-        const first = if (short >= 0x4000 and short <= 0x4aff) short - 0x4000 + 0x1f000 else short;
-        if (index < suffixes.len and (first == 0xfe0f or pictographic(first))) return .{ first, suffixes[index] };
+        const first = if (short >= 0x4000 and short <= 0x4fff) short - 0x4000 + 0x1f000 else short;
+        if (index < suffixes.len and pairStart(first)) return .{ first, suffixes[index] };
     } else if (token >= packed_join and pictographic(token - packed_join)) {
         return .{ joiner, token - packed_join };
     }
     return .{ continuation(token), 0 };
 }
 
+// Seven suffix indices occupy 0x130000..0x19ffff. Reserve the next
+// 21 tokens for fixed triples in couple and kiss sequences. None can
+// introduce arbitrary control characters, even in hand-built cells.
+const people = [_]u21{ '👨', '👩', '🧑' };
+const first_tone = 0x1f3fb;
+const tone_heart: u21 = 0x1a0000;
+const variation_kiss = tone_heart + 5;
+const person_tone = variation_kiss + 1;
+
+/// Decode a continuation token. Skip zero padding after the final scalar.
+pub fn expand(token: u21) [3]u21 {
+    if (token >= tone_heart and token < variation_kiss)
+        return .{ first_tone + (token - tone_heart), joiner, '❤' };
+    if (token == variation_kiss) return .{ 0xfe0f, joiner, '💋' };
+    if (token >= person_tone and token < person_tone + 5 * people.len) {
+        const offset = token - person_tone;
+        return .{ joiner, people[offset / 5], first_tone + offset % 5 };
+    }
+    const pair = unpack(token);
+    return .{ pair[0], pair[1], 0 };
+}
+
 /// Some terminals advance separately for every pictograph in a ZWJ
-/// sequence. A packed token may put the joiner in either position.
+/// sequence. A packed token may put the joiner in either of its first two slots.
 pub fn hasJoiner(token: u21) bool {
     if (token < packed_join) return token == joiner;
-    const pair = unpack(token);
-    return pair[0] == joiner or pair[1] == joiner;
+    const parts = expand(token);
+    return parts[0] == joiner or parts[1] == joiner;
 }
 
 const Unit = struct { cp: u21, len: usize };
@@ -92,8 +119,27 @@ fn keyBase(cp: u21) bool {
 }
 
 fn pictographic(cp: u21) bool {
-    return switch (cp) {
-        0xa9, 0xae, 0x203c, 0x2049, 0x2122, 0x2139, 0x2194...0x21ff, 0x2300...0x23ff, 0x24c2, 0x25aa...0x27ff, 0x2934, 0x2935, 0x2b00...0x2bff, 0x3030, 0x303d, 0x3297, 0x3299, 0x1f000...0x1faff => true,
+    if (cp < 0xa9 or (cp > 0xae and cp < 0x203c) or
+        (cp > 0x3299 and cp < 0x1f000) or cp > 0x1fffd) return false;
+    return contains(&extended_pictographic, cp);
+}
+
+fn hangulVowel(cp: u21) bool {
+    return cp >= 0x1161 and cp <= 0x1175;
+}
+
+fn hangulFinal(cp: u21) bool {
+    return cp >= 0x11a8 and cp <= 0x11c2;
+}
+
+// Unicode §3.12. A modern syllable can arrive as L V [T] or LV T.
+// Keep the original jamo and allow a final only immediately after LV.
+fn hangulContinuation(g: Glyph, i: usize, cp: u21) bool {
+    if (hangulVowel(cp)) return i == 0 and g.cp >= 0x1100 and g.cp <= 0x1112;
+    if (!hangulFinal(cp)) return false;
+    return switch (i) {
+        0 => g.cp >= 0xac00 and g.cp <= 0xd7a3 and (g.cp - 0xac00) % 28 == 0,
+        1 => hangulVowel(g.extra[0]),
         else => false,
     };
 }
@@ -118,6 +164,9 @@ pub fn continuation(cp: u21) u21 {
     };
 }
 
+// With Zig 0.14.1, LLVM can make different inlining decisions for scalar
+// and pairStart on identical input. Pin the decisions where we draw cells
+// and decode glyphs. Keep scalar callable through a normal function pointer.
 /// A standalone scalar with controls, isolated Mn/Me marks and ZWJ replaced.
 pub fn scalar(cp: u21) u21 {
     if ((cp >= 0x20 and cp < 0x7f) or
@@ -144,34 +193,26 @@ pub fn next(bytes: []const u8) ?Glyph {
         return .{ .cp = bytes[0], .len = 1, .width = 1 };
     }
     const unit = decode(bytes);
-    const base = scalar(unit.cp);
+    const base = @call(.always_inline, scalar, .{unit.cp});
     var g: Glyph = .{ .cp = base, .len = unit.len, .width = cellWidth(base) };
     if (base == replacement or bytes.len == g.len or bytes[g.len] < 0x80) return g;
-    if (regional(base)) {
+    var used: usize = 0;
+    if (regional(base) or (base >= 0xff66 and base <= 0xff9d)) {
+        // Flag pairs and halfwidth voiced kana both occupy two columns.
         const second = decode(bytes[g.len..]);
-        if (regional(second.cp)) {
+        const paired = if (regional(base)) regional(second.cp) else kanaVoice(second.cp);
+        if (paired) {
             g.extra[0] = second.cp;
+            used = 1;
             g.len += second.len;
             g.width = 2;
         }
-        return g;
-    }
-    // Halfwidth kana and their spacing voicing mark take two cells in
-    // total. Keep their original bytes together through clips and edits.
-    if (base >= 0xff66 and base <= 0xff9d) {
-        const second = decode(bytes[g.len..]);
-        if (kanaVoice(second.cp)) {
-            g.extra[0] = second.cp;
-            g.len += second.len;
-            g.width = 2;
-            return g;
-        }
-    }
-    if (pictographic(base)) return emojiGlyph(bytes, g);
-    for (&g.extra) |*slot| {
+    } else if (pictographic(base)) return emojiGlyph(bytes, g);
+
+    for (g.extra[used..], used..) |*slot, i| {
         if (g.len == bytes.len or bytes[g.len] < 128) break;
         const u = decode(bytes[g.len..]);
-        if (!mark(u.cp)) break;
+        if (!mark(u.cp) and !hangulContinuation(g, i, u.cp)) break;
         if (u.cp == 0x20e3 and keyBase(base)) g.width = 2;
         slot.* = u.cp;
         g.len += u.len;
@@ -210,6 +251,9 @@ fn emojiGlyph(bytes: []const u8, first: Glyph) Glyph {
             g.len = pos;
         }
     }
+    if (n >= 5 and pos < bytes.len) {
+        if (couple(bytes, first, raw[0..n], pos)) |long| return long;
+    }
     if (n <= g.extra.len) {
         @memcpy(g.extra[0..n], raw[0..n]);
     } else if (pos > g.len) {
@@ -217,13 +261,57 @@ fn emojiGlyph(bytes: []const u8, first: Glyph) Glyph {
         for (&longer.extra, 0..) |*slot, i| {
             const at = 2 * i;
             if (at >= n) break;
-            slot.* = if (at + 1 == n) raw[at] else packPair(raw[at], raw[at + 1]) orelse return g;
+            slot.* = if (at + 1 == n) raw[at] else packPair(raw[at], raw[at + 1]) orelse blk: {
+                // A sixth mark must not evict a fifth scalar that fit as
+                // a literal. Otherwise previous() sees a different glyph
+                // when the suffix is removed. A ZWJ here always packs.
+                if (at != 4) return g;
+                pos -= std.unicode.utf8CodepointSequenceLength(raw[5]) catch unreachable;
+                if (pos <= g.len) return g;
+                break :blk raw[4];
+            };
         }
         longer.len = pos;
         longer.width = 2;
         return longer;
     }
     return g;
+}
+
+// Extend a prefix that exhausted the six-scalar pair budget. The
+// optional tones may arrive independently as a user types. Consume a
+// trailing ZWJ only when followed by a complete person pictograph.
+fn couple(bytes: []const u8, first: Glyph, raw: []const u21, pos: usize) ?Glyph {
+    if (std.mem.indexOfScalar(u21, &people, first.cp) == null) return null;
+    const toned = tone(raw[0]);
+    const seq = raw[@intFromBool(toned)..];
+    if (seq.len != 5 or !std.mem.eql(u21, seq[0..4], &.{ joiner, '❤', 0xfe0f, joiner })) return null;
+    const kiss = seq[4] == '💋';
+    var last = seq[4];
+    var end = pos;
+    if (kiss) {
+        if (!std.mem.startsWith(u8, bytes[pos..], "\u{200d}")) return null;
+        end += "\u{200d}".len;
+        if (end == bytes.len) return null;
+        const unit = decode(bytes[end..]);
+        last = unit.cp;
+        end += unit.len;
+    }
+    const who: u21 = @intCast(std.mem.indexOfScalar(u21, &people, last) orelse return null);
+    var tail = packed_join + last;
+    if (end < bytes.len) {
+        const unit = decode(bytes[end..]);
+        if (tone(unit.cp)) {
+            tail = person_tone + 5 * who + (unit.cp - first_tone);
+            end += unit.len;
+        }
+    }
+    if (end == pos) return null; // Prefer the existing pair encoding.
+    return .{ .cp = first.cp, .len = end, .width = 2, .extra = .{
+        if (toned) tone_heart + (raw[0] - first_tone) else packed_join + '❤',
+        if (kiss) variation_kiss else 0xfe0f,
+        tail,
+    } };
 }
 
 // Reverse traversal starts at a scalar which cannot be part of an
@@ -237,7 +325,7 @@ fn anchorBefore(bytes: []const u8, offset: usize) usize {
         while (i != 0 and bytes[i] & 0xc0 == 0x80) i -= 1;
         if (bytes[i] < 128) break;
         const cp = decode(bytes[i..]).cp;
-        if (mark(cp) or cp == joiner or kanaVoice(cp) or tone(cp) or regional(cp)) continue;
+        if (mark(cp) or cp == joiner or kanaVoice(cp) or tone(cp) or regional(cp) or hangulVowel(cp) or hangulFinal(cp)) continue;
         if (i >= 3 and std.mem.eql(u8, bytes[i - 3 .. i], "\u{200d}") and pictographic(cp)) continue;
         break;
     }
@@ -401,6 +489,26 @@ const marks = [_]Interval{
     .{0x1e08f,0x1e08f}, .{0x1e130,0x1e136}, .{0x1e2ae,0x1e2ae}, .{0x1e2ec,0x1e2ef}, .{0x1e4ec,0x1e4ef},
     .{0x1e8d0,0x1e8d6}, .{0x1e944,0x1e94a}, .{0xe0100,0xe01ef},
 };
+// Extended_Pictographic, UCD 15.0.0 emoji/emoji-data.txt.
+// See NOTICE for Unicode license and docs/TEXT-WIDTH.md for regeneration.
+const extended_pictographic = [_]Interval{
+    .{0x00a9,0x00a9}, .{0x00ae,0x00ae}, .{0x203c,0x203c}, .{0x2049,0x2049}, .{0x2122,0x2122},
+    .{0x2139,0x2139}, .{0x2194,0x2199}, .{0x21a9,0x21aa}, .{0x231a,0x231b}, .{0x2328,0x2328},
+    .{0x2388,0x2388}, .{0x23cf,0x23cf}, .{0x23e9,0x23f3}, .{0x23f8,0x23fa}, .{0x24c2,0x24c2},
+    .{0x25aa,0x25ab}, .{0x25b6,0x25b6}, .{0x25c0,0x25c0}, .{0x25fb,0x25fe}, .{0x2600,0x2605},
+    .{0x2607,0x2612}, .{0x2614,0x2685}, .{0x2690,0x2705}, .{0x2708,0x2712}, .{0x2714,0x2714},
+    .{0x2716,0x2716}, .{0x271d,0x271d}, .{0x2721,0x2721}, .{0x2728,0x2728}, .{0x2733,0x2734},
+    .{0x2744,0x2744}, .{0x2747,0x2747}, .{0x274c,0x274c}, .{0x274e,0x274e}, .{0x2753,0x2755},
+    .{0x2757,0x2757}, .{0x2763,0x2767}, .{0x2795,0x2797}, .{0x27a1,0x27a1}, .{0x27b0,0x27b0},
+    .{0x27bf,0x27bf}, .{0x2934,0x2935}, .{0x2b05,0x2b07}, .{0x2b1b,0x2b1c}, .{0x2b50,0x2b50},
+    .{0x2b55,0x2b55}, .{0x3030,0x3030}, .{0x303d,0x303d}, .{0x3297,0x3297}, .{0x3299,0x3299},
+    .{0x1f000,0x1f0ff}, .{0x1f10d,0x1f10f}, .{0x1f12f,0x1f12f}, .{0x1f16c,0x1f171}, .{0x1f17e,0x1f17f},
+    .{0x1f18e,0x1f18e}, .{0x1f191,0x1f19a}, .{0x1f1ad,0x1f1e5}, .{0x1f201,0x1f20f}, .{0x1f21a,0x1f21a},
+    .{0x1f22f,0x1f22f}, .{0x1f232,0x1f23a}, .{0x1f23c,0x1f23f}, .{0x1f249,0x1f3fa}, .{0x1f400,0x1f53d},
+    .{0x1f546,0x1f64f}, .{0x1f680,0x1f6ff}, .{0x1f774,0x1f77f}, .{0x1f7d5,0x1f7ff}, .{0x1f80c,0x1f80f},
+    .{0x1f848,0x1f84f}, .{0x1f85a,0x1f85f}, .{0x1f888,0x1f88f}, .{0x1f8ae,0x1f8ff}, .{0x1f90c,0x1f93a},
+    .{0x1f93c,0x1f945}, .{0x1f947,0x1faff}, .{0x1fc00,0x1fffd},
+};
 // zig fmt: on
 
 test "single line: ASCII, kana, kanji, combining, box drawing and braille" {
@@ -437,7 +545,8 @@ test "malformed UTF-8 and controls are visible, bounded and inert" {
         try std.testing.expectEqual(@as(u21, replacement), scalar(cp));
         try std.testing.expectEqual(@as(u21, replacement), continuation(cp));
     }
-    try std.testing.expectEqual(@as(u21, replacement), scalar(joiner));
+    const sanitize: *const fn (u21) u21 = &scalar;
+    try std.testing.expectEqual(@as(u21, replacement), sanitize(joiner));
     try std.testing.expectEqual(@as(u21, joiner), continuation(joiner));
     for ([_][]const u8{ "\x80", "\xc0\xaf", "\xe2", "\xf0\x9f", "\xed\xa0\x80", "\xf4\x90\x80\x80", "\xff", "\xc2A" }) |str| {
         const invalid = next(str).?;
@@ -462,7 +571,7 @@ test "all two-byte inputs advance and keep valid glyph invariants" {
 }
 
 test "intervals sorted and disjoint" {
-    for ([_][]const Interval{ &wide, &marks }) |table| {
+    for ([_][]const Interval{ &wide, &marks, &extended_pictographic }) |table| {
         var last: u21 = 0;
         for (table) |range| {
             try std.testing.expect(last < range[0] and range[0] <= range[1]);
@@ -486,11 +595,14 @@ test "halfwidth voiced kana are two cells and one editing unit" {
 
 test "reverse movement and snapping match forward iteration at every byte" {
     const parts = [_][]const u8{
-        "a",            "e\u{301}",                  "🇯",     "🇵",                       "🇨",
-        "\u{200d}",     "💻",                      "🧑",     "🏿",                       "❤️",
-        "\u{fe0f}",     "#️⃣",                   "か",      "ｶ",                        "ﾞ",
-        "葛\u{e0100}", "👩‍👩‍👧‍👧", "\u{3099}", "\t",                         "\x80",
-        "\u{301}" ** 5, "\xff",                      "\xc2",     "👨🏽‍🤝‍👨🏻",
+        "a",                 "e\u{301}",                            "🇯",     "🇵",                       "🇨",
+        "\u{200d}",          "💻",                                "🧑",     "🏿",                       "❤️",
+        "\u{fe0f}",          "#️⃣",                             "か",      "ｶ",                        "ﾞ",
+        "葛\u{e0100}",      "👩‍👩‍👧‍👧",           "\u{3099}", "\t",                         "\x80",
+        "\u{301}" ** 5,      "\xff",                                "\xc2",     "👨🏽‍🤝‍👨🏻", "ᄒ",
+        "ᅡ",               "ᆫ",                                 "하",      "한",                        "क",
+        "ि",               "ب",                                  "ْ",       "↕",                        "⇔",
+        "👩🏻‍⚕️", "👩🏻‍❤️‍💋‍👨🏾", "\u{301}",  "\u{300}",                    "\u{e0100}",
     };
     var prng = std.Random.DefaultPrng.init(4241592);
     const rand = prng.random();
@@ -508,11 +620,122 @@ test "reverse movement and snapping match forward iteration at every byte" {
         while (next(str[i..])) |g| {
             const end = i + g.len;
             try std.testing.expectEqual(i, previous(str[0..end]));
+            try std.testing.expectEqual(g, next(str[i..end]).?);
             for (i..end) |at| {
                 try std.testing.expectEqual(i, snap(str, at, false));
                 try std.testing.expectEqual(if (at == i) i else end, snap(str, at, true));
             }
             i = end;
         }
+    }
+}
+
+fn expectUnit(bytes: []const u8, cols: u2) !void {
+    const g = next(bytes).?;
+    try std.testing.expectEqual(bytes.len, g.len);
+    try std.testing.expectEqual(cols, g.width);
+    try std.testing.expectEqual(@as(usize, 0), previous(bytes));
+    var buf: [max_glyph_bytes]u8 = undefined;
+    var n: usize = try std.unicode.utf8Encode(g.cp, &buf);
+    for (g.extra) |token| {
+        if (token == 0) break;
+        for (expand(token)) |cp| {
+            if (cp == 0) break;
+            n += try std.unicode.utf8Encode(cp, buf[n..]);
+        }
+    }
+    try std.testing.expectEqualStrings(bytes, buf[0..n]);
+}
+
+test "all modern Hangul syllables preserve bytes and take one wide editing step" {
+    for (0xac00..0xd7a4) |index| {
+        const syllable: u21 = @intCast(index);
+        const offset = syllable - 0xac00;
+        var buf: [9]u8 = undefined;
+        _ = try std.unicode.utf8Encode(syllable, &buf);
+        try expectUnit(buf[0..3], 2);
+        const final = offset % 28;
+        if (final != 0) {
+            _ = try std.unicode.utf8Encode(syllable - final, buf[3..]);
+            _ = try std.unicode.utf8Encode(0x11a7 + final, buf[6..]);
+            try expectUnit(buf[3..], 2);
+        }
+        _ = try std.unicode.utf8Encode(0x1100 + offset / (21 * 28), &buf);
+        _ = try std.unicode.utf8Encode(0x1161 + offset / 28 % 21, buf[3..]);
+        try expectUnit(if (final == 0) buf[0..6] else &buf, 2);
+    }
+    try expectUnit("한\u{301}", 2);
+    for ([_][]const u8{ "한ᆫ", "ᄒᆫ", "하ᅡ", "ㅎᅡ", "Aᅡ" }) |s| {
+        try std.testing.expect(next(s).?.len < s.len);
+    }
+}
+
+test "combining marks preserve the original spelling across scripts" {
+    for ([_][]const u8{ "И\u{306}", "a\u{302}\u{301}", "ب\u{651}\u{64e}", "ש\u{5b8}\u{5c1}", "क\u{941}", "ก\u{e49}" }) |s| {
+        try expectUnit(s, 1);
+    }
+    try std.testing.expectEqual(@as(usize, 2), width("कि"));
+    try std.testing.expectEqual(@as(u21, replacement), scalar(0x200c));
+}
+
+test "joiners cannot absorb flags, math symbols or isolated skin tones" {
+    const prefix = "🌊\u{200d}";
+    for ([_][]const u8{ prefix ++ "🇧🇷", prefix ++ "⇔", prefix ++ "🏽" }) |s| {
+        try std.testing.expectEqual("🌊".len, next(s).?.len);
+        try std.testing.expectEqual(@as(u21, replacement), next(s["🌊".len..]).?.cp);
+        try std.testing.expectEqual(prefix.len, previous(s));
+    }
+    try expectUnit("⇔\u{fe0f}", 1);
+    try expectUnit("🇧🇷\u{301}", 2);
+    try expectUnit("👩‍👩‍👧‍👦", 2);
+    try expectUnit("🧑🏾‍🤝‍🧑🏻", 2);
+}
+
+test "long emoji preserve each completed prefix, cursor boundaries and trailing text" {
+    for ([_][]const u8{ "👨‍❤️‍💋‍👨", "🧑🏿‍❤️‍🧑🏻", "👩🏻‍❤️‍💋‍👨🏾", "👩‍❤️‍💋‍👩🏼", "👨🏿‍❤️‍💋‍👨" }) |s| {
+        try expectUnit(s, 2);
+        for (1..s.len) |i| {
+            try std.testing.expectEqual(0, snap(s, i, false));
+            try std.testing.expectEqual(s.len, snap(s, i, true));
+            const prefix = s[0..i];
+            if (!std.unicode.utf8ValidateSlice(prefix)) continue;
+            if (std.mem.endsWith(u8, prefix, "\u{200d}")) {
+                try std.testing.expectEqual(i - 3, previous(prefix));
+                try std.testing.expectEqual(0xfffd, next(prefix[i - 3 ..]).?.cp);
+            } else try expectUnit(prefix, 2);
+        }
+    }
+    const msg = "👩🏻‍❤️‍💋‍👨🏾";
+    try std.testing.expectEqual(35, msg.len);
+    try std.testing.expectEqual(msg.len, next(msg ++ "A").?.len);
+    try std.testing.expectEqual(msg.len, previous(msg ++ "A"));
+    try std.testing.expectEqual(msg.len, next(msg ++ "\u{200d}").?.len);
+    try std.testing.expectEqual(0xfffd, next("\u{e0067}").?.cp);
+}
+
+test "triples are a closed set and legacy pair decoding fails visibly" {
+    for (tone_heart..person_tone + people.len * 5) |value| {
+        const token: u21 = @intCast(value);
+        const parts = expand(token);
+        try std.testing.expectEqual([2]u21{ replacement, 0 }, unpack(token));
+        try std.testing.expect(hasJoiner(token));
+        for (parts) |cp| {
+            try std.testing.expect(cp != 0 and cp != replacement and continuation(cp) == cp);
+        }
+    }
+    for ([_]u21{ tone_heart - 1, person_tone + people.len * 5, 0x1fffff }) |token| {
+        try std.testing.expectEqual([3]u21{ replacement, 0, 0 }, expand(token));
+    }
+}
+
+test "an extra combining mark cannot shrink an earlier packed glyph on backspace" {
+    const prefix = "👩🏻‍⚕️\u{301}";
+    try expectUnit(prefix, 2);
+    for ([_][]const u8{ prefix ++ "\u{300}", prefix ++ "\u{3099}", prefix ++ "\u{e0100}" }) |s| {
+        try std.testing.expectEqual(next(prefix).?, next(s).?);
+        try std.testing.expectEqual(prefix.len, previous(s));
+        try std.testing.expectEqual(prefix.len, snap(s, prefix.len, false));
+        try std.testing.expectEqual(3, width(s));
+        try std.testing.expectEqual(replacement, next(s[prefix.len..]).?.cp);
     }
 }

@@ -128,6 +128,19 @@ fn keyboard_mouse_focus_and_bracketed_paste() -> Result<()> {
 }
 
 #[test]
+fn preserves_hangul_and_long_emoji_at_the_right_edge() -> Result<()> {
+    let source = "한🧑🏻‍❤️‍💋‍🧑🏼";
+    let mut ui = Tidal::new(4, 1)?;
+    assert_eq!(measure(source)?, 4);
+    assert_eq!(ui.text(0, 0, source, Style::default())?, 4);
+    assert_eq!(ui.snapshot()?, source);
+    let frame = std::str::from_utf8(ui.render()?).unwrap();
+    assert!(frame.contains("🧑🏻‍❤️‍💋‍🧑🏼"));
+    assert!(ui.render()?.is_empty());
+    Ok(())
+}
+
+#[test]
 fn snapshot_owns_plain_text_and_preserves_pending_diff() -> Result<()> {
     let mut ui = Tidal::new(6, 2)?;
     let style = Style::default().with(Attrs::BOLD);
@@ -147,4 +160,30 @@ fn snapshot_owns_plain_text_and_preserves_pending_diff() -> Result<()> {
     drop(ui);
     assert_eq!(first, " 海e\u{301}  \n👩‍💻!   ");
     Ok(())
+}
+
+#[test]
+fn rejects_invalid_app_input_before_opening_a_terminal() {
+    struct Noop;
+    impl App for Noop {
+        fn draw(&mut self, _: &mut Tidal) -> Result<()> {
+            unreachable!()
+        }
+        fn event(&mut self, _: Event) -> Action {
+            unreachable!()
+        }
+    }
+    let options = Options {
+        tick_interval: std::time::Duration::MAX,
+        ..Options::default()
+    };
+    assert_eq!(run(&mut Noop, options), Err(Error::InvalidInterval));
+    for labels in [
+        vec![],
+        vec!["a\0b"],
+        vec![""; 16385],
+        vec![&"a".repeat(MAX_TEXT_BYTES)],
+    ] {
+        assert_eq!(pick(&labels), Err(Error::InvalidLabels));
+    }
 }

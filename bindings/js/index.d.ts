@@ -1,4 +1,10 @@
 export type { BatchRecord } from "./batch.js";
+
+// Node projects can omit lib.dom, which supplies WebAssembly.Module.
+type WasmSource = ArrayBuffer | Uint8Array | (typeof globalThis extends {
+  WebAssembly: { Module: { prototype: infer Module } };
+} ? Module : never);
+
 /** RGB integer 0x000000–0xffffff. */
 export type Color = number;
 export declare const Attr: Readonly<{
@@ -120,7 +126,7 @@ export declare class Tidal {
   private constructor();
   /** Defaults to tidal.wasm next to the module. Each instance has separate memory. */
   static create(width: number, height: number,
-    wasm?: ArrayBuffer | Uint8Array | WebAssembly.Module): Promise<Tidal>;
+    wasm?: WasmSource): Promise<Tidal>;
   readonly width: number;
   readonly height: number;
   /** Idempotent. Releases the context, text scratch buffer and Wasm instance. */
@@ -215,7 +221,7 @@ export interface AppOptions {
   focus?: boolean;
   /** Limit retained bytes per paste. Default 65536, maximum 1 MiB. */
   maxPasteBytes?: number;
-  wasm?: ArrayBuffer | Uint8Array | WebAssembly.Module;
+  wasm?: WasmSource;
 }
 /** Node-only. Requires an exclusive interactive terminal. */
 export declare function runApp(options: AppOptions): Promise<void>;

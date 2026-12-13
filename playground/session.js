@@ -1,8 +1,25 @@
-{
+const ui = await loadWasm(() => Tidal.create(72, 32, Uint8Array.from(atob("WASM_BYTES"), c=>c.charCodeAt(0))));
+if (ui) {
 const $ = s => document.querySelector(s);
-const ui = await Tidal.create(72, 32, Uint8Array.from(atob("WASM_BYTES"), c=>c.charCodeAt(0)));
 const canvas=$("canvas"), ctx=canvas.getContext("2d"), labels=$("input");
-const log=new Transcript(), sample=sampleEntries(2);
+// Keep the sample's original PNGs, code diff and entry identities across
+// language changes so selection, folds and replay stay in place.
+const log = new Transcript();
+const sample = sampleEntries(2).map((entry, i) => ({...entry, id: String(i)}));
+const english = [
+  {title:"Two-color print", text:"Can I pick inks and see the print on my phone?"},
+  {text:"The panel on the right lists artwork, inks and plate settings, in that order."},
+  {text:"On phones, I’ll put the tools below the print.\nThe thumbnails will stay in one row."},
+  // Translate the heading too. An identical push would leave log.latest on
+  // the preceding entry if the language changes during this replay step.
+  {title:"src/Gallery.css · Layout"},
+  {text:"The print and ink buttons now fit on one screen. The settings continue below the thumbnails."},
+  {text:"✓ Switch artwork\n✓ Choose ink\n✓ Compare with the original\n✓ Save PNG"},
+  {title:"Twin Koi", text:"Indigo and vermilion ink buttons\nDesktop: on the right\nPhone: below the print"},
+];
+function record(i) {
+  return language(sample[i], {...sample[i], ...english[i]});
+}
 const newView=()=>new SessionView(log,{title:"Gallery.css",theme:document.body.classList.contains("dark")?"dark":"light"});
 let view=newView(), running=false, timer, index=0, photo=1;
 const images=[...document.querySelectorAll("#stage img")];
@@ -63,14 +80,14 @@ function show(slot) {
 }
 function draw(changeImage=true) {
   if (!rows) return;
-  view.draw(ui,{subtitle:"Sample replay"});
+  view.draw(ui,{subtitle:cols>=60?"Sample replay":""});
   paint(ui.render());
   const entry=view.selected;
   if (changeImage && entry?.image) show(entry.image);
   $("#position").textContent=cols+" × "+(rows+3)+"   /   Zig + Wasm";
-  $("#readerStatus").textContent=labels.value && log.find(labels.value)<0 ? "該当なし" :
-    (view.following?"末尾を追従中":"選択中")+"   "+(view.index+1)+" / "+log.length;
-  $("#fold").textContent=entry && view.collapsed(entry)?"開く":"折りたたむ";
+  $("#readerStatus").textContent=labels.value && log.find(labels.value)<0 ? language("該当なし","No matches") :
+    (view.following?language("末尾を追従中","Following"):language("選択中","Selected"))+"   "+(view.index+1)+" / "+log.length;
+  $("#fold").textContent=entry && view.collapsed(entry)?language("開く","Expand"):language("折りたたむ","Collapse");
   $("#accessible").textContent=entry?[entry.agent,entry.title,entry.text].join(" "):"";
 }
 function size() {
@@ -93,25 +110,37 @@ function dispatch(key) {
   view.handle(keyEvent(key));
   if(key==="t"){
     document.body.classList.toggle("dark",view.theme==="dark");
-    $("#theme").textContent=view.theme==="dark"?"ライト":"ダーク";
+    controls();
   }
   draw(key!=="t");
 }
+function controls() {
+  $("#theme").textContent=view.theme==="dark"?language("ライト","Light"):language("ダーク","Dark");
+  $("#zoom").textContent=document.body.classList.contains("zoom")?
+    language("全体に戻る","Fit to window"):language("原寸で見る","Actual size");
+  $("#play").textContent=running?language("停止","Pause"):
+    index<sample.length?language("続き","Resume"):language("再生","Replay");
+}
+document.addEventListener("languagechange", () => {
+  for(let i=0;i<index;i++) log.push(record(i));
+  controls();
+  draw(false);
+});
 function stop() {
   clearTimeout(timer);
   running=false;
-  $("#play").textContent=index<sample.length?"▶ 続き":"▶ 再生";
+  controls();
 }
 function reset(full) {
   if (document.body.classList.contains("zoom")) zoom();
   log.clear();view=newView();labels.value="";
   index=full?sample.length:1;
-  for(const item of sample.slice(0,index))log.push(item);
+  for(let i=0;i<index;i++) log.push(record(i));
   show(1);draw();stop();
 }
 function advance() {
   if (!running) return;
-  const item=sample[index++];
+  const item=record(index++);
   log.push(item);
   draw(view.following);
   if (index===sample.length) stop();
@@ -119,7 +148,7 @@ function advance() {
 }
 function zoom(){
   const on=document.body.classList.toggle("zoom");
-  $("#zoom").textContent=on?"全体に戻る ↙":"原寸で見る ↗";
+  controls();
   $("#stage").scrollTo(0,0);
   if(!on)size();
 }
@@ -130,7 +159,7 @@ $("#theme").onclick=()=>dispatch("t");
 $("#play").onclick=()=>{
   if (running) return stop();
   if (index===sample.length) reset(false);
-  running=true; $("#play").textContent="Ⅱ 停止";timer=setTimeout(advance,1000);
+  running=true; controls();timer=setTimeout(advance,1000);
 };
 for(const [id,key] of Object.entries({prev:"up",next:"down",fold:"enter",end:"end"})) {
   $("#"+id).onclick=()=>dispatch(key);

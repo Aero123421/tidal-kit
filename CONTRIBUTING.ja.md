@@ -1,0 +1,94 @@
+# Tidal Kit 開発ガイド
+
+[English](CONTRIBUTING.md) · [ドキュメント一覧](docs/README.md)
+
+## 最初の変更
+
+[2.0.0 の対象と公開判断](docs/V2.md) と [Zig ガイド](docs/ZIG.md) に、フレームワークとアプリの責務をまとめています。バグ報告には SDK と Zig の版、OS、端末、画面の行列数、再現操作、期待値と実際の結果を添えてください。個人情報や実際の会話を含まないサンプルを使います。[セキュリティ報告](SECURITY.md) は非公開窓口へお願いします。
+
+PR では利用者が達成したいことと確認方法を説明してください。UI の変更なら `ui.testing` での回帰テスト、実際の端末制御の変更なら擬似端末試験を加えます。API を変更する場合は移行例と対応条件を明記します。
+
+## ローカル開発
+
+Zig 0.14.1 を使用します。互換性を確認しているコンパイラはこの版です。ビルド時の外部 Zig パッケージはありません。Python の ziglang パッケージで用意した場合は `zig` を `python -m ziglang` に置き換えられます。
+
+```sh
+python3 tools/versions.py
+zig fmt --check build.zig build.zig.zon starter src examples bench tools/new.zig tools/check_emoji.zig
+zig build test test-apps --summary all
+zig build test test-apps -Doptimize=ReleaseSafe --summary all
+zig build native native-static apps wasm pixels studio-web -Doptimize=ReleaseSafe  # Linux / macOS
+zig build docs
+(cd starter && zig build test install)
+```
+
+`src/root.zig` が Zig モジュール、`src/ffi.zig` と `include/tidal.h` がホスト用の境界です。Zig 内部のセル構造は ABI に露出しません。描画処理を変えるときは、未変更時の出力、全角セルの片側を上書きする場合、リサイズと出力失敗後の再送を確認します。イベントループと描画は独立してテストできます。
+
+## クライアントの検証
+
+```sh
+cp zig-out/lib/tidal.wasm zig-out/lib/pixel.wasm bindings/js/
+python3 playground/studio.py
+sh tests/pixel_smoke.sh
+python3 playground/build.py
+python3 playground/session.py
+zig build tour > docs/tour.svg
+sh tests/check.sh
+(cd bindings/react && npm ci --ignore-scripts && npm run check && npm test && python3 test-session.py)
+(cd bindings/solid && npm ci --ignore-scripts && npm run check && npm test)
+sh tests/packages.sh
+```
+
+上の手順は POSIX、Python 3.9 以上、C11 コンパイラ、Node 20 以上、npm を使います。React と Solid の依存パッケージを取得するにはレジストリまたは既存の npm キャッシュが必要です。`npm_config_offline=true` でキャッシュに限定できます。ブラウザ試験は [playground](playground/README.md)、ネイティブの追加試験は [Rust](docs/RUST.md) と [Go](docs/GO.md) の手順に従ってください。
+
+## 配布物を手元で作る
+
+```sh
+sh tools/build_dist.sh
+python3 tests/integration.py -v
+python3 tests/studio.py -v
+python3 tests/idle.py
+python3 tests/zig_package.py
+python3 tests/embed_zig.py
+python3 -I tests/doctor.py
+python3 -I tests/native_library.py
+python3 tests/native_apps.py -v  # Linux x64, Rust, Go, cgo
+python3 tests/native_apps.py --static -v
+python3 tests/install_native.py
+python3 -I tests/native_starters.py
+python3 -I tests/doc_links.py
+python3 tests/documentation.py --prefix dist/linux-x64
+python3 tests/widgets_parity.py --prefix dist/linux-x64
+python3 tests/choose.py --prefix dist/linux-x64
+python3 tests/compose.py --prefix dist/linux-x64
+python3 tests/compose.py --prefix dist/linux-x64 --static
+for suite in jobs workers review_parity; do
+  python3 "tests/$suite.py" --prefix dist/linux-x64
+  python3 "tests/$suite.py" --prefix dist/linux-x64 --static
+done
+python3 tests/static_clients.py
+python3 tests/link_clients.py --all-targets
+python3 tests/link_clients.py --run
+python3 tools/package.py --out release
+(cd release && sha256sum -c TidalKit-2.0.0.zip.sha256)
+```
+
+Linux x86-64 で 4 環境のアプリと共有ライブラリ、3 環境の静的ライブラリ、Wasm と HTML を作成します。`tools/package.py` は wheel、npm、Zig ソース、AI 向けスキルを同梱します。Zig のテンプレートやビルドスクリプトだけを直したときは `python3 tools/zig_package.py` で小さいソースアーカイブを再生成できます。
+
+ZIP の展開先でホストと端末の試験を再実行します。`mktemp` が返した新しいディレクトリを使います。
+
+```sh
+tmp=$(mktemp -d)
+unzip -q release/TidalKit-2.0.0.zip -d "$tmp"
+(cd "$tmp/tidal-kit" && python3 tools/verify.py --terminal --expect-host linux-x64)
+(cd "$tmp/tidal-kit" && python3 -I tools/host_check.py --require-all)
+(cd "$tmp/tidal-kit" && python3 tests/bundles.py)
+(cd "$tmp/tidal-kit" && python3 tests/compat_wheel.py --wheel dist/wheels/*linux_x86_64.whl)
+(cd "$tmp/tidal-kit" && sh tests/packages.sh --archives)
+```
+
+配布 ZIP の `python3 tests/bundles.py --reports` はアーカイブの中身を SDK と照合し、C リンク、JS 比較、Zig の入力応答測定のハッシュが記録と同じかを調べます。独自に再ビルドした場合は `--reports` を外してください。
+
+[xterm](docs/XTERM.md)、[日本語 IME](docs/IME.md)、[libvterm](docs/VTERM.md)、[tmux](docs/TMUX.md)、[SSH](docs/SSH.md)、[ARM64](docs/ARM64.md) には任意の追加試験があります。公開する検証記録は [測定条件](docs/PERFORMANCE.md) を明記し、対象ビルドで取り直してください。配布スクリプトは過去の記録を自動更新しません。
+
+CI の定義は [.github/workflows/ci.yml](.github/workflows/ci.yml) です。ビルドと試験だけを行います。署名、GitHub への転送、レジストリへの公開は実行しません。

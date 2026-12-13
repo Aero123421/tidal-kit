@@ -67,7 +67,7 @@ node bindings/js/cli.js review --events run.jsonl examples/review/desktop.png ex
 
 ## Node.js に組み込む
 
-既存のアプリに `npm install /path/to/tidal-kit-1.2.0.tgz` で導入できます。新規プロジェクトは `node bindings/js/cli.js init my-review --agent` で作ります。次の例は ESM のアプリで実行できます。`readFile` は手元の小さなファイル向けです。ファイルサイズを事前に制限する例は [CLI の実装](../bindings/js/agent-starter.js) を参照してください。
+既存のアプリに `npm install /path/to/tidal-kit-2.0.0.tgz` で導入できます。新規プロジェクトは `node bindings/js/cli.js init my-review --agent` で作ります。次の例は ESM のアプリで実行できます。`readFile` は手元の小さなファイル向けです。ファイルサイズを事前に制限する例は [CLI の実装](../bindings/js/agent-starter.js) を参照してください。
 
 ```js
 import { readFile } from "node:fs/promises";
@@ -97,7 +97,8 @@ try {
 - `draw` と `onEvent` は同期関数です。非同期の読み込みは別の処理で行い、完了時に `draw` の第 2 引数から取得した `redraw()` を呼びます。画像領域は文字と重ねず、毎フレーム同じ順序で `deck.draw` を呼んでください。未登録の ID では `false` を返します。
 - 既定の `auto` はローカルの Kitty と Ghostty を環境変数から推定し、SSH や tmux では文字セルにします。`NO_COLOR` では濃淡文字です。CLI の `--cells` と `--kitty` で表示方式を固定できます。`ImageDeck` は Node 専用です。
 - 撮影時の SHA-256 が分かる場合は `await deck.loadPNG("shot", bytes, { sha256 })` に 64 桁の 16 進文字列を渡せます。ワーカーは復号や再利用の前に一致を確認し、不一致なら登録せずに例外を返します。以前の画像は残るので、失敗した要求の結果として表示しないでください。`deck.digest("shot")` は登録済み PNG のハッシュを返します。未登録、破棄済み、RGB 入力では `undefined` です。
-- 同一 ID で PNG が再通知された場合、ワーカーが入力の SHA-256 を前回と照合します。一致すれば保持中の縮小画像を使い、`stats.reused` を加算します。元の PNG を追加で保存しません。別 ID への登録、破棄済みの画像、内容変更時は復号します。`stats.decoded` は実際に復号して登録した回数です。
+- `sha256` を指定すると、同じデッキの別 ID に残っている縮小画像も再利用できます。ワーカーがコピー済みの入力から計算した SHA-256 が指定値と一致した場合に限ります。ID ごとに独立した RGB データを持つため、各 ID が `maxEntries` と `maxBytes` に個別に計上されます。`sha256` を省略した場合、再利用は同一 ID に限ります。
+- 照合中に再利用できる画像がすべて消えた場合は、待機中の要求に進む前に、コピー済みの PNG を復号します。`stats.reused` は再利用して登録した回数、`stats.decoded` は復号して登録した回数です。元の PNG をキャッシュに追加保存しません。
 - `loadPNG` は入力をコピーし、1 ワーカーで処理します。処理中 1 件と待機中 1 件をデッキ全体で共有します。連続投入で置き換えた待機分は `false`、登録成功は `true`、デコード失敗は例外になります。**全画像が必要なら 1 件ずつ await** します。JPEG や WebP を独自にデコードした場合は `putRGB(id, width, height, bytes)` に RGB24 データを渡せます。
 - 既定の縮小上限は 960 × 720、保存は 12 件かつ 8 MiB までで、古い登録から消します。削除は `remove(id)`、計測は `stats`、寸法は `info(id)` です。Kitty の同時表示は既定 3 面、最大 8 面。キャッシュ上限のほかに Wasm、入力と待機のバッファ、表示面ごとの前フレーム、送信領域などを使用します。
 - 画像の読み込みや再配置がなければログ更新時の画像出力は 0 B です。Kitty では同じ配置の画像を更新したときに変更部分を比較し、転送量が減る場合に圧縮します。`compression: false` で CPU 負荷を優先できます。プログラム側で送信を管理する場合は `KittyPresenter` の `present` と `close` を順に await し、書き込み先が受け付けられるまで待つ関数を渡してください。

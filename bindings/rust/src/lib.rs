@@ -1,6 +1,6 @@
 //! A safe, std-only binding to Tidal Kit's Zig drawing and input engines.
 //!
-//! The caller owns the terminal lifecycle, raw mode, size queries and I/O.
+//! Use [run] with an [App] for terminal I/O, or manage a [Tidal] screen yourself.
 //! Coordinates start at zero. Colors use the low 24 bits, in RGB order.
 //!
 //! ```
@@ -15,9 +15,20 @@
 //! ```
 #![deny(unsafe_op_in_unsafe_fn)]
 
+mod app;
+mod diff;
 mod ffi;
 mod input;
+mod palette;
+mod testing;
+mod virtual_list;
+mod widgets;
+pub use app::{
+    pick, pick_with_options, run, run_with_waker, Action, App, Options, TerminalOptions, Waker,
+};
+pub use diff::{DiffInfo, DiffView};
 pub use input::{Button, Event, Key, Modifiers, MouseKind, Parser};
+pub use palette::{Command, CommandPalette, CommandResult};
 use std::{
     ffi::c_void,
     fmt,
@@ -28,6 +39,9 @@ use std::{
     rc::Rc,
     slice,
 };
+pub use testing::TestScreen;
+pub use virtual_list::VirtualList;
+pub use widgets::{Align, EditResult, PickResult, Picker, TextArea, TextAreaState, Theme, Track};
 
 pub const MAX_TEXT_BYTES: usize = 1 << 20;
 pub const MAX_RECORDS: usize = 16384;
@@ -44,6 +58,16 @@ pub enum Error {
     Render,
     UnsupportedMode,
     Parser,
+    TerminalUnavailable,
+    InvalidTerminalOptions,
+    TerminalIo,
+    Waker,
+    InvalidInterval,
+    InvalidCommands,
+    Diff,
+    InvalidLabels,
+    InvalidLayout,
+    TextArea,
 }
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -57,6 +81,20 @@ impl fmt::Display for Error {
             Self::Render => "Tidal rendering failed",
             Self::UnsupportedMode => "unsupported color mode",
             Self::Parser => "input parser initialization failed",
+            Self::TerminalUnavailable => {
+                "could not open a terminal (need exclusive TTY input and output)"
+            }
+            Self::Waker => "could not create or notify the application waker",
+            Self::TerminalIo => "terminal I/O or restoration failed",
+            Self::InvalidTerminalOptions => "unsupported terminal mode or invalid inline size",
+            Self::TextArea => "text area operation failed (check text and byte limit)",
+            Self::InvalidLayout => "use 1..64 tracks and percentages up to 100",
+            Self::InvalidCommands => "invalid command fields or registry exceeds limits",
+            Self::Diff => "diff operation failed (check unified patch format and limits)",
+            Self::InvalidLabels => {
+                "invalid label count, NUL in a label, or label data exceeds the limit"
+            }
+            Self::InvalidInterval => "tick interval exceeds u32::MAX milliseconds",
         })
     }
 }
@@ -110,7 +148,8 @@ impl Default for Style {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Rect {
     pub x: u32,
     pub y: u32,
@@ -328,9 +367,9 @@ impl Tidal {
         let ctx = self.ctx.as_ptr();
         // SAFETY: the native query only reads this live, single-owner grid.
         let n = unsafe { ffi::tidal_snapshot(ctx, std::ptr::null_mut(), 0) };
-        // Each cell holds at most seven UTF-8 scalars (28 bytes). The size
+        // Allow ten UTF-8 scalars per cell (40 bytes). The size
         // limits enforced on create/resize keep this bound within u32.
-        if n == 0 || n > self.width * self.height * 28 + self.height - 1 {
+        if n == 0 || n > self.width * self.height * 40 + self.height - 1 {
             return Err(Error::Render);
         }
         let mut bytes = Vec::new();

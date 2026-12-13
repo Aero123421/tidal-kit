@@ -1,0 +1,217 @@
+"""Compile and exercise the developer skill and runnable guide examples offline."""
+import argparse
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+from zipfile import ZipFile
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tools"))
+from skill_package import build as skill_package
+
+
+def blocks(name, language):
+    content = (ROOT / name).read_text(encoding="utf-8")
+    return re.findall(r"^```" + language + r"\n(.*?)^```\s*$", content, re.M | re.S)
+
+
+def command(work, args, env=None, expected=None):
+    task = subprocess.run(args, cwd=work, check=True, stdin=subprocess.DEVNULL,
+                          env=env, timeout=240, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    if expected and expected.encode() not in task.stdout:
+        raise ValueError(f"{args}: missing {expected!r} in {task.stdout[-1000:]!r}")
+
+
+def zig_docs(work):
+    zig = ["zig"] if shutil.which("zig") else [sys.executable, "-m", "ziglang"]
+    sdk = ROOT / "src" / "root.zig"
+    zipped = skill_package(work / "skills")
+    with ZipFile(zipped) as package:
+        if sorted(package.namelist()) != ["tidal-kit/LICENSE", "tidal-kit/NOTICE", "tidal-kit/SKILL.md"]:
+            raise ValueError("Expected a standalone skill folder with its license and notice")
+        if package.read("tidal-kit/SKILL.md") != (ROOT / "skills/tidal-kit/SKILL.md").read_bytes():
+            raise ValueError("Skill source and archive differ")
+    for language in ("zig", "sh"):
+        if blocks("README.md", language) != blocks("README.ja.md", language):
+            raise ValueError(f"README {language} examples differ across translations")
+    app, interaction = blocks("README.md", "zig")
+    (work / "build_view.zig").write_text(app + """
+
+test "checkbox binds to the model and close honors focus" {
+    var app = App{};
+    var screen = try ui.testing.init(std.testing.allocator, &app, 36, 8, .{});
+    defer screen.deinit();
+    _ = screen.step(0);
+    try screen.expectContains("Ready");
+    _ = screen.press(.enter);
+    _ = screen.step(0);
+    try std.testing.expect(app.details);
+    try screen.expectContains("3 passed, 0 failed");
+    _ = screen.press(.tab);
+    _ = screen.step(0);
+    try std.testing.expect(screen.press(.enter) == .quit);
+}
+""", encoding="utf-8")
+    command(work, [*zig, "build-exe", "-fno-emit-bin", "--dep", "tidal",
+                   "-Mroot=build_view.zig", "-Mtidal=" + str(sdk)])
+    projects = (ROOT / "examples/projects.zig").read_text(encoding="utf-8")
+    (work / "readme.zig").write_text(projects + "\n" + interaction, encoding="utf-8")
+    cases = blocks("skills/tidal-kit/SKILL.md", "zig")
+    if len(cases) != 2:
+        raise ValueError("Expected two runnable skill examples")
+    starter = (ROOT / "starter/main.zig").read_text(encoding="utf-8")
+    (work / "skill.zig").write_text(starter + "\n" + "\n".join(cases), encoding="utf-8")
+    form, _, jobs = blocks("docs/COMPONENTS.md", "zig")
+    (work / "form.zig").write_text(form + "\n" + jobs + """
+test "documentation controls receive real input" {
+    var buffer: [128]u8 = undefined;
+    var model = Form{ .name = ui.view.Field.init(&buffer) };
+    var s = try ui.testing.init(std.testing.allocator, &model, 46, 8, .{});
+    defer s.deinit();
+    _ = s.step(0);
+    s.paste("Mira");
+    _ = s.step(0);
+    _ = s.press(.tab);
+    _ = s.press(.tab);
+    _ = s.press(.enter);
+    _ = s.step(0);
+    try std.testing.expect(model.greeting);
+    try s.expectContains("Mira");
+    var jobs = Jobs{ .names = &.{ "Build", "Release" } };
+    var table = try ui.testing.init(std.testing.allocator, &jobs, 46, 8, .{});
+    defer table.deinit();
+    _ = table.step(0);
+    _ = table.press(.down);
+    _ = table.step(0);
+    try table.expectContains("Release");
+}
+""", encoding="utf-8")
+    (area,) = blocks("docs/TEXTAREA.md", "zig")
+    (work / "textarea.zig").write_text(area, encoding="utf-8")
+    (data,) = blocks("docs/DATA.md", "zig")
+    (work / "data.zig").write_text(data, encoding="utf-8")
+    for name in ("JOBS", "TEST-SCREEN", "TEXT-WIDTH", "TEXT-SEARCH", "COMMANDS", "DIFF", "WORKERS", "GRAPHICS"):
+        (source,) = blocks(f"docs/{name}.md", "zig")
+        if name == "COMMANDS":
+            source = 'const ui = @import("tidal");\n' + source + """
+test "registered command" {
+    var storage: Palette.Storage(commands.len, 96) = undefined;
+    var palette = try storage.init(&commands);
+    try @import("std").testing.expectEqual(@as(usize, 30), palette.selected().?.id);
+    try @import("std").testing.expectEqual(@as(usize, 30), palette.handle(.{ .key = .{ .code = .enter } }).chosen);
+}
+"""
+        if name == "DIFF":
+            source += r"""
+test "render a patch" {
+    var grid = try ui.Grid.init(std.testing.allocator, 80, 6);
+    defer grid.deinit();
+    try preview(std.testing.allocator, "@@ -1 +1 @@\n-a\n+b\n", grid.canvas());
+}
+"""
+        (work / f"{name}.zig").write_text(source, encoding="utf-8")
+        action = "build-exe" if name == "WORKERS" else "test"
+        command(work, [*zig, action, "--dep", "tidal", "-Mroot=" + name + ".zig",
+                       "-Mtidal=" + str(sdk)], expected="tests passed" if action == "test" else None)
+        if name == "GRAPHICS":
+            command(work, [*zig, "build-exe", "-fno-emit-bin", "--dep", "tidal",
+                           "-Mroot=GRAPHICS.zig", "-Mtidal=" + str(sdk)])
+        print(f"PASS Zig {name}")
+    for action, source, expected in (("test", "build_view", "All 1 tests passed"),
+                                     ("test", "readme", "All 5 tests passed"),
+                                     ("test", "skill", "All 3 tests passed"),
+                                     ("test", "form", "All 1 tests passed"),
+                                     ("test", "textarea", "All 1 tests passed"),
+                                     ("run", "data", "first=cache nodes=3 following=false")):
+        command(work, [*zig, action, "--dep", "tidal", "-Mroot=" + source + ".zig",
+                       "-Mtidal=" + str(sdk)], expected=expected)
+        print(f"PASS Zig {source}")
+
+
+def native_docs(work, prefix):
+    (c,) = blocks("docs/TERMINAL.md", "c")
+    directory = work / "c"
+    directory.mkdir()
+    (directory / "terminal.c").write_text(c, encoding="utf-8")
+    command(directory, ["cc", "-Wall", "-Werror", "-std=c11", "-I", prefix / "include",
+                   "-fsyntax-only", "terminal.c"])
+    print("PASS terminal C snippet")
+    sdk = work / "sdk"
+    for name in ("bindings/go", "bindings/rust"):
+        shutil.copytree(ROOT / name, sdk / name, ignore=shutil.ignore_patterns("target", "__pycache__"))
+    shutil.copytree(prefix / "include", sdk / "include")
+    lib = sdk / "zig-out/lib"
+    lib.mkdir(parents=True)
+    shutil.copyfile(prefix / "lib/libtidal_static.a", lib / "libtidal_static.a")
+    env = dict(os.environ, CARGO_TARGET_DIR=str(work / "target"), TIDAL_LIB_DIR=str(lib),
+               CGO_ENABLED="1", GOWORK="off", GOTOOLCHAIN="local", GOPROXY="off", GOSUMDB="off")
+    (work / "Cargo.toml").write_text("""[package]
+name = "guide"
+edition = "2021"
+version = "0.1.0"
+[dependencies]
+tidal-kit = { path = "sdk/bindings/rust", features = ["static"] }
+""", encoding="utf-8")
+    (work / "src").mkdir()
+    (work / "tests").mkdir()
+    (main,) = blocks("docs/RUST-COMPONENTS.md", "rust")
+    (rust,) = blocks("docs/TEST-SCREEN.md", "rust")
+    (work / "src/main.rs").write_text(main, encoding="utf-8")
+    (work / "tests/counter.rs").write_text(rust, encoding="utf-8")
+    command(work, ["cargo", "test", "--offline", "--test", "counter"], env, "1 passed")
+    command(work, ["cargo", "run", "--offline"], env)
+    print("PASS Rust components and test screen")
+    (work / "go.mod").write_text("""module example.invalid/docs
+go 1.20
+require github.com/Aero123421/tidal-kit/bindings/go/v2 v2.0.0
+replace github.com/Aero123421/tidal-kit/bindings/go/v2 => ./sdk/bindings/go
+""", encoding="utf-8")
+    (go,) = blocks("docs/TEST-SCREEN.md", "go")
+    (work / "counter_test.go").write_text(go, encoding="utf-8")
+    init, draw, names = blocks("docs/GO-COMPONENTS.md", "go")
+    (work / "picker_test.go").write_text("""package counter
+import (
+    ui "github.com/Aero123421/tidal-kit/bindings/go/v2"
+    "testing"
+    "strings"
+)
+""" + draw + names + """
+func render(s *ui.Surface) error {
+""" + init + """
+    return draw(s, picker)
+}
+func TestDocs(t *testing.T) {
+    s, err := ui.New(46, 10)
+    if err != nil { t.Fatal(err) }
+    defer s.Close()
+    if err := render(s); err != nil { t.Fatal(err) }
+    text, err := s.Snapshot()
+    if err != nil || !strings.Contains(text, "日本語ガイド") { t.Fatalf("%q: %v", text, err) }
+    list := ui.NewVirtualList(2)
+    list.Select(1)
+    if err := drawNames(s, list, []string{"cache", "東京"}); err != nil { t.Fatal(err) }
+    text, err = s.Snapshot()
+    if err != nil || !strings.Contains(text, "> 東京") { t.Fatalf("%q: %v", text, err) }
+}
+""", encoding="utf-8")
+    command(work, ["go", "test", "-v", "-buildvcs=false", "-count=1", "-tags", "tidal_static", "."], env, "PASS: TestDocs")
+    print("PASS Go components and test screen")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--prefix", type=Path, default=ROOT / "zig-out")
+    parser.add_argument("--zig-only", action="store_true")
+    options = parser.parse_args()
+    try:
+        with TemporaryDirectory(prefix="Tidal guides ") as folder:
+            zig_docs(Path(folder))
+            if not options.zig_only:
+                native_docs(Path(folder), options.prefix.resolve())
+    except subprocess.CalledProcessError as error:
+        print(error.stdout.decode("utf-8", "replace"), file=sys.stderr)
+        raise

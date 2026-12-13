@@ -27,10 +27,10 @@ LIBRARIES = ("tidal", "tidal_pixels")
 
 def baseline(client):
     # A reference for every C entry point prevents dead stripping from turning
-    # this into a check of just the two version functions used at runtime.
+    # this into a check of just the functions used at runtime.
     api = (TESTS / "compat.c").read_text(encoding="utf-8")
-    symbols = re.findall(r"^API\((tidal_\w+),", api, flags=re.MULTILINE)
-    if len(symbols) < 51 or len(symbols) != len(set(symbols)):
+    symbols = re.findall(r"^(?:NATIVE_)?API\((tidal_\w+),", api, flags=re.MULTILINE)
+    if len(symbols) < 98 or len(symbols) != len(set(symbols)):
         raise ValueError("Incomplete ABI 1 baseline")
     refs = "\n".join(f"    slot = &check_{name};" for name in symbols)
     client.write_text(
@@ -38,7 +38,7 @@ def baseline(client):
         'int main(void) {\n'
         '    const void *volatile slot;\n' + refs + '\n'
         '    return !slot || tidal_version() != TIDAL_ABI_VERSION ||\n'
-        '           tidal_pixels_version() != TIDAL_PIXELS_ABI_VERSION;\n'
+        '           tidal_pixels_version() != TIDAL_PIXELS_ABI_VERSION || check_textarea();\n'
         '}\n', encoding="ascii")
     return len(symbols)
 

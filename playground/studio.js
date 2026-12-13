@@ -4,17 +4,22 @@ const canvas = document.querySelector('#studio');
 const msg = document.querySelector('#msg');
 const state = document.querySelector('#state');
 const help = document.querySelector('#help');
+const guide = document.querySelector('#guide');
+const save = document.querySelector('#save');
+const saveError = document.querySelector('#saveError');
 const reduced = matchMedia('(prefers-reduced-motion: reduce)');
 const titles = ['Orbit', 'Silk', 'Alpine'];
 const keys = new Map(Object.entries({ArrowLeft:8,Tab:9,ArrowRight:10,ArrowUp:11,ArrowDown:12,Enter:13,Escape:27}));
 const fail = error => {
   msg.hidden = false;
-  msg.textContent = '描画を開始できませんでした。保存したHTMLをWebAssembly対応ブラウザで開いてください。';
+  msg.textContent = language('描画を開始できませんでした。保存したHTMLをWebAssembly対応ブラウザで開いてください。', 'Could not start Studio. Open the saved HTML file in a browser that supports WebAssembly.');
   console.error(error);
 };
 async function start() {
   const data = Uint8Array.from(atob('WASM_BYTES'), c => c.charCodeAt(0));
-  const {instance:{exports:api}} = await WebAssembly.instantiate(data, {});
+  const result = await loadWasm(() => WebAssembly.instantiate(data, {}));
+  if (!result) return;
+  const {instance:{exports:api}} = result;
   const ctx = canvas.getContext('2d', {alpha:false});
   if (!ctx) throw Error('Canvas 2D');
   let pixels, next = 0, last = -Infinity, resize = true, urgent = false;
@@ -24,6 +29,20 @@ async function start() {
     urgent ||= force;
     if (!next) next = requestAnimationFrame(paint);
   };
+  function announce(flag) {
+    const name = titles[flag & 3];
+    const status = reduced.matches ? language('コマ送り','Step mode') :
+      flag & 4 ? language('一時停止','Paused') : language('再生中','Playing');
+    const text = [name, status, (flag >>> 8) / 100 + language('倍','×'),
+      flag & 8 ? language('調整中','Adjusting') : '',
+      flag & 16 ? language('作品のみ','Artwork only') : ''].join(' ');
+    if (text !== description) {
+      description = text;
+      state.textContent = text;
+      document.title = 'Tidal Studio · ' + name;
+    }
+  }
+  document.addEventListener('languagechange', () => announce(api.status()));
   function paint(now) {
     next = 0;
     if (stopped || document.hidden || help.open) return;
@@ -52,19 +71,16 @@ async function start() {
           dst[j] = src[i]; dst[j+1] = src[i+1]; dst[j+2] = src[i+2];
         }
         ctx.putImageData(pixels, 0, 0);
+        save.disabled = false;
         msg.hidden = true;
         last = now;
         const flag = api.status();
-        const name = titles[flag & 3];
         moving = Boolean(flag & 32);
-        const status = reduced.matches ? 'コマ送り' : flag & 4 ? '一時停止' : '再生中';
-        const text = [name, status, (flag >>> 8) / 100 + '倍', flag & 8 ? '調整中' : '', flag & 16 ? '作品のみ' : ''].join(' ');
-        if (canvas.dataset.status !== String(flag)) canvas.dataset.status = flag;
-        if (text !== description) {
-          description = text;
-          state.textContent = text;
-          document.title = 'Tidal Studio · ' + name;
+        if (canvas.dataset.status !== String(flag)) {
+          canvas.dataset.status = flag;
+          guide.hidden = Boolean(flag & 16);
         }
+        announce(flag);
       }
       if (moving) schedule(false);
     } catch (error) {
@@ -109,6 +125,26 @@ async function start() {
   canvas.addEventListener('pointerleave', () => {
     if (pointerId === null) { api.pointer(3,0,0); schedule(); }
   });
+  // Export only on an explicit gesture. The canvas is capped at 940k pixels.
+  // Encode the visible frame during the gesture. An idle toBlob callback can
+  // arrive seconds later, after the scene and user activation have changed.
+  function saveFrame() {
+    if (save.disabled) return;
+    saveError.hidden = true;
+    try {
+      const link = document.createElement('a');
+      link.download = 'Tidal-' + titles[Number(canvas.dataset.status) & 3] + '.png';
+      const png = canvas.toDataURL('image/png');
+      if (!png.startsWith('data:image/png;base64,')) throw Error('PNG encoding failed');
+      link.href = png;
+      link.click();
+    } catch {
+      saveError.hidden = false;
+      if (!help.open) { cancel(); help.showModal(); }
+    }
+  }
+  save.onclick = saveFrame;
+  guide.onclick = () => { cancel(); help.showModal(); };
   help.querySelector('button').onclick = () => help.close();
   help.addEventListener('close', () => { api.sleep(); canvas.focus(); schedule(); });
   window.addEventListener('keydown', event => {
@@ -119,18 +155,10 @@ async function start() {
       else { cancel(); help.showModal(); }
       return;
     }
-    if (help.open) return;
+    if (help.open || event.target === guide) return;
     if (event.key.toLowerCase() === 's') {
       event.preventDefault();
-      if (event.repeat) return;
-      canvas.toBlob(blob => {
-        if (!blob) return;
-        const link = document.createElement('a');
-        link.href = URL.createObjectURL(blob);
-        link.download = 'Tidal-' + titles[api.status() & 3] + '.png';
-        link.click();
-        setTimeout(() => URL.revokeObjectURL(link.href), 15000);
-      });
+      if (!event.repeat) saveFrame();
       return;
     }
     const code = keys.get(event.key) ?? (/^[123 aibhknr]$/i.test(event.key) && event.key.charCodeAt(0));

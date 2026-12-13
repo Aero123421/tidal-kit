@@ -1,0 +1,151 @@
+# A searchable terminal view in Rust
+
+Use [`pick`](../bindings/rust/examples/pick.rs) for a single menu. Use `Picker` when a selection drives another part of the screen. The [Projects app](../bindings/rust/examples/projects.rs) puts a Markdown preview beside the results and moves it below the list in a narrow terminal. It prints the original label after Enter and returns without a selection on Esc or Ctrl+C.
+
+Using a standalone Rust archive? [Unpack the dependency](INSTALL-NATIVE.md#choose-a-package) and skip to [the headless example](#test-a-selection-in-your-own-app). The named examples such as Projects and Jobs are in the full SDK.
+
+## Try Projects
+
+Start at the root of the full SDK ZIP with Rust 1.74+, Cargo and a native linker. It includes static libraries for Linux x86-64, Linux ARM64 and a macOS ARM64 preview. Unset `TIDAL_LIB_DIR` if it points to an older build. In a source checkout, first run `zig build native-static -Doptimize=ReleaseSafe` with Zig 0.14.1. See [linking and installation](INSTALL-NATIVE.md) for an app outside the checkout and for other platforms.
+
+```sh
+cd bindings/rust
+cargo run --locked --offline --features static --example projects -- --snapshot
+cargo run --locked --offline --features static --example projects
+cargo test --locked --offline --features static
+```
+
+The snapshot writes exactly 80 × 12 cells with spaces retained and no final LF. It needs no terminal. The interactive app uses a full-screen terminal with mouse input. Type `日本` to filter, use ↑ or ↓ to move, press Enter to choose or Esc to cancel.
+
+To edit a standalone app, run `python3 tools/new.py rust my-rust-app --template projects` at the SDK root with Python 3.9+. Edit `my-rust-app/src/main.rs` and run `cargo test --offline` from `my-rust-app`. Choose `counter`, `jobs` or `compose` for a different starting point. The generated app enables `static` in its own manifest.
+
+## Test a selection in your own app
+
+Save this as `src/main.rs` in a Rust binary crate with the [local dependency](INSTALL-NATIVE.md#rust-path-dependency). Both the standalone tarball and `--library` include `tidal-target.txt` and select static linking with just `tidal-kit = { path = "third_party/tidal" }`. A direct path to the full SDK’s `bindings/rust` defaults to shared linking and needs `features = ["static"]` for a static build. Unset `TIDAL_LIB_DIR` and run `cargo run --offline` from the app root. The program uses your real application callbacks and checks both the selected record and its rendered label. It opens no terminal and writes nothing on success.
+
+```rust
+use std::time::Duration;
+use tidal_kit::{Action, App, Event, Options, PickResult, Picker, Result,
+                TestScreen, Theme, Tidal, Track::*};
+
+struct Queue {
+    picker: Picker,
+    selected: Option<usize>,
+}
+
+impl App for Queue {
+    fn event(&mut self, input: Event) -> Action {
+        match self.picker.handle(input) {
+            PickResult::Chosen(i) => {
+                self.selected = Some(i);
+                Action::Quit
+            }
+            PickResult::Cancelled => Action::Quit,
+            PickResult::Changed | PickResult::Rejected => Action::Redraw,
+            PickResult::Ignored => Action::Ignore,
+        }
+    }
+
+    fn draw(&mut self, ui: &mut Tidal) -> Result<()> {
+        let theme = Theme::HIGH_CONTRAST_DARK;
+        ui.clear(theme.bg);
+        let [list, help] = ui.rows(ui.area(), 0, [Flex(1), Fixed(1)])?;
+        let inner = ui.titled_panel(list, "Queue", theme)?;
+        self.picker.draw(ui, inner, true, theme)?;
+        ui.label(help, "Enter select   Esc quit", tidal_kit::Align::Center, theme)
+    }
+}
+
+fn main() -> Result<()> {
+    let mut queue = Queue {
+        picker: Picker::new(&["Build", "日本語ガイド", "Publish"])?,
+        selected: None,
+    };
+    let mut screen = TestScreen::new(&mut queue, 36, 9, Options::default())?;
+    screen.step(Duration::ZERO)?;
+    screen.paste("日本".as_bytes());
+    screen.step(Duration::ZERO)?;
+    assert!(screen.snapshot()?.contains("日本語ガイド"));
+    assert_eq!(screen.step(Duration::from_secs(1))?, None);
+    screen.feed(b"\r");
+    assert!(screen.finished());
+    assert_eq!(screen.app().selected, Some(1));
+    Ok(())
+}
+```
+
+Each `step` returns `Result<Option<usize>>`. After `?`, `None` means no frame was drawn. A redraw with no visible change returns `Some(0)`. Use `finished()` to distinguish an idle app from a closed one.
+
+For an interactive executable, replace the `TestScreen` section with `tidal_kit::run(&mut queue, Options::default())?;`. Read `queue.selected` after the loop returns. Redraw on `Rejected` to show the built-in warning. The query and selected row stay unchanged. Enter cannot confirm until an edit, Ctrl+U, list navigation or reset.
+
+## Browse a large queue
+
+[Jobs](../bindings/rust/examples/jobs.rs) lets you page through 100,000 generated jobs. At 80 × 12 it formats just ten job rows. Try these commands from `bindings/rust` on Linux or macOS with the static library built above.
+
+```sh
+cargo run --locked --offline --features static --example jobs -- --snapshot
+cargo test --locked --offline --features static --example jobs
+job_id=$(cargo run --quiet --locked --offline --features static --example jobs)
+printf '%s\n' "$job_id"
+```
+
+In the interactive command, press End and Enter to capture `#100000`. The screen uses the controlling terminal and only the chosen ID goes to stdout. Esc and Ctrl+C cancel without printing an ID. A left click selects a row. The wheel moves three rows per press. Page Up and Page Down move by one viewport.
+
+### Pipe jobs into the example
+
+Use `--tsv` with a pipe or redirected file. The first command previews two records without a terminal. In the second command, press Down and Enter to capture `docs/18`. The example prints the full original ID followed by a newline, even when the ID is clipped on screen.
+
+```sh
+printf 'api/17\tBuild API\trunning\ndocs/18\tTest 日本語\tqueued\n' |
+  cargo run --quiet --locked --offline --features static --example jobs -- --tsv --snapshot
+job_id=$(printf 'api/17\tBuild API\trunning\ndocs/18\tTest 日本語\tqueued\n' |
+  cargo run --quiet --locked --offline --features static --example jobs -- --tsv)
+printf '%s\n' "$job_id"
+```
+
+Supply 1–100,000 UTF-8 records totaling at most 16 MiB, including separators. Each row has exactly three tab-separated fields in order, with no header or quoting.
+
+| Field | Accepted input |
+| --- | --- |
+| ID | 1–64 ASCII bytes from `[A-Za-z0-9#._:/-]` |
+| Name | 1–4,096 UTF-8 bytes without control characters |
+| Status | 1–4,096 UTF-8 bytes without control characters |
+
+LF and CRLF are accepted. The final newline is optional. Blank rows, empty fields and C0, DEL or C1 controls inside fields are invalid. Spaces, duplicate IDs and input order are preserved. Invalid input exits with status 1 and a diagnostic on stderr before opening the terminal. Interactive TSV selection requires a controlling terminal on Linux or macOS. The flags `--snapshot` and `--tsv` work in either order.
+
+### Connect your CLI's data
+
+1. Keep records in your app and initialize `VirtualList::new(records.len())`. In `draw`, clear the old frame, split the current area and call `list.draw(ui, body, |ui, row, index, selected| self.queue.paint(ui, row, index, selected))?`. The closure borrows the queue separately from the list. The TSV example keeps a single input buffer alive and borrows the fields of each record. Use `ui.columns` and `ui.label` inside the supplied single-row rectangle so wide glyphs clip at cell boundaries.
+2. Route input to the focused list. Return `Action::Redraw` when `list.handle(event)` returns true. Handle Enter separately and look up the selected record with `list.selected().and_then(|i| records.get(i))`. An empty list has no selection. The application owns activation, cancellation and any empty-state message.
+3. For live updates, let a worker send changes through a bounded channel and then call `Waker::notify`. With `run_with_waker`, `App::wake` can drain the channel even when the terminal is unfocused. [The Rust cookbook](../bindings/rust/README.md#wake-an-idle-screen-from-a-worker) covers coalesced notifications and shutdown. Use `App::tick` for periodic updates while focused. After updating the records, call `list.set_len(records.len())` and request a redraw even if only a status changed. Selection follows the index. To preserve identity during sorting, save the selected ID first and call `list.select(new_index)` after finding it again.
+4. For a paged backing store, use `list.visible()` to prioritize missing rows for the most recent layout. This range is empty before the first draw. Paint placeholders for cache misses and fetch them asynchronously. The list stores only indices and screen geometry.
+
+## Edit multiline text
+
+From `bindings/rust`, try [Compose](../bindings/rust/examples/compose.rs) with the same static library. The first command uses `TestScreen` to print a 60 × 12 snapshot. The second keeps the interface on the controlling terminal on Linux and macOS.
+
+```sh
+cargo run --locked --offline --features static --example compose -- --snapshot
+cargo run --locked --offline --features static --example compose | wc -c
+```
+
+Compose starts empty. Enter inserts a newline. Ctrl+S closes the session and writes the exact UTF-8 bytes to stdout. Esc and Ctrl+C write nothing. The pipeline counts the submitted bytes, including newlines.
+
+Use `TextArea::new("", 65_536)?` for a 64 KiB editor. Route events, including every paste byte, through `handle`, which returns `Result<EditResult>`. Handle errors in your app. Redraw on `EditResult::Moved` or `Edited` and show feedback on `Rejected`. Pass the current focus and rectangle to `draw`. Read `state()?.column` in terminal cells and slice `text()?` with `state()?.selection` in bytes. `insert` replaces that selection and `set` resets history. See [TextArea](TEXTAREA.md) for editing keys and limits.
+
+## Review a patch with a command menu
+
+Create a [DiffView](DIFF.md) from a UTF-8 unified patch and request paired rows with `view.set_split(true)?`. In `App::event`, `view.handle(event)` returns `Result<bool>`. Redraw on `Ok(true)`. After `view.draw(ui, area, theme)?`, read `view.info()?` for the effective layout and change counts. A view narrower than 72 columns shows unified rows. `selected` is the zero-based unified row and `hunk` is the zero-based hunk. Both are optional.
+
+For a [command palette](COMMANDS.md), keep your actions in the same order as the commands passed to `CommandPalette::new`. While it is open, route input to the palette and draw it last. Dispatch only on `CommandResult::Chosen(i)`. Both `Chosen(i)` and `Disabled(i)` refer to the original registry, even after filtering. Use `Disabled(i)` to show the reason. See the [Rust component tests](../bindings/rust/tests/components.rs) for aliases, disabled commands, paste rejection and layout changes.
+
+## Choose the right ownership model
+
+- `Picker::new` copies the labels. Keep a parallel slice of IDs in the same order. `selected()` and `Chosen(i)` refer to the original slice, even if two labels are identical. `count()` counts matches. A missing match gives `None`.
+- The embeddable picker accepts an empty list, up to 131,072 labels and up to 16 MiB packed with one NUL per label. Interior NULs are rejected. The query accepts 1,024 UTF-8 bytes. The standalone `pick` accepts 1–16,384 labels, 1 MiB total including separators, and a 4,096-byte query. [Line prompts](TERMINAL.md) allow one pasted line ending. An embedded picker rejects pasted newlines. Both use substring search with [simple Unicode case folding](TEXT-SEARCH.md).
+- Forward the entire paste sequence to the same control. A pasted shortcut is data. Route mouse input in absolute cell coordinates. `draw` updates the hit area. Recompute rectangles on every frame and set `mouse: true` in `Options` to request mouse events.
+- `rows` and `columns` accept 1–64 tracks. Fixed tracks take space first. Percentages use the space after gaps. Flexible weights divide the remainder. Each panel returns its interior. A clipped empty rectangle is valid. A `button` paints a state while your app decides how input activates it.
+- `run` owns presentation and cleanup. In a custom renderer, `render()?` borrows the ANSI bytes until the next mutable operation. Copy before retaining. `snapshot()?` returns an owned UTF-8 string and leaves the diff untouched. A redraw with no visual changes can send zero bytes.
+- For `result=$(...)` on Linux and macOS, use [`choose`](../bindings/rust/examples/choose.rs) with `TerminalOptions { controlling_tty: true, inline_rows: 6 }`. It takes input from the pipe and keeps the interface on the controlling terminal. An inline view cannot enable mouse reporting. See [terminal ownership](TERMINAL.md).
+
+See [the screen testing guide](TEST-SCREEN.md), [the corresponding Go app](GO-COMPONENTS.md) and [the shared snapshot checks](../tests/widgets_parity.py).

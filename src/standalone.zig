@@ -5,32 +5,42 @@ const std = @import("std");
 const builtin = @import("builtin");
 const posix = std.posix;
 const stdout = posix.STDOUT_FILENO;
-const signals = [_]u6{ posix.SIG.TERM, posix.SIG.HUP, posix.SIG.INT };
+const signals = [_]u6{ posix.SIG.TERM, posix.SIG.HUP, posix.SIG.INT, posix.SIG.WINCH };
 
 var in_use = std.atomic.Value(bool).init(false);
 var cancelled = std.atomic.Value(bool).init(false);
+var resized = std.atomic.Value(bool).init(false);
 
-fn requestStop(_: i32) callconv(.c) void {
-    cancelled.store(true, .monotonic);
+fn handleSignal(sig: i32) callconv(.c) void {
+    if (sig == posix.SIG.WINCH)
+        resized.store(true, .monotonic)
+    else
+        cancelled.store(true, .monotonic);
 }
 
 pub const Guard = struct {
     previous: [signals.len]posix.Sigaction = undefined,
     out: posix.fd_t = stdout,
+    owns_output: bool = false,
+    repaint: bool = false,
     original_flags: ?usize = null,
 
-    pub fn install() !Guard {
+    pub fn install(borrowed_out: ?posix.fd_t) !Guard {
         if (in_use.swap(true, .acq_rel)) return error.TerminalBusy;
         var g: Guard = .{};
         cancelled.store(false, .monotonic);
+        resized.store(false, .monotonic);
         const action: posix.Sigaction = .{
-            .handler = .{ .handler = requestStop },
+            .handler = .{ .handler = handleSignal },
             .mask = posix.empty_sigset,
             .flags = 0,
         };
         for (signals, &g.previous) |sig, *old| posix.sigaction(sig, &action, old);
         errdefer g.release() catch {};
-        if (independentOutput()) |fd| {
+        if (borrowed_out) |fd| {
+            g.out = fd;
+        } else if (independentOutput()) |fd| {
+            g.owns_output = true;
             g.out = fd;
         } else {
             // Hosts without /proc or a reopenable terminal path. Like raw
@@ -49,15 +59,43 @@ pub const Guard = struct {
         return cancelled.load(.monotonic);
     }
 
+    // Wake a finite input wait once per burst. A caller that only uses
+    // next() and size() must never spin on an unconsumed repaint request.
+    pub fn latchResize(g: *Guard) bool {
+        if (!resized.swap(false, .monotonic)) return false;
+        g.repaint = true;
+        return true;
+    }
+
+    pub fn takeResize(g: *Guard) bool {
+        defer g.repaint = false;
+        return g.latchResize() or g.repaint;
+    }
+
     pub fn release(g: *Guard) !void {
         defer {
             for (signals, &g.previous) |sig, *old| posix.sigaction(sig, old, null);
             in_use.store(false, .release);
         }
-        if (g.out != stdout) posix.close(g.out);
+        if (g.owns_output) posix.close(g.out);
         if (g.original_flags) |flags| _ = try posix.fcntl(stdout, posix.F.SETFL, flags);
     }
 };
+
+// std.posix.poll restarts the entire timeout after EINTR. Return to the
+// loop so it can check signal flags and recompute its absolute deadlines.
+pub fn poll(fds: []posix.pollfd, timeout: i32) !usize {
+    const rc = posix.system.poll(fds.ptr, @intCast(fds.len), timeout);
+    return switch (posix.errno(rc)) {
+        .SUCCESS => @intCast(rc),
+        .INTR => {
+            for (fds) |*fd| fd.revents = 0;
+            return 0;
+        },
+        .NOMEM => error.SystemResources,
+        else => |err| posix.unexpectedErrno(err),
+    };
+}
 
 // Reopen the same TTY with a private file description. dup() would share
 // O_NONBLOCK with a parent shell. A PTY need not be the controlling terminal.
@@ -86,11 +124,41 @@ fn independentOutput() ?posix.fd_t {
 
 /// TCSA.FLUSH can wait for output indefinitely, even during shutdown.
 /// Discard pending input separately before applying TCSA.NOW.
-pub fn flushInput() void {
+pub fn flushInput(fd: posix.fd_t) void {
     if (builtin.os.tag == .linux) {
-        _ = std.os.linux.ioctl(posix.STDIN_FILENO, std.os.linux.T.CFLSH, 0);
+        _ = std.os.linux.ioctl(fd, std.os.linux.T.CFLSH, 0);
     } else {
-        _ = tcflush(posix.STDIN_FILENO, if (builtin.os.tag == .macos) 1 else 0);
+        _ = tcflush(fd, if (builtin.os.tag == .macos) 1 else 0);
     }
 }
 extern "c" fn tcflush(fd: c_int, queue: c_int) c_int;
+
+test "standalone coalesces resizes without requesting stop and restores the prior handler" {
+    if (builtin.os.tag == .windows) return error.SkipZigTest;
+    const t = std.testing;
+    var previous: posix.Sigaction = undefined;
+    const Prior = struct {
+        fn callback(_: i32) callconv(.c) void {}
+    };
+    const ignored: posix.Sigaction = .{
+        .handler = .{ .handler = Prior.callback },
+        .mask = posix.empty_sigset,
+        .flags = 0,
+    };
+    posix.sigaction(posix.SIG.WINCH, &ignored, &previous);
+    defer posix.sigaction(posix.SIG.WINCH, &previous, null);
+    {
+        // A borrowed descriptor keeps this test independent of terminal I/O.
+        var guard = try Guard.install(stdout);
+        defer guard.release() catch unreachable;
+        handleSignal(posix.SIG.WINCH);
+        handleSignal(posix.SIG.WINCH);
+        try t.expect(guard.latchResize());
+        try t.expect(!guard.latchResize());
+        try t.expect(guard.takeResize());
+        try t.expect(!guard.takeResize() and !guard.stopped());
+    }
+    var restored: posix.Sigaction = undefined;
+    posix.sigaction(posix.SIG.WINCH, null, &restored);
+    try t.expect(restored.handler.handler == Prior.callback);
+}

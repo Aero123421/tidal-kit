@@ -1,23 +1,42 @@
 //! Single-owner terminal driver (POSIX or Windows console). No allocator.
 //! Process signal handling requires explicit standalone opt-in. Use a single
-//! owner of stdin/stdout until deinit. Do not copy an open Terminal.
+//! owner of the selected TTY until deinit. Do not copy an open Terminal.
 //!
-//! Call size() each frame and give next() a finite timeout for animation and
-//! resize polling. A resize is not an input event. Ctrl+C is delivered as a
+//! Call viewport(&tty) each frame and give next() a finite timeout for
+//! animation and resize polling. A resize is not an input event. Ctrl+C is delivered as a
 //! key in raw mode. Normal exits and returned errors can run deferred cleanup,
 //! but hard termination or a panic can leave the terminal in raw mode.
 const std = @import("std");
 const builtin = @import("builtin");
 const posix = std.posix;
 const standalone = @import("standalone.zig");
+const render = @import("renderer.zig");
+const Waker = @import("waker.zig");
 const input = @import("input.zig");
 const ms = std.time.ns_per_ms;
 const forever = std.math.maxInt(u64);
+
+/// Write complete UTF-8 text after the terminal session ends. Attached
+/// Win32 consoles receive UTF-16 regardless of the restored code page.
+/// Files, pipes and POSIX terminals receive the original bytes. This
+/// routine does not escape control codes or append a newline.
+pub fn writeUtf8(file: std.fs.File, text: []const u8) !void {
+    if (!std.unicode.utf8ValidateSlice(text)) return error.InvalidUtf8;
+    if (builtin.os.tag == .windows) return @import("windows.zig").writeUtf8(file, text);
+    return file.writeAll(text);
+}
 
 pub const Size = struct { w: usize, h: usize };
 
 pub const Options = struct {
     alt_screen: bool = true,
+    /// Linux and macOS foreground jobs only. Open /dev/tty exclusively for
+    /// terminal traffic, leaving stdin and stdout available to the caller.
+    controlling_tty: bool = false,
+    /// Values 1..8192 reserve up to this many rows from the current blank line
+    /// down. Overrides alt_screen. POSIX cells only, without mouse tracking.
+    /// Use terminal.present() for manual rendering.
+    inline_rows: u16 = 0,
     /// Report button presses, releases, button drags, and wheel events.
     mouse: bool = false,
     focus: bool = false,
@@ -30,6 +49,7 @@ pub const Options = struct {
     unicode_ms: u16 = 500,
     /// Standalone foreground POSIX apps only. Scope SIGTERM, SIGHUP and
     /// SIGINT handlers to this session and use interruptible frame output.
+    /// SIGWINCH also invalidates the next viewport, even at the same size.
     /// An isolated Ctrl+C after 500 ms of paste silence requests recovery.
     standalone: bool = false,
     /// Standalone viewers where Q and Ctrl+C always quit. Inspect bounded
@@ -40,9 +60,52 @@ pub const Options = struct {
 const windows_backend = @import("windows.zig");
 pub const Terminal = if (builtin.os.tag == .windows) windows_backend.Terminal else PosixTerminal;
 
+extern "c" fn tcgetpgrp(fd: c_int) posix.pid_t;
+extern "c" fn getpgrp() posix.pid_t;
+
+fn openControlling() !posix.fd_t {
+    if (builtin.os.tag != .linux and builtin.os.tag != .macos) return error.UnsupportedTerminalOptions;
+
+    // No controlling terminal normally gives ENXIO. Zig 0.14's posix.open
+    // treats that as an unexpected errno, logging diagnostics in debug builds.
+    const fd: posix.fd_t = while (true) {
+        const rc = posix.system.open("/dev/tty", .{
+            .ACCMODE = .RDWR,
+            .CLOEXEC = true,
+            .NOCTTY = true,
+            .NONBLOCK = true,
+        }, @as(posix.mode_t, 0));
+        switch (posix.errno(rc)) {
+            .INTR => continue,
+            .SUCCESS => break @intCast(rc),
+            .MFILE => return error.ProcessFdQuotaExceeded,
+            .NFILE => return error.SystemFdQuotaExceeded,
+            .ACCES, .PERM => return error.AccessDenied,
+            else => return error.NotATerminal,
+        }
+    };
+    errdefer posix.close(fd);
+    // Do not let tcsetattr stop a background job with SIGTTOU. Neither
+    // change the foreground group nor override the caller's job control.
+    if (builtin.os.tag == .linux and !builtin.link_libc) {
+        const group = std.os.linux.syscall1(.getpgid, 0);
+        if (group != @as(usize, @intCast(try posix.tcgetpgrp(fd)))) return error.NotForeground;
+    } else {
+        if (tcgetpgrp(fd) != getpgrp()) return error.NotForeground;
+    }
+    if (fd > posix.STDERR_FILENO) return fd;
+    // A caller may have deliberately closed one of its standard streams.
+    const dup_cloexec = if (builtin.os.tag == .linux) 1030 else posix.F.DUPFD_CLOEXEC;
+    const private = try posix.fcntl(fd, dup_cloexec, 3);
+    posix.close(fd);
+    return @intCast(private);
+}
+
 const PosixTerminal = struct {
     const Self = @This();
     options: Options,
+    private_fd: ?posix.fd_t = null,
+    last_window: ?Size = null,
     saved: posix.termios,
     clock: std.time.Timer,
     parser: input.Parser = .{},
@@ -60,20 +123,38 @@ const PosixTerminal = struct {
     pending_pos: usize = 0,
     pending_len: usize = 0,
 
+    fn inputFd(self: *const Self) posix.fd_t {
+        return self.private_fd orelse posix.STDIN_FILENO;
+    }
+
+    fn outputFd(self: *const Self) posix.fd_t {
+        return self.private_fd orelse posix.STDOUT_FILENO;
+    }
+
     /// Enter raw mode. Input pending at the mode switch is flushed.
     /// Immediately pair with defer terminal.deinit().
     pub fn init(options: Options) !Self {
-        if (!posix.isatty(posix.STDIN_FILENO) or !posix.isatty(posix.STDOUT_FILENO))
+        if (options.inline_rows > @import("core.zig").Grid.max_axis) return error.InvalidSize;
+        if (options.inline_rows != 0 and options.mouse) return error.InlineMouseUnsupported;
+        const clock = try std.time.Timer.start();
+        const private = options.controlling_tty;
+        if (!private and (!posix.isatty(posix.STDIN_FILENO) or !posix.isatty(posix.STDOUT_FILENO)))
             return error.NotATerminal;
-        var self = Self{
-            .options = options,
-            .saved = try posix.tcgetattr(posix.STDIN_FILENO),
-            .clock = try std.time.Timer.start(),
-        };
-        if (options.standalone) self.guard = try standalone.Guard.install();
-        posix.tcsetattr(posix.STDIN_FILENO, .FLUSH, rawMode(self.saved)) catch |err| {
-            if (self.guard) |*guard| guard.release() catch {};
-            return err;
+        const fd = if (private) try openControlling() else posix.STDIN_FILENO;
+        var self = blk: {
+            errdefer if (private) posix.close(fd);
+            const saved = try posix.tcgetattr(fd);
+            var guard = if (options.standalone) try standalone.Guard.install(if (private) fd else null) else null;
+            errdefer if (guard) |*g| g.release() catch {};
+            if (private) standalone.flushInput(fd);
+            try posix.tcsetattr(fd, if (private) .NOW else .FLUSH, rawMode(saved));
+            break :blk Self{
+                .options = options,
+                .private_fd = if (private) fd else null,
+                .saved = saved,
+                .clock = clock,
+                .guard = guard,
+            };
         };
         errdefer self.deinit();
         try self.setModes(true);
@@ -86,18 +167,19 @@ const PosixTerminal = struct {
         if (!self.active) return;
         beginCleanup(self);
         const output = self.setModes(false);
-        if (self.guard) |*guard| {
-            standalone.flushInput();
-            const input_mode = posix.tcsetattr(posix.STDIN_FILENO, .NOW, self.saved);
-            const flags = guard.release();
+        if (self.guard != null or self.private_fd != null) {
+            defer if (self.private_fd) |fd| posix.close(fd);
+            standalone.flushInput(self.inputFd());
+            const input_mode = posix.tcsetattr(self.inputFd(), .NOW, self.saved);
+            const flags = if (self.guard) |*guard| guard.release() else {};
             self.active = false;
             try input_mode;
             try flags;
             // Saturated output cannot accept VT cleanup. After the
             // shared deadline, termios takes priority over further writes.
-            output catch |err| if (err != error.WouldBlock) return err;
+            output catch |err| if (err != error.WouldBlock or self.guard == null) return err;
         } else {
-            try posix.tcsetattr(posix.STDIN_FILENO, .FLUSH, self.saved);
+            try posix.tcsetattr(self.inputFd(), .FLUSH, self.saved);
             self.active = false;
             try output;
         }
@@ -110,8 +192,8 @@ const PosixTerminal = struct {
 
     /// Raw byte sink, intended for renderer output only. Route untrusted
     /// strings through Canvas.text, never directly through this writer.
-    pub fn writer(_: *const Self) std.fs.File.Writer {
-        return std.io.getStdOut().writer();
+    pub fn writer(self: *const Self) std.fs.File.Writer {
+        return (std.fs.File{ .handle = self.outputFd() }).writer();
     }
 
     fn stopped(self: *const Self) bool {
@@ -120,9 +202,15 @@ const PosixTerminal = struct {
 
     const FrameWriter = std.io.Writer(*Self, anyerror, writeFrame);
 
+    fn poll(self: *const Self, fds: []posix.pollfd, timeout: i32) !usize {
+        return if (self.guard != null) standalone.poll(fds, timeout) else posix.poll(fds, timeout);
+    }
+
     fn writeFrame(self: *Self, bytes: []const u8) !usize {
         if (!self.active) return error.TerminalClosed;
-        const fd = if (self.guard) |*guard| guard.out else return self.writer().write(bytes);
+        const fd = if (self.guard) |*guard| guard.out else self.private_fd orelse return self.writer().write(bytes);
+        // A detached reader must not strand an embedded host in raw mode.
+        const deadline_ns = if (self.guard == null) self.clock.read() +| 5 * std.time.ns_per_s else forever;
         while (true) {
             if (self.cleanup_deadline == null and self.stopped()) return error.TerminalStopped;
             return posix.write(fd, bytes) catch |err| switch (err) {
@@ -131,8 +219,13 @@ const PosixTerminal = struct {
                         const delay = pollDelay(self.clock.read(), deadline);
                         if (delay == 0) return error.WouldBlock;
                         var fds = [_]posix.pollfd{.{ .fd = fd, .events = posix.POLL.OUT, .revents = 0 }};
-                        if (try posix.poll(&fds, delay) == 0) return error.WouldBlock;
-                    } else try self.waitOutput(fd);
+                        // EINTR also wakes a standalone poll. Recheck the
+                        // absolute deadline before giving up on cleanup.
+                        _ = try self.poll(&fds, delay);
+                    } else {
+                        if (self.guard == null and self.clock.read() >= deadline_ns) return error.OutputStalled;
+                        try self.waitOutput(fd);
+                    }
                     continue;
                 },
                 else => return err,
@@ -146,15 +239,15 @@ const PosixTerminal = struct {
         const inspect = self.options.quit_during_output and self.pending_len < self.pending.len;
         var fds = [_]posix.pollfd{
             .{ .fd = fd, .events = posix.POLL.OUT, .revents = 0 },
-            .{ .fd = posix.STDIN_FILENO, .events = posix.POLL.IN, .revents = 0 },
+            .{ .fd = self.inputFd(), .events = posix.POLL.IN, .revents = 0 },
         };
         const buffered_input = self.cursor != self.used or self.parser.retry != null;
         const count: usize = if (inspect) 2 else 1;
-        _ = try posix.poll(fds[0..count], if (inspect and buffered_input) 0 else 32);
+        _ = try self.poll(fds[0..count], if (inspect and buffered_input) 0 else 32);
         if (fds[0].revents & (posix.POLL.HUP | posix.POLL.ERR | posix.POLL.NVAL) != 0) return error.OutputDisconnected;
         if (!inspect or (!buffered_input and fds[1].revents == 0)) return;
         while (self.pending_len < self.pending.len) {
-            const ev = (self.readEvent(0) catch |err| switch (err) {
+            const ev = (self.readEvent(0, null) catch |err| switch (err) {
                 error.EndOfStream, error.PasteInterrupted => {
                     self.cancelled = true;
                     return error.TerminalStopped;
@@ -179,16 +272,25 @@ const PosixTerminal = struct {
         try frameWriter(self).writeAll(stream.getWritten());
     }
 
-    /// Query the current stdout window in columns and rows. Either can be zero
+    /// Query the current drawing area in columns and rows. Either can be zero
     /// on a newly opened pseudo-terminal.
     pub fn size(self: *const Self) !Size {
+        return self.area(try self.window());
+    }
+
+    fn area(self: *const Self, physical: Size) Size {
+        const cap = self.options.inline_rows;
+        return .{ .w = physical.w, .h = if (cap == 0) physical.h else @min(cap, physical.h) };
+    }
+
+    fn window(self: *const Self) !Size {
         if (!self.active) return error.TerminalClosed;
         var ws: posix.winsize = undefined;
         while (true) {
             const rc = if (builtin.os.tag == .linux and !builtin.link_libc)
-                std.os.linux.ioctl(posix.STDOUT_FILENO, posix.T.IOCGWINSZ, @intFromPtr(&ws))
+                std.os.linux.ioctl(self.outputFd(), posix.T.IOCGWINSZ, @intFromPtr(&ws))
             else
-                std.c.ioctl(posix.STDOUT_FILENO, posix.T.IOCGWINSZ, &ws);
+                std.c.ioctl(self.outputFd(), posix.T.IOCGWINSZ, &ws);
             switch (posix.errno(rc)) {
                 .SUCCESS => return .{ .w = ws.col, .h = ws.row },
                 .INTR => continue,
@@ -221,13 +323,20 @@ const PosixTerminal = struct {
         return self.last_input +| (gap * ms);
     }
 
-    /// One event, null on timeout, or error.EndOfStream on disconnect or
+    /// One event, null on timeout (or early standalone resize wakeup
+    /// during a finite wait), or error.EndOfStream on disconnect or
     /// standalone shutdown. In standalone mode error.PasteInterrupted starts
     /// quarantine, error.PasteResumed ends it without committing the paste.
     /// Zero polls without blocking, a negative timeout waits indefinitely.
     /// Sequence deadlines persist across frames so a short frame timeout
     /// cannot split an arrow key into an Escape and printable characters.
     pub fn next(self: *Self, timeout_ms: i32) !?input.Event {
+        return self.nextWithWaker(timeout_ms, null);
+    }
+
+    /// Also return null when the waker becomes ready. No notification is
+    /// consumed. Check waker.take() at the start of the next event batch.
+    pub fn nextWithWaker(self: *Self, timeout_ms: i32, waker: ?*const Waker) !?input.Event {
         if (!self.active) return error.TerminalClosed;
         if (self.stopped()) return error.EndOfStream;
         if (self.pending_pos < self.pending_len) {
@@ -239,10 +348,10 @@ const PosixTerminal = struct {
             }
             return ev;
         }
-        return self.readEvent(timeout_ms);
+        return self.readEvent(timeout_ms, waker);
     }
 
-    fn readEvent(self: *Self, timeout_ms: i32) !?input.Event {
+    fn readEvent(self: *Self, timeout_ms: i32, waker: ?*const Waker) !?input.Event {
         const deadline = if (timeout_ms < 0) forever else self.clock.read() +| (@as(u64, @intCast(timeout_ms)) * ms);
         var polled = false;
         while (true) {
@@ -263,14 +372,23 @@ const PosixTerminal = struct {
                 if (self.parser.drain()) |event| return event;
             }
             if (polled and now >= deadline) return null;
+            if (timeout_ms > 0) {
+                if (self.guard) |*g| if (g.latchResize()) return null;
+            }
             const wake = if (self.guard != null) now +| 100 * ms else forever;
             const delay = pollDelay(now, @min(deadline, escape_deadline, wake));
-            var fds = [_]posix.pollfd{.{ .fd = posix.STDIN_FILENO, .events = posix.POLL.IN, .revents = 0 }};
+            var fds = [_]posix.pollfd{
+                .{ .fd = self.inputFd(), .events = posix.POLL.IN, .revents = 0 },
+                .{ .fd = if (waker) |w| w.handle[0] else -1, .events = posix.POLL.IN, .revents = 0 },
+            };
             polled = true;
-            if (try posix.poll(&fds, delay) == 0) continue;
+            if (try self.poll(fds[0..if (waker != null) @as(usize, 2) else 1], delay) == 0) continue;
+            // When both are ready, give input a turn even during a flood of
+            // notifications. The next bounded batch checks the waker again.
+            if (fds[0].revents == 0 and fds[1].revents != 0) return null;
             // POLLIN and POLLHUP may coexist. Drain readable input first.
             if (fds[0].revents & posix.POLL.IN == 0) return error.EndOfStream;
-            self.used = posix.read(posix.STDIN_FILENO, &self.bytes) catch |err| switch (err) {
+            self.used = posix.read(self.inputFd(), &self.bytes) catch |err| switch (err) {
                 error.WouldBlock => continue,
                 else => return err,
             };
@@ -296,6 +414,31 @@ const PosixTerminal = struct {
     }
 };
 
+pub const Viewport = struct { size: Size, invalidate: bool = false };
+
+/// Standalone SIGWINCH and physical resizes under an inline height cap
+/// invalidate content even when the final logical size has not changed.
+pub fn viewport(tty: *Terminal) !Viewport {
+    if (builtin.os.tag == .windows) return .{ .size = try tty.size() };
+    // Consume before querying size, so a concurrent signal survives until
+    // the next frame instead of hiding a second geometry change.
+    const resized = if (tty.guard) |*g| g.takeResize() else false;
+    if (tty.options.inline_rows == 0) return .{ .size = try tty.size(), .invalidate = resized };
+    const current = try tty.window();
+    const changed = if (tty.last_window) |prev| prev.w != current.w or prev.h != current.h else false;
+    tty.last_window = current;
+    return .{ .size = tty.area(current), .invalidate = changed or resized };
+}
+
+/// Present a cell frame in the active terminal's coordinate system.
+pub fn present(tty: *Terminal, r: *render.Renderer) !render.Stats {
+    if (builtin.os.tag != .windows and tty.options.inline_rows != 0) {
+        if (r.grid.h > tty.options.inline_rows) return error.InvalidFrame;
+        return r.presentInline(frameWriter(tty));
+    }
+    return r.present(frameWriter(tty));
+}
+
 /// Output used by the built-in loops. Raw writer() keeps its original type.
 pub fn frameWriter(tty: *Terminal) if (builtin.os.tag == .windows) std.fs.File.Writer else PosixTerminal.FrameWriter {
     if (builtin.os.tag == .windows) return tty.writer();
@@ -304,7 +447,7 @@ pub fn frameWriter(tty: *Terminal) if (builtin.os.tag == .windows) std.fs.File.W
 
 /// Share one bounded wait for Kitty repair, deletion and VT mode resets.
 pub fn beginCleanup(tty: *Terminal) void {
-    if (builtin.os.tag != .windows and tty.guard != null and tty.cleanup_deadline == null)
+    if (builtin.os.tag != .windows and (tty.guard != null or tty.private_fd != null) and tty.cleanup_deadline == null)
         tty.cleanup_deadline = tty.clock.read() +| 80 * ms;
 }
 
@@ -345,19 +488,35 @@ fn rawMode(saved: posix.termios) posix.termios {
 /// Emit the VT session flags paired by both native backends.
 pub fn writeModes(out: anytype, flags: Options, enable: bool) !void {
     if (enable) {
-        if (flags.alt_screen) try out.writeAll("\x1b[?1049h");
+        if (flags.alt_screen and flags.inline_rows == 0) try out.writeAll("\x1b[?1049h");
         try out.writeAll("\x1b[?25l\x1b[?7l");
         if (flags.paste) try out.writeAll("\x1b[?2004h");
         if (flags.focus) try out.writeAll("\x1b[?1004h");
         if (flags.mouse) try out.writeAll("\x1b[?1006h\x1b[?1002h");
     } else {
         try out.writeAll("\x1b[0m");
+        if (flags.inline_rows != 0) try out.writeAll("\r\x1b[J");
         if (flags.mouse) try out.writeAll("\x1b[?1002l\x1b[?1006l");
         if (flags.focus) try out.writeAll("\x1b[?1004l");
         if (flags.paste) try out.writeAll("\x1b[?2004l");
         try out.writeAll("\x1b[?7h\x1b[?25h");
-        if (flags.alt_screen) try out.writeAll("\x1b[?1049l");
+        if (flags.alt_screen and flags.inline_rows == 0) try out.writeAll("\x1b[?1049l");
     }
+}
+
+test "plain UTF-8 results preserve bytes in files and reject invalid text before writing" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const file = try tmp.dir.createFile("result", .{ .read = true });
+    defer file.close();
+    const draft = "波の音🌊\n";
+    try writeUtf8(file, draft);
+    try writeUtf8(file, "");
+    try std.testing.expectError(error.InvalidUtf8, writeUtf8(file, "bad\xff"));
+    try file.seekTo(0);
+    var bytes: [32]u8 = undefined;
+    const len = try file.readAll(&bytes);
+    try std.testing.expectEqualStrings(draft, bytes[0..len]);
 }
 
 test "poll rounds up, saturates and handles infinite waits" {
@@ -459,4 +618,20 @@ test "a split scalar gets its own grace period from the end of buffered input" {
 
 test {
     _ = windows_backend;
+}
+
+test "inline overrides alternate screen and rejects absolute mouse input before opening" {
+    const t = std.testing;
+    const flags = Options{ .inline_rows = 4, .paste = false };
+    var buf: [96]u8 = undefined;
+    var stream = std.io.fixedBufferStream(&buf);
+    try writeModes(stream.writer(), flags, true);
+    try writeModes(stream.writer(), flags, false);
+    try t.expectEqualStrings("\x1b[?25l\x1b[?7l\x1b[0m\r\x1b[J\x1b[?7h\x1b[?25h", stream.getWritten());
+    if (builtin.os.tag == .windows) {
+        try t.expectError(error.UnsupportedTerminalOptions, Terminal.init(flags));
+    } else {
+        try t.expectError(error.InvalidSize, Terminal.init(.{ .inline_rows = 8193 }));
+        try t.expectError(error.InlineMouseUnsupported, Terminal.init(.{ .inline_rows = 1, .mouse = true }));
+    }
 }

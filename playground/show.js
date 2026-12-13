@@ -1,6 +1,6 @@
-{
+const ui = await loadWasm(() => Tidal.create(80, 24, Uint8Array.from(atob("WASM_BYTES"), c => c.charCodeAt(0))));
+if (ui) {
 const $ = sel => document.querySelector(sel);
-const ui = await Tidal.create(80, 24, Uint8Array.from(atob("WASM_BYTES"), c => c.charCodeAt(0)));
 const canvas = $("canvas"), ctx = canvas.getContext("2d");
 const colors = [
   [0x65ead9, 0x5899fc, 0x9874f1],
@@ -131,7 +131,7 @@ function orbit(ui, w, h, time, amount, [light, mid, dark]) {
   for (let i = 0; i < lines.length; i += 512) ui.batch(lines.slice(i, i + 512));
 }
 
-function monitor(ui, w, h, time, amount, [light, mid, dark]) {
+function bars(ui, w, h, time, amount, [light, mid, dark]) {
   const bg = 0x0b101a, muted = 0x9ba8c3;
   const sites = ["Tokyo", "Osaka", "Seoul", "Taipei", "Paris", "Sydney", "London"];
   const count = Math.min(sites.length, Math.floor((h - 8) / 2));
@@ -172,9 +172,9 @@ function paintScene(ui, settings, time, paused) {
 }
 
 const scenes = [
-  { sketch: signal, title: "Signal Studio", meter: "AMPLITUDE", label: "振幅", desc: "点字で描画した波形" },
-  { sketch: orbit, title: "Orbital Motion", meter: "TILT", label: "軌道の傾き", desc: "回転する惑星と衛星の軌道" },
-  { sketch: monitor, title: "Edge Monitor", meter: "MAX LOAD", label: "最大負荷", desc: "各地域の通信負荷と応答時間のシミュレーション" },
+  { sketch: signal, title: "Signal Studio", meter: "AMPLITUDE", label: ["振幅", "Amplitude"], desc: ["点字で描画した波形", "Waveform drawn with braille cells"] },
+  { sketch: orbit, title: "Orbital Motion", meter: "TILT", label: ["軌道の傾き", "Orbital tilt"], desc: ["回転する惑星と衛星の軌道", "A spinning planet and orbiting satellites"] },
+  { sketch: bars, title: "Progress Bars", meter: "MAX LOAD", label: ["最大負荷", "Maximum load"], desc: ["各地域の通信負荷と応答時間のシミュレーション", "Simulated network load and response times by region"] },
 ];
 let mode = 0, palette = 0, time = 0, prev = 0, stats = 0, animation = 0;
 let customTitle = false, paused = matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -185,7 +185,7 @@ let settings;
 function sample({ title, sketch, colors, speed, amount, meter }) {
   const quote = JSON.stringify(title).replace(/[\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]/gu,
     ch => "\\u" + ch.codePointAt(0).toString(16).padStart(4, "0"));
-  const imports = sketch === monitor ? "runApp, column, row, text, progress" : "runApp";
+  const imports = sketch === bars ? "runApp, column, row, text, progress" : "runApp";
   return [
     'import { ' + imports + ' } from "tidal-kit";',
     '',
@@ -249,7 +249,7 @@ function tick(now) {
 function playback() {
   if (animation) cancelAnimationFrame(animation);
   animation = 0;
-  $("#pause").textContent = paused ? "再生" : "一時停止";
+  updateLabels();
   $("#status").textContent = paused ? "PAUSED" : "LIVE";
   stats = 0;
   draw();
@@ -259,6 +259,14 @@ function playback() {
   }
 }
 
+function updateLabels() {
+  const scene = scenes[mode];
+  $("#pause").textContent = paused ? language("再生", "Play") : language("一時停止", "Pause");
+  canvas.setAttribute("aria-label", language(...scene.desc));
+  $("#amount").textContent = language(...scene.label);
+}
+document.addEventListener("languagechange", updateLabels);
+
 function sync() {
   const first = !settings, scene = scenes[mode];
   if (!customTitle) $("#label").value = "TIDAL  /  " + scene.title;
@@ -267,8 +275,7 @@ function sync() {
     speed: +$("#speed").value, amount: +$("#height").value / 100, meter: scene.meter,
   };
   document.documentElement.style.setProperty("--accent", "#" + hex(settings.colors[0]));
-  canvas.setAttribute("aria-label", scene.desc);
-  $("#amount").textContent = scene.label;
+  updateLabels();
   $("#rate").textContent = settings.speed.toFixed(2) + "×";
   $("#percent").textContent = $("#height").value + "%";
   preview(sample(settings));
@@ -301,16 +308,16 @@ $("#step").onclick = () => {
 $("#copy").onclick = async () => {
   try {
     await navigator.clipboard.writeText($("#code").textContent);
-    $("#copy").textContent = "コピー済み";
+    $("#copy").textContent = language("コピー済み", "Copied");
   } catch {
     const range = document.createRange();
     range.selectNodeContents($("#code"));
     const selection = getSelection();
     selection.removeAllRanges();
     selection.addRange(range);
-    $("#copy").textContent = "選択済み";
+    $("#copy").textContent = language("選択済み", "Selected");
   }
-  setTimeout(() => { $("#copy").textContent = "コピー"; }, 1400);
+  setTimeout(() => { $("#copy").textContent = language("コピー", "Copy"); }, 1400);
 };
 
 function size() {

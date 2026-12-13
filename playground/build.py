@@ -23,7 +23,7 @@ def build():
         raise ValueError('Expected one batch.js import in index.js')
     wasm = b64encode((js / 'tidal.wasm').read_bytes()).decode('ascii')
     demo = read(here / 'show.js').replace('WASM_BYTES', wasm)
-    module = '\n'.join((read(js / 'batch.js'), core, demo))
+    module = '\n'.join((read(js / 'batch.js'), core, read(here / "language.js"), demo))
     if '</script' in module.lower():
         raise ValueError('Unexpected script end tag in bundled sources')
 

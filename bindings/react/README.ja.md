@@ -1,0 +1,146 @@
+# Tidal Kit React
+
+[English](README.md) · 日本語
+
+**2.0.0 は未公開のリリース候補です。** この版は手元の配布ファイルから導入してください。
+
+React 19.2 用のオプションパッケージです。React の state や effect を使って端末画面を組み立てます。React が更新したツリーを Tidal Kit に渡し、Zig 製 Wasm が ANSI 差分を生成します。React を使わないアプリにはこの依存関係は不要です。
+
+## 体験する
+
+ソース一式のルートから実行します。対話可能な端末と Node.js 20 以上が必要です。初回の npm ci は npm レジストリから依存パッケージを取得します。
+
+```sh
+cd bindings/react
+npm ci --ignore-scripts
+npm run demo
+```
+
+デモは仮想的な 100 万件のレコードを開きます。画面に表示する行だけをその場で生成します。上下キーやホイールで移動、行をクリックして選択、Home / End で先頭・末尾、Space で動きの切り替え、q または Ctrl+C で終了します。48 列 × 14 行以上を推奨します。
+
+```sh
+npm run build:example
+node .verify/counter.js
+```
+
+こちらは [counter.tsx](counter.tsx) の例です。音量を模したメーターを左右キーで調整します。システムの音量には触れません。
+
+## 他のアプリに組み込む
+
+本体の peer 範囲は `tidal-kit@^2.0.0` です。手元のソースで配布用ファイルを作る場合は `bindings/react` で次を実行します。
+
+```sh
+npm pack ../js --ignore-scripts
+npm pack --ignore-scripts
+```
+
+生成した 2 つの tgz をアプリ側のディレクトリに置きます。ESM のアプリで次を実行します。
+
+```sh
+npm install --ignore-scripts react@19.2.3 ./tidal-kit-2.0.0.tgz ./tidal-kit-react-2.0.0.tgz
+npm install --ignore-scripts --save-dev typescript@5.9.3 @types/react@19.2.8
+```
+
+package.json の type は module、TypeScript の jsx は react-jsx、module は NodeNext を指定します。以下を .tsx に保存し、TypeScript でコンパイルして Node.js から実行できます。
+
+```tsx
+import { useState } from "react";
+import { App, Box, Button, Row, Text, Spinner, useApp } from "tidal-kit-react";
+
+function Panel() {
+  const [count, setCount] = useState(0);
+  const { stop } = useApp();
+  return (
+    <Box padding={1} gap={1}>
+      <Row gap={1} height={1}>
+        <Spinner variant="wave" fg={0x69e1e5} />
+        <Text gradient={[0x69e1e5, 0xbe94ff]}>TIDAL</Text>
+        <Text>カウント {count}</Text>
+      </Row>
+      <Row height={1} gap={2}>
+        <Button id="add" onActivate={() => setCount(n => n + 1)}>加算</Button>
+        <Button id="exit" onActivate={stop}>閉じる</Button>
+      </Row>
+    </Box>
+  );
+}
+
+await App.render(<Panel />, { mouse: true, focus: true });
+```
+
+## API
+
+| 用途 | 使い方 |
+| --- | --- |
+| 端末を開く | `render(element, options)` または `App.render`。終了まで待てる Promise を返します。 |
+| 配置 | `Box` は枠付きの縦配置、`Column` は縦、`Row` は横。固定寸法、flex、wrap、gap、padding などを指定します。`Spacer` は空きを埋めます。 |
+| 分割と重ね合わせ | `Grid` に columns や minColumnWidth を指定します。`Stack` 内に `Modal` を置くと手前のダイアログにフォーカスを限定できます。 |
+| 単行テキスト | `Text` に文字や数値を渡します。gradient は 2〜256 色の 0xRRGGBB 配列。文字色は fg、背景は bg、装飾は attrs に Attr.bold などを指定します。 |
+| ボタン | `Button` に重複しない id と onActivate を指定します。Tab / Shift+Tab で移動、Enter / Space で確定します。クリックには mouse オプションが必要です。 |
+| 進捗と動き | `Progress` の value は 0〜1 です。`Spinner` は dots、wave、ascii の 3 種、interval はミリ秒です。active が false なら停止します。 |
+| 仮想リスト | `VirtualList` は itemCount、start、rows、renderItem(index) を受け取ります。1 項目は 1 行です。表示位置をアプリ側で管理します。 |
+| 入力 | `useInput(callback, enabled?)` はキー・マウス・フォーカス・貼り付けを区別します。`useKey` はキーだけを受け取ります。選択中のボタンやダイアログが処理したイベントは届きません。 |
+| 画面情報 | `useSize()` が width と height を返します。`useFrame(enabled?)` は time、delta を秒で、focused を真偽値で返します。 |
+| 制御 | `useApp()` で stop と redraw を取得します。 |
+
+自動描画は fps を省略すると useFrame または Spinner の購読中だけ最大 24 fps を目標にします。fps に 0 を設定するとイベント駆動になります。明示できる上限は 240 です。端末からのフォーカス通知を受け取る場合は focus を有効にします。
+
+端末を使う `render` には `signal: controller.signal` を渡せます。`AbortController` の abort で終了を要求し、終了処理が完了するまで render を await します。開始時にすでに中止されていればマウントしません。貼り付け終了通知が欠けたときに、500 ms 以上入力が途切れた後の単独の Ctrl+C で終了するには `interruptPaste: true` を指定します。既定は false です。
+
+## 自作のビューと画像付きセッション
+
+`View` の painter に同期関数 `(ui, bounds) => void` または `draw(ui, bounds)` を持つオブジェクトを渡します。次の例は `SessionView` の上下移動や検索をそのまま使えます。100 列以上でプレビューを併記します。Ctrl+C で終了します。
+
+```tsx
+import { ImageDeck } from "tidal-kit/attachments";
+import { SessionView } from "tidal-kit/session";
+import { App, Column, Text, View } from "tidal-kit-react";
+
+const deck = await ImageDeck.create({ mode: "auto" });
+try {
+  deck.putRGB("1", 2, 1, Uint8Array.of(20, 100, 150, 30, 200, 180));
+  const session = new SessionView(undefined, { deck });
+  session.transcript.push({ text: "Preview ready", image: 1 });
+  await App.render(
+    <Column>
+      <Text>Review</Text>
+      <View id="log" painter={session} />
+    </Column>,
+    { mouse: true, overlay: deck },
+  );
+} finally {
+  await deck.destroy();
+}
+```
+
+- `handle(event)` を持つ painter は既定でフォーカス対象になり、一意の id が必要です。関数の場合は focusable と id を指定して onEvent で入力を受け取れます。onEvent が true を返すと handle や onActivate は呼びません。
+- `bounds` に絶対セル座標の x・y、width・height、focused・disabled、theme・style が入ります。描画前にこの区画を消去します。ui は実画面のため、maxWidth などで自分の範囲に収めてください。コントローラーはレンダー間で保持し、外部データ更新後に `useApp().redraw` で描画を予約します。呼び出し側で購読や画像を解放します。
+- 完全に隠れた部品は Tab やクリックの対象から外れます。無効な部品は背面へのクリックも遮ります。コントロールがある画面で React が変更をコミットすると、次の描画までの入力を消費します。モーダルの開閉直後に続けて届いた Enter が別のボタンを実行することを防ぎます。
+
+## ヘッドレスで確かめる
+
+```tsx
+import { Tidal } from "tidal-kit";
+import { Text, createRoot } from "tidal-kit-react";
+
+const ui = await Tidal.create(60, 12);
+const root = createRoot(ui);
+try {
+  root.render(<Text>こんにちは</Text>);
+  const first = ui.render();
+  root.draw({ time: 1, delta: 0.1 });
+  console.assert(first.length > 0 && ui.render().length === 0);
+} finally {
+  root.unmount();
+  ui.destroy();
+}
+```
+
+独自ループからは `root.dispatch(event)`、`root.draw(frame)`、`ui.render()` の順で呼びます。別の画面サイズを使う場合は ui.resize の後に root.draw を実行します。非同期の state 更新は createRoot の第 2 引数の redraw コールバックで次の描画を予約できます。画面は呼び出し側が所有し、root.unmount 後に ui.destroy が必要です。
+
+## 対応範囲と確認方法
+
+- Node.js 24、React 19.2.3、react-reconciler 0.33.0、TypeScript 5.9.3 で確認しました。React の peer 範囲は 19.2.x に限定しています。
+- React DOM、HTML タグ、入れ子の Text、ブラウザ上での端末セッションには対応していません。グラデーションは Intl.Segmenter で分割するため、複雑な結合文字はフォントや端末により列幅がずれることがあります。
+- マウント時にエラーが起きた場合は例外を親に返します。端末を使っている間は console.log で同じ画面に直接書き込まないでください。
+- ソースディレクトリで `npm test`、`npm run check` を実行します。POSIX では任意で `python3 test-session.py` を使い、実際の疑似端末でキー入力・リサイズ・復帰を確認できます。

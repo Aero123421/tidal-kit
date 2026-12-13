@@ -9,7 +9,15 @@ else
 fi
 test "$(run_zig version)" = 0.14.1 || { echo "Use Zig 0.14.1" >&2; exit 1; }
 for pair in x86_64-linux-gnu:linux-x64 aarch64-linux-gnu:linux-arm64 aarch64-macos:macos-arm64 x86_64-windows:windows-x64; do
-    run_zig build apps native pixels -Doptimize=ReleaseSafe "-Dtarget=${pair%:*}" --prefix "dist/${pair#*:}" -j3 --summary all
+    set -- apps native pixels
+    case "$pair" in
+        *windows*) ;;
+        *) set -- "$@" native-static ;;
+    esac
+    run_zig build "$@" -Doptimize=ReleaseSafe "-Dtarget=${pair%:*}" --prefix "dist/${pair#*:}" -j3 --summary all
+    case "$pair" in
+        *linux*) python3 tools/normalize_archive.py "dist/${pair#*:}/lib/libtidal_static.a" ;;
+    esac
 done
 run_zig build wasm pixels studio-web -Doptimize=ReleaseSafe
 cp zig-out/lib/tidal.wasm zig-out/lib/pixel.wasm bindings/js/
@@ -17,3 +25,4 @@ python3 playground/build.py
 python3 playground/studio.py
 python3 playground/session.py
 python3 tools/zig_package.py
+python3 tools/skill_package.py

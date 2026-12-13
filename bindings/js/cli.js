@@ -16,7 +16,7 @@ const usage = `tidal-kit ${pkg.version}
   tidal bench                           Time in-memory Wasm rendering
   tidal dev [FILE]                      Restart a trusted JS app on file changes
   tidal review [--cells|--kitty|--sixel WxH] [--compare] [--html OUTPUT.html] [--events LOG.jsonl] [IMAGE.png ...]
-  tidal session [--events LOG.jsonl] [--live-images] [--dark|--light] [--clipboard] [--cells|--kitty|--sixel WxH] [IMAGE.png ...]
+  tidal session [--events LOG.jsonl] [--live-images] [--preview-max WxH] [--max-fps N] [--dark|--light] [--clipboard] [--cells|--kitty|--sixel WxH] [IMAGE.png ...]
   tidal demo                            Run the interactive signal lab
   tidal --version`;
 

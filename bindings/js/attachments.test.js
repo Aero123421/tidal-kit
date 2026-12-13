@@ -1,9 +1,11 @@
 import { test } from "node:test";
+import { createHash } from "node:crypto";
 import assert from "node:assert/strict";
 import { ImageDeck } from "tidal-kit/attachments";
 import { PixelSurface } from "tidal-kit/pixels";
 import { Tidal } from "tidal-kit";
 const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAAEUlEQVR4nGPgFlP8z8nJyQAABw0BXVapxQQAAAAASUVORK5CYII=", "base64");
+const sha256 = createHash("sha256").update(png).digest("hex");
 async function deck(t, options) {
   const d = await ImageDeck.create(options);
   t.after(() => d.destroy());
@@ -143,9 +145,7 @@ test("an in-flight cache hit survives eviction without dropping the queued image
 });
 
 test("a pinned PNG must match before decode, cache reuse or replacement", async t => {
-  const {createHash} = await import("node:crypto");
   const d = await deck(t,{mode:"cells"});
-  const sha256 = createHash("sha256").update(png).digest("hex");
   const wrong = "0".repeat(64), mismatch = {code:"PNG_DIGEST_MISMATCH"};
   await assert.rejects(d.loadPNG("a",png,{sha256:"bad"}),TypeError);
   await assert.rejects(d.loadPNG("a",png,{sha256:wrong}),mismatch);
@@ -160,4 +160,76 @@ test("a pinned PNG must match before decode, cache reuse or replacement", async 
   assert.equal(d.stats.decoded,1);
   d.putRGB("a",1,1,Uint8Array.of(0,0,0));
   assert.equal(d.digest("a"),undefined);
+});
+
+test("pinned captures reuse verified pixels across IDs with separate ownership and accounting", async t => {
+  const d = await deck(t, {mode:"cells", maxBytes:12});
+  const ui = await Tidal.create(4,2);
+  t.after(() => ui.destroy());
+  await d.loadPNG("first", png);
+  d.draw(ui, "first");
+  assert.ok(ui.render().length);
+
+  const input = Buffer.from(png);
+  const copy = d.loadPNG("second", input, {sha256:sha256.toUpperCase()});
+  input.fill(0);
+  assert.ok(await copy);
+  assert.equal(d.digest("second"), sha256);
+  assert.equal(d.stats.cachedBytes, 12);
+  assert.equal(d.stats.decoded, 1);
+  assert.equal(d.stats.reused, 1);
+
+  // Overwrite the original's storage before drawing the copy for the first time.
+  d.putRGB("first", 2, 1, new Uint8Array(6));
+  assert.ok(d.draw(ui, "second"));
+  assert.equal(ui.render().length, 0);
+  assert.deepEqual(d.ids, ["second", "first"]);
+  await assert.rejects(d.loadPNG("first", input, {sha256}), {code:"PNG_DIGEST_MISMATCH"});
+  assert.equal(d.digest("first"), undefined);
+  assert.equal(d.stats.reused, 1);
+  assert.ok(await d.loadPNG("first", png, {sha256}));
+  assert.equal(d.digest("first"), sha256);
+  assert.ok(await d.loadPNG("third", png, {sha256}));
+  assert.deepEqual(d.ids, ["first", "third"]);
+  assert.equal(d.stats.evictions, 1);
+  assert.equal(d.stats.cachedBytes, 12);
+  assert.equal(d.stats.decoded, 1);
+  assert.equal(d.stats.reused, 3);
+});
+
+test("evicting a pinned source decodes the owned input before the next queued capture", async t => {
+  const d = await deck(t, {mode:"cells", maxEntries:1});
+  await d.loadPNG("first", png, {sha256});
+  const input = Buffer.from(png);
+  const active = d.loadPNG("second", input, {sha256});
+  const queued = d.loadPNG("third", input, {sha256});
+  input.fill(0);
+  d.putRGB("replacement", 2, 1, new Uint8Array(6));
+  assert.deepEqual(d.ids, ["replacement"]);
+  assert.deepEqual(await Promise.all([active, queued]), [true, true]);
+  assert.deepEqual(d.ids, ["third"]);
+  assert.equal(d.digest("third"), sha256);
+  assert.equal(d.stats.decoded, 2);
+  assert.equal(d.stats.reused, 1);
+  assert.equal(d.stats.evictions, 3);
+  assert.equal(d.stats.pending, 0);
+});
+
+test("pinned copies honor cancellation and latest-only waiting slots", async t => {
+  const d = await deck(t, {mode:"cells"});
+  await d.loadPNG("source", png);
+  const active = d.loadPNG("active", png, {sha256});
+  const waiting = d.loadPNG("waiting", png, {sha256});
+  const latest = d.loadPNG("latest", png, {sha256});
+  d.putRGB("active", 1, 1, new Uint8Array(3));
+  assert.deepEqual(await Promise.all([active, waiting, latest]), [false, false, true]);
+  assert.deepEqual(d.ids, ["source", "active", "latest"]);
+  assert.equal(d.info("active").bytes, 3);
+  assert.equal(d.stats.superseded, 2);
+  assert.equal(d.stats.reused, 1);
+  const removed = d.loadPNG("latest", png, {sha256});
+  d.remove("latest");
+  assert.equal(await removed, false);
+  assert.equal(d.digest("latest"), undefined);
+  assert.equal(d.stats.reused, 1);
 });

@@ -22,7 +22,10 @@ export interface ImageDeckOptions {
 }
 export interface ImageStats {
   entries: number; cachedBytes: number; pending: number; evictions: number;
-  superseded: number; decoded: number; reused?: number; sent: number; bytes: number;
+  superseded: number; decoded: number;
+  /** Verified PNG loads served from a retained thumbnail, including pinned copies across IDs. */
+  reused?: number;
+  sent: number; bytes: number;
 }
 export interface ImageFrame { sent: number; deleted: number; bytes: number; compressed: number }
 /** Node 20+. Pass as runApp({overlay: deck, ...}) and destroy in finally. */
@@ -32,10 +35,15 @@ export declare class ImageDeck implements Overlay {
   readonly mode: Exclude<ImageMode, "auto">;
   readonly ids: string[];
   readonly stats: ImageStats & { reused: number };
-  /** SHA-256 of the last PNG decoded for this id. Undefined for RGB input and evictions. */
+  /** SHA-256 of the PNG registered for this id. Undefined for RGB input and evictions. */
   digest(id: string): string | undefined;
   info(id: string): {width: number; height: number; bytes: number} | undefined;
-  /** Await sequentially for every image. New submissions replace the waiting slot. */
+  /**
+   * Await sequentially for every image. New submissions replace the waiting slot.
+   * With sha256, the worker verifies the input before reusing a matching thumbnail
+   * from any retained ID. Each ID counts separately against maxBytes and maxEntries.
+   * Without sha256, reuse is limited to the same ID.
+   */
   loadPNG(id: string, bytes: Uint8Array, options?: {sha256?: string}): Promise<boolean>;
   putRGB(id: string, width: number, height: number, bytes: Uint8Array | Uint8ClampedArray): void;
   remove(id: string): boolean;

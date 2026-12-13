@@ -6,6 +6,19 @@ import { Tidal, runApp } from "tidal-kit";
 import { ImageDeck } from "tidal-kit/attachments";
 import { PixelSurface } from "tidal-kit/pixels";
 
+// A clipped measurement can turn 390 × 790 into a misleading 390 × 7.
+// Keep the image number when the filename won't fit, including wide names.
+export function pairCaption(ui, cols, active, number, name, measure) {
+  const prefix = (active ? "▸ " : "  ") + number;
+  const full = prefix + "  " + name + "   " + measure;
+  if (ui.measure(full) <= cols) return full;
+  const compact = measure.replace(" × ", "×");
+  const short = prefix + " " + name + " " + compact;
+  if (ui.measure(short) <= cols) return short;
+  const stem = prefix + " " + name.replace(/\.png$/i, "") + " " + compact;
+  return ui.measure(stem) <= cols ? stem : prefix + " " + compact;
+}
+
 export async function start(argv = process.argv.slice(2)) {
   const paths = [];
   let events, html, cell, snapshot = false, compare = false, mode = "auto";
@@ -113,8 +126,9 @@ export async function start(argv = process.argv.slice(2)) {
     }
     const pair = compare && !zoom && names.length >= 2 && w >= 72;
     const sidebar = w >= (pair ? 128 : 76) && !zoom ? Math.min(38, Math.floor(w / 3)) : 0;
-    label(2, 1, "Tidal   /   Review", 19, ink, paper, 1);
-    label(23, 1, names[selected], w - 38, accent, paper, 1);
+    const nameX = w < 52 ? 10 : 23;
+    label(2, 1, w < 52 ? "Review" : "Tidal   /   Review", nameX - 2, ink, paper, 1);
+    label(nameX, 1, names[selected], w - nameX - 15, accent, paper, 1);
     label(w - 12, 1, followLatest ? "Following" : "Pinned", 10, muted);
     const refreshing = i => loading === i || refresh.has(i);
     const pending = i => refreshing(i) && !deck.info(String(i));
@@ -124,7 +138,10 @@ export async function start(argv = process.argv.slice(2)) {
       (deck.mode === "mono" ? "Mono preview" : "Cell preview");
     const hintMode = ["cells", "mono"].includes(deck.mode) && paths.length && w >= 80 ? "   /   Original PNG via --html review.html" : "";
     const reloading = refreshing(selected) && !pending(selected);
-    label(2, 2, reloading ? "Reloading · Previous preview" : modeLabel + src + hintMode, w - 4, reloading ? accent : muted);
+    const details = modeLabel + src;
+    const summary = details.length + hintMode.length <= w - 4 ? details + hintMode
+      : details.length <= w - 4 ? details : deck.mode + src;
+    label(2, 2, reloading ? "Reloading · Previous preview" : summary, w - 4, reloading ? accent : muted);
     ui.fill(0, 3, w, 1, "─", { fg: 0xb8bab6, bg: paper });
     if (sidebar) {
       const n = Math.min(names.length, Math.max(2, Math.floor((h - 10) * 0.45)));
@@ -157,9 +174,10 @@ export async function start(argv = process.argv.slice(2)) {
       const dims = size ? size.width + " × " + size.height : "—";
       const measure = size && deck.mode !== "kitty"
         ? cols + " × " + rect.rows + " cells" : dims;
-      const text = size && refreshing(i) ? "Reloading · Previous preview"
-        : pair ? (i === selected ? "▸ " : "  ") + (i + 1) + "  " + names[i] + "   " + measure
-        : measure + "   /   " + deck.mode + "   /   " + (i + 1) + " of " + names.length;
+      const single = measure + "   /   " + deck.mode + "   /   " + (i + 1) + " of " + names.length;
+      const text = size && refreshing(i) ? (cols < 28 ? "Reloading…" : "Reloading · Previous preview")
+        : pair ? pairCaption(ui, cols, i === selected, i + 1, names[i], measure)
+        : single.length <= cols ? single : measure + " / " + deck.mode + " / " + (i + 1) + "/" + names.length;
       label(left, h - 3, text, cols, pair && selected === i ? accent : muted);
     }
     if (pair) {
@@ -179,8 +197,11 @@ export async function start(argv = process.argv.slice(2)) {
       }
     } else pane(selected, x, width);
     ui.fill(0, h - 1, w, 1, " ", { bg: ink });
-    const hint = w < 74 ? "Q quit   ← → image   Z zoom   F follow" :
-      "Q quit   ← → image   Z zoom   " + (names.length > 1 ? "C compare   " : "") + "F follow   R reload   ↑ ↓ history";
+    const hints = ["Q quit", "← → image", "Z zoom"];
+    if (names.length > 1 && w >= 72) hints.push("C compare");
+    hints.push("F follow", "R reload", "↑ ↓ history");
+    while (hints.join("   ").length > w - 2) hints.pop();
+    const hint = hints.join("   ");
     label(1, h - 1, hint, w - 2, paper, ink);
   }
 

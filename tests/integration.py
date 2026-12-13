@@ -11,7 +11,7 @@ import tempfile
 import time
 import unittest
 
-if sys.platform == "linux":
+if sys.platform in ("linux", "darwin"):
     import fcntl
     import pty
     import struct
@@ -27,9 +27,7 @@ def paste(text):
     return b"\033[200~" + text.encode() + b"\033[201~"
 
 
-@unittest.skipUnless(sys.platform == "linux" and platform.machine() == "x86_64",
-                     "requires the Linux x86-64 release")
-class ReleaseTests(unittest.TestCase):
+class TerminalTest(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory(prefix="tidal integration ")
         self.addCleanup(tmp.cleanup)
@@ -119,6 +117,26 @@ class ReleaseTests(unittest.TestCase):
                     n = int(value or 0)
                     self.assertFalse(30 <= n <= 49 or 90 <= n <= 107, codes)
 
+
+@unittest.skipUnless(sys.platform == "linux" and platform.machine() == "x86_64",
+                     "requires the Linux x86-64 release")
+class ReleaseTests(TerminalTest):
+    def test_missing_execute_permission(self):
+        # Some ZIP extractors silently drop the execute bit. Run from a path
+        # with spaces and make sure the user gets the correct remedy.
+        script = self.cwd / "demo.sh"
+        script.write_bytes((ROOT / "demo.sh").read_bytes())
+        binary = self.cwd / "dist/linux-x64/bin/projects"
+        binary.parent.mkdir(parents=True)
+        binary.write_text("example", encoding="utf-8")
+        binary.chmod(0o600)
+        result = subprocess.run(["sh", script, "projects"], cwd=ROOT, capture_output=True, timeout=TIMEOUT)
+        self.assertEqual(result.returncode, 126)
+        self.assertEqual(result.stdout, b"")
+        self.assertIn(b"unzip", result.stderr)
+        self.assertIn(os.fsencode(binary), result.stderr)
+        self.assertFalse(os.access(binary, os.X_OK))
+
     def test_demo(self):
         self.start("demo", "Swell", "54 × 17", color=True)
         # In RGB mode each frame ends with a single standalone SGR reset.
@@ -143,40 +161,33 @@ class ReleaseTests(unittest.TestCase):
         self.command(b"\r1", "Twilight lake")
         self.finish()
 
-    def test_monitor(self):
-        self.start("monitor", "CPU busy", "42 × 14")
-        # At this width the core list is only present in the expanded view.
-        self.resize(60, 18)
-        self.expect("tab view  ↑↓ page")
-        self.command(b" ", "HOLD")
-        self.command(b"\t", "Logical CPUs")
-        self.command(b"+", "0.5s")
-        self.command(b"\t", "RAM used")
-        self.command(b" ", "LIVE")
-        self.finish()
+    def test_projects(self):
+        self.start("projects", "Project review", "Resize to 30×14")
+        self.command(paste("日本"), "日本語ガイド")
+        self.expect("Editing  60%")
+        self.command(b"\r", "Update project")
+        self.resize(24, 6)
+        self.expect("Resize to 30×14")
+        self.resize(31, 16)
+        self.expect("Update project")
+        self.command(b"\t\r", "Editing  60%")
+        self.command(b"\r", "Update project")
+        self.command(b"\r", "Complete  100%")
+        self.finish(b"Q")
 
-    def test_momus(self):
-        log = self.cwd / "agents stream.jsonl"
-        log.write_bytes(b'{"agent":"Planner","state":"running","text":"Opening"}\n')
-        self.start("momus", "Opening", "44 × 14", log.name)
-        # Leave the first UTF-8 code point incomplete for one real poll.
-        event = '{"agent":"Planner","state":"done","text":"\\n完成"}\n'.encode()
-        split = event.index("完".encode()) + 1
-        with log.open("ab", buffering=0) as stream:
-            stream.write(event[:split])
-            self.expect("B pending")
-            stream.write(event[split:])
-            self.expect("完成")
-            stream.write(b'{"agent":"Reviewer","text":"Checked","tokens":738}\n')
-            self.expect("Reviewer")
-        # Hide the overview's timeline so only a successful T can show it.
-        self.resize(90, 18)
-        self.expect("tab agent   ↑↓ scroll")
-        self.command(b"\t", "738 tokens")
-        self.command(b"m", "Source")
-        self.command(b"t", "FOLLOW")
-        self.command(b"m", "Markdown")
-        self.finish()
+    def test_logs(self):
+        self.start("logs", "LOGS", "LOGS")
+        self.command(paste("テスト"), "テスト.log")
+        self.expect("期待した値")
+        self.finish(b"\r")
+        self.expect("file=3 lines=2 error_lines=1 warn_lines=0 first_error=2")
+
+    def test_logs_pipe(self):
+        log = self.cwd / "job.log"
+        log.write_bytes(b"WARNING\r\n\x1b[31merror private text\r\n")
+        output = subprocess.check_output([BIN / "logs", log, self.cwd / "absent"], timeout=TIMEOUT)
+        self.assertEqual(output, b"file=1 lines=2 error_lines=1 warn_lines=1 first_error=2\n"
+                                 b"file=2 failure=FileNotFound\n")
 
     def test_editor(self):
         path = self.cwd / "下書き draft.txt"

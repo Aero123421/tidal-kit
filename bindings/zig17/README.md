@@ -1,0 +1,264 @@
+# Tidal Kit for Zig 0.17.1
+
+Use the packaged SDK for your target to build an app with Zig 0.17.1 alone.
+The build translates `include/tidal.h` in Zig's cache and links
+`lib/libtidal_static.a`. The executable needs the system C runtime.
+It needs no Tidal shared library or Zig compiler at runtime.
+
+This adapter covers native ABI 1. It provides a Zig event loop, canvas,
+searchable picker, multiline editor, virtual list, headless app tests and
+raw access to the C API. The full source framework, including its Zig-only
+widgets and templates, still uses Zig 0.14.1. Run the commands below
+from this binding or your own app directory. The root build targets the
+source framework.
+
+## Run the example
+
+Run these commands from the extracted release with Zig 0.17.1 on PATH.
+
+```sh
+cd bindings/zig17
+zig build test
+zig build run
+```
+
+Press **+** to increment and **q** to quit. The tests run without a terminal.
+For a standalone project, copy this directory, edit [main.zig](main.zig)
+and run `zig build -Dsdk=/absolute/path/to/dist/linux-x64` on Linux x86-64.
+The examples in `zig-out/bin/` are `counter`, `projects`, `compose` and `jobs`.
+In a copied project, pass `-Dsdk` to **every** build command, including tests
+and individual examples. Place it before `--` so the build receives the path.
+
+```sh
+zig build test -Dsdk=/absolute/path/to/dist/linux-x64
+zig build projects -Dsdk=/absolute/path/to/dist/linux-x64 -- --snapshot
+```
+
+## Select a target SDK
+
+The default is the build host. Set `-Dtarget` to cross-compile. The build
+selects the matching directory in the extracted release. The header and
+archive must be from the same release and match the target.
+
+| Target | SDK directory | Verification |
+| --- | --- | --- |
+| `x86_64-linux-gnu` | `dist/linux-x64` | Native Linux tests and terminal sessions |
+| `aarch64-linux-gnu` | `dist/linux-arm64` | Linked on Linux x86-64, executed under QEMU |
+| `aarch64-macos` | `dist/macos-arm64` | Cross-linked ARM64 Mach-O executables only |
+
+From `bindings/zig17`, build all four examples into separate directories.
+
+```sh
+zig build -Dtarget=aarch64-linux-gnu -Doptimize=ReleaseSmall --prefix zig-out/linux-arm64
+zig build -Dtarget=aarch64-macos -Doptimize=ReleaseSmall --prefix zig-out/macos-arm64
+```
+
+Use `zig build test` and `zig build run` on a compatible host. The
+[detached SDK tests](../../tests/zig17.py) on Linux x86-64 cross-link
+each ARM64 SDK when its static archive is present. To exercise the Linux
+ARM64 binaries as well, set `QEMU_AARCH64` to the path to `qemu-aarch64`
+and `QEMU_LD_PREFIX` to a sysroot containing `lib/ld-linux-aarch64.so.1`.
+The macOS check inspects executable headers without running the binaries.
+
+## Search projects and pipe a choice
+
+[Projects](projects.zig) filters UTF-8 labels with the native picker. From
+`bindings/zig17`, run any of the following commands with the packaged SDK.
+
+```sh
+zig build projects -- --snapshot
+zig build projects
+zig build projects -- --inline
+zig build
+./zig-out/bin/projects > chosen-project.txt
+```
+
+The snapshot prints a 60×8 grid without opening a terminal. Interactive
+sessions require a foreground controlling terminal. Type or paste a filter,
+move with the arrow keys and press Enter. The app restores the terminal,
+then writes the original label and a newline to stdout. Esc or Ctrl+C
+cancels with empty stdout. The full-screen example enables the mouse.
+The inline example reserves up to eight rows below the prompt.
+
+- Set `.controlling_tty = true` in `t.App.run` to use `/dev/tty` and leave
+  stdin and stdout free. Combine this with `.inline_rows = 1` through
+  `8192` for an inline session. Zero selects the alternate screen.
+  Inline mode requires `.mouse = false`. Invalid combinations return
+  `error.InvalidOptions` before opening the terminal.
+- `try t.Picker.init(allocator, labels)` uses the allocator for temporary
+  packing. The native handle owns a copy of up to 131,072 UTF-8 labels
+  without embedded NUL, totaling at most 16 MiB including a separator per
+  label. Defer `picker.deinit()` once. Keep the original records for lookup.
+- Route all focused events to `try picker.update(event)`, including paste
+  boundaries. Redraw on `.changed` and `.rejected`. The query holds 1,024
+  bytes. A rejected paste blocks Enter until an edit, navigation or reset.
+  `.chosen` carries the original zero-based index. Handle `.cancelled`
+  separately from `.ignored`. Use `count()` and `selected()` for previews.
+  The last `draw` determines mouse hit testing. Pass `null` for the default
+  theme. For other native widgets, `event.words()` encodes the six
+  little-endian words expected by the SDK.
+
+## Edit a multiline draft
+
+[Compose](compose.zig) starts with an empty draft and uses the controlling
+terminal for all interaction. Try it in a foreground shell.
+
+```sh
+zig build compose -- --snapshot
+zig build compose
+zig build
+./zig-out/bin/compose | wc -c
+```
+
+The snapshot draws a sample draft into a 60×8 grid. In the interactive app,
+type or paste text, press Enter for a new line and use Ctrl+Z or Ctrl+Y for
+undo or redo. Ctrl+S closes the session and writes the exact document to
+stdout without adding a newline. Esc or Ctrl+C cancels with empty stdout.
+The pipeline counts the saved UTF-8 bytes. The example limits drafts to
+64 KiB. After rejection, edit or move the caret before saving again.
+
+To embed the editor in another model, follow these steps.
+
+1. Create `const draft = try t.TextArea.init(initial, max_bytes);` and
+   defer `draft.deinit();` once. The handle copies plain UTF-8 and accepts
+   tabs, LF and CRLF. The capacity is 1 to 1,048,576 bytes. Copies of the
+   Zig value borrow the same handle. Use one thread.
+2. Send events to `try draft.update(event)` in order, including focus
+   changes, paste boundaries and every paste byte. Match host shortcuts
+   only on key events. A complete bracketed paste is one undoable edit.
+   Redraw on `.edited`, `.moved` or `.rejected`. Rejection leaves the
+   document intact. Native failures and malformed events return errors.
+   The app loop handles Ctrl+C before calling the model.
+3. Clear the canvas and call `try draft.draw(canvas, area, focused, null)`
+   with an absolute `t.c.tidal_rect` and the default theme. A focused,
+   visible caret positions the hidden full-screen terminal cursor for input
+   methods. The terminal and input method handle composition. Mouse hits
+   use the last draw. Drawing unfocused cancels a partial paste.
+4. Read `try draft.state()` for the zero-based `row`, display-cell `column`,
+   `line_count` and half-open UTF-8 byte offsets `selection.start` and
+   `selection.end`. To save, allocate `try draft.textLen()` bytes and call
+   `try draft.text(buf)`. The result borrows your buffer. A short buffer
+   stays untouched and returns `error.BufferTooSmall`.
+
+Use `try draft.insert(value)` to replace a selection and `try draft.set(value)`
+to load a new document at its end with empty history. Programmatic
+`try draft.undo()` and `try draft.redo()` return whether the document changed.
+
+## Browse a large collection
+
+[Jobs](jobs.zig) generates labels for visible records in a 100,000-item queue.
+Run `zig build jobs` or pipe `./zig-out/bin/jobs` to another program. Press
+End and Enter to emit `#100000` followed by a newline. Esc cancels.
+
+- Initialize `var list = t.VirtualList.init(count);`. The list owns no
+  records and allocates no storage per item. `list.selected()` returns a
+  zero-based index or `null`. Use `list.setLen(count)` after a resize or
+  reorder of the collection, then `list.select(index)` to restore by ID.
+- Clear the canvas and call `try list.draw(canvas, area, context, paint)`.
+  The callback `paint(context, row, index, selected) !void` receives a
+  borrowed `t.VirtualList.Row` for each visible index. Use
+  `try row.text(label, style)` to paint within the clipped width. Keep the
+  list and canvas size stable during the callback. A paint error stops
+  drawing and disables mouse hits until a successful draw.
+- `list.update(event)` returns true on movement. Route unmodified Up/Down,
+  Page Up/Down, Home/End, wheel and left clicks to the focused list. Your
+  model handles activation. `list.visible()` returns the current half-open
+  range for the last viewport. Clicks use the records actually drawn, even
+  if keyboard input has already moved the selection.
+
+## Test an app without a terminal
+
+See the executable tests in [projects.zig](projects.zig),
+[compose.zig](compose.zig) and [jobs.zig](jobs.zig). Initialize
+`var screen = try t.TestScreen(Model).init(&model, 60, 8);` and defer
+`screen.deinit();`. The screen borrows the model and owns the canvas and
+parser. Use one thread and keep the model alive for the entire test.
+
+1. Call `try screen.step()` to draw the initial frame. The result is
+   true when a draw ran, even when the ANSI diff was empty.
+2. Call `try screen.feed(bytes)` to decode input, including partial UTF-8
+   or escape sequences. Use `try screen.timeout()` to resolve a lone Esc.
+   To bypass decoding, dispatch a normalized event or an explicit
+   `try screen.dispatch(.tick)`. The screen uses no clock or automatic ticks.
+3. Call `try screen.resize(w, h)` as needed, then `try screen.step()` for
+   at most one pending draw. Inspect `try screen.snapshot(&buf)` and
+   `screen.finished`. Ctrl+C ends the test before app dispatch. The
+   screen stops on quit and on callback errors.
+
+Headless tests exercise the model, parser and native canvas. Terminal mode
+changes, stream redirection and restoration require a real terminal or PTY.
+
+## Add the module to an app
+
+For an empty project, run `zig init --minimal`. Copy this binding directory
+to `vendor/tidal` and the two files from the matching SDK directory to
+`vendor/sdk/include/tidal.h` and `vendor/sdk/lib/libtidal_static.a`.
+Keep the release's LICENSE and NOTICE with redistributed copies.
+
+Add this field inside the top-level object in `build.zig.zon`. If a
+dependencies object already exists, add only the tidal entry.
+
+```zig
+.dependencies = .{ .tidal = .{ .path = "vendor/tidal" } },
+```
+
+Use this `build.zig` or add the dependency and import to an existing module.
+
+```zig
+const std = @import("std");
+
+pub fn build(b: *std.Build) void {
+    const target = b.standardTargetOptions(.{});
+    const optimize = b.standardOptimizeOption(.{});
+    const tidal = b.dependency("tidal", .{
+        .target = target,
+        .optimize = optimize,
+        .sdk = b.path("vendor/sdk"),
+    }).module("tidal");
+    const app = b.createModule(.{
+        .root_source_file = b.path("main.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+    app.addImport("tidal", tidal);
+    b.installArtifact(b.addExecutable(.{ .name = "hello", .root_module = app }));
+}
+```
+
+This `main.zig` draws offscreen and checks the exact UTF-8 result. Run
+`zig build` and then `./zig-out/bin/hello`. A successful check exits silently.
+
+```zig
+const t = @import("tidal");
+
+pub fn main() !void {
+    const canvas = try t.Canvas.init(6, 1);
+    defer canvas.deinit();
+    _ = try canvas.text(0, 0, "海 OK", .{ .fg = 0x80ffff });
+    var buf: [7]u8 = undefined;
+    try @import("std").testing.expectEqualStrings("海 OK ", try canvas.snapshot(&buf));
+}
+```
+
+## Draw and handle events
+
+See [the counter](main.zig) for a complete model and [the adapter](tidal.zig)
+for the public types. Replace the offscreen example with the counter to run
+a terminal app through the same dependency.
+
+- `try t.App.run(.{}, &model)` owns stdin and stdout until quit, Ctrl+C,
+  EOF or an error. It resizes and presents frames and closes the session
+  before returning. Use a real terminal. Options include `.mouse = true`
+  and `.tick_ms = 100` for periodic updates while focused.
+- Implement public `update(self: *Model, input: t.App.Input) !t.App.Action`
+  and `draw(self: Model, canvas: t.Canvas) !void`. Handle `.tick` or
+  `.event` and return `.keep`, `.redraw` or `.quit`. Use `event.plainChar()`
+  for shortcuts so pasted bytes cannot trigger them.
+- Draw a complete frame. The canvas in `draw` is borrowed for the callback.
+  Use zero-based cell coordinates and RGB colors. `text` accepts a UTF-8
+  line up to 1 MiB and returns the cell count. For C widgets, pass
+  `canvas.ctx` to functions such as `t.c.tidal_button` from `tidal.h`.
+- For offscreen use, own a canvas with `init` and `deinit` on one thread.
+  `snapshot` writes plain UTF-8 into caller storage, preserving spaces and
+  separating rows with LF. Allow extra bytes for multibyte characters.
+  `render` returns a borrowed ANSI diff. Call `invalidate` after dropped output.

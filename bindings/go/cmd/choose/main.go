@@ -1,0 +1,63 @@
+// Pipe UTF-8 lines in, search on /dev/tty, print one selected line.
+package main
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/Aero123421/tidal-kit/bindings/go/v2"
+)
+
+func choose() error {
+	const maxBytes = 256 * 1024
+	info, err := os.Stdin.Stat()
+	if err != nil {
+		return err
+	}
+	if info.Mode()&os.ModeCharDevice != 0 {
+		return errors.New("pipe or redirect UTF-8 lines into choose")
+	}
+	data, err := io.ReadAll(io.LimitReader(os.Stdin, maxBytes+1))
+	if err != nil {
+		return err
+	}
+	if len(data) == 0 || len(data) > maxBytes || !utf8.Valid(data) {
+		return errors.New("expected 1 byte to 256 KiB of UTF-8 input")
+	}
+
+	var labels []string
+	for input := string(data); input != ""; {
+		if len(labels) == 4096 {
+			return errors.New("too many labels (maximum 4096)")
+		}
+		label, rest, newline := strings.Cut(input, "\n")
+		if newline {
+			label = strings.TrimSuffix(label, "\r")
+		}
+		// Keep stdout safe to print, even if it goes directly to a terminal.
+		if label == "" || len(label) > 4096 || strings.IndexFunc(label, unicode.IsControl) >= 0 {
+			return errors.New("expected 1–4096 bytes per label without control characters")
+		}
+		labels = append(labels, label)
+		input = rest
+	}
+
+	term := tidal.TerminalOptions{ControllingTTY: true, InlineRows: 6}
+	i, ok, err := tidal.PickWithOptions(labels, term)
+	if err == nil && ok {
+		_, err = fmt.Println(labels[i])
+	}
+	return err
+}
+
+func main() {
+	if err := choose(); err != nil {
+		fmt.Fprintln(os.Stderr, "choose:", err)
+		os.Exit(1)
+	}
+}

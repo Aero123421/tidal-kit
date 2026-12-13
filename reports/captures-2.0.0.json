@@ -1,0 +1,56 @@
+{
+  "version": "2.0.0",
+  "sha256": {
+    "bench/captures.mjs": "0c5a7fdbf0922df93b24388e846a43b5e23cfdcaa38596fbc7213d35233aabfb",
+    "bindings/js/attachments.js": "5862db72ebb38e10acbe44a1851eacd7bed63e590d45cdf120b0948f1674ec39",
+    "bindings/js/captures.js": "04797f248ddf5f819cb1ff95fc629f59844d4fe5a323566270c1a97396cf26b3",
+    "bindings/js/image-worker.js": "e696adfecc3e9be59972a2eb98d7543cf2abab67f4552d643710da443e00fdab",
+    "bindings/js/index.js": "4a7342d708d5a3dc34302dc0e8d0bba877c7271147735af17187b232c18d7ee9",
+    "bindings/js/tidal.wasm": "eeb2d0eaad40e1c5d26bfb600a2fba90d1832a267679366f925e2f68aebf4297",
+    "bindings/js/pixel.wasm": "d7637012fe8115d39c147a995daf5dc835b01662cf9a8a47e599662021a5263a"
+  },
+  "node": "v24.22.3",
+  "platform": "linux",
+  "arch": "x64",
+  "options": {
+    "mode": "cells",
+    "maxEntries": 3,
+    "maxBytes": 1048576,
+    "maxWidth": 400,
+    "maxHeight": 260
+  },
+  "notes": "Time covers CaptureStore.loadPNG only. Both modes use fresh keys and the same two files. Counts include the two warmups. Rendering and disk I/O are outside the timing.",
+  "fixtures": [
+    {
+      "name": "desktop",
+      "sha256": "d2c543222a16af4c8132ce573e60dfe24b441dff91e53c2f63087913f03572aa",
+      "length": 668657,
+      "ansi": "92bd3bc572c431857953747067e3fe8177daaed79c2f2f2312d5e402df3badfd"
+    },
+    {
+      "name": "mobile",
+      "sha256": "cc9af04a25a7f9bb9e3ab470b3b8006aa2d064a6be79c2927454fcd640514cf7",
+      "length": 189290,
+      "ansi": "75bd70c4ca132a13db08ef2ac7aee20f44afcf9a9dc9c3530b623bdf44dd7098"
+    }
+  ],
+  "rounds": 60,
+  "unpinned": {
+    "decoded": 62,
+    "reused": 0,
+    "evictions": 59,
+    "entries": 3,
+    "cachedBytes": 506880,
+    "medianMs": 33.847,
+    "p95Ms": 73.9037
+  },
+  "pinned": {
+    "decoded": 2,
+    "reused": 60,
+    "evictions": 59,
+    "entries": 3,
+    "cachedBytes": 506880,
+    "medianMs": 1.3338,
+    "p95Ms": 6.1044
+  }
+}

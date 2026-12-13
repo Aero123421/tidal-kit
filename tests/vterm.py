@@ -1,0 +1,238 @@
+"""Optional Linux screen checks for Projects and Compose. See docs/VTERM.md."""
+import argparse
+from contextlib import ExitStack
+import ctypes as c
+import ctypes.util
+import difflib
+import fcntl
+import os
+from pathlib import Path
+import select
+import struct
+import subprocess
+import termios
+import time
+import unicodedata
+
+ROOT = Path(__file__).resolve().parents[1]
+SIZES = [(1, 1), (24, 5), (30, 14), (31, 16), (59, 17), (60, 17), (84, 20), (120, 36)]
+DRAFT = "Release notes\n日本語のガイド"
+TIMEOUT = 5
+
+
+class Position(c.Structure):
+    _fields_ = [("row", c.c_int), ("col", c.c_int)]
+
+
+class Rect(c.Structure):
+    _fields_ = [(key, c.c_int) for key in ("start_row", "end_row", "start_col", "end_col")]
+
+
+def library(path):
+    lib = c.CDLL(path or ctypes.util.find_library("vterm") or "libvterm.so.0")
+
+    def bind(name, result, *args):
+        fn = getattr(lib, "vterm_" + name)
+        fn.restype, fn.argtypes = result, args
+
+    ptr, integer = c.c_void_p, c.c_int
+    bind("new", ptr, integer, integer)
+    bind("free", None, ptr)
+    bind("set_utf8", None, ptr, integer)
+    bind("set_size", None, ptr, integer, integer)
+    bind("obtain_state", ptr, ptr)
+    bind("state_get_cursorpos", None, ptr, c.POINTER(Position))
+    bind("obtain_screen", ptr, ptr)
+    bind("screen_enable_altscreen", None, ptr, integer)
+    bind("screen_reset", None, ptr, integer)
+    bind("input_write", c.c_size_t, ptr, c.c_char_p, c.c_size_t)
+    bind("screen_get_text", c.c_size_t, ptr, c.c_char_p, c.c_size_t, Rect)
+    return lib
+
+
+def paste(text):
+    return b"\033[200~" + text.encode() + b"\033[201~"
+
+
+def attach():
+    os.setsid()
+    fcntl.ioctl(0, termios.TIOCSCTTY, 0)
+
+
+class Session:
+    def __init__(self, stack, lib, exe, size, env):
+        self.lib = lib
+        self.term = lib.vterm_new(size[1], size[0])
+        if not self.term:
+            raise MemoryError("vterm_new failed")
+        stack.callback(lib.vterm_free, self.term)
+        lib.vterm_set_utf8(self.term, 1)
+        self.screen = lib.vterm_obtain_screen(self.term)
+        if not self.screen:
+            raise MemoryError("vterm_obtain_screen failed")
+        lib.vterm_screen_enable_altscreen(self.screen, 1)
+        lib.vterm_screen_reset(self.screen, 1)
+
+        self.master, self.slave = os.openpty()
+        stack.callback(os.close, self.master)
+        stack.callback(os.close, self.slave)
+        self.resize(size)
+        self.before = termios.tcgetattr(self.slave)
+        # Exercise Compose's controlling tty with a separate stdout pipe.
+        self.proc = stack.enter_context(subprocess.Popen(
+            [exe], env=env, preexec_fn=attach, stdin=self.slave,
+            stdout=subprocess.PIPE if exe.name == "compose" else self.slave,
+            stderr=subprocess.PIPE))
+        stack.callback(self.reap)
+
+    def reap(self):
+        if self.proc.poll() is None:
+            self.proc.kill()
+        self.proc.wait(timeout=TIMEOUT)
+
+    def resize(self, size):
+        self.cols, self.rows = size
+        self.lib.vterm_set_size(self.term, self.rows, self.cols)
+        fcntl.ioctl(self.slave, termios.TIOCSWINSZ, struct.pack("HHHH", self.rows, self.cols, 0, 0))
+
+    def text(self):
+        buf = c.create_string_buffer(32 * self.cols)
+        lines = []
+        for row in range(self.rows):
+            area = Rect(row, row + 1, 0, self.cols)
+            n = self.lib.vterm_screen_get_text(self.screen, buf, len(buf), area)
+            line = buf.raw[:n].decode()
+            # libvterm omits empty cells on the right. The fixtures use single
+            # characters and wide Japanese glyphs, without combining marks.
+            width = sum(2 if unicodedata.east_asian_width(ch) in "WF" else 1 for ch in line)
+            lines.append(line + " " * (self.cols - width))
+        return "\n".join(lines)
+
+    def check_input_position(self, row, col):
+        state = self.lib.vterm_obtain_state(self.term)
+        if not state:
+            raise MemoryError("vterm_obtain_state failed")
+        pos = Position()
+        self.lib.vterm_state_get_cursorpos(state, c.byref(pos))
+        if (pos.row, pos.col) != (row, col):
+            raise AssertionError(f"input anchor at {(pos.row, pos.col)}, expected {(row, col)}")
+
+    def send(self, keys):
+        if os.write(self.master, keys) != len(keys):
+            raise AssertionError("short PTY write")
+
+    def expect(self, *labels, keys=None, size=None, exact=None):
+        if keys:
+            self.send(keys)
+        if size:
+            self.resize(size)
+        deadline = time.monotonic() + TIMEOUT
+        pending = bytearray()
+        text = ""
+        while time.monotonic() < deadline:
+            if select.select([self.master], [], [], .05)[0]:
+                pending.extend(os.read(self.master, 65536))
+                if len(pending) > 4 * 1024 * 1024:
+                    raise AssertionError("excessive PTY output")
+                continue
+            if self.proc.poll() is not None:
+                raise AssertionError(f"early exit {self.proc.returncode}: {self.proc.stderr.read()!r}")
+            if pending:
+                n = self.lib.vterm_input_write(self.term, bytes(pending), len(pending))
+                if n != len(pending):
+                    raise AssertionError("libvterm did not consume the complete PTY stream")
+                pending.clear()
+                text = self.text()
+                if all(label in text for label in labels) and (exact is None or text == exact):
+                    return text
+        if exact is not None:
+            diff = difflib.unified_diff(exact.splitlines(), text.splitlines(), "expected", "libvterm",
+                                        lineterm="")
+            raise AssertionError("screen mismatch\n" + "\n".join(diff))
+        raise AssertionError(f"waiting for {labels!r}, saw\n{text}")
+
+    def finish(self, keys, expected=None):
+        self.send(keys)
+        out, err = self.proc.communicate(timeout=TIMEOUT)
+        if self.proc.returncode or err or out != expected:
+            raise AssertionError(f"exit={self.proc.returncode}, stdout={out!r}, stderr={err!r}")
+        if termios.tcgetattr(self.slave) != self.before:
+            raise AssertionError("terminal settings were not restored")
+
+
+def projects(session, size, snapshot):
+    session.expect(exact=snapshot)
+    if size == (84, 20):
+        filtered = session.expect("1 of 6 projects", "Invoice export", keys=paste("invoice"))
+        # This burst can reach the button before the disabled state redraws.
+        warning = session.expect("Edit or move", "Invoice export", keys=paste("bad\ninput") + b"\t\r")
+        if "Update project" in warning:
+            raise AssertionError("review opened on the stale selection after rejected input")
+        session.expect(keys=b"\x1b[B", exact=filtered)
+        narrow = session.expect("In progress  50%", "Invoice export", size=(38, 17))
+        session.expect("Update project", keys=b"\r")
+        session.expect(keys=b"\033", exact=narrow)
+        session.expect("Update project", keys=b"\r")
+        session.expect("Complete  100%", keys=b"\r")
+        session.expect("6 of 6 projects", keys=b"\033")
+        session.expect("Project review", "Details", size=size)
+    session.finish(b"Q")
+
+
+def compose(session, snapshot):
+    blank = session.expect("Compose", "Ctrl+S Submit")
+    if any(row != "│" + " " * 58 + "│" for row in blank.splitlines()[1:-2]):
+        raise AssertionError(f"expected a blank draft, saw\n{blank}")
+    session.check_input_position(1, 1)
+    session.expect(keys=paste(DRAFT), exact=snapshot)
+    session.check_input_position(2, 15)
+    session.expect(keys=b"\x1b[D", exact=snapshot)
+    session.check_input_position(2, 13)
+    session.expect(keys=b"\x1b[C", exact=snapshot)
+    session.check_input_position(2, 15)
+    session.expect(keys=b"\x1a", exact=blank)
+    session.expect(keys=b"\x19", exact=snapshot)
+    session.expect("日本語のガイド", "╰" + "─" * 32 + "╯", size=(34, 7))
+    session.check_input_position(2, 15)
+    session.expect(size=(60, 12), exact=snapshot)
+    session.check_input_position(2, 15)
+    session.finish(b"\x13", DRAFT.encode())
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--prefix", type=Path, default=ROOT / "zig-out", help="directory containing bin/")
+    parser.add_argument("--library", type=Path, help="path to the libvterm shared library")
+    args = parser.parse_args()
+    try:
+        lib = library(str(args.library.resolve()) if args.library else None)
+    except (OSError, AttributeError) as exc:
+        parser.error(f"cannot load libvterm ({exc}). See docs/VTERM.md or use --library.")
+    for mode in ("color", "NO_COLOR"):
+        env = dict(os.environ, TERM="xterm-256color")
+        env.pop("NO_COLOR", None)
+        if mode == "NO_COLOR":
+            env["NO_COLOR"] = "1"
+        for name, sizes in (("projects", SIZES), ("compose", [(60, 12)])):
+            exe = args.prefix.resolve() / "bin" / name
+            for size in sizes:
+                label = f"{exe} {size[0]}x{size[1]} {mode}"
+                try:
+                    dims = list(map(str, size)) if name == "projects" else []
+                    result = subprocess.run([exe, "--snapshot", *dims], env=env, stdin=subprocess.DEVNULL,
+                                            capture_output=True, timeout=TIMEOUT)
+                    if result.returncode or result.stderr:
+                        raise AssertionError(f"--snapshot exit={result.returncode}, stderr={result.stderr!r}")
+                    with ExitStack() as stack:
+                        session = Session(stack, lib, exe, size, env)
+                        if name == "projects":
+                            projects(session, size, result.stdout.decode())
+                        else:
+                            compose(session, result.stdout.decode())
+                except (AssertionError, OSError, subprocess.TimeoutExpired) as exc:
+                    raise SystemExit(f"FAIL {label}: {exc}") from exc
+                print("PASS", label)
+
+
+if __name__ == "__main__":
+    main()

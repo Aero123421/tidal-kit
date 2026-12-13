@@ -19,7 +19,7 @@ python -I tools/host_check.py --out ../tidal-host.json
 | 項目 | 検査内容 | 必要なもの |
 | --- | --- | --- |
 | `manifest` | [照合処理](../tools/verify.py) で `SHA256SUMS` の全項目を照合 | Python |
-| `native` | 描画、差分、RGB24、PNG 復号、Studio のフレーム出力、Monitor と Momus の単発実行 | 対応 OS の配布バイナリ |
+| `native` | 描画、差分、RGB24、PNG 復号、Studio のフレーム出力、ログ集計サンプル（logs） の単発実行 | 対応 OS の配布バイナリ |
 | `console` | [専用の擬似端末または Win32 コンソール](../tests/platform_console.py) で日本語・絵文字の保存、終了、設定の復帰 | 対応 OS のコンソール機能 |
 | `compat` | [C11 の型と定数、ネイティブの関数、Wasm へのリンク、JavaScript の公開 API](../tests/compat.py) | Node.js 20 以降、Zig 0.14.1 |
 | `session` | [セッションの例](../examples/session.mjs) で同梱 PNG を読み、サンプルと画像セルを含む画面を非対話で描画 | Node.js 20 以降 |
@@ -36,6 +36,6 @@ python -I tools/host_check.py --out ../tidal-host.json
 | `partial` | 0 | 必須項目は合格。任意ツールがなく一部を省略 |
 | `fail` | 1 | 検査の失敗、または対象外の OS・CPU |
 
-5 項目すべてを必須にする場合は終了コードに加えて `status` が `pass` であることを確認します。引数、出力先や一時領域のエラーでは終了コード 2 を返します。
+5 項目すべてを必須にするには `python -I tools/host_check.py --require-all` を実行します。`partial` の JSON はそのままで、終了コードが 1 になります。配布前の CI でもこの指定を使用します。引数、出力先や一時領域のエラーでは終了コード 2 を返します。
 
 記録には OS、CPU、実行環境のバージョン、マニフェストのハッシュ、各項目の成否と失敗時の終了コードまたは理由が入ります。コンピューター名、ファイルパス、環境変数、子プロセスのログは含みません。原因を調べるときは [互換性テスト](COMPATIBILITY.md) の該当項目を個別に実行してください。実際の IME や端末の画像表示は [Windows の手動確認](WINDOWS-QA.md) や [プラットフォーム別の確認](PLATFORMS.md) を使います。

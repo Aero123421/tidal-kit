@@ -51,7 +51,7 @@ test("incremental and fresh layout agree across Markdown edits, fences and diff 
 test("bounded segmentation agrees with the host at UTF-16 window boundaries", async t => {
   const ui = await screen(t);
   const segmenter = new Intl.Segmenter("ja", { granularity: "grapheme" });
-  const mixed = "🇯🇵🇨🇦🇳👩🏽‍💻🏳️‍🌈ｶﾞか\u3099e\u0301葛\u{e0100}1️⃣👨‍👩‍👧‍👦";
+  const mixed = "🇯🇵🇨🇦🇳👩🏽‍💻🏳️‍🌈ｶﾞか\u3099e\u0301葛\u{e0100}1️⃣👨‍👩‍👧‍👦한🧑🏻‍❤️‍💋‍🧑🏼";
   for (const prefix of [247, 252, 253, 254, 255, 256, 257]) {
     const text = "x".repeat(prefix) + mixed.repeat(25) + "\ufeff終";
     const breaks = new Set([...segmenter.segment(text)].map(s => s.index));

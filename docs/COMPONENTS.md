@@ -1,0 +1,177 @@
+# Compose a terminal app in Zig
+
+Run `zig build projects` to try the [project review queue](../examples/projects.zig). Type to filter, move with ↑ and ↓, then press Enter to review a project. Tab to Cancel or press Esc to dismiss the dialog. Esc clears a filter before quitting. Uppercase Q quits immediately. Changes last for the session.
+
+Run `zig build projects -- --snapshot 60 17` to reproduce the grid below. For a color preview run `zig build projects -- --svg 84 20 > projects.svg`. This captures a real grid from `ui.testing`. In your own app, `ui.snapshot.writeSvg(&grid, writer)` writes a static SVG with escaped text and 10 × 20 pixel cells. Use a buffered writer and flush it afterward. It preserves RGB values, focus and decorations. The viewer supplies fonts. Pixel overlays, the terminal's palette and IME state are outside this export. See [the rendered example](projects.svg) and [snapshot regression checks](../tests/projects.py).
+
+This is the first frame at 60 × 17. Below 60 terminal columns the two panels stack. If the window is too small, resize to at least 30 × 14 to resume with your filter and progress intact.
+
+```text
+ Project review                             6 of 6 projects
+ ╭─ Projects ─────────╮ ╭─ Details ───────────────────────╮
+ │  Filter            │ │ Release notes           Emi Tan │
+ │> Release notes     │ │ In review  85%                  │
+ │  Mobile checkout   │ │ ██████████████████████████▍     │
+ │  Search ranking    │ │                                 │
+ │  Invoice export    │ │ Next step                       │
+ │  日本語ガイド      │ │ Check the upgrade steps against │
+ │  Keyboard access   │ │ a fresh install.                │
+ │                    │ │                                 │
+ │                    │ │                                 │
+ │                    │ │                                 │
+ │                    │ │ Activity · 7 days       ▁▄▃▇█▆▄ │
+ │                    │ │                                 │
+ │                    │ │          Mark complete          │
+ ╰────────────────────╯ ╰─────────────────────────────────╯
+ Type to filter  ↑↓ Move  Enter Review  Esc / Q Quit
+```
+
+## Start with a form
+
+Give each control a stable enum tag. Pass your state to `draw` and `handle`. A field, text area, checkbox, list, tabs or picker looks up a struct field with the same name as its tag. A button only needs a tag. In this example `.name` edits `self.name`, and `.greet` runs an action.
+
+```zig
+const std = @import("std");
+const ui = @import("tidal");
+const V = ui.view.UI(enum { name, excited, greet });
+
+const Form = struct {
+    screen: V = .{},
+    name: ui.view.Field,
+    excited: bool = false,
+    greeting: bool = false,
+
+    pub fn event(self: *Form, ev: ui.input.Event) ui.app.Action {
+        const r = self.screen.handle(self, ev);
+        if (r.cancelled) return .quit;
+        if (r.changed == .name) self.greeting = false;
+        if (r.activated == .greet or r.activated == .name)
+            self.greeting = self.name.value().len != 0;
+        return r.action;
+    }
+
+    pub fn draw(self: *Form, c: ui.Canvas, _: ui.app.Frame) void {
+        var buf: [80]u8 = undefined;
+        const line = std.fmt.bufPrint(&buf, "Hello, {s}{s}", .{
+            self.name.value(), if (self.excited) "!" else ".",
+        }) catch unreachable;
+        self.screen.draw(self, c, V.panel("Greeting", &.{
+            V.field(.name, "Your name"),
+            V.checkbox(.excited, "Add an exclamation mark"),
+            V.button(.greet, "Greet  (Alt+g)").shortcut('g').disabled(self.name.value().len == 0),
+            V.text(if (self.greeting) line else "Tab to move, Esc to quit").accent(),
+        }).padding(1, 0));
+    }
+};
+
+pub fn main() !void {
+    var buffer: [128]u8 = undefined;
+    var form = Form{ .name = ui.view.Field.init(&buffer) };
+    try ui.run(std.heap.page_allocator, &form, .{ .terminal = .{
+        .mouse = true, .focus = true, .standalone = true,
+    } });
+}
+```
+
+The app owns all storage. `Field.init` splits the buffer between the editor and an atomic paste buffer, so this example accepts 64 UTF-8 bytes. If a field, text area or picker loses focus mid-paste, the view discards the whole paste and reports the original ID in `r.rejected` at the end. A dedicated state struct or fields containing mutable pointers work too. Supply the same state to both calls.
+
+For a multiline draft, add `.body` to the enum and `body: ui.TextArea` to the form. Initialize it with `.body = try ui.TextArea.init(allocator, "", 4096)` and call `defer form.body.deinit();` after constructing the form. Add `V.textArea(.body)` to the column to share the remaining height, or use `.fixed(4)` for four rows. Enter inserts a newline. Tab and Shift+Tab move focus. Read `form.body.text()` when the user activates a separate Save button. See [TextArea](TEXTAREA.md) for editing shortcuts and storage limits.
+
+## Build a layout
+
+`V.column(.{}, children)` lays out children from top to bottom. `V.panel("Title", children)` adds a rounded border to a column. `V.row(.{ .gap = 1, .stack_below = 48 }, children)` lays out children side by side until the available width inside padding drops below 48 cells.
+
+- A row shares width equally by default. In a column, text, buttons, checkboxes, fields, tabs, progress bars and sparklines default to one row. Other children share the remaining height.
+- Use `.fixed(3)`, `.percent(30)` or `.flex(2)` on a child. Sizes apply to the current axis, including after a row stacks. Gaps come first, then fixed sizes, percentages and flexible shares. Earlier fixed requests take priority when space runs out. `V.spacer()` takes a flexible share.
+- `.padding(x, y)` insets the content on both sides of each axis. On a panel this comes inside the border. `V.text("…").alignText(.right)` aligns a clipped line. `V.paragraph(bytes)` wraps text within its assigned space.
+- Set `screen.theme` to a `ui.widgets.Theme` or use `.themed(palette)` for a subtree. Text and paragraphs accept `.muted()` and `.accent()`. `V.progress(fraction)` and `V.sparkline(samples)` take values from 0 to 1.
+
+Children can be a runtime slice. For a dynamic form, fill a local `[n]V.Node` and pass its initialized prefix to a row or column. For a large dataset, use a single list, picker or virtualized custom control.
+
+## Route input
+
+Tab and Shift+Tab cycle through visible, enabled controls in declaration order. A left press focuses the target. `.disabled(true)` excludes a subtree. `.shortcut('g')` binds Alt+g within the active scope. It activates a button, toggles a checkbox or moves focus to the control. The terminal must report Alt.
+
+| Constructor | State field | Controls |
+| --- | --- | --- |
+| `V.button(.save, "Save")` | None | Enter, Space or left press |
+| `V.checkbox(.done, "Done")` | `bool` | Enter, Space or left press |
+| `V.field(.name, "Name")` | `ui.view.Field` | Edit, paste, click to position, Enter to submit |
+| `V.textArea(.body)` | `ui.TextArea` | Enter for a newline, drag to select, paste multiple lines |
+| `V.list(.files, labels)` | `ui.widgets.Selection` | ↑/↓, Home/End, page keys, wheel, left press, Enter |
+| `V.tabs(.page, labels)` | `ui.widgets.Selection` | ←/→, Home/End, page keys, wheel, left press, Enter |
+| `V.picker(.search)` | `ui.Picker` | Filter by typing or paste, navigate with ↑/↓, click a row, Enter to choose |
+| `V.custom(.jobs, self, paint)` | Caller-defined | Use `r.route(.jobs)` to receive events |
+
+`r.activated` identifies a submission or button action. Read a selection from `.index` or call `picker.selected()` for the original item index. `r.changed` identifies an edit, toggle or selection/navigation request, including navigation at an edge. `r.rejected` identifies rejected input such as an overflowing paste. `r.cancelled` reports Esc. Return `r.action` unless your app needs a redraw or quit of its own.
+
+A rejected paste leaves the previous selection visible. In [Projects](../examples/projects.zig), the Review button is disabled while `search.rejected` is set. The event handler also checks `search.rejected` and `search.paste.active` before opening the dialog. Check at activation time because Tab and Enter can arrive together before the next draw.
+
+Input targets the most recent successful draw. If a handler removes a control or replaces a list, use `return self.screen.invalidate();` after the change. This requests a redraw and stops further events in the same batch from activating stale targets. The next frame restores focus by ID. Global shortcuts such as Esc still reach the application. Call `screen.focus(.name)` after registration to move focus explicitly, and request a redraw to display it.
+
+## Ask for confirmation
+
+Use `screen.drawModal(self, c, root, dialog)` with a nullable `V.Dialog`. The dialog traps Tab, shortcuts and pointer input. Removing it restores the previous focus if that control still exists. IDs must be distinct across the root and dialog. A destructive action can put Cancel first so Enter initially backs out.
+
+```zig
+const dialog: ?V.Dialog = if (self.confirming) .{
+    .title = "Discard edits?",
+    .height = 3,
+    .body = V.row(.{ .gap = 1 }, &.{
+        V.button(.cancel, "Cancel"),
+        V.button(.discard, "Discard"),
+    }),
+} else null;
+self.screen.drawModal(self, c, root, dialog);
+```
+
+Include `.cancel` and `.discard` in your enum. Close on `r.cancelled` or `r.activated == .cancel`. Apply changes only on `r.activated == .discard`. Several events may arrive in a single batch. To block events during transitions, put `if (self.screen.modalActive() != self.confirming) return .redraw;` before `handle`. For nested dialogs and bubbling through ancestors, use `ui.scene.Scene` directly.
+
+## Add a custom control
+
+`V.custom` calls the painter synchronously with a clipped canvas, inherited theme and focus flag. Pass `null` as the ID for a decorative node. Interactive nodes receive pointer capture during a drag. `r.route(id)` returns a `ui.scene.Routed` with the original event, absolute bounds, optional local point and a clamped point for drags.
+
+Here is a model that embeds a virtualized table. It owns the records and delegates navigation to `ui.data.Table`. An app can handle its `.sort` and `.activate` results in the same switch.
+
+```zig
+const Jobs = struct {
+    const View = ui.view.UI(enum { jobs });
+    screen: View = .{},
+    table: ui.data.Table = .{ .columns = &.{.{ .title = "Job" }} },
+    names: []const []const u8,
+
+    fn record(self: *Jobs, row: *ui.data.Table.Row, i: usize) void {
+        row.write(self.names[i]);
+    }
+
+    fn paint(self: *Jobs, c: ui.Canvas, theme: ui.widgets.Theme, focused: bool) void {
+        var colors = theme;
+        if (!focused) colors.accent = colors.muted;
+        _ = self.table.draw(c, self.names.len, colors, self, record);
+    }
+
+    pub fn draw(self: *Jobs, c: ui.Canvas, _: ui.app.Frame) void {
+        self.screen.draw(self, c, View.custom(.jobs, self, paint));
+    }
+
+    pub fn event(self: *Jobs, ev: ui.input.Event) ui.app.Action {
+        const r = self.screen.handle(self, ev);
+        if (r.cancelled) return .quit;
+        if (r.route(.jobs)) |msg| {
+            switch (self.table.handle(msg.event, msg.bounds, self.names.len)) {
+                .changed => return .redraw,
+                else => {},
+            }
+        }
+        return r.action;
+    }
+};
+```
+
+## Lifetimes and limits
+
+A node borrows its children, text, samples and custom context **until draw returns**. Keep these alive and unchanged through both layout and paint. Never return a node pointing to a helper's local child array or formatting buffer. For reusable panels, pass storage from the caller. Avoid reentering the same screen from a painter.
+
+A screen stores geometry and event metadata for each enum tag. It retains no canvas, node, custom pointer or model pointer. Field and picker buffers must still outlive their state. View traversal allocates no heap memory. Text area edits can allocate and report allocation failures through `r.rejected`. It permits 64 children per container, 24 levels including the root, 1,024 nodes per frame including the dialog and one active dialog.
+
+`draw` and `drawModal` show the error name on invalid trees and expose `screen.last_error`. For explicit handling, use `try screen.tryDraw(model, c, root, dialog)`. Validation errors such as duplicate IDs, missing or incorrectly typed state, conflicting shortcuts or exceeded limits clear stale hit regions and leave the canvas untouched. A valid next frame restores routing.

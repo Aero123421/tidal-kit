@@ -1,0 +1,204 @@
+//! Read a finite, uncolored patch from stdin. Patch paths are never opened.
+const std = @import("std");
+const builtin = @import("builtin");
+const ui = @import("tidal");
+
+const sample =
+    \\diff --git a/src/prompt.zig b/src/prompt.zig
+    \\--- a/src/prompt.zig
+    \\+++ b/src/prompt.zig
+    \\@@ -3,3 +3,4 @@
+    \\ const title = "海辺";
+    \\-const prompt = "Start";
+    \\+const prompt = "Open a project";
+    \\+const hint = "Enter to continue";
+    \\ const width = 32;
+    \\@@ -20 +21 @@ fn draw() void {
+    \\-    show(prompt);
+    \\+    showWithHint(prompt, hint);
+    \\diff --git a/docs/example.txt b/docs/example.txt
+    \\new file mode 100644
+    \\--- /dev/null
+    \\+++ b/docs/example.txt
+    \\@@ -0,0 +1 @@
+    \\+Open a project   •   Enter to continue
+;
+
+const Model = struct {
+    view: ui.diff.View,
+
+    pub fn event(self: *Model, ev: ui.input.Event) ui.app.Action {
+        if (ev == .key) {
+            const k = ev.key;
+            if (k.code == .char and !k.mods.alt and !k.mods.ctrl and k.cp == 's') {
+                self.view.layout = if (self.view.layout == .split) .unified else .split;
+                return .redraw;
+            }
+            if (k.code == .escape or (k.code == .char and !k.mods.alt and !k.mods.ctrl and
+                (k.cp == 'q' or k.cp == 'Q'))) return .quit;
+        }
+        return if (self.view.handle(ev)) .redraw else .ignore;
+    }
+
+    pub fn draw(self: *Model, c: ui.Canvas, _: ui.app.Frame) void {
+        const stats = self.view.patch.stats;
+        const theme = ui.widgets.Theme{};
+        const header: usize = @intFromBool(c.h >= 5);
+        const footer: usize = @intFromBool(c.h >= 6);
+        if (header != 0) {
+            const bar = c.view(.{ .w = c.w, .h = 1 });
+            const style = ui.Style{ .fg = theme.bg, .bg = theme.accent, .attrs = .{ .bold = true } };
+            bar.clear(style);
+            const used = bar.print(0, 0, " Changes   +{d} -{d}   {d} file{s}   {d} hunk{s}", .{
+                stats.additions, stats.deletions,
+                stats.files,     if (stats.files == 1) "" else "s",
+                stats.hunks,     if (stats.hunks == 1) "" else "s",
+            }, style);
+            const mode: []const u8 = if (self.view.layout == .unified) "Unified  " else if (c.w < ui.diff.View.split_min_width) "Unified (narrow)  " else "Split   Old │ New  ";
+            if (c.w >= used + mode.len + 1) ui.widgets.label(bar, mode, .right, style);
+        }
+        self.view.draw(c.view(.{ .y = header, .w = c.w, .h = c.h - header - footer }), .{});
+        if (footer != 0) {
+            const bar = c.view(.{ .y = c.h - 1, .w = c.w, .h = 1 });
+            const style = ui.Style{ .fg = theme.fg, .bg = theme.selected };
+            bar.clear(style);
+            ui.widgets.label(bar, " q quit   s split   n/p hunk   j/k line   ←/→ pan   0 reset   PgUp/PgDn page   g/G ends", .left, style);
+        }
+    }
+};
+
+const usage =
+    \\usage: changes [--sample] [--split] [--once | --snapshot | --svg]
+    \\       git diff --no-color | changes --split
+    \\  --once      Print a summary
+    \\  --snapshot  Print a 96 by 16 text preview
+    \\  --svg       Export the preview as a standalone SVG
+    \\Press s to switch layouts. Narrow terminals use unified lines.
+    \\
+;
+
+fn review() !void {
+    const allocator = std.heap.page_allocator;
+    var args = try std.process.argsWithAllocator(allocator);
+    defer args.deinit();
+    _ = args.skip();
+    var demo = false;
+    var split = false;
+    var output: enum { automatic, once, snapshot, svg } = .automatic;
+    const stdout = std.io.getStdOut();
+    while (args.next()) |arg| {
+        if (std.mem.eql(u8, arg, "--sample")) {
+            demo = true;
+        } else if (std.mem.eql(u8, arg, "--split")) {
+            split = true;
+        } else if (std.mem.eql(u8, arg, "--once") and output == .automatic) {
+            output = .once;
+        } else if (std.mem.eql(u8, arg, "--snapshot") and output == .automatic) {
+            output = .snapshot;
+        } else if (std.mem.eql(u8, arg, "--svg") and output == .automatic) {
+            output = .svg;
+        } else if (std.mem.eql(u8, arg, "--help")) {
+            return stdout.writeAll(usage);
+        } else return error.Usage;
+    }
+
+    const stdin = std.io.getStdIn();
+    if (!demo and stdin.isTty()) return error.Usage;
+    const limits = ui.diff.Limits{};
+    const buffer = if (demo) null else try allocator.alloc(u8, limits.max_bytes + 1);
+    defer if (buffer) |buf| allocator.free(buf);
+    const bytes = if (buffer) |buf| buf[0..try stdin.readAll(buf)] else sample;
+    var patch = try ui.diff.Patch.parse(allocator, bytes, limits);
+    defer patch.deinit();
+
+    const tty = builtin.os.tag == .linux or builtin.os.tag == .macos;
+    if (output == .snapshot or output == .svg) {
+        var app = Model{ .view = if (split) try patch.splitView() else .{ .patch = &patch } };
+        var screen = try ui.testing.init(allocator, &app, 96, 16, .{});
+        defer screen.deinit();
+        _ = screen.step(0);
+        if (output == .svg) {
+            var out = std.io.bufferedWriter(stdout.writer());
+            try screen.writeSvg(out.writer());
+            return out.flush();
+        }
+        const text = try screen.text(allocator);
+        defer allocator.free(text);
+        return ui.terminal.writeUtf8(stdout, text);
+    }
+    if (output == .once or !stdout.isTty() or patch.rows.len == 0 or (!tty and !stdin.isTty())) {
+        const s = patch.stats;
+        return stdout.writer().print("files={d} hunks={d} additions={d} deletions={d}\n", .{ s.files, s.hunks, s.additions, s.deletions });
+    }
+    var model = Model{ .view = try patch.splitView() };
+    if (!split) model.view.layout = .unified;
+    try ui.run(allocator, &model, .{ .terminal = .{
+        .controlling_tty = !stdin.isTty(),
+        .standalone = true,
+        .focus = true,
+        .quit_during_output = true,
+    } });
+}
+
+pub fn main() u8 {
+    review() catch |err| {
+        if (err == error.Usage) {
+            std.debug.print("{s}", .{usage});
+        } else {
+            const message = switch (@as(anyerror, err)) {
+                error.PatchTooLarge => "input exceeds 8 MiB",
+                error.TooManyRows => "more than 100000 review rows",
+                error.TooManyHunks => "more than 10000 hunks",
+                error.InvalidUtf8 => "expected UTF-8 input",
+                error.NoTextHunks => "no unified text hunks found (use --no-color)",
+                error.BadHunk, error.IncompleteHunk, error.ExcessChanges => "invalid unified hunk or line counts",
+                error.NotATerminal, error.NotForeground => "use --once without a foreground terminal",
+                else => @errorName(err),
+            };
+            std.debug.print("changes: {s}\n", .{message});
+        }
+        return 1;
+    };
+    return 0;
+}
+
+test "sample totals and compact layout" {
+    var patch = try ui.diff.Patch.parse(std.testing.allocator, sample, .{});
+    defer patch.deinit();
+    try std.testing.expectEqual(ui.diff.Stats{ .files = 2, .hunks = 3, .additions = 4, .deletions = 2 }, patch.stats);
+    var model = Model{ .view = .{ .patch = &patch } };
+    var grid = try ui.Grid.init(std.testing.allocator, 80, 16);
+    defer grid.deinit();
+    const c = grid.canvas();
+    for (0..17) |h| model.draw(c.view(.{ .w = h * 5, .h = h }), .{ .seconds = 0, .focused = true, .last = .{} });
+    try std.testing.expectEqual('C', c.get(1, 0).cp);
+    try std.testing.expectEqual(ui.app.Action.quit, model.event(.{ .key = .{ .code = .escape } }));
+}
+
+test "new-side selection survives switching layouts and resizing" {
+    const t = std.testing;
+    var patch = try ui.diff.Patch.parse(t.allocator, sample, .{});
+    defer patch.deinit();
+    var model = Model{ .view = try patch.splitView() };
+    var screen = try ui.testing.init(t.allocator, &model, 96, 16, .{});
+    defer screen.deinit();
+    _ = screen.step(0);
+    try screen.expectContains("Split   Old │ New");
+    screen.feed("s");
+    _ = screen.step(0);
+    try screen.expectContains("Unified");
+    screen.feed("jjj");
+    _ = screen.step(0);
+    try t.expectEqual(@as(?usize, 3), model.view.selectedRow());
+    screen.feed("s");
+    _ = screen.step(0);
+    try t.expect(model.view.split_active);
+    try screen.resize(60, 8);
+    _ = screen.step(0);
+    try screen.expectContains("Unified (narrow)");
+    try t.expectEqual(@as(?usize, 3), model.view.selectedRow());
+    try screen.resize(96, 12);
+    _ = screen.step(0);
+    try t.expect(model.view.split_active);
+    try t.expectEqual(@as(?usize, 3), model.view.selectedRow());
+}

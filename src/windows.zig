@@ -5,6 +5,7 @@ const std = @import("std");
 const win = std.os.windows;
 const k32 = win.kernel32;
 const io = @import("terminal.zig");
+const Waker = @import("waker.zig");
 const input = @import("input.zig");
 const Options = io.Options;
 const Event = input.Event;
@@ -64,6 +65,48 @@ extern "kernel32" fn ReadConsoleInputW(console: win.HANDLE, records: [*]Record, 
 extern "kernel32" fn GetConsoleCursorInfo(console: win.HANDLE, cursor: *Cursor) callconv(.winapi) win.BOOL;
 extern "kernel32" fn SetConsoleCursorInfo(console: win.HANDLE, cursor: *const Cursor) callconv(.winapi) win.BOOL;
 
+// A UTF-8 chunk fits in the same number of UTF-16 units. Start each
+// conversion at a scalar boundary so a pair never straddles two chunks.
+fn consoleChunk(bytes: []const u8, dest: *[1024]u16) !struct { bytes: usize, units: usize } {
+    var end = @min(bytes.len, dest.len);
+    if (end < bytes.len) {
+        while (end != 0 and bytes[end] & 0xc0 == 0x80) end -= 1;
+        if (end == 0) return error.InvalidUtf8;
+    }
+    return .{ .bytes = end, .units = try std.unicode.utf8ToUtf16Le(dest, bytes[0..end]) };
+}
+
+/// Print a result without depending on the caller's console code page.
+pub fn writeUtf8(file: std.fs.File, text: []const u8) !void {
+    var mode: u32 = undefined;
+    if (k32.GetConsoleMode(file.handle, &mode) == 0) return file.writeAll(text);
+    var buf: [1024]u16 = undefined;
+    var rest = text;
+    while (rest.len != 0) {
+        const chunk = try consoleChunk(rest, &buf);
+        var offset: usize = 0;
+        while (offset < chunk.units) {
+            var written: u32 = undefined;
+            if (k32.WriteConsoleW(file.handle, buf[offset..].ptr, @intCast(chunk.units - offset), &written, null) == 0 or written == 0)
+                return error.ConsoleWriteFailed;
+            offset += written;
+        }
+        rest = rest[chunk.bytes..];
+    }
+}
+
+test "complete UTF-16 console chunks even at a split supplementary character" {
+    var buf: [1024]u16 = undefined;
+    const sample = "A" ** 1023 ++ "🌊音";
+    const first = try consoleChunk(sample, &buf);
+    try std.testing.expectEqual(@as(usize, 1023), first.bytes);
+    try std.testing.expectEqual(first.bytes, first.units);
+    const last = try consoleChunk(sample[first.bytes..], &buf);
+    try std.testing.expectEqual(sample.len - first.bytes, last.bytes);
+    try std.testing.expectEqualSlices(u16, &.{ 0xd83c, 0xdf0a, 0x97f3 }, buf[0..last.units]);
+    try std.testing.expectError(error.InvalidUtf8, consoleChunk("\xf0\x9f", &buf));
+}
+
 pub const Terminal = struct {
     options: Options,
     in: win.HANDLE,
@@ -84,6 +127,7 @@ pub const Terminal = struct {
     /// Open attached Win32 console handles. Roll back setup if any later
     /// step fails, including a partially written VT mode sequence.
     pub fn init(options: Options) !Terminal {
+        if (options.controlling_tty or options.inline_rows != 0) return error.UnsupportedTerminalOptions;
         const in = win.GetStdHandle(win.STD_INPUT_HANDLE) catch return error.NotATerminal;
         const out = win.GetStdHandle(win.STD_OUTPUT_HANDLE) catch return error.NotATerminal;
         var in_mode: u32 = undefined;
@@ -177,6 +221,11 @@ pub const Terminal = struct {
     /// Return one event. A finite wait also returns null on a resize, so the
     /// host can re-query the visible window. A negative wait requires an event.
     pub fn next(self: *Terminal, timeout_ms: i32) !?Event {
+        return self.nextWithWaker(timeout_ms, null);
+    }
+
+    /// A pending notification also ends the wait. Consume it with waker.take().
+    pub fn nextWithWaker(self: *Terminal, timeout_ms: i32, waker: ?*const Waker) !?Event {
         if (!self.active) return error.TerminalClosed;
         const deadline = if (timeout_ms < 0) forever else self.clock.read() +| (@as(u64, @intCast(timeout_ms)) * ms);
         var polled = false;
@@ -224,8 +273,14 @@ pub const Terminal = struct {
             if (polled and now >= deadline) return null;
             const delay = io.pollDelay(now, @min(deadline, expire));
             polled = true;
-            switch (k32.WaitForSingleObject(self.in, if (delay < 0) win.INFINITE else @intCast(delay))) {
+            const wait: win.DWORD = if (delay < 0) win.INFINITE else @intCast(delay);
+            const ready = if (waker) |w|
+                k32.WaitForMultipleObjects(2, &.{ self.in, w.handle }, 0, wait)
+            else
+                k32.WaitForSingleObject(self.in, wait);
+            switch (ready) {
                 win.WAIT_OBJECT_0 => {},
+                win.WAIT_OBJECT_0 + 1 => return null,
                 win.WAIT_TIMEOUT => continue,
                 else => return error.ConsoleWaitFailed,
             }

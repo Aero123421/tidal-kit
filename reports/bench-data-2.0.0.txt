@@ -1,0 +1,4 @@
+ReleaseSafe | 100000 jobs | 100x31 | 1000 frames | canvas only
+table    13991 ns/frame  30 fetches/frame  30000 total
+tree     12693 ns/frame  31 fetches/frame  31000 total (includes root close/open)
+tree setup 14544831 ns

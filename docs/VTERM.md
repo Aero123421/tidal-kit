@@ -1,0 +1,44 @@
+# Comparing interactive screens with libvterm
+
+This optional Linux check runs Projects and Compose in private pseudo-terminals.
+It feeds their output to libvterm and compares the resulting rows with the
+programs' plain text snapshots. It needs Python 3.8+ and the libvterm shared
+library. The check was tested with libvterm 0.3.3 on Linux x86-64.
+
+Run from the source tree with the system library installed. Skip the build
+step if you already have the executables in `zig-out/bin`.
+
+```sh
+zig build apps -j1
+python3 tests/vterm.py
+```
+
+To test a Linux x86-64 SDK on Debian 13 without installing libvterm globally,
+extract the runtime package into a temporary directory. Set `--prefix` to
+the directory containing the SDK's `bin/`.
+
+```sh
+scratch=$(mktemp -d)
+(cd "$scratch" && apt download libvterm0 && dpkg-deb -x libvterm0_*.deb .)
+python3 tests/vterm.py --prefix dist/linux-x64 \
+  --library "$scratch/usr/lib/x86_64-linux-gnu/libvterm.so.0"
+```
+
+A successful run prints 18 PASS lines. Each case runs with `TERM=xterm-256color`
+both with and without `NO_COLOR=1`.
+
+- Projects checks eight sizes from 1×1 to 120×36, including both sides of
+  the 60-column layout change. At 84×20 it filters for an invoice, sends a rejected paste followed
+  immediately by Tab and Enter, and checks that review stays closed. It then
+  navigates to clear the warning, shrinks the window, cancels a review,
+  confirms another and restores the window.
+- Compose starts empty. The test pastes the two lines in the 60×12 snapshot
+  (`Release notes` and `日本語のガイド`), checks undo and redo, resizes to
+  34×7 and back, then verifies the exact UTF-8 bytes submitted to stdout.
+  It also reads the [input cursor position](IME.md) from libvterm on the
+  empty draft, across a wide character and after each resize.
+- Every case checks the exit status, empty stderr and restored terminal settings.
+
+The comparisons cover visible characters and spaces, including trailing
+blank cells. Colors, other styles, cursor appearance and font rendering are
+outside the scope of this check.

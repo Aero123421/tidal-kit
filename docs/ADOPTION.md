@@ -1,5 +1,11 @@
 # 自分のアプリに組み込む
 
+新規の Zig アプリは `zig build new -- my-app` から始められます。[Zig の導入とテスト](ZIG.md) を参照してください。テンプレートは最小構成の `counter`、絞り込みと確認画面の `projects`、複数行入力の `compose`、10 万件の一覧の `jobs` の 4 種です。例えば `zig build new -- queue --template jobs` で一覧を生成します。Rust / Go は [静的リンクでの導入](INSTALL-NATIVE.md) と [手動時計を使ったテスト](TEST-SCREEN.md) から始められます。
+
+既存の Rust・Go アプリには[言語と対象環境を選んで展開できるパッケージ](INSTALL-NATIVE.md#choose-a-package)もあります。展開先を `Cargo.toml` の `path`、または `go.mod` の `replace` で指定します。Zig と Python は不要です。
+
+フル SDK での[環境確認](DOCTOR.md)には、使う言語に合わせて `python3 tools/doctor.py rust --template jobs` または `python3 tools/doctor.py go --template jobs` を実行します。既存の Rust・Go アプリに必要なファイルだけを置くには [`--library`](INSTALL-NATIVE.md#add-tidal-to-an-existing-cli) を使います。既存の Zig プロジェクトには[ソースの組み込み](EMBED.md)または [Zig 0.17.1 用アダプター](../bindings/zig17/README.md)があります。
+
 対象 OS と実測範囲は [検証記録](VERIFICATION.md)、既存コードの変更点は [移行ガイド](MIGRATION.md) を参照してください。
 
 | 入口 | ライブラリが受け持つこと | 利用側が受け持つこと |
@@ -8,7 +14,8 @@
 | Node 20 以降の `runApp` | TTY、入力、時刻、出力順、再描画の集約 | 状態、タスクの寿命、結果の受け渡し |
 | JS、React、Solid の [view / View](TREE.md) | 配置、フォーカス、イベント配送 | 独自の描画と操作、割り当て範囲の順守 |
 | [SessionView](SESSION.md) | 差分・履歴の表示、選択、検索、入力欄 | 情報源、画像原本、申請・実行の可否、保管 |
-| [C](../include/tidal.h)、[Python](PYTHON.md)、[Rust](RUST.md)、[Go](GO.md)、Wasm | 描画面、文字幅、差分バイト列、プレーンテキスト | 端末モード、I/O、スケジューリング、リソースの破棄 |
+| [Rust](RUST.md) の `run`、[Go](GO.md) の `Run` | 入力、端末復帰、リサイズ、差分描画、定期更新 | `App` のイベント処理と描画。候補選択だけなら `pick` / `Pick` に文字列の一覧を渡す |
+| [C](../include/tidal.h)、[Python](PYTHON.md)、Rust、Go、Wasm の描画 API | 描画面、文字幅、差分バイト列、プレーンテキスト | 端末モード、I/O、スケジューリング、リソースの破棄 |
 
 ## 最初の製品機能をひとつだけ移す
 
@@ -28,15 +35,15 @@ npm start -- ../examples/review/desktop.png ../examples/review/mobile.png
 - [review.js の元ファイル](../bindings/js/embed-app.js) がアプリ固有のヘッダーと SessionView を合成します。選択中の撮影をメモに引き継ぎ、画像の原本に対する SHA-256 を渡します。識別情報を含むログや画像の保存先はホスト側で決めます。
 - [review.test.js の元ファイル](../bindings/js/embed-check.js) は同じ `app` をテスト用の画面に渡します。生成後は親のソースツリーやネットワークに依存しません。全パッケージの導入試験は [packages.sh](../tests/packages.sh) にあります。
 
-既存の npm プロジェクトには `npm install --ignore-scripts /path/to/tidal-kit-1.2.0.tgz` で追加します。React と Solid はそれぞれ [React 版](../bindings/react/README.md)、[Solid 版](../bindings/solid/README.md) を参照してください。`node_modules` の内部を直接参照する必要はありません。
+既存の npm プロジェクトには `npm install --ignore-scripts /path/to/tidal-kit-2.0.0.tgz` で追加します。React と Solid はそれぞれ [React 版](../bindings/react/README.md)、[Solid 版](../bindings/solid/README.md) を参照してください。`node_modules` の内部を直接参照する必要はありません。
 
 ## Zig のみで導入する
 
-[ソースアーカイブ](../dist/zig/tidal-1.2.0.tar.gz) には Zig のビルド定義、ソース、ヘッダー、サンプル、フォントとライセンスを収録しています。配布物を既存プロジェクトの下に展開します。
+配布 ZIP の `dist/zig/tidal-2.0.0.tar.gz`（ソースツリーでは `python3 tools/zig_package.py` で作成） には Zig のビルド定義、ソース、ヘッダー、サンプル、フォントとライセンスを収録しています。配布物を既存プロジェクトの下に展開します。
 
 ```sh
 mkdir -p vendor/tidal
-tar -xzf /path/to/tidal-1.2.0.tar.gz -C vendor/tidal --strip-components=1
+tar -xzf /path/to/tidal-2.0.0.tar.gz -C vendor/tidal --strip-components=1
 ```
 
 `build.zig.zon` の `.dependencies` に `.tidal = .{ .path = "vendor/tidal" }` を追加し、[build.zig](../starter/build.zig) と同様にモジュールを渡します。`vendor/tidal/build.zig` が存在することを確認してください。フル ZIP を使う場合は `starter` 内で `zig build run -Doptimize=ReleaseSafe` を直接実行できます。

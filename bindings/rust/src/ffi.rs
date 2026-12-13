@@ -1,10 +1,145 @@
 //! Private declarations for the subset of include/tidal.h used by this crate.
 //! Use the matching library from this release (ABI 1 including snapshot).
+use super::{Rect, Theme};
 use std::ffi::c_void;
+
+#[repr(C)]
+pub struct Track {
+    pub kind: u32,
+    pub value: u32,
+}
+
+#[repr(C)]
+#[derive(Default)]
+pub struct DiffInfo {
+    pub files: u32,
+    pub hunks: u32,
+    pub additions: u32,
+    pub deletions: u32,
+    pub rows: u32,
+    pub selected: u32,
+    pub hunk: u32,
+    pub split: u32,
+    pub offset: u32,
+}
 
 pub type Context = *mut c_void;
 
 extern "C" {
+    pub fn tidal_layout_split(
+        ctx: Context,
+        area: *const Rect,
+        axis: u32,
+        gap: u32,
+        tracks: *const Track,
+        count: u32,
+        out: *mut Rect,
+    ) -> u32;
+    pub fn tidal_label(
+        ctx: Context,
+        area: *const Rect,
+        text: *const u8,
+        len: u32,
+        alignment: u32,
+        theme: *const Theme,
+    ) -> u32;
+    pub fn tidal_button(
+        ctx: Context,
+        area: *const Rect,
+        text: *const u8,
+        len: u32,
+        focused: u32,
+        theme: *const Theme,
+    ) -> u32;
+    pub fn tidal_panel_title(
+        ctx: Context,
+        area: *const Rect,
+        title: *const u8,
+        len: u32,
+        theme: *const Theme,
+        inside: *mut Rect,
+    ) -> u32;
+    pub fn tidal_paragraph(
+        ctx: Context,
+        area: *const Rect,
+        text: *const u8,
+        len: u32,
+        theme: *const Theme,
+    ) -> u32;
+    pub fn tidal_markdown(
+        ctx: Context,
+        area: *const Rect,
+        text: *const u8,
+        len: u32,
+        first_row: u32,
+        theme: *const Theme,
+    ) -> u32;
+    pub fn tidal_picker_create(labels: *const u8, len: u32) -> Context;
+    pub fn tidal_picker_destroy(picker: Context);
+    pub fn tidal_picker_reset(picker: Context);
+    pub fn tidal_picker_count(picker: Context) -> u32;
+    pub fn tidal_picker_selected(picker: Context) -> u32;
+    pub fn tidal_picker_query(picker: Context, out: *mut u8, capacity: u32) -> u32;
+    pub fn tidal_picker_event(picker: Context, words: *const u32) -> u32;
+    pub fn tidal_picker_draw(
+        picker: Context,
+        ctx: Context,
+        area: *const Rect,
+        focused: u32,
+        theme: *const Theme,
+    ) -> u32;
+    pub fn tidal_palette_create(records: *const u8, length: u32) -> Context;
+    pub fn tidal_palette_destroy(palette: Context);
+    pub fn tidal_palette_reset(palette: Context);
+    pub fn tidal_palette_count(palette: Context) -> u32;
+    pub fn tidal_palette_selected(palette: Context) -> u32;
+    pub fn tidal_palette_query(palette: Context, out: *mut u8, capacity: u32) -> u32;
+    pub fn tidal_palette_event(palette: Context, words: *const u32) -> u32;
+    pub fn tidal_palette_draw(
+        palette: Context,
+        ctx: Context,
+        area: *const Rect,
+        theme: *const Theme,
+    ) -> u32;
+    pub fn tidal_diff_create(patch: *const u8, length: u32) -> Context;
+    pub fn tidal_diff_destroy(diff: Context);
+    pub fn tidal_diff_set_split(diff: Context, enabled: u32) -> u32;
+    pub fn tidal_diff_event(diff: Context, words: *const u32) -> u32;
+    pub fn tidal_diff_draw(
+        diff: Context,
+        ctx: Context,
+        area: *const Rect,
+        theme: *const Theme,
+    ) -> u32;
+    pub fn tidal_diff_get_info(diff: Context, out: *mut DiffInfo) -> u32;
+    pub fn tidal_textarea_create(text: *const u8, len: u32, max_bytes: u32) -> Context;
+    pub fn tidal_textarea_destroy(editor: Context);
+    pub fn tidal_textarea_set(editor: Context, text: *const u8, len: u32) -> u32;
+    pub fn tidal_textarea_insert(editor: Context, text: *const u8, len: u32) -> u32;
+    pub fn tidal_textarea_text(editor: *const c_void, out: *mut u8, capacity: u32) -> u32;
+    pub fn tidal_textarea_state(editor: *const c_void, out: *mut u32) -> u32;
+    pub fn tidal_textarea_event(editor: Context, words: *const u32) -> u32;
+    pub fn tidal_textarea_draw(
+        editor: Context,
+        ctx: Context,
+        area: *const Rect,
+        focused: u32,
+        theme: *const Theme,
+    ) -> u32;
+    pub fn tidal_pick_ex(labels: *const u8, len: u32, mode: u32, flags: u32, rows: u32) -> u32;
+    pub fn tidal_app_open_ex(mouse: u32, tick_ms: u32, flags: u32, rows: u32) -> *mut c_void;
+    pub fn tidal_app_next(app: *mut c_void, redraw: u32, out: *mut u32) -> u32;
+    pub fn tidal_waker_create() -> *mut c_void;
+    pub fn tidal_waker_notify(waker: *mut c_void) -> u32;
+    pub fn tidal_waker_destroy(waker: *mut c_void);
+    pub fn tidal_app_next_with_waker(
+        app: *mut c_void,
+        redraw: u32,
+        out: *mut u32,
+        waker: *mut c_void,
+    ) -> u32;
+    pub fn tidal_app_present(app: *mut c_void, ctx: Context) -> u32;
+    pub fn tidal_app_close(app: *mut c_void) -> u32;
     pub fn tidal_version() -> u32;
     pub fn tidal_create(w: u32, h: u32) -> Context;
     pub fn tidal_destroy(ctx: Context);

@@ -12,27 +12,41 @@ body{overflow:hidden}canvas{display:block;width:100%;height:100%;outline:0;touch
 dialog{width:min(90%,450px);border:1px solid #ffffff36;background:#0e172be8;color:inherit;border-radius:24px;padding:24px 28px;box-shadow:0 16px 70px #0008;max-height:86dvh}
 dialog::backdrop{background:#04081580;backdrop-filter:blur(14px)}
 h1{font-weight:600;font-size:22px;margin:0 0 14px}dl{display:grid;grid-template-columns:45% auto;gap:7px 0}dd{margin:0;color:#c1cbde}dt{color:#a2f4ff}p,summary{color:#b4c7da;font-size:13px}button,summary{cursor:pointer}button{border:0;border-radius:24px;padding:.7em 1.3em;background:#ecf8ff;color:#122237;float:right}pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:11px}button:focus-visible{outline:2px solid #71e9ee;outline-offset:3px}
+#guide{position:fixed;top:clamp(14px,4vh,33px);left:50%;transform:translateX(-50%);background:#0e1a2ecc;color:#eff9ff;border:1px solid #ffffff38;min-height:36px;font:500 13px system-ui,sans-serif}
+#guide:hover,#language:hover{border-color:#71e9ee}
+#save{float:none;padding:.5em 1em;background:#a2f4ff;font-weight:600}
+#save:disabled{opacity:.6;cursor:wait}
+#saveError{color:#ffbec2}
+#language{float:none;background:none;color:#a2f4ff;border:1px solid #ffffff38}
+dialog{overflow:auto}dialog button{font:500 14px system-ui,sans-serif}
+@media(max-width:650px){#guide{top:62px;left:5%;transform:none;padding:6px 12px}}
+@media(min-width:441px) and (max-width:650px){#guide{top:80px}}
+@media(max-height:390px){#guide{top:55px;min-height:28px;padding:3px 9px}}
+@media(max-width:440px){dialog{padding:16px;font-size:13px}dialog button{padding:.6em 1em}h1{margin-top:10px;font-size:18px}dl{column-gap:6px}}
 </style>
 <canvas tabindex="0" role="application" aria-label="Tidal Studio" aria-describedby="keys" id="studio"></canvas>
-<div id="msg" role="alert">Tidal Studio を起動中…</div>
-<div id="keys" class="sr">1から3でシーンを選択、スペースで再生と停止、Aで調整、Hで表示切替、はてなキーで操作一覧。</div>
+<button type="button" id="guide" aria-haspopup="dialog" aria-controls="help" aria-keyshortcuts="?" title="操作と言語" data-en-title="Help and language" data-en="Help · ?">操作 · ?</button>
+<div id="msg" role="alert" data-en="Starting Tidal Studio…">Tidal Studio を起動中…</div>
+<div id="keys" class="sr" data-en="Press 1 to 3 to select a scene, Space to play or pause, A for adjustments, H to hide controls and ? for help and language.">1から3でシーンを選択、スペースで再生と停止、Aで調整、Hで表示切替、はてなキーで操作一覧。</div>
 <div aria-live="polite" class="sr" id="state"></div>
 <dialog aria-labelledby="heading" id="help">
-<button type="button" autofocus>閉じる</button>
-<h1 id="heading">Tidal Studio</h1>
+<button type="button" autofocus data-en="Close">閉じる</button>
+<button type="button" id="language">English</button>
+<h1 id="heading" data-en="Studio controls">Studio の操作</h1>
 <dl>
-<dt>1 / 2 / 3　← →</dt><dd>シーンを選択</dd>
-<dt>Space</dt><dd>再生・停止</dd>
-<dt>↑ ↓</dt><dd>速度・選択した値</dd>
-<dt>A</dt><dd>調整パネル</dd>
-<dt>I / K　B / N</dt><dd>強さ・明るさ</dd>
-<dt>R</dt><dd>設定をリセット</dd>
-<dt>H</dt><dd>作品だけを表示</dd>
-<dt>Tab / Enter</dt><dd>移動・決定</dd>
-<dt>S</dt><dd>PNGで保存</dd>
-<dt>? / Esc</dt><dd>操作一覧・閉じる</dd>
+<dt>1 / 2 / 3　← →</dt><dd data-en="Choose a scene">シーンを選択</dd>
+<dt>Space</dt><dd data-en="Play or pause">再生・停止</dd>
+<dt>↑ ↓</dt><dd data-en="Change speed or selected value">速度・選択した値</dd>
+<dt>A</dt><dd data-en="Toggle adjustments">調整パネル</dd>
+<dt>I / K　B / N</dt><dd data-en="Intensity / brightness">強さ・明るさ</dd>
+<dt>R</dt><dd data-en="Reset settings">設定をリセット</dd>
+<dt>H</dt><dd data-en="Hide or show controls">作品だけを表示</dd>
+<dt>Tab / Enter</dt><dd data-en="Move / activate">移動・決定</dd>
+<dt>S</dt><dd><button type="button" id="save" aria-keyshortcuts="S" disabled data-en="Save PNG">PNGを保存</button></dd>
+<dt>? / Esc</dt><dd data-en="Help / close">操作一覧・閉じる</dd>
 </dl>
-<p>OSの「視差効果を減らす」が有効なときはスペースで1コマずつ進めます。作品だけの表示からはタップでも戻れます。</p>
+<p id="saveError" role="alert" hidden data-en="Could not create a PNG. Try a smaller window.">PNGを作成できませんでした。ウィンドウを小さくして試してください。</p>
+<p data-en="With reduced motion enabled, Space advances one frame. When controls are hidden, tap the artwork to bring them back.">OSの「視差効果を減らす」が有効なときはスペースで1コマずつ進めます。作品だけの表示からはタップでも戻れます。</p>
 <details><summary>Tidal Kit KIT_VERSION · MIT / Inter OFL</summary><pre>ATTRIBUTIONS</pre></details>
 </dialog>
 <script type="module">/* MODULE */</script>

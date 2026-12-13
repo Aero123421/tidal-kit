@@ -1,0 +1,425 @@
+//go:build cgo && (linux || darwin)
+
+package tidal
+
+/*
+#include <tidal.h>
+*/
+import "C"
+
+import (
+	"encoding/binary"
+	"errors"
+	"math"
+	"sync"
+	"unicode/utf8"
+	"unsafe"
+)
+
+// Rect is an absolute, zero-based region in cells. Drawing clips to the surface.
+type Rect struct{ X, Y, Width, Height int }
+
+func (r Rect) valid() bool { return valid(r.X, r.Y, r.Width, r.Height) }
+
+func (r Rect) native() C.tidal_rect {
+	return C.tidal_rect{x: C.uint32_t(r.X), y: C.uint32_t(r.Y), w: C.uint32_t(r.Width), h: C.uint32_t(r.Height)}
+}
+
+func rectFrom(r C.tidal_rect) Rect {
+	return Rect{int(r.x), int(r.y), int(r.w), int(r.h)}
+}
+
+// Area returns the entire current grid, or the empty rectangle after Close.
+func (s *Surface) Area() Rect {
+	w, h := s.Size()
+	return Rect{Width: w, Height: h}
+}
+
+// Theme holds the six RGB colors used by native components.
+type Theme struct{ BG, FG, Muted, Edge, Accent, Selected Color }
+
+// DefaultTheme returns an independent copy of the standard palette.
+func DefaultTheme() Theme {
+	return Theme{BG: 0x0b0e18, FG: 0xf2f1fc, Muted: 0x959fbc, Edge: 0x303a55, Accent: 0x69e1e5, Selected: 0x24223d}
+}
+
+// HighContrastDark returns bright text and cyan focus on black.
+func HighContrastDark() Theme {
+	return Theme{BG: 0x000000, FG: 0xffffff, Muted: 0xbcd6ed, Edge: 0x626e79, Accent: 0x7cfff6, Selected: 0x101528}
+}
+
+// HighContrastLight returns dark text and blue focus on white.
+func HighContrastLight() Theme {
+	return Theme{BG: 0xffffff, FG: 0x081420, Muted: 0x30184a, Edge: 0x72798a, Accent: 0x001756, Selected: 0xe5f0ff}
+}
+
+func (t Theme) valid() bool {
+	return (t.BG | t.FG | t.Muted | t.Edge | t.Accent | t.Selected) <= 0xffffff
+}
+
+func (t Theme) native() C.tidal_theme {
+	return C.tidal_theme{bg: C.uint32_t(t.BG), fg: C.uint32_t(t.FG), muted: C.uint32_t(t.Muted),
+		edge: C.uint32_t(t.Edge), accent: C.uint32_t(t.Accent), selected: C.uint32_t(t.Selected)}
+}
+
+// Track describes a row or column. Invalid values are rejected at layout time.
+type Track struct {
+	kind  C.uint32_t
+	value int
+}
+
+// Fixed requests a nonnegative number of cells.
+func Fixed(cells int) Track { return Track{C.TIDAL_FIXED, cells} }
+
+// Percent requests 0..100 percent of the space after gaps.
+func Percent(n int) Track { return Track{C.TIDAL_PERCENT, n} }
+
+// Flex shares the remaining space by weight (0..65535).
+func Flex(weight int) Track { return Track{C.TIDAL_FLEX, weight} }
+
+// Rows splits area top to bottom with gap cells between 1..64 tracks.
+func (s *Surface) Rows(area Rect, gap int, tracks ...Track) ([]Rect, error) {
+	return s.split(area, C.TIDAL_ROWS, gap, tracks)
+}
+
+// Columns splits area left to right with gap cells between 1..64 tracks.
+func (s *Surface) Columns(area Rect, gap int, tracks ...Track) ([]Rect, error) {
+	return s.split(area, C.TIDAL_COLUMNS, gap, tracks)
+}
+
+func (s *Surface) split(area Rect, axis C.uint32_t, gap int, tracks []Track) ([]Rect, error) {
+	if !area.valid() || !valid(gap) || len(tracks) == 0 || len(tracks) > 64 {
+		return nil, ErrRange
+	}
+	in := make([]C.tidal_track, len(tracks))
+	for i, t := range tracks {
+		if !valid(t.value) || (t.kind == C.TIDAL_PERCENT && t.value > 100) || (t.kind == C.TIDAL_FLEX && t.value > math.MaxUint16) {
+			return nil, ErrRange
+		}
+		in[i] = C.tidal_track{kind: t.kind, value: C.uint32_t(t.value)}
+	}
+	st, err := s.acquire()
+	if err != nil {
+		return nil, err
+	}
+	defer st.mu.Unlock()
+	r := area.native()
+	out := make([]C.tidal_rect, len(in))
+	if C.tidal_layout_split(st.ptr, &r, axis, C.uint32_t(gap), &in[0], C.uint32_t(len(in)), &out[0]) != 1 {
+		return nil, ErrRange
+	}
+	regions := make([]Rect, len(out))
+	for i, v := range out {
+		regions[i] = rectFrom(v)
+	}
+	return regions, nil
+}
+
+// Alignment controls the horizontal placement of a label.
+type Alignment uint32
+
+const (
+	AlignLeft   Alignment = C.TIDAL_LEFT
+	AlignCenter Alignment = C.TIDAL_CENTER
+	AlignRight  Alignment = C.TIDAL_RIGHT
+)
+
+func flag(value bool) C.uint32_t {
+	if value {
+		return 1
+	}
+	return 0
+}
+
+type nativeText struct {
+	ctx    *C.tidal_ctx
+	area   *C.tidal_rect
+	data   *C.char
+	length C.uint32_t
+	theme  *C.tidal_theme
+}
+
+// withText keeps the surface locked for the duration of a synchronous call.
+// The native components retain neither the string nor any Go pointers.
+func (s *Surface) withText(area Rect, text string, theme Theme, paint func(nativeText) C.uint32_t) (int, error) {
+	if !area.valid() || !theme.valid() || len(text) > MaxText || !utf8.ValidString(text) {
+		return 0, ErrRange
+	}
+	st, err := s.acquire()
+	if err != nil {
+		return 0, err
+	}
+	defer st.mu.Unlock()
+	r, t := area.native(), theme.native()
+	n := paint(nativeText{
+		ctx: st.ptr, area: &r, theme: &t,
+		data: (*C.char)(unsafe.Pointer(unsafe.StringData(text))), length: C.uint32_t(len(text)),
+	})
+	if n == math.MaxUint32 {
+		return 0, ErrRange
+	}
+	return int(n), nil
+}
+
+func widgetResult(n int, err error) error {
+	if err != nil {
+		return err
+	}
+	if n != 1 {
+		return ErrRange
+	}
+	return nil
+}
+
+// Label draws one aligned line within area.
+func (s *Surface) Label(area Rect, text string, align Alignment, theme Theme) error {
+	if align > AlignRight {
+		return ErrRange
+	}
+	return widgetResult(s.withText(area, text, theme, func(v nativeText) C.uint32_t {
+		return C.tidal_label(v.ctx, v.area, v.data, v.length, C.uint32_t(align), v.theme)
+	}))
+}
+
+// Button draws a button. The caller owns its focus and input handling.
+func (s *Surface) Button(area Rect, text string, focused bool, theme Theme) error {
+	return widgetResult(s.withText(area, text, theme, func(v nativeText) C.uint32_t {
+		return C.tidal_button(v.ctx, v.area, v.data, v.length, flag(focused), v.theme)
+	}))
+}
+
+// TitledPanel paints a panel and returns its clipped content rectangle.
+func (s *Surface) TitledPanel(area Rect, title string, theme Theme) (Rect, error) {
+	var inside C.tidal_rect
+	err := widgetResult(s.withText(area, title, theme, func(v nativeText) C.uint32_t {
+		return C.tidal_panel_title(v.ctx, v.area, v.data, v.length, v.theme, &inside)
+	}))
+	return rectFrom(inside), err
+}
+
+// Paragraph wraps plain text and returns the number of rows painted.
+func (s *Surface) Paragraph(area Rect, text string, theme Theme) (int, error) {
+	return s.withText(area, text, theme, func(v nativeText) C.uint32_t {
+		return C.tidal_paragraph(v.ctx, v.area, v.data, v.length, v.theme)
+	})
+}
+
+// Markdown starts at a zero-based visual row and returns rows painted.
+func (s *Surface) Markdown(area Rect, text string, firstRow int, theme Theme) (int, error) {
+	if !valid(firstRow) {
+		return 0, ErrRange
+	}
+	return s.withText(area, text, theme, func(v nativeText) C.uint32_t {
+		return C.tidal_markdown(v.ctx, v.area, v.data, v.length, C.uint32_t(firstRow), v.theme)
+	})
+}
+
+// ErrPickerClosed reports use of a closed or uninitialized Picker.
+var ErrPickerClosed = errors.New("tidal: closed picker")
+
+// Picker is a reusable native search list. Copies share the same lock and
+// lifetime. Call Close after use. Coordinate complete frames on one goroutine.
+type Picker struct{ state *pickerState }
+
+type pickerState struct {
+	mu     sync.Mutex
+	ptr    *C.tidal_picker
+	labels int
+}
+
+// NewPicker copies 0..131072 UTF-8 labels into native memory. Embedded NUL
+// is invalid. The combined limit is 16 MiB including a separator per label.
+func NewPicker(labels []string) (*Picker, error) {
+	if C.tidal_version() != C.TIDAL_ABI_VERSION {
+		return nil, ErrABI
+	}
+	data, err := encodeLabels(labels, 131072, 16<<20)
+	if err != nil {
+		return nil, err
+	}
+	ptr := C.tidal_picker_create((*C.uint8_t)(unsafe.Pointer(unsafe.SliceData(data))), C.uint32_t(len(data)))
+	if ptr == nil {
+		return nil, ErrMemory
+	}
+	return &Picker{state: &pickerState{ptr: ptr, labels: len(labels)}}, nil
+}
+
+func (p *Picker) acquire() (*pickerState, error) {
+	if p == nil || p.state == nil {
+		return nil, ErrPickerClosed
+	}
+	st := p.state
+	st.mu.Lock()
+	if st.ptr == nil {
+		st.mu.Unlock()
+		return nil, ErrPickerClosed
+	}
+	return st, nil
+}
+
+// Close releases the picker once, even across copies.
+func (p *Picker) Close() error {
+	st, err := p.acquire()
+	if err == nil {
+		C.tidal_picker_destroy(st.ptr)
+		st.ptr = nil
+		st.mu.Unlock()
+	}
+	return nil
+}
+
+// Reset clears the query, selection and any incomplete paste.
+func (p *Picker) Reset() error {
+	st, err := p.acquire()
+	if err != nil {
+		return err
+	}
+	defer st.mu.Unlock()
+	C.tidal_picker_reset(st.ptr)
+	return nil
+}
+
+// Count returns the number of matching labels.
+func (p *Picker) Count() (int, error) {
+	st, err := p.acquire()
+	if err != nil {
+		return 0, err
+	}
+	defer st.mu.Unlock()
+	return int(C.tidal_picker_count(st.ptr)), nil
+}
+
+// Selected reports a zero-based index in the original slice. If there are no
+// matches, ok is false.
+func (p *Picker) Selected() (index int, ok bool, err error) {
+	st, err := p.acquire()
+	if err != nil {
+		return 0, false, err
+	}
+	defer st.mu.Unlock()
+	n := C.tidal_picker_selected(st.ptr)
+	if n == 0 {
+		return 0, false, nil
+	}
+	if n > C.uint32_t(st.labels) {
+		return 0, false, ErrABI
+	}
+	return int(n) - 1, true, nil
+}
+
+// Query returns a Go-owned copy of the current UTF-8 filter.
+func (p *Picker) Query() (string, error) {
+	st, err := p.acquire()
+	if err != nil {
+		return "", err
+	}
+	defer st.mu.Unlock()
+	var buf [1024]byte
+	n := C.tidal_picker_query(st.ptr, (*C.uint8_t)(unsafe.Pointer(&buf[0])), C.uint32_t(len(buf)))
+	if n > C.uint32_t(len(buf)) || !utf8.Valid(buf[:n]) {
+		return "", ErrABI
+	}
+	return string(buf[:n]), nil
+}
+
+// PickKind describes how a picker reacted to one event.
+type PickKind uint32
+
+const (
+	PickIgnored   PickKind = C.TIDAL_PICK_IGNORED
+	PickChanged   PickKind = C.TIDAL_PICK_CHANGED
+	PickCancelled PickKind = C.TIDAL_PICK_CANCELLED
+	PickRejected  PickKind = C.TIDAL_PICK_REJECTED
+	PickChosen    PickKind = C.TIDAL_PICK_CHOSEN
+)
+
+// PickResult.Index is the original label index when Kind is PickChosen.
+type PickResult struct {
+	Kind  PickKind
+	Index int
+}
+
+func encodeEvent(e Event) ([6]C.uint32_t, error) {
+	var raw [6]C.uint32_t
+	words := [6]uint32{uint32(e.Kind), 0, 0, uint32(e.Mods)}
+	if e.Mods&^(Ctrl|Alt|Shift) != 0 {
+		return raw, ErrRange
+	}
+	switch e.Kind {
+	case Key:
+		if e.Code > F12 || !utf8.ValidRune(e.Rune) {
+			return raw, ErrRange
+		}
+		words[1], words[2] = uint32(e.Code), uint32(e.Rune)
+	case Mouse:
+		if e.Button > WheelRight || e.Action > Move || !valid(e.X, e.Y) {
+			return raw, ErrRange
+		}
+		words[1], words[2], words[4], words[5] = uint32(e.Button), uint32(e.Action), uint32(e.X), uint32(e.Y)
+	case Focus:
+		if e.Focused {
+			words[2] = 1
+		}
+	case PasteByte:
+		words[2] = uint32(e.Byte)
+	case PasteBegin, PasteEnd:
+	default:
+		return raw, ErrRange
+	}
+	data := (*[24]byte)(unsafe.Pointer(&raw))
+	for i, v := range words {
+		binary.LittleEndian.PutUint32(data[4*i:], v)
+	}
+	return raw, nil
+}
+
+// Handle applies one decoded event. PickRejected means invalid or excessive
+// user input. An invalid Event value returns ErrRange instead.
+func (p *Picker) Handle(e Event) (PickResult, error) {
+	raw, err := encodeEvent(e)
+	if err != nil {
+		return PickResult{}, err
+	}
+	st, err := p.acquire()
+	if err != nil {
+		return PickResult{}, err
+	}
+	defer st.mu.Unlock()
+	n := C.tidal_picker_event(st.ptr, &raw[0])
+	if n == math.MaxUint32 {
+		return PickResult{}, ErrRange
+	}
+	if n < C.TIDAL_PICK_CHOSEN {
+		return PickResult{Kind: PickKind(n)}, nil
+	}
+	index := n - C.TIDAL_PICK_CHOSEN
+	if index >= C.uint32_t(st.labels) {
+		return PickResult{}, ErrABI
+	}
+	return PickResult{Kind: PickChosen, Index: int(index)}, nil
+}
+
+// Draw paints the picker and updates its hit region for subsequent mouse
+// events. The caller decides which events reach an unfocused picker.
+func (p *Picker) Draw(s *Surface, area Rect, focused bool, theme Theme) error {
+	if !area.valid() || !theme.valid() {
+		return ErrRange
+	}
+	// Always acquire picker first, surface second. Neither lock crosses a
+	// caller-supplied callback.
+	ps, err := p.acquire()
+	if err != nil {
+		return err
+	}
+	defer ps.mu.Unlock()
+	st, err := s.acquire()
+	if err != nil {
+		return err
+	}
+	defer st.mu.Unlock()
+	r, t := area.native(), theme.native()
+	if C.tidal_picker_draw(ps.ptr, st.ptr, &r, flag(focused), &t) != 1 {
+		return ErrRange
+	}
+	return nil
+}

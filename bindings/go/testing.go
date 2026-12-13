@@ -1,0 +1,243 @@
+//go:build cgo && (linux || darwin)
+
+package tidal
+
+import "time"
+
+// TestScreen drives an App on an RGB grid without a terminal or wall clock.
+// Copies share one session. Use it from one goroutine, outside app callbacks.
+// Draw borrows the Surface only for the callback, as in Run.
+type TestScreen struct{ *testSession }
+
+type testSession struct {
+	app                        App
+	ui                         *Surface
+	parser                     Parser
+	ticker                     appTicker
+	waker                      appWaker
+	interval, remaining        time.Duration
+	inlineRows, physicalHeight int
+	focused, redraw, finished  bool
+}
+
+// NewTestScreen uses physical terminal dimensions. InlineRows caps the grid
+// height and requires Mouse to be false, as in Run. No terminal is opened.
+// ControllingTTY has no effect. Defer Close on success.
+func NewTestScreen(app App, width, height int, options Options) (*TestScreen, error) {
+	rows := options.Terminal.InlineRows
+	ticker, waker, ms, err := options.callbacks(app)
+	if err != nil {
+		return nil, err
+	}
+	ui, err := New(width, testHeight(height, rows))
+	if err != nil {
+		return nil, err
+	}
+	return &TestScreen{&testSession{
+		app: app, ui: ui, ticker: ticker, waker: waker, interval: time.Duration(ms) * time.Millisecond,
+		inlineRows: rows, physicalHeight: height,
+		focused: true, redraw: true,
+	}}, nil
+}
+
+// Leave invalid axes for New or Resize to reject before allocating. The
+// cell budget applies to the actual grid, which may be much shorter.
+func testHeight(height, rows int) int {
+	if rows > 0 && height > rows && height <= MaxAxis {
+		return rows
+	}
+	return height
+}
+
+func (s *TestScreen) closed() bool {
+	return s == nil || s.testSession == nil || s.ui == nil
+}
+
+// Close releases the native grid once across all aliases.
+func (s *TestScreen) Close() error {
+	if s.closed() {
+		return nil
+	}
+	ui := s.ui
+	*s.testSession = testSession{}
+	return ui.Close()
+}
+
+// Finished reports whether the screen has quit, failed or closed.
+func (s *TestScreen) Finished() bool {
+	return s.closed() || s.finished
+}
+
+func (s *TestScreen) accept(action Action) error {
+	switch action {
+	case Ignore:
+	case Redraw:
+		s.redraw = true
+	case Quit:
+		s.finished = true
+	default:
+		s.finished = true
+		return ErrRange
+	}
+	return nil
+}
+
+// Dispatch delivers one normalized event. Ctrl+C alone quits before App.Event.
+func (s *TestScreen) Dispatch(e Event) (Action, error) {
+	if s.closed() {
+		return Quit, ErrClosed
+	}
+	if s.finished {
+		return Quit, nil
+	}
+	if e.Kind == Key && e.Code == Char && e.Rune == 'c' && e.Mods == Ctrl {
+		s.finished = true
+		return Quit, nil
+	}
+	if e.Kind == Focus {
+		s.focused, s.redraw = e.Focused, true
+		if !e.Focused {
+			s.remaining = 0
+		} else if err := s.ui.Invalidate(); err != nil {
+			s.finished = true
+			return Quit, err
+		}
+	}
+	action := s.app.Event(e)
+	if err := s.accept(action); err != nil {
+		return Quit, err
+	}
+	return action, nil
+}
+
+// Wake delivers one notification synchronously, even without focus. It
+// returns Ignore for an app without Wake. The screen never reads Options.Wake.
+func (s *TestScreen) Wake() (Action, error) {
+	if s.closed() {
+		return Quit, ErrClosed
+	}
+	if s.finished {
+		return Quit, nil
+	}
+	if s.waker == nil {
+		return Ignore, nil
+	}
+	action := s.waker.Wake()
+	if err := s.accept(action); err != nil {
+		return Quit, err
+	}
+	return action, nil
+}
+
+// Feed decodes terminal input synchronously, retaining partial sequences.
+func (s *TestScreen) Feed(data []byte) error {
+	return s.decode(data, false)
+}
+
+// Timeout resolves pending input such as a lone Escape without advancing time.
+func (s *TestScreen) Timeout() error {
+	return s.decode(nil, true)
+}
+
+func (s *TestScreen) decode(data []byte, timeout bool) error {
+	if s.closed() {
+		return ErrClosed
+	}
+	var err error
+	emit := func(e Event) {
+		if !s.finished {
+			_, err = s.Dispatch(e)
+		}
+	}
+	if timeout {
+		s.parser.Timeout(emit)
+	} else {
+		s.parser.Feed(data, emit)
+	}
+	return err
+}
+
+// Paste delivers raw data between paste events, bypassing the parser.
+func (s *TestScreen) Paste(data []byte) error {
+	if action, err := s.Dispatch(Event{Kind: PasteBegin}); action == Quit {
+		return err
+	}
+	for _, b := range data {
+		if action, err := s.Dispatch(Event{Kind: PasteByte, Byte: b}); action == Quit {
+			return err
+		}
+	}
+	_, err := s.Dispatch(Event{Kind: PasteEnd})
+	return err
+}
+
+// Resize takes physical dimensions. A changed grid starts blank. When only
+// the physical height changes, the inline prompt may move, so the next step
+// repaints the existing grid in full.
+func (s *TestScreen) Resize(width, height int) error {
+	if s.closed() {
+		return ErrClosed
+	}
+	w, h := s.ui.Size()
+	rows := testHeight(height, s.inlineRows)
+	if width != w || rows != h {
+		if err := s.ui.Resize(width, rows); err != nil {
+			return err
+		}
+	} else if height != s.physicalHeight {
+		if err := s.ui.Invalidate(); err != nil {
+			return err
+		}
+	} else {
+		return nil
+	}
+	s.physicalHeight = height
+	s.redraw = true
+	return nil
+}
+
+// Step advances by elapsed time, running at most one tick and then one draw.
+// The byte count measures the Surface.Render diff, excluding inline terminal
+// positioning. A draw may produce zero bytes. Draw and render errors stop the app.
+func (s *TestScreen) Step(elapsed time.Duration) (bytes int, drew bool, err error) {
+	if s.closed() {
+		return 0, false, ErrClosed
+	}
+	if elapsed < 0 {
+		return 0, false, ErrRange
+	}
+	if s.finished {
+		return 0, false, nil
+	}
+	if s.focused && s.interval > 0 {
+		s.remaining -= elapsed
+		if s.remaining <= 0 {
+			s.remaining = s.interval
+			if err := s.accept(s.ticker.Tick()); err != nil {
+				return 0, false, err
+			}
+		}
+	}
+	if s.finished || !s.redraw {
+		return 0, false, nil
+	}
+	s.redraw = false
+	if err := s.app.Draw(s.ui); err != nil {
+		s.finished = true
+		return 0, false, err
+	}
+	frame, err := s.ui.Render()
+	if err != nil {
+		s.finished = true
+		return 0, false, err
+	}
+	return len(frame), true, nil
+}
+
+// Snapshot returns the current grid as plain text, including trailing spaces.
+func (s *TestScreen) Snapshot() (string, error) {
+	if s.closed() {
+		return "", ErrClosed
+	}
+	return s.ui.Snapshot()
+}

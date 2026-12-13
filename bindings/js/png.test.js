@@ -8,6 +8,24 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { PixelSurface } from "tidal-kit/pixels";
 import { ImageDeck } from "tidal-kit/attachments";
+import { Tidal } from "tidal-kit";
+import { pairCaption } from "./agent-starter.js";
+
+test("Review keeps whole dimensions in narrow comparison panes", async t => {
+  const ui = await Tidal.create(144, 38);
+  t.after(() => ui.destroy());
+  const caption = cols => pairCaption(ui, cols, true, 2, "mobile.png", "390 × 790");
+  assert.equal(caption(30), "▸ 2  mobile.png   390 × 790");
+  assert.equal(caption(25), "▸ 2 mobile.png 390×790");
+  assert.equal(caption(20), "▸ 2 mobile 390×790");
+  const wide = pairCaption(ui, 22, false, 12, "双鯉の縦画面.png", "20 × 15 cells");
+  assert.equal(wide, "  12 20×15 cells");
+  assert.equal(pairCaption(ui, 22, true, 2, "縦画面.png", "20 × 15 cells"), "▸ 2 縦画面 20×15 cells");
+  for (let cols = 20; cols <= 50; cols++) {
+    assert.ok(ui.measure(caption(cols)) <= cols);
+    assert.match(caption(cols), /390 *× *790$/);
+  }
+});
 
 // Make independently checksummed test chunks on every supported Node 20+.
 function chunk(tag, bytes) {

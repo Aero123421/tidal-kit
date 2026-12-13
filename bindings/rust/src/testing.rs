@@ -1,0 +1,206 @@
+//! Manual turns for an App, using the native input parser and renderer.
+use super::{check_size, Action, App, Error, Event, Key, Options, Parser, Result, Tidal};
+use std::time::Duration;
+
+/// A caller-owned app on an RGB grid. No terminal, environment reads or sleeps.
+/// Input calls run event handlers synchronously. Only [Self::step] ticks or draws.
+pub struct TestScreen<'a, A: App> {
+    inline_rows: u32,
+    physical_height: u32,
+    parser: Parser,
+    session: Session<'a, A>,
+}
+
+// Split from the parser so decoded events can be delivered without buffering.
+struct Session<'a, A> {
+    app: &'a mut A,
+    ui: Tidal,
+    interval: Duration,
+    remaining: Duration,
+    focused: bool,
+    redraw: bool,
+    finished: bool,
+}
+
+impl<A: App> Session<'_, A> {
+    fn accept(&mut self, action: Action) {
+        match action {
+            Action::Ignore => {}
+            Action::Redraw => self.redraw = true,
+            Action::Quit => self.finished = true,
+        }
+    }
+
+    fn dispatch(&mut self, event: Event) -> Action {
+        if self.finished {
+            return Action::Quit;
+        }
+        match event {
+            Event::Key {
+                key: Key::Character('c'),
+                mods,
+            } if mods.ctrl && !mods.alt && !mods.shift => {
+                self.finished = true;
+                return Action::Quit;
+            }
+            Event::Focus(focused) => {
+                self.focused = focused;
+                self.redraw = true;
+                if focused {
+                    self.ui.invalidate();
+                } else {
+                    self.remaining = Duration::ZERO;
+                }
+            }
+            _ => {}
+        }
+        let action = self.app.event(event);
+        self.accept(action);
+        action
+    }
+}
+
+fn viewport_height(height: u32, inline_rows: u32) -> Result<u32> {
+    // Check the physical axis before clipping. Only the allocated viewport
+    // counts toward the grid's total cell limit.
+    check_size(1, height)?;
+    Ok(if inline_rows == 0 {
+        height
+    } else {
+        height.min(inline_rows)
+    })
+}
+
+impl<'a, A: App> TestScreen<'a, A> {
+    /// Supply the physical terminal size and the tick interval used by [crate::run].
+    /// Inline mode caps the grid height and disallows mouse reporting. Terminal
+    /// ownership and platform-specific setup are skipped on every host.
+    pub fn new(app: &'a mut A, width: u32, height: u32, options: Options) -> Result<Self> {
+        let inline_rows = u32::from(options.terminal.inline_rows);
+        if inline_rows > 8192 || (inline_rows != 0 && options.mouse) {
+            return Err(Error::InvalidTerminalOptions);
+        }
+        let interval = Duration::from_millis(options.tick_ms()?.into());
+        Ok(Self {
+            inline_rows,
+            physical_height: height,
+            session: Session {
+                app,
+                ui: Tidal::new(width, viewport_height(height, inline_rows)?)?,
+                interval,
+                remaining: Duration::ZERO,
+                focused: true,
+                redraw: true,
+                finished: false,
+            },
+            parser: Parser::new()?,
+        })
+    }
+
+    /// Inspect the model between turns.
+    pub fn app(&self) -> &A {
+        self.session.app
+    }
+
+    /// Quit and draw/render errors stop all further callbacks.
+    pub fn finished(&self) -> bool {
+        self.session.finished
+    }
+
+    /// Deliver one [App::wake] synchronously, including while unfocused.
+    /// No native signal is consumed. Only [Self::step] ticks or draws.
+    pub fn wake(&mut self) -> Action {
+        let s = &mut self.session;
+        if s.finished {
+            return Action::Quit;
+        }
+        let action = s.app.wake();
+        s.accept(action);
+        action
+    }
+
+    /// Send a normalized event. Ctrl+C alone quits before the app sees it.
+    pub fn dispatch(&mut self, event: Event) -> Action {
+        self.session.dispatch(event)
+    }
+
+    /// Decode a chunk of terminal input. Partial sequences survive across calls.
+    pub fn feed(&mut self, bytes: &[u8]) {
+        let session = &mut self.session;
+        self.parser.feed(bytes, |event| {
+            session.dispatch(event);
+        });
+    }
+
+    /// Resolve pending input such as a lone Escape without advancing time.
+    pub fn timeout(&mut self) {
+        let session = &mut self.session;
+        self.parser.timeout(|event| {
+            session.dispatch(event);
+        });
+    }
+
+    /// Deliver raw data between paste events, bypassing the parser.
+    pub fn paste(&mut self, bytes: &[u8]) {
+        if self.dispatch(Event::PasteBegin) == Action::Quit {
+            return;
+        }
+        for &byte in bytes {
+            if self.dispatch(Event::PasteByte(byte)) == Action::Quit {
+                return;
+            }
+        }
+        self.dispatch(Event::PasteEnd);
+    }
+
+    /// Resize the physical terminal. A changed viewport clears the grid.
+    /// A height change beyond the inline cap preserves it but forces a full
+    /// repaint because the prompt may have moved.
+    pub fn resize(&mut self, width: u32, height: u32) -> Result<()> {
+        let s = &mut self.session;
+        let rows = viewport_height(height, self.inline_rows)?;
+        if (width, rows) != (s.ui.width(), s.ui.height()) {
+            s.ui.resize(width, rows)?;
+            s.redraw = true;
+        } else if self.inline_rows != 0 && height != self.physical_height {
+            s.ui.invalidate();
+            s.redraw = true;
+        }
+        self.physical_height = height;
+        Ok(())
+    }
+
+    /// Advance by elapsed time. Run at most one tick, then at most one draw.
+    /// None means idle or finished. Some(0) means a draw with an empty diff.
+    /// Counts come from [Tidal::render] on the visible grid. Terminal-specific
+    /// inline cursor positioning and cleanup are outside the harness.
+    pub fn step(&mut self, elapsed: Duration) -> Result<Option<usize>> {
+        let s = &mut self.session;
+        if s.finished {
+            return Ok(None);
+        }
+        if s.focused && !s.interval.is_zero() {
+            s.remaining = s.remaining.saturating_sub(elapsed);
+            if s.remaining.is_zero() {
+                s.remaining = s.interval;
+                let action = s.app.tick();
+                s.accept(action);
+            }
+        }
+        if s.finished || !s.redraw {
+            return Ok(None);
+        }
+        s.redraw = false;
+        let result = s
+            .app
+            .draw(&mut s.ui)
+            .and_then(|()| s.ui.render().map(|bytes| bytes.len()));
+        s.finished = result.is_err();
+        result.map(Some)
+    }
+
+    /// Plain text of the current grid, including trailing spaces.
+    pub fn snapshot(&self) -> Result<String> {
+        self.session.ui.snapshot()
+    }
+}

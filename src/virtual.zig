@@ -171,6 +171,11 @@ pub const Log = struct {
     /// Retain one record. Long records stop at a complete display glyph.
     /// Embedded CR/LF bytes remain data and occupy replacement glyphs.
     pub fn append(log: *Log, bytes: []const u8) void {
+        log.appendRecord(bytes, false);
+    }
+
+    /// Preserve clipping reported by a bounded input decoder.
+    pub fn appendRecord(log: *Log, bytes: []const u8, truncated_input: bool) void {
         if (log.len == log.slots.len) log.prune(1);
         const i = log.index(log.len);
         var n = bytes.len;
@@ -185,7 +190,7 @@ pub const Log = struct {
         // A borrowed record can be appended back into its own slot at
         // rollover. Its start then lies at or after the destination.
         std.mem.copyForwards(u8, log.slot(i)[0..n], bytes[0..n]);
-        log.slots[i] = .{ .used = n, .truncated = n < bytes.len };
+        log.slots[i] = .{ .used = n, .truncated = truncated_input or n < bytes.len };
         log.len += 1;
     }
     pub fn get(log: *const Log, i: usize) ?[]const u8 {

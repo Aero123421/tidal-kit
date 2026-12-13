@@ -5,12 +5,30 @@ cd "$(dirname "$0")/.."
 root=$PWD
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-for name in js react solid; do
-  (cd "bindings/$name" && npm pack --ignore-scripts --silent --pack-destination "$tmp")
-done
+case "${1:-}" in
+  --archives)
+    # Exercise the exact packages in the extracted distribution.
+    version=$(node -p 'require("./bindings/js/package.json").version')
+    for package in tidal-kit tidal-kit-react tidal-kit-solid; do
+      cp "dist/npm/$package-$version.tgz" "$tmp/"
+    done
+    ;;
+  "")
+    for name in js react solid; do
+      (cd "bindings/$name" && npm pack --ignore-scripts --silent --pack-destination "$tmp")
+    done
+    ;;
+  *) echo 'usage: sh tests/packages.sh [--archives]' >&2; exit 2 ;;
+esac
 cd "$tmp"
 printf '%s\n' '{"private":true,"type":"module"}' > package.json
-npm install --no-audit --no-fund --ignore-scripts ./*.tgz react@19.2.3 solid-js@1.9.20 @types/react@19.2.8 typescript@5.9.3
+npm install --no-audit --no-fund --ignore-scripts ./*.tgz react@19.2.3 solid-js@1.9.20 @types/react@19.2.8 typescript@5.9.3 @types/node@22.20.8
+# Compile the shipped CLI recipe without browser globals, then run it headlessly.
+awk '/^```ts$/ { recipe=1; next } recipe && /^```$/ { exit } recipe' node_modules/tidal-kit/README.md > query.mts
+test -s query.mts
+node_modules/.bin/tsc query.mts node_modules/tidal-kit/pixels.d.ts --strict --module NodeNext --target ES2022 --lib ES2022 --types node \
+  --exactOptionalPropertyTypes --noUncheckedIndexedAccess
+node query.mjs --check
 cp "$root/tests/consumer.mjs" .
 node --test consumer.mjs
 node_modules/.bin/tidal init notebook --embed
@@ -45,7 +63,12 @@ echo 'import { PixelSurface } from "tidal-kit/pixels"; (await PixelSurface.creat
 cat >> pixel-demo.mts <<'TS'
 import { ImageDeck } from "tidal-kit/attachments";
 import { KittyPresenter } from "tidal-kit/pixels";
-import type { AppOptions } from "tidal-kit";
+import { Tidal, type AppOptions } from "tidal-kit";
+// Browser builds can still supply precompiled modules.
+declare const compiled: WebAssembly.Module;
+Tidal.create(8, 8, compiled);
+PixelSurface.create(8, 8, compiled);
+const options: AppOptions = { draw() {}, wasm: compiled };
 const images = await ImageDeck.create({ mode: "cells" });
 const app: AppOptions = { overlay: images, maxRedrawFps: 30, draw(grid){ images.draw(grid, "A"); } };
 import { SessionView, Transcript } from "tidal-kit/session";
@@ -81,11 +104,13 @@ screen.press("enter");
 await screen.close();
 await images.destroy();
 TS
-node_modules/.bin/tsc pixel-demo.mts --strict --noEmit --module NodeNext --target ES2022 --jsx react-jsx core-demo.mts react-demo.tsx solid-demo.ts
+node_modules/.bin/tsc pixel-demo.mts --strict --noEmit --module NodeNext --target ES2022 --jsx react-jsx --types react core-demo.mts react-demo.tsx solid-demo.ts
 node_modules/.bin/tidal doctor
 node_modules/.bin/tidal review --snapshot >agent.ansi
 test -s agent.ansi
 node_modules/.bin/tidal session --dark --snapshot >session.ansi
+node_modules/.bin/tidal session --max-fps 120 --dark --snapshot >session-fast.ansi
+cmp session.ansi session-fast.ansi
 grep -aq 'Gallery' session.ansi
 node_modules/.bin/tidal init session --session
 (cd session && npm install --offline --no-audit --no-fund --ignore-scripts && npm test > ../sample.txt)

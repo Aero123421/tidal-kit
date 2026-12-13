@@ -79,3 +79,28 @@ pub const controls = @import("controls.zig");
 test {
     _ = controls;
 }
+pub const Waker = @import("waker.zig");
+pub const Mailbox = @import("mailbox.zig").Mailbox;
+pub const TextArea = @import("textarea.zig");
+pub const Picker = @import("picker.zig").Picker;
+pub const testing = @import("testing.zig");
+pub const view = @import("view.zig");
+pub const data = @import("data.zig");
+pub const CommandPalette = @import("commands.zig").CommandPalette;
+pub const VirtualList = @import("virtual_list.zig");
+pub const diff = @import("diff.zig");
+pub const stream = @import("stream.zig");
+test {
+    _ = diff;
+    _ = stream;
+    _ = view;
+    _ = data;
+    _ = CommandPalette;
+    _ = VirtualList;
+    _ = @import("runtime.zig");
+    _ = testing;
+    _ = TextArea;
+    _ = Picker;
+    _ = Waker;
+    _ = Mailbox;
+}

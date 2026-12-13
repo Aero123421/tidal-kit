@@ -1,12 +1,20 @@
 [package]
 name = "tidal-kit"
-version = "1.2.0"
+version = "2.0.0"
 edition = "2021"
 rust-version = "1.74"
-description = "Safe Rust bindings for the Tidal Kit terminal renderer and input parser"
+description = "Build interactive terminal apps with the Tidal Kit Zig runtime"
 license = "MIT"
+repository = "https://github.com/Aero123421/tidal-kit"
+readme = "README.md"
+keywords = ["tui", "terminal", "zig"]
+categories = ["command-line-interface", "api-bindings"]
+include = ["build.rs", "src/**", "examples/**", "tests/**", "README.md", "LICENSE", "NOTICE"]
 publish = false
 links = "tidal"
 build = "build.rs"
+
+[features]
+static = []
 
 [dependencies]

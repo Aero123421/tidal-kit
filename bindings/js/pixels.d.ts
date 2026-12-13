@@ -20,7 +20,7 @@ export declare class PixelSurface {
   private constructor();
   /** Uses the optional pixel.wasm next to this module. Dimensions in pixels. */
   static create(width: number, height: number,
-    wasm?: ArrayBuffer | Uint8Array | WebAssembly.Module): Promise<PixelSurface>;
+    wasm?: Parameters<typeof Tidal.create>[2]): Promise<PixelSurface>;
   readonly width: number;
   readonly height: number;
   /** Clears to black if dimensions change. An unsuccessful resize leaves the old surface intact. */

@@ -1,0 +1,99 @@
+//! zig build bench-data -Doptimize=ReleaseSafe
+//! Measures input and Canvas drawing, excluding terminal diff and I/O.
+const std = @import("std");
+const ui = @import("tidal");
+const data = ui.data;
+const count = 100_000;
+const frames = 1_000;
+const width = 100;
+const height = 31;
+const services = [_][]const u8{ "database", "cache", "websocket", "代理", "ingest" };
+const Job = struct { id: usize, service: []const u8, backlog: usize };
+
+const Reader = struct {
+    jobs: []const Job,
+    next: usize = 0,
+    calls: usize = 0,
+    invalid: bool = false,
+
+    fn fetch(self: *Reader, id: usize) Job {
+        self.calls += 1;
+        if (id != self.next) self.invalid = true;
+        self.next += 1;
+        return self.jobs[id];
+    }
+
+    fn paint(self: *Reader, row: *data.Table.Row, id: usize) void {
+        const job = self.fetch(id);
+        if (row.next()) |cell| _ = cell.print(0, 0, "#{d}", .{job.id}, row.style);
+        row.write(job.service);
+        row.write(if (job.backlog > 900) "busy" else "ready");
+        var buf: [16]u8 = undefined;
+        row.write(std.fmt.bufPrint(&buf, "{d}", .{job.backlog}) catch unreachable);
+    }
+
+    fn label(self: *Reader, id: usize) []const u8 {
+        return self.fetch(id).service;
+    }
+
+    fn check(self: *const Reader, frame: usize, expected: usize, painted: usize) !void {
+        if (self.invalid or self.calls != (frame + 1) * expected or painted != expected)
+            return error.UnexpectedFetch;
+    }
+};
+
+pub fn main() !void {
+    const a = std.heap.page_allocator;
+    const jobs = try a.alloc(Job, count);
+    defer a.free(jobs);
+    const nodes = try a.alloc(data.Tree.Item, count);
+    defer a.free(nodes);
+    for (jobs, nodes, 0..) |*job, *node, i| {
+        job.* = .{ .id = i, .service = services[i % services.len], .backlog = i * 73 % 1000 };
+        node.* = .{ .depth = if (i == 0) 0 else if (i % 100 == 1) 1 else 2, .expanded = true };
+    }
+    var grid = try ui.Grid.init(a, width, height);
+    defer grid.deinit();
+    const c = grid.canvas();
+    const r = data.area(c);
+    var table = data.Table{ .columns = &.{
+        .{ .title = "ID", .width = 10 },
+        .{ .title = "Service" },
+        .{ .title = "State", .width = 12 },
+        .{ .title = "Queued", .width = 8, .alignment = .right },
+    } };
+    var reader = Reader{ .jobs = jobs };
+    var timer = try std.time.Timer.start();
+    var tree = try data.Tree.init(a, nodes);
+    defer tree.deinit();
+    const setup = timer.lap();
+    for (0..frames) |frame| {
+        table.selection.index = (frame * 7919) % count;
+        _ = table.handle(.{ .key = .{ .code = .down } }, r, count);
+        reader.next = table.selection.first;
+        const painted = table.draw(c, count, .{}, &reader, Reader.paint);
+        try reader.check(frame, height - 1, painted);
+        std.mem.doNotOptimizeAway(grid.cells.ptr);
+    }
+    const table_ns = timer.lap();
+    const table_calls = reader.calls;
+    reader = .{ .jobs = jobs };
+    for (0..frames) |frame| {
+        if (!tree.setExpanded(0, false) or tree.count() != 1 or !tree.setExpanded(0, true) or tree.count() != count)
+            return error.UnexpectedTreeSize;
+        if (!tree.reveal((frame * 7919) % count)) return error.MissingNode;
+        _ = tree.handle(.{ .key = .{ .code = .down } }, r);
+        reader.next = tree.cursor.first;
+        const painted = tree.draw(c, .{}, &reader, Reader.label);
+        try reader.check(frame, height, painted);
+        std.mem.doNotOptimizeAway(grid.cells.ptr);
+    }
+    const tree_ns = timer.read();
+    try std.io.getStdOut().writer().print(
+        \\{s} | {d} jobs | {d}x{d} | {d} frames | canvas only
+        \\table    {d} ns/frame  {d} fetches/frame  {d} total
+        \\tree     {d} ns/frame  {d} fetches/frame  {d} total (includes root close/open)
+        \\tree setup {d} ns
+        \\
+    , .{ @tagName(@import("builtin").mode), count, width, height, frames, table_ns / frames, table_calls / frames, table_calls, tree_ns / frames, reader.calls / frames, reader.calls, setup });
+}

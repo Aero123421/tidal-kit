@@ -1,11 +1,23 @@
 const std = @import("std");
 pub fn build(b: *std.Build) void {
+    // These releases have different build and I/O APIs. Give a useful
+    // diagnostic before trying to instantiate the build graph.
+    const builtin = @import("builtin");
+    const version = builtin.zig_version;
+    if (comptime version.major != 0 or version.minor != 14 or version.patch < 1)
+        @compileError("Tidal Kit 2.0 targets Zig 0.14.1. Found " ++ builtin.zig_version_string ++ ". Select Zig 0.14.1 and check zig version.");
     const target = b.standardTargetOptions(.{});
     const opt = b.standardOptimizeOption(.{});
     const windows = target.result.os.tag == .windows;
     const macos = target.result.os.tag == .macos;
     const mod = b.addModule("tidal", .{ .root_source_file = b.path("src/root.zig"), .target = target, .optimize = opt });
     if (macos) mod.link_libc = true;
+    const scaffold = b.addExecutable(.{ .name = "tidal-new", .root_source_file = b.path("tools/new.zig"), .target = b.graph.host, .optimize = .Debug });
+    const create = b.addRunArtifact(scaffold);
+    create.setCwd(b.path("."));
+    if (b.args) |args| create.addArgs(args);
+    b.step("new", "Create an offline Zig app with NAME [--template counter|projects|compose|jobs]").dependOn(&create.step);
+
     const tests = b.addTest(.{ .root_module = mod });
     const check = b.step("test", "Run library tests");
     check.dependOn(&b.addRunArtifact(tests).step);
@@ -13,10 +25,25 @@ pub fn build(b: *std.Build) void {
     const docs = b.addInstallDirectory(.{ .source_dir = api.getEmittedDocs(), .install_dir = .prefix, .install_subdir = "docs" });
     b.step("docs", "Generate searchable Zig API documentation").dependOn(&docs.step);
     const lib = b.addSharedLibrary(.{ .name = "tidal", .root_source_file = b.path("src/ffi.zig"), .target = target, .optimize = opt, .strip = opt != .Debug });
+    if (macos) lib.linkLibC();
+    if (windows) lib.linkSystemLibrary("kernel32");
     lib.installHeader(b.path("include/tidal.h"), "tidal.h");
     const native = b.addInstallArtifact(lib, .{});
     b.getInstallStep().dependOn(&native.step);
     b.step("native", "Build shared library and C header").dependOn(&native.step);
+    const archive = b.addStaticLibrary(.{
+        .name = "tidal_static",
+        .root_source_file = b.path("src/ffi.zig"),
+        .target = target,
+        .optimize = opt,
+        .strip = opt != .Debug,
+        .pic = true,
+    });
+    archive.bundle_compiler_rt = true;
+    if (macos) archive.linkLibC();
+    if (windows) archive.linkSystemLibrary("kernel32");
+    archive.installHeader(b.path("include/tidal.h"), "tidal.h");
+    b.step("native-static", "Build linkable archive and C header").dependOn(&b.addInstallArtifact(archive, .{}).step);
     const wasm = b.addExecutable(.{ .name = "tidal", .root_source_file = b.path("src/ffi.zig"), .target = b.resolveTargetQuery(.{ .cpu_arch = .wasm32, .os_tag = .freestanding }), .optimize = .ReleaseSafe, .strip = true });
     wasm.entry = .disabled;
     wasm.rdynamic = true;
@@ -40,7 +67,28 @@ pub fn build(b: *std.Build) void {
     b.step("studio-web", "Build the Studio Wasm demo").dependOn(&b.addInstallFile(studio.getEmittedBin(), "lib/studio.wasm").step);
     const check_apps = b.step("test-apps", "Run standalone application tests");
     const apps = b.step("apps", "Build all standalone applications");
-    inline for (.{ .{ "demo", "examples/demo.zig", true }, .{ "studio", "examples/studio.zig", true }, .{ "film", "examples/studio_film.zig", false }, .{ "hybrid", "examples/hybrid.zig", true }, .{ "hello", "examples/hello.zig", false }, .{ "bench", "bench/main.zig", false }, .{ "soak", "bench/soak.zig", false }, .{ "editor", "examples/editor.zig", true }, .{ "monitor", "examples/monitor.zig", true }, .{ "gallery", "examples/gallery.zig", true }, .{ "momus", "examples/momus.zig", true } }) |entry| {
+    inline for (.{
+        .{ "hello", "examples/hello.zig", false, "Draw text and a progress bar" },
+        .{ "projects", "examples/projects.zig", true, "Search projects and browse a responsive detail view" },
+        .{ "tour", "examples/tour.zig", false, "Replay the Projects example as a self-contained SVG" },
+        .{ "commands", "examples/commands.zig", true, "Find and preview actions in a command palette" },
+        .{ "jobs", "examples/jobs.zig", true, "Pick from 100,000 jobs with a virtual list" },
+        .{ "gallery", "examples/gallery.zig", true, "Explore widgets, forms and virtual lists" },
+        .{ "editor", "examples/editor.zig", true, "Edit a UTF-8 file" },
+        .{ "logs", "examples/logs.zig", true, "Filter log files and inspect error summaries" },
+        .{ "changes", "examples/changes.zig", true, "Review a unified patch from a pipe or a sample" },
+        .{ "compose", "examples/compose.zig", true, "Edit a multiline message and return it to a pipeline" },
+        .{ "choose", "examples/choose.zig", true, "Select a line interactively from piped UTF-8 input" },
+        .{ "worker", "examples/worker.zig", true, "Hash a file in the background with wake notifications" },
+        .{ "stream", "examples/stream.zig", true, "Follow streaming input with bounded background work" },
+        .{ "demo", "examples/demo.zig", true, "Try animation and text input" },
+        .{ "studio", "examples/studio.zig", true, "Adjust a live animated landscape" },
+        .{ "hybrid", "examples/hybrid.zig", true, "Switch between cell and pixel rendering" },
+        .{ "film", "examples/studio_film.zig", false, "Export landscape frames" },
+        .{ "bench", "bench/main.zig", false, "Measure cell renderer performance" },
+        .{ "bench-data", "bench/data.zig", false, "Measure virtualized data views on large inputs" },
+        .{ "soak", "bench/soak.zig", false, "Stress test resizing and rendering" },
+    }) |entry| {
         const exe = b.addExecutable(.{ .name = entry[0], .root_source_file = b.path(entry[1]), .target = target, .optimize = opt, .strip = opt != .Debug });
         exe.root_module.addImport("tidal", mod);
         if (macos) exe.linkLibC();
@@ -54,6 +102,6 @@ pub fn build(b: *std.Build) void {
         }
         const run = b.addRunArtifact(exe);
         if (b.args) |args| run.addArgs(args);
-        b.step(entry[0], "Run " ++ entry[0]).dependOn(&run.step);
+        b.step(entry[0], entry[3]).dependOn(&run.step);
     }
 }

@@ -1,0 +1,519 @@
+//! Native layout and embeddable cell components.
+use super::{check_abi, ffi, size, Error, Event, Rect, Result, Tidal};
+use std::{ffi::c_void, marker::PhantomData, ptr::NonNull, rc::Rc};
+
+/// Fixed cells take precedence over percentages of the gap-free extent.
+/// Flexible tracks divide the remaining cells by weight.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Track {
+    Fixed(u32),
+    Percent(u8),
+    Flex(u16),
+}
+
+impl From<Track> for ffi::Track {
+    fn from(t: Track) -> Self {
+        let (kind, value) = match t {
+            Track::Fixed(n) => (0, n),
+            Track::Percent(n) => (1, n.into()),
+            Track::Flex(n) => (2, n.into()),
+        };
+        Self { kind, value }
+    }
+}
+
+#[repr(u32)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Align {
+    Left,
+    Center,
+    Right,
+}
+
+/// Widget palette in 0xRRGGBB, matching Zig's widgets.Theme.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Theme {
+    pub bg: u32,
+    pub fg: u32,
+    pub muted: u32,
+    pub edge: u32,
+    pub accent: u32,
+    pub selected: u32,
+}
+impl Theme {
+    /// Bright text and cyan focus on black. See the SDK accessibility guide.
+    pub const HIGH_CONTRAST_DARK: Self = Self {
+        bg: 0x000000,
+        fg: 0xffffff,
+        muted: 0xbcd6ed,
+        edge: 0x626e79,
+        accent: 0x7cfff6,
+        selected: 0x101528,
+    };
+
+    /// Dark text and blue focus on white.
+    pub const HIGH_CONTRAST_LIGHT: Self = Self {
+        bg: 0xffffff,
+        fg: 0x081420,
+        muted: 0x30184a,
+        edge: 0x72798a,
+        accent: 0x001756,
+        selected: 0xe5f0ff,
+    };
+}
+
+impl Default for Theme {
+    fn default() -> Self {
+        Self {
+            bg: 0x0b0e18,
+            fg: 0xf2f1fc,
+            muted: 0x959fbc,
+            edge: 0x303a55,
+            accent: 0x69e1e5,
+            selected: 0x24223d,
+        }
+    }
+}
+
+pub(super) fn drawn(ok: u32) -> Result<()> {
+    if ok == 1 {
+        Ok(())
+    } else {
+        Err(Error::Render)
+    }
+}
+
+impl Tidal {
+    /// The full terminal surface. Recompute it after a resize.
+    pub fn area(&self) -> Rect {
+        Rect::new(0, 0, self.width, self.height)
+    }
+
+    fn split<const N: usize>(
+        &self,
+        area: Rect,
+        axis: u32,
+        gap: u32,
+        tracks: [Track; N],
+    ) -> Result<[Rect; N]> {
+        if !(1..=64).contains(&N) {
+            return Err(Error::InvalidLayout);
+        }
+        let raw = tracks.map(ffi::Track::from);
+        let mut out = [Rect::default(); N];
+        // SAFETY: The live grid is read only. Both native arrays have N elements,
+        // are disjoint, and the layout function does not retain any pointers.
+        if unsafe {
+            ffi::tidal_layout_split(
+                self.ctx.as_ptr(),
+                &area,
+                axis,
+                gap,
+                raw.as_ptr(),
+                N as u32,
+                out.as_mut_ptr(),
+            )
+        } == 1
+        {
+            Ok(out)
+        } else {
+            Err(Error::InvalidLayout)
+        }
+    }
+
+    /// Top to bottom, clipping the parent to the current surface.
+    pub fn rows<const N: usize>(
+        &self,
+        area: Rect,
+        gap: u32,
+        tracks: [Track; N],
+    ) -> Result<[Rect; N]> {
+        self.split(area, 1, gap, tracks)
+    }
+
+    /// Left to right, with 1..64 tracks and a gap in cells.
+    ///
+    /// ```
+    /// use tidal_kit::{Tidal, Track::*};
+    /// let screen = Tidal::new(80, 16)?;
+    /// let [nav, main] = screen.columns(screen.area(), 1, [Fixed(24), Flex(1)])?;
+    /// assert_eq!((nav.w, main.x, main.w), (24, 25, 55));
+    /// # Ok::<(),tidal_kit::Error>(())
+    /// ```
+    pub fn columns<const N: usize>(
+        &self,
+        area: Rect,
+        gap: u32,
+        tracks: [Track; N],
+    ) -> Result<[Rect; N]> {
+        self.split(area, 0, gap, tracks)
+    }
+
+    /// One line, ellipsized at a glyph boundary.
+    pub fn label(&mut self, area: Rect, text: &str, align: Align, theme: Theme) -> Result<()> {
+        let n = size(text)?;
+        // SAFETY: live exclusive grid, bounded text and native-layout values valid for this call.
+        drawn(unsafe {
+            ffi::tidal_label(
+                self.ctx.as_ptr(),
+                &area,
+                text.as_ptr(),
+                n,
+                align as u32,
+                &theme,
+            )
+        })
+    }
+
+    /// Paint a button. The host controls activation and focus.
+    pub fn button(&mut self, area: Rect, text: &str, focused: bool, theme: Theme) -> Result<()> {
+        let n = size(text)?;
+        // SAFETY: no argument pointing into Rust memory is kept after the call.
+        drawn(unsafe {
+            ffi::tidal_button(
+                self.ctx.as_ptr(),
+                &area,
+                text.as_ptr(),
+                n,
+                focused.into(),
+                &theme,
+            )
+        })
+    }
+
+    /// Paint a frame and return the absolute rectangle inside its borders.
+    pub fn titled_panel(&mut self, area: Rect, title: &str, theme: Theme) -> Result<Rect> {
+        let n = size(title)?;
+        let mut inside = Rect::default();
+        // SAFETY: output is separate from the input rectangle and bounded text.
+        drawn(unsafe {
+            ffi::tidal_panel_title(
+                self.ctx.as_ptr(),
+                &area,
+                title.as_ptr(),
+                n,
+                &theme,
+                &mut inside,
+            )
+        })?;
+        Ok(inside)
+    }
+
+    /// Draw wrapped plain text. Returns visible rows consumed.
+    pub fn paragraph(&mut self, area: Rect, text: &str, theme: Theme) -> Result<u32> {
+        let n = size(text)?;
+        // SAFETY: the grid is exclusive and the text length was checked.
+        let rows =
+            unsafe { ffi::tidal_paragraph(self.ctx.as_ptr(), &area, text.as_ptr(), n, &theme) };
+        if rows == u32::MAX {
+            Err(Error::Render)
+        } else {
+            Ok(rows)
+        }
+    }
+
+    /// Clear the rectangle and render Markdown from a wrapped row offset.
+    /// Reflows the document each call. Returns the number of visible rows.
+    pub fn markdown(
+        &mut self,
+        area: Rect,
+        text: &str,
+        first_row: u32,
+        theme: Theme,
+    ) -> Result<u32> {
+        let n = size(text)?;
+        // SAFETY: the grid is exclusive and no Rust borrow outlives this call.
+        let rows = unsafe {
+            ffi::tidal_markdown(
+                self.ctx.as_ptr(),
+                &area,
+                text.as_ptr(),
+                n,
+                first_row,
+                &theme,
+            )
+        };
+        if rows == u32::MAX {
+            Err(Error::Render)
+        } else {
+            Ok(rows)
+        }
+    }
+}
+
+pub(crate) fn pack_labels(labels: &[impl AsRef<str>], max_bytes: usize) -> Result<Vec<u8>> {
+    let mut data = Vec::new();
+    for label in labels {
+        let bytes = label.as_ref().as_bytes();
+        if bytes.len() >= max_bytes - data.len() || bytes.contains(&0) {
+            return Err(Error::InvalidLabels);
+        }
+        data.try_reserve(bytes.len() + 1)
+            .map_err(|_| Error::Allocation)?;
+        data.extend_from_slice(bytes);
+        data.push(0);
+    }
+    Ok(data)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PickResult {
+    Ignored,
+    Changed,
+    Cancelled,
+    /// For example, a paste exceeding 1,024 UTF-8 bytes.
+    Rejected,
+    /// Zero-based position in the original, unfiltered labels.
+    Chosen(usize),
+}
+
+/// A searchable list that lives inside a larger screen. Has no terminal I/O.
+///
+/// ```
+/// use tidal_kit::{Picker, Tidal, Event, Key, Theme};
+/// let mut items = Picker::new(&["Build", "日本語ガイド"])?;
+/// let mut ui = Tidal::new(30, 4)?;
+/// items.handle(Event::Key {key: Key::Character('日'), mods: Default::default()});
+/// items.draw(&mut ui, tidal_kit::Rect::new(1, 0, 28, 4), true, Theme::default())?;
+/// assert_eq!(items.selected(), Some(1));
+/// assert!(ui.snapshot()?.contains("日本語ガイド"));
+/// # Ok::<(),tidal_kit::Error>(())
+/// ```
+pub struct Picker {
+    handle: NonNull<c_void>,
+    _owner: PhantomData<Rc<()>>,
+}
+impl Drop for Picker {
+    fn drop(&mut self) {
+        // SAFETY: a picker exclusively owns one native allocation.
+        unsafe { ffi::tidal_picker_destroy(self.handle.as_ptr()) }
+    }
+}
+impl Picker {
+    /// Copy up to 131,072 UTF-8 labels. The packed buffer may be up to 16 MiB
+    /// including one NUL separator per label. Empty lists are valid.
+    pub fn new(labels: &[impl AsRef<str>]) -> Result<Self> {
+        check_abi()?;
+        if labels.len() > 131072 {
+            return Err(Error::InvalidLabels);
+        }
+        let data = pack_labels(labels, 16 << 20)?;
+        // SAFETY: bounded bytes are copied into the new picker before return.
+        let handle =
+            NonNull::new(unsafe { ffi::tidal_picker_create(data.as_ptr(), data.len() as u32) })
+                .ok_or(Error::Allocation)?;
+        Ok(Self {
+            handle,
+            _owner: PhantomData,
+        })
+    }
+
+    /// Forward input including all paste events. Mouse coordinates are absolute.
+    pub fn handle(&mut self, event: Event) -> PickResult {
+        let Some(words) = event.words() else {
+            return PickResult::Ignored;
+        };
+        let raw = words.map(u32::to_le);
+        // SAFETY: six aligned event words, no retained borrow.
+        match unsafe { ffi::tidal_picker_event(self.handle.as_ptr(), raw.as_ptr()) } {
+            0 => PickResult::Ignored,
+            1 => PickResult::Changed,
+            2 => PickResult::Cancelled,
+            3 | u32::MAX => PickResult::Rejected,
+            n => PickResult::Chosen((n - 4) as usize),
+        }
+    }
+
+    /// Record the current hit area, clear it and draw only the visible rows.
+    pub fn draw(&mut self, ui: &mut Tidal, area: Rect, focused: bool, theme: Theme) -> Result<()> {
+        // SAFETY: both native handles are live, distinct and exclusively borrowed.
+        drawn(unsafe {
+            ffi::tidal_picker_draw(
+                self.handle.as_ptr(),
+                ui.ctx.as_ptr(),
+                &area,
+                focused.into(),
+                &theme,
+            )
+        })
+    }
+
+    /// Selected index in the original labels, or None if no entry matches.
+    pub fn selected(&self) -> Option<usize> {
+        // SAFETY: this reads a live picker; zero is the native no-selection sentinel.
+        let index = unsafe { ffi::tidal_picker_selected(self.handle.as_ptr()) };
+        index.checked_sub(1).map(|n| n as usize)
+    }
+
+    /// Number of labels matching the current query.
+    pub fn count(&self) -> usize {
+        // SAFETY: read-only query on a live picker.
+        unsafe { ffi::tidal_picker_count(self.handle.as_ptr()) as usize }
+    }
+
+    /// Current UTF-8 filter, excluding a paste that is still in progress.
+    pub fn query(&self) -> String {
+        let mut data = [0u8; 1024];
+        // SAFETY: the native picker returns at most 1024 bytes and does not retain the buffer.
+        let n = unsafe {
+            ffi::tidal_picker_query(self.handle.as_ptr(), data.as_mut_ptr(), data.len() as u32)
+        };
+        String::from_utf8_lossy(&data[..n as usize]).into_owned()
+    }
+
+    /// Clear the search and return to the first item.
+    pub fn reset(&mut self) {
+        // SAFETY: exclusive access to the picker.
+        unsafe { ffi::tidal_picker_reset(self.handle.as_ptr()) }
+    }
+}
+
+/// Outcome of routing one event to a [TextArea].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EditResult {
+    Ignored,
+    Moved,
+    Edited,
+    /// Invalid or oversized input. The document is unchanged.
+    Rejected,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TextAreaState {
+    /// Zero-based logical line.
+    pub row: u32,
+    /// Zero-based terminal cell column.
+    pub column: u32,
+    pub line_count: u32,
+    /// Half-open UTF-8 byte range. Empty at the cursor when nothing is selected.
+    pub selection: std::ops::Range<usize>,
+}
+
+/// An owned multiline editor. The host chooses when to submit or cancel.
+///
+/// ```
+/// use tidal_kit::TextArea;
+/// let mut draft = TextArea::new("Title\n", 128)?;
+/// draft.insert("日本")?;
+/// assert_eq!(draft.state()?.column, 4);
+/// assert_eq!(draft.text()?, "Title\n日本");
+/// # Ok::<(), tidal_kit::Error>(())
+/// ```
+pub struct TextArea {
+    handle: NonNull<c_void>,
+    _owner: PhantomData<Rc<()>>,
+}
+
+impl Drop for TextArea {
+    fn drop(&mut self) {
+        // SAFETY: this handle is uniquely owned and destroyed exactly once.
+        unsafe { ffi::tidal_textarea_destroy(self.handle.as_ptr()) }
+    }
+}
+
+impl TextArea {
+    /// Copy plain text (tabs, LF and CRLF allowed), starting at its end.
+    /// The document limit must be between 1 byte and 1 MiB inclusive.
+    pub fn new(text: &str, max_bytes: usize) -> Result<Self> {
+        check_abi()?;
+        if !(1..=super::MAX_TEXT_BYTES).contains(&max_bytes) || text.len() > max_bytes {
+            return Err(Error::TextArea);
+        }
+        // SAFETY: both lengths fit u32 and the editor copies the input.
+        let handle = NonNull::new(unsafe {
+            ffi::tidal_textarea_create(text.as_ptr(), text.len() as u32, max_bytes as u32)
+        })
+        .ok_or(Error::TextArea)?;
+        Ok(Self {
+            handle,
+            _owner: PhantomData,
+        })
+    }
+
+    /// Replace the document, reset history and move to the end.
+    pub fn set(&mut self, text: &str) -> Result<()> {
+        let len = size(text)?;
+        // SAFETY: exclusive handle and a bounded string valid for the call.
+        match unsafe { ffi::tidal_textarea_set(self.handle.as_ptr(), text.as_ptr(), len) } {
+            1 => Ok(()),
+            _ => Err(Error::TextArea),
+        }
+    }
+
+    /// Replace the selection or insert at the cursor. Empty input has no effect.
+    pub fn insert(&mut self, text: &str) -> Result<()> {
+        let len = size(text)?;
+        // SAFETY: exclusive handle and a bounded string valid for the call.
+        match unsafe { ffi::tidal_textarea_insert(self.handle.as_ptr(), text.as_ptr(), len) } {
+            1 => Ok(()),
+            _ => Err(Error::TextArea),
+        }
+    }
+
+    /// Copy the document, excluding any paste in progress.
+    pub fn text(&self) -> Result<String> {
+        let editor = self.handle.as_ptr();
+        // SAFETY: zero capacity requests only the byte count.
+        let n = unsafe { ffi::tidal_textarea_text(editor, std::ptr::null_mut(), 0) };
+        if n as usize > super::MAX_TEXT_BYTES {
+            return Err(Error::TextArea);
+        }
+        let mut bytes = Vec::new();
+        bytes
+            .try_reserve_exact(n as usize)
+            .map_err(|_| Error::Allocation)?;
+        bytes.resize(n as usize, 0);
+        // SAFETY: the editor is immutably borrowed and the buffer has n bytes.
+        if unsafe { ffi::tidal_textarea_text(editor, bytes.as_mut_ptr(), n) } != n {
+            return Err(Error::TextArea);
+        }
+        String::from_utf8(bytes).map_err(|_| Error::TextArea)
+    }
+
+    /// Read cursor and selection without copying the document.
+    pub fn state(&self) -> Result<TextAreaState> {
+        let mut words = [0; 5];
+        // SAFETY: five writable host-endian words, separate from the live editor.
+        if unsafe { ffi::tidal_textarea_state(self.handle.as_ptr(), words.as_mut_ptr()) } != 1 {
+            return Err(Error::TextArea);
+        }
+        let [row, column, line_count, start, end] = words;
+        Ok(TextAreaState {
+            row,
+            column,
+            line_count,
+            selection: start as usize..end as usize,
+        })
+    }
+
+    /// Forward the whole paste sequence, focus changes and absolute mouse events.
+    pub fn handle(&mut self, event: Event) -> Result<EditResult> {
+        let Some(words) = event.words() else {
+            return Ok(EditResult::Ignored);
+        };
+        let raw = words.map(u32::to_le);
+        // SAFETY: six aligned words, read only during this call.
+        match unsafe { ffi::tidal_textarea_event(self.handle.as_ptr(), raw.as_ptr()) } {
+            0 => Ok(EditResult::Ignored),
+            1 => Ok(EditResult::Moved),
+            2 => Ok(EditResult::Edited),
+            3 => Ok(EditResult::Rejected),
+            _ => Err(Error::TextArea),
+        }
+    }
+
+    /// Update the mouse hit area and paint. Losing focus cancels a pending paste.
+    pub fn draw(&mut self, ui: &mut Tidal, area: Rect, focused: bool, theme: Theme) -> Result<()> {
+        // SAFETY: both handles are live, distinct and exclusively borrowed.
+        drawn(unsafe {
+            ffi::tidal_textarea_draw(
+                self.handle.as_ptr(),
+                ui.ctx.as_ptr(),
+                &area,
+                focused.into(),
+                &theme,
+            )
+        })
+    }
+}

@@ -29,6 +29,7 @@ def build():
         content = re.sub(r"^import .*|^export \{ Transcript \};", "", text(js / (filename + ".js")), flags=re.M)
         content = re.sub("^export ", "", content, flags=re.M)
         modules.append("const " + name + " = (() => {\n" + content + "\nreturn " + name + ";\n})();")
+    modules.append(text(here / "language.js"))
     modules.append(text(here / "session.js").replace("WASM_BYTES", data(js / "tidal.wasm")))
     module = "\n".join(modules)
     if "</script" in module.lower():

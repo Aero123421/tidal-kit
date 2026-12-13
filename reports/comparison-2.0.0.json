@@ -1,0 +1,499 @@
+{
+  "task": "Immediate-mode JS cell buffers, mean microseconds per frame within each trial",
+  "platform": {
+    "os": "linux",
+    "release": "6.18.64",
+    "arch": "x64",
+    "cpu": "INTEL(R) XEON(R) PLATINUM 8573C",
+    "availableParallelism": 4,
+    "node": "v26.15.0",
+    "v8": "14.6.202.34-node.58",
+    "flags": [
+      "--experimental-ffi"
+    ]
+  },
+  "versions": {
+    "tidal": "2.0.0",
+    "opentui": "0.9.17"
+  },
+  "sha256": {
+    "wasm": "eeb2d0eaad40e1c5d26bfb600a2fba90d1832a267679366f925e2f68aebf4297",
+    "js": "4a7342d708d5a3dc34302dc0e8d0bba877c7271147735af17187b232c18d7ee9",
+    "lock": "138c1a28619e3f26fc2e78fbfac4c7bf4ce8e52f547e7a13a638c38f2ec237bb",
+    "runner": "4a01485b8946ff3bae75951102d6afc952d3f839509a211e3e7058f78db95edc",
+    "trial": "c1c1e8905d2e834eb5ca6ead5219caab4d969e8f532b49d6571fb77298eb19c2",
+    "fixture": "d9f1035482f5b130ab0cf108d01e337d1a89216852735130a54c0d0618d09070",
+    "textGrids": {
+      "scroll": "79945ade2eecb9dbeadc5a92bab87b954649b86ef2338fa0335bc4866ae12756",
+      "update": "87231b7e06a167e6c1283c2f39091fa56a9a446906b49cbd7f97af7ed023b32d"
+    }
+  },
+  "settings": {
+    "columns": 96,
+    "rows": 28,
+    "framesPerPass": 64,
+    "pairs": 8,
+    "warmupPasses": 6,
+    "measuredPasses": 12
+  },
+  "summary": {
+    "scroll/paint": {
+      "tidal": {
+        "wallUs": {
+          "min": 29.3797,
+          "median": 33.2833,
+          "max": 51.0872
+        },
+        "cpuUs": {
+          "min": 29.9219,
+          "median": 51.3008,
+          "max": 57.6003
+        }
+      },
+      "opentui": {
+        "wallUs": {
+          "min": 106.1292,
+          "median": 136.8148,
+          "max": 146.2296
+        },
+        "cpuUs": {
+          "min": 139.8125,
+          "median": 158.2207,
+          "max": 203.3984
+        }
+      }
+    },
+    "scroll/capture": {
+      "tidal": {
+        "wallUs": {
+          "min": 40.0511,
+          "median": 61.6413,
+          "max": 73.2998
+        },
+        "cpuUs": {
+          "min": 41.5599,
+          "median": 67.4929,
+          "max": 91.793
+        }
+      },
+      "opentui": {
+        "wallUs": {
+          "min": 153.2053,
+          "median": 162.4545,
+          "max": 225.9267
+        },
+        "cpuUs": {
+          "min": 160.7031,
+          "median": 194.7109,
+          "max": 231.4557
+        }
+      }
+    },
+    "update/paint": {
+      "tidal": {
+        "wallUs": {
+          "min": 0.645,
+          "median": 0.966,
+          "max": 3.3741
+        },
+        "cpuUs": {
+          "min": 0.6589,
+          "median": 1.0475,
+          "max": 7.0247
+        }
+      },
+      "opentui": {
+        "wallUs": {
+          "min": 3.5163,
+          "median": 4.3138,
+          "max": 24.6829
+        },
+        "cpuUs": {
+          "min": 3.5378,
+          "median": 4.8529,
+          "max": 25.8242
+        }
+      }
+    },
+    "update/capture": {
+      "tidal": {
+        "wallUs": {
+          "min": 11.4767,
+          "median": 14.2332,
+          "max": 40.2576
+        },
+        "cpuUs": {
+          "min": 11.6914,
+          "median": 16.5065,
+          "max": 51.3672
+        }
+      },
+      "opentui": {
+        "wallUs": {
+          "min": 46.7665,
+          "median": 58.2392,
+          "max": 158.1581
+        },
+        "cpuUs": {
+          "min": 51.7122,
+          "median": 68.9512,
+          "max": 173.2174
+        }
+      }
+    }
+  },
+  "trials": [
+    {
+      "engine": "tidal",
+      "peakRssKiB": 74176,
+      "results": {
+        "scroll/paint": {
+          "wallUs": 29.4773,
+          "cpuUs": 49.3542
+        },
+        "scroll/capture": {
+          "wallUs": 45.5558,
+          "cpuUs": 48.8698
+        },
+        "update/paint": {
+          "wallUs": 0.7254,
+          "cpuUs": 0.75
+        },
+        "update/capture": {
+          "wallUs": 14.235,
+          "cpuUs": 15.1003
+        }
+      }
+    },
+    {
+      "engine": "opentui",
+      "peakRssKiB": 105172,
+      "results": {
+        "scroll/paint": {
+          "wallUs": 145.9405,
+          "cpuUs": 180.4479
+        },
+        "scroll/capture": {
+          "wallUs": 159.6877,
+          "cpuUs": 172.5469
+        },
+        "update/paint": {
+          "wallUs": 4.6348,
+          "cpuUs": 5.2721
+        },
+        "update/capture": {
+          "wallUs": 53.1189,
+          "cpuUs": 58.1875
+        }
+      }
+    },
+    {
+      "engine": "opentui",
+      "peakRssKiB": 105488,
+      "results": {
+        "scroll/paint": {
+          "wallUs": 135.7851,
+          "cpuUs": 167.2201
+        },
+        "scroll/capture": {
+          "wallUs": 153.2053,
+          "cpuUs": 160.7031
+        },
+        "update/paint": {
+          "wallUs": 3.9927,
+          "cpuUs": 4.4336
+        },
+        "update/capture": {
+          "wallUs": 58.4096,
+          "cpuUs": 63.4232
+        }
+      }
+    },
+    {
+      "engine": "tidal",
+      "peakRssKiB": 74320,
+      "results": {
+        "scroll/paint": {
+          "wallUs": 32.8911,
+          "cpuUs": 51.388
+        },
+        "scroll/capture": {
+          "wallUs": 69.709,
+          "cpuUs": 78.3464
+        },
+        "update/paint": {
+          "wallUs": 1.0011,
+          "cpuUs": 1.026
+        },
+        "update/capture": {
+          "wallUs": 14.2314,
+          "cpuUs": 15.3893
+        }
+      }
+    },
+    {
+      "engine": "tidal",
+      "peakRssKiB": 78348,
+      "results": {
+        "scroll/capture": {
+          "wallUs": 63.8825,
+          "cpuUs": 85.0326
+        },
+        "update/paint": {
+          "wallUs": 0.7073,
+          "cpuUs": 0.7279
+        },
+        "update/capture": {
+          "wallUs": 11.4767,
+          "cpuUs": 11.6914
+        },
+        "scroll/paint": {
+          "wallUs": 29.8413,
+          "cpuUs": 29.9219
+        }
+      }
+    },
+    {
+      "engine": "opentui",
+      "peakRssKiB": 114072,
+      "results": {
+        "scroll/capture": {
+          "wallUs": 165.2213,
+          "cpuUs": 216.875
+        },
+        "update/paint": {
+          "wallUs": 3.6737,
+          "cpuUs": 4.0651
+        },
+        "update/capture": {
+          "wallUs": 53.7112,
+          "cpuUs": 58.6979
+        },
+        "scroll/paint": {
+          "wallUs": 137.8445,
+          "cpuUs": 141.306
+        }
+      }
+    },
+    {
+      "engine": "opentui",
+      "peakRssKiB": 113868,
+      "results": {
+        "scroll/capture": {
+          "wallUs": 167.822,
+          "cpuUs": 231.4557
+        },
+        "update/paint": {
+          "wallUs": 5.3135,
+          "cpuUs": 5.8698
+        },
+        "update/capture": {
+          "wallUs": 46.7665,
+          "cpuUs": 51.7122
+        },
+        "scroll/paint": {
+          "wallUs": 146.2296,
+          "cpuUs": 150.3398
+        }
+      }
+    },
+    {
+      "engine": "tidal",
+      "peakRssKiB": 76884,
+      "results": {
+        "scroll/capture": {
+          "wallUs": 72.1035,
+          "cpuUs": 91.793
+        },
+        "update/paint": {
+          "wallUs": 1.099,
+          "cpuUs": 1.6107
+        },
+        "update/capture": {
+          "wallUs": 14.705,
+          "cpuUs": 15.5547
+        },
+        "scroll/paint": {
+          "wallUs": 51.0872,
+          "cpuUs": 51.2135
+        }
+      }
+    },
+    {
+      "engine": "tidal",
+      "peakRssKiB": 77164,
+      "results": {
+        "update/paint": {
+          "wallUs": 1.9838,
+          "cpuUs": 3.4232
+        },
+        "update/capture": {
+          "wallUs": 12.9918,
+          "cpuUs": 17.4583
+        },
+        "scroll/paint": {
+          "wallUs": 29.3797,
+          "cpuUs": 47.849
+        },
+        "scroll/capture": {
+          "wallUs": 73.2998,
+          "cpuUs": 74.6576
+        }
+      }
+    },
+    {
+      "engine": "opentui",
+      "peakRssKiB": 114488,
+      "results": {
+        "update/paint": {
+          "wallUs": 24.6829,
+          "cpuUs": 25.8242
+        },
+        "update/capture": {
+          "wallUs": 96.027,
+          "cpuUs": 117.6133
+        },
+        "scroll/paint": {
+          "wallUs": 106.1292,
+          "cpuUs": 139.8125
+        },
+        "scroll/capture": {
+          "wallUs": 219.0982,
+          "cpuUs": 222.7682
+        }
+      }
+    },
+    {
+      "engine": "opentui",
+      "peakRssKiB": 114076,
+      "results": {
+        "update/paint": {
+          "wallUs": 5.9388,
+          "cpuUs": 6.3932
+        },
+        "update/capture": {
+          "wallUs": 58.7925,
+          "cpuUs": 80.1393
+        },
+        "scroll/paint": {
+          "wallUs": 119.0979,
+          "cpuUs": 158.625
+        },
+        "scroll/capture": {
+          "wallUs": 157.4497,
+          "cpuUs": 160.7148
+        }
+      }
+    },
+    {
+      "engine": "tidal",
+      "peakRssKiB": 78284,
+      "results": {
+        "update/paint": {
+          "wallUs": 3.3741,
+          "cpuUs": 7.0247
+        },
+        "update/capture": {
+          "wallUs": 14.2208,
+          "cpuUs": 19.3919
+        },
+        "scroll/paint": {
+          "wallUs": 34.1499,
+          "cpuUs": 53.6458
+        },
+        "scroll/capture": {
+          "wallUs": 59.4001,
+          "cpuUs": 60.3281
+        }
+      }
+    },
+    {
+      "engine": "tidal",
+      "peakRssKiB": 77748,
+      "results": {
+        "update/capture": {
+          "wallUs": 40.2576,
+          "cpuUs": 51.3672
+        },
+        "scroll/paint": {
+          "wallUs": 35.4761,
+          "cpuUs": 56.2031
+        },
+        "scroll/capture": {
+          "wallUs": 40.0511,
+          "cpuUs": 41.5599
+        },
+        "update/paint": {
+          "wallUs": 0.9309,
+          "cpuUs": 1.069
+        }
+      }
+    },
+    {
+      "engine": "opentui",
+      "peakRssKiB": 114452,
+      "results": {
+        "update/capture": {
+          "wallUs": 58.0688,
+          "cpuUs": 74.4792
+        },
+        "scroll/paint": {
+          "wallUs": 108.4728,
+          "cpuUs": 157.8164
+        },
+        "scroll/capture": {
+          "wallUs": 225.9267,
+          "cpuUs": 231.4258
+        },
+        "update/paint": {
+          "wallUs": 3.5547,
+          "cpuUs": 3.5755
+        }
+      }
+    },
+    {
+      "engine": "opentui",
+      "peakRssKiB": 115364,
+      "results": {
+        "update/capture": {
+          "wallUs": 158.1581,
+          "cpuUs": 173.2174
+        },
+        "scroll/paint": {
+          "wallUs": 141.5651,
+          "cpuUs": 203.3984
+        },
+        "scroll/capture": {
+          "wallUs": 158.4615,
+          "cpuUs": 162.9271
+        },
+        "update/paint": {
+          "wallUs": 3.5163,
+          "cpuUs": 3.5378
+        }
+      }
+    },
+    {
+      "engine": "tidal",
+      "peakRssKiB": 74432,
+      "results": {
+        "update/capture": {
+          "wallUs": 18.4678,
+          "cpuUs": 28.4388
+        },
+        "scroll/paint": {
+          "wallUs": 33.6756,
+          "cpuUs": 57.6003
+        },
+        "scroll/capture": {
+          "wallUs": 41.6323,
+          "cpuUs": 43.4544
+        },
+        "update/paint": {
+          "wallUs": 0.645,
+          "cpuUs": 0.6589
+        }
+      }
+    }
+  ]
+}

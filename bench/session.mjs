@@ -1,4 +1,4 @@
-// node bench/session.mjs --seconds 120 > reports/session-1.2.0.json
+// node bench/session.mjs --seconds 120 > reports/session-2.0.0.json
 // Keep long runs bounded. No saved frames, image buffers, timing arrays or
 // log files grow with duration. Avoid catching up in bursts after a slow frame.
 import assert from "node:assert/strict";

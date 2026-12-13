@@ -30,7 +30,11 @@ def main():
     for name in ("tidal.h", "tidal_pixels.h"):
         if (ROOT / "include" / name).read_bytes() != (headers / name).read_bytes():
             raise ValueError(f"Stale installed header {headers / name}")
-    names = re.findall(r"^API\((tidal_\w+),", CLIENT.read_text(encoding="utf-8"), re.M)
+    baseline = CLIENT.read_text(encoding="utf-8")
+    names = re.findall(r"^API\((tidal_\w+),", baseline, re.M)
+    extra = re.findall(r"^NATIVE_API\((tidal_\w+),", baseline, re.M)
+    if len(names) < 51 or len(extra) < 47 or len(names + extra) != len(set(names + extra)):
+        raise ValueError("Invalid ABI 1 baseline")
     flags = ["-std=c11", "-Werror", "-I", str(headers)]
     if b"tidal_pixels_load_png(" in (headers / "tidal_pixels.h").read_bytes():
         flags.append("-DCHECK_PNG")
@@ -40,17 +44,15 @@ def main():
         flags.append("-DCHECK_PNG_STATUS")
     else:
         names.remove("tidal_pixels_load_png_status")
-    if len(set(names)) < 48 or len(names) != len(set(names)):
-        raise ValueError("Invalid ABI 1 baseline")
     with TemporaryDirectory(prefix="tidal abi ") as tmp:
         obj, module = Path(tmp, "client.o"), Path(tmp, "client.wasm")
         subprocess.run([*zig, "cc", *flags, "-c", CLIENT, "-o", obj], check=True)
         native = [ctypes.CDLL(str(prefix / lib)) for lib in LIBS[sys.platform]]
-        for name in names:
+        for name in names + extra:
             getattr(native[int(name.startswith("tidal_pixels_"))], name)
         if native[0].tidal_version() != 1 or native[1].tidal_pixels_version() != 1:
             raise ValueError("Expected native ABI 1")
-        print(f"PASS C11 signatures, constant values and {len(names)} native exports", flush=True)
+        print(f"PASS C11 signatures, constant values and {len(names) + len(extra)} native exports", flush=True)
         subprocess.run([*zig, "cc", *flags, "-target", "wasm32-freestanding", "-nostdlib",
                         "-Wl,--no-entry", CLIENT, "-o", module], check=True)
         subprocess.run(["node", CLIENT.with_suffix(".mjs"), module, wasm,

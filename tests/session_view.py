@@ -153,6 +153,12 @@ def exercise(log, with_images):
         wait(b"Enter confirm")
         send(b"\x1b[200~q\ny\x1b[201~\r")
         wait(b"Local note", b"q y")
+        if with_images:
+            # Cell text can arrive before the last image tile. Force a new
+            # placement and wait for the complete frame before checking clean
+            # shutdown. node_terminal.py covers exit during a blocked write.
+            size(128, 34)
+            wait(b"Local note", TRANSMIT, SYNC_END)
         send(b"q" if with_images else b"\x03")
         if with_images:
             wait(DELETE)
@@ -213,8 +219,41 @@ def replacement(log, live=False, replay=False):
     print("PASS session", "expired replay" if replay else "explicit live slot" if live else "immutable capture")
 
 
+def preview(log):
+    cli = ["node", "bindings/js/cli.js", "session", "--preview-max"]
+    for args in ([], ["0x360"], ["480"], ["480x961"], ["1281x360"], ["480x360px"]):
+        result = subprocess.run(cli + args, cwd=ROOT, capture_output=True, timeout=5)
+        assert result.returncode == 1 and b"--preview-max WIDTHxHEIGHT" in result.stderr
+
+    log.write_bytes(record(agent="Browser", text="wide", image=1))
+    slot = log.with_suffix(".png")
+    slot.write_bytes((ROOT / "examples/review/desktop.png").read_bytes())
+    cmd = cli + ["480x360", "--max-fps", "120", "--kitty", "--live-images", "--events", log, slot]
+
+    def run(size, wait, send, append, output):
+        # Z changes placement only. The same box-filtered capture is reused.
+        assert area(wait(TRANSMIT, SYNC_END)) == 480 * 307
+        send(b"z")
+        assert area(wait(TRANSMIT, SYNC_END)) == 480 * 307
+        send(b"z")
+        assert area(wait(TRANSMIT, SYNC_END)) == 480 * 307
+        send(b"/")
+        wait(b"Enter confirm")
+        # Find pins the first entry. Its live slot still receives updates.
+        slot.write_bytes((ROOT / "examples/review/mobile.png").read_bytes())
+        append(record(agent="Browser", text="portrait", image=1))
+        assert area(wait(TRANSMIT, SYNC_END)) == 177 * 360
+        send("検索".encode())
+        assert TRANSMIT not in wait("検索".encode())
+        send(b"\x03")
+
+    session(log, cmd, run)
+    print("PASS session preview dimensions, zoom, typing and invalid limits")
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as directory:
+        preview(Path(directory) / "preview.jsonl")
         for images in (False, True):
             exercise(Path(directory) / "events.jsonl", images)
         for mode in ({}, {"live": True}, {"replay": True}):

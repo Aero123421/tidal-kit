@@ -53,42 +53,44 @@ footer pre{white-space:pre-wrap;overflow-wrap:anywhere;padding:12px 0}
 @media(max-width:930px){.grid{grid-template-columns:1fr}aside{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:center}.transport{grid-column:span 2}header{height:60px;margin-bottom:24px}}
 @media(max-width:550px){.grid{margin-top:20px}.brand small,.bar .help{display:none}.meta,small,.stats{font-size:10px}.stats{gap:12px;padding:11px}.bar{padding:0 13px}.modes{gap:12px}aside{display:flex;align-items:stretch;gap:14px;padding:16px}p{font-size:13px}pre{font-size:12px;padding:16px}.display{padding:0}}
 @media(max-width:355px){.modes{gap:7px}.modes button{font-size:12px}.bar{padding:0 8px}}
+#language{font:500 13px system-ui,sans-serif;min-height:36px;margin-left:10px}
+@media(max-width:460px){.meta .dot,.meta span{display:none}.transport button{padding-inline:5px}}
 </style>
 <main>
-<header><div class="brand"><svg width="33" height="30" viewBox="0 0 36 30" fill="none" stroke="currentColor" stroke-width="3.3" aria-hidden="true"><path d="M2 10Q10 0 18 7T34 4 M2 18Q10 8 18 15T34 12 M2 26Q10 16 18 23T34 20"/></svg>Tidal Kit <small>vKIT_VERSION</small></div><span class="meta"><i class="dot"></i> Zig / WebAssembly</span></header>
+<header><div class="brand"><svg width="33" height="30" viewBox="0 0 36 30" fill="none" stroke="currentColor" stroke-width="3.3" aria-hidden="true"><path d="M2 10Q10 0 18 7T34 4 M2 18Q10 8 18 15T34 12 M2 26Q10 16 18 23T34 20"/></svg>Tidal Kit <small>vKIT_VERSION</small></div><span class="meta"><i class="dot"></i> <span>Zig / WebAssembly</span><button id="language" type="button">English</button></span></header>
 <h1>Playground</h1>
-<p>波形、惑星、ダッシュボード。色や動きを変えて、端末に送る差分を 1 コマずつ確かめよう。</p>
+<p data-en="Try a waveform, an orbit or a dashboard. Change the palette and speed, then step through the terminal updates one frame at a time.">波形、惑星、ダッシュボード。色や動きを変えて、端末に送る差分を 1 コマずつ確かめよう。</p>
 <div class="grid">
 <article>
 <div class="bar">
-<div class="modes" role="group" aria-label="シーン">
+<div class="modes" role="group" aria-label="シーン" data-en-aria-label="Scene">
 <button aria-pressed="true">Signal</button>
 <button aria-pressed="false">Orbit</button>
-<button aria-pressed="false">Monitor</button>
+<button aria-pressed="false">Bars</button>
 </div>
 <small id="res"></small>
 </div>
-<div class="display"><canvas aria-label="点字で描画した波形"></canvas></div>
-<div class="stats"><span>差分 <b id="bytes"></b></span><span>描画 <b id="timing"></b></span><b id="status" role="status"></b></div>
+<div class="display"><canvas role="img" aria-label="点字で描画した波形"></canvas></div>
+<div class="stats"><span><span data-en="Diff">差分</span> <b id="bytes"></b></span><span><span data-en="Render">描画</span> <b id="timing"></b></span><b id="status" role="status"></b></div>
 </article>
 <aside>
-<div><label for="label">タイトル</label><input id="label" type="text" maxlength="32" value="TIDAL  /  Signal Studio" autocomplete="off"></div>
-<fieldset><legend>カラーパレット</legend><div class="palettes">
+<div><label for="label" data-en="Title">タイトル</label><input id="label" type="text" maxlength="32" value="TIDAL  /  Signal Studio" autocomplete="off"></div>
+<fieldset><legend data-en="Palette">カラーパレット</legend><div class="palettes">
 <button aria-pressed="true" style="--swatch:linear-gradient(90deg,#65ead9,#5899fc,#9874f1)">Lagoon</button>
 <button aria-pressed="false" style="--swatch:linear-gradient(90deg,#ffc77b,#ff7875,#c261c5)">Ember</button>
 <button aria-pressed="false" style="--swatch:linear-gradient(90deg,#d4fc87,#61d6a5,#4580ae)">Moss</button>
 </div></fieldset>
-<div><div class="spread"><label for="speed">再生速度</label><output id="rate" for="speed"></output></div><input id="speed" type="range" min="0.25" max="3" step="0.25" value="1"></div>
+<div><div class="spread"><label for="speed" data-en="Speed">再生速度</label><output id="rate" for="speed"></output></div><input id="speed" type="range" min="0.25" max="3" step="0.25" value="1"></div>
 <div><div class="spread"><label id="amount" for="height">振幅</label><output id="percent" for="height"></output></div><input id="height" type="range" min="5" max="100" value="85"></div>
-<div class="transport"><button id="pause">一時停止</button><button id="step" title="一時停止して 1 コマ進める">1 コマ</button></div>
+<div class="transport"><button id="pause">一時停止</button><button id="step" title="一時停止して 1 コマ進める" data-en-title="Pause and advance one frame" data-en="Step">1 コマ</button></div>
 </aside>
 </div>
-<section><div class="bar"><span>Node.js 20+ &nbsp; / &nbsp; main.mjs</span><small class="help">tidal-kit</small><button id="copy">コピー</button></div>
-<pre id="code" tabindex="0" aria-label="現在のシーンのコード"></pre>
-<p class="run">tidal-kit を導入済みのプロジェクトに main.mjs として保存し、端末で <code>node main.mjs</code> を実行します。Ctrl+C で終了します。</p>
+<section><div class="bar"><span>Node.js 20+ &nbsp; / &nbsp; main.mjs</span><small class="help">tidal-kit</small><button id="copy" data-en="Copy">コピー</button></div>
+<pre id="code" tabindex="0" aria-label="現在のシーンのコード" data-en-aria-label="Code for the current scene"></pre>
+<p class="run"><span data-en="Save as main.mjs in a project with tidal-kit installed. Run">tidal-kit を導入済みのプロジェクトに main.mjs として保存し、端末で</span> <code>node main.mjs</code> <span data-en="in your terminal. Press Ctrl+C to quit.">を実行します。Ctrl+C で終了します。</span></p>
 </section>
-<footer>画面は Tidal Kit が返す ANSI 差分から復元しています。描画時間は JS と Wasm で 1 フレームを作る時間です。Monitor の数値はシミュレーションです。
-<details><summary>ライセンスと帰属表示 &nbsp; / &nbsp; MIT・NOTICE</summary><pre id="license">KIT_LICENSE</pre><pre id="notice">KIT_NOTICE</pre></details>
+<footer><span data-en="The preview reconstructs the screen from ANSI updates. Render time includes JavaScript and Wasm work for one frame. Bars uses simulated data.">画面は Tidal Kit が返す ANSI 差分から復元しています。描画時間は JS と Wasm で 1 フレームを作る時間です。Bars の数値はシミュレーションです。</span>
+<details><summary data-en="Licenses and credits · MIT / NOTICE">ライセンスと帰属表示 &nbsp; / &nbsp; MIT・NOTICE</summary><pre id="license">KIT_LICENSE</pre><pre id="notice">KIT_NOTICE</pre></details>
 </footer>
 </main>
 <script type="module">/* MODULE */</script>

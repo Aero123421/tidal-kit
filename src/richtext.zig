@@ -234,7 +234,7 @@ pub const Lexer = struct {
 /// painted. The bounded lookahead prevents work proportional to hidden tails.
 pub fn codeLine(c: Canvas, source: Text, lang: Language, theme: Theme) usize {
     if (c.w == 0 or c.h == 0) return 0;
-    const cap = @min(c.w * 16 + 128, source.len);
+    const cap = @min(c.w * uni.max_glyph_bytes + 128, source.len);
     const line = source[0 .. std.mem.indexOfAny(u8, source[0..cap], "\r\n") orelse cap];
     var lexer = Lexer.init(line, lang);
     var x: usize = 0;
@@ -409,8 +409,8 @@ const Flow = struct {
         var colors = f.theme;
         colors.bg = colors.code_bg;
         // Do not lex invisible tails of a very long string/comment token.
-        // Allow 16 UTF-8 bytes per column. Packed emoji take two columns.
-        const cap = if (f.canvas) |c| @min(source.len, ((f.skip +| c.h -| f.rows) +| 1) *| f.columns *| 16 +| 128) else source.len;
+        // Allow a whole display glyph per column before clipping the source.
+        const cap = if (f.canvas) |c| @min(source.len, ((f.skip +| c.h -| f.rows) +| 1) *| f.columns *| uni.max_glyph_bytes +| 128) else source.len;
         var lex = Lexer.initState(source[0..cap], lang, state.*);
         var pos: usize = 0;
         while (lex.next()) |t| {
@@ -700,6 +700,18 @@ test "word wrap, glyph width, one-column and empty views" {
     try expect(markdown(c, "", .{}) == 0);
     try expect(markdownHeight(7, "one\n") == 1);
 }
+test "code line lookahead does not split dense multi-person emoji" {
+    const cluster = "🧑🏻‍❤️‍💋‍🧑🏼";
+    const text = cluster ** 64 ++ "!";
+    var grid = try core.Grid.init(testAllocator, 129, 1);
+    defer grid.deinit();
+    try expect(codeLine(grid.canvas(), text, .plain, .{}) == grid.w);
+    try expect(grid.canvas().get(128, 0).cp == '!');
+    var output: [text.len]u8 = undefined;
+    const n = @import("snapshot.zig").copy(&grid, &output);
+    try std.testing.expectEqualStrings(text, output[0..n]);
+}
+
 test "fenced code comments carry through viewport boundaries" {
     var grid = try core.Grid.init(testAllocator, 24, 8);
     defer grid.deinit();

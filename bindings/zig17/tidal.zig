@@ -1,0 +1,537 @@
+//! Native Tidal Kit ABI adapter. Keep each handle on one thread.
+const std = @import("std");
+
+/// All declarations from the SDK's tidal.h, translated at build time.
+pub const c = @import("c");
+
+/// An owned canvas from init must be deinitialized once. Copies, including
+/// the argument to draw, borrow the handle. Only the owner may resize it.
+pub const Canvas = struct {
+    ctx: *c.tidal_ctx,
+    w: u32,
+    h: u32,
+
+    pub const Style = struct { fg: u24 = 0xffffff, bg: u24 = 0, attrs: u32 = 0 };
+
+    pub fn init(w: u32, h: u32) !Canvas {
+        try checkAbi();
+        const ctx = c.tidal_create(w, h) orelse return error.CreateFailed;
+        return .{ .ctx = ctx, .w = w, .h = h };
+    }
+
+    pub fn deinit(self: Canvas) void {
+        c.tidal_destroy(self.ctx);
+    }
+
+    pub fn resize(self: *Canvas, w: u32, h: u32) !void {
+        if (w == self.w and h == self.h) return;
+        if (c.tidal_resize(self.ctx, w, h) == 0) return error.ResizeFailed;
+        self.w = w;
+        self.h = h;
+    }
+
+    pub fn clear(self: Canvas, bg: u24) void {
+        c.tidal_clear(self.ctx, bg);
+    }
+
+    /// Paint one UTF-8 line and return the number of cells written.
+    pub fn text(self: Canvas, x: u32, y: u32, s: []const u8, style: Style) !u32 {
+        if (s.len > 1 << 20) return error.TextTooLong;
+        return c.tidal_text(self.ctx, x, y, self.w -| x, s.ptr, @intCast(s.len), style.fg, style.bg, style.attrs);
+    }
+
+    /// Plain UTF-8 with spaces retained and LF between rows. A short
+    /// destination is left untouched. Does not commit the ANSI diff.
+    pub fn snapshot(self: Canvas, buf: []u8) ![]const u8 {
+        const cap: u32 = @intCast(@min(buf.len, std.math.maxInt(u32)));
+        const n = c.tidal_snapshot(self.ctx, buf.ptr, cap);
+        if (n == std.math.maxInt(u32)) return error.SnapshotFailed;
+        if (n > cap) return error.BufferTooSmall;
+        return buf[0..n];
+    }
+
+    /// Commits an ANSI diff for a custom output stream. The slice is borrowed
+    /// until the next render, resize or deinit. Invalidate if output is lost.
+    pub fn render(self: Canvas) ![]const u8 {
+        const n = c.tidal_render(self.ctx);
+        if (n == std.math.maxInt(u32)) return error.RenderFailed;
+        if (n == 0) return "";
+        return c.tidal_output(self.ctx)[0..n];
+    }
+
+    pub fn invalidate(self: Canvas) void {
+        c.tidal_invalidate(self.ctx);
+    }
+};
+
+/// Host-endian fields from the six-word ABI. See tidal.h for kind-specific
+/// meanings (including mouse, focus and bracketed paste).
+pub const Event = struct {
+    kind: u32,
+    code: u32 = 0,
+    cp: u32 = 0,
+    mods: u32 = 0,
+    x: u32 = 0,
+    y: u32 = 0,
+
+    /// Six little-endian words for native widgets such as tidal_textarea_event.
+    pub fn words(self: Event) [6]u32 {
+        var raw = [6]u32{ self.kind, self.code, self.cp, self.mods, self.x, self.y };
+        for (&raw) |*w| w.* = std.mem.nativeToLittle(u32, w.*);
+        return raw;
+    }
+
+    fn fromWords(raw: [6]u32) Event {
+        var fields = raw;
+        for (&fields) |*w| w.* = std.mem.littleToNative(u32, w.*);
+        return .{ .kind = fields[0], .code = fields[1], .cp = fields[2], .mods = fields[3], .x = fields[4], .y = fields[5] };
+    }
+
+    /// Only an unmodified character key may trigger a plain shortcut.
+    pub fn plainChar(self: Event) ?u32 {
+        if (self.kind != c.TIDAL_KEY or self.code != c.TIDAL_KEY_CHAR or self.mods != 0) return null;
+        return self.cp;
+    }
+};
+
+pub const App = struct {
+    handle: *c.tidal_app,
+    pub const Options = struct {
+        mouse: bool = false,
+        tick_ms: u32 = 0,
+        /// Use the foreground /dev/tty, leaving stdin and stdout available.
+        controlling_tty: bool = false,
+        /// Reserve up to 8192 rows below the prompt. Requires mouse off.
+        /// Zero uses the alternate screen.
+        inline_rows: u32 = 0,
+    };
+    pub const Action = enum { keep, redraw, quit };
+    pub const Input = union(enum) { event: Event, tick };
+    pub const Step = union(enum) { done, input: Input, draw: struct { w: u32, h: u32 } };
+
+    /// Runs model.update(Input) !Action and model.draw(Canvas) !void.
+    /// Restore the terminal before returning, including on callback errors.
+    pub fn run(options: Options, model: anytype) !void {
+        var canvas = try Canvas.init(1, 1);
+        defer canvas.deinit();
+        const app = try open(options);
+        const result = app.loop(&canvas, model);
+        try app.close();
+        return result;
+    }
+
+    fn loop(self: App, canvas: *Canvas, model: anytype) !void {
+        var dirty = false;
+        while (true) {
+            const step = try self.next(dirty);
+            dirty = false;
+            switch (step) {
+                .done => return,
+                .input => |input| switch (try model.update(input)) {
+                    .keep => {},
+                    .redraw => dirty = true,
+                    .quit => return,
+                },
+                .draw => |size| {
+                    try canvas.resize(size.w, size.h);
+                    try model.draw(canvas.*);
+                    try self.present(canvas.*);
+                },
+            }
+        }
+    }
+
+    /// Manual loop. Pair each successful open with exactly one close.
+    pub fn open(options: Options) !App {
+        try checkAbi();
+        if (options.inline_rows > 8192 or (options.inline_rows != 0 and options.mouse)) return error.InvalidOptions;
+        const flags: u32 = if (options.controlling_tty) c.TIDAL_CONTROLLING_TTY else 0;
+        const handle = c.tidal_app_open_ex(@intFromBool(options.mouse), options.tick_ms, flags, options.inline_rows) orelse return error.OpenFailed;
+        return .{ .handle = handle };
+    }
+
+    pub fn close(self: App) !void {
+        if (c.tidal_app_close(self.handle) == 0) return error.CloseFailed;
+    }
+
+    /// Blocks for input, a tick, a draw request or EOF/Ctrl+C. Present a
+    /// canvas of the requested size after each draw before calling next again.
+    pub fn next(self: App, redraw: bool) !Step {
+        var words: [6]u32 = undefined;
+        const kind = c.tidal_app_next(self.handle, @intFromBool(redraw), &words);
+        switch (kind) {
+            c.TIDAL_DONE => return .done,
+            c.TIDAL_TICK => return .{ .input = .tick },
+            c.TIDAL_EVENT, c.TIDAL_DRAW => {},
+            else => return error.NextFailed,
+        }
+        if (kind == c.TIDAL_DRAW) return .{ .draw = .{
+            .w = std.mem.littleToNative(u32, words[0]),
+            .h = std.mem.littleToNative(u32, words[1]),
+        } };
+        return .{ .input = .{ .event = Event.fromWords(words) } };
+    }
+
+    pub fn present(self: App, canvas: Canvas) !void {
+        if (c.tidal_app_present(self.handle, canvas.ctx) == 0) return error.PresentFailed;
+    }
+};
+
+fn checkAbi() !void {
+    if (c.tidal_version() != c.TIDAL_ABI_VERSION) return error.WrongAbi;
+}
+
+/// A searchable native list. Deinitialize exactly once. Copies borrow the handle.
+pub const Picker = struct {
+    handle: *c.tidal_picker,
+
+    pub const Result = union(enum) { ignored, changed, rejected, cancelled, chosen: usize };
+
+    /// The allocator is used only to pack the UTF-8 labels for the native copy.
+    pub fn init(allocator: std.mem.Allocator, labels: []const []const u8) !Picker {
+        try checkAbi();
+        if (labels.len > 131072) return error.LabelsTooLarge;
+        var n: usize = 0;
+        for (labels) |label| {
+            if (label.len >= (16 << 20) - n) return error.LabelsTooLarge;
+            if (std.mem.findScalar(u8, label, 0) != null or !std.unicode.utf8ValidateSlice(label)) return error.InvalidLabel;
+            n += label.len + 1;
+        }
+        const buf = try allocator.alloc(u8, n);
+        defer allocator.free(buf);
+        var offset: usize = 0;
+        for (labels) |label| {
+            @memcpy(buf[offset..][0..label.len], label);
+            offset += label.len;
+            buf[offset] = 0;
+            offset += 1;
+        }
+        const handle = c.tidal_picker_create(buf.ptr, @intCast(n)) orelse return error.PickerCreateFailed;
+        return .{ .handle = handle };
+    }
+
+    pub fn deinit(self: Picker) void {
+        c.tidal_picker_destroy(self.handle);
+    }
+
+    pub fn reset(self: Picker) void {
+        c.tidal_picker_reset(self.handle);
+    }
+
+    /// Current number of matches.
+    pub fn count(self: Picker) usize {
+        return c.tidal_picker_count(self.handle);
+    }
+
+    /// Original zero-based label index, or null with no matches.
+    pub fn selected(self: Picker) ?usize {
+        const n = c.tidal_picker_selected(self.handle);
+        return if (n == 0) null else n - 1;
+    }
+
+    /// Route every event of a paste, including its boundaries, in order.
+    pub fn update(self: Picker, event: Event) !Result {
+        return switch (c.tidal_picker_event(self.handle, &event.words())) {
+            std.math.maxInt(u32) => error.InvalidEvent,
+            c.TIDAL_PICK_IGNORED => .ignored,
+            c.TIDAL_PICK_CHANGED => .changed,
+            c.TIDAL_PICK_CANCELLED => .cancelled,
+            c.TIDAL_PICK_REJECTED => .rejected,
+            else => |n| .{ .chosen = n - c.TIDAL_PICK_CHOSEN },
+        };
+    }
+
+    /// Paint and update the hit region. Pass null for the default theme.
+    pub fn draw(self: Picker, canvas: Canvas, area: c.tidal_rect, focused: bool, theme: ?*const c.tidal_theme) !void {
+        if (c.tidal_picker_draw(self.handle, canvas.ctx, &area, @intFromBool(focused), theme) != 1) return error.PickerDrawFailed;
+    }
+};
+
+/// Drive an app model with explicit input and ticks. No clock or terminal.
+pub fn TestScreen(comptime Model: type) type {
+    return struct {
+        const Self = @This();
+        model: *Model,
+        canvas: Canvas,
+        parser: *anyopaque,
+        dirty: bool = true,
+        finished: bool = false,
+
+        /// Borrow model until deinit. This screen owns its canvas and parser.
+        pub fn init(model: *Model, w: u32, h: u32) !Self {
+            const canvas = try Canvas.init(w, h);
+            errdefer canvas.deinit();
+            const parser = c.tidal_alloc(c.tidal_parser_size()) orelse return error.OutOfMemory;
+            errdefer c.tidal_free(parser, c.tidal_parser_size());
+            if (c.tidal_parser_reset(parser) == 0) return error.ParserFailed;
+            return .{ .model = model, .canvas = canvas, .parser = parser };
+        }
+
+        pub fn deinit(self: Self) void {
+            c.tidal_free(self.parser, c.tidal_parser_size());
+            self.canvas.deinit();
+        }
+
+        /// Deliver a normalized event or an explicit tick. Ctrl+C quits first.
+        pub fn dispatch(self: *Self, input: App.Input) !void {
+            if (self.finished) return;
+            if (input == .event) {
+                const e = input.event;
+                if (e.kind == c.TIDAL_KEY and e.code == c.TIDAL_KEY_CHAR and e.cp == 'c' and e.mods == c.TIDAL_CTRL) {
+                    self.finished = true;
+                    return;
+                }
+                if (e.kind == c.TIDAL_FOCUS) {
+                    self.dirty = true;
+                    if (e.cp != 0) self.canvas.invalidate();
+                }
+            }
+            errdefer self.finished = true;
+            switch (try self.model.update(input)) {
+                .keep => {},
+                .redraw => self.dirty = true,
+                .quit => self.finished = true,
+            }
+        }
+
+        /// Decode terminal bytes, retaining split sequences between calls.
+        pub fn feed(self: *Self, bytes: []const u8) !void {
+            for (bytes) |byte| {
+                if (self.finished) break;
+                try self.decode(byte);
+            }
+        }
+
+        /// Resolve a pending escape sequence after a simulated idle interval.
+        pub fn timeout(self: *Self) !void {
+            try self.decode(c.TIDAL_TIMEOUT);
+        }
+
+        fn decode(self: *Self, first: u32) !void {
+            var action = first;
+            var words: [6]u32 = undefined;
+            while (!self.finished and c.tidal_parser_step(self.parser, action, &words) != 0) {
+                try self.dispatch(.{ .event = Event.fromWords(words) });
+                action = c.TIDAL_DRAIN;
+            }
+        }
+
+        pub fn resize(self: *Self, w: u32, h: u32) !void {
+            if (w == self.canvas.w and h == self.canvas.h) return;
+            try self.canvas.resize(w, h);
+            self.dirty = true;
+        }
+
+        /// Draw and commit at most one frame. Returns whether draw ran.
+        pub fn step(self: *Self) !bool {
+            if (self.finished or !self.dirty) return false;
+            errdefer self.finished = true;
+            try self.model.draw(self.canvas);
+            _ = try self.canvas.render();
+            self.dirty = false;
+            return true;
+        }
+
+        pub fn snapshot(self: Self, buf: []u8) ![]const u8 {
+            return self.canvas.snapshot(buf);
+        }
+    };
+}
+
+/// A native multiline editor. Copies borrow the handle. Deinitialize once.
+pub const TextArea = struct {
+    handle: *c.tidal_textarea,
+    max_bytes: u32,
+
+    pub const limit = 1 << 20;
+    pub const Result = enum { ignored, moved, edited, rejected };
+    pub const State = struct {
+        /// Zero-based document row and display column, independent of scrolling.
+        row: usize,
+        column: usize,
+        line_count: usize,
+        /// Half-open byte offsets into the current UTF-8 document.
+        selection: struct { start: usize, end: usize },
+    };
+
+    /// Copies plain UTF-8 with tabs, LF or CRLF. Starts at the end.
+    pub fn init(initial: []const u8, max_bytes: usize) !TextArea {
+        try checkAbi();
+        if (max_bytes == 0 or max_bytes > limit) return error.InvalidCapacity;
+        if (initial.len > max_bytes) return error.TextTooLong;
+        const handle = c.tidal_textarea_create(initial.ptr, @intCast(initial.len), @intCast(max_bytes)) orelse return error.TextAreaCreateFailed;
+        return .{ .handle = handle, .max_bytes = @intCast(max_bytes) };
+    }
+
+    pub fn deinit(self: TextArea) void {
+        c.tidal_textarea_destroy(self.handle);
+    }
+
+    /// Replace the document and reset selection, history and pending paste.
+    pub fn set(self: TextArea, value: []const u8) !void {
+        if (value.len > self.max_bytes) return error.TextTooLong;
+        if (c.tidal_textarea_set(self.handle, value.ptr, @intCast(value.len)) != 1) return error.TextAreaSetFailed;
+    }
+
+    /// Replace the selection as one undoable edit. Empty input does nothing.
+    pub fn insert(self: TextArea, value: []const u8) !void {
+        if (value.len > self.max_bytes) return error.TextTooLong;
+        if (c.tidal_textarea_insert(self.handle, value.ptr, @intCast(value.len)) != 1) return error.TextAreaInsertFailed;
+    }
+
+    pub fn textLen(self: TextArea) !usize {
+        const n = c.tidal_textarea_text(self.handle, null, 0);
+        if (n > self.max_bytes) return error.TextAreaReadFailed;
+        return n;
+    }
+
+    /// Copy without a terminator. A short buffer stays untouched.
+    pub fn text(self: TextArea, buf: []u8) ![]const u8 {
+        const n = c.tidal_textarea_text(self.handle, buf.ptr, @intCast(@min(buf.len, self.max_bytes)));
+        if (n > self.max_bytes) return error.TextAreaReadFailed;
+        if (n > buf.len) return error.BufferTooSmall;
+        return buf[0..n];
+    }
+
+    pub fn state(self: TextArea) !State {
+        var words: [5]u32 = undefined;
+        if (c.tidal_textarea_state(self.handle, &words) != 1) return error.TextAreaStateFailed;
+        return .{ .row = words[0], .column = words[1], .line_count = words[2], .selection = .{ .start = words[3], .end = words[4] } };
+    }
+
+    /// Send every event in order. Bracketed paste commits at the end only.
+    /// A rejection is recoverable. Invalid events and native failures are errors.
+    pub fn update(self: TextArea, event: Event) !Result {
+        return switch (c.tidal_textarea_event(self.handle, &event.words())) {
+            c.TIDAL_EDIT_IGNORED => .ignored,
+            c.TIDAL_EDIT_MOVED => .moved,
+            c.TIDAL_EDIT_EDITED => .edited,
+            c.TIDAL_EDIT_REJECTED => .rejected,
+            else => error.TextAreaEventFailed,
+        };
+    }
+
+    /// Same as Ctrl+Z. Returns false if no edit remains to undo.
+    pub fn undo(self: TextArea) !bool {
+        return try self.update(.{ .kind = c.TIDAL_KEY, .cp = 'z', .mods = c.TIDAL_CTRL }) == .edited;
+    }
+
+    /// Same as Ctrl+Y. Returns false if no edit remains to redo.
+    pub fn redo(self: TextArea) !bool {
+        return try self.update(.{ .kind = c.TIDAL_KEY, .cp = 'y', .mods = c.TIDAL_CTRL }) == .edited;
+    }
+
+    /// A focused visible caret anchors the full-screen terminal cursor for IMEs.
+    /// Drawing unfocused cancels an incomplete paste.
+    pub fn draw(self: TextArea, canvas: Canvas, area: c.tidal_rect, focused: bool, theme: ?*const c.tidal_theme) !void {
+        if (c.tidal_textarea_draw(self.handle, canvas.ctx, &area, @intFromBool(focused), theme) != 1) return error.TextAreaDrawFailed;
+    }
+};
+
+/// One-line rows backed by the caller's data. Stores no labels or per-item state.
+pub const VirtualList = struct {
+    len: usize = 0,
+    index: usize = 0,
+    first: usize = 0,
+    area: c.tidal_rect = .{},
+    painted: Range = .{},
+
+    pub const Range = struct { start: usize = 0, end: usize = 0 };
+
+    /// Borrowed for one paint callback. Text is clipped to the row's width.
+    pub const Row = struct {
+        canvas: Canvas,
+        area: c.tidal_rect,
+
+        pub fn text(self: Row, value: []const u8, style: Canvas.Style) !u32 {
+            if (value.len > 1 << 20) return error.TextTooLong;
+            return c.tidal_text(self.canvas.ctx, self.area.x, self.area.y, self.area.w, value.ptr, @intCast(value.len), style.fg, style.bg, style.attrs);
+        }
+    };
+
+    pub fn init(len: usize) VirtualList {
+        return .{ .len = len };
+    }
+
+    /// Also call after reordering to disable clicks until the next draw.
+    pub fn setLen(self: *VirtualList, len: usize) void {
+        self.painted = .{};
+        self.len = len;
+        _ = self.select(self.index);
+    }
+
+    pub fn selected(self: VirtualList) ?usize {
+        return if (self.len == 0) null else self.index;
+    }
+
+    fn height(self: VirtualList) usize {
+        return if (self.area.w == 0) 0 else self.area.h;
+    }
+
+    /// Clamp to a valid index and scroll just enough to reveal it.
+    pub fn select(self: *VirtualList, index: usize) bool {
+        const old = self.index;
+        self.index = @min(index, self.len -| 1);
+        const h = self.height();
+        self.first = @min(self.first, self.index, self.len -| h);
+        if (h != 0 and self.index - self.first >= h) self.first = self.index - h + 1;
+        return old != self.index;
+    }
+
+    /// Half-open range for the current selection and last clipped viewport.
+    pub fn visible(self: VirtualList) Range {
+        if (self.height() == 0) return .{};
+        return .{ .start = self.first, .end = @min(self.first +| self.height(), self.len) };
+    }
+
+    /// Return true on movement. The caller owns focus and activation.
+    pub fn update(self: *VirtualList, e: Event) bool {
+        if (self.len == 0 or e.mods != 0) return false;
+        const i = self.index;
+        const page = @max(1, self.height());
+        if (e.kind == c.TIDAL_KEY) return self.select(switch (e.code) {
+            c.TIDAL_KEY_UP => i -| 1,
+            c.TIDAL_KEY_DOWN => i +| 1,
+            c.TIDAL_KEY_HOME => 0,
+            c.TIDAL_KEY_END => self.len - 1,
+            c.TIDAL_KEY_PAGE_UP => i -| page,
+            c.TIDAL_KEY_PAGE_DOWN => i +| page,
+            else => return false,
+        });
+        const a = self.area;
+        if (e.kind != c.TIDAL_MOUSE or e.cp != c.TIDAL_MOUSE_PRESS or
+            e.x < a.x or e.x - a.x >= a.w or e.y < a.y or e.y - a.y >= a.h) return false;
+        // A key may have scrolled the next frame before this click arrived.
+        const range = self.painted;
+        if (range.start == range.end) return false;
+        const offset = e.y - a.y;
+        return self.select(switch (e.code) {
+            c.TIDAL_MOUSE_WHEEL_UP => i -| 3,
+            c.TIDAL_MOUSE_WHEEL_DOWN => i +| 3,
+            c.TIDAL_MOUSE_LEFT => if (offset < range.end - range.start) range.start + offset else return false,
+            else => return false,
+        });
+    }
+
+    /// Clear the background first. For each visible row call
+    /// try paint(context, row, index, selected). Keep the list and grid size
+    /// unchanged until draw returns. Errors disable pointer input until redraw.
+    pub fn draw(self: *VirtualList, canvas: Canvas, area: c.tidal_rect, context: anytype, comptime paint: anytype) !void {
+        self.painted = .{};
+        self.area = .{
+            .x = area.x,
+            .y = area.y,
+            .w = @min(area.w, canvas.w -| area.x),
+            .h = @min(area.h, canvas.h -| area.y),
+        };
+        _ = self.select(self.index);
+        const range = self.visible();
+        var row = Row{ .canvas = canvas, .area = self.area };
+        row.area.h = 1;
+        for (range.start..range.end, 0..) |index, offset| {
+            row.area.y = area.y + @as(u32, @intCast(offset));
+            try paint(context, row, index, index == self.index);
+        }
+        self.painted = range;
+    }
+};

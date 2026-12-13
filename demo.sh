@@ -3,8 +3,8 @@ set -eu
 root=$(CDPATH= cd "$(dirname "$0")" && pwd)
 name=${1:-demo}
 case "$name" in
-  demo|studio|hybrid|gallery|monitor|momus|editor) ;;
-  *) echo 'Usage: sh demo.sh [demo|studio|hybrid|gallery|monitor|momus|editor] [arguments]' >&2; exit 2;;
+  projects|commands|jobs|worker|changes|compose|stream|choose|logs|editor|gallery|demo|studio|hybrid) ;;
+  *) echo 'Usage: sh demo.sh [projects|commands|jobs|worker|changes|compose|stream|choose|logs|editor|gallery|demo|studio|hybrid] [arguments]' >&2; exit 2;;
 esac
 if [ "$#" -gt 0 ]; then shift; fi
 case "$(uname -s)/$(uname -m)" in
@@ -15,6 +15,13 @@ case "$(uname -s)/$(uname -m)" in
 esac
 if [ -x "$root/$bin/$name" ]; then exec "$root/$bin/$name" "$@"; fi
 if [ -x "$root/zig-out/bin/$name" ]; then exec "$root/zig-out/bin/$name" "$@"; fi
+for candidate in "$root/$bin/$name" "$root/zig-out/bin/$name"; do
+    if [ -f "$candidate" ]; then
+        printf 'Cannot execute %s\n' "$candidate" >&2
+        echo 'Extract the SDK with unzip to preserve executable permissions and check that the filesystem allows execution.' >&2
+        exit 126
+    fi
+done
 if [ "$name" = demo ] && command -v node >/dev/null; then exec node "$root/bindings/js/demo.js"; fi
 echo 'No compatible binary. Run zig build apps using Zig 0.14.1.' >&2
 exit 1

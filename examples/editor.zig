@@ -45,12 +45,30 @@ fn checkPath(path: Bytes) !void {
     for (path) |ch| if (ch < 32 or ch == 127) return error.InvalidPath;
 }
 fn regular(dir: std.fs.Dir, path: Bytes) !std.fs.File.Stat {
-    var buf: [std.fs.max_path_bytes]u8 = undefined;
-    if (dir.readLink(path, &buf)) |_| return error.LinkNotSupported else |err| switch (err) {
-        error.NotLink => {},
-        else => return err,
-    }
-    const stat = try dir.statFile(path);
+    const stat = if (win) blk: {
+        // Inspect the entry itself. A readLink probe on ordinary files
+        // requires a reparse-point control code some filesystems lack.
+        const windows = std.os.windows;
+        const wide = try windows.sliceToPrefixedFileW(dir.fd, path);
+        const file = std.fs.File{ .handle = try windows.OpenFile(wide.span(), .{
+            .dir = dir.fd,
+            .access_mask = windows.FILE_READ_ATTRIBUTES | windows.SYNCHRONIZE,
+            .creation = windows.FILE_OPEN,
+            .filter = .any,
+            .follow_symlinks = false,
+        }) };
+        defer file.close();
+        const meta = try file.metadata();
+        if (meta.inner.attributes & windows.FILE_ATTRIBUTE_REPARSE_POINT != 0) return error.LinkNotSupported;
+        break :blk try file.stat();
+    } else blk: {
+        var buf: [std.fs.max_path_bytes]u8 = undefined;
+        if (dir.readLink(path, &buf)) |_| return error.LinkNotSupported else |err| switch (err) {
+            error.NotLink => {},
+            else => return err,
+        }
+        break :blk try dir.statFile(path);
+    };
     if (stat.kind != .file) return error.RegularFileRequired;
     if (stat.size > max_bytes) return error.DocumentTooLarge;
     return stat;
@@ -308,6 +326,7 @@ const App = struct {
     }
 
     pub fn event(a: *App, ev: ui.input.Event) action {
+        if (ev == .focus and !ev.focus) a.doc.model.cancelDrag();
         if (a.small and ev == .key) {
             const k = ev.key;
             if (k.isCtrl('q') or k.isCtrl('c') or k.code == .escape or (a.mode == .confirm and k.code == .char and (k.cp == 'd' or k.cp == 'D'))) return a.keyboard(k);

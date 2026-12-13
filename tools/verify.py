@@ -2,6 +2,7 @@
 import argparse
 import ctypes
 import hashlib
+import os
 from pathlib import Path
 import platform
 import subprocess
@@ -9,6 +10,8 @@ import sys
 from tempfile import TemporaryDirectory
 
 BASE = Path(__file__).resolve().parents[1]
+APPS = ("demo", "studio", "hybrid", "gallery", "editor", "logs", "projects", "commands", "jobs", "worker", "stream", "choose", "changes", "compose")
+POSIX_TARGETS = ("linux-x64", "linux-arm64", "macos-arm64")
 
 
 def verify_files():
@@ -23,8 +26,19 @@ def verify_files():
         if hashlib.sha256(file.read_bytes()).hexdigest() != checksum:
             raise ValueError("Checksum mismatch: " + name)
         seen.add(name)
-    if not {"LICENSE", "NOTICE", "bindings/js/tidal.wasm", "bindings/js/pixel.wasm", "TidalKit.html", "TidalStudio.html", "src/fonts/LICENSE-Inter.txt"} <= seen:
-        raise ValueError("Incomplete release manifest")
+    required = {"LICENSE", "NOTICE", "bindings/js/tidal.wasm", "bindings/js/pixel.wasm",
+                "TidalKit.html", "TidalSession.html", "TidalStudio.html", "src/fonts/LICENSE-Inter.txt",
+                "skills/tidal-kit/SKILL.md", "dist/skills/tidal-kit.zip",
+                "bindings/go/go.mod", "bindings/rust/Cargo.toml", "tools/new.py", "tools/versions.py"}
+    for target in POSIX_TARGETS:
+        required.add(f"dist/{target}/lib/libtidal_static.a")
+    for target in (*POSIX_TARGETS, "windows-x64"):
+        suffix = ".exe" if target == "windows-x64" else ""
+        required.update(f"dist/{target}/bin/{app}{suffix}" for app in APPS)
+        required.add(f"dist/{target}/include/tidal.h")
+    missing = sorted(required - seen)
+    if missing:
+        raise ValueError("Incomplete release manifest: " + ", ".join(missing))
     print(f"PASS SHA256 for {len(entries)} files")
 
 
@@ -79,10 +93,13 @@ def smoke(build=None, expect=None):
         raise ValueError(f"Expected {expect} host, found {name}")
     dist = (build if build is not None else BASE / "dist" / name).resolve(strict=True)
     print(f"Testing {name} in {dist}")
-    for stem in ("demo", "studio", "hybrid", "gallery", "editor", "monitor", "momus"):
+    for stem in APPS:
         binary = dist / "bin" / (stem + (".exe" if sys.platform == "win32" else ""))
         if not binary.is_file():
             raise ValueError(f"Missing application {binary}")
+        if sys.platform != "win32" and not os.access(binary, os.X_OK):
+            raise ValueError(f"Cannot execute {binary}. Use unzip to preserve executable permissions "
+                             "and check that the filesystem allows execution.")
     for header in ("tidal.h", "tidal_pixels.h"):
         if (dist / "include" / header).read_bytes() != (BASE / "include" / header).read_bytes():
             raise ValueError(f"Outdated installed header {header}")
@@ -134,25 +151,86 @@ def smoke(build=None, expect=None):
         if not capture.startswith(header) or len(capture) != len(header) + 400 * 280 * 3:
             raise ValueError("Unexpected Studio output")
         print(f"PASS {name} studio --frame")
-        for program, marker in (("monitor", b"system="), ("momus", b"source=sample")):
-            binary = dist / "bin" / (program + (".exe" if sys.platform == "win32" else ""))
-            proc = subprocess.run([str(binary), "--once"], stdin=subprocess.DEVNULL,
-                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=tmp,
-                                  check=True, timeout=10)
-            if marker not in proc.stdout or b"\x1b" in proc.stdout:
-                raise ValueError(f"Unexpected output from {program}")
-            print(f"PASS {name} {program} --once")
+        binary = dist / "bin" / ("logs.exe" if sys.platform == "win32" else "logs")
+        output = subprocess.check_output([str(binary), "--once"], stdin=subprocess.DEVNULL,
+                                         stderr=subprocess.PIPE, cwd=tmp, timeout=10)
+        if b"file=2 lines=3 error_lines=1" not in output or b"\x1b" in output:
+            raise ValueError("Unexpected output from logs")
+        print(f"PASS {name} logs --once")
+        binary = dist / "bin" / ("stream.exe" if sys.platform == "win32" else "stream")
+        summary = subprocess.check_output([str(binary), "--once"], input="海\r\nERROR\nend".encode(),
+                                          stderr=subprocess.PIPE, cwd=tmp, timeout=10)
+        if summary != b"lines=3 errors=1 clipped=0 repaired=0\n":
+            raise ValueError(f"Unexpected output from stream: {summary!r}")
+        print(f"PASS {name} stream --once")
+        binary = dist / "bin" / ("changes.exe" if sys.platform == "win32" else "changes")
+        summary = subprocess.check_output([str(binary), "--once", "--sample"], stdin=subprocess.DEVNULL,
+                                          stderr=subprocess.PIPE, cwd=tmp, timeout=10)
+        if summary != b"files=2 hunks=3 additions=4 deletions=2\n":
+            raise ValueError(f"Unexpected output from changes: {summary!r}")
+        svg = subprocess.check_output([str(binary), "--sample", "--split", "--svg"],
+                                      stdin=subprocess.DEVNULL, stderr=subprocess.PIPE, cwd=tmp, timeout=10)
+        if svg != (BASE / "docs/changes.svg").read_bytes():
+            raise ValueError("Split review rendering differs from docs/changes.svg")
+        print(f"PASS {name} changes --once and --split --svg")
+        binary = dist / "bin" / ("compose.exe" if sys.platform == "win32" else "compose")
+        frame = subprocess.check_output([str(binary), "--snapshot"], stdin=subprocess.DEVNULL,
+                                        stderr=subprocess.PIPE, cwd=tmp, timeout=10)
+        check_compose(frame)
+        print(f"PASS {name} compose --snapshot")
+        binary = dist / "bin" / ("jobs.exe" if sys.platform == "win32" else "jobs")
+        frame = subprocess.check_output([str(binary), "--snapshot"], stdin=subprocess.DEVNULL,
+                                        stderr=subprocess.PIPE, cwd=tmp, timeout=10)
+        check_jobs(frame)
+        print(f"PASS {name} jobs --snapshot")
+        binary = dist / "bin" / ("worker.exe" if sys.platform == "win32" else "worker")
+        frame = subprocess.check_output([str(binary), "--snapshot"], stdin=subprocess.DEVNULL,
+                                        stderr=subprocess.PIPE, cwd=tmp, timeout=10)
+        if frame != b"Ready   Enter hash   Esc cancel".ljust(60):
+            raise ValueError("Unexpected worker start screen")
+        print(f"PASS {name} worker --snapshot")
+        binary = dist / "bin" / ("commands.exe" if sys.platform == "win32" else "commands")
+        frame = subprocess.check_output([str(binary), "--snapshot"], stdin=subprocess.DEVNULL,
+                                        stderr=subprocess.PIPE, cwd=tmp, timeout=10)
+        check_commands(frame)
+        print(f"PASS {name} commands --snapshot")
     return dist
+
+
+def check_jobs(frame):
+    rows = frame.decode("utf-8").split("\n")
+    if (len(rows) != 12 or not rows[0].startswith("Job queue   1 / 100000")
+            or not rows[1].startswith("> #000001 Build API") or "Test 日本語" not in rows[10]
+            or "Enter Print" not in rows[-1] or b"\x1b" in frame):
+        raise ValueError("Unexpected Jobs snapshot")
+
+
+def check_commands(frame):
+    text = frame.decode("utf-8")
+    if (len(text.split("\n")) != 12 or "\x1b" in text or any(label not in text for label in
+            ("Overview", "Search commands", "Show activity", "Toggle high contrast", "Export report"))):
+        raise ValueError("Unexpected Commands snapshot")
+
+
+def check_compose(frame):
+    rows = frame.decode("utf-8").split("\n")
+    if (len(rows) != 12 or "Compose" not in rows[0] or "Release notes" not in rows[1]
+            or "日本語のガイド" not in rows[2] or "Ctrl+S" not in rows[-1] or b"\x1b" in frame):
+        raise ValueError("Unexpected Compose snapshot")
 
 
 def terminal_checks(dist):
     """Exercise shipped binaries in private consoles, without a compiler."""
-    commands = [("platform_console.py", [])]
+    commands = [("projects.py", ["--prefix", dist]), ("platform_console.py", ["--prefix", dist])]
     if sys.platform in ("linux", "darwin"):
-        commands.append(("platform_images.py", ["--seconds", "10"]))
+        commands.extend([("terminal_io.py", ["--prefix", dist]),
+                         ("streaming.py", [dist / "bin/stream"]),
+                         ("changes.py", [dist / "bin/changes"]),
+                         ("commands.py", [dist / "bin/commands"]),
+                         ("platform_images.py", ["--prefix", dist, "--seconds", "10"])])
     sys.stdout.flush()
     for name, flags in commands:
-        subprocess.run([sys.executable, "-I", BASE / "tests" / name, "--prefix", dist, *flags],
+        subprocess.run([sys.executable, "-I", BASE / "tests" / name, *flags],
                        cwd=BASE, stdin=subprocess.DEVNULL, timeout=65, check=True)
     print(f"PASS terminal checks on {host()[0]}")
 
@@ -164,7 +242,7 @@ if __name__ == "__main__":
     mode.add_argument("--build", type=Path, help="test a fresh Zig install prefix without ZIP checks")
     parser.add_argument("--expect-host", help="fail if the detected platform differs from this target")
     parser.add_argument("--terminal", action="store_true",
-                        help="also test editor and terminal restoration, plus images on POSIX")
+                        help="also check session restoration, plus pipes, inline UI and images on POSIX")
     args = parser.parse_args()
     try:
         if args.files_only and (args.expect_host or args.terminal):

@@ -1,23 +1,30 @@
 # API ガイド
 
-[全体の設計](ARCHITECTURE.md) · [文字とピクセルの同時利用](HYBRID.md) · [外部 API](PIXELS.md)
+[Zig で始める](ZIG.md) · [2.x の互換性方針](V2.md) · [全体の設計](ARCHITECTURE.md) · [文字とピクセルの同時利用](HYBRID.md) · [外部 API](PIXELS.md)
 
 [導入とテスト](ADOPTION.md) · [移行](MIGRATION.md) · [独自ビュー](TREE.md) · [画像付き履歴](CAPTURES.md)
 
 ## どの層から使うか
 
-| 目的 | Zig | JavaScript / TypeScript | Python / C |
-| --- | --- | --- | --- |
-| 入力と画面をまとめて管理 | ui.run | runApp | 端末はホスト管理 |
-| 描画だけ組み込み | Renderer.present | Tidal.render | Tidal.render / tidal_render |
-| 入力だけデコード | input.Parser | runApp の onEvent | Decoder / tidal_parser_step |
-| レイアウト | layout.split, gridViews, Wrap | row, column, box, grid, stack | 座標を指定 |
-| 文字幅 | ui.width | ui.measure | ui.measure / tidal_width |
-| セル上の図形 | graphics.Pixels | ui.line, fill | line, fill |
-| RGB 画像 | raster.Surface、vector.Path、typeface | PixelSurface | C の tidal_pixels_ctx |
-| [PNG と添付画像](ATTACHMENTS.md) | ui.png.decode、Presenter | PixelSurface.loadPNG、ImageDeck | C の tidal_pixels_load_png |
-| [履歴・検索・差分](SESSION.md) | richtext、editor | Transcript、SessionView、MarkdownStream、LineEditor | ホスト側で構成 |
-| 端末の表示切り替え | ui.hybrid.run | ホストが選択 | ホストが選択 |
+| 目的 | Zig | JavaScript / TypeScript | [Rust](RUST.md) / [Go](GO.md) | Python / C |
+| --- | --- | --- | --- | --- |
+| 入力と画面をまとめて管理 | ui.run | runApp | `run` / `Run` | ホスト管理 / `tidal_app_*` |
+| 定期更新 | [tickIntervalMs / onTick](ZIG.md) | ホストのタイマーと redraw | `tick` / `Tick` | ホスト管理 / `TIDAL_TICK` |
+| ワーカーとの受け渡し | [Worker と Mailbox](STREAMING.md) | ホスト管理 | ホストのチャネル | ホスト管理 |
+| 候補を検索・選択 | [Picker](../src/picker.zig) | Tree / LineEditor で構成 | `Picker`、`pick` / `Pick` | ホスト管理 / `tidal_picker_*`、`tidal_pick` |
+| [複数行のテキスト編集](TEXTAREA.md) | `ui.TextArea` | ホスト側で構成 | `TextArea` | ホスト管理 / `tidal_textarea_*` |
+| 時刻と入力を再現 | [ui.testing](../src/testing.zig) | tidal-kit/testing | [TestScreen](TEST-SCREEN.md) | snapshot で確認 |
+| 描画だけ組み込み | Renderer.present | Tidal.render | `Tidal` / `Surface` | Tidal.render / tidal_render |
+| 入力だけデコード | input.Parser | runApp の onEvent | `Parser` | Decoder / tidal_parser_step |
+| レイアウト | [ui.view.UI](COMPONENTS.md)、layout.split、gridViews、Wrap | row, column, box, grid, stack | [rows / columns](RUST-COMPONENTS.md)、[Rows / Columns](GO-COMPONENTS.md) | 座標を指定 / tidal_layout_split |
+| パイプから選択 | [choose](TERMINAL.md) | 入出力はホスト管理 | pick_with_options / PickWithOptions | ホスト管理 / tidal_pick_ex |
+| 大きな表・ツリー・ログ | [ui.data](DATA.md) | virtual、Transcript | アプリで構成 | ホストで構成 |
+| 文字幅 | ui.width | ui.measure | `measure` / `Width` | ui.measure / tidal_width |
+| セル上の図形 | graphics.Pixels | ui.line, fill | `line`、`fill` / `Line`、`Fill` | line, fill |
+| RGB 画像 | raster.Surface、vector.Path、typeface | PixelSurface | 専用ラッパーなし | C の tidal_pixels_ctx |
+| [PNG と添付画像](ATTACHMENTS.md) | ui.png.decode、Presenter | PixelSurface.loadPNG、ImageDeck | 専用ラッパーなし | C の tidal_pixels_load_png |
+| [履歴・検索・差分](SESSION.md) | richtext、editor、[ui.diff](DIFF.md) | Transcript、SessionView、MarkdownStream、LineEditor | Markdown と Picker | ホスト側で構成 |
+| 端末の表示切り替え | ui.hybrid.run | ホストが選択 | ホストが選択 | ホストが選択 |
 
 Zig が最も広い API を持ちます。外部言語の ABI 1 は単行文字、塗り、角丸パネル、点字の線、進捗バー、一括描画、色モード、差分出力、入力デコードを公開します。Zig の全ウィジェットを外部言語へ移植した段階ではありません。
 
@@ -63,11 +70,14 @@ motion.Tween は秒を受け取る補間です。once、loop、ping_pong が使�
 
 ## イベント駆動のアプリ
 
-ui.run の model は event と draw を公開します。event の戻り値は ignore、redraw、quit です。Ctrl+C は既定でループが処理します。モデル側が受け取る場合は quit_on_ctrl_c を false にします。fps は既定 0 で、入力がなくサイズが変わらなければ描画しません。入力に伴う描画は `max_redraw_fps` でまとめられます。Node では `maxRedrawFps` を指定します。fps を指定しても animating() が false なら連続描画を止められます。Frame.last に前回の bytes、compared、glyphs、moves が入ります。
+ui.run の model は event と draw を公開します。event の戻り値は ignore、redraw、quit です。Ctrl+C は既定でループが処理します。モデル側が受け取る場合は quit_on_ctrl_c を false にします。fps は既定 0 で、自動アニメーションを行いません。周期更新には tickIntervalMs と onTick を実装します。入力に伴う描画は `max_redraw_fps` でまとめられます。Node では `maxRedrawFps` を指定します。fps を指定しても animating() が false なら連続描画を止められます。Frame.last に前回の bytes、compared、glyphs、moves が入ります。
 
 input.Event は key、mouse、focus、paste_begin、paste_byte、paste_end に分かれます。interaction.Focus は Tab と Shift+Tab の循環、interaction.Paste はバッファの上限を超えた貼り付け全体の拒否に利用できます。貼り付けが大きくてもメモリは固定です。独自ループで Parser.feed を呼んだ後は drain が null を返すまで読み出し、未完の Escape は短い無入力時間を置いて timeout で確定します。
 
 ## 複数の部品を組み合わせる
+
+- [ui.view.UI](COMPONENTS.md) は enum で操作対象を識別し、コントロールに入力を渡します。入力欄や選択状態はモデルに残します。ダイアログを閉じたときは直前に操作していた部品にフォーカスが戻ります。データの置き換えで操作対象が変わるときは `screen.invalidate()` で古い操作領域を破棄します。
+- [Table・Tree・LogView](DATA.md) と [Diff](DIFF.md) は表示中の行を描きます。ポインター入力、並べ替え、検索で必要な情報と計算量は各ガイドに記載しています。
 
 - `layout.gridViews` は列と行の Track をそれぞれ指定します。`layout.Wrap.next` は要求した矩形を横に並べ、収まらなければ次の行へ移ります。
 - [Scene](SCENE.md) を使うと、小さな部品ごとにIDを登録し、Tab移動、マウスキャプチャ、親へのイベント伝播、モーダル内のフォーカス管理をまとめられます。
@@ -80,7 +90,15 @@ input.Event は key、mouse、focus、paste_begin、paste_byte、paste_end に�
 
 C は `tidal_snapshot(ctx, NULL, 0)` で必要なバイト数を確認し、同じフレームに対して出力先と容量を渡します。末尾の NUL は付きません。[C の例](../tests/smoke.c) と [ヘッダー](../include/tidal.h) を参照してください。1.2.0 の新しい関数は `tidal_snapshot` と `tidal_pixels_load_png_status` です。
 
+`ui.snapshot.writeSvg(&grid, writer)` は文字とスタイルを 1 セル 10 × 20 ピクセルで出力します。画像レイヤーは含みません。端末と SVG のフォントにより字形は変わります。[出力例](projects.svg) は `zig build projects -- --svg 84 20` で作成できます。
+
 ## 外部言語と ABI 1
+
+2.0.0 ではネイティブ専用に 47 関数を追加し、文字描画と画像の両ライブラリで計 98 関数を公開します。うち 8 関数は [TextArea](TEXTAREA.md) 用です。`tidal_textarea_state` のカーソル列はセル単位、選択範囲の両端は UTF-8 のバイト単位です。`tidal_textarea_text` は内容を保持したまま何度でも読み出せます。
+
+ウィジェット、レイアウト、テーマ、埋め込み用の候補リストは [ヘッダー](../include/tidal.h) のネイティブ専用部分を参照してください。`tidal_app_open` で端末を開き、`tidal_app_next` から入力・定期更新・描画要求を受け取ります。描画要求には指定された大きさの画面で `tidal_app_present` を呼び、終了時にはエラー経路も含め `tidal_app_close` を 1 回呼びます。`tidal_pick` は単独で端末を使い、検索結果の元の位置に 1 を足した値を返します。[Rust](RUST.md) と [Go](GO.md) では 0 始まりに変換します。`tidal_app_open_ex` と `tidal_pick_ex` は制御端末とインライン表示を選べます。Wasm の公開関数は従来通りです。
+
+`tidal_palette_*` で別名や複数語を検索し、`TIDAL_COMMAND_CHOSEN` と `TIDAL_COMMAND_DISABLED` を区別できます。`tidal_diff_*` で変更前後を比較し、画面が狭くなると選択中の行を保ったまま縦に並べます。C の選択位置とハンク番号は 1 始まり、0 は未選択です。`tidal_app_next_with_waker` と `tidal_waker_notify` を組み合わせると、フォーカスを失っていても [ワーカーの完了通知](WORKERS.md) を受け取れます。
 
 C の関数名と値の意味は [tidal.h](../include/tidal.h) にまとめています。1.0.0 では `tidal_batch` と `tidal_set_mode` を追加しました。1.0.1 は画像用に `tidal_pixels_load_png` を追加しました。旧版も ABI 1 を返します。新しい関数を使う際は同じリリースの共有ライブラリとヘッダー、または同梱の Wasm を組み合わせてください。Zig の内部構造体を FFI に渡す必要はありません。
 

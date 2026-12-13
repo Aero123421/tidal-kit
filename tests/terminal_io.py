@@ -1,0 +1,299 @@
+"""POSIX native ABI integration. Run after zig build native.
+
+Each worker creates its own session with a private PTY. The parent never
+opens or changes its own controlling terminal. No external Python packages.
+"""
+import argparse
+import ctypes as c
+import fcntl
+import os
+from pathlib import Path
+import pty
+import re
+import select
+import signal
+import struct
+import subprocess
+import sys
+import termios
+import time
+import unittest
+
+FAIL = 0xffffffff
+TTY = 1
+LIMIT = 6
+LABELS = "alpha\n東京\ncharlie\n".encode()
+
+
+def streams():
+    return [(os.fstat(i).st_ino, fcntl.fcntl(i, fcntl.F_GETFL)) for i in range(3)]
+
+
+def worker(library, slave, case):
+    if not __debug__:
+        raise RuntimeError("terminal tests require Python assertions")
+    lib = c.CDLL(str(library))
+    lib.tidal_pick.argtypes = [c.c_char_p, c.c_uint32, c.c_uint32]
+    lib.tidal_pick_ex.argtypes = [c.c_char_p] + [c.c_uint32] * 4
+    lib.tidal_app_open_ex.argtypes = [c.c_uint32] * 4
+    lib.tidal_pick.restype = lib.tidal_pick_ex.restype = c.c_uint32
+    lib.tidal_app_open_ex.restype = c.c_void_p
+    lib.tidal_app_close.argtypes = [c.c_void_p]
+    if slave >= 0:
+        fcntl.ioctl(slave, termios.TIOCSCTTY, 0)
+        os.close(slave)
+
+    labels = sys.stdin.buffer.readline().strip().split(b"|")
+    packed = b"\0".join(labels) + b"\0"
+    args = packed, len(packed), 2
+    before = streams()
+    assert lib.tidal_pick(*args) == FAIL  # strict even with a controlling tty
+    assert lib.tidal_pick_ex(*args, 0, 3) == FAIL
+    assert not lib.tidal_app_open_ex(1, 0, TTY, 3)  # inline mouse
+    assert not lib.tidal_app_open_ex(0, 0, 2, 0)  # unknown flags
+
+    if case == "detached":
+        assert lib.tidal_pick_ex(*args, TTY, 3) == FAIL
+    elif case == "background":
+        # Keep the session leader in the foreground. An accidental
+        # tcsetattr on the background child would suspend it with SIGTTOU.
+        pid = os.fork()
+        if pid == 0:
+            os.setpgrp()
+            os._exit(int(lib.tidal_pick_ex(*args, TTY, 3) != FAIL))
+        _, status = os.waitpid(pid, os.WUNTRACED)
+        if os.WIFSTOPPED(status):
+            os.kill(pid, signal.SIGKILL)
+            os.waitpid(pid, 0)
+            raise AssertionError("background job suspended")
+        assert status == 0
+    elif case in ("reuse", "alternate"):
+        # Pre-render a same-size surface to an independent destination.
+        lib.tidal_create.restype = c.c_void_p
+        lib.tidal_destroy.argtypes = [c.c_void_p]
+        lib.tidal_render.argtypes = [c.c_void_p]
+        lib.tidal_app_next.argtypes = [c.c_void_p, c.c_uint32, c.POINTER(c.c_uint32)]
+        lib.tidal_app_present.argtypes = [c.c_void_p, c.c_void_p]
+        ctx = lib.tidal_create(50, 3)
+        assert ctx and lib.tidal_render(ctx) > 0
+        session = lib.tidal_app_open_ex(0, 0, TTY, 3)
+        words = (c.c_uint32 * 6)()
+        assert session and lib.tidal_app_next(session, 0, words) == 3
+        assert words[:2] == [50, 3]
+        assert lib.tidal_app_present(session, ctx) == 1
+        if case == "alternate":
+            # The terminal needs a fresh baseline when switching same-size
+            # contexts or alternating direct ANSI rendering and presentation.
+            lib.tidal_text.argtypes = [c.c_void_p, c.c_uint32, c.c_uint32, c.c_uint32,
+                                       c.c_char_p, c.c_uint32, c.c_uint32, c.c_uint32, c.c_uint32]
+            other = lib.tidal_create(50, 3)
+            assert other
+            for page, label in ((ctx, b"FIRST"), (other, b"SECOND")):
+                assert lib.tidal_text(page, 0, 0, 10, label, len(label), 0xffffff, 0, 0) == len(label)
+            for page in (ctx, other, ctx, ctx, ctx):
+                assert lib.tidal_app_next(session, 1, words) == 3
+                assert lib.tidal_app_present(session, page) == 1
+            assert lib.tidal_render(ctx) > 0
+            assert lib.tidal_render(ctx) == 0
+            assert lib.tidal_app_next(session, 1, words) == 3
+            assert lib.tidal_app_present(session, ctx) == 1
+            lib.tidal_destroy(other)
+        assert lib.tidal_app_close(session) == 1
+        lib.tidal_destroy(ctx)
+    elif case == "reopen":
+        # Host descriptors must remain usable during a session, and every
+        # acquisition (including nested rejection) must balance its resources.
+        fds = Path("/proc/self/fd")
+        original = set(fds.iterdir()) if fds.is_dir() else None
+        for _ in range(8):
+            session = lib.tidal_app_open_ex(0, 0, TTY, 3)
+            assert session and streams() == before
+            assert not lib.tidal_app_open_ex(0, 0, TTY, 3)
+            assert lib.tidal_app_close(session) == 1
+        if original is not None:
+            assert set(fds.iterdir()) == original
+        os.close(0)
+        session = lib.tidal_app_open_ex(0, 0, TTY, 3)
+        assert session
+        try:
+            os.fstat(0)
+        except OSError:
+            pass
+        else:
+            raise AssertionError("closed stdin was rebound")
+        assert lib.tidal_app_close(session) == 1
+        return
+    else:
+        seen = []
+        if case == "signal":
+            for sig in (signal.SIGTERM, signal.SIGWINCH):
+                signal.signal(sig, lambda sig, frame: seen.append(sig))
+        signal.signal(signal.SIGHUP, signal.SIG_IGN)
+        result = lib.tidal_pick_ex(*args, TTY, 0 if case == "full" else 3)
+        if case == "oversize":
+            assert result == FAIL
+        elif case == "hangup":
+            assert result in (FAIL, 0)
+        else:
+            assert result != FAIL
+            if case == "signal":
+                assert set(seen) == {signal.SIGTERM, signal.SIGWINCH}
+            if result:
+                sys.stdout.buffer.write(labels[result - 1] + b"\n")
+    assert streams() == before
+    assert sys.stdin.buffer.read() == b"tail"
+
+
+class TerminalIO(unittest.TestCase):
+    def start(self, case="inline"):
+        self.master, self.slave = pty.openpty()
+        self.addCleanup(os.close, self.slave)
+        self.addCleanup(lambda: self.master is None or os.close(self.master))
+        self.resize(50, 12)
+        self.before = termios.tcgetattr(self.slave)
+        self.raw = bytearray()
+        self.offset = 0
+        slave = self.slave if case != "detached" else -1
+        self.child = subprocess.Popen(
+            [sys.executable, __file__, "--worker", str(library), str(slave), case],
+            pass_fds=(slave,) if slave >= 0 else (), start_new_session=True,
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        )
+        self.addCleanup(self.reap)
+        self.child.stdin.write(b"|".join(LABELS.splitlines()) + b"\n")
+        self.child.stdin.flush()
+
+    def reap(self):
+        if self.child.poll() is None:
+            self.child.kill()
+        self.child.communicate(timeout=LIMIT)
+
+    def resize(self, w, h):
+        fcntl.ioctl(self.slave, termios.TIOCSWINSZ, struct.pack("HHHH", h, w, 0, 0))
+
+    def expect(self, marker):
+        end = time.monotonic() + LIMIT
+        while marker not in self.raw[self.offset:]:
+            if self.child.poll() is not None and not select.select([self.master], [], [], 0)[0]:
+                self.fail(self.child.stderr.read())
+            wait = end - time.monotonic()
+            if wait <= 0 or not select.select([self.master], [], [], min(wait, .1))[0]:
+                if wait <= 0:
+                    self.fail(f"missing {marker!r} in {self.raw[-200:]!r}")
+                continue
+            self.raw.extend(os.read(self.master, 65536))
+        self.offset = self.raw.index(marker, self.offset) + len(marker)
+
+    def finish(self, expected=b"", *, inline=True, drawn=True, tail=b"tail"):
+        actual, errors = self.child.communicate(tail, timeout=LIMIT)
+        self.assertEqual((self.child.returncode, errors), (0, b""))
+        self.assertEqual(actual, expected)
+        if self.master is None:
+            return
+        self.assertEqual(self.before, termios.tcgetattr(self.slave))
+        while select.select([self.master], [], [], 0)[0]:
+            self.raw.extend(os.read(self.master, 65536))
+        if not drawn:
+            self.assertFalse(self.raw)
+        elif inline:
+            self.assertNotRegex(self.raw, rb"\x1b\[(?:\?1049|\?100[26]|[0-9;]*[Hf]|[23]J)")
+            self.assertIn(b"\r\x1b[J", self.raw)
+            self.assertTrue(self.raw.endswith(b"\x1b[?7h\x1b[?25h"))
+            # Track vertical displacement across paints and sparse diffs.
+            row = 0
+            for motion in re.findall(rb"\n|\x1b\[\d+A", self.raw):
+                row += 1 if motion == b"\n" else -int(motion[2:-1])
+                self.assertIn(row, range(3))
+            self.assertEqual(row, 0)
+        else:
+            self.assertIn(b"\x1b[?1049h", self.raw)
+            self.assertTrue(self.raw.endswith(b"\x1b[?1049l"))
+
+    def test_filter_and_resize(self):
+        self.start()
+        self.expect(b"alpha")
+        self.expect(b"\x1b[2A")
+        self.assertFalse(termios.tcgetattr(self.slave)[3] & (termios.ICANON | termios.ECHO | termios.ISIG))
+        self.resize(50, 6)  # same logical height, possibly displaced rows
+        self.expect(b"alpha")
+        self.expect(b"\x1b[2A")
+        self.resize(1, 1)
+        self.expect(b"\r\x1b[0m\x1b[J")
+        self.expect(b"\x1b[0m\r")
+        self.resize(27, 2)
+        self.expect(b"alpha")
+        self.expect(b"\x1b[1A")
+        self.resize(48, 8)
+        self.expect(b"\x1b[2A")
+        os.write(self.master, b"\x1b[200~char\x1b[201~")
+        self.expect(b"charlie")
+        os.write(self.master, b"\r")
+        self.finish(b"charlie\n")
+
+    def test_full_screen(self):
+        self.start("full")
+        self.expect(b"alpha")
+        os.write(self.master, b"\x1b[B\r")
+        self.finish("東京\n".encode(), inline=False)
+
+    def test_escape(self):
+        self.start()
+        self.expect(b"alpha")
+        os.write(self.master, b"\x1b")
+        self.finish()
+
+    def test_host_signal_and_ctrl_c(self):
+        self.start("signal")
+        self.expect(b"alpha")
+        self.child.send_signal(signal.SIGTERM)
+        self.child.send_signal(signal.SIGWINCH)
+        os.write(self.master, b"\x03")
+        self.finish()
+
+    def test_no_controlling_terminal(self):
+        self.start("detached")
+        self.finish(drawn=False)
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "fork after loading Python libraries on Linux")
+    def test_background(self):
+        self.start("background")
+        self.finish(drawn=False)
+
+    def test_surface_reuse(self):
+        self.start("reuse")
+        self.finish()
+        self.assertIn(b"\x1b[2A", self.raw)
+
+    def test_reopen(self):
+        self.start("reopen")
+        self.finish(tail=None)
+
+    def test_alternate_surfaces(self):
+        self.start("alternate")
+        self.finish()
+        self.assertEqual(re.findall(b"FIRST|SECOND", self.raw),
+                         [b"FIRST", b"SECOND", b"FIRST", b"FIRST"])
+
+    def test_hangup(self):
+        self.start("hangup")
+        self.expect(b"alpha")
+        os.close(self.master)
+        self.master = None
+        self.finish()
+
+    def test_failed_resize(self):
+        self.start("oversize")
+        self.expect(b"alpha")
+        self.resize(65535, 3)
+        self.finish()
+
+
+if __name__ == "__main__":
+    if sys.argv[1:2] == ["--worker"]:
+        worker(sys.argv[2], int(sys.argv[3]), sys.argv[4])
+    else:
+        parser = argparse.ArgumentParser()
+        parser.add_argument("--prefix", type=Path, default=Path("zig-out"))
+        options, remaining = parser.parse_known_args()
+        library = options.prefix.resolve() / "lib" / ("libtidal.dylib" if sys.platform == "darwin" else "libtidal.so")
+        unittest.main(argv=[sys.argv[0], *remaining])

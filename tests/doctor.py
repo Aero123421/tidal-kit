@@ -1,0 +1,178 @@
+"""Exercise offline starter diagnostics without relying on installed compilers."""
+import importlib.util
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+SCRIPT = Path(__file__).resolve().parents[1] / "tools/doctor.py"
+spec = importlib.util.spec_from_file_location("tidal_doctor", SCRIPT)
+doctor = importlib.util.module_from_spec(spec)
+sys.dont_write_bytecode = True
+spec.loader.exec_module(doctor)
+
+
+class Doctor(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory(prefix="tidal doctor ")
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.go = dict(GOVERSION="go1.25.1", GOOS="linux", GOARCH="amd64", CC="gcc", CGO_ENABLED="1")
+        self.tools = dict(zig="0.16.2", rustc="rustc 1.90.1\nhost: x86_64-unknown-linux-gnu",
+                          cargo="cargo 1.90.0", cc="cc", gcc="gcc", ld="ld", go="go")
+        for mock in (patch.object(doctor, "ROOT", self.root),
+                     patch.object(sys, "platform", "linux"),
+                     patch.object(doctor.platform, "machine", return_value="x86_64"),
+                     patch.object(doctor.shutil, "which", side_effect=self.tools.get),
+                     patch.object(doctor.subprocess, "check_output", side_effect=self.query),
+                     patch.dict(os.environ, {}, clear=True)):
+            mock.start()
+            self.addCleanup(mock.stop)
+        for name in ("build.zig", "src/root.zig", "src/ffi.zig", "starter/build.zig", "tools/new.zig", "examples/projects.zig", "LICENSE",
+                     "NOTICE", "skills/tidal-kit/SKILL.md", "tools/new.py", "tools/verify.py", "tools/versions.py",
+                     "include/tidal.h", "bindings/rust/examples/projects.rs",
+                     "bindings/go/cmd/projects/main.go", "bindings/go/cmd/projects/main_test.go"):
+            self.write(name, b"fixture")
+        for lang, names in doctor.BINDING_FILES.items():
+            for name in names:
+                self.write(f"bindings/{lang}/{name}", b"fixture")
+        self.write("build.zig.zon", b'.minimum_zig_version = "0.16.2"')
+        self.write("bindings/rust/Cargo.toml", b'rust-version = "1.86"')
+        self.write("bindings/go/go.mod", b"go 1.22\n")
+
+    def query(self, args, **kwargs):
+        env = kwargs["env"]
+        self.assertEqual(env["GOPROXY"], "off")
+        self.assertEqual(env["GOTOOLCHAIN"], "local")
+        self.assertEqual(env["CARGO_NET_OFFLINE"], "true")
+        if args[0] not in self.tools:
+            raise FileNotFoundError(args[0])
+        return json.dumps(self.go) if args[0] == "go" else self.tools[args[0]]
+
+    def write(self, name, data):
+        path = self.root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+
+    def sdk(self, prefix="dist/linux-x64"):
+        self.write(prefix + "/include/tidal.h", b"fixture")
+        self.write(prefix + "/lib/" + doctor.LIB,
+                   b"!<arch>\ntidal_app_\x7fELF\x02\x01" + bytes(10) + b"\x01\x00\x3e\x00")
+
+    def blocked(self, language, message):
+        result = doctor.check(language)
+        self.assertEqual(result["status"], "blocked", result)
+        self.assertIn(message, " ".join(result["details"]))
+        self.assertEqual(result["commands"], [])
+
+    def test_adapter_hint(self):
+        self.tools["zig"] = "0.17.1"
+        self.blocked("zig", "bindings/zig17/README.md")
+        with patch.object(doctor.platform, "machine", return_value="arm64"):
+            self.blocked("zig", "bindings/zig17/README.md")
+            with patch.object(sys, "platform", "darwin"):
+                self.blocked("zig", "bindings/zig17/README.md")
+        with patch.object(doctor.platform, "machine", return_value="riscv64"):
+            self.assertNotIn("zig17", " ".join(doctor.check("zig")["details"]))
+
+    def test_source(self):
+        self.assertEqual(doctor.check("zig")["status"], "ready")
+        for lang in ("rust", "go"):
+            result = doctor.check(lang)
+            self.assertEqual(result["status"], "build", result)
+            self.assertIn("zig build native-static", result["commands"][0])
+        self.sdk("zig-out")
+        self.assertEqual(doctor.check("rust")["status"], "ready")
+        self.tools.pop("zig")
+        self.blocked("zig", "0.16.2")
+        self.assertEqual(doctor.check("go")["status"], "ready")
+
+    def test_extracted_and_override(self):
+        self.sdk()
+        self.tools.pop("zig")
+        self.assertIn("TIDAL_LIB_DIR unset", doctor.check("rust")["details"])
+        os.environ["TIDAL_LIB_DIR"] = str(self.root / "custom/lib")
+        self.blocked("rust", "Unset TIDAL_LIB_DIR")
+        self.assertEqual(doctor.check("go")["status"], "ready")
+        self.sdk("custom")
+        self.assertEqual(doctor.check("rust")["commands"][0], "unset TIDAL_LIB_DIR")
+
+    def test_jobs(self):
+        self.assertIn("examples/jobs.zig", doctor.check("zig", "jobs")["details"][-1])
+        self.write("examples/jobs.zig", b"fixture")
+        self.assertIn("--template jobs", doctor.check("zig", "jobs")["commands"][0])
+
+    def test_precedence(self):
+        self.sdk()
+        self.sdk("zig-out")
+        self.write("dist/linux-x64/include/tidal.h", b"other")
+        self.blocked("go", "differs")
+        self.write("dist/linux-x64/lib/" + doctor.LIB, b"invalid")
+        self.blocked("rust", "Expected a Tidal")
+
+    def test_missing_generator_inputs(self):
+        self.sdk()
+        for lang, name in (("rust", "tools/verify.py"), ("go", "tools/versions.py"),
+                           ("go", "bindings/go/NOTICE"), ("rust", "bindings/rust/LICENSE"),
+                           ("go", "bindings/go/input.go"), ("rust", "bindings/rust/src/palette.rs"),
+                           ("go", "dist/linux-x64/include/tidal.h")):
+            with self.subTest(name=name):
+                (self.root / name).unlink()
+                self.blocked(lang, f"Missing {name}. Restore")
+                self.write(name, b"fixture")
+                self.assertEqual(doctor.check(lang)["status"], "ready")
+
+    def test_hosts(self):
+        self.sdk("dist/linux-arm64")
+        with patch.object(doctor.platform, "machine", return_value="aarch64"):
+            self.blocked("go", "Expected a Tidal linux-arm64")
+        with patch.object(sys, "platform", "win32"):
+            self.blocked("rust", "Windows")
+            self.assertEqual(doctor.check("zig")["status"], "ready")
+
+    def test_versions(self):
+        self.sdk()
+        self.tools.update(zig="0.16.3", cargo="cargo 1.85.9")
+        self.blocked("zig", "0.16.2")
+        self.blocked("rust", "Cargo 1.86")
+        self.go["GOVERSION"] = "go1.21.13"
+        self.blocked("go", "Go 1.22")
+
+    def test_compiler_and_target(self):
+        self.sdk()
+        self.tools.pop("gcc")
+        self.blocked("go", "gcc")
+        self.go["CGO_ENABLED"] = "0"
+        self.blocked("go", "CGO_ENABLED=1")
+        self.go["GOARCH"] = "arm64"
+        self.blocked("go", "linux/amd64")
+        self.tools.pop("ld")
+        self.blocked("rust", "linker")
+        self.tools.pop("cargo")
+        self.blocked("rust", "cargo")
+
+
+class Command(unittest.TestCase):
+    def test_generator_covers_all_binding_sources(self):
+        for lang, pattern in (("go", "*.go"), ("rust", "src/*.rs")):
+            binding = SCRIPT.parents[1] / "bindings" / lang
+            sources = {p.relative_to(binding).as_posix() for p in binding.glob(pattern)
+                       if not p.name.endswith("_test.go")}
+            metadata = {"go.mod"} if lang == "go" else {"Cargo.toml", "build.rs"}
+            self.assertEqual(sources | metadata | {"LICENSE", "NOTICE"}, set(doctor.BINDING_FILES[lang]))
+
+    def test_missing_tools(self):
+        result = subprocess.run([sys.executable, "-I", SCRIPT, "zig", "--json"],
+                                env=dict(os.environ, PATH=""), capture_output=True, text=True)
+        self.assertEqual(result.returncode, 1, result)
+        checks = json.loads(result.stdout)["checks"]
+        self.assertEqual(list(checks), ["zig"])
+        self.assertEqual(checks["zig"]["status"], "blocked")
+
+
+if __name__ == "__main__":
+    unittest.main()

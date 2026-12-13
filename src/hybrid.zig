@@ -17,6 +17,8 @@ pub const Options = struct {
     limit: Size = .{ .w = 960, .h = 640 },
     /// Can be lower than app.fps for bandwidth-constrained terminals.
     max_pixel_fps: u16 = 20,
+    /// Send only changed tiles at native pixel resolution. Enlarged images
+    /// use one placement to avoid interpolation seams between tiles.
     tiled: bool = true,
     /// Reuse the render scratch buffer for lossless Kitty tile compression.
     compress: bool = false,
@@ -103,10 +105,16 @@ const PixelBackend = struct {
         }
         const actual = presenter.pixelSize(w, h);
         const px = fit(actual orelse Size{ .w = w * 9, .h = h * 18 }, self.limit);
-        self.p.tiled = self.tiles and actual != null;
+        // When the terminal enlarges a raster, Kitty filters each placement
+        // independently. Tile edges then sample the transparent border. A
+        // DPI change can require retiling even if both grid and raster sizes
+        // stay the same (the raster has reached its resolution cap).
+        const tiled = self.tiles and actual != null and std.meta.eql(actual.?, px);
         const changed = try self.buffers.resize(self.a, px.w, px.h);
+        const retile = self.p.tiled != tiled;
+        self.p.tiled = tiled;
         defer self.grid = .{ .w = w, .h = h };
-        return changed or self.grid.w != w or self.grid.h != h;
+        return changed or retile or self.grid.w != w or self.grid.h != h;
     }
     pub fn invalidate(self: *PixelBackend) void {
         if (self.cells) |*r| r.invalidate() else self.p.invalidate();
@@ -166,7 +174,8 @@ const PixelBackend = struct {
 /// Uses model.draw() in cell mode, model.drawPixels(canvas,frame) !void in
 /// pixel mode. Optional model.pointer(Pointer) receives mapped mouse events.
 pub fn run(a: std.mem.Allocator, model: anytype, options: Options) !void {
-    if (options.mode == .cells or (options.mode == .auto and (!presenter.autoKitty() or options.app.mode == .mono))) return app.run(a, model, options.app);
+    if (options.mode == .cells or (options.mode == .auto and (options.app.terminal.inline_rows != 0 or !presenter.autoKitty() or options.app.mode == .mono))) return app.run(a, model, options.app);
+    if (options.app.terminal.inline_rows != 0) return error.InlinePixelsUnsupported;
     if (options.toggle_key) |ch| if (ch < 32 or ch >= 127) return error.InvalidToggleKey;
     if (!valid(options.limit)) return error.InvalidSize;
     const hints = app.Capabilities.detect();

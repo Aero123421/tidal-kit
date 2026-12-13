@@ -1,0 +1,181 @@
+//go:build cgo && (linux || darwin)
+
+package tidal
+
+// VirtualList tracks a single selection in a collection with one cell row per
+// item. It stores no items. The zero value is empty. Use it on one goroutine.
+type VirtualList struct {
+	length, selected, offset int
+	area                     Rect
+	paintedStart, paintedEnd int
+}
+
+// NewVirtualList selects the first item if length is positive.
+func NewVirtualList(length int) *VirtualList {
+	var list VirtualList
+	list.SetLen(length)
+	return &list
+}
+
+// Len returns the number of items.
+func (l *VirtualList) Len() int { return l.length }
+
+// SetLen updates the count and clamps the selection to the remaining items.
+// A nonpositive length empties the list. Call this after a reorder too,
+// to ignore pointer input until the next successful draw.
+func (l *VirtualList) SetLen(length int) {
+	l.paintedStart, l.paintedEnd = 0, 0
+	if length <= 0 {
+		l.length, l.selected, l.offset = 0, 0, 0
+		return
+	}
+	l.length = length
+	l.Select(l.selected)
+}
+
+// Selected returns the zero-based selection and reports whether an item exists.
+func (l *VirtualList) Selected() (index int, ok bool) {
+	return l.selected, l.length > 0
+}
+
+// Select clamps index to the collection and scrolls it into view.
+// It reports whether the selection changed.
+func (l *VirtualList) Select(index int) bool {
+	if l.length == 0 {
+		return false
+	}
+	if index < 0 {
+		index = 0
+	} else if index >= l.length {
+		index = l.length - 1
+	}
+	changed := index != l.selected
+	l.selected = index
+	l.reveal()
+	return changed
+}
+
+func (l *VirtualList) height() int {
+	if l.area.Width == 0 {
+		return 0
+	}
+	return l.area.Height
+}
+
+func (l *VirtualList) reveal() {
+	h := l.height()
+	if l.offset > l.selected {
+		l.offset = l.selected
+	}
+	if h == 0 {
+		return
+	}
+	// Subtract before adding so even a MaxInt-sized collection fits.
+	if l.selected-l.offset >= h {
+		l.offset = l.selected - h + 1
+	}
+	if h >= l.length {
+		l.offset = 0
+	} else if l.offset > l.length-h {
+		l.offset = l.length - h
+	}
+}
+
+// Visible returns the half-open range [start, end) for the most recent Draw
+// geometry and current selection. It returns (0, 0) without a usable viewport.
+func (l *VirtualList) Visible() (start, end int) {
+	h := l.height()
+	if h == 0 {
+		return 0, 0
+	}
+	if h > l.length-l.offset {
+		h = l.length - l.offset
+	}
+	return l.offset, l.offset + h
+}
+
+func (l *VirtualList) move(delta int) bool {
+	if delta >= l.length-l.selected {
+		return l.Select(l.length - 1)
+	}
+	return l.Select(l.selected + delta)
+}
+
+// Handle reports a selection change on unmodified Up, Down, Home, End,
+// PageUp, PageDown, left press or vertical wheel press (three items).
+// Pointer events must land inside the last clipped viewport. The app owns
+// focus, activation and cancellation.
+func (l *VirtualList) Handle(e Event) bool {
+	if e.Mods != 0 || l.length == 0 {
+		return false
+	}
+	switch e.Kind {
+	case Key:
+		page := l.height()
+		if page == 0 {
+			page = 1
+		}
+		switch e.Code {
+		case Up:
+			return l.move(-1)
+		case Down:
+			return l.move(1)
+		case Home:
+			return l.Select(0)
+		case End:
+			return l.Select(l.length - 1)
+		case PageUp:
+			return l.move(-page)
+		case PageDown:
+			return l.move(page)
+		}
+	case Mouse:
+		if l.paintedStart == l.paintedEnd {
+			return false
+		}
+		r := l.area
+		if e.Action != Press || e.X < r.X || e.X >= r.X+r.Width || e.Y < r.Y || e.Y >= r.Y+r.Height {
+			return false
+		}
+		switch e.Button {
+		case WheelUp:
+			return l.move(-3)
+		case WheelDown:
+			return l.move(3)
+		case MouseLeft:
+			// A key can scroll the next frame before it reaches the user.
+			if row := e.Y - r.Y; row < l.paintedEnd-l.paintedStart {
+				return l.Select(l.paintedStart + row)
+			}
+		}
+	}
+	return false
+}
+
+// Draw clips area to s, reveals the selection and calls row in ascending
+// index order for visible items only. It stops at the first callback error.
+// Clear the background before drawing. Paint within each supplied rectangle
+// and do not mutate the list or resize the surface from the callback.
+func (l *VirtualList) Draw(s *Surface, area Rect, row func(*Surface, Rect, int, bool) error) error {
+	l.paintedStart, l.paintedEnd = 0, 0
+	if row == nil {
+		return ErrRange
+	}
+	regions, err := s.Rows(area, 0, Flex(1))
+	if err != nil {
+		return err
+	}
+	l.area = regions[0]
+	l.reveal()
+	start, end := l.Visible()
+	r := l.area
+	r.Height = 1
+	for i := start; i < end; i++ {
+		if err := row(s, r, i, i == l.selected); err != nil {
+			return err
+		}
+		r.Y++
+	}
+	l.paintedStart, l.paintedEnd = start, end
+	return nil
+}

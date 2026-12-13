@@ -1,0 +1,1023 @@
+//! Compose a borrowed tree for one draw. UI retains only control IDs, geometry
+//! and input metadata. State lives on the model passed to draw and handle.
+const std = @import("std");
+const core = @import("core.zig");
+const widgets = @import("widgets.zig");
+const unicode = @import("unicode.zig");
+const scene = @import("scene.zig");
+const layout = @import("layout.zig");
+const input = @import("input.zig");
+const TextArea = @import("textarea.zig");
+const Picker = @import("picker.zig").Picker;
+const Paste = @import("interaction.zig").Paste;
+const Action = @import("app.zig").Action;
+const Canvas = core.Canvas;
+const Theme = widgets.Theme;
+const Text = []const u8;
+
+/// Single-line input with atomic bracketed paste. Each half of the borrowed
+/// buffer holds one full value. Keep the buffer alive while using the field.
+pub const Field = struct {
+    editor: widgets.Editor,
+    paste: Paste,
+
+    pub fn init(bytes: []u8) Field {
+        const n = bytes.len / 2;
+        return .{ .editor = widgets.Editor.init(bytes[0..n]), .paste = .{ .storage = bytes[n..] } };
+    }
+
+    pub fn value(self: *const Field) Text {
+        return self.editor.text();
+    }
+};
+
+pub const Box = struct {
+    gap: usize = 0,
+    /// A row becomes a column below this many available columns.
+    stack_below: usize = 0,
+};
+
+pub const max_depth = 24;
+pub const max_children = 64;
+pub const max_nodes = 1024;
+pub const DrawError = error{ TooDeep, TooManyChildren, TooManyNodes, InvalidControl, MissingState, DuplicateId, DuplicateShortcut };
+
+// Use the painted origin, but resnap if a batched edit changed the string.
+fn placeCaret(editor: *widgets.Editor, first: usize, x: usize) void {
+    const value = editor.text();
+    var offset = unicode.snap(value, first, false);
+    var column: usize = 0;
+    while (unicode.next(value[offset..])) |g| {
+        if (column + g.width > x) break;
+        offset += g.len;
+        column += g.width;
+    }
+    editor.cursor = offset;
+    editor.first = @min(editor.first, offset);
+}
+
+const Kind = enum { button, checkbox, field, text_area, picker, list, tabs, custom };
+const Control = struct {
+    kind: Kind,
+    shortcut: ?u21 = null,
+    count: usize = 0,
+    first: usize = 0,
+    visible: usize = 0,
+};
+
+const Custom = struct {
+    ctx: *anyopaque,
+    paint: *const fn (*anyopaque, Canvas, Theme, bool) void,
+};
+
+/// One slot per tag, independently of the enum's integer representation.
+/// Pass a pointer to the same state struct to draw and handle. A stateful
+/// control reads the field named by its ID. Buttons need no state.
+pub fn UI(comptime Id: type) type {
+    // Explicit tag values may have holes and need not be sorted.
+    const Index = struct {
+        const tags = std.enums.values(Id);
+        const count = tags.len;
+        fn indexOf(id: Id) usize {
+            return std.mem.indexOfScalar(Id, tags, id).?;
+        }
+        fn keyForIndex(index: usize) Id {
+            return tags[index];
+        }
+    };
+    if (!@typeInfo(Id).@"enum".is_exhaustive or Index.count == 0) @compileError("UI expects a non-empty exhaustive enum");
+    return struct {
+        const Self = @This();
+        theme: Theme = .{},
+        last_error: ?DrawError = null,
+        regions: [Index.count]scene.Region = undefined,
+        controls: [Index.count]Control = undefined,
+        len: usize = 0,
+        scopes: [1]scene.Scope = undefined,
+        depth: usize = 0,
+        focus_id: ?scene.Id = null,
+        captured_id: ?scene.Id = null,
+        paste_owner: ?struct { id: Id, kind: Kind, lost: bool = false } = null,
+
+        pub const Result = struct {
+            action: Action = .ignore,
+            target: ?Id = null,
+            activated: ?Id = null,
+            changed: ?Id = null,
+            rejected: ?Id = null,
+            cancelled: bool = false,
+            /// Borrow-free event and coordinates for custom controls.
+            routed: ?scene.Routed = null,
+
+            pub fn route(self: Result, id: Id) ?scene.Routed {
+                return if (self.target == id) self.routed else null;
+            }
+        };
+
+        pub const Dialog = struct {
+            title: Text,
+            width: usize = 44,
+            height: usize = 9,
+            dim: f32 = 0.6,
+            body: Node,
+        };
+
+        pub const Node = struct {
+            content: union(enum) {
+                group: struct { axis: layout.Axis, options: Box, children: []const Node, title: ?Text = null },
+                label: Text,
+                paragraph: Text,
+                progress: f32,
+                sparkline: []const f32,
+                spacer,
+                button: Text,
+                checkbox: Text,
+                field: Text,
+                text_area,
+                list: []const Text,
+                tabs: []const Text,
+                picker,
+                custom: Custom,
+            },
+            id: ?Id = null,
+            tone: enum { normal, accent, muted } = .normal,
+            alignment: widgets.Align = .left,
+            size: ?layout.Track = null,
+            palette: ?Theme = null,
+            pad_x: usize = 0,
+            pad_y: usize = 0,
+            inactive: bool = false,
+            key: ?u21 = null,
+
+            pub fn fixed(node: Node, n: usize) Node {
+                var out = node;
+                out.size = .{ .fixed = n };
+                return out;
+            }
+            pub fn flex(node: Node, weight: u16) Node {
+                var out = node;
+                out.size = .{ .flex = weight };
+                return out;
+            }
+            pub fn percent(node: Node, n: u8) Node {
+                var out = node;
+                out.size = .{ .percent = n };
+                return out;
+            }
+            pub fn padding(node: Node, x: usize, y: usize) Node {
+                var out = node;
+                out.pad_x = x;
+                out.pad_y = y;
+                return out;
+            }
+            pub fn accent(node: Node) Node {
+                var out = node;
+                out.tone = .accent;
+                return out;
+            }
+            pub fn muted(node: Node) Node {
+                var out = node;
+                out.tone = .muted;
+                return out;
+            }
+            pub fn alignText(node: Node, alignment: widgets.Align) Node {
+                var out = node;
+                out.alignment = alignment;
+                return out;
+            }
+            pub fn themed(node: Node, palette: Theme) Node {
+                var out = node;
+                out.palette = palette;
+                return out;
+            }
+            pub fn disabled(node: Node, value: bool) Node {
+                var out = node;
+                out.inactive = value;
+                return out;
+            }
+            /// Alt + scalar activates a button/checkbox, focuses other controls.
+            pub fn shortcut(node: Node, cp: u21) Node {
+                var out = node;
+                out.key = cp;
+                return out;
+            }
+
+            fn track(node: *const Node, axis: layout.Axis) layout.Track {
+                if (node.size) |size| return size;
+                if (axis == .vertical) switch (node.content) {
+                    .label, .button, .checkbox, .field, .progress, .sparkline, .tabs => return .{ .fixed = 1 },
+                    else => {},
+                };
+                return .{ .flex = 1 };
+            }
+        };
+
+        pub fn column(options: Box, children: []const Node) Node {
+            return .{ .content = .{ .group = .{ .axis = .vertical, .options = options, .children = children } } };
+        }
+        pub fn row(options: Box, children: []const Node) Node {
+            return .{ .content = .{ .group = .{ .axis = .horizontal, .options = options, .children = children } } };
+        }
+        pub fn panel(title: Text, children: []const Node) Node {
+            var node = column(.{}, children);
+            node.content.group.title = title;
+            return node;
+        }
+        pub fn text(label: Text) Node {
+            return .{ .content = .{ .label = label } };
+        }
+        pub fn paragraph(label: Text) Node {
+            return .{ .content = .{ .paragraph = label } };
+        }
+        pub fn progress(value: f32) Node {
+            return .{ .content = .{ .progress = value } };
+        }
+        pub fn sparkline(values: []const f32) Node {
+            return .{ .content = .{ .sparkline = values } };
+        }
+        pub fn spacer() Node {
+            return .{ .content = .spacer };
+        }
+        pub fn button(id: Id, label: Text) Node {
+            return .{ .id = id, .content = .{ .button = label } };
+        }
+        pub fn checkbox(id: Id, label: Text) Node {
+            return .{ .id = id, .content = .{ .checkbox = label } };
+        }
+        pub fn field(id: Id, placeholder: Text) Node {
+            return .{ .id = id, .content = .{ .field = placeholder } };
+        }
+        /// Multiline editor. Enter inserts a newline and Tab moves focus.
+        pub fn textArea(id: Id) Node {
+            return .{ .id = id, .content = .text_area };
+        }
+        pub fn list(id: Id, labels: []const Text) Node {
+            return .{ .id = id, .content = .{ .list = labels } };
+        }
+        pub fn tabs(id: Id, labels: []const Text) Node {
+            return .{ .id = id, .content = .{ .tabs = labels } };
+        }
+        pub fn picker(id: Id) Node {
+            return .{ .id = id, .content = .picker };
+        }
+        /// Paint immediately with fn(ctx, Canvas, Theme, focused: bool) void.
+        /// A null ID makes the node decorative. The context never escapes draw.
+        pub fn custom(id: ?Id, ctx: anytype, comptime callback: anytype) Node {
+            const Adapter = struct {
+                fn call(ptr: *anyopaque, c: Canvas, t: Theme, active: bool) void {
+                    const typed: @TypeOf(ctx) = @ptrCast(@alignCast(ptr));
+                    callback(typed, c, t, active);
+                }
+            };
+            return .{ .id = id, .content = .{ .custom = .{ .ctx = @constCast(ctx), .paint = Adapter.call } } };
+        }
+
+        fn router(self: *Self) scene.Scene {
+            return .{ .regions = &self.regions, .scopes = &self.scopes, .len = self.len, .depth = self.depth, .focused_id = self.focus_id, .captured_id = self.captured_id };
+        }
+
+        fn save(self: *Self, s: *const scene.Scene) void {
+            self.len = s.len;
+            self.depth = s.depth;
+            self.focus_id = s.focused_id;
+            self.captured_id = s.captured_id;
+            if (self.paste_owner) |*owner| {
+                if (self.focused() != owner.id or self.controls[Index.indexOf(owner.id)].kind != owner.kind)
+                    owner.lost = true;
+            }
+        }
+
+        /// Call when a structural or data change invalidates painted targets.
+        /// Blocks control events until the next draw, retaining the preferred
+        /// focus ID. Return its action from the app's event or tick handler.
+        pub fn invalidate(self: *Self) Action {
+            self.len = 0;
+            self.captured_id = null;
+            if (self.paste_owner) |*owner| owner.lost = true;
+            return .redraw;
+        }
+
+        pub fn focused(self: *const Self) ?Id {
+            if (self.len == 0) return null;
+            return Index.keyForIndex(@intCast(self.focus_id orelse return null));
+        }
+
+        pub fn focus(self: *Self, id: Id) bool {
+            var s = self.router();
+            defer self.save(&s);
+            return s.focus(Index.indexOf(id));
+        }
+
+        /// Compare with application state to guard transitions between a
+        /// modal opening or closing and the next scheduled draw.
+        pub fn modalActive(self: *const Self) bool {
+            return self.depth != 0;
+        }
+
+        pub fn draw(self: *Self, model: anytype, c: Canvas, root: Node) void {
+            self.drawModal(model, c, root, null);
+        }
+
+        /// A non-null dialog traps focus and pointer events until removed.
+        pub fn drawModal(self: *Self, model: anytype, c: Canvas, root: Node, dialog: ?Dialog) void {
+            self.tryDraw(model, c, root, dialog) catch |err| {
+                c.clear(self.theme.normal());
+                widgets.label(c, @errorName(err), .left, self.theme.normal());
+            };
+        }
+
+        /// Validate the tree before touching the canvas. Failure clears old
+        /// hit regions and focus. A subsequent valid frame recovers normally.
+        pub fn tryDraw(self: *Self, model: anytype, c: Canvas, root: Node, dialog: ?Dialog) DrawError!void {
+            errdefer |err| {
+                self.last_error = err;
+                _ = self.invalidate();
+                self.depth = 0;
+                self.focus_id = null;
+            }
+            var s = self.router();
+            s.beginFrame();
+            if (dialog != null and s.depth == 0) s.push(1) catch unreachable;
+            if (dialog == null and s.depth != 0) _ = s.pop();
+            var pass = Pass{ .s = &s };
+            try self.walk(model, &pass, c, &root, self.theme, false, 1);
+            if (dialog) |d| {
+                pass.scope = 1;
+                const frame = layout.center(c, d.width, d.height);
+                try self.walk(model, &pass, frame.view(frame.bounds().inset(1, 1)), &d.body, self.theme, false, 1);
+            }
+            s.endFrame();
+            self.save(&s);
+            self.last_error = null;
+
+            c.clear(self.theme.normal());
+            pass = .{ .s = &s, .painting = true };
+            try self.walk(model, &pass, c, &root, self.theme, false, 1);
+            if (dialog) |d| {
+                const overlay = scene.modal(c, d.title, .{ .theme = self.theme, .width = d.width, .height = d.height, .dim = d.dim });
+                try self.walk(model, &pass, overlay.body, &d.body, self.theme, false, 1);
+            }
+        }
+
+        const Pass = struct {
+            s: *scene.Scene,
+            painting: bool = false,
+            scope: scene.Id = 0,
+            remaining: usize = max_nodes,
+        };
+
+        fn walk(self: *Self, model: anytype, pass: *Pass, canvas: Canvas, node: *const Node, inherited: Theme, disabled: bool, depth: usize) DrawError!void {
+            if (depth > max_depth) return error.TooDeep;
+            if (pass.remaining == 0) return error.TooManyNodes;
+            pass.remaining -= 1;
+            const inactive = disabled or node.inactive;
+            var t = node.palette orelse inherited;
+            if (inactive) {
+                t.fg = t.muted;
+                t.accent = t.muted;
+            }
+            var c = canvas;
+            if (pass.painting and node.palette != null) c.clear(t.normal());
+            if (node.content == .group) {
+                if (node.content.group.title) |title| {
+                    c = if (pass.painting) widgets.panel(c, title, t) else c.view(c.bounds().inset(1, 1));
+                }
+            }
+            c = c.view(c.bounds().inset(node.pad_x, node.pad_y));
+            if (node.content == .group) {
+                const g = node.content.group;
+                if (g.children.len > max_children) return error.TooManyChildren;
+                const axis: layout.Axis = if (c.w < g.options.stack_below) .vertical else g.axis;
+                var tracks: [max_children]layout.Track = undefined;
+                var areas: [max_children]Canvas = undefined;
+                for (g.children, 0..) |*child, i| tracks[i] = child.track(axis);
+                const views = layout.splitInto(c, axis, g.options.gap, tracks[0..g.children.len], &areas) catch unreachable;
+                for (g.children, views) |*child, view| try self.walk(model, pass, view, child, t, inactive, depth + 1);
+                return;
+            }
+            if (node.content == .field or node.content == .checkbox or node.content == .tabs) c.h = @min(c.h, 1);
+            if (!pass.painting) return self.register(model, pass, node, c, inactive);
+            if (c.w == 0 or c.h == 0) return;
+            const active = if (node.id) |id| pass.s.isFocused(Index.indexOf(id)) else false;
+            try self.paint(model, node, c, t, active);
+        }
+
+        fn register(self: *Self, model: anytype, pass: *Pass, node: *const Node, c: Canvas, inactive: bool) DrawError!void {
+            const kind: Kind = switch (node.content) {
+                .button => .button,
+                .checkbox => .checkbox,
+                .field => .field,
+                .text_area => .text_area,
+                .picker => .picker,
+                .list => .list,
+                .tabs => .tabs,
+                .custom => if (node.id != null) .custom else return,
+                else => return,
+            };
+            const id = node.id orelse return error.InvalidControl;
+            const index = Index.indexOf(id);
+            var control = Control{ .kind = kind, .shortcut = node.key };
+            switch (control.kind) {
+                .field => _ = try binding(Field, model, id),
+                .text_area => _ = try binding(TextArea, model, id),
+                .checkbox => _ = try binding(bool, model, id),
+                .picker => _ = try binding(Picker, model, id),
+                .list, .tabs => {
+                    _ = try binding(widgets.Selection, model, id);
+                    control.count = if (control.kind == .list) node.content.list.len else node.content.tabs.len;
+                },
+                else => {},
+            }
+            if (node.key) |key| for (self.regions[0..pass.s.len]) |r| {
+                if (r.scope == pass.scope and self.controls[@intCast(r.id)].shortcut == key) return error.DuplicateShortcut;
+            };
+            pass.s.register(index, c, .{ .disabled = inactive, .scope = pass.scope, .capture = control.kind == .custom or control.kind == .text_area }) catch return error.DuplicateId;
+            self.controls[index] = control;
+        }
+
+        fn paint(self: *Self, model: anytype, node: *const Node, c: Canvas, palette: Theme, active: bool) DrawError!void {
+            const t = palette;
+            const style = switch (node.tone) {
+                .normal => t.normal(),
+                .muted => core.Style{ .fg = t.muted, .bg = t.bg },
+                .accent => core.Style{ .fg = t.accent, .bg = t.bg, .attrs = .{ .bold = true } },
+            };
+            switch (node.content) {
+                .group => unreachable,
+                .spacer => {},
+                .label => |label| widgets.label(c, label, node.alignment, style),
+                .paragraph => |label| _ = widgets.paragraph(c, label, style),
+                .progress => |value| widgets.progress(c, value, t),
+                .sparkline => |values| widgets.sparkline(c, values, t),
+                .button => |label| widgets.button(c, label, active, t),
+                .checkbox => |label| {
+                    const checked = try binding(bool, model, node.id.?);
+                    const mark = if (active) t.focusStyle() else t.normal();
+                    c.clear(mark);
+                    _ = c.text(0, 0, if (checked.*) "[x]" else "[ ]", mark);
+                    widgets.label(c.view(.{ .x = 4, .w = c.w -| 4, .h = 1 }), label, .left, mark);
+                },
+                .text_area => (try binding(TextArea, model, node.id.?)).draw(c, active, t),
+                .field => |label| {
+                    const state = try binding(Field, model, node.id.?);
+                    widgets.field(c, &state.editor, label, active, t);
+                    self.controls[Index.indexOf(node.id.?)].first = if (active) state.editor.first else 0;
+                },
+                .picker => {
+                    const state = try binding(Picker, model, node.id.?);
+                    state.drawFocused(c, t, active);
+                    self.controls[Index.indexOf(node.id.?)].first = if (active) state.editor.first else 0;
+                },
+                .list, .tabs => |labels| {
+                    const sel = try binding(widgets.Selection, model, node.id.?);
+                    const control = &self.controls[Index.indexOf(node.id.?)];
+                    if (control.kind == .list) {
+                        widgets.listFocused(c, labels, sel, t, active);
+                        control.visible = c.h;
+                    } else {
+                        control.visible = @min(labels.len, @max(1, c.w / 8));
+                        sel.fit(labels.len, control.visible);
+                        for (0..control.visible) |i| {
+                            const x = i * c.w / control.visible;
+                            const tab = c.view(.{ .x = x, .w = (i + 1) * c.w / control.visible - x, .h = 1 });
+                            const label = labels[sel.first + i];
+                            if (sel.first + i == sel.index) {
+                                const mark = if (active) t.focusStyle() else t.selectionStyle(false);
+                                tab.clear(mark);
+                                widgets.label(tab, label, .center, mark);
+                            } else widgets.label(tab, label, .center, .{ .fg = t.muted, .bg = t.bg });
+                        }
+                    }
+                    if (active and labels.len == 0) c.put(0, 0, ' ', t.focusStyle());
+                    control.first = sel.first;
+                },
+                .custom => |v| v.paint(v.ctx, c, t, active),
+            }
+        }
+
+        fn binding(comptime T: type, model: anytype, id: Id) DrawError!*T {
+            switch (id) {
+                inline else => |tag| {
+                    const name = @tagName(tag);
+                    if (@hasField(@TypeOf(model.*), name)) {
+                        const ptr = &@field(model.*, name);
+                        if (@TypeOf(ptr) == *T) return ptr;
+                        if (@TypeOf(ptr.*) == *T) return ptr.*;
+                    }
+                    return error.MissingState;
+                },
+            }
+        }
+
+        // Input may span multiple layout passes. Never finish a prefix or
+        // suffix in a control that lost ownership, even if it reappeared.
+        fn abandonPaste(self: *Self, model: anytype) void {
+            const owner = self.paste_owner orelse return;
+            self.paste_owner = null;
+            const pending = switch (owner.kind) {
+                .field => &(binding(Field, model, owner.id) catch return).paste,
+                .text_area => return (binding(TextArea, model, owner.id) catch return).cancelPaste(),
+                .picker => blk: {
+                    const picker_state = binding(Picker, model, owner.id) catch return;
+                    // The old selection is a preview after any failed paste,
+                    // even if the picker regained focus before the delimiter.
+                    picker_state.rejected = true;
+                    break :blk &picker_state.paste;
+                },
+                else => return,
+            };
+            pending.* = .{ .storage = pending.storage };
+        }
+
+        /// Dispatch against the last successful draw. Unowned keys return
+        /// .ignore unless a modal blocks them. Escape sets cancelled.
+        pub fn handle(self: *Self, model: anytype, ev: input.Event) Result {
+            var s = self.router();
+            defer self.save(&s);
+            var result = Result{};
+            switch (ev) {
+                .paste_begin => {
+                    self.abandonPaste(model);
+                    const id = self.focused() orelse return result;
+                    self.paste_owner = .{ .id = id, .kind = self.controls[Index.indexOf(id)].kind };
+                },
+                .paste_byte, .paste_end => {
+                    const owner = self.paste_owner orelse return result;
+                    if (owner.lost) {
+                        if (ev == .paste_byte) return result;
+                        self.abandonPaste(model);
+                        return .{ .action = .redraw, .rejected = owner.id };
+                    }
+                    if (ev == .paste_end) self.paste_owner = null;
+                },
+                else => {},
+            }
+            result.cancelled = ev == .key and ev.key.code == .escape and !ev.key.mods.alt and !ev.key.mods.ctrl;
+            if (ev == .key and ev.key.code == .char and ev.key.mods.alt and !ev.key.mods.ctrl) {
+                for (self.regions[0..self.len]) |r| {
+                    const control = self.controls[@intCast(r.id)];
+                    if (control.shortcut != ev.key.cp or !s.focus(r.id)) continue;
+                    const id = Index.keyForIndex(@intCast(r.id));
+                    result.target = id;
+                    result.action = .redraw;
+                    if (control.kind == .checkbox or control.kind == .button) {
+                        self.respond(model, id, .{ .event = .{ .key = .{ .code = .enter } }, .bounds = r.bounds, .current = r.id, .target = r.id }, &result) catch {
+                            result.rejected = id;
+                        };
+                    }
+                    return result;
+                }
+            }
+            const Route = struct {
+                fn receive(out: *Result, msg: scene.Routed) bool {
+                    out.routed = msg;
+                    out.target = Index.keyForIndex(@intCast(msg.current));
+                    return false;
+                }
+            };
+            if (s.dispatch(ev, &result, Route.receive)) result.action = .redraw;
+            if (result.routed) |msg| self.respond(model, result.target.?, msg, &result) catch {
+                result.rejected = result.target;
+            };
+            if (result.activated != null or result.changed != null or result.rejected != null) result.action = .redraw;
+            return result;
+        }
+
+        fn respond(self: *Self, model: anytype, id: Id, msg: scene.Routed, result: *Result) DrawError!void {
+            const ev = msg.event;
+            const ctrl = self.controls[Index.indexOf(id)];
+            const plain = ev == .key and !ev.key.mods.alt and !ev.key.mods.ctrl;
+            const enter = plain and ev.key.code == .enter;
+            const click = ev == .mouse and ev.mouse.kind == .press and ev.mouse.button == .left;
+            const activate = enter or click or (plain and ev.key.code == .char and ev.key.cp == ' ');
+            switch (ctrl.kind) {
+                .custom => {},
+                .button => if (activate) {
+                    result.activated = id;
+                },
+                .checkbox => if (activate) {
+                    const checked = try binding(bool, model, id);
+                    checked.* = !checked.*;
+                    result.changed = id;
+                },
+                .text_area => {
+                    const state = try binding(TextArea, model, id);
+                    // The editor tracks its painted origin and handles drags outside it.
+                    switch (state.handle(ev) catch .rejected) {
+                        .edited => result.changed = id,
+                        .moved => result.action = .redraw,
+                        .rejected => result.rejected = id,
+                        .ignored => {},
+                    }
+                },
+                .field => {
+                    const state = try binding(Field, model, id);
+                    if (click) {
+                        placeCaret(&state.editor, ctrl.first, msg.local.?.x);
+                        result.action = .redraw;
+                        return;
+                    }
+                    switch (state.paste.feed(ev)) {
+                        .complete => |bytes| if (bytes.len == 0) return else if (state.editor.insert(bytes)) {
+                            result.changed = id;
+                        } else {
+                            result.rejected = id;
+                        },
+                        .rejected => result.rejected = id,
+                        .pending => {},
+                        .other => if (enter) {
+                            result.activated = id;
+                        } else if (ev == .key) {
+                            const before = state.editor.len;
+                            if (!state.editor.handle(ev.key)) return;
+                            if (before != state.editor.len) {
+                                result.changed = id;
+                            } else if (plain and ev.key.code == .char) {
+                                result.rejected = id;
+                            } else result.action = .redraw;
+                        },
+                    }
+                },
+                .picker => {
+                    const state = try binding(Picker, model, id);
+                    if (click and msg.local.?.y == 0) {
+                        placeCaret(&state.editor, ctrl.first, msg.local.?.x);
+                        result.action = .redraw;
+                        return;
+                    }
+                    switch (state.handle(ev)) {
+                        .changed => result.changed = id,
+                        .chosen => result.activated = id,
+                        .rejected => result.rejected = id,
+                        .cancelled, .ignored => {},
+                    }
+                },
+                .list, .tabs => {
+                    if (ctrl.count == 0) return;
+                    const sel = try binding(widgets.Selection, model, id);
+                    const horizontal = ctrl.kind == .tabs;
+                    const page: isize = @intCast(ctrl.visible);
+                    if (enter) {
+                        result.activated = id;
+                        return;
+                    }
+                    if (plain) switch (ev.key.code) {
+                        .up => if (!horizontal) sel.move(-1, ctrl.count) else return,
+                        .down => if (!horizontal) sel.move(1, ctrl.count) else return,
+                        .left => if (horizontal) sel.move(-1, ctrl.count) else return,
+                        .right => if (horizontal) sel.move(1, ctrl.count) else return,
+                        .page_up => sel.move(-page, ctrl.count),
+                        .page_down => sel.move(page, ctrl.count),
+                        .home => sel.index = 0,
+                        .end => sel.index = ctrl.count - 1,
+                        else => return,
+                    } else if (ev == .mouse and ev.mouse.kind == .press) switch (ev.mouse.button) {
+                        .wheel_up => sel.move(if (horizontal) -1 else -3, ctrl.count),
+                        .wheel_down => sel.move(if (horizontal) 1 else 3, ctrl.count),
+                        .left => {
+                            const p = msg.local orelse return;
+                            if (!horizontal and ctrl.count > ctrl.visible and msg.bounds.w >= 3 and p.x == msg.bounds.w - 1) return;
+                            const i = ctrl.first + if (horizontal) ((p.x + 1) * ctrl.visible - 1) / msg.bounds.w else p.y;
+                            if (i >= ctrl.count) return;
+                            sel.index = i;
+                        },
+                        else => return,
+                    } else return;
+                    result.changed = id;
+                },
+            }
+        }
+    };
+}
+
+const TestUI = UI(enum { query, group, save, done, menu, other, status, cancel });
+const TestModel = struct {
+    query: Field,
+    group: widgets.Selection = .{},
+    menu: widgets.Selection = .{},
+    done: bool = false,
+    other: Picker,
+};
+
+test "view binds model state, routes Tab, keyboard activation and atomic paste" {
+    var grid = try core.Grid.init(std.testing.allocator, 41, 12);
+    defer grid.deinit();
+    const labels = &.{ "One", "Two", "Three" };
+    var storage: Picker.Storage(3, 20) = undefined;
+    var bytes: [40]u8 = undefined;
+    var m = TestModel{ .query = Field.init(&bytes), .other = try storage.init(labels) };
+    var v = TestUI{};
+    v.draw(&m, grid.canvas(), TestUI.column(.{}, &.{
+        TestUI.field(.query, "Search"),
+        TestUI.checkbox(.done, "Complete"),
+        TestUI.tabs(.group, labels),
+        TestUI.list(.menu, labels),
+        TestUI.picker(.other),
+        TestUI.button(.save, "Save"),
+    }));
+    try std.testing.expect(v.last_error == null);
+    try std.testing.expect(v.focused() == .query);
+    try std.testing.expect(pasteInto(&v, &m, "水").changed == .query);
+    try std.testing.expect(pasteInto(&v, &m, "012345678901234567890").rejected == .query);
+    try std.testing.expectEqualStrings("水", m.query.value());
+    try std.testing.expect(v.handle(&m, mouseEvent(1, 0, .left)).action == .redraw);
+    try std.testing.expect(m.query.editor.cursor == 0);
+    try std.testing.expect(v.handle(&m, keyEvent(.right)).action == .redraw and m.query.editor.cursor == 3);
+    try std.testing.expect(v.handle(&m, keyEvent(.left)).action == .redraw);
+    try std.testing.expect(v.handle(&m, keyEvent(.delete)).changed == .query);
+    try std.testing.expectEqualStrings("", m.query.value());
+    try std.testing.expect(v.handle(&m, keyEvent(.enter)).activated == .query);
+    try std.testing.expect(v.handle(&m, keyEvent(.tab)).action == .redraw);
+    try std.testing.expect(v.handle(&m, keyEvent(.enter)).changed == .done and m.done);
+    _ = v.handle(&m, keyEvent(.tab));
+    try std.testing.expect(v.handle(&m, keyEvent(.right)).changed == .group and m.group.index == 1);
+    _ = v.handle(&m, keyEvent(.tab));
+    try std.testing.expect(v.handle(&m, keyEvent(.down)).changed == .menu and m.menu.index == 1);
+    _ = v.handle(&m, keyEvent(.tab));
+    try std.testing.expect(pasteInto(&v, &m, "wo").changed == .other);
+    try std.testing.expect(v.handle(&m, keyEvent(.enter)).activated == .other and m.other.selected() == 1);
+    _ = v.handle(&m, keyEvent(.tab));
+    try std.testing.expect(v.handle(&m, keyEvent(.enter)).activated == .save);
+    _ = v.handle(&m, keyEvent(.tab));
+    try std.testing.expect(v.focused() == .query);
+}
+
+fn keyEvent(code: input.Code) input.Event {
+    return .{ .key = .{ .code = code } };
+}
+fn mouseEvent(x: usize, y: usize, button: input.MouseButton) input.Event {
+    return .{ .mouse = .{ .x = x, .y = y, .kind = .press, .button = button } };
+}
+fn pasteInto(v: *TestUI, model: *TestModel, bytes: Text) TestUI.Result {
+    _ = v.handle(model, .paste_begin);
+    for (bytes) |b| _ = v.handle(model, .{ .paste_byte = b });
+    return v.handle(model, .paste_end);
+}
+
+test "view traps modal shortcuts, clicks and Tab, and restores focus by ID" {
+    const V = TestUI;
+    const expect = std.testing.expect;
+    var grid = try core.Grid.init(std.testing.allocator, 45, 12);
+    defer grid.deinit();
+    var v = V{};
+    var m = struct {}{};
+    const c = grid.canvas();
+    const root = V.column(.{}, &.{
+        V.button(.save, "Save").shortcut('s'), V.button(.done, "Done").disabled(true), V.button(.menu, "More"),
+    });
+    const dialog = V.Dialog{ .title = "Confirm", .body = V.row(.{}, &.{ V.button(.status, "OK"), V.button(.cancel, "Cancel") }) };
+    const back = input.Event{ .key = .{ .code = .tab, .mods = .{ .shift = true } } };
+    const shortcut = input.Event{ .key = .{ .code = .char, .cp = 's', .mods = .{ .alt = true } } };
+    v.draw(&m, c, root);
+    try expect(v.focused() == .save and !v.focus(.done));
+    try expect(v.handle(&m, mouseEvent(0, 1, .left)).activated == null);
+    try expect(v.handle(&m, back).action == .redraw and v.focused() == .menu);
+    v.drawModal(&m, c, root, dialog);
+    try expect(v.modalActive() and v.focused() == .status);
+    try expect(v.handle(&m, shortcut).activated == null);
+    try expect(v.handle(&m, mouseEvent(0, 0, .left)).target == null);
+    try expect(v.handle(&m, back).action == .redraw and v.focused() == .cancel);
+    v.drawModal(&m, c, root, dialog);
+    try expect(v.focused() == .cancel and v.handle(&m, keyEvent(.escape)).cancelled);
+    v.draw(&m, c, root);
+    try expect(!v.modalActive() and v.focused() == .menu);
+    try expect(v.handle(&m, shortcut).activated == .save and v.focused() == .save);
+    v.draw(&m, c, V.button(.menu, "Only"));
+    try expect(v.focused() == .menu);
+}
+
+test "view routes clicks to painted tabs and list rows with nested offsets" {
+    const V = TestUI;
+    const expect = std.testing.expect;
+    var grid = try core.Grid.init(std.testing.allocator, 38, 10);
+    defer grid.deinit();
+    var v = V{};
+    var m = struct { group: widgets.Selection = .{}, menu: widgets.Selection = .{} }{};
+    const labels = &.{ "red", "green", "blue", "white", "black" };
+    const root = V.panel("Choice", &.{ V.tabs(.group, labels), V.list(.menu, labels) });
+    const c = grid.canvas().view(.{ .x = 2, .y = 2, .w = 27, .h = 5 });
+    v.draw(&m, c, root);
+    try expect(v.handle(&m, mouseEvent(10, 3, .left)).changed == .group and m.group.index == 0);
+    try expect(v.handle(&m, mouseEvent(11, 3, .left)).changed == .group and m.group.index == 1);
+    _ = v.handle(&m, keyEvent(.end));
+    v.draw(&m, c, root);
+    try expect(v.handle(&m, mouseEvent(3, 3, .left)).changed == .group and m.group.index == 2);
+    try expect(v.handle(&m, mouseEvent(4, 5, .left)).changed == .menu and m.menu.index == 1);
+    try expect(v.handle(&m, mouseEvent(4, 4, .wheel_down)).changed == .menu and m.menu.index == 4);
+    v.draw(&m, c, root);
+    try expect(v.handle(&m, mouseEvent(3, 4, .left)).changed == .menu and m.menu.index == 3);
+    try expect(v.handle(&m, mouseEvent(27, 4, .left)).changed == null);
+    try expect(v.handle(&m, mouseEvent(28, 4, .left)).target == null);
+}
+
+test "view custom paint inherits theme, captures drag and adapts to stacking" {
+    const V = TestUI;
+    const expect = std.testing.expect;
+    const Probe = struct {
+        calls: usize = 0,
+        fn render(self: *@This(), c: Canvas, t: Theme, active: bool) void {
+            self.calls += 1;
+            c.put(0, 0, if (active) 'X' else '-', .{ .fg = t.accent });
+        }
+    };
+    var grid = try core.Grid.init(std.testing.allocator, 30, 6);
+    defer grid.deinit();
+    var probe = Probe{};
+    var v = V{};
+    var m = struct {}{};
+    var nodes = [_]V.Node{ V.custom(.status, &probe, Probe.render).percent(50), V.button(.save, "Save") };
+    const root = V.row(.{ .stack_below = 25 }, &nodes).themed(.{ .accent = 0x123456 });
+    v.draw(&m, grid.canvas(), root);
+    try expect(probe.calls == 1 and grid.cells[0].cp == 'X' and grid.cells[0].style.fg == 0x123456);
+    const press = v.handle(&m, mouseEvent(14, 2, .left));
+    try expect(press.route(.status).?.local.?.x == 14 and press.route(.save) == null);
+    var drag = mouseEvent(29, 3, .left);
+    drag.mouse.kind = .move;
+    const moved = v.handle(&m, drag);
+    try expect(moved.target == .status and moved.routed.?.local == null and moved.routed.?.clamped.?.x == 14);
+    drag.mouse.kind = .release;
+    _ = v.handle(&m, drag);
+    try expect(v.handle(&m, mouseEvent(15, 2, .left)).activated == .save);
+    v.draw(&m, grid.canvas().view(.{ .w = 24, .h = 6 }), root);
+    try expect(probe.calls == 2 and grid.cells[0].cp == '-');
+    try expect(v.handle(&m, mouseEvent(1, 3, .left)).activated == .save);
+}
+
+test "view validation fails closed on duplicate IDs, unusable bindings, cycles and large trees" {
+    const V = TestUI;
+    const expectError = std.testing.expectError;
+    var grid = try core.Grid.init(std.testing.allocator, 16, 2);
+    defer grid.deinit();
+    const c = grid.canvas();
+    var v = V{};
+    var m = struct {}{};
+    const save_button = V.button(.save, "Save").shortcut('s');
+    v.draw(&m, c, save_button);
+    const before = grid.cells[0];
+    try expectError(error.DuplicateId, v.tryDraw(&m, c, V.column(.{}, &.{ save_button, V.button(.save, "Save") }), null));
+    try std.testing.expect(before.eql(grid.cells[0]) and v.focused() == null);
+    try std.testing.expect(v.handle(&m, keyEvent(.enter)).activated == null);
+    try expectError(error.DuplicateShortcut, v.tryDraw(&m, c, V.row(.{}, &.{ save_button, V.button(.done, "Done").shortcut('s') }), null));
+    try expectError(error.MissingState, v.tryDraw(&m, c, V.field(.query, "Find"), null));
+    var cycle: [1]V.Node = undefined;
+    cycle[0] = V.column(.{}, &cycle);
+    try expectError(error.TooDeep, v.tryDraw(&m, c, cycle[0], null));
+    const wide = [_]V.Node{V.spacer()} ** (max_children + 1);
+    try expectError(error.TooManyChildren, v.tryDraw(&m, c, V.row(.{}, &wide), null));
+    const many = [_]V.Node{V.row(.{}, wide[0..max_children])} ** max_children;
+    try expectError(error.TooManyNodes, v.tryDraw(&m, c, V.column(.{}, &many), null));
+    v.draw(&m, c, save_button);
+    try std.testing.expect(v.last_error == null and v.handle(&m, keyEvent(.enter)).activated == .save);
+}
+
+test "view rejects a paste that loses its owner across frames and maps unsorted sparse tags" {
+    const V = UI(enum(u8) { name = 1, open = 7, save = 3 });
+    var grid = try core.Grid.init(std.testing.allocator, 30, 6);
+    defer grid.deinit();
+    var bytes: [20]u8 = undefined;
+    var m = struct { name: Field }{ .name = Field.init(&bytes) };
+    var v = V{};
+    const c = grid.canvas();
+    const form = V.column(.{}, &.{ V.field(.name, "Name"), V.button(.open, "Open"), V.button(.save, "Save") });
+    v.draw(&m, c, form);
+    _ = v.handle(&m, .paste_begin);
+    _ = v.handle(&m, .{ .paste_byte = 'A' });
+    v.draw(&m, c, V.text("Enlarge"));
+    _ = v.handle(&m, .{ .paste_byte = 'B' });
+    v.draw(&m, c, form);
+    _ = v.handle(&m, .{ .paste_byte = 'C' });
+    try std.testing.expect(v.handle(&m, .paste_end).rejected == .name);
+    try std.testing.expect(m.name.value().len == 0 and !m.name.paste.active);
+    _ = v.handle(&m, .paste_begin);
+    _ = v.handle(&m, .{ .paste_byte = 'X' });
+    v.draw(&m, c, form);
+    try std.testing.expect(v.handle(&m, .paste_end).changed == .name);
+    try std.testing.expectEqualStrings("X", m.name.value());
+    _ = v.handle(&m, keyEvent(.tab));
+    try std.testing.expect(v.focused() == .open);
+}
+
+test "view invalidation blocks stale list submissions until the next draw" {
+    const V = TestUI;
+    var grid = try core.Grid.init(std.testing.allocator, 30, 5);
+    defer grid.deinit();
+    var v = V{};
+    var m = struct { menu: widgets.Selection = .{} }{};
+    const c = grid.canvas();
+    v.draw(&m, c, V.column(.{}, &.{ V.button(.save, "Save").shortcut('s'), V.list(.menu, &.{ "A", "B" }) }));
+    try std.testing.expect(v.focus(.menu));
+    _ = v.handle(&m, keyEvent(.end));
+    try std.testing.expect(m.menu.index == 1);
+    try std.testing.expect(v.invalidate() == .redraw);
+    _ = v.handle(&m, keyEvent(.tab));
+    try std.testing.expect(v.handle(&m, keyEvent(.enter)).activated == null);
+    try std.testing.expect(v.handle(&m, mouseEvent(0, 0, .left)).activated == null);
+    try std.testing.expect(v.handle(&m, .{ .key = .{ .code = .char, .cp = 's', .mods = .{ .alt = true } } }).activated == null);
+    v.draw(&m, c, V.column(.{}, &.{ V.button(.save, "Save"), V.list(.menu, &.{"A"}) }));
+    try std.testing.expect(v.focused() == .menu and m.menu.index == 0);
+    try std.testing.expect(v.handle(&m, keyEvent(.enter)).activated == .menu);
+}
+
+test "mono Tab moves reverse video while unfocused selections stay underlined" {
+    const V = TestUI;
+    const expect = std.testing.expect;
+    var renderer = try @import("renderer.zig").Renderer.init(std.testing.allocator, 16, 8);
+    defer renderer.deinit();
+    renderer.setMode(.mono);
+    const c = renderer.canvas();
+    const labels = &.{ "海", "Bay" };
+    var storage: Picker.Storage(2, 12) = undefined;
+    var bytes: [24]u8 = undefined;
+    var m = TestModel{ .query = Field.init(&bytes), .other = try storage.init(labels) };
+    const root = V.column(.{}, &.{
+        V.button(.save, "Save"),
+        V.checkbox(.done, "Done"),
+        V.tabs(.group, labels),
+        V.list(.menu, labels).fixed(2),
+        V.picker(.other).fixed(3),
+    });
+    var v = V{};
+    var buffer: [1024]u8 = undefined;
+    for ([_]usize{ 0, 1, 2, 3, 5 }) |focus_row| {
+        v.draw(&m, c, root);
+        for (0..8) |y| {
+            const attrs = c.get(0, y).style.attrs;
+            const focused = y == focus_row or (y == 6 and focus_row == 5);
+            try expect(attrs.reverse == focused);
+            try expect(attrs.underline == (!focused and (y == 2 or y == 3 or y == 6)));
+        }
+        var out = std.io.fixedBufferStream(&buffer);
+        _ = try renderer.present(out.writer());
+        const ansi = out.getWritten();
+        try expect(std.mem.indexOf(u8, ansi, ";7m") != null);
+        if (focus_row == 0) try expect(std.mem.indexOf(u8, ansi, ";4m") != null);
+        try expect(std.mem.indexOf(u8, ansi, "38;") == null and std.mem.indexOf(u8, ansi, "48;") == null);
+        _ = v.handle(&m, keyEvent(.tab));
+    }
+    const empty = V.column(.{}, &.{ V.tabs(.group, &.{}), V.list(.menu, &.{}) });
+    v.draw(&m, c, empty);
+    try expect(c.get(0, 0).style.attrs.reverse);
+    _ = v.handle(&m, keyEvent(.tab));
+    v.draw(&m, c, empty);
+    try expect(!c.get(0, 0).style.attrs.reverse and c.get(0, 1).style.attrs.reverse);
+}
+
+test "text area edits without submission, traverses focus and rejects displaced paste" {
+    const V = UI(enum { body, save });
+    const expect = std.testing.expect;
+    var grid = try core.Grid.init(std.testing.allocator, 20, 5);
+    defer grid.deinit();
+    var m = struct { body: TextArea }{ .body = try TextArea.init(std.testing.allocator, "a", 5) };
+    defer m.body.deinit();
+    var v = V{};
+    const root = V.column(.{}, &.{ V.textArea(.body).shortcut('b'), V.button(.save, "Save") });
+    v.draw(&m, grid.canvas(), root);
+    try expect(v.focused() == .body);
+    const newline = v.handle(&m, keyEvent(.enter));
+    try expect(newline.changed == .body and newline.activated == null);
+    try std.testing.expectEqualStrings("a\n", m.body.text());
+    _ = v.handle(&m, .paste_begin);
+    _ = v.handle(&m, .{ .paste_byte = 'x' });
+    _ = v.handle(&m, keyEvent(.tab));
+    try expect(v.focused() == .save);
+    _ = v.handle(&m, .{ .key = .{ .code = .tab, .mods = .{ .shift = true } } });
+    try expect(v.focused() == .body);
+    _ = v.handle(&m, .{ .paste_byte = 'y' });
+    try expect(v.handle(&m, .paste_end).rejected == .body and !m.body.paste.active);
+    try std.testing.expectEqualStrings("a\n", m.body.text());
+    try expect(v.focus(.save));
+    const shortcut = v.handle(&m, .{ .key = .{ .code = .char, .cp = 'b', .mods = .{ .alt = true } } });
+    try expect(shortcut.activated == null and v.focused() == .body);
+    _ = v.handle(&m, .paste_begin);
+    for ("b\rc") |b| try expect(v.handle(&m, .{ .paste_byte = b }).action == .ignore);
+    v.draw(&m, grid.canvas(), root);
+    try std.testing.expectEqualStrings("a\n", m.body.text());
+    try expect(v.handle(&m, .paste_end).changed == .body);
+    try expect(v.handle(&m, keyEvent(.enter)).rejected == .body);
+    try std.testing.expectEqualStrings("a\nb\nc", m.body.text());
+    const move = v.handle(&m, keyEvent(.left));
+    try expect(move.action == .redraw and move.changed == null and m.body.state().column == 0);
+}
+
+test "text area uses absolute coordinates and captures selection outside the panel" {
+    const V = UI(enum { body, save });
+    const expect = std.testing.expect;
+    var grid = try core.Grid.init(std.testing.allocator, 30, 10);
+    defer grid.deinit();
+    var body = try TextArea.init(std.testing.allocator, "abc\ndef", 20);
+    defer body.deinit();
+    var m = struct { body: *TextArea }{ .body = &body };
+    var v = V{};
+    const c = grid.canvas().view(.{ .x = 4, .y = 2, .w = 16, .h = 6 });
+    v.draw(&m, c, V.panel("Draft", &.{ V.button(.save, "Save"), V.textArea(.body) }));
+    try expect(v.focused() == .save);
+    _ = v.handle(&m, mouseEvent(6, 5, .left));
+    try expect(v.focused() == .body and body.state().row == 1 and body.state().column == 1);
+    var drag = mouseEvent(0, 4, .left);
+    drag.mouse.kind = .move;
+    try expect(v.handle(&m, drag).target == .body);
+    const range = body.state().selection;
+    try std.testing.expectEqualStrings("abc\nd", body.text()[range.start..range.end]);
+    drag.mouse.kind = .release;
+    try expect(v.handle(&m, drag).target == .body and v.captured_id == null);
+}

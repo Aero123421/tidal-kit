@@ -13,7 +13,7 @@ encode = lambda b: b64encode(b).decode("ascii")
 
 def render():
     template = (here / "studio.html").read_text(encoding="utf-8")
-    code = (here / "studio.js").read_text(encoding="utf-8")
+    code = "\n".join((here / name).read_text(encoding="utf-8") for name in ("language.js", "studio.js"))
     version = json.loads((root / "bindings/js/package.json").read_bytes())["version"]
     notice = "\n\n".join((root / path).read_text(encoding="utf-8") for path in
                          ("LICENSE", "NOTICE", "src/fonts/LICENSE-Inter.txt"))

@@ -1,45 +1,129 @@
-# Go バインディング
+# Go で Tidal Kit 2.0.0 を使う
 
-Go 1.20 以上の cgo で、同梱の Tidal Kit C ABI を直接呼び出します。Go 側の依存は標準ライブラリだけです。対象は Linux と macOS で、対応するアーキテクチャの C コンパイラと共有ライブラリが必要です。Windows、Wasm、CGO_ENABLED=0 のビルドには対応していません。
+Go 1.20 以上の cgo で、同梱の Tidal Kit C ABI を直接呼び出します。Go 側の依存は標準ライブラリだけです。対象は Linux と macOS で、対応するアーキテクチャの C コンパイラと同じ版のネイティブライブラリが必要です。Windows、Wasm、CGO_ENABLED=0 のビルドには対応していません。
 
-## ビルドと確認
+2.0.0 は公開前の候補版です。フル SDK の ZIP には Linux x86-64、Linux ARM64、macOS ARM64 用の静的・共有ライブラリがあります。Linux ARM64 は [QEMU で一部を確認](ARM64.md)し、macOS ARM64 はクロスビルドしたプレビュー版です。Go 単体の配布パッケージとフル SDK では Zig のインストールは不要です。ソースから静的ライブラリを作る場合は、ルートで Zig 0.14.1 を使って `zig build native-static -Doptimize=ReleaseSafe` を実行します。
 
-プロジェクトのルートで実行します。同梱のヘッダーと共有ライブラリを同じ版に揃えてください。1.2.0 で追加した `tidal_snapshot` を含む ABI 1 の共有ライブラリが必要です。バインディングはプロジェクト内の include と zig-out/lib を相対パスで参照し、Linux amd64、Linux arm64、macOS arm64 では次に同梱の dist 配下を探します。
+## 新しいアプリを作る
 
-ZIP を展開しただけの Linux x86-64 では、Zig を使わずに次のコマンドで検証できます。Linux arm64 では `linux-arm64` に置き換えます。macOS arm64 用の指定は `DYLD_LIBRARY_PATH` と `macos-arm64` です。macOS での実行は未確認です。
-
-```sh
-export LD_LIBRARY_PATH="$PWD/dist/linux-x64/lib"
-cd bindings/go
-CGO_ENABLED=1 GOTOOLCHAIN=local GOPROXY=off go test -count=1 ./...
-```
-
-ソースからビルドする場合は次の手順を使います。
+Python 3.9 以上を使い、SDK のルートで実行します。作成先にはまだ存在しないディレクトリを指定します。
 
 ```sh
-zig build native -Doptimize=ReleaseSafe
-cd bindings/go
 export CGO_ENABLED=1
-export GOTOOLCHAIN=local
-export GOPROXY=off
-case "$(uname -s)" in
-  Linux) export LD_LIBRARY_PATH="$(cd ../../zig-out/lib && pwd)" ;;
-  Darwin) export DYLD_LIBRARY_PATH="$(cd ../../zig-out/lib && pwd)" ;;
-esac
+python3 tools/doctor.py go --template jobs
+python3 tools/new.py go go-jobs --template jobs
+cd go-jobs
 go test ./...
-go run ./cmd/demo
+go run . --snapshot
 ```
 
-共有ライブラリだけを差し替えた場合は Go のビルドキャッシュを考慮して `go test -a -count=1 ./...` で再確認します。ライブラリ探索の環境変数は開発シェル内でのみ、信頼できるディレクトリに設定してください。デモは現在の端末の左上に 48×9 セルの画面を 1 フレーム描画します。標準出力のリダイレクトで ANSI バイト列を保存できます。
+生成したアプリは常に Tidal を静的リンクするため、ビルドタグは不要です。対話操作を試すには `go run .` を実行します。`main.go` と `main_test.go` を編集し、対象環境のライブラリを含む `sdk/` も一緒に保存してください。生成後はフル SDK から切り離してビルドできます。生成先で `go mod vendor`、`go test -mod=vendor ./...` も使えます。`sdk/bindings/go/` 内のヘッダーと静的ライブラリもモジュールと一緒にコピーされます。
 
-既存アプリへの組み込みでは、アプリ側の go.mod のローカル依存に次の 2 行を追加し、replace のパスを調整します。
+`go build .` が `error obtaining VCS status` で止まったら、作成先で `git status` が動くか確認してください。親の Git 情報を読み取れない展開先では、リビジョン情報を省いて `go build -buildvcs=false .` でローカルビルドできます。
+
+| テンプレート | 操作 |
+| --- | --- |
+| [counter](../bindings/go/cmd/counter/main.go)（既定） | Enter またはクリックで加算します。端末なしでの確認には生成されたテストを使います。 |
+| [projects](../bindings/go/cmd/projects/main.go) | 検索と Markdown のプレビューを組み合わせ、Enter で元の項目名を出力します。 |
+| [jobs](../bindings/go/cmd/jobs/main.go) | 10 万件のうち表示中の行だけを描きます。`--tsv` でヘッダーのない ID・名前・状態の 3 列を標準入力から読み、Enter で ID を出力します。 |
+| [compose](../bindings/go/cmd/compose/main.go) | Enter で改行し、Ctrl+S で本文を標準出力に書き出します。 |
+
+`counter` 以外の 3 種類は `--snapshot` に対応します。Jobs と Compose は制御端末を使うので、対話中でも標準出力をファイルに保存できます。
+
+## フル SDK のサンプルを試す
+
+フル SDK の `bindings/go` を直接使う場合は共有リンクが既定です。静的リンクには `-tags tidal_static` を付けます。SDK のルートから実行します。
+
+```sh
+cd bindings/go
+CGO_ENABLED=1 go run -tags tidal_static ./cmd/projects
+CGO_ENABLED=1 go test -tags tidal_static ./...
+```
+
+[Projects](../bindings/go/cmd/projects/main.go) は `NewPicker` と `Markdown`、`Columns` と `Rows` を組み合わせます。`HighContrastDark()` と `HighContrastLight()` も選べます。端末なしで試すには `./cmd/projects` の後に `--snapshot` を付けます。
+
+[別モジュールから利用](INSTALL-NATIVE.md) · [画面部品の API](GO-COMPONENTS.md) · [NewTestScreen で時刻・入力・表示を検査](TEST-SCREEN.md)
+
+## 既存アプリに追加する
+
+アプリの `go.mod` があるディレクトリで、[配布形式](INSTALL-NATIVE.md#choose-a-package)に応じて次のいずれかの方法で `third_party/tidal` を新規に作成します。
+
+**Go 単体のパッケージを使う場合**は Python もフル SDK も不要です。Linux x86-64 では、アーカイブと信頼できるチェックサムのファイルを `go.mod` と同じ場所に置きます。
+
+```sh
+file=tidal-kit-go-2.0.0-linux-x64.tar.gz
+sha256sum -c "$file.sha256" &&
+  mkdir -p third_party &&
+  mkdir third_party/tidal &&
+  tar -xzf "$file" --strip-components=1 -C third_party/tidal
+```
+
+Linux ARM64 と macOS ARM64 では、ファイル名の `linux-x64` をそれぞれ `linux-arm64` と `macos-arm64` に置き換えます。macOS での検証には `shasum -a 256 -c "$file.sha256"` を使います。
+
+**フル SDK から生成する場合**は、アプリと同じ親ディレクトリに `tidal-kit` を置き、Python 3.9 以上で実行します。
+
+```sh
+mkdir -p third_party
+python3 ../tidal-kit/tools/new.py go third_party/tidal --library
+```
+
+どちらの場合もアプリの `go.mod` に次の 2 行を追加します。
 
 ```go
-require tidal.local/kit v0.0.0
-replace tidal.local/kit => ../tidal-kit/bindings/go
+require github.com/Aero123421/tidal-kit/bindings/go/v2 v2.0.0
+replace github.com/Aero123421/tidal-kit/bindings/go/v2 => ./third_party/tidal
 ```
 
-## 使用例
+import にも `/v2` を付けます。次節の例を新規モジュールに置く場合は `go run .` で起動できます。単体パッケージと `--library` で生成したモジュールは常に静的リンクです。`go test ./...` と `go build ./...` をそのまま使えます。`-tags tidal_static` を付けても動作します。
+
+`link.go` には `libtidal_static.a` のダイジェストが含まれます。`tidal.h` を含むパッケージ全体を一緒に更新してください。vendor を使う場合は import の追加後と更新のたびに `go mod vendor` を実行します。これらのファイルもコピーされます。バイナリの配布時は `LICENSE` と `NOTICE` を添付してください。
+
+フル SDK を直接参照する場合は `replace` の右辺を `../tidal-kit/bindings/go` に変更します。この構成では静的リンクに `-tags tidal_static` が必要です。Go パッケージだけをコピーした場合や vendor を使う場合は [cgo にヘッダーとライブラリのパスを指定](INSTALL-NATIVE.md#go-vendoring-with-a-sibling-sdk)します。
+
+## 候補を選ぶ
+
+次の例を別モジュールの `main.go` に置きます。入力で絞り込み、上下キーで移動し、Enter で確定します。
+
+```go
+package main
+
+import (
+    "fmt"
+    "log"
+    "github.com/Aero123421/tidal-kit/bindings/go/v2"
+)
+
+func main() {
+    labels := []string{"開発", "検証", "本番"}
+    i, ok, err := tidal.Pick(labels)
+    if err != nil {
+        log.Fatal(err)
+    }
+    if ok {
+        fmt.Println(labels[i])
+    }
+}
+```
+
+`ok` が真なら `i` は元のスライスの 0 始まりの位置です。Esc、Ctrl+C、入力終了では `ok=false`、`err=nil` です。1〜16,384 件、各項目の区切り 1 バイトを含めて合計 1 MiB までの UTF-8 を渡します。項目内の NUL は使えません。`Pick` と `PickWithOptions` の検索語は 4,096 バイトまでで、貼り付け時は末尾の改行を 1 つ取り除きます。画面に埋め込む `NewPicker` は検索語が 1,024 バイトまでで、改行を含む貼り付けを拒否します。
+
+## 対話アプリを書く
+
+[カウンター](../bindings/go/cmd/counter/main.go) のように `tidal.App` を実装し、`tidal.Run(&model, tidal.Options{})` を呼びます。
+
+- `Event(tidal.Event) tidal.Action` で状態を更新して `tidal.Ignore`、`tidal.Redraw`、`tidal.Quit` を返します。クリックも使う場合は `tidal.Options{Mouse: true}` を渡します。
+- `Draw(*tidal.Surface) error` では `Size()` に合わせて 1 画面を描きます。`Resize`、`Present`、`Close` はランタイムが担当します。テストでは `tidal.New(40, 8)` の画面を `Draw` に渡し、`Snapshot()` で確認できます。
+- `tidal.Options{TickInterval: 100 * time.Millisecond}` を使う場合は `Tick() tidal.Action` を実装します。初回描画の直前と、フォーカス中の指定間隔ごとに呼ばれます。遅れた回はまとめて 1 回です。0 で無効、正の値はミリ秒単位で切り上げ、上限は `math.MaxUint32` ミリ秒です。
+
+既定の `Run` と `Pick` は対話端末の標準入出力を占有します。Linux と macOS のパイプには [choose](../bindings/go/cmd/choose/main.go) のように `PickWithOptions` と `TerminalOptions{ControllingTTY: true, InlineRows: 6}` を使います。インライン表示でマウスは使えません。非空の `NO_COLOR` で単色になります。Ctrl+C はランタイムが受け取ります。通常終了・エラー・同じ goroutine の panic で端末の復元を試みます。シグナルハンドラーは変更しません。`os.Exit` や `log.Fatal` は defer を実行しないため、コールバック内ではエラーを返し、`Run` の後に終了処理をしてください。
+
+### バックグラウンド処理と画面部品
+
+- [ファイルの SHA-256 を計算する例](../bindings/go/cmd/worker/main.go) では、ワーカーが進捗を送った後に `Options.Wake` のチャネルへ通知します。通知がまとめられることがあるため、`Wake() tidal.Action` で届いているデータをまとめて読み、画面を更新します。画面の操作は `RunContext` を呼ぶ goroutine が担当します。フォーカスがなくても通知は届きます。コンテキストのキャンセルで入力待ちを解除できます。実行中のコールバック、画面への書き込み、ファイルの読み取りは完了を待ちます。
+- [コマンドパレットと差分表示](../bindings/go/README.md#choose-a-command-and-review-a-patch) では `CommandChosen` のときだけコマンドを実行します。`CommandDisabled` でも元の添字が返ります。`DiffView.SetSplit(true)` で左右分割を指定しても、表示幅が 72 列未満になると 1 列に戻ります。描画後の `Info()` で現在の表示方式を確認できます。
+- [画面部品のガイド](GO-COMPONENTS.md) では複数行の編集、仮想リスト、TSV の入力形式も扱います。
+
+## 描画だけを組み込む
 
 ```go
 package main
@@ -48,7 +132,7 @@ import (
     "io"
     "os"
 
-    tidal "tidal.local/kit"
+    tidal "github.com/Aero123421/tidal-kit/bindings/go/v2"
 )
 
 func draw(out io.Writer) error {
@@ -86,18 +170,34 @@ func inspectAndPresent(ui *tidal.Surface, out io.Writer) (string, error) {
 - `Render()` は Go 所有のバイト列にコピーしてからロックを解放します。変更なしでは nil を返します。出力を破棄したら `Invalidate()` を呼びます。`Present(w)` は書き込みエラーや短い書き込みで次回の全画面描画を要求します。外側のバッファの Flush に失敗した場合は手動で Invalidate します。
 - メソッド単位で直列化します。1 フレームの作成から出力までは一つの goroutine が担当してください。複数の goroutine が同時に Present を呼んだ場合、出力先の書き込み順序まで保証しません。
 - `TextN` の幅は列数、`Line` の座標は 1 セルを横 2 × 縦 4 点に分割した位置です。`Progress` の値は 0〜1 です。`Batch` は Fill、Text、Line、Progress をまとめて送信します。1 回あたり 16,384 命令、UTF-8 は合計 1 MiB までで、コア側にも処理量の上限があります。
-- 入力のデコードには `var p tidal.Parser` を作り、読み取ったバイト列を `p.Feed(data, emit)` に渡します。単独の Esc を確定するには 35 ms 程度の無入力後に `p.Timeout(emit)` を呼びます。emit は `func(tidal.Event)` です。PasteByte のデータはキー操作として実行せず、上限付きバッファに集めます。端末の raw モード、マウス報告、ペースト報告の有効化、復帰はホスト側で管理してください。
+- 入力のデコードには `var p tidal.Parser` を作り、読み取ったバイト列を `p.Feed(data, emit)` に渡します。単独の Esc を確定するには 35 ms 程度の無入力後に `p.Timeout(emit)` を呼びます。emit は `func(tidal.Event)` です。PasteByte のデータはキー操作として実行せず、上限付きバッファに集めます。`Parser` 単体を使う場合は、端末の raw モード、マウス報告、ペースト報告の有効化、復帰をホスト側で管理します。
 
 [実行例](../bindings/go/cmd/demo/main.go) と [テスト](../bindings/go/tidal_test.go) を同梱しています。
 
-## 確認した範囲
+## 共有ライブラリでのビルドと確認
 
-Linux x86-64、Go 1.23.12、gcc でテスト 7 件、Go の競合検出、cgo ポインタ検査、go vet を通過しています。別のローカル Go モジュールからの import とデモの実行も確認しました。macOS は Go バインディングの実行未確認です。Go の競合検出はネイティブライブラリ内部の競合を検出するものではありません。
+共有リンクにはフル SDK の `bindings/go` を使い、`-tags tidal_static` を外します。フル SDK の Linux x86-64 版では、ルートから次のように実行します。Linux ARM64 では `linux-arm64` に、macOS ARM64 では `DYLD_LIBRARY_PATH` と `macos-arm64` に置き換えます。
+
+```sh
+export LD_LIBRARY_PATH="$PWD/dist/linux-x64/lib"
+cd bindings/go
+export CGO_ENABLED=1 GOTOOLCHAIN=local GOPROXY=off
+go test -count=1 ./...
+go run ./cmd/counter
+go run ./cmd/pick
+```
+
+ソースからのビルドでは、最初にルートで `zig build native -Doptimize=ReleaseSafe` を実行し、上の `dist/linux-x64/lib` を `zig-out/lib` に変更します。探索パスには開発用シェルで信頼できるディレクトリだけを指定します。ABI 番号が同じでも旧版のライブラリでは新しい関数が不足するため、ヘッダーとライブラリはバインディングと同じ版を使用します。
+
+以下は同じシェルで `bindings/go` から実行する追加の検査です。競合検出は Go 側が対象です。
 
 ```sh
 go vet ./...
 go test -race ./...
-GOEXPERIMENT=cgocheck2 go test ./...
+# Go 1.21 以降
+GOEXPERIMENT=cgocheck2 go test -count=1 ./...
+# Go 1.20 では上の行の代わりにこちらを使用
+GODEBUG=cgocheck=2 go test -count=1 ./...
 go test -bench=BenchmarkParser -benchmem
 ```
 

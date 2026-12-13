@@ -1,0 +1,115 @@
+# tidal-kit-solid
+
+[English](README.md) · 日本語
+
+**2.0.0 は未公開のリリース候補です。** この版は手元の配布ファイルから導入してください。
+
+Solid の signal と effect で Tidal Kit の端末画面を更新する小さなアダプターです。Node.js 20 以上の ESM 用です。画面は Tidal Kit の `box`、`row`、`button` などを組み合わせて返します。JSX コンパイラーや DOM は不要です。Solid JSX の独自レンダラーは含みません。
+
+## 動かす
+
+配布アーカイブ 2 個を同じディレクトリに置いた場合は、アプリ側で次のように導入できます。peer 依存は `tidal-kit@^2.0.0` と `solid-js@~1.9.0` です。Solid 1.9.20 で確認しました。
+
+```sh
+npm install --ignore-scripts ./tidal-kit-2.0.0.tgz ./tidal-kit-solid-2.0.0.tgz solid-js@1.9.20
+node node_modules/tidal-kit-solid/demo.mjs
+```
+
+デモでは左右キーでレベルを変え、p で停止・再生します。Tab でボタンを選択し Enter で実行できます。マウスクリックにも対応します。q または Ctrl+C で終了します。最小サイズは 44 列 × 16 行です。`REDUCE_MOTION=1` で一時停止した状態から始まります。
+
+## カウンター
+
+`counter.mjs` に保存し、端末で `node counter.mjs` を実行します。
+
+```js
+import { render, createSignal, box, button, text } from "tidal-kit-solid";
+
+await render(({ onInput, stop, size }) => {
+  const [count, set] = createSignal(0);
+  onInput(e => {
+    if (e.type === "key" && e.text === "q") stop();
+  });
+  return () => box({ paddingX: 1 },
+    text(`幅 ${size().width} / 回数 ${count()}`),
+    button("増やす", { id: "add", onActivate: () => set(n => n + 1) }),
+  );
+}, { mouse: true });
+```
+
+`render(setup, options)` は Tidal Kit の `runApp` を使い、終了時に Solid のルートを破棄します。`setup` は初回に一度呼ばれます。購読やタイマーはここで作り、`onCleanup` で解除してください。返す関数は同期的にツリーを組み立てます。描画時に読み取った signal が変わると、次のフレームでツリーを再構築します。次の描画までに重なった更新は一度に処理します。
+
+**Node の実行環境では signal、effect、memo はこのパッケージからインポートしてください。** 通常の `solid-js` エントリは Node で SSR 用に解決されます。このアダプターは `solid-js/dist/solid.js` のリアクティブな実装を共有し、`createSignal`、`createMemo`、`createEffect`、`onCleanup`、`onMount`、`batch`、`untrack` を再エクスポートします。
+
+| setup の引数 | 用途 |
+| --- | --- |
+| `size()` | 端末の列数と行数を `width`、`height` で取得 |
+| `frame()` | 経過秒数 `time`、前回との差 `delta`、フォーカス状態 `focused` を取得 |
+| `onInput(fn)` | フォーカス中のコントロールが処理しなかった入力を同期処理。戻り値で購読を解除 |
+| `focus` | コントロールのフォーカス管理。ボタンとモーダルには一意の `id` を指定 |
+| `redraw()` | `Viewport` など signal 以外の状態を変更したときに再描画を要求 |
+| `stop()` | セッションを終了 |
+
+既定の `fps` は 0 で、定期描画は行いません。時間で変化する画面には `{ fps: 24, focus: true }` を指定し、描画関数内で `frame().time` を読み取れます。デモは別の例として、effect で再生中だけ動くタイマーを作成し、停止時と終了時に解除します。
+
+端末を使う `render` には `signal: controller.signal` を渡せます。`AbortController` の abort で終了を要求し、終了処理が完了するまで render を await します。開始時にすでに中止されていればマウントしません。貼り付け終了通知が欠けたときに、500 ms 以上入力が途切れた後の単独の Ctrl+C で終了するには `interruptPaste: true` を指定します。既定は false です。
+
+## 自作のビューと画像付きセッション
+
+`view(painter, options)` は、同期関数 `(ui, bounds) => void` または `draw(ui, bounds)` を持つオブジェクトをツリーに配置します。次の例は 100 列以上でプレビューを併記し、Ctrl+C で終了します。
+
+```js
+import { ImageDeck } from "tidal-kit/attachments";
+import { SessionView } from "tidal-kit/session";
+import { column, render, text, view } from "tidal-kit-solid";
+
+const deck = await ImageDeck.create({ mode: "auto" });
+try {
+  deck.putRGB("1", 2, 1, Uint8Array.of(20, 100, 150, 30, 200, 180));
+  await render(() => {
+    const session = new SessionView(undefined, { deck });
+    session.transcript.push({ text: "Preview ready", image: 1 });
+    return () => column({}, text("Review"), view(session, { id: "log" }));
+  }, { mouse: true, overlay: deck });
+} finally {
+  await deck.destroy();
+}
+```
+
+- `handle(event)` を持つ painter は既定でフォーカス対象になり、一意の id が必要です。関数の場合は focusable と id を指定して onEvent で入力を受け取れます。onEvent が true を返すと handle や onActivate は呼びません。
+- `bounds` の x・y は絶対セル座標です。width・height、focused・disabled、theme・style も取得できます。描画前に区画を消去します。ui は実画面のため、maxWidth などで自分の範囲に収めてください。描画内で読む signal も追跡します。外部データを直接書き換えた場合は setup で受け取った redraw で描画を予約します。
+- 完全に隠れた部品は Tab やクリックの対象から外れます。無効な部品は背面へのクリックも遮ります。コントロールがある画面で追跡対象が変わると、次の描画までの入力を消費します。モーダルの開閉直後に続けて届いた Enter が別のボタンを実行することを防ぎます。
+
+## 端末を使わずに描画する
+
+```js
+import { Tidal } from "tidal-kit";
+import { mount, createSignal, text } from "tidal-kit-solid";
+
+const ui = await Tidal.create(40, 6);
+const [value, set] = createSignal("A");
+let root;
+try {
+  root = mount(ui, () => () => text(value()));
+  const first = ui.render();
+  set("B");
+  root.draw();
+  const diff = ui.render();
+  console.log(first.length, diff.length);
+} finally {
+  root?.dispose();
+  ui.destroy();
+}
+```
+
+`mount(ui, setup, controls?)` は初回の描画まで行います。以降の描画は `root.draw(frame?)`、入力は `root.dispatch(event)` で駆動します。`controls.redraw` は次の描画を予約するコールバックです。`root.dispose()` は Solid の購読を解除します。Wasm の解放は呼び出し側で行ってください。
+
+## リポジトリから検証する
+
+`bindings/js/tidal.wasm` がある状態で、`bindings/solid` から実行します。
+
+```sh
+npm ci --ignore-scripts
+npm test
+npm run check
+npm run demo
+```

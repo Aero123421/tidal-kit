@@ -1,0 +1,385 @@
+//! Search a stable, borrowed list. The host decides what a choice means.
+//! Only filtering scans the labels. Navigation and painting use match indices.
+const std = @import("std");
+const core = @import("core.zig");
+const input = @import("input.zig");
+const Query = @import("casefold.zig").Query;
+const widgets = @import("widgets.zig");
+const Paste = @import("interaction.zig").Paste;
+
+pub const Picker = struct {
+    labels: []const []const u8,
+    matches: []usize,
+    count: usize = 0,
+    selection: widgets.Selection = .{},
+    editor: widgets.Editor,
+    paste: Paste,
+    area: core.Rect = .{},
+    rows: usize = 0,
+    /// Keep the original query and selection visible. Enter cannot confirm
+    /// a stale selection after a failed edit.
+    rejected: bool = false,
+    line_paste: bool = false,
+
+    pub const Result = union(enum) {
+        ignored,
+        changed,
+        rejected,
+        cancelled,
+        /// Index in the original list, even after filtering.
+        chosen: usize,
+    };
+
+    /// Convenience storage. Keep it in place while the picker is in use.
+    pub fn Storage(comptime items: usize, comptime query_bytes: usize) type {
+        return struct {
+            indices: [items]usize = undefined,
+            scratch: [query_bytes * 2]u8 = undefined,
+
+            pub fn init(self: *@This(), labels: []const []const u8) !Picker {
+                return Picker.init(labels, &self.indices, &self.scratch);
+            }
+        };
+    }
+
+    /// Keep labels immutable and all three buffers alive and disjoint.
+    /// Provide one index per item and two bytes per byte of query capacity
+    /// (one half for the editor and one half for atomic bracketed paste).
+    pub fn init(labels: []const []const u8, indices: []usize, scratch: []u8) !Picker {
+        const n = scratch.len / 2;
+        if (indices.len < labels.len or n == 0) return error.InsufficientStorage;
+        var self = Picker{
+            .labels = labels,
+            .matches = indices[0..labels.len],
+            .editor = widgets.Editor.init(scratch[0..n]),
+            .paste = .{ .storage = scratch[n..][0..n] },
+        };
+        self.filter();
+        return self;
+    }
+
+    /// Use just the query editor, paste handling and navigation. After
+    /// initialization, reset and every query edit, the host fills matches
+    /// and sets count before the next event. The host draws its own rows.
+    pub fn initCustom(indices: []usize, scratch: []u8) !Picker {
+        var self = try init(&.{}, indices, scratch);
+        self.matches = indices;
+        return self;
+    }
+
+    /// A prompt accepts a complete copied line of up to 4096 UTF-8 bytes,
+    /// with room for an optional CRLF in the paste buffer.
+    pub const LineBuffer = [4096 * 2 + 2]u8;
+
+    pub fn initLinePrompt(labels: []const []const u8, indices: []usize, scratch: *LineBuffer) !Picker {
+        var self = try init(labels, indices, scratch[0 .. 4096 * 2]);
+        self.paste.storage = scratch[4096..];
+        self.line_paste = true;
+        return self;
+    }
+
+    pub fn reset(self: *Picker) void {
+        self.editor.clear();
+        self.paste = .{ .storage = self.paste.storage };
+        self.filter();
+    }
+
+    pub fn query(self: *const Picker) []const u8 {
+        return self.editor.text();
+    }
+
+    pub fn selected(self: *const Picker) ?usize {
+        return if (self.count == 0) null else self.matches[self.selection.index];
+    }
+
+    fn filter(self: *Picker) void {
+        self.rejected = false;
+        self.selection = .{};
+        self.area = .{};
+        self.count = 0;
+        const q = Query.init(self.query());
+        for (self.labels, 0..) |label, i| {
+            if (q.indexOf(label) == null) continue;
+            self.matches[self.count] = i;
+            self.count += 1;
+        }
+    }
+
+    fn move(self: *Picker, delta: isize) Result {
+        self.rejected = false;
+        self.selection.move(delta, self.count);
+        return .changed;
+    }
+
+    fn insert(self: *Picker, bytes: []const u8) Result {
+        if (bytes.len == 0) return .ignored;
+        if (!self.editor.insert(bytes)) return .rejected;
+        self.filter();
+        return .changed;
+    }
+
+    /// Pass terminal coordinates. A click selects a painted row, Enter accepts.
+    pub fn handle(self: *Picker, ev: input.Event) Result {
+        const result = self.process(ev);
+        if (result == .rejected) self.rejected = true;
+        return result;
+    }
+
+    fn process(self: *Picker, ev: input.Event) Result {
+        switch (self.paste.feed(ev)) {
+            .complete => |bytes| {
+                var end = bytes.len;
+                if (self.line_paste and end > 0) {
+                    if (std.mem.endsWith(u8, bytes, "\r\n")) {
+                        end -= 2;
+                    } else if (bytes[end - 1] == '\n' or bytes[end - 1] == '\r') {
+                        end -= 1;
+                    }
+                    if (end == 0) return .rejected;
+                }
+                return self.insert(bytes[0..end]);
+            },
+            .pending => return .ignored,
+            .rejected => return .rejected,
+            .other => {},
+        }
+        if (ev == .mouse) {
+            const m = ev.mouse;
+            const a = self.area;
+            if (m.kind != .press or m.x < a.x or m.y < a.y or m.x - a.x >= a.w or m.y - a.y >= a.h) return .ignored;
+            switch (m.button) {
+                .wheel_up => return self.move(-3),
+                .wheel_down => return self.move(3),
+                .left => {
+                    const i = self.selection.first + (m.y - a.y);
+                    if (i >= self.count) return .ignored;
+                    self.rejected = false;
+                    self.selection.index = i;
+                    return .changed;
+                },
+                else => return .ignored,
+            }
+        }
+        if (ev != .key or ev.key.mods.alt) return .ignored;
+        const k = ev.key;
+        if (!k.mods.ctrl) switch (k.code) {
+            .escape => return .cancelled,
+            .enter => {
+                if (self.rejected or self.paste.active) return .rejected;
+                return .{ .chosen = self.selected() orelse return .ignored };
+            },
+            .up => return self.move(-1),
+            .down => return self.move(1),
+            .page_up => return self.move(-@as(isize, @intCast(@max(1, self.rows)))),
+            .page_down => return self.move(@intCast(@max(1, self.rows))),
+            .char => {
+                var buf: [4]u8 = undefined;
+                if (k.cp > 0x10ffff) return .rejected;
+                const n = std.unicode.utf8Encode(k.cp, &buf) catch return .rejected;
+                return self.insert(buf[0..n]);
+            },
+            else => {},
+        };
+        const before = self.query().len;
+        if (!self.editor.handle(k)) return .ignored;
+        if (self.query().len != before or k.isCtrl('u')) self.filter();
+        return .changed;
+    }
+
+    pub fn draw(self: *Picker, c: core.Canvas, theme: widgets.Theme) void {
+        self.drawFocused(c, theme, true);
+    }
+
+    /// Share the picker with other focusable controls. Keep the selection
+    /// visible when another control owns the keyboard.
+    pub fn drawFocused(self: *Picker, c: core.Canvas, theme: widgets.Theme, focused: bool) void {
+        c.clear(theme.normal());
+        if (self.rejected) {
+            const warning = c.view(.{ .w = c.w, .h = 1 });
+            const text: []const u8 = if (c.w >= 32) "! Input rejected   Edit or move" else if (c.w >= 16) "! Edit or move" else "! Retry";
+            widgets.label(warning, text, .left, .{ .fg = theme.accent, .bg = theme.bg, .attrs = .{ .bold = true } });
+        } else widgets.field(c, &self.editor, "Filter", focused, theme);
+        const list = c.view(.{ .y = 1, .w = c.w, .h = c.h -| 1 });
+        const scroll = list.w >= 3 and self.count > list.h;
+        const width = list.w - @as(usize, @intFromBool(scroll));
+        self.area = .{ .x = list.ox, .y = list.oy, .w = width, .h = list.h };
+        self.rows = list.h;
+        self.selection.fit(self.count, list.h);
+        if (list.h == 0 or width == 0) return;
+        if (self.count == 0) {
+            widgets.label(list, "No matches", .left, .{ .fg = theme.muted, .bg = theme.bg });
+            return;
+        }
+        const first = self.selection.first;
+        const pad: usize = if (width >= 4) 2 else 0;
+        for (self.matches[first..][0..@min(self.count - first, list.h)], 0..) |index, y| {
+            if (index >= self.labels.len) continue;
+            const row = list.view(.{ .y = y, .w = width, .h = 1 });
+            const active = first + y == self.selection.index;
+            const style = if (active) theme.selectionStyle(focused) else theme.normal();
+            if (active) {
+                row.clear(style);
+                if (pad > 0) row.put(0, 0, '>', style);
+            }
+            widgets.label(row.view(.{ .x = pad, .w = width - pad, .h = 1 }), self.labels[index], .left, style);
+        }
+        if (scroll) widgets.scrollbar(list, self.count, first, theme);
+    }
+};
+
+test "picker maps duplicate labels, keeps paste atomic, rejects stale hit regions" {
+    const t = std.testing;
+    var indices: [4]usize = undefined;
+    var scratch: [12]u8 = undefined;
+    const names = [_][]const u8{ "a", "波 Build", "c", "波 Build" };
+    try t.expectError(error.InsufficientStorage, Picker.init(&names, indices[0..2], &scratch));
+    var p = try Picker.init(&names, &indices, &scratch);
+    var grid = try core.Grid.init(t.allocator, 18, 6);
+    defer grid.deinit();
+    const area = grid.canvas().view(.{ .x = 2, .y = 1, .h = 4, .w = 12 });
+    p.draw(area, .{});
+    const click = input.Event{ .mouse = .{ .x = 3, .y = 3, .button = .left, .kind = .press } };
+    try t.expect(p.handle(click) == .changed and p.selected() == 1);
+    _ = p.handle(.paste_begin);
+    for ("波 b") |b| _ = p.handle(.{ .paste_byte = b });
+    try t.expect(p.handle(.paste_end) == .changed and p.count == 2);
+    try t.expect(p.handle(click) == .ignored and p.selected() == 1);
+    p.draw(area, .{});
+    _ = p.handle(click);
+    try t.expectEqual(3, p.handle(.{ .key = .{ .code = .enter } }).chosen);
+    _ = p.handle(.paste_begin);
+    try t.expect(p.handle(.paste_end) == .ignored);
+    try t.expectEqualStrings("波 b", p.query());
+    try t.expectEqual(3, p.selected().?);
+    for ([_][]const u8{ "1234567", "xx", "\r", "\xff" }) |bad| {
+        _ = p.handle(.paste_begin);
+        for (bad) |b| _ = p.handle(.{ .paste_byte = b });
+        try t.expect(p.handle(.paste_end) == .rejected);
+        try t.expectEqualStrings("波 b", p.query());
+        try t.expectEqual(3, p.selected().?);
+    }
+    _ = p.handle(.{ .key = .{ .code = .char, .cp = 'z' } });
+    try t.expect(p.selected() == null and p.handle(.{ .key = .{ .code = .enter } }) == .ignored);
+    p.reset();
+    for (0..12) |i| {
+        p.draw(area.view(.{ .w = i, .h = i % 5 }), .{});
+        _ = p.handle(.{ .key = .{ .code = .page_down } });
+    }
+    try t.expectEqual(3, p.selected().?);
+    try t.expect(p.handle(.{ .key = .{ .code = .escape } }) == .cancelled);
+}
+
+test "two-column picker preserves a wide label as focus and selection move" {
+    var storage: Picker.Storage(2, 8) = undefined;
+    var p = try storage.init(&.{ "海", "波" });
+    var grid = try core.Grid.init(std.testing.allocator, 2, 3);
+    defer grid.deinit();
+    const c = grid.canvas();
+    p.drawFocused(c, .{}, false);
+    try std.testing.expect(c.get(0, 1).cp == '海' and c.get(0, 1).style.attrs.underline);
+    try std.testing.expect(p.handle(.{ .key = .{ .code = .down } }) == .changed);
+    p.drawFocused(c, .{}, true);
+    try std.testing.expect(c.get(0, 2).cp == '波' and c.get(0, 2).style.attrs.reverse);
+    try std.testing.expect(c.get(1, 2).cp == 0 and !c.get(0, 1).style.attrs.underline);
+}
+
+fn feedPaste(picker: *Picker, bytes: []const u8) Picker.Result {
+    _ = picker.handle(.paste_begin);
+    for (bytes) |b| _ = picker.handle(.{ .paste_byte = b });
+    return picker.handle(.paste_end);
+}
+
+test "line prompts accept one clipboard line ending up to the full query limit" {
+    const t = std.testing;
+    const long = "A" ** 4093 ++ "波";
+    const labels = [_][]const u8{ "first", "second", long };
+    var indices: [3]usize = undefined;
+    var scratch: Picker.LineBuffer = undefined;
+    var p = try Picker.initLinePrompt(&labels, &indices, &scratch);
+    const enter = input.Event{ .key = .{ .code = .enter } };
+    for ([_][]const u8{ "second\n", "second\r\n", "second\r" }) |line| {
+        p.reset();
+        try t.expect(feedPaste(&p, line) == .changed);
+        try t.expectEqualStrings("second", p.query());
+        try t.expectEqual(@as(usize, 1), p.handle(enter).chosen);
+    }
+    p.reset();
+    try t.expect(feedPaste(&p, long ++ "\r\n") == .changed);
+    try t.expectEqual(@as(usize, 2), p.handle(enter).chosen);
+    try t.expectEqualStrings(long, p.query());
+    try t.expect(p.handle(.{ .key = .{ .code = .char, .cp = 'b' } }) == .rejected);
+    try t.expect(p.handle(enter) == .rejected);
+}
+
+test "failed filtering never confirms a stale result and shows how to recover" {
+    const t = std.testing;
+    var indices: [2]usize = undefined;
+    var scratch: Picker.LineBuffer = undefined;
+    var p = try Picker.initLinePrompt(&.{ "first", "second" }, &indices, &scratch);
+    const enter = input.Event{ .key = .{ .code = .enter } };
+    for ([_][]const u8{ "\r\n", "second\n\n", "first\nsecond", "b\x00", "\xff", "a" ** 4097, "x" ** 4099 }) |bad| {
+        try t.expect(feedPaste(&p, bad) == .rejected);
+        try t.expect(p.rejected and p.handle(enter) == .rejected);
+        try t.expect(p.selected() == 0 and p.query().len == 0);
+    }
+    var grid = try core.Grid.init(t.allocator, 42, 3);
+    defer grid.deinit();
+    p.draw(grid.canvas(), .{});
+    try t.expectEqual(@as(u21, '!'), grid.canvas().get(0, 0).cp);
+    _ = p.handle(.{ .key = .{ .code = .down } });
+    try t.expectEqual(@as(usize, 1), p.handle(enter).chosen);
+    try t.expect(feedPaste(&p, "\x00") == .rejected);
+    try t.expect(feedPaste(&p, "sec") == .changed);
+    try t.expectEqual(@as(usize, 1), p.handle(enter).chosen);
+    try t.expect(feedPaste(&p, "\x00") == .rejected);
+    _ = p.handle(.{ .key = .{ .code = .char, .cp = 'u', .mods = .{ .ctrl = true } } });
+    try t.expectEqual(@as(usize, 0), p.handle(enter).chosen);
+
+    var embedded = try Picker.init(p.labels, &indices, &scratch);
+    try t.expect(feedPaste(&embedded, "second\n") == .rejected);
+    try t.expect(embedded.handle(enter) == .rejected);
+    embedded.reset();
+    try t.expectEqual(@as(usize, 0), embedded.handle(enter).chosen);
+}
+
+test "picker folds mixed scripts and keeps original query, indices and duplicate order" {
+    const t = std.testing;
+    const labels = [_][]const u8{ "other", "ÉCOLE", "ΟΔΟΣ", "Проект", "οδός", "οδΟς", "Straße", "東京" };
+    var storage: Picker.Storage(labels.len, 64) = undefined;
+    var p = try storage.init(&labels);
+    const Case = struct { []const u8, []const usize };
+    for ([_]Case{
+        .{ "éco", &.{1} },
+        .{ "οδος", &.{ 2, 5 } },
+        .{ "ΟΔΌΣ", &.{4} },
+        .{ "РОЕ", &.{3} },
+        .{ "STRAẞE", &.{6} },
+        .{ "STRASSE", &.{} },
+        .{ "京", &.{7} },
+    }) |case| {
+        const query, const expected = case;
+        p.reset();
+        try t.expect(feedPaste(&p, query) == .changed);
+        try t.expectEqualStrings(query, p.query());
+        try t.expectEqualSlices(usize, expected, p.matches[0..p.count]);
+    }
+    p.reset();
+    for ([_]u21{ 'ο', 'δ', 'ο', 'Σ' }) |cp|
+        try t.expect(p.handle(.{ .key = .{ .code = .char, .cp = cp } }) == .changed);
+    try t.expect(p.handle(.{ .key = .{ .code = .down } }) == .changed);
+    try t.expectEqual(5, p.handle(.{ .key = .{ .code = .enter } }).chosen);
+}
+
+test "custom picker delegates rows and resets the host's matches after edits" {
+    var indices: [2]usize = .{ 17, 43 };
+    var scratch: [64]u8 = undefined;
+    var p = try Picker.initCustom(&indices, &scratch);
+    p.count = 2;
+    try std.testing.expect(p.handle(.{ .key = .{ .code = .down } }) == .changed);
+    try std.testing.expectEqual(43, p.selected().?);
+    var grid = try core.Grid.init(std.testing.allocator, 12, 3);
+    defer grid.deinit();
+    p.draw(grid.canvas(), .{});
+    try std.testing.expect(feedPaste(&p, "π") == .changed);
+    try std.testing.expect(p.selected() == null and p.count == 0);
+}

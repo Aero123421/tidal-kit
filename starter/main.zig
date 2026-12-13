@@ -22,3 +22,16 @@ pub fn main() !void {
     var model = Counter{};
     try ui.run(std.heap.page_allocator, &model, .{ .terminal = .{ .standalone = true, .mouse = true } });
 }
+
+test "the interactive model also works without a terminal" {
+    var model = Counter{};
+    var screen = try ui.testing.init(std.testing.allocator, &model, 50, 9, .{});
+    defer screen.deinit();
+    _ = screen.step(0);
+    try screen.expectContains("カウント   0");
+    _ = screen.press(.enter);
+    try std.testing.expect(screen.step(0).?.bytes > 0);
+    try screen.expectContains("カウント   1");
+    try std.testing.expect(screen.step(1000) == null);
+    try std.testing.expect(screen.press(.escape) == .quit);
+}

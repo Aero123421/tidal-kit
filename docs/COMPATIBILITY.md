@@ -8,9 +8,9 @@ Tidal のネイティブ版、WebAssembly 版、Node の公開機能を確認す
 
 ZIP を展開し、tidal-kit ディレクトリで `python tools/verify.py` を実行します。Python 3.9 以降の標準ライブラリを使います。
 
-- `python tools/verify.py --terminal` で、展開済みの実行ファイルを使い、独立した端末でのエディタ操作と設定復元を追加検査できます。Linux と macOS では画像送信も 10 秒間検査します。Zig や Node は不要です。Windows では子プロセスがコンソールを作成できる環境で実行します。
+- `python tools/verify.py --terminal` で、展開済みの実行ファイルを使い、独立した端末でのエディタ操作と設定復元を追加検査できます。Linux と macOS では制御端末、インライン表示、ストリームと差分のパイプ入力、画像送信（10 秒間）も検査します。Zig や Node は不要です。Windows では子プロセスがコンソールを作成できる環境で実行します。
 - `--files-only` を付けると SHA-256 の照合だけを行います。同梱のチェックサムは署名の代わりにはなりません。
-- 通常は検証後にホストに合う共有ライブラリを読み込み、文字描画、画素の取得、PNG の復号、Studio のフレーム出力、Monitor と Momus の非対話実行を確認します。
+- 通常は検証後にホストに合う共有ライブラリを読み込み、文字描画、画素の取得、PNG の復号、Studio のフレーム出力、`logs`、`stream`、`changes` の非対話実行を確認します。
 - `--expect-host linux-x64` のように対象を指定すると、検出した OS または CPU が異なる場合に失敗します。指定可能な対象は `linux-x64`、`linux-arm64`、`macos-arm64`、`windows-x64` です。
 
 ## ソースから確認する
@@ -21,17 +21,22 @@ Zig 0.14.1、Node 20 以降と Python を用意します。以下の手順は現
 zig build test test-apps native apps wasm pixels -Doptimize=ReleaseSafe --summary all
 python tools/verify.py --build zig-out
 python tests/compat.py
+python tests/link_clients.py --prefix zig-out --run
 python tests/compat_wheel.py
 python tests/platform_console.py
 ```
 
-`--build` は指定したインストール先を直接検査します。ZIP 用の SHA-256 は照合しません。各テストの `--prefix` は既定で `zig-out` です。配布版を使う場合は、例えば `python tests/compat.py --prefix dist/linux-x64 --wasm-dir bindings/js` を実行します。
+`--build` は指定したインストール先を直接検査します。ZIP 用の SHA-256 は照合しません。`link_clients.py` は既定で `dist/` 以下のホスト用配布版を使います。ほかのテストの `--prefix` は既定で `zig-out` です。配布版を使う場合は、例えば `python tests/compat.py --prefix dist/linux-x64 --wasm-dir bindings/js` を実行します。
 
 ### ABI と外部アプリ
 
 [ABI 1 の基準](../tests/compat.c) では関数の型、引数の数、引数の符号や const、公開定数と列挙値を C11 で検査します。既存の定義を固定し、関数の追加は許容します。新しい関数の呼び出しを既存のアプリに要求しません。
 
-[テスト](../tests/compat.py) は配布ヘッダーとソースを照合し、ネイティブ版の公開シンボルと ABI 番号を調べます。さらに同じ C コードを Wasm クライアントに変換し、二つの Wasm モジュールが公開する実際の関数を [直接リンク](../tests/compat.mjs) します。例えば float が整数に変わったときは Wasm のリンク段階で失敗します。ネイティブのバイナリ自体から全引数の型を復元する試験ではありません。ESM の公開メソッドも確認します。TypeScript の利用例は別途 `sh tests/packages.sh` で検査します。
+[テスト](../tests/compat.py) は配布ヘッダーとソースを照合し、ネイティブ版の公開関数 98 個（うちネイティブ専用 47 個）と ABI 番号を調べます。さらに同じ C コードを Wasm クライアントに変換し、二つの Wasm モジュールが公開する実際の関数を [直接リンク](../tests/compat.mjs) します。例えば float が整数に変わったときは Wasm のリンク段階で失敗します。ネイティブのバイナリ自体から全引数の型を復元する試験ではありません。ESM の公開メソッドも確認します。TypeScript の利用例は別途 `sh tests/packages.sh` で検査します。
+
+[C クライアント](../tests/link_clients.py) は全 98 関数をリンクします。`--run` を付けると [TextArea](TEXTAREA.md) の 8 関数を呼び、日本語の選択と置換、不正な UTF-8 や容量超過の拒否、貼り付け、繰り返し読み出し、描画を確認します。
+
+[Rust と Go のテスト](../tests/native_apps.py) は Linux x64 用 ZIP の中身から、ヘッダー、対象の共有ライブラリとバインディングを一時ディレクトリに移します。別の Cargo プロジェクトと Go モジュールからオフラインでビルドし、擬似端末で入力、リサイズ、検索、周期更新、エラーと復帰を検査します。`--static` を付けて静的リンクでも同じ試験を実行できます。[400 サイズの表示比較](../tests/widgets_parity.py) と [別アプリから導入後に SDK を外す試験](../tests/install_native.py) も行います。端末とウィジェットのネイティブ専用 API は Wasm に公開しません。
 
 [wheel のテスト](../tests/compat_wheel.py) は指定した共有ライブラリを一時ディレクトリにコピーし、その場で wheel を作ります。新しい仮想環境にオフラインで導入して、作業ツリー外から Python のテストを走らせます。実行には venv と ensurepip が必要です。
 
@@ -42,7 +47,7 @@ python tests/platform_console.py
 - Linux と macOS では専用の擬似端末で縮小・拡大、貼り付けと保存を確認します。出力側だけが切断されたケースでも、残った入力側の termios を検査します。
 - Windows では親プロセスから切り離した補助プロセスが専用コンソールを割り当てます。新規コンソールを確保できなければ試験に失敗します。Win32 の UTF-16 キーイベントとサロゲートペアの反復を送り、出力コードページ、入力・出力モード、カーソルと文字属性を照合します。
 
-日本語 IME の変換操作、OS のクリップボード、端末のフォント描画と GPU 表示は実機で別途確認します。[端末の確認手順](PLATFORMS.md) も参照してください。
+[日本語の変換](IME.md) は Linux の XIM と Anthy で確認しました。ほかの IME、OS のクリップボード、端末のフォント描画と GPU 表示は実機で別途確認します。[端末の確認手順](PLATFORMS.md) も参照してください。
 
 ## 画像転送と連続運転
 

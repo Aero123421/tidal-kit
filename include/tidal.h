@@ -6,7 +6,7 @@
 extern "C" {
 #endif
 
-/* Tidal ABI 1. No terminal setup or direct terminal I/O.
+/* Tidal ABI 1. Only the optional native app API takes over the terminal.
  * Coordinates are zero-based. Colors are 0xRRGGBB. Use a context on one
  * thread at a time. Every pointer and length must refer to valid storage. */
 #define TIDAL_ABI_VERSION 1u
@@ -113,6 +113,181 @@ enum tidal_mouse_kind {
 uint32_t tidal_parser_size(void);
 uint32_t tidal_parser_reset(void *storage);
 uint32_t tidal_parser_step(void *storage, uint32_t byte_or_action, uint32_t *out);
+
+#if !defined(__wasm__)
+/* Native cell components. Rectangles use absolute, zero-based cells and are
+ * clipped to the surface. Structures use native uint32_t, events remain the
+ * six little-endian words emitted by tidal_parser_step. Theme colors use
+ * 0xRRGGBB. Pass NULL for the default theme. No pointers are retained. */
+typedef struct tidal_rect { uint32_t x, y, w, h; } tidal_rect;
+typedef struct tidal_track { uint32_t kind, value; } tidal_track;
+typedef struct tidal_theme { uint32_t bg, fg, muted, edge, accent, selected; } tidal_theme;
+enum tidal_axis { TIDAL_COLUMNS = 0, TIDAL_ROWS = 1 };
+enum tidal_track_kind { TIDAL_FIXED = 0, TIDAL_PERCENT = 1, TIDAL_FLEX = 2 };
+enum tidal_alignment { TIDAL_LEFT = 0, TIDAL_CENTER = 1, TIDAL_RIGHT = 2 };
+/* Split into 1..64 rectangles. Fixed tracks first, percentages of gap-free
+ * space next, weighted flex tracks last. Percentages are 0..100. Weights
+ * are 0..65535. Returns 1 on success, 0 with unchanged output on error. */
+uint32_t tidal_layout_split(tidal_ctx *ctx, const tidal_rect *area, uint32_t axis, uint32_t gap,
+                            const tidal_track *tracks, uint32_t count, tidal_rect *out);
+/* One-line labels, buttons, titled panels, wrapped text and Markdown accept
+ * up to 1 MiB of UTF-8. Panel writes its content rectangle into inside.
+ * Label/button/panel return 1 on success, 0 on rejection. Paragraph and
+ * Markdown return rows painted or UINT32_MAX on rejection. */
+uint32_t tidal_label(tidal_ctx *ctx, const tidal_rect *area, const char *text, uint32_t len,
+                     uint32_t alignment, const tidal_theme *theme);
+uint32_t tidal_button(tidal_ctx *ctx, const tidal_rect *area, const char *text, uint32_t len,
+                      uint32_t focused, const tidal_theme *theme);
+uint32_t tidal_panel_title(tidal_ctx *ctx, const tidal_rect *area, const char *title, uint32_t len,
+                           const tidal_theme *theme, tidal_rect *inside);
+uint32_t tidal_paragraph(tidal_ctx *ctx, const tidal_rect *area, const char *text, uint32_t len,
+                         const tidal_theme *theme);
+uint32_t tidal_markdown(tidal_ctx *ctx, const tidal_rect *area, const char *text, uint32_t len,
+                        uint32_t first_row, const tidal_theme *theme);
+
+/* An embeddable picker owns a copy of 0..131072 NUL-terminated UTF-8
+ * labels packed into at most 16 MiB. A zero length means an empty list.
+ * Use one thread at a time, destroy once. Query capacity is 1024 bytes.
+ * Redraw after TIDAL_PICK_REJECTED. Enter remains blocked until the
+ * user edits, clears, navigates or resets the picker.
+ * Selected returns original index + 1 or 0. A choice event returns
+ * TIDAL_PICK_CHOSEN + the original zero-based index. Invalid events return
+ * UINT32_MAX. Query returns the required length, copying only if it fits. */
+typedef struct tidal_picker tidal_picker;
+enum tidal_pick_event { TIDAL_PICK_IGNORED = 0, TIDAL_PICK_CHANGED, TIDAL_PICK_CANCELLED,
+                        TIDAL_PICK_REJECTED, TIDAL_PICK_CHOSEN };
+tidal_picker *tidal_picker_create(const uint8_t *labels, uint32_t length);
+void tidal_picker_destroy(tidal_picker *picker);
+void tidal_picker_reset(tidal_picker *picker);
+uint32_t tidal_picker_count(const tidal_picker *picker);
+uint32_t tidal_picker_selected(const tidal_picker *picker);
+uint32_t tidal_picker_query(const tidal_picker *picker, uint8_t *out, uint32_t capacity);
+uint32_t tidal_picker_event(tidal_picker *picker, const uint32_t words[6]);
+uint32_t tidal_picker_draw(tidal_picker *picker, tidal_ctx *ctx, const tidal_rect *area,
+                           uint32_t focused, const tidal_theme *theme);
+
+/* A command palette copies a packed UTF-8 registry. Each record contains
+ * title, shortcut, disabled reason and zero or more aliases. Terminate each
+ * field with NUL and each record with one additional NUL. A title and each
+ * alias must be nonempty. Empty shortcut means none, empty reason means
+ * enabled. For example "Open\0Ctrl+O\0\0load\0\0Quit\0\0\0\0" (exclude the
+ * implicit trailing NUL). No C0, DEL or C1 inside fields. At most 1 MiB,
+ * 8192 commands and 65536 aliases total. Empty input is valid.
+ *
+ * Query capacity 1024 bytes. selected returns the original index + 1 or 0.
+ * event returns one of the TIDAL_COMMAND_* values, or UINT32_MAX on API
+ * errors. Read selected immediately on CHOSEN or DISABLED. Only CHOSEN
+ * authorizes dispatch by the host. The palette never executes commands.
+ * query returns the required byte length, copying only if it fits.
+ * Keep handles single-owner. Destroy once. Draw returns 1 on success. */
+typedef struct tidal_palette tidal_palette;
+enum tidal_command_event { TIDAL_COMMAND_IGNORED = 0, TIDAL_COMMAND_CHANGED,
+    TIDAL_COMMAND_CANCELLED, TIDAL_COMMAND_REJECTED, TIDAL_COMMAND_CHOSEN,
+    TIDAL_COMMAND_DISABLED };
+tidal_palette *tidal_palette_create(const uint8_t *records, uint32_t length);
+void tidal_palette_destroy(tidal_palette *palette);
+void tidal_palette_reset(tidal_palette *palette);
+uint32_t tidal_palette_count(const tidal_palette *palette);
+uint32_t tidal_palette_selected(const tidal_palette *palette);
+uint32_t tidal_palette_query(const tidal_palette *palette, uint8_t *out, uint32_t capacity);
+uint32_t tidal_palette_event(tidal_palette *palette, const uint32_t words[6]);
+uint32_t tidal_palette_draw(tidal_palette *palette, tidal_ctx *ctx, const tidal_rect *area,
+                            const tidal_theme *theme);
+
+/* Read-only unified text patch. create copies the UTF-8 bytes and returns
+ * NULL for invalid input, allocation failure, more than 8 MiB, 100000 rows
+ * or 10000 hunks. An empty patch is valid. Destroy once on the owning thread.
+ * set_split accepts 0 (unified, default) or 1 (request paired lines).
+ * Split falls back to unified below 72 columns. Read split after drawing.
+ * selected is the original unified row index + 1, hunk is the hunk index
+ * + 1. Zero means no selection. rows includes headers and notes. offset
+ * counts display columns. Counters are native endian. Events use the same
+ * six little-endian input words as picker_event. event returns 1 when a
+ * redraw is needed, 0 when unchanged or UINT32_MAX for an invalid call.
+ * set_split, draw and get_info return 1 on success, 0 on failure. */
+typedef struct tidal_diff tidal_diff;
+typedef struct tidal_diff_info {
+    uint32_t files, hunks, additions, deletions, rows, selected, hunk, split, offset;
+} tidal_diff_info;
+tidal_diff *tidal_diff_create(const uint8_t *patch, uint32_t length);
+void tidal_diff_destroy(tidal_diff *diff);
+uint32_t tidal_diff_set_split(tidal_diff *diff, uint32_t enabled);
+uint32_t tidal_diff_event(tidal_diff *diff, const uint32_t words[6]);
+uint32_t tidal_diff_draw(tidal_diff *diff, tidal_ctx *ctx, const tidal_rect *area,
+                         const tidal_theme *theme);
+uint32_t tidal_diff_get_info(const tidal_diff *diff, tidal_diff_info *out);
+
+/* Plain multiline UTF-8. max_bytes is 1..1048576. Tab, LF and CRLF are
+ * accepted. The editor owns a copy. Create and set start at the end of
+ * the value with empty history. Insert replaces the current selection.
+ * Set, insert, state and draw return 1 on success, 0 on failure. Text
+ * returns the required byte count and copies only if it fits. Both text
+ * and event return UINT32_MAX on API errors. Events use parser_step's
+ * six little-endian words. State returns five host-endian words, in order:
+ * zero-based cursor row, cell column, line count, selection start and end
+ * byte offsets (half-open). Route a whole paste to the focused editor.
+ * A lost focus or unfocused draw cancels an unfinished paste. Access
+ * each handle from one thread at a time, and destroy it once. */
+typedef struct tidal_textarea tidal_textarea;
+enum tidal_edit_event { TIDAL_EDIT_IGNORED = 0, TIDAL_EDIT_MOVED, TIDAL_EDIT_EDITED, TIDAL_EDIT_REJECTED };
+tidal_textarea *tidal_textarea_create(const uint8_t *text, uint32_t length, uint32_t max_bytes);
+void tidal_textarea_destroy(tidal_textarea *editor);
+uint32_t tidal_textarea_set(tidal_textarea *editor, const uint8_t *text, uint32_t length);
+uint32_t tidal_textarea_insert(tidal_textarea *editor, const uint8_t *text, uint32_t length);
+uint32_t tidal_textarea_text(const tidal_textarea *editor, uint8_t *out, uint32_t capacity);
+uint32_t tidal_textarea_state(const tidal_textarea *editor, uint32_t out[5]);
+uint32_t tidal_textarea_event(tidal_textarea *editor, const uint32_t words[6]);
+uint32_t tidal_textarea_draw(tidal_textarea *editor, tidal_ctx *ctx, const tidal_rect *area,
+                             uint32_t focused, const tidal_theme *theme);
+
+/* Native extension since 2.0.0. One session owns terminal stdin/stdout.
+ * Requires a TTY. Open with mouse 0 or 1. tick_ms=0 disables periodic work.
+ * next blocks until a step is ready. Pass redraw=1 after changing state.
+ * Its out buffer holds six little-endian uint32 words, valid on EVENT (same
+ * format as parser_step) and DRAW (width, height, four reserved words).
+ * DRAW must be followed by present using a surface of the requested size.
+ * Changing surfaces forces a full repaint. Switching a surface between
+ * present and tidal_render also repaints once per destination change.
+ * TICK runs immediately and then at the interval while focused. DONE means
+ * Ctrl+C or EOF. Stop on UINT32_MAX or failed present. Always close once,
+ * including on application-requested exit. present and close return 1 on
+ * success. No process signal handlers are installed. */
+typedef struct tidal_app tidal_app;
+enum tidal_step { TIDAL_DONE = 0, TIDAL_EVENT, TIDAL_TICK, TIDAL_DRAW, TIDAL_WAKE };
+tidal_app *tidal_app_open(uint32_t mouse, uint32_t tick_ms);
+/* Linux and macOS foreground sessions. TIDAL_CONTROLLING_TTY opens
+ * /dev/tty, leaving stdin/stdout available to an application or pipeline.
+ * inline_rows=1..8192 draws below a fresh prompt line without switching
+ * screens. Inline sessions require mouse=0. Zero flags and rows preserve
+ * the default behavior. Unsupported requests fail before entering raw mode. */
+#define TIDAL_CONTROLLING_TTY 1u
+tidal_app *tidal_app_open_ex(uint32_t mouse, uint32_t tick_ms, uint32_t flags, uint32_t inline_rows);
+uint32_t tidal_app_next(tidal_app *app, uint32_t redraw, uint32_t out[6]);
+/* Wake a blocked UI even when unfocused, without periodic ticks. The UI
+ * thread calls next_with_waker instead of next. NULL behaves like next.
+ * On TIDAL_WAKE drain your own synchronized queue. out is unchanged.
+ * Publish work before notify. Pending notifications coalesce. notify is
+ * nonblocking and may be called from any thread (1 success, 0 failure).
+ * A waker has a single receiver. The session never retains it. Destroy
+ * once after the receiver and all producers stop. create may return NULL. */
+typedef struct tidal_waker tidal_waker;
+tidal_waker *tidal_waker_create(void);
+uint32_t tidal_waker_notify(tidal_waker *waker);
+void tidal_waker_destroy(tidal_waker *waker);
+uint32_t tidal_app_next_with_waker(tidal_app *app, uint32_t redraw, uint32_t out[6], tidal_waker *waker);
+uint32_t tidal_app_present(tidal_app *app, tidal_ctx *ctx);
+uint32_t tidal_app_close(tidal_app *app);
+/* Standalone searchable list. Takes over the terminal until selection or
+ * cancellation. Supply 1..16384 NUL-terminated UTF-8 labels concatenated
+ * into at most 1 MiB total. The prompt accepts 4096 query bytes and
+ * strips one final CR, LF or CRLF from a bracketed paste.
+ * Color mode as in tidal_set_mode. Returns the
+ * original index plus one, zero on cancellation, or UINT32_MAX on failure. */
+uint32_t tidal_pick(const uint8_t *labels, uint32_t length, uint32_t mode);
+/* Same return values as tidal_pick. Inline pickers disable mouse tracking. */
+uint32_t tidal_pick_ex(const uint8_t *labels, uint32_t length, uint32_t mode,
+                       uint32_t flags, uint32_t inline_rows);
+#endif
 
 #ifdef __cplusplus
 }

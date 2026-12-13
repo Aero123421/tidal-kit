@@ -1,0 +1,145 @@
+use tidal_kit::{
+    Button, EditResult::*, Event, Key, Mode, Modifiers, MouseKind, Rect, Result, TextArea,
+    TextAreaState, Theme, Tidal, MAX_TEXT_BYTES,
+};
+
+fn ctrl(c: char) -> Event {
+    Event::Key {
+        key: Key::Character(c),
+        mods: Modifiers {
+            ctrl: true,
+            ..Default::default()
+        },
+    }
+}
+
+#[test]
+fn limits_and_controls_are_atomic() -> Result<()> {
+    for max in [0, MAX_TEXT_BYTES + 1, usize::MAX] {
+        assert!(TextArea::new("", max).is_err());
+    }
+    let mut draft = TextArea::new("日", 3)?;
+    for bad in ["\0", "\x1b", "\u{85}", "\r", "日本"] {
+        assert!(TextArea::new(bad, 3).is_err());
+        assert!(draft.set(bad).is_err());
+        assert!(draft.insert(bad).is_err());
+    }
+    assert_eq!(
+        draft.handle(Event::Key {
+            key: Key::Enter,
+            mods: Default::default()
+        })?,
+        Rejected
+    );
+    assert_eq!(draft.text()?, "日");
+    let mut full = TextArea::new(&"a".repeat(MAX_TEXT_BYTES), MAX_TEXT_BYTES)?;
+    assert!(full.insert("b").is_err());
+    assert_eq!(full.text()?.len(), MAX_TEXT_BYTES);
+    Ok(())
+}
+
+#[test]
+fn cells_and_selection_bytes_survive_undo() -> Result<()> {
+    let original = "a\r\n日e\u{301}";
+    let mut draft = TextArea::new(original, original.len())?;
+    let end = original.len();
+    assert_eq!(
+        draft.state()?,
+        TextAreaState {
+            row: 1,
+            column: 3,
+            line_count: 2,
+            selection: end..end
+        }
+    );
+    assert_eq!(
+        draft.handle(Event::Key {
+            key: Key::Left,
+            mods: Modifiers {
+                shift: true,
+                ..Default::default()
+            }
+        })?,
+        Moved
+    );
+    assert_eq!(draft.state()?.selection, 6..end);
+    assert!(draft.insert("long").is_err());
+    draft.insert("本")?;
+    assert_eq!(draft.text()?, "a\r\n日本");
+    assert_eq!(draft.handle(ctrl('z'))?, Edited);
+    assert_eq!(draft.state()?.selection, 6..end);
+    assert_eq!(draft.text()?, original);
+    assert_eq!(draft.handle(ctrl('y'))?, Edited);
+    draft.set("\tX")?;
+    draft.handle(ctrl('z'))?;
+    assert_eq!(draft.text()?, "\tX");
+    assert_eq!(draft.state()?.selection, 2..2);
+    Ok(())
+}
+
+#[test]
+fn paste_is_one_change_or_none() -> Result<()> {
+    let mut draft = TextArea::new("a", 8)?;
+    for invalid in [b"\xff".as_slice(), b"\x1b", b"12345678"] {
+        draft.handle(Event::PasteBegin)?;
+        for &b in invalid {
+            draft.handle(Event::PasteByte(b))?;
+        }
+        assert_eq!(draft.handle(Event::PasteEnd)?, Rejected);
+        assert_eq!(draft.text()?, "a");
+    }
+    draft.handle(Event::PasteBegin)?;
+    draft.handle(Event::PasteByte(b'x'))?;
+    draft.handle(Event::Focus(false))?;
+    draft.handle(Event::PasteEnd)?;
+    draft.handle(Event::Focus(true))?;
+    draft.handle(Event::PasteBegin)?;
+    for b in "日\rX".bytes() {
+        draft.handle(Event::PasteByte(b))?;
+    }
+    assert_eq!(draft.text()?, "a");
+    assert_eq!(draft.handle(Event::PasteEnd)?, Edited);
+    assert_eq!(draft.text()?, "a日\nX");
+    draft.handle(ctrl('z'))?;
+    assert_eq!(draft.text()?, "a");
+    assert_eq!(draft.handle(Event::Unknown([1; 6]))?, Ignored);
+    Ok(())
+}
+
+#[test]
+fn absolute_drag_and_monochrome_resize() -> Result<()> {
+    let mut draft = TextArea::new("abc\n日本", 32)?;
+    let mut ui = Tidal::new(16, 6)?;
+    ui.set_mode(Mode::Mono)?;
+    let theme = Theme::default();
+    let area = Rect::new(3, 1, 10, 4);
+    draft.draw(&mut ui, area, true, theme)?;
+    assert!(ui.snapshot()?.contains("   abc"));
+    let mouse = |kind, x| Event::Mouse {
+        button: Button::Left,
+        kind,
+        x,
+        y: 1,
+        mods: Default::default(),
+    };
+    assert_eq!(draft.handle(mouse(MouseKind::Press, 2))?, Ignored);
+    draft.handle(mouse(MouseKind::Press, 3))?;
+    draft.handle(mouse(MouseKind::Move, 5))?;
+    draft.handle(mouse(MouseKind::Release, 5))?;
+    assert_eq!(draft.state()?.selection, 0..2);
+    draft.draw(&mut ui, area, true, theme)?;
+    let frame = std::str::from_utf8(ui.render()?).unwrap();
+    assert!(frame.contains(";7"));
+    assert!(!frame.contains("38;") && !frame.contains("48;"));
+    for w in [1, 2, 16] {
+        ui.resize(w, 2)?;
+        let area = ui.area();
+        draft.draw(&mut ui, area, true, theme)?;
+        assert!(ui
+            .snapshot()?
+            .lines()
+            .all(|s| tidal_kit::measure(s) == Ok(w)));
+    }
+    assert_eq!(draft.state()?.selection, 0..2);
+    Ok(())
+}

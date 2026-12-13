@@ -8,12 +8,24 @@ import { readPNG, follow, sixelCells } from "./sources.js";
 
 export async function start(argv = process.argv.slice(2)) {
   const paths = [];
+  let previewWidth = 1280, previewHeight = 960, maxRedrawFps = 30;
   let events, cell, liveImages = false, snapshot = false, mode = "auto", clipboard = false, theme = "light";
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === "--events") {
       events = argv[++i];
       if (!events) throw new Error("Provide a JSONL file after --events");
+    } else if (arg === "--max-fps") {
+      const value = argv[++i];
+      if (!/^[1-9]\d{0,2}$/.test(value) || Number(value) > 240)
+        throw new Error("Use --max-fps N with an integer from 1 to 240");
+      maxRedrawFps = Number(value);
+    } else if (arg === "--preview-max") {
+      const size = /^([1-9]\d{0,3})x([1-9]\d{0,3})$/i.exec(argv[++i]);
+      if (!size || +size[1] > 1280 || +size[2] > 960)
+        throw new Error("Use --preview-max WIDTHxHEIGHT in pixels, up to 1280x960");
+      previewWidth = +size[1];
+      previewHeight = +size[2];
     } else if (arg === "--snapshot") snapshot = true;
     else if (arg === "--dark" || arg === "--light") theme = arg.slice(2);
     else if (arg === "--cells") mode = process.env.NO_COLOR ? "mono" : "cells";
@@ -27,7 +39,8 @@ export async function start(argv = process.argv.slice(2)) {
   if (paths.length > 12) throw new Error("Provide up to 12 PNG paths");
   const deck = paths.length ? await (await import("tidal-kit/attachments")).ImageDeck.create({
     ...cell, allowTall: true, mode: snapshot ? "cells" : mode, maxEntries: 12, maxVisible: 1, maxBytes: 16*1024*1024,
-    maxWidth: paths.length <= 4 ? 1280 : 800, maxHeight: paths.length <= 4 ? 960 : 540,
+    maxWidth: paths.length <= 4 ? previewWidth : Math.min(previewWidth, 800),
+    maxHeight: paths.length <= 4 ? previewHeight : Math.min(previewHeight, 540),
     background: theme === "light" ? 0xf8f7f2 : 0x161917,
   }) : undefined;
   const captures = deck && events && !liveImages
@@ -192,7 +205,7 @@ export async function start(argv = process.argv.slice(2)) {
       return;
     }
     schedule(0); load();
-    await runApp({ draw, interruptPaste:true, mouse:true, focus:true, maxRedrawFps:30,
+    await runApp({ draw, interruptPaste:true, mouse:true, focus:true, maxRedrawFps,
       overlay: {
         begin() { deck?.begin(); },
         prepare(ui) { deck?.prepare(ui); },

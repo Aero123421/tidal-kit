@@ -8,6 +8,7 @@ import signal
 import struct
 import subprocess
 import sys
+import tempfile
 import termios
 import time
 
@@ -62,9 +63,47 @@ def probe(action):
         os.close(master)
 
 
+def typing_during_upload():
+    # A character sent just after a file change could beat the decoder.
+    # Send it only after the PTY has started receiving the replacement image.
+    sys.path.insert(0, str(ROOT / "tests"))
+    from session_view import SYNC_END, TRANSMIT, area, record, session
+
+    desktop, mobile = [(ROOT / "examples/review" / name).read_bytes()
+                       for name in ("desktop.png", "mobile.png")]
+    with tempfile.TemporaryDirectory() as tmp:
+        log, slot = Path(tmp) / "live.jsonl", Path(tmp) / "slot.png"
+        cmd = ["node", "bindings/js/cli.js", "session", "--kitty", "--max-fps", "120",
+               "--live-images", "--events", log, slot]
+        slot.write_bytes(desktop)
+        log.write_bytes(record(agent="Browser", text="Initial", image=1))
+
+        def run(size, wait, send, append, output):
+            assert area(wait(TRANSMIT, SYNC_END)) == 1280 * 820
+            send(b"/")
+            wait(b"Enter confirm")
+            for image, pixels, key in ((mobile, 390 * 790, "東"), (desktop, 1280 * 820, "京")):
+                slot.write_bytes(image)
+                append(record(agent="Browser", text="Updated", image=1))
+                before = wait(TRANSMIT)
+                assert SYNC_END not in output[output.rindex(TRANSMIT):]
+                marker = key.encode()
+                send(marker[:1])
+                send(marker[1:])
+                tail = wait(SYNC_END)
+                assert area(before + tail) == pixels
+                assert marker not in tail
+                assert TRANSMIT not in wait(marker)
+            send(b"\x03")
+
+        session(log, cmd, run)
+    print("PASS input during Kitty upload, completed frame, no repeated upload")
+
+
 if __name__ == "__main__":
     if sys.platform == "linux" and os.path.isdir("/proc/self/fd"):
         for kind in ("stalled", "signal", "paste"):
             probe(kind)
+        typing_during_upload()
     else:
         print("SKIP Linux procfs terminal tests")

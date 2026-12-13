@@ -1,0 +1,123 @@
+# Add graphics to a terminal app
+
+Use ordinary cells for the controls and information people need in every terminal. A local terminal with the Kitty graphics protocol can also display an RGB image. In a Zig hybrid app both presentations use the same model, keyboard events, clock and cleanup path.
+
+![Paper Tide with a sailboat, waves and wind controls rendered by Tidal Kit](hybrid.jpg)
+
+Try [Paper Tide](../examples/hybrid.zig) or [Studio](../examples/studio.zig) with Zig 0.14.1. Use **Space** to pause, then **M** to switch presentations if the app started in pixel mode. Studio also accepts **1**, **2** and **3** for the three scenes. Press **Q** to quit.
+
+```sh
+zig build hybrid
+zig build studio -- --cells
+zig build studio -- --auto --eco
+```
+
+For a local browser preview, open [TidalStudio.html](../TidalStudio.html) from disk. The browser renders through WebAssembly. To export the visible frame as a PNG, press **S** or tap **Help → Save PNG**. A browser preview cannot check terminal protocol support.
+
+## Choose a presentation
+
+| Situation | Suggested setup |
+| --- | --- |
+| Inline question inside an existing CLI | Use `ui.run` and an [inline cell view](TERMINAL.md). |
+| Full-screen tool with optional graphics | Use `ui.hybrid.run` in the default `.auto` mode. Supply both drawing methods. |
+| Known cell-only environment, SSH or a multiplexer | Use `.cells`. Keep progress, selection and status visible in text. |
+| Local terminal known to support the protocol | `.kitty` explicitly opts into direct RGB transfer. For automatic behavior prefer `.auto`. |
+| A coding session with images and search | The [Node session guide](AGENT-UI.md) covers file loading, notes and image support. |
+
+Auto mode reads environment hints without sending a query. With a local TTY it recognizes hints from Kitty and Ghostty. SSH, multiplexers, inline output, monochrome and unknown environments normally use cells. The host's terminal configuration can disagree with those hints. Keep a way to force cells.
+
+## Draw the same state twice
+
+From the repository root run `zig build new -- stages`. Replace `stages/main.zig` with the program below and run `zig build test` and `zig build run` in `stages`. Each press of Enter advances a sample build. Esc exits. M switches presentation when available. Nothing invokes a build tool from inside the example.
+
+```zig
+const std = @import("std");
+const ui = @import("tidal");
+const steps = [_][]const u8{
+    "1 / 4  Compile", "2 / 4  Test", "3 / 4  Package", "4 / 4  Verify",
+};
+const hint = "Enter  Next     Esc  Quit";
+
+const Build = struct {
+    active: usize = 0,
+
+    pub fn event(self: *Build, ev: ui.input.Event) ui.app.Action {
+        if (ev != .key) return .ignore;
+        switch (ev.key.code) {
+            .escape => return .quit,
+            .enter => self.active = (self.active + 1) % steps.len,
+            else => return .ignore,
+        }
+        return .redraw;
+    }
+
+    pub fn draw(self: *Build, c: ui.Canvas, _: ui.app.Frame) void {
+        c.clear(.{});
+        _ = c.text(0, 0, steps[self.active], .{ .fg = 0x73ebcf });
+        _ = c.text(0, 2, hint, .{});
+    }
+
+    pub fn drawPixels(self: *Build, c: ui.raster.Canvas, _: ui.hybrid.Frame) !void {
+        c.clear(0x101723);
+        const width: f32 = @floatFromInt(c.surface.w);
+        const track = ui.raster.Rect{ .x = 16, .y = 52, .w = @max(0, width - 32), .h = 8 };
+        var bar = track;
+        const filled: f32 = @floatFromInt(self.active + 1);
+        bar.w *= filled / steps.len;
+        c.rect(track, 4, 0x384661, 255);
+        c.rect(bar, 4, 0x73ebcf, 255);
+        _ = ui.typeface.text(c, 16, 12, steps[self.active], .{ .size = 24, .bold = true });
+        _ = ui.typeface.text(c, 16, 76, hint, .{ .size = 15 });
+    }
+};
+
+pub fn main() !void {
+    var build = Build{};
+    try ui.hybrid.run(std.heap.page_allocator, &build, .{
+        .toggle_key = 'm',
+        .app = .{ .terminal = .{ .standalone = true, .focus = true } },
+    });
+}
+
+test "both presentations show the second step" {
+    var build = Build{};
+    var screen = try ui.testing.init(std.testing.allocator, &build, 36, 5, .{});
+    defer screen.deinit();
+    _ = screen.step(0);
+    _ = screen.press(.enter);
+    _ = screen.step(0);
+    try screen.expectContains("2 / 4  Test");
+
+    var buffers = ui.hybrid.Buffers{};
+    defer buffers.deinit(std.testing.allocator);
+    _ = try buffers.resize(std.testing.allocator, 320, 112);
+    const surface = buffers.surface();
+    try build.drawPixels(surface.canvas(), .{
+        .clock = .{ .seconds = 0, .focused = true, .last = .{} },
+        .cells = .{ .w = 36, .h = 5 },
+        .scratch = buffers.scratch(),
+    });
+    const image = surface.image();
+    try std.testing.expectEqual(@as(u32, 0x73ebcf), image.pixel(120, 55));
+    try std.testing.expectEqual(@as(u32, 0x384661), image.pixel(200, 55));
+}
+```
+
+The screen test uses the app’s real event handler. The RGB check draws that same state into a caller-owned buffer. One sample is inside the filled half of the track, the other in the remaining half. [The terminal tests](../tests/studio.py) cover resizing, cleanup and switching on a live byte stream.
+
+## Keep the two views consistent
+
+- Use one source of truth for the active item, timers and work queue. Changing mode can invalidate geometry. Clear transient pointer captures in an optional `modeChanged(mode: ui.hybrid.Mode) void` method. [Paper Tide](../examples/hybrid.zig) demonstrates this pattern.
+- Cell positions start at the top left. Raster coordinates use pixels. A pointer callback receives a cell event and an approximate pixel position at the cell’s center. Keep hit areas comfortably larger than a cell.
+- The [built-in font](../src/typeface.zig) covers a small Latin repertoire. Use a font that covers the scripts you need or let the terminal render the text. Keep the [license and notices](../NOTICE) when redistributing.
+- Use `frame.clock.reduced_motion` in pixel mode and `frame.reduced_motion` in cell mode. For streams and background work, use [worker notifications](WORKERS.md). Time-based animation can remain off while data still arrives.
+
+## Budget memory and output
+
+A surface uses three bytes per pixel. The [hybrid backend](../src/hybrid.zig) keeps a second buffer for scratch work. At its default 960 × 640 limit that pair needs at most 3,686,400 bytes. The app, renderer and terminal use additional memory. Treat the canvas and scratch slice as borrowed only during the current draw.
+
+At native pixel resolution the presenter can send changed tiles only. If the terminal has to enlarge a capped raster, interpolating independent images can darken the edges between tiles. The hybrid backend sends a single placement in that case and when the pixel metrics are unknown. A changed picture then requires resending the entire image. An unchanged frame still produces no pixel data. A change in display density can switch between these paths even when the grid stays the same size.
+
+For frequent updates try `.compress = true` or set `.bytes_per_second` as a soft budget. A single frame can exceed it. Lower `.limit` and `.max_pixel_fps` to reduce bandwidth further. Studio exposes `--compress`, `--budget`, `--fps` and `--eco`. Use `zig build studio -- --help` for the exact options.
+
+For lower-level control see the [presenter implementation](../src/presenter.zig), [C pixel header](../include/tidal_pixels.h) and the Japanese guides to [raster drawing](RASTER.md), [paths](VECTOR.md), [fonts](TYPEFACE.md) and [placement](PRESENTER.md).

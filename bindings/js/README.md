@@ -1,308 +1,212 @@
-# Tidal Kit · JavaScript / TypeScript
+# Tidal Kit for JavaScript and TypeScript
 
-Zig 製の描画エンジンを WebAssembly で呼び出す ESM パッケージです。実行時の npm 依存はありません。画面の配置をツリーで記述して、グラフや文字を座標で重ねられます。Node の画面管理と入力処理は `runApp` に任せることも、`Tidal` を直接組み込むこともできます。
+English · [日本語](README.ja.md) · [API types](index.d.ts) · [MIT](LICENSE)
 
-## 画像にメモを付ける画面を組み込む
+Build a terminal interface in Node.js 20+ with ES modules. Tidal Kit lays out text and controls in terminal cells. Its Zig renderer runs in WebAssembly and emits ANSI updates for changed cells. The core package includes the Wasm binaries and has no runtime npm dependencies.
 
-展開した npm パッケージのディレクトリから起動します。既にインストールしている場合は `node cli.js` を `npx --no-install tidal` に置き換えます。
+**2.0.0 is an unpublished release candidate.** Use the local archive from `dist/npm/` in the full SDK ZIP. A source checkout with both Wasm files can produce the archive with `npm pack --ignore-scripts` in `bindings/js`.
 
-```sh
-node cli.js init notebook --embed
-cd notebook
-npm install --offline --ignore-scripts --no-audit --no-fund
-npm test
-npm start -- /path/to/image.png
-```
+## Try it in a project
 
-`review.js` は `view(session, { id: "session" })` で独自 UI に履歴を合成します。`:` でメモを書き Enter で確定します。Q で終了し、直近 512 件のメモを JSON Lines で端末に出力します。`main.js` は PNG の読み込みと `onNote` を担当します。
-
-`review.test.js` の `TestScreen` は公開エントリー `tidal-kit/testing` から使えます。端末を開かずに `screen.press("enter")`、`screen.paste("確認")`、`screen.resize(80, 24)` の後、`await screen.render(1 / 60)` で時刻を進めて画面を取得します。`rows` は文字列の配列、`ansi` は文字差分、`imageBytes` はそのフレームで送った画像命令のバイト数です。各フレームを待って次に進み、終了時に `await screen.close()` を呼びます。`Tidal.snapshot()` は差分状態を進めず、装飾を除いた UTF-8 の画面を返します。
-
-`session --events` は撮影ごとに画像を分けます。記録時に元 PNG の SHA-256 を `imageSHA256` に入れると内容を確認できます。最新画像の監視には `--live-images` を使います。直接組み込む場合は `tidal-kit/captures` の `CaptureStore` にデッキを渡し、`reserve(1)` の戻り値を履歴に展開してください。数字だけの `image: 1` はライブ参照です。原本の保管はホストの担当です。
-
-`runApp` は `AbortSignal` による中断に対応します。Linux の実端末では独立したノンブロッキング出力を試します。出力をラップする場合は `terminalOutput: "stream"` が使えます。端末が受信を停止すると、終了時の画面復帰命令まで届かないことがあります。
-
-## セッションを作る
+Copy `tidal-kit-2.0.0.tgz` into your app directory, then run these commands.
 
 ```sh
-node cli.js init my-session --session
-cd my-session
-npm install --offline --ignore-scripts --no-audit --no-fund
-npm start
+npm install --offline --ignore-scripts --no-audit --no-fund ./tidal-kit-2.0.0.tgz
+npx --no-install tidal doctor
+npx --no-install tidal demo
 ```
 
-インストール済みの CLI では `tidal session --events run.jsonl one.png two.png` で UTF-8 の追記ログを表示します。`{"id":"a","agent":"Browser","text":"確認中","image":1}` で 1 枚目の PNG を表示し、`{"id":"a","delta":"です"}` で同じ項目に追記します。`kind` は `message`、`tool`、`diff`、`note`。画像パスの指定は起動時だけです。`--clipboard` と Y で選択した項目をコピーできます。入力の既定はローカルメモです。
+`doctor` prints JSON with the terminal capabilities, Wasm status, Japanese character width and unchanged-frame size. It works in CI. The demo needs an interactive terminal. Pick a waveform with **1**, **2** or **3**, pause with **Space** and exit with **q**.
+
+Save this as `counter.mjs` and run `node counter.mjs`. Press **Enter** to increment the count.
 
 ```js
-import { SessionView, Transcript } from "tidal-kit/session";
-import { MarkdownStream } from "tidal-kit/markdown";
-import { LineEditor } from "tidal-kit/line-editor";
-import { runApp } from "tidal-kit";
-
-const log = new Transcript({maxEntries: 1000});
-const view = new SessionView(log, {theme: "dark"});
-log.push({agent: "Editor", kind: "diff", text: "@@ -1 +1 @@\n-old\n+new"});
-await runApp({
-  mouse: true, maxRedrawFps: 30,
-  draw(ui) { view.draw(ui); },
-  onEvent(e, controls) {
-    if (!view.handle(e) && e.type === "key" && e.text === "q") controls.stop();
-  },
-});
-```
-
-`SessionView` は I/O を所有しません。ホストが受信したレコードを `log.push` で追加して `frame.redraw()` を予約します。`MarkdownStream` と `LineEditor` は独立して使えます。端末が画像に対応する場合は Kitty または `--sixel 10x20` を選択できます。SIXEL 指定では実際のセル寸法を半角幅 × 行高のピクセル数で渡します。
-
-## まず動かす
-
-Node.js 20 以降の対話端末で、展開したパッケージのディレクトリから実行します。配布版には `index.js` の隣に `tidal.wasm` が入っています。
-
-```sh
-node demo.js
-```
-
-`1` / `2` / `3`、左右キー、ホイールで波の切り替え、スペースか左クリックで一時停止、`q` または Ctrl+C で終了です。50 列 × 16 行以上の True Color 端末を推奨します。
-
-別の Node.js アプリから使う場合は、そのアプリのフォルダで `npm install /path/to/tidal-kit/bindings/js` を実行します。ローカルで使うためのパッケージなのでレジストリへの公開は不要です。
-
-## オフラインでアプリを作る
-
-このフォルダで次のコマンドを実行します。既存フォルダは上書きしません。新しいプロジェクトには JS、型定義、Wasm を vendor/tidal-kit にコピーするので、元のフォルダを移動しても実行できます。
-
-```sh
-node cli.js doctor
-node cli.js init my-app
-cd my-app
-npm install --offline --ignore-scripts --no-audit --no-fund
-npm test
-npm start
-```
-
-サンプルは 100 万行の仮想リストです。矢印、Page Up、Page Down、Home、End、ホイールで移動します。? でヘルプを開き、Esc または Enter で閉じます。q で終了します。テストは対話端末を必要としません。配布用のローカルパッケージを参照するときは `node cli.js init my-app --local ./tidal-kit-1.2.0.tgz` のようにファイルまたはディレクトリを指定できます。
-
-| コマンド | 動作 |
-| --- | --- |
-| `tidal doctor` | Node、端末、Wasm、日本語の表示幅、無変更時のバイト数を JSON で確認 |
-| `tidal inspect 80 24` | サンプルの可視ノードと配置を JSON で確認 |
-| `tidal bench` | 120 × 40 の Node + Wasm の処理時間を端末出力なしで測定 |
-| `tidal init my-app` | 新しいフォルダを作成 |
-| `tidal demo` | 波形のデモを実行 |
-| `tidal dev main.js` | 信頼するローカルアプリを Node の watch モードで再起動 |
-
-上の表の tidal はインストールされたパッケージのコマンド名です。生成したアプリでは `npm run dev` で変更を監視できます。再起動するとアプリ内の状態は初期化されます。アプリ終了後、監視のみが続いている場合は Ctrl+C で停止します。
-
-## 画像とログを一緒に表示する
-
-```sh
-tidal review --events run.jsonl --compare before.png after.png
-tidal init my-review --agent
-tidal review --html comparison.html before.png after.png
-```
-
-`Cell preview` は文字を最大 4 区画に分けた近似表示です。小さい文字を読むときは `--html` で書き出した比較画面を開きます。1 で等倍、2 で拡大、0 で全体を表示します。指定した PNG の元のデータ、メタデータとファイル名がそのまま入ります。最大 12 枚、合計 32 MiB です。既存ファイルの上書きやログの埋め込みは行いません。
-
-`run.jsonl` に `{"agent":"Browser","text":"修正後","image":2}` を改行付きで追記すると、2 番目の PNG を読み直します。ファイルの指定はコマンドラインから最大 12 個です。C で並べて比較、Z で拡大、左右で固定、F で追従を切り替えます。Q で終了します。`--cells` で文字表示を指定できます。
-
-```js
-import { readFile } from "node:fs/promises";
-import { runApp } from "tidal-kit";
-import { ImageDeck } from "tidal-kit/attachments";
-
-const deck = await ImageDeck.create({ maxWidth: 800, maxHeight: 540 });
-try {
-  await deck.loadPNG("a", await readFile("before.png"));
-  await runApp({
-    overlay: deck, maxRedrawFps: 30,
-    draw(ui) {
-      ui.clear();
-      ui.text(0, 0, "Before");
-      if (ui.height > 1) deck.draw(ui, "a", { y: 1 });
-    },
-    onEvent(e, { stop }) { if (e.type === "key" && e.text === "q") stop(); },
-  });
-} finally { await deck.destroy(); }
-```
-
-`ImageDeck` は Node 専用です。画像の保存上限は既定で 12 枚、縮小後の RGB 合計 8 MiB です。プロセスには別途 Wasm、ワーカー、入出力領域と表示面ごとのコピーが必要です。ワーカーには処理中 1 件のほかに待機枠が 1 つあります。全件を処理するなら 1 件ずつ await してください。待機中に新しい要求で置換された分は `false`、登録成功は `true` を返し、復号失敗は例外になります。
-
-入力は 16 MiB 以内、既定で各辺 8,192 以下、合計 16,777,216 画素以内の非インターレース 8 bit PNG です。`allowTall: true` では元画像の高さのみ 32,768 まで許容します。Review と Session の CLI はこの設定を有効にします。Node とブラウザでは `PixelSurface.loadPNG(bytes, options)` で同期処理もできます。別形式は RGB24 に変換して `deck.putRGB` または `surface.writeRGB` に渡します。
-
-## Node で対話アプリを作る
-
-```js
-import { runApp, box, text } from "tidal-kit";
+import { box, runApp, text } from "tidal-kit";
 
 let count = 0;
 await runApp({
-  mouse: true,
   draw(ui) {
-    ui.draw(box({ paddingX: 2 },
-      text("カウント   " + count),
-      text("Enter かクリックで加算    q で終了", { fg: 0x69e1e5 })));
+    ui.draw(box({ paddingX: 2, gap: 1 },
+      text("Count " + count, { fg: 0x69e1e5 }),
+      text("Enter to add one   q to quit")));
   },
-  onEvent(e, { stop }) {
-    if (e.type === "key" && e.text === "q") stop();
-    if (e.type === "key" && e.code === "enter") count++;
-    if (e.type === "mouse" && e.kind === "press" && e.button === "left") count++;
+  onEvent(event, { stop }) {
+    if (event.type !== "key") return;
+    if (event.code === "enter") count++;
+    if (event.text === "q") stop();
   },
 });
 ```
 
-- `runApp` は Node の標準入出力を専有し、代替画面、raw モード、画面サイズ、差分出力を管理します。Ctrl+C、`stop()`、入力終了、SIGTERM、SIGHUP、コールバック例外で復帰処理を試みます。強制終了や端末の切断時には復帰できない場合があります。
-- 初回、入力時、リサイズ時と `redraw()` 時に描画します。`fps` の既定値は 0 です。アニメーションには `fps: 30` など 1〜240 を指定し、`draw(ui, { time, delta })` の経過秒数と前フレームからの秒数を使います。
-- `draw` と `onEvent` は同期関数です。外部処理の完了時に状態を更新し、コールバックの第 2 引数の `redraw()` で再描画を要求できます。`render()`、`resize()`、`destroy()` はホストが呼びます。
-- `onEvent` には Zig のパーサーがデコードしたイベントが届きます。`key` は `code` と `text`、`mouse` は 0 起点の `x`、`y`、`button`、`kind` を持ちます。マウスとフォーカスの報告要求は `mouse: true`、`focus: true` で有効になります。Esc 単体は 35 ミリ秒の待機後に確定します。
-- 括弧付きペーストのデータは `paste` イベントにまとめて渡します。`maxPasteBytes` は既定 65,536、最大 1,048,576 バイトで、超過部分を捨てて `truncated: true` を返します。区切りは端末依存です。貼り付け内容には制御文字が含まれ得るため、表示は `text` を通してください。
+`runApp` owns the terminal until its promise settles. Start it before `readline` or another input consumer. Use byte-mode stdin and a TTY for both stdin and stdout. Print results after `await runApp(...)` so they appear on the restored screen.
 
-## 連続描画を必要な時間だけ動かす
+## Add a prompt to a TypeScript CLI
 
-- `fps` と `animating: () => !paused` を組み合わせると、休止時に周期タイマーを止められます。キー操作や `redraw()` をきっかけに再開します。フォーカス通知を要求した場合は端末からフォーカス喪失を受けたときにも休止します。アニメーションには休止直後のフレームで 0 に戻る `delta` を使います。
-- `quitOnCtrlC: false` を明示すると Ctrl+C をアプリに届けます。未保存データの確認に使う場合は、終了操作もアプリ側で用意してください。
-- `mode` は `"rgb"`、`"indexed"`、`"mono"` のいずれかです。省略時は空でない NO_COLOR を優先し、COLORTERM と TERM を確認します。描画コアを直接使う場合は `ui.setMode("mono")` で変更します。
+Save the following as `query.mts`. **Enter** accepts the value and **Esc** cancels. The `--check` branch drives the same editor without a TTY. It pastes three Japanese characters, deletes one and checks both the visible row and the submitted value.
 
-## 描画コアを直接使う
+```ts
+import assert from "node:assert/strict";
+import { runApp, type AppOptions } from "tidal-kit";
+import { LineEditor } from "tidal-kit/line-editor";
+import { TestScreen } from "tidal-kit/testing";
+
+const line = new LineEditor();
+let result: string | undefined;
+const app: AppOptions = {
+  draw(ui) {
+    ui.clear();
+    line.draw(ui, { placeholder: "Enter a search term" });
+  },
+  onEvent(event, { stop }) {
+    if (event.type === "key" && event.code === "enter") {
+      result = line.value;
+      stop();
+    } else if (event.type === "key" && event.code === "escape") {
+      stop();
+    } else {
+      line.handle(event);
+    }
+  },
+};
+
+if (process.argv.includes("--check")) {
+  const screen = await TestScreen.create({ ...app, width: 24, height: 3 });
+  try {
+    await screen.render();
+    screen.paste("検索語");
+    screen.press("backspace");
+    assert.equal((await screen.render()).rows[0]?.trimEnd(), "検索");
+    screen.press("enter");
+    assert.equal(result, "検索");
+    assert.ok(screen.stopped);
+  } finally {
+    await screen.close();
+  }
+} else if (process.stdin.isTTY && process.stdout.isTTY && !process.stdin.readableEncoding) {
+  await runApp(app);
+  if (result !== undefined) console.log(result);
+} else {
+  console.error("An interactive terminal is required. Use --check for a headless test.");
+  process.exitCode = 2;
+}
+```
+
+Install the development tools from your npm cache or registry. The last command opens the interactive editor.
+
+```sh
+npm install --save-dev --ignore-scripts typescript@5.9.3 @types/node@22.20.8
+npx --no-install tsc query.mts --strict --module NodeNext --target ES2022 --lib ES2022 --types node
+node query.mjs --check
+node query.mjs
+```
+
+Replace the final error branch with your existing noninteractive behavior for pipes and redirection. [LineEditor](line-editor.d.ts) defaults to 8,192 UTF-8 bytes. It edits grapheme clusters, normalizes pasted line breaks to spaces and exposes rejected edits through `lastError`. [TestScreen](testing.d.ts) uses decoded events and a manual clock. Await each render before the next operation. It does not emulate terminal input parsing or an IME.
+
+## Start from a working application
+
+```sh
+npx --no-install tidal init notebook --embed
+cd notebook
+npm install --offline --ignore-scripts --no-audit --no-fund
+npm test
+npm start -- /path/to/screenshot.png
+```
+
+The notebook accepts up to eight PNGs. Press **:** to write a note and **Enter** to save it in memory. **q** exits and prints the latest 512 notes as JSON lines. Replace `onNote` in `main.js` to integrate with your application. The UI and its test live in `review.js` and `review.test.js`.
+
+`init` creates a new directory and copies the package into `vendor/tidal-kit`. It refuses to overwrite an existing directory. Pass `--local PATH` after the starter option to reference a trusted package directory or tarball instead.
+
+| CLI command | What to try |
+| --- | --- |
+| `tidal init list` | Navigate a million virtual rows with arrows, Page Up, Page Down, Home and End. |
+| `tidal init art --pixels` | Render pixels interactively or export with `node main.js --frame > halo.ppm` in a POSIX shell. |
+| `tidal init review --agent` | Adapt the screenshot reviewer and its log reader. |
+| `tidal init history --session` | Embed the transcript viewer and sample replay. |
+| `tidal inspect 80 24` | Inspect the starter’s visible geometry as JSON. |
+| `tidal bench` | Time in-memory rendering without terminal I/O. |
+| `tidal dev main.js` | Restart trusted local code on changes. Application state resets on restart. |
+
+Run local commands with `npx --no-install tidal` when the project’s `node_modules/.bin` directory is outside your shell’s search path.
+
+## Follow a local session
+
+Try `npx --no-install tidal session` for the sample or `npx --no-install tidal session --snapshot` for one ANSI frame. To follow your own producer, append UTF-8 JSON objects to `run.jsonl`, each followed by a newline.
+
+```jsonl
+{"id":"build","agent":"Builder","kind":"tool","text":"Running","state":"running"}
+{"id":"build","delta":" — 4 tests passed","state":"done"}
+{"agent":"Browser","text":"Review the new layout","image":1}
+```
+
+```sh
+npx --no-install tidal session --events run.jsonl --cells desktop.png
+```
+
+An `id` updates an existing entry. A `delta` appends text. The log can select a one-based slot from up to 12 PNG paths you supplied at startup. It cannot choose a filesystem path. Finish writing the PNG before appending the record.
+
+- **↑ / ↓** select a record, **Enter** folds it, **/** searches and **End** resumes following. **:** adds a local note. **q** quits.
+- Each explicit image reference in an event log gets a separate capture by default. Supply `imageSHA256` to verify the source bytes. Keep originals if you need reliable replay. A path overwritten before it was read cannot recover the old image.
+- `--live-images` shows the newest contents of a slot even on older entries and skips digest verification. Use it for monitoring.
+- `--max-fps N` caps event-driven redraws at 1 to 240 per second. The default is 30. Try `--max-fps 120 --preview-max 480x360` on a fast local terminal, or a lower ceiling on a slow connection. The limit does not start an animation timer.
+- `--cells` uses text cells. Choose `--kitty` for compatible terminals or `--sixel 10x20` if your SIXEL terminal uses 10 × 20 pixel cells. `--preview-max 480x360` reduces decoded image dimensions. **Z** enlarges the pane using the same preview pixels.
+- Copy is opt-in. `--clipboard` lets **Y** request a system clipboard write through OSC 52. Check the selected text before copying sensitive logs.
+
+For side-by-side review, use `tidal review --compare before.png after.png`. The `--html comparison.html` export includes the **original PNG bytes, metadata and filenames**. Review the file before sharing it. Export is limited to 12 images and 32 MiB total.
+
+## Choose an API
+
+| Import | Use it for |
+| --- | --- |
+| [tidal-kit](index.d.ts) | `runApp`, `Tidal`, layouts, buttons, focus, modal dialogs and virtual rows. |
+| [tidal-kit/line-editor](line-editor.d.ts) | Single-line editing, selection, undo and explicit clipboard helpers. |
+| [tidal-kit/testing](testing.d.ts) | Headless input, resize, manual time and snapshots. |
+| [tidal-kit/session](session.d.ts) | `Transcript` and `SessionView` for structured events, search, notes and diffs. |
+| [tidal-kit/markdown](markdown.d.ts) | Stream and format Markdown for terminal output. |
+| [tidal-kit/attachments](attachments.d.ts) | Node image workers, preview caching and terminal image placement. |
+| [tidal-kit/captures](captures.d.ts) | Capture identities and optional SHA-256 checks. |
+| [tidal-kit/pixels](pixels.d.ts) | RGB drawing, PNG decoding and optional Kitty output. |
+
+### Rendering and input
+
+- Use `row`, `column`, `box` and `grid` for layout. `stack` and `modal` layer controls. Pass a persistent `Focus` to `ui.draw(tree, { focus })` and call `focus.dispatch(event)` before handling shortcuts. Give each interactive control a unique `id`.
+- `virtualList` calls its renderer only for visible single-row items. Keep the `Viewport` between frames. `view` embeds a synchronous painter or a controller with `draw` and optional `handle`. Keep drawing within the supplied bounds.
+- Coordinates start at zero. Colors use `0xRRGGBB`. Measure terminal columns with `ui.measure`. Emoji and combined characters can occupy different widths across terminals. Send untrusted text through `text` or `ui.text` and avoid writing raw escape sequences.
+- `draw` and `onEvent` are synchronous. Store `frame.redraw` from `draw(ui, frame)` and call it after asynchronous state changes. The default is event-driven. `fps` requests periodic frames and `maxRedrawFps` caps redraws while continuing to deliver events.
+- Use `mouse: true` and `focus: true` to request terminal reports. By default Ctrl+C stops the app. You can also abort with `signal`. Await cleanup before starting another session. A disconnected or stalled terminal may miss reset commands.
+
+### Running your own loop
 
 ```js
-import { Tidal, box, row, text, spacer, progress, Attr } from "tidal-kit";
+import { Tidal } from "tidal-kit";
 
-const ui = await Tidal.create(48, 5);
+const ui = await Tidal.create(40, 4);
 try {
-  const card = box({ paddingX: 2, gap: 1, border: 0x69e1e5 },
-    row({ height: 1 },
-      text("ビルド", { attrs: Attr.bold }), spacer(), text("72%")),
-    progress(0.72, { fg: 0x69e1e5 }));
-  ui.draw(card);
-  const bytes = ui.render();
-  // 端末の左上を基準にして描画するため、実際のアプリでは
-  // demo.js のように代替画面を開いて終了時に戻す。
-  process.stdout.write(bytes);
+  ui.text(0, 0, "Build complete");
+  console.log(ui.snapshot().trimEnd());
+  const first = ui.render();
+  console.log(first.length, ui.render().length);
 } finally {
   ui.destroy();
 }
 ```
 
-## 配置と描画
+`snapshot()` returns plain text without consuming the next diff. `render()` returns owned UTF-8 ANSI bytes and advances the baseline. A second unchanged render emits zero bytes. Send frames in order, respect backpressure and call `invalidate()` after dropping output. In a browser, pass trusted Wasm bytes or a compiled module to `Tidal.create` and route the output to a terminal emulator. `runApp` requires Node.
 
-- `row({}, ...children)` は横、`column({}, ...children)` は縦に配置します。`box` は角丸の枠を持つ縦配置です。文字色 `fg`、背景色 `bg`、属性 `attrs` は子に引き継がれます。`border` は枠の色です。
-- `width` と `height` はセル単位の整数です。`gap` は子要素間の間隔、`paddingX` と `paddingY` は内側の左右・上下の余白です。両方同じなら `padding` を使えます。
-- 固定寸法を先に割り当て、残りを `flex` の比率で配分します。指定がないコンテナは `flex: 1` です。横配置の文字は表示幅、縦配置の文字と進捗バーは 1 行が既定です。`text` の `align` には `left`、`center`、`right` を指定できます。
-- `ui.draw(tree, { x, y, width, height })` は対象領域を塗り直し、はみ出す部分を切り取ります。領域の指定を省くと画面全体です。ツリーはアプリ側で構築し、外部入力は `text(value)` の値として渡してください。
-- `ui.text(x, y, str, { fg, bg, maxWidth })` は実際に描いたセル数、`ui.measure(str)` は 1 行の表示幅を返します。制御文字の置き換えと幅の計算を Zig 側で行います。複雑な絵文字などは端末の表示幅とずれることがあります。
-- `ui.line(x0, y0, x1, y1, fg)` は 1 セルを横 2、縦 4 の点に分けて描きます。他の描画の座標は 0 起点のセル単位です。色は `0xRRGGBB`、属性は `Attr.bold | Attr.underline` のように合成できます。
-- 画面は各辺 1～8192、合計 1,048,576 セルまでです。文字列は 1 回につき UTF-8 で 1 MiB までです。全 API の型は `index.d.ts` にあります。
+### Limits to plan around
 
-## 可変幅のレイアウトとテーマ
+| Resource | Limit or default |
+| --- | --- |
+| Grid | Up to 8,192 cells per axis and 1,048,576 total. |
+| `ui.batch` | Up to 16,384 records and 1 MiB of UTF-8 strings per batch, subject to the renderer’s work limit. |
+| Bracketed paste | Defaults to 65,536 bytes. Maximum 1 MiB. Check the event’s `truncated` flag. |
+| `Transcript` | Defaults to 4,096 entries, 4 MiB of UTF-8 content and metadata, and 64 KiB of text per entry. |
+| `ImageDeck` | Defaults to 12 cached previews and 8 MiB of RGB data, excluding worker and presenter memory. |
+| PNG input | Up to 16 MiB, 16,777,216 pixels and 8,192 per axis by default. `allowTall` raises the height ceiling to 32,768. Use non-interlaced 8-bit PNGs. |
 
-```js
-import { grid, row, box, text } from "tidal-kit";
+Pass the same `ImageDeck` as the session’s `deck` and the app’s `overlay`. Await each `loadPNG` if every image matters. The worker keeps only one waiting request in addition to the running job. Call `await deck.destroy()` in a `finally` block.
 
-const status = name => box({ paddingX: 1 }, text(name));
-const board = grid({ columns: 3, minColumnWidth: 18, rowHeight: 3, gap: 1 },
-  status("待機"), status("処理中"), status("完了"));
-ui.draw(board, { theme: { fg: 0xe4edff, bg: 0x101421, accent: 0x94fbd8 } });
+## Other integrations and licensing
 
-const chips = row({ wrap: true, gap: 2, lineGap: 0 },
-  ...["Zig", "日本語", "Node", "TypeScript"].map(s => text(s)));
-console.log(ui.inspect(chips, { width: 16 }));  // 端末を専有していないときだけ
-```
+The optional `tidal-kit-react` and `tidal-kit-solid` archives are in the same SDK distribution. The full SDK also includes Zig, C, Rust, Go and Python entry points. See `README.md` at the SDK root for setup and `SECURITY.md` for reporting issues.
 
-- grid は列数の上限を columns で指定し、minColumnWidth で収まる列数に減らします。rowHeight の省略時は行の高さを均等に分けます。領域に収まらない行は描画しません。
-- row と column の wrap は子ごとに折り返します。flex の前に basis のセル数を予約できます。折り返し時は各行で余りを再配分します。lineSize は折り返した行の高さまたは列幅、lineGap は行間または列間です。justify は主軸、alignItems は交差軸に作用します。start、center、end を指定できます。
-- theme には fg、bg、attrs、accent、surface、muted、edge を指定できます。子の theme は一部だけ変更できます。個別の fg、bg、attrs が最優先です。
-- ui.inspect はレイアウトを計算して、表示される各ノードの kind、id、depth、x、y、width、height を返します。描画内容やフォーカス位置を変えません。ただし仮想リストの行コールバックは呼び出すため、副作用を持たせないでください。
-
-## モーダルとフォーカス
-
-```js
-import { runApp, stack, modal, button, text, Focus } from "tidal-kit";
-
-const focus = new Focus();
-let open = false;
-const close = () => { open = false; };
-await runApp({
-  mouse: true,
-  draw(ui) {
-    const base = button("Help", { id: "show", width: 12, height: 1,
-      onActivate: () => { open = true; } });
-    const popup = modal({ id: "help", width: 40, height: 5, onDismiss: close },
-      text("Tab / Shift+Tab    Move"),
-      text("Enter              Activate"),
-      button("Close", { id: "close", onActivate: close }));
-    ui.draw(stack({}, base, ...(open ? [popup] : [])), { focus });
-  },
-  onEvent(e, { stop }) {
-    if (focus.dispatch(e)) return;
-    if (e.type === "key" && e.text === "q") stop();
-  },
-});
-```
-
-stack は子を順に重ねて描画します。各子の x、y は stack 内の位置です。モーダルは既定で中央に寄せます。モーダルを最後に配置すると、手前のダイアログ内で Tab / Shift+Tab が循環し、Esc は onDismiss を呼びます。ダイアログが閉じた後は元の入力先を復元します。button のほか、focusable を true にしたノードも入力先になります。各入力先には同じ領域内で一意の id が必要です。disabled は選択対象から外れます。onEvent が true を返すと既定の処理を省きます。1 個の Focus は 1 回の draw に渡すツリーごとに管理します。
-
-## 100 万行の仮想リスト
-
-```js
-import { Viewport, virtualList, text, runApp } from "tidal-kit";
-
-const viewport = new Viewport();
-await runApp({
-  mouse: true,
-  draw(ui) {
-    ui.draw(virtualList({ count: 1_000_000, viewport }, (i, selected, width) =>
-      text(String(i + 1), { fg: selected ? 0x69e1e5 : 0x999999 })));
-  },
-  onEvent(e) { viewport.handle(e); },
-});
-```
-
-行は 1 セル高です。表示される行だけをその場で作り、画面外のデータはライブラリに保持しません。各フレームで自動的に件数と高さを反映します。初回描画前に行位置を指定する場合は、先に `viewport.fit(count, rows)` を呼んでから `viewport.select(index)` を使います。選択が不要なら viewport の代わりに先頭行の first を渡せます。
-
-## 描画命令の一括送信
-
-```js
-ui.batch([
-  { op: "fill", x: 1, y: 1, width: 32, height: 4, bg: 0x181d29 },
-  { op: "text", x: 2, y: 2, value: "計算中", bg: 0x181d29 },
-  { op: "progress", x: 2, y: 3, width: 28, value: 0.75 },
-]);
-```
-
-利用できる命令は text、fill、line、progress です。1 回 16,384 命令かつ UTF-8 の文字列は合計 1 MiB までです。コア側で処理量の上限を超えた場合も描画前に拒否されます。バッチには JS 側で命令を詰めるコストがあるため、少数の更新では直接呼び出しも比較してください。
-
-## 描画ループ
-
-`ui.render()` は前回との差分を ANSI / UTF-8 の `Uint8Array` で返し、次回の比較基準を更新します。無変更なら長さは 0 です。出力は独立したコピーなので、その後のリサイズや破棄で無効になりません。バイト列は生成順に送ってください。出力を捨てた場合は次回の描画前に `ui.invalidate()` を呼びます。
-
-`ui.resize(cols, rows)` で寸法が変わると描画面が初期化されます。出力の混雑時は `stdout.writableNeedDrain` を確認してフレーム生成を休止できます。`runApp` はこの制御を行います。
-
-## ブラウザとテスト
-
-ブラウザでは `await Tidal.create(80, 24, wasmBytes)` のように検証済みの自前の Wasm バイト列またはコンパイル済み `WebAssembly.Module` を渡せます。省略すると同じディレクトリの `tidal.wasm` を読み込みます。出力は ANSI 対応端末エミュレーターに渡してください。
-
-ソース配布でのテストは、同梱の Wasm ファイルを使って `node --test` を実行します。自分でコアを再ビルドした場合は、生成された `zig-out/lib/tidal.wasm` を `index.js` と同じフォルダに配置してから実行します。
-
-## ピクセルで描く
-
-ピクセル用の雛形は `node cli.js init art --pixels` で作れます。生成したディレクトリで `npm install --offline --ignore-scripts --no-audit --no-fund` を実行します。npm start では端末に描き、POSIX シェルなら `node main.js --frame > halo.ppm` で 640 × 360 の画像を保存できます。main.js の paint が毎フレーム呼ばれる関数です。画面は使い回し、終了時に destroy します。
-
-既存の ESM アプリでは次のように画像を作れます。
-
-```js
-import { PixelSurface } from "tidal-kit/pixels";
-
-const pixels = await PixelSurface.create(480, 256);
-try {
-  pixels.clear(0x081428)
-    .glow(300, 110, 240, { color: 0x30b4db })
-    .glass(52, 55, 285, 136, { radius: 22, blur: 16, tint: 0x182d4a, opacity: 0.45 });
-  pixels.text(80, 93, "Ocean", { size: 48, bold: true });
-  const rgb = pixels.rgb();
-  console.log(rgb.length);
-} finally {
-  pixels.destroy();
-}
-```
-
-ブラウザで表示するなら `pixels.blit(ctx)` に Canvas 2D のコンテキストを渡せます。文字画面に合成する場合は `pixels.drawTo(ui, { monochrome: false })` の後に ui.render を呼びます。RGB 非対応のモノクロ端末では monochrome を true にします。Kitty Graphics を直接扱う場合は kitty と removeKitty が送信用バイト列を返します。送信、位置、入力、終了処理は呼び出し側が管理します。
-
-文字経路は 97,030 B の tidal.wasm、ピクセル経路は 163,905 B の pixel.wasm を使います。型定義は pixels.d.ts にあります。内蔵書体は Inter の欧文サブセットです。日本語などはホストで文字を整形し、1画素1バイトの濃淡データを mask で描けます。内蔵書体を再配布するときは同梱の LICENSE-Inter.txt を保持してください。
+Tidal Kit uses the [MIT license](LICENSE). Keep the [third-party notices](NOTICE) and [Inter font license](LICENSE-Inter.txt) when redistributing the bundled assets. The pixel font covers a Latin subset. For other scripts, shape text in the host and draw a grayscale mask with `PixelSurface.mask`.

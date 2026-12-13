@@ -17,7 +17,7 @@ from enum import IntFlag, IntEnum
 from functools import lru_cache
 from pathlib import Path
 
-__version__ = "1.2.0"
+__version__ = "2.0.0"
 __all__ = ["Tidal", "Attr", "Mode", "Batch", "Decoder",
            "KeyEvent", "MouseEvent", "FocusEvent", "PasteEvent"]
 

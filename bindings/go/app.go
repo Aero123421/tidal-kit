@@ -1,0 +1,320 @@
+//go:build cgo && (linux || darwin)
+
+package tidal
+
+/*
+#include <tidal.h>
+*/
+import "C"
+
+import (
+	"context"
+	"errors"
+	"math"
+	"os"
+	"strings"
+	"sync/atomic"
+	"time"
+	"unicode/utf8"
+	"unsafe"
+)
+
+var (
+	ErrTerminalUnavailable = errors.New("tidal: could not open terminal (need exclusive TTY input and output)")
+	ErrTerminalIO          = errors.New("tidal: terminal I/O or restoration failed")
+)
+
+// Action tells Run what to do after an input event, tick or wake.
+type Action uint8
+
+const (
+	Ignore Action = iota
+	Redraw
+	Quit
+)
+
+// App methods run serially on the calling goroutine. Draw paints the entire
+// surface. Run owns it, including resizing, presenting, and closing it.
+type App interface {
+	Draw(*Surface) error
+	Event(Event) Action
+}
+
+// TerminalOptions selects how a session uses the terminal on Linux and macOS.
+// The zero value requires interactive stdin and stdout.
+type TerminalOptions struct {
+	// ControllingTTY uses the foreground /dev/tty, leaving stdin and stdout alone.
+	ControllingTTY bool
+	// InlineRows reserves up to this many rows on the current screen,
+	// starting on a fresh blank line. Zero uses the alternate screen.
+	InlineRows int
+}
+
+func (o TerminalOptions) flags() C.uint32_t {
+	if o.ControllingTTY {
+		return C.TIDAL_CONTROLLING_TTY
+	}
+	return 0
+}
+
+// Options defaults to an event-driven app with no mouse reporting.
+type Options struct {
+	Terminal TerminalOptions
+	Mouse    bool
+	// TickInterval enables Tick() Action before the first frame and periodically
+	// while focused. Positive durations round up to whole milliseconds.
+	TickInterval time.Duration
+	// Wake enables app.Wake() Action on the Run goroutine, even without
+	// focus. Publish state before signaling. Multiple signals may coalesce.
+	// Closing the channel disables notifications without quitting the app.
+	Wake <-chan struct{}
+}
+
+type appTicker interface{ Tick() Action }
+type appWaker interface{ Wake() Action }
+
+func (o Options) callbacks(app App) (appTicker, appWaker, uint32, error) {
+	ticker, hasTick := app.(appTicker)
+	waker, hasWake := app.(appWaker)
+	interval := o.TickInterval
+	rows := o.Terminal.InlineRows
+	if app == nil || rows < 0 || rows > MaxAxis || (rows != 0 && o.Mouse) ||
+		interval < 0 || interval > time.Duration(math.MaxUint32)*time.Millisecond ||
+		(interval > 0 && !hasTick) || (o.Wake != nil && !hasWake) {
+		return nil, nil, 0, ErrRange
+	}
+	return ticker, waker, uint32((interval + time.Millisecond - 1) / time.Millisecond), nil
+}
+
+// One bridge per interruptible session. Only the Run goroutine calls the app.
+// pending synchronizes the Go sender and receiver even when signals coalesce.
+type wakeBridge struct {
+	ptr     *C.tidal_waker
+	pending atomic.Bool
+	stop    chan struct{}
+	done    chan struct{}
+	err     error
+}
+
+func (b *wakeBridge) forward(cancel, wake <-chan struct{}) {
+	defer close(b.done)
+	for cancel != nil || wake != nil {
+		select {
+		case <-b.stop:
+			return
+		case <-cancel:
+			// Always interrupt the wait, even if an app wake is already queued.
+			if C.tidal_waker_notify(b.ptr) != 1 {
+				b.err = ErrTerminalIO
+			}
+			return
+		case _, ok := <-wake:
+			if !ok {
+				wake = nil
+				continue
+			}
+			if !b.pending.Swap(true) && C.tidal_waker_notify(b.ptr) != 1 {
+				b.err = ErrTerminalIO
+				return
+			}
+		}
+	}
+}
+
+// Run owns the selected terminal until Quit, Ctrl+C, EOF or an error. It restores
+// the terminal on return or panic. No process signal handlers are installed.
+func Run(app App, options Options) error {
+	return RunContext(context.Background(), app, options)
+}
+
+// RunContext is Run with cancellation. It returns ctx.Err() on cancellation,
+// including before opening the terminal. Cancellation interrupts input waits.
+// A callback, frame write or blocking file read already in progress must
+// return on its own. If Draw cancels the context, its frame is discarded.
+// A cancellable context or a Wake channel uses one helper goroutine, joined
+// before RunContext returns.
+func RunContext(ctx context.Context, app App, options Options) (err error) {
+	if ctx == nil {
+		return ErrRange
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	term := options.Terminal
+	ticker, waker, ms, err := options.callbacks(app)
+	if err != nil {
+		return err
+	}
+	ui, err := New(1, 1)
+	if err != nil {
+		return err
+	}
+	defer ui.Close()
+	if os.Getenv("NO_COLOR") != "" {
+		if err := ui.SetMode(Mono); err != nil {
+			return err
+		}
+	}
+	var mouse C.uint32_t
+	if options.Mouse {
+		mouse = 1
+	}
+	session := C.tidal_app_open_ex(mouse, C.uint32_t(ms), term.flags(), C.uint32_t(term.InlineRows))
+	if session == nil {
+		return ErrTerminalUnavailable
+	}
+	defer func() {
+		if C.tidal_app_close(session) != 1 {
+			err = errors.Join(err, ErrTerminalIO)
+		}
+	}()
+
+	var bridge *wakeBridge
+	if cancel := ctx.Done(); cancel != nil || options.Wake != nil {
+		ptr := C.tidal_waker_create()
+		if ptr == nil {
+			return ErrTerminalIO
+		}
+		bridge = &wakeBridge{ptr: ptr, stop: make(chan struct{}), done: make(chan struct{})}
+		go bridge.forward(cancel, options.Wake)
+		defer func() {
+			close(bridge.stop)
+			<-bridge.done
+			C.tidal_waker_destroy(ptr)
+			if bridge.err != nil {
+				err = errors.Join(err, bridge.err)
+			}
+		}()
+	}
+
+	var raw [6]C.uint32_t
+	var redraw C.uint32_t
+	for {
+		var step C.uint32_t
+		if bridge == nil {
+			step = C.tidal_app_next(session, redraw, &raw[0])
+		} else {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			step = C.tidal_app_next_with_waker(session, redraw, &raw[0], bridge.ptr)
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+		}
+		action := Ignore
+		switch step {
+		case C.TIDAL_DONE:
+			return nil
+		case C.TIDAL_EVENT:
+			action = app.Event(decodeEvent(decodeWords(&raw)))
+		case C.TIDAL_TICK:
+			action = ticker.Tick()
+		case C.TIDAL_WAKE:
+			if bridge != nil && bridge.pending.Swap(false) {
+				action = waker.Wake()
+			}
+		case C.TIDAL_DRAW:
+			size := decodeWords(&raw)
+			if err := ui.Resize(int(size[0]), int(size[1])); err != nil {
+				return err
+			}
+			if err := ui.drawAndPresent(ctx, app, session); err != nil {
+				return err
+			}
+		default:
+			return ErrTerminalIO
+		}
+		switch action {
+		case Ignore:
+			redraw = 0
+		case Redraw:
+			redraw = 1
+		case Quit:
+			return ctx.Err()
+		default:
+			return ErrRange
+		}
+	}
+}
+
+func (s *Surface) drawAndPresent(ctx context.Context, app App, session *C.tidal_app) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := app.Draw(s); err != nil {
+		return err
+	}
+	// Check again after the callback. A frame write can block until the
+	// terminal drains, and the input waker cannot interrupt that write.
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	st, err := s.acquire()
+	if err != nil {
+		return err
+	}
+	defer st.mu.Unlock()
+	if C.tidal_app_present(session, st.ptr) != 1 {
+		return ErrTerminalIO
+	}
+	return nil
+}
+
+// Pick opens a searchable list in the terminal. The returned index is
+// zero-based in the original list. Esc, Ctrl+C or EOF returns ok=false.
+// Provide 1..16384 UTF-8 labels, up to 1 MiB including one separator per label.
+func Pick(labels []string) (index int, ok bool, err error) {
+	return PickWithOptions(labels, TerminalOptions{})
+}
+
+// PickWithOptions opens a terminal picker with explicit I/O options. A
+// controlling TTY keeps application data separate from terminal traffic.
+func PickWithOptions(labels []string, term TerminalOptions) (index int, ok bool, err error) {
+	if term.InlineRows < 0 || term.InlineRows > MaxAxis {
+		return 0, false, ErrRange
+	}
+	if C.tidal_version() != C.TIDAL_ABI_VERSION {
+		return 0, false, ErrABI
+	}
+	if len(labels) == 0 {
+		return 0, false, ErrRange
+	}
+	data, err := encodeLabels(labels, 16384, MaxText)
+	if err != nil {
+		return 0, false, err
+	}
+	mode := RGB
+	if os.Getenv("NO_COLOR") != "" {
+		mode = Mono
+	}
+	choice := C.tidal_pick_ex((*C.uint8_t)(unsafe.Pointer(&data[0])), C.uint32_t(len(data)), C.uint32_t(mode), term.flags(), C.uint32_t(term.InlineRows))
+	if choice == 0 {
+		return 0, false, nil
+	}
+	if uint32(choice) > uint32(len(labels)) {
+		return 0, false, ErrTerminalIO
+	}
+	return int(choice) - 1, true, nil
+}
+
+// Validate the entire input before allocating a single packed label buffer.
+// Both native picker APIs include one NUL separator per label in the cap.
+func encodeLabels(labels []string, maxLabels, maxBytes int) ([]byte, error) {
+	if len(labels) > maxLabels {
+		return nil, ErrRange
+	}
+	size := 0
+	for _, label := range labels {
+		if len(label) >= maxBytes-size || !utf8.ValidString(label) || strings.IndexByte(label, 0) != -1 {
+			return nil, ErrRange
+		}
+		size += len(label) + 1
+	}
+	data := make([]byte, size)
+	offset := 0
+	for _, label := range labels {
+		offset += copy(data[offset:], label) + 1
+	}
+	return data, nil
+}

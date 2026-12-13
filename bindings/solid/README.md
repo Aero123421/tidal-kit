@@ -1,21 +1,25 @@
-# tidal-kit-solid
+# Tidal Kit for Solid
 
-Solid の signal と effect で Tidal Kit の端末画面を更新する小さなアダプターです。Node.js 20 以上の ESM 用です。画面は Tidal Kit の `box`、`row`、`button` などを組み合わせて返します。JSX コンパイラーや DOM は不要です。Solid JSX の独自レンダラーは含みません。
+English · [日本語](README.ja.md) · [API types](index.d.ts) · [MIT](LICENSE)
 
-## 動かす
+Build terminal interfaces with Solid signals, effects and Tidal Kit’s layout functions. The adapter tracks the signals read while drawing, then schedules one repaint for a batch of changes. It runs in Node.js 20+ with ES modules and needs no DOM or JSX compiler.
 
-配布アーカイブ 2 個を同じディレクトリに置いた場合は、アプリ側で次のように導入できます。peer 依存は `tidal-kit@^1.2.0` と `solid-js@~1.9.0` です。Solid 1.9.20 で確認しました。
+**Unpublished 2.0.0 release candidate.** The peer dependencies are `tidal-kit@^2.0.0` and `solid-js@~1.9.0`. The examples use Solid 1.9.20.
+
+## Try the packaged demo
+
+Copy the two tarballs from the full SDK’s `dist/npm/` directory into your project. npm also needs Solid in its cache or access to your configured registry.
 
 ```sh
-npm install --ignore-scripts ./tidal-kit-1.2.0.tgz ./tidal-kit-solid-1.2.0.tgz solid-js@1.9.20
+npm install --ignore-scripts ./tidal-kit-2.0.0.tgz ./tidal-kit-solid-2.0.0.tgz solid-js@1.9.20
 node node_modules/tidal-kit-solid/demo.mjs
 ```
 
-デモでは左右キーでレベルを変え、p で停止・再生します。Tab でボタンを選択し Enter で実行できます。マウスクリックにも対応します。q または Ctrl+C で終了します。最小サイズは 44 列 × 16 行です。`REDUCE_MOTION=1` で一時停止した状態から始まります。
+Use a terminal at least 44 × 16 cells. Adjust the level with **←** and **→**, toggle playback with **p** and quit with **q** or **Ctrl+C**. Set `REDUCE_MOTION=1` to start the demo paused.
 
-## カウンター
+## Build a counter
 
-`counter.mjs` に保存し、端末で `node counter.mjs` を実行します。
+Save this as `counter.mjs` and run `node counter.mjs`. Click **Increment** or press **Enter** when the button has focus. Press **q** to exit. The [TypeScript example](counter.ts) uses the same setup pattern.
 
 ```js
 import { render, createSignal, box, button, text } from "tidal-kit-solid";
@@ -26,32 +30,34 @@ await render(({ onInput, stop, size }) => {
     if (e.type === "key" && e.text === "q") stop();
   });
   return () => box({ paddingX: 1 },
-    text(`幅 ${size().width} / 回数 ${count()}`),
-    button("増やす", { id: "add", onActivate: () => set(n => n + 1) }),
+    text(`Width ${size().width} / Count ${count()}`),
+    button("Increment", { id: "add", onActivate: () => set(n => n + 1) }),
   );
 }, { mouse: true });
 ```
 
-`render(setup, options)` は Tidal Kit の `runApp` を使い、終了時に Solid のルートを破棄します。`setup` は初回に一度呼ばれます。購読やタイマーはここで作り、`onCleanup` で解除してください。返す関数は同期的にツリーを組み立てます。描画時に読み取った signal が変わると、次のフレームでツリーを再構築します。次の描画までに重なった更新は一度に処理します。
+**Import reactive primitives from `tidal-kit-solid` in Node.** The default `solid-js` entry can resolve to the server-rendering implementation. This adapter shares the reactive runtime from `solid-js/dist/solid.js` and re-exports `createSignal`, `createMemo`, `createEffect`, `onCleanup`, `onMount`, `batch` and `untrack`.
 
-**Node の実行環境では signal、effect、memo はこのパッケージからインポートしてください。** 通常の `solid-js` エントリは Node で SSR 用に解決されます。このアダプターは `solid-js/dist/solid.js` のリアクティブな実装を共有し、`createSignal`、`createMemo`、`createEffect`、`onCleanup`、`onMount`、`batch`、`untrack` を再エクスポートします。
+## What runs when
 
-| setup の引数 | 用途 |
+`render(setup, options)` calls `setup` once. Create signals and subscriptions there. Return a synchronous function that reads the signals and produces a Tidal tree. Release timers and subscriptions with `onCleanup`. The adapter disposes the Solid root when the session ends.
+
+| Setup parameter | Purpose |
 | --- | --- |
-| `size()` | 端末の列数と行数を `width`、`height` で取得 |
-| `frame()` | 経過秒数 `time`、前回との差 `delta`、フォーカス状態 `focused` を取得 |
-| `onInput(fn)` | フォーカス中のコントロールが処理しなかった入力を同期処理。戻り値で購読を解除 |
-| `focus` | コントロールのフォーカス管理。ボタンとモーダルには一意の `id` を指定 |
-| `redraw()` | `Viewport` など signal 以外の状態を変更したときに再描画を要求 |
-| `stop()` | セッションを終了 |
+| `size()` | Read the current terminal `width` and `height` in cells. |
+| `frame()` | Read elapsed `time` and `delta` in seconds, plus `focused`. |
+| `onInput(fn)` | Handle events left over after focused controls. The return value unsubscribes early. |
+| `focus` | Manage focus. Give buttons and modals unique IDs. Use **Tab** and **Shift+Tab** to navigate. |
+| `redraw()` | Request a repaint after changing state outside Solid, such as a `Viewport`. |
+| `stop()` | End the session and let the terminal restore its previous state. |
 
-既定の `fps` は 0 で、定期描画は行いません。時間で変化する画面には `{ fps: 24, focus: true }` を指定し、描画関数内で `frame().time` を読み取れます。デモは別の例として、effect で再生中だけ動くタイマーを作成し、停止時と終了時に解除します。
+Rendering is event-driven by default. For animation, pass `{ fps: 24, focus: true }` and read `frame().time` inside the returned function. The packaged demo uses an effect to run a timer only during playback while focused.
 
-端末を使う `render` には `signal: controller.signal` を渡せます。`AbortController` の abort で終了を要求し、終了処理が完了するまで render を await します。開始時にすでに中止されていればマウントしません。貼り付け終了通知が欠けたときに、500 ms 以上入力が途切れた後の単独の Ctrl+C で終了するには `interruptPaste: true` を指定します。既定は false です。
+The app owns the terminal until `await render(...)` finishes. Save other stdout writes until then. For cancellation, pass `signal: controller.signal` and call `controller.abort()`. When a terminal omits a bracketed paste terminator, `interruptPaste: true` lets a standalone Ctrl+C stop the app after at least 500 ms of input silence.
 
-## 自作のビューと画像付きセッション
+## Embed a session with a preview
 
-`view(painter, options)` は、同期関数 `(ui, bounds) => void` または `draw(ui, bounds)` を持つオブジェクトをツリーに配置します。次の例は 100 列以上でプレビューを併記し、Ctrl+C で終了します。
+Run this as a separate `.mjs` file. At 100 columns or wider the log and preview appear side by side. Press **/** to search or **Ctrl+C** to quit.
 
 ```js
 import { ImageDeck } from "tidal-kit/attachments";
@@ -71,11 +77,9 @@ try {
 }
 ```
 
-- `handle(event)` を持つ painter は既定でフォーカス対象になり、一意の id が必要です。関数の場合は focusable と id を指定して onEvent で入力を受け取れます。onEvent が true を返すと handle や onActivate は呼びません。
-- `bounds` の x・y は絶対セル座標です。width・height、focused・disabled、theme・style も取得できます。描画前に区画を消去します。ui は実画面のため、maxWidth などで自分の範囲に収めてください。描画内で読む signal も追跡します。外部データを直接書き換えた場合は setup で受け取った redraw で描画を予約します。
-- 完全に隠れた部品は Tab やクリックの対象から外れます。無効な部品は背面へのクリックも遮ります。コントロールがある画面で追跡対象が変わると、次の描画までの入力を消費します。モーダルの開閉直後に続けて届いた Enter が別のボタンを実行することを防ぎます。
+Use `view(painter, options)` for a synchronous drawing function or a controller with `draw` and optional `handle`. Controllers with `handle` take focus by default and need a unique ID. The host clears the assigned area. Draw within the absolute cell coordinates in `bounds`. Signal reads inside a painter are tracked. Keep the controller between frames and destroy externally owned resources after rendering stops.
 
-## 端末を使わずに描画する
+## Test without a terminal
 
 ```js
 import { Tidal } from "tidal-kit";
@@ -97,15 +101,8 @@ try {
 }
 ```
 
-`mount(ui, setup, controls?)` は初回の描画まで行います。以降の描画は `root.draw(frame?)`、入力は `root.dispatch(event)` で駆動します。`controls.redraw` は次の描画を予約するコールバックです。`root.dispose()` は Solid の購読を解除します。Wasm の解放は呼び出し側で行ってください。
+`mount` draws the first frame on a caller-owned surface. Use `root.dispatch(event)` for input and `root.draw(frame)` to repaint. Call `ui.render()` to commit each ANSI diff. An optional third argument to `mount` accepts a `redraw` callback for an external scheduler. Dispose the root before destroying the surface.
 
-## リポジトリから検証する
+## From a source checkout
 
-`bindings/js/tidal.wasm` がある状態で、`bindings/solid` から実行します。
-
-```sh
-npm ci --ignore-scripts
-npm test
-npm run check
-npm run demo
-```
+With `bindings/js/tidal.wasm` present, run `npm ci --ignore-scripts`, `npm test`, `npm run check` and `npm run demo` from `bindings/solid`. Run `npm pack ../js --ignore-scripts` and `npm pack --ignore-scripts` from there to produce both local tarballs.

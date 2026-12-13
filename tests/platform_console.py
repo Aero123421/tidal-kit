@@ -219,6 +219,8 @@ def windows_worker(exe):
     cursor_info = bind("GetConsoleCursorInfo", w.BOOL, HANDLE, P(Cursor))
     screen_info = bind("GetConsoleScreenBufferInfo", w.BOOL, HANDLE, P(Screen))
     send = bind("WriteConsoleInputW", w.BOOL, HANDLE, c.c_void_p, DWORD, P(DWORD))
+    read_cells = bind("ReadConsoleOutputCharacterW", w.BOOL, HANDLE, c.c_void_p,
+                      DWORD, w._COORD, P(DWORD))
 
     def console_file(name):
         # GENERIC_READ | GENERIC_WRITE, shared read and write, OPEN_EXISTING.
@@ -251,7 +253,47 @@ def windows_worker(exe):
     def shortcut(letter):
         return key(ord(letter) - 64, vk=ord(letter), ctrl=True)
 
-    packet = b"".join(key(ord(ch)) for ch in SAMPLE[:-2])
+    def deliver(proc, data):
+        end = time.monotonic() + TIMEOUT
+        while flags(hi) & 7 or get_cp() != 65001:
+            require(proc.poll() is None and time.monotonic() < end,
+                    "Win32 console did not enter raw UTF-8 mode")
+            time.sleep(.02)
+        require(flags(hi) & 0x18 == 0x18 and not flags(hi) & 0x40,
+                "Expected mouse/window events and Quick Edit disabled")
+        count = DWORD()
+        check(send(hi, c.create_string_buffer(data), len(data) // 20, c.byref(count)))
+        require(count.value * 20 == len(data), "Short console input write")
+
+    def check_compose():
+        # The submitted text is printed *after* restoring the original CP.
+        # Read the buffer as Unicode so a UTF-8 WriteFile under CP437 fails.
+        before = state()
+        with subprocess.Popen([str(exe.with_name("compose.exe"))], stdin=handles[0],
+                              stdout=handles[1], stderr=subprocess.PIPE) as proc:
+            try:
+                deliver(proc, cjk + shortcut("S"))
+                require(proc.wait(timeout=TIMEOUT) == 0, "Compose returned an error")
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+        require(before == state(), "Compose changed console settings")
+        screen = Screen()
+        check(screen_info(ho, c.byref(screen)))
+        origin = w._COORD(0, max(0, screen.cursor.Y - 1))
+        size = screen.size.X * (screen.cursor.Y - origin.Y + 1)
+        cells, count = (w.WCHAR * size)(), DWORD()
+        check(read_cells(ho, cells, size, origin, c.byref(count)))
+        # Hosts vary in their treatment of continuation cells for wide text.
+        visible = "".join(cells[:count.value])
+        start = 0
+        for ch in SAMPLE[:-2]:
+            pos = visible.find(ch, start)
+            require(pos >= start, f"Missing {ch!r} in Compose result under CP437")
+            start = pos + 1
+
+    cjk = b"".join(key(ord(ch)) for ch in SAMPLE[:-2])
+    packet = cjk
     high, low = struct.unpack("<HH", SAMPLE[-1].encode("utf-16-le"))
     packet += key(high, repeat=2) + key(low, repeat=2) + shortcut("S")
     check(allocate())
@@ -265,20 +307,11 @@ def windows_worker(exe):
         for last in ("Q", "C"):
             before = state()
             with editor(exe, *handles) as (proc, path):
-                end = time.monotonic() + TIMEOUT
-                while flags(hi) & 7 or get_cp() != 65001:
-                    require(proc.poll() is None and time.monotonic() < end,
-                            "Win32 console did not enter raw UTF-8 mode")
-                    time.sleep(.02)
-                require(flags(hi) & 0x18 == 0x18 and not flags(hi) & 0x40,
-                        "Expected mouse/window events and Quick Edit disabled")
-                data = packet + shortcut(last)
-                count = DWORD()
-                check(send(hi, c.create_string_buffer(data), len(data) // 20, c.byref(count)))
-                require(count.value * 20 == len(data), "Short console input write")
+                deliver(proc, packet + shortcut(last))
                 saved(proc, path)
             after = state()
             require(after == before, f"Console settings changed from {before} to {after}")
+        check_compose()
     finally:
         for fd in handles:
             os.close(fd)
@@ -295,8 +328,8 @@ def main():
         subprocess.run([sys.executable, "-c",
                         "import sys, platform_console as p; p.windows_worker(p.Path(sys.argv[1]))",
                         str(exe)], cwd=Path(__file__).parent, creationflags=subprocess.DETACHED_PROCESS,
-                       stdin=subprocess.DEVNULL, check=True, timeout=TIMEOUT * 5)
-        print("PASS isolated Win32 console, UTF-16 repeats, save, Ctrl+Q/C, mode and CP restore")
+                       stdin=subprocess.DEVNULL, check=True, timeout=TIMEOUT * 7)
+        print("PASS isolated Win32 console, UTF-16 repeats, save, Ctrl+Q/C, Compose under CP437, mode and CP restore")
     elif os.name == "posix":
         for keycode in (b"\x11", b"\x03", None, signal.SIGTERM, signal.SIGHUP, signal.SIGINT,
                         "delimiter", "gesture"):

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 func surface(t *testing.T) *Surface {
@@ -186,6 +187,24 @@ func BenchmarkParser(b *testing.B) {
 	}
 }
 
+func TestHangulAndLongEmoji(t *testing.T) {
+	const source = "한🧑🏻‍❤️‍💋‍🧑🏼"
+	s := surface(t)
+	check(t, s.Resize(4, 1))
+	w, err := Width(source)
+	check(t, err)
+	n, err := s.Text(0, 0, source, Style{})
+	check(t, err)
+	snapshot, err := s.Snapshot()
+	check(t, err)
+	if w != 4 || n != 4 || snapshot != source {
+		t.Fatalf("width %d painted %d snapshot %q", w, n, snapshot)
+	}
+	if !bytes.Contains(frame(t, s), []byte("🧑🏻‍❤️‍💋‍🧑🏼")) || len(frame(t, s)) != 0 {
+		t.Fatal("missing emoji or unexpected idle output")
+	}
+}
+
 func TestSnapshot(t *testing.T) {
 	s := surface(t)
 	check(t, s.Resize(6, 2))
@@ -221,5 +240,24 @@ func TestSnapshot(t *testing.T) {
 	check(t, s.Close())
 	if _, err := s.Snapshot(); err != ErrClosed || first != want {
 		t.Fatal("snapshot lifetime")
+	}
+}
+
+type noopApp struct{}
+
+func (noopApp) Draw(*Surface) error { panic("unexpected draw") }
+func (noopApp) Event(Event) Action  { panic("unexpected event") }
+
+func TestInvalidAppInput(t *testing.T) {
+	// Positive intervals require a Tick method.
+	for _, interval := range []time.Duration{-1, 1, math.MaxInt64} {
+		if err := Run(noopApp{}, Options{TickInterval: interval}); err != ErrRange {
+			t.Fatal(err)
+		}
+	}
+	for _, labels := range [][]string{nil, {"a\x00b"}, {"\xff"}, make([]string, 16385), {strings.Repeat("a", MaxText)}} {
+		if _, _, err := Pick(labels); err != ErrRange {
+			t.Fatal(err)
+		}
 	}
 }

@@ -1,6 +1,6 @@
 {
   "name": "tidal-kit-react",
-  "version": "1.2.0",
+  "version": "2.0.0",
   "description": "React bindings for the Tidal Kit terminal renderer",
   "type": "module",
   "main": "./index.js",
@@ -17,7 +17,8 @@
     "host.js",
     "demo.mjs",
     "counter.tsx",
-    "README.md"
+    "README.md",
+    "README.ja.md"
   ],
   "engines": {
     "node": ">=20"
@@ -33,7 +34,7 @@
   },
   "peerDependencies": {
     "react": "~19.2.0",
-    "tidal-kit": "^1.2.0"
+    "tidal-kit": "^2.0.0"
   },
   "devDependencies": {
     "react": "19.2.3",

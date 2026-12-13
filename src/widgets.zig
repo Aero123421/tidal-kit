@@ -17,6 +17,23 @@ pub const Theme = struct {
     accent: Color = 0x69e1e5,
     selected: Color = 0x24223d,
 
+    pub const highContrastDark = Theme{
+        .bg = 0x000000,
+        .fg = 0xffffff,
+        .muted = 0xbcd6ed,
+        .edge = 0x626e79,
+        .accent = 0x7cfff6,
+        .selected = 0x101528,
+    };
+    pub const highContrastLight = Theme{
+        .bg = 0xffffff,
+        .fg = 0x081420,
+        .muted = 0x30184a,
+        .edge = 0x72798a,
+        .accent = 0x001756,
+        .selected = 0xe5f0ff,
+    };
+
     pub fn normal(self: Theme) Style {
         return .{ .fg = self.fg, .bg = self.bg };
     }
@@ -25,8 +42,13 @@ pub const Theme = struct {
         return .{ .fg = self.accent, .bg = self.bg, .attrs = .{ .bold = true } };
     }
 
-    fn highlight(self: Theme) Style {
-        return .{ .fg = self.accent, .bg = self.selected, .attrs = .{ .bold = true } };
+    /// Reverse remains visible when the renderer omits both colors.
+    pub fn focusStyle(self: Theme) Style {
+        return .{ .fg = self.accent, .bg = self.bg, .attrs = .{ .bold = true, .reverse = true } };
+    }
+
+    pub fn selectionStyle(self: Theme, focused: bool) Style {
+        return .{ .fg = self.accent, .bg = self.selected, .attrs = .{ .bold = true, .reverse = focused, .underline = !focused } };
     }
 };
 
@@ -129,7 +151,7 @@ pub fn paragraph(c: Canvas, str: Text, style: Style) usize {
 /// Fill a button, with its label centered both horizontally and vertically.
 pub fn button(c: Canvas, str: Text, focused: bool, theme: Theme) void {
     if (c.w == 0 or c.h == 0) return;
-    const style = if (focused) Style{ .fg = theme.bg, .bg = theme.accent, .attrs = .{ .bold = true } } else Style{ .fg = theme.fg, .bg = theme.selected };
+    const style = if (focused) theme.focusStyle() else Style{ .fg = theme.fg, .bg = theme.selected };
     c.clear(style);
     label(row(c, (c.h - 1) / 2, 0, c.w), str, .center, style);
 }
@@ -240,6 +262,11 @@ pub fn scrollbar(c: Canvas, total: usize, first: usize, theme: Theme) void {
 
 /// One row per item. Only visible items are measured and painted.
 pub fn list(c: Canvas, names: []const Text, selection: *Selection, theme: Theme) void {
+    listFocused(c, names, selection, theme, true);
+}
+
+/// Keep the selected item identifiable while keyboard focus moves elsewhere.
+pub fn listFocused(c: Canvas, names: []const Text, selection: *Selection, theme: Theme, focused: bool) void {
     selection.fit(names.len, c.h);
     c.clear(theme.normal());
     if (c.w == 0 or c.h == 0) return;
@@ -249,7 +276,7 @@ pub fn list(c: Canvas, names: []const Text, selection: *Selection, theme: Theme)
     for (0..@min(c.h, names.len)) |y| {
         const i = y + selection.first;
         const selected = i == selection.index;
-        const style = if (selected) theme.highlight() else theme.normal();
+        const style = if (selected) theme.selectionStyle(focused) else theme.normal();
         if (selected) {
             row(c, y, 0, w).clear(style);
             if (pad > 0) c.put(0, y, '›', style);
@@ -280,7 +307,7 @@ pub fn table(c: Canvas, columns: []const Column, cells: []const Text, selection:
     const header = Style{ .fg = theme.muted, .bg = theme.bg, .attrs = .{ .bold = true } };
     const n = @min(count, h);
     if (selection) |state| if (n != 0) {
-        row(c, state.index - first + 1, 0, w).clear(theme.highlight());
+        row(c, state.index - first + 1, 0, w).clear(theme.selectionStyle(true));
     };
     // Keep the first column readable when even the gutters would not fit.
     const visible = columns[0..@min(columns.len, (w + 1) / 2)];
@@ -306,7 +333,7 @@ pub fn table(c: Canvas, columns: []const Column, cells: []const Text, selection:
             const base = index * columns.len;
             if (k >= cells.len - base) break;
             const selected = selection != null and selection.?.index == index;
-            label(row(c, y + 1, x, width), cells[base + k], col.alignment, if (selected) theme.highlight() else theme.normal());
+            label(row(c, y + 1, x, width), cells[base + k], col.alignment, if (selected) theme.selectionStyle(true) else theme.normal());
         }
         x +|= width +| 1;
     }
@@ -423,7 +450,10 @@ pub fn field(c: Canvas, editor: *Editor, placeholder: Text, focused: bool, theme
     if (str.len == 0) {
         const x: usize = if (focused) @min(2, c.w) else 0;
         label(row(c, 0, x, c.w - x), placeholder, .left, .{ .fg = theme.muted, .bg = style.bg });
-        if (focused) c.put(0, 0, ' ', caret);
+        if (focused) {
+            c.put(0, 0, ' ', caret);
+            c.setTextCursor(0, 0);
+        }
         return;
     }
     if (!focused) {
@@ -444,6 +474,7 @@ pub fn field(c: Canvas, editor: *Editor, placeholder: Text, focused: bool, theme
     if (glyph != null and needed <= c.w) {
         _ = c.text(x, 0, str[editor.cursor..][0..glyph.?.len], caret);
     } else c.put(x, 0, ' ', caret);
+    c.setTextCursor(x, 0);
 }
 
 const expect = std.testing.expect;
@@ -576,4 +607,36 @@ test "single-line field keeps voiced kana and joined emoji intact across edits a
     try std.testing.expectEqualStrings("A🇯🇵", e.text());
     try expect(e.insert("ﾊ") and e.insert("ﾟ"));
     try expect(e.handle(.{ .code = .left }) and e.cursor == "A🇯🇵".len);
+}
+
+test "contrast themes keep text at 7:1 and borders and progress at 3:1" {
+    const Check = struct {
+        fn channel(value: u8, indexed: bool) f64 {
+            // Renderer rounds to six bins. Assume the standard xterm cube.
+            const cube = [_]u8{ 0, 95, 135, 175, 215, 255 };
+            const level = if (indexed) cube[(@as(usize, value) + 25) / 51] else value;
+            const x = @as(f64, @floatFromInt(level)) / 255;
+            return if (x <= 0.04045) x / 12.92 else std.math.pow(f64, (x + 0.055) / 1.055, 2.4);
+        }
+        fn luminance(rgb: Color, indexed: bool) f64 {
+            return 0.2126 * channel(@truncate(rgb >> 16), indexed) +
+                0.7152 * channel(@truncate(rgb >> 8), indexed) +
+                0.0722 * channel(@truncate(rgb), indexed);
+        }
+        fn ratio(a: Color, b: Color, indexed: bool) f64 {
+            const x = luminance(a, indexed);
+            const y = luminance(b, indexed);
+            return (@max(x, y) + 0.05) / (@min(x, y) + 0.05);
+        }
+    };
+    for ([_]Theme{ Theme.highContrastDark, Theme.highContrastLight }) |t| {
+        for ([_]bool{ false, true }) |indexed| {
+            for ([_]Color{ t.fg, t.muted, t.accent }) |ink| {
+                try expect(Check.ratio(ink, t.bg, indexed) >= 7);
+                try expect(Check.ratio(ink, t.selected, indexed) >= 7);
+            }
+            try expect(Check.ratio(t.edge, t.bg, indexed) >= 3);
+            try expect(Check.ratio(t.edge, t.accent, indexed) >= 3);
+        }
+    }
 }

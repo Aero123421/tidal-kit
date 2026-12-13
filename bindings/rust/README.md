@@ -1,15 +1,194 @@
 # Tidal Kit for Rust
 
-The optional `tidal-kit` crate uses the Rust standard library and the matching native libtidal from this release. No third-party Rust dependencies. The application owns terminal mode, restoration, input and output. The crate exposes a screen, borrowed ANSI frames, typed input events and reusable draw batches.
+Build an interactive terminal app with the `App` trait, or add a searchable [`pick` prompt](examples/pick.rs) to a CLI. The `tidal-kit` crate uses the standard library and the matching Tidal native runtime.
 
-From the repository root on Linux, with Zig 0.14.1 and Rust installed, run the following commands. To use a bundled build, set `TIDAL_LIB_DIR` to the matching directory under dist instead.
+This local 2.0.0 crate needs Rust 1.74+, Cargo and a native linker. The full SDK ZIP includes prebuilt static libraries for Linux x86-64, Linux ARM64 and macOS ARM64. For a source checkout, run `zig build native-static -Doptimize=ReleaseSafe` with Zig 0.14.1 at the repository root first. Windows x64 MSVC uses shared linking. Linux ARM64, macOS ARM64 and Windows builds are previews.
+
+If you have the standalone Rust tarball, [add it to your CLI](#add-tidal-to-an-existing-cli). The Projects example uses the full SDK.
+
+## Try a screen without opening a terminal
+
+On Linux or macOS, start in the crate directory, `bindings/rust` in the full SDK. Unset `TIDAL_LIB_DIR` if it points to an older SDK. If you copied `bindings/rust` out of the SDK by hand, set `TIDAL_LIB_DIR` to the absolute directory containing the matching target’s `libtidal_static.a` from the same SDK version.
 
 ```sh
-zig build native -Doptimize=ReleaseSafe
-export TIDAL_LIB_DIR="$PWD/zig-out/lib"
-export LD_LIBRARY_PATH="$TIDAL_LIB_DIR${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-cargo test --manifest-path bindings/rust/Cargo.toml --offline --locked
-cargo run --manifest-path bindings/rust/Cargo.toml --offline --locked --example frame > frame.ansi
+cargo run --offline --features static --example projects -- --snapshot
+cargo test --offline --features static
+cargo run --offline --features static --example projects
 ```
 
-See [the guide](../../docs/RUST.md) for setup, limits and examples.
+The first command renders [Projects](examples/projects.rs) to an 80 × 12 grid using the same `App::draw` as the interactive app. Run the last command in a terminal. Type to filter the list and use ↑/↓ to update the Markdown preview. Enter prints the selected label after `run` restores the terminal. Esc cancels.
+
+## Start a new app
+
+For a static build, start at the full SDK root with Python 3.9+ and choose a fresh directory.
+
+```sh
+unset TIDAL_LIB_DIR
+python3 tools/doctor.py rust --template projects
+python3 tools/new.py rust my-rust-app --template projects
+cd my-rust-app
+cargo test --offline
+cargo run --offline -- --snapshot
+```
+
+The generated app already enables the `static` feature in its manifest. Edit `src/main.rs` and run `cargo run --offline` to interact. Keep the generated `sdk/` directory with the app, including its target archive and notices.
+
+| Template | Try it |
+| --- | --- |
+| [counter](examples/counter.rs) | Press Enter or click to count. This is the default template and runs interactively. |
+| [projects](examples/projects.rs) | Filter a list with a preview and print the chosen label. |
+| [jobs](examples/jobs.rs) | Browse 100,000 rows or pipe three tab-separated fields per line with `--tsv`. |
+| [compose](examples/compose.rs) | Edit a multiline draft and press Ctrl+S to write it to stdout. |
+
+Projects, Jobs and Compose all accept `--snapshot`. For the complete setup and platform notes, see `docs/INSTALL-NATIVE.md` in the full SDK.
+
+## Add Tidal to an existing CLI
+
+Start in the directory containing your app’s `Cargo.toml`. Choose **one** of these ways to create `third_party/tidal`. Use a fresh destination.
+
+**Standalone archive.** No Python, Zig or full SDK is needed. On Linux x86-64, put the archive and its trusted checksum file in the app root. Verify the checksum before extracting.
+
+```sh
+file=tidal-kit-rust-2.0.0-linux-x64.tar.gz
+sha256sum -c "$file.sha256" &&
+  mkdir -p third_party &&
+  mkdir third_party/tidal &&
+  tar -xzf "$file" --strip-components=1 -C third_party/tidal
+```
+
+For ARM64 use the `linux-arm64` or `macos-arm64` package. On macOS, replace `sha256sum -c` with `shasum -a 256 -c`.
+
+**Full SDK.** With Python 3.9+ and the SDK in `../tidal-kit` beside your app, generate the same dependency.
+
+```sh
+mkdir -p third_party
+python3 ../tidal-kit/tools/new.py rust third_party/tidal --library
+```
+
+**Connect your app.** In either case, add this entry under `[dependencies]` in your app’s `Cargo.toml`.
+
+```toml
+tidal-kit = { path = "third_party/tidal" }
+```
+
+Keep the entire directory with your app. The included `tidal-target.txt` selects static linking automatically. Existing manifests with `features = ["static"]` also work. With any other dependencies cached, build your app and the local API guide from the app root.
+
+```sh
+unset TIDAL_LIB_DIR
+cargo build --offline
+cargo doc --offline
+```
+
+Open `target/doc/tidal_kit/index.html` for the local API guide. Use `tidal_kit` in imports. Try the example in `third_party/tidal/README.md` and run `cargo run --offline`. The [picker](examples/pick.rs) shows how `pick(&labels)?` returns the original zero-based index in `Some`, or `None` on cancellation.
+
+**Direct SDK path.** If you keep the full SDK alongside your app and point Cargo directly at `bindings/rust`, the default is shared linking. For static linking use this dependency entry instead.
+
+```toml
+tidal-kit = { path = "../tidal-kit/bindings/rust", features = ["static"] }
+```
+
+For input from a pipe on Linux and macOS, see [Choose](examples/choose.rs). It keeps the prompt on the controlling terminal and stdout free for the result. The full SDK includes an end-to-end selection test in `docs/RUST-COMPONENTS.md` and manual-clock examples in `docs/TEST-SCREEN.md`.
+
+## Choose the target library
+
+`TIDAL_LIB_DIR` overrides automatic lookup. Set it to the absolute directory containing the target library, or unset it before switching targets. When linking directly to this SDK, Cargo checks `zig-out/lib` first for native builds. Cross builds skip that directory and use `dist/<platform>/lib`. For example, with an ARM64 Rust standard library and cross linker configured, run this from `bindings/rust` in the full SDK to use `dist/linux-arm64/lib`.
+
+```sh
+unset TIDAL_LIB_DIR
+cargo build --locked --offline --features static --target aarch64-unknown-linux-gnu --example jobs
+```
+
+The generator prefers the host archive under `dist` and falls back to `zig-out`. To force a checkout build, pass `--prefix zig-out` from the checkout root or an absolute path to that build prefix from your app. Standalone archives, generated apps and `--library` dependencies each contain a single target. To switch targets, unpack the matching archive or generate a fresh dependency with the corresponding SDK flag, such as `--target linux-arm64`, and update your Cargo path.
+
+For shared linking, use the full SDK binding without the `static` feature. Select the matching library directory at build time with `TIDAL_LIB_DIR`. At runtime, make the same library available to the loader, for example through `LD_LIBRARY_PATH` on Linux or `DYLD_LIBRARY_PATH` on macOS. On Windows x64 MSVC, link with `tidal.lib` and place `tidal.dll` beside your executable.
+
+## Add commands to a patch review screen
+
+Create a [`DiffView`](src/diff.rs) with `DiffView::new(patch)?` and call `view.set_split(true)?` for paired changes. In `App::event`, match on `view.handle(event)`. Return `Action::Redraw` for `Ok(true)` and handle errors in your app. Use `view.draw(ui, area, theme)?`, then read `view.info()?` for counts, the selected unified row, hunk and horizontal offset. Below 72 columns the view automatically falls back to unified lines. The row and hunk indices are zero-based. Use n and p to jump between hunks and the left and right arrows to pan.
+
+For a modal [`CommandPalette`](src/palette.rs), start with `CommandPalette::new(&[Command::new("Toggle split"), Command::new("Close")])?`. Both widgets copy their input. Keep the requested split setting in your app so a narrow window can remember it. While the palette is open, route all input to it and draw it last. Only `CommandResult::Chosen(0)` should toggle the layout in this example. `Disabled(i)` identifies the original command for feedback. Show its reason, keep the palette open and never dispatch its action. See the [component tests](tests/components.rs) for aliases, disabled commands, paste handling and layout changes.
+
+## Wake an idle screen from a worker
+
+Run the [prime counter](examples/worker.rs) from `bindings/rust` with a matching native library.
+
+```sh
+cargo test --offline --features static --example worker
+cargo run --offline --features static --example worker -- --exit-on-done
+```
+
+At **Ready**, press Enter. The worker counts the primes through 100,000. With `--exit-on-done`, the app restores the terminal and prints `Done   9592 primes through 100000`. Omit `--exit-on-done` to keep the result on screen until Esc or q. Ctrl+C cancels. The worker can finish even while the terminal is unfocused. The test sends focus loss before Enter, delivers several updates per wake and checks both exit modes without a terminal.
+
+### Adapt an existing CLI
+
+Save this as `src/main.rs` in your CLI with the path dependency above. Run `cargo run --offline -- Cargo.toml src/main.rs` to check file metadata. Esc closes the screen. The worker sends one result per path. The UI sleeps between notifications and needs no timer.
+
+```rust
+use std::{env, fs, sync::mpsc::{sync_channel, Receiver}, thread};
+use tidal_kit::{run_with_waker, Action, Align, App, Event, Key, Options, Result, Theme, Tidal, Waker};
+
+struct Scan {
+    inbox: Receiver<bool>,
+    total: usize,
+    checked: usize,
+    failed: usize,
+}
+
+impl App for Scan {
+    fn wake(&mut self) -> Action {
+        let before = self.checked;
+        for ok in self.inbox.try_iter().take(32) {
+            self.checked += 1;
+            self.failed += usize::from(!ok);
+        }
+        if before == self.checked { Action::Ignore } else { Action::Redraw }
+    }
+
+    fn event(&mut self, event: Event) -> Action {
+        match event {
+            Event::Key { key: Key::Escape, .. } => Action::Quit,
+            _ => Action::Ignore,
+        }
+    }
+
+    fn draw(&mut self, ui: &mut Tidal) -> Result<()> {
+        let theme = Theme::default();
+        ui.clear(theme.bg);
+        let line = format!("{}/{} checked, {} failed   Esc close", self.checked, self.total, self.failed);
+        ui.label(ui.area(), &line, Align::Left, theme)
+    }
+}
+
+fn main() -> Result<()> {
+    let paths: Vec<_> = env::args_os().skip(1).collect();
+    let signal = Waker::new()?;
+    thread::scope(|scope| {
+        let sender = signal.clone();
+        let (tx, inbox) = sync_channel(32);
+        let mut app = Scan { inbox, total: paths.len(), checked: 0, failed: 0 };
+        let worker = scope.spawn(move || -> Result<()> {
+            for path in paths {
+                if tx.send(fs::metadata(path).is_ok()).is_err() { break; }
+                sender.notify()?;
+            }
+            Ok(())
+        });
+        let result = run_with_waker(&mut app, Options::default(), &signal);
+        drop(app);
+        worker.join().expect("worker panicked")?;
+        result
+    })
+}
+```
+
+**Publish before notifying.** `Waker` is a thread-safe, cloneable signal. Store data in a channel or another synchronized structure. Multiple calls to `notify` can produce a single `App::wake`. This example drains up to the channel’s full capacity on each wake. If you process fewer items, notify again when more work remains. For a [job list](examples/jobs.rs), send an index and status and let `VirtualList` paint only visible rows.
+
+**Release the receiver before joining.** Dropping the app releases a worker blocked on a full channel, including when opening the terminal fails. An in-flight I/O call still needs to finish. Use timeouts for operations that may block indefinitely.
+
+**Handle failures.** `Waker::new` and `notify` return `Error::Waker` on native resource or signaling failure. Success can mean a wake is already pending. It does not guarantee a running receiver. If notification fails while the app is idle, Esc still lets you leave the loop and retrieve the worker error. Only one terminal session can run at a time.
+
+**Test without timing races.** Enqueue results directly and call `TestScreen::wake()` to run the callback synchronously. It returns the callback’s action. Call `step` to paint. The harness does not consume a native waker.
+
+## Test an inline prompt
+
+On Linux and macOS, pass the physical terminal dimensions to `TestScreen::new` and `resize`. With `options.terminal.inline_rows = 3`, a 60 × 20 terminal gives the app a 60 × 3 grid. Resizing to 60 × 10 keeps the grid and forces a repaint because the prompt can move. Resizing to 60 × 2 clears and shrinks the grid. Set `options.mouse = false` for inline mode. The harness counts the grid diff from `Tidal::render` and skips terminal-specific cursor positioning and cleanup.

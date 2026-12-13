@@ -16,7 +16,8 @@ target, envkey, filename = {
 with TemporaryDirectory(prefix="tidal go client ") as folder:
     sdk = Path(folder) / "sdk"
     lib = Path("dist") / target / "lib" / filename
-    for name in (lib, Path("bindings/go/go.mod"), Path("bindings/go/tidal.go"), Path("bindings/go/batch.go"), Path("bindings/go/input.go"), Path("include/tidal.h")):
+    sources = [p.relative_to(root) for p in (root / "bindings/go").glob("*.go")]
+    for name in (lib, Path("bindings/go/go.mod"), Path("include/tidal.h"), *sources):
         (sdk / name).parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(root / name, sdk / name)
     app = sdk.parent / "app"
@@ -25,13 +26,13 @@ with TemporaryDirectory(prefix="tidal go client ") as folder:
 
 go 1.20
 
-require tidal.local/kit v0.0.0
-replace tidal.local/kit => ../sdk/bindings/go
+require github.com/Aero123421/tidal-kit/bindings/go/v2 v2.0.0
+replace github.com/Aero123421/tidal-kit/bindings/go/v2 => ../sdk/bindings/go
 """, encoding="utf-8")
     (app / "main.go").write_text('''package main
 import (
     "fmt"
-    ui "tidal.local/kit"
+    ui "github.com/Aero123421/tidal-kit/bindings/go/v2"
 )
 func main() {
     screen, err := ui.New(6, 1)

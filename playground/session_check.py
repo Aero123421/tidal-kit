@@ -3,17 +3,39 @@ from base64 import b64decode
 from os import environ
 from pathlib import Path
 
+from wasm_check import check_unavailable
 from playwright.sync_api import sync_playwright, expect
 
 root = Path(__file__).resolve().parent.parent
-with sync_playwright() as pw:
-    browser = pw.chromium.launch(executable_path=environ.get("CHROMIUM"))
-    page = browser.new_page(offline=True)
+
+
+def check(browser, locale):
+    ja = locale == "ja-JP"
+    page = browser.new_page(offline=True, locale=locale)
     errors, requests = [], []
     page.on("pageerror", lambda e: errors.append(str(e)))
     page.on("request", lambda r: requests.append(r.url) if r.url.startswith(("http:", "https:")) else None)
-    page.goto((root / "TidalSession.html").as_uri())
+    source = root / "TidalSession.html"
+    if environ.get("TIDAL_IN_MEMORY") == "1":
+        page.set_content(source.read_text(encoding="utf-8"))
+    else:
+        page.goto(source.as_uri())
     page.wait_for_selector("body[data-ready=true]")
+    expect(page.locator("html")).to_have_attribute("lang", "ja" if ja else "en")
+    expect(page.locator("#accessible")).to_contain_text("双鯉" if ja else "Twin Koi")
+    expect(page.locator("input")).to_have_accessible_name("ログを検索" if ja else "Search log")
+    expect(page.locator("#prev")).to_have_accessible_name("前の記録" if ja else "Previous entry")
+    page.keyboard.press("/")
+    expect(page.locator("input")).to_be_focused()
+    page.locator("input").fill("x" * 200)
+    expect(page.locator("#readerStatus")).to_have_text("該当なし" if ja else "No matches")
+    page.keyboard.press("Escape")
+    expect(page.locator("input")).to_have_value("")
+    expect(page.locator("#readerStatus")).to_contain_text("7 / 7")
+    page.locator("#license").press("Enter")
+    expect(page.get_by_role("dialog")).to_have_accessible_name("Tidal Kit · MIT")
+    page.keyboard.press("Escape")
+    expect(page.locator("#license")).to_be_focused()
     for i, name in enumerate(("desktop", "mobile")):
         raw = page.locator("#stage img").nth(i).get_attribute("src")
         assert b64decode(raw.split(",", 1)[1]) == (root / "examples/review" / (name+".png")).read_bytes()
@@ -29,12 +51,20 @@ with sync_playwright() as pw:
         assert page.locator("#stage img").nth(1).bounding_box()["width"] == 390
         page.keyboard.press("Escape")
         page.locator("input").fill("縦長画面の検索に該当なし")
-        expect(page.locator("#readerStatus")).to_have_text("該当なし")
+        expect(page.locator("#readerStatus")).to_have_text("該当なし" if ja else "No matches")
         page.locator("input").fill("Mobile")
         expect(page.locator("#readerStatus")).to_contain_text("5 / 7")
-        expect(page.locator("#fold")).to_have_text("折りたたむ")
+        expect(page.locator("#fold")).to_have_text("折りたたむ" if ja else "Collapse")
         page.locator("#fold").click()
-        expect(page.locator("#fold")).to_have_text("開く")
+        expect(page.locator("#fold")).to_have_text("開く" if ja else "Expand")
+        page.locator("#language").press("Enter")
+        expect(page.locator("html")).to_have_attribute("lang", "en" if ja else "ja")
+        expect(page.locator("#prev")).to_have_accessible_name("Previous entry" if ja else "前の記録")
+        expect(page.locator("#fold")).to_have_text("Expand" if ja else "開く")
+        expect(page.locator("#file")).to_have_text("mobile.png")
+        expect(page.locator("input")).to_have_value("Mobile")
+        expect(page.locator("#readerStatus")).to_contain_text("5 / 7")
+        page.click("#language")
         page.locator("#prev").click()
         expect(page.locator("#accessible")).to_contain_text("grid-template")
         page.locator("#theme").click()
@@ -46,13 +76,28 @@ with sync_playwright() as pw:
     page.locator("#reset").click()
     page.locator("#play").click()
     expect(page.locator("#readerStatus")).to_contain_text("2 / 2")
+    expect(page.locator("#readerStatus")).to_contain_text("4 / 4")
     page.locator("#play").click()
-    page.locator("#prev").click()
-    expect(page.locator("#readerStatus")).to_contain_text("1 / 2")
+    page.click("#language")
+    expect(page.locator("#readerStatus")).to_contain_text("4 / 4")
+    expect(page.locator("#accessible")).to_contain_text("grid-template")
+    expect(page.locator("#play")).to_have_text("Resume" if ja else "続き")
+    page.click("#language")
+    page.keyboard.press("Home")
+    expect(page.locator("#readerStatus")).to_contain_text("1 / 4")
     page.locator("#play").click()
     expect(page.locator("#readerStatus")).to_contain_text("1 / 7", timeout=15000)
     page.locator("#end").click()
     expect(page.locator("#readerStatus")).to_contain_text("7 / 7")
     assert not requests and not errors, (requests, errors)
     print("PASS playback, pause, pinned selection, exact PNG bytes, no HTTP requests")
-    browser.close()
+    page.close()
+
+
+if __name__ == "__main__":
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(executable_path=environ.get("CHROMIUM"))
+        check_unavailable(browser, root / "TidalSession.html")
+        for locale in ("en-US", "ja-JP"):
+            check(browser, locale)
+        browser.close()

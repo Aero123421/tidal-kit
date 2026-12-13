@@ -16,7 +16,8 @@ fn show(frame: ui.image.Image) !void {
 
     const size = try tty.size();
     if (size.w == 0 or size.h == 0) return;
-    display.tiled = ui.presenter.pixelSize(size.w, size.h) != null;
+    const actual = ui.presenter.pixelSize(size.w, size.h);
+    display.tiled = if (actual) |px| px.w == frame.w and px.h == frame.h else false;
     try display.present(out, frame, size.w, size.h);
     _ = try tty.next(2000);
     try display.close(out);

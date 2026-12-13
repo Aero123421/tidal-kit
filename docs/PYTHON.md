@@ -1,5 +1,7 @@
 # Tidal Kit for Python
 
+[English quick start and installation](../bindings/python/README.md)
+
 Python 3.9 以降向けの描画ライブラリです。標準ライブラリの ctypes から Zig の ABI 1 を呼び出します。端末のモード変更や入力の読み取り、出力先の決定はアプリ側で行います。ライブラリ単体での通信や端末への自動書き込みはありません。
 
 1.2.0 の `ui.snapshot()` は画面の全文字を `str` で取得します。行の間は LF、末尾に改行は付きません。スタイルを含まず、次の `ui.render()` の差分は変化しません。
@@ -10,7 +12,7 @@ Python 3.9 以降向けの描画ライブラリです。標準ライブラリの
 
 ```sh
 python3 -m venv .venv
-.venv/bin/python -m pip install --no-index --no-deps --find-links dist/wheels tidal-kit==1.2.0
+.venv/bin/python -m pip install --no-index --no-deps --find-links dist/wheels tidal-kit==2.0.0
 .venv/bin/python -c 'from tidal import Tidal; print(Tidal)'
 ```
 

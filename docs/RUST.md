@@ -1,28 +1,161 @@
 # Rust バインディング
 
-`bindings/rust` は、同梱の Zig 製共有ライブラリを Rust から利用するためのオプションです。Rust 標準ライブラリだけでビルドできます。端末の raw モード切り替え、サイズ取得、イベントループ、終了処理はホスト側で行います。
+2.0.0 候補版の `tidal-kit` は Rust 1.74 以降、Cargo、対象環境のリンカー、同じ版の `libtidal` を使います。`run` で対話アプリを起動し、`pick` で候補を検索できます。独自のイベントループには `Tidal` と `Parser` を個別に組み込めます。
 
-## ビルドとテスト
+Rust 単体のアーカイブを使う場合は [既存の CLI に追加する](#既存の-cli-に追加する) に進んでください。以下の Projects は完全版 SDK のサンプルです。
 
-Linux x86-64 用の配布バイナリを使う場合はプロジェクト直下で実行します。
+## 静的リンクで最初の画面を作る
+
+完全版 SDK の ZIP には Linux x86-64、Linux ARM64、macOS ARM64 用の静的ライブラリが入っています。展開先のルートで次を実行します。ソースから試すときは先に Zig 0.14.1 で `zig build native-static -Doptimize=ReleaseSafe` を実行します。別の SDK 用に `TIDAL_LIB_DIR` を設定していたら解除します。Windows x64 MSVC では後述の共有ライブラリを使います。Linux ARM64 版、macOS 版、Windows 版はプレビューです。
+
+```sh
+cargo run --manifest-path bindings/rust/Cargo.toml --locked --offline --features static --example projects
+cargo test --manifest-path bindings/rust/Cargo.toml --locked --offline --features static
+```
+
+[Projects](../bindings/rust/examples/projects.rs) は `Picker` を左に、選択中の説明を `markdown` で右に描きます。小さい画面では `columns` を `rows` に切り替えます。`Theme::HIGH_CONTRAST_LIGHT` と `Theme::HIGH_CONTRAST_DARK` も選べます。`--example projects -- --snapshot` なら対話端末が不要です。
+
+[別のクレートから利用](INSTALL-NATIVE.md) · [画面部品の API](RUST-COMPONENTS.md) · [TestScreen で時刻・入力・表示を検査](TEST-SCREEN.md)
+
+## 新しいアプリを作る
+
+静的リンク用のひな形を使います。Python 3.9 以降で [環境を確認](DOCTOR.md) し、SDK のルートから未作成のディレクトリを指定します。
+
+```sh
+python3 tools/doctor.py rust --template projects
+python3 tools/new.py rust my-rust-app --template projects
+cd my-rust-app
+cargo test --offline
+cargo run --offline -- --snapshot
+```
+
+ひな形の `Cargo.toml` では `static` が有効です。`src/main.rs` を編集し、`cargo run --offline` で対話画面を開きます。生成された `sdk/` には対象機種の静的ライブラリとライセンスが入っているので、アプリと一緒に管理します。
+
+| テンプレート | 試せる操作 |
+| --- | --- |
+| [counter](../bindings/rust/examples/counter.rs)（既定） | Enter またはクリックで加算。対話端末が必要です。 |
+| [projects](../bindings/rust/examples/projects.rs) | プレビューを見ながら絞り込み、Enter で選択。 |
+| [jobs](../bindings/rust/examples/jobs.rs) | 10 万行の一覧から ID を選択。`--tsv` で [手元のデータ](JOBS.md) も使えます。 |
+| [compose](../bindings/rust/examples/compose.rs) | 複数行を編集し、Ctrl+S で標準出力に書き出し。 |
+
+`projects`、`jobs`、`compose` は `--snapshot` で端末を開かずに表示を確認できます。
+
+## 既存の CLI に追加する
+
+アプリの `Cargo.toml` があるディレクトリで、[どちらか一方の方法](INSTALL-NATIVE.md#choose-a-package) で `third_party/tidal` を新規作成します。
+
+**Rust 単体のアーカイブを使う場合** は Python、Zig、完全版 SDK が不要です。Linux x86-64 ではアーカイブと信頼できるチェックサムファイルをアプリのルートに置き、次を実行します。
+
+```sh
+file=tidal-kit-rust-2.0.0-linux-x64.tar.gz
+sha256sum -c "$file.sha256" &&
+  mkdir -p third_party &&
+  mkdir third_party/tidal &&
+  tar -xzf "$file" --strip-components=1 -C third_party/tidal
+```
+
+ARM64 では機種に合わせてファイル名の `linux-x64` を `linux-arm64` または `macos-arm64` に変更します。macOS では `sha256sum -c` の代わりに `shasum -a 256 -c` を使います。
+
+**完全版 SDK から生成する場合** は Python 3.9 以降を用意します。SDK をアプリと同じ親ディレクトリの `tidal-kit` に置きます。
+
+```sh
+mkdir -p third_party
+python3 ../tidal-kit/tools/new.py rust third_party/tidal --library
+```
+
+生成ツールは `dist` の対象機種を優先します。ローカルビルドを指定するには上のコマンドに `--prefix ../tidal-kit/zig-out` を追加します。
+
+**どちらの場合も** アプリの `Cargo.toml` の `[dependencies]` に次の行を追加します。
+
+```toml
+tidal-kit = { path = "third_party/tidal" }
+```
+
+同梱の `tidal-target.txt` により自動で静的リンクされます。既存の `features = ["static"]` は残しても構いません。`third_party/tidal` はディレクトリごと保存してください。ほかの依存関係も手元にあれば、アプリのルートで次を実行できます。
+
+```sh
+unset TIDAL_LIB_DIR
+cargo build --offline
+cargo doc --offline
+```
+
+API の説明は `target/doc/tidal_kit/index.html` で読めます。Rust では `tidal_kit` として参照します。新しいアプリなら下の「候補を選ぶ」のコードを `src/main.rs` に保存し、`cargo run --offline` で試せます。
+
+完全版 SDK の `bindings/rust` を直接参照する場合は共有リンクが既定です。静的リンクにするには、上の依存関係の代わりに次の行を使います。
+
+```toml
+tidal-kit = { path = "../tidal-kit/bindings/rust", features = ["static"] }
+```
+
+## 共有ライブラリでのビルドとテスト
+
+Linux x86-64 用の配布バイナリを使う場合は SDK のルートで実行します。
 
 ```sh
 export TIDAL_LIB_DIR="$PWD/dist/linux-x64/lib"
 export LD_LIBRARY_PATH="$TIDAL_LIB_DIR${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 cargo test --manifest-path bindings/rust/Cargo.toml --offline --locked
+cargo run --manifest-path bindings/rust/Cargo.toml --offline --locked --example counter
+cargo run --manifest-path bindings/rust/Cargo.toml --offline --locked --example pick
 cargo run --manifest-path bindings/rust/Cargo.toml --offline --locked --example frame > frame.ansi
 ```
 
-ソースから試す場合は先に `zig build native -Doptimize=ReleaseSafe` を実行し、上記の TIDAL_LIB_DIR を `$PWD/zig-out/lib` に変更します。macOS では実行時に DYLD_LIBRARY_PATH を使用し、Windows MSVC ではリンク用の tidal.lib と実行時の tidal.dll を用意します。Rust 側の検証環境は Linux x86-64、Rust 1.85.1 です。
+ソースから試す場合は先に `zig build native -Doptimize=ReleaseSafe` を実行し、上記の `TIDAL_LIB_DIR` を `$PWD/zig-out/lib` に変更します。macOS では実行時に `DYLD_LIBRARY_PATH` を使用し、Windows MSVC ではリンク時に `tidal.lib` を使い、実行ファイルと同じ場所に `tidal.dll` を置きます。Rust 側の検証環境は Linux x86-64、Rust 1.74.0 と 1.85.1 です。
 
-`TIDAL_LIB_DIR` はビルド時のリンク先です。省略すると、プロジェクト内の zig-out/lib の後に対応機種の dist を探します。実行時の共有ライブラリ解決は OS が担当します。配布物にはアプリに対応する共有ライブラリを同梱し、信頼できるパスから読み込んでください。この版では ABI 1 の追加関数 `tidal_batch`、`tidal_set_mode`、`tidal_snapshot` を利用します。1.2.0 の共有ライブラリか、これらの関数を含む互換版を使ってください。
+`TIDAL_LIB_DIR` はビルド時のリンク先を指定します。実行時の共有ライブラリ解決は OS が担当します。配布物にはアプリに対応する共有ライブラリを同梱し、信頼できるパスから読み込んでください。`tidal_app_*`、`tidal_waker_*`、`tidal_palette_*`、`tidal_diff_*`、`tidal_pick_ex` を含む、この SDK と同じ版の ABI 1 ライブラリが必要です。
 
-アプリ側の Cargo.toml からは相対パスで参照できます。
+共有リンクでは、アプリ側の `Cargo.toml` から SDK を直接参照し、`static` を外します。
 
 ```toml
 [dependencies]
 tidal-kit = { path = "../tidal-kit/bindings/rust" }
 ```
+
+## クロスコンパイル時のライブラリ選択
+
+`TIDAL_LIB_DIR` を指定すると、常にそのディレクトリを使います。未指定の場合、SDK の `bindings/rust` は Cargo の `HOST` と `TARGET` が一致するときだけ `zig-out/lib` を優先します。クロスコンパイル時、またはローカルビルドがない場合は、ターゲットに対応する `dist/<機種>/lib` を探します。
+
+例として、Linux x86-64 で Linux ARM64 向けの Rust 標準ライブラリとクロスリンカーを設定済みなら、配布 ZIP のルートで次を実行します。`dist/linux-arm64/lib` が選ばれます。独自にビルドした ARM64 ライブラリを使う場合は、その格納先の絶対パスを `TIDAL_LIB_DIR` に指定してください。
+
+```sh
+unset TIDAL_LIB_DIR
+cargo build --manifest-path bindings/rust/Cargo.toml --locked --offline --features static --target aarch64-unknown-linux-gnu --example jobs
+```
+
+`tools/new.py rust` で生成したアプリや依存クレートには、指定した 1 機種分のライブラリが入ります。単体アーカイブや `--library` で生成したクレートでは、機種を記録した `tidal-target.txt` をアーカイブと一緒に管理してください。別の機種に切り替える場合は、たとえば `--target linux-arm64` を付けて新しいディレクトリに生成し、依存先を変更します。
+
+## 候補を選ぶ
+
+[この例](../bindings/rust/examples/pick.rs) をアプリの `src/main.rs` に置くと、入力で候補を絞り込み、上下キーで移動し、Enter で確定できます。
+
+```rust
+fn main() -> tidal_kit::Result<()> {
+    let labels = ["開発", "検証", "本番"];
+    if let Some(i) = tidal_kit::pick(&labels)? {
+        println!("{}", labels[i]);
+    }
+    Ok(())
+}
+```
+
+`pick` は `Result<Option<usize>>` を返します。確定時の `Ok(Some(i))` の `i` は元の配列の 0 始まりの位置です。Esc、Ctrl+C、入力終了では `Ok(None)` です。1〜16,384 件、各項目の区切り 1 バイトを含めて合計 1 MiB までで、項目内の NUL は使えません。検索語は UTF-8 で 4,096 バイトまでです。画面に埋め込む `Picker` の検索語は 1,024 バイトまでです。
+
+## 対話アプリを書く
+
+[カウンター](../bindings/rust/examples/counter.rs) は `App` を実装しています。`run(&mut model, Options::default())?` で開始します。
+
+- `event` は `Event` を受けて `Action::Ignore`、`Redraw`、`Quit` のいずれかを返します。クリックも使うには `Options { mouse: true, ..Options::default() }` を渡します。
+- `draw` は `&mut Tidal` の `width()` と `height()` に合わせて 1 画面を描きます。`resize`、`render`、`present` はランタイムが担当します。テストでは `Tidal::new(40, 8)?` を `draw` に渡し、`snapshot()?` で確認できます。
+- `Options { tick_interval: std::time::Duration::from_millis(100), ..Options::default() }` と `fn tick(&mut self) -> Action` で定期更新できます。初回描画の直前と、フォーカス中の指定間隔ごとに呼ばれます。遅れた回はまとめて 1 回です。0 で無効、正の値はミリ秒単位で切り上げ、上限は `u32::MAX` ミリ秒です。
+
+既定の `run` と `pick` は対話端末の標準入出力を占有します。非空の `NO_COLOR` で単色になります。Ctrl+C はランタイムが受け取り、通常終了・エラー・Rust のアンワインドで復元を試みます。プロセスのシグナルハンドラーは変更しません。強制終了や `panic=abort` では復元を保証できません。Linux と macOS で結果だけをパイプに渡す場合は [choose](../bindings/rust/examples/choose.rs) のように `pick_with_options` と `TerminalOptions { controlling_tty: true, inline_rows: 6 }` を使い、終了後に書き出します。インライン表示ではマウスを無効にします。
+
+### 入力と描画を組み合わせる
+
+- [バックグラウンド処理](../bindings/rust/examples/worker.rs) では `run_with_waker` を使います。結果をチャネルに送ってから `Waker::notify` を呼びます。フォーカスが外れていても `App::wake` が呼ばれます。複数の通知がまとまるため、受信待ちの結果をまとめて処理します。[Rust の実装例](../bindings/rust/README.md#wake-an-idle-screen-from-a-worker) も参照してください。
+- [コマンド検索](COMMANDS.md) では `CommandPalette::handle` が `CommandResult::Chosen(i)` を返したときだけ実行します。`Disabled(i)` では理由を表示します。どちらの添字も絞り込み前の配列を 0 から数えます。
+- [差分表示](DIFF.md) の `DiffView::handle` は `Result<bool>` を返します。`Ok(true)` で再描画し、描画後に `info()?` で実際のレイアウトと選択位置を確認します。
+- [TestScreen](TEST-SCREEN.md) の `step` は `Result<Option<usize>>` を返します。`Ok(None)` は待機中または終了、`Ok(Some(0))` は描画した結果の差分が 0 バイトだったことを示します。
 
 ## 画面を描く
 
@@ -49,7 +182,7 @@ fn main() -> Result<(), tidal_kit::Error> {
 - 描画できる大きさは各辺 1～8,192、合計 1,048,576 セル以下です。text の上限は UTF-8 で 1 MiB。戻り値は表示列数です。
 - `render()` は差分の比較基準を更新して借用したバイト列を返します。そのまま使えばコピーは不要です。次の描画、リサイズ、破棄をまたぐ場合は例のようにコピーしてください。送信を取りやめた場合は `invalidate()` を呼びます。
 - `present(&mut output)` は std::io::Write へ直接書き込みます。書き込み失敗時には、次回の全画面再描画を予約します。外側の flush は呼び出し側で行い、失敗したら invalidate してください。
-- Tidal は単一所有の型です。Drop が共有ライブラリのハンドルを解放します。別スレッドで画面を管理する場合はそのスレッド内で作成します。
+- `Tidal` は単一所有の型です。`Drop` がネイティブ側の描画コンテキストを解放します。別スレッドで画面を管理する場合はそのスレッド内で作成します。
 
 ## 表示内容を文字列で確認する
 

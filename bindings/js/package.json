@@ -1,6 +1,6 @@
 {
   "name": "tidal-kit",
-  "version": "1.2.0",
+  "version": "2.0.0",
   "description": "Zig/Wasm terminal UI, declarative layouts and optional pixel graphics",
   "type": "module",
   "exports": {
@@ -47,6 +47,7 @@
     "tidal.wasm",
     "demo.js",
     "README.md",
+    "README.ja.md",
     "cli.js",
     "batch.js",
     "batch.d.ts",

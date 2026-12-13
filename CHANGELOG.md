@@ -1,5 +1,36 @@
 # Changes
 
+## 2.0.0 (unreleased)
+
+### Build a terminal app
+
+- Generate an offline Zig 0.14.1 app with `zig build new -- my-app`. Add `--template projects` for a searchable review queue, `--template compose` for a multiline draft or `--template jobs` for a virtual list. Each [starter](docs/STARTERS.md) includes a local SDK and tests.
+- Use `python3 tools/new.py rust my-app` or `python3 tools/new.py go my-app` for the same four templates with a local static SDK, headless tests and the implementation skill.
+- Combine typed [form controls](docs/COMPONENTS.md), responsive layouts, keyboard shortcuts, mouse capture, dialogs and light or dark high-contrast themes. Export plain grids or static SVG previews without opening a terminal.
+- Embed a searchable `Picker` or a multiline [TextArea](docs/TEXTAREA.md) in Zig, Rust and Go. Test input, paste, resize and the passage of time on a manual clock. Keep CLI output separate from the interactive screen with [controlling-terminal and inline modes](docs/TERMINAL.md).
+- Filter [commands](docs/COMMANDS.md) by title or alias, review [split patches](docs/DIFF.md) with automatic narrow-screen fallback and [pick from 100,000 jobs](docs/JOBS.md) in Zig, Rust or Go. The Jobs example can return IDs from a tab-separated stream. It identifies the row and field of malformed input without printing the supplied values.
+- Deliver [worker notifications](docs/WORKERS.md) while unfocused without a polling timer, including Go context cancellation. Reproduce worker signals, raw input and inline geometry on [test screens](docs/TEST-SCREEN.md).
+- Browse [tables, trees and bounded logs](docs/DATA.md), [inspect unified patches](docs/DIFF.md) and [consume streams](docs/STREAMING.md) with cancellation and backpressure. Data ticks pause on blur, skip missed intervals and keep working with reduced motion.
+- Standalone pickers accept a full 4,096-byte clipboard line. Rejected edits display a warning and block accidental confirmation. Log search reveals matches beyond the right edge, and arrow keys pan through long lines.
+- Search with Unicode simple case folding. Keep decomposed Hangul and longer joined emoji together in the grid and editor within the [documented limits](docs/TEXT-WIDTH.md).
+- Align the terminal cursor with focused text inputs so [Japanese IME composition](docs/IME.md) follows the caret. Preserve non-ASCII results after restoring a Windows console code page.
+- Keep full-screen Kitty images seamless when the terminal enlarges a limited-resolution raster. At native resolution the hybrid backend still transmits only changed tiles.
+- Adjust the Session CLI redraw ceiling independently of preview dimensions with `--max-fps N`. The default remains 30. Faster redraws can [reduce input delay](docs/SESSION-PERFORMANCE.md) on a local terminal.
+- Keep individual history entries for [repeated screenshots](docs/SESSION-PERFORMANCE.md#repeated-screenshots). Supplying `imageSHA256` lets the worker verify the input and reuse a matching thumbnail from another capture.
+
+### Integrate and upgrade
+
+- [Rust and Go](docs/INSTALL-NATIVE.md) gain the native application loop, layout and widgets, a test screen and optional static linking on the three supported POSIX targets. The Go module path now ends in `/bindings/go/v2`.
+- Check local prerequisites with `python3 tools/doctor.py`, create standalone Rust or Go path dependencies with `tools/new.py --library`, or use the [Zig 0.17.1 adapter](bindings/zig17/README.md) with a matching static SDK. Generated Rust and Go dependencies select their static libraries automatically. The adapter includes a picker, a multiline editor, a virtual list and a test screen.
+- The native interface adds 47 functions for 98 grid and pixel exports. The 51-function Wasm surface and ABI version 1 are unchanged. React and Solid now require `tidal-kit@^2.0.0`. See [migration](docs/MIGRATION.md) for the optional Zig callbacks `tickIntervalMs` and `onTick`.
+- Removed the standalone Monitor and Momus demos and dedicated fixtures. Reusable metrics and text APIs remain available.
+
+### Verify and distribute
+
+- The [offline browser demos](playground/README.md) switch between English and Japanese. The Node session viewer can cap [image preview size](docs/SESSION-PERFORMANCE.md) on slow connections.
+- Added an English [implementation skill](docs/AI.md), runnable guides, relocated SDK checks, cross-language PTY tests, static and shared consumer checks and [reproducible measurements](docs/COMPARISON.md).
+- The local release process builds an unsigned SDK ZIP with checksums, a Zig source archive, an installable skill, npm tarballs and Python wheels. It also builds [standalone Rust and Go packages](docs/INSTALL-NATIVE.md#choose-a-package) for each static target. Publication is separate.
+
 ## 1.2.0
 
 - Added a standalone Zig source archive and `tidal init PROJECT --embed`. The notebook includes a working PNG integration and an offline test.

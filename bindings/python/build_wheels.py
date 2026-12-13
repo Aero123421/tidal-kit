@@ -79,6 +79,7 @@ def contents(name, blob, tag):
         "Requires-Python: >=3.9\n"
         "License-Expression: MIT\n"
         "License-File: LICENSE\n"
+        "License-File: NOTICE\n"
         "Description-Content-Type: text/markdown\n\n"
     ).encode()
     wheel = (
@@ -91,6 +92,7 @@ def contents(name, blob, tag):
         "tidal/__init__.py": SOURCE,
         f"tidal/{name}": blob,
         f"{INFO}/licenses/LICENSE": (ROOT / "LICENSE").read_bytes(),
+        f"{INFO}/licenses/NOTICE": (ROOT / "NOTICE").read_bytes(),
         f"{INFO}/METADATA": metadata + (ROOT / "docs" / "PYTHON.md").read_bytes(),
         f"{INFO}/WHEEL": wheel,
         f"{INFO}/top_level.txt": b"tidal\n",

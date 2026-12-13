@@ -1,4 +1,4 @@
-//! C / WebAssembly drawing ABI v1. The caller owns the terminal and transport.
+//! C / WebAssembly drawing ABI v1. Terminal sessions are opt-in on native targets.
 //! Contexts are single-owner. Foreign callers must pass live handles, readable
 //! input buffers and the original pointer/length pair to tidal_free. The frame
 //! returned by tidal_output is borrowed until render, resize or destruction.
@@ -13,9 +13,12 @@ const Renderer = @import("renderer.zig").Renderer;
 const allocator = if (builtin.target.cpu.arch.isWasm()) std.heap.wasm_allocator else if (builtin.is_test) std.testing.allocator else std.heap.page_allocator;
 const max_text = 1 << 20;
 const failed = std.math.maxInt(u32);
-const Context = struct {
+pub const Context = struct {
     renderer: Renderer,
     output: std.ArrayList(u8),
+    // Zero denotes the independent tidal_render destination. A nonzero
+    // generation matches at most one surface in the active native session.
+    terminal_frame: u64 = 0,
 };
 
 fn dimensions(w: u32, h: u32) bool {
@@ -131,6 +134,10 @@ export fn tidal_invalidate(handle: ?*Context) void {
 export fn tidal_render(handle: ?*Context) u32 {
     const ctx = handle orelse return failed;
     ctx.output.clearRetainingCapacity();
+    if (ctx.terminal_frame != 0) {
+        ctx.terminal_frame = 0;
+        ctx.renderer.invalidate();
+    }
     _ = ctx.renderer.present(ctx.output.writer()) catch {
         ctx.output.clearRetainingCapacity();
         ctx.renderer.invalidate();
@@ -363,11 +370,8 @@ const snapshot = @import("snapshot.zig");
 export fn tidal_snapshot(handle: ?*Context, dest: ?[*]u8, capacity: u32) u32 {
     const ctx = handle orelse return failed;
     const grid = &ctx.renderer.grid;
-    const n: u32 = @intCast(snapshot.length(grid));
-    if (capacity < n or dest == null) return n;
-    var out = std.io.fixedBufferStream(dest.?[0..n]);
-    snapshot.write(grid, out.writer()) catch return failed;
-    return n;
+    const ptr = dest orelse return @intCast(snapshot.length(grid));
+    return @intCast(snapshot.copy(grid, ptr[0..capacity]));
 }
 
 test "ABI snapshots are independent of ANSI output and reject short buffers atomically" {
@@ -385,4 +389,139 @@ test "ABI snapshots are independent of ANSI output and reject short buffers atom
     try std.testing.expect(borrowed == tidal_output(ctx));
     try std.testing.expectEqual(0, tidal_render(ctx));
     try std.testing.expectEqual(failed, tidal_snapshot(null, null, 0));
+}
+
+// Optional native ABI extension. Keep the portable Wasm renderer free of I/O.
+const Session = @import("native_app.zig").Session;
+const Waker = @import("waker.zig");
+var active_session = std.atomic.Value(bool).init(false);
+// Only the single owner of active_session accesses this counter. Avoid
+// retaining a context address across calls: it could be freed and reused.
+var terminal_frame: u64 = 0;
+comptime {
+    if (!builtin.target.cpu.arch.isWasm()) {
+        _ = @import("native_widgets.zig");
+        _ = @import("native_review.zig");
+        @export(&pickApp, .{ .name = "tidal_pick" });
+        @export(&pickAppOptions, .{ .name = "tidal_pick_ex" });
+        @export(&openApp, .{ .name = "tidal_app_open" });
+        @export(&openAppOptions, .{ .name = "tidal_app_open_ex" });
+        @export(&nextStep, .{ .name = "tidal_app_next" });
+        @export(&nextWithWaker, .{ .name = "tidal_app_next_with_waker" });
+        @export(&createWaker, .{ .name = "tidal_waker_create" });
+        @export(&notifyWaker, .{ .name = "tidal_waker_notify" });
+        @export(&destroyWaker, .{ .name = "tidal_waker_destroy" });
+        @export(&presentApp, .{ .name = "tidal_app_present" });
+        @export(&closeApp, .{ .name = "tidal_app_close" });
+    }
+}
+
+fn openApp(mouse: u32, tick_ms: u32) callconv(.c) ?*Session {
+    return openAppOptions(mouse, tick_ms, 0, 0);
+}
+
+fn openAppOptions(mouse: u32, tick_ms: u32, flags: u32, inline_rows: u32) callconv(.c) ?*Session {
+    if (flags > 1 or inline_rows > 8192 or (inline_rows != 0 and mouse != 0)) return null;
+    if (mouse > 1 or active_session.swap(true, .acquire)) return null;
+    const session = allocator.create(Session) catch {
+        active_session.store(false, .release);
+        return null;
+    };
+    session.* = Session.initOptions(.{
+        .focus = true,
+        .mouse = mouse == 1,
+        .controlling_tty = flags == 1,
+        .inline_rows = @intCast(inline_rows),
+    }, tick_ms) catch {
+        allocator.destroy(session);
+        active_session.store(false, .release);
+        return null;
+    };
+    return session;
+}
+
+fn createWaker() callconv(.c) ?*Waker {
+    const w = allocator.create(Waker) catch return null;
+    w.* = Waker.init() catch {
+        allocator.destroy(w);
+        return null;
+    };
+    return w;
+}
+
+fn notifyWaker(handle: ?*Waker) callconv(.c) u32 {
+    const w = handle orelse return 0;
+    w.notify() catch return 0;
+    return 1;
+}
+
+fn destroyWaker(handle: ?*Waker) callconv(.c) void {
+    const w = handle orelse return;
+    w.deinit();
+    allocator.destroy(w);
+}
+
+fn nextStep(handle: ?*Session, redraw: u32, out: ?*[6]u32) callconv(.c) u32 {
+    return nextWithWaker(handle, redraw, out, null);
+}
+
+fn nextWithWaker(handle: ?*Session, redraw: u32, out: ?*[6]u32, waker: ?*Waker) callconv(.c) u32 {
+    const session = handle orelse return failed;
+    const dst = out orelse return failed;
+    if (redraw > 1) return failed;
+    const step = session.nextWithWaker(redraw == 1, waker) catch return failed;
+    const words: [6]u32 = switch (step) {
+        .done => return 0,
+        .event => |e| eventWords(e),
+        .tick => return 2,
+        .wake => return 4,
+        .draw => |size| .{ @intCast(size.w), @intCast(size.h), 0, 0, 0, 0 },
+    };
+    for (words, 0..) |word, i| dst[i] = std.mem.nativeToLittle(u32, word);
+    return if (step == .event) 1 else 3;
+}
+
+fn presentApp(handle: ?*Session, surface: ?*Context) callconv(.c) u32 {
+    const session = handle orelse return 0;
+    const ctx = surface orelse return 0;
+    if (ctx.terminal_frame == 0 or ctx.terminal_frame != terminal_frame) session.invalidate();
+    session.present(&ctx.renderer) catch {
+        session.invalidate();
+        ctx.renderer.invalidate();
+        return 0;
+    };
+    terminal_frame +%= 1;
+    if (terminal_frame == 0) terminal_frame = 1;
+    ctx.terminal_frame = terminal_frame;
+    return 1;
+}
+
+fn closeApp(handle: ?*Session) callconv(.c) u32 {
+    const session = handle orelse return 0;
+    defer active_session.store(false, .release);
+    defer allocator.destroy(session);
+    session.tty.restore() catch return 0;
+    return 1;
+}
+
+fn pickApp(bytes: ?[*]const u8, len: u32, mode: u32) callconv(.c) u32 {
+    return pickAppOptions(bytes, len, mode, 0, 0);
+}
+
+fn pickAppOptions(bytes: ?[*]const u8, len: u32, mode: u32, flags: u32, inline_rows: u32) callconv(.c) u32 {
+    if (len == 0 or len > max_text or mode > 2) return failed;
+    const labels = (bytes orelse return failed)[0..len];
+    const session = openAppOptions(@intFromBool(inline_rows == 0), 0, flags, inline_rows) orelse return failed;
+    const result = @import("native_app.zig").choose(session, allocator, labels, @enumFromInt(mode)) catch failed;
+    if (closeApp(session) != 1) return failed;
+    return result;
+}
+
+test "extended ABI rejects unsupported settings without taking terminal ownership" {
+    const t = std.testing;
+    try t.expect(openAppOptions(1, 0, 0, 4) == null);
+    try t.expect(openAppOptions(0, 0, 2, 0) == null);
+    try t.expect(openAppOptions(0, 0, 0, 8193) == null);
+    try t.expectEqual(failed, pickAppOptions("a\x00", 2, 2, 3, 0));
+    try t.expect(!active_session.load(.acquire));
 }
