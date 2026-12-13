@@ -216,6 +216,15 @@ class Cases:
         initial = self.project_screen("Esc Quit", 80, 12)
         self.assertIn("> Build pipeline", initial)
         self.assertIn("Run the test suite before packaging.", initial)
+        # The chart first fits a stacked panel at 30 columns. Reserve
+        # whitespace on both sides of the additions count at each breakpoint.
+        for cols in (30, 31, 32):
+            self.resize(cols, 24)
+            stacked = self.project_screen("Esc Quit", cols, 24)
+            self.assertRegex(stacked, r"build\.yml · 7 days +\+73 +−22 ")
+            self.assertIn("Mon Tue Wed Thu Fri Sat Sun", " ".join(stacked.split()))
+        self.resize(80, 12)
+        self.assertEqual(self.project_screen("Esc Quit", 80, 12), initial)
         flags = termios.tcgetattr(self.slave)[3]
         self.assertFalse(flags & (termios.ECHO | termios.ICANON | termios.ISIG))
 

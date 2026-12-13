@@ -46,14 +46,24 @@ func activity(s *ui.Surface, area ui.Rect, used, i int) error {
 	}
 	title := rows[1]
 	file := []string{"build.yml", "guide.md", "notes.md", "focus.rs"}[i]
-	if err = s.Label(title, file+" · 7 days", ui.AlignLeft, theme); err != nil {
+	// Leave 18 cells for the longest caption even in the narrowest chart.
+	spacing := 2
+	if title.Width < 30 {
+		spacing = 1
+	}
+	columns, err := s.Columns(title, spacing, ui.Flex(1), ui.Fixed(4), ui.Fixed(4))
+	if err != nil {
 		return err
 	}
-	end := title.X + title.Width
-	if _, err = s.Text(end-10, title.Y, fmt.Sprintf("+%d", added), ui.Style{FG: 0x72e5bc, BG: theme.BG}); err != nil {
+	if err = s.Label(columns[0], file+" · 7 days", ui.AlignLeft, theme); err != nil {
 		return err
 	}
-	if _, err = s.Text(end-4, title.Y, fmt.Sprintf("−%d", removed), ui.Style{FG: 0xff9195, BG: theme.BG}); err != nil {
+	theme.FG = 0x72e5bc
+	if err = s.Label(columns[1], fmt.Sprintf("+%d", added), ui.AlignLeft, theme); err != nil {
+		return err
+	}
+	theme.FG = 0xff9195
+	if err = s.Label(columns[2], fmt.Sprintf("−%d", removed), ui.AlignLeft, theme); err != nil {
 		return err
 	}
 	plot, err := s.DivergingBars(rows[2], bars[:], ui.BarOptions{})

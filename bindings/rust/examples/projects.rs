@@ -5,7 +5,7 @@ use std::{
 };
 use tidal_kit::{
     run, Action, Align, App, Bar, BarOptions, Event, Options, PickResult, Picker, Rect, Result,
-    Style, Theme, Tidal, Track::*,
+    Theme, Tidal, Track::*,
 };
 
 const LABELS: [&str; 4] = [
@@ -45,12 +45,20 @@ fn activity(ui: &mut Tidal, area: Rect, used: u32, i: usize) -> Result<()> {
     let [_, title, chart, days] =
         ui.rows(area, 0, [Fixed(used + gap), Fixed(1), Flex(1), Fixed(1)])?;
     let file = ["build.yml", "guide.md", "notes.md", "focus.rs"][i];
-    ui.label(title, &format!("{file} · 7 days"), Align::Left, theme)?;
-    let end = title.x + title.w;
-    let green = Style::new(0x72e5bc, theme.bg);
-    let coral = Style::new(0xff9195, theme.bg);
-    ui.text(end - 10, title.y, &format!("+{added}"), green)?;
-    ui.text(end - 4, title.y, &format!("−{removed}"), coral)?;
+    // Leave 18 cells for the longest caption even in the narrowest chart.
+    let spacing = if title.w < 30 { 1 } else { 2 };
+    let [caption, up, down] = ui.columns(title, spacing, [Flex(1), Fixed(4), Fixed(4)])?;
+    let green = Theme {
+        fg: 0x72e5bc,
+        ..theme
+    };
+    let coral = Theme {
+        fg: 0xff9195,
+        ..theme
+    };
+    ui.label(caption, &format!("{file} · 7 days"), Align::Left, theme)?;
+    ui.label(up, &format!("+{added}"), Align::Left, green)?;
+    ui.label(down, &format!("−{removed}"), Align::Left, coral)?;
     let plot = ui.diverging_bars(chart, &bars, BarOptions::default())?;
     let weekdays = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
     let mut muted = theme;
