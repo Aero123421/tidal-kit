@@ -74,6 +74,12 @@ func TestFocusNavigationAndModalRestore(t *testing.T) {
 	if id != 3 {
 		t.Fatalf("restored %d", id)
 	}
+	if id, err = r.Sync(s, nil, false); err != nil || id != 0 || route(t, r, tab).Target != 0 {
+		t.Fatal("empty frame leaked input", id, err)
+	}
+	if id, err = r.Sync(s, base, false); err != nil || id != 3 {
+		t.Fatal("lost focus after empty frame", id, err)
+	}
 }
 
 func TestFocusCaptureAndClipping(t *testing.T) {

@@ -180,3 +180,65 @@ func TestReviewRejectsStaleSelection(t *testing.T) {
 		expectFrame(t, app, screen, searchID, "Review")
 	}
 }
+
+func TestReviewKeepsCancelAcrossHiddenControls(t *testing.T) {
+	app, screen := setupProjects(t)
+	if err := screen.Feed([]byte("\t\r")); err != nil {
+		t.Fatal(err)
+	}
+	expectFrame(t, app, screen, printID, "Print")
+	if err := screen.Feed([]byte("\t")); err != nil {
+		t.Fatal(err)
+	}
+	expectFrame(t, app, screen, cancelID, "Cancel")
+	for _, size := range [][2]int{{12, 3}, {8, 2}} {
+		if err := screen.Resize(size[0], size[1]); err != nil {
+			t.Fatal(err)
+		}
+		expectFrame(t, app, screen, 0, "Esc")
+		if err := screen.Feed([]byte("\t\r")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := screen.Resize(80, 12); err != nil {
+		t.Fatal(err)
+	}
+	expectFrame(t, app, screen, cancelID, "Cancel")
+	if err := screen.Feed([]byte("\r")); err != nil {
+		t.Fatal(err)
+	}
+	expectFrame(t, app, screen, reviewID, "Enter Review")
+}
+
+func TestOneRowPickerCannotConfirmInvisibleResult(t *testing.T) {
+	app, screen := setupProjects(t)
+	for _, size := range [][2]int{{30, 1}, {36, 10}} {
+		if err := screen.Resize(size[0], size[1]); err != nil {
+			t.Fatal(err)
+		}
+		expectFrame(t, app, screen, searchID, "Filter")
+		if err := screen.Feed([]byte("Release\r")); err != nil {
+			t.Fatal(err)
+		}
+		expectFrame(t, app, screen, searchID, "Release")
+		if size[1] == 10 {
+			expectFrame(t, app, screen, searchID, "Grow to select")
+		}
+		if app.choice != "" || app.review != "" {
+			t.Fatal("confirmed hidden result")
+		}
+		if err := screen.Feed([]byte("\x15")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := screen.Resize(30, 2); err != nil {
+		t.Fatal(err)
+	}
+	expectFrame(t, app, screen, searchID, labels[0])
+	if err := screen.Feed([]byte("\r")); err != nil {
+		t.Fatal(err)
+	}
+	if !screen.Finished() || app.choice != labels[0] || app.err != nil {
+		t.Fatal(app.choice, app.err)
+	}
+}

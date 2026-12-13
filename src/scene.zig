@@ -73,6 +73,9 @@ pub const Scene = struct {
     len: usize = 0,
     depth: usize = 0,
     focused_id: ?Id = null,
+    // A temporary empty frame has no active target. Remember only an ID,
+    // never a capture, event, or rectangle, until focus becomes possible.
+    suspended_id: ?Id = null,
     captured_id: ?Id = null,
     building: bool = false,
     epoch: usize = 0,
@@ -138,14 +141,19 @@ pub const Scene = struct {
     }
     /// Validate previous focus against all registrations before painting any
     /// focused indicators. A missing or now-disabled focus falls back to the
-    /// first eligible control in registration order.
+    /// first eligible control in registration order. If every control is
+    /// unavailable, suspend focus until the next eligible frame.
     pub fn endFrame(s: *Scene) void {
         s.building = false;
-        if (s.valid(s.focused_id, true) == null) {
-            s.focused_id = null;
-            _ = s.traverse(false);
-        }
+        s.reconcileFocus();
         if (s.valid(s.captured_id, false) == null) s.captured_id = null;
+    }
+    fn reconcileFocus(s: *Scene) void {
+        if (s.focused_id == null) s.focused_id = s.suspended_id;
+        s.suspended_id = null;
+        if (s.valid(s.focused_id, true) != null or s.traverse(false)) return;
+        s.suspended_id = s.focused_id;
+        s.focused_id = null;
     }
     pub fn isFocused(s: *const Scene, id: Id) bool {
         return s.focused_id == id;
@@ -175,11 +183,12 @@ pub const Scene = struct {
         if (id == root_scope) return error.DuplicateScope;
         for (s.scopes[0..s.depth]) |scope| if (scope.id == id) return error.DuplicateScope;
         if (s.depth == s.scopes.len) return error.ScopesFull;
-        s.scopes[s.depth] = .{ .id = id, .restore = s.focused_id };
+        s.scopes[s.depth] = .{ .id = id, .restore = s.focused_id orelse s.suspended_id };
         s.depth += 1;
         s.epoch +%= 1;
         s.captured_id = null;
         s.focused_id = null;
+        s.suspended_id = null;
         if (!s.building) _ = s.traverse(false);
     }
     /// Close the top scope. A previously registered parent surface regains
@@ -191,11 +200,8 @@ pub const Scene = struct {
         s.epoch +%= 1;
         s.captured_id = null;
         s.focused_id = q.restore;
-        if (!s.building and s.valid(s.focused_id, true) == null) {
-            // If the parent wasn't painted in the last frame, keep the saved
-            // ID until the next frame, without routing to stale geometry.
-            _ = s.traverse(false);
-        }
+        s.suspended_id = null;
+        if (!s.building) s.reconcileFocus();
         return q.id;
     }
     fn hitIndex(s: *const Scene, x: usize, y: usize) ?usize {
@@ -402,6 +408,61 @@ test "traversal follows frame order, keeps IDs, and excludes disabled subtrees" 
     s.beginFrame();
     s.endFrame();
     try expect(s.focused_id == null and !s.traverse(true));
+}
+
+test "empty frames keep a focus preference per scope without an active target or grab" {
+    var grid = try core.Grid.init(std.testing.allocator, 4, 1);
+    defer grid.deinit();
+    const c = grid.canvas();
+    var regions: [4]Region = undefined;
+    var scopes: [2]Scope = undefined;
+    var s = Scene.init(&regions, &scopes);
+    s.beginFrame();
+    try s.register(1, c, .{});
+    try s.register(2, c, .{});
+    s.endFrame();
+    try expect(s.focus(2));
+    try s.push(10);
+    s.beginFrame();
+    try s.register(3, c, .{ .scope = 10 });
+    try s.register(4, c, .{ .scope = 10 });
+    s.endFrame();
+    try expect(s.focus(4) and s.capture(4));
+    var rec = Recorder{};
+    for (0..3) |_| {
+        s.beginFrame();
+        try s.register(1, c, .{});
+        try s.register(4, c.view(.{}), .{ .scope = 10 });
+        s.endFrame();
+        try expect(s.focused_id == null and s.captured_id == null);
+        try expect(s.dispatch(.{ .key = .{ .code = .enter } }, &rec, Recorder.receive));
+        try expect(s.dispatch(mouse(0, 0, .press), &rec, Recorder.receive));
+        try expect(rec.len == 0);
+    }
+    try s.push(20);
+    try expect(s.pop() == 20 and s.focused_id == null);
+    s.beginFrame();
+    try s.register(3, c, .{ .scope = 10 });
+    try s.register(4, c, .{ .scope = 10 });
+    s.endFrame();
+    try expect(s.isFocused(4) and s.captured_id == null);
+    try expect(s.pop() == 10 and s.focused_id == null);
+    s.beginFrame();
+    try s.register(1, c, .{});
+    try s.register(2, c, .{});
+    s.endFrame();
+    try expect(s.isFocused(2));
+    // A real fallback replaces the preference. Later draws must not steal focus.
+    s.beginFrame();
+    s.endFrame();
+    s.beginFrame();
+    try s.register(1, c, .{});
+    s.endFrame();
+    s.beginFrame();
+    try s.register(1, c, .{});
+    try s.register(2, c, .{});
+    s.endFrame();
+    try expect(s.isFocused(1));
 }
 
 test "nested scopes trap mouse and tab, restore focus, and never leak a callback" {

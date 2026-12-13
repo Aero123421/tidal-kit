@@ -90,12 +90,12 @@ const (
 )
 
 type projects struct {
-	picker            *ui.Picker
-	focus             *ui.FocusRouter
-	review, choice    string
-	redrawModal       bool
-	rejected, pasting bool
-	err               error
+	picker                   *ui.Picker
+	focus                    *ui.FocusRouter
+	review, choice           string
+	redrawModal, listVisible bool
+	rejected, pasting        bool
+	err                      error
 }
 
 func (p *projects) Event(e ui.Event) ui.Action {
@@ -155,6 +155,9 @@ func (p *projects) route(e ui.Event) (ui.Action, error) {
 		}
 		switch result.Kind {
 		case ui.PickChosen:
+			if !p.listVisible {
+				return ui.Ignore, nil
+			}
 			if r.Target == reviewID {
 				p.review, p.redrawModal = labels[result.Index], true
 				return ui.Redraw, nil
@@ -236,6 +239,8 @@ func (p *projects) Draw(s *ui.Surface) error {
 			return err
 		}
 	}
+	// The first picker row holds the query. Never confirm an invisible result.
+	p.listVisible = search.Height > 1
 	if err := p.picker.Draw(s, search, focused == searchID, theme); err != nil {
 		return err
 	}
@@ -251,6 +256,8 @@ func (p *projects) Draw(s *ui.Surface) error {
 			keys = "Tab Swap   Esc Cancel"
 		case focused == reviewID:
 			keys = "Enter Review  Tab Back"
+		case !p.listVisible:
+			keys = "Grow to select  Esc Quit"
 		case area.Width < 34:
 			keys = "Enter Print  Esc Quit"
 		case area.Width < 51:

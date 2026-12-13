@@ -6,6 +6,8 @@ The default interactive loops in Zig, Rust, Go, Python and Node honor a nonempty
 
 ## Follow focus without a mouse
 
+Resize a confirmation dialog down to one row and back with **Cancel** focused. An empty scope has no keyboard target. The native focus router remembers the preferred ID while all controls are hidden. If it is still eligible on return, focus goes back there. If another control takes focus, the old preference expires. Keep IDs stable, disable unavailable actions and check the selected record again in the action handler.
+
 In [`ui.view.UI`](../src/view.zig), Tab advances and Shift+Tab goes back. Disabled controls are skipped. A modal keeps focus inside its body until the app removes it. Use visible labels and show shortcut keys in the UI.
 
 | Control | Keyboard | Visual cue |

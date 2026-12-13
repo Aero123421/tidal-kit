@@ -74,6 +74,7 @@ pub fn UI(comptime Id: type) type {
         scopes: [1]scene.Scope = undefined,
         depth: usize = 0,
         focus_id: ?scene.Id = null,
+        suspended_id: ?scene.Id = null,
         captured_id: ?scene.Id = null,
         drag_state: ?struct { thumb_offset: ?usize = null, bounds: core.Rect } = null,
         paste_owner: ?struct { id: Id, kind: Kind, lost: bool = false } = null,
@@ -313,13 +314,22 @@ pub fn UI(comptime Id: type) type {
         }
 
         fn router(self: *Self) scene.Scene {
-            return .{ .regions = &self.regions, .scopes = &self.scopes, .len = self.len, .depth = self.depth, .focused_id = self.focus_id, .captured_id = self.captured_id };
+            return .{
+                .regions = &self.regions,
+                .scopes = &self.scopes,
+                .len = self.len,
+                .depth = self.depth,
+                .focused_id = self.focus_id,
+                .suspended_id = self.suspended_id,
+                .captured_id = self.captured_id,
+            };
         }
 
         fn save(self: *Self, s: *const scene.Scene) void {
             self.len = s.len;
             self.depth = s.depth;
             self.focus_id = s.focused_id;
+            self.suspended_id = s.suspended_id;
             self.captured_id = s.captured_id;
             if (s.captured_id) |id| {
                 if (id != s.focused_id and (self.drag_state != null or self.controls[@intCast(id)].kind == .text_area))
@@ -392,6 +402,7 @@ pub fn UI(comptime Id: type) type {
                 _ = self.invalidate();
                 self.depth = 0;
                 self.focus_id = null;
+                self.suspended_id = null;
             }
             var s = self.router();
             s.beginFrame();

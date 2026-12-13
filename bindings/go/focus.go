@@ -104,6 +104,8 @@ func (st *focusState) invalidate() {
 // With modal true, only regions marked Modal can receive events, even if
 // none qualify. Sync with modal false and omit those regions to restore the
 // prior focus when available. Otherwise the first eligible control wins.
+// A frame with no eligible controls returns zero and remembers the prior
+// ID for the next nonempty frame in that layer.
 func (r *FocusRouter) Sync(s *Surface, regions []FocusRegion, modal bool) (FocusID, error) {
 	st, err := r.acquire()
 	if err != nil {

@@ -193,6 +193,9 @@ test "scroll form randomized reorder, removal, resize and focus always agree wit
     var ids = [_]Id{ .one, .two, .three, .four, .five, .six, .save, .cancel };
     var nodes: [ids.len]V.Node = undefined;
     var enabled: [ids.len]Id = undefined;
+    // Keep the last successful navigation target across empty frames. The
+    // active target must still be null until that scope has controls again.
+    var preferred: ?Id = null;
     for (0..400) |_| {
         rng.shuffle(Id, &ids);
         const n = rng.uintAtMost(usize, ids.len);
@@ -217,19 +220,19 @@ test "scroll form randomized reorder, removal, resize and focus always agree wit
             }
         }
         const root = V.scrollColumn(&state, .{ .gap = rng.int(usize) }, nodes[0..n]);
-        const previous = v.focused();
         try v.tryDraw(&m, c, root, null);
         try t.expect(state.first <= state.end and state.end <= n);
         if (count == 0) {
             try t.expect(v.focused() == null and v.handle(&m, enter).activated == null);
             continue;
         }
-        const index = if (previous) |id| std.mem.indexOfScalar(Id, enabled[0..count], id) orelse 0 else 0;
+        const index = if (preferred) |id| std.mem.indexOfScalar(Id, enabled[0..count], id) orelse 0 else 0;
         try t.expect(v.focused() == enabled[index]);
         const forward = rng.boolean();
         _ = v.handle(&m, if (forward) tab else back);
         const next = enabled[(index + (if (forward) @as(usize, 1) else count - 1)) % count];
         try t.expect(v.focused() == next);
+        preferred = next;
         v.draw(&m, c, root);
         try t.expect(v.bounds(next) != null);
         var last = c.oy;
@@ -241,8 +244,10 @@ test "scroll form randomized reorder, removal, resize and focus always agree wit
                 try t.expect(r.x == c.ox and r.w == c.w and r.y >= last and r.h > 0 and r.y + r.h <= c.oy + c.h);
                 last = r.y + r.h;
                 try t.expect(v.handle(&m, mouse(r.x, last - 1, .left)).activated == id);
+                preferred = id;
             }
         }
+        try t.expect(v.focused() == preferred);
     }
 }
 

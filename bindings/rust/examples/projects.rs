@@ -184,6 +184,10 @@ impl App for Projects {
                 _ => {}
             }
             match self.picker.handle(input) {
+                // One row holds only the query. Never print a hidden choice.
+                PickResult::Chosen(_) if self.focus.bounds(SEARCH).is_some_and(|r| r.h < 2) => {
+                    return Action::Ignore;
+                }
                 PickResult::Chosen(i) if review => self.reviewing = Some(i),
                 PickResult::Chosen(i) => {
                     self.choice = Some(i);
@@ -261,6 +265,7 @@ impl App for Projects {
             let keys = match footer.w {
                 _ if self.modal_visible => "Tab Swap   Esc Cancel",
                 _ if focused == Some(REVIEW) => "Enter Review  Tab Back",
+                _ if list.h < 2 => "Grow to select  Esc Quit",
                 0..=33 => "Enter Print  Esc Quit",
                 34..=50 => "↑↓ Select   Enter Print   Esc Quit",
                 51..=62 => "Type to filter   ↑↓ Select   Enter Print   Esc Quit",
@@ -358,6 +363,64 @@ mod tests {
         screen.step(Duration::ZERO)?;
         screen.dispatch(click(screen.app().focus.bounds(PRINT).unwrap()));
         assert_eq!(screen.app().choice, Some(2));
+        Ok(())
+    }
+
+    #[test]
+    fn a_query_alone_cannot_confirm_a_hidden_row() -> Result<()> {
+        let mut app = Projects::new()?;
+        let mut screen = TestScreen::new(&mut app, 80, 12, Options::default())?;
+        screen.step(Duration::ZERO)?;
+        screen.feed(b"release\t");
+        screen.step(Duration::ZERO)?;
+        assert_eq!(screen.app().focus.current(), Some(REVIEW));
+        for (width, height) in [(40, 1), (24, 10)] {
+            screen.resize(width, height)?;
+            screen.step(Duration::ZERO)?;
+            assert_eq!(screen.app().focus.current(), Some(SEARCH));
+            assert_eq!(screen.app().focus.bounds(SEARCH).unwrap().h, 1);
+            screen.feed(b"\r");
+            assert!(!screen.finished());
+            assert_eq!(screen.app().choice, None);
+        }
+        assert!(screen.snapshot()?.contains("Grow to select  Esc Quit"));
+        screen.resize(40, 2)?;
+        screen.step(Duration::ZERO)?;
+        assert!(screen.snapshot()?.contains(LABELS[2]));
+        screen.feed(b"\r");
+        assert_eq!(screen.app().choice, Some(2));
+        Ok(())
+    }
+
+    #[test]
+    fn compact_modal_does_not_change_cancel_into_print() -> Result<()> {
+        let mut app = Projects::new()?;
+        let mut screen = TestScreen::new(&mut app, 80, 12, Options::default())?;
+        screen.step(Duration::ZERO)?;
+        screen.feed(b"\t\r");
+        screen.step(Duration::ZERO)?;
+        let print = screen.app().focus.bounds(PRINT).unwrap();
+        screen.feed(b"\t");
+        screen.step(Duration::ZERO)?;
+        assert_eq!(screen.app().focus.current(), Some(CANCEL));
+        for (width, height) in [(14, 3), (1, 1), (80, 3)] {
+            screen.resize(width, height)?;
+            screen.step(Duration::ZERO)?;
+            assert_eq!(screen.app().focus.current(), None);
+            screen.dispatch(click(print));
+            screen.feed(b" \r\t");
+            screen.step(Duration::ZERO)?;
+            assert!(!screen.finished());
+            assert!(screen.app().reviewing.is_some());
+        }
+        screen.resize(80, 12)?;
+        screen.step(Duration::ZERO)?;
+        assert_eq!(screen.app().focus.current(), Some(CANCEL));
+        screen.feed(b"\r");
+        screen.step(Duration::ZERO)?;
+        assert_eq!(screen.app().focus.current(), Some(REVIEW));
+        assert!(!screen.finished());
+        assert_eq!(screen.app().choice, None);
         Ok(())
     }
 
