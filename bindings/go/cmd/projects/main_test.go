@@ -98,6 +98,55 @@ func TestReviewCancelAndPrint(t *testing.T) {
 	}
 }
 
+func sendPointer(t *testing.T, screen *ui.TestScreen, action ui.MouseAction, x, y int) {
+	t.Helper()
+	if _, err := screen.Dispatch(ui.Event{Kind: ui.Mouse, Button: ui.MouseLeft, Action: action, X: x, Y: y}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestReviewButtonGestures(t *testing.T) {
+	app, screen := setupProjects(t)
+	button := func(id ui.FocusID) ui.Rect {
+		t.Helper()
+		area, ok, err := app.focus.Bounds(id)
+		if !ok || err != nil {
+			t.Fatal(id, err)
+		}
+		return area
+	}
+
+	review := button(reviewID)
+	sendPointer(t, screen, ui.Press, review.X, review.Y)
+	expectFrame(t, app, screen, reviewID, "REVIEW")
+	sendPointer(t, screen, ui.Move, 0, 0)
+	expectFrame(t, app, screen, reviewID, "Review")
+	if text, err := screen.Snapshot(); err != nil || strings.Contains(text, "REVIEW") {
+		t.Fatal("stale held cue", text, err)
+	}
+	sendPointer(t, screen, ui.Move, review.X, review.Y)
+	expectFrame(t, app, screen, reviewID, "REVIEW")
+	sendPointer(t, screen, ui.Release, review.X, review.Y)
+	expectFrame(t, app, screen, printID, "Review project")
+
+	printButton, cancel := button(printID), button(cancelID)
+	sendPointer(t, screen, ui.Press, printButton.X, printButton.Y)
+	expectFrame(t, app, screen, printID, "PRINT")
+	sendPointer(t, screen, ui.Release, cancel.X, cancel.Y)
+	expectFrame(t, app, screen, printID, "Review project")
+	sendPointer(t, screen, ui.Press, printButton.X, printButton.Y)
+	if err := screen.Resize(60, 16); err != nil {
+		t.Fatal(err)
+	}
+	expectFrame(t, app, screen, printID, "Print")
+	moved := button(printID)
+	sendPointer(t, screen, ui.Release, moved.X, moved.Y)
+	expectFrame(t, app, screen, printID, "Review project")
+	if app.choice != "" {
+		t.Fatal(app.choice)
+	}
+}
+
 func TestReviewPointerAndResize(t *testing.T) {
 	app, screen := setupProjects(t)
 	click := func(id ui.FocusID) {
@@ -106,9 +155,8 @@ func TestReviewPointerAndResize(t *testing.T) {
 		if err != nil || !ok {
 			t.Fatal(id, err)
 		}
-		if _, err := screen.Dispatch(ui.Event{Kind: ui.Mouse, Button: ui.MouseLeft, Action: ui.Press, X: r.X, Y: r.Y}); err != nil {
-			t.Fatal(err)
-		}
+		sendPointer(t, screen, ui.Press, r.X, r.Y)
+		sendPointer(t, screen, ui.Release, r.X, r.Y)
 	}
 	click(reviewID)
 	expectFrame(t, app, screen, printID, "Review project")

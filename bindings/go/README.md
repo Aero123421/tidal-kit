@@ -236,7 +236,7 @@ Use [FocusRouter](focus.go) when a screen has more than one interactive control.
 ```go
 focused, err := focus.Sync(s, []tidal.FocusRegion{
     {ID: searchID, Area: list},
-    {ID: reviewID, Area: button, Disabled: !selected},
+    {ID: reviewID, Area: button, Disabled: !selected, Capture: true},
 }, false)
 if err != nil {
     return err
@@ -247,7 +247,18 @@ if err := picker.Draw(s, list, focused == searchID, theme); err != nil {
 return s.Button(button, "Review", focused == reviewID, theme)
 ```
 
-In `Event`, call `r, err := focus.Handle(e)`. After checking the error, forward the original event to the picker if `r.Target == searchID`. Open the dialog if `r.Activated == reviewID`. Deliver the target event even when `r.Consumed` blocks application shortcuts. Request a redraw on focus changes.
+In `Event`, call `r, err := focus.Handle(e)` once. Check the error, then read
+`id, err := focus.Confirmed()` before routing another event or changing the
+layout. Open the dialog if `err == nil && id == reviewID`. Forward the original
+event to the picker if `r.Target == searchID`, even when `r.Consumed` blocks
+application shortcuts.
+
+With `Capture: true`, releasing the left button over the original control
+confirms it. Drag out to cancel or back in to confirm. Read `focus.Pressed()`
+after `Sync` to paint the held state. Projects shows the button label in
+uppercase while held. Redraw on press, motion and release, even if focus
+stays put. Plain Enter and Space confirm without capture. For actions that
+should fire immediately on press, check `r.Activated` instead.
 
 For a dialog, call `Sync` with the last argument set to `true` and mark its children `Modal: true`. If a resize hides all buttons, call `Sync(s, nil, true)` to block input behind the dialog. The focused ID returns when the buttons reappear. The next nonmodal sync restores the previous control if still available. See the full SDK’s `docs/GO-COMPONENTS.md` for capture, paste handling and headless tests.
 

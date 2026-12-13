@@ -179,6 +179,22 @@ editor that loses focus during a drag. The [Projects tests](../bindings/go/cmd/p
 use `TestScreen` to exercise paste rejection, modal restoration, clicks
 and resizes without opening a terminal.
 
+### Confirm a button on release
+
+Projects registers its buttons with `Capture: true`. After one successful
+`router.Handle(e)`, read `id, err := router.Confirmed()` before another
+event, `Sync` or `Set`. Check the error and compare the ID to the specific
+button you intend to invoke. Plain Enter or Space confirms the focused
+control even without capture. Other controls can also return IDs, so a
+nonzero ID alone is insufficient.
+
+The pointer can leave the button and return before release. After `Sync`,
+read `held, err := router.Pressed()` to show feedback only while the pointer
+is over the held button. A release outside, a new key, paste, lost focus,
+changed button bounds or an overlay covering the original press point
+cancels the click. Keep routing motion and release even outside the button.
+Use `Confirmed` or `Activated` for a given action to avoid running it twice.
+
 ## Handle picker input
 
 Call `result, err := picker.Handle(event)` from your app's `Event` method.

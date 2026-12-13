@@ -193,6 +193,12 @@ func TestFocusInvalidLayoutAndLifetime(t *testing.T) {
 	if _, err := alias.Current(); err != ErrFocusClosed {
 		t.Fatal(err)
 	}
+	if _, err := alias.Pressed(); err != ErrFocusClosed {
+		t.Fatal(err)
+	}
+	if _, err := (*FocusRouter)(nil).Confirmed(); err != ErrFocusClosed {
+		t.Fatal(err)
+	}
 	if err := (*FocusRouter)(nil).Set(1); err != ErrFocusClosed {
 		t.Fatal(err)
 	}
@@ -270,4 +276,89 @@ func BenchmarkPopupHitAndPlace(b *testing.B) {
 			b.Fatal(ok, err)
 		}
 	}
+}
+
+func TestFocusConfirmation(t *testing.T) {
+	r, s := newRouter(t, 2), surface(t)
+	regions := []FocusRegion{
+		{ID: 1, Area: Rect{0, 0, 6, 1}, Capture: true},
+		{ID: 2, Area: Rect{4, 0, 4, 1}},
+	}
+	syncLayout := func() {
+		t.Helper()
+		_, err := r.Sync(s, regions, false)
+		check(t, err)
+	}
+	expect := func(held, confirmed FocusID) {
+		t.Helper()
+		if id, err := r.Pressed(); err != nil || id != held {
+			t.Fatalf("Pressed = %d, want %d, err %v", id, held, err)
+		}
+		if id, err := r.Confirmed(); err != nil || id != confirmed {
+			t.Fatalf("Confirmed = %d, want %d, err %v", id, confirmed, err)
+		}
+	}
+	mouse := func(kind MouseAction, x int) FocusResult {
+		t.Helper()
+		return route(t, r, Event{Kind: Mouse, Button: MouseLeft, Action: kind, X: x})
+	}
+	syncLayout()
+	expect(0, 0)
+	if got := mouse(Press, 2); got.Activated != 1 || got.Captured != 1 {
+		t.Fatal(got)
+	}
+	syncLayout()
+	expect(1, 0)
+	mouse(Move, 4) // Within the rectangle, but under a later control.
+	expect(0, 0)
+	mouse(Move, 3)
+	expect(1, 0)
+	if got := mouse(Release, 3); got.Activated != 0 {
+		t.Fatal(got)
+	}
+	expect(0, 1)
+	expect(0, 1) // Reads are idempotent.
+	syncLayout()
+	expect(0, 0)
+	mouse(Press, 2)
+	mouse(Release, 4)
+	expect(0, 0)
+	mouse(Press, 4)
+	mouse(Release, 4)
+	expect(0, 0) // The second control does not capture.
+	for _, key := range []Event{{Kind: Key, Code: Enter}, {Kind: Key, Code: Char, Rune: ' '}} {
+		if got := route(t, r, key); got.Activated != 2 {
+			t.Fatal(got)
+		}
+		expect(0, 2)
+		key.Mods = Shift
+		route(t, r, key)
+		expect(0, 0)
+	}
+	route(t, r, Event{Kind: Key, Code: Enter})
+	check(t, r.Set(1))
+	expect(0, 0)
+	for _, interrupt := range []Event{{Kind: Focus}, {Kind: Key, Code: Left}, {Kind: PasteBegin}} {
+		mouse(Press, 1)
+		expect(1, 0)
+		route(t, r, interrupt)
+		expect(0, 0)
+		mouse(Release, 1)
+		expect(0, 0)
+	}
+	route(t, r, Event{Kind: PasteEnd})
+	mouse(Press, 2)
+	regions[1].Area.X = 2 // Cover the press point while leaving ID 1 eligible.
+	syncLayout()
+	expect(0, 0)
+	mouse(Release, 1)
+	expect(0, 0)
+	regions[1].Area.X = 4
+	syncLayout()
+	mouse(Press, 2)
+	regions[0].Area.X++
+	syncLayout()
+	expect(0, 0)
+	mouse(Release, 2)
+	expect(0, 0)
 }

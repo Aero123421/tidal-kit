@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"strings"
 
 	ui "github.com/Aero123421/tidal-kit/bindings/go/v2"
 )
@@ -116,6 +117,11 @@ func (p *projects) route(e ui.Event) (ui.Action, error) {
 	if err != nil {
 		return ui.Quit, err
 	}
+	// Confirm on release so the user can drag off a button to cancel.
+	confirmed, err := p.focus.Confirmed()
+	if err != nil {
+		return ui.Quit, err
+	}
 	if p.pasting && r.Focused != searchID {
 		// The router drops the rest of the paste. Discard the picker's prefix.
 		if _, err := p.picker.Handle(ui.Event{Kind: ui.Focus}); err != nil {
@@ -137,7 +143,7 @@ func (p *projects) route(e ui.Event) (ui.Action, error) {
 	switch r.Target {
 	case searchID, reviewID:
 		if r.Target == reviewID {
-			if r.Activated != reviewID {
+			if confirmed != reviewID {
 				break
 			}
 			// Ask the picker to validate the choice, including rejected pastes.
@@ -169,17 +175,18 @@ func (p *projects) route(e ui.Event) (ui.Action, error) {
 			return ui.Redraw, nil
 		}
 	case printID:
-		if r.Activated == printID {
+		if confirmed == printID {
 			p.choice = p.review
 			return ui.Quit, nil
 		}
 	case cancelID:
-		if r.Activated == cancelID {
+		if confirmed == cancelID {
 			p.review, p.redrawModal = "", true
 			return ui.Redraw, nil
 		}
 	}
-	if r.Consumed {
+	// Held feedback changes even when keyboard focus stays put.
+	if r.Consumed || r.Focused == reviewID || r.Focused == printID || r.Focused == cancelID {
 		return ui.Redraw, nil
 	}
 	return ui.Ignore, nil
@@ -233,7 +240,7 @@ func (p *projects) Draw(s *ui.Surface) error {
 	var focused ui.FocusID
 	if p.review == "" {
 		focused, err = p.focus.Sync(s, []ui.FocusRegion{
-			{ID: searchID, Area: search}, {ID: reviewID, Area: review},
+			{ID: searchID, Area: search}, {ID: reviewID, Area: review, Capture: true},
 		}, false)
 		if err != nil {
 			return err
@@ -245,7 +252,7 @@ func (p *projects) Draw(s *ui.Surface) error {
 		return err
 	}
 	if review.Height > 0 {
-		if err := s.Button(review, "Review", focused == reviewID, theme); err != nil {
+		if err := p.button(s, review, "Review", reviewID, focused, theme); err != nil {
 			return err
 		}
 	}
@@ -273,6 +280,21 @@ func (p *projects) Draw(s *ui.Surface) error {
 		return p.dialog(s, theme)
 	}
 	return nil
+}
+
+func (p *projects) button(s *ui.Surface, area ui.Rect, label string, id, focused ui.FocusID, theme ui.Theme) error {
+	if focused == id {
+		held, err := p.focus.Pressed()
+		if err != nil {
+			return err
+		}
+		if held == id {
+			// Keep a visible cue even in monochrome and narrow dialogs.
+			label = strings.ToUpper(label)
+			theme.Accent = theme.FG
+		}
+	}
+	return s.Button(area, label, focused == id, theme)
 }
 
 func (p *projects) dialog(s *ui.Surface, theme ui.Theme) error {
@@ -308,7 +330,8 @@ func (p *projects) dialog(s *ui.Surface, theme ui.Theme) error {
 		return err
 	}
 	focused, err := p.focus.Sync(s, []ui.FocusRegion{
-		{ID: printID, Area: buttons[0], Modal: true}, {ID: cancelID, Area: buttons[1], Modal: true},
+		{ID: printID, Area: buttons[0], Capture: true, Modal: true},
+		{ID: cancelID, Area: buttons[1], Capture: true, Modal: true},
 	}, true)
 	if err != nil {
 		return err
@@ -316,10 +339,10 @@ func (p *projects) dialog(s *ui.Surface, theme ui.Theme) error {
 	if err := s.Label(rows[0], p.review, ui.AlignCenter, theme); err != nil {
 		return err
 	}
-	if err := s.Button(buttons[0], "Print", focused == printID, theme); err != nil {
+	if err := p.button(s, buttons[0], "Print", printID, focused, theme); err != nil {
 		return err
 	}
-	return s.Button(buttons[1], "Cancel", focused == cancelID, theme)
+	return p.button(s, buttons[1], "Cancel", cancelID, focused, theme)
 }
 
 func drawDetails(s *ui.Surface, pane ui.Rect, i int, selected bool, theme ui.Theme) error {

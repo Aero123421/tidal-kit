@@ -160,6 +160,33 @@ func (r *FocusRouter) Current() (FocusID, error) {
 	return FocusID(C.tidal_focus_current(st.ptr)), nil
 }
 
+// Pressed returns the captured ID while the left button is held over its
+// original topmost control, or zero. Dragging out clears the visual cue.
+// Dragging back in restores it. Read after Sync to paint held feedback.
+func (r *FocusRouter) Pressed() (FocusID, error) {
+	st, err := r.acquire()
+	if err != nil {
+		return 0, err
+	}
+	defer st.mu.Unlock()
+	return FocusID(C.tidal_focus_pressed(st.ptr)), nil
+}
+
+// Confirmed returns the ID confirmed by the last Handle, or zero. Compare
+// it to a button's ID immediately after Handle, before another event, Sync
+// or Set. Reading it does not consume it. Plain Enter and Space confirm the
+// focused control. A left release confirms a Capture region only when the
+// same control is topmost at press and release. Use Activated instead for
+// actions that should run on press.
+func (r *FocusRouter) Confirmed() (FocusID, error) {
+	st, err := r.acquire()
+	if err != nil {
+		return 0, err
+	}
+	defer st.mu.Unlock()
+	return FocusID(C.tidal_focus_confirmed(st.ptr)), nil
+}
+
 // Hit returns the topmost enabled control at an absolute cell in the
 // active layer, or zero on a miss. Disabled regions block hits below.
 // Hit ignores capture and leaves focus and capture unchanged.
