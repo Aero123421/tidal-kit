@@ -498,13 +498,15 @@ const Decoder = struct {
         else if (m.flags & 8 != 0)
             (if (negative) .wheel_left else .wheel_right)
         else if (bits & 1 != 0) .left else if (bits & 2 != 0) .right else if (bits & 4 != 0) .middle else return null;
-        const outside = m.position.X < r.Left or m.position.Y < r.Top or m.position.X > r.Right or m.position.Y > r.Bottom;
-        if (outside and kind != .release) return null;
-        // A drag can end outside the visible window after scrolling or a
-        // resize. Release capture without activating an edge control.
+        const outside_x = m.position.X < r.Left or m.position.X > r.Right;
+        const outside_y = m.position.Y < r.Top or m.position.Y > r.Bottom;
+        if ((outside_x or outside_y) and kind != .release) return null;
+        // Preserve each visible coordinate for captured drags. Unsigned
+        // coordinates cannot represent above/left, so either end of an
+        // outside axis uses its extent to keep the release out of hit tests.
         return .{ .mouse = .{
-            .x = if (outside) windowSize(r).w else @intCast(@as(i32, m.position.X) - r.Left),
-            .y = if (outside) windowSize(r).h else @intCast(@as(i32, m.position.Y) - r.Top),
+            .x = if (outside_x) windowSize(r).w else @intCast(@as(i32, m.position.X) - r.Left),
+            .y = if (outside_y) windowSize(r).h else @intCast(@as(i32, m.position.Y) - r.Top),
             .kind = kind,
             .button = button,
             .mods = modifiers(m.state),
@@ -639,18 +641,29 @@ test "Windows repeated surrogate pair in paste drains all UTF-8 before the next 
     try t.expect(!d.needsTimeout() and d.paste);
 }
 
-test "Windows mouse release beyond the viewport ends drag capture" {
+test "Windows mouse release beyond the viewport ends capture and preserves each visible axis" {
     const t = std.testing;
     var d = Decoder{};
     const rect = win.SMALL_RECT{ .Left = 5, .Top = 120, .Right = 84, .Bottom = 143 };
-    var rec = MouseRecord{ .position = .{ .X = 12, .Y = 125 }, .buttons = 1, .state = 0, .flags = 0 };
-    try t.expectEqual(input.MouseKind.press, d.mouse(rec, rect).?.mouse.kind);
-    rec.position.Y = 119;
-    rec.buttons = 0;
-    const release = d.mouse(rec, rect).?.mouse;
-    try t.expect(release.kind == .release and release.button == .left);
-    try t.expect(release.y >= windowSize(rect).h);
-    try t.expect(d.mouse(rec, rect) == null);
+    const cases = [_]struct { x: i16, y: i16, expected_x: usize, expected_y: usize }{
+        .{ .x = 12, .y = 119, .expected_x = 7, .expected_y = 24 },
+        .{ .x = 84, .y = 144, .expected_x = 79, .expected_y = 24 },
+        .{ .x = 4, .y = 125, .expected_x = 80, .expected_y = 5 },
+        .{ .x = 85, .y = 120, .expected_x = 80, .expected_y = 0 },
+        .{ .x = 4, .y = 144, .expected_x = 80, .expected_y = 24 },
+    };
+    for (cases) |case| {
+        var rec = MouseRecord{ .position = .{ .X = 12, .Y = 125 }, .buttons = 1, .state = 0, .flags = 0 };
+        try t.expectEqual(input.MouseKind.press, d.mouse(rec, rect).?.mouse.kind);
+        rec.position = .{ .X = case.x, .Y = case.y };
+        try t.expect(d.mouse(rec, rect) == null);
+        rec.buttons = 0;
+        const release = d.mouse(rec, rect).?.mouse;
+        try t.expect(release.kind == .release and release.button == .left);
+        try t.expectEqual(case.expected_x, release.x);
+        try t.expectEqual(case.expected_y, release.y);
+        try t.expect(d.mouse(rec, rect) == null);
+    }
 }
 
 test "Windows shrink and restore requests one repaint without consuming the next key" {
