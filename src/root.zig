@@ -2,6 +2,7 @@
 const core = @import("core.zig");
 pub const Attrs = core.Attrs;
 pub const Color = core.Color;
+pub const color = @import("color.zig");
 pub const Style = core.Style;
 pub const Grid = core.Grid;
 pub const snapshot = @import("snapshot.zig");
@@ -20,6 +21,7 @@ pub const widgets = @import("widgets.zig");
 pub const graphics = @import("graphics.zig");
 test {
     _ = core;
+    _ = color;
     _ = input;
     _ = terminal;
     _ = app;
