@@ -600,6 +600,18 @@ pub fn UI(comptime Id: type) type {
                     try self.measure(model, &pass, c, &root, dialog);
                 }
             }
+            // Offscreen children skip paint, including the usual Selection.fit.
+            // Reconcile after validation so a batched Tab + Enter cannot expose
+            // an index from the previous dataset before the reveal is painted.
+            if (pass.columns != 0) {
+                for (s.regions[0..s.len]) |r| {
+                    const index: usize = @intCast(r.id);
+                    const ctrl = self.controls[index];
+                    if (!ctrl.slot.offscreen or (ctrl.kind != .list and ctrl.kind != .tabs)) continue;
+                    const sel = try binding(widgets.Selection, model, Index.keyForIndex(index));
+                    sel.fit(ctrl.count, ctrl.visible);
+                }
+            }
             self.save(&s);
             _ = self.reconcileSlider(model, false);
             self.last_error = null;
@@ -1778,6 +1790,50 @@ test "picker thumb uses result rows only and loses capture on blur" {
     try expect(v.handle(&m, .{ .key = .{ .code = .char, .cp = 'r' } }).changed == .other);
     try expect(v.captured_id == null);
     try expect(v.handle(&m, mouseEvent(19, 5, .left)).changed == null and m.other.selected() == 0);
+}
+
+test "offscreen lists and tabs fit new data before batched focus and Enter" {
+    const t = std.testing;
+    const V = TestUI;
+    var grid = try core.Grid.init(t.allocator, 12, 2);
+    defer grid.deinit();
+    const labels = [_]Text{ "one", "two", "three", "four" };
+    const narrow = grid.canvas().view(.{ .w = 12, .h = 1 });
+    const back = input.Event{ .key = .{ .code = .tab, .mods = .{ .shift = true } } };
+    const shortcut = input.Event{ .key = .{ .code = .char, .cp = 'm', .mods = .{ .alt = true } } };
+    for ([_]bool{ false, true }) |tabs| {
+        for ([_]input.Event{ keyEvent(.tab), back, shortcut }, [_]usize{ 1, 2, 0 }) |focus_event, count| {
+            var m = struct { menu: widgets.Selection = .{} }{};
+            var v = V{};
+            var window = Scroll{};
+            var children = [_]V.Node{
+                V.button(.save, "Save"),
+                if (tabs) V.tabs(.menu, &labels) else V.list(.menu, &labels),
+            };
+            const root = V.scrollColumn(&window, .{}, &children);
+            try v.tryDraw(&m, grid.canvas(), root, null);
+            _ = v.handle(&m, keyEvent(.tab));
+            _ = v.handle(&m, keyEvent(.end));
+            try v.tryDraw(&m, grid.canvas(), root, null);
+            try t.expect(m.menu.index == 3 and m.menu.first == 3);
+            _ = v.handle(&m, keyEvent(.tab));
+
+            _ = v.invalidate();
+            const items = labels[0..count];
+            children[1] = (if (tabs) V.tabs(.menu, items) else V.list(.menu, items)).shortcut('m');
+            try v.tryDraw(&m, narrow, root, null);
+            try t.expect(v.focused() == .save and v.bounds(.menu) == null);
+            try t.expect(m.menu.index == count -| 1 and m.menu.first == m.menu.index);
+            _ = v.handle(&m, focus_event);
+            const activation = v.handle(&m, keyEvent(.enter));
+            try t.expect(v.focused() == .menu);
+            try t.expect(activation.activated == if (count == 0) null else TestId.menu);
+            const before = m.menu;
+            try v.tryDraw(&m, narrow, root, null);
+            try t.expect(v.bounds(.menu) != null);
+            try t.expectEqual(before, m.menu);
+        }
+    }
 }
 
 test "stacking or shrinking the dataset cancels an active thumb drag but keeps focus" {
