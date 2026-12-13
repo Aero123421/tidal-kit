@@ -4,6 +4,7 @@ const std = @import("std");
 const builtin = @import("builtin");
 const gfx = @import("raster.zig");
 const Image = @import("image.zig").Image;
+const ImageView = @import("viewport_ffi.zig").View;
 const font = @import("typeface.zig");
 const alloc = if (builtin.target.cpu.arch.isWasm()) std.heap.wasm_allocator else if (builtin.is_test) std.testing.allocator else std.heap.page_allocator;
 const max_pixels = 8 * 1024 * 1024;
@@ -208,6 +209,16 @@ export fn tidal_pixels_line(handle: ?*Context, x0: f32, y0: f32, x1: f32, y1: f3
     ctx.view.line(x0, y0, x1, y1, thickness, rgb, @intCast(alpha));
     return 1;
 }
+export fn tidal_pixels_draw_view(handle: ?*Context, source: ?*const Context, raw_view: ?*align(1) const ImageView, x: i32, y: i32, sampling: u32, alpha: u32) u32 {
+    const ctx = handle orelse return 0;
+    const src = source orelse return 0;
+    if (src == ctx or alpha > 255) return 0;
+    const view = ImageView.decode(raw_view) orelse return 0;
+    const mode = std.meta.intToEnum(gfx.Sampling, sampling) catch return 0;
+    ctx.view.drawView(src.surface.image(), view, x, y, mode, @intCast(alpha)) catch return 0;
+    return 1;
+}
+
 export fn tidal_pixels_composite(handle: ?*Context, data: ?[*]const u8, len: u32, src_w: u32, src_h: u32, x: f32, y: f32, w: f32, h: f32, radius: f32, alpha: u32) u32 {
     const ctx = handle orelse return 0;
     const ptr = data orelse return 0;
@@ -592,4 +603,28 @@ test "path ABI rejects invalid commands, bounds and styles before drawing" {
         try expect(tidal_pixels_path_contains_stroke(path, &matrix, 1, 3, 2) == -1);
     }
     for (ctx.surface.bytes) |byte| try expect(byte == 0);
+}
+
+test "view ABI rejects invalid surfaces and geometry before drawing" {
+    const source = tidal_pixels_create(2, 2) orelse return error.OutOfMemory;
+    defer tidal_pixels_destroy(source);
+    const dest = tidal_pixels_create(4, 4) orelse return error.OutOfMemory;
+    defer tidal_pixels_destroy(dest);
+    try expect(tidal_pixels_clear(dest, 0x555555) == 1);
+    var v = ImageView{ .source_w = 2, .source_h = 2, .width = 4, .height = 4, .center_x = 1, .center_y = 1, .zoom = 1 };
+    try expect(tidal_pixels_draw_view(null, source, &v, 0, 0, 0, 255) == 0);
+    try expect(tidal_pixels_draw_view(dest, null, &v, 0, 0, 0, 255) == 0);
+    try expect(tidal_pixels_draw_view(dest, source, null, 0, 0, 0, 255) == 0);
+    try expect(tidal_pixels_draw_view(source, source, &v, 0, 0, 0, 255) == 0);
+    try expect(tidal_pixels_draw_view(dest, source, &v, 0, 0, 3, 255) == 0);
+    try expect(tidal_pixels_draw_view(dest, source, &v, 0, 0, 1, 256) == 0);
+    try expect(tidal_pixels_draw_view(dest, source, &v, 1048577, 0, 2, 255) == 0);
+    try expect(tidal_pixels_draw_view(dest, source, &v, 0, 0, 0, 0) == 1);
+    try expect(tidal_pixels_draw_view(dest, source, &v, 1048576, -1048576, 0, 255) == 1);
+    v.zoom = std.math.nan(f64);
+    try expect(tidal_pixels_draw_view(dest, source, &v, 0, 0, 1, 255) == 0);
+    v.zoom = 1;
+    try expect(tidal_pixels_resize(source, 3, 2) == 1);
+    try expect(tidal_pixels_draw_view(dest, source, &v, 0, 0, 0, 255) == 0);
+    try expect(std.mem.allEqual(u8, dest.surface.bytes, 0x55));
 }

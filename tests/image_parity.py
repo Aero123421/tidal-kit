@@ -15,12 +15,14 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 CLIENTS = ROOT / "tests/image_parity"
 sys.path.insert(0, str(ROOT / "bindings/python"))
-from tidal import FillRule, PathCommand as P, PixelSurface, Tidal, Transform, VectorPath
+from tidal import FillRule, ImageViewport, PathCommand as P, PixelSurface, Sampling, Tidal, Transform, VectorPath
 
 FITS = ("contain", "stretch", "cover")
 MODES = ("quadrants", "half", "mono", "auto")
 RGB_LEN = 13 * 7 * 3
 PATH_LEN = 48 * 32 * 3
+VIEW_LEN = 50 * 26 * 3
+VIEW_HASH = "616000cddaff8a4ce1f09e950e481f2d22b90935c6b8a4985d65cf853f64e0eb"
 PATH_HASH = "094569f334080fb6902f19cc2ab855c3368dbd0306baf267a2c2772b52e0436f"
 # Width, height, then even-odd, non-zero and stroke hit results.
 PATH_META = bytes((48, 32, 0, 1, 1))
@@ -39,7 +41,19 @@ def path_scene(library):
         meta = bytes((p.width, p.height, path.contains(17, 12, transform=t),
                       path.contains(17, 12, transform=t, rule=FillRule.NON_ZERO),
                       path.contains_stroke(9, 6, transform=t, width=1.75)))
-        return {"path metadata": meta, "path RGB": p.rgb()}
+        view = ImageViewport(48, 32, 20, 20, library=library)
+        with PixelSurface(50, 26, library=library) as dest:
+            dest.clear(0x03172f)
+            assert view.pixel_at(2, 1) is None and view.pixel_at(10, 10) == (24, 16)
+            dest.draw_view(p, view, 1, 2)
+            view.zoom_at(4, 10, 10)
+            view.drag(2.5, -1.25)
+            view.resize(22, 18)
+            assert view.pixel_at(11, 9) == (22, 16)
+            dest.draw_view(p, view, 24, 1, sampling=Sampling.NEAREST, alpha=221)
+            with dest.clip(42, 15, 7, 9):
+                dest.draw_view(p, view, 39, 13, sampling=Sampling.LINEAR, alpha=197)
+            return {"path metadata": meta, "path RGB": p.rgb(), "viewport RGB": dest.rgb()}
 
 
 def python_client(lib):
@@ -130,8 +144,9 @@ def compare(name, data, expected):
     # Fixed-length binary records precede the NUL-terminated text and ANSI.
     header = len(PATH_META)
     end = header + PATH_LEN
-    records = [data[:header], data[header:end], data[end:end + RGB_LEN],
-               *data[end + RGB_LEN:].split(b"\0")]
+    view = end + VIEW_LEN
+    records = [data[:header], data[header:end], data[end:view], data[view:view + RGB_LEN],
+               *data[view + RGB_LEN:].split(b"\0")]
     if len(records) != len(expected) + 1 or records.pop():
         raise AssertionError(f"{name} malformed output ({len(data)} bytes)")
     for (label, want), got in zip(expected.items(), records):
@@ -155,6 +170,9 @@ def main():
     digest = sha256(pixels).hexdigest()
     if len(pixels) != PATH_LEN or digest != PATH_HASH:
         raise AssertionError(f"Python path RGB: {len(pixels)} bytes, SHA-256 {digest}, expected {PATH_HASH}")
+    view = expected["viewport RGB"]
+    if len(view) != VIEW_LEN or sha256(view).hexdigest() != VIEW_HASH:
+        raise AssertionError(f"Python viewport RGB: {len(view)} bytes, SHA-256 {sha256(view).hexdigest()}")
     # Catch shared regressions, including an accidental no-op or ignored fit.
     rgb = expected["RGB"]
     assert len(rgb) == RGB_LEN and rgb[:3] == b"\x12\x34\x56" and rgb[36:39] == b"\xff\0\x99"
@@ -174,7 +192,7 @@ def main():
         for name, data in clients(prefix, args.static, Path(tmp)):
             compare(name, data, expected)
     print(f"PASS Zig, C, C++, JS/Wasm, Python, Go and Rust ({'static' if args.static else 'shared'}): "
-          f"48x32 paths ({PATH_LEN:,} RGB bytes), fills and stroke hits, "
+          f"48x32 paths ({PATH_LEN:,} RGB bytes), fills and stroke hits, {VIEW_LEN:,} viewport bytes, "
           "raster RGB, 12 snapshots, ANSI and idle redraws")
 
 

@@ -131,6 +131,43 @@ int32_t tidal_pixels_path_contains_stroke(const tidal_pixels_path *path,
                                           const tidal_transform *transform, float width,
                                           float x, float y);
 
+/* A fitted and pannable image plane. No allocation or retained pointers.
+ * Initialize with view_init. The fields may be read and the whole record
+ * copied. Use the functions to change it. Source axes 1..8192, target
+ * axes 1..65535. Center is in source coordinates. Zoom relative to fit is
+ * clamped to 1..8192. Display coordinates are local to the target. A pixel
+ * center is (x+0.5, y+0.5). Geometry arguments must be finite with absolute
+ * value <= 1,048,576. On failure, leave the view and outputs untouched. */
+typedef struct tidal_image_view {
+    uint32_t source_w, source_h, width, height;
+    double center_x, center_y, zoom;
+} tidal_image_view;
+uint32_t tidal_pixels_view_init(tidal_image_view *view, uint32_t source_w, uint32_t source_h,
+                                uint32_t width, uint32_t height);
+uint32_t tidal_pixels_view_resize(tidal_image_view *view, uint32_t width, uint32_t height);
+uint32_t tidal_pixels_view_reset(tidal_image_view *view);
+uint32_t tidal_pixels_view_move_to(tidal_image_view *view, double source_x, double source_y);
+uint32_t tidal_pixels_view_drag(tidal_image_view *view, double dx, double dy);
+uint32_t tidal_pixels_view_zoom_at(tidal_image_view *view, double zoom, double x, double y);
+/* Display pixels per source pixel. Zero means invalid view. */
+double tidal_pixels_view_scale(const tidal_image_view *view);
+/* Projection is continuous and unclipped, including outside the image. */
+uint32_t tidal_pixels_view_project(const tidal_image_view *view, double x, double y, double out[2]);
+uint32_t tidal_pixels_view_unproject(const tidal_image_view *view, double x, double y, double out[2]);
+/* 1 for a hit, 0 for margins or outside, UINT32_MAX for bad arguments.
+ * Only a hit writes the two zero-based source pixel indices. */
+uint32_t tidal_pixels_view_pixel_at(const tidal_image_view *view, double x, double y, uint32_t out[2]);
+
+/* Auto averages the covered source area when shrinking and preserves exact
+ * pixels when magnifying. Linear uses bilinear sampling at every scale.
+ * Draw from a distinct source surface with matching dimensions into a
+ * target at (x,y) in the destination. Respect its clip. The target's
+ * margins and all pixels outside it remain untouched. */
+enum tidal_sampling { TIDAL_SAMPLE_AUTO = 0, TIDAL_SAMPLE_NEAREST = 1, TIDAL_SAMPLE_LINEAR = 2 };
+uint32_t tidal_pixels_draw_view(tidal_pixels_ctx *ctx, const tidal_pixels_ctx *source,
+                                const tidal_image_view *view, int32_t x, int32_t y,
+                                uint32_t sampling, uint32_t alpha);
+
 /* data must reference exactly len = 3*src_w*src_h RGB24 bytes. */
 uint32_t tidal_pixels_composite(tidal_pixels_ctx *ctx, const uint8_t *data, uint32_t len,
                                 uint32_t src_w, uint32_t src_h, float x, float y, float w,

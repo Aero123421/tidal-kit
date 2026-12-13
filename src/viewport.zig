@@ -21,6 +21,16 @@ pub fn init(source: Size, target: Size) !Viewport {
     return result;
 }
 
+/// Check an externally supplied record before using it to index an image.
+pub fn valid(v: Viewport) bool {
+    if (v.source.w == 0 or v.source.h == 0 or v.source.w > 8192 or v.source.h > 8192 or
+        v.target.w == 0 or v.target.h == 0 or v.target.w > 65535 or v.target.h > 65535 or
+        !finite(v.center) or !(v.zoom >= 1 and v.zoom <= 8192)) return false;
+    var clipped = v;
+    clipped.moveTo(v.center);
+    return v.center.x == clipped.center.x and v.center.y == clipped.center.y;
+}
+
 /// Resize the display, preserving zoom and center where the new bounds allow.
 pub fn resize(v: *Viewport, target: Size) !void {
     if (target.w == 0 or target.h == 0 or target.w > 65535 or target.h > 65535) return error.InvalidSize;
@@ -50,11 +60,16 @@ pub fn unproject(v: Viewport, p: Position) Position {
     return .{ .x = (p.x - mid.x) / s + v.center.x, .y = (p.y - mid.y) / s + v.center.y };
 }
 
-/// Hit-test inside the display. The letterbox and points outside return null.
-pub fn pixelAt(v: Viewport, p: Position) ?Pixel {
+/// Continuous source coordinates, excluding the margins and outside points.
+pub fn sourceAt(v: Viewport, p: Position) ?Position {
     if (!inside(p, v.target)) return null;
     const pos = v.unproject(p);
-    if (!inside(pos, v.source)) return null;
+    return if (inside(pos, v.source)) pos else null;
+}
+
+/// Hit-test inside the display. The letterbox and points outside return null.
+pub fn pixelAt(v: Viewport, p: Position) ?Pixel {
+    const pos = v.sourceAt(p) orelse return null;
     return .{ .x = @intFromFloat(pos.x), .y = @intFromFloat(pos.y) };
 }
 

@@ -31,6 +31,24 @@ fn pathScene(out: anytype) !void {
     try out.writeByte(@intFromBool(try path.contains(17, 12, .{ .transform = m, .rule = .non_zero })));
     try out.writeByte(@intFromBool(try path.containsStroke(9, 6, stroke)));
     try out.writeAll(&rgb);
+
+    var bytes: [50 * 26 * 3]u8 = undefined;
+    const dest = (try t.raster.Surface.init(50, 26, &bytes)).canvas();
+    dest.clear(0x03172f);
+    var view = try t.image.Viewport.init(.{ .w = 48, .h = 32 }, .{ .w = 20, .h = 20 });
+    if (view.pixelAt(.{ .x = 2, .y = 1 }) != null) return error.HitMargin;
+    const center = view.pixelAt(.{ .x = 10, .y = 10 }) orelse return error.MissingPixel;
+    if (center.x != 24 or center.y != 16) return error.WrongPixel;
+    try dest.drawView(surface.image(), view, 1, 2, .auto, 255);
+    view.zoomAt(4, .{ .x = 10, .y = 10 });
+    view.drag(.{ .x = 2.5, .y = -1.25 });
+    try view.resize(.{ .w = 22, .h = 18 });
+    const moved = view.pixelAt(.{ .x = 11, .y = 9 }) orelse return error.MissingPixel;
+    if (moved.x != 22 or moved.y != 16) return error.WrongPixel;
+    try dest.drawView(surface.image(), view, 24, 1, .nearest, 221);
+    const clip = dest.clip(.{ .x = 42, .y = 15, .w = 7, .h = 9 });
+    try clip.drawView(surface.image(), view, 39, 13, .linear, 197);
+    try out.writeAll(&bytes);
 }
 
 pub fn main() !void {

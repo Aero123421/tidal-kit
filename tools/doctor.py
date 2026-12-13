@@ -44,9 +44,9 @@ def archive_names(target):
 BINDING_FILES = {
     "rust": ("Cargo.toml", "build.rs", "LICENSE", "NOTICE", "src/lib.rs", "src/app.rs",
              "src/cells.rs", "src/diff.rs", "src/ffi.rs", "src/field.rs", "src/filter.rs", "src/grid.rs", "src/focus.rs", "src/split.rs", "src/input.rs", "src/palette.rs", "src/testing.rs",
-             "src/virtual_list.rs", "src/widgets.rs", "src/paths.rs", "src/pixels.rs", "src/pixel_ffi.rs"),
+             "src/virtual_list.rs", "src/widgets.rs", "src/paths.rs", "src/pixels.rs", "src/pixel_ffi.rs", "src/viewport.rs"),
     "go": ("go.mod", "LICENSE", "NOTICE", "tidal.go", "link.go", "focus.go", "split.go", "app.go", "batch.go", "cells.go", "diff.go", "field.go", "filter.go", "grid.go",
-           "image.go", "input.go", "palette.go", "paths.go", "pixels.go", "testing.go", "textarea.go", "virtual_list.go", "widgets.go"),
+           "image.go", "input.go", "palette.go", "paths.go", "pixels.go", "testing.go", "textarea.go", "viewport.go", "virtual_list.go", "widgets.go"),
 }
 
 

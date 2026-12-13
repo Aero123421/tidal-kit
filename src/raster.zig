@@ -4,6 +4,9 @@
 const std = @import("std");
 const mix = @import("core.zig").mix;
 const Image = @import("image.zig").Image;
+const Viewport = @import("viewport.zig");
+const sampler = @import("raster_sample.zig");
+pub const Sampling = sampler.Sampling;
 pub const max_blur = 256;
 pub const max_coordinate = 1048576;
 
@@ -379,6 +382,33 @@ pub const Canvas = struct {
         }
     }
 
+    /// Draw a fitted, zoomable image at an integer origin. A pixel is covered
+    /// precisely when the inverse projection of its center hits the image.
+    /// The letterbox stays untouched. Auto averages the covered source area
+    /// when shrinking and uses the exact source pixel when magnifying.
+    pub fn drawView(c: Canvas, source: Image, view: Viewport, x: i32, y: i32, sampling: Sampling, alpha: u8) !void {
+        if (!view.valid() or source.w != view.source.w or source.h != view.source.h) return error.InvalidView;
+        if (@abs(x) > max_coordinate or @abs(y) > max_coordinate) return error.InvalidPosition;
+        _ = try Image.init(source.w, source.h, source.bytes);
+        if (overlap(c.surface.bytes, source.bytes)) return error.AliasedLayer;
+        if (alpha == 0) return;
+        const area = c.clip(.{
+            .x = @floatFromInt(x),
+            .y = @floatFromInt(y),
+            .w = @floatFromInt(view.target.w),
+            .h = @floatFromInt(view.target.h),
+        }).bounds;
+        const magnification = view.scale();
+        for (area.y0..area.y1) |dy| {
+            const py = @as(f64, @floatFromInt(dy)) - @as(f64, @floatFromInt(y)) + 0.5;
+            for (area.x0..area.x1) |dx| {
+                const px = @as(f64, @floatFromInt(dx)) - @as(f64, @floatFromInt(x)) + 0.5;
+                const p = view.sourceAt(.{ .x = px, .y = py }) orelse continue;
+                over(c.surface.at(dx, dy), sampler.sample(source, p, magnification, sampling), alpha);
+            }
+        }
+    }
+
     /// Bilinear resampling plus an optional rounded mask and layer opacity.
     /// The source is borrowed and must be disjoint from the destination.
     pub fn composite(c: Canvas, source: Image, r: Rect, radius: f32, alpha: u8) !void {
@@ -750,4 +780,51 @@ test "extreme coordinates and invalid geometry do not write outside the clip" {
         const inside = x >= 3 and x < 5 and y >= 4 and y < 9;
         try eq(inside, c.surface.image().pixel(x, y) != 0x838383);
     };
+}
+
+test "drawView and picking agree through clipping, resizing and offscreen origins" {
+    var data: [17 * 13 * 3]u8 = undefined;
+    for (0..17 * 13) |i| {
+        data[3 * i ..][0..3].* = .{ @intCast(i % 17), @intCast(i / 17), @intCast(i) };
+    }
+    const source = try Image.init(17, 13, &data);
+    var storage: [29 * 21 * 3]u8 = undefined;
+    const dest = try Surface.init(29, 21, &storage);
+    const c = dest.canvas().clip(.{ .x = 2, .y = 3, .w = 20, .h = 17 });
+    var v = try Viewport.init(.{ .w = 17, .h = 13 }, .{ .w = 29, .h = 21 });
+    var prng = std.Random.DefaultPrng.init(2958801);
+    const rng = prng.random();
+    const bg = 0xd5f0de;
+    for (0..512) |i| {
+        const origin_x = 10 * rng.float(f64);
+        const origin_y = 10 * rng.float(f64);
+        try v.resize(.{ .w = rng.intRangeAtMost(usize, 1, 50), .h = rng.intRangeAtMost(usize, 1, 30) });
+        v.zoomAt(if (i % 4 == 0) 1 else 8 * rng.float(f64), .{ .x = origin_x, .y = origin_y });
+        v.drag(.{ .x = origin_x - 5, .y = origin_y - 5 });
+        const left = rng.intRangeAtMost(i32, -12, 14);
+        const top = rng.intRangeAtMost(i32, -9, 13);
+        dest.canvas().clear(bg);
+        try c.drawView(source, v, left, top, .nearest, 255);
+        for (0..21) |y| {
+            for (0..29) |x| {
+                const local = Viewport.Position{
+                    .x = @as(f64, @floatFromInt(@as(i32, @intCast(x)) - left)) + 0.5,
+                    .y = @as(f64, @floatFromInt(@as(i32, @intCast(y)) - top)) + 0.5,
+                };
+                const hit = if (x >= 2 and x < 22 and y >= 3 and y < 20) v.pixelAt(local) else null;
+                const want = if (hit) |p| source.pixel(p.x, p.y) else bg;
+                try eq(want, dest.image().pixel(x, y));
+            }
+        }
+    }
+
+    dest.canvas().clear(bg);
+    const snapshot = storage;
+    const same = try Viewport.init(.{ .w = dest.w, .h = dest.h }, v.target);
+    try expectError(error.AliasedLayer, c.drawView(dest.image(), same, 1, 2, .auto, 255));
+    try expectError(error.InvalidView, c.drawView(source, same, 1, 2, .auto, 255));
+    try expectError(error.InvalidPosition, c.drawView(source, v, std.math.minInt(i32), 2, .auto, 255));
+    try c.drawView(source, v, -max_coordinate, max_coordinate, .linear, 255);
+    try c.drawView(source, v, 1, 2, .linear, 0);
+    try std.testing.expectEqualSlices(u8, &snapshot, &storage);
 }
