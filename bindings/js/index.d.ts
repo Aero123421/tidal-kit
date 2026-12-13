@@ -288,6 +288,10 @@ export declare class Tidal {
   /** An integer control over 0..maximum (1..2^31−1). Value defaults to 0.
    * Page defaults to one tenth of the travel rounded up. */
   slider(maximum: number, value?: number, page?: number): Slider;
+  /** Evaluate a timing curve at finite progress, clamped to 0..1. Defaults to CSS ease. */
+  ease(progress: number, curve?: Bezier): number;
+  /** A scalar timeline driven by your clock. Initial value defaults to 0. */
+  transition(initial?: number): Transition;
   /** Replace the clipped area with a chronological Braille trace. Up to
    * 1,048,576 float32 samples. NaN and infinities leave gaps. */
   trace(values: Float32Array | readonly number[], options?: TraceOptions): TracePlot;
@@ -622,6 +626,33 @@ export declare class TracePlot {
   /** Value at the center of an absolute cell row. */
   valueAt(y: number): number | null;
   valueAtDot(y: number): number | null;
+}
+
+/** Immutable cubic timing curve from (0,0) to (1,1), shared across screens.
+ * X controls lie in 0..1. Y controls may overshoot up to magnitude 65536. */
+export declare class Bezier {
+  private readonly _brand: never;
+  constructor(x1: number, y1: number, x2: number, y2: number);
+  readonly x1: number;
+  readonly y1: number;
+  readonly x2: number;
+  readonly y2: number;
+  static readonly linear: Bezier;
+  static readonly ease: Bezier;
+  static readonly easeIn: Bezier;
+  static readonly easeOut: Bezier;
+  static readonly easeInOut: Bezier;
+}
+export interface TransitionSample { value: number; active: boolean }
+/** Use monotonic seconds while the creating screen is open. Initial and
+ * target values must be finite with magnitude at most 1e100. */
+export declare class Transition {
+  private constructor();
+  /** Redirect from the current value. Repeating the same target, duration
+   * and curve preserves the timeline. A duration of zero snaps. */
+  retarget(now: number, target: number, duration: number, curve?: Bezier): void;
+  /** Completion or reduced motion settles at the target without replay. */
+  sample(now: number, reducedMotion?: boolean): TransitionSample;
 }
 
 export type PaneMode = "free" | "inside" | "clamp";

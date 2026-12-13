@@ -788,6 +788,24 @@ In `runApp` and `TestScreen`, a Kitty deck shares the screen’s image panes wit
 
 In a manual loop with `deck.begin()` and `deck.present(write)`, reserve separate rectangles for Kitty or SIXEL attachments. The standalone presenter sends the source thumbnails directly and cannot see later screen drawing. Omit any covered placements for that frame.
 
+## Reverse a transition without a jump
+
+Keep one transition per animated value. Use monotonic seconds for both the clock and duration. Repeating the same target, duration and curve on each draw preserves the original start time.
+
+```js
+import { Bezier, Tidal } from "tidal-kit";
+
+const ui = await Tidal.create(32, 1);
+const fill = ui.transition(0);
+fill.retarget(0, 1, 0.4, Bezier.linear);
+console.log(fill.sample(0.2)); // { value: 0.5, active: true }
+fill.retarget(0.2, 0, 0.2, Bezier.easeOut);
+console.log(fill.sample(0.2).value); // 0.5
+ui.destroy();
+```
+
+In `runApp`, sample with `fill.sample(frame.time, frame.reducedMotion)` and call `frame.requestFrame()` only while `active` is true. Reduced motion settles at the target immediately. For direct easing use `ui.ease(progress, curve)` with `Bezier.linear`, `Bezier.ease` (default), `Bezier.easeIn`, `Bezier.easeOut`, `Bezier.easeInOut` or `new Bezier(x1, y1, x2, y2)`. Input progress is clamped to 0–1. The output can overshoot.
+
 ## Other integrations and licensing
 
 The optional `tidal-kit-react` and `tidal-kit-solid` archives are in the same SDK distribution. The full SDK also includes Zig, C, Rust, Go and Python entry points. See `README.md` at the SDK root for setup and `SECURITY.md` for reporting issues.

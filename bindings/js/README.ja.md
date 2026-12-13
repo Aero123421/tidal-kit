@@ -853,3 +853,21 @@ try {
 ブラウザで表示するなら `pixels.blit(ctx)` に Canvas 2D のコンテキストを渡せます。文字画面に合成する場合は `pixels.drawTo(ui, { mode: "quadrants" })` の後に ui.render を呼びます。`drawTo` では互換性のため半ブロックが既定です。モノクロ画面では自動的に文字の濃淡で表示します。Kitty Graphics を直接扱う場合は kitty と removeKitty が送信用バイト列を返します。送信、位置、入力、終了処理は呼び出し側が管理します。
 
 文字経路は tidal.wasm、ピクセル経路は pixel.wasm を使います。型定義は pixels.d.ts にあります。内蔵書体は Inter の欧文サブセットです。日本語などはホストで文字を整形し、1画素1バイトの濃淡データを mask で描けます。内蔵書体を再配布するときは同梱の LICENSE-Inter.txt を保持してください。
+
+## 値が飛ばないようにアニメーションを反転する
+
+動かす値ごとにトランジションを一度作ります。単調増加する時計を使い、時刻と所要時間を秒で指定します。毎回同じ目標値、所要時間、曲線を渡しても開始時刻は変わりません。
+
+```js
+import { Bezier, Tidal } from "tidal-kit";
+
+const ui = await Tidal.create(32, 1);
+const fill = ui.transition(0);
+fill.retarget(0, 1, 0.4, Bezier.linear);
+console.log(fill.sample(0.2)); // { value: 0.5, active: true }
+fill.retarget(0.2, 0, 0.2, Bezier.easeOut);
+console.log(fill.sample(0.2).value); // 0.5
+ui.destroy();
+```
+
+`runApp` では `fill.sample(frame.time, frame.reducedMotion)` で現在値を求め、`active` が真の間だけ `frame.requestFrame()` を呼びます。動きを抑える設定ではすぐに目標値に到達します。曲線だけを評価するには `ui.ease(progress, curve)` に `Bezier.linear`、`Bezier.ease`（既定）、`Bezier.easeIn`、`Bezier.easeOut`、`Bezier.easeInOut` または `new Bezier(x1, y1, x2, y2)` を渡します。入力は 0～1 に制限されますが、出力はこの範囲を超えることがあります。
