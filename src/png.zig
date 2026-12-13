@@ -13,6 +13,12 @@
 const std = @import("std");
 const Image = @import("image.zig").Image;
 
+pub const encode = @import("png_encode.zig").encode;
+pub const Encoder = @import("png_encode.zig").Encoder;
+test {
+    _ = @import("png_encode.zig");
+}
+
 pub const Options = struct {
     /// Bounding rectangle, 1..8192 each and at most 8,388,608 pixels total.
     max_width: usize = 1280,
@@ -259,7 +265,24 @@ pub fn decodeDetailed(a: std.mem.Allocator, bytes: []const u8, opts: Options) !B
     if (opts.max_width == 0 or opts.max_height == 0 or opts.max_width > 8192 or opts.max_height > 8192 or
         opts.max_width * opts.max_height > 8 * 1024 * 1024 or opts.background > 0xffffff)
         return error.InvalidOptions;
-    const info = try Info.parse(bytes, opts.allow_tall);
+    return decodeInfo(a, try Info.parse(bytes, opts.allow_tall), opts);
+}
+
+/// Decode an RGB24 bitmap at its original dimensions or return ImageTooLarge.
+/// This path never reduces an image, even by one pixel. Use for exact
+/// comparisons. Transparency is still flattened against the supplied matte.
+pub fn decodeExact(a: std.mem.Allocator, bytes: []const u8, background: u32) !Bitmap {
+    if (background > 0xffffff) return error.InvalidOptions;
+    const info = try Info.parse(bytes, false);
+    if (info.width * info.height > 8 * 1024 * 1024) return error.ImageTooLarge;
+    return decodeInfo(a, info, .{
+        .max_width = info.width,
+        .max_height = info.height,
+        .background = background,
+    });
+}
+
+fn decodeInfo(a: std.mem.Allocator, info: Info, opts: Options) !Bitmap {
     const bg: RGB = .{ @truncate(opts.background >> 16), @truncate(opts.background >> 8), @truncate(opts.background) };
     var chunks = Idat{ .chunks = info.chunks };
     var header = chunks;
@@ -540,4 +563,17 @@ test "PNG tall mode preserves source area, width and output limits" {
     try t.expectError(error.InvalidPng, decode(t.allocator, bytes, opts));
     try t.expectError(error.InvalidOptions, decode(t.allocator, bytes, .{ .allow_tall = true, .max_width = 1, .max_height = 8193 }));
     try t.expectError(error.InvalidOptions, decode(t.allocator, bytes, .{ .allow_tall = true, .max_width = 4096, .max_height = 2049 }));
+}
+
+test "exact decode flattens against the requested matte and never resizes" {
+    var f = Fixture.init(2, 1, 6);
+    f.rows(&.{ 0, 0, 128, 255, 0, 123, 234, 100, 255 });
+    var result = try decodeExact(t.allocator, f.finish(), 0x987654);
+    defer result.deinit(t.allocator);
+    try t.expectEqual(2, result.width);
+    try t.expectEqualSlices(u8, &.{ 0x98, 0x76, 0x54, 123, 234, 100 }, result.rgb);
+    var oversized = Fixture.init(4096, 2049, 0);
+    oversized.rows(&.{0});
+    try t.expectError(error.ImageTooLarge, decodeExact(t.allocator, oversized.finish(), 0));
+    try t.expectError(error.InvalidOptions, decodeExact(t.allocator, "", 0x1000000));
 }
