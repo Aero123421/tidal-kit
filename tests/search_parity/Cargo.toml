@@ -1,0 +1,11 @@
+[package]
+name = "search-parity"
+version = "0.1.0"
+edition = "2021"
+
+[[bin]]
+name = "search-parity"
+path = "main.rs"
+
+[dependencies]
+tidal-kit = { path = "../sdk/bindings/rust" }
