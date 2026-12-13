@@ -178,6 +178,26 @@ For a custom overlay, keep `begin`, `prepare` and `invalidate` synchronous. On e
 
 Use `focus.bounds()` to position a popup beside the focused control or `focus.bounds("save")` to locate a button in a test. Both read the last draw without running layout again. The result is a copy of the clipped layout rectangle in absolute cells. Hidden, disabled and out-of-scope controls return `undefined`. For partially covered controls, only the uncovered cells accept presses.
 
+### Clip a custom painter
+
+Use `ui.region(bounds)` when a long label, chart or image should stop at a widget's edge. Its drawing methods start at the region's own `(0, 0)`. The outer screen owns rendering and cleanup.
+
+```js
+import { row, text, view } from "tidal-kit";
+
+const badge = view((ui, bounds) => {
+  const pane = ui.region(bounds);
+  pane.clear(0x123044);
+  pane.text(0, 0, "Building dependencies", { fg: 0x93ffda, bg: 0x123044 });
+}, { width: 10, height: 1 });
+
+const status = row({ gap: 1 }, badge, text("Cancel"));
+```
+
+`pane.region({ x: 2 })` starts two columns inside its parent. `pane.x` and `pane.y` give its absolute origin. `pane.draw(tree)` clips the layout to the region. Nested view callbacks still receive the original screen and **absolute** bounds, so call `ui.region(bounds)` again inside each custom painter. `pane.inspect(tree)` and `Focus` also report absolute coordinates.
+
+Text stops before a wide glyph that would straddle an edge. Overwriting one half of a previously drawn wide glyph clears its other half, even across the boundary. Recreate regions from current bounds when layout changes.
+
 ### Drag across controls
 
 Keep a single `Focus` and one editor instance between frames. Enable `mouse: true` and `focus: true`, call `ui.draw(view(editor, { id: "search", height: 1 }), { focus })` and forward events to `focus.dispatch(event)`. A `LineEditor` or `SessionView` that accepts a left press keeps receiving drag and release events outside its bounds. Wheels and hover still follow the pointer.

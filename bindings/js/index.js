@@ -127,6 +127,11 @@ export class Tidal {
     this.#height = height;
   }
 
+  region(bounds) {
+    this.#open();
+    return new Region(key, this, cellRect(this, bounds));
+  }
+
   clear(bg = BG) {
     this.#open();
     this.#wasm.tidal_clear(this.#ptr, rgb(bg));
@@ -276,6 +281,84 @@ export class Tidal {
     if (!ptr) throw new Error("Missing Tidal frame");
     // stdout may retain this buffer across resize, render and destroy.
     return new Uint8Array(this.#wasm.memory.buffer, ptr, length).slice();
+  }
+}
+
+// Resolve nested coordinates once. Every operation still clips to the live
+// screen, so a borrowed pane can safely outlive a terminal shrink.
+function cellRect(parent, { x = 0, y = 0, width = parent.width, height = parent.height } = {}) {
+  const left = Math.min(uint(x, "x"), parent.width);
+  const top = Math.min(uint(y, "y"), parent.height);
+  return {
+    x: left + (parent instanceof Region ? parent.x : 0),
+    y: top + (parent instanceof Region ? parent.y : 0),
+    width: Math.min(uint(width, "width"), parent.width - left),
+    height: Math.min(uint(height, "height"), parent.height - top),
+  };
+}
+
+const screenRGB = Tidal.prototype.drawRGB;
+
+export class Region {
+  #ui;
+  #box;
+  constructor(token, ui, box) {
+    if (token !== key) throw new TypeError("Use ui.region(bounds)");
+    this.#ui = ui;
+    this.#box = box;
+  }
+  get x() { return this.#box.x; }
+  get y() { return this.#box.y; }
+  get width() { return Math.max(0, Math.min(this.#box.width, this.#ui.width - this.x)); }
+  get height() { return Math.max(0, Math.min(this.#box.height, this.#ui.height - this.y)); }
+  get supportsDrawRGB() { return this.#ui.supportsDrawRGB; }
+  region(bounds) { return new Region(key, this.#ui, cellRect(this, bounds)); }
+  measure(value) { return this.#ui.measure(value); }
+  clear(bg = BG) {
+    this.#ui.fill(this.x, this.y, this.width, this.height, " ", { fg: 0xffffff, bg });
+  }
+  fill(x, y, width, height, ch, style) {
+    const r = cellRect(this, { x, y, width, height });
+    this.#ui.fill(r.x, r.y, r.width, r.height, ch, style);
+  }
+  text(x, y, value, { maxWidth = this.width, ...style } = {}) {
+    const r = cellRect(this, { x, y, width: maxWidth, height: 1 });
+    return this.#ui.text(r.x, r.y, value, { ...style, maxWidth: r.height ? r.width : 0 });
+  }
+  panel(x, y, width, height, colors) {
+    const r = cellRect(this, { x, y, width, height });
+    this.#ui.panel(r.x, r.y, r.width, r.height, colors);
+  }
+  progress(x, y, width, value, colors) {
+    const r = cellRect(this, { x, y, width, height: 1 });
+    this.#ui.progress(r.x, r.y, r.height ? r.width : 0, value, colors);
+  }
+  line(x0, y0, x1, y1, fg) {
+    uint(x0, "x0"); uint(y0, "y0"); uint(x1, "x1"); uint(y1, "y1");
+    const right = this.width * 2 - 1, bottom = this.height * 4 - 1;
+    if (Math.min(x0, x1) > right || Math.min(y0, y1) > bottom) return;
+    // Clip the segment in Braille dots. Clamping each endpoint separately
+    // would turn an entirely off-screen line into a mark in the corner.
+    let start = 0, end = 1;
+    if (x0 > right) start = (x0 - right) / (x0 - x1);
+    if (y0 > bottom) start = Math.max(start, (y0 - bottom) / (y0 - y1));
+    if (x1 > right) end = (right - x0) / (x1 - x0);
+    if (y1 > bottom) end = Math.min(end, (bottom - y0) / (y1 - y0));
+    if (start > end) return;
+    const x = t => 2 * this.x + Math.round(x0 + t * (x1 - x0));
+    const y = t => 4 * this.y + Math.round(y0 + t * (y1 - y0));
+    this.#ui.line(x(start), y(start), x(end), y(end), fg);
+  }
+  drawRGB(width, height, bytes, options = {}) {
+    screenRGB.call(this.#ui, width, height, bytes, { ...options, ...cellRect(this, options) });
+  }
+  // Tree layout stays on the original grid. Painter bounds, focus and
+  // inspection results all retain their usual absolute screen coordinates.
+  draw(node, options = {}) {
+    this.#ui.draw(node, { ...options, ...cellRect(this, options) });
+  }
+  inspect(node, options = {}) {
+    return this.#ui.inspect(node, { ...options, ...cellRect(this, options) });
   }
 }
 

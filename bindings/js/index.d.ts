@@ -156,6 +156,8 @@ export declare class Tidal {
   /** Terminal cells, not UTF-16 units. */
   measure(value: string): number;
   resize(width: number, height: number): void;
+  /** Borrow a clipped drawing area with local coordinates and no frame ownership. */
+  region(bounds?: Bounds): Region;
   clear(bg?: Color): void;
   fill(x: number, y: number, width: number, height: number, ch?: string, style?: Style): void;
   /** Draws one clipped line and returns its displayed width. */
@@ -183,6 +185,18 @@ export declare class Tidal {
   /** Plain grid, LF between rows, spaces retained. Does not consume the next diff. */
   snapshot(): string;
 }
+
+/** Borrowed drawing area. Primitive and nested region coordinates are local.
+ * Nested tree callbacks, inspect() results and Focus bounds remain absolute. */
+export declare class Region {
+  private constructor();
+  /** Screen origin in absolute terminal cells. */
+  readonly x: number;
+  readonly y: number;
+}
+export interface Region extends Pick<Tidal,
+  "width" | "height" | "supportsDrawRGB" | "region" | "measure" | "clear" |
+  "fill" | "text" | "panel" | "progress" | "line" | "drawRGB" | "draw" | "inspect"> {}
 
 export type KeyCode = "char" | "enter" | "tab" | "escape" | "backspace" |
   "up" | "down" | "left" | "right" | "home" | "end" | "page_up" | "page_down" |

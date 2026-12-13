@@ -1,8 +1,9 @@
 // Optional Tidal Pixels ABI. The ordinary text renderer never imports this file.
-import { Tidal } from "./index.js";
+import { Tidal, Region } from "./index.js";
 
 // Only the core method may borrow a private Wasm view, never a custom host.
 const drawRGB = Tidal.prototype.drawRGB;
+const regionRGB = Region.prototype.drawRGB;
 const token = Symbol("PixelSurface");
 const encoder = new TextEncoder();
 const maxPixels = 8388608;
@@ -347,15 +348,16 @@ export class PixelSurface {
     if (!["contain", "cover", "stretch"].includes(fit)) throw new RangeError("Unknown image fit");
     if (!["quadrants", "half", "mono"].includes(mode)) throw new RangeError("Unknown image mode");
     if (monochrome) mode = "mono";
-    const cols = integer(ui.width, "columns", 1, 8192);
-    const rows = integer(ui.height, "rows", 1, 8192);
+    const region = ui instanceof Region;
+    const cols = integer(ui.width, "columns", region ? 0 : 1, 8192);
+    const rows = integer(ui.height, "rows", region ? 0 : 1, 8192);
     const w = integer(width ?? Math.max(0, cols - x), "width", 0, 8192);
     const h = integer(height ?? Math.max(0, rows - y), "height", 0, 8192);
     const nx = Math.min(w, cols - x), ny = Math.min(h, rows - y);
     if (nx <= 0 || ny <= 0) return this;
     const sw = this.#width, sh = this.#height;
-    if (ui instanceof Tidal && ui.supportsDrawRGB) {
-      drawRGB.call(ui, sw, sh, this.#view(), { x, y, width: w, height: h, fit, background, mode });
+    if ((region || ui instanceof Tidal) && ui.supportsDrawRGB) {
+      (region ? regionRGB : drawRGB).call(ui, sw, sh, this.#view(), { x, y, width: w, height: h, fit, background, mode });
       return this;
     }
     if (mode === "quadrants") throw new Error("Quadrants require a Tidal screen with drawRGB support");

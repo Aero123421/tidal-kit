@@ -1,4 +1,5 @@
 import { fitKitty, localGraphics } from "./fit-kitty.js";
+import { Region } from "./index.js";
 import { Worker } from "node:worker_threads";
 import { PixelSurface, KittyPresenter } from "./pixels.js";
 
@@ -439,8 +440,11 @@ export class ImageDeck {
       return true;
     }
     if (this.#desired.length >= this.#config.maxVisible) throw new RangeError("Too many visible image panes");
+    // Terminal graphics placements always use absolute coordinates.
+    const originY = ui instanceof Region ? ui.y : 0;
+    if (ui instanceof Region) { x += ui.x; y += originY; }
     if (this.#sixel) {
-      this.#sixel.place(this.#desired, item, { x, y, cols, rows }, ui.height);
+      this.#sixel.place(this.#desired, item, { x, y, cols, rows }, originY + ui.height);
       return true;
     }
     const { w, h } = fitKitty(item.width, item.height, cols, rows);
