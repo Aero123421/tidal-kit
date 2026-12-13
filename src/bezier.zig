@@ -77,7 +77,64 @@ pub const Bezier = extern struct {
         if (b.x1 == b.y1 and b.x2 == b.y2) return progress;
         return cubic(b.parameter(progress), b.y1, b.y2);
     }
+
+    pub const Range = struct {
+        min: f64 = 0,
+        max: f64 = 1,
+
+        fn include(r: *Range, t: f64, curve: Bezier) void {
+            if (!(t > 0 and t < 1)) return;
+            const value = cubic(t, curve.y1, curve.y2);
+            r.min = @min(r.min, value);
+            r.max = @max(r.max, value);
+        }
+    };
+
+    /// Output bounds over the full animation. The monotonic x coordinate
+    /// visits every parameter, so solve for the extrema of y directly.
+    pub fn range(curve: Bezier) Range {
+        var r = Range{};
+        if (curve.y1 >= 0 and curve.y1 <= 1 and curve.y2 >= 0 and curve.y2 <= 1) return r;
+        // y'(t)/3 = a*t*t + 2*b*t + c. Form the roots without subtracting
+        // two nearly equal numbers, including nearly quadratic curves.
+        const a = 1 + 3 * (curve.y1 - curve.y2);
+        const b = curve.y2 - 2 * curve.y1;
+        const c = curve.y1;
+        if (a == 0) {
+            if (b != 0) r.include(-0.5 * c / b, curve);
+        } else {
+            const discriminant = b * b - a * c;
+            if (discriminant > 0) {
+                const q = -b - std.math.copysign(@sqrt(discriminant), b);
+                r.include(q / a, curve);
+                r.include(c / q, curve);
+            }
+        }
+        return r;
+    }
 };
+
+test "exact bounds include both overshoots even between sample times" {
+    const t = std.testing;
+    const plain = Bezier.ease_in_out.range();
+    try t.expectEqual(Bezier.Range{}, plain);
+    // y(t) = 2t² - t has a minimum of -1/8 at t = 1/4.
+    const parabola = try Bezier.init(0, -1.0 / 3.0, 0, 0);
+    try t.expectApproxEqAbs(-0.125, parabola.range().min, 1e-14);
+    try t.expectEqual(@as(f64, 1), parabola.range().max);
+    var prng = std.Random.DefaultPrng.init(2244);
+    const random = prng.random();
+    for (0..128) |_| {
+        const b = try Bezier.init(1, 4 * random.float(f64) - 1.5, 0, 4 * random.float(f64) - 1.5);
+        const limits = b.range();
+        var sampled = Bezier.Range{};
+        for (1..1024) |i| sampled.include(@as(f64, @floatFromInt(i)) / 1024, b);
+        try t.expect(limits.min <= sampled.min + 1e-14);
+        try t.expect(limits.max >= sampled.max - 1e-14);
+        try t.expectApproxEqAbs(sampled.min, limits.min, 0.00001);
+        try t.expectApproxEqAbs(sampled.max, limits.max, 0.00001);
+    }
+}
 
 pub const Transition = extern struct {
     from: f64,
