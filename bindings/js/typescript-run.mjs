@@ -20,7 +20,16 @@ if (process.argv.includes("--check")) {
   const { TestScreen } = await import("tidal-kit/testing");
   const screen = await TestScreen.create({ ...app, width: 40, height: 10 });
   try {
-    assert.match((await screen.render()).text, /Lagoon/);
+    const page = await screen.render();
+    assert.match(page.rows[0], /PICK A COLOR/);
+    assert.match(page.rows[2], /^› +Lagoon +#51e3c2$/);
+    assert.match(page.rows[7], /Iris +#c0a1ff$/);
+    screen.resize(24, 4);
+    await screen.render();
+    screen.press("down");
+    const compact = await screen.render();
+    assert.match(compact.rows[2], /^› +Deep blue +#709aff$/);
+    assert.match(compact.rows[3], /Enter pick +Esc/);
     screen.resize(20, 3);
     assert.match((await screen.render()).text, /minimum/);
     screen.press("enter");
@@ -43,7 +52,8 @@ if (process.argv.includes("--check")) {
     screen.press("down");
     screen.resize(26, 5);
     const frame = await screen.render();
-    assert.match(frame.text, /Ice blue/);
+    assert.match(frame.rows[1], /^Filter +blue/);
+    assert.match(frame.rows[3], /^› +Ice blue +#96e4ff$/);
     assert.doesNotMatch(frame.text, /Lagoon/);
     assert.equal((await screen.render()).ansi.length, 0);
     screen.press("enter");

@@ -3,13 +3,19 @@ import { strict as assert } from "node:assert";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { join } from "node:path";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 
 const cli = fileURLToPath(new URL("./cli.js", import.meta.url));
 const run = (...args) => execFileSync(process.execPath, [cli, ...args], {
   encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
 });
+
+// Exercise generated programs without npm or a registry.
+function linkVendor(cwd) {
+  mkdirSync(join(cwd, "node_modules"));
+  symlinkSync(join(cwd, "vendor", "tidal-kit"), join(cwd, "node_modules", "tidal-kit"), "junction");
+}
 
 test("session redraw ceilings validate before opening a terminal and preserve snapshots", () => {
   const expected = run("session", "--snapshot");
@@ -37,16 +43,64 @@ test("CLI doctor and inspect work headlessly", () => {
 test("CLI init produces an offline starter and refuses an existing path", () => {
   const scratch = mkdtempSync(join(tmpdir(), "tidal-init-"));
   try {
-    const project = join(scratch, "my app");
+    const project = join(scratch, "my app 東京");
     run("init", project);
     const main = readFileSync(join(project, "main.js"), "utf8");
     assert.match(main, /await start\(\)/);
     assert.throws(() => run("init", project), /EEXIST/);
     assert.equal(readFileSync(join(project, "main.js"), "utf8"), main);
     assert.ok(readFileSync(join(project, "vendor", "tidal-kit", "tidal.wasm")).byteLength > 0);
+    assert.match(readFileSync(join(project, "README.md"), "utf8"), /npm install --offline/);
+    assert.match(readFileSync(join(project, ".gitignore"), "utf8"), /node_modules/);
+    const manifest = JSON.parse(readFileSync(join(project, "package.json"), "utf8"));
+    assert.equal(manifest.scripts.test, "node main.js --check");
+    linkVendor(project);
+    const launch = flag => execFileSync(process.execPath, ["main.js", flag], {
+      cwd: project, stdio: "pipe", encoding: "utf8",
+    });
+    const stats = JSON.parse(launch("--snapshot"));
+    assert.deepEqual(Object.keys(stats).sort(), ["bytes", "visible"]);
+    assert.ok(stats.bytes > 0);
+    assert.equal(stats.visible, 15);
+    launch("--check");
+
+    // A cleared frame can still emit bytes. Test the actual generated check.
+    writeFileSync(join(project, "main.js"), main.replace("return stack(", 'return text(""); return stack('));
+    assert.throws(() => launch("--check"), /AssertionError/);
   } finally { rmSync(scratch, { recursive: true }); }
 });
 
+test("init catches missing dependencies before writing and never replaces an existing path", () => {
+  const scratch = mkdtempSync(join(tmpdir(), "tidal-preflight-"));
+  try {
+    const project = join(scratch, "fresh app"), source = join(scratch, "local 源");
+    const rejects = (args, message) => {
+      assert.throws(() => run("init", project, ...args),
+        err => err.status === 1 && !err.stdout && message.test(err.stderr));
+      assert.equal(existsSync(project), false);
+    };
+    rejects(["--local", source], /--local.*package directory/);
+    mkdirSync(source);
+    rejects(["--local", source], /package\.json/);
+    writeFileSync(join(source, "package.json"), JSON.stringify({ name: "tidal-kit" }));
+    rejects(["--typescript", "--local", source], /index\.js/);
+
+    // Invoke a deliberately incomplete installed copy of the CLI.
+    const copy = join(scratch, "installed");
+    run("init", copy);
+    const sdk = join(copy, "vendor", "tidal-kit");
+    rmSync(join(sdk, "tidal.wasm"));
+    rejects(["--local", sdk], /tidal\.wasm/);
+    assert.throws(() => execFileSync(process.execPath, [join(sdk, "cli.js"), "init", project],
+      { stdio: "pipe" }), /tidal\.wasm.*Reinstall/);
+    assert.equal(existsSync(project), false);
+
+    assert.throws(() => run("init", join(project, "child")), /parent directory/);
+    writeFileSync(project, "keep");
+    assert.throws(() => run("init", project), /already exists/);
+    assert.equal(readFileSync(project, "utf8"), "keep");
+  } finally { rmSync(scratch, { recursive: true, force: true }); }
+});
 
 test("offline review preserves original PNGs, excludes logs and refuses to overwrite", () => {
   const scratch = mkdtempSync(join(tmpdir(), "tidal-review-"));
@@ -71,7 +125,7 @@ test("offline review preserves original PNGs, excludes logs and refuses to overw
 test("TypeScript init vendors the SDK and the runner explains a missing compiler", () => {
   const scratch = mkdtempSync(join(tmpdir(), "tidal-ts-"));
   try {
-    const cwd = join(scratch, "typed app");
+    const cwd = join(scratch, "typed app 水");
     assert.match(run("--help"), /--typescript/);
     assert.throws(() => run("init", cwd, "--typescript", "--pixels"), /Usage/);
     assert.match(run("init", cwd, "--typescript"), /main\.mts/);
@@ -83,9 +137,8 @@ test("TypeScript init vendors the SDK and the runner explains a missing compiler
     assert.throws(() => run("init", cwd, "--typescript"), /EEXIST/);
     assert.equal(readFileSync(join(cwd, "main.mts"), "utf8"), main);
 
-    // Use the vendored files without invoking npm or reaching the registry.
-    mkdirSync(join(cwd, "node_modules"));
-    symlinkSync(join(cwd, "vendor", "tidal-kit"), join(cwd, "node_modules", "tidal-kit"), "junction");
+    assert.match(readFileSync(join(cwd, "README.md"), "utf8"), /main\.mts/);
+    linkVendor(cwd);
     const check = (...flags) => execFileSync(process.execPath, [...flags, "run.mjs", "--check"], {
       cwd, env: { ...process.env, PATH: scratch }, stdio: "pipe", encoding: "utf8",
     });
@@ -96,6 +149,6 @@ test("TypeScript init vendors the SDK and the runner explains a missing compiler
     const local = join(scratch, "linked");
     run("init", local, "--typescript", "--local", join(cwd, "vendor", "tidal-kit"));
     const linked = JSON.parse(readFileSync(join(local, "package.json"), "utf8"));
-    assert.equal(linked.dependencies["tidal-kit"], "file:../typed app/vendor/tidal-kit");
+    assert.equal(linked.dependencies["tidal-kit"], "file:../typed app 水/vendor/tidal-kit");
   } finally { rmSync(scratch, { recursive: true, force: true }); }
 });

@@ -1,11 +1,8 @@
 #!/usr/bin/env node
 import { fileURLToPath } from "node:url";
-import { mkdir, readFile, stat, writeFile, copyFile } from "node:fs/promises";
-import { constants } from "node:fs";
+import { mkdir, open, readFile, rmdir, stat, unlink } from "node:fs/promises";
 import { resolve, relative, join, dirname, extname, sep } from "node:path";
 import { spawn } from "node:child_process";
-import { Tidal } from "./index.js";
-import { dashboard } from "./starter.js";
 
 const root = dirname(fileURLToPath(import.meta.url));
 const pkg = JSON.parse(await readFile(join(root, "package.json"), "utf8"));
@@ -26,6 +23,72 @@ function integer(value, fallback) {
   if (!/^[1-9][0-9]*$/.test(value)) throw new TypeError("Expected positive integers");
   return Number(value);
 }
+
+const install = "npm install --offline --ignore-scripts --no-audit --no-fund";
+
+async function asset(name) {
+  const path = join(root, name);
+  const bytes = await readFile(path).catch(err => {
+    throw new Error(`Cannot read ${path} (${err.code}). Reinstall the complete tidal-kit package.`);
+  });
+  if (!bytes.length) throw new Error(`Empty ${path}. Reinstall the complete tidal-kit package.`);
+  return bytes;
+}
+
+async function localDependency(source, target, required) {
+  const info = await stat(source).catch(err => {
+    throw new Error(`Cannot access --local ${source} (${err.code}). Choose a package directory or .tgz.`);
+  });
+  if (info.isDirectory()) {
+    let local;
+    try { local = JSON.parse(await readFile(join(source, "package.json"), "utf8")); }
+    catch { throw new Error(`Expected a readable package.json in ${source}.`); }
+    if (local?.name !== pkg.name) throw new Error(`Expected a local tidal-kit package in ${source}.`);
+    // Check declared runtime files without importing or executing local code.
+    const localFiles = new Set(Array.isArray(local.files) ? local.files : []);
+    const declared = pkg.files.filter(f => /\.(js|wasm|d\.ts)$/.test(f) && localFiles.has(f));
+    for (const file of new Set(["index.js", "app.js", "tidal.wasm", ...required, ...declared])) {
+      const path = join(source, file);
+      const entry = await stat(path).catch(() => null);
+      if (!entry?.isFile() || !entry.size)
+        throw new Error(`Missing or empty ${path}. Point --local at a complete tidal-kit package.`);
+    }
+  } else if (!info.isFile() || !info.size || extname(source) !== ".tgz") {
+    throw new Error("Expected a local package directory or nonempty .tgz");
+  }
+  return "file:" + relative(target, source).split(sep).join("/");
+}
+
+// Read the whole starter before creating the destination. If a write fails,
+// remove only entries we created exclusively, never a pre-existing tree.
+async function createProject(target, files, vendored) {
+  try { await mkdir(target); }
+  catch (err) {
+    if (err.code === "EEXIST") throw new Error(`EEXIST: ${target} already exists. Choose a new directory.`);
+    if (err.code === "ENOENT") throw new Error(`Create the parent directory first: ${dirname(target)}`);
+    throw err;
+  }
+  const undo = [() => rmdir(target)];
+  try {
+    if (vendored) {
+      for (const dir of [join(target, "vendor"), join(target, "vendor", pkg.name)]) {
+        await mkdir(dir);
+        undo.push(() => rmdir(dir));
+      }
+    }
+    for (const [name, data] of files) {
+      const path = join(target, name);
+      const handle = await open(path, "wx", name.endsWith("cli.js") ? 0o755 : 0o666);
+      undo.push(() => unlink(path));
+      try { await handle.writeFile(data); }
+      finally { await handle.close(); }
+    }
+  } catch (err) {
+    for (const remove of undo.reverse()) await remove().catch(() => {});
+    throw err;
+  }
+}
+
 async function init(args) {
   const pixels = args[1] === "--pixels";
   const agent = args[1] === "--agent", session = args[1] === "--session";
@@ -36,34 +99,26 @@ async function init(args) {
       !(args.length === 1 || args.length === 3 && args[1] === "--local" && args[2]))
     throw new Error("Usage: " + initUsage);
   const target = resolve(args[0]);
-  let dependency = "file:./vendor/tidal-kit";
-  if (args[2]) {
-    const source = resolve(args[2]);
-    const info = await stat(source);
-    if (info.isDirectory()) {
-      const json = JSON.parse(await readFile(join(source, "package.json"), "utf8"));
-      if (json.name !== pkg.name) throw new Error("Expected a local tidal-kit package");
-    } else if (!info.isFile() || extname(source) !== ".tgz")
-      throw new Error("Expected a local package directory or .tgz");
-    dependency = "file:" + relative(target, source).split(sep).join("/");
-  }
-  // Nothing in an existing project is replaced. No install or app execution.
-  await mkdir(target);
+  const dashboard = !pixels && !agent && !session && !embed && !typescript;
+  const files = new Map();
+  const required = dashboard || typescript ? ["testing.js"] : ["pixel.wasm", "pixels.js"];
+  if (typescript) required.push("line-editor.js", "index.d.ts", "line-editor.d.ts");
+  const dependency = args[2]
+    ? await localDependency(resolve(args[2]), target, required)
+    : "file:./vendor/tidal-kit";
   if (!args[2]) {
-    const vendor = join(target, "vendor", pkg.name);
-    await mkdir(join(target, "vendor"));
-    await mkdir(vendor);
-    for (const f of [...new Set(["package.json", "LICENSE", ...pkg.files])])
-      await copyFile(join(root, f), join(vendor, f), constants.COPYFILE_EXCL);
+    for (const file of new Set(["package.json", "LICENSE", ...pkg.files]))
+      files.set(join("vendor", pkg.name, file), await asset(file));
   }
   const project = {
     name: "tidal-app", private: true, type: "module",
     scripts: { start: "node main.js", dev: "tidal dev main.js", test: "node main.js --snapshot" },
     dependencies: { [pkg.name]: dependency },
   };
-  if (agent || session || embed) await copyFile(join(root, "sources.js"), join(target, "sources.js"), constants.COPYFILE_EXCL);
-  if (session) await copyFile(join(root, "session-sample.js"), join(target, "session-sample.js"), constants.COPYFILE_EXCL);
-  if (agent) await copyFile(join(root, "review-view.js"), join(target, "review-view.js"), constants.COPYFILE_EXCL);
+  if (dashboard) project.scripts.test = "node main.js --check";
+  if (agent || session || embed) files.set("sources.js", await asset("sources.js"));
+  if (session) files.set("session-sample.js", await asset("session-sample.js"));
+  if (agent) files.set("review-view.js", await asset("review-view.js"));
   if (typescript) {
     project.scripts = {
       start: "node run.mjs", test: "node run.mjs --check",
@@ -77,20 +132,46 @@ async function init(args) {
       },
       include: ["main.mts"],
     };
-    await writeFile(join(target, "tsconfig.json"), JSON.stringify(config, null, 2) + "\n", { flag: "wx" });
-    await copyFile(join(root, "typescript-starter.mts"), join(target, "main.mts"), constants.COPYFILE_EXCL);
-    await copyFile(join(root, "typescript-run.mjs"), join(target, "run.mjs"), constants.COPYFILE_EXCL);
+    files.set("tsconfig.json", JSON.stringify(config, null, 2) + "\n");
+    files.set("main.mts", await asset("typescript-starter.mts"));
+    files.set("run.mjs", await asset("typescript-run.mjs"));
   } else if (embed) {
     project.scripts.test = "node --test review.test.js";
     for (const [src, dest] of [["embed-main.js","main.js"], ["embed-app.js","review.js"], ["embed-check.js","review.test.js"]])
-      await copyFile(join(root, src), join(target, dest), constants.COPYFILE_EXCL);
+      files.set(dest, await asset(src));
   } else {
-    const starter = await readFile(join(root, session ? "session-starter.js" : agent ? "agent-starter.js" : pixels ? "pixel-starter.js" : "starter.js"), "utf8");
-    await writeFile(join(target, "main.js"), starter + "\nawait start();\n", { flag: "wx" });
+    const file = session ? "session-starter.js" : agent ? "agent-starter.js" : pixels ? "pixel-starter.js" : "starter.js";
+    files.set("main.js", (await asset(file)).toString("utf8") + "\nawait start();\n");
   }
-  await writeFile(join(target, "package.json"), JSON.stringify(project, null, 2) + "\n", { flag: "wx" });
+  files.set("package.json", JSON.stringify(project, null, 2) + "\n");
+  files.set(".gitignore", "node_modules/\ndist/\n");
+  let guide = "Edit main.js to customize this example.";
+  if (typescript) guide = `Edit main.mts to change the palette. Type to filter, use the arrows, then Enter to print a color or Esc to cancel. Update the sample checks in run.mjs when changing the colors.
+
+Use Node 22.18+ with type stripping or install TypeScript 5.5+ on PATH. With tsc available, run npm run typecheck or npm run build.`;
+  if (dashboard) guide = `Edit main.js to change the dashboard. Use the arrows or Home and End to move, ? for help and q to quit.
+
+Run node main.js --snapshot for JSON render statistics. Update checkDashboard in main.js when changing the sample rows or layout.`;
+  files.set("README.md", `# Tidal app
+
+${guide}
+
+## Run offline
+
+Use Node.js 20+ and npm. Run these commands from this directory.
+
+~~~sh
+${install}
+npm test
+npm start
+~~~
+
+Tests run without a terminal. Start the app in an interactive terminal.
+${args[2] ? "Keep the local dependency referenced by package.json available." : "Keep vendor/tidal-kit with the project for offline installs."}
+`);
+  await createProject(target, files, !args[2]);
   if (typescript) console.log("Edit main.mts. Use Node 22.18+ or TypeScript 5.5+ (tsc on PATH).");
-  console.log("Created a new project. In its directory run:\n  npm install --offline --ignore-scripts --no-audit --no-fund\n  npm test\n  npm start");
+  console.log(`Created a new project. In its directory run:\n  ${install}\n  npm test\n  npm start`);
 }
 
 async function dev(file = "main.js") {
@@ -148,6 +229,7 @@ async function main([command, ...args]) {
   }
   const w = integer(args[0], 120), h = integer(args[1], 40);
   if (command !== "inspect" && args.length || args.length > 2) throw new Error(usage);
+  const { Tidal } = await import("./index.js");
   const ui = await Tidal.create(w, h);
   try {
     const { stdin, stdout } = process;
@@ -163,7 +245,7 @@ async function main([command, ...args]) {
       interactive: !!(stdin.isTTY && stdout.isTTY), columns: stdout.columns ?? null, rows: stdout.rows ?? null,
       colorDepth: stdout.getColorDepth?.() ?? null, wasm: true, pixels, japaneseWidth: ui.measure("大阪"),
       unchangedFrame: (ui.render(), ui.render().length),
-    } : command === "bench" ? bench(ui) : ui.inspect(dashboard(w, h));
+    } : command === "bench" ? bench(ui) : ui.inspect((await import("./starter.js")).dashboard(w, h));
     console.log(JSON.stringify(response, null, 2));
   } finally { ui.destroy(); }
 }
