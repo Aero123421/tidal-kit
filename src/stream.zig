@@ -7,6 +7,7 @@ const Mailbox = @import("mailbox.zig").Mailbox;
 const Waker = @import("waker.zig");
 
 pub const Lines = @import("stream_lines.zig").Lines;
+pub const Latest = @import("latest.zig").Latest;
 pub const supports_pipe = builtin.os.tag == .linux or builtin.os.tag == .macos;
 
 /// One-shot worker. The owner calls start, drain, cancel and deinit from
@@ -180,6 +181,43 @@ pub fn Worker(comptime T: type, comptime capacity: usize) type {
             }
         }
     };
+}
+
+test "latest requests supersede active work and close interrupts a waiting worker" {
+    if (builtin.single_threaded) return error.SkipZigTest;
+    const t = std.testing;
+    const Job = Worker(u32, 1);
+    const Producer = struct {
+        requests: Latest(u32) = .{},
+        active: std.Thread.ResetEvent = .{},
+        sent: std.Thread.ResetEvent = .{},
+
+        fn run(self: *@This(), sender: *Job.Sender) !void {
+            const first = (try self.requests.take(true)).?;
+            self.active.set();
+            while (!self.requests.superseded()) try sender.check();
+            const next = (try self.requests.take(true)).?;
+            try sender.send(first + next);
+            self.sent.set();
+            _ = try self.requests.take(true);
+        }
+    };
+    var producer = Producer{};
+    var job = Job{};
+    try job.start(&producer, Producer.run);
+    defer job.deinit();
+    defer _ = producer.requests.close();
+    try t.expect(producer.requests.replace(20) == null);
+    try producer.active.timedWait(5 * std.time.ns_per_s);
+    try t.expect(producer.requests.replace(22) == null);
+    try producer.sent.timedWait(5 * std.time.ns_per_s);
+    try t.expect(producer.requests.close() == null);
+    try job.completed.timedWait(5 * std.time.ns_per_s);
+    var buf: [1]u32 = undefined;
+    const batch = job.drain(&buf);
+    try t.expect(batch.done and batch.failure.? == error.Cancelled);
+    try t.expectEqual(1, batch.count);
+    try t.expectEqual(42, buf[0]);
 }
 
 test "owned messages are released exactly once on cancellation and early return" {

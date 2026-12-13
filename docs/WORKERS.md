@@ -102,6 +102,23 @@ A blocking call inside a producer needs its own cancellation mechanism.
 The example file reader checks between reads, so slow storage can delay
 exit until the current read returns.
 
+## Send only the latest request
+
+For searches or previews, keep a `var requests = ui.stream.Latest(Request){};`
+at a stable address and pass `&requests` to one worker. Any publisher can call
+`requests.replace(request)` without waiting for queue space. The queue stores
+one pending value inline. The worker claims it with `try requests.take(true)`.
+Use `take(false)` to poll instead. An open, empty queue returns `null` when polled.
+
+Check `requests.superseded()` between chunks to abandon stale work promptly.
+Tag results with a request ID so the UI can discard replies that became stale
+between that check and delivery.
+
+Call `requests.close()` **before** `job.deinit()` on every exit path.
+Closing wakes the worker and makes `take` return `error.Cancelled`.
+The caller owns any request returned by `take`, `replace` or `close` and must
+release its resources. After closure, `replace` returns the supplied request.
+
 ## Connect an existing queue
 
 1. Publish the result to your synchronized queue. Give the queue a limit
