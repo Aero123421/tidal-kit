@@ -2380,6 +2380,9 @@ def _event_words(event):
         if code and event.text != "":
             raise ValueError("Only char events carry text")
         return _EVENT.pack(1, code, 0 if code else _scalar(event.text), mods, 0, 0)
+    pixel = event.pixel
+    if pixel is not None and max(pixel.x, pixel.y, pixel.cell_w, pixel.cell_h) > 65535:
+        raise ValueError("Mouse pixel values must fit in 16 bits")
     return _EVENT.pack(2, _BUTTONS.index(event.button), _MOUSE_KINDS.index(event.kind),
                        mods, _uint(event.x), _uint(event.y))
 
@@ -2392,8 +2395,6 @@ def _pixel_event(event):
     if isinstance(event, MouseEvent) and event.pixel is not None:
         p = event.pixel
         pixel = (C.c_uint32 * 4)(p.x, p.y, p.cell_w, p.cell_h)
-        if max(pixel) > 65535:
-            raise ValueError("Mouse pixel values must fit in 16 bits")
     return words, pixel
 
 

@@ -255,7 +255,7 @@ with App(mouse=True, hover=True, mouse_pixels="auto") as app:
 ```
 
 - `MouseEvent.x` and `y` stay zero-based integer cells. Use `event.position` for fractional cells. It returns the center of the reported pixel or, without pixel data, the center of the cell. Releases can be outside the grid. End any drag and check bounds before using a release as a hit.
-- When present, `event.pixel` is an immutable `MousePixel(x, y, cell_w, cell_h)` with absolute zero-based pixels and the measured cell dimensions. You can keep the event after the callback. `Decoder` and `TestScreen.feed` have no device geometry and leave `pixel` as `None`. Use `screen.send(MouseEvent("none", "move", 2, 3, pixel=MousePixel(19, 53, 8, 16)))` to test a precise hover.
+- When present, `event.pixel` is an immutable `MousePixel(x, y, cell_w, cell_h)` with absolute zero-based pixels and the measured cell dimensions. All four pixel values must fit in 16 unsigned bits, with positive cell dimensions. You can keep the event after the callback. `Decoder` and `TestScreen.feed` have no device geometry and leave `pixel` as `None`. Use `screen.send(MouseEvent("none", "move", 2, 3, pixel=MousePixel(19, 53, 8, 16)))` to test a precise hover.
 - `mouse_pixels="off"` sends no query. On Linux and macOS, `"auto"` probes only local Kitty sessions with `TERM=xterm-kitty` and a nonempty `KITTY_WINDOW_ID`, outside SSH, multiplexers and controlling TTY mode. Use `"zero_based"` or `"one_based"` only if you know the terminal’s reporting origin. All three requests require an integral cell grid and terminal confirmation. Otherwise expect cell coordinates. Windows supports hover in cells. Older libraries keep cell input for pixel requests and raise `NotImplementedError` for hover.
 
 ### Enable image panes

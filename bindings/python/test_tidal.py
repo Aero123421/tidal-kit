@@ -1115,6 +1115,19 @@ assert asyncio.run(asyncio.to_thread(session, quit_on_ctrl_c=False)) == [
             screen.feed(b"\x1b[<35;3;4M")
         self.assertEqual(seen, [hover, MouseEvent("none", "move", 2, 3)])
 
+    def test_screen_rejects_out_of_range_pixel_metadata_before_dispatch(self):
+        seen = []
+        with TestScreen(4, 4, lambda ui: None, seen.append) as scene:
+            for pixel in (MousePixel(65536, 0, 8, 16), MousePixel(0, 65536, 8, 16),
+                          MousePixel(0, 0, 65536, 16), MousePixel(0, 0, 8, 65536)):
+                event = MouseEvent("none", "move", pixel.x // pixel.cell_w,
+                                   pixel.y // pixel.cell_h, pixel=pixel)
+                with self.assertRaisesRegex(ValueError, "16 bits"):
+                    scene.send(event)
+            maximum = MouseEvent("none", "move", 1, 1, pixel=MousePixel(65535, 65535, 65535, 65535))
+            scene.send(maximum)
+        self.assertEqual(seen, [maximum])
+
     def test_pixel_metadata_lifetime(self):
         # Alternate two pixel reports, a key and a cell-only release. The
         # native getter leaves its out buffer untouched on the last event.
