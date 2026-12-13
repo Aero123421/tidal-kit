@@ -430,7 +430,8 @@ def stderr_picker():
         assert.equal(process.stdin.isRaw, false);
         console.log("done");
     """
-    for mode in ("pipe", "file", "filter", "stale", "reject", "cancel", "signal"):
+    for mode in ("pipe", "file", "filter", "stale", "reject", "cancel", "signal",
+                 "reference", "reference-cancel"):
         master, slave = pty.openpty()
         def configure():
             os.setsid()
@@ -453,7 +454,9 @@ def stderr_picker():
             file.write(items)
             file.flush()
             cmd = ["node", "--input-type=module", "-e", script if mode == "signal" else recipe]
-            if mode == "pipe":
+            if mode.startswith("reference"):
+                cmd = ["node", str(ROOT / "examples/reference.mjs")]
+            elif mode == "pipe":
                 cmd = ["sh", "-c", 'exec "$@" 3<&0 </dev/tty', "sh", *cmd, "pick.mjs", "--pipe"]
             elif mode != "signal":
                 cmd.extend(["pick.mjs", file.name])
@@ -474,6 +477,16 @@ def stderr_picker():
                     proc.send_signal(signal.SIGTERM)
                     wait(b"\x1b_Ga=d")
                     expected = b"done\n"
+                elif mode.startswith("reference"):
+                    wait(b"tidal_document_find")
+                    resize(90)
+                    wait(b"include/tidal.h")
+                    if mode == "reference":
+                        os.write(master, b"/\x1b[200~tidal_version\x1b[201~\r\r")
+                        expected = b"uint32_t tidal_version(void);\n"
+                    else:
+                        os.write(master, b"q")
+                        expected = b""
                 else:
                     wait(b"Coral")
                     if mode == "filter":

@@ -19,4 +19,5 @@ for client in smoke native_focus split; do
     LD_LIBRARY_PATH="$lib" DYLD_LIBRARY_PATH="$lib" "$scratch/$client"
 done
 (cd bindings/js; node --test)
+node --test tests/reference.test.mjs
 python3 tests/parity.py
