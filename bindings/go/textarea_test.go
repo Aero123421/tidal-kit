@@ -345,6 +345,21 @@ func TestTextAreaSharedLifetime(t *testing.T) {
 	wg.Wait()
 	for _, closed := range []*TextArea{a, &alias, nil, {}} {
 		check(t, closed.Close())
+		if _, err := closed.Revision(); err != ErrTextAreaClosed {
+			t.Fatal(err)
+		}
+		if _, err := closed.Modified(); err != ErrTextAreaClosed {
+			t.Fatal(err)
+		}
+		if err := closed.MarkSaved(1); err != ErrTextAreaClosed {
+			t.Fatal(err)
+		}
+		if _, _, err := closed.TextWithRevision(); err != ErrTextAreaClosed {
+			t.Fatal(err)
+		}
+		if _, err := closed.Find("a", SearchOptions{}); err != ErrTextAreaClosed {
+			t.Fatal(err)
+		}
 		if _, err := closed.State(); err != ErrTextAreaClosed {
 			t.Fatal(err)
 		}
@@ -361,4 +376,156 @@ func TestTextAreaSharedLifetime(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+}
+
+func TestTextAreaSaveCheckpoint(t *testing.T) {
+	a := testEditor(t, "start", 64)
+	current := func(modified bool) uint64 {
+		t.Helper()
+		if dirty, err := a.Modified(); err != nil || dirty != modified {
+			t.Fatal(dirty, err)
+		}
+		rev, err := a.Revision()
+		check(t, err)
+		if rev == 0 {
+			t.Fatal("missing revision")
+		}
+		return rev
+	}
+	initial := current(false)
+	check(t, a.Insert("\r\n海"))
+	text, saving, err := a.TextWithRevision()
+	check(t, err)
+	if saving == initial || current(true) != saving {
+		t.Fatal(initial, saving)
+	}
+	// A worker writes the snapshot while editing continues.
+	check(t, a.Insert("!"))
+	latest := current(true)
+	check(t, a.MarkSaved(saving))
+	if text != "start\r\n海" || saving == latest || current(true) != latest {
+		t.Fatal(text, saving, latest)
+	}
+	edit(t, a, Event{Kind: Key, Rune: 'z', Mods: Ctrl})
+	wantText(t, a, text)
+	if current(false) != saving {
+		t.Fatal("undo missed saved revision")
+	}
+	edit(t, a, Event{Kind: Key, Rune: 'y', Mods: Ctrl})
+	if current(true) != latest {
+		t.Fatal("redo changed revision")
+	}
+	check(t, a.MarkSaved(latest))
+	if a.Set("\xff") != ErrRange || current(false) != latest {
+		t.Fatal("failed Set changed document")
+	}
+
+	// Loading even the same text starts a new document.
+	check(t, a.Set(text))
+	fresh := current(false)
+	for _, old := range []uint64{0, initial, saving, latest, math.MaxUint64} {
+		if a.MarkSaved(old) != ErrRange || current(false) != fresh {
+			t.Fatal(old, fresh)
+		}
+	}
+	check(t, a.Insert("?"))
+	if a.MarkSaved(latest) != ErrRange || current(true) == latest {
+		t.Fatal("stale save accepted")
+	}
+}
+
+func TestTextAreaAtomicSnapshot(t *testing.T) {
+	a := testEditor(t, "a", 16)
+	first, err := a.Revision()
+	check(t, err)
+	check(t, a.Insert("b"))
+	second, err := a.Revision()
+	check(t, err)
+	alias := *a
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for i := 0; i < 256; i++ {
+			text, rev, err := alias.TextWithRevision()
+			if err != nil || !(text == "a" && rev == first || text == "ab" && rev == second) {
+				t.Errorf("inconsistent snapshot %q %d %v", text, rev, err)
+				return
+			}
+		}
+	}()
+	for i := 0; i < 128; i++ {
+		edit(t, a, Event{Kind: Key, Rune: 'z', Mods: Ctrl})
+		edit(t, a, Event{Kind: Key, Rune: 'y', Mods: Ctrl})
+	}
+	wg.Wait()
+}
+
+func TestTextAreaFind(t *testing.T) {
+	const draft = "Ke\u0301\r\nke! Ke"
+	a := testEditor(t, draft, 128)
+	rev, err := a.Revision()
+	check(t, err)
+	hit := func(q string, opts SearchOptions, start, end, row, col int) {
+		t.Helper()
+		if ok, err := a.Find(q, opts); !ok || err != nil {
+			t.Fatal(q, opts, ok, err)
+		}
+		if s, err := a.State(); err != nil || s != (TextAreaState{row, col, 2, start, end}) {
+			t.Fatal(q, s, err)
+		}
+		if text, err := a.SelectedText(); err != nil || text != draft[start:end] {
+			t.Fatal(q, text, err)
+		}
+	}
+	miss := func(q string, opts SearchOptions, want error) {
+		t.Helper()
+		before, err := a.State()
+		check(t, err)
+		if ok, err := a.Find(q, opts); ok || err != want {
+			t.Fatal(q, opts, ok, err)
+		}
+		if s, err := a.State(); err != nil || s != before {
+			t.Fatal(s, err)
+		}
+	}
+	miss("ke", SearchOptions{NoWrap: true}, nil)
+	hit("ke", SearchOptions{}, 8, 10, 1, 2)
+	fold := SearchOptions{IgnoreCase: true}
+	hit("ke", fold, 12, 16, 1, 6)
+	hit("ke", fold, 0, 6, 0, 2) // Include the combining accent.
+	miss("ke", SearchOptions{IgnoreCase: true, Backward: true, NoWrap: true}, nil)
+	back := SearchOptions{IgnoreCase: true, Backward: true}
+	hit("ke", back, 12, 16, 1, 4)
+	hit("ke", back, 8, 10, 1, 0)
+	hit("\n", back, 6, 8, 0, 2)
+	hit("\r", SearchOptions{}, 6, 8, 1, 0)
+	miss("", fold, nil)
+	miss("missing", fold, nil)
+	miss("\xff", fold, ErrRange)
+	miss(strings.Repeat("x", MaxQueryBytes+1), fold, ErrRange)
+	if current, err := a.Revision(); err != nil || current != rev {
+		t.Fatal(rev, current, err)
+	}
+	check(t, a.Insert(" "))
+	wantText(t, a, "Ke\u0301 ke! Ke")
+	edit(t, a, Event{Kind: Key, Rune: 'z', Mods: Ctrl})
+	wantText(t, a, draft)
+	if dirty, err := a.Modified(); err != nil || dirty {
+		t.Fatal(dirty, err)
+	}
+}
+
+func TestTextAreaFindPaste(t *testing.T) {
+	query := strings.Repeat("a", MaxQueryBytes)
+	a := testEditor(t, query, MaxQueryBytes+1)
+	edit(t, a, Event{Kind: PasteBegin})
+	edit(t, a, Event{Kind: PasteByte, Byte: 'x'})
+	if ok, err := a.Find(query, SearchOptions{}); err != nil || !ok {
+		t.Fatal(ok, err)
+	}
+	if kind := edit(t, a, Event{Kind: PasteEnd}); kind != EditRejected {
+		t.Fatal(kind)
+	}
+	wantText(t, a, query)
 }

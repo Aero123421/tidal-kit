@@ -406,27 +406,43 @@ same modifiers delete to a word boundary. For example, Ctrl+Backspace at
 the end of `東京　大阪` removes `大阪` if the terminal reports Ctrl.
 An ordinary Backspace removes only `阪`.
 
+### Save a draft while editing continues
+
+Use `dirty, err := draft.Modified()` for a save indicator. It compares the
+current revision to the last saved revision without copying text. Undo and
+redo restore earlier revisions. A new editor starts clean.
+
+1. Capture `text, revision, err := draft.TextWithRevision()`. Check the error,
+   then pass the string and token to your writer. Serialize writes per file.
+2. After a successful write, call `draft.MarkSaved(revision)` with that token.
+   Check the error. Later edits stay modified. A failed write needs no call.
+3. `draft.Set(text)` starts a new clean document. A late acknowledgement from
+   the previous document returns `tidal.ErrRange`. Tokens belong to one live
+   editor. Use `draft.Revision()` to read just the token.
+
 ### Select a search result
 
-Both `Field` and `TextArea` accept the UTF-8 byte offsets returned by `Find`.
-Use both offsets because a case-insensitive match can have a different byte
-length from the query. Keep the search and selection on the UI goroutine
-so the text stays the same between calls.
+`draft.Find` searches after the current selection without copying the draft.
+The zero-value options search for an exact match, wrapping once. Set
+`Backward` to search before the selection with the caret on the left, or
+`NoWrap` to stop at the edge. A miss or empty query keeps the old selection.
 
 ```go
 func selectMatch(draft *tidal.TextArea, query string) (string, error) {
-    text, err := draft.Text()
-    if err != nil { return "", err }
-    start, end, found, err := tidal.Find(text, query)
+    found, err := draft.Find(query, tidal.SearchOptions{IgnoreCase: true})
     if err != nil || !found { return "", err }
-    if err := draft.SelectBytes(start, end); err != nil { return "", err }
     return draft.SelectedText()
 }
 ```
 
-For example, searching for `373 k` in `Boiling point: 373 K` selects
-`373 K`. Only after a nonempty result, call `draft.Insert("373 K")` to
-replace that selection in one edit. A miss leaves any old selection intact.
+Searching for `373 k` in `Boiling point: 373 K` with these options selects
+`373 K`. Only after a hit, call `draft.Insert("373 K")` to replace the
+selection in one edit. Keep search and replacement on the UI goroutine.
+Queries may contain up to 512 UTF-8 bytes.
+
+If you already have byte offsets, both `Field` and `TextArea` accept
+`SelectBytes(start, end)`. For example, pass both offsets returned by
+`tidal.Find(label, query)` since a folded match may differ in byte length.
 Use `SelectBytes(end, start)` to leave the caret at the beginning.
 Selections expand to whole display glyphs and CRLF pairs. Equal offsets
 place the caret at the left boundary. An offset inside a UTF-8 encoding or

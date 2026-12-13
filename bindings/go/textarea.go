@@ -68,7 +68,8 @@ func (a *TextArea) Close() error {
 	return nil
 }
 
-// Set replaces all text, clears history and places the cursor at the end.
+// Set starts a clean document, clears history, invalidates all previous
+// revision tokens and places the cursor at the end.
 func (a *TextArea) Set(text string) error { return a.write(text, false) }
 
 // Insert replaces the selection or inserts at the cursor.
@@ -94,6 +95,48 @@ func (a *TextArea) write(text string, insert bool) error {
 		return ErrRange
 	}
 	return nil
+}
+
+// SearchOptions controls TextArea.Find. The zero value searches forward
+// for an exact match, wrapping once.
+type SearchOptions struct {
+	Backward   bool // Search before the selection and put the caret on the left.
+	IgnoreCase bool // Use simple Unicode case folding.
+	NoWrap     bool // Stop at the document edge.
+}
+
+// Find selects the next match after the selection, expanding to whole
+// display glyphs and CRLF pairs. A hit cancels any drag or unfinished
+// paste. A miss, including an empty query, leaves the editor unchanged.
+// Query must be valid UTF-8 of at most MaxQueryBytes.
+func (a *TextArea) Find(query string, opts SearchOptions) (bool, error) {
+	st, err := a.acquire()
+	if err != nil {
+		return false, err
+	}
+	defer st.mu.Unlock()
+	if len(query) > MaxQueryBytes {
+		return false, ErrRange
+	}
+	var options C.uint32_t
+	if opts.Backward {
+		options |= C.TIDAL_SEARCH_BACKWARD
+	}
+	if opts.IgnoreCase {
+		options |= C.TIDAL_SEARCH_IGNORE_CASE
+	}
+	if opts.NoWrap {
+		options |= C.TIDAL_SEARCH_NO_WRAP
+	}
+	data := (*C.uint8_t)(unsafe.Pointer(unsafe.StringData(query)))
+	switch C.tidal_textarea_find(st.ptr, data, C.uint32_t(len(query)), options) {
+	case 0:
+		return false, nil
+	case 1:
+		return true, nil
+	default:
+		return false, ErrRange
+	}
 }
 
 // SelectBytes sets the anchor and active cursor at UTF-8 byte offsets.
@@ -139,6 +182,74 @@ func (a *TextArea) MoveTo(row, column int, extend bool) error {
 	return nil
 }
 
+// Revision returns a nonzero token for the current edit without copying
+// the text. Undo and redo restore earlier tokens. Tokens belong to this
+// editor and are valid only until Set or Close.
+func (a *TextArea) Revision() (uint64, error) {
+	st, err := a.acquire()
+	if err != nil {
+		return 0, err
+	}
+	defer st.mu.Unlock()
+	return st.revision()
+}
+
+func (st *textAreaHandle) revision() (uint64, error) {
+	r := C.tidal_textarea_revision(st.ptr)
+	if r == 0 {
+		return 0, ErrABI
+	}
+	return uint64(r), nil
+}
+
+// Modified reports whether the current revision differs from the saved one.
+func (a *TextArea) Modified() (bool, error) {
+	st, err := a.acquire()
+	if err != nil {
+		return false, err
+	}
+	defer st.mu.Unlock()
+	v := C.tidal_textarea_modified(st.ptr)
+	if v > 1 {
+		return false, ErrABI
+	}
+	return v == 1, nil
+}
+
+// MarkSaved records a successfully written revision. Pass the token from
+// TextWithRevision even if editing continued. Serialize writes in the host.
+// A token invalidated by Set returns ErrRange without changing the editor.
+func (a *TextArea) MarkSaved(revision uint64) error {
+	st, err := a.acquire()
+	if err != nil {
+		return err
+	}
+	defer st.mu.Unlock()
+	if C.tidal_textarea_mark_saved(st.ptr, C.uint64_t(revision)) != 1 {
+		return ErrRange
+	}
+	return nil
+}
+
+// TextWithRevision copies the text and reads its revision under one lock.
+// The returned string remains valid after further edits or Close.
+func (a *TextArea) TextWithRevision() (text string, revision uint64, err error) {
+	st, err := a.acquire()
+	if err != nil {
+		return "", 0, err
+	}
+	defer st.mu.Unlock()
+	revision, err = st.revision()
+	if err != nil {
+		return "", 0, err
+	}
+	text, err = st.readText(false)
+	if err != nil {
+		return "", 0, err
+	}
+	return text, revision, nil
+}
+
 // Text returns a Go-owned copy, preserving tabs and line endings.
 func (a *TextArea) Text() (string, error) { return a.readText(false) }
 
@@ -152,6 +263,10 @@ func (a *TextArea) readText(selected bool) (string, error) {
 		return "", err
 	}
 	defer st.mu.Unlock()
+	return st.readText(selected)
+}
+
+func (st *textAreaHandle) readText(selected bool) (string, error) {
 	read := func(out *C.uint8_t, capacity C.uint32_t) C.uint32_t {
 		if selected {
 			return C.tidal_textarea_selected(st.ptr, out, capacity)
