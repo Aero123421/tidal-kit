@@ -194,3 +194,111 @@ test("invalidating interactive virtual rows blocks old clicks and Enter until re
   assert.ok(focus.dispatch(click(1, 1)));
   assert.deepEqual(actions, ["four"]);
 });
+
+const wheel = (x, y) => ({ ...click(x, y), button: "wheel_down" });
+
+test("a focusable viewport selects the painted row before activation and limits wheel to its cells", async t => {
+  const ui = await screen(t, 18, 7);
+  const focus = new Focus(), viewport = new Viewport(), opened = [];
+  const list = count => virtualList({
+    id: "files", focusable: true, viewport, count,
+    onEvent: e => viewport.handle(e), onActivate: () => opened.push(viewport.selected),
+  }, i => text(String(i)));
+  const draw = (count = 20) => ui.draw(column({}, text("Header"), list(count)), { focus });
+  draw();
+  assert.ok(focus.dispatch(click(17, 4)));
+  assert.deepEqual(opened, [3]);
+  assert.equal(focus.dispatch(wheel(1, 0)), false);
+  assert.equal(viewport.handle(wheel(1, 0)), false);
+  assert.equal(viewport.selected, 3);
+  assert.ok(focus.dispatch(wheel(1, 4)));
+  assert.equal(viewport.selected, 6);
+  assert.ok(focus.dispatch(wheel(1, 4))); // repeat before paint
+  assert.equal(viewport.selected, 9);
+  viewport.place(17, 3);
+  draw();
+  ui.inspect(list(3), { height: 1 });
+  assert.ok(focus.dispatch(click(0, 6)));
+  assert.equal(viewport.selected, 19);
+  draw(2);
+  assert.ok(focus.dispatch(click(1, 3))); // blank below the final row
+  assert.deepEqual(opened, [3, 19]);
+  draw(0);
+  assert.ok(focus.dispatch(click(2, 1)));
+  assert.ok(focus.dispatch(key("enter")));
+  assert.deepEqual(opened, [3, 19]);
+});
+
+test("pointer-only lists preserve keyboard focus, respect child ownership and use absolute cell hits", async t => {
+  const ui = await screen(t);
+  const focus = new Focus(), viewport = new Viewport(), calls = [];
+  const pane = ui.region({ x: 2, y: 2, width: 15, height: 6 });
+  const tree = column({}, button("Filter", { id: "query", onActivate: () => calls.push("query") }),
+    stack({}, virtualList({ count: 1e6, viewport, pointer: true, id: "rows" }, i => row({},
+      text(String(i), { flex: 1 }),
+      button("Pin", { width: 4, id: "pin-" + i, onActivate: () => calls.push(i) }))),
+    button("No", { x: 2, width: 3, height: 1, disabled: true })));
+  pane.draw(tree, { focus });
+  assert.equal(focus.focus("rows"), false);
+  assert.deepEqual(focus.bounds("rows"), { x: 2, y: 3, width: 15, height: 5 });
+  assert.equal(focus.hit(12, 6), "rows");
+  assert.equal(focus.dispatch(click(1, 6)), false);
+  assert.ok(focus.dispatch(click(12, 6)));
+  assert.equal(viewport.selected, 3);
+  assert.equal(focus.id, "query");
+  assert.ok(focus.dispatch(key("enter")));
+  assert.ok(focus.dispatch(click(5, 3)));
+  assert.equal(viewport.selected, 3);
+  assert.equal(viewport.handle(wheel(5, 3)), false);
+  assert.equal(viewport.handle(wheel(13, 5)), false);
+  assert.ok(focus.dispatch(click(13, 5)));
+  assert.equal(focus.id, "pin-2");
+  assert.equal(viewport.selected, 3);
+  assert.deepEqual(calls, ["query", 2]);
+  assert.ok(focus.dispatch(wheel(10, 4)));
+  assert.equal(viewport.selected, 6);
+  pane.draw(stack({}, tree, modal({ id: "dialog" })), { focus });
+  assert.equal(viewport.handle(wheel(10, 4)), false);
+  assert.ok(focus.dispatch(click(10, 4)));
+  assert.equal(viewport.selected, 6);
+});
+
+test("a stale list press also blocks Enter until repaint, keyboard-only navigation still works", async t => {
+  const ui = await screen(t, 20, 4);
+  const focus = new Focus(), viewport = new Viewport(), opened = [];
+  const draw = () => ui.draw(virtualList({
+    count: 20, viewport, id: "files", focusable: true,
+    onEvent: e => viewport.handle(e), onActivate: () => opened.push(viewport.selected),
+  }, i => row({}, text(String(i), { flex: 1 }), button("X", { width: 2, id: "x" + i, onActivate: assert.fail }))),
+  { focus });
+  draw();
+  assert.ok(focus.dispatch(key("end")));
+  assert.ok(focus.dispatch(key("enter")));
+  assert.deepEqual(opened, [19]);
+  for (const [change, x] of [
+    [() => viewport.place(9, 0), 1], [() => viewport.fit(20, 4), 19],
+    [() => viewport.fit(20, 4), 1], [() => ui.resize(21, 4), 1],
+  ]) {
+    change();
+    assert.ok(focus.dispatch(click(x, 2)));
+    assert.ok(focus.dispatch(key("enter")));
+    assert.deepEqual(opened, [19]);
+    draw();
+  }
+  assert.ok(focus.dispatch(click(1, 2)));
+  assert.deepEqual(opened, [19, 11]);
+  ui.draw(text("gone"), { focus });
+  assert.equal(viewport.handle(wheel(1, 2)), false);
+});
+
+test("pointer routing can be disabled for applications with custom list gestures", async t => {
+  const ui = await screen(t);
+  const focus = new Focus(), viewport = new Viewport();
+  const draw = options => ui.draw(virtualList({ id: "list", count: 8, ...options }, i => text(String(i))), { focus });
+  assert.throws(() => draw({ pointer: true }), /viewport/);
+  assert.throws(() => draw({ pointer: 1, viewport }), /boolean/);
+  assert.throws(() => draw({ id: undefined, pointer: true, viewport }), /unique/);
+  draw({ focusable: true, viewport, pointer: false });
+  assert.ok(focus.dispatch(click(1, 3)));
+  assert.equal(viewport.selected, 0);
+});

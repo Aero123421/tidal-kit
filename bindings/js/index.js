@@ -1400,6 +1400,7 @@ function textSpan(ui, rec) {
 function hitRect(ui, rec) {
   const { node } = rec;
   if (rec.disabled || rec.fill || node.kind === "button" || node.options.focusable ||
+      (node.kind === "virtual" && node.options.pointer) ||
       node.kind === "box" || node.kind === "modal" || node.kind === "view") return rec;
   if (node.kind === "text") return textSpan(ui, rec);
   if (node.kind === "progress") return { ...rec, h: 1 };
@@ -1439,6 +1440,16 @@ function popupAnchor(ctx, id, bounds) {
 
 function noMods(e) { return !e.alt && !e.ctrl; }
 
+// A viewport can be scrolled or refitted between the draw and the next
+// pointer report. Route clicks using only the last painted row identities.
+const listBindings = new WeakMap();
+function listLive(list) {
+  return list?.ui && inputCore(list.ui) && inputRevision(list.ui) === list.revision;
+}
+function listCurrent(list) {
+  return listBindings.get(list.view) === list && list.first === list.view.first && listLive(list);
+}
+
 /** Keyboard and mouse dispatch for one tree. Active dialogs isolate input. */
 export class Focus {
   #nodes = [];
@@ -1474,7 +1485,7 @@ export class Focus {
 
   /** Clipped layout rectangle of a visible control from the last draw. */
   bounds(id = this.id) {
-    const rec = id === this.id ? this.#active : this.#nodes.find(it => it.node.options.id === id);
+    const rec = id === this.id ? this.#active : this.#targets.find(it => it.visible && it.node.options.id === id);
     if (rec) return { x: rec.x, y: rec.y, width: rec.w, height: rec.h };
   }
 
@@ -1579,16 +1590,38 @@ export class Focus {
     }
     if (current) {
       const o = current.node.options;
+      const list = current.list;
+      const wheel = list && mouse && event.kind === "press" &&
+        (event.button === "wheel_up" || event.button === "wheel_down");
+      if (clicked && current.rowList && !listCurrent(current.rowList)) {
+        // Swallow a stale press and a following Enter in the same packet.
+        this.#cancelled = true;
+        this.invalidate();
+        return true;
+      }
       if (clicked) {
-        this.#select(current);
-        if (o.capturePointer) this.#capture = { target: current };
+        if (list) {
+          const row = event.y - list.y;
+          if (row < 0 || row >= list.rows || event.x < list.x || event.x >= list.x + list.w) return true;
+          list.view.select(list.first + row);
+        }
+        if (!list || o.focusable) {
+          this.#select(current);
+          if (o.capturePointer) this.#capture = { target: current };
+        }
       }
       // A handler may synchronously redraw or invalidate its own control.
       const targets = this.#targets;
+      const selected = wheel && list.view.selected;
       if (syncResult(o.onEvent?.(event), "onEvent") === true || this.#pending || targets !== this.#targets) {
         if (owner && released) syncResult(current.node.painter?.cancelPointer?.(), "cancelPointer");
         return true;
       }
+      if (wheel) {
+        if (list.view.selected === selected) list.view.handle(event);
+        return true;
+      }
+      if (clicked && current.rowList && !listCurrent(current.rowList)) return true;
       if (current.node.kind === "view" && current.node.painter.handle) {
         // Record the owner before invoking handle so even a synchronous
         // redraw can revoke or remap it. Only keep an accepted press.
@@ -1611,6 +1644,7 @@ export class Focus {
       }
       const activate = clicked || (event.type === "key" && noMods(event)
         && (event.code === "enter" || event.text === " "));
+      if (activate && list && !list.view.count) return true;
       if (activate && o.onActivate) { syncResult(o.onActivate(), "onActivate"); return true; }
       if (clicked || owner) return true;
     }
@@ -1646,6 +1680,9 @@ export class Focus {
     const goal = history.get(dialog?.scope);
     this.#dialog = dialog;
     this.#stride = 0;
+    for (const { list } of this.#targets) {
+      if (list && listBindings.get(list.view) === list) listBindings.set(list.view, null);
+    }
     const targets = this.#targets = [];
     const seen = new Set();
     let blocks = false;
@@ -1655,13 +1692,19 @@ export class Focus {
       if (rec.disabled) {
         blocks = true;
         rec.target = -1;
-      } else if (rec.node.kind === "button" || o.focusable) {
+      } else if (rec.node.kind === "button" || o.focusable || rec.list) {
         if (typeof o.id !== "string" || !o.id || seen.has(o.id))
           throw new TypeError("Focusable controls need unique nonempty string ids");
         if (o.capturePointer !== undefined && typeof o.capturePointer !== "boolean")
           throw new TypeError("capturePointer must be a boolean");
         seen.add(o.id);
         rec.target = targets.push(rec);
+        if (rec.list) {
+          rec.list.revision = inputRevision(ui);
+          rec.list.ui = ui;
+          rec.list.focus = this;
+          rec.list.id = o.id;
+        }
       } else rec.target = records[rec.owner]?.target ?? 0;
     }
     // Flatten the paint order once. A positive cell identifies its control,
@@ -1688,7 +1731,7 @@ export class Focus {
         if (cells[i] > 0) targets[cells[i] - 1].visible = true;
       }
     }
-    this.#nodes = targets.filter(rec => rec.visible);
+    this.#nodes = targets.filter(rec => rec.visible && (!rec.list || rec.node.options.focusable));
     this.#pending = false;
     const before = this.#active?.node;
     this.#active = this.#nodes.find(rec => rec.node.options.id === goal) ?? this.#nodes[0];
@@ -1718,8 +1761,11 @@ export class Viewport {
   get count() { return this.#count; }
 
   fit(count, rows) {
-    this.#count = uint(count, "count");
-    this.#rows = uint(rows, "rows");
+    uint(count, "count");
+    uint(rows, "rows");
+    if (listBindings.has(this)) listBindings.set(this, null);
+    this.#count = count;
+    this.#rows = rows;
     this.select(this.selected);
   }
 
@@ -1739,6 +1785,10 @@ export class Viewport {
   handle(event) {
     let delta;
     if (event.type === "mouse" && event.kind === "press") {
+      if (listBindings.has(this)) {
+        const list = listBindings.get(this);
+        if (!listLive(list) || list.focus.hit(event.x, event.y) !== list.id) return false;
+      }
       if (event.button === "wheel_up") delta = -3;
       if (event.button === "wheel_down") delta = 3;
     } else if (event.type === "key" && noMods(event)) {
@@ -1850,11 +1900,12 @@ function visit(ctx, node, x, y, w, h, parent, depth) {
     // with only fg/bg overrides and the default theme byte-for-byte stable.
     edge: o.theme === defaultTheme ? undefined : o.theme?.edge ?? parent.edge,
     fill: parent.style.bg !== style.bg || o.bg !== undefined || o.theme?.bg !== undefined,
-    parentDialog: parent.node?.kind === "modal" ? parent : parent.parentDialog };
+    parentDialog: parent.node?.kind === "modal" ? parent : parent.parentDialog,
+    rowList: node.kind === "modal" ? undefined : parent.rowList };
   if (node.kind === "modal") registerDialog(ctx, rec);
   const records = ctx.records ?? ctx.layers;
   if (records) {
-    const control = node.kind === "button" || o.focusable;
+    const control = node.kind === "button" || o.focusable || (node.kind === "virtual" && o.pointer);
     rec.owner = control || rec.disabled || node.kind === "modal" ? records.length : parent.owner;
     records.push(rec);
   }
@@ -1919,6 +1970,8 @@ function visit(ctx, node, x, y, w, h, parent, depth) {
     case "virtual": {
       const count = uint(o.count, "count"), rows = Math.min(count, h);
       const view = o.viewport;
+      if (o.pointer !== undefined && typeof o.pointer !== "boolean") throw new TypeError("pointer must be a boolean");
+      if (o.pointer && !view) throw new TypeError("A pointer list needs a viewport");
       if (view && !(view instanceof Viewport)) throw new TypeError("Expected a Viewport");
       // Inspecting a different size never changes the real scroll position.
       let first = Math.min(count - rows, uint(o.first ?? 0, "first"));
@@ -1927,6 +1980,10 @@ function visit(ctx, node, x, y, w, h, parent, depth) {
         if (!ctx.trace) view.fit(count, h);
         selected = Math.min(view.selected, count - 1);
         first = Math.max(0, Math.min(count - rows, selected, Math.max(view.first, selected - h + 1)));
+        if (ctx.records && (o.pointer ?? o.focusable)) {
+          rec.rowList = rec.list = { view, first, rows, x, y, w };
+          listBindings.set(view, rec.list);
+        } else if (!ctx.trace) listBindings.delete(view);
       }
       for (let i = 0; i < rows; i++)
         place(syncResult(node.item(first + i, first + i === selected, w), "virtualList item"), 0, i, w, 1);

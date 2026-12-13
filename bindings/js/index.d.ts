@@ -137,6 +137,10 @@ export interface Virtual extends Layout {
   count: number;
   first?: number;
   viewport?: Viewport;
+  /** With id, viewport and Focus, select a pressed row before onActivate and
+   * route wheel input over this list. Defaults to focusable. Set true without
+   * focusable to keep keyboard focus in a separate control such as a filter. */
+  pointer?: boolean;
 }
 /** Absolute clipped cell bounds. The painter owns only this rectangle. */
 export interface ViewBounds extends Readonly<Required<Bounds>> {
@@ -203,6 +207,8 @@ export declare class Viewport {
   readonly selected: number;
   readonly rows: number;
   readonly count: number;
+  /** Called by virtualList. After replacing data, call fit(count, list.rows)
+   * even if count is unchanged to invalidate row presses until repaint. */
   fit(count: number, rows: number): void;
   /** Select an item with the minimum scroll needed to reveal it. */
   select(index: number): void;
