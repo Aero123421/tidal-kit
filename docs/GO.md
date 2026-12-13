@@ -183,7 +183,11 @@ func main() {
 }
 ```
 
+[ANSI 付きのログを 1 行表示する例](../bindings/go/README.md#display-a-log-line-and-inspect-cells) では、`ANSILine` で描画し、`tidal.ANSIWidth` でスクロール前の幅を測ります。リンク先や端末操作の制御列は破棄されますが、色の指定で文字を隠せます。信頼できない入力には `tidal.ANSIPlain` と読みやすい配色を指定してください。
+
 ## 表示内容を文字列で確認する
+
+特定のセルだけを調べるには `cell, ok, err := ui.CellAt(x, y)` を使います。`cell.Text()`、`cell.Width`、`cell.Style` で文字と幅、表示色や属性を確認できます。全角文字の後半のセルは空文字で幅は 0 です。`ui.TextCursor()` は IME 用に指定した入力位置を返します。どちらも `TestScreen` の `Step` 後に使えます。
 
 `(*Surface).Snapshot() (string, error)` は現在のセルを UTF-8 で複製します。行末の空白を残し、行の間にだけ LF を入れます。全角文字は 1 回だけ書き出し、色、ANSI 制御列、画像オーバーレイを含みません。取得した文字列はリサイズ後も、画面を閉じた後も保持できます。
 

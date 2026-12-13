@@ -97,6 +97,12 @@ func draw(s *ui.Surface, picker *ui.Picker) error {
   `Theme{BG, FG, Muted, Edge, Accent, Selected}` use `0xRRGGBB`. Invalid
   drawing arguments return `ui.ErrRange`.
 
+For a log viewer, [draw one ANSI line](../bindings/go/README.md#display-a-log-line-and-inspect-cells)
+with `s.ANSILine` and measure it with `ui.ANSIWidth`. Choose `ui.ANSIPlain`
+with a trusted base style when the input could disguise text. To test a
+selected row or a focused editor after `Step`, inspect `screen.CellAt(x, y)`
+and `screen.TextCursor()`. These reads leave the next frame unchanged.
+
 ## Resize panes with a divider
 
 Keep one [`ui.Split`](../bindings/go/split.go) per divider. Its zero value

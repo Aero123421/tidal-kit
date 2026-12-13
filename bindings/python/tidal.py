@@ -18,10 +18,10 @@ from enum import Enum, IntFlag, IntEnum
 from functools import lru_cache
 from pathlib import Path
 from types import SimpleNamespace
-from typing import ClassVar, Literal, NamedTuple, Optional
+from typing import ClassVar, Literal, NamedTuple, Optional, Union
 
 __version__ = "2.0.0"
-__all__ = ["Tidal", "Attr", "Mode", "Batch", "Decoder",
+__all__ = ["Tidal", "Cell", "Attr", "Mode", "Batch", "Decoder",
            "KeyEvent", "MouseEvent", "MousePixel", "FocusEvent", "PasteEvent",
            "PixelSurface", "PngError", "PngStatus", "App", "Action",
            "TextArea", "TextAreaState", "Edit", "Picker", "Choice", "Command",
@@ -45,6 +45,15 @@ class Attr(IntFlag):
     UNDERLINE = 8
     REVERSE = 16
     STRIKE = 32
+
+
+class Cell(NamedTuple):
+    """A copy of a grid cell, with RGB colors before terminal conversion."""
+    text: str
+    width: int
+    fg: int
+    bg: int
+    attrs: Attr
 
 
 @lru_cache(maxsize=4)
@@ -282,6 +291,25 @@ def _measure_image_api(lib):
     return measure
 
 
+@lru_cache(maxsize=4)
+def _cell_api(lib):
+    u, p, b = C.c_uint32, C.c_void_p, C.c_char_p
+
+    def bind(name, *args):
+        fn = getattr(lib, "tidal_" + name)
+        fn.argtypes, fn.restype = args, u
+
+    try:
+        bind("cell_at", p, u, u, p)
+        bind("text_cursor", p, p)
+        bind("set_text_cursor", p, u, u, u)
+        bind("ansi_line", p, u, u, u, b, u, u, u, u, u, u, u)
+        bind("ansi_width", b, u, u)
+    except AttributeError as err:
+        raise NotImplementedError("Rebuild Tidal for cell inspection and ANSI lines") from err
+    return lib
+
+
 class Tidal(_Owned):
     """An owned drawing surface. Use as a context manager or call close()."""
 
@@ -360,6 +388,59 @@ class Tidal(_Owned):
         limit = self.width if max_width is None else _uint(max_width)
         return self._lib.tidal_text(self._ctx, _uint(x), _uint(y), limit, data,
                                     len(data), _rgb(fg), _rgb(bg), _attrs(attrs))
+
+    def ansi_width(self, value: Union[str, bytes], *, tab_stop: int = 4) -> int:
+        """Measure the first ANSI line in cells, before clipping or scrolling."""
+        self._ctx
+        data = _encode(value)
+        width = _cell_api(self._lib).tidal_ansi_width(data, len(data), _uint(tab_stop, 255))
+        if width == 0xFFFFFFFF:
+            raise ValueError("Tidal rejected ANSI measurement")
+        return width
+
+    def ansi_line(self, x: int, y: int, value: Union[str, bytes], *,
+                  fg: int = _FG, bg: int = _BG, attrs: int = 0, max_width: Optional[int] = None,
+                  scroll: int = 0, tab_stop: int = 4,
+                  colors: Literal["all", "foreground", "plain"] = "all") -> int:
+        """Draw one ANSI line, returning cells drawn. Use plain for untrusted styles."""
+        data = _encode(value)
+        policies = ("all", "foreground", "plain")
+        if type(colors) is not str or colors not in policies:
+            raise ValueError("Expected colors='all', 'foreground' or 'plain'")
+        limit = self.width if max_width is None else _uint(max_width)
+        drawn = _cell_api(self._lib).tidal_ansi_line(
+            self._ctx, _uint(x), _uint(y), limit, data, len(data), _rgb(fg), _rgb(bg),
+            _attrs(attrs), _uint(scroll), _uint(tab_stop, 255), policies.index(colors))
+        if drawn == 0xFFFFFFFF:
+            raise ValueError("Tidal rejected ANSI line")
+        return drawn
+
+    def cell_at(self, x: int, y: int) -> Optional[Cell]:
+        """Inspect a cell without rendering. Outside the grid or under a pending image, return None."""
+        out = (C.c_uint32 * 14)()
+        if not _cell_api(self._lib).tidal_cell_at(self._ctx, _uint(x), _uint(y), out):
+            return None
+        words = struct.unpack_from("<14I", out)
+        text = "".join(chr(ch) for ch in words[:10] if ch)
+        return Cell(text, words[10], words[11], words[12], Attr(words[13]))
+
+    @property
+    def text_cursor(self) -> Optional[tuple[int, int]]:
+        """Requested text cursor in grid coordinates, or None when hidden."""
+        out = (C.c_uint32 * 2)()
+        if _cell_api(self._lib).tidal_text_cursor(self._ctx, out):
+            return struct.unpack_from("<2I", out)
+        return None
+
+    def set_text_cursor(self, x: int, y: int) -> None:
+        """Anchor terminal input at a cell. Paint any visible caret separately."""
+        if not _cell_api(self._lib).tidal_set_text_cursor(self._ctx, _uint(x), _uint(y), 1):
+            raise ValueError("Text cursor must be inside the grid")
+
+    def clear_text_cursor(self) -> None:
+        """Release the input anchor without clearing the grid."""
+        if not _cell_api(self._lib).tidal_set_text_cursor(self._ctx, 0, 0, 0):
+            raise RuntimeError("Unable to clear text cursor")
 
     def panel(self, x, y, width, height, *, fg=_ACCENT, bg=_BG):
         self._lib.tidal_panel(self._ctx, _uint(x), _uint(y), _uint(width),
@@ -1968,6 +2049,13 @@ class TestScreen:
         self._check()
         self._ui.resize(width, height)
         _paint(self._draw, self._ui)
+
+    def cell_at(self, x: int, y: int) -> Optional[Cell]:
+        return self._ui.cell_at(x, y)
+
+    @property
+    def text_cursor(self) -> Optional[tuple[int, int]]:
+        return self._ui.text_cursor
 
     def snapshot(self) -> str:
         return self._ui.snapshot()

@@ -61,7 +61,37 @@ Projects, Jobs and Compose all accept `--snapshot`. For the complete setup and p
 
 ## Route input to multiple controls
 
-Keep a `FocusRouter` in your app. During each draw, call `sync` with the same rectangles you paint and one stable, nonzero `FocusRegion` ID per control. Use `current()` to draw focus. Call `route(event)` once per input and deliver the original event to the returned target, even if `consumed` blocks app shortcuts. For a button, `activates(id)` checks Enter, Space or a left press. The Projects example shows how to trap focus in a dialog and restore it on close.
+Keep a `FocusRouter` in your app. During each draw, call `sync` with the same rectangles you paint and one stable, nonzero `FocusRegion` ID per control. Use `current()` to draw focus. Call `route(event)` once per input and deliver the original event to the returned target, even if `consumed` blocks app shortcuts. For a button, `activates(id)` checks Enter, Space or a left press. While a dialog is open, mark its controls with `.modal()` and call `sync` with `true`. On close, **omit all modal regions** and pass `false` to restore the previous focus. Even a disabled modal region makes a nonmodal frame invalid. See [Projects](examples/projects.rs).
+
+## Inspect styled log lines
+
+Use `ansi_line` for one line of captured command output. It accepts a string or bytes up to 1 MiB, stops at LF and skips terminal commands, including hyperlink URIs. Only supported SGR styling affects the grid. **Treat the appearance as untrusted.** For external logs, use `AnsiColors::Plain` with a trusted base style so a source cannot hide text with colors or attributes.
+
+```rust
+use tidal_kit::{ansi_width, AnsiColors, AnsiOptions, Attrs, Style, Tidal};
+
+fn main() -> tidal_kit::Result<()> {
+    let mut ui = Tidal::new(20, 1)?;
+    let log = "\x1b[31mWARN\x1b[0m\t海";
+    let opts = AnsiOptions {
+        colors: AnsiColors::Plain,
+        style: Style::new(0xffffff, 0).with(Attrs::BOLD),
+        ..Default::default()
+    };
+    assert_eq!(ansi_width(log, opts.tab_stop)?, 10);
+    ui.ansi_line(0, 0, ui.width(), log, opts)?;
+    let cell = ui.cell_at(8, 0).unwrap();
+    assert_eq!((cell.text(), cell.width), ("海", 2));
+    assert!(cell.style.attrs.contains(Attrs::BOLD));
+    Ok(())
+}
+```
+
+For trusted output `AnsiColors::All` (default) accepts styling. `Foreground` keeps your background and reverse flag. `scroll` counts cells from the start of the line. Tabs advance to a multiple of `tab_stop` (default 4). Clipping half a wide glyph paints a styled space.
+
+`cell_at` copies one cell without rendering. The second half of a wide glyph has width 0 and empty text. Out-of-bounds positions and pending high-resolution image cells return `None`. Use `ui.set_text_cursor(Some((x, y)))?` to anchor text input in a custom editor. Clear it with `None` or `ui.clear(bg)`. Inline prompts can anchor only on row zero.
+
+In headless tests use `screen.cell_at(x, y)` and `screen.text_cursor()` after stepping. A text snapshot alone misses a moving caret or changes in selection style. `screen.set_mode(Mode::Mono)?` requests a redraw without color. `screen.step_bytes(elapsed)?` advances one turn and borrows its ANSI diff. See the [wide caret test](tests/cells.rs).
 
 ## Track hover and subcell motion
 

@@ -124,7 +124,8 @@ impl FocusRouter {
     /// Rebuild hit testing in paint order. Later regions win overlaps.
     /// Areas are clipped to the grid. A modal frame admits only regions
     /// marked with [FocusRegion::modal], even if none are visible. Closing it
-    /// restores the previous focus if possible. Invalid input clears routing.
+    /// restores the previous focus if possible. Omit all modal regions
+    /// when `modal` is false. Invalid input clears routing.
     pub fn sync(&mut self, ui: &Tidal, regions: &[FocusRegion], modal: bool) -> Result<()> {
         // Pass oversized inputs through so the native router also drops stale hits.
         let count = u32::try_from(regions.len()).unwrap_or(u32::MAX);

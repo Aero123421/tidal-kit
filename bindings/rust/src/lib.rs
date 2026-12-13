@@ -17,6 +17,7 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 
 mod app;
+mod cells;
 mod diff;
 mod ffi;
 mod focus;
@@ -34,6 +35,7 @@ pub use app::{
     pick, pick_with_options, run, run_with_waker, Action, App, ImageProtocol, MouseOptions,
     MousePixelMode, Options, TerminalOptions, Waker,
 };
+pub use cells::{ansi_width, AnsiColors, AnsiOptions, Cell};
 pub use diff::{DiffInfo, DiffView};
 pub use focus::{FocusRegion, FocusResult, FocusRouter};
 pub use input::{Button, Event, Key, Modifiers, MouseKind, MousePixels, Parser};
@@ -66,6 +68,7 @@ pub const MAX_RECORDS: usize = 16384;
 pub enum Error {
     WrongAbi,
     InvalidSize,
+    InvalidCursor,
     InvalidImage,
     Allocation,
     TextTooLong,
@@ -97,6 +100,7 @@ impl fmt::Display for Error {
             Self::Pixels(err) => return err.fmt(f),
             Self::WrongAbi => "expected Tidal ABI 1",
             Self::InvalidSize => "expected axes of 1..8192 and at most 1,048,576 cells",
+            Self::InvalidCursor => "text cursor must be inside the grid",
             Self::InvalidImage => "invalid RGB24 image dimensions or byte count",
             Self::Allocation => "Tidal allocation failed",
             Self::TextTooLong => "text exceeds the 1 MiB UTF-8 limit",
@@ -114,7 +118,7 @@ impl fmt::Display for Error {
             Self::TextArea => "text area operation failed (check text and byte limit)",
             Self::InvalidBars => "use up to 131,072 bars and select an existing index",
             Self::InvalidFocus => {
-                "invalid focus regions (check capacity, unique nonzero IDs and modal flags)"
+                "check focus capacity, unique nonzero IDs and omit modal regions when closed"
             }
             Self::InvalidSplit => "invalid split area, pane minimum, percentage or saved position",
             Self::InvalidLayout => "use 1..64 tracks and percentages up to 100",
@@ -139,6 +143,11 @@ impl Attrs {
     pub const UNDERLINE: Self = Self(8);
     pub const REVERSE: Self = Self(16);
     pub const STRIKE: Self = Self(32);
+
+    /// True when all the requested attributes are present.
+    pub const fn contains(self, attrs: Self) -> bool {
+        self.0 & attrs.0 == attrs.0
+    }
 }
 impl BitOr for Attrs {
     type Output = Self;
@@ -277,7 +286,8 @@ fn check_abi() -> Result<()> {
     }
 }
 
-fn size(text: &str) -> Result<u32> {
+fn size(text: impl AsRef<[u8]>) -> Result<u32> {
+    let text = text.as_ref();
     if text.len() > MAX_TEXT_BYTES {
         Err(Error::TextTooLong)
     } else {

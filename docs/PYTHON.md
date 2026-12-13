@@ -51,6 +51,31 @@ with Tidal(48, 6, mode=Mode.RGB) as ui:
 - `line` の座標だけは点字 1 セルを横 2、縦 4 に分割した点単位です。`progress` の値は 0〜1 の範囲に収めます。
 - Tidal と Decoder は作成したスレッドで使用します。Tidal は with を使うか、明示的に close してください。
 
+## 色付きログを表示してセルを確認する
+
+ANSI で装飾されたログには `ansi_line()` を使います。通常の `text()` は ANSI を解釈しません。
+
+```python
+from tidal import Attr, Tidal
+
+line = "\x1b[1m海\x1b[0m ok"
+with Tidal(12, 1) as ui:
+    width = ui.ansi_width(line)
+    drawn = ui.ansi_line(0, 0, line, colors="foreground")
+    assert drawn == width == 5
+    assert ui.cell_at(0, 0).attrs & Attr.BOLD
+    assert ui.cell_at(1, 0).width == 0
+    ui.set_text_cursor(width, 0)
+    assert ui.text_cursor == (5, 0)
+    ui.clear_text_cursor()
+```
+
+どちらのメソッドも最大 1 MiB の `str` または UTF-8 の `bytes` を受け取り、最初の LF で終了します。タブは次の `tab_stop` の倍数まで進みます（既定値 4、範囲 0〜255、0 は 1 扱い）。`ansi_width()` は行全体の幅を返します。`ansi_line()` は先頭から `scroll` セルを飛ばし、最大 `max_width` セルを描いて実際の描画幅を返します。幅 2 の文字が片側しか収まらない場合は、同じ装飾の空白を描きます。
+
+入力のエスケープシーケンスは端末に転送しません。端末操作やリンク先 URL は読み飛ばし、リンクの表示文字は残します。**色や装飾で文字を見えにくくすることは可能です。** 既定の `colors="all"` は対応する SGR の色と属性を反映し、`"foreground"` は元の背景色と反転設定を保ちます。信頼できないログには `colors="plain"` を使い、`fg`、`bg`、`attrs` を自分で指定してください。
+
+`Tidal` と `TestScreen` の `cell_at(x, y)` と `text_cursor` は次の差分に影響を与えません。`Cell` は変更できないコピーで、`text`、`width`、端末向けに変換する前の RGB 値 `fg` と `bg`、属性 `attrs` を持ちます。幅 2 の文字の後半は空文字で幅 0 です。座標には非負整数を指定します。画面外や高解像度画像の表示を予約した位置では `None` が返ります。カーソルの指定位置は画面内の `(x, y)`、非表示なら `None` です。`ui.clear()` と `ui.clear_text_cursor()` はどちらもカーソルを隠します。
+
 ## 対話型アプリを実行する
 
 端末で `python3 bindings/python/preview.py -i` を実行します。PNG のパスも指定できます。**f** キーかクリックで画像の収め方を切り替え、カラー表示では **m** で最下行に示された次の表示方式に切り替えます。**q** で終了します。以下を `counter.py` として保存すると、端末では対話操作、リダイレクト時にはプレーンテキスト出力を試せます。

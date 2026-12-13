@@ -271,3 +271,20 @@ func (s *TestScreen) Snapshot() (string, error) {
 	}
 	return s.ui.Snapshot()
 }
+
+// CellAt inspects the current grid without triggering a draw or copying a
+// snapshot. Call Step first to see the result of a pending redraw.
+func (s *TestScreen) CellAt(x, y int) (Cell, bool, error) {
+	if s.closed() {
+		return Cell{}, false, ErrClosed
+	}
+	return s.ui.CellAt(x, y)
+}
+
+// TextCursor returns the requested text input position in the current grid.
+func (s *TestScreen) TextCursor() (x, y int, ok bool, err error) {
+	if s.closed() {
+		return 0, 0, false, ErrClosed
+	}
+	return s.ui.TextCursor()
+}

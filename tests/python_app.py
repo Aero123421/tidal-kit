@@ -72,6 +72,11 @@ def draw(ui):
     data = bytearray(b"RGB")
     ui.draw_rgb(data, 1, 1, 0, 1, 2, 1, fit="stretch", mode="half")
     data[:] = b"bad"
+    assert ui.cell_at(0, 0).text == "I"
+    if options.get("images") == "kitty":
+        assert ui.cell_at(0, 1) is None
+    else:
+        assert ui.cell_at(0, 1).text == "▀"
     if state == "overlap":
         ui.text(0, 1, "X")
     if state == "snapshot":

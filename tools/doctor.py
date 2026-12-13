@@ -32,9 +32,9 @@ def archive_names(target):
 # tests/doctor.py checks this list against both complete binding trees.
 BINDING_FILES = {
     "rust": ("Cargo.toml", "build.rs", "LICENSE", "NOTICE", "src/lib.rs", "src/app.rs",
-             "src/diff.rs", "src/ffi.rs", "src/focus.rs", "src/split.rs", "src/input.rs", "src/palette.rs", "src/testing.rs",
+             "src/cells.rs", "src/diff.rs", "src/ffi.rs", "src/focus.rs", "src/split.rs", "src/input.rs", "src/palette.rs", "src/testing.rs",
              "src/virtual_list.rs", "src/widgets.rs", "src/pixels.rs", "src/pixel_ffi.rs"),
-    "go": ("go.mod", "LICENSE", "NOTICE", "tidal.go", "link.go", "focus.go", "split.go", "app.go", "batch.go", "diff.go",
+    "go": ("go.mod", "LICENSE", "NOTICE", "tidal.go", "link.go", "focus.go", "split.go", "app.go", "batch.go", "cells.go", "diff.go",
            "image.go", "input.go", "palette.go", "pixels.go", "testing.go", "textarea.go", "virtual_list.go", "widgets.go"),
 }
 
@@ -91,7 +91,8 @@ def zig():
 
 def archive(path, target) -> bytes:
     data = path.read_bytes()
-    # Check for a host object and a native API marker without loading any code.
+    # Check for a host object and the symbols used by this binding revision
+    # without loading any code. A matching header alone can hide an old .a.
     marker = {
         "linux-x64": b"\x7fELF\x02\x01.{10}\x01\x00\x3e\x00",
         "linux-arm64": b"\x7fELF\x02\x01.{10}\x01\x00\xb7\x00",
@@ -100,8 +101,11 @@ def archive(path, target) -> bytes:
         "windows-x64": b"\x64\x86.{18}\x2etext\x00",
         "macos-arm64": b"\xcf\xfa\xed\xfe\x0c\x00\x00\x01",
     }[target]
-    api = b"tidal_pixels_create" if path.name == archive_names(target)[1] else b"tidal_app_"
-    if not (data.startswith(b"!<arch>\n") and api in data and re.search(marker, data, re.S)):
+    api = ((b"tidal_pixels_create", b"tidal_pixels_load_png_status")
+           if path.name == archive_names(target)[1] else
+           (b"tidal_app_mouse_pixels", b"tidal_cell_at", b"tidal_ansi_line", b"tidal_split_layout"))
+    if not (data.startswith(b"!<arch>\n") and all(symbol in data for symbol in api)
+            and re.search(marker, data, re.S)):
         raise ValueError(f"Expected a Tidal {target} archive at {path}. Restore the matching SDK.")
     return data
 

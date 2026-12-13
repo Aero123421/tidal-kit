@@ -12,7 +12,7 @@ from unittest.mock import patch
 
 import tidal
 
-from tidal import (Action, App, Attr, Batch, Decoder, FocusEvent, ImageMetrics, KeyEvent, Mode,
+from tidal import (Action, App, Attr, Batch, Cell, Decoder, FocusEvent, ImageMetrics, KeyEvent, Mode,
                    MouseEvent, MousePixel, PasteEvent, PixelSurface, PngError, PngStatus, Tidal,
                    TextArea, TextAreaState, Picker, CommandPalette, Command, Edit,
                    Choice, VirtualList, TestScreen, Theme, Focus, Region, Route, Split, SplitLayout)
@@ -182,6 +182,110 @@ def rgba_png(width, height, pixels):
     rows = b"".join(b"\0" + pixels[i:i + stride] for i in range(0, len(pixels), stride))
     return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header)
             + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
+
+
+class TestCells(unittest.TestCase):
+    def test_inspect_original_clusters_and_style(self):
+        family = "👨‍👩‍👧‍👦"
+        style = (0x102030, 0x405060, Attr.BOLD | Attr.ITALIC)
+        for mode in Mode:
+            with self.subTest(mode=mode), Tidal(6, 1, mode=mode) as ui:
+                ui.text(0, 0, "e\u0301海" + family, fg=style[0], bg=style[1], attrs=style[2])
+                self.assertEqual(ui.cell_at(0, 0), Cell("e\u0301", 1, *style))
+                self.assertEqual(ui.cell_at(1, 0), Cell("海", 2, *style))
+                self.assertEqual(ui.cell_at(2, 0), Cell("", 0, *style))
+                saved = ui.cell_at(3, 0)
+                self.assertEqual(saved, Cell(family, 2, *style))
+                self.assertIsInstance(saved.attrs, Attr)
+                self.assertIsNone(ui.cell_at(6, 0))
+                self.assertIsNone(ui.cell_at(0, 1))
+                self.assertIn(family.encode(), ui.render())
+                self.assertEqual(ui.cell_at(3, 0), saved)
+                self.assertEqual(ui.render(), b"")
+                ui.clear()
+            self.assertEqual(saved.text, family)
+            with self.assertRaises(RuntimeError):
+                ui.cell_at(0, 0)
+
+    def test_cursor(self):
+        with Tidal(4, 2) as ui:
+            self.assertIsNone(ui.text_cursor)
+            ui.set_text_cursor(3, 1)
+            for x, y in ((0, 2), (4, 0), (-1, 0)):
+                with self.assertRaises(ValueError):
+                    ui.set_text_cursor(x, y)
+                self.assertEqual(ui.text_cursor, (3, 1))
+            ui.clear_text_cursor()
+            self.assertIsNone(ui.text_cursor)
+            ui.set_text_cursor(0, 0)
+            ui.clear()
+            self.assertIsNone(ui.text_cursor)
+
+    def test_inspect_editor_without_committing_frame(self):
+        with TextArea("a海") as editor:
+            def handle(event):
+                editor.handle(event)
+                return Action.REDRAW
+
+            with TestScreen(8, 2, editor.draw, handle) as screen:
+                self.assertEqual(screen.text_cursor, (3, 0))
+                self.assertFalse(screen.cell_at(1, 0).attrs & Attr.REVERSE)
+                screen.send(KeyEvent("left", shift=True))
+                self.assertEqual(screen.text_cursor, (1, 0))
+                self.assertTrue(screen.cell_at(1, 0).attrs & Attr.REVERSE)
+                self.assertEqual(screen.cell_at(2, 0).width, 0)
+                self.assertIn("海".encode(), screen.render())
+
+    def test_ansi_style_policy_and_reset(self):
+        line = "\x1b[1;7;38;2;17;34;51;48;2;68;85;102m海\x1b[0mX"
+        base = Attr.ITALIC
+        for policy, style in (
+            ("all", (0x112233, 0x445566, base | Attr.BOLD | Attr.REVERSE)),
+            ("foreground", (0x112233, 34, base | Attr.BOLD)),
+            ("plain", (12, 34, base)),
+        ):
+            with self.subTest(policy=policy), Tidal(4, 1) as ui:
+                self.assertEqual(ui.ansi_width(line), 3)
+                self.assertEqual(ui.ansi_line(0, 0, line, colors=policy, fg=12, bg=34, attrs=base), 3)
+                self.assertEqual(ui.cell_at(0, 0), Cell("海", 2, *style))
+                self.assertEqual(ui.cell_at(2, 0), Cell("X", 1, 12, 34, base))
+
+    def test_ansi_filter_and_clip(self):
+        data = b"\x1b]8;;https://example.test\x07link\x1b]8;;\x07\x00\x1b[2J\xff\nnext"
+        with Tidal(7, 1) as ui:
+            self.assertEqual(ui.ansi_width(data), 5)
+            self.assertEqual(ui.ansi_line(0, 0, data), 5)
+            self.assertEqual(ui.snapshot(), "link\ufffd  ")
+            frame = ui.render()
+            self.assertNotIn(b"example.test", frame)
+            self.assertNotIn(b"\x1b]8", frame)
+            line = "\x1b[32m海\te\x1b[31m\u0301👩‍💻"
+            self.assertEqual(ui.ansi_width(line), 7)
+            self.assertEqual(ui.ansi_width(line, tab_stop=0), 6)
+            self.assertEqual(ui.ansi_line(0, 0, line, scroll=1, max_width=5), 5)
+            self.assertEqual(ui.snapshot(), "   e\u0301   ")
+            self.assertEqual(ui.cell_at(0, 0).fg, 0x00CD00)
+            self.assertEqual(ui.cell_at(3, 0).fg, 0x00CD00)
+            self.assertEqual(ui.cell_at(4, 0).fg, 0xCD0000)
+
+    def test_ansi_limits(self):
+        with Tidal(2, 1) as ui:
+            self.assertEqual(ui.ansi_width(b""), 0)
+            self.assertEqual(ui.ansi_line(0, 0, ""), 0)
+            for options in (dict(scroll=-1), dict(colors="rgb"), dict(max_width=-1),
+                            dict(attrs=64), dict(tab_stop=256), dict(fg=0x1000000)):
+                with self.assertRaises(ValueError):
+                    ui.ansi_line(0, 0, "X", **options)
+            with self.assertRaises(TypeError):
+                ui.ansi_width(1)
+            with self.assertRaises(ValueError):
+                ui.ansi_width("X", tab_stop=-1)
+            for value in (b"x" * (2**20 + 1), "海" * 350000):
+                with self.assertRaises(ValueError):
+                    ui.ansi_line(0, 0, value)
+                with self.assertRaises(ValueError):
+                    ui.ansi_width(value)
+            self.assertEqual(ui.snapshot(), "  ")
 
 
 class TestApp(unittest.TestCase):
@@ -513,7 +617,8 @@ class TestCellImages(unittest.TestCase):
 
             def __getattr__(self, name):
                 if name in ("tidal_draw_rgb", "tidal_measure_image", "tidal_pixels_load_png_status",
-                            "tidal_split_layout"):
+                            "tidal_split_layout", "tidal_cell_at", "tidal_text_cursor",
+                            "tidal_set_text_cursor", "tidal_ansi_line", "tidal_ansi_width"):
                     raise AttributeError(name)
                 return getattr(self.library, name)
 
@@ -532,6 +637,10 @@ class TestCellImages(unittest.TestCase):
                     p.draw_to(ui)
                 with self.assertRaisesRegex(NotImplementedError, "image measurements"):
                     ui.measure_image()
+                with self.assertRaisesRegex(NotImplementedError, "cell inspection"):
+                    ui.cell_at(0, 0)
+                with self.assertRaisesRegex(NotImplementedError, "ANSI lines"):
+                    ui.ansi_line(0, 0, "X")
                 with self.assertRaisesRegex(RuntimeError, "Rebuild Tidal for split"):
                     Split()
                 self.assertEqual(ui.snapshot(), "OK")

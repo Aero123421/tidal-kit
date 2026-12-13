@@ -28,7 +28,7 @@ To edit a standalone app, run `python3 tools/new.py rust my-rust-app --template 
 1. Keep a `FocusRouter::new(capacity)?` in the app. Reserve 1–1,024 regions. Give each control a stable, unique nonzero ID.
 2. On each draw, call `router.sync(ui, &regions, false)?` with `FocusRegion::new(id, area)` entries in paint order. Use the same rectangles to paint. Tab follows that order and the last region wins overlaps. A `.disabled()` region blocks clicks through it. `router.bounds(id)` gives the clipped rectangle of a visible, enabled control in the active layer.
 3. Call `router.route(event)` once. Deliver `result.event` to `result.target` even when `result.consumed` is true. That flag suppresses fallback shortcuts. For buttons, `result.activates(id)` recognizes unmodified Enter or Space and a left press inside. Redraw on focus changes. Highlight the control matching `router.current()`.
-4. To open a dialog, mark its controls with `.modal()` and pass `true` to `sync`. An empty modal still blocks input behind it. Sync the main controls with `false` to restore focus. Projects waits for the next draw before accepting more input so repeated Enter cannot confirm an unseen dialog.
+4. To open a dialog, mark its controls with `.modal()` and pass `true` to `sync`. An empty modal still blocks input behind it. On close, remove all modal entries from the slice before syncing the main controls with `false` to restore focus. Leaving any `.modal()` entry in that slice returns `Error::InvalidFocus`. Projects waits for the next draw before accepting more input so repeated Enter cannot confirm an unseen dialog.
 
 For a draggable control, use `.capture()` to keep receiving motion and release outside its bounds. Custom controls can use the clamped local `result.x` and `result.y` and check `result.inside`. Built-in controls take the original event with absolute coordinates. If focus leaves an editor during a drag, send the editor `Event::Focus(false)`. For an interrupted paste, send that blur followed by `Event::PasteEnd` directly to the old editor. The router drops the remaining paste bytes. See the [routing tests](../bindings/rust/tests/focus.rs) for examples.
 
@@ -46,7 +46,7 @@ Save this as `src/main.rs` in a Rust binary crate with the [local dependency](IN
 
 ```rust
 use std::time::Duration;
-use tidal_kit::{Action, App, Event, Options, PickResult, Picker, Result,
+use tidal_kit::{Action, App, Attrs, Event, Mode, Options, PickResult, Picker, Result,
                 TestScreen, Theme, Tidal, Track::*};
 
 struct Queue {
@@ -83,10 +83,15 @@ fn main() -> Result<()> {
         selected: None,
     };
     let mut screen = TestScreen::new(&mut queue, 36, 9, Options::default())?;
+    screen.set_mode(Mode::Mono)?;
     screen.step(Duration::ZERO)?;
     screen.paste("日本".as_bytes());
     screen.step(Duration::ZERO)?;
     assert!(screen.snapshot()?.contains("日本語ガイド"));
+    assert_eq!(screen.text_cursor(), Some((5, 1)));
+    let selected = screen.cell_at(3, 2).unwrap();
+    assert_eq!(selected.text(), "日");
+    assert!(selected.style.attrs.contains(Attrs::REVERSE));
     assert_eq!(screen.step(Duration::from_secs(1))?, None);
     screen.feed(b"\r");
     assert!(screen.finished());
@@ -95,7 +100,7 @@ fn main() -> Result<()> {
 }
 ```
 
-Each `step` returns `Result<Option<usize>>`. After `?`, `None` means no frame was drawn. A redraw with no visible change returns `Some(0)`. Use `finished()` to distinguish an idle app from a closed one.
+Each `step` returns `Result<Option<usize>>`. After `?`, `None` means no frame was drawn. A redraw with no visible change returns `Some(0)`. Use `finished()` to distinguish an idle app from a closed one. The two wide characters in the query occupy four columns inside the border. The cursor is at column five. The selected result starts after the border and a two-column marker. Inspect its attributes separately because snapshots contain only text.
 
 For an interactive executable, replace the `TestScreen` section with `tidal_kit::run(&mut queue, Options::default())?;`. Read `queue.selected` after the loop returns. Redraw on `Rejected` to show the built-in warning. The query and selected row stay unchanged. Enter cannot confirm until an edit, Ctrl+U, list navigation or reset.
 

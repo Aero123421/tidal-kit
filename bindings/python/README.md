@@ -41,6 +41,31 @@ with Tidal(26, 2) as ui:
 
 `snapshot()` preserves spaces and separates rows with LF. It leaves the next frame pending. `render()` commits the frame and returns an independent copy of the ANSI and UTF-8 bytes. For live output, write each frame in order to a terminal you control and flush it. Call `ui.invalidate()` after a dropped frame to force a full repaint.
 
+## Display a colored log line and inspect the result
+
+Use `ansi_line()` for a log with ANSI styling. Ordinary `text()` keeps its existing behavior.
+
+```python
+from tidal import Attr, Tidal
+
+line = "\x1b[1m海\x1b[0m ok"
+with Tidal(12, 1) as ui:
+    width = ui.ansi_width(line)
+    drawn = ui.ansi_line(0, 0, line, colors="foreground")
+    assert drawn == width == 5
+    assert ui.cell_at(0, 0).attrs & Attr.BOLD
+    assert ui.cell_at(1, 0).width == 0
+    ui.set_text_cursor(width, 0)
+    assert ui.text_cursor == (5, 0)
+    ui.clear_text_cursor()
+```
+
+Both methods take `str` or UTF-8 `bytes` up to 1 MiB and stop at the first LF. Tabs advance to the next `tab_stop` (default 4, range 0–255, zero means one). `ansi_width()` measures the full line. `ansi_line()` skips `scroll` cells, draws up to `max_width` cells and returns the count drawn. A clipped half of a wide character becomes a styled space.
+
+The parser skips terminal commands and hyperlink URLs, keeping the visible link label. It never forwards escape sequences from the input. **Styles can still hide or disguise text.** The default `colors="all"` accepts supported SGR colors and attributes. `"foreground"` protects the base background and reverse setting. For untrusted logs, use `colors="plain"` with your own `fg`, `bg` and `attrs`.
+
+On both `Tidal` and `TestScreen`, `cell_at(x, y)` and `text_cursor` inspect the grid without committing a frame. A `Cell` is an immutable copy with `text`, `width`, original RGB `fg` and `bg`, and `attrs`. A continuation column has empty text and width zero. Coordinates must be nonnegative. A position beyond the grid or under a pending high-resolution image returns `None`. The requested cursor is an in-grid `(x, y)` or `None`. Both `ui.clear()` and `ui.clear_text_cursor()` hide it.
+
 ## Run an interactive app
 
 Try `python3 bindings/python/preview.py -i` in a terminal. Add a PNG path to view it. Press **f** or click to change the fit, **m** to switch to the mode named in the footer, and **q** to quit. To build your own app, save the following as `counter.py`. Redirecting its output produces a plain snapshot.

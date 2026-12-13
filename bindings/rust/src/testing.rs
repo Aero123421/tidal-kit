@@ -1,8 +1,8 @@
 //! Manual turns for an App, using the native input parser and renderer.
-use super::{check_size, Action, App, Event, Key, Options, Parser, Result, Tidal};
+use super::{check_size, Action, App, Cell, Event, Key, Mode, Options, Parser, Result, Tidal};
 use std::time::Duration;
 
-/// A caller-owned app on an RGB grid. No terminal, environment reads or sleeps.
+/// A caller-owned app on a grid (RGB by default). No terminal, environment reads or sleeps.
 /// Input calls run event handlers synchronously. Only [Self::step] ticks or draws.
 pub struct TestScreen<'a, A: App> {
     inline_rows: u32,
@@ -107,6 +107,24 @@ impl<'a, A: App> TestScreen<'a, A> {
         self.session.app
     }
 
+    /// Select an output mode and request a redraw on the next [Self::step].
+    /// Use [Mode::Mono] to check the UI without color independently of NO_COLOR.
+    pub fn set_mode(&mut self, mode: Mode) -> Result<()> {
+        self.session.ui.set_mode(mode)?;
+        self.session.redraw = true;
+        Ok(())
+    }
+
+    /// Inspect one cell, including its original style. See [Tidal::cell_at].
+    pub fn cell_at(&self, x: u32, y: u32) -> Option<Cell> {
+        self.session.ui.cell_at(x, y)
+    }
+
+    /// Read the requested input position. See [Tidal::text_cursor].
+    pub fn text_cursor(&self) -> Option<(u32, u32)> {
+        self.session.ui.text_cursor()
+    }
+
     /// Quit and draw/render errors stop all further callbacks.
     pub fn finished(&self) -> bool {
         self.session.finished
@@ -180,6 +198,13 @@ impl<'a, A: App> TestScreen<'a, A> {
     /// Counts come from [Tidal::render] on the visible grid. Terminal-specific
     /// inline cursor positioning and cleanup are outside the harness.
     pub fn step(&mut self, elapsed: Duration) -> Result<Option<usize>> {
+        Ok(self.step_bytes(elapsed)?.map(<[u8]>::len))
+    }
+
+    /// Advance one turn like [Self::step], borrowing the ANSI diff instead of
+    /// counting its bytes. A second call advances another turn. Copy the bytes
+    /// if needed beyond the next input, resize or step.
+    pub fn step_bytes(&mut self, elapsed: Duration) -> Result<Option<&[u8]>> {
         let s = &mut self.session;
         if s.finished {
             return Ok(None);
@@ -196,10 +221,10 @@ impl<'a, A: App> TestScreen<'a, A> {
             return Ok(None);
         }
         s.redraw = false;
-        let result = s
-            .app
-            .draw(&mut s.ui)
-            .and_then(|()| s.ui.render().map(|bytes| bytes.len()));
+        let result = match s.app.draw(&mut s.ui) {
+            Ok(()) => s.ui.render(),
+            Err(error) => Err(error),
+        };
         s.finished = result.is_err();
         result.map(Some)
     }

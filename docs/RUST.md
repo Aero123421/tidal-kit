@@ -196,6 +196,9 @@ fn main() -> Result<(), tidal_kit::Error> {
 
     let grid = ui.snapshot()?;
     assert!(grid.contains("同期中"));
+    let cell = ui.cell_at(2, 1).unwrap();
+    assert_eq!((cell.text(), cell.width), ("同", 2));
+    assert!(cell.style.attrs.contains(Attrs::BOLD));
     let frame = ui.render()?.to_owned();
     assert!(!frame.is_empty());
     assert!(ui.render()?.is_empty());
@@ -209,11 +212,15 @@ fn main() -> Result<(), tidal_kit::Error> {
 - `present(&mut output)` は std::io::Write へ直接書き込みます。書き込み失敗時には、次回の全画面再描画を予約します。外側の flush は呼び出し側で行い、失敗したら invalidate してください。
 - `Tidal` は単一所有の型です。`Drop` がネイティブ側の描画コンテキストを解放します。別スレッドで画面を管理する場合はそのスレッド内で作成します。
 
+ログなどに含まれる ANSI 装飾を表示するときは [`ansi_line` と `ansi_width`](../bindings/rust/README.md#inspect-styled-log-lines) を使います。端末操作やリンク先 URI は読み飛ばしますが、装飾で文字が見えなくなる場合があります。外部から受け取るログは `AnsiColors::Plain` を指定し、アプリ側で読みやすい配色を設定してください。
+
 ## 表示内容を文字列で確認する
 
 `Tidal::snapshot(&self) -> Result<String>` は現在のセルを UTF-8 で複製します。行末の空白を残し、行の間にだけ LF を入れます。全角文字は 1 回だけ書き出し、色、ANSI 制御列、画像オーバーレイを含みません。文字列はリサイズ後も、画面を破棄した後も保持できます。
 
 描画中の内容をテストや記録に使うときに呼びます。`render()` の比較基準を変えないため、直後に通常どおり差分を出力できます。画面全体を読み取って文字列を確保する処理です。メモリの確保に失敗した場合は `Error::Allocation`、ネイティブ側の長さや UTF-8 が不正な場合は `Error::Render` を返します。
+
+[画面テスト](RUST-COMPONENTS.md#test-a-selection-in-your-own-app)で選択表示やカーソルの移動を確認するには、`TestScreen::step` の後に `cell_at(x, y)` と `text_cursor()` を呼びます。セルからは出力モードに変換する前の RGB と装飾を取得できます。単色表示での差分を調べるときは `screen.set_mode(Mode::Mono)?` を指定し、`step` の代わりに `step_bytes` を使います。
 
 ## 一括描画
 

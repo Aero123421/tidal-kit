@@ -269,6 +269,24 @@ extern "C" {
         attrs: u32,
     ) -> u32;
     pub fn tidal_width(text: *const u8, len: u32) -> u32;
+    pub fn tidal_ansi_line(
+        ctx: Context,
+        x: u32,
+        y: u32,
+        max_cells: u32,
+        bytes: *const u8,
+        len: u32,
+        fg: u32,
+        bg: u32,
+        attrs: u32,
+        scroll: u32,
+        tab_stop: u32,
+        colors: u32,
+    ) -> u32;
+    pub fn tidal_ansi_width(bytes: *const u8, len: u32, tab_stop: u32) -> u32;
+    pub fn tidal_cell_at(ctx: Context, x: u32, y: u32, out: *mut [u32; 14]) -> u32;
+    pub fn tidal_text_cursor(ctx: Context, out: *mut [u32; 2]) -> u32;
+    pub fn tidal_set_text_cursor(ctx: Context, x: u32, y: u32, visible: u32) -> u32;
     pub fn tidal_line(ctx: Context, x0: u32, y0: u32, x1: u32, y1: u32, fg: u32);
     pub fn tidal_progress(ctx: Context, x: u32, y: u32, w: u32, permille: u32, fg: u32, bg: u32);
     pub fn tidal_batch(

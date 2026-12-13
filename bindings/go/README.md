@@ -216,6 +216,59 @@ In `Event`, call `r, err := focus.Handle(e)`. After checking the error, forward 
 
 For a dialog, call `Sync` with the last argument set to `true` and mark its children `Modal: true`. The next nonmodal sync restores the previous control if still available. See the full SDK’s `docs/GO-COMPONENTS.md` for capture, paste handling and headless tests.
 
+## Display a log line and inspect cells
+
+Use `Text` or `TextN` for ordinary text. For output from a command that
+includes ANSI styling, `ANSILine` interprets SGR colors and attributes,
+expands tabs and stops at the first LF. This example shows one row of a
+log viewer that accepts untrusted input.
+
+```go
+func drawLog(s *tidal.Surface, line string, scroll int) error {
+    opts := tidal.ANSIOptions{
+        Style:  tidal.Style{FG: 0xe6edf3, BG: 0x101820},
+        Colors: tidal.ANSIPlain,
+        Scroll: scroll,
+    }
+    columns, _ := s.Size()
+    _, err := s.ANSILine(0, 0, columns, line, opts)
+    return err
+}
+```
+
+**Treat styling as visually untrusted.** Commands such as cursor movement,
+clipboard writes and hyperlink targets are discarded. The visible link label
+remains. No input escapes are sent to the terminal, but colors can still
+hide or misrepresent text. Use `ANSIPlain` and your own contrasting base
+style for untrusted logs. The default `ANSIAll` accepts colors and attributes.
+`ANSIForeground` preserves the base background and reverse attribute, useful
+for selected rows. A reset restores the base style.
+
+- Use `width, err := tidal.ANSIWidth(line, opts.TabStop)` for the full width
+  before clipping. Both functions take up to 1 MiB including control bytes.
+  A zero `TabStop` means four cells. Set `1` for single-column tabs.
+- `Scroll`, the column limit and both return counts are in cells. A clipped
+  half of a wide glyph becomes a styled space. Clear stale rows before
+  drawing shorter lines. Each call starts with the supplied style.
+
+### Check a caret without taking a snapshot
+
+On a `Surface` or `TestScreen`, call `cell, ok, err := s.CellAt(x, y)`.
+In a test, run `Step` first to paint pending changes. Inspection leaves the
+next diff untouched. An off-grid coordinate or pending high-resolution
+image returns `ok == false`. The first cell of `海` has width two and
+`cell.Text() == "海"`. Its continuation has width zero, empty text and
+the same style. `cell.Style` contains the original RGB and attributes even
+in mono mode. Inspect `cell.Runes` directly to avoid converting to a string.
+
+`x, y, ok, err := s.TextCursor()` reads the requested text input position
+in absolute cells. Focused editors set this for input method editors (IMEs).
+For a custom field, call `s.SetTextCursor(x, y)` after clearing the grid
+and check the error. Paint the visible caret separately. Inline sessions
+honor only row zero. `s.ClearTextCursor()`, clearing the grid and resizing
+to new dimensions all remove the request. See the
+[headless editor test](cells_test.go) for a caret after a wide character.
+
 ## Draw images in terminal cells
 
 Use [Surface.DrawRGB](image.go) with the core library alone. Supply exactly three bytes per pixel (red, green, blue) in row order, without row padding. For example, this `Draw` method reserves one row for a label and fills the remaining cells with a two-by-two image.
