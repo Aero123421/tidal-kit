@@ -11,6 +11,7 @@ import tempfile
 import unittest
 
 from integration import ROOT, TIMEOUT, TerminalTest, paste
+from inspect_cli import png
 
 PREFIX = ROOT / "zig-out"
 
@@ -24,8 +25,11 @@ def setUpModule():
     sdk = Path(tmp.name)
     ext = ".dylib" if sys.platform == "darwin" else ".so"
     # Keep the test independent of other installations and checkout fallbacks.
-    for name in ("tidal.py", "preview.py", "async_dashboard.py"):
+    for name in ("tidal.py", "preview.py", "sample_color.py", "async_dashboard.py"):
         shutil.copyfile(ROOT / "bindings/python" / name, sdk / name)
+    (sdk / "palette.png").write_bytes(png(4, 2, bytes(range(24))))
+    coords = bytes(c for y in range(96) for x in range(192) for c in (x, y, 255))
+    (sdk / "coords.png").write_bytes(png(192, 96, coords))
     for name in ("libtidal", "libtidal_pixels"):
         shutil.copyfile(PREFIX / "lib" / (name + ext), sdk / (name + ext))
     env = dict(os.environ, TERM="xterm-256color", NO_COLOR="1",
@@ -36,6 +40,21 @@ def setUpModule():
 
 
 class Pipes(unittest.TestCase):
+    def test_sample_at_original_size(self):
+        image = sdk / "wide.png"
+        image.write_bytes(png(1281, 1, bytes(3 * 1280) + b"\xaa\xbb\xcc"))
+        command = [sys.executable, sdk / "sample_color.py", image, "--at"]
+        result = subprocess.run([*command, "1280", "0"], cwd=sdk, env=env, input=b"",
+                                capture_output=True, start_new_session=True, timeout=TIMEOUT)
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (0, b"#AABBCC\n", b""))
+        for x in ("-1", "1281"):
+            result = subprocess.run([*command, x, "0"], cwd=sdk, env=env, input=b"",
+                                    capture_output=True, start_new_session=True, timeout=TIMEOUT)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(result.stdout, b"")
+            self.assertNotIn(b"Traceback", result.stderr)
+            self.assertNotIn(b"\x1b", result.stderr)
+
     def test_async_pipe_and_failed_startup(self):
         def run(*args):
             return subprocess.run([sys.executable, *args], cwd=sdk, env=env, input=b"",
@@ -142,6 +161,59 @@ class Sessions(TerminalTest):
             [sys.executable, *args], cwd=self.cwd, env=dict(env, NO_COLOR="" if color else "1", **overrides),
             stdin=self.slave, stdout=self.slave, stderr=self.slave)
         self.addCleanup(self.reap)
+
+    def test_sample_mouse_and_resize(self):
+        self.resize(32, 8)
+        self.start_python(sdk / "sample_color.py", sdk / "palette.png")
+        self.expect("#121314")
+        self.expect("Enter pick  q quit")
+        # Six rows at two display units per row leave four columns either side.
+        self.command(b"\x1b[<0;6;2M\x1b[<0;6;2m", "#000102")
+        self.command(b"\x1b[<0;1;3M\x1b[<0;1;3m", "#000102")  # left margin
+        self.command(b"\x1b[<64;28;7M", "#151617")
+        self.expect("2x")
+        self.resize(10, 2)
+        self.expect("q quit")
+        self.command(b"\x1b[<0;1;2M", "#151617")
+        self.resize(72, 12)
+        self.expect("3, 1")
+        self.command(b"0", "1x")
+        self.finish(b"\r")
+
+    def test_sample_distinguishes_two_pixels_in_one_cell(self):
+        self.pixel_grid(32, 8, 256, 128)
+        self.start_python(sdk / "sample_color.py", sdk / "coords.png", color=True,
+                          TERM="xterm-kitty", KITTY_WINDOW_ID="1")
+        self.confirm_pixel_mode()
+        self.command(b"", "#6030FF")
+        # One row of header and 32 physical pixels of horizontal margin.
+        self.command(b"\x1b[<0;37;19M", "#0503FF")
+        self.command(b"\x1b[<32;38;19M", "#0603FF")
+        self.finish(b"\r")
+        self.assertIn(b"\x1b_G", self.output)
+
+    def sample_pipe(self, keys, expected):
+        import termios
+        from tty_session import attached
+        cmd = [sys.executable, sdk / "sample_color.py", sdk / "palette.png"]
+        self.proc = subprocess.Popen(
+            attached(cmd, self.slave), cwd=self.cwd, start_new_session=True, env=env,
+            pass_fds=(self.slave,), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        self.addCleanup(self.reap)
+        self.expect("#121314")
+        self.command(paste("q\r") + b"\x1b[A\x1b[D", "#030405")
+        os.write(self.master, keys)
+        self.expect("\x1b[?1049l")
+        stdout, stderr = self.proc.communicate(timeout=TIMEOUT)
+        self.assertEqual((self.proc.returncode, stdout, stderr), (0 if expected else 1, expected, b""))
+        if sys.platform != "darwin":
+            self.assertEqual(termios.tcgetattr(self.slave), self.before)
+
+    def test_sample_keeps_stdout_clean(self):
+        self.sample_pipe(b"\r", b"#030405\n")
+
+    def test_sample_cancel_has_no_output(self):
+        self.sample_pipe(b"q", b"")
 
     def test_viewer(self):
         self.resize(30, 5)
