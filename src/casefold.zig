@@ -202,6 +202,56 @@ pub const Query = struct {
     }
 };
 
+/// For searching long source lines, pay a fixed 3 KiB of stack space for
+/// a Knuth-Morris-Pratt prefix table. Small labels can keep using Query.
+pub const LineQuery = struct {
+    const capacity = 512;
+    base: Query,
+    pattern: [capacity]u21 = undefined,
+    fallback: [capacity]u16 = undefined,
+    len: usize = 0,
+
+    pub fn init(text: []const u8) LineQuery {
+        var q = LineQuery{ .base = Query.init(text) };
+        // Keep the small-query shortcuts and support arbitrary query lengths.
+        if (q.base.mode == .invalid or q.base.count < 4 or text.len > capacity) return q;
+        var rest = text;
+        while (rest.len != 0) : (q.len += 1) {
+            const cp = read(&rest);
+            q.pattern[q.len] = cp;
+            q.fallback[q.len] = if (q.len == 0) 0 else @intCast(q.step(q.fallback[q.len - 1], cp));
+        }
+        return q;
+    }
+
+    // On mismatch, reuse the longest suffix that is also a query prefix.
+    fn step(q: *const LineQuery, matched: usize, cp: u21) usize {
+        var i = matched;
+        while (i > 0 and q.pattern[i] != cp) i = q.fallback[i - 1];
+        return if (q.pattern[i] == cp) i + 1 else 0;
+    }
+
+    pub fn indexOf(q: *const LineQuery, label: []const u8) ?usize {
+        if (q.len == 0) return q.base.indexOf(label);
+        if (label.len < q.len) return null;
+        var rest = label;
+        var matched: usize = 0;
+        while (rest.len != 0) {
+            matched = q.step(matched, read(&rest));
+            if (matched != q.len) continue;
+            // Byte lengths can change on folding. Walk back only across the
+            // matched scalars, which are guaranteed to be valid UTF-8.
+            var byte = label.len - rest.len;
+            for (0..matched) |_| {
+                byte -= 1;
+                while (label[byte] & 0xc0 == 0x80) byte -= 1;
+            }
+            return byte;
+        }
+        return null;
+    }
+};
+
 test "all simple case pairs match in both directions, including the ASCII shortcut" {
     const t = std.testing;
     var total: usize = 0;
@@ -241,4 +291,23 @@ test "first byte offsets, malformed boundaries and simple folding limits" {
     const long = Query.init("π" ** 32 ++ "Σ");
     try t.expectEqual(@as(?usize, 2), long.indexOf("Π" ** 33 ++ "ς"));
     try t.expect(long.indexOf("Π" ** 32 ++ "τ") == null);
+}
+
+test "line search overlaps, malformed barriers, and changes in folded byte lengths" {
+    const t = std.testing;
+    for ([_][]const u8{ "", "abc", "abcd", "ababaX", "kσsπ", "KΣſΠ", "界海日月", "ab\xffcd" }) |text| {
+        const small = Query.init(text);
+        const line = LineQuery.init(text);
+        for ([_][]const u8{ "", "ababababax", "海kςsΠ", "aKσſπ", "ab\xffcdabcd", "日界海日月" }) |label| {
+            try t.expectEqual(small.indexOf(label), line.indexOf(label));
+        }
+    }
+    const repeated = "Π" ** 8192;
+    const near = LineQuery.init("π" ** 249 ++ "x");
+    try t.expect(near.indexOf(repeated) == null);
+    try t.expectEqual(repeated.len - 498, near.indexOf(repeated ++ "X").?);
+    const exact = LineQuery.init("a" ** 511 ++ "s");
+    try t.expectEqual(1, exact.indexOf("a" ** 512 ++ "ſ").?);
+    const longer = LineQuery.init("a" ** 512 ++ "s");
+    try t.expectEqual(1, longer.indexOf("a" ** 513 ++ "ſ").?);
 }

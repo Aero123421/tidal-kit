@@ -1,5 +1,5 @@
 //! zig build bench-data -Doptimize=ReleaseSafe
-//! Measures input and Canvas drawing, excluding terminal diff and I/O.
+//! Measures input, Canvas drawing and patch search, excluding terminal diff and I/O.
 const std = @import("std");
 const ui = @import("tidal");
 const data = ui.data;
@@ -96,4 +96,33 @@ pub fn main() !void {
         \\tree setup {d} ns
         \\
     , .{ @tagName(@import("builtin").mode), count, width, height, frames, table_ns / frames, table_calls / frames, table_calls, tree_ns / frames, reader.calls / frames, reader.calls, setup });
+    try measureSearch(a);
+}
+
+// A failed search whose prefix matches at every scalar on a long line.
+// Build and index the patch once, then time only Patch.find.
+fn measureSearch(a: std.mem.Allocator) !void {
+    const header = "@@ -0,0 +1 @@\n+";
+    const size = 2 * 1024 * 1024;
+    const bytes = try a.alloc(u8, header.len + size);
+    defer a.free(bytes);
+    @memcpy(bytes[0..header.len], header);
+    for (0..size / 2) |i| @memcpy(bytes[header.len + 2 * i ..][0..2], "Π");
+    var patch = try ui.diff.Patch.parse(a, bytes, .{});
+    defer patch.deinit();
+
+    const query = "π" ** 249 ++ "x";
+    var samples: [5]u64 = undefined;
+    var timer = try std.time.Timer.start();
+    for (&samples) |*sample| {
+        std.mem.doNotOptimizeAway(bytes.ptr);
+        timer.reset();
+        if (patch.find(query, null, false) != null) return error.UnexpectedMatch;
+        sample.* = timer.read();
+    }
+    std.mem.sort(u64, &samples, {}, std.sort.asc(u64));
+    try std.io.getStdOut().writer().print(
+        "patch search  {d} ns median of {d} misses  {d} source bytes  {d} query bytes\n",
+        .{ samples[samples.len / 2], samples.len, size, query.len },
+    );
 }

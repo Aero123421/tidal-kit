@@ -27,6 +27,10 @@ pub struct DiffInfo {
 /// use tidal_kit::{DiffView, Theme, Tidal};
 /// let mut diff = DiffView::new("@@ -1 +1 @@\n-old\n+new\n")?;
 /// diff.set_split(true)?;
+/// assert!(diff.find("NEW", false)?);
+/// assert_eq!(diff.info()?.selected, Some(2));
+/// diff.clear_match();
+/// assert!(diff.select_row(1));
 /// let mut ui = Tidal::new(80, 8)?;
 /// let area = ui.area();
 /// diff.draw(&mut ui, area, Theme::default())?;
@@ -74,6 +78,38 @@ impl DiffView {
             1 => Ok(()),
             _ => Err(Error::Diff),
         }
+    }
+
+    /// Select a zero-based unified row, clearing the highlight and horizontal
+    /// offset. Returns false without moving for a row outside the patch.
+    pub fn select_row(&mut self, row: usize) -> bool {
+        if row >= u32::MAX as usize {
+            return false;
+        }
+        // SAFETY: exclusive view, with a one-based index that fits u32.
+        unsafe { ffi::tidal_diff_select_row(self.handle.as_ptr(), row as u32 + 1) == 1 }
+    }
+
+    /// Select and highlight the next (or previous if `backwards`) matching
+    /// context or changed line. Wraps once, using Unicode simple case folding.
+    /// Redraw even on `Ok(false)` since a miss, including an empty query,
+    /// clears the highlight without moving. The byte length must fit u32.
+    pub fn find(&mut self, query: &str, backwards: bool) -> Result<bool> {
+        let len = u32::try_from(query.len()).map_err(|_| Error::Diff)?;
+        // SAFETY: the exclusive view borrows the UTF-8 query only for this call.
+        match unsafe {
+            ffi::tidal_diff_find(self.handle.as_ptr(), query.as_ptr(), len, backwards.into())
+        } {
+            0 => Ok(false),
+            1 => Ok(true),
+            _ => Err(Error::Diff),
+        }
+    }
+
+    /// Remove the search highlight without moving the selection or viewport.
+    pub fn clear_match(&mut self) {
+        // SAFETY: exclusive access to a live view.
+        unsafe { ffi::tidal_diff_clear_match(self.handle.as_ptr()) }
     }
 
     /// Move with arrows, Page Up/Down, Home/End, n/p for hunks or 0 for

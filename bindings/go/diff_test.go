@@ -77,6 +77,48 @@ func TestDiffViewNavigation(t *testing.T) {
 	}
 }
 
+func TestDiffViewSearch(t *testing.T) {
+	v, err := NewDiffView("@@ -1 +1 @@\n-café\n+CAFÉ\n@@ -9 +9 @@\n thé\n")
+	check(t, err)
+	defer v.Close()
+	check(t, v.SetSplit(true))
+	s := surface(t)
+	check(t, s.Resize(80, 6))
+	check(t, v.Draw(s, s.Area(), DefaultTheme()))
+	if ok, err := v.SelectRow(1); err != nil || !ok {
+		t.Fatal(ok, err)
+	}
+	for _, step := range []struct {
+		backwards bool
+		row       int
+	}{{false, 2}, {false, 4}, {false, 1}, {true, 4}, {true, 2}} {
+		ok, err := v.Find("É", step.backwards)
+		check(t, err)
+		info, err := v.Info()
+		check(t, err)
+		if !ok || !info.Split || !info.HasSelection || info.Selected != step.row {
+			t.Fatalf("want row %d, found %v, got %+v", step.row, ok, info)
+		}
+	}
+	for _, row := range []int{-1, 5, int(^uint(0) >> 1)} {
+		if ok, err := v.SelectRow(row); err != nil || ok {
+			t.Fatal(row, ok, err)
+		}
+	}
+	if ok, err := v.Find("\xff", false); ok || err != ErrRange {
+		t.Fatal(ok, err)
+	}
+	check(t, v.ClearMatch())
+	for _, query := range []string{"", "@@"} {
+		if ok, err := v.Find(query, false); err != nil || ok {
+			t.Fatal(query, ok, err)
+		}
+	}
+	if info, err := v.Info(); err != nil || !info.HasSelection || info.Selected != 2 {
+		t.Fatal(info, err)
+	}
+}
+
 func TestDiffViewInput(t *testing.T) {
 	for i, patch := range []string{
 		"@@ -1 +1 @@\n-old\n", "@@ -0,0 +1 @@\n+\xff\n",
@@ -153,5 +195,16 @@ func TestPaletteAndDiffLifetime(t *testing.T) {
 	}
 	if _, err := va.Info(); err != ErrDiffClosed {
 		t.Fatal(err)
+	}
+	for _, closed := range []*DiffView{nil, {}, &va} {
+		if _, err := closed.SelectRow(0); err != ErrDiffClosed {
+			t.Fatal(err)
+		}
+		if _, err := closed.Find("x", false); err != ErrDiffClosed {
+			t.Fatal(err)
+		}
+		if err := closed.ClearMatch(); err != ErrDiffClosed {
+			t.Fatal(err)
+		}
 	}
 }

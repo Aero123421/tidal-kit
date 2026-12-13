@@ -14,7 +14,7 @@ Linux x86-64 is the primary runtime target. Linux arm64, macOS arm64 and Windows
 
 ## Update native dependencies
 
-Both the grid and pixel interfaces retain **ABI 1**. The [compatibility baseline](../tests/compat.c) covers 51 functions shared with Wasm and 47 additions for native clients. Existing drawing signatures remain available. ABI 1 alone does not guarantee that a library exports the new functions. Replace the headers, runtime and bindings together. The new Rust and Go prompts use `tidal_pick_ex`. This and other native calls such as `tidal_app_open_ex`, `tidal_textarea_create`, `tidal_app_next_with_waker`, `tidal_palette_create` and `tidal_diff_create` are outside the Wasm interface. See the [ABI checks](COMPATIBILITY.md).
+Both the grid and pixel interfaces retain **ABI 1**. The [compatibility baseline](../tests/compat.c) covers 51 functions shared with Wasm and 50 additions for native clients. Existing drawing signatures remain available. ABI 1 alone does not guarantee that a library exports the new functions. Replace the headers, runtime and bindings together. The new Rust and Go prompts use `tidal_pick_ex`. This and other native calls such as `tidal_app_open_ex`, `tidal_textarea_create`, `tidal_app_next_with_waker`, `tidal_palette_create` and `tidal_diff_create` are outside the Wasm interface. See the [ABI checks](COMPATIBILITY.md).
 
 **Go** changed its module path. Replace `tidal.local/kit` in every import, `require` and `replace`. With a full SDK at `../tidal-kit`, add these entries to `go.mod`.
 

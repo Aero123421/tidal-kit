@@ -97,7 +97,13 @@ func main() {
 		if w == 1 {
 			h = 1
 		}
+		if w == 72 && (!must(view.SelectRow(7)) || !must(view.Find("NEW", false))) {
+			panic("expected a wrapped hit on the added line")
+		}
 		frame(view, w, h)
+		if w == 72 {
+			check(view.ClearMatch())
+		}
 		info = must(view.Info())
 		if info.Split != (w >= 72) || !info.HasSelection || info.Selected != 3 || !info.HasHunk || info.Hunk != 0 {
 			panic(info)

@@ -106,6 +106,8 @@ For shared linking, use the full SDK binding without the `static` feature. Selec
 
 Create a [`DiffView`](src/diff.rs) with `DiffView::new(patch)?` and call `view.set_split(true)?` for paired changes. In `App::event`, match on `view.handle(event)`. Return `Action::Redraw` for `Ok(true)` and handle errors in your app. Use `view.draw(ui, area, theme)?`, then read `view.info()?` for counts, the selected unified row, hunk and horizontal offset. Below 72 columns the view automatically falls back to unified lines. The row and hunk indices are zero-based. Use n and p to jump between hunks and the left and right arrows to pan.
 
+Use `let found = view.find("CAFÉ", false)?;` to highlight the next matching context, removed or added line. Pass `true` to search backwards. Search uses Unicode simple case folding and wraps once. Redraw after a miss too, since it clears the highlight. Use `view.clear_match()` to remove the highlight without moving, or `view.select_row(row)` to restore a saved zero-based unified row. An invalid row returns `false` and leaves the view unchanged.
+
 For a modal [`CommandPalette`](src/palette.rs), start with `CommandPalette::new(&[Command::new("Toggle split"), Command::new("Close")])?`. Both widgets copy their input. Keep the requested split setting in your app so a narrow window can remember it. While the palette is open, route all input to it and draw it last. Only `CommandResult::Chosen(0)` should toggle the layout in this example. `Disabled(i)` identifies the original command for feedback. Show its reason, keep the palette open and never dispatch its action. See the [component tests](tests/components.rs) for aliases, disabled commands, paste handling and layout changes.
 
 ## Wake an idle screen from a worker

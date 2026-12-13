@@ -92,7 +92,7 @@ def evidence(version):
                 ext = "dylib" if target.startswith("macos") else "so"
                 paths.update({f"lib/libtidal.{ext}", f"lib/libtidal_pixels.{ext}"})
             if (set(item["linked"]) != clients or set(item["sha256"]) != paths
-                    or item["abi_symbols"] < 98
+                    or item["abi_symbols"] < 101
                     or (name == "c-client-linux" and item["execution"] != "native")):
                 raise ValueError(f"Incomplete {target} client checks in {name}")
             for path, digest in item["sha256"].items():

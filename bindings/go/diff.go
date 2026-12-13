@@ -95,6 +95,56 @@ func (v *DiffView) SetSplit(enabled bool) error {
 	return nil
 }
 
+// SelectRow selects a zero-based unified row and resets the highlight and
+// horizontal offset. A row outside the patch returns false without moving.
+func (v *DiffView) SelectRow(row int) (bool, error) {
+	st, err := v.acquire()
+	if err != nil {
+		return false, err
+	}
+	defer st.mu.Unlock()
+	if row < 0 || uint64(row) >= math.MaxUint32 {
+		return false, nil
+	}
+	return C.tidal_diff_select_row(st.ptr, C.uint32_t(row)+1) == 1, nil
+}
+
+// Find selects and highlights the next (or previous if backwards) matching
+// context or changed line. It wraps once and uses Unicode simple case folding.
+// Redraw even on a miss, including an empty query, which clears the highlight
+// without moving. Invalid UTF-8 or a byte length beyond uint32 returns ErrRange.
+func (v *DiffView) Find(query string, backwards bool) (bool, error) {
+	st, err := v.acquire()
+	if err != nil {
+		return false, err
+	}
+	defer st.mu.Unlock()
+	if uint64(len(query)) > math.MaxUint32 {
+		return false, ErrRange
+	}
+	// The native view validates the query and borrows it only for this call.
+	data := (*C.uint8_t)(unsafe.Pointer(unsafe.StringData(query)))
+	n := C.tidal_diff_find(st.ptr, data, C.uint32_t(len(query)), flag(backwards))
+	if n == math.MaxUint32 {
+		return false, ErrRange
+	}
+	if n > 1 {
+		return false, ErrABI
+	}
+	return n == 1, nil
+}
+
+// ClearMatch removes the search highlight without moving the selection or viewport.
+func (v *DiffView) ClearMatch() error {
+	st, err := v.acquire()
+	if err != nil {
+		return err
+	}
+	defer st.mu.Unlock()
+	C.tidal_diff_clear_match(st.ptr)
+	return nil
+}
+
 // Info returns the patch counts, original unified row, hunk and viewport.
 func (v *DiffView) Info() (DiffInfo, error) {
 	st, err := v.acquire()

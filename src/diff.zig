@@ -4,6 +4,7 @@ const core = @import("core.zig");
 const widgets = @import("widgets.zig");
 const input = @import("input.zig");
 const uni = @import("unicode.zig");
+const LineQuery = @import("casefold.zig").LineQuery;
 const Text = []const u8;
 
 pub const Limits = struct {
@@ -27,7 +28,14 @@ pub const Hunk = struct {
 // Resume no more than one block before the requested display column.
 // If a wide glyph straddles a boundary, resume immediately after it.
 const block = 128;
-const Stop = struct { byte: usize, column: usize };
+const Stop = struct {
+    byte: usize = 0,
+    column: usize = 0,
+
+    fn orderByte(byte: usize, stop: Stop) std.math.Order {
+        return std.math.order(byte, stop.byte);
+    }
+};
 
 pub const Row = struct {
     kind: enum { header, context, added, removed, note },
@@ -61,7 +69,27 @@ pub const Row = struct {
             self.width = next;
         }
     }
+
+    // A literal can start or end inside a display glyph. Include that
+    // whole glyph, respecting the tab stops from the start of the line.
+    fn columnAt(self: Row, stops: []const Stop, byte: usize, right: bool) usize {
+        if (self.direct) return byte;
+        const checkpoints = stops[self.first_stop..][0 .. self.width / block];
+        const i = std.sort.upperBound(Stop, checkpoints, byte, Stop.orderByte);
+        var pos = if (i == 0) Stop{} else checkpoints[i - 1];
+        while (pos.byte < byte) {
+            const rest = self.text[pos.byte..];
+            const g = uni.next(rest).?;
+            pos.byte += g.len;
+            if (pos.byte > byte and !right) break;
+            pos.column += advance(rest, pos.column, g);
+        }
+        return pos.column;
+    }
 };
+
+/// Byte offset in Row.text and half-open display columns [start, end).
+pub const Match = struct { row: usize, byte: usize, start: usize, end: usize };
 
 // Preserve the source index for every side of a comparison. Pair a run
 // of removed lines with immediately following additions in order. Context,
@@ -213,7 +241,7 @@ pub const Patch = struct {
             .stops = checkpoints,
             .hunks = try hunks.toOwnedSlice(),
             .stats = stats,
-            .digits = std.fmt.count("{d}", .{largest}),
+            .digits = @intCast(std.fmt.count("{d}", .{largest})),
         };
     }
 
@@ -223,6 +251,35 @@ pub const Patch = struct {
     pub fn splitView(self: *Patch) !View {
         if (self.alignment == null) self.alignment = try Alignment.init(self.allocator, self.rows);
         return .{ .patch = self, .layout = .split };
+    }
+
+    /// First literal hit per source line, using Unicode simple case folding.
+    /// Scan in patch order after (or before) the given row, wrapping once.
+    /// A null or stale anchor starts at the first (or last) row.
+    pub fn find(self: *const Patch, query: Text, after: ?usize, backwards: bool) ?Match {
+        const n = self.rows.len;
+        if (n == 0 or query.len == 0) return null;
+        const q = LineQuery.init(query);
+        var i = after orelse n;
+        if (i >= n) i = if (backwards) 0 else n - 1;
+        for (0..n) |_| {
+            i = if (backwards) (if (i == 0) n - 1 else i - 1) else (i + 1) % n;
+            const row = self.rows[i];
+            if (row.kind == .header or row.kind == .note) continue;
+            const byte = q.indexOf(row.text) orelse continue;
+            // Simple folding preserves scalar count, but e.g. K and K
+            // have different byte lengths. Measure the original spelling.
+            const count = std.unicode.utf8CountCodepoints(query) catch unreachable;
+            var chars = std.unicode.Utf8View.initUnchecked(row.text[byte..]).iterator();
+            const len = chars.peek(count).len;
+            return .{
+                .row = i,
+                .byte = byte,
+                .start = row.columnAt(self.stops, byte, false),
+                .end = row.columnAt(self.stops, byte + len, true),
+            };
+        }
+        return null;
     }
 
     pub fn deinit(self: *Patch) void {
@@ -299,6 +356,7 @@ pub const View = struct {
     /// Indices into the current display. Use selectedRow for source indices.
     selection: widgets.Selection = .{},
     page: usize = 1,
+    match: ?Match = null,
 
     offset: usize = 0,
     max_offset: usize = 0,
@@ -325,6 +383,39 @@ pub const View = struct {
         if (self.count() == 0) return null;
         const pair = self.pairAt(@min(self.selection.index, self.count() - 1));
         return if (self.prefer_added and pair.added != Pair.none) pair.added else pair.first;
+    }
+
+    /// Reveal a Patch.rows index, including either side of a split pair.
+    /// A valid row resets the horizontal offset and clears the search hit.
+    pub fn selectRow(self: *View, row: usize) bool {
+        if (row >= self.patch.rows.len) return false;
+        self.focus(row, null);
+        return true;
+    }
+
+    /// Select the next or previous matching source line. The query is
+    /// borrowed only for this call. A miss clears the mark without moving.
+    pub fn find(self: *View, query: Text, backwards: bool) bool {
+        const hit = self.patch.find(query, self.selectedRow(), backwards) orelse {
+            self.clearMatch();
+            return false;
+        };
+        self.focus(hit.row, hit);
+        return true;
+    }
+
+    pub fn clearMatch(self: *View) void {
+        self.match = null;
+    }
+
+    fn focus(self: *View, row: usize, hit: ?Match) void {
+        _ = self.reflow();
+        self.selection.index = self.position(row);
+        self.prefer_added = self.pairAt(self.selection.index).added == row;
+        self.selection.fit(self.count(), self.page);
+        self.offset = 0;
+        self.match = hit;
+        if (self.viewport_width != 0) _ = self.fitColumns();
     }
 
     fn reflow(self: *View) bool {
@@ -357,6 +448,12 @@ pub const View = struct {
             if (pair.added != Pair.none) overflow = @max(overflow, self.patch.rows[pair.added].width -| right);
         }
         self.max_offset = overflow;
+        if (self.match) |hit| {
+            const row = self.patch.rows[hit.row];
+            const capacity = if (row.kind == .added) right else left;
+            const margin = (capacity -| (hit.end - hit.start)) / 2;
+            self.offset = if (hit.end <= capacity) 0 else @min(hit.start -| margin, row.width -| capacity);
+        }
         self.offset = @min(self.offset, self.max_offset);
         self.measured_first = self.selection.first;
     }
@@ -393,6 +490,7 @@ pub const View = struct {
         }
         const previous = self.offset;
         if (key.code == .char and key.cp == '0') {
+            if (previous != 0) self.clearMatch();
             self.offset = 0;
             return previous != 0;
         }
@@ -442,7 +540,9 @@ pub const View = struct {
             // origin. Keep them in sync even between paints.
             sel.fit(self.count(), self.page);
         }
-        return before != sel.index or previous != self.offset;
+        const moved = before != sel.index or previous != self.offset;
+        if (moved) self.clearMatch();
+        return moved;
     }
 
     /// Refit on every frame, including when the parent changes the viewport.
@@ -482,17 +582,19 @@ pub const View = struct {
                 const left = c.view(.{ .w = pane_width, .h = 1 });
                 const right = tail(c, pane_width + 1);
                 c.put(pane_width, 0, '│', .{ .fg = base.edge, .bg = base.bg });
-                if (row.kind != .added) self.paintRow(left, theme, row, active, .old);
+                if (row.kind != .added) self.paintRow(left, theme, pair.first, active, .old);
                 if (pair.added != Pair.none) {
-                    self.paintRow(right, theme, patch.rows[pair.added], active, .new);
-                } else if (row.kind != .removed) self.paintRow(right, theme, row, active, .new);
-            } else self.paintRow(c, theme, row, active, columns.gutter);
+                    self.paintRow(right, theme, pair.added, active, .new);
+                } else if (row.kind != .removed) self.paintRow(right, theme, pair.first, active, .new);
+            } else self.paintRow(c, theme, pair.first, active, columns.gutter);
         }
     }
 
     const Gutter = enum { none, single, both, old, new };
 
-    fn paintRow(self: *const View, c: core.Canvas, theme: Theme, row: Row, active: bool, numbers: Gutter) void {
+    fn paintRow(self: *const View, c: core.Canvas, theme: Theme, index: usize, selected: bool, numbers: Gutter) void {
+        const row = self.patch.rows[index];
+        const active = selected and (self.match == null or self.match.?.row == index);
         const base = theme.base;
         const fg = switch (row.kind) {
             .header => base.accent,
@@ -544,7 +646,7 @@ pub const View = struct {
             else => ' ',
         }, style);
         if (self.offset != 0 and row.width > 0 and sign_width == 2) c.put(x + 1, 0, '<', gutter);
-        source(tail(c, x + sign_width), row, self.patch.stops, self.offset, style);
+        source(tail(c, x + sign_width), row, self.patch.stops, self.offset, style, if (active) self.match else null);
     }
 };
 
@@ -577,9 +679,9 @@ fn advance(rest: Text, column: usize, g: uni.Glyph) usize {
 }
 
 // Keep tabs anchored to the original line and skip a partial leading glyph.
-fn source(c: core.Canvas, row: Row, stops: []const Stop, offset: usize, style: core.Style) void {
+fn source(c: core.Canvas, row: Row, stops: []const Stop, offset: usize, style: core.Style, hit: ?Match) void {
     if (offset >= row.width or c.w == 0) return;
-    if (row.direct) {
+    if (row.direct and hit == null) {
         const clipped = c.w > 2 and row.width - offset > c.w;
         const end = if (clipped) offset + c.w - 1 else row.width;
         _ = c.text(0, 0, row.text[offset..end], style);
@@ -587,7 +689,7 @@ fn source(c: core.Canvas, row: Row, stops: []const Stop, offset: usize, style: c
         return;
     }
     const i = offset / block;
-    const start = if (i == 0) Stop{ .byte = 0, .column = 0 } else stops[row.first_stop + i - 1];
+    const start = if (row.direct) Stop{ .byte = offset, .column = offset } else if (i == 0) Stop{} else stops[row.first_stop + i - 1];
     var rest = row.text[start.byte..];
     var column = start.column;
     while (rest.len != 0) {
@@ -596,11 +698,16 @@ fn source(c: core.Canvas, row: Row, stops: []const Stop, offset: usize, style: c
         if (column >= offset) {
             const x = column - offset;
             if (x >= c.w) return;
-            if (x + w > c.w or (c.w > 2 and x + w == c.w and rest.len > g.len)) {
+            const marked = hit != null and column >= hit.?.start and column < hit.?.end;
+            if (x + w > c.w or (!marked and c.w > 2 and x + w == c.w and rest.len > g.len)) {
                 c.put(x, 0, '…', style);
                 return;
             }
-            if (rest[0] != '\t') _ = c.text(x, 0, rest[0..g.len], style);
+            var ink = style;
+            ink.attrs.reverse = marked;
+            if (rest[0] != '\t') {
+                _ = c.text(x, 0, rest[0..g.len], ink);
+            } else if (marked) c.fill(.{ .x = x, .w = w, .h = 1 }, ' ', ink);
         }
         rest = rest[g.len..];
         column += w;
@@ -1018,4 +1125,117 @@ test "navigation before a switch carries the scrolled window into the next pan" 
     try t.expect(view.handle(.{ .key = .{ .code = .right } }));
     try t.expectEqual(@as(?usize, 3), view.selectedRow());
     try t.expectEqual(8, view.offset);
+}
+
+test "patch search wraps by source line, ignores metadata, and folds Unicode scalars" {
+    const t = std.testing;
+    var patch = try Patch.parse(t.allocator,
+        \\--- a/src
+        \\+++ b/src
+        \\@@ -1,2 +1,2 @@ title
+        \\ 日KÉ
+        \\-Σ old ς
+        \\+σ new
+        \\\ No newline at end of file
+    , .{});
+    defer patch.deinit();
+    for ([_]Text{ "", "\xff", "src", "title", "newline", "-Σ" }) |query|
+        try t.expect(patch.find(query, null, false) == null);
+    try t.expectEqual(Match{ .row = 1, .byte = "日".len, .start = 2, .end = 4 }, patch.find("ké", null, false).?);
+    try t.expectEqual(Match{ .row = 2, .byte = 0, .start = 0, .end = 1 }, patch.find("ς", null, false).?);
+    try t.expectEqual(3, patch.find("Σ", null, true).?.row);
+    try t.expectEqual(2, patch.find("σ", 3, false).?.row);
+    try t.expectEqual(3, patch.find("σ", 2, true).?.row);
+    try t.expectEqual(1, patch.find("日", 1, true).?.row);
+    try t.expectEqual(3, patch.find("Σ", std.math.maxInt(usize), true).?.row);
+    var empty = try Patch.parse(t.allocator, "", .{});
+    defer empty.deinit();
+    var view = View{ .patch = &empty };
+    try t.expect(!view.find("a", false) and !view.selectRow(0));
+}
+
+test "find and selectRow distinguish both sides of a replacement through reflow" {
+    const t = std.testing;
+    var patch = try Patch.parse(t.allocator, "@@ -1 +1 @@\n-old token\n+new TOKEN", .{});
+    defer patch.deinit();
+    var view = try patch.splitView();
+    var grid = try core.Grid.init(t.allocator, 96, 4);
+    defer grid.deinit();
+    const wide = grid.canvas();
+    const narrow = wide.view(.{ .w = 32, .h = 1 });
+    try t.expect(view.find("token", false));
+    view.draw(wide, .{});
+    try t.expectEqual(1, view.selectedRow().?);
+    try t.expectEqual('>', wide.get(0, 2).cp);
+    try t.expectEqual(' ', wide.get(48, 2).cp);
+    try t.expect(wide.get(10, 2).style.attrs.reverse);
+    try t.expect(view.find("token", false));
+    try t.expectEqual(1, view.selection.index);
+    try t.expectEqual(2, view.selectedRow().?);
+    try t.expect(!view.selectRow(patch.rows.len));
+    view.draw(wide, .{});
+    try t.expectEqual(' ', wide.get(0, 2).cp);
+    try t.expectEqual('>', wide.get(48, 2).cp);
+    try t.expect(!wide.get(10, 2).style.attrs.reverse and wide.get(58, 2).style.attrs.reverse);
+    view.draw(narrow, .{});
+    try t.expectEqual(2, view.selection.first);
+    try t.expectEqual('+', narrow.get(6, 0).cp);
+    try t.expect(narrow.get(12, 0).style.attrs.reverse);
+    view.draw(wide, .{});
+    try t.expectEqual(2, view.selectedRow().?);
+    try t.expect(view.find("token", true));
+    try t.expectEqual(1, view.selectedRow().?);
+    try t.expect(view.selectRow(2) and view.match == null);
+    try t.expectEqual(2, view.selectedRow().?);
+    view.layout = .unified;
+    try t.expect(view.selectRow(1));
+    try t.expectEqual(1, view.selectedRow().?);
+    view.layout = .split;
+    try t.expect(view.selectRow(2));
+    try t.expectEqual(2, view.selectedRow().?);
+    try t.expect(view.handle(testKey('k')));
+    try t.expectEqual(0, view.selectedRow().?);
+}
+
+test "search reveals long lines across tab stops, glyph boundaries and resizes" {
+    const t = std.testing;
+    const delta = "@@ -1 +1 @@\n-" ++ ("x" ** 4096) ++ "ABC" ++ ("x" ** 128) ++
+        "\n+" ++ ("界" ** 1024) ++ "X\t👩‍💻海" ++ ("x" ** 128);
+    var patch = try Patch.parse(t.allocator, delta, .{});
+    defer patch.deinit();
+    var grid = try core.Grid.init(t.allocator, 96, 4);
+    defer grid.deinit();
+    var view = try patch.splitView();
+    try t.expect(view.find("abc", false));
+    const tiny = grid.canvas().view(.{ .w = 7, .h = 1 });
+    view.draw(tiny, .{});
+    try t.expectEqual(4096, view.offset);
+    try t.expectEqual('C', tiny.get(6, 0).cp);
+    try t.expect(tiny.get(6, 0).style.attrs.reverse);
+    try t.expect(view.find("💻海", false));
+    try t.expectEqual(2052, view.match.?.start);
+    try t.expectEqual(2056, view.match.?.end);
+    for (0..97) |width| {
+        const c = grid.canvas().view(.{ .w = width, .h = 4 });
+        view.draw(c, .{});
+        try t.expectEqual(2, view.selectedRow().?);
+        if (view.available < 4 or width == 0) continue;
+        const x = width - view.available - @as(usize, @intFromBool(view.split_active and width % 2 == 0)) + 2052 - view.offset;
+        const y: usize = if (view.split_active) 2 else 3;
+        try t.expectEqual('👩', c.get(x, y).cp);
+        try t.expectEqual('海', c.get(x + 2, y).cp);
+        try t.expect(c.get(x, y).style.attrs.reverse and c.get(x + 3, y).style.attrs.reverse);
+    }
+    try t.expect(view.find("\t", true));
+    try t.expectEqual(2049, view.match.?.start);
+    try t.expectEqual(2052, view.match.?.end);
+    const offset = view.offset;
+    try t.expect(!view.find("absent", false) and view.match == null);
+    try t.expectEqual(offset, view.offset);
+    try t.expectEqual(2, view.selectedRow().?);
+    try t.expect(view.find("海", true));
+    try t.expect(view.handle(.{ .key = .{ .code = .left } }));
+    try t.expect(view.match == null);
+    try t.expect(view.selectRow(0));
+    try t.expectEqual(0, view.offset);
 }

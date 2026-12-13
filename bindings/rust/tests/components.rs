@@ -206,6 +206,32 @@ fn patch_status_and_selection_survive_reflow() -> Result<()> {
 }
 
 #[test]
+fn patch_find_wraps_across_both_sides_and_preserves_selection_on_miss() -> Result<()> {
+    let mut diff = DiffView::new("@@ -1 +1 @@\n-café\n+CAFÉ\n@@ -9 +9 @@\n thé\n")?;
+    let mut ui = Tidal::new(80, 6)?;
+    let area = ui.area();
+    diff.set_split(true)?;
+    diff.draw(&mut ui, area, Theme::default())?;
+    assert!(diff.select_row(1));
+    for (backwards, row) in [(false, 2), (false, 4), (false, 1), (true, 4), (true, 2)] {
+        assert!(diff.find("É", backwards)?);
+        assert_eq!(diff.info()?.selected, Some(row));
+    }
+    let info = diff.info()?;
+    assert!(info.split);
+    assert!(!diff.select_row(info.rows));
+    assert!(!diff.select_row(usize::MAX));
+    diff.clear_match();
+    assert_eq!(diff.info()?, info);
+    assert!(!diff.find("@@", false)?);
+    assert!(!diff.find("", true)?);
+    assert_eq!(diff.info()?, info);
+    assert!(diff.select_row(0));
+    assert_eq!(diff.info()?.selected, Some(0));
+    Ok(())
+}
+
+#[test]
 fn empty_malformed_and_oversized_patches() -> Result<()> {
     let mut ui = Tidal::new(18, 3)?;
     let mut empty = DiffView::new("")?;

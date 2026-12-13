@@ -207,6 +207,22 @@ static int check_diff(void) {
     CHECK(tidal_diff_draw(diff, ui, &area, NULL));
     CHECK(tidal_diff_get_info(diff, &info));
     CHECK(!info.split && !info.offset && info.selected == 2 && info.hunk == 1);
+
+    /* Restore a saved row, then wrap backwards into the right pane. */
+    CHECK(tidal_diff_set_split(diff, 1));
+    CHECK(tidal_diff_select_row(diff, info.selected));
+    CHECK(!tidal_diff_select_row(diff, 0));
+    CHECK(!tidal_diff_select_row(diff, info.rows + 1));
+    CHECK(tidal_diff_find(diff, (const uint8_t *)"終", sizeof "終" - 1, 1) == 1);
+    CHECK(tidal_diff_draw(diff, ui, &area, NULL));
+    CHECK(tidal_diff_get_info(diff, &info));
+    CHECK(info.split && info.offset && info.selected == info.rows && info.hunk == 2);
+    CHECK(check_frame(ui, plain, sizeof plain) == 0 && strstr(plain, "終"));
+    CHECK(tidal_diff_find(diff, NULL, 1, 0) == UINT32_MAX);
+    CHECK(tidal_diff_find(diff, (const uint8_t *)"@@", 2, 0) == 0);
+    CHECK(tidal_diff_find(diff, (const uint8_t *)"EXTRA", 5, 0) == 1);
+    tidal_diff_clear_match(diff);
+    CHECK(tidal_diff_get_info(diff, &info) && info.selected == 5 && !info.offset);
 done:
     if (diff) tidal_diff_destroy(diff);
     if (ui) tidal_destroy(ui);

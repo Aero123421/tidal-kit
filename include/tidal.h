@@ -212,6 +212,19 @@ typedef struct tidal_diff_info {
 tidal_diff *tidal_diff_create(const uint8_t *patch, uint32_t length);
 void tidal_diff_destroy(tidal_diff *diff);
 uint32_t tidal_diff_set_split(tidal_diff *diff, uint32_t enabled);
+/* Pass a one-based unified row, as returned by info.selected. A valid
+ * selection resets the horizontal offset and highlight and returns 1.
+ * Zero or an out-of-range row returns 0 without changing the view. */
+uint32_t tidal_diff_select_row(tidal_diff *diff, uint32_t selected);
+/* Borrow a UTF-8 literal for this call. Search context and changed lines
+ * after (backwards=0) or before (1) the selection, wrapping once, with
+ * Unicode simple case folding. Returns 1 to select and highlight a hit,
+ * 0 for a miss (including empty input), UINT32_MAX for an invalid call.
+ * A miss and clear_match remove the highlight without moving. Redraw
+ * after either result. Invalid calls leave the view unchanged. */
+uint32_t tidal_diff_find(tidal_diff *diff, const uint8_t *query, uint32_t length,
+                         uint32_t backwards);
+void tidal_diff_clear_match(tidal_diff *diff);
 uint32_t tidal_diff_event(tidal_diff *diff, const uint32_t words[6]);
 uint32_t tidal_diff_draw(tidal_diff *diff, tidal_ctx *ctx, const tidal_rect *area,
                          const tidal_theme *theme);

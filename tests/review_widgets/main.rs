@@ -79,7 +79,13 @@ fn main() -> Result<()> {
     frame(&mut view, 84, 10)?;
     view.set_split(true)?;
     for w in [84, 71, 1, 72, 84] {
+        if w == 72 {
+            assert!(view.select_row(7) && view.find("NEW", false)?);
+        }
         frame(&mut view, w, if w == 1 { 1 } else { 10 })?;
+        if w == 72 {
+            view.clear_match();
+        }
         let info = view.info()?;
         assert_eq!(info.split, w >= 72);
         assert_eq!(info.selected, Some(3));

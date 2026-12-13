@@ -185,6 +185,23 @@ export fn tidal_diff_set_split(handle: ?*OwnedDiff, enabled: u32) u32 {
     return 1;
 }
 
+export fn tidal_diff_select_row(handle: ?*OwnedDiff, selected: u32) u32 {
+    const self = handle orelse return 0;
+    return @intFromBool(selected != 0 and self.view.selectRow(selected - 1));
+}
+
+export fn tidal_diff_find(handle: ?*OwnedDiff, raw: ?[*]const u8, len: u32, backwards: u32) u32 {
+    const self = handle orelse return failed;
+    if (backwards > 1) return failed;
+    const query = if (len == 0) "" else (raw orelse return failed)[0..len];
+    if (!std.unicode.utf8ValidateSlice(query)) return failed;
+    return @intFromBool(self.view.find(query, backwards == 1));
+}
+
+export fn tidal_diff_clear_match(handle: ?*OwnedDiff) void {
+    if (handle) |self| self.view.clearMatch();
+}
+
 export fn tidal_diff_event(handle: ?*OwnedDiff, raw: ?*const [6]u32) u32 {
     const self = handle orelse return failed;
     return @intFromBool(self.view.handle(native.eventFromWords(raw) orelse return failed));
@@ -305,6 +322,31 @@ test "owned patch preserves new-side selection through split and clipped draws" 
     try t.expectEqual(0, tidal_diff_event(view, &words(1, 0, 'n')));
 }
 
+test "native diff search borrows the query and rejects invalid calls without changing a hit" {
+    const view = tidal_diff_create(patch_data.ptr, patch_data.len).?;
+    defer tidal_diff_destroy(view);
+    var query = "日本".*;
+    try t.expectEqual(1, tidal_diff_find(view, &query, query.len, 0));
+    @memset(&query, 0);
+    const hit = view.view.match.?;
+    try t.expectEqual(2, hit.row);
+    try t.expectEqual(0, tidal_diff_select_row(view, 0));
+    try t.expectEqual(0, tidal_diff_select_row(view, failed));
+    try t.expectEqual(failed, tidal_diff_find(view, null, 1, 0));
+    try t.expectEqual(failed, tidal_diff_find(view, "one", 3, 2));
+    try t.expectEqual(failed, tidal_diff_find(view, "\xff", 1, 0));
+    try t.expectEqualDeep(hit, view.view.match.?);
+    tidal_diff_clear_match(view);
+    try t.expect(view.view.match == null);
+    try t.expectEqual(2, view.view.selectedRow().?);
+    try t.expectEqual(1, tidal_diff_find(view, "ONE", 3, 1));
+    try t.expectEqual(0, tidal_diff_find(view, null, 0, 0));
+    try t.expect(view.view.match == null);
+    try t.expectEqual(1, view.view.selectedRow().?);
+    try t.expectEqual(1, tidal_diff_select_row(view, 6));
+    try t.expectEqual(5, view.view.selectedRow().?);
+}
+
 test "invalid native patch input and empty selection" {
     for ([_]Text{ "\xff", "no hunks", "@@ -1 +1 @@\n-old\n" }) |bad| {
         try t.expect(tidal_diff_create(bad.ptr, @intCast(bad.len)) == null);
@@ -314,6 +356,11 @@ test "invalid native patch input and empty selection" {
     var result: DiffInfo = undefined;
     try t.expectEqual(1, tidal_diff_get_info(empty, &result));
     try t.expect(result.selected == 0 and result.hunk == 0 and result.rows == 0);
+    try t.expectEqual(0, tidal_diff_select_row(empty, 1));
+    try t.expectEqual(0, tidal_diff_find(empty, "x", 1, 0));
+    try t.expectEqual(0, tidal_diff_select_row(null, 1));
+    try t.expectEqual(failed, tidal_diff_find(null, "x", 1, 0));
+    tidal_diff_clear_match(null);
     try t.expect(tidal_diff_create(null, 1) == null);
     try t.expect(tidal_diff_create(null, (8 << 20) + 1) == null);
     try t.expectEqual(0, tidal_diff_draw(empty, null, null, null));

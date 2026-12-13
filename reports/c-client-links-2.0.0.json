@@ -7,7 +7,7 @@
   "checks": [
     {
       "target": "linux-x64",
-      "abi_symbols": 98,
+      "abi_symbols": 101,
       "linked": [
         "abi",
         "grid",
@@ -15,15 +15,15 @@
       ],
       "execution": "not-run",
       "sha256": {
-        "include/tidal.h": "d266b1bc16a5afcfaf7e67c6a4bb66b6b228861087ece5b807d4c8d7331f052e",
+        "include/tidal.h": "b15790b759a87d353a7d47672f9bb1ecdbebb7f3e1c3d944b28ac7e485cdf941",
         "include/tidal_pixels.h": "27af48b75a7bc83a9d1ad2b20eff30b02e577b6788f0dd9b4046ef127d35b423",
-        "lib/libtidal.so": "46a22012bce746f34d7616e75a008cca34da4679acb82afffa6c20a4dbe3ca80",
+        "lib/libtidal.so": "fba26736b47b3d45e6e107277e1f6d923a7c5331294b199172ae23de728993d6",
         "lib/libtidal_pixels.so": "865c9f7e54d0b862015bb1a24c28c0f0b02051a4ab41c9ec6e8589a173b1e385"
       }
     },
     {
       "target": "linux-arm64",
-      "abi_symbols": 98,
+      "abi_symbols": 101,
       "linked": [
         "abi",
         "grid",
@@ -31,15 +31,15 @@
       ],
       "execution": "not-run",
       "sha256": {
-        "include/tidal.h": "d266b1bc16a5afcfaf7e67c6a4bb66b6b228861087ece5b807d4c8d7331f052e",
+        "include/tidal.h": "b15790b759a87d353a7d47672f9bb1ecdbebb7f3e1c3d944b28ac7e485cdf941",
         "include/tidal_pixels.h": "27af48b75a7bc83a9d1ad2b20eff30b02e577b6788f0dd9b4046ef127d35b423",
-        "lib/libtidal.so": "3dcd44c0a525f34445ed2855b05b79dfdcac377cea6fe1d21c98feae85c6e852",
+        "lib/libtidal.so": "14f79da37b83f65c9b898e6cdf6a59d4cd11f3c107f5a21e968ec7532eb3eb72",
         "lib/libtidal_pixels.so": "28afaae97540b17af79450ffc40b5e722bec648f120595619c6e52dddedca41b"
       }
     },
     {
       "target": "macos-arm64",
-      "abi_symbols": 98,
+      "abi_symbols": 101,
       "linked": [
         "abi",
         "grid",
@@ -47,15 +47,15 @@
       ],
       "execution": "not-run",
       "sha256": {
-        "include/tidal.h": "d266b1bc16a5afcfaf7e67c6a4bb66b6b228861087ece5b807d4c8d7331f052e",
+        "include/tidal.h": "b15790b759a87d353a7d47672f9bb1ecdbebb7f3e1c3d944b28ac7e485cdf941",
         "include/tidal_pixels.h": "27af48b75a7bc83a9d1ad2b20eff30b02e577b6788f0dd9b4046ef127d35b423",
-        "lib/libtidal.dylib": "d88feb2ac4e101c3bce74983246a73d5130e39859216b3f111f2f6cb8ae4f51f",
+        "lib/libtidal.dylib": "be323ee6b710ea4517392ad47545cd0e4ac90c3caa60bfce7e33d5a72c86cd28",
         "lib/libtidal_pixels.dylib": "ff709f6ef33f71615c4dadd7c8317a453b460516b814e0845fb50e05d8e978ee"
       }
     },
     {
       "target": "windows-x64",
-      "abi_symbols": 98,
+      "abi_symbols": 101,
       "linked": [
         "abi",
         "grid",
@@ -64,11 +64,11 @@
       ],
       "execution": "not-run",
       "sha256": {
-        "include/tidal.h": "d266b1bc16a5afcfaf7e67c6a4bb66b6b228861087ece5b807d4c8d7331f052e",
+        "include/tidal.h": "b15790b759a87d353a7d47672f9bb1ecdbebb7f3e1c3d944b28ac7e485cdf941",
         "include/tidal_pixels.h": "27af48b75a7bc83a9d1ad2b20eff30b02e577b6788f0dd9b4046ef127d35b423",
-        "bin/tidal.dll": "0b9c62a6664a5e11063c7644a0c9b556a4cfbce69de9b9ce097320aec1f0d9de",
+        "bin/tidal.dll": "2070763de595268056848115c527d4555ea667a1bc9a09707ed83f0061143c45",
         "bin/tidal_pixels.dll": "a33f88b0bd4e89506d90367e6c5b9c9bf66138a21a06ee4635df61aae5f77105",
-        "lib/tidal.lib": "66af769c3cf4b7344ff4fa5c89bcbdb6a09544aa71d0d734d75b324d779f0fc8",
+        "lib/tidal.lib": "611c917cdeedfa3f75284d1dd150c28ffa01a409bc19a30dc0e603c97afd9a49",
         "lib/tidal_pixels.lib": "5952d9e1fbad18913953fccb1ee0ab424e4af465c94f7b47428ebe8ec9ed8b74"
       }
     }

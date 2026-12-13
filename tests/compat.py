@@ -33,7 +33,7 @@ def main():
     baseline = CLIENT.read_text(encoding="utf-8")
     names = re.findall(r"^API\((tidal_\w+),", baseline, re.M)
     extra = re.findall(r"^NATIVE_API\((tidal_\w+),", baseline, re.M)
-    if len(names) < 51 or len(extra) < 47 or len(names + extra) != len(set(names + extra)):
+    if len(names) < 51 or len(extra) < 50 or len(names + extra) != len(set(names + extra)):
         raise ValueError("Invalid ABI 1 baseline")
     flags = ["-std=c11", "-Werror", "-I", str(headers)]
     if b"tidal_pixels_load_png(" in (headers / "tidal_pixels.h").read_bytes():

@@ -119,7 +119,10 @@ def compare(zig, rust, go):
     if any("│" in row for row in narrow):
         raise AssertionError("71 columns should fall back to unified lines")
     frame(1, "+")
-    frame(10, "│", "茶")
+    hit = frame(10, "│", "茶")
+    if not any("old 海" in row and "│>" in row and "new 👩‍💻" in row and row.count(">") == 1
+               for row in hit):
+        raise AssertionError(f"Search should mark only the matching side: {hit!r}")
     if frame(10, "│", "café") != split:
         raise AssertionError("Resize changed the restored split view")
     frame(10, "Hunk 2/2", "> @@ -20 +21 @@")

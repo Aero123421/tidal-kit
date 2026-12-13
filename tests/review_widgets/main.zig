@@ -56,7 +56,9 @@ pub fn main() !void {
     try frame(&view, 84, 10);
     view.layout = .split;
     for ([_]usize{ 84, 71, 1, 72, 84 }) |w| {
+        if (w == 72) try expect(view.selectRow(7) and view.find("NEW", false));
         try frame(&view, w, if (w == 1) 1 else 10);
+        if (w == 72) view.clearMatch();
         try expect(view.split_active == (w >= 72) and view.selectedRow().? == 3);
     }
     try expect(view.handle(.{ .key = .{ .code = .char, .cp = 'n' } }));

@@ -50,12 +50,12 @@ python tests/link_clients.py --target windows-x64 --run --report windows-c-clien
 
 | クライアント | 使用するファイル | 確認内容 |
 | --- | --- | --- |
-| `abi` | 両方の `.lib` | [ABI 1 の型と定数](../tests/compat.c)、98 関数への参照、両 ABI 番号 |
+| `abi` | 両方の `.lib` | [ABI 1 の型と定数](../tests/compat.c)、101 関数への参照、両 ABI 番号 |
 | `grid` | `tidal.lib` | 日本語の表示幅、再描画、サイズ変更 |
 | `pixels` | `tidal_pixels.lib` | マスク合成、テキスト描画、RGB バッファ |
 | `direct` | 両方の `.dll` | DLL のエクスポートに直接リンクし、`.lib` だけに残った関数を検出 |
 
-98 関数の参照が解決することと、各関数があらゆる引数で正しく動作することは別の検査です。ここで実行する操作は上表の範囲です。
+101 関数の参照が解決することと、各関数があらゆる引数で正しく動作することは別の検査です。ここで実行する操作は上表の範囲です。
 
 ## Windows x64 でソースから確認する
 
