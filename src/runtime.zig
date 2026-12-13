@@ -3,12 +3,87 @@ const std = @import("std");
 const app = @import("app.zig");
 const input = @import("input.zig");
 const terminal = @import("terminal.zig");
+const Waker = @import("waker.zig");
 const render = @import("renderer.zig");
 const Frame = app.Frame;
 const Action = app.Action;
 const Options = app.Options;
 
-pub const max_input_batch = 1024;
+/// Give redraws, ticks and worker notifications a turn between bursts.
+/// The time budget includes host callbacks, but excludes idle input waits.
+pub const InputBatch = struct {
+    const limit = 1024;
+    const budget = 8 * std.time.ns_per_ms;
+    count: usize = 0,
+    deadline: u64 = 0,
+    held: ?input.Event = null,
+
+    pub fn reset(self: *InputBatch) void {
+        self.count = 0;
+    }
+
+    pub fn exhausted(self: *const InputBatch, now: u64) bool {
+        return self.count >= limit or (self.count != 0 and now >= self.deadline);
+    }
+
+    pub fn next(self: *InputBatch, tty: *terminal.Terminal, painted: terminal.Size, wait: i32, waker: ?*const Waker, clock: *std.time.Timer) !?input.Event {
+        const event = (try self.read(tty, painted, wait, waker)) orelse return null;
+        self.received(clock);
+        return event;
+    }
+
+    fn received(self: *InputBatch, clock: anytype) void {
+        if (self.count == 0) self.deadline = clock.read() +| budget;
+        self.count += 1;
+    }
+
+    // A resize can happen while waiting for input, even without SIGWINCH.
+    // Hold one complete event across a layout refresh and deliver it once,
+    // even during continuous resizing. Do not reset the parser or the paste.
+    fn read(self: *InputBatch, tty: *terminal.Terminal, painted: terminal.Size, wait: i32, waker: ?*const Waker) !?input.Event {
+        if (self.held) |event| {
+            self.held = null;
+            return event;
+        }
+        const generation = tty.input_generation;
+        const event = (try tty.nextWithWaker(wait, waker)) orelse return null;
+        // A native callback can also yield between events in the same
+        // batch. Check fresh reads, not every byte of already buffered input.
+        if (self.count == 0 or generation != tty.input_generation) {
+            const size = try tty.size();
+            if (@max(1, size.w) != @max(1, painted.w) or @max(1, size.h) != @max(1, painted.h)) {
+                self.held = event;
+                return null;
+            }
+        }
+        return event;
+    }
+};
+
+test "input budgets start at delivery and yield on either elapsed callback time or count" {
+    const t = std.testing;
+    var batch = InputBatch{};
+    var clock = struct {
+        now: u64 = 5 * std.time.ns_per_s,
+        fn read(c: *const @This()) u64 {
+            return c.now;
+        }
+    }{};
+    try t.expect(!batch.exhausted(clock.now));
+    batch.received(&clock);
+    clock.now += 7 * std.time.ns_per_ms;
+    try t.expect(!batch.exhausted(clock.now));
+    batch.received(&clock);
+    clock.now += std.time.ns_per_ms;
+    try t.expect(batch.exhausted(clock.now));
+    batch.reset();
+    clock.now += std.time.ns_per_s;
+    for (0..InputBatch.limit) |_| {
+        try t.expect(!batch.exhausted(clock.now));
+        batch.received(&clock);
+    }
+    try t.expect(batch.exhausted(clock.now));
+}
 
 /// Structural callbacks must not capture an unrelated declaration from
 /// an existing application just because it has the same name.

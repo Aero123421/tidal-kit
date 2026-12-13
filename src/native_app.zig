@@ -22,7 +22,7 @@ pub const Session = struct {
     repaint: bool = true,
     size: terminal.Size = .{ .w = 0, .h = 0 },
     phase: enum { update, ticks, paint, presenting, poll } = .update,
-    batch: usize = 0,
+    events: runtime.InputBatch = .{},
     // Native extensions allocate this only for hosts that opt into graphics.
     pictures: ?*panes.Output = null,
     /// Extra precision for the most recent foreign event. The regular
@@ -80,7 +80,7 @@ pub const Session = struct {
                     self.loop.redraw = true;
                 }
                 self.size = .{ .w = w, .h = h };
-                self.batch = 0;
+                self.events.reset();
                 self.phase = .ticks;
                 if (waker) |signal| if (try signal.take()) return .wake;
             },
@@ -102,7 +102,11 @@ pub const Session = struct {
             .presenting => return error.MissingFrame,
             .poll => {
                 const now = self.clock.read();
-                var wait = if (self.batch == 0) self.loop.delay(self, now) else 0;
+                if (self.events.exhausted(now)) {
+                    self.phase = .update;
+                    continue;
+                }
+                var wait = if (self.events.count == 0) self.loop.delay(self, now) else 0;
                 if (deadline) |end| {
                     // Try input at least once even for timeout 0. After a wait
                     // check resize, wake, tick and draw before reporting idle.
@@ -113,15 +117,13 @@ pub const Session = struct {
                     wait = @min(wait, terminal.pollDelay(now, end));
                     polled = true;
                 }
-                const event = (self.tty.nextWithWaker(wait, waker) catch |err| switch (err) {
+                const event = (self.events.next(&self.tty, self.size, wait, waker, &self.clock) catch |err| switch (err) {
                     error.EndOfStream => return .done,
                     else => return err,
                 }) orelse {
                     self.phase = .update;
                     continue;
                 };
-                self.batch += 1;
-                if (self.batch == runtime.max_input_batch) self.phase = .update;
                 if (!self.loop.receive(self, event)) return .done;
                 return .{ .event = event };
             },

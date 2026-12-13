@@ -143,6 +143,8 @@ pub fn drive(tty: *terminal.Terminal, model: anytype, options: Options, hints: C
     var clock = try std.time.Timer.start();
     var loop = runtime.Loop.init(options, hints.mode, hints.reduced_motion);
     var previous: ?terminal.Size = null;
+    var painted: terminal.Size = .{ .w = 0, .h = 0 };
+    var events = runtime.InputBatch{};
     main: while (true) {
         if (terminal.stopRequested(tty)) break;
         const area = try terminal.viewport(tty);
@@ -170,18 +172,22 @@ pub fn drive(tty: *terminal.Terminal, model: anytype, options: Options, hints: C
             if (try waker.take() and loop.wake(model) == .quit) break;
         }
         const now = clock.read();
-        if (loop.update(model, now)) {
+        // A frame cap can defer ordinary redraws, but a held input event
+        // must see the new layout before another control handles it.
+        if (loop.update(model, now) or (events.held != null and !loop.finished)) {
             const stats = backend.draw(model, loop.frame, tty) catch |err| {
                 if (terminal.stopRequested(tty)) break;
                 return err;
             };
             loop.painted(now, stats, runtime.suggestedInterval(backend));
+            painted = area.size;
         }
         if (loop.finished) break;
         const delay = loop.delay(model, clock.read());
-        // Bound each input batch so large pasted strings cannot starve animation.
-        for (0..runtime.max_input_batch) |i| {
-            const ev = (tty.nextWithWaker(if (i == 0) delay else 0, options.waker) catch |err| switch (err) {
+        events.reset();
+        while (true) {
+            const wait = if (events.count == 0) delay else 0;
+            const ev = (events.next(tty, painted, wait, options.waker, &clock) catch |err| switch (err) {
                 error.EndOfStream => break :main,
                 else => {
                     const reason: anyerror = err;
@@ -197,6 +203,7 @@ pub fn drive(tty: *terminal.Terminal, model: anytype, options: Options, hints: C
                 },
             }) orelse break;
             if (loop.dispatch(model, backend, ev) == .quit) break :main;
+            if (events.exhausted(clock.read())) break;
         }
     }
 }

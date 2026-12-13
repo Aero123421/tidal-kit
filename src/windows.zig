@@ -131,6 +131,7 @@ pub const Terminal = struct {
     clock: std.time.Timer,
     decoder: Decoder = .{},
     records: [64]Record = undefined,
+    input_generation: usize = 0,
     cursor: usize = 0,
     used: usize = 0,
     last_input: u64 = 0,
@@ -321,6 +322,7 @@ pub const Terminal = struct {
             if (ReadConsoleInputW(self.in, &self.records, capacity, &n) == 0 or n == 0) return error.EndOfStream;
             self.used = n;
             self.cursor = 0;
+            self.input_generation +%= 1;
         }
     }
 };

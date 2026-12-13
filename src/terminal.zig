@@ -215,6 +215,7 @@ const PosixTerminal = struct {
     parser: input.Parser = .{},
     tracking: pointer.Tracker = .{},
     bytes: [2048]u8 = undefined,
+    input_generation: usize = 0,
     cursor: usize = 0,
     used: usize = 0,
     last_input: u64 = 0,
@@ -557,6 +558,7 @@ const PosixTerminal = struct {
             };
             self.cursor = 0;
             if (self.used == 0) return error.EndOfStream;
+            self.input_generation +%= 1;
             if (self.guard != null and self.parser.inPaste() and self.used == 1 and
                 self.bytes[0] == 3 and self.clock.read() -| self.last_input >= 500 * ms)
             {
