@@ -16,5 +16,11 @@ build = "build.rs"
 
 [features]
 static = []
+pixels = []
+
+[[example]]
+name = "pixels"
+path = "examples/pixels.rs"
+required-features = ["pixels"]
 
 [dependencies]

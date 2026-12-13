@@ -33,10 +33,12 @@ def verify_files():
                 "bindings/go/go.mod", "bindings/rust/Cargo.toml", "tools/new.py", "tools/versions.py"}
     for target in POSIX_TARGETS:
         required.add(f"dist/{target}/lib/libtidal_static.a")
+        required.add(f"dist/{target}/lib/libtidal_pixels_static.a")
     for target in (*POSIX_TARGETS, "windows-x64"):
         suffix = ".exe" if target == "windows-x64" else ""
         required.update(f"dist/{target}/bin/{app}{suffix}" for app in APPS)
         required.add(f"dist/{target}/include/tidal.h")
+        required.add(f"dist/{target}/include/tidal_pixels.h")
     missing = sorted(required - seen)
     if missing:
         raise ValueError("Incomplete release manifest: " + ", ".join(missing))

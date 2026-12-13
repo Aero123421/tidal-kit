@@ -57,14 +57,15 @@ class Library(unittest.TestCase):
         for name in ("tools", "bindings/go", "bindings/rust"):
             shutil.copytree(ROOT / name, self.sdk / name,
                             ignore=shutil.ignore_patterns("target", "__pycache__"))
-        for name in ("build.zig.zon", "include/tidal.h", "LICENSE", "NOTICE"):
+        for name in ("build.zig.zon", "include/tidal.h", "include/tidal_pixels.h", "src/fonts/LICENSE-Inter.txt",
+                     "LICENSE", "NOTICE"):
             path = self.sdk / name
-            path.parent.mkdir(exist_ok=True)
+            path.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(ROOT / name, path)
         self.prefix = self.sdk / "dist" / TARGET
-        for name in ("include/tidal.h", "lib/" + ARCHIVE):
+        for name in ("include/tidal.h", "lib/" + ARCHIVE, "include/tidal_pixels.h", "lib/libtidal_pixels_static.a"):
             path = self.prefix / name
-            path.parent.mkdir(parents=True)
+            path.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(PREFIX / name, path)
 
     def generate(self, lang, path, *args, reject=False):
@@ -125,7 +126,9 @@ class Library(unittest.TestCase):
         for lang, name in (("rust", "tools/doctor.py"), ("go", "tools/verify.py"),
                            ("rust", "tools/versions.py"), ("go", "bindings/go/input.go"),
                            ("rust", "bindings/rust/src/palette.rs"), ("rust", "bindings/rust/LICENSE"),
-                           ("go", "bindings/go/NOTICE"), ("go", f"dist/{TARGET}/include/tidal.h")):
+                           ("go", "bindings/go/NOTICE"), ("go", f"dist/{TARGET}/include/tidal.h"),
+                           ("go", f"dist/{TARGET}/lib/libtidal_pixels_static.a"),
+                           ("rust", f"dist/{TARGET}/include/tidal_pixels.h")):
             with self.subTest(name=name):
                 source = self.sdk / name
                 moved = source.rename(self.work / "moved")
@@ -200,7 +203,7 @@ replace {MODULE} => ./third_party/go
         run(app, self.env, "go", "mod", "vendor")
         vendor = app / "vendor" / MODULE
         check_notices(vendor)
-        for name in (ARCHIVE, "tidal.h"):
+        for name in (ARCHIVE, "tidal.h", "tidal_pixels.h", "libtidal_pixels_static.a", "LICENSE-Inter.txt"):
             self.assertEqual((vendor / name).read_bytes(), (deps / "go" / name).read_bytes())
         shutil.rmtree(deps)
         run(app, self.env, "go", "build", "-mod=vendor", "-o", "vendored", ".")

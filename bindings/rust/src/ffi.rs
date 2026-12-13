@@ -40,6 +40,20 @@ pub struct BarRange {
 }
 
 extern "C" {
+    pub fn tidal_draw_rgb(
+        ctx: Context,
+        x: u32,
+        y: u32,
+        w: u32,
+        h: u32,
+        data: *const u8,
+        len: u32,
+        src_w: u32,
+        src_h: u32,
+        fit: u32,
+        mode: u32,
+        background: u32,
+    ) -> u32;
     pub fn tidal_diverging_bars(
         ctx: Context,
         area: *const Rect,

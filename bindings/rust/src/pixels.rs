@@ -1,0 +1,626 @@
+//! Optional RGB drawing. See include/tidal_pixels.h for the underlying ABI.
+use crate::{pixel_ffi as ffi, Error, ImageOptions, Rect, Result, Tidal};
+use std::{ffi::c_void, fmt, ptr::NonNull, slice};
+
+/// Details of an [Error::Pixels] failure.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum PixelError {
+    WrongAbi,
+    InvalidSize,
+    InvalidData,
+    Clip,
+    Draw,
+    Text,
+    Kitty,
+    PngInvalidOptions,
+    PngInvalid,
+    PngUnsupported,
+    PngTooLarge,
+    PngAnimated,
+    PngNoMemory,
+    /// An unrecognized status from a newer library.
+    PngUnknown(u32),
+}
+
+impl fmt::Display for PixelError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::WrongAbi => "expected Tidal Pixels ABI 1",
+            Self::InvalidSize => "expected axes of 1..8192 and at most 8,388,608 pixels",
+            Self::InvalidData => "byte count does not match pixel dimensions",
+            Self::Clip => "invalid clip or more than 32 active clips",
+            Self::Draw => "pixel drawing failed (check geometry, RGB colors and available memory)",
+            Self::Text => "invalid pixel text, font, position or color (maximum 4096 UTF-8 bytes)",
+            Self::Kitty => {
+                "Kitty encoding failed (check nonzero ID, placement and available memory)"
+            }
+            Self::PngInvalidOptions => "invalid PNG output bounds or background color",
+            Self::PngInvalid => "invalid PNG data",
+            Self::PngUnsupported => "unsupported PNG format (expected non-interlaced 8-bit PNG)",
+            Self::PngTooLarge => "PNG exceeds the byte or dimension limits",
+            Self::PngAnimated => "animated PNGs are unsupported",
+            Self::PngNoMemory => "PNG decoding allocation failed",
+            Self::PngUnknown(code) => return write!(f, "unknown PNG status {code}"),
+        })
+    }
+}
+
+impl std::error::Error for PixelError {}
+
+/// Decode a thumbnail within the specified bounds, preserving aspect ratio.
+/// Defaults to 1280 × 960 on white. The decoder never enlarges the source.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PngOptions {
+    pub max_width: u32,
+    pub max_height: u32,
+    /// RGB24 matte for transparent pixels.
+    pub background: u32,
+    /// Raise the source height limit from 8192 to 32768 for tall screenshots.
+    pub allow_tall: bool,
+}
+
+impl Default for PngOptions {
+    fn default() -> Self {
+        Self {
+            max_width: 1280,
+            max_height: 960,
+            background: 0xffffff,
+            allow_tall: false,
+        }
+    }
+}
+
+/// A rectangle in absolute pixel coordinates with an optional corner radius.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct PixelRect {
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+    pub radius: f32,
+}
+
+impl PixelRect {
+    pub const fn new(x: f32, y: f32, w: f32, h: f32) -> Self {
+        Self {
+            x,
+            y,
+            w,
+            h,
+            radius: 0.0,
+        }
+    }
+
+    pub const fn rounded(mut self, radius: f32) -> Self {
+        self.radius = radius;
+        self
+    }
+}
+
+/// Built-in typeface. Use [PixelCanvas::mask] for externally shaped glyphs.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PixelFont {
+    /// Height in pixels, 1..=256.
+    pub size: f32,
+    pub bold: bool,
+    /// Extra letter spacing in pixels, -64..=64.
+    pub tracking: f32,
+}
+
+impl PixelFont {
+    pub const fn new(size: f32) -> Self {
+        Self {
+            size,
+            bold: false,
+            tracking: 0.0,
+        }
+    }
+
+    /// Horizontal advance in pixels for up to 4096 bytes of UTF-8.
+    pub fn measure(self, text: &str) -> Result<f32> {
+        check_abi()?;
+        let len = text_len(text)?;
+        // SAFETY: text is valid UTF-8 for len bytes, borrowed only for the call.
+        advance(unsafe {
+            ffi::tidal_pixels_measure(
+                text.as_ptr(),
+                len,
+                self.size,
+                self.bold.into(),
+                self.tracking,
+            )
+        })
+    }
+}
+
+fn check_abi() -> Result<()> {
+    // SAFETY: a parameterless query.
+    if unsafe { ffi::tidal_pixels_version() } == 1 {
+        Ok(())
+    } else {
+        Err(Error::Pixels(PixelError::WrongAbi))
+    }
+}
+
+fn check_size(w: u32, h: u32) -> Result<()> {
+    if w == 0 || h == 0 || w > 8192 || h > 8192 || w * h > 1 << 23 {
+        return Err(Error::Pixels(PixelError::InvalidSize));
+    }
+    Ok(())
+}
+
+fn data_len(bytes: &[u8], (w, h): (u32, u32), channels: u32) -> Result<u32> {
+    check_size(w, h)?;
+    let len = w * h * channels;
+    if bytes.len() != len as usize {
+        return Err(Error::Pixels(PixelError::InvalidData));
+    }
+    Ok(len)
+}
+
+fn text_len(text: &str) -> Result<u32> {
+    if text.len() > 4096 {
+        return Err(Error::Pixels(PixelError::Text));
+    }
+    Ok(text.len() as u32)
+}
+
+fn advance(value: f32) -> Result<f32> {
+    if value >= 0.0 {
+        Ok(value)
+    } else {
+        Err(Error::Pixels(PixelError::Text))
+    }
+}
+
+/// An owned RGB24 image. Requires the `pixels` feature and matching native
+/// library. All operations are in memory. Borrow a [PixelCanvas] to paint.
+/// A surface has one owner and cannot be sent or shared between threads.
+///
+/// ```
+/// use tidal_kit::{PixelSurface, PixelRect, ImageOptions, Tidal};
+/// let mut image = PixelSurface::new(120, 60)?;
+/// let mut canvas = image.canvas();
+/// canvas.clear(0x101828)?;
+/// canvas.with_clip(PixelRect::new(0., 0., 60., 60.), |c| {
+///     c.circle(60., 30., 25., 0x20c997, 255)
+/// })?;
+/// let mut ui = Tidal::new(60, 15)?;
+/// let area = ui.area();
+/// image.draw_to(&mut ui, area, ImageOptions::default())?;
+/// # Ok::<(), tidal_kit::Error>(())
+/// ```
+///
+/// ```compile_fail
+/// let mut image = tidal_kit::PixelSurface::new(1, 1).unwrap();
+/// let rgb = image.rgb();
+/// image.resize(2, 2).unwrap();
+/// println!("{rgb:?}");
+/// ```
+pub struct PixelSurface {
+    // NonNull keeps the exclusive handle local to its owning thread.
+    ctx: NonNull<c_void>,
+}
+
+impl Drop for PixelSurface {
+    fn drop(&mut self) {
+        // SAFETY: no canvas, RGB or encoding borrow can outlive this sole owner.
+        unsafe { ffi::tidal_pixels_destroy(self.ctx.as_ptr()) }
+    }
+}
+
+impl PixelSurface {
+    /// Create a black image. Each axis is 1..=8192, at most 8,388,608 pixels.
+    pub fn new(width: u32, height: u32) -> Result<Self> {
+        check_abi()?;
+        check_size(width, height)?;
+        // SAFETY: checked dimensions. Null reports allocation failure.
+        let ctx = NonNull::new(unsafe { ffi::tidal_pixels_create(width, height) })
+            .ok_or(Error::Allocation)?;
+        Ok(Self { ctx })
+    }
+
+    /// Decode a PNG from memory. See [Self::load_png] for limits.
+    pub fn from_png(bytes: &[u8], options: PngOptions) -> Result<Self> {
+        let mut image = Self::new(1, 1)?;
+        image.load_png(bytes, options)?;
+        Ok(image)
+    }
+
+    /// Replace the image on success, keeping the old pixels on any error.
+    /// Accepts non-interlaced 8-bit static PNGs up to 16 MiB and 16,777,216
+    /// source pixels. The maximum source width is 8192. The maximum source
+    /// height is 8192 or 32768 with [PngOptions::allow_tall]. Output bounds
+    /// follow [Self::new]. Decode errors are reported as [Error::Pixels].
+    ///
+    /// ```
+    /// use tidal_kit::{Error, PixelError, PixelSurface, PngOptions};
+    /// let mut image = PixelSurface::new(2, 1)?;
+    /// let result = image.load_png(b"bad data", PngOptions::default());
+    /// assert_eq!(result, Err(Error::Pixels(PixelError::PngInvalid)));
+    /// assert_eq!(image.rgb(), &[0; 6]);
+    /// # Ok::<(), Error>(())
+    /// ```
+    pub fn load_png(&mut self, bytes: &[u8], options: PngOptions) -> Result<()> {
+        if bytes.len() > 16 << 20 {
+            return Err(Error::Pixels(PixelError::PngTooLarge));
+        }
+        // SAFETY: exclusive live handle, disjoint input borrowed for a checked
+        // byte count. Rust borrows prevent stale views after replacement.
+        let status = unsafe {
+            ffi::tidal_pixels_load_png_status(
+                self.ctx.as_ptr(),
+                bytes.as_ptr(),
+                bytes.len() as u32,
+                options.max_width,
+                options.max_height,
+                options.background,
+                options.allow_tall.into(),
+            )
+        };
+        Err(Error::Pixels(match status {
+            0 => return Ok(()),
+            1 => PixelError::PngInvalidOptions,
+            2 => PixelError::PngInvalid,
+            3 => PixelError::PngUnsupported,
+            4 => PixelError::PngTooLarge,
+            5 => PixelError::PngAnimated,
+            6 => PixelError::PngNoMemory,
+            other => PixelError::PngUnknown(other),
+        }))
+    }
+
+    /// A changed size clears the surface to black. Failure preserves it.
+    pub fn resize(&mut self, width: u32, height: u32) -> Result<()> {
+        check_size(width, height)?;
+        // SAFETY: exclusive access precludes active clips and borrowed buffers.
+        if unsafe { ffi::tidal_pixels_resize(self.ctx.as_ptr(), width, height) } == 1 {
+            Ok(())
+        } else {
+            Err(Error::Allocation)
+        }
+    }
+
+    /// Current width in pixels.
+    pub fn width(&self) -> u32 {
+        // SAFETY: read-only query of the live handle.
+        unsafe { ffi::tidal_pixels_width(self.ctx.as_ptr()) }
+    }
+
+    /// Current height in pixels.
+    pub fn height(&self) -> u32 {
+        // SAFETY: read-only query of the live handle.
+        unsafe { ffi::tidal_pixels_height(self.ctx.as_ptr()) }
+    }
+
+    fn byte_len(&self) -> usize {
+        // The native surface limits this to 3 * 8,388,608 bytes.
+        (self.width() * self.height() * 3) as usize
+    }
+
+    /// Borrow tightly packed bytes in row order, three per pixel (R, G, B).
+    pub fn rgb(&self) -> &[u8] {
+        // SAFETY: a live surface always owns byte_len initialized bytes,
+        // and the shared borrow excludes mutation until this view expires.
+        unsafe { slice::from_raw_parts(ffi::tidal_pixels_data(self.ctx.as_ptr()), self.byte_len()) }
+    }
+
+    /// Borrow all RGB bytes exclusively for in-place edits.
+    pub fn rgb_mut(&mut self) -> &mut [u8] {
+        // SAFETY: same layout as rgb(), with the only live mutable borrow.
+        unsafe {
+            slice::from_raw_parts_mut(ffi::tidal_pixels_data(self.ctx.as_ptr()), self.byte_len())
+        }
+    }
+
+    /// Borrow the image for drawing. Drop the canvas to access its RGB bytes.
+    pub fn canvas(&mut self) -> PixelCanvas<'_> {
+        PixelCanvas { image: self }
+    }
+
+    /// Draw into a terminal cell grid without copying or sending image bytes.
+    pub fn draw_to(&self, ui: &mut Tidal, area: Rect, options: ImageOptions) -> Result<()> {
+        ui.draw_rgb(area, self.rgb(), self.width(), self.height(), options)
+    }
+
+    /// Encode at the cursor, with placement in cells and a unique nonzero ID.
+    /// Send only to a known Kitty Graphics terminal. Use `.to_vec()` to keep
+    /// the bytes while painting another frame.
+    ///
+    /// ```compile_fail
+    /// let mut image = tidal_kit::PixelSurface::new(1, 1).unwrap();
+    /// let frame = image.kitty(1, 1, 1).unwrap();
+    /// image.remove_kitty(1).unwrap();
+    /// println!("{frame:?}");
+    /// ```
+    pub fn kitty(&mut self, id: u32, cols: u32, rows: u32) -> Result<&[u8]> {
+        // SAFETY: exclusive live handle. The encoder validates the placement.
+        let len = unsafe { ffi::tidal_pixels_kitty(self.ctx.as_ptr(), id, cols, rows) };
+        self.output(len)
+    }
+
+    /// Encode deletion of the Kitty image with this nonzero ID.
+    pub fn remove_kitty(&mut self, id: u32) -> Result<&[u8]> {
+        // SAFETY: exclusive live handle. The encoder validates the ID.
+        let len = unsafe { ffi::tidal_pixels_remove_kitty(self.ctx.as_ptr(), id) };
+        self.output(len)
+    }
+
+    fn output(&mut self, len: u32) -> Result<&[u8]> {
+        if len == 0 {
+            return Err(Error::Pixels(PixelError::Kitty));
+        }
+        // SAFETY: called immediately after a successful encoding of len
+        // bytes. The exclusive borrow prevents the next encode or resize.
+        unsafe {
+            Ok(slice::from_raw_parts(
+                ffi::tidal_pixels_output(self.ctx.as_ptr()),
+                len as usize,
+            ))
+        }
+    }
+}
+
+/// Exclusive drawing access from [PixelSurface::canvas]. Coordinates are
+/// absolute, even within clips. Colors are `0xRRGGBB`, alpha runs from
+/// transparent (0) to opaque (255). Floats must be finite with magnitude at
+/// most 1,048,576. Dimensions, thicknesses and radii must be nonnegative.
+/// Drawing offscreen is valid.
+pub struct PixelCanvas<'a> {
+    image: &'a mut PixelSurface,
+}
+
+fn drawn(status: u32) -> Result<()> {
+    if status == 1 {
+        Ok(())
+    } else {
+        Err(Error::Pixels(PixelError::Draw))
+    }
+}
+
+impl PixelCanvas<'_> {
+    fn ctx(&mut self) -> *mut c_void {
+        self.image.ctx.as_ptr()
+    }
+
+    /// Intersect the active clip with the rectangle's square bounds (radius
+    /// ignored). Nest up to 32 levels. Restores the previous clip on return,
+    /// error or panic unwinding. Already drawn pixels remain.
+    pub fn with_clip<T>(
+        &mut self,
+        r: PixelRect,
+        paint: impl FnOnce(&mut PixelCanvas<'_>) -> Result<T>,
+    ) -> Result<T> {
+        struct Clip<'a>(&'a mut PixelSurface);
+        impl Drop for Clip<'_> {
+            fn drop(&mut self) {
+                // SAFETY: paired with one successful push. The owner stays
+                // borrowed here, even if the temporary canvas is moved.
+                unsafe {
+                    ffi::tidal_pixels_pop_clip(self.0.ctx.as_ptr());
+                }
+            }
+        }
+        // SAFETY: exclusive live handle. Only a successful push needs a pop.
+        if unsafe { ffi::tidal_pixels_push_clip(self.ctx(), r.x, r.y, r.w, r.h) } != 1 {
+            return Err(Error::Pixels(PixelError::Clip));
+        }
+        let guard = Clip(self.image);
+        paint(&mut guard.0.canvas())
+    }
+
+    /// Fill the current clip.
+    pub fn clear(&mut self, rgb: u32) -> Result<()> {
+        // SAFETY: exclusive live handle and scalar arguments.
+        drawn(unsafe { ffi::tidal_pixels_clear(self.ctx(), rgb) })
+    }
+
+    /// Blend a single pixel.
+    pub fn pixel(&mut self, x: i32, y: i32, rgb: u32, alpha: u8) -> Result<()> {
+        // SAFETY: exclusive live handle and scalar arguments.
+        drawn(unsafe { ffi::tidal_pixels_pixel(self.ctx(), x, y, rgb, alpha.into()) })
+    }
+
+    /// Fill a rectangle, optionally rounded.
+    pub fn rect(&mut self, r: PixelRect, rgb: u32, alpha: u8) -> Result<()> {
+        // SAFETY: exclusive live handle and scalar arguments.
+        drawn(unsafe {
+            ffi::tidal_pixels_rect(self.ctx(), r.x, r.y, r.w, r.h, r.radius, rgb, alpha.into())
+        })
+    }
+
+    /// Draw a rectangular outline.
+    pub fn border(&mut self, r: PixelRect, thickness: f32, rgb: u32, alpha: u8) -> Result<()> {
+        // SAFETY: exclusive live handle and scalar arguments.
+        drawn(unsafe {
+            ffi::tidal_pixels_border(
+                self.ctx(),
+                r.x,
+                r.y,
+                r.w,
+                r.h,
+                r.radius,
+                thickness,
+                rgb,
+                alpha.into(),
+            )
+        })
+    }
+
+    /// Fill a rectangle with a vertical color gradient.
+    pub fn gradient(&mut self, r: PixelRect, top: u32, bottom: u32, alpha: u8) -> Result<()> {
+        // SAFETY: exclusive live handle and scalar arguments.
+        drawn(unsafe {
+            ffi::tidal_pixels_gradient(
+                self.ctx(),
+                r.x,
+                r.y,
+                r.w,
+                r.h,
+                r.radius,
+                top,
+                bottom,
+                alpha.into(),
+            )
+        })
+    }
+
+    /// Draw a shadow with blur from 0 to 256 pixels.
+    pub fn shadow(&mut self, r: PixelRect, blur: f32, rgb: u32, alpha: u8) -> Result<()> {
+        // SAFETY: exclusive live handle and scalar arguments.
+        drawn(unsafe {
+            ffi::tidal_pixels_shadow(
+                self.ctx(),
+                r.x,
+                r.y,
+                r.w,
+                r.h,
+                r.radius,
+                blur,
+                rgb,
+                alpha.into(),
+            )
+        })
+    }
+
+    /// Blur and tint a region. Blur is 0..=256. May allocate up to one extra
+    /// surface of scratch space, retained for reuse.
+    pub fn glass(&mut self, r: PixelRect, blur: u32, tint: u32, alpha: u8) -> Result<()> {
+        // SAFETY: exclusive live handle and scalar arguments.
+        drawn(unsafe {
+            ffi::tidal_pixels_glass(
+                self.ctx(),
+                r.x,
+                r.y,
+                r.w,
+                r.h,
+                r.radius,
+                blur,
+                tint,
+                alpha.into(),
+            )
+        })
+    }
+
+    /// Draw a filled circle centered at (x, y).
+    pub fn circle(&mut self, x: f32, y: f32, radius: f32, rgb: u32, alpha: u8) -> Result<()> {
+        // SAFETY: exclusive live handle and scalar arguments.
+        drawn(unsafe { ffi::tidal_pixels_circle(self.ctx(), x, y, radius, rgb, alpha.into()) })
+    }
+
+    /// Draw a soft radial glow centered at (x, y).
+    pub fn glow(&mut self, x: f32, y: f32, radius: f32, rgb: u32, alpha: u8) -> Result<()> {
+        // SAFETY: exclusive live handle and scalar arguments.
+        drawn(unsafe { ffi::tidal_pixels_glow(self.ctx(), x, y, radius, rgb, alpha.into()) })
+    }
+
+    /// Draw a line between two pixel coordinates.
+    pub fn line(
+        &mut self,
+        from: (f32, f32),
+        to: (f32, f32),
+        thickness: f32,
+        rgb: u32,
+        alpha: u8,
+    ) -> Result<()> {
+        // SAFETY: exclusive live handle and scalar arguments.
+        drawn(unsafe {
+            ffi::tidal_pixels_line(
+                self.ctx(),
+                from.0,
+                from.1,
+                to.0,
+                to.1,
+                thickness,
+                rgb,
+                alpha.into(),
+            )
+        })
+    }
+
+    /// Scale packed RGB24 from a (width, height) source into the destination.
+    /// Source dimensions follow [PixelSurface::new].
+    pub fn composite(
+        &mut self,
+        rgb: &[u8],
+        size: (u32, u32),
+        dest: PixelRect,
+        alpha: u8,
+    ) -> Result<()> {
+        let len = data_len(rgb, size, 3)?;
+        // SAFETY: the exact-length slice cannot overlap the exclusively
+        // borrowed canvas and is read only during this call.
+        drawn(unsafe {
+            ffi::tidal_pixels_composite(
+                self.ctx(),
+                rgb.as_ptr(),
+                len,
+                size.0,
+                size.1,
+                dest.x,
+                dest.y,
+                dest.w,
+                dest.h,
+                dest.radius,
+                alpha.into(),
+            )
+        })
+    }
+
+    /// Paint an icon or shaped text using one coverage byte per source pixel.
+    /// Pass (width, height) and the destination (x, y) in pixels.
+    pub fn mask(
+        &mut self,
+        coverage: &[u8],
+        size: (u32, u32),
+        at: (i32, i32),
+        rgb: u32,
+        alpha: u8,
+    ) -> Result<()> {
+        let len = data_len(coverage, size, 1)?;
+        // SAFETY: the exact-length coverage slice is disjoint and live for the call.
+        drawn(unsafe {
+            ffi::tidal_pixels_mask(
+                self.ctx(),
+                coverage.as_ptr(),
+                len,
+                size.0,
+                size.1,
+                at.0,
+                at.1,
+                rgb,
+                alpha.into(),
+            )
+        })
+    }
+
+    /// Draw up to 4096 UTF-8 bytes at the top left (x, y) and return the
+    /// horizontal advance in pixels. See [PixelFont::measure].
+    pub fn text(
+        &mut self,
+        x: f32,
+        y: f32,
+        text: &str,
+        font: PixelFont,
+        rgb: u32,
+        alpha: u8,
+    ) -> Result<f32> {
+        let len = text_len(text)?;
+        // SAFETY: the UTF-8 slice is valid for len bytes and is not retained.
+        advance(unsafe {
+            ffi::tidal_pixels_text(
+                self.ctx(),
+                x,
+                y,
+                text.as_ptr(),
+                len,
+                font.size,
+                font.bold.into(),
+                font.tracking,
+                rgb,
+                alpha.into(),
+            )
+        })
+    }
+}

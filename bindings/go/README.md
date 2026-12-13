@@ -2,8 +2,9 @@
 
 Use [`tidal.Pick`](app.go) to add a searchable prompt to a CLI. For a full app, implement `tidal.App` and let `tidal.Run` handle the terminal. Go dependencies are limited to the standard library. The binding calls a native runtime through cgo.
 
-Use Go 1.20+, `CGO_ENABLED=1` and a C compiler for your target. Keep the Go package, `tidal.h` and native library from the same 2.0.0 SDK. Prebuilt packages cover Linux x86-64, a Linux ARM64 preview tested under QEMU and a macOS ARM64 cross-built preview. Neither the standalone Go package nor the full SDK ZIP requires Zig. From a source checkout, build the static archive at the root with Zig 0.14.1 and `zig build native-static -Doptimize=ReleaseSafe`.
+Use Go 1.20+, `CGO_ENABLED=1` and a C compiler for your target. Keep the Go package, headers and native libraries from the same 2.0.0 SDK. Prebuilt packages cover Linux x86-64, a Linux ARM64 preview tested under QEMU and a macOS ARM64 cross-built preview. Neither the standalone Go package nor the full SDK ZIP requires Zig. From a source checkout, build the static archive at the root with Zig 0.14.1 and `zig build native-static -Doptimize=ReleaseSafe`.
 
+- **Drawing an image?** [Preview RGB in cells or enable the pixel renderer](#draw-images-in-terminal-cells).
 - **Starting a project?** Use the [app generator](#start-an-app) with the full SDK or checkout.
 - **Adding a dependency?** Use a [local module](#add-tidal-to-an-existing-module) for the unpublished 2.0.0 candidate.
 - **Already have the Go package?** Check the [native files](#build-with-an-installed-or-copied-package) before building.
@@ -69,7 +70,7 @@ replace github.com/Aero123421/tidal-kit/bindings/go/v2 => ./third_party/tidal
 
 Import `"github.com/Aero123421/tidal-kit/bindings/go/v2"` as `tidal`. Keep the `/v2` suffix. For a first program, see `third_party/tidal/README.md`. Run `go test ./...` and `go build ./...` from your app root. For a single main package use `go run .`.
 
-Keep the dependency together, including `tidal.h`, `libtidal_static.a` and `link.go`. The generated `link.go` includes the archive digest. Upgrade the whole package together so Go sees the new build input. If you vendor dependencies, run `go mod vendor` after adding the import and after each upgrade. It copies all three files. Include `LICENSE` and `NOTICE` with your binary.
+Keep the dependency together, including `tidal.h`, `libtidal_static.a`, `tidal_pixels.h`, `libtidal_pixels_static.a` and `link.go`. The generated `link.go` includes archive digests. Upgrade the whole package together so Go sees the new build input. If you vendor dependencies, run `go mod vendor` after adding the import and after each upgrade. Include `LICENSE` and `NOTICE` with your binary. If you ship the pixel renderer, also include `LICENSE-Inter.txt` from the dependency or the full SDK’s `src/fonts/` directory.
 
 ## Build with an installed or copied package
 
@@ -103,6 +104,67 @@ go test -tags tidal_static ./...
 The snapshot renders an 80 × 12 grid without opening a terminal. Omit `--snapshot` to type a filter, use ↑/↓ and press Enter to print the original label. Esc cancels. For a pipeline, `./cmd/choose` reads lines from stdin and runs a prompt on `/dev/tty`. Check the error from `i, ok, err := tidal.PickWithOptions(labels, term)` first. Use the original zero-based index only when `ok` is true.
 
 The full SDK includes `docs/GO-COMPONENTS.md` for layout, lists and editing, `docs/TEST-SCREEN.md` for headless tests and `docs/INSTALL-NATIVE.md` for platform and linking details. From your own module, use `go doc github.com/Aero123421/tidal-kit/bindings/go/v2` to browse the installed API.
+
+## Draw images in terminal cells
+
+Use [Surface.DrawRGB](image.go) with the core library alone. Supply exactly three bytes per pixel (red, green, blue) in row order, without row padding. For example, this `Draw` method fills the available cells with a two-by-two image and overlays a label.
+
+```go
+func (m *model) Draw(s *tidal.Surface) error {
+    rgb := []byte{
+        12, 27, 55,  39, 94, 153,
+        32, 88, 99,  81, 221, 195,
+    }
+    if err := s.DrawRGB(s.Area(), rgb, 2, 2, tidal.ImageOptions{Fit: tidal.ImageStretch}); err != nil {
+        return err
+    }
+    _, err := s.Text(0, 0, "Palette", tidal.Style{FG: 0xffffff})
+    return err
+}
+```
+
+`DrawRGB` borrows the bytes until the call returns. Source axes are 1–8192 pixels, with a maximum of 16,777,216 pixels. The renderer clips the destination to the grid before fitting the image. The result participates in ordinary frame diffing.
+
+- `ImageOptions{}` preserves aspect ratio, pads with black and samples four quadrants per cell. Use `Background` for a different padding color. Set `Fit` to `ImageCover` for a centered crop or `ImageStretch` to fill without cropping.
+- Set `Mode` to `ImageHalf` for two vertical samples per cell, or `ImageMono` for ASCII luminance. Calling `s.SetMode(tidal.Mono)` before drawing forces the latter, including when `Run` selects monochrome for `NO_COLOR`.
+
+### Enable the optional RGB renderer
+
+Add the `tidal_pixels` build tag to use [PixelSurface](pixels.go). From the full SDK or checkout’s `bindings/go` directory, try the [simulated tide chart](cmd/pixels/main.go). The first two commands work without a terminal.
+
+```sh
+go run -tags tidal_static,tidal_pixels ./cmd/pixels --snapshot
+go run -tags tidal_static,tidal_pixels ./cmd/pixels --png tide.png
+go run -tags tidal_static,tidal_pixels ./cmd/pixels
+go test -tags tidal_static,tidal_pixels ./...
+```
+
+The snapshot is plain text. The PNG command creates a new file and refuses to overwrite an existing one. In the interactive app, use ← and → to change the selected hour and Esc to quit. Use `--kitty` only on a compatible terminal with space for 80 columns and 16 rows.
+
+For a standalone or generated Go dependency, use `go build -tags tidal_pixels ./...` in your app. It already links statically. For shared builds in a checkout, run `zig build native pixels -Doptimize=ReleaseSafe` at the root and make both shared libraries available at runtime. Use `-tags tidal_pixels` without `tidal_static`.
+
+Create one image and reuse it across frames. This helper loads a static PNG, flattens transparency against a dark background and draws the image into ordinary cells without copying the RGB data into Go memory.
+
+```go
+func preview(s *tidal.Surface, data []byte) error {
+    p, err := tidal.NewPixelSurface(1, 1)
+    if err != nil {
+        return err
+    }
+    defer p.Close()
+    if err := p.LoadPNG(data, tidal.PNGOptions{Background: 0x101321}); err != nil {
+        return err
+    }
+    return p.DrawTo(s, s.Area(), tidal.ImageOptions{Background: 0x101321})
+}
+```
+
+For repeated draws, keep `p` on your model, load only when the source changes, then close it when the app exits. Copies share one lifetime. A failed load or resize leaves the previous image intact. PNG input supports non-interlaced 8-bit images up to 16 MiB, 8192 × 8192 and 16,777,216 total source pixels. Set `AllowTall` for sources up to 32,768 rows. The decoder fits within `MaxWidth` and `MaxHeight` (default 1280 × 960) without enlarging. Use `errors.Is(err, tidal.PNGTooLarge)` to distinguish a size rejection.
+
+- **Drawing.** Pixel surfaces hold up to 8,388,608 pixels with axes of 1–8192. Use `PixelRect` for geometry, `Color` for 0xRRGGBB and alpha 0–255. `PixelFont.Measure` and `Text` share the same advance. For host-shaped text, pass an 8-bit coverage bitmap to `Mask`.
+- **Clipping.** Call `p.Clip(area, func() error { return p.Clear(0x101321) })`. Coordinates stay absolute. Clips intersect, nest up to 32 levels and unwind even on error or panic. Use one goroutine for the full callback. Finish clipping before resizing or loading a PNG.
+- **Transfer.** `RGB` returns an independent copy. `CopyRGB` reuses a caller buffer. `WriteRGB` replaces all pixels, bypassing the clip. `Composite` scales a packed RGB source into a rectangle.
+- **Kitty graphics.** `p.Kitty(id, cols, rows)` and `p.RemoveKitty(id)` return Go-owned command bytes without writing to a terminal. Reserve a unique nonzero image ID. Only send the bytes to a terminal known to support the protocol. Use `DrawTo` for normal TUI frames.
 
 ## Draw a clickable bar chart
 

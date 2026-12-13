@@ -1,0 +1,212 @@
+#![cfg(feature = "pixels")]
+
+use std::panic::{catch_unwind, AssertUnwindSafe};
+use tidal_kit::{
+    Error, ImageOptions, PixelCanvas, PixelError, PixelFont, PixelRect, PixelSurface, PngOptions,
+    Result, Tidal,
+};
+
+#[test]
+fn rgb_resize_and_cell_output() -> Result<()> {
+    for (w, h) in [(0, 1), (1, 8193), (4096, 2049), (u32::MAX, u32::MAX)] {
+        assert!(matches!(
+            PixelSurface::new(w, h),
+            Err(Error::Pixels(PixelError::InvalidSize))
+        ));
+    }
+    let mut image = PixelSurface::new(2, 2)?;
+    assert_eq!(image.rgb(), &[0; 12]);
+    image.rgb_mut()[..3].fill(255);
+    image.resize(2, 2)?;
+    assert_eq!(
+        image.resize(0, 0),
+        Err(Error::Pixels(PixelError::InvalidSize))
+    );
+    assert_eq!(&image.rgb()[..3], &[255; 3]);
+    let mut ui = Tidal::new(1, 1)?;
+    let area = ui.area();
+    image.draw_to(&mut ui, area, ImageOptions::default())?;
+    let frame = ui.render()?.to_vec();
+    assert!(!frame.is_empty());
+    ui.draw_rgb(area, image.rgb(), 2, 2, ImageOptions::default())?;
+    assert!(ui.render()?.is_empty());
+    image.resize(1, 3)?;
+    assert_eq!((image.width(), image.height()), (1, 3));
+    assert_eq!(image.rgb(), &[0; 9]);
+    Ok(())
+}
+
+#[test]
+fn clip_restored_after_nesting_failure_and_unwind() -> Result<()> {
+    let mut image = PixelSurface::new(3, 1)?;
+    let a = PixelRect::new(0., 0., 2., 1.);
+    let b = PixelRect::new(1., 0., 2., 1.);
+    image.canvas().with_clip(a, |c| {
+        c.clear(0xff0000)?;
+        c.with_clip(b, |nested| nested.clear(0x00ff00))
+    })?;
+    assert_eq!(image.rgb(), &[255, 0, 0, 0, 255, 0, 0, 0, 0]);
+
+    fn nested(c: &mut PixelCanvas<'_>, n: u32) -> Result<()> {
+        if n == 0 {
+            return Ok(());
+        }
+        c.with_clip(PixelRect::new(0., 0., 1., 1.), |next| nested(next, n - 1))
+    }
+    nested(&mut image.canvas(), 32)?;
+    assert_eq!(
+        nested(&mut image.canvas(), 33),
+        Err(Error::Pixels(PixelError::Clip))
+    );
+    assert!(catch_unwind(AssertUnwindSafe(|| {
+        let _: Result<()> = image.canvas().with_clip(a, |_| panic!("stop painting"));
+    }))
+    .is_err());
+    image.canvas().clear(0xffffff)?;
+    assert_eq!(image.rgb(), &[255; 9]);
+    image.resize(2, 2)?;
+    Ok(())
+}
+
+#[test]
+fn composite_mask_and_validation() -> Result<()> {
+    let mut image = PixelSurface::new(2, 1)?;
+    let dest = PixelRect::new(0., 0., 2., 1.);
+    image.canvas().composite(&[10, 20, 30], (1, 1), dest, 255)?;
+    assert_eq!(image.rgb(), &[10, 20, 30, 10, 20, 30]);
+    let mut c = image.canvas();
+    c.clear(0)?;
+    c.mask(&[12, 255, 128], (3, 1), (-1, 0), 0xffffff, 255)?;
+    assert_eq!(
+        c.mask(&[], (1, 1), (0, 0), 0, 255),
+        Err(Error::Pixels(PixelError::InvalidData))
+    );
+    assert_eq!(
+        c.composite(&[0; 4], (1, 1), dest, 255),
+        Err(Error::Pixels(PixelError::InvalidData))
+    );
+    assert_eq!(
+        c.composite(&[], (u32::MAX, 1), dest, 255),
+        Err(Error::Pixels(PixelError::InvalidSize))
+    );
+    assert_eq!(image.rgb(), &[255, 255, 255, 128, 128, 128]);
+    Ok(())
+}
+
+#[test]
+fn shapes_colors_and_font_advance() -> Result<()> {
+    let mut image = PixelSurface::new(100, 40)?;
+    let mut c = image.canvas();
+    let card = PixelRect::new(4., 4., 92., 32.).rounded(6.);
+    c.pixel(-1, 2, 0xff00ff, 255)?;
+    c.gradient(card, 0x203040, 0x112233, 255)?;
+    c.shadow(card, 2., 0, 128)?;
+    c.glow(25., 10., 8., 0xff0000, 128)?;
+    c.glass(card, 3, 0xffffff, 20)?;
+    c.border(card, 1., 0xffffff, 200)?;
+    c.rect(PixelRect::new(10., 10., 20., 20.), 0, 200)?;
+    c.circle(20., 20., 8., 0x00ff00, 255)?;
+    c.line((20., 20.), (80., 20.), 2., 0x22ccff, 255)?;
+    let font = PixelFont {
+        size: 18.,
+        bold: true,
+        tracking: 0.5,
+    };
+    let advance = c.text(30., 10., "Café", font, 0xffffff, 255)?;
+    assert!(advance > 0.);
+    assert_eq!(font.measure("Café")?, advance);
+    assert_eq!(
+        PixelFont::new(0.).measure("abc"),
+        Err(Error::Pixels(PixelError::Text))
+    );
+    assert_eq!(
+        font.measure(&"é".repeat(2049)),
+        Err(Error::Pixels(PixelError::Text))
+    );
+    for result in [
+        c.clear(0x1000000),
+        c.glass(card, 257, 0, 0),
+        c.circle(f32::NAN, 0., 0., 0, 0),
+    ] {
+        assert_eq!(result, Err(Error::Pixels(PixelError::Draw)));
+    }
+    assert!(image.rgb().iter().any(|&v| v > 0));
+    Ok(())
+}
+
+#[test]
+fn kitty_encodes_exact_bytes_without_implicit_io() -> Result<()> {
+    let mut image = PixelSurface::new(1, 1)?;
+    image.rgb_mut().copy_from_slice(&[1, 2, 3]);
+    assert_eq!(
+        image.kitty(42, 2, 1)?,
+        b"\x1b_Ga=T,f=24,s=1,v=1,i=42,c=2,r=1,C=1,q=2,m=0;AQID\x1b\\"
+    );
+    assert_eq!(image.remove_kitty(42)?, b"\x1b_Ga=d,d=I,i=42,q=2;\x1b\\");
+    assert_eq!(image.kitty(0, 1, 1), Err(Error::Pixels(PixelError::Kitty)));
+    assert_eq!(image.kitty(1, 0, 1), Err(Error::Pixels(PixelError::Kitty)));
+    assert_eq!(image.remove_kitty(0), Err(Error::Pixels(PixelError::Kitty)));
+    Ok(())
+}
+
+// A 2 × 1 RGBA PNG with one red pixel and one transparent pixel.
+const PNG: &[u8] = &[
+    137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 2, 0, 0, 0, 1, 8, 6, 0,
+    0, 0, 244, 34, 127, 138, 0, 0, 0, 15, 73, 68, 65, 84, 120, 156, 99, 248, 207, 192, 0, 68, 12,
+    12, 0, 12, 252, 1, 255, 92, 253, 20, 149, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130,
+];
+// Checksummed chunk prefixes for early decoder rejection.
+const TALL: &[u8] = &[
+    137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 2, 0, 0, 32, 1, 8, 6, 0,
+    0, 0, 59, 159, 70, 22,
+];
+const DEPTH_16: &[u8] = &[
+    137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 2, 0, 0, 0, 1, 16, 6, 0,
+    0, 0, 164, 178, 163, 201,
+];
+const ANIMATED: &[u8] = &[
+    137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 2, 0, 0, 0, 1, 8, 6, 0,
+    0, 0, 244, 34, 127, 138, 0, 0, 0, 8, 97, 99, 84, 76, 0, 0, 0, 2, 0, 0, 0, 0, 243, 141, 147,
+    112,
+];
+
+#[test]
+fn png_preserves_image_on_error_and_replaces_on_success() -> Result<()> {
+    let mut image = PixelSurface::from_png(PNG, PngOptions::default())?;
+    assert_eq!(image.rgb(), &[255, 0, 0, 255, 255, 255]);
+    let options = PngOptions {
+        background: 0x001122,
+        ..Default::default()
+    };
+    for (bytes, opts, reason) in [
+        (&[][..], options, PixelError::PngInvalid),
+        (
+            PNG,
+            PngOptions {
+                max_width: 0,
+                ..options
+            },
+            PixelError::PngInvalidOptions,
+        ),
+        (TALL, options, PixelError::PngTooLarge),
+        // With allow_tall the decoder reads past the header and sees truncation.
+        (
+            TALL,
+            PngOptions {
+                allow_tall: true,
+                ..options
+            },
+            PixelError::PngInvalid,
+        ),
+        (DEPTH_16, options, PixelError::PngUnsupported),
+        (ANIMATED, options, PixelError::PngAnimated),
+    ] {
+        assert_eq!(image.load_png(bytes, opts), Err(Error::Pixels(reason)));
+        assert_eq!(image.rgb(), &[255, 0, 0, 255, 255, 255]);
+    }
+    image.resize(4, 4)?;
+    image.load_png(PNG, options)?;
+    assert_eq!((image.width(), image.height()), (2, 1));
+    assert_eq!(image.rgb(), &[255, 0, 0, 0, 17, 34]);
+    Ok(())
+}

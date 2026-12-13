@@ -1,6 +1,7 @@
 //! A safe, std-only binding to Tidal Kit's Zig drawing and input engines.
 //!
 //! Use [run] with an [App] for terminal I/O, or manage a [Tidal] screen yourself.
+//! Enable the `pixels` feature for RGB24 drawing, PNG loading and Kitty encoding.
 //! Coordinates start at zero. Colors use the low 24 bits, in RGB order.
 //!
 //! ```
@@ -20,6 +21,10 @@ mod diff;
 mod ffi;
 mod input;
 mod palette;
+#[cfg(feature = "pixels")]
+mod pixel_ffi;
+#[cfg(feature = "pixels")]
+mod pixels;
 mod testing;
 mod virtual_list;
 mod widgets;
@@ -29,6 +34,8 @@ pub use app::{
 pub use diff::{DiffInfo, DiffView};
 pub use input::{Button, Event, Key, Modifiers, MouseKind, Parser};
 pub use palette::{Command, CommandPalette, CommandResult};
+#[cfg(feature = "pixels")]
+pub use pixels::{PixelCanvas, PixelError, PixelFont, PixelRect, PixelSurface, PngOptions};
 use std::{
     ffi::c_void,
     fmt,
@@ -54,6 +61,7 @@ pub const MAX_RECORDS: usize = 16384;
 pub enum Error {
     WrongAbi,
     InvalidSize,
+    InvalidImage,
     Allocation,
     TextTooLong,
     BatchFull,
@@ -72,12 +80,17 @@ pub enum Error {
     InvalidLayout,
     InvalidBars,
     TextArea,
+    #[cfg(feature = "pixels")]
+    Pixels(PixelError),
 }
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
+            #[cfg(feature = "pixels")]
+            Self::Pixels(err) => return err.fmt(f),
             Self::WrongAbi => "expected Tidal ABI 1",
             Self::InvalidSize => "expected axes of 1..8192 and at most 1,048,576 cells",
+            Self::InvalidImage => "invalid RGB24 image dimensions or byte count",
             Self::Allocation => "Tidal allocation failed",
             Self::TextTooLong => "text exceeds the 1 MiB UTF-8 limit",
             Self::BatchFull => "batch exceeds 16,384 records",
@@ -173,6 +186,41 @@ pub enum Mode {
     Rgb = 0,
     Indexed = 1,
     Mono = 2,
+}
+
+/// Scaling inside a cell rectangle after clipping it to the screen.
+#[repr(u32)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ImageFit {
+    /// Preserve aspect ratio, centering the whole image on the background.
+    #[default]
+    Contain = 0,
+    /// Fill the rectangle without preserving aspect ratio.
+    Stretch = 1,
+    /// Preserve aspect ratio and crop the image to fill the rectangle.
+    Cover = 2,
+}
+
+/// Cell representation used by [Tidal::draw_rgb].
+#[repr(u32)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ImageMode {
+    /// Area-filter the image into four regions per cell.
+    #[default]
+    Quadrants = 0,
+    /// Sample two colors per cell with an upper half block.
+    Half = 1,
+    /// Use a brightness ramp of ASCII characters.
+    Mono = 2,
+}
+
+/// Options for [Tidal::draw_rgb]. Defaults to centered quadrants on black.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ImageOptions {
+    pub fit: ImageFit,
+    pub mode: ImageMode,
+    /// RGB color used for letterboxing.
+    pub background: u32,
 }
 
 fn check_size(w: u32, h: u32) -> Result<()> {
@@ -281,6 +329,54 @@ impl Tidal {
         // SAFETY: only scalar values and the exclusively held handle are passed.
         unsafe { ffi::tidal_clear(self.ctx.as_ptr(), bg) }
     }
+    /// Place tightly packed RGB24 bytes into the cell grid without terminal I/O.
+    ///
+    /// Supply exactly `3 * width * height` bytes in row order. Each source axis
+    /// must be 1..=8192, with at most 16,777,216 pixels. The destination is
+    /// clipped before fitting. A monochrome screen always uses the brightness
+    /// ramp. Draw labels afterwards and call [Self::render] as usual.
+    ///
+    /// ```
+    /// use tidal_kit::{ImageOptions, Tidal};
+    /// let mut ui = Tidal::new(12, 3)?;
+    /// ui.draw_rgb(ui.area(), &[255, 0, 0, 0, 0, 255], 2, 1, ImageOptions::default())?;
+    /// assert!(!ui.render()?.is_empty());
+    /// # Ok::<(), tidal_kit::Error>(())
+    /// ```
+    pub fn draw_rgb(
+        &mut self,
+        area: Rect,
+        rgb: &[u8],
+        width: u32,
+        height: u32,
+        options: ImageOptions,
+    ) -> Result<()> {
+        let len = u32::try_from(rgb.len()).map_err(|_| Error::InvalidImage)?;
+        // SAFETY: rgb remains readable for exactly len bytes. The native call
+        // validates dimensions and length before sampling and retains no pointer.
+        let ok = unsafe {
+            ffi::tidal_draw_rgb(
+                self.ctx.as_ptr(),
+                area.x,
+                area.y,
+                area.w,
+                area.h,
+                rgb.as_ptr(),
+                len,
+                width,
+                height,
+                options.fit as u32,
+                options.mode as u32,
+                options.background,
+            )
+        };
+        if ok == 1 {
+            Ok(())
+        } else {
+            Err(Error::InvalidImage)
+        }
+    }
+
     pub fn fill(&mut self, r: Rect, ch: char, s: Style) {
         // SAFETY: char is a valid scalar, and clipping is performed in Zig.
         unsafe {

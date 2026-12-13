@@ -1,0 +1,300 @@
+//go:build tidal_pixels && cgo && (linux || darwin)
+
+package tidal
+
+import (
+	"bytes"
+	"errors"
+	"image"
+	"image/color"
+	"image/png"
+	"math"
+	"strings"
+	"sync"
+	"testing"
+)
+
+func pixels(t *testing.T, w, h int) *PixelSurface {
+	t.Helper()
+	p, err := NewPixelSurface(w, h)
+	check(t, err)
+	t.Cleanup(func() { _ = p.Close() })
+	return p
+}
+
+func assertRGB(t *testing.T, p *PixelSurface, w, h int, want []byte) {
+	t.Helper()
+	if x, y := p.Size(); x != w || y != h {
+		t.Fatalf("size = %dx%d, want %dx%d", x, y, w, h)
+	}
+	got, err := p.RGB()
+	check(t, err)
+	if !bytes.Equal(got, want) {
+		t.Fatalf("RGB = %x, want %x", got, want)
+	}
+}
+
+func TestPixelSurfaceStorage(t *testing.T) {
+	for _, size := range [][2]int{{0, 1}, {1, -2}, {8193, 1}, {4096, 2049}, {math.MaxInt, math.MaxInt}} {
+		if _, err := NewPixelSurface(size[0], size[1]); err != ErrSize {
+			t.Fatalf("%v: %v", size, err)
+		}
+	}
+	p := pixels(t, 2, 1)
+	alias := *p
+	assertRGB(t, p, 2, 1, make([]byte, 6))
+	src := []byte{1, 2, 3, 4, 5, 6}
+	check(t, p.WriteRGB(src))
+	src[0] = 0
+	snap, err := alias.RGB()
+	check(t, err)
+	snap[1] = 0
+	dst := make([]byte, 6)
+	check(t, p.CopyRGB(dst))
+	if p.WriteRGB(src[:5]) != ErrRange || p.CopyRGB(make([]byte, 7)) != ErrRange || p.Resize(1, 8193) != ErrSize {
+		t.Fatal("invalid size accepted")
+	}
+	check(t, alias.Resize(2, 1))
+	want := []byte{1, 2, 3, 4, 5, 6}
+	assertRGB(t, p, 2, 1, want)
+	check(t, alias.Resize(1, 2))
+	assertRGB(t, p, 1, 2, make([]byte, 6))
+	check(t, alias.Close())
+	for _, closed := range []*PixelSurface{p, &alias, {}, nil} {
+		check(t, closed.Close())
+		if w, h := closed.Size(); w != 0 || h != 0 {
+			t.Fatal(w, h)
+		}
+		if _, err := closed.RGB(); err != ErrClosed || closed.Clear(0) != ErrClosed {
+			t.Fatal("use after close")
+		}
+	}
+	if !bytes.Equal(dst, want) || !bytes.Equal(snap, []byte{1, 0, 3, 4, 5, 6}) {
+		t.Fatal("snapshot has native lifetime")
+	}
+}
+
+func TestPixelClip(t *testing.T) {
+	p := pixels(t, 3, 1)
+	stop := errors.New("stop")
+	err := p.Clip(PixelRect{0, 0, 2, 1}, func() error {
+		if p.Resize(3, 1) != ErrRange || p.LoadPNG(nil, PNGOptions{}) != PNGInvalidOptions {
+			t.Fatal("replacement inside clip")
+		}
+		check(t, p.Clear(0xff0000))
+		return p.Clip(PixelRect{1, 0, 2, 1}, func() error {
+			check(t, p.Clear(0x0000ff))
+			return stop
+		})
+	})
+	if err != stop {
+		t.Fatal(err)
+	}
+	assertRGB(t, p, 3, 1, []byte{255, 0, 0, 0, 0, 255, 0, 0, 0})
+	func() {
+		defer func() {
+			if recover() != stop {
+				t.Fatal("lost panic")
+			}
+		}()
+		_ = p.Clip(PixelRect{}, func() error { panic(stop) })
+	}()
+	var nested func() error
+	depth := 0
+	nested = func() error {
+		depth++
+		if depth > 33 {
+			t.Fatal("clip limit missing")
+		}
+		return p.Clip(PixelRect{}, nested)
+	}
+	if err := nested(); err != ErrRange || depth != 33 {
+		t.Fatal(err, depth)
+	}
+	check(t, p.Clear(0x010203))
+	assertRGB(t, p, 3, 1, bytes.Repeat([]byte{1, 2, 3}, 3))
+	check(t, p.Resize(1, 1))
+	if err := p.Clip(PixelRect{}, p.Close); err != ErrClosed {
+		t.Fatal(err)
+	}
+}
+
+func TestPixelDrawing(t *testing.T) {
+	p := pixels(t, 2, 2)
+	r := PixelRect{0, 0, 2, 2}
+	check(t, p.Gradient(r, 0, 0x010203, 0x040506, 255))
+	check(t, p.Pixel(-1, 0, 1, 255))
+	check(t, p.Pixel(1, 0, 0x070809, 255))
+	assertRGB(t, p, 2, 2, []byte{1, 2, 3, 7, 8, 9, 4, 5, 6, 4, 5, 6})
+	check(t, p.Composite([]byte{9, 8, 7}, 1, 1, r, 0, 255))
+	assertRGB(t, p, 2, 2, bytes.Repeat([]byte{9, 8, 7}, 4))
+	check(t, p.Clear(0))
+	check(t, p.Mask([]byte{0, 0, 0, 0, 255, 128}, 3, 2, -1, -1, 0xffffff, 255))
+	assertRGB(t, p, 2, 2, []byte{255, 255, 255, 128, 128, 128, 0, 0, 0, 0, 0, 0})
+
+	check(t, p.Resize(20, 20))
+	r = PixelRect{5, 5, 10, 10}
+	for name, draw := range map[string]func() error{
+		"rect":   func() error { return p.Rect(r, 1, 0xff, 255) },
+		"border": func() error { return p.Border(r, 2, 1, 0xff, 255) },
+		"shadow": func() error { return p.Shadow(r, 2, 4, 0xff, 180) },
+		"glass":  func() error { return p.Glass(r, 2, 3, 0xff, 128) },
+		"circle": func() error { return p.Circle(10, 10, 5, 0xff, 255) },
+		"glow":   func() error { return p.Glow(10, 10, 5, 0xff, 255) },
+		"line":   func() error { return p.Line(0, 0, 19, 19, 1, 0xff, 255) },
+	} {
+		check(t, p.Clear(0))
+		check(t, draw())
+		buf, err := p.RGB()
+		check(t, err)
+		if bytes.Count(buf, []byte{0}) == len(buf) {
+			t.Errorf("%s produced no pixels", name)
+		}
+	}
+}
+
+func TestPixelDrawingBounds(t *testing.T) {
+	p := pixels(t, 1, 1)
+	r := PixelRect{0, 0, 1, 1}
+	for name, err := range map[string]error{
+		"color":      p.Clear(1 << 24),
+		"radius":     p.Rect(r, -1, 0, 1),
+		"thickness":  p.Border(r, 0, -1, 0, 1),
+		"blur":       p.Glass(r, 0, 257, 0, 1),
+		"shadow":     p.Shadow(r, 0, 257, 0, 1),
+		"NaN":        p.Circle(float32(math.NaN()), 0, 1, 1, 255),
+		"infinity":   p.Line(0, 0, float32(math.Inf(1)), 0, 1, 1, 255),
+		"coordinate": p.Glow(1048577, 0, 0, 0, 0),
+		"bitmap":     p.Composite(nil, 1, 1, r, 0, 255),
+		"mask":       p.Mask([]byte{1}, math.MaxInt, 1, 0, 0, 0, 255),
+		"offset":     p.Mask([]byte{1}, 1, 1, math.MaxInt, 0, 0, 255),
+		"clip":       p.Clip(r, nil),
+	} {
+		if err != ErrRange {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	assertRGB(t, p, 1, 1, []byte{0, 0, 0})
+}
+
+func TestPixelText(t *testing.T) {
+	p := pixels(t, 80, 32)
+	font := PixelFont{Size: 18, Bold: true, Tracking: 0.5}
+	want, err := font.Measure("Sea")
+	check(t, err)
+	got, err := p.Text(0, 0, "Sea", font, 0xffffff, 230)
+	check(t, err)
+	if got <= 0 || got != want {
+		t.Fatalf("advance %v, measured %v", got, want)
+	}
+	for _, bad := range []string{"\xff", strings.Repeat("a", 4097)} {
+		if _, err := font.Measure(bad); err != ErrRange {
+			t.Fatal(err)
+		}
+		if _, err := p.Text(0, 0, bad, font, 0, 255); err != ErrRange {
+			t.Fatal(err)
+		}
+	}
+	if n, err := font.Measure(""); n != 0 || err != nil {
+		t.Fatal(n, err)
+	}
+	if _, err := (PixelFont{Size: 12, Tracking: 65}).Measure("a"); err != ErrRange {
+		t.Fatal(err)
+	}
+}
+
+func TestPixelLoadPNG(t *testing.T) {
+	p := pixels(t, 1, 1)
+	var buf bytes.Buffer
+	src := image.NewNRGBA(image.Rect(0, 0, 2, 1))
+	src.SetNRGBA(0, 0, color.NRGBA{R: 255, A: 255})
+	check(t, png.Encode(&buf, src))
+	check(t, p.LoadPNG(buf.Bytes(), PNGOptions{Background: 0x112233}))
+	want := []byte{255, 0, 0, 17, 34, 51}
+	assertRGB(t, p, 2, 1, want)
+	buf.Reset()
+	check(t, png.Encode(&buf, image.NewGray(image.Rect(0, 0, 1, 8193))))
+	if err := p.LoadPNG(buf.Bytes(), PNGOptions{}); !errors.Is(err, PNGTooLarge) {
+		t.Fatal(err)
+	}
+	if err := p.LoadPNG(buf.Bytes(), PNGOptions{MaxWidth: -1}); err != PNGInvalidOptions {
+		t.Fatal(err)
+	}
+	if err := p.LoadPNG([]byte("bad"), PNGOptions{}); err != PNGInvalid {
+		t.Fatal(err)
+	}
+	assertRGB(t, p, 2, 1, want)
+	check(t, p.LoadPNG(buf.Bytes(), PNGOptions{AllowTall: true, MaxHeight: 10}))
+	assertRGB(t, p, 1, 10, make([]byte, 30))
+	buf.Reset()
+	check(t, png.Encode(&buf, image.NewGray16(image.Rect(0, 0, 1, 1))))
+	if err := p.LoadPNG(buf.Bytes(), PNGOptions{}); err != PNGUnsupported {
+		t.Fatal(err)
+	}
+}
+
+func TestPixelKitty(t *testing.T) {
+	p := pixels(t, 1, 1)
+	check(t, p.Clear(0x010203))
+	out, err := p.Kitty(7, 2, 3)
+	check(t, err)
+	del, err := p.RemoveKitty(7)
+	check(t, err)
+	if _, err := p.Kitty(0, 1, 1); err != ErrRange {
+		t.Fatal(err)
+	}
+	if _, err := p.Kitty(1, 8192, 8192); err != ErrRange {
+		t.Fatal(err)
+	}
+	if _, err := p.RemoveKitty(0); err != ErrRange {
+		t.Fatal(err)
+	}
+	check(t, p.Close())
+	if string(out) != "\x1b_Ga=T,f=24,s=1,v=1,i=7,c=2,r=3,C=1,q=2,m=0;AQID\x1b\\" ||
+		string(del) != "\x1b_Ga=d,d=I,i=7,q=2;\x1b\\" {
+		t.Fatalf("%q %q", out, del)
+	}
+}
+
+func TestPixelConcurrentAliases(t *testing.T) {
+	p := pixels(t, 2, 1)
+	var wg sync.WaitGroup
+	for i := 0; i < 4; i++ {
+		wg.Add(1)
+		go func(alias PixelSurface) {
+			defer wg.Done()
+			for j := 0; j < 100; j++ {
+				if err := alias.Resize(1+j%2, 1); err != nil && err != ErrClosed {
+					t.Error(err)
+				}
+				if _, err := alias.RGB(); err != nil && err != ErrClosed {
+					t.Error(err)
+				}
+			}
+			_ = alias.Close()
+		}(*p)
+	}
+	wg.Wait()
+}
+
+func TestPixelDrawTo(t *testing.T) {
+	p := pixels(t, 2, 2)
+	check(t, p.Pixel(0, 0, 0xff00ff, 255))
+	src, err := p.RGB()
+	check(t, err)
+	a, b := surface(t), surface(t)
+	for _, opts := range []ImageOptions{{}, {Fit: ImageStretch, Mode: ImageHalf}, {Fit: ImageCover, Mode: ImageMono}} {
+		check(t, p.DrawTo(a, a.Area(), opts))
+		check(t, b.DrawRGB(b.Area(), src, 2, 2, opts))
+		if !bytes.Equal(frame(t, a), frame(t, b)) {
+			t.Fatalf("bridge mismatch for %+v", opts)
+		}
+	}
+	if p.DrawTo(nil, b.Area(), ImageOptions{}) != ErrClosed {
+		t.Fatal("nil destination")
+	}
+	check(t, p.Close())
+	if p.DrawTo(a, a.Area(), ImageOptions{}) != ErrClosed {
+		t.Fatal("closed source")
+	}
+}

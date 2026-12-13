@@ -1,0 +1,154 @@
+//! Private native declarations for include/tidal_pixels.h (ABI 1).
+//! Rust passes slices directly and uses the detailed PNG status entry point.
+use std::ffi::c_void;
+
+type Context = *mut c_void;
+
+extern "C" {
+    pub fn tidal_pixels_version() -> u32;
+    pub fn tidal_pixels_create(w: u32, h: u32) -> Context;
+    pub fn tidal_pixels_resize(ctx: Context, w: u32, h: u32) -> u32;
+    pub fn tidal_pixels_load_png_status(
+        ctx: Context,
+        data: *const u8,
+        n: u32,
+        max_width: u32,
+        max_height: u32,
+        background: u32,
+        flags: u32,
+    ) -> u32;
+    pub fn tidal_pixels_destroy(ctx: Context);
+    pub fn tidal_pixels_width(ctx: Context) -> u32;
+    pub fn tidal_pixels_height(ctx: Context) -> u32;
+    pub fn tidal_pixels_data(ctx: Context) -> *mut u8;
+    pub fn tidal_pixels_push_clip(ctx: Context, x: f32, y: f32, w: f32, h: f32) -> u32;
+    pub fn tidal_pixels_pop_clip(ctx: Context) -> u32;
+    pub fn tidal_pixels_clear(ctx: Context, rgb: u32) -> u32;
+    pub fn tidal_pixels_pixel(ctx: Context, x: i32, y: i32, rgb: u32, alpha: u32) -> u32;
+    pub fn tidal_pixels_rect(
+        ctx: Context,
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        radius: f32,
+        rgb: u32,
+        alpha: u32,
+    ) -> u32;
+    pub fn tidal_pixels_border(
+        ctx: Context,
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        radius: f32,
+        thickness: f32,
+        rgb: u32,
+        alpha: u32,
+    ) -> u32;
+    pub fn tidal_pixels_gradient(
+        ctx: Context,
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        radius: f32,
+        top: u32,
+        bottom: u32,
+        alpha: u32,
+    ) -> u32;
+    pub fn tidal_pixels_shadow(
+        ctx: Context,
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        radius: f32,
+        blur: f32,
+        rgb: u32,
+        alpha: u32,
+    ) -> u32;
+    pub fn tidal_pixels_glass(
+        ctx: Context,
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        radius: f32,
+        blur: u32,
+        tint: u32,
+        alpha: u32,
+    ) -> u32;
+    pub fn tidal_pixels_circle(
+        ctx: Context,
+        cx: f32,
+        cy: f32,
+        radius: f32,
+        rgb: u32,
+        alpha: u32,
+    ) -> u32;
+    pub fn tidal_pixels_glow(
+        ctx: Context,
+        cx: f32,
+        cy: f32,
+        radius: f32,
+        rgb: u32,
+        alpha: u32,
+    ) -> u32;
+    pub fn tidal_pixels_line(
+        ctx: Context,
+        x0: f32,
+        y0: f32,
+        x1: f32,
+        y1: f32,
+        thickness: f32,
+        rgb: u32,
+        alpha: u32,
+    ) -> u32;
+    pub fn tidal_pixels_composite(
+        ctx: Context,
+        data: *const u8,
+        len: u32,
+        src_w: u32,
+        src_h: u32,
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        radius: f32,
+        alpha: u32,
+    ) -> u32;
+    pub fn tidal_pixels_mask(
+        ctx: Context,
+        data: *const u8,
+        len: u32,
+        w: u32,
+        h: u32,
+        x: i32,
+        y: i32,
+        rgb: u32,
+        alpha: u32,
+    ) -> u32;
+    pub fn tidal_pixels_measure(
+        value: *const u8,
+        len: u32,
+        size: f32,
+        bold: u32,
+        tracking: f32,
+    ) -> f32;
+    pub fn tidal_pixels_text(
+        ctx: Context,
+        x: f32,
+        y: f32,
+        value: *const u8,
+        len: u32,
+        size: f32,
+        bold: u32,
+        tracking: f32,
+        rgb: u32,
+        alpha: u32,
+    ) -> f32;
+    pub fn tidal_pixels_kitty(ctx: Context, id: u32, cols: u32, rows: u32) -> u32;
+    pub fn tidal_pixels_remove_kitty(ctx: Context, id: u32) -> u32;
+    pub fn tidal_pixels_output(ctx: Context) -> *const u8;
+}

@@ -15,24 +15,35 @@ fn main() {
     };
     let manifest = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").unwrap());
     let marker = manifest.join("tidal-target.txt");
-    // A generated dependency contains exactly one static library. Only
+    // A generated dependency contains archives for a single target. Only
     // full SDK users need to select a link mode in their Cargo manifest.
     let is_bundled = marker.is_file();
-    let (kind, name, file) = if is_bundled || env::var_os("CARGO_FEATURE_STATIC").is_some() {
+    let (kind, core, pixels) = if is_bundled || env::var_os("CARGO_FEATURE_STATIC").is_some() {
         assert!(
             !target.contains("windows"),
             "The static feature requires a Unix archive. On Windows, use tidal.lib and tidal.dll."
         );
-        ("static", "tidal_static", "libtidal_static.a")
+        (
+            "static",
+            ("tidal_static", "libtidal_static.a"),
+            ("tidal_pixels_static", "libtidal_pixels_static.a"),
+        )
     } else {
-        let file = match env::var("CARGO_CFG_TARGET_OS").unwrap().as_str() {
-            "macos" => "libtidal.dylib",
-            "windows" => "tidal.lib",
-            _ => "libtidal.so",
+        let (core, pixels) = match env::var("CARGO_CFG_TARGET_OS").unwrap().as_str() {
+            "macos" => ("libtidal.dylib", "libtidal_pixels.dylib"),
+            "windows" => ("tidal.lib", "tidal_pixels.lib"),
+            _ => ("libtidal.so", "libtidal_pixels.so"),
         };
-        ("dylib", "tidal", file)
+        ("dylib", ("tidal", core), ("tidal_pixels", pixels))
     };
 
+    let mut libraries = vec![core];
+    if env::var_os("CARGO_FEATURE_PIXELS").is_some() {
+        libraries.push(pixels);
+    }
+    // Keep both libraries in one matching SDK directory.
+    let complete =
+        |dir: &std::path::Path| libraries.iter().all(|(_, file)| dir.join(file).is_file());
     let path = match env::var_os("TIDAL_LIB_DIR") {
         Some(p) => PathBuf::from(p),
         None if is_bundled => {
@@ -51,25 +62,27 @@ fn main() {
             manifest
         }
         // Standalone archives with no target metadata can be used natively.
-        None if native && kind == "static" && manifest.join(file).is_file() => manifest,
+        None if native && kind == "static" && complete(&manifest) => manifest,
         None => {
             let root = manifest.join("../..");
             let built = root.join("zig-out/lib");
             // zig-out isn't target-specific. A cross build must never silently
             // pick the host library ahead of a matching distribution.
             match platform {
-                _ if native && built.join(file).is_file() => built,
+                _ if native && complete(&built) => built,
                 Some(dir) => root.join("dist").join(dir).join("lib"),
                 None if native => built,
                 None => panic!("No bundled Tidal library for {target}. Set TIDAL_LIB_DIR to the matching library directory."),
             }
         }
     };
-    assert!(
-        path.join(file).is_file(),
-        "Missing {} for {target}. Set TIDAL_LIB_DIR to the matching SDK lib directory.",
-        path.join(file).display()
-    );
+    for (_, file) in &libraries {
+        assert!(
+            path.join(file).is_file(),
+            "Missing {} for {target}. Set TIDAL_LIB_DIR to the matching SDK lib directory.",
+            path.join(file).display()
+        );
+    }
     let lib = path
         .canonicalize()
         .expect("Cannot resolve the libtidal directory");
@@ -78,7 +91,9 @@ fn main() {
         !dir.contains(['\n', '\r']),
         "Unsupported newline in native path"
     );
-    println!("cargo:rerun-if-changed={dir}/{file}");
     println!("cargo:rustc-link-search=native={dir}");
-    println!("cargo:rustc-link-lib={kind}={name}");
+    for (name, file) in libraries {
+        println!("cargo:rerun-if-changed={dir}/{file}");
+        println!("cargo:rustc-link-lib={kind}={name}");
+    }
 }

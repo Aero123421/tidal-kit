@@ -102,6 +102,53 @@ The generator prefers the host archive under `dist` and falls back to `zig-out`.
 
 For shared linking, use the full SDK binding without the `static` feature. Select the matching library directory at build time with `TIDAL_LIB_DIR`. At runtime, make the same library available to the loader, for example through `LD_LIBRARY_PATH` on Linux or `DYLD_LIBRARY_PATH` on macOS. On Windows x64 MSVC, link with `tidal.lib` and place `tidal.dll` beside your executable.
 
+## Draw images in a terminal
+
+If you already have packed RGB24 bytes, the core binding can display them directly. Call `ui.draw_rgb(ui.area(), &rgb, width, height, ImageOptions::default())?` in `App::draw`, then add labels or controls over the image. Supply exactly three bytes per pixel in row order. The grid clips the destination, fits the image inside it and tracks changes with the rest of the frame.
+
+The default uses Unicode quadrant blocks and preserves the image’s aspect ratio on black. Choose `ImageFit::Cover` to crop or `ImageFit::Stretch` to fill the area. For frequent updates, try `ImageMode::Half` to sample two colors per cell. Set `ui.set_mode(Mode::Mono)?` before drawing a text snapshot to get ASCII brightness levels.
+
+### Paint a chart or load a PNG
+
+Enable the optional `pixels` feature for the drawing canvas, PNG thumbnails and Kitty Graphics encoding. From `bindings/rust` in a full SDK or checkout with static libraries, run the [tide chart](examples/pixels.rs).
+
+```sh
+cargo run --offline --features static,pixels --example pixels -- --snapshot
+cargo run --offline --features static,pixels --example pixels
+cargo test --offline --features static,pixels
+cargo doc --offline --features static,pixels --no-deps
+```
+
+The first command prints a monochrome chart without opening a terminal. In the interactive chart, press Left or Right to inspect the next reading and q to quit. Both paths use ordinary terminal cells.
+
+The static build needs `libtidal_static.a` and `libtidal_pixels_static.a` in the same directory. Bundled dependencies with `tidal-target.txt` select static linking automatically, so use `features = ["pixels"]` in your path dependency. With a shared SDK, use `pixels` alone and make both `tidal` and `tidal_pixels` available to the loader. To build both shared libraries from source, run `zig build native pixels -Doptimize=ReleaseSafe` at the repository root.
+
+```rust
+use tidal_kit::{ImageOptions, PixelRect, PixelSurface, Result, Tidal};
+
+fn main() -> Result<()> {
+    let mut image = PixelSurface::new(240, 120)?;
+    let mut canvas = image.canvas();
+    canvas.gradient(PixelRect::new(0., 0., 240., 120.), 0x101828, 0x173c65, 255)?;
+    canvas.with_clip(PixelRect::new(40., 20., 160., 80.), |c| {
+        c.glow(120., 60., 95., 0x70f4ce, 230)?;
+        c.circle(120., 60., 18., 0xffdb95, 255)
+    })?;
+
+    let mut ui = Tidal::new(60, 15)?;
+    let area = ui.area();
+    image.draw_to(&mut ui, area, ImageOptions::default())?;
+    assert!(!ui.render()?.is_empty());
+    Ok(())
+}
+```
+
+Use `image.rgb()` to borrow pixels and `image.rgb_mut()` to edit them directly. The canvas borrows the image exclusively. Its `with_clip` method restores the previous clip after success, an error or panic unwinding. All drawing coordinates stay absolute.
+
+To open a thumbnail from memory, call `PixelSurface::from_png(&bytes, PngOptions::default())?`. The default fits within 1280 × 960 on white. Use `image.load_png(&bytes, options)?` to replace the image only on success. Match `Error::Pixels(PixelError::PngTooLarge)` to report an oversized file or source image separately from malformed data. The decoder accepts static non-interlaced 8-bit PNGs up to 16 MiB and 16,777,216 source pixels.
+
+For a terminal known to support Kitty Graphics, `image.kitty(id, cols, rows)?` returns borrowed bytes for placement at the cursor. Allocate a unique nonzero ID and send `image.remove_kitty(id)?` to delete it. The host controls output. Copy with `.to_vec()` if the bytes must outlive the borrow.
+
 ## Draw a clickable bar chart
 
 Pass a slice of `Bar` values to `ui.diverging_bars(area, &bars, BarOptions::default())?`. Each bar has unsigned `up` and `down` magnitudes and a `muted` flag. For example, use `Bar { up: 24, down: 7, muted: false }` for 24 additions and seven deletions. Set `selected: Some(i)` to highlight a zero-based source index. Use `logarithmic: true` for large differences in scale or `monochrome: true` to choose glyphs that indicate direction without color. A monochrome renderer selects these glyphs automatically and suppresses color escapes. Use `Theme::DUSK` for widgets beside the chart.
@@ -133,7 +180,7 @@ At **Ready**, press Enter. The worker counts the primes through 100,000. With `-
 
 Save this as `src/main.rs` in your CLI with the path dependency above. Run `cargo run --offline -- Cargo.toml src/main.rs` to check file metadata. Esc closes the screen. The worker sends one result per path. The UI sleeps between notifications and needs no timer.
 
-```rust
+```rust,no_run
 use std::{env, fs, sync::mpsc::{sync_channel, Receiver}, thread};
 use tidal_kit::{run_with_waker, Action, Align, App, Event, Key, Options, Result, Theme, Tidal, Waker};
 

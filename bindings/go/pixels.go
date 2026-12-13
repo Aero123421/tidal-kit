@@ -1,0 +1,470 @@
+//go:build tidal_pixels && cgo && (linux || darwin)
+
+package tidal
+
+/*
+#include <tidal_pixels.h>
+*/
+import "C"
+
+import (
+	"math"
+	"sync"
+	"unsafe"
+)
+
+const (
+	MaxPixels   = 8 << 20  // Maximum area of an RGB surface in pixels.
+	MaxPNGBytes = 16 << 20 // Maximum encoded PNG length.
+)
+
+// PixelRect is an absolute rectangle in pixels. Width and Height are nonnegative.
+type PixelRect struct{ X, Y, Width, Height float32 }
+
+// PixelSurface owns an RGB24 image. Build with -tags tidal_pixels. Copies
+// share one lifetime and mutex. Individual operations are serialized. Keep
+// frames and entire Clip callbacks on one goroutine for consistent drawing.
+//
+// Coordinates start at the top left. Offscreen drawing is allowed. Floating
+// point arguments must be finite with magnitude <= 1,048,576. Radii and
+// thicknesses are nonnegative. Colors are 0xRRGGBB, alpha is 0..255.
+type PixelSurface struct{ state *pixelState }
+
+type pixelState struct {
+	mu    sync.Mutex
+	ptr   *C.tidal_pixels_ctx
+	w, h  int
+	depth int
+}
+
+func validPixelSize(w, h int) bool {
+	return w > 0 && h > 0 && w <= MaxAxis && h <= MaxAxis && w*h <= MaxPixels
+}
+
+// NewPixelSurface creates a black image. Each axis is 1..8192 and total
+// area is at most MaxPixels. Defer Close on success.
+func NewPixelSurface(width, height int) (*PixelSurface, error) {
+	if !validPixelSize(width, height) {
+		return nil, ErrSize
+	}
+	if C.tidal_pixels_version() != C.TIDAL_PIXELS_ABI_VERSION {
+		return nil, ErrABI
+	}
+	ptr := C.tidal_pixels_create(C.uint32_t(width), C.uint32_t(height))
+	if ptr == nil {
+		return nil, ErrMemory
+	}
+	return &PixelSurface{state: &pixelState{ptr: ptr, w: width, h: height}}, nil
+}
+
+func (s *PixelSurface) acquire() (*pixelState, error) {
+	if s == nil || s.state == nil {
+		return nil, ErrClosed
+	}
+	st := s.state
+	st.mu.Lock()
+	if st.ptr == nil {
+		st.mu.Unlock()
+		return nil, ErrClosed
+	}
+	return st, nil
+}
+
+// Close releases all native buffers exactly once, including across copies.
+func (s *PixelSurface) Close() error {
+	st, err := s.acquire()
+	if err == nil {
+		C.tidal_pixels_destroy(st.ptr)
+		st.ptr = nil
+		st.mu.Unlock()
+	}
+	return nil
+}
+
+// Size returns the width and height in pixels, or zeroes after Close.
+func (s *PixelSurface) Size() (width, height int) {
+	st, err := s.acquire()
+	if err != nil {
+		return 0, 0
+	}
+	defer st.mu.Unlock()
+	return st.w, st.h
+}
+
+// Resize clears to black on size changes. Failure preserves the old image.
+// Resize is disallowed inside Clip, even when dimensions match.
+func (s *PixelSurface) Resize(width, height int) error {
+	if !validPixelSize(width, height) {
+		return ErrSize
+	}
+	st, err := s.acquire()
+	if err != nil {
+		return err
+	}
+	defer st.mu.Unlock()
+	if st.depth != 0 {
+		return ErrRange
+	}
+	if C.tidal_pixels_resize(st.ptr, C.uint32_t(width), C.uint32_t(height)) == 0 {
+		return ErrMemory
+	}
+	st.w, st.h = width, height
+	return nil
+}
+
+// rgb borrows native memory only while st.mu is held.
+func (st *pixelState) rgb() []byte {
+	return unsafe.Slice((*byte)(unsafe.Pointer(C.tidal_pixels_data(st.ptr))), 3*st.w*st.h)
+}
+
+// RGB returns an independent copy of all pixels in row-major R,G,B order.
+func (s *PixelSurface) RGB() ([]byte, error) {
+	st, err := s.acquire()
+	if err != nil {
+		return nil, err
+	}
+	defer st.mu.Unlock()
+	return append([]byte(nil), st.rgb()...), nil
+}
+
+// CopyRGB copies all pixels to dst, which must have length 3*width*height.
+func (s *PixelSurface) CopyRGB(dst []byte) error {
+	st, err := s.acquire()
+	if err != nil {
+		return err
+	}
+	defer st.mu.Unlock()
+	if len(dst) != 3*st.w*st.h {
+		return ErrRange
+	}
+	copy(dst, st.rgb())
+	return nil
+}
+
+// WriteRGB copies exactly 3*width*height bytes into the entire image,
+// bypassing the clip. It does not retain src.
+func (s *PixelSurface) WriteRGB(src []byte) error {
+	st, err := s.acquire()
+	if err != nil {
+		return err
+	}
+	defer st.mu.Unlock()
+	if len(src) != 3*st.w*st.h {
+		return ErrRange
+	}
+	copy(st.rgb(), src)
+	return nil
+}
+
+// Clip intersects the current clip with r for the duration of draw, restoring
+// it even on error or panic. Coordinates remain absolute. Up to 32 clips may
+// nest. Give draw exclusive use of the surface until it returns.
+func (s *PixelSurface) Clip(r PixelRect, draw func() error) (err error) {
+	if draw == nil {
+		return ErrRange
+	}
+	st, err := s.acquire()
+	if err != nil {
+		return err
+	}
+	if C.tidal_pixels_push_clip(st.ptr, C.float(r.X), C.float(r.Y), C.float(r.Width), C.float(r.Height)) == 0 {
+		st.mu.Unlock()
+		return ErrRange
+	}
+	st.depth++
+	st.mu.Unlock()
+	defer func() {
+		st.mu.Lock()
+		defer st.mu.Unlock()
+		st.depth--
+		if st.ptr == nil {
+			if err == nil {
+				err = ErrClosed
+			}
+		} else if C.tidal_pixels_pop_clip(st.ptr) == 0 && err == nil {
+			err = ErrRange
+		}
+	}()
+	return draw()
+}
+
+func (s *PixelSurface) draw(f func(*C.tidal_pixels_ctx) C.uint32_t) error {
+	st, err := s.acquire()
+	if err != nil {
+		return err
+	}
+	defer st.mu.Unlock()
+	if f(st.ptr) == 0 {
+		return ErrRange
+	}
+	return nil
+}
+
+// Clear fills the current clip with a solid color.
+func (s *PixelSurface) Clear(rgb Color) error {
+	return s.draw(func(p *C.tidal_pixels_ctx) C.uint32_t {
+		return C.tidal_pixels_clear(p, C.uint32_t(rgb))
+	})
+}
+
+// Pixel blends a single pixel at signed 32-bit coordinates.
+func (s *PixelSurface) Pixel(x, y int, rgb Color, alpha uint8) error {
+	if x < math.MinInt32 || x > math.MaxInt32 || y < math.MinInt32 || y > math.MaxInt32 {
+		return ErrRange
+	}
+	return s.draw(func(p *C.tidal_pixels_ctx) C.uint32_t {
+		return C.tidal_pixels_pixel(p, C.int32_t(x), C.int32_t(y), C.uint32_t(rgb), C.uint32_t(alpha))
+	})
+}
+
+// Rect fills r with optional rounded corners.
+func (s *PixelSurface) Rect(r PixelRect, radius float32, rgb Color, alpha uint8) error {
+	return s.draw(func(p *C.tidal_pixels_ctx) C.uint32_t {
+		return C.tidal_pixels_rect(p, C.float(r.X), C.float(r.Y), C.float(r.Width), C.float(r.Height),
+			C.float(radius), C.uint32_t(rgb), C.uint32_t(alpha))
+	})
+}
+
+// Border strokes the inside of r with optional rounded corners.
+func (s *PixelSurface) Border(r PixelRect, radius, thickness float32, rgb Color, alpha uint8) error {
+	return s.draw(func(p *C.tidal_pixels_ctx) C.uint32_t {
+		return C.tidal_pixels_border(p, C.float(r.X), C.float(r.Y), C.float(r.Width), C.float(r.Height),
+			C.float(radius), C.float(thickness), C.uint32_t(rgb), C.uint32_t(alpha))
+	})
+}
+
+// Gradient fills r with a vertical gradient.
+func (s *PixelSurface) Gradient(r PixelRect, radius float32, top, bottom Color, alpha uint8) error {
+	return s.draw(func(p *C.tidal_pixels_ctx) C.uint32_t {
+		return C.tidal_pixels_gradient(p, C.float(r.X), C.float(r.Y), C.float(r.Width), C.float(r.Height),
+			C.float(radius), C.uint32_t(top), C.uint32_t(bottom), C.uint32_t(alpha))
+	})
+}
+
+// Shadow draws a soft shadow around r. Blur is 0..256 pixels.
+func (s *PixelSurface) Shadow(r PixelRect, radius, blur float32, rgb Color, alpha uint8) error {
+	return s.draw(func(p *C.tidal_pixels_ctx) C.uint32_t {
+		return C.tidal_pixels_shadow(p, C.float(r.X), C.float(r.Y), C.float(r.Width), C.float(r.Height),
+			C.float(radius), C.float(blur), C.uint32_t(rgb), C.uint32_t(alpha))
+	})
+}
+
+// Glass blurs the backdrop in r and adds a tint. Blur is 0..256 pixels.
+func (s *PixelSurface) Glass(r PixelRect, radius float32, blur int, tint Color, alpha uint8) error {
+	if blur < 0 || blur > 256 {
+		return ErrRange
+	}
+	return s.draw(func(p *C.tidal_pixels_ctx) C.uint32_t {
+		return C.tidal_pixels_glass(p, C.float(r.X), C.float(r.Y), C.float(r.Width), C.float(r.Height),
+			C.float(radius), C.uint32_t(blur), C.uint32_t(tint), C.uint32_t(alpha))
+	})
+}
+
+// Circle fills a disk centered at (cx, cy).
+func (s *PixelSurface) Circle(cx, cy, radius float32, rgb Color, alpha uint8) error {
+	return s.draw(func(p *C.tidal_pixels_ctx) C.uint32_t {
+		return C.tidal_pixels_circle(p, C.float(cx), C.float(cy), C.float(radius), C.uint32_t(rgb), C.uint32_t(alpha))
+	})
+}
+
+// Glow blends a soft radial glow centered at (cx, cy).
+func (s *PixelSurface) Glow(cx, cy, radius float32, rgb Color, alpha uint8) error {
+	return s.draw(func(p *C.tidal_pixels_ctx) C.uint32_t {
+		return C.tidal_pixels_glow(p, C.float(cx), C.float(cy), C.float(radius), C.uint32_t(rgb), C.uint32_t(alpha))
+	})
+}
+
+// Line strokes the segment from (x0, y0) to (x1, y1) in pixels.
+func (s *PixelSurface) Line(x0, y0, x1, y1, thickness float32, rgb Color, alpha uint8) error {
+	return s.draw(func(p *C.tidal_pixels_ctx) C.uint32_t {
+		return C.tidal_pixels_line(p, C.float(x0), C.float(y0), C.float(x1), C.float(y1),
+			C.float(thickness), C.uint32_t(rgb), C.uint32_t(alpha))
+	})
+}
+
+// Composite scales packed RGB24 (exactly 3*width*height bytes) into r.
+// The source is borrowed only during the call.
+func (s *PixelSurface) Composite(src []byte, width, height int, r PixelRect, radius float32, alpha uint8) error {
+	if !validPixelSize(width, height) || len(src) != 3*width*height {
+		return ErrRange
+	}
+	return s.draw(func(p *C.tidal_pixels_ctx) C.uint32_t {
+		return C.tidal_pixels_composite(p, (*C.uint8_t)(&src[0]), C.uint32_t(len(src)), C.uint32_t(width), C.uint32_t(height),
+			C.float(r.X), C.float(r.Y), C.float(r.Width), C.float(r.Height), C.float(radius), C.uint32_t(alpha))
+	})
+}
+
+// Mask colors a packed coverage bitmap (width*height bytes) at (x, y).
+// Useful for host-shaped glyphs or icons. Positions are within ±1,048,576.
+func (s *PixelSurface) Mask(src []byte, width, height, x, y int, rgb Color, alpha uint8) error {
+	if !validPixelSize(width, height) || len(src) != width*height || x < -1<<20 || x > 1<<20 || y < -1<<20 || y > 1<<20 {
+		return ErrRange
+	}
+	return s.draw(func(p *C.tidal_pixels_ctx) C.uint32_t {
+		return C.tidal_pixels_mask(p, (*C.uint8_t)(&src[0]), C.uint32_t(len(src)), C.uint32_t(width), C.uint32_t(height),
+			C.int32_t(x), C.int32_t(y), C.uint32_t(rgb), C.uint32_t(alpha))
+	})
+}
+
+// PixelFont selects the built-in proportional face. Size is 1..256 pixels
+// per em and Tracking adds -64..64 pixels between glyphs.
+type PixelFont struct {
+	Size     float32
+	Bold     bool
+	Tracking float32
+}
+
+// Measure returns the horizontal advance in pixels for up to 4096 UTF-8 bytes.
+func (f PixelFont) Measure(text string) (float32, error) {
+	if len(text) > 4096 {
+		return 0, ErrRange
+	}
+	n := C.tidal_pixels_measure((*C.char)(unsafe.Pointer(unsafe.StringData(text))), C.uint32_t(len(text)),
+		C.float(f.Size), flag(f.Bold), C.float(f.Tracking))
+	if n < 0 {
+		return 0, ErrRange
+	}
+	return float32(n), nil
+}
+
+// Text draws up to 4096 UTF-8 bytes at the top left of the em box and
+// returns the same logical advance as PixelFont.Measure.
+func (s *PixelSurface) Text(x, y float32, text string, f PixelFont, rgb Color, alpha uint8) (float32, error) {
+	if len(text) > 4096 {
+		return 0, ErrRange
+	}
+	st, err := s.acquire()
+	if err != nil {
+		return 0, err
+	}
+	defer st.mu.Unlock()
+	n := C.tidal_pixels_text(st.ptr, C.float(x), C.float(y), (*C.char)(unsafe.Pointer(unsafe.StringData(text))), C.uint32_t(len(text)),
+		C.float(f.Size), flag(f.Bold), C.float(f.Tracking), C.uint32_t(rgb), C.uint32_t(alpha))
+	if n < 0 {
+		return 0, ErrRange
+	}
+	return float32(n), nil
+}
+
+// PNGOptions bounds the decoded image. Zero dimensions default independently
+// to 1280 by 960. Background is the matte for transparency (default black).
+// AllowTall raises the source height limit from 8192 to 32768.
+type PNGOptions struct {
+	MaxWidth, MaxHeight int
+	Background          Color
+	AllowTall           bool
+}
+
+// PNGError reports the native PNG decoder status. Compare with errors.Is.
+type PNGError uint32
+
+const (
+	PNGInvalidOptions PNGError = C.TIDAL_PNG_INVALID_OPTIONS
+	PNGInvalid        PNGError = C.TIDAL_PNG_INVALID
+	PNGUnsupported    PNGError = C.TIDAL_PNG_UNSUPPORTED
+	PNGTooLarge       PNGError = C.TIDAL_PNG_TOO_LARGE
+	PNGAnimated       PNGError = C.TIDAL_PNG_ANIMATED
+	PNGNoMemory       PNGError = C.TIDAL_PNG_NO_MEMORY
+)
+
+func (e PNGError) Error() string {
+	switch e {
+	case PNGInvalidOptions:
+		return "tidal: invalid PNG options or active clip"
+	case PNGInvalid:
+		return "tidal: invalid PNG"
+	case PNGUnsupported:
+		return "tidal: unsupported PNG format"
+	case PNGTooLarge:
+		return "tidal: PNG exceeds input limits"
+	case PNGAnimated:
+		return "tidal: animated PNG"
+	case PNGNoMemory:
+		return "tidal: PNG allocation failed"
+	default:
+		return "tidal: unknown PNG error"
+	}
+}
+
+// LoadPNG replaces the image from a static, non-interlaced 8-bit PNG, fitting
+// within the bounds without enlargement. Source limits are MaxPNGBytes, width
+// 8192 and 16,777,216 pixels. Errors preserve size and content. Finish all
+// Clip callbacks first. The input is borrowed only during this call.
+func (s *PixelSurface) LoadPNG(data []byte, opts PNGOptions) error {
+	st, err := s.acquire()
+	if err != nil {
+		return err
+	}
+	defer st.mu.Unlock()
+	if opts.MaxWidth == 0 {
+		opts.MaxWidth = 1280
+	}
+	if opts.MaxHeight == 0 {
+		opts.MaxHeight = 960
+	}
+	if st.depth != 0 || !validPixelSize(opts.MaxWidth, opts.MaxHeight) || opts.Background > 0xffffff {
+		return PNGInvalidOptions
+	}
+	if len(data) > MaxPNGBytes {
+		return PNGTooLarge
+	}
+	if len(data) == 0 {
+		return PNGInvalid
+	}
+	status := C.tidal_pixels_load_png_status(st.ptr, (*C.uint8_t)(&data[0]), C.uint32_t(len(data)),
+		C.uint32_t(opts.MaxWidth), C.uint32_t(opts.MaxHeight), C.uint32_t(opts.Background), flag(opts.AllowTall))
+	if status != C.TIDAL_PNG_OK {
+		return PNGError(status)
+	}
+	st.w, st.h = int(C.tidal_pixels_width(st.ptr)), int(C.tidal_pixels_height(st.ptr))
+	return nil
+}
+
+// Kitty returns an owned full-image Kitty command for placement at the cursor.
+// Use a unique nonzero ID and send only to a known compatible terminal.
+func (s *PixelSurface) Kitty(id uint32, cols, rows int) ([]byte, error) {
+	if id == 0 || !validPixelSize(cols, rows) {
+		return nil, ErrRange
+	}
+	st, err := s.acquire()
+	if err != nil {
+		return nil, err
+	}
+	defer st.mu.Unlock()
+	return st.output(C.tidal_pixels_kitty(st.ptr, C.uint32_t(id), C.uint32_t(cols), C.uint32_t(rows)))
+}
+
+// RemoveKitty returns an owned command to delete the given Kitty image.
+func (s *PixelSurface) RemoveKitty(id uint32) ([]byte, error) {
+	if id == 0 {
+		return nil, ErrRange
+	}
+	st, err := s.acquire()
+	if err != nil {
+		return nil, err
+	}
+	defer st.mu.Unlock()
+	return st.output(C.tidal_pixels_remove_kitty(st.ptr, C.uint32_t(id)))
+}
+
+func (st *pixelState) output(n C.uint32_t) ([]byte, error) {
+	if n == 0 || n > math.MaxInt32 {
+		return nil, ErrRender
+	}
+	data := C.tidal_pixels_output(st.ptr)
+	if data == nil {
+		return nil, ErrRender
+	}
+	return C.GoBytes(unsafe.Pointer(data), C.int(n)), nil
+}
+
+// DrawTo draws the image into ordinary terminal cells without copying RGB
+// into Go memory. It leaves presentation and any text overlays to the caller.
+func (s *PixelSurface) DrawTo(dst *Surface, area Rect, opts ImageOptions) error {
+	st, err := s.acquire()
+	if err != nil {
+		return err
+	}
+	defer st.mu.Unlock()
+	return dst.DrawRGB(area, st.rgb(), st.w, st.h, opts)
+}

@@ -18,15 +18,17 @@ TARGETS = {
     ("darwin", "arm64"): ("macos-arm64", "darwin/arm64", "aarch64-apple-darwin"),
 }
 LIB = "libtidal_static.a"
+PIXEL_LIB = "libtidal_pixels_static.a"
+LIBRARIES = ((LIB, "tidal.h"), (PIXEL_LIB, "tidal_pixels.h"))
 
 # Shared with new.py. A glob alone silently omits a lost source file.
 # tests/doctor.py checks this list against both complete binding trees.
 BINDING_FILES = {
     "rust": ("Cargo.toml", "build.rs", "LICENSE", "NOTICE", "src/lib.rs", "src/app.rs",
              "src/diff.rs", "src/ffi.rs", "src/input.rs", "src/palette.rs", "src/testing.rs",
-             "src/virtual_list.rs", "src/widgets.rs"),
+             "src/virtual_list.rs", "src/widgets.rs", "src/pixels.rs", "src/pixel_ffi.rs"),
     "go": ("go.mod", "LICENSE", "NOTICE", "tidal.go", "link.go", "app.go", "batch.go", "diff.go",
-           "input.go", "palette.go", "testing.go", "textarea.go", "virtual_list.go", "widgets.go"),
+           "image.go", "input.go", "palette.go", "pixels.go", "testing.go", "textarea.go", "virtual_list.go", "widgets.go"),
 }
 
 
@@ -88,9 +90,22 @@ def archive(path, target) -> bytes:
         "linux-arm64": b"\x7fELF\x02\x01.{10}\x01\x00\xb7\x00",
         "macos-arm64": b"\xcf\xfa\xed\xfe\x0c\x00\x00\x01",
     }[target]
-    if not (data.startswith(b"!<arch>\n") and b"tidal_app_" in data and re.search(marker, data, re.S)):
+    api = b"tidal_pixels_create" if path.name == PIXEL_LIB else b"tidal_app_"
+    if not (data.startswith(b"!<arch>\n") and api in data and re.search(marker, data, re.S)):
         raise ValueError(f"Expected a Tidal {target} archive at {path}. Restore the matching SDK.")
     return data
+
+
+def native_files(prefix, target):
+    """Check both archives and matching headers before generating a dependency."""
+    files = {}
+    for lib, header in LIBRARIES:
+        files[lib] = archive(require_file(prefix / "lib" / lib), target)
+        path = require_file(prefix / "include" / header)
+        files[header] = require_file(ROOT / "include" / header).read_bytes()
+        if path.read_bytes() != files[header]:
+            raise ValueError(f"{path} differs from include/{header}. Rebuild or restore the SDK.")
+    return files
 
 
 def native(language, details, commands):
@@ -109,10 +124,8 @@ def native(language, details, commands):
     library = ROOT / prefix / "lib" / LIB
     build = not library.is_file()
     if not build:
-        archive(library, target)
-        if require_file(ROOT / prefix / "include/tidal.h").read_bytes() != (ROOT / "include/tidal.h").read_bytes():
-            raise ValueError(f"{prefix}/include/tidal.h differs from include/tidal.h. Rebuild or restore the SDK.")
-        details.append(str(prefix / "lib" / LIB))
+        native_files(ROOT / prefix, target)
+        details.extend(str(prefix / "lib" / lib) for lib, _ in LIBRARIES)
     else:
         details.append("No host archive. Build from source or use the full SDK ZIP.")
         if not (ROOT / "build.zig").is_file() or not (ROOT / "src/ffi.zig").is_file():
@@ -163,10 +176,11 @@ def check(language, template="projects"):
             example = "starter/main.zig" if template == "counter" else f"examples/{template}.zig"
             files.extend(["build.zig", "src/root.zig", "tools/new.zig", "starter/build.zig", example])
         else:
-            files.extend(["tools/new.py", "tools/verify.py", "tools/versions.py", "include/tidal.h"])
+            files.extend(["tools/new.py", "tools/verify.py", "tools/versions.py", "include/tidal.h",
+                          "include/tidal_pixels.h", "src/fonts/LICENSE-Inter.txt"])
             files.extend(f"bindings/{language}/{name}" for name in BINDING_FILES[language])
             if language == "rust":
-                files.append(f"bindings/rust/examples/{template}.rs")
+                files.extend([f"bindings/rust/examples/{template}.rs", "bindings/rust/examples/pixels.rs"])
             else:
                 files.extend([f"bindings/go/cmd/{template}/main.go",
                               f"bindings/go/cmd/{template}/main_test.go"])

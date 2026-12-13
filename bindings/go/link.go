@@ -14,5 +14,7 @@ package tidal
 #cgo darwin,arm64 LDFLAGS: -L${SRCDIR}/../../dist/macos-arm64/lib
 #cgo !tidal_static LDFLAGS: -ltidal
 #cgo tidal_static LDFLAGS: -ltidal_static
+#cgo tidal_pixels,!tidal_static LDFLAGS: -ltidal_pixels
+#cgo tidal_pixels,tidal_static LDFLAGS: -ltidal_pixels_static
 */
 import "C"

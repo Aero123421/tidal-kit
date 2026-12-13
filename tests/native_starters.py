@@ -67,7 +67,10 @@ class NativeStarters(unittest.TestCase):
         app = dest.rename(self.work / f"移動 {template}")
         local = app / "sdk/bindings" / language
         archive = local / ARCHIVE.name
-        self.assertEqual(list(app.rglob("libtidal*")), [archive])
+        pixels = local / "libtidal_pixels_static.a"
+        self.assertEqual(set(app.rglob("libtidal*")), {archive, pixels})
+        self.assertEqual(pixels.read_bytes(), (PREFIX / "lib" / pixels.name).read_bytes())
+        self.assertEqual((local / "LICENSE-Inter.txt").read_bytes(), (ROOT / "src/fonts/LICENSE-Inter.txt").read_bytes())
         self.assertEqual(archive.read_bytes(), (PREFIX / ARCHIVE).read_bytes())
         self.assertEqual((local / "tidal.h").read_bytes(), (ROOT / "include/tidal.h").read_bytes())
         for name in ("LICENSE", "NOTICE"):
@@ -95,7 +98,8 @@ class NativeStarters(unittest.TestCase):
             subprocess.run(["go", "mod", "vendor"], cwd=app, env=self.env, check=True, timeout=60)
             module = (local / "go.mod").read_text(encoding="utf-8").split()[1]
             vendor = app / "vendor" / module
-            for name in ("tidal.h", ARCHIVE.name, "link.go", "LICENSE", "NOTICE", ".gitignore"):
+            for name in ("tidal.h", ARCHIVE.name, "link.go", "LICENSE", "NOTICE", ".gitignore",
+                         "LICENSE-Inter.txt", "tidal_pixels.h", pixels.name):
                 self.assertEqual((vendor / name).read_bytes(), (local / name).read_bytes())
             shutil.rmtree(app / "sdk")
             binary.unlink()
@@ -131,11 +135,12 @@ class NativeStarters(unittest.TestCase):
         for lang in ("rust", "go"):
             self.generate(lang, self.work / lang)
             app = self.work / lang
-            archives = [app / "sdk/bindings" / lang / ARCHIVE.name]
+            archives = sorted((app / "sdk/bindings" / lang).glob("*.a"))
+            self.assertEqual(len(archives), 2)
             if lang == "go":
                 subprocess.run(["go", "mod", "vendor"], cwd=app, env=self.env, check=True, timeout=60)
-                vendor = list((app / "vendor").rglob(ARCHIVE.name))
-                self.assertEqual(len(vendor), 1)
+                vendor = list((app / "vendor").rglob("*.a"))
+                self.assertEqual(len(vendor), 2)
                 archives.extend(vendor)
             for archive in archives:
                 self.assertTrue(archive.is_file(), archive)

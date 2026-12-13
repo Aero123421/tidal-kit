@@ -34,7 +34,8 @@ class Doctor(unittest.TestCase):
             self.addCleanup(mock.stop)
         for name in ("build.zig", "src/root.zig", "src/ffi.zig", "starter/build.zig", "tools/new.zig", "examples/projects.zig", "LICENSE",
                      "NOTICE", "skills/tidal-kit/SKILL.md", "tools/new.py", "tools/verify.py", "tools/versions.py",
-                     "include/tidal.h", "bindings/rust/examples/projects.rs",
+                     "include/tidal.h", "include/tidal_pixels.h", "src/fonts/LICENSE-Inter.txt",
+                     "bindings/rust/examples/projects.rs", "bindings/rust/examples/pixels.rs",
                      "bindings/go/cmd/projects/main.go", "bindings/go/cmd/projects/main_test.go"):
             self.write(name, b"fixture")
         for lang, names in doctor.BINDING_FILES.items():
@@ -60,6 +61,9 @@ class Doctor(unittest.TestCase):
 
     def sdk(self, prefix="dist/linux-x64"):
         self.write(prefix + "/include/tidal.h", b"fixture")
+        self.write(prefix + "/include/tidal_pixels.h", b"fixture")
+        self.write(prefix + "/lib/" + doctor.PIXEL_LIB,
+                   b"!<arch>\ntidal_pixels_create\x7fELF\x02\x01" + bytes(10) + b"\x01\x00\x3e\x00")
         self.write(prefix + "/lib/" + doctor.LIB,
                    b"!<arch>\ntidal_app_\x7fELF\x02\x01" + bytes(10) + b"\x01\x00\x3e\x00")
 
@@ -119,7 +123,8 @@ class Doctor(unittest.TestCase):
         for lang, name in (("rust", "tools/verify.py"), ("go", "tools/versions.py"),
                            ("go", "bindings/go/NOTICE"), ("rust", "bindings/rust/LICENSE"),
                            ("go", "bindings/go/input.go"), ("rust", "bindings/rust/src/palette.rs"),
-                           ("go", "dist/linux-x64/include/tidal.h")):
+                           ("go", "dist/linux-x64/include/tidal.h"), ("go", "dist/linux-x64/include/tidal_pixels.h"),
+                           ("rust", "bindings/rust/examples/pixels.rs"), ("rust", "src/fonts/LICENSE-Inter.txt")):
             with self.subTest(name=name):
                 (self.root / name).unlink()
                 self.blocked(lang, f"Missing {name}. Restore")
