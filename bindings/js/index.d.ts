@@ -778,6 +778,10 @@ export interface PasteEvent { type: "paste"; text: string; truncated: boolean }
 export type InputEvent = KeyEvent | MouseEvent | FocusEvent | PasteEvent;
 export interface Controls { stop(): void; redraw(): void }
 export interface Frame extends Controls {
+  /** One more draw at 1..240 fps (default 60). The fastest request wins.
+   * Returns false outside this draw, after stop, on blur or with reduced motion. */
+  requestFrame(fps?: number): boolean;
+  readonly reducedMotion: boolean;
   /** Present only after the terminal reports its cell size. Rechecked on resize. */
   readonly cellPixels?: { readonly width: number; readonly height: number };
   /** Seconds since start. */
@@ -810,6 +814,9 @@ export interface AppOptions {
   onEvent?(event: InputEvent, controls: Controls): void;
   /** 0 for event-driven updates (default), or integer 1..240. */
   fps?: number;
+  /** Suppress requestFrame, leaving explicit periodic fps unchanged.
+   * Defaults to TIDAL_REDUCED_MOTION or REDUCE_MOTION in Node. */
+  reducedMotion?: boolean;
   /** Color policy. Falls back to NO_COLOR and TERM when omitted. */
   mode?: Mode;
   /** Set false when Ctrl+C belongs to the application. */

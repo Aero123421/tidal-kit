@@ -198,3 +198,59 @@ test("TestScreen composites Kitty attachment layers and falls back to cells on m
   assert.equal(legacy.cellAt(0, 0).bg, 0xffffff);
   await legacy.close();
 });
+
+test("on-demand animation is scoped to one manual draw and uses the fastest request", async t => {
+  let ask;
+  const screen = await TestScreen.create({
+    draw(ui, frame) {
+      assert.equal(frame.reducedMotion, false);
+      if (ask) { assert.equal(ask(), false); return; }
+      ask = frame.requestFrame;
+      for (const n of [0, 1.5, -1, 241, NaN, Infinity, "60"]) assert.throws(() => ask(n), RangeError);
+      assert.ok(ask(1));
+      assert.ok(ask());
+      assert.ok(ask(120));
+      assert.ok(ask(20));
+    },
+    overlay: {
+      prepare() { assert.equal(ask(), false); },
+      async present() {},
+      async close() {},
+    },
+  });
+  t.after(() => screen.close());
+  const first = await screen.render();
+  assert.equal(first.requestedFps, 120);
+  assert.equal(first.time, 0);
+  assert.equal(screen.pending, true);
+  const last = await screen.render(1 / first.requestedFps);
+  assert.equal(last.requestedFps, 0);
+  assert.equal(last.time, 1 / 120);
+  assert.equal(screen.pending, false);
+  assert.equal(ask(), false);
+  assert.equal(screen.pending, false);
+});
+
+test("manual frames honor focus and reduced motion without changing the clock", async t => {
+  await assert.rejects(TestScreen.create({ reducedMotion: 1, draw() {} }), /boolean reducedMotion/);
+  for (const reducedMotion of [true, false]) {
+    let stop = false;
+    const screen = await TestScreen.create({ reducedMotion, draw(ui, frame) {
+      assert.equal(frame.reducedMotion, reducedMotion);
+      if (stop) frame.stop();
+      assert.equal(frame.requestFrame(), !stop && !reducedMotion && frame.focused);
+    } });
+    t.after(() => screen.close());
+    screen.dispatch({ type: "focus", focused: false });
+    assert.equal((await screen.render(1)).requestedFps, 0);
+    assert.equal(screen.pending, false);
+    screen.dispatch({ type: "focus", focused: true });
+    const frame = await screen.render(2);
+    assert.equal(frame.time, 3);
+    assert.equal(frame.requestedFps, reducedMotion ? 0 : 60);
+    assert.equal(screen.pending, !reducedMotion);
+    stop = true;
+    assert.equal((await screen.render()).requestedFps, 0);
+    assert.equal(screen.pending, false);
+  }
+});

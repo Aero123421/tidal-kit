@@ -22,3 +22,24 @@ export function syncResult(value, callback) {
   }
   return value;
 }
+
+// The host owns the clock. A draw can request just one continuation, shared
+// by all animated controls. A saved callback cannot restart an idle session.
+export function drawFrame(ui, draw, frame, running) {
+  const { focused, reducedMotion } = frame;
+  let requested = 0;
+  frame.requestFrame = (fps = 60) => {
+    if (!running?.()) return false;
+    if (!Number.isInteger(fps) || fps < 1 || fps > 240)
+      throw new RangeError("requestFrame fps must be 1..240");
+    if (!focused || reducedMotion) return false;
+    requested = Math.max(requested, fps);
+    return true;
+  };
+  try {
+    syncResult(draw(ui, frame), "draw");
+    return running() ? requested : 0;
+  } finally {
+    running = undefined;
+  }
+}

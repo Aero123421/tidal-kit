@@ -1,7 +1,7 @@
 import { kittyDecks, localGraphics, localKitty } from "./fit-kitty.js";
 import { ttyOutput } from "./tty-output.js";
 // Single-owner Node session. Keyboard, pointer and paste use Zig's streaming decoder.
-import { codes, buttons, kinds, syncResult, inputSequence, pasteStarts } from "./input.js";
+import { codes, buttons, kinds, syncResult, drawFrame, inputSequence, pasteStarts } from "./input.js";
 const mods = m => ({ ctrl: !!(m & 1), alt: !!(m & 2), shift: !!(m & 4) });
 
 function probeMode(wasm, stdout, env, measure, mousePixels) {
@@ -124,7 +124,7 @@ function modes(motion, focus, on) {
 
 export async function runSession(ui, wasm, {
   draw, onEvent, mouse = false, hover = false, focus = false, fps = 0, maxPasteBytes = 65536,
-  mode, quitOnCtrlC = true, animating, overlay, maxRedrawFps = 0,
+  mode, quitOnCtrlC = true, animating, overlay, maxRedrawFps = 0, reducedMotion,
   signal, interruptPaste = false, terminalOutput = "auto",
   images = "cells", measureCells = false, mousePixels = "off",
 }, host, ctx, stdout = host.stdout) {
@@ -150,6 +150,11 @@ export async function runSession(ui, wasm, {
   if (overlay && (typeof overlay.present !== "function" || typeof overlay.close !== "function"))
     throw new TypeError("Expected an overlay with present and close");
   const { stdin, env = {} } = host;
+  if (reducedMotion === undefined) {
+    const enabled = /^(1|true|on|yes)$/i;
+    reducedMotion = enabled.test(env.TIDAL_REDUCED_MOTION) || enabled.test(env.REDUCE_MOTION);
+  }
+  if (typeof reducedMotion !== "boolean") throw new TypeError("Expected boolean reducedMotion");
   const probe = probeMode(wasm, stdout, env, measureCells, mousePixels);
   const autoColor = env.NO_COLOR ? "mono"
     : /^(truecolor|24bit)$/i.test(env.COLORTERM ?? "") ? "rgb"
@@ -179,6 +184,7 @@ export async function runSession(ui, wasm, {
   const wasFlowing = stdin.readableFlowing === true;
   let timer, idle, next, done = false, entered = false, resolve, reject;
   const finish = new Promise((ok, fail) => { resolve = ok; reject = fail; });
+  const running = () => !done;
   const stop = () => { done = true; resolve(); };
   const fail = error => { done = true; reject(error); };
   // An overlay owns one or more reserved image regions. Serialize text and
@@ -350,6 +356,9 @@ export async function runSession(ui, wasm, {
         }
         if (!pending || performance.now() < earliest) return;
       }
+      // An earlier input or redraw replaces the previous continuation.
+      // Cancel it before any potentially slow grid or image transfer.
+      clearTimeout(timer);
       pending = false;
       paintedCell = cellPixels;
       ui.resize(stdout.columns, stdout.rows);
@@ -359,9 +368,9 @@ export async function runSession(ui, wasm, {
       restartClock = false;
       if (panes && cellPixels) panes.begin(ui.width * cellPixels.width, ui.height * cellPixels.height);
       else sync(overlay?.begin?.());
-      const frame = { ...controls, time: (now - start) / 1000, delta, focused };
+      const frame = { ...controls, time: (now - start) / 1000, delta, focused, reducedMotion };
       if (cellPixels) frame.cellPixels = cellPixels;
-      sync(draw(ui, frame));
+      const requested = drawFrame(ui, draw, frame, running);
       sync(overlay?.prepare?.(ui));
       if (!focused) ui._editorCursor();
       last = now;
@@ -373,12 +382,14 @@ export async function runSession(ui, wasm, {
       }
       publish(revision);
       if (overlay && !done) await overlay.present(write);
-      if (fps && !done) {
-        clearTimeout(timer);
-        if (focused && (!animating || syncResult(animating(), "animating"))) {
-          const delay = Math.max(1, 1000 / fps - (performance.now() - now));
+      if ((fps || requested) && !done) {
+        const periodic = fps && focused && (!animating || syncResult(animating(), "animating"));
+        const rate = focused ? Math.max(requested, periodic ? fps : 0) : 0;
+        if (!rate) restartClock = true;
+        else if (!pending && !done) {
+          const delay = Math.max(1, Math.ceil(1000 / rate - (performance.now() - now)));
           timer = setTimeout(redraw, delay);
-        } else restartClock = true;
+        }
       }
     } catch (err) {
       if (done && err.code === "TIDAL_DRAIN_TIMEOUT") abortOutput();

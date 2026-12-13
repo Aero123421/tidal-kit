@@ -1793,3 +1793,154 @@ test("new clicks remain live during an overlay transfer after the ANSI frame dra
   stdout.emit("drain");
   await session;
 });
+
+// Step just the session's timeout and monotonic clock. Real setImmediate
+// turns still exercise the serial renderer and the writer's drain path.
+function frameClock(t) {
+  let now = 0;
+  const timers = new Map();
+  t.mock.method(performance, "now", () => now);
+  t.mock.method(globalThis, "setTimeout", (fn, delay) => {
+    const id = {};
+    timers.set(id, { fn, delay });
+    return id;
+  });
+  t.mock.method(globalThis, "clearTimeout", id => { timers.delete(id); });
+  return {
+    idle() { assert.equal(timers.size, 0); },
+    advance(ms) { now += ms; },
+    fire(ms) {
+      assert.equal(timers.size, 1);
+      const [[id, timer]] = timers;
+      assert.equal(timer.delay, ms);
+      timers.delete(id);
+      now += ms;
+      timer.fn();
+    },
+  };
+}
+
+test("one-shot requests coalesce, obey maxRedrawFps and stop at idle", async t => {
+  const ui = await screen(t), wasm = await core(), host = terminal(), clock = frameClock(t);
+  const times = [];
+  let stale;
+  const session = runSession(ui, wasm, {
+    maxRedrawFps: 25,
+    draw(grid, frame) {
+      times.push(frame.time);
+      if (stale) return;
+      stale = frame.requestFrame;
+      assert.ok(frame.requestFrame(125));
+      assert.ok(frame.requestFrame(20));
+    },
+  }, host);
+  await tick();
+  assert.equal(stale(), false);
+  clock.fire(8);
+  clock.fire(32); // 40 ms minimum between draws
+  await tick();
+  assert.deepEqual(times, [0, 0.04]);
+  clock.idle();
+  host.emit("SIGTERM");
+  await session;
+});
+
+test("an earlier redraw cancels its predecessor before waiting on backpressure", async t => {
+  const ui = await screen(t), wasm = await core(), host = terminal(), clock = frameClock(t);
+  let redraw, frames = 0;
+  const session = runSession(ui, wasm, {
+    draw(grid, frame) {
+      redraw = frame.redraw;
+      grid.text(0, 0, String(++frames));
+      if (frames < 3) frame.requestFrame(20);
+    },
+  }, host);
+  await tick();
+  const { stdout } = host;
+  const write = stdout.write;
+  stdout.write = function (bytes) {
+    this.write = write;
+    this.writableNeedDrain = true;
+    return write.call(this, bytes);
+  };
+  redraw();
+  await tick();
+  assert.equal(frames, 2);
+  clock.idle();
+  clock.advance(200);
+  stdout.writableNeedDrain = false;
+  stdout.emit("drain");
+  await tick();
+  clock.fire(1); // already late, no catch-up burst
+  await tick();
+  assert.equal(frames, 3);
+  clock.idle();
+  host.emit("SIGTERM");
+  await session;
+});
+
+test("periodic data refresh and one-shot animation share one timer", async t => {
+  const ui = await screen(t), wasm = await core(), host = terminal(), clock = frameClock(t);
+  let n = 0;
+  const session = runSession(ui, wasm, {
+    fps: 10, animating: () => n === 2,
+    draw(grid, frame) {
+      if (++n === 1) frame.requestFrame(25);
+      if (n === 2) frame.requestFrame(5);
+    },
+  }, host);
+  await tick();
+  clock.fire(40);
+  await tick();
+  clock.fire(100);
+  await tick();
+  assert.equal(n, 3);
+  clock.idle();
+  host.emit("SIGTERM");
+  await session;
+});
+
+test("motion hints suppress one-shot requests only, explicit settings take precedence", async t => {
+  const ui = await screen(t), wasm = await core(), host = terminal(), clock = frameClock(t);
+  for (const [env, reducedMotion, expected] of [
+    [{ TIDAL_REDUCED_MOTION: "1" }, undefined, true],
+    [{ REDUCE_MOTION: "TrUE" }, undefined, true],
+    [{ TIDAL_REDUCED_MOTION: "off", REDUCE_MOTION: "On" }, undefined, true],
+    [{ TIDAL_REDUCED_MOTION: "yEs" }, undefined, true],
+    [{ TIDAL_REDUCED_MOTION: "no", REDUCE_MOTION: "10" }, undefined, false],
+    [{ TIDAL_REDUCED_MOTION: "1" }, false, false],
+    [{}, true, true],
+  ]) {
+    host.env = env;
+    const session = runSession(ui, wasm, { reducedMotion, fps: 2,
+      draw(grid, frame) {
+        assert.equal(frame.reducedMotion, expected);
+        assert.equal(frame.requestFrame(), !expected);
+      },
+    }, host);
+    await tick();
+    clock.fire(expected ? 500 : 17);
+    await tick();
+    host.emit("SIGTERM");
+    await session;
+    clock.idle();
+  }
+  await assert.rejects(runSession(ui, wasm, { draw() {}, reducedMotion: 1 }, host), /boolean reducedMotion/);
+  await assert.rejects(runSession(ui, wasm, { draw(grid, f) { f.requestFrame(0); } }, host), RangeError);
+  assert.equal(host.stdin.isRaw, false);
+});
+
+test("on-demand frames pause on focus loss and resume on focus return", async t => {
+  const ui = await screen(t), wasm = await core(), host = terminal(), requests = [];
+  const session = runSession(ui, wasm, { focus: true,
+    draw(grid, frame) { requests.push(frame.requestFrame(1)); },
+  }, host);
+  await tick();
+  host.stdin.emit("data", Buffer.from("\x1b[O"));
+  await tick();
+  host.stdin.emit("data", Buffer.from("\x1b[I"));
+  await tick();
+  assert.deepEqual(requests, [true, false, true]);
+  host.emit("SIGTERM");
+  await session;
+});

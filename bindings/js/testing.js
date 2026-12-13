@@ -1,7 +1,7 @@
 // A manually stepped Node host. No process state, TTY, timers or ANSI parser.
 import { kittyDecks } from "./fit-kitty.js";
 import { Tidal } from "./index.js";
-import { codes, syncResult } from "./input.js";
+import { codes, drawFrame, syncResult } from "./input.js";
 
 const token = Symbol();
 function sync(result) {
@@ -17,13 +17,15 @@ export class TestScreen {
   #dirty = true;
   #focused = true;
   #time = 0;
+  #running = () => !this.stopped;
   #controls = Object.freeze({
     stop: () => { this.#stopped = true; },
     redraw: () => { this.#dirty = true; },
   });
 
   static async create(options) {
-    const { width = 80, height = 24, mode = "rgb", wasm, draw, overlay } = options;
+    const { width = 80, height = 24, mode = "rgb", wasm, draw, overlay, reducedMotion = false } = options;
+    if (typeof reducedMotion !== "boolean") throw new TypeError("Expected boolean reducedMotion");
     if (typeof draw !== "function") throw new TypeError("Expected draw(ui, frame)");
     if (overlay && (typeof overlay.present !== "function" || typeof overlay.close !== "function"))
       throw new TypeError("Expected an overlay with present and close");
@@ -31,7 +33,7 @@ export class TestScreen {
     try {
       ui.setMode(mode);
       const panes = kittyDecks.has(overlay) && await ui._deckPanes(overlay);
-      return new TestScreen(token, ui, { ...options, overlay: panes || overlay });
+      return new TestScreen(token, ui, { ...options, reducedMotion, overlay: panes || overlay });
     } catch (err) {
       ui.destroy();
       throw err;
@@ -101,18 +103,20 @@ export class TestScreen {
       throw new RangeError("Expected a finite nonnegative delta in seconds");
     this.#busy = true;
     this.#dirty = false;
-    const ui = this.#ui, { draw, overlay } = this.#app;
+    const ui = this.#ui, { draw, overlay, reducedMotion } = this.#app;
     const time = this.#time + delta;
     try {
       sync(overlay?.begin?.());
-      sync(draw(ui, { ...this.#controls, focused: this.#focused, delta, time }));
+      const frame = { ...this.#controls, focused: this.#focused, reducedMotion, delta, time };
+      const requestedFps = drawFrame(ui, draw, frame, this.#running);
       sync(overlay?.prepare?.(ui));
       if (!this.#focused) ui._editorCursor();
       const ansi = ui.render(), text = ui.snapshot();
       let imageBytes = 0;
       if (!this.stopped) await overlay?.present(async bytes => { imageBytes += bytes.byteLength; });
       this.#time = time;
-      return { text, rows: text.split("\n"), ansi, imageBytes, time };
+      if (requestedFps) this.#dirty = true;
+      return { text, rows: text.split("\n"), ansi, imageBytes, time, requestedFps };
     } catch (err) {
       this.#invalidate();
       throw err;

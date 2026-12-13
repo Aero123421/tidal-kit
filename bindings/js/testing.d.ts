@@ -2,6 +2,8 @@ import type { AppOptions, Cell, InputEvent, KeyCode, Modifiers, TextCursor } fro
 
 export interface TestOptions extends Pick<AppOptions,
   "draw" | "onEvent" | "mode" | "overlay" | "wasm" | "quitOnCtrlC"> {
+  /** Defaults to false independently of the environment. */
+  reducedMotion?: boolean;
   width?: number;
   height?: number;
 }
@@ -14,12 +16,15 @@ export interface TestFrame {
   /** Number of bytes passed to the image sink during this frame. */
   imageBytes: number;
   time: number;
+  /** Highest accepted requestFrame rate in this draw, or 0 for none. */
+  requestedFps: number;
 }
 /** Node. No scheduler or terminal. Input events are already decoded. */
 export declare class TestScreen {
   private constructor();
   static create(options: TestOptions): Promise<TestScreen>;
   readonly stopped: boolean;
+  /** True on invalidation or an accepted frame request. No timer runs. */
   readonly pending: boolean;
   /** Inspect the current grid between frames without repainting. */
   cellAt(x: number, y: number): Cell | null;
