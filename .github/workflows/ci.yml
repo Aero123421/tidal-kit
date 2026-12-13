@@ -85,6 +85,8 @@ jobs:
           python -m ziglang build docs
           python -m ziglang build tour > "$RUNNER_TEMP/tour.svg"
           cmp "$RUNNER_TEMP/tour.svg" docs/tour.svg
+          python -m ziglang build coast -- --svg > "$RUNNER_TEMP/coast.svg"
+          cmp "$RUNNER_TEMP/coast.svg" docs/coast.svg
           cmp zig-out/lib/tidal.wasm bindings/js/tidal.wasm
           cmp zig-out/lib/pixel.wasm bindings/js/pixel.wasm
           python playground/studio.py --verify

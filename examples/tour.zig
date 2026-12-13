@@ -1,4 +1,4 @@
-//! Record an actual Projects session for the README. Run zig build tour.
+//! Record an actual Projects session for the starter guide. Run zig build tour.
 //! CSS reveals each captured grid once. Without motion the first grid stays.
 const std = @import("std");
 const ui = @import("tidal");

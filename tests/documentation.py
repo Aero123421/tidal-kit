@@ -38,7 +38,20 @@ def zig_docs(work):
     for language in ("zig", "sh"):
         if blocks("README.md", language) != blocks("README.ja.md", language):
             raise ValueError(f"README {language} examples differ across translations")
-    app, interaction = blocks("README.md", "zig")
+    glint, app, interaction = blocks("README.md", "zig")
+    (work / "glint.zig").write_text("""const ui = @import("tidal");
+const t = @import("std").testing;
+test "the two colors share one cell" {
+    var grid = try ui.Grid.init(t.allocator, 160, 36);
+    defer grid.deinit();
+    const c = grid.canvas();
+""" + glint + """
+    const cell = c.get(80, 28);
+    try t.expectEqual('▀', cell.cp);
+    try t.expectEqual(0xffce6d, cell.style.fg);
+    try t.expectEqual(0x416a92, cell.style.bg);
+}
+""", encoding="utf-8")
     (work / "build_view.zig").write_text(app + """
 
 test "checkbox binds to the model and close honors focus" {
@@ -121,7 +134,8 @@ test "render a patch" {
             command(work, [*zig, "build-exe", "-fno-emit-bin", "--dep", "tidal",
                            "-Mroot=GRAPHICS.zig", "-Mtidal=" + str(sdk)])
         print(f"PASS Zig {name}")
-    for action, source, expected in (("test", "build_view", "All 1 tests passed"),
+    for action, source, expected in (("test", "glint", "All 1 tests passed"),
+                                     ("test", "build_view", "All 1 tests passed"),
                                      ("test", "readme", "All 5 tests passed"),
                                      ("test", "skill", "All 3 tests passed"),
                                      ("test", "form", "All 1 tests passed"),

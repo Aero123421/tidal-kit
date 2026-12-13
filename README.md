@@ -1,30 +1,90 @@
 # Tidal Kit
 
-**A terminal UI (TUI) framework written in Zig.** Build an inline picker or a full-screen app in Zig, Rust or Go. Replay keystrokes, clicks and resizes in a test without opening a terminal. JavaScript uses the same renderer through WebAssembly.
+A terminal UI framework written in Zig. Build and test interactive tools in **Zig, Rust or Go**.
 
 [日本語](README.ja.md) · [Documentation](docs/README.md) · [Zig](docs/EMBED.md) · [Rust](bindings/rust/README.md) · [Go](bindings/go/README.md) · [TypeScript](bindings/js/README.md) · [AI coding guide](docs/AI.md) · [MIT](LICENSE)
 
-![Project review in Tidal Kit. Filtering for invoice opens a confirmation dialog and marks Invoice export complete.](docs/tour.svg)
+![Tidal Kit at sunset. Gulls cross the sky above a sailboat and light ripples on the water below the lighthouse.](docs/coast.svg)
 
-[Projects](examples/projects.zig) at 84 × 20 cells. The [replay](examples/tour.zig) captures four frames from the app. [Static view](docs/projects.svg)
+**Every character in this picture is `▀`.** The foreground paints the top half of a cell and the background paints the bottom. That gives the [scene](examples/coast_art.zig) 160 × 72 color samples in a 160 × 36 terminal.
 
 ## Try it
 
-Run this from the repository root with **[Zig 0.14.1](https://ziglang.org/download/)**. The Zig core has no third-party dependencies. For a native app in another language, [start with Rust or Go](#use-rust-or-go).
+From a checkout with **[Zig 0.14.1](https://ziglang.org/download/)**, run this in a truecolor terminal. The Zig core has no third-party dependencies.
 
 ```sh
-zig build projects
+zig build coast
 ```
 
-Type `invoice`, press **Enter** to review the change, then **Enter** to confirm. Narrow the window to stack the panels. **Esc** clears the filter and uppercase **Q** quits. Changes stay in memory.
+Click a wave or press **I** to freeze the scene and see both RGB values. Move with the arrow keys, tap **Space** to step one frame and press **I** again to resume. **T** hides the lettering. **Q** quits.
 
-With the full SDK on Linux or macOS, extract the ZIP with `unzip` to preserve executable permissions. Run `sh demo.sh projects` from the extracted `tidal-kit` directory. In Windows PowerShell, run `.\demo.ps1 projects`.
+The [replay above](examples/coast_svg.zig) comes from 48 frames of the [running app](examples/coast.zig). The renderer skips unchanged cells. It writes **5,760 glyphs** on the first frame and a median of **294** on the next 47. Run `zig build coast -- --stats` to measure it yourself without opening a terminal.
 
-For a browser preview, open a local copy of [TidalKit.html](TidalKit.html) for an offline gallery. The [session viewer](TidalSession.html) and [animation studio](TidalStudio.html) also run locally in a browser. All three include English and Japanese controls.
+<details>
+<summary>Draw one glint of sunlight in Zig</summary>
+
+This is [Coast](examples/coast.zig) running in kitty at 160 × 36 with `TIDAL_REDUCED_MOTION=1`. Press **I** on the first frame. The crosshair lands on cell `(80, 28)`, right where the gold of the reflection meets the blue of the sea.
+
+![The inspector in kitty shows #ffce6d above #416a92 in the selected cell.](docs/coast-inspect.png)
+
+Given a `ui.Canvas` named `c` in your `draw` method, the top of row 28 is at `2 × 28`. The next sample fills the bottom of the same cell.
+
+```zig
+const pixels = ui.graphics.Pixels.half(c);
+pixels.plot(80, 56, 0xffce6d);
+pixels.plot(80, 57, 0x416a92);
+```
+
+</details>
+
+## Review a patch in a narrow pane
+
+<picture>
+  <source media="(max-width: 700px)" srcset="docs/changes-narrow.svg">
+  <img src="docs/changes.svg" alt="Changes shows a two-file patch side by side in wide windows and as unified lines in narrow ones.">
+</picture>
+
+Run `zig build changes -- --sample --split`. Press **n** to jump to the next hunk, then shrink the terminal below 72 columns. The [diff viewer](examples/changes.zig) switches to unified lines and keeps your place. Widen it to bring the two sides back. Compare the [48-column](docs/changes-narrow.svg) and [96-column](docs/changes.svg) captures or try the same view in [Zig, Rust and Go](tests/review_widgets).
+
+To review your own changes or put a picker in a pipeline, run these in a foreground Linux or macOS terminal. The picker draws on the controlling terminal and writes just the chosen line to stdout.
+
+```sh
+zig build apps
+git diff --no-color | zig-out/bin/changes --split
+printf '%s\n' London 東京 Lima | zig-out/bin/choose
+```
+
+## One landscape, two renderers
+
+<table>
+  <tr><th width="50%">120 × 36 cells</th><th width="50%">960 × 576 pixels</th></tr>
+  <tr>
+    <td><img src="docs/cells.jpg" width="100%" alt="Alpine rendered in terminal cells, with stepped mountain ridges and a control strip."></td>
+    <td><img src="docs/alpine.jpg" width="100%" alt="Alpine rendered as an RGB image, with fine contours and reflected light."></td>
+  </tr>
+</table>
+
+Run `zig build studio -- --auto --scene 3`. On a supported local terminal, [Studio](examples/studio.zig) uses Kitty graphics. Pause with **Space** and press **M** to see the same moment in cells. For the cell version on its own, use `zig build studio -- --cells --scene 3`. [How graphics work](docs/GRAPHICS.md)
+
+You can also open [Studio](TidalStudio.html), the [widget gallery](TidalKit.html) and the [session viewer](TidalSession.html) from disk. They run offline in a browser with English and Japanese controls.
+
+## Build a tool you already need
+
+| Use case | Try it from the repository root | What to look for |
+| --- | --- | --- |
+| [Search commands](docs/COMMANDS.md) | `zig build commands` | Press Ctrl+P and type `show log` to match a title and an alias. |
+| [Browse 100,000 jobs](docs/JOBS.md) | `zig build jobs` | End jumps to the last job. Only visible rows need labels. |
+| [Compose a draft](docs/TEXTAREA.md) | `zig build compose` | Enter inserts a line. Ctrl+S returns the draft to the caller. |
+| [Follow a build log](docs/STREAMING.md) | `zig build stream -- --sample` | Scroll back while a worker adds lines to a bounded log. |
+| [Run background work](docs/WORKERS.md) | `zig build worker -- --sample` | Enter starts a hash. The worker wakes an idle UI. |
+| [Draw a live scene](docs/GRAPHICS.md) | `zig build hybrid` | Control the wind and pause the scene in a cell grid or a Kitty graphics image. |
+| [Review an agent session](docs/AGENT-UI.md) | `node examples/session.mjs` | Inspect a transcript and compare linked screenshots locally. |
+
+For production tools, check [keyboard and color behavior](docs/ACCESSIBILITY.md), [multilingual input](docs/IME.md), [text width limits](docs/TEXT-WIDTH.md) and [terminal I/O](docs/TERMINAL.md).
 
 ## Start an app
 
-Create a movable project with its own source dependency, tests and build file. Use `projects` for the example above, `counter` for a minimal app, `compose` for a multiline editor or `jobs` for a virtual list.
+The [Projects starter](docs/STARTERS.md) gives you a searchable list, a detail pane and a confirmation dialog. Generate a directory with its own build file, source dependency and tests. Other templates include `counter`, `compose` and `jobs`.
 
 ```sh
 zig build new -- review --template projects
@@ -99,32 +159,6 @@ test "complete the invoice project" {
 ```
 
 [Screen tests](docs/TEST-SCREEN.md) can also resize the viewport, split a key sequence across reads, send clicks, inspect the text cursor and capture ANSI output or SVG. No terminal or wall-clock delays are required.
-
-## Build a tool you already need
-
-In a foreground Linux or macOS terminal, run these from the repository root. Pick a city, then review your working tree.
-
-```sh
-zig build apps
-printf '%s\n' London 東京 Lima | zig-out/bin/choose
-git diff --no-color | zig-out/bin/changes --split
-```
-
-The picker reads stdin, draws on the controlling terminal and writes only the selected line to stdout. The viewer keeps the selected source line as you switch layouts with **s**. To try a built-in patch, run `zig build changes -- --sample --split`.
-
-![The Changes example aligns removed and added lines with their original line numbers across two files.](docs/changes.svg)
-
-| Use case | Try it from the repository root | What to look for |
-| --- | --- | --- |
-| [Search commands](docs/COMMANDS.md) | `zig build commands` | Press Ctrl+P and type `show log` to match a title and an alias. |
-| [Browse 100,000 jobs](docs/JOBS.md) | `zig build jobs` | End jumps to the last job. Only visible rows need labels. |
-| [Compose a draft](docs/TEXTAREA.md) | `zig build compose` | Enter inserts a line. Ctrl+S returns the draft to the caller. |
-| [Follow a build log](docs/STREAMING.md) | `zig build stream -- --sample` | Scroll back while a worker adds lines to a bounded log. |
-| [Run background work](docs/WORKERS.md) | `zig build worker -- --sample` | Enter starts a hash. The worker wakes an idle UI. |
-| [Draw a live scene](docs/GRAPHICS.md) | `zig build hybrid` | Control the wind and pause the scene in a cell grid or a Kitty graphics image. |
-| [Review an agent session](docs/AGENT-UI.md) | `node examples/session.mjs` | Inspect a transcript and compare linked screenshots locally. |
-
-For production tools, check [keyboard and color behavior](docs/ACCESSIBILITY.md), [multilingual input](docs/IME.md), [text width limits](docs/TEXT-WIDTH.md) and [terminal I/O](docs/TERMINAL.md).
 
 ## Use Rust or Go
 

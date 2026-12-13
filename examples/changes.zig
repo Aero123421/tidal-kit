@@ -68,11 +68,12 @@ const Model = struct {
 };
 
 const usage =
-    \\usage: changes [--sample] [--split] [--once | --snapshot | --svg]
+    \\usage: changes [--sample] [--split] [--once | --snapshot | --svg] [--width COLS]
     \\       git diff --no-color | changes --split
     \\  --once      Print a summary
     \\  --snapshot  Print a 96 by 16 text preview
     \\  --svg       Export the preview as a standalone SVG
+    \\  --width     Set the column count for --snapshot or --svg (default 96)
     \\Press s to switch layouts. Narrow terminals use unified lines.
     \\
 ;
@@ -84,6 +85,7 @@ fn review() !void {
     _ = args.skip();
     var demo = false;
     var split = false;
+    var width: ?usize = null;
     var output: enum { automatic, once, snapshot, svg } = .automatic;
     const stdout = std.io.getStdOut();
     while (args.next()) |arg| {
@@ -91,6 +93,10 @@ fn review() !void {
             demo = true;
         } else if (std.mem.eql(u8, arg, "--split")) {
             split = true;
+        } else if (std.mem.eql(u8, arg, "--width") and width == null) {
+            const cols = std.fmt.parseUnsigned(usize, args.next() orelse return error.Usage, 10) catch return error.Usage;
+            if (cols == 0 or cols > ui.Grid.max_axis) return error.Usage;
+            width = cols;
         } else if (std.mem.eql(u8, arg, "--once") and output == .automatic) {
             output = .once;
         } else if (std.mem.eql(u8, arg, "--snapshot") and output == .automatic) {
@@ -102,6 +108,7 @@ fn review() !void {
         } else return error.Usage;
     }
 
+    if (width != null and output != .snapshot and output != .svg) return error.Usage;
     const stdin = std.io.getStdIn();
     if (!demo and stdin.isTty()) return error.Usage;
     const limits = ui.diff.Limits{};
@@ -114,7 +121,7 @@ fn review() !void {
     const tty = builtin.os.tag == .linux or builtin.os.tag == .macos;
     if (output == .snapshot or output == .svg) {
         var app = Model{ .view = if (split) try patch.splitView() else .{ .patch = &patch } };
-        var screen = try ui.testing.init(allocator, &app, 96, 16, .{});
+        var screen = try ui.testing.init(allocator, &app, width orelse 96, 16, .{});
         defer screen.deinit();
         _ = screen.step(0);
         if (output == .svg) {

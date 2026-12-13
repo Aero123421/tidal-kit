@@ -10,6 +10,8 @@ zig build run
 
 Type `invoice` to find **Invoice export**. Press Enter to review it, then Enter to mark it complete. The progress bar fills and the action changes to **Reopen**. Press Esc to clear the filter and use the arrow keys to move. Narrow the terminal to see the details move below the list. Uppercase Q quits. The sample keeps changes in memory until you exit.
 
+[Watch the replay](tour.svg) recorded from the [Projects app](../examples/projects.zig) at 84 × 20 cells, or open the [static view](projects.svg).
+
 For CI or a shell without a terminal, run `zig build test install` in the app directory. This runs the screen tests and installs `zig-out/bin/projects` (`projects.exe` on Windows).
 
 ## Make your first change

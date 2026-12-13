@@ -1,30 +1,90 @@
 # Tidal Kit
 
-**Zig製のターミナルUI（TUI）フレームワーク。** Zig・Rust・Goで、コマンドの途中に表示する選択画面から全画面アプリまで作れます。キー入力、クリック、リサイズは端末を開かずにテストで再現できます。JavaScriptからは同じ描画エンジンをWebAssemblyで使えます。
+Zig製のターミナルUI（TUI）フレームワークです。**Zig・Rust・Go** で対話型のツールを作り、キー入力やリサイズ、そのときの画面までテストで再現できます。
 
 [English](README.md) · [ドキュメント一覧](docs/README.md) · [Zig](docs/ZIG.md) · [Rust](docs/RUST.md) · [Go](docs/GO.md) · [TypeScript](bindings/js/README.ja.md) · [AI向け実装ガイド](docs/AI.md) · [MIT](LICENSE)
 
-![プロジェクト一覧をinvoiceで絞り込み、確認画面でInvoice exportを完了にする操作](docs/tour.svg)
+![夕暮れの海に浮かぶヨットと灯台。Tidal Kitの文字の下をカモメが飛び、水面で夕日が揺れる。](docs/coast.svg)
 
-[Projects](examples/projects.zig)を84列×20行で操作し、実際の描画結果4枚を[再生用のSVGに変換](examples/tour.zig)しました。[静止画を見る](docs/projects.svg)
+**この絵に使った文字は `▀` の1種類です。** 文字色でセルの上半分、背景色で下半分を塗ると、160列×36行の端末に160×72個の色を置けます。[タイトルの文字も、カモメも、波に映る夕日も](examples/coast_art.zig)同じ仕組みで描いています。
 
 ## まず動かす
 
-リポジトリのルートで **[Zig 0.14.1](https://ziglang.org/download/)** を使って実行します。Zigのコアに外部パッケージは不要です。[RustとGoの導入手順](#rustとgoで使う)もあります。
+**[Zig 0.14.1](https://ziglang.org/download/)** を用意し、フルカラー対応の端末でリポジトリのルートから実行します。Zigのコアに外部パッケージは不要です。
 
 ```sh
-zig build projects
+zig build coast
 ```
 
-`invoice` と入力して **Enter** で確認画面を開き、もう一度 **Enter** を押すと完了です。画面の幅を狭めると、詳細が一覧の下に移ります。**Esc** で絞り込みを解除し、大文字の **Q** で終了します。変更はアプリを閉じると消えます。
+波をクリックするか **I** を押すと、時間が止まり、選んだセルの上下のRGB値が見えます。矢印キーで移動、**Space** でコマ送り、もう一度 **I** で再生に戻ります。**T** でタイトルを消し、**Q** で終了します。
 
-ビルド済みのSDKをLinux・macOSで使う場合は、実行権限を保つために `unzip` で展開します。展開先の `tidal-kit` に移動して `sh demo.sh projects` を実行します。WindowsのPowerShellでは `.\demo.ps1 projects` で起動できます。
+冒頭の[アニメーション](examples/coast_svg.zig)は、[実際のアプリ](examples/coast.zig)から48フレームを記録したものです。変化のないセルは飛ばすので、端末に書き出す文字数は初回が **5,760文字**、続く47フレームは中央値で **294文字**。`zig build coast -- --stats` で同じ条件の測定を再現できます。
 
-ブラウザで試すなら、手元に保存した [TidalKit.html](TidalKit.html) をブラウザで開いてください。[作業履歴と画像の比較](TidalSession.html)や[アニメーション制作](TidalStudio.html)もオフラインで試せます。いずれも日本語と英語を切り替えられます。
+<details>
+<summary>波の反射を1セルだけZigで描く</summary>
+
+160列×36行で `TIDAL_REDUCED_MOTION=1` を設定して起動し、**I** を押した画面です。十字の位置は左上を原点として `(80, 28)`。上半分は夕日の金色で、下半分は海の青です。
+
+![kittyで起動したCoast。選択した1セルは上が #ffce6d、下が #416a92。](docs/coast-inspect.png)
+
+`draw` に渡される `ui.Canvas` を `c` とすると、セルの上端は `2 × 28`、下端はその次の行です。
+
+```zig
+const pixels = ui.graphics.Pixels.half(c);
+pixels.plot(80, 56, 0xffce6d);
+pixels.plot(80, 57, 0x416a92);
+```
+
+</details>
+
+## 狭い端末でGitの差分を読む
+
+<picture>
+  <source media="(max-width: 700px)" srcset="docs/changes-narrow.svg">
+  <img src="docs/changes.svg" alt="2ファイルの差分を表示するChanges。画面の幅に合わせて変更前後を左右または上下に表示。">
+</picture>
+
+`zig build changes -- --sample --split` を実行し、**n** で次の変更箇所に移動してから、幅を72列未満に縮めてみてください。[差分ビュー](examples/changes.zig)が選択中の行を保ったまま1列に切り替わります。幅を広げると左右の比較に戻ります。[48列](docs/changes-narrow.svg)と[96列](docs/changes.svg)の表示や、[Zig・Rust・Goの実装](tests/review_widgets)を比較できます。
+
+手元の差分を開いたり、シェルのパイプに選択画面を挟んだりする例です。LinuxかmacOSのフォアグラウンド端末で実行してください。選択画面は制御端末に描かれ、選んだ1行だけが標準出力に返ります。
+
+```sh
+zig build apps
+git diff --no-color | zig-out/bin/changes --split
+printf '%s\n' London 東京 Lima | zig-out/bin/choose
+```
+
+## 文字セルとピクセルで描き比べる
+
+<table>
+  <tr><th width="50%">120列×36行</th><th width="50%">960×576ピクセル</th></tr>
+  <tr>
+    <td><img src="docs/cells.jpg" width="100%" alt="文字セルで描いたAlpine。階段状の山の稜線と操作パネル。"></td>
+    <td><img src="docs/alpine.jpg" width="100%" alt="RGB画像で描いたAlpine。細かな稜線と光の反射。"></td>
+  </tr>
+</table>
+
+`zig build studio -- --auto --scene 3` で[Studio](examples/studio.zig)を起動します。対応するローカル端末ではKitty画像プロトコルを使います。**Space** で一時停止して **M** を押すと、同じ瞬間を文字セルで見られます。初めから文字セルで描くには `zig build studio -- --cells --scene 3` を使います。[描画の仕組み](docs/GRAPHICS.md)
+
+[Studio](TidalStudio.html)、[部品ギャラリー](TidalKit.html)、[作業履歴と画像の比較](TidalSession.html)は、手元に保存したHTMLファイルをブラウザで開いても試せます。いずれもオフラインで動き、日本語と英語を切り替えられます。
+
+## いつもの作業に組み込む
+
+| 用途 | ルートから実行するコマンド | 試せること |
+| --- | --- | --- |
+| [コマンド検索](docs/COMMANDS.md) | `zig build commands` | Ctrl+Pで開き、`show log` で名前と別名を組み合わせて検索 |
+| [10万件のジョブから選択](docs/JOBS.md) | `zig build jobs` | Endで末尾に移動し、表示に必要な行だけラベルを生成 |
+| [複数行の文章を編集](docs/TEXTAREA.md) | `zig build compose` | Enterで改行し、Ctrl+Sで呼び出し元に本文を返す |
+| [ビルドログを追跡](docs/STREAMING.md) | `zig build stream -- --sample` | 保存行数を制限し、受信中でも過去のログを読む |
+| [バックグラウンド処理](docs/WORKERS.md) | `zig build worker -- --sample` | Enterでハッシュ計算を開始し、ワーカーから画面を更新 |
+| [アニメーションを操作](docs/HYBRID.md) | `zig build hybrid` | 文字セルとKittyの画像表示で風の調節や一時停止を試す |
+| [AIの作業をレビュー](docs/SESSION.md) | `node examples/session.mjs` | 作業履歴をたどり、関連する画像をローカルで比較 |
+
+実運用では[キーボード操作と配色](docs/ACCESSIBILITY.md)、[日本語入力](docs/IME.md)、[文字幅の制約](docs/TEXT-WIDTH.md)、[端末と標準入出力の分離](docs/TERMINAL.md)もご確認ください。
 
 ## 自分のアプリを作る
 
-ビルド設定、テスト、SDKのソースが入ったディレクトリを生成します。上のアプリは `projects`、最小構成は `counter`、複数行の入力画面は `compose`、大量の行を扱う一覧は `jobs` です。
+[Projectsのテンプレート](docs/STARTERS.md)には検索できる一覧、詳細ペイン、確認ダイアログがあります。ビルド設定、SDKのソース、テストを含むディレクトリを生成します。ほかに `counter`、`compose`、`jobs` を選べます。
 
 ```sh
 zig build new -- review --template projects
@@ -99,32 +159,6 @@ test "complete the invoice project" {
 ```
 
 [画面テスト](docs/TEST-SCREEN.md)では、リサイズ、途中で分割されたキー入力、クリック、文字入力位置の確認、ANSI出力やSVGの保存もできます。実際の端末を開いたり、時間の経過を待ったりする必要はありません。
-
-## いつもの作業に組み込む
-
-LinuxまたはmacOSのフォアグラウンド端末で、リポジトリのルートから実行します。都市を選んだあと、作業中のGit差分を表示します。
-
-```sh
-zig build apps
-printf '%s\n' London 東京 Lima | zig-out/bin/choose
-git diff --no-color | zig-out/bin/changes --split
-```
-
-選択画面は標準入力から候補を読み、制御端末にUIを表示し、選んだ1行だけを標準出力に返します。差分画面は **s** で表示形式を切り替えても選択中の行を保ちます。手元に差分がないときは `zig build changes -- --sample --split` を試してください。
-
-![2ファイルの変更前と変更後を、元の行番号を付けて左右に並べた差分画面](docs/changes.svg)
-
-| 用途 | ルートから実行するコマンド | 試せること |
-| --- | --- | --- |
-| [コマンド検索](docs/COMMANDS.md) | `zig build commands` | Ctrl+Pで開き、`show log` で名前と別名を組み合わせて検索 |
-| [10万件のジョブから選択](docs/JOBS.md) | `zig build jobs` | Endで末尾に移動し、表示に必要な行だけラベルを生成 |
-| [複数行の文章を編集](docs/TEXTAREA.md) | `zig build compose` | Enterで改行し、Ctrl+Sで呼び出し元に本文を返す |
-| [ビルドログを追跡](docs/STREAMING.md) | `zig build stream -- --sample` | 保存行数を制限し、受信中でも過去のログを読む |
-| [バックグラウンド処理](docs/WORKERS.md) | `zig build worker -- --sample` | Enterでハッシュ計算を開始し、ワーカーから画面を更新 |
-| [アニメーションを操作](docs/HYBRID.md) | `zig build hybrid` | 文字セルとKittyの画像表示で風の調節や一時停止を試す |
-| [AIの作業をレビュー](docs/SESSION.md) | `node examples/session.mjs` | 作業履歴をたどり、関連する画像をローカルで比較 |
-
-実運用では[キーボード操作と配色](docs/ACCESSIBILITY.md)、[日本語入力](docs/IME.md)、[文字幅の制約](docs/TEXT-WIDTH.md)、[端末と標準入出力の分離](docs/TERMINAL.md)もご確認ください。
 
 ## RustとGoで使う
 

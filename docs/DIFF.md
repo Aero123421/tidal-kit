@@ -37,7 +37,8 @@ line survives both transitions.
 `--snapshot` prints the first 96 × 16 cells as plain text. `--svg` exports
 the same frame as a standalone image, including the visible patch text.
 Both options override automatic summary mode. To reproduce the image above,
-run `zig build changes -- --sample --split --svg > review.svg`.
+run `zig build changes -- --sample --split --svg > review.svg`. Add `--width 48`
+to either preview command to see the [narrow layout](changes-narrow.svg).
 
 ## Reading the pane
 

@@ -59,7 +59,15 @@ def check(binary):
     assert not svg.stderr and b"\x1b" not in svg.stdout
     assert ElementTree.fromstring(svg.stdout).tag == "{http://www.w3.org/2000/svg}svg"
     assert svg.stdout == (ROOT / "docs/changes.svg").read_bytes()
-    for flags in (["--snapshot", "--once"], ["--svg", "--snapshot"], ["--wrong"]):
+    narrow = subprocess.check_output([binary, "--sample", "--split", "--svg", "--width", "48"], timeout=5)
+    assert narrow == (ROOT / "docs/changes-narrow.svg").read_bytes()
+    for width, split_mode in [(71, False), (72, True)]:
+        view = subprocess.check_output([binary, "--sample", "--split", "--width", str(width), "--snapshot"], timeout=5)
+        assert (b"Split" in view.splitlines()[0]) == split_mode
+    for flags in (["--snapshot", "--once"], ["--svg", "--snapshot"], ["--wrong"],
+                  ["--width", "48"], ["--svg", "--width"], ["--width", "x", "--snapshot"],
+                  ["--svg", "--width", "0"], ["--width", "8193", "--svg"],
+                  ["--width", "48", "--width", "72", "--svg"]):
         bad = subprocess.run([binary, *flags], input=PATCH, capture_output=True, timeout=5)
         assert bad.returncode and not bad.stdout and b"usage:" in bad.stderr
     print("PASS changes pipe, sample, invalid arguments, split snapshot, SVG, empty, truncated and oversized data")

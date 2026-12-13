@@ -33,6 +33,10 @@ sh tests/pixel_smoke.sh
 python3 playground/build.py
 python3 playground/session.py
 zig build tour > docs/tour.svg
+zig build coast -- --svg > docs/coast.svg
+zig build coast -- --stats
+zig build changes -- --sample --split --svg > docs/changes.svg
+zig build changes -- --sample --split --svg --width 48 > docs/changes-narrow.svg
 sh tests/check.sh
 (cd bindings/react && npm ci --ignore-scripts && npm run check && npm test && python3 test-session.py)
 (cd bindings/solid && npm ci --ignore-scripts && npm run check && npm test)

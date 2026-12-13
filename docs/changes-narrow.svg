@@ -1,0 +1,60 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="480" height="320" viewBox="0 0 480 320" font-family="DejaVu Sans Mono, Noto Sans Mono CJK JP, ui-monospace, monospace" font-size="16.6" xml:space="preserve" white-space="pre">
+<rect width="100%" height="100%" fill="#69e1e5"/>
+<svg x="10" y="0" width="70" height="20" overflow="hidden" color="#0b0e18" fill="currentColor"><text y="15" textLength="70" lengthAdjust="spacingAndGlyphs" font-weight="bold">Changes</text></svg>
+<svg x="110" y="0" width="50" height="20" overflow="hidden" color="#0b0e18" fill="currentColor"><text y="15" textLength="50" lengthAdjust="spacingAndGlyphs" font-weight="bold">+4 -2</text></svg>
+<svg x="190" y="0" width="70" height="20" overflow="hidden" color="#0b0e18" fill="currentColor"><text y="15" textLength="70" lengthAdjust="spacingAndGlyphs" font-weight="bold">2 files</text></svg>
+<svg x="290" y="0" width="70" height="20" overflow="hidden" color="#0b0e18" fill="currentColor"><text y="15" textLength="70" lengthAdjust="spacingAndGlyphs" font-weight="bold">3 hunks</text></svg>
+<rect x="0" y="20" width="480" height="20" fill="#24223d"/>
+<svg x="10" y="20" width="80" height="20" overflow="hidden" color="#f2f1fc" fill="currentColor"><text y="15" textLength="80" lengthAdjust="spacingAndGlyphs" font-weight="bold">Hunk 1/3</text></svg>
+<svg x="110" y="20" width="160" height="20" overflow="hidden" color="#f2f1fc" fill="currentColor"><text y="15" textLength="160" lengthAdjust="spacingAndGlyphs" font-weight="bold">b/src/prompt.zig</text></svg>
+<rect x="0" y="40" width="480" height="20" fill="#24223d"/>
+<svg x="0" y="40" width="170" height="20" overflow="hidden" color="#69e1e5" fill="currentColor"><text y="15" textLength="170" lengthAdjust="spacingAndGlyphs" font-weight="bold">&gt; @@ -3,3 +3,4 @@</text></svg>
+<svg x="190" y="40" width="160" height="20" overflow="hidden" color="#69e1e5" fill="currentColor"><text y="15" textLength="160" lengthAdjust="spacingAndGlyphs" font-weight="bold">b/src/prompt.zig</text></svg>
+<rect x="0" y="60" width="480" height="20" fill="#0b0e18"/>
+<svg x="30" y="60" width="10" height="20" overflow="hidden" color="#959fbc" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">3</text></svg>
+<svg x="60" y="60" width="10" height="20" overflow="hidden" color="#959fbc" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">3</text></svg>
+<svg x="100" y="60" width="150" height="20" overflow="hidden" color="#f2f1fc" fill="currentColor"><text y="15" textLength="150" lengthAdjust="spacingAndGlyphs">const title = "</text></svg>
+<svg x="250" y="60" width="20" height="20" overflow="hidden" color="#f2f1fc" fill="currentColor"><text y="15" textLength="20" lengthAdjust="spacingAndGlyphs">海</text></svg>
+<svg x="270" y="60" width="20" height="20" overflow="hidden" color="#f2f1fc" fill="currentColor"><text y="15" textLength="20" lengthAdjust="spacingAndGlyphs">辺</text></svg>
+<svg x="290" y="60" width="20" height="20" overflow="hidden" color="#f2f1fc" fill="currentColor"><text y="15" textLength="20" lengthAdjust="spacingAndGlyphs">";</text></svg>
+<rect x="0" y="80" width="480" height="20" fill="#201a23"/>
+<svg x="30" y="80" width="10" height="20" overflow="hidden" color="#959fbc" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">4</text></svg>
+<svg x="80" y="80" width="250" height="20" overflow="hidden" color="#ff9b98" fill="currentColor"><text y="15" textLength="250" lengthAdjust="spacingAndGlyphs">- const prompt = "Start";</text></svg>
+<rect x="0" y="100" width="480" height="20" fill="#162025"/>
+<svg x="60" y="100" width="10" height="20" overflow="hidden" color="#959fbc" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">4</text></svg>
+<svg x="80" y="100" width="340" height="20" overflow="hidden" color="#86e5ad" fill="currentColor"><text y="15" textLength="340" lengthAdjust="spacingAndGlyphs">+ const prompt = "Open a project";</text></svg>
+<rect x="0" y="120" width="480" height="20" fill="#162025"/>
+<svg x="60" y="120" width="10" height="20" overflow="hidden" color="#959fbc" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">5</text></svg>
+<svg x="80" y="120" width="350" height="20" overflow="hidden" color="#86e5ad" fill="currentColor"><text y="15" textLength="350" lengthAdjust="spacingAndGlyphs">+ const hint = "Enter to continue";</text></svg>
+<rect x="0" y="140" width="480" height="20" fill="#0b0e18"/>
+<svg x="30" y="140" width="10" height="20" overflow="hidden" color="#959fbc" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">5</text></svg>
+<svg x="60" y="140" width="10" height="20" overflow="hidden" color="#959fbc" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">6</text></svg>
+<svg x="100" y="140" width="170" height="20" overflow="hidden" color="#f2f1fc" fill="currentColor"><text y="15" textLength="170" lengthAdjust="spacingAndGlyphs">const width = 32;</text></svg>
+<rect x="0" y="160" width="480" height="20" fill="#13202a"/>
+<svg x="20" y="160" width="300" height="20" overflow="hidden" color="#69e1e5" fill="currentColor"><text y="15" textLength="300" lengthAdjust="spacingAndGlyphs" font-weight="bold">@@ -20 +21 @@ fn draw() void {</text></svg>
+<svg x="340" y="160" width="140" height="20" overflow="hidden" color="#69e1e5" fill="currentColor"><text y="15" textLength="140" lengthAdjust="spacingAndGlyphs" font-weight="bold">b/src/prompt.…</text></svg>
+<rect x="0" y="180" width="480" height="20" fill="#201a23"/>
+<svg x="20" y="180" width="20" height="20" overflow="hidden" color="#959fbc" fill="currentColor"><text y="15" textLength="20" lengthAdjust="spacingAndGlyphs">20</text></svg>
+<svg x="80" y="180" width="10" height="20" overflow="hidden" color="#ff9b98" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">-</text></svg>
+<svg x="140" y="180" width="130" height="20" overflow="hidden" color="#ff9b98" fill="currentColor"><text y="15" textLength="130" lengthAdjust="spacingAndGlyphs">show(prompt);</text></svg>
+<rect x="0" y="200" width="480" height="20" fill="#162025"/>
+<svg x="50" y="200" width="20" height="20" overflow="hidden" color="#959fbc" fill="currentColor"><text y="15" textLength="20" lengthAdjust="spacingAndGlyphs">21</text></svg>
+<svg x="80" y="200" width="10" height="20" overflow="hidden" color="#86e5ad" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">+</text></svg>
+<svg x="140" y="200" width="270" height="20" overflow="hidden" color="#86e5ad" fill="currentColor"><text y="15" textLength="270" lengthAdjust="spacingAndGlyphs">showWithHint(prompt, hint);</text></svg>
+<rect x="0" y="220" width="480" height="20" fill="#13202a"/>
+<svg x="20" y="220" width="130" height="20" overflow="hidden" color="#69e1e5" fill="currentColor"><text y="15" textLength="130" lengthAdjust="spacingAndGlyphs" font-weight="bold">@@ -0,0 +1 @@</text></svg>
+<svg x="170" y="220" width="180" height="20" overflow="hidden" color="#69e1e5" fill="currentColor"><text y="15" textLength="180" lengthAdjust="spacingAndGlyphs" font-weight="bold">b/docs/example.txt</text></svg>
+<rect x="0" y="240" width="480" height="20" fill="#162025"/>
+<svg x="60" y="240" width="10" height="20" overflow="hidden" color="#959fbc" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">1</text></svg>
+<svg x="80" y="240" width="160" height="20" overflow="hidden" color="#86e5ad" fill="currentColor"><text y="15" textLength="160" lengthAdjust="spacingAndGlyphs">+ Open a project</text></svg>
+<svg x="270" y="240" width="10" height="20" overflow="hidden" color="#86e5ad" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">•</text></svg>
+<svg x="310" y="240" width="170" height="20" overflow="hidden" color="#86e5ad" fill="currentColor"><text y="15" textLength="170" lengthAdjust="spacingAndGlyphs">Enter to continue</text></svg>
+<rect x="0" y="260" width="480" height="20" fill="#0b0e18"/>
+<rect x="0" y="280" width="480" height="20" fill="#0b0e18"/>
+<rect x="0" y="300" width="480" height="20" fill="#24223d"/>
+<svg x="10" y="300" width="60" height="20" overflow="hidden" color="#f2f1fc" fill="currentColor"><text y="15" textLength="60" lengthAdjust="spacingAndGlyphs">q quit</text></svg>
+<svg x="100" y="300" width="70" height="20" overflow="hidden" color="#f2f1fc" fill="currentColor"><text y="15" textLength="70" lengthAdjust="spacingAndGlyphs">s split</text></svg>
+<svg x="200" y="300" width="80" height="20" overflow="hidden" color="#f2f1fc" fill="currentColor"><text y="15" textLength="80" lengthAdjust="spacingAndGlyphs">n/p hunk</text></svg>
+<svg x="310" y="300" width="80" height="20" overflow="hidden" color="#f2f1fc" fill="currentColor"><text y="15" textLength="80" lengthAdjust="spacingAndGlyphs">j/k line</text></svg>
+<svg x="420" y="300" width="60" height="20" overflow="hidden" color="#f2f1fc" fill="currentColor"><text y="15" textLength="60" lengthAdjust="spacingAndGlyphs">←/→ p…</text></svg>
+</svg>

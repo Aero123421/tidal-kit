@@ -70,6 +70,7 @@ pub fn build(b: *std.Build) void {
     inline for (.{
         .{ "hello", "examples/hello.zig", false, "Draw text and a progress bar" },
         .{ "projects", "examples/projects.zig", true, "Search projects and browse a responsive detail view" },
+        .{ "coast", "examples/coast.zig", false, "Inspect an animated half-block seascape" },
         .{ "tour", "examples/tour.zig", false, "Replay the Projects example as a self-contained SVG" },
         .{ "commands", "examples/commands.zig", true, "Find and preview actions in a command palette" },
         .{ "jobs", "examples/jobs.zig", true, "Pick from 100,000 jobs with a virtual list" },
@@ -93,9 +94,11 @@ pub fn build(b: *std.Build) void {
         exe.root_module.addImport("tidal", mod);
         if (macos) exe.linkLibC();
         if (windows) exe.linkSystemLibrary("kernel32");
-        if (entry[2]) {
+        if (entry[2] or comptime std.mem.eql(u8, entry[0], "coast")) {
             const cases = b.addTest(.{ .name = "test-" ++ entry[0], .root_module = exe.root_module });
             check_apps.dependOn(&b.addRunArtifact(cases).step);
+        }
+        if (entry[2]) {
             const install = b.addInstallArtifact(exe, .{});
             apps.dependOn(&install.step);
             if (comptime std.mem.eql(u8, entry[0], "demo")) b.getInstallStep().dependOn(&install.step);

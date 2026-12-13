@@ -12,6 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 TREES = ("docs", "bindings", "starter", "skills", "playground", ".github", "examples", "bench")
 SKIP = {"node_modules", "target", ".verify", "zig-out", ".zig-cache"}
 LINK = re.compile(r"\]\(([^()\s]+)\)")
+IMAGE = re.compile(r'<(?:img|source)\b[^>]*?\bsrc(?:set)?="([^"\s,]+)"')
 HEADING = re.compile(r"^#{1,6}\s+(.+?)\s*$")
 
 
@@ -50,7 +51,7 @@ def check():
     count = 0
     for source in sorted(sources):
         for line, text in lines(source):
-            for href in LINK.findall(text):
+            for href in LINK.findall(text) + IMAGE.findall(text):
                 url = urlsplit(href)
                 if url.scheme or url.netloc:
                     continue
