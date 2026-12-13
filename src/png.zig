@@ -197,12 +197,13 @@ const Idat = struct {
 };
 
 fn paeth(left: u8, up: u8, diag: u8) u8 {
-    const dx = @as(i16, up) - diag;
-    const dy = @as(i16, left) - diag;
-    const x = @abs(dx);
-    const y = @abs(dy);
-    const d = @abs(dx + dy);
-    return if (x <= y and x <= d) left else if (y <= d) up else diag;
+    const lo = @min(left, up);
+    const hi = @max(left, up);
+    // Paeth chooses the sample nearest left + up - diag. Comparing
+    // with the two midpoints avoids absolute values and keeps both
+    // tie breaks in favor of the horizontal or vertical neighbor.
+    const threshold = 3 * @as(i16, diag) - @as(i16, left) - @as(i16, up);
+    return if (threshold <= lo) hi else if (threshold >= hi) lo else diag;
 }
 
 fn unfilter(filter: u8, row: []u8, prev: []const u8, step: usize) !void {
@@ -218,8 +219,20 @@ fn unfilter(filter: u8, row: []u8, prev: []const u8, step: usize) !void {
             const left: u16 = if (i < step) 0 else row[i - step];
             v.* +%= @intCast((left + u) / 2);
         },
-        4 => for (row, prev, 0..) |*v, u, i| {
-            v.* +%= if (i < step) u else paeth(row[i - step], u, prev[i - step]);
+        4 => switch (step) {
+            inline 1...4 => |n| {
+                // Keep the preceding pixel in registers. Each channel has
+                // its own predictor, starting with zero at the left edge.
+                const Pixel = [n]u8;
+                var left: Pixel = @splat(0);
+                var diag: Pixel = @splat(0);
+                for (std.mem.bytesAsSlice(Pixel, row), std.mem.bytesAsSlice(Pixel, prev)) |*dest, up| {
+                    inline for (0..n) |i| left[i] = dest[i] +% paeth(left[i], up[i], diag[i]);
+                    diag = up;
+                    dest.* = left;
+                }
+            },
+            else => unreachable,
         },
         else => return error.InvalidPng,
     }
@@ -228,25 +241,54 @@ fn unfilter(filter: u8, row: []u8, prev: []const u8, step: usize) !void {
 // Each input pixel spans out_w × out_h integer units, and each output pixel
 // spans src_w × src_h. No rounding at fractional box boundaries. Even at the
 // source pixel limit, 255 * area + area/2 fits u32.
-fn add(dst: *Sum, rgb: RGB, weight: usize) void {
-    inline for (0..3) |i| dst[i] += @as(u32, rgb[i]) * @as(u32, @intCast(weight));
-}
-fn accumulate(info: *const Info, row: []const u8, bg: RGB, sums: []Sum, wy: usize) !void {
-    var dx: usize = 0;
-    var room = info.width;
-    for (0..info.width) |x| {
-        const rgb = try info.pixel(row[x * info.channels ..], bg);
-        const take = @min(room, sums.len);
-        add(&sums[dx], rgb, take * wy);
-        room -= take;
-        if (room == 0) {
-            dx += 1;
-            const spill = sums.len - take;
-            if (spill != 0) add(&sums[dx], rgb, spill * wy);
-            room = info.width - spill;
+const Band = struct {
+    weight: u32,
+    carry: u32,
+    area: u32,
+    sums: []Sum,
+    dest: ?[]u8,
+
+    fn apply(b: Band, info: *const Info, row: []const u8, bg: RGB) !void {
+        if (info.format == 2 and info.alpha.len == 0) return b.reduce(info, row, bg, .rgb);
+        if (info.format == 6) return b.reduce(info, row, bg, .rgba);
+        return b.reduce(info, row, bg, .other);
+    }
+
+    // Choose the two common fast paths once per row.
+    fn reduce(b: Band, info: *const Info, row: []const u8, bg: RGB, comptime format: enum { rgb, rgba, other }) !void {
+        const width: u32 = @intCast(info.width);
+        const out: u32 = @intCast(b.sums.len);
+        var dx: usize = 0;
+        var room = width;
+        var line: Sum = @splat(0);
+        for (0..width) |x| {
+            const rgb = switch (format) {
+                .rgb => row[x * 3 ..][0..3].*,
+                .rgba => matte(row[x * 4 ..][0..3].*, row[x * 4 + 3], bg),
+                else => try info.pixel(row[x * info.channels ..], bg),
+            };
+            const take = @min(room, out);
+            inline for (0..3) |i| line[i] += rgb[i] * take;
+            room -= take;
+            if (room == 0) {
+                const spill = out - take;
+                // One exact horizontal sum feeds both vertical fragments.
+                // Emit a completed box and seed the next in the same pass.
+                const sum = &b.sums[dx];
+                inline for (0..3) |i| {
+                    const total = sum[i] + line[i] * b.weight;
+                    if (b.dest) |dest| {
+                        dest[dx * 3 + i] = @intCast((total + b.area / 2) / b.area);
+                        sum[i] = line[i] * b.carry;
+                    } else sum[i] = total;
+                    line[i] = rgb[i] * spill;
+                }
+                room = width - spill;
+                dx += 1;
+            }
         }
     }
-}
+};
 
 /// Returns a caller-owned thumbnail that fits the requested bounds. Retains
 /// the original dimensions when possible. Output dimensions round down with
@@ -290,7 +332,10 @@ fn decodeInfo(a: std.mem.Allocator, info: Info, opts: Options) !Bitmap {
     // PNG permits DEFLATE without a preset dictionary (RFC 1950).
     if (z % 31 != 0 or z & 0x20 != 0 or z & 0xf00 != 0x800 or z >> 12 > 7) return error.InvalidPng;
     // Zig 0.14.1 uses a fixed ~75 KiB zlib history / decoder on the stack.
-    var inflate = std.compress.zlib.decompressor(chunks.reader());
+    // A wider lookahead reduces small reads. IDAT is a bounded stream:
+    // read-ahead beyond the zlib footer is rejected by unreadBytes below.
+    const Inflate = std.compress.flate.inflate.Inflate(.zlib, u64, @TypeOf(chunks.reader()));
+    var inflate = Inflate.init(chunks.reader());
     const reader = inflate.reader();
 
     var w = info.width;
@@ -335,18 +380,18 @@ fn decodeInfo(a: std.mem.Allocator, info: Info, opts: Options) !Bitmap {
             }
         } else {
             const take = @min(room, h);
-            try accumulate(&info, row, bg, sums, take);
-            room -= take;
-            if (room == 0) {
-                for (sums) |sum| {
-                    inline for (0..3) |c| rgb[offset + c] = @intCast((sum[c] + area / 2) / area);
-                    offset += 3;
-                }
-                @memset(sums, @splat(0));
-                const spill = h - take;
-                if (spill != 0) try accumulate(&info, row, bg, sums, spill);
-                room = info.height - spill;
-            }
+            const spill = h - take;
+            const emit = room == take;
+            const band = Band{
+                .weight = @intCast(take),
+                .carry = @intCast(spill),
+                .area = area,
+                .sums = sums,
+                .dest = if (emit) rgb[offset..][0 .. w * 3] else null,
+            };
+            try band.apply(&info, row, bg);
+            if (emit) offset += w * 3;
+            room = if (emit) info.height - spill else room - take;
         }
         std.mem.swap([]u8, &prev, &row);
     }
@@ -421,6 +466,25 @@ test "PNG indexed color with alpha, multiple IDAT boundaries and empty chunks" {
     }
     f.chunk("IDAT", "");
     try f.check(.{ .background = 0x0000ff }, &.{ 0, 0, 255, 128, 0, 127, 9, 8, 7, 9, 8, 7, 128, 0, 127, 0, 0, 255 });
+}
+
+test "PNG zlib lookahead never accepts a short footer or bytes beyond it" {
+    // zlib.compress(bytes(2)), one black grayscale pixel.
+    const stream = "\x78\x9c\x63\x60\x00\x00\x00\x02\x00\x01";
+    var ok = Fixture.init(1, 1, 0);
+    ok.chunk("IDAT", stream);
+    try ok.check(.{}, &.{ 0, 0, 0 });
+    for (1..5) |missing| {
+        var short = Fixture.init(1, 1, 0);
+        short.chunk("IDAT", stream[0 .. stream.len - missing]);
+        try t.expectError(error.InvalidPng, decode(t.allocator, short.finish(), .{}));
+    }
+    const padded = stream ++ ("\x00" ** 9);
+    for (1..10) |extra| {
+        var trailing = Fixture.init(1, 1, 0);
+        trailing.chunk("IDAT", padded[0 .. stream.len + extra]);
+        try t.expectError(error.InvalidPng, decode(t.allocator, trailing.finish(), .{}));
+    }
 }
 
 test "PNG gray and RGB transparency keys, gray alpha, RGBA and solid RGB" {
@@ -576,4 +640,72 @@ test "exact decode flattens against the requested matte and never resizes" {
     oversized.rows(&.{0});
     try t.expectError(error.ImageTooLarge, decodeExact(t.allocator, oversized.finish(), 0));
     try t.expectError(error.InvalidOptions, decodeExact(t.allocator, "", 0x1000000));
+}
+
+test "Paeth predictor agrees with nearest sample and PNG tie order" {
+    // Translation does not affect any distance. Set the smallest sample
+    // to zero in turn to cover all triplets without a 256^3 test.
+    for (0..256) |x| for (0..256) |y| {
+        const a: u8 = @intCast(x);
+        const b: u8 = @intCast(y);
+        for ([_]RGB{ .{ 0, a, b }, .{ a, 0, b }, .{ a, b, 0 } }) |v| {
+            const p = @as(i16, v[0]) + v[1] - v[2];
+            const left = @abs(p - v[0]);
+            const up = @abs(p - v[1]);
+            const diag = @abs(p - v[2]);
+            const expected = if (left <= up and left <= diag) v[0] else if (up <= diag) v[1] else v[2];
+            try t.expectEqual(expected, paeth(v[0], v[1], v[2]));
+        }
+    };
+}
+
+test "PNG scaled colors match exact RGB box integrals for all formats and filters" {
+    var rng = std.Random.DefaultPrng.init(0x58c5719);
+    const rand = rng.random();
+    for ([_]u8{ 0, 2, 3, 4, 6 }, [_]usize{ 1, 3, 1, 2, 4 }) |format, channels| {
+        for (0..16) |trial| {
+            const w = rand.intRangeAtMost(u32, 1, 11);
+            const h = rand.intRangeAtMost(u32, 1, 11);
+            var f = Fixture.init(w, h, format);
+            if (format == 3) {
+                var palette: [768]u8 = undefined;
+                rand.bytes(&palette);
+                f.chunk("PLTE", &palette);
+                f.chunk("tRNS", palette[0..128]);
+            } else if (trial % 2 == 0) {
+                if (format == 0) f.chunk("tRNS", &.{ 0, 0 });
+                if (format == 2) f.chunk("tRNS", &.{ 0, 0, 0, 0, 0, 0 });
+            }
+            var data: [512]u8 = undefined;
+            const stride = 1 + w * channels;
+            const rows = data[0 .. h * stride];
+            rand.bytes(rows);
+            @memset(rows[1..][0..channels], 0);
+            for (0..h) |y| rows[y * stride] = @intCast((trial + y) % 5);
+            f.rows(rows);
+            const bytes = f.finish();
+            const bg = rand.int(u24);
+            var src = try decodeExact(t.allocator, bytes, bg);
+            defer src.deinit(t.allocator);
+            var thumb = try decode(t.allocator, bytes, .{
+                .max_width = rand.intRangeAtMost(u32, 1, w),
+                .max_height = rand.intRangeAtMost(u32, 1, h),
+                .background = bg,
+            });
+            defer thumb.deinit(t.allocator);
+
+            // Directly sample the common integer lattice, with no shared
+            // running sum, spill logic or row traversal from Band.
+            for (0..thumb.height) |y| for (0..thumb.width) |x| {
+                var total: Sum = @splat(0);
+                for (0..h) |dy| for (0..w) |dx| {
+                    const sy = (y * h + dy) / thumb.height;
+                    const sx = (x * w + dx) / thumb.width;
+                    for (0..3) |i| total[i] += src.rgb[(sy * w + sx) * 3 + i];
+                };
+                const area = w * h;
+                for (0..3) |i| try t.expectEqual((total[i] + area / 2) / area, thumb.rgb[(y * thumb.width + x) * 3 + i]);
+            };
+        }
+    }
 }
