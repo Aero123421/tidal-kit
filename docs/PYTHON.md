@@ -226,6 +226,35 @@ Windows のコマンドプロンプトでは SDK のルートで次のコマン�
 
 検索部品では `Choice.CHOSEN` を確認してから `selected` に対応する処理を実行します。検索語は UTF-8 で 1,024 バイト以内です。`Choice.REJECTED` の場合は再描画し、検索語の編集、選択の移動、初期化のいずれかを行ってから確定します。`TextArea.handle` の戻り値は `Edit.EDITED`、`MOVED`、`IGNORED`、`REJECTED` です。途中で切れた貼り付けや拒否された編集は文書を変更しません。文書の上限は 1 MiB です。入力先ではない Picker や TextArea には描画時に `focused=False` を渡します。
 
+### 1 行の入力欄で更新される一覧を検索する
+
+レコードは Python 側に保持し、ラベルだけを `FilterIndex` にまとめます。検索ごとにネイティブ関数を 1 回呼び出してラベル全体を走査します。`FieldResult.EDITED` を受け取ったら検索し直し、元の行番号を使って `VirtualList` に表示します。
+
+```python
+from tidal import Field, FieldResult, FilterIndex, PasteEvent, Tidal, VirtualList, find
+
+jobs = [(10, "Build"), (21, "Deploy · 東京"), (32, "Deploy · 大阪")]
+index = FilterIndex(label for job_id, label in jobs)
+rows = VirtualList(len(index))
+with Field() as query, Tidal(24, 3) as ui:
+    result = query.handle(PasteEvent("deploy · 東".encode()))
+    if result is FieldResult.EDITED:
+        hits = index.filter(query.text)
+        rows.set_length(len(hits))
+        query.draw(ui, placeholder="Search jobs")
+        rows.draw(ui, lambda i: jobs[hits[i]][1], y=1, focused=False)
+        if rows.selected is not None:
+            job_id, label = jobs[hits[rows.selected]]
+            assert job_id == 21
+            start, end = find(label, query.text)
+            assert label.encode()[start:end].decode() == "Deploy · 東"
+```
+
+- `Field(text="", max_bytes=512)` の容量は 1〜65,536 バイトです。1 行だけ描画し、空欄時の案内は `placeholder` に指定します。貼り付けは `PasteEvent` を分割せず、フォーカス中の入力欄へ渡します。`insert(value)` は選択範囲を一括で置き換え、`text` への代入は値全体を置き換えます。`state.cursor`、`state.selection_start`、`state.selection_end` は UTF-8 のバイト位置です。
+- Enter で `FieldResult.SUBMITTED` を受け取ったときだけ確定します。貼り付けの途中切れ、容量超過、不正な UTF-8、タブや改行を含む端末の制御文字、書字方向を上書きする制御文字は拒否され、元の値が残ります。編集の拒否は `REJECTED`、代入の失敗は `ValueError` です。`state.rejected` が真の間は警告を表示してください。編集か代入に成功するか、Esc（`CANCELLED`）を押すまで Enter は無効です。カーソル移動は `MOVED`、上下キーなど入力欄で処理しないイベントは `IGNORED` になるので一覧へ渡せます。
+- `index.filter(query)` は一致した元の行番号（0 始まり）を独立した `array('I')` で返します。同じラベルも元の順序で残り、空の検索語なら全件一致します。`len(index)` は全件数で、`append(label)` は新しい行番号を返します。並べ替えや置き換えの後は `rebuild(labels)`、バッファを解放するには `clear()` を使います。作成したスレッドで使用し、`close()` は不要です。
+- 検索には `str` と `bytes` が使えます。検索語は正しい UTF-8 で 512 バイト以内です。ラベルに NUL や改行を含められ、不正なバイトをまたいだ一致はありません。`find` のラベルまたはインデックス全体の上限は 64 MiB、件数は最大 1,048,576 行です。`find` は最初の一致のバイト範囲（終端を含まない）または `None` を返します。Unicode 15 の単純ケースフォールディングにより `Kſ` と `ks`、`σ` と `ς` は一致します。`ß` と `ss` は区別し、正規化は行いません。
+
 ### 部品の配色を選ぶ
 
 `Theme()` は従来の標準色です。紺地に淡いオレンジのアクセントを使う `Theme.DUSK`、黒地に水色でフォーカスを示す `Theme.HIGH_CONTRAST_DARK`、白地に青を使う `Theme.HIGH_CONTRAST_LIGHT` を選べます。`snippets.py` に `--theme dusk`、`--theme dark`、`--theme light` のいずれかを付けて試せます。自分の画面を描くときは、画面を消去するときも部品と同じ背景色を使います。

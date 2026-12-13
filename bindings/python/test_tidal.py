@@ -5,6 +5,7 @@ import pickle
 import struct
 import unittest
 import zlib
+from array import array
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 from dataclasses import astuple, replace
@@ -13,6 +14,7 @@ from unittest.mock import patch
 import tidal
 
 from tidal import (Action, App, Attr, Batch, Cell, Decoder, FocusEvent, ImageMetrics, KeyEvent, Mode,
+                   Field, FieldResult, FieldState, FilterIndex, find,
                    MouseEvent, MousePixel, PasteEvent, PixelSurface, PngError, PngStatus, Tidal,
                    TextArea, TextAreaState, Picker, CommandPalette, Command, Edit,
                    Choice, VirtualList, TestScreen, Theme, Focus, Region, Route, Split, SplitLayout)
@@ -618,7 +620,8 @@ class TestCellImages(unittest.TestCase):
             def __getattr__(self, name):
                 if name in ("tidal_draw_rgb", "tidal_measure_image", "tidal_pixels_load_png_status",
                             "tidal_split_layout", "tidal_cell_at", "tidal_text_cursor",
-                            "tidal_set_text_cursor", "tidal_ansi_line", "tidal_ansi_width"):
+                            "tidal_set_text_cursor", "tidal_ansi_line", "tidal_ansi_width",
+                            "tidal_field_create", "tidal_find", "tidal_filter"):
                     raise AttributeError(name)
                 return getattr(self.library, name)
 
@@ -643,6 +646,10 @@ class TestCellImages(unittest.TestCase):
                     ui.ansi_line(0, 0, "X")
                 with self.assertRaisesRegex(RuntimeError, "Rebuild Tidal for split"):
                     Split()
+                with self.assertRaisesRegex(RuntimeError, "Rebuild Tidal for field"):
+                    Field()
+                with self.assertRaisesRegex(NotImplementedError, "Unicode filtering"):
+                    FilterIndex()
                 self.assertEqual(ui.snapshot(), "OK")
 
 
@@ -993,6 +1000,139 @@ class TestTheme(unittest.TestCase):
                 rows.draw(ui, label, theme="dusk")
 
 
+class TestSearch(unittest.TestCase):
+    def test_find_utf8_spans(self):
+        for label, query, expected in (
+            ("海Kſks", b"ks", (3, 8)), ("ks", "Kſ", (0, 2)),
+            ("σΣ", "ς", (0, 2)), ("ß", "ss", None), ("é", "e\u0301", None),
+            (b"a\0B\nC", "\0b\n", (1, 4)), (b"a\xffb", "ab", None),
+            (b"\xffb", "B", (1, 2)), (b"\xff", "\ufffd", None),
+            ("", "", (0, 0)), ("", "x", None), ("é" * 256, "É" * 256, (0, 512)),
+        ):
+            with self.subTest(label=label, query=query):
+                self.assertEqual(find(label, query), expected)
+                index = FilterIndex([label])
+                self.assertEqual(list(index.filter(query)), [] if expected is None else [0])
+
+    def test_stable_indices_append_and_rebuild(self):
+        index = FilterIndex(iter(["", "Kſ", b"KS\0", "k", "s", "Kſ", b"\xff"]))
+        first = index.filter("ks")
+        self.assertEqual(first, array("I", [1, 2, 5]))
+        self.assertEqual(index.append("Ks"), 7)
+        self.assertEqual(len(index), 8)
+        self.assertEqual(index.filter(""), array("I", range(8)))
+        self.assertEqual(list(index.filter("ks")), [1, 2, 5, 7])
+        self.assertEqual(list(index.filter(b"\0")), [2])
+        for bad in ("text", b"text", ["one", None]):
+            with self.assertRaises(TypeError):
+                index.rebuild(bad)
+            self.assertEqual(len(index), 8)
+        index.clear()
+        self.assertEqual(len(index), 0)
+        self.assertFalse(index.filter(""))
+        index.rebuild(["", "", ""])
+        self.assertEqual(list(index.filter("")), [0, 1, 2])
+        self.assertEqual(first, array("I", [1, 2, 5]))
+
+    def test_invalid_query_and_thread_ownership(self):
+        index = FilterIndex(["jobs"])
+        for value in (b"\xff", b"x" * 513, "é" * 257):
+            with self.assertRaises(ValueError):
+                find("", value)
+            try:
+                index.filter(value)
+            except ValueError:
+                # The exception traceback is still alive during this append.
+                index.append("row")
+            else:
+                self.fail("Invalid filter query accepted")
+        with ThreadPoolExecutor(1) as pool:
+            for fn, args in ((index.append, ("x",)), (index.clear, ()), (index.rebuild, ([],)),
+                             (index.filter, ("",))):
+                with self.assertRaisesRegex(RuntimeError, "creating thread"):
+                    pool.submit(fn, *args).result()
+        with self.assertRaises(TypeError):
+            copy.copy(index)
+        self.assertEqual(list(index.filter("row")), [1, 2, 3])
+
+    def test_large_filter_drives_only_visible_labels(self):
+        index = FilterIndex(f"Build {i:05d}" for i in range(100000))
+        matches = index.filter("build 99")
+        self.assertEqual(matches, array("I", range(99000, 100000)))
+        rows = VirtualList(len(matches))
+        rows.select(len(matches) - 1)
+        with Tidal(10, 2) as ui:
+            rows.draw(ui, lambda i: str(matches[i]))
+            self.assertEqual(rows.visible, range(998, 1000))
+            self.assertIn("> 99999", ui.snapshot())
+
+
+class TestField(unittest.TestCase):
+    def test_wide_selection_and_mouse(self):
+        with Field("a海") as field, Tidal(14, 3) as ui:
+            self.assertEqual(field.handle(KeyEvent("left", shift=True)), FieldResult.MOVED)
+            self.assertEqual(field.state, FieldState(1, 1, 4, False))
+            field.draw(ui, 2, 1, 8, 2, theme=Theme.DUSK)
+            self.assertEqual(ui.text_cursor, (3, 1))
+            self.assertEqual(ui.cell_at(3, 1).fg, Theme.DUSK.accent)
+            self.assertTrue(ui.cell_at(4, 1).attrs & Attr.REVERSE)
+            self.assertEqual(field.insert("e\u0301"), FieldResult.EDITED)
+            self.assertEqual(field.text, "ae\u0301")
+            field.draw(ui, 2, 1, 8)
+            field.handle(MouseEvent("left", "press", 2, 1))
+            field.handle(MouseEvent("left", "move", 3, 1))
+            field.handle(MouseEvent("none", "release", 3, 1))
+            self.assertEqual(field.state, FieldState(1, 0, 1, False))
+            self.assertEqual(field.handle(PasteEvent("海".encode())), FieldResult.EDITED)
+            self.assertEqual(field.text, "海e\u0301")
+            self.assertEqual(field.handle(KeyEvent("enter")), FieldResult.SUBMITTED)
+            field.text = ""
+            ui.clear()
+            field.draw(ui, placeholder="Search")
+            self.assertTrue(ui.snapshot().startswith("  Search"))
+            ui.clear()
+            field.draw(ui, placeholder=b"Search", focused=False)
+            self.assertIsNone(ui.text_cursor)
+            self.assertTrue(ui.snapshot().startswith("Search"))
+            with self.assertRaises(ValueError):
+                field.draw(ui, placeholder=b"\xff")
+
+    def test_failed_replace_keeps_selection_and_blocks_enter(self):
+        for bad in ("line\n", "a\tb", "\r", "\x00", "\u202e", b"\xff", "\ud800", "海海"):
+            with self.subTest(bad=bad), Field("x海", max_bytes=4) as field:
+                with self.assertRaises(ValueError):
+                    Field(bad, max_bytes=4)
+                field.handle(KeyEvent("left", shift=True))
+                with self.assertRaises(ValueError):
+                    field.text = bad
+                self.assertEqual(field.text, "x海")
+                self.assertEqual(field.state, FieldState(1, 1, 4, True))
+                self.assertEqual(field.handle(KeyEvent("enter")), FieldResult.REJECTED)
+                field.text = "ok"
+                self.assertEqual(field.handle(KeyEvent("enter")), FieldResult.SUBMITTED)
+
+    def test_paste_cannot_submit_stale_value(self):
+        with Field("old", max_bytes=4) as field:
+            for bad in (PasteEvent(b"x", True), PasteEvent(b"\n"), PasteEvent(b"A\xff"),
+                        PasteEvent(b"ok"), PasteEvent(b"a" * 65537)):
+                self.assertEqual(field.handle(bad), FieldResult.REJECTED)
+                self.assertEqual(field.text, "old")
+                self.assertEqual(field.insert(""), FieldResult.IGNORED)
+                field.handle(KeyEvent("end"))
+                self.assertEqual(field.handle(KeyEvent("enter")), FieldResult.REJECTED)
+                self.assertEqual(field.handle(KeyEvent("escape")), FieldResult.CANCELLED)
+                self.assertFalse(field.state.rejected)
+            field.handle(PasteEvent(b"\n"))
+            self.assertEqual(field.handle(KeyEvent("char", "!")), FieldResult.EDITED)
+            self.assertEqual(field.handle(KeyEvent("enter")), FieldResult.SUBMITTED)
+        with Field(max_bytes=65536) as field:
+            self.assertEqual(field.handle(PasteEvent(b"a" * 65536)), FieldResult.EDITED)
+            self.assertEqual(field.state.cursor, 65536)
+        for size in (0, 65537):
+            with self.assertRaises(ValueError):
+                Field(max_bytes=size)
+
+
 class TestWidgets(unittest.TestCase):
     def test_edit_and_undo_unicode_selection(self):
         original = "A\r\n海e\u0301"
@@ -1077,9 +1217,9 @@ class TestWidgets(unittest.TestCase):
             with self.assertRaises((TypeError, ValueError)):
                 fn()
         with Tidal(8, 2) as ui, ThreadPoolExecutor(1) as pool:
-            for widget in (TextArea(), Picker([]), CommandPalette([])):
+            for widget in (Field(), TextArea(), Picker([]), CommandPalette([])):
                 with widget:
-                    if not isinstance(widget, TextArea):
+                    if isinstance(widget, (Picker, CommandPalette)):
                         self.assertEqual(widget.count, 0)
                         self.assertIsNone(widget.selected)
                     with self.assertRaises(TypeError):

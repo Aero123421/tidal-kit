@@ -215,6 +215,35 @@ Use `with` to own a native control. Call `control.draw(ui, x, y, width, height)`
 
 For both search controls, check for `Choice.CHOSEN` before using `selected` to dispatch. A highlighted, disabled or rejected choice never authorizes an action. Queries are limited to 1,024 UTF-8 bytes. After `Choice.REJECTED`, redraw the control and edit, navigate or reset it before confirming. `TextArea.handle` returns `Edit.EDITED`, `MOVED`, `IGNORED` or `REJECTED`. Truncated pastes and rejected edits leave the document intact. The maximum document size is 1 MiB. Use `focused=False` when drawing an inactive picker or editor.
 
+### Search a changing list with a single-line field
+
+Keep records in Python and pack just their labels into a `FilterIndex`. Each query scans the packed bytes in one native call. Refilter on `FieldResult.EDITED` and pass the original row numbers to `VirtualList` when painting.
+
+```python
+from tidal import Field, FieldResult, FilterIndex, PasteEvent, Tidal, VirtualList, find
+
+jobs = [(10, "Build"), (21, "Deploy · 東京"), (32, "Deploy · 大阪")]
+index = FilterIndex(label for job_id, label in jobs)
+rows = VirtualList(len(index))
+with Field() as query, Tidal(24, 3) as ui:
+    result = query.handle(PasteEvent("deploy · 東".encode()))
+    if result is FieldResult.EDITED:
+        hits = index.filter(query.text)
+        rows.set_length(len(hits))
+        query.draw(ui, placeholder="Search jobs")
+        rows.draw(ui, lambda i: jobs[hits[i]][1], y=1, focused=False)
+        if rows.selected is not None:
+            job_id, label = jobs[hits[rows.selected]]
+            assert job_id == 21
+            start, end = find(label, query.text)
+            assert label.encode()[start:end].decode() == "Deploy · 東"
+```
+
+- `Field(text="", max_bytes=512)` accepts 1–65,536 bytes of capacity. It draws one row with optional `placeholder` text. Route the entire `PasteEvent` to the focused field. `insert(value)` replaces the selection atomically. Assign `text` to replace the whole value. Read `state.cursor`, `state.selection_start` and `state.selection_end` as UTF-8 byte offsets.
+- Submit only on `FieldResult.SUBMITTED` (Enter). A truncated paste, overflow, malformed UTF-8, terminal control (including Tab and newlines) or directional override leaves the previous text intact. A rejected edit returns `REJECTED`, and failed assignment raises `ValueError`. Show a warning while `state.rejected` is true. Enter stays blocked until a successful edit, assignment or Esc (`CANCELLED`). Cursor movement returns `MOVED`. Forward `IGNORED` events such as Up/Down to the list.
+- `index.filter(query)` returns an independent `array('I')` of zero-based indices in source order, including duplicates. An empty query matches all rows. `len(index)` counts all labels. `append(label)` returns the new row number. Use `rebuild(labels)` after sorting or replacing records, or `clear()` to release the buffers. Keep the index on its creating thread. It needs no `close()`.
+- Both search functions take `str` or `bytes`. Queries must be valid UTF-8 up to 512 bytes. Labels can include NUL and newlines. A malformed byte breaks a match. The limit is 64 MiB per `find` label or per entire index, with up to 1,048,576 rows. `find` returns the first half-open byte range or `None`. Unicode 15 simple case folding matches `Kſ` with `ks` and `σ` with `ς`. It leaves `ß` distinct from `ss` and performs no normalization.
+
 ### Choose a widget palette
 
 `Theme()` keeps the standard colors. Use `Theme.DUSK` for peach accents on navy, `Theme.HIGH_CONTRAST_DARK` for cyan focus on black, or `Theme.HIGH_CONTRAST_LIGHT` for blue focus on white. Preview the presets in `snippets.py` with `--theme dusk`, `--theme dark` or `--theme light`. When drawing your own screen, clear it with the same background you pass to controls.

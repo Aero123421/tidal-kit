@@ -12,18 +12,20 @@ import sys
 import platform
 import threading
 import weakref
+from array import array
 from contextlib import contextmanager
 from dataclasses import dataclass
 from enum import Enum, IntFlag, IntEnum
 from functools import lru_cache
 from pathlib import Path
 from types import SimpleNamespace
-from typing import ClassVar, Literal, NamedTuple, Optional, Union
+from typing import ClassVar, Iterable, Literal, NamedTuple, Optional, Union
 
 __version__ = "2.0.0"
 __all__ = ["Tidal", "Cell", "Attr", "Mode", "Batch", "Decoder",
            "KeyEvent", "MouseEvent", "MousePixel", "FocusEvent", "PasteEvent",
            "PixelSurface", "PngError", "PngStatus", "App", "Action",
+           "Field", "FieldResult", "FieldState", "FilterIndex", "find",
            "TextArea", "TextAreaState", "Edit", "Picker", "Choice", "Command",
            "CommandPalette", "VirtualList", "Theme", "TestScreen", "Focus", "Region", "Route",
            "Split", "SplitLayout", "ImageMetrics"]
@@ -154,14 +156,14 @@ def _attrs(n):
     return _uint(int(n) if isinstance(n, Attr) else n, 63)
 
 
-def _encode(value):
+def _encode(value, limit=_MAX):
     if type(value) not in (str, bytes):
         raise TypeError("Expected str or bytes")
-    if len(value) > _MAX:
-        raise ValueError("Text exceeds 1 MiB")
+    if len(value) > limit:
+        raise ValueError(f"Text exceeds {limit:,} bytes")
     data = value.encode("utf-8") if type(value) is str else value
-    if len(data) > _MAX:
-        raise ValueError("UTF-8 text exceeds 1 MiB")
+    if len(data) > limit:
+        raise ValueError(f"UTF-8 text exceeds {limit:,} bytes")
     return data
 
 
@@ -1407,11 +1409,13 @@ def _widget_api(lib, kind):
         bind("event", u, p, p, p)
         return api
     bind("event", u, p, p)
-    if kind == "palette":
+    if kind == "field":
+        bind("draw", u, p, p, p, b, u, u, p)
+    elif kind == "palette":
         bind("draw", u, p, p, p, p)
     else:
         bind("draw", u, p, p, p, u, p)
-    if kind == "textarea":
+    if kind in ("field", "textarea"):
         bind("create", p, b, u, u)
         bind("set", u, p, b, u)
         bind("insert", u, p, b, u)
@@ -1670,6 +1674,79 @@ class _Widget(_Owned):
         return result
 
 
+class FieldResult(Enum):
+    """Only SUBMITTED confirms the current field value."""
+    IGNORED = 0
+    MOVED = 1
+    EDITED = 2
+    REJECTED = 3
+    SUBMITTED = 4
+    CANCELLED = 5
+
+
+@dataclass(frozen=True)
+class FieldState:
+    """Caret and half-open selection in UTF-8 bytes. rejected blocks submission."""
+    cursor: int
+    selection_start: int
+    selection_end: int
+    rejected: bool
+
+
+class Field(_Widget):
+    """Single-line input with selection and atomic pasted edits."""
+
+    def __init__(self, text="", *, max_bytes=512, library=None):
+        if not _uint(max_bytes, 65536):
+            raise ValueError("A field needs at least one byte")
+        self._open(library, "field", _encode(text, max_bytes), max_bytes)
+        self._max_bytes = max_bytes
+
+    def _value(self, value):
+        # Even a failed Python encoding must block Enter on the old value.
+        try:
+            return _encode(value, self._max_bytes)
+        except ValueError:
+            return b"\xff"
+
+    @property
+    def text(self) -> str:
+        return self._read(self._api.text)
+
+    @text.setter
+    def text(self, value):
+        data = self._value(value)
+        if not self._api.set(self._ctx, data, len(data)):
+            raise ValueError(f"Expected single-line UTF-8 within {self._max_bytes} bytes")
+
+    @property
+    def state(self) -> FieldState:
+        words = (C.c_uint32 * 4)()
+        if not self._api.state(self._ctx, words):
+            raise RuntimeError("Cannot read field state")
+        return FieldState(words[0], words[1], words[2], bool(words[3]))
+
+    def insert(self, value: Union[str, bytes]) -> FieldResult:
+        """Replace the selection in one operation. An empty insertion is ignored."""
+        data = self._value(value)
+        return FieldResult(self._api.insert(self._ctx, data, len(data)))
+
+    def handle(self, event) -> FieldResult:
+        if isinstance(event, PasteEvent):
+            if type(event.data) is not bytes:
+                raise TypeError("Expected pasted bytes")
+            return self.insert(b"\xff" if _flag(event.truncated) else event.data)
+        return FieldResult(self._dispatch(_event_words(event)))
+
+    def draw(self, ui, x=0, y=0, width=None, height=1, *, placeholder="", focused=True, theme=None):
+        """Draw the first row of the area and remember its absolute mouse coordinates."""
+        data = _encode(placeholder)
+        if isinstance(placeholder, bytes):
+            data.decode("utf-8")
+        area = _area(ui, x, y, width, height)
+        self._draw(ui, area, theme, data, len(data), _flag(focused))
+
+
 class Edit(Enum):
     IGNORED = 0
     MOVED = 1
@@ -1851,6 +1928,106 @@ class CommandPalette(_Filter):
 
     def draw(self, ui, x=0, y=0, width=None, height=None, *, theme=None):
         self._draw(ui, _area(ui, x, y, width, height), theme)
+
+
+@lru_cache(maxsize=4)
+def _search_api(lib):
+    u, p, b = C.c_uint32, C.c_void_p, C.c_char_p
+    try:
+        lib.tidal_find.argtypes, lib.tidal_find.restype = (b, u, b, u, p), u
+        lib.tidal_filter.argtypes, lib.tidal_filter.restype = (p, u, p, u, b, u, p, u), u
+    except AttributeError as err:
+        raise NotImplementedError("Rebuild Tidal for Unicode filtering") from err
+    return lib
+
+
+def find(label: Union[str, bytes], query: Union[str, bytes], *,
+         library=None) -> Optional[tuple[int, int]]:
+    """Return the first simple case-insensitive match as a half-open UTF-8 byte span."""
+    data, needle = _encode(label, 64 * _MAX), _encode(query, 512)
+    span = (C.c_uint32 * 2)()
+    found = _search_api(_library(library)).tidal_find(data, len(data), needle, len(needle), span)
+    if found == 0xFFFFFFFF:
+        raise ValueError("Expected a valid UTF-8 query")
+    return (span[0], span[1]) if found else None
+
+
+def _append_label(data, offsets, label):
+    if len(offsets) > _MAX:
+        raise ValueError("FilterIndex accepts at most 1,048,576 labels")
+    raw = _encode(label, 64 * _MAX)
+    end = len(data) + len(raw)
+    if end > 64 * _MAX:
+        raise ValueError("FilterIndex labels exceed 64 MiB")
+    offsets.append(end)
+    try:
+        data.extend(raw)
+    except (MemoryError, BufferError):
+        offsets.pop()
+        raise
+
+
+class FilterIndex:
+    """Pack labels once and filter them in source order on the creating thread."""
+    __slots__ = ("_lib", "_owner", "_packed", "_scratch")
+
+    def __init__(self, labels: Iterable[Union[str, bytes]] = (), *, library=None):
+        if array("I").itemsize != 4:
+            raise RuntimeError("FilterIndex requires 32-bit unsigned int")
+        self._owner = threading.current_thread()
+        self._lib = _search_api(_library(library))
+        self.rebuild(labels)
+
+    def __reduce_ex__(self, protocol):
+        raise TypeError("Build a separate FilterIndex for an independent copy")
+
+    def _check(self):
+        # ctypes releases the GIL while the library borrows our packed arrays.
+        if threading.current_thread() is not self._owner:
+            raise RuntimeError("Use FilterIndex only on its creating thread")
+
+    def __len__(self) -> int:
+        self._check()
+        return len(self._packed[1]) - 1
+
+    def append(self, label: Union[str, bytes]) -> int:
+        """Append one label and return its original zero-based row number."""
+        self._check()
+        _append_label(*self._packed, label)
+        return len(self) - 1
+
+    def clear(self) -> None:
+        self.rebuild(())
+
+    def rebuild(self, labels: Iterable[Union[str, bytes]]) -> None:
+        """Replace all rows after successfully packing the iterable."""
+        self._check()
+        if isinstance(labels, (str, bytes, bytearray)):
+            raise TypeError("Expected an iterable of labels")
+        data, offsets = bytearray(), array("I", [0])
+        for label in labels:
+            _append_label(data, offsets, label)
+        self._packed, self._scratch = (data, offsets), array("I")
+
+    def filter(self, query: Union[str, bytes]) -> array:
+        """Return an independent array('I') of original matching indices."""
+        self._check()
+        needle = _encode(query, 512)
+        data, offsets = self._packed
+        count = len(offsets) - 1
+        scratch = self._scratch
+        if count > len(scratch):
+            capacity = min(_MAX, max(count, 2 * len(scratch)))
+            self._scratch = scratch = array("I", [0]) * capacity
+        # Scope buffer exports to the call. Retaining an error traceback must
+        # not keep the label storage pinned against later append operations.
+        total = self._lib.tidal_filter(
+            C.byref(C.c_char.from_buffer(data)) if data else None, len(data),
+            C.byref(C.c_uint32.from_buffer(offsets)), count, needle, len(needle),
+            C.byref(C.c_uint32.from_buffer(scratch)) if count else None, count)
+        if total > count:
+            raise ValueError("Expected a valid UTF-8 query")
+        return scratch[:total]
 
 
 class VirtualList:

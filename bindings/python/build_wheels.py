@@ -68,6 +68,8 @@ def native(prefix, target):
         (path, ("version", "batch", "set_mode", "parser_step", "snapshot", "draw_rgb", "measure_image",
                 "split_layout", "split_event", "ansi_line", "ansi_width",
                 "cell_at", "text_cursor", "set_text_cursor",
+                "find", "filter", "field_create", "field_set", "field_text", "field_state",
+                "field_event", "field_insert", "field_draw", "field_destroy",
                 "textarea_event", "picker_event", "palette_event", "button", "focus_sync", "focus_event",
                 "app_open_ex", "app_poll", "app_images", "app_mouse_pixels", "app_present",
                 "app_close", "waker_notify")),

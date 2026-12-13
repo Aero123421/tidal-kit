@@ -77,6 +77,50 @@ class Pipeline(TerminalTest):
                 if proc.poll() is None:
                     proc.terminate()
 
+class FilterWorkflow(TerminalTest):
+    def test_invalid_paste_blocks_stale_submission(self):
+        script = """
+from tidal import Action, App, Field, FieldResult, FilterIndex, VirtualList
+
+labels = ["Notes", "Kſ / 東京", "KST / Seoul"]
+index = FilterIndex(labels)
+hits = index.filter("")
+rows = VirtualList(len(hits))
+
+def draw(ui):
+    ui.clear()
+    query.draw(ui, placeholder="Search")
+    rows.draw(ui, lambda i: labels[hits[i]], y=1, focused=False)
+    if query.state.rejected:
+        ui.text(0, 4, "Edit rejected")
+
+def update(event):
+    global hits
+    result = query.handle(event)
+    if result is FieldResult.EDITED:
+        hits = index.filter(query.text)
+        rows.set_length(len(hits))
+    elif result is FieldResult.SUBMITTED and rows.selected is not None:
+        assert hits[rows.selected] == 2 and query.text == "kst"
+        return Action.QUIT
+    elif result is FieldResult.IGNORED and not rows.handle(event):
+        return
+    return Action.REDRAW
+
+with Field() as query, App(mouse=True) as app:
+    app.run(draw, update)
+"""
+        self.color = False
+        self.proc = subprocess.Popen([sys.executable, "-c", script], cwd=client.parent, env=env,
+                                     stdin=self.slave, stdout=self.slave, stderr=self.slave)
+        self.addCleanup(self.reap)
+        self.expect("Search")
+        self.command(paste("ks"), "> Kſ / 東京")
+        self.command(paste("bad\nedit") + b"\r", "Edit rejected")
+        self.command(b"t", "> KST / Seoul")
+        self.finish(b"\r")
+
+
 class FocusTiming(TerminalTest):
     def test_live_and_headless_callbacks_agree(self):
         # A long interval isolates the two immediate ticks. Wait for each
