@@ -79,7 +79,7 @@ type SampleRange struct{ First, End int }
 type TraceOptions struct {
 	Extent          *TraceExtent // Clip to an explicit range, Min <= Max.
 	Style, Selected *Style
-	Highlight       *SampleRange // Style the whole band, including gaps.
+	Highlight       *SampleRange // Validated even with Brush. Styles the whole band, including gaps.
 	Brush           *Brush       // Sync to the clipped plot and use its selection instead of Highlight.
 }
 
@@ -118,14 +118,15 @@ func (s *Surface) Trace(area Rect, values []float32, opts TraceOptions) (TracePl
 	if e := opts.Extent; e != nil {
 		o.has_extent, o.min, o.max = 1, C.float(e.Min), C.float(e.Max)
 	}
-	var b C.tidal_brush
-	if opts.Brush != nil {
-		b = opts.Brush.state
-	} else if r := opts.Highlight; r != nil {
+	if r := opts.Highlight; r != nil {
 		if !validSampleRange(r.First, r.End) {
 			return TracePlot{}, ErrRange
 		}
 		o.first, o.end = C.uint32_t(r.First), C.uint32_t(r.End)
+	}
+	var b C.tidal_brush
+	if opts.Brush != nil {
+		b = opts.Brush.state
 	}
 	st, err := s.acquire()
 	if err != nil {

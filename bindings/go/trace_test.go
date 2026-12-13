@@ -210,6 +210,8 @@ func TestTraceErrors(t *testing.T) {
 	check(t, b.Sync(area, 8))
 	check(t, b.Set(1, 3))
 	before := b
+	_, err := s.Text(0, 0, "keep", Style{})
+	check(t, err)
 	if b.Sync(area, MaxTraceSamples+1) != ErrRange || b.Set(-1, 1) != ErrRange || b.Set(2, 1) != ErrRange {
 		t.Fatal("accepted invalid geometry")
 	}
@@ -223,12 +225,17 @@ func TestTraceErrors(t *testing.T) {
 		{Extent: &TraceExtent{0, float32(math.Inf(1))}, Brush: &b},
 		{Extent: &TraceExtent{1, 0}, Brush: &b},
 		{Highlight: &SampleRange{2, 1}},
+		{Highlight: &SampleRange{2, 1}, Brush: &b},
+		{Highlight: &SampleRange{-1, 2}, Brush: &b},
 		{Style: &Style{FG: 1 << 24}},
 		{Selected: &Style{Attrs: 64}},
 	} {
 		if _, err := s.Trace(area, nil, opts); err != ErrRange {
 			t.Fatal(opts, err)
 		}
+	}
+	if c, ok, err := s.CellAt(0, 0); err != nil || !ok || c.Text() != "k" || b != before {
+		t.Fatal("invalid options changed the surface or brush", c, b, err)
 	}
 	if _, err := s.Trace(area, make([]float32, MaxTraceSamples+1), TraceOptions{Brush: &b}); err != ErrRange {
 		t.Fatal(err)
