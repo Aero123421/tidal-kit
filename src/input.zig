@@ -63,9 +63,27 @@ pub const Mouse = struct {
     /// Coordinates are zero-based and may be outside the current view.
     x: usize,
     y: usize,
+    /// Present only when the host knows the pixel origin and cell size.
+    /// Top-left pixel is (0,0), regardless of the wire convention.
+    pixel: ?Pixel = null,
     button: MouseButton,
     kind: MouseKind,
     mods: Mods = .{},
+
+    pub const Pixel = struct { x: u16, y: u16, cell_w: u16, cell_h: u16 };
+    pub const Position = struct { x: f64, y: f64 };
+
+    /// Fractional terminal cells at the center of the reported pixel. On
+    /// ordinary cell terminals this is the center of the cell instead.
+    pub fn position(m: Mouse) Position {
+        if (m.pixel) |p| {
+            if (p.cell_w != 0 and p.cell_h != 0) return .{
+                .x = (@as(f64, @floatFromInt(p.x)) + 0.5) / @as(f64, @floatFromInt(p.cell_w)),
+                .y = (@as(f64, @floatFromInt(p.y)) + 0.5) / @as(f64, @floatFromInt(p.cell_h)),
+            };
+        }
+        return .{ .x = @as(f64, @floatFromInt(m.x)) + 0.5, .y = @as(f64, @floatFromInt(m.y)) + 0.5 };
+    }
 };
 
 pub const Event = union(enum) {
@@ -123,30 +141,62 @@ fn number(s: []const u8) ?u32 {
     return n;
 }
 
-fn mouseEvent(args: []const u8, release: bool) ?Event {
-    var it = std.mem.splitScalar(u8, args, ';');
-    const bits = number(it.next() orelse return null) orelse return null;
-    const x = number(it.next() orelse return null) orelse return null;
-    const y = number(it.next() orelse return null) orelse return null;
-    if (it.next() != null or bits >= 128 or x == 0 or y == 0 or x > 65535 or y > 65535) return null;
-    const button: MouseButton = switch (bits & 67) {
-        0 => .left,
-        1 => .middle,
-        2 => .right,
-        3 => .none,
-        64 => .wheel_up,
-        65 => .wheel_down,
-        66 => .wheel_left,
-        else => .wheel_right,
-    };
-    return .{ .mouse = .{
-        .button = button,
-        .kind = if (release) .release else if (bits & 32 != 0) .move else .press,
-        .x = x - 1,
-        .y = y - 1,
-        .mods = .{ .shift = bits & 4 != 0, .alt = bits & 8 != 0, .ctrl = bits & 16 != 0 },
-    } };
-}
+/// Untranslated SGR coordinates, including a possible signed margin.
+/// The ordinary parser only accepts one-based cell reports. Hosts that
+/// negotiate pixel input can opt into these wire values via feedReport.
+pub const SgrMouse = struct {
+    x: i32,
+    y: i32,
+    button: MouseButton,
+    kind: MouseKind,
+    mods: Mods,
+
+    pub fn cells(m: SgrMouse) ?Event {
+        if (m.x <= 0 or m.y <= 0) return null;
+        return m.at(@intCast(m.x - 1), @intCast(m.y - 1), null);
+    }
+
+    pub fn at(m: SgrMouse, x: usize, y: usize, pixel: ?Mouse.Pixel) Event {
+        return .{ .mouse = .{ .button = m.button, .kind = m.kind, .x = x, .y = y, .pixel = pixel, .mods = m.mods } };
+    }
+
+    fn coordinate(s: []const u8) ?i32 {
+        const negative = s.len > 0 and s[0] == '-';
+        const n = number(if (negative) s[1..] else s) orelse return null;
+        if (n > 65535 or (negative and n == 0)) return null;
+        const value: i32 = @intCast(n);
+        return if (negative) -value else value;
+    }
+
+    fn parse(args: []const u8, release: bool) ?SgrMouse {
+        var it = std.mem.splitScalar(u8, args, ';');
+        const bits = number(it.next() orelse return null) orelse return null;
+        const x = coordinate(it.next() orelse return null) orelse return null;
+        const y = coordinate(it.next() orelse return null) orelse return null;
+        if (it.next() != null or bits >= 128) return null;
+        const button: MouseButton = switch (bits & 67) {
+            0 => .left,
+            1 => .middle,
+            2 => .right,
+            3 => .none,
+            64 => .wheel_up,
+            65 => .wheel_down,
+            66 => .wheel_left,
+            else => .wheel_right,
+        };
+        return .{
+            .button = button,
+            .kind = if (release) .release else if (bits & 32 != 0) .move else .press,
+            .x = x,
+            .y = y,
+            .mods = .{ .shift = bits & 4 != 0, .alt = bits & 8 != 0, .ctrl = bits & 16 != 0 },
+        };
+    }
+};
+
+/// Out-of-band control replies for terminal hosts. Paste data never
+/// produces a report. No extra state is kept on the parser.
+pub const Report = union(enum) { pointer: SgrMouse, mode_1016: u8 };
 
 fn tilde(n: u32) ?Code {
     return switch (n) {
@@ -177,11 +227,23 @@ fn encodedKey(cp: u32, mods: Mods) ?Event {
     return plain(@intCast(cp), mods);
 }
 
-fn control(args: []const u8, final: u8, ss3: bool) ?Event {
+fn control(args: []const u8, final: u8, ss3: bool, report: ?*?Report) ?Event {
     if (!ss3) {
         if (args.len == 0 and (final == 'I' or final == 'O')) return .{ .focus = final == 'I' };
-        if (args.len > 0 and args[0] == '<' and (final == 'M' or final == 'm'))
-            return mouseEvent(args[1..], final == 'm');
+        if (args.len > 0 and args[0] == '<' and (final == 'M' or final == 'm')) {
+            const mouse = SgrMouse.parse(args[1..], final == 'm') orelse return null;
+            const answer = report orelse return mouse.cells();
+            answer.* = .{ .pointer = mouse };
+            return null;
+        }
+        if (report) |answer| {
+            if (final == 'y' and args.len == 8 and std.mem.startsWith(u8, args, "?1016;") and
+                args[6] >= '0' and args[6] <= '4' and args[7] == '$')
+            {
+                answer.* = .{ .mode_1016 = args[6] - '0' };
+                return null;
+            }
+        }
     }
     var it = std.mem.splitScalar(u8, args, ';');
     const first = it.next().?;
@@ -322,6 +384,14 @@ pub const Parser = struct {
 
     /// Supply exactly one byte. Then call drain until null before proceeding.
     pub fn feed(self: *Parser, b: u8) ?Event {
+        return self.feedReport(b, null);
+    }
+
+    /// Like feed, but return SGR pointer packets and mode 1016 status
+    /// separately so the host can decide which coordinate space is active.
+    /// A byte produces at most one event or report. Drain as usual.
+    pub fn feedReport(self: *Parser, b: u8, report: ?*?Report) ?Event {
+        if (report) |r| r.* = null;
         self.pending = 0;
         self.at = 0;
         self.retry = null;
@@ -373,7 +443,7 @@ pub const Parser = struct {
                     self.state = .paste;
                     return .paste_begin;
                 }
-                return control(args, b, kind == .ss3);
+                return control(args, b, kind == .ss3, report);
             },
         }
         return null;
@@ -500,4 +570,46 @@ test "paste quarantine forgets split terminators and keeps residual shortcuts in
     try std.testing.expect(p.feed('~').? == .paste_end);
     try std.testing.expect(!p.inPaste());
     try std.testing.expect(p.feed(3).?.key.isCtrl('c'));
+}
+
+test "pixel report framing retains signed margins and rejects unrelated sequences" {
+    var parser: Parser = .{};
+    var answer: ?Report = null;
+    const t = std.testing;
+    for ("\x1b[?1016;2$") |b| {
+        try t.expect(parser.feedReport(b, &answer) == null and answer == null);
+        try t.expect(parser.drain() == null);
+    }
+    try t.expect(parser.feedReport('y', &answer) == null and answer.?.mode_1016 == 2);
+    for ("\x1b[<0;-4;0") |b| try t.expect(parser.feedReport(b, &answer) == null and answer == null);
+    try t.expect(parser.feedReport('m', &answer) == null);
+    const mouse = answer.?.pointer;
+    try t.expect(mouse.x == -4 and mouse.y == 0 and mouse.kind == .release and mouse.cells() == null);
+    const bad = "\x1b[?1016;1y\x1b[?1016;5$y\x1bO?1016;1$y\x1b[?1016;1;2$y\x1b[?1015;2$y" ++
+        "\x1b[<35;4;-0M\x1b[<35;1;-65536m\x1b[<35;1;-M\x1b[<35;3;65536M\x1b[<35;3;4;5M";
+    for (bad) |b| try t.expect(parser.feedReport(b, &answer) == null and answer == null);
+    try t.expectEqualDeep(character('q', .{}), parser.feedReport('q', &answer).?);
+    try expectEvents("\x1b[?1016;2$y\x1b[<0;-4;0m", &.{});
+}
+
+test "pixel replies and reports in a paste remain exact literal bytes" {
+    const data = "\x1b[?1016;2$y\x1b[<35;39;0M\x1b[<0;12;3m\x1b[?1016;1$y\x1b[20";
+    var bytes: [data.len]u8 = undefined;
+    var n: usize = 0;
+    var parser: Parser = .{};
+    var report: ?Report = null;
+    for ("\x1b[200~" ++ data ++ "\x1b[201~") |b| {
+        var event = parser.feedReport(b, &report);
+        try std.testing.expect(report == null);
+        while (event) |e| : (event = parser.drain()) switch (e) {
+            .paste_begin, .paste_end => {},
+            .paste_byte => |byte| {
+                bytes[n] = byte;
+                n += 1;
+            },
+            else => return error.ExpectedPaste,
+        };
+    }
+    try std.testing.expect(!parser.inPaste());
+    try std.testing.expectEqualStrings(data, bytes[0..n]);
 }

@@ -278,7 +278,7 @@ pub const Terminal = struct {
                     2 => {
                         self.cursor += 1;
                         if (self.options.mouse) {
-                            if (self.decoder.mouse(rec.data.mouse, try self.window())) |ev| return ev;
+                            if (self.decoder.mouse(rec.data.mouse, try self.window(), self.options.hover)) |ev| return ev;
                         }
                     },
                     4 => {
@@ -483,7 +483,7 @@ const Decoder = struct {
         return .{ .key = .{ .code = .char, .cp = cp, .mods = mods } };
     }
 
-    fn mouse(self: *Decoder, m: MouseRecord, r: win.SMALL_RECT) ?Event {
+    fn mouse(self: *Decoder, m: MouseRecord, r: win.SMALL_RECT, hover: bool) ?Event {
         const old = self.buttons;
         const current = m.buttons & 7;
         self.buttons = current;
@@ -497,7 +497,16 @@ const Decoder = struct {
             (if (negative) .wheel_down else .wheel_up)
         else if (m.flags & 8 != 0)
             (if (negative) .wheel_left else .wheel_right)
-        else if (bits & 1 != 0) .left else if (bits & 2 != 0) .right else if (bits & 4 != 0) .middle else return null;
+        else if (bits & 1 != 0)
+            .left
+        else if (bits & 2 != 0)
+            .right
+        else if (bits & 4 != 0)
+            .middle
+        else if (hover and m.flags == 1 and m.buttons == 0)
+            .none
+        else
+            return null;
         const outside_x = m.position.X < r.Left or m.position.X > r.Right;
         const outside_y = m.position.Y < r.Top or m.position.Y > r.Bottom;
         if ((outside_x or outside_y) and kind != .release) return null;
@@ -577,24 +586,51 @@ test "Windows windows are inclusive and pointer records are viewport-relative" {
     const rect = win.SMALL_RECT{ .Left = 5, .Top = 120, .Right = 84, .Bottom = 143 };
     try std.testing.expectEqualDeep(io.Size{ .w = 80, .h = 24 }, windowSize(rect));
     var rec = MouseRecord{ .position = .{ .X = 14, .Y = 121 }, .buttons = 1, .state = 0x10, .flags = 0 };
-    const k = d.mouse(rec, rect).?.mouse;
+    const k = d.mouse(rec, rect, false).?.mouse;
     try std.testing.expect(k.x == 9 and k.y == 1 and k.kind == .press and k.button == .left and k.mods.shift);
     rec.flags = 1;
-    try std.testing.expect(d.mouse(rec, rect).?.mouse.kind == .move);
+    try std.testing.expect(d.mouse(rec, rect, false).?.mouse.kind == .move);
     rec.flags = 0;
     rec.buttons = 0;
-    const up = d.mouse(rec, rect).?.mouse;
+    const up = d.mouse(rec, rect, false).?.mouse;
     try std.testing.expect(up.kind == .release and up.button == .left);
     rec.flags = 1;
-    try std.testing.expect(d.mouse(rec, rect) == null);
+    try std.testing.expect(d.mouse(rec, rect, false) == null);
     rec.flags = 4;
     rec.buttons = 0xff880000;
-    try std.testing.expect(d.mouse(rec, rect).?.mouse.button == .wheel_down);
+    try std.testing.expect(d.mouse(rec, rect, false).?.mouse.button == .wheel_down);
     rec.flags = 8;
     rec.buttons = 0x00780000;
-    try std.testing.expect(d.mouse(rec, rect).?.mouse.button == .wheel_right);
+    try std.testing.expect(d.mouse(rec, rect, false).?.mouse.button == .wheel_right);
     rec.position.Y = 119;
-    try std.testing.expect(d.mouse(rec, rect) == null);
+    try std.testing.expect(d.mouse(rec, rect, false) == null);
+}
+
+test "Windows hover is opt-in and preserves button transitions and viewport bounds" {
+    const t = std.testing;
+    var d = Decoder{};
+    const rect = win.SMALL_RECT{ .Left = 5, .Top = 120, .Right = 84, .Bottom = 143 };
+    var rec = MouseRecord{ .position = .{ .X = 14, .Y = 121 }, .buttons = 0, .state = 0x10, .flags = 1 };
+    try t.expect(d.mouse(rec, rect, false) == null);
+    const hover = d.mouse(rec, rect, true).?.mouse;
+    try t.expect(hover.kind == .move and hover.button == .none and hover.mods.shift);
+    try t.expect(hover.x == 9 and hover.y == 1 and hover.pixel == null);
+    try t.expectEqual(input.Mouse.Position{ .x = 9.5, .y = 1.5 }, hover.position());
+    rec.buttons = 1;
+    try t.expect(d.mouse(rec, rect, true).?.mouse.kind == .press);
+    const drag = d.mouse(rec, rect, true).?.mouse;
+    try t.expect(drag.kind == .move and drag.button == .left);
+    rec.buttons = 0;
+    const release = d.mouse(rec, rect, true).?.mouse;
+    try t.expect(release.kind == .release and release.button == .left);
+    rec.flags = 0;
+    try t.expect(d.mouse(rec, rect, true) == null);
+    rec.flags = 1;
+    rec.buttons = 8; // An unsupported button is not a hover.
+    try t.expect(d.mouse(rec, rect, true) == null);
+    rec.buttons = 0;
+    rec.position.X = 4;
+    try t.expect(d.mouse(rec, rect, true) == null);
 }
 
 test "Windows repeated packet scalars survive surrogate splits and keep ordinary repeats" {
@@ -654,15 +690,15 @@ test "Windows mouse release beyond the viewport ends capture and preserves each 
     };
     for (cases) |case| {
         var rec = MouseRecord{ .position = .{ .X = 12, .Y = 125 }, .buttons = 1, .state = 0, .flags = 0 };
-        try t.expectEqual(input.MouseKind.press, d.mouse(rec, rect).?.mouse.kind);
+        try t.expectEqual(input.MouseKind.press, d.mouse(rec, rect, false).?.mouse.kind);
         rec.position = .{ .X = case.x, .Y = case.y };
-        try t.expect(d.mouse(rec, rect) == null);
+        try t.expect(d.mouse(rec, rect, false) == null);
         rec.buttons = 0;
-        const release = d.mouse(rec, rect).?.mouse;
+        const release = d.mouse(rec, rect, false).?.mouse;
         try t.expect(release.kind == .release and release.button == .left);
         try t.expectEqual(case.expected_x, release.x);
         try t.expectEqual(case.expected_y, release.y);
-        try t.expect(d.mouse(rec, rect) == null);
+        try t.expect(d.mouse(rec, rect, false) == null);
     }
 }
 

@@ -24,6 +24,7 @@ mode: Mode,
 position: f64 = 0.5,
 cursor: Point,
 marked: bool = false,
+hover: bool = false;
 canvas: ui.Rect = .{},
 drag: ?Viewport.Position = null,
 help: bool = false,
@@ -71,10 +72,19 @@ fn mouse(self: *Viewer, m: ui.input.Mouse) ui.app.Action {
     }
     const c = self.canvas;
     if (c.w == 0 or c.h == 0 or (!inside(c, m.x, m.y) and self.drag == null)) return .ignore;
+    const point = m.position();
     const local = Viewport.Position{
-        .x = (f(@min(c.w - 1, m.x -| c.x)) + 0.5) * f(self.view.target.w) / f(c.w),
-        .y = (f(@min(c.h - 1, m.y -| c.y)) + 0.5) * f(self.view.target.h) / f(c.h),
+        .x = std.math.clamp(point.x - f(c.x), 0, f(c.w)) * f(self.view.target.w) / f(c.w),
+        .y = std.math.clamp(point.y - f(c.y), 0, f(c.h)) * f(self.view.target.h) / f(c.h),
     };
+    if (m.kind == .move and m.button == .none and self.drag == null) {
+        if (!self.hover) return .ignore;
+        const p = self.view.pixelAt(local) orelse return .ignore;
+        if (self.marked and std.meta.eql(self.cursor, p)) return .ignore;
+        self.cursor = p;
+        self.marked = true;
+        return .redraw;
+    }
     if (m.kind == .press and (m.button == .wheel_up or m.button == .wheel_down)) {
         self.view.zoomAt(self.view.zoom * (if (m.button == .wheel_up) @as(f64, 2) else 0.5), local);
     } else if (m.button == .left or (m.kind == .move and self.drag != null)) {

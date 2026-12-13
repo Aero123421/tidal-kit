@@ -14,33 +14,7 @@ const sync_begin = "\x1b[?2026h";
 const sync_end = "\x1b[?2026l";
 const st = "\x1b\\";
 
-// In a library the host runs its own entry point. Zig's standalone
-// std.os.environ slice is not initialized there. Query the host C runtime
-// directly without changing how standalone Linux applications are linked.
-const host_environment = builtin.os.tag == .linux and builtin.output_mode == .Lib and !builtin.link_libc;
-const Host = struct {
-    extern fn getenv(name: [*:0]const u8) ?[*:0]const u8;
-};
-
-fn has(comptime key: [:0]const u8) bool {
-    if (host_environment) return if (Host.getenv(key.ptr)) |v| v[0] != 0 else false;
-    return std.process.hasNonEmptyEnvVarConstant(key);
-}
-
-fn env(comptime key: [:0]const u8, buf: []u8) []const u8 {
-    if (host_environment) {
-        const value = Host.getenv(key.ptr) orelse return "";
-        return std.mem.span(value);
-    }
-    if (builtin.os.tag == .windows) {
-        const name = comptime std.unicode.utf8ToUtf16LeStringLiteral(key);
-        const value = std.process.getenvW(name) orelse return "";
-        if (value.len > buf.len) return "";
-        for (value, 0..) |c, i| buf[i] = if (c <= 127) @intCast(c) else return "";
-        return buf[0..value.len];
-    }
-    return std.posix.getenv(key) orelse "";
-}
+const environment = @import("environment.zig");
 
 pub const Hints = struct {
     tty: bool,
@@ -71,12 +45,12 @@ pub fn autoKitty() bool {
     var program: [96]u8 = undefined;
     return (Hints{
         .tty = std.io.getStdOut().isTty(),
-        .term = env("TERM", &term),
-        .program = env("TERM_PROGRAM", &program),
-        .kitty_window = has("KITTY_WINDOW_ID"),
-        .no_color = has("NO_COLOR"),
-        .remote = has("SSH_TTY") or has("SSH_CONNECTION") or has("SSH_CLIENT"),
-        .multiplexer = has("TMUX") or has("STY") or has("ZELLIJ"),
+        .term = environment.get("TERM", &term),
+        .program = environment.get("TERM_PROGRAM", &program),
+        .kitty_window = environment.has("KITTY_WINDOW_ID"),
+        .no_color = environment.has("NO_COLOR"),
+        .remote = environment.remote(),
+        .multiplexer = environment.multiplexer(),
     }).supportsKitty();
 }
 

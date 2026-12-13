@@ -18,6 +18,7 @@ const help =
     \\  --mode MODE             Start in wipe, difference, before or after
     \\  --images=auto|cells|kitty
     \\                          Select terminal image transport (default auto)
+    \\  --hover                 Follow the pointer without pressing a button
     \\  --mono                  Use monochrome text only
     \\  --snapshot | --svg      Export one portable terminal frame
     \\  --width N --height N    Grid size for exports (default 96 by 24)
@@ -34,6 +35,7 @@ const Config = struct {
     sample: bool = true,
     images: ui.panes.Protocol = .auto,
     mono: bool = false,
+    hover: bool = false,
     output: enum { auto, check, diff_png, snapshot, svg, help } = .auto,
     mode: ui.compare.Mode = .wipe,
     threshold: u8 = 0,
@@ -56,6 +58,8 @@ const Config = struct {
                 end = true;
             } else if (eq(u8, arg, "--help") or eq(u8, arg, "-h")) {
                 return .{ .output = .help };
+            } else if (eq(u8, arg, "--hover") and !result.hover) {
+                result.hover = true;
             } else if (eq(u8, arg, "--mono")) {
                 result.mono = true;
             } else if (std.mem.startsWith(u8, arg, "--images=")) {
@@ -139,7 +143,14 @@ fn run(a: Allocator, config: Config) !u8 {
     defer after.deinit(a);
     const options = ui.app.Options{
         .mode = if (config.mono) .mono else null,
-        .terminal = .{ .mouse = true, .focus = true, .standalone = true, .quit_during_output = true },
+        .terminal = .{
+            .mouse = true,
+            .hover = config.hover,
+            .mouse_pixels = .auto,
+            .focus = true,
+            .standalone = true,
+            .quit_during_output = true,
+        },
         .max_redraw_fps = 60,
     };
     const interactive = config.output == .auto and stdout.isTty() and std.io.getStdIn().isTty();
@@ -166,6 +177,7 @@ fn run(a: Allocator, config: Config) !u8 {
         return 0;
     }
     var view = try Viewer.init(a, pair, config.mode, config.threshold);
+    view.hover = config.hover;
     defer view.deinit();
     view.map_legend = config.sample and portable;
     if (!config.sample) view.names = .{ std.fs.path.basename(config.paths[0]), std.fs.path.basename(config.paths[1]) };

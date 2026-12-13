@@ -13,6 +13,8 @@ const standalone = @import("standalone.zig");
 const render = @import("renderer.zig");
 const Waker = @import("waker.zig");
 const input = @import("input.zig");
+const pointer = @import("pointer.zig");
+pub const MousePixels = pointer.Mode;
 const ms = std.time.ns_per_ms;
 const forever = std.math.maxInt(u64);
 
@@ -39,6 +41,11 @@ pub const Options = struct {
     inline_rows: u16 = 0,
     /// Report button presses, releases, button drags, and wheel events.
     mouse: bool = false,
+    /// With mouse enabled, include unpressed motion (button = .none).
+    hover: bool = false,
+    /// With mouse enabled, request subcell input. Uses cell events unless
+    /// both the pixel protocol and integral cell dimensions are confirmed.
+    mouse_pixels: MousePixels = .off,
     focus: bool = false,
     /// Request bracketed paste. This is a framing hint, not authentication.
     paste: bool = true,
@@ -157,6 +164,7 @@ const PosixTerminal = struct {
     saved: posix.termios,
     clock: std.time.Timer,
     parser: input.Parser = .{},
+    tracking: pointer.Tracker = .{},
     bytes: [2048]u8 = undefined,
     cursor: usize = 0,
     used: usize = 0,
@@ -205,6 +213,11 @@ const PosixTerminal = struct {
             };
         };
         errdefer self.deinit();
+        if (options.mouse and options.mouse_pixels != .off) {
+            if (originFor(options)) |origin| {
+                if (self.pixelGrid() != null) self.tracking = pointer.Tracker.start(origin, self.clock.read());
+            }
+        }
         self.setModes(true) catch |err| {
             // The built-in loops accept a stop as success only if the
             // original input settings could also be restored.
@@ -309,7 +322,7 @@ const PosixTerminal = struct {
         if (fds[0].revents & (posix.POLL.HUP | posix.POLL.ERR | posix.POLL.NVAL) != 0) return error.OutputDisconnected;
         if (!inspect or (!buffered_input and fds[1].revents == 0)) return;
         while (self.pending_len < self.pending.len) {
-            const ev = (self.readEvent(0, null) catch |err| switch (err) {
+            const ev = (self.readEvent(0, null, true) catch |err| switch (err) {
                 error.EndOfStream, error.PasteInterrupted => {
                     self.cancelled = true;
                     return error.TerminalStopped;
@@ -327,10 +340,28 @@ const PosixTerminal = struct {
         }
     }
 
+    fn originFor(options: Options) ?u1 {
+        switch (options.mouse_pixels) {
+            .off => return null,
+            .zero_based => return 0,
+            .one_based => return 1,
+            .auto => {
+                const environment = @import("environment.zig");
+                if (options.controlling_tty or !environment.has("KITTY_WINDOW_ID") or
+                    environment.remote() or environment.multiplexer()) return null;
+                var buf: [96]u8 = undefined;
+                const term = environment.get("TERM", &buf);
+                return if (std.mem.eql(u8, term, "xterm-kitty")) 0 else null;
+            },
+        }
+    }
+
     fn setModes(self: *Self, enable: bool) !void {
         var buf: [96]u8 = undefined;
         var stream = std.io.fixedBufferStream(&buf);
+        if (!enable and self.tracking.touched) try stream.writer().writeAll(pointer.reset);
         try writeModes(stream.writer(), self.options, enable);
+        if (enable and self.tracking.listening()) try stream.writer().writeAll(pointer.query);
         try frameWriter(self).writeAll(stream.getWritten());
     }
 
@@ -346,6 +377,16 @@ const PosixTerminal = struct {
     }
 
     fn window(self: *const Self) !Size {
+        const ws = try self.windowInfo();
+        return .{ .w = ws.col, .h = ws.row };
+    }
+
+    fn pixelGrid(self: *const Self) ?pointer.Geometry {
+        const ws = self.windowInfo() catch return null;
+        return pointer.Geometry.init(ws.col, ws.row, ws.xpixel, ws.ypixel);
+    }
+
+    fn windowInfo(self: *const Self) !posix.winsize {
         if (!self.active) return error.TerminalClosed;
         var ws: posix.winsize = undefined;
         while (true) {
@@ -354,7 +395,7 @@ const PosixTerminal = struct {
             else
                 std.c.ioctl(self.outputFd(), posix.T.IOCGWINSZ, &ws);
             switch (posix.errno(rc)) {
-                .SUCCESS => return .{ .w = ws.col, .h = ws.row },
+                .SUCCESS => return ws,
                 .INTR => continue,
                 .NOTTY => return error.NotATerminal,
                 else => return error.WindowSizeUnavailable,
@@ -370,7 +411,15 @@ const PosixTerminal = struct {
         while (self.cursor < self.used) {
             const byte = self.bytes[self.cursor];
             self.cursor += 1;
-            const event = self.parser.feed(byte);
+            var answer: ?input.Report = null;
+            const event = self.parser.feedReport(byte, if (self.tracking.listening()) &answer else null);
+            if (answer) |report| switch (report) {
+                .mode_1016 => |status| self.tracking.response(status),
+                .pointer => |m| {
+                    const grid = if (self.tracking.needsGeometry()) self.pixelGrid() else null;
+                    if (self.tracking.event(m, grid)) |e| return e;
+                },
+            };
             if (self.cursor == self.used and (self.parser.needsTimeout() or self.parser.inPaste()))
                 self.last_input = self.clock.read();
             if (event) |e| return e;
@@ -410,10 +459,10 @@ const PosixTerminal = struct {
             }
             return ev;
         }
-        return self.readEvent(timeout_ms, waker);
+        return self.readEvent(timeout_ms, waker, false);
     }
 
-    fn readEvent(self: *Self, timeout_ms: i32, waker: ?*const Waker) !?input.Event {
+    fn readEvent(self: *Self, timeout_ms: i32, waker: ?*const Waker, comptime reading_during_output: bool) !?input.Event {
         const deadline = if (timeout_ms < 0) forever else self.clock.read() +| (@as(u64, @intCast(timeout_ms)) * ms);
         var polled = false;
         while (true) {
@@ -427,6 +476,18 @@ const PosixTerminal = struct {
                 continue;
             }
             const now = self.clock.read();
+            // waitOutput can inspect input while a frame is only partially
+            // written. In that path never interleave control bytes or enter
+            // the frame writer recursively.
+            if (!reading_during_output and self.tracking.listening()) {
+                const can_enable = self.tracking.phase == .ready and !self.parser.inPaste() and
+                    !self.parser.needsTimeout() and self.pixelGrid() != null;
+                const reply = self.tracking.output(now, can_enable);
+                if (reply.len != 0) {
+                    try frameWriter(self).writeAll(reply);
+                    continue;
+                }
+            }
             var escape_deadline = self.sequenceDeadline();
             if (now >= escape_deadline) {
                 escape_deadline = forever;
@@ -438,7 +499,8 @@ const PosixTerminal = struct {
                 if (self.guard) |*g| if (g.latchResize()) return null;
             }
             const wake = if (self.guard != null) now +| 100 * ms else forever;
-            const delay = pollDelay(now, @min(deadline, escape_deadline, wake));
+            const mode_expiry = if (reading_during_output) forever else self.tracking.deadline;
+            const delay = pollDelay(now, @min(deadline, escape_deadline, wake, mode_expiry));
             var fds = [_]posix.pollfd{
                 .{ .fd = self.inputFd(), .events = posix.POLL.IN, .revents = 0 },
                 .{ .fd = if (waker) |w| w.handle[0] else -1, .events = posix.POLL.IN, .revents = 0 },
@@ -566,11 +628,11 @@ pub fn writeModes(out: anytype, flags: Options, enable: bool) !void {
         try out.writeAll("\x1b[?25l\x1b[?7l");
         if (flags.paste) try out.writeAll("\x1b[?2004h");
         if (flags.focus) try out.writeAll("\x1b[?1004h");
-        if (flags.mouse) try out.writeAll("\x1b[?1006h\x1b[?1002h");
+        if (flags.mouse) try out.writeAll(if (flags.hover) "\x1b[?1006h\x1b[?1003h" else "\x1b[?1006h\x1b[?1002h");
     } else {
         try out.writeAll("\x1b[0m");
         if (flags.inline_rows != 0) try out.writeAll("\r\x1b[J");
-        if (flags.mouse) try out.writeAll("\x1b[?1002l\x1b[?1006l");
+        if (flags.mouse) try out.writeAll(if (flags.hover) "\x1b[?1003l\x1b[?1006l" else "\x1b[?1002l\x1b[?1006l");
         if (flags.focus) try out.writeAll("\x1b[?1004l");
         if (flags.paste) try out.writeAll("\x1b[?2004l");
         try out.writeAll("\x1b[?7h\x1b[?25h");

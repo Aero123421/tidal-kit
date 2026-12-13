@@ -1,6 +1,5 @@
 //! Optional cross-platform event loop. The model owns all state.
 const std = @import("std");
-const builtin = @import("builtin");
 const runtime = @import("runtime.zig");
 const terminal = @import("terminal.zig");
 const render = @import("renderer.zig");
@@ -70,30 +69,20 @@ pub const Capabilities = struct {
         var motion: [16]u8 = undefined;
         return .{
             .mode = chooseMode(
-                std.process.hasNonEmptyEnvVarConstant("NO_COLOR"),
+                environment.has("NO_COLOR"),
                 env("COLORTERM", &color),
                 env("TERM", &term),
-                std.process.hasNonEmptyEnvVarConstant("WT_SESSION"),
+                environment.has("WT_SESSION"),
             ),
             .reduced_motion = truthy(env("TIDAL_REDUCED_MOTION", &motion)) or
                 truthy(env("REDUCE_MOTION", &motion)),
-            .ssh = std.process.hasNonEmptyEnvVarConstant("SSH_CONNECTION") or std.process.hasNonEmptyEnvVarConstant("SSH_TTY"),
-            .multiplexer = std.process.hasNonEmptyEnvVarConstant("TMUX") or std.process.hasNonEmptyEnvVarConstant("STY"),
+            .ssh = environment.remote(),
+            .multiplexer = environment.multiplexer(),
         };
     }
 
-    // Read only bounded ASCII hints. Windows stores its environment as UTF-16.
-    fn env(comptime name: []const u8, buf: []u8) []const u8 {
-        if (builtin.os.tag == .windows) {
-            const key = comptime std.unicode.utf8ToUtf16LeStringLiteral(name);
-            const value = std.process.getenvW(key) orelse return "";
-            if (value.len > buf.len) return "";
-            for (value, 0..) |c, i| buf[i] = if (c > 127) return "" else @intCast(c);
-            return buf[0..value.len];
-        }
-        const value = std.posix.getenv(name) orelse return "";
-        return if (value.len > buf.len) "" else value;
-    }
+    const environment = @import("environment.zig");
+    const env = environment.get;
 
     fn chooseMode(no_color: bool, colorterm: []const u8, term: []const u8, wt: bool) render.Mode {
         if (no_color) return .mono;
