@@ -52,7 +52,7 @@ npm test
 npm start
 ```
 
-Type **blue** to filter the palette. Press **↓** and **Enter** to choose Ice blue. The app restores the terminal and prints `#96e4ff`. **Esc** cancels. Edit the colors and interaction in `main.mts`. The entry point `run.mjs` runs the same app interactively or through `TestScreen` for filtering, resize, selection and idle-frame checks.
+Type **blue** to filter the palette. Press **↓** and **Enter** to choose Ice blue. Clicking a swatch also selects its row and keeps the filter focused. The app restores the terminal and prints `#96e4ff`. **Esc** cancels. Try `node run.mjs > color.txt` to save just the result. Edit the colors and interaction in `main.mts`. The entry point `run.mjs` runs the same app interactively or through `TestScreen` for filtering, resize, selection and idle-frame checks.
 
 Node 22.18+ and 24 can run this source with native type stripping. On Node 20 or with type stripping disabled, the runner invokes **TypeScript 5.5+** from your project's tools or `PATH` before running `dist/main.mjs`. Have `tsc` available on those hosts before working offline. To add a local compiler with a populated npm cache, use `npm install --offline --save-dev --ignore-scripts typescript@5.9.3`.
 
@@ -336,7 +336,7 @@ When embedding `SessionView`, read `session.draftTarget` during composition or i
 
 | CLI command | What to try |
 | --- | --- |
-| `tidal init list` | Navigate a million virtual rows with arrows, Page Up, Page Down, Home and End. |
+| `tidal init bytes` | Browse a file in hex and ASCII. Select a row with the mouse or jump to the end with End. |
 | `tidal init palette --typescript` | Filter a typed color list, select a swatch and print the hex value. |
 | `tidal init art --pixels` | Render pixels interactively or export with `node main.js --frame > halo.ppm` in a POSIX shell. |
 | `tidal init review --agent` | Adapt the screenshot reviewer and its log reader. |
@@ -346,6 +346,8 @@ When embedding `SessionView`, read `session.draftTarget` during composition or i
 | `tidal dev main.js` | Restart trusted local code on changes. Application state resets on restart. |
 
 Run local commands with `npx --no-install tidal` when the project’s `node_modules/.bin` directory is outside your shell’s search path.
+
+The default JS starter opens its own source. Run `node main.js FILE` to inspect a local regular file up to 4 GiB. It reads visible rows on demand. A narrower terminal shows eight or four bytes per row and keeps the selected offset in view. The built-in `npm test` browses a million rows using a generated data source and checks how many rows were read, including in monochrome.
 
 ## Follow a local session
 

@@ -149,9 +149,9 @@ async function init(args) {
   if (typescript) guide = `Edit main.mts to change the palette. Type to filter, use the arrows, then Enter to print a color or Esc to cancel. Update the sample checks in run.mjs when changing the colors.
 
 Use Node 22.18+ with type stripping or install TypeScript 5.5+ on PATH. With tsc available, run npm run typecheck or npm run build.`;
-  if (dashboard) guide = `Edit main.js to change the dashboard. Use the arrows or Home and End to move, ? for help and q to quit.
+  if (dashboard) guide = `The viewer opens main.js by default. Pass a local file with node main.js FILE. Use the arrows, wheel or a click to select a row, ? for help and q to quit.
 
-Run node main.js --snapshot for JSON render statistics. Update checkDashboard in main.js when changing the sample rows or layout.`;
+The viewer reads visible rows on demand from regular files up to 4 GiB. Run node main.js --snapshot for JSON render statistics. The checkViewer test uses an in-memory source so it can check a million rows without a large file.`;
   files.set("README.md", `# Tidal app
 
 ${guide}
@@ -240,12 +240,16 @@ async function main([command, ...args]) {
       try { pixels = sample.clear(0xff0000).rgb()[0] === 255; }
       finally { sample.destroy(); }
     }
+    function geometry(createViewer, bytes) {
+      const app = createViewer(bytes.length, (at, n) => bytes.subarray(at, at + n));
+      return ui.inspect(app.tree(w, h));
+    }
     const response = command === "doctor" ? {
       version: pkg.version, node: process.version, platform: process.platform, arch: process.arch,
       interactive: !!(stdin.isTTY && stdout.isTTY), columns: stdout.columns ?? null, rows: stdout.rows ?? null,
       colorDepth: stdout.getColorDepth?.() ?? null, wasm: true, pixels, japaneseWidth: ui.measure("大阪"),
       unchangedFrame: (ui.render(), ui.render().length),
-    } : command === "bench" ? bench(ui) : ui.inspect((await import("./starter.js")).dashboard(w, h));
+    } : command === "bench" ? bench(ui) : geometry((await import("./starter.js")).createViewer, await asset("starter.js"));
     console.log(JSON.stringify(response, null, 2));
   } finally { ui.destroy(); }
 }

@@ -19,7 +19,6 @@ export function createPicker(choose: (value: string) => void): AppOptions {
   const filter = new LineEditor({ maxBytes: 128 });
   const list = new Viewport();
   let matches = palette;
-  let painted = matches, stalePress = false;
   let visible = false;
 
   return {
@@ -30,7 +29,7 @@ export function createPicker(choose: (value: string) => void): AppOptions {
         ui.draw(text("24 × 4 minimum   Esc quit"), { focus });
         return;
       }
-      const colors = virtualList({ count: matches.length, viewport: list }, (index, active) => {
+      const colors = virtualList({ id: "colors", pointer: true, count: matches.length, viewport: list }, (index, active) => {
         const item = matches[index]!;
         return row({ bg: active ? 0x23314a : 0x0b0e18 },
           text(active ? "› " : "  "),
@@ -45,16 +44,10 @@ export function createPicker(choose: (value: string) => void): AppOptions {
           matches.length ? colors : text("No matching colors", { flex: 1 }),
         text("↑↓ move  Enter pick  Esc", { fg: 0x91a1bf }),
       ), { focus });
-      painted = matches;
-      stalePress = false;
     },
     onEvent(event, { stop }) {
       if (event.type === "key" && event.code === "escape") return stop();
       if (!visible) return;
-      // A press on the old rows must not confirm the new first result.
-      if (event.type === "mouse" && event.kind === "press" && event.button === "left" &&
-          matches !== painted && event.y >= 2 && event.y < 2 + Math.min(list.rows, painted.length))
-        stalePress = true;
       const before = filter.value;
       if (focus.dispatch(event)) {
         if (filter.value !== before) {
@@ -66,10 +59,10 @@ export function createPicker(choose: (value: string) => void): AppOptions {
         return;
       }
       const item = matches[list.selected];
-      if (event.type === "key" && event.code === "enter" && item && filter.canSubmit && !stalePress) {
+      if (event.type === "key" && event.code === "enter" && item && filter.canSubmit) {
         choose(hex(item.color));
         stop();
-      } else list.handle(event);
+      } else if (event.type === "key") list.handle(event);
     },
   };
 }

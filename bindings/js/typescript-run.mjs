@@ -67,7 +67,16 @@ if (process.argv.includes("--check")) {
     keys.press("enter");
     assert.equal(choice, "#709aff");
   } finally { await keys.close(); }
+  const pointer = await TestScreen.create({ ...createPicker(value => { choice = value; }), width: 40, height: 10 });
+  try {
+    await pointer.render();
+    pointer.dispatch({ type: "mouse", kind: "press", button: "left", x: 10, y: 5 });
+    assert.match((await pointer.render()).rows[5], /^› +Coral +#ff8866$/);
+    pointer.dispatch({ type: "mouse", kind: "press", button: "wheel_up", x: 1, y: 0 });
+    pointer.press("enter");
+    assert.equal(choice, "#ff8866");
+  } finally { await pointer.close(); }
 } else {
-  await runApp(app);
+  await runApp({ ...app, terminal: process.stdout.isTTY ? "stdio" : "stderr" });
   if (choice) console.log(choice);
 }

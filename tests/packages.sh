@@ -144,9 +144,12 @@ node --test consumer.mjs
 node_modules/.bin/tidal init palette --typescript
 (cd palette && npm install --offline --ignore-scripts --no-fund --no-audit &&
   npm run typecheck && npm run build && npm test)
+node_modules/.bin/tidal init bytes
+(cd bytes && npm install --offline --ignore-scripts --no-fund --no-audit && npm test)
 node_modules/.bin/tidal init notebook --embed
 (cd notebook && npm install --offline --ignore-scripts --no-fund --no-audit && npm test)
 if [ "$(uname -s)" = "Linux" ]; then
+  python3 "$root/tests/node_starters.py" "$tmp"
   python3 "$root/tests/notebook.py" "$tmp/notebook"
   python3 "$root/tests/node_hover.py"
 fi
