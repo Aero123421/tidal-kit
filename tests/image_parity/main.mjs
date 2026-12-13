@@ -20,6 +20,23 @@ process.stdout.write(Buffer.from([p.width, p.height, path.contains(17, 12, { tra
 process.stdout.write(p.rgb());
 path.destroy();
 
+const view = p.viewport(20, 20);
+const dest = p.layer(50, 26);
+try {
+  assert.deepEqual(view.pixelAt(2, 1), null);
+  assert.deepEqual(view.pixelAt(10, 10), { x: 24, y: 16 });
+  dest.clear(0x03172f).drawView(p, view, { x: 1, y: 2 });
+  view.zoomAt(4, 10, 10).drag(2.5, -1.25).resize(22, 18);
+  assert.deepEqual(view.pixelAt(11, 9), { x: 22, y: 16 });
+  dest.drawView(p, view, { x: 24, y: 1, sampling: "nearest", opacity: 221 / 255 });
+  dest.clip(42, 15, 7, 9, layer => {
+    layer.drawView(p, view, { x: 39, y: 13, sampling: "linear", opacity: 197 / 255 });
+  });
+  process.stdout.write(dest.rgb());
+} finally {
+  dest.destroy();
+}
+
 p.resize(13, 7);
 p.gradient(0, 0, 13, 7, { top: 0x123456, bottom: 0x341142 })
   .clip(2, 1, 9, 5, c => {

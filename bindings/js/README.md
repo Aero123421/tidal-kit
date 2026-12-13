@@ -621,6 +621,35 @@ Transforms are immutable and run in call order. Use `.rotate(radians)` for clock
 
 The limit is 1,024 commands and 1,024 flattened vertices. A smaller `tolerance` (default 0.2 path units, range 0.001–4,096) preserves detail under enlargement. A path belongs to its creating surface's Wasm instance. Call `pin.destroy()` to release it early, especially when replacing a shape. Destroying the surface releases all its paths.
 
+### Zoom, pan and inspect a source pixel
+
+Use an `ImageViewport` to keep a marker attached to the same source pixel as the picture moves. The example zooms around a point, drags the picture right and up, then draws a marker on the projected pixel center.
+
+```js
+import { PixelSurface } from "tidal-kit/pixels";
+
+const image = await PixelSurface.create(320, 160);
+let pane;
+try {
+  image.clear(0x172330).circle(120, 80, 36, { color: 0x64ced3 });
+  pane = image.layer(200, 120);
+  const camera = image.viewport(pane.width, pane.height);
+  camera.zoomAt(2, 75, 60).drag(12, -5);
+  pane.clear(0x101820).drawView(image, camera);
+  const marker = camera.project(120.5, 80.5);
+  pane.circle(marker.x, marker.y, 3, { color: 0xffdf97 });
+  console.log(camera.pixelAt(marker.x, marker.y)); // { x: 120, y: 80 }
+} finally {
+  pane?.destroy();
+  image.destroy();
+}
+```
+
+- In a draw loop, keep the camera and both surfaces. Resize the pane and camera together to the measured raster dimensions, then use `pane.drawTo(ui, { fit: "stretch" })`. Use `image.layer` for direct access to the original pixels. A separate `PixelSurface.create` requires a temporary source copy per draw.
+- `zoomAt` sets magnification relative to fit (1–8,192). `moveTo` sets the center in source coordinates. `reset()` fits the whole image again. `unproject` returns continuous source coordinates. `pixelAt` returns integer indices or `null` in margins and outside the viewport.
+- `drawView` takes optional `{ x, y, sampling, opacity }`. Subtract the integer origin before hit testing. The default `"auto"` averages when shrinking and preserves pixels when enlarging. Choose `"linear"` for bilinear sampling or `"nearest"` for individual pixels. Margins retain the previous background.
+- Keep the creating surface open. If the source dimensions change, make a new viewport. The camera needs no cleanup of its own. Destroy each surface separately.
+
 ### Measure cells and track the pointer inside a cell
 
 By default `runApp` sends no size or pixel mouse queries. With `measureCells: true`, it asks for the cell size on startup and resize, including font changes reported by SIGWINCH. High-resolution panes wait up to 16 ms for a reply before drawing at an estimated size. When available, `frame.cellPixels` gives the measured `width` and `height` of one cell, even in text mode. Check each frame because a resize clears the measurement.

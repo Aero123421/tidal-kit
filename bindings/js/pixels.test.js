@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { Tidal } from "./index.js";
-import { PixelSurface, Transform, VectorPath } from "./pixels.js";
+import { ImageViewport, KittyPresenter, PixelSurface, Transform, VectorPath } from "./pixels.js";
 
 async function surface(t, w = 96, h = 48) {
   const ui = await PixelSurface.create(w, h);
@@ -367,4 +367,163 @@ test("path buffers survive memory growth, release once and tolerate older pixel 
   const legacy = await surface(t, 1, 1);
   assert.throws(() => legacy.path(commands), /does not support paths/);
   assert.deepEqual([...legacy.clear(0x123456).rgb()], [18, 52, 86]);
+});
+
+test("viewport projection, pixel centers, anchored zoom and pan bounds survive resize", async t => {
+  const source = await surface(t, 200, 100);
+  const view = source.viewport(400, 400);
+  assert.ok(view instanceof ImageViewport);
+  assert.deepEqual([view.sourceWidth, view.sourceHeight, view.width, view.height], [200, 100, 400, 400]);
+  assert.deepEqual([view.centerX, view.centerY, view.zoom, view.scale], [100, 50, 1, 2]);
+  assert.deepEqual(view.pixelAt(0, 100), { x: 0, y: 0 });
+  assert.deepEqual(view.pixelAt(399.5, 299.5), { x: 199, y: 99 });
+  for (const [x, y] of [[-1, 100], [2, 99.999], [0, 300], [400, 100]]) assert.equal(view.pixelAt(x, y), null);
+  assert.deepEqual(view.project(-1, 0.5), { x: -2, y: 101 });
+  assert.deepEqual(view.unproject(-2, 101), { x: -1, y: 0.5 });
+  assert.equal(view.resize(300, 150), view);
+  const sourcePoint = view.unproject(91.2, 62.5);
+  for (const zoom of [1.2, 4, 2.5, 9000, 4]) {
+    view.zoomAt(zoom, 91.2, 62.5);
+    const display = view.project(sourcePoint.x, sourcePoint.y);
+    assert.ok(Math.abs(display.x - 91.2) < 1e-8 && Math.abs(display.y - 62.5) < 1e-8);
+    assert.equal(view.zoom, Math.min(zoom, 8192));
+  }
+  view.moveTo(100, 50).drag(-10000, 10000);
+  assert.deepEqual([view.centerX, view.centerY], [175, 12.5]);
+  view.resize(1, 65535);
+  assert.deepEqual([view.centerX, view.centerY, view.zoom], [175, 50, 4]);
+  view.reset();
+  assert.deepEqual([view.centerX, view.centerY, view.zoom], [100, 50, 1]);
+});
+
+test("layers and independently created destinations draw identical clipped views", async t => {
+  const source = await surface(t, 2, 1);
+  source.pixel(0, 0, 0xff0000).pixel(1, 0, 0x0000ff);
+  const view = source.viewport(4, 4);
+  const layer = source.layer(4, 4);
+  t.after(() => layer.destroy());
+  const other = await surface(t, 4, 4);
+  const row = [255, 0, 0, 255, 0, 0, 0, 0, 255, 0, 0, 255];
+  const blank = Array(4).fill([1, 2, 3]).flat();
+  assert.equal(layer.clear(0x010203).drawView(source, view), layer);
+  assert.deepEqual([...layer.rgb()], [...blank, ...row, ...row, ...blank]);
+  const expected = layer.clear(0x010203).rgb();
+  expected.set([0, 0, 255], 3 * (4 + 1));
+  layer.clip(1, 1, 1, 1, dst => dst.drawView(source, view, { x: -1, sampling: "nearest" }));
+  assert.deepEqual(layer.rgb(), expected);
+  for (const sampling of ["nearest", "linear", "auto"]) {
+    for (const dest of [layer, other]) {
+      dest.clear(0xaabbcc).drawView(source, view, { sampling, opacity: 0.75 });
+    }
+    assert.deepEqual(layer.rgb(), other.rgb());
+  }
+  source.destroy();
+  // Shared instance, separate lifetime. The layer can become a new source.
+  other.drawView(layer, layer.viewport(4, 4));
+  assert.deepEqual(other.rgb(), layer.rgb());
+});
+
+test("invalid viewport changes and reentrant option getters cannot corrupt a surface", async t => {
+  const source = await surface(t, 8, 5), dest = await surface(t, 8, 5);
+  const view = source.viewport(23, 7).zoomAt(5, 6, 2);
+  const snapshot = () => [view.width, view.height, view.centerX, view.centerY, view.zoom, view.scale];
+  const before = snapshot(), pixels = dest.clear(0x123456).rgb();
+  assert.throws(() => new ImageViewport(), /viewport/);
+  assert.throws(() => source.layer(8192, 8192), RangeError);
+  for (const size of [0, -1, 1.5, 65536, 2 ** 32 + 1]) {
+    assert.throws(() => source.viewport(size, 4), RangeError);
+    assert.throws(() => view.resize(5, size), RangeError);
+  }
+  for (const n of [NaN, Infinity, -1048577, 1048577, "4"]) {
+    for (const call of [
+      () => view.drag(n, 0), () => view.moveTo(1, n), () => view.zoomAt(1, n, 2),
+      () => view.zoomAt(n, 0, 0), () => view.pixelAt(n, 1), () => view.project(0, n),
+      () => view.unproject(n, 0), () => dest.drawView(source, view, { x: n }),
+    ]) assert.throws(call, RangeError);
+  }
+  assert.deepEqual(snapshot(), before);
+  assert.throws(() => source.drawView(source, view), /distinct/);
+  assert.throws(() => dest.drawView(source, {}), TypeError);
+  assert.throws(() => dest.drawView({}, view), TypeError);
+  for (const options of [{ y: 0.5 }, { opacity: 1.1 }, { sampling: "fast" }])
+    assert.throws(() => dest.drawView(source, view, options), RangeError);
+  assert.throws(() => dest.drawView(source, view, { get x() { source.resize(2, 1); return 0; } }), /dimensions/);
+  source.resize(8, 5);
+  assert.throws(() => dest.drawView(source, view, { get opacity() { source.destroy(); return 1; } }), /closed/);
+  assert.throws(() => view.reset(), /closed/);
+  assert.throws(() => view.scale, /closed/);
+  assert.throws(() => source.layer(2, 2), /closed/);
+  assert.deepEqual(dest.rgb(), pixels);
+});
+
+test("viewport transfers survive memory growth and foreign copies are released on failure", async t => {
+  const instantiate = WebAssembly.instantiate;
+  let made = 0, freed = 0, fail = false, legacy = false, largestInput = 0;
+  t.mock.method(WebAssembly, "instantiate", async (...args) => {
+    const { exports: api } = await instantiate(...args);
+    const grow = op => (...args) => {
+      const result = op(...args);
+      api.memory.grow(1);
+      return result;
+    };
+    return { exports: {
+      ...api,
+      tidal_pixels_create(...args) { made++; return api.tidal_pixels_create(...args); },
+      tidal_pixels_destroy(ptr) { freed++; api.tidal_pixels_destroy(ptr); },
+      tidal_pixels_input: grow((ptr, size) => {
+        largestInput = Math.max(largestInput, size);
+        return api.tidal_pixels_input(ptr, size);
+      }),
+      tidal_pixels_view_drag: grow(api.tidal_pixels_view_drag),
+      tidal_pixels_view_unproject: grow(api.tidal_pixels_view_unproject),
+      tidal_pixels_view_init: legacy ? undefined : grow(api.tidal_pixels_view_init),
+      tidal_pixels_draw_view: legacy ? undefined : (...args) => fail ? 0 : api.tidal_pixels_draw_view(...args),
+    } };
+  });
+  const source = await surface(t, 100, 50);
+  source.clear(0x123456);
+  const layer = source.layer(20, 10);
+  t.after(() => layer.destroy());
+  const view = source.viewport(20, 10).zoomAt(2, 10, 5).drag(2, -1);
+  assert.deepEqual(view.unproject(10, 5), { x: 45, y: 27.5 });
+  layer.drawView(source, view).composite(source, 0, 0, 20, 10);
+  assert.deepEqual([made, freed, largestInput], [2, 0, 56]);
+  assert.deepEqual([...layer.rgb().slice(0, 3)], [18, 52, 86]);
+  const other = await surface(t, 20, 10);
+  fail = true;
+  assert.throws(() => other.drawView(source, view), /rejected/);
+  assert.deepEqual([made, freed], [4, 1]);
+  fail = false;
+  other.drawView(source, view);
+  assert.deepEqual([made, freed], [5, 2]);
+  assert.deepEqual(other.rgb(), layer.rgb());
+  legacy = true;
+  const old = await surface(t, 1, 1);
+  assert.throws(() => old.viewport(2, 2), /does not support/);
+  assert.throws(() => old.drawView(source, view), /does not support/);
+  assert.deepEqual([...old.clear(0x123456).rgb()], [18, 52, 86]);
+});
+
+test("host callbacks may grow a sibling layer while rendering cells or capturing a frame", async t => {
+  const source = await surface(t, 2, 4), sibling = source.layer(1, 1);
+  t.after(() => sibling.destroy());
+  source.clear(0xffffff);
+  const rows = [];
+  source.drawTo({
+    width: 2, height: 2,
+    text(x, y, line) {
+      rows.push(line);
+      if (!y) sibling.resize(1024, 1024);
+    },
+  }, { mode: "mono" });
+  assert.deepEqual(rows, ["@@", "@@"]);
+  const presenter = new KittyPresenter();
+  const stats = await presenter.present(source, {
+    get cols() { sibling.resize(2048, 1024); return 2; }, rows: 2,
+  }, () => {});
+  await presenter.close(() => {});
+  assert.equal(stats.sent, 1);
+  assert.throws(() => source.drawTo({
+    width: 2, height: 2, fill() { source.resize(1, 1); },
+  }), /resized/);
 });

@@ -47,6 +47,50 @@ export interface PixelPlacement extends RGBPlacement {
   monochrome?: boolean;
 }
 
+export interface ImagePoint { x: number; y: number }
+export interface ImageViewOptions {
+  /** Integer destination origin, default (0, 0). */
+  x?: number;
+  y?: number;
+  /** Auto averages when shrinking and preserves pixels when magnifying. */
+  sampling?: "auto" | "nearest" | "linear";
+  /** Fraction from 0 to 1. Defaults to 1. */
+  opacity?: number;
+}
+
+/** A fitted source image with a movable center. Target coordinates are local
+ * display pixels. The center of pixel (x, y) is (x + 0.5, y + 0.5).
+ * Keep the creating PixelSurface open. No separate destroy call is needed. */
+export declare class ImageViewport {
+  private constructor();
+  private readonly _brand: never;
+  readonly sourceWidth: number;
+  readonly sourceHeight: number;
+  readonly width: number;
+  readonly height: number;
+  readonly centerX: number;
+  readonly centerY: number;
+  /** Magnification relative to fit. */
+  readonly zoom: number;
+  /** Display pixels per source pixel. */
+  readonly scale: number;
+  /** Target axes 1..65535. Preserves zoom and clamps the center to the new bounds. */
+  resize(width: number, height: number): this;
+  reset(): this;
+  /** Set the center in source coordinates. */
+  moveTo(x: number, y: number): this;
+  /** Move the picture by a delta in display pixels. */
+  drag(dx: number, dy: number): this;
+  /** Set absolute magnification (clamped to 1..8192) around a display point. */
+  zoomAt(zoom: number, x: number, y: number): this;
+  /** Source to display, without clipping. */
+  project(x: number, y: number): ImagePoint;
+  /** Display to source, without clipping. */
+  unproject(x: number, y: number): ImagePoint;
+  /** Source pixel indices, or null outside the viewport or in its margins. */
+  pixelAt(x: number, y: number): ImagePoint | null;
+}
+
 export declare class PixelSurface {
   private constructor();
   /** Uses the optional pixel.wasm next to this module. Dimensions in pixels. */
@@ -96,6 +140,15 @@ export declare class PixelSurface {
      * area ≤ 16,777,216 pixels. Output limits are unchanged. */
     allowTall?: boolean;
   }): this;
+  /** Independent surface sharing this Wasm instance for zero-copy draws.
+   * Destroy each surface separately, in either order. */
+  layer(width: number, height: number): PixelSurface;
+  /** Fit the current image in a target of 1..65535 pixels per axis. */
+  viewport(width: number, height: number): ImageViewport;
+  /** Draw a distinct source matching the viewport's source dimensions.
+   * Leaves margins untouched and respects the destination clip. Independently
+   * created surfaces require a temporary copy of the source at each draw. */
+  drawView(source: PixelSurface, view: ImageViewport, options?: ImageViewOptions): this;
   composite(source: PixelSurface, x: number, y: number, w: number, h: number,
     style?: { radius?: number; opacity?: number }): this;
   /** 8-bit coverage bitmap. For example, host-shaped glyphs or an icon alpha channel. */

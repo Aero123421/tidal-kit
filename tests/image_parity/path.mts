@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import type { AppOptions } from "tidal-kit";
-import { PixelSurface, Transform, type PathCommand, type VectorPath } from "tidal-kit/pixels";
+import { PixelSurface, Transform, type PathCommand, type VectorPath, type ImageViewport } from "tidal-kit/pixels";
 
 const commands = [
   ["move", 3, 3], ["line", 17, 3], ["quadratic", 23, 4, 19, 13],
@@ -23,6 +23,22 @@ assert.equal(path.contains(17, 12, { transform, rule: "nonzero" }), true);
 assert.equal(path.containsStroke(9, 6, stroke), true);
 assert.equal(createHash("sha256").update(surface.rgb()).digest("hex"),
   "094569f334080fb6902f19cc2ab855c3368dbd0306baf267a2c2772b52e0436f");
+
+// Exercise the packaged declarations and the same viewport bitmap as the native clients.
+const view: ImageViewport = surface.viewport(20, 20);
+const dest = surface.layer(50, 26);
+assert.equal(view.pixelAt(2, 1), null);
+assert.deepEqual(view.pixelAt(10, 10), { x: 24, y: 16 });
+dest.clear(0x03172f).drawView(surface, view, { x: 1, y: 2 });
+view.zoomAt(4, 10, 10).drag(2.5, -1.25).resize(22, 18);
+assert.deepEqual(view.pixelAt(11, 9), { x: 22, y: 16 });
+dest.drawView(surface, view, { x: 24, y: 1, sampling: "nearest", opacity: 221 / 255 });
+dest.clip(42, 15, 7, 9, layer => {
+  layer.drawView(surface, view, { x: 39, y: 13, sampling: "linear", opacity: 197 / 255 });
+});
+assert.equal(createHash("sha256").update(dest.rgb()).digest("hex"),
+  "616000cddaff8a4ce1f09e950e481f2d22b90935c6b8a4985d65cf853f64e0eb");
+dest.destroy();
 
 // Check narrowing when the host has no pixel report and falls back to cells.
 const app: AppOptions = {

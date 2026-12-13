@@ -149,6 +149,63 @@ export class VectorPath {
   }
 }
 
+// tidal_image_view: four u32 dimensions and three f64 values. Keep only
+// owned JS bytes between calls. Wasm scratch also holds two output doubles.
+const viewOps = ["init", "resize", "reset", "move_to", "drag", "zoom_at", "scale", "project", "unproject", "pixel_at"];
+const targetAxis = n => integer(n, "viewport dimension", 1, 65535);
+let prepareViewport, readViewport;
+export class ImageViewport {
+  #surface;
+  #bytes = new Uint8Array(40);
+  #state = new DataView(this.#bytes.buffer);
+  static {
+    readViewport = view => ({ owner: view.#surface, bytes: view.#bytes, state: view.#state });
+  }
+  constructor(key, surface, sw, sh, width, height) {
+    if (key !== token) throw new TypeError("Use surface.viewport(width, height)");
+    this.#surface = surface;
+    this.#update("init", sw, sh, targetAxis(width), targetAxis(height));
+  }
+  get sourceWidth() { return this.#state.getUint32(0, true); }
+  get sourceHeight() { return this.#state.getUint32(4, true); }
+  get width() { return this.#state.getUint32(8, true); }
+  get height() { return this.#state.getUint32(12, true); }
+  get centerX() { return this.#state.getFloat64(16, true); }
+  get centerY() { return this.#state.getFloat64(24, true); }
+  get zoom() { return this.#state.getFloat64(32, true); }
+  get scale() {
+    const { api, ptr } = prepareViewport(this.#surface, this.#bytes);
+    return api.tidal_pixels_view_scale(ptr);
+  }
+  #update(op, ...args) {
+    const { api, ptr } = prepareViewport(this.#surface, this.#bytes);
+    if (!api["tidal_pixels_view_" + op](ptr, ...args)) throw new RangeError("Invalid viewport geometry");
+    this.#bytes.set(new Uint8Array(api.memory.buffer, ptr, 40));
+    return this;
+  }
+  resize(width, height) { return this.#update("resize", targetAxis(width), targetAxis(height)); }
+  reset() { return this.#update("reset"); }
+  moveTo(x, y) { return this.#update("move_to", pos(x), pos(y)); }
+  drag(dx, dy) { return this.#update("drag", pos(dx), pos(dy)); }
+  zoomAt(zoom, x, y) { return this.#update("zoom_at", real(zoom, "zoom"), pos(x), pos(y)); }
+
+  #point(op, x, y) {
+    pos(x);
+    pos(y);
+    const { api, ptr } = prepareViewport(this.#surface, this.#bytes);
+    const status = api["tidal_pixels_view_" + op](ptr, x, y, ptr + 40);
+    if (status === 0 && op === "pixel_at") return null;
+    if (status !== 1) throw new RangeError("Invalid viewport point");
+    const out = new DataView(api.memory.buffer, ptr + 40, 16);
+    return op === "pixel_at"
+      ? { x: out.getUint32(0, true), y: out.getUint32(4, true) }
+      : { x: out.getFloat64(0, true), y: out.getFloat64(8, true) };
+  }
+  project(x, y) { return this.#point("project", x, y); }
+  unproject(x, y) { return this.#point("unproject", x, y); }
+  pixelAt(x, y) { return this.#point("pixel_at", x, y); }
+}
+
 export class PixelSurface {
   #api;
   #ptr;
@@ -160,6 +217,11 @@ export class PixelSurface {
 
   // Private to this module. Only read these bytes during synchronous capture.
   static {
+    prepareViewport = (surface, bytes) => {
+      const input = surface.#input(56);
+      input.set(bytes);
+      return { api: surface.#api, ptr: input.byteOffset };
+    };
     releasePath = (surface, path) => {
       const ptr = surface.#paths.get(path);
       if (ptr) {
@@ -406,13 +468,56 @@ export class PixelSurface {
     this.#image = undefined;
     return this;
   }
+  layer(width, height) {
+    this.#open();
+    dimensions(width, height);
+    return new PixelSurface(token, this.#api, width, height);
+  }
+  viewport(width, height) {
+    this.#open();
+    if (viewOps.some(op => typeof this.#api["tidal_pixels_view_" + op] !== "function"))
+      throw new Error("This pixel.wasm does not support viewports. Use the matching Tidal Pixels build.");
+    return new ImageViewport(token, this, this.#width, this.#height, width, height);
+  }
+  drawView(source, view, { x = 0, y = 0, sampling = "auto", opacity = 1 } = {}) {
+    if (!(source instanceof PixelSurface)) throw new TypeError("Expected a PixelSurface");
+    if (!(view instanceof ImageViewport)) throw new TypeError("Expected an ImageViewport");
+    if (source === this) throw new RangeError("Source and destination must be distinct surfaces");
+    integer(x, "x", -1048576, 1048576);
+    integer(y, "y", -1048576, 1048576);
+    const mode = ["auto", "nearest", "linear"].indexOf(sampling);
+    if (mode < 0) throw new RangeError("Unknown image sampling mode");
+    const amount = alpha(opacity);
+    const { owner, state, bytes } = readViewport(view);
+    owner.#open();
+    source.#open();
+    this.#open();
+    if (source.#width !== state.getUint32(0, true) || source.#height !== state.getUint32(4, true))
+      throw new RangeError("Source dimensions do not match the viewport");
+    if (typeof this.#api.tidal_pixels_draw_view !== "function")
+      throw new Error("This pixel.wasm does not support viewport drawing. Use the matching Tidal Pixels build.");
+
+    // A layer shares this memory. A separately created surface needs one
+    // temporary copy in the destination instance, even for a clipped draw.
+    const copy = source.#api === this.#api ? null : new PixelSurface(token, this.#api, source.#width, source.#height);
+    try {
+      if (copy) copy.#view().set(source.#view());
+      const input = this.#input(bytes.length);
+      input.set(bytes);
+      return this.#draw("tidal_pixels_draw_view", (copy ?? source).#ptr, input.byteOffset, x, y, mode, amount);
+    } finally {
+      copy?.destroy();
+    }
+  }
   composite(source, x, y, w, h, { radius = 0, opacity = 1 } = {}) {
     if (!(source instanceof PixelSurface)) throw new TypeError("Expected a PixelSurface");
     source.#open();
     const args = [pos(x), pos(y), length(w), length(h), length(radius), alpha(opacity)];
-    // Snapshot before painting. This also supports an overlapping self-copy.
-    const input = this.#input(source.#width * source.#height * 3);
-    input.set(source.#view());
+    // Only a distinct layer in the same instance can be read directly.
+    // Preserve the snapshot for overlapping self-copies.
+    const direct = source !== this && source.#api === this.#api;
+    const input = direct ? source.#view() : this.#input(source.#width * source.#height * 3);
+    if (!direct) input.set(source.#view());
     return this.#draw("tidal_pixels_composite", input.byteOffset, input.length,
       source.#width, source.#height, ...args);
   }
@@ -497,7 +602,14 @@ export class PixelSurface {
       return pos => Math.floor((pos + 0.5 - size / 2) / scale + source / 2);
     };
     const sourceX = axis(nx, sw), sourceY = axis(2 * ny, sh);
-    const bytes = this.#view();
+    let bytes = this.#view();
+    // Custom hosts can allocate another layer during text/fill, detaching
+    // the old buffer. Resume only if this surface still has the same size.
+    const refresh = () => {
+      this.#open();
+      if (this.#width !== sw || this.#height !== sh) throw new Error("Pixel surface resized during drawTo");
+      if (!bytes.byteLength) bytes = this.#view();
+    };
     const sample = (px, py) => {
       if (px < 0 || py < 0 || px >= sw || py >= sh) return background;
       const i = (py * sw + px) * 3;
@@ -516,6 +628,7 @@ export class PixelSurface {
           line += ramp[Math.floor(sum * ramp.length / 131072)];
         }
         ui.text(x, y + row, line);
+        refresh();
         continue;
       }
       let start = 0;
@@ -524,12 +637,14 @@ export class PixelSurface {
         const fg = sample(px, py), bg = sample(px, qy);
         if (col && (style.fg !== fg || style.bg !== bg)) {
           ui.fill(x + start, y + row, col - start, 1, "▀", style);
+          refresh();
           start = col;
         }
         style.fg = fg;
         style.bg = bg;
       }
       ui.fill(x + start, y + row, nx - start, 1, "▀", style);
+      refresh();
     }
     return this;
   }
@@ -878,7 +993,8 @@ export class KittyPresenter {
   async present(surface, box, write) {
     return this.#run(write, () => {
       if (!(surface instanceof PixelSurface)) throw new TypeError("Expected a PixelSurface");
-      return this.#capture(readSurface(surface), placement(box));
+      const bounds = placement(box);
+      return this.#capture(readSurface(surface), bounds);
     });
   }
 
