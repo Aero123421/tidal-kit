@@ -17,6 +17,8 @@ cargo run --manifest-path bindings/rust/Cargo.toml --offline --features static -
 
 Type two lines, press Ctrl+Z to undo an edit and Ctrl+Y to redo it. Ctrl+S submits the exact bytes after leaving the screen. Esc or Ctrl+C cancels with empty stdout. No newline is added. Both cancellation and an empty submission produce zero bytes. If an application needs to distinguish them, return the submit flag or define a separate exit code.
 
+If Compose rejects an edit or paste, Ctrl+S waits for you to resolve it. Make a successful edit or press F2 to keep the previous draft, then press Ctrl+S. F2 is useful when the draft already fills the 64 KiB limit. If your terminal intercepts F2, you can delete a character and retype it.
+
 For a pipeline, try `zig-out/bin/compose | wc -c`. The editor stays on the [controlling terminal](TERMINAL.md). Use `--snapshot` on any example without a terminal to see a 60 × 12 sample draft. The [interaction tests](../tests/compose.py) use the three examples with separate stdout, including a reader that delays consumption until the terminal has been restored.
 
 ## Embed the editor
@@ -36,7 +38,7 @@ If the host already buffers an entire paste, submit the bytes in a single call. 
 
 JavaScript and TypeScript editors share their creating screen's Wasm memory. Call `editor.destroy()` to release an editor early. Destroying the screen closes any remaining editors. Read `editor.selectedText` for the selected substring. The selection offsets count UTF-8 bytes, so passing them to `String.slice` can return unrelated text.
 
-Draw into the available area on every frame. Request a redraw for a move or edit. On rejection, show a brief message and keep the draft. Enter inserts a line break.
+Draw into the available area on every frame. Request a redraw for a move or edit. On rejection, keep the draft and the warning. Check for an unresolved rejection in the submit handler, since a paste and a shortcut can arrive before another draw. Clear the warning after a successful edit or explicit acknowledgment. Moving the cursor leaves the warning in place. Enter inserts a line break.
 
 Mouse events use absolute terminal coordinates from the last draw. Forward a left drag through release, including events outside the view. Drag past an edge to scroll the selection. A stationary click places the cursor even if the active line scrolls horizontally between press and release. Shift+click extends the selection. A reversed, underlined cursor means the character under it is selected. A key, paste, wheel scroll, changed bounds or loss of focus ends the drag.
 

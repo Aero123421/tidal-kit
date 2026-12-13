@@ -11,7 +11,15 @@ const Compose = struct {
     pub fn event(self: *Compose, ev: ui.input.Event) ui.app.Action {
         if (ev == .key) {
             if (ev.key.code == .escape) return .quit;
-            if (ev.key.isCtrl('s')) {
+            // Keep a full draft without editing it. Acknowledging the
+            // warning and submitting are separate, deliberate actions.
+            const key = ev.key;
+            if (self.rejected and key.code == .f2 and !key.mods.ctrl and !key.mods.alt and !key.mods.shift and !self.draft.paste.active) {
+                self.rejected = false;
+                return .redraw;
+            }
+            if (key.isCtrl('s')) {
+                if (self.rejected or self.draft.paste.active) return .redraw;
                 self.submitted = true;
                 return .quit;
             }
@@ -20,8 +28,12 @@ const Compose = struct {
             self.failed = true;
             return .quit;
         };
-        if (result == .ignored) return .ignore;
-        self.rejected = result == .rejected;
+        switch (result) {
+            .ignored => return .ignore,
+            .rejected => self.rejected = true,
+            .edited => self.rejected = false,
+            .moved => {},
+        }
         return .redraw;
     }
 
@@ -29,7 +41,8 @@ const Compose = struct {
         const theme: ui.widgets.Theme = .{};
         canvas.clear(theme.normal());
         const rows = ui.layout.split(canvas, .vertical, 0, &.{ .{ .flex = 1 }, .{ .fixed = 1 } });
-        const inner = ui.widgets.panel(rows[0], "Compose", theme);
+        if (canvas.h == 1 and !self.rejected) return self.draft.draw(canvas, true, theme);
+        const inner = if (rows[0].h >= 3 and rows[0].w >= 5) ui.widgets.panel(rows[0], "Compose", theme) else rows[0];
         self.draft.draw(inner, true, theme);
         ui.widgets.label(rows[1], footerHint(rows[1].w, self.rejected), .center, theme.normal());
     }
@@ -38,10 +51,12 @@ const Compose = struct {
 fn footerHint(width: usize, rejected: bool) []const u8 {
     // These labels are ASCII, so each byte takes one cell.
     const hints: []const []const u8 = if (rejected) &.{
-        "Input rejected   Plain UTF-8 up to 64 KiB",
-        "Input rejected  64 KiB max",
-        "Input rejected",
-        "Rejected",
+        "Input rejected   UTF-8, 64 KiB max   Edit or F2 Keep",
+        "Input rejected  64 KiB max  F2 Keep",
+        "Input rejected  F2 Keep",
+        "Input rejected  F2",
+        "Rejected F2",
+        "Err F2",
     } else &.{
         "Ctrl+S Submit   Enter New line   Esc Cancel",
         "Ctrl+S Submit  Enter Newline  Esc",
@@ -50,7 +65,7 @@ fn footerHint(width: usize, rejected: bool) []const u8 {
         "^S Esc",
     };
     for (hints) |hint| if (hint.len <= width) return hint;
-    return if (rejected) "Error" else "Esc";
+    return if (rejected) "Err" else "Esc";
 }
 
 pub fn main() !void {
@@ -109,4 +124,28 @@ test "a paste cannot submit, Enter edits and Ctrl+S submits" {
     try t.expectEqualStrings("一\n二", app.draft.text());
     try t.expectEqual(ui.app.Action.quit, app.event(.{ .key = .{ .code = .char, .cp = 's', .mods = .{ .ctrl = true } } }));
     try t.expect(app.submitted);
+}
+
+test "only an edit or an explicit F2 acknowledgment unblocks submission" {
+    const t = std.testing;
+    var app = Compose{ .draft = try ui.TextArea.init(t.allocator, "draft", 5) };
+    defer app.draft.deinit();
+    var screen = try ui.testing.init(t.allocator, &app, 24, 3, .{});
+    defer screen.deinit();
+    _ = screen.step(0);
+    try screen.expectContains("draft");
+    screen.feed("!\x13\x1b[D\x1b[C\x13");
+    try t.expect(app.rejected and !app.submitted);
+    _ = screen.step(0);
+    try screen.expectContains("F2 Keep");
+    try screen.resize(24, 1);
+    _ = screen.step(0);
+    try screen.expectContains("F2 Keep");
+    _ = screen.press(.f2);
+    _ = screen.step(0);
+    try screen.expectContains("draft");
+    try t.expect(!app.rejected and !app.submitted);
+    _ = screen.dispatch(.paste_begin);
+    screen.feed("\x13");
+    try t.expect(!app.submitted);
 }

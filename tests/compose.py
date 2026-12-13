@@ -57,9 +57,9 @@ class Cases:
         self.expect("Ctrl+S Submit   Enter New line   Esc Cancel")
         self.resize(36, 8)
         self.expect("Ctrl+S Submit  Enter Newline  Esc")
-        self.command(paste("bad\x13"), "Input rejected  64 KiB max")
+        self.command(paste("bad\x13"), "Input rejected  64 KiB max  F2 Keep")
         self.resize(18, 6)
-        self.expect("Input rejected")
+        self.expect("Input rejected  F2")
         self.command(b"!", "Ctrl+S Esc")
         self.resize(28, 7)
         self.expect("Ctrl+S Submit  Esc Cancel")
@@ -77,6 +77,17 @@ class Cases:
         self.expect("東京")
         self.expect("╰" + "─" * 78 + "╯")
         self.close_editor("東京\nthe coast\r\n波と風")
+
+    def test_compact_draft_and_recovery(self):
+        self.start_editor()
+        self.command(b"draft", "draft")
+        self.resize(24, 3)
+        self.expect("draft")
+        self.resize(24, 1)
+        self.expect("draft")
+        self.command(paste("bad\x13") + b"\x13", "F2 Keep")
+        self.command(b"\033OQ", "draft")
+        self.close_editor("draft")
 
     def test_select_undo_redo(self):
         self.start_editor()
@@ -114,7 +125,10 @@ class Cases:
     def test_pasted_shortcuts_reject_entire_paste(self):
         self.start_editor()
         self.command(b"keep", "keep")
-        self.command(paste("bad\x13\x1b\x03") + b"!", "keep!")
+        # A following Ctrl+S in the same read cannot submit the old value.
+        self.command(paste("bad\x13\x1b\x03") + b"\x13", "Edit or F2 Keep")
+        self.command(b"\033[D\033[C\x13", "Edit or F2 Keep")
+        self.command(b"!", "keep!")
         self.close_editor("keep!")
 
     def test_full_document(self):
@@ -128,7 +142,8 @@ class Cases:
             self.assertTrue(select.select([], [self.master], [], TIMEOUT)[1])
             packet = packet[os.write(self.master, packet[:512]):]
         self.expect("xxxxxxxx")
-        self.command(b"!", "rejected")
+        self.command(b"!\x13", "Edit or F2 Keep")
+        self.command(b"\033OQ", "Ctrl+S Submit")  # F2 keeps all 64 KiB without submitting
         self.close_editor(text)
 
     def test_escape(self):
