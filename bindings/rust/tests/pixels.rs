@@ -213,6 +213,13 @@ fn png_preserves_image_on_error_and_replaces_on_success() -> Result<()> {
     image.resize(4, 4)?;
     image.load_png(PNG, options)?;
     assert_eq!((image.width(), image.height()), (2, 1));
+    image.resize(4, 4)?;
+    image.load_png_exact(PNG, 0x001122)?;
+    assert_eq!((image.width(), image.height()), (2, 1));
+    assert_eq!(
+        image.load_png_exact(TALL, 0),
+        Err(Error::Pixels(PixelError::PngTooLarge))
+    );
     assert_eq!(image.rgb(), &[255, 0, 0, 0, 17, 34]);
     Ok(())
 }

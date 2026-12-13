@@ -37,7 +37,7 @@ function font({ size = 16, bold = false, tracking = 0 }) {
 }
 // See tidal_pixels.h. Only size/format/animation failures have a checked
 // IHDR. Read the staged bytes, even when the caller supplied shared memory.
-function pngFailure(status, memory, ptr, size, allowTall) {
+function pngFailure(status, memory, ptr, size, flags) {
   if (status === 1) return new Error("Invalid PNG load options");
   if (status === 2) return new Error("Invalid PNG data");
   if (status === 6) return new Error("Insufficient memory for PNG");
@@ -46,10 +46,11 @@ function pngFailure(status, memory, ptr, size, allowTall) {
   const width = header.getUint32(16), height = header.getUint32(20);
   const image = `PNG ${width}×${height}`;
   if (status === 4) {
+    if (flags === 2) return new RangeError(`${image} exceeds 8192 px per axis or 8,388,608 pixels at original size`);
     if (width > 8192) return new RangeError(`${image} exceeds 8192 px width`);
     if (height > 32768) return new RangeError(`${image} exceeds 32768 px height`);
     if (width * height > 16777216) return new RangeError(`${image} exceeds 16,777,216 pixels`);
-    if (!allowTall && height > 8192)
+    if (!flags && height > 8192)
       return new RangeError(`${image} exceeds 8192 px height (set allowTall to true)`);
     return new RangeError(`${image} exceeds source limits`);
   }
@@ -450,10 +451,18 @@ export class PixelSurface {
     this.#open();
     this.#outsideClip();
     dimensions(maxWidth, maxHeight);
+    if (typeof allowTall !== "boolean") throw new TypeError("allowTall must be a boolean");
+    return this.#loadPNG(bytes, maxWidth, maxHeight, background, Number(allowTall));
+  }
+  loadPNGExact(bytes, { background = 0xffffff } = {}) {
+    this.#open();
+    this.#outsideClip();
+    return this.#loadPNG(bytes, 0, 0, background, 2); // TIDAL_PNG_EXACT
+  }
+  #loadPNG(bytes, maxWidth, maxHeight, background, flags) {
     rgb(background);
     if (!(bytes instanceof Uint8Array) && !(bytes instanceof Uint8ClampedArray))
       throw new TypeError("Expected PNG bytes");
-    if (typeof allowTall !== "boolean") throw new TypeError("allowTall must be a boolean");
     if (!bytes.byteLength || bytes.byteLength > 16 * 1024 * 1024)
       throw new RangeError(`PNG input length ${bytes.byteLength} bytes outside 1..16,777,216 bytes (16 MiB max)`);
     if (typeof this.#api.tidal_pixels_load_png !== "function")
@@ -463,11 +472,11 @@ export class PixelSurface {
     const ptr = input.byteOffset, size = input.length;
     const load = this.#api.tidal_pixels_load_png_status;
     if (typeof load === "function") {
-      const status = load(this.#ptr, ptr, size, maxWidth, maxHeight, background, Number(allowTall));
-      if (status) throw pngFailure(status, this.#api.memory, ptr, size, allowTall);
+      const status = load(this.#ptr, ptr, size, maxWidth, maxHeight, background, flags);
+      if (status) throw pngFailure(status, this.#api.memory, ptr, size, flags);
     } else {
       // Older ABI 1 modules still support the original operation.
-      if (allowTall) throw new Error("Use the matching pixel.wasm for tall PNGs");
+      if (flags) throw new Error("Use the matching pixel.wasm for this PNG operation");
       if (!this.#api.tidal_pixels_load_png(this.#ptr, ptr, size, maxWidth, maxHeight, background))
         throw new Error("Could not load PNG");
     }

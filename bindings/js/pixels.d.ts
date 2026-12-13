@@ -142,6 +142,9 @@ export declare class PixelSurface {
      * area ≤ 16,777,216 pixels. Output limits are unchanged. */
     allowTall?: boolean;
   }): this;
+  /** Load at original size over the supplied RGB color (default white).
+   * Limit 8,192 per axis and 8,388,608 pixels. Failures preserve the surface. */
+  loadPNGExact(bytes: Uint8Array | Uint8ClampedArray, options?: { background?: number }): this;
   /** Independent surface sharing this Wasm instance for zero-copy draws.
    * Destroy each surface separately, in either order. */
   layer(width: number, height: number): PixelSurface;

@@ -251,6 +251,30 @@ impl PixelSurface {
     /// # Ok::<(), Error>(())
     /// ```
     pub fn load_png(&mut self, bytes: &[u8], options: PngOptions) -> Result<()> {
+        self.decode_png(
+            bytes,
+            options.max_width,
+            options.max_height,
+            options.background,
+            options.allow_tall.into(),
+        )
+    }
+
+    /// Decode at original dimensions over an RGB background. A PNG larger
+    /// than 8,192 on either axis or 8,388,608 pixels returns
+    /// [PixelError::PngTooLarge]. Failure leaves the image unchanged.
+    pub fn load_png_exact(&mut self, bytes: &[u8], background: u32) -> Result<()> {
+        self.decode_png(bytes, 0, 0, background, 2) // TIDAL_PNG_EXACT
+    }
+
+    fn decode_png(
+        &mut self,
+        bytes: &[u8],
+        width: u32,
+        height: u32,
+        background: u32,
+        flags: u32,
+    ) -> Result<()> {
         if bytes.len() > 16 << 20 {
             return Err(Error::Pixels(PixelError::PngTooLarge));
         }
@@ -261,10 +285,10 @@ impl PixelSurface {
                 self.ctx.as_ptr(),
                 bytes.as_ptr(),
                 bytes.len() as u32,
-                options.max_width,
-                options.max_height,
-                options.background,
-                options.allow_tall.into(),
+                width,
+                height,
+                background,
+                flags,
             )
         };
         Err(Error::Pixels(match status {

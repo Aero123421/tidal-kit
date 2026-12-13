@@ -33,6 +33,10 @@ uint32_t tidal_pixels_load_png(tidal_pixels_ctx *ctx, const uint8_t *data, uint3
  * Both modes cap the source at 16 MiB and 16,777,216 pixels. Output bounds
  * follow the surface limits. Pass 0 for default flags. */
 #define TIDAL_PNG_ALLOW_TALL 1u
+/* Use TIDAL_PNG_EXACT alone with zero size arguments for original dimensions
+ * (2.0+). Fail without resizing if either axis exceeds 8,192 or there are
+ * more than 8,388,608 pixels. Alpha is still composited over background. */
+#define TIDAL_PNG_EXACT 2u
 #define TIDAL_PNG_OK 0u
 #define TIDAL_PNG_INVALID_OPTIONS 1u
 #define TIDAL_PNG_INVALID 2u

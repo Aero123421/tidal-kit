@@ -21,6 +21,10 @@ test("PNG matte and transactional replacement including clipping", async t => {
   assert.deepEqual([s.width,s.height,...s.rgb()], [2,1,11,22,33,18,52,86]);
   s.loadPNG(png, {maxWidth:1, maxHeight:1});
   assert.deepEqual([s.width,s.height], [1,1]);
+  assert.equal(s.loadPNGExact(png, {background:0x123456}), s);
+  assert.deepEqual([s.width,s.height,...s.rgb()], [2,1,11,22,33,18,52,86]);
+  assert.throws(() => s.loadPNGExact(png.slice(1)), /PNG/);
+  assert.equal(s.colorAt(1, 0), 0x123456);
 });
 test("PNG burst keeps active plus latest, including copied Buffer ownership", async t => {
   const d = await deck(t, {maxEntries:2});

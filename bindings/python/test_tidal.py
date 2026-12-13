@@ -1096,11 +1096,17 @@ class TestPixels(unittest.TestCase):
             self.assertEqual((p.width, p.height), (2, 1))
             saved = p.rgb()
             self.assertEqual(saved, bytes.fromhex("112233ff0000"))
+            p.resize(1, 1)
+            p.load_png_exact(png, background=0x112233)
+            self.assertEqual((p.width, p.height, p.rgb()), (2, 1, saved))
             with self.assertRaises(PngError) as failure:
                 p.load_png(png[:-3])
             self.assertEqual(failure.exception.status, PngStatus.INVALID)
             self.assertEqual((p.width, p.height, p.rgb()), (2, 1, saved))
             tall = rgba_png(1, 8193, b"\xff" * (4 * 8193))
+            with self.assertRaises(PngError) as failure:
+                p.load_png_exact(tall)
+            self.assertEqual(failure.exception.status, PngStatus.TOO_LARGE)
             with self.assertRaises(PngError) as failure:
                 p.load_png(tall)
             self.assertEqual(failure.exception.status, PngStatus.TOO_LARGE)
@@ -1156,6 +1162,8 @@ class TestCellImages(unittest.TestCase):
                 png = rgba_png(1, 1, b"abc\xff")
                 p.load_png(png)
                 self.assertEqual(p.rgb(), b"abc")
+                with self.assertRaisesRegex(RuntimeError, "Rebuild"):
+                    p.load_png_exact(png)
                 self.assertEqual(p.color_at(0, 0), 0x616263)
                 with self.assertRaises(ValueError):
                     p.color_at(1, 0)

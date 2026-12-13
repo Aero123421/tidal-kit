@@ -224,10 +224,15 @@ func TestPixelLoadPNG(t *testing.T) {
 	src.SetNRGBA(0, 0, color.NRGBA{R: 255, A: 255})
 	check(t, png.Encode(&buf, src))
 	check(t, p.LoadPNG(buf.Bytes(), PNGOptions{Background: 0x112233}))
+	check(t, p.Resize(1, 1))
+	check(t, p.LoadPNGExact(buf.Bytes(), 0x112233))
 	want := []byte{255, 0, 0, 17, 34, 51}
 	assertRGB(t, p, 2, 1, want)
 	buf.Reset()
 	check(t, png.Encode(&buf, image.NewGray(image.Rect(0, 0, 1, 8193))))
+	if err := p.LoadPNGExact(buf.Bytes(), 0); err != PNGTooLarge {
+		t.Fatal(err)
+	}
 	if err := p.LoadPNG(buf.Bytes(), PNGOptions{}); !errors.Is(err, PNGTooLarge) {
 		t.Fatal(err)
 	}

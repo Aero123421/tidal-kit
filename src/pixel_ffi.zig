@@ -385,17 +385,21 @@ export fn tidal_pixels_load_png(handle: ?*Context, data: ?[*]const u8, n: u32, m
 }
 
 /// Extended PNG operation returns a status code, with zero indicating success.
-/// Flag 1 enables tall sources. No flag can raise the output or area limits.
+/// 1 enables tall sources. 2 requires original dimensions and zero bounds.
+/// No flag can raise the output or area limits.
 export fn tidal_pixels_load_png_status(handle: ?*Context, data: ?[*]const u8, n: u32, max_width: u32, max_height: u32, background: u32, flags: u32) PngStatus {
+    const png = @import("png.zig");
     const ctx = handle orelse return .invalid_options;
-    if (ctx.depth != 0 or flags > 1) return .invalid_options;
+    if (ctx.depth != 0 or flags > 2) return .invalid_options;
+    if (flags == 2 and (max_width != 0 or max_height != 0)) return .invalid_options;
     if (n > 16 * 1024 * 1024) return .too_large;
-    const bitmap = @import("png.zig").decodeDetailed(alloc, (data orelse return .invalid_options)[0..n], .{
+    const bytes = (data orelse return .invalid_options)[0..n];
+    const bitmap = (if (flags == 2) png.decodeExact(alloc, bytes, background) else png.decodeDetailed(alloc, bytes, .{
         .max_width = max_width,
         .max_height = max_height,
         .background = background,
         .allow_tall = flags == 1,
-    }) catch |err| return switch (err) {
+    })) catch |err| return switch (err) {
         error.InvalidOptions => .invalid_options,
         error.InvalidPng => .invalid_png,
         error.UnsupportedPng => .unsupported,
@@ -422,6 +426,8 @@ test "PNG status operation and legacy ABI preserve the surface on failure" {
     try expect(tidal_pixels_load_png(ctx, "x", 1, 1, 1, 0) == 0);
     try expect(tidal_pixels_load_png_status(ctx, "x", 1, 1, 1, 0, 0) == .invalid_png);
     try expect(tidal_pixels_load_png_status(ctx, "x", 1, 1, 1, 0, 2) == .invalid_options);
+    try expect(tidal_pixels_load_png_status(ctx, "x", 1, 0, 0, 0, 2) == .invalid_png);
+    try expect(tidal_pixels_load_png_status(ctx, "x", 1, 0, 0, 0, 3) == .invalid_options);
     try expect(tidal_pixels_load_png_status(ctx, "x", 1, 1, 8193, 0, 1) == .invalid_options);
     try expect(tidal_pixels_push_clip(ctx, 0, 0, 1, 1) == 1);
     try expect(tidal_pixels_load_png_status(ctx, "x", 1, 1, 1, 0, 1) == .invalid_options);

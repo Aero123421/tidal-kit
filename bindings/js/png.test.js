@@ -66,6 +66,7 @@ test("full-page thumbnail opt-in preserves the page bottom, aspect ratio and old
   t.after(() => s.destroy());
   s.clear(0xaa1234);
   assert.throws(() => s.loadPNG(page), /1280×9600.*8192.*allowTall/);
+  assert.throws(() => s.loadPNGExact(page), /1280×9600.*original size/);
   assert.throws(() => s.loadPNG(page, { allowTall: 1 }), /boolean/);
   assert.throws(() => s.loadPNG(page, { allowTall: true, maxHeight: 8193 }), /height/);
   assert.throws(() => s.loadPNG(page, { allowTall: true, maxHeight: 8192 }), /pixels/);

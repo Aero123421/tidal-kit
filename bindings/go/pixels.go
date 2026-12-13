@@ -409,18 +409,37 @@ func (e PNGError) Error() string {
 // 8192 and 16,777,216 pixels. Errors preserve size and content. Finish all
 // Clip callbacks first. The input is borrowed only during this call.
 func (s *PixelSurface) LoadPNG(data []byte, opts PNGOptions) error {
+	return s.loadPNG(data, opts, false)
+}
+
+// LoadPNGExact decodes a PNG at its original size over background. Images
+// larger than 8192 on either axis or 8,388,608 pixels return PNGTooLarge.
+// An error leaves the surface unchanged.
+func (s *PixelSurface) LoadPNGExact(data []byte, background Color) error {
+	return s.loadPNG(data, PNGOptions{Background: background}, true)
+}
+
+func (s *PixelSurface) loadPNG(data []byte, opts PNGOptions, exact bool) error {
 	st, err := s.acquire()
 	if err != nil {
 		return err
 	}
 	defer st.mu.Unlock()
-	if opts.MaxWidth == 0 {
-		opts.MaxWidth = 1280
+	flags := flag(opts.AllowTall)
+	if exact {
+		flags = C.TIDAL_PNG_EXACT
+	} else {
+		if opts.MaxWidth == 0 {
+			opts.MaxWidth = 1280
+		}
+		if opts.MaxHeight == 0 {
+			opts.MaxHeight = 960
+		}
+		if !validPixelSize(opts.MaxWidth, opts.MaxHeight) {
+			return PNGInvalidOptions
+		}
 	}
-	if opts.MaxHeight == 0 {
-		opts.MaxHeight = 960
-	}
-	if st.depth != 0 || !validPixelSize(opts.MaxWidth, opts.MaxHeight) || opts.Background > 0xffffff {
+	if st.depth != 0 || opts.Background > 0xffffff {
 		return PNGInvalidOptions
 	}
 	if len(data) > MaxPNGBytes {
@@ -430,7 +449,7 @@ func (s *PixelSurface) LoadPNG(data []byte, opts PNGOptions) error {
 		return PNGInvalid
 	}
 	status := C.tidal_pixels_load_png_status(st.ptr, (*C.uint8_t)(&data[0]), C.uint32_t(len(data)),
-		C.uint32_t(opts.MaxWidth), C.uint32_t(opts.MaxHeight), C.uint32_t(opts.Background), flag(opts.AllowTall))
+		C.uint32_t(opts.MaxWidth), C.uint32_t(opts.MaxHeight), C.uint32_t(opts.Background), flags)
 	if status != C.TIDAL_PNG_OK {
 		return PNGError(status)
 	}

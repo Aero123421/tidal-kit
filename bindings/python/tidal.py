@@ -1354,16 +1354,27 @@ class PixelSurface(_Owned):
         if type(allow_tall) is not bool:
             raise TypeError("Expected allow_tall to be a bool")
         _pixel_size(max_width, max_height)
+        self._load_png(data, max_width, max_height, background, int(allow_tall))
+
+    def load_png_exact(self, data, *, background=0xFFFFFF):
+        """Replace at original dimensions over an RGB background or fail unchanged.
+
+        Limit 8,192 per axis and 8,388,608 pixels. No downsampling.
+        """
+        self._unclipped()
+        self._load_png(data, 0, 0, background, 2)  # TIDAL_PNG_EXACT
+
+    def _load_png(self, data, max_width, max_height, background, flags):
         with memoryview(data) as view:
             if view.nbytes > 16 * _MAX:
                 raise PngError(PngStatus.TOO_LARGE)
             data = data if type(data) is bytes else view.tobytes()
         args = (self._ctx, data, len(data), max_width, max_height, _rgb(background))
         if hasattr(self._lib, "tidal_pixels_load_png_status"):
-            status = self._lib.tidal_pixels_load_png_status(*args, int(allow_tall))
+            status = self._lib.tidal_pixels_load_png_status(*args, flags)
             if status:
                 raise PngError(status)
-        elif not allow_tall and hasattr(self._lib, "tidal_pixels_load_png"):
+        elif not flags and hasattr(self._lib, "tidal_pixels_load_png"):
             if not self._lib.tidal_pixels_load_png(*args):
                 raise ValueError("Legacy Tidal Pixels library could not decode PNG")
         else:
