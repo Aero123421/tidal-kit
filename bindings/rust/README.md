@@ -77,7 +77,13 @@ Keep callbacks short so the loop can service shutdown requests. Forced terminati
 
 ## Route input to multiple controls
 
-Keep a `FocusRouter` in your app. During each draw, call `sync` with the same rectangles you paint and one stable, nonzero `FocusRegion` ID per control. Use `current()` to draw focus. Call `route(event)` once per input and deliver the original event to the returned target, even if `consumed` blocks app shortcuts. For a button, `activates(id)` checks Enter, Space or a left press. While a dialog is open, mark its controls with `.modal()` and call `sync` with `true`. On close, **omit all modal regions** and pass `false` to restore the previous focus. When the dialog no longer fits, keep its modal scope with `sync(ui, &[], true)`. Hidden controls cannot activate, and the last focused button regains focus when it returns. Even a disabled modal region makes a nonmodal frame invalid. See [Projects](examples/projects.rs).
+Keep a `FocusRouter` in your app. During each draw, call `sync` with the same rectangles you paint and one stable, nonzero `FocusRegion` ID per control. Use `current()` to draw focus. Call `route(event)` once per input and deliver the original event to the returned target, even if `consumed` blocks app shortcuts.
+
+To let users drag away to cancel, register the button with `FocusRegion::new(PRINT, area).capture()`. Immediately after `route(event)` returns `Some`, check `focus.confirmed() == Some(PRINT)` before another event, `sync` or `set`. Plain Enter or Space also confirms the focused control without requiring capture. Always compare the ID because other controls can confirm too.
+
+Use `focus.pressed() == Some(PRINT)` for held feedback. [Projects](examples/projects.rs) shows **PRINT** while held. Drag outside to remove the feedback, then back over the button and release to print. A change in the clipped bounds cancels the gesture. For actions that should run immediately on a left press, use `result.activates(id)` instead.
+
+While a dialog is open, mark its controls with `.modal()` and call `sync` with `true`. On close, **omit all modal regions** and pass `false` to restore the previous focus. When the dialog no longer fits, keep its modal scope with `sync(ui, &[], true)`. Hidden controls cannot activate, and the last focused button regains focus when it returns. Even a disabled modal region makes a nonmodal frame invalid.
 
 ## Anchor a popup to a button
 

@@ -116,19 +116,26 @@ impl Projects {
         self.focus.sync(
             ui,
             &[
-                FocusRegion::new(PRINT, print).modal(),
-                FocusRegion::new(CANCEL, cancel).modal(),
+                FocusRegion::new(PRINT, print).capture().modal(),
+                FocusRegion::new(CANCEL, cancel).capture().modal(),
             ],
             true,
         )?;
         ui.label(name, LABELS[index], Align::Center, theme)?;
-        ui.button(print, "Print", self.focus.current() == Some(PRINT), theme)?;
-        ui.button(
-            cancel,
-            "Cancel",
-            self.focus.current() == Some(CANCEL),
-            theme,
-        )
+        let held = self.focus.pressed();
+        let print_label = if held == Some(PRINT) {
+            "PRINT"
+        } else {
+            "Print"
+        };
+        let cancel_label = if held == Some(CANCEL) {
+            "CANCEL"
+        } else {
+            "Cancel"
+        };
+        let focused = self.focus.current();
+        ui.button(print, print_label, focused == Some(PRINT), theme)?;
+        ui.button(cancel, cancel_label, focused == Some(CANCEL), theme)
     }
 }
 
@@ -138,9 +145,12 @@ impl App for Projects {
         if self.reviewing.is_some() != self.modal_visible {
             return Action::Redraw;
         }
+        let held = self.focus.pressed();
         let Some(route) = self.focus.route(event) else {
             return Action::Ignore;
         };
+        let confirmed = self.focus.confirmed();
+        let redraw = route.consumed || held != self.focus.pressed();
         if self.pasting && route.focused != Some(SEARCH) {
             // The router drops the paste tail. Discard the prefix in the editor.
             self.picker.handle(Event::Focus(false));
@@ -157,16 +167,16 @@ impl App for Projects {
             }
         );
         if let Some(index) = self.reviewing {
-            if route.activates(PRINT) {
+            if confirmed == Some(PRINT) {
                 self.choice = Some(index);
                 return Action::Quit;
             }
-            if route.activates(CANCEL) || escape {
+            if confirmed == Some(CANCEL) || escape {
                 self.reviewing = None;
             }
         } else if escape {
             return Action::Quit;
-        } else if route.target == Some(SEARCH) || route.activates(REVIEW) {
+        } else if route.target == Some(SEARCH) || confirmed == Some(REVIEW) {
             // A rejected paste can leave a preview visible. Ask the picker
             // to validate the selection through both activation paths.
             let review = route.target == Some(REVIEW);
@@ -196,12 +206,12 @@ impl App for Projects {
                 PickResult::Cancelled => return Action::Quit,
                 PickResult::Changed => self.rejected = false,
                 PickResult::Rejected => self.rejected = true,
-                _ if !route.consumed => return Action::Ignore,
+                _ if !redraw => return Action::Ignore,
                 _ => {}
             }
             return Action::Redraw;
         }
-        if route.consumed {
+        if redraw {
             Action::Redraw
         } else {
             Action::Ignore
@@ -246,7 +256,7 @@ impl App for Projects {
         };
         let enabled = review.w > 0 && self.picker.selected().is_some() && !self.rejected;
         if !self.modal_visible {
-            let button = FocusRegion::new(REVIEW, review);
+            let button = FocusRegion::new(REVIEW, review).capture();
             self.focus.sync(
                 ui,
                 &[
@@ -259,7 +269,13 @@ impl App for Projects {
         let focused = self.focus.current().filter(|_| !self.modal_visible);
         self.picker.draw(ui, list, focused == Some(SEARCH), theme)?;
         if enabled {
-            ui.button(review, "Review", focused == Some(REVIEW), theme)?;
+            let held = self.focus.pressed() == Some(REVIEW);
+            ui.button(
+                review,
+                if held { "REVIEW" } else { "Review" },
+                focused == Some(REVIEW),
+                theme,
+            )?;
         }
         if let Some(footer) = footer {
             let keys = match footer.w {
@@ -329,10 +345,10 @@ mod tests {
         Ok(())
     }
 
-    fn click(area: Rect) -> Event {
+    fn pointer(kind: MouseKind, area: Rect) -> Event {
         Event::Mouse {
             button: Button::Left,
-            kind: MouseKind::Press,
+            kind,
             x: area.x,
             y: area.y,
             mods: Default::default(),
@@ -349,7 +365,7 @@ mod tests {
         screen.step(Duration::ZERO)?;
         assert!(screen.snapshot()?.contains("Review project"));
         assert_eq!(screen.app().focus.current(), Some(PRINT));
-        screen.dispatch(click(review)); // Block a click behind the modal.
+        screen.dispatch(pointer(MouseKind::Press, review)); // Block a click behind the modal.
         screen.resize(52, 18)?; // The picker moves above the preview.
         screen.step(Duration::ZERO)?;
         screen.feed(b"ignored\t\r"); // Cancel
@@ -359,10 +375,44 @@ mod tests {
         assert!(screen.snapshot()?.contains("Enter Review"));
         let resized = screen.app().focus.bounds(REVIEW).unwrap();
         assert_ne!(resized, review);
-        screen.dispatch(click(resized));
+        screen.dispatch(pointer(MouseKind::Press, resized));
         screen.step(Duration::ZERO)?;
-        screen.dispatch(click(screen.app().focus.bounds(PRINT).unwrap()));
+        assert!(screen.snapshot()?.contains("REVIEW"));
+        screen.dispatch(pointer(MouseKind::Release, resized));
+        screen.step(Duration::ZERO)?;
+        let print = screen.app().focus.bounds(PRINT).unwrap();
+        screen.dispatch(pointer(MouseKind::Press, print));
+        screen.step(Duration::ZERO)?;
+        assert!(screen.snapshot()?.contains("PRINT"));
+        assert_eq!(screen.app().choice, None);
+        screen.dispatch(pointer(MouseKind::Release, print));
         assert_eq!(screen.app().choice, Some(2));
+        Ok(())
+    }
+
+    #[test]
+    fn release_over_cancel_or_after_resize_does_not_print() -> Result<()> {
+        let mut app = Projects::new()?;
+        let mut screen = TestScreen::new(&mut app, 80, 12, Options::default())?;
+        screen.step(Duration::ZERO)?;
+        screen.feed(b"\t ");
+        screen.step(Duration::ZERO)?;
+        let print = screen.app().focus.bounds(PRINT).unwrap();
+        let cancel = screen.app().focus.bounds(CANCEL).unwrap();
+        screen.dispatch(pointer(MouseKind::Press, print));
+        screen.dispatch(pointer(MouseKind::Move, cancel));
+        screen.step(Duration::ZERO)?;
+        assert!(!screen.snapshot()?.contains("PRINT"));
+        screen.dispatch(pointer(MouseKind::Release, cancel));
+        assert!(screen.app().reviewing.is_some());
+        screen.dispatch(pointer(MouseKind::Press, print));
+        screen.resize(52, 18)?;
+        screen.step(Duration::ZERO)?;
+        let moved = screen.app().focus.bounds(PRINT).unwrap();
+        assert_ne!(print, moved);
+        screen.dispatch(pointer(MouseKind::Release, moved));
+        assert!(!screen.finished());
+        assert_eq!(screen.app().choice, None);
         Ok(())
     }
 
@@ -407,7 +457,7 @@ mod tests {
             screen.resize(width, height)?;
             screen.step(Duration::ZERO)?;
             assert_eq!(screen.app().focus.current(), None);
-            screen.dispatch(click(print));
+            screen.dispatch(pointer(MouseKind::Press, print));
             screen.feed(b" \r\t");
             screen.step(Duration::ZERO)?;
             assert!(!screen.finished());

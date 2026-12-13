@@ -193,6 +193,8 @@ extern "C" {
         modal: u32,
     ) -> u32;
     pub fn tidal_focus_current(router: Context) -> u32;
+    pub fn tidal_focus_pressed(router: Context) -> u32;
+    pub fn tidal_focus_confirmed(router: Context) -> u32;
     pub fn tidal_focus_set(router: Context, id: u32) -> u32;
     pub fn tidal_focus_bounds(router: Context, id: u32, out: *mut Rect) -> u32;
     pub fn tidal_focus_event(router: Context, event: *const u32, out: *mut FocusResult) -> u32;

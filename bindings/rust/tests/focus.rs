@@ -86,6 +86,7 @@ fn traversal_survives_reordering_and_clips_to_grid() -> Result<()> {
         .route(modified(Key::Enter, false, true))
         .unwrap()
         .activates(b.id));
+    assert_eq!(focus.confirmed(), None);
     assert!(focus
         .route(key(Key::Character(' ')))
         .unwrap()
@@ -142,6 +143,74 @@ fn topmost_hit_can_capture_and_clamp_outside_motion() -> Result<()> {
     focus.route(press);
     focus.sync(&ui, &[a, b], false)?;
     assert_eq!(focus.route(event).unwrap().captured, None);
+    Ok(())
+}
+
+#[test]
+fn capture_confirms_a_release_only_over_the_original_exposed_button() -> Result<()> {
+    let ui = Tidal::new(10, 2)?;
+    let mut focus = FocusRouter::new(2)?;
+    let button = FocusRegion::new(1, ui.area()).capture();
+    let cover = FocusRegion::new(2, Rect::new(5, 0, 5, 2)).disabled();
+    let press = mouse(MouseKind::Press, 1, 0);
+    let release = mouse(MouseKind::Release, 2, 0);
+    focus.sync(&ui, &[button, cover], false)?;
+    assert!(focus.route(press).unwrap().activates(1)); // Immediate activation remains available.
+    assert_eq!((focus.pressed(), focus.confirmed()), (Some(1), None));
+    focus.sync(&ui, &[button, cover], false)?;
+    assert_eq!(focus.pressed(), Some(1));
+    assert!(focus.route(mouse(MouseKind::Move, 6, 0)).unwrap().inside);
+    assert_eq!(focus.pressed(), None); // Inside the rectangle, but covered.
+    focus.route(mouse(MouseKind::Move, 2, 0)).unwrap();
+    assert_eq!(focus.pressed(), Some(1));
+    assert!(!focus.route(release).unwrap().activates(1));
+    assert_eq!((focus.pressed(), focus.confirmed()), (None, Some(1)));
+    focus.route(release).unwrap();
+    assert_eq!(focus.confirmed(), None);
+
+    focus.route(press).unwrap();
+    focus.route(mouse(MouseKind::Release, 6, 0)).unwrap();
+    assert_eq!(focus.confirmed(), None);
+    focus.route(press).unwrap();
+    let overlay = FocusRegion::new(2, Rect::new(1, 0, 1, 1));
+    focus.sync(&ui, &[button, overlay], false)?; // Covers the initial press.
+    assert_eq!(focus.pressed(), None);
+    focus.route(release).unwrap();
+    assert_eq!(focus.confirmed(), None);
+    Ok(())
+}
+
+#[test]
+fn interrupted_holds_and_uncaptured_releases_cannot_confirm() -> Result<()> {
+    let ui = Tidal::new(8, 2)?;
+    let mut focus = FocusRouter::new(1)?;
+    let button = FocusRegion::new(1, ui.area());
+    let press = mouse(MouseKind::Press, 1, 0);
+    let release = mouse(MouseKind::Release, 1, 0);
+    focus.sync(&ui, &[button.capture()], false)?;
+    for event in [Event::Focus(false), key(Key::Left), Event::PasteBegin] {
+        focus.route(press).unwrap();
+        assert_eq!(focus.pressed(), Some(1));
+        focus.route(event).unwrap();
+        assert_eq!(focus.pressed(), None);
+        focus.route(release).unwrap();
+        assert_eq!(focus.confirmed(), None);
+    }
+    focus.route(Event::PasteEnd).unwrap();
+    focus.sync(&ui, &[button], false)?;
+    assert!(focus.route(press).unwrap().activates(1));
+    assert_eq!(focus.pressed(), None);
+    focus.route(release).unwrap();
+    assert_eq!(focus.confirmed(), None);
+
+    focus.route(key(Key::Enter)).unwrap();
+    assert_eq!(focus.confirmed(), Some(1));
+    focus.sync(&ui, &[button], false)?;
+    assert_eq!(focus.confirmed(), None);
+    focus.route(key(Key::Character(' '))).unwrap();
+    assert_eq!(focus.confirmed(), Some(1));
+    assert!(focus.set(1));
+    assert_eq!(focus.confirmed(), None);
     Ok(())
 }
 

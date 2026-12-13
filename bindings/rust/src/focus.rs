@@ -165,6 +165,7 @@ pub struct FocusResult {
 
 impl FocusResult {
     /// For a button, recognize unmodified Enter, Space or a left press inside it.
+    /// To let users drag away to cancel, use [FocusRouter::confirmed] instead.
     pub fn activates(&self, id: u32) -> bool {
         self.target == Some(id)
             && match self.event {
@@ -191,17 +192,25 @@ fn id(raw: u32) -> Option<u32> {
 /// and painting. Sync again after resizing or changing the visible controls.
 ///
 /// ```
-/// use tidal_kit::{Event, FocusRegion, FocusRouter, Key, Rect, Tidal};
+/// use tidal_kit::{Button, Event, FocusRegion, FocusRouter, Key, MouseKind, Rect, Tidal};
 /// let ui = Tidal::new(30, 3)?;
 /// let mut focus = FocusRouter::new(2)?;
 /// focus.sync(&ui, &[
 ///     FocusRegion::new(1, Rect::new(0, 0, 30, 2)),
-///     FocusRegion::new(2, Rect::new(0, 2, 30, 1)),
+///     FocusRegion::new(2, Rect::new(0, 2, 30, 1)).capture(),
 /// ], false)?;
 /// let tab = Event::Key { key: Key::Tab, mods: Default::default() };
 /// let routed = focus.route(tab).unwrap();
 /// assert!(routed.consumed && routed.target.is_none());
 /// assert_eq!(focus.current(), Some(2));
+/// let mouse = |kind| Event::Mouse {
+///     kind, button: Button::Left, x: 1, y: 2, mods: Default::default(),
+/// };
+/// focus.route(mouse(MouseKind::Press)).unwrap();
+/// assert_eq!(focus.pressed(), Some(2));
+/// assert_eq!(focus.confirmed(), None);
+/// focus.route(mouse(MouseKind::Release)).unwrap();
+/// assert_eq!(focus.confirmed(), Some(2));
 /// # Ok::<(), tidal_kit::Error>(())
 /// ```
 pub struct FocusRouter {
@@ -258,6 +267,26 @@ impl FocusRouter {
     pub fn current(&self) -> Option<u32> {
         // SAFETY: read-only query of a live router.
         id(unsafe { ffi::tidal_focus_current(self.handle.as_ptr()) })
+    }
+
+    /// Captured ID while the left button is held over an exposed cell of
+    /// that control. Dragging out hides this feedback and returning restores it.
+    pub fn pressed(&self) -> Option<u32> {
+        // SAFETY: read-only query of a live router.
+        id(unsafe { ffi::tidal_focus_pressed(self.handle.as_ptr()) })
+    }
+
+    /// Target of plain Enter or Space, or a left release over the originally
+    /// pressed control. Mouse confirmation requires [FocusRegion::capture].
+    /// Blur, a key, paste, lost capture, covering the press point or changing
+    /// the clipped bounds cancels a pending mouse confirmation.
+    ///
+    /// Compare with your button ID immediately after [Self::route] returns
+    /// `Some`, before the next event, [Self::sync] or [Self::set]. Other
+    /// controls can also confirm. Reading this value does not consume it.
+    pub fn confirmed(&self) -> Option<u32> {
+        // SAFETY: read-only query of a live router.
+        id(unsafe { ffi::tidal_focus_confirmed(self.handle.as_ptr()) })
     }
 
     /// Topmost active control at an absolute cell. A disabled region
