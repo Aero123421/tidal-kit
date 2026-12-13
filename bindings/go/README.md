@@ -170,10 +170,10 @@ read `indices, err := picker.Checked()`.
 
 Use `tidal.RunCLI(app, opts)` in a standalone command. It calls
 `RunContext` with a context that Go cancels on interrupt, SIGTERM or
-SIGHUP where supported. A signal interrupts an input wait and lets the
-app restore the terminal before returning an error matching
-`context.Canceled`. Typed Ctrl+C in the prompt still uses the app's
-[Ctrl+C policy](#handle-ctrlc-in-your-app). If your host already handles
+SIGHUP where supported. A signal interrupts an input wait and, on Linux
+and macOS, can stop a stalled frame. The app attempts to restore terminal
+settings before returning an error matching `context.Canceled`.
+Typed Ctrl+C in the prompt still uses the app's [Ctrl+C policy](#handle-ctrlc-in-your-app). If your host already handles
 signals, pass its context to `RunContext`. Plain `Run` and `RunContext`
 install no signal handlers.
 
@@ -211,11 +211,12 @@ func choose(labels []string) (string, bool, error) {
 ```
 
 The index refers to the original slice. Esc, Ctrl+C typed in the prompt
-and EOF return `ok=false` with a nil error. Context cancellation interrupts
-an input wait and returns `ok=false` with `ctx.Err()`. Use `errors.Is` because
-terminal cleanup can also fail. An in-progress frame write must finish on
-its own. The picker installs no process signal handlers. `Pick` and
-`PickWithOptions` use a background context. Keep `defer stop()` inside
+and EOF return `ok=false` with a nil error when cleanup succeeds. Context
+cancellation interrupts an input wait and returns `ok=false` with an error
+matching `ctx.Err()`. On Linux and macOS it can also interrupt stalled
+terminal output. Check `errors.Is(err, tidal.ErrTerminalIO)` separately
+because cleanup can fail too. The picker installs no process signal handlers.
+`Pick` and `PickWithOptions` use a background context. Keep `defer stop()` inside
 the prompt helper so notification ends before the caller prints results.
 Otherwise a process blocked writing to a slow pipe may ignore Ctrl+C.
 
@@ -1112,14 +1113,19 @@ further notifications without quitting the app. A cancellable context and
 a wake channel share one helper goroutine. Plain `Run` without a wake
 channel creates none.
 
-`RunContext` returns `ctx.Err()` on cancellation, including when cancelled
-before startup. Cancellation interrupts waits for input. If the context
-is cancelled during `Draw`, the loop skips presenting that frame. A
-callback, frame write or blocking file read already in progress must
-return on its own.
-A missing `Wake` method with a configured channel returns `tidal.ErrRange`.
-Terminal I/O or restoration failures can accompany another error, so use
-`errors.Is`. Use a matching header and native library with waker support.
+`RunContext` returns an error matching `ctx.Err()` on cancellation,
+including before startup. Cancelling during `Draw` discards that frame.
+On Linux and macOS, cancellation can interrupt stalled terminal output
+once the session opens. Ordinary worker notifications stay queued for
+the UI. Callbacks, file reads and Windows console writes still need to
+return on their own.
+
+If the terminal stops accepting output, restoring input settings may
+succeed even when the cursor or alternate screen cannot be reset. Check
+`errors.Is(err, tidal.ErrTerminalIO)` even when the error also matches
+`context.Canceled` or `context.DeadlineExceeded`. Use a matching header
+and native library with `tidal_app_request_stop` support. A missing
+`Wake` method with a configured channel returns `tidal.ErrRange`.
 
 ### Test worker updates and inline layouts
 

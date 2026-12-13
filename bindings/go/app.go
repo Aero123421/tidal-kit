@@ -235,13 +235,13 @@ type wakeBridge struct {
 	err     error
 }
 
-func startWakeBridge(cancel, wake <-chan struct{}) (*wakeBridge, error) {
+func startWakeBridge(session *C.tidal_app, cancel, wake <-chan struct{}) (*wakeBridge, error) {
 	ptr := C.tidal_waker_create()
 	if ptr == nil {
 		return nil, ErrTerminalIO
 	}
 	b := &wakeBridge{ptr: ptr, stop: make(chan struct{}), done: make(chan struct{})}
-	go b.forward(cancel, wake)
+	go b.forward(session, cancel, wake)
 	return b, nil
 }
 
@@ -250,18 +250,33 @@ func (b *wakeBridge) finish(err *error) {
 	close(b.stop)
 	<-b.done
 	C.tidal_waker_destroy(b.ptr)
-	if b.err != nil {
-		*err = errors.Join(*err, b.err)
-	}
+	*err = addSessionError(*err, b.err)
 }
 
-func (b *wakeBridge) forward(cancel, wake <-chan struct{}) {
+// Keep cancellation and terminal failures distinguishable with errors.Is.
+// A stalled frame and its cleanup can both report the same I/O failure.
+func addSessionError(err, extra error) error {
+	if extra == nil || errors.Is(err, extra) {
+		return err
+	}
+	if err == nil {
+		return extra
+	}
+	return errors.Join(err, extra)
+}
+
+func (b *wakeBridge) forward(session *C.tidal_app, cancel, wake <-chan struct{}) {
 	defer close(b.done)
 	for cancel != nil || wake != nil {
 		select {
 		case <-b.stop:
 			return
 		case <-cancel:
+			// Stop a blocked frame write. Pickers own their session and
+			// observe the cancellation waker directly during presentation.
+			if session != nil {
+				C.tidal_app_request_stop(session)
+			}
 			// Always interrupt the wait, even if an app wake is already queued.
 			if C.tidal_waker_notify(b.ptr) != 1 {
 				b.err = ErrTerminalIO
@@ -298,10 +313,11 @@ func RunCLI(app App, options Options) error {
 	return RunContext(ctx, app, options)
 }
 
-// RunContext is Run with cancellation. It returns ctx.Err() on cancellation,
-// including before opening the terminal. Cancellation interrupts input waits.
-// A callback, frame write or blocking file read already in progress must
-// return on its own. If Draw cancels the context, its frame is discarded.
+// RunContext is Run with cancellation. The returned error matches ctx.Err()
+// on cancellation and may also match ErrTerminalIO if cleanup fails.
+// Cancellation interrupts input waits and, on Linux and macOS, stalled
+// terminal output. Callbacks and file reads must return on their own.
+// If Draw cancels the context, its frame is discarded.
 // A cancellable context or a Wake channel uses one helper goroutine, joined
 // before RunContext returns.
 func RunContext(ctx context.Context, app App, options Options) (err error) {
@@ -345,20 +361,22 @@ func RunContext(ctx context.Context, app App, options Options) (err error) {
 	}
 	session := C.tidal_app_open_ex(mouse, C.uint32_t(ms), flags, C.uint32_t(term.InlineRows))
 	if session == nil {
-		return ErrTerminalUnavailable
+		return addSessionError(ErrTerminalUnavailable, ctx.Err())
 	}
 	defer func() {
 		if C.tidal_app_close(session) != 1 {
-			err = errors.Join(err, ErrTerminalIO)
+			err = addSessionError(err, ErrTerminalIO)
 		}
+		err = addSessionError(err, ctx.Err())
 	}()
 
 	var bridge *wakeBridge
 	if cancel := ctx.Done(); cancel != nil || options.Wake != nil {
-		bridge, err = startWakeBridge(cancel, options.Wake)
+		bridge, err = startWakeBridge(session, cancel, options.Wake)
 		if err != nil {
 			return err
 		}
+		// Join the only other user of session before tidal_app_close.
 		defer bridge.finish(&err)
 	}
 
@@ -373,6 +391,9 @@ func RunContext(ctx context.Context, app App, options Options) (err error) {
 				return err
 			}
 			step = C.tidal_app_next_with_waker(session, redraw, &raw[0], bridge.ptr)
+			if step == math.MaxUint32 {
+				return ErrTerminalIO
+			}
 			if err := ctx.Err(); err != nil {
 				return err
 			}
@@ -442,8 +463,7 @@ func (s *Surface) drawAndPresent(ctx context.Context, app App, session *C.tidal_
 	if err := app.Draw(s); err != nil {
 		return err
 	}
-	// Check again after the callback. A frame write can block until the
-	// terminal drains, and the input waker cannot interrupt that write.
+	// Skip a frame that became obsolete during Draw.
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -473,9 +493,9 @@ func PickWithOptions(labels []string, term TerminalOptions) (index int, ok bool,
 
 // PickContext is PickWithOptions with cancellation. A cancelled context
 // interrupts an input wait and returns ok=false with ctx.Err(). Terminal
-// errors can accompany cancellation, so use errors.Is. A frame write already
-// in progress must finish on its own. Esc, Ctrl+C and EOF remain ordinary
-// dismissals with ok=false and a nil error. No signal handlers are installed.
+// errors can accompany cancellation, so use errors.Is. On Linux and macOS
+// cancellation also interrupts stalled output. Esc, Ctrl+C and EOF return
+// ok=false and a nil error if cleanup succeeds. No signal handlers are installed.
 func PickContext(ctx context.Context, labels []string, term TerminalOptions) (index int, ok bool, err error) {
 	indices, err := pickContext(ctx, labels, term, false)
 	if len(indices) == 0 {
@@ -532,21 +552,15 @@ func pickContext(ctx context.Context, labels []string, term TerminalOptions, man
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		bridge, startErr := startWakeBridge(done, nil)
+		bridge, startErr := startWakeBridge(nil, done, nil)
 		if startErr != nil {
-			return nil, startErr
+			return nil, addSessionError(startErr, ctx.Err())
 		}
 		cancel = bridge.ptr
 		defer func() {
 			bridge.finish(&err)
 			// Never publish a choice when cancellation raced with Enter.
-			if cause := ctx.Err(); cause != nil {
-				if err == nil {
-					err = cause
-				} else {
-					err = errors.Join(cause, err)
-				}
-			}
+			err = addSessionError(err, ctx.Err())
 			if err != nil {
 				indices = nil
 			}

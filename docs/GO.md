@@ -28,7 +28,7 @@ go run . --snapshot
 | [jobs](../bindings/go/cmd/jobs/main.go) | 10 万件のうち表示中の行だけを描きます。`--tsv` でヘッダーのない ID・名前・状態の 3 列を標準入力から読み、Enter で ID を出力します。 |
 | [compose](../bindings/go/cmd/compose/main.go) | Enter で改行し、Ctrl+S で本文を標準出力に書き出します。 |
 
-`counter` 以外の 3 種類は `--snapshot` に対応します。Jobs と Compose は制御端末を使うので、対話中でも標準出力をファイルに保存できます。
+`counter` 以外の 3 種類は `--snapshot` に対応します。Jobs と Compose は制御端末を使うので、対話中でも標準出力をファイルに保存できます。Projects も標準入力か標準出力が端末でない場合は制御端末を使います。
 
 ## Windows x64 プレビュー
 
@@ -144,26 +144,26 @@ func main() {
 
 `ok` が真なら `i` は元のスライスの 0 始まりの位置です。Esc、Ctrl+C、入力終了では `ok=false`、`err=nil` です。1〜16,384 件、各項目の区切り 1 バイトを含めて合計 1 MiB までの UTF-8 を渡します。項目内の NUL は使えません。`Pick`、`PickWithOptions`、`PickContext` の検索語は 4,096 バイトまでで、貼り付け時は末尾の改行を 1 つ取り除きます。画面に埋め込む `NewPicker` は検索語が 1,024 バイトまでで、改行を含む貼り付けを拒否します。
 
-CLI の終了時やタイムアウト時にも入力待ちを解除するには、`tidal.PickContext(ctx, labels, term)` に呼び出し元のコンテキストを渡します。[choose](../bindings/go/cmd/choose/main.go) では `signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)` を使います。コンテキストをキャンセルすると `ok=false` で `ctx.Err()` が返ります。端末の復元エラーが併せて返る場合もあるので、判定には `errors.Is` を使ってください。実行中の画面出力は完了を待ちます。
+CLI の終了時やタイムアウト時にも入力待ちを解除するには、`tidal.PickContext(ctx, labels, term)` に呼び出し元のコンテキストを渡します。[choose](../bindings/go/cmd/choose/main.go) では `signal.NotifyContext` を使い、選択結果をパイプに書き出す前にシグナルの通知を解除します。コンテキストをキャンセルすると `ok=false` と `ctx.Err()` に一致するエラーが返ります。Linux と macOS では端末への出力が滞っているときもキャンセルできます。端末の復元にも失敗した場合は `errors.Is(err, tidal.ErrTerminalIO)` も真になります。
 
 ## 対話アプリを書く
 
-[カウンター](../bindings/go/cmd/counter/main.go) のように `tidal.App` を実装し、`tidal.Run(&model, tidal.Options{})` を呼びます。
+[カウンター](../bindings/go/cmd/counter/main.go) のように `tidal.App` を実装し、`tidal.RunCLI(&model, tidal.Options{})` を呼びます。`RunCLI` は実行中だけ割り込み、SIGTERM、SIGHUP の通知を受け取り、対応する環境でコンテキストをキャンセルします。呼び出し元ですでにシグナルを処理している場合は、そのコンテキストを `RunContext` に渡します。
 
 - `Event(tidal.Event) tidal.Action` で状態を更新して `tidal.Ignore`、`tidal.Redraw`、`tidal.Quit` を返します。クリックも使う場合は `tidal.Options{Mouse: true}` を渡します。
 - `Draw(*tidal.Surface) error` では `Size()` に合わせて 1 画面を描きます。`Resize`、`Present`、`Close` はランタイムが担当します。テストでは `tidal.New(40, 8)` の画面を `Draw` に渡し、`Snapshot()` で確認できます。
 - `tidal.Options{TickInterval: 100 * time.Millisecond}` を使う場合は `Tick() tidal.Action` を実装します。初回描画の直前と、フォーカス中の指定間隔ごとに呼ばれます。遅れた回はまとめて 1 回です。0 で無効、正の値はミリ秒単位で切り上げ、上限は `math.MaxUint32` ミリ秒です。
 
-既定の `Run` と `Pick` は対話端末の標準入出力を占有します。パイプには [choose](../bindings/go/cmd/choose/main.go) のように `PickContext` と `TerminalOptions{ControllingTTY: true}` を使います。Linux と macOS では `InlineRows: 6` を追加して 6 行に収め、Windows では全画面で表示します。インライン表示でマウスは使えません。非空の `NO_COLOR` で単色になります。通常終了・エラー・同じ goroutine の panic で端末の復元を試みます。ライブラリはシグナルハンドラーを変更しません。`os.Exit` や `log.Fatal` は defer を実行しないため、コールバック内ではエラーを返し、`Run` の後に終了処理をしてください。
+既定の `Run` と `Pick` は対話端末の標準入出力を占有します。パイプには [choose](../bindings/go/cmd/choose/main.go) のように `PickContext` と `TerminalOptions{ControllingTTY: true}` を使います。Linux と macOS では `InlineRows: 6` を追加して 6 行に収め、Windows では全画面で表示します。インライン表示でマウスは使えません。非空の `NO_COLOR` で単色になります。通常終了・エラー・同じ goroutine の panic で端末の復元を試みます。`Run`、`RunContext`、`Pick` はシグナルハンドラーを変更しません。`os.Exit` や `log.Fatal` は defer を実行しないため、コールバック内ではエラーを返し、`Run` の後に終了処理をしてください。
 
-既定では Ctrl+C は `Event` に届く前にアプリを終了します。アプリ側で処理する場合は [QuitOnCtrlC() bool](../bindings/go/README.md#handle-ctrlc-in-your-app) を実装して `false` を返し、Esc など別の終了キーを用意します。`Run`、`RunContext`、`NewTestScreen` は開始時に 1 回だけ設定を読みます。貼り付け中のバイト値 3 は引き続き `PasteByte` で届きます。コンテキストのキャンセルや `Pick` の動作は変わりません。
+既定では Ctrl+C は `Event` に届く前にアプリを終了します。アプリ側で処理する場合は [QuitOnCtrlC() bool](../bindings/go/README.md#handle-ctrlc-in-your-app) を実装して `false` を返し、Esc など別の終了キーを用意します。`Run`、`RunCLI`、`RunContext`、`NewTestScreen` は開始時に 1 回だけ設定を読みます。貼り付け中のバイト値 3 は引き続き `PasteByte` で届きます。コンテキストのキャンセルや `Pick` の動作は変わりません。
 
 ### バックグラウンド処理と画面部品
 
 - [ポップアップの配置例](../bindings/go/README.md#anchor-a-popup) では、描画のたびに最新のボタン位置と画面範囲を絶対座標で `PlacePopup` に渡します。表示中は `FocusRouter.Sync` の最後の引数を `true` にして背後への入力を防ぎます。`Hit(x, y)` はフォーカスを変えずにポインターの下の ID を返し、対象がないときは 0 です。Esc などで閉じたら通常の領域を `false` で登録し直します。
 - [表からジョブを選ぶ例](../bindings/go/README.md#select-cells-in-a-data-grid) では `DataGrid.Draw` に表示中のセルだけを渡します。Shift と矢印キーで範囲選択、見出しのクリックで並べ替え、Enter でジョブ ID を出力します。行を入れ替えたら、件数が変わらなくても `SetRows` を呼びます。
 - [更新される一覧を絞り込む例](../bindings/go/README.md#filter-a-changing-list) では `tidal.NewField("", tidal.MaxQueryBytes)` で検索欄を作り、`FilterIndex.Append` で表示名を追加します。`Filter` の結果は元の行の添字です。`FieldEdited` で検索し直し、`FieldSubmitted` のときだけ選択を確定します。貼り付けが拒否された場合は、編集し直すか Esc を押すまで Enter で確定できません。
-- [ファイルの SHA-256 を計算する例](../bindings/go/cmd/worker/main.go) では、ワーカーが進捗を送った後に `Options.Wake` のチャネルへ通知します。通知がまとめられることがあるため、`Wake() tidal.Action` で届いているデータをまとめて読み、画面を更新します。画面の操作は `RunContext` を呼ぶ goroutine が担当します。フォーカスがなくても通知は届きます。コンテキストのキャンセルで入力待ちを解除できます。実行中のコールバック、画面への書き込み、ファイルの読み取りは完了を待ちます。
+- [ファイルの SHA-256 を計算する例](../bindings/go/cmd/worker/main.go) では、ワーカーが進捗を送った後に `Options.Wake` のチャネルへ通知します。通知がまとめられることがあるため、`Wake() tidal.Action` で届いているデータをまとめて読み、画面を更新します。画面の操作は `RunContext` を呼ぶ goroutine が担当します。フォーカスがなくても通知は届きます。コンテキストのキャンセルで入力待ちを解除できます。Linux と macOS では端末への出力待ちも解除できます。出力が滞ると、入力設定を復元できてもカーソルや画面が元に戻らない場合があります。実行中のコールバック、ファイルの読み取り、Windows のコンソール出力は完了を待ちます。
 - [コマンドパレットと差分表示](../bindings/go/README.md#choose-a-command-and-review-a-patch) では `CommandChosen` のときだけコマンドを実行します。`CommandDisabled` でも元の添字が返ります。`DiffView.SetSplit(true)` で左右分割を指定しても、表示幅が 72 列未満になると 1 列に戻ります。描画後の `Info()` で現在の表示方式を確認できます。
 - [画面部品のガイド](GO-COMPONENTS.md) では複数行の編集、仮想リスト、TSV の入力形式も扱います。
 

@@ -4,6 +4,7 @@ package tidal
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 )
@@ -149,5 +150,15 @@ func TestPickContextPreflight(t *testing.T) {
 		if got, err := PickMany(labels); got != nil || err != ErrRange {
 			t.Fatal(labels, got, err)
 		}
+	}
+}
+
+func TestSessionErrorKeepsCancellationAndIO(t *testing.T) {
+	err := addSessionError(ErrTerminalIO, context.DeadlineExceeded)
+	if !errors.Is(err, ErrTerminalIO) || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatal(err)
+	}
+	if again := addSessionError(err, ErrTerminalIO); again != err {
+		t.Fatalf("duplicate cleanup failure: %v", again)
 	}
 }

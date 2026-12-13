@@ -430,6 +430,11 @@ For [background work](../bindings/go/README.md#run-a-worker-without-polling),
 publish progress before signalling `Options.Wake`. Update the model in
 `Wake() ui.Action` on the UI goroutine. The [checksum example](../bindings/go/cmd/worker/main.go)
 uses `RunContext` for cancellation and shows a one-row prompt on Linux and
-macOS or a full-screen status on Windows.
+macOS or a full-screen status on Windows. A notification wakes the loop
+without interrupting a frame. Cancelling the context interrupts input
+waits and can also stop stalled terminal output on Linux and macOS.
+Check `errors.Is(err, ui.ErrTerminalIO)` separately from cancellation
+because a full output queue can prevent screen cleanup.
+
 [TestScreen](TEST-SCREEN.md) lets you drive input, wake notifications
 and elapsed time without opening a terminal.
