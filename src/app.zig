@@ -32,13 +32,18 @@ pub const Frame = struct {
     /// Borrowed for the current draw callback only. Use image() to paint.
     pictures: ?*@import("image_queue.zig").Queue = null,
 
+    /// Current display extent and recommended raster size, including cell
+    /// fallback. Returns null only for an empty view. No I/O or allocation.
+    pub fn measureImage(frame: Frame, c: @import("core.zig").Canvas) ?pictures_api.Metrics {
+        return @import("image_queue.zig").measure(frame.pictures, c, frame.mode == .mono);
+    }
+
     /// Device pixels for an embedded picture, or null on a cell-only host.
     /// Unreported terminal metrics use an 8 by 16 cell. A picture may still
     /// fall back to cells if covered or over budget.
     pub fn pixelSize(frame: Frame, c: @import("core.zig").Canvas) ?@import("image_queue.zig").Size {
-        const q = frame.pictures orelse return null;
-        if (c.w == 0 or c.h == 0 or q.grid_id != @intFromPtr(c.grid)) return null;
-        return q.pixels(c.grid, c.w, c.h);
+        const m = frame.measureImage(c) orelse return null;
+        return if (m.kind == .cells) null else .{ .w = m.w, .h = m.h };
     }
 
     /// Draw an RGB image into a view, respecting the current color mode.

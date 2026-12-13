@@ -317,12 +317,9 @@ fn hints(self: *const Viewer, c: Canvas) void {
 }
 
 fn preview(self: *Viewer, c: Canvas, frame: ui.app.Frame) !void {
-    const target = frame.pixelSize(c);
-    const width = if (target) |t| t.w else 4 * c.w;
-    const height = if (target) |t| t.h else 8 * c.h;
-    const ratio = @min(1, 4096 / f(@max(width, height)), @sqrt(1048576.0 / (f(width) * f(height))));
-    const w = @max(1, @as(usize, @intFromFloat(f(width) * ratio)));
-    const h = @max(1, @as(usize, @intFromFloat(f(height) * ratio)));
+    const target = frame.measureImage(c) orelse return;
+    const w = target.raster_w;
+    const h = target.raster_h;
     try self.view.resize(.{ .w = w, .h = h });
     const n = w * h * 3;
     try self.pixels.ensureTotalCapacityPrecise(self.allocator, n);
@@ -337,7 +334,7 @@ fn preview(self: *Viewer, c: Canvas, frame: ui.app.Frame) !void {
         const mid: f32 = @floatCast(std.math.clamp(self.project().y, 16, @max(16, f(h) - 16)));
         layer.line(x, 0, x, bottom, 5, ink, 205);
         layer.line(x, 0, x, bottom, 2, paper, 255);
-        if (target != null and h >= 90 and w >= 200) {
+        if (target.kind != .cells and h >= 90 and w >= 200) {
             layer.circle(x, mid, 15, ink, 231);
             layer.circle(x, mid, 13, paper, 255);
             for ([_]f32{ -1, 1 }) |d| {

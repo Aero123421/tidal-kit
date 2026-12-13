@@ -49,6 +49,7 @@ def api(path):
     bind("destroy", None, ptr)
     bind("set_mode", u, ptr, u)
     bind("text", u, ptr, u, u, u, ptr, u, u, u, u)
+    bind("measure_image", u, ptr, u, u, u, u, ptr)
     bind("draw_rgb", u, ptr, u, u, u, u, ptr, u, u, u, u, u, u)
     bind("snapshot", u, ptr, ptr, u)
     bind("render", u, ptr)
@@ -95,6 +96,13 @@ def worker(path, case):
     words = (c.c_uint32 * 6)()
     assert not lib.tidal_app_images(app, ctx, KITTY)
     os.write(1, FRAME)
+
+    def measure(x, y, w, h):
+        out = (c.c_uint32 * 5)(*([0xdeadbeef] * 5))
+        if not lib.tidal_measure_image(ctx, x, y, w, h, out):
+            assert list(out) == [0xdeadbeef] * 5
+            return None
+        return tuple(out)
 
     def draw(protocol=KITTY, width=64):
         assert lib.tidal_app_poll(app, 1, words, None, 0) == 3
@@ -147,13 +155,32 @@ def worker(path, case):
             for mode in (0, 2, 0):
                 draw()
                 assert lib.tidal_set_mode(ctx, mode)
+                expected = (32, 32, 16, 16, 0) if mode == 2 else (32, 32, 32, 32, 2)
+                assert measure(2, 1, 4, 2) == expected
                 image()
                 present()
         elif case == "dpi":
             for scale in (8, 12):
                 fcntl.ioctl(1, termios.TIOCSWINSZ, struct.pack("HHHH", 16, 64, scale * 64, scale * 32))
                 draw()
+                assert measure(62, 14, 20, 10) == (2 * scale, 4 * scale, 2 * scale, 4 * scale, 2)
                 image(2, RGB, 28, 4, 224, 64)
+                present()
+                assert measure(62, 14, 20, 10) == (16, 32, 8, 16, 0)
+        elif case == "metrics":
+            for width, height in ((0, 0), (65535, 65535), (65535, 16), (777, 327)):
+                fcntl.ioctl(1, termios.TIOCSWINSZ, struct.pack("HHHH", 16, 64, width, height))
+                draw()
+                assert measure(64, 0, 1, 1) is None
+                assert measure(0, 0, 0, 1) is None
+                assert measure(0, 0, 64, 16) == measure(0, 0, 0xffffffff, 0xffffffff)
+                w, h, rw, rh, kind = measure(0, 0, 64, 16)
+                assert (w, h, kind) == ((width, height, 2) if width else (512, 256, 1))
+                assert 0 < rw <= 4096 and 0 < rh <= 4096 and rw * rh <= 1048576
+                if width == 65535 and height == 65535:
+                    assert rw == rh == 1024
+                if width == 777:
+                    assert measure(11, 7, 10, 5) == (121, 102, 121, 102, 2)
                 present()
         elif case == "interrupted":
             draw()
@@ -167,6 +194,7 @@ def worker(path, case):
         elif case == "limits":
             draw()
             for i in range(9):
+                assert measure(6 * i, 1, 4, 2)[4] == (2 if i < 8 else 0)
                 image(6 * i)
             present()
             for method in ("snapshot", "render"):
@@ -187,6 +215,7 @@ def worker(path, case):
             draw()
             image()
             assert lib.tidal_app_close(app)
+            assert measure(2, 1, 4, 2) == (32, 32, 16, 16, 0)
             app = lib.tidal_app_open_ex(0, 0, 0, 0)
             assert app and lib.tidal_app_poll(app, 1, words, None, 0) == 3
             present()  # same context, no opt-in on the new terminal
@@ -325,6 +354,12 @@ class Panes(unittest.TestCase):
         replacement, removed = decode(scaled)
         self.assertCountEqual(removed, tiled)
         self.assertEqual(list(replacement.values()), [(2, 1, 28, 4, 224, 64, RGB)])
+
+    def test_metric_queries_neither_reserve_nor_paint(self):
+        (first, square, thin, fractional), cleanup = self.frames("metrics")
+        self.assertIn(b"Pictures", first)
+        self.assertNotIn(APC, first + cleanup)
+        self.assertEqual((square, thin, fractional), (b"", b"", b""))
 
     def test_limits_and_headless(self):
         (full, snapshot, render), _ = self.frames("limits")

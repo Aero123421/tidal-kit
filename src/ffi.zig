@@ -34,6 +34,15 @@ pub const Context = struct {
         return queue;
     }
 
+    fn currentPictures(ctx: *const Context) ?*images.Queue {
+        const q = ctx.pictures orelse return null;
+        if (!q.active) return null;
+        if (comptime !builtin.target.cpu.arch.isWasm()) {
+            if (q.ticket != draw_ticket.load(.monotonic)) return null;
+        }
+        return q;
+    }
+
     fn resolve(ctx: *Context) void {
         if (ctx.pictures) |q| q.finish(&ctx.renderer.grid);
     }
@@ -155,6 +164,22 @@ export fn tidal_progress(handle: ?*Context, x: u32, y: u32, w: u32, permille: u3
     widgets.progress(region(ctx, x, y, w, 1), value / 1000, .{ .accent = rgb(fg), .edge = rgb(bg) });
 }
 
+const ImageMetrics = extern struct { width: u32, height: u32, raster_width: u32, raster_height: u32, kind: u32 };
+
+export fn tidal_measure_image(handle: ?*Context, x: u32, y: u32, w: u32, h: u32, out: ?*ImageMetrics) u32 {
+    const ctx = handle orelse return 0;
+    const dest = out orelse return 0;
+    const m = images.measure(ctx.currentPictures(), region(ctx, x, y, w, h), ctx.renderer.mode == .mono) orelse return 0;
+    dest.* = .{
+        .width = @intCast(m.w),
+        .height = @intCast(m.h),
+        .raster_width = @intCast(m.raster_w),
+        .raster_height = @intCast(m.raster_h),
+        .kind = @intFromEnum(m.kind),
+    };
+    return 1;
+}
+
 export fn tidal_draw_rgb(handle: ?*Context, x: u32, y: u32, w: u32, h: u32, ptr: ?[*]const u8, len: u32, src_w: u32, src_h: u32, fit: u32, mode: u32, background: u32) u32 {
     const ctx = handle orelse return 0;
     const bytes = ptr orelse return 0;
@@ -167,7 +192,7 @@ export fn tidal_draw_rgb(handle: ?*Context, x: u32, y: u32, w: u32, h: u32, ptr:
         .background = background,
         .monochrome = ctx.renderer.mode == .mono,
     };
-    if (ctx.pictures) |q| q.draw(c, im, opts) else im.drawTo(c, opts);
+    if (ctx.currentPictures()) |q| q.draw(c, im, opts) else im.drawTo(c, opts);
     return 1;
 }
 
@@ -509,7 +534,16 @@ var active_session = std.atomic.Value(bool).init(false);
 // Only the single owner of active_session accesses this counter. Avoid
 // retaining a context address across calls: it could be freed and reused.
 var terminal_frame: u64 = 0;
-var draw_ticket: u64 = 0;
+// The session is the sole writer. A different thread can measure or paint
+// its own off-screen surface left over from an abandoned frame. Compare
+// only the generation, without sharing any session or surface pointers.
+var draw_ticket = std.atomic.Value(usize).init(0);
+
+fn advanceDraw() void {
+    const next = draw_ticket.load(.monotonic) +% 1;
+    draw_ticket.store(@max(next, 1), .monotonic);
+}
+
 comptime {
     _ = @import("split_ffi.zig");
     if (!builtin.target.cpu.arch.isWasm()) {
@@ -603,8 +637,7 @@ fn sessionStep(handle: ?*Session, redraw: u32, out: ?*[6]u32, waker: ?*Waker, ti
     };
     for (words, 0..) |word, i| dst[i] = std.mem.nativeToLittle(u32, word);
     if (step == .event) return 1;
-    draw_ticket +%= 1;
-    if (draw_ticket == 0) draw_ticket = 1;
+    advanceDraw();
     return 3;
 }
 
@@ -626,7 +659,7 @@ fn appImages(handle: ?*Session, surface: ?*Context, protocol: u32) callconv(.c) 
     }
     const size = @import("presenter.zig").pixelSize(ctx.renderer.grid.w, ctx.renderer.grid.h);
     const q = ctx.prepare(if (size) |s| .{ .w = s.w, .h = s.h } else null) orelse return 1;
-    q.ticket = draw_ticket;
+    q.ticket = draw_ticket.load(.monotonic);
     return 1;
 }
 
@@ -635,7 +668,7 @@ fn presentApp(handle: ?*Session, surface: ?*Context) callconv(.c) u32 {
     const ctx = surface orelse return 0;
     if (ctx.terminal_frame == 0 or ctx.terminal_frame != terminal_frame) session.invalidate();
     if (ctx.pictures) |q| {
-        if (q.ticket != draw_ticket or session.pictures == null) ctx.resolve();
+        if (q.ticket != draw_ticket.load(.monotonic) or session.pictures == null) ctx.resolve();
     }
     session.presentWithImages(&ctx.renderer, ctx.pictures) catch {
         session.invalidate();
@@ -651,6 +684,7 @@ fn presentApp(handle: ?*Session, surface: ?*Context) callconv(.c) u32 {
 fn closeApp(handle: ?*Session) callconv(.c) u32 {
     const session = handle orelse return 0;
     defer active_session.store(false, .release);
+    advanceDraw();
     defer allocator.destroy(session);
     var ok: u32 = 1;
     if (session.pictures) |out| {

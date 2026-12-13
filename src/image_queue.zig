@@ -74,10 +74,13 @@ pub const Queue = struct {
         q.used = 0;
     }
 
+    fn eligible(q: *const Queue, c: core.Canvas) bool {
+        return q.active and q.grid_id == @intFromPtr(c.grid) and q.used < capacity;
+    }
+
     pub fn draw(q: *Queue, c: core.Canvas, im: image.Image, options: image.Options) void {
         if (c.w == 0 or c.h == 0) return;
-        if (q.active and q.grid_id == @intFromPtr(c.grid) and !options.monochrome and options.mode != .mono and
-            q.used < capacity and q.stage(c, im, options)) return;
+        if (q.eligible(c) and !options.monochrome and options.mode != .mono and q.stage(c, im, options)) return;
         im.drawTo(c, options);
     }
 
@@ -200,10 +203,38 @@ fn transferSize(dest: Size, im: image.Image, fit: image.Fit) Size {
     if ((fit == .stretch or im.w * dest.h == im.h * dest.w) and
         im.w <= dest.w and im.h <= dest.h and im.w <= max_axis and im.h <= max_axis and im.w * im.h <= max_pixels)
         return .{ .w = im.w, .h = im.h };
+    return bounded(dest);
+}
+
+fn bounded(dest: Size) Size {
+    if (dest.w <= max_axis and dest.h <= max_axis and dest.w * dest.h <= max_pixels) return dest;
     const scale = @min(1, f(max_axis) / f(@max(dest.w, dest.h)), @sqrt(f(max_pixels) / (f(dest.w) * f(dest.h))));
     const w = @max(1, @as(usize, @intFromFloat(f(dest.w) * scale)));
     const h = @max(1, @as(usize, @intFromFloat(f(dest.h) * scale)));
     return .{ .w = w, .h = @min(h, max_pixels / w) };
+}
+
+/// Read-only. Keep geometry identical for headless screens, the native pull
+/// loop and the matching Wasm build. No terminal queries or reservations.
+pub fn measure(queue: ?*const Queue, c: core.Canvas, mono: bool) ?image.Metrics {
+    if (c.w == 0 or c.h == 0) return null;
+    if (!mono) {
+        if (queue) |q| {
+            if (q.eligible(c)) {
+                const dest = q.pixels(c.grid, c.w, c.h);
+                const size = bounded(dest);
+                return .{
+                    .w = dest.w,
+                    .h = dest.h,
+                    .raster_w = size.w,
+                    .raster_h = size.h,
+                    .kind = if (q.measured) .measured else .estimated,
+                };
+            }
+        }
+    }
+    const size = bounded(.{ .w = c.w * 4, .h = c.h * 8 });
+    return .{ .w = c.w * 8, .h = c.h * 16, .raster_w = size.w, .raster_h = size.h, .kind = .cells };
 }
 
 fn fitted(dest: Size, im: image.Image, fit: image.Fit) raster.Rect {

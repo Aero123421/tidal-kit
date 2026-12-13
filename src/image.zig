@@ -18,6 +18,17 @@ pub const Options = struct {
     monochrome: bool = false,
 };
 
+/// A target for the next image, before any later overlays or fallback.
+/// The display extent can be large. Allocate only the bounded raster and
+/// use stretch when rendering procedural graphics to this exact aspect.
+pub const Metrics = struct {
+    w: usize,
+    h: usize,
+    raster_w: usize,
+    raster_h: usize,
+    kind: enum(u32) { cells = 0, estimated = 1, measured = 2 },
+};
+
 pub const Image = struct {
     w: usize,
     h: usize,

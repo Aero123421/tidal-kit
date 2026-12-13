@@ -58,6 +58,18 @@ void tidal_line(tidal_ctx *ctx, uint32_t x0, uint32_t y0, uint32_t x1,
 void tidal_progress(tidal_ctx *ctx, uint32_t x, uint32_t y, uint32_t width,
                     uint32_t permille, uint32_t fg, uint32_t bg);
 
+/* Measure the clipped destination just before drawing. The display width
+ * and height are in pixels, using 8x16 per cell when not measured. Allocate
+ * raster_width by raster_height instead, capped to 4096 per axis and
+ * 1,048,576 pixels. Cell targets use up to 4x8 samples per cell. Stretch
+ * this raster to the original area. A later overlay, mono image or failed
+ * allocation can still result in cell fallback. No I/O or reservation.
+ * Returns 1 on success, 0 for an empty view or NULL, leaving out untouched. */
+enum tidal_pane_kind { TIDAL_PANE_CELLS = 0, TIDAL_PANE_ESTIMATED = 1, TIDAL_PANE_MEASURED = 2 };
+typedef struct tidal_image_metrics { uint32_t width, height, raster_width, raster_height, kind; } tidal_image_metrics;
+uint32_t tidal_measure_image(tidal_ctx *ctx, uint32_t x, uint32_t y, uint32_t w, uint32_t h,
+                             tidal_image_metrics *out);
+
 /* Since 2.0. Draw borrowed, tightly packed RGB24 into ordinary cells.
  * No terminal I/O or pixel library required. See tidal_app_images for
  * optional high-resolution terminal placement. Clip the
