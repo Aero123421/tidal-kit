@@ -12,7 +12,7 @@ func TestCompose(t *testing.T) {
 		name, key string
 		submit    bool
 	}{
-		{"submit", "\x13", true},
+		{"keep then submit", "\x13", true},
 		{"escape", "\x1b", false},
 		{"interrupt", "\x03", false},
 	} {
@@ -33,6 +33,11 @@ func TestCompose(t *testing.T) {
 			}
 			if screen.Finished() || !app.rejected {
 				t.Fatal("pasted Ctrl+S must reject the paste without submitting")
+			}
+			if tc.submit {
+				if err := screen.Feed([]byte("\x1bOQ")); err != nil || screen.Finished() || app.rejected {
+					t.Fatal("F2 should acknowledge and stay in the editor", err)
+				}
 			}
 			if err := screen.Feed([]byte(tc.key)); err != nil {
 				t.Fatal(err)
@@ -58,5 +63,55 @@ func TestSnapshot(t *testing.T) {
 	if strings.Count(grid, "\n") != 11 || !strings.Contains(grid, "Compose") ||
 		!strings.Contains(grid, "Release notes") || !strings.Contains(grid, "日本語のガイド") {
 		t.Fatalf("unexpected snapshot %q", grid)
+	}
+}
+
+func TestComposeRequiresRecovery(t *testing.T) {
+	editor, err := ui.NewTextArea("draft", 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer editor.Close()
+	app := &compose{editor: editor}
+	screen, err := ui.NewTestScreen(app, 60, 12, ui.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer screen.Close()
+	feed := func(keys string) {
+		t.Helper()
+		if err := screen.Feed([]byte(keys)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	show := func(w, h int, want string) {
+		t.Helper()
+		if err := screen.Resize(w, h); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := screen.Step(0); err != nil {
+			t.Fatal(err)
+		}
+		if grid, err := screen.Snapshot(); err != nil || !strings.Contains(grid, want) {
+			t.Fatalf("want %q at %dx%d, got %q, %v", want, w, h, grid, err)
+		}
+	}
+	show(12, 1, "draft")
+	feed("!\x1b[D\x1b[200~\x1b[201~\x13\x13")
+	show(12, 1, "Rejected F2")
+	show(30, 2, "Input rejected  F2 Keep")
+	if screen.Finished() || app.submit || !app.rejected {
+		t.Fatal("submitted stale text")
+	}
+	feed("\x1b[1;2Q\x13") // Shift+F2 cannot acknowledge.
+	if screen.Finished() || !app.rejected {
+		t.Fatal("modified F2 acknowledged")
+	}
+	feed("\x7f\x13")
+	if !screen.Finished() || app.rejected || !app.submit {
+		t.Fatal("edit did not recover")
+	}
+	if got, err := editor.Text(); err != nil || got != "drat" {
+		t.Fatal(got, err)
 	}
 }

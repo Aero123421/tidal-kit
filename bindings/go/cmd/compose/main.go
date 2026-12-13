@@ -21,7 +21,13 @@ func (c *compose) Event(e ui.Event) ui.Action {
 		switch {
 		case e.Code == ui.Escape:
 			return ui.Quit
+		case e.Code == ui.F2 && e.Mods == 0 && c.rejected:
+			c.rejected = false
+			return ui.Redraw
 		case e.Code == ui.Char && e.Mods == ui.Ctrl && e.Rune == 's':
+			if c.rejected {
+				return ui.Redraw
+			}
 			c.submit = true
 			return ui.Quit
 		}
@@ -31,10 +37,14 @@ func (c *compose) Event(e ui.Event) ui.Action {
 		c.err = err
 		return ui.Quit
 	}
-	if result == ui.EditIgnored {
+	switch result {
+	case ui.EditIgnored:
 		return ui.Ignore
+	case ui.EditRejected:
+		c.rejected = true
+	case ui.EditEdited:
+		c.rejected = false
 	}
-	c.rejected = result == ui.EditRejected
 	return ui.Redraw
 }
 
@@ -43,13 +53,20 @@ func (c *compose) Draw(s *ui.Surface) error {
 	if err := s.Clear(theme.BG); err != nil {
 		return err
 	}
-	rows, err := s.Rows(s.Area(), 0, ui.Flex(1), ui.Fixed(1))
+	area := s.Area()
+	if area.Height == 1 && !c.rejected {
+		return c.editor.Draw(s, area, true, theme)
+	}
+	rows, err := s.Rows(area, 0, ui.Flex(1), ui.Fixed(1))
 	if err != nil {
 		return err
 	}
-	inside, err := s.TitledPanel(rows[0], "Compose", theme)
-	if err != nil {
-		return err
+	inside := rows[0]
+	if inside.Height >= 3 && inside.Width >= 5 {
+		inside, err = s.TitledPanel(inside, "Compose", theme)
+		if err != nil {
+			return err
+		}
 	}
 	if err := c.editor.Draw(s, inside, true, theme); err != nil {
 		return err
@@ -69,12 +86,14 @@ func footerHint(width int, rejected bool) string {
 	fallback := "Esc"
 	if rejected {
 		hints = []string{
-			"Input rejected   Plain UTF-8 up to 64 KiB",
-			"Input rejected  64 KiB max",
-			"Input rejected",
-			"Rejected",
+			"Input rejected   UTF-8, 64 KiB max   Edit or F2 Keep",
+			"Input rejected  64 KiB max  F2 Keep",
+			"Input rejected  F2 Keep",
+			"Input rejected  F2",
+			"Rejected F2",
+			"Err F2",
 		}
-		fallback = "Error"
+		fallback = "Err"
 	}
 	for _, hint := range hints {
 		if len(hint) <= width {
