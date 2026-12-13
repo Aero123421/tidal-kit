@@ -22,6 +22,11 @@ pub fn build(b: *std.Build) void {
     const check = b.step("test", "Run library tests");
     check.dependOn(&b.addRunArtifact(tests).step);
     const api = b.addObject(.{ .name = "tidal-api", .root_module = mod });
+    // Zig 0.14.1 can start collecting documentation sources before it has
+    // written this target's builtin.zig on a cold cache. Check the same
+    // object module first, without emitting a binary.
+    const api_check = b.addObject(.{ .name = "tidal-api-check", .root_module = mod });
+    api.step.dependOn(&api_check.step);
     const docs = b.addInstallDirectory(.{ .source_dir = api.getEmittedDocs(), .install_dir = .prefix, .install_subdir = "docs" });
     b.step("docs", "Generate searchable Zig API documentation").dependOn(&docs.step);
     const lib = b.addSharedLibrary(.{ .name = "tidal", .root_source_file = b.path("src/ffi.zig"), .target = target, .optimize = opt, .strip = opt != .Debug });
