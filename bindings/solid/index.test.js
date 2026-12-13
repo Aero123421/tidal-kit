@@ -437,3 +437,48 @@ test("frame replacement and pending external signals cancel held buttons", async
   root.draw({ time: 5, delta: 1 });
   root.dispatch(up);
 });
+
+test("dispose rolls back a slider and ends selection before a borrowed screen is reused", async t => {
+  const ui = await Tidal.create(21, 1);
+  t.after(() => ui.destroy());
+  const slider = ui.slider(100, 35), editor = ui.textArea({ value: "abcdef" });
+  for (const painter of [slider, editor]) {
+    let cancelled = 0;
+    const mountView = () => mount(ui, () => () =>
+      view(painter, { id: "field", onPointerCancel: () => { cancelled++; } }));
+    const root = mountView();
+    const press = { type: "mouse", button: "left", kind: "press", x: painter === slider ? 15 : 1, y: 0 };
+    root.dispatch(press);
+    root.draw();
+    if (painter === slider) assert.equal(slider.value, 75);
+    root.dispose();
+    root.dispose();
+    assert.equal(cancelled, 1);
+    assert.equal(slider.dragging, false);
+    const next = mountView();
+    next.dispatch({ ...press, kind: "release", x: 20 });
+    assert.equal(slider.value, 35);
+    assert.equal(editor.selectedText, "");
+    next.dispose();
+  }
+});
+
+test("a failed Solid cancellation still disposes effects and never double cancels", async t => {
+  const { attach, ui } = await surface(t), seen = [];
+  let router;
+  const root = attach(({ focus }) => {
+    router = focus;
+    onCleanup(() => { seen.push("cleanup"); });
+    return () => button("Preview", {
+      id: "preview", activateOn: "release", onActivate: assert.fail,
+      onPointerCancel() { seen.push("cancel"); throw Error("cancel failed"); },
+    });
+  });
+  root.dispatch({ type: "mouse", button: "left", kind: "press", x: 0, y: 0 });
+  assert.equal(router.pressedId, "preview");
+  assert.throws(() => root.dispose(), /cancel failed/);
+  root.dispose();
+  assert.deepEqual(seen, ["cancel", "cleanup"]);
+  assert.equal(router.hit(0, 0), undefined);
+  assert.equal(ui.measure("海"), 2);
+});

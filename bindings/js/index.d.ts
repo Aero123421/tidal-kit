@@ -203,6 +203,8 @@ export declare class Focus {
   bounds(id?: string): Readonly<Required<Bounds>> | undefined;
   /** Control ID at this absolute cell, ignoring capture. Undefined for no target or stale input. */
   hit(x: number, y: number): string | undefined;
+  /** Detach the tree and cancel capture without clearing the screen. Reusable after a new draw. */
+  reset(): void;
   /** Suppress stale control input until the next draw. Does not schedule a frame. */
   invalidate(): void;
   focus(id: string): boolean;

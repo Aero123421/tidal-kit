@@ -462,3 +462,49 @@ test("frame replacement and pending external commits cancel held buttons", async
   root.draw({ time: 5, delta: 1 });
   root.dispatch(up);
 });
+
+test("unmount rolls back a slider and ends selection before a borrowed screen is reused", async t => {
+  const ui = await Tidal.create(21, 1);
+  t.after(() => ui.destroy());
+  const slider = ui.slider(100, 35), editor = ui.textArea({ value: "abcdef" });
+  for (const painter of [slider, editor]) {
+    let cancelled = 0;
+    function mountView() {
+      const root = createRoot(ui);
+      root.render(h(View, { id: "field", painter, onPointerCancel: () => { cancelled++; } }));
+      return root;
+    }
+    const root = mountView();
+    const press = { type: "mouse", button: "left", kind: "press", x: painter === slider ? 15 : 1, y: 0 };
+    root.dispatch(press);
+    root.draw();
+    if (painter === slider) assert.equal(slider.value, 75);
+    root.unmount();
+    root.unmount();
+    assert.equal(cancelled, 1);
+    assert.equal(slider.dragging, false);
+    const next = mountView();
+    next.dispatch({ ...press, kind: "release", x: 20 });
+    assert.equal(slider.value, 35);
+    assert.equal(editor.selectedText, "");
+    next.unmount();
+  }
+});
+
+test("a failed React cancellation still unmounts effects and never double cancels", async t => {
+  const { root, ui } = await harness(t), seen = [];
+  const painter = {
+    draw() {}, handle() { return true; },
+    cancelPointer() { seen.push("cancel"); throw Error("cancel failed"); },
+  };
+  function App() {
+    useEffect(() => () => { seen.push("cleanup"); }, []);
+    return h(View, { id: "preview", painter });
+  }
+  root.render(h(App));
+  root.dispatch({ type: "mouse", button: "left", kind: "press", x: 0, y: 0 });
+  assert.throws(() => root.unmount(), /cancel failed/);
+  root.unmount();
+  assert.deepEqual(seen, ["cancel", "cleanup"]);
+  assert.equal(ui.measure("海"), 2);
+});

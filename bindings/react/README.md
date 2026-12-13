@@ -135,6 +135,8 @@ try {
 
 `createRoot(ui, { redraw })` works with a caller-owned surface. For an external event loop, call `root.dispatch(event)`, `root.draw(frame)` and `ui.render()` in order. After `ui.resize`, call `root.draw` again. Unmount the root before destroying the surface.
 
+`root.unmount()` cancels any active pointer capture before component cleanup. It leaves the borrowed surface intact. A slider preview rolls back even if you reuse the controller in another root.
+
 ## From a source checkout
 
 With `bindings/js/tidal.wasm` present, run `npm ci --ignore-scripts`, `npm test` and `npm run check` in `bindings/react`. Use `npm run demo` for the interactive list or `npm run build:example` followed by `node .verify/counter.js`. On POSIX, `python3 test-session.py` checks input, resizing and terminal restoration. To produce local tarballs, run `npm pack ../js --ignore-scripts` and `npm pack --ignore-scripts` from that directory.

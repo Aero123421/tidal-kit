@@ -152,6 +152,8 @@ try {
 
 独自ループからは `root.dispatch(event)`、`root.draw(frame)`、`ui.render()` の順で呼びます。別の画面サイズを使う場合は ui.resize の後に root.draw を実行します。非同期の state 更新は createRoot の第 2 引数の redraw コールバックで次の描画を予約できます。画面は呼び出し側が所有し、root.unmount 後に ui.destroy が必要です。
 
+`root.unmount()` はコンポーネントの後処理の前にドラッグを取り消します。スライダーは確定前の値に戻り、別のルートで再利用できます。呼び出し側の画面は消去しません。
+
 ## 対応範囲と確認方法
 
 - Node.js 24、React 19.2.3、react-reconciler 0.33.0、TypeScript 5.9.3 で確認しました。React の peer 範囲は 19.2.x に限定しています。

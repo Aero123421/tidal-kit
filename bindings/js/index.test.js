@@ -1944,3 +1944,51 @@ test("on-demand frames pause on focus loss and resume on focus return", async t 
   host.emit("SIGTERM");
   await session;
 });
+
+test("reset detaches the whole focus tree before callbacks and ignores an interrupted gesture", async t => {
+  const ui = await screen(t, 20, 4), focus = new Focus(), calls = [];
+  const painter = {
+    draw() {},
+    handle(e) { calls.push(e.kind); return true; },
+    cancelPointer() {
+      calls.push("controller");
+      assert.equal(focus.capturedId, undefined);
+      assert.equal(focus.modalId, undefined);
+      assert.equal(focus.bounds(), undefined);
+      assert.equal(focus.hit(1, 2), undefined);
+      focus.reset(); // already detached, even when cleanup reenters
+      throw Error("cancel failed");
+    },
+  };
+  const dialog = () => modal({ id: "edit" },
+    button("First", { id: "first" }),
+    view(painter, { id: "field", onPointerCancel() { calls.push("view"); } }));
+  ui.draw(dialog(), { focus });
+  focus.dispatch(pointer("press", 1, 2));
+  assert.equal(focus.capturedId, "field");
+  ui.draw(dialog(), { focus }); // remember this scope's focused field
+  const before = ui.snapshot();
+  assert.throws(() => focus.reset(), /cancel failed/);
+  assert.equal(ui.snapshot(), before);
+  assert.equal(focus.id, undefined);
+  assert.equal(focus.hasViews, false);
+  ui.draw(dialog(), { focus });
+  assert.equal(focus.id, "first");
+  assert.ok(focus.dispatch(pointer("release", 1, 2)));
+  assert.deepEqual(calls, ["press", "controller", "view"]);
+  assert.equal(focus.id, "first");
+});
+
+test("reset leaves another tree's shared viewport and hit map intact", async t => {
+  const ui = await screen(t, 20, 4), left = new Focus(), right = new Focus(), viewport = new Viewport();
+  const tree = virtualList({ id: "files", viewport, pointer: true, count: 30 }, i => text(String(i)));
+  ui.draw(tree, { focus: left, width: 10 });
+  ui.draw(tree, { focus: right, x: 10, width: 10 });
+  const wheel = pointer("press", 11, 1, "wheel_down");
+  left.reset();
+  assert.equal(left.hit(1, 1), undefined);
+  assert.equal(right.hit(11, 1), "files");
+  assert.equal(viewport.handle(wheel), true);
+  right.reset();
+  assert.equal(viewport.handle(wheel), false);
+});

@@ -119,6 +119,8 @@ try {
 
 `mount` draws the first frame on a caller-owned surface. Use `root.dispatch(event)` for input and `root.draw(frame)` to repaint. Call `ui.render()` to commit each ANSI diff. An optional third argument to `mount` accepts a `redraw` callback for an external scheduler. Dispose the root before destroying the surface.
 
+`root.dispose()` cancels any active pointer capture before Solid cleanup. It leaves the borrowed surface intact. A slider preview rolls back even if you reuse the controller in another root.
+
 ## From a source checkout
 
 With `bindings/js/tidal.wasm` present, run `npm ci --ignore-scripts`, `npm test`, `npm run check` and `npm run demo` from `bindings/solid`. Run `npm pack ../js --ignore-scripts` and `npm pack --ignore-scripts` from there to produce both local tarballs.

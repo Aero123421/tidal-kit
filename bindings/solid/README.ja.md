@@ -117,6 +117,8 @@ try {
 
 `mount(ui, setup, controls?)` は初回の描画まで行います。以降の描画は `root.draw(frame?)`、入力は `root.dispatch(event)` で駆動します。`controls.redraw` は次の描画を予約するコールバックです。`root.dispose()` は Solid の購読を解除します。Wasm の解放は呼び出し側で行ってください。
 
+`root.dispose()` は Solid の後処理の前にドラッグを取り消します。スライダーは確定前の値に戻り、別のルートで再利用できます。呼び出し側の画面は消去しません。
+
 ## リポジトリから検証する
 
 `bindings/js/tidal.wasm` がある状態で、`bindings/solid` から実行します。

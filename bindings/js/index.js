@@ -1784,8 +1784,33 @@ export class Focus {
     // Ignore the remainder of a cancelled stream, including over a new
     // modal that happens to reuse the old control's ID.
     this.#cancelled = true;
-    syncResult(node.painter?.cancelPointer?.(), "cancelPointer");
-    syncResult(node.options.onPointerCancel?.(), "onPointerCancel");
+    try {
+      syncResult(node.painter?.cancelPointer?.(), "cancelPointer");
+    } finally {
+      syncResult(node.options.onPointerCancel?.(), "onPointerCancel");
+    }
+  }
+
+  #detachLists() {
+    for (const { list } of this.#targets) {
+      if (list && listBindings.get(list.view) === list) listBindings.set(list.view, null);
+    }
+  }
+
+  /** Detach the tree without painting over a borrowed surface. */
+  reset() {
+    this.#detachLists();
+    this.#targets = [];
+    this.#nodes = [];
+    this.#active = this.#dialog = undefined;
+    this.#history.clear();
+    this.#stride = 0;
+    this.#cells = new Int32Array(0);
+    this.#views = this.#pending = this.#stalePick = false;
+    this.#changed = inputSequence();
+    // Clear routing before invoking user callbacks. Keep ignoring the
+    // interrupted drag until release or a fresh press.
+    this.#cancelPointer();
   }
 
   get hasViews() { return this.#views; }
@@ -2053,9 +2078,7 @@ export class Focus {
     const goal = history.get(dialog?.scope);
     this.#dialog = dialog;
     this.#stride = 0;
-    for (const { list } of this.#targets) {
-      if (list && listBindings.get(list.view) === list) listBindings.set(list.view, null);
-    }
+    this.#detachLists();
     const targets = this.#targets = [];
     const seen = new Set();
     let blocks = false;

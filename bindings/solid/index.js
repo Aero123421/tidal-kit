@@ -56,7 +56,9 @@ function attach(ui, setup, { stop = noop, redraw = noop }, initialFrame) {
     if (closed) return;
     closed = true;
     listeners.clear();
-    dispose?.();
+    // Cancel previews before component cleanup releases their controllers.
+    try { focus.reset(); }
+    finally { dispose?.(); }
   }
   try {
     const root = createRoot(cleanup => {

@@ -599,6 +599,8 @@ Keep a single `Focus` and one editor instance between frames. Enable `mouse: tru
 
 For a custom focusable control, set `capturePointer: true` and handle absolute coordinates in `onEvent`. A view controller captures automatically when `handle` returns true for the press. Set `capturePointer: false` to opt out. `focus.capturedId` identifies the owner. Keep its ID and controller stable across draws. Blur, focus changes, removal, disabling, full occlusion and modal changes cancel capture. Clear transient drag state in `onPointerCancel()` or the controller's `cancelPointer()`. If you wrap an editor, divider or grid, forward that method too, for example `cancelPointer() { table.cancelPointer(); }`.
 
+When removing a whole tree, call `focus.reset()` before releasing its controllers. It cancels any captured gesture, drops the hit map and forgets saved focus without changing the screen. Pass the same `Focus` to the next draw to start fresh.
+
 ### Draw RGB images in a layout
 
 Pass the bounds of a `view` directly to `drawRGB`. This example stretches a 2 × 2 tile across the available area. Increasing the terminal size keeps the title on its own line. Press **Ctrl+C** to exit.

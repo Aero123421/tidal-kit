@@ -252,11 +252,10 @@ function attach(ui, { stop = noop, redraw = noop, onClock = noop }) {
     unmount() {
       if (closed) return;
       closed = true;
-      try {
-        host.unmount();
-      } finally {
-        listeners.clear();
-      }
+      listeners.clear();
+      // Cancel previews before component cleanup releases their controllers.
+      try { focus.reset(); }
+      finally { host.unmount(); }
     },
   };
 }
