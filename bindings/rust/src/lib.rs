@@ -19,6 +19,7 @@
 mod app;
 mod cells;
 mod diff;
+mod document;
 mod ffi;
 mod field;
 mod filter;
@@ -47,6 +48,9 @@ pub use cells::{
     Wrap,
 };
 pub use diff::{DiffInfo, DiffView};
+pub use document::{
+    Document, DocumentHit, DocumentPosition, DocumentRange, DocumentRow, DocumentSpan,
+};
 pub use field::{Field, FieldResult, FieldState};
 pub use filter::{find, FilterIndex};
 pub use focus::{
@@ -108,6 +112,7 @@ pub enum Error {
     InvalidInterval,
     InvalidCommands,
     Diff,
+    InvalidDocument,
     InvalidLabels,
     InvalidFilter,
     Field,
@@ -163,6 +168,7 @@ impl fmt::Display for Error {
             Self::InvalidSplit => "invalid split area, pane minimum, percentage or saved position",
             Self::InvalidLayout => "use 1..64 tracks and percentages up to 100",
             Self::InvalidCommands => "invalid command fields or registry exceeds limits",
+            Self::InvalidDocument => "invalid document offset, style, span or search limit",
             Self::Diff => "diff operation failed (check unified patch format and limits)",
             Self::InvalidLabels => {
                 "invalid label count, NUL in a label, or label data exceeds the limit"

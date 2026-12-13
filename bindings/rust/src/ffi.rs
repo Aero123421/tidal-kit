@@ -1,6 +1,9 @@
 //! Private declarations for the subset of include/tidal.h used by this crate.
 //! Use the matching library from this release (ABI 1 including snapshot).
-use super::{Bar, FocusRegion, GridSpan, Plot, PopupOptions, Rect, Split, Theme};
+use super::{
+    Bar, DocumentHit, DocumentPosition, DocumentRange, DocumentRow, DocumentSpan, FocusRegion,
+    GridSpan, Plot, PopupOptions, Rect, Split, Theme,
+};
 use std::ffi::c_void;
 
 #[repr(C)]
@@ -263,6 +266,39 @@ extern "C" {
         area: *const Rect,
         focused: u32,
         theme: *const Theme,
+    ) -> u32;
+    pub fn tidal_document_create(text: *const u8, len: u32, width: u32, wrap: u32) -> Context;
+    pub fn tidal_document_destroy(doc: Context);
+    pub fn tidal_document_data(doc: Context) -> *const u8;
+    pub fn tidal_document_rows(doc: Context) -> u32;
+    pub fn tidal_document_reflow(doc: Context, width: u32, wrap: u32) -> u32;
+    pub fn tidal_document_row(doc: Context, row: u32, out: *mut DocumentRow) -> u32;
+    pub fn tidal_document_locate(doc: Context, offset: u32, out: *mut DocumentPosition) -> u32;
+    pub fn tidal_document_hit(doc: Context, column: u32, row: u32, out: *mut DocumentHit) -> u32;
+    pub fn tidal_document_set_spans(doc: Context, spans: *const DocumentSpan, count: u32) -> u32;
+    pub fn tidal_document_selection(
+        doc: Context,
+        anchor: u32,
+        cursor: u32,
+        out: *mut DocumentRange,
+    ) -> u32;
+    pub fn tidal_document_find(
+        doc: Context,
+        query: *const u8,
+        len: u32,
+        from: u32,
+        out: *mut DocumentRange,
+        capacity: u32,
+    ) -> u32;
+    pub fn tidal_document_draw(
+        doc: Context,
+        ctx: Context,
+        area: *const Rect,
+        first: u32,
+        fg: u32,
+        bg: u32,
+        attrs: u32,
+        highlight: *const DocumentSpan,
     ) -> u32;
     pub fn tidal_find(
         label: *const u8,
