@@ -1,6 +1,6 @@
 // Node resolves the "solid-js" entry to its SSR implementation. All reactive
 // primitives here must share Solid's client graph, including those used by apps.
-import { batch, createReaction, createRoot, createSignal, onCleanup } from "solid-js/dist/solid.js";
+import { batch, createReaction, createRoot, createSignal, onCleanup, untrack } from "solid-js/dist/solid.js";
 import { Focus, runApp } from "tidal-kit";
 
 export {
@@ -73,12 +73,13 @@ function attach(ui, setup, { stop = noop, redraw = noop }, initialFrame) {
       const [frame, tick] = createSignal(first.value);
       const view = sync(setup({ size, frame, focus, stop, onInput, redraw: invalidate }), "Solid setup");
       if (typeof view !== "function") throw new TypeError("Setup must return a function producing a Tidal tree");
+      const pending = { ui, tree: () => untrack(view) };
       // Invalidate once, then wait for the host's next frame before tracking
       // again. This also tracks signals read lazily by virtual row painters.
       const track = createReaction(() => {
         // Clock changes go straight to paint, where Focus checks the held
         // button against the new hit map. Other signals must block input now.
-        if (!publishingClock) focus.invalidate();
+        if (!publishingClock) focus.invalidate(pending);
         invalidate();
       });
       const sameSize = () => ui.width === size().width && ui.height === size().height;

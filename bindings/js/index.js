@@ -1762,6 +1762,51 @@ function sameBounds(a, b) {
   return a.x === b.x && a.y === b.y && a.w === b.w && a.h === b.h;
 }
 
+// A single-line editor and a native TextArea expose different edit effects.
+// Avoid copying a whole multiline document on every key.
+function handleView(node, event) {
+  const { painter, options } = node;
+  const line = options.onEdit && !(painter instanceof TextArea) && typeof painter.inputKey === "symbol";
+  const before = line ? painter.value : undefined;
+  const result = syncResult(painter.handle(event), "handle");
+  if (options.onEdit && (line ? painter.value !== before : result === "edited"))
+    syncResult(options.onEdit(), "onEdit");
+  if (event.type === "key" && event.code === "enter" && noMods(event) && !event.shift &&
+      result === false && options.onSubmit && typeof painter.canSubmit === "boolean") {
+    if (painter.canSubmit) syncResult(options.onSubmit(), "onSubmit");
+    return true;
+  }
+  return result;
+}
+
+function liveInput(rec) {
+  const { ui, revision } = rec.inputFrame;
+  return inputCore(ui) && inputRevision(ui) === revision &&
+    rec.node.painter.inputKey === rec.inputKey;
+}
+
+// Recheck the pending layout without painting, reserving images, changing
+// scroll positions or replacing the last displayed hit map. Only the same
+// visible editor may accept edits before the next paint. Buttons and global
+// shortcuts always wait for a real frame.
+function pendingEditor({ ui, tree }, active) {
+  const ctx = { ui, records: [], probe: true };
+  const root = syncResult(tree(), "pending tree");
+  const { bounds, parent } = active.inputFrame;
+  visit(ctx, root, bounds.x, bounds.y, bounds.width, bounds.height, parent, 0);
+  if (ctx.front?.scope !== active.parentDialog?.scope) return;
+  const id = active.node.options.id;
+  let owner;
+  for (const rec of ctx.records) {
+    if (rec.parentDialog !== ctx.front || rec.node.options.id !== id) continue;
+    if (owner || rec.disabled || rec.rowList || rec.node.kind !== "view" || !rec.node.options.focusable ||
+        rec.node.painter !== active.node.painter || rec.node.options.onEvent ||
+        rec.node.painter.inputKey !== active.inputKey) return;
+    owner = rec;
+  }
+  if (owner && popupAnchor(ctx, id, bounds)) return owner.node;
+}
+
 /** Keyboard and mouse dispatch for one tree. Active dialogs isolate input. */
 export class Focus {
   #nodes = [];
@@ -1775,6 +1820,7 @@ export class Focus {
   #top = 0;
   #targets = [];
   #pending = false;
+  #pendingTree;
   #stalePick = false;
   #views = false;
   #capture;
@@ -1815,6 +1861,7 @@ export class Focus {
     this.#stride = 0;
     this.#cells = new Int32Array(0);
     this.#views = this.#pending = this.#stalePick = false;
+    this.#pendingTree = undefined;
     this.#changed = inputSequence();
     // Clear routing before invoking user callbacks. Keep ignoring the
     // interrupted drag until release or a fresh press.
@@ -1870,15 +1917,41 @@ export class Focus {
     return true;
   }
 
-  /** Hold events for existing controls until the next successful paint. */
-  invalidate() {
+  /** Suppress stale actions. Reactive hosts can supply a fresh tree to
+   * validate a continuous edit while the previous layout is on screen. */
+  invalidate(current) {
+    const allow = !this.#pending || this.#pendingTree;
     this.#pending = !!(this.#dialog || this.#stride);
+    this.#pendingTree = allow && this.#pending && this.#active?.inputKey ? current : undefined;
     if (this.#capture?.target.release) this.#cancelPointer();
+  }
+
+  #editPending(event) {
+    const state = this.#pendingTree;
+    if (!state) return;
+    const owner = this.#active;
+    if (event.type === "mouse" && event.kind === "move" && event.button === "none") return;
+    // A rejected activation, move to another field or intervening pointer
+    // gesture ends continuity until the next successfully painted frame.
+    this.#pendingTree = null; // Reentrant invalidate() replaces this sentinel.
+    if (!owner?.inputKey || owner.node.options.onEvent || this.#stalePick ||
+        this.#capture || owner.rowList || owner.inputFrame.ui !== state.ui || !liveInput(owner)) return;
+    if (event.type !== "paste" && !(event.type === "key" &&
+        ["char", "backspace", "delete", "left", "right", "up", "down", "home", "end", "enter"].includes(event.code))) return;
+    const next = pendingEditor(state, owner);
+    if (!next || this.#active !== owner || this.#pendingTree !== null || !liveInput(owner)) return;
+    // A newly added submit handler cannot accept an earlier Enter.
+    if (event.code === "enter" && next.options.onSubmit && !owner.node.options.onSubmit) return;
+    this.#pendingTree = state;
+    handleView(next, event);
   }
 
   #select(item) {
     if (!item) return false;
-    if (this.#active !== item) this.#changed = inputSequence();
+    if (this.#active !== item) {
+      this.#changed = inputSequence();
+      this.#pendingTree = undefined;
+    }
     this.#active = item;
     if (this.#capture && this.#capture.target !== item) this.#cancelPointer();
     return true;
@@ -1928,6 +2001,7 @@ export class Focus {
     }
     if (this.#pending) {
       if (clicked) this.#cancelled = true;
+      this.#editPending(event);
       return event.type !== "focus";
     }
     if (this.#stalePick && (mouse || (event.type === "key" && event.code === "enter"))) return true;
@@ -1971,6 +2045,15 @@ export class Focus {
     }
     if (current) {
       const o = current.node.options;
+      // Replacing a document retires its callbacks and hit boxes. A bare
+      // editor can still receive fresh programmatic keys and complete pastes.
+      if (current.inputKey && !liveInput(current) && (mouse || o.onEvent || o.onEdit ||
+          o.onActivate || o.onSubmit || !current.node.painter.inputKey || !inputCore(current.inputFrame.ui))) {
+        if (clicked) this.#cancelled = true;
+        this.#cancelPointer();
+        if (owner && released) syncResult(current.node.painter.cancelPointer?.(), "cancelPointer");
+        return true;
+      }
       const list = current.list;
       const wheel = list && mouse && event.kind === "press" &&
         (event.button === "wheel_up" || event.button === "wheel_down");
@@ -1996,7 +2079,8 @@ export class Focus {
       // A handler may synchronously redraw or invalidate its own control.
       const targets = this.#targets;
       const selected = wheel && list.view.selected;
-      if (syncResult(o.onEvent?.(event), "onEvent") === true || this.#pending || targets !== this.#targets) {
+      if (syncResult(o.onEvent?.(event), "onEvent") === true || this.#pending || targets !== this.#targets ||
+          (o.onEvent && current.inputKey && !liveInput(current))) {
         if (owner && released) syncResult(current.node.painter?.cancelPointer?.(), "cancelPointer");
         return true;
       }
@@ -2017,7 +2101,7 @@ export class Focus {
           // it belongs to the enclosing dialog or the application.
           const editor = painter instanceof TextArea;
           const before = editor && event.type === "key" && event.code === "escape" ? painter.state : undefined;
-          const result = syncResult(painter.handle(event), "handle");
+          const result = handleView(current.node, event);
           if (painter instanceof Picker) {
             // Only the picker may authorize Enter. Escape belongs to the
             // enclosing modal or app, and Tab still traverses controls.
@@ -2060,13 +2144,11 @@ export class Focus {
 
   // A stack may keep several sibling dialogs mounted. Remember each open
   // scope's last control, including the base layer, but never a closed dialog.
-  _sync(records, ui) {
+  _sync(records, ui, frame) {
     let dialog, open;
     this.#views = false;
     for (const rec of records) {
       if (rec.node.kind === "modal") {
-        // Quoting each ID keeps paths unambiguous even with embedded slashes.
-        rec.scope = (rec.parentDialog?.scope ?? "") + JSON.stringify(rec.node.options.id ?? "");
         (open ??= new Set()).add(rec.scope);
         dialog = rec;
       }
@@ -2102,6 +2184,11 @@ export class Focus {
         if (o.capturePointer !== undefined && typeof o.capturePointer !== "boolean")
           throw new TypeError("capturePointer must be a boolean");
         seen.add(o.id);
+        if (rec.node.kind === "view" && typeof rec.node.painter.handle === "function" &&
+            typeof rec.node.painter.inputKey === "symbol") {
+          rec.inputKey = rec.node.painter.inputKey;
+          rec.inputFrame = frame;
+        }
         if (rec.node.kind === "button" && o.activateOn === "release")
           rec.release = { ui, revision: inputRevision(ui), id: o.id, label: rec.node.value };
         rec.target = targets.push(rec);
@@ -2139,11 +2226,14 @@ export class Focus {
     }
     this.#nodes = targets.filter(rec => rec.visible && (!rec.list || rec.node.options.focusable));
     this.#pending = false;
+    this.#pendingTree = undefined;
     this.#stalePick = false;
-    const before = this.#active?.node;
+    const prior = this.#active;
+    const before = prior?.node;
     this.#active = this.#nodes.find(rec => rec.node.options.id === goal) ?? this.#nodes[0];
     const after = this.#active?.node;
-    const sameOwner = sameScope && (before === after || (before && after &&
+    const sameOwner = sameScope && prior?.inputKey === this.#active?.inputKey &&
+      prior?.inputFrame?.ui === this.#active?.inputFrame?.ui && (before === after || (before && after &&
       before.options.id === after.options.id && before.kind === after.kind &&
       (before.painter === after.painter || (typeof before.painter === "function" && typeof after.painter === "function"))));
     if (!sameOwner) this.#changed = inputSequence();
@@ -2226,13 +2316,15 @@ function paintTree(ui, node, { x = 0, y = 0, width = ui.width, height = ui.heigh
   // Focus needs one deferred pass to select a visible control after layout.
   // Plain paint and inspection can resolve anchors without a second traversal.
   const ctx = { ui, trace, records: focus && !trace ? [] : null };
+  const parent = { style: base, theme: base, edge: theme === defaultTheme ? undefined : theme?.edge };
   if (w > 0 && h > 0) {
     if (!trace) ui.fill(x, y, w, h, " ", { bg: node.options.bg ?? node.options.theme?.bg ?? base.bg });
-    visit(ctx, node, x, y, w, h, { style: base, theme: base,
-      edge: theme === defaultTheme ? undefined : theme?.edge }, 0);
+    visit(ctx, node, x, y, w, h, parent, 0);
   } else if (ctx.records) clipped(ctx, node, {}, 0);
   if (ctx.records) {
-    const selected = focus._sync(ctx.records, ui);
+    const selected = focus._sync(ctx.records, ui, {
+      ui, revision: inputRevision(ui), bounds: { x, y, width: w, height: h }, parent,
+    });
     for (const rec of ctx.records) if (rec.w && rec.h) paint(ui, rec, rec === selected);
   }
 }
@@ -2277,6 +2369,8 @@ function registerDialog(ctx, rec) {
   const { dismissOnOutsidePress } = rec.node.options;
   if (dismissOnOutsidePress !== undefined && typeof dismissOnOutsidePress !== "boolean")
     throw new TypeError("dismissOnOutsidePress must be a boolean");
+  // Quoting each ID keeps paths unambiguous even with embedded slashes.
+  rec.scope = (rec.parentDialog?.scope ?? "") + JSON.stringify(rec.node.options.id ?? "");
   ctx.front = rec;
 }
 
@@ -2390,13 +2484,15 @@ function visit(ctx, node, x, y, w, h, parent, depth) {
       let first = Math.min(count - rows, uint(o.first ?? 0, "first"));
       let selected = -1;
       if (view) {
-        if (!ctx.trace) view.fit(count, h);
+        if (!ctx.trace && !ctx.probe) view.fit(count, h);
         selected = Math.min(view.selected, count - 1);
         first = Math.max(0, Math.min(count - rows, selected, Math.max(view.first, selected - h + 1)));
-        if (ctx.records && (o.pointer ?? o.focusable)) {
+        if (ctx.probe && (o.pointer ?? o.focusable)) {
+          rec.rowList = true;
+        } else if (ctx.records && (o.pointer ?? o.focusable)) {
           rec.rowList = rec.list = { view, first, rows, x, y, w };
           listBindings.set(view, rec.list);
-        } else if (!ctx.trace) listBindings.delete(view);
+        } else if (!ctx.trace && !ctx.probe) listBindings.delete(view);
       }
       for (let i = 0; i < rows; i++)
         place(syncResult(node.item(first + i, first + i === selected, w), "virtualList item"), 0, i, w, 1);

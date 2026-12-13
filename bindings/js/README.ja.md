@@ -637,6 +637,44 @@ await runApp({
 
 `focus.bounds()` でフォーカス中の部品、`focus.bounds("save")` で指定した部品の配置を、再描画せずに取得できます。戻り値は直前の描画で表示領域内に収めた矩形のコピーで、座標は画面の左上を基準にします。非表示、無効、モーダルの対象外なら `undefined` です。部分的に隠れた部品では見えているセルだけがクリックに反応します。
 
+### 再描画を待たずに連続入力する
+
+端末から複数のキーが一度に届くことがあります。入力欄のインスタンスと ID は使い続けてください。`LineEditor` は値が変わると `onEdit` を、修飾キーなしの Enter で `onSubmit` を呼びます。編集を拒否したり貼り付けが途中で切れたりすると、復旧するまで確定を止めます。`TextArea` は編集を受け付けると `onEdit` を呼び、Enter で改行します。いずれも同期コールバック内で入力欄から直接値を読みます。
+
+```js
+import { Focus, Tidal, column, text, view } from "tidal-kit";
+import { LineEditor } from "tidal-kit/line-editor";
+
+const ui = await Tidal.create(40, 3);
+const focus = new Focus();
+const query = new LineEditor({ maxBytes: 512 });
+let submitted = "";
+const tree = () => column({},
+  view(query, {
+    id: "find", height: 1,
+    onEdit() { focus.invalidate({ ui, tree }); },
+    onSubmit() { submitted = query.value; },
+  }),
+  text(query.value ? "Press Enter to search" : "Type a query"),
+);
+try {
+  ui.draw(tree(), { focus });
+  for (const ch of "海辺") {
+    focus.dispatch({ type: "key", code: "char", text: ch, shift: false, ctrl: false, alt: false });
+  }
+  focus.dispatch({ type: "key", code: "enter", text: "", shift: false, ctrl: false, alt: false });
+  console.log(submitted); // 海辺, before the next frame
+} finally {
+  ui.destroy();
+}
+```
+
+React と Solid ではアダプターが自動で処理します。自分で描画ループを組む場合、`focus.invalidate({ ui, tree })` で古い操作を止めつつ、同じダイアログ内に見えている同じ入力欄で編集を続けられます。直前に描いた領域内で最新の配置を確認します。待機中のキーごとにツリーと表示行の生成関数を呼ぶことがあるため、副作用を含めないでください。描画関数の実行、スクロール位置の変更、画面の更新予約は行いません。次の描画は通常どおり要求します。
+
+文書や操作の切り替え時は引数なしの `focus.invalidate()` ですべての入力を止めます。`value` に代入すると `inputKey` が変わります。コールバックを使う前に描き直してください。独自のラッパーでは `get inputKey() { return editor.inputKey; }` で連続入力に対応できます。`onEvent` で入力を捕捉する欄やポインター操作に対応した仮想行内の欄は再描画を待ちます。
+
+### 部品の外までドラッグする
+
 `focus.dispatch(event)` には受け取ったイベントをそのまま渡します。括弧付きペーストの受信中にフォーカス先やモーダルが変わると、元に戻っても `Focus` は文字を挿入せずイベントを消費します。`onEvent` には通常どおりペースト全体が届きます。手作りしたイベントやコピーしたイベントは現在のフォーカス先に届きます。
 
 領域内に直接 `LineEditor` や `SessionView` を描画する場合、描画位置は領域内の相対座標、マウス入力は画面の絶対座標で指定します。非アクティブな領域には `focused: false` を渡すと、操作中の入力欄にカーソルが残ります。

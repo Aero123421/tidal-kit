@@ -22,6 +22,8 @@ export function createTextArea(owner, options) {
 }
 
 export class TextArea {
+  #inputKey = Symbol();
+  get inputKey() { return this.#inputKey; }
   #owner;
   #ptr;
   #limit;
@@ -52,6 +54,7 @@ export class TextArea {
     owner.owned.delete(this.#release);
     owner.wasm.tidal_textarea_destroy(this.#ptr);
     this.#ptr = 0;
+    this.#inputKey = undefined;
     this.#owner = undefined;
   };
 
@@ -84,7 +87,10 @@ export class TextArea {
   get value() { return this.#read("tidal_textarea_text"); }
   get selectedText() { return this.#read("tidal_textarea_selected"); }
   get canSubmit() { return !!this.#owner && !this.#rejected; }
-  set value(text) { this.#change("tidal_textarea_set", text); }
+  set value(text) {
+    this.#change("tidal_textarea_set", text);
+    this.#inputKey = Symbol();
+  }
   insert(text) { this.#change("tidal_textarea_insert", text); }
 
   get revision() {

@@ -101,6 +101,12 @@ export interface Layout extends Style, Bounds {
   /** Return true to consume an event before activation. */
   onEvent?(e: InputEvent): boolean | void;
 }
+export interface ViewLayout extends Layout {
+  /** After an accepted TextArea edit or a change to a LineEditor value. */
+  onEdit?(): void;
+  /** Plain Enter on a single-line editor. A rejected edit blocks submission until recovery. */
+  onSubmit?(): void;
+}
 export interface TextLayout extends Layout { align?: "left" | "center" | "right" }
 export interface Container extends Layout {
   padding?: number;
@@ -158,6 +164,8 @@ export interface ViewBounds extends Readonly<Required<Bounds>> {
 export interface ViewController {
   draw(ui: Tidal, bounds: ViewBounds): void;
   handle?(event: InputEvent): boolean | void;
+  /** Opt a persistent editor into input before repaint. Replace the symbol when loading another document. */
+  readonly inputKey?: symbol | undefined;
   /** Drop drag state on losing capture without a matching release. */
   cancelPointer?(): void;
 }
@@ -166,7 +174,7 @@ export type Item = (index: number, selected: boolean, width: number) => Tree;
 export type Tree =
   | { kind: "text"; options: TextLayout; value: string }
   | { kind: "progress"; options: Layout; value: number }
-  | { kind: "view"; options: Layout; painter: Painter }
+  | { kind: "view"; options: ViewLayout; painter: Painter }
   | { kind: "button"; value: string; options: Button }
   | { kind: "grid"; options: Grid; children: Tree[] }
   | { kind: "stack"; options: Container; children: Tree[] }
@@ -186,8 +194,8 @@ export declare function stack(options: Container, ...children: Tree[]): Tree;
 export declare function modal(options: Modal, ...children: Tree[]): Tree;
 export declare function button(value: string, options: Button): Tree;
 /** Controllers with handle() default to focusable and need a unique id. */
-export declare function view(painter: ViewController, options?: Layout): Tree;
-export declare function view(painter: Painter, options?: Layout): Tree;
+export declare function view(painter: ViewController, options?: ViewLayout): Tree;
+export declare function view(painter: Painter, options?: ViewLayout): Tree;
 export declare function virtualList(options: Virtual, item: Item): Tree;
 export declare class Focus {
   readonly id: string | undefined;
@@ -205,8 +213,9 @@ export declare class Focus {
   hit(x: number, y: number): string | undefined;
   /** Detach the tree and cancel capture without clearing the screen. Reusable after a new draw. */
   reset(): void;
-  /** Suppress stale control input until the next draw. Does not schedule a frame. */
-  invalidate(): void;
+  /** Suppress stale actions until draw. A synchronous, side-effect-free tree
+   * lets an unchanged, visible editor keep accepting input meanwhile. */
+  invalidate(current?: { ui: Tidal; tree: () => Tree }): void;
   focus(id: string): boolean;
   next(reverse?: boolean): boolean;
   dispatch(event: InputEvent): boolean;
@@ -474,6 +483,8 @@ export interface TextAreaState {
 export type TextAreaEffect = "ignored" | "moved" | "edited" | "rejected";
 export declare class TextArea {
   private constructor();
+  /** Replaced on value assignment. Undefined after destruction. */
+  readonly inputKey: symbol | undefined;
   /** Assignment resets history, selection and the editor's private clipboard. */
   value: string;
   readonly state: TextAreaState;

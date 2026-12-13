@@ -1,7 +1,7 @@
 import type { ReactElement, ReactNode } from "react";
 import type {
   AppOptions, Box as BoxLayout, Container, Controls, Frame, InputEvent,
-  KeyEvent, Layout, Painter, TextLayout, Tidal,
+  KeyEvent, Layout, Painter, TextLayout, Tidal, ViewLayout,
 } from "tidal-kit";
 export { Attr, defaultTheme, themes } from "tidal-kit";
 export type { Theme } from "tidal-kit";
@@ -14,7 +14,7 @@ export type GridProps = Parameters<typeof import("tidal-kit").grid>[0] & { child
 export type ButtonProps = Parameters<typeof import("tidal-kit").button>[1] & { children?: TextProps["children"] };
 export type StackProps = Parameters<typeof import("tidal-kit").stack>[0] & { children?: ReactNode };
 export type ModalProps = Parameters<typeof import("tidal-kit").modal>[0] & { children?: ReactNode };
-export type ViewProps = Layout & { painter: Painter };
+export type ViewProps = ViewLayout & { painter: Painter };
 export type ProgressProps = Layout & { value: number };
 export type SpinnerProps = TextLayout & {
   variant?: "dots" | "wave" | "ascii";

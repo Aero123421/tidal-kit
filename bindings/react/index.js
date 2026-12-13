@@ -167,6 +167,7 @@ function attach(ui, { stop = noop, redraw = noop }) {
   let publishingClock = false;
   const listeners = new Set();
   const focus = new Focus();
+  const pending = { ui, tree: () => hostTree(root) };
   const size = store(Object.freeze({ width: ui.width, height: ui.height }));
   const clock = store(initial);
   const session = {
@@ -181,7 +182,7 @@ function attach(ui, { stop = noop, redraw = noop }) {
     dirty() {
       // A clock commit goes straight to paint. Let Focus compare the new
       // hit map with the held button. Queued commits must block input now.
-      if (!publishingClock) focus.invalidate();
+      if (!publishingClock) focus.invalidate(pending);
       requestPaint();
     },
   };

@@ -1,6 +1,7 @@
 // Single-line text, selection and bounded history. No filesystem, terminal
 // ownership or clipboard side effects. Offsets are always UTF-16 boundaries.
 import { Attr, Region, defaultTheme } from "./index.js";
+import { inputSequence, pasteStarts } from "./input.js";
 
 const utf8 = new TextEncoder();
 const MAX_LINE = 65536;
@@ -110,6 +111,8 @@ export class LineEditor {
   #drag;
   #error = null;
   #rejected = false;
+  #inputKey;
+  #pasteBarrier = 0;
 
   constructor({ value = "", maxBytes = 8192, historyLimit = 64 } = {}) {
     this.#max = limit(maxBytes, "maxBytes", MAX_LINE, 1);
@@ -117,9 +120,11 @@ export class LineEditor {
     this.value = value;
   }
   get value() { return this.#s; }
+  get inputKey() { return this.#inputKey; }
   set value(s) {
     checked(s, this.#max);
     this.#restore({ s, anchor: s.length, cursor: s.length });
+    this.#inputKey = Symbol();
     this.clearHistory();
   }
   get cursor() { return this.#cursor; }
@@ -138,6 +143,7 @@ export class LineEditor {
     this.cancelPointer();
     this.#anchor = anchor;
     this.#cursor = cursor;
+    this.#pasteBarrier = inputSequence();
     this.#error = null;
   }
   selectAll() { this.select(0, this.#s.length); }
@@ -148,6 +154,7 @@ export class LineEditor {
     stack.push({ s: this.#s, cursor: this.#cursor, anchor: this.#anchor });
   }
   #restore({ s, cursor, anchor }) {
+    this.#pasteBarrier = inputSequence();
     this.#s = s;
     this.#parts = segments(s);
     this.#cursor = snap(s, this.#parts, cursor);
@@ -251,6 +258,8 @@ export class LineEditor {
 
   handle(event) {
     if (event.type === "mouse") return this.#mouse(event);
+    // A terminal paste may span a document, selection or history change.
+    if (event.type === "paste" && (pasteStarts.get(event) ?? Infinity) < this.#pasteBarrier) return true;
     this.cancelPointer();
     if (event.type === "focus") return false;
     this.#error = null;

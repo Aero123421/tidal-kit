@@ -29,6 +29,8 @@ export interface LineEditorView extends Colors {
 /** Single line, with UTF-16 offsets snapped to grapheme boundaries. */
 export declare class LineEditor {
   constructor(options?: LineEditorOptions);
+  /** Replaced when setting value. Stable across edits, undo and redo. */
+  readonly inputKey: symbol;
   /** Setting value resets the selection, cursor and undo history. Invalid input throws. */
   value: string;
   readonly cursor: number;

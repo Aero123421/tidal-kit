@@ -595,6 +595,42 @@ Drag the divider or use ← → for one cell and Shift for five. Esc cancels a d
 
 Nest another split inside `second` or `ui.region(bounds)`. Save and restore `split.position` in basis points from 1 to 9999. For example, 3500 means 35%, and 0 follows `initialPercent`. Draw again after assigning it before sending more input.
 
+### Keep typing while the screen catches up
+
+Several keystrokes can arrive in one read. Keep the editor and its ID stable. A `LineEditor` calls `onEdit` when its value changes and `onSubmit` on plain Enter. A rejected edit or truncated paste blocks submission until recovery. A `TextArea` reports accepted edits with `onEdit` and inserts a new line on Enter. Read the editor directly in these synchronous callbacks.
+
+```js
+import { Focus, Tidal, column, text, view } from "tidal-kit";
+import { LineEditor } from "tidal-kit/line-editor";
+
+const ui = await Tidal.create(40, 3);
+const focus = new Focus();
+const query = new LineEditor({ maxBytes: 512 });
+let submitted = "";
+const tree = () => column({},
+  view(query, {
+    id: "find", height: 1,
+    onEdit() { focus.invalidate({ ui, tree }); },
+    onSubmit() { submitted = query.value; },
+  }),
+  text(query.value ? "Press Enter to search" : "Type a query"),
+);
+try {
+  ui.draw(tree(), { focus });
+  for (const ch of "海辺") {
+    focus.dispatch({ type: "key", code: "char", text: ch, shift: false, ctrl: false, alt: false });
+  }
+  focus.dispatch({ type: "key", code: "enter", text: "", shift: false, ctrl: false, alt: false });
+  console.log(submitted); // 海辺, before the next frame
+} finally {
+  ui.destroy();
+}
+```
+
+React and Solid handle invalidation for you. In a manual loop, `focus.invalidate({ ui, tree })` suppresses old actions while allowing further edits to the same exposed field in the same dialog. It checks the latest layout in the last painted bounds. The tree and visible row factories can run for each queued key. Keep them pure. This check runs no painters, adjusts no scroll positions and schedules no output. Request your next frame as usual.
+
+Use `focus.invalidate()` without arguments when changing documents or replacing actions. Assigning `value` gives the editor a new `inputKey`. Paint it before relying on callbacks. A wrapper can forward `get inputKey() { return editor.inputKey; }` to opt in. Fields with `onEvent` interception or in pointer-driven virtual rows wait for paint.
+
 ### Drag across controls
 
 Pass the original event to `focus.dispatch(event)`. If the focused control or modal changes during a bracketed paste, `Focus` consumes the paste without inserting it, even when focus returns. A raw `onEvent` still receives the complete event. Manually created or copied paste events target the current control.
