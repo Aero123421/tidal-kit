@@ -1,4 +1,5 @@
 """POSIX pipe + controlling TTY. Run after zig build apps, or supply a binary."""
+import errno
 import fcntl
 import os
 import pty
@@ -112,7 +113,14 @@ def diagnostics():
         assert result.returncode != 0 and result.stderr.startswith(b"stream:")
         assert b"--once" in result.stderr and b"pipe" in result.stderr
         assert result.stderr.count(b"\n") == 1
-        assert not select.select([master], [], [], 0)[0]
+        # A revoked Darwin PTY is readable at EOF. Reject any actual
+        # terminal output, including a single setup or teardown byte.
+        if select.select([master], [], [], 0)[0]:
+            try:
+                assert os.read(master, 1) == b""
+            except OSError as error:
+                if sys.platform != "darwin" or error.errno != errno.EIO:
+                    raise
     finally:
         os.close(master)
         os.close(slave)
