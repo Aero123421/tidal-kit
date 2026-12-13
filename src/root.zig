@@ -46,11 +46,13 @@ test {
 
 pub const editor = @import("editor.zig");
 pub const richtext = @import("richtext.zig");
+pub const ansi = @import("ansi.zig");
 pub const virtual = @import("virtual.zig");
 pub const metrics = @import("metrics.zig");
 test {
     _ = editor;
     _ = richtext;
+    _ = ansi;
     _ = virtual;
     _ = metrics;
 }

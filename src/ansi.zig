@@ -1,0 +1,447 @@
+//! Read-only display of a single ANSI-styled log line. No allocation, terminal
+//! access or state carried between calls. Only SGR can affect the cell style.
+//! Unsupported attributes and SGR payloads over 128 bytes are ignored.
+//! LF ends the line. CR and other controls (except tab) are discarded. An
+//! unterminated control string consumes the rest of the line. Invalid UTF-8
+//! follows Canvas.text's replacement policy, except for standalone C1 bytes.
+const std = @import("std");
+const core = @import("core.zig");
+const uni = @import("unicode.zig");
+
+pub const Options = struct {
+    /// Initial style and destination of all SGR resets.
+    style: core.Style = .{},
+    /// Columns to skip from the start of the line.
+    scroll: usize = 0,
+    /// Tabs advance to the next multiple of this value. Zero means one.
+    tab_stop: u8 = 4,
+    /// foreground protects the base background and reverse attribute.
+    /// plain ignores all SGR, including attributes.
+    colors: enum { all, foreground, plain } = .all,
+};
+
+/// Paint row zero, returning the visible columns written. A tab or the visible
+/// half of a clipped wide glyph paints styled spaces. Remaining cells are
+/// untouched. A glyph spanning multiple styles uses the first scalar's style.
+pub fn drawLine(c: core.Canvas, bytes: []const u8, options: Options) usize {
+    if (c.w == 0 or c.h == 0) return 0;
+    return walk(c, bytes, options);
+}
+
+/// Measure the same line without clipping. Saturates at maxInt(usize).
+pub fn width(bytes: []const u8, tab_stop: u8) usize {
+    return walk(null, bytes, .{ .tab_stop = tab_stop, .colors = .plain });
+}
+
+fn walk(canvas: ?core.Canvas, bytes: []const u8, options: Options) usize {
+    var reader = Reader{ .rest = bytes, .style = options.style };
+    const stop = if (canvas) |c| options.scroll +| c.w else std.math.maxInt(usize);
+    const tab = @max(1, options.tab_stop);
+    var col: usize = 0;
+    var buf: [uni.max_glyph_bytes]u8 = undefined;
+    while (col < stop and reader.rest.len != 0) {
+        const src = reader.rest;
+        if (src[0] == '\n') break;
+        const style = reader.style;
+        const left = @max(col, options.scroll);
+        const x = left - options.scroll;
+        if (src[0] == '\t') {
+            reader.rest = src[1..];
+            col = @min(stop, col +| (tab - col % tab));
+            if (canvas) |c| if (col > left) {
+                c.fill(.{ .x = x, .w = col - left, .h = 1 }, ' ', style);
+            };
+            continue;
+        }
+
+        // Batch plain ASCII, retaining the last byte if a continuation
+        // could follow it (including across a styling boundary).
+        const limit = @min(src.len, stop - col);
+        var n: usize = 0;
+        while (n < limit and src[n] >= 32 and src[n] < 127) n += 1;
+        if (n > 0 and n < src.len and (src[n] >= 128 or src[n] == 27)) n -= 1;
+        if (n != 0) {
+            if (canvas) |c| if (col + n > left) {
+                _ = c.text(x, 0, src[left - col .. n], style);
+            };
+            col += n;
+            reader.rest = src[n..];
+            continue;
+        }
+        if (reader.control(options)) continue;
+        const g = reader.glyph(&buf, options);
+        col = @min(stop, col +| g.size);
+        if (canvas) |c| if (col > left) {
+            if (col - left == g.size) {
+                _ = c.text(x, 0, g.text, style);
+            } else c.put(x, 0, ' ', style);
+        };
+    }
+    return col -| options.scroll;
+}
+
+// Return the length of one well-formed scalar, or one byte for malformed input.
+fn step(s: []const u8) usize {
+    if (s[0] < 128) return 1;
+    const n = std.unicode.utf8ByteSequenceLength(s[0]) catch return 1;
+    if (n > s.len) return 1;
+    _ = std.unicode.utf8Decode(s[0..n]) catch return 1;
+    return n;
+}
+
+fn isC1(s: []const u8) bool {
+    return s[0] >= 0x80 and s[0] <= 0x9f or
+        (s[0] == 0xc2 and s.len > 1 and s[1] >= 0x80 and s[1] <= 0x9f);
+}
+
+const Reader = struct {
+    rest: []const u8,
+    style: core.Style,
+
+    const Glyph = struct { text: []const u8, size: u2 };
+
+    // Usually the source glyph is contiguous. At an escape, peek through
+    // controls within one bounded glyph, then commit only consumed styles.
+    fn glyph(self: *Reader, buf: *[uni.max_glyph_bytes]u8, options: Options) Glyph {
+        const src = self.rest;
+        const g = uni.next(src).?;
+        self.rest = src[g.len..];
+        const first = Glyph{ .text = src[0..g.len], .size = g.width };
+        if (self.rest.len == 0 or g.cp == 0xfffd) return first;
+        if (self.rest[0] == 27 or isC1(self.rest)) {
+            // The caller saved this glyph's style. Advance past escapes
+            // once, without copying, for the common ASCII-to-ASCII case.
+            while (self.rest.len > 0 and (self.rest[0] == 27 or isC1(self.rest))) {
+                _ = self.control(options);
+            }
+            if (self.rest.len == 0 or self.rest[0] < 128) return first;
+        } else if (!std.mem.startsWith(u8, self.rest, "\u{200d}")) return first;
+
+        var peek = self.*;
+        var used = g.len;
+        @memcpy(buf[0..used], src[0..used]);
+        while (used < buf.len and peek.rest.len != 0) {
+            if (peek.rest[0] == '\n' or peek.rest[0] == '\t') break;
+            if (peek.control(.{ .colors = .plain })) continue;
+            if (peek.rest[0] < 128) break;
+            const n = step(peek.rest);
+            if (n == 1 or n > buf.len - used) break;
+            @memcpy(buf[used..][0..n], peek.rest[0..n]);
+            used += n;
+            peek.rest = peek.rest[n..];
+        }
+        const joined = uni.next(buf[0..used]).?;
+        var consumed = g.len;
+        while (consumed < joined.len) {
+            if (self.control(options)) continue;
+            const n = step(self.rest);
+            self.rest = self.rest[n..];
+            consumed += n;
+        }
+        return .{ .text = buf[0..joined.len], .size = joined.width };
+    }
+
+    /// Consume one control sequence, including 7-bit and C1 forms.
+    fn control(self: *Reader, options: Options) bool {
+        const s = self.rest;
+        var code: u8 = undefined;
+        if (s[0] == 27) {
+            var i: usize = 1;
+            while (i < s.len and s[i] >= 0x20 and s[i] <= 0x2f) i += 1;
+            self.rest = s[i..];
+            if (i == s.len or s[i] < 0x30 or s[i] > 0x7e) return true;
+            self.rest = s[i + 1 ..];
+            if (i != 1 or s[i] < 0x40 or s[i] > 0x5f) return true;
+            code = s[i] + 0x40;
+        } else if (isC1(s)) {
+            const n: usize = if (s[0] == 0xc2) 2 else 1;
+            code = s[n - 1];
+            self.rest = s[n..];
+        } else {
+            if (s[0] >= 32 and s[0] != 127) return false;
+            self.rest = s[1..];
+            return true;
+        }
+        switch (code) {
+            0x9b => {
+                const body = self.rest;
+                var i: usize = 0;
+                while (i < body.len and body[i] >= 0x20 and body[i] <= 0x3f) i += 1;
+                self.rest = body[i..];
+                if (i == body.len or body[i] < 0x40 or body[i] > 0x7e) return true;
+                self.rest = body[i + 1 ..];
+                if (body[i] == 'm' and i <= 128 and options.colors != .plain)
+                    applySgr(&self.style, options, body[0..i]);
+            },
+            // DCS, SOS, OSC, PM, APC. A raw ST byte within UTF-8 is data.
+            0x90, 0x98, 0x9d, 0x9e, 0x9f => while (self.rest.len != 0) {
+                const data = self.rest;
+                if (data[0] == '\n') break;
+                if (data[0] == 0x9c or (data[0] == 7 and code == 0x9d)) {
+                    self.rest = data[1..];
+                    break;
+                }
+                if (std.mem.startsWith(u8, data, "\x1b\\") or std.mem.startsWith(u8, data, "\xc2\x9c")) {
+                    self.rest = data[2..];
+                    break;
+                }
+                self.rest = data[step(data)..];
+            },
+            else => {},
+        }
+        return true;
+    }
+};
+
+fn indexed(index: u8) core.Color {
+    // xterm defaults for the configurable first 16 entries.
+    const basic = [_]core.Color{
+        0x000000, 0xcd0000, 0x00cd00, 0xcdcd00, 0x0000ee, 0xcd00cd, 0x00cdcd, 0xe5e5e5,
+        0x7f7f7f, 0xff0000, 0x00ff00, 0xffff00, 0x5c5cff, 0xff00ff, 0x00ffff, 0xffffff,
+    };
+    if (index < 16) return basic[index];
+    if (index >= 232) return (8 + @as(u32, index - 232) * 10) * 0x010101;
+    const levels = [_]u32{ 0, 95, 135, 175, 215, 255 };
+    const i = index - 16;
+    return levels[i / 36] << 16 | levels[i / 6 % 6] << 8 | levels[i % 6];
+}
+
+const Fields = std.mem.SplitIterator(u8, .scalar);
+
+fn number(value: []const u8) ?u8 {
+    return std.fmt.parseUnsigned(u8, value, 10) catch null;
+}
+
+fn extended(fields: *Fields, colon: bool) ?core.Color {
+    const mode = number(fields.next() orelse return null) orelse return null;
+    if (mode == 5) return indexed(number(fields.next() orelse return null) orelse return null);
+    if (mode != 2) return null;
+    // Colon notation may include an empty or zero color-space field.
+    if (colon and std.mem.count(u8, fields.rest(), ":") == 3) {
+        const space = fields.next().?;
+        if (space.len != 0 and !std.mem.eql(u8, space, "0")) return null;
+    }
+    const red = number(fields.next() orelse return null);
+    const green = number(fields.next() orelse return null);
+    const blue = number(fields.next() orelse return null);
+    return @as(u32, red orelse return null) << 16 | @as(u32, green orelse return null) << 8 | (blue orelse return null);
+}
+
+fn applySgr(style: *core.Style, options: Options, body: []const u8) void {
+    for (body) |ch| if (ch < '0' or ch > ';') return;
+    const base = options.style;
+    const all = options.colors == .all;
+    var fields = std.mem.splitScalar(u8, body, ';');
+    while (fields.next()) |field| {
+        var sub = std.mem.splitScalar(u8, field, ':');
+        const first = sub.next().?;
+        const colon = first.len != field.len;
+        const code = if (field.len == 0) 0 else number(first) orelse continue;
+        if (code == 38 or code == 48 or code == 58) {
+            const color = extended(if (colon) &sub else &fields, colon) orelse continue;
+            if (colon and sub.next() != null) continue;
+            if (code == 38) style.fg = color;
+            if (code == 48 and all) style.bg = color;
+            continue;
+        }
+        if (colon) continue;
+        switch (code) {
+            0 => style.* = base,
+            1 => style.attrs.bold = true,
+            2 => style.attrs.dim = true,
+            3 => style.attrs.italic = true,
+            4 => style.attrs.underline = true,
+            7 => if (all) {
+                style.attrs.reverse = true;
+            },
+            9 => style.attrs.strike = true,
+            22 => {
+                style.attrs.bold = base.attrs.bold;
+                style.attrs.dim = base.attrs.dim;
+            },
+            23 => style.attrs.italic = base.attrs.italic,
+            24 => style.attrs.underline = base.attrs.underline,
+            27 => style.attrs.reverse = base.attrs.reverse,
+            29 => style.attrs.strike = base.attrs.strike,
+            30...37 => style.fg = indexed(code - 30),
+            39 => style.fg = base.fg,
+            40...47 => if (all) {
+                style.bg = indexed(code - 40);
+            },
+            49 => style.bg = base.bg,
+            90...97 => style.fg = indexed(code - 90 + 8),
+            100...107 => if (all) {
+                style.bg = indexed(code - 100 + 8);
+            },
+            else => {},
+        }
+    }
+}
+
+const t = std.testing;
+
+test "basic, bright and extended colors, all attributes and base resets" {
+    var grid = try core.Grid.init(t.allocator, 16, 2);
+    defer grid.deinit();
+    const c = grid.canvas();
+    const base = core.Style{ .fg = 0x123456, .bg = 0xabcdef, .attrs = .{ .italic = true } };
+    const src = "\x1b[1;2;3;4;7;9;31;104mA\x1b[22;23;24;27;29;39;49mB" ++
+        "\x1b[93;42mC\x1b[38;5;196;48;5;255mD\x1b[38;2;3;4;5;48;2;7;8;9mE" ++
+        "\x1b[38:2::1:2:3;48:2:0:6:7:8mF\x1b[38:2:9:10:11;48:5:16mG\x1b[mH";
+    try t.expectEqual(8, width(src, 4));
+    try t.expectEqual(8, drawLine(c, src, .{ .style = base }));
+    try t.expectEqualDeep(core.Style{ .fg = 0xcd0000, .bg = 0x5c5cff, .attrs = .{
+        .bold = true,
+        .dim = true,
+        .italic = true,
+        .underline = true,
+        .reverse = true,
+        .strike = true,
+    } }, c.get(0, 0).style);
+    try t.expect(c.get(1, 0).style.eql(base));
+    try t.expectEqual(0xffff00, c.get(2, 0).style.fg);
+    try t.expectEqual(0x00cd00, c.get(2, 0).style.bg);
+    try t.expectEqual(0xff0000, c.get(3, 0).style.fg);
+    try t.expectEqual(0xeeeeee, c.get(3, 0).style.bg);
+    try t.expectEqual(0x030405, c.get(4, 0).style.fg);
+    try t.expectEqual(0x070809, c.get(4, 0).style.bg);
+    try t.expectEqual(0x010203, c.get(5, 0).style.fg);
+    try t.expectEqual(0x060708, c.get(5, 0).style.bg);
+    try t.expectEqual(0x090a0b, c.get(6, 0).style.fg);
+    try t.expectEqual(0, c.get(6, 0).style.bg);
+    try t.expect(c.get(7, 0).style.eql(base));
+
+    try t.expectEqual(8, drawLine(c, src, .{ .style = base, .colors = .foreground }));
+    for (0..8) |i| {
+        try t.expectEqual(base.bg, c.get(i, 0).style.bg);
+        try t.expect(!c.get(i, 0).style.attrs.reverse);
+    }
+    try t.expect(c.get(0, 0).style.attrs.bold);
+    try t.expectEqual(0x010203, c.get(5, 0).style.fg);
+    try t.expectEqual(8, drawLine(c, src, .{ .style = base, .colors = .plain }));
+    for (0..8) |i| try t.expect(c.get(i, 0).style.eql(base));
+}
+
+test "drop control strings and unrelated commands, ending at LF" {
+    var grid = try core.Grid.init(t.allocator, 14, 2);
+    defer grid.deinit();
+    const c = grid.canvas();
+    const src = "\x1b]8;;https://example.test\x07link\x1b]8;;\x1b\\" ++
+        "\x1b[2J\x1b[?25l\x1b[2;1H\x1b(B\x1b7\x1b8\x1bPpayload\x1b\\" ++
+        "\x1b^private\x1b\\\x1bXmessage\x1b\\\x1b_Gimage\x1b\\" ++
+        "\x9dÜsecret\x9c\u{9d}clipboard\u{9c}\x07\x00\x7f\r" ++
+        "\x9b31m!\u{9b}0m.\nsecond";
+    try t.expectEqual(6, width(src, 4));
+    try t.expectEqual(6, drawLine(c, src, .{}));
+    for ("link!.", 0..) |ch, i| try t.expectEqual(ch, c.get(i, 0).cp);
+    try t.expectEqual(0xcd0000, c.get(4, 0).style.fg);
+    try t.expectEqual(0xffffff, c.get(5, 0).style.fg);
+    for (grid.cells[6..]) |cell| try t.expect(cell.eql(.{}));
+    try t.expectEqual(1, width("X\x1b]unterminated\nnext\x07hidden", 4));
+    try t.expectEqual(1, width("X\x1b[31", 4));
+    try t.expectEqual(3, drawLine(c, "\x1b[38;2;300;4;1m\xff\x1b[38:2m\xc3X", .{}));
+    try t.expectEqual(0xfffd, c.get(0, 0).cp);
+    try t.expectEqual(0xfffd, c.get(1, 0).cp);
+    for (grid.cells[0..3]) |cell| try t.expect(cell.style.eql(.{}));
+}
+
+test "clipped clusters, tab alignment and styles inside glyphs" {
+    var grid = try core.Grid.init(t.allocator, 11, 4);
+    defer grid.deinit();
+    const full = grid.canvas();
+    full.fill(full.bounds(), '#', .{});
+    const c = full.view(.{ .x = 1, .y = 1, .w = 10, .h = 3 }).view(.{ .x = 1, .y = 1, .w = 7, .h = 2 });
+    const src = "\x1b[32m海\t" ++ "e\x1b[31m\u{301}👩‍\x1b[0m💻界";
+    try t.expectEqual(9, width(src, 4));
+    try t.expectEqual(7, drawLine(c, src, .{ .scroll = 1 }));
+    for ([_]u21{ ' ', ' ', ' ', 'e', '👩', 0, ' ' }, 0..) |cp, i|
+        try t.expectEqual(cp, c.get(i, 0).cp);
+    try t.expectEqual(0x301, c.get(3, 0).tail.a);
+    try t.expect(uni.hasJoiner(c.get(4, 0).tail.a));
+    for (0..4) |i| try t.expectEqual(0x00cd00, c.get(i, 0).style.fg);
+    try t.expectEqual(0xcd0000, c.get(4, 0).style.fg);
+    try t.expect(c.get(6, 0).style.eql(.{}));
+    for (grid.cells, 0..) |cell, i| if (i < 24 or i >= 31) {
+        try t.expectEqual('#', cell.cp);
+    };
+    try t.expectEqual(2, drawLine(c, "a\tb", .{ .scroll = 3 }));
+    try t.expectEqual('b', c.get(1, 0).cp);
+    try t.expectEqual(3, width("a\tb", 0));
+    try t.expectEqual(0, drawLine(c, "a", .{ .scroll = std.math.maxInt(usize) }));
+    try t.expectEqual(0, drawLine(c.view(.{}), src, .{}));
+    try t.expectEqual(0, drawLine(c, "", .{}));
+}
+
+test "huge inputs and excessive SGR" {
+    var grid = try core.Grid.init(t.allocator, 6, 1);
+    defer grid.deinit();
+    const c = grid.canvas();
+    const long = try t.allocator.alloc(u8, 1 << 20);
+    defer t.allocator.free(long);
+    @memset(long, 'a');
+    try t.expectEqual(long.len, width(long, 4));
+    try t.expectEqual(6, drawLine(c, long, .{}));
+    try t.expectEqual(1, drawLine(c, long, .{ .scroll = long.len - 1 }));
+    @memset(long, '0');
+    @memcpy(long[0..2], "\x1b[");
+    @memcpy(long[long.len - 4 ..], "31mX");
+    try t.expectEqual(1, drawLine(c, long, .{}));
+    try t.expect(c.get(0, 0).style.eql(.{}));
+    long[1] = ']';
+    try t.expectEqual(0, drawLine(c, long, .{}));
+}
+
+test "arbitrary bytes never emit controls, clipping agrees with measurement" {
+    var grid = try core.Grid.init(t.allocator, 37, 1);
+    defer grid.deinit();
+    const c = grid.canvas();
+    var prng = std.Random.DefaultPrng.init(0xbea5);
+    const r = prng.random();
+    var buf: [255]u8 = undefined;
+    for (0..4000) |_| {
+        const src = buf[0..r.int(u8)];
+        r.bytes(src);
+        const scroll = r.int(u8);
+        const tab = r.int(u8);
+        const n = drawLine(c, src, .{ .scroll = scroll, .tab_stop = tab });
+        try t.expectEqual(@min(c.w, width(src, tab) -| scroll), n);
+        for (grid.cells[0..n], 0..) |cell, x| {
+            if (cell.cp == 0) {
+                try t.expect(x != 0 and grid.cells[x - 1].tail.wide);
+            } else try t.expectEqual(uni.scalar(cell.cp), cell.cp);
+            if (cell.tail.wide) try t.expect(x + 1 < n and grid.cells[x + 1].cp == 0);
+        }
+    }
+}
+
+test "style changes between scalars preserve full glyphs at every horizontal clip" {
+    const src = "a1️⃣がé👨🏿‍❤️‍💋‍👨🏻🇵🇹한界x";
+    var buf: [256]u8 = undefined;
+    var stream = std.io.fixedBufferStream(&buf);
+    var iter = (try std.unicode.Utf8View.init(src)).iterator();
+    while (iter.nextCodepointSlice()) |s| {
+        try stream.writer().writeAll("\x1b[31m");
+        try stream.writer().writeAll(s);
+    }
+    const colored = stream.getWritten();
+    const n = core.width(src);
+    try t.expectEqual(n, width(colored, 4));
+    var grid = try core.Grid.init(t.allocator, n, 2);
+    defer grid.deinit();
+    const c = grid.canvas();
+    try t.expectEqual(n, c.text(0, 0, src, .{ .fg = 0xcd0000 }));
+    for (0..n + 1) |start| {
+        for (0..n + 1) |w| {
+            const clip = c.view(.{ .y = 1, .w = w, .h = 1 });
+            clip.clear(.{});
+            const size = @min(w, n - start);
+            try t.expectEqual(size, drawLine(clip, colored, .{ .scroll = start }));
+            for (0..size) |x| {
+                var expected = c.get(start + x, 0);
+                if ((x == 0 and expected.cp == 0) or (x + 1 == w and expected.tail.wide))
+                    expected = .{ .style = expected.style };
+                try t.expect(expected.eql(clip.get(x, 0)));
+            }
+        }
+    }
+}
