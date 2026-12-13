@@ -172,7 +172,7 @@ const Projects = struct {
             V.picker(.search).themed(filter),
             V.custom(null, self, summary).fixed(if (roomy) 2 else 0),
         });
-        const action = V.button(.review, if (self.done[i]) "Reopen" else "Mark complete").disabled(self.search.rejected);
+        const action = V.button(.review, if (self.done[i]) "Reopen" else "Mark complete").onRelease().disabled(self.search.rejected);
         // Reserve room for the title, owner, status, three lines of notes and the action.
         const reserved: usize = if (spacious) 13 else 10;
         const chart_rows = if (roomy) @min(10, rows - reserved) else 0;
@@ -212,7 +212,10 @@ const Projects = struct {
                 V.text(projects[n].name).accent(),
                 V.text("Changes last until exit.").muted(),
                 V.spacer(),
-                V.row(.{ .gap = 1 }, &.{ V.button(.confirm, if (self.done[n]) "Reopen" else "Complete"), V.button(.back, "Cancel") }).fixed(1),
+                V.row(.{ .gap = 1 }, &.{
+                    V.button(.confirm, if (self.done[n]) "Reopen" else "Complete").onRelease(),
+                    V.button(.back, "Cancel").onRelease(),
+                }).fixed(1),
             }).padding(1, 0),
         } else null);
     }

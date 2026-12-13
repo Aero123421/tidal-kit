@@ -12,7 +12,7 @@ In [`ui.view.UI`](../src/view.zig), Tab advances and Shift+Tab goes back. Disabl
 
 | Control | Keyboard | Visual cue |
 | --- | --- | --- |
-| Button or checkbox | Enter or Space | Reverse video on focus. Checkboxes also show `[x]` or `[ ]`. |
+| Button or checkbox | Enter or Space | Reverse video on focus, dim emphasis when disabled, underline during an armed release gesture. Checkboxes also show `[x]` or `[ ]`. |
 | Field | Left and Right move the caret. Enter submits. | A reversed cell or wide glyph marks the caret. |
 | List or tabs | Up and Down for lists, Left and Right for tabs. Enter activates. | The selected item uses reverse video on focus and underline when focus leaves. An empty focused control reverses its first cell. |
 | [TextArea](TEXTAREA.md) | Enter inserts a line. Shift with arrows selects. Ctrl+Z undoes. | A reversed cell marks the caret. The selection also remains visible when focus moves. |
@@ -21,6 +21,21 @@ In [`ui.view.UI`](../src/view.zig), Tab advances and Shift+Tab goes back. Disabl
 List and picker rows reserve space for a marker only when at least four content cells remain. Give a picker at least two rows to show a result below its query. In one row, a native picker shows the query and current result side by side at six columns or wider. Enter waits for the new result to be painted. At narrower widths a resize hint replaces the one-row picker and Enter is disabled. The picker warns about rejected input. Edit, clear with Ctrl+U or navigate before choosing.
 
 Standalone [data views](DATA.md) rely on the app to route input. Tables and trees reverse the selected row. A log search reverses the matching row. Left and Right in a data table move the underline between column titles. Pressing `s` requests a sort. The arrow indicates the applied sort. When composing several views, identify the pane receiving keys in a heading or status line. Use a row's supplied style when painting custom cells.
+
+### Allow a click to be cancelled
+
+For a button that changes data, let the user press, drag away and release to cancel. Dragging back before release should restore the held feedback. Always offer a keyboard action and a visible way to back out. Confirm the record identity at the point of use.
+
+| Interface | Opt in | Feedback |
+| --- | --- | --- |
+| [Zig](COMPONENTS.md) | `V.button(.apply, "Apply").onRelease()` | `screen.pressed()` |
+| [JavaScript and TypeScript](../bindings/js/README.md) | `activateOn: "release"` on a button, also in React and Solid | `focus.pressedId` |
+| [C](C.md) | `TIDAL_FOCUS_CAPTURE` and `tidal_focus_confirmed` | `tidal_focus_pressed` |
+| [Rust](RUST-COMPONENTS.md) | `.capture()` and `router.confirmed()` | `router.pressed()` |
+| [Go](GO-COMPONENTS.md) | `Capture: true` and `router.Confirmed()` | `router.Pressed()` |
+| [Python](PYTHON.md) | `capture=True` and `focus.confirmed` | `focus.pressed` |
+
+With a native focus router, check the confirmed ID immediately after routing each event. It can identify any focused or captured control. Compare it to the specific button ID. If a resize hides all actions, sync the empty scope so a later release cannot apply the old action.
 
 ### Make input errors visible
 

@@ -243,8 +243,21 @@ pub fn paragraphHeight(str: Text, width: usize, max_rows: usize) usize {
 
 /// Fill a button, with its label centered both horizontally and vertically.
 pub fn button(c: Canvas, str: Text, focused: bool, theme: Theme) void {
+    buttonState(c, str, if (focused) .focused else .normal, theme);
+}
+
+pub const ButtonState = enum { normal, focused, pressed, disabled };
+
+/// Pressed and disabled states remain distinct without color. Reserve
+/// exactly the same area and label position while the button is held.
+pub fn buttonState(c: Canvas, str: Text, state: ButtonState, theme: Theme) void {
     if (c.w == 0 or c.h == 0) return;
-    const style = if (focused) theme.focusStyle() else Style{ .fg = theme.fg, .bg = theme.selected };
+    var style = switch (state) {
+        .focused, .pressed => theme.focusStyle(),
+        .normal => Style{ .fg = theme.fg, .bg = theme.selected },
+        .disabled => Style{ .fg = theme.muted, .bg = theme.selected, .attrs = .{ .dim = true } },
+    };
+    if (state == .pressed) style.attrs.underline = true;
     c.clear(style);
     label(row(c, (c.h - 1) / 2, 0, c.w), str, .center, style);
 }

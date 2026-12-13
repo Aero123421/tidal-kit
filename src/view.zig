@@ -45,6 +45,8 @@ const Slot = struct { column: u16 = 0, child: u8 = 0, offscreen: bool = false };
 const Control = struct {
     slot: Slot = .{},
     kind: Kind,
+    release: bool = false,
+    label_hash: u64 = 0,
     shortcut: ?u21 = null,
     count: usize = 0,
     first: usize = 0,
@@ -84,6 +86,7 @@ pub fn UI(comptime Id: type) type {
         focus_id: ?scene.Id = null,
         suspended_id: ?scene.Id = null,
         captured_id: ?scene.Id = null,
+        press: scene.Press = .{},
         dialog_frame: ?core.Rect = null,
         dismiss_outside: bool = false,
         dismiss_pressed: bool = false,
@@ -166,6 +169,7 @@ pub fn UI(comptime Id: type) type {
             pad_x: usize = 0,
             pad_y: usize = 0,
             inactive: bool = false,
+            release: bool = false,
             key: ?u21 = null,
 
             pub fn fixed(node: Node, n: usize) Node {
@@ -231,6 +235,13 @@ pub fn UI(comptime Id: type) type {
             pub fn disabled(node: Node, value: bool) Node {
                 var out = node;
                 out.inactive = value;
+                return out;
+            }
+            /// On a button or checkbox require a left release over the
+            /// original control. Drag away to cancel. Keyboard use is unchanged.
+            pub fn onRelease(node: Node) Node {
+                var out = node;
+                out.release = true;
                 return out;
             }
             /// Alt + scalar activates a button/checkbox, focuses other controls.
@@ -446,6 +457,10 @@ pub fn UI(comptime Id: type) type {
                     self.captured_id = null;
             }
             if (self.captured_id == null) self.drag_state = null;
+            self.press.sync(s);
+            if (self.captured_id) |id| {
+                if (self.controls[@intCast(id)].release and self.press.hold == null) self.captured_id = null;
+            }
             if (self.paste_owner) |*owner| {
                 if (self.focused() != owner.id or self.controls[Index.indexOf(owner.id)].kind != owner.kind)
                     owner.lost = true;
@@ -461,6 +476,7 @@ pub fn UI(comptime Id: type) type {
             self.dismiss_outside = false;
             self.captured_id = null;
             self.drag_state = null;
+            self.press = .{};
             if (self.paste_owner) |*owner| owner.lost = true;
             return .redraw;
         }
@@ -468,6 +484,11 @@ pub fn UI(comptime Id: type) type {
         pub fn focused(self: *const Self) ?Id {
             if (self.len == 0) return null;
             return Index.keyForIndex(@intCast(self.focus_id orelse return null));
+        }
+
+        /// An onRelease control is held and the pointer is still over it.
+        pub fn pressed(self: *const Self) ?Id {
+            return Index.keyForIndex(@intCast(self.press.pressed() orelse return null));
         }
 
         /// Absolute, clipped hit rectangle from the last draw. Absent,
@@ -603,6 +624,7 @@ pub fn UI(comptime Id: type) type {
         fn walk(self: *Self, model: anytype, pass: *Pass, canvas: Canvas, node: *const Node, inherited: Theme, disabled: bool, depth: usize) DrawError!void {
             if (depth > max_depth) return error.TooDeep;
             if (pass.remaining == 0) return error.TooManyNodes;
+            if (node.release and node.content != .button and node.content != .checkbox) return error.InvalidControl;
             pass.remaining -= 1;
             const inactive = disabled or node.inactive;
             var t = node.palette orelse inherited;
@@ -666,7 +688,7 @@ pub fn UI(comptime Id: type) type {
             if (!pass.painting) return self.register(model, pass, node, c, inactive);
             if (c.w == 0 or c.h == 0) return;
             const active = if (node.id) |id| pass.s.isFocused(Index.indexOf(id)) else false;
-            try self.paint(model, node, c, t, active);
+            try self.paint(model, node, c, t, active, inactive);
         }
 
         fn register(self: *Self, model: anytype, pass: *Pass, node: *const Node, c: Canvas, inactive: bool) DrawError!void {
@@ -683,7 +705,11 @@ pub fn UI(comptime Id: type) type {
             };
             const id = node.id orelse return error.InvalidControl;
             const index = Index.indexOf(id);
-            var control = Control{ .kind = kind, .shortcut = node.key, .slot = pass.slot };
+            var control = Control{ .kind = kind, .shortcut = node.key, .slot = pass.slot, .release = node.release };
+            if (node.release) {
+                const label = if (kind == .button) node.content.button else node.content.checkbox;
+                control.label_hash = std.hash.Wyhash.hash(0, label);
+            }
             switch (control.kind) {
                 .field => _ = try binding(Field, model, id),
                 .text_area => {
@@ -706,7 +732,17 @@ pub fn UI(comptime Id: type) type {
             if (node.key) |key| for (self.regions[0..pass.s.len]) |r| {
                 if (r.scope == pass.scope and self.controls[@intCast(r.id)].shortcut == key) return error.DuplicateShortcut;
             };
-            pass.s.register(index, c, .{ .disabled = inactive, .scope = pass.scope, .pointer = !pass.slot.offscreen, .capture = control.kind == .custom or control.kind == .text_area }) catch return error.DuplicateId;
+            pass.s.register(index, c, .{
+                .disabled = inactive,
+                .scope = pass.scope,
+                .pointer = !pass.slot.offscreen,
+                .capture = control.release or control.kind == .custom or control.kind == .text_area,
+            }) catch return error.DuplicateId;
+            if (pass.s.captured_id == index) {
+                const previous = self.controls[index];
+                if (control.release != previous.release or (control.release and
+                    (control.kind != previous.kind or control.label_hash != previous.label_hash))) pass.s.release();
+            }
             if (self.drag_state) |grab| {
                 if (pass.s.captured_id == index) {
                     const previous = self.controls[index];
@@ -718,7 +754,7 @@ pub fn UI(comptime Id: type) type {
             self.controls[index] = control;
         }
 
-        fn paint(self: *Self, model: anytype, node: *const Node, c: Canvas, palette: Theme, active: bool) DrawError!void {
+        fn paint(self: *Self, model: anytype, node: *const Node, c: Canvas, palette: Theme, active: bool, inactive: bool) DrawError!void {
             const t = palette;
             const style = switch (node.tone) {
                 .normal => t.normal(),
@@ -732,10 +768,16 @@ pub fn UI(comptime Id: type) type {
                 .paragraph => |label| _ = widgets.paragraph(c, label, style),
                 .progress => |value| widgets.progress(c, value, t),
                 .sparkline => |values| widgets.sparkline(c, values, t),
-                .button => |label| widgets.button(c, label, active, t),
+                .button => |label| widgets.buttonState(c, label, if (inactive)
+                    .disabled
+                else if (self.pressed() == node.id)
+                    .pressed
+                else if (active) .focused else .normal, t),
                 .checkbox => |label| {
                     const checked = try binding(bool, model, node.id.?);
-                    const mark = if (active) t.focusStyle() else t.normal();
+                    var mark = if (active) t.focusStyle() else t.normal();
+                    if (inactive) mark.attrs.dim = true;
+                    if (self.pressed() == node.id) mark.attrs.underline = true;
                     c.clear(mark);
                     _ = c.text(0, 0, if (checked.*) "[x]" else "[ ]", mark);
                     widgets.label(c.view(.{ .x = 4, .w = c.w -| 4, .h = 1 }), label, .left, mark);
@@ -830,11 +872,22 @@ pub fn UI(comptime Id: type) type {
 
         pub fn handle(self: *Self, model: anytype, ev: input.Event) Result {
             if (ev == .mouse) {
-                if (self.outsidePress(ev.mouse)) |result| return result;
+                if (self.outsidePress(ev.mouse)) |result| {
+                    if (self.press.hold != null) {
+                        self.press = .{};
+                        self.captured_id = null;
+                    }
+                    return result;
+                }
             }
             var s = self.router();
             defer self.save(&s);
             var result = Result{};
+            const held = self.press.pressed();
+            if (self.press.hold != null and (ev == .key or ev == .paste_begin)) {
+                s.release();
+                if (held != null) result.action = .redraw;
+            }
             // A fresh edit or navigation takes precedence over the old drag,
             // including a filter that happens to match the same number of rows.
             if (self.drag_state != null and (ev == .key or ev == .paste_begin)) s.release();
@@ -888,6 +941,13 @@ pub fn UI(comptime Id: type) type {
             };
             if (ev == .mouse and ev.mouse.kind == .press and ev.mouse.button == .left) self.drag_state = null;
             if (s.dispatch(ev, &result, Route.receive)) result.action = .redraw;
+            const route = if (result.routed) |msg| msg.current else null;
+            const release = if (route) |id| self.controls[@intCast(id)].release else false;
+            if (release or self.press.hold != null) {
+                self.press.update(&s, ev, if (release) route else null);
+                if (self.press.pressed() != held) result.action = .redraw;
+                if (release and ev == .mouse and self.press.hold == null and s.captured_id == route) s.release();
+            }
             if (result.routed) |*msg| {
                 // Batched Tab + typing can reach a row before its first paint.
                 // Do not expose the measurement canvas as a real hit region.
@@ -1024,7 +1084,8 @@ pub fn UI(comptime Id: type) type {
             const plain = ev == .key and !ev.key.mods.alt and !ev.key.mods.ctrl;
             const enter = plain and ev.key.code == .enter;
             const click = ev == .mouse and ev.mouse.kind == .press and ev.mouse.button == .left;
-            const activate = enter or click or (plain and ev.key.code == .char and ev.key.cp == ' ');
+            const pointer = if (ctrl.release) ev == .mouse and self.press.confirmed == msg.current else click;
+            const activate = enter or pointer or (plain and ev.key.code == .char and ev.key.cp == ' ');
             switch (ctrl.kind) {
                 .custom => {},
                 .button => if (activate) {
@@ -1925,4 +1986,82 @@ test "flow centers whole items at tiny widths and validates hidden children" {
     const item = V.button(.menu, "水");
     try std.testing.expectError(error.DuplicateId, v.tryDraw(&m, c, V.flow(.{}, &.{ item, item.fixed(0) }), null));
     try std.testing.expectError(error.InvalidControl, v.tryDraw(&m, c, V.flow(.{}, &.{item.height(.{ .flex = 1 })}), null));
+}
+
+test "button release feedback, disabled attributes and checkbox activation use the painted target" {
+    const V = TestUI;
+    const t = std.testing;
+    var m = struct { done: bool = false }{};
+    var v = V{};
+    var g = try core.Grid.init(t.allocator, 24, 3);
+    defer g.deinit();
+    const c = g.canvas();
+    const root = V.column(.{}, &.{
+        V.button(.save, "Save").onRelease(),
+        V.button(.cancel, "Cancel").onRelease().disabled(true),
+        V.checkbox(.done, "Done").onRelease(),
+    });
+    v.draw(&m, c, root);
+    try t.expect(v.focused() == .save and v.pressed() == null);
+    try t.expect(c.get(10, 1).style.attrs.dim and !c.get(10, 0).style.attrs.dim);
+    const held = v.handle(&m, mouseEvent(10, 0, .left));
+    try t.expect(held.action == .redraw and held.activated == null and v.pressed() == .save);
+    v.draw(&m, c, root);
+    try t.expect(c.get(10, 0).style.attrs.underline);
+    var event = mouseEvent(10, 1, .left);
+    event.mouse.kind = .move;
+    try t.expect(v.handle(&m, event).action == .redraw and v.pressed() == null);
+    v.draw(&m, c, root);
+    try t.expect(!c.get(10, 0).style.attrs.underline);
+    event.mouse.y = 0;
+    try t.expect(v.handle(&m, event).action == .redraw and v.pressed() == .save);
+    event.mouse.kind = .release;
+    event.mouse.button = .none;
+    try t.expect(v.handle(&m, event).activated == .save and v.pressed() == null);
+    try t.expect(v.handle(&m, event).activated == null);
+    try t.expect(v.handle(&m, mouseEvent(2, 2, .left)).changed == null and !m.done);
+    v.draw(&m, c, root);
+    try t.expect(v.pressed() == .done and c.get(0, 2).style.attrs.underline);
+    event.mouse.y = 2;
+    try t.expect(v.handle(&m, event).changed == .done and m.done);
+    try t.expect(v.handle(&m, keyEvent(.enter)).changed == .done and !m.done);
+    try t.expectError(error.InvalidControl, v.tryDraw(&m, c, V.text("Info").onRelease(), null));
+}
+
+test "a released pointer cannot confirm a different control, label, frame or gesture" {
+    const V = TestUI;
+    const t = std.testing;
+    var m = struct {}{};
+    var v = V{};
+    var g = try core.Grid.init(t.allocator, 32, 4);
+    defer g.deinit();
+    const c = g.canvas();
+    const node = V.button(.save, "Apply").onRelease();
+    var up = mouseEvent(3, 0, .left);
+    up.mouse.kind = .release;
+    for (0..10) |i| {
+        v.draw(&m, c, node);
+        _ = v.handle(&m, mouseEvent(3, 0, .left));
+        try t.expect(v.pressed() == .save);
+        switch (i) {
+            0 => _ = v.invalidate(),
+            1 => _ = v.handle(&m, .{ .focus = false }),
+            2 => _ = v.handle(&m, keyEvent(.tab)),
+            3 => _ = v.handle(&m, .paste_begin),
+            4 => v.draw(&m, c, V.button(.save, "Delete").onRelease()),
+            5 => v.draw(&m, c, node.disabled(true)),
+            6 => v.draw(&m, c.view(.{ .x = 1, .w = 31, .h = 4 }), node),
+            7 => v.draw(&m, c, V.button(.cancel, "Apply").onRelease()),
+            8 => v.drawModal(&m, c, node, .{ .body = V.button(.cancel, "OK").onRelease() }),
+            9 => v.draw(&m, c, V.button(.save, "Apply")),
+            else => unreachable,
+        }
+        try t.expect(v.pressed() == null);
+        v.draw(&m, c, node);
+        try t.expect(v.handle(&m, up).activated == null);
+        if (i == 3) _ = v.handle(&m, .paste_end);
+    }
+    try t.expect(v.handle(&m, keyEvent(.enter)).activated == .save);
+    v.draw(&m, c, V.button(.save, "Apply"));
+    try t.expect(v.handle(&m, mouseEvent(3, 0, .left)).activated == .save);
 }
