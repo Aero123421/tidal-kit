@@ -4,6 +4,7 @@ const builtin = @import("builtin");
 const runtime = @import("runtime.zig");
 const terminal = @import("terminal.zig");
 const render = @import("renderer.zig");
+const pictures_api = @import("image.zig");
 pub const Action = enum { ignore, redraw, quit };
 pub const Options = struct {
     terminal: terminal.Options = .{ .focus = true },
@@ -28,6 +29,26 @@ pub const Frame = struct {
     last: render.Stats,
     reduced_motion: bool = false,
     mode: render.Mode = .rgb,
+    /// Borrowed for the current draw callback only. Use image() to paint.
+    pictures: ?*@import("image_queue.zig").Queue = null,
+
+    /// Device pixels for an embedded picture, or null on a cell-only host.
+    /// Unreported terminal metrics use an 8 by 16 cell. A picture may still
+    /// fall back to cells if covered or over budget.
+    pub fn pixelSize(frame: Frame, c: @import("core.zig").Canvas) ?@import("image_queue.zig").Size {
+        const q = frame.pictures orelse return null;
+        if (c.w == 0 or c.h == 0 or q.grid_id != @intFromPtr(c.grid)) return null;
+        return q.pixels(c.grid, c.w, c.h);
+    }
+
+    /// Draw an RGB image into a view, respecting the current color mode.
+    /// panes.run may upgrade the picture while keeping adjacent text native.
+    /// The source may be reused immediately after this call.
+    pub fn image(frame: Frame, c: @import("core.zig").Canvas, im: pictures_api.Image, options: pictures_api.Options) void {
+        var opts = options;
+        opts.monochrome = opts.monochrome or frame.mode == .mono;
+        if (frame.pictures) |q| q.draw(c, im, opts) else im.drawTo(c, opts);
+    }
 };
 
 /// Inspect environment hints without writing probes to the user's terminal.

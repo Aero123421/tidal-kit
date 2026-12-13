@@ -66,12 +66,14 @@ pub const raster = @import("raster.zig");
 pub const vector = @import("vector.zig");
 pub const typeface = @import("typeface.zig");
 pub const presenter = @import("presenter.zig");
+pub const panes = @import("panes.zig");
 pub const hybrid = @import("hybrid.zig");
 test {
     _ = raster;
     _ = vector;
     _ = typeface;
     _ = presenter;
+    _ = panes;
     _ = hybrid;
     _ = @import("pixel_ffi.zig");
 }

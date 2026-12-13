@@ -59,7 +59,8 @@ void tidal_progress(tidal_ctx *ctx, uint32_t x, uint32_t y, uint32_t width,
                     uint32_t permille, uint32_t fg, uint32_t bg);
 
 /* Since 2.0. Draw borrowed, tightly packed RGB24 into ordinary cells.
- * No terminal I/O, image protocol or pixel library required. Clip the
+ * No terminal I/O or pixel library required. See tidal_app_images for
+ * optional high-resolution terminal placement. Clip the
  * destination to the grid before fitting. An empty destination is a no-op.
  * Source axes 1..8192, at most 16,777,216 pixels, len = 3*src_w*src_h.
  * data must not alias the grid. The mono renderer always uses a luminance
@@ -334,6 +335,16 @@ uint32_t tidal_app_next_with_waker(tidal_app *app, uint32_t redraw, uint32_t out
  * forces a repaint nor discards pending key sequences on timeout. */
 uint32_t tidal_app_poll(tidal_app *app, uint32_t redraw, uint32_t out[6], tidal_waker *waker,
                         uint32_t timeout_ms);
+/* Optional embedded graphics. Call once per DRAW, after resizing ctx and
+ * before drawing. Under AUTO, a local Kitty-compatible terminal may display
+ * tidal_draw_rgb as pixels. KITTY explicitly selects that protocol. Forced
+ * Kitty is invalid with inline or controlling TTY sessions. Mono output,
+ * limited memory, an obscured image or a ninth placement uses cells instead.
+ * Reissue pictures on every DRAW. Present removes retired placements. Direct
+ * tidal_render or snapshot resolves pending images as ordinary cells. No
+ * input pointer is retained. Returns 1 on success (including fallback). */
+enum tidal_image_protocol { TIDAL_IMAGES_CELLS = 0, TIDAL_IMAGES_AUTO = 1, TIDAL_IMAGES_KITTY = 2 };
+uint32_t tidal_app_images(tidal_app *app, tidal_ctx *ctx, uint32_t protocol);
 uint32_t tidal_app_present(tidal_app *app, tidal_ctx *ctx);
 uint32_t tidal_app_close(tidal_app *app);
 /* Standalone searchable list. Takes over the terminal until selection or

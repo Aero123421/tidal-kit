@@ -2,8 +2,8 @@
 //! Pixel encoders are explicit and must be sent to a terminal that supports them.
 const std = @import("std");
 const core = @import("core.zig");
-pub const Fit = enum(u32) { contain, stretch, cover };
-pub const Mode = enum(u32) { quadrants, half, mono };
+pub const Fit = enum { contain, stretch, cover };
+pub const Mode = enum { quadrants, half, mono };
 
 /// Use the same image in a text pane, an indexed terminal or a monochrome log.
 /// Set monochrome from the output device, independently of the preferred mode.
@@ -40,52 +40,67 @@ pub const Image = struct {
     /// Draw into a clipped view. The default area filter preserves fine details.
     /// Use .half for animation, .mono for output without color information.
     pub fn drawTo(im: Image, c: core.Canvas, options: Options) void {
+        im.paint(c, options, null);
+    }
+
+    /// Resolve a partially obscured pane without overwriting later widgets.
+    /// The optional mask is one exact cell value, not a color key.
+    pub fn paint(im: Image, c: core.Canvas, options: Options, mask: ?core.Cell) void {
+        if (c.w == 0 or c.h == 0) return;
         const bg = options.background & 0xffffff;
+        const fit = options.fit;
         switch (if (options.monochrome) Mode.mono else options.mode) {
-            .quadrants => im.drawQuadrants(c, options.fit, bg),
-            .half => im.draw(c, options.fit, bg),
-            .mono => im.drawMono(c, options.fit, bg),
+            inline else => |mode| {
+                const m = if (mode == .quadrants) Quadrants.Mapping.init(im, c.w, c.h, fit);
+                for (0..c.h) |row| {
+                    for (0..c.w) |col| {
+                        if (mask) |cell| if (!c.get(col, row).eql(cell)) continue;
+                        if (mode == .quadrants) {
+                            const x = @as(i64, @intCast(col * 2)) - m.dx;
+                            const y = @as(i64, @intCast(row * 2)) - m.dy;
+                            const cell = Quadrants.choose(.{
+                                Quadrants.sample(im, m, x, y, bg),
+                                Quadrants.sample(im, m, x + 1, y, bg),
+                                Quadrants.sample(im, m, x, y + 1, bg),
+                                Quadrants.sample(im, m, x + 1, y + 1, bg),
+                            }, bg);
+                            c.put(col, row, cell.cp, cell.style);
+                        } else {
+                            const top = im.sample(col, 2 * row, c.w, 2 * c.h, fit, bg);
+                            const bottom = im.sample(col, 2 * row + 1, c.w, 2 * c.h, fit, bg);
+                            if (mode == .half) {
+                                c.put(col, row, '▀', .{ .fg = top, .bg = bottom });
+                            } else {
+                                const ramp = " .:-=+*#%@";
+                                const sum = luminance(top) + luminance(bottom);
+                                c.put(col, row, ramp[sum * ramp.len / (512 * 256)], .{});
+                            }
+                        }
+                    }
+                }
+            },
         }
     }
+
+    fn luminance(rgb: u32) u32 {
+        return ((rgb >> 16) & 255) * 54 + ((rgb >> 8) & 255) * 183 + (rgb & 255) * 19;
+    }
+
     /// Portable, participates in normal frame diffing. A cell represents two pixels.
     pub fn draw(im: Image, c: core.Canvas, fit: Fit, bg: core.Color) void {
-        for (0..c.h) |y| for (0..c.w) |x| {
-            const top = im.sample(x, 2 * y, c.w, 2 * c.h, fit, bg);
-            const bottom = im.sample(x, 2 * y + 1, c.w, 2 * c.h, fit, bg);
-            c.put(x, y, '▀', .{ .fg = top, .bg = bottom });
-        };
+        im.drawTo(c, .{ .fit = fit, .mode = .half, .background = bg });
     }
+
     /// Area-filtered text preview. Approximates four regions with two
     /// colors per cell. No heap allocations. Redraw only on image or
     /// geometry changes if the host keeps the underlying grid.
     pub fn drawQuadrants(im: Image, c: core.Canvas, fit: Fit, bg: core.Color) void {
-        if (c.w == 0 or c.h == 0) return;
-        const m = Quadrants.Mapping.init(im, c.w, c.h, fit);
-        for (0..c.h) |row| {
-            const y = @as(i64, @intCast(row * 2)) - m.dy;
-            for (0..c.w) |col| {
-                const x = @as(i64, @intCast(col * 2)) - m.dx;
-                const cell = Quadrants.choose(.{
-                    Quadrants.sample(im, m, x, y, bg),
-                    Quadrants.sample(im, m, x + 1, y, bg),
-                    Quadrants.sample(im, m, x, y + 1, bg),
-                    Quadrants.sample(im, m, x + 1, y + 1, bg),
-                }, bg);
-                c.put(col, row, cell.cp, cell.style);
-            }
-        }
+        im.drawTo(c, .{ .fit = fit, .mode = .quadrants, .background = bg });
     }
+
     /// Map two vertical samples to a luminance glyph for monochrome outputs.
     pub fn drawMono(im: Image, c: core.Canvas, fit: Fit, bg: core.Color) void {
-        const ramp = " .:-=+*#%@";
-        for (0..c.h) |y| for (0..c.w) |x| {
-            var sum: u32 = 0;
-            for (0..2) |j| {
-                const rgb = im.sample(x, 2 * y + j, c.w, 2 * c.h, fit, bg);
-                sum += ((rgb >> 16) & 255) * 54 + ((rgb >> 8) & 255) * 183 + (rgb & 255) * 19;
-            }
-            c.put(x, y, ramp[sum * ramp.len / (512 * 256)], .{});
-        };
+        im.drawTo(c, .{ .fit = fit, .mode = .mono, .background = bg });
     }
     /// Direct transmission only, quiet mode, cursor position preserved.
     pub fn kitty(im: Image, writer: anytype, id: u32, cols: u16, rows: u16) !void {

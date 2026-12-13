@@ -1,0 +1,281 @@
+//! Mix ordinary terminal widgets and RGB pictures in one draw callback.
+//! Use frame.image() with both ui.run() and panes.run(). Only the latter
+//! can publish high-resolution placements. Headless screens stay in cells.
+const std = @import("std");
+const app = @import("app.zig");
+const runtime = @import("runtime.zig");
+const terminal = @import("terminal.zig");
+const render = @import("renderer.zig");
+const presenter = @import("presenter.zig");
+const images = @import("image_queue.zig");
+const input = @import("input.zig");
+
+pub const Protocol = enum(u32) { cells, auto, kitty };
+pub const Options = struct {
+    protocol: Protocol = .auto,
+    app: app.Options = .{},
+};
+
+/// Inline output cannot use absolute positions. A controlling TTY can differ
+/// from stdout, which is the only endpoint tested by the automatic policy.
+pub fn enabled(protocol: Protocol, options: terminal.Options, mode: render.Mode) !bool {
+    if (protocol == .cells) return false;
+    if (options.inline_rows != 0 or options.controlling_tty or !options.alt_screen) {
+        if (protocol == .kitty) return error.UnsupportedImageSession;
+        return false;
+    }
+    if (mode == .mono) return false;
+    return protocol == .kitty or presenter.autoKitty();
+}
+
+pub fn begin(q: *images.Queue, r: *render.Renderer) void {
+    const actual = presenter.pixelSize(r.grid.w, r.grid.h);
+    q.begin(&r.grid, if (actual) |s| .{ .w = s.w, .h = s.h } else null);
+}
+
+const sync_begin = "\x1b[?2026h";
+const sync_end = "\x1b[?2026l";
+
+// Start synchronization lazily, so a completely unchanged frame emits no bytes.
+// The cell diff and all modified placements commit as one terminal update.
+fn Sync(comptime Writer: type) type {
+    return struct {
+        inner: Writer,
+        bytes: usize = 0,
+
+        pub fn writeAll(self: *@This(), data: []const u8) !void {
+            if (data.len == 0) return;
+            if (self.bytes == 0) {
+                try self.inner.writeAll(sync_begin);
+                self.bytes += sync_begin.len;
+            }
+            try self.inner.writeAll(data);
+            self.bytes += data.len;
+        }
+
+        fn end(self: *@This()) !void {
+            if (self.bytes == 0) return;
+            try self.inner.writeAll(sync_end);
+            self.bytes += sync_end.len;
+        }
+    };
+}
+
+/// Each slot owns a disjoint range of image IDs. No terminal-wide deletes.
+/// One Output belongs to exactly one session, including across surface swaps.
+pub const Output = struct {
+    slots: [images.capacity]presenter.Presenter = @splat(.{}),
+    repair: bool = false,
+
+    fn fail(self: *Output, r: *render.Renderer) void {
+        self.repair = true;
+        r.invalidate();
+        // This wrapper owns the synchronized update. Only retire placements
+        // whose commands could have reached the terminal. Unused presenters
+        // must not emit their own sync end while a repair is in progress.
+        for (&self.slots) |*p| if (p.active != null) p.interrupted();
+    }
+
+    fn recover(self: *Output, writer: anytype) !void {
+        if (self.repair) {
+            try writer.writeAll("\x1b\\" ++ sync_end);
+            self.repair = false;
+        }
+    }
+
+    pub fn close(self: *Output, writer: anytype) !void {
+        try self.recover(writer);
+        for (&self.slots) |*p| try p.close(writer);
+    }
+
+    pub fn present(self: *Output, r: *render.Renderer, batch: ?*images.Queue, writer: anytype) !render.Stats {
+        var placements: [images.capacity]?images.Placement = @splat(null);
+        if (batch) |q| {
+            for (&placements, 0..) |*slot, i| slot.* = q.take(&r.grid, i, r.mode != .mono);
+            q.finish(&r.grid);
+        }
+        errdefer self.fail(r);
+        try self.recover(writer);
+        // A pure cell frame needs no Kitty synchronization, especially on
+        // sessions which explicitly select monochrome.
+        for (&self.slots, placements) |*p, place| {
+            if (place != null or p.active != null) break;
+        } else return r.present(writer);
+        var sync = Sync(@TypeOf(writer)){ .inner = writer };
+        for (&self.slots, placements) |*p, place| {
+            if (place == null) try p.close(&sync) else if (r.full) p.invalidate();
+        }
+        var stats = try r.present(&sync);
+        var moved = false;
+        for (&self.slots, placements, 0..) |*p, place, i| {
+            const layer = place orelse continue;
+            const area = layer.area;
+            p.synchronized = false;
+            p.first_id = 0x54494400 + @as(u32, @intCast(i * presenter.max_tiles));
+            p.origin_x = area.x;
+            p.origin_y = area.y;
+            // Only tile when every pixel edge has an exact terminal position.
+            const q = batch.?;
+            p.tiled = q.measured and q.screen.w % r.grid.w == 0 and q.screen.h % r.grid.h == 0 and
+                layer.source.w == q.screen.w / r.grid.w * area.w and
+                layer.source.h == q.screen.h / r.grid.h * area.h;
+            try p.present(&sync, layer.source, area.w, area.h);
+            moved = moved or p.last.sent > 0;
+        }
+        // Image commands position the terminal cursor. Restore the insertion
+        // point for input methods even if no text changed in this frame.
+        if (moved) {
+            if (r.grid.text_cursor) |cursor| {
+                var buf: [32]u8 = undefined;
+                try sync.writeAll(try std.fmt.bufPrint(&buf, "\x1b[{d};{d}H", .{ cursor.y + 1, cursor.x + 1 }));
+                stats.moves += 1;
+            }
+        }
+        try sync.end();
+        stats.bytes = sync.bytes;
+        return stats;
+    }
+};
+
+const Backend = struct {
+    cells: runtime.CellBackend,
+    queue: images.Queue,
+    output: Output = .{},
+
+    pub fn resize(self: *Backend, w: usize, h: usize) !bool {
+        return self.cells.resize(w, h);
+    }
+
+    pub fn invalidate(self: *Backend) void {
+        self.cells.invalidate();
+    }
+
+    pub fn event(_: *Backend, model: anytype, ev: input.Event) app.Action {
+        return model.event(ev);
+    }
+
+    pub fn draw(self: *Backend, model: anytype, frame: app.Frame, tty: *terminal.Terminal) !render.Stats {
+        const r = self.cells.r;
+        begin(&self.queue, r);
+        var current = frame;
+        current.pictures = &self.queue;
+        model.draw(r.canvas(), current);
+        return self.output.present(r, &self.queue, terminal.frameWriter(tty));
+    }
+};
+
+/// The same model and input contract as ui.run(). Use .cells to force a
+/// portable rendering or .kitty only with a known-compatible terminal.
+pub fn run(allocator: std.mem.Allocator, model: anytype, options: Options) !void {
+    const hints = app.Capabilities.detect();
+    const opt = options.app;
+    const mode = opt.mode orelse hints.mode;
+    if (!try enabled(options.protocol, opt.terminal, mode)) return app.run(allocator, model, opt);
+    try app.validateWaker(@TypeOf(model.*), opt);
+    var tty = (try terminal.initForLoop(opt.terminal)) orelse return;
+    defer tty.deinit();
+    var r = try render.Renderer.init(allocator, 1, 1);
+    defer r.deinit();
+    r.setMode(mode);
+    var backend = Backend{ .cells = .{ .r = &r }, .queue = .{ .allocator = allocator } };
+    defer backend.queue.deinit();
+    const outcome = app.drive(&tty, model, opt, hints, &backend);
+    terminal.beginCleanup(&tty);
+    const closed = backend.output.close(terminal.frameWriter(&tty));
+    try outcome;
+    closed catch |err| if (err != error.WouldBlock) return err;
+    try tty.restore();
+}
+
+const t = std.testing;
+const core = @import("core.zig");
+const image = @import("image.zig");
+
+test "a pane, an editable text cursor and two dirty tiles share one terminal update" {
+    var r = try render.Renderer.init(t.allocator, 36, 12);
+    defer r.deinit();
+    var q = images.Queue{ .allocator = t.allocator };
+    defer q.deinit();
+    var output: Output = .{};
+    var wire = std.ArrayList(u8).init(t.allocator);
+    defer wire.deinit();
+    const c = r.canvas();
+    const area = c.view(.{ .x = 2, .y = 1, .w = 30, .h = 8 });
+    var pixels = [_]u8{0} ** (30 * 8 * 3);
+    const im = try image.Image.init(30, 8, &pixels);
+    const extent = images.Size{ .w = 36, .h = 12 };
+    c.setTextCursor(4, 10);
+    for (0..3) |step| {
+        wire.clearRetainingCapacity();
+        if (step == 2) {
+            pixels[0] = 0x77;
+            pixels[pixels.len - 1] = 0x55;
+        }
+        q.begin(&r.grid, extent);
+        q.draw(area, im, .{ .fit = .stretch });
+        _ = c.text(2, 10, "検索", .{});
+        const stats = try output.present(&r, &q, wire.writer());
+        try t.expectEqual(stats.bytes, wire.items.len);
+        if (step == 1) {
+            try t.expectEqual(0, stats.bytes);
+        } else {
+            try t.expect(std.mem.startsWith(u8, wire.items, sync_begin));
+            try t.expect(std.mem.endsWith(u8, wire.items, "\x1b[11;5H" ++ sync_end));
+            try t.expectEqual(@as(usize, if (step == 0) 6 else 2), std.mem.count(u8, wire.items, "_Ga=T"));
+            try t.expectEqual(1, std.mem.count(u8, wire.items, sync_begin));
+            try t.expectEqual(1, std.mem.count(u8, wire.items, sync_end));
+            try t.expect(std.mem.indexOf(u8, wire.items, "\x1b[2;3H\x1b_Ga=T") != null);
+        }
+    }
+
+    wire.clearRetainingCapacity();
+    q.begin(&r.grid, extent);
+    q.draw(area, im, .{ .fit = .stretch });
+    _ = area.text(8, 3, "Confirm?", .{});
+    _ = try output.present(&r, &q, wire.writer());
+    try t.expectEqual(6, std.mem.count(u8, wire.items, "_Ga=d"));
+    try t.expect(std.mem.indexOf(u8, wire.items, "Confirm?") != null);
+    try t.expectEqual(0, std.mem.count(u8, wire.items, "_Ga=T"));
+    wire.clearRetainingCapacity();
+    try output.close(wire.writer());
+    try t.expectEqual(0, wire.items.len);
+}
+
+test "failed graphic writes recover before the next synchronized update" {
+    var r = try render.Renderer.init(t.allocator, 3, 2);
+    defer r.deinit();
+    var q = images.Queue{ .allocator = t.allocator };
+    defer q.deinit();
+    var output: Output = .{};
+    const im = try image.Image.init(24, 32, &([_]u8{42} ** (24 * 32 * 3)));
+    var short: [200]u8 = undefined;
+    var stream = std.io.fixedBufferStream(&short);
+    q.begin(&r.grid, null);
+    q.draw(r.canvas(), im, .{});
+    try t.expectError(error.NoSpaceLeft, output.present(&r, &q, stream.writer()));
+    try t.expect(std.mem.indexOf(u8, stream.getWritten(), "_Ga=T") != null);
+    var wire = std.ArrayList(u8).init(t.allocator);
+    defer wire.deinit();
+    q.begin(&r.grid, null);
+    q.draw(r.canvas(), im, .{});
+    _ = try output.present(&r, &q, wire.writer());
+    try t.expect(std.mem.startsWith(u8, wire.items, "\x1b\\" ++ sync_end ++ sync_begin));
+    try t.expectEqual(2, std.mem.count(u8, wire.items, sync_end));
+    try t.expectEqual(1, std.mem.count(u8, wire.items, "_Ga=T"));
+    try t.expectEqual(1, std.mem.count(u8, wire.items, "_Ga=d"));
+    try output.close(wire.writer());
+    try t.expectEqual(2, std.mem.count(u8, wire.items, "_Ga=d"));
+}
+
+test "headless and inline apps stay portable" {
+    try t.expect(!try enabled(.auto, .{ .inline_rows = 1 }, .rgb));
+    try t.expect(!try enabled(.auto, .{ .controlling_tty = true }, .rgb));
+    try t.expectError(error.UnsupportedImageSession, enabled(.kitty, .{ .alt_screen = false }, .rgb));
+    try t.expect(!try enabled(.kitty, .{}, .mono));
+    var g = try core.Grid.init(t.allocator, 2, 1);
+    defer g.deinit();
+    const frame = app.Frame{ .mode = .mono, .seconds = 0, .last = .{}, .focused = true };
+    frame.image(g.canvas(), try image.Image.init(2, 1, &.{ 0, 0, 0, 255, 255, 255 }), .{ .fit = .stretch });
+    try t.expectEqual(' ', g.cells[0].cp);
+    try t.expectEqual('@', g.cells[1].cp);
+}

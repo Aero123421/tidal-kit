@@ -1,0 +1,358 @@
+//! One draw pass of embedded graphics. Copy the source while it is borrowed.
+//! Reserve cells until the last widget has painted, then resolve only fully
+//! visible rectangles as Kitty placements. Partially covered images use the
+//! cell renderer so a later menu, selection or dialog always wins.
+const std = @import("std");
+const core = @import("core.zig");
+const image = @import("image.zig");
+const raster = @import("raster.zig");
+
+pub const capacity = 8;
+pub const max_pixels = 1024 * 1024;
+const max_axis = 4096;
+// A scaled placement must still match a headless cell snapshot exactly.
+// Cache at most 768 KiB of single-width glyphs per scaled slot (512 × 128).
+const max_preview = 65536;
+const Glyph = struct { cp: u21, fg: core.Color, bg: core.Color };
+
+pub const Size = struct { w: usize, h: usize };
+pub const Placement = struct { area: core.Rect, source: image.Image };
+
+const ScaleKey = struct {
+    digest: u64,
+    source: Size,
+    dest: Size,
+    view: Size,
+    options: image.Options,
+};
+
+const Entry = struct {
+    scaled: ?ScaleKey = null,
+    area: core.Rect,
+    size: Size,
+    options: image.Options,
+    marker: core.Cell,
+    done: bool = false,
+    // Kept per slot so a later image allocation cannot move an earlier RGB view.
+    storage: std.ArrayListUnmanaged(u8) = .empty,
+    preview: std.ArrayListUnmanaged(Glyph) = .empty,
+};
+
+pub const Queue = struct {
+    allocator: std.mem.Allocator,
+    screen: Size = .{ .w = 0, .h = 0 },
+    entries: [capacity]Entry = undefined,
+    used: usize = 0,
+    initialized: usize = 0,
+    // Drawing to an off-screen canvas in the same callback must never
+    // reserve cells on the live screen. This identity is not dereferenced.
+    grid_id: usize = 0,
+    active: bool = false,
+    measured: bool = false,
+    // Used only by the native pull API to discard unfinished draws when
+    // an application closes a session and later reuses its surface.
+    ticket: u64 = 0,
+
+    pub fn deinit(q: *Queue) void {
+        for (q.entries[0..q.initialized]) |*e| {
+            e.storage.deinit(q.allocator);
+            e.preview.deinit(q.allocator);
+        }
+        q.* = undefined;
+    }
+
+    pub fn begin(q: *Queue, grid: *core.Grid, extent: ?Size) void {
+        q.finish(grid);
+        q.grid_id = @intFromPtr(grid);
+        q.measured = extent != null;
+        q.screen = extent orelse .{ .w = grid.w * 8, .h = grid.h * 16 };
+        q.active = true;
+    }
+
+    /// The caller is about to replace the entire grid.
+    pub fn discard(q: *Queue) void {
+        q.used = 0;
+    }
+
+    pub fn draw(q: *Queue, c: core.Canvas, im: image.Image, options: image.Options) void {
+        if (c.w == 0 or c.h == 0) return;
+        if (q.active and q.grid_id == @intFromPtr(c.grid) and !options.monochrome and options.mode != .mono and
+            q.used < capacity and q.stage(c, im, options)) return;
+        im.drawTo(c, options);
+    }
+
+    fn stage(q: *Queue, c: core.Canvas, im: image.Image, options: image.Options) bool {
+        const native = q.pixels(c.grid, c.w, c.h);
+        const size = transferSize(native, im, options.fit);
+        const e = &q.entries[q.used];
+        if (q.used == q.initialized) {
+            e.storage = .empty;
+            e.preview = .empty;
+            e.scaled = null;
+            q.initialized += 1;
+        }
+        const length = size.w * size.h * 3;
+        e.storage.ensureTotalCapacityPrecise(q.allocator, length) catch return false;
+        e.storage.items.len = length;
+        if (im.w == size.w and im.h == size.h) {
+            e.scaled = null;
+            @memcpy(e.storage.items, im.bytes);
+        } else {
+            if (c.w * c.h > max_preview) return false;
+            // Label-only redraws should not repeat a full bilinear resample.
+            // A caller may modify the same source allocation between frames.
+            const key = ScaleKey{
+                .digest = std.hash.Wyhash.hash(0, im.bytes),
+                .source = .{ .w = im.w, .h = im.h },
+                .dest = size,
+                .view = .{ .w = c.w, .h = c.h },
+                .options = options,
+            };
+            if (e.scaled == null or !std.meta.eql(e.scaled.?, key)) {
+                e.scaled = null;
+                const surface = raster.Surface.init(size.w, size.h, e.storage.items) catch return false;
+                const dest = surface.canvas();
+                dest.clear(options.background);
+                const rect = fitted(size, im, options.fit);
+                if (!rect.valid()) return false;
+                dest.composite(im, rect, 0, 255) catch return false;
+                // Sampling the fitted image again would shift block edges
+                // and tint letterboxes. Sample the caller's original once.
+                tryPreview(e, q.allocator, c, im, options) catch return false;
+                e.scaled = key;
+            }
+        }
+        e.size = size;
+        e.area = .{ .x = c.ox, .y = c.oy, .w = c.w, .h = c.h };
+        // This internal tag never reaches the renderer. Include a slot id so
+        // a second image may overlap or completely replace the first.
+        e.marker = .{ .style = .{ .fg = @intCast(q.used), .bg = options.background & 0xffffff, .attrs = .{ ._pad = 1 } } };
+        e.options = options;
+        e.done = false;
+        q.used += 1;
+        c.fill(c.bounds(), ' ', e.marker.style);
+        return true;
+    }
+
+    pub fn pixels(q: *const Queue, grid: *const core.Grid, w: usize, h: usize) Size {
+        return .{
+            .w = @max(1, (q.screen.w * w + grid.w / 2) / grid.w),
+            .h = @max(1, (q.screen.h * h + grid.h / 2) / grid.h),
+        };
+    }
+
+    /// Consume a slot once. Never retain a returned view across a new frame.
+    pub fn take(q: *Queue, grid: *core.Grid, index: usize, allow_pixels: bool) ?Placement {
+        if (index >= q.used) return null;
+        const e = &q.entries[index];
+        if (e.done) return null;
+        e.done = true;
+        const c = grid.canvas().view(e.area);
+        const im = image.Image{ .w = e.size.w, .h = e.size.h, .bytes = e.storage.items };
+        if (!allow_pixels or !uncovered(c, e.marker)) {
+            if (e.scaled != null) {
+                for (e.preview.items, 0..) |glyph, i| {
+                    const x = i % c.w;
+                    const y = i / c.w;
+                    if (c.get(x, y).eql(e.marker))
+                        c.put(x, y, glyph.cp, .{ .fg = glyph.fg, .bg = glyph.bg });
+                }
+            } else im.paint(c, e.options, e.marker);
+            return null;
+        }
+        c.fill(c.bounds(), ' ', .{ .bg = e.marker.style.bg });
+        return .{ .area = e.area, .source = im };
+    }
+
+    pub fn finish(q: *Queue, grid: *core.Grid) void {
+        for (0..q.used) |i| _ = q.take(grid, i, false);
+        q.discard();
+        q.active = false;
+    }
+};
+
+fn tryPreview(e: *Entry, a: std.mem.Allocator, c: core.Canvas, im: image.Image, options: image.Options) !void {
+    const len = c.w * c.h;
+    try e.preview.ensureTotalCapacityPrecise(a, len);
+    e.preview.items.len = len;
+    im.drawTo(c, options);
+    for (e.preview.items, 0..) |*glyph, i| {
+        const cell = c.get(i % c.w, i / c.w);
+        glyph.* = .{ .cp = cell.cp, .fg = cell.style.fg, .bg = cell.style.bg };
+    }
+}
+
+fn uncovered(c: core.Canvas, marker: core.Cell) bool {
+    for (0..c.h) |y| {
+        const start = (c.oy + y) * c.grid.w + c.ox;
+        for (c.grid.cells[start..][0..c.w]) |cell| if (!cell.eql(marker)) return false;
+    }
+    return true;
+}
+
+fn f(n: usize) f64 {
+    return @floatFromInt(n);
+}
+
+fn transferSize(dest: Size, im: image.Image, fit: image.Fit) Size {
+    // Let the terminal scale smaller images when the aspect ratio permits.
+    // Do not enlarge 16 × 16 icons into megabytes of wire traffic.
+    if ((fit == .stretch or im.w * dest.h == im.h * dest.w) and
+        im.w <= dest.w and im.h <= dest.h and im.w <= max_axis and im.h <= max_axis and im.w * im.h <= max_pixels)
+        return .{ .w = im.w, .h = im.h };
+    const scale = @min(1, f(max_axis) / f(@max(dest.w, dest.h)), @sqrt(f(max_pixels) / (f(dest.w) * f(dest.h))));
+    const w = @max(1, @as(usize, @intFromFloat(f(dest.w) * scale)));
+    const h = @max(1, @as(usize, @intFromFloat(f(dest.h) * scale)));
+    return .{ .w = w, .h = @min(h, max_pixels / w) };
+}
+
+fn fitted(dest: Size, im: image.Image, fit: image.Fit) raster.Rect {
+    const sx = f(dest.w) / f(im.w);
+    const sy = f(dest.h) / f(im.h);
+    const scale = if (fit == .cover) @max(sx, sy) else @min(sx, sy);
+    const w = if (fit == .stretch) f(dest.w) else f(im.w) * scale;
+    const h = if (fit == .stretch) f(dest.h) else f(im.h) * scale;
+    return .{ .x = @floatCast((f(dest.w) - w) / 2), .y = @floatCast((f(dest.h) - h) / 2), .w = @floatCast(w), .h = @floatCast(h) };
+}
+
+const t = std.testing;
+const red_blue = [_]u8{ 255, 0, 0, 0, 0, 255 };
+
+test "a borrowed image may change after drawing, and RGB bytes stay bounded" {
+    var g = try core.Grid.init(t.allocator, 5, 3);
+    defer g.deinit();
+    var q = Queue{ .allocator = t.allocator };
+    defer q.deinit();
+    q.begin(&g, .{ .w = 50, .h = 60 });
+    var bytes = red_blue;
+    const contents = try image.Image.init(2, 1, &bytes);
+    const c = g.canvas().view(.{ .x = 1, .y = 1, .w = 5, .h = 1 });
+    q.draw(c, contents, .{});
+    @memset(&bytes, 0);
+    const placement = q.take(&g, 0, true).?;
+    try t.expectEqual(core.Rect{ .x = 1, .y = 1, .w = 4, .h = 1 }, placement.area);
+    try t.expectEqualSlices(u8, &red_blue, placement.source.bytes);
+    try t.expectEqual(@as(?Placement, null), q.take(&g, 0, true));
+    q.finish(&g);
+    try t.expect(!q.active and q.initialized == 1);
+    for ([_]Size{ .{ .w = 1, .h = 65535 }, .{ .w = 65535, .h = 1 }, .{ .w = 65535, .h = 65535 } }) |extent| {
+        const size = transferSize(extent, contents, .contain);
+        try t.expect(size.w > 0 and size.h > 0 and size.w <= max_axis and size.h <= max_axis);
+        try t.expect(size.w * size.h <= max_pixels);
+    }
+}
+
+test "overlapping later text and image panes only replace the cells they cover" {
+    var g = try core.Grid.init(t.allocator, 8, 2);
+    defer g.deinit();
+    const c = g.canvas();
+    const im = try image.Image.init(2, 1, &red_blue);
+    var q = Queue{ .allocator = t.allocator };
+    defer q.deinit();
+    q.begin(&g, null);
+    q.draw(c, im, .{ .fit = .stretch, .mode = .half });
+    _ = c.text(1, 0, "青", .{});
+    q.draw(c.view(.{ .x = 5, .y = 1, .w = 3, .h = 1 }), im, .{ .fit = .stretch });
+    try t.expect(q.take(&g, 0, true) == null);
+    try t.expectEqual('青', c.get(1, 0).cp);
+    try t.expectEqual(0, c.get(2, 0).cp);
+    try t.expectEqual('▀', c.get(4, 0).cp);
+    try t.expectEqual(0xff0000, c.get(0, 0).style.fg);
+    try t.expectEqual(0xff, c.get(7, 0).style.bg);
+    try t.expect(q.take(&g, 1, true) != null);
+    q.finish(&g);
+    for (g.cells) |cell| try t.expectEqual(0, cell.style.attrs._pad);
+}
+
+test "contain and cover respect measured cell proportions" {
+    var g = try core.Grid.init(t.allocator, 1, 1);
+    defer g.deinit();
+    const im = try image.Image.init(2, 1, &red_blue);
+    var q = Queue{ .allocator = t.allocator };
+    defer q.deinit();
+    q.begin(&g, .{ .w = 4, .h = 6 });
+    q.draw(g.canvas(), im, .{ .background = 0x114477 });
+    const contained = q.take(&g, 0, true).?.source;
+    try t.expectEqual(0x114477, contained.pixel(0, 0));
+    try t.expectEqual(0x114477, contained.pixel(3, 5));
+    try t.expectEqual(0xff0000, contained.pixel(0, 2));
+    try t.expectEqual(0xff, contained.pixel(3, 3));
+    q.begin(&g, .{ .w = 4, .h = 6 });
+    q.draw(g.canvas(), im, .{ .fit = .cover, .background = 0x114477 });
+    const covered = q.take(&g, 0, true).?.source;
+    try t.expect(covered.pixel(0, 0) != 0x114477);
+    try t.expect(covered.pixel(3, 5) != 0x114477);
+    try t.expect(covered.pixel(0, 0) != covered.pixel(3, 5));
+}
+
+test "the ninth pane, monochrome and allocation failures fall back to cells" {
+    var g = try core.Grid.init(t.allocator, capacity + 2, 1);
+    defer g.deinit();
+    const im = try image.Image.init(2, 1, &red_blue);
+    var fail = t.FailingAllocator.init(t.allocator, .{ .fail_index = 0 });
+    var q = Queue{ .allocator = fail.allocator() };
+    defer q.deinit();
+    q.begin(&g, null);
+    q.draw(g.canvas(), im, .{ .fit = .stretch, .mode = .half });
+    try t.expectEqual(0, q.used);
+    try t.expectEqual('▀', g.canvas().get(0, 0).cp);
+    q.allocator = t.allocator;
+    for (0..capacity + 1) |x| {
+        q.draw(g.canvas().view(.{ .x = x, .w = 1, .h = 1 }), im, .{ .fit = .stretch, .mode = .half });
+    }
+    try t.expectEqual(capacity, q.used);
+    try t.expectEqual('▀', g.canvas().get(capacity, 0).cp);
+    q.finish(&g);
+    q.begin(&g, null);
+    q.draw(g.canvas(), im, .{ .monochrome = true });
+    try t.expectEqual(0, q.used);
+    for (g.cells) |cell| try t.expect(cell.cp < 128 and cell.style.attrs._pad == 0);
+}
+
+test "cached scaling follows in-place edits and leaves secondary canvases alone" {
+    var g = try core.Grid.init(t.allocator, 1, 1);
+    defer g.deinit();
+    var other = try core.Grid.init(t.allocator, 1, 1);
+    defer other.deinit();
+    var q = Queue{ .allocator = t.allocator };
+    defer q.deinit();
+    var bytes = red_blue;
+    const im = try image.Image.init(2, 1, &bytes);
+    for ([_]u8{ 230, 230, 45 }) |value| {
+        bytes[0] = value;
+        q.begin(&g, .{ .w = 4, .h = 6 });
+        q.draw(other.canvas(), im, .{ .mode = .half, .fit = .stretch });
+        try t.expectEqual(0, q.used);
+        try t.expectEqual('▀', other.canvas().get(0, 0).cp);
+        q.draw(g.canvas(), im, .{});
+        const item = q.take(&g, 0, true).?;
+        try t.expectEqual(@as(u32, value) << 16, item.source.pixel(0, 2));
+    }
+}
+
+test "overlay fallback and snapshots sample original colors and geometry" {
+    var g = try core.Grid.init(t.allocator, 5, 3);
+    defer g.deinit();
+    var expected = try core.Grid.init(t.allocator, g.w, g.h);
+    defer expected.deinit();
+    var q = Queue{ .allocator = t.allocator };
+    defer q.deinit();
+    const im = try image.Image.init(2, 2, &.{ 255, 0, 0, 0, 255, 0, 0, 0, 255, 255, 255, 255 });
+    for ([_]image.Fit{ .contain, .cover, .stretch }) |fit| {
+        for ([_]image.Mode{ .half, .quadrants }) |mode| {
+            for ([_]bool{ false, true }) |overlay| {
+                const opts = image.Options{ .fit = fit, .mode = mode, .background = 0x124934 };
+                im.drawTo(expected.canvas(), opts);
+                q.begin(&g, .{ .w = 55, .h = 51 });
+                q.draw(g.canvas(), im, opts);
+                if (overlay) {
+                    g.canvas().put(0, 0, 'A', .{});
+                    expected.canvas().put(0, 0, 'A', .{});
+                    try t.expect(q.take(&g, 0, true) == null);
+                }
+                q.finish(&g);
+                for (g.cells, expected.cells) |a, b| try t.expect(a.eql(b));
+            }
+        }
+    }
+}

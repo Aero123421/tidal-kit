@@ -7,6 +7,7 @@ const std = @import("std");
 const builtin = @import("builtin");
 const core = @import("core.zig");
 const image = @import("image.zig");
+const images = @import("image_queue.zig");
 const widgets = @import("widgets.zig");
 const Pixels = @import("graphics.zig").Pixels;
 const Renderer = @import("renderer.zig").Renderer;
@@ -20,6 +21,22 @@ pub const Context = struct {
     // Zero denotes the independent tidal_render destination. A nonzero
     // generation matches at most one surface in the active native session.
     terminal_frame: u64 = 0,
+    pictures: ?*images.Queue = null,
+
+    fn prepare(ctx: *Context, extent: ?images.Size) ?*images.Queue {
+        if (ctx.pictures == null) {
+            const q = allocator.create(images.Queue) catch return null;
+            q.* = .{ .allocator = allocator };
+            ctx.pictures = q;
+        }
+        const queue = ctx.pictures.?;
+        queue.begin(&ctx.renderer.grid, extent);
+        return queue;
+    }
+
+    fn resolve(ctx: *Context) void {
+        if (ctx.pictures) |q| q.finish(&ctx.renderer.grid);
+    }
 };
 
 fn dimensions(w: u32, h: u32) bool {
@@ -74,6 +91,10 @@ export fn tidal_create(w: u32, h: u32) ?*Context {
 
 export fn tidal_destroy(handle: ?*Context) void {
     const ctx = handle orelse return;
+    if (ctx.pictures) |q| {
+        q.deinit();
+        allocator.destroy(q);
+    }
     ctx.output.deinit();
     ctx.renderer.deinit();
     allocator.destroy(ctx);
@@ -82,13 +103,19 @@ export fn tidal_destroy(handle: ?*Context) void {
 export fn tidal_resize(handle: ?*Context, w: u32, h: u32) u32 {
     const ctx = handle orelse return 0;
     if (!dimensions(w, h)) return 0;
+    const changed = w != ctx.renderer.grid.w or h != ctx.renderer.grid.h;
     ctx.renderer.resize(w, h) catch return 0;
+    if (changed) {
+        if (ctx.pictures) |q| q.discard();
+        ctx.resolve();
+    }
     ctx.output.clearRetainingCapacity();
     return 1;
 }
 
 export fn tidal_clear(handle: ?*Context, bg: u32) void {
     const ctx = handle orelse return;
+    if (ctx.pictures) |q| q.discard();
     ctx.renderer.canvas().clear(.{ .bg = rgb(bg) });
 }
 
@@ -133,12 +160,14 @@ export fn tidal_draw_rgb(handle: ?*Context, x: u32, y: u32, w: u32, h: u32, ptr:
     const bytes = ptr orelse return 0;
     if (fit > @intFromEnum(image.Fit.cover) or mode > @intFromEnum(image.Mode.mono)) return 0;
     const im = image.Image.init(src_w, src_h, bytes[0..len]) catch return 0;
-    im.drawTo(region(ctx, x, y, w, h), .{
+    const c = region(ctx, x, y, w, h);
+    const opts = image.Options{
         .fit = @enumFromInt(fit),
         .mode = @enumFromInt(mode),
         .background = background,
         .monochrome = ctx.renderer.mode == .mono,
-    });
+    };
+    if (ctx.pictures) |q| q.draw(c, im, opts) else im.drawTo(c, opts);
     return 1;
 }
 
@@ -148,6 +177,7 @@ export fn tidal_invalidate(handle: ?*Context) void {
 
 export fn tidal_render(handle: ?*Context) u32 {
     const ctx = handle orelse return failed;
+    ctx.resolve();
     ctx.output.clearRetainingCapacity();
     if (ctx.terminal_frame != 0) {
         ctx.terminal_frame = 0;
@@ -415,6 +445,7 @@ const snapshot = @import("snapshot.zig");
 /// borrowed output or diff state. No partial writes on insufficient space.
 export fn tidal_snapshot(handle: ?*Context, dest: ?[*]u8, capacity: u32) u32 {
     const ctx = handle orelse return failed;
+    ctx.resolve();
     const grid = &ctx.renderer.grid;
     const ptr = dest orelse return @intCast(snapshot.length(grid));
     return @intCast(snapshot.copy(grid, ptr[0..capacity]));
@@ -437,13 +468,48 @@ test "ABI snapshots are independent of ANSI output and reject short buffers atom
     try std.testing.expectEqual(failed, tidal_snapshot(null, null, 0));
 }
 
+// Internal bridge for the matching Node package. The core has no host imports.
+// Process each slot once, then release the batch before committing the ANSI diff.
+comptime {
+    if (builtin.target.cpu.arch.isWasm()) {
+        @export(&beginImages, .{ .name = "_tidal_images_begin" });
+        @export(&takeImage, .{ .name = "_tidal_images_at" });
+        @export(&endImages, .{ .name = "_tidal_images_end" });
+    }
+}
+
+fn beginImages(handle: ?*Context, w: u32, h: u32) callconv(.c) u32 {
+    const ctx = handle orelse return 0;
+    if ((w == 0) != (h == 0) or w > 65535 or h > 65535) return 0;
+    _ = ctx.prepare(if (w == 0) null else .{ .w = w, .h = h }) orelse return 0;
+    return 1;
+}
+
+fn takeImage(handle: ?*Context, index: u32, out: ?*[6]u32) callconv(.c) ?[*]const u8 {
+    const ctx = handle orelse return null;
+    const q = ctx.pictures orelse return null;
+    const dst = out orelse return null;
+    const item = q.take(&ctx.renderer.grid, index, ctx.renderer.mode != .mono) orelse return null;
+    const area = item.area;
+    for ([_]usize{ area.x, area.y, area.w, area.h, item.source.w, item.source.h }, 0..) |word, i|
+        dst[i] = std.mem.nativeToLittle(u32, @intCast(word));
+    return item.source.bytes.ptr;
+}
+
+fn endImages(handle: ?*Context) callconv(.c) void {
+    if (handle) |ctx| ctx.resolve();
+}
+
 // Optional native ABI extension. Keep the portable Wasm renderer free of I/O.
 const Session = @import("native_app.zig").Session;
+const panes = @import("panes.zig");
+const terminal = @import("terminal.zig");
 const Waker = @import("waker.zig");
 var active_session = std.atomic.Value(bool).init(false);
 // Only the single owner of active_session accesses this counter. Avoid
 // retaining a context address across calls: it could be freed and reused.
 var terminal_frame: u64 = 0;
+var draw_ticket: u64 = 0;
 comptime {
     if (!builtin.target.cpu.arch.isWasm()) {
         _ = @import("native_widgets.zig");
@@ -458,6 +524,7 @@ comptime {
         @export(&createWaker, .{ .name = "tidal_waker_create" });
         @export(&notifyWaker, .{ .name = "tidal_waker_notify" });
         @export(&destroyWaker, .{ .name = "tidal_waker_destroy" });
+        @export(&appImages, .{ .name = "tidal_app_images" });
         @export(&presentApp, .{ .name = "tidal_app_present" });
         @export(&closeApp, .{ .name = "tidal_app_close" });
     }
@@ -533,14 +600,42 @@ fn sessionStep(handle: ?*Session, redraw: u32, out: ?*[6]u32, waker: ?*Waker, ti
         .draw => |size| .{ @intCast(size.w), @intCast(size.h), 0, 0, 0, 0 },
     };
     for (words, 0..) |word, i| dst[i] = std.mem.nativeToLittle(u32, word);
-    return if (step == .event) 1 else 3;
+    if (step == .event) return 1;
+    draw_ticket +%= 1;
+    if (draw_ticket == 0) draw_ticket = 1;
+    return 3;
+}
+
+fn appImages(handle: ?*Session, surface: ?*Context, protocol: u32) callconv(.c) u32 {
+    const session = handle orelse return 0;
+    const ctx = surface orelse return 0;
+    if (protocol > @intFromEnum(panes.Protocol.kitty) or !session.drawing(&ctx.renderer)) return 0;
+    ctx.resolve();
+    // Hosts select a color mode inside the draw callback, after this call.
+    // Test the current mode in draw_rgb and present, never the previous one.
+    const enabled = panes.enabled(@enumFromInt(protocol), session.tty.options, .rgb) catch return 0;
+    if (!enabled) return 1;
+    // Low memory degrades to ordinary cells. Never retain a foreign pointer
+    // or a cross-reference between a terminal session and a drawing surface.
+    if (session.pictures == null) {
+        const out = allocator.create(panes.Output) catch return 1;
+        out.* = .{};
+        session.pictures = out;
+    }
+    const size = @import("presenter.zig").pixelSize(ctx.renderer.grid.w, ctx.renderer.grid.h);
+    const q = ctx.prepare(if (size) |s| .{ .w = s.w, .h = s.h } else null) orelse return 1;
+    q.ticket = draw_ticket;
+    return 1;
 }
 
 fn presentApp(handle: ?*Session, surface: ?*Context) callconv(.c) u32 {
     const session = handle orelse return 0;
     const ctx = surface orelse return 0;
     if (ctx.terminal_frame == 0 or ctx.terminal_frame != terminal_frame) session.invalidate();
-    session.present(&ctx.renderer) catch {
+    if (ctx.pictures) |q| {
+        if (q.ticket != draw_ticket or session.pictures == null) ctx.resolve();
+    }
+    session.presentWithImages(&ctx.renderer, ctx.pictures) catch {
         session.invalidate();
         ctx.renderer.invalidate();
         return 0;
@@ -555,8 +650,16 @@ fn closeApp(handle: ?*Session) callconv(.c) u32 {
     const session = handle orelse return 0;
     defer active_session.store(false, .release);
     defer allocator.destroy(session);
+    var ok: u32 = 1;
+    if (session.pictures) |out| {
+        terminal.beginCleanup(&session.tty);
+        out.close(terminal.frameWriter(&session.tty)) catch {
+            ok = 0;
+        };
+        allocator.destroy(out);
+    }
     session.tty.restore() catch return 0;
-    return 1;
+    return ok;
 }
 
 fn pickApp(bytes: ?[*]const u8, len: u32, mode: u32) callconv(.c) u32 {

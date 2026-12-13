@@ -7,6 +7,8 @@ const app = @import("app.zig");
 const input = @import("input.zig");
 const Waker = @import("waker.zig");
 const Renderer = @import("renderer.zig").Renderer;
+const panes = @import("panes.zig");
+const Queue = @import("image_queue.zig").Queue;
 
 pub const Step = union(enum) { done, event: input.Event, tick, wake, draw: terminal.Size };
 
@@ -21,6 +23,8 @@ pub const Session = struct {
     size: terminal.Size = .{ .w = 0, .h = 0 },
     phase: enum { update, ticks, paint, presenting, poll } = .update,
     batch: usize = 0,
+    // Native extensions allocate this only for hosts that opt into graphics.
+    pictures: ?*panes.Output = null,
 
     pub fn init(mouse: bool, tick_ms: u32) !Session {
         return initOptions(.{ .focus = true, .mouse = mouse }, tick_ms);
@@ -121,12 +125,22 @@ pub const Session = struct {
         };
     }
 
+    pub fn drawing(self: *const Session, r: *const Renderer) bool {
+        return self.phase == .presenting and self.size.w == r.grid.w and self.size.h == r.grid.h;
+    }
+
     pub fn present(self: *Session, r: *Renderer) !void {
-        if (self.phase != .presenting or self.size.w != r.grid.w or self.size.h != r.grid.h)
-            return error.InvalidFrame;
+        return self.presentWithImages(r, null);
+    }
+
+    pub fn presentWithImages(self: *Session, r: *Renderer, queue: ?*Queue) !void {
+        if (!self.drawing(r)) return error.InvalidFrame;
         if (self.repaint) r.invalidate();
         const now = self.clock.read();
-        const stats = try terminal.present(&self.tty, r);
+        const stats = if (self.pictures) |out|
+            try out.present(r, queue, terminal.frameWriter(&self.tty))
+        else
+            try terminal.present(&self.tty, r);
         self.repaint = false;
         self.loop.painted(now, stats, 0);
         self.phase = .poll;

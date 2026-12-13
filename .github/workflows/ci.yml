@@ -67,6 +67,7 @@ jobs:
           python tests/platform_images.py
           python tests/terminal_io.py --prefix zig-out -v
           python tests/python_app.py --prefix zig-out -v
+          python tests/panes.py --prefix zig-out -v
           python -I tests/streaming.py zig-out/bin/stream
           python -I tests/changes.py zig-out/bin/changes
           sh demo.sh review --help

@@ -14,7 +14,24 @@ const sync_begin = "\x1b[?2026h";
 const sync_end = "\x1b[?2026l";
 const st = "\x1b\\";
 
-fn env(comptime key: []const u8, buf: []u8) []const u8 {
+// In a library the host runs its own entry point. Zig's standalone
+// std.os.environ slice is not initialized there. Query the host C runtime
+// directly without changing how standalone Linux applications are linked.
+const host_environment = builtin.os.tag == .linux and builtin.output_mode == .Lib and !builtin.link_libc;
+const Host = struct {
+    extern fn getenv(name: [*:0]const u8) ?[*:0]const u8;
+};
+
+fn has(comptime key: [:0]const u8) bool {
+    if (host_environment) return if (Host.getenv(key.ptr)) |v| v[0] != 0 else false;
+    return std.process.hasNonEmptyEnvVarConstant(key);
+}
+
+fn env(comptime key: [:0]const u8, buf: []u8) []const u8 {
+    if (host_environment) {
+        const value = Host.getenv(key.ptr) orelse return "";
+        return std.mem.span(value);
+    }
     if (builtin.os.tag == .windows) {
         const name = comptime std.unicode.utf8ToUtf16LeStringLiteral(key);
         const value = std.process.getenvW(name) orelse return "";
@@ -50,7 +67,6 @@ pub const Hints = struct {
 /// can use the explicit pixel path when the host knows support is available.
 pub fn autoKitty() bool {
     if (comptime builtin.os.tag == .freestanding or builtin.os.tag == .wasi) return false;
-    const has = std.process.hasNonEmptyEnvVarConstant;
     var term: [96]u8 = undefined;
     var program: [96]u8 = undefined;
     return (Hints{
