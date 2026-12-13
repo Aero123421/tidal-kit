@@ -7,6 +7,7 @@ const Pixels = @import("graphics.zig").Pixels;
 const Rect = core.Rect;
 pub const Range = @import("charts.zig").Range;
 pub const Point = @import("layout.zig").Point;
+pub const Brush = @import("trace_brush.zig");
 
 pub const Extent = struct {
     min: f32,
@@ -405,4 +406,8 @@ test "compressed runs match drawing every consecutive finite segment" {
             for (0..c.w) |x| try t.expectEqual(ref.get(x, y).cp, c.get(x, y).cp);
         }
     }
+}
+
+test {
+    _ = Brush;
 }
