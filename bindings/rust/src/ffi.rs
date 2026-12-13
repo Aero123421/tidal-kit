@@ -316,6 +316,15 @@ extern "C" {
         count: u32,
         out: *mut Rect,
     ) -> u32;
+    pub fn tidal_restyle(
+        ctx: Context,
+        area: *const Rect,
+        fg: u32,
+        bg: u32,
+        opacity: u32,
+        add_attrs: u32,
+        remove_attrs: u32,
+    ) -> u32;
     pub fn tidal_label(
         ctx: Context,
         area: *const Rect,

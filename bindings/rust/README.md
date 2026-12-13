@@ -102,6 +102,42 @@ Keep callbacks short so the loop can service shutdown requests. When a POSIX ter
 
 Write pipeline results **after** the session or picker returns. At this point the host's handlers apply again, even if a downstream reader stops draining stdout. See [Choose](examples/choose.rs) and [Worker](examples/worker.rs).
 
+## Clip a custom row to its pane
+
+Pass a borrowed `Canvas<'_>` to a reusable painter. All drawing coordinates are local, so a long row cannot write a new glyph into an adjacent preview. The view borrows the grid exclusively without allocating another surface.
+
+```rust
+use tidal_kit::{Attrs, Canvas, Rect, Result, Style, StylePatch, Tidal, VirtualList};
+
+fn paint(mut row: Canvas<'_>, state: &str, selected: bool) -> Result<()> {
+    let mut badge = row.view(Rect::new(0, 0, 4, 1));
+    badge.text(0, 0, state, Style::default())?;
+    if selected {
+        row.restyle(row.area(), StylePatch {
+            bg: Some(0x143252),
+            add: Attrs::UNDERLINE,
+            ..Default::default()
+        })?;
+    }
+    Ok(())
+}
+
+fn main() -> Result<()> {
+    let mut ui = Tidal::new(12, 1)?;
+    ui.text(4, 0, "Preview", Style::default())?;
+    let mut jobs = VirtualList::new(1);
+    jobs.draw(&mut ui, Rect::new(0, 0, 4, 1), |ui, row, _, selected| {
+        paint(ui.view(row), "Ready 🌊", selected)
+    })?;
+    assert_eq!(ui.snapshot()?.trim_end(), "ReadPreview");
+    Ok(())
+}
+```
+
+Use `row.area()` for the local rectangle starting at zero. `row.bounds()` gives the absolute rectangle for focus and pointer routing. Nest another view with `row.view(local_rect)` or trim padding with `ui.view(panel).inset(1, 1)`. An empty view draws nothing.
+
+`restyle` preserves text, skips split glyphs and leaves the text cursor in place. Provide RGB colors, set `opacity` from 0 to 255 for color blending and use `remove` and `add` for attributes. Removal happens first. Repaint the base before repeating a translucent overlay. Overwriting half of an existing wide glyph clears the other half to a space in its original style, even across a pane boundary.
+
 ## Route input to multiple controls
 
 Keep a `FocusRouter` in your app. During each draw, call `sync` with the same rectangles you paint and one stable, nonzero `FocusRegion` ID per control. Use `current()` to draw focus. Call `route(event)` once per input and deliver the original event to the returned target, even if `consumed` blocks app shortcuts.

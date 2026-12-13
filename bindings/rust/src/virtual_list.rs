@@ -182,7 +182,8 @@ impl VirtualList {
 
     /// Clip to the grid and call `paint(ui, row, index, selected)` once per
     /// visible record in order, stopping at the first error. The row is an
-    /// absolute one-line rectangle. Use it to bound writes, e.g. [Tidal::label].
+    /// absolute one-line rectangle. Use [Tidal::view] to clip a custom row
+    /// painter to it, or pass it directly to [Tidal::label].
     /// Clear the background yourself before drawing to erase stale rows.
     /// Do not resize the grid during the callback.
     pub fn draw(

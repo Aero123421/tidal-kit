@@ -1,0 +1,271 @@
+//! Compose controls in clipped, local coordinates on one cell grid.
+use crate::{
+    ffi, widgets::drawn, Align, Attrs, ButtonState, Cell, Error, Rect, Result, Style, Theme, Tidal,
+};
+
+impl Rect {
+    /// Trim `dx` cells from both sides and `dy` from top and bottom.
+    /// Excess padding produces an empty rectangle within the original bounds.
+    #[must_use]
+    pub fn inset(self, dx: u32, dy: u32) -> Self {
+        Self::new(
+            self.x.saturating_add(dx.min(self.w)),
+            self.y.saturating_add(dy.min(self.h)),
+            self.w.saturating_sub(dx).saturating_sub(dx),
+            self.h.saturating_sub(dy).saturating_sub(dy),
+        )
+    }
+
+    /// Intersect rectangles in the same coordinate system. The right and
+    /// bottom edges are exclusive and saturate at `u32::MAX`.
+    #[must_use]
+    pub fn intersection(self, other: Self) -> Self {
+        let right = self
+            .x
+            .saturating_add(self.w)
+            .min(other.x.saturating_add(other.w));
+        let bottom = self
+            .y
+            .saturating_add(self.h)
+            .min(other.y.saturating_add(other.h));
+        let x = self.x.max(other.x).min(right);
+        let y = self.y.max(other.y).min(bottom);
+        Self::new(x, y, right - x, bottom - y)
+    }
+
+    pub const fn is_empty(self) -> bool {
+        self.w == 0 || self.h == 0
+    }
+}
+
+/// A partial style update. Omitted colors keep their current values.
+/// The default patch leaves the entire style unchanged.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StylePatch {
+    /// Foreground RGB in 0x000000..=0xffffff.
+    pub fg: Option<u32>,
+    /// Background RGB in 0x000000..=0xffffff.
+    pub bg: Option<u32>,
+    /// Blend supplied colors in sRGB byte space. Defaults to 255 (replace).
+    /// At zero the attributes still apply.
+    pub opacity: u8,
+    /// Set these attributes after clearing [Self::remove].
+    pub add: Attrs,
+    pub remove: Attrs,
+}
+
+impl Default for StylePatch {
+    fn default() -> Self {
+        Self {
+            fg: None,
+            bg: None,
+            opacity: 255,
+            add: Attrs::default(),
+            remove: Attrs::default(),
+        }
+    }
+}
+
+impl Tidal {
+    /// Borrow a clipped part of the surface. All drawing in the returned
+    /// [Canvas] is relative to its top left. No offscreen grid is allocated.
+    pub fn view(&mut self, area: Rect) -> Canvas<'_> {
+        let bounds = self.area().intersection(area);
+        Canvas { ui: self, bounds }
+    }
+
+    /// Update complete glyphs in a clipped rectangle, preserving their text,
+    /// pending image cells and the text cursor. Redraw the base before
+    /// repeating a translucent patch, since each call blends again.
+    /// Invalid RGB values return [Error::Render] without painting.
+    pub fn restyle(&mut self, area: Rect, patch: StylePatch) -> Result<()> {
+        // u32::MAX is reserved by the ABI for an omitted color.
+        if patch.fg.is_some_and(|c| c > 0xffffff) || patch.bg.is_some_and(|c| c > 0xffffff) {
+            return Err(Error::Render);
+        }
+        // SAFETY: exclusive surface and a borrowed C-layout area. All other
+        // inputs are scalars and the native call keeps no references.
+        drawn(unsafe {
+            ffi::tidal_restyle(
+                self.ctx.as_ptr(),
+                &area,
+                patch.fg.unwrap_or(u32::MAX),
+                patch.bg.unwrap_or(u32::MAX),
+                patch.opacity.into(),
+                patch.add.0,
+                patch.remove.0,
+            )
+        })
+    }
+}
+
+/// An exclusive view of a [Tidal] grid. Drawing and inspection use local
+/// coordinates. Use [Self::bounds] for absolute layout and focus registration.
+///
+/// New text fits whole glyphs. As on the full grid, overwriting one half
+/// of an existing wide glyph clears its other half to a space in its old
+/// style, even across a boundary. [Self::restyle] skips split glyphs.
+///
+/// ```
+/// use tidal_kit::{Attrs, Rect, Style, StylePatch, Tidal};
+/// let mut ui = Tidal::new(12, 1)?;
+/// ui.text(4, 0, "Preview", Style::default())?;
+/// let mut row = ui.view(Rect::new(0, 0, 4, 1));
+/// assert_eq!(row.text(0, 0, "Ready 🌊", Style::default())?, 4);
+/// row.restyle(row.area(), StylePatch { add: Attrs::BOLD, ..Default::default() })?;
+/// assert_eq!(ui.snapshot()?.trim_end(), "ReadPreview");
+/// # Ok::<(), tidal_kit::Error>(())
+/// ```
+///
+/// A live child blocks use of the parent until the child's last use.
+/// ```compile_fail
+/// use tidal_kit::{Rect, Tidal};
+/// let mut ui = Tidal::new(8, 2).unwrap();
+/// let mut parent = ui.view(ui.area());
+/// let child = parent.view(Rect::new(1, 0, 4, 1));
+/// parent.fill(parent.area(), '.', Default::default());
+/// assert!(child.cell_at(0, 0).is_some());
+/// ```
+///
+/// The borrow cannot outlive the surface.
+/// ```compile_fail
+/// use tidal_kit::{Canvas, Tidal};
+/// fn detached() -> Canvas<'static> {
+///     let mut ui = Tidal::new(4, 1).unwrap();
+///     ui.view(ui.area())
+/// }
+/// ```
+pub struct Canvas<'a> {
+    ui: &'a mut Tidal,
+    bounds: Rect,
+}
+
+impl Canvas<'_> {
+    /// The clipped rectangle in absolute screen cells.
+    pub fn bounds(&self) -> Rect {
+        self.bounds
+    }
+
+    /// The entire drawable rectangle in local cells, starting at (0, 0).
+    pub fn area(&self) -> Rect {
+        Rect::new(0, 0, self.bounds.w, self.bounds.h)
+    }
+
+    // Clip in local coordinates first. Only bounded offsets are added to
+    // the origin, so even a request at u32::MAX cannot wrap into a sibling.
+    fn absolute(&self, local: Rect) -> Rect {
+        let r = self.area().intersection(local);
+        Rect::new(self.bounds.x + r.x, self.bounds.y + r.y, r.w, r.h)
+    }
+
+    /// Reborrow a local rectangle, clipping it to this view.
+    pub fn view(&mut self, local: Rect) -> Canvas<'_> {
+        let bounds = self.absolute(local);
+        Canvas {
+            ui: self.ui,
+            bounds,
+        }
+    }
+
+    /// Trim this view on all sides. This consumes the view, so you can
+    /// write `let mut inner = ui.view(panel).inset(1, 1);`.
+    #[must_use]
+    pub fn inset(mut self, dx: u32, dy: u32) -> Self {
+        self.bounds = self.bounds.inset(dx, dy);
+        self
+    }
+
+    /// Inspect a local cell. Returns None outside the view or on a pending image.
+    pub fn cell_at(&self, x: u32, y: u32) -> Option<Cell> {
+        let r = self.absolute(Rect::new(x, y, 1, 1));
+        if r.is_empty() {
+            return None;
+        }
+        self.ui.cell_at(r.x, r.y)
+    }
+
+    /// Tile a clipped rectangle. A final unpaired column of a wide fill
+    /// becomes a space in the same style.
+    pub fn fill(&mut self, area: Rect, ch: char, style: Style) {
+        self.ui.fill(self.absolute(area), ch, style);
+    }
+
+    /// Apply [Tidal::restyle] to complete glyphs within a local rectangle.
+    pub fn restyle(&mut self, area: Rect, patch: StylePatch) -> Result<()> {
+        self.ui.restyle(self.absolute(area), patch)
+    }
+
+    /// Draw a single line up to the right edge. Returns columns written.
+    pub fn text(&mut self, x: u32, y: u32, text: &str, style: Style) -> Result<u32> {
+        self.text_clipped(x, y, self.bounds.w, text, style)
+    }
+
+    /// Like [Self::text] with an additional width limit.
+    pub fn text_clipped(
+        &mut self,
+        x: u32,
+        y: u32,
+        columns: u32,
+        text: &str,
+        style: Style,
+    ) -> Result<u32> {
+        let r = self.absolute(Rect::new(x, y, columns, 1));
+        // Keep the same length validation as Tidal even on empty rows.
+        let width = if r.h == 0 { 0 } else { r.w };
+        self.ui.text_clipped(r.x, r.y, width, text, style)
+    }
+
+    /// Align and ellipsize within the visible part of a local rectangle.
+    pub fn label(&mut self, area: Rect, text: &str, align: Align, theme: Theme) -> Result<()> {
+        self.ui.label(self.absolute(area), text, align, theme)
+    }
+
+    /// Like [Self::label] with explicit colors and attributes.
+    pub fn label_style(
+        &mut self,
+        area: Rect,
+        text: &str,
+        align: Align,
+        style: Style,
+    ) -> Result<()> {
+        self.ui.label_style(self.absolute(area), text, align, style)
+    }
+
+    /// Paint a [Tidal::button] within a local rectangle.
+    pub fn button(&mut self, area: Rect, text: &str, focused: bool, theme: Theme) -> Result<()> {
+        self.ui.button(self.absolute(area), text, focused, theme)
+    }
+
+    /// Paint a [Tidal::button_state] within a local rectangle.
+    pub fn button_state(
+        &mut self,
+        area: Rect,
+        text: &str,
+        state: ButtonState,
+        theme: Theme,
+    ) -> Result<()> {
+        self.ui
+            .button_state(self.absolute(area), text, state, theme)
+    }
+
+    /// Paint a [Tidal::checkbox] on the rectangle's first visible row.
+    pub fn checkbox(
+        &mut self,
+        area: Rect,
+        text: &str,
+        checked: bool,
+        state: ButtonState,
+        theme: Theme,
+    ) -> Result<()> {
+        self.ui
+            .checkbox(self.absolute(area), text, checked, state, theme)
+    }
+
+    /// Fill a fraction of the visible width of one row.
+    pub fn progress(&mut self, x: u32, y: u32, width: u32, value: f32, style: Style) {
+        let r = self.absolute(Rect::new(x, y, width, 1));
+        if !r.is_empty() {
+            self.ui.progress(r.x, r.y, r.w, value, style);
+        }
+    }
+}

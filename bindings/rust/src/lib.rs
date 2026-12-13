@@ -19,6 +19,7 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 
 mod app;
+mod canvas;
 mod cells;
 mod diff;
 mod document;
@@ -51,6 +52,7 @@ pub use app::{
     run_standalone_with_waker, run_with_waker, Action, App, ImageProtocol, MouseOptions,
     MousePixelMode, Options, TerminalOptions, Waker,
 };
+pub use canvas::{Canvas, StylePatch};
 pub use cells::{
     ansi_width, color_scale, contrast_ratio, ink, wrapped_height, AnsiColors, AnsiOptions, Cell,
     Wrap,
