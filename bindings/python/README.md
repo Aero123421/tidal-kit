@@ -421,28 +421,51 @@ with MultiPicker(jobs) as picker:
 
 ### Search a changing list with a single-line field
 
-Keep records in Python and pack just their labels into a `FilterIndex`. Each query scans the packed bytes in one native call. Refilter on `FieldResult.EDITED` and pass the original row numbers to `VirtualList` when painting.
+Keep records in Python and pack their labels into a `FilterIndex`. Refilter on `FieldResult.EDITED` and translate each visible list position back to the original record. This two-row test keeps one result visible below the search field. The same callbacks work with `App(mouse=True)`.
 
 ```python
-from tidal import Field, FieldResult, FilterIndex, PasteEvent, Tidal, VirtualList, find
+from tidal import (Action, Field, FieldResult, FilterIndex, Focus, KeyEvent,
+                   Region, TestScreen, VirtualList, find)
 
 jobs = [(10, "Build"), (21, "Deploy · 東京"), (32, "Deploy · 大阪")]
 index = FilterIndex(label for job_id, label in jobs)
-rows = VirtualList(len(index))
-with Field() as query, Tidal(24, 3) as ui:
-    result = query.handle(PasteEvent("deploy · 東".encode()))
-    if result is FieldResult.EDITED:
-        hits = index.filter(query.text)
-        rows.set_length(len(hits))
-        query.draw(ui, placeholder="Search jobs")
-        rows.draw(ui, lambda i: jobs[hits[i]][1], y=1, focused=False)
-        if rows.selected is not None:
-            job_id, label = jobs[hits[rows.selected]]
-            assert job_id == 21
-            start, end = find(label, query.text)
-            assert label.encode()[start:end].decode() == "Deploy · 東"
+hits = index.filter("")
+rows = VirtualList(len(hits))
+opened: list[int] = []
+
+with Field() as query, Focus() as focus:
+    def draw(ui):
+        field = Region(1, 0, 0, ui.width, 1, capture=True)
+        results = Region(2, 0, 1, ui.width, ui.height - 1)
+        active = focus.sync(ui, [field, results])
+        query.draw(ui, *field.area, placeholder="Search jobs", focused=active == 1)
+        rows.draw(ui, lambda i: jobs[hits[i]][1], *results.area, focused=active == 2)
+
+    def update(event):
+        target = focus.route(event).target
+        if target == 1:
+            result = query.handle(event)
+            if result is FieldResult.EDITED:
+                hits[:] = index.filter(query.text)
+                rows.set_length(len(hits))
+            elif result is FieldResult.IGNORED:
+                rows.handle(event)
+        elif target == 2:
+            rows.handle(event)
+        if target in (1, 2) and event == KeyEvent("enter") and not query.state.rejected:
+            i = rows.activation_index
+            if i is not None:
+                opened.append(jobs[hits[i]][0])
+        return Action.REDRAW
+
+    with TestScreen(24, 2, draw, update) as screen:
+        screen.feed(b"dep\x1b[B\r")  # filter, Down and Enter in one input burst
+        assert opened == [32]
+        assert find(jobs[2][1], query.text) == (0, 3)
 ```
 
+- Use `rows.selected` to inspect the cursor and `rows.activation_index` for Enter or other actions. Also check `query.state.rejected`, even after focus moves to the results. Draw the list with zero height when hidden. An empty list, hidden viewport or failed draw gives no activation index.
+- Call `set_length` on every filter or reorder, including same-size changes. Keyboard navigation and Enter still work before repaint in a previously visible list. Forward left presses to `rows.handle` even if the selection stays put. A click inside the list after a data change could target an old row, so it blocks activation until the next successful draw. Request that redraw even when `handle` returns `False`.
 - `Field(text="", max_bytes=512)` accepts 1–65,536 bytes of capacity. It draws one row with optional `placeholder` text. Route the entire `PasteEvent` to the focused field. `insert(value)` replaces the selection atomically. Assign `text` to replace the whole value. Read `state.cursor`, `state.selection_start` and `state.selection_end` as UTF-8 byte offsets.
 - Both `Field` and `TextArea` expose `selected_text`. To select the first case-insensitive match in a field, use `hit = find(field.text, query)`, then `field.select_bytes(*hit)` only when `hit is not None` and the text has not changed. This expands a match to whole display glyphs and CRLF. A single offset places the caret. Out-of-bounds offsets and offsets inside a UTF-8 code point raise `ValueError` without moving the selection.
 - Submit only on `FieldResult.SUBMITTED` (Enter). A truncated paste, overflow, malformed UTF-8, terminal control (including Tab and newlines) or directional override leaves the previous text intact. A rejected edit returns `REJECTED`, and failed assignment raises `ValueError`. Show a warning while `state.rejected` is true. Enter stays blocked until a successful edit, assignment or Esc (`CANCELLED`). Cursor movement returns `MOVED`. Forward `IGNORED` events such as Up/Down to the list.
