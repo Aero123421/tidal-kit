@@ -41,7 +41,7 @@ These examples use a POSIX shell. Select the checks that apply to your change. T
 
 ```sh
 python3 tools/versions.py
-zig build native native-static apps wasm pixels studio-web -Doptimize=ReleaseSafe
+zig build native native-static apps wasm pixels studio-web demo-web -Doptimize=ReleaseSafe
 zig build docs
 python3 tests/compat.py
 python3 tests/projects.py
@@ -56,6 +56,7 @@ cp zig-out/lib/tidal.wasm zig-out/lib/pixel.wasm bindings/js/
 python3 playground/build.py
 python3 playground/session.py
 python3 playground/studio.py
+python3 playground/demo.py
 zig build tour > docs/tour.svg
 zig build coast -- --svg > docs/coast.svg
 zig build coast -- --still-svg > docs/coast-still.svg

@@ -64,12 +64,20 @@ pub fn build(b: *std.Build) void {
     surf.entry = .disabled;
     surf.rdynamic = true;
     pixel.dependOn(&b.addInstallFile(surf.getEmittedBin(), "lib/pixel.wasm").step);
-    const studio = b.addExecutable(.{ .name = "studio", .root_source_file = b.path("examples/studio_web.zig"), .target = web, .optimize = .ReleaseSafe, .strip = true });
-    studio.entry = .disabled;
-    studio.rdynamic = true;
-    studio.stack_size = 1024 * 1024;
-    studio.root_module.addImport("tidal", b.createModule(.{ .root_source_file = b.path("src/root.zig"), .target = web, .optimize = .ReleaseSafe }));
-    b.step("studio-web", "Build the Studio Wasm demo").dependOn(&b.addInstallFile(studio.getEmittedBin(), "lib/studio.wasm").step);
+    inline for (.{ "studio", "demo" }) |name| {
+        const player = b.addExecutable(.{
+            .name = name,
+            .root_source_file = b.path("examples/" ++ name ++ "_web.zig"),
+            .target = web,
+            .optimize = .ReleaseSafe,
+            .strip = true,
+        });
+        player.entry = .disabled;
+        player.rdynamic = true;
+        player.stack_size = 1024 * 1024;
+        player.root_module.addImport("tidal", b.createModule(.{ .root_source_file = b.path("src/root.zig"), .target = web, .optimize = .ReleaseSafe }));
+        b.step(name ++ "-web", "Build the offline " ++ name ++ " player").dependOn(&b.addInstallFile(player.getEmittedBin(), "lib/" ++ name ++ ".wasm").step);
+    }
     const check_apps = b.step("test-apps", "Run standalone application tests");
     const apps = b.step("apps", "Build all standalone applications");
     inline for (.{

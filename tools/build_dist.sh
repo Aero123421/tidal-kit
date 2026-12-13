@@ -19,10 +19,11 @@ for pair in x86_64-linux-gnu:linux-x64 aarch64-linux-gnu:linux-arm64 aarch64-mac
         *linux*) python3 tools/normalize_archive.py "dist/${pair#*:}/lib/libtidal_static.a" ;;
     esac
 done
-run_zig build wasm pixels studio-web -Doptimize=ReleaseSafe
+run_zig build wasm pixels studio-web demo-web -Doptimize=ReleaseSafe
 cp zig-out/lib/tidal.wasm zig-out/lib/pixel.wasm bindings/js/
 python3 playground/build.py
 python3 playground/studio.py
+python3 playground/demo.py
 python3 playground/session.py
 python3 tools/zig_package.py
 python3 tools/skill_package.py

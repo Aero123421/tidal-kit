@@ -1,4 +1,4 @@
-"""Shared offline startup checks for the three generated demos."""
+"""Shared offline startup checks for the generated demos."""
 from os import environ
 
 from playwright.sync_api import expect

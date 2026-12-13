@@ -46,7 +46,7 @@ jobs:
       - run: python tools/versions.py
       - run: python -m ziglang fmt --check build.zig build.zig.zon starter src examples bench tools/new.zig tools/check_emoji.zig
       - run: python -m ziglang build test test-apps --summary all
-      - run: python -m ziglang build test test-apps native apps wasm pixels studio-web -Doptimize=ReleaseSafe --summary all
+      - run: python -m ziglang build test test-apps native apps wasm pixels studio-web demo-web -Doptimize=ReleaseSafe --summary all
       - run: python tools/verify.py --build zig-out --expect-host ${{ matrix.target }}
       - run: python tests/compat.py
       - run: python tests/projects.py
@@ -100,6 +100,8 @@ jobs:
           cmp zig-out/lib/tidal.wasm bindings/js/tidal.wasm
           cmp zig-out/lib/pixel.wasm bindings/js/pixel.wasm
           python playground/studio.py --verify
+          python playground/demo.py --verify
+          node tests/demo_web.mjs
           python playground/build.py
           python playground/session.py
           git diff --exit-code -- TidalKit.html TidalSession.html
@@ -147,7 +149,7 @@ jobs:
         if: matrix.target == 'linux-x64' && github.event_name == 'workflow_dispatch'
         run: |
           sh tools/build_dist.sh
-          git diff --exit-code -- bindings/js/*.wasm TidalKit.html TidalSession.html TidalStudio.html
+          git diff --exit-code -- bindings/js/*.wasm TidalDemo.html TidalKit.html TidalSession.html TidalStudio.html
           python tests/link_clients.py --all-targets
           python tests/static_clients.py
           python tests/link_clients.py --run
@@ -249,6 +251,7 @@ jobs:
           python playground/check.py
           python playground/session_check.py
           python playground/studio_check.py
+          python playground/demo_check.py
           python playground/tour_check.py
   javascript:
     strategy:

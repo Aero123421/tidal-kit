@@ -28,11 +28,12 @@
 
 - [Rust and Go](docs/INSTALL-NATIVE.md) gain the native application loop, layout and widgets, a test screen and optional static linking on the three supported POSIX targets. The Go module path now ends in `/bindings/go/v2`.
 - Check local prerequisites with `python3 tools/doctor.py`, create standalone Rust or Go path dependencies with `tools/new.py --library`, or use the [Zig 0.17.1 adapter](bindings/zig17/README.md) with a matching static SDK. Generated Rust and Go dependencies select their static libraries automatically. The adapter includes a picker, a multiline editor, a virtual list and a test screen.
-- The native interface adds 50 functions for 101 grid and pixel exports. The 51-function Wasm surface and ABI version 1 are unchanged. React and Solid now require `tidal-kit@^2.0.0`. See [migration](docs/MIGRATION.md) for the optional Zig callbacks `tickIntervalMs` and `onTick`.
+- The native interface adds 55 functions for a total of 106 grid and pixel exports. The 51-function Wasm surface and ABI version 1 are unchanged. React and Solid now require `tidal-kit@^2.0.0`. See [migration](docs/MIGRATION.md) for the optional Zig callbacks `tickIntervalMs` and `onTick`.
 - Removed the standalone Monitor and Momus demos and dedicated fixtures. Reusable metrics and text APIs remain available.
 
 ### Verify and distribute
 
+- Open [TidalDemo.html](TidalDemo.html) from disk to try the same Zig scenes and export the current frame as SVG. Resize the grid down to 36 × 12 cells or insert text in Type with a mobile keyboard.
 - The [offline browser demos](playground/README.md) switch between English and Japanese. The Node session viewer can cap [image preview size](docs/SESSION-PERFORMANCE.md) on slow connections.
 - Added an English [implementation skill](docs/AI.md), runnable guides, relocated SDK checks, cross-language PTY tests, static and shared consumer checks and [reproducible measurements](docs/COMPARISON.md).
 - The local release process builds an unsigned SDK ZIP with checksums, a Zig source archive, an installable skill, npm tarballs and Python wheels. It also builds [standalone Rust and Go packages](docs/INSTALL-NATIVE.md#choose-a-package) for each static target. Publication is separate.

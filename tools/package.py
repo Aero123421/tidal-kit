@@ -30,7 +30,7 @@ PLATFORMS = {
 def collect():
     names = set(map(Path, ("README.md", "README.en.md", "README.ja.md", "CHANGELOG.md", "SECURITY.md",
         "CONTRIBUTING.md", "CONTRIBUTING.ja.md", "LICENSE", "NOTICE", "build.zig", "build.zig.zon", "demo.sh",
-        "demo.ps1", ".gitignore", ".gitattributes", "TidalKit.html", "TidalStudio.html", "TidalSession.html")))
+        "demo.ps1", ".gitignore", ".gitattributes", "TidalDemo.html", "TidalKit.html", "TidalStudio.html", "TidalSession.html")))
     for tree in ("src", "examples", "bench", "include", "docs", "bindings", "tests",
                  "starter", "tools", "playground", ".github", "reports", "skills"):
         for root, dirs, files in os.walk(tree):
@@ -113,7 +113,8 @@ def main():
     versions.check()
     subprocess.run([sys.executable, "playground/build.py"], check=True)
     subprocess.run([sys.executable, "playground/session.py"], check=True)
-    subprocess.run([sys.executable, "playground/studio.py", "--verify"], check=True)
+    for player in ("studio", "demo"):
+        subprocess.run([sys.executable, f"playground/{player}.py", "--verify"], check=True)
     for name in ("tidal.wasm", "pixel.wasm"):
         if Path("bindings/js", name).read_bytes() != Path("zig-out/lib", name).read_bytes():
             raise ValueError(f"Outdated {name}. Rebuild with sh tools/build_dist.sh")

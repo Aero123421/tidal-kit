@@ -33,7 +33,7 @@ The Zig source examples and tests run offline. Rust and Go can use a [standalone
 | Sample waves, rotate a knot or inspect Unicode | [Horizon, Orbit and Type](GRAPHICS.md#horizon) | [Terminal demo](../examples/demo.zig) |
 | Inspect a patch | [Unified and side-by-side diff](DIFF.md) | [Changes](../examples/changes.zig) |
 | Review a coding session with screenshots | [Node.js event stream and notes](AGENT-UI.md) | [Local viewer](../TidalSession.html) · [Session example](../examples/session.mjs) |
-| Draw an animated panel | [Cells and pixels in Zig](GRAPHICS.md) · [JS and Wasm](../bindings/js/README.md) · [Native pixel API](../include/tidal_pixels.h) | [Gallery](../TidalKit.html) · [Studio](../TidalStudio.html) |
+| Draw an animated panel | [Cells and pixels in Zig](GRAPHICS.md) · [JS and Wasm](../bindings/js/README.md) · [Native pixel API](../include/tidal_pixels.h) | [Terminal demo](../TidalDemo.html) · [Gallery](../TidalKit.html) · [Studio](../TidalStudio.html) |
 | Reproduce a bug without a terminal | [Manual time, raw input and snapshots](TEST-SCREEN.md) | [Tour generator](../examples/tour.zig) · [Cross-language tests](../tests/review_parity.py) |
 
 ## Ship and maintain

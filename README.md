@@ -11,6 +11,8 @@ A terminal UI framework written in Zig. Build and test interactive tools in **Zi
 
 **Click the water in the running demo.** The diamond follows one wave at the column you pick. The curve below shows its height twelve seconds into the past and future. [Horizon](examples/demo.zig) draws the water with Braille dots and the sun with block characters.
 
+Try it offline in a browser. Open [TidalDemo.html](TidalDemo.html) on GitHub, choose **Download raw file**, then open the saved file. It runs [the same Zig demo](examples/demo_web.zig) with no install. Change the terminal size or save a frame as SVG.
+
 Run it from a checkout with [Zig 0.14.1](https://ziglang.org/download/) in a truecolor terminal at least 36 columns wide and 12 rows tall. The Zig core has no third-party dependencies.
 
 ```sh

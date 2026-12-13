@@ -28,7 +28,7 @@ def verify_files():
             raise ValueError("Checksum mismatch: " + name)
         seen.add(name)
     required = {"LICENSE", "NOTICE", "bindings/js/tidal.wasm", "bindings/js/pixel.wasm",
-                "TidalKit.html", "TidalSession.html", "TidalStudio.html", "src/fonts/LICENSE-Inter.txt",
+                "TidalDemo.html", "TidalKit.html", "TidalSession.html", "TidalStudio.html", "src/fonts/LICENSE-Inter.txt",
                 "skills/tidal-kit/SKILL.md", "dist/skills/tidal-kit.zip",
                 "bindings/go/go.mod", "bindings/rust/Cargo.toml", "tools/new.py", "tools/versions.py"}
     for target in POSIX_TARGETS:

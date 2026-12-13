@@ -1,4 +1,4 @@
-// Shared by the three offline pages. Keep the choice local to this document.
+// Shared by the offline pages. Keep the choice local to this document.
 const language = (() => {
   const button = document.querySelector("#language");
   const translations = [];

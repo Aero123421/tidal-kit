@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-SCRIPT_DIGEST' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Tidal Kit · zig build demo</title>
+<meta name="license" content="MIT">
+<meta name="generator" content="Tidal Kit KIT_VERSION">
+<style>
+:root{color-scheme:dark;--fg:#e9edf8;--dim:#a7aec4;--line:#2c3144;--a:#68e0df;--b:#b192ff;--c:#ff886f;--mono:ui-monospace,Menlo,Consolas,"DejaVu Sans Mono",monospace}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;min-height:100svh;background:#080a11;color:var(--fg);font:15px/1.6 system-ui,sans-serif;display:grid;place-items:center}
+main{width:min(1000px,calc(100vw - 48px),max(760px,calc(166.66svh - 355px)));margin:auto;padding:24px 0}
+header,section,footer,nav,.row{display:flex;align-items:center;gap:12px}
+header,footer,section{justify-content:space-between}
+header{margin:0 0 15px}
+button,select,input{font:inherit;border:1px solid var(--line);color:inherit;border-radius:6px;background:#101421;min-height:38px;padding:6px 12px;font-size:13px}
+button,select,a{touch-action:manipulation;cursor:pointer;white-space:nowrap}
+button{display:inline-flex;align-items:center;justify-content:center;gap:8px;line-height:1.4}
+button:hover,select:hover{background:#1a2031;border-color:#51596f}
+button:active{background:#252f47}
+button:focus-visible,input:focus-visible,select:focus-visible,a:focus-visible,canvas:focus-visible{outline:2px solid var(--a);outline-offset:3px}
+button:disabled{opacity:.5;cursor:default}
+svg{width:17px;height:17px;stroke:currentColor;stroke-width:1.7;fill:none;stroke-linecap:round;stroke-linejoin:round}
+#language,#copy,select{background:none;border-color:transparent;font:13px var(--mono);padding-inline:5px}
+#copy{font-size:15px;gap:12px}
+#copy em{color:var(--a);font:700 17px var(--mono)}
+#copy svg{width:15px;color:var(--dim)}
+#language{color:var(--dim);min-width:38px}
+#copy:hover,#language:hover,select:hover{color:var(--a)}
+select{color:#bcc6db;max-width:162px}
+option{background:#101421}
+nav{gap:6px}
+#view{position:relative;background:#101322;box-shadow:0 0 0 1px #2c3144,0 16px 70px #0506085e;isolation:isolate}
+canvas{display:block;width:100%;touch-action:none;cursor:crosshair;user-select:none}
+#scenes{display:flex;position:absolute;left:50%;transform:translateX(-50%)}
+#scenes button{flex:1 1 0;background:none;border:0;border-radius:0;min-height:0;margin:0;padding:0}
+#scenes button:focus-visible{outline-offset:-1px}
+#closed{position:absolute;inset:0;display:grid;place-items:center;background:#090b14bd}
+#restart{font-weight:600;background:var(--a);color:#0b1220;padding:12px 25px}
+section{margin:18px 0 0;font-size:14px;gap:14px}
+#how{margin:0;min-width:0}
+#how b{margin-right:12px;color:var(--a);font:600 14px var(--mono)}
+#how span{color:#d7dceb}
+#tools{margin-left:auto;flex-shrink:0;gap:8px}
+#play{min-width:99px}
+#play svg{color:var(--a)}
+#colors span{display:block;box-shadow:inset 0 0 0 1px #ffffff08;width:40px;height:12px;background:linear-gradient(90deg,var(--a) 30%,transparent 30% 35%,var(--b) 35% 65%,transparent 65% 70%,var(--c) 70%)}
+#compose{margin:12px 0 0;gap:8px}
+#typed{flex:1;min-width:0;font:16px var(--mono)}
+#typed::placeholder{color:var(--dim)}
+footer{color:var(--dim);font-size:12px;gap:6px;margin-top:20px}
+footer a{display:inline-flex;align-items:center;gap:5px;color:inherit;font:12px var(--mono);white-space:nowrap;text-decoration:none}
+footer svg{width:13px;height:13px}
+footer a:hover{color:var(--a)}
+[hidden]{display:none!important}
+output{color:var(--a);font-size:13px}
+details{margin-top:8px;color:var(--dim);font:12px/1.6 var(--mono)}
+summary{cursor:pointer;width:fit-content}
+pre{white-space:pre-wrap;overflow-wrap:anywhere}
+.sr{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+@media(max-width:840px){body{align-items:start}main{margin:min(7svh,52px) auto 0;width:calc(100vw - 32px);padding:16px 0}section{align-items:flex-start;flex-direction:column;gap:12px}#tools{margin-left:0;flex-wrap:wrap;max-width:100%}#how b{font-size:13px}footer{align-items:flex-start;flex-wrap:wrap}#help{flex-basis:100%}}
+@media(max-width:500px){main{width:calc(100vw - 24px)}header{gap:2px;margin-bottom:10px}#copy{font-size:13px;gap:6px}#copy svg{display:none}nav{gap:0}select,#language{font-size:12px}select{width:135px}#how b{display:block;margin-bottom:4px}#tools{gap:6px}#play{min-width:88px}button{min-height:42px;padding-inline:10px}#compose{flex-wrap:wrap}#typed{flex-basis:100%}footer{margin-top:15px}}
+@media(max-width:365px){#copy em{display:none}select{width:119px}#language{min-width:30px;font-size:11px;padding-inline:3px}main{width:calc(100vw - 20px)}}
+@media(max-height:530px) and (orientation:landscape){main{margin:0 auto;width:min(96vw,max(520px,calc(166.66svh - 150px)));padding-top:5px}header{margin-bottom:5px}section{margin-top:12px}}
+</style>
+<main>
+ <h1 class="sr">Tidal Kit</h1>
+ <header>
+  <button id="copy"><em aria-hidden="true">›_</em><span>zig build demo</span><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M16 5V3H3v13h2"/></svg></button>
+  <nav>
+   <select id="sizes"><option value="auto">Auto</option><option>100 × 30</option><option>80 × 24</option><option>60 × 24</option><option>48 × 18</option><option>36 × 12</option></select>
+   <button id="language">EN</button>
+  </nav>
+ </header>
+ <div id="view">
+  <canvas id="term" width="1000" height="600" tabindex="-1" aria-describedby="how help">Tidal Kit</canvas>
+  <div id="scenes" role="group"><button aria-label="Horizon"></button><button aria-label="Orbit"></button><button aria-label="Type"></button></div>
+  <div id="closed" hidden><button id="restart">再開</button></div>
+ </div>
+ <section>
+  <p id="how" aria-live="polite"><b></b><span></span></p>
+  <div class="row" id="tools">
+   <button id="play"><svg viewBox="0 0 24 24" aria-hidden="true"><path/></svg><span></span></button>
+   <button id="colors"><span></span></button>
+   <button id="save"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5"/></svg>SVG</button>
+  </div>
+ </section>
+ <div class="row" id="compose" hidden>
+   <input id="typed" type="text" autocomplete="off" autocapitalize="off" spellcheck="false">
+   <button id="add"></button><button id="erase"></button><button id="scalar"></button>
+ </div>
+ <footer><span id="help"></span><a href="https://github.com/Aero123421/tidal-kit/blob/main/examples/demo.zig" target="_blank" rel="noreferrer">demo.zig <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 19 14-14M6 5h13v13"/></svg></a></footer>
+ <output id="notice" aria-live="polite"></output>
+ <details><summary>Tidal Kit KIT_VERSION · MIT</summary><pre>ATTRIBUTIONS</pre></details>
+ <noscript>Enable JavaScript and open the downloaded HTML file in a browser that supports WebAssembly.</noscript>
+</main>
+<script type="module">/* MODULE */</script>
+</html>

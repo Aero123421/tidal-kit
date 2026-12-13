@@ -2,7 +2,7 @@
 
 ## 2.0.0 公開前候補
 
-2026 年 12 月 12 日から 13 日に Linux x86-64 上で実施しました。[公開判断の基準](V2.md) · [再現手順](../CONTRIBUTING.ja.md) · [English summary](VALIDATION.md)。以下はローカルでの実測です。別途、変更の地図を追加する前の [`4d355ac` の CI](https://github.com/Aero123421/tidal-kit/actions/runs/49096928307) では macOS arm64、Windows x64、Linux 2 環境を含む全 8 ジョブが通過しました。[最新の実行結果](https://github.com/Aero123421/tidal-kit/actions/workflows/ci.yml)も確認できます。
+2026 年 12 月 12 日から 13 日に Linux x86-64 上で実施しました。[公開判断の基準](V2.md) · [再現手順](../CONTRIBUTING.ja.md) · [English summary](VALIDATION.md)。以下はローカルでの実測です。別途、変更の地図と端末デモを追加した後、ブラウザ版の追加前の [`cac9117` の CI](https://github.com/Aero123421/tidal-kit/actions/runs/49112924977) では macOS arm64、Windows x64、Linux 2 環境を含む全 8 ジョブが通過しました。[最新の実行結果](https://github.com/Aero123421/tidal-kit/actions/workflows/ci.yml)も確認できます。
 
 | 対象 | 今回確認したこと |
 | --- | --- |
@@ -21,7 +21,7 @@
 | C と Wasm | ABI 1 のネイティブ 106、Wasm 51 シンボルと型。ANSI 183 フレームと RGB 172,800 B が一致。[Linux x64 C クライアント](../reports/c-client-linux-2.0.0.json) 3 本を実行。[4 ターゲットのリンク](../reports/c-client-links-2.0.0.json) は合計 13 本、[静的リンク](../tests/static_clients.py) は別に 3 本 |
 | プレビュー | [Linux arm64](ARM64.md) は QEMU でコア 323 件、配布アプリ 10 本、Go 43 件、Rust 1.74 の統合 34 件・端末 9 件と C を実行。Jobs の Go 7 件・Rust 5 件も両リンク方式で検査。[Windows x64](WINDOWS-QA.md) は Wine 10 で Linux と非対話出力 17 件を照合し、DLL クライアント 4 本、専用コンソール 39 件、通知 12,000 回を実行。Jobs の入力診断変更後、同アプリの 4 セッションと CLI 15 件を再検査。macOS arm64 はクロスビルドとリンクまで |
 | Node.js 20.20.2・22.24.0・24.22.3 と Python 3.12.14 | Node 各版でコア 158、React 13、Solid 8、インストール後 7、生成アプリ 1 件。型と端末試験。画像更新を要求した直後の[入力と再描画](SESSION-PERFORMANCE.md)は 3 設定で計 864 回を計測。画像送信の開始前に入力が返る場合もあります。別途、[転送途中に文字を送る試験](../tests/node_terminal.py)でも順序と端末復元を検査。Python は独立した wheel 9 件。3.9.25 と 3.15.2 でも wheel、環境診断、Rust と Go のひな形・静的依存を検査 |
-| ブラウザ | オフライン HTML 3 本を Chromium で検査。`file://` に制限があるためファイルの内容をメモリ上で読み込んだ。Kit の 3 画面・5 幅、Session の 4 幅とダウンロード、Studio のマウス・タッチ・動きの抑制・PNG を確認。日本語と英語、Wasm がない場合の表示、Coast と Projects の再生、初期画面への復帰、動きの抑制も 12 月 13 日に検査 |
+| ブラウザ | オフライン HTML 4 本を Chromium で検査。[端末デモ](../playground/demo_check.py)でタッチ、入力、サイズ変更を試し、[4 枚の SVG](../tests/demo_web.mjs) が端末版とバイト単位で一致。`file://` に制限があるためファイルの内容をメモリ上で読み込んだ。Kit の 3 画面・5 幅、Session の 4 幅とダウンロード、Studio のマウス・タッチ・動きの抑制・PNG を確認。日本語と英語、Wasm がない場合の表示、Coast と Projects の再生、初期画面への復帰、動きの抑制も 12 月 13 日に検査 |
 | 配布物の検証手順 | `tools/package.py` でビルドした ZIP を空の場所に展開。Linux x64 で `tools/verify.py --terminal` と [ホスト検査](HOST-CHECK.md) を実行し、マニフェスト、ネイティブ API、コンソール、ABI、セッションを個別に確認。[同梱ファイル](../tests/bundles.py) は 9 アーカイブ、C と JS の計測入力、Zig 版 Compose のハッシュと測定項目の欠落を検査。Node.js がない場合は通常のホスト検査で `partial`、`--require-all` で終了コード 1 を確認 |
 
 `tidal-review` の追加前に、ビルド出力を除いたソースを別のディレクトリに複製し、空の Zig キャッシュから `sh tools/build_dist.sh` を再実行しました。最初の照合ではライブラリ・ヘッダー、Wasm 2 本と HTML 3 本は一致し、実行ファイルは 56 本中 7 本が異なりました。Zig 0.14.1 で Compose を繰り返しコンパイルすると、最適化前の LLVM IR が一致していても最適化後に 2 通りの出力が生じました。公開関数の型を維持したまま、Unicode 処理のインライン展開を呼び出し側で指定しました。対象 7 本を各 5 回ビルドすると同一対象ごとにすべて一致しました。4 環境の配布物を再ビルドした結果もネイティブ 81 ファイル、Wasm 2 本、HTML 3 本が一致しました。同じ Linux ホストとツールチェーンでの結果です。

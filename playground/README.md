@@ -1,8 +1,31 @@
 # Tidal Kit Playground
 
-All three HTML files work offline. Open a file directly in a modern browser. Japanese browsers start in Japanese and all others start in English. Use the language button in the header, or open **Help** with **?** in Studio. The choice lasts until you reload. Studio’s canvas labels and Session’s two original PNGs stay as drawn. The help, controls and sample conversation switch in place.
+All four HTML files work offline. Open a file directly in a modern browser. Japanese browsers start in Japanese and all others start in English. Use the language button in the header, or open **Help** with **?** in Studio. The choice lasts until you reload. Studio’s canvas labels and Session’s two original PNGs stay as drawn. The help, controls and sample conversation switch in place.
 
-ブラウザの言語が日本語の場合は日本語、それ以外は英語で開きます。上部の言語ボタンで切り替えられます。Studio では「操作」または **?** で言語ボタンを表示します。設定は再読み込み時に戻ります。`language.js` を変更した場合は 3 つの HTML を再生成してください。
+ブラウザの言語が日本語の場合は日本語、それ以外は英語で開きます。上部の言語ボタンで切り替えられます。Studio では「操作」または **?** で言語ボタンを表示します。設定は再読み込み時に戻ります。`language.js` を変更した場合は 4 つの HTML を再生成してください。
+
+## Terminal demo
+
+Download [TidalDemo.html](../TidalDemo.html) and open it in a browser with WebAssembly. Select a scene with the tabs or press **Tab** inside the terminal. **Shift + Tab** returns to the page controls. The size selector changes the actual cell grid. **SVG** saves the visible frame with the same writer as `zig build demo -- --svg`.
+
+- **Horizon** lets you drag a wave probe. The preview starts at two seconds, the time used in the README.
+- **Orbit** lets you turn the knot by dragging or pressing **WASD**. Press **R** to reset its orientation.
+- **Type** accepts typing, pastes and text from the input below the grid. Use that input for an IME or a phone keyboard. The line holds up to 512 UTF-8 bytes.
+
+The [Zig bridge](../examples/demo_web.zig) is private to the page. The [browser host](demo.js) draws the grid and sends input to the real example. No terminal emulator or image protocol is required. Test the terminal version separately for font metrics, color support and input behavior.
+
+Build with Zig 0.14.1. The first check compares four SVG frames with the [native reference captures](../tests/showcase.py). The second needs Playwright and Chromium.
+
+```sh
+zig build demo-web
+python3 playground/demo.py
+node tests/demo_web.mjs
+python3 playground/demo_check.py
+```
+
+[端末デモ](../TidalDemo.html)を保存して開くと、Zig をインストールせずに 3 画面を試せます。端末の大きさを選び、波や結び目をドラッグしてみてください。Type の画面下にある入力欄では日本語を変換して挿入できます。SVG ボタンで現在の画面を保存できます。
+
+## Widget gallery
 
 `python playground/build.py` で `bindings/js/index.js` とその隣の `tidal.wasm` を埋め込み、プロジェクト直下に `TidalKit.html` を作ります。HTML 単体で動作します。WebAssembly と Intl.Segmenter に対応するブラウザで開いてください。
 
@@ -10,7 +33,7 @@ All three HTML files work offline. Open a file directly in a modern browser. Jap
 
 任意の動作確認には Python と Playwright が必要です。`python playground/check.py` を実行してください。ブラウザの実行ファイルは環境変数 CHROMIUM で指定できます。
 
-3 本の確認スクリプトは既定で `file://` から読み込みます。ローカルファイルのナビゲーションが無効なテスト環境では `TIDAL_IN_MEMORY=1` を設定すると生成済み HTML の中身をそのまま読み込みます。オフラインで描画と操作を試せますが、ファイルを開く操作は検査しません。
+各プレーヤーの確認スクリプトは既定で `file://` から読み込みます。ローカルファイルのナビゲーションが無効なテスト環境では `TIDAL_IN_MEMORY=1` を設定すると生成済み HTML の中身をそのまま読み込みます。オフラインで描画と操作を試せますが、ファイルを開く操作は検査しません。
 
 ## Tidal Studio
 

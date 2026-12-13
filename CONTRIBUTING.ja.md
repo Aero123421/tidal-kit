@@ -17,7 +17,7 @@ python3 tools/versions.py
 zig fmt --check build.zig build.zig.zon starter src examples bench tools/new.zig tools/check_emoji.zig
 zig build test test-apps --summary all
 zig build test test-apps -Doptimize=ReleaseSafe --summary all
-zig build native native-static apps wasm pixels studio-web -Doptimize=ReleaseSafe  # Linux / macOS
+zig build native native-static apps wasm pixels studio-web demo-web -Doptimize=ReleaseSafe  # Linux / macOS
 zig build docs
 (cd starter && zig build test install)
 ```
@@ -29,6 +29,7 @@ zig build docs
 ```sh
 cp zig-out/lib/tidal.wasm zig-out/lib/pixel.wasm bindings/js/
 python3 playground/studio.py
+python3 playground/demo.py
 sh tests/pixel_smoke.sh
 python3 playground/build.py
 python3 playground/session.py

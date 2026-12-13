@@ -270,13 +270,21 @@ pub const Demo = struct {
         }
     }
 };
-pub fn main() !void {
-    var buf: [512]u8 = undefined;
-    var paste: [512]u8 = undefined;
-    var demo = Demo{ .editor = w.Editor.init(&buf), .paste = .{ .storage = &paste } };
+
+/// The terminal and offline preview start with the same editable line.
+/// The caller owns both buffers for the lifetime of the demo.
+pub fn sample(buf: *[512]u8, paste: *[512]u8) Demo {
+    var demo = Demo{ .editor = w.Editor.init(buf), .paste = .{ .storage = paste } };
     const before = "cafe\u{301}  ";
     _ = demo.editor.insert(before ++ "海辺  Tide");
     demo.editor.cursor = before.len;
+    return demo;
+}
+
+pub fn main() !void {
+    var buf: [512]u8 = undefined;
+    var paste: [512]u8 = undefined;
+    var demo = sample(&buf, &paste);
     const allocator = std.heap.page_allocator;
     var args = try std.process.argsWithAllocator(allocator);
     defer args.deinit();

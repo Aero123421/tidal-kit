@@ -11,6 +11,8 @@ Zig製のターミナルUI（TUI）フレームワークです。**Zig・Rust・
 
 **デモを起動したら、水面をクリックしてみてください。** 白いひし形がその列の波の高さを示し、下のグラフで前後12秒の変化を追えます。[Horizon](examples/demo.zig) の水面は点字、夕日はブロック文字で描いています。
 
+**Zig を入れずに試す**　GitHub の [TidalDemo.html](TidalDemo.html) で **Download raw file** を選び、保存したファイルをブラウザで開いてください。端末版と[同じ Zig コード](examples/demo_web.zig)がオフラインで動きます。画面サイズを変えたり、好きな瞬間を SVG で保存したりできます。
+
 [Zig 0.14.1](https://ziglang.org/download/) と36列×12行以上のフルカラー対応端末を用意し、クローンしたリポジトリで実行します。Zigのコアに外部ライブラリは不要です。
 
 ```sh
