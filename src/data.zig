@@ -12,6 +12,13 @@ const Theme = widgets.Theme;
 const Text = []const u8;
 const Selection = widgets.Selection;
 pub const Column = widgets.Column;
+pub const LineIndex = @import("line_index.zig");
+pub const Marks = @import("marks.zig");
+
+test {
+    _ = LineIndex;
+    _ = Marks;
+}
 
 pub fn area(c: Canvas) Rect {
     return .{ .x = c.ox, .y = c.oy, .w = c.w, .h = c.h };
