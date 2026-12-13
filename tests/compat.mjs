@@ -39,6 +39,8 @@ methods(ui, "box button column grid modal progress row runApp spacer stack text 
 assert.ok(ui.defaultTheme);
 assert.deepEqual(ui.Attr, { bold: 1, dim: 2, italic: 4, underline: 8, reverse: 16, strike: 32 });
 methods(ui.Tidal, "create");
+methods(ui.Tidal.prototype, "textArea dataGrid");
+methods(ui.TextArea.prototype, "destroy handle insert draw cancelPointer");
 methods(ui.Tidal.prototype, "destroy measure resize clear fill text panel line progress drawRGB draw inspect batch setMode invalidate render snapshot");
 methods(ui.Focus.prototype, "focus next dispatch invalidate");
 methods(CaptureStore.prototype, "reserve info status expire loadPNG remove clear");

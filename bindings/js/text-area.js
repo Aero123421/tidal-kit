@@ -1,0 +1,152 @@
+// A Wasm editor lives on its creating screen. The screen's scratch buffer
+// may be relocated on any call, so retain neither pointers nor borrowed views.
+const areaToken = Symbol("TextArea");
+const areaEncoder = new TextEncoder();
+const areaDecoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+const areaEffects = ["ignored", "moved", "edited", "rejected"];
+const areaLimit = 1 << 20;
+const unpaired = /[\ud800-\udfff]/u;
+
+function areaInput(owner, text, limit) {
+  if (typeof text !== "string") throw new TypeError("Expected TextArea text");
+  if (text.length > limit || unpaired.test(text)) return;
+  const size = Math.min(limit, text.length * 3);
+  const ptr = owner.scratch(Math.ceil(size / 4));
+  const bytes = new Uint8Array(owner.wasm.memory.buffer, ptr, size);
+  const { read, written } = areaEncoder.encodeInto(text, bytes);
+  if (read === text.length) return [ptr, written];
+}
+
+function areaWords(owner, values) {
+  const ptr = owner.scratch(values.length);
+  const view = new DataView(owner.wasm.memory.buffer, ptr, values.length * 4);
+  for (let i = 0; i < values.length; i++) view.setUint32(4 * i, values[i], true);
+  return ptr;
+}
+
+export function createTextArea(owner, options) {
+  return new TextArea(areaToken, owner, options);
+}
+
+export class TextArea {
+  #owner;
+  #ptr;
+  #limit;
+  #revision;
+  #cursor = Symbol();
+
+  constructor(token, owner, { value = "", maxBytes = 65536 } = {}) {
+    if (token !== areaToken) throw new TypeError("Use ui.textArea({ value })");
+    if (!Number.isInteger(maxBytes) || maxBytes < 1 || maxBytes > areaLimit)
+      throw new RangeError("maxBytes must be an integer in 1..1048576");
+    if (!["create", "destroy", "set", "insert", "text", "state", "event", "paste", "draw"]
+      .every(op => typeof owner.wasm["tidal_textarea_" + op] === "function"))
+      throw new Error("TextArea requires a matching tidal.wasm");
+    const data = areaInput(owner, value, maxBytes);
+    this.#ptr = data && owner.wasm.tidal_textarea_create(...data, maxBytes) >>> 0;
+    if (!this.#ptr) throw new RangeError("Could not create TextArea. Check text, byte limit and memory.");
+    this.#owner = owner;
+    this.#limit = maxBytes;
+    owner.owned.add(this.#release);
+  }
+
+  #release = () => {
+    const owner = this.#owner;
+    if (!owner) return;
+    owner.ui._editorCursor(this.#cursor);
+    owner.owned.delete(this.#release);
+    owner.wasm.tidal_textarea_destroy(this.#ptr);
+    this.#ptr = 0;
+    this.#owner = undefined;
+  };
+
+  destroy() { this.#release(); }
+
+  #open() {
+    if (!this.#owner) throw new Error("TextArea is closed");
+    return this.#owner;
+  }
+
+  get state() {
+    const { wasm, scratch } = this.#open();
+    const ptr = scratch(5);
+    if (!wasm.tidal_textarea_state(this.#ptr, ptr)) throw new Error("Cannot read TextArea state");
+    const view = new DataView(wasm.memory.buffer, ptr, 20);
+    return { row: view.getUint32(0, true), column: view.getUint32(4, true), lineCount: view.getUint32(8, true),
+      selectionStart: view.getUint32(12, true), selectionEnd: view.getUint32(16, true) };
+  }
+
+  get value() {
+    const { wasm, scratch } = this.#open();
+    const n = wasm.tidal_textarea_text(this.#ptr, 0, 0) >>> 0;
+    if (n > this.#limit) throw new Error("Invalid TextArea length");
+    if (!n) return "";
+    const ptr = scratch(Math.ceil(n / 4));
+    if (wasm.tidal_textarea_text(this.#ptr, ptr, n) !== n) throw new Error("Cannot read TextArea value");
+    return areaDecoder.decode(new Uint8Array(wasm.memory.buffer, ptr, n));
+  }
+  set value(text) { this.#change("tidal_textarea_set", text); }
+  insert(text) { this.#change("tidal_textarea_insert", text); }
+
+  #change(op, text) {
+    const owner = this.#open();
+    const data = areaInput(owner, text, this.#limit);
+    if (!data || !owner.wasm[op](this.#ptr, ...data))
+      throw new RangeError("TextArea rejected text. Check Unicode, control characters and byte limit.");
+  }
+
+  // Cancel the native gesture without extending the selection to a guessed
+  // release cell. This does not dispatch a focus change to the application.
+  cancelPointer() {
+    if (this.#owner) this.#event([3, 0, 0, 0, 0, 0]);
+  }
+
+  #event(words) {
+    const owner = this.#open();
+    return owner.wasm.tidal_textarea_event(this.#ptr, areaWords(owner, words));
+  }
+
+  handle(event) {
+    const input = { ...event };
+    const owner = this.#open();
+    let result;
+    if (input.type === "paste") {
+      const data = input.truncated ? undefined : areaInput(owner, input.text, this.#limit);
+      result = owner.wasm.tidal_textarea_paste(this.#ptr, ...(data ?? [0, 0]), Number(!data));
+    } else {
+      if (input.type === "mouse" && (input.cancelled || this.#revision !== owner.revision())) {
+        this.cancelPointer();
+        return "ignored";
+      }
+      if (input.type === "key" && input.code === "char") {
+        const s = input.text;
+        if (typeof s !== "string" || unpaired.test(s) || s.length !== (s.codePointAt(0) > 65535 ? 2 : 1))
+          return "rejected";
+      }
+      result = this.#event(owner.eventWords(input));
+    }
+    if (!areaEffects[result]) throw new RangeError("Invalid TextArea event");
+    return areaEffects[result];
+  }
+
+  draw(area, options = {}) {
+    const owner = this.#open();
+    const { focused = true, theme } = options;
+    if (typeof focused !== "boolean") throw new TypeError("Expected boolean focused");
+    const colors = owner.theme(theme);
+    const r = owner.bounds(area, options);
+    this.#open();
+    if (this.#revision !== undefined && this.#revision !== owner.revision()) this.cancelPointer();
+    const ptr = areaWords(owner, [r.x, r.y, r.width, r.height,
+      colors.bg, colors.fg, colors.muted, colors.edge, colors.accent, colors.surface]);
+    owner.ui._editorCursor(this.#cursor);
+    if (!owner.wasm.tidal_textarea_draw(this.#ptr, owner.ctx, ptr, Number(focused), ptr + 16))
+      throw new Error("Cannot draw TextArea");
+    this.#revision = owner.revision();
+    // The native editor already scrolled the caret into view. Track its
+    // actual cell so JS can retire the anchor on blur, removal or repaint.
+    const cursor = focused && owner.ui.textCursor;
+    if (cursor && cursor.x >= r.x && cursor.x < r.x + r.width && cursor.y >= r.y && cursor.y < r.y + r.height)
+      owner.ui._editorCursor(this.#cursor, cursor.x, cursor.y);
+  }
+}

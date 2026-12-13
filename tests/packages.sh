@@ -25,7 +25,7 @@ printf '%s\n' '{"private":true,"type":"module"}' > package.json
 npm install --no-audit --no-fund --ignore-scripts ./*.tgz react@19.2.3 solid-js@1.9.20 @types/react@19.2.8 typescript@5.9.3 @types/node@22.20.8
 # Load just the documented static browser files, without process or network access.
 mkdir browser
-files='index.js input.js batch.js data-grid.js tidal.wasm pixels.js pixel.wasm'
+files='index.js input.js batch.js data-grid.js text-area.js tidal.wasm pixels.js pixel.wasm'
 for guide in README.md README.ja.md; do
   grep -Fxq "$files" "node_modules/tidal-kit/$guide"
 done
@@ -37,6 +37,12 @@ globalThis.fetch = url => ({ ok: true, arrayBuffer: () => readFile(url) });
 const { Tidal } = await import("./browser/index.js");
 const { PixelSurface } = await import("./browser/pixels.js");
 const screen = await Tidal.create(4, 2);
+const note = screen.textArea({ value: "海" });
+if (note.handle({ type: "paste", text: "\r次", truncated: false }) !== "edited")
+  throw Error("Browser editor paste failed");
+note.draw(screen);
+if (note.value !== "海\n次" || !screen.snapshot().includes("次")) throw Error("Browser editor lost text");
+note.destroy();
 const surface = await PixelSurface.create(2, 2);
 surface.clear(0x55aaff);
 surface.drawTo(screen);
@@ -56,6 +62,7 @@ node path.mjs
 cat > rgb.mts <<'TS'
 import { FilterIndex, Split, Tidal, type MatchRange, type ImageMetrics, type RGBPlacement, type SplitOptions } from "tidal-kit";
 import type { DataGrid, DataGridEffect, DataGridFrame, DataGridState } from "tidal-kit";
+import type { TextArea, TextAreaEffect, TextAreaState } from "tidal-kit";
 import { PixelSurface } from "tidal-kit/pixels";
 const ui = await Tidal.create(1, 1);
 const target: ImageMetrics | null = ui.region().measureImage();
@@ -70,6 +77,16 @@ const pixels = await PixelSurface.create(2, 2);
 pixels.writeRGB(bytes).drawTo(ui, placement).destroy();
 if (ui.render().length !== 0) throw Error("Pixel and RGB draws differ");
 ui.resize(41, 10);
+const draft: TextArea = ui.textArea({ value: "a海", maxBytes: 256 });
+const effect: TextAreaEffect = draft.handle({ type: "key", code: "left", text: "",
+  shift: true, ctrl: false, alt: false });
+const mark: TextAreaState = draft.state;
+if (effect !== "moved" || mark.selectionStart !== 1 || mark.selectionEnd !== 4)
+  throw Error("Unexpected editor selection");
+draft.insert("界");
+draft.draw(ui.region({ x: 2, y: 1 }));
+if (draft.value !== "a界" || ui.textCursor?.x !== 5) throw Error("Unexpected editor caret");
+draft.destroy();
 const split = new Split();
 const pane: SplitOptions = { initialPercent: 40, minFirst: 8, minSecond: 12, narrow: "second" };
 split.layout(ui, pane).divider.clear(0x51e3c2);

@@ -265,6 +265,41 @@ returns zero on a miss. For a menu with padding, check its painted rectangle
 too. `Hit` ignores capture and leaves focus unchanged. Continue routing
 events through `Handle` for activation and drags.
 
+## Edit a multiline draft
+
+Create a [TextArea](textarea.go) with `draft, err := tidal.NewTextArea("", 64<<10)`.
+Check the error and defer `draft.Close()`. In `Draw`, call
+`draft.Draw(s, area, focused, tidal.DefaultTheme())` and return its error.
+The focused editor places the terminal’s hidden cursor at the painted caret
+for input methods. Forward events to `draft.Handle(e)`, including the whole
+sequence from `PasteBegin` through `PasteEnd`.
+
+If your host already has a paste as bytes, deliver it once with `Paste`.
+Skip the event sequence for that payload.
+
+```go
+func pasteDraft(draft *tidal.TextArea, data []byte, truncated bool) error {
+    kind, err := draft.Paste(data, truncated)
+    if err != nil { return err }
+    if kind == tidal.EditRejected {
+        return fmt.Errorf("paste rejected, draft unchanged")
+    }
+    return nil
+}
+```
+
+Pass `truncated=true` if the host dropped any bytes. Truncated, invalid or
+oversized input leaves the text and selection intact. A complete empty paste
+returns `EditIgnored`. A successful replacement returns `EditEdited`, keeps
+CRLF and converts bare CR to LF. Ctrl+Z undoes the whole replacement and
+Ctrl+Y redoes it. For literal text, `Insert` rejects bare CR.
+
+In `Field`, `Picker` queries and `TextArea`, hold Ctrl or Alt with Left or
+Right to move by word. Add Shift to select. With Backspace or Delete the
+same modifiers delete to a word boundary. For example, Ctrl+Backspace at
+the end of `東京　大阪` removes `大阪` if the terminal reports Ctrl.
+An ordinary Backspace removes only `阪`.
+
 ## Filter a changing list
 
 Use [Field](field.go) for a single editable line and [FilterIndex](filter.go)

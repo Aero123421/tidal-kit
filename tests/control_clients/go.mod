@@ -1,4 +1,4 @@
-module example.invalid/grid
+module example.invalid/controls
 
 go 1.20
 

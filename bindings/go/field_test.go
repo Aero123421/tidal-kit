@@ -84,6 +84,39 @@ func TestFieldAtomicRejection(t *testing.T) {
 	}
 }
 
+func TestFieldWordKeys(t *testing.T) {
+	f := testField(t, "東京　大阪", 15)
+	var p Parser
+	feed := func(wire string, want FieldKind) {
+		t.Helper()
+		count := 0
+		for _, b := range []byte(wire) {
+			p.Feed([]byte{b}, func(e Event) {
+				fieldEvent(t, f, e, want)
+				count++
+			})
+		}
+		if count != 1 {
+			t.Fatalf("decoded %d events for %q", count, wire)
+		}
+	}
+	feed("!", FieldRejected)
+	feed("\x1b[1;6D", FieldMoved) // Ctrl+Shift+Left selects 大阪.
+	if s, err := f.State(); err != nil || s != (FieldState{9, 9, 15, true}) {
+		t.Fatal(s, err)
+	}
+	feed("\r", FieldRejected)
+	feed("\x1b[3;3~", FieldEdited) // Alt+Delete removes the selection.
+	feed("\r", FieldSubmitted)
+	if got, err := f.Text(); err != nil || got != "東京　" {
+		t.Fatal(got, err)
+	}
+	feed("\x1b[127;5u", FieldEdited) // CSI-u Ctrl+Backspace skips the space.
+	if got, err := f.Text(); err != nil || got != "" {
+		t.Fatal(got, err)
+	}
+}
+
 func TestFieldPasteAndFocus(t *testing.T) {
 	f := testField(t, "x", 5)
 	s := surface(t)

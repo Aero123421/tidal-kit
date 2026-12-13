@@ -1,0 +1,219 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { Focus, TextArea, Tidal, button, column, modal, themes, view } from "tidal-kit";
+import { TestScreen } from "tidal-kit/testing";
+
+const key = (code, mods) => ({ type: "key", code, ...mods });
+const ctrl = text => key("char", { text, ctrl: true });
+const mouse = (x, y, kind = "press", button = "left") => ({ type: "mouse", kind, button, x, y });
+const paste = (text, truncated = false) => ({ type: "paste", text, truncated });
+async function screen(t, width = 32, height = 8) {
+  const ui = await Tidal.create(width, height);
+  t.after(() => ui.destroy());
+  return ui;
+}
+
+test("multiline state uses terminal columns and UTF-8 selection offsets, edits preserve history", async t => {
+  const ui = await screen(t);
+  const area = ui.textArea({ value: "ab\n海e\u0301" });
+  assert.ok(area instanceof TextArea);
+  assert.deepEqual(area.state, { row: 1, column: 3, lineCount: 2, selectionStart: 9, selectionEnd: 9 });
+  assert.equal(area.handle(key("left", { shift: true })), "moved");
+  assert.deepEqual(area.state, { row: 1, column: 2, lineCount: 2, selectionStart: 6, selectionEnd: 9 });
+  area.insert("🌊");
+  assert.equal(area.value, "ab\n海🌊");
+  assert.equal(area.handle(ctrl("z")), "edited");
+  assert.equal(area.value, "ab\n海e\u0301");
+  assert.equal(area.state.selectionStart, 6);
+  assert.equal(area.handle(ctrl("y")), "edited");
+  assert.equal(area.handle(ctrl("a")), "moved");
+  assert.equal(area.handle(ctrl("x")), "edited");
+  assert.equal(area.value, "");
+  assert.equal(area.handle(ctrl("v")), "edited");
+  assert.equal(area.value, "ab\n海🌊");
+  area.value = "a\r\nb";
+  assert.equal(area.handle(ctrl("z")), "ignored");
+  assert.equal(area.handle(ctrl("v")), "ignored");
+  assert.equal(area.handle(key("enter")), "edited");
+  assert.equal(area.handle(key("tab")), "edited");
+  assert.equal(area.value, "a\r\nb\r\n\t");
+  assert.equal(area.state.lineCount, 3);
+});
+
+test("pastes are atomic, CR is normalized only on paste and rejected edits leave selection intact", async t => {
+  const ui = await screen(t), area = ui.textArea({ value: "abc海", maxBytes: 9 });
+  area.handle(key("left", { shift: true }));
+  const before = area.state;
+  for (const bad of ["\r", "\0", "\x1b", "\udfff", "x\ud800", "水水水水"]) {
+    assert.throws(() => { area.value = bad; }, RangeError);
+    assert.throws(() => area.insert(bad), RangeError);
+    assert.deepEqual(area.state, before);
+  }
+  for (const event of [
+    paste("too long"), paste("水水水水"), paste("ok", true), paste("ab\x1b"), paste("🪷\ud800"),
+    key("char", { text: "A\ud800" }), key("char", { text: "\ud800" }), key("char", { text: "ab" }),
+  ]) {
+    assert.equal(area.handle(event), "rejected");
+    assert.equal(area.value, "abc海");
+    assert.deepEqual(area.state, before);
+  }
+  assert.equal(area.handle(paste("")), "ignored");
+  area.insert("");
+  assert.deepEqual(area.state, before);
+  assert.equal(area.handle(paste("a\rb\r\nc")), "edited");
+  assert.equal(area.value, "abca\nb\r\nc");
+  assert.equal(area.handle(ctrl("z")), "edited");
+  assert.equal(area.value, "abc海");
+  assert.deepEqual(area.state, before);
+});
+
+test("draw clips nested regions, anchors the caret and uses only the last valid absolute hit map", async t => {
+  const ui = await screen(t), area = ui.textArea({ value: "abc\ndef" });
+  const pane = ui.region({ x: 3, y: 1, width: 12 }).region({ x: 1, y: 1, height: 3 });
+  const opts = { x: 1, y: 1, theme: themes.highContrastLight };
+  ui.fill(0, 0, ui.width, ui.height, ".");
+  assert.equal(area.handle(mouse(5, 3)), "ignored");
+  area.draw(pane, opts);
+  assert.equal(ui.cellAt(4, 3).text, ".");
+  assert.equal(ui.cellAt(5, 3).text, "a");
+  assert.equal(ui.cellAt(5, 3).fg, opts.theme.fg);
+  assert.equal(ui.cellAt(16, 3).text, ".");
+  assert.equal(ui.cellAt(5, 5).text, ".");
+  assert.deepEqual(ui.textCursor, { x: 8, y: 4 });
+  ui.render();
+  area.draw(pane, opts);
+  assert.equal(ui.render().length, 0);
+  assert.equal(area.handle(mouse(4, 3)), "ignored");
+  assert.equal(area.handle(mouse(6, 3)), "moved");
+  assert.equal(area.handle(mouse(7, 4, "move")), "moved");
+  const range = { row: 1, column: 2, lineCount: 2, selectionStart: 1, selectionEnd: 6 };
+  assert.deepEqual(area.state, range);
+  area.handle({ ...mouse(0, 0, "release"), cancelled: true });
+  assert.equal(area.handle(mouse(8, 4, "move")), "ignored");
+  assert.deepEqual(area.state, range);
+  area.draw(pane, { ...opts, focused: false });
+  assert.equal(ui.textCursor, null);
+  area.handle(mouse(6, 3));
+  ui.resize(35, 8);
+  assert.equal(area.handle(mouse(7, 4)), "ignored");
+  area.draw(pane, opts);
+  assert.equal(area.handle(mouse(7, 4, "move")), "ignored");
+  area.draw(pane, { width: 0 });
+  assert.equal(area.handle(mouse(5, 3)), "ignored");
+  assert.equal(ui.textCursor, null);
+});
+
+test("TestScreen and Focus route multiline effects, capture beyond bounds and cancel on focus changes", async t => {
+  let area;
+  const focus = new Focus();
+  const app = await TestScreen.create({
+    width: 15, height: 4,
+    draw(ui) {
+      area ??= ui.textArea({ maxBytes: 12 });
+      ui.draw(column({}, view(area, { id: "draft", height: 3 }), button("Save", { id: "save" })), { focus });
+    },
+    onEvent(event) { focus.dispatch(event); },
+  });
+  t.after(() => app.close());
+  await app.render();
+  app.paste("ab\r海");
+  app.press("enter");
+  app.press("c");
+  assert.deepEqual((await app.render()).rows.slice(0, 3).map(s => s.trim()), ["ab", "海", "c"]);
+  assert.deepEqual(app.textCursor, { x: 1, y: 2 });
+  app.dispatch(mouse(0, 0));
+  await app.render();
+  assert.equal(focus.capturedId, "draft");
+  app.dispatch(mouse(10, 3, "release"));
+  assert.equal(focus.id, "draft");
+  assert.equal(focus.capturedId, undefined);
+  assert.equal(area.state.selectionEnd, 8);
+  app.paste("bad", true);
+  assert.equal(area.value, "ab\n海\nc");
+  app.dispatch(mouse(0, 0));
+  app.press("tab");
+  assert.equal(focus.id, "save");
+  assert.equal(focus.capturedId, undefined);
+  app.dispatch(mouse(6, 1, "move"));
+  assert.equal(area.state.selectionEnd, 0);
+  await app.render();
+  assert.equal(app.textCursor, null);
+  app.press("tab", { shift: true });
+  app.dispatch({ type: "focus", focused: false });
+  await app.render();
+  assert.equal(app.textCursor, null);
+  app.dispatch({ type: "focus", focused: true });
+  await app.render();
+  assert.deepEqual(app.textCursor, { x: 0, y: 0 });
+  await app.close();
+  assert.throws(() => area.value, /closed/);
+});
+
+test("modal Escape collapses an editor selection, then dismisses without trapping focus", async t => {
+  const ui = await screen(t), focus = new Focus(), area = ui.textArea({ value: "draft" });
+  ui.draw(view(area, { id: "note" }), { focus });
+  assert.equal(focus.dispatch(key("escape")), false);
+  let dismissed = 0;
+  ui.draw(modal({ id: "dialog", onDismiss() { dismissed++; } }, view(area, { id: "body" })), { focus });
+  focus.dispatch(ctrl("a"));
+  assert.equal(focus.dispatch(key("escape")), true);
+  assert.equal(dismissed, 0);
+  assert.equal(area.state.selectionEnd, area.state.selectionStart);
+  focus.dispatch(key("escape"));
+  assert.equal(dismissed, 1);
+});
+
+test("editor storage survives large reallocations and closes exactly once with the screen", async t => {
+  const instantiate = WebAssembly.instantiate;
+  let releases = 0, memory;
+  t.mock.method(WebAssembly, "instantiate", async (...args) => {
+    const { exports: api } = await instantiate(...args);
+    memory = api.memory;
+    return { exports: { ...api, tidal_textarea_destroy(ptr) {
+      releases++;
+      api.tidal_textarea_destroy(ptr);
+    } } };
+  });
+  const ui = await screen(t);
+  const limit = 1 << 20, value = "🙂".repeat(limit / 4);
+  const a = ui.textArea({ value, maxBytes: limit }), b = ui.textArea();
+  memory.grow(1);
+  assert.equal(a.value, value);
+  assert.throws(() => a.insert("x"), RangeError);
+  a.handle(ctrl("a"));
+  assert.equal(a.handle(paste("small")), "edited");
+  memory.grow(1);
+  assert.equal(a.value, "small");
+  a.draw(ui);
+  a.destroy();
+  a.destroy();
+  assert.equal(ui.textCursor, null);
+  assert.equal(releases, 1);
+  ui.destroy();
+  b.destroy();
+  assert.equal(releases, 2);
+  assert.throws(() => b.handle(key("up")), /closed/);
+  assert.throws(() => b.state, /closed/);
+  assert.throws(() => b.draw(ui), /closed/);
+});
+
+test("invalid options, closed or foreign screens and partial older binaries are rejected safely", async t => {
+  const ui = await screen(t), other = await screen(t);
+  assert.throws(() => new TextArea(), /ui.textArea/);
+  for (const maxBytes of [0, -1, 1.5, 1048577]) assert.throws(() => ui.textArea({ maxBytes }), RangeError);
+  assert.throws(() => ui.textArea({ value: "\ud800" }), RangeError);
+  assert.throws(() => ui.textArea({ value: "海", maxBytes: 2 }), RangeError);
+  const area = ui.textArea();
+  assert.throws(() => area.draw(other.region()), /original screen/);
+  assert.throws(() => area.handle(key("unknown")), RangeError);
+  assert.throws(() => area.draw(ui, { get x() { area.destroy(); return 0; } }), /closed/);
+  assert.throws(() => ui.textArea({ get value() { ui.destroy(); return ""; } }), /closed/);
+  const instantiate = WebAssembly.instantiate;
+  t.mock.method(WebAssembly, "instantiate", async (...args) => {
+    const { exports: api } = await instantiate(...args);
+    return { exports: { ...api, tidal_textarea_paste: undefined } };
+  });
+  const old = await screen(t);
+  assert.throws(() => old.textArea(), /matching/);
+  assert.equal(old.measure("海"), 2);
+});

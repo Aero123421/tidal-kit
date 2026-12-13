@@ -389,6 +389,18 @@ pub enum EditResult {
     Rejected,
 }
 
+impl EditResult {
+    fn decode(value: u32) -> Result<Self> {
+        match value {
+            0 => Ok(Self::Ignored),
+            1 => Ok(Self::Moved),
+            2 => Ok(Self::Edited),
+            3 => Ok(Self::Rejected),
+            _ => Err(Error::TextArea),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TextAreaState {
     /// Zero-based logical line.
@@ -461,6 +473,34 @@ impl TextArea {
         }
     }
 
+    /// Paste clipboard bytes as a single undoable edit, replacing any selection.
+    /// Bare CR becomes LF. CRLF pairs are preserved. Pass `truncated = true`
+    /// if the clipboard read stopped early, even if the prefix is valid UTF-8.
+    /// Truncated, invalid or oversized pastes return [EditResult::Rejected]
+    /// without changing the text or selection. An empty, complete paste is ignored.
+    /// This cancels any pending paste stream or drag. For terminal paste events,
+    /// forward the full sequence to [Self::handle] instead.
+    ///
+    /// ```
+    /// use tidal_kit::{EditResult, TextArea};
+    /// let mut draft = TextArea::new("", 64)?;
+    /// assert_eq!(draft.paste(b"a\rb\r\n", false)?, EditResult::Edited);
+    /// assert_eq!(draft.paste(b"partial", true)?, EditResult::Rejected);
+    /// assert_eq!(draft.text()?, "a\nb\r\n");
+    /// # Ok::<(), tidal_kit::Error>(())
+    /// ```
+    pub fn paste(&mut self, text: impl AsRef<[u8]>, truncated: bool) -> Result<EditResult> {
+        let bytes = text.as_ref();
+        // One byte beyond the largest document forces native rejection, even
+        // when the caller's byte count would overflow u32.
+        let len = bytes.len().min(super::MAX_TEXT_BYTES + 1) as u32;
+        // SAFETY: the editor is exclusively borrowed. The native call reads
+        // at most the borrowed slice length and retains no pointer.
+        EditResult::decode(unsafe {
+            ffi::tidal_textarea_paste(self.handle.as_ptr(), bytes.as_ptr(), len, truncated.into())
+        })
+    }
+
     /// Copy the document, excluding any paste in progress.
     pub fn text(&self) -> Result<String> {
         let editor = self.handle.as_ptr();
@@ -504,13 +544,7 @@ impl TextArea {
         };
         let raw = words.map(u32::to_le);
         // SAFETY: six aligned words, read only during this call.
-        match unsafe { ffi::tidal_textarea_event(self.handle.as_ptr(), raw.as_ptr()) } {
-            0 => Ok(EditResult::Ignored),
-            1 => Ok(EditResult::Moved),
-            2 => Ok(EditResult::Edited),
-            3 => Ok(EditResult::Rejected),
-            _ => Err(Error::TextArea),
-        }
+        EditResult::decode(unsafe { ffi::tidal_textarea_event(self.handle.as_ptr(), raw.as_ptr()) })
     }
 
     /// Update the mouse hit area and paint. Losing focus cancels a pending paste.

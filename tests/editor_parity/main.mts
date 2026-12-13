@@ -1,0 +1,44 @@
+// Run the same client as JavaScript and after strict TypeScript compilation.
+import { Tidal } from "tidal-kit";
+
+export async function run(wasm = new Uint8Array()) {
+  const screen = await Tidal.create(16, 5, wasm);
+  const editor = screen.textArea({ value: "a海\r\n東京　大阪", maxBytes: 64 });
+  // Match widgets.Theme.selected. The historical JS surface color differs.
+  const box = { x: 2, y: 1, width: 12, height: 3, theme: { surface: 0x24223d } };
+  function frame() {
+    editor.draw(screen, box);
+    const s = editor.state;
+    const cursor = screen.textCursor;
+    if (!cursor) throw new Error("Missing text cursor");
+    const state = [s.row, s.column, s.lineCount, s.selectionStart, s.selectionEnd, cursor.x, cursor.y];
+    const frame = [state.join(","), editor.value, screen.snapshot(), screen.render().slice()];
+    if (screen.render().length) throw new Error("Unchanged frame produced output");
+    return frame;
+  }
+
+  editor.handle({ type: "key", code: "left", text: "", ctrl: true, shift: true, alt: false });
+  if (editor.handle({ type: "paste", text: "bad", truncated: true }) !== "rejected")
+    throw new Error("Truncated paste accepted");
+  const result = frame();
+  if (editor.handle({ type: "paste", text: "🚢\re\u0301\t42\r\nFin", truncated: false }) !== "edited")
+    throw new Error("Complete paste failed");
+  result.push(...frame());
+  for (const shift of [false, true]) {
+    editor.handle({ type: "key", code: "char", text: "z", ctrl: true, shift, alt: false });
+    result.push(...frame());
+  }
+
+  editor.value = "abc\nabcdefghij";
+  box.width = 5;
+  box.height = 2;
+  const mouse = { x: 2, y: 1, ctrl: false, shift: false, alt: false };
+  editor.draw(screen, box);
+  editor.handle({ ...mouse, type: "mouse", kind: "press", button: "left" });
+  editor.draw(screen, box);
+  editor.handle({ ...mouse, type: "mouse", kind: "release", button: "left" });
+  editor.insert("Y");
+  result.push(...frame());
+  screen.destroy();
+  return result;
+}

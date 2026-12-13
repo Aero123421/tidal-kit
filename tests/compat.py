@@ -38,7 +38,7 @@ def main():
     names = re.findall(r"^API\((tidal_\w+),", baseline, re.M)
     extra = re.findall(r"^NATIVE_API\((tidal_\w+),", baseline, re.M)
     checked = set(names + extra)
-    if len(names) < 87 or len(extra) < 74 or len(names + extra) != len(checked):
+    if len(names) < 96 or len(checked) < 162 or len(names + extra) != len(checked):
         raise ValueError("Invalid ABI 1 baseline")
     if checked != declared:
         raise ValueError(f"Unverified declarations: {sorted(declared - checked)}, "

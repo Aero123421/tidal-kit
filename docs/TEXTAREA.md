@@ -27,9 +27,14 @@ For a pipeline, try `zig-out/bin/compose | wc -c`. The editor stays on the [cont
 | Rust | `TextArea::new("", 65536)?`, dropped with the model | [Compose](../bindings/rust/examples/compose.rs) · [State and events](RUST-COMPONENTS.md#edit-multiline-text) |
 | Go | `editor, err := ui.NewTextArea("", 65536)`, then defer `editor.Close()` after checking the error | [Compose](../bindings/go/cmd/compose/main.go) · [State and events](GO-COMPONENTS.md#edit-multiline-text) |
 | Python | `with TextArea("", max_bytes=65536) as editor:` | [Python guide](../bindings/python/README.md) · [Examples and tests](../bindings/python/test_tidal.py) |
+| JavaScript and TypeScript | `const editor = ui.textArea({ maxBytes: 65536 })` on a live screen | [Submit a note](../bindings/js/README.md#edit-a-multiline-note) · [Typed client](../tests/editor_parity/main.mts) |
 | C | `tidal_textarea_create(NULL, 0, 65536)`, check for NULL, destroy once | [Native ABI](../include/tidal.h) · [Caller test](../tests/compat.c) |
 
 Route shortcuts such as Submit before forwarding normal key events. Route all paste events to the same owner. A completed paste is one edit. A lost focus, an unfocused draw or an intervening key cancels partial input. When a control is removed mid-paste, cancel it explicitly in Zig or keep it unfocused for a draw. Typed forms handle this routing with `V.textArea(.body)`. In a form, Tab and Shift+Tab move focus. When used directly, Tab inserts a tab.
+
+If the host already buffers an entire paste, submit the bytes in a single call. Zig uses `pasteBytes(bytes, truncated)`, Rust uses `paste(bytes, truncated)`, Go uses `Paste(data, truncated)` and C uses `tidal_textarea_paste`. Python and JavaScript receive a complete paste event. Set the truncation flag if the host lost any bytes. The editor rejects that paste, preserves the selection and ends the drag. Feed each paste once, through either the stream or the complete event.
+
+JavaScript and TypeScript editors share their creating screen's Wasm memory. Call `editor.destroy()` to release an editor early. Destroying the screen closes any remaining editors. The selection offsets count UTF-8 bytes. To slice the value in JavaScript, use a `TextEncoder` and take the byte range before decoding it.
 
 Draw into the available area on every frame. Request a redraw for a move or edit. On rejection, show a brief message and keep the draft. Enter inserts a line break.
 
@@ -62,6 +67,8 @@ test "multiline paste and undo preserve the draft" {
 To generate the full app, run `zig build new -- notes --template compose` from an SDK root. Run `zig build test` in `notes`. [Test screens](TEST-SCREEN.md) also drive Rust and Go app callbacks, time, input decoding and resize without an interactive terminal.
 
 For long documents, the [typing benchmark](TYPING.md) measures input through the running Zig, Rust and Go examples on Linux.
+
+The [seven-language comparison](../tests/editor_parity.py) uses the same selection color in every client. It checks the draft, byte ranges, cursor, visible cells, ANSI output and empty repeat frames after a rejected paste, a multiline replacement, undo, redo and a click in a five-column pane.
 
 ## Storage and input rules
 

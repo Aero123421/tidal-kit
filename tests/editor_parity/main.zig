@@ -1,0 +1,45 @@
+const std = @import("std");
+const t = @import("tidal");
+
+fn frame(area: *t.TextArea, renderer: *t.Renderer, rect: t.Rect) !void {
+    area.draw(renderer.canvas().view(rect), true, .{});
+    const s = area.state();
+    const caret = renderer.grid.text_cursor orelse return error.MissingCaret;
+    const out = std.io.getStdOut().writer();
+    try out.print("{d},{d},{d},{d},{d},{d},{d}\x00{s}\x00", .{
+        s.row, s.column, s.line_count, s.selection.start, s.selection.end, caret.x, caret.y, area.text(),
+    });
+    try t.snapshot.write(&renderer.grid, out);
+    try out.writeByte(0);
+    _ = try renderer.present(out);
+    try out.writeByte(0);
+    if ((try renderer.present(out)).bytes != 0) return error.UnexpectedRedraw;
+}
+
+pub fn main() !void {
+    const allocator = std.heap.page_allocator;
+    var renderer = try t.Renderer.init(allocator, 16, 5);
+    defer renderer.deinit();
+    var area = try t.TextArea.init(allocator, "a海\r\n東京　大阪", 64);
+    defer area.deinit();
+
+    const full = t.Rect{ .x = 2, .y = 1, .w = 12, .h = 3 };
+    _ = try area.handle(.{ .key = .{ .code = .left, .mods = .{ .ctrl = true, .shift = true } } });
+    if (try area.pasteBytes("bad", true) != .rejected) return error.ExpectedRejection;
+    try frame(&area, &renderer, full);
+    if (try area.pasteBytes("🚢\re\u{301}\t42\r\nFin", false) != .edited) return error.ExpectedPaste;
+    try frame(&area, &renderer, full);
+    for ([_]bool{ false, true }) |redo| {
+        _ = try area.handle(.{ .key = .{ .code = .char, .cp = 'z', .mods = .{ .ctrl = true, .shift = redo } } });
+        try frame(&area, &renderer, full);
+    }
+
+    const narrow = t.Rect{ .x = 2, .y = 1, .w = 5, .h = 2 };
+    try area.set("abc\nabcdefghij");
+    for ([_]t.input.MouseKind{ .press, .release }) |kind| {
+        area.draw(renderer.canvas().view(narrow), true, .{});
+        _ = try area.handle(.{ .mouse = .{ .x = 2, .y = 1, .button = .left, .kind = kind } });
+    }
+    try area.insert("Y");
+    try frame(&area, &renderer, narrow);
+}

@@ -1,0 +1,68 @@
+package main
+
+import (
+	"fmt"
+
+	ui "github.com/Aero123421/tidal-kit/bindings/go/v2"
+)
+
+func check(err error) {
+	if err != nil {
+		panic(err)
+	}
+}
+
+func must[T any](value T, err error) T {
+	check(err)
+	return value
+}
+
+func main() {
+	screen := must(ui.New(16, 5))
+	defer screen.Close()
+	editor := must(ui.NewTextArea("a海\r\n東京　大阪", 64))
+	defer editor.Close()
+	area := ui.Rect{X: 2, Y: 1, Width: 12, Height: 3}
+	draw := func() { check(editor.Draw(screen, area, true, ui.DefaultTheme())) }
+	frame := func() {
+		draw()
+		s := must(editor.State())
+		x, y, ok, err := screen.TextCursor()
+		check(err)
+		if !ok {
+			panic("missing text cursor")
+		}
+		text := must(editor.Text())
+		grid := must(screen.Snapshot())
+		ansi := must(screen.Render())
+		if len(must(screen.Render())) != 0 {
+			panic("unchanged frame produced output")
+		}
+		_, err = fmt.Printf("%d,%d,%d,%d,%d,%d,%d\x00%s\x00%s\x00%s\x00",
+			s.Row, s.Column, s.LineCount, s.SelectionStart, s.SelectionEnd, x, y, text, grid, ansi)
+		check(err)
+	}
+
+	must(editor.Handle(ui.Event{Kind: ui.Key, Code: ui.Left, Mods: ui.Ctrl | ui.Shift}))
+	if must(editor.Paste([]byte("bad"), true)) != ui.EditRejected {
+		panic("truncated paste accepted")
+	}
+	frame()
+	if must(editor.Paste([]byte("🚢\re\u0301\t42\r\nFin"), false)) != ui.EditEdited {
+		panic("complete paste failed")
+	}
+	frame()
+	must(editor.Handle(ui.Event{Kind: ui.Key, Rune: 'z', Mods: ui.Ctrl}))
+	frame()
+	must(editor.Handle(ui.Event{Kind: ui.Key, Rune: 'z', Mods: ui.Ctrl | ui.Shift}))
+	frame()
+
+	check(editor.Set("abc\nabcdefghij"))
+	area = ui.Rect{X: 2, Y: 1, Width: 5, Height: 2}
+	draw()
+	must(editor.Handle(ui.Event{Kind: ui.Mouse, Button: ui.MouseLeft, Action: ui.Press, X: 2, Y: 1}))
+	draw()
+	must(editor.Handle(ui.Event{Kind: ui.Mouse, Button: ui.MouseLeft, Action: ui.Release, X: 2, Y: 1}))
+	check(editor.Insert("Y"))
+	frame()
+}

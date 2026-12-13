@@ -170,3 +170,17 @@ test "focused editor anchors the terminal cursor and blur cancels pending paste"
     try testing.expectEqual(t.TextArea.Result.rejected, try draft.update(.{ .kind = c.TIDAL_PASTE_END }));
     try testing.expectEqual(5, try draft.textLen());
 }
+
+test "whole pastes preserve CRLF and undo in one step even after a rejected paste" {
+    const area = try t.TextArea.init("a", 16);
+    defer area.deinit();
+    try testing.expect(try area.pasteBytes("discard", true) == .rejected);
+    try testing.expect(try area.pasteBytes("\r\n海\r", false) == .edited);
+    try testing.expect(try area.pasteBytes("", false) == .ignored);
+    try testing.expect(try area.pasteBytes("\xff", false) == .rejected);
+    try testing.expect(try area.pasteBytes("0123456789abcdef!", false) == .rejected);
+    var buf: [16]u8 = undefined;
+    try testing.expectEqualStrings("a\r\n海\n", try area.text(&buf));
+    try testing.expect(try area.undo());
+    try testing.expectEqualStrings("a", try area.text(&buf));
+}

@@ -1,0 +1,75 @@
+use std::io::{self, Write};
+use tidal_kit::{
+    Button, EditResult, Event, Key, Modifiers, MouseKind, Rect, TextArea, Theme, Tidal,
+};
+
+type Result = std::result::Result<(), Box<dyn std::error::Error>>;
+
+fn frame(out: &mut impl Write, ui: &mut Tidal, draft: &mut TextArea, area: Rect) -> Result {
+    draft.draw(ui, area, true, Theme::default())?;
+    let s = draft.state()?;
+    let (x, y) = ui.text_cursor().expect("focused editor has a caret");
+    write!(
+        out,
+        "{},{},{},{},{},{x},{y}\0{}\0{}\0",
+        s.row,
+        s.column,
+        s.line_count,
+        s.selection.start,
+        s.selection.end,
+        draft.text()?,
+        ui.snapshot()?
+    )?;
+    out.write_all(ui.render()?)?;
+    out.write_all(&[0])?;
+    assert!(ui.render()?.is_empty());
+    Ok(())
+}
+
+fn main() -> Result {
+    let mut out = io::stdout().lock();
+    let mut ui = Tidal::new(16, 5)?;
+    let mut draft = TextArea::new("a海\r\n東京　大阪", 64)?;
+    let area = Rect::new(2, 1, 12, 3);
+    let ctrl = |key, shift| Event::Key {
+        key,
+        mods: Modifiers {
+            ctrl: true,
+            shift,
+            ..Default::default()
+        },
+    };
+
+    draft.handle(ctrl(Key::Left, true))?;
+    assert_eq!(draft.paste("bad", true)?, EditResult::Rejected);
+    frame(&mut out, &mut ui, &mut draft, area)?;
+
+    assert_eq!(
+        draft.paste("🚢\re\u{301}\t42\r\nFin", false)?,
+        EditResult::Edited
+    );
+    frame(&mut out, &mut ui, &mut draft, area)?;
+
+    for shift in [false, true] {
+        assert_eq!(
+            draft.handle(ctrl(Key::Character('z'), shift))?,
+            EditResult::Edited
+        );
+        frame(&mut out, &mut ui, &mut draft, area)?;
+    }
+
+    draft.set("abc\nabcdefghij")?;
+    let area = Rect::new(2, 1, 5, 2);
+    for kind in [MouseKind::Press, MouseKind::Release] {
+        draft.draw(&mut ui, area, true, Theme::default())?;
+        draft.handle(Event::Mouse {
+            button: Button::Left,
+            kind,
+            x: 2,
+            y: 1,
+            mods: Default::default(),
+        })?;
+    }
+    draft.insert("Y")?;
+    frame(&mut out, &mut ui, &mut draft, area)
+}

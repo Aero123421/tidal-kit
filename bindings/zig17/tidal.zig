@@ -406,7 +406,18 @@ pub const TextArea = struct {
     /// Send every event in order. Bracketed paste commits at the end only.
     /// A rejection is recoverable. Invalid events and native failures are errors.
     pub fn update(self: TextArea, event: Event) !Result {
-        return switch (c.tidal_textarea_event(self.handle, &event.words())) {
+        return editResult(c.tidal_textarea_event(self.handle, &event.words()));
+    }
+
+    /// Use instead of individual paste events for a fully buffered payload.
+    /// Truncated input rejects the whole edit without reading the bytes.
+    pub fn pasteBytes(self: TextArea, bytes: []const u8, truncated: bool) !Result {
+        const discard = truncated or bytes.len > self.max_bytes;
+        return editResult(c.tidal_textarea_paste(self.handle, bytes.ptr, if (discard) 0 else @intCast(bytes.len), @intFromBool(discard)));
+    }
+
+    fn editResult(result: u32) !Result {
+        return switch (result) {
             c.TIDAL_EDIT_IGNORED => .ignored,
             c.TIDAL_EDIT_MOVED => .moved,
             c.TIDAL_EDIT_EDITED => .edited,

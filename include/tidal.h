@@ -321,6 +321,34 @@ uint32_t tidal_grid_paint(tidal_grid *grid, tidal_ctx *ctx, uint32_t ticket,
                           const uint32_t *alignments, uint32_t focused,
                           const tidal_theme *theme);
 
+/* Plain multiline UTF-8. max_bytes is 1..1048576. Tab, LF and CRLF are
+ * accepted. The editor owns a copy. Create and set start at the end of
+ * the value with empty history. Insert replaces the current selection.
+ * Set, insert, state and draw return 1 on success, 0 on failure. Text
+ * returns the required byte count and copies only if it fits. Both text
+ * and event return UINT32_MAX on API errors. Events use parser_step's
+ * six little-endian words. State returns five host-endian words, in order:
+ * zero-based cursor row, cell column, line count, selection start and end
+ * byte offsets (half-open). Route a whole paste to the focused editor.
+ * A lost focus or unfocused draw cancels an unfinished paste. Access
+ * each handle from one thread at a time, and destroy it once. */
+typedef struct tidal_textarea tidal_textarea;
+enum tidal_edit_event { TIDAL_EDIT_IGNORED = 0, TIDAL_EDIT_MOVED, TIDAL_EDIT_EDITED, TIDAL_EDIT_REJECTED };
+tidal_textarea *tidal_textarea_create(const uint8_t *text, uint32_t length, uint32_t max_bytes);
+void tidal_textarea_destroy(tidal_textarea *editor);
+uint32_t tidal_textarea_set(tidal_textarea *editor, const uint8_t *text, uint32_t length);
+uint32_t tidal_textarea_insert(tidal_textarea *editor, const uint8_t *text, uint32_t length);
+/* Submit one complete paste. Bare CR becomes LF. Pass truncated=1 to
+ * discard the entire input without reading text. Returns tidal_edit_event
+ * or UINT32_MAX on API errors. Do not also send the same paste as events. */
+uint32_t tidal_textarea_paste(tidal_textarea *editor, const uint8_t *text,
+                              uint32_t length, uint32_t truncated);
+uint32_t tidal_textarea_text(const tidal_textarea *editor, uint8_t *out, uint32_t capacity);
+uint32_t tidal_textarea_state(const tidal_textarea *editor, uint32_t out[5]);
+uint32_t tidal_textarea_event(tidal_textarea *editor, const uint32_t words[6]);
+uint32_t tidal_textarea_draw(tidal_textarea *editor, tidal_ctx *ctx, const tidal_rect *area,
+                             uint32_t focused, const tidal_theme *theme);
+
 #if !defined(__wasm__)
 /* Native cell components. Rectangles use absolute, zero-based cells and are
  * clipped to the surface. Structures use native uint32_t, events remain the
@@ -535,29 +563,6 @@ uint32_t tidal_field_event(tidal_field *field, const uint32_t words[6]);
 uint32_t tidal_field_draw(tidal_field *field, tidal_ctx *ctx, const tidal_rect *area,
                           const uint8_t *placeholder, uint32_t length,
                           uint32_t focused, const tidal_theme *theme);
-
-/* Plain multiline UTF-8. max_bytes is 1..1048576. Tab, LF and CRLF are
- * accepted. The editor owns a copy. Create and set start at the end of
- * the value with empty history. Insert replaces the current selection.
- * Set, insert, state and draw return 1 on success, 0 on failure. Text
- * returns the required byte count and copies only if it fits. Both text
- * and event return UINT32_MAX on API errors. Events use parser_step's
- * six little-endian words. State returns five host-endian words, in order:
- * zero-based cursor row, cell column, line count, selection start and end
- * byte offsets (half-open). Route a whole paste to the focused editor.
- * A lost focus or unfocused draw cancels an unfinished paste. Access
- * each handle from one thread at a time, and destroy it once. */
-typedef struct tidal_textarea tidal_textarea;
-enum tidal_edit_event { TIDAL_EDIT_IGNORED = 0, TIDAL_EDIT_MOVED, TIDAL_EDIT_EDITED, TIDAL_EDIT_REJECTED };
-tidal_textarea *tidal_textarea_create(const uint8_t *text, uint32_t length, uint32_t max_bytes);
-void tidal_textarea_destroy(tidal_textarea *editor);
-uint32_t tidal_textarea_set(tidal_textarea *editor, const uint8_t *text, uint32_t length);
-uint32_t tidal_textarea_insert(tidal_textarea *editor, const uint8_t *text, uint32_t length);
-uint32_t tidal_textarea_text(const tidal_textarea *editor, uint8_t *out, uint32_t capacity);
-uint32_t tidal_textarea_state(const tidal_textarea *editor, uint32_t out[5]);
-uint32_t tidal_textarea_event(tidal_textarea *editor, const uint32_t words[6]);
-uint32_t tidal_textarea_draw(tidal_textarea *editor, tidal_ctx *ctx, const tidal_rect *area,
-                             uint32_t focused, const tidal_theme *theme);
 
 /* Native extension since 2.0.0. One session owns terminal stdin/stdout.
  * Requires a TTY. Open with mouse 0 or 1. tick_ms=0 disables periodic work.

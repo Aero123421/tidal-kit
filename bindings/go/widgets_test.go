@@ -199,6 +199,29 @@ func TestPickerLargeUnicodePaste(t *testing.T) {
 	}
 }
 
+func TestPickerWordEditingRefilters(t *testing.T) {
+	p := newTestPicker(t, []string{"build docs", "build app"})
+	var parser Parser
+	parser.Feed([]byte("build app"), func(e Event) { sendEvent(t, p, e) })
+	if n, err := p.Count(); err != nil || n != 1 {
+		t.Fatal(n, err)
+	}
+	for _, e := range []Event{
+		{Kind: Key, Code: Left, Mods: Alt | Shift},
+		{Kind: Key, Code: Delete, Mods: Ctrl},
+	} {
+		if got := sendEvent(t, p, e); got.Kind != PickChanged {
+			t.Fatal(e, got)
+		}
+	}
+	if q, err := p.Query(); err != nil || q != "build " {
+		t.Fatal(q, err)
+	}
+	if n, err := p.Count(); err != nil || n != 2 {
+		t.Fatal(n, err)
+	}
+}
+
 func TestPickerEmptyAndEventEncoding(t *testing.T) {
 	s := surface(t)
 	p := newTestPicker(t, nil)

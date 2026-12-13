@@ -330,6 +330,7 @@ extern "C" {
     pub fn tidal_textarea_destroy(editor: Context);
     pub fn tidal_textarea_set(editor: Context, text: *const u8, len: u32) -> u32;
     pub fn tidal_textarea_insert(editor: Context, text: *const u8, len: u32) -> u32;
+    pub fn tidal_textarea_paste(editor: Context, text: *const u8, len: u32, truncated: u32) -> u32;
     pub fn tidal_textarea_text(editor: *const c_void, out: *mut u8, capacity: u32) -> u32;
     pub fn tidal_textarea_state(editor: *const c_void, out: *mut u32) -> u32;
     pub fn tidal_textarea_event(editor: Context, words: *const u32) -> u32;

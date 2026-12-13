@@ -103,6 +103,47 @@ node query.mjs --stderr > result.txt
 
 Enter で確定する前に `line.canSubmit` を確認します。編集が拒否された場合や貼り付けが途中で切れた場合は、カーソルを移動したり選択範囲を変更したりしても `false` のままです。編集、取り消し、やり直し、または `value` への代入に成功すると、再び確定できます。
 
+## 複数行のメモを編集する
+
+次の例を `note.mjs` に保存します。標準入力と標準エラー出力が端末につながった POSIX シェルで `node note.mjs > note.txt` を実行します。Enter で改行し、Shift+矢印で範囲を選び、Ctrl+Z で取り消し、Ctrl+Y でやり直します。Ctrl+D で端末を復元した後にメモを標準出力へ書き出します。Esc ではメモを出力せずに終了します。シェルは起動前に出力先を開くため、新しいファイル名を指定してください。
+
+```js
+import { runApp } from "tidal-kit";
+
+let draft, result;
+let rejected = false;
+await runApp({
+  terminal: "stderr", mouse: true, focus: true,
+  draw(ui, frame) {
+    draft ??= ui.textArea({ maxBytes: 65536 });
+    ui.clear();
+    const y = ui.height > 1 ? 1 : 0;
+    if (y) ui.text(0, 0, rejected ? "Input rejected · edit or Esc" : "Ctrl+D save · Esc cancel");
+    draft.draw(ui, { y, focused: frame.focused });
+  },
+  onEvent(event, { stop }) {
+    if (event.type === "key" && event.code === "escape") return stop();
+    if (event.type === "key" && event.ctrl && event.text === "d") {
+      if (!rejected) {
+        result = draft.value;
+        stop();
+      }
+      return;
+    }
+    const effect = draft.handle(event);
+    if (effect === "rejected") rejected = true;
+    if (effect === "edited") rejected = false;
+  },
+});
+if (result !== undefined) process.stdout.write(result);
+```
+
+エディターは画面ごとに一度だけ作ります。画面を破棄すると自動で解放されます。先に取り除く場合は `draft.destroy()` を呼びます。レイアウトに組み込むには `view(draft, { id: "body" })` を配置し、入力を `focus.dispatch(event)` に渡します。この場合 Tab でフォーカスが移動します。直接入力を渡す場合は Tab でタブ文字を挿入します。領域内に描画してもマウスの座標は画面左上を基準とするセル単位です。
+
+- `draft.state` の `row` と `column` は 0 起点の行と端末のセル列、`lineCount` は総行数です。選択範囲の `selectionStart` と `selectionEnd` は UTF-8 のバイト位置で、終端を含みません。日本語を含むメモは UTF-8 に変換してから切り出します。
+- `draft.value` に代入すると履歴を消し、カーソルを末尾に移します。`draft.insert(text)` は選択範囲を置き換えるか、カーソル位置に挿入します。どちらも不正な入力では例外を投げます。タブ、LF、CRLF を含むプレーンテキストを使えます。UTF-8 の上限は既定で 65,536 バイト、1～1,048,576 バイトで指定できます。
+- `handle` の戻り値は `"ignored"`、`"moved"`、`"edited"`、`"rejected"` のいずれかです。貼り付けは 1 イベントとして渡します。単独の CR は改行になります。途中で切れた貼り付け、上限超過、不正な入力では内容と選択範囲を維持します。この例では次の編集まで確定を止めます。
+
 ## 標準出力に選択結果だけを返す
 
 `terminal: "stderr"` を指定すると、キーボード入力には標準入力、描画と画面復元には標準エラー出力を使います。両方とも端末に接続してください。次の例を `pick.mjs` として保存します。UTF-8 ファイルの空行以外を一覧にし、文字を入力して絞り込みます。↑↓ で移動、Enter で確定、Esc で取り消します。
@@ -643,7 +684,7 @@ ui.batch([
 ブラウザで直接読み込むには、`node_modules/tidal-kit` の次のファイルを同じディレクトリで配信します。`Tidal` は `./index.js` から、`PixelSurface` は `./pixels.js` から読み込みます。`PixelSurface` を使わない場合は末尾の 2 ファイルを省略できます。
 
 ```text
-index.js input.js batch.js data-grid.js tidal.wasm pixels.js pixel.wasm
+index.js input.js batch.js data-grid.js text-area.js tidal.wasm pixels.js pixel.wasm
 ```
 
 ソース配布でのテストは、同梱の Wasm ファイルを使って `node --test` を実行します。自分でコアを再ビルドした場合は、生成された `zig-out/lib/tidal.wasm` を `index.js` と同じフォルダに配置してから実行します。

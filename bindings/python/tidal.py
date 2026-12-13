@@ -1734,6 +1734,8 @@ def _widget_api(lib, kind):
         bind("create", p, b, u, u)
         bind("set", u, p, b, u)
         bind("insert", u, p, b, u)
+        if kind == "textarea":
+            bind("paste", u, p, b, u, u)
         bind("text", u, p, p, u)
         bind("state", u, p, p)
     else:
@@ -2169,21 +2171,14 @@ class TextArea(_Widget):
     def handle(self, event) -> Edit:
         if not isinstance(event, PasteEvent):
             return Edit(self._dispatch(_event_words(event)))
-        self._ctx
         if type(event.data) is not bytes:
             raise TypeError("Expected pasted bytes")
-        if _flag(event.truncated) or len(event.data) > _MAX or not event.data or b"\0" in event.data:
-            # Even an aborted or empty paste ends a pending drag. Send
-            # an empty insert so it cannot replace the selection.
-            self._api.insert(self._ctx, b"", 0)
-            return Edit.REJECTED if event.data or event.truncated else Edit.IGNORED
-        # A complete paste is one atomic insert. Match native line endings
-        # without crossing the FFI once per byte for a multi-line document.
-        data = event.data
-        if b"\r" in data:
-            # Only bare CR becomes LF. Preserve CRLF and reject embedded NUL.
-            data = data.replace(b"\r\n", b"\0").replace(b"\r", b"\n").replace(b"\0", b"\r\n")
-        return Edit.EDITED if self._api.insert(self._ctx, data, len(data)) else Edit.REJECTED
+        discard = _flag(event.truncated) or len(event.data) > _MAX
+        data = b"" if discard else event.data
+        result = self._api.paste(self._ctx, data, len(data), int(discard))
+        if result == 0xFFFFFFFF:
+            raise RuntimeError("Text area paste failed")
+        return Edit(result)
 
     def draw(self, ui, x=0, y=0, width=None, height=None, *, focused=True, theme=None):
         self._draw(ui, _area(ui, x, y, width, height), theme, _flag(focused))

@@ -216,66 +216,6 @@ export fn tidal_picker_draw(handle: ?*OwnedPicker, ctx: ?*Context, area: ?*const
     return 1;
 }
 
-const TextArea = @import("textarea.zig");
-
-export fn tidal_textarea_create(raw: ?[*]const u8, len: u32, max_bytes: u32) ?*TextArea {
-    const bytes = text(raw, len) orelse return null;
-    const h = allocator.create(TextArea) catch return null;
-    h.* = TextArea.init(allocator, bytes, max_bytes) catch {
-        allocator.destroy(h);
-        return null;
-    };
-    return h;
-}
-
-export fn tidal_textarea_destroy(handle: ?*TextArea) void {
-    const h = handle orelse return;
-    h.deinit();
-    allocator.destroy(h);
-}
-
-export fn tidal_textarea_set(handle: ?*TextArea, raw: ?[*]const u8, len: u32) u32 {
-    const h = handle orelse return 0;
-    h.set(text(raw, len) orelse return 0) catch return 0;
-    return 1;
-}
-
-export fn tidal_textarea_insert(handle: ?*TextArea, raw: ?[*]const u8, len: u32) u32 {
-    const h = handle orelse return 0;
-    h.insert(text(raw, len) orelse return 0) catch return 0;
-    return 1;
-}
-
-export fn tidal_textarea_text(handle: ?*const TextArea, out: ?[*]u8, capacity: u32) u32 {
-    const h = handle orelse return failed;
-    const bytes = h.text();
-    if (capacity >= bytes.len) if (out) |ptr| {
-        @memcpy(ptr[0..bytes.len], bytes);
-    };
-    return @intCast(bytes.len);
-}
-
-export fn tidal_textarea_state(handle: ?*const TextArea, out: ?*[5]u32) u32 {
-    const h = handle orelse return 0;
-    const dest = out orelse return 0;
-    const s = h.state();
-    dest.* = .{ @intCast(s.row), @intCast(s.column), @intCast(s.line_count), @intCast(s.selection.start), @intCast(s.selection.end) };
-    return 1;
-}
-
-export fn tidal_textarea_event(handle: ?*TextArea, in: ?*const [6]u32) u32 {
-    const h = handle orelse return failed;
-    const event = eventFromWords(in) orelse return failed;
-    return @intFromEnum(h.handle(event) catch return failed);
-}
-
-export fn tidal_textarea_draw(handle: ?*TextArea, ctx: ?*Context, area: ?*const Rect, focused: u32, colors: ?*const Theme) u32 {
-    const h = handle orelse return 0;
-    if (focused > 1) return 0;
-    h.draw(canvas(ctx, area) orelse return 0, focused == 1, theme(colors));
-    return 1;
-}
-
 fn dispatch(handle: *OwnedPicker, words: [6]u32) u32 {
     var v: [6]u32 = undefined;
     for (words, 0..) |word, i| v[i] = std.mem.nativeToLittle(u32, word);

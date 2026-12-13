@@ -3,6 +3,7 @@
 package tidal
 
 import (
+	"bytes"
 	"strings"
 	"sync"
 	"testing"
@@ -123,6 +124,71 @@ func TestTextAreaPaste(t *testing.T) {
 	wantText(t, a, "")
 }
 
+func TestTextAreaCompletePaste(t *testing.T) {
+	const initial = "東京　大阪"
+	a := testEditor(t, initial, 20)
+	edit(t, a, Event{Kind: Key, Code: Left, Mods: Ctrl | Shift})
+	before, err := a.State()
+	check(t, err)
+	if before.SelectionStart != 9 || before.SelectionEnd != 15 || before.Column != 6 {
+		t.Fatalf("word selection = %+v", before)
+	}
+	for _, tc := range []struct {
+		data      []byte
+		truncated bool
+		want      EditKind
+	}{
+		{nil, false, EditIgnored},
+		{nil, true, EditRejected},
+		{[]byte("prefix"), true, EditRejected},
+		{[]byte("a\xff"), false, EditRejected},
+		{[]byte("a\r\x00"), false, EditRejected},
+		{[]byte("123456789012"), false, EditRejected}, // Fits alone, exceeds limit after replacement.
+		{bytes.Repeat([]byte("x"), MaxText+1), false, EditRejected},
+	} {
+		got, err := a.Paste(tc.data, tc.truncated)
+		if err != nil || got != tc.want {
+			t.Fatalf("paste(%d bytes, %t) = %v, %v, want %v", len(tc.data), tc.truncated, got, err, tc.want)
+		}
+		wantText(t, a, initial)
+		if s, err := a.State(); err != nil || s != before {
+			t.Fatal(s, err)
+		}
+	}
+
+	const input = "海\r\nx\r\r\n\t"
+	const after = "東京　海\r\nx\n\r\n\t"
+	data := []byte(input)
+	if k, err := a.Paste(data, false); err != nil || k != EditEdited || string(data) != input {
+		t.Fatal(k, err, data)
+	}
+	data[0] = 'x'
+	wantText(t, a, after)
+	edit(t, a, Event{Kind: Key, Rune: 'z', Mods: Ctrl})
+	wantText(t, a, initial)
+	if s, err := a.State(); err != nil || s != before {
+		t.Fatalf("undo selection = %+v, %v", s, err)
+	}
+	edit(t, a, Event{Kind: Key, Rune: 'y', Mods: Ctrl})
+	wantText(t, a, after)
+	edit(t, a, Event{Kind: Key, Code: Backspace, Mods: Alt})
+	wantText(t, a, "東京　海\r\n")
+}
+
+func TestTextAreaPasteEndsUnfinishedStream(t *testing.T) {
+	a := testEditor(t, "", 8)
+	for _, truncated := range []bool{true, false} {
+		edit(t, a, Event{Kind: PasteBegin})
+		edit(t, a, Event{Kind: PasteByte, Byte: 'X'})
+		_, err := a.Paste([]byte("海\r"), truncated)
+		check(t, err)
+		if edit(t, a, Event{Kind: PasteEnd}) != EditRejected {
+			t.Fatal("accepted the end of a displaced stream")
+		}
+	}
+	wantText(t, a, "海\n")
+}
+
 func TestTextAreaMouseAndResize(t *testing.T) {
 	a := testEditor(t, "abc\ndef", 32)
 	s := surface(t)
@@ -173,6 +239,9 @@ func TestTextAreaSharedLifetime(t *testing.T) {
 	for _, closed := range []*TextArea{a, &alias, nil, {}} {
 		check(t, closed.Close())
 		if _, err := closed.State(); err != ErrTextAreaClosed {
+			t.Fatal(err)
+		}
+		if _, err := closed.Paste(nil, false); err != ErrTextAreaClosed {
 			t.Fatal(err)
 		}
 	}

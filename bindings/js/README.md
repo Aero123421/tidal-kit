@@ -135,6 +135,47 @@ Replace the final error branch with your existing noninteractive behavior for pi
 
 Check `line.canSubmit` before accepting Enter. A rejected edit or truncated paste keeps it false across cursor movement and selection changes. A successful edit, undo, redo or assignment to `value` enables submission again.
 
+## Edit a multiline note
+
+Save this as `note.mjs`. Run `node note.mjs > note.txt` in a POSIX shell with stdin and stderr attached to a terminal. Enter starts a line, Shift+arrows selects text, Ctrl+Z undoes and Ctrl+Y redoes. Ctrl+D writes the note to stdout after the terminal is restored. Esc exits without printing a note. Shell redirection opens the file before the program runs, so use a new file.
+
+```js
+import { runApp } from "tidal-kit";
+
+let draft, result;
+let rejected = false;
+await runApp({
+  terminal: "stderr", mouse: true, focus: true,
+  draw(ui, frame) {
+    draft ??= ui.textArea({ maxBytes: 65536 });
+    ui.clear();
+    const y = ui.height > 1 ? 1 : 0;
+    if (y) ui.text(0, 0, rejected ? "Input rejected · edit or Esc" : "Ctrl+D save · Esc cancel");
+    draft.draw(ui, { y, focused: frame.focused });
+  },
+  onEvent(event, { stop }) {
+    if (event.type === "key" && event.code === "escape") return stop();
+    if (event.type === "key" && event.ctrl && event.text === "d") {
+      if (!rejected) {
+        result = draft.value;
+        stop();
+      }
+      return;
+    }
+    const effect = draft.handle(event);
+    if (effect === "rejected") rejected = true;
+    if (effect === "edited") rejected = false;
+  },
+});
+if (result !== undefined) process.stdout.write(result);
+```
+
+Create the editor once on its own screen. The screen releases it on shutdown. Call `draft.destroy()` earlier when removing an editor permanently. To put it in a focusable layout, use `view(draft, { id: "body" })` and route events through `focus.dispatch(event)`. Tab then moves focus. In direct use, Tab inserts a tab. Mouse events use absolute screen cells even when drawing in a region.
+
+- `draft.state` reports zero-based `row` and terminal-cell `column`, plus `lineCount`. The half-open `selectionStart` and `selectionEnd` are UTF-8 byte offsets. Slice encoded bytes when the note includes Unicode.
+- Setting `draft.value` resets history and puts the cursor at the end. `draft.insert(text)` replaces a selection or inserts at the cursor. Both throw on invalid input. Use plain text with tabs, LF or CRLF. The UTF-8 limit defaults to 65,536 bytes and can be set from 1 to 1,048,576.
+- `handle` returns `"ignored"`, `"moved"`, `"edited"` or `"rejected"`. Forward a paste as one event. Bare carriage returns become line breaks. Truncated, oversized or invalid pastes leave the note and selection intact. The example blocks submission until the next edit.
+
 ## Keep stdout clean for pipelines
 
 Set `terminal: "stderr"` to read keys from stdin and send frames and terminal restoration to stderr. Both must be interactive TTYs. Save this example as `pick.mjs`. It reads a UTF-8 list, skipping empty lines. Type to filter, then choose with ↑↓ and Enter. Esc cancels without printing a result.
@@ -329,7 +370,7 @@ For side-by-side review, use `tidal review --compare before.png after.png`. The 
 
 | Import | Use it for |
 | --- | --- |
-| [tidal-kit](index.d.ts) | `runApp`, `Tidal`, layouts, buttons, focus, modal dialogs and virtual rows. |
+| [tidal-kit](index.d.ts) | `runApp`, `Tidal`, layouts, focus, multiline editors, data grids and virtual rows. |
 | [tidal-kit/line-editor](line-editor.d.ts) | Single-line editing, selection, undo and explicit clipboard helpers. |
 | [tidal-kit/testing](testing.d.ts) | Headless input, resize, manual time and snapshots. |
 | [tidal-kit/session](session.d.ts) | `Transcript` and `SessionView` for structured events, search, notes and diffs. |
@@ -634,7 +675,7 @@ try {
 For direct browser imports, serve these files from `node_modules/tidal-kit` in one directory. Import `Tidal` from `./index.js` and `PixelSurface` from `./pixels.js`. A cell-only application can omit the last two files. Each `create` method fetches its Wasm file unless you supply trusted bytes or a compiled module.
 
 ```text
-index.js input.js batch.js data-grid.js tidal.wasm pixels.js pixel.wasm
+index.js input.js batch.js data-grid.js text-area.js tidal.wasm pixels.js pixel.wasm
 ```
 
 ### Limits to plan around

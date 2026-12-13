@@ -1,7 +1,8 @@
 import { codes, buttons, kinds, syncResult } from "./input.js";
 import { submitBatch } from "./batch.js";
 import { DataGrid, createDataGrid } from "./data-grid.js";
-export { DataGrid };
+import { TextArea, createTextArea } from "./text-area.js";
+export { DataGrid, TextArea };
 // The same ABIv1 drawing core is used by the Zig and native clients.
 const MAX = 1 << 20;
 const FG = 0xf2f1fc;
@@ -95,7 +96,7 @@ export class Tidal {
   #capacity = 0;
   #mode = "rgb";
   #editorCursor;
-  #grids = new Set();
+  #owned = new Set();
   #revision = 0;
 
   static async create(width, height, wasm) {
@@ -122,7 +123,7 @@ export class Tidal {
 
   destroy() {
     if (!this.#ptr) return;
-    for (const release of this.#grids) release();
+    for (const release of this.#owned) release();
     if (this.#scratch) this.#wasm.tidal_free(this.#scratch, this.#capacity);
     this.#wasm.tidal_destroy(this.#ptr);
     this.#ptr = 0;
@@ -314,19 +315,28 @@ export class Tidal {
     this.#revision++;
   }
 
-  dataGrid(options) {
+  #controlOwner(kind) {
     this.#open();
-    return createDataGrid({
-      wasm: this.#wasm, ctx: this.#ptr, owned: this.#grids, eventWords, syncResult,
+    return {
+      ui: this,
+      wasm: this.#wasm, ctx: this.#ptr, owned: this.#owned, eventWords, syncResult,
       revision: () => this.#revision,
       scratch: n => { this.#open(); return this.#words(n); },
       theme: value => palette(defaultTheme, value),
       bounds: (area, options) => {
         if (area !== this && (!(area instanceof Region) || regionScreen(area) !== this))
-          throw new TypeError("DataGrid requires its original screen or a region of it");
+          throw new TypeError(kind + " requires its original screen or a region of it");
         return cellRect(area, options);
       },
-    }, options);
+    };
+  }
+
+  dataGrid(options) {
+    return createDataGrid(this.#controlOwner("DataGrid"), options);
+  }
+
+  textArea(options) {
+    return createTextArea(this.#controlOwner("TextArea"), options);
   }
 
   region(bounds) {
@@ -1201,8 +1211,16 @@ export class Focus {
         const tentative = clicked && o.capturePointer === undefined && this.#active === current
           ? (this.#capture = { target: current }) : undefined;
         let handled = false;
-        try { handled = syncResult(current.node.painter.handle(event), "handle") === true; }
-        finally {
+        try {
+          const painter = current.node.painter;
+          // Escape collapses a multiline selection first. With no selection
+          // it belongs to the enclosing dialog or the application.
+          const editor = painter instanceof TextArea;
+          const before = editor && event.type === "key" && event.code === "escape" ? painter.state : undefined;
+          const result = syncResult(painter.handle(event), "handle");
+          handled = editor ? result !== "ignored" &&
+            (!before || before.selectionStart !== before.selectionEnd) : result === true;
+        } finally {
           if (!handled && tentative && this.#capture === tentative) this.#capture = undefined;
         }
         if (handled || this.#pending || targets !== this.#targets) return true;

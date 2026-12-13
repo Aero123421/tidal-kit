@@ -192,3 +192,58 @@ fn diverging_bars_group_hits_and_validate_selection() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn word_keys_edit_fields_pickers_and_multiline_text() -> Result<()> {
+    use tidal_kit::{EditResult, Field, FieldResult, Modifiers, TextArea};
+    for ctrl in [true, false] {
+        let word = |key, shift| Event::Key {
+            key,
+            mods: Modifiers {
+                ctrl,
+                alt: !ctrl,
+                shift,
+            },
+        };
+        let mut field = Field::new("file_42　東京", 32)?;
+        assert_eq!(field.handle(word(Key::Left, false))?, FieldResult::Moved);
+        assert_eq!(field.state()?.cursor, "file_42　".len());
+        assert_eq!(field.handle(word(Key::Right, true))?, FieldResult::Moved);
+        assert_eq!(&field.text()?[field.state()?.selection], "東京");
+        assert_eq!(
+            field.handle(word(Key::Backspace, false))?,
+            FieldResult::Edited
+        );
+        assert_eq!(field.text()?, "file_42　");
+        field.handle(key(Key::Home))?;
+        assert_eq!(field.handle(word(Key::Delete, false))?, FieldResult::Edited);
+        assert_eq!(field.text()?, "");
+
+        let mut picker = Picker::new(&["東京 大阪", "東京 京都"])?;
+        for ch in "東京 大阪".chars() {
+            picker.handle(key(Key::Character(ch)));
+        }
+        assert_eq!(picker.count(), 1);
+        assert_eq!(picker.handle(word(Key::Left, true)), PickResult::Changed);
+        assert_eq!(picker.handle(word(Key::Delete, false)), PickResult::Changed);
+        assert_eq!(picker.query(), "東京 ");
+        assert_eq!(picker.count(), 2);
+        assert_eq!(picker.handle(word(Key::Enter, false)), PickResult::Ignored);
+
+        let mut area = TextArea::new("file_42.\r\ne\u{301}海", 32)?;
+        assert_eq!(area.handle(word(Key::Left, true))?, EditResult::Moved);
+        assert_eq!(&area.text()?[area.state()?.selection], "e\u{301}海");
+        assert_eq!(area.handle(word(Key::Right, false))?, EditResult::Moved);
+        assert_eq!(
+            area.handle(word(Key::Backspace, false))?,
+            EditResult::Edited
+        );
+        assert_eq!(area.text()?, "file_42.\r\n");
+        assert_eq!(
+            area.handle(word(Key::Backspace, false))?,
+            EditResult::Edited
+        );
+        assert_eq!(area.text()?, "");
+    }
+    Ok(())
+}

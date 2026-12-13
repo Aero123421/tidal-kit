@@ -143,3 +143,52 @@ fn absolute_drag_and_monochrome_resize() -> Result<()> {
     assert_eq!(draft.state()?.selection, 0..2);
     Ok(())
 }
+
+#[test]
+fn complete_paste_replaces_selection_atomically() -> Result<()> {
+    let mut draft = TextArea::new("old", 8)?;
+    draft.handle(ctrl('a'))?;
+    let selected = draft.state()?;
+    assert_eq!(selected.selection, 0..3);
+    assert_eq!(draft.paste("", false)?, Ignored);
+    for (bytes, truncated) in [
+        (b"".as_slice(), true),
+        (b"valid", true),
+        (b"a\xff", false),
+        (b"a\x1b", false),
+        (b"123456789", false),
+    ] {
+        assert_eq!(draft.paste(bytes, truncated)?, Rejected);
+        assert_eq!(draft.text()?, "old");
+        assert_eq!(draft.state()?, selected);
+    }
+    // Replacement fits exactly after removing the selection.
+    assert_eq!(draft.paste("日\rA\r\n\r", false)?, Edited);
+    assert_eq!(draft.text()?, "日\nA\r\n\n");
+    assert_eq!(draft.paste(b"x", false)?, Rejected);
+    assert_eq!(draft.handle(ctrl('z'))?, Edited);
+    assert_eq!(draft.text()?, "old");
+    assert_eq!(draft.state()?, selected);
+    assert_eq!(draft.handle(ctrl('y'))?, Edited);
+    assert_eq!(draft.text()?, "日\nA\r\n\n");
+    Ok(())
+}
+
+#[test]
+fn complete_paste_cancels_partial_input_even_on_rejection() -> Result<()> {
+    let mut draft = TextArea::new("", MAX_TEXT_BYTES)?;
+    draft.handle(Event::PasteBegin)?;
+    draft.handle(Event::PasteByte(b'x'))?;
+    assert_eq!(
+        draft.paste(vec![b'z'; MAX_TEXT_BYTES + 1], false)?,
+        Rejected
+    );
+    assert_eq!(draft.handle(Event::PasteEnd)?, Rejected);
+    assert_eq!(draft.text()?, "");
+    draft.handle(Event::PasteBegin)?;
+    draft.handle(Event::PasteByte(b'x'))?;
+    assert_eq!(draft.paste("ok", false)?, Edited);
+    assert_eq!(draft.handle(Event::PasteEnd)?, Rejected);
+    assert_eq!(draft.text()?, "ok");
+    Ok(())
+}

@@ -79,6 +79,27 @@ fn rejected(err: anyerror) error{OutOfMemory}!Result {
     return .rejected;
 }
 
+/// Submit one completed paste. This cancels any incomplete stream or drag.
+/// Truncated or invalid input leaves the selection and history unchanged.
+pub fn pasteBytes(self: *TextArea, bytes: []const u8, truncated: bool) error{OutOfMemory}!Result {
+    self.model.cancelDrag();
+    self.cancelPaste();
+    if (truncated or bytes.len > self.paste.storage.len) return .rejected;
+    @memcpy(self.paste.storage[0..bytes.len], bytes);
+    return self.commitPaste(bytes.len);
+}
+
+fn commitPaste(self: *TextArea, len: usize) error{OutOfMemory}!Result {
+    if (len == 0) return .ignored;
+    const bytes = self.paste.storage[0..len];
+    // Some terminals translate LF to a bare CR, even during paste.
+    for (bytes, 0..) |*b, i| {
+        if (b.* == '\r' and (i + 1 == len or bytes[i + 1] != '\n')) b.* = '\n';
+    }
+    self.model.insert(bytes) catch |err| return rejected(err);
+    return .edited;
+}
+
 /// Pass paste events intact. Bytes accumulate without redrawing. Only the
 /// final event can edit the document. A host action can call cancelPaste().
 pub fn handle(self: *TextArea, event: input.Event) error{OutOfMemory}!Result {
@@ -86,15 +107,7 @@ pub fn handle(self: *TextArea, event: input.Event) error{OutOfMemory}!Result {
     switch (self.paste.feed(event)) {
         .pending => return .ignored,
         .rejected => return .rejected,
-        .complete => |bytes| {
-            if (bytes.len == 0) return .ignored;
-            // Some terminals translate LF to a bare CR, even during paste.
-            for (self.paste.storage[0..bytes.len], 0..) |*b, i| {
-                if (b.* == '\r' and (i + 1 == bytes.len or bytes[i + 1] != '\n')) b.* = '\n';
-            }
-            self.model.insert(bytes) catch |err| return rejected(err);
-            return .edited;
-        },
+        .complete => |bytes| return self.commitPaste(bytes.len),
         .other => {},
     }
     // A displaced paste must never replace a selection made since it began.
@@ -349,4 +362,36 @@ test "a backwards selection stays distinguishable under the caret through undo" 
             try t.expectEqual(attrs, g.canvas().get(cursor.x, cursor.y).style.attrs);
         }
     }
+}
+
+test "whole and streamed pastes have identical line endings, history and rejection" {
+    for ([_][]const u8{ "", "x", "\r\n", "\r", "\r\r\n\n", "海\re\u{301}", "bad\x00", "\x1b", "\xff", "x" ** 16, "x" ** 17 }) |value| {
+        var stream = try init(t.allocator, "b", 16);
+        defer stream.deinit();
+        var batch = try init(t.allocator, "b", 16);
+        defer batch.deinit();
+        stream.model.selectAll();
+        batch.model.selectAll();
+        try t.expectEqual(try sendPaste(&stream, value), try batch.pasteBytes(value, false));
+        try t.expectEqualStrings(stream.text(), batch.text());
+        try t.expectEqualDeep(stream.state(), batch.state());
+        try t.expectEqual(stream.model.undo(), batch.model.undo());
+        try t.expectEqualStrings("b", batch.text());
+        try t.expectEqualDeep(stream.state(), batch.state());
+    }
+}
+
+test "a complete paste displaces a stream, even if rejected" {
+    var a = try init(t.allocator, "abc", 16);
+    defer a.deinit();
+    a.model.selectAll();
+    _ = try a.handle(.paste_begin);
+    _ = try a.handle(.{ .paste_byte = 'x' });
+    try t.expectEqual(Result.rejected, try a.pasteBytes("bad", true));
+    try t.expectEqual(Result.rejected, try a.handle(.paste_end));
+    try t.expectEqualStrings("abc", a.model.selected());
+    try t.expect(!a.model.undo());
+    const value = a.text();
+    try t.expectEqual(Result.edited, try a.pasteBytes(value[1..], false));
+    try t.expectEqualStrings("bc", a.text());
 }

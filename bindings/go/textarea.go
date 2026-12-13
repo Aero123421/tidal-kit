@@ -148,8 +148,31 @@ const (
 	EditRejected EditKind = C.TIDAL_EDIT_REJECTED
 )
 
-// Handle routes one event. Send paste events in order to the focused editor.
-// EditRejected signals rejected input. A malformed Event returns ErrRange.
+// Paste delivers one complete paste in a single native call. It replaces
+// the selection as one undoable edit, converting bare CR to LF and keeping
+// CRLF intact. The editor neither modifies nor retains data. Calling Paste
+// ends any unfinished paste stream or pointer drag.
+//
+// Pass truncated=true if the host dropped any bytes. Truncated, invalid
+// or oversized input returns EditRejected without changing the text or
+// selection. A complete empty paste returns EditIgnored.
+func (a *TextArea) Paste(data []byte, truncated bool) (EditKind, error) {
+	st, err := a.acquire()
+	if err != nil {
+		return EditIgnored, err
+	}
+	defer st.mu.Unlock()
+	if len(data) > MaxText {
+		// Reject through the editor without narrowing an arbitrary Go length.
+		data, truncated = nil, true
+	}
+	ptr := (*C.uint8_t)(unsafe.Pointer(unsafe.SliceData(data)))
+	return editKind(C.tidal_textarea_paste(st.ptr, ptr, C.uint32_t(len(data)), flag(truncated)))
+}
+
+// Handle routes one event. Send paste events in order to the focused editor,
+// or use Paste if the host already has the full payload. EditRejected signals
+// rejected input. A malformed Event returns ErrRange.
 func (a *TextArea) Handle(e Event) (EditKind, error) {
 	raw, err := encodeEvent(e)
 	if err != nil {
@@ -160,7 +183,10 @@ func (a *TextArea) Handle(e Event) (EditKind, error) {
 		return EditIgnored, err
 	}
 	defer st.mu.Unlock()
-	n := C.tidal_textarea_event(st.ptr, &raw[0])
+	return editKind(C.tidal_textarea_event(st.ptr, &raw[0]))
+}
+
+func editKind(n C.uint32_t) (EditKind, error) {
 	if n == math.MaxUint32 {
 		return EditIgnored, ErrRange
 	}

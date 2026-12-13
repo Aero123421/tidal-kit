@@ -150,7 +150,7 @@ export interface ViewController {
   /** Drop drag state on losing capture without a matching release. */
   cancelPointer?(): void;
 }
-export type Painter = ViewController | ((ui: Tidal, bounds: ViewBounds) => void);
+export type Painter = TextArea | ViewController | ((ui: Tidal, bounds: ViewBounds) => void);
 export type Item = (index: number, selected: boolean, width: number) => Tree;
 export type Tree =
   | { kind: "text"; options: TextLayout; value: string }
@@ -261,6 +261,8 @@ export declare class Tidal {
   placePopup(bounds: Required<Bounds>, anchor: PopupAnchor, options: PopupOptions): Popup | null;
   /** Create once per table. Destroying this screen closes all of its data grids. */
   dataGrid(options: DataGridOptions): DataGrid;
+  /** Create once per multiline editor. Destroying the screen closes all of its editors. */
+  textArea(options?: TextAreaOptions): TextArea;
   clear(bg?: Color): void;
   fill(x: number, y: number, width: number, height: number, ch?: string, style?: Style): void;
   /** Draws one clipped line and returns its displayed width. */
@@ -305,6 +307,44 @@ export interface Region extends Pick<Tidal,
   "wrappedHeight" | "wrappedText" | "colorScale" | "contrastRatio" | "ink" |
   "ansiLine" | "ansiWidth" | "cellAt" | "textCursor" | "setTextCursor" | "clearTextCursor" |
   "fill" | "text" | "panel" | "progress" | "line" | "drawRGB" | "measureImage" | "draw" | "inspect"> {}
+
+export interface TextAreaOptions {
+  /** Plain Unicode with tabs, LF or CRLF. The cursor starts at the end. */
+  value?: string;
+  /** UTF-8 byte limit, 1..1,048,576. Default 65,536. */
+  maxBytes?: number;
+}
+export interface TextAreaDrawOptions extends Bounds {
+  /** Defaults to true. */
+  focused?: boolean;
+  theme?: Theme;
+}
+export interface TextAreaState {
+  /** Zero-based line and terminal cell column. */
+  row: number;
+  column: number;
+  lineCount: number;
+  /** Half-open UTF-8 byte range. These are not JavaScript string indices. */
+  selectionStart: number;
+  selectionEnd: number;
+}
+export type TextAreaEffect = "ignored" | "moved" | "edited" | "rejected";
+export declare class TextArea {
+  private constructor();
+  /** Assignment resets history, selection and the editor's private clipboard. */
+  value: string;
+  readonly state: TextAreaState;
+  /** Replace the selection or insert at the cursor. Invalid edits throw without changing the text. */
+  insert(text: string): void;
+  /** Absolute screen pointer coordinates. Pass a complete paste as one event. */
+  handle(event: InputEvent): TextAreaEffect;
+  /** Paint using bounds local to the screen or region. Also accepts view() bounds. */
+  draw(area: Tidal | Region, options?: TextAreaDrawOptions): void;
+  /** End a drag without changing the selection. */
+  cancelPointer(): void;
+  /** Safe to call more than once. The owning screen releases remaining editors. */
+  destroy(): void;
+}
 
 export interface DataGridOptions {
   /** Logical rows, 0..4,294,967,295. The host owns the records. */

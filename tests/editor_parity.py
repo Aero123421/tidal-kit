@@ -1,0 +1,64 @@
+"""Compare document contents, mouse placement, cursor and output in seven bindings.
+
+Use --prefix zig-out or --prefix dist/linux-x64. As for grid_parity.py, pass
+--static to link native archives and TSC to override the TypeScript compiler.
+"""
+from pathlib import Path
+import sys
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(ROOT / "tests"), str(ROOT / "bindings/python")]
+from control_clients import compare
+from tidal import Attr, Edit, KeyEvent, MouseEvent, PasteEvent, TextArea, Tidal
+
+FRAMES = ("select", "paste", "undo", "redo", "narrow click")
+RECORDS = [f"{frame} {kind}" for frame in FRAMES for kind in ("state", "document", "snapshot", "ANSI")]
+
+
+def python_client(library):
+    original = "a海\r\n東京　大阪"
+    pasted = "a海\r\n東京　🚢\ne\u0301\t42\r\nFin"
+    with Tidal(16, 5, library=library) as screen, TextArea(original, max_bytes=64, library=library) as editor:
+        box = (2, 1, 12, 3)
+
+        def frame(state, document):
+            editor.draw(screen, *box)
+            s = editor.state
+            actual = (s.row, s.column, s.line_count, s.selection_start, s.selection_end, *screen.text_cursor)
+            assert actual == state and editor.text == document
+            if s.selection_start != s.selection_end:
+                attrs = screen.cell_at(*screen.text_cursor).attrs
+                assert attrs & Attr.UNDERLINE and attrs & Attr.REVERSE
+            yield ",".join(map(str, actual)).encode()
+            yield editor.text.encode()
+            yield screen.snapshot().encode()
+            ansi = screen.render()
+            assert ansi.startswith(b"\x1b[") and not screen.render()
+            yield ansi
+
+        editor.handle(KeyEvent("left", ctrl=True, shift=True))
+        if editor.handle(PasteEvent(b"bad", True)) != Edit.REJECTED:
+            raise AssertionError("Truncated paste accepted")
+        yield from frame((1, 6, 2, 15, 21, 8, 2), original)
+        if editor.handle(PasteEvent("🚢\re\u0301\t42\r\nFin".encode())) != Edit.EDITED:
+            raise AssertionError("Complete paste failed")
+        yield from frame((3, 3, 4, 31, 31, 5, 3), pasted)
+        editor.handle(KeyEvent("char", "z", ctrl=True))
+        yield from frame((1, 6, 2, 15, 21, 8, 2), original)
+        editor.handle(KeyEvent("char", "z", ctrl=True, shift=True))
+        yield from frame((3, 3, 4, 31, 31, 5, 3), pasted)
+
+        # Keep the old content outside the new rectangle to check clipping.
+        editor.text = "abc\nabcdefghij"
+        box = (2, 1, 5, 2)
+        for kind in ("press", "release"):
+            editor.draw(screen, *box)
+            editor.handle(MouseEvent("left", kind, 2, 1))
+        editor.insert("Y")
+        yield from frame((0, 4, 2, 4, 4, 6, 1), "abcY\nabcdefghij")
+        assert screen.cell_at(8, 1).text == "🚢" and screen.cell_at(7, 2).text == "2"
+
+
+if __name__ == "__main__":
+    compare(ROOT / "tests/editor_parity", python_client, RECORDS)
+    print("PASS Zig, C, Rust, Go, Python, JS and compiled TS: five matching editor states, text and ANSI")
