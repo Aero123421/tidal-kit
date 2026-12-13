@@ -28,7 +28,10 @@ export interface ImageStats {
   sent: number; bytes: number;
 }
 export interface ImageFrame { sent: number; deleted: number; bytes: number; compressed: number }
-/** Node 20+. Pass as runApp({overlay: deck, ...}) and destroy in finally. */
+/** Node 20+. Pass as runApp({overlay: deck, ...}) and destroy in finally.
+ * With runApp or TestScreen, Kitty attachments share the screen's image
+ * panes and respect later drawing. Manual presentation reserves its own
+ * rectangles and cannot detect overlapping text or dialogs. */
 export declare class ImageDeck implements Overlay {
   private constructor();
   static create(options?: ImageDeckOptions): Promise<ImageDeck>;

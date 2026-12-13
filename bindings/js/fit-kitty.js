@@ -1,3 +1,6 @@
+// Brand built-in Kitty overlays without touching custom overlay properties.
+export const kittyDecks = new WeakMap();
+
 function indirect(e) {
   return e.TMUX || e.STY || e.ZELLIJ || e.SSH_CLIENT || e.SSH_TTY || e.SSH_CONNECTION;
 }

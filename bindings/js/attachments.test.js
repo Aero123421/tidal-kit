@@ -237,3 +237,26 @@ test("pinned copies honor cancellation and latest-only waiting slots", async t =
   assert.equal(d.digest("latest"), undefined);
   assert.equal(d.stats.reused, 1);
 });
+
+test("manual Kitty frames bracket writes with cursor save and restore, including failed uploads", async t => {
+  const d = await deck(t, { mode: "kitty", compression: false });
+  const ui = await Tidal.create(18, 8);
+  t.after(() => ui.destroy());
+  d.putRGB("shot", 8, 8, new Uint8Array(192));
+  const draw = () => { d.begin(); d.draw(ui, "shot"); };
+  let wire = "";
+  const write = chunk => { wire += Buffer.from(chunk).toString("ascii"); };
+  draw();
+  await assert.rejects(d.present(chunk => {
+    write(chunk);
+    if (wire.endsWith("\x1b\\") && wire.includes("a=T")) throw new Error("interrupted");
+  }), /interrupted/);
+  assert.ok(wire.endsWith("\x1b8\x1b[?2026l"));
+  wire = "";
+  draw();
+  const result = await d.present(write);
+  assert.equal(result.bytes, wire.length);
+  assert.ok(wire.startsWith("\x1b[?2026h\x1b7") && wire.endsWith("\x1b8\x1b[?2026l"));
+  draw();
+  await d.present(assert.fail);
+});

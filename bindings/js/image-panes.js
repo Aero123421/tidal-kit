@@ -1,12 +1,65 @@
 // Node's opt-in bridge between the shared renderer and the Kitty transport.
 // Keep slots stable when an overlapping widget demotes an earlier pane.
+import { kittyDecks } from "./fit-kitty.js";
 import { KittyPresenter } from "./pixels.js";
 
 const start = Buffer.from("\x1b[?2026h\x1b7");
 const finish = Buffer.from("\x1b8\x1b[?2026l");
 const maxPanes = 8, maxClips = 16;
 
-export function imagePanes(wasm, ctx) {
+// Save the cursor only when an image or deletion actually reaches the
+// writer. Idle frames emit neither graphics nor synchronization sequences.
+export async function kittyFrame(write, render) {
+  let bytes = 0;
+  async function emit(chunk) {
+    if (await write(chunk) === false) throw new Error("Kitty writer returned false: await drain before resolving");
+    bytes += chunk.length;
+  }
+  try {
+    await render(async chunk => {
+      if (!bytes) await emit(start);
+      await emit(chunk);
+    });
+  } finally {
+    if (bytes) await emit(finish);
+  }
+  return bytes;
+}
+
+// Only a first-party Kitty deck opts in. Manual decks and custom overlays
+// retain their own transports. No public callback receives Wasm or its grid.
+export function deckPanes(deck, wasm, ctx, mono, live) {
+  const state = kittyDecks.get(deck);
+  if (!state) return;
+  const panes = !mono && wasm.tidal_draw_rgb && wasm._tidal_images_begin && wasm._tidal_images_at && wasm._tidal_images_end &&
+    imagePanes(wasm, ctx, { compression: state.compression, stats: state.stats, live });
+  return {
+    begin(width, height) {
+      deck.begin();
+      if (panes && state.dirty) panes.invalidate();
+      state.dirty = false;
+      state.remaining = state.limit;
+      state.mode = mono ? "mono" : panes ? "panes" : "cells";
+      if (panes) panes.begin(width, height);
+    },
+    prepare() {
+      state.mode = undefined;
+      if (panes) panes.prepare();
+    },
+    invalidate() { state.mode = undefined; state.dirty = true; },
+    present(write) { if (panes) return panes.present(write); },
+    close(write) {
+      state.mode = undefined;
+      if (panes) return panes.close(write);
+    },
+    abandon() {
+      state.mode = undefined;
+      if (panes) panes.abandon();
+    },
+  };
+}
+
+export function imagePanes(wasm, ctx, { compression = true, stats, live } = {}) {
   const slots = [];
   const clipped = typeof wasm._tidal_images_visible === "function";
   const take = clipped ? wasm._tidal_images_visible : wasm._tidal_images_at;
@@ -14,17 +67,19 @@ export function imagePanes(wasm, ctx) {
   let collecting = false, pending;
 
   function end() {
-    if (collecting) wasm._tidal_images_end(ctx);
+    if (collecting && (!live || live())) wasm._tidal_images_end(ctx);
     collecting = false;
   }
 
   function begin(width = 0, height = 0) {
+    if (live && !live()) throw new Error("Tidal screen is closed");
     collecting = !!wasm._tidal_images_begin(ctx, width, height);
     for (const slot of slots) if (slot) slot.box = undefined;
   }
 
   function prepare() {
     if (!collecting) return;
+    if (live && !live()) throw new Error("Tidal screen is closed");
     const out = wasm.tidal_alloc(infoSize) >>> 0;
     try {
       // Ending the frame without taking any panes resolves them all as cells.
@@ -39,7 +94,7 @@ export function imagePanes(wasm, ctx) {
           throw new RangeError("Invalid Wasm image dimensions");
         const length = width * height * 3;
         const slot = slots[i] ??= {
-          presenter: new KittyPresenter({ compression: true, synchronized: false }),
+          presenter: new KittyPresenter({ compression, synchronized: false }),
         };
         slot.box = {
           x: info.getUint32(0, true), y: info.getUint32(4, true),
@@ -66,29 +121,23 @@ export function imagePanes(wasm, ctx) {
   }
 
   async function present(write) {
-    let started = false;
-    // Save the cursor only if a presenter actually emits data. A clean
-    // frame emits neither graphics nor cursor/synchronization sequences.
-    async function send(chunk) {
-      if (!started) {
-        await write(start);
-        started = true;
-      }
-      return write(chunk);
-    }
-    try {
+    let sent = 0;
+    const bytes = await kittyFrame(write, async send => {
       for (let i = 0; i < slots.length; i++) {
         const slot = slots[i];
         if (!slot) continue;
         if (slot.box) {
-          await slot.presenter._presentRGB(slot.width, slot.height, slot.bytes, slot.box, send, slot.visible);
+          const result = await slot.presenter._presentRGB(slot.width, slot.height, slot.bytes, slot.box, send, slot.visible);
+          sent += result.sent;
         } else {
           await slot.presenter.close(send);
           slots[i] = undefined;
         }
       }
-    } finally {
-      if (started) await write(finish);
+    });
+    if (stats) {
+      stats.sent += sent;
+      stats.bytes += bytes;
     }
   }
 

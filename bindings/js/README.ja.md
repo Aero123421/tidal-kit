@@ -405,6 +405,10 @@ try {
 } finally { await deck.destroy(); }
 ```
 
+`runApp` と `TestScreen` で `overlay: deck` を指定した場合、Kitty モードの画像は `ui.drawRGB` と同じ描画枠を使います。`images` は既定のままにしてください。画像の後にラベルやダイアログを描くと、重なる部分が隠れます。画像更新後はエディターのカーソル位置を復元します。旧版 Wasm やモノクロ画面では文字表示になります。
+
+`deck.begin()` と `deck.present(write)` を自分で呼び出す場合、Kitty や SIXEL の画像は別の領域に配置してください。手動の表示処理では後から重ねた文字やダイアログを検出できないため、画像が隠れるフレームではその画像の描画を省きます。
+
 `ImageDeck` は Node 専用です。画像の保存上限は既定で 12 枚、縮小後の RGB 合計 8 MiB です。プロセスには別途 Wasm、ワーカー、入出力領域と表示面ごとのコピーが必要です。ワーカーには処理中 1 件のほかに待機枠が 1 つあります。全件を処理するなら 1 件ずつ await してください。待機中に新しい要求で置換された分は `false`、登録成功は `true` を返し、復号失敗は例外になります。
 
 入力は 16 MiB 以内、既定で各辺 8,192 以下、合計 16,777,216 画素以内の非インターレース 8 bit PNG です。`allowTall: true` では元画像の高さのみ 32,768 まで許容します。Review と Session の CLI はこの設定を有効にします。Node とブラウザでは `PixelSurface.loadPNG(bytes, options)` で同期処理もできます。別形式は RGB24 に変換して `deck.putRGB` または `surface.writeRGB` に渡します。

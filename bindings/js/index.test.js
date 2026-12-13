@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { readFile } from "node:fs/promises";
-import { Tidal, Attr, FilterIndex, Focus, Split, button, view, box, column, row, modal, text, progress, spacer, virtualList } from "./index.js";
+import { Tidal, Attr, FilterIndex, Focus, Split, button, view, box, column, row, stack, modal, text, progress, spacer, virtualList } from "./index.js";
 
 const utf8 = new TextDecoder("utf-8", { fatal: true });
 
@@ -1462,4 +1462,63 @@ test("only a changed measurement repaints during pixel negotiation", async t => 
   assert.deepEqual(sizes, [undefined, 10, 10]);
   stdin.emit("data", Buffer.of(3));
   await session;
+});
+
+test("Kitty attachments follow modal coverage in a live session and restore the editor cursor", async t => {
+  const { ImageDeck } = await import("./attachments.js");
+  const { LineEditor } = await import("./line-editor.js");
+  const deck = await ImageDeck.create({ mode: "kitty", compression: false, maxVisible: 1 });
+  t.after(() => deck.destroy());
+  deck.putRGB("shot", 224, 64, new Uint8Array(224 * 64 * 3).fill(80));
+  const ui = await screen(t, 32, 8), focus = new Focus(), host = terminal();
+  Object.assign(host.stdout, { columns: 32, rows: 8 });
+  const edit = new LineEditor({ value: "rename" });
+  let full = true, frames = 0, redraw;
+  const session = runSession(ui, await core(), {
+    overlay: deck,
+    draw(grid, frame) {
+      redraw = frame.redraw;
+      grid.draw(stack({},
+        view(u => {
+          const pane = u.region({ x: 2, y: 1, width: 28, height: 4 });
+          deck.draw(pane, "shot");
+          assert.throws(() => deck.draw(pane, "shot"), /visible/);
+        }),
+        modal({ id: "confirm", ...(full ? {} : { x: 8, y: 1, width: 12, height: 4 }) },
+          view(edit, { id: "name" }))), { focus });
+      frames++;
+    },
+    onEvent(e) { focus.dispatch(e); },
+  }, host);
+  async function wire(n) {
+    for (let i = 0; i < 100 && frames < n; i++) await tick();
+    assert.equal(frames, n);
+    return host.stdout.output.splice(0).map(data => Buffer.from(data).toString()).join("");
+  }
+  try {
+    assert.doesNotMatch(await wire(1), /\x1b_G/);
+    full = false;
+    redraw();
+    const show = await wire(2);
+    assert.match(show, /\x1b\[3;16H\x1b\[\?2026h\x1b7/);
+    assert.match(show, /\x1b\[2;3H\x1b_Ga=p,[^;]+,c=6,r=4,/);
+    assert.match(show, /\x1b\[2;21H\x1b_Ga=p,[^;]+,c=10,r=4,/);
+    assert.ok(show.endsWith("\x1b8\x1b[?2026l"));
+    assert.equal(deck.stats.sent, 2);
+    redraw();
+    assert.equal(await wire(3), "");
+    host.stdin.emit("data", Buffer.from("d"));
+    assert.doesNotMatch(await wire(4), /\x1b_G/);
+    assert.equal(edit.value, "renamed");
+    full = true;
+    redraw();
+    const hide = await wire(5);
+    assert.equal(hide.match(/a=d,d=I/g)?.length, 2);
+    assert.doesNotMatch(hide, /a=T/);
+    assert.ok(hide.endsWith("\x1b8\x1b[?2026l"));
+  } finally {
+    host.stdin.emit("end");
+    await session;
+  }
+  assert.equal(host.stdin.isRaw, false);
 });

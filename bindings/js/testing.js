@@ -1,4 +1,5 @@
 // A manually stepped Node host. No process state, TTY, timers or ANSI parser.
+import { kittyDecks } from "./fit-kitty.js";
 import { Tidal } from "./index.js";
 import { codes, syncResult } from "./input.js";
 
@@ -29,7 +30,8 @@ export class TestScreen {
     const ui = await Tidal.create(width, height, wasm);
     try {
       ui.setMode(mode);
-      return new TestScreen(token, ui, { ...options });
+      const panes = kittyDecks.has(overlay) && await ui._deckPanes(overlay);
+      return new TestScreen(token, ui, { ...options, overlay: panes || overlay });
     } catch (err) {
       ui.destroy();
       throw err;

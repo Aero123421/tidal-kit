@@ -1,5 +1,6 @@
-import { fitKitty, localGraphics } from "./fit-kitty.js";
-import { Region } from "./index.js";
+import { fitKitty, kittyDecks, localGraphics } from "./fit-kitty.js";
+import { Region, Tidal } from "./index.js";
+import { kittyFrame } from "./image-panes.js";
 import { Worker } from "node:worker_threads";
 import { PixelSurface, KittyPresenter } from "./pixels.js";
 
@@ -199,6 +200,9 @@ export class ImageDeck {
     this.#surface = surface;
     this.#mode = mode;
     this.#config = config;
+    if (mode === "kitty") kittyDecks.set(this, {
+      compression: config.compression, limit: config.maxVisible, stats: this.#stats,
+    });
   }
   #assertOpen() {
     if (this.#disposed) throw new Error("ImageDeck closed");
@@ -379,6 +383,8 @@ export class ImageDeck {
     this.#assertOpen();
     if (this.#busy) throw new Error("ImageDeck busy");
     this.#desired.length = 0;
+    const host = kittyDecks.get(this);
+    if (host) host.mode = undefined;
     this.#sixel?.begin();
   }
   prepare(ui) {
@@ -388,6 +394,8 @@ export class ImageDeck {
   }
   invalidate() {
     this.#dirty = true;
+    const host = kittyDecks.get(this);
+    if (host) host.dirty = true;
     this.#epoch++;
   }
   #upload(item) {
@@ -430,11 +438,25 @@ export class ImageDeck {
     check(y, ui.height - 1, "y", 0);
     check(cols, ui.width - x, "cols");
     check(rows, ui.height - y, "rows");
-    if (this.#mode === "cells") {
+    const host = kittyDecks.get(this);
+    const mode = host?.mode ?? this.#mode;
+    if (host?.mode) {
+      if (!host.remaining) throw new RangeError("Too many visible image panes");
+      host.remaining--;
+    }
+    if (mode === "panes") {
+      // Stage the RGB at its actual paint position. Later text, panels and
+      // dialogs participate in exactly the same clipping as drawRGB.
+      const paint = ui instanceof Region ? Region.prototype.drawRGB : Tidal.prototype.drawRGB;
+      paint.call(ui, item.width, item.height, item.rgb,
+        { x, y, width: cols, height: rows, background: this.#config.background });
+      return true;
+    }
+    if (mode === "cells") {
       paintCells(ui, this.#preview(item, cols, rows), x, y, cols, rows);
       return true;
     }
-    if (this.#mode === "mono") {
+    if (mode === "mono") {
       this.#upload(item).drawTo(ui, { x, y, width: cols, height: rows,
         background: this.#config.background, monochrome: true });
       return true;
@@ -455,7 +477,7 @@ export class ImageDeck {
   async #presentKitty(desired, write, total) {
     for (let i = 0; i < Math.max(desired.length, this.#slots.length); i++) {
       const slot = this.#slots[i] ??= {
-        presenter: new KittyPresenter({ compression: this.#config.compression }),
+        presenter: new KittyPresenter({ compression: this.#config.compression, synchronized: false }),
       };
       const target = desired[i];
       if (!target && !slot.last && !this.#dirty) continue;
@@ -487,7 +509,7 @@ export class ImageDeck {
       if (this.#sixel) {
         await this.#sixel.present(desired, this.#dirty, write, total);
       } else if (this.#mode === "kitty") {
-        await this.#presentKitty(desired, write, total);
+        total.bytes = await kittyFrame(write, send => this.#presentKitty(desired, send, total));
       }
       this.#stats.sent += total.sent;
       this.#stats.bytes += total.bytes;

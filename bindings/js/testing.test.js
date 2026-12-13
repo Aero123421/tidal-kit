@@ -167,3 +167,34 @@ test("headless assertions follow a wide caret across selection, focus and remova
   await screen.render();
   assert.equal(screen.textCursor, null);
 });
+
+test("TestScreen composites Kitty attachment layers and falls back to cells on mono or older Wasm", async t => {
+  const deck = await ImageDeck.create({mode: "kitty"});
+  t.after(() => deck.destroy());
+  deck.putRGB("tile", 96, 48, new Uint8Array(96 * 48 * 3).fill(255));
+  let hidden = true;
+  const options = { width: 12, height: 3, overlay: deck, draw(ui) {
+    ui.clear();
+    deck.draw(ui, "tile");
+    if (hidden) ui.fill(0, 0, 12, 3, "!");
+  } };
+  const s = await TestScreen.create(options);
+  assert.equal((await s.render()).imageBytes, 0);
+  hidden = false;
+  assert.ok((await s.render()).imageBytes > 0);
+  await s.close();
+  const mono = await TestScreen.create({ ...options, mode: "mono" });
+  const frame = await mono.render();
+  assert.equal(frame.imageBytes, 0);
+  assert.match(frame.text, /@/);
+  await mono.close();
+  const instantiate = WebAssembly.instantiate;
+  t.mock.method(WebAssembly, "instantiate", async (...args) => {
+    const { exports } = await instantiate(...args);
+    return { exports: { ...exports, _tidal_images_begin: undefined } };
+  });
+  const legacy = await TestScreen.create(options);
+  assert.equal((await legacy.render()).imageBytes, 0);
+  assert.equal(legacy.cellAt(0, 0).bg, 0xffffff);
+  await legacy.close();
+});

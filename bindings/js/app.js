@@ -1,4 +1,4 @@
-import { localGraphics, localKitty } from "./fit-kitty.js";
+import { kittyDecks, localGraphics, localKitty } from "./fit-kitty.js";
 import { ttyOutput } from "./tty-output.js";
 // Single-owner Node session. Keyboard, pointer and paste use Zig's streaming decoder.
 import { codes, buttons, kinds, syncResult, inputSequence, pasteStarts } from "./input.js";
@@ -159,6 +159,11 @@ export async function runSession(ui, wasm, {
   const color = mode ?? autoColor;
   ui.setMode(color);
   let panes;
+  if (kittyDecks.has(overlay)) {
+    panes = await ui._deckPanes(overlay);
+    if (signal?.aborted) return;
+    if (panes) overlay = panes;
+  }
   if (color !== "mono" && !overlay &&
       (images === "kitty" || (images === "auto" && stdout.fd !== 2 && stdout.isTTY && localGraphics(env)))) {
     if (ctx && wasm._tidal_images_begin && wasm._tidal_images_at && wasm._tidal_images_end) {

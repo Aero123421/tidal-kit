@@ -28,6 +28,7 @@ class Screen {
     assert.ok(bytes instanceof Uint8Array && bytes.length < 4224);
     this.chunks.push(bytes);
     const cmd = Buffer.from(bytes).toString("ascii");
+    if (cmd === syncBegin + "\x1b7" || cmd === "\x1b8" + syncEnd) return;
     if (cmd === syncBegin || cmd === "\x1b[H" || cmd === "\x1b[H" + syncEnd ||
       cmd === st || cmd === st + syncEnd) return;
     const [, row, col, params, payload] = cmd.match(

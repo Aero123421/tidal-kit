@@ -118,6 +118,14 @@ export class Tidal {
   get height() { return this.#height; }
   get supportsDrawRGB() { return typeof this.#wasm?.tidal_draw_rgb === "function"; }
 
+  // Shared Node and TestScreen bridge. Keep the plain browser path free of
+  // the optional pixel transport, including when no ImageDeck was supplied.
+  async _deckPanes(deck) {
+    const { deckPanes } = await import("./image-panes.js");
+    this.#open();
+    return deckPanes(deck, this.#wasm, this.#ptr, this.#mode === "mono", () => !!this.#ptr);
+  }
+
   #open() {
     if (!this.#ptr) throw new Error("Tidal screen is closed");
   }

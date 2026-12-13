@@ -732,6 +732,10 @@ index.js input.js batch.js data-grid.js text-area.js tidal.wasm pixels.js pixel.
 
 Pass the same `ImageDeck` as the session’s `deck` and the app’s `overlay`. Await each `loadPNG` if every image matters. The worker keeps only one waiting request in addition to the running job. Call `await deck.destroy()` in a `finally` block.
 
+In `runApp` and `TestScreen`, a Kitty deck shares the screen’s image panes with `ui.drawRGB`. Draw the attachment first, then the label or dialog. The renderer clips images around later drawing, hides fully covered panes and restores the editor cursor after image updates. Leave `images` at its default when passing `overlay: deck`. The same pane limits and cell fallbacks apply. Older Wasm and monochrome screens use cells.
+
+In a manual loop with `deck.begin()` and `deck.present(write)`, reserve separate rectangles for Kitty or SIXEL attachments. The standalone presenter sends the source thumbnails directly and cannot see later screen drawing. Omit any covered placements for that frame.
+
 ## Other integrations and licensing
 
 The optional `tidal-kit-react` and `tidal-kit-solid` archives are in the same SDK distribution. The full SDK also includes Zig, C, Rust, Go and Python entry points. See `README.md` at the SDK root for setup and `SECURITY.md` for reporting issues.
