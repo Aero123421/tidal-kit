@@ -57,11 +57,18 @@ pub fn dragging(b: *const Brush) bool {
 /// After sync or draw, replace the selection with the intersection of
 /// [first, end) and the current source. Null or an empty range clears it.
 pub fn set(b: *Brush, selection: ?Range) void {
+    b.setDirectional(selection, false);
+}
+
+/// Use reverse to keep the active end on the first sample after rebasing a
+/// right-to-left drag into another window. Shift+arrows extend from that end.
+pub fn setDirectional(b: *Brush, selection: ?Range, reverse: bool) void {
     b.drag = null;
     b.ends = null;
     const r = selection orelse return;
     const end = @min(r.end, b.plot.count);
-    if (r.first < end) b.ends = .{ .anchor = r.first, .head = end - 1 };
+    if (r.first >= end) return;
+    b.ends = if (reverse) .{ .anchor = end - 1, .head = r.first } else .{ .anchor = r.first, .head = end - 1 };
 }
 
 /// Call on lost capture, focus transfer, or a change of source identity.

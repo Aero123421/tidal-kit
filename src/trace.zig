@@ -10,10 +10,12 @@ const Rect = core.Rect;
 pub const Range = @import("charts.zig").Range;
 pub const Point = @import("layout.zig").Point;
 pub const Brush = @import("trace_brush.zig");
+pub const Stats = @import("trace_stats.zig");
 
 pub const Raster = @import("trace_raster.zig");
 test {
     _ = Raster;
+    _ = Stats;
 }
 
 pub const Extent = struct {
