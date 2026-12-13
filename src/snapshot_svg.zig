@@ -3,17 +3,27 @@
 const std = @import("std");
 const core = @import("core.zig");
 const unicode = @import("unicode.zig");
+const renderer = @import("renderer.zig");
+const Mode = renderer.Mode;
 
 const cw = 10;
 const ch = 20;
 
-fn background(s: core.Style) core.Color {
-    return (if (s.attrs.reverse) s.fg else s.bg) & 0xffffff;
+fn project(rgb: core.Color, mode: Mode, mono: core.Color) core.Color {
+    return switch (mode) {
+        .rgb => rgb & 0xffffff,
+        .indexed => renderer.indexedColor(rgb).color,
+        .mono => mono,
+    };
 }
 
-fn foreground(s: core.Style) core.Color {
-    const fg = (if (s.attrs.reverse) s.bg else s.fg) & 0xffffff;
-    return if (s.attrs.dim) core.mix(fg, background(s), 0.5) else fg;
+fn background(s: core.Style, mode: Mode) core.Color {
+    return if (s.attrs.reverse) project(s.fg, mode, 0xffffff) else project(s.bg, mode, 0);
+}
+
+fn foreground(s: core.Style, mode: Mode) core.Color {
+    const fg = if (s.attrs.reverse) project(s.bg, mode, 0) else project(s.fg, mode, 0xffffff);
+    return if (s.attrs.dim) core.mix(fg, background(s, mode), 0.5) else fg;
 }
 
 fn scalar(writer: anytype, cp: u21) !void {
@@ -29,14 +39,15 @@ fn scalar(writer: anytype, cp: u21) !void {
     }
 }
 
-const Kind = enum { text, wide, border, meter };
+const Kind = enum { text, wide, border, meter, braille };
 
-fn kind(c: core.Cell) Kind {
+fn kind(c: core.Cell, vector_dots: bool) Kind {
     if (c.tail.wide) return .wide;
     if (c.tail.a != 0) return .text;
     return switch (c.cp) {
         '─', '│', '╭', '╮', '╰', '╯' => .border,
         '▁'...'▏' => .meter,
+        0x2800...0x28ff => if (vector_dots) .braille else .text,
         else => .text,
     };
 }
@@ -70,15 +81,28 @@ fn shapes(writer: anytype, cells: []const core.Cell, border: bool, bold: bool) !
     try writer.writeAll("\"/>");
 }
 
-fn run(writer: anytype, cells: []const core.Cell, x: usize, y: usize, k: Kind) !void {
+// Unicode numbers the top three dots in each column first, then the
+// bottom pair. Each dot is centered in its own 5 × 5 subcell.
+fn dots(writer: anytype, cells: []const core.Cell) !void {
+    for (cells, 0..) |cell, col| {
+        const mask: u8 = @truncate(cell.cp);
+        for ([_]u3{ 0, 3, 1, 4, 2, 5, 6, 7 }, 0..) |bit, i| {
+            if (mask & (@as(u8, 1) << bit) == 0) continue;
+            try writer.print("<circle cx=\"{d}.5\" cy=\"{d}.5\" r=\"1.8\"/>", .{ col * cw + (i % 2) * 5 + 2, (i / 2) * 5 + 2 });
+        }
+    }
+}
+
+fn run(writer: anytype, cells: []const core.Cell, x: usize, y: usize, k: Kind, mode: Mode) !void {
     const s = cells[0].style;
     const a = s.attrs;
-    const color = foreground(s);
+    const color = foreground(s, mode);
     const width = cells.len * cw;
     // A nested viewport clips font overhang without IDs or a defs table.
     try writer.print("<svg x=\"{d}\" y=\"{d}\" width=\"{d}\" height=\"20\" overflow=\"hidden\" color=\"#{x:0>6}\" fill=\"currentColor\">", .{ x * cw, y * ch, width, color });
     switch (k) {
         .border, .meter => try shapes(writer, cells, k == .border, a.bold),
+        .braille => try dots(writer, cells),
         .text, .wide => {
             try writer.print("<text y=\"15\" textLength=\"{d}\" lengthAdjust=\"spacingAndGlyphs\"", .{width});
             if (a.bold) try writer.writeAll(" font-weight=\"bold\"");
@@ -131,7 +155,7 @@ fn hasPixels(row: []const core.Cell) bool {
 
 // Draw in the root coordinate system. Adjacent nested viewports can leave
 // hairline gaps when the browser scales the image to a fractional size.
-fn pixels(writer: anytype, row: []const core.Cell, y: usize) !void {
+fn pixels(writer: anytype, row: []const core.Cell, y: usize, mode: Mode) !void {
     var x: usize = 0;
     while (x < row.len) {
         const cell = row[x];
@@ -139,11 +163,11 @@ fn pixels(writer: anytype, row: []const core.Cell, y: usize) !void {
         const start = x;
         x += 1;
         if (mask == 0) continue;
-        const color = foreground(cell.style);
-        if (color == background(cell.style)) continue;
+        const color = foreground(cell.style, mode);
+        if (color == background(cell.style, mode)) continue;
         const attrs = cell.style.attrs;
         // A solid upper scanline often spans many different lower colors.
-        while (x < row.len and quadrants(row[x]) == mask and foreground(row[x].style) == color and
+        while (x < row.len and quadrants(row[x]) == mask and foreground(row[x].style, mode) == color and
             row[x].style.attrs.underline == attrs.underline and row[x].style.attrs.strike == attrs.strike) x += 1;
         try writer.print("<path fill=\"#{x:0>6}\" d=\"", .{color});
         const left = start * cw;
@@ -169,8 +193,26 @@ fn pixels(writer: anytype, row: []const core.Cell, y: usize) !void {
 /// Write a self-contained SVG at 10 × 20 pixels per column and row.
 /// Does not consume dirty spans. Use a buffered writer for file output.
 pub fn write(grid: *const core.Grid, writer: anytype) !void {
+    try writeMode(grid, writer, .rgb);
+}
+
+/// Use the renderer's xterm palette in indexed mode. Monochrome assumes
+/// white on black. Reverse and dim apply after resolving the colors.
+pub fn writeMode(grid: *const core.Grid, writer: anytype, mode: Mode) !void {
+    try writeWithOptions(grid, writer, .{ .mode = mode });
+}
+
+pub const Options = struct {
+    mode: Mode = .rgb,
+    /// Draw standalone Braille glyphs as a 2 × 4 matrix of circles
+    /// independent of viewer fonts. Combining sequences stay text.
+    vector_dots: bool = false,
+};
+
+pub fn writeWithOptions(grid: *const core.Grid, writer: anytype, options: Options) !void {
+    const mode = options.mode;
     try writer.print("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{d}\" height=\"{d}\" viewBox=\"0 0 {0d} {1d}\" font-family=\"DejaVu Sans Mono, Noto Sans Mono CJK JP, ui-monospace, monospace\" font-size=\"16.6\" xml:space=\"preserve\" white-space=\"pre\">\n", .{ grid.w * cw, grid.h * ch });
-    const base = background(grid.cells[0].style);
+    const base = background(grid.cells[0].style, mode);
     try writer.print("<rect width=\"100%\" height=\"100%\" fill=\"#{x:0>6}\"/>\n", .{base});
     for (0..grid.h) |y| {
         const row = grid.cells[y * grid.w ..][0..grid.w];
@@ -179,12 +221,12 @@ pub fn write(grid: *const core.Grid, writer: anytype) !void {
         var x: usize = 0;
         while (x < row.len) {
             const start = x;
-            const bg = background(row[x].style);
-            while (x < row.len and background(row[x].style) == bg) x += 1;
+            const bg = background(row[x].style, mode);
+            while (x < row.len and background(row[x].style, mode) == bg) x += 1;
             if (bg != base) try writer.print("<rect x=\"{d}\" y=\"{d}\" width=\"{d}\" height=\"20\" fill=\"#{x:0>6}\"/>\n", .{ start * cw, y * ch, (x - start) * cw, bg });
         }
         if (art) {
-            try pixels(writer, row, y);
+            try pixels(writer, row, y, mode);
             try writer.writeAll("</g>\n");
         }
         x = 0;
@@ -193,12 +235,12 @@ pub fn write(grid: *const core.Grid, writer: anytype) !void {
             const cell = row[x];
             x += 1;
             if (cell.cp == 0 or blank(cell) or (art and quadrants(cell) != 0)) continue;
-            const k = kind(cell);
+            const k = kind(cell, options.vector_dots);
             // Isolate wide clusters so fallback fonts cannot shift adjacent text.
             if (k == .wide) {
                 if (x < row.len and row[x].cp == 0) x += 1;
             } else {
-                while (x < row.len and row[x].cp != 0 and cell.style.eql(row[x].style) and kind(row[x]) == k) : (x += 1) {
+                while (x < row.len and row[x].cp != 0 and cell.style.eql(row[x].style) and kind(row[x], options.vector_dots) == k) : (x += 1) {
                     if (art and quadrants(row[x]) != 0) break;
                     // Some HTML and SVG renderers collapse spaces. Give
                     // indented code and distant labels independent origins.
@@ -207,7 +249,7 @@ pub fn write(grid: *const core.Grid, writer: anytype) !void {
             }
             var end = x;
             while (blank(row[end - 1])) end -= 1;
-            try run(writer, row[start..end], start, y, k);
+            try run(writer, row[start..end], start, y, k, mode);
         }
     }
     try writer.writeAll("</svg>\n");
@@ -353,4 +395,56 @@ test "SVG merges upper pixels across backgrounds and respects dim reversed decor
     }) |part| try std.testing.expect(std.mem.indexOf(u8, svg, part) != null);
     try std.testing.expectEqual(3, std.mem.count(u8, svg, "<path"));
     try std.testing.expect(std.mem.indexOf(u8, svg, "<text") == null);
+}
+
+test "SVG mode projects text, shapes, quadrants and backgrounds before reverse and dim" {
+    const t = std.testing;
+    var grid = try core.Grid.init(t.allocator, 7, 2);
+    defer grid.deinit();
+    var style = core.Style{ .fg = 0xfe0101, .bg = 0x0101fe };
+    _ = grid.canvas().text(0, 0, "A海─▁▀▞", style);
+    style.attrs = .{ .reverse = true, .dim = true, .underline = true };
+    _ = grid.canvas().text(0, 1, "B海─▁▀▞", style);
+
+    inline for (.{
+        .{ Mode.rgb, "fe0101", "0101fe", "800180" },
+        .{ Mode.indexed, "ff0000", "0000ff", "800080" },
+        .{ Mode.mono, "ffffff", "000000", "808080" },
+    }) |case| {
+        const mode, const fg, const bg, const dim = case;
+        var buf: [4096]u8 = undefined;
+        var stream = std.io.fixedBufferStream(&buf);
+        try writeMode(&grid, stream.writer(), mode);
+        const svg = stream.getWritten();
+        try t.expect(std.mem.indexOf(u8, svg, "height=\"100%\" fill=\"#" ++ bg ++ "\"") != null);
+        try t.expect(std.mem.indexOf(u8, svg, "y=\"20\" width=\"70\" height=\"20\" fill=\"#" ++ fg ++ "\"") != null);
+        inline for (.{ fg, dim }) |ink| {
+            try t.expectEqual(4, std.mem.count(u8, svg, "color=\"#" ++ ink ++ "\""));
+            try t.expectEqual(2, std.mem.count(u8, svg, "<path fill=\"#" ++ ink ++ "\""));
+        }
+        try t.expect(std.mem.indexOf(u8, svg, "M50 37H60v1H50Z") != null);
+    }
+}
+
+test "SVG vector dots are opt-in, center each Braille bit and preserve decorated clusters" {
+    const t = std.testing;
+    var grid = try core.Grid.init(t.allocator, 11, 1);
+    defer grid.deinit();
+    const text = "⠁⠂⠄⠈⠐⠠⡀⢀⠀⣿⠁\u{301}";
+    _ = grid.canvas().text(0, 0, text, .{ .fg = 0x123456, .attrs = .{ .underline = true } });
+    var buf: [2048]u8 = undefined;
+    var stream = std.io.fixedBufferStream(&buf);
+    try write(&grid, stream.writer());
+    try t.expect(std.mem.indexOf(u8, stream.getWritten(), ">" ++ text ++ "</text>") != null);
+
+    stream.reset();
+    try writeWithOptions(&grid, stream.writer(), .{ .mode = .mono, .vector_dots = true });
+    const svg = stream.getWritten();
+    try t.expectEqual(16, std.mem.count(u8, svg, "<circle "));
+    for ([_][]const u8{
+        "cx=\"2.5\" cy=\"2.5\"",   "cx=\"12.5\" cy=\"7.5\"",  "cx=\"22.5\" cy=\"12.5\"",
+        "cx=\"37.5\" cy=\"2.5\"",  "cx=\"47.5\" cy=\"7.5\"",  "cx=\"57.5\" cy=\"12.5\"",
+        "cx=\"62.5\" cy=\"17.5\"", "cx=\"77.5\" cy=\"17.5\"", "cx=\"97.5\" cy=\"17.5\"",
+        "M0 17h100v1H0Z",          ">⠁\u{301}</text>",      "color=\"#ffffff\"",
+    }) |part| try t.expect(std.mem.indexOf(u8, svg, part) != null);
 }

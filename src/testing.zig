@@ -151,9 +151,10 @@ pub fn Screen(comptime ModelPtr: type) type {
             return self.renderer.grid.text_cursor;
         }
 
-        /// Export the grid without consuming the next terminal diff.
+        /// Export in the active renderer mode without consuming the next
+        /// terminal diff. Monochrome assumes white on black.
         pub fn writeSvg(self: *const Self, writer: anytype) !void {
-            try snapshot.writeSvg(&self.renderer.grid, writer);
+            try snapshot.writeSvgMode(&self.renderer.grid, writer, self.renderer.mode);
         }
 
         /// Plain text of the current grid. Free with the supplied allocator.
@@ -449,4 +450,30 @@ test "clickId follows resize and modal routing without dispatching to unavailabl
     _ = screen.step(0);
     try screen.clickId(&model.view, .open);
     try t.expect(model.modal and model.events == 6);
+}
+
+test "SVG captures the effective mode without consuming a pending diff" {
+    const t = std.testing;
+    var model = Probe{};
+    var screen = try init(t.allocator, &model, 5, 1, .{ .mode = .mono });
+    defer screen.deinit();
+    _ = screen.step(0);
+    const grid = &screen.renderer.grid;
+    grid.canvas().put(3, 0, 'X', .{ .fg = 0x123456, .bg = 0xabcdef });
+    const cell = grid.cells[3];
+    const dirty = grid.dirty[0];
+    const rows = grid.rows;
+    var buf: [1024]u8 = undefined;
+    var short = std.io.fixedBufferStream(buf[0..1]);
+    try t.expectError(error.NoSpaceLeft, screen.writeSvg(short.writer()));
+    var stream = std.io.fixedBufferStream(&buf);
+    try screen.writeSvg(stream.writer());
+    const svg = stream.getWritten();
+    try t.expect(std.mem.indexOf(u8, svg, ">X</text>") != null);
+    try t.expect(std.mem.indexOf(u8, svg, "#123456") == null);
+    try t.expect(std.mem.indexOf(u8, svg, "#abcdef") == null);
+    try t.expectEqualDeep(cell, grid.cells[3]);
+    try t.expectEqual(dirty, grid.dirty[0]);
+    try t.expectEqual(rows, grid.rows);
+    try t.expect((try screen.renderer.present(std.io.null_writer)).bytes > 0);
 }

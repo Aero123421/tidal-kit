@@ -7,6 +7,15 @@ const unicode = @import("unicode.zig");
 /// Write the current grid as a static, standalone SVG at 10 × 20 pixels
 /// per cell. Only the text layer is included. Fonts are supplied by the viewer.
 pub const writeSvg = @import("snapshot_svg.zig").write;
+
+/// As writeSvg with a renderer mode. Indexed uses the standard xterm
+/// palette. Monochrome assumes white on black before reverse and dim.
+pub const writeSvgMode = @import("snapshot_svg.zig").writeMode;
+
+pub const SvgOptions = @import("snapshot_svg.zig").Options;
+/// As writeSvgMode, optionally drawing Braille dots as vector circles.
+pub const writeSvgWithOptions = @import("snapshot_svg.zig").writeWithOptions;
+
 test {
     _ = @import("snapshot_svg.zig");
 }
