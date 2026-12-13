@@ -66,6 +66,7 @@ jobs:
           python tests/studio.py zig-out/bin/studio -v
           python tests/platform_images.py
           python tests/terminal_io.py --prefix zig-out -v
+          python tests/python_app.py --prefix zig-out -v
           python -I tests/streaming.py zig-out/bin/stream
           python -I tests/changes.py zig-out/bin/changes
           sh demo.sh review --help
@@ -152,6 +153,7 @@ jobs:
           git diff --exit-code -- bindings/js/*.wasm TidalDemo.html TidalKit.html TidalSession.html TidalStudio.html
           python tests/link_clients.py --all-targets
           python tests/static_clients.py
+          python tests/image_parity.py --prefix dist/linux-x64 --static
           python tests/link_clients.py --run
           python tools/package.py
           (cd release && sha256sum -c *.zip.sha256 *.tar.gz.sha256)
@@ -187,11 +189,15 @@ jobs:
           export LD_LIBRARY_PATH="$PWD/zig-out/lib"
           export TIDAL_LIB_DIR="$LD_LIBRARY_PATH"
           cargo fmt --manifest-path bindings/rust/Cargo.toml -- --check
+          python tests/image_parity.py --prefix zig-out
+          python tests/image_parity.py --prefix zig-out --static
           cargo test --manifest-path bindings/rust/Cargo.toml --locked --offline --release
           cargo test --manifest-path bindings/rust/Cargo.toml --locked --offline --release --features static
           cargo test --manifest-path bindings/rust/Cargo.toml --locked --offline --release --examples
           cargo test --manifest-path bindings/rust/Cargo.toml --locked --offline --release --features static --examples
-          RUSTDOCFLAGS="-D warnings" cargo doc --manifest-path bindings/rust/Cargo.toml --locked --offline --no-deps
+          cargo test --manifest-path bindings/rust/Cargo.toml --locked --offline --features pixels
+          cargo test --manifest-path bindings/rust/Cargo.toml --locked --offline --features static,pixels --all-targets
+          RUSTDOCFLAGS="-D warnings" cargo doc --manifest-path bindings/rust/Cargo.toml --locked --offline --features pixels --no-deps
           cd bindings/go
           test -z "$(gofmt -l .)"
           go test -race ./...
@@ -200,6 +206,9 @@ jobs:
           GOEXPERIMENT=cgocheck2 go test -tags tidal_static ./...
           go vet ./...
           go vet -tags tidal_static ./...
+          go test -race -tags tidal_pixels ./...
+          GOEXPERIMENT=cgocheck2 go test -tags tidal_pixels,tidal_static ./...
+          go vet -tags tidal_pixels,tidal_static ./...
       - name: Set up the minimum Go release series
         if: matrix.target == 'linux-x64'
         uses: actions/setup-go@v5
@@ -215,7 +224,8 @@ jobs:
           export TIDAL_LIB_DIR="$LD_LIBRARY_PATH"
           cargo test --manifest-path bindings/rust/Cargo.toml --locked --offline
           cargo test --manifest-path bindings/rust/Cargo.toml --locked --offline --features static
-          (cd bindings/go && GODEBUG=cgocheck=2 go test ./... && GODEBUG=cgocheck=2 go test -tags tidal_static ./...)
+          cargo test --manifest-path bindings/rust/Cargo.toml --locked --offline --features static,pixels
+          (cd bindings/go && GODEBUG=cgocheck=2 go test ./... && GODEBUG=cgocheck=2 go test -tags tidal_static,tidal_pixels ./...)
           python -I tests/native_starters.py
           python -I tests/native_library.py
       - name: Install Go for macOS cgo tests
@@ -230,7 +240,8 @@ jobs:
           python -m ziglang build native-static -Doptimize=ReleaseSafe
           export TIDAL_LIB_DIR="$PWD/zig-out/lib"
           cargo test --manifest-path bindings/rust/Cargo.toml --locked --offline --release --features static
-          (cd bindings/go && go test -tags tidal_static ./...)
+          (cd bindings/go && go test -tags tidal_static,tidal_pixels ./...)
+          python tests/image_parity.py --prefix zig-out --static
           python tests/native_apps.py --prefix zig-out --static -v
           python tests/workers.py --prefix zig-out --static
           python -I tests/review_parity.py --prefix zig-out --static
