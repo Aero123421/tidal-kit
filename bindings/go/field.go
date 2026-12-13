@@ -1,0 +1,231 @@
+//go:build cgo && (linux || darwin || (windows && amd64))
+
+package tidal
+
+/*
+#include <tidal.h>
+
+// Pass the rectangle and theme by value instead of allocating per draw.
+// As in go_measure_image, void * avoids boxing opaque handles on Go 1.20.
+static uint32_t go_field_draw(void *field, void *ctx, tidal_rect area,
+                              const uint8_t *placeholder, uint32_t length,
+                              uint32_t focused, tidal_theme theme) {
+    return tidal_field_draw(field, ctx, &area, placeholder, length, focused, &theme);
+}
+*/
+import "C"
+
+import (
+	"errors"
+	"math"
+	"sync"
+	"unicode/utf8"
+	"unsafe"
+)
+
+const MaxFieldBytes = 65536
+
+// ErrFieldClosed reports use of a closed or uninitialized Field.
+var ErrFieldClosed = errors.New("tidal: closed field")
+
+// Field owns an editable single line. Copies share one lock and lifetime.
+// Call Close after use. Route input and draw complete frames on one goroutine.
+type Field struct{ state *fieldHandle }
+
+type fieldHandle struct {
+	mu    sync.Mutex
+	ptr   *C.tidal_field
+	limit int
+	buf   []byte
+	// Reuse pointer-free C arguments under mu, including for paste bytes.
+	event [6]C.uint32_t
+	words [4]C.uint32_t
+}
+
+// NewField copies text and places the cursor at its end. maxBytes must be
+// 1..MaxFieldBytes. Single-line input rejects invalid UTF-8, tabs, newlines,
+// terminal controls and directional overrides. A failed native create
+// returns ErrRange, including when native storage is unavailable.
+func NewField(text string, maxBytes int) (*Field, error) {
+	if C.tidal_version() != C.TIDAL_ABI_VERSION {
+		return nil, ErrABI
+	}
+	if maxBytes < 1 || maxBytes > MaxFieldBytes || len(text) > maxBytes {
+		return nil, ErrRange
+	}
+	ptr := C.tidal_field_create((*C.uint8_t)(unsafe.Pointer(unsafe.StringData(text))), C.uint32_t(len(text)), C.uint32_t(maxBytes))
+	if ptr == nil {
+		return nil, ErrRange
+	}
+	return &Field{state: &fieldHandle{ptr: ptr, limit: maxBytes}}, nil
+}
+
+func (f *Field) acquire() (*fieldHandle, error) {
+	if f == nil || f.state == nil {
+		return nil, ErrFieldClosed
+	}
+	st := f.state
+	st.mu.Lock()
+	if st.ptr == nil {
+		st.mu.Unlock()
+		return nil, ErrFieldClosed
+	}
+	return st, nil
+}
+
+// Close releases the field once across all copies.
+func (f *Field) Close() error {
+	st, err := f.acquire()
+	if err == nil {
+		C.tidal_field_destroy(st.ptr)
+		st.ptr = nil
+		st.buf = nil
+		st.mu.Unlock()
+	}
+	return nil
+}
+
+// Send even oversized edits through native rejection so Enter cannot submit
+// an old value. One byte beyond the limit suffices and always fits uint32.
+func (st *fieldHandle) input(text string) (*C.uint8_t, C.uint32_t) {
+	n := len(text)
+	if n > st.limit {
+		n = st.limit + 1
+	}
+	return (*C.uint8_t)(unsafe.Pointer(unsafe.StringData(text))), C.uint32_t(n)
+}
+
+// Set replaces the value and moves the cursor to the end. A rejected
+// replacement returns ErrRange, preserving text and selection but blocking
+// submission until another edit succeeds, Set succeeds or Esc is pressed.
+func (f *Field) Set(text string) error {
+	st, err := f.acquire()
+	if err != nil {
+		return err
+	}
+	defer st.mu.Unlock()
+	p, n := st.input(text)
+	if C.tidal_field_set(st.ptr, p, n) != 1 {
+		return ErrRange
+	}
+	return nil
+}
+
+// Insert replaces the selection or inserts at the cursor in a single edit.
+// It returns FieldEdited, FieldIgnored (empty input) or FieldRejected.
+func (f *Field) Insert(text string) (FieldKind, error) {
+	st, err := f.acquire()
+	if err != nil {
+		return FieldIgnored, err
+	}
+	defer st.mu.Unlock()
+	p, n := st.input(text)
+	return fieldKind(C.tidal_field_insert(st.ptr, p, n))
+}
+
+// Text returns a Go-owned copy of the current value.
+func (f *Field) Text() (string, error) {
+	st, err := f.acquire()
+	if err != nil {
+		return "", err
+	}
+	defer st.mu.Unlock()
+	if st.buf == nil {
+		st.buf = make([]byte, st.limit)
+	}
+	n := C.tidal_field_text(st.ptr, (*C.uint8_t)(&st.buf[0]), C.uint32_t(st.limit))
+	if n > C.uint32_t(st.limit) || !utf8.Valid(st.buf[:n]) {
+		return "", ErrABI
+	}
+	return string(st.buf[:n]), nil
+}
+
+// FieldState uses UTF-8 byte offsets, with an ordered half-open selection.
+// Rejected means the last attempted edit failed and Enter cannot submit.
+type FieldState struct {
+	Cursor                       int
+	SelectionStart, SelectionEnd int
+	Rejected                     bool
+}
+
+// State returns the cursor, selection and rejection flag.
+func (f *Field) State() (FieldState, error) {
+	st, err := f.acquire()
+	if err != nil {
+		return FieldState{}, err
+	}
+	defer st.mu.Unlock()
+	if C.tidal_field_state(st.ptr, &st.words[0]) != 1 {
+		return FieldState{}, ErrABI
+	}
+	return FieldState{
+		Cursor:         int(st.words[0]),
+		SelectionStart: int(st.words[1]), SelectionEnd: int(st.words[2]),
+		Rejected: st.words[3] != 0,
+	}, nil
+}
+
+// FieldKind describes the field's response to an event or insertion.
+type FieldKind uint32
+
+const (
+	FieldIgnored   FieldKind = C.TIDAL_FIELD_IGNORED
+	FieldMoved     FieldKind = C.TIDAL_FIELD_MOVED
+	FieldEdited    FieldKind = C.TIDAL_FIELD_EDITED
+	FieldRejected  FieldKind = C.TIDAL_FIELD_REJECTED
+	FieldSubmitted FieldKind = C.TIDAL_FIELD_SUBMITTED
+	FieldCancelled FieldKind = C.TIDAL_FIELD_CANCELLED
+)
+
+func fieldKind(n C.uint32_t) (FieldKind, error) {
+	if n == math.MaxUint32 {
+		return FieldIgnored, ErrRange
+	}
+	if n > C.TIDAL_FIELD_CANCELLED {
+		return FieldIgnored, ErrABI
+	}
+	return FieldKind(n), nil
+}
+
+// Handle accepts one normalized event with absolute mouse coordinates.
+// Deliver the entire bracketed paste in order, including its end. Only
+// FieldSubmitted authorizes accepting the value. Esc returns FieldCancelled
+// and clears rejection without clearing text. Other shortcuts stay with the app.
+func (f *Field) Handle(e Event) (FieldKind, error) {
+	event, err := encodeEvent(e)
+	if err != nil {
+		return FieldIgnored, err
+	}
+	st, err := f.acquire()
+	if err != nil {
+		return FieldIgnored, err
+	}
+	defer st.mu.Unlock()
+	st.event = event
+	return fieldKind(C.tidal_field_event(st.ptr, &st.event[0]))
+}
+
+// Draw paints the first row of area, registering it for mouse input.
+// A focused field places the text cursor for IME input. An unfocused
+// draw ends dragging and prevents an unfinished paste from committing.
+func (f *Field) Draw(s *Surface, area Rect, placeholder string, focused bool, theme Theme) error {
+	if !area.valid() || !theme.valid() || len(placeholder) > MaxText || !utf8.ValidString(placeholder) {
+		return ErrRange
+	}
+	st, err := f.acquire()
+	if err != nil {
+		return err
+	}
+	defer st.mu.Unlock()
+	screen, err := s.acquire()
+	if err != nil {
+		return err
+	}
+	defer screen.mu.Unlock()
+	if C.go_field_draw(unsafe.Pointer(st.ptr), unsafe.Pointer(screen.ptr), area.native(),
+		(*C.uint8_t)(unsafe.Pointer(unsafe.StringData(placeholder))), C.uint32_t(len(placeholder)),
+		flag(focused), theme.native()) != 1 {
+		return ErrRange
+	}
+	return nil
+}

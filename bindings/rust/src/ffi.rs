@@ -180,6 +180,39 @@ extern "C" {
         focused: u32,
         theme: *const Theme,
     ) -> u32;
+    pub fn tidal_find(
+        label: *const u8,
+        len: u32,
+        query: *const u8,
+        query_len: u32,
+        out: *mut [u32; 2],
+    ) -> u32;
+    pub fn tidal_filter(
+        data: *const u8,
+        len: u32,
+        offsets: *const u32,
+        count: u32,
+        query: *const u8,
+        query_len: u32,
+        indices: *mut u32,
+        capacity: u32,
+    ) -> u32;
+    pub fn tidal_field_create(text: *const u8, length: u32, max_bytes: u32) -> Context;
+    pub fn tidal_field_destroy(field: Context);
+    pub fn tidal_field_set(field: Context, text: *const u8, length: u32) -> u32;
+    pub fn tidal_field_insert(field: Context, text: *const u8, length: u32) -> u32;
+    pub fn tidal_field_text(field: *const c_void, out: *mut u8, capacity: u32) -> u32;
+    pub fn tidal_field_state(field: *const c_void, out: *mut [u32; 4]) -> u32;
+    pub fn tidal_field_event(field: Context, words: *const [u32; 6]) -> u32;
+    pub fn tidal_field_draw(
+        field: Context,
+        ctx: Context,
+        area: *const Rect,
+        placeholder: *const u8,
+        length: u32,
+        focused: u32,
+        theme: *const Theme,
+    ) -> u32;
     pub fn tidal_palette_create(records: *const u8, length: u32) -> Context;
     pub fn tidal_palette_destroy(palette: Context);
     pub fn tidal_palette_reset(palette: Context);

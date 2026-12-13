@@ -63,6 +63,40 @@ Projects, Jobs and Compose all accept `--snapshot`. For the complete setup and p
 
 Keep a `FocusRouter` in your app. During each draw, call `sync` with the same rectangles you paint and one stable, nonzero `FocusRegion` ID per control. Use `current()` to draw focus. Call `route(event)` once per input and deliver the original event to the returned target, even if `consumed` blocks app shortcuts. For a button, `activates(id)` checks Enter, Space or a left press. While a dialog is open, mark its controls with `.modal()` and call `sync` with `true`. On close, **omit all modal regions** and pass `false` to restore the previous focus. Even a disabled modal region makes a nonmodal frame invalid. See [Projects](examples/projects.rs).
 
+## Filter a growing list
+
+Use `Picker` for a fixed menu. For a changing collection, keep a `Field` for the query, a `FilterIndex` for the labels and a `VirtualList` for the visible results. Try the [job filter](examples/filter.rs) in the full SDK or a checkout.
+
+```sh
+cargo run --locked --offline --features static --example filter -- --snapshot
+cargo run --locked --offline --features static --example filter
+cargo test --locked --offline --features static --example filter
+```
+
+Type `café` to match `CAFÉ`. Press Down, then F5 to append another 10,000 jobs without losing the selected record. The example stops at 100,000. Ctrl+U clears the query. Enter prints the chosen label to stdout. Esc cancels. Matching records stay in insertion order.
+
+For a standalone dependency, start with this headless example. It searches duplicate labels and recovers a match in the **original label's UTF-8 bytes**, even when the query uses a different number of bytes.
+
+```rust
+use tidal_kit::{find, Field, FilterIndex};
+
+fn main() -> tidal_kit::Result<()> {
+    let query = Field::new("ks", FilterIndex::MAX_QUERY_BYTES)?;
+    let mut labels = FilterIndex::from_labels(["海Kſ", "docs", "海Kſ"])?;
+    labels.push("KS")?;
+    let mut buffer = [0; FilterIndex::MAX_QUERY_BYTES];
+    let q = query.text_into(&mut buffer)?;
+    let mut hits = vec![0; labels.len()];
+    let count = labels.filter_into(q, &mut hits)?;
+    assert_eq!(&hits[..count], &[0, 2, 3]);
+    let label = labels.get(hits[0] as usize).unwrap();
+    assert_eq!(&label[find(label, q)?.unwrap()], "Kſ");
+    Ok(())
+}
+```
+
+`filter(query)?` returns a new vector. `filter_into` reuses a slice and returns the **total** match count, even when only a prefix fits. Resize your results buffer after appending labels or read just `&hits[..count.min(hits.len())]`. For an input stream, [wake the app](#wake-an-idle-screen-from-a-worker) and refresh once per batch.
+
 ## Inspect styled log lines
 
 Use `ansi_line` for one line of captured command output. It accepts a string or bytes up to 1 MiB, stops at LF and skips terminal commands, including hyperlink URIs. Only supported SGR styling affects the grid. **Treat the appearance as untrusted.** For external logs, use `AnsiColors::Plain` with a trusted base style so a source cannot hide text with colors or attributes.

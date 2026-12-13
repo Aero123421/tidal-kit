@@ -231,6 +231,32 @@ pointer lifetimes and concurrent closure. Run `go test -race ./...` on a
 race-detector target with the shared library configured, or add
 `-tags tidal_static` to use the archive.
 
+## Edit one line
+
+Create `field, err := ui.NewField(initial, maxBytes)` with a capacity of
+1–65,536 bytes. Check the error and defer `field.Close()`. Use
+`ui.MaxQueryBytes` for a [searchable virtual list](../bindings/go/README.md#filter-a-changing-list).
+`field.Draw(s, area, placeholder, focused, theme)` paints the first row,
+updates mouse hit testing and places the text cursor when focused.
+
+Pass the original event to `field.Handle(e)` and check its error. Forward
+all events of a bracketed paste to the same field. A paste commits as
+one edit or is rejected in full. A focus loss during paste prevents it
+from committing. For dragging outside the field, register the region
+with `Capture: true` in the focus router. Shift+Left and Shift+Right
+extend the selection. Home and End move within the value.
+
+- `Text()` returns a Go-owned string. `State()` reports the cursor, ordered
+  selection bounds in UTF-8 bytes and a rejection flag. After checking
+  both errors, use `value[state.SelectionStart:state.SelectionEnd]` to
+  copy the selection while the value is unchanged.
+- `Insert(text)` replaces the selection or inserts at the cursor. Check
+  both the error and the returned `FieldKind`. `Set(text)` replaces the
+  full value and moves the cursor to its end. Invalid UTF-8, controls,
+  directional overrides and overflow reject the edit.
+- Handle `FieldRejected` explicitly. Only `FieldSubmitted` authorizes accepting
+  the value. Esc returns `FieldCancelled` and leaves the text intact.
+
 ## Edit multiline text
 
 [Compose](../bindings/go/cmd/compose/main.go) opens an empty 64 KiB

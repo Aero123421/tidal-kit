@@ -1,0 +1,153 @@
+use tidal_kit::{
+    Attrs, Button, Error, Event, Field, FieldResult::*, FieldState, Key, Modifiers, MouseKind,
+    Rect, Result, Theme, Tidal, MAX_TEXT_BYTES,
+};
+
+fn key(key: Key) -> Event {
+    Event::Key {
+        key,
+        mods: Modifiers::default(),
+    }
+}
+
+#[test]
+fn single_line_edits_preserve_selection_on_rejection() -> Result<()> {
+    for max in [0, Field::MAX_BYTES + 1, usize::MAX] {
+        assert!(matches!(Field::new("", max), Err(Error::Field)));
+    }
+    let mut field = Field::new("A海", 4)?;
+    field.handle(Event::Key {
+        key: Key::Left,
+        mods: Modifiers {
+            shift: true,
+            ..Default::default()
+        },
+    })?;
+    let selected = FieldState {
+        cursor: 1,
+        selection: 1..4,
+        rejected: false,
+    };
+    assert_eq!(field.state()?, selected);
+    assert_eq!(field.insert("")?, Ignored);
+    assert_eq!(field.state()?, selected);
+    for bad in [
+        "\0", "\r", "\n", "\t", "\x1b", "\u{85}", "\u{202e}", "12345",
+    ] {
+        assert!(Field::new(bad, 4).is_err());
+        assert_eq!(field.set(bad), Err(Error::Field));
+        assert_eq!(field.insert(bad)?, Rejected);
+        assert_eq!(field.text()?, "A海");
+        assert_eq!(
+            field.state()?,
+            FieldState {
+                rejected: true,
+                ..selected.clone()
+            }
+        );
+        assert_eq!(field.handle(key(Key::Enter))?, Rejected);
+    }
+    assert_eq!(field.handle(key(Key::Escape))?, Cancelled);
+    assert_eq!(field.state()?, selected);
+    assert_eq!(field.insert(b"\xff")?, Rejected);
+    assert_eq!(field.insert("日")?, Edited);
+    assert_eq!(field.text()?, "A日");
+    assert_eq!(field.handle(key(Key::Enter))?, Submitted);
+    assert_eq!(field.handle(key(Key::Tab))?, Ignored);
+    assert_eq!(field.handle(key(Key::Character('!')))?, Rejected);
+    assert_eq!(field.handle(key(Key::Left))?, Moved);
+    assert_eq!(field.handle(key(Key::Enter))?, Rejected);
+    field.set("")?;
+    assert_eq!(field.handle(key(Key::Enter))?, Submitted);
+    assert_eq!(field.text_into(&mut [])?, "");
+    Ok(())
+}
+
+#[test]
+fn paste_is_atomic_and_focus_loss_discards_partial_bytes() -> Result<()> {
+    let mut field = Field::new("a", 5)?;
+    for bad in [&b"b\r\nc"[..], b"12345", b"b\xff"] {
+        field.handle(Event::PasteBegin)?;
+        for &byte in bad {
+            assert_eq!(field.handle(Event::PasteByte(byte))?, Ignored);
+        }
+        assert_eq!(field.text()?, "a");
+        assert_eq!(field.handle(Event::PasteEnd)?, Rejected);
+    }
+    for event in [
+        Event::PasteBegin,
+        Event::PasteByte(b'b'),
+        Event::Focus(false),
+        Event::Focus(true),
+    ] {
+        field.handle(event)?;
+    }
+    assert_eq!(field.handle(Event::PasteEnd)?, Rejected);
+    assert_eq!(field.text()?, "a");
+    field.handle(Event::PasteBegin)?;
+    for byte in "海".bytes() {
+        field.handle(Event::PasteByte(byte))?;
+    }
+    assert_eq!(field.handle(Event::PasteEnd)?, Edited);
+    assert_eq!(field.text()?, "a海");
+    let mut buffer = [42; 6];
+    assert_eq!(field.text_into(&mut buffer[..3]), Err(Error::Field));
+    assert_eq!(buffer, [42; 6]);
+    assert_eq!(field.text_into(&mut buffer)?, "a海");
+    assert_eq!(&buffer[4..], &[42; 2]);
+    Ok(())
+}
+
+#[test]
+fn draw_and_drag_in_absolute_cells() -> Result<()> {
+    let mut ui = Tidal::new(16, 4)?;
+    let mut field = Field::new("", 64)?;
+    let area = Rect::new(2, 1, 12, 2);
+    let theme = Theme::HIGH_CONTRAST_DARK;
+    ui.text(3, 2, "untouched", Default::default())?;
+    field.draw(&mut ui, area, "Search", true, theme)?;
+    assert!(ui.snapshot()?.contains("Search"));
+    assert_eq!(ui.text_cursor(), Some((2, 1)));
+    field.set("A海B")?;
+    field.draw(&mut ui, area, "", true, theme)?;
+    assert_eq!(ui.text_cursor(), Some((6, 1)));
+    let mouse = |kind, x| Event::Mouse {
+        kind,
+        x,
+        y: 1,
+        button: Button::Left,
+        mods: Default::default(),
+    };
+    assert_eq!(field.handle(mouse(MouseKind::Press, 3))?, Moved);
+    field.draw(&mut ui, area, "", true, theme)?;
+    assert_eq!(ui.text_cursor(), Some((3, 1)));
+    let caret = ui.cell_at(3, 1).unwrap();
+    assert_eq!((caret.text(), caret.width), ("海", 2));
+    assert!(caret.style.attrs.contains(Attrs::REVERSE));
+    field.handle(mouse(MouseKind::Move, 5))?;
+    field.handle(mouse(MouseKind::Release, 5))?;
+    assert_eq!(field.state()?.selection, 1..4);
+    assert_eq!(field.insert("x")?, Edited);
+    assert_eq!(field.text()?, "AxB");
+    field.draw(&mut ui, area, "", false, theme)?;
+    assert_eq!(ui.text_cursor(), None);
+    assert!(ui.snapshot()?.contains("untouched"));
+    assert_eq!(
+        field.draw(&mut ui, area, &"x".repeat(MAX_TEXT_BYTES + 1), true, theme),
+        Err(Error::TextTooLong)
+    );
+    Ok(())
+}
+
+#[test]
+fn maximum_capacity_and_oversized_edits() -> Result<()> {
+    let mut full = "x".repeat(Field::MAX_BYTES);
+    let mut field = Field::new(&full, Field::MAX_BYTES)?;
+    assert_eq!(field.text()?, full);
+    full.push('!');
+    assert_eq!(field.set(&full), Err(Error::Field));
+    assert!(field.state()?.rejected);
+    assert_eq!(field.insert(&full)?, Rejected);
+    assert_eq!(field.text()?.len(), Field::MAX_BYTES);
+    Ok(())
+}

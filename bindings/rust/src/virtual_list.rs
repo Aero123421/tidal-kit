@@ -5,7 +5,8 @@ use std::ops::Range;
 ///
 /// The list stores only indices and geometry. Use [Self::set_len] when your
 /// collection changes and [Self::select] to locate a record after reordering.
-/// For built-in text search over copied labels, see [crate::Picker].
+/// For growing collections, pair with [crate::Field] and [crate::FilterIndex].
+/// For a fixed menu with built-in text search, see [crate::Picker].
 ///
 /// ```
 /// use tidal_kit::{Align, Theme, Tidal, VirtualList};

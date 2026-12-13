@@ -216,6 +216,73 @@ In `Event`, call `r, err := focus.Handle(e)`. After checking the error, forward 
 
 For a dialog, call `Sync` with the last argument set to `true` and mark its children `Modal: true`. The next nonmodal sync restores the previous control if still available. See the full SDK’s `docs/GO-COMPONENTS.md` for capture, paste handling and headless tests.
 
+## Filter a changing list
+
+Use [Field](field.go) for a single editable line and [FilterIndex](filter.go)
+for labels that correspond to your own rows. Keep both on the app model.
+Here a new query selects the first result. Appending rows keeps the current
+selection because matches stay in source order.
+
+```go
+type search struct {
+    field   *tidal.Field
+    index   tidal.FilterIndex
+    list    tidal.VirtualList
+    labels  []string
+    matches []uint32
+}
+
+func (m *search) refresh(newQuery bool) error {
+    query, err := m.field.Text()
+    if err != nil { return err }
+    matches, err := m.index.Filter(query, m.matches)
+    if err != nil { return err }
+    m.matches = matches
+    m.list.SetLen(len(matches))
+    if newQuery { m.list.Select(0) }
+    return nil
+}
+
+func (m *search) add(labels []string) error {
+    if err := m.index.Append(labels...); err != nil { return err }
+    m.labels = append(m.labels, labels...)
+    return m.refresh(false)
+}
+```
+
+1. Create `field, err := tidal.NewField("", tidal.MaxQueryBytes)`. Check the
+   error, defer `field.Close()`, then create `m := &search{field: field}`.
+   Call `m.add` with the initial labels and again from `Wake` when a
+   [worker](#deliver-work-to-the-ui) publishes a batch.
+2. Draw `m.field.Draw(s, header, "Filter", true, theme)` and check the error.
+   Draw the list below it. For each visible result `i`, read
+   `m.labels[m.matches[i]]`. Keep filtering out of `Draw`.
+3. Send input to `kind, err := m.field.Handle(e)`. Check the error first.
+   On `FieldEdited`, call `m.refresh(true)` and redraw. Redraw on
+   `FieldMoved`. For `FieldIgnored`, let `m.list.Handle(e)` process
+   navigation. Forward the entire bracketed paste to the same field.
+4. On `FieldSubmitted`, check `i, ok := m.list.Selected()` and use
+   `m.matches[i]` as the original row index when `ok`. Show an error on
+   `FieldRejected`. Rejected edits preserve the old value and block
+   submission until a successful edit, a successful `Set`, or Esc.
+   Esc returns `FieldCancelled` and keeps the text.
+
+`Filter` searches the packed labels in one native call. Pass nil for a fresh
+result or reuse the previous slice. `total, err := m.index.FilterInto(query, dst)`
+writes up to `len(dst)` original indices and returns the full count. Pass
+nil to count only. `Reset(labels...)` replaces all rows and `Reset()`
+empties the index. Both reuse storage. Keep the index in place after its
+first use. It needs no `Close`.
+
+For highlighting, `start, end, ok, err := tidal.Find(label, query)` returns
+the first match as a byte range **in the label**. For example, searching
+`"海Kſ"` for `"ks"` yields `label[3:8]`. Simple Unicode 15 case folding
+keeps `ß` distinct from `ss` and does no normalization. Empty queries match
+every row. Queries accept up to 512 valid UTF-8 bytes. The index holds
+up to 1,048,576 labels and 64 MiB of data including embedded NULs and
+newlines. Invalid label bytes never match. Use display-safe labels when
+showing arbitrary records.
+
 ## Display a log line and inspect cells
 
 Use `Text` or `TextN` for ordinary text. For output from a command that

@@ -1,0 +1,217 @@
+//go:build cgo && (linux || darwin || (windows && amd64))
+
+package tidal
+
+import (
+	"strings"
+	"sync"
+	"testing"
+)
+
+func testField(t *testing.T, text string, limit int) *Field {
+	t.Helper()
+	f, err := NewField(text, limit)
+	check(t, err)
+	t.Cleanup(func() { _ = f.Close() })
+	return f
+}
+
+func fieldEvent(t *testing.T, f *Field, e Event, want FieldKind) {
+	t.Helper()
+	got, err := f.Handle(e)
+	if err != nil || got != want {
+		t.Fatalf("field event %+v returned %v %v, want %v", e, got, err, want)
+	}
+}
+
+func TestFieldAtomicRejection(t *testing.T) {
+	for _, limit := range []int{0, MaxFieldBytes + 1} {
+		if _, err := NewField("", limit); err != ErrRange {
+			t.Fatal(limit, err)
+		}
+	}
+	const initial = "海e\u0301"
+	f := testField(t, initial, 8)
+	fieldEvent(t, f, Event{Kind: Key, Code: Left, Mods: Shift}, FieldMoved)
+	want := FieldState{Cursor: 3, SelectionStart: 3, SelectionEnd: 6}
+	if s, err := f.State(); err != nil || s != want {
+		t.Fatal(s, err)
+	}
+	for _, bad := range []string{"a\tb", "\n", "\r", "\x00", "\x1b", "\u202e", "\xff", strings.Repeat("x", MaxFieldBytes+1)} {
+		if _, err := NewField(bad, MaxFieldBytes); err != ErrRange {
+			t.Fatal(err)
+		}
+		if err := f.Set(bad); err != ErrRange {
+			t.Fatal(err)
+		}
+		fieldEvent(t, f, Event{Kind: Key, Code: Enter}, FieldRejected)
+		fieldEvent(t, f, Event{Kind: Key, Code: Escape}, FieldCancelled)
+		if s, err := f.State(); err != nil || s != want {
+			t.Fatal(s, err)
+		}
+		if k, err := f.Insert(bad); err != nil || k != FieldRejected {
+			t.Fatal(k, err)
+		}
+		want.Rejected = true
+		if s, err := f.State(); err != nil || s != want {
+			t.Fatal(s, err)
+		}
+		want.Rejected = false
+		if got, err := f.Text(); err != nil || got != initial {
+			t.Fatal(got, err)
+		}
+		fieldEvent(t, f, Event{Kind: Key, Code: Escape}, FieldCancelled)
+	}
+	if k, err := f.Insert(""); err != nil || k != FieldIgnored {
+		t.Fatal(k, err)
+	}
+	if k, err := f.Insert("xy"); err != nil || k != FieldEdited {
+		t.Fatal(k, err)
+	}
+	owned, err := f.Text()
+	check(t, err)
+	if err := f.Set("too large"); err != ErrRange {
+		t.Fatal(err)
+	}
+	fieldEvent(t, f, Event{Kind: Key, Code: Left}, FieldMoved)
+	fieldEvent(t, f, Event{Kind: Key, Code: Enter}, FieldRejected)
+	check(t, f.Set("eight123"))
+	fieldEvent(t, f, Event{Kind: Key, Rune: '!'}, FieldRejected)
+	fieldEvent(t, f, Event{Kind: Key, Code: Backspace}, FieldEdited)
+	fieldEvent(t, f, Event{Kind: Key, Code: Enter}, FieldSubmitted)
+	if got, err := f.Text(); err != nil || got != "eight12" || owned != "海xy" {
+		t.Fatal(got, owned, err)
+	}
+}
+
+func TestFieldPasteAndFocus(t *testing.T) {
+	f := testField(t, "x", 5)
+	s := surface(t)
+	paste := func(text string) {
+		t.Helper()
+		fieldEvent(t, f, Event{Kind: PasteBegin}, FieldIgnored)
+		for _, b := range []byte(text) {
+			fieldEvent(t, f, Event{Kind: PasteByte, Byte: b}, FieldIgnored)
+		}
+	}
+	for _, bad := range []string{"\xff", "a\nb", "12345", "123456"} {
+		paste(bad)
+		fieldEvent(t, f, Event{Kind: PasteEnd}, FieldRejected)
+		fieldEvent(t, f, Event{Kind: Key, Code: Enter}, FieldRejected)
+	}
+	paste("abc")
+	check(t, f.Draw(s, s.Area(), "", false, DefaultTheme()))
+	fieldEvent(t, f, Event{Kind: PasteEnd}, FieldRejected)
+	paste("海!")
+	if text, err := f.Text(); err != nil || text != "x" {
+		t.Fatal(text, err)
+	}
+	fieldEvent(t, f, Event{Kind: PasteEnd}, FieldEdited)
+	if text, err := f.Text(); err != nil || text != "x海!" {
+		t.Fatal(text, err)
+	}
+	fieldEvent(t, f, Event{Kind: Key, Code: Enter}, FieldSubmitted)
+	fieldEvent(t, f, Event{Kind: Key, Code: Tab}, FieldIgnored)
+	fieldEvent(t, f, Event{Kind: Key, Code: Down}, FieldIgnored)
+}
+
+func TestFieldDrawAndDrag(t *testing.T) {
+	f := testField(t, "a海b", 32)
+	s := surface(t)
+	area := Rect{X: 3, Y: 2, Width: 10, Height: 3}
+	draw := func() { t.Helper(); check(t, f.Draw(s, area, "Filter", true, DuskTheme())) }
+	draw()
+	if x, y, ok, err := s.TextCursor(); err != nil || !ok || x != 7 || y != 2 {
+		t.Fatal(x, y, ok, err)
+	}
+	fieldEvent(t, f, Event{Kind: Mouse, X: 4, Y: 2, Button: MouseLeft}, FieldMoved)
+	fieldEvent(t, f, Event{Kind: Mouse, X: 6, Y: 2, Button: MouseLeft, Action: Move}, FieldMoved)
+	fieldEvent(t, f, Event{Kind: Mouse, X: 6, Y: 2, Button: MouseNone, Action: Release}, FieldMoved)
+	if st, err := f.State(); err != nil || st != (FieldState{Cursor: 4, SelectionStart: 1, SelectionEnd: 4}) {
+		t.Fatal(st, err)
+	}
+	draw()
+	if x, _, _, err := s.TextCursor(); err != nil || x != 6 {
+		t.Fatal(x, err)
+	}
+	fieldEvent(t, f, Event{Kind: Key, Rune: 'x'}, FieldEdited)
+	if value, err := f.Text(); err != nil || value != "axb" {
+		t.Fatal(value, err)
+	}
+	check(t, f.Set(""))
+	draw()
+	if c, ok, err := s.CellAt(5, 2); err != nil || !ok || c.Text() != "F" || c.Style.FG != DuskTheme().Muted {
+		t.Fatal(c, ok, err)
+	}
+	if _, err := f.Handle(Event{Kind: Mouse, X: -1}); err != ErrRange {
+		t.Fatal(err)
+	}
+	if err := f.Draw(s, area, "\xff", true, DuskTheme()); err != ErrRange {
+		t.Fatal(err)
+	}
+	check(t, s.Close())
+	if err := f.Draw(s, area, "", true, DuskTheme()); err != ErrClosed {
+		t.Fatal(err)
+	}
+}
+
+func TestFieldAliasesAndClose(t *testing.T) {
+	f := testField(t, "abc", 32)
+	alias := *f
+	s := surface(t)
+	var wg, ready sync.WaitGroup
+	for i := 0; i < 4; i++ {
+		ready.Add(1)
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if value, err := alias.Text(); err != nil || value != "abc" {
+				t.Errorf("shared text %q, %v", value, err)
+			}
+			ready.Done()
+			for j := 0; j < 100; j++ {
+				_, _ = alias.Text()
+				_, _ = alias.State()
+				_, _ = alias.Handle(Event{Kind: Key, Code: Left})
+				_ = alias.Draw(s, s.Area(), "", true, DefaultTheme())
+			}
+		}()
+	}
+	ready.Wait()
+	check(t, f.Close())
+	wg.Wait()
+	if _, err := alias.Text(); err != ErrFieldClosed {
+		t.Fatal(err)
+	}
+	if _, err := alias.Insert("x"); err != ErrFieldClosed {
+		t.Fatal(err)
+	}
+	if err := alias.Draw(s, s.Area(), "", true, DuskTheme()); err != ErrFieldClosed {
+		t.Fatal(err)
+	}
+	if _, err := (*Field)(nil).State(); err != ErrFieldClosed {
+		t.Fatal(err)
+	}
+	check(t, alias.Close())
+}
+
+func BenchmarkFieldDraw(b *testing.B) {
+	f, err := NewField("日本語", MaxQueryBytes)
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer f.Close()
+	s, err := New(60, 1)
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer s.Close()
+	area := s.Area()
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if err := f.Draw(s, area, "Search", true, DefaultTheme()); err != nil {
+			b.Fatal(err)
+		}
+	}
+}

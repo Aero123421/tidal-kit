@@ -150,6 +150,12 @@ fn main() -> tidal_kit::Result<()> {
 
 `pick` は `Result<Option<usize>>` を返します。確定時の `Ok(Some(i))` の `i` は元の配列の 0 始まりの位置です。Esc、Ctrl+C、入力終了では `Ok(None)` です。1〜16,384 件、各項目の区切り 1 バイトを含めて合計 1 MiB までで、項目内の NUL は使えません。検索語は UTF-8 で 4,096 バイトまでです。画面に埋め込む `Picker` の検索語は 1,024 バイトまでです。
 
+### 追加される項目を絞り込む
+
+候補が増える一覧には、1 行入力の `Field`、検索用の `FilterIndex`、表示範囲を管理する `VirtualList` を組み合わせます。[ジョブ検索の例](../bindings/rust/README.md#filter-a-growing-list) で `café` と入力すると `CAFÉ` を含む項目が表示されます。下矢印で選択してから F5 を押すと、選択を保ったまま 1 万件を追加できます。
+
+貼り付けは全体を `field.handle(event)?` に渡します。改行やタブを含むと入力全体が拒否され、直前の値を保ちます。`FieldResult::Rejected` では警告を表示し、`Submitted` のときだけ選択を確定します。`Edited` で検索をやり直します。`find` が返す範囲は元のラベルの UTF-8 バイト位置です。[検索と選択の維持](RUST-COMPONENTS.md#filter-incoming-records) も参照してください。
+
 ## 対話アプリを書く
 
 [カウンター](../bindings/rust/examples/counter.rs) は `App` を実装しています。`run(&mut model, Options::default())?` で開始します。

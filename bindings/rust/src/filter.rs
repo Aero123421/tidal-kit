@@ -1,0 +1,194 @@
+//! Unicode substring matching over caller-owned labels.
+use super::{check_abi, ffi, Error, Result};
+use std::ops::Range;
+
+/// First case-insensitive substring as a half-open byte range in the original
+/// label. The range can differ in length from the query. An empty query
+/// matches `0..0`. Invalid UTF-8 bytes in a label interrupt a match.
+///
+/// Uses Unicode 15.0 simple case folding without normalization or expansion.
+/// The label can be up to 64 MiB, the query up to 512 UTF-8 bytes.
+///
+/// ```
+/// use tidal_kit::find;
+/// let label = "海Kſ";
+/// let range = find(label, "ks")?.unwrap();
+/// assert_eq!(range, 3..8);
+/// assert_eq!(&label[range], "Kſ");
+/// assert_eq!(find("Straße", "strasse")?, None);
+/// # Ok::<(), tidal_kit::Error>(())
+/// ```
+pub fn find(label: impl AsRef<[u8]>, query: &str) -> Result<Option<Range<usize>>> {
+    let label = label.as_ref();
+    if label.len() > FilterIndex::MAX_BYTES || query.len() > FilterIndex::MAX_QUERY_BYTES {
+        return Err(Error::InvalidFilter);
+    }
+    check_abi()?;
+    let mut out = [0; 2];
+    // SAFETY: the bounded slices and separate two-word output live through
+    // this call. The native matcher retains no pointers.
+    let result = unsafe {
+        ffi::tidal_find(
+            label.as_ptr(),
+            label.len() as u32,
+            query.as_ptr(),
+            query.len() as u32,
+            &mut out,
+        )
+    };
+    match result {
+        0 => Ok(None),
+        1 => Ok(Some(out[0] as usize..out[1] as usize)),
+        _ => Err(Error::InvalidFilter),
+    }
+}
+
+/// Append-only labels packed once for repeated searches. Each query scans
+/// the packed bytes in a single native call using the rules of [find].
+/// Labels may be empty or duplicated and may contain NULs and newlines.
+/// Results refer to original, zero-based positions in insertion order.
+///
+/// Use this with a [crate::Field] and a [crate::VirtualList] for a changing
+/// collection, or use [crate::Picker] for a fixed menu.
+///
+/// ```
+/// use tidal_kit::FilterIndex;
+/// let mut index = FilterIndex::from_labels(["CAFÉ", "Tea", "Café"])?;
+/// let mut hits = [0; 2];
+/// assert_eq!(index.filter_into("afé", &mut hits)?, 2);
+/// assert_eq!(hits, [0, 2]);
+/// index.push("café")?;
+/// assert_eq!(index.filter("afé")?, [0, 2, 3]);
+/// assert_eq!(index.filter_into("afé", &mut hits)?, 3); // total, even if truncated
+/// # Ok::<(), tidal_kit::Error>(())
+/// ```
+pub struct FilterIndex {
+    data: Vec<u8>,
+    // offsets[i]..offsets[i+1] is the exact byte range for label i.
+    offsets: Vec<u32>,
+}
+
+impl Default for FilterIndex {
+    fn default() -> Self {
+        Self {
+            data: Vec::new(),
+            offsets: vec![0],
+        }
+    }
+}
+
+impl FilterIndex {
+    pub const MAX_LABELS: usize = 1 << 20;
+    pub const MAX_BYTES: usize = 64 << 20;
+    pub const MAX_QUERY_BYTES: usize = 512;
+
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Copy an iterator of strings or byte slices into contiguous storage.
+    pub fn from_labels(labels: impl IntoIterator<Item = impl AsRef<[u8]>>) -> Result<Self> {
+        let mut index = Self::new();
+        index.extend(labels)?;
+        Ok(index)
+    }
+
+    pub fn len(&self) -> usize {
+        self.offsets.len() - 1
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// Discard all labels and retain capacity for a rebuild.
+    pub fn clear(&mut self) {
+        self.data.clear();
+        self.offsets.truncate(1);
+    }
+
+    /// Append one label and return its stable position until [Self::clear].
+    pub fn push(&mut self, label: impl AsRef<[u8]>) -> Result<usize> {
+        let bytes = label.as_ref();
+        let row = self.len();
+        if row == Self::MAX_LABELS || bytes.len() > Self::MAX_BYTES - self.data.len() {
+            return Err(Error::InvalidFilter);
+        }
+        self.offsets.try_reserve(1).map_err(|_| Error::Allocation)?;
+        self.data
+            .try_reserve(bytes.len())
+            .map_err(|_| Error::Allocation)?;
+        self.data.extend_from_slice(bytes);
+        self.offsets.push(self.data.len() as u32);
+        Ok(row)
+    }
+
+    /// Append a whole batch. On error all previous labels remain unchanged
+    /// and no part of the batch is added.
+    pub fn extend(&mut self, labels: impl IntoIterator<Item = impl AsRef<[u8]>>) -> Result<()> {
+        let before = self.offsets.len();
+        for label in labels {
+            if let Err(error) = self.push(label) {
+                self.offsets.truncate(before);
+                self.data.truncate(self.offsets[before - 1] as usize);
+                return Err(error);
+            }
+        }
+        Ok(())
+    }
+
+    /// Borrow an original UTF-8 label. Returns None for a missing row or
+    /// invalid UTF-8. Use [Self::get_bytes] to inspect arbitrary bytes.
+    pub fn get(&self, index: usize) -> Option<&str> {
+        std::str::from_utf8(self.get_bytes(index)?).ok()
+    }
+
+    pub fn get_bytes(&self, index: usize) -> Option<&[u8]> {
+        let start = *self.offsets.get(index)? as usize;
+        let end = *self.offsets.get(index + 1)? as usize;
+        Some(&self.data[start..end])
+    }
+
+    /// Collect every matching row. Use [Self::filter_into] to reuse storage.
+    pub fn filter(&self, query: &str) -> Result<Vec<u32>> {
+        if query.len() > Self::MAX_QUERY_BYTES {
+            return Err(Error::InvalidFilter);
+        }
+        let mut rows = Vec::new();
+        rows.try_reserve_exact(self.len())
+            .map_err(|_| Error::Allocation)?;
+        rows.resize(self.len(), 0);
+        let total = self.filter_into(query, &mut rows)?;
+        rows.truncate(total);
+        Ok(rows)
+    }
+
+    /// Return the total number of matches and fill the first
+    /// `min(total, rows.len())` slots with their indices. Further slots are
+    /// untouched. Pass an empty slice to count only. No allocation.
+    pub fn filter_into(&self, query: &str, rows: &mut [u32]) -> Result<usize> {
+        if query.len() > Self::MAX_QUERY_BYTES {
+            return Err(Error::InvalidFilter);
+        }
+        check_abi()?;
+        // SAFETY: offsets always contains len()+1 monotone boundaries spanning
+        // data. All lengths fit u32 and rows is a separate writable slice.
+        let total = unsafe {
+            ffi::tidal_filter(
+                self.data.as_ptr(),
+                self.data.len() as u32,
+                self.offsets.as_ptr(),
+                self.len() as u32,
+                query.as_ptr(),
+                query.len() as u32,
+                rows.as_mut_ptr(),
+                rows.len().min(self.len()) as u32,
+            )
+        };
+        if total == u32::MAX {
+            Err(Error::InvalidFilter)
+        } else {
+            Ok(total as usize)
+        }
+    }
+}

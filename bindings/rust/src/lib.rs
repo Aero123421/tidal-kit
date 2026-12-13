@@ -20,6 +20,8 @@ mod app;
 mod cells;
 mod diff;
 mod ffi;
+mod field;
+mod filter;
 mod focus;
 mod input;
 mod palette;
@@ -37,6 +39,8 @@ pub use app::{
 };
 pub use cells::{ansi_width, AnsiColors, AnsiOptions, Cell};
 pub use diff::{DiffInfo, DiffView};
+pub use field::{Field, FieldResult, FieldState};
+pub use filter::{find, FilterIndex};
 pub use focus::{FocusRegion, FocusResult, FocusRouter};
 pub use input::{Button, Event, Key, Modifiers, MouseKind, MousePixels, Parser};
 pub use palette::{Command, CommandPalette, CommandResult};
@@ -85,6 +89,8 @@ pub enum Error {
     InvalidCommands,
     Diff,
     InvalidLabels,
+    InvalidFilter,
+    Field,
     InvalidLayout,
     InvalidSplit,
     InvalidFocus,
@@ -116,6 +122,10 @@ impl fmt::Display for Error {
             Self::TerminalIo => "terminal I/O or restoration failed",
             Self::InvalidTerminalOptions => "unsupported terminal mode or invalid inline size",
             Self::TextArea => "text area operation failed (check text and byte limit)",
+            Self::Field => "field operation failed (check single-line text and byte limit)",
+            Self::InvalidFilter => {
+                "filter requires at most 1,048,576 labels, 64 MiB of data and a 512-byte query"
+            }
             Self::InvalidBars => "use up to 131,072 bars and select an existing index",
             Self::InvalidFocus => {
                 "check focus capacity, unique nonzero IDs and omit modal regions when closed"
