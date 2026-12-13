@@ -1,0 +1,54 @@
+#ifdef _WIN32
+#include <fcntl.h>
+#include <io.h>
+#endif
+#include <stdio.h>
+#include <stdlib.h>
+#include <tidal_app.h>
+
+#define CHECK(expr) do { if (!(expr)) { \
+    fprintf(stderr, "Picker parity failed at line %d: %s\n", __LINE__, #expr); \
+    exit(EXIT_FAILURE); \
+} } while (0)
+
+int main(void) {
+#ifdef _WIN32
+    CHECK(_setmode(_fileno(stdout), _O_BINARY) >= 0);
+#endif
+    tidal_ctx *ui = tidal_create(46, 7);
+    const tidal_rect area = {3, 1, 55, 8};
+    const char labels[] = "east\0東京\0west\0東京\0京橋\0north";
+    tidal_picker *p = tidal_picker_create_multi((const uint8_t *)labels, sizeof labels);
+    CHECK(ui && p && tidal_picker_set_checked(p, 5, 1));
+    const uint32_t steps[][6] = {
+        {TIDAL_KEY, TIDAL_KEY_CHAR, 0x4eac, 0, 0, 0},
+        {TIDAL_KEY, TIDAL_KEY_F2, 0, 0, 0, 0},
+        {TIDAL_KEY, TIDAL_KEY_DOWN, 0, TIDAL_SHIFT, 0, 0},
+        {TIDAL_KEY, TIDAL_KEY_DOWN, 0, TIDAL_SHIFT, 0, 0},
+        {TIDAL_KEY, TIDAL_KEY_UP, 0, TIDAL_SHIFT, 0, 0},
+        {TIDAL_KEY, TIDAL_KEY_CHAR, 0x6a4b, 0, 0, 0},
+        {TIDAL_KEY, TIDAL_KEY_ENTER, 0, 0, 0, 0},
+    };
+    for (size_t i = 0; i < sizeof steps / sizeof *steps; ++i) {
+        uint32_t words[6], checked[6];
+        for (int j = 0; j < 6; ++j) words[j] = tidal_read_word(&steps[i][j]);
+        uint32_t expected = steps[i][1] == TIDAL_KEY_ENTER ? TIDAL_PICK_CONFIRMED : TIDAL_PICK_CHANGED;
+        CHECK(tidal_picker_event(p, words) == expected);
+        CHECK(tidal_picker_draw(p, ui, &area, 1, NULL));
+        uint32_t count = tidal_picker_checked(p, checked, 6);
+        CHECK(count <= 6 && tidal_picker_selected(p));
+        CHECK(printf("%u,%u", tidal_picker_count(p), tidal_picker_selected(p) - 1) > 0);
+        for (uint32_t j = 0; j < count; ++j) CHECK(printf(",%u", checked[j]) > 0);
+        CHECK(putchar(0) != EOF);
+        uint8_t bytes[1024];
+        uint32_t n = tidal_snapshot(ui, bytes, sizeof bytes);
+        CHECK(n <= sizeof bytes && fwrite(bytes, 1, n, stdout) == n && putchar(0) != EOF);
+        n = tidal_render(ui);
+        CHECK(n != TIDAL_RENDER_ERROR);
+        if (n) CHECK(fwrite(tidal_output(ui), 1, n, stdout) == n);
+        CHECK(putchar(0) != EOF);
+    }
+    tidal_picker_destroy(p);
+    tidal_destroy(ui);
+    return fflush(stdout) == 0 ? 0 : 1;
+}
