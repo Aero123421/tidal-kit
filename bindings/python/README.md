@@ -22,7 +22,7 @@ To install a wheel instead, return to the SDK root.
 
 ## Install offline
 
-Use 64-bit Python 3.9 or later with `ctypes`. The full SDK ZIP includes wheels for Linux x86-64 and arm64, macOS 13+ on Apple silicon, and Windows x64. Each wheel bundles both native libraries. The pixel library loads when you first create a `PixelSurface` or `VectorPath`. You can use it without Zig.
+Use 64-bit Python 3.9 or later with `ctypes`. The full SDK ZIP includes wheels for Linux x86-64 and arm64, macOS 13+ on Apple silicon, and Windows x64. Each wheel bundles both native libraries. The pixel library loads when you first create a `PixelSurface`, `VectorPath` or `ImageViewport`. You can use it without Zig.
 
 From the extracted SDK root, run the following on Linux or macOS.
 
@@ -519,6 +519,31 @@ If you already have packed RGB24 data, use `ui.draw_rgb(data, src_width, src_hei
 - `rgb()` returns owned bytes. Reuse a contiguous `bytearray(3 * width * height)` with `copy_rgb(output)` or replace all pixels with `write_rgb(data)`. Scale another surface with `composite(source, x, y, width, height)`, or use `composite_rgb(data, src_width, src_height, x, y, width, height)`.
 - `load_png(data, max_width=1280, max_height=960, background=0xFFFFFF)` fits a static 8-bit non-interlaced PNG without enlargement, flattens alpha and updates `width` and `height`. Limit input to 16 MiB and 16,777,216 pixels. Axes are at most 8,192, or up to 32,768 high with `allow_tall=True`. The output bounds must fit the surface limits. Decode failures preserve the image. Catch `PngError` and check its `status` against `PngStatus`.
 - For a known Kitty Graphics terminal, `kitty(image_id, cols, rows)` and `remove_kitty(image_id)` return independent command bytes. Use a unique nonzero 32-bit ID you own. The library sends nothing and never probes the terminal.
+
+### Zoom in on an image
+
+Keep an `ImageViewport` between frames. Here the pointer is over destination pixel (48, 42). Subtract the drawing origin and use the pixel center to zoom in on the same spot.
+
+```python
+from tidal import ImageViewport, PixelSurface, Sampling
+
+with PixelSurface(160, 80) as source, PixelSurface(96, 84) as canvas:
+    source.gradient(0, 0, 160, 80, 0x101935, 0x20658A)
+    source.circle(81, 41, 3, 0xFFCD75)
+    view = ImageViewport(source.width, source.height, 80, 80)
+    x, y = 8, 2
+    pointer = (48.5 - x, 42.5 - y)
+    assert view.pixel_at(0.5, 0.5) is None  # top margin at fit
+    view.zoom_at(4, *pointer)
+    assert view.pixel_at(*pointer) == (81, 41)
+    canvas.draw_view(source, view, x, y, sampling=Sampling.NEAREST)
+```
+
+- `zoom_at(zoom, x, y)` sets magnification relative to fit, clamped to 1–8,192. `drag(dx, dy)` moves the image in display pixels. `move_to(source_x, source_y)` centers a source point where bounds allow. `resize(width, height)` preserves zoom and adjusts the center if needed. `reset()` restores fit.
+- `project(x, y)` maps a source point to local display coordinates. `unproject(x, y)` reverses that mapping. Both return continuous coordinates even outside the image. `pixel_at(x, y)` returns source indices or `None` in margins or outside the target. `scale` gives display pixels per source pixel.
+- The viewport stores geometry only. Inspect `center_x`, `center_y`, `zoom`, `width` and `height`, or save an independent view with `copy.copy(view)`. Source axes are 1–8,192 and target axes 1–65,535. Coordinates and deltas must be finite with magnitude ≤ 1,048,576.
+- Draw between distinct surfaces with a source matching `source_width` and `source_height`. Drawing respects the destination clip, preserves margins and accepts an integer origin and `alpha=0..255`.
+- `Sampling.AUTO` (default) averages covered pixels when shrinking and keeps sharp pixel edges when enlarging. Choose `Sampling.NEAREST` or bilinear `Sampling.LINEAR` for a fixed method. Older pixel libraries without this API raise `NotImplementedError` on viewport creation.
 
 ### Draw and hit-test reusable paths
 

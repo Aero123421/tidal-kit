@@ -26,7 +26,7 @@ __version__ = "2.0.0"
 __all__ = ["Tidal", "Cell", "Attr", "Mode", "Batch", "Decoder",
            "color_scale", "contrast_ratio", "ink", "wrapped_height",
            "KeyEvent", "MouseEvent", "MousePixel", "FocusEvent", "PasteEvent",
-           "PixelSurface", "PngError", "PngStatus", "App", "Action",
+           "PixelSurface", "ImageViewport", "Sampling", "PngError", "PngStatus", "App", "Action",
            "VectorPath", "PathCommand", "Transform", "FillRule",
            "Field", "FieldResult", "FieldState", "FilterIndex", "find",
            "TextArea", "TextAreaState", "Edit", "Picker", "Choice", "Command",
@@ -861,17 +861,20 @@ class Decoder:
             action = 256
 
 
-@lru_cache(maxsize=4)
-def _load_pixels(path):
-    """Load the independent pixel ABI only for a pixel surface or vector path."""
-    lib = C.CDLL(str(path))
-    u, i, p, b, f = C.c_uint32, C.c_int32, C.c_void_p, C.c_char_p, C.c_float
-
+def _pixels_binder(lib):
     def bind(name, result, *args):
         fn = getattr(lib, "tidal_pixels_" + name)
         fn.argtypes, fn.restype = args, result
         return fn
+    return bind
 
+
+@lru_cache(maxsize=4)
+def _load_pixels(path):
+    """Load the independent pixel ABI on first use."""
+    lib = C.CDLL(str(path))
+    u, i, p, b, f = C.c_uint32, C.c_int32, C.c_void_p, C.c_char_p, C.c_float
+    bind = _pixels_binder(lib)
     if bind("version", u)() != 1:
         raise RuntimeError("Expected Tidal Pixels ABI 1")
     bind("create", p, u, u)
@@ -969,11 +972,7 @@ def _bitmap(data, width, height, channels, *, limit=8 * _MAX):
 @lru_cache(maxsize=4)
 def _path_api(lib):
     u, p, f = C.c_uint32, C.c_void_p, C.c_float
-
-    def bind(name, result, *args):
-        fn = getattr(lib, "tidal_pixels_" + name)
-        fn.argtypes, fn.restype = args, result
-
+    bind = _pixels_binder(lib)
     try:
         bind("path_create", p, p, u, f)
         bind("path_destroy", None, p)
@@ -1115,6 +1114,149 @@ class VectorPath(_Owned):
                         width: float = 1) -> bool:
         """Test the stroke in device pixels, independent of clips and alpha."""
         return self._hit(self._lib.tidal_pixels_path_contains_stroke, transform, _stroke_width(width), x, y)
+
+
+class Sampling(IntEnum):
+    """AUTO averages when shrinking and preserves pixel edges when enlarging."""
+    AUTO = 0
+    NEAREST = 1
+    LINEAR = 2
+
+
+class _ImageView(C.Structure):
+    _fields_ = [("source_width", C.c_uint32), ("source_height", C.c_uint32),
+                ("width", C.c_uint32), ("height", C.c_uint32),
+                ("center_x", C.c_double), ("center_y", C.c_double), ("zoom", C.c_double)]
+
+
+@lru_cache(maxsize=4)
+def _view_api(lib):
+    u, i, p, d = C.c_uint32, C.c_int32, C.c_void_p, C.c_double
+    v = C.POINTER(_ImageView)
+    bind = _pixels_binder(lib)
+    try:
+        bind("view_init", u, v, u, u, u, u)
+        bind("view_resize", u, v, u, u)
+        bind("view_reset", u, v)
+        bind("view_move_to", u, v, d, d)
+        bind("view_drag", u, v, d, d)
+        bind("view_zoom_at", u, v, d, d, d)
+        bind("view_scale", d, v)
+        bind("view_project", u, v, d, d, C.POINTER(d))
+        bind("view_unproject", u, v, d, d, C.POINTER(d))
+        bind("view_pixel_at", u, v, d, d, C.POINTER(u))
+        bind("draw_view", u, p, p, v, i, i, u, u)
+    except AttributeError as err:
+        raise NotImplementedError("Rebuild Tidal Pixels for image viewports") from err
+    return lib
+
+
+class ImageViewport:
+    """Fit, zoom and pan an image. Target coordinates are local to the viewport.
+
+    Holds geometry only. Pixel (x, y) has center (x + 0.5, y + 0.5).
+    """
+    __slots__ = ("_lib", "_state")
+
+    def __init__(self, source_width: int, source_height: int, width: int, height: int, *, library=None):
+        self._lib = _view_api(_library(library, pixels=True))
+        state = _ImageView()
+        if not self._lib.tidal_pixels_view_init(
+                state, _integer(source_width, 1, 8192), _integer(source_height, 1, 8192),
+                _integer(width, 1, 65535), _integer(height, 1, 65535)):
+            raise ValueError("Invalid image viewport dimensions")
+        self._state = state
+
+    def __deepcopy__(self, memo):
+        # Published records never change. Share the CDLL instead of copying its pointers.
+        from copy import copy
+        return copy(self)
+
+    @property
+    def source_width(self) -> int:
+        return self._state.source_width
+
+    @property
+    def source_height(self) -> int:
+        return self._state.source_height
+
+    @property
+    def width(self) -> int:
+        return self._state.width
+
+    @property
+    def height(self) -> int:
+        return self._state.height
+
+    @property
+    def center_x(self) -> float:
+        return self._state.center_x
+
+    @property
+    def center_y(self) -> float:
+        return self._state.center_y
+
+    @property
+    def zoom(self) -> float:
+        return self._state.zoom
+
+    @property
+    def scale(self) -> float:
+        """Display pixels per source pixel."""
+        return self._lib.tidal_pixels_view_scale(self._state)
+
+    def _change(self, fn, *args):
+        # ctypes releases the GIL. Never mutate a record borrowed by a draw
+        # or shared with a shallow copy of this viewport.
+        state = _ImageView.from_buffer_copy(self._state)
+        if not fn(state, *args):
+            raise ValueError("Invalid image viewport change")
+        self._state = state
+
+    def resize(self, width: int, height: int) -> None:
+        """Resize the target, preserving zoom and keeping the center in bounds."""
+        self._change(self._lib.tidal_pixels_view_resize,
+                     _integer(width, 1, 65535), _integer(height, 1, 65535))
+
+    def reset(self) -> None:
+        """Center and fit the entire source in the current target."""
+        self._change(self._lib.tidal_pixels_view_reset)
+
+    def move_to(self, source_x: float, source_y: float) -> None:
+        """Center on a source point as far as the image bounds allow."""
+        self._change(self._lib.tidal_pixels_view_move_to, _number(source_x), _number(source_y))
+
+    def drag(self, dx: float, dy: float) -> None:
+        """Move the displayed image by a delta in display pixels."""
+        self._change(self._lib.tidal_pixels_view_drag, _number(dx), _number(dy))
+
+    def zoom_at(self, zoom: float, x: float, y: float) -> None:
+        """Set zoom relative to fit (1..8192), anchored at a display point."""
+        self._change(self._lib.tidal_pixels_view_zoom_at, _number(zoom), _number(x), _number(y))
+
+    def _map(self, fn, x, y):
+        out = (C.c_double * 2)()
+        if not fn(self._state, _number(x), _number(y), out):
+            raise ValueError("Invalid image viewport projection")
+        return out[0], out[1]
+
+    def project(self, x: float, y: float) -> tuple[float, float]:
+        """Map a source point to display coordinates without clipping."""
+        return self._map(self._lib.tidal_pixels_view_project, x, y)
+
+    def unproject(self, x: float, y: float) -> tuple[float, float]:
+        """Map a display point to source coordinates without clipping."""
+        return self._map(self._lib.tidal_pixels_view_unproject, x, y)
+
+    def pixel_at(self, x: float, y: float) -> Optional[tuple[int, int]]:
+        """Return source indices or None outside the target or in a margin."""
+        out = (C.c_uint32 * 2)()
+        result = self._lib.tidal_pixels_view_pixel_at(self._state, _number(x), _number(y), out)
+        if result == 0:
+            return None
+        if result != 1:
+            raise ValueError("Invalid image viewport hit test")
+        return out[0], out[1]
 
 
 class PixelSurface(_Owned):
@@ -1300,6 +1442,22 @@ class PixelSurface(_Owned):
         data = _bitmap(data, src_width, src_height, 3)
         self._draw(self._lib.tidal_pixels_composite, data, len(data), src_width, src_height,
                    *_box(x, y, width, height), _number(radius, 0), _uint(alpha, 255))
+
+    def draw_view(self, source: "PixelSurface", view: ImageViewport, x: int = 0, y: int = 0, *,
+                  sampling: Sampling = Sampling.AUTO, alpha: int = 255) -> None:
+        """Draw a distinct surface at an integer origin, preserving margins and the active clip."""
+        if not isinstance(source, PixelSurface) or not isinstance(view, ImageViewport):
+            raise TypeError("Expected a PixelSurface source and an ImageViewport")
+        if source is self:
+            raise ValueError("Source and destination surfaces must be distinct")
+        if source._lib._handle != self._lib._handle:
+            raise ValueError("Both surfaces must use the same Tidal Pixels library")
+        if not isinstance(sampling, Sampling):
+            raise TypeError("Expected a Sampling mode")
+        fn = _view_api(self._lib).tidal_pixels_draw_view
+        if not fn(self._ctx, source._ctx, view._state, _integer(x, -_MAX, _MAX),
+                  _integer(y, -_MAX, _MAX), sampling.value, _uint(alpha, 255)):
+            raise ValueError("Source dimensions must match the image viewport")
 
     def composite(self, source, x, y, width, height, *, radius=0, alpha=255):
         """Borrow another surface for the draw. Self-compositing uses a snapshot."""

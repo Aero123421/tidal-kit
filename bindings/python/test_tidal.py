@@ -19,7 +19,8 @@ from tidal import (Action, App, Attr, Batch, Cell, Decoder, FocusEvent, ImageMet
                    color_scale, contrast_ratio, ink, wrapped_height, Popup, place_popup,
                    DataGrid, GridEffect, GridRect, GridSpan,
                    Field, FieldResult, FieldState, FilterIndex, find,
-                   MouseEvent, MousePixel, PasteEvent, PixelSurface, PngError, PngStatus, Tidal,
+                   MouseEvent, MousePixel, PasteEvent, PixelSurface, ImageViewport, Sampling,
+                   PngError, PngStatus, Tidal,
                    VectorPath, PathCommand as P, Transform, FillRule,
                    TextArea, TextAreaState, Picker, CommandPalette, Command, Edit,
                    Choice, VirtualList, TestScreen, Theme, Focus, Region, Route, Split, SplitLayout)
@@ -838,6 +839,118 @@ class TestVectorPath(unittest.TestCase):
                 path.contains(1, 1)
             with self.assertRaises(RuntimeError):
                 image.fill_path(path, 1)
+
+
+class TestImageViewport(unittest.TestCase):
+    def test_bounds_and_double_precision(self):
+        view = ImageViewport(200, 100, 400, 400)
+        self.assertEqual((view.source_width, view.source_height, view.width, view.height),
+                         (200, 100, 400, 400))
+        self.assertEqual((view.center_x, view.center_y, view.zoom, view.scale), (100, 50, 1, 2))
+        self.assertEqual(view.project(0.5, 0.5), (1, 101))
+        self.assertEqual(view.unproject(-1, 0), (-0.5, -50))
+        self.assertEqual(view.pixel_at(0, 100), (0, 0))
+        self.assertIsNone(view.pixel_at(0, math.nextafter(100, 0)))
+        self.assertEqual(view.pixel_at(399.5, math.nextafter(300, 0)), (199, 99))
+        for point in ((400, 200), (-1, 101), (0, 300), (200, 400)):
+            self.assertIsNone(view.pixel_at(*point))
+
+        view = ImageViewport(900, 600, 300, 200)
+        self.assertEqual(view.scale, 1 / 3)
+        anchor = (119.4, 63.1)
+        source = view.unproject(*anchor)
+        for zoom in (5, 1.5, 20, 8192, 1):
+            view.zoom_at(zoom, *anchor)
+            for projected, original in zip(view.project(*source), anchor):
+                self.assertAlmostEqual(projected, original, delta=1e-8)
+
+    def test_changes_and_copy(self):
+        view = ImageViewport(48, 32, 20, 20)
+        original = copy.copy(view)
+        self.assertIsNone(view.pixel_at(2, 1))
+        self.assertEqual(view.pixel_at(10, 10), (24, 16))
+        view.zoom_at(4, 10, 10)
+        view.drag(2.5, -1.25)
+        view.resize(22, 18)
+        self.assertEqual(view.pixel_at(11, 9), (22, 16))
+        self.assertEqual((view.center_x, view.center_y, view.zoom), (22.5, 16.75, 4))
+        self.assertEqual((original.width, original.height, original.zoom), (20, 20, 1))
+        view.move_to(12.123456789, 20)
+        self.assertEqual((view.center_x, view.center_y), (12.123456789, 20))
+        saved = copy.deepcopy(view)
+        view.zoom_at(9000, 11, 9)
+        self.assertEqual(view.zoom, 8192)
+        view.reset()
+        self.assertEqual((saved.center_x, saved.center_y, saved.zoom), (12.123456789, 20, 4))
+        self.assertEqual((view.width, view.height, view.center_x, view.center_y, view.zoom),
+                         (22, 18, 24, 16, 1))
+
+    def test_invalid_geometry_is_atomic(self):
+        for dims in ((0, 1, 1, 1), (1, 8193, 1, 1), (1, 1, 65536, 1), (1, 1, 1, 2**32 + 1)):
+            with self.assertRaises(ValueError):
+                ImageViewport(*dims)
+        view = ImageViewport(8192, 8192, 65535, 65535)
+        with self.assertRaises(AttributeError):
+            view.zoom = 2
+        for op, args in ((view.resize, (1, 0)), (view.move_to, (0, math.nan)),
+                         (view.drag, (math.inf, 1)), (view.zoom_at, (2, 0, -2**20 - 1)),
+                         (view.project, (math.nan, 0)), (view.unproject, (2**20 + 1, 0)),
+                         (view.pixel_at, (0, -math.inf))):
+            with self.assertRaises(ValueError):
+                op(*args)
+        self.assertEqual((view.center_x, view.center_y, view.zoom, view.width, view.height),
+                         (4096, 4096, 1, 65535, 65535))
+        with self.assertRaises(TypeError):
+            view.zoom_at(True, 0, 0)
+
+    def test_sampling_clip_negative_origin_and_alpha(self):
+        view = ImageViewport(2, 1, 1, 1)
+        with PixelSurface(2, 1) as source, PixelSurface(4, 4) as dest:
+            source.pixel(1, 0, 0xC80000)
+            with patch("ctypes.string_at", side_effect=AssertionError("unexpected copy")):
+                dest.draw_view(source, view)
+                dest.draw_view(source, view, x=1, sampling=Sampling.NEAREST)
+            self.assertEqual(dest.rgb()[:6], bytes.fromhex("640000c80000"))
+            view.resize(4, 4)
+            dest.clear()
+            dest.draw_view(source, view, sampling=Sampling.LINEAR)
+            self.assertEqual(dest.rgb()[12:24:3], bytes([0, 50, 150, 200]))
+            dest.clear()
+            with dest.clip(0, 0, 2, 2):
+                dest.draw_view(source, view, x=-1, alpha=128)
+            dest.draw_view(source, view, alpha=0)
+            self.assertEqual(dest.rgb(), bytes(15) + b"\x64" + bytes(32))
+            self.assertEqual(source.rgb(), bytes.fromhex("000000c80000"))
+
+    def test_draw_errors_and_lifetime(self):
+        view = ImageViewport(2, 1, 2, 1)
+        with PixelSurface(2, 1) as dest:
+            with PixelSurface(2, 1) as source:
+                source.clear(0xABCDEF)
+                for options in (dict(alpha=256), dict(x=2**20 + 1), dict(y=-2**20 - 1)):
+                    with self.assertRaises(ValueError):
+                        dest.draw_view(source, view, **options)
+                for options in (dict(x=0.5), dict(alpha=True), dict(sampling=1)):
+                    with self.assertRaises(TypeError):
+                        dest.draw_view(source, view, **options)
+                with self.assertRaises(ValueError):
+                    dest.draw_view(dest, view)
+                with self.assertRaises(TypeError):
+                    dest.draw_view(source, None)
+                with ThreadPoolExecutor(1) as pool:
+                    with self.assertRaises(RuntimeError):
+                        pool.submit(dest.draw_view, source, view).result()
+                source.resize(1, 1)
+                with self.assertRaises(ValueError):
+                    dest.draw_view(source, view)
+            with self.assertRaises(RuntimeError):
+                dest.draw_view(source, view)
+            self.assertEqual(dest.rgb(), bytes(6))
+            with PixelSurface(2, 1) as other:
+                other.clear(0x123456)
+                dest.draw_view(other, view)
+            self.assertEqual(dest.rgb(), bytes.fromhex("123456123456"))
+        self.assertEqual(view.pixel_at(1.5, 0.5), (1, 0))
 
 
 class TestPixels(unittest.TestCase):
