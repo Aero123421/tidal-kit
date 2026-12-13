@@ -10,7 +10,7 @@ import tempfile
 from review_parity import ROOT, stage
 
 
-def clients(work, prefix, static, source):
+def clients(work, prefix, static, source, *, cpp=False):
     app = work / "app"
     lib = stage(prefix, work / "sdk", static)
     shutil.copytree(ROOT / "tests/control_clients", app)
@@ -50,16 +50,20 @@ def clients(work, prefix, static, source):
     run("zig", "build-exe", "-j1", "--dep", "tidal", "-Mroot=main.zig",
         "-Mtidal=../sdk/src/root.zig", "-femit-bin=zig-client")
     yield "Zig", run("./zig-client")
-    run("cc", "-std=c11", "-Wall", "-Wextra", "-Werror", "-I../sdk/include",
-        "main.c", f"-L{lib}", "-ltidal_static" if static else "-ltidal", "-o", "c-client")
+    flags = ["-Wall", "-Wextra", "-Werror", "-I../sdk/include",
+             "main.c", f"-L{lib}", "-ltidal_static" if static else "-ltidal"]
+    run("cc", "-std=c11", *flags, "-o", "c-client")
     yield "C", run("./c-client")
+    if cpp:
+        run("c++", "-x", "c++", "-std=c++17", *flags, "-o", "cpp-client")
+        yield "C++", run("./cpp-client")
     tags = ["-tags", "tidal_static"] if static else []
     yield "Go", run("go", "run", "-buildvcs=false", *tags, "main.go")
     features = ["--features", "tidal-kit/static"] if static else []
     yield "Rust", run("cargo", "run", "--quiet", "--offline", *features)
 
 
-def compare(source, python_client, records):
+def compare(source, python_client, records, *, cpp=False):
     cli = argparse.ArgumentParser(description=sys.modules["__main__"].__doc__)
     cli.add_argument("--prefix", type=Path, default=ROOT / "zig-out")
     cli.add_argument("--static", action="store_true")
@@ -70,7 +74,7 @@ def compare(source, python_client, records):
     if len(expected) != len(records):
         raise AssertionError("Python client returned the wrong number of fields")
     with tempfile.TemporaryDirectory(prefix="tidal-" + source.name + "-") as tmp:
-        for name, data in clients(Path(tmp), prefix, args.static, source):
+        for name, data in clients(Path(tmp), prefix, args.static, source, cpp=cpp):
             actual = data.split(b"\0")
             if len(actual) != len(records) + 1 or actual.pop():
                 raise AssertionError(f"{name} returned malformed output ({len(data)} bytes)")
