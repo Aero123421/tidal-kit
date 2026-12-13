@@ -13,6 +13,7 @@ const input = @import("input.zig");
 const TextArea = @import("textarea.zig");
 const Picker = @import("picker.zig").Picker;
 const MultiPicker = @import("multi_picker.zig");
+const Slider = @import("slider.zig");
 pub const Field = @import("field.zig");
 const Action = @import("app.zig").Action;
 const Canvas = core.Canvas;
@@ -46,6 +47,7 @@ const Kind = enum {
     text_area,
     picker,
     multi_picker,
+    slider,
     list,
     tabs,
     custom,
@@ -60,6 +62,7 @@ const Slot = struct { column: u16 = 0, child: u8 = 0, offscreen: bool = false };
 const Control = struct {
     slot: Slot = .{},
     kind: Kind,
+    axis: layout.Axis = .horizontal,
     release: bool = false,
     label_hash: u64 = 0,
     shortcut: ?u21 = null,
@@ -102,6 +105,7 @@ pub fn UI(comptime Id: type) type {
         suspended_id: ?scene.Id = null,
         captured_id: ?scene.Id = null,
         press: scene.Press = .{},
+        sliding: ?Id = null,
         dialog_frame: ?core.Rect = null,
         dismiss_outside: bool = false,
         dismiss_pressed: bool = false,
@@ -113,6 +117,9 @@ pub fn UI(comptime Id: type) type {
             target: ?Id = null,
             activated: ?Id = null,
             changed: ?Id = null,
+            /// Preview and cancellation repaint without committing a value.
+            /// A committed slider change also sets changed.
+            adjustment: ?Slider.Result = null,
             rejected: ?Id = null,
             cancelled: bool = false,
             /// Borrow-free event and coordinates for custom controls.
@@ -171,6 +178,7 @@ pub fn UI(comptime Id: type) type {
                 list: []const Text,
                 tabs: []const Text,
                 picker,
+                slider: layout.Axis,
                 custom: Custom,
             },
             id: ?Id = null,
@@ -269,6 +277,8 @@ pub fn UI(comptime Id: type) type {
             fn track(node: *const Node, axis: layout.Axis, parent: Canvas, auto_fit: bool) layout.Track {
                 if (if (axis == .horizontal) node.horizontal else node.vertical) |value| return value;
                 if (node.size) |size| return size;
+                if (node.content == .slider and node.content.slider != axis)
+                    return .{ .fixed = 1 +| (if (axis == .horizontal) node.pad_x else node.pad_y) *| 2 };
                 if (auto_fit or node.intrinsic) {
                     const x = node.pad_x *| 2;
                     const y = node.pad_y *| 2;
@@ -439,6 +449,10 @@ pub fn UI(comptime Id: type) type {
         pub fn picker(id: Id) Node {
             return .{ .id = id, .content = .picker };
         }
+        /// Horizontal rails rise to the right. Vertical rails rise upward.
+        pub fn slider(id: Id, axis: layout.Axis) Node {
+            return .{ .id = id, .content = .{ .slider = axis } };
+        }
         /// Paint immediately with fn(ctx, Canvas, Theme, focused: bool) void.
         /// A null ID makes the node decorative. The context never escapes draw.
         pub fn custom(id: ?Id, ctx: anytype, comptime callback: anytype) Node {
@@ -470,7 +484,7 @@ pub fn UI(comptime Id: type) type {
             self.suspended_id = s.suspended_id;
             self.captured_id = s.captured_id;
             if (s.captured_id) |id| {
-                if (id != s.focused_id and (self.drag_state != null or self.controls[@intCast(id)].kind == .text_area))
+                if (id != s.focused_id and (self.drag_state != null or self.controls[@intCast(id)].kind == .text_area or self.controls[@intCast(id)].kind == .slider))
                     self.captured_id = null;
             }
             if (self.captured_id == null) self.drag_state = null;
@@ -562,6 +576,7 @@ pub fn UI(comptime Id: type) type {
             errdefer |err| {
                 self.last_error = err;
                 _ = self.invalidate();
+                _ = self.reconcileSlider(model, true);
                 self.depth = 0;
                 self.focus_id = null;
                 self.suspended_id = null;
@@ -586,6 +601,7 @@ pub fn UI(comptime Id: type) type {
                 }
             }
             self.save(&s);
+            _ = self.reconcileSlider(model, false);
             self.last_error = null;
             self.dialog_frame = null;
             self.dismiss_outside = false;
@@ -715,6 +731,7 @@ pub fn UI(comptime Id: type) type {
                 .field => .field,
                 .text_area => .text_area,
                 .picker => .picker,
+                .slider => .slider,
                 .list => .list,
                 .tabs => .tabs,
                 .custom => if (node.id != null) .custom else return,
@@ -734,6 +751,10 @@ pub fn UI(comptime Id: type) type {
                     control.visible = c.h;
                 },
                 .checkbox => _ = try binding(bool, model, id),
+                .slider => {
+                    _ = try binding(Slider, model, id);
+                    control.axis = node.content.slider;
+                },
                 .picker => {
                     if (binding(MultiPicker, model, id)) |m| {
                         control.kind = .multi_picker;
@@ -806,6 +827,7 @@ pub fn UI(comptime Id: type) type {
                     widgets.label(c.view(.{ .x = 4, .w = c.w -| 4, .h = 1 }), label, .left, mark);
                 },
                 .text_area => (try binding(TextArea, model, node.id.?)).draw(c, active, t),
+                .slider => |axis| _ = (try binding(Slider, model, node.id.?)).draw(c, axis, active, t),
                 .field => |label| {
                     const state = try binding(Field, model, node.id.?);
                     state.draw(c, label, active, t);
@@ -863,6 +885,25 @@ pub fn UI(comptime Id: type) type {
             return if (kind == .multi_picker) &(try binding(MultiPicker, model, id)).picker else binding(Picker, model, id);
         }
 
+        // Keep just the id across frames. A model can disappear under a
+        // modal or leave the layout entirely while the mouse is down.
+        fn reconcileSlider(self: *Self, model: anytype, interrupt: bool) bool {
+            const id = self.sliding orelse return false;
+            const index = Index.indexOf(id);
+            const state = binding(Slider, model, id) catch null;
+            if (!interrupt and self.captured_id == index and self.focused() == id) {
+                const ctrl = self.controls[index];
+                if (state) |value| if (self.bounds(id)) |area| {
+                    if (ctrl.kind == .slider and ctrl.axis == value.axis and value.dragging() and
+                        std.meta.eql(value.area, area)) return false;
+                };
+            }
+            if (self.captured_id == index) self.captured_id = null;
+            self.sliding = null;
+            if (state) |value| return value.cancel() == .cancelled;
+            return false;
+        }
+
         // Input may span multiple layout passes. Never finish a prefix or
         // suffix in a control that lost ownership, even if it reappeared.
         fn abandonPaste(self: *Self, model: anytype) void {
@@ -904,6 +945,12 @@ pub fn UI(comptime Id: type) type {
         }
 
         pub fn handle(self: *Self, model: anytype, ev: input.Event) Result {
+            const interrupted = self.reconcileSlider(model, switch (ev) {
+                .key => |k| k.code == .tab or k.mods.alt,
+                .mouse => |m| m.kind == .press and m.button == .left,
+                .paste_begin => true,
+                else => false,
+            });
             if (ev == .mouse) {
                 if (self.outsidePress(ev.mouse)) |result| {
                     if (self.press.hold != null) {
@@ -916,6 +963,7 @@ pub fn UI(comptime Id: type) type {
             var s = self.router();
             defer self.save(&s);
             var result = Result{};
+            if (interrupted) result.action = .redraw;
             const held = self.press.pressed();
             if (self.press.hold != null and (ev == .key or ev == .paste_begin)) {
                 s.release();
@@ -994,6 +1042,16 @@ pub fn UI(comptime Id: type) type {
             if (result.routed) |msg| self.respond(model, result.target.?, msg, &result) catch {
                 result.rejected = result.target;
             };
+            if (result.adjustment) |effect| {
+                result.action = .redraw;
+                if (effect == .preview) {
+                    self.sliding = result.target;
+                    if (!s.capture(route.?)) _ = self.reconcileSlider(model, true);
+                } else if (result.target == self.sliding) {
+                    self.sliding = null;
+                    s.release();
+                }
+            }
             if (result.activated != null or result.changed != null or result.rejected != null) result.action = .redraw;
             return result;
         }
@@ -1135,6 +1193,14 @@ pub fn UI(comptime Id: type) type {
                     const checked = try binding(bool, model, id);
                     checked.* = !checked.*;
                     result.changed = id;
+                },
+                .slider => {
+                    const state = try binding(Slider, model, id);
+                    const effect = state.handle(ev);
+                    if (effect == .ignored) return;
+                    result.adjustment = effect;
+                    if (effect == .changed) result.changed = id;
+                    if (effect == .cancelled) result.cancelled = false;
                 },
                 .text_area => {
                     const state = try binding(TextArea, model, id);
@@ -2173,4 +2239,74 @@ test "compact picker accepts a click on its preview without capturing a text dra
     try t.expect(m.other.isChecked(0) and v.captured_id == null);
     _ = v.handle(&m, mouseEvent(2, 0, .left));
     try t.expect(v.captured_id != null);
+}
+
+test "slider drags route outside the rail and Esc reverts without dismissing a modal" {
+    const t = std.testing;
+    const V = TestUI;
+    var m = struct { other: Slider }{ .other = try Slider.init(100, 26, 10) };
+    var grid = try core.Grid.init(t.allocator, 40, 10);
+    defer grid.deinit();
+    var v = V{};
+    const root = V.button(.save, "Apply");
+    const dialog = V.Dialog{ .title = "Volume", .body = V.slider(.other, .horizontal), .width = 23, .height = 3 };
+    try v.tryDraw(&m, grid.canvas(), root, dialog);
+    const r = v.bounds(.other).?;
+    const press = v.handle(&m, mouseEvent(r.x + r.w - 1, r.y, .left));
+    try t.expect(press.adjustment == .preview and press.changed == null and m.other.value == 100);
+    try v.tryDraw(&m, grid.canvas(), root, dialog);
+    try t.expect(v.captured_id != null and m.other.dragging());
+    var move = mouseEvent(1, 9, .left);
+    move.mouse.kind = .move;
+    try t.expect(v.handle(&m, move).adjustment == .preview);
+    try t.expectEqual(0, m.other.value);
+    const esc = v.handle(&m, keyEvent(.escape));
+    try t.expect(esc.adjustment == .cancelled and !esc.cancelled and esc.changed == null);
+    try t.expect(!m.other.dragging() and m.other.value == 26 and v.captured_id == null);
+    try t.expect(v.handle(&m, keyEvent(.escape)).cancelled);
+    _ = v.handle(&m, mouseEvent(r.x, r.y, .left));
+    var release = mouseEvent(39, 9, .none);
+    release.mouse.kind = .release;
+    const commit = v.handle(&m, release);
+    try t.expect(commit.adjustment == .changed and commit.changed == .other);
+    try t.expectEqual(100, m.other.value);
+    try t.expect(v.captured_id == null and !m.other.dragging());
+    try t.expect(v.handle(&m, keyEvent(.left)).changed == .other);
+    try t.expectEqual(99, m.other.value);
+}
+
+test "slider capture is reconciled before a changed tree paints, even when the slider disappears" {
+    const t = std.testing;
+    const V = TestUI;
+    var m = struct { other: Slider }{ .other = try Slider.init(100, 12, 10) };
+    var grid = try core.Grid.init(t.allocator, 41, 10);
+    defer grid.deinit();
+    const c = grid.canvas();
+    const root = V.column(.{}, &.{ V.slider(.other, .horizontal), V.button(.save, "Save") });
+    for (0..8) |interruption| {
+        var v = V{};
+        try v.tryDraw(&m, c, root, null);
+        try t.expectEqual(1, v.bounds(.other).?.h);
+        try t.expect(v.handle(&m, mouseEvent(20, 0, .left)).adjustment == .preview);
+        try t.expect(m.other.value == 50 and m.other.dragging());
+        switch (interruption) {
+            0 => _ = v.handle(&m, .{ .focus = false }),
+            1 => _ = v.handle(&m, keyEvent(.tab)),
+            2 => v.draw(&m, c, V.button(.save, "Save")),
+            3 => v.draw(&m, c.view(.{ .w = 19, .h = 10 }), root),
+            4 => v.draw(&m, c, V.slider(.other, .vertical)),
+            5 => try v.tryDraw(&m, c, root, .{ .title = "Confirm", .body = V.button(.cancel, "Cancel") }),
+            6 => {
+                _ = v.invalidate();
+                v.draw(&m, c, root);
+            },
+            7 => _ = v.handle(&m, mouseEvent(1, 1, .left)),
+            else => unreachable,
+        }
+        try t.expect(m.other.value == 12 and !m.other.dragging() and v.sliding == null);
+        var release = mouseEvent(40, 0, .none);
+        release.mouse.kind = .release;
+        try t.expect(v.handle(&m, release).adjustment == null);
+        try t.expectEqual(12, m.other.value);
+    }
 }

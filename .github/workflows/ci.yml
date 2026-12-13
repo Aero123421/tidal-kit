@@ -233,6 +233,8 @@ jobs:
           python -I tests/editor_parity.py --prefix zig-out --static
           python -I tests/picker_parity.py --prefix zig-out
           python -I tests/picker_parity.py --prefix zig-out --static
+          python -I tests/interaction_parity.py --prefix zig-out
+          python -I tests/interaction_parity.py --prefix zig-out --static
           python -I tests/document_parity.py --prefix zig-out
           python -I tests/document_parity.py --prefix zig-out --static
           python -I tests/trace_parity.py --prefix zig-out

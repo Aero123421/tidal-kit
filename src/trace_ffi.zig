@@ -223,13 +223,7 @@ export fn tidal_brush_cancel(state: ?*State) u32 {
 
 export fn tidal_brush_event(state: ?*State, words: ?*const [6]u32, pixel: ?*const [4]u32) u32 {
     const s = state orelse return failed;
-    var ev = abi.eventFromWords(words) orelse return failed;
-    if (pixel) |px| {
-        const x, const y, const w, const h = px.*;
-        if (ev != .mouse or (x | y | w | h) > 65535 or w == 0 or h == 0 or
-            x / w != ev.mouse.x or y / h != ev.mouse.y) return failed;
-        ev.mouse.pixel = .{ .x = @intCast(x), .y = @intCast(y), .cell_w = @intCast(w), .cell_h = @intCast(h) };
-    }
+    const ev = abi.eventWithPixels(words, pixel) orelse return failed;
     var b = s.decode() orelse return failed;
     const result = b.handle(ev);
     s.* = State.encode(b);

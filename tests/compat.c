@@ -228,6 +228,25 @@ API(tidal_brush_set, U, tidal_brush *, U, U);
 API(tidal_brush_cancel, U, tidal_brush *);
 API(tidal_brush_event, U, tidal_brush *, const U *, const U *);
 
+VALUE(sizeof(tidal_pane_map), 24);
+VALUE(TIDAL_MAP_FREE, 0);
+VALUE(TIDAL_MAP_INSIDE, 1);
+VALUE(TIDAL_MAP_CLAMP, 2);
+API(tidal_pane_project, U, const tidal_pane_map *, double, double, double *);
+API(tidal_pane_unproject, U, const tidal_pane_map *, double, double, U, double *);
+API(tidal_pane_pointer, U, const tidal_pane_map *, const U *, const U *, U, double *);
+VALUE(sizeof(tidal_slider), 48);
+VALUE(TIDAL_SLIDER_IGNORED, 0);
+VALUE(TIDAL_SLIDER_PREVIEW, 1);
+VALUE(TIDAL_SLIDER_CHANGED, 2);
+VALUE(TIDAL_SLIDER_CANCELLED, 3);
+API(tidal_slider_init, U, tidal_slider *, U, U, U);
+API(tidal_slider_set, U, tidal_slider *, U);
+API(tidal_slider_sync, U, tidal_slider *, Area, U);
+API(tidal_slider_cancel, U, tidal_slider *);
+API(tidal_slider_event, U, tidal_slider *, const U *, const U *);
+API(tidal_slider_draw, U, tidal_slider *, Grid, Area, U, U, Colors);
+
 #if !defined(__wasm__)
 VALUE(TIDAL_DONE, 0);
 VALUE(TIDAL_EVENT, 1);

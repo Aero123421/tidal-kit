@@ -28,3 +28,15 @@ pub fn eventFromWords(in: ?*const [6]u32) ?input.Event {
     for (raw, 0..) |word, i| words[i] = std.mem.littleToNative(u32, word);
     return decode(&words);
 }
+
+/// The optional native-endian pixel record must belong to the same cell.
+pub fn eventWithPixels(words: ?*const [6]u32, pixel: ?*const [4]u32) ?input.Event {
+    var ev = eventFromWords(words) orelse return null;
+    if (pixel) |px| {
+        const x, const y, const w, const h = px.*;
+        if (ev != .mouse or (x | y | w | h) > 65535 or w == 0 or h == 0 or
+            x / w != ev.mouse.x or y / h != ev.mouse.y) return null;
+        ev.mouse.pixel = .{ .x = @intCast(x), .y = @intCast(y), .cell_w = @intCast(w), .cell_h = @intCast(h) };
+    }
+    return ev;
+}

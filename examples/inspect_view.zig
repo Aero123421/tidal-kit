@@ -75,11 +75,8 @@ fn mouse(self: *Viewer, m: ui.input.Mouse) ui.app.Action {
     }
     const c = self.canvas;
     if (c.w == 0 or c.h == 0 or (!inside(c, m.x, m.y) and self.drag == null)) return .ignore;
-    const point = m.position();
-    const local = Viewport.Position{
-        .x = std.math.clamp(point.x - f(c.x), 0, f(c.w)) * f(self.view.target.w) / f(c.w),
-        .y = std.math.clamp(point.y - f(c.y), 0, f(c.h)) * f(self.view.target.h) / f(c.h),
-    };
+    const pane = ui.image.PaneMap.init(c, self.view.target) catch return .ignore;
+    const local = pane.pointer(m, if (self.drag != null) .clamp else .inside) orelse return .ignore;
     if (m.kind == .move and m.button == .none and self.drag == null) {
         if (!self.hover) return .ignore;
         const p = self.view.pixelAt(local) orelse return .ignore;

@@ -3,8 +3,10 @@
 const std = @import("std");
 const core = @import("core.zig");
 pub const Viewport = @import("viewport.zig");
+pub const PaneMap = @import("pane_map.zig");
 test {
     _ = Viewport;
+    _ = PaneMap;
 }
 pub const Fit = enum { contain, stretch, cover };
 pub const Mode = enum { quadrants, half, mono };
@@ -27,6 +29,11 @@ pub const Metrics = struct {
     raster_w: usize,
     raster_h: usize,
     kind: enum(u32) { cells = 0, estimated = 1, measured = 2 },
+
+    /// Use the final clipped rectangle and allocate the bounded raster.
+    pub fn paneMap(self: Metrics, area: core.Rect) !PaneMap {
+        return PaneMap.init(area, .{ .w = self.raster_w, .h = self.raster_h });
+    }
 };
 
 pub const Image = struct {

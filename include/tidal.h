@@ -478,6 +478,53 @@ uint32_t tidal_brush_set(tidal_brush *brush, uint32_t first, uint32_t end);
 uint32_t tidal_brush_cancel(tidal_brush *brush);
 uint32_t tidal_brush_event(tidal_brush *brush, const uint32_t words[6], const uint32_t pixel[4]);
 
+/* A projection between absolute, fractional terminal cells and local raster
+ * pixels, for a stretched image in its final visible area. Use the actual
+ * drawing size (e.g. raster_width, raster_height from measure_image). Both
+ * axes start at 0, with centers at n+0.5. The cell rectangle must be
+ * nonempty and end at or before 8192. Each raster extent is 1..65535.
+ * project maps raster to terminal. unproject maps terminal to raster.
+ * FREE extends the plane, INSIDE rejects points outside its half-open rect,
+ * CLAMP keeps captured drags in [0,width) x [0,height). pointer unprojects
+ * a mouse event, using the pixel format of tidal_brush_event if available.
+ * Return 1 for a result or 0 on invalid input or a miss (out unchanged).
+ * Input coordinates must be finite and have magnitude <= 2^40. */
+typedef struct tidal_pane_map { tidal_rect area; uint32_t width, height; } tidal_pane_map;
+enum tidal_map_mode { TIDAL_MAP_FREE, TIDAL_MAP_INSIDE, TIDAL_MAP_CLAMP };
+uint32_t tidal_pane_project(const tidal_pane_map *map, double x, double y, double out[2]);
+uint32_t tidal_pane_unproject(const tidal_pane_map *map, double x, double y, uint32_t mode, double out[2]);
+uint32_t tidal_pane_pointer(const tidal_pane_map *map, const uint32_t words[6], const uint32_t pixel[4],
+                            uint32_t mode, double out[2]);
+
+/* Step slider. Init before use. Read value, maximum, page and dragging.
+ * All other fields are private. Maximum is 1..2147483647, value 0..maximum,
+ * page 1..maximum (0 on init selects ceil(maximum/10)). Init and set return
+ * 1 on success, 0 on invalid input. Set abandons any drag.
+ * sync supplies the visible track for custom rendering. draw clips the
+ * track, calls sync and paints it. Axis COLUMNS increases from left to
+ * right, ROWS from bottom to top. Empty geometry disables pointer input.
+ * Pass focus only to the active control. Forward captured moves, releases
+ * and focus loss. Mouse and keyboard use the same steps. Shift+arrows
+ * moves one page. Esc, blur and geometry or pixel scale changes restore
+ * the pre-drag value. As with a brush, a release commits even outside.
+ * sync, draw, event and cancel return a tidal_slider_result or UINT32_MAX
+ * on invalid arguments without changes. Draw on each non-ignored result.
+ * The event and optional pixel record use the same format as brush_event. */
+typedef struct tidal_slider {
+    tidal_rect area;
+    uint32_t maximum, value, page, axis, dragging, saved, origin, pixel_scale;
+} tidal_slider;
+enum tidal_slider_result {
+    TIDAL_SLIDER_IGNORED, TIDAL_SLIDER_PREVIEW, TIDAL_SLIDER_CHANGED, TIDAL_SLIDER_CANCELLED
+};
+uint32_t tidal_slider_init(tidal_slider *slider, uint32_t maximum, uint32_t value, uint32_t page);
+uint32_t tidal_slider_set(tidal_slider *slider, uint32_t value);
+uint32_t tidal_slider_sync(tidal_slider *slider, const tidal_rect *area, uint32_t axis);
+uint32_t tidal_slider_cancel(tidal_slider *slider);
+uint32_t tidal_slider_event(tidal_slider *slider, const uint32_t words[6], const uint32_t pixel[4]);
+uint32_t tidal_slider_draw(tidal_slider *slider, tidal_ctx *ctx, const tidal_rect *area,
+                           uint32_t axis, uint32_t focused, const tidal_theme *theme);
+
 /* An embeddable picker owns a copy of 0..131072 NUL-terminated UTF-8
  * labels packed into at most 16 MiB. A zero length means an empty list.
  * Use one thread at a time, destroy once. Query capacity is 1024 bytes.

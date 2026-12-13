@@ -708,6 +708,7 @@ fn advanceDraw() void {
 comptime {
     _ = @import("split_ffi.zig");
     _ = @import("trace_ffi.zig");
+    _ = @import("interaction_ffi.zig");
     _ = @import("grid_ffi.zig");
     _ = @import("textarea_ffi.zig");
     _ = @import("picker_ffi.zig");
