@@ -79,7 +79,7 @@ pub use pixels::{
     PixelCanvas, PixelError, PixelFont, PixelRect, PixelSurface, PixelTrace, PixelTraceOptions,
     PngOptions,
 };
-pub use session::{DrawFrame, Session, SessionOptions, SessionStep};
+pub use session::{DrawFrame, Session, SessionOptions, SessionStep, StopHandle};
 pub use split::{Axis, NarrowPane, Split, SplitLayout, SplitOptions};
 use std::{
     ffi::c_void,

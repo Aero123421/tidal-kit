@@ -549,6 +549,7 @@ extern "C" {
     pub fn tidal_frame_info(ctx: *const c_void, out: *mut Frame) -> u32;
     pub fn tidal_request_frame(ctx: Context, fps: u32) -> u32;
     pub fn tidal_app_present(app: *mut c_void, ctx: Context) -> u32;
+    pub fn tidal_app_request_stop(app: *mut c_void);
     pub fn tidal_app_close(app: *mut c_void) -> u32;
     pub fn tidal_version() -> u32;
     pub fn tidal_create(w: u32, h: u32) -> Context;

@@ -16,9 +16,10 @@ from integration import ROOT, TIMEOUT, TerminalTest
 prefix, static = ROOT / "zig-out", False
 
 PROBE = r"""
-use std::{panic, time::{Duration, Instant}};
+use std::{panic, thread, time::{Duration, Instant}};
 use tidal_kit::{pick_with_waker, Error, Event, Key, MouseOptions, MousePixelMode, MousePixels,
-    Options, Result, Session, SessionOptions, SessionStep::{self, Done, Draw, Idle, Wake}, Style, Tidal, Waker};
+    Options, Result, Session, SessionOptions, SessionStep::{self, Done, Draw, Idle, Wake},
+    StopHandle, Style, Tidal, Waker};
 
 fn host() -> Result<()> {
     let signal = Waker::new()?;
@@ -85,6 +86,87 @@ fn pointer() -> Result<()> {
     }
 }
 
+fn stop_idle(mode: &str) -> Result<()> {
+    fn shared<T: Send + Sync + Clone>() {}
+    shared::<StopHandle>();
+    let mut s = SessionOptions {
+        waker: if mode == "idle" { None } else { Some(Waker::new()?) },
+        ..Default::default()
+    }.open()?;
+    let stop = s.stop_handle();
+    let other = s.stop_handle();
+    assert_eq!(s.wait()?, Draw);
+    s.frame()?.present()?;
+    let unwind = mode == "worker-panic";
+    let worker = thread::spawn(move || {
+        thread::sleep(Duration::from_millis(40));
+        if unwind {
+            struct StopOnExit(StopHandle);
+            impl Drop for StopOnExit {
+                fn drop(&mut self) { self.0.request_stop(); }
+            }
+            let _guard = StopOnExit(stop);
+            panic!("worker failed");
+        }
+        assert!(stop.request_stop());
+        assert!(!stop.request_stop());
+    });
+    let start = Instant::now();
+    assert_eq!(s.wait()?, Done);
+    assert!(start.elapsed() < Duration::from_secs(2));
+    assert_eq!(worker.join().is_err(), unwind);
+    assert!(!other.request_stop());
+    assert!(!s.stop_handle().request_stop());
+    Ok(())
+}
+
+fn race_close() -> Result<()> {
+    for i in 0..16 {
+        let mut s = Session::open(Options::default())?;
+        let stop = s.stop_handle();
+        let worker = stop.clone();
+        let ready = std::sync::Barrier::new(2);
+        thread::scope(|scope| -> Result<()> {
+            scope.spawn(|| {
+                ready.wait();
+                worker.request_stop();
+            });
+            ready.wait();
+            if i % 2 == 0 { s.close()?; } else { drop(s); }
+            Ok(())
+        })?;
+        let mut next = Session::open(Options::default())?;
+        assert!(!stop.request_stop());
+        assert_eq!(next.wait()?, Draw);
+        next.close()?;
+    }
+    Ok(())
+}
+
+fn blocked() -> Result<()> {
+    let mut s = Session::open(Options::default())?;
+    let stop = s.stop_handle();
+    let other = stop.clone();
+    assert_eq!(s.wait()?, Draw);
+    let mut frame = s.frame()?;
+    let ui = frame.ui();
+    ui.fill(ui.area(), 'X', Style::default());
+    ui.text(0, 0, "Blocked", Style::default())?;
+    let worker = thread::spawn(move || {
+        while !std::path::Path::new("cancel").exists() {
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert!(stop.request_stop());
+    });
+    frame.present()?;
+    assert!(!other.request_stop(), "frame completed before worker cancellation");
+    // A full PTY can prevent VT cleanup even though termios was restored.
+    assert!(matches!(s.wait(), Ok(Done) | Err(Error::TerminalIo)));
+    worker.join().unwrap();
+    assert_eq!(s.poll(Duration::ZERO)?, Done);
+    Ok(())
+}
+
 fn rollback(s: &mut Session, mode: &str) -> std::result::Result<(), Box<dyn std::error::Error>> {
     assert_eq!(s.wait()?, Draw);
     if mode == "skip" {
@@ -124,6 +206,9 @@ fn main() -> Result<()> {
     match mode.as_str() {
         "host" => host()?,
         "pointer" => pointer()?,
+        "idle" | "idle-waker" | "worker-panic" => stop_idle(&mode)?,
+        "race-close" => race_close()?,
+        "blocked" => return blocked(), // stdout is still full
         "pick" => {
             let cancel = Waker::new()?;
             cancel.notify()?;
@@ -131,6 +216,7 @@ fn main() -> Result<()> {
         }
         mode => {
             let mut s = Session::open(Options::default())?;
+            let stop = s.stop_handle();
             let result = panic::catch_unwind(panic::AssertUnwindSafe(|| rollback(&mut s, mode)));
             match mode {
                 "error" => assert!(result.unwrap().unwrap_err().is::<std::io::Error>()),
@@ -138,6 +224,7 @@ fn main() -> Result<()> {
                 _ => result.unwrap().unwrap(),
             }
             assert_eq!(s.poll(Duration::ZERO)?, Done);
+            assert!(!stop.request_stop());
         }
     }
     println!("Restored");
@@ -222,6 +309,25 @@ class HostLoop(TerminalTest):
     def test_cancel_picker(self):
         self.launch("pick")
         self.restored()
+
+    def test_worker_shutdown(self):
+        for mode in ("idle", "idle-waker", "worker-panic", "race-close"):
+            with self.subTest(mode=mode):
+                self.launch(mode)
+                self.restored()
+
+    @unittest.skipUnless(sys.platform == "linux", "Linux PTY buffer size")
+    def test_worker_cancels_saturated_output(self):
+        self.resize(1024, 256)
+        self.launch("blocked")
+        self.expect("Blocked")
+        # Stop draining. Give the renderer time to fill the PTY before
+        # telling the worker to cancel through a separate channel.
+        with self.assertRaises(subprocess.TimeoutExpired):
+            self.proc.wait(timeout=0.08)
+        (self.cwd / "cancel").touch()
+        self.assertEqual(self.proc.wait(timeout=TIMEOUT), 0)
+        self.assertEqual(termios.tcgetattr(self.slave), self.before)
 
     def test_rollback(self):
         for mode in ("error", "panic", "drop", "skip", "forget", "replace"):

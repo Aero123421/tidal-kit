@@ -149,7 +149,7 @@ cargo build --manifest-path bindings/rust/Cargo.toml --locked --offline --featur
 ```rust
 fn main() -> tidal_kit::Result<()> {
     let labels = ["開発", "検証", "本番"];
-    if let Some(i) = tidal_kit::pick(&labels)? {
+    if let Some(i) = tidal_kit::pick_standalone(&labels, tidal_kit::TerminalOptions::default())? {
         println!("{}", labels[i]);
     }
     Ok(())
@@ -207,7 +207,8 @@ Ctrl+C をアプリで処理するには、`impl App` に `fn quit_on_ctrl_c(&se
 
 ### 入力と描画を組み合わせる
 
-- [バックグラウンド処理](../bindings/rust/examples/worker.rs) では `run_with_waker` を使います。結果をチャネルに送ってから `Waker::notify` を呼びます。フォーカスが外れていても `App::wake` が呼ばれます。複数の通知がまとまるため、受信待ちの結果をまとめて処理します。[Rust の実装例](../bindings/rust/README.md#wake-an-idle-screen-from-a-worker) も参照してください。
+- [バックグラウンド処理](../bindings/rust/examples/worker.rs) では `run_standalone_with_waker` を使います。結果をチャネルに送ってから `Waker::notify` を呼びます。フォーカスが外れていても `App::wake` が呼ばれます。複数の通知がまとまるため、受信待ちの結果をまとめて処理します。[Rust の実装例](../bindings/rust/README.md#wake-an-idle-screen-from-a-worker) も参照してください。
+- [既存のイベントループ](../bindings/rust/README.md#drive-the-terminal-from-your-own-loop) に組み込む場合、`session.stop_handle()` の戻り値をワーカーに渡すと、別スレッドから `stop.request_stop()` で終了を要求できます。端末を所有するスレッドは `SessionStep::Done` までループを続けるか、`session.close()?` を呼びます。終了後に同じハンドルを使っても新しいセッションには影響しません。
 - [コマンド検索](COMMANDS.md) では `CommandPalette::handle` が `CommandResult::Chosen(i)` を返したときだけ実行します。`Disabled(i)` では理由を表示します。どちらの添字も絞り込み前の配列を 0 から数えます。
 - [差分表示](DIFF.md) の `DiffView::handle` は `Result<bool>` を返します。`Ok(true)` で再描画し、描画後に `info()?` で実際のレイアウトと選択位置を確認します。
 - [TestScreen](TEST-SCREEN.md) の `step` は `Result<Option<usize>>` を返します。`Ok(None)` は待機中または終了、`Ok(Some(0))` は描画した結果の差分が 0 バイトだったことを示します。

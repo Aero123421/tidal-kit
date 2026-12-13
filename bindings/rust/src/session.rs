@@ -3,7 +3,12 @@ use crate::{
     app::duration_ms, ffi, Error, Event, ImageProtocol, Mode, MouseOptions, MousePixelMode,
     MousePixels, Options, Result, Tidal, Waker,
 };
-use std::{ffi::c_void, ptr::NonNull, time::Duration};
+use std::{
+    ffi::c_void,
+    ptr::NonNull,
+    sync::{Arc, Mutex, MutexGuard},
+    time::Duration,
+};
 
 /// Startup settings for a host-driven session. The defaults match [crate::run]
 /// with a default [crate::App] configuration.
@@ -51,9 +56,52 @@ impl SessionOptions {
             images: self.image_protocol,
             pixels: self.mouse_options.pixels != MousePixelMode::Off,
             waker: self.waker,
+            stop: None,
             redraw: false,
             phase: Phase::Ready,
         })
+    }
+}
+
+/// A worker's cancellation handle for one [Session]. Clones share the same
+/// request. Dropping handles has no effect on the session.
+#[derive(Clone)]
+pub struct StopHandle(Arc<Mutex<Option<StopTarget>>>);
+
+struct StopTarget {
+    ptr: NonNull<c_void>,
+    waker: Option<Waker>,
+}
+
+// SAFETY: the only operation on ptr from a worker is the native thread-safe
+// stop request. Session::close disconnects under the same lock before freeing it.
+unsafe impl Send for StopTarget {}
+
+impl StopHandle {
+    fn lock(&self) -> MutexGuard<'_, Option<StopTarget>> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Request shutdown from any thread. Returns true for the first request
+    /// on a live session and false for duplicates or after close. The owner
+    /// must still finish any pending draw and poll to [SessionStep::Done],
+    /// or call [Session::close] directly. Cleanup can report an I/O error.
+    ///
+    /// Also signals the configured [Waker] to shorten an idle input wait.
+    /// Without one, the native loop checks for cancellation periodically.
+    /// This takes a lock and must not be called from a signal handler.
+    pub fn request_stop(&self) -> bool {
+        let mut slot = self.lock();
+        let Some(target) = slot.take() else {
+            return false;
+        };
+        // SAFETY: keep the lock until the request completes so close cannot
+        // free the native session between taking the target and using it.
+        unsafe { ffi::tidal_app_request_stop(target.ptr.as_ptr()) };
+        if let Some(signal) = target.waker {
+            let _ = signal.notify();
+        }
+        true
     }
 }
 
@@ -125,6 +173,7 @@ pub struct Session {
     images: ImageProtocol,
     pixels: bool,
     waker: Option<Waker>,
+    stop: Option<StopHandle>,
     redraw: bool,
     phase: Phase,
 }
@@ -138,6 +187,54 @@ impl Session {
             ..Default::default()
         }
         .open()
+    }
+
+    /// Get a thread-safe stop handle. Allocates once on first use. Handles
+    /// may outlive this session and cannot stop a subsequent session.
+    ///
+    /// A worker panic does not unwind the UI thread. To exit when the worker
+    /// finishes even if it unwinds, request shutdown from a drop guard.
+    ///
+    /// ```no_run
+    /// use tidal_kit::{SessionOptions, SessionStep, StopHandle, Waker};
+    /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+    /// struct StopOnExit(StopHandle);
+    /// impl Drop for StopOnExit {
+    ///     fn drop(&mut self) { self.0.request_stop(); }
+    /// }
+    /// let mut session = SessionOptions {
+    ///     waker: Some(Waker::new()?), ..Default::default()
+    /// }.open()?;
+    /// let stop = session.stop_handle();
+    /// let worker = std::thread::spawn(move || {
+    ///     let _guard = StopOnExit(stop);
+    ///     std::fs::read_to_string("report.txt")
+    /// });
+    /// loop {
+    ///     match session.wait()? {
+    ///         SessionStep::Draw => {
+    ///             let mut frame = session.frame()?;
+    ///             frame.ui().text(0, 0, "Loading report", Default::default())?;
+    ///             frame.present()?;
+    ///         }
+    ///         SessionStep::Done => break,
+    ///         _ => {}
+    ///     }
+    /// }
+    /// let report = worker.join().map_err(|_| "worker panicked")??;
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn stop_handle(&mut self) -> StopHandle {
+        self.stop
+            .get_or_insert_with(|| {
+                let target = self.handle.map(|ptr| StopTarget {
+                    ptr,
+                    waker: self.waker.clone(),
+                });
+                StopHandle(Arc::new(Mutex::new(target)))
+            })
+            .clone()
     }
 
     /// Schedule a draw on a subsequent turn. Repeated requests coalesce.
@@ -257,6 +354,9 @@ impl Session {
     pub fn close(&mut self) -> Result<()> {
         self.phase = Phase::Ready;
         if let Some(ptr) = self.handle.take() {
+            if let Some(stop) = &self.stop {
+                stop.lock().take();
+            }
             // SAFETY: taking the unique handle prevents a second close in Drop.
             if unsafe { ffi::tidal_app_close(ptr.as_ptr()) } != 1 {
                 return Err(Error::TerminalIo);

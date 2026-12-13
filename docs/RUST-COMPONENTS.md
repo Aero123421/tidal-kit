@@ -105,7 +105,7 @@ fn main() -> Result<()> {
 
 Each `step` returns `Result<Option<usize>>`. After `?`, `None` means no frame was drawn. A redraw with no visible change returns `Some(0)`. Use `finished()` to distinguish an idle app from a closed one. The two wide characters in the query occupy four columns inside the border. The cursor is at column five. The selected result starts after the border and a two-column marker. Inspect its attributes separately because snapshots contain only text.
 
-For an interactive executable, replace the `TestScreen` section with `tidal_kit::run(&mut queue, Options::default())?;`. Read `queue.selected` after the loop returns. Redraw on `Rejected` to show the built-in warning. The query and selected row stay unchanged. Enter cannot confirm until an edit, Ctrl+U, list navigation or reset.
+For an interactive executable, replace the `TestScreen` section with `tidal_kit::run_standalone(&mut queue, Options::default())?;`. Read `queue.selected` after the loop returns. Redraw on `Rejected` to show the built-in warning. The query and selected row stay unchanged. Enter cannot confirm until an edit, Ctrl+U, list navigation or reset.
 
 ## Browse a large queue
 
@@ -148,6 +148,8 @@ LF and CRLF are accepted. The final newline is optional. Blank rows, empty field
 2. Route input to the focused list. Return `Action::Redraw` when `list.handle(event)` returns true. For Enter use `list.activation_index().and_then(|i| records.get(i))`. It returns no record before the first draw, after a failed draw or if the list is empty or has no space. When hiding a pane, still draw the list with an empty rectangle. Keep `selected()` for inspecting the model.
 3. For live updates, let a worker send changes through a bounded channel and then call `Waker::notify`. With `run_with_waker`, `App::wake` can drain the channel even when the terminal is unfocused. [The Rust cookbook](../bindings/rust/README.md#wake-an-idle-screen-from-a-worker) covers coalesced notifications and shutdown. Use `App::tick` for periodic updates while focused. After updating the records, call `list.set_len(records.len())` and request a redraw even if only a status changed. Selection follows the index. To preserve identity during sorting, save the selected ID first and call `list.select(new_index)` after finding it again.
 4. For a paged backing store, use `list.visible()` to prioritize missing rows for the most recent layout. This range is empty before the first draw. Paint placeholders for cache misses and fetch them asynchronously. The list stores only indices and screen geometry.
+
+If your CLI already owns an event loop, use a [pull session](../bindings/rust/README.md#drive-the-terminal-from-your-own-loop). Give the supervisor a clone of `session.stop_handle()`. It can call `request_stop()` from a worker thread while the UI thread waits for input. The UI thread still owns drawing and cleanup.
 
 Call `set_len` after a reorder, even when the count stays the same. It invalidates pointer hits while allowing a quick Down and Enter. Keep forwarding presses to `list.handle`. A plain left press inside the stale viewport leaves the selection unchanged and blocks activation until a successful repaint.
 
