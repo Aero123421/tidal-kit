@@ -383,9 +383,15 @@ cmd.exe /d /c ".\worker.exe < go.mod"
 ```
 
 The snapshot shows the initial row without a terminal. In interactive mode,
-press Enter to begin. Esc or Ctrl+C cancels without printing a digest.
-Cancellation is cooperative between reads. The example requires a regular
-file because cancelling a context cannot interrupt an arbitrary blocked read.
+press Enter to begin. Use Ctrl+C for prompt cancellation. Esc also cancels,
+but on Linux and macOS the input parser uses a 35 ms timeout to tell
+a lone Esc from the start of a key sequence. If the app receives the
+completed hash during that wait, it prints the digest. If the app handles
+cancellation first, it prints no digest.
+
+The worker checks for cancellation between reads. The example requires
+a regular file because cancelling a context cannot interrupt an arbitrary
+blocked read.
 
 ### Deliver work to the UI
 

@@ -169,7 +169,11 @@ func run(ctx context.Context, src io.Reader, snapshot bool) (string, error) {
 
 func command(args []string) (string, error) {
 	if len(args) == 1 && args[0] == "--help" {
-		return usage + "\nEnter starts SHA-256, Esc cancels. Redirect a regular file into stdin.\n", nil
+		return usage + `
+Redirect a regular file into stdin. Press Enter to start SHA-256.
+Use Ctrl+C for prompt cancellation. Esc also cancels, but on Linux and macOS
+the app may print a completed digest before it recognizes a lone Esc.
+`, nil
 	}
 	if len(args) == 1 && args[0] == "--snapshot" {
 		return run(context.Background(), nil, true)
