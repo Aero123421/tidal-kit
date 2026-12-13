@@ -59,6 +59,15 @@ The generated app already enables the `static` feature in its manifest. Edit `sr
 
 Projects, Jobs and Compose all accept `--snapshot`. For the complete setup and platform notes, see `docs/INSTALL-NATIVE.md` in the full SDK.
 
+## Drive the terminal from your own loop
+
+Try the [file size monitor](examples/session.rs) in the full SDK with `cargo run --offline --features static --example session -- README.md`. Append to the watched file from another shell. The monitor polls until its next metadata check, redraws only on changes or terminal updates, and uses `?` for both filesystem and drawing errors. Press q or Esc to close.
+
+- `Session::open(options)?` owns the terminal on the calling thread. Use `SessionOptions { options, waker: Some(signal.clone()), ..Default::default() }.open()?` to receive `SessionStep::Wake` after a worker publishes data. Drain the queue on each wake. For a cancelable prompt use a dedicated signal with `pick_with_waker(&labels, terminal, &signal)?`.
+- Use `session.wait()?` to block or `session.poll(timeout)?` to limit the input wait. `Duration::ZERO` checks immediately. On `Idle`, return to the host and avoid spinning. Process host deadlines even on busy turns. After state changes call `session.request_redraw()`.
+- On `Draw`, take `let mut frame = session.frame()?`, paint through `frame.ui()` and call `frame.present()?`. The surface already matches the terminal and supports images and motion. Do not resize or replace it. Dropping a frame early closes the session. Skipping the draw or forgetting the guard closes it on the next poll or wait with `Error::InvalidDraw`.
+- `Done` means the terminal is restored. On application exit use `session.close()?` to check cleanup errors. Dropping a live session also attempts cleanup on early return and panic unwind. By default the host keeps its own signal handlers.
+
 ## Handle Ctrl+C in your app
 
 Ctrl+C normally closes the session before `App::event`. To handle it as a key, add `fn quit_on_ctrl_c(&self) -> bool { false }` to your `impl App`. In `event`, match `Event::Key { key: Key::Character('c'), mods }` with `mods.ctrl && !mods.alt && !mods.shift`. Provide another exit key such as Esc that returns `Action::Quit`.

@@ -35,6 +35,7 @@ mod paths;
 mod pixel_ffi;
 #[cfg(feature = "pixels")]
 mod pixels;
+mod session;
 mod split;
 mod testing;
 mod trace;
@@ -44,9 +45,9 @@ mod virtual_list;
 mod widgets;
 pub use app::{
     pick, pick_many, pick_many_standalone, pick_many_with_options, pick_many_with_waker,
-    pick_standalone, pick_with_options, run, run_standalone, run_standalone_with_waker,
-    run_with_waker, Action, App, ImageProtocol, MouseOptions, MousePixelMode, Options,
-    TerminalOptions, Waker,
+    pick_standalone, pick_with_options, pick_with_waker, run, run_standalone,
+    run_standalone_with_waker, run_with_waker, Action, App, ImageProtocol, MouseOptions,
+    MousePixelMode, Options, TerminalOptions, Waker,
 };
 pub use cells::{
     ansi_width, color_scale, contrast_ratio, ink, wrapped_height, AnsiColors, AnsiOptions, Cell,
@@ -76,6 +77,7 @@ pub use pixels::{
     PixelCanvas, PixelError, PixelFont, PixelRect, PixelSurface, PixelTrace, PixelTraceOptions,
     PngOptions,
 };
+pub use session::{DrawFrame, Session, SessionOptions, SessionStep};
 pub use split::{Axis, NarrowPane, Split, SplitLayout, SplitOptions};
 use std::{
     ffi::c_void,
@@ -123,6 +125,7 @@ pub enum Error {
     InvalidInterval,
     InvalidMotion,
     InvalidFrameRequest,
+    InvalidDraw,
     InvalidCommands,
     Diff,
     InvalidDocument,
@@ -190,7 +193,8 @@ impl fmt::Display for Error {
             Self::InvalidLabels => {
                 "invalid label count or index, NUL in a label, or label data exceeds the limit"
             }
-            Self::InvalidInterval => "tick interval exceeds u32::MAX milliseconds",
+            Self::InvalidInterval => "tick interval or poll timeout exceeds u32::MAX milliseconds",
+            Self::InvalidDraw => "present the original surface once per draw without resizing it",
             Self::InvalidMotion => "invalid timing curve, value, progress, time or duration",
             Self::InvalidFrameRequest => "request 1..=240 fps during an app draw",
         })

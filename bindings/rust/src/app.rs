@@ -1,5 +1,5 @@
 //! Event-driven terminal applications.
-use super::{ffi, Error, Event, Mode, MousePixels, Result, Tidal};
+use super::{ffi, Error, Event, Mode, MousePixels, Result, SessionOptions, SessionStep, Tidal};
 use std::{env, ffi::c_void, ptr::NonNull, sync::Arc, time::Duration};
 
 /// What the runtime should do after an event, tick or wake.
@@ -22,7 +22,7 @@ pub struct TerminalOptions {
 }
 
 impl TerminalOptions {
-    fn flags(self, standalone: bool) -> u32 {
+    pub(super) fn flags(self, standalone: bool) -> u32 {
         const TIDAL_STANDALONE: u32 = 0x20;
         u32::from(self.controlling_tty) | if standalone { TIDAL_STANDALONE } else { 0 }
     }
@@ -38,7 +38,7 @@ impl TerminalOptions {
         Ok(())
     }
 
-    fn validate(self, mouse: bool, images: ImageProtocol) -> Result<()> {
+    pub(super) fn validate(self, mouse: bool, images: ImageProtocol) -> Result<()> {
         self.validate_session(mouse, images)?;
         let posix_tty = cfg!(any(target_os = "linux", target_os = "macos"));
         if (self.inline_rows != 0 && !posix_tty)
@@ -61,9 +61,12 @@ pub struct Options {
 
 impl Options {
     pub(crate) fn tick_ms(self) -> Result<u32> {
-        u32::try_from(self.tick_interval.as_nanos().div_ceil(1_000_000))
-            .map_err(|_| Error::InvalidInterval)
+        duration_ms(self.tick_interval)
     }
+}
+
+pub(super) fn duration_ms(duration: Duration) -> Result<u32> {
+    u32::try_from(duration.as_nanos().div_ceil(1_000_000)).map_err(|_| Error::InvalidInterval)
 }
 
 /// How [run] and [run_with_waker] present images drawn with [Tidal::draw_rgb].
@@ -199,6 +202,10 @@ impl Drop for NativeWaker {
 }
 
 impl Waker {
+    pub(super) fn as_ptr(&self) -> *mut c_void {
+        self.0.ptr.as_ptr()
+    }
+
     /// Allocate the signal without opening a terminal. Returns [Error::Waker]
     /// if native resources are unavailable.
     pub fn new() -> Result<Self> {
@@ -218,43 +225,6 @@ impl Waker {
         } else {
             Err(Error::Waker)
         }
-    }
-}
-
-struct Session(Option<NonNull<c_void>>);
-
-impl Session {
-    fn mouse_pixels(&self) -> Option<MousePixels> {
-        let ptr = self.0?;
-        let mut out = [0; 4];
-        // SAFETY: the session is live. The call borrows four writable
-        // words and copies the report before the next terminal step.
-        let ok = unsafe { ffi::tidal_app_mouse_pixels(ptr.as_ptr(), out.as_mut_ptr()) };
-        (ok == 1).then(|| {
-            let [x, y, cell_width, cell_height] = out.map(u32::from_le);
-            MousePixels {
-                x,
-                y,
-                cell_width,
-                cell_height,
-            }
-        })
-    }
-
-    fn close(&mut self) -> Result<()> {
-        if let Some(ptr) = self.0.take() {
-            // SAFETY: taking the unique handle prevents a second close in Drop.
-            if unsafe { ffi::tidal_app_close(ptr.as_ptr()) } != 1 {
-                return Err(Error::TerminalIo);
-            }
-        }
-        Ok(())
-    }
-}
-
-impl Drop for Session {
-    fn drop(&mut self) {
-        let _ = self.close();
     }
 }
 
@@ -305,86 +275,43 @@ fn drive(
     waker: Option<&Waker>,
     standalone: bool,
 ) -> Result<()> {
-    let term = options.terminal;
-    let images = app.image_protocol();
-    term.validate(options.mouse, images)?;
-    let mouse = app.mouse_options();
-    const TIDAL_HANDLE_CTRL_C: u32 = 0x10;
-    let mut flags = term.flags(standalone) | mouse.flags(options.mouse)?;
-    if !app.quit_on_ctrl_c() {
-        flags |= TIDAL_HANDLE_CTRL_C;
+    let mut session = SessionOptions {
+        options,
+        image_protocol: app.image_protocol(),
+        mouse_options: app.mouse_options(),
+        handle_ctrl_c: !app.quit_on_ctrl_c(),
+        standalone,
+        waker: waker.cloned(),
     }
-    let interval = options.tick_ms()?;
-    let mut ui = Tidal::new(1, 1)?;
-    ui.set_mode(default_mode())?;
-    // SAFETY: scalar options only. The returned handle is immediately guarded.
-    let ptr = NonNull::new(unsafe {
-        ffi::tidal_app_open_ex(
-            options.mouse.into(),
-            interval,
-            flags,
-            term.inline_rows.into(),
-        )
-    })
-    .ok_or(Error::TerminalUnavailable)?;
-    let mut session = Session(Some(ptr));
-    let mut action = Action::Ignore;
-    while action != Action::Quit {
-        let mut words = [0; 6];
-        let redraw = (action == Action::Redraw).into();
-        // SAFETY: the session is live and exclusive. The optional Arc-backed
-        // handle stays borrowed for the entire loop. Zig retains neither it
-        // nor the six output words after the call.
-        let step = unsafe {
-            match waker {
-                Some(w) => ffi::tidal_app_next_with_waker(
-                    ptr.as_ptr(),
-                    redraw,
-                    words.as_mut_ptr(),
-                    w.0.ptr.as_ptr(),
-                ),
-                None => ffi::tidal_app_next(ptr.as_ptr(), redraw, words.as_mut_ptr()),
-            }
-        };
-        action = match step {
-            0 => break,
-            1 => match Event::decode(words.map(u32::from_le)) {
-                event @ Event::Mouse { .. } => {
-                    let pixels = if mouse.pixels == MousePixelMode::Off {
-                        None
-                    } else {
-                        session.mouse_pixels()
-                    };
-                    app.mouse_event(event, pixels)
-                }
-                event => app.event(event),
-            },
-            2 => app.tick(),
-            4 => app.wake(),
-            3 => {
-                ui.resize(u32::from_le(words[0]), u32::from_le(words[1]))?;
-                // SAFETY: both handles are live and exclusive. This DRAW
-                // has a matching resized surface and no drawing yet.
-                let ready = unsafe {
-                    ffi::tidal_app_prepare_frame(ptr.as_ptr(), ui.ctx.as_ptr(), images as u32)
-                };
-                if ready != 1 {
-                    return Err(Error::InvalidTerminalOptions);
-                }
-                app.draw(&mut ui)?;
-                // SAFETY: the surface and session are live and exclusively owned.
-                if unsafe { ffi::tidal_app_present(ptr.as_ptr(), ui.ctx.as_ptr()) } != 1 {
-                    return Err(Error::TerminalIo);
-                }
+    .open()?;
+    loop {
+        let action = match session.wait()? {
+            SessionStep::Done => break,
+            SessionStep::Event {
+                event: event @ Event::Mouse { .. },
+                pixels,
+            } => app.mouse_event(event, pixels),
+            SessionStep::Event { event, .. } => app.event(event),
+            SessionStep::Tick => app.tick(),
+            SessionStep::Wake => app.wake(),
+            SessionStep::Draw => {
+                let mut frame = session.frame()?;
+                app.draw(frame.ui())?;
+                frame.present()?;
                 Action::Ignore
             }
-            _ => return Err(Error::TerminalIo),
+            SessionStep::Idle => continue,
         };
+        match action {
+            Action::Redraw => session.request_redraw(),
+            Action::Quit => break,
+            Action::Ignore => {}
+        }
     }
     session.close()
 }
 
-fn default_mode() -> Mode {
+pub(super) fn default_mode() -> Mode {
     if env::var_os("NO_COLOR").is_some_and(|s| !s.is_empty()) {
         Mode::Mono
     } else {
@@ -405,14 +332,25 @@ pub fn pick_with_options(
     labels: &[impl AsRef<str>],
     term: TerminalOptions,
 ) -> Result<Option<usize>> {
-    choose(labels, term, false)
+    choose(labels, term, false, None)
 }
 
 /// Like [pick_with_options], with the foreground signal handling and stalled
 /// paste recovery of [run_standalone]. An interrupted prompt returns None.
 /// Use [TerminalOptions::default] for a full-screen picker on standard I/O.
 pub fn pick_standalone(labels: &[impl AsRef<str>], term: TerminalOptions) -> Result<Option<usize>> {
-    choose(labels, term, true)
+    choose(labels, term, true, None)
+}
+
+/// Like [pick_with_options], with a dedicated cancellation [Waker].
+/// A notification returns None even when unfocused. A simultaneous
+/// selection can still win.
+pub fn pick_with_waker(
+    labels: &[impl AsRef<str>],
+    term: TerminalOptions,
+    cancel: &Waker,
+) -> Result<Option<usize>> {
+    choose(labels, term, false, Some(cancel))
 }
 
 fn prompt_labels(labels: &[impl AsRef<str>], term: TerminalOptions) -> Result<Vec<u8>> {
@@ -428,16 +366,18 @@ fn choose(
     labels: &[impl AsRef<str>],
     term: TerminalOptions,
     standalone: bool,
+    cancel: Option<&Waker>,
 ) -> Result<Option<usize>> {
     let data = prompt_labels(labels, term)?;
-    // SAFETY: the bounded contiguous label buffer lives through this call.
+    // SAFETY: packed labels and the optional waker live through this call.
     let choice = unsafe {
-        ffi::tidal_pick_ex(
+        ffi::tidal_pick_with_waker(
             data.as_ptr(),
             data.len() as u32,
             default_mode() as u32,
             term.flags(standalone),
             term.inline_rows.into(),
+            cancel.map_or(std::ptr::null_mut(), Waker::as_ptr),
         )
     };
     match choice as usize {
@@ -503,7 +443,7 @@ fn choose_many(
                     default_mode() as u32,
                     term.flags(standalone),
                     term.inline_rows.into(),
-                    cancel.map_or(std::ptr::null_mut(), |w| w.0.ptr.as_ptr()),
+                    cancel.map_or(std::ptr::null_mut(), Waker::as_ptr),
                     out.as_mut_ptr(),
                     out.len() as u32,
                 )
