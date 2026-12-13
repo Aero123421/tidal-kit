@@ -1777,30 +1777,38 @@ function textSpan(ui, rec) {
   return rec.label = { x: rec.x + pad, y: rec.y + (button ? Math.floor(rec.h / 2) : 0), w, h: 1 };
 }
 
-// Keep an intentionally blank button usable. For a labeled button, neither
-// exposed padding nor one surviving half of a wide glyph identifies an action.
+// Preserve the legacy empty-label target. A nonempty caption needs a
+// complete non-space glyph, even if padding or half a wide glyph survives.
 function buttonVisible(ui, rec, exposed) {
   const value = rec.node.value;
-  const label = value.trim();
-  if (!label) return true;
+  if (value === "") return true;
   const { x, y, w } = textSpan(ui, rec);
+  if (!w) return false;
   const ascii = /^[ -~]+$/.test(value);
-  const offset = value.indexOf(label);
-  const left = offset ? ui.measure(value.slice(0, offset)) : 0;
-  const right = label === value ? w : Math.min(w, left + ui.measure(label));
-  for (let start = left; start < right;) {
-    if (!exposed(x + start, y)) { start++; continue; }
-    let end = start + 1;
-    while (end < right && exposed(x + end, y)) end++;
-    if (ascii) {
-      if (value.slice(start, end).trim()) return true;
-    } else {
+  function visible(left, right) {
+    for (let start = left; start < right;) {
+      if (!exposed(x + start, y)) { start++; continue; }
+      if (ascii) return true;
+      let end = start + 1;
+      while (end < right && exposed(x + end, y)) end++;
       // Snap the exposed interval inward at both edges.
       const first = start && ui.fittedWidth(value, start) < start ? start + 1 : start;
-      const last = end === w ? w : ui.fittedWidth(value, end);
+      const last = end === right ? right : ui.fittedWidth(value, end);
       if (first < last) return true;
+      start = end;
     }
-    start = end;
+    return false;
+  }
+  if (!/\s/.test(value)) return visible(0, w);
+  let at = 0, col = 0;
+  for (const match of value.matchAll(/\S+/gu)) {
+    if (match.index > at) col += ascii ? match.index - at : ui.measure(value.slice(at, match.index));
+    if (col >= w) break;
+    const end = Math.min(w, col + (ascii ? match[0].length : ui.measure(match[0])));
+    if (visible(col, end)) return true;
+    if (end === w) break;
+    col = end;
+    at = match.index + match[0].length;
   }
   return false;
 }
@@ -2002,7 +2010,8 @@ export class Focus {
 
   hit(x, y) {
     if (this.#pending || !Number.isInteger(x) || !Number.isInteger(y)) return;
-    return this.#targets[this.#cell(x, y) - 1]?.node.options.id;
+    const target = this.#targets[this.#cell(x, y) - 1];
+    if (!target?.unreadable) return target?.node.options.id;
   }
 
   #over(rec, x, y) {
@@ -2161,6 +2170,16 @@ export class Focus {
     }
     if (current) {
       const o = current.node.options;
+      // A narrow button may still show focus on its background. Keep the
+      // focus order, but never invoke its actions or scoped shortcuts blind.
+      if (current.unreadable) {
+        if (clicked) {
+          this.#select(current);
+          this.#cancelled = true;
+        }
+        return mouse || (event.type === "key" && (event.code === "enter" || event.text === " ")) ||
+          (!!dialog && event.type !== "focus");
+      }
       // Replacing a document retires its callbacks and hit boxes. A bare
       // editor can still receive fresh programmatic keys and complete pastes.
       if (current.inputKey && !liveInput(current) && (mouse || o.onEvent || o.onEdit ||
@@ -2247,8 +2266,8 @@ export class Focus {
         return true;
       }
       const commit = released && owner?.release && current.armed && this.#active === current && liveButton(current);
-      const activate = clicked || commit || (event.type === "key" && noMods(event)
-        && (event.code === "enter" || event.text === " "));
+      const activate = clicked || commit || (event.type === "key" && noMods(event) && !event.shift
+        && (event.code === "enter" || (event.code === "char" && event.text === " ")));
       if (activate && list && !list.view.count) return true;
       if (activate && o.onActivate && !(current.node.painter instanceof Picker)) {
         syncResult(o.onActivate(), "onActivate");
@@ -2340,10 +2359,9 @@ export class Focus {
         if (cells[i] <= 0) continue;
         const target = targets[cells[i] - 1];
         if (target.visible) continue;
-        target.visible ??= target.node.kind !== "button" ||
-          buttonVisible(ui, target, (x, y) => this.#over(target, x, y));
-        // Consume presses on the remaining background without focusing it.
-        if (!target.visible) { cells[i] = -1; continue; }
+        target.visible = true;
+        if (target.node.kind === "button")
+          target.unreadable = !buttonVisible(ui, target, (x, y) => this.#over(target, x, y));
         if (target.rowList) target.rowList.visible = true;
       }
     }
@@ -2362,7 +2380,7 @@ export class Focus {
     if (!sameOwner) this.#changed = inputSequence();
     if (this.#capture) {
       const old = this.#capture.target;
-      if (sameOwner && after && before.options.capturePointer === after.options.capturePointer &&
+      if (sameOwner && after && !this.#active.unreadable && before.options.capturePointer === after.options.capturePointer &&
           (!(after.painter instanceof Slider) || (after.painter.dragging && sameBounds(old, this.#active))) &&
           (old.release ? this.#remapButton(this.#active) : !this.#active.release))
         this.#capture.target = this.#active;
@@ -2470,6 +2488,13 @@ function paintTree(ui, node, { x = 0, y = 0, width = ui.width, height = ui.heigh
   if (ctx.listFrame) ctx.listFrame.painted = true;
 }
 
+function disabledAttrs(ui, theme) {
+  // High-contrast text must retain the palette's contrast after rendering.
+  const contrast = (theme.bg === themes.highContrastDark.bg && theme.muted === themes.highContrastDark.muted) ||
+    (theme.bg === themes.highContrastLight.bg && theme.muted === themes.highContrastLight.muted);
+  return contrast && screenMode(ui) !== "mono" ? Attr.italic : Attr.dim;
+}
+
 function paint(ui, rec, focused) {
   const { node, x, y, w, h, style, theme } = rec;
   const o = node.options;
@@ -2481,13 +2506,8 @@ function paint(ui, rec, focused) {
     const fg = rec.disabled ? theme.muted : focused ? theme.accent : style.fg;
     const bg = o.bg ?? (focused && rec.edge !== undefined ? theme.bg : theme.surface);
     // Reverse also leaves a visible cursor on terminals without color.
-    // The high-contrast muted color already marks disabled text. Extra
-    // dimming loses the intended contrast. Mono still needs the attribute.
-    const dim = rec.disabled && (screenMode(ui) === "mono" ||
-      !(fg === themes.highContrastDark.muted && bg === themes.highContrastDark.surface ||
-        fg === themes.highContrastLight.muted && bg === themes.highContrastLight.surface));
     const attrs = focused ? Attr.reverse | Attr.bold | (rec.armed ? Attr.underline : 0)
-      : dim ? flags(style.attrs) | Attr.dim : style.attrs;
+      : rec.disabled ? flags(style.attrs) | disabledAttrs(ui, theme) : style.attrs;
     const label = { fg, bg, attrs };
     ui.fill(x, y, w, h, " ", label);
     const span = textSpan(ui, rec);
@@ -2500,6 +2520,11 @@ function paint(ui, rec, focused) {
     const painter = node.painter;
     const result = typeof painter === "function" ? painter(ui, bounds) : painter.draw(ui, bounds);
     syncResult(result, "A view painter");
+    // The built-in editors, picker and slider paint their own styles.
+    // Custom views get disabled in their bounds and choose their own cue.
+    if (rec.disabled && ui.supportsRestyle &&
+        (typeof painter.inputKey === "symbol" || painter instanceof Picker || painter instanceof Slider))
+      ui.restyle({ x, y, width: w, height: h, add: disabledAttrs(ui, theme) });
     return;
   }
   if (node.kind === "text") {

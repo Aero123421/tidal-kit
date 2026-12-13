@@ -723,13 +723,13 @@ test("an action stays inert while clipping or layers conceal its entire caption"
   draw(dialog);
   assert.equal(ui.snapshot().split("\n")[1], "│ │");
   assert.equal(focus.modalId, "confirm");
-  assert.equal(focus.id, undefined);
+  assert.equal(focus.id, "delete");
   assert.equal(focus.hit(1, 1), undefined);
   for (const event of [press(1, 1), key("enter"), key("char", " ")])
     assert.equal(focus.dispatch(event), true);
   assert.equal(calls, 0);
   draw(modal({ id: "confirm" }, action(" 削除 ")));
-  assert.equal(focus.id, undefined);
+  assert.equal(focus.id, "delete");
   ui.resize(20, 6);
   draw(dialog);
   focus.dispatch(key("enter"));
@@ -751,7 +751,7 @@ test("an action stays inert while clipping or layers conceal its entire caption"
   assert.equal(focus.modalId, "menu");
   for (const x of [9, 10]) {
     draw(stack({}, action("海", { height: 1 }), text("X", { x })));
-    assert.equal(focus.id, undefined);
+    assert.equal(focus.id, "delete");
   }
   draw(stack({}, action("海B", { height: 1 }), text("X", { x: 9 })));
   assert.equal(focus.id, "delete"); // B survives
@@ -793,4 +793,58 @@ test("older modules still fit common wide and combined labels", async t => {
   assert.equal(ui.fittedWidth("abcd", 2), 2);
   assert.equal(ui.fittedWidth("A海", 2), 1);
   assert.equal(ui.fittedWidth("e\u0301海", 2), 1);
+});
+
+test("an unreadable button retains focus across resize without confirming its neighbor", async t => {
+  const { ui, focus, draw } = await setup(t, 12, 2);
+  const calls = [];
+  for (const activateOn of ["press", "release"]) {
+    const buttons = column({}, button("削除", {
+      id: "remove", activateOn, onActivate() { calls.push("delete"); },
+      onEvent(event) { if (event.alt) calls.push("shortcut"); },
+    }), button("Cancel", { id: "cancel", onActivate: assert.fail }));
+    draw(buttons);
+    if (activateOn === "release") focus.dispatch(press(0, 0));
+    ui.resize(1, 2);
+    draw(buttons);
+    assert.equal(focus.id, "remove");
+    assert.equal(focus.capturedId, undefined);
+    assert.equal(focus.hit(0, 0), undefined);
+    assert.equal(focus.hit(0, 1), "cancel");
+    focus.dispatch(release(0, 1));
+    for (const event of [key("enter"), key("char", " "), { ...key("char", "d"), alt: true }])
+      focus.dispatch(event);
+    focus.dispatch(key("tab"));
+    assert.equal(focus.id, "cancel");
+    focus.dispatch(press(0, 0));
+    focus.dispatch(release(0, 1));
+    assert.equal(focus.id, "remove");
+    assert.ok(focus.dispatch(key("enter")));
+    assert.deepEqual(calls, []);
+    ui.resize(2, 2);
+    draw(buttons);
+    assert.equal(ui.cellAt(0, 0).text, "削");
+    for (const event of [key("enter"), key("char", " ")]) {
+      focus.dispatch({ ...event, shift: true });
+      assert.ok(focus.dispatch(event));
+    }
+    focus.dispatch({ ...key("char", "d"), alt: true });
+    assert.deepEqual(calls.splice(0), ["delete", "delete", "shortcut"]);
+  }
+});
+
+test("whitespace and clipped wide halves never identify a button, but an empty target is supported", async t => {
+  const { focus, draw } = await setup(t, 6, 1);
+  const block = label => button(label, { id: "hold", onActivate: assert.fail });
+  for (const node of [block("   "), block("\u3000"), block("\u00a0"),
+    stack({}, block("海　山"), text("xx"), text("xx", { x: 4 }))]) {
+    draw(node);
+    assert.equal(focus.hit(2, 0), undefined);
+    assert.equal(focus.dispatch(key("enter")), true);
+    focus.dispatch(press(2, 0));
+  }
+  let clicks = 0;
+  draw(button("", { id: "tile", onActivate() { clicks++; } }));
+  focus.dispatch(press(2, 0));
+  assert.equal(clicks, 1);
 });

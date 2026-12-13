@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { Tidal, Attr } from "tidal-kit";
+import { Tidal, Attr, themes } from "tidal-kit";
 import { TestScreen } from "tidal-kit/testing";
 import { LineEditor } from "tidal-kit/line-editor";
 import { SessionView } from "tidal-kit/session";
@@ -657,4 +657,30 @@ test("pending input cannot cross identities, disabled fields, dialogs or a stale
   root.dispatch(letter("y"));
   root.dispatch(key("enter"));
   assert.deepEqual(actions, ["edit", "submit"]);
+});
+
+test("a squeezed Solid button cancels release and restores its own action after resize", async t => {
+  const { ui, attach } = await surface(t);
+  const query = new LineEditor({ value: "locked" });
+  let saves = 0;
+  const root = attach(({ onInput }) => {
+    onInput(assert.fail);
+    return () => column({ theme: themes.highContrastDark },
+      button("保存", { id: "save", activateOn: "release", onActivate() { saves++; } }),
+      button("Cancel", { id: "cancel", onActivate: assert.fail }),
+      view(query, { id: "name", height: 1, disabled: true }));
+  });
+  assert.ok(ui.cellAt(0, 2).attrs & Attr.italic);
+  const press = { type: "mouse", kind: "press", button: "left", x: 0, y: 0 };
+  root.dispatch(press);
+  ui.resize(1, 3);
+  root.draw();
+  assert.ok(ui.cellAt(0, 0).attrs & Attr.reverse);
+  root.dispatch({ ...press, kind: "release" });
+  root.dispatch(key("enter"));
+  assert.equal(saves, 0);
+  ui.resize(12, 3);
+  root.draw();
+  root.dispatch(key("enter"));
+  assert.equal(saves, 1);
 });

@@ -131,3 +131,38 @@ test("nested themes stay local to the region and explicit widget colors win", as
   editor.draw(pane, { theme: themes.highContrastLight, placeholder: "Search", focused: false });
   assert.deepEqual(runs(ui).Search, { fg: rgb(0x30184a), bg: rgb(0xffffff) });
 });
+
+test("disabled controls stay distinct from unfocused fields in nested themes and mono", async t => {
+  const ui = await Tidal.create(16, 6), focus = new Focus();
+  t.after(() => ui.destroy());
+  const line = new LineEditor({ value: "海A" });
+  line.select(0, 1);
+  const area = ui.textArea({ value: "notes" }), slider = ui.slider(10, 5), picker = ui.picker(["North"]);
+  const draw = (disabled, theme) => ui.draw(column({},
+    button("Next", { id: "next" }),
+    column({ disabled, theme },
+      view(line, { id: "line", height: 1 }),
+      view(area, { id: "area", height: 1 }),
+      view(slider, { id: "slider", height: 1 }),
+      view(picker, { id: "picker", height: 1 }),
+      button("Apply", { id: "apply" }))), { focus });
+  for (const mode of ["rgb", "indexed", "mono"]) {
+    ui.setMode(mode);
+    for (const theme of [themes.default, themes.dusk, themes.highContrastLight, themes.highContrastDark]) {
+      draw(false, theme);
+      const before = Array.from({ length: 5 }, (_, i) => ui.cellAt(0, i + 1));
+      assert.equal(focus.hit(0, 1), "line");
+      draw(true, theme);
+      const attr = mode === "mono" || theme === themes.default || theme === themes.dusk ? Attr.dim : Attr.italic;
+      for (let i = 0; i < before.length; i++) {
+        const cell = ui.cellAt(0, i + 1);
+        assert.equal(cell.attrs, before[i].attrs | attr);
+        assert.equal(focus.hit(0, i + 1), undefined);
+      }
+      assert.ok(ui.cellAt(0, 1).attrs & Attr.underline);
+      assert.equal(ui.textCursor, null);
+      assert.equal(focus.next(), true);
+      assert.equal(focus.id, "next");
+    }
+  }
+});

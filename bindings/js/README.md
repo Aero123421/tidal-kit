@@ -466,9 +466,11 @@ Use `focus.bounds()` to position a popup beside the focused control or `focus.bo
 
 ### Let users drag away to cancel a click
 
-Buttons activate on left press by default. For a consequential action, use `button("Publish", { id: "publish", activateOn: "release", onActivate: publish })`. Keep a `Focus` across draws and forward events to `focus.dispatch(event)`. Enable `mouse: true` and `focus: true`. Enter and Space still activate immediately. A labeled button loses focus and activation when clipping or another layer hides its entire caption. An intentionally blank button keeps its rectangular target.
+Buttons activate on left press by default. For a consequential action, use `button("Publish", { id: "publish", activateOn: "release", onActivate: publish })`. Keep a `Focus` across draws and forward events to `focus.dispatch(event)`. Enable `mouse: true` and `focus: true`. Plain Enter and Space still activate immediately.
 
-A release button captures the pointer automatically. Dragging out removes the underline and clears `focus.pressedId`. Dragging back in restores both. Releasing outside the button or over a covering control cancels the click. A key, paste, lost focus, resize, changed label or position, modal switch or `focus.invalidate()` ends the gesture. Use a new ID when the action changes. Returning true from `onEvent` consumes the press or release before activation. Disabled buttons use muted text and dim emphasis, including in monochrome.
+If a resize or overlap leaves only the button background visible, focus stays on the button. This prevents Enter from activating a neighbor. Until a complete non-space glyph is visible, clicks, activation and the button’s `onEvent` are blocked, and `focus.hit` omits it. Tab still moves focus. For compatibility, an empty string keeps the rectangular target. For a custom button, prefer a `view` painter with a visible label.
+
+A release button captures the pointer automatically. Dragging out removes the underline and clears `focus.pressedId`. Dragging back in restores both. Releasing outside the button or over a covering control cancels the click. A key, paste, lost focus, resize, changed label or position, modal switch or `focus.invalidate()` ends the gesture. Use a new ID when the action changes. Returning true from `onEvent` consumes the press or release before activation.
 
 ### Attach a menu to a control
 
@@ -550,7 +552,7 @@ await runApp({
 
 Pass a theme to `ui.draw`, `region.draw` or a subtree such as `column({ theme: themes.dusk }, ...)`. React and Solid both export `themes`. Use `<Column theme={themes.dusk}>` in React and the same `column` call in Solid. The presets are frozen. Copy one to customize it, for example `{ ...themes.dusk, accent: 0xffdfaa }`.
 
-The two high-contrast presets provide at least 7:1 for text and 3:1 for borders and progress bars in RGB and the standard xterm 256-color palette. Disabled buttons use the muted color without extra dimming in these presets. Monochrome keeps the dim attribute. Recheck contrast after overriding colors. Setting `edge` colors panel borders and the progress track, with `accent` for the fill. Buttons and selections use `surface`. A `LineEditor` in `view(editor, { id: "query" })` inherits the theme. In monochrome, focused buttons and carets use reverse video and selected text stays underlined. `SessionView` keeps its own `"light"` and `"dark"` themes.
+The two high-contrast presets provide at least 7:1 for text and 3:1 for borders and progress bars in RGB and the standard xterm 256-color palette. Disabled buttons, editors, pickers and sliders use italics in these presets to preserve contrast. Other presets and monochrome use dim text. Custom views receive `bounds.disabled` and choose their own cue. Recheck contrast after overriding colors. Setting `edge` colors panel borders and the progress track, with `accent` for the fill. Buttons and selections use `surface`. A `LineEditor` in `view(editor, { id: "query" })` inherits the theme. In monochrome, focused buttons and carets use reverse video and selected text stays underlined. `SessionView` keeps its own `"light"` and `"dark"` themes.
 
 ### Color a reading and scroll its details
 

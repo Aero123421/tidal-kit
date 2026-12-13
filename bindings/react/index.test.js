@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createElement as h, Fragment, useEffect, useLayoutEffect, useState } from "react";
-import { Tidal, Attr } from "tidal-kit";
+import { Tidal, Attr, themes } from "tidal-kit";
 import { TestScreen } from "tidal-kit/testing";
 import { LineEditor } from "tidal-kit/line-editor";
 import { SessionView } from "tidal-kit/session";
@@ -743,4 +743,29 @@ test("pending input cannot cross identities, disabled fields, dialogs or a stale
   root.dispatch(letter("y"));
   root.dispatch(key("enter"));
   assert.deepEqual(actions, ["edit", "submit"]);
+});
+
+test("a squeezed React button keeps focus and cannot submit a disabled form or its neighbor", async t => {
+  const { ui, root } = await harness(t);
+  const query = new LineEditor({ value: "locked" });
+  let saves = 0;
+  function Form() {
+    useKey(assert.fail);
+    return h(Column, { theme: themes.highContrastLight },
+      h(Button, { id: "save", onActivate() { saves++; } }, "保存"),
+      h(Button, { id: "cancel", onActivate: assert.fail }, "Cancel"),
+      h(View, { id: "name", painter: query, height: 1, disabled: true }));
+  }
+  root.render(h(Form));
+  assert.ok(ui.cellAt(0, 2).attrs & Attr.italic);
+  ui.resize(1, 3);
+  root.draw();
+  assert.ok(ui.cellAt(0, 0).attrs & Attr.reverse);
+  root.dispatch(key("enter"));
+  root.dispatch({ ...key("char"), text: " " });
+  assert.equal(saves, 0);
+  ui.resize(12, 3);
+  root.draw();
+  root.dispatch(key("enter"));
+  assert.equal(saves, 1);
 });

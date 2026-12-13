@@ -106,6 +106,8 @@ For RGB24 bytes already in memory, use `<View painter={(ui, bounds) => ui.drawRG
 
 ## Type and submit between frames
 
+A button that loses its caption during resize keeps focus while its background is visible. Enter, Space and clicks cannot activate it until a complete non-space glyph fits again. Tab moves to the next control. Disabled editors share the button’s dim or high-contrast italic styling.
+
 Keep one editor and a stable ID per field. Update a live filter in `onEdit` and read the current value in `onSubmit` when the user presses Enter.
 
 ```tsx
