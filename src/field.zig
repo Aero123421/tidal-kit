@@ -123,9 +123,10 @@ pub fn handle(self: *Field, event: input.Event) Result {
     if (event != .key) return .ignored;
     const key = event.key;
     const plain = !key.mods.ctrl and !key.mods.alt;
-    if (self.paste.active) self.paste.displaced = true;
+    // The router may have consumed the rest of a paste when this field
+    // disappeared. A new key must not leave an orphaned prefix active.
+    self.cancelPaste();
     if (plain and key.code == .escape) {
-        self.cancelPaste();
         self.rejected = false;
         return .cancelled;
     }
@@ -255,6 +256,22 @@ test "focus, click or key interrupts a pending paste without committing a suffix
     _ = f.handle(.paste_begin);
     f.cancelPaste();
     try t.expectEqual(Result.rejected, f.handle(enter));
+}
+
+test "fresh input after an orphaned paste recovers without a second Enter" {
+    var buf: [20]u8 = undefined;
+    var f = init(&buf);
+    try t.expect(f.set("A"));
+    _ = f.handle(.paste_begin);
+    _ = f.handle(.{ .paste_byte = 'X' });
+    // A router swallowed the rest because focus left and came back.
+    try t.expect(f.submission() == null);
+    try t.expectEqual(Result.edited, f.handle(typeChar('u')));
+    try t.expectEqualStrings("Au", f.submission().?);
+    try t.expectEqual(Result.submitted, f.handle(enter));
+    // A late delimiter cannot append the discarded bytes.
+    try t.expectEqual(Result.rejected, f.handle(.paste_end));
+    try t.expectEqualStrings("Au", f.value());
 }
 
 test "nested canvas caret, wide glyph clipping and absolute Shift drag" {

@@ -147,10 +147,16 @@ pub const Picker = struct {
         const anchor = self.editor.anchor;
         const revision = self.editor.revision;
         const result = self.process(ev);
-        // A rejected Enter must not erase the bytes still arriving. Only
-        // displace a paste when its insertion point or contents changed.
-        if (self.paste.active and (cursor != self.editor.cursor or anchor != self.editor.anchor or revision != self.editor.revision))
-            self.paste.displaced = true;
+        // A rejected Enter must not erase bytes still arriving. An actual
+        // edit supersedes the prefix, even when the focus router consumed
+        // its delimiter. A cursor move alone cannot authorize submission.
+        if (self.paste.active) {
+            if (revision != self.editor.revision or (ev == .key and ev.key.isCtrl('u'))) {
+                self.paste = .{ .storage = self.paste.storage };
+            } else if (cursor != self.editor.cursor or anchor != self.editor.anchor) {
+                self.paste.displaced = true;
+            }
+        }
         if (result == .rejected) self.rejected = true;
         return result;
     }
@@ -629,6 +635,21 @@ test "standalone query drag uses painted cells and leaves the result alone" {
     try t.expect(p.handle(release) == .ignored);
     p.beginRows(.{ .x = 0, .y = 2, .w = 10, .h = 2 });
     try t.expect(p.handle(press) == .ignored); // caller now draws its own query
+}
+
+test "a new query edit supersedes a paste whose tail was consumed by a router" {
+    const t = std.testing;
+    var storage: Picker.Storage(2, 16) = .{};
+    var p = try storage.init(&.{ "sea", "bay" });
+    _ = p.handle(.paste_begin);
+    _ = p.handle(.{ .paste_byte = 's' });
+    try t.expect(p.confirmable() == null);
+    try t.expect(p.handle(.{ .key = .{ .code = .char, .cp = 'b' } }) == .changed);
+    try t.expectEqual(1, p.confirmable().?);
+    try t.expectEqualStrings("b", p.query());
+    try t.expect(p.handle(.paste_end) == .rejected);
+    try t.expectEqualStrings("b", p.query());
+    try t.expect(p.confirmable() == null);
 }
 
 test "query warning cannot move the cursor and a displaced paste cannot overwrite text" {
