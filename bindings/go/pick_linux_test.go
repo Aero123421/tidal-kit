@@ -6,6 +6,7 @@ import (
 	"context"
 	"os"
 	"os/signal"
+	"reflect"
 	"strings"
 	"syscall"
 	"testing"
@@ -27,13 +28,33 @@ func TestPickContextPTY(t *testing.T) {
 		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM)
 		defer stop()
 		term := TerminalOptions{}
-		if mode == "signal" {
+		if strings.HasSuffix(mode, "signal") {
 			term = TerminalOptions{ControllingTTY: true, InlineRows: 6}
 		}
-		i, ok, err := PickContext(ctx, []string{"first", "second"}, term)
-		if modes() != before {
-			t.Fatal("picker left terminal settings changed")
+		defer func() {
+			if modes() != before {
+				t.Fatal("picker left terminal settings changed")
+			}
+		}()
+		labels := []string{"first", "second"}
+		if strings.HasPrefix(mode, "multi") {
+			var want []uint32
+			var wantErr error
+			switch mode {
+			case "multi-signal":
+				wantErr = context.Canceled
+			case "multi-check":
+				want = []uint32{0, 1}
+			case "multi-current":
+				want = []uint32{1}
+			}
+			got, err := PickManyContext(ctx, labels, term)
+			if !reflect.DeepEqual(got, want) || err != wantErr {
+				t.Fatal(got, err)
+			}
+			return
 		}
+		i, ok, err := PickContext(ctx, labels, term)
 		wantIndex, wantOK := 0, false
 		var wantErr error
 		switch mode {
@@ -49,6 +70,7 @@ func TestPickContextPTY(t *testing.T) {
 	}
 	for mode, packet := range map[string]string{
 		"signal": "", "select": "\x1b[200~sec\r\n\x1b[201~\r", "escape": "\x1b", "ctrl-c": "\x03",
+		"multi-signal": "", "multi-check": "\x1b[B\x1b[Z\t\r", "multi-current": "sec\r", "multi-escape": "\t\x1b",
 	} {
 		t.Run(mode, func(t *testing.T) {
 			sent := false
@@ -57,7 +79,7 @@ func TestPickContextPTY(t *testing.T) {
 					return ""
 				}
 				sent = true
-				if mode == "signal" {
+				if strings.HasSuffix(mode, "signal") {
 					check(t, proc.Signal(syscall.SIGTERM))
 				}
 				return packet

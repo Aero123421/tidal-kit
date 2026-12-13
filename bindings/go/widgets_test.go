@@ -132,12 +132,130 @@ func TestComponentValidation(t *testing.T) {
 		if p, err := NewPicker(labels); p != nil || err != ErrRange {
 			t.Fatalf("%d labels: %v", len(labels), err)
 		}
+		if p, err := NewMultiPicker(labels); p != nil || err != ErrRange {
+			t.Fatalf("%d multi labels: %v", len(labels), err)
+		}
 	}
 	p := newTestPicker(t, nil)
 	for _, e := range []Event{{}, {Kind: Key, Rune: -1}, {Kind: Key, Rune: 0xd800}, {Kind: Key, Code: F12 + 1}, {Kind: Mouse, Button: WheelRight + 1}, {Kind: Mouse, X: -1}, {Kind: Mouse, Action: Move + 1}, {Kind: Key, Mods: 8}} {
 		if _, err := p.Handle(e); err != ErrRange {
 			t.Fatal(e, err)
 		}
+	}
+}
+
+func TestMultiPicker(t *testing.T) {
+	p, err := NewMultiPicker([]string{"build", "海", "build", "a b"})
+	check(t, err)
+	defer p.Close()
+	want := func(indices ...uint32) {
+		t.Helper()
+		got, err := p.Checked()
+		if err != nil || !reflect.DeepEqual(got, indices) {
+			t.Fatalf("checked %v, want %v, err %v", got, indices, err)
+		}
+	}
+	send := func(code KeyCode, mods Modifiers) PickKind {
+		t.Helper()
+		return sendEvent(t, p, Event{Kind: Key, Code: code, Mods: mods}).Kind
+	}
+	want()
+	check(t, p.SetChecked(3, true))
+	check(t, p.SetChecked(3, true))
+	send(Tab, 0)
+	if i, ok, err := p.Selected(); err != nil || !ok || i != 1 {
+		t.Fatal(i, ok, err)
+	}
+	send(Tab, Shift)
+	if i, ok, err := p.Selected(); err != nil || !ok || i != 0 {
+		t.Fatal(i, ok, err)
+	}
+	want(0, 1, 3)
+	sendEvent(t, p, Event{Kind: Key, Rune: 'U'})
+	if n, err := p.Count(); err != nil || n != 2 {
+		t.Fatal(n, err)
+	}
+	toggle := Event{Kind: Key, Rune: 't', Mods: Ctrl}
+	sendEvent(t, p, toggle)
+	want(0, 1, 2, 3)
+	sendEvent(t, p, toggle)
+	want(1, 3)
+	check(t, p.SetChecked(3, false))
+	if yes, err := p.IsChecked(1); err != nil || !yes {
+		t.Fatal(yes, err)
+	}
+	if k := send(Enter, 0); k != PickConfirmed {
+		t.Fatal(k)
+	}
+	want(1)
+	check(t, p.Reset())
+	want()
+	sendEvent(t, p, Event{Kind: Key, Rune: ' '})
+	if k := send(Enter, 0); k != PickConfirmed {
+		t.Fatal(k)
+	}
+	want(3)
+	check(t, p.Reset())
+	s := surface(t)
+	check(t, p.Draw(s, s.Area(), true, DefaultTheme()))
+	sendEvent(t, p, Event{Kind: Mouse, Button: MouseLeft, Action: Press, X: 2, Y: 2})
+	want(1)
+	send(Down, Shift)
+	want(1, 2)
+	send(Up, Shift)
+	want(1)
+	send(F2, 0)
+	want()
+	if k := send(Escape, 0); k != PickCancelled {
+		t.Fatal(k)
+	}
+}
+
+func TestMultiPickerBounds(t *testing.T) {
+	invalid := func(p *Picker, index int, want error) {
+		t.Helper()
+		if err := p.SetChecked(index, true); err != want {
+			t.Fatal(index, err)
+		}
+		if yes, err := p.IsChecked(index); yes || err != want {
+			t.Fatal(index, yes, err)
+		}
+	}
+	single := newTestPicker(t, []string{"one"})
+	invalid(single, 0, ErrRange)
+	if got, err := single.Checked(); got != nil || err != ErrRange {
+		t.Fatal(got, err)
+	}
+	empty, err := NewMultiPicker(nil)
+	check(t, err)
+	defer empty.Close()
+	invalid(empty, 0, ErrRange)
+	if k := sendEvent(t, empty, Event{Kind: Key, Code: Enter}).Kind; k != PickIgnored {
+		t.Fatal(k)
+	}
+
+	const limit = 131072
+	p, err := NewMultiPicker(make([]string, limit))
+	check(t, err)
+	defer p.Close()
+	alias := *p
+	for _, i := range []int{-1, limit, int(^uint(0) >> 1)} {
+		invalid(p, i, ErrRange)
+	}
+	check(t, alias.SetChecked(limit-1, true))
+	out, err := p.Checked()
+	check(t, err)
+	if !reflect.DeepEqual(out, []uint32{limit - 1}) {
+		t.Fatal(out)
+	}
+	out[0] = 0
+	if yes, err := alias.IsChecked(limit - 1); err != nil || !yes {
+		t.Fatal(yes, err)
+	}
+	check(t, p.Close())
+	invalid(&alias, 0, ErrPickerClosed)
+	if got, err := alias.Checked(); got != nil || err != ErrPickerClosed {
+		t.Fatal(got, err)
 	}
 }
 

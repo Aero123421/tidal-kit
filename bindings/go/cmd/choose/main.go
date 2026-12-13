@@ -1,4 +1,4 @@
-// Pipe UTF-8 lines in, search on the controlling terminal, print one selected line.
+// Pipe UTF-8 lines in, search on the controlling terminal, print selected lines.
 package main
 
 import (
@@ -17,7 +17,17 @@ import (
 	"github.com/Aero123421/tidal-kit/bindings/go/v2"
 )
 
-func choose() error {
+func choose(args []string) error {
+	multi := len(args) == 1 && args[0] == "--multi"
+	if len(args) != 0 && !multi {
+		const usage = "usage: choose [--multi] < lines.txt"
+		if len(args) == 1 && (args[0] == "--help" || args[0] == "-h") {
+			_, err := fmt.Println(usage + "\n--multi  Tab checks a row, Ctrl+T toggles matches, Enter prints in input order.")
+			return err
+		}
+		return errors.New(usage)
+	}
+
 	const maxBytes = 256 * 1024
 	info, err := os.Stdin.Stat()
 	if err != nil {
@@ -57,6 +67,18 @@ func choose() error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	if multi {
+		indices, err := tidal.PickManyContext(ctx, labels, term)
+		if err != nil {
+			return err
+		}
+		for _, i := range indices {
+			if _, err := fmt.Println(labels[i]); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
 	i, ok, err := tidal.PickContext(ctx, labels, term)
 	if err == nil && ok {
 		_, err = fmt.Println(labels[i])
@@ -65,7 +87,7 @@ func choose() error {
 }
 
 func main() {
-	if err := choose(); err != nil {
+	if err := choose(os.Args[1:]); err != nil {
 		fmt.Fprintln(os.Stderr, "choose:", err)
 		os.Exit(1)
 	}

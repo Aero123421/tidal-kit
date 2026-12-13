@@ -400,6 +400,20 @@ type pickerState struct {
 // NewPicker copies 0..131072 UTF-8 labels into native memory. Embedded NUL
 // is invalid. The combined limit is 16 MiB including a separator per label.
 func NewPicker(labels []string) (*Picker, error) {
+	return newPicker(labels, false)
+}
+
+// NewMultiPicker uses NewPicker's limits and keeps checks across filtering.
+// Tab toggles the current match and advances, Shift+Tab toggles and moves
+// back, and Ctrl+T toggles all matches. F2 or a click toggles one row.
+// Shift+Up, Shift+Down and Shift+click extend a range. Space filters text.
+// Enter confirms all checks, or the current match if nothing is checked.
+// Read Checked after Handle returns PickConfirmed.
+func NewMultiPicker(labels []string) (*Picker, error) {
+	return newPicker(labels, true)
+}
+
+func newPicker(labels []string, multi bool) (*Picker, error) {
 	if C.tidal_version() != C.TIDAL_ABI_VERSION {
 		return nil, ErrABI
 	}
@@ -407,7 +421,13 @@ func NewPicker(labels []string) (*Picker, error) {
 	if err != nil {
 		return nil, err
 	}
-	ptr := C.tidal_picker_create((*C.uint8_t)(unsafe.Pointer(unsafe.SliceData(data))), C.uint32_t(len(data)))
+	bytes := (*C.uint8_t)(unsafe.Pointer(unsafe.SliceData(data)))
+	var ptr *C.tidal_picker
+	if multi {
+		ptr = C.tidal_picker_create_multi(bytes, C.uint32_t(len(data)))
+	} else {
+		ptr = C.tidal_picker_create(bytes, C.uint32_t(len(data)))
+	}
 	if ptr == nil {
 		return nil, ErrMemory
 	}
@@ -438,7 +458,7 @@ func (p *Picker) Close() error {
 	return nil
 }
 
-// Reset clears the query, selection and any incomplete paste.
+// Reset clears the query, selection, checks and any incomplete paste.
 func (p *Picker) Reset() error {
 	st, err := p.acquire()
 	if err != nil {
@@ -477,6 +497,72 @@ func (p *Picker) Selected() (index int, ok bool, err error) {
 	return int(n) - 1, true, nil
 }
 
+// Checked returns a snapshot of all checked zero-based indices in original
+// input order, including hidden matches. It returns ErrRange on a single picker.
+func (p *Picker) Checked() ([]uint32, error) {
+	st, err := p.acquire()
+	if err != nil {
+		return nil, err
+	}
+	defer st.mu.Unlock()
+	n := C.tidal_picker_checked(st.ptr, nil, 0)
+	if n == math.MaxUint32 {
+		return nil, ErrRange
+	}
+	if n > C.uint32_t(st.labels) {
+		return nil, ErrABI
+	}
+	if n == 0 {
+		return nil, nil
+	}
+	out := make([]uint32, n)
+	if C.tidal_picker_checked(st.ptr, (*C.uint32_t)(unsafe.Pointer(&out[0])), n) != n {
+		return nil, ErrABI
+	}
+	return pickerIndices(out, st.labels)
+}
+
+func pickerIndices(out []uint32, labels int) ([]uint32, error) {
+	for i, index := range out {
+		if index >= uint32(labels) || (i > 0 && index <= out[i-1]) {
+			return nil, ErrABI
+		}
+	}
+	return out, nil
+}
+
+// IsChecked reports whether an original label is checked in a multi picker.
+// A single picker or an invalid zero-based index returns ErrRange.
+func (p *Picker) IsChecked(index int) (bool, error) {
+	st, err := p.acquire()
+	if err != nil {
+		return false, err
+	}
+	defer st.mu.Unlock()
+	if index < 0 || index >= st.labels {
+		return false, ErrRange
+	}
+	v := C.tidal_picker_is_checked(st.ptr, C.uint32_t(index))
+	if v > 1 {
+		return false, ErrRange
+	}
+	return v == 1, nil
+}
+
+// SetChecked sets or clears a check by original zero-based index, even if
+// filtered out. A single picker or an invalid index returns ErrRange.
+func (p *Picker) SetChecked(index int, checked bool) error {
+	st, err := p.acquire()
+	if err != nil {
+		return err
+	}
+	defer st.mu.Unlock()
+	if index < 0 || index >= st.labels || C.tidal_picker_set_checked(st.ptr, C.uint32_t(index), flag(checked)) != 1 {
+		return ErrRange
+	}
+	return nil
+}
+
 // Query returns a Go-owned copy of the current UTF-8 filter.
 func (p *Picker) Query() (string, error) {
 	st, err := p.acquire()
@@ -501,9 +587,11 @@ const (
 	PickCancelled PickKind = C.TIDAL_PICK_CANCELLED
 	PickRejected  PickKind = C.TIDAL_PICK_REJECTED
 	PickChosen    PickKind = C.TIDAL_PICK_CHOSEN
+	PickConfirmed PickKind = C.TIDAL_PICK_CONFIRMED
 )
 
 // PickResult.Index is the original label index when Kind is PickChosen.
+// For PickConfirmed, read the multi picker's Checked indices instead.
 type PickResult struct {
 	Kind  PickKind
 	Index int
@@ -559,7 +647,7 @@ func (p *Picker) Handle(e Event) (PickResult, error) {
 	if n == math.MaxUint32 {
 		return PickResult{}, ErrRange
 	}
-	if n < C.TIDAL_PICK_CHOSEN {
+	if n < C.TIDAL_PICK_CHOSEN || n == C.TIDAL_PICK_CONFIRMED {
 		return PickResult{Kind: PickKind(n)}, nil
 	}
 	index := n - C.TIDAL_PICK_CHOSEN

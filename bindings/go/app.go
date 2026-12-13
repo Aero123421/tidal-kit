@@ -447,27 +447,54 @@ func PickWithOptions(labels []string, term TerminalOptions) (index int, ok bool,
 // in progress must finish on its own. Esc, Ctrl+C and EOF remain ordinary
 // dismissals with ok=false and a nil error. No signal handlers are installed.
 func PickContext(ctx context.Context, labels []string, term TerminalOptions) (index int, ok bool, err error) {
+	indices, err := pickContext(ctx, labels, term, false)
+	if len(indices) == 0 {
+		return 0, false, err
+	}
+	return int(indices[0]), true, nil
+}
+
+// PickMany opens a multi-select prompt with Pick's label limits and
+// NewMultiPicker's keys. It returns original zero-based indices in input
+// order. Esc, Ctrl+C and EOF return a nil slice and nil error.
+func PickMany(labels []string) ([]uint32, error) {
+	return PickManyWithOptions(labels, TerminalOptions{})
+}
+
+// PickManyWithOptions is PickMany with explicit terminal I/O options.
+func PickManyWithOptions(labels []string, term TerminalOptions) ([]uint32, error) {
+	return PickManyContext(context.Background(), labels, term)
+}
+
+// PickManyContext is PickManyWithOptions with PickContext's cancellation
+// behavior. A cancelled context returns a nil slice and an error matching
+// ctx.Err(), even if the user has already checked some labels.
+func PickManyContext(ctx context.Context, labels []string, term TerminalOptions) ([]uint32, error) {
+	return pickContext(ctx, labels, term, true)
+}
+
+func pickContext(ctx context.Context, labels []string, term TerminalOptions, many bool) (indices []uint32, err error) {
 	if ctx == nil {
-		return 0, false, ErrRange
+		return nil, ErrRange
 	}
 	if err := ctx.Err(); err != nil {
-		return 0, false, err
+		return nil, err
 	}
 	if term.InlineRows < 0 || term.InlineRows > MaxAxis {
-		return 0, false, ErrRange
+		return nil, ErrRange
 	}
 	if err := term.checkPlatform(); err != nil {
-		return 0, false, err
+		return nil, err
 	}
 	if C.tidal_version() != C.TIDAL_ABI_VERSION {
-		return 0, false, ErrABI
+		return nil, ErrABI
 	}
 	if len(labels) == 0 {
-		return 0, false, ErrRange
+		return nil, ErrRange
 	}
 	data, err := encodeLabels(labels, 16384, MaxText)
 	if err != nil {
-		return 0, false, err
+		return nil, err
 	}
 	mode := RGB
 	if os.Getenv("NO_COLOR") != "" {
@@ -476,11 +503,11 @@ func PickContext(ctx context.Context, labels []string, term TerminalOptions) (in
 	var cancel *C.tidal_waker
 	if done := ctx.Done(); done != nil {
 		if err := ctx.Err(); err != nil {
-			return 0, false, err
+			return nil, err
 		}
 		bridge, startErr := startWakeBridge(done, nil)
 		if startErr != nil {
-			return 0, false, startErr
+			return nil, startErr
 		}
 		cancel = bridge.ptr
 		defer func() {
@@ -494,19 +521,31 @@ func PickContext(ctx context.Context, labels []string, term TerminalOptions) (in
 				}
 			}
 			if err != nil {
-				index, ok = 0, false
+				indices = nil
 			}
 		}()
 	}
-	choice := C.tidal_pick_with_waker((*C.uint8_t)(unsafe.Pointer(&data[0])), C.uint32_t(len(data)),
-		C.uint32_t(mode), term.flags(), C.uint32_t(term.InlineRows), cancel)
+	ptr, length := (*C.uint8_t)(unsafe.Pointer(&data[0])), C.uint32_t(len(data))
+	if many {
+		out := make([]uint32, len(labels))
+		n := C.tidal_pick_many(ptr, length, C.uint32_t(mode), term.flags(), C.uint32_t(term.InlineRows),
+			cancel, (*C.uint32_t)(unsafe.Pointer(&out[0])), C.uint32_t(len(out)))
+		if n == 0 {
+			return nil, nil
+		}
+		if n > C.uint32_t(len(out)) {
+			return nil, ErrTerminalIO
+		}
+		return pickerIndices(out[:n:n], len(labels))
+	}
+	choice := C.tidal_pick_with_waker(ptr, length, C.uint32_t(mode), term.flags(), C.uint32_t(term.InlineRows), cancel)
 	if choice == 0 {
-		return 0, false, nil
+		return nil, nil
 	}
-	if uint32(choice) > uint32(len(labels)) {
-		return 0, false, ErrTerminalIO
+	if choice > C.uint32_t(len(labels)) {
+		return nil, ErrTerminalIO
 	}
-	return int(choice) - 1, true, nil
+	return []uint32{uint32(choice) - 1}, nil
 }
 
 // Validate the entire input before allocating a single packed label buffer.

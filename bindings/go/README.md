@@ -141,6 +141,31 @@ The snapshot renders an 80 × 12 grid without opening a terminal. Omit `--snapsh
 
 The full SDK includes `docs/GO-COMPONENTS.md` for layout, lists and editing, `docs/TEST-SCREEN.md` for headless tests and `docs/INSTALL-NATIVE.md` for platform and linking details. From your own module, use `go doc github.com/Aero123421/tidal-kit/bindings/go/v2` to browse the installed API.
 
+## Choose multiple rows
+
+```sh
+printf 'build\ntest\ndeploy\n' | go run -tags tidal_static ./cmd/choose --multi
+```
+
+Tab checks or unchecks a row and advances. Shift+Tab moves back as it
+toggles. F2 toggles in place. Type to filter, including spaces. Ctrl+T
+checks every match, or clears them when all matches are checked. Hidden
+checks survive filtering. Enter prints the checked lines in input order,
+including duplicates. With no checks, Enter prints the current row.
+Esc cancels without output.
+
+`indices, err := tidal.PickMany(labels)` returns zero-based indices into
+`labels`. Use `PickManyContext(ctx, labels, term)` for cancellation and
+terminal options as in the example below. A dismissal returns a nil slice
+and nil error. A cancelled context returns a nil slice and an error.
+
+For an embedded list, call `NewMultiPicker(labels)` and defer `Close`.
+In a form, let the focus router consume Tab and Shift+Tab. F2 still
+toggles a row, and Shift+Up or Shift+Down extends the range. Use
+`SetChecked(i, true)` to preselect an original row. On `PickConfirmed`,
+read `indices, err := picker.Checked()`.
+`Selected()` tracks the preview row separately. `Reset()` clears all checks.
+
 ## Cancel a prompt during shutdown
 
 Use `PickContext` with your CLI's context or a deadline. For a command

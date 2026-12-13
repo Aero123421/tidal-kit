@@ -138,10 +138,16 @@ func TestPickContextPreflight(t *testing.T) {
 		if index, ok, err := PickContext(tc.ctx, []string{"valid"}, TerminalOptions{}); index != 0 || ok || err != tc.want {
 			t.Fatal(index, ok, err)
 		}
+		if got, err := PickManyContext(tc.ctx, []string{"valid"}, TerminalOptions{}); got != nil || err != tc.want {
+			t.Fatal(got, err)
+		}
 	}
 	for _, labels := range [][]string{nil, {"a\x00b"}, {"\xff"}} {
 		if _, ok, err := PickContext(context.Background(), labels, TerminalOptions{}); ok || err != ErrRange {
 			t.Fatal(labels, ok, err)
+		}
+		if got, err := PickMany(labels); got != nil || err != ErrRange {
+			t.Fatal(labels, got, err)
 		}
 	}
 }
