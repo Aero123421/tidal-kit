@@ -1,5 +1,5 @@
 import type { Accessor } from "solid-js";
-import type { AppOptions, Controls, Focus, InputEvent, Tidal, Tree } from "tidal-kit";
+import type { AppOptions, Controls, Focus, Frame, InputEvent, Tidal, Tree } from "tidal-kit";
 export {
   batch, createEffect, createMemo, createSignal, onCleanup, onMount, untrack,
 } from "solid-js";
@@ -9,14 +9,14 @@ export {
 
 export type { Painter, Theme, ViewBounds, ViewController } from "tidal-kit";
 
-export interface Clock {
+export interface Clock extends Pick<Frame, "cellPixels"> {
   time: number;
   delta: number;
   focused?: boolean;
 }
 export interface Session extends Controls {
   readonly size: Accessor<Readonly<{ width: number; height: number }>>;
-  readonly frame: Accessor<Readonly<Required<Clock>>>;
+  readonly frame: Accessor<Readonly<Clock & { focused: boolean }>>;
   readonly focus: Focus;
   /** Synchronous callback for unhandled input. Returns an early unsubscribe function. */
   onInput(fn: (event: InputEvent) => void): () => void;

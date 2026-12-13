@@ -222,6 +222,35 @@ test("view redraws RGB bytes when the image signal changes", async t => {
   assert.equal(ui.snapshot(), "A B");
 });
 
+test("optional cell measurements follow the host and pointer pixels remain absolute", async t => {
+  let last, pointer;
+  const { ui, attach } = await surface(t);
+  const root = attach(({ frame, onInput }) => {
+    onInput(e => { pointer = e; });
+    return () => {
+      last = frame();
+      return text(String(last.cellPixels?.width ?? "waiting"));
+    };
+  });
+  assert.ok(!("cellPixels" in last));
+  const cellPixels = { width: 9, height: 17 };
+  root.draw({ time: 1, delta: 1, focused: false, cellPixels });
+  assert.deepEqual(last, { time: 1, delta: 1, focused: false, cellPixels });
+  assert.match(ui.snapshot(), /^9/);
+  const pixel = { x: 19, y: 24, cellWidth: 9, cellHeight: 17 };
+  root.dispatch({ type: "mouse", kind: "press", button: "left", x: 2, y: 1, pixel });
+  assert.deepEqual(pointer.pixel, pixel);
+  root.draw();
+  assert.deepEqual(last.cellPixels, cellPixels);
+  ui.resize(30, 6);
+  root.draw();
+  assert.deepEqual(last, { time: 1, delta: 1, focused: false });
+  assert.match(ui.snapshot(), /^waiting/);
+  root.draw({ time: 2, delta: 1, cellPixels });
+  root.draw({ time: 3, delta: 1 });
+  assert.deepEqual(last, { time: 3, delta: 1, focused: true });
+});
+
 test("resize discards a pending hover before it reaches global listeners", async t => {
   const events = [];
   const { ui, attach } = await surface(t);

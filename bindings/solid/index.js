@@ -12,6 +12,13 @@ export {
 
 const noop = () => {};
 
+// Publish just the clock and optional geometry. Session controls stay separate.
+function clockFrame({ time, delta, focused, cellPixels }) {
+  const value = { time, delta, focused: focused ?? true };
+  if (cellPixels) value.cellPixels = cellPixels;
+  return value;
+}
+
 function sync(result, callback) {
   if (typeof result?.then === "function") {
     Promise.resolve(result).catch(() => {});
@@ -54,7 +61,7 @@ function attach(ui, setup, { stop = noop, redraw = noop }, initialFrame) {
     const root = createRoot(cleanup => {
       dispose = cleanup;
       const [size, resize] = createSignal({ width: ui.width, height: ui.height });
-      const [frame, tick] = createSignal({ time: 0, delta: 0, focused: true });
+      const [frame, tick] = createSignal(clockFrame(initialFrame ?? { time: 0, delta: 0 }));
       const view = sync(setup({ size, frame, focus, stop, onInput, redraw: invalidate }), "Solid setup");
       if (typeof view !== "function") throw new TypeError("Setup must return a function producing a Tidal tree");
       // Invalidate once, then wait for the host's next frame before tracking
@@ -73,9 +80,10 @@ function attach(ui, setup, { stop = noop, redraw = noop }, initialFrame) {
             const { width, height } = ui;
             if (!sameSize()) {
               resize({ width, height });
+              if (!next) tick(old => old.cellPixels ? clockFrame({ ...old, cellPixels: undefined }) : old);
               dirty = true;
             }
-            if (next) tick({ time: next.time, delta: next.delta, focused: next.focused ?? true });
+            if (next) tick(clockFrame(next));
           });
           // A deck needs its placements on every frame, including idle redraws.
           if (dirty || focus.hasViews) {
@@ -100,7 +108,7 @@ function attach(ui, setup, { stop = noop, redraw = noop }, initialFrame) {
       }
       return { draw, dispatch, dispose: close };
     });
-    root.draw(initialFrame);
+    root.draw();
     return root;
   } catch (error) {
     close();

@@ -19,6 +19,13 @@ export const View = props => h("tk-view", props);
 export const Progress = props => h("tk-progress", props);
 
 const noop = () => {};
+
+// Publish just the clock and optional geometry. Session controls stay separate.
+function clockFrame({ time, delta, focused, cellPixels }) {
+  const value = { time, delta, focused: focused ?? true };
+  if (cellPixels) value.cellPixels = cellPixels;
+  return value;
+}
 const idle = () => noop;
 const initial = Object.freeze({ time: 0, delta: 0, focused: true });
 const Session = createContext(null);
@@ -177,7 +184,8 @@ function attach(ui, { stop = noop, redraw = noop, onClock = noop }) {
     if (frame || resized) {
       host.sync(() => {
         if (resized) size.publish({ width, height });
-        if (frame) clock.publish({ time: frame.time, delta: frame.delta, focused: frame.focused ?? true });
+        if (frame) clock.publish(clockFrame(frame));
+        else if (clock.get().cellPixels) clock.publish(clockFrame({ ...clock.get(), cellPixels: undefined }));
       });
     }
   }

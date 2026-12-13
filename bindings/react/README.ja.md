@@ -89,6 +89,10 @@ await App.render(<Panel />, { mouse: true, focus: true });
 
 `render` に `{ mouse: true, hover: true }` を渡すと、ボタンを押さずに動かしたときもセル座標が届きます（`kind: "move"`、`button: "none"`）。次の描画直前に最後のホバーだけを処理します。サイズ変更や別の入力があると保留中のホバーを破棄します。通常、キーやクリックはすぐに処理します。起動時やサイズ変更時は新しい画面を描画してからキーを処理し、古い座標のマウス入力は無視します。独自ループの `root.dispatch` は毎回すぐに処理します。
 
+`App.render` に `measureCells: true` を渡すと、端末から応答があったときに `useFrame().cellPixels` で 1 セルのピクセル寸法 `{ width, height }` を取得できます。応答前やサイズ変更直後は値がないことがあります。 アニメーションが不要な場合は `fps: 0` も指定します。
+
+`{ mouse: true, mousePixels: "auto", images: "auto" }` を渡すと、対応する端末でマウスのピクセル座標と高解像度の画像出力を個別に利用できます。`event.x` と `event.y` は常にセル座標です。ピクセルモードが確認できた場合だけ `event.pixel` に画面左上を原点とする 0 始まりの `x`、`y` と `cellWidth`、`cellHeight` が入ります。画像の描画先はペインター内の `ui.measureImage(bounds)` で確認できます。
+
 更新後のツリーを描画するまでは、未表示のボタンを誤って操作しないよう、フォーカス中の入力を抑止することがあります。連続入力には `tidal-kit/line-editor` の `LineEditor` を一つ作り、同じ ID の `View` で使い続けてください。確定時に `editor.value` をアプリの状態に反映できます。
 
 端末を使う `render` には `signal: controller.signal` を渡せます。`AbortController` の abort で終了を要求し、終了処理が完了するまで render を await します。開始時にすでに中止されていればマウントしません。貼り付け終了通知が欠けたときに、500 ms 以上入力が途切れた後の単独の Ctrl+C で終了するには `interruptPaste: true` を指定します。既定は false です。

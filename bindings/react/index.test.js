@@ -6,7 +6,7 @@ import { SessionView } from "tidal-kit/session";
 import { ImageDeck } from "tidal-kit/attachments";
 import {
   createRoot, render, Box, View, Text, Row, Column, Progress, Spacer, Grid, Button, Stack, Modal,
-  Spinner, VirtualList, useInput, useKey, useSize, useApp,
+  Spinner, VirtualList, useInput, useKey, useSize, useFrame, useApp,
 } from "tidal-kit-react";
 
 const key = code => ({ type: "key", code, text: "", alt: false, ctrl: false, shift: false });
@@ -254,6 +254,34 @@ test("View fits borrowed RGB pixels into the assigned cells and respects mono", 
   ui.setMode("mono");
   root.draw();
   assert.equal(ui.snapshot(), "A=B ");
+});
+
+test("optional cell measurements follow the host and pointer pixels remain absolute", async t => {
+  let last, pointer;
+  const { ui, root } = await harness(t);
+  function App() {
+    last = useFrame();
+    useInput(e => { pointer = e; });
+    return h(Text, null, last.cellPixels?.width ?? "waiting");
+  }
+  root.render(h(App));
+  assert.ok(!("cellPixels" in last));
+  const cellPixels = { width: 9, height: 17 };
+  root.draw({ time: 1, delta: 1, focused: false, cellPixels });
+  assert.deepEqual(last, { time: 1, delta: 1, focused: false, cellPixels });
+  assert.match(ui.snapshot(), /^9/);
+  const pixel = { x: 19, y: 24, cellWidth: 9, cellHeight: 17 };
+  root.dispatch({ type: "mouse", kind: "press", button: "left", x: 2, y: 1, pixel });
+  assert.deepEqual(pointer.pixel, pixel);
+  root.draw();
+  assert.deepEqual(last.cellPixels, cellPixels);
+  ui.resize(30, 6);
+  root.draw();
+  assert.deepEqual(last, { time: 1, delta: 1, focused: false });
+  assert.match(ui.snapshot(), /^waiting/);
+  root.draw({ time: 2, delta: 1, cellPixels });
+  root.draw({ time: 3, delta: 1 });
+  assert.deepEqual(last, { time: 3, delta: 1, focused: true });
 });
 
 test("resize discards a pending hover before it reaches global listeners", async t => {

@@ -57,6 +57,10 @@ Keep `onInput` and control callbacks synchronous. Returning a promise raises a `
 
 Pass `{ mouse: true, hover: true }` to `render` to request unpressed motion in terminal cells (`kind: "move"`, `button: "none"`). Only the latest hover reaches the next draw. Resizing or receiving any other event discards the pending hover. Keys and clicks are dispatched immediately at a stable size. During startup and resize, Node waits for the new layout before dispatching keys and drops stale pointer reports. In a custom loop, `root.dispatch` stays immediate.
 
+Pass `measureCells: true` to `render` to read the pixel size of one cell from `frame().cellPixels`. The optional `{ width, height }` can be absent before the terminal replies or while it remeasures after a resize.
+
+For an image under a pointer, try `{ mouse: true, mousePixels: "auto", images: "auto" }`. Pixel input and high-resolution images are negotiated independently. Mouse `event.x` and `event.y` remain in cells. When available, `event.pixel` adds absolute zero-based screen pixels `x` and `y` plus `cellWidth` and `cellHeight`. Use `ui.measureImage(bounds)` inside the painter to check the actual image target.
+
 Place `modal` layers last in a `stack` and give sibling dialogs distinct, stable IDs. Positioned dialogs shift inside the stack on resize. Outside clicks stay blocked. **Esc** first lets the focused view cancel an edit, then calls `onDismiss` if unhandled. Closing a dialog restores focus in the layer below.
 
 Attach a menu to an earlier button with ID `file` using `modal({ id: "menu", anchor: "file", width: 18, height: 4, dismissOnOutsidePress: true, onDismiss: close }, ...items)`. Placement follows the current layout. If the trigger disappears the menu stays modal but invisible, so keep a dismissal handler or close it with its trigger. Outside dismissal consumes the entire left click.

@@ -1,6 +1,6 @@
 import type { ReactElement, ReactNode } from "react";
 import type {
-  AppOptions, Box as BoxLayout, Container, Controls, InputEvent,
+  AppOptions, Box as BoxLayout, Container, Controls, Frame, InputEvent,
   KeyEvent, Layout, Painter, TextLayout, Tidal,
 } from "tidal-kit";
 export { Attr, defaultTheme, themes } from "tidal-kit";
@@ -42,7 +42,7 @@ export function Spacer(props: { flex?: number }): ReactElement;
 export function Spinner(props: SpinnerProps): ReactElement;
 export function VirtualList(props: VirtualListProps): ReactElement;
 export type RenderOptions = Omit<AppOptions, "draw" | "onEvent">;
-export interface Time { readonly time: number; readonly delta: number; readonly focused?: boolean }
+export interface Time extends Pick<Frame, "cellPixels"> { readonly time: number; readonly delta: number; readonly focused?: boolean }
 export interface Size { readonly width: number; readonly height: number }
 export function useApp(): Readonly<Controls>;
 export function useSize(): Size;
