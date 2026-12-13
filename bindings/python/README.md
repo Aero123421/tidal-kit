@@ -43,7 +43,7 @@ with Tidal(26, 2) as ui:
 
 ## Run an interactive app
 
-Try `python3 bindings/python/preview.py -i` in a terminal. Add a PNG path to view it. Press **f** or click to change the fit, **m** to change the color view, and **q** to quit. To build your own app, save the following as `counter.py`. Redirecting its output produces a plain snapshot.
+Try `python3 bindings/python/preview.py -i` in a terminal. Add a PNG path to view it. Press **f** or click to change the fit, **m** to switch the cell renderer, and **q** to quit. To build your own app, save the following as `counter.py`. Redirecting its output produces a plain snapshot.
 
 ```python
 import sys
@@ -80,6 +80,20 @@ else:
 - Ctrl+C and EOF end the loop. A worker can call `app.stop()` to wake an idle session. It cannot interrupt a running callback or blocked output. No signal handlers are installed. The native input wait returns to Python at least every 200 ms when idle so the main thread can handle signals. Forced process termination can prevent cleanup.
 - By default nonempty `NO_COLOR` or `TERM=dumb` selects mono. Truecolor `COLORTERM` takes precedence over a `-256color` TERM suffix. Otherwise the default is RGB. Pass `mode="mono"`, `"indexed"` or `"rgb"` to override.
 - On Linux and macOS, `App(controlling_tty=True)` uses the foreground `/dev/tty` and leaves pipes available. `inline_rows=1..8192` reserves rows below the prompt and requires mouse input off.
+
+### Enable image panes
+
+`App()` uses `images="cells"` by default. For higher resolution on supported terminals, use `with App(images="auto") as app:` and call `image.draw_to(ui, ...)` or `ui.draw_rgb(...)` inside `draw`. The interactive preview opts into auto. To compare both paths, run
+
+```sh
+python3 bindings/python/preview.py -i --images=auto
+python3 bindings/python/preview.py -i --images=cells
+```
+
+- Auto uses local Kitty or Ghostty environment hints without probing. It falls back to cells over SSH, under a multiplexer, with nonempty `NO_COLOR`, in inline or controlling TTY sessions, and on older app libraries without pane support.
+- Only use `images="kitty"` or `--images=kitty` when the terminal is known to support Kitty Graphics. This setting requires a full-screen session on standard input and output. Monochrome screens and `mode="mono"` images always use cells.
+- Draw the full scene on each redraw. Tidal manages up to eight non-overlapping image panes. If a later widget covers part of a pane, that pane falls back to cells so the widget stays visible. Extra placements use cells too. The **m** key selects the cell renderer in the viewer. Choose mono to see ASCII shading even on a graphics terminal.
+- Tidal captures the source during the draw call, deletes retired placements, and removes remaining images on exit. Calling `ui.snapshot()` or `ui.render()` resolves pending panes to cells for that frame. Neither emits Kitty commands. Leave presentation to `App` for live graphics.
 
 ## Draw images alongside text
 

@@ -185,7 +185,8 @@ class TestApp(unittest.TestCase):
     def test_options_and_mode(self):
         for kwargs in (dict(mouse=1), dict(inline_rows=1, mouse=True), dict(tick_ms=-1),
                        dict(controlling_tty=1), dict(inline_rows=8193), dict(tick_ms=2**32),
-                       dict(max_paste_bytes=1048577)):
+                       dict(max_paste_bytes=1048577), dict(images="invalid"), dict(images=True),
+                       dict(images="kitty", inline_rows=1), dict(images="kitty", controlling_tty=True)):
             with self.assertRaises((TypeError, ValueError)):
                 App(**kwargs)
         with patch.dict("os.environ", TERM="xterm-256color", NO_COLOR="", COLORTERM=""):
@@ -219,6 +220,19 @@ class TestApp(unittest.TestCase):
             api.tidal_waker_destroy.assert_called_once()
             api.tidal_app_present.assert_not_called()
 
+    def test_legacy_image_protocol(self):
+        with patch("tidal._app_api") as bind:
+            api = bind.return_value
+            del api.tidal_app_images
+            api.tidal_app_poll.return_value = 0
+            with App(images="auto") as app:
+                app.run(lambda ui: None, lambda e: None)
+            with self.assertRaisesRegex(RuntimeError, "Kitty"):
+                with App(images="kitty"):
+                    self.fail("Expected an unsupported protocol error")
+            api.tidal_app_open_ex.assert_called_once()
+            api.tidal_app_close.assert_called_once()
+
     def test_stop_discards_draw(self):
         def request(app, redraw, words, waker, timeout):
             words[0], words[1] = 20, 4
@@ -235,6 +249,7 @@ class TestApp(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     app.run(draw, lambda e: None, on_tick=lambda: Action.QUIT)
                 app.run(draw, lambda e: None)
+            api.tidal_app_images.assert_not_called()
             api.tidal_waker_notify.assert_called_once()
             api.tidal_app_present.assert_not_called()
 
@@ -294,6 +309,20 @@ class TestPixels(unittest.TestCase):
             p.clear(0x010203)
             self.assertEqual(p.rgb(), b"\1\2\3" * 6)
             p.resize(1, 1)
+
+    def test_composite_borrows_distinct_surfaces_and_snapshots_self(self):
+        with PixelSurface(3, 1) as dst, PixelSurface(3, 1) as src:
+            src.write_rgb(b"redskyice")
+            with patch("ctypes.string_at", side_effect=AssertionError("unexpected copy")):
+                dst.composite(src, 0, 0, 3, 1)
+            src.clear()
+            self.assertEqual(dst.rgb(), b"redskyice")
+            dst.composite(dst, 1, 0, 3, 1)
+            self.assertEqual(dst.rgb(), b"redredsky")
+            src.close()
+            with self.assertRaisesRegex(RuntimeError, "closed"):
+                dst.composite(src, 0, 0, 3, 1)
+            self.assertEqual(dst.rgb(), b"redredsky")
 
     def test_composite_mask_and_alpha(self):
         with PixelSurface(2, 1) as p, PixelSurface(1, 1) as layer:

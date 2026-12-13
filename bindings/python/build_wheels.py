@@ -66,7 +66,7 @@ def native(prefix, target):
     tags = set()
     for library, features in (
         (path, ("version", "batch", "set_mode", "parser_step", "snapshot", "draw_rgb",
-                "app_open_ex", "app_poll", "app_present", "app_close", "waker_notify")),
+                "app_open_ex", "app_poll", "app_images", "app_present", "app_close", "waker_notify")),
         (pixels, ("pixels_version", "pixels_load_png_status", "pixels_mask", "pixels_kitty")),
     ):
         blob = library.read_bytes()

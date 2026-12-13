@@ -26,7 +26,7 @@ def tide(chart):
     chart.circle(x, y, 5, 0xFFFFFF)
 
 
-def interact(image, title):
+def interact(image, title, images):
     fits = ("contain", "cover", "stretch")
     modes = ("quadrants", "half", "mono")
     fit = mode = 0
@@ -38,12 +38,19 @@ def interact(image, title):
             return
         shape = f"{image.width} x {image.height} px"
         style = "mono" if ui.mode == Mode.MONO else modes[mode]
-        ui.text(0, 0, title + "   /   " + shape, attrs=Attr.BOLD)
+        ui.text(0, 0, f"{title}   /   {shape}   /   Images: {images}", attrs=Attr.BOLD)
         image.draw_to(ui, y=1, height=ui.height - 3, fit=fits[fit], mode=style)
-        ui.text(0, ui.height - 2, f"Fit: {fits[fit]:<8}  View: {style}", fg=0x6BEBD2)
+        fallback = images != "cells" and style != "mono"
+        status = f"Fit: {fits[fit]} Cells: {style}"
+        if fallback:
+            status += " (fallback)"
+        if len(status) > ui.width:
+            label = "fallback" if fallback else "cells"
+            status = f"{fits[fit]}  {label} {style}"
+        ui.text(0, ui.height - 2, status, fg=0x6BEBD2)
         keys = "q quit   f/click fit"
         if ui.mode != Mode.MONO:
-            keys += "   m view"
+            keys += "   m cells"
         ui.text(0, ui.height - 1, keys)
 
     def on_event(event):
@@ -65,7 +72,7 @@ def interact(image, title):
             return
         return Action.REDRAW
 
-    with App(mouse=True) as app:
+    with App(mouse=True, images=images) as app:
         app.run(draw, on_event)
 
 
@@ -77,7 +84,11 @@ def main():
     output.add_argument("--ppm", action="store_true", help="emit a binary PPM image")
     output.add_argument("-i", "--interactive", action="store_true",
                         help="open the terminal viewer (q to quit)")
+    parser.add_argument("--images", choices=("auto", "cells", "kitty"),
+                        help="interactive display (default auto, force kitty only on compatible terminals)")
     args = parser.parse_args()
+    if args.images and not args.interactive:
+        parser.error("--images requires --interactive")
 
     with PixelSurface(384, 144) as image:
         if args.png:
@@ -87,7 +98,7 @@ def main():
         else:
             tide(image)
         if args.interactive:
-            interact(image, "PNG preview" if args.png else "Tide level")
+            interact(image, "PNG preview" if args.png else "Tide level", args.images or "auto")
             return
         if args.ppm:
             header = f"P6\n{image.width} {image.height}\n255\n".encode("ascii")

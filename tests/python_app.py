@@ -2,6 +2,7 @@
 import argparse
 import os
 from pathlib import Path
+import re
 import shutil
 import signal
 import subprocess
@@ -29,6 +30,9 @@ def setUpModule():
         shutil.copyfile(PREFIX / "lib" / (name + ext), sdk / (name + ext))
     env = dict(os.environ, TERM="xterm-256color", NO_COLOR="1",
                COLORTERM="truecolor", PYTHONPATH=str(sdk))
+    for key in ("KITTY_WINDOW_ID", "TERM_PROGRAM", "TMUX", "STY", "ZELLIJ",
+                "SSH_TTY", "SSH_CONNECTION", "SSH_CLIENT"):
+        env.pop(key, None)
 
 
 class Pipes(unittest.TestCase):
@@ -45,13 +49,51 @@ class Pipes(unittest.TestCase):
         self.assertIn(b"exclusive TTY", result.stderr)
         self.assertEqual(result.stdout, b"")
         self.assertNotIn(b"\x1b", result.stderr)
+        for options in (["--images=cells"], ["--images=kitty", "--ansi"],
+                        ["--images=auto", "--ppm"], ["-i", "--images=bad"]):
+            result = subprocess.run([*preview, *options], cwd=sdk, env=env, input=b"",
+                                    capture_output=True, start_new_session=True, timeout=TIMEOUT)
+            self.assertEqual(result.returncode, 2)
+            self.assertIn(b"--images", result.stderr)
+            self.assertEqual(result.stdout, b"")
+
+
+# Use a tiny mutable source. Its bytes must be captured before draw_rgb
+# returns, and an obscuring label must take precedence over a queued pane.
+PANE_APP = """
+import sys
+from tidal import App, Action, KeyEvent
+state = "start"
+def draw(ui):
+    ui.clear()
+    ui.text(0, 0, "Image test")
+    if state == "hide":
+        return
+    data = bytearray(b"RGB")
+    ui.draw_rgb(data, 1, 1, 0, 1, 2, 1, fit="stretch", mode="half")
+    data[:] = b"bad"
+    if state == "overlap":
+        ui.text(0, 1, "X")
+    if state == "snapshot":
+        assert "▀▀" in ui.snapshot()
+def event(e):
+    global state
+    if isinstance(e, KeyEvent):
+        if e.text == "q":
+            return Action.QUIT
+        state = {"o": "overlap", "h": "hide", "s": "snapshot"}.get(e.text, "image")
+        return Action.REDRAW
+options = dict(images=sys.argv[1]) if len(sys.argv) > 1 else {}
+with App(mouse=True, **options) as app:
+    app.run(draw, event)
+"""
 
 
 class Sessions(TerminalTest):
-    def start_python(self, *args, color=False):
+    def start_python(self, *args, color=False, **overrides):
         self.color = color
         self.proc = subprocess.Popen(
-            [sys.executable, *args], cwd=self.cwd, env=dict(env, NO_COLOR="" if color else "1"),
+            [sys.executable, *args], cwd=self.cwd, env=dict(env, NO_COLOR="" if color else "1", **overrides),
             stdin=self.slave, stdout=self.slave, stderr=self.slave)
         self.addCleanup(self.reap)
 
@@ -61,12 +103,58 @@ class Sessions(TerminalTest):
         self.expect("Fit: contain")
         self.command(paste("q\x03f") + b"\x1b[C", "Fit: cover")
         self.command(b"\x1b[<0;5;3M\x1b[<0;5;3m", "Fit: stretch")
-        self.command(b"m", "View: half")
+        self.command(b"m", "Cells: half")
         self.resize(29, 4)
         self.expect("Need 30 x 5")
         self.resize(60, 20)
         self.expect("Fit: stretch")
         self.finish()
+
+    def test_auto_viewer_retires_placement_on_exit(self):
+        self.resize(40, 10)
+        self.start_python(sdk / "preview.py", "-i", color=True, TERM="xterm-kitty")
+        self.expect("Fit: contain")
+        self.expect("\033_Ga=T")
+        self.expect("\033[?2026l")
+        self.finish()
+        owner = re.search(rb"\x1b_Ga=T,[^;]+,i=(\d+),", self.output)[1]
+        deletion = b"\x1b_Ga=d,d=I,i=" + owner + b",q=2;\x1b\\"
+        self.assertEqual(self.output.count(deletion), 1)
+        self.assertLess(self.output.index(deletion), self.output.index(b"\033[?1049l"))
+
+    def test_forced_graphics_and_cell_fallback(self):
+        self.start_python("-c", PANE_APP, "kitty", color=True)
+        self.expect("m=0;UkdC")  # base64 of b"RGB"
+        for key, cells in ((b"o", "▀"), (b"s", "▀▀"), (b"h", "")):
+            os.write(self.master, key)
+            self.expect("\033_Ga=d,d=I,i=")
+            if key == b"o":
+                self.expect("X")
+            if cells:
+                self.expect(cells)
+            os.write(self.master, b"r")
+            self.expect("m=0;UkdC")
+        self.finish()
+        self.assertEqual(self.output.count(b"\033_Ga=T"), 4)
+        self.assertEqual(self.output.count(b"\033_Ga=d,d=I,i="), 4)
+
+    def test_default_cells_on_kitty(self):
+        self.start_python("-c", PANE_APP, color=True, TERM="xterm-kitty")
+        self.expect("▀▀")
+        self.finish()
+        self.assertNotIn(b"\033_G", self.output)
+
+    def test_auto_falls_back_over_ssh(self):
+        self.start_python("-c", PANE_APP, "auto", color=True, TERM="xterm-kitty", SSH_TTY="/dev/pts/5")
+        self.expect("▀▀")
+        self.finish()
+        self.assertNotIn(b"\033_G", self.output)
+
+    def test_auto_viewer_no_color(self):
+        self.start_python(sdk / "preview.py", "-i", "--images=auto", TERM="xterm-ghostty")
+        self.expect("Cells: mono")
+        self.finish()
+        self.assertNotIn(b"\033_G", self.output)
 
     def test_paste_focus_ctrl_c(self):
         self.start_python("-c", """

@@ -338,7 +338,8 @@ class Tidal:
         """Draw packed RGB24 into a cell rectangle. No pixel library is required.
 
         fit: contain, stretch, cover. mode: quadrants, half, mono. A mono
-        screen always uses luminance characters. Call render() separately.
+        screen always uses luminance characters. App can also present this
+        image as pixels when images="auto" or images="kitty".
         """
         data = _bitmap(data, src_width, src_height, 3, limit=16 * _MAX)
         self._draw_rgb((data, src_width, src_height), x, y, width, height, fit, mode, background)
@@ -592,7 +593,7 @@ def _load_pixels(path):
     bind("circle", u, p, f, f, f, u, u)
     bind("glow", u, p, f, f, f, u, u)
     bind("line", u, p, f, f, f, f, f, u, u)
-    bind("composite", u, p, b, u, u, u, f, f, f, f, f, u)
+    bind("composite", u, p, p, u, u, u, f, f, f, f, f, u)
     bind("mask", u, p, b, u, u, u, i, i, u, u)
     bind("measure", f, b, u, f, u, f)
     bind("text", f, p, f, f, b, u, f, u, f, u, u)
@@ -856,11 +857,19 @@ class PixelSurface:
                    *_box(x, y, width, height), _number(radius, 0), _uint(alpha, 255))
 
     def composite(self, source, x, y, width, height, *, radius=0, alpha=255):
-        """Composite a surface, taking a snapshot so self-compositing is safe."""
+        """Borrow another surface for the draw. Self-compositing uses a snapshot."""
         if not isinstance(source, PixelSurface):
             raise TypeError("Expected a PixelSurface")
-        self.composite_rgb(source.rgb(), source.width, source.height, x, y, width, height,
-                           radius=radius, alpha=alpha)
+        box = _box(x, y, width, height)
+        radius, alpha = _number(radius, 0), _uint(alpha, 255)
+        # Both owners stay live on this thread for the synchronous call.
+        # The native compositor requires disjoint source and destination.
+        data, w, h = source._buffer()
+        size = 3 * w * h
+        if source is self:
+            data = C.string_at(data, size)
+        self._draw(self._lib.tidal_pixels_composite, data, size, w, h,
+                   *box, radius, alpha)
 
     def measure(self, value, *, size=16, bold=False, tracking=0) -> float:
         """Return the built-in font's advance in pixels."""
@@ -882,7 +891,7 @@ class PixelSurface:
 
     def draw_to(self, ui: Tidal, x=0, y=0, width=None, height=None, *,
                 fit="contain", mode="quadrants", background=0):
-        """Draw directly into a Tidal screen using the same options as draw_rgb()."""
+        """Draw into cells or an App image pane using the options of draw_rgb()."""
         if not isinstance(ui, Tidal):
             raise TypeError("Expected a Tidal screen")
         ui._draw_rgb(self, x, y, width, height, fit, mode, background)
@@ -925,6 +934,8 @@ def _app_api(lib):
     try:
         bind("app_open_ex", p, u, u, u, u)
         bind("app_poll", u, p, u, p, p, u)
+        if hasattr(lib, "tidal_app_images"):
+            bind("app_images", u, p, p, u)
         bind("app_present", u, p, p)
         bind("app_close", u, p)
         bind("waker_create", p)
@@ -949,15 +960,23 @@ class App:
 
     Only stop() may be called from another thread. The native loop owns
     input, presentation and terminal modes until the context exits.
+    images="cells" is portable. "auto" allows image panes on supported
+    local terminals. Use "kitty" only when compatibility is known.
     """
 
     def __init__(self, *, mouse=False, mode=None, tick_ms=0, max_paste_bytes=65536,
-                 controlling_tty=False, inline_rows=0, library=None):
+                 controlling_tty=False, inline_rows=0, images="cells", library=None):
         if type(mouse) is not bool or type(controlling_tty) is not bool:
             raise TypeError("Expected mouse and controlling_tty to be bools")
         self._rows = _uint(inline_rows, 8192)
         if self._rows and mouse:
             raise ValueError("Inline sessions do not support mouse input")
+        protocols = ("cells", "auto", "kitty")
+        if type(images) is not str or images not in protocols:
+            raise ValueError("Expected images to be cells, auto or kitty")
+        if images == "kitty" and (inline_rows or controlling_tty):
+            raise ValueError("Kitty images require a full-screen stdin/stdout session")
+        self._images = protocols.index(images)
         self._mouse = int(mouse)
         self._tty = int(controlling_tty)
         self._tick_ms = _uint(tick_ms, 0xFFFFFFFF)
@@ -979,6 +998,10 @@ class App:
         self._ui = Tidal(1, 1, mode=mode, library=self._library)
         try:
             self._lib = _app_api(self._ui._lib)
+            if self._images and not hasattr(self._lib, "tidal_app_images"):
+                if self._images == 2:
+                    raise RuntimeError("Rebuild Tidal for Kitty image placement")
+                self._images = 0  # Auto on older ABI 1 builds uses cells.
             self._waker = self._lib.tidal_waker_create()
             if not self._waker:
                 raise OSError("Could not create a terminal waker")
@@ -1058,6 +1081,9 @@ class App:
                 action = on_tick()
             elif step == 3:
                 self._ui.resize(*_EVENT.unpack_from(words)[:2])
+                if self._images and not self._lib.tidal_app_images(
+                        self._session, self._ui._ctx, self._images):
+                    raise OSError("Tidal could not prepare image placement")
                 if draw(self._ui) is not None:
                     raise TypeError("draw must return None")
                 if self._stopped:
