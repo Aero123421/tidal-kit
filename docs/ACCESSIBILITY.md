@@ -18,7 +18,7 @@ In [`ui.view.UI`](../src/view.zig), Tab advances and Shift+Tab goes back. Disabl
 | [TextArea](TEXTAREA.md) | Enter inserts a line. Shift with arrows selects. Ctrl+Z undoes. | A reversed cell marks the caret. The selection also remains visible when focus moves. |
 | Picker | Type to filter, Up and Down to move, Enter to choose. | The caret and selected result use reverse video on focus. The selection stays underlined when focus leaves. |
 
-List and picker rows reserve space for a marker only when at least four content cells remain. Give a picker at least two rows to show a result below its query. The picker warns about rejected input. Edit, clear with Ctrl+U or navigate before choosing.
+List and picker rows reserve space for a marker only when at least four content cells remain. Give a picker at least two rows to show a result below its query. In one row, a native picker shows the query and current result side by side at six columns or wider. Enter waits for the new result to be painted. At narrower widths a resize hint replaces the one-row picker and Enter is disabled. The picker warns about rejected input. Edit, clear with Ctrl+U or navigate before choosing.
 
 Standalone [data views](DATA.md) rely on the app to route input. Tables and trees reverse the selected row. A log search reverses the matching row. Left and Right in a data table move the underline between column titles. Pressing `s` requests a sort. The arrow indicates the applied sort. When composing several views, identify the pane receiving keys in a heading or status line. Use a row's supplied style when painting custom cells.
 
