@@ -111,6 +111,15 @@ pub fn Screen(comptime ModelPtr: type) type {
             }
         }
 
+        /// Click the center of a view.UI control through normal mouse routing.
+        /// Draw first and after any requested redraw, including a resize.
+        pub fn clickId(self: *Self, view: anytype, id: anytype) error{ ScreenFinished, FramePending, ControlUnavailable }!void {
+            if (self.finished()) return error.ScreenFinished;
+            if (self.loop.redraw) return error.FramePending;
+            const rect = view.bounds(id) orelse return error.ControlUnavailable;
+            self.click(rect.x + rect.w / 2, rect.y + rect.h / 2);
+        }
+
         /// Deliver bracketed paste as bytes, never as keyboard shortcuts.
         pub fn paste(self: *Self, bytes: []const u8) void {
             if (self.dispatch(.paste_begin) == .quit) return;
@@ -409,4 +418,52 @@ test "an existing method of the same name is not registered as a wake handler" {
     var screen = try init(std.testing.allocator, &other, 3, 1, .{});
     defer screen.deinit();
     try std.testing.expectEqual(app.Action.ignore, screen.wake());
+}
+
+test "clickId follows resize and modal routing without dispatching to unavailable controls" {
+    const t = std.testing;
+    const V = @import("view.zig").UI(enum { open, cancel, disabled });
+    const Form = struct {
+        view: V = .{},
+        modal: bool = false,
+        events: usize = 0,
+        pub fn event(self: *@This(), ev: input.Event) app.Action {
+            self.events += 1;
+            const r = self.view.handle(self, ev);
+            if (r.activated == .open) self.modal = true;
+            if (r.activated == .cancel) self.modal = false;
+            return r.action;
+        }
+        pub fn draw(self: *@This(), c: @import("core.zig").Canvas, _: app.Frame) void {
+            self.view.drawModal(self, c, V.row(.{ .stack_below = 20 }, &.{
+                V.button(.disabled, "Off").disabled(true),
+                V.button(.open, "Open"),
+            }), if (self.modal) .{
+                .title = "Dialog",
+                .width = 10,
+                .height = 3,
+                .body = V.button(.cancel, "Cancel"),
+            } else null);
+        }
+    };
+    var model = Form{};
+    var screen = try init(t.allocator, &model, 30, 6, .{});
+    defer screen.deinit();
+    try t.expectError(error.FramePending, screen.clickId(&model.view, .open));
+    _ = screen.step(0);
+    try t.expectError(error.ControlUnavailable, screen.clickId(&model.view, .disabled));
+    try t.expectError(error.ControlUnavailable, screen.clickId(&model.view, .cancel));
+    try t.expect(model.events == 0);
+    try screen.clickId(&model.view, .open);
+    try t.expect(model.modal and model.events == 2);
+    _ = screen.step(0);
+    try t.expectError(error.ControlUnavailable, screen.clickId(&model.view, .open));
+    try screen.clickId(&model.view, .cancel);
+    try t.expect(!model.modal and model.events == 4);
+    _ = screen.step(0);
+    try screen.resize(16, 4);
+    try t.expectError(error.FramePending, screen.clickId(&model.view, .open));
+    _ = screen.step(0);
+    try screen.clickId(&model.view, .open);
+    try t.expect(model.modal and model.events == 6);
 }

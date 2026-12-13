@@ -84,7 +84,8 @@ For a multiline draft, add `.body` to the enum and `body: ui.TextArea` to the fo
 `V.column(.{}, children)` lays out children from top to bottom. `V.panel("Title", children)` adds a rounded border to a column. `V.row(.{ .gap = 1, .stack_below = 48 }, children)` lays out children side by side until the available width inside padding drops below 48 cells.
 
 - A row shares width equally by default. In a column, text, buttons, checkboxes, fields, tabs, progress bars and sparklines default to one row. Other children share the remaining height.
-- Use `.fixed(3)`, `.percent(30)` or `.flex(2)` on a child. Sizes apply to the current axis, including after a row stacks. Gaps come first, then fixed sizes, percentages and flexible shares. Earlier fixed requests take priority when space runs out. `V.spacer()` takes a flexible share.
+- Use `.fixed(3)`, `.percent(30)` or `.flex(2)` on a child. Sizes apply to the current axis, including after a row stacks. Fixed sizes take priority, followed by percentages and flexible shares. Earlier fixed requests win when space runs out. `V.spacer()` takes a flexible share.
+- `.gap` sets a preferred uniform spacing. Rows and columns shrink it to leave room for fixed sizes and a budget of one cell per positive percentage or flex track. The usual proportions and rounding still apply. Four one-line buttons with `.gap = 1` use seven rows at full spacing. With four to six rows the gaps disappear and all four buttons remain reachable. With three rows the last button is clipped and skipped by Tab. For exact gutter priority, use `ui.layout.split` or `splitInto` directly.
 - `.padding(x, y)` insets the content on both sides of each axis. On a panel this comes inside the border. `V.text("…").alignText(.right)` aligns a clipped line. `V.paragraph(bytes)` wraps text within its assigned space.
 - Set `screen.theme` to a `ui.widgets.Theme` or use `.themed(palette)` for a subtree. Text and paragraphs accept `.muted()` and `.accent()`. `V.progress(fraction)` and `V.sparkline(samples)` take values from 0 to 1.
 
@@ -138,6 +139,8 @@ When a list or picker overflows at three or more columns, click the scrollbar ab
 `r.activated` identifies a submission or button action. Read a selection from `.index` or call `picker.selected()` for the original item index. `r.changed` identifies an edit, toggle or selection/navigation request, including navigation at an edge. `r.rejected` identifies rejected input such as an overflowing paste. `r.cancelled` reports Esc. Return `r.action` unless your app needs a redraw or quit of its own.
 
 A rejected paste leaves the previous selection visible. In [Projects](../examples/projects.zig), the Review button is disabled while `search.rejected` is set. The event handler also checks `search.rejected` and `search.paste.active` before opening the dialog. Check at activation time because Tab and Enter can arrive together before the next draw.
+
+Use `form.screen.bounds(.greet)` to get a control’s absolute hit rectangle in terminal cells after drawing. It returns `null` for missing, disabled, zero-sized or modal-blocked controls and after invalidation or a failed draw. In a [headless test](TEST-SCREEN.md#zig), `try screen.clickId(&form.screen, .greet);` uses this geometry to click the center of the button after it becomes enabled.
 
 Input targets the most recent successful draw. If a handler removes a control or replaces a list, use `return self.screen.invalidate();` after the change. This requests a redraw and stops further events in the same batch from activating stale targets. The next frame restores focus by ID. Global shortcuts such as Esc still reach the application. Call `screen.focus(.name)` after registration to move focus explicitly, and request a redraw to display it.
 

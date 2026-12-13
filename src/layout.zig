@@ -15,6 +15,22 @@ pub const Track = union(enum) {
     flex: u16,
 };
 
+/// Largest uniform gap up to the requested size that leaves room for fixed
+/// tracks and a budget of one cell per nonzero percentage or flexible track.
+/// The normal split rules still determine each track's share of that budget.
+pub fn compactGap(extent: usize, requested: usize, tracks: []const Track) usize {
+    if (tracks.len < 2 or requested == 0) return 0;
+    var spare = extent;
+    for (tracks) |track| {
+        spare -|= switch (track) {
+            .fixed => |n| n,
+            .percent => |p| @intFromBool(p != 0),
+            .flex => |weight| @intFromBool(weight != 0),
+        };
+    }
+    return @min(requested, spare / (tracks.len - 1));
+}
+
 /// Split left-to-right or top-to-bottom. Reserve gutters first, fixed sizes
 /// second, percentages third. Flexible tracks consume any remaining cells.
 /// For example, &.{ .{.fixed=16}, .{.flex=1} } creates a sidebar and body.
@@ -193,4 +209,21 @@ test "grid compartments and intrinsic wrap stay clipped" {
     try expect(wrap.next(6, 2).ox == 0 and wrap.next(5, 1).ox == 7);
     try expect(wrap.next(15, 2).oy == 2);
     try expect(wrap.next(8, 2).h == 0);
+}
+
+test "compact gaps budget mixed tracks without changing explicit split priorities" {
+    const max = std.math.maxInt(usize);
+    const tracks = [_]Track{ .{ .fixed = 3 }, .{ .percent = 25 }, .{ .flex = 1 }, .{ .flex = 0 }, .{ .percent = 0 } };
+    try expect(compactGap(13, max, &tracks) == 2);
+    try expect(compactGap(12, max, &tracks) == 1);
+    try expect(compactGap(13, 1, &tracks) == 1);
+    try expect(compactGap(0, max, &tracks) == 0);
+    try expect(compactGap(max, max, &.{ .{ .fixed = max }, .{ .fixed = 1 } }) == 0);
+    try expect(compactGap(10, 2, &.{}) == 0 and compactGap(10, 2, tracks[0..1]) == 0);
+
+    var grid = try Grid.init(std.testing.allocator, 4, 1);
+    defer grid.deinit();
+    const pair = &[_]Track{ .{ .fixed = 2 }, .{ .fixed = 2 } };
+    const explicit = split(grid.canvas(), .horizontal, 1, pair);
+    try expect(explicit[0].w == 2 and explicit[1].w == 1);
 }

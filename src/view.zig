@@ -32,6 +32,7 @@ pub const Field = struct {
 };
 
 pub const Box = struct {
+    /// Preferred uniform gutter. Shrinks before clipping fixed tracks.
     gap: usize = 0,
     /// A row becomes a column below this many available columns.
     stack_below: usize = 0,
@@ -368,6 +369,18 @@ pub fn UI(comptime Id: type) type {
             return Index.keyForIndex(@intCast(self.focus_id orelse return null));
         }
 
+        /// Absolute, clipped hit rectangle from the last draw. Absent,
+        /// disabled, zero-sized and modal-blocked controls return null.
+        /// Invalidating the view or failing a draw clears all rectangles.
+        pub fn bounds(self: *const Self, id: Id) ?core.Rect {
+            const index = Index.indexOf(id);
+            const scope = if (self.depth == 0) scene.root_scope else self.scopes[self.depth - 1].id;
+            for (self.regions[0..self.len]) |r| {
+                if (r.id == index and r.scope == scope and !r.hidden and !r.disabled) return r.clip;
+            }
+            return null;
+        }
+
         pub fn focus(self: *Self, id: Id) bool {
             var s = self.router();
             defer self.save(&s);
@@ -457,7 +470,9 @@ pub fn UI(comptime Id: type) type {
                 var tracks: [max_children]layout.Track = undefined;
                 var areas: [max_children]Canvas = undefined;
                 for (g.children, 0..) |*child, i| tracks[i] = child.track(axis, c);
-                const views = layout.splitInto(c, axis, g.options.gap, tracks[0..g.children.len], &areas) catch unreachable;
+                const sizes = tracks[0..g.children.len];
+                const gap = layout.compactGap(if (axis == .horizontal) c.w else c.h, g.options.gap, sizes);
+                const views = layout.splitInto(c, axis, gap, sizes, &areas) catch unreachable;
                 for (g.children, views) |*child, view| try self.walk(model, pass, view, child, t, inactive, depth + 1);
                 return;
             }
@@ -501,8 +516,8 @@ pub fn UI(comptime Id: type) type {
             if (self.drag_state) |grab| {
                 if (pass.s.captured_id == index) {
                     const previous = self.controls[index];
-                    const bounds = pass.s.regions[pass.s.len - 1].bounds;
-                    if (control.kind != previous.kind or control.count != previous.count or !std.meta.eql(grab.bounds, bounds))
+                    const new_bounds = pass.s.regions[pass.s.len - 1].bounds;
+                    if (control.kind != previous.kind or control.count != previous.count or !std.meta.eql(grab.bounds, new_bounds))
                         pass.s.release();
                 }
             }
@@ -1465,4 +1480,64 @@ test "field drags in a scrolled subview extend over the clipped edge" {
     drag.mouse.x = 12;
     _ = v.handle(&m, drag);
     try t.expectEqualStrings("a海x", m.query.editor.selected());
+}
+
+test "view compacts gaps before clipping controls in short forms and stacked rows" {
+    const V = TestUI;
+    const expect = std.testing.expect;
+    var grid = try core.Grid.init(std.testing.allocator, 30, 7);
+    defer grid.deinit();
+    var m = struct {}{};
+    var v = V{};
+    const form = V.row(.{ .gap = 1, .stack_below = 26 }, &.{
+        V.button(.query, "First"), V.button(.other, "Next"),
+        V.button(.cancel, "Back"), V.button(.save, "Save"),
+    });
+    const c = grid.canvas();
+    v.draw(&m, c, form);
+    try expect(v.focus(.save));
+    for ([_]usize{ 7, 6, 4 }) |height| {
+        v.draw(&m, c.view(.{ .w = 24, .h = height }), form);
+        try expect(v.focused() == .save);
+        const y: usize = if (height == 7) 6 else 3;
+        try expect(v.bounds(.save).?.y == y);
+        for ([_]@TypeOf(v.focused().?){ .query, .other, .cancel, .save }) |id| {
+            _ = v.handle(&m, keyEvent(.tab));
+            try expect(v.focused() == id);
+        }
+        try expect(v.handle(&m, mouseEvent(20, y, .left)).activated == .save);
+    }
+    v.draw(&m, c.view(.{ .w = 24, .h = 3 }), form);
+    try expect(v.bounds(.save) == null and v.focused() == .query);
+    try expect(v.bounds(.cancel).?.y == 2);
+    _ = v.handle(&m, .{ .key = .{ .code = .tab, .mods = .{ .shift = true } } });
+    try expect(v.focused() == .cancel);
+}
+
+test "view bounds follow clipped nested controls and disappear on invalidation or failed draw" {
+    const V = TestUI;
+    const expect = std.testing.expect;
+    var grid = try core.Grid.init(std.testing.allocator, 30, 7);
+    defer grid.deinit();
+    var m = struct {}{};
+    var v = V{};
+    const root = V.panel("Form", &.{
+        V.row(.{ .gap = 8 }, &.{
+            V.button(.save, "Save").fixed(5),
+            V.button(.cancel, "Cancel").fixed(7),
+        }).padding(1, 0),
+    });
+    const c = grid.canvas().view(.{ .x = 4, .y = 2, .w = 16, .h = 4 });
+    try expect(v.bounds(.save) == null);
+    v.draw(&m, c, root);
+    try std.testing.expectEqual(core.Rect{ .x = 11, .y = 3, .w = 7, .h = 2 }, v.bounds(.cancel).?);
+    _ = v.invalidate();
+    try expect(v.bounds(.save) == null);
+    v.draw(&m, c.view(.{ .w = 0, .h = 4 }), root);
+    try expect(v.bounds(.cancel) == null and v.focused() == null);
+    v.draw(&m, c, root);
+    try std.testing.expectError(error.DuplicateId, v.tryDraw(&m, c, V.column(.{}, &.{
+        V.button(.save, "A"), V.button(.save, "B"),
+    }), null));
+    try expect(v.bounds(.save) == null and v.bounds(.cancel) == null);
 }

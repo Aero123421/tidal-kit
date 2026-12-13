@@ -53,7 +53,16 @@ test "two arrow keys share a single draw" {
 ```
 
 `screen.click(x, y)` dispatches a left press and release at zero-based
-screen coordinates. `screen.textCursor()` reports the requested terminal
+screen coordinates. For a [view-based form](COMPONENTS.md#start-with-a-form),
+`try screen.clickId(&form.screen, .greet);` sends the same events to the
+center of the enabled button. Pass the view that drew the current screen.
+Call `step` to draw before clicking, including after resizing or requesting a
+redraw. The helper returns `error.FramePending` while waiting for a draw,
+`error.ControlUnavailable` for an absent or inactive target, and
+`error.ScreenFinished` after quitting. To target a particular cell of a
+control, get the rectangle with `form.screen.bounds(.name)` and use `click`.
+
+`screen.textCursor()` reports the requested terminal
 cursor for the last frame. `screen.writeSvg(writer)` exports a standalone
 image of that frame. See the [Projects exporter](../examples/projects.zig)
 and [split diff](DIFF.md). Use synthetic data when publishing captures.
