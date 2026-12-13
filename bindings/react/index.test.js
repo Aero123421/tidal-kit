@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createElement as h, Fragment, useEffect, useState } from "react";
-import { Tidal } from "tidal-kit";
+import { Tidal, Attr } from "tidal-kit";
 import { SessionView } from "tidal-kit/session";
 import { ImageDeck } from "tidal-kit/attachments";
 import {
@@ -381,4 +381,31 @@ test("a menu anchored to a live React button flips and cannot release through a 
   assert.deepEqual(events, []);
   root.dispatch(press);
   assert.deepEqual(events, ["press"]);
+});
+
+test("unhandled keys disarm release buttons and still reach useKey", async t => {
+  let requests = 0, runs = 0, taps = 0;
+  const { root, ui } = await harness(t, { redraw: () => requests++ });
+  function App() {
+    useKey(() => taps++);
+    return h(Button, { id: "run", activateOn: "release", onActivate: () => runs++ }, "Run");
+  }
+  root.render(h(App));
+  const down = { type: "mouse", kind: "press", button: "left", x: 1, y: 0 };
+  const up = { ...down, kind: "release" };
+  root.dispatch(down);
+  root.draw();
+  assert.ok(ui.cellAt(1, 0).attrs & Attr.underline);
+  const count = requests;
+  root.dispatch(key("left"));
+  assert.equal(taps, 1);
+  assert.ok(requests > count);
+  root.draw();
+  assert.equal(ui.cellAt(1, 0).attrs & Attr.underline, 0);
+  root.dispatch(up);
+  assert.equal(runs, 0);
+  root.dispatch(down);
+  root.draw();
+  root.dispatch(up);
+  assert.equal(runs, 1);
 });

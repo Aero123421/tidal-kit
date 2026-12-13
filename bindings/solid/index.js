@@ -96,11 +96,14 @@ function attach(ui, setup, { stop = noop, redraw = noop }, initialFrame) {
       }
       function dispatch(event) {
         check();
+        const pressed = focus.pressedId;
         // Painting here would route events to unshown controls and could race
         // an in-flight overlay write.
         if (!sameSize()) focus.invalidate();
         batch(() => {
-          if (focus.dispatch(event)) return invalidate();
+          const handled = focus.dispatch(event);
+          if (handled || pressed !== focus.pressedId) invalidate();
+          if (handled) return;
           for (const fn of [...listeners]) {
             if (listeners.has(fn)) sync(fn(event), "onInput callbacks");
           }

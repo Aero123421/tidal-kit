@@ -199,13 +199,14 @@ function attach(ui, { stop = noop, redraw = noop, onClock = noop }) {
   }
   function dispatch(event) {
     check();
+    const pressed = focus.pressedId;
     // Input may arrive during an asynchronous overlay write. Never paint here.
     if (!sameSize()) focus.invalidate();
     host.sync(() => {
-      if (focus.dispatch(event)) {
-        requestPaint();
-        return;
-      }
+      const handled = focus.dispatch(event);
+      // An unrelated shortcut can disarm a held button and still belong to the app.
+      if (handled || pressed !== focus.pressedId) requestPaint();
+      if (handled) return;
       for (const listener of [...listeners]) {
         if (!listeners.has(listener)) continue;
         const result = listener(event);

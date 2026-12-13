@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { Tidal } from "tidal-kit";
+import { Tidal, Attr } from "tidal-kit";
 import { SessionView } from "tidal-kit/session";
 import { ImageDeck } from "tidal-kit/attachments";
 import {
@@ -359,4 +359,30 @@ test("Solid menus use the current trigger position and block the base when the t
   root.dispatch(key("enter"));
   root.dispatch({ type: "mouse", kind: "press", button: "left", x: 0, y: 0 });
   assert.equal(dismissals, 1);
+});
+
+test("unhandled keys disarm release buttons and still reach onInput", async t => {
+  let requests = 0, runs = 0, taps = 0;
+  const { attach, ui } = await surface(t);
+  const root = attach(({ onInput }) => {
+    onInput(e => { if (e.type === "key") taps++; });
+    return () => button("Run", { id: "run", activateOn: "release", onActivate: () => runs++ });
+  }, { redraw: () => requests++ });
+  const down = { type: "mouse", kind: "press", button: "left", x: 1, y: 0 };
+  const up = { ...down, kind: "release" };
+  root.dispatch(down);
+  root.draw();
+  assert.ok(ui.cellAt(1, 0).attrs & Attr.underline);
+  const count = requests;
+  root.dispatch(key("left"));
+  assert.equal(taps, 1);
+  assert.ok(requests > count);
+  root.draw();
+  assert.equal(ui.cellAt(1, 0).attrs & Attr.underline, 0);
+  root.dispatch(up);
+  assert.equal(runs, 0);
+  root.dispatch(down);
+  root.draw();
+  root.dispatch(up);
+  assert.equal(runs, 1);
 });
