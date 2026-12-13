@@ -308,6 +308,21 @@ def windows_worker(exe):
     def shortcut(letter):
         return key(ord(letter) - 64, vk=ord(letter), ctrl=True)
 
+    def scroll_jobs():
+        # INPUT_RECORD coordinates are absolute within the screen buffer.
+        screen = Screen()
+        check(screen_info(ho, c.byref(screen)))
+        rect = screen.window
+
+        def wheel(delta):
+            return struct.pack("<H2xhhHhII", 2, rect.Left, (rect.Top + rect.Bottom) // 2,
+                               0, delta, 0, 4)
+
+        # Lose a half step on blur. Then six quarters plus two whole steps
+        # must move three times before the following Enter, leaving half unused.
+        focus = b"".join(struct.pack("<H2xI12x", 16, state) for state in (0, 1))
+        return wheel(-60) + focus + wheel(-30) * 6 + wheel(-240) + key(13, vk=13)
+
     def deliver(proc, data, mouse=True):
         end = time.monotonic() + TIMEOUT
         while flags(hi) & 7 or get_cp() != 65001:
@@ -317,6 +332,8 @@ def windows_worker(exe):
         required = 0x18 if mouse else 0x08
         require(flags(hi) & required == required and not flags(hi) & 0x40,
                 "Expected requested input events and Quick Edit disabled")
+        if callable(data):
+            data = data()
         count = DWORD()
         check(send(hi, c.create_string_buffer(data), len(data) // 20, c.byref(count)))
         require(count.value * 20 == len(data), "Short console input write")
@@ -409,7 +426,7 @@ def windows_worker(exe):
                     proc.stdin.write(data)
                     proc.stdin.close()
                     proc.stdin = None
-                deliver(proc, keys, mouse=False)
+                deliver(proc, keys, mouse=callable(keys))
                 if data is None:
                     # Keep Compose's input pipe open and empty during the entire interaction.
                     proc.wait(timeout=TIMEOUT)
@@ -494,6 +511,7 @@ def windows_worker(exe):
         check_pipeline(choose, lines, key(27, vk=27), b"")
         jobs = [str(exe.with_name("jobs.exe")), "--tsv"]
         check_pipeline(jobs, b"api/17\tAPI\trunning\ndocs/18\tDocs\tqueued\n", select_second, b"docs/18\n")
+        check_pipeline(jobs[:1], b"", scroll_jobs, b"#000010\n")
         patch = b"--- a/file\n+++ b/file\n@@ -1 +1 @@\n-old\n+new\n"
         check_pipeline([str(exe.with_name("changes.exe"))], patch, key(ord("q")), None)
         with TemporaryFile() as source:

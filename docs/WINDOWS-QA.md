@@ -10,6 +10,14 @@ Windows で `controlling_tty = true` を指定すると、すでに接続され�
 
 スキャンコード 1 の `VK_ESCAPE` は、修飾キーを保持したまま即座に処理します。Esc の直後に入力した文字は別のキーとして扱います。スキャンコードのない ESC は、転送された VT シーケンスの先頭かどうかを判定するため、短時間待ちます。
 
+## ホイールの移動量
+
+Win32 の [MOUSE_EVENT_RECORD](https://learn.microsoft.com/windows/console/mouse-event-record-str) は `dwButtonState` 上位 16 ビットの符号で方向を示します。[コンソールホスト](https://github.com/microsoft/terminal/blob/8ca70c978e5d08341afb62843bb20520cf04c900/src/interactivity/win32/windowio.cpp#L826-L833) がそのまま渡す [縦](https://learn.microsoft.com/windows/win32/inputdev/wm-mousewheel)・[横](https://learn.microsoft.com/windows/win32/inputdev/wm-mousehwheel) の移動量を軸別に加算し、120 ごとに 1 ステップ送ります。0 は無視します。1 レコードにつき最大 16 ステップで、後続のキーを先に処理することはありません。
+
+Microsoft の [SGR 変換処理](https://github.com/microsoft/terminal/blob/8ca70c978e5d08341afb62843bb20520cf04c900/src/terminal/parser/InputStateMachineEngine.cpp#L883-L913) が使う [±128](https://github.com/microsoft/terminal/blob/8ca70c978e5d08341afb62843bb20520cf04c900/src/terminal/parser/InputStateMachineEngine.hpp#L35-L37) はちょうど 1 ステップと見なします。±1 は高精度入力として加算するため、方向だけを ±1 で送るホストではスクロールが遅くなります。VT シーケンスが直接届く場合は従来どおりです。
+
+ポインターが別のセルに移ったとき、ボタンや修飾キーの状態が変わったとき、キー入力、フォーカス喪失、リサイズ時には端数を破棄します。
+
 ## 貼り付けの終了通知が届かないとき
 
 Zig の `.standalone = true` では、入力が 500 ms 以上止まってから Ctrl+C を単独で押すと、未完の貼り付けを中止できます。エディタは編集中の内容を保持し、終了通知まで後続の入力を無視します。転送が止まり、終了通知が届かない場合は、さらに 500 ms 以上待ってから Ctrl+C を単独で押してください。`Input resumed` が表示されたら編集を続けられます。`pasteRecovery` を実装していないアプリは最初の操作で終了します。
@@ -31,7 +39,7 @@ py -3 tests/platform_console.py --prefix zig-out
 | --- | --- |
 | Compose | 入力パイプを空のまま開き、日本語と絵文字をコンソールから入力。Ctrl+S の後に標準出力へ UTF-8 の本文だけを返し、次のキーがコンソールに残ること |
 | Choose | パイプで渡した候補から下矢印と Enter で「東京」を選択。Esc では出力なし |
-| Jobs | `--tsv` でパイプから 2 行を読み、選んだ ID だけを出力 |
+| Jobs | `--tsv` でパイプから 2 行を読み、選んだ ID だけを出力。サンプルでは −60、フォーカス喪失と復帰、−30 を 6 回、−240、Enter の順に送り、`#000010` を確認 |
 | Changes | パイプでパッチを読み、標準出力がコンソールなら対話を開始して q で終了 |
 | Worker | 標準入力に通常ファイルを指定。Enter で開始し、標準出力の SHA-256 が Python の計算結果と一致 |
 | DLL | 未接続時の拒否、二重起動の拒否、開閉 8 回での標準ハンドル保持と設定復元 |

@@ -245,6 +245,7 @@ pub const Terminal = struct {
     // window. Even if a burst ends at the old size, cells may have been lost.
     fn resizeBurst(self: *Terminal) void {
         self.repaint = true;
+        self.decoder.wheel = .{};
         while (self.cursor < self.used and self.records[self.cursor].tag == 4)
             self.cursor += 1;
     }
@@ -316,7 +317,10 @@ pub const Terminal = struct {
                     },
                     16 => {
                         self.cursor += 1;
-                        if (rec.data.focused == 0) self.decoder.buttons = 0;
+                        if (rec.data.focused == 0) {
+                            self.decoder.buttons = 0;
+                            self.decoder.wheel = .{};
+                        }
                         if (self.options.focus) return .{ .focus = rec.data.focused != 0 };
                     },
                     else => self.cursor += 1,
@@ -385,6 +389,38 @@ fn recoveryKey(k: KeyRecord, idle_ns: u64) bool {
         k.vk == 'C' and k.unit == 3 and mods.ctrl and !mods.shift and !mods.alt;
 }
 
+// Native console records carry a signed delta in the high word. Conhost
+// forwards WM_MOUSE[H]WHEEL (120 per detent), while Microsoft's SGR input
+// parser synthesizes exactly +/-128 per step. VT bytes bypass this entirely.
+const Wheel = struct {
+    const max_steps = 16;
+
+    horizontal: i16 = 0,
+    vertical: i16 = 0,
+    last: input.Mouse = .{ .x = 0, .y = 0, .kind = .press, .button = .none },
+    remaining: u8 = 0,
+
+    fn add(self: *Wheel, raw: i16, horizontal: bool) ?Event {
+        const delta: i32 = switch (raw) {
+            -128 => -120,
+            128 => 120,
+            else => raw,
+        };
+        const pending = if (horizontal) &self.horizontal else &self.vertical;
+        const total = delta + pending.*;
+        const steps = @divTrunc(total, 120);
+        // Bound the work ahead of the next record even for extreme deltas.
+        pending.* = if (@abs(steps) > max_steps) 0 else @intCast(@rem(total, 120));
+        if (steps == 0) return null;
+        self.remaining = @intCast(@min(@abs(steps), max_steps) - 1);
+        self.last.button = if (horizontal)
+            (if (steps < 0) .wheel_left else .wheel_right)
+        else
+            (if (steps < 0) .wheel_down else .wheel_up);
+        return .{ .mouse = self.last };
+    }
+};
+
 /// Consume raw key events as native keys and preserve unassociated VT input
 /// (e.g. bracketed paste boundaries relayed by a host) via the common parser.
 /// A forwarded Escape uses the same short deadline as the POSIX backend.
@@ -399,6 +435,7 @@ const Decoder = struct {
     pos: usize = 0,
     len: usize = 0,
     buttons: u32 = 0,
+    wheel: Wheel = .{},
 
     // Do not let a split end marker or half a surrogate escape quarantine.
     fn interrupt(self: *Decoder) error{ PasteInterrupted, PasteResumed } {
@@ -433,6 +470,10 @@ const Decoder = struct {
     }
 
     fn drain(self: *Decoder) ?Event {
+        if (self.wheel.remaining != 0) {
+            self.wheel.remaining -= 1;
+            return .{ .mouse = self.wheel.last };
+        }
         while (true) {
             if (self.parser.drain()) |e| return self.track(e);
             if (self.pos == self.len) break;
@@ -490,6 +531,8 @@ const Decoder = struct {
     }
 
     fn key(self: *Decoder, k: KeyRecord) ?Event {
+        // A keyboard action can change the target or its modifiers.
+        self.wheel = .{};
         // Alt-numpad composition can deliver a scalar on Alt key release.
         if (k.down == 0 and !(k.vk == 0x12 and k.unit != 0)) return null;
         if (k.unit == 0 and (k.vk == 0x10 or k.vk == 0x11 or k.vk == 0x12 or k.vk == 0x14)) return null;
@@ -556,20 +599,34 @@ const Decoder = struct {
     }
 
     fn mouse(self: *Decoder, m: MouseRecord, r: win.SMALL_RECT, hover: bool) ?Event {
+        const wheel = m.flags & 0x0c != 0;
+        const delta: i16 = @bitCast(@as(u16, @truncate(m.buttons >> 16)));
+        if (wheel and delta == 0) return null;
         const old = self.buttons;
         const current = m.buttons & 7;
         self.buttons = current;
-        const wheel = m.flags & 0x0c != 0;
+        const outside_x = m.position.X < r.Left or m.position.X > r.Right;
+        const outside_y = m.position.Y < r.Top or m.position.Y > r.Bottom;
+        // Preserve each visible coordinate for captured drags. Unsigned
+        // coordinates cannot represent above/left, so either end of an
+        // outside axis uses its extent to keep the release out of hit tests.
+        const x: usize = if (outside_x) windowSize(r).w else @intCast(@as(i32, m.position.X) - r.Left);
+        const y: usize = if (outside_y) windowSize(r).h else @intCast(@as(i32, m.position.Y) - r.Top);
+        const mods = modifiers(m.state);
+        // Observe motion even when hover reporting is disabled.
+        const last = self.wheel.last;
+        if (outside_x or outside_y or old != current or last.x != x or last.y != y or !std.meta.eql(last.mods, mods)) {
+            self.wheel = .{ .last = .{ .x = x, .y = y, .mods = mods, .button = .none, .kind = .press } };
+        }
+        if (wheel) {
+            if (outside_x or outside_y) return null;
+            return self.wheel.add(delta, m.flags & 8 != 0);
+        }
         const released = (old & ~current);
         const pressed = (current & ~old);
-        const kind: input.MouseKind = if (wheel) .press else if (released != 0) .release else if (pressed != 0 or m.flags & 2 != 0) .press else .move;
+        const kind: input.MouseKind = if (released != 0) .release else if (pressed != 0 or m.flags & 2 != 0) .press else .move;
         const bits = if (released != 0) released else if (pressed != 0) pressed else current;
-        const negative = m.buttons & 0x80000000 != 0;
-        const button: input.MouseButton = if (m.flags & 4 != 0)
-            (if (negative) .wheel_down else .wheel_up)
-        else if (m.flags & 8 != 0)
-            (if (negative) .wheel_left else .wheel_right)
-        else if (bits & 1 != 0)
+        const button: input.MouseButton = if (bits & 1 != 0)
             .left
         else if (bits & 2 != 0)
             .right
@@ -579,19 +636,8 @@ const Decoder = struct {
             .none
         else
             return null;
-        const outside_x = m.position.X < r.Left or m.position.X > r.Right;
-        const outside_y = m.position.Y < r.Top or m.position.Y > r.Bottom;
         if ((outside_x or outside_y) and kind != .release) return null;
-        // Preserve each visible coordinate for captured drags. Unsigned
-        // coordinates cannot represent above/left, so either end of an
-        // outside axis uses its extent to keep the release out of hit tests.
-        return .{ .mouse = .{
-            .x = if (outside_x) windowSize(r).w else @intCast(@as(i32, m.position.X) - r.Left),
-            .y = if (outside_y) windowSize(r).h else @intCast(@as(i32, m.position.Y) - r.Top),
-            .kind = kind,
-            .button = button,
-            .mods = modifiers(m.state),
-        } };
+        return .{ .mouse = .{ .x = x, .y = y, .kind = kind, .button = button, .mods = mods } };
     }
 };
 
@@ -750,6 +796,72 @@ test "Windows windows are inclusive and pointer records are viewport-relative" {
     try std.testing.expect(d.mouse(rec, rect, false) == null);
 }
 
+fn wheelRecord(delta: i16, flags: u32) MouseRecord {
+    return .{
+        .position = .{ .X = 14, .Y = 121 },
+        .buttons = @as(u32, @as(u16, @bitCast(delta))) << 16,
+        .state = 16,
+        .flags = flags,
+    };
+}
+
+test "Windows wheel accumulates signed fractions independently per axis and preserves SGR steps" {
+    const t = std.testing;
+    var d = Decoder{};
+    const rect = win.SMALL_RECT{ .Left = 5, .Top = 120, .Right = 84, .Bottom = 143 };
+    for ([_]i16{ -60, 0, 30, -60 }) |delta|
+        try t.expect(d.mouse(wheelRecord(delta, 4), rect, false) == null);
+    for (0..119) |_|
+        try t.expect(d.mouse(wheelRecord(1, 8), rect, false) == null);
+    try t.expectEqual(input.MouseButton.wheel_down, d.mouse(wheelRecord(-30, 4), rect, false).?.mouse.button);
+    try t.expectEqual(input.MouseButton.wheel_right, d.mouse(wheelRecord(1, 8), rect, false).?.mouse.button);
+    try t.expect(d.drain() == null);
+    for (0..32) |_| {
+        try t.expectEqual(input.MouseButton.wheel_left, d.mouse(wheelRecord(-128, 8), rect, false).?.mouse.button);
+        try t.expect(d.drain() == null);
+        try t.expectEqual(input.MouseButton.wheel_up, d.mouse(wheelRecord(128, 4), rect, false).?.mouse.button);
+        try t.expect(d.drain() == null);
+    }
+    // Untranslated VT goes through the common parser, never the accumulator.
+    for ("\x1b[<65;3;5") |c| try t.expect(d.key(keyRecord(0xe7, c, 0)) == null);
+    try t.expectEqual(input.MouseButton.wheel_down, d.key(keyRecord(0xe7, 'M', 0)).?.mouse.button);
+    try t.expect(d.drain() == null);
+}
+
+test "Windows wheel drains bounded bursts at the original target" {
+    const t = std.testing;
+    var d = Decoder{};
+    const rect = win.SMALL_RECT{ .Left = 5, .Top = 120, .Right = 84, .Bottom = 143 };
+    for ([_]i16{ -270, -90, -32768, 32767 }, [_]usize{ 2, 1, 16, 16 }) |delta, count| {
+        const first = d.mouse(wheelRecord(delta, 4), rect, false).?.mouse;
+        try t.expect(first.mods.shift and first.x == 9 and first.y == 1 and first.kind == .press);
+        try t.expectEqual(@as(input.MouseButton, if (delta > 0) .wheel_up else .wheel_down), first.button);
+        for (1..count) |_| try t.expectEqualDeep(first, d.drain().?.mouse);
+        try t.expect(d.drain() == null);
+    }
+}
+
+test "Windows fractional wheel movement cannot follow focus to a different target" {
+    const t = std.testing;
+    var d = Decoder{};
+    const rect = win.SMALL_RECT{ .Left = 5, .Top = 120, .Right = 84, .Bottom = 143 };
+    const half = wheelRecord(60, 4);
+    try t.expect(d.mouse(half, rect, false) == null);
+    var motion = wheelRecord(0, 1);
+    motion.position.X += 1;
+    try t.expect(d.mouse(motion, rect, false) == null); // hover disabled
+    try t.expect(d.mouse(half, rect, false) == null);
+    var plain = half;
+    plain.state = 0;
+    try t.expect(d.mouse(plain, rect, false) == null);
+    try t.expect(d.mouse(half, rect, false) == null);
+    try t.expect(d.key(keyRecord(0x10, 0, 0)) == null);
+    try t.expect(d.mouse(half, rect, false) == null);
+    motion.position = half.position;
+    try t.expect(d.mouse(motion, rect, false) == null);
+    try t.expectEqual(input.MouseButton.wheel_up, d.mouse(half, rect, false).?.mouse.button);
+}
+
 test "Windows hover is opt-in and preserves button transitions and viewport bounds" {
     const t = std.testing;
     var d = Decoder{};
@@ -854,7 +966,9 @@ test "Windows shrink and restore requests one repaint without consuming the next
     tty.records[0] = .{ .tag = 4, .data = .{ .size = .{ .X = 12, .Y = 5 } } };
     tty.records[1] = .{ .tag = 4, .data = .{ .size = .{ .X = 80, .Y = 24 } } };
     tty.records[2] = .{ .tag = 1, .data = .{ .key = keyRecord('X', 'x', 0) } };
+    tty.decoder.wheel = .{ .horizontal = 60, .vertical = -30 };
     tty.resizeBurst();
+    try std.testing.expectEqualDeep(Wheel{}, tty.decoder.wheel);
     try std.testing.expectEqual(2, tty.cursor);
     try std.testing.expect(tty.takeResize());
     try std.testing.expect(!tty.takeResize());
