@@ -97,6 +97,41 @@ pub fn main() !void {
         \\
     , .{ @tagName(@import("builtin").mode), count, width, height, frames, table_ns / frames, table_calls / frames, table_calls, tree_ns / frames, reader.calls / frames, reader.calls, setup });
     try measureSearch(a);
+    try measureEditor(a);
+}
+
+// The caret is at the right edge. Unchanged frames still draw all visible
+// rows, including those far from the caret. Time warm scroll positions.
+fn measureEditor(a: std.mem.Allocator) !void {
+    const columns = 25_000;
+    const lines = 32;
+    const bytes = try a.alloc(u8, lines * (columns + 1) - 1);
+    defer a.free(bytes);
+    @memset(bytes, 'x');
+    for (1..lines) |line| bytes[line * (columns + 1) - 1] = '\n';
+    var area = try ui.TextArea.init(a, bytes, bytes.len);
+    defer area.deinit();
+    var renderer = try ui.Renderer.init(a, 120, 36);
+    defer renderer.deinit();
+    area.draw(renderer.canvas(), true, .{});
+    _ = try renderer.present(std.io.null_writer);
+    const batch = 100;
+    var samples: [7]u64 = undefined;
+    var timer = try std.time.Timer.start();
+    for (&samples) |*sample| {
+        timer.reset();
+        for (0..batch) |_| {
+            area.draw(renderer.canvas(), true, .{});
+            if ((try renderer.present(std.io.null_writer)).bytes != 0) return error.UnexpectedChanges;
+            std.mem.doNotOptimizeAway(&renderer);
+        }
+        sample.* = timer.read() / batch;
+    }
+    std.mem.sort(u64, &samples, {}, std.sort.asc(u64));
+    try std.io.getStdOut().writer().print(
+        "editor  {d} ns/frame median of {d} batches x {d} warm draws  {d} lines x {d} ASCII  120x36  0 output bytes\n",
+        .{ samples[samples.len / 2], samples.len, batch, lines, columns },
+    );
 }
 
 // A failed search whose prefix matches at every scalar on a long line.

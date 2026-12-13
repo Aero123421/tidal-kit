@@ -101,9 +101,36 @@ const Viewport = struct {
     follow: bool = true,
     drag_at: ?struct { x: usize, y: usize } = null,
 };
-// A glyph boundary near the visible part of the active line. Keep offsets,
-// never slices, so appending to the document can relocate its allocation.
-const LineHint = struct { base: usize, byte: usize, column: usize, tab: u8 };
+// A small direct-mapped cache of glyph boundaries near the visible columns.
+// Offsets are relative to each line, so inserting bytes in another line
+// can move its storage without invalidating the prefix. A collision just
+// restarts a scan. Size is independent of the document and drawing cannot
+// fail for lack of memory. Even a 32 MiB line of tabs fits in u32 columns.
+const LineHints = struct {
+    const count = 64;
+    const Slot = struct { row: u32, skip: u32, column: u32 };
+    const empty = Slot{ .row = 0, .skip = 0, .column = 0 };
+    rows: [count]Slot = @splat(empty),
+    tab: u8 = 0,
+
+    fn remember(self: *LineHints, row: usize, skip: usize, column: usize, tab: u8) void {
+        if (self.tab != tab) self.* = .{ .tab = tab };
+        self.rows[row % count] = .{ .row = @intCast(row), .skip = @intCast(skip), .column = @intCast(column) };
+    }
+
+    fn invalidate(self: *LineHints, row: usize, at: usize, breaks_changed: bool) void {
+        if (self.tab == 0) return;
+        const h = &self.rows[row % count];
+        // A change just past a cached boundary can regroup nearby marks.
+        if (h.row == row and at <= h.skip + uni.max_glyph_bytes) h.* = empty;
+        if (breaks_changed) {
+            for (&self.rows) |*later| {
+                if (later.row > row) later.* = empty;
+            }
+        }
+    }
+};
+const Scan = struct { byte: usize, column: usize };
 const Step = struct { len: usize, width: usize };
 fn step(s: Bytes, col: usize, tab: usize) Step {
     if (s[0] == '\t') return .{ .len = 1, .width = tab - col % tab };
@@ -135,7 +162,7 @@ pub const Editor = struct {
     desired: ?usize = null,
     clip: Bytes = "",
     viewport: Viewport = .{},
-    hint: ?LineHint = null,
+    hints: LineHints = .{},
     crlf: bool = false,
     pub const max_size = 32 * 1024 * 1024;
     pub const history_limit = 256;
@@ -211,12 +238,14 @@ pub const Editor = struct {
         }
         return lo;
     }
-    fn scanStart(e: *const Editor, row: usize, end: usize, col: usize) LineHint {
+    fn scanStart(e: *const Editor, row: usize, end: usize, col: usize) Scan {
         const base = e.starts.items[row];
-        if (e.hint) |h| {
-            if (base == h.base and h.tab == e.options.tab_width and h.byte <= end and h.column <= col) return h;
+        if (e.hints.tab == e.options.tab_width) {
+            const h = e.hints.rows[row % LineHints.count];
+            if (h.row == row and h.skip <= end - base and h.column <= col)
+                return .{ .byte = base + h.skip, .column = h.column };
         }
-        return .{ .base = base, .byte = base, .column = 0, .tab = e.options.tab_width };
+        return .{ .byte = base, .column = 0 };
     }
 
     fn offsetAt(e: *const Editor, row: usize, col: usize) usize {
@@ -298,14 +327,12 @@ pub const Editor = struct {
     /// Deletion never shrinks allocated capacity, so undo/redo need no allocation.
     fn apply(e: *Editor, at: usize, remove: usize, bytes: Bytes) void {
         e.cancelDrag();
-        // Edits, undo and redo share this path. Even an edit just past a
-        // boundary can regroup combining marks or a joined emoji nearby.
-        if (e.hint) |h| {
-            if (at <= h.byte + uni.max_glyph_bytes) e.hint = null;
-        }
         const start = e.rowAt(at) + 1;
         const n = e.rowAt(at + remove) + 1 - start;
         const m = mem.count(u8, bytes, "\n");
+        // Edits, undo and redo share this path. A multiline replacement
+        // can change later lines even if the total line count stays equal.
+        e.hints.invalidate(start - 1, at - e.starts.items[start - 1], n != 0 or m != 0);
         if (m > n) {
             _ = e.starts.addManyAtAssumeCapacity(start + n, m - n);
         } else if (n > m) {
@@ -582,9 +609,8 @@ pub const Editor = struct {
         while (offset < data.len and col < end) {
             const s = step(data[offset..], col, e.options.tab_width);
             const next = col + s.width;
-            if (active and col != 0 and col <= anchor and next > anchor) {
-                e.hint = .{ .base = base, .byte = base + offset, .column = col, .tab = e.options.tab_width };
-            }
+            if (col != 0 and col <= anchor and next > anchor)
+                e.hints.remember(row, offset, col, e.options.tab_width);
             if (next > left) {
                 while (token != null and token.?.end <= offset) token = lexer.next();
                 var style = if (token) |tok| tok.style(syntax) else syntax.normal();
@@ -605,6 +631,9 @@ pub const Editor = struct {
             col = next;
             offset += s.len;
         }
+        // A shorter row can be entirely offscreen to the left.
+        if (col != 0 and col <= anchor and offset == data.len)
+            e.hints.remember(row, offset, col, e.options.tab_width);
         if (col >= left and col < end) {
             const at = base + offset;
             const x = gutter + col - left;
@@ -857,9 +886,9 @@ test "long line hint matches full scans across edits, undo, mouse placement and 
     e.moveTo(.{ .row = 1, .column = 1139 }, false);
     e.draw(fast.canvas(), .{});
     @memcpy(full.cells, fast.cells);
-    try expect(e.hint != null and e.hint.?.column > 900);
+    try expect(e.hints.rows[1].column > 900);
     try e.insert("界");
-    try expect(e.hint != null);
+    try expect(e.hints.rows[1].column > 900);
 
     var prng = std.Random.DefaultPrng.init(709115);
     const rng = prng.random();
@@ -877,7 +906,7 @@ test "long line hint matches full scans across edits, undo, mouse placement and 
             else => try e.insert(samples[rng.uintLessThan(usize, samples.len)]),
         }
         var reference = e;
-        reference.hint = null;
+        reference.hints = .{};
         try testing.expectEqual(reference.cursor(), e.cursor());
         const row = e.cursor().row;
         const x = rng.uintLessThan(usize, 2200);
@@ -891,7 +920,7 @@ test "long line hint matches full scans across edits, undo, mouse placement and 
         if (i == 0) {
             e.moveTo(.{ .row = 0, .column = 1 }, false);
             try e.insert("shift\n");
-            try expect(e.hint == null);
+            try expect(e.hints.rows[1].column == 0);
         }
     }
 }
@@ -1009,4 +1038,62 @@ test "inline and owned undo bytes survive list growth, eviction and branching" {
     try e.insert("!");
     try expect(!e.redo());
     try eq(pair ** (Editor.history_limit / 2) ++ "!", e.text());
+}
+
+test "multiple long lines retain independent scan starts across edits and collisions" {
+    const compare = struct {
+        fn paint(e: *Editor, cached: *core.Grid, full: *core.Grid) !void {
+            var reference = e.*;
+            reference.hints = .{};
+            const view = View{ .numbers = false };
+            reference.draw(full.canvas(), view);
+            e.draw(cached.canvas(), view);
+            try testing.expectEqual(reference.cursor(), e.cursor());
+            try testing.expectEqual(full.text_cursor, cached.text_cursor);
+            try testing.expectEqualSlices(core.Cell, full.cells, cached.cells);
+            for (e.viewport.top..@min(e.lineCount(), e.viewport.top + cached.h)) |row| {
+                const x = e.viewport.left + 3;
+                try testing.expectEqual(reference.offsetAt(row, x), e.offsetAt(row, x));
+                try testing.expectEqual(reference.column(row, e.lineEnd(row)), e.column(row, e.lineEnd(row)));
+            }
+        }
+    }.paint;
+    const long = "x海\te\u{301}🇵🇹" ** 96;
+    const other = "🧑🏾‍💻\t-" ** 96;
+    const data = "short\r\n" ++ (long ++ "\n" ++ other ++ "\r\n") ** (LineHints.count / 2) ++ long;
+    var e = try Editor.init(testing.allocator, data, .{});
+    defer e.deinit();
+    var a = try core.Grid.init(testing.allocator, 29, 8);
+    defer a.deinit();
+    var b = try core.Grid.init(testing.allocator, 29, 8);
+    defer b.deinit();
+
+    e.moveTo(.{ .row = 3, .column = 485 }, false);
+    try compare(&e, &a, &b);
+    const left = e.viewport.left;
+    for (0..8) |row| {
+        const start = e.scanStart(row, e.lineEnd(row), left);
+        try expect(start.column > 300 or (row == 0 and start.byte == "short".len));
+    }
+    // A single-line replacement shifts the byte indices of later rows,
+    // but their own byte-to-column mapping is unchanged.
+    const retained = e.hints.rows[6];
+    try e.insert("longer");
+    try expect(retained.column != 0);
+    try testing.expectEqual(retained, e.hints.rows[6]);
+    try compare(&e, &a, &b);
+    try e.selectBytes(e.starts.items[3] + 1, e.starts.items[4]);
+    try e.insert("changed\n");
+    try compare(&e, &a, &b);
+    try expect(e.undo());
+    try compare(&e, &a, &b);
+    try expect(e.redo());
+    for ([_]u8{ 8, 3, 32, 1, 4 }) |tab| {
+        e.options.tab_width = tab;
+        for ([_]usize{ LineHints.count + 1, 1, 3 }) |row| {
+            e.moveTo(.{ .row = row, .column = 383 }, false);
+            try compare(&e, &a, &b);
+            try compare(&e, &a, &b);
+        }
+    }
 }

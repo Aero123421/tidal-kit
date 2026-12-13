@@ -77,6 +77,8 @@ doc.draw(canvas, .{ .language = .plain });
 
 ## テスト
 
+横スクロール中は画面左端に近い文字の位置と表示列を最大 64 行分、固定容量で記録します。文字幅やタブを毎フレーム文頭から数え直す処理を減らせます。構文の解析には行頭からの読み取りが必要な場合があります。`zig build bench-data -Doptimize=ReleaseSafe` の `editor` は、各 25,000 文字の 32 行を右端までスクロールした後のプレーンテキストの描画と差分計算を測ります。
+
 ```sh
 zig test src/editor.zig
 zig test --dep tidal -Mroot=examples/editor.zig -Mtidal=src/root.zig

@@ -83,7 +83,7 @@ test "multiline paste and undo preserve the draft" {
 
 To generate the full app, run `zig build new -- notes --template compose` from an SDK root. Run `zig build test` in `notes`. [Test screens](TEST-SCREEN.md) also drive Rust and Go app callbacks, time, input decoding and resize without an interactive terminal.
 
-For long documents, the [typing benchmark](TYPING.md) measures input through the running Zig, Rust and Go examples on Linux.
+For long documents, the [typing benchmark](TYPING.md) measures input through the running Zig, Rust and Go examples on Linux. Run `zig build bench-data -Doptimize=ReleaseSafe` to measure warm redraws at the right edge of 32 lines of 25,000 characters each. The editor caches up to 64 line positions in fixed storage. Jumping to a new area can require a scan. Only the plain text editor is timed here, without syntax highlighting or a real terminal.
 
 The [seven-language comparison](../tests/editor_parity.py) uses the same selection color in every client. It checks the draft, byte ranges, cursor, visible cells, ANSI output and empty repeat frames after a rejected paste, a multiline replacement, undo, redo, a click in a five-column pane, a backwards search selection and an extension across CRLF.
 
