@@ -96,9 +96,25 @@ func (r *FocusRouter) Close() error {
 	return nil
 }
 
-// Use the same fail-closed path as a bad native region for errors detected
-// before a layout can be passed to C. A null context invalidates the frame.
-func (st *focusState) invalidate() {
+// Invalidate retires the painted targets when a pane changes meaning or a
+// dialog opens or closes. Request a redraw and call Sync during that draw.
+// In between, Handle consumes events without routing them. Focus preferences
+// survive, but capture, click confirmation and paste ownership do not.
+// It does not flush terminal input or block shortcuts handled before Handle.
+// It has no effect before a successful Sync or after a rejected layout.
+func (r *FocusRouter) Invalidate() error {
+	st, err := r.acquire()
+	if err != nil {
+		return err
+	}
+	defer st.mu.Unlock()
+	C.tidal_focus_invalidate(st.ptr)
+	return nil
+}
+
+// Reject a bad layout exactly as the native API would. This also forgets
+// the preferred control and returns ErrRange on Handle until the next Sync.
+func (st *focusState) rejectLayout() {
 	C.tidal_focus_sync(st.ptr, nil, nil, 0, 0)
 }
 
@@ -119,17 +135,17 @@ func (r *FocusRouter) Sync(s *Surface, regions []FocusRegion, modal bool) (Focus
 	defer st.mu.Unlock()
 	screen, err := s.acquire()
 	if err != nil {
-		st.invalidate()
+		st.rejectLayout()
 		return 0, err
 	}
 	defer screen.mu.Unlock()
 	if len(regions) > len(st.regions) {
-		st.invalidate()
+		st.rejectLayout()
 		return 0, ErrRange
 	}
 	for i, region := range regions {
 		if !region.Area.valid() {
-			st.invalidate()
+			st.rejectLayout()
 			return 0, ErrRange
 		}
 		var flags C.uint32_t

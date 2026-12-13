@@ -144,6 +144,47 @@ func TestFocusPasteOwnership(t *testing.T) {
 	}
 }
 
+func TestFocusInvalidateUntilSync(t *testing.T) {
+	r, s := newRouter(t, 2), surface(t)
+	fields := []FocusRegion{{ID: 1, Area: Rect{0, 0, 4, 1}}, {ID: 2, Area: Rect{0, 1, 4, 1}, Capture: true}}
+	enter := Event{Kind: Key, Code: Enter}
+	check(t, r.Invalidate())
+	if _, err := r.Handle(enter); err != ErrRange {
+		t.Fatal("routing before Sync", err)
+	}
+	_, err := r.Sync(s, fields, false)
+	check(t, err)
+	press := Event{Kind: Mouse, Button: MouseLeft, Action: Press, Y: 1}
+	if got := route(t, r, press); got.Captured != 2 {
+		t.Fatal(got)
+	}
+	alias := *r
+	check(t, alias.Invalidate())
+	check(t, r.Invalidate())
+	for _, e := range []Event{enter, {Kind: Key, Code: Tab}, press, {Kind: PasteBegin}} {
+		if got := route(t, r, e); got != (FocusResult{Consumed: true}) {
+			t.Fatal("stale target", got)
+		}
+	}
+	id, err := r.Sync(s, fields, false)
+	check(t, err)
+	if id != 2 {
+		t.Fatal("lost preferred control", id)
+	}
+	for _, e := range []Event{{Kind: PasteEnd}, {Kind: Mouse, Button: MouseLeft, Action: Release, Y: 1}} {
+		if got := route(t, r, e); got.Target != 0 || !got.Consumed {
+			t.Fatal("continued stale gesture", got)
+		}
+	}
+	if got := route(t, r, enter); got.Activated != 2 {
+		t.Fatal("missing fresh confirmation", got)
+	}
+	check(t, r.Close())
+	if err = alias.Invalidate(); err != ErrFocusClosed {
+		t.Fatal("invalidation after Close", err)
+	}
+}
+
 func TestFocusInvalidLayoutAndLifetime(t *testing.T) {
 	for _, n := range []int{0, -1, 1025, math.MaxInt} {
 		if _, err := NewFocusRouter(n); err != ErrRange {

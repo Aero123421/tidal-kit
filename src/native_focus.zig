@@ -94,6 +94,14 @@ export fn tidal_focus_destroy(handle: ?*Focus) void {
     allocator.destroy(self);
 }
 
+export fn tidal_focus_invalidate(handle: ?*Focus) void {
+    const self = handle orelse return;
+    if (!self.ready) return;
+    self.router.invalidate();
+    self.paste_owner = null;
+    self.press = .{};
+}
+
 export fn tidal_focus_sync(handle: ?*Focus, ctx: ?*Context, raw: ?[*]const Region, count: u32, modal: u32) u32 {
     const self = handle orelse return 0;
     if (self.sync(ctx, raw, count, modal)) return 1;

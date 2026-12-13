@@ -634,6 +634,14 @@ enum tidal_focus_flags { TIDAL_FOCUS_DISABLED = 1, TIDAL_FOCUS_CAPTURE = 2, TIDA
 typedef struct tidal_focus_result { uint32_t target, focused, captured, consumed, inside, x, y; } tidal_focus_result;
 tidal_focus *tidal_focus_create(uint32_t capacity);
 void tidal_focus_destroy(tidal_focus *focus);
+/* Retire painted targets when opening or closing a dialog, changing the
+ * record under a confirmation button or replacing a pane. Clears capture,
+ * pressed, confirmed and paste ownership. Keeps the preferred focus ID
+ * and modal restore chain. Until the next sync, valid events succeed with
+ * consumed=1 and every other result field zero. Schedule a redraw and sync
+ * as part of that draw. Does not drain terminal input or intercept global
+ * shortcuts outside the router. No effect before sync or after failed sync. */
+void tidal_focus_invalidate(tidal_focus *focus);
 /* Unique stable nonzero IDs, count <= capacity, regions may be NULL for 0.
  * All unsigned rectangles clip to ctx. Empty areas are skipped. Last hit
  * wins, even a disabled region blocks clicks below it. At least one cell

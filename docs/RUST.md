@@ -19,6 +19,8 @@ cargo test --manifest-path bindings/rust/Cargo.toml --locked --offline --feature
 
 複数の部品を扱う場合は `FocusRouter` をアプリに保持します。描画ごとに各部品の固定 ID と描画範囲を `FocusRegion` にまとめて `sync` に渡し、`current()` でフォーカスのある部品を確認します。入力は `route(event)` で振り分けます。`consumed` が真でも `target` の部品には元のイベントを渡し、アプリ全体のショートカットだけを抑止します。[モーダル画面やドラッグの実装例](RUST-COMPONENTS.md#route-input-to-multiple-controls) も参照してください。
 
+確認画面の開閉や書類の入れ替えで操作対象が変わったら、`router.invalidate()` を呼んで再描画を要求します。次の `sync` まで `route` は宛先を返さず入力を消費します。戻る先の ID を保持し、押下や貼り付けは取り消します。ルーター外で扱うショートカットは別に制御してください。
+
 Projects では、左ボタンを押したまま **Print** の外に移動して離すと、出力を取り消せます。押したまま戻ると再び **PRINT** と表示され、その位置で離すと確定します。実装では `FocusRegion::new(PRINT, area).capture()` で登録し、描画時に `focus.pressed() == Some(PRINT)` を調べます。`route(event)` が `Some` を返した直後に、次のイベントや `sync`、`set` より先に `focus.confirmed() == Some(PRINT)` で確定を判定します。修飾キーなしの Enter と Space でも確定でき、この場合は `.capture()` が不要です。マウスを押した時点で実行したい場合は `result.activates(PRINT)` を使います。
 
 [別のクレートから利用](INSTALL-NATIVE.md) · [画面部品の API](RUST-COMPONENTS.md) · [TestScreen で時刻・入力・表示を検査](TEST-SCREEN.md)

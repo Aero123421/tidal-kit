@@ -108,14 +108,19 @@ func (p *projects) Event(e ui.Event) ui.Action {
 	return action
 }
 
+func (p *projects) setReview(label string) (ui.Action, error) {
+	p.review, p.redrawModal = label, true
+	return ui.Redraw, p.focus.Invalidate()
+}
+
 func (p *projects) route(e ui.Event) (ui.Action, error) {
-	// Several events can arrive before Draw registers the new controls.
-	if p.redrawModal {
-		return ui.Redraw, nil
-	}
 	r, err := p.focus.Handle(e)
 	if err != nil {
 		return ui.Quit, err
+	}
+	// Wait for Draw before accepting global shortcuts such as Escape too.
+	if p.redrawModal {
+		return ui.Redraw, nil
 	}
 	// Confirm on release so the user can drag off a button to cancel.
 	confirmed, err := p.focus.Confirmed()
@@ -137,8 +142,7 @@ func (p *projects) route(e ui.Event) (ui.Action, error) {
 		if p.review == "" {
 			return ui.Quit, nil
 		}
-		p.review, p.redrawModal = "", true
-		return ui.Redraw, nil
+		return p.setReview("")
 	}
 	switch r.Target {
 	case searchID, reviewID:
@@ -162,8 +166,7 @@ func (p *projects) route(e ui.Event) (ui.Action, error) {
 		switch result.Kind {
 		case ui.PickChosen:
 			if r.Target == reviewID {
-				p.review, p.redrawModal = labels[result.Index], true
-				return ui.Redraw, nil
+				return p.setReview(labels[result.Index])
 			}
 			p.choice = labels[result.Index]
 			return ui.Quit, nil
@@ -178,8 +181,7 @@ func (p *projects) route(e ui.Event) (ui.Action, error) {
 		}
 	case cancelID:
 		if confirmed == cancelID {
-			p.review, p.redrawModal = "", true
-			return ui.Redraw, nil
+			return p.setReview("")
 		}
 	}
 	// Held feedback changes even when keyboard focus stays put.

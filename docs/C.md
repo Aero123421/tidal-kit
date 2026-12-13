@@ -124,6 +124,8 @@ For multiple controls, follow the queue's layout and routing pattern.
 3. Mark dialog controls with `TIDAL_FOCUS_MODAL` and pass 1 for the modal argument while open. Closing restores the previous eligible control. A focus change drops any remaining paste bytes. If a retained child already received paste-begin, send it focus-out and paste-end directly to abandon the edit. The queue prevents opening a dialog mid-paste.
 4. Destroy the handles once after the run. The picker copies packed NUL-terminated labels. Its selected value is the original job index plus one, or zero for no match. Filtering never changes which job a ticket represents.
 
+One read can contain several keys. When the queue opens or closes its dialog it calls `tidal_focus_invalidate` and returns `TIDAL_REDRAW`. Until the draw callback registers the new controls, `tidal_focus_event` consumes events without a target. The preferred focus ID survives. A held click or paste does not. Invalidate when replacing a control's record too, even if its position stays the same. The OS can still deliver buffered input after the next draw. For irreversible actions, verify the record ID and revision before committing.
+
 ## Draw the visible rows
 
 For a two-dimensional table, use a [data grid](DATA-GRID.md) with your own records. Call `tidal_grid_begin` each draw. Fill a single byte buffer with the visible heading labels, followed by visible data in row-major order. Use the returned column spans to look up the original column numbers. Frozen columns may precede a gap. Pass the offsets, including the end offset, to `tidal_grid_paint`. The [C test](../tests/smoke.c) scrolls to the last row of a virtual table with `UINT32_MAX` rows and supplies four labels.

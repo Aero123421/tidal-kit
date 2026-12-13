@@ -162,6 +162,8 @@ static void invalid(tidal_ctx *ctx, tidal_focus *focus) {
     tidal_focus_region region = {10, {0, 0, 4, 1}, 0};
     uint32_t words[] = {le(TIDAL_KEY), le(TIDAL_KEY_TAB), 0, 0, 0, 0};
     tidal_focus_result r = { .target = 123 };
+    tidal_focus_invalidate(NULL);
+    tidal_focus_invalidate(focus);
     assert(!tidal_focus_event(focus, words, &r) && r.target == 123);
     assert(!tidal_focus_sync(focus, ctx, NULL, 1, 0));
     assert(!tidal_focus_sync(focus, ctx, &region, 1, 2));
@@ -181,6 +183,9 @@ static void invalid(tidal_ctx *ctx, tidal_focus *focus) {
     }
     tidal_focus_region duplicate[] = {region, region};
     assert(!tidal_focus_sync(focus, ctx, duplicate, 2, 0));
+    words[0] = le(TIDAL_PASTE_END);
+    tidal_focus_invalidate(focus);
+    assert(!tidal_focus_event(focus, words, &r) && r.target == 123);
     assert(!tidal_focus_current(focus) && !tidal_focus_set(focus, 10));
     region.flags = 8;
     assert(!tidal_focus_sync(focus, ctx, &region, 1, 0));
@@ -192,6 +197,40 @@ static void invalid(tidal_ctx *ctx, tidal_focus *focus) {
     assert(tidal_focus_sync(focus, ctx, NULL, 0, 0));
     r = route(focus, TIDAL_KEY, TIDAL_KEY_ENTER, 0, 0, 0, 0);
     assert(!r.target && !r.focused && !r.consumed);
+}
+
+static void retired(tidal_ctx *ctx, tidal_focus *focus) {
+    tidal_focus_region fields[] = {
+        {10, {0, 0, 4, 1}, 0}, {11, {4, 0, 4, 1}, TIDAL_FOCUS_CAPTURE},
+        {12, {4, 0, 4, 1}, TIDAL_FOCUS_CAPTURE | TIDAL_FOCUS_MODAL}
+    };
+    assert(tidal_focus_sync(focus, ctx, fields, 2, 0));
+    assert(mouse(focus, TIDAL_MOUSE_PRESS, 4, 0).captured == 11);
+    assert(tidal_focus_pressed(focus) == 11);
+    tidal_focus_invalidate(focus);
+    tidal_rect bounds;
+    assert(!tidal_focus_current(focus) && !tidal_focus_pressed(focus));
+    assert(!tidal_focus_hit(focus, 4, 0) && !tidal_focus_bounds(focus, 11, &bounds));
+    assert(!tidal_focus_set(focus, 10));
+    tidal_focus_result r = route(focus, TIDAL_KEY, TIDAL_KEY_ENTER, 0, 0, 0, 0);
+    assert(r.consumed && !r.target && !r.focused && !r.captured && !r.inside && !r.x && !r.y);
+    assert(tidal_focus_sync(focus, ctx, fields, 3, 1));
+    assert(tidal_focus_current(focus) == 12);
+    assert(!mouse(focus, TIDAL_MOUSE_RELEASE, 4, 0).target);
+    assert(!tidal_focus_confirmed(focus));
+    assert(route(focus, TIDAL_KEY, TIDAL_KEY_ENTER, 0, 0, 0, 0).target == 12);
+    assert(tidal_focus_confirmed(focus) == 12);
+    tidal_focus_invalidate(focus);
+    assert(!tidal_focus_confirmed(focus));
+    assert(tidal_focus_sync(focus, ctx, fields, 2, 0));
+    assert(tidal_focus_current(focus) == 11);
+    assert(route(focus, TIDAL_PASTE_BEGIN, 0, 0, 0, 0, 0).target == 11);
+    tidal_focus_invalidate(focus);
+    tidal_focus_invalidate(focus);
+    assert(tidal_focus_sync(focus, ctx, fields, 2, 0));
+    assert(tidal_focus_current(focus) == 11);
+    r = route(focus, TIDAL_PASTE_END, 0, 0, 0, 0, 0);
+    assert(!r.target && r.consumed);
 }
 
 static void children(tidal_ctx *ctx, tidal_focus *focus) {
@@ -251,6 +290,7 @@ int main(void) {
     invalid(ctx, focus);
     routing(ctx, focus);
     covered(ctx, focus);
+    retired(ctx, focus);
     children(ctx, focus);
     tidal_destroy(ctx);
     tidal_focus_destroy(focus);

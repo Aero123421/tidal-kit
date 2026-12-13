@@ -82,10 +82,25 @@ pub const Scene = struct {
     captured_id: ?Id = null,
     cancelled_drag: bool = false,
     building: bool = false,
+    invalidated: bool = false,
     epoch: usize = 0,
 
     pub fn init(regions: []Region, scopes: []Scope) Scene {
         return .{ .regions = regions, .scopes = scopes };
+    }
+    /// Retire the painted targets when their meaning changes. Dispatch
+    /// consumes even fallback keys until the next complete frame. Preserve
+    /// the preferred focus ID and modal restore chain, never a pointer grab.
+    /// Call press.sync(s) too if using an independent Press.
+    pub fn invalidate(s: *Scene) void {
+        s.epoch +%= 1;
+        s.len = 0;
+        s.building = false;
+        s.invalidated = true;
+        s.suspended_id = s.focused_id orelse s.suspended_id;
+        s.focused_id = null;
+        if (s.captured_id != null) s.cancelled_drag = true;
+        s.release();
     }
     /// Rebuild geometry every frame. Focus and capture survive by stable ID.
     pub fn beginFrame(s: *Scene) void {
@@ -225,6 +240,7 @@ pub const Scene = struct {
     /// unavailable, suspend focus until the next eligible frame.
     pub fn endFrame(s: *Scene) void {
         s.building = false;
+        s.invalidated = false;
         s.hideCovered();
         s.reconcileFocus();
         if (s.valid(s.captured_id, false) == null) s.captured_id = null;
@@ -358,6 +374,15 @@ pub const Scene = struct {
     /// Returns true for consumed events and events blocked by a modal scope.
     /// Do not forward an unhandled event past an active modal.
     pub fn dispatch(s: *Scene, event: input.Event, ctx: anytype, comptime handler: anytype) bool {
+        if (s.invalidated) {
+            // A press received during this gap cannot start a gesture on
+            // the replacement controls, even if release arrives after paint.
+            if (event == .mouse) {
+                const m = event.mouse;
+                if (m.kind == .press and m.button == .left) s.cancelled_drag = true else _ = s.stale(m);
+            }
+            return true;
+        }
         if (s.building) return true;
         if (event == .mouse and s.stale(event.mouse)) return true;
         const blocked = s.depth != 0;
@@ -511,6 +536,50 @@ const Recorder = struct {
 };
 fn mouse(x: usize, y: usize, kind: input.MouseKind) input.Event {
     return .{ .mouse = .{ .x = x, .y = y, .kind = kind, .button = .left } };
+}
+
+test "retiring a pane from a child interrupts bubbling and preserves focus through a modal" {
+    var grid = try core.Grid.init(std.testing.allocator, 4, 1);
+    defer grid.deinit();
+    const c = grid.canvas();
+    var regions: [2]Region = undefined;
+    var scopes: [1]Scope = undefined;
+    var s = Scene.init(&regions, &scopes);
+    s.beginFrame();
+    try s.register(1, c, .{});
+    try s.register(2, c.view(.{ .x = 2, .w = 2, .h = 1 }), .{ .parent = 1 });
+    s.endFrame();
+    const Dismiss = struct {
+        fn receive(router: *Scene, ev: Routed) bool {
+            std.debug.assert(ev.current == 2);
+            router.invalidate();
+            return false;
+        }
+    };
+    try expect(s.dispatch(mouse(3, 0, .press), &s, Dismiss.receive));
+    try expect(s.focused_id == null and s.captured_id == null and s.hit(3, 0) == null);
+    s.invalidate();
+    var rec = Recorder{};
+    try expect(s.dispatch(.{ .key = .{ .code = .enter } }, &rec, Recorder.receive));
+    try s.push(3);
+    s.beginFrame();
+    try s.register(4, c, .{ .scope = 3 });
+    s.endFrame();
+    try expect(s.isFocused(4));
+    try expect(s.dispatch(mouse(1, 0, .release), &rec, Recorder.receive));
+    try expect(rec.len == 0);
+    s.invalidate();
+    try expect(s.pop() == 3);
+    try expect(s.dispatch(mouse(0, 0, .press), &rec, Recorder.receive));
+    s.beginFrame();
+    try s.register(1, c, .{});
+    try s.register(2, c.view(.{ .x = 2, .w = 2, .h = 1 }), .{ .parent = 1 });
+    s.endFrame();
+    try expect(s.isFocused(2));
+    try expect(s.dispatch(mouse(0, 0, .release), &rec, Recorder.receive));
+    try expect(rec.len == 0);
+    try expect(!s.dispatch(.{ .key = .{ .code = .enter } }, &rec, Recorder.receive));
+    try expect(rec.len == 2 and rec.events[0].target == 2 and rec.events[1].current == 1);
 }
 
 test "traversal follows frame order, keeps IDs, and excludes disabled subtrees" {

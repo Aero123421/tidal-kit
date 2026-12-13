@@ -163,6 +163,14 @@ and its widgets on the app goroutine.
    [Projects](../bindings/go/cmd/projects/main.go) ignores further input
    while waiting for the new layer to be painted.
 
+When a dialog opens or closes, or an editor switches to another file,
+call `router.Invalidate()`, check the error and request a redraw. Until
+the next `Sync`, `Handle` returns `Consumed: true` with no target. The
+router preserves the preferred focus ID and cancels a held click or paste.
+Guard shortcuts handled outside the router separately. The OS can deliver
+buffered input after a draw, so check the record ID and revision again
+before committing an irreversible action.
+
 Use `router.Set(id)` for explicit focus and `router.Current()` to read
 the current ID. `area, ok, err := router.Bounds(id)` reports clipped
 absolute geometry only for an eligible control. For a draggable control,

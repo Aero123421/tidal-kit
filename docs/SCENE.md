@@ -51,6 +51,10 @@ ui.widgets.button(buttons[1], "Save", scene.isFocused(12), .{});
 
 ## 入力ルーティング
 
+同じ読み取りで Enter、Tab、Enter が続くことがあります。最初の Enter でダイアログを閉じたら、モデルの変更と同時に `scene.invalidate()` を呼び、再描画を要求します。次の `endFrame` まで `dispatch` は入力を消費し、古いボタンや親には渡しません。戻る先のフォーカス ID は保持し、ポインターの捕捉は解除します。別に `ui.scene.Press` を持つ場合は `press.sync(&scene)` で押下状態も破棄します。
+
+同じ位置に別の書類を表示するときも、前の書類に対するクリックの続きを受け取らないようにします。OS が保持している入力は次の描画後にも届きます。取り消せない処理では、確認時の書類 ID と版を記録し、確定時にも一致を確認してください。通常の文字入力だけで領域を無効にすると次の文字を落とすので、操作対象が変わるときに限定します。
+
 ```zig
 const Handler = struct {
     fn receive(selected: *?ui.scene.Id, e: ui.scene.Routed) bool {

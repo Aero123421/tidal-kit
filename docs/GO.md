@@ -73,6 +73,8 @@ CGO_ENABLED=1 go test -tags tidal_static ./...
 
 [FocusRouter](../bindings/go/focus.go) は複数の部品に入力を振り分けます。`ui.NewFocusRouter(2)` で作成し、エラーを確認してから `defer router.Close()` で解放します。各部品に 0 以外の固定 ID を割り当てます。描画のたびに `router.Sync(s, regions, modal)` で位置を更新し、返された ID の部品にフォーカスを表示します。確認画面では `modal` を true にして、その中の部品に `Modal: true` を指定します。
 
+確認画面の開閉や書類の入れ替えで操作対象が変わったら `router.Invalidate()` のエラーを確認し、再描画を要求します。次の `Sync` まで `Handle` は宛先を返さず入力を消費します。戻る先の ID を保持し、押下や貼り付けは取り消します。ルーター外で扱うショートカットは別に制御してください。
+
 `r, err := router.Handle(e)` のエラーを確認し、`r.Target` が 0 以外なら元のイベントをその部品に渡します。`r.Consumed` が true でもこの処理は必要です。その場合はアプリ全体のショートカットを実行しません。
 
 Projects では各ボタンに `Capture: true` を指定し、`Handle` の直後に `id, err := router.Confirmed()` を呼びます。エラーを確認してから、目的のボタンの ID と比較します。左ボタンを押した場所と同じボタンの上で離すと確定します。外側で離せば取り消せます。描画時に `Sync` の後で `router.Pressed()` を調べると、押している間だけラベルを大文字にできます。修飾キーなしの Enter とスペースはキャプチャなしでも確定します。押した瞬間に実行する場合は `r.Activated` を使います。[詳細とテスト方法](GO-COMPONENTS.md#route-input-between-controls)も参照してください。

@@ -18,7 +18,7 @@ typedef struct {
     tidal_picker *picker;
     tidal_focus *focus;
     int released[JOBS];
-    int modal, drawn_modal, small;
+    int modal, small;
 } Queue;
 
 static int label(tidal_ctx *ctx, tidal_rect box, const char *text) {
@@ -30,7 +30,6 @@ static int label(tidal_ctx *ctx, tidal_rect box, const char *text) {
 static int draw(void *model, tidal_ctx *ctx, tidal_rect screen) {
     Queue *q = model;
     tidal_clear(ctx, 0x0b0e18);
-    q->drawn_modal = q->modal;
     q->small = screen.w < 32 || screen.h < 12;
     if (q->small) {
         /* Drop a held button even if the dialog returns at the same size. */
@@ -105,10 +104,10 @@ static enum tidal_action update(void *model, enum tidal_step step, const tidal_e
             (e->kind != TIDAL_PASTE_BYTE && e->kind != TIDAL_PASTE_END && e->kind != TIDAL_FOCUS))
             return TIDAL_IGNORE;
     }
-    /* A second key can arrive before the new dialog has been painted. */
-    if (q->modal != q->drawn_modal) return TIDAL_IGNORE;
     tidal_focus_result r;
     if (!tidal_focus_event(q->focus, e->words, &r)) return TIDAL_FAIL;
+    /* A second event can arrive before draw registers the next layer. */
+    if (!r.focused) return TIDAL_IGNORE;
     if (q->modal) {
         uint32_t confirmed = tidal_focus_confirmed(q->focus);
         if (escape || confirmed == CANCEL) q->modal = 0;
@@ -117,6 +116,7 @@ static enum tidal_action update(void *model, enum tidal_step step, const tidal_e
             q->released[i] = !q->released[i];
             q->modal = 0;
         }
+        if (!q->modal) tidal_focus_invalidate(q->focus);
         return TIDAL_REDRAW;
     }
     if (r.target != LIST) return TIDAL_IGNORE;
@@ -126,7 +126,10 @@ static enum tidal_action update(void *model, enum tidal_step step, const tidal_e
     if (result == TIDAL_PICK_CANCELLED) {
         if (!tidal_picker_query(q->picker, NULL, 0)) return TIDAL_QUIT;
         tidal_picker_reset(q->picker);
-    } else if (result >= TIDAL_PICK_CHOSEN) q->modal = 1;
+    } else if (result >= TIDAL_PICK_CHOSEN) {
+        q->modal = 1;
+        tidal_focus_invalidate(q->focus);
+    }
     return TIDAL_REDRAW;
 }
 

@@ -481,6 +481,10 @@ with Focus(4) as focus, Tidal(40, 8) as ui:
     focus.route(MouseEvent("left", "release", 2, 7))
     assert focus.confirmed == clear.id
 
+    focus.invalidate()
+    repeat = focus.route(KeyEvent("enter"))
+    assert repeat.consumed and repeat.target is None and focus.confirmed is None
+
     keep = Region(3, 5, 3, 12, 1, capture=True, modal=True)
     discard = Region(4, 20, 3, 12, 1, capture=True, modal=True)
     focus.sync(ui, [*controls, keep, discard], modal=True)
@@ -497,6 +501,7 @@ with Focus(4) as focus, Tidal(40, 8) as ui:
 - ボタンには `capture=True` を指定し、`focus.route(event)` を 1 回呼びます。直後に `focus.confirmed == button.id` を確認してから実行します。次のイベントや `sync()`、`set()` より前に確認してください。修飾キーなしの Enter と Space はキャプチャなしでも使えます。左クリックは押し始めたボタンが最前面にある位置で離すと確定します。エディタの ID が返る場合もあるので、必ず目的のボタンの ID と比較します。
 - `focus.pressed` が変わったら再描画します。押している間はボタンの ID、外にドラッグすると `None`、中に戻すと再び ID になります。フォーカスやキャプチャの喪失、キー入力、貼り付け、クリップ後の矩形の変更、押し始めた位置が覆われるといった場合はクリックを取り消します。サンプルでは押しているボタンを `*`、フォーカスを `>` で示します。
 - `modal=True` を解除するまで入力はダイアログ内に限定されます。[snippets.py](../bindings/python/snippets.py) の **Clear** を選び、Tab で **Keep editing** と **Discard** を切り替えられます。Esc で下書きを残して Clear に戻ります。
+- 開閉時や表示中の書類を入れ替えるときは `focus.invalidate()` で操作対象を無効にして再描画します。次の `sync` まで入力は消費され、ボタンの押下や貼り付けは引き継ぎません。フォーカスを戻すための ID は保持します。`route` より前に処理する共通ショートカットは別に制御します。OS に残っている入力は再描画後にも届くので、取り消せない操作は確定時に対象の ID と版を再確認してください。
 
 ### ツールチップを配置する
 
