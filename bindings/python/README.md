@@ -76,7 +76,7 @@ else:
 - `App` reserves the terminal when the context opens and restores it on exit, including callback exceptions. Run once on the entering thread. Keep prints outside the block. An unavailable or busy terminal raises `OSError`.
 - `draw(ui)` receives a borrowed, automatically resized screen. Paint a full frame and return `None`. The loop handles presentation and closes the screen on context exit. For a headless test, call the same function with your own `Tidal`.
 - `on_event` receives a `KeyEvent`, `MouseEvent`, `FocusEvent` or complete `PasteEvent`. It returns `Action.REDRAW`, `Action.QUIT`, `Action.IGNORE` or `None`. The default paste limit is 65,536 bytes. Set `max_paste_bytes` up to 1 MiB, check `event.truncated`, and treat pasted bytes as data. Exit discards an incomplete paste.
-- Ticks are off by default. Pair `App(tick_ms=250)` with `app.run(draw, on_event, on_tick=update)` for periodic updates while focused. `update()` returns the same actions as the event handler.
+- Ticks are off by default. Pair `App(tick_ms=250)` with `app.run(draw, on_event, on_tick=update)` for periodic updates while focused. The first tick runs before the first draw. Losing focus pauses ticks, and regaining it triggers an immediate tick before repainting. `update()` returns the same actions as the event handler.
 - Ctrl+C and EOF end the loop. A worker can call `app.stop()` to wake an idle session. It cannot interrupt a running callback or blocked output. No signal handlers are installed. The native input wait returns to Python at least every 200 ms when idle so the main thread can handle signals. Forced process termination can prevent cleanup.
 - By default nonempty `NO_COLOR` or `TERM=dumb` selects mono. Truecolor `COLORTERM` takes precedence over a `-256color` TERM suffix. Otherwise the default is RGB. Pass `mode="mono"`, `"indexed"` or `"rgb"` to override.
 - On Linux and macOS, `App(controlling_tty=True)` uses the foreground `/dev/tty` and leaves pipes available. `inline_rows=1..8192` reserves rows below the prompt and requires mouse input off.
@@ -147,7 +147,7 @@ with Focus(4) as focus, Tidal(40, 8) as ui:
 
 ### Test the same callbacks without a terminal
 
-`TestScreen` draws once on creation. Pass the same `draw` and `on_event` callbacks to `app.run` in a live terminal.
+`TestScreen` draws on creation and needs no terminal or clock. Pass the same `draw`, `on_event` and optional `on_tick` callbacks to `app.run` in a live terminal.
 
 ```python
 from tidal import Action, Choice, KeyEvent, Picker, TestScreen
@@ -172,7 +172,11 @@ with Picker(["Tokyo", "京都", "大阪"]) as cities:
         assert scene.done
 ```
 
-`feed(bytes)` runs the streaming VT decoder. It preserves split keys and bracketed paste across calls, and coalesces redraws within each input burst. Use `timeout()` to resolve a lone Escape or `send(event)` to inject a typed event. `resize(width, height)` repaints. Pass `on_tick=update` and call `tick()` to simulate time while focused. `snapshot()` keeps trailing spaces, `assert_snapshot()` shows a line diff on mismatch, and `render()` returns ANSI bytes for output tests. No method opens a terminal.
+`feed(bytes)` runs the streaming VT decoder. It preserves split keys and bracketed paste across calls, and coalesces redraws within each input burst. Use `timeout()` to resolve a lone Escape or `send(event)` to inject a typed event.
+
+- With `on_tick=update`, the first tick now runs automatically before the first draw. If an existing test calls `tick()` to trigger the first update, remove that call. Each `tick()` simulates one **additional** interval and returns `Action.IGNORE` while unfocused.
+- After focus loss, a burst that ends focused triggers one tick after all its events and before the redraw. A repeated focus-in report forces a full repaint without an extra tick. A tick returning `Action.QUIT` sets `done` and skips that draw.
+- `resize(width, height)` repaints. `snapshot()` keeps trailing spaces and `assert_snapshot()` shows a line diff on mismatch. `render()` commits the ANSI diff and returns its bytes. It returns `b""` for an unchanged screen unless invalidated, for example by a focus-in report.
 
 ## Draw images alongside text
 

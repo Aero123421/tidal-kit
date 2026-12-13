@@ -1622,7 +1622,11 @@ class VirtualList:
 
 
 class TestScreen:
-    """Drive App callbacks without a terminal or clock. Feed raw VT or typed events."""
+    """Drive App callbacks without a terminal or clock. Feed raw VT or typed events.
+
+    As in App, on_tick runs before the first draw and on regaining focus.
+    Use tick() for subsequent intervals.
+    """
 
     __test__ = False  # Do not let test runners collect the harness itself.
 
@@ -1637,7 +1641,7 @@ class TestScreen:
         self._done = False
         self._focused = True
         try:
-            _paint(draw, self._ui)
+            self._restart()
         except BaseException:
             self.close()
             raise
@@ -1671,22 +1675,33 @@ class TestScreen:
             _paint(self._draw, self._ui)
         return action
 
+    def _restart(self):
+        # Startup and refocus already require a frame, even for an ignored tick.
+        if self._tick is not None and _action(self._tick()) is Action.QUIT:
+            return self._apply(Action.QUIT)
+        return self._apply(Action.REDRAW)
+
     def _dispatch(self, events):
         # Like App, coalesce a burst of input into a single completed draw.
         result = Action.IGNORE
+        paused = not self._focused
         interrupt = KeyEvent("char", "c", ctrl=True)
         for event in events:
             if event == interrupt:
                 return self._apply(Action.QUIT)
             if isinstance(event, FocusEvent):
                 self._focused = event.focused
+                if self._focused:
+                    self._ui.invalidate()
+                else:
+                    paused = True
                 result = Action.REDRAW
             action = _action(self._event(event))
             if action is Action.QUIT:
                 return self._apply(action)
             if action is Action.REDRAW:
                 result = action
-        return self._apply(result)
+        return self._restart() if paused and self._focused else self._apply(result)
 
     def send(self, event) -> Action:
         self._check()
@@ -1710,6 +1725,7 @@ class TestScreen:
         return self._dispatch(self._decoder.timeout())
 
     def tick(self) -> Action:
+        """Run one additional tick while focused, without waiting."""
         self._check()
         if self._tick is None:
             raise RuntimeError("Supply on_tick to enable manual ticks")

@@ -741,18 +741,62 @@ class TestWidgets(unittest.TestCase):
             return Action.REDRAW
 
         with TestScreen(3, 1, draw, calls.append, on_tick=update) as screen:
-            self.assertEqual(screen.tick(), Action.REDRAW)
             self.assertEqual(screen.snapshot(), "1  ")
+            self.assertEqual(screen.tick(), Action.REDRAW)
+            self.assertEqual(screen.snapshot(), "2  ")
             screen.send(FocusEvent(False))
             self.assertEqual(screen.tick(), Action.IGNORE)
             screen.send(FocusEvent(True))
+            self.assertEqual(screen.snapshot(), "5  ")
             screen.feed(b"\x1b")
             screen.timeout()
-            self.assertEqual(calls[-1], KeyEvent("escape"))
+            self.assertEqual(calls, ["tick", "tick", FocusEvent(False), FocusEvent(True),
+                                     "tick", KeyEvent("escape")])
             self.assertEqual(screen.feed(b"\x03"), Action.QUIT)
-            self.assertEqual(len(calls), 4)
+            self.assertEqual(len(calls), 6)
         with self.assertRaises(RuntimeError):
             screen.snapshot()
+
+    def test_focus_burst_restarts_once_and_invalidates_unchanged_frame(self):
+        calls = []
+
+        def draw(ui):
+            calls.append("draw")
+            ui.text(0, 0, "海")
+
+        with TestScreen(3, 1, draw, calls.append, on_tick=lambda: calls.append("tick")) as screen:
+            self.assertEqual(calls, ["tick", "draw"])
+            frame = screen.render()
+            self.assertIn("海".encode(), frame)
+            self.assertEqual(screen.render(), b"")
+            calls.clear()
+            self.assertEqual(screen.feed(b"\x1b[O\x1b[Ix"), Action.REDRAW)
+            self.assertEqual(calls, [FocusEvent(False), FocusEvent(True), KeyEvent("char", "x"),
+                                     "tick", "draw"])
+            self.assertEqual(screen.render(), frame)
+            calls.clear()
+            screen.send(FocusEvent(True))
+            self.assertEqual(calls, [FocusEvent(True), "draw"])
+            self.assertEqual(screen.render(), frame)
+            screen.send(FocusEvent(False))
+            self.assertEqual(screen.render(), b"")
+            calls.clear()
+            screen.feed(b"\x1b[I\x1b[O")
+            self.assertEqual(calls, [FocusEvent(True), FocusEvent(False), "draw"])
+            self.assertEqual(screen.render(), frame)
+
+    def test_automatic_tick_can_quit_before_drawing(self):
+        draws = []
+        with TestScreen(3, 1, draws.append, lambda e: None, on_tick=lambda: Action.QUIT) as screen:
+            self.assertTrue(screen.done)
+            self.assertFalse(draws)
+        ticks = iter([Action.IGNORE, Action.QUIT])
+        with TestScreen(3, 1, draws.append, lambda e: None, on_tick=lambda: next(ticks)) as screen:
+            self.assertEqual(screen.feed(b"\x1b[O\x1b[I"), Action.QUIT)
+            self.assertTrue(screen.done)
+            self.assertEqual(len(draws), 1)
+        with self.assertRaises(TypeError):
+            TestScreen(3, 1, draws.append, lambda e: None, on_tick=lambda: True)
 
 
 if __name__ == "__main__":

@@ -44,6 +44,46 @@ class Snapshots(unittest.TestCase):
         self.assertEqual(*frames)
 
 
+class FocusTiming(TerminalTest):
+    def test_live_and_headless_callbacks_agree(self):
+        # A long interval isolates the two immediate ticks. Wait for each
+        # repaint before sending the next event to keep bursts identical.
+        script = r"""
+from tidal import App, FocusEvent, TestScreen
+trace = []
+def draw(ui):
+    trace.append("draw")
+    label = "PAUSED" if trace[-2] == FocusEvent(False) else "frame " + str(trace.count("tick"))
+    ui.text(0, 0, label)
+def tick():
+    trace.append("tick")
+with TestScreen(120, 36, draw, trace.append, on_tick=tick, mode="mono") as screen:
+    screen.render()
+    screen.feed(b"\x1b[O")
+    screen.render()
+    screen.feed(b"\x1b[I")
+    second = screen.render()
+    screen.feed(b"\x1b[I")
+    assert second and screen.render() == second
+    screen.feed(b"\x03")
+expected = trace.copy()
+trace.clear()
+with App(mouse=True, tick_ms=60000) as app:
+    app.run(draw, trace.append, on_tick=tick)
+assert trace == expected, (trace, expected)
+"""
+        self.color = False
+        self.proc = subprocess.Popen([sys.executable, "-c", script], cwd=client.parent, env=env,
+                                     stdin=self.slave, stdout=self.slave, stderr=self.slave)
+        self.addCleanup(self.reap)
+        self.expect("frame 1")
+        os.write(self.master, b"\033[O")
+        self.expect("PAUSED")
+        self.command(b"", "frame 2")
+        self.command(b"", "frame 2")
+        self.finish(b"\x03")
+
+
 class Composer(TerminalTest):
     def setUp(self):
         super().setUp()

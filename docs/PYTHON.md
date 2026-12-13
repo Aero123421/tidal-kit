@@ -86,7 +86,7 @@ else:
 - `App` は `with` に入ると端末を専有し、コールバックで例外が起きてもブロックを抜けるときに復元します。ブロックを開始したスレッドから `run` を 1 回だけ呼びます。端末を確保できない場合は `OSError` が発生します。標準出力への書き込みはブロックの外で行います。
 - `draw(ui)` は自動でサイズを調整した画面を受け取ります。画面全体を描いて `None` を返します。表示と画面の解放はループに任せます。同じ関数に自分で用意した `Tidal` を渡せば、端末なしでテストできます。
 - `on_event` は `KeyEvent`、`MouseEvent`、`FocusEvent`、完結した `PasteEvent` を受け取り、`Action.REDRAW`、`Action.QUIT`、`Action.IGNORE` または `None` を返します。貼り付けの保持上限は既定 65,536 バイト、`max_paste_bytes` で最大 1 MiB まで指定できます。`event.truncated` を確認し、貼り付けはデータとして扱います。未完の貼り付けは終了時に破棄します。
-- 定期更新は既定で無効です。`App(tick_ms=250)` と `app.run(draw, on_event, on_tick=update)` を組み合わせるとフォーカス中に定期的に `update()` を呼びます。戻り値はイベント処理と同じです。
+- 定期更新は既定で無効です。`App(tick_ms=250)` と `app.run(draw, on_event, on_tick=update)` を組み合わせるとフォーカス中に定期的に `update()` を呼びます。初回は最初の描画前に呼びます。フォーカスを失うと停止し、復帰すると再描画前にすぐ呼びます。戻り値はイベント処理と同じです。
 - Ctrl+C、EOF、別スレッドからの `app.stop()` で入力待ちを終了できます。実行中のコールバックや書き込みの完了は待ちます。独自のシグナルハンドラは設定しません。入力待ちでは最大 200 ミリ秒ごとに Python に戻るため、メインスレッドでシグナルを処理できます。強制終了時には端末を復元できない場合があります。
 - 空でない `NO_COLOR` または `TERM=dumb` でモノクロを選びます。次に `COLORTERM` の truecolor または 24bit、`TERM` の末尾の -256color の順に確認し、どちらもなければ RGB にします。`mode` で明示指定もできます。
 - Linux と macOS では `App(controlling_tty=True)` でフォアグラウンドの `/dev/tty` を使い、標準入出力をパイプ用に残せます。`inline_rows=1..8192` はプロンプトの下に行を確保します。マウス入力とは併用できません。
@@ -157,7 +157,7 @@ with Focus(4) as focus, Tidal(40, 8) as ui:
 
 ### 同じコールバックを端末なしで試す
 
-`TestScreen` は作成時に 1 回描画します。同じ `draw` と `on_event` を実際の端末の `app.run` に渡せます。
+`TestScreen` は作成時に描画し、端末や時計を使わずに動作します。実際の端末の `app.run` にも同じ `draw`、`on_event`、任意の `on_tick` を渡せます。
 
 ```python
 from tidal import Action, Choice, KeyEvent, Picker, TestScreen
@@ -182,7 +182,11 @@ with Picker(["Tokyo", "京都", "大阪"]) as cities:
         assert scene.done
 ```
 
-`feed(bytes)` は VT デコーダを使い、分割されたキーや貼り付けの続きを次の呼び出しまで保持し、入力ごとに再描画をまとめます。単独の Esc は `timeout()` で確定し、イベントを直接渡す場合は `send(event)` を使います。`resize(width, height)` は画面を再描画します。`on_tick=update` を渡して `tick()` を呼ぶと、フォーカス中の定期更新を手動で試せます。`snapshot()` は行末の空白を残し、`assert_snapshot()` は不一致を行単位の差分で示します。`render()` では ANSI のバイト列も確認できます。いずれも端末を開きません。
+`feed(bytes)` は VT デコーダを使い、分割されたキーや貼り付けの続きを次の呼び出しまで保持し、入力ごとに再描画をまとめます。単独の Esc は `timeout()` で確定し、イベントを直接渡す場合は `send(event)` を使います。
+
+- `on_tick=update` を渡すと、最初の描画前に自動で 1 回更新するようになりました。既存のテストで初回更新のために `tick()` を呼んでいた場合は、その呼び出しを削除してください。`tick()` は **次の 1 回分** の更新を実行します。フォーカスがない間は `Action.IGNORE` を返します。
+- フォーカスを失った後、入力をまとめて処理し終えた時点でフォーカスが戻っていれば、再描画前に 1 回更新します。フォーカス取得の通知が続いた場合、追加の更新は行わず画面全体を再描画します。更新が `Action.QUIT` を返すと `done` が真になり、その回は描画しません。
+- `resize(width, height)` は画面を再描画します。`snapshot()` は行末の空白を残し、`assert_snapshot()` は不一致を行単位の差分で示します。`render()` は ANSI 差分を確定し、バイト列を返します。画面に変化がなければ通常は `b""` ですが、フォーカス取得などで画面全体の再出力が必要になった場合は例外です。
 
 ## 画像と文字を同じ画面に描く
 
