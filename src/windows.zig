@@ -107,10 +107,22 @@ test "complete UTF-16 console chunks even at a split supplementary character" {
     try std.testing.expectError(error.InvalidUtf8, consoleChunk("\xf0\x9f", &buf));
 }
 
+// CONIN$ and CONOUT$ resolve only against the caller's attached console.
+// Do not attach, allocate a console, or redirect the host's standard handles.
+fn consoleHandle(comptime input_side: bool, private: bool) !win.HANDLE {
+    if (!private)
+        return win.GetStdHandle(if (input_side) win.STD_INPUT_HANDLE else win.STD_OUTPUT_HANDLE) catch error.NotATerminal;
+    const name = std.unicode.utf8ToUtf16LeStringLiteral(if (input_side) "CONIN$" else "CONOUT$");
+    const handle = k32.CreateFileW(name, win.GENERIC_READ | win.GENERIC_WRITE, win.FILE_SHARE_READ | win.FILE_SHARE_WRITE, null, win.OPEN_EXISTING, 0, null);
+    if (handle == win.INVALID_HANDLE_VALUE) return error.NotATerminal;
+    return handle;
+}
+
 pub const Terminal = struct {
     options: Options,
     in: win.HANDLE,
     out: win.HANDLE,
+    owns_handles: bool = false,
     saved_in: u32,
     saved_out: u32,
     saved_cp: u32,
@@ -128,9 +140,12 @@ pub const Terminal = struct {
     /// Open attached Win32 console handles. Roll back setup if any later
     /// step fails, including a partially written VT mode sequence.
     pub fn init(options: Options) !Terminal {
-        if (options.controlling_tty or options.inline_rows != 0) return error.UnsupportedTerminalOptions;
-        const in = win.GetStdHandle(win.STD_INPUT_HANDLE) catch return error.NotATerminal;
-        const out = win.GetStdHandle(win.STD_OUTPUT_HANDLE) catch return error.NotATerminal;
+        if (options.inline_rows != 0) return error.UnsupportedTerminalOptions;
+        const private = options.controlling_tty;
+        const in = try consoleHandle(true, private);
+        errdefer if (private) win.CloseHandle(in);
+        const out = try consoleHandle(false, private);
+        errdefer if (private) win.CloseHandle(out);
         var in_mode: u32 = undefined;
         var out_mode: u32 = undefined;
         var screen: win.CONSOLE_SCREEN_BUFFER_INFO = undefined;
@@ -144,6 +159,7 @@ pub const Terminal = struct {
             .options = options,
             .in = in,
             .out = out,
+            .owns_handles = private,
             .saved_in = in_mode,
             .saved_out = out_mode,
             .saved_cp = cp,
@@ -179,6 +195,10 @@ pub const Terminal = struct {
     /// Does not close the standard handles, which belong to the host process.
     pub fn restore(self: *Terminal) !void {
         if (!self.active) return;
+        defer if (self.owns_handles) {
+            win.CloseHandle(self.out);
+            win.CloseHandle(self.in);
+        };
         // Attempt every restoration step, including when the output pipe fails.
         const output = self.setModes(false);
         const cursor = SetConsoleCursorInfo(self.out, &self.saved_cursor);
@@ -295,7 +315,10 @@ pub const Terminal = struct {
                 else => return error.ConsoleWaitFailed,
             }
             var n: u32 = 0;
-            if (ReadConsoleInputW(self.in, &self.records, self.records.len, &n) == 0 or n == 0) return error.EndOfStream;
+            // In a pipeline, leave typeahead following the selection in
+            // the console for its next reader. Never flush the input queue.
+            const capacity: u32 = if (self.owns_handles) 1 else self.records.len;
+            if (ReadConsoleInputW(self.in, &self.records, capacity, &n) == 0 or n == 0) return error.EndOfStream;
             self.used = n;
             self.cursor = 0;
         }

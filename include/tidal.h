@@ -351,8 +351,9 @@ uint32_t tidal_textarea_draw(tidal_textarea *editor, tidal_ctx *ctx, const tidal
 typedef struct tidal_app tidal_app;
 enum tidal_step { TIDAL_DONE = 0, TIDAL_EVENT, TIDAL_TICK, TIDAL_DRAW, TIDAL_WAKE, TIDAL_IDLE };
 tidal_app *tidal_app_open(uint32_t mouse, uint32_t tick_ms);
-/* Linux and macOS foreground sessions. TIDAL_CONTROLLING_TTY opens
- * /dev/tty, leaving stdin/stdout available to an application or pipeline.
+/* TIDAL_CONTROLLING_TTY opens /dev/tty in foreground Linux/macOS jobs or
+ * CONIN$ and CONOUT$ on an attached Windows console, leaving stdin/stdout
+ * available to an application or pipeline. On Linux and macOS only,
  * inline_rows=1..8192 draws below a fresh prompt line without switching
  * screens. Inline sessions require mouse=0. Zero flags and rows preserve
  * the default behavior. Unsupported requests fail before entering raw mode. */

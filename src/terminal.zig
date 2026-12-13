@@ -30,8 +30,8 @@ pub const Size = struct { w: usize, h: usize };
 
 pub const Options = struct {
     alt_screen: bool = true,
-    /// Linux and macOS foreground jobs only. Open /dev/tty exclusively for
-    /// terminal traffic, leaving stdin and stdout available to the caller.
+    /// Use /dev/tty in a foreground Linux or macOS process, or CONIN$ and
+    /// CONOUT$ in an attached Windows console. Leave stdin and stdout alone.
     controlling_tty: bool = false,
     /// Values 1..8192 reserve up to this many rows from the current blank line
     /// down. Overrides alt_screen. POSIX cells only, without mouse tracking.

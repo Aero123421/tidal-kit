@@ -79,7 +79,9 @@ try ui.run(allocator, &model, .{
 
 ## Windows コンソール
 
-標準入出力の両方にコンソールハンドルがあり、出力で VT 処理を有効にできるホストが必要です。Windows Terminal を想定しています。リダイレクトや一部の疑似端末では `NotATerminal`、VT 出力を使用できない場合は `VirtualTerminalUnavailable` を返します。リダイレクト時は `Renderer.present` に出力先の writer を渡す方法もあります。
+Windows Terminal など、VT 出力を有効にできるコンソールが必要です。既定では標準入出力の両方にコンソールハンドルを使います。パイプやファイルからデータを読み書きする場合、`.controlling_tty = true` を指定すると、接続済みのコンソールから専用の `CONIN$` と `CONOUT$` を開きます。画面の復元後に結果を標準出力へ書けば、リダイレクト先に描画用の制御文字が混じりません。[Windows のテスト方法](WINDOWS-QA.md) に確認手順があります。
+
+Windows では全画面表示を使います。`inline_rows` に正の値を指定すると、初期化前に `UnsupportedTerminalOptions` を返します。コンソールがない場合は `NotATerminal`、VT 出力が使えない場合は `VirtualTerminalUnavailable` になります。バッチ処理では `Renderer.present` に出力先の writer を渡す方法もあります。
 
 - 出力は UTF-8、入力は ReadConsoleInputW から取得する UTF-16 です。サロゲートペアを組み合わせ、方向キー、F1〜F12、主要な編集キー、修飾キーをイベントに変換します。
 - マウスボタン、ドラッグ、縦横ホイール、フォーカスはホストからレコードを取得できた場合に処理します。ウィンドウサイズには画面バッファ全体ではなく可視範囲を使います。
