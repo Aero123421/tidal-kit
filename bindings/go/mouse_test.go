@@ -87,6 +87,25 @@ func TestMousePixels(t *testing.T) {
 	}
 }
 
+func TestDispatchMouseNativeLimits(t *testing.T) {
+	p := &mouseProbe{action: Redraw}
+	p.options = MouseOptions{Pixels: MousePixelsAuto}
+	s, err := NewTestScreen(p, 4097, 2, Options{Mouse: true})
+	check(t, err)
+	defer s.Close()
+	for _, bad := range []MousePixels{{65536, 0, 16, 8}, {0, 65536, 8, 16}, {0, 0, 65536, 8}, {0, 0, 8, 65536}} {
+		// These samples do name the correct cell, but cannot be represented.
+		e := Event{Kind: Mouse, X: bad.X / bad.CellWidth, Y: bad.Y / bad.CellHeight}
+		if a, err := s.DispatchMouse(e, bad); a != Ignore || err != ErrRange || p.count != 0 {
+			t.Fatal(bad, a, err, p.count)
+		}
+	}
+	sample := MousePixels{65535, 65535, 65535, 65535}
+	if a, err := s.DispatchMouse(Event{Kind: Mouse, X: 1, Y: 1}, sample); a != Redraw || err != nil || p.pixels != sample {
+		t.Fatal(a, err, p.pixels)
+	}
+}
+
 func TestInvalidMouseOptions(t *testing.T) {
 	enabled := Options{Mouse: true}
 	for _, tc := range []struct {

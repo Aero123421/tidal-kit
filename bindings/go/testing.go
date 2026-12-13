@@ -110,15 +110,15 @@ func (s *TestScreen) Dispatch(e Event) (Action, error) {
 }
 
 // DispatchMouse delivers a mouse event and an optional zero-based pixel
-// sample. A nonzero sample requires a configured pixel mode and must fall
-// inside the cell named by e. Invalid input returns Ignore and ErrRange.
+// sample. A nonzero sample requires a configured pixel mode, must fit the
+// cell named by e and must use values in 0..65535 with positive cell sizes.
+// Invalid input returns Ignore and ErrRange.
 func (s *TestScreen) DispatchMouse(e Event, p MousePixels) (Action, error) {
 	if !s.Finished() {
 		if _, err := encodeEvent(e); e.Kind != Mouse || err != nil {
 			return Ignore, ErrRange
 		}
-		if p != (MousePixels{}) && (!s.mouse.wantsPixels() || !p.Available() ||
-			!valid(p.X, p.Y, p.CellWidth, p.CellHeight) || p.X/p.CellWidth != e.X || p.Y/p.CellHeight != e.Y) {
+		if p != (MousePixels{}) && (!s.mouse.wantsPixels() || !p.matches(e)) {
 			return Ignore, ErrRange
 		}
 	}

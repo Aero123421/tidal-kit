@@ -136,7 +136,7 @@ func encodePointerEvent(e Event, pixels []MousePixels) (C.go_pointer_input, erro
 	input := C.go_pointer_input{words: raw}
 	if len(pixels) == 1 && pixels[0] != (MousePixels{}) {
 		p := pixels[0]
-		if e.Kind != Mouse || !p.Available() || !valid(p.X, p.Y, p.CellWidth, p.CellHeight) {
+		if !p.matches(e) {
 			return C.go_pointer_input{}, ErrRange
 		}
 		input.pixel = [4]C.uint32_t{C.uint32_t(p.X), C.uint32_t(p.Y), C.uint32_t(p.CellWidth), C.uint32_t(p.CellHeight)}

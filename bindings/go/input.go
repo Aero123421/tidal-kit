@@ -9,6 +9,7 @@ import "C"
 
 import (
 	"encoding/binary"
+	"math"
 	"unsafe"
 )
 
@@ -109,6 +110,14 @@ type MousePixels struct {
 // Available reports whether the terminal supplied an exact sample.
 func (p MousePixels) Available() bool {
 	return p.CellWidth > 0 && p.CellHeight > 0
+}
+
+// Native pointer records use unsigned 16-bit positions and cell sizes.
+func (p MousePixels) matches(e Event) bool {
+	return e.Kind == Mouse && p.Available() &&
+		uint(p.X) <= math.MaxUint16 && uint(p.Y) <= math.MaxUint16 &&
+		p.CellWidth <= math.MaxUint16 && p.CellHeight <= math.MaxUint16 &&
+		p.X/p.CellWidth == e.X && p.Y/p.CellHeight == e.Y
 }
 
 // MousePosition returns the center of the reported pixel in fractional
