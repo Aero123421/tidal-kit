@@ -14,7 +14,7 @@ import threading
 import weakref
 from array import array
 from contextlib import ExitStack, contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import Enum, IntFlag, IntEnum
 from functools import lru_cache
 from itertools import count, islice
@@ -29,7 +29,7 @@ __all__ = ["Tidal", "Cell", "Attr", "Mode", "Batch", "Decoder",
            "PixelSurface", "ImageViewport", "Sampling", "PngError", "PngStatus", "App", "Action",
            "VectorPath", "PathCommand", "Transform", "FillRule",
            "Document", "DocumentRange", "DocumentRow", "DocumentPosition", "DocumentHit", "DocumentSpan",
-           "TracePlot", "SampleRange", "Brush", "BrushResult",
+           "TracePlot", "PixelTrace", "SampleRange", "Brush", "BrushResult",
            "Field", "FieldResult", "FieldState", "FilterIndex", "find",
            "TextArea", "TextAreaState", "Edit", "Picker", "Choice", "Command",
            "CommandPalette", "VirtualList", "Theme", "TestScreen", "Focus", "Region", "Route",
@@ -561,12 +561,7 @@ class Tidal(_Owned):
                 raise TypeError("Expected a Brush")
             if brush._lib._handle != self._lib._handle:
                 raise ValueError("Brush and screen must use the same Tidal library")
-        if extent is None:
-            low = high = 0
-        else:
-            low, high = (_number(v, -_F32_MAX, _F32_MAX) for v in extent)
-            if low > high:
-                raise ValueError("Expected extent minimum <= maximum")
+        low, high = (0, 0) if extent is None else _trace_extent(extent)
         first, end = (0, 0) if highlight is None else highlight
         _sample_range(first, end)
         options = _TraceOptions((_rgb(fg), _rgb(bg), _attrs(attrs),
@@ -1476,6 +1471,30 @@ class PixelSurface(_Owned):
                    _number(x1), _number(y1), _number(thickness, 0), _rgb(color),
                    _uint(alpha, 255))
 
+    def trace(self, values: Iterable[float], x: int, y: int, width: int, height: int, *,
+              extent: tuple[float, float], columns: int = 0, thickness: float = 1.75,
+              color: int = _ACCENT, alpha: int = 255) -> "PixelTrace":
+        """Stroke a regularly sampled signal over the current image. Nonfinite samples mark gaps.
+
+        Pass a terminal plot's width as columns to align its hit targets.
+        Keep array('f') data unchanged until the call returns.
+        """
+        self._ctx
+        x, y = _uint(x, 8191), _uint(y, 8191)
+        area = GridRect(x, y, _integer(width, 1, 8192 - x), _integer(height, 1, 8192 - y))
+        columns = _uint(columns, 8192)
+        bounds = _trace_extent(extent)
+        if not C.c_float(_number(thickness, 0, 16)).value:
+            raise ValueError("Expected a positive float32 thickness")
+        color, alpha = _rgb(color), _uint(alpha, 255)
+        with _trace_samples(values) as (address, count, borrowed):
+            api = _pixel_trace_api(self._lib)
+            plot = PixelTrace(area, count, columns, bounds, api.point)
+            draw = api.borrow if borrowed else api.draw
+            if not draw(self._ctx, C.byref(plot._record()), address, thickness, color, alpha):
+                raise ValueError("Invalid pixel trace geometry or stroke")
+        return plot
+
     def _paint_path(self, path, name, transform, option, color, alpha):
         if not isinstance(path, VectorPath):
             raise TypeError("Expected a VectorPath")
@@ -2198,6 +2217,13 @@ class SampleRange(NamedTuple):
 _F32_MAX = float.fromhex("0x1.fffffep127")
 
 
+def _trace_extent(extent):
+    low, high = (_number(v, -_F32_MAX, _F32_MAX) for v in extent)
+    if low > high:
+        raise ValueError("Expected extent minimum <= maximum")
+    return C.c_float(low).value, C.c_float(high).value
+
+
 class _TraceData(C.Structure):
     _fields_ = [("area", C.c_uint32 * 4), ("count", C.c_uint32), ("has_extent", C.c_uint32),
                 ("low", C.c_float), ("high", C.c_float)]
@@ -2245,6 +2271,44 @@ def _trace_samples(values):
         if len(samples) > _MAX:
             raise ValueError("Expected at most 1,048,576 trace samples")
     yield samples.buffer_info()[0], len(samples), False
+
+
+class _PixelTraceData(C.Structure):
+    _fields_ = [("area", C.c_uint32 * 4), ("columns", C.c_uint32), ("count", C.c_uint32),
+                ("low", C.c_float), ("high", C.c_float)]
+
+
+@lru_cache(maxsize=4)
+def _pixel_trace_api(lib):
+    u, p, f = C.c_uint32, C.c_void_p, C.c_float
+    bind = _pixels_binder(lib)
+    try:
+        draw = bind("trace", u, p, p, p, f, u, u)
+        point = bind("trace_point", u, p, u, f, p)
+    except AttributeError as err:
+        raise NotImplementedError("Rebuild Tidal Pixels for signal traces") from err
+    borrow = C.PYFUNCTYPE(u, *draw.argtypes)(("tidal_pixels_trace", lib))
+    return SimpleNamespace(draw=draw, borrow=borrow, point=point)
+
+
+@dataclass(frozen=True)
+class PixelTrace:
+    """Pixel geometry only. Neither the image nor the source samples are retained."""
+    area: GridRect
+    count: int
+    columns: int
+    extent: tuple[float, float]
+    _point: Callable = field(repr=False, compare=False)
+
+    def _record(self):
+        return _PixelTraceData(self.area, self.columns, self.count, *self.extent)
+
+    def point(self, index: int, value: float) -> Optional[tuple[float, float]]:
+        """Absolute pixel center before canvas clipping, or None outside the plot."""
+        out = (C.c_float * 2)()
+        if self._point(C.byref(self._record()), _uint(index, 0xFFFFFFFF), _sample(value), out):
+            return out[0], out[1]
+        return None
 
 
 class TracePlot:

@@ -538,6 +538,31 @@ If you already have packed RGB24 data, use `ui.draw_rgb(data, src_width, src_hei
 - `load_png(data, max_width=1280, max_height=960, background=0xFFFFFF)` fits a static 8-bit non-interlaced PNG without enlargement, flattens alpha and updates `width` and `height`. Limit input to 16 MiB and 16,777,216 pixels. Axes are at most 8,192, or up to 32,768 high with `allow_tall=True`. The output bounds must fit the surface limits. Decode failures preserve the image. Catch `PngError` and check its `status` against `PngStatus`.
 - For a known Kitty Graphics terminal, `kitty(image_id, cols, rows)` and `remove_kitty(image_id)` return independent command bytes. Use a unique nonzero 32-bit ID you own. The library sends nothing and never probes the terminal.
 
+### Align a pixel trace with a terminal chart
+
+Draw a Braille overview and a more detailed graph below it. Use the same evenly spaced samples and vertical range for both. Here a missing reading breaks the line, and a circle marks the peak.
+
+```python
+from array import array
+from tidal import PixelSurface, Tidal
+
+readings = array("f", [19, 37, 84, 53, float("nan"), 41, 62, 40])
+with Tidal(32, 8) as ui, PixelSurface(256, 96) as image:
+    lane = ui.trace(readings, height=2, extent=(0, 100), highlight=(2, 3))
+    image.clear(0x0B0E18)
+    plot = image.trace(readings, 0, 0, image.width, image.height,
+                       extent=lane.extent, columns=lane.area.width)
+    peak = plot.point(2, readings[2])
+    if peak is not None:
+        image.circle(*peak, 4, 0xFFCD75)
+    image.draw_to(ui, 0, 2, 32, 6, fit="stretch")
+    frame = ui.render()
+```
+
+- `image.trace(values, x, y, width, height, *, extent=(low, high))` strokes existing pixels inside the rectangle and active clip. Use a nonempty integer rectangle within 8,192 pixels on each axis. Bounds must be finite with `low <= high`. Equal bounds center the line. Defaults are `color=0x69E1E5`, `thickness=1.75` (positive, at most 16) and `alpha=255`. Translucent segments blend separately where they overlap.
+- `columns=0` draws a standalone trace. For a shared time axis, pass the cell plot's width and allow at least two pixels per column. The immutable `PixelTrace` holds only geometry. Give `point(index, value)` the original reading to get its absolute pixel center before clipping, or `None` for a missing or out-of-range point.
+- Both methods accept up to 1,048,576 float32 readings. NaN and infinities mark gaps. Keep `array("f")` values unchanged during drawing so the renderer can borrow them. The pixel method raises `NotImplementedError` on older libraries without trace support.
+
 ### Zoom in on an image
 
 Keep an `ImageViewport` between frames. Here the pointer is over destination pixel (48, 42). Subtract the drawing origin and use the pixel center to zoom in on the same spot.

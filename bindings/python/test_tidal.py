@@ -18,7 +18,7 @@ import tidal
 from tidal import (Action, App, Attr, Batch, Cell, Decoder, FocusEvent, ImageMetrics, KeyEvent, Mode,
                    color_scale, contrast_ratio, ink, wrapped_height, Popup, place_popup,
                    DataGrid, GridEffect, GridRect, GridSpan,
-                   TracePlot, SampleRange, Brush, BrushResult,
+                   TracePlot, PixelTrace, SampleRange, Brush, BrushResult,
                    Document, DocumentRange, DocumentRow, DocumentHit, DocumentPosition, DocumentSpan,
                    Field, FieldResult, FieldState, FilterIndex, find,
                    MouseEvent, MousePixel, PasteEvent, PixelSurface, ImageViewport, Sampling,
@@ -1421,6 +1421,104 @@ class TestCellImages(unittest.TestCase):
             self.assertNotIn(b"38;", ui.render())
             with self.assertRaises(RuntimeError):
                 p.draw_to(ui)
+
+
+class TestPixelTrace(unittest.TestCase):
+    def test_geometry_and_borrowed_lifetime(self):
+        import gc
+        import weakref
+        values = array("f", [-1, 0, 1])
+        with PixelSurface(9, 7) as image:
+            source, surface = weakref.ref(values), weakref.ref(image)
+            plot = image.trace(values, 1, 2, 7, 3, extent=(-1, 1))
+            self.assertIsInstance(plot, PixelTrace)
+            self.assertEqual((plot.area, plot.count, plot.columns, plot.extent),
+                             (GridRect(1, 2, 7, 3), 3, 0, (-1, 1)))
+            self.assertEqual(image.color_at(4, 3), 0x69E1E5)
+            values.append(2)  # no export left pinned
+        del values, image
+        gc.collect()
+        self.assertIsNone(source())
+        self.assertIsNone(surface())
+        self.assertEqual(plot.point(0, -1), (1.5, 4.5))
+        self.assertEqual(plot.point(2, 1), (7.5, 2.5))
+        for i, v in ((3, 1), (1, 2), (0, math.nan), (0, -math.inf)):
+            self.assertIsNone(plot.point(i, v))
+        with self.assertRaises(AttributeError):
+            plot.count = 0
+
+    def test_clipped_crossings_and_gaps(self):
+        with PixelSurface(17, 15) as image:
+            style = dict(extent=(-1, 1), thickness=2, color=0xDE7857)
+            with image.clip(7, 0, 3, 15):
+                image.trace([2, 3], 2, 1, 13, 13, **style)
+                self.assertFalse(any(image.rgb()))
+                plot = image.trace(iter([-2, 2]), 2, 1, 13, 13, **style)
+            self.assertEqual(image.color_at(8, 7), style["color"])
+            self.assertEqual(plot.point(0, 0), (2.5, 7.5))  # before clipping
+            for x in range(17):
+                if x not in range(7, 10):
+                    self.assertFalse(any(image.color_at(x, y) for y in range(15)))
+            image.clear()
+            image.trace([0, math.inf, 0], 2, 1, 13, 13, **style)
+            self.assertEqual(image.color_at(2, 7), style["color"])
+            self.assertEqual(image.color_at(14, 7), style["color"])
+            self.assertEqual(image.color_at(8, 7), 0)
+
+    def test_dense_extrema_and_overlapping_strokes(self):
+        with PixelSurface(1, 80) as image:
+            values = [math.nan, 79, math.nan, 64, 9, math.nan, 0]
+            image.trace(values, 0, 0, 1, 80, extent=(0, 79), thickness=1, color=0xFFFFFF)
+            lit = [y for y in range(80) if image.color_at(0, y)]
+            self.assertEqual(lit, [0, *range(15, 71), 79])
+        with PixelSurface(9, 7) as image:
+            plot = image.trace([1, 1, 1], 0, 0, 9, 7, extent=(1, 1), thickness=1, color=0xFFFFFF, alpha=128)
+            self.assertEqual(plot.point(1, 1), (4.5, 3.5))
+            self.assertEqual(image.color_at(2, 3), 0x808080)
+            self.assertEqual(image.color_at(4, 3), 0xC0C0C0)
+            before = image.rgb()
+            image.trace([2], 0, 0, 9, 7, extent=(1, 2), alpha=0)
+            empty = image.trace([], 0, 0, 9, 7, extent=(1, 2))
+            self.assertIsNone(empty.point(0, 1))
+            self.assertEqual(image.rgb(), before)
+
+    def test_aligned_cell_hits_across_densities(self):
+        with Tidal(7, 2) as ui, PixelSurface(21, 5) as image:
+            for pitch in (3, 4):
+                for count in (1, 4, 5, 8, 10, 16, 40):
+                    samples = array("f", [0.5]) * count
+                    lane = ui.trace(samples, 2, 1, 5, 1)
+                    plot = image.trace(memoryview(samples), 1, 0, 5 * pitch, 5,
+                                       extent=lane.extent, columns=lane.area.width)
+                    for i, value in enumerate(samples):
+                        x, y = plot.point(i, value)
+                        cell, within = divmod(int(x) - 1, pitch)
+                        first, end = lane.dot_at(2 * (2 + cell) + (within >= pitch // 2), 4)
+                        self.assertTrue(first <= i < end)
+
+    def test_invalid_input_preserves_pixels(self):
+        with PixelSurface(4, 4) as image:
+            image.clear(0x123456)
+            before = image.rgb()
+            for opts in (dict(extent=(1, 0)), dict(extent=(0, math.inf)), dict(columns=8193),
+                         dict(alpha=256), dict(color=-1), dict(thickness=0), dict(thickness=16.1)):
+                with self.assertRaises(ValueError):
+                    image.trace([0], 0, 0, 4, 4, **{"extent": (0, 1), **opts})
+            for area in ((0, 0, 0, 4), (0, 0, 4, 0), (-1, 0, 4, 4), (8191, 0, 2, 4)):
+                with self.assertRaises(ValueError):
+                    image.trace([0], *area, extent=(0, 1))
+            with self.assertRaises(TypeError):
+                image.trace([0], 0.5, 0, 4, 4, extent=(0, 1))
+            with self.assertRaises(ValueError):
+                image.trace(array("f", [0]) * (2**20 + 1), 0, 0, 4, 4, extent=(0, 1))
+            self.assertEqual(image.rgb(), before)
+
+            def closed():
+                image.close()
+                yield 0
+
+            with self.assertRaises(RuntimeError):
+                image.trace(closed(), 0, 0, 4, 4, extent=(0, 1))
 
 
 class TestTrace(unittest.TestCase):
