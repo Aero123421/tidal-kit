@@ -429,7 +429,11 @@ fn checkbox_reserves_mark_and_leaves_other_rows_intact() -> Result<()> {
         .contains(Attrs::REVERSE | Attrs::UNDERLINE));
     ui.checkbox(ui.area(), "通知", false, Disabled, theme)?;
     assert!(ui.snapshot()?.starts_with("[ ] 通知"));
-    assert!(ui.cell_at(1, 0).unwrap().style.attrs.contains(Attrs::DIM));
+    let disabled = ui.cell_at(1, 0).unwrap().style;
+    assert_eq!(disabled.fg, theme.muted);
+    assert_eq!(disabled.attrs, Attrs::ITALIC);
+    ui.checkbox(ui.area(), "通知", false, Disabled, Theme::default())?;
+    assert_eq!(ui.cell_at(1, 0).unwrap().style.attrs, Attrs::DIM);
     for (w, checked, mark) in [(1, true, "x"), (2, false, "-")] {
         ui.checkbox(Rect::new(0, 0, w, 1), "通知", checked, Normal, theme)?;
         assert_eq!(ui.cell_at(0, 0).unwrap().text(), mark);
