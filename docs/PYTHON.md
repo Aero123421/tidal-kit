@@ -152,10 +152,26 @@ else:
 - `on_event` は `KeyEvent`、`MouseEvent`、`FocusEvent`、完結した `PasteEvent` を受け取り、`Action.REDRAW`、`Action.QUIT`、`Action.IGNORE` または `None` を返します。貼り付けの保持上限は既定 65,536 バイト、`max_paste_bytes` で最大 1 MiB まで指定できます。`event.truncated` を確認し、貼り付けはデータとして扱います。未完の貼り付けは終了時に破棄します。
 - 定期更新は既定で無効です。`App(tick_ms=250)` と `app.run(draw, on_event, on_tick=update)` を組み合わせるとフォーカス中に定期的に `update()` を呼びます。初回は最初の描画前に呼びます。フォーカスを失うと停止し、復帰すると再描画前にすぐ呼びます。戻り値はイベント処理と同じです。
 - 既定では Ctrl+C を押すと `on_event` を呼ばずに終了します。コピーや入力の消去、操作の取り消しに使うには、`App` と `TestScreen` の両方に `quit_on_ctrl_c=False` を指定します。`KeyEvent("char", "c", ctrl=True)` を処理し、Esc など別の終了キーも用意します。asyncio のワーカースレッドでも同じです。貼り付けに含まれる Ctrl+C は `PasteEvent` のデータとして届きます。プロセスのシグナルやタスクのキャンセルには影響しません。
-- EOF や別スレッドからの `app.stop()` で入力待ちを終了できます。実行中のコールバックや書き込みの完了は待ちます。独自のシグナルハンドラは設定しません。入力待ちでは最大 200 ミリ秒ごとに Python に戻るため、メインスレッドでシグナルを処理できます。強制終了時には端末を復元できない場合があります。
+- EOF や別スレッドからの `app.stop()` で入力待ちを終了できます。既定ではシグナル処理をホストに任せます。入力待ちの間も最大 200 ミリ秒ごとに Python に制御が戻ります。
 - 空でない `NO_COLOR` または `TERM=dumb` でモノクロを選びます。次に `COLORTERM` の truecolor または 24bit、`TERM` の末尾の -256color の順に確認し、どちらもなければ RGB にします。`mode` で明示指定もできます。
 - 既定の `App()` は標準入力と標準出力の両方が端末である必要があります。`App(controlling_tty=True)` なら標準入出力をパイプに使えます。Linux と macOS ではフォアグラウンドの `/dev/tty`、Windows ではプロセスが接続しているコンソールの `CONIN$` と `CONOUT$` を開きます。制御端末やコンソールがない場合は、新規に作成せず `OSError` を送出します。
 - `inline_rows=1..8192` は Linux と macOS のみ対応し、プロンプトの下に行を確保します。マウス入力とは併用できません。Windows では既定の `inline_rows=0` で全画面表示を使用してください。
+
+### POSIX のシグナルで CLI を終了する
+
+Linux と macOS で、シグナルを自分で管理する単独の CLI では、メインスレッドで次の設定を使えます。上のカウンターと同じコールバックを使い、結果の確定や出力の前に `with` を抜けて終了理由を確認します。
+
+```python
+with App(mouse=True, handle_signals=True) as app:
+    app.run(draw, on_event)
+
+if app.termination_signal is not None:
+    raise SystemExit(128 + app.termination_signal)
+```
+
+- `SIGTERM` または `SIGHUP` を受けると `run()` が通常どおり戻ります。`app.termination_signal` は最初に処理した終了シグナルの番号で、受信していなければ `None` です。`SIGWINCH` は、コールバックの実行中に端末が元のサイズに戻っても、画面全体の再描画を要求します。Ctrl+C の動作も `SIGINT` のハンドラも変わりません。
+- これら 3 つのシグナルについて、Python のハンドラや既定・無視の設定を一時的に置き換え、起動失敗時や例外発生時にも復元します。元のハンドラは呼び出さず、シグナル通知用のファイル記述子も変更しません。Python の `signal.signal()` によってシステムコールの再開設定が変わる場合があります。Python が識別できないネイティブハンドラがあると起動できません。
+- 組み込みや asyncio では既定のまま使ってください。ワーカースレッドや実行中の asyncio ループ内で有効にすると `RuntimeError` が発生します。ジョブ制御は行いません。`stop()` と同じくコールバックや書き込みの完了を待ちます。強制停止、`SIGKILL`、端末の切断時には復元できないことがあります。
 
 ### 別スレッドから UI に通知する
 

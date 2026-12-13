@@ -145,10 +145,26 @@ else:
 - `on_event` receives a `KeyEvent`, `MouseEvent`, `FocusEvent` or complete `PasteEvent`. It returns `Action.REDRAW`, `Action.QUIT`, `Action.IGNORE` or `None`. The default paste limit is 65,536 bytes. Set `max_paste_bytes` up to 1 MiB, check `event.truncated`, and treat pasted bytes as data. Exit discards an incomplete paste.
 - Ticks are off by default. Pair `App(tick_ms=250)` with `app.run(draw, on_event, on_tick=update)` for periodic updates while focused. The first tick runs before the first draw. Losing focus pauses ticks, and regaining it triggers an immediate tick before repainting. `update()` returns the same actions as the event handler.
 - Ctrl+C normally exits before `on_event`. To use it for copy, clear or cancel, pass `quit_on_ctrl_c=False` to both `App` and `TestScreen`. Handle `KeyEvent("char", "c", ctrl=True)` and keep another exit key, such as Esc. This works in an asyncio worker too. Pasted Ctrl+C stays in `PasteEvent`. The option does not intercept process signals or change task cancellation.
-- EOF ends the loop. A worker can call `app.stop()` to wake an idle session. It cannot interrupt a running callback or blocked output. No signal handlers are installed. The native input wait returns to Python at least every 200 ms when idle so the main thread can handle signals. Forced process termination can prevent cleanup.
+- EOF ends the loop. A worker can call `app.stop()` to wake an idle session. By default `App` leaves process signals to the host. The native input wait returns to Python at least every 200 ms when idle.
 - By default nonempty `NO_COLOR` or `TERM=dumb` selects mono. Truecolor `COLORTERM` takes precedence over a `-256color` TERM suffix. Otherwise the default is RGB. Pass `mode="mono"`, `"indexed"` or `"rgb"` to override.
 - By default `App()` requires interactive stdin and stdout. Use `App(controlling_tty=True)` to keep both streams free for pipes. It opens the foreground `/dev/tty` on Linux and macOS or the process’s existing `CONIN$` and `CONOUT$` on Windows. A detached process gets `OSError`. Tidal never allocates a new console.
 - Only Linux and macOS support `inline_rows=1..8192`. This reserves rows below the prompt and requires mouse input off. On Windows, leave `inline_rows=0` for full-screen operation.
+
+### Exit a standalone CLI on POSIX signals
+
+On Linux or macOS, opt in on the main thread when your command owns the process. Use the callbacks from the counter above. Check the reason **after** leaving the block, before printing a result or treating the exit as confirmation.
+
+```python
+with App(mouse=True, handle_signals=True) as app:
+    app.run(draw, on_event)
+
+if app.termination_signal is not None:
+    raise SystemExit(128 + app.termination_signal)
+```
+
+- `SIGTERM` and `SIGHUP` request a normal return from `run()`. The first handled signal number remains in `app.termination_signal`, otherwise it is `None`. `SIGWINCH` requests a full repaint even if the terminal returns to its previous size during a callback. Ctrl+C and the process's `SIGINT` handler are unchanged.
+- The context temporarily replaces Python handlers and default or ignored dispositions for these three signals. It restores them on exit, including startup and callback failures. It does not chain handlers or change the signal wakeup fd. Python's `signal.signal()` can reset system call restart settings. An unknown native handler prevents entry.
+- Keep the default in embedded applications and asyncio. Opting in from a worker thread or a running asyncio loop raises `RuntimeError`. This option does not manage job control. Like `stop()`, shutdown waits for callbacks and blocked output. A forced stop, `SIGKILL` or a disconnected terminal can prevent cleanup.
 
 ### Wake the UI from a worker
 

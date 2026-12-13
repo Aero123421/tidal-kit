@@ -13,7 +13,7 @@ import platform
 import threading
 import weakref
 from array import array
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from enum import Enum, IntFlag, IntEnum
 from functools import lru_cache
@@ -1659,12 +1659,15 @@ class App:
     With mouse=True, hover=True also reports motion without a button.
     mouse_pixels="auto" requests subcell input on supported local terminals.
     Set quit_on_ctrl_c=False to receive Ctrl+C in on_event. Provide another exit key.
+    On the POSIX main thread, handle_signals=True temporarily takes over
+    SIGTERM, SIGHUP and SIGWINCH. Leave it off in embedded hosts and asyncio.
     """
 
     def __init__(self, *, mouse: bool = False, hover: bool = False,
                  mouse_pixels: Literal["off", "auto", "zero_based", "one_based"] = "off",
                  mode=None, tick_ms=0, max_paste_bytes=65536, quit_on_ctrl_c: bool = True,
-                 controlling_tty=False, inline_rows=0, images="cells", library=None):
+                 controlling_tty=False, inline_rows=0, images="cells", handle_signals: bool = False,
+                 library=None):
         if type(mouse) is not bool or type(hover) is not bool or type(controlling_tty) is not bool:
             raise TypeError("Expected mouse, hover and controlling_tty to be bools")
         if type(mouse_pixels) is not str or mouse_pixels not in _MOUSE_PIXELS:
@@ -1687,6 +1690,9 @@ class App:
         self._mouse_pixels = _MOUSE_PIXELS[mouse_pixels]
         self._tty = int(controlling_tty)
         self._quit_on_ctrl_c = _flag(quit_on_ctrl_c)
+        self._signals = ExitStack() if _flag(handle_signals) else None
+        self._termination_signal = None
+        self._resize_pending = False
         self._tick_ms = _uint(tick_ms, 0xFFFFFFFF)
         self._events = _Events(max_paste_bytes)
         self._mode = mode
@@ -1699,6 +1705,42 @@ class App:
     def __reduce_ex__(self, protocol):
         raise TypeError("App sessions cannot be copied or serialized")
 
+    @property
+    def termination_signal(self) -> Optional[int]:
+        """First handled SIGTERM or SIGHUP, or None. The caller chooses the exit status."""
+        return self._termination_signal
+
+    # Python can run these callbacks between arbitrary instructions, even
+    # while this thread holds _lock. No stop(), terminal calls or user code.
+    def _request_exit(self, signum, frame):
+        if self._termination_signal is None:
+            self._termination_signal = signum
+        self._stopped = True
+
+    def _request_resize(self, signum, frame):
+        self._resize_pending = True
+
+    def _install_signals(self):
+        if os.name != "posix":
+            raise NotImplementedError("handle_signals requires POSIX")
+        if threading.current_thread() is not threading.main_thread():
+            raise RuntimeError("handle_signals requires the main thread")
+        import asyncio
+        import signal
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            pass
+        else:
+            raise RuntimeError("Leave handle_signals off inside an asyncio loop")
+        for sig, handler in ((signal.SIGTERM, self._request_exit), (signal.SIGHUP, self._request_exit),
+                             (signal.SIGWINCH, self._request_resize)):
+            previous = signal.getsignal(sig)
+            if previous is None:
+                raise RuntimeError(f"Cannot restore a non-Python handler for {sig.name}")
+            self._signals.callback(signal.signal, sig, previous)
+            signal.signal(sig, handler)
+
     def __enter__(self):
         if self._owner is not None:
             raise RuntimeError("App sessions cannot be reused")
@@ -1706,6 +1748,8 @@ class App:
         mode = _terminal_mode() if self._mode is None else self._mode
         self._ui = Tidal(1, 1, mode=mode, library=self._library)
         try:
+            if self._signals is not None:
+                self._install_signals()
             self._lib = _app_api(self._ui._lib)
             if self._images and not hasattr(self._lib, "tidal_app_images"):
                 if self._images == 2:
@@ -1762,10 +1806,14 @@ class App:
             if session and not self._lib.tidal_app_close(session):
                 raise OSError("Tidal could not fully restore the terminal")
         finally:
-            if waker:
-                self._lib.tidal_waker_destroy(waker)
-            self._events.reset()
-            self._ui.close()
+            try:
+                if waker:
+                    self._lib.tidal_waker_destroy(waker)
+                self._events.reset()
+                self._ui.close()
+            finally:
+                if self._signals is not None:
+                    self._signals.close()
 
     def _notify_locked(self):
         if not self._lib.tidal_waker_notify(self._waker):
@@ -1791,7 +1839,7 @@ class App:
                 self._notify_locked()
 
     def run(self, draw, on_event, *, on_tick=None, on_wake=None):
-        """Run until QUIT, stop(), EOF or (by default) Ctrl+C. Redraw after each resize.
+        """Run until QUIT, stop(), EOF, a handled exit signal or (by default) Ctrl+C.
 
         draw(ui) paints the borrowed screen and returns None. on_event(event)
         and optional on_tick() and on_wake() return an Action or None.
@@ -1828,6 +1876,12 @@ class App:
         read_pixel = self._read_pixel if self._mouse_pixels else None
         redraw = 0
         while not self._stopped:
+            if self._resize_pending:
+                # A resize and restore during a callback can leave the same
+                # dimensions but a damaged terminal. Force a full frame.
+                self._resize_pending = False
+                self._ui.invalidate()
+                redraw = 1
             # Re-enter Python during idle waits so the main thread can
             # dispatch pending signals, even with ticks off or focus lost.
             step = self._lib.tidal_app_poll(self._session, redraw, words, self._waker, 200)

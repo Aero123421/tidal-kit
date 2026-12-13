@@ -40,6 +40,44 @@ def setUpModule():
 
 
 class Pipes(unittest.TestCase):
+    def test_signal_policy_rejects_hosts_and_rolls_back_failed_entry(self):
+        result = subprocess.run([sys.executable, "-c", """
+import asyncio, signal, unittest
+from concurrent.futures import ThreadPoolExecutor
+from unittest.mock import patch
+from tidal import App
+check = unittest.TestCase()
+signals = (signal.SIGTERM, signal.SIGHUP, signal.SIGWINCH)
+def handlers():
+    return tuple(map(signal.getsignal, signals))
+def host(sig, frame):
+    raise AssertionError("unexpected signal")
+signal.signal(signal.SIGTERM, host)
+signal.signal(signal.SIGHUP, signal.SIG_IGN)
+before = handlers()
+def enter():
+    with App(handle_signals=True):
+        raise AssertionError("unexpected terminal")
+with check.assertRaises(TypeError):
+    App(handle_signals=1)
+with ThreadPoolExecutor(1) as pool, check.assertRaisesRegex(RuntimeError, "main thread"):
+    pool.submit(enter).result()
+async def active_loop():
+    with check.assertRaisesRegex(RuntimeError, "asyncio"):
+        enter()
+asyncio.run(active_loop())
+assert handlers() == before
+get = signal.getsignal
+with patch("signal.getsignal", lambda sig: None if sig == signal.SIGWINCH else get(sig)):
+    with check.assertRaisesRegex(RuntimeError, "non-Python"):
+        enter()
+assert handlers() == before
+with check.assertRaisesRegex(OSError, "exclusive TTY"):
+    enter()
+assert handlers() == before
+"""], cwd=sdk, env=env, input=b"", capture_output=True, start_new_session=True, timeout=TIMEOUT)
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (0, b"", b""))
+
     def test_sample_at_original_size(self):
         image = sdk / "wide.png"
         image.write_bytes(png(1281, 1, bytes(3 * 1280) + b"\xaa\xbb\xcc"))
@@ -385,8 +423,11 @@ with App(mouse=True, max_paste_bytes=2) as app:
 
     def test_callback_failure_restores_and_reopens(self):
         self.start_python("-c", """
+import signal
 from tidal import App, Action
 from contextlib import suppress
+signals = (signal.SIGTERM, signal.SIGHUP, signal.SIGWINCH)
+before = list(map(signal.getsignal, signals))
 screens = []
 ticks = 0
 def tick():
@@ -399,7 +440,7 @@ def draw(ui):
         raise LookupError("test error")
     ui.text(0, 0, "First")
 try:
-    with App(tick_ms=20, mouse=True) as app:
+    with App(tick_ms=20, mouse=True, handle_signals=True) as app:
         with suppress(OSError):
             with App():
                 raise AssertionError("nested session")
@@ -408,6 +449,7 @@ except LookupError as e:
     assert str(e) == "test error"
 else:
     raise AssertionError("lost callback exception")
+assert list(map(signal.getsignal, signals)) == before
 try:
     screens[0].snapshot()
 except RuntimeError:
@@ -417,6 +459,7 @@ else:
 def reopened(ui):
     ui.text(0, 0, "Reopened")
 with App(mouse=True) as app:
+    assert list(map(signal.getsignal, signals)) == before
     app.run(reopened, lambda event: Action.QUIT)
 """)
         self.expect("\033[?1049l")
@@ -560,6 +603,81 @@ else:
         self.expect("Idle")
         self.proc.send_signal(signal.SIGINT)
         self.finish(b"")
+
+    def test_opt_in_exit_during_unfocused_idle(self):
+        self.start_python("-c", """
+import signal
+from tidal import App, Action, FocusEvent
+def host(sig, frame):
+    raise AssertionError("handler unexpectedly chained")
+signal.signal(signal.SIGTERM, host)
+signal.signal(signal.SIGHUP, signal.SIG_IGN)
+signals = (signal.SIGTERM, signal.SIGHUP, signal.SIGWINCH, signal.SIGINT)
+before = list(map(signal.getsignal, signals))
+label = "Here"
+def draw(ui):
+    ui.text(0, 0, label)
+def event(e):
+    global label
+    assert e == FocusEvent(False)
+    label = "Away"
+    return Action.REDRAW
+with App(mouse=True, handle_signals=True) as app:
+    assert app.termination_signal is None and signal.getsignal(signal.SIGINT) == before[-1]
+    app.run(draw, event)
+assert app.termination_signal == signal.SIGTERM and not app.notify()
+assert list(map(signal.getsignal, signals)) == before
+""")
+        self.expect("Here")
+        os.write(self.master, b"\033[O\033[200~partial")
+        self.expect("Away")
+        self.proc.send_signal(signal.SIGTERM)
+        self.finish(b"")
+
+    def test_opt_in_repeated_exit_while_locked(self):
+        self.start_python("-c", """
+import signal
+from tidal import App, KeyEvent
+def draw(ui):
+    ui.text(0, 0, "Ready")
+def event(e):
+    assert e == KeyEvent("char", "c", ctrl=True)
+    # A signal callback calling stop() here would deadlock the main thread.
+    with app._lock:
+        signal.raise_signal(signal.SIGHUP)
+        signal.raise_signal(signal.SIGHUP)
+        signal.raise_signal(signal.SIGTERM)
+    assert app.termination_signal == signal.SIGHUP
+with App(mouse=True, handle_signals=True, quit_on_ctrl_c=False) as app:
+    app.run(draw, event)
+assert app.termination_signal == signal.SIGHUP
+""")
+        self.expect("Ready")
+        self.finish(b"\x03")
+
+    def test_opt_in_same_size_repaint(self):
+        self.start_python("-c", """
+import fcntl, signal, struct, termios
+from tidal import App, Action
+def draw(ui):
+    ui.text(0, 0, "Stable text")
+def event(e):
+    assert e.text == "r"
+    size = fcntl.ioctl(0, termios.TIOCGWINSZ, bytes(8))
+    for dimensions in (struct.pack("HHHH", 3, 8, 0, 0), size):
+        fcntl.ioctl(0, termios.TIOCSWINSZ, dimensions)
+        signal.raise_signal(signal.SIGWINCH)
+    return Action.IGNORE
+with App(mouse=True, handle_signals=True) as app:
+    app.run(draw, event)
+assert app.termination_signal is None
+""")
+        self.expect("Stable text")
+        os.write(self.master, b"r")
+        self.expect("Stable text")
+        self.proc.send_signal(signal.SIGWINCH)
+        self.expect("Stable text")
+        self.finish(b"\x03")
 
 
 if __name__ == "__main__":
