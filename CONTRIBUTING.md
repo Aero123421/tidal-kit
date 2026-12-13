@@ -66,6 +66,8 @@ zig build changes -- --sample --split --svg --width 48 --height 15 > docs/change
 sh tests/check.sh
 sh tests/pixel_smoke.sh
 (cd bindings/react && npm ci --ignore-scripts && npm run check && npm test && npm run build:example && python3 test-session.py)
+python3 -I tests/grid_parity.py --prefix zig-out
+python3 -I tests/grid_parity.py --prefix zig-out --static
 (cd bindings/solid && npm ci --ignore-scripts && npm run check && npm test)
 sh tests/packages.sh
 ```

@@ -41,6 +41,8 @@ zig build changes -- --sample --split --svg --height 13 > docs/changes.svg
 zig build changes -- --sample --split --svg --width 48 --height 15 > docs/changes-narrow.svg
 sh tests/check.sh
 (cd bindings/react && npm ci --ignore-scripts && npm run check && npm test && python3 test-session.py)
+python3 -I tests/grid_parity.py --prefix zig-out
+python3 -I tests/grid_parity.py --prefix zig-out --static
 (cd bindings/solid && npm ci --ignore-scripts && npm run check && npm test)
 sh tests/packages.sh
 ```

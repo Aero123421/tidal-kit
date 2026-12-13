@@ -1,0 +1,11 @@
+[package]
+name = "grid-parity"
+version = "0.1.0"
+edition = "2021"
+
+[[bin]]
+name = "grid-parity"
+path = "main.rs"
+
+[dependencies]
+tidal-kit = { path = "../sdk/bindings/rust" }
