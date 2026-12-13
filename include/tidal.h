@@ -62,6 +62,25 @@ uint32_t tidal_ansi_line(tidal_ctx *ctx, uint32_t x, uint32_t y, uint32_t max_ce
                          const char *bytes, uint32_t len, uint32_t fg, uint32_t bg,
                          uint32_t attrs, uint32_t scroll, uint32_t tab_stop, uint32_t colors);
 uint32_t tidal_ansi_width(const char *bytes, uint32_t len, uint32_t tab_stop);
+/* Literal search in host-owned bytes. The query must be valid UTF-8 and at
+ * most 512 bytes. Unicode 15 simple folding, no normalization or expansion.
+ * Malformed label bytes interrupt a match. Empty query matches every label.
+ * Both functions borrow all inputs for this call only. Use separate output
+ * storage. NULL for bytes or indices requires zero length or capacity.
+ * All words here use host byte order. Invalid arguments return UINT32_MAX
+ * without writing a partial result.
+ *
+ * find writes the first half-open byte range in label and returns 1, or
+ * returns 0 on a miss with out unchanged. Label limit 64 MiB. */
+uint32_t tidal_find(const uint8_t *label, uint32_t len, const uint8_t *query,
+                    uint32_t query_len, uint32_t out[2]);
+/* Concatenate up to 1,048,576 labels (64 MiB total) with no delimiters.
+ * Pass count+1 nondecreasing byte offsets from 0 to len inclusive, even
+ * for an empty collection. Returns the total number of matches and writes
+ * up to capacity zero-based row indices in their original order. */
+uint32_t tidal_filter(const uint8_t *data, uint32_t len, const uint32_t *offsets,
+                      uint32_t count, const uint8_t *query, uint32_t query_len,
+                      uint32_t *indices, uint32_t capacity);
 /* Inspect the cell buffer without rendering or changing the diff. Fourteen
  * little-endian words contain ten zero-padded Unicode scalars, cell width
  * (0 for a continuation column), original RGB foreground and background,
@@ -371,6 +390,35 @@ uint32_t tidal_diff_draw(tidal_diff *diff, tidal_ctx *ctx, const tidal_rect *are
  * failure to allocate the alignment index. */
 uint32_t tidal_diff_draw_dusk(tidal_diff *diff, tidal_ctx *ctx, const tidal_rect *area);
 uint32_t tidal_diff_get_info(const tidal_diff *diff, tidal_diff_info *out);
+
+/* Single-line UTF-8 with atomic paste and pointer selection. Owns a copy,
+ * with max_bytes in 1..65536. Rejects terminal controls including Tab and
+ * newlines, malformed UTF-8 and directional overrides. An edit rejection
+ * preserves the text and blocks Enter until a successful edit, set or Esc.
+ * Event takes the six little-endian parser words. Route a whole paste to
+ * the focused field. Insert replaces the selection in one operation.
+ * Both return a field event kind, or UINT32_MAX for an invalid handle.
+ * An invalid event also returns UINT32_MAX. Empty insert is ignored.
+ * Text returns the byte count and copies only when it fits. Set, state
+ * and draw return 1 on success. State is four host-endian words with cursor
+ * and half-open selection byte offsets (cursor, start, end) and rejected
+ * (0 or 1). Draw clips to one row. Use a valid UTF-8 placeholder of up to
+ * 1 MiB. Use each handle on one thread at a time and destroy it once. */
+typedef struct tidal_field tidal_field;
+enum tidal_field_event_kind {
+    TIDAL_FIELD_IGNORED = 0, TIDAL_FIELD_MOVED, TIDAL_FIELD_EDITED,
+    TIDAL_FIELD_REJECTED, TIDAL_FIELD_SUBMITTED, TIDAL_FIELD_CANCELLED
+};
+tidal_field *tidal_field_create(const uint8_t *text, uint32_t length, uint32_t max_bytes);
+void tidal_field_destroy(tidal_field *field);
+uint32_t tidal_field_set(tidal_field *field, const uint8_t *text, uint32_t length);
+uint32_t tidal_field_insert(tidal_field *field, const uint8_t *bytes, uint32_t length);
+uint32_t tidal_field_text(const tidal_field *field, uint8_t *out, uint32_t capacity);
+uint32_t tidal_field_state(const tidal_field *field, uint32_t out[4]);
+uint32_t tidal_field_event(tidal_field *field, const uint32_t words[6]);
+uint32_t tidal_field_draw(tidal_field *field, tidal_ctx *ctx, const tidal_rect *area,
+                          const uint8_t *placeholder, uint32_t length,
+                          uint32_t focused, const tidal_theme *theme);
 
 /* Plain multiline UTF-8. max_bytes is 1..1048576. Tab, LF and CRLF are
  * accepted. The editor owns a copy. Create and set start at the end of

@@ -47,12 +47,14 @@ test {
 pub const editor = @import("editor.zig");
 pub const richtext = @import("richtext.zig");
 pub const ansi = @import("ansi.zig");
+pub const search = @import("casefold.zig");
 pub const virtual = @import("virtual.zig");
 pub const metrics = @import("metrics.zig");
 test {
     _ = editor;
     _ = richtext;
     _ = ansi;
+    _ = search;
     _ = virtual;
     _ = metrics;
 }
@@ -88,6 +90,7 @@ test {
 pub const Waker = @import("waker.zig");
 pub const Mailbox = @import("mailbox.zig").Mailbox;
 pub const TextArea = @import("textarea.zig");
+pub const Field = @import("field.zig");
 pub const Picker = @import("picker.zig").Picker;
 pub const testing = @import("testing.zig");
 pub const view = @import("view.zig");
@@ -108,6 +111,7 @@ test {
     _ = @import("runtime.zig");
     _ = testing;
     _ = TextArea;
+    _ = Field;
     _ = Picker;
     _ = Waker;
     _ = Mailbox;

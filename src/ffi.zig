@@ -612,8 +612,10 @@ fn advanceDraw() void {
 
 comptime {
     _ = @import("split_ffi.zig");
+    _ = @import("search_ffi.zig");
     if (!builtin.target.cpu.arch.isWasm()) {
         _ = @import("native_widgets.zig");
+        _ = @import("native_field.zig");
         _ = @import("native_focus.zig");
         _ = @import("native_review.zig");
         @export(&pickApp, .{ .name = "tidal_pick" });

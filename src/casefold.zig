@@ -136,6 +136,10 @@ fn ascii(bytes: []const u8) bool {
     return true;
 }
 
+/// Half-open UTF-8 byte range in the original label.
+pub const Match = struct { start: usize, end: usize };
+
+/// Borrow once and look up repeatedly across short labels and names.
 pub const Query = struct {
     text: []const u8,
     tail: []const u8,
@@ -179,6 +183,23 @@ pub const Query = struct {
         return q.unicodeIndexOf(label);
     }
 
+    /// The matching spelling can have a different byte length to the query.
+    pub fn find(q: *const Query, label: []const u8) ?Match {
+        return q.range(label, q.indexOf(label) orelse return null);
+    }
+
+    fn range(q: *const Query, label: []const u8, start: usize) Match {
+        if (q.mode == .bytes) return .{ .start = start, .end = start + q.text.len };
+        // A simple case fold maps one scalar to one scalar. indexOf has
+        // already checked that each matched sequence is valid UTF-8.
+        var end = start;
+        for (q.text) |b| {
+            if (b & 0xc0 == 0x80) continue;
+            end += std.unicode.utf8ByteSequenceLength(label[end]) catch unreachable;
+        }
+        return .{ .start = start, .end = end };
+    }
+
     fn unicodeIndexOf(q: *const Query, label: []const u8) ?usize {
         var rest = label;
         outer: while (rest.len != 0) {
@@ -205,7 +226,9 @@ pub const Query = struct {
 /// For searching long source lines, pay a fixed 3 KiB of stack space for
 /// a Knuth-Morris-Pratt prefix table. Small labels can keep using Query.
 pub const LineQuery = struct {
-    const capacity = 512;
+    /// Queries up to this many bytes have a linear worst-case search.
+    /// Larger queries are valid and use the short-label algorithm.
+    pub const capacity = 512;
     base: Query,
     pattern: [capacity]u21 = undefined,
     fallback: [capacity]u16 = undefined,
@@ -231,6 +254,10 @@ pub const LineQuery = struct {
         return if (q.pattern[i] == cp) i + 1 else 0;
     }
 
+    pub fn find(q: *const LineQuery, label: []const u8) ?Match {
+        return q.base.range(label, q.indexOf(label) orelse return null);
+    }
+
     pub fn indexOf(q: *const LineQuery, label: []const u8) ?usize {
         if (q.len == 0) return q.base.indexOf(label);
         if (label.len < q.len) return null;
@@ -251,6 +278,17 @@ pub const LineQuery = struct {
         return null;
     }
 };
+
+test "matched ranges cover the input spelling in both folding directions" {
+    const t = std.testing;
+    inline for (.{ Query, LineQuery }) |T| {
+        try t.expectEqual(Match{ .start = 3, .end = 8 }, T.init("ks").find("海Kſ").?);
+        try t.expectEqual(Match{ .start = 0, .end = 2 }, T.init("Kſ").find("ks!").?);
+        try t.expectEqual(Match{ .start = 1, .end = 10 }, T.init("abksÉ").find("!AbKſé!").?);
+        try t.expectEqual(Match{ .start = 0, .end = 0 }, T.init("").find("").?);
+        try t.expect(T.init("ss").find("ß") == null);
+    }
+}
 
 test "all simple case pairs match in both directions, including the ASCII shortcut" {
     const t = std.testing;
