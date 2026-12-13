@@ -1,0 +1,445 @@
+//! All input paths use the same image viewport. Only the picture is raster
+//! graphics. Text, keyboard hints and status remain ordinary terminal cells.
+const std = @import("std");
+const ui = @import("tidal");
+const Viewer = @This();
+const Viewport = ui.image.Viewport;
+const Mode = ui.compare.Mode;
+const Point = ui.compare.Point;
+const Canvas = ui.Canvas;
+const ink = 0x10242e;
+const panel = 0x173541;
+const paper = 0xf0f4ec;
+const muted = 0xb4cdd0;
+const accent = 0xffd075;
+const crimson = 0xff997b;
+const mint = 0x80e1c4;
+
+allocator: std.mem.Allocator,
+index: ui.compare.Index,
+names: ?[2][]const u8 = null,
+map_legend: bool = false,
+view: Viewport,
+mode: Mode,
+position: f64 = 0.5,
+cursor: Point,
+marked: bool = false,
+canvas: ui.Rect = .{},
+drag: ?Viewport.Position = null,
+help: bool = false,
+tabs: [4]ui.Rect = @splat(.{}),
+pixels: std.ArrayListUnmanaged(u8) = .empty,
+
+pub fn init(a: std.mem.Allocator, pair: ui.compare.Pair, mode: Mode, threshold: u8) !Viewer {
+    const size = pair.size();
+    var result = Viewer{
+        .allocator = a,
+        .index = ui.compare.Index.init(pair, threshold),
+        .view = try Viewport.init(size, .{ .w = 1, .h = 1 }),
+        .mode = mode,
+        .cursor = undefined,
+    };
+    result.fit();
+    return result;
+}
+
+pub fn deinit(self: *Viewer) void {
+    self.pixels.deinit(self.allocator);
+}
+
+fn f(n: usize) f64 {
+    return @floatFromInt(n);
+}
+
+fn inside(rect: ui.Rect, x: usize, y: usize) bool {
+    return x >= rect.x and y >= rect.y and x - rect.x < rect.w and y - rect.y < rect.h;
+}
+
+fn mouse(self: *Viewer, m: ui.input.Mouse) ui.app.Action {
+    if (m.kind == .release) {
+        self.drag = null;
+        return .ignore;
+    }
+    if (m.kind == .press and m.button == .left) {
+        self.drag = null;
+        for (self.tabs, modes) |rect, mode| {
+            if (inside(rect, m.x, m.y)) {
+                self.mode = mode;
+                return .redraw;
+            }
+        }
+    }
+    const c = self.canvas;
+    if (c.w == 0 or c.h == 0 or (!inside(c, m.x, m.y) and self.drag == null)) return .ignore;
+    const local = Viewport.Position{
+        .x = (f(@min(c.w - 1, m.x -| c.x)) + 0.5) * f(self.view.target.w) / f(c.w),
+        .y = (f(@min(c.h - 1, m.y -| c.y)) + 0.5) * f(self.view.target.h) / f(c.h),
+    };
+    if (m.kind == .press and (m.button == .wheel_up or m.button == .wheel_down)) {
+        self.view.zoomAt(self.view.zoom * (if (m.button == .wheel_up) @as(f64, 2) else 0.5), local);
+    } else if (m.button == .left or (m.kind == .move and self.drag != null)) {
+        if (m.kind == .move and self.drag == null) return .ignore;
+        if (self.mode == .wipe) {
+            self.position = local.x / f(self.view.target.w);
+        } else if (self.drag) |prev| {
+            self.view.drag(.{ .x = local.x - prev.x, .y = local.y - prev.y });
+        }
+        self.drag = local;
+        self.marked = true;
+    } else return .ignore;
+    if (self.view.pixelAt(local)) |p| self.cursor = p;
+    return .redraw;
+}
+
+pub fn event(self: *Viewer, ev: ui.input.Event) ui.app.Action {
+    if (ev == .focus and !ev.focus) self.drag = null;
+    if (self.help) {
+        if (ev == .mouse and ev.mouse.kind == .press) {
+            self.help = false;
+            return .redraw;
+        }
+        if (ev != .key) return .ignore;
+        if (ev.key.code == .char and ev.key.cp == 'q') return .quit;
+        self.help = false;
+        return .redraw;
+    }
+    if (ev == .mouse) return self.mouse(ev.mouse);
+    if (ev != .key) return .ignore;
+    self.drag = null;
+    const key = ev.key;
+    switch (key.code) {
+        .escape => return .quit,
+        .left, .right, .up, .down => {
+            if (self.mode == .wipe and (key.code == .left or key.code == .right)) {
+                const step = if (key.mods.shift) 0.1 else 1.0 / f(@max(self.canvas.w, 1));
+                self.position = std.math.clamp(self.position + if (key.code == .left) -step else step, 0, 1);
+                const p = self.view.project(.{ .x = f(self.cursor.x) + 0.5, .y = f(self.cursor.y) + 0.5 });
+                if (self.view.pixelAt(.{ .x = self.position * f(self.view.target.w), .y = p.y })) |pixel| self.cursor.x = pixel.x;
+            } else {
+                const amount: usize = if (key.mods.shift) 10 else 1;
+                switch (key.code) {
+                    .left => self.cursor.x -|= amount,
+                    .right => self.cursor.x = @min(self.view.source.w - 1, self.cursor.x + amount),
+                    .up => self.cursor.y -|= amount,
+                    .down => self.cursor.y = @min(self.view.source.h - 1, self.cursor.y + amount),
+                    else => unreachable,
+                }
+                const p = self.project();
+                if (self.view.pixelAt(p) == null) self.center();
+                self.marked = true;
+            }
+        },
+        .home => self.fit(),
+        .tab => {
+            const next = (@as(usize, @intFromEnum(self.mode)) + (if (key.mods.shift) @as(usize, 3) else 1)) % 4;
+            self.mode = modes[next];
+        },
+        .char => switch (key.cp) {
+            'q' => return .quit,
+            'w' => self.mode = .wipe,
+            'd' => self.mode = .difference,
+            'a' => self.mode = .before,
+            'b' => self.mode = .after,
+            ' ' => self.mode = if (self.mode == .after) .before else .after,
+            '0' => self.fit(),
+            '?', 'h' => self.help = true,
+            '+', '=', '-' => self.view.zoomAt(self.view.zoom * (if (key.cp == '-') @as(f64, 0.5) else 2), self.project()),
+            '[', ']' => {
+                const previous = if (self.marked) self.cursor else null;
+                self.cursor = self.index.next(previous, key.cp == '[') orelse return .ignore;
+                self.marked = true;
+                self.mode = .difference;
+                self.view.zoomAt(@max(self.view.zoom, 4), self.project());
+                self.center();
+            },
+            else => return .ignore,
+        },
+        else => return .ignore,
+    }
+    return .redraw;
+}
+
+fn project(self: *const Viewer) Viewport.Position {
+    return self.view.project(.{ .x = f(self.cursor.x) + 0.5, .y = f(self.cursor.y) + 0.5 });
+}
+
+fn center(self: *Viewer) void {
+    self.view.moveTo(.{ .x = f(self.cursor.x) + 0.5, .y = f(self.cursor.y) + 0.5 });
+}
+
+fn fit(self: *Viewer) void {
+    self.view.reset();
+    self.position = 0.5;
+    self.cursor = .{ .x = self.view.source.w / 2, .y = self.view.source.h / 2 };
+    self.marked = false;
+    // Start with a useful readout on the divider, when the center column
+    // contains a change. Preserve the user's chosen row after the first move.
+    var largest = self.index.threshold;
+    for (0..self.view.source.h) |y| {
+        const sample = self.index.pair.sample(self.cursor.x, y);
+        if (!sample.changed(largest)) continue;
+        self.cursor.y = y;
+        largest = sample.delta() orelse break;
+    }
+}
+
+fn style(fg: u32, bg: u32, bold: bool) ui.Style {
+    return .{ .fg = fg, .bg = bg, .attrs = .{ .bold = bold } };
+}
+
+const modes = [_]Mode{ .wipe, .difference, .before, .after };
+const labels = [_][]const u8{ "Wipe", "Changes", "A Before", "B After" };
+const short = [_][]const u8{ "W", "D", "A", "B" };
+
+fn decimal(buf: *[16]u8, n: usize) []const u8 {
+    // The union of two images contains at most 33,554,432 coordinates.
+    var start: usize = buf.len;
+    var rest = n;
+    while (true) {
+        start -= 1;
+        buf[start] = '0' + @as(u8, @intCast(rest % 10));
+        rest /= 10;
+        if (rest == 0) return buf[start..];
+        if ((buf.len - start) % 4 == 3) {
+            start -= 1;
+            buf[start] = ',';
+        }
+    }
+}
+
+fn title(self: *const Viewer, c: Canvas) void {
+    const stats = self.index.stats;
+    var buf: [64]u8 = undefined;
+    const percent = f(stats.changed) * 100 / f(stats.pixels);
+    var digits: [16]u8 = undefined;
+    const formatted = decimal(&digits, stats.changed);
+    const count = if (c.w >= 61 and stats.changed > 0 and percent < 0.01)
+        std.fmt.bufPrint(&buf, "{s} px changed   <0.01%", .{formatted}) catch unreachable
+    else if (c.w >= 61)
+        std.fmt.bufPrint(&buf, "{s} px changed   {d:.2}%", .{ formatted, percent }) catch unreachable
+    else
+        std.fmt.bufPrint(&buf, "{s} changed", .{formatted}) catch unreachable;
+    if (c.w < count.len + 11) {
+        if (count.len <= c.w) _ = c.text(0, 0, count, style(accent, ink, true)) else _ = c.text(0, 0, "Inspect", style(paper, ink, true));
+        return;
+    }
+    const right = c.w - count.len - 1;
+    _ = c.text(right, 0, count, style(if (stats.changed > 0) accent else mint, ink, true));
+    _ = c.text(1, 0, "Inspect", style(paper, ink, true));
+    const space = c.view(.{ .x = 11, .w = right -| 13, .h = 1 });
+    if (self.names) |names| {
+        const split = space.w / 2;
+        if (split >= 5) {
+            _ = space.text(0, 0, "A", style(crimson, ink, true));
+            _ = space.view(.{ .x = 2, .w = split - 3, .h = 1 }).text(0, 0, names[0], style(paper, ink, false));
+            _ = space.text(split, 0, "B", style(mint, ink, true));
+            _ = space.text(split + 2, 0, names[1], style(paper, ink, false));
+        }
+    } else if (space.w >= 22) {
+        _ = space.text(0, 0, "Alder Inlet  /  sample", style(muted, ink, false));
+    } else if (space.w >= 6) _ = space.text(0, 0, "Sample", style(muted, ink, false));
+}
+
+fn toolbar(self: *Viewer, c: Canvas) void {
+    const names = if (c.w >= 39) labels else short;
+    c.clear(style(muted, panel, false));
+    const pad: usize = if (c.w >= 12) 1 else 0;
+    var x: usize = 0;
+    for (names, modes, 0..) |name, mode, i| {
+        const n = name.len + pad * 2;
+        if (x + n > c.w) break;
+        const selected = mode == self.mode;
+        var st = if (selected) style(ink, accent, true) else style(muted, panel, false);
+        st.attrs.underline = selected;
+        self.tabs[i] = .{ .x = c.ox + x, .y = c.oy, .w = n, .h = 1 };
+        c.fill(.{ .x = x, .w = n, .h = 1 }, ' ', st);
+        _ = c.text(x + pad, 0, name, st);
+        if (!selected and (mode == .before or mode == .after))
+            c.put(x + pad, 0, name[0], style(if (mode == .before) crimson else mint, panel, true));
+        x += n;
+    }
+    var buf: [64]u8 = undefined;
+    const text = std.fmt.bufPrint(&buf, "{d}x{d}   Threshold {d}   {d:.0}x", .{ self.view.source.w, self.view.source.h, self.index.threshold, self.view.zoom }) catch unreachable;
+    if (x + text.len + 2 <= c.w) {
+        _ = c.text(c.w - text.len - 1, 0, text, style(muted, panel, false));
+    } else {
+        const zoom = std.fmt.bufPrint(&buf, "{d:.0}x", .{self.view.zoom}) catch unreachable;
+        if (x + zoom.len + 2 <= c.w) _ = c.text(c.w - zoom.len - 1, 0, zoom, style(paper, panel, true));
+    }
+}
+
+fn status(self: *const Viewer, c: Canvas, mono: bool) void {
+    c.clear(style(muted, panel, false));
+    const s = self.index.pair.sample(self.cursor.x, self.cursor.y);
+    var x: usize = 1;
+    if (c.w >= 43) x += c.print(x, 0, "{d}, {d}", .{ self.cursor.x, self.cursor.y }, style(paper, panel, true)) + 3;
+    if (c.w >= 26) {
+        for ([_]?u32{ s.before, s.after }, [_]u8{ 'A', 'B' }) |value, id| {
+            c.put(x, 0, id, style(if (id == 'A') crimson else mint, panel, true));
+            if (value) |color| {
+                if (!mono and c.w >= 50) {
+                    c.put(x + 2, 0, ' ', style(color, color, false));
+                    x += 2;
+                }
+                _ = c.print(x + 2, 0, "#{X:0>6}", .{color}, style(paper, panel, false));
+            } else _ = c.text(x + 2, 0, "missing", style(muted, panel, false));
+            x += 12;
+        }
+    }
+    if (x + 9 <= c.w) {
+        if (s.delta()) |d| {
+            _ = c.print(x, 0, "Diff {d}", .{d}, style(if (d > self.index.threshold) accent else muted, panel, true));
+        } else _ = c.text(x, 0, "No pair", style(muted, panel, true));
+    }
+    if (c.w >= 71 and self.mode == .wipe) {
+        _ = c.print(c.w - 10, 0, "Wipe {d:.0}%", .{self.position * 100}, style(muted, panel, false));
+    }
+}
+
+fn hints(self: *const Viewer, c: Canvas) void {
+    const list = [_][]const u8{
+        if (self.mode == .wipe)
+            "Left/Right wipe   +/- zoom   d changes   [ ] jump   0 fit   ? help   q quit"
+        else
+            "Arrows inspect   +/- zoom   w wipe   [ ] jump   0 fit   ? help   q quit",
+        "Arrows  +/- zoom  [ ] jump  0 fit  ? help  q quit",
+        "+/- zoom  0 fit  ? help  q quit",
+        "Tab mode  ?  q quit",
+        "? help  q quit",
+        "q quit",
+        "q",
+    };
+    for (list) |text| {
+        if (text.len > c.w) continue;
+        _ = c.text(@min(1, c.w - text.len), 0, text, style(muted, ink, false));
+        return;
+    }
+}
+
+fn preview(self: *Viewer, c: Canvas, frame: ui.app.Frame) !void {
+    const target = frame.pixelSize(c);
+    const width = if (target) |t| t.w else 4 * c.w;
+    const height = if (target) |t| t.h else 8 * c.h;
+    const ratio = @min(1, 4096 / f(@max(width, height)), @sqrt(1048576.0 / (f(width) * f(height))));
+    const w = @max(1, @as(usize, @intFromFloat(f(width) * ratio)));
+    const h = @max(1, @as(usize, @intFromFloat(f(height) * ratio)));
+    try self.view.resize(.{ .w = w, .h = h });
+    const n = w * h * 3;
+    try self.pixels.ensureTotalCapacityPrecise(self.allocator, n);
+    self.pixels.items.len = n;
+    const surface = try ui.raster.Surface.init(w, h, self.pixels.items);
+    const divider: usize = @intFromFloat(@round(self.position * f(w)));
+    try ui.compare.paint(&self.index, self.view, surface, .{ .mode = self.mode, .divider = divider });
+    const layer = surface.canvas();
+    if (self.mode == .wipe) {
+        const x: f32 = @floatFromInt(divider);
+        const bottom: f32 = @floatFromInt(h);
+        const mid: f32 = @floatCast(std.math.clamp(self.project().y, 16, @max(16, f(h) - 16)));
+        layer.line(x, 0, x, bottom, 5, ink, 205);
+        layer.line(x, 0, x, bottom, 2, paper, 255);
+        if (target != null and h >= 90 and w >= 200) {
+            layer.circle(x, mid, 15, ink, 231);
+            layer.circle(x, mid, 13, paper, 255);
+            for ([_]f32{ -1, 1 }) |d| {
+                layer.line(x + d * 4, mid - 4, x + d * 8, mid, 2, ink, 255);
+                layer.line(x + d * 4, mid + 4, x + d * 8, mid, 2, ink, 255);
+            }
+        }
+    } else if (self.marked) {
+        const p = self.project();
+        const x: f32 = @floatCast(p.x);
+        const y: f32 = @floatCast(p.y);
+        for ([_]f32{ -1, 1 }) |d| {
+            for ([_]u32{ ink, paper }, [_]f32{ 5, 2 }) |color, t| {
+                layer.line(x + d * 4, y, x + d * 12, y, t, color, 255);
+                layer.line(x, y + d * 4, x, y + d * 12, t, color, 255);
+            }
+        }
+    }
+    frame.image(c, surface.image(), .{ .fit = .stretch });
+    if (self.map_legend and self.mode != .difference)
+        @import("inspect_map.zig").legend(c, self.view);
+}
+
+fn shortcuts(c: Canvas) void {
+    const lines = [_][]const u8{
+        "Compare images",
+        "W  Wipe     D  Changes",
+        "A  Before   B  After",
+        "Space       Toggle A / B",
+        "Arrows      Slide or inspect",
+        "+ -         Zoom at cursor",
+        "[ ]         Jump to a change",
+        "0           Fit to window",
+        "Drag        Slide or pan",
+        "Wheel       Zoom at pointer",
+        "Q  Quit     Esc  Close help",
+    };
+    const w = @min(c.w, 34);
+    const h = @min(c.h, lines.len + 2);
+    const box = c.view(.{ .x = (c.w - w) / 2, .y = (c.h - h) / 2, .w = w, .h = h });
+    box.clear(style(paper, panel, false));
+    const pad: usize = if (h >= lines.len + 2) 1 else 0;
+    for (lines, 0..) |s, i| {
+        if (i + pad >= h) break;
+        _ = box.text(if (w > 30) 2 else 0, i + pad, s, style(if (i == 0) accent else paper, panel, i == 0));
+    }
+}
+
+pub fn draw(self: *Viewer, c: Canvas, frame: ui.app.Frame) void {
+    self.tabs = @splat(.{});
+    c.clear(style(paper, ink, false));
+    if (c.w == 0 or c.h == 0) return;
+    const top: usize = if (c.h >= 8) 2 else 1;
+    const bottom: usize = if (c.h >= 7) 2 else if (c.h >= 3) 1 else 0;
+    const next = ui.Rect{ .x = c.ox, .y = c.oy + top, .w = c.w, .h = c.h - top - bottom };
+    if (!std.meta.eql(self.canvas, next)) self.drag = null;
+    self.canvas = next;
+    if (top == 2 or c.h == 1) self.title(c);
+    if (c.h > 1) self.toolbar(c.view(.{ .y = top - 1, .w = c.w, .h = 1 }));
+    if (next.h > 0) {
+        const picture = c.view(.{ .y = top, .w = c.w, .h = next.h });
+        self.preview(picture, frame) catch {
+            _ = picture.text(0, 0, "Preview unavailable", style(crimson, ink, true));
+        };
+    }
+    if (bottom == 2) self.status(c.view(.{ .y = c.h - 2, .w = c.w, .h = 1 }), frame.mode == .mono);
+    if (bottom >= 1) self.hints(c.view(.{ .y = c.h - 1, .w = c.w, .h = 1 }));
+    if (self.help) shortcuts(c);
+}
+
+const testing = std.testing;
+test "screen, pointer, jump, zoom, tabs, help and resize" {
+    const a = [_]u8{0} ** (40 * 40 * 3);
+    var b = a;
+    b[0] = 240;
+    var view = try init(testing.allocator, .{ .before = try ui.image.Image.init(40, 40, &a), .after = try ui.image.Image.init(40, 40, &b) }, .wipe, 0);
+    defer view.deinit();
+    var screen = try ui.testing.init(testing.allocator, &view, 80, 24, .{});
+    defer screen.deinit();
+    _ = screen.step(0);
+    try screen.expectContains("1 px changed");
+    _ = screen.press(.right);
+    try testing.expect(view.position > 0.5);
+    screen.click(12, 1);
+    try testing.expectEqual(Mode.difference, view.mode);
+    screen.feed("]");
+    try testing.expectEqual(4, view.view.zoom);
+    try testing.expectEqual(Point{ .x = 0, .y = 0 }, view.cursor);
+    screen.feed("0w");
+    _ = screen.step(17);
+    screen.click(59, 10);
+    try testing.expect(view.position > 0.7);
+    screen.feed("?");
+    _ = screen.step(17);
+    try screen.expectContains("Compare images");
+    _ = screen.press(.escape);
+    try testing.expect(!screen.finished() and !view.help);
+    for ([_]usize{ 1, 2, 3, 4, 5, 6, 7, 8, 10, 32, 40, 60, 80, 128 }) |w| {
+        try screen.resize(w, @min(12, w));
+        _ = screen.step(17);
+        try testing.expect(!screen.finished());
+    }
+    screen.feed("q");
+    try testing.expect(screen.finished());
+}

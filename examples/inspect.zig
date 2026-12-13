@@ -1,0 +1,214 @@
+//! Compare screenshots in the terminal, in CI, or as an exported difference mask.
+const std = @import("std");
+const ui = @import("tidal");
+const Viewer = @import("inspect_view.zig");
+const map = @import("inspect_map.zig");
+const eq = std.mem.eql;
+const Allocator = std.mem.Allocator;
+
+const help =
+    \\usage: inspect [options] [--] [BEFORE.png AFTER.png]
+    \\
+    \\Compare two RGB images on a white matte, or open the sample trail map.
+    \\Use left/right to slide the divider, d for changes, ? for keys and q to quit.
+    \\
+    \\  --check                 Write JSON and exit 1 on differences, 2 on error
+    \\  --diff-png              Write a full-size difference mask to redirected stdout
+    \\  --threshold N           Allow channel differences up to N (0..255, default 0)
+    \\  --mode MODE             Start in wipe, difference, before or after
+    \\  --images=auto|cells|kitty
+    \\                          Select terminal image transport (default auto)
+    \\  --mono                  Use monochrome text only
+    \\  --snapshot | --svg      Export one portable terminal frame
+    \\  --width N --height N    Grid size for exports (default 96 by 24)
+    \\  --help                  Show this help
+    \\
+    \\Without a terminal, the default output is JSON with status 0 on success.
+    \\Pixels missing from either image always count as changes.
+    \\PNG limits per input: 16 MiB, 8192 per axis, 8388608 pixels, 8-bit, static.
+    \\
+;
+
+const Config = struct {
+    paths: [2][]const u8 = .{ "", "" },
+    sample: bool = true,
+    images: ui.panes.Protocol = .auto,
+    mono: bool = false,
+    output: enum { auto, check, diff_png, snapshot, svg, help } = .auto,
+    mode: ui.compare.Mode = .wipe,
+    threshold: u8 = 0,
+    w: usize = 96,
+    h: usize = 24,
+
+    fn parse(args: []const [:0]u8) !Config {
+        var result = Config{};
+        var paths: usize = 0;
+        var end = false;
+        var sized = false;
+        var i: usize = 0;
+        while (i < args.len) : (i += 1) {
+            const arg = args[i];
+            if (end or !std.mem.startsWith(u8, arg, "-")) {
+                if (paths == 2) return error.Usage;
+                result.paths[paths] = arg;
+                paths += 1;
+            } else if (eq(u8, arg, "--")) {
+                end = true;
+            } else if (eq(u8, arg, "--help") or eq(u8, arg, "-h")) {
+                return .{ .output = .help };
+            } else if (eq(u8, arg, "--mono")) {
+                result.mono = true;
+            } else if (std.mem.startsWith(u8, arg, "--images=")) {
+                result.images = std.meta.stringToEnum(ui.panes.Protocol, arg[9..]) orelse return error.Usage;
+            } else if (eq(u8, arg, "--threshold") or eq(u8, arg, "--mode") or eq(u8, arg, "--width") or eq(u8, arg, "--height")) {
+                i += 1;
+                if (i == args.len) return error.Usage;
+                const value = args[i];
+                if (eq(u8, arg, "--mode")) {
+                    result.mode = std.meta.stringToEnum(ui.compare.Mode, value) orelse return error.Usage;
+                    continue;
+                }
+                if (value.len == 0 or std.mem.indexOfNone(u8, value, "0123456789") != null) return error.Usage;
+                const n = std.fmt.parseInt(usize, value, 10) catch return error.Usage;
+                if (eq(u8, arg, "--threshold")) {
+                    result.threshold = std.math.cast(u8, n) orelse return error.Usage;
+                } else {
+                    if (n == 0 or n > ui.Grid.max_axis) return error.Usage;
+                    if (eq(u8, arg, "--width")) result.w = n else result.h = n;
+                    sized = true;
+                }
+            } else if (result.output == .auto) {
+                if (eq(u8, arg, "--check")) result.output = .check else if (eq(u8, arg, "--diff-png")) result.output = .diff_png else if (eq(u8, arg, "--snapshot")) result.output = .snapshot else if (eq(u8, arg, "--svg")) result.output = .svg else return error.Usage;
+            } else return error.Usage;
+        }
+        if (paths == 1 or result.w > ui.Grid.max_cells / result.h) return error.Usage;
+        if (sized and result.output != .snapshot and result.output != .svg) return error.Usage;
+        result.sample = paths == 0;
+        return result;
+    }
+};
+
+fn read(a: Allocator, path: []const u8) !ui.png.Bitmap {
+    const bytes = try std.fs.cwd().readFileAlloc(a, path, 16 * 1024 * 1024);
+    defer a.free(bytes);
+    return ui.png.decodeExact(a, bytes, 0xffffff);
+}
+
+fn blank(a: Allocator) !ui.png.Bitmap {
+    return .{ .width = map.width, .height = map.height, .rgb = try a.alloc(u8, map.width * map.height * 3) };
+}
+
+fn report(writer: anytype, pair: ui.compare.Pair, threshold: u8) !bool {
+    const stats = pair.measure(threshold);
+    try std.json.stringify(.{
+        .before = .{ .width = pair.before.w, .height = pair.before.h },
+        .after = .{ .width = pair.after.w, .height = pair.after.h },
+        .threshold = threshold,
+        .pixels = stats.pixels,
+        .changed = stats.changed,
+        .unpaired = stats.unpaired,
+        .max_delta = stats.max_delta,
+        .bounds = stats.bounds,
+    }, .{}, writer);
+    try writer.writeByte('\n');
+    return stats.changed != 0;
+}
+
+fn mask(writer: anytype, pair: ui.compare.Pair, threshold: u8) !void {
+    const size = pair.size();
+    var encoder = try ui.png.Encoder.init(writer, size.w, size.h);
+    var buffer: [8192 * 3]u8 = undefined;
+    const row = buffer[0 .. size.w * 3];
+    for (0..size.h) |y| {
+        try pair.differenceRow(y, threshold, .{}, row);
+        try encoder.writeRow(writer, row);
+    }
+    try encoder.finish(writer);
+}
+
+fn run(a: Allocator, config: Config) !u8 {
+    const stdout = std.io.getStdOut();
+    if (config.output == .help) {
+        try stdout.writeAll(help);
+        return 0;
+    }
+    if (config.output == .diff_png and stdout.isTty()) return error.RedirectPng;
+    var before = if (config.sample) try blank(a) else try read(a, config.paths[0]);
+    defer before.deinit(a);
+    var after = if (config.sample) try blank(a) else try read(a, config.paths[1]);
+    defer after.deinit(a);
+    const options = ui.app.Options{
+        .mode = if (config.mono) .mono else null,
+        .terminal = .{ .mouse = true, .focus = true, .standalone = true, .quit_during_output = true },
+        .max_redraw_fps = 60,
+    };
+    const interactive = config.output == .auto and stdout.isTty() and std.io.getStdIn().isTty();
+    const portable = config.output == .snapshot or config.output == .svg or
+        (interactive and !try ui.panes.enabled(config.images, options.terminal, options.mode orelse ui.app.Capabilities.detect().mode));
+    if (config.sample) {
+        map.draw(
+            try ui.raster.Surface.init(map.width, map.height, before.rgb),
+            try ui.raster.Surface.init(map.width, map.height, after.rgb),
+            !portable,
+        );
+    }
+    const pair = ui.compare.Pair{ .before = before.image(), .after = after.image() };
+    var out = std.io.bufferedWriter(stdout.writer());
+    const writer = out.writer();
+    if (config.output == .check or (config.output == .auto and !interactive)) {
+        const changed = try report(writer, pair, config.threshold);
+        try out.flush();
+        return @intFromBool(changed and config.output == .check);
+    }
+    if (config.output == .diff_png) {
+        try mask(writer, pair, config.threshold);
+        try out.flush();
+        return 0;
+    }
+    var view = try Viewer.init(a, pair, config.mode, config.threshold);
+    defer view.deinit();
+    view.map_legend = config.sample and portable;
+    if (!config.sample) view.names = .{ std.fs.path.basename(config.paths[0]), std.fs.path.basename(config.paths[1]) };
+    if (config.output == .auto) {
+        try ui.panes.run(a, &view, .{ .protocol = config.images, .app = options });
+    } else {
+        var screen = try ui.testing.init(a, &view, config.w, config.h, options);
+        defer screen.deinit();
+        _ = screen.step(0);
+        if (config.output == .svg) {
+            try screen.writeSvg(writer);
+            try out.flush();
+        } else {
+            const text = try screen.text(a);
+            defer a.free(text);
+            try ui.terminal.writeUtf8(stdout, text);
+        }
+    }
+    return 0;
+}
+
+fn start() !u8 {
+    const a = std.heap.page_allocator;
+    const args = try std.process.argsAlloc(a);
+    defer std.process.argsFree(a, args);
+    return run(a, try Config.parse(args[1..]));
+}
+
+pub fn main() u8 {
+    return start() catch |err| {
+        const message = switch (@as(anyerror, err)) {
+            error.Usage => "expected two PNG paths or the sample, see --help",
+            error.RedirectPng => "redirect --diff-png to a file",
+            error.FileTooBig, error.StreamTooLong => "PNG file exceeds 16 MiB",
+            error.ImageTooLarge => "full-resolution input exceeds 8192 per axis or 8388608 pixels",
+            error.InvalidPng => "invalid PNG data",
+            error.UnsupportedPng, error.AnimatedPng => "expected a static non-interlaced 8-bit PNG",
+            else => @errorName(err),
+        };
+        std.debug.print("inspect: {s}\n", .{message});
+        return 2;
+    };
+}
+test {
+    _ = Viewer;
+}

@@ -102,6 +102,7 @@ pub fn build(b: *std.Build) void {
         .{ "stream", "examples/stream.zig", true, "Follow streaming input with bounded background work" },
         .{ "demo", "examples/demo.zig", true, "Try animation and text input" },
         .{ "studio", "examples/studio.zig", true, "Adjust a live animated landscape" },
+        .{ "inspect", "examples/inspect.zig", true, "Compare PNG screenshots, zoom into changes and export a difference mask" },
         .{ "hybrid", "examples/hybrid.zig", true, "Switch between cell and pixel rendering" },
         .{ "film", "examples/studio_film.zig", false, "Export landscape frames" },
         .{ "bench", "bench/main.zig", false, "Measure cell renderer performance" },

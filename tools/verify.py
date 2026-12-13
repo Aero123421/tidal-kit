@@ -10,7 +10,7 @@ import sys
 from tempfile import TemporaryDirectory
 
 BASE = Path(__file__).resolve().parents[1]
-APPS = ("demo", "studio", "hybrid", "gallery", "editor", "logs", "projects", "commands",
+APPS = ("demo", "studio", "hybrid", "inspect", "gallery", "editor", "logs", "projects", "commands",
         "jobs", "worker", "stream", "choose", "changes", "compose", "tidal-review")
 POSIX_TARGETS = ("linux-x64", "linux-arm64", "macos-arm64")
 

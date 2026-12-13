@@ -1,0 +1,231 @@
+"""Public inspector CLI and POSIX terminal checks. Run after zig build apps."""
+import argparse
+import json
+import os
+from pathlib import Path
+import select
+import struct
+import subprocess
+import sys
+import tempfile
+import unittest
+from xml.etree import ElementTree
+import zlib
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from integration import ROOT, TIMEOUT, TerminalTest
+
+NAME = "inspect.exe" if os.name == "nt" else "inspect"
+binary = ROOT / "zig-out/bin" / NAME
+PNG = b"\x89PNG\r\n\x1a\n"
+BLACK, WHITE = bytes(3), b"\xff" * 3
+BACKGROUND, DIM, CHANGED, ADDED, REMOVED = map(
+    bytes.fromhex, ("121923", "526174", "ffd54a", "48e4c2", "ff607a"))
+
+
+def png(w, h, pixels, rgba=False):
+    def chunk(name, data):
+        return struct.pack(">I", len(data)) + name + data + struct.pack(">I", zlib.crc32(name + data))
+
+    header = struct.pack(">IIBBBBB", w, h, 8, 6 if rgba else 2, 0, 0, 0)
+    stride = w * (4 if rgba else 3)
+    rows = b"".join(b"\0" + pixels[i:i + stride] for i in range(0, len(pixels), stride))
+    return PNG + chunk(b"IHDR", header) + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b"")
+
+
+class Inspect(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory(prefix="Inspect test ")
+        self.addCleanup(folder.cleanup)
+        self.cwd = Path(folder.name)
+        self.a, self.b = self.cwd / "a.png", self.cwd / "b.png"
+        self.a.write_bytes(png(1, 1, BLACK))
+        self.b.write_bytes(png(1, 1, WHITE))
+
+    def cli(self, *args, status=0):
+        result = subprocess.run([binary, *args], cwd=self.cwd, input=b"", capture_output=True,
+                                timeout=TIMEOUT, env=dict(os.environ, NO_COLOR=""))
+        self.assertEqual(result.returncode, status, (args, result.stderr[:200]))
+        if status == 2:
+            self.assertEqual(result.stdout, b"")
+            self.assertTrue(result.stderr.startswith(b"inspect: "), result.stderr)
+            self.assertNotIn(b"\x1b", result.stderr)
+            return result.stderr
+        self.assertEqual(result.stderr, b"")
+        return result.stdout
+
+    def mask(self, w, h, *args):
+        """Verify every chunk and the complete single zlib stream, independent of Zig."""
+        data = self.cli("--diff-png", *args)
+        self.assertTrue(data.startswith(PNG))
+        offset, chunks = len(PNG), []
+        while offset < len(data):
+            size, name = struct.unpack_from(">I4s", data, offset)
+            start = offset + 8
+            end = start + size
+            payload = data[start:end]
+            self.assertEqual(struct.unpack_from(">I", data, end)[0], zlib.crc32(name + payload))
+            chunks.append((name, payload))
+            offset = end + 4
+        self.assertEqual(offset, len(data))
+        self.assertEqual(chunks[0], (b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)))
+        self.assertEqual(chunks[-1], (b"IEND", b""))
+        self.assertEqual({name for name, _ in chunks[1:-1]}, {b"IDAT"})
+        decoder = zlib.decompressobj()
+        rows = decoder.decompress(b"".join(data for _, data in chunks[1:-1]))
+        self.assertTrue(decoder.eof and not decoder.unused_data)
+        stride = 1 + w * 3
+        self.assertEqual(len(rows), stride * h)
+        self.assertEqual(rows[::stride], bytes(h))  # filter None
+        return b"".join(rows[i + 1:i + stride] for i in range(0, len(rows), stride))
+
+    def test_sample(self):
+        report = json.loads(self.cli())
+        self.assertEqual(report, json.loads(self.cli("--check", status=1)))
+        size = report["before"]
+        self.assertEqual(size, report["after"])
+        self.assertEqual(report["pixels"], size["width"] * size["height"])
+        self.assertGreater(report["changed"], 0)
+        mask = self.mask(size["width"], size["height"])
+        self.assertEqual(mask.count(CHANGED), report["changed"])
+        self.assertEqual(json.loads(self.cli("--check", "--threshold", "255"))["changed"], 0)
+
+    def test_single_pixel_and_white_matte(self):
+        self.a.write_bytes(png(3, 2, WHITE * 6))
+        self.b.write_bytes(png(3, 2, (BLACK + b"\0") * 5 + b"\xff\xf8\xfe\xff", rgba=True))
+        size = dict(width=3, height=2)
+        for threshold, changed in ((6, 1), (7, 0)):
+            args = ("--threshold", str(threshold), self.a, self.b)
+            bounds = dict(x=2, y=1, w=1, h=1) if changed else None
+            self.assertEqual(json.loads(self.cli("--check", *args, status=changed)), dict(
+                before=size, after=size, pixels=6, unpaired=0, max_delta=7,
+                threshold=threshold, changed=changed, bounds=bounds))
+            self.assertEqual(self.mask(3, 2, *args), DIM * 5 + (CHANGED if changed else DIM))
+        self.assertEqual(json.loads(self.cli("--check", self.a, self.a))["max_delta"], 0)
+
+    def test_max_width_is_not_downsampled(self):
+        # The final pixel is in a second IDAT block, beyond the first 65535 bytes.
+        self.a.write_bytes(png(8192, 3, BLACK * (8192 * 3)))
+        self.b.write_bytes(png(8192, 3, BLACK * (8192 * 3 - 1) + b"\x00\x00\x01"))
+        stats = json.loads(self.cli("--check", self.a, self.b, status=1))
+        self.assertEqual(stats["changed"], 1)
+        self.assertEqual(stats["bounds"], dict(x=8191, y=2, w=1, h=1))
+        self.assertEqual(self.mask(8192, 3, self.a, self.b), BACKGROUND * (8192 * 3 - 1) + CHANGED)
+
+    def test_unpaired_and_empty_corner(self):
+        self.a.write_bytes(png(2, 1, BLACK * 2))
+        self.b.write_bytes(png(1, 2, WHITE + BLACK))
+        for threshold, changed in ((254, 3), (255, 2)):
+            args = ("--threshold", str(threshold), self.a, self.b)
+            self.assertEqual(json.loads(self.cli("--check", *args, status=1)), dict(
+                before=dict(width=2, height=1), after=dict(width=1, height=2),
+                threshold=threshold, pixels=3, changed=changed, unpaired=2,
+                max_delta=255, bounds=dict(x=0, y=0, w=2, h=2)))
+            first = CHANGED if changed == 3 else BACKGROUND
+            self.assertEqual(self.mask(2, 2, *args), first + REMOVED + ADDED + BACKGROUND)
+
+    def test_usage_and_dash_paths(self):
+        self.assertIn(b"--diff-png", self.cli("--help"))
+        for flags in ("--unknown", "one.png", "a b c", "--mode bad", "--images=bad",
+                      "--threshold", "--threshold -1", "--threshold 256", "--threshold 1.0",
+                      "--snapshot --svg", "--check --diff-png", "--width 20", "--svg --width 0",
+                      "--snapshot --height 8193", "--snapshot --width 8192 --height 129"):
+            with self.subTest(flags=flags):
+                self.assertIn(b"--help", self.cli(*flags.split(), status=2))
+        self.a.rename(self.cwd / "-a.png")
+        self.assertEqual(self.mask(1, 1, "--", "-a.png", self.b), CHANGED)
+
+    def test_input_errors_do_not_emit_png_or_modify_sources(self):
+        original = self.a.read_bytes()
+        self.cli("--check", "missing.png", self.a, status=2)
+        for malformed, message in ((b"", b"invalid PNG"), (b"not a png", b"invalid PNG"),
+                                   (original[:-3], b"invalid PNG"), (original[:-1] + b"x", b"invalid PNG"),
+                                   (png(8193, 1, BLACK), b"8192"), (png(4096, 2049, BLACK), b"8388608")):
+            self.b.write_bytes(malformed)
+            error = self.cli("--diff-png", self.a, self.b, status=2)
+            self.assertIn(message, error)
+            self.assertEqual(self.b.read_bytes(), malformed)
+        with self.b.open("wb") as file:
+            file.truncate(16 * 1024 * 1024 + 1)
+        self.assertIn(b"16 MiB", self.cli("--diff-png", self.b, self.a, status=2))
+        self.assertEqual(self.a.read_bytes(), original)
+        self.assertCountEqual(self.cwd.iterdir(), [self.a, self.b])
+
+    def test_portable_exports(self):
+        for width, height in ((1, 1), (12, 3), (48, 7), (96, 10)):
+            text = self.cli("--snapshot", "--mono", "--width", str(width), "--height",
+                            str(height), "--mode", "difference", self.a, self.b).decode()
+            self.assertNotIn("\x1b", text)
+            rows = text.split("\n")
+            self.assertEqual([len(line) for line in rows], [width] * height)
+            if height >= 3:
+                self.assertIn("q quit", rows[-1])
+            if width == 96:
+                self.assertIn("1 px changed", rows[0])
+                self.assertIn("Diff 255", rows[-2])
+        views = {self.cli("--snapshot", "--mono", "--mode", mode, self.a, self.b)
+                 for mode in ("before", "after", "wipe", "difference")}
+        self.assertEqual(len(views), 4)
+        special = self.a.rename(self.cwd / "a&b.png")
+        svg = self.cli("--svg", "--images=kitty", "--width", "96", "--height", "9", special, self.b)
+        self.assertNotIn(b"\x1b", svg)
+        root = ElementTree.fromstring(svg)
+        self.assertEqual(root.tag, "{http://www.w3.org/2000/svg}svg")
+        self.assertEqual(root.get("viewBox"), "0 0 960 180")
+        self.assertIn("a&b.png", "".join(root.itertext()))
+
+
+@unittest.skipUnless(sys.platform in ("linux", "darwin"), "requires POSIX PTY")
+class Viewer(TerminalTest):
+    def test_reject_binary_terminal(self):
+        import termios
+        result = subprocess.run([binary, "--diff-png"], stdin=self.slave, stdout=self.slave,
+                                stderr=subprocess.PIPE, timeout=TIMEOUT)
+        self.assertEqual(result.returncode, 2)
+        self.assertIn(b"redirect", result.stderr)
+        self.assertFalse(select.select([self.master], [], [], 0)[0])
+        self.assertEqual(termios.tcgetattr(self.slave), self.before)
+
+    def test_navigation(self):
+        self.color = True
+        self.resize(100, 20)
+        rgb = bytearray(80 * 20 * 3)
+        (self.cwd / "a.png").write_bytes(png(80, 20, rgb))
+        rgb[(3 * 80 + 7) * 3] = 255
+        rgb[(18 * 80 + 76) * 3 + 2] = 255
+        (self.cwd / "b.png").write_bytes(png(80, 20, rgb))
+        # A local Kitty hint behind a multiplexer must fall back to cells.
+        env = dict(os.environ, TERM="xterm-kitty", TMUX="1", NO_COLOR="", COLORTERM="truecolor")
+        self.proc = subprocess.Popen([binary, "a.png", "b.png"], cwd=self.cwd, env=env,
+                                     stdin=self.slave, stdout=self.slave, stderr=self.slave)
+        self.addCleanup(self.reap)
+        self.expect("2 px changed")
+        self.expect("Wipe 50%")
+        self.command(b"\x1b[C", "Wipe 51%")
+        self.command(b"\x1b[<0;20;8M\x1b[<32;70;8M\x1b[<0;70;8m", "Wipe 70%")
+        self.command(b"\x1b[<64;50;8M", "Threshold 0   2x")
+        self.command(b"0]", "Threshold 0   4x")
+        self.expect("7, 3")
+        self.expect("#FF0000")
+        self.command(b"]", "76, 18")
+        self.expect("#0000FF")
+        self.command(b"[", "7, 3")
+        self.command(b"?", "Compare images")
+        self.command(b"\x1b[<0;15;5M", "Threshold 0   4x")
+        self.command(b"+", "Threshold 0   8x")
+        self.expect("\x1b[0m")  # Drain the old footer before waiting for the compact one.
+        self.resize(12, 3)
+        self.expect("q quit")
+        self.resize(100, 20)
+        self.expect("2 px changed")
+        self.expect("Threshold 0   8x")
+        self.finish()
+        self.assertNotIn(b"\x1b_G", self.output)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--prefix", type=Path, default=ROOT / "zig-out")
+    options, rest = parser.parse_known_args()
+    binary = options.prefix.resolve() / "bin" / NAME
+    unittest.main(argv=[sys.argv[0], *rest])
