@@ -2,6 +2,10 @@
 //! Pixel encoders are explicit and must be sent to a terminal that supports them.
 const std = @import("std");
 const core = @import("core.zig");
+pub const Viewport = @import("viewport.zig");
+test {
+    _ = Viewport;
+}
 pub const Fit = enum { contain, stretch, cover };
 pub const Mode = enum { quadrants, half, mono };
 

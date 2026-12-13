@@ -113,3 +113,8 @@ pub const records = @import("records.zig");
 test {
     _ = records;
 }
+
+pub const compare = @import("compare.zig");
+test {
+    _ = compare;
+}
