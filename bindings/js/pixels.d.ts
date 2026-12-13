@@ -1,9 +1,26 @@
-import type { RGBPlacement, Tidal } from "./index.js";
+import type { RGBPlacement, Tidal, TraceExtent } from "./index.js";
 
 /** Colors are 0xRRGGBB, opacity is a fraction from 0 to 1. */
 export interface Paint { color?: number; opacity?: number }
 export interface RoundPaint extends Paint { radius?: number }
 export interface StrokePaint extends Paint { thickness?: number }
+export interface PixelTraceOptions extends StrokePaint {
+  /** Finite min <= max. Equal bounds center the trace. */
+  extent: TraceExtent;
+  /** Integer origin (default 0, 0) and size (default surface dimensions). */
+  x?: number;
+  y?: number;
+  width?: number;
+  height?: number;
+  /** Terminal plot width for matching Braille hits, or 0 for standalone drawing. */
+  columns?: number;
+}
+/** Geometry only. Keep the creating PixelSurface open for point queries. */
+export declare class PixelTrace {
+  private constructor();
+  /** Absolute pixel center before clipping. Missing or out-of-range samples return null. */
+  point(index: number, value: number): ImagePoint | null;
+}
 export type PathCommand =
   | readonly ["move" | "line", x: number, y: number]
   | readonly ["quadratic", cx: number, cy: number, x: number, y: number]
@@ -116,6 +133,9 @@ export declare class PixelSurface {
   circle(cx: number, cy: number, radius: number, style?: Paint): this;
   glow(cx: number, cy: number, radius: number, style?: Paint): this;
   line(x0: number, y0: number, x1: number, y1: number, style?: StrokePaint): this;
+  /** Stroke up to 1,048,576 float32 samples over existing pixels. Nonfinite
+   * samples leave gaps. Thickness in (0, 16], default 1.75. Color defaults to 0x69e1e5. */
+  trace(values: Float32Array | readonly number[], options: PixelTraceOptions): PixelTrace;
   /** Compile 1..1024 commands, starting each contour with "move".
    * Tolerance in path units defaults to 0.2 (0.001..4096). */
   path(commands: readonly PathCommand[], options?: { tolerance?: number }): VectorPath;

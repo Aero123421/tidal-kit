@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { Tidal } from "./index.js";
-import { ImageViewport, KittyPresenter, PixelSurface, Transform, VectorPath } from "./pixels.js";
+import { ImageViewport, KittyPresenter, PixelSurface, PixelTrace, Transform, VectorPath } from "./pixels.js";
 
 async function surface(t, w = 96, h = 48) {
   const ui = await PixelSurface.create(w, h);
@@ -532,4 +532,113 @@ test("host callbacks may grow a sibling layer while rendering cells or capturing
   assert.throws(() => source.drawTo({
     width: 2, height: 2, fill() { source.resize(1, 1); },
   }), /resized/);
+});
+
+test("pixel traces stroke clipped signals without erasing the background or bridging gaps", async t => {
+  const s = await surface(t, 11, 7);
+  const extent = { min: 0, max: 1 };
+  const values = Float32Array.of(7, 1, NaN, Infinity, -Infinity, 0, 7);
+  const bg = 0x102030;
+  s.clear(bg);
+  const plot = s.trace(values.subarray(1, 6), { extent, x: 2, y: 1, width: 7, height: 5 });
+  assert.ok(plot instanceof PixelTrace);
+  assert.deepEqual(plot.point(0, 1), { x: 2.5, y: 1.5 });
+  assert.deepEqual(plot.point(4, 0), { x: 8.5, y: 5.5 });
+  assert.equal(plot.point(5, 0), null);
+  assert.equal(plot.point(1, NaN), null);
+  assert.equal(plot.point(2, 2), null);
+  assert.equal(s.colorAt(2, 1), 0x69e1e5);
+  assert.equal(s.colorAt(8, 5), 0x69e1e5);
+  for (const [x, y] of [[2, 0], [9, 5], [5, 3]]) assert.equal(s.colorAt(x, y), bg);
+  values.fill(0);
+  const before = s.rgb();
+  assert.equal(s.trace([], { extent }).point(0, 0), null);
+  s.trace([1, 0], { extent, opacity: 0 });
+  assert.deepEqual(s.rgb(), before);
+  s.clear().clip(3, 0, 5, 7, p => p.clip(0, 2, 11, 3, q => {
+    const clipped = q.trace([-1, 2], { extent, color: 0xffffff, opacity: 0.5, thickness: 1 });
+    assert.deepEqual(clipped.point(0, 0), { x: 0.5, y: 6.5 });
+  }));
+  assert.equal(s.colorAt(5, 3), 0x808080);
+  for (let y = 0; y < 7; y++) for (let x = 0; x < 11; x++)
+    if (x < 3 || x > 7 || y < 2 || y > 4) assert.equal(s.colorAt(x, y), 0);
+  assert.deepEqual(plot.point(4, 0), { x: 8.5, y: 5.5 });
+  const flat = s.trace([8], { extent: { min: 8, max: 8 } });
+  assert.deepEqual(flat.point(0, 8), { x: 5.5, y: 3.5 });
+});
+
+test("pixel points agree with Braille hits at sparse and dense odd and even cell pitches", async t => {
+  const s = await surface(t);
+  const ui = await Tidal.create(18, 4);
+  t.after(() => ui.destroy());
+  for (const pitch of [5, 8]) for (const count of [1, 9, 10, 16, 45, 72, 99, 531]) {
+    const data = new Float32Array(count).fill(0.25);
+    const cells = ui.trace(data, { x: 2, width: 9, extent: { min: -1, max: 1 } });
+    const pixels = s.trace(data, { x: 3, width: pitch * 9, columns: cells.area.width, extent: cells.extent });
+    for (let i = 0; i < count; i++) {
+      const x = Math.floor(pixels.point(i, data[i]).x) - 3;
+      const dot = (cells.area.x + Math.floor(x / pitch)) * 2 + Number(x % pitch >= Math.floor(pitch / 2));
+      const hit = cells.dotAt(dot, 0);
+      assert.ok(hit.first <= i && i < hit.end);
+    }
+  }
+});
+
+test("invalid pixel traces are atomic, including getters that reenter or destroy the surface", async t => {
+  const s = await surface(t);
+  const extent = { min: 0, max: 1 };
+  const plot = s.trace([1, 0], { extent });
+  const before = s.rgb();
+  for (const options of [
+    { x: -1 }, { y: 0.5 }, { width: 0 }, { height: 8193 }, { x: 8191, width: 2 },
+    { columns: -1 }, { columns: 8193 }, { color: 0x1000000 }, { opacity: -1 },
+    { thickness: 0 }, { thickness: 16.1 }, { thickness: 1e-55 }, { extent: null },
+    { extent: { min: 2, max: 0 } }, { extent: { min: -Infinity, max: 0 } }, { extent: { min: 1, max: 1e90 } },
+  ]) assert.throws(() => s.trace([0, 1], { extent, ...options }), RangeError);
+  for (const values of [new Float32Array(1048577), new Uint8Array(2), [1e90], [0, "1"]])
+    assert.throws(() => s.trace(values, { extent }));
+  assert.throws(() => s.trace([1, 0]), RangeError);
+  assert.throws(() => plot.point(-1, 1), RangeError);
+  assert.throws(() => plot.point(0, null), TypeError);
+  assert.deepEqual(s.rgb(), before);
+  const values = [0, 1];
+  Object.defineProperty(values, "1", { get() {
+    s.trace(new Float32Array(403000), { extent, opacity: 0 });
+    return plot.point(0, 1).x;
+  } });
+  s.trace(values, { extent, color: 0xff0000, thickness: 2 });
+  assert.equal(s.colorAt(95, 24), 0xff0000);
+  assert.throws(() => s.trace([0], { extent: { get min() { s.destroy(); return 0; }, max: 1 } }), /closed/);
+  assert.throws(() => plot.point(0, 1), /closed/);
+  assert.throws(() => s.trace([], { extent }), /closed/);
+});
+
+test("trace staging aligns the largest input and point queries reacquire memory after growth", async t => {
+  const instantiate = WebAssembly.instantiate;
+  let legacy = false;
+  t.mock.method(WebAssembly, "instantiate", async (...args) => {
+    const { exports: api } = await instantiate(...args);
+    const grow = fn => (...args) => {
+      const result = fn(...args);
+      api.memory.grow(1);
+      return result;
+    };
+    return { exports: { ...api,
+      tidal_pixels_input: grow((ctx, n) => api.tidal_pixels_input(ctx, n + 1) + 1),
+      tidal_pixels_trace: grow(api.tidal_pixels_trace),
+      tidal_pixels_trace_point: legacy ? undefined : grow(api.tidal_pixels_trace_point),
+    } };
+  });
+  const s = await surface(t, 1, 80);
+  const values = new Float32Array(1048576).fill(NaN);
+  values.set([79, NaN, 64, 9, NaN, 0], values.length - 6);
+  const extent = { min: 0, max: 79 };
+  const plot = s.trace(values, { extent, color: 0xffffff, thickness: 1 });
+  assert.deepEqual(plot.point(values.length - 1, 0), { x: 0.5, y: 79.5 });
+  for (let y = 0; y < 80; y++)
+    assert.equal(s.colorAt(0, y), y === 0 || y === 79 || (y >= 15 && y <= 70) ? 0xffffff : 0);
+  legacy = true;
+  const old = await surface(t);
+  assert.throws(() => old.trace([1], { extent }), /matching pixel.wasm/);
+  assert.equal(old.colorAt(0, 0), 0);
 });

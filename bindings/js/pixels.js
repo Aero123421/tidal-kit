@@ -154,7 +154,7 @@ export class VectorPath {
 // owned JS bytes between calls. Wasm scratch also holds two output doubles.
 const viewOps = ["init", "resize", "reset", "move_to", "drag", "zoom_at", "scale", "project", "unproject", "pixel_at"];
 const targetAxis = n => integer(n, "viewport dimension", 1, 65535);
-let prepareViewport, readViewport;
+let prepareGeometry, readViewport;
 export class ImageViewport {
   #surface;
   #bytes = new Uint8Array(40);
@@ -175,11 +175,11 @@ export class ImageViewport {
   get centerY() { return this.#state.getFloat64(24, true); }
   get zoom() { return this.#state.getFloat64(32, true); }
   get scale() {
-    const { api, ptr } = prepareViewport(this.#surface, this.#bytes);
+    const { api, ptr } = prepareGeometry(this.#surface, this.#bytes);
     return api.tidal_pixels_view_scale(ptr);
   }
   #update(op, ...args) {
-    const { api, ptr } = prepareViewport(this.#surface, this.#bytes);
+    const { api, ptr } = prepareGeometry(this.#surface, this.#bytes);
     if (!api["tidal_pixels_view_" + op](ptr, ...args)) throw new RangeError("Invalid viewport geometry");
     this.#bytes.set(new Uint8Array(api.memory.buffer, ptr, 40));
     return this;
@@ -193,7 +193,7 @@ export class ImageViewport {
   #point(op, x, y) {
     pos(x);
     pos(y);
-    const { api, ptr } = prepareViewport(this.#surface, this.#bytes);
+    const { api, ptr } = prepareGeometry(this.#surface, this.#bytes);
     const status = api["tidal_pixels_view_" + op](ptr, x, y, ptr + 40);
     if (status === 0 && op === "pixel_at") return null;
     if (status !== 1) throw new RangeError("Invalid viewport point");
@@ -207,6 +207,43 @@ export class ImageViewport {
   pixelAt(x, y) { return this.#point("pixel_at", x, y); }
 }
 
+// Snapshot only the 32-byte tidal_pixels_plot. Use the same scratch as
+// ImageViewport for a query, and reacquire memory after the Wasm call.
+export class PixelTrace {
+  #surface;
+  #bytes;
+  constructor(key, surface, bytes) {
+    if (key !== token) throw new TypeError("Use surface.trace(values, options)");
+    this.#surface = surface;
+    this.#bytes = bytes;
+  }
+  point(index, value) {
+    integer(index, "index", 0, 0xffffffff);
+    if (typeof value !== "number") throw new TypeError("Expected a numeric sample");
+    const { api, ptr } = prepareGeometry(this.#surface, this.#bytes);
+    if (!api.tidal_pixels_trace_point(ptr, index, value, ptr + 32)) return null;
+    const out = new DataView(api.memory.buffer, ptr + 32, 8);
+    return { x: out.getFloat32(0, true), y: out.getFloat32(4, true) };
+  }
+}
+
+const pixelLittleEndian = new Uint8Array(Uint32Array.of(1).buffer)[0] === 1;
+function pixelSamples(values) {
+  const typed = values instanceof Float32Array && ArrayBuffer.isView(values);
+  if (!typed && !Array.isArray(values)) throw new TypeError("Expected number[] or Float32Array");
+  const count = integer(values.length, "samples", 0, 1048576);
+  if (typed) return new Float32Array(values.buffer, values.byteOffset, count);
+  // Array getters can trigger a nested draw. Resolve them before staging.
+  const samples = new Float32Array(count);
+  for (let i = 0; i < count; i++) {
+    const value = values[i];
+    if (typeof value !== "number") throw new TypeError("Expected numeric samples");
+    samples[i] = value;
+    if (Number.isFinite(value) && !Number.isFinite(samples[i])) throw new RangeError("Sample exceeds float32");
+  }
+  return samples;
+}
+
 export class PixelSurface {
   #api;
   #ptr;
@@ -218,7 +255,7 @@ export class PixelSurface {
 
   // Private to this module. Only read these bytes during synchronous capture.
   static {
-    prepareViewport = (surface, bytes) => {
+    prepareGeometry = (surface, bytes) => {
       const input = surface.#input(56);
       input.set(bytes);
       return { api: surface.#api, ptr: input.byteOffset };
@@ -331,6 +368,43 @@ export class PixelSurface {
   line(x0, y0, x1, y1, { thickness = 1, color = 0xffffff, opacity = 1 } = {}) {
     return this.#draw("tidal_pixels_line", pos(x0), pos(y0), pos(x1), pos(y1),
       length(thickness), rgb(color), alpha(opacity));
+  }
+  trace(values, { extent, x = 0, y = 0, width = this.#width, height = this.#height,
+    columns = 0, color = 0x69e1e5, thickness = 1.75, opacity = 1 } = {}) {
+    this.#open();
+    if (!this.#api.tidal_pixels_trace || !this.#api.tidal_pixels_trace_point)
+      throw new Error("Trace requires a matching pixel.wasm");
+    integer(x, "x", 0, 8191);
+    integer(y, "y", 0, 8191);
+    integer(width, "width", 1, 8192 - x);
+    integer(height, "height", 1, 8192 - y);
+    integer(columns, "columns", 0, 8192);
+    rgb(color);
+    const amount = alpha(opacity);
+    if (!Math.fround(real(thickness, "thickness", 0, 16)))
+      throw new RangeError("Trace thickness must be positive");
+    const { min, max } = extent ?? {};
+    if (!Number.isFinite(min) || !Number.isFinite(max) || min > max ||
+        !Number.isFinite(Math.fround(min)) || !Number.isFinite(Math.fround(max)))
+      throw new RangeError("Expected finite float32 trace bounds with min <= max");
+    const samples = pixelSamples(values);
+    const count = integer(samples.length, "samples", 0, 1048576);
+    const bytes = new Uint8Array(32), plot = new DataView(bytes.buffer);
+    [x, y, width, height, columns, count].forEach((n, i) => plot.setUint32(i * 4, n, true));
+    plot.setFloat32(24, min, true);
+    plot.setFloat32(28, max, true);
+    // Reuse staging for growing signals. The ABI requires aligned floats.
+    const capacity = count ? 2 ** Math.ceil(Math.log2(count)) : 0;
+    const input = this.#input(35 + 4 * capacity);
+    const ptr = Math.ceil(input.byteOffset / 4) * 4;
+    input.set(bytes, ptr - input.byteOffset);
+    if (pixelLittleEndian) new Float32Array(input.buffer, ptr + 32, count).set(samples);
+    else {
+      const data = new DataView(input.buffer, ptr + 32, 4 * count);
+      for (let i = 0; i < count; i++) data.setFloat32(4 * i, samples[i], true);
+    }
+    this.#draw("tidal_pixels_trace", ptr, ptr + 32, thickness, color, amount);
+    return new PixelTrace(token, this, bytes);
   }
   path(commands, { tolerance = 0.2 } = {}) {
     this.#open();
