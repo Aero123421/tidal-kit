@@ -3,6 +3,7 @@
 const std = @import("std");
 const builtin = @import("builtin");
 const gfx = @import("raster.zig");
+const Signal = @import("trace.zig").Raster;
 const Image = @import("image.zig").Image;
 const ImageView = @import("viewport_ffi.zig").View;
 const font = @import("typeface.zig");
@@ -215,6 +216,43 @@ export fn tidal_pixels_line(handle: ?*Context, x0: f32, y0: f32, x1: f32, y1: f3
     ctx.view.line(x0, y0, x1, y1, thickness, rgb, @intCast(alpha));
     return 1;
 }
+const Plot = extern struct {
+    x: u32,
+    y: u32,
+    w: u32,
+    h: u32,
+    columns: u32,
+    count: u32,
+    min: f32,
+    max: f32,
+
+    fn decode(raw: ?*align(1) const Plot) ?Signal {
+        const p = (raw orelse return null).*;
+        if (p.count > 1 << 20) return null;
+        return Signal.init(.{ .x = p.x, .y = p.y, .w = p.w, .h = p.h }, p.count, .{ .min = p.min, .max = p.max }, p.columns) catch null;
+    }
+};
+
+export fn tidal_pixels_trace(handle: ?*Context, raw: ?*align(1) const Plot, samples: ?[*]align(1) const f32, thickness: f32, rgb: u32, alpha: u32) u32 {
+    const ctx = handle orelse return 0;
+    const plot = Plot.decode(raw) orelse return 0;
+    if (!ink(rgb, alpha)) return 0;
+    const values: []const f32 = if (plot.count == 0) &.{} else values: {
+        const ptr = samples orelse return 0;
+        if (!std.mem.isAligned(@intFromPtr(ptr), @alignOf(f32))) return 0;
+        break :values @alignCast(ptr[0..plot.count]);
+    };
+    plot.draw(ctx.view, values, .{ .color = rgb, .alpha = @intCast(alpha), .thickness = thickness }) catch return 0;
+    return 1;
+}
+
+export fn tidal_pixels_trace_point(raw: ?*align(1) const Plot, index: u32, value: f32, out: ?*align(1) [2]f32) u32 {
+    const plot = Plot.decode(raw) orelse return 0;
+    const p = plot.point(index, value) orelse return 0;
+    (out orelse return 0).* = .{ p.x, p.y };
+    return 1;
+}
+
 export fn tidal_pixels_draw_view(handle: ?*Context, source: ?*const Context, raw_view: ?*align(1) const ImageView, x: i32, y: i32, sampling: u32, alpha: u32) u32 {
     const ctx = handle orelse return 0;
     const src = source orelse return 0;
@@ -639,4 +677,41 @@ test "view ABI rejects invalid surfaces and geometry before drawing" {
     try expect(tidal_pixels_resize(source, 3, 2) == 1);
     try expect(tidal_pixels_draw_view(dest, source, &v, 0, 0, 0, 255) == 0);
     try expect(std.mem.allEqual(u8, dest.surface.bytes, 0x55));
+}
+
+test "trace ABI clips strokes, rejects invalid buffers and leaves misses untouched" {
+    const ctx = tidal_pixels_create(13, 5) orelse return error.OutOfMemory;
+    defer tidal_pixels_destroy(ctx);
+    const data = tidal_pixels_data(ctx).?[0 .. 13 * 5 * 3];
+    var p = Plot{ .x = 1, .y = 1, .w = 11, .h = 3, .columns = 0, .count = 3, .min = 0, .max = 1 };
+    const v = [_]f32{ 1, 0.5, 0 };
+    var out = [_]f32{ 50, 77 };
+    try expect(tidal_pixels_trace_point(&p, 3, 0, &out) == 0);
+    try expect(tidal_pixels_trace_point(&p, 1, 2, &out) == 0);
+    try expect(tidal_pixels_trace_point(&p, 1, std.math.nan(f32), &out) == 0);
+    try expect(tidal_pixels_trace_point(&p, 1, 0.5, null) == 0);
+    try expect(out[0] == 50 and out[1] == 77);
+    try expect(tidal_pixels_trace(null, &p, &v, 1, 0xffffff, 255) == 0);
+    try expect(tidal_pixels_trace(ctx, null, &v, 1, 0xffffff, 255) == 0);
+    try expect(tidal_pixels_trace(ctx, &p, null, 1, 0xffffff, 255) == 0);
+    var misaligned: [13]u8 align(4) = @splat(0);
+    try expect(tidal_pixels_trace(ctx, &p, @ptrCast(&misaligned[1]), 1, 0xffffff, 255) == 0);
+    try expect(tidal_pixels_trace(ctx, &p, &v, 1, 0xffffff, 256) == 0);
+    try expect(tidal_pixels_trace(ctx, &p, &v, 17, 0xffffff, 255) == 0);
+    p.count = (1 << 20) + 1;
+    try expect(tidal_pixels_trace(ctx, &p, &v, 1, 0xffffff, 255) == 0);
+    p.count = 0;
+    try expect(tidal_pixels_trace(ctx, &p, null, 1, 0xffffff, 255) == 1);
+    try expect(std.mem.allEqual(u8, data, 0));
+    p.count = 3;
+    try expect(tidal_pixels_push_clip(ctx, 6, 2, 1, 1) == 1);
+    try expect(tidal_pixels_trace(ctx, &p, &v, 2, 0xaaffcc, 255) == 1);
+    try expect(tidal_pixels_trace_point(&p, 1, v[1], &out) == 1);
+    try expect(out[0] == 6.5 and out[1] == 2.5);
+    for (0..5) |y| {
+        for (0..13) |x| {
+            const actual = tidal_pixels_color_at(ctx, @intCast(x), @intCast(y));
+            try expect(actual == if (x == 6 and y == 2) @as(u32, 0xaaffcc) else 0);
+        }
+    }
 }

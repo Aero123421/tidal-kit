@@ -91,6 +91,25 @@ uint32_t tidal_pixels_glow(tidal_pixels_ctx *ctx, float cx, float cy, float radi
 uint32_t tidal_pixels_line(tidal_pixels_ctx *ctx, float x0, float y0, float x1, float y1,
                            float thickness, uint32_t rgb, uint32_t alpha);
 
+/* Stroke a regularly sampled signal over the existing pixels. Integer pixel
+ * coordinates. Nonempty area within [0,8192) on each axis. Use columns=0
+ * for a standalone chart, or the terminal plot width (1..8192) to align
+ * with tidal_trace_hit. Count 0..1048576. Finite min <= max, with equal
+ * bounds centered. Nonfinite samples lift the pen. Segments blend separately.
+ * Thickness in (0,16]. Samples are count aligned native floats, borrowed
+ * for this call and nullable only at zero count. Errors leave pixels intact. */
+typedef struct tidal_pixels_plot {
+    uint32_t x, y, w, h, columns, count;
+    float min, max;
+} tidal_pixels_plot;
+uint32_t tidal_pixels_trace(tidal_pixels_ctx *ctx, const tidal_pixels_plot *plot,
+                            const float *values, float thickness, uint32_t rgb, uint32_t alpha);
+/* Map a sample index and value to an absolute pixel center before the canvas
+ * clip. Returns 1 and writes (x,y), or 0 for a miss or invalid input without
+ * changing the destination. No surface handle required. */
+uint32_t tidal_pixels_trace_point(const tidal_pixels_plot *plot, uint32_t index,
+                                  float value, float out[2]);
+
 /* Optional since 2.0.0. Compile one or more contours and reuse them across
  * surfaces. A path owns its points independently of both inputs and surfaces.
  * Commands begin with MOVE. CLOSE joins the current contour to its first

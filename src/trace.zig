@@ -3,21 +3,28 @@
 //! A Plot retains geometry only, never the source slice or a frame pointer.
 const std = @import("std");
 const core = @import("core.zig");
+const bins = @import("trace_bins.zig");
+const Word = bins.Word;
 const Pixels = @import("graphics.zig").Pixels;
 const Rect = core.Rect;
 pub const Range = @import("charts.zig").Range;
 pub const Point = @import("layout.zig").Point;
 pub const Brush = @import("trace_brush.zig");
 
+pub const Raster = @import("trace_raster.zig");
+test {
+    _ = Raster;
+}
+
 pub const Extent = struct {
     min: f32,
     max: f32,
 
-    fn valid(e: Extent) bool {
+    pub fn valid(e: Extent) bool {
         return std.math.isFinite(e.min) and std.math.isFinite(e.max) and e.min <= e.max;
     }
 
-    fn fit(values: []const f32) ?Extent {
+    pub fn fit(values: []const f32) ?Extent {
         var e = Extent{ .min = std.math.inf(f32), .max = -std.math.inf(f32) };
         for (values) |v| {
             if (!std.math.isFinite(v)) continue;
@@ -27,7 +34,7 @@ pub const Extent = struct {
         return if (e.valid()) e else null;
     }
 
-    fn contains(e: Extent, v: f32) bool {
+    pub fn contains(e: Extent, v: f32) bool {
         return v >= e.min and v <= e.max;
     }
 };
@@ -58,18 +65,15 @@ pub const Plot = struct {
     // A cut at dot 2x is exactly the cut at column x. The inverse bucket
     // calculation also has to work for a virtual count of maxInt(usize).
     fn cut(p: Plot, x: usize, width: usize) usize {
-        return x * (p.count / width) + (x * (p.count % width) + width / 2) / width;
+        return bins.cut(p.count, x, width);
     }
 
     fn bucket(p: Plot, i: usize, width: usize) usize {
-        return @intCast((@as(u128, i + 1) * width - 1 - width / 2) / p.count);
+        return bins.bucket(p.count, i, width);
     }
 
     fn dotX(p: Plot, i: usize) usize {
-        const width = 2 * p.area.w;
-        if (p.count == 1) return p.area.w - 1;
-        if (p.count > p.area.w) return p.bucket(i, width);
-        return (i * (width - 1) + (p.count - 1) / 2) / (p.count - 1);
+        return bins.dot(p.count, i, p.area.w);
     }
 
     // Sparse cells belong to the sample nearest their midpoint. Solve
@@ -80,6 +84,13 @@ pub const Plot = struct {
         if (i == p.count) return p.area.w;
         const n = p.count - 1;
         return ((2 * i - 1) * (2 * p.area.w - 1) + 3 * n - 1) / (4 * n);
+    }
+
+    /// Fit a pixel overlay to this trace. Position the image over the same
+    /// cells using stretch. The returned projection borrows no samples.
+    pub fn raster(p: Plot, area: Rect) ?Raster {
+        if (p.area.w == 0 or p.area.h == 0) return null;
+        return Raster.init(area, p.count, p.extent orelse return null, p.area.w) catch null;
     }
 
     /// Source samples in this column, including missing measurements.
@@ -173,39 +184,6 @@ fn join(px: Pixels, p: Plot, a: Vertex, b: Vertex, color: core.Color) void {
     px.line(x0, @intCast(p.dotY(va)), x1, @intCast(p.dotY(vb)), color);
 }
 
-// Missing samples can split a single dot column into thousands of disjoint
-// runs. Union vertical spans in constant time each. Only the two boundary
-// words need masks; record the farthest full-word end after the first.
-const Word = struct {
-    bits: u64 = 0,
-    until: usize = 0,
-
-    fn add(words: []Word, top: usize, bottom: usize) void {
-        const a = top / 64;
-        const b = bottom / 64;
-        const all: u64 = std.math.maxInt(u64);
-        const start = all << @intCast(top % 64);
-        const end = all >> @intCast(63 - bottom % 64);
-        if (a == b) {
-            words[a].bits |= start & end;
-        } else {
-            words[a].bits |= start;
-            words[b].bits |= end;
-            words[a].until = @max(words[a].until, b);
-        }
-    }
-
-    fn paint(words: []Word, px: Pixels, x: usize, color: core.Color) void {
-        var until: usize = 0;
-        for (words, 0..) |word, i| {
-            var mask = if (i < until) std.math.maxInt(u64) else word.bits;
-            until = @max(until, word.until);
-            while (mask != 0) : (mask &= mask - 1)
-                px.plot(@intCast(x), @intCast(i * 64 + @ctz(mask)), color);
-        }
-    }
-};
-
 fn render(c: core.Canvas, p: Plot, values: []const f32, fg: core.Color) void {
     const px = Pixels.braille(c);
     const e = p.extent.?;
@@ -221,24 +199,21 @@ fn render(c: core.Canvas, p: Plot, values: []const f32, fg: core.Color) void {
         var i = start;
         start = end;
         while (i < end) {
-            const v = values[i];
-            i += 1;
-            if (!std.math.isFinite(v)) {
+            const run = bins.take(values[0..end], &i) orelse {
                 prev = null;
                 continue;
-            }
-            if (prev) |a| join(px, p, a, .{ .x = x, .v = v }, fg);
-            var lo = v;
-            var hi = v;
-            while (i < end and std.math.isFinite(values[i])) : (i += 1) {
-                lo = @min(lo, values[i]);
-                hi = @max(hi, values[i]);
-            }
-            prev = .{ .x = x, .v = values[i - 1] };
-            if (hi >= e.min and lo <= e.max)
-                Word.add(words, p.dotY(@min(e.max, hi)), p.dotY(@max(e.min, lo)));
+            };
+            if (prev) |a| join(px, p, a, .{ .x = x, .v = run.first }, fg);
+            prev = .{ .x = x, .v = run.last };
+            if (run.high >= e.min and run.low <= e.max)
+                Word.add(words, p.dotY(@min(e.max, run.high)), p.dotY(@max(e.min, run.low)));
         }
-        Word.paint(words, px, x, fg);
+        var until: usize = 0;
+        for (words, 0..) |word, j| {
+            var mask = word.read(j, &until);
+            while (mask != 0) : (mask &= mask - 1)
+                px.plot(@intCast(x), @intCast(j * 64 + @ctz(mask)), fg);
+        }
     }
 }
 

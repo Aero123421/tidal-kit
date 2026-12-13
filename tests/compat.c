@@ -385,6 +385,8 @@ API(tidal_pixels_glass, U, Pixels, F, F, F, F, F, U, U, U);
 API(tidal_pixels_circle, U, Pixels, F, F, F, U, U);
 API(tidal_pixels_glow, U, Pixels, F, F, F, U, U);
 API(tidal_pixels_line, U, Pixels, F, F, F, F, F, U, U);
+API(tidal_pixels_trace, U, Pixels, const tidal_pixels_plot *, const F *, F, U, U);
+API(tidal_pixels_trace_point, U, const tidal_pixels_plot *, U, F, F *);
 
 /* Foreign clients write these records directly, including in Wasm memory.
  * Check each field as well as the stride so reordered floats cannot pass. */
@@ -398,6 +400,15 @@ VALUE(TIDAL_NON_ZERO, 1);
 #define MEMBER(record, name, type, offset) \
     VALUE(offsetof(record, name), offset); \
     _Static_assert(_Generic(&((record *)0)->name, type *: 1, default: 0), #record "." #name)
+VALUE(sizeof(tidal_pixels_plot), 32);
+MEMBER(tidal_pixels_plot, x, U, 0);
+MEMBER(tidal_pixels_plot, y, U, 4);
+MEMBER(tidal_pixels_plot, w, U, 8);
+MEMBER(tidal_pixels_plot, h, U, 12);
+MEMBER(tidal_pixels_plot, columns, U, 16);
+MEMBER(tidal_pixels_plot, count, U, 20);
+MEMBER(tidal_pixels_plot, min, F, 24);
+MEMBER(tidal_pixels_plot, max, F, 28);
 VALUE(sizeof(tidal_path_command), 28);
 VALUE(_Alignof(tidal_path_command), 4);
 MEMBER(tidal_path_command, kind, U, 0);
