@@ -35,6 +35,7 @@ mod pixel_ffi;
 mod pixels;
 mod split;
 mod testing;
+mod trace;
 #[cfg(feature = "pixels")]
 mod viewport;
 mod virtual_list;
@@ -78,6 +79,7 @@ use std::{
     slice,
 };
 pub use testing::TestScreen;
+pub use trace::{Brush, BrushResult, TraceOptions, TracePlot};
 #[cfg(feature = "pixels")]
 pub use viewport::{ImageViewport, Sampling};
 pub use virtual_list::VirtualList;
@@ -123,6 +125,7 @@ pub enum Error {
     InvalidGrid,
     GridBatchFull,
     InvalidBars,
+    InvalidTrace,
     TextArea,
     #[cfg(feature = "pixels")]
     Pixels(PixelError),
@@ -156,6 +159,7 @@ impl fmt::Display for Error {
             Self::InvalidFilter => {
                 "filter requires at most 1,048,576 labels, 64 MiB of data and a 512-byte query"
             }
+            Self::InvalidTrace => "invalid trace size, extent, style, sample range or brush input",
             Self::InvalidBars => "use up to 131,072 bars and select an existing index",
             Self::InvalidPopup => {
                 "popup dimensions, gap and rectangle endpoints must be at most 8192"

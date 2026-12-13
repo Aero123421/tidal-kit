@@ -1,8 +1,8 @@
 //! Private declarations for the subset of include/tidal.h used by this crate.
 //! Use the matching library from this release (ABI 1 including snapshot).
 use super::{
-    Bar, DocumentHit, DocumentPosition, DocumentRange, DocumentRow, DocumentSpan, FocusRegion,
-    GridSpan, Plot, PopupOptions, Rect, Split, Theme,
+    Bar, Brush, DocumentHit, DocumentPosition, DocumentRange, DocumentRow, DocumentSpan,
+    FocusRegion, GridSpan, Plot, PopupOptions, Rect, Split, Theme, TracePlot,
 };
 use std::ffi::c_void;
 
@@ -33,6 +33,21 @@ pub struct BarOptions {
     pub selected: u32,
     pub logarithmic: u32,
     pub monochrome: u32,
+}
+
+#[repr(C)]
+pub struct TraceOptions {
+    pub fg: u32,
+    pub bg: u32,
+    pub attrs: u32,
+    pub selected_fg: u32,
+    pub selected_bg: u32,
+    pub selected_attrs: u32,
+    pub first: u32,
+    pub end: u32,
+    pub has_extent: u32,
+    pub min: f32,
+    pub max: f32,
 }
 
 #[repr(C)]
@@ -205,6 +220,38 @@ extern "C" {
     ) -> u32;
     pub fn tidal_plot_at(plot: *const Plot, x: u32, y: u32, out: *mut BarRange) -> u32;
     pub fn tidal_plot_band(plot: *const Plot, index: u32, out: *mut Rect) -> u32;
+    pub fn tidal_trace_draw(
+        ctx: Context,
+        area: *const Rect,
+        values: *const f32,
+        count: u32,
+        options: *const TraceOptions,
+        brush: *mut Brush,
+        out: *mut TracePlot,
+    ) -> u32;
+    pub fn tidal_trace_hit(
+        plot: *const TracePlot,
+        x: u32,
+        y: u32,
+        dots: u32,
+        out: *mut [u32; 2],
+    ) -> u32;
+    pub fn tidal_trace_band(plot: *const TracePlot, first: u32, end: u32, out: *mut Rect) -> u32;
+    pub fn tidal_trace_dot(
+        plot: *const TracePlot,
+        index: u32,
+        value: f32,
+        out: *mut [u32; 2],
+    ) -> u32;
+    pub fn tidal_trace_value(plot: *const TracePlot, y: u32, dots: u32, out: *mut f32) -> u32;
+    pub fn tidal_brush_sync(brush: *mut Brush, area: *const Rect, count: u32) -> u32;
+    pub fn tidal_brush_set(brush: *mut Brush, first: u32, end: u32) -> u32;
+    pub fn tidal_brush_cancel(brush: *mut Brush) -> u32;
+    pub fn tidal_brush_event(
+        brush: *mut Brush,
+        words: *const [u32; 6],
+        pixel: *const [u32; 4],
+    ) -> u32;
     pub fn tidal_layout_split(
         ctx: Context,
         area: *const Rect,
