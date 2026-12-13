@@ -1,0 +1,56 @@
+"""Compare pointer mapping and slider interaction across SDKs. Use --prefix zig-out [--static]."""
+from pathlib import Path
+import sys
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(ROOT / "tests"), str(ROOT / "bindings/python")]
+from control_clients import compare
+from tidal import KeyEvent, MouseEvent, MousePixel, PaneMap, Slider, Tidal
+
+FRAMES = ("page", "pixel press", "same-cell drag", "rollback", "bottom", "release above")
+RECORDS = ["pane"] + [f"{step} {field}" for step in FRAMES for field in ("state", "snapshot", "ANSI")]
+
+
+def python_client(library):
+    with Tidal(12, 7, library=library) as ui:
+        pane = PaneMap((3, 1, 8, 4), 128, 32, library=library)
+        press = MouseEvent("left", "press", 5, 2, pixel=MousePixel(44, 34, 8, 16))
+        hit = pane.pointer(press)
+        assert hit == (41, 9.25) and pane.project(*hit) == (5.5625, 2.15625)
+        assert pane.unproject(11, 2, mode="inside") is None
+        x, y = pane.unproject(11, 0, mode="clamp")
+        assert 127 <= x < 128 and y == 0
+        yield ",".join(f"{v:g}" for v in (*hit, *pane.project(*hit), int(x), int(y))).encode()
+
+        # The first key works before layout. The clipped tracks then hit-test
+        # the same bounds as the visible rails, with rows increasing upwards.
+        h = Slider(100, 25, 15, library=library)
+        v = Slider(100, 25, library=library)
+        steps = (
+            (h, KeyEvent("right", shift=True), (2, 40, 0)),
+            (h, press, (1, 28, 1)),
+            (h, MouseEvent("left", "move", 5, 2, pixel=MousePixel(47, 34, 8, 16)), (1, 32, 1)),
+            (h, KeyEvent("escape"), (3, 40, 0)),
+            (v, MouseEvent("left", "press", 1, 6), (1, 0, 1)),
+            (v, MouseEvent("left", "release", 1, 0), (2, 100, 0)),
+        )
+        for slider, event, expected in steps:
+            effect = slider.handle(event)
+            h.draw(ui, 3, 2, 11, 1, focused=slider is h)
+            v.draw(ui, 1, 1, 1, 8, axis="rows", focused=slider is v)
+            state = (effect.value, slider.value, int(slider.dragging))
+            assert state == expected, (event, state)
+            yield ",".join(map(str, state)).encode()
+            snapshot = ui.snapshot()
+            if slider.value == 100:
+                rows = snapshot.splitlines()
+                assert rows[1].strip() == "●" and rows[2] == " ┃ ━━━●─────" and rows[6].strip() == "┃"
+            yield snapshot.encode()
+            ansi = ui.render()
+            assert ansi.startswith(b"\x1b[")
+            yield ansi
+
+
+if __name__ == "__main__":
+    compare(ROOT / "tests/interaction_parity", python_client, RECORDS, cpp=True)
+    print("PASS Zig, C, C++, Rust, Go, Python, JS and compiled TS: matching pane coordinates, slider steps and ANSI")

@@ -1,0 +1,47 @@
+const std = @import("std");
+const t = @import("tidal");
+
+fn mouse(kind: t.input.MouseKind, x: u16, y: u16, pixel_x: ?u16) t.input.Event {
+    return .{ .mouse = .{
+        .kind = kind,
+        .button = .left,
+        .x = x,
+        .y = y,
+        .pixel = if (pixel_x) |px| .{ .x = px, .y = 34, .cell_w = 8, .cell_h = 16 } else null,
+    } };
+}
+
+pub fn main() !void {
+    const out = std.io.getStdOut().writer();
+    const pane = try t.image.PaneMap.init(.{ .x = 3, .y = 1, .w = 8, .h = 4 }, .{ .w = 128, .h = 32 });
+    const press = mouse(.press, 5, 2, 44);
+    const hit = pane.pointer(press.mouse, .inside).?;
+    const cell = pane.project(hit);
+    if (pane.unproject(.{ .x = 11, .y = 2 }, .inside) != null) return error.BadHit;
+    const edge = pane.unproject(.{ .x = 11, .y = 0 }, .clamp).?;
+    try out.print("{d},{d},{d},{d},{d},{d}\x00", .{ hit.x, hit.y, cell.x, cell.y, @floor(edge.x), @floor(edge.y) });
+
+    var ui = try t.Renderer.init(std.heap.page_allocator, 12, 7);
+    defer ui.deinit();
+    var h = try t.Slider.init(100, 25, 15);
+    var v = try t.Slider.init(100, 25, 0);
+    const steps = [_]t.input.Event{
+        .{ .key = .{ .code = .right, .mods = .{ .shift = true } } },
+        press,
+        mouse(.move, 5, 2, 47),
+        .{ .key = .{ .code = .escape } },
+        mouse(.press, 1, 6, null),
+        mouse(.release, 1, 0, null),
+    };
+    for (steps, 0..) |event, i| {
+        const active = if (i < 4) &h else &v;
+        const effect = active.handle(event);
+        _ = h.draw(ui.canvas().view(.{ .x = 3, .y = 2, .w = 11, .h = 1 }), .horizontal, active == &h, .{});
+        _ = v.draw(ui.canvas().view(.{ .x = 1, .y = 1, .w = 1, .h = 8 }), .vertical, active == &v, .{});
+        try out.print("{d},{d},{d}\x00", .{ @intFromEnum(effect), active.value, @intFromBool(active.dragging()) });
+        try t.snapshot.write(&ui.grid, out);
+        try out.writeByte(0);
+        _ = try ui.present(out);
+        try out.writeByte(0);
+    }
+}

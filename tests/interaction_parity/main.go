@@ -1,0 +1,61 @@
+package main
+
+import (
+	"fmt"
+
+	ui "github.com/Aero123421/tidal-kit/bindings/go/v2"
+)
+
+func must[T any](value T, err error) T {
+	if err != nil {
+		panic(err)
+	}
+	return value
+}
+
+func main() {
+	mouse := func(action ui.MouseAction, x, y int) ui.Event {
+		return ui.Event{Kind: ui.Mouse, Button: ui.MouseLeft, Action: action, X: x, Y: y}
+	}
+	pixel := func(x int) ui.MousePixels {
+		return ui.MousePixels{X: x, Y: 34, CellWidth: 8, CellHeight: 16}
+	}
+	press := mouse(ui.Press, 5, 2)
+	pane := ui.PaneMap{Area: ui.Rect{X: 3, Y: 1, Width: 8, Height: 4}, Width: 128, Height: 32}
+	x, y, hit := pane.Pointer(press, pixel(44))
+	cx, cy, projected := pane.Project(x, y)
+	ex, ey, clamped := pane.Unproject(11, 0, ui.MapClamp)
+	_, _, outside := pane.Unproject(11, 2, ui.MapInside)
+	if !hit || !projected || !clamped || outside {
+		panic("unexpected pane hit")
+	}
+	fmt.Printf("%g,%g,%g,%g,%d,%d\x00", x, y, cx, cy, int(ex), int(ey))
+
+	screen := must(ui.New(12, 7))
+	defer screen.Close()
+	h, v := must(ui.NewSlider(100, 25, 15)), must(ui.NewSlider(100, 25))
+	steps := []struct {
+		active *ui.Slider
+		event  ui.Event
+		pixels ui.MousePixels
+	}{
+		{&h, ui.Event{Kind: ui.Key, Code: ui.Right, Mods: ui.Shift}, ui.MousePixels{}},
+		{&h, press, pixel(44)},
+		{&h, mouse(ui.Move, 5, 2), pixel(47)},
+		{&h, ui.Event{Kind: ui.Key, Code: ui.Escape}, ui.MousePixels{}},
+		{&v, mouse(ui.Press, 1, 6), ui.MousePixels{}},
+		{&v, mouse(ui.Release, 1, 0), ui.MousePixels{}},
+	}
+	row, column := ui.Rect{X: 3, Y: 2, Width: 11, Height: 1}, ui.Rect{X: 1, Y: 1, Width: 1, Height: 8}
+	for _, step := range steps {
+		s := step.active
+		effect := must(s.Handle(step.event, step.pixels))
+		must(h.Draw(screen, row, ui.SplitColumns, s == &h, ui.DefaultTheme()))
+		must(v.Draw(screen, column, ui.SplitRows, s == &v, ui.DefaultTheme()))
+		drag := 0
+		if s.Dragging() {
+			drag = 1
+		}
+		fmt.Printf("%d,%d,%d\x00%s\x00%s\x00", effect, s.Value(), drag, must(screen.Snapshot()), must(screen.Render()))
+	}
+}
