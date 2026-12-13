@@ -18,6 +18,9 @@ pub const Options = struct {
     /// foreground protects the base background and reverse attribute.
     /// plain ignores all SGR, including attributes.
     colors: enum { all, foreground, plain } = .all,
+    /// Override the style at [start, end) before scrolling, even in plain
+    /// mode. Touching either column of a wide glyph highlights both.
+    highlight: ?Highlight = null,
 };
 
 /// Paint row zero, returning the visible columns written. A tab or the visible
@@ -33,52 +36,123 @@ pub fn width(bytes: []const u8, tab_stop: u8) usize {
     return walk(null, bytes, .{ .tab_stop = tab_stop, .colors = .plain });
 }
 
+/// Compile once for the entire log. Owns the folded pattern. Query.init
+/// accepts up to 512 UTF-8 bytes of literal text, without normalization.
+pub const Query = @import("casefold.zig").Pattern;
+/// Half-open display columns before horizontal scrolling.
+pub const Match = struct { start: usize, end: usize };
+pub const Highlight = struct { start: usize, end: usize, style: core.Style };
+
+const Search = struct {
+    query: *const Query,
+    matched: usize = 0,
+    next: usize = 0,
+    // KMP can keep part of a match after a mismatch. Remember each recent
+    // scalar's source column so a fallback never has to rescan the input.
+    starts: [Query.capacity]usize = undefined,
+
+    inline fn feed(self: *Search, cp: u21, start: usize) bool {
+        self.matched = self.query.advance(self.matched, cp);
+        if (self.matched == 0) return false;
+        self.starts[self.next] = start;
+        self.next = (self.next + 1) % Query.capacity;
+        return self.matched == self.query.len;
+    }
+
+    fn hit(self: *const Search, end: usize) Match {
+        return .{ .start = self.starts[(self.next + Query.capacity - self.matched) % Query.capacity], .end = end };
+    }
+};
+
+/// Find the first visible occurrence under Unicode 15 simple case folding.
+/// A match includes every cell of each touched glyph. Tabs are searchable
+/// as spaces. An empty query matches every line at [0, 0).
+pub fn find(bytes: []const u8, query: *const Query, tab_stop: u8) ?Match {
+    if (query.len == 0) return .{ .start = 0, .end = 0 };
+    var search = Search{ .query = query };
+    const options = Options{ .tab_stop = tab_stop, .colors = .plain };
+    var reader = Reader{ .rest = bytes, .style = options.style };
+    var buf: [uni.max_glyph_bytes]u8 = undefined;
+    var col: usize = 0;
+    // Bound lookahead on long ASCII lines, even for a match near the start.
+    while (reader.next(&buf, options, col, 256)) |run| {
+        switch (run.kind) {
+            .ascii => {
+                const first = query.pattern[0];
+                for (run.text, 0..) |cp, i| {
+                    if (search.matched == 0 and first != std.ascii.toLower(cp)) continue;
+                    if (search.feed(cp, col +| i)) return search.hit(col +| (i + 1));
+                }
+                col +|= run.size;
+            },
+            .spaces => {
+                for (0..run.size) |_| {
+                    if (search.feed(' ', col)) return search.hit(col +| 1);
+                    col +|= 1;
+                }
+            },
+            .glyph => {
+                const end = col +| run.size;
+                // Reader replaced malformed or unsafe scalars with U+FFFD.
+                var it = std.unicode.Utf8View.initUnchecked(run.text).iterator();
+                while (it.nextCodepoint()) |cp| if (search.feed(cp, col)) return search.hit(end);
+                col = end;
+            },
+        }
+    }
+    return null;
+}
+
 fn walk(canvas: ?core.Canvas, bytes: []const u8, options: Options) usize {
     var reader = Reader{ .rest = bytes, .style = options.style };
     const stop = if (canvas) |c| options.scroll +| c.w else std.math.maxInt(usize);
-    const tab = @max(1, options.tab_stop);
     var col: usize = 0;
     var buf: [uni.max_glyph_bytes]u8 = undefined;
-    while (col < stop and reader.rest.len != 0) {
-        const src = reader.rest;
-        if (src[0] == '\n') break;
-        const style = reader.style;
-        const left = @max(col, options.scroll);
-        const x = left - options.scroll;
-        if (src[0] == '\t') {
-            reader.rest = src[1..];
-            col = @min(stop, col +| (tab - col % tab));
-            if (canvas) |c| if (col > left) {
-                c.fill(.{ .x = x, .w = col - left, .h = 1 }, ' ', style);
-            };
-            continue;
+    while (col < stop) {
+        const run = reader.next(&buf, options, col, stop - col) orelse break;
+        const end = col +| run.size;
+        if (canvas) |c| {
+            const left = @max(col, options.scroll);
+            const right = @min(end, stop);
+            if (left < right) run.paint(c, options, col, left, right);
         }
-
-        // Batch plain ASCII, retaining the last byte if a continuation
-        // could follow it (including across a styling boundary).
-        const limit = @min(src.len, stop - col);
-        var n: usize = 0;
-        while (n < limit and src[n] >= 32 and src[n] < 127) n += 1;
-        if (n > 0 and n < src.len and (src[n] >= 128 or src[n] == 27)) n -= 1;
-        if (n != 0) {
-            if (canvas) |c| if (col + n > left) {
-                _ = c.text(x, 0, src[left - col .. n], style);
-            };
-            col += n;
-            reader.rest = src[n..];
-            continue;
-        }
-        if (reader.control(options)) continue;
-        const g = reader.glyph(&buf, options);
-        col = @min(stop, col +| g.size);
-        if (canvas) |c| if (col > left) {
-            if (col - left == g.size) {
-                _ = c.text(x, 0, g.text, style);
-            } else c.put(x, 0, ' ', style);
-        };
+        col = @min(stop, end);
     }
     return col -| options.scroll;
 }
+
+const Run = struct {
+    kind: enum { ascii, spaces, glyph },
+    text: []const u8 = "",
+    size: usize,
+    style: core.Style,
+
+    fn paint(run: Run, c: core.Canvas, opts: Options, col: usize, left: usize, right: usize) void {
+        if (opts.highlight) |h| {
+            if (h.start < h.end and h.start < col +| run.size and h.end > col) {
+                if (run.kind == .glyph) return run.span(c, opts.scroll, col, left, right, h.style);
+                const a = std.math.clamp(h.start, left, right);
+                const b = std.math.clamp(h.end, left, right);
+                run.span(c, opts.scroll, col, left, a, run.style);
+                run.span(c, opts.scroll, col, a, b, h.style);
+                return run.span(c, opts.scroll, col, b, right, run.style);
+            }
+        }
+        run.span(c, opts.scroll, col, left, right, run.style);
+    }
+
+    fn span(run: Run, c: core.Canvas, scroll: usize, col: usize, left: usize, right: usize, style: core.Style) void {
+        if (left == right) return;
+        const x = left - scroll;
+        switch (run.kind) {
+            .ascii => _ = c.text(x, 0, run.text[left - col .. right - col], style),
+            .spaces => c.fill(.{ .x = x, .w = right - left, .h = 1 }, ' ', style),
+            .glyph => if (right - left == run.size) {
+                _ = c.text(x, 0, run.text, style);
+            } else c.put(x, 0, ' ', style),
+        }
+    }
+};
 
 // Return the length of one well-formed scalar, or one byte for malformed input.
 fn step(s: []const u8) usize {
@@ -98,6 +172,42 @@ const Reader = struct {
     rest: []const u8,
     style: core.Style,
 
+    // One scanner for search, measurement and display. The returned text
+    // borrows the source or the caller's one-glyph scratch buffer.
+    fn next(self: *Reader, buf: *[uni.max_glyph_bytes]u8, options: Options, col: usize, limit: usize) ?Run {
+        while (self.rest.len != 0) {
+            const src = self.rest;
+            if (src[0] == '\n') return null;
+            if (src[0] == '\t') {
+                self.rest = src[1..];
+                const tab = @max(1, options.tab_stop);
+                return .{ .kind = .spaces, .size = tab - col % tab, .style = self.style };
+            }
+            // Retain the last ASCII byte if a continuation could follow
+            // it, including across a styling boundary.
+            const max = @min(src.len, limit);
+            var n: usize = 0;
+            // Look for a non-printable byte in chunks. Subtracting space
+            // wraps C0 bytes above the printable range.
+            const Chunk = @Vector(16, u8);
+            while (max - n >= 16) : (n += 16) {
+                const chunk: Chunk = src[n..][0..16].*;
+                if (@reduce(.Or, chunk -% @as(Chunk, @splat(32)) > @as(Chunk, @splat(94)))) break;
+            }
+            while (n < max and src[n] >= 32 and src[n] < 127) n += 1;
+            if (n > 0 and n < src.len and (src[n] >= 128 or src[n] == 27)) n -= 1;
+            if (n != 0) {
+                self.rest = src[n..];
+                return .{ .kind = .ascii, .text = src[0..n], .size = n, .style = self.style };
+            }
+            if (self.control(options)) continue;
+            const style = self.style;
+            const g = self.glyph(buf, options);
+            return .{ .kind = .glyph, .text = g.text, .size = g.size, .style = style };
+        }
+        return null;
+    }
+
     const Glyph = struct { text: []const u8, size: u2 };
 
     // Usually the source glyph is contiguous. At an escape, peek through
@@ -106,8 +216,9 @@ const Reader = struct {
         const src = self.rest;
         const g = uni.next(src).?;
         self.rest = src[g.len..];
+        if (g.cp == 0xfffd) return .{ .text = "�", .size = 1 };
         const first = Glyph{ .text = src[0..g.len], .size = g.width };
-        if (self.rest.len == 0 or g.cp == 0xfffd) return first;
+        if (self.rest.len == 0) return first;
         if (self.rest[0] == 27 or isC1(self.rest)) {
             // The caller saved this glyph's style. Advance past escapes
             // once, without copying, for the common ASCII-to-ASCII case.
@@ -443,5 +554,86 @@ test "style changes between scalars preserve full glyphs at every horizontal cli
                 try t.expect(expected.eql(clip.get(x, 0)));
             }
         }
+    }
+}
+
+test "visible matching ignores hidden payloads, folds scalars and reports full glyph cells" {
+    const src = "海\x1b]8;;hidden\x07K\x1b[1mſ\x1b]8;;\x1b\\ς\t" ++
+        "e\x1b[31m\u{301}👩‍\x1b[0m💻\xff\x1bPsecret\x1b\\\nnext";
+    try t.expectEqual(12, width(src, 4));
+    for ([_]struct { []const u8, usize, usize }{
+        .{ "", 0, 0 },
+        .{ "海k", 0, 3 },
+        .{ "ksΣ", 2, 5 },
+        .{ "Σ  ", 4, 7 },
+        .{ " E", 7, 9 },
+        .{ "\u{301}", 8, 9 },
+        .{ "\u{301}👩", 8, 11 },
+        .{ "💻", 9, 11 },
+        .{ "�", 11, 12 },
+    }) |item| {
+        const text, const start, const end = item;
+        const q = try Query.init(text);
+        try t.expectEqual(Match{ .start = start, .end = end }, find(src, &q, 4).?);
+    }
+    for ([_][]const u8{ "hidden", "secret", "31", "next", "é", "👩💻" }) |text| {
+        const q = try Query.init(text);
+        try t.expect(find(src, &q, 4) == null);
+    }
+    try t.expectError(error.InvalidUtf8, Query.init("\xff"));
+    try t.expectError(error.QueryTooLong, Query.init("x" ** 513));
+    try t.expectEqual(Match{ .start = 1, .end = 3 }, find("X\tY", &try Query.init(" y"), 0).?);
+}
+
+test "overlapping prefixes across escapes, run boundaries and history wrap" {
+    const q = try Query.init("a" ** 511 ++ "k");
+    const src = "海" ++ ("a" ** 258 ++ "\x1b[32mA") ** 64;
+    try t.expect(find(src, &q, 4) == null);
+    const end = 2 + 259 * 64 + 1;
+    try t.expectEqual(Match{ .start = end - 512, .end = end }, find(src ++ "K", &q, 4).?);
+    try t.expectEqual(Match{ .start = 5, .end = 12 }, find("海π海π海π海X", &try Query.init("Π海π海x"), 4).?);
+}
+
+test "overlay uses source cells through tabs, edge clipping and SGR resets" {
+    var grid = try core.Grid.init(t.allocator, 12, 1);
+    defer grid.deinit();
+    const c = grid.canvas();
+    const src = "a\tab\x1b[32mc界\x1b[0mde";
+    const mark = core.Style{ .fg = 0x112233, .bg = 0xaabbcc, .attrs = .{ .bold = true } };
+    const hit = find(src, &try Query.init(" abC界d"), 4).?;
+    try t.expectEqual(Match{ .start = 3, .end = 10 }, hit);
+    const options = Options{ .highlight = .{ .start = hit.start, .end = hit.end, .style = mark } };
+    try t.expectEqual(11, drawLine(c, src, options));
+    for (0..11) |i| try t.expectEqual(i >= 3 and i < 10, c.get(i, 0).style.eql(mark));
+    for (0..11) |offset| {
+        var opt = options;
+        opt.scroll = offset;
+        opt.colors = .plain;
+        const n = drawLine(c.view(.{ .w = 3, .h = 1 }), src, opt);
+        for (0..n) |i| try t.expectEqual(offset + i >= 3 and offset + i < 10, c.get(i, 0).style.eql(mark));
+    }
+    _ = drawLine(c, src, .{ .highlight = .{ .start = 8, .end = 9, .style = mark } });
+    try t.expect(c.get(7, 0).style.eql(mark) and c.get(8, 0).style.eql(mark));
+    try t.expectEqual(0x00cd00, c.get(6, 0).style.fg);
+    _ = drawLine(c, src, .{ .highlight = .{ .start = 8, .end = 8, .style = mark } });
+    try t.expectEqual(0x00cd00, c.get(7, 0).style.fg);
+}
+
+test "search agrees with rendered replacement cells in arbitrary input" {
+    var grid = try core.Grid.init(t.allocator, 512, 1);
+    defer grid.deinit();
+    const q = try Query.init("�");
+    var prng = std.Random.DefaultPrng.init(0x951aa);
+    const r = prng.random();
+    var bytes: [128]u8 = undefined;
+    for (0..2048) |_| {
+        r.bytes(&bytes);
+        // Exercise the printable run scanner at different alignments.
+        @memset(bytes[0..r.uintLessThan(usize, bytes.len)], 'X');
+        const n = drawLine(grid.canvas(), &bytes, .{});
+        const expected: ?Match = for (grid.cells[0..n], 0..) |cell, i| {
+            if (cell.cp == 0xfffd) break .{ .start = i, .end = i + 1 };
+        } else null;
+        try t.expectEqual(expected, find(&bytes, &q, 4));
     }
 }

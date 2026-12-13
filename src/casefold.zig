@@ -223,35 +223,57 @@ pub const Query = struct {
     }
 };
 
-/// For searching long source lines, pay a fixed 3 KiB of stack space for
-/// a Knuth-Morris-Pratt prefix table. Small labels can keep using Query.
-pub const LineQuery = struct {
-    /// Queries up to this many bytes have a linear worst-case search.
-    /// Larger queries are valid and use the short-label algorithm.
+/// Owned Knuth-Morris-Pratt pattern for repeated, streaming searches.
+/// Unicode 15.0 simple case folding, without normalization.
+pub const Pattern = struct {
+    /// Maximum UTF-8 bytes in the original query.
     pub const capacity = 512;
-    base: Query,
     pattern: [capacity]u21 = undefined,
     fallback: [capacity]u16 = undefined,
     len: usize = 0,
 
-    pub fn init(text: []const u8) LineQuery {
-        var q = LineQuery{ .base = Query.init(text) };
-        // Keep the small-query shortcuts and support arbitrary query lengths.
-        if (q.base.mode == .invalid or q.base.count < 4 or text.len > capacity) return q;
+    pub fn init(text: []const u8) error{ InvalidUtf8, QueryTooLong }!Pattern {
+        if (text.len > capacity) return error.QueryTooLong;
+        var q = Pattern{};
         var rest = text;
         while (rest.len != 0) : (q.len += 1) {
             const cp = read(&rest);
+            if (cp > 0x10ffff) return error.InvalidUtf8;
             q.pattern[q.len] = cp;
             q.fallback[q.len] = if (q.len == 0) 0 else @intCast(q.step(q.fallback[q.len - 1], cp));
         }
         return q;
     }
 
+    /// Feed a scalar with matched < len. Stop when the result equals len.
+    pub inline fn advance(q: *const Pattern, matched: usize, cp: u21) usize {
+        if (cp > 0x10ffff) return 0;
+        return q.step(matched, if (cp < 128) std.ascii.toLower(@intCast(cp)) else fold(cp));
+    }
+
     // On mismatch, reuse the longest suffix that is also a query prefix.
-    fn step(q: *const LineQuery, matched: usize, cp: u21) usize {
+    fn step(q: *const Pattern, matched: usize, cp: u21) usize {
         var i = matched;
         while (i > 0 and q.pattern[i] != cp) i = q.fallback[i - 1];
         return if (q.pattern[i] == cp) i + 1 else 0;
+    }
+};
+
+/// For searching long source lines, pay a fixed 3 KiB of stack space for
+/// a Knuth-Morris-Pratt prefix table. Small labels can keep using Query.
+pub const LineQuery = struct {
+    /// Queries up to this many bytes have a linear worst-case search.
+    /// Larger queries are valid and use the short-label algorithm.
+    pub const capacity = Pattern.capacity;
+    base: Query,
+    compiled: Pattern = .{},
+
+    pub fn init(text: []const u8) LineQuery {
+        var q = LineQuery{ .base = Query.init(text) };
+        // Keep the small-query shortcuts and support arbitrary query lengths.
+        if (q.base.mode == .invalid or q.base.count < 4 or text.len > capacity) return q;
+        q.compiled = Pattern.init(text) catch unreachable;
+        return q;
     }
 
     pub fn find(q: *const LineQuery, label: []const u8) ?Match {
@@ -259,13 +281,13 @@ pub const LineQuery = struct {
     }
 
     pub fn indexOf(q: *const LineQuery, label: []const u8) ?usize {
-        if (q.len == 0) return q.base.indexOf(label);
-        if (label.len < q.len) return null;
+        if (q.compiled.len == 0) return q.base.indexOf(label);
+        if (label.len < q.compiled.len) return null;
         var rest = label;
         var matched: usize = 0;
         while (rest.len != 0) {
-            matched = q.step(matched, read(&rest));
-            if (matched != q.len) continue;
+            matched = q.compiled.step(matched, read(&rest));
+            if (matched != q.compiled.len) continue;
             // Byte lengths can change on folding. Walk back only across the
             // matched scalars, which are guaranteed to be valid UTF-8.
             var byte = label.len - rest.len;
