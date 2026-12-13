@@ -4,6 +4,7 @@ const std = @import("std");
 const core = @import("core.zig");
 const motion = @import("edit_motion.zig");
 const uni = @import("unicode.zig");
+const flow = @import("text_flow.zig");
 const input = @import("input.zig");
 const Canvas = core.Canvas;
 const Style = core.Style;
@@ -195,7 +196,7 @@ pub const WrappedText = struct {
     text: Text,
     /// Word wrapping drops ASCII spaces at soft breaks. Glyph wrapping
     /// preserves every space, including indentation and trailing spaces.
-    wrap: enum { word, glyph } = .word,
+    wrap: flow.Wrap = .word,
 
     /// Count wrapped rows up to max_rows without laying out the remainder.
     pub fn height(self: WrappedText, width: usize, max_rows: usize) usize {
@@ -216,41 +217,15 @@ pub const WrappedText = struct {
         var skip = first;
         var count: usize = 0;
         while (tail.len != 0 and count < limit) {
-            var pos: usize = 0;
-            var cells: usize = 0;
-            var space: usize = 0;
-            var ellipsis = false;
-            while (pos < tail.len and tail[pos] != '\n' and tail[pos] != '\r') {
-                if (self.wrap == .word and tail[pos] == ' ') space = pos;
-                if (cells == width) break;
-                const g = uni.next(tail[pos..]).?;
-                if (g.width > width - cells) {
-                    if (pos == 0) {
-                        pos = g.len;
-                        ellipsis = true;
-                    }
-                    break;
-                }
-                pos += g.len;
-                cells += g.width;
-            }
-            const hard = pos == tail.len or tail[pos] == '\n' or tail[pos] == '\r';
-            const at_space = !hard and space > 0;
-            const end = if (at_space) space else pos;
+            const line = flow.first(tail, width, self.wrap);
             if (skip > 0) {
                 skip -= 1;
             } else {
-                if (out) |c| _ = c.text(0, count, if (ellipsis) "…" else tail[0..end], style);
+                if (out) |c| _ = c.text(0, count, if (line.ellipsis) "…" else tail[0..line.end], style);
                 count += 1;
                 if (count == limit) break; // Avoid scanning a run of spaces after the last visible row.
             }
-            tail = tail[end..];
-            if (at_space) {
-                tail = std.mem.trimLeft(u8, tail, " ");
-            } else if (hard) {
-                if (tail.len > 0 and tail[0] == '\r') tail = tail[1..];
-                if (tail.len > 0 and tail[0] == '\n') tail = tail[1..];
-            }
+            tail = tail[line.consumed(tail)..];
         }
         return count;
     }

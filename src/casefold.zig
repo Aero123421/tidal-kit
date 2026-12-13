@@ -245,6 +245,28 @@ pub const Pattern = struct {
         return q;
     }
 
+    /// Find the first spelling of a nonempty pattern. Repeated calls
+    /// starting at the last end consume a single linear pass over the text.
+    pub fn find(q: *const Pattern, label: []const u8) ?Match {
+        if (q.len == 0) return null;
+        if (label.len < q.len) return null;
+        var rest = label;
+        var matched: usize = 0;
+        while (rest.len != 0) {
+            matched = q.step(matched, read(&rest));
+            if (matched != q.len) continue;
+            // Byte lengths can change on folding. Walk back only across the
+            // matched scalars, which are guaranteed to be valid UTF-8.
+            var byte = label.len - rest.len;
+            for (0..matched) |_| {
+                byte -= 1;
+                while (label[byte] & 0xc0 == 0x80) byte -= 1;
+            }
+            return .{ .start = byte, .end = label.len - rest.len };
+        }
+        return null;
+    }
+
     /// Feed a scalar with matched < len. Stop when the result equals len.
     pub inline fn advance(q: *const Pattern, matched: usize, cp: u21) usize {
         if (cp > 0x10ffff) return 0;
@@ -282,22 +304,7 @@ pub const LineQuery = struct {
 
     pub fn indexOf(q: *const LineQuery, label: []const u8) ?usize {
         if (q.compiled.len == 0) return q.base.indexOf(label);
-        if (label.len < q.compiled.len) return null;
-        var rest = label;
-        var matched: usize = 0;
-        while (rest.len != 0) {
-            matched = q.compiled.step(matched, read(&rest));
-            if (matched != q.compiled.len) continue;
-            // Byte lengths can change on folding. Walk back only across the
-            // matched scalars, which are guaranteed to be valid UTF-8.
-            var byte = label.len - rest.len;
-            for (0..matched) |_| {
-                byte -= 1;
-                while (label[byte] & 0xc0 == 0x80) byte -= 1;
-            }
-            return byte;
-        }
-        return null;
+        return if (q.compiled.find(label)) |hit| hit.start else null;
     }
 };
 

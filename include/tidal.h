@@ -224,6 +224,62 @@ uint32_t tidal_wrapped_height(const char *text, uint32_t len, uint32_t width, ui
 uint32_t tidal_wrapped_text(tidal_ctx *ctx, const tidal_rect *area, const char *text, uint32_t len,
                             uint32_t first, uint32_t wrap, uint32_t fg, uint32_t bg, uint32_t attrs);
 
+/* Indexed, read-only UTF-8, copied once (up to 1 MiB). One thread at a time.
+ * Offsets are zero-based bytes at scalar boundaries. Ranges are [start,end).
+ * Text uses the same display glyphs and wrap policy as tidal_wrapped_text.
+ * Width 0..8192, with 0 hiding all rows. Create returns NULL on failure.
+ * Data is borrowed until destroy, NULL for empty text. Never free or mutate it.
+ * In Wasm, recreate memory views after allocation. */
+typedef struct tidal_document tidal_document;
+typedef struct { uint32_t start, end; } tidal_doc_range;
+typedef struct { uint32_t start, end, next; } tidal_doc_row;
+typedef struct { uint32_t row, column; } tidal_doc_position;
+typedef struct { uint32_t start, end, tag; } tidal_doc_hit;
+typedef struct { uint32_t start, end, fg, bg, attrs, tag; } tidal_doc_span;
+tidal_document *tidal_document_create(const uint8_t *text, uint32_t len, uint32_t width, uint32_t wrap);
+void tidal_document_destroy(tidal_document *doc);
+const uint8_t *tidal_document_data(const tidal_document *doc);
+/* Return the row count or UINT32_MAX on error. Reflow keeps the previous
+ * layout on failure and preserves text, spans and byte offsets on success. */
+uint32_t tidal_document_rows(const tidal_document *doc);
+uint32_t tidal_document_reflow(tidal_document *doc, uint32_t width, uint32_t wrap);
+/* The next three functions return 1 for a result, 0 for a miss or UINT32_MAX
+ * for an invalid argument. Only a result changes out.
+ * row: displayed bytes [start,end), next is the first byte after any dropped
+ * spaces or hard line break. No extra row follows a final line break.
+ * locate: map an offset through len inclusive to a wrapped row and cell.
+ * Interior offsets map to the glyph start. Dropped bytes and EOF map to the
+ * end of the row. Empty text and hidden layouts have no positions.
+ * hit: zero-based document coordinates in cells. Either half of a wide
+ * glyph yields the same range. No hit on blank space after the text. */
+uint32_t tidal_document_row(const tidal_document *doc, uint32_t row, tidal_doc_row *out);
+uint32_t tidal_document_locate(const tidal_document *doc, uint32_t offset, tidal_doc_position *out);
+uint32_t tidal_document_hit(const tidal_document *doc, uint32_t column, uint32_t row, tidal_doc_hit *out);
+/* Copy up to 65,536 sorted, non-overlapping, nonempty style spans.
+ * Use zero count to clear. Tags are application data, default 0. The first
+ * span touching a display glyph styles the whole glyph and supplies its tag.
+ * Selection accepts either direction and returns the ordered range expanded
+ * to whole display glyphs and CRLF. An empty selection snaps left.
+ * Both functions return 1 on success or 0 without changes on failure. */
+uint32_t tidal_document_set_spans(tidal_document *doc, const tidal_doc_span *spans, uint32_t count);
+uint32_t tidal_document_selection(const tidal_document *doc, uint32_t anchor, uint32_t cursor,
+                                  tidal_doc_range *out);
+/* Unicode simple-folded literal search from a byte offset, without wrapping.
+ * Query is valid UTF-8, at most 512 bytes. Empty query returns no matches.
+ * Return the number of non-overlapping ranges written (capacity 0..4096)
+ * or UINT32_MAX on error. Resume at the last end. Results retain exact
+ * byte boundaries even for parts of a glyph. */
+uint32_t tidal_document_find(const tidal_document *doc, const uint8_t *query, uint32_t len,
+                             uint32_t from, tidal_doc_range *out, uint32_t capacity);
+/* Draw visible rows starting at first. A narrower canvas clips without
+ * reflow. Clear the background separately. Optional highlight overrides the
+ * style of each glyph touched by its range and never changes action tags.
+ * RGB colors, low six attribute bits. Returns the visible row count or
+ * UINT32_MAX on error, with no drawing on invalid input. */
+uint32_t tidal_document_draw(const tidal_document *doc, tidal_ctx *ctx, const tidal_rect *area,
+                             uint32_t first, uint32_t fg, uint32_t bg, uint32_t attrs,
+                             const tidal_doc_span *highlight);
+
 enum tidal_axis { TIDAL_COLUMNS = 0, TIDAL_ROWS = 1 };
 /* Resizable pair of panes. Zero-initialize once per divider. No allocation.
  * position is the preferred first share in basis points (1..9999), or 0
