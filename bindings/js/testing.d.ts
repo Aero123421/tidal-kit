@@ -1,4 +1,4 @@
-import type { AppOptions, InputEvent, KeyCode, Modifiers } from "./index.js";
+import type { AppOptions, Cell, InputEvent, KeyCode, Modifiers, TextCursor } from "./index.js";
 
 export interface TestOptions extends Pick<AppOptions,
   "draw" | "onEvent" | "mode" | "overlay" | "wasm" | "quitOnCtrlC"> {
@@ -21,6 +21,9 @@ export declare class TestScreen {
   static create(options: TestOptions): Promise<TestScreen>;
   readonly stopped: boolean;
   readonly pending: boolean;
+  /** Inspect the current grid between frames without repainting. */
+  cellAt(x: number, y: number): Cell | null;
+  readonly textCursor: TextCursor | null;
   resize(width: number, height: number): void;
   dispatch(event: InputEvent): void;
   /** One Unicode scalar or a named key such as "page_down". */

@@ -101,6 +101,7 @@ export class LineEditor {
   #future = [];
   #s = "";
   #cursor = 0;
+  #cursorToken = Symbol();
   #anchor = 0;
   #parts;
   #layout;
@@ -278,6 +279,7 @@ export class LineEditor {
     limit(width, "width", 8192);
     width = Math.min(width, ui.width - x);
     if (width <= 0 || y >= ui.height) {
+      ui._editorCursor?.(this.#cursorToken);
       this.#bounds = undefined;
       this.#drag = false;
       return;
@@ -307,9 +309,11 @@ export class LineEditor {
       : { fg: cursorFg ?? bg, bg: cursorBg ?? fg, attrs: Attr.underline };
     // Batch adjacent graphemes with the same style. Only visible text is sent.
     const { cells } = row;
+    let caretX;
     for (let i = 0; i < cells.length;) {
       const from = i, cell = cells[i];
       const underCaret = focused && cell.at === this.#cursor;
+      if (underCaret) caretX = x + cell.col;
       const active = cell.at >= lo && cell.at < hi;
       let last = cell;
       i++;
@@ -333,6 +337,7 @@ export class LineEditor {
         }
       } else ui.text(x + cell.col, y, value, { ...style, maxWidth });
     }
+    ui._editorCursor?.(this.#cursorToken, caretX, y);
   }
 }
 

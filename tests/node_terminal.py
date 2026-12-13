@@ -143,7 +143,9 @@ def image_panes():
               ui.clear();
               const box = { x: 2, y: 2, width: 6, height: 3, fit: "stretch" };
               image.clear(0x112233).drawTo(ui, box).clear(0);
-              // Measurement must leave the queued image intact.
+              // Inspection must leave the queued image intact.
+              if (ui.region(box).cellAt(0, 0) !== null || ui.cellAt(0, 0)?.text !== " ")
+                throw Error("invalid pending image cell");
               const m = ui.region(box).measureImage();
               if (m.kind !== "estimated" || m.width !== 48 || m.height !== 48 ||
                   m.rasterWidth !== 48 || m.rasterHeight !== 48) throw Error("invalid image metrics");

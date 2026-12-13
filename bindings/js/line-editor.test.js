@@ -232,3 +232,25 @@ test("mixed grapheme edits retain valid indices and measured cell positions", as
     ui.real.render();
   }
 });
+
+test("a clipped or inactive editor leaves other caret anchors alone", async t => {
+  const ui = await Tidal.create(9, 2);
+  t.after(() => ui.destroy());
+  const left = ui.region({ width: 4 }), right = ui.region({ x: 5, width: 4 });
+  const a = new LineEditor({ value: "a海海" }), b = new LineEditor();
+  a.draw(left);
+  assert.deepEqual(left.textCursor, { x: 2, y: 0 });
+  b.draw(right, { placeholder: "次" });
+  a.draw(left, { focused: false });
+  assert.deepEqual(ui.textCursor, { x: 5, y: 0 });
+  assert.deepEqual(right.textCursor, { x: 0, y: 0 });
+  b.draw(right, { width: 0 });
+  assert.equal(ui.textCursor, null);
+  a.draw(left, { width: 1 });
+  assert.deepEqual(ui.textCursor, { x: 0, y: 0 });
+  a.draw(left, { y: 1, focused: false });
+  assert.equal(ui.textCursor, null);
+  ui.setTextCursor(0, 1);
+  a.draw(left, { y: 1, focused: false });
+  assert.deepEqual(ui.textCursor, { x: 0, y: 1 });
+});

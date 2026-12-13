@@ -52,8 +52,7 @@ export class Tidal {
     inputContext = ui => ui.#ptr;
     splitScratch = ui => {
       ui.#open();
-      if (!ui.#reserve(112 + 3)) throw new Error("Tidal split allocation failed");
-      return Math.ceil(ui.#scratch / 4) * 4;
+      return ui.#words(28);
     };
   }
   #wasm;
@@ -62,6 +61,7 @@ export class Tidal {
   #height;
   #scratch = 0;
   #capacity = 0;
+  #editorCursor;
 
   static async create(width, height, wasm) {
     checkSize(width, height);
@@ -123,6 +123,98 @@ export class Tidal {
     return written;
   }
 
+  #words(count) {
+    if (!this.#reserve(count * 4 + 3)) throw new Error("Tidal scratch allocation failed");
+    return Math.ceil(this.#scratch / 4) * 4;
+  }
+
+  #ansiBytes(value) {
+    if (!(value instanceof Uint8Array)) return this.#encode(value);
+    if (value.length > MAX) throw new RangeError("ANSI line exceeds 1 MiB");
+    if (!this.#reserve(value.length)) throw new Error("Tidal text allocation failed");
+    new Uint8Array(this.#wasm.memory.buffer, this.#scratch, value.length).set(value);
+    return value.length;
+  }
+
+  ansiWidth(value, { tabStop = 4 } = {}) {
+    this.#open();
+    if (!this.#wasm.tidal_ansi_width) throw new Error("ansiWidth requires a matching tidal.wasm");
+    const length = this.#ansiBytes(value);
+    const width = this.#wasm.tidal_ansi_width(this.#scratch, length, uint(tabStop, "tabStop", 255));
+    if (width === -1) throw new Error("Tidal ANSI measurement failed");
+    return width;
+  }
+
+  ansiLine(x, y, value, { fg = FG, bg = BG, attrs = 0, maxWidth = this.width,
+    scroll = 0, tabStop = 4, colors = "all" } = {}) {
+    this.#open();
+    if (!this.#wasm.tidal_ansi_line) throw new Error("ansiLine requires a matching tidal.wasm");
+    const mode = ["all", "foreground", "plain"].indexOf(colors);
+    if (mode < 0) throw new RangeError("Expected all, foreground or plain");
+    const length = this.#ansiBytes(value);
+    const width = this.#wasm.tidal_ansi_line(this.#ptr, uint(x, "x"), uint(y, "y"),
+      uint(maxWidth, "maxWidth"), this.#scratch, length, rgb(fg), rgb(bg), flags(attrs),
+      uint(scroll, "scroll", 0xffffffff), uint(tabStop, "tabStop", 255), mode);
+    if (width === -1) throw new Error("Tidal ANSI drawing failed");
+    return width;
+  }
+
+  cellAt(x, y) {
+    this.#open();
+    if (!this.#wasm.tidal_cell_at) throw new Error("cellAt requires a matching tidal.wasm");
+    if (!Number.isInteger(x) || !Number.isInteger(y) ||
+        x < 0 || y < 0 || x >= this.width || y >= this.height) return null;
+    const ptr = this.#words(14);
+    if (!this.#wasm.tidal_cell_at(this.#ptr, x, y, ptr)) return null;
+    const data = new DataView(this.#wasm.memory.buffer, ptr, 56);
+    let text = "";
+    for (let offset = 0; offset < 40; offset += 4) {
+      const cp = data.getUint32(offset, true);
+      if (!cp) break;
+      text += String.fromCodePoint(cp);
+    }
+    return { text, width: data.getUint32(40, true), fg: data.getUint32(44, true),
+      bg: data.getUint32(48, true), attrs: data.getUint32(52, true) };
+  }
+
+  get textCursor() {
+    this.#open();
+    if (!this.#wasm.tidal_text_cursor) throw new Error("textCursor requires a matching tidal.wasm");
+    const ptr = this.#words(2);
+    if (!this.#wasm.tidal_text_cursor(this.#ptr, ptr)) return null;
+    const data = new DataView(this.#wasm.memory.buffer, ptr, 8);
+    return { x: data.getUint32(0, true), y: data.getUint32(4, true) };
+  }
+
+  setTextCursor(x, y) {
+    this.#open();
+    if (!this.#wasm.tidal_set_text_cursor) throw new Error("setTextCursor requires a matching tidal.wasm");
+    if (!this.#wasm.tidal_set_text_cursor(this.#ptr, uint(x, "x"), uint(y, "y"), 1))
+      throw new RangeError("Text cursor outside screen");
+    this.#editorCursor = undefined;
+  }
+
+  clearTextCursor() {
+    this.#open();
+    if (!this.#wasm.tidal_set_text_cursor) throw new Error("clearTextCursor requires a matching tidal.wasm");
+    this.#wasm.tidal_set_text_cursor(this.#ptr, 0, 0, 0);
+    this.#editorCursor = undefined;
+  }
+
+  // A clipped or inactive editor can relinquish only its own anchor. Keep
+  // an opaque token here so we never retain an editor or its text history.
+  _editorCursor(owner, x, y) {
+    if (!this.#wasm?.tidal_set_text_cursor) return;
+    if (x === undefined) {
+      // The frame driver passes no owner on terminal blur.
+      if (this.#editorCursor && (!owner || this.#editorCursor.owner === owner))
+        this.clearTextCursor();
+    } else {
+      this.setTextCursor(x, y);
+      this.#editorCursor = { owner, x, y };
+    }
+  }
+
   measure(value) {
     this.#open();
     const length = this.#encode(value);
@@ -135,6 +227,7 @@ export class Tidal {
     if (width === this.width && height === this.height) return;
     if (!this.#wasm.tidal_resize(this.#ptr, width, height))
       throw new Error("Tidal resize failed");
+    this.#editorCursor = undefined;
     this.#width = width;
     this.#height = height;
   }
@@ -147,6 +240,7 @@ export class Tidal {
   clear(bg = BG) {
     this.#open();
     this.#wasm.tidal_clear(this.#ptr, rgb(bg));
+    this.#editorCursor = undefined;
   }
 
   fill(x, y, width, height, ch = " ", { fg = FG, bg = BG, attrs = 0 } = {}) {
@@ -155,6 +249,10 @@ export class Tidal {
       throw new TypeError("fill expects a single code point");
     this.#wasm.tidal_fill(this.#ptr, uint(x,"x"), uint(y,"y"), uint(width,"width"),
       uint(height,"height"), ch.codePointAt(0), rgb(fg), rgb(bg), flags(attrs));
+    // A repaint (including a tree with the editor removed) erases its caret.
+    const c = this.#editorCursor;
+    if (c && c.x >= x && c.x < x + width && c.y >= y && c.y < y + height)
+      this.clearTextCursor();
   }
 
   text(x, y, value, { fg = FG, bg = BG, attrs = 0, maxWidth = this.width } = {}) {
@@ -190,8 +288,7 @@ export class Tidal {
     if (!w.tidal_measure_image) throw new Error("measureImage requires a matching tidal.wasm");
     uint(x, "x"); uint(y, "y"); uint(width, "width"); uint(height, "height");
     // Five aligned u32s. Copy out before another draw can reuse the buffer.
-    if (!this.#reserve(20 + 3)) throw new Error("Tidal image metrics allocation failed");
-    const ptr = Math.ceil(this.#scratch / 4) * 4;
+    const ptr = this.#words(5);
     if (!w.tidal_measure_image(this.#ptr, x, y, width, height, ptr)) return null;
     const data = new DataView(w.memory.buffer, ptr, 20);
     const kind = ["cells", "estimated", "measured"][data.getUint32(16, true)];
@@ -346,8 +443,37 @@ export class Region {
   get supportsDrawRGB() { return this.#ui.supportsDrawRGB; }
   region(bounds) { return new Region(key, this.#ui, cellRect(this, bounds)); }
   measure(value) { return this.#ui.measure(value); }
+  ansiWidth(value, options) { return this.#ui.ansiWidth(value, options); }
+  ansiLine(x, y, value, { maxWidth = this.width, ...options } = {}) {
+    const r = cellRect(this, { x, y, width: maxWidth, height: 1 });
+    return this.#ui.ansiLine(r.x, r.y, value, { ...options, maxWidth: r.height ? r.width : 0 });
+  }
+  #contains(x, y) {
+    return Number.isInteger(x) && Number.isInteger(y) &&
+      x >= 0 && x < this.width && y >= 0 && y < this.height;
+  }
+  cellAt(x, y) {
+    return this.#contains(x, y) ? this.#ui.cellAt(this.x + x, this.y + y) : null;
+  }
+  get textCursor() {
+    const c = this.#ui.textCursor;
+    if (!c || !this.#contains(c.x - this.x, c.y - this.y)) return null;
+    return { x: c.x - this.x, y: c.y - this.y };
+  }
+  setTextCursor(x, y) {
+    if (!this.#contains(x, y)) throw new RangeError("Text cursor outside region");
+    this.#ui.setTextCursor(this.x + x, this.y + y);
+  }
+  clearTextCursor() {
+    if (this.textCursor) this.#ui.clearTextCursor();
+  }
+  _editorCursor(owner, x, y) {
+    if (x === undefined) this.#ui._editorCursor(owner);
+    else if (this.#contains(x, y)) this.#ui._editorCursor(owner, this.x + x, this.y + y);
+  }
   clear(bg = BG) {
     this.#ui.fill(this.x, this.y, this.width, this.height, " ", { fg: 0xffffff, bg });
+    if (inputCore(this.#ui).tidal_text_cursor) this.clearTextCursor();
   }
   fill(x, y, width, height, ch, style) {
     const r = cellRect(this, { x, y, width, height });

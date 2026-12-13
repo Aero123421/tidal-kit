@@ -67,6 +67,9 @@ if (process.argv.includes("--check")) {
     screen.paste("検索語");
     screen.press("backspace");
     assert.equal((await screen.render()).rows[0]?.trimEnd(), "検索");
+    assert.equal(screen.cellAt(0, 0)?.text, "検");
+    assert.equal(screen.cellAt(1, 0)?.width, 0);
+    assert.deepEqual(screen.textCursor, { x: 4, y: 0 });
     screen.press("enter");
     assert.equal(result, "検索");
     assert.ok(screen.stopped);
@@ -344,6 +347,25 @@ console.log(ui.inspect(chips, { width: 16 }));  // 端末を専有していな�
 - row と column の wrap は子ごとに折り返します。flex の前に basis のセル数を予約できます。折り返し時は各行で余りを再配分します。lineSize は折り返した行の高さまたは列幅、lineGap は行間または列間です。justify は主軸、alignItems は交差軸に作用します。start、center、end を指定できます。
 - theme には fg、bg、attrs、accent、surface、muted、edge を指定できます。子の theme は一部だけ変更できます。個別の fg、bg、attrs が最優先です。
 - ui.inspect はレイアウトを計算して、表示される各ノードの kind、id、depth、x、y、width、height を返します。描画内容やフォーカス位置を変えません。ただし仮想リストの行コールバックは呼び出すため、副作用を持たせないでください。
+
+### ANSI 付きログを 1 行表示する
+
+`ui.ansiLine` は 1 MiB までの文字列または UTF-8 の `Uint8Array` を受け取り、最初の LF まで描いて、描画したセル数を返します。`ansiWidth` は表示範囲で切る前の行幅を測ります。どちらも `tabStop` の倍数の位置までタブを展開します。既定値は 4、範囲は 0～255 で、0 は 1 として扱います。
+
+```js
+const line = "\x1b[1;38;2;255;180;90mWARN\x1b[0m\t海";
+const pane = ui.region({ y: 1, height: 1 });
+const scroll = Math.max(0, pane.ansiWidth(line) - pane.width);
+pane.ansiLine(0, 0, line, { scroll, colors: "foreground", bg: 0x121624 });
+```
+
+`scroll` と `maxWidth` はセル単位です。全角文字が端で半分だけ見えるときは、同じ書式の空白を描きます。書式を変更できるのは SGR だけです。リンク先の URI やクリップボード操作など、他の端末命令は読み飛ばします。色や装飾で文字を隠すことはできるため、信頼できないログには `colors: "plain"` を指定し、アプリ側で `fg`、`bg`、`attrs` を決めてください。`"foreground"` は背景色と反転属性を保ち、既定の `"all"` は色と属性の変更を許可します。通常の `ui.text` は SGR を解釈しません。
+
+### セルと入力位置を確認する
+
+`ui.cellAt(x, y)` は `{ text, width, fg, bg, attrs }` のコピーを返します。モノクロでも色は元の RGB 値です。全角文字の後半セルは空文字列で幅 0、範囲外や描画待ちの高解像度画像のセルは `null` です。差分や画像の描画待ち状態は変わりません。`TestScreen` では上の入力例のように `await screen.render()` の後に `screen.cellAt` と `screen.textCursor` を確認できます。
+
+フォーカス中の `LineEditor` は表示した入力位置に端末の非表示カーソルを移動します。対応する端末では IME の候補ウィンドウがこの位置に追従します。変換処理は端末側が担当します。独自の入力欄では描画時に `ui.setTextCursor(x, y)` を呼び、フォーカスが外れたら `ui.clearTextCursor()` で解除します。`ui.textCursor` は指定位置または `null` を返します。領域内の座標は左上が原点で、解除も領域内だけに作用します。画面のクリアやサイズ変更で指定は解除されます。再描画や入力位置の変更時には位置指定の命令が 1 つ加わり、変化のないフレームでは何も送信しません。
 
 ### 配色を切り替える
 

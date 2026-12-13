@@ -192,6 +192,7 @@ export async function runSession(ui, wasm, {
       sync(overlay?.begin?.());
       sync(draw(ui, { ...controls, time: (now - start) / 1000, delta, focused }));
       sync(overlay?.prepare?.(ui));
+      if (!focused) ui._editorCursor();
       last = now;
       const bytes = ui.render();
       if (overlay) {

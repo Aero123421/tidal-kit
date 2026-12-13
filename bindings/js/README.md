@@ -96,6 +96,9 @@ if (process.argv.includes("--check")) {
     screen.paste("検索語");
     screen.press("backspace");
     assert.equal((await screen.render()).rows[0]?.trimEnd(), "検索");
+    assert.equal(screen.cellAt(0, 0)?.text, "検");
+    assert.equal(screen.cellAt(1, 0)?.width, 0);
+    assert.deepEqual(screen.textCursor, { x: 4, y: 0 });
     screen.press("enter");
     assert.equal(result, "検索");
     assert.ok(screen.stopped);
@@ -243,6 +246,25 @@ For side-by-side review, use `tidal review --compare before.png after.png`. The 
 For a custom overlay, keep `begin`, `prepare` and `invalidate` synchronous. On exit, `runApp` waits up to 350 ms for an in-flight frame. If that finishes, it allows up to 350 ms for `overlay.close`. A stalled close revokes the writer and rejects the session after terminal restoration. Keep slow work, such as saving files, outside that callback.
 
 Use `focus.bounds()` to position a popup beside the focused control or `focus.bounds("save")` to locate a button in a test. Both read the last draw without running layout again. The result is a copy of the clipped layout rectangle in absolute cells. Hidden, disabled and out-of-scope controls return `undefined`. For partially covered controls, only the uncovered cells accept presses.
+
+### Display an ANSI log line
+
+`ui.ansiLine` accepts a string or UTF-8 `Uint8Array` up to 1 MiB. It stops at the first LF and returns the number of cells painted. `ansiWidth` measures the full line. Both expand tabs at multiples of `tabStop` (default 4, range 0–255, zero means one).
+
+```js
+const line = "\x1b[1;38;2;255;180;90mWARN\x1b[0m\t海";
+const pane = ui.region({ y: 1, height: 1 });
+const scroll = Math.max(0, pane.ansiWidth(line) - pane.width);
+pane.ansiLine(0, 0, line, { scroll, colors: "foreground", bg: 0x121624 });
+```
+
+`scroll` and `maxWidth` count cells. A partly clipped wide glyph becomes a styled space. Only SGR can change styling. Other terminal commands, including link destinations and clipboard commands, are skipped. Styles can still disguise text. Use `colors: "plain"` with trusted `fg`, `bg` and `attrs` for untrusted logs. `"foreground"` protects the background and reverse attribute. The default `"all"` accepts colors and attributes. Ordinary `ui.text` never interprets SGR.
+
+### Inspect cells and position the caret
+
+`ui.cellAt(x, y)` returns a copy of `{ text, width, fg, bg, attrs }` with the original RGB colors even in mono mode. The second column of a wide glyph has empty text and width 0. Coordinates outside the grid and pending high-resolution images return `null`. Queries leave the next diff and queued images untouched. Use `screen.cellAt` and `screen.textCursor` on a `TestScreen` after awaiting `render()`, as in the prompt example above.
+
+A focused `LineEditor` anchors the hidden terminal cursor at the painted caret. Some terminals use this position for IME candidates. The terminal handles composition. For a custom editor, call `ui.setTextCursor(x, y)` while painting and `ui.clearTextCursor()` on blur. `ui.textCursor` returns the requested position or `null`. A region uses local coordinates and only clears an anchor inside it. Clearing the screen or resizing it drops the anchor. The renderer appends one positioning sequence after a repaint or caret move and sends nothing for an unchanged frame.
 
 ### Switch themes
 

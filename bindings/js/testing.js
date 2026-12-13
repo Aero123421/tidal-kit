@@ -46,6 +46,14 @@ export class TestScreen {
   }
   get stopped() { return this.#stopped || this.#closed; }
   get pending() { return !this.stopped && this.#dirty; }
+  cellAt(x, y) {
+    this.#check();
+    return this.#ui.cellAt(x, y);
+  }
+  get textCursor() {
+    this.#check();
+    return this.#ui.textCursor;
+  }
   #check() {
     if (this.stopped) throw new Error("TestScreen stopped");
     if (this.#busy) throw new Error("TestScreen is busy. Await the current frame first.");
@@ -100,6 +108,7 @@ export class TestScreen {
       sync(overlay?.begin?.());
       sync(draw(ui, { ...this.#controls, focused: this.#focused, delta, time }));
       sync(overlay?.prepare?.(ui));
+      if (!this.#focused) ui._editorCursor();
       const ansi = ui.render(), text = ui.snapshot();
       let imageBytes = 0;
       if (!this.stopped) await overlay?.present(async bytes => { imageBytes += bytes.byteLength; });

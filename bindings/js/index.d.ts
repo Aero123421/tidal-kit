@@ -12,6 +12,24 @@ export declare const Attr: Readonly<{
 }>;
 export interface Colors { fg?: Color; bg?: Color }
 export interface Style extends Colors { attrs?: number }
+/** Independent copy, before color-mode conversion. A wide glyph's continuation
+ * column has width zero and empty text. */
+export interface Cell extends Required<Style> {
+  text: string;
+  width: 0 | 1 | 2;
+}
+export interface TextCursor { x: number; y: number }
+export interface AnsiLineOptions extends Style {
+  /** Visible columns. Partially visible wide glyphs become styled spaces. */
+  maxWidth?: number;
+  /** Number of terminal cells to skip from the start of the line. */
+  scroll?: number;
+  /** Tab spacing in cells, 0..255. Default 4. Zero acts as 1. */
+  tabStop?: number;
+  /** Default all. Foreground protects background and reverse. Plain ignores
+   * all SGR styling, keeping the supplied base style. */
+  colors?: "all" | "foreground" | "plain";
+}
 export interface Bounds { x?: number; y?: number; width?: number; height?: number }
 /** A clipped image target for this draw. Later overlays can force cell output. */
 export interface ImageMetrics {
@@ -171,6 +189,20 @@ export declare class Tidal {
   destroy(): void;
   /** Terminal cells, not UTF-16 units. */
   measure(value: string): number;
+  /** Width up to the first LF, with SGR skipped and tabs expanded. */
+  ansiWidth(value: string | Uint8Array, options?: Pick<AnsiLineOptions, "tabStop">): number;
+  /** Draw one line with SGR styling. Other terminal commands are skipped.
+   * For visually untrusted input use colors: "plain". Returns cells painted. */
+  ansiLine(x: number, y: number, value: string | Uint8Array, options?: AnsiLineOptions): number;
+  /** Returns null outside the grid or under a pending high-resolution image.
+   * Does not resolve images, advance the diff or draw a frame. */
+  cellAt(x: number, y: number): Cell | null;
+  /** Requested hidden terminal cursor, in local cells. Null if absent or outside. */
+  readonly textCursor: TextCursor | null;
+  /** Anchor the terminal cursor on the next render. Throws outside the grid. */
+  setTextCursor(x: number, y: number): void;
+  /** Clear the anchor only if inside this screen or region. */
+  clearTextCursor(): void;
   resize(width: number, height: number): void;
   /** Borrow a clipped drawing area with local coordinates and no frame ownership. */
   region(bounds?: Bounds): Region;
@@ -215,6 +247,7 @@ export declare class Region {
 }
 export interface Region extends Pick<Tidal,
   "width" | "height" | "supportsDrawRGB" | "region" | "measure" | "clear" |
+  "ansiLine" | "ansiWidth" | "cellAt" | "textCursor" | "setTextCursor" | "clearTextCursor" |
   "fill" | "text" | "panel" | "progress" | "line" | "drawRGB" | "measureImage" | "draw" | "inspect"> {}
 
 export interface SplitOptions {

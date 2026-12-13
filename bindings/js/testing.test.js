@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { Tidal } from "./index.js";
+import { Attr, button, column, Focus, Tidal, view } from "./index.js";
+import { LineEditor } from "./line-editor.js";
 import { TestScreen } from "./testing.js";
 import { ImageDeck } from "./attachments.js";
 
@@ -120,4 +121,49 @@ test("snapshots survive scratch reuse, resizing, and a UTF-8 frame larger than 1
   ui.text(0, 0, "e\u0301海!");
   assert.equal(ui.snapshot(), "e\u0301海!");
   assert.equal(first, " ".repeat(63) + "👨‍👩‍👧‍👦");
+});
+
+test("headless assertions follow a wide caret across selection, focus and removal", async t => {
+  const editor = new LineEditor({ value: "A海B" }), focus = new Focus();
+  editor.select(2, 1);
+  let visible = true;
+  const screen = await TestScreen.create({ width: 9, height: 3, mode: "mono",
+    draw(ui) {
+      const next = button("Next", { id: "next" });
+      const tree = visible ? column({}, view(editor, { id: "name", height: 1 }), next) : next;
+      ui.region({ x: 2, y: 1 }).draw(tree, { focus });
+    },
+    onEvent(e) { focus.dispatch(e); },
+  });
+  t.after(() => screen.close());
+  const first = screen.render();
+  assert.throws(() => screen.cellAt(3, 1), /busy/);
+  assert.throws(() => screen.textCursor, /busy/);
+  assert.ok(new TextDecoder().decode((await first).ansi).endsWith("\x1b[2;4H"));
+  assert.deepEqual(screen.textCursor, { x: 3, y: 1 });
+  const cell = screen.cellAt(3, 1);
+  assert.equal(cell.text, "海");
+  assert.equal(cell.attrs, Attr.reverse | Attr.underline);
+  assert.equal(screen.cellAt(4, 1).width, 0);
+  assert.equal((await screen.render()).ansi.length, 0);
+  screen.dispatch({ type: "focus", focused: false });
+  assert.equal((await screen.render()).ansi.length, 0);
+  assert.equal(screen.textCursor, null);
+  screen.dispatch({ type: "focus", focused: true });
+  await screen.render();
+  assert.deepEqual(screen.textCursor, { x: 3, y: 1 });
+  screen.press("right");
+  await screen.render();
+  assert.deepEqual(screen.textCursor, { x: 5, y: 1 });
+  screen.press("tab");
+  await screen.render();
+  assert.equal(focus.id, "next");
+  assert.equal(screen.textCursor, null);
+  assert.equal((await screen.render()).ansi.length, 0);
+  screen.press("tab");
+  await screen.render();
+  assert.deepEqual(screen.textCursor, { x: 5, y: 1 });
+  visible = false;
+  await screen.render();
+  assert.equal(screen.textCursor, null);
 });

@@ -610,3 +610,90 @@ test("image pane selection is opt-in, local and compatible with older cell modul
   await runSession(ui, hooks, { images: "auto", draw(grid, frame) { frame.stop(); } }, host, 1);
   assert.equal(requests, 1);
 });
+
+test("cellAt expands glyphs and returns original style without consuming the diff", async t => {
+  const ui = await screen(t, 8, 1);
+  ui.setMode("mono");
+  const style = { fg: 0x123456, bg: 0xabcdef, attrs: Attr.italic | Attr.strike };
+  const family = "👩‍👩‍👧‍👦";
+  ui.text(0, 0, family + "か\u3099", style);
+  const copy = ui.cellAt(0, 0);
+  assert.deepEqual(copy, { text: family, width: 2, ...style });
+  assert.deepEqual(ui.cellAt(1, 0), { text: "", width: 0, ...style });
+  assert.deepEqual(ui.cellAt(2, 0), { text: "か\u3099", width: 2, ...style });
+  copy.text = "!";
+  assert.equal(ui.cellAt(0, 0).text, family);
+  for (const x of [-1, 0.5, 8, 2 ** 32]) assert.equal(ui.cellAt(x, 0), null);
+  assert.ok(utf8.decode(ui.render()).includes(family));
+  assert.equal(ui.cellAt(0, 0).fg, style.fg);
+  assert.equal(ui.render().length, 0);
+});
+
+test("ANSI lines expand tabs, skip control payloads and respect the trusted base style", async t => {
+  const ui = await screen(t, 12, 3);
+  const input = "\x1b]8;;https://example.org\x07\x1b[1;7;38;2;1;2;3;48;2;4;5;6m海" +
+    "\x1b]8;;\x07\x1b[2J\tX\x1b[0m!\nignored";
+  const bytes = new TextEncoder().encode(input);
+  const base = { fg: 5, bg: 10, attrs: Attr.underline };
+  const styled = { text: "海", width: 2, fg: 0x010203, bg: 0x040506,
+    attrs: base.attrs | Attr.bold | Attr.reverse };
+  assert.equal(ui.ansiWidth(input), 6);
+  assert.equal(ui.ansiWidth(bytes, { tabStop: 8 }), 10);
+  assert.equal(ui.ansiWidth(bytes, { tabStop: 0 }), 5);
+  assert.equal(ui.ansiLine(0, 0, bytes, base), 6);
+  assert.deepEqual(ui.cellAt(0, 0), styled);
+  assert.deepEqual(ui.cellAt(5, 0), { ...base, text: "!", width: 1 });
+  ui.ansiLine(0, 1, input, { ...base, colors: "foreground" });
+  assert.deepEqual(ui.cellAt(0, 1), { ...styled, bg: 10, attrs: base.attrs | Attr.bold });
+  ui.ansiLine(0, 2, input, { ...base, colors: "plain" });
+  assert.deepEqual(ui.cellAt(0, 2), { ...styled, ...base });
+  assert.deepEqual(ui.snapshot().split("\n"), Array(3).fill("海  X!      "));
+  assert.doesNotMatch(utf8.decode(ui.render()), /example|\x1b\[2J|\x1b\]|ignored/);
+  for (const options of [{ tabStop: 256 }, { scroll: -1 }, { colors: "raw" }, { attrs: 64 }])
+    assert.throws(() => ui.ansiLine(0, 0, input, options), RangeError);
+  assert.equal(ui.ansiWidth(""), 0);
+  assert.equal(ui.ansiWidth("a".repeat(1 << 20)), 1 << 20);
+  assert.throws(() => ui.ansiLine(0, 0, new Uint8Array((1 << 20) + 1)), RangeError);
+  assert.throws(() => ui.ansiWidth("海".repeat(400000)), RangeError);
+  assert.equal(ui.render().length, 0);
+});
+
+test("nested panes clip styled lines and expose only their own cursor and cells", async t => {
+  const ui = await screen(t, 8, 3);
+  ui.fill(0, 0, 8, 3, ".");
+  const pane = ui.region({ x: 1, y: 1 }).region({ x: 1, width: 3, height: 1 });
+  const other = ui.region({ x: 5 });
+  assert.equal(pane.ansiWidth("海a海"), 5);
+  assert.equal(pane.ansiLine(0, 0, "\x1b[4m海a海", { scroll: 1 }), 3);
+  assert.equal(pane.ansiLine(0, 1, "oops"), 0);
+  assert.equal(pane.cellAt(0, 0).attrs, Attr.underline);
+  assert.equal(pane.cellAt(-1, 0), null);
+  assert.equal(pane.cellAt(3, 0), null);
+  assert.equal(ui.snapshot().split("\n")[1], ".. a ...");
+  assert.equal(ui.textCursor, null);
+  pane.setTextCursor(1, 0);
+  assert.deepEqual(pane.textCursor, { x: 1, y: 0 });
+  assert.deepEqual(ui.textCursor, { x: 3, y: 1 });
+  assert.equal(other.textCursor, null);
+  assert.throws(() => pane.setTextCursor(3, 0), RangeError);
+  assert.throws(() => ui.setTextCursor(0, 3), RangeError);
+  other.clearTextCursor();
+  assert.ok(utf8.decode(ui.render()).endsWith("\x1b[2;4H"));
+  assert.equal(ui.render().length, 0);
+  ui.setTextCursor(2, 1);
+  assert.equal(utf8.decode(ui.render()), "\x1b[2;3H");
+  pane.clear();
+  assert.equal(ui.textCursor, null);
+  ui.setTextCursor(0, 0);
+  pane.clear();
+  assert.deepEqual(ui.textCursor, { x: 0, y: 0 });
+  ui.clear();
+  assert.equal(ui.textCursor, null);
+  pane.setTextCursor(2, 0);
+  ui.resize(2, 1);
+  assert.equal(ui.textCursor, null);
+  assert.throws(() => pane.setTextCursor(0, 0), RangeError);
+  ui.destroy();
+  assert.throws(() => ui.cellAt(0, 0), /closed/);
+  assert.throws(() => ui.ansiWidth("a"), /closed/);
+});
