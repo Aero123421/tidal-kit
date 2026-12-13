@@ -243,3 +243,15 @@ test("View embeds SessionView and reserves one Kitty placement per real frame", 
 test("a pre-aborted render never mounts the React component", async () => {
   await render(h(() => assert.fail()), { signal: AbortSignal.abort(), interruptPaste: true });
 });
+
+test("View fits borrowed RGB pixels into the assigned cells and respects mono", async t => {
+  const { ui, root } = await harness(t);
+  const tile = Uint8Array.of(255,255,255, 0,0,0, 0,0,0, 255,255,255);
+  const painter = (grid, bounds) => grid.drawRGB(2, 2, tile, { ...bounds, fit: "stretch" });
+  ui.resize(4, 1);
+  root.render(h(Row, {}, h(Text, {}, "A"), h(View, { painter, width: 1 }), h(Text, {}, "B")));
+  assert.equal(ui.snapshot(), "A▚B ");
+  ui.setMode("mono");
+  root.draw();
+  assert.equal(ui.snapshot(), "A=B ");
+});

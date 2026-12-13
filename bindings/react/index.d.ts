@@ -50,7 +50,7 @@ export function useInput(callback: (event: InputEvent) => void, enabled?: boolea
 export function useKey(callback: (event: KeyEvent) => void, enabled?: boolean): void;
 export interface Root {
   /** Reconcile and draw. Call ui.render() separately to commit the frame. */
-  render(element: ReactNode): void;
+  render(element: ReactNode, frame?: Time): void;
   /** Update time, size and any pending changes, then paint to the current surface. */
   draw(frame?: Time): void;
   dispatch(event: InputEvent): void;

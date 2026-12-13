@@ -89,6 +89,8 @@ await App.render(<Panel />, { mouse: true, focus: true });
 
 ## 自作のビューと画像付きセッション
 
+RGB24 の配列がある場合は `<View painter={(ui, bounds) => ui.drawRGB(width, height, rgb, bounds)} />` で描画できます。元画像の寸法は画素単位、表示領域はセル単位です。モノクロ画面では文字の濃淡で表示します。
+
 `View` の painter に同期関数 `(ui, bounds) => void` または `draw(ui, bounds)` を持つオブジェクトを渡します。次の例は `SessionView` の上下移動や検索をそのまま使えます。100 列以上でプレビューを併記します。Ctrl+C で終了します。
 
 ```tsx

@@ -13,6 +13,14 @@ export declare const Attr: Readonly<{
 export interface Colors { fg?: Color; bg?: Color }
 export interface Style extends Colors { attrs?: number }
 export interface Bounds { x?: number; y?: number; width?: number; height?: number }
+/** Destination in terminal cells. Clips to the screen before fitting. */
+export interface RGBPlacement extends Bounds {
+  fit?: "contain" | "cover" | "stretch";
+  /** Defaults to quadrants. A mono screen always selects luminance glyphs. */
+  mode?: "quadrants" | "half" | "mono";
+  /** Letterbox color, default black. */
+  background?: Color;
+}
 export interface Theme extends Style {
   accent?: Color;
   muted?: Color;
@@ -129,6 +137,8 @@ export declare class Tidal {
     wasm?: WasmSource): Promise<Tidal>;
   readonly width: number;
   readonly height: number;
+  /** False for older Wasm builds without the RGB drawing extension. */
+  readonly supportsDrawRGB: boolean;
   /** Idempotent. Releases the context, text scratch buffer and Wasm instance. */
   destroy(): void;
   /** Terminal cells, not UTF-16 units. */
@@ -143,6 +153,10 @@ export declare class Tidal {
   line(x0: number, y0: number, x1: number, y1: number, fg?: Color): void;
   /** value is a fraction clamped to 0..1. */
   progress(x: number, y: number, width: number, value: number, colors?: Colors): void;
+  /** Draw tightly packed RGB24 (top row first) without committing a frame.
+   * Source axes 1..8192, up to 16,777,216 pixels. Bytes are borrowed synchronously. */
+  drawRGB(srcWidth: number, srcHeight: number, bytes: Uint8Array | Uint8ClampedArray,
+    placement?: RGBPlacement): void;
   /** Erase and lay out a clipped subtree. Defaults to the full screen. */
   draw(node: Tree, bounds?: DrawOptions): void;
   /** Visible, clipped geometry in paint order. Leaves frame and focus unchanged. */
@@ -210,7 +224,7 @@ export interface AppOptions {
   /** Set false when Ctrl+C belongs to the application. */
   quitOnCtrlC?: boolean;
   /** Cancel the session and restore the terminal. Already-aborted signals skip setup. */
-  signal?: AbortSignal;
+  signal?: typeof globalThis extends { AbortSignal: { prototype: infer Signal } } ? Signal : never;
   /** Allow an isolated Ctrl+C after 500 ms of paste silence to stop a CLI. Default false. */
   interruptPaste?: boolean;
   /** Auto tries nonblocking Linux TTY output. Use stream for a wrapped process.stdout. */

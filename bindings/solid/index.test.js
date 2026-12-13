@@ -205,3 +205,19 @@ test("view tracks painter reads and keeps SessionView placements across idle fra
 test("a pre-aborted render skips Solid setup", async () => {
   await render(() => assert.fail(), { signal: AbortSignal.abort(), interruptPaste: true });
 });
+
+test("view redraws RGB bytes when the image signal changes", async t => {
+  const { ui, attach } = await surface(t);
+  ui.resize(3, 1);
+  const [rgb, setRGB] = createSignal(Uint8Array.of(255,255,255, 0,0,0, 0,0,0, 255,255,255));
+  const image = view((grid, bounds) => grid.drawRGB(2, 2, rgb(), { ...bounds, fit: "stretch" }));
+  let redraws = 0;
+  const root = attach(() => () => row({}, text("A"), image, text("B")), {
+    redraw: () => { redraws++; },
+  });
+  assert.equal(ui.snapshot(), "A▚B");
+  setRGB(new Uint8Array(12));
+  assert.equal(redraws, 1);
+  root.draw();
+  assert.equal(ui.snapshot(), "A B");
+});

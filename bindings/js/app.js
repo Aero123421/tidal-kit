@@ -129,9 +129,11 @@ export async function runSession(ui, wasm, {
   }
   function invalidate() {
     if (done) return;
-    ui.invalidate();
-    overlay?.invalidate?.();
-    redraw();
+    try {
+      ui.invalidate();
+      sync(overlay?.invalidate?.());
+      redraw();
+    } catch (err) { fail(err); }
   }
   let pending = false, closeError, gate, earliest = 0;
   const redraw = () => {
@@ -146,7 +148,7 @@ export async function runSession(ui, wasm, {
   function sync(result) {
     if (typeof result?.then === "function") {
       Promise.resolve(result).catch(fail);
-      throw new TypeError("draw and onEvent must be synchronous");
+      throw new TypeError("draw, onEvent and overlay begin/prepare/invalidate must be synchronous");
     }
   }
   const controls = { stop, redraw };
@@ -171,7 +173,7 @@ export async function runSession(ui, wasm, {
       if (maxRedrawFps) earliest = now + 1000 / maxRedrawFps;
       const delta = restartClock ? 0 : (now - last) / 1000;
       restartClock = false;
-      overlay?.begin?.();
+      sync(overlay?.begin?.());
       sync(draw(ui, { ...controls, time: (now - start) / 1000, delta, focused }));
       sync(overlay?.prepare?.(ui));
       last = now;
@@ -265,11 +267,20 @@ export async function runSession(ui, wasm, {
     }
     closing = true;
     if (entered && overlay && !closed && !stdout.destroyed && stdout.writable) {
-      try { await overlay.close(write); }
-      catch (error) {
-        if (error.code === "TIDAL_DRAIN_TIMEOUT") abortOutput();
+      // A custom overlay may stall without ever calling write(). Bound its
+      // cleanup too, and revoke the writer before returning terminal control.
+      let deadline;
+      try {
+        await Promise.race([overlay.close(write), new Promise((_, reject) => {
+          deadline = setTimeout(() => {
+            abortOutput();
+            reject(new Error("Overlay close timed out"));
+          }, 350);
+        })]);
+      } catch (error) {
+        if (error?.code === "TIDAL_DRAIN_TIMEOUT") abortOutput();
         else closeError = error;
-      }
+      } finally { clearTimeout(deadline); }
     }
     const interrupted = closed;
     abortOutput();

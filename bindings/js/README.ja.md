@@ -351,6 +351,12 @@ ui.batch([
 
 ソース配布でのテストは、同梱の Wasm ファイルを使って `node --test` を実行します。自分でコアを再ビルドした場合は、生成された `zig-out/lib/tidal.wasm` を `index.js` と同じフォルダに配置してから実行します。
 
+## RGB 画像を文字画面に描く
+
+`view((ui, bounds) => ui.drawRGB(幅, 高さ, rgb, bounds))` で表示領域に合わせて画像を描けます。`rgb` は上の行から RGB 順に 1 画素 3 バイトを並べた `Uint8Array`、`Uint8ClampedArray` または Node の `Buffer` です。各辺の上限は 8,192 画素、合計は 16,777,216 画素です。描画が戻ったら配列を再利用できます。
+
+表示領域を画面内に切り詰めてから、既定の `fit: "contain"` で縦横比を保って全体を収めます。余白の色は `background`（既定は黒）で指定します。中央を切り抜く場合は `"cover"`、領域いっぱいに引き伸ばす場合は `"stretch"` を使います。既定の `mode: "quadrants"` は 1 セルを 4 分割し、2 色で近似します。動画には `"half"`、文字の濃淡で表示するには `"mono"` が使えます。画像の上に文字を重ねる場合は後から `ui.text` を呼んでください。
+
 ## ピクセルで描く
 
 ピクセル用の雛形は `node cli.js init art --pixels` で作れます。生成したディレクトリで `npm install --offline --ignore-scripts --no-audit --no-fund` を実行します。npm start では端末に描き、POSIX シェルなら `node main.js --frame > halo.ppm` で 640 × 360 の画像を保存できます。main.js の paint が毎フレーム呼ばれる関数です。画面は使い回し、終了時に destroy します。
@@ -373,6 +379,6 @@ try {
 }
 ```
 
-ブラウザで表示するなら `pixels.blit(ctx)` に Canvas 2D のコンテキストを渡せます。文字画面に合成する場合は `pixels.drawTo(ui, { monochrome: false })` の後に ui.render を呼びます。RGB 非対応のモノクロ端末では monochrome を true にします。Kitty Graphics を直接扱う場合は kitty と removeKitty が送信用バイト列を返します。送信、位置、入力、終了処理は呼び出し側が管理します。
+ブラウザで直接読み込む場合は `pixels.js`、`index.js`、`batch.js` を同じディレクトリに置いてください。ブラウザで表示するなら `pixels.blit(ctx)` に Canvas 2D のコンテキストを渡せます。文字画面に合成する場合は `pixels.drawTo(ui, { mode: "quadrants" })` の後に ui.render を呼びます。`drawTo` では互換性のため半ブロックが既定です。モノクロ画面では自動的に文字の濃淡で表示します。Kitty Graphics を直接扱う場合は kitty と removeKitty が送信用バイト列を返します。送信、位置、入力、終了処理は呼び出し側が管理します。
 
-文字経路は 105,408 B の tidal.wasm、ピクセル経路は 196,424 B の pixel.wasm を使います。型定義は pixels.d.ts にあります。内蔵書体は Inter の欧文サブセットです。日本語などはホストで文字を整形し、1画素1バイトの濃淡データを mask で描けます。内蔵書体を再配布するときは同梱の LICENSE-Inter.txt を保持してください。
+文字経路は tidal.wasm、ピクセル経路は pixel.wasm を使います。型定義は pixels.d.ts にあります。内蔵書体は Inter の欧文サブセットです。日本語などはホストで文字を整形し、1画素1バイトの濃淡データを mask で描けます。内蔵書体を再配布するときは同梱の LICENSE-Inter.txt を保持してください。

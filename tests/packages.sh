@@ -29,6 +29,24 @@ test -s query.mts
 node_modules/.bin/tsc query.mts node_modules/tidal-kit/pixels.d.ts --strict --module NodeNext --target ES2022 --lib ES2022 --types node \
   --exactOptionalPropertyTypes --noUncheckedIndexedAccess
 node query.mjs --check
+# The cell and pixel APIs also work in hosts with just the ES2022 library.
+cat > rgb.mts <<'TS'
+import { Tidal, type RGBPlacement } from "tidal-kit";
+import { PixelSurface } from "tidal-kit/pixels";
+const ui = await Tidal.create(1, 1);
+const placement: RGBPlacement = { fit: "stretch", mode: "quadrants" };
+const bytes = Uint8ClampedArray.of(255,255,255, 0,0,0, 0,0,0, 255,255,255);
+ui.drawRGB(2, 2, bytes, placement);
+if (ui.snapshot() !== "▚") throw Error("RGB draw failed");
+ui.render();
+const pixels = await PixelSurface.create(2, 2);
+pixels.writeRGB(bytes).drawTo(ui, placement).destroy();
+if (ui.render().length !== 0) throw Error("Pixel and RGB draws differ");
+ui.destroy();
+TS
+node_modules/.bin/tsc rgb.mts --strict --module NodeNext --target ES2022 --lib ES2022 --typeRoots ./empty-types \
+  --exactOptionalPropertyTypes --noUncheckedIndexedAccess
+node rgb.mjs
 cp "$root/tests/consumer.mjs" .
 node --test consumer.mjs
 node_modules/.bin/tidal init notebook --embed
@@ -83,7 +101,12 @@ const line = new LineEditor(), stream = new MarkdownStream();
 const presenter = new KittyPresenter();
 import { view as coreView } from "tidal-kit";
 import { view as solidView } from "tidal-kit-solid";
-import { View } from "tidal-kit-react";
+import { View, createRoot } from "tidal-kit-react";
+const image = (grid: Tidal, bounds: import("tidal-kit").ViewBounds) =>
+  grid.drawRGB(1, 1, Uint8Array.of(18, 52, 86), bounds);
+const root = createRoot(await Tidal.create(4, 2));
+root.render(View({ painter: image }), { time: 1, delta: 0 });
+solidView(image);
 import { TestScreen } from "tidal-kit/testing";
 import { CaptureStore } from "tidal-kit/captures";
 import type { ImageStats } from "tidal-kit/attachments";

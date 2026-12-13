@@ -70,6 +70,8 @@ By default, `App.render` targets 24 fps while a frame hook or active spinner is 
 
 Await `App.render` before writing to stdout. It uses the terminal exclusively and unmounts the React root on exit. Pass `signal: controller.signal` to request shutdown with an `AbortController`. For an incomplete bracketed paste, `interruptPaste: true` lets a standalone Ctrl+C end the session after at least 500 ms of input silence.
 
+For RGB24 bytes already in memory, use `<View painter={(ui, bounds) => ui.drawRGB(width, height, rgb, bounds)} />`. The source dimensions are in pixels. The bounds are in terminal cells and follow layout changes. A monochrome screen automatically uses density characters.
+
 ## Embed a session with a preview
 
 Save this as a separate `.tsx` file and use the same compiler options. The preview appears alongside the log at 100 columns or wider. Use **/** to search and **Ctrl+C** to exit.

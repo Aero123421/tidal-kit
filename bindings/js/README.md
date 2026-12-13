@@ -174,6 +174,31 @@ For side-by-side review, use `tidal review --compare before.png after.png`. The 
 - `draw` and `onEvent` are synchronous. Store `frame.redraw` from `draw(ui, frame)` and call it after asynchronous state changes. The default is event-driven. `fps` requests periodic frames and `maxRedrawFps` caps redraws while continuing to deliver events.
 - Use `mouse: true` and `focus: true` to request terminal reports. By default Ctrl+C stops the app. You can also abort with `signal`. Await cleanup before starting another session. A disconnected or stalled terminal may miss reset commands.
 
+For a custom overlay, keep `begin`, `prepare` and `invalidate` synchronous. On exit, `runApp` waits up to 350 ms for an in-flight frame. If that finishes, it allows up to 350 ms for `overlay.close`. A stalled close revokes the writer and rejects the session after terminal restoration. Keep slow work, such as saving files, outside that callback.
+
+### Draw RGB images in a layout
+
+Pass the bounds of a `view` directly to `drawRGB`. This example stretches a 2 × 2 tile across the available area. Increasing the terminal size keeps the title on its own line. Press **Ctrl+C** to exit.
+
+```js
+import { column, runApp, text, view } from "tidal-kit";
+
+const tile = Uint8Array.of(
+   28,  35,  66,    89, 213, 210,
+  246, 148, 127,    28,  35,  66,
+);
+const preview = view((ui, bounds) =>
+  ui.drawRGB(2, 2, tile, { ...bounds, fit: "stretch" }));
+await runApp({
+  draw(ui) { ui.draw(column({}, text("Palette"), preview)); },
+});
+```
+
+- Use tightly packed RGB bytes in row order, three bytes per pixel. The source can be a `Uint8Array`, `Uint8ClampedArray` or Node `Buffer`. Each axis is limited to 8,192 pixels and the image to 16,777,216 pixels. You can reuse the source as soon as the call returns.
+- `drawRGB` clips the rectangle to the screen, then fits the image. Default `fit: "contain"` preserves aspect ratio with a black matte. Set `background` to another RGB color, use `"cover"` for a centered crop or `"stretch"` to fill both axes.
+- Default `mode: "quadrants"` averages four regions per cell and chooses two colors. Try `"half"` for faster animations or `"mono"` for density characters. Monochrome screens select density characters automatically. Draw text afterwards to overlay a label.
+- With a `PixelSurface`, use `pixels.drawTo(ui, { ...bounds, mode: "quadrants" })` to avoid creating an RGB snapshot. `drawTo` still defaults to half blocks. The normal cell renderer handles the diff for both paths. With a custom Wasm build, check `ui.supportsDrawRGB`. For direct browser imports keep `pixels.js`, `index.js` and `batch.js` together.
+
 ### Running your own loop
 
 ```js

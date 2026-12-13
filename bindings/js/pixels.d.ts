@@ -1,18 +1,13 @@
-import type { Tidal } from "./index.js";
+import type { RGBPlacement, Tidal } from "./index.js";
 
 /** Colors are 0xRRGGBB, opacity is a fraction from 0 to 1. */
 export interface Paint { color?: number; opacity?: number }
 export interface RoundPaint extends Paint { radius?: number }
 export interface StrokePaint extends Paint { thickness?: number }
 export interface FontStyle { size?: number; tracking?: number; bold?: boolean }
-export interface PixelPlacement {
-  x?: number;
-  y?: number;
-  width?: number;
-  height?: number;
-  fit?: "contain" | "cover" | "stretch";
-  background?: number;
-  /** Approximate luminance with character density, for NO_COLOR hosts. */
+/** Defaults to half blocks for compatibility. Quadrants require Tidal.drawRGB. */
+export interface PixelPlacement extends RGBPlacement {
+  /** Legacy alias. True overrides mode with "mono". */
   monochrome?: boolean;
 }
 
@@ -70,7 +65,7 @@ export declare class PixelSurface {
   /** Full image at the current cursor position, returned as owned Kitty command bytes. */
   kitty(id: number, cols: number, rows: number): Uint8Array;
   removeKitty(id: number): Uint8Array;
-  /** Draw half blocks in cell coordinates. Does not call render(). */
+  /** Draw in cell coordinates. Does not call render(). */
   drawTo(ui: Pick<Tidal, "width" | "height" | "fill" | "text">, placement?: PixelPlacement): this;
 }
 

@@ -71,6 +71,7 @@ export class Tidal {
 
   get width() { return this.#width; }
   get height() { return this.#height; }
+  get supportsDrawRGB() { return typeof this.#wasm?.tidal_draw_rgb === "function"; }
 
   #open() {
     if (!this.#ptr) throw new Error("Tidal screen is closed");
@@ -160,6 +161,43 @@ export class Tidal {
     if (!Number.isFinite(value)) throw new RangeError("Expected a finite fraction");
     this.#wasm.tidal_progress(this.#ptr, uint(x,"x"), uint(y,"y"), uint(width,"width"),
       Math.round(Math.max(0, Math.min(1, value)) * 1000), rgb(fg), rgb(bg));
+  }
+
+  // A single Wasm call paints the entire clipped image. RGB and text share
+  // the small transfer buffer. Large photos never expand the retained scratch.
+  drawRGB(srcWidth, srcHeight, bytes, {
+    x = 0, y = 0, width = this.width, height = this.height,
+    fit = "contain", mode = "quadrants", background = 0,
+  } = {}) {
+    this.#open();
+    if (!this.supportsDrawRGB) throw new Error("drawRGB requires a matching tidal.wasm");
+    if (!uint(srcWidth, "srcWidth", 8192) || !uint(srcHeight, "srcHeight", 8192) ||
+        srcWidth * srcHeight > 16777216)
+      throw new RangeError("Expected a nonempty image with at most 16,777,216 pixels");
+    const n = srcWidth * srcHeight * 3;
+    if (!(bytes instanceof Uint8Array || bytes instanceof Uint8ClampedArray))
+      throw new TypeError("Expected RGB24 bytes");
+    if (bytes.byteLength !== n) throw new RangeError("RGB24 length mismatch");
+    uint(x, "x"); uint(y, "y"); uint(width, "width"); uint(height, "height");
+    rgb(background);
+    const sizing = ["contain", "stretch", "cover"].indexOf(fit);
+    const encoding = ["quadrants", "half", "mono"].indexOf(mode);
+    if (sizing < 0) throw new RangeError("Unknown image fit");
+    if (encoding < 0) throw new RangeError("Unknown image mode");
+    if (!width || !height || x >= this.width || y >= this.height) return;
+
+    const wasm = this.#wasm;
+    const keep = n <= MAX && this.#reserve(n);
+    const ptr = keep ? this.#scratch : wasm.tidal_alloc(n) >>> 0;
+    if (!ptr) throw new Error("Tidal RGB allocation failed");
+    try {
+      new Uint8Array(wasm.memory.buffer, ptr, n).set(bytes);
+      if (!wasm.tidal_draw_rgb(this.#ptr, x, y, width, height, ptr, n, srcWidth, srcHeight,
+                              sizing, encoding, background))
+        throw new Error("Tidal RGB draw failed");
+    } finally {
+      if (!keep) wasm.tidal_free(ptr, n);
+    }
   }
 
   draw(node, options = {}) {
@@ -262,7 +300,9 @@ export async function runApp(options) {
     const { stdin, stdout } = host;
     if (!stdin.isTTY || !stdout.isTTY || stdin.readableEncoding)
       throw new Error("Expected an interactive terminal with byte input");
-    ui = await Tidal.create(stdout.columns, stdout.rows, options.wasm);
+    // A newly opened PTY can start at 0 × 0. runSession waits for a real
+    // size before dispatching the first draw.
+    ui = await Tidal.create(stdout.columns || 1, stdout.rows || 1, options.wasm);
     await runSession(ui, inputCore(ui), options, host);
   } finally {
     active = false;

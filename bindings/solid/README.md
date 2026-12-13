@@ -55,6 +55,8 @@ Rendering is event-driven by default. For animation, pass `{ fps: 24, focus: tru
 
 The app owns the terminal until `await render(...)` finishes. Save other stdout writes until then. For cancellation, pass `signal: controller.signal` and call `controller.abort()`. When a terminal omits a bracketed paste terminator, `interruptPaste: true` lets a standalone Ctrl+C stop the app after at least 500 ms of input silence.
 
+For an RGB24 image signal, return `view((ui, bounds) => ui.drawRGB(width, height, rgb(), bounds))`. The source dimensions are in pixels and the layout supplies terminal cell bounds. Updating the signal with a new byte array schedules a repaint.
+
 ## Embed a session with a preview
 
 Run this as a separate `.mjs` file. At 100 columns or wider the log and preview appear side by side. Press **/** to search or **Ctrl+C** to quit.

@@ -1,4 +1,8 @@
 // Optional Tidal Pixels ABI. The ordinary text renderer never imports this file.
+import { Tidal } from "./index.js";
+
+// Only the core method may borrow a private Wasm view, never a custom host.
+const drawRGB = Tidal.prototype.drawRGB;
 const token = Symbol("PixelSurface");
 const encoder = new TextEncoder();
 const maxPixels = 8388608;
@@ -180,7 +184,10 @@ export class PixelSurface {
     this.#depth++;
     try {
       const result = draw(this);
-      if (typeof result?.then === "function") throw new TypeError("Clip callback must be synchronous");
+      if (typeof result?.then === "function") {
+        Promise.resolve(result).catch(() => {});
+        throw new TypeError("Clip callback must be synchronous");
+      }
     } finally {
       this.#depth--;
       this.#draw("tidal_pixels_pop_clip");
@@ -328,15 +335,18 @@ export class PixelSurface {
     return this.#output(this.#api.tidal_pixels_remove_kitty(this.#ptr, imageId(id)));
   }
 
-  // One draw call per run, not per source pixel. The host owns the actual
-  // terminal, text overlays and frame diff, so pixel and cell UI can coexist.
-  drawTo(ui, { x = 0, y = 0, width, height, fit = "contain", background = 0, monochrome = false } = {}) {
+  // Preserve half blocks for existing callers. Custom fill/text hosts and
+  // older Wasm builds keep the original JS half-block and luminance paths.
+  drawTo(ui, { x = 0, y = 0, width, height, fit = "contain", background = 0,
+               mode = "half", monochrome = false } = {}) {
     this.#open();
     integer(x, "x", 0, 8192);
     integer(y, "y", 0, 8192);
     rgb(background);
     if (typeof monochrome !== "boolean") throw new TypeError("monochrome must be boolean");
     if (!["contain", "cover", "stretch"].includes(fit)) throw new RangeError("Unknown image fit");
+    if (!["quadrants", "half", "mono"].includes(mode)) throw new RangeError("Unknown image mode");
+    if (monochrome) mode = "mono";
     const cols = integer(ui.width, "columns", 1, 8192);
     const rows = integer(ui.height, "rows", 1, 8192);
     const w = integer(width ?? Math.max(0, cols - x), "width", 0, 8192);
@@ -344,6 +354,11 @@ export class PixelSurface {
     const nx = Math.min(w, cols - x), ny = Math.min(h, rows - y);
     if (nx <= 0 || ny <= 0) return this;
     const sw = this.#width, sh = this.#height;
+    if (ui instanceof Tidal && ui.supportsDrawRGB) {
+      drawRGB.call(ui, sw, sh, this.#view(), { x, y, width: w, height: h, fit, background, mode });
+      return this;
+    }
+    if (mode === "quadrants") throw new Error("Quadrants require a Tidal screen with drawRGB support");
     const sx = sw / w, sy = sh / (2 * h);
     const scale = fit === "contain" ? Math.max(sx, sy) : Math.min(sx, sy);
     const dx = fit === "stretch" ? sx : scale;
@@ -360,7 +375,7 @@ export class PixelSurface {
     for (let row = 0; row < ny; row++) {
       const py = Math.floor((2 * row + 0.5 - h) * dy + sh / 2);
       const qy = Math.floor((2 * row + 1.5 - h) * dy + sh / 2);
-      if (monochrome) {
+      if (mode === "mono") {
         let line = "";
         for (let col = 0; col < nx; col++) {
           const px = Math.floor((col + 0.5 - w / 2) * dx + sw / 2);

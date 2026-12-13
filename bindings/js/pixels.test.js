@@ -171,3 +171,31 @@ test("monochrome uses density glyphs with the same luma weights as Zig", async t
   assert.match(new TextDecoder().decode(ui.render()), / @/);
   assert.throws(() => s.drawTo(ui, { monochrome: "yes" }), TypeError);
 });
+
+test("drawTo uses quadrants on request, automatically switching to monochrome", async t => {
+  const s = await surface(t, 2, 2);
+  const ui = await Tidal.create(2, 1);
+  t.after(() => ui.destroy());
+  s.clear().pixel(0, 0, 0xffffff).pixel(1, 1, 0xffffff);
+  assert.equal(s.drawTo(ui, { width: 1, fit: "stretch", mode: "quadrants" }), s);
+  assert.equal(ui.snapshot(), "▚ ");
+  ui.setMode("mono");
+  s.clear().pixel(1, 0, 0xffffff).pixel(1, 1, 0xffffff).drawTo(ui);
+  assert.equal(ui.snapshot(), " @");
+  assert.throws(() => s.drawTo(ui, { mode: "sixel" }), RangeError);
+});
+
+test("custom pixel hosts retain half blocks and ASCII without receiving private RGB bytes", async t => {
+  const s = await surface(t, 2, 2);
+  const output = [];
+  const ui = {
+    width: 2, height: 1,
+    fill(x, y, width, height, ch, { fg, bg }) { output.push([ch, width, fg, bg]); },
+    text(x, y, line) { output.push(line); },
+    drawRGB() { assert.fail("only Tidal can borrow pixel views"); },
+  };
+  s.clear(0xffffff).drawTo(ui).drawTo(ui, { mode: "mono" });
+  assert.deepEqual(output, [["▀", 2, 0xffffff, 0xffffff], "@@"]);
+  assert.throws(() => s.drawTo(ui, { mode: "quadrants" }), /drawRGB/);
+  assert.throws(() => s.clip(0, 0, 1, 1, async () => { throw Error("async"); }), /synchronous/);
+});

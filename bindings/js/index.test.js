@@ -326,3 +326,90 @@ test("AbortSignal cancels active sessions and closes image placement before rest
   assert.ok(host.stdout.output.at(-1).includes("\x1b[?1049l"));
   assert.equal(host.eventNames().length + host.stdout.eventNames().length + host.stdin.eventNames().length, 0);
 });
+
+test("drawRGB fits after clipping, layers text and commits only changes", async t => {
+  const ui = await screen(t, 5, 2);
+  assert.equal(ui.supportsDrawRGB, true);
+  const src = new Uint8ClampedArray(26).subarray(1, 25);
+  for (const i of [0, 2, 5, 7]) src.set([250, 22, 2], i * 3);
+  const draw = () => {
+    ui.clear();
+    ui.drawRGB(2, 4, src, { x: 4, y: 1, width: 32, height: 3 });
+    ui.text(0, 1, "海風");
+  };
+  draw();
+  assert.equal(ui.snapshot(), "     \n海風▚");
+  assert.match(utf8.decode(ui.render()), /38;2;250;22;2;48;2;0;0;0m▚/);
+  draw();
+  ui.drawRGB(2, 4, src, { width: 0 });
+  ui.drawRGB(2, 4, src, { y: 2 });
+  src.fill(0);
+  assert.equal(ui.render().length, 0);
+  draw();
+  assert.equal(ui.snapshot(), "     \n海風 ");
+  assert.ok(ui.render().length);
+});
+
+test("drawRGB validates sources and placement before touching the frame", async t => {
+  const ui = await screen(t, 4, 1);
+  const pixel = Buffer.from([50, 100, 200]);
+  ui.text(0, 0, "keep");
+  ui.render();
+  for (const placement of [{ mode: "kitty" }, { fit: "scale" }, { background: -1 },
+                           { x: NaN }, { height: -1 }, { width: 0.2 }])
+    assert.throws(() => ui.drawRGB(1, 1, pixel, placement), RangeError);
+  assert.throws(() => ui.drawRGB(1, 1, [0, 0, 0]), TypeError);
+  assert.throws(() => ui.drawRGB(1, 1, pixel.subarray(1)), /length/);
+  assert.throws(() => ui.drawRGB(8192, 2049, pixel), /pixels/);
+  assert.throws(() => ui.drawRGB(8193, 1, pixel), /srcWidth/);
+  assert.equal(ui.render().length, 0);
+  ui.destroy();
+  assert.throws(() => ui.drawRGB(1, 1, pixel), /closed/);
+});
+
+test("drawRGB uses mono glyphs on colorless terminals and survives large source transfers", async t => {
+  const ui = await screen(t, 4, 1);
+  const src = Buffer.alloc(1024 * 512 * 3);
+  for (let y = 0; y < 512; y++) src.fill(255, (1024*y + 512)*3, (1024*y + 1024)*3);
+  ui.measure("text");
+  ui.drawRGB(1024, 512, src, { mode: "mono", fit: "stretch" });
+  assert.equal(ui.snapshot(), "  @@");
+  ui.setMode("mono");
+  ui.drawRGB(1024, 512, src, { fit: "cover" });
+  ui.text(0, 0, "x");
+  assert.equal(ui.snapshot(), "x @@");
+  assert.doesNotMatch(utf8.decode(ui.render()), /[34]8;[25];/);
+});
+
+test("overlay errors on resize reject through the session and restore the TTY", async t => {
+  const host = terminal();
+  const ui = await screen(t);
+  const session = runSession(ui, await core(), {
+    draw() {},
+    overlay: { async present() {}, async close() {}, invalidate() { throw Error("bad resize"); } },
+  }, host);
+  await tick();
+  host.stdout.emit("resize");
+  await assert.rejects(session, /bad resize/);
+  assert.equal(host.stdin.isRaw, false);
+  assert.equal(host.stdout.listenerCount("resize"), 0);
+});
+
+test("a stalled overlay cannot retain raw mode or write after restoration", { timeout: 3000 }, async t => {
+  const host = terminal();
+  const ui = await screen(t);
+  let delayed;
+  const session = runSession(ui, await core(), {
+    draw() {},
+    overlay: {
+      async present() {},
+      close(write) { delayed = write; return new Promise(() => {}); },
+    },
+  }, host);
+  await tick();
+  host.stdin.emit("data", Buffer.of(3));
+  await assert.rejects(session, /Overlay close timed out/);
+  assert.equal(host.stdin.isRaw, false);
+  await assert.rejects(delayed(Buffer.from("late")), /closed/);
+  assert.ok(host.stdout.output.at(-1).includes("\x1b[?1049l"));
+});
