@@ -101,6 +101,54 @@ fn openControlling() !posix.fd_t {
     return @intCast(private);
 }
 
+// Darwin's poll uses kqueue, which rejects the indirect /dev/tty device.
+// select forwards readiness to the actual controlling terminal instead.
+// The extended Darwin ABI accepts sets larger than FD_SETSIZE (1024).
+const DarwinFdSet = struct {
+    const capacity = 10240; // Darwin OPEN_MAX
+    words: [capacity / 32]u32 = @splat(0),
+
+    fn set(self: *DarwinFdSet, fd: usize) void {
+        self.words[fd / 32] |= @as(u32, 1) << @intCast(fd % 32);
+    }
+
+    fn has(self: *const DarwinFdSet, fd: usize) bool {
+        return self.words[fd / 32] & (@as(u32, 1) << @intCast(fd % 32)) != 0;
+    }
+};
+
+extern "c" fn @"select$DARWIN_EXTSN"(n: c_int, reads: [*]u32, writes: [*]u32, except: ?[*]u32, timeout: ?*posix.timeval) c_int;
+
+fn waitControlling(fds: []posix.pollfd, timeout: i32) !usize {
+    var reads = DarwinFdSet{};
+    var writes = DarwinFdSet{};
+    var n: c_int = 0;
+    for (fds) |*p| {
+        p.revents = 0;
+        if (p.fd < 0) continue;
+        if (p.fd >= DarwinFdSet.capacity) return error.SystemResources;
+        const fd: usize = @intCast(p.fd);
+        if (p.events & posix.POLL.IN != 0) reads.set(fd);
+        if (p.events & posix.POLL.OUT != 0) writes.set(fd);
+        n = @max(n, p.fd + 1);
+    }
+    var tv = posix.timeval{ .sec = @divTrunc(timeout, 1000), .usec = @rem(timeout, 1000) * 1000 };
+    const rc = @"select$DARWIN_EXTSN"(n, &reads.words, &writes.words, null, if (timeout < 0) null else &tv);
+    switch (posix.errno(rc)) {
+        .SUCCESS => {},
+        .INTR => return 0, // Let the caller recheck cancellation and its deadline.
+        .BADF => return error.EndOfStream,
+        else => return error.SystemResources,
+    }
+    for (fds) |*p| {
+        if (p.fd < 0) continue;
+        const fd: usize = @intCast(p.fd);
+        if (reads.has(fd)) p.revents |= p.events & posix.POLL.IN;
+        if (writes.has(fd)) p.revents |= p.events & posix.POLL.OUT;
+    }
+    return @intCast(rc);
+}
+
 const PosixTerminal = struct {
     const Self = @This();
     options: Options,
@@ -211,6 +259,7 @@ const PosixTerminal = struct {
     const FrameWriter = std.io.Writer(*Self, anyerror, writeFrame);
 
     fn poll(self: *const Self, fds: []posix.pollfd, timeout: i32) !usize {
+        if (builtin.os.tag == .macos and self.private_fd != null) return waitControlling(fds, timeout);
         return if (self.guard != null) standalone.poll(fds, timeout) else posix.poll(fds, timeout);
     }
 

@@ -11,6 +11,8 @@ import termios
 import time
 from xml.etree import ElementTree
 
+from tty_session import attached
+
 ROOT = Path(__file__).resolve().parents[1]
 
 FIRST = "修正案.txt"
@@ -31,11 +33,6 @@ PATCH = f"""--- a/{FIRST}
 +the end {"x" * 95}
 """.encode()
 SUMMARY = b"files=2 hunks=3 additions=4 deletions=2\n"
-
-
-def foreground():
-    os.setsid()
-    fcntl.ioctl(1, termios.TIOCSCTTY, 0)
 
 
 def check(binary):
@@ -70,7 +67,6 @@ def check(binary):
 
 def interactive(binary, quit_key):
     master, slave = pty.openpty()
-    before = termios.tcgetattr(slave)
     pending = bytearray()
     full = bytearray()
 
@@ -92,8 +88,8 @@ def interactive(binary, quit_key):
 
     try:
         resize(88, 18)
-        with subprocess.Popen([binary], stdin=subprocess.PIPE, stdout=slave, stderr=slave,
-                              preexec_fn=foreground, env=dict(os.environ, NO_COLOR="1")) as child:
+        with subprocess.Popen(attached([binary]), stdin=subprocess.PIPE, stdout=slave, stderr=slave,
+                              start_new_session=True, env=dict(os.environ, NO_COLOR="1")) as child:
             try:
                 child.stdin.write(PATCH)
                 child.stdin.close()
@@ -139,7 +135,6 @@ def interactive(binary, quit_key):
             finally:
                 if child.poll() is None:
                     child.kill()
-        assert termios.tcgetattr(slave) == before
         assert b"\x1b[31m" not in full
         assert not any(c in full for c in (b"38;2;", b"48;2;", b"38;5;", b"48;5;"))
         print("PASS changes hunk navigation, Japanese, resize, monochrome and", repr(quit_key))

@@ -12,6 +12,7 @@ import pty
 import re
 import select
 import signal
+import socket
 import struct
 import subprocess
 import sys
@@ -29,7 +30,14 @@ def streams():
     return [(os.fstat(i).st_ino, fcntl.fcntl(i, fcntl.F_GETFL)) for i in range(3)]
 
 
-def worker(library, slave, case):
+def restored(control):
+    # Keep the session leader alive until the parent has checked termios
+    # and drained the PTY. Darwin waits for output, then revokes the slave.
+    os.write(control, b"!")
+    assert os.read(control, 1) == b"!"
+
+
+def worker(library, slave, case, control):
     if not __debug__:
         raise RuntimeError("terminal tests require Python assertions")
     lib = c.CDLL(str(library))
@@ -122,6 +130,7 @@ def worker(library, slave, case):
         else:
             raise AssertionError("closed stdin was rebound")
         assert lib.tidal_app_close(session) == 1
+        restored(control)
         return
     else:
         seen = []
@@ -141,6 +150,7 @@ def worker(library, slave, case):
             if result:
                 sys.stdout.buffer.write(labels[result - 1] + b"\n")
     assert streams() == before
+    restored(control)
     assert sys.stdin.buffer.read() == b"tail"
 
 
@@ -154,18 +164,26 @@ class TerminalIO(unittest.TestCase):
         self.raw = bytearray()
         self.offset = 0
         slave = self.slave if case != "detached" else -1
-        self.child = subprocess.Popen(
-            [sys.executable, __file__, "--worker", str(library), str(slave), case],
-            pass_fds=(slave,) if slave >= 0 else (), start_new_session=True,
-            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-        )
+        self.control, peer = socket.socketpair()
+        self.addCleanup(self.control.close)
+        with peer:
+            fds = (peer.fileno(), slave) if slave >= 0 else (peer.fileno(),)
+            self.child = subprocess.Popen(
+                [sys.executable, __file__, "--worker", str(library), str(slave), case, str(peer.fileno())],
+                pass_fds=fds, start_new_session=True,
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            )
         self.addCleanup(self.reap)
         self.child.stdin.write(b"|".join(LABELS.splitlines()) + b"\n")
         self.child.stdin.flush()
 
     def reap(self):
+        self.control.close()
         if self.child.poll() is None:
             self.child.kill()
+            if self.master is not None:
+                os.close(self.master)
+                self.master = None
         self.child.communicate(timeout=LIMIT)
 
     def resize(self, w, h):
@@ -185,14 +203,27 @@ class TerminalIO(unittest.TestCase):
         self.offset = self.raw.index(marker, self.offset) + len(marker)
 
     def finish(self, expected=b"", *, inline=True, drawn=True, tail=b"tail"):
+        end = time.monotonic() + LIMIT
+        inputs = [self.control] if self.master is None else [self.control, self.master]
+        while True:
+            ready = select.select(inputs, [], [], max(0, end - time.monotonic()))[0]
+            self.assertTrue(ready, "Worker did not finish terminal cleanup")
+            if self.master in ready:
+                self.raw.extend(os.read(self.master, 65536))
+            if self.control in ready:
+                if self.control.recv(1) != b"!":
+                    self.fail(self.child.stderr.read())
+                break
+        if self.master is not None:
+            self.assertEqual(self.before, termios.tcgetattr(self.slave))
+            while select.select([self.master], [], [], 0)[0]:
+                self.raw.extend(os.read(self.master, 65536))
+        self.control.sendall(b"!")
         actual, errors = self.child.communicate(tail, timeout=LIMIT)
         self.assertEqual((self.child.returncode, errors), (0, b""))
         self.assertEqual(actual, expected)
         if self.master is None:
             return
-        self.assertEqual(self.before, termios.tcgetattr(self.slave))
-        while select.select([self.master], [], [], 0)[0]:
-            self.raw.extend(os.read(self.master, 65536))
         if not drawn:
             self.assertFalse(self.raw)
         elif inline:
@@ -290,7 +321,7 @@ class TerminalIO(unittest.TestCase):
 
 if __name__ == "__main__":
     if sys.argv[1:2] == ["--worker"]:
-        worker(sys.argv[2], int(sys.argv[3]), sys.argv[4])
+        worker(sys.argv[2], int(sys.argv[3]), sys.argv[4], int(sys.argv[5]))
     else:
         parser = argparse.ArgumentParser()
         parser.add_argument("--prefix", type=Path, default=Path("zig-out"))

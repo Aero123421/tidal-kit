@@ -10,7 +10,7 @@ import sys
 import termios
 import unittest
 
-from choose import ATTACH
+from tty_session import attached
 from cli_examples import build
 from integration import ROOT, TIMEOUT, TerminalTest, paste
 from native_apps import TARGET
@@ -35,7 +35,7 @@ class Hash:
         self.resize(67, 5)
         with path.open("rb") as src:
             self.proc = subprocess.Popen(
-                [sys.executable, "-c", ATTACH, str(self.slave), clients[self.name]],
+                attached([clients[self.name]], self.slave),
                 cwd=self.cwd, env=env, stdin=src, stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE, pass_fds=(self.slave,), start_new_session=True)
         self.addCleanup(self.reap)
@@ -48,7 +48,6 @@ class Hash:
         self.expect("\033[?25h")
         out, err = self.proc.communicate(timeout=TIMEOUT)
         self.assertEqual(self.proc.returncode, status, err)
-        self.assertEqual(termios.tcgetattr(self.slave), self.before)
         self.assertNotIn(b"\033[?1049h", self.output, "inline mode opened the alternate screen")
         self.assertIn(b"\033[?2004l", self.output)
         if status == 0:

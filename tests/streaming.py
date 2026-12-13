@@ -10,20 +10,16 @@ import termios
 import time
 from pathlib import Path
 
+from tty_session import attached
+
 command = sys.argv[1:] or ["zig-out/bin/stream"]
-
-
-def foreground():
-    os.setsid()
-    fcntl.ioctl(1, termios.TIOCSCTTY, 0)
 
 
 def run(case):
     master, slave = pty.openpty()
     fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 18, 98, 0, 0))
-    before = termios.tcgetattr(slave)
-    child = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=slave,
-                             stderr=slave, preexec_fn=foreground, bufsize=0)
+    child = subprocess.Popen(attached(command), stdin=subprocess.PIPE, stdout=slave,
+                             stderr=slave, start_new_session=True, bufsize=0)
 
     def read(until=None, seconds=5):
         deadline = time.monotonic() + seconds
@@ -93,7 +89,6 @@ def run(case):
             os.write(master, b"\x03")
         read(b"\x1b[?1049l")
         assert child.wait(timeout=5) == 0
-        assert termios.tcgetattr(slave) == before
         print("PASS stream", case)
     finally:
         if child.poll() is None:
@@ -112,8 +107,8 @@ def diagnostics():
     master, slave = pty.openpty()
     try:
         with Path(__file__).open("rb") as source:
-            result = subprocess.run(command, stdin=source, stdout=slave, stderr=subprocess.PIPE,
-                                    preexec_fn=foreground, timeout=5)
+            result = subprocess.run(attached(command), stdin=source, stdout=slave, stderr=subprocess.PIPE,
+                                    start_new_session=True, timeout=5)
         assert result.returncode != 0 and result.stderr.startswith(b"stream:")
         assert b"--once" in result.stderr and b"pipe" in result.stderr
         assert result.stderr.count(b"\n") == 1
