@@ -134,14 +134,14 @@ test "documentation controls receive real input" {
     (work / "textarea.zig").write_text(area, encoding="utf-8")
     (data,) = blocks("docs/DATA.md", "zig")
     (work / "data.zig").write_text(data, encoding="utf-8")
-    for name in ("JOBS", "TEST-SCREEN", "TEXT-WIDTH", "TEXT-SEARCH", "COMMANDS", "DIFF", "CHARTS", "WORKERS", "GRAPHICS", "INSPECT", "PANES", "SPLIT", "CHOOSE", "LOGS", "SHEET", "DATA-GRID"):
+    for name in ("JOBS", "TEST-SCREEN", "TEXT-WIDTH", "TEXT-SEARCH", "COMMANDS", "DIFF", "CHARTS", "WORKERS", "GRAPHICS", "INSPECT", "PANES", "SPLIT", "CHOOSE", "LOGS", "SHEET", "DATA-GRID", "POPOVERS", "VECTOR"):
         snippets = blocks(f"docs/{name}.md", "zig")
         if name == "DIFF":
             viewer, search = snippets
             source = viewer + "\n" + search
         else:
             (source,) = snippets
-        if name in ("LOGS", "SHEET", "DATA-GRID") and snippets != blocks(f"docs/{name}.ja.md", "zig"):
+        if name in ("LOGS", "SHEET", "DATA-GRID", "POPOVERS", "VECTOR") and snippets != blocks(f"docs/{name}.ja.md", "zig"):
             raise ValueError(f"{name} examples differ across translations")
         if name == "COMMANDS":
             source = 'const ui = @import("tidal");\n' + source + """
@@ -169,9 +169,15 @@ test "render a patch" {
         action = "build-exe" if name in ("WORKERS", "PANES") else "test"
         command(work, [*zig, action, "--dep", "tidal", "-Mroot=" + name + ".zig",
                        "-Mtidal=" + str(sdk)], expected="tests passed" if action == "test" else None)
-        if name == "GRAPHICS":
+        if name in ("GRAPHICS", "POPOVERS"):
             command(work, [*zig, "build-exe", "-fno-emit-bin", "--dep", "tidal",
-                           "-Mroot=GRAPHICS.zig", "-Mtidal=" + str(sdk)])
+                           f"-Mroot={name}.zig", "-Mtidal=" + str(sdk)])
+        if name == "VECTOR":
+            image = subprocess.check_output(
+                [*zig, "run", "--dep", "tidal", "-Mroot=VECTOR.zig", "-Mtidal=" + str(sdk)],
+                cwd=work, stdin=subprocess.DEVNULL, timeout=240)
+            if image != (ROOT / "docs/vector-pins.png").read_bytes():
+                raise ValueError("VECTOR output differs from the documented image")
         print(f"PASS Zig {name}")
     (work / "pointer.zig").write_text(blocks("docs/TERMINAL.md", "zig")[-1], encoding="utf-8")
     for action, source, expected in (("test", "pointer", "All 1 tests passed"),

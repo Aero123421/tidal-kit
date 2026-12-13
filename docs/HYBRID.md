@@ -94,4 +94,4 @@ Paper Tide の `tick` が時間を進め、`wave` が0〜1の横位置と波の�
 
 差分転送で静止部分を省ける場合があります。画面全体を動かす場合は解像度とフレームレートの両方が転送量に影響します。遅い環境では limit と max_pixel_fps を小さくするか、文字セルを選びます。
 
-[サンプル全体](../examples/hybrid.zig) · [パスと変換](VECTOR.md) · [画像の転送と復帰](PRESENTER.md) · [端末と OS ごとの対応範囲](PLATFORMS.md)
+[サンプル全体](../examples/hybrid.zig) · [パスと変換](VECTOR.ja.md) · [画像の転送と復帰](PRESENTER.md) · [端末と OS ごとの対応範囲](PLATFORMS.md)

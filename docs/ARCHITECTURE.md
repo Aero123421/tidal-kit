@@ -9,7 +9,7 @@ Tidal Kit 2.0.0 は、端末の入出力を所有するアプリにも、描画�
 | ログビューア・エディタ・設定画面 | [ui.run と Canvas](API.md) | event と draw。入力と端末復帰はライブラリが担当 |
 | 画像の横に選択可能な文字・表を配置 | [Image](IMAGES.md) と [Surface](RASTER.md) | Canvas の一部分に Image.draw または drawMono で合成 |
 | 端末の種類で画面全体を描き分ける | [ui.hybrid.run](HYBRID.md) | 共通のモデルに drawPixels を追加。任意で pointer、modeChanged を実装 |
-| アプリ独自のレンダラーや動画書き出し | [raster.Canvas](RASTER.md) と [vector.Path](VECTOR.md) | バッファ、フレーム時刻、出力。端末を開く必要なし |
+| アプリ独自のレンダラーや動画書き出し | [raster.Canvas](RASTER.md) と [vector.Path](VECTOR.ja.md) | バッファ、フレーム時刻、出力。端末を開く必要なし |
 | 既存の Node アプリ・Web ページ | [PixelSurface](PIXELS.md) | RGB24、Canvas 2D、Kitty 命令、文字セルのいずれかを選択 |
 | Rust と Go の対話アプリ | [Rust の run](RUST.md)、[Go の Run](GO.md) | `App` と状態。入力と描画のタイミングは [Zig の端末処理](../src/native_app.zig) が管理 |
 | 描画だけを使うホスト | [文字用 ABI](../include/tidal.h) と [画像用 ABI](../include/tidal_pixels.h) | 必要な共有ライブラリだけをロード。イベントループはホストが所有 |

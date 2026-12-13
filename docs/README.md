@@ -25,6 +25,8 @@ The Zig source examples and tests run offline. Rust and Go can use a [standalone
 | Compare two screenshots and report changed pixels in CI | [Inspect](INSPECT.md) · [Combine images and cells](PANES.md) | [Image viewport](../examples/inspect_view.zig) · [CLI](../examples/inspect.zig) |
 | Browse CSV or pipe a rectangle into another command | [Sheet](SHEET.md) · [Virtual data grids](DATA-GRID.md) | [CSV reader](../src/delimited.zig) · [Interactive heatmap](../examples/sheet_paint.zig) |
 | Find a failure across several colored logs | [Logs](LOGS.md) · [Resizable panes](SPLIT.md) | [Worker](../examples/log_source.zig) · [Search](../examples/log_search.zig) |
+| Open a menu at a moving button or show a tooltip | [Anchored menus](POPOVERS.md) | [Dialog tests](../src/dialog_test.zig) |
+| Select overlapping shapes by their outlines | [Vector drawing and hit testing](VECTOR.md) | [Hit and render checks](../tests/image_parity.py) |
 | Add search, details and a confirmation step | [Forms, focus and layouts](COMPONENTS.md) | [Project review](../examples/projects.zig) |
 | Return one choice to a shell script | [Choose](CHOOSE.md) · [Terminal I/O](TERMINAL.md) | [NUL-delimited filenames and filters](../examples/choose.zig) |
 | Let people discover and run actions | [Command palette](COMMANDS.md) | [Command dashboard](../examples/commands.zig) |
@@ -56,5 +58,5 @@ The Zig source examples and tests run offline. Rust and Go can use a [standalone
 - **導入**　[採用の進め方](ADOPTION.md) · [Zig](ZIG.md) · [Rust](RUST.md) · [Go](GO.md) · [Python](PYTHON.md) · [Node.js](../bindings/js/README.ja.md) · [React](../bindings/react/README.ja.md) · [Solid](../bindings/solid/README.ja.md)
 - **基本設計**　[構成](ARCHITECTURE.md) · [API](API.md) · [フォーカスとモーダル](SCENE.md) · [UIツリー](TREE.md) · [日本語とUnicode](UNICODE.md) · [取り扱い上の注意](SAFETY.md)
 - **エディタと作業履歴**　[エディタ](EDITOR.md) · [1行入力](LINE-EDITOR.md) · [履歴](SESSION.md) · [Markdown](MARKDOWN.md) · [装飾と仮想スクロール](RICHTEXT.md) · [画像添付](ATTACHMENTS.md) · [キャプチャ](CAPTURES.md)
-- **画像とアニメーション**　[ギャラリー](GALLERY.md) · [セルとピクセル](HYBRID.md) · [Studio](STUDIO.md) · [操作デモ](FILM.md) · [ピクセルAPI](PIXELS.md) · [RGB画像](IMAGES.md) · [ラスタライズ](RASTER.md) · [ベクター](VECTOR.md) · [文字](TYPEFACE.md) · [端末への送信](PRESENTER.md) · [Kitty](KITTY-JS.md) · [SIXEL](SIXEL.md)
+- **画像とアニメーション**　[ギャラリー](GALLERY.md) · [セルとピクセル](HYBRID.md) · [Studio](STUDIO.md) · [操作デモ](FILM.md) · [ピクセルAPI](PIXELS.md) · [RGB画像](IMAGES.md) · [ラスタライズ](RASTER.md) · [メニューの配置](POPOVERS.ja.md) · [ベクター](VECTOR.ja.md) · [文字](TYPEFACE.md) · [端末への送信](PRESENTER.md) · [Kitty](KITTY-JS.md) · [SIXEL](SIXEL.md)
 - **運用と移行**　[2.0の対象](V2.md) · [移行](MIGRATION.md) · [OS別の対応](PLATFORMS.md) · [互換性](COMPATIBILITY.md) · [ホスト診断](HOST-CHECK.md) · [Windows](WINDOWS-QA.md) · [性能](PERFORMANCE.md) · [ストリーム](STREAM.md) · [検証記録](VERIFICATION.md) · [開発への参加](../CONTRIBUTING.ja.md)

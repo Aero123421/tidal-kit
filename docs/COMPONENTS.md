@@ -189,6 +189,8 @@ For programmatic selection, call `editor.moveTo(start, false)` followed by `edit
 
 ## Ask for confirmation
 
+For menus at a button, pointer or selection see [Keep a menu next to its button](POPOVERS.md). The example also tests outside dismissal and a resize.
+
 Use `screen.drawModal(self, c, root, dialog)` with a nullable `V.Dialog`. The dialog traps Tab, shortcuts and pointer input. Removing it restores the previous focus if that control still exists. IDs must be distinct across the root and dialog. A destructive action can put Cancel first so Enter initially backs out.
 
 ```zig
