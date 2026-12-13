@@ -19,7 +19,7 @@ from enum import Enum, IntFlag, IntEnum
 from functools import lru_cache
 from pathlib import Path
 from types import SimpleNamespace
-from typing import ClassVar, Iterable, Literal, NamedTuple, Optional, Union
+from typing import Callable, ClassVar, ContextManager, Iterable, Literal, NamedTuple, Optional, Sequence, Union
 
 __version__ = "2.0.0"
 __all__ = ["Tidal", "Cell", "Attr", "Mode", "Batch", "Decoder",
@@ -28,6 +28,7 @@ __all__ = ["Tidal", "Cell", "Attr", "Mode", "Batch", "Decoder",
            "Field", "FieldResult", "FieldState", "FilterIndex", "find",
            "TextArea", "TextAreaState", "Edit", "Picker", "Choice", "Command",
            "CommandPalette", "VirtualList", "Theme", "TestScreen", "Focus", "Region", "Route",
+           "DataGrid", "GridState", "GridEffect", "GridRect", "GridSpan", "GridFrame",
            "Split", "SplitLayout", "ImageMetrics"]
 
 _BG, _FG, _ACCENT = 0x0B0E18, 0xF2F1FC, 0x69E1E5
@@ -315,12 +316,13 @@ def _cell_api(lib):
 class Tidal(_Owned):
     """An owned drawing surface. Use as a context manager or call close()."""
 
-    __slots__ = ("_width", "_height", "_mode")
+    __slots__ = ("_width", "_height", "_mode", "_revision")
 
     def __init__(self, width: int, height: int, *, library=None, mode=Mode.RGB):
         _size(width, height)
         self._lib = _library(library)
         self._width, self._height = width, height
+        self._revision = 0
         handle = self._lib.tidal_create(width, height)
         if not handle:
             raise MemoryError("Tidal allocation failed")
@@ -376,6 +378,7 @@ class Tidal(_Owned):
         if not self._lib.tidal_resize(ctx, width, height):
             raise MemoryError("Tidal resize failed")
         self._width, self._height = width, height
+        self._revision += 1
 
     def clear(self, bg=_BG):
         self._lib.tidal_clear(self._ctx, _rgb(bg))
@@ -1400,6 +1403,20 @@ def _widget_api(lib, kind):
         bind("event", u, p, p, u)
         return api
     bind("destroy", None, p)
+    if kind == "grid":
+        bind("create", p, u, p, u, u)
+        bind("set_rows", u, p, u)
+        bind("freeze", u, p, u)
+        bind("select", u, p, u, u, u)
+        bind("set_sort", u, p, u, u)
+        bind("set_width", u, p, u, u)
+        bind("width", u, p, u)
+        bind("get_state", u, p, p)
+        bind("event", u, p, p, p)
+        bind("begin", u, p, p, p, p, p, u)
+        bind("commit", u, p, u)
+        bind("paint", u, p, p, u, p, u, p, u, p, u, p)
+        return api
     if kind == "focus":
         bind("create", p, u)
         bind("sync", u, p, p, p, u, u)
@@ -2028,6 +2045,257 @@ class FilterIndex:
         if total > count:
             raise ValueError("Expected a valid UTF-8 query")
         return scratch[:total]
+
+
+_GridOrder = Literal["ascending", "descending"]
+_GridText = Union[str, bytes]
+_GRID_ORDERS = (None, "ascending", "descending")
+_GRID_ALIGN = ("left", "center", "right")
+
+
+@dataclass(frozen=True)
+class GridState:
+    """Active cell, half-open selection and applied sort. An empty grid has no selection."""
+    rows: int
+    columns: int
+    frozen: int
+    row: int
+    column: int
+    row_start: int
+    row_end: int
+    column_start: int
+    column_end: int
+    sort_column: Optional[int]
+    order: Optional[_GridOrder]
+    dragging: bool
+
+    @property
+    def selection(self) -> tuple[range, range]:
+        return range(self.row_start, self.row_end), range(self.column_start, self.column_end)
+
+
+@dataclass(frozen=True)
+class GridEffect:
+    """Activate identifies a cell. Sort requests an order. Resized reports the new width."""
+    kind: Literal["ignored", "handled", "changed", "activate", "sort", "resized"]
+    row: Optional[int] = None
+    column: Optional[int] = None
+    order: Optional[_GridOrder] = None
+    width: Optional[int] = None
+
+
+class GridRect(NamedTuple):
+    x: int
+    y: int
+    width: int
+    height: int
+
+
+class GridSpan(NamedTuple):
+    column: int
+    x: int
+    width: int
+    separator: Optional[int]
+
+
+@dataclass(frozen=True)
+class GridFrame:
+    """Visible geometry in absolute cells. The last visible row is end - 1."""
+    first: int
+    end: int
+    frozen: int
+    header: GridRect
+    body: GridRect
+    track: GridRect
+    thumb: GridRect
+    spans: tuple[GridSpan, ...]
+
+    @property
+    def rows(self) -> range:
+        return range(self.first, self.end)
+
+    @property
+    def _label_count(self) -> int:
+        return len(self.spans) * (self.header.height + len(self.rows))
+
+
+class DataGrid(_Owned):
+    """Native virtual grid. Keep your records and sort order in Python."""
+    __slots__ = ("_api", "_columns", "_busy", "_data", "_offsets")
+
+    def __init__(self, rows: int, widths: Sequence[int], *, frozen: int = 0, library=None):
+        if hasattr(self, "_cleanup"):
+            raise RuntimeError("DataGrid is already initialized")
+        self._columns = len(widths)
+        if not 1 <= self._columns <= 256 or isinstance(widths, (str, bytes, bytearray)):
+            raise ValueError("Expected 1..256 column widths")
+        sizes = (C.c_uint32 * self._columns)(*(_uint(widths[i], 8192) for i in range(self._columns)))
+        if not all(sizes):
+            raise ValueError("Column widths must be in 1..8192")
+        self._busy = False
+        self._data = bytearray()
+        self._offsets = (C.c_uint32 * 1)()
+        self._lib = _library(library)
+        self._api = _widget_api(self._lib, "grid")
+        handle = self._api.create(_uint(rows, 0xFFFFFFFF), sizes, self._columns,
+                                  _uint(frozen, self._columns))
+        if not handle:
+            raise MemoryError("DataGrid allocation failed")
+        self._adopt(handle, self._api.destroy)
+
+    def _idle(self):
+        if self._busy:
+            raise RuntimeError("Cannot change DataGrid during drawing")
+        return self._ctx
+
+    def close(self):
+        if self._cleanup.alive:
+            self._idle()
+            super().close()
+            self._data = self._offsets = None
+
+    @property
+    def state(self) -> GridState:
+        words = (C.c_uint32 * 12)()
+        if not self._api.get_state(self._ctx, words):
+            raise RuntimeError("Cannot read DataGrid state")
+        order = _GRID_ORDERS[words[10]]
+        return GridState(*words[:9], words[9] if order else None, order, bool(words[11]))
+
+    def width(self, column: int) -> int:
+        """Configured width, excluding the separator and before clipping."""
+        return self._api.width(self._ctx, _uint(column, self._columns - 1))
+
+    def set_width(self, column: int, width: int) -> None:
+        if not self._api.set_width(self._idle(), _uint(column), _uint(width, 8192)):
+            raise ValueError("Invalid grid column or width")
+
+    def set_rows(self, rows: int) -> None:
+        """Invalidate pointer targets after replacing records, even at the same size."""
+        if not self._api.set_rows(self._idle(), _uint(rows, 0xFFFFFFFF)):
+            raise ValueError("Invalid grid row count")
+
+    def freeze(self, columns: int) -> None:
+        if not self._api.freeze(self._idle(), _uint(columns, self._columns)):
+            raise ValueError("Invalid frozen column count")
+
+    def select(self, row: int, column: int, *, extend: bool = False) -> None:
+        if not self._api.select(self._idle(), _uint(row, 0xFFFFFFFF), _uint(column), _flag(extend)):
+            raise ValueError("Cell outside the grid")
+
+    def set_sort(self, column: Optional[int] = None, order: Optional[_GridOrder] = None) -> None:
+        """Mark an applied sort (ascending by default). Call without arguments to clear."""
+        if column is None:
+            if order is not None:
+                raise ValueError("A sort order requires a column")
+            column = 0
+        elif order is None:
+            order = "ascending"
+        if order is not None and (type(order) is not str or order not in _GRID_ORDERS):
+            raise ValueError("Expected 'ascending' or 'descending'")
+        if not self._api.set_sort(self._idle(), _uint(column), _GRID_ORDERS.index(order)):
+            raise ValueError("Invalid grid sort column")
+
+    def handle(self, event: Union[KeyEvent, MouseEvent, FocusEvent, PasteEvent]) -> GridEffect:
+        """Route focused keys and absolute mouse events, including drag releases."""
+        data = _EVENT.pack(4, 0, 0, 0, 0, 0) if isinstance(event, PasteEvent) else _event_words(event)
+        words = (C.c_uint32 * 6).from_buffer_copy(data)
+        out = (C.c_uint32 * 3)()
+        kind = self._api.event(self._idle(), words, out)
+        row, column, value = out
+        if kind < 3:
+            return GridEffect(("ignored", "handled", "changed")[kind])
+        if kind == 3:
+            return GridEffect("activate", row, column)
+        if kind == 4:
+            return GridEffect("sort", column=column, order=_GRID_ORDERS[value])
+        if kind == 5:
+            return GridEffect("resized", column=column, width=value)
+        raise ValueError("Invalid grid event")
+
+    @contextmanager
+    def _frame(self, ui, area, paint=None):
+        self._check_screen(ui)
+        identity = ui._cleanup, ui._revision
+        rect = (C.c_uint32 * 4)(*area)
+        words = (C.c_uint32 * 21)()  # Five scalars, then four host-endian rectangles.
+        spans = (C.c_uint32 * 4 * self._columns)()
+        if not self._api.begin(self._idle(), ui._ctx, rect, words, spans, self._columns):
+            raise ValueError("Invalid grid layout")
+        ticket, first, end, count, frozen = words[:5]
+        visible = tuple(GridSpan(col, x, w, None if sep == 0xFFFFFFFF else sep)
+                        for col, x, w, sep in spans[:count])
+        rects = (GridRect(*words[i:i + 4]) for i in range(5, 21, 4))
+        frame = GridFrame(first, end, frozen, *rects, visible)
+        self._busy = True
+        try:
+            yield frame
+            # Recheck ownership and liveness after arbitrary Python callbacks.
+            self._check_screen(ui)
+            if identity != (ui._cleanup, ui._revision):
+                raise RuntimeError("Surface changed during grid drawing")
+            if paint is None:
+                ok = self._api.commit(self._ctx, ticket)
+            else:
+                n = frame._label_count
+                length = self._offsets[n]
+                ok = self._api.paint(self._ctx, ui._ctx, ticket,
+                                     C.byref(C.c_char.from_buffer(self._data)) if length else None,
+                                     length, self._offsets, n, *paint)
+            if not ok:
+                raise RuntimeError("Cannot publish grid layout")
+        finally:
+            self._busy = False
+
+    def layout(self, ui: Tidal, x: int = 0, y: int = 0, width: Optional[int] = None,
+               height: Optional[int] = None) -> ContextManager[GridFrame]:
+        """Paint your own cells in a with block. Only normal exit enables hit testing."""
+        return self._frame(ui, _area(ui, x, y, width, height))
+
+    def draw(self, ui: Tidal, headers: Sequence[_GridText], cell: Callable[[int, int], _GridText],
+             x: int = 0, y: int = 0, width: Optional[int] = None, height: Optional[int] = None, *,
+             alignments: Optional[Sequence[Literal["left", "center", "right"]]] = None,
+             focused: bool = True, theme: Optional[Theme] = None) -> GridFrame:
+        """Batch visible labels in row-major order. Indices refer to the current record order."""
+        if not callable(cell):
+            raise TypeError("Expected a cell(row, column) function")
+        if isinstance(headers, (str, bytes, bytearray)) or len(headers) != self._columns:
+            raise ValueError("Expected one header per grid column")
+        align = None
+        if alignments is not None:
+            if len(alignments) != self._columns:
+                raise ValueError("Expected one alignment per grid column")
+            try:
+                align = (C.c_uint32 * self._columns)(
+                    *(_GRID_ALIGN.index(alignments[i]) for i in range(self._columns)))
+            except ValueError:
+                raise ValueError("Expected 'left', 'center' or 'right' for each column") from None
+        paint = align, _flag(focused), _colors(theme)
+        with self._frame(ui, _area(ui, x, y, width, height), paint) as frame:
+            count = frame._label_count
+            if count >= len(self._offsets):
+                capacity = min(_MAX + 1, max(count + 1, 2 * len(self._offsets)))
+                self._offsets = (C.c_uint32 * capacity)()
+            # Reuse both high-water buffers. Only the populated prefix crosses the ABI.
+            offset = index = 0
+
+            def add(value):
+                nonlocal offset, index
+                raw = _encode(value, 16 * _MAX)
+                end = offset + len(raw)
+                if end > 16 * _MAX:
+                    raise ValueError("Visible grid labels exceed 16 MiB")
+                self._data[offset:end] = raw
+                index += 1
+                self._offsets[index] = offset = end
+
+            if frame.header.height:
+                for span in frame.spans:
+                    add(headers[span.column])
+            for row in frame.rows:
+                for span in frame.spans:
+                    add(cell(row, span.column))
+        return frame
 
 
 class VirtualList:

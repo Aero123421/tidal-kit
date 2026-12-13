@@ -14,6 +14,7 @@ from unittest.mock import patch
 import tidal
 
 from tidal import (Action, App, Attr, Batch, Cell, Decoder, FocusEvent, ImageMetrics, KeyEvent, Mode,
+                   DataGrid, GridEffect, GridRect, GridSpan,
                    Field, FieldResult, FieldState, FilterIndex, find,
                    MouseEvent, MousePixel, PasteEvent, PixelSurface, PngError, PngStatus, Tidal,
                    TextArea, TextAreaState, Picker, CommandPalette, Command, Edit,
@@ -621,7 +622,7 @@ class TestCellImages(unittest.TestCase):
                 if name in ("tidal_draw_rgb", "tidal_measure_image", "tidal_pixels_load_png_status",
                             "tidal_split_layout", "tidal_cell_at", "tidal_text_cursor",
                             "tidal_set_text_cursor", "tidal_ansi_line", "tidal_ansi_width",
-                            "tidal_field_create", "tidal_find", "tidal_filter"):
+                            "tidal_field_create", "tidal_find", "tidal_filter", "tidal_grid_create"):
                     raise AttributeError(name)
                 return getattr(self.library, name)
 
@@ -650,6 +651,8 @@ class TestCellImages(unittest.TestCase):
                     Field()
                 with self.assertRaisesRegex(NotImplementedError, "Unicode filtering"):
                     FilterIndex()
+                with self.assertRaisesRegex(RuntimeError, "Rebuild Tidal for grid"):
+                    DataGrid(1, [1])
                 self.assertEqual(ui.snapshot(), "OK")
 
 
@@ -1131,6 +1134,209 @@ class TestField(unittest.TestCase):
         for size in (0, 65537):
             with self.assertRaises(ValueError):
                 Field(max_bytes=size)
+
+
+class TestDataGrid(unittest.TestCase):
+    def test_only_visible_labels_are_requested(self):
+        headers = ["Job", "City", "Stage", "Seconds"]
+        calls = []
+
+        def cell(row, column):
+            calls.append((row, column))
+            return str(row + 1) if column == 0 else "海"
+
+        with DataGrid(1_000_000, [8, 12, 16, 10], frozen=1) as grid, Tidal(80, 5) as ui:
+            with patch.object(grid._api, "paint", wraps=grid._api.paint) as paint:
+                first = grid.draw(ui, headers, cell)
+                self.assertEqual(paint.call_count, 1)
+            self.assertEqual(first.body, GridRect(0, 1, 79, 4))
+            self.assertEqual(first.track, GridRect(79, 1, 1, 4))
+            self.assertEqual(first.spans[0], GridSpan(0, 0, 8, 8))
+            self.assertEqual(calls, [(r, c) for r in range(4) for c in range(4)])
+            self.assertEqual(grid.handle(KeyEvent("end", ctrl=True)), GridEffect("changed"))
+            self.assertEqual(grid.handle(KeyEvent("enter")), GridEffect("activate", 999999, 3))
+            calls.clear()
+            ui.resize(20, 5)
+            narrow = grid.draw(ui, headers, cell)
+            self.assertEqual(narrow.frozen, 1)
+            self.assertEqual(narrow.rows, range(999996, 1000000))
+            self.assertEqual(calls, [(r, c) for r in narrow.rows for c in (0, 3)])
+            self.assertEqual(first.rows, range(4))
+            self.assertIn("1000000", ui.snapshot())
+            calls.clear()
+            ui.resize(1, 1)
+            tiny = grid.draw(ui, headers, cell)
+            self.assertEqual(tiny.header.height, 0)
+            self.assertEqual(tiny.frozen, 0)
+            self.assertEqual(tiny.spans, (GridSpan(3, 0, 1, None),))
+            self.assertEqual(calls, [(999999, 3)])
+            calls.clear()
+            hidden = grid.draw(ui, headers, cell, width=0)
+            self.assertFalse(hidden.rows or hidden.spans or calls)
+
+    def test_selection_sort_and_resize(self):
+        with DataGrid(0xFFFFFFFF, [3, 4, 5]) as grid:
+            grid.select(0xFFFFFFFE, 2)
+            grid.select(0xFFFFFFFC, 1, extend=True)
+            state = grid.state
+            self.assertEqual(state.selection, (range(0xFFFFFFFC, 0xFFFFFFFF), range(1, 3)))
+            self.assertEqual(grid.handle(KeyEvent("escape")).kind, "changed")
+            self.assertEqual(grid.state.selection, (range(0xFFFFFFFC, 0xFFFFFFFD), range(1, 2)))
+            grid.freeze(2)
+            self.assertEqual(grid.state.frozen, 2)
+            grid.set_width(1, 8)
+            self.assertEqual(grid.handle(KeyEvent("right", alt=True)),
+                             GridEffect("resized", column=1, width=9))
+            self.assertEqual(grid.width(1), 9)
+            intent = grid.handle(KeyEvent("char", "s"))
+            self.assertEqual(intent, GridEffect("sort", column=1, order="ascending"))
+            self.assertIsNone(grid.state.sort_column)
+            grid.set_sort(intent.column, intent.order)
+            self.assertEqual(grid.state.order, "ascending")
+            self.assertEqual(grid.handle(KeyEvent("char", "s")).order, "descending")
+            grid.set_sort()
+            self.assertIsNone(grid.state.order)
+            grid.set_rows(0)
+            self.assertEqual(grid.state.selection, (range(0), range(0)))
+            self.assertEqual(grid.handle(KeyEvent("enter")).kind, "ignored")
+            grid.handle(KeyEvent("right"))
+            self.assertEqual(grid.handle(KeyEvent("char", "s")).column, 2)
+            with self.assertRaises(ValueError):
+                grid.select(0, 0)
+            with Tidal(20, 1) as ui:
+                empty = grid.draw(ui, ["A", "B", "C"], lambda *_: self.fail("Empty body"))
+                self.assertEqual((empty.header.height, empty.body.height), (1, 0))
+                self.assertIn("C", ui.snapshot())
+
+    def test_clip_styles_and_binary_labels(self):
+        with Tidal(25, 4, mode="mono") as ui, DataGrid(1, [8, 8]) as grid:
+            ui.fill(0, 0, 25, 4, ".")
+            def draw(focused):
+                return grid.draw(ui, ["City", "ID"], lambda r, c: ("海", b"A\0\xffB")[c],
+                                 3, 2, 99, 99, alignments=("right", "left"),
+                                 focused=focused, theme=Theme.HIGH_CONTRAST_LIGHT)
+
+            frame = draw(True)
+            self.assertEqual(frame.body, GridRect(3, 3, 22, 1))
+            self.assertEqual(ui.cell_at(2, 3).text, ".")
+            self.assertEqual(ui.cell_at(9, 3).text, "海")
+            self.assertTrue(ui.cell_at(9, 3).attrs & Attr.REVERSE)
+            self.assertIn("A\ufffd\ufffdB", ui.snapshot())
+            self.assertTrue(ui.render())
+            draw(True)
+            self.assertEqual(ui.render(), b"")
+            draw(False)
+            self.assertTrue(ui.cell_at(9, 3).attrs & Attr.UNDERLINE)
+
+    def test_custom_paint_mouse_and_stale_press(self):
+        with DataGrid(40, [6, 6]) as grid, Tidal(22, 7) as ui:
+            with grid.layout(ui, 3, 1, 16, 5) as frame:
+                for y, r in enumerate(frame.rows, frame.body.y):
+                    for span in frame.spans:
+                        ui.text(span.x, y, f"{r}/{span.column}", max_width=span.width)
+            self.assertIn("2/1", ui.snapshot())
+            x, y = frame.spans[1].x, frame.body.y + 2
+            press = MouseEvent("left", "press", x, y)
+            grid.handle(KeyEvent("end"))
+            grid.handle(press)  # Targets the visible row, even before the next repaint.
+            grid.handle(MouseEvent("none", "release", x, y))
+            self.assertEqual(grid.handle(KeyEvent("enter")), GridEffect("activate", 2, 1))
+            sep, top = frame.spans[0].separator, frame.header.y
+            grid.handle(MouseEvent("left", "press", sep, top))
+            self.assertTrue(grid.state.dragging)
+            grid.handle(MouseEvent("left", "move", sep + 2, top))
+            self.assertEqual(grid.width(0), 8)
+            grid.handle(FocusEvent(False))
+            self.assertFalse(grid.state.dragging)
+            self.assertEqual(grid.width(0), 6)
+            grid.set_rows(40)
+            self.assertEqual(grid.handle(press).kind, "ignored")
+            self.assertEqual(grid.handle(KeyEvent("enter")).kind, "ignored")
+            grid.draw(ui, ["A", "B"], lambda *_: "")
+            self.assertEqual(grid.handle(KeyEvent("enter")).kind, "activate")
+
+    def test_sort_and_click_in_one_terminal_burst(self):
+        records = [("42", "York"), ("17", "Oslo")]
+        chosen = []
+        with DataGrid(len(records), [5, 8]) as grid:
+            def draw(ui):
+                grid.draw(ui, ["ID", "City"], lambda r, c: records[r][c])
+
+            def update(event):
+                effect = grid.handle(event)
+                if effect.kind == "sort":
+                    records.sort(key=lambda r: r[effect.column], reverse=effect.order == "descending")
+                    grid.set_rows(len(records))
+                    grid.set_sort(effect.column, effect.order)
+                elif effect.kind == "activate":
+                    chosen.append(records[effect.row][0])
+                return Action.REDRAW
+
+            with TestScreen(14, 3, draw, update) as screen:
+                click_header = b"\x1b[<0;7;1M\x1b[<0;7;1m"
+                click_row = b"\x1b[<0;7;2M\x1b[<0;7;2m"
+                screen.feed(click_header + click_row + b"\r")
+                self.assertFalse(chosen)
+                self.assertIn("↑", screen.snapshot())
+                self.assertIn("Oslo", screen.snapshot().splitlines()[1])
+                screen.feed(click_row + b"\r")
+                self.assertEqual(chosen, ["17"])
+
+    def test_failed_or_reentrant_paint_never_commits(self):
+        headers = ["Row"]
+        with DataGrid(4, [8]) as grid, Tidal(10, 4) as ui:
+            grid.draw(ui, headers, lambda *_: "old")
+            before = ui.snapshot()
+            def broken(r, c):
+                if r == 1:
+                    raise LookupError("unavailable")
+                return "new"
+
+            with self.assertRaisesRegex(LookupError, "unavailable"):
+                grid.draw(ui, headers, broken)
+            self.assertEqual(ui.snapshot(), before)
+            press = MouseEvent("left", "press", 1, 2)
+            self.assertEqual(grid.handle(press).kind, "ignored")
+            for mutate in (grid.close, lambda: grid.set_rows(3), lambda: grid.draw(ui, headers, broken)):
+                with self.assertRaisesRegex(RuntimeError, "during drawing"):
+                    grid.draw(ui, headers, lambda *_: mutate())
+            with self.assertRaisesRegex(ValueError, "abort"):
+                with grid.layout(ui):
+                    self.assertEqual(grid.state.rows, 4)
+                    raise ValueError("abort")
+            self.assertEqual(grid.handle(press).kind, "ignored")
+            with self.assertRaisesRegex(RuntimeError, "Surface changed"):
+                with grid.layout(ui):
+                    ui.resize(8, 2)
+            with self.assertRaisesRegex(RuntimeError, "Surface changed"):
+                with grid.layout(ui):
+                    ui.resize(10, 4)
+                    ui.resize(8, 2)
+            self.assertEqual(grid.handle(press).kind, "ignored")
+            grid.draw(ui, headers, lambda *_: "retry")
+            self.assertIn("retry", ui.snapshot())
+            with self.assertRaisesRegex(RuntimeError, "closed"):
+                grid.draw(ui, headers, lambda *_: ui.close() or "closed")
+
+    def test_grid_bounds_and_lifetime(self):
+        for widths in ([], [0], [8193], [1] * 257, [True]):
+            with self.assertRaises((ValueError, TypeError)):
+                DataGrid(8, widths)
+        with DataGrid(1, [1]) as grid, Tidal(4, 2) as ui, ThreadPoolExecutor(1) as pool:
+            for fn in (lambda: grid.set_rows(1 << 32), lambda: grid.select(-1, 0),
+                       lambda: grid.set_sort(0, "up"), lambda: grid.set_width(0, 0),
+                       lambda: grid.width(1), lambda: grid.freeze(2),
+                       lambda: grid.draw(ui, [], str), lambda: grid.draw(ui, ["a"], str, alignments=["bad"]),
+                       lambda: grid.draw(ui, ["a"], lambda *_: 1),
+                       lambda: grid.draw(ui, ["a"], lambda *_: b"x" * (16 << 20)),
+                       lambda: copy.copy(grid)):
+                with self.assertRaises((ValueError, TypeError)):
+                    fn()
+            with self.assertRaisesRegex(RuntimeError, "creating thread"):
+                pool.submit(grid.select, 0, 0).result()
+        grid.close()
+        with self.assertRaisesRegex(RuntimeError, "closed"):
+            grid.width(0)
 
 
 class TestWidgets(unittest.TestCase):

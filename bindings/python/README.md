@@ -244,6 +244,46 @@ with Field() as query, Tidal(24, 3) as ui:
 - `index.filter(query)` returns an independent `array('I')` of zero-based indices in source order, including duplicates. An empty query matches all rows. `len(index)` counts all labels. `append(label)` returns the new row number. Use `rebuild(labels)` after sorting or replacing records, or `clear()` to release the buffers. Keep the index on its creating thread. It needs no `close()`.
 - Both search functions take `str` or `bytes`. Queries must be valid UTF-8 up to 512 bytes. Labels can include NUL and newlines. A malformed byte breaks a match. The limit is 64 MiB per `find` label or per entire index, with up to 1,048,576 rows. `find` returns the first half-open byte range or `None`. Unicode 15 simple case folding matches `Kſ` with `ks` and `σ` with `ς`. It leaves `ß` distinct from `ss` and performs no normalization.
 
+### Draw and select cells in a large table
+
+`DataGrid` keeps column widths, scrolling and selection. Your app owns the records. This example selects the last two columns of the last two jobs. The five-row screen needs one header and **16 calls to `cell`** for a million jobs.
+
+```python
+from tidal import Attr, DataGrid, KeyEvent, Tidal
+
+def cell(row, column):
+    if column == 0:
+        return str(row + 1)
+    if column == 1:
+        return ("東京", "Paris")[row % 2]
+    if column == 2:
+        return "Retry" if row % 5 == 0 else "Done"
+    return str(row % 60)
+
+with DataGrid(1_000_000, [8, 12, 16, 10], frozen=1) as grid, Tidal(50, 5) as ui:
+    grid.select(999998, 2)
+    grid.select(999999, 3, extend=True)
+    frame = grid.draw(ui, ["Job", "City", "Stage", "Seconds"], cell,
+                      alignments=["right", "left", "left", "right"])
+    assert frame.rows == range(999996, 1000000)
+    assert grid.state.selection == (range(999998, 1000000), range(2, 4))
+    assert ui.cell_at(frame.spans[-1].x, 4).attrs & Attr.REVERSE
+    effect = grid.handle(KeyEvent("enter"))
+    assert (effect.kind, effect.row, effect.column) == ("activate", 999999, 3)
+    print(ui.snapshot())
+```
+
+The snapshot shows plain text. The active cell uses reverse video on a focused grid. Inspect `cell_at()` to test that emphasis.
+
+Use `grid.draw(ui, headers, cell, x, y, width, height)` inside a pane. The rectangle defaults to the whole surface. Provide one header and, optionally, one alignment (`"left"`, `"center"`, `"right"`) per column. The callback gets the current zero-based row and column, once per visible body cell in row order. Use plain `str` or UTF-8 `bytes`. Visible labels including headers share a 16 MiB limit. The grid paints the batch in one native call and retains its largest buffers for reuse until `close()`.
+
+- **Selection.** `grid.state.row` and `column` identify the active cell when `rows` is nonzero. `selection` is a pair of half-open ranges, both empty for an empty grid. Pass keys only to the focused grid and draw inactive grids with `focused=False`. Arrows move, Shift extends, Ctrl+Home and Ctrl+End jump to opposite corners. Esc cancels a drag or collapses the range. Use the original absolute mouse events, including releases outside the pane.
+- **Responses.** Inspect `grid.handle(event).kind`. Forward `"ignored"` to other shortcuts. `"handled"` consumes a key at a limit. Redraw on `"changed"` or `"resized"`. The latter reports the new `column` and `width` after Alt+Left/Right or a header separator drag. Enter returns `"activate"` with the target cell.
+- **Sorting.** Pressing **s** or clicking a heading returns `"sort"` with `column` and `order` (`"ascending"` or `"descending"`). Apply that order to your records, call `grid.set_rows(len(records))` even if the count stayed the same, then `grid.set_sort(effect.column, effect.order)` and redraw. To follow a record, select its new position by stable ID. `grid.set_sort()` clears the marker. Old mouse targets remain disabled until the next successful frame.
+- **Sizing.** Set 0–4,294,967,295 rows and 1–256 columns. `grid.width(i)` and `grid.set_width(i, n)` use widths of 1–8192 terminal cells, excluding separators. `grid.freeze(n)` pins a prefix when space permits. Narrow panes prioritize the active cell. A one-line pane shows the body if there are records.
+
+For custom painting, use `with grid.layout(ui, x, y, width, height) as frame:`. Both layout and draw return the same absolute geometry. Iterate `enumerate(frame.rows, frame.body.y)` for screen rows and source indices. Each item in `frame.spans` gives `column`, `x`, clipped `width` and optional `separator`. The header, body, scrollbar track and thumb are unpackable rectangles. Mouse targets become active only on normal exit. A raised exception can leave custom drawing on screen. Keep the grid and surface on their creating thread. During a frame, leave the grid unchanged and keep the surface open at the same size.
+
 ### Choose a widget palette
 
 `Theme()` keeps the standard colors. Use `Theme.DUSK` for peach accents on navy, `Theme.HIGH_CONTRAST_DARK` for cyan focus on black, or `Theme.HIGH_CONTRAST_LIGHT` for blue focus on white. Preview the presets in `snippets.py` with `--theme dusk`, `--theme dark` or `--theme light`. When drawing your own screen, clear it with the same background you pass to controls.

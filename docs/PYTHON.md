@@ -255,6 +255,46 @@ with Field() as query, Tidal(24, 3) as ui:
 - `index.filter(query)` は一致した元の行番号（0 始まり）を独立した `array('I')` で返します。同じラベルも元の順序で残り、空の検索語なら全件一致します。`len(index)` は全件数で、`append(label)` は新しい行番号を返します。並べ替えや置き換えの後は `rebuild(labels)`、バッファを解放するには `clear()` を使います。作成したスレッドで使用し、`close()` は不要です。
 - 検索には `str` と `bytes` が使えます。検索語は正しい UTF-8 で 512 バイト以内です。ラベルに NUL や改行を含められ、不正なバイトをまたいだ一致はありません。`find` のラベルまたはインデックス全体の上限は 64 MiB、件数は最大 1,048,576 行です。`find` は最初の一致のバイト範囲（終端を含まない）または `None` を返します。Unicode 15 の単純ケースフォールディングにより `Kſ` と `ks`、`σ` と `ς` は一致します。`ß` と `ss` は区別し、正規化は行いません。
 
+### 大きな表を描画してセルを範囲選択する
+
+`DataGrid` が列幅、スクロール、選択を管理し、レコードはアプリが保持します。次の例では末尾 2 行の最後の 2 列を選択します。100 万行あっても、5 行の画面では見出し 1 行と本文 4 行で、**`cell` の呼び出しは 16 回**です。
+
+```python
+from tidal import Attr, DataGrid, KeyEvent, Tidal
+
+def cell(row, column):
+    if column == 0:
+        return str(row + 1)
+    if column == 1:
+        return ("東京", "Paris")[row % 2]
+    if column == 2:
+        return "Retry" if row % 5 == 0 else "Done"
+    return str(row % 60)
+
+with DataGrid(1_000_000, [8, 12, 16, 10], frozen=1) as grid, Tidal(50, 5) as ui:
+    grid.select(999998, 2)
+    grid.select(999999, 3, extend=True)
+    frame = grid.draw(ui, ["Job", "City", "Stage", "Seconds"], cell,
+                      alignments=["right", "left", "left", "right"])
+    assert frame.rows == range(999996, 1000000)
+    assert grid.state.selection == (range(999998, 1000000), range(2, 4))
+    assert ui.cell_at(frame.spans[-1].x, 4).attrs & Attr.REVERSE
+    effect = grid.handle(KeyEvent("enter"))
+    assert (effect.kind, effect.row, effect.column) == ("activate", 999999, 3)
+    print(ui.snapshot())
+```
+
+スナップショットは文字だけを返します。フォーカスのある表では現在のセルを反転表示します。反転は `cell_at()` で確認できます。
+
+画面の一部に描くには `grid.draw(ui, headers, cell, x, y, width, height)` を使います。領域を省略すると画面全体に描きます。全列分の見出しと、必要に応じて各列の配置（`"left"`、`"center"`、`"right"`）を渡してください。画面に入る本文のセルだけを行ごとに左から順に処理し、現在の 0 始まりの行番号と列番号をコールバックに渡します。装飾のない `str` または UTF-8 の `bytes` を返してください。見出しを含めて表示するラベルの合計は 16 MiB までです。ネイティブ関数 1 回でまとめて描画します。拡張したバッファは再利用のため `close()` まで保持します。
+
+- **選択**　`rows` が 0 でなければ `grid.state.row` と `column` が現在のセルです。`selection` は終端を含まない行と列の range の組です。空の表ならどちらも空です。キー入力はフォーカスのある表だけに渡し、非アクティブな表は `focused=False` で描きます。矢印キーで移動、Shift 併用で範囲選択、Ctrl+Home と Ctrl+End で左上と右下に移動します。Esc でドラッグを取り消すか範囲を解除します。マウスは領域外でボタンを離したときも画面の絶対座標で渡します。
+- **応答**　`grid.handle(event).kind` を確認します。`"ignored"` は別のショートカットに回せます。`"handled"` は端に達して入力を消費した状態です。`"changed"` と `"resized"` は再描画します。Alt+左右キーや見出しの区切りのドラッグで幅が変わると、後者には `column` と新しい `width` が入ります。Enter で `"activate"` と対象セルが返ります。
+- **並べ替え**　**s** キーまたは見出しのクリックで `"sort"` と `column`、`order`（`"ascending"`、`"descending"`）が返ります。レコードを並べ替え、件数が変わらなくても `grid.set_rows(len(records))` を呼び、その後で `grid.set_sort(effect.column, effect.order)` を呼んで再描画します。同じレコードを追うには固定 ID から新しい位置を調べて選択し直してください。`grid.set_sort()` で印を消します。次の描画が成功するまで以前のクリック位置は無効です。
+- **寸法**　行数は 0〜4,294,967,295、列数は 1〜256 です。`grid.width(i)` と `grid.set_width(i, n)` は区切りを除いた 1〜8192 セルの列幅を扱います。`grid.freeze(n)` は先頭の列を固定します。幅が足りなければ現在のセルを優先し、1 行しかなければデータがある限り本文を表示します。
+
+独自に描画するには `with grid.layout(ui, x, y, width, height) as frame:` を使います。`draw` と同じ絶対座標が得られます。`enumerate(frame.rows, frame.body.y)` で画面上の行と元の行番号を取り出し、`frame.spans` の各要素から列番号 `column`、左端 `x`、表示幅 `width`、区切り位置 `separator`（なければ `None`）を読み取ります。見出し、本文、スクロールバーとつまみは矩形として展開できます。正常終了したときだけマウス操作が有効になります。例外が発生しても独自の描画は画面に残ることがあります。表と画面は作成したスレッドで使い、描画中は表の変更、画面のサイズ変更や終了を避けてください。
+
 ### 部品の配色を選ぶ
 
 `Theme()` は従来の標準色です。紺地に淡いオレンジのアクセントを使う `Theme.DUSK`、黒地に水色でフォーカスを示す `Theme.HIGH_CONTRAST_DARK`、白地に青を使う `Theme.HIGH_CONTRAST_LIGHT` を選べます。`snippets.py` に `--theme dusk`、`--theme dark`、`--theme light` のいずれかを付けて試せます。自分の画面を描くときは、画面を消去するときも部品と同じ背景色を使います。
