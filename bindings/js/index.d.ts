@@ -175,6 +175,7 @@ export declare function stack(options: Container, ...children: Tree[]): Tree;
 export declare function modal(options: Modal, ...children: Tree[]): Tree;
 export declare function button(value: string, options: Button): Tree;
 /** Controllers with handle() default to focusable and need a unique id. */
+export declare function view(painter: ViewController, options?: Layout): Tree;
 export declare function view(painter: Painter, options?: Layout): Tree;
 export declare function virtualList(options: Virtual, item: Item): Tree;
 export declare class Focus {
@@ -263,6 +264,9 @@ export declare class Tidal {
   dataGrid(options: DataGridOptions): DataGrid;
   /** Create once per multiline editor. Destroying the screen closes all of its editors. */
   textArea(options?: TextAreaOptions): TextArea;
+  /** Replace the clipped area with a chronological Braille trace. Up to
+   * 1,048,576 float32 samples. NaN and infinities leave gaps. */
+  trace(values: Float32Array | readonly number[], options?: TraceOptions): TracePlot;
   /** Index up to 1 MiB of UTF-8 once. Width defaults to the screen. Destroying
    * the screen closes all documents created on it. */
   document(text: string, width?: number, options?: DocumentOptions): TextDocument;
@@ -307,7 +311,7 @@ export declare class Region {
 }
 export interface Region extends Pick<Tidal,
   "width" | "height" | "supportsDrawRGB" | "region" | "measure" | "find" | "clear" |
-  "wrappedHeight" | "wrappedText" | "colorScale" | "contrastRatio" | "ink" |
+  "wrappedHeight" | "wrappedText" | "trace" | "colorScale" | "contrastRatio" | "ink" |
   "ansiLine" | "ansiWidth" | "cellAt" | "textCursor" | "setTextCursor" | "clearTextCursor" |
   "fill" | "text" | "panel" | "progress" | "line" | "drawRGB" | "measureImage" | "draw" | "inspect"> {}
 
@@ -517,6 +521,60 @@ export declare class FilterIndex {
   filterInto(query: string | Uint8Array, output: Uint32Array): number;
   /** Drop the private Wasm instance and storage. Safe to call twice. */
   destroy(): void;
+}
+
+/** Zero-based sample indices [first, end). */
+export interface SampleRange { first: number; end: number }
+export interface TraceExtent { min: number; max: number }
+export interface TraceOptions extends Bounds {
+  /** Omit for automatic finite bounds. Equal bounds draw a centered line. */
+  extent?: TraceExtent | null;
+  style?: Style;
+  /** Style for the entire selected band, including gaps. Defaults to reverse. */
+  selected?: Style;
+  highlight?: SampleRange | null;
+  /** Sync to this lane and use the brush's selection instead of highlight. */
+  brush?: Brush;
+}
+
+/** Snapshot of geometry on the creating screen. Does not retain the samples.
+ * Coordinates are absolute even when drawing in a region. Dots are 2 × 4
+ * per cell. Query while the screen is open. */
+export declare class TracePlot {
+  private constructor();
+  readonly area: Readonly<Required<Bounds>>;
+  readonly count: number;
+  readonly extent: Readonly<TraceExtent> | null;
+  /** Sample bucket for a cell, including any missing measurements. */
+  at(x: number, y: number): SampleRange | null;
+  dotAt(x: number, y: number): SampleRange | null;
+  /** Absolute cell rectangle for a sample or range of samples. */
+  band(index: number): Required<Bounds> | null;
+  selection(range: SampleRange | null): Required<Bounds> | null;
+  /** Absolute Braille dot for a visible finite sample. */
+  dot(index: number, value: number): { x: number; y: number } | null;
+  /** Value at the center of an absolute cell row. */
+  valueAt(y: number): number | null;
+  valueAtDot(y: number): number | null;
+}
+
+export type BrushEffect = "ignored" | "preview" | "changed" | "cancelled";
+/** Keep one per timeline. Pass brush.range as highlight on related lanes. */
+export declare class Brush {
+  /** Includes any live preview. Both range and cursor are null without a selection. */
+  readonly range: SampleRange | null;
+  readonly cursor: number | null;
+  readonly dragging: boolean;
+  /** For a custom lane, or before an initial set. trace normally syncs automatically. */
+  sync(area: Tidal | Region, count: number): SampleRange | null;
+  /** After trace or sync, clamp to available samples. Pass null to clear. */
+  set(range: SampleRange | null): void;
+  /** Route absolute mouse events, including captured drags outside the lane.
+   * Forward keyboard events to the active lane. Only ignored is unhandled. */
+  handle(event: InputEvent): BrushEffect;
+  /** Roll back an active drag on lost capture or source replacement. */
+  cancel(): "cancelled" | "ignored";
+  cancelPointer(): void;
 }
 
 export interface SplitOptions {

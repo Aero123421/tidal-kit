@@ -78,14 +78,15 @@ async function instantiateCore(wasm) {
   return exports;
 }
 
-let inputCore, inputContext, splitScratch, regionScreen;
+let inputCore, inputContext, inputRevision, screenScratch, regionScreen;
 export class Tidal {
   static {
     inputCore = ui => ui.#wasm;
     inputContext = ui => ui.#ptr;
-    splitScratch = ui => {
+    inputRevision = ui => ui.#revision;
+    screenScratch = (ui, count) => {
       ui.#open();
-      return ui.#words(28);
+      return ui.#words(count);
     };
   }
   #wasm;
@@ -131,7 +132,8 @@ export class Tidal {
   }
 
   // Text input and snapshot output are synchronous and never overlap.
-  // Keep at most 1 MiB plus a rect header. Never cache a view across memory.grow.
+  // Text uses up to 1 MiB plus a header. A trace can reuse up to 4 MiB
+  // plus its records. Never cache a view across memory.grow.
   #reserve(needed) {
     if (this.#capacity >= needed) return true;
     const capacity = Math.max(256, needed, Math.min(MAX, 2 * this.#capacity));
@@ -338,6 +340,8 @@ export class Tidal {
   textArea(options) {
     return createTextArea(this.#controlOwner("TextArea"), options);
   }
+
+  trace(values, options) { return drawTrace(this, this, values, options); }
 
   document(text, width = this.width, { wrap = "word" } = {}) {
     const owner = this.#controlOwner("TextDocument");
@@ -615,6 +619,7 @@ export class Region {
   get supportsDrawRGB() { return this.#ui.supportsDrawRGB; }
   region(bounds) { return new Region(key, this.#ui, cellRect(this, bounds)); }
   measure(value) { return this.#ui.measure(value); }
+  trace(values, options) { return drawTrace(this.#ui, this, values, options); }
   colorScale(stops, size) { return this.#ui.colorScale(stops, size); }
   contrastRatio(a, b, mode) { return this.#ui.contrastRatio(a, b, mode); }
   ink(bg, dark, light, mode) { return this.#ui.ink(bg, dark, light, mode); }
@@ -743,7 +748,7 @@ function docSpan(span, size, foreground = FG, background = BG) {
   return [uint(start, "start", size), uint(end, "end", size), rgb(fg), rgb(bg), flags(attrs), uint(tag, "tag", 0xffffffff)];
 }
 
-function docWords(data, offset, words) {
+function writeWords(data, offset, words) {
   for (let i = 0; i < words.length; i++) data.setUint32(offset + i * 4, words[i], true);
 }
 
@@ -842,7 +847,7 @@ export class TextDocument {
     // grow memory or even destroy this screen.
     const packed = new Uint8Array(count * 24);
     const view = new DataView(packed.buffer);
-    for (let i = 0; i < count; i++) docWords(view, i * 24, docSpan(spans[i], this.#size));
+    for (let i = 0; i < count; i++) writeWords(view, i * 24, docSpan(spans[i], this.#size));
     const { wasm, scratch } = this.#open();
     // Don't retain a 1.5 MiB maximum span table on every screen.
     const temporary = packed.length > MAX;
@@ -886,8 +891,8 @@ export class TextDocument {
     this.#open();
     const ptr = owner.scratch(10);
     const data = new DataView(owner.wasm.memory.buffer, ptr, 40);
-    docWords(data, 0, [r.x, r.y, r.width, r.height]);
-    if (mark) docWords(data, 16, mark);
+    writeWords(data, 0, [r.x, r.y, r.width, r.height]);
+    if (mark) writeWords(data, 16, mark);
     const rows = owner.wasm.tidal_document_draw(this.#ptr, owner.ctx, ptr, first, fg, bg, attrs, mark ? ptr + 16 : 0);
     if (rows === -1) throw new RangeError("Invalid document draw or highlight range");
     return rows;
@@ -1025,6 +1030,211 @@ function eventWords(event) {
   }
 }
 
+const traceEffects = ["ignored", "preview", "changed", "cancelled"];
+const traceOps = ["draw", "hit", "band", "dot", "value"];
+const brushOps = ["sync", "set", "event", "cancel"];
+let stageBrush, acceptBrush;
+
+function traceRange(range) {
+  if (range === null) return [0, 0];
+  const { first, end } = range;
+  uint(first, "first", 0xffffffff);
+  uint(end, "end", 0xffffffff);
+  if (first > end) throw new RangeError("Expected first <= end");
+  return [first, end];
+}
+
+function traceStyle(style) {
+  if (!style || typeof style !== "object" || Array.isArray(style)) throw new TypeError("Expected a trace style");
+  const { fg = ACCENT, bg = BG, attrs = 0 } = style;
+  return [rgb(fg), rgb(bg), flags(attrs)];
+}
+
+function traceSamples(values) {
+  if (values instanceof Float32Array && ArrayBuffer.isView(values)) {
+    const count = uint(values.length, "samples", MAX);
+    return new Float32Array(values.buffer, values.byteOffset, count);
+  }
+  if (!Array.isArray(values)) throw new TypeError("Expected number[] or Float32Array");
+  // Resolve array getters before borrowing Wasm memory. For repeated draws
+  // pass a Float32Array to avoid this intermediate copy.
+  const samples = new Float32Array(uint(values.length, "samples", MAX));
+  for (let i = 0; i < samples.length; i++) {
+    const value = values[i];
+    if (typeof value !== "number") throw new TypeError("Expected numeric samples");
+    samples[i] = value;
+    if (Number.isFinite(value) && !Number.isFinite(samples[i])) throw new RangeError("Sample exceeds float32");
+  }
+  return samples;
+}
+
+function drawTrace(ui, area, values, { x, y, width, height, extent = null, style = {},
+  selected = { attrs: Attr.reverse }, highlight = null, brush } = {}) {
+  const options = [...traceStyle(style), ...traceStyle(selected), ...traceRange(highlight), Number(extent !== null)];
+  const { min, max } = extent ?? { min: 0, max: 0 };
+  if (extent !== null && (!Number.isFinite(min) || !Number.isFinite(max) || min > max ||
+      !Number.isFinite(Math.fround(min)) || !Number.isFinite(Math.fround(max))))
+    throw new RangeError("Expected finite float32 trace bounds with min <= max");
+  const samples = traceSamples(values);
+  const r = cellRect(area, { x, y, width, height });
+  const w = inputCore(ui);
+  if (traceOps.some(op => !w?.["tidal_trace_" + op]))
+    throw new Error("Trace requires an open screen with a matching tidal.wasm");
+  // Rect, options, optional brush, output plot, then aligned f32 samples.
+  // Round large buffers up to avoid reallocating for each appended sample.
+  const count = uint(samples.length, "samples", MAX);
+  const capacity = count > MAX / 4 ? 2 ** Math.ceil(Math.log2(count)) : count;
+  const ptr = screenScratch(ui, 39 + capacity);
+  const data = new DataView(w.memory.buffer, ptr, 156 + 4 * count);
+  writeWords(data, 0, [r.x, r.y, r.width, r.height]);
+  writeWords(data, 16, options);
+  data.setFloat32(52, min, true);
+  data.setFloat32(56, max, true);
+  if (littleEndian) new Float32Array(w.memory.buffer, ptr + 156, count).set(samples);
+  else for (let i = 0; i < count; i++) data.setFloat32(156 + 4 * i, samples[i], true);
+  if (brush !== undefined) stageBrush(brush, ui, ptr + 60);
+  if (!w.tidal_trace_draw(inputContext(ui), ptr, ptr + 156, count, ptr + 16, brush === undefined ? 0 : ptr + 60, ptr + 124))
+    throw new RangeError("Invalid trace");
+  if (brush !== undefined) acceptBrush(brush, ui, ptr + 60);
+  return new TracePlot(key, ui, ptr + 124);
+}
+
+function traceRect(data) {
+  return { x: data.getUint32(0, true), y: data.getUint32(4, true),
+    width: data.getUint32(8, true), height: data.getUint32(12, true) };
+}
+
+/** Geometry only. Samples can be reused as soon as trace() returns. */
+export class TracePlot {
+  #screen;
+  #state;
+  constructor(token, ui, ptr) {
+    if (token !== key) throw new TypeError("Use ui.trace(samples)");
+    this.#screen = ui;
+    this.#state = new Uint8Array(inputCore(ui).memory.buffer, ptr, 32).slice();
+    const data = new DataView(this.#state.buffer);
+    this.area = Object.freeze(traceRect(data));
+    this.count = data.getUint32(16, true);
+    this.extent = data.getUint32(20, true)
+      ? Object.freeze({ min: data.getFloat32(24, true), max: data.getFloat32(28, true) }) : null;
+    Object.freeze(this);
+  }
+  #query(op, ...args) {
+    const w = inputCore(this.#screen), ptr = screenScratch(this.#screen, 12);
+    new Uint8Array(w.memory.buffer, ptr, 32).set(this.#state);
+    if (!w["tidal_trace_" + op](ptr, ...args, ptr + 32)) return null;
+    const data = new DataView(w.memory.buffer, ptr + 32, 16);
+    if (op === "value") return data.getFloat32(0, true);
+    if (op === "band") return traceRect(data);
+    const a = data.getUint32(0, true), b = data.getUint32(4, true);
+    return op === "hit" ? { first: a, end: b } : { x: a, y: b };
+  }
+  at(x, y) { return this.#query("hit", uint(x, "x"), uint(y, "y"), 0); }
+  dotAt(x, y) { return this.#query("hit", uint(x, "x"), uint(y, "y"), 1); }
+  band(index) { return this.#query("band", uint(index, "index"), index + 1); }
+  selection(range) { return this.#query("band", ...traceRange(range)); }
+  dot(index, value) {
+    if (typeof value !== "number") throw new TypeError("Expected a numeric sample");
+    return this.#query("dot", uint(index, "index"), value);
+  }
+  valueAt(y) { return this.#query("value", uint(y, "y"), 0); }
+  valueAtDot(y) { return this.#query("value", uint(y, "y"), 1); }
+}
+
+/** One chronological selection. Keep the committed record when a preview
+ * is in flight so a closed screen cannot strand or commit a drag. */
+export class Brush {
+  #screen;
+  #revision;
+  #committed = new Uint8Array(64);
+  #preview;
+  static {
+    stageBrush = (brush, ui, ptr) => brush.#stage(ui, ptr);
+    acceptBrush = (brush, ui, ptr) => brush.#accept(ui, ptr, true);
+  }
+  #current(ui = this.#screen) {
+    return this.#preview && ui === this.#screen && inputCore(ui) && inputRevision(ui) === this.#revision
+      ? this.#preview : this.#committed;
+  }
+  get range() {
+    const data = new DataView(this.#current().buffer);
+    const first = data.getUint32(0, true), end = data.getUint32(4, true);
+    return first === end ? null : { first, end };
+  }
+  get cursor() {
+    const data = new DataView(this.#current().buffer);
+    return data.getUint32(4, true) ? data.getUint32(8, true) : null;
+  }
+  get dragging() { return this.#current() !== this.#committed; }
+
+  #stage(ui, ptr) {
+    const w = inputCore(ui);
+    if (brushOps.some(op => !w["tidal_brush_" + op])) throw new Error("Brush requires a matching tidal.wasm");
+    new Uint8Array(w.memory.buffer, ptr, 64).set(this.#current(ui));
+  }
+  #accept(ui, ptr, layout = false) {
+    const bytes = new Uint8Array(inputCore(ui).memory.buffer, ptr, 64);
+    if (new DataView(bytes.buffer, ptr, 64).getUint32(12, true)) {
+      (this.#preview ??= new Uint8Array(64)).set(bytes);
+    } else {
+      this.#preview = undefined;
+      this.#committed.set(bytes);
+    }
+    if (layout) {
+      this.#screen = ui;
+      this.#revision = inputRevision(ui);
+    }
+  }
+  #prepare(ui, words) {
+    if (!ui) throw new Error("Call trace or sync before setting a brush");
+    const w = inputCore(ui), ptr = screenScratch(ui, 26);
+    this.#stage(ui, ptr);
+    if (words) writeWords(new DataView(w.memory.buffer, ptr + 64, 40), 0, words);
+    return { w, ptr };
+  }
+  sync(area, count) {
+    const ui = area instanceof Region ? regionScreen(area) : area;
+    if (!(ui instanceof Tidal)) throw new TypeError("Expected a screen or region");
+    const r = cellRect(area);
+    uint(count, "samples", MAX);
+    const { w, ptr } = this.#prepare(ui, [r.x, r.y, r.width, r.height]);
+    if (!w.tidal_brush_sync(ptr, ptr + 64, count)) throw new RangeError("Invalid brush geometry");
+    this.#accept(ui, ptr, true);
+    return this.range;
+  }
+  set(range) {
+    const [first, end] = traceRange(range);
+    const ui = this.#screen;
+    const { w, ptr } = this.#prepare(ui);
+    if (!w.tidal_brush_set(ptr, first, end)) throw new RangeError("Invalid brush range");
+    this.#accept(ui, ptr);
+  }
+  #result(ui, ptr, result) {
+    if (!traceEffects[result]) throw new RangeError("Invalid brush event");
+    this.#accept(ui, ptr);
+    return traceEffects[result];
+  }
+  cancel() {
+    if (!this.#preview) return "ignored";
+    const ui = this.#screen;
+    if (this.#current() !== this.#preview) { this.#preview = undefined; return "cancelled"; }
+    const { w, ptr } = this.#prepare(ui);
+    return this.#result(ui, ptr, w.tidal_brush_cancel(ptr));
+  }
+  cancelPointer() { this.cancel(); }
+  handle(event) {
+    const input = { ...event };
+    if (input.type === "mouse" && input.cancelled) return this.cancel();
+    const words = eventWords(input);
+    const pixel = input.type === "mouse" && input.pixel;
+    if (pixel) words.push(...[pixel.x, pixel.y, pixel.cellWidth, pixel.cellHeight].map(n => uint(n, "pixel", 65535)));
+    const ui = this.#screen;
+    if (!ui || !inputCore(ui) || inputRevision(ui) !== this.#revision) return this.cancel();
+    const { w, ptr } = this.#prepare(ui, words);
+    return this.#result(ui, ptr, w.tidal_brush_event(ptr, ptr + 64, pixel ? ptr + 88 : 0));
+  }
+}
+
 /** A movable divider. Only the 48-byte state persists between calls. */
 export class Split {
   #state = new Uint8Array(48);
@@ -1052,7 +1262,7 @@ export class Split {
     uint(minSecond, "minSecond", 8192);
     uint(initialPercent, "initialPercent", 99);
     const areaWords = [area.x ?? 0, area.y ?? 0, area.width, area.height];
-    const ptr = splitScratch(ui);
+    const ptr = screenScratch(ui, 28);
     // State, area (or event), three output rectangles. No retained Wasm views.
     const bytes = new Uint8Array(w.memory.buffer, ptr, 112);
     const view = new DataView(w.memory.buffer, ptr, 112);
@@ -1086,7 +1296,7 @@ export class Split {
       event = { type: "key", code: "escape" };
     }
     const words = eventWords(event);
-    const w = inputCore(ui), ptr = splitScratch(ui);
+    const w = inputCore(ui), ptr = screenScratch(ui, 28);
     const bytes = new Uint8Array(w.memory.buffer, ptr, 48);
     const view = new DataView(w.memory.buffer, ptr + 48, 24);
     bytes.set(this.#state);
