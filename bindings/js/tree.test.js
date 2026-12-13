@@ -698,3 +698,99 @@ test("a covered or collapsed nested modal preserves focus independently of sibli
   draw(base);
   assert.equal(focus.id, "b");
 });
+
+test("fitted widths match painting and a clipped glyph cannot cover a control", async t => {
+  const { ui, focus, draw } = await setup(t, 12, 2);
+  const pane = ui.region({ x: 2, width: 2 });
+  assert.equal(pane.fittedWidth("a海"), 1);
+  assert.equal(ui.fittedWidth("a海"), 3);
+  for (const s of ["海B", "e\u0301界", "A👩‍💻B", "\n\tx", ""]) {
+    for (let w = 0; w < 6; w++)
+      assert.equal(ui.fittedWidth(s, w), ui.text(0, 0, s, { maxWidth: w }));
+  }
+  assert.throws(() => ui.fittedWidth("x", -1), RangeError);
+  draw(stack({}, button("Start", { id: "start", width: 5, height: 1 }), text("A海", { width: 2 })));
+  assert.ok(ui.snapshot().startsWith("Atart"));
+  assert.equal(focus.hit(0, 0), undefined);
+  assert.equal(focus.hit(1, 0), "start");
+});
+
+test("an action stays inert while clipping or layers conceal its entire caption", async t => {
+  const { ui, focus, draw } = await setup(t, 3, 3);
+  let calls = 0;
+  const action = (label, opts) => button(label, { id: "delete", onActivate: () => calls++, ...opts });
+  const dialog = modal({ id: "confirm" }, action("削除"));
+  draw(dialog);
+  assert.equal(ui.snapshot().split("\n")[1], "│ │");
+  assert.equal(focus.modalId, "confirm");
+  assert.equal(focus.id, undefined);
+  assert.equal(focus.hit(1, 1), undefined);
+  for (const event of [press(1, 1), key("enter"), key("char", " ")])
+    assert.equal(focus.dispatch(event), true);
+  assert.equal(calls, 0);
+  draw(modal({ id: "confirm" }, action(" 削除 ")));
+  assert.equal(focus.id, undefined);
+  ui.resize(20, 6);
+  draw(dialog);
+  focus.dispatch(key("enter"));
+  assert.equal(calls, 1);
+
+  const trigger = action("Delete", { height: 1, activateOn: "release" });
+  const status = text("Saving", { x: 7 });
+  draw(stack({}, trigger));
+  focus.dispatch(press(0, 0));
+  draw(stack({}, trigger, status));
+  assert.equal(focus.capturedId, undefined);
+  assert.equal(focus.hit(0, 0), undefined);
+  for (const event of [{ ...press(0, 0), kind: "release" }, key("enter"), key("char", " ")])
+    focus.dispatch(event);
+  assert.equal(calls, 1);
+  draw(stack({}, trigger, status, modal({ id: "menu", anchor: "delete", width: 10, height: 4 },
+    button("Next", { id: "next" }))));
+  assert.equal(focus.id, undefined);
+  assert.equal(focus.modalId, "menu");
+  for (const x of [9, 10]) {
+    draw(stack({}, action("海", { height: 1 }), text("X", { x })));
+    assert.equal(focus.id, undefined);
+  }
+  draw(stack({}, action("海B", { height: 1 }), text("X", { x: 9 })));
+  assert.equal(focus.id, "delete"); // B survives
+  focus.dispatch(press(0, 0));
+  assert.equal(calls, 2);
+});
+
+test("automatic editor anchors disappear only when an overlay repaints the caret", async t => {
+  const { ui, focus, draw } = await setup(t, 18, 3);
+  for (const field of [new LineEditor({ value: "abcd" }), ui.textArea({ value: "abcd" })]) {
+    const input = view(field, { id: "q", height: 1 });
+    draw(stack({}, input, text("海", { x: 4, width: 1 })));
+    assert.deepEqual(ui.textCursor, { x: 4, y: 0 });
+    draw(stack({}, input, text("cover", { x: 4 })));
+    assert.equal(focus.id, "q");
+    assert.equal(ui.textCursor, null);
+    draw(stack({}, input, box({ x: 4 })));
+    assert.equal(ui.textCursor, null);
+    draw(input);
+    ui.progress(4, 0, 3, 0.5);
+    assert.equal(ui.textCursor, null);
+  }
+  const wide = new LineEditor({ value: "海" });
+  wide.select(0);
+  draw(stack({}, view(wide, { id: "q" }), text("x", { x: 1 })));
+  assert.equal(ui.textCursor, null);
+  ui.setTextCursor(2, 1);
+  ui.text(2, 1, "manual");
+  assert.deepEqual(ui.textCursor, { x: 2, y: 1 });
+});
+
+test("older modules still fit common wide and combined labels", async t => {
+  const instantiate = WebAssembly.instantiate;
+  t.mock.method(WebAssembly, "instantiate", async (...args) => {
+    const { exports: api } = await instantiate(...args);
+    return { exports: { ...api, tidal_fitted_width: undefined } };
+  });
+  const { ui } = await setup(t);
+  assert.equal(ui.fittedWidth("abcd", 2), 2);
+  assert.equal(ui.fittedWidth("A海", 2), 1);
+  assert.equal(ui.fittedWidth("e\u0301海", 2), 1);
+});

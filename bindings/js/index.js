@@ -79,10 +79,11 @@ async function instantiateCore(wasm) {
   return exports;
 }
 
-let inputCore, inputContext, inputRevision, screenScratch, regionScreen;
+let inputCore, inputContext, inputRevision, screenMode, screenScratch, regionScreen;
 export class Tidal {
   static {
     inputCore = ui => ui.#wasm;
+    screenMode = ui => ui.#mode;
     inputContext = ui => ui.#ptr;
     inputRevision = ui => ui.#revision;
     screenScratch = (ui, count) => {
@@ -200,6 +201,7 @@ export class Tidal {
       uint(maxWidth, "maxWidth"), this.#scratch, length, rgb(fg), rgb(bg), flags(attrs),
       uint(scroll, "scroll", 0xffffffff), uint(tabStop, "tabStop", 255), mode);
     if (width === -1) throw new Error("Tidal ANSI drawing failed");
+    this.#coverEditor(x, y, width, 1);
     return width;
   }
 
@@ -255,7 +257,9 @@ export class Tidal {
         this.clearTextCursor();
     } else {
       this.setTextCursor(x, y);
-      this.#editorCursor = { owner, x, y };
+      // Painting over the continuation of a wide caret also erases its lead.
+      const width = this.#wasm.tidal_cell_at ? this.cellAt(x, y)?.width : 1;
+      this.#editorCursor = { owner, x, y, width: width || 1 };
     }
   }
 
@@ -263,6 +267,26 @@ export class Tidal {
     this.#open();
     const length = this.#encode(value);
     return length ? this.#wasm.tidal_width(this.#scratch, length) >>> 0 : 0;
+  }
+
+  fittedWidth(value, limit = this.width) {
+    this.#open();
+    uint(limit, "limit");
+    const length = this.#encode(value);
+    if (!length || !limit) return 0;
+    if (this.#wasm.tidal_fitted_width)
+      return this.#wasm.tidal_fitted_width(this.#scratch, length, limit) >>> 0;
+    // Older modules can still measure whole strings. Approximate the
+    // clipped prefix only on overflow, using the host's glyph boundaries.
+    const total = this.#wasm.tidal_width(this.#scratch, length) >>> 0;
+    if (total <= limit || /^[ -~]*$/.test(value)) return Math.min(total, limit);
+    let used = 0;
+    for (const { segment } of new Intl.Segmenter().segment(value)) {
+      const width = this.measure(segment);
+      if (used + width > limit) break;
+      used += width;
+    }
+    return used;
   }
 
   wrappedHeight(value, width = this.width, { maxRows = 0xffffffff, wrap = "word" } = {}) {
@@ -434,23 +458,31 @@ export class Tidal {
       throw new TypeError("fill expects a single code point");
     this.#wasm.tidal_fill(this.#ptr, uint(x,"x"), uint(y,"y"), uint(width,"width"),
       uint(height,"height"), ch.codePointAt(0), rgb(fg), rgb(bg), flags(attrs));
-    // A repaint (including a tree with the editor removed) erases its caret.
+    this.#coverEditor(x, y, width, height);
+  }
+
+  // Automatic editor anchors follow their painted cells. Application-set
+  // anchors are independent of paint order.
+  #coverEditor(x, y, width, height) {
     const c = this.#editorCursor;
-    if (c && c.x >= x && c.x < x + width && c.y >= y && c.y < y + height)
+    if (c && width && c.x + c.width > x && c.x < x + width && c.y >= y && c.y < y + height)
       this.clearTextCursor();
   }
 
   text(x, y, value, { fg = FG, bg = BG, attrs = 0, maxWidth = this.width } = {}) {
     this.#open();
     const length = this.#encode(value);
-    return length ? this.#wasm.tidal_text(this.#ptr, uint(x,"x"), uint(y,"y"),
+    const width = length ? this.#wasm.tidal_text(this.#ptr, uint(x,"x"), uint(y,"y"),
       uint(maxWidth,"maxWidth"), this.#scratch, length, rgb(fg), rgb(bg), flags(attrs)) >>> 0 : 0;
+    this.#coverEditor(x, y, width, 1);
+    return width;
   }
 
   panel(x, y, width, height, { fg = ACCENT, bg = BG } = {}) {
     this.#open();
     this.#wasm.tidal_panel(this.#ptr, uint(x,"x"), uint(y,"y"),
       uint(width,"width"), uint(height,"height"), rgb(fg), rgb(bg));
+    this.#coverEditor(x, y, width, height);
   }
 
   line(x0, y0, x1, y1, fg = ACCENT) {
@@ -464,6 +496,7 @@ export class Tidal {
     if (!Number.isFinite(value)) throw new RangeError("Expected a finite fraction");
     this.#wasm.tidal_progress(this.#ptr, uint(x,"x"), uint(y,"y"), uint(width,"width"),
       Math.round(Math.max(0, Math.min(1, value)) * 1000), rgb(fg), rgb(bg));
+    this.#coverEditor(x, y, width, 1);
   }
 
   placePopup(bounds, anchor, { width, height, side = "below", align = "start",
@@ -702,6 +735,7 @@ export class Region {
   get supportsDrawRGB() { return this.#ui.supportsDrawRGB; }
   region(bounds) { return new Region(key, this.#ui, cellRect(this, bounds)); }
   measure(value) { return this.#ui.measure(value); }
+  fittedWidth(value, limit = this.width) { return this.#ui.fittedWidth(value, limit); }
   paneMap(width, height, bounds) { return this.#ui.paneMap(width, height, cellRect(this, imageBounds(bounds))); }
   trace(values, options) { return drawTrace(this.#ui, this, values, options); }
   colorScale(stops, size) { return this.#ui.colorScale(stops, size); }
@@ -1706,13 +1740,45 @@ function palette(parent, overrides) {
   return result;
 }
 
-// An unfilled label only covers the cells on which it paints text.
+// Measure once for painting, popup anchoring and input. Alignment uses
+// the full string even when the last glyph cannot fit in the remaining cell.
 function textSpan(ui, rec) {
-  const width = Math.min(rec.w, ui.measure(rec.node.value));
-  const align = rec.node.options.align;
-  const extra = rec.w - width;
+  if (rec.label) return rec.label;
+  const button = rec.node.kind === "button";
+  const width = ui.measure(rec.node.value);
+  const align = button ? "center" : rec.node.options.align;
+  const extra = Math.max(0, rec.w - width);
   const pad = align === "right" ? extra : align === "center" ? Math.floor(extra / 2) : 0;
-  return { x: rec.x + pad, y: rec.y, w: width, h: 1 };
+  const w = width > rec.w ? ui.fittedWidth(rec.node.value, rec.w) : width;
+  return rec.label = { x: rec.x + pad, y: rec.y + (button ? Math.floor(rec.h / 2) : 0), w, h: 1 };
+}
+
+// Keep an intentionally blank button usable. For a labeled button, neither
+// exposed padding nor one surviving half of a wide glyph identifies an action.
+function buttonVisible(ui, rec, exposed) {
+  const value = rec.node.value;
+  const label = value.trim();
+  if (!label) return true;
+  const { x, y, w } = textSpan(ui, rec);
+  const ascii = /^[ -~]+$/.test(value);
+  const offset = value.indexOf(label);
+  const left = offset ? ui.measure(value.slice(0, offset)) : 0;
+  const right = label === value ? w : Math.min(w, left + ui.measure(label));
+  for (let start = left; start < right;) {
+    if (!exposed(x + start, y)) { start++; continue; }
+    let end = start + 1;
+    while (end < right && exposed(x + end, y)) end++;
+    if (ascii) {
+      if (value.slice(start, end).trim()) return true;
+    } else {
+      // Snap the exposed interval inward at both edges.
+      const first = start && ui.fittedWidth(value, start) < start ? start + 1 : start;
+      const last = end === w ? w : ui.fittedWidth(value, end);
+      if (first < last) return true;
+    }
+    start = end;
+  }
+  return false;
 }
 
 // Shared paint order for the final hit map and same-frame popup anchors.
@@ -1754,7 +1820,10 @@ function popupAnchor(ctx, id, bounds) {
       covered.fill(rec.owner === index ? 0 : 1, start + left, start + right);
     }
   }
-  if (!covered || covered.includes(0)) return { x, y, width: w, height: h };
+  if (covered && !covered.includes(0)) return;
+  if (target.node.kind === "button" && !buttonVisible(ctx.ui, target, (col, row) =>
+    col >= x && col < x + w && row >= y && row < y + h && !covered?.[(row - y) * w + col - x])) return;
+  return { x, y, width: w, height: h };
 }
 
 function noMods(e) { return !e.alt && !e.ctrl; }
@@ -2247,7 +2316,10 @@ export class Focus {
         if (cells[i] <= 0) continue;
         const target = targets[cells[i] - 1];
         if (target.visible) continue;
-        target.visible = true;
+        target.visible ??= target.node.kind !== "button" ||
+          buttonVisible(ui, target, (x, y) => this.#over(target, x, y));
+        // Consume presses on the remaining background without focusing it.
+        if (!target.visible) { cells[i] = -1; continue; }
         if (target.rowList) target.rowList.visible = true;
       }
     }
@@ -2385,12 +2457,17 @@ function paint(ui, rec, focused) {
     const fg = rec.disabled ? theme.muted : focused ? theme.accent : style.fg;
     const bg = o.bg ?? (focused && rec.edge !== undefined ? theme.bg : theme.surface);
     // Reverse also leaves a visible cursor on terminals without color.
+    // The high-contrast muted color already marks disabled text. Extra
+    // dimming loses the intended contrast. Mono still needs the attribute.
+    const dim = rec.disabled && (screenMode(ui) === "mono" ||
+      !(fg === themes.highContrastDark.muted && bg === themes.highContrastDark.surface ||
+        fg === themes.highContrastLight.muted && bg === themes.highContrastLight.surface));
     const attrs = focused ? Attr.reverse | Attr.bold | (rec.armed ? Attr.underline : 0)
-      : rec.disabled ? flags(style.attrs) | Attr.dim : style.attrs;
+      : dim ? flags(style.attrs) | Attr.dim : style.attrs;
     const label = { fg, bg, attrs };
     ui.fill(x, y, w, h, " ", label);
-    const dx = Math.max(0, Math.floor((w - ui.measure(node.value)) / 2));
-    ui.text(x + dx, y + Math.floor(h / 2), node.value, { ...label, maxWidth: w - dx });
+    const span = textSpan(ui, rec);
+    ui.text(span.x, span.y, node.value, { ...label, maxWidth: span.w });
     return;
   }
   if (rec.fill || node.kind === "view") ui.fill(x, y, w, h, " ", style);

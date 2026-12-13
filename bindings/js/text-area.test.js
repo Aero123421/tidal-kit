@@ -226,11 +226,12 @@ test("older editors still accept input without the optional cursor operations", 
     const { exports: api } = await instantiate(...args);
     return { exports: { ...api, tidal_textarea_select: undefined, tidal_textarea_selected: undefined,
       tidal_textarea_move_to: undefined, tidal_textarea_revision: undefined, tidal_textarea_modified: undefined,
-      tidal_textarea_mark_saved: undefined, tidal_textarea_find: undefined } };
+      tidal_textarea_mark_saved: undefined, tidal_textarea_find: undefined, tidal_textarea_cancel_paste: undefined } };
   });
   const ui = await screen(t);
   const area = ui.textArea({ value: "old" });
   area.insert("!");
+  area.cancelPaste();
   assert.throws(() => area.selectedText, /matching/);
   assert.throws(() => area.selectBytes(1), /matching/);
   assert.throws(() => area.moveTo(0, 1), /matching/);
@@ -438,6 +439,7 @@ test("a delayed terminal paste cannot replace a newer search selection or docume
   for (const redirect of [
     () => assert.equal(area.find("b"), true),
     () => area.selectBytes(0, 1),
+    () => area.cancelPaste(),
     () => area.moveTo(0, 2),
     () => { area.value = "def"; },
   ]) {

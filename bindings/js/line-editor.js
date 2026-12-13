@@ -324,7 +324,9 @@ export class LineEditor {
       this.cancelPointer();
     if (!row || row.owner.deref() !== ui || row.width !== width || row.focus !== focused ||
         row.s !== s || row.cursor !== this.#cursor) {
-      const left = row?.width === width ? this.#left : 0;
+      // On blur the caret gives its cell back to the text. Refit from
+      // the beginning so an exact-width value never loses its first glyph.
+      const left = row?.width === width && row.focus === focused ? this.#left : 0;
       row = layout(ui, s, empty ? segments(s) : this.#parts, this.#cursor, left, width, focused);
       Object.assign(row, { owner: new WeakRef(ui), width, focus: focused, s, cursor: this.#cursor });
       this.#layout = row;

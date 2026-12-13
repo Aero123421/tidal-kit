@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { LineEditor, copyText, osc52 } from "tidal-kit/line-editor";
-import { Attr, Focus, Tidal, view } from "./index.js";
+import { Attr, Focus, Tidal, button, row, view } from "./index.js";
 
 const key = (code, opts = {}) => ({ type: "key", code, text: "", ...opts });
 const ctrl = (text, shift = false) => key("char", { text, ctrl: true, shift });
@@ -400,4 +400,25 @@ test("moving a region cancels a drag and hit testing stays in screen coordinates
   assert.equal(line.cursor, 1);
   assert.equal(line.handle(click(34, 5)), true);
   assert.equal(line.cursor, 3);
+});
+
+test("tabbing to Run restores exact-width signs, flags and wide glyphs", async t => {
+  const ui = await Tidal.create(14, 1);
+  t.after(() => ui.destroy());
+  for (const value of ["-1234567", "--unsafe", "本番削除", "東京test"]) {
+    const focus = new Focus(), field = new LineEditor({ value });
+    const draw = () => ui.draw(row({}, view(field, { id: "value", width: 8 }),
+      button("Run", { id: "run" })), { focus });
+    draw();
+    assert.ok(ui.textCursor);
+    focus.dispatch(key("tab"));
+    draw();
+    assert.equal(focus.id, "run");
+    assert.equal(ui.textCursor, null);
+    assert.ok(ui.snapshot().startsWith(value));
+    focus.dispatch(key("tab"));
+    draw();
+    assert.equal(field.cursor, value.length);
+    assert.ok(ui.textCursor.x < 8);
+  }
 });

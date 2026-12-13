@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { Tidal } from "./index.js";
+import { Attr, Tidal, button, themes } from "./index.js";
 import { CanvasRenderer } from "./canvas.js";
 
 test("switching between a terminal and multiple previews never shares a diff", async t => {
@@ -96,4 +96,28 @@ test("frame invalidation during a draw forces a complete retry", async t => {
   assert.equal(renderer.point(0, 0), null);
   assert.ok(renderer.present(ui) >= full);
   assert.equal(renderer.present(ui), 0);
+});
+
+test("disabled high-contrast buttons retain text contrast after canvas attributes", async t => {
+  const ui = await Tidal.create(1, 1), ctx = context(8, 16);
+  t.after(() => ui.destroy());
+  const paints = [];
+  ctx.fillRect = () => paints.push(parseInt(ctx.fillStyle.slice(1), 16));
+  const renderer = new CanvasRenderer(ctx);
+  // A solid glyph samples the final ink without a DOM font or antialiasing.
+  const control = button("█", { id: "off", disabled: true });
+  for (const theme of [themes.highContrastDark, themes.highContrastLight]) {
+    for (const mode of ["rgb", "indexed", "mono"]) {
+      ui.setMode(mode);
+      ui.draw(control, { theme });
+      paints.length = 0;
+      renderer.present(ui);
+      assert.equal(paints.length, 2);
+      if (mode === "mono") assert.ok(ui.cellAt(0, 0).attrs & Attr.dim);
+      else assert.ok(ui.contrastRatio(paints[1], paints[0], "rgb") >= 7);
+    }
+  }
+  ui.setMode("rgb");
+  ui.draw(control);
+  assert.ok(ui.cellAt(0, 0).attrs & Attr.dim);
 });

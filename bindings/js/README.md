@@ -178,6 +178,8 @@ Create the editor once on its own screen. The screen releases it on shutdown. Ca
 
 Use `draft.modified` for an unsaved indicator. Undo and redo restore the original `bigint` revision. Each token belongs to one editor. Assigning `value` starts a clean document and invalidates older tokens.
 
+If you reuse a draft for a different task while a terminal paste is arriving, call `draft.cancelPaste()` before switching. It ignores that unfinished paste, preserving text, selection and undo history. The next paste works normally.
+
 For asynchronous saves, serialize writes and capture `const { revision, value } = draft` together after checking `draft.canSubmit`. Only after the write succeeds, call `draft.markSaved(revision)` on the same live editor. It returns `false` for an invalid token. If editing continued, newer changes remain unsaved. Use `draft.markSaved()` only when saving the current revision synchronously.
 
 ## Pick a file below the previous command
@@ -464,7 +466,7 @@ Use `focus.bounds()` to position a popup beside the focused control or `focus.bo
 
 ### Let users drag away to cancel a click
 
-Buttons activate on left press by default. For a consequential action, use `button("Publish", { id: "publish", activateOn: "release", onActivate: publish })`. Keep a `Focus` across draws and forward events to `focus.dispatch(event)`. Enable `mouse: true` and `focus: true`. Enter and Space still activate immediately.
+Buttons activate on left press by default. For a consequential action, use `button("Publish", { id: "publish", activateOn: "release", onActivate: publish })`. Keep a `Focus` across draws and forward events to `focus.dispatch(event)`. Enable `mouse: true` and `focus: true`. Enter and Space still activate immediately. A labeled button loses focus and activation when clipping or another layer hides its entire caption. An intentionally blank button keeps its rectangular target.
 
 A release button captures the pointer automatically. Dragging out removes the underline and clears `focus.pressedId`. Dragging back in restores both. Releasing outside the button or over a covering control cancels the click. A key, paste, lost focus, resize, changed label or position, modal switch or `focus.invalidate()` ends the gesture. Use a new ID when the action changes. Returning true from `onEvent` consumes the press or release before activation. Disabled buttons use muted text and dim emphasis, including in monochrome.
 
@@ -514,9 +516,11 @@ pane.ansiLine(0, 0, line, { scroll, colors: "foreground", bg: 0x121624 });
 
 ### Inspect cells and position the caret
 
+`ui.fittedWidth(text, limit)` returns the width of the longest prefix of complete glyphs that fits. The limit defaults to the screen or region width. For example, `ui.fittedWidth("A海", 2)` returns 1.
+
 `ui.cellAt(x, y)` returns a copy of `{ text, width, fg, bg, attrs }` with the original RGB colors even in mono mode. The second column of a wide glyph has empty text and width 0. Coordinates outside the grid and pending high-resolution images return `null`. Queries leave the next diff and queued images untouched. Use `screen.cellAt` and `screen.textCursor` on a `TestScreen` after awaiting `render()`, as in the prompt example above.
 
-A focused `LineEditor` anchors the hidden terminal cursor at the painted caret. Some terminals use this position for IME candidates. The terminal handles composition. For a custom editor, call `ui.setTextCursor(x, y)` while painting and `ui.clearTextCursor()` on blur. `ui.textCursor` returns the requested position or `null`. A region uses local coordinates and only clears an anchor inside it. Clearing the screen or resizing it drops the anchor. The renderer appends one positioning sequence after a repaint or caret move and sends nothing for an unchanged frame.
+A focused `LineEditor` anchors the hidden terminal cursor at the painted caret. Some terminals use this position for IME candidates. A layer that covers the caret removes this automatic anchor. When the field loses focus, it reclaims the caret cell for text. The terminal handles composition. For a custom editor, call `ui.setTextCursor(x, y)` while painting and `ui.clearTextCursor()` on blur. `ui.textCursor` returns the requested position or `null`. A region uses local coordinates and only clears an anchor inside it. Clearing the screen or resizing it drops the anchor. The renderer appends one positioning sequence after a repaint or caret move and sends nothing for an unchanged frame.
 
 ### Switch themes
 
@@ -546,7 +550,7 @@ await runApp({
 
 Pass a theme to `ui.draw`, `region.draw` or a subtree such as `column({ theme: themes.dusk }, ...)`. React and Solid both export `themes`. Use `<Column theme={themes.dusk}>` in React and the same `column` call in Solid. The presets are frozen. Copy one to customize it, for example `{ ...themes.dusk, accent: 0xffdfaa }`.
 
-The two high-contrast presets provide at least 7:1 for text and 3:1 for borders and progress bars in RGB and the standard xterm 256-color palette. Recheck contrast after overriding colors. Setting `edge` colors panel borders and the progress track, with `accent` for the fill. Buttons and selections use `surface`. A `LineEditor` in `view(editor, { id: "query" })` inherits the theme. In monochrome, focused buttons and carets use reverse video and selected text stays underlined. `SessionView` keeps its own `"light"` and `"dark"` themes.
+The two high-contrast presets provide at least 7:1 for text and 3:1 for borders and progress bars in RGB and the standard xterm 256-color palette. Disabled buttons use the muted color without extra dimming in these presets. Monochrome keeps the dim attribute. Recheck contrast after overriding colors. Setting `edge` colors panel borders and the progress track, with `accent` for the fill. Buttons and selections use `surface`. A `LineEditor` in `view(editor, { id: "query" })` inherits the theme. In monochrome, focused buttons and carets use reverse video and selected text stays underlined. `SessionView` keeps its own `"light"` and `"dark"` themes.
 
 ### Color a reading and scroll its details
 

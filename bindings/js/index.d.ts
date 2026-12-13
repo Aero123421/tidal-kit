@@ -262,6 +262,8 @@ export declare class Tidal {
   destroy(): void;
   /** Terminal cells, not UTF-16 units. */
   measure(value: string): number;
+  /** Cells occupied by a prefix of complete glyphs. Defaults to this area’s width. */
+  fittedWidth(value: string, limit?: number): number;
   /** Measure up to maxRows. Width defaults to this screen or region. */
   wrappedHeight(value: string, width?: number, options?: { maxRows?: number; wrap?: Wrap }): number;
   /** Paint plain text inside the clipped bounds. Returns rows painted, including blank rows.
@@ -363,7 +365,7 @@ export declare class Region {
   readonly y: number;
 }
 export interface Region extends Pick<Tidal,
-  "width" | "height" | "supportsDrawRGB" | "region" | "measure" | "find" | "clear" |
+  "width" | "height" | "supportsDrawRGB" | "region" | "measure" | "fittedWidth" | "find" | "clear" |
   "wrappedHeight" | "wrappedText" | "trace" | "colorScale" | "contrastRatio" | "ink" |
   "ansiLine" | "ansiWidth" | "cellAt" | "textCursor" | "setTextCursor" | "clearTextCursor" |
   "fill" | "text" | "panel" | "progress" | "line" | "drawRGB" | "measureImage" | "paneMap" | "draw" | "inspect"> {}
@@ -526,6 +528,8 @@ export declare class TextArea {
   handle(event: InputEvent): TextAreaEffect;
   /** Paint using bounds local to the screen or region. Also accepts view() bounds. */
   draw(area: Tidal | Region, options?: TextAreaDrawOptions): void;
+  /** Ignore an unfinished terminal paste without changing the draft or selection. */
+  cancelPaste(): void;
   /** End a drag without changing the selection. */
   cancelPointer(): void;
   /** Safe to call more than once. The owning screen releases remaining editors. */

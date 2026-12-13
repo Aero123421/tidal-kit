@@ -160,6 +160,14 @@ export class TextArea {
     if (text.length || op === "tidal_textarea_set") this.#rejected = false;
   }
 
+  cancelPaste() {
+    const owner = this.#open();
+    // Node assembles paste chunks outside the native editor. Invalidate
+    // only deliveries that began before this call, even on older Wasm.
+    this.#pasteBarrier = owner.inputSequence();
+    owner.wasm.tidal_textarea_cancel_paste?.(this.#ptr);
+  }
+
   // Cancel the native gesture without extending the selection to a guessed
   // release cell. This does not dispatch a focus change to the application.
   cancelPointer() {
