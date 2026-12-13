@@ -39,6 +39,16 @@ pub const Style = struct {
     }
 };
 
+/// A partial update to colors and attributes. Color blending is in sRGB
+/// byte space, independently of emphasis. Clear first, then add.
+pub const StylePatch = struct {
+    fg: ?Color = null,
+    bg: ?Color = null,
+    opacity: f32 = 1,
+    add: Attrs = .{},
+    remove: Attrs = .{},
+};
+
 pub const Rect = struct {
     x: usize = 0,
     y: usize = 0,
@@ -251,6 +261,41 @@ pub const Canvas = struct {
         self.fill(self.bounds(), ' ', style);
     }
 
+    /// Restyle the complete glyphs in this view. Use a subview for a
+    /// selection or hover range. A clipped half of a wide character,
+    /// reserved image cells and the IME anchor are left alone. Repaint
+    /// the base layer before reapplying a translucent patch.
+    pub fn restyle(self: Canvas, patch: StylePatch) void {
+        if (self.w == 0 or self.h == 0) return;
+        const add = @as(u8, @bitCast(patch.add)) & 63;
+        const remove = @as(u8, @bitCast(patch.remove)) & 63;
+        if ((add | remove) == 0 and (!(patch.opacity > 0) or (patch.fg == null and patch.bg == null))) return;
+        for (self.oy..self.oy + self.h) |y| {
+            const row = self.grid.cells[y * self.grid.w + self.ox ..][0..self.w];
+            const first: usize = @intFromBool(row[0].cp == 0);
+            const end = self.w - @intFromBool(row[self.w - 1].tail.wide);
+            if (end <= first) continue;
+            var lo = end;
+            var hi: usize = 0;
+            for (row[first..end], first..) |*cell, x| {
+                const current = cell.style;
+                if (current.attrs._pad != 0) continue;
+                var next = current;
+                if (patch.fg) |fg| next.fg = mix(current.fg, fg, patch.opacity);
+                if (patch.bg) |bg| next.bg = mix(current.bg, bg, patch.opacity);
+                next.attrs = @bitCast((@as(u8, @bitCast(current.attrs)) & ~remove) | add);
+                if (current.eql(next)) continue;
+                cell.style = next;
+                lo = @min(lo, x);
+                hi = x + 1;
+            }
+            if (lo < hi) {
+                self.grid.dirty[y].include(self.ox + lo, self.ox + hi);
+                self.grid.rows.include(y, y + 1);
+            }
+        }
+    }
+
     /// Draw a single sanitized line and return columns written (not bytes).
     pub fn text(self: Canvas, x: usize, y: usize, str: []const u8, style: Style) usize {
         if (x >= self.w or y >= self.h) return 0;
@@ -415,4 +460,57 @@ test "color blend clamps inputs and isolates color channels" {
     try std.testing.expectEqual(@as(Color, 0xffffff), mix(0xffffff, 0xffffff, 0.999));
     try std.testing.expectEqual(@as(Color, 0x000000), mix(0, 1, std.math.nan(f32)));
     try std.testing.expectEqual(@as(Color, 0x112233), mix(0, 0x112233, std.math.inf(f32)));
+}
+
+test "restyle clips whole glyphs, skips picture markers and preserves the IME anchor" {
+    const t = std.testing;
+    var grid = try Grid.init(t.allocator, 12, 3);
+    defer grid.deinit();
+    const c = grid.canvas();
+    const initial = Style{ .fg = 0x112233, .bg = 0x002040, .attrs = .{ .bold = true, .dim = true } };
+    _ = c.text(0, 1, "海e\u{301}👩‍💻ab波", initial);
+    c.setTextCursor(2, 1);
+    grid.cells[grid.w + 5].style.attrs._pad = 1;
+    const before = grid.cells[grid.w..][0..12].*;
+    grid.markClean();
+    const body = c.view(.{ .x = 1, .y = 1, .w = 7, .h = 1 });
+    body.restyle(.{ .bg = 0x204060, .opacity = 0.5, .remove = .{ .dim = true, .bold = true }, .add = .{ .underline = true, .bold = true } });
+    for (before, 0..) |cell, x| {
+        var want = cell;
+        if (x == 2 or x == 3 or x == 4 or x == 6) {
+            want.style.bg = 0x103050;
+            want.style.attrs = .{ .bold = true, .underline = true };
+        }
+        try t.expect(c.get(x, 1).eql(want));
+    }
+    try t.expectEqualDeep(Dirty{ .lo = 2, .hi = 7 }, grid.dirty[1]);
+    try t.expectEqualDeep(Dirty{ .lo = 1, .hi = 2 }, grid.rows);
+    try t.expectEqualDeep(Grid.TextCursor{ .x = 2, .y = 1 }, grid.text_cursor.?);
+    grid.markClean();
+    body.restyle(.{ .bg = 0x103050, .add = .{ .bold = true } });
+    c.restyle(.{ .fg = 0, .opacity = std.math.nan(f32) });
+    c.view(.{ .x = 1, .y = 1, .w = 1, .h = 1 }).restyle(.{ .bg = 0 });
+    c.view(.{ .x = 0, .y = 1, .w = 1, .h = 1 }).restyle(.{ .bg = 0 });
+    try t.expectEqualDeep(Dirty{}, grid.rows);
+}
+
+test "every style rectangle leaves wide glyph pairs intact" {
+    const t = std.testing;
+    var grid = try Grid.init(t.allocator, 17, 2);
+    defer grid.deinit();
+    const c = grid.canvas();
+    _ = c.text(0, 1, "👩‍💻a海b🇯🇵c東京e\u{301}ｶﾞ", .{});
+    for (0..20) |left| for (0..20) |w| {
+        const row = grid.cells[grid.w..][0..17].*;
+        const region = c.view(.{ .x = left, .y = 1, .w = w, .h = 1 });
+        const fg: Color = @intCast(1 + left * 20 + w);
+        region.restyle(.{ .fg = fg });
+        for (row, 0..) |cell, x| {
+            const first = if (cell.cp != 0) x else x - 1;
+            const end = x + 1 + @as(usize, @intFromBool(cell.tail.wide));
+            var want = cell;
+            if (first >= left and end <= left + w) want.style.fg = fg;
+            try t.expect(c.get(x, 1).eql(want));
+        }
+    };
 }

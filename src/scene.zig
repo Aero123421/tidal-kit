@@ -435,28 +435,6 @@ pub const ModalOptions = struct {
     border: bool = true,
 };
 
-/// Tint the existing scene without reconstructing glyphs or splitting a
-/// two-column glyph that crosses the edge of a subview.
-fn dimSurface(c: Canvas, color: core.Color, amount: f32) void {
-    if (!(amount > 0) or c.w == 0 or c.h == 0) return;
-    for (c.oy..c.oy + c.h) |y| {
-        const base = y * c.grid.w + c.ox;
-        const row = c.grid.cells[base..][0..c.w];
-        const first: usize = if (row[0].cp == 0) 1 else 0;
-        const last = if (row[c.w - 1].tail.wide) c.w - 1 else c.w;
-        if (last <= first) continue;
-        for (row[first..last]) |*cell| {
-            // A queued picture reserves its cells until all widgets have
-            // painted. Tint only real text, preserving the picture marker.
-            if (cell.style.attrs._pad != 0) continue;
-            cell.style.fg = core.mix(cell.style.fg, color, amount);
-            cell.style.bg = core.mix(cell.style.bg, color, amount);
-        }
-        c.grid.rows.include(y, y + 1);
-        c.grid.dirty[y].include(c.ox + first, c.ox + last);
-    }
-}
-
 fn anchored(c: Canvas, a: Rect, width: usize, height: usize, p: Placement) Canvas {
     const popup = layout.placePopup(absolute(c), a, .{
         .width = width,
@@ -486,7 +464,7 @@ pub fn measureModal(c: Canvas, opts: ModalOptions) Overlay {
 pub fn modal(c: Canvas, title: []const u8, opts: ModalOptions) Overlay {
     const overlay = measureModal(c, opts);
     if (overlay.frame.w == 0 or overlay.frame.h == 0) return overlay;
-    dimSurface(c, opts.theme.bg, opts.dim);
+    c.restyle(.{ .fg = opts.theme.bg, .bg = opts.theme.bg, .opacity = opts.dim });
     if (opts.border) {
         _ = widgets.panel(overlay.frame, title, opts.theme);
     } else {

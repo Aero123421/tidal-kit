@@ -39,10 +39,7 @@ fn following(s: []const u8, at: usize) usize {
 // only space separators can occur here in addition to ASCII whitespace.
 fn wordSeparator(cp: u21) bool {
     if (cp < 128) return !std.ascii.isAlphanumeric(@intCast(cp)) and cp != '_';
-    return switch (cp) {
-        0xa0, 0x1680, 0x2000...0x200a, 0x202f, 0x205f, 0x3000 => true,
-        else => false,
-    };
+    return uni.spaceSeparator(cp);
 }
 
 fn word(s: []const u8, at: usize, left: bool) usize {

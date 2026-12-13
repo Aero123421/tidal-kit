@@ -64,6 +64,7 @@ const Control = struct {
     kind: Kind,
     axis: layout.Axis = .horizontal,
     release: bool = false,
+    caption_visible: bool = true,
     label_hash: u64 = 0,
     shortcut: ?u21 = null,
     count: usize = 0,
@@ -893,6 +894,10 @@ pub fn UI(comptime Id: type) type {
             if (c.w == 0 or c.h == 0) return;
             const active = if (node.id) |id| pass.s.isFocused(Index.indexOf(id)) else false;
             try self.paint(model, node, c, t, active, inactive);
+            if (inactive and node.id != null) switch (node.content) {
+                .button, .checkbox, .custom => {},
+                else => c.restyle(.{ .add = t.disabledAttrs() }),
+            };
         }
 
         fn register(self: *Self, model: anytype, pass: *Pass, node: *const Node, c: Canvas, inactive: bool) DrawError!void {
@@ -911,6 +916,14 @@ pub fn UI(comptime Id: type) type {
             const id = node.id orelse return error.InvalidControl;
             const index = Index.indexOf(id);
             var control = Control{ .kind = kind, .shortcut = node.key, .slot = pass.slot, .release = node.release };
+            // Keep focus stable across a transient resize. Moving it to
+            // another action could let the same Enter confirm a different
+            // command. Reject activation while only an ellipsis is visible.
+            control.caption_visible = switch (node.content) {
+                .button => |caption| widgets.actionCaption(caption, c.w) != null,
+                .checkbox => |caption| caption.len == 0 or widgets.actionCaption(caption, c.w -| widgets.checkboxLabelStart(caption, c.w)) != null,
+                else => true,
+            };
             if (node.release) {
                 const label = if (kind == .button) node.content.button else node.content.checkbox;
                 control.label_hash = std.hash.Wyhash.hash(0, label);
@@ -1362,10 +1375,15 @@ pub fn UI(comptime Id: type) type {
             const ev = msg.event;
             const ctrl = self.controls[Index.indexOf(id)];
             const plain = ev == .key and !ev.key.mods.alt and !ev.key.mods.ctrl;
-            const enter = plain and ev.key.code == .enter;
+            const enter = plain and !ev.key.mods.shift and ev.key.code == .enter;
             const click = ev == .mouse and ev.mouse.kind == .press and ev.mouse.button == .left;
             const pointer = if (ctrl.release) ev == .mouse and self.press.confirmed == msg.current else click;
-            const activate = enter or pointer or (plain and ev.key.code == .char and ev.key.cp == ' ');
+            const activate = pointer or (ev == .key and ev.key.activates());
+            if (activate and !ctrl.caption_visible) {
+                result.rejected = id;
+                result.action = .redraw;
+                return;
+            }
             switch (ctrl.kind) {
                 .custom => {},
                 .button => if (activate) {
@@ -2683,4 +2701,65 @@ test "custom capture belongs to the focused control at its original clipped boun
         try t.expect(v.handle(&m, up).route(.status).?.local == null);
         try t.expect(v.captured() == null);
     }
+}
+
+test "unreadable action captions keep focus but reject clicks, keys and shortcuts" {
+    const V = TestUI;
+    const t = std.testing;
+    var m = struct { done: bool = false }{};
+    var v = V{};
+    var grid = try core.Grid.init(t.allocator, 12, 3);
+    defer grid.deinit();
+    const root = V.column(.{}, &.{
+        V.button(.save, "削除").shortcut('d').onRelease(),
+        V.button(.cancel, "Cancel"),
+        V.checkbox(.done, "保存").shortcut('s'),
+    });
+    const c = grid.canvas();
+    v.draw(&m, c, root);
+    try t.expect(v.focused() == .save);
+    v.draw(&m, c.view(.{ .w = 1, .h = 3 }), root);
+    try t.expect(v.focused() == .save and c.get(0, 1).cp == 'C');
+    try t.expect(v.handle(&m, keyEvent(.enter)).rejected == .save);
+    try t.expect(v.handle(&m, .{ .key = .{ .code = .char, .cp = 'd', .mods = .{ .alt = true } } }).rejected == .save);
+    var pointer = mouseEvent(0, 0, .left);
+    _ = v.handle(&m, pointer);
+    pointer.mouse.kind = .release;
+    try t.expect(v.handle(&m, pointer).rejected == .save);
+    try t.expect(v.focused() == .save);
+    v.draw(&m, c.view(.{ .w = 2, .h = 3 }), root);
+    try t.expect(c.get(0, 0).cp == '削');
+    for ([_]input.Key{ .{ .code = .enter }, .{ .code = .char, .cp = ' ' } }) |plain| {
+        var modified = plain;
+        modified.mods.shift = true;
+        try t.expect(v.handle(&m, .{ .key = modified }).activated == null);
+        try t.expect(v.handle(&m, .{ .key = plain }).activated == .save);
+    }
+    const toggle = input.Event{ .key = .{ .code = .char, .cp = 's', .mods = .{ .alt = true } } };
+    try t.expect(v.handle(&m, toggle).rejected == .done and !m.done);
+    v.draw(&m, c.view(.{ .w = 4, .h = 3 }), root);
+    try t.expect(c.get(2, 2).cp == '保');
+    try t.expect(v.handle(&m, toggle).changed == .done and m.done);
+}
+
+test "an unfocused field stays distinguishable from a disabled one even with only placeholder text" {
+    const V = TestUI;
+    const t = std.testing;
+    var bytes: [40]u8 = undefined;
+    var m = struct { query: Field }{ .query = Field.init(&bytes) };
+    var v = V{};
+    var grid = try core.Grid.init(t.allocator, 6, 2);
+    defer grid.deinit();
+    const c = grid.canvas();
+    const first = V.button(.save, "Save");
+    const field = V.field(.query, "Number");
+    v.draw(&m, c, V.column(.{}, &.{ first, field }));
+    const active = c.get(0, 1);
+    v.draw(&m, c, V.column(.{}, &.{ first, field.disabled(true) }));
+    try t.expect(active.cp == 'N' and !active.style.attrs.dim and c.get(0, 1).style.attrs.dim);
+    try t.expect(v.bounds(.query) == null);
+    v.theme = widgets.Theme.highContrastLight;
+    v.draw(&m, c, V.column(.{}, &.{ first, field.disabled(true) }));
+    const disabled = c.get(0, 1).style;
+    try t.expect(disabled.attrs.italic and !disabled.attrs.dim);
 }

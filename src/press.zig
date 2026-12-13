@@ -59,8 +59,7 @@ pub fn update(self: *Press, s: *const scene.Scene, ev: input.Event, target: ?Id)
     switch (ev) {
         .key => |k| {
             self.hold = null;
-            if (k.mods.alt or k.mods.ctrl or k.mods.shift or target != s.focused_id) return;
-            if (k.code == .enter or (k.code == .char and k.cp == ' ')) self.confirmed = target;
+            if (target == s.focused_id and k.activates()) self.confirmed = target;
         },
         .focus => |focused| if (!focused) {
             self.hold = null;

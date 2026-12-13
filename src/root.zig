@@ -4,6 +4,7 @@ pub const Attrs = core.Attrs;
 pub const Color = core.Color;
 pub const color = @import("color.zig");
 pub const Style = core.Style;
+pub const StylePatch = core.StylePatch;
 pub const Grid = core.Grid;
 pub const snapshot = @import("snapshot.zig");
 pub const Cell = core.Cell;

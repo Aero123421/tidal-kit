@@ -62,6 +62,15 @@ pub const Theme = struct {
     pub fn selectionStyle(self: Theme, focused: bool) Style {
         return .{ .fg = self.accent, .bg = self.selected, .attrs = .{ .bold = true, .reverse = focused, .underline = !focused } };
     }
+
+    /// High-contrast palettes already use a distinct muted ink. Additional
+    /// terminal dimming can make it unreadable on a light surface.
+    pub fn disabledAttrs(self: Theme) core.Attrs {
+        if ((self.muted == highContrastLight.muted and self.bg == highContrastLight.bg) or
+            (self.muted == highContrastDark.muted and self.bg == highContrastDark.bg))
+            return .{ .italic = true };
+        return .{ .dim = true };
+    }
 };
 
 pub const Align = enum { left, center, right };
@@ -235,6 +244,29 @@ pub fn button(c: Canvas, str: Text, focused: bool, theme: Theme) void {
 
 pub const ButtonState = enum { normal, focused, pressed, disabled };
 
+/// If an ellipsis would replace the only readable glyph, keep that glyph.
+/// A null result means the caption cannot identify an action at this width.
+pub fn actionCaption(str: Text, width: usize) ?Text {
+    var bytes: usize = 0;
+    var room = width;
+    while (room != 0) {
+        const glyph = uni.next(str[bytes..]) orelse break;
+        if (glyph.width > room) break;
+        bytes += glyph.len;
+        room -= glyph.width;
+        if (!uni.spaceSeparator(glyph.cp)) return if (room == 0) str[0..bytes] else str;
+    }
+    return null;
+}
+
+test "an action needs more than leading spaces at every display width" {
+    const t = std.testing;
+    try t.expect(actionCaption(" \u{a0}\u{3000}", 99) == null);
+    try t.expect(actionCaption("　保存", 3) == null);
+    try t.expectEqualStrings("　保", actionCaption("　保存", 4).?);
+    try t.expectEqualStrings(" e\u{301}", actionCaption(" e\u{301}x", 2).?);
+}
+
 /// Pressed and disabled states remain distinct without color. Reserve
 /// exactly the same area and label position while the button is held.
 pub fn buttonState(c: Canvas, str: Text, state: ButtonState, theme: Theme) void {
@@ -242,11 +274,16 @@ pub fn buttonState(c: Canvas, str: Text, state: ButtonState, theme: Theme) void 
     var style = switch (state) {
         .focused, .pressed => theme.focusStyle(),
         .normal => Style{ .fg = theme.fg, .bg = theme.selected },
-        .disabled => Style{ .fg = theme.muted, .bg = theme.selected, .attrs = .{ .dim = true } },
+        .disabled => Style{ .fg = theme.muted, .bg = theme.selected, .attrs = theme.disabledAttrs() },
     };
     if (state == .pressed) style.attrs.underline = true;
     c.clear(style);
-    label(row(c, (c.h - 1) / 2, 0, c.w), str, .center, style);
+    label(row(c, (c.h - 1) / 2, 0, c.w), actionCaption(str, c.w) orelse str, .center, style);
+}
+
+pub fn checkboxLabelStart(str: Text, width: usize) usize {
+    if (width < 3 or (str.len != 0 and actionCaption(str, width -| 4) == null)) return 2;
+    return 4;
 }
 
 /// Paint a single row. Reserve the mark before fitting the caption. In one
@@ -256,17 +293,17 @@ pub fn checkbox(c: Canvas, str: Text, checked: bool, state: ButtonState, theme: 
     const line = row(c, 0, 0, c.w);
     var mark = switch (state) {
         .focused, .pressed => theme.focusStyle(),
-        .normal, .disabled => theme.normal(),
+        .normal => theme.normal(),
+        .disabled => Style{ .fg = theme.muted, .bg = theme.bg, .attrs = theme.disabledAttrs() },
     };
-    mark.attrs.dim = state == .disabled;
     mark.attrs.underline = state == .pressed;
     line.clear(mark);
-    if (line.w < 3) {
+    const start = checkboxLabelStart(str, line.w);
+    if (start == 2) {
         line.put(0, 0, if (checked) 'x' else '-', mark);
-        return;
-    }
-    _ = line.text(0, 0, if (checked) "[x]" else "[ ]", mark);
-    label(row(line, 0, 4, line.w -| 4), str, .left, mark);
+    } else _ = line.text(0, 0, if (checked) "[x]" else "[ ]", mark);
+    const text = row(line, 0, start, line.w -| start);
+    label(text, actionCaption(str, text.w) orelse str, .left, mark);
 }
 
 fn tabWidth(text: Text, limit: usize) usize {

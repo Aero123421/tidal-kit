@@ -176,6 +176,14 @@ pub fn scalar(cp: u21) u21 {
     return continuation(cp);
 }
 
+/// Unicode space separators (Zs), including NBSP and ideographic space.
+pub fn spaceSeparator(cp: u21) bool {
+    return switch (cp) {
+        ' ', 0xa0, 0x1680, 0x2000...0x200a, 0x202f, 0x205f, 0x3000 => true,
+        else => false,
+    };
+}
+
 /// Column width of an isolated scalar under the same policy as scalar().
 pub fn cellWidth(cp: u21) u2 {
     if (cp < 0x1100 or (cp >= 0x2500 and cp < 0x25fd) or (cp >= 0x2800 and cp < 0x2900)) return 1;

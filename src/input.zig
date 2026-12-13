@@ -55,6 +55,12 @@ pub const Key = struct {
     pub fn isCtrl(self: Key, cp: u21) bool {
         return self.code == .char and self.cp == cp and self.mods.ctrl and !self.mods.shift and !self.mods.alt;
     }
+
+    /// Standard button activation. Leave modified keys to the host.
+    pub fn activates(self: Key) bool {
+        return !self.mods.ctrl and !self.mods.alt and !self.mods.shift and
+            (self.code == .enter or (self.code == .char and self.cp == ' '));
+    }
 };
 
 pub const MouseKind = enum { press, release, move };
