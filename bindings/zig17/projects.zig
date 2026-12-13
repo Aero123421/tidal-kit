@@ -63,6 +63,7 @@ pub fn main(init: std.process.Init) !void {
         return stdout.writeStreamingAll(init.io, try screen.snapshot(&buf));
     }
     try t.App.run(.{
+        .standalone = true,
         .controlling_tty = true,
         .inline_rows = if (in_place) 8 else 0,
         .mouse = !in_place,

@@ -27,6 +27,15 @@ Ctrl+C also quits by default. To use it for copy or cancel, pass
 `.quit_on_ctrl_c = false` to `App.run` or `App.open` and set
 `screen.quit_on_ctrl_c = false` on the test screen. Keep another exit key.
 
+All four example programs use `.standalone = true`. Use this option only
+in a foreground CLI that owns its process signals. On Linux and macOS,
+SIGINT, SIGTERM and SIGHUP request a normal exit, and SIGWINCH requests
+a repaint. Keep these signals unblocked. Return from callbacks promptly
+so the loop can restore terminal settings and signal handlers. If you use
+`App.open`, always call `close` once after a successful open. Embedded
+hosts should leave `standalone` off (the default). The Ctrl+C key option
+above is independent of signal handling.
+
 For a standalone project, copy this directory, edit [main.zig](main.zig)
 and run `zig build -Dsdk=/absolute/path/to/dist/linux-x64` on Linux x86-64.
 The examples in `zig-out/bin/` are `counter`, `projects`, `compose` and `jobs`.
@@ -254,6 +263,12 @@ a terminal app through the same dependency.
   EOF or an error. It resizes and presents frames and closes the session
   before returning. Use a real terminal. Options include `.mouse = true`
   and `.tick_ms = 100` for periodic updates while focused.
+- `App.run` uses `.mode = .auto`. A nonempty `NO_COLOR` or `TERM=dumb`
+  selects monochrome. Truecolor hints or Windows Terminal select RGB,
+  then a `-256color` terminal selects indexed color. The fallback is RGB.
+  Set `.mode` to `.rgb`, `.indexed` or `.mono` for an explicit preference.
+  Manual loops and offscreen canvases start in RGB. Call
+  `try canvas.setMode(.auto)` to read the same hints.
 - Implement public `update(self: *Model, input: t.App.Input) !t.App.Action`
   and `draw(self: Model, canvas: t.Canvas) !void`. Handle `.tick` or
   `.event` and return `.keep`, `.redraw` or `.quit`. Use `event.plainChar()`

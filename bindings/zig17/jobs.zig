@@ -42,7 +42,7 @@ const Jobs = struct {
 
 pub fn main(init: std.process.Init) !void {
     var model = Jobs{};
-    try t.App.run(.{ .controlling_tty = true, .mouse = true }, &model);
+    try t.App.run(.{ .standalone = true, .controlling_tty = true, .mouse = true }, &model);
     if (model.choice) |index| {
         var buf: [32]u8 = undefined;
         const id = try std.fmt.bufPrint(&buf, "#{d}\n", .{index + 1});

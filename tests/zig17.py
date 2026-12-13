@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import termios
@@ -107,17 +108,33 @@ class Zig17(TerminalTest):
                     self.assertEqual(self.exercise_apps(binaries, env, (qemu,)), snapshot)
 
     def exercise_apps(self, binaries, env, runner=()):
-        self.output.clear()
-        self.cursor = 0
-        self.resize(40, 8)
-        self.proc = subprocess.Popen([*runner, binaries / "counter"], cwd=self.cwd, env=env,
-                                     stdin=self.slave, stdout=self.slave, stderr=self.slave)
-        self.addCleanup(self.reap)
-        self.expect("Count 0")
+        def counter():
+            self.output.clear()
+            self.cursor = 0
+            self.resize(40, 8)
+            self.proc = subprocess.Popen([*runner, binaries / "counter"], cwd=self.cwd,
+                                         env=dict(env, NO_COLOR="1"),
+                                         stdin=self.slave, stdout=self.slave, stderr=self.slave)
+            self.addCleanup(self.reap)
+            self.expect("Count 0")
+
+        counter()
         self.command(paste("q+") + b"+", "Count 1")
         self.resize(24, 4)
         self.expect("Count 1")
         os.write(self.master, b"q")
+        self.expect("\033[?1049l")
+        self.assertEqual(self.proc.wait(timeout=TIMEOUT), 0)
+        self.assertEqual(termios.tcgetattr(self.slave), self.before)
+        self.assertNotIn(b"38;", self.output)
+        self.assertNotIn(b"48;", self.output)
+
+        # Exercise the normal stdio path as well as redirected clients below.
+        counter()
+        self.proc.send_signal(signal.SIGWINCH)
+        self.expect("Count 0")
+        self.proc.terminate()
+        self.expect("\033[?25h")
         self.expect("\033[?1049l")
         self.assertEqual(self.proc.wait(timeout=TIMEOUT), 0)
         self.assertEqual(termios.tcgetattr(self.slave), self.before)
@@ -138,19 +155,20 @@ class Zig17(TerminalTest):
         self.assertIn("Release notes", compose)
         self.assertIn("日本語のガイド", compose)
 
-        def attach(name, *args):
+        def attach(name, *args, **hints):
             self.resize(60, 12)
             self.output.clear()
             self.cursor = 0
             cmd = [sys.executable, "-c", ATTACH, str(self.slave), *runner, binaries / name, *args]
-            self.proc = subprocess.Popen(cmd, cwd=self.cwd, env=env,
+            self.proc = subprocess.Popen(cmd, cwd=self.cwd, env=dict(env, **hints),
                                          start_new_session=True, pass_fds=(self.slave,),
                                          stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                          stderr=subprocess.PIPE)
             self.addCleanup(self.reap)
 
         def finish(keys, expected, inline=False):
-            self.assertEqual(os.write(self.master, keys), len(keys))
+            if keys is not None:
+                self.assertEqual(os.write(self.master, keys), len(keys))
             if not inline:
                 self.expect("\033[?1049l")
             out, err = self.proc.communicate(timeout=TIMEOUT)
@@ -158,6 +176,22 @@ class Zig17(TerminalTest):
             self.assertEqual(out, expected)
             self.assertEqual(err, b"")
             self.assertEqual(termios.tcgetattr(self.slave), self.before)
+
+        for name, marker, sig, term, hint, color in (
+            ("compose", "Ctrl+S save", signal.SIGHUP, "xterm-256color", "", b"38;5;"),
+            ("projects", "Projects (4)", signal.SIGTERM, "dumb", "truecolor", None),
+            ("jobs", "Jobs   1 / 100000", signal.SIGINT, "xterm-256color", "24bit", b"38;2;"),
+        ):
+            with self.subTest(name=name, sig=sig):
+                attach(name, TERM=term, COLORTERM=hint, WT_SESSION="", NO_COLOR="")
+                self.expect(marker)
+                self.proc.send_signal(sig)
+                finish(None, b"")
+                if color:
+                    self.assertIn(color, self.output)
+                else:
+                    self.assertNotIn(b"38;", self.output)
+                    self.assertNotIn(b"48;", self.output)
 
         for inline in (False, True):
             attach("projects", *(["--inline"] if inline else []))

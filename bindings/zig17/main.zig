@@ -30,7 +30,7 @@ const Counter = struct {
 
 pub fn main() !void {
     var counter: Counter = .{};
-    try t.App.run(.{}, &counter);
+    try t.App.run(.{ .standalone = true }, &counter);
 }
 
 test "counter canvas" {
@@ -48,6 +48,22 @@ test "counter canvas" {
     try std.testing.expect(std.mem.startsWith(u8, try canvas.render(), "\x1b[1;1H"));
     canvas.invalidate();
     try std.testing.expect((try canvas.render()).len > 0);
+}
+
+test "offscreen defaults and explicit terminal color modes" {
+    const options: t.App.Options = .{};
+    try std.testing.expect(!options.standalone and options.mode == .auto);
+    const canvas = try t.Canvas.init(12, 2);
+    defer canvas.deinit();
+    try (Counter{}).draw(canvas);
+    try std.testing.expect(std.mem.indexOf(u8, try canvas.render(), "38;2;") != null);
+    try canvas.setMode(.indexed);
+    try std.testing.expect(std.mem.indexOf(u8, try canvas.render(), "38;5;") != null);
+    try canvas.setMode(.mono);
+    const mono = try canvas.render();
+    try std.testing.expect(mono.len > 0 and std.mem.indexOf(u8, mono, "38;") == null);
+    try canvas.setMode(.rgb);
+    try std.testing.expect(std.mem.indexOf(u8, try canvas.render(), "38;2;") != null);
 }
 
 test "keyboard updates and paste boundaries" {

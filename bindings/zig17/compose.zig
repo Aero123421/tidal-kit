@@ -63,7 +63,7 @@ pub fn main(init: std.process.Init) !void {
         var buf: [4096]u8 = undefined;
         return stdout.writeStreamingAll(init.io, try screen.snapshot(&buf));
     }
-    try t.App.run(.{ .controlling_tty = true, .mouse = true }, &model);
+    try t.App.run(.{ .standalone = true, .controlling_tty = true, .mouse = true }, &model);
     if (model.saved) {
         const buf = try init.gpa.alloc(u8, try model.draft.textLen());
         defer init.gpa.free(buf);

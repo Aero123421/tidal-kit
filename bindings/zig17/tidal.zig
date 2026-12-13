@@ -4,6 +4,8 @@ const std = @import("std");
 /// All declarations from the SDK's tidal.h, translated at build time.
 pub const c = @import("c");
 
+pub const Mode = enum { auto, rgb, indexed, mono };
+
 /// An owned canvas from init must be deinitialized once. Copies, including
 /// the argument to draw, borrow the handle. Only the owner may resize it.
 pub const Canvas = struct {
@@ -28,6 +30,17 @@ pub const Canvas = struct {
         if (c.tidal_resize(self.ctx, w, h) == 0) return error.ResizeFailed;
         self.w = w;
         self.h = h;
+    }
+
+    /// Owned canvases start in RGB. Auto reads terminal hints once per call.
+    pub fn setMode(self: Canvas, mode: Mode) !void {
+        const value: u32 = switch (mode) {
+            .auto => c.tidal_terminal_mode(),
+            .rgb => 0,
+            .indexed => 1,
+            .mono => 2,
+        };
+        if (c.tidal_set_mode(self.ctx, value) == 0) return error.SetModeFailed;
     }
 
     pub fn clear(self: Canvas, bg: u24) void {
@@ -107,6 +120,10 @@ pub const Event = struct {
 pub const App = struct {
     handle: *c.tidal_app,
     pub const Options = struct {
+        /// Foreground CLI only. Temporarily own process signals until close.
+        standalone: bool = false,
+        /// App.run canvas. Manual loops choose their own Canvas.setMode.
+        mode: Mode = .auto,
         mouse: bool = false,
         tick_ms: u32 = 0,
         /// Set false to deliver Ctrl+C to update. Offer another way to quit.
@@ -126,6 +143,7 @@ pub const App = struct {
     pub fn run(options: Options, model: anytype) !void {
         var canvas = try Canvas.init(1, 1);
         defer canvas.deinit();
+        try canvas.setMode(options.mode);
         const app = try open(options);
         const result = app.loop(&canvas, model);
         try app.close();
@@ -158,6 +176,7 @@ pub const App = struct {
         try checkAbi();
         if (options.inline_rows > 8192 or (options.inline_rows != 0 and options.mouse)) return error.InvalidOptions;
         var flags: u32 = if (options.controlling_tty) c.TIDAL_CONTROLLING_TTY else 0;
+        if (options.standalone) flags |= c.TIDAL_STANDALONE;
         if (!options.quit_on_ctrl_c) flags |= c.TIDAL_HANDLE_CTRL_C;
         const handle = c.tidal_app_open_ex(@intFromBool(options.mouse), options.tick_ms, flags, options.inline_rows) orelse return error.OpenFailed;
         return .{ .handle = handle };
