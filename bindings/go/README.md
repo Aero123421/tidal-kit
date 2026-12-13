@@ -777,6 +777,38 @@ the tag. `FindInto` fills a reusable slice with up to 4,096 exact matches.
 Resume at the last match's `End`. `SelectedText(anchor, cursor)` copies
 whole glyphs and original line breaks even for a backwards selection.
 
+## Clip a custom control
+
+Give a component a `Canvas` with its own origin. On an 11-column surface
+this draws `ReadPreview`. The four-column status cannot overwrite Preview.
+
+```go
+func drawStatus(s *tidal.Surface) error {
+    theme := tidal.DefaultTheme()
+    style := tidal.Style{FG: theme.FG, BG: theme.BG}
+    if _, err := s.Text(4, 0, "Preview", style); err != nil { return err }
+    status, err := s.View(tidal.Rect{Width: 4, Height: 1})
+    if err != nil { return err }
+    if _, err := status.Text(0, 0, "Ready 🌊", style); err != nil { return err }
+    return status.Restyle(status.Area(), tidal.StylePatch{
+        BG: &theme.Accent, Opacity: 48, Add: tidal.Bold,
+    })
+}
+```
+
+`view.View(localRect)` and `view.Inset(dx, dy)` return clipped children.
+Use `view.Area()` for local drawing and `view.Bounds()` for absolute hit
+regions. Empty views draw nothing. Recreate views on each draw. Resizing to
+a different size or closing the surface invalidates all copies with
+`ErrClosed`. There is no separate canvas to close.
+
+`Surface.Restyle` uses absolute coordinates. Both forms skip incomplete wide
+glyphs and preserve the text cursor. Omit either color to keep it. Set
+`Opacity` to 255 for replacement or 0 for attributes alone. Draw the base
+again before repeating a translucent patch. As with surface drawing,
+replacing one half of an existing wide glyph with new text clears its
+other half to a space, even across a view edge.
+
 ## Display a log line and inspect cells
 
 Use `Text` or `TextN` for ordinary text. For output from a command that

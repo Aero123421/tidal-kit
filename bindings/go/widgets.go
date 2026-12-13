@@ -44,7 +44,8 @@ import (
 	"unsafe"
 )
 
-// Rect is an absolute, zero-based region in cells. Drawing clips to the surface.
+// Rect is a zero-based region in cells. Surface uses absolute coordinates,
+// Canvas uses coordinates relative to its top left corner.
 type Rect struct{ X, Y, Width, Height int }
 
 func (r Rect) valid() bool { return valid(r.X, r.Y, r.Width, r.Height) }

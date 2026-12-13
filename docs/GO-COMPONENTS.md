@@ -80,7 +80,7 @@ func draw(s *ui.Surface, picker *ui.Picker) error {
 }
 ```
 
-- `Rect{X, Y, Width, Height}` uses absolute zero-based cell coordinates.
+- On a surface, `Rect{X, Y, Width, Height}` uses absolute zero-based cells.
   The surface clips rectangles, including empty regions after a resize.
   Negative arguments are invalid.
 - `Rows` and `Columns` take a rectangle, a gap in cells and 1–64 tracks.
@@ -107,6 +107,35 @@ with `s.ANSILine` and measure it with `ui.ANSIWidth`. Choose `ui.ANSIPlain`
 with a trusted base style when the input could disguise text. To test a
 selected row or a focused editor after `Step`, inspect `screen.CellAt(x, y)`
 and `screen.TextCursor()`. These reads leave the next frame unchanged.
+
+## Draw a control in its own coordinates
+
+A `Canvas` borrows part of the current surface. This control reserves one
+column of padding on each side and places a progress bar below a checkbox.
+At one row the progress bar disappears. A narrower parent clips both rows.
+
+```go
+func drawSync(s *ui.Surface, area ui.Rect, enabled bool, fraction float64, state ui.ButtonState) error {
+    panel, err := s.View(area)
+    if err != nil { return err }
+    body, err := panel.Inset(1, 0)
+    if err != nil { return err }
+    theme := ui.DefaultTheme()
+    width := body.Area().Width
+    header, err := body.View(ui.Rect{Width: width, Height: 1})
+    if err != nil { return err }
+    if err := header.Checkbox(header.Area(), "Sync", enabled, state, theme); err != nil {
+        return err
+    }
+    return body.Progress(0, 1, width, fraction, theme.Accent, theme.Edge)
+}
+```
+
+Use `header.Bounds()` as the absolute checkbox region for focus routing.
+`header.CellAt(0, 0)` inspects its first local cell. A view shares the
+surface's lifetime and becomes invalid on a size change, so recalculate
+the geometry for each draw. See [Clip a custom control](../bindings/go/README.md#clip-a-custom-control)
+for a translucent highlight using `Restyle`.
 
 ## Resize panes with a divider
 

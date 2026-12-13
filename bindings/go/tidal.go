@@ -82,7 +82,10 @@ func valid(nums ...int) bool {
 
 // Surface wraps one native context. Copies share its lifetime and mutex.
 // Calls are serialized. Use one goroutine per frame for deterministic order.
-type Surface struct{ state *state }
+type Surface struct {
+	state  *state
+	viewID uint64 // Only the private Surface in a Canvas is tied to one grid size.
+}
 
 type state struct {
 	mu        sync.Mutex
@@ -104,7 +107,7 @@ func New(width, height int) (*Surface, error) {
 	if ptr == nil {
 		return nil, ErrMemory
 	}
-	return &Surface{state: &state{ptr: ptr, w: width, h: height}}, nil
+	return &Surface{state: &state{ptr: ptr, w: width, h: height, resizeID: 1}}, nil
 }
 
 func (s *Surface) acquire() (*state, error) {
@@ -113,7 +116,7 @@ func (s *Surface) acquire() (*state, error) {
 	}
 	st := s.state
 	st.mu.Lock()
-	if st.ptr == nil {
+	if st.ptr == nil || (s.viewID != 0 && s.viewID != st.resizeID) {
 		st.mu.Unlock()
 		return nil, ErrClosed
 	}
