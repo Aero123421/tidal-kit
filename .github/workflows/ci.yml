@@ -222,6 +222,8 @@ jobs:
           cargo fmt --manifest-path bindings/rust/Cargo.toml -- --check
           python tests/rust_standalone.py --prefix zig-out -v
           python tests/rust_standalone.py --prefix zig-out --static -v
+          python tests/rust_session.py --prefix zig-out -v
+          python tests/rust_session.py --prefix zig-out --static -v
           python -I tests/search_parity.py --prefix zig-out
           python -I tests/search_parity.py --prefix zig-out --static
           npm ci --prefix bindings/react --ignore-scripts
