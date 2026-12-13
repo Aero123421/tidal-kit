@@ -1,4 +1,4 @@
-"""Resize immediately before input. Run after zig build native apps on POSIX."""
+"""Resize and delayed input delivery. Run after zig build native apps on POSIX."""
 import argparse
 import ctypes as c
 import os
@@ -117,8 +117,47 @@ class NativeResize(TerminalTest):
         self.assertEqual(self.poll(pixel=(27, 39, 8, 16)), (EVENT, (2, 0, 1, 0, 3, 2)))
         self.assertEqual(self.poll()[0], IDLE)
 
-    def test_slow_callback_yields_to_worker_tick_and_redraw_before_next_key(self):
-        self.start(tick=20)
+    def delayed(self, prefix, suffix, pause=0.06):
+        # The host yields between reads. Queue the suffix *before* the
+        # callback delay, so a slow host cannot be mistaken for slow input.
+        for i, packet in enumerate((prefix, suffix)):
+            self.assertEqual(os.write(self.master, packet), len(packet))
+            self.assertTrue(select.select([self.slave], [], [], TIMEOUT)[0])
+            if i == 0:
+                self.assertEqual(self.poll()[0], IDLE)
+                self.assertFalse(select.select([self.slave], [], [], 0)[0])
+        time.sleep(pause)
+
+    def test_slow_host_keeps_queued_sequence_suffixes(self):
+        self.start()
+        for prefix, suffix, code in [(b"\x1b[", b"A", 5), (b"\x1bO", b"M", 1), (b"\x1b[[", b"E", 19)]:
+            self.delayed(prefix, suffix)
+            self.assertEqual(self.poll(), (EVENT, (1, code, 0, 0, 0, 0)))
+        text = "海".encode()
+        self.delayed(text[:1], text[1:], 0.55)
+        self.assertEqual(self.poll(), (EVENT, (1, 0, ord("海"), 0, 0, 0)))
+        self.assertEqual(self.poll()[0], IDLE)
+
+    def test_slow_host_keeps_paste_controls_literal(self):
+        self.start()
+        data = b"x\r\x03\x1b[A"
+        self.delayed(b"\x1b[20", b"0~" + data + b"\x1b[201~!")
+        self.assertEqual(self.poll()[1][0], 4)
+        for b in data:
+            self.assertEqual(self.poll()[1][:3], (5, 0, b))
+        self.assertEqual(self.poll()[1][0], 6)
+        self.assertEqual(self.poll()[1][:3], (1, 0, ord("!")))
+
+    def test_lone_escape_and_true_input_gaps_still_expire(self):
+        self.start()
+        self.delayed(b"\x1b", b"x")
+        self.assertEqual(self.poll(), (EVENT, (1, 3, 0, 0, 0, 0)))
+        self.assertEqual(self.poll(), (EVENT, (1, 0, ord("x"), 0, 0, 0)))
+        self.assertEqual(self.poll(b"\x1b[", 70)[0], IDLE)
+        self.assertEqual(self.poll(b"A", 100), (EVENT, (1, 0, ord("A"), 0, 0, 0)))
+        self.assertEqual(self.poll(b"\xe6", 700), (EVENT, (1, 0, 0xfffd, 0, 0, 0)))
+
+    def make_waker(self):
         self.lib.tidal_waker_create.restype = c.c_void_p
         self.lib.tidal_waker_notify.argtypes = (c.c_void_p,)
         self.lib.tidal_waker_destroy.argtypes = (c.c_void_p,)
@@ -126,6 +165,22 @@ class NativeResize(TerminalTest):
         waker = self.lib.tidal_waker_create()
         self.assertTrue(waker)
         self.addCleanup(self.lib.tidal_waker_destroy, waker)
+        return waker
+
+    def test_worker_wakes_cannot_starve_unicode_expiry(self):
+        self.start()
+        waker = self.make_waker()
+        self.assertEqual(self.poll(b"\xe6", 10)[0], IDLE)
+        time.sleep(0.55)
+        self.assertEqual(self.lib.tidal_waker_notify(waker), 1)
+        self.assertEqual(self.poll(waker=waker)[0], WAKE)
+        self.assertEqual(self.lib.tidal_waker_notify(waker), 1)
+        self.assertEqual(self.poll(waker=waker), (EVENT, (1, 0, 0xfffd, 0, 0, 0)))
+        self.assertEqual(self.poll(waker=waker)[0], WAKE)
+
+    def test_slow_callback_yields_to_worker_tick_and_redraw_before_next_key(self):
+        self.start(tick=20)
+        waker = self.make_waker()
         self.assertEqual(self.poll(b"ab", 100)[1][:3], (1, 0, ord("a")))
         self.assertEqual(self.lib.tidal_waker_notify(waker), 1)
         time.sleep(0.03)  # Host is busy past both the batch budget and the tick.

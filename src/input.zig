@@ -268,6 +268,7 @@ fn control(args: []const u8, final: u8, ss3: bool, report: ?*?Report) ?Event {
         'D' => .left,
         'H' => .home,
         'F' => .end,
+        'M' => if (ss3) .enter else return null, // Application keypad Enter
         'P' => .f1,
         'Q' => .f2,
         'R' => .f3,
@@ -282,7 +283,7 @@ fn control(args: []const u8, final: u8, ss3: bool, report: ?*?Report) ?Event {
 }
 
 pub const Parser = struct {
-    const State = enum { ground, esc, utf8, csi, ss3, discard, paste };
+    const State = enum { ground, esc, utf8, csi, ss3, linux_fn, discard, paste };
     const terminator = "\x1b[201~";
 
     state: State = .ground,
@@ -321,6 +322,12 @@ pub const Parser = struct {
     /// wait longer for a complete scalar without delaying a standalone Esc.
     pub fn pendingUtf8(self: *const Parser) bool {
         return self.state == .utf8;
+    }
+
+    /// Unlike a partial CSI, SS3 or UTF-8 scalar, Escape can be a complete
+    /// key by itself. Hosts must resolve it before reading later input.
+    pub fn loneEscape(self: *const Parser) bool {
+        return self.state == .esc;
     }
 
     /// Expire an incomplete escape or text sequence after an idle gap.
@@ -423,6 +430,14 @@ pub const Parser = struct {
                 return character(cp, .{ .alt = self.alt });
             },
             .paste => return self.paste(b),
+            .linux_fn => {
+                self.state = .ground;
+                return switch (b) {
+                    'A'...'E' => key(@enumFromInt(@intFromEnum(Code.f1) + (b - 'A')), .{}),
+                    0...0x1f, 0x7f...0xff => self.begin(b, false),
+                    else => null,
+                };
+            },
             .ss3, .csi, .discard => {
                 if (b < 0x20 or b >= 0x7f) return self.begin(b, false);
                 if (b < 0x40) {
@@ -439,6 +454,12 @@ pub const Parser = struct {
                 self.state = .ground;
                 self.len = 0;
                 if (kind == .discard) return null;
+                // The Linux console sends ESC [[ A through ESC [[ E for
+                // F1–F5. The second '[' is not the end of this sequence.
+                if (kind == .csi and b == '[' and args.len == 0) {
+                    self.state = .linux_fn;
+                    return null;
+                }
                 if (kind == .csi and b == '~' and std.mem.eql(u8, args, "200")) {
                     self.state = .paste;
                     return .paste_begin;
@@ -480,6 +501,27 @@ test "CSI, SS3, modifiers, basic CSI-u and modifyOtherKeys" {
         key(.up, .{}),                                  key(.end, .{}), key(.f1, .{}),                 key(.left, .{ .ctrl = true }),
         key(.page_down, .{ .alt = true }),              key(.f12, .{}), key(.tab, .{ .shift = true }), key(.enter, .{ .shift = true }),
         character('a', .{ .ctrl = true, .alt = true }),
+    });
+}
+
+test "Linux console F1 through F5 consume the final byte exactly once" {
+    try expectEvents("\x1b[[A\x1b[[B\x1b[[C\x1b[[D\x1b[[E\x1b[17~a", &.{
+        key(.f1, .{}), key(.f2, .{}), key(.f3, .{}), key(.f4, .{}), key(.f5, .{}), key(.f6, .{}), character('a', .{}),
+    });
+    try expectEvents("\x1b[[X\x1b[[\x1b[B", &.{key(.down, .{})});
+    var parser = Parser{};
+    try std.testing.expect(parser.feed(27) == null and parser.loneEscape());
+    for ("[[") |b| try std.testing.expect(parser.feed(b) == null and !parser.loneEscape());
+    try std.testing.expect(parser.needsTimeout() and parser.timeout() == null);
+    try std.testing.expectEqualDeep(character('A', .{}), parser.feed('A').?);
+}
+
+test "application keypad Enter uses SS3, never CSI or pasted bytes" {
+    try expectEvents("\x1bOM\x1bO1;5M\x1b[M\x1b[1;5M", &.{
+        key(.enter, .{}), key(.enter, .{ .ctrl = true }),
+    });
+    try expectEvents("\x1b[200~\x1bOM\x1b[201~", &.{
+        .paste_begin, .{ .paste_byte = 27 }, .{ .paste_byte = 'O' }, .{ .paste_byte = 'M' }, .paste_end,
     });
 }
 

@@ -297,7 +297,10 @@ pub const Terminal = struct {
             }
             const now = self.clock.read();
             var expire = self.decoder.deadline(self.options, self.last_input);
-            if (now >= expire) {
+            // Match POSIX: an already queued low surrogate or VT suffix
+            // gets one zero-time wait after a slow host callback.
+            const lone_esc = self.decoder.high == null and self.decoder.parser.loneEscape();
+            if (now >= expire and (polled or lone_esc)) {
                 expire = forever;
                 if (self.decoder.timeout()) |ev| return ev;
             }
@@ -311,7 +314,7 @@ pub const Terminal = struct {
                 k32.WaitForSingleObject(self.in, wait);
             switch (ready) {
                 win.WAIT_OBJECT_0 => {},
-                win.WAIT_OBJECT_0 + 1 => return null,
+                win.WAIT_OBJECT_0 + 1 => return if (now >= expire) self.decoder.timeout() else null,
                 win.WAIT_TIMEOUT => continue,
                 else => return error.ConsoleWaitFailed,
             }

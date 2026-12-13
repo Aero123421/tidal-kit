@@ -529,7 +529,10 @@ const PosixTerminal = struct {
                 }
             }
             var escape_deadline = self.sequenceDeadline();
-            if (now >= escape_deadline) {
+            // A host callback can outlast the sequence deadline while the
+            // suffix is already queued. Give it one zero-time poll on
+            // reentry. Resolve a lone Esc first so later keys stay separate.
+            if (now >= escape_deadline and (polled or self.parser.loneEscape())) {
                 escape_deadline = forever;
                 if (self.parser.timeout()) |event| return event;
                 if (self.parser.drain()) |event| return event;
@@ -549,7 +552,11 @@ const PosixTerminal = struct {
             if (try self.poll(fds[0..if (waker != null) @as(usize, 2) else 1], delay) == 0) continue;
             // When both are ready, give input a turn even during a flood of
             // notifications. The next bounded batch checks the waker again.
-            if (fds[0].revents == 0 and fds[1].revents != 0) return null;
+            if (fds[0].revents == 0 and fds[1].revents != 0) {
+                // A stream of wakes must not keep an expired prefix alive.
+                if (now >= escape_deadline) return self.parser.timeout();
+                return null;
+            }
             // POLLIN and POLLHUP may coexist. Drain readable input first.
             if (fds[0].revents & posix.POLL.IN == 0) return error.EndOfStream;
             self.used = posix.read(self.inputFd(), &self.bytes) catch |err| switch (err) {
