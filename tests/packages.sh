@@ -25,7 +25,7 @@ printf '%s\n' '{"private":true,"type":"module"}' > package.json
 npm install --no-audit --no-fund --ignore-scripts ./*.tgz react@19.2.3 solid-js@1.9.20 @types/react@19.2.8 typescript@5.9.3 @types/node@22.20.8
 # Load just the documented static browser files, without process or network access.
 mkdir browser
-files='index.js input.js batch.js data-grid.js text-area.js picker.js tidal.wasm pixels.js pixel.wasm'
+files='index.js input.js batch.js data-grid.js text-area.js picker.js tidal.wasm canvas.js pixels.js pixel.wasm'
 for guide in README.md README.ja.md; do
   grep -Fxq "$files" "node_modules/tidal-kit/$guide"
 done
@@ -35,6 +35,8 @@ import { readFile } from "node:fs/promises";
 globalThis.process = undefined;
 globalThis.fetch = url => ({ ok: true, arrayBuffer: () => readFile(url) });
 const { Tidal } = await import("./browser/index.js");
+const { CanvasRenderer } = await import("./browser/canvas.js");
+if (typeof CanvasRenderer.prototype.present !== "function") throw Error("Missing browser presenter");
 const { PixelSurface } = await import("./browser/pixels.js");
 const screen = await Tidal.create(4, 2);
 const note = screen.textArea({ value: "海" });
@@ -55,6 +57,25 @@ if (!screen.render().length) throw Error("Empty browser frame");
 surface.destroy();
 screen.destroy();
 JS
+# A worker has no document, and a browser project need not have Node types.
+cat > browser.mts <<'TS'
+import { type Tidal, type MouseEvent } from "tidal-kit";
+import { CanvasRenderer, type CanvasPoint } from "tidal-kit/canvas";
+declare const ui: Tidal;
+const ctx = new OffscreenCanvas(320, 160).getContext("2d")!;
+const screen = new CanvasRenderer(ctx, { fontFamily: "monospace", fontScale: .7 });
+const bytes: number = screen.present(ui);
+const cell: CanvasPoint | null = screen.point(0, 0);
+if (cell) {
+    const event: MouseEvent = { ...cell, type: "mouse", kind: "press", button: "left",
+      alt: false, ctrl: false, shift: false };
+}
+screen.invalidate();
+TS
+for platform in DOM WebWorker; do
+  node_modules/.bin/tsc browser.mts --strict --noEmit --exactOptionalPropertyTypes \
+    --module NodeNext --target ES2022 --lib ES2022,$platform --typeRoots ./empty-types
+done
 # Compile the shipped CLI recipe without browser globals, then run it headlessly.
 awk '/^```ts$/ { recipe=1; next } recipe && /^```$/ { exit } recipe' node_modules/tidal-kit/README.md > query.mts
 test -s query.mts

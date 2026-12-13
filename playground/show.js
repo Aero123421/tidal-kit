@@ -8,48 +8,7 @@ const colors = [
   [0xd4fc87, 0x61d6a5, 0x4580ae],
 ];
 const hex = c => c.toString(16).padStart(6, "0");
-const decoder = new TextDecoder();
-const segmenter = new Intl.Segmenter("ja", { granularity: "grapheme" });
-const bits = [1, 2, 4, 64, 8, 16, 32, 128];
-
-// Read the CUP, SGR reset, RGB, horizontal UTF-8, Braille and block subset
-// actually emitted by the three sketches. Only changed cells reach Canvas.
-function consume(frame) {
-  let x = 0, y = 0, fg = "#fff", back = "#000";
-  ctx.font = '16px "DejaVu Sans Mono",monospace';
-  ctx.textBaseline = "middle";
-  for (const match of decoder.decode(frame).matchAll(/\x1b\[([0-9;]+)([Hm])|([^\x1b]+)/gu)) {
-    if (match[2]) {
-      const p = match[1].split(";").map(Number);
-      if (match[2] === "H") { [y, x] = p.map(n => n - 1); continue; }
-      for (let i = 0; i < p.length; i++) {
-        if (p[i] === 0) { fg = "#fff"; back = "#000"; }
-        else if ((p[i] === 38 || p[i] === 48) && p[i+1] === 2) {
-          const color = "rgb(" + p.slice(i+2,i+5).join(",") + ")";
-          if (p[i] === 38) fg = color;
-          else back = color;
-          i += 4;
-        }
-      }
-    } else {
-      const value = match[3], plain = /^[\x20-\x7e\u2500-\u28ff]+$/u.test(value);
-      for (const item of plain ? value : segmenter.segment(value)) {
-        const ch = plain ? item : item.segment, width = plain ? 1 : ui.measure(ch);
-        const X = x * 10, Y = y * 20, cp = ch.codePointAt(0);
-        ctx.fillStyle = back;
-        ctx.fillRect(X, Y, width * 10, 20);
-        ctx.fillStyle = fg;
-        if (cp >= 0x2800 && cp < 0x2900) {
-          for (let j = 0; j < 8; j++) if (cp & bits[j]) {
-            ctx.fillRect(X + 1 + (j >> 2) * 5, Y + 1 + (j % 4) * 5, 3, 3);
-          }
-        } else if (cp >= 0x2588 && cp <= 0x258f) ctx.fillRect(X, Y, (0x2590 - cp) * 1.25, 20);
-        else if (ch !== " ") ctx.fillText(ch, X, Y + 11, width * 10);
-        x += width;
-      }
-    }
-  }
-}
+const screenView = new CanvasRenderer(ctx, { fontFamily: '"DejaVu Sans Mono", monospace', fontScale: .8 });
 
 // Keep the sketches self-contained. The preview and the Node samples use
 // these exact functions so that edits to the demo also update copied code.
@@ -228,11 +187,10 @@ function preview(source) {
 function draw() {
   const start = performance.now();
   paintScene(ui, settings, time, paused);
-  const frame = ui.render(), ms = performance.now() - start;
-  consume(frame);
+  const bytes = screenView.present(ui), ms = performance.now() - start;
   if (paused || performance.now() - stats > 200 || !stats) {
     stats = performance.now();
-    $("#bytes").textContent = frame.length + " B";
+    $("#bytes").textContent = bytes + " B";
     $("#timing").textContent = ms.toFixed(2) + " ms";
   }
 }
@@ -328,7 +286,7 @@ function size() {
   ui.invalidate();
   canvas.width = width * 20;
   canvas.height = height * 40;
-  ctx.setTransform(2, 0, 0, 2, 0, 0);
+  screenView.invalidate();
   $("#res").textContent = width + " × " + height;
   stats = 0;
   if (settings) draw();

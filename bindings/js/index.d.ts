@@ -254,6 +254,8 @@ export declare class Tidal {
     wasm?: WasmSource): Promise<Tidal>;
   readonly width: number;
   readonly height: number;
+  /** Changes on resize, even across a return to the old dimensions. Undefined after destroy(). */
+  readonly sizeRevision: number | undefined;
   /** False for older Wasm builds without the RGB drawing extension. */
   readonly supportsDrawRGB: boolean;
   /** Idempotent. Releases the context, text scratch buffer and Wasm instance. */
@@ -341,8 +343,9 @@ export declare class Tidal {
   batch(records: readonly import('./batch.js').BatchRecord[]): void;
   /** Request a full repaint on the next render, e.g. after a dropped frame. */
   invalidate(): void;
-  /** Owns its bytes. An unchanged frame has length zero. Commits the diff. */
-  render(): Uint8Array;
+  /** Owns its bytes. An unchanged frame has length zero. A switch between
+   * destinations (including the default) starts with a full repaint. */
+  render(destination?: symbol): Uint8Array;
   /** Plain grid, LF between rows, spaces retained. Does not consume the next diff. */
   snapshot(): string;
 }

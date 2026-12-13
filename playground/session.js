@@ -23,51 +23,13 @@ function record(i) {
 const newView=()=>new SessionView(log,{title:"Gallery.css",theme:document.body.classList.contains("dark")?"dark":"light"});
 let view=newView(), running=false, timer, index=0, photo=1;
 const images=[...document.querySelectorAll("#stage img")];
-const decoder=new TextDecoder(), graphemes=new Intl.Segmenter("ja",{granularity:"grapheme"});
+const screenView = new CanvasRenderer(ctx, {
+  fontFamily: '"SFMono-Regular", Consolas, "Liberation Mono", "Noto Sans CJK JP", monospace',
+  fontScale: .65,
+});
 let cw=8, ch=20, cols, rows;
 const keyEvent=key=>({type:"key",code:key.length===1?"char":key,text:key,ctrl:false,alt:false,shift:false});
 
-// Interpret Tidal's actual incremental ANSI byte stream. Web controls replace
-// the bottom 3 terminal shortcut rows. Screenshots are the original PNGs.
-function paint(bytes) {
-  let x=0,y=0,fg="#fff",bg="#000",bold=false,italic=false,underline=false;
-  ctx.textBaseline="middle";
-  for (const match of decoder.decode(bytes).matchAll(/\x1b\[([0-9;]*)([Hm])|([^\x1b]+)/gu)) {
-    if (match[2]) {
-      const p=match[1].split(";").map(Number);
-      if(match[2]==="H"){[y,x]=p.map(n=>n-1);continue;}
-      for(let i=0;i<p.length;i++){
-        const v=p[i];
-        if(v===0){fg="#fff";bg="#000";bold=italic=underline=false;}
-        if(v===1)bold=true;
-        if(v===3)italic=true;
-        if(v===4)underline=true;
-        if(v===22)bold=false;
-        if(v===23)italic=false;
-        if(v===24)underline=false;
-        if((v===38 || v===48) && p[i+1]===2){
-          const color="rgb("+p.slice(i+2,i+5).join(",")+")";
-          if(v===38)fg=color;else bg=color;
-          i+=4;
-        }
-      }
-    } else if(y<rows) {
-      const str=match[3], plain=/^[\x20-\x7e\u2500-\u257f]+$/u.test(str);
-      const face=(italic?"italic ":"")+(bold?"bold ":"")+(cw===8?13:12)+"px ";
-      ctx.font=face+'"SFMono-Regular",Consolas,"Liberation Mono","Noto Sans CJK JP",monospace';
-      const start=x*cw,Y=y*ch;
-      ctx.fillStyle=bg;ctx.fillRect(start,Y,(plain?str.length:ui.measure(str))*cw,ch);
-      ctx.fillStyle=fg;
-      for (const item of plain?str:graphemes.segment(str)) {
-        const c=plain?item:item.segment, width=plain?1:ui.measure(c), X=x*cw;
-        if (c==="─")ctx.fillRect(X,Y+Math.floor(ch/2),cw,1);
-        else if (c!==" ")ctx.fillText(c,X,Y+ch/2+.5,width*cw);
-        x+=width;
-      }
-      if(underline)ctx.fillRect(start,Y+ch-2,x*cw-start,1);
-    }
-  }
-}
 function show(slot) {
   photo=slot;
   const image=images[slot-1];
@@ -81,7 +43,8 @@ function show(slot) {
 function draw(changeImage=true) {
   if (!rows) return;
   view.draw(ui,{subtitle:cols>=60?"Sample replay":""});
-  paint(ui.render());
+  // Browser controls replace the last three shortcut rows.
+  screenView.present(ui, { rows });
   const entry=view.selected;
   if (changeImage && entry?.image) show(entry.image);
   $("#position").textContent=cols+" × "+(rows+3)+"   /   Zig + Wasm";
@@ -101,7 +64,7 @@ function size() {
   canvas.width=Math.round(cols*cw*d);
   canvas.height=Math.round(rows*ch*d);
   canvas.style.width=cols*cw+"px";
-  ctx.setTransform(canvas.width/(cols*cw),0,0,canvas.height/(rows*ch),0,0);
+  screenView.invalidate();
   ui.resize(cols,rows+3);
   ui.invalidate();
   draw(false);
@@ -193,7 +156,9 @@ document.addEventListener("keydown",e=>{
 });
 canvas.onclick=e=>{
   const b=canvas.getBoundingClientRect();
-  const pos={type:"mouse",x:Math.floor((e.clientX-b.left)/b.width*cols),y:Math.floor((e.clientY-b.top)/b.height*rows),
+  const point=screenView.point((e.clientX-b.left)*canvas.width/b.width, (e.clientY-b.top)*canvas.height/b.height);
+  if (!point) return;
+  const pos={type:"mouse",...point,
     kind:"press",button:"left",shift:e.shiftKey,alt:false,ctrl:false};
   view.handle(pos);view.handle({...pos,kind:"release"});draw();
 };

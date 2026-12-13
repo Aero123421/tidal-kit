@@ -149,6 +149,7 @@ jobs:
           python tests/embed_zig.py
           python -I tests/doctor.py
           python tests/go_consumer.py
+          python tests/go_cli.py -v
           python tests/native_apps.py -v
           python tests/native_apps.py --static -v
           python tests/install_native.py
@@ -311,6 +312,7 @@ jobs:
       - name: Exercise local files, language switching and reduced motion
         run: |
           export CHROMIUM="$(command -v google-chrome)"
+          python playground/canvas_check.py
           python playground/check.py
           python playground/session_check.py
           python playground/studio_check.py

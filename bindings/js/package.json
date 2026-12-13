@@ -12,6 +12,10 @@
       "types": "./pixels.d.ts",
       "import": "./pixels.js"
     },
+    "./canvas": {
+      "types": "./canvas.d.ts",
+      "import": "./canvas.js"
+    },
     "./attachments": {
       "types": "./attachments.d.ts",
       "import": "./attachments.js"
@@ -41,6 +45,8 @@
   "types": "./index.d.ts",
   "files": [
     "index.js",
+    "canvas.js",
+    "canvas.d.ts",
     "data-grid.js",
     "text-area.js",
     "picker.js",

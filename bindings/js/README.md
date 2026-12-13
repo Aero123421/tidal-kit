@@ -804,13 +804,63 @@ try {
 }
 ```
 
-`snapshot()` returns plain text without consuming the next diff. `render()` returns owned UTF-8 ANSI bytes and advances the baseline. A second unchanged render emits zero bytes. Send frames in order, respect backpressure and call `invalidate()` after dropping output. In a browser, route the output to a terminal emulator. `runApp` requires Node.
+`snapshot()` returns plain text without consuming the next diff. `render()` returns owned UTF-8 ANSI bytes and advances the baseline. A second unchanged render emits zero bytes. Send frames in order, respect backpressure and call `invalidate()` after dropping output. Use one stable symbol per destination with `render(symbol)` if you alternate between outputs. A switch forces a full frame. `runApp` requires Node.
+
+### Preview an app in a browser
 
 For direct browser imports, serve these files from `node_modules/tidal-kit` in one directory. Import `Tidal` from `./index.js` and `PixelSurface` from `./pixels.js`. A cell-only application can omit the last two files. Each `create` method fetches its Wasm file unless you supply trusted bytes or a compiled module.
 
 ```text
-index.js input.js batch.js data-grid.js text-area.js picker.js tidal.wasm pixels.js pixel.wasm
+index.js input.js batch.js data-grid.js text-area.js picker.js tidal.wasm canvas.js pixels.js pixel.wasm
 ```
+
+In a bundle import `CanvasRenderer` from `tidal-kit/canvas`. Try a round-trip latency chart with sample data. Click a bar or focus the slider and use the arrow keys. For a plain page, add this markup and load the JavaScript as a module beside the files above.
+
+```html
+<canvas width="640" height="160" style="width:320px;max-width:100%;display:block"
+        aria-label="Round-trip latency from Osaka to Tokyo"></canvas>
+<label>Sample <input type="range" min="0" step="1"></label>
+```
+
+```js
+import { Tidal, Attr } from "./index.js";
+import { CanvasRenderer } from "./canvas.js";
+
+const canvas = document.querySelector("canvas");
+const slider = document.querySelector("input");
+const ms = [8, 7, 6, 9, 10, 12, 23, 27, 19, 14, 11, 10, 12, 13,
+            12, 14, 17, 22, 28, 32, 25, 13, 9, 8, 10, 11, 12, 9];
+const ui = await Tidal.create(ms.length + 4, 4);
+const screen = new CanvasRenderer(canvas.getContext("2d"));
+const bg = 0x131a29;
+function select(index) {
+  slider.value = index;
+  const reading = `#${index + 1}   ${ms[index]} ms`;
+  slider.setAttribute("aria-valuetext", reading);
+  ui.clear(bg);
+  ui.text(2, 1, "大阪 → 東京", { fg: 0xf6f9fd, bg });
+  ui.text(17, 1, reading, { fg: 0x61ead1, bg, attrs: Attr.bold });
+  ms.forEach((value, i) => {
+    const bar = "▁▂▃▄▅▆▇█"[Math.ceil(value / 4) - 1];
+    ui.text(i + 2, 2, bar, { fg: i === index ? 0xffffff : 0x61ead1, bg });
+  });
+  ui.text(index + 2, 3, "▔", { fg: 0xffffff, bg });
+  screen.present(ui);
+}
+slider.max = ms.length - 1;
+slider.oninput = () => select(slider.valueAsNumber);
+canvas.onclick = event => {
+  const rect = canvas.getBoundingClientRect();
+  const cell = screen.point((event.clientX - rect.left) * canvas.width / rect.width,
+                            (event.clientY - rect.top) * canvas.height / rect.height);
+  if (cell?.y === 2 && cell.x >= 2 && cell.x < ms.length + 2) select(cell.x - 2);
+};
+select(0);
+```
+
+Call `screen.present(ui)` after each draw. It consumes the diff and returns its byte count. The first frame and a switch back from another destination repaint the canvas. To reserve the last few grid rows for terminal-only shortcuts, pass `{ rows: visibleRows }`. The host sizes the backing bitmap. Give the renderer its own unclipped 2D context. Keep borders and padding on a wrapper so the point conversion stays exact. Integral cell sizes also provide `cell.pixel` for fine pointer input.
+
+After changing fonts or clearing the same-size bitmap, call `screen.invalidate()` and present again. At teardown, detach your listeners, call `screen.invalidate()` and `ui.destroy()`. The renderer accepts a live Tidal grid. It uses the grid's Unicode boundaries and draws blocks and Braille in pixels. Browser fonts can still differ from a terminal. Keep accessible labels and keyboard controls in the page.
 
 ### Limits to plan around
 

@@ -97,6 +97,7 @@ export class Tidal {
   #scratch = 0;
   #capacity = 0;
   #mode = "rgb";
+  #destination;
   #editorCursor;
   #owned = new Set();
   #revision = 0;
@@ -117,6 +118,7 @@ export class Tidal {
 
   get width() { return this.#width; }
   get height() { return this.#height; }
+  get sizeRevision() { return this.#ptr ? this.#revision : undefined; }
   get supportsDrawRGB() { return typeof this.#wasm?.tidal_draw_rgb === "function"; }
 
   // Shared Node and TestScreen bridge. Keep the plain browser path free of
@@ -639,8 +641,16 @@ export class Tidal {
     }
   }
 
-  render() {
+  render(destination) {
     this.#open();
+    if (destination !== this.#destination) {
+      if (destination !== undefined && typeof destination !== "symbol")
+        throw new TypeError("Expected a symbol identifying the output destination");
+      // One native diff baseline, even when a preview and a terminal take
+      // turns. Retain a token only, never a canvas, window or output stream.
+      this.invalidate();
+      this.#destination = destination;
+    }
     const length = this.#wasm.tidal_render(this.#ptr) >>> 0;
     if (length === 0xffffffff) throw new Error("Tidal render failed");
     if (!length) return new Uint8Array(0);

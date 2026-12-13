@@ -27,11 +27,13 @@ python3 playground/demo_check.py
 
 ## Widget gallery
 
-`python playground/build.py` で `bindings/js/index.js` とその隣の `tidal.wasm` を埋め込み、プロジェクト直下に `TidalKit.html` を作ります。HTML 単体で動作します。WebAssembly と Intl.Segmenter に対応するブラウザで開いてください。
+The gallery and Session use [`CanvasRenderer`](../bindings/js/README.md) from `tidal-kit/canvas`. It draws the changed cells from a live Tidal screen. Blocks and Braille use pixel geometry. Text uses browser fonts, so its shape may differ from a terminal. The host page provides input, keyboard shortcuts and accessible descriptions.
 
-波形は Tidal の点字描画、見出しとメーターは text と progress を使っています。Canvas 表示はデモで使う ANSI の CUP、SGR リセット、24 ビット前景色・背景色、UTF-8 の横書きに限定されます。端末入力やその他の制御シーケンスには対応しません。文字セルの幅や結合文字の形はブラウザと端末で異なる場合があります。Signal、Orbit、Bars（模擬データ）の各シーンで設定を反映した Node.js 用コードをコピーできます。編集した文字列やコードを実行する機能はありません。
+`python3 playground/build.py` で JavaScript モジュールと `tidal.wasm` を埋め込み、プロジェクト直下に `TidalKit.html` を作ります。HTML 単体で動作します。WebAssembly と Intl.Segmenter に対応するブラウザで開いてください。
 
-任意の動作確認には Python と Playwright が必要です。`python playground/check.py` を実行してください。ブラウザの実行ファイルは環境変数 CHROMIUM で指定できます。
+ギャラリーと Session は [`CanvasRenderer`](../bindings/js/README.ja.md) で画面の差分を描きます。ブロックと点字はセルをピクセルに分割して描き、文字にはブラウザのフォントを使います。字形は端末と異なることがあります。入力・ショートカット・読み上げ用の説明はページ側で用意します。Signal、Orbit、Bars（模擬データ）では設定を反映した Node.js 用コードをコピーできます。編集した文字列やコードを実行する機能はありません。
+
+Playwright と Chromium を使って `python3 playground/check.py` でギャラリーの操作、`python3 playground/canvas_check.py` で描画と座標変換を検証できます。ブラウザの実行ファイルは環境変数 `CHROMIUM` で指定できます。
 
 各プレーヤーの確認スクリプトは既定で `file://` から読み込みます。ローカルファイルのナビゲーションが無効なテスト環境では `TIDAL_IN_MEMORY=1` を設定すると生成済み HTML の中身をそのまま読み込みます。オフラインで描画と操作を試せますが、ファイルを開く操作は検査しません。
 

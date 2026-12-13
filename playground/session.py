@@ -4,7 +4,8 @@ from hashlib import sha256
 from html import escape
 import json
 from pathlib import Path
-import re
+
+from browser_modules import inline_module, screen_modules
 
 here = Path(__file__).resolve().parent
 root = here.parent
@@ -21,18 +22,12 @@ def data(path):
 
 def build():
     page = text(here / "session.html")
-    modules = [text(js / "batch.js"), text(js / "input.js"),
-               re.sub(r'^export ', '', text(js / "data-grid.js"), flags=re.M),
-               re.sub(r'^export ', '', text(js / "text-area.js"), flags=re.M),
-               re.sub(r'^export ', '', text(js / "picker.js"), flags=re.M),
-               re.sub(r'^import .*(?:batch|input|data-grid|text-area|picker)\.js.*$', '', text(js / "index.js"), flags=re.M)]
+    modules = screen_modules()
     for filename, name in [
         ("line-editor", "LineEditor"), ("transcript", "Transcript"), ("markdown", "formatLine"),
         ("session-wrap", "wrap"), ("session", "SessionView"), ("session-sample", "sampleEntries"),
     ]:
-        content = re.sub(r"^import .*|^export \{ Transcript \};", "", text(js / (filename + ".js")), flags=re.M)
-        content = re.sub("^export ", "", content, flags=re.M)
-        modules.append("const " + name + " = (() => {\n" + content + "\nreturn " + name + ";\n})();")
+        modules.append(inline_module(filename, name))
     modules.append(text(here / "language.js"))
     modules.append(text(here / "session.js").replace("WASM_BYTES", data(js / "tidal.wasm")))
     module = "\n".join(modules)

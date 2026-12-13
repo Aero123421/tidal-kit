@@ -48,7 +48,7 @@ def bundles(version):
         package = json.loads((base / "package.json").read_bytes())["name"]
         required = ["package.json", "LICENSE", "index.js", "index.d.ts"]
         if binding == "js":
-            required += ["NOTICE", "cli.js", "tidal.wasm", "pixel.wasm"]
+            required += ["NOTICE", "cli.js", "tidal.wasm", "pixel.wasm", "canvas.js", "canvas.d.ts"]
         sources(DIST / "npm" / f"{package}-{version}.tgz", "package", base, required)
 
     for target, tag, library in (

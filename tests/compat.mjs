@@ -5,6 +5,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import * as ui from "../bindings/js/index.js";
 import { ImageDeck } from "../bindings/js/attachments.js";
+import { CanvasRenderer } from "../bindings/js/canvas.js";
 import { PixelSurface, KittyPresenter } from "../bindings/js/pixels.js";
 
 import { CaptureStore } from "../bindings/js/captures.js";
@@ -39,6 +40,7 @@ methods(ui, "box button column grid modal progress row runApp spacer stack text 
 assert.ok(ui.defaultTheme);
 assert.deepEqual(ui.Attr, { bold: 1, dim: 2, italic: 4, underline: 8, reverse: 16, strike: 32 });
 methods(ui.Tidal, "create");
+methods(CanvasRenderer.prototype, "present invalidate point");
 methods(ui.Tidal.prototype, "textArea dataGrid");
 methods(ui.TextArea.prototype, "destroy handle insert draw cancelPointer");
 methods(ui.Tidal.prototype, "destroy measure resize clear fill text panel line progress drawRGB draw inspect batch setMode invalidate render snapshot");
@@ -57,7 +59,7 @@ methods(ImageDeck.prototype, "info digest loadPNG putRGB remove draw begin inval
 methods(PixelSurface.prototype, "destroy resize clear pixel rect border gradient shadow glass circle glow line clip measure text rgb writeRGB composite mask blit kitty removeKitty drawTo");
 for (const [type, fields] of [
   [ImageDeck, ["mode", "ids", "stats"]],
-  [ui.Tidal, ["width", "height"]],
+  [ui.Tidal, ["width", "height", "sizeRevision"]],
   [PixelSurface, ["width", "height"]],
   [ui.Focus, ["id", "modalId"]],
   [ui.Viewport, ["first", "selected", "rows", "count"]],

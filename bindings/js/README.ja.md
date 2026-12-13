@@ -764,13 +764,61 @@ ui.batch([
 
 ## ブラウザとテスト
 
-ブラウザでは `await Tidal.create(80, 24, wasmBytes)` のように検証済みの自前の Wasm バイト列またはコンパイル済み `WebAssembly.Module` を渡せます。省略すると同じディレクトリの `tidal.wasm` を読み込みます。出力は ANSI 対応端末エミュレーターに渡してください。`runApp` は Node 専用です。
+ブラウザでは `await Tidal.create(80, 24, wasmBytes)` のように検証済みの自前の Wasm バイト列またはコンパイル済み `WebAssembly.Module` を渡せます。省略すると同じディレクトリの `tidal.wasm` を読み込みます。`runApp` は Node 専用です。
 
 ブラウザで直接読み込むには、`node_modules/tidal-kit` の次のファイルを同じディレクトリで配信します。`Tidal` は `./index.js` から、`PixelSurface` は `./pixels.js` から読み込みます。`PixelSurface` を使わない場合は末尾の 2 ファイルを省略できます。
 
 ```text
-index.js input.js batch.js data-grid.js text-area.js picker.js tidal.wasm pixels.js pixel.wasm
+index.js input.js batch.js data-grid.js text-area.js picker.js tidal.wasm canvas.js pixels.js pixel.wasm
 ```
+
+バンドラーでは `tidal-kit/canvas` から `CanvasRenderer` を読み込みます。次は固定の往復時間データを調べる例です。棒をクリックするか、スライダーにフォーカスを移して矢印キーを押します。HTML の後に続く JavaScript は上のファイルと同じディレクトリでモジュールとして読み込みます。
+
+```html
+<canvas width="640" height="160" style="width:320px;max-width:100%;display:block"
+        aria-label="大阪から東京への往復時間"></canvas>
+<label>測定点 <input type="range" min="0" step="1"></label>
+```
+
+```js
+import { Tidal, Attr } from "./index.js";
+import { CanvasRenderer } from "./canvas.js";
+
+const canvas = document.querySelector("canvas");
+const slider = document.querySelector("input");
+const ms = [8, 7, 6, 9, 10, 12, 23, 27, 19, 14, 11, 10, 12, 13,
+            12, 14, 17, 22, 28, 32, 25, 13, 9, 8, 10, 11, 12, 9];
+const ui = await Tidal.create(ms.length + 4, 4);
+const screen = new CanvasRenderer(canvas.getContext("2d"));
+const bg = 0x131a29;
+function select(index) {
+  slider.value = index;
+  const reading = `#${index + 1}   ${ms[index]} ms`;
+  slider.setAttribute("aria-valuetext", reading);
+  ui.clear(bg);
+  ui.text(2, 1, "大阪 → 東京", { fg: 0xf6f9fd, bg });
+  ui.text(17, 1, reading, { fg: 0x61ead1, bg, attrs: Attr.bold });
+  ms.forEach((value, i) => {
+    const bar = "▁▂▃▄▅▆▇█"[Math.ceil(value / 4) - 1];
+    ui.text(i + 2, 2, bar, { fg: i === index ? 0xffffff : 0x61ead1, bg });
+  });
+  ui.text(index + 2, 3, "▔", { fg: 0xffffff, bg });
+  screen.present(ui);
+}
+slider.max = ms.length - 1;
+slider.oninput = () => select(slider.valueAsNumber);
+canvas.onclick = event => {
+  const rect = canvas.getBoundingClientRect();
+  const cell = screen.point((event.clientX - rect.left) * canvas.width / rect.width,
+                            (event.clientY - rect.top) * canvas.height / rect.height);
+  if (cell?.y === 2 && cell.x >= 2 && cell.x < ms.length + 2) select(cell.x - 2);
+};
+select(0);
+```
+
+描画後に `screen.present(ui)` を呼ぶと差分を反映し、バイト数を返します。初回と出力先を切り替えた直後は全体を描きます。複数の出力先を自分で管理する場合は `ui.render(symbol)` に出力先ごとに同じシンボルを渡し続けます。端末専用の案内行を末尾に残す場合は `screen.present(ui, { rows: visibleRows })` で表示行数を指定します。
+
+ビットマップのサイズはホストが決めます。描画先はクリップしていない専用の 2D コンテキストにし、罫線や余白は親要素に指定してください。各セルの画素数が整数なら `cell.pixel` からセル内の位置も取れます。フォントの変更や同じサイズでのビットマップの初期化後は、`screen.invalidate()` を呼んで描き直します。終了時はイベントリスナーを解除し、`screen.invalidate()` と `ui.destroy()` を呼びます。文字の境界には端末と同じセル情報を使い、ブロックと点字はピクセルで描きます。書体はブラウザに依存します。ラベルとキーボード操作はページにも用意してください。
 
 ソース配布でのテストは、同梱の Wasm ファイルを使って `node --test` を実行します。自分でコアを再ビルドした場合は、生成された `zig-out/lib/tidal.wasm` を `index.js` と同じフォルダに配置してから実行します。
 
