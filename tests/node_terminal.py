@@ -24,6 +24,22 @@ def probe(action):
     block = action in ("stalled", "signal", "stderr")
     command = ["node", "examples/session.mjs", "--kitty" if block else "--cells"]
     stdout, stderr = slave, subprocess.PIPE
+    if action == "resize":
+        command = ["node", "--input-type=module", "-e", """
+            import { runApp } from "./bindings/js/index.js";
+            import assert from "node:assert/strict";
+            // Initialize Node's own stream listeners before measuring ours.
+            void process.stdout; void process.stderr;
+            const before = process.listeners("SIGWINCH");
+            await runApp({
+              draw(ui) {
+                ui.clear();
+                ui.text(0, 0, "Header");
+                ui.text(0, ui.height - 1, "Footer");
+              },
+            });
+            assert.deepEqual(process.listeners("SIGWINCH"), before);
+        """]
     if action == "stderr":
         command = ["node", "--input-type=module", "-e", """
             import { runApp } from "./bindings/js/index.js";
@@ -51,7 +67,25 @@ def probe(action):
                     raise AssertionError((token, proc.returncode, data[-100:]))
                 if select.select([master], [], [], .1)[0]:
                     data.extend(os.read(master, 65536))
-        if block:
+        if action == "resize":
+            until(b"Footer")
+            data.clear()
+            # Freeze only this child while the PTY shrinks and returns to
+            # its prior size. Node observes a single, same-size SIGWINCH.
+            proc.send_signal(signal.SIGSTOP)
+            _, status = os.waitpid(proc.pid, os.WUNTRACED)
+            assert os.WIFSTOPPED(status)
+            for rows, cols in ((5, 20), (38, 190)):
+                fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
+            proc.send_signal(signal.SIGWINCH)
+            proc.send_signal(signal.SIGCONT)
+            until(b"Footer")
+            assert b"Header" in data
+            os.write(master, b"\x03")
+            until(b"\x1b[?1049l")
+            proc.wait(timeout=3)
+            print("PASS same-size SIGWINCH repaints plain cells and releases listeners")
+        elif block:
             until(b"\x1b_Ga=T")
             time.sleep(.08)  # Leave the real PTY queue full.
             start = time.monotonic()
@@ -531,7 +565,7 @@ def stderr_picker():
 
 if __name__ == "__main__":
     if sys.platform == "linux" and os.path.isdir("/proc/self/fd"):
-        for kind in ("stalled", "signal", "stderr", "paste"):
+        for kind in ("stalled", "signal", "stderr", "paste", "resize"):
             probe(kind)
         typing_during_upload()
         image_panes()

@@ -400,12 +400,10 @@ export async function runSession(ui, wasm, {
   }
 
   try {
-    if (probe !== undefined) {
-      parser.resize(stdout.columns, stdout.rows);
-      // A font change can leave the row/column count unchanged, in which
-      // case Node's WriteStream does not emit its usual resize notification.
-      host.on("SIGWINCH", resize);
-    }
+    if (probe !== undefined) parser.resize(stdout.columns, stdout.rows);
+    // Node skips WriteStream's resize event if a shrink and restore finish
+    // in one turn. Repaint lost cells and refresh any font measurements.
+    host.on("SIGWINCH", resize);
     output = ttyOutput(host, terminalOutput, stdout);
     signal?.addEventListener("abort",stop,{once:true});
     host.on("SIGINT", stop).on("SIGTERM", stop).on("SIGHUP", stop);
@@ -461,7 +459,7 @@ export async function runSession(ui, wasm, {
     const interrupted = closed;
     abortOutput();
     host.off("SIGINT", stop).off("SIGTERM", stop).off("SIGHUP", stop);
-    if (probe !== undefined) host.off("SIGWINCH", resize);
+    host.off("SIGWINCH", resize);
     stdout.off("close", stop).off("resize", resize).off("drain", drain);
     stdin.off("data", input).off("end", stop).off("close", stop);
     try {
