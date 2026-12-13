@@ -51,6 +51,7 @@ jobs:
       - run: python tests/compat.py
       - run: python tests/projects.py
       - run: python tests/inspect_cli.py --prefix zig-out -v
+      - run: python tests/logs.py --prefix zig-out -v
       - run: python tests/platform_console.py
       - run: python tests/compat_wheel.py
       - run: python -m ziglang build test install -Doptimize=ReleaseSafe
