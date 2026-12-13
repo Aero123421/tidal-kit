@@ -3594,6 +3594,143 @@ class TestWidgets(unittest.TestCase):
                 with self.assertRaises(RuntimeError):
                     widget.draw(ui)
 
+    def test_activation_depends_on_a_successful_usable_viewport(self):
+        rows = VirtualList(2)
+        self.assertEqual(rows.selected, 0)
+        self.assertIsNone(rows.activation_index)
+        with Tidal(5, 3) as ui:
+            for area in ((5, 0, 1, 1), (1, 3, 4, 2), (0, 0, 0, 1), (2, 1, 1, 0)):
+                rows.draw(ui, str, 4, 2, 10, 10)
+                self.assertEqual(rows.activation_index, 0)
+                rows.draw(ui, str, *area)
+                rows.set_length(2)
+                self.assertEqual(rows.selected, 0)
+                self.assertIsNone(rows.activation_index)
+            rows.set_length(0)
+            rows.draw(ui, str, 4, 2)
+            self.assertIsNone(rows.activation_index)
+            rows.set_length(2)
+            rows.handle(KeyEvent("down"))
+            self.assertEqual(rows.activation_index, 1)
+            rows.set_length(sys.maxsize)
+            rows.handle(KeyEvent("end"))
+            self.assertEqual(rows.activation_index, sys.maxsize - 1)
+            rows.draw(ui, str)
+            self.assertEqual(rows.activation_index, sys.maxsize - 1)
+            # Keyboard scrolling doesn't invalidate the rows still on screen.
+            rows.handle(KeyEvent("home"))
+            self.assertTrue(rows.handle(MouseEvent("left", "press", 1, 0)))
+            self.assertEqual(rows.activation_index, sys.maxsize - 3)
+
+    def test_only_stale_left_press_inside_clipped_list_blocks_activation(self):
+        rows = VirtualList(3)
+        press = MouseEvent("left", "press", 3, 2)
+        with Tidal(5, 3) as ui:
+            rows.draw(ui, str, 3, 2, 20, 20)
+            rows.set_length(3)  # same-size reorder
+            for event in (replace(press, x=2), replace(press, x=5), replace(press, y=1),
+                          replace(press, y=3), replace(press, ctrl=True), replace(press, alt=True),
+                          replace(press, shift=True), replace(press, kind="move"),
+                          replace(press, kind="release"), replace(press, button="right"),
+                          replace(press, button="wheel_down"), FocusEvent(False), PasteEvent(b"")):
+                self.assertFalse(rows.handle(event))
+                self.assertEqual(rows.activation_index, 0)
+            self.assertFalse(rows.handle(press))  # even over the selected row
+            self.assertIsNone(rows.activation_index)
+            self.assertTrue(rows.handle(KeyEvent("down")))
+            self.assertEqual(rows.selected, 1)
+            rows.set_length(7)
+            rows.select(4)
+            self.assertIsNone(rows.activation_index)
+            rows.draw(ui, str)
+            self.assertEqual(rows.activation_index, 4)
+            rows.set_length(0)
+            self.assertFalse(rows.handle(press))
+            rows.set_length(1)
+            self.assertEqual(rows.selected, 0)
+            self.assertIsNone(rows.activation_index)
+            rows.draw(ui, str)
+            self.assertEqual(rows.activation_index, 0)
+
+    def test_failed_or_interrupted_draw_cancels_activation(self):
+        rows = VirtualList(3)
+
+        def broken(index):
+            self.assertIsNone(rows.activation_index)
+            if index:
+                raise LookupError
+            return "ok"
+
+        with Tidal(6, 3) as ui:
+            rows.draw(ui, str)
+            with self.assertRaises(LookupError):
+                rows.draw(ui, broken)
+            self.assertFalse(rows.handle(MouseEvent("left", "press", 2, 1)))
+            rows.set_length(3)
+            self.assertIsNone(rows.activation_index)
+            rows.draw(ui, str)
+            with self.assertRaises(ValueError):
+                rows.draw(ui, str, x=-1)
+            self.assertIsNone(rows.activation_index)
+            for change in (lambda: rows.set_length(3), lambda: ui.resize(8, 3)):
+                def mutate(index):
+                    self.assertEqual(index, 0)
+                    change()
+                    return "old"
+
+                rows.draw(ui, str)
+                rows.draw(ui, mutate)
+                self.assertIsNone(rows.activation_index)
+            rows.draw(ui, str)
+            self.assertEqual(rows.activation_index, 0)
+
+    def test_filter_then_click_and_enter_in_one_input_batch(self):
+        jobs = ["Compile", "Deploy · 東京", "Deploy · 大阪"]
+        records, opened = FilterIndex(jobs), []
+        hits = records.filter("")
+        rows = VirtualList(len(hits))
+        with Field() as query, Focus() as focus:
+            def draw(ui):
+                field = Region(1, 0, 0, ui.width, 1)
+                results = Region(2, 0, 1, ui.width, ui.height - 1)
+                active = focus.sync(ui, [field, results])
+                query.draw(ui, *field.area, focused=active == 1)
+                rows.draw(ui, lambda i: jobs[hits[i]], *results.area, focused=active == 2)
+
+            def update(event):
+                nonlocal hits
+                target = focus.route(event).target
+                if target == 1:
+                    result = query.handle(event)
+                    if result == FieldResult.EDITED:
+                        hits = records.filter(query.text)
+                        rows.set_length(len(hits))
+                    elif result == FieldResult.IGNORED:
+                        rows.handle(event)
+                elif target == 2:
+                    rows.handle(event)
+                if event == KeyEvent("enter") and not query.state.rejected:
+                    i = rows.activation_index
+                    if i is not None:
+                        opened.append(hits[i])
+                return Action.REDRAW
+
+            with TestScreen(20, 2, draw, update) as scene:
+                scene.feed(b"d\x1b[<0;2;2M\r")
+                self.assertEqual(opened, [])
+                scene.feed(b"\r")
+                self.assertEqual(opened, [1])
+                scene.feed(b"\te\x1b[B\r")
+                self.assertEqual(opened, [1, 2])
+                scene.resize(20, 1)
+                scene.feed(b"\r")
+                self.assertEqual(opened, [1, 2])
+                scene.resize(20, 2)
+                scene.send(PasteEvent(b"invalid", truncated=True))
+                scene.feed(b"\t\r")
+                self.assertTrue(query.state.rejected)
+                self.assertEqual(opened, [1, 2])
+
     def test_virtual_list_previews_large_filtered_logs(self):
         labels = ["A海e\u0301" + "東京" * 200000 + "error",
                   b"a\xff" + "🌊".encode() * 300000 + b"ERROR"]
