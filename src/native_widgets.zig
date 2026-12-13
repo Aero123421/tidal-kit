@@ -12,31 +12,12 @@ const allocator = if (builtin.is_test) std.testing.allocator else std.heap.page_
 const failed = std.math.maxInt(u32);
 const max_tracks = 64;
 
-pub const Rect = extern struct {
-    x: u32,
-    y: u32,
-    w: u32,
-    h: u32,
-
-    fn from(c: core.Canvas) Rect {
-        return .{ .x = @intCast(c.ox), .y = @intCast(c.oy), .w = @intCast(c.w), .h = @intCast(c.h) };
-    }
-};
-
+const draw = @import("abi_draw.zig");
+pub const Rect = draw.Rect;
+pub const Theme = draw.Theme;
+pub const theme = draw.theme;
+pub const canvas = draw.canvas;
 const Track = extern struct { kind: u32, value: u32 };
-pub const Theme = extern struct { bg: u32, fg: u32, muted: u32, edge: u32, accent: u32, selected: u32 };
-
-pub fn theme(raw: ?*const Theme) widgets.Theme {
-    const t = raw orelse return .{};
-    var ret: widgets.Theme = .{};
-    inline for (std.meta.fields(Theme)) |field| @field(ret, field.name) = @field(t, field.name) & 0xffffff;
-    return ret;
-}
-
-pub fn canvas(ctx: ?*Context, area: ?*const Rect) ?core.Canvas {
-    const r = area orelse return null;
-    return (ctx orelse return null).renderer.canvas().view(.{ .x = r.x, .y = r.y, .w = r.w, .h = r.h });
-}
 
 fn text(bytes: ?[*]const u8, len: u32) ?[]const u8 {
     if (len == 0) return "";

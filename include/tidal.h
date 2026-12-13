@@ -208,15 +208,86 @@ uint32_t tidal_split_layout(tidal_split *split, const tidal_rect *area, uint32_t
  * Middle press resets. Focus loss and paste begin cancel without consuming. */
 uint32_t tidal_split_event(tidal_split *split, const uint32_t event[6], uint32_t focused);
 
+typedef struct tidal_theme { uint32_t bg, fg, muted, edge, accent, selected; } tidal_theme;
+enum tidal_alignment { TIDAL_LEFT = 0, TIDAL_CENTER = 1, TIDAL_RIGHT = 2 };
+
+/* Virtual data grid, native and WebAssembly. The host owns all records,
+ * source IDs and sort order. The controller copies 1..256 widths in cells
+ * (each 1..8192, excluding separators). The first frozen columns stay on
+ * the left when space permits. Coordinates and indices start at zero.
+ * Structures use host-endian words. Call on one thread at a time. */
+typedef struct tidal_grid tidal_grid;
+enum tidal_grid_order { TIDAL_GRID_UNSORTED = 0, TIDAL_GRID_ASCENDING, TIDAL_GRID_DESCENDING };
+enum tidal_grid_result {
+    TIDAL_GRID_IGNORED = 0, TIDAL_GRID_HANDLED, TIDAL_GRID_CHANGED,
+    TIDAL_GRID_ACTIVATE, TIDAL_GRID_SORT, TIDAL_GRID_RESIZED
+};
+typedef struct tidal_grid_state {
+    uint32_t rows, columns, frozen;
+    uint32_t row, column;
+    uint32_t row_start, row_end, column_start, column_end;
+    uint32_t sort_column, order, dragging;
+} tidal_grid_state;
+typedef struct tidal_grid_effect { uint32_t row, column, value; } tidal_grid_effect;
+typedef struct tidal_grid_span {
+    uint32_t column, x, width, separator;
+} tidal_grid_span;
+typedef struct tidal_grid_frame {
+    uint32_t ticket, first, end, count, frozen;
+    tidal_rect header, body, track, thumb;
+} tidal_grid_frame;
+
+tidal_grid *tidal_grid_create(uint32_t rows, const uint32_t *widths, uint32_t columns,
+                              uint32_t frozen);
+void tidal_grid_destroy(tidal_grid *grid);
+/* Mutators and get_state return 1 for success, 0 for bad arguments. Call
+ * set_rows after replacing records, even when the count stays the same.
+ * Select with extend=1 to preserve the previous anchor. The returned
+ * selection is a half-open rectangle. When rows=0 there is no selection.
+ * Set the sort marker only after applying the sort. Unsorted ignores column.
+ * Width returns the configured width, or 0 for an invalid column. */
+uint32_t tidal_grid_set_rows(tidal_grid *grid, uint32_t rows);
+uint32_t tidal_grid_freeze(tidal_grid *grid, uint32_t frozen);
+uint32_t tidal_grid_select(tidal_grid *grid, uint32_t row, uint32_t column, uint32_t extend);
+uint32_t tidal_grid_set_sort(tidal_grid *grid, uint32_t column, uint32_t order);
+uint32_t tidal_grid_set_width(tidal_grid *grid, uint32_t column, uint32_t width);
+uint32_t tidal_grid_width(const tidal_grid *grid, uint32_t column);
+uint32_t tidal_grid_get_state(const tidal_grid *grid, tidal_grid_state *out);
+/* The six input words are little endian. Returns a tidal_grid_result or
+ * UINT32_MAX on invalid input. ACTIVATE gives row and column. SORT gives
+ * column and desired order in value. RESIZED gives column and width in
+ * value. CHANGED requests a repaint. HANDLED consumes an event at a limit. */
+uint32_t tidal_grid_event(tidal_grid *grid, const uint32_t words[6], tidal_grid_effect *out);
+/* Begin computes absolute clipped rectangles, [first,end) body rows, count
+ * visible spans and the effective number frozen. Zero-sized areas are
+ * hidden. Pass capacity >= configured columns. A missing separator is
+ * UINT32_MAX. Pass NULL ctx only for geometry in an 8192x8192 cell space.
+ * Begin invalidates pointer targets. To publish them call paint, or draw
+ * custom content and call commit. An abandoned frame never accepts clicks.
+ * A ticket belongs to this grid, expires on mutation or another begin, and
+ * can be committed only once. All three calls return 1 for success. */
+uint32_t tidal_grid_begin(tidal_grid *grid, tidal_ctx *ctx, const tidal_rect *area,
+                          tidal_grid_frame *frame, tidal_grid_span *spans, uint32_t capacity);
+uint32_t tidal_grid_commit(tidal_grid *grid, uint32_t ticket);
+/* Paint and commit. Pack visible labels only, row-major, header first if
+ * header.h=1. count=(header.h+end-first)*frame.count. Pass count+1 byte
+ * offsets from zero through length. Labels are plain text, up to 16 MiB
+ * total. Pass one alignment per configured column or NULL for left.
+ * All buffers are borrowed for this call. Paint validates the entire batch
+ * before changing the screen. Failed paint does not commit. */
+uint32_t tidal_grid_paint(tidal_grid *grid, tidal_ctx *ctx, uint32_t ticket,
+                          const uint8_t *data, uint32_t length,
+                          const uint32_t *offsets, uint32_t count,
+                          const uint32_t *alignments, uint32_t focused,
+                          const tidal_theme *theme);
+
 #if !defined(__wasm__)
 /* Native cell components. Rectangles use absolute, zero-based cells and are
  * clipped to the surface. Structures use native uint32_t, events remain the
  * six little-endian words emitted by tidal_parser_step. Theme colors use
  * 0xRRGGBB. Pass NULL for the default theme. No pointers are retained. */
 typedef struct tidal_track { uint32_t kind, value; } tidal_track;
-typedef struct tidal_theme { uint32_t bg, fg, muted, edge, accent, selected; } tidal_theme;
 enum tidal_track_kind { TIDAL_FIXED = 0, TIDAL_PERCENT = 1, TIDAL_FLEX = 2 };
-enum tidal_alignment { TIDAL_LEFT = 0, TIDAL_CENTER = 1, TIDAL_RIGHT = 2 };
 /* Focus routing for native controls. One owner, capacity 1..1024. Create
  * returns NULL for invalid capacity or allocation failure. No allocation
  * per frame or event. Supply all controls in Tab and paint order to sync

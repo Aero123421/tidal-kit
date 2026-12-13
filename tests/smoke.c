@@ -11,6 +11,7 @@
 static int check_palette(void);
 static int check_diff(void);
 static int check_filter(tidal_ctx *ui);
+static int check_grid(tidal_ctx *ui);
 
 int main(void) {
     tidal_ctx *ui = NULL;
@@ -92,9 +93,64 @@ int main(void) {
     CHECK(check_palette() == 0);
     CHECK(check_diff() == 0);
     CHECK(check_filter(ui) == 0);
+    CHECK(check_grid(ui) == 0);
 done:
     if (ui) tidal_destroy(ui);
     if (scratch) tidal_free(scratch, 4);
+    return status;
+}
+
+/* A rejected layout or label batch leaves the display and pending ticket
+ * intact. Deliberately use UINT32_MAX rows and an offset child viewport. */
+static int check_grid(tidal_ctx *ui) {
+    const uint32_t widths[] = {4, 6};
+    const tidal_rect area = {3, 2, 100, 8};
+    const uint8_t labels[] = "A" "B" "C" "42";
+    const uint32_t offsets[] = {0, 1, 2, 3, 5}, wrong[] = {0, 1, 4, 3, 5};
+    const uint32_t align[] = {TIDAL_LEFT, TIDAL_RIGHT}, bad_align[] = {0, 3};
+    const uint32_t enter[] = {TIDAL_KEY, TIDAL_KEY_ENTER, 0, 0, 0, 0};
+    const uint32_t invalid[] = {TIDAL_KEY, TIDAL_KEY_ENTER, 0, 8, 0, 0};
+    tidal_grid *g = NULL;
+    tidal_grid_frame frame;
+    tidal_grid_span spans[2];
+    tidal_grid_state state;
+    tidal_grid_effect effect;
+    uint32_t cell[14], ticket;
+    int status = 0;
+    CHECK(!tidal_grid_create(1, NULL, 1, 0));
+    CHECK(!tidal_grid_create(1, widths, 257, 0));
+    g = tidal_grid_create(UINT32_MAX, widths, 2, 1);
+    CHECK(g && !tidal_grid_freeze(g, 3) && !tidal_grid_select(g, 0, 0, 2));
+    CHECK(!tidal_grid_set_width(g, 0, 0) && tidal_grid_width(g, 0) == 4);
+    CHECK(!tidal_grid_set_sort(g, 1, 3) && tidal_grid_set_sort(g, 1, TIDAL_GRID_DESCENDING));
+    CHECK(tidal_grid_select(g, UINT32_MAX - 1, 1, 1));
+    CHECK(tidal_grid_get_state(g, &state) && state.row_end == UINT32_MAX &&
+          state.row_start == 0 && state.column_end == 2 && state.order == TIDAL_GRID_DESCENDING);
+    CHECK(!tidal_grid_begin(g, ui, &area, &frame, spans, 1));
+    CHECK(tidal_grid_begin(g, ui, &area, &frame, spans, 2));
+    CHECK(frame.end == UINT32_MAX && frame.end - frame.first == 1 &&
+          frame.count == 2 && spans[1].x == 8 && frame.body.h == 1);
+    ticket = frame.ticket;
+    tidal_clear(ui, 0x223344);
+    CHECK(!tidal_grid_paint(g, ui, ticket, labels, 5, wrong, 4, align, 1, NULL));
+    CHECK(!tidal_grid_paint(g, ui, ticket, labels, 5, offsets, 4, bad_align, 1, NULL));
+    CHECK(!tidal_grid_paint(g, ui, ticket, NULL, 5, offsets, 4, align, 1, NULL));
+    CHECK(!tidal_grid_paint(g, ui, ticket, labels, 5, offsets, UINT32_MAX, NULL, 1, NULL));
+    CHECK(tidal_cell_at(ui, 3, 2, cell) && cell[12] == 0x223344);
+    CHECK(tidal_grid_paint(g, ui, ticket, labels, 5, offsets, 4, align, 1, NULL));
+    CHECK(!tidal_grid_commit(g, ticket));
+    CHECK(tidal_cell_at(ui, 3, 2, cell) && cell[0] == 'A');
+    CHECK(tidal_cell_at(ui, 13, 3, cell) && cell[0] == '2');
+    CHECK(tidal_cell_at(ui, 2, 2, cell) && cell[12] == 0x223344);
+    CHECK(tidal_grid_event(g, invalid, &effect) == UINT32_MAX);
+    CHECK(tidal_grid_event(g, enter, &effect) == TIDAL_GRID_ACTIVATE);
+    CHECK(effect.row == UINT32_MAX - 1 && effect.column == 1);
+    CHECK(tidal_grid_begin(g, NULL, &area, &frame, spans, 2));
+    CHECK(!tidal_grid_paint(g, ui, frame.ticket, NULL, 0, NULL, 0, NULL, 0, NULL));
+    CHECK(tidal_grid_set_rows(g, 0) && !tidal_grid_commit(g, frame.ticket));
+    CHECK(tidal_grid_event(g, enter, &effect) == TIDAL_GRID_IGNORED);
+done:
+    tidal_grid_destroy(g);
     return status;
 }
 
