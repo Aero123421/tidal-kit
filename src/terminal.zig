@@ -54,11 +54,12 @@ pub const Options = struct {
     /// Separate grace period for a split UTF-8 scalar or UTF-16 surrogate
     /// pair, e.g. over SSH. Does not affect standalone Escape latency.
     unicode_ms: u16 = 500,
-    /// Standalone foreground POSIX apps only. Scope SIGTERM, SIGHUP and
-    /// SIGINT handlers to this session and use interruptible frame output.
+    /// Standalone apps can interrupt a stalled bracketed paste with an
+    /// isolated Ctrl+C after 500 ms of silence. Embedded hosts opt out by default.
+    /// On POSIX, scope SIGTERM, SIGHUP and SIGINT handlers to this foreground
+    /// session and use interruptible frame output.
     /// SIGWINCH also invalidates the next viewport, even at the same size.
     /// Yield to the shell on SIGTSTP and repaint in the foreground on SIGCONT.
-    /// An isolated Ctrl+C after 500 ms of paste silence requests recovery.
     standalone: bool = false,
     /// Standalone viewers where Q and Ctrl+C always quit. Inspect bounded
     /// input while a stalled frame waits for room, without calling the model.

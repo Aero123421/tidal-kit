@@ -166,6 +166,20 @@ deadline. Once a bracketed paste begins, its bytes have no idle timeout.
 On a slow link, increase `escape_ms` if split sequences expire while the UI
 is waiting for input. This also delays standalone Escape.
 
+On Windows a native Escape key with scan code 1 arrives immediately and
+retains its modifiers. A forwarded ESC without a scan code still uses the
+short deadline. In a redirected console session this distinction lets a
+physical Escape cancel a picker without consuming the next typed character.
+
+If a bracketed paste stalls in a standalone Zig app, wait at least 500 ms
+and press **Ctrl+C** by itself. This cancels the partial paste. The editor
+keeps the previous draft and ignores further input until the end marker.
+If the transfer has stopped and no marker arrives, wait another 500 ms
+and press Ctrl+C again. Apps without a `pasteRecovery` callback exit on the
+first gesture. Windows requires a native Ctrl+C key record. A forwarded
+packet containing byte 3 stays paste data. An idle interval alone never
+turns pasted text into commands.
+
 ## Rapid resizes
 
 A window can shrink and grow back between size queries. The final dimensions may match the previous frame even though the terminal discarded some of its contents.

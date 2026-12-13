@@ -302,8 +302,8 @@ def windows_worker(exe):
 
     # An INPUT_RECORD contains the event type, two alignment bytes, then
     # the 16-byte KEY_EVENT_RECORD. A UTF-16 unit is passed as an integer.
-    def key(unit, vk=0xe7, ctrl=False, repeat=1):
-        return struct.pack("<H2xI4HI", 1, 1, repeat, vk, 0, unit, 8 if ctrl else 0)
+    def key(unit, vk=0xe7, ctrl=False, repeat=1, scan=0, down=True):
+        return struct.pack("<H2xI4HI", 1, down, repeat, vk, scan, unit, 8 if ctrl else 0)
 
     def shortcut(letter):
         return key(ord(letter) - 64, vk=ord(letter), ctrl=True)
@@ -348,17 +348,56 @@ def windows_worker(exe):
             require(pos >= start, f"Missing {ch!r} in Compose result under CP437")
             start = pos + 1
 
-    def check_redirected():
-        # A submit must leave typeahead in the console for the next reader.
-        check_pipeline([str(exe.with_name("compose.exe"))], None, packet + key(ord("!")), SAMPLE.encode())
+    def check_redirected(keys, expected):
+        # Both submit and physical Escape must leave the next key for the next reader.
+        following = key(ord("x"), vk=ord("X"), scan=45)
+        check_pipeline([str(exe.with_name("compose.exe"))], None, keys + following, expected)
         count = DWORD()
         check(pending(hi, c.byref(count)))
         require(count.value > 0, "Compose consumed the next console key")
         records = c.create_string_buffer(count.value * 20)
         check(read_keys(hi, records, count, c.byref(count)))
         events = struct.iter_unpack("<H2xI4HI", records.raw[:20 * count.value])
-        require(any(tag == 1 and down and unit == ord("!") for tag, down, _, _, _, unit, _ in events),
+        require(any(tag == 1 and down and unit == ord("x") for tag, down, _, _, _, unit, _ in events),
                 "Console typeahead was lost")
+
+    def check_paste_recovery(gesture):
+        def vt(data):
+            return b"".join(key(unit) for unit in data)
+
+        def quiet():
+            count = DWORD()
+            end = time.monotonic() + TIMEOUT
+            while check(pending(hi, c.byref(count))) and count.value:
+                require(proc.poll() is None and time.monotonic() < end, "Input queue did not drain")
+                time.sleep(.01)
+            time.sleep(.65)  # The recovery gesture requires at least 500 ms of silence.
+
+        before = state()
+        with editor(exe, *handles) as (proc, path):
+            deliver(proc, vt(b"x\x1b[200~partial"))
+            quiet()
+            # A burst starting with Ctrl+C must remain paste data.
+            deliver(proc, shortcut("C") + shortcut("S") + vt(b"\x1b[20"))
+            quiet()
+            deliver(proc, key(0, vk=0x11, ctrl=True) + shortcut("C") +
+                    key(3, vk=ord("C"), ctrl=True, down=False))
+            quiet()
+            # The old split terminator can no longer resume input. Discard
+            # these shortcuts until a fresh end marker or a second gesture.
+            deliver(proc, vt(b"1~") + shortcut("Q") + vt(b"d") + shortcut("S"))
+            quiet()
+            require(proc.poll() is None and path.read_bytes() == START.encode(),
+                    "An incomplete paste invoked a shortcut")
+            if gesture:
+                deliver(proc, shortcut("C"))
+                quiet()
+            else:
+                deliver(proc, vt(b"\x1b[201~"))
+            deliver(proc, vt(b"!") + shortcut("S") + shortcut("Q"))
+            require(proc.wait(timeout=TIMEOUT) == 0, "Editor failed after paste recovery")
+            require(path.read_bytes() == b"x!" + START.encode(), "Paste recovery lost the draft")
+        require(before == state(), "Paste recovery changed console settings")
 
     def check_pipeline(command, data, keys, expected):
         before = state()
@@ -444,7 +483,10 @@ def windows_worker(exe):
             after = state()
             require(after == before, f"Console settings changed from {before} to {after}")
         check_compose()
-        check_redirected()
+        check_redirected(packet, SAMPLE.encode())
+        check_redirected(key(27, vk=27, scan=1), b"")
+        for gesture in (False, True):
+            check_paste_recovery(gesture)
         choose = [str(exe.with_name("choose.exe"))]
         lines = "alpha\n東京\n".encode()
         select_second = key(0, vk=0x28) + key(13, vk=13)
@@ -480,6 +522,7 @@ def main():
                         str(exe)], cwd=Path(__file__).parent, creationflags=subprocess.DETACHED_PROCESS,
                        stdin=subprocess.DEVNULL, check=True, timeout=TIMEOUT * 7)
         print("PASS isolated Win32 console, UTF-16 repeats, save, Ctrl+Q/C, CP437, "
+              "paste recovery, Escape typeahead, "
               "Compose, Choose, Jobs, Changes, Worker, redirected I/O, typeahead, mode and CP restore")
     elif os.name == "posix":
         for keycode in (b"\x11", b"\x03", None, signal.SIGTERM, signal.SIGHUP, signal.SIGINT,

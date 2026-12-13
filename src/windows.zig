@@ -62,6 +62,7 @@ comptime {
         @compileError("Unexpected Windows console record layout");
 }
 extern "kernel32" fn ReadConsoleInputW(console: win.HANDLE, records: [*]Record, capacity: u32, read: *u32) callconv(.winapi) win.BOOL;
+extern "kernel32" fn PeekConsoleInputW(console: win.HANDLE, records: [*]Record, capacity: u32, read: *u32) callconv(.winapi) win.BOOL;
 extern "kernel32" fn GetConsoleCursorInfo(console: win.HANDLE, cursor: *Cursor) callconv(.winapi) win.BOOL;
 extern "kernel32" fn SetConsoleCursorInfo(console: win.HANDLE, cursor: *const Cursor) callconv(.winapi) win.BOOL;
 
@@ -264,15 +265,42 @@ pub const Terminal = struct {
         if (!self.active) return error.TerminalClosed;
         const deadline = if (timeout_ms < 0) forever else self.clock.read() +| (@as(u64, @intCast(timeout_ms)) * ms);
         var polled = false;
+        while (try self.readEvent(deadline, &polled, waker)) |ev| {
+            if (try self.decoder.deliver(ev)) return ev;
+        }
+        return null;
+    }
+
+    // Check the remainder of this read and a bounded peek. A private
+    // session reads one record at a time, including modifier and key releases.
+    // Never consume the next console reader's keys to detect a gesture.
+    fn isolated(self: *Terminal) bool {
+        if (hasKeyDown(self.records[self.cursor + 1 .. self.used])) return false;
+        var ahead: [8]Record = undefined;
+        var count: u32 = 0;
+        if (PeekConsoleInputW(self.in, &ahead, ahead.len, &count) == 0 or count == ahead.len) return false;
+        return !hasKeyDown(ahead[0..count]);
+    }
+
+    fn readEvent(self: *Terminal, deadline: u64, polled: *bool, waker: ?*const Waker) !?Event {
         while (true) {
             if (self.decoder.drain()) |ev| return ev;
             if (self.cursor < self.used) {
                 const rec = &self.records[self.cursor];
                 switch (rec.tag) {
                     1 => {
-                        const event = self.decoder.readKey(&rec.data.key);
-                        if (rec.data.key.repeats == 0) self.cursor += 1;
-                        if (self.decoder.needsTimeout() or self.decoder.retry != null)
+                        const k = &rec.data.key;
+                        if (self.options.standalone and self.decoder.paste and
+                            recoveryKey(k.*, self.clock.read() -| self.last_input) and self.isolated())
+                        {
+                            self.cursor += 1;
+                            self.last_input = self.clock.read();
+                            return self.decoder.interrupt();
+                        }
+                        const event = self.decoder.readKey(k);
+                        if (k.repeats == 0) self.cursor += 1;
+                        if (self.decoder.needsTimeout() or self.decoder.retry != null or
+                            (self.decoder.paste and k.down != 0 and (k.unit != 0 or event != null)))
                             self.last_input = self.clock.read();
                         if (event) |ev| return ev;
                     },
@@ -284,7 +312,7 @@ pub const Terminal = struct {
                     },
                     4 => {
                         self.resizeBurst();
-                        if (timeout_ms >= 0) return null;
+                        if (deadline != forever) return null;
                     },
                     16 => {
                         self.cursor += 1;
@@ -300,13 +328,13 @@ pub const Terminal = struct {
             // Match POSIX: an already queued low surrogate or VT suffix
             // gets one zero-time wait after a slow host callback.
             const lone_esc = self.decoder.high == null and self.decoder.parser.loneEscape();
-            if (now >= expire and (polled or lone_esc)) {
+            if (now >= expire and (polled.* or lone_esc)) {
                 expire = forever;
                 if (self.decoder.timeout()) |ev| return ev;
             }
-            if (polled and now >= deadline) return null;
+            if (polled.* and now >= deadline) return null;
             const delay = io.pollDelay(now, @min(deadline, expire));
-            polled = true;
+            polled.* = true;
             const wait: win.DWORD = if (delay < 0) win.INFINITE else @intCast(delay);
             const ready = if (waker) |w|
                 k32.WaitForMultipleObjects(2, &.{ self.in, w.handle }, 0, wait)
@@ -346,12 +374,24 @@ fn modifiers(state: u32) input.Mods {
     return .{ .alt = state & 3 != 0, .ctrl = state & 12 != 0, .shift = state & 16 != 0 };
 }
 
+fn hasKeyDown(records: []const Record) bool {
+    for (records) |rec| if (rec.tag == 1 and rec.data.key.down != 0) return true;
+    return false;
+}
+
+fn recoveryKey(k: KeyRecord, idle_ns: u64) bool {
+    const mods = modifiers(k.state);
+    return idle_ns >= 500 * ms and k.down != 0 and k.repeats == 1 and
+        k.vk == 'C' and k.unit == 3 and mods.ctrl and !mods.shift and !mods.alt;
+}
+
 /// Consume raw key events as native keys and preserve unassociated VT input
 /// (e.g. bracketed paste boundaries relayed by a host) via the common parser.
-/// A lone Escape uses the same short deadline as the POSIX backend.
+/// A forwarded Escape uses the same short deadline as the POSIX backend.
 const Decoder = struct {
     parser: input.Parser = .{},
     paste: bool = false,
+    discarding: bool = false,
     high: ?u16 = null,
     high_repeats: u16 = 1,
     retry: ?KeyRecord = null,
@@ -359,6 +399,29 @@ const Decoder = struct {
     pos: usize = 0,
     len: usize = 0,
     buttons: u32 = 0,
+
+    // Do not let a split end marker or half a surrogate escape quarantine.
+    fn interrupt(self: *Decoder) error{ PasteInterrupted, PasteResumed } {
+        self.high = null;
+        if (self.discarding) {
+            self.parser.reset();
+            self.paste = false;
+            self.discarding = false;
+            return error.PasteResumed;
+        }
+        self.parser.restartPaste();
+        self.discarding = true;
+        return error.PasteInterrupted;
+    }
+
+    fn deliver(self: *Decoder, ev: Event) error{PasteResumed}!bool {
+        if (!self.discarding) return true;
+        if (ev == .paste_end) {
+            self.discarding = false;
+            return error.PasteResumed;
+        }
+        return false;
+    }
 
     fn track(self: *Decoder, event: Event) Event {
         switch (event) {
@@ -444,6 +507,10 @@ const Decoder = struct {
             return null;
         } else if (isLow(k.unit)) cp = 0xfffd;
 
+        // A physical Escape is a complete key. A forwarded ESC without
+        // a scan code can still introduce CSI, SS3 or a paste delimiter.
+        if (k.vk == 27 and k.scan == 1 and !self.paste and !self.parser.needsTimeout())
+            return .{ .key = .{ .code = .escape, .mods = modifiers(k.state) } };
         if (self.paste or cp == 27 or self.parser.needsTimeout() or (cp != 0 and (k.vk == 0 or k.vk == 0xe7))) {
             if (cp != 0 or (self.paste and (k.vk == 0 or k.vk == 0xe7 or k.vk == 0x20))) return self.byteStream(cp);
             if (self.paste) return null;
@@ -574,6 +641,74 @@ test "Windows UTF-16 surrogates, invalid pairs, ESC timeout and VT packets" {
     for ("\x1b[1;5") |c| try std.testing.expect(d.key(keyRecord(0, c, 0)) == null);
     const k = d.key(keyRecord(0, 'A', 0)).?.key;
     try std.testing.expect(k.code == .up and k.mods.ctrl);
+}
+
+test "Windows physical Escape is independent of the next native key and keeps modifiers" {
+    const t = std.testing;
+    var d = Decoder{};
+    var esc = keyRecord(27, 27, 0);
+    esc.scan = 1;
+    try t.expect(d.readKey(&esc).?.key.code == .escape and !d.needsTimeout());
+    var letter = keyRecord('X', 'x', 0);
+    const x = d.readKey(&letter).?.key;
+    try t.expect(x.cp == 'x' and !x.mods.alt);
+    esc.state = 16;
+    const shifted = d.key(esc).?.key;
+    try t.expect(shifted.code == .escape and shifted.mods.shift);
+    const enter = d.key(keyRecord(13, 13, 0)).?.key;
+    try t.expect(enter.code == .enter and !enter.mods.alt);
+
+    // Keep forwarding a complete sequence when a host supplies VT bytes.
+    for ("\x1b[200~") |c| _ = d.key(keyRecord(0xe7, c, 0));
+    try t.expect(d.key(esc) == null);
+    try t.expect(d.key(keyRecord('X', 'x', 0)).?.paste_byte == 27);
+    try t.expect(d.drain().?.paste_byte == 'x');
+}
+
+test "Windows recovery requires an isolated native Ctrl+C after paste silence" {
+    const t = std.testing;
+    const ctrl_c = keyRecord('C', 3, 8);
+    try t.expect(!recoveryKey(ctrl_c, 500 * ms - 1));
+    try t.expect(recoveryKey(ctrl_c, 500 * ms));
+    try t.expect(recoveryKey(keyRecord('C', 3, 4), 500 * ms));
+    try t.expect(!recoveryKey(keyRecord(0xe7, 3, 8), 500 * ms));
+    try t.expect(!recoveryKey(keyRecord('C', 3, 8 | 16), 500 * ms));
+    try t.expect(!recoveryKey(keyRecord('C', 3, 8 | 2), 500 * ms));
+    var other = ctrl_c;
+    other.repeats = 2;
+    try t.expect(!recoveryKey(other, 500 * ms));
+    other.repeats = 1;
+    other.down = 0;
+    try t.expect(!recoveryKey(other, 500 * ms));
+    const next = [_]Record{
+        .{ .tag = 1, .data = .{ .key = other } },
+        .{ .tag = 16, .data = .{ .focused = 1 } },
+        .{ .tag = 1, .data = .{ .key = keyRecord('Q', 17, 8) } },
+    };
+    try t.expect(!hasKeyDown(next[0..2]) and hasKeyDown(&next));
+}
+
+test "Windows interrupted paste quarantines shortcuts and permits either recovery exit" {
+    const t = std.testing;
+    for ([_]bool{ false, true }) |gesture| {
+        var d = Decoder{};
+        for ("\x1b[200~partial\x1b[20") |c| _ = d.key(keyRecord(0xe7, c, 0));
+        try t.expect(d.key(keyRecord(0xe7, 0xd83c, 0)) == null);
+        try t.expect(d.interrupt() == error.PasteInterrupted);
+        try t.expect(!d.needsTimeout());
+        for ("1~\x11\x13q") |c| {
+            const e = d.key(keyRecord(0xe7, c, 0)).?;
+            try t.expect(e.paste_byte == c and !try d.deliver(e));
+        }
+        if (gesture) {
+            try t.expect(d.interrupt() == error.PasteResumed);
+        } else {
+            for ("\x1b[201") |c| try t.expect(d.key(keyRecord(0xe7, c, 0)) == null);
+            try t.expectError(error.PasteResumed, d.deliver(d.key(keyRecord(0xe7, '~', 0)).?));
+        }
+        const save = d.key(keyRecord('S', 19, 8)).?;
+        try t.expect(save.key.isCtrl('s') and try d.deliver(save));
+    }
 }
 
 test "Windows forwarded bracketed paste keeps controls and multi-byte UTF-8 opaque" {
