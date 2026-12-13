@@ -22,7 +22,8 @@ pub const Options = struct {
     focusable: bool = true,
     disabled: bool = false,
     hidden: bool = false,
-    /// Transparent to hit testing. Children retain their own pointer policy.
+    /// False keeps a keyboard-only stop even when another control covers it.
+    /// It never blocks hits or obscures other regions. Children are independent.
     pointer: bool = true,
     /// A left press keeps drag and release events on this region.
     capture: bool = true,
@@ -40,6 +41,7 @@ pub const Region = struct {
     hidden: bool,
     pointer: bool,
     capture: bool,
+    exposed: bool = false, // Scratch for overlap classification only.
 };
 
 /// One entry per open modal. The root does not take a slot.
@@ -78,6 +80,7 @@ pub const Scene = struct {
     // never a capture, event, or rectangle, until focus becomes possible.
     suspended_id: ?Id = null,
     captured_id: ?Id = null,
+    cancelled_drag: bool = false,
     building: bool = false,
     epoch: usize = 0,
 
@@ -140,12 +143,89 @@ pub const Scene = struct {
         if (!for_focus and !r.pointer) return null;
         return i;
     }
+    // Hit order is constant between consecutive horizontal edges. Classify
+    // just those bands in front-to-back order with one bit per axis position.
+    // Caller-provided region storage has no fixed length limit.
+    fn hideCovered(s: *Scene) void {
+        if (s.len < 2) return;
+        const limit = core.Grid.max_axis;
+        const scope = s.activeScope();
+        const regions = s.regions[0..s.len];
+        var edges = std.StaticBitSet(limit + 1).initEmpty();
+        var left: usize = limit;
+        var right: usize = 0;
+        var top: usize = limit;
+        var bottom: usize = 0;
+        var overlaps = false;
+        for (regions) |*r| {
+            if (r.scope != scope or r.hidden) continue;
+            r.exposed = false;
+            if (!r.pointer) continue;
+            const a = r.clip;
+            if (a.x < right and a.x + a.w > left and a.y < bottom and a.y + a.h > top) overlaps = true;
+            left = @min(left, a.x);
+            right = @max(right, a.x + a.w);
+            top = @min(top, a.y);
+            bottom = @max(bottom, a.y + a.h);
+            edges.set(a.y);
+            edges.set(a.y + a.h);
+        }
+        // A single row or column of disjoint controls needs no sweep.
+        if (!overlaps) return;
+        var bits: [limit / 64]u64 = undefined;
+        var it = edges.iterator(.{});
+        while (it.next()) |y| {
+            if (y == bottom) break;
+            @memset(bits[left / 64 .. (right + 63) / 64], 0);
+            var remaining = right - left;
+            var i = regions.len;
+            while (i > 0) {
+                i -= 1;
+                const r = &regions[i];
+                if (r.scope != scope or r.hidden or !r.pointer) continue;
+                const a = r.clip;
+                if (y < a.y or y >= a.y + a.h) continue;
+                const end = a.x + a.w;
+                const all: u64 = std.math.maxInt(u64);
+                for (a.x / 64..(end + 63) / 64) |word| {
+                    var mask = all;
+                    if (word == a.x / 64) mask <<= @intCast(a.x % 64);
+                    if (word == (end - 1) / 64) mask &= all >> @intCast(63 - (end - 1) % 64);
+                    const fresh = mask & ~bits[word];
+                    if (fresh == 0) continue;
+                    r.exposed = true;
+                    remaining -= @popCount(fresh);
+                    bits[word] |= mask;
+                }
+                if (remaining == 0) break;
+            }
+        }
+        // Descendants register after parents. Keep the entire focus and
+        // bubbling chain of each exposed child, even through a transparent
+        // container. A keyboard-only region never needs a cell of its own.
+        var i = regions.len;
+        while (i > 0) {
+            i -= 1;
+            const r = regions[i];
+            if (r.scope != scope or r.hidden) continue;
+            if (r.exposed) {
+                if (r.parent) |parent| regions[parent].exposed = true;
+            } else if (r.pointer) {
+                regions[i].hidden = true;
+                if (s.captured_id == r.id) s.cancelled_drag = true;
+            }
+        }
+    }
+
+    /// A region needs an exposed cell in itself or its descendants, unless
+    /// it has pointer=false. A disabled overlay still covers controls below.
     /// Validate previous focus against all registrations before painting any
     /// focused indicators. A missing or now-disabled focus falls back to the
     /// first eligible control in registration order. If every control is
     /// unavailable, suspend focus until the next eligible frame.
     pub fn endFrame(s: *Scene) void {
         s.building = false;
+        s.hideCovered();
         s.reconcileFocus();
         if (s.valid(s.captured_id, false) == null) s.captured_id = null;
     }
@@ -190,7 +270,10 @@ pub const Scene = struct {
         s.captured_id = null;
         s.focused_id = null;
         s.suspended_id = null;
-        if (!s.building) _ = s.traverse(false);
+        if (!s.building) {
+            s.hideCovered();
+            _ = s.traverse(false);
+        }
     }
     /// Close the top scope. A previously registered parent surface regains
     /// focus immediately. Missing controls are reconciled by endFrame.
@@ -202,7 +285,10 @@ pub const Scene = struct {
         s.captured_id = null;
         s.focused_id = q.restore;
         s.suspended_id = null;
-        if (!s.building) s.reconcileFocus();
+        if (!s.building) {
+            s.hideCovered();
+            s.reconcileFocus();
+        }
         return q.id;
     }
     fn hitIndex(s: *const Scene, x: usize, y: usize) ?usize {
@@ -225,10 +311,21 @@ pub const Scene = struct {
     pub fn capture(s: *Scene, id: Id) bool {
         if (s.building or s.valid(id, false) == null) return false;
         s.captured_id = id;
+        s.cancelled_drag = false;
         return true;
     }
     pub fn release(s: *Scene) void {
         s.captured_id = null;
+    }
+
+    // A new layer must not receive the tail of a drag it never started.
+    fn stale(self: *Scene, m: input.Mouse) bool {
+        if (!self.cancelled_drag) return false;
+        if (m.kind == .press and m.button == .left) self.cancelled_drag = false;
+        if (m.kind == .move and m.button == .left) return true;
+        if (m.kind != .release or (m.button != .left and m.button != .none)) return false;
+        self.cancelled_drag = false;
+        return true;
     }
 
     fn mouseTarget(s: *Scene, m: input.Mouse) ?usize {
@@ -262,6 +359,7 @@ pub const Scene = struct {
     /// Do not forward an unhandled event past an active modal.
     pub fn dispatch(s: *Scene, event: input.Event, ctx: anytype, comptime handler: anytype) bool {
         if (s.building) return true;
+        if (event == .mouse and s.stale(event.mouse)) return true;
         const blocked = s.depth != 0;
         const generation = s.epoch;
         const previous = s.focused_id;
@@ -273,6 +371,8 @@ pub const Scene = struct {
         const target = s.regions[cursor orelse return blocked].id;
         while (cursor) |i| {
             const r = s.regions[i];
+            // A keyboard-only child can outlive a fully covered parent.
+            if (r.hidden) break;
             var routed = Routed{ .event = event, .target = target, .current = r.id, .bounds = r.bounds };
             if (event == .mouse) {
                 const m = event.mouse;
@@ -421,12 +521,12 @@ test "traversal follows frame order, keeps IDs, and excludes disabled subtrees" 
     var s = Scene.init(&regions, &.{});
     s.beginFrame();
     try s.register(99, c, .{ .focusable = false });
-    try s.register(1, c, .{ .parent = 99 });
-    try s.register(2, c, .{ .disabled = true });
+    try s.register(1, c.view(.{ .x = 0, .w = 1, .h = 1 }), .{ .parent = 99 });
+    try s.register(2, c.view(.{ .x = 1, .w = 1, .h = 1 }), .{ .disabled = true });
     try s.register(3, c, .{ .parent = 2 });
     try s.register(4, c, .{ .hidden = true });
     try s.register(5, c.view(.{}), .{});
-    try s.register(6, c, .{});
+    try s.register(6, c.view(.{ .x = 5, .w = 1, .h = 1 }), .{});
     s.endFrame();
     try expect(s.isFocused(1));
     try expect(!s.focus(3) and !s.focus(4) and !s.focus(5) and !s.focus(99));
@@ -438,12 +538,12 @@ test "traversal follows frame order, keeps IDs, and excludes disabled subtrees" 
     try expect(!s.dispatch(.{ .key = .{ .code = .tab, .mods = .{ .ctrl = true } } }, &rec, Recorder.receive));
     try expect(rec.len == 2);
     s.beginFrame();
-    try s.register(6, c, .{});
-    try s.register(1, c, .{});
+    try s.register(6, c.view(.{ .x = 5, .w = 1, .h = 1 }), .{});
+    try s.register(1, c.view(.{ .x = 0, .w = 1, .h = 1 }), .{});
     s.endFrame();
     try expect(s.isFocused(1));
     s.beginFrame();
-    try s.register(6, c, .{});
+    try s.register(6, c.view(.{ .x = 5, .w = 1, .h = 1 }), .{});
     s.endFrame();
     try expect(s.isFocused(6));
     s.beginFrame();
@@ -460,13 +560,13 @@ test "empty frames keep a focus preference per scope without an active target or
     var s = Scene.init(&regions, &scopes);
     s.beginFrame();
     try s.register(1, c, .{});
-    try s.register(2, c, .{});
+    try s.register(2, c.view(.{ .x = 1, .w = 1, .h = 1 }), .{});
     s.endFrame();
     try expect(s.focus(2));
     try s.push(10);
     s.beginFrame();
     try s.register(3, c, .{ .scope = 10 });
-    try s.register(4, c, .{ .scope = 10 });
+    try s.register(4, c.view(.{ .x = 3, .w = 1, .h = 1 }), .{ .scope = 10 });
     s.endFrame();
     try expect(s.focus(4) and s.capture(4));
     var rec = Recorder{};
@@ -484,13 +584,13 @@ test "empty frames keep a focus preference per scope without an active target or
     try expect(s.pop() == 20 and s.focused_id == null);
     s.beginFrame();
     try s.register(3, c, .{ .scope = 10 });
-    try s.register(4, c, .{ .scope = 10 });
+    try s.register(4, c.view(.{ .x = 3, .w = 1, .h = 1 }), .{ .scope = 10 });
     s.endFrame();
     try expect(s.isFocused(4) and s.captured_id == null);
     try expect(s.pop() == 10 and s.focused_id == null);
     s.beginFrame();
     try s.register(1, c, .{});
-    try s.register(2, c, .{});
+    try s.register(2, c.view(.{ .x = 1, .w = 1, .h = 1 }), .{});
     s.endFrame();
     try expect(s.isFocused(2));
     // A real fallback replaces the preference. Later draws must not steal focus.
@@ -501,7 +601,7 @@ test "empty frames keep a focus preference per scope without an active target or
     s.endFrame();
     s.beginFrame();
     try s.register(1, c, .{});
-    try s.register(2, c, .{});
+    try s.register(2, c.view(.{ .x = 1, .w = 1, .h = 1 }), .{});
     s.endFrame();
     try expect(s.isFocused(1));
 }
@@ -515,7 +615,7 @@ test "nested scopes trap mouse and tab, restore focus, and never leak a callback
     var s = Scene.init(&regions, &scopes);
     s.beginFrame();
     try s.register(1, c, .{});
-    try s.register(2, c, .{});
+    try s.register(2, c.view(.{ .x = 1, .w = 1, .h = 1 }), .{});
     try s.register(10, c.view(.{ .x = 4, .w = 15, .h = 6 }), .{ .scope = 100, .focusable = false });
     try s.register(11, c.view(.{ .x = 4, .y = 2, .w = 3, .h = 1 }), .{ .parent = 10 });
     try s.register(12, c.view(.{ .x = 10, .y = 2, .w = 4, .h = 1 }), .{ .parent = 10 });
@@ -656,4 +756,127 @@ test "modal and popover geometry respect subviews, narrow screens and wide glyph
     try expect(tiny.frame.w == 1 and tiny.body.w == 0);
     const empty = popover(c, v.view(.{}), "", .{});
     try expect(empty.frame.w == 0 and empty.frame.h == 0);
+}
+
+test "combined sibling coverage drops focus and consumes interrupted drag before a replacement" {
+    var grid = try core.Grid.init(std.testing.allocator, 130, 4);
+    defer grid.deinit();
+    const c = grid.canvas().view(.{ .x = 1, .y = 1, .w = 128, .h = 3 });
+    var regions: [6]Region = undefined;
+    var s = Scene.init(&regions, &.{});
+    var rec = Recorder{};
+    for (0..3) |frame| {
+        s.beginFrame();
+        try s.register(1, c, .{});
+        try s.register(2, c.view(.{ .w = 63, .h = 3 }), .{ .disabled = true });
+        try s.register(3, c.view(.{ .x = 63, .w = 65, .h = 2 }), .{ .disabled = true });
+        try s.register(4, c.view(.{ .x = 63, .y = 2, .w = if (frame == 0) 64 else 65, .h = 1 }), .{ .disabled = true });
+        try s.register(5, c, .{ .hidden = frame < 2 });
+        s.endFrame();
+        switch (frame) {
+            0 => {
+                try expect(s.isFocused(1) and s.hit(128, 3) == 1);
+                _ = s.dispatch(mouse(128, 3, .press), &rec, Recorder.receive);
+                try expect(s.captured_id == 1);
+                rec.reset();
+            },
+            1 => {
+                try expect(!s.focus(1) and !s.capture(1) and s.captured_id == null);
+                try expect(s.focused_id == null and !s.traverse(false));
+                _ = s.dispatch(.{ .key = .{ .code = .enter } }, &rec, Recorder.receive);
+                try expect(rec.len == 0);
+            },
+            2 => {
+                try expect(s.isFocused(5) and !s.focus(1));
+                try expect(s.dispatch(mouse(128, 3, .move), &rec, Recorder.receive));
+                try expect(s.dispatch(mouse(128, 3, .release), &rec, Recorder.receive));
+                try expect(rec.len == 0);
+                _ = s.dispatch(mouse(128, 3, .press), &rec, Recorder.receive);
+                try expect(rec.events[0].target == 5);
+            },
+            else => unreachable,
+        }
+    }
+}
+
+test "exposed clipped grandchildren keep parents reachable through a transparent container" {
+    var grid = try core.Grid.init(std.testing.allocator, 8, 1);
+    defer grid.deinit();
+    const c = grid.canvas();
+    const right = c.view(.{ .x = 4, .w = 4, .h = 1 });
+    var regions: [7]Region = undefined;
+    var s = Scene.init(&regions, &.{});
+    for ([_]bool{ false, true }) |covered| {
+        s.beginFrame();
+        try s.register(1, c, .{});
+        try s.register(2, right, .{});
+        try s.register(3, c, .{ .parent = 2, .pointer = false, .focusable = false });
+        try s.register(4, c, .{ .parent = 3 });
+        try s.register(5, right, .{ .hidden = !covered });
+        try s.register(6, c, .{ .parent = 2, .pointer = false });
+        s.endFrame();
+        try expect(s.hit(0, 0) == 1 and s.hit(4, 0) == (if (covered) @as(Id, 5) else 4));
+        try expect(s.focus(6) and !s.capture(6));
+        if (covered) {
+            var rec = Recorder{};
+            _ = s.dispatch(.{ .key = .{ .code = .enter } }, &rec, Recorder.receive);
+            try expect(rec.len == 1 and rec.events[0].current == 6);
+            try expect(!s.focus(2) and !s.focus(4) and !s.capture(2));
+            try expect(s.traverse(true) and s.isFocused(5));
+            try expect(s.traverse(true) and s.isFocused(1));
+        } else {
+            try expect(s.focus(2) and s.capture(2));
+            try expect(s.traverse(false) and s.isFocused(4));
+            var rec = Recorder{};
+            _ = s.dispatch(.{ .key = .{ .code = .enter } }, &rec, Recorder.receive);
+            try expect(rec.len == 3 and rec.events[2].current == 2);
+        }
+    }
+}
+
+test "prebuilt and redrawn modal scopes classify only their own layers before restoring focus" {
+    var grid = try core.Grid.init(std.testing.allocator, 8, 1);
+    defer grid.deinit();
+    const c = grid.canvas();
+    var regions: [5]Region = undefined;
+    var scopes: [2]Scope = undefined;
+    var s = Scene.init(&regions, &scopes);
+    s.beginFrame();
+    try s.register(1, c, .{});
+    try s.register(2, c, .{ .scope = 10 });
+    try s.register(3, c, .{ .scope = 10 });
+    try s.register(4, c, .{ .scope = 20 });
+    s.endFrame();
+    try expect(s.isFocused(1));
+    try s.push(10);
+    try expect(s.isFocused(3) and !s.focus(2));
+    try s.push(20);
+    try expect(s.isFocused(4));
+    s.beginFrame();
+    try s.register(1, c, .{});
+    try s.register(3, c, .{ .scope = 10 });
+    try s.register(4, c, .{ .scope = 20 });
+    try s.register(2, c, .{ .scope = 10 });
+    try s.register(5, c, .{ .disabled = true });
+    s.endFrame();
+    try expect(s.isFocused(4));
+    try expect(s.pop() == 20 and s.isFocused(2) and !s.focus(3));
+    try expect(s.pop() == 10 and s.focused_id == null and s.hit(0, 0) == null);
+}
+
+test "coverage at both grid axis limits includes the last cell" {
+    const max = core.Grid.max_axis;
+    for ([_]usize{ max, 1 }, [_]usize{ 1, max }) |w, h| {
+        var grid = try core.Grid.init(std.testing.allocator, w, h);
+        defer grid.deinit();
+        const c = grid.canvas();
+        var regions: [3]Region = undefined;
+        var s = Scene.init(&regions, &.{});
+        s.beginFrame();
+        try s.register(1, c, .{});
+        try s.register(2, c.view(.{ .w = @max(1, w - 1), .h = @max(1, h - 1) }), .{});
+        try s.register(3, c.view(.{ .x = w - 1, .y = h - 1, .w = 1, .h = 1 }), .{});
+        s.endFrame();
+        try expect(!s.focus(1) and s.isFocused(2) and s.hit(w - 1, h - 1) == 3);
+    }
 }

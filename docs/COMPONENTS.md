@@ -213,6 +213,8 @@ self.screen.drawModal(self, c, root, dialog);
 
 Include `.cancel` and `.discard` in your enum. Close on `r.cancelled` or `r.activated == .cancel`. Apply changes only on `r.activated == .discard`. Several events may arrive in a single batch. To block events during transitions, put `if (self.screen.modalActive() != self.confirming) return .redraw;` before `handle`. For nested dialogs and bubbling through ancestors, use `ui.scene.Scene` directly.
 
+In a raw `ui.scene.Scene`, register controls in paint order. When two independent pointer regions coincide, only the front one can take focus. Even a disabled overlay blocks the region beneath it. One exposed cell keeps a control reachable, and an exposed child also keeps its ancestors eligible. For intentional keyboard-only targets use `.pointer = false`. They neither cover other regions nor require an exposed cell.
+
 ## Add a custom control
 
 `V.custom` calls the painter synchronously with a clipped canvas, inherited theme and focus flag. Pass `null` as the ID for a decorative node. Interactive nodes receive pointer capture during a drag. `r.route(id)` returns a `ui.scene.Routed` with the original event, absolute bounds, optional local point and a clamped point for drags.
