@@ -15,7 +15,8 @@ def build(output, version):
     names = {"build.zig", "build.zig.zon", "LICENSE", "NOTICE", "tools/new.zig",
              "starter/README.md", "skills/tidal-kit/SKILL.md"}
     for pattern in ("src/**/*.zig", "src/fonts/*.bin", "src/fonts/*.txt",
-                    "examples/*.zig", "bench/*.zig", "include/*.h", "starter/*.zig",
+                    "examples/*.zig", "examples/review/*.zig", "bench/*.zig",
+                    "include/*.h", "starter/*.zig",
                     "starter/build.zig.zon"):
         names.update(p.relative_to(ROOT).as_posix() for p in ROOT.glob(pattern))
     base = "tidal-" + version

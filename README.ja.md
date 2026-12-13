@@ -49,7 +49,28 @@ pixels.plot(80, 57, 0x416a92);
 
 `zig build changes -- --sample --split` を実行し、**n** で次の変更箇所に移動してから、幅を72列未満に縮めてみてください。[差分ビュー](examples/changes.zig)が選択中の行を保ったまま1列に切り替わります。幅を広げると左右の比較に戻ります。[48列](docs/changes-narrow.svg)と[96列](docs/changes.svg)の表示や、[Zig・Rust・Goの実装](tests/review_widgets)を比較できます。
 
-手元の差分を開いたり、シェルのパイプに選択画面を挟んだりする例です。LinuxかmacOSのフォアグラウンド端末で実行してください。選択画面は制御端末に描かれ、選んだ1行だけが標準出力に返ります。
+### 実際のコミットをレビューする
+
+[`tidal-review`](docs/GIT-REVIEW.md) はこの差分ビューを使い、作業中の変更、ステージ済みの変更、ブランチ全体を切り替えて読めます。GitとZig 0.14.1を用意し、2件以上のコミットがあるクローンから直近のコミットを開いてみてください。
+
+```sh
+zig build review -- --base HEAD~1
+```
+
+**f** でファイルを絞り込み、**/** で差分内を検索します。**Space** で確認済みの印を付けると次の未確認ファイルに進みます。**i** で次のコミットに入る内容を表示し、**q** で終了します。[アプリ](examples/review.zig)はファイルの編集やステージ操作を行いません。
+
+<details>
+<summary>Tidal自身の画面のはみ出しを直したコミットを開いた例</summary>
+
+![9ファイルのうち、差分見出しを枠内に収めるZigの修正を選択した画面。](docs/git-review.svg)
+
+[レビューアー](examples/review/model.zig)はファイルを切り替えても、選択していたソース行を覚えています。[共通テスト](tests/review_parity.py)では、検索が左右どちらの行に一致したかをZig・Rust・Goで照合します。[単体でのインストール手順](docs/GIT-REVIEW.md#install-only-the-reviewer)
+
+</details>
+
+### パイプで使う
+
+LinuxかmacOSのフォアグラウンド端末では、パイプで差分を `changes` に渡したり、途中に選択画面を挟んだりできます。選択画面は制御端末に描かれ、選んだ1行だけが標準出力に返ります。
 
 ```sh
 zig build apps

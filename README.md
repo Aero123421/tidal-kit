@@ -49,7 +49,28 @@ pixels.plot(80, 57, 0x416a92);
 
 Run `zig build changes -- --sample --split`. Press **n** to jump to the next hunk, then shrink the terminal below 72 columns. The [diff viewer](examples/changes.zig) switches to unified lines and keeps your place. Widen it to bring the two sides back. Compare the [48-column](docs/changes-narrow.svg) and [96-column](docs/changes.svg) captures or try the same view in [Zig, Rust and Go](tests/review_widgets).
 
-To review your own changes or put a picker in a pipeline, run these in a foreground Linux or macOS terminal. The picker draws on the controlling terminal and writes just the chosen line to stdout.
+### Review a real commit
+
+[`tidal-review`](docs/GIT-REVIEW.md) uses that same widget to browse a Git worktree, the index or an entire branch. From a clone with at least two commits, open the last commit with Git and Zig 0.14.1.
+
+```sh
+zig build review -- --base HEAD~1
+```
+
+Press **f** to find a file, **/** to search its patch, and **Space** to mark it viewed and move on. **i** shows what would go into your next commit. Press **q** to quit. The [app](examples/review.zig) never stages or edits files.
+
+<details>
+<summary>See Tidal reviewing its own split-pane fix</summary>
+
+![Tidal reviewing nine changed files. The selected Zig change keeps a hunk header inside its pane.](docs/git-review.svg)
+
+The [reviewer](examples/review/model.zig) remembers each selected source row while you switch files. The [search tests](tests/review_parity.py) check that Zig, Rust and Go agree on the matching side of a split row. [Install the reviewer on its own](docs/GIT-REVIEW.md#install-only-the-reviewer).
+
+</details>
+
+### Use a pipe
+
+In a foreground Linux or macOS terminal, you can also feed a patch to `changes` or put a picker in a pipeline. The picker draws on the controlling terminal and writes just the chosen line to stdout.
 
 ```sh
 zig build apps

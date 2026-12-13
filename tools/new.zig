@@ -134,6 +134,7 @@ pub fn main() !void {
     try copySources(sdk, "include", ".h");
     try copySources(sdk, "bench", ".zig");
     try copySources(sdk, "examples", ".zig");
+    try copySources(sdk, "examples/review", ".zig");
     try sdk.makeDir("starter");
     try sdk.makeDir("tools");
     try sdk.makePath("skills/tidal-kit");

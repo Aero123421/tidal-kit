@@ -108,7 +108,12 @@ test "documentation controls receive real input" {
     (data,) = blocks("docs/DATA.md", "zig")
     (work / "data.zig").write_text(data, encoding="utf-8")
     for name in ("JOBS", "TEST-SCREEN", "TEXT-WIDTH", "TEXT-SEARCH", "COMMANDS", "DIFF", "WORKERS", "GRAPHICS"):
-        (source,) = blocks(f"docs/{name}.md", "zig")
+        snippets = blocks(f"docs/{name}.md", "zig")
+        if name == "DIFF":
+            viewer, search = snippets
+            source = viewer + "\n" + search
+        else:
+            (source,) = snippets
         if name == "COMMANDS":
             source = 'const ui = @import("tidal");\n' + source + """
 test "registered command" {
@@ -123,7 +128,12 @@ test "registered command" {
 test "render a patch" {
     var grid = try ui.Grid.init(std.testing.allocator, 80, 6);
     defer grid.deinit();
-    try preview(std.testing.allocator, "@@ -1 +1 @@\n-a\n+b\n", grid.canvas());
+    const input = "@@ -1 +1 @@\n-a\n+return b\n";
+    try preview(std.testing.allocator, input, grid.canvas());
+    var patch = try ui.diff.Patch.parse(std.testing.allocator, input, .{});
+    defer patch.deinit();
+    var view = try patch.splitView();
+    try std.testing.expectEqual(@as(?usize, 2), nextReturn(&view, grid.canvas()));
 }
 """
         (work / f"{name}.zig").write_text(source, encoding="utf-8")

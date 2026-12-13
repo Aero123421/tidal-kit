@@ -10,7 +10,8 @@ import sys
 from tempfile import TemporaryDirectory
 
 BASE = Path(__file__).resolve().parents[1]
-APPS = ("demo", "studio", "hybrid", "gallery", "editor", "logs", "projects", "commands", "jobs", "worker", "stream", "choose", "changes", "compose")
+APPS = ("demo", "studio", "hybrid", "gallery", "editor", "logs", "projects", "commands",
+        "jobs", "worker", "stream", "choose", "changes", "compose", "tidal-review")
 POSIX_TARGETS = ("linux-x64", "linux-arm64", "macos-arm64")
 
 
@@ -175,6 +176,14 @@ def smoke(build=None, expect=None):
             if svg != (BASE / "docs" / image).read_bytes():
                 raise ValueError(f"Review rendering differs from docs/{image}")
         print(f"PASS {name} changes --once and wide and narrow SVG previews")
+        binary = dist / "bin" / ("tidal-review.exe" if sys.platform == "win32" else "tidal-review")
+        # Help must work outside a repository without Git on PATH.
+        help_text = subprocess.check_output([str(binary), "--help"], stdin=subprocess.DEVNULL,
+                                            stderr=subprocess.PIPE, cwd=tmp, timeout=10,
+                                            env=dict(os.environ, PATH=tmp))
+        if b"tidal-review" not in help_text or b"--repo" not in help_text or b"\x1b" in help_text:
+            raise ValueError("Unexpected output from tidal-review --help")
+        print(f"PASS {name} tidal-review --help")
         binary = dist / "bin" / ("compose.exe" if sys.platform == "win32" else "compose")
         frame = subprocess.check_output([str(binary), "--snapshot"], stdin=subprocess.DEVNULL,
                                         stderr=subprocess.PIPE, cwd=tmp, timeout=10)

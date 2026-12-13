@@ -138,4 +138,4 @@ zig build bench-data -Doptimize=ReleaseSafe
 zig test src/data.zig
 ```
 
-[The benchmark](../bench/data.zig) allocates 100,000 jobs and runs 1,000 frames per view at 100 × 31 cells. It checks the index sequence and fetch count each frame, failing on extra, missing or out-of-order reads. The table must fetch 30,000 records total. The tree must fetch 31,000 labels while closing and reopening its entire root on each frame. Timings include navigation, verification and Canvas drawing. Tree construction is reported separately. Terminal diffing, output and I/O are excluded.
+[The benchmark](../bench/data.zig) allocates 100,000 jobs and runs 1,000 frames per view at 100 × 31 cells. It checks the index sequence and fetch count each frame, failing on extra, missing or out-of-order reads. The table must fetch 30,000 records total. The tree must fetch 31,000 labels while closing and reopening its entire root on each frame. Timings include navigation, verification and Canvas drawing. Tree construction and [patch search](DIFF.md#jump-to-a-row-or-search-source-text) are reported separately. Terminal diffing, output and I/O are excluded.

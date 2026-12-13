@@ -14,12 +14,11 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 from zig_package import build as zig_package, write_archive
 from new import library_files
-from verify import POSIX_TARGETS
+from verify import APPS as APP_NAMES, POSIX_TARGETS
 from skill_package import build as skill_package
 import versions
 VERSION = versions.sdk_version()
 SKIP = {"node_modules", "target", "__pycache__", "zig-out", ".zig-cache", ".verify", ".venv", ".git"}
-APP_NAMES = ("demo", "studio", "hybrid", "gallery", "editor", "logs", "projects", "commands", "jobs", "worker", "stream", "choose", "changes", "compose")
 PLATFORMS = {
     "linux-x64": ("lib/libtidal.so", "lib/libtidal_pixels.so"),
     "linux-arm64": ("lib/libtidal.so", "lib/libtidal_pixels.so"),

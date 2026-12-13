@@ -28,6 +28,7 @@ The Zig source examples and tests run offline. Rust and Go can use a [standalone
 | Edit a message with undo and paste | [Multiline drafts](TEXTAREA.md) | [Compose](../examples/compose.zig) |
 | Browse a large queue or tree | [Virtual lists](JOBS.md) · [Tables, trees and logs](DATA.md) | [Jobs](../examples/jobs.zig) |
 | Keep the UI responsive as data arrives | [Streaming](STREAMING.md) · [Wake an idle loop](WORKERS.md) | [Build log](../examples/stream.zig) · [File hash](../examples/worker.zig) |
+| Review tracked changes, staged files or a branch | [Git reviewer](GIT-REVIEW.md) | [tidal-review](../examples/review.zig) |
 | Inspect a patch | [Unified and side-by-side diff](DIFF.md) | [Changes](../examples/changes.zig) |
 | Review a coding session with screenshots | [Node.js event stream and notes](AGENT-UI.md) | [Local viewer](../TidalSession.html) · [Session example](../examples/session.mjs) |
 | Draw an animated panel | [Cells and pixels in Zig](GRAPHICS.md) · [JS and Wasm](../bindings/js/README.md) · [Native pixel API](../include/tidal_pixels.h) | [Gallery](../TidalKit.html) · [Studio](../TidalStudio.html) |

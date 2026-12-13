@@ -2,6 +2,8 @@
 
 Use [changes](../examples/changes.zig) to inspect a proposed edit before committing it or to read a unified patch from a build or code assistant. It reads a finite snapshot through EOF. It never runs commands, follows patch paths, edits files, or applies changes.
 
+To browse files directly in a Git repository, run [tidal-review](GIT-REVIEW.md). It reads the worktree, index or a branch comparison and loads one patch at a time.
+
 For an embedded viewer, see the [Rust](../bindings/rust/README.md#add-commands-to-a-patch-review-screen) and [Go](../bindings/go/README.md#choose-a-command-and-review-a-patch) bindings. Compare the [same patch in Zig, Rust and Go](../tests/review_widgets) to see how the selected source line survives a narrow layout.
 
 ```sh
@@ -92,6 +94,59 @@ Subsequent calls reuse it. A unified-only `View` needs no alignment index.
 For an interactive model, keep the patch at a stable address and retain the view between frames. Keep the UTF-8 input alive and immutable until `patch.deinit()`. The patch owns the index and borrows the text. Its raw slices may contain control bytes. Draw them with Tidal instead of sending them directly to a terminal.
 
 Pass input to `view.handle(event)` and request a redraw when it returns true. The host handles quitting. Call `view.draw(canvas, theme)` on resize too. Pass a clipped canvas for a smaller pane. The theme accepts a `widgets.Theme` in `.base` and separate `.added` and `.removed` colors.
+
+### Jump to a row or search source text
+
+Use `view.selectRow(index)` to reveal an index in `patch.rows`. For example, a
+file picker can jump to `patch.hunks[h].row`. A valid index returns true,
+clears the search mark and resets horizontal scrolling. An invalid index
+leaves the view unchanged. In split mode either side of a replacement can
+be selected, even when both sides share one display row.
+
+The host supplies the query and decides which keys run a search. This helper
+shows the next line containing `return` and gives the host its source index.
+
+```zig
+fn nextReturn(view: *ui.diff.View, canvas: ui.Canvas) ?usize {
+    const found = view.find("return", false);
+    view.draw(canvas, .{});
+    return if (found) view.selectedRow() else null;
+}
+```
+
+Pass `true` to search backwards. Each call starts beyond the selected source
+row and wraps once in patch order, checking the starting row last. Both
+directions use the first literal occurrence on each matching line. Search
+includes context, removals and additions. It skips file paths, hunk headings,
+change signs and missing-newline notes. Unicode simple case folding matches
+`É` with `é`. It does not normalize accents or expand `ß` into `ss`.
+
+The view keeps the hit visible through resizes, uses reverse video for the matched glyphs
+and marks the matching side of a split replacement. Moving or panning clears
+the mark. A miss, including an empty or malformed UTF-8 query, returns false
+and clears the mark without moving. Call `view.clearMatch()` to dismiss it
+explicitly. Redraw after either outcome.
+
+To measure search alone, run `zig build bench-data -Doptimize=ReleaseSafe`.
+The [last measurement](../bench/data.zig) reports the median of five misses
+on one 2 MiB line of `Π`. The query repeats `π` 249 times followed by `x`, so
+many prefixes match. The timer excludes Git, parsing and rendering.
+The reviewer accepts queries up to 512 UTF-8 bytes. Longer queries in the
+library use the general matcher and can take longer on repetitive input.
+
+For search without moving the view, call `patch.find(query, after, backwards)`.
+Pass a source index for `after`, or `null` to start from the first or last row.
+The result and `view.match` both use `?ui.diff.Match`, with zero-based `row` and `byte` within
+`patch.rows[row].text`, plus the display columns `[start, end)` including
+complete glyphs and expanded tabs. Neither search call retains the query.
+
+### Resource limits
+
+Search uses fixed scratch space and scans the patch at most once per call.
+Queries up to 512 UTF-8 bytes take linear time even when a line contains
+many nearly identical matches. Longer queries are accepted, but repeated
+prefixes can make them slower. For interactive search, limit the query to
+512 bytes.
 
 Parsing validates UTF-8, indexes rows and hunks, and measures source lines once. Printable ASCII lines use direct byte offsets. For other source lines, the index stores a byte position and display column every 128 source columns. This costs at most one checkpoint per 32 source bytes even for all-tab input. Storage depends on actual text, independent of declared hunk counts. The default `ui.diff.Limits` cap input at 8 MiB, 100,000 rows including hunk headers and notes, and 10,000 hunks. The example reads at most one extra byte to detect overflow. Limit errors reject the snapshot without showing partial totals. Navigation uses indexed offsets. Drawing allocates nothing and visits only visible rows. Even after a long pan it scans at most one extra 128-column block per visible line before the viewport.
 

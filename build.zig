@@ -83,6 +83,7 @@ pub fn build(b: *std.Build) void {
         .{ "editor", "examples/editor.zig", true, "Edit a UTF-8 file" },
         .{ "logs", "examples/logs.zig", true, "Filter log files and inspect error summaries" },
         .{ "changes", "examples/changes.zig", true, "Review a unified patch from a pipe or a sample" },
+        .{ "review", "examples/review.zig", true, "Review changes in a Git repository" },
         .{ "compose", "examples/compose.zig", true, "Edit a multiline message and return it to a pipeline" },
         .{ "choose", "examples/choose.zig", true, "Select a line interactively from piped UTF-8 input" },
         .{ "worker", "examples/worker.zig", true, "Hash a file in the background with wake notifications" },
@@ -95,7 +96,8 @@ pub fn build(b: *std.Build) void {
         .{ "bench-data", "bench/data.zig", false, "Measure virtualized data views on large inputs" },
         .{ "soak", "bench/soak.zig", false, "Stress test resizing and rendering" },
     }) |entry| {
-        const exe = b.addExecutable(.{ .name = entry[0], .root_source_file = b.path(entry[1]), .target = target, .optimize = opt, .strip = opt != .Debug });
+        const review = comptime std.mem.eql(u8, entry[0], "review");
+        const exe = b.addExecutable(.{ .name = if (review) "tidal-review" else entry[0], .root_source_file = b.path(entry[1]), .target = target, .optimize = opt, .strip = opt != .Debug });
         exe.root_module.addImport("tidal", mod);
         if (macos) exe.linkLibC();
         if (windows) exe.linkSystemLibrary("kernel32");
@@ -106,6 +108,7 @@ pub fn build(b: *std.Build) void {
         if (entry[2]) {
             const install = b.addInstallArtifact(exe, .{});
             apps.dependOn(&install.step);
+            if (review) b.step("install-review", "Install only tidal-review").dependOn(&install.step);
             if (comptime std.mem.eql(u8, entry[0], "demo")) b.getInstallStep().dependOn(&install.step);
         }
         const run = b.addRunArtifact(exe);

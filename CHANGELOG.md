@@ -4,6 +4,8 @@
 
 ### Build a terminal app
 
+- Review tracked changes, staged files or a branch with [`tidal-review`](docs/GIT-REVIEW.md). Search paths and patches, mark files as viewed and export a screen for a code review. Install just the executable with `zig build install-review`.
+- [Find a source line](docs/DIFF.md#jump-to-a-row-or-search-source-text) and restore either side of a split replacement from Zig, C, Rust and Go. Matching uses Unicode simple case folding.
 - Generate an offline Zig 0.14.1 app with `zig build new -- my-app`. Add `--template projects` for a searchable review queue, `--template compose` for a multiline draft or `--template jobs` for a virtual list. Each [starter](docs/STARTERS.md) includes a local SDK and tests.
 - Use `python3 tools/new.py rust my-app` or `python3 tools/new.py go my-app` for the same four templates with a local static SDK, headless tests and the implementation skill.
 - Combine typed [form controls](docs/COMPONENTS.md), responsive layouts, keyboard shortcuts, mouse capture, dialogs and light or dark high-contrast themes. Export plain grids or static SVG previews without opening a terminal.
@@ -22,7 +24,7 @@
 
 - [Rust and Go](docs/INSTALL-NATIVE.md) gain the native application loop, layout and widgets, a test screen and optional static linking on the three supported POSIX targets. The Go module path now ends in `/bindings/go/v2`.
 - Check local prerequisites with `python3 tools/doctor.py`, create standalone Rust or Go path dependencies with `tools/new.py --library`, or use the [Zig 0.17.1 adapter](bindings/zig17/README.md) with a matching static SDK. Generated Rust and Go dependencies select their static libraries automatically. The adapter includes a picker, a multiline editor, a virtual list and a test screen.
-- The native interface adds 47 functions for 98 grid and pixel exports. The 51-function Wasm surface and ABI version 1 are unchanged. React and Solid now require `tidal-kit@^2.0.0`. See [migration](docs/MIGRATION.md) for the optional Zig callbacks `tickIntervalMs` and `onTick`.
+- The native interface adds 50 functions for 101 grid and pixel exports. The 51-function Wasm surface and ABI version 1 are unchanged. React and Solid now require `tidal-kit@^2.0.0`. See [migration](docs/MIGRATION.md) for the optional Zig callbacks `tickIntervalMs` and `onTick`.
 - Removed the standalone Monitor and Momus demos and dedicated fixtures. Reusable metrics and text APIs remain available.
 
 ### Verify and distribute

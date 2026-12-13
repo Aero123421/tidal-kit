@@ -94,11 +94,13 @@ C は `tidal_snapshot(ctx, NULL, 0)` で必要なバイト数を確認し、同�
 
 ## 外部言語と ABI 1
 
-2.0.0 ではネイティブ専用に 47 関数を追加し、文字描画と画像の両ライブラリで計 98 関数を公開します。うち 8 関数は [TextArea](TEXTAREA.md) 用です。`tidal_textarea_state` のカーソル列はセル単位、選択範囲の両端は UTF-8 のバイト単位です。`tidal_textarea_text` は内容を保持したまま何度でも読み出せます。
+2.0.0 ではネイティブ専用に 50 関数を追加し、文字描画と画像の両ライブラリで計 101 関数を公開します。うち 8 関数は [TextArea](TEXTAREA.md) 用です。`tidal_textarea_state` のカーソル列はセル単位、選択範囲の両端は UTF-8 のバイト単位です。`tidal_textarea_text` は内容を保持したまま何度でも読み出せます。
 
 ウィジェット、レイアウト、テーマ、埋め込み用の候補リストは [ヘッダー](../include/tidal.h) のネイティブ専用部分を参照してください。`tidal_app_open` で端末を開き、`tidal_app_next` から入力・定期更新・描画要求を受け取ります。描画要求には指定された大きさの画面で `tidal_app_present` を呼び、終了時にはエラー経路も含め `tidal_app_close` を 1 回呼びます。`tidal_pick` は単独で端末を使い、検索結果の元の位置に 1 を足した値を返します。[Rust](RUST.md) と [Go](GO.md) では 0 始まりに変換します。`tidal_app_open_ex` と `tidal_pick_ex` は制御端末とインライン表示を選べます。Wasm の公開関数は従来通りです。
 
 `tidal_palette_*` で別名や複数語を検索し、`TIDAL_COMMAND_CHOSEN` と `TIDAL_COMMAND_DISABLED` を区別できます。`tidal_diff_*` で変更前後を比較し、画面が狭くなると選択中の行を保ったまま縦に並べます。C の選択位置とハンク番号は 1 始まり、0 は未選択です。`tidal_app_next_with_waker` と `tidal_waker_notify` を組み合わせると、フォーカスを失っていても [ワーカーの完了通知](WORKERS.md) を受け取れます。
+
+差分内の文字列は `tidal_diff_find`、選択位置の復元は `tidal_diff_select_row`、検索の強調解除は `tidal_diff_clear_match` を使います。Cでは `tidal_diff_info.selected` と同じく1から数え、0は未選択です。Zig・Rust・Goは0から数えます。[Gitアプリの実例](GIT-REVIEW.md)と[検索の仕様](DIFF.md#jump-to-a-row-or-search-source-text)を参照してください。
 
 C の関数名と値の意味は [tidal.h](../include/tidal.h) にまとめています。1.0.0 では `tidal_batch` と `tidal_set_mode` を追加しました。1.0.1 は画像用に `tidal_pixels_load_png` を追加しました。旧版も ABI 1 を返します。新しい関数を使う際は同じリリースの共有ライブラリとヘッダー、または同梱の Wasm を組み合わせてください。Zig の内部構造体を FFI に渡す必要はありません。
 

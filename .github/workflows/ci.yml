@@ -66,6 +66,11 @@ jobs:
           python tests/terminal_io.py --prefix zig-out -v
           python -I tests/streaming.py zig-out/bin/stream
           python -I tests/changes.py zig-out/bin/changes
+          sh demo.sh review --help
+          python -I tests/git_review.py zig-out/bin/tidal-review
+      - name: Windows Git reviewer launcher
+        if: runner.os == 'Windows'
+        run: ./demo.ps1 review --help
       - name: Windows C clients with import libraries and DLLs
         if: runner.os == 'Windows'
         run: |

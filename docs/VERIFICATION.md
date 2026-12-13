@@ -2,11 +2,11 @@
 
 ## 2.0.0 公開前候補
 
-2026 年 12 月 12 日、Linux x86-64 上で実施しました。[公開判断の基準](V2.md) · [再現手順](../CONTRIBUTING.ja.md) · [English summary](VALIDATION.md)。ここに記すのはローカルでの実測です。ホスト型 CI の実行は含みません。
+2026 年 12 月 12 日から 13 日に Linux x86-64 上で実施しました。[公開判断の基準](V2.md) · [再現手順](../CONTRIBUTING.ja.md) · [English summary](VALIDATION.md)。以下はローカルでの実測です。別途、`tidal-review` 追加前の [`fd93e85` の CI](https://github.com/Aero123421/tidal-kit/actions/runs/49080814631) では macOS arm64、Windows x64、Linux 2 環境を含む全 8 ジョブが通過しました。[最新の実行結果](https://github.com/Aero123421/tidal-kit/actions/workflows/ci.yml)も確認できます。
 
 | 対象 | 今回確認したこと |
 | --- | --- |
-| Zig 0.14.1 | Debug と ReleaseSafe の各 318 件（コア 288、アプリ 30、12 月 13 日に再検査）。starter 1 件、API リファレンス生成、整形。ソースを他の Zig でビルドした場合の診断を確認。[0.17.1 アダプター](../bindings/zig17/README.md) は Counter・Projects・Compose・Jobs の 4 例を Linux x64 と ARM64（QEMU）で実行し、macOS arm64 にクロスリンク |
+| Zig 0.14.1 | Debug と ReleaseSafe の各 332 件（コア 294、アプリ 38、12 月 13 日に再検査）。starter 1 件、API リファレンス生成、整形。ソースを他の Zig でビルドした場合の診断を確認。[0.17.1 アダプター](../bindings/zig17/README.md) は Counter・Projects・Compose・Jobs の 4 例を Linux x64 と ARM64（QEMU）で実行し、macOS arm64 にクロスリンク |
 | Zig 専用 tar.gz | [外部利用試験](../tests/zig_package.py) でローカル fetch、4 テンプレートの生成、空白を含むパス、上書き拒否、SDK の全ファイル照合、元の SDK を移動した後のビルドとプレビュー引数を検査 |
 | [単体の静的依存](INSTALL-NATIVE.md#choose-a-package) | Rust と Go の各 3 環境向けを SDK からの生成結果と全件照合。Linux x64 向けは単体版の README から取り出したコードを、SDK を外した後でビルド・実行。Go では vendor のみのビルドも確認 |
 | ひな形の外部利用 | [Rust と Go の各 4 本](../tests/native_starters.py) を生成し、日本語と空白を含む新しい場所でテストとビルドをオフライン実行。SDK なしで動くこと、Projects、Compose、Jobs の両言語のスナップショットが一致することを確認。Go は 4 本とも `go mod vendor` の後で `sdk/` を外し、テスト・ビルド・実行を再検査 |
@@ -16,13 +16,14 @@
 | 独立した表示と接続 | [libvterm](VTERM.md) 18 件で表示文字列を照合。Compose では入力位置も検査。[tmux](TMUX.md) 7 件と [AsyncSSH](SSH.md) 3 件。SSH は同一ホスト内のソケットペアと PTY を使用 |
 | Rust 1.85.1 と Go 1.24.4 | Rust 統合 31 件、ドキュメント 9 件、サンプル 9 件。Go 本体 40 件、サンプル 15 件、race、cgocheck2、vet。共有・静的リンクを確認。Rust 1.100.1 と Go 1.27.5 でも両リンク方式、プロジェクトの生成・移動、既存アプリへの導入、静的リンクでの Jobs・Worker と 3 言語の差分・コマンドの照合に合格。下限の Rust 1.74.0 と Go 1.20 も日本語と空白を含む展開パスで確認。Go 1.20 は `GODEBUG=cgocheck=2`、Go の回帰試験は `-buildvcs=false` で VCS 情報の付与を省略。別途、通常の Git 作業ツリーで Jobs を生成し、フラグなしの `go build .` と vendor モードを検査 |
 | 外部アプリ | [Rust・Go の端末試験](../tests/native_apps.py) 19 件と [3 言語の複数行入力](../tests/compose.py) 36 件、[Jobs](../tests/jobs.py) 29 件、[Worker](../tests/workers.py) 16 件、[コマンド検索と差分](../tests/review_parity.py) 12 画面を各リンク方式で実施。400 サイズの [表示一致](../tests/widgets_parity.py)、[SDK を取り除いた静的実行](../tests/install_native.py)、[ガイドと AI スキルの実行例](../tests/documentation.py) を確認 |
-| C と Wasm | ABI 1 のネイティブ 98、Wasm 51 シンボルと型。ANSI 183 フレームと RGB 172,800 B が一致。[Linux x64 C クライアント](../reports/c-client-linux-2.0.0.json) 3 本を実行。[4 ターゲットのリンク](../reports/c-client-links-2.0.0.json) は合計 13 本、[静的リンク](../tests/static_clients.py) は別に 3 本 |
+| [Git レビュー](GIT-REVIEW.md) | [一時リポジトリを使った 8 件](../tests/git_review.py)で初回コミット前、ステージ前後、ブランチ間、バイナリ、特殊なパスを検査。擬似端末で操作とリサイズを行い、終了後にインデックスと作業ファイルが変わっていないことを確認。幅 1〜160 列の[描画テスト](../examples/review/model.zig)も実施 |
+| C と Wasm | ABI 1 のネイティブ 101、Wasm 51 シンボルと型。ANSI 183 フレームと RGB 172,800 B が一致。[Linux x64 C クライアント](../reports/c-client-linux-2.0.0.json) 3 本を実行。[4 ターゲットのリンク](../reports/c-client-links-2.0.0.json) は合計 13 本、[静的リンク](../tests/static_clients.py) は別に 3 本 |
 | プレビュー | [Linux arm64](ARM64.md) は QEMU でコア 288 件、配布アプリ 9 本、Go 40 件、Rust 1.74 の統合 31 件・端末 9 件と C を実行。Jobs の Go 7 件・Rust 5 件も両リンク方式で検査。[Windows x64](WINDOWS-QA.md) は Wine 10 で Linux と非対話出力 17 件を照合し、DLL クライアント 4 本、専用コンソール 39 件、通知 12,000 回を実行。Jobs の入力診断変更後、同アプリの 4 セッションと CLI 15 件を再検査。macOS arm64 はクロスビルドとリンクまで |
 | Node.js 20.20.2・22.24.0・24.22.3 と Python 3.12.14 | Node 各版でコア 158、React 13、Solid 8、インストール後 7、生成アプリ 1 件。型と端末試験。画像更新を要求した直後の[入力と再描画](SESSION-PERFORMANCE.md)は 3 設定で計 864 回を計測。画像送信の開始前に入力が返る場合もあります。別途、[転送途中に文字を送る試験](../tests/node_terminal.py)でも順序と端末復元を検査。Python は独立した wheel 9 件。3.9.25 と 3.15.2 でも wheel、環境診断、Rust と Go のひな形・静的依存を検査 |
 | ブラウザ | オフライン HTML 3 本を Chromium で検査。`file://` に制限があるためファイルの内容をメモリ上で読み込んだ。Kit の 3 画面・5 幅、Session の 4 幅とダウンロード、Studio のマウス・タッチ・動きの抑制・PNG を確認。日本語と英語、Wasm がない場合の表示、Coast と Projects の再生、初期画面への復帰、動きの抑制も 12 月 13 日に検査 |
 | 配布物の検証手順 | `tools/package.py` でビルドした ZIP を空の場所に展開。Linux x64 で `tools/verify.py --terminal` と [ホスト検査](HOST-CHECK.md) を実行し、マニフェスト、ネイティブ API、コンソール、ABI、セッションを個別に確認。[同梱ファイル](../tests/bundles.py) は 9 アーカイブ、C と JS の計測入力、Zig 版 Compose のハッシュと測定項目の欠落を検査。Node.js がない場合は通常のホスト検査で `partial`、`--require-all` で終了コード 1 を確認 |
 
-ビルド出力を除いたソースを別のディレクトリに複製し、空の Zig キャッシュから `sh tools/build_dist.sh` を再実行しました。最初の照合ではライブラリ・ヘッダー、Wasm 2 本と HTML 3 本は一致し、実行ファイルは 56 本中 7 本が異なりました。Zig 0.14.1 で Compose を繰り返しコンパイルすると、最適化前の LLVM IR が一致していても最適化後に 2 通りの出力が生じました。公開関数の型を維持したまま、Unicode 処理のインライン展開を呼び出し側で指定しました。対象 7 本を各 5 回ビルドすると同一対象ごとにすべて一致しました。4 環境の配布物を再ビルドした結果もネイティブ 81 ファイル、Wasm 2 本、HTML 3 本が一致しました。同じ Linux ホストとツールチェーンでの結果です。
+`tidal-review` の追加前に、ビルド出力を除いたソースを別のディレクトリに複製し、空の Zig キャッシュから `sh tools/build_dist.sh` を再実行しました。最初の照合ではライブラリ・ヘッダー、Wasm 2 本と HTML 3 本は一致し、実行ファイルは 56 本中 7 本が異なりました。Zig 0.14.1 で Compose を繰り返しコンパイルすると、最適化前の LLVM IR が一致していても最適化後に 2 通りの出力が生じました。公開関数の型を維持したまま、Unicode 処理のインライン展開を呼び出し側で指定しました。対象 7 本を各 5 回ビルドすると同一対象ごとにすべて一致しました。4 環境の配布物を再ビルドした結果もネイティブ 81 ファイル、Wasm 2 本、HTML 3 本が一致しました。同じ Linux ホストとツールチェーンでの結果です。
 
 [連続試験](PERFORMANCE.md) は文字、擬似端末の画像送信、画像付き会話を各 1 時間実行しました。会話側の画像読み込み時にはフレームの遅れがありました。過去の結果は今回の成績に含めていません。
 

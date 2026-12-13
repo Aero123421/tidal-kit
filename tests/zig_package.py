@@ -23,6 +23,14 @@ with TemporaryDirectory(prefix="tidal downstream ") as temp:
         archive.extractall(work, filter="data")
     dep = work / name
     expected = {p.relative_to(dep) for p in dep.rglob("*") if p.is_file()}
+    # Keep nested Zig imports in the SDK without bundling the JS demo's PNGs.
+    review = Path("examples/review")
+    modules = {p.relative_to(root) for p in (root / review).glob("*.zig")}
+    if not modules or {p for p in expected if review in p.parents} != modules:
+        raise RuntimeError("Unexpected review modules in the Zig SDK")
+    for path in modules | {review.with_suffix(".zig")}:
+        if (dep / path).read_bytes() != (root / path).read_bytes():
+            raise RuntimeError(f"Outdated source in the Zig SDK: {path}")
 
     def generate(*args, success=True):
         result = subprocess.run([*zig, "build", "new", "--", *args], cwd=dep,
@@ -86,6 +94,19 @@ with TemporaryDirectory(prefix="tidal downstream ") as temp:
 
     subprocess.run([*zig, "build", "-Doptimize=ReleaseSafe", "test", "test-apps", "--summary", "all"],
                    cwd=dep, timeout=420, check=True)
+    prefix = work / "review only"
+    subprocess.run([*zig, "build", "install-review", "-Doptimize=ReleaseSafe", "--prefix", prefix],
+                   cwd=dep, timeout=420, check=True)
+    review_exe = prefix / "bin" / ("tidal-review.exe" if os.name == "nt" else "tidal-review")
+    if {p for p in prefix.rglob("*") if p.is_file()} != {review_exe}:
+        raise RuntimeError("install-review must install only the tidal-review executable")
+    help_text = subprocess.check_output([review_exe, "--help"], cwd=work, stdin=subprocess.DEVNULL,
+                                        timeout=10, env=dict(os.environ, PATH=str(prefix / "bin")))
+    forwarded = subprocess.check_output([*zig, "build", "review", "-Doptimize=ReleaseSafe", "--", "--help"],
+                                        cwd=dep, stdin=subprocess.DEVNULL, timeout=180)
+    if b"--repo" not in help_text or forwarded != help_text:
+        raise RuntimeError("zig build review did not forward --help")
+    print("PASS", name, "install-review and review -- --help")
     # Even an absolute reference to the original SDK should fail after this move.
     dep.rename(work / "old SDK")
     for binary in ("counter", "projects", "compose", "jobs"):

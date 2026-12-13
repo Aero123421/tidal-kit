@@ -3,8 +3,9 @@ set -eu
 root=$(CDPATH= cd "$(dirname "$0")" && pwd)
 name=${1:-demo}
 case "$name" in
+  review) name=tidal-review ;;
   projects|commands|jobs|worker|changes|compose|stream|choose|logs|editor|gallery|demo|studio|hybrid) ;;
-  *) echo 'Usage: sh demo.sh [projects|commands|jobs|worker|changes|compose|stream|choose|logs|editor|gallery|demo|studio|hybrid] [arguments]' >&2; exit 2;;
+  *) echo 'Usage: sh demo.sh [projects|commands|jobs|worker|review|changes|compose|stream|choose|logs|editor|gallery|demo|studio|hybrid] [arguments]' >&2; exit 2;;
 esac
 if [ "$#" -gt 0 ]; then shift; fi
 case "$(uname -s)/$(uname -m)" in
