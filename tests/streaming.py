@@ -11,6 +11,7 @@ import termios
 import time
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 from tty_session import attached
 
 command = sys.argv[1:] or ["zig-out/bin/stream"]

@@ -64,8 +64,8 @@ jobs:
           python tests/studio.py zig-out/bin/studio -v
           python tests/platform_images.py
           python tests/terminal_io.py --prefix zig-out -v
-          python tests/streaming.py zig-out/bin/stream
-          python tests/changes.py zig-out/bin/changes
+          python -I tests/streaming.py zig-out/bin/stream
+          python -I tests/changes.py zig-out/bin/changes
       - name: Windows C clients with import libraries and DLLs
         if: runner.os == 'Windows'
         run: |

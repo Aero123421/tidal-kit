@@ -7,10 +7,12 @@ import pty
 import select
 import struct
 import subprocess
+import sys
 import termios
 import time
 from xml.etree import ElementTree
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 from tty_session import attached
 
 ROOT = Path(__file__).resolve().parents[1]
