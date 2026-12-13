@@ -395,3 +395,45 @@ fn word_keys_edit_fields_pickers_and_multiline_text() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn styled_labels_fit_whole_glyphs() -> Result<()> {
+    use tidal_kit::{fitted_width, Attrs, Style};
+    let mut ui = Tidal::new(8, 1)?;
+    let style = Style::new(0x123456, 0xffeeee).with(Attrs::BOLD | Attrs::UNDERLINE);
+    assert_eq!(fitted_width("A海", 2)?, 1);
+    assert_eq!(fitted_width("e\u{301}👩‍💻", 3)?, 3);
+    assert_eq!(fitted_width("海", 0)?, 0);
+    ui.label_style(Rect::new(1, 0, 3, 1), "海岸", Align::Left, style)?;
+    assert_eq!(ui.snapshot()?.trim(), "海…");
+    assert_eq!(ui.cell_at(3, 0).unwrap().style, style);
+    ui.label_style(ui.area(), "OK", Align::Right, style)?;
+    assert_eq!(ui.cell_at(7, 0).unwrap().text(), "K");
+    Ok(())
+}
+
+#[test]
+fn checkbox_reserves_mark_and_leaves_other_rows_intact() -> Result<()> {
+    use tidal_kit::{Attrs, ButtonState::*, Mode};
+    let mut ui = Tidal::new(10, 2)?;
+    ui.set_mode(Mode::Mono)?;
+    let theme = Theme::HIGH_CONTRAST_LIGHT;
+    ui.label(Rect::new(0, 1, 10, 1), "Next", Align::Left, theme)?;
+    ui.checkbox(ui.area(), "通知", true, Pressed, theme)?;
+    assert!(ui.snapshot()?.starts_with("[x] 通知"));
+    assert!(ui
+        .cell_at(1, 0)
+        .unwrap()
+        .style
+        .attrs
+        .contains(Attrs::REVERSE | Attrs::UNDERLINE));
+    ui.checkbox(ui.area(), "通知", false, Disabled, theme)?;
+    assert!(ui.snapshot()?.starts_with("[ ] 通知"));
+    assert!(ui.cell_at(1, 0).unwrap().style.attrs.contains(Attrs::DIM));
+    for (w, checked, mark) in [(1, true, "x"), (2, false, "-")] {
+        ui.checkbox(Rect::new(0, 0, w, 1), "通知", checked, Normal, theme)?;
+        assert_eq!(ui.cell_at(0, 0).unwrap().text(), mark);
+    }
+    assert!(ui.snapshot()?.contains("Next"));
+    Ok(())
+}

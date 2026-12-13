@@ -180,3 +180,35 @@ fn byte_selections_expand_glyphs_and_keep_rejection() -> Result<()> {
     assert_eq!(field.text()?, "ABe\u{301}");
     Ok(())
 }
+
+#[test]
+fn external_submission_respects_pending_and_rejected_edits() -> Result<()> {
+    let mut field = Field::new("", 16)?;
+    field.cancel_paste();
+    assert!(field.can_submit());
+    assert_eq!(field.submission()?.as_deref(), Some(""));
+    field.set("海岸")?;
+    field.select_bytes(3, 0)?;
+    let before = field.state()?;
+    field.handle(Event::PasteBegin)?;
+    field.handle(Event::PasteByte(b'x'))?;
+    assert!(!field.can_submit());
+    assert_eq!(field.submission()?, None);
+    assert_eq!(field.state()?, before);
+    assert_eq!(field.text()?, "海岸");
+    field.cancel_paste();
+    field.cancel_paste();
+    assert!(field.state()?.rejected);
+    assert_eq!(field.selected_text()?, "海");
+    assert_eq!(field.submission()?, None);
+    assert_eq!(field.handle(key(Key::Escape))?, Cancelled);
+    assert_eq!(field.submission()?.as_deref(), Some("海岸"));
+    field.handle(Event::PasteBegin)?;
+    field.handle(Event::PasteByte(b'x'))?;
+    assert_eq!(field.submission()?, None);
+    assert_eq!(field.handle(Event::PasteEnd)?, Edited);
+    assert_eq!(field.submission()?.as_deref(), Some("x岸"));
+    assert_eq!(field.insert("\n")?, Rejected);
+    assert_eq!(field.submission()?, None);
+    Ok(())
+}

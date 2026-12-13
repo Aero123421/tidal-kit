@@ -97,8 +97,8 @@ pub use trace::{Brush, BrushResult, TraceOptions, TracePlot};
 pub use viewport::{ImageViewport, Sampling};
 pub use virtual_list::VirtualList;
 pub use widgets::{
-    Align, Bar, BarOptions, EditResult, MultiPickResult, MultiPicker, PickResult, Picker, Plot,
-    SearchOptions, TextArea, TextAreaState, Theme, Track,
+    Align, Bar, BarOptions, ButtonState, EditResult, MultiPickResult, MultiPicker, PickResult,
+    Picker, Plot, SearchOptions, TextArea, TextAreaState, Theme, Track,
 };
 
 pub const MAX_TEXT_BYTES: usize = 1 << 20;
@@ -379,6 +379,15 @@ pub fn measure(text: &str) -> Result<u32> {
     let len = size(text)?;
     // SAFETY: text is a live immutable slice. The native call does not retain it.
     Ok(unsafe { ffi::tidal_width(text.as_ptr(), len) })
+}
+
+/// Like [measure], stopping before the first glyph that would cross
+/// `limit` display columns. For example, `fitted_width("A海", 2)?` is 1.
+pub fn fitted_width(text: &str, limit: u32) -> Result<u32> {
+    check_abi()?;
+    let len = size(text)?;
+    // SAFETY: the bounded UTF-8 slice lives through the read-only call.
+    Ok(unsafe { ffi::tidal_fitted_width(text.as_ptr(), len, limit) })
 }
 
 /// An exclusive native screen. Rust's borrow checker prevents concurrent

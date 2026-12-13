@@ -324,12 +324,39 @@ extern "C" {
         alignment: u32,
         theme: *const Theme,
     ) -> u32;
+    pub fn tidal_label_style(
+        ctx: Context,
+        area: *const Rect,
+        text: *const u8,
+        len: u32,
+        alignment: u32,
+        fg: u32,
+        bg: u32,
+        attrs: u32,
+    ) -> u32;
     pub fn tidal_button(
         ctx: Context,
         area: *const Rect,
         text: *const u8,
         len: u32,
         focused: u32,
+        theme: *const Theme,
+    ) -> u32;
+    pub fn tidal_button_ex(
+        ctx: Context,
+        area: *const Rect,
+        text: *const u8,
+        len: u32,
+        state: u32,
+        theme: *const Theme,
+    ) -> u32;
+    pub fn tidal_checkbox(
+        ctx: Context,
+        area: *const Rect,
+        text: *const u8,
+        len: u32,
+        checked: u32,
+        state: u32,
         theme: *const Theme,
     ) -> u32;
     pub fn tidal_panel_title(
@@ -431,6 +458,8 @@ extern "C" {
     pub fn tidal_field_select(field: Context, anchor: u32, cursor: u32) -> u32;
     pub fn tidal_field_selected(field: *const c_void, out: *mut u8, capacity: u32) -> u32;
     pub fn tidal_field_text(field: *const c_void, out: *mut u8, capacity: u32) -> u32;
+    pub fn tidal_field_can_submit(field: *const c_void) -> u32;
+    pub fn tidal_field_cancel_paste(field: Context);
     pub fn tidal_field_state(field: *const c_void, out: *mut [u32; 4]) -> u32;
     pub fn tidal_field_event(field: Context, words: *const [u32; 6]) -> u32;
     pub fn tidal_field_draw(
@@ -486,6 +515,7 @@ extern "C" {
     pub fn tidal_textarea_text(editor: *const c_void, out: *mut u8, capacity: u32) -> u32;
     pub fn tidal_textarea_state(editor: *const c_void, out: *mut u32) -> u32;
     pub fn tidal_textarea_event(editor: Context, words: *const u32) -> u32;
+    pub fn tidal_textarea_cancel_paste(editor: Context);
     pub fn tidal_textarea_draw(
         editor: Context,
         ctx: Context,
@@ -581,6 +611,7 @@ extern "C" {
         attrs: u32,
     ) -> u32;
     pub fn tidal_width(text: *const u8, len: u32) -> u32;
+    pub fn tidal_fitted_width(text: *const u8, len: u32, limit: u32) -> u32;
     pub fn tidal_ansi_line(
         ctx: Context,
         x: u32,

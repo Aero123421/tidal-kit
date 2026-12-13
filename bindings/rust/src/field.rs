@@ -164,7 +164,42 @@ impl Field {
         unsafe { ffi::tidal_field_text(self.handle.as_ptr(), buffer.as_mut_ptr(), capacity) }
     }
 
+    /// Check whether Enter could submit this value, without copying it.
+    /// Pending paste and unresolved rejection both block submission.
+    pub fn can_submit(&self) -> bool {
+        // SAFETY: this query only reads the live field.
+        unsafe { ffi::tidal_field_can_submit(self.handle.as_ptr()) == 1 }
+    }
+
+    /// Read the accepted value for an external action such as Save.
+    /// An accepted empty value is `Some(String::new())`. Returns `None` if
+    /// submission is blocked. This never sends a key or changes the editor.
+    ///
+    /// ```
+    /// use tidal_kit::{Event, Field};
+    /// let mut name = Field::new("draft", 40)?;
+    /// name.handle(Event::PasteBegin)?;
+    /// assert_eq!(name.submission()?, None);
+    /// name.cancel_paste();
+    /// assert_eq!(name.submission()?, None);
+    /// name.set("report")?;
+    /// assert_eq!(name.submission()?.as_deref(), Some("report"));
+    /// # Ok::<(), tidal_kit::Error>(())
+    /// ```
+    pub fn submission(&self) -> Result<Option<String>> {
+        self.can_submit().then(|| self.text()).transpose()
+    }
+
+    /// Reject an unfinished paste if this field stops receiving events.
+    /// A rejected paste blocks submission until an edit, set or Escape.
+    /// Does nothing when no paste is pending.
+    pub fn cancel_paste(&mut self) {
+        // SAFETY: exclusive access to a live field.
+        unsafe { ffi::tidal_field_cancel_paste(self.handle.as_ptr()) }
+    }
+
     /// Copy the committed value, excluding any paste in progress.
+    /// For actions that submit this field use [Self::submission].
     pub fn text(&self) -> Result<String> {
         copy_editor_text(Self::MAX_BYTES, Error::Field, |buf| self.read(buf))
     }

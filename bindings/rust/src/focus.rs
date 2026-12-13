@@ -1,5 +1,7 @@
 //! Place anchored overlays and route input to visible controls.
-use crate::{check_abi, ffi, Button, Error, Event, Key, MouseKind, Rect, Result, Tidal};
+use crate::{
+    check_abi, ffi, Button, ButtonState, Error, Event, Key, MouseKind, Rect, Result, Tidal,
+};
 use std::{ffi::c_void, ptr::NonNull};
 
 /// Edge of the visible anchor beside which the popup appears.
@@ -283,6 +285,22 @@ impl FocusRouter {
         id(unsafe { ffi::tidal_focus_current(self.handle.as_ptr()) })
     }
 
+    /// Read the visual state for [Tidal::button_state] or [Tidal::checkbox]
+    /// after [Self::sync]. Unregistered, hidden or disabled controls are
+    /// [ButtonState::Disabled]. Register a [FocusRegion::capture] region for
+    /// press feedback and redraw when [Self::pressed] changes.
+    pub fn button_state(&self, id: u32) -> ButtonState {
+        if self.pressed() == Some(id) {
+            ButtonState::Pressed
+        } else if self.current() == Some(id) {
+            ButtonState::Focused
+        } else if self.bounds(id).is_some_and(|r| r.w > 0 && r.h > 0) {
+            ButtonState::Normal
+        } else {
+            ButtonState::Disabled
+        }
+    }
+
     /// Captured ID while the left button is held over an exposed cell of
     /// that control. Dragging out hides this feedback and returning restores it.
     pub fn pressed(&self) -> Option<u32> {
@@ -328,8 +346,10 @@ impl FocusRouter {
     /// Route each event once after syncing. Returns None before a valid sync.
     /// Plain Tab and Shift+Tab move focus. Unknown or
     /// invalid events return None without changing state. Forward a whole paste
-    /// to the owning editor. If you move focus during a paste, send that editor
-    /// `Event::Focus(false)` and [Event::PasteEnd] directly to discard its input.
+    /// to the owning editor. If routing changes during a paste, call
+    /// [crate::Field::cancel_paste] or [crate::TextArea::cancel_paste] on
+    /// the original editor. For a picker send it `Event::Focus(false)` and
+    /// [Event::PasteEnd] directly to discard its input.
     pub fn route(&mut self, event: Event) -> Option<FocusResult> {
         let words = event.words()?.map(u32::to_le);
         let mut out = ffi::FocusResult::default();

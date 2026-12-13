@@ -108,7 +108,9 @@ Keep a `FocusRouter` in your app. During each draw, call `sync` with the same re
 
 To let users drag away to cancel, register the button with `FocusRegion::new(PRINT, area).capture()`. Immediately after `route(event)` returns `Some`, check `focus.confirmed() == Some(PRINT)` before another event, `sync` or `set`. Plain Enter or Space also confirms the focused control without requiring capture. Always compare the ID because other controls can confirm too.
 
-Use `focus.pressed() == Some(PRINT)` for held feedback. [Projects](examples/projects.rs) shows **PRINT** while held. Drag outside to remove the feedback, then back over the button and release to print. A change in the clipped bounds cancels the gesture. For actions that should run immediately on a left press, use `result.activates(id)` instead.
+After syncing, use `ui.button_state(area, "Print", focus.button_state(PRINT), theme)?`. [Projects](examples/projects.rs) underlines the label while held, including in monochrome. Redraw whenever `focus.pressed()` changes. Drag outside to remove the feedback, then back over the button and release to print. A change in the clipped bounds cancels the gesture. For actions that should run immediately on a left press, use `result.activates(id)` instead.
+
+For a checkbox, register a one-row capture region and draw `ui.checkbox(row, "Notify", checked, focus.button_state(NOTIFY), theme)?`. Toggle the boolean in your model only when `focus.confirmed() == Some(NOTIFY)`. To block input, mark the region `.disabled()` too. For a styled caption use `ui.label_style(row, caption, Align::Left, style)?`. To measure the prefix that fits before adding a suffix, use `fitted_width(caption, limit)?`. A wide glyph may leave one column unused.
 
 When a pane changes documents or a dialog opens or closes, call `focus.invalidate()` and request a redraw. Keep routing events. Until the next successful `sync`, the router consumes them without a target, so a queued click cannot edit the newly selected document using old coordinates. It cancels capture and confirmation but keeps the focus preference. Guard any app shortcuts that bypass routing too. Invalidation does not flush terminal input. Ordinary selection moves within a list need no invalidation.
 
@@ -173,6 +175,10 @@ To embed a checklist in an app, keep a `MultiPicker`. Call `draw` each frame and
 `selected()` tracks the highlighted row. Check marks survive filtering, even on duplicate labels. On `MultiPickResult::Confirmed`, use `checked()?` to read all checked indices. Enter checks the highlighted row if nothing was checked. For a reusable buffer, `checked_into(&mut [u32])?` returns the required count and writes only if the full result fits. `reset()` clears both checks and filter.
 
 ## Paste clipboard bytes into a draft
+
+For a Save button attached to a single-line field, use `if let Some(value) = field.submission()? { /* save value */ }`. An accepted empty field yields an empty string. While a paste is pending or an edit is rejected, this returns `None` even though `field.text()?` still contains the previous value.
+
+If a control stops receiving an unfinished paste, call `cancel_paste()` on the **original** editor and discard the remaining paste events. A `Field` rejects the interrupted edit and blocks submission until an edit, set or Escape. A `TextArea` discards the prefix without changing selection, history or revision.
 
 When your host reads the clipboard, pass the bytes and the reader's truncation flag to `TextArea::paste` in one call. A successful paste replaces the selection as one undo step. Bare CR becomes LF and CRLF stays intact.
 
@@ -244,7 +250,7 @@ cargo test --locked --offline --features static --example filter
 
 Type `café` to match `CAFÉ`. Press Down, then F5 to append another 10,000 jobs without losing the selected record. The example stops at 100,000. Ctrl+U clears the query. Enter prints the chosen label to stdout. Esc cancels. Matching records stay in insertion order.
 
-Use `list.selected()` to preserve selection during updates and `list.activation_index()` for Enter. Draw with an empty rectangle when hiding the list. After `list.set_len(count)`, keyboard navigation still works. A left press on stale results blocks activation until the next successful draw. If focus can move to the list, check `!query.state()?.rejected` on that path too.
+Use `list.selected()` to preserve selection during updates and `list.activation_index()` for Enter. Draw with an empty rectangle when hiding the list. After `list.set_len(count)`, keyboard navigation still works. A left press on stale results blocks activation until the next successful draw. If focus can move to the list, check `query.can_submit()` on that path too. It blocks pending pastes as well as rejections.
 
 For a standalone dependency, start with this headless example. It searches duplicate labels and recovers a match in the **original label's UTF-8 bytes**, even when the query uses a different number of bytes.
 

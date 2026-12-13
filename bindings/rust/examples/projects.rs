@@ -4,8 +4,8 @@ use std::{
     io::{self, Write},
 };
 use tidal_kit::{
-    run_standalone, Action, Align, App, Bar, BarOptions, Event, FocusRegion, FocusRouter, Key,
-    Options, PickResult, Picker, Rect, Result, Theme, Tidal, Track::*,
+    run_standalone, Action, Align, App, Bar, BarOptions, ButtonState, Event, FocusRegion,
+    FocusRouter, Key, Options, PickResult, Picker, Rect, Result, Theme, Tidal, Track::*,
 };
 
 const LABELS: [&str; 4] = [
@@ -122,20 +122,8 @@ impl Projects {
             true,
         )?;
         ui.label(name, LABELS[index], Align::Center, theme)?;
-        let held = self.focus.pressed();
-        let print_label = if held == Some(PRINT) {
-            "PRINT"
-        } else {
-            "Print"
-        };
-        let cancel_label = if held == Some(CANCEL) {
-            "CANCEL"
-        } else {
-            "Cancel"
-        };
-        let focused = self.focus.current();
-        ui.button(print, print_label, focused == Some(PRINT), theme)?;
-        ui.button(cancel, cancel_label, focused == Some(CANCEL), theme)
+        ui.button_state(print, "Print", self.focus.button_state(PRINT), theme)?;
+        ui.button_state(cancel, "Cancel", self.focus.button_state(CANCEL), theme)
     }
 }
 
@@ -270,13 +258,12 @@ impl App for Projects {
         let focused = self.focus.current().filter(|_| !self.modal_visible);
         self.picker.draw(ui, list, focused == Some(SEARCH), theme)?;
         if enabled {
-            let held = self.focus.pressed() == Some(REVIEW);
-            ui.button(
-                review,
-                if held { "REVIEW" } else { "Review" },
-                focused == Some(REVIEW),
-                theme,
-            )?;
+            let state = if self.modal_visible {
+                ButtonState::Disabled
+            } else {
+                self.focus.button_state(REVIEW)
+            };
+            ui.button_state(review, "Review", state, theme)?;
         }
         if let Some(footer) = footer {
             let keys = match footer.w {
@@ -327,7 +314,7 @@ fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
 mod tests {
     use super::*;
     use std::time::Duration;
-    use tidal_kit::{Button, MouseKind, TestScreen};
+    use tidal_kit::{Attrs, Button, MouseKind, TestScreen};
 
     #[test]
     fn filter_preview_and_choose() -> Result<()> {
@@ -377,13 +364,23 @@ mod tests {
         assert_ne!(resized, review);
         screen.dispatch(pointer(MouseKind::Press, resized));
         screen.step(Duration::ZERO)?;
-        assert!(screen.snapshot()?.contains("REVIEW"));
+        assert!(screen
+            .cell_at(resized.x, resized.y)
+            .unwrap()
+            .style
+            .attrs
+            .contains(Attrs::UNDERLINE));
         screen.dispatch(pointer(MouseKind::Release, resized));
         screen.step(Duration::ZERO)?;
         let print = screen.app().focus.bounds(PRINT).unwrap();
         screen.dispatch(pointer(MouseKind::Press, print));
         screen.step(Duration::ZERO)?;
-        assert!(screen.snapshot()?.contains("PRINT"));
+        assert!(screen
+            .cell_at(print.x, print.y)
+            .unwrap()
+            .style
+            .attrs
+            .contains(Attrs::UNDERLINE));
         assert_eq!(screen.app().choice, None);
         screen.dispatch(pointer(MouseKind::Release, print));
         assert_eq!(screen.app().choice, Some(2));
@@ -402,7 +399,12 @@ mod tests {
         screen.dispatch(pointer(MouseKind::Press, print));
         screen.dispatch(pointer(MouseKind::Move, cancel));
         screen.step(Duration::ZERO)?;
-        assert!(!screen.snapshot()?.contains("PRINT"));
+        assert!(!screen
+            .cell_at(print.x, print.y)
+            .unwrap()
+            .style
+            .attrs
+            .contains(Attrs::UNDERLINE));
         screen.dispatch(pointer(MouseKind::Release, cancel));
         assert!(screen.app().reviewing.is_some());
         screen.dispatch(pointer(MouseKind::Press, print));

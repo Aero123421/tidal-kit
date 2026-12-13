@@ -419,3 +419,46 @@ fn invalidation_consumes_until_sync_and_restores_modal_focus() -> Result<()> {
     assert_eq!(focus.route(key(Key::Enter)).unwrap().target, Some(2));
     Ok(())
 }
+
+#[test]
+fn captured_button_shows_press_without_changing_the_label() -> Result<()> {
+    use tidal_kit::{Attrs, ButtonState::*, Mode, Theme};
+    let mut ui = Tidal::new(12, 3)?;
+    ui.set_mode(Mode::Mono)?;
+    let area = Rect::new(0, 0, 12, 1);
+    let mut focus = FocusRouter::new(3)?;
+    let regions = [
+        FocusRegion::new(1, area).capture(),
+        FocusRegion::new(2, Rect::new(0, 1, 12, 1)),
+        FocusRegion::new(3, Rect::new(0, 2, 12, 1)).disabled(),
+    ];
+    focus.sync(&ui, &regions, false)?;
+    assert_eq!(focus.button_state(1), Focused);
+    assert_eq!(focus.button_state(2), Normal);
+    assert_eq!(focus.button_state(3), Disabled);
+    let theme = Theme::default();
+    ui.button(area, "保存", true, theme)?;
+    let label = ui.snapshot()?;
+    ui.render()?;
+    ui.button_state(area, "保存", focus.button_state(1), theme)?;
+    assert!(ui.render()?.is_empty());
+    focus.route(mouse(MouseKind::Press, 4, 0)).unwrap();
+    focus.sync(&ui, &regions, false)?;
+    assert_eq!(focus.button_state(1), Pressed);
+    ui.button_state(area, "保存", focus.button_state(1), theme)?;
+    assert_eq!(ui.snapshot()?, label);
+    assert!(ui
+        .cell_at(4, 0)
+        .unwrap()
+        .style
+        .attrs
+        .contains(Attrs::UNDERLINE));
+    assert!(!ui.render()?.is_empty());
+    focus.route(mouse(MouseKind::Move, 4, 1)).unwrap();
+    assert_eq!(focus.button_state(1), Focused);
+    focus.route(mouse(MouseKind::Release, 4, 1)).unwrap();
+    assert_eq!(focus.confirmed(), None);
+    focus.invalidate();
+    assert_eq!(focus.button_state(1), Disabled);
+    Ok(())
+}

@@ -1,5 +1,5 @@
 //! Native layout and embeddable cell components.
-use super::{check_abi, ffi, size, Axis, Error, Event, Rect, Result, Tidal};
+use super::{check_abi, ffi, size, Axis, Error, Event, Rect, Result, Style, Tidal};
 use std::{ffi::c_void, marker::PhantomData, ptr::NonNull, rc::Rc};
 
 /// Fixed cells take precedence over percentages of the gap-free extent.
@@ -28,6 +28,20 @@ pub enum Align {
     Left,
     Center,
     Right,
+}
+
+/// Visual state of a button or checkbox. Input routing remains separate.
+/// See [crate::FocusRouter::button_state] for captured presses.
+#[repr(u32)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum ButtonState {
+    #[default]
+    Normal = 0,
+    Focused = 1,
+    /// Adds an underline to the focus indicator, including in monochrome.
+    Pressed = 2,
+    /// Also disable the corresponding [crate::FocusRegion] to block input.
+    Disabled = 3,
 }
 
 /// Widget palette in 0xRRGGBB, matching Zig's widgets.Theme.
@@ -176,6 +190,30 @@ impl Tidal {
         })
     }
 
+    /// Like [Self::label] with explicit colors and attributes.
+    pub fn label_style(
+        &mut self,
+        area: Rect,
+        text: &str,
+        align: Align,
+        style: Style,
+    ) -> Result<()> {
+        let n = size(text)?;
+        // SAFETY: bounded UTF-8 and the rectangle are borrowed only for this draw.
+        drawn(unsafe {
+            ffi::tidal_label_style(
+                self.ctx.as_ptr(),
+                &area,
+                text.as_ptr(),
+                n,
+                align as u32,
+                style.fg,
+                style.bg,
+                style.attrs.0,
+            )
+        })
+    }
+
     /// Paint a button. The host controls activation and focus.
     pub fn button(&mut self, area: Rect, text: &str, focused: bool, theme: Theme) -> Result<()> {
         let n = size(text)?;
@@ -187,6 +225,70 @@ impl Tidal {
                 text.as_ptr(),
                 n,
                 focused.into(),
+                &theme,
+            )
+        })
+    }
+
+    /// Paint a button with explicit focus, press or disabled feedback.
+    /// See [crate::FocusRouter::confirmed] for activation on release.
+    pub fn button_state(
+        &mut self,
+        area: Rect,
+        text: &str,
+        state: ButtonState,
+        theme: Theme,
+    ) -> Result<()> {
+        let n = size(text)?;
+        // SAFETY: the native draw borrows the text, rectangle and theme only for this call.
+        drawn(unsafe {
+            ffi::tidal_button_ex(
+                self.ctx.as_ptr(),
+                &area,
+                text.as_ptr(),
+                n,
+                state as u32,
+                &theme,
+            )
+        })
+    }
+
+    /// Paint one checkbox row. Keep `checked` in your model and toggle it
+    /// when [crate::FocusRouter::confirmed] reports the checkbox ID.
+    ///
+    /// ```
+    /// use tidal_kit::{Event, FocusRegion, FocusRouter, Key, Theme, Tidal};
+    /// let mut ui = Tidal::new(18, 1)?;
+    /// let mut focus = FocusRouter::new(1)?;
+    /// let row = ui.area();
+    /// focus.sync(&ui, &[FocusRegion::new(1, row).capture()], false)?;
+    /// let mut checked = false;
+    /// let space = Event::Key { key: Key::Character(' '), mods: Default::default() };
+    /// if focus.route(space).is_some() && focus.confirmed() == Some(1) {
+    ///     checked = !checked;
+    /// }
+    /// ui.checkbox(row, "Notify", checked, focus.button_state(1), Theme::default())?;
+    /// assert!(ui.snapshot()?.starts_with("[x] Notify"));
+    /// # Ok::<(), tidal_kit::Error>(())
+    /// ```
+    pub fn checkbox(
+        &mut self,
+        area: Rect,
+        text: &str,
+        checked: bool,
+        state: ButtonState,
+        theme: Theme,
+    ) -> Result<()> {
+        let n = size(text)?;
+        // SAFETY: the native draw borrows the text, rectangle and theme only for this call.
+        drawn(unsafe {
+            ffi::tidal_checkbox(
+                self.ctx.as_ptr(),
+                &area,
+                text.as_ptr(),
+                n,
+                checked.into(),
+                state as u32,
                 &theme,
             )
         })
@@ -754,6 +856,13 @@ impl TextArea {
             1 => Ok(()),
             _ => Err(Error::TextArea),
         }
+    }
+
+    /// Discard an unfinished paste when routing moves elsewhere. This keeps
+    /// the text, selection, undo history and revision intact.
+    pub fn cancel_paste(&mut self) {
+        // SAFETY: exclusive access to a live editor.
+        unsafe { ffi::tidal_textarea_cancel_paste(self.handle.as_ptr()) }
     }
 
     /// Paste clipboard bytes as a single undoable edit, replacing any selection.

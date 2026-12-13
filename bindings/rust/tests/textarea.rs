@@ -394,3 +394,24 @@ fn only_a_hit_cancels_pending_paste() -> Result<()> {
     assert_eq!(draft.state()?.selection, 0..512);
     Ok(())
 }
+
+#[test]
+fn abandoning_paste_keeps_selection_checkpoint_and_undo() -> Result<()> {
+    let mut draft = TextArea::new("海", 64)?;
+    draft.insert("岸")?;
+    draft.select_bytes(3, 0)?;
+    let revision = draft.revision()?;
+    let state = draft.state()?;
+    draft.handle(Event::PasteBegin)?;
+    draft.handle(Event::PasteByte(b'x'))?;
+    draft.cancel_paste();
+    draft.cancel_paste();
+    assert_eq!(draft.handle(Event::PasteEnd)?, Rejected);
+    assert_eq!(draft.text()?, "海岸");
+    assert_eq!(draft.state()?, state);
+    assert_eq!(draft.revision()?, revision);
+    assert_eq!(draft.handle(ctrl('z'))?, Edited);
+    assert_eq!(draft.text()?, "海");
+    assert!(!draft.modified()?);
+    Ok(())
+}
