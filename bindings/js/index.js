@@ -363,6 +363,21 @@ export class Focus {
   #targets = [];
   #pending = false;
   #views = false;
+  #capture;
+  #cancelled = false;
+  get capturedId() { return this.#capture?.target.node.options.id; }
+
+  #cancelPointer() {
+    if (!this.#capture) return;
+    const { node } = this.#capture.target;
+    this.#capture = undefined;
+    // Ignore the remainder of a cancelled stream, including over a new
+    // modal that happens to reuse the old control's ID.
+    this.#cancelled = true;
+    node.painter?.cancelPointer?.();
+    node.options.onPointerCancel?.();
+  }
+
   get hasViews() { return this.#views; }
   get id() { return this.#active?.node.options.id; }
   get modalId() { return this.#dialog?.node.options.id; }
@@ -372,23 +387,38 @@ export class Focus {
     this.#pending = !!(this.#dialog || this.#stride);
   }
 
-  focus(id) {
-    const item = this.#nodes.find(it => it.node.options.id === id);
+  #select(item) {
     if (!item) return false;
     this.#active = item;
+    if (this.#capture && this.#capture.target !== item) this.#cancelPointer();
     return true;
+  }
+
+  focus(id) {
+    return this.#select(this.#nodes.find(it => it.node.options.id === id));
   }
 
   next(reverse = false) {
     const n = this.#nodes.length;
     if (!n) return false;
     const i = this.#nodes.indexOf(this.#active);
-    this.#active = this.#nodes[(i + (reverse ? n - 1 : 1)) % n];
-    return true;
+    return this.#select(this.#nodes[(i + (reverse ? n - 1 : 1)) % n]);
   }
 
   /** Returns true when handled. A modal consumes even unmatched keys. */
   dispatch(event) {
+    const mouse = event.type === "mouse";
+    const clicked = mouse && event.kind === "press" && event.button === "left";
+    const released = mouse && event.kind === "release" &&
+      (event.button === "left" || event.button === "none");
+    const dragging = released || (mouse && event.kind === "move" && event.button === "left");
+    if (clicked || (event.type === "focus" && !event.focused) || (released && this.#pending))
+      this.#cancelPointer();
+    if (clicked) this.#cancelled = false;
+    if (dragging && this.#cancelled) {
+      if (released) this.#cancelled = false;
+      return true;
+    }
     if (this.#pending) return event.type !== "focus";
     if (event.type === "key" && noMods(event)) {
       if (event.code === "tab") return this.next(event.shift) || !!this.#dialog;
@@ -397,9 +427,10 @@ export class Focus {
         return true;
       }
     }
-    let current = this.#active;
-    const mouse = event.type === "mouse";
-    if (mouse) {
+    const owner = dragging && this.#capture?.target;
+    let current = owner || this.#active;
+    if (released) this.#capture = undefined;
+    if (mouse && !owner) {
       const { x, y } = event;
       const cell = x >= 0 && x < this.#stride && y >= 0 ? this.#cells[y * this.#stride + x] : 0;
       if (cell === -1) return true;
@@ -407,17 +438,29 @@ export class Focus {
     }
     if (current) {
       const o = current.node.options;
-      const clicked = mouse && event.kind === "press" && event.button === "left";
-      if (clicked) this.#active = current;
+      if (clicked) {
+        this.#active = current;
+        if (o.capturePointer) this.#capture = { target: current };
+      }
       // A handler may synchronously redraw or invalidate its own control.
       const targets = this.#targets;
-      if (o.onEvent?.(event) === true || this.#pending || targets !== this.#targets) return true;
-      if (current.node.kind === "view" &&
-          (current.node.painter.handle?.(event) === true || this.#pending || targets !== this.#targets)) return true;
+      if (o.onEvent?.(event) === true || this.#pending || targets !== this.#targets) {
+        if (owner && released) current.node.painter?.cancelPointer?.();
+        return true;
+      }
+      if (current.node.kind === "view" && current.node.painter.handle) {
+        // Record the owner before invoking handle so even a synchronous
+        // redraw can revoke or remap it. Only keep an accepted press.
+        const tentative = clicked && o.capturePointer === undefined && this.#active === current
+          ? (this.#capture = { target: current }) : undefined;
+        const handled = current.node.painter.handle(event) === true;
+        if (!handled && tentative && this.#capture === tentative) this.#capture = undefined;
+        if (handled || this.#pending || targets !== this.#targets) return true;
+      }
       const activate = clicked || (event.type === "key" && noMods(event)
         && (event.code === "enter" || event.text === " "));
       if (activate && o.onActivate) { o.onActivate(); return true; }
-      if (clicked) return true;
+      if (clicked || owner) return true;
     }
     return !!this.#dialog && event.type !== "focus";
   }
@@ -437,6 +480,7 @@ export class Focus {
     let goal = this.id;
     let shared = 0;
     while (shared < path.length && shared < history.length && history[shared].id === path[shared]) shared++;
+    const sameScope = shared === history.length && shared === path.length;
     if (history.length > shared) goal = history[shared].previous;
     history.length = shared;
     for (; shared < path.length; shared++) {
@@ -457,6 +501,8 @@ export class Focus {
       } else if (rec.node.kind === "button" || o.focusable) {
         if (typeof o.id !== "string" || !o.id || seen.has(o.id))
           throw new TypeError("Focusable controls need unique nonempty string ids");
+        if (o.capturePointer !== undefined && typeof o.capturePointer !== "boolean")
+          throw new TypeError("capturePointer must be a boolean");
         seen.add(o.id);
         rec.target = targets.push(rec);
       } else rec.target = records[rec.parentIndex]?.target ?? 0;
@@ -489,8 +535,16 @@ export class Focus {
     }
     this.#nodes = targets.filter(rec => rec.visible);
     this.#pending = false;
-    this.#active = this.#nodes[0];
-    if (goal !== undefined) this.focus(goal);
+    this.#active = this.#nodes.find(rec => rec.node.options.id === goal) ?? this.#nodes[0];
+    if (this.#capture) {
+      const before = this.#capture.target.node;
+      const after = this.#active?.node;
+      if (sameScope && after && before.options.id === after.options.id &&
+          before.kind === after.kind && before.options.capturePointer === after.options.capturePointer &&
+          (typeof before.painter !== "object" || before.painter === after.painter))
+        this.#capture.target = this.#active;
+      else this.#cancelPointer();
+    }
     return this.#active;
   }
 }

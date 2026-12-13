@@ -254,7 +254,12 @@ export class SessionView {
     const next=bounded(this.index+n,0,this.#log.length-1);
     this.select(next,extend);
   }
+  cancelPointer() {
+    this.#drag = false;
+    this.#input.cancelPointer();
+  }
   #startEdit(mode) {
+    this.cancelPointer();
     this.#pinLive();
     this.#input.value=mode==="find" ? this.#term : "";
     this.#input.selectAll();
@@ -271,7 +276,7 @@ export class SessionView {
   // Host handles application exit. This consumes q and other shortcut keys
   // as input while searching or composing a line.
   handle(e) {
-    if (e.type === "focus") { this.#drag=false; this.#input.handle(e); return false; }
+    if (e.type === "focus") { this.cancelPointer(); return false; }
     this.#notice="";
     const key=e.type === "key" ? e.code==="char" ? e.text.toLowerCase() : e.code : "";
     if (this.#mode) {
@@ -281,7 +286,11 @@ export class SessionView {
       return true;
     }
     if (e.type==="mouse") {
-      if (e.kind==="release") { this.#drag=false; return false; }
+      if (e.kind==="release") {
+        if (e.button==="left" || e.button==="none") this.#drag=false;
+        return false;
+      }
+      if (e.kind==="press" && e.button==="left") this.#drag=false;
       const box=this.#boxes.find(b=>e.y>=b.y && e.y<b.end && e.x>=b.x && e.x<b.right);
       if (!box) return false;
       const index=this.#log.indexOf(box.entry.seq);
@@ -296,7 +305,7 @@ export class SessionView {
         if (box.icon===e.x && box.y===e.y) this.#folded.set(box.entry.seq,!box.folded);
         this.#drag=true; return true;
       }
-      if (e.kind==="move" && this.#drag) return this.select(index,true);
+      if (e.kind==="move" && e.button==="left" && this.#drag) return this.select(index,true);
       return false;
     }
     if (e.type!=="key" || e.ctrl || e.alt) return false;
@@ -397,6 +406,11 @@ export class SessionView {
         this.#cache.delete(seq);
         this.#rowCount-=cached.rows.length;
       }
+    }
+    if (w<34 || h<9) {
+      this.cancelPointer();
+      // A hidden editor must not respond at its old coordinates.
+      this.#input.draw(ui, { width: 0 });
     }
     if (!w || !h) return;
     ui.fill(x,y,w,h," ",{fg:t.ink,bg:t.paper});

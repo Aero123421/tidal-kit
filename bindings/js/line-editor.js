@@ -194,9 +194,10 @@ export class LineEditor {
     const target = this.#step(right, byWord);
     this.#replace(Math.min(this.#cursor, target), Math.max(this.#cursor, target), "");
   }
+  cancelPointer() { this.#drag = false; }
   #mouse(e) {
     const box = this.#bounds;
-    if (e.kind === "release") {
+    if (e.kind === "release" && (e.button === "left" || e.button === "none")) {
       const active = this.#drag;
       this.#drag = false;
       return active;

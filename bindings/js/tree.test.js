@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { Focus, Tidal, box, button, column, modal, runApp, stack, text, view } from "tidal-kit";
+import { LineEditor } from "tidal-kit/line-editor";
 import { SessionView } from "tidal-kit/session";
 
 const key = (code, text = "") => ({ type: "key", code, text });
@@ -182,4 +183,106 @@ test("a synchronous redraw inside onEvent cancels the original activation", asyn
 
 test("a pre-aborted app does not require a TTY or a valid Wasm payload", async () => {
   await runApp({ signal: AbortSignal.abort(), wasm: new Uint8Array(1), draw: () => assert.fail() });
+});
+
+const move = (x, y, button = "left") => ({ ...press(x, y, button), kind: "move" });
+const release = (x, y, button = "left") => ({ ...press(x, y, button), kind: "release" });
+
+test("a wrapped LineEditor receives off-row release and cannot extend selection from a second control", async t => {
+  const { focus, draw } = await setup(t, 14, 2);
+  const edit = new LineEditor({ value: "abcdef" }), events = [];
+  const controller = {
+    draw(ui, bounds) { edit.draw(ui, bounds); },
+    handle(event) { events.push(event.kind); return edit.handle(event); },
+  };
+  let clicks = 0;
+  const paint = () => draw(column({},
+    view(controller, { id: "title", height: 1 }),
+    button("Next", { id: "next", onActivate: () => clicks++ })));
+  paint();
+  focus.dispatch(press(1, 0));
+  assert.equal(focus.capturedId, "title");
+  focus.dispatch(move(4, 0));
+  assert.equal(edit.selectedText, "bcd");
+  paint();
+  focus.dispatch(move(5, 1));
+  focus.dispatch(release(5, 1));
+  assert.deepEqual(events, ["press", "move", "move", "release"]);
+  assert.equal(edit.selectedText, "bcdef");
+  assert.equal(focus.capturedId, undefined);
+  focus.dispatch(press(2, 1));
+  focus.dispatch(move(4, 0));
+  focus.dispatch(release(4, 0));
+  assert.equal(edit.selectedText, "bcdef");
+  assert.equal(focus.id, "next");
+  assert.equal(clicks, 1);
+});
+
+test("left capture follows the visible ID across redraws while wheel and hover hit-test normally", async t => {
+  const { focus, draw } = await setup(t, 12, 2);
+  const seen = [];
+  const target = (id, capturePointer) => text(id, {
+    id, focusable: true, capturePointer, onEvent(e) { seen.push([id, e.kind, e.button]); },
+  });
+  draw(column({}, target("A", true), target("B")));
+  focus.dispatch(press(0, 0));
+  focus.invalidate();
+  draw(column({}, target("B"), target("A", true)));
+  focus.dispatch(press(1, 0, "wheel_down"));
+  focus.dispatch(move(1, 0, "none"));
+  focus.dispatch(release(1, 0, "right"));
+  assert.equal(focus.capturedId, "A");
+  assert.ok(focus.dispatch(move(1, 0)));
+  assert.ok(focus.dispatch(release(99, 99, "none")));
+  assert.equal(focus.capturedId, undefined);
+  assert.deepEqual(seen, [
+    ["A", "press", "left"], ["B", "press", "wheel_down"], ["B", "move", "none"],
+    ["B", "release", "right"], ["A", "move", "left"], ["A", "release", "none"],
+  ]);
+});
+
+test("capture cancels on blur, focus change, invalid release, removal, occlusion or modal changes", async t => {
+  const { ui, focus, draw } = await setup(t, 10, 3);
+  const edit = new LineEditor({ value: "abcdef" });
+  let cancelled = 0;
+  const field = () => view(edit, { id: "field", height: 1, onPointerCancel() { cancelled++; } });
+  const paint = () => draw(column({}, field(), button("Other", { id: "other" })));
+  const cases = [
+    () => focus.dispatch({ type: "focus", focused: false }),
+    () => focus.dispatch(key("tab")),
+    () => focus.focus("other"),
+    () => { focus.invalidate(); focus.dispatch(release(4, 2)); },
+    () => draw(text("gone")),
+    () => draw(column({ disabled: true }, field())),
+    () => draw(stack({}, field(), box({}))),
+    () => draw(stack({}, field(), modal({ id: "prompt" }, field()))),
+    () => ui.draw(field(), { focus, width: 0 }),
+    () => draw(view(new LineEditor(), { id: "field" })),
+  ];
+  for (const cancel of cases) {
+    paint();
+    focus.dispatch(press(1, 0));
+    focus.dispatch(move(3, 0));
+    assert.equal(focus.capturedId, "field");
+    const before = cancelled;
+    cancel();
+    assert.equal(cancelled, before + 1);
+    assert.equal(focus.capturedId, undefined);
+    paint();
+    focus.dispatch(move(5, 0));
+    focus.dispatch(release(5, 0));
+    assert.equal(edit.selectedText, "bc");
+    assert.equal(edit.handle(move(5, 0)), false);
+  }
+});
+
+test("capture opt-out and consumed presses preserve custom pointer handling", async t => {
+  const { focus, draw } = await setup(t);
+  const controller = { draw() {}, handle() { return true; } };
+  for (const options of [{ capturePointer: false }, { onEvent: () => true }]) {
+    draw(view(controller, { id: "custom", ...options }));
+    focus.dispatch(press(0, 0));
+    assert.equal(focus.capturedId, undefined);
+  }
+  assert.throws(() => draw(view(controller, { id: "custom", capturePointer: 1 })), /boolean/);
 });

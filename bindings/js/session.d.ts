@@ -96,5 +96,7 @@ export declare class SessionView {
   /** Repeat moves by occurrence, including matches in the same entry. */
   find(query: string, direction?: 1 | -1, repeat?: boolean): boolean;
   handle(event: InputEvent): boolean;
+  /** Stop dragging without changing the selection. */
+  cancelPointer(): void;
   draw(ui: Pick<Tidal, "width" | "height" | "text" | "fill" | "measure">, bounds?: SessionBounds): void;
 }

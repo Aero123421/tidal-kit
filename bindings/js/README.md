@@ -176,6 +176,12 @@ For side-by-side review, use `tidal review --compare before.png after.png`. The 
 
 For a custom overlay, keep `begin`, `prepare` and `invalidate` synchronous. On exit, `runApp` waits up to 350 ms for an in-flight frame. If that finishes, it allows up to 350 ms for `overlay.close`. A stalled close revokes the writer and rejects the session after terminal restoration. Keep slow work, such as saving files, outside that callback.
 
+### Drag across controls
+
+Keep a single `Focus` and one editor instance between frames. Enable `mouse: true` and `focus: true`, call `ui.draw(view(editor, { id: "search", height: 1 }), { focus })` and forward events to `focus.dispatch(event)`. A `LineEditor` or `SessionView` that accepts a left press keeps receiving drag and release events outside its bounds. Wheels and hover still follow the pointer.
+
+For a custom focusable control, set `capturePointer: true` and handle absolute coordinates in `onEvent`. A view controller captures automatically when `handle` returns true for the press. Set `capturePointer: false` to opt out. `focus.capturedId` identifies the owner. Keep its ID and controller stable across draws. Blur, focus changes, removal, disabling, full occlusion and modal changes cancel capture. Clear transient drag state in `onPointerCancel()` or the controller's `cancelPointer()`. If you wrap an editor, forward that method too.
+
 ### Draw RGB images in a layout
 
 Pass the bounds of a `view` directly to `drawRGB`. This example stretches a 2 × 2 tile across the available area. Increasing the terminal size keeps the title on its own line. Press **Ctrl+C** to exit.

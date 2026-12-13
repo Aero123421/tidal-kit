@@ -43,6 +43,8 @@ export declare class LineEditor {
   redo(): boolean;
   /** True when consumed. Inspect lastError to distinguish a rejected edit. */
   handle(event: InputEvent): boolean;
+  /** Stop dragging without changing the selection. */
+  cancelPointer(): void;
   draw(ui: Pick<Tidal, "width" | "height" | "measure" | "fill" | "text">, view?: LineEditorView): void;
 }
 

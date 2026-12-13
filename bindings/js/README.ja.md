@@ -307,6 +307,10 @@ await runApp({
 });
 ```
 
+ドラッグには同じ `Focus` とコントローラーを使い続け、`mouse: true` と `focus: true` を指定します。`view(editor, { id: "search", height: 1 })` のように配置した `LineEditor` や `SessionView` は、左ボタンの押下を処理すると、領域外でもドラッグとボタンを離す操作を受け取ります。ホイールとホバーはポインターの下の部品に届きます。
+
+独自の部品では `capturePointer: true` で `onEvent` に絶対座標が届きます。ビューの `handle` が左ボタンの押下に true を返すと自動で有効になり、`capturePointer: false` で無効にできます。`focus.capturedId` で対象を確認できます。フォーカスの移動、部品の削除・無効化・完全な遮蔽、モーダルの切り替えで解除されます。`onPointerCancel()` またはコントローラーの `cancelPointer()` で一時状態を解除してください。エディターを包む場合はこのメソッドも転送します。
+
 stack は子を順に重ねて描画します。各子の x、y は stack 内の位置です。モーダルは既定で中央に寄せます。モーダルを最後に配置すると、手前のダイアログ内で Tab / Shift+Tab が循環し、Esc は onDismiss を呼びます。ダイアログが閉じた後は元の入力先を復元します。button のほか、focusable を true にしたノードも入力先になります。各入力先には同じ領域内で一意の id が必要です。disabled は選択対象から外れます。onEvent が true を返すと既定の処理を省きます。1 個の Focus は 1 回の draw に渡すツリーごとに管理します。
 
 ## 100 万行の仮想リスト

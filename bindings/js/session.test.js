@@ -664,3 +664,23 @@ test("pending and stale image references cannot expose pixels for an earlier cap
   assert.match(frame(ui, view), /Image changed/);
   assert.equal(view.imageCurrent, true);
 });
+
+test("tiny panes discard stale editor hit boxes and cancelled transcript drags", async t => {
+  const ui = await screen(t, 50, 15);
+  let submitted;
+  const session = new SessionView(undefined, { onSubmit: text => { submitted = text; } });
+  for (const text of ["one", "two", "three"]) session.transcript.push({ text });
+  session.draw(ui);
+  session.handle(mouse(5, 2));
+  session.draw(ui, { width: 1, height: 1 });
+  session.draw(ui);
+  assert.equal(session.handle(mouse(5, 8, "move")), false);
+  session.handle(char(":"));
+  session.handle(paste("abc"));
+  session.draw(ui);
+  session.draw(ui, { width: 2, height: 1 });
+  session.handle(mouse(9, 13));
+  session.handle(paste("X"));
+  session.handle(key("enter"));
+  assert.equal(submitted, "abcX");
+});

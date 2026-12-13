@@ -35,6 +35,11 @@ export interface Layout extends Style, Bounds {
   theme?: Theme;
   focusable?: boolean;
   disabled?: boolean;
+  /** Route left drag and release to this control. Defaults to automatic for
+   * view controllers whose handle() accepts the press. Set false to opt out. */
+  capturePointer?: boolean;
+  /** End a captured drag without committing it, e.g. on blur or removal. */
+  onPointerCancel?(): void;
   onActivate?(): void;
   /** Return true to consume an event before activation. */
   onEvent?(e: InputEvent): boolean | void;
@@ -74,6 +79,8 @@ export interface ViewBounds extends Readonly<Required<Bounds>> {
 export interface ViewController {
   draw(ui: Tidal, bounds: ViewBounds): void;
   handle?(event: InputEvent): boolean | void;
+  /** Drop drag state on losing capture without a matching release. */
+  cancelPointer?(): void;
 }
 export type Painter = ViewController | ((ui: Tidal, bounds: ViewBounds) => void);
 export type Item = (index: number, selected: boolean, width: number) => Tree;
@@ -105,6 +112,8 @@ export declare function virtualList(options: Virtual, item: Item): Tree;
 export declare class Focus {
   readonly id: string | undefined;
   readonly modalId: string | undefined;
+  /** The current owner of a left-button drag, if any. */
+  readonly capturedId: string | undefined;
   /** The current layout contains at least one custom view. */
   readonly hasViews: boolean;
   /** Suppress stale control input until the next draw. Does not schedule a frame. */
