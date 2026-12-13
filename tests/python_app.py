@@ -674,6 +674,44 @@ app.stop()
         self.expect("Waiting")
         self.finish(b"\033[O\033[200~q\x03")
 
+    @unittest.skipUnless(sys.platform == "linux", "requires Linux PTY output flow control")
+    def test_interrupt_during_app_open(self):
+        import termios
+        import time
+
+        for opt_in in ("0", "1"):
+            # Block the first VT write inside the native open call. ICANON
+            # turning off tells us exactly when the terminal belongs to App.
+            termios.tcflow(self.slave, termios.TCOOFF)
+            try:
+                self.start_python("-c", """
+import signal, sys, termios
+from tidal import App
+signal.signal(signal.SIGINT, signal.default_int_handler)
+before = termios.tcgetattr(0)
+try:
+    with App(mouse=True, handle_signals=sys.argv[1] == "1"):
+        raise AssertionError("SIGINT missed startup")
+except KeyboardInterrupt:
+    pass
+assert termios.tcgetattr(0) == before, "terminal left raw after interrupted open"
+with App():
+    pass
+print("Reopened")
+""", opt_in)
+                deadline = time.monotonic() + TIMEOUT
+                while termios.tcgetattr(self.slave)[3] & termios.ICANON:
+                    if self.proc.poll() is not None or time.monotonic() >= deadline:
+                        self.fail("Child did not enter raw mode")
+                    time.sleep(.005)
+                self.proc.send_signal(signal.SIGINT)
+            finally:
+                termios.tcflow(self.slave, termios.TCOON)
+            self.expect("Reopened")
+            self.assertEqual(self.proc.wait(timeout=TIMEOUT), 0)
+            self.assertEqual(termios.tcgetattr(self.slave), self.before)
+            self.assertEqual(self.output.count(b"\033[?1049h"), self.output.count(b"\033[?1049l"))
+
     def test_idle_process_signal(self):
         self.start_python("-c", """
 from tidal import App
@@ -686,6 +724,8 @@ except KeyboardInterrupt:
     pass
 else:
     raise AssertionError("missing KeyboardInterrupt")
+with App():  # An interrupted poll must release the native session too.
+    pass
 """)
         self.expect("Idle")
         self.proc.send_signal(signal.SIGINT)
