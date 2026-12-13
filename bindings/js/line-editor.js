@@ -91,7 +91,7 @@ function layout(ui, s, parts, cursor, left, width, focus) {
     at = end;
   }
   if (focus && at === cursor && col < width) cells.push({ at, end: at, col, count: 1 });
-  return { start, end: at, cells };
+  return { start, end: at, clipped: at < s.length && col < width, cells };
 }
 
 export class LineEditor {
@@ -107,7 +107,7 @@ export class LineEditor {
   #layout;
   #left = 0;
   #bounds;
-  #drag = false;
+  #drag;
   #error = null;
   #rejected = false;
 
@@ -135,6 +135,7 @@ export class LineEditor {
       limit(i, "selection", this.#s.length);
       if (snap(this.#s, this.#parts, i) !== i) throw new RangeError("Expected grapheme boundary");
     }
+    this.cancelPointer();
     this.#anchor = anchor;
     this.#cursor = cursor;
     this.#error = null;
@@ -153,7 +154,7 @@ export class LineEditor {
     this.#anchor = cursor === anchor ? this.#cursor : anchor;
     this.#layout = this.#bounds = undefined;
     this.#left = 0;
-    this.#drag = false;
+    this.cancelPointer();
     this.#error = null;
     this.#rejected = false;
   }
@@ -181,10 +182,9 @@ export class LineEditor {
     const s = this.#s.slice(0, from) + text + this.#s.slice(to);
     if (s.length > this.#max || bytes(s) > this.#max) return this.#reject("too_long");
     const caret = from + text.length;
-    if (s === this.#s) {
-      // Replacing a selection with itself is a real edit. Backspace at
-      // the beginning and Delete at the end are not.
-      if (from !== to) this.#rejected = false;
+    // Replacing a selection with itself commits an edit and ends redo.
+    // Backspace at the beginning and Delete at the end do neither.
+    if (from === to && !text.length) {
       this.select(caret);
       return true;
     }
@@ -197,35 +197,46 @@ export class LineEditor {
     return this.#replace(Math.min(this.#cursor, this.#anchor), Math.max(this.#cursor, this.#anchor), text);
   }
   #step(right, byWord) {
-    if (byWord) return snap(this.#s, this.#parts, word(this.#s, this.#cursor, right));
-    return right ? next(this.#s, this.#parts, this.#cursor) : prev(this.#parts, this.#cursor);
+    if (!byWord) return right ? next(this.#s, this.#parts, this.#cursor) : prev(this.#parts, this.#cursor);
+    const i = word(this.#s, this.#cursor, right);
+    // A word boundary can be inside a grapheme. Always snap outward so
+    // Ctrl+Left and Ctrl+Backspace cannot get stuck on the same cluster.
+    if (!right && this.#parts && i < this.#s.length) return this.#parts.containing(i).index;
+    return snap(this.#s, this.#parts, i);
   }
   #erase(right, byWord) {
     if (this.#cursor !== this.#anchor) return this.insert("");
     const target = this.#step(right, byWord);
     this.#replace(Math.min(this.#cursor, target), Math.max(this.#cursor, target), "");
   }
-  cancelPointer() { this.#drag = false; }
+  cancelPointer() { this.#drag = undefined; }
   #mouse(e) {
     const box = this.#bounds;
-    if (e.kind === "release" && (e.button === "left" || e.button === "none")) {
-      const active = this.#drag;
-      this.cancelPointer();
-      return active;
-    }
-    if (!box || (e.kind !== "press" && e.kind !== "move") || e.button !== "left") return false;
+    const release = e.kind === "release";
+    if (!box || (e.button !== "left" && !(release && e.button === "none"))) return false;
     const col = e.x - box.x;
     if (e.kind === "press") {
-      this.#drag = e.y === box.y && col >= 0 && col < box.width;
-      if (!this.#drag) return false;
-    } else if (!this.#drag) return false;
+      this.cancelPointer();
+      if (e.y !== box.y || col < 0 || col >= box.width) return false;
+    } else {
+      const drag = this.#drag;
+      if (!drag || (!release && e.kind !== "move")) return false;
+      if (release || e.cancelled) this.cancelPointer();
+      // A redraw may scroll the caret into view, changing the glyph
+      // under a stationary pointer. Only remap an actual movement.
+      const inside = col >= 0 && col < box.width && e.y === box.y;
+      if (e.cancelled || (drag.x === e.x && drag.y === e.y && (inside || release))) return true;
+    }
     const row = this.#layout;
     let i = row.end;
     if (e.y < box.y) i = 0;
     else if (e.y > box.y) i = this.#s.length;
     else if (col < 0) i = prev(this.#parts, row.start);
-    else if (col >= box.width) i = next(this.#s, this.#parts, row.end);
-    else {
+    else if (col >= box.width) {
+      // An exact fit already ends at the right edge. Only step past
+      // row.end when the next glyph is clipped by that edge.
+      if (row.clipped && this.#s) i = next(this.#s, this.#parts, row.end);
+    } else {
       for (const cell of row.cells) {
         if (col >= cell.col + cell.count) continue;
         i = 2 * (col - cell.col) < cell.count ? cell.at : cell.end;
@@ -234,13 +245,14 @@ export class LineEditor {
     }
     if (!this.#s) i = 0;
     this.select(e.kind === "press" && !e.shift ? i : this.#anchor, i);
+    if (!release) this.#drag = { x: e.x, y: e.y };
     return true;
   }
 
   handle(event) {
     if (event.type === "mouse") return this.#mouse(event);
-    if (event.type === "focus") { this.#drag = false; return false; }
-    this.#drag = false;
+    this.cancelPointer();
+    if (event.type === "focus") return false;
     this.#error = null;
     if (event.type === "paste") {
       if (event.truncated) this.#reject("truncated");
@@ -289,12 +301,15 @@ export class LineEditor {
     if (width <= 0 || y >= ui.height) {
       ui._editorCursor?.(this.#cursorToken);
       this.#bounds = undefined;
-      this.#drag = false;
+      this.cancelPointer();
       return;
     }
     const empty = !this.#s;
     const s = empty ? checked(placeholder, MAX_LINE) : this.#s;
     let row = this.#layout;
+    const box = this.#bounds;
+    if (box && (box.x !== x || box.y !== y || box.width !== width || (row.focus && !focused)))
+      this.cancelPointer();
     if (!row || row.owner.deref() !== ui || row.width !== width || row.focus !== focused ||
         row.s !== s || row.cursor !== this.#cursor) {
       const left = row?.width === width ? this.#left : 0;
@@ -312,9 +327,13 @@ export class LineEditor {
     const normal = { fg: empty ? hint : fg, bg };
     const selected = { fg: selectionFg ?? (themed ? accent : 0x0b0e18),
       bg: selectionBg ?? (themed ? theme.surface ?? bg : 0xa8cce6), attrs: Attr.underline };
+    // A selected caret needs reverse video even with custom colors, or
+    // it disappears into the underlined selection in monochrome.
     const caret = cursorFg === undefined && cursorBg === undefined
       ? { fg: accent, bg, attrs: Attr.reverse }
-      : { fg: cursorFg ?? bg, bg: cursorBg ?? fg, attrs: Attr.underline };
+      : lo !== hi
+        ? { fg: cursorBg ?? fg, bg: cursorFg ?? bg, attrs: Attr.reverse | Attr.underline }
+        : { fg: cursorFg ?? bg, bg: cursorBg ?? fg, attrs: Attr.underline };
     // Batch adjacent graphemes with the same style. Only visible text is sent.
     const { cells } = row;
     let caretX;

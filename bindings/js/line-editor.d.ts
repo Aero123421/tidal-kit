@@ -46,7 +46,10 @@ export declare class LineEditor {
   clearHistory(): void;
   undo(): boolean;
   redo(): boolean;
-  /** True when consumed. Inspect lastError to distinguish a rejected edit. */
+  /** True when consumed. Inspect lastError to distinguish a rejected edit.
+   * Shift extends the selection from its anchor. A left drag uses the last
+   * drawn row, including a final movement on a non-cancelled release.
+   * Moving, resizing or blurring the field ends the drag. */
   handle(event: InputEvent): boolean;
   /** Stop dragging without changing the selection. */
   cancelPointer(): void;

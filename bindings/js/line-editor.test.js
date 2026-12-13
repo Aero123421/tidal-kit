@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { LineEditor, copyText, osc52 } from "tidal-kit/line-editor";
-import { Tidal } from "./index.js";
+import { Attr, Focus, Tidal, view } from "./index.js";
 
 const key = (code, opts = {}) => ({ type: "key", code, text: "", ...opts });
 const ctrl = (text, shift = false) => key("char", { text, ctrl: true, shift });
@@ -113,6 +113,24 @@ test("event ownership, word editing, extension and selection collapse", () => {
   assert.equal(ed.cursor, 4);
 });
 
+test("word movement snaps outward and replacing the selection commits a new history branch", () => {
+  // A prepended sign belongs to the grapheme, even if the word starts later.
+  const unit = "\u0600海";
+  const ed = new LineEditor({ value: unit });
+  ed.handle(key("left", { ctrl: true, shift: true }));
+  assert.equal(ed.selectedText, unit);
+  ed.insert("other");
+  assert.ok(ed.undo());
+  assert.equal(ed.selectedText, unit);
+  ed.handle(paste(unit));
+  assert.equal(ed.redo(), false);
+  assert.ok(ed.undo());
+  assert.deepEqual([ed.anchor, ed.cursor], [unit.length, 0]);
+  ed.handle(ctrl("z", true));
+  ed.handle(ctrl("w"));
+  assert.equal(ed.value, "");
+});
+
 function screen(t) {
   const ui = { width: 14, height: 3 };
   const host = Tidal.create(ui.width, ui.height);
@@ -190,6 +208,79 @@ test("pointer selection uses the last drawn row and aligns clicks to wide glyphs
   ed.draw(ui, { x: 2, y: 1, width: 4, placeholder: "検索" });
   assert.ok(ed.handle(click(4)));
   assert.equal(ed.cursor, 0);
+});
+
+test("edge drags keep scrolling on repeated moves but never on release", async t => {
+  const ui = await screen(t);
+  const ed = new LineEditor({ value: "海abcdefghi" });
+  ed.select(0);
+  const draw = () => ed.draw(ui, { x: 2, y: 1, width: 1 });
+  draw();
+  assert.ok(ed.handle(click(2)));
+  for (const expected of ["海", "海a", "海ab"]) {
+    assert.ok(ed.handle(click(3, 1, "move")));
+    assert.equal(ed.selectedText, expected);
+    draw();
+  }
+  assert.ok(ed.handle(click(3, 1, "release")));
+  assert.equal(ed.selectedText, "海ab");
+});
+
+test("scrolling a clipped wide glyph into view cannot move a stationary selection", async t => {
+  const ui = await Tidal.create(4, 1);
+  t.after(() => ui.destroy());
+  const ed = new LineEditor({ value: "abc海" }), focus = new Focus();
+  const draw = () => ui.draw(view(ed, { id: "search" }), { focus });
+  ed.select(0);
+  draw();
+  assert.equal(ui.snapshot(), "abc ");
+  focus.dispatch(click(3, 0));
+  draw();
+  assert.equal(ui.snapshot(), "bc海");
+  focus.dispatch(click(3, 0, "move"));
+  focus.dispatch(click(3, 0, "release"));
+  assert.deepEqual([ed.anchor, ed.cursor], [3, 3]);
+  // A second click at the same cell now targets the right half of 海.
+  focus.dispatch({ ...click(3, 0), shift: true });
+  draw();
+  focus.dispatch(click(3, 0, "release"));
+  assert.equal(ed.selectedText, "海");
+});
+
+test("a release can finish a drag across focus gain, but never after blur or reflow", async t => {
+  const ui = await screen(t);
+  const ed = new LineEditor({ value: "a海🐟b" });
+  const box = { x: 2, y: 1, width: 8 };
+  ed.draw(ui, { ...box, focused: false });
+  ed.handle(click(3));
+  ed.draw(ui, box);
+  assert.ok(ed.handle({ ...click(6, 1, "release"), button: "none" }));
+  assert.equal(ed.selectedText, "海🐟");
+  for (const change of [{ focused: false }, { width: 4 }, { x: 1 }, { y: 0 }]) {
+    ed.draw(ui, box);
+    ed.handle(click(3));
+    ed.draw(ui, { ...box, ...change });
+    assert.equal(ed.handle(click(6, 1, "move")), false);
+    assert.equal(ed.handle(click(6, 1, "release")), false);
+    assert.deepEqual([ed.anchor, ed.cursor], [1, 1]);
+  }
+});
+
+test("a custom caret within selected text stays distinct in monochrome", async t => {
+  const ui = await Tidal.create(5, 1);
+  t.after(() => ui.destroy());
+  const ed = new LineEditor({ value: "海ab" });
+  ed.select(3, 0);
+  const cursorFg = 0x112233, cursorBg = 0xaabbcc;
+  ui.setMode("mono");
+  ed.draw(ui, { cursorFg, cursorBg });
+  const cell = ui.cellAt(0, 0);
+  assert.equal(cell.attrs, Attr.reverse | Attr.underline);
+  assert.equal(ui.cellAt(2, 0).attrs, Attr.underline);
+  assert.deepEqual([cell.bg, cell.fg], [cursorFg, cursorBg]);
+  ed.select(0, 3);
+  ed.draw(ui, { cursorFg, cursorBg });
+  assert.equal(ui.cellAt(4, 0).attrs, Attr.reverse | Attr.underline);
 });
 
 test("clipboard requires an explicit destination, bounded UTF-8 and no raw commands", async () => {
