@@ -27,6 +27,8 @@ mod grid;
 mod input;
 mod palette;
 #[cfg(feature = "pixels")]
+mod paths;
+#[cfg(feature = "pixels")]
 mod pixel_ffi;
 #[cfg(feature = "pixels")]
 mod pixels;
@@ -54,6 +56,8 @@ pub use grid::{
 };
 pub use input::{Button, Event, Key, Modifiers, MouseKind, MousePixels, Parser};
 pub use palette::{Command, CommandPalette, CommandResult};
+#[cfg(feature = "pixels")]
+pub use paths::{FillRule, PathCommand, Transform, VectorPath};
 #[cfg(feature = "pixels")]
 pub use pixels::{PixelCanvas, PixelError, PixelFont, PixelRect, PixelSurface, PngOptions};
 pub use split::{Axis, NarrowPane, Split, SplitLayout, SplitOptions};

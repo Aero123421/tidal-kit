@@ -1,11 +1,48 @@
 //! Private native declarations for include/tidal_pixels.h (ABI 1).
 //! Rust passes slices directly and uses the detailed PNG status entry point.
+use crate::{PathCommand, Transform};
 use std::ffi::c_void;
 
 type Context = *mut c_void;
 
 extern "C" {
     pub fn tidal_pixels_version() -> u32;
+    pub fn tidal_pixels_path_create(
+        commands: *const PathCommand,
+        count: u32,
+        tolerance: f32,
+    ) -> Context;
+    pub fn tidal_pixels_path_destroy(path: Context);
+    pub fn tidal_pixels_path_contains(
+        path: *const c_void,
+        transform: *const Transform,
+        rule: u32,
+        x: f32,
+        y: f32,
+    ) -> i32;
+    pub fn tidal_pixels_path_contains_stroke(
+        path: *const c_void,
+        transform: *const Transform,
+        width: f32,
+        x: f32,
+        y: f32,
+    ) -> i32;
+    pub fn tidal_pixels_fill_path(
+        ctx: Context,
+        path: *const c_void,
+        transform: *const Transform,
+        rule: u32,
+        rgb: u32,
+        alpha: u32,
+    ) -> u32;
+    pub fn tidal_pixels_stroke_path(
+        ctx: Context,
+        path: *const c_void,
+        transform: *const Transform,
+        width: f32,
+        rgb: u32,
+        alpha: u32,
+    ) -> u32;
     pub fn tidal_pixels_create(w: u32, h: u32) -> Context;
     pub fn tidal_pixels_resize(ctx: Context, w: u32, h: u32) -> u32;
     pub fn tidal_pixels_load_png_status(

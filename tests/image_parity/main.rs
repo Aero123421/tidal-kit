@@ -1,9 +1,46 @@
 use std::io::{self, Write};
 use tidal_kit::{
-    ImageFit::*, ImageMode::*, ImageOptions, Mode, PixelRect, PixelSurface, Rect, Tidal,
+    FillRule::{EvenOdd, NonZero},
+    ImageFit::*,
+    ImageMode::*,
+    ImageOptions, Mode, PathCommand as P, PixelRect, PixelSurface, Rect, Tidal, Transform,
+    VectorPath,
 };
 
+fn path_scene(out: &mut impl Write) -> Result<(), Box<dyn std::error::Error>> {
+    let commands = [
+        P::move_to(3., 3.),
+        P::line_to(17., 3.),
+        P::quadratic_to(23., 4., 19., 13.),
+        P::cubic_to(17., 18., 2., 19., 3., 3.),
+        P::close(),
+        P::move_to(7., 7.),
+        P::line_to(11., 7.),
+        P::line_to(11., 10.),
+        P::line_to(7., 10.),
+        P::close(),
+    ];
+    let path = VectorPath::with_tolerance(&commands, 0.125)?;
+    let t = Transform::IDENTITY.scale(1.5, 1.25).translate(4., 2.);
+    let mut image = PixelSurface::new(48, 32)?;
+    let mut p = image.canvas();
+    p.clear(0x172330)?;
+    p.fill_path(&path, t, EvenOdd, 0x64ced3, 178)?;
+    p.stroke_path(&path, t, 1.75, 0xffdf97, 211)?;
+    out.write_all(&[
+        image.width() as u8,
+        image.height() as u8,
+        path.contains(17., 12., t, EvenOdd)? as u8,
+        path.contains(17., 12., t, NonZero)? as u8,
+        path.contains_stroke(9., 6., t, 1.75)? as u8,
+    ])?;
+    out.write_all(image.rgb())?;
+    Ok(())
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut out = io::stdout().lock();
+    path_scene(&mut out)?;
     let mut image = PixelSurface::new(13, 7)?;
     let mut p = image.canvas();
     p.gradient(PixelRect::new(0., 0., 13., 7.), 0x123456, 0x341142, 255)?;
@@ -13,7 +50,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     })?;
     p.circle(10., 4., 2., 0x759bff, 180)?;
     p.pixel(12, 0, 0xff0099, 255)?;
-    let mut out = io::stdout().lock();
     out.write_all(image.rgb())?;
 
     let area = Rect::new(2, 1, 12, 7);

@@ -4,7 +4,7 @@ Draw a terminal grid, capture plain text for tests, or send ANSI updates through
 
 ## Install offline
 
-Use 64-bit Python 3.9 or later with `ctypes`. The full SDK ZIP includes wheels for Linux x86-64 and arm64, macOS 13+ on Apple silicon, and Windows x64. Each wheel bundles both native libraries. The pixel library loads on the first `PixelSurface` construction. You can use it without Zig.
+Use 64-bit Python 3.9 or later with `ctypes`. The full SDK ZIP includes wheels for Linux x86-64 and arm64, macOS 13+ on Apple silicon, and Windows x64. Each wheel bundles both native libraries. The pixel library loads when you first create a `PixelSurface` or `VectorPath`. You can use it without Zig.
 
 From the extracted SDK root, run the following on Linux or macOS.
 
@@ -498,6 +498,37 @@ If you already have packed RGB24 data, use `ui.draw_rgb(data, src_width, src_hei
 - `rgb()` returns owned bytes. Reuse a contiguous `bytearray(3 * width * height)` with `copy_rgb(output)` or replace all pixels with `write_rgb(data)`. Scale another surface with `composite(source, x, y, width, height)`, or use `composite_rgb(data, src_width, src_height, x, y, width, height)`.
 - `load_png(data, max_width=1280, max_height=960, background=0xFFFFFF)` fits a static 8-bit non-interlaced PNG without enlargement, flattens alpha and updates `width` and `height`. Limit input to 16 MiB and 16,777,216 pixels. Axes are at most 8,192, or up to 32,768 high with `allow_tall=True`. The output bounds must fit the surface limits. Decode failures preserve the image. Catch `PngError` and check its `status` against `PngStatus`.
 - For a known Kitty Graphics terminal, `kitty(image_id, cols, rows)` and `remove_kitty(image_id)` return independent command bytes. Use a unique nonzero 32-bit ID you own. The library sends nothing and never probes the terminal.
+
+### Draw and hit-test reusable paths
+
+Compile the marker once. Each placement uses the same contours and its own transform. Test the pin, its hole and its tip in image pixels.
+
+```python
+from tidal import PathCommand as P, PixelSurface, Transform, VectorPath
+
+pin = [
+    P.move(0, 12), P.cubic(-2, 9, -6, 5, -6, 0),
+    P.quadratic(-6, -6, 0, -6), P.quadratic(6, -6, 6, 0),
+    P.cubic(6, 5, 2, 9, 0, 12), P.close(),
+    P.move(2, 0), P.quadratic(2, 2, 0, 2), P.quadratic(-2, 2, -2, 0),
+    P.quadratic(-2, -2, 0, -2), P.quadratic(2, -2, 2, 0), P.close(),
+]
+with VectorPath(pin) as path, PixelSurface(72, 36) as image:
+    image.clear(0x172330)
+    for x in (18, 54):
+        t = Transform().scale(1.25).translate(x, 15)
+        image.fill_path(path, 0x64CED3, transform=t, alpha=210)
+        image.stroke_path(path, 0xFFDF97, transform=t, width=2)
+        assert path.contains(x, 22, transform=t)
+        assert not path.contains(x, 15, transform=t)
+        assert path.contains_stroke(x, 30, transform=t, width=2)
+    rgb = image.rgb()
+```
+
+- Start each contour with `move`. Add `line`, `quadratic` or `cubic` segments with control points first and the endpoint last. Fills close open contours. Strokes have round caps and joins and only return to the start on `P.close()`. The default `FillRule.EVEN_ODD` makes the inner contour a hole. Use `rule=FillRule.NON_ZERO` for winding-based fills and matching `contains` tests.
+- `Transform()` starts at identity. Chain `scale`, `rotate(radians)`, `translate` or `then(other)` in the order to apply them. Stroke width stays in device pixels (0 < width ≤ 16,384). Hit tests ignore the surface clip, antialiasing and opacity.
+- `VectorPath(commands, tolerance=0.2)` accepts 1–1,024 commands and up to 1,024 flattened vertices. Reduce tolerance (0.001–4,096 path units) for detail at large scales. Coordinates, transformed points and matrix coefficients must be finite with magnitude ≤ 1,048,576.
+- Use the same pixel library and creating thread for paths and surfaces. A path owns its points and survives surface resize or closure. Use `with` or `path.close()` to release it. Older pixel libraries without path support raise `NotImplementedError` on path construction.
 
 ## Build from a source checkout
 

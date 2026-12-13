@@ -18,7 +18,36 @@ func emit(data []byte, err error) {
 	check(err)
 }
 
+func pathScene() {
+	path, err := t.NewVectorPath([]t.PathCommand{
+		t.MoveTo(3, 3), t.LineTo(17, 3), t.QuadraticTo(23, 4, 19, 13),
+		t.CubicTo(17, 18, 2, 19, 3, 3), t.ClosePath(),
+		t.MoveTo(7, 7), t.LineTo(11, 7), t.LineTo(11, 10), t.LineTo(7, 10), t.ClosePath(),
+	}, 0.125)
+	check(err)
+	defer path.Close()
+	m := t.Transform{}.Scale(1.5, 1.25).Translate(4, 2)
+	p, err := t.NewPixelSurface(48, 32)
+	check(err)
+	defer p.Close()
+	check(p.Clear(0x172330))
+	check(p.FillPath(path, m, t.EvenOdd, 0x64ced3, 178))
+	check(p.StrokePath(path, m, 1.75, 0xffdf97, 211))
+	hit := func(inside bool, err error) byte {
+		check(err)
+		if inside {
+			return 1
+		}
+		return 0
+	}
+	w, h := p.Size()
+	emit([]byte{byte(w), byte(h), hit(path.Contains(m, t.EvenOdd, 17, 12)),
+		hit(path.Contains(m, t.NonZero, 17, 12)), hit(path.ContainsStroke(m, 1.75, 9, 6))}, nil)
+	emit(p.RGB())
+}
+
 func main() {
+	pathScene()
 	p, err := t.NewPixelSurface(13, 7)
 	check(err)
 	defer p.Close()

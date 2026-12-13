@@ -16,6 +16,16 @@ sys.dont_write_bytecode = True
 spec.loader.exec_module(doctor)
 
 
+HEADERS = {
+    "tidal.h": b"int tidal_cell_at(void);\nint tidal_place_popup(void);\n"
+               b"/* Ask for tidal_unused() after reading the header. */",
+    "tidal_pixels.h": b"int tidal_pixels_path_contains(void);\n"
+                      b"int tidal_pixels_path_contains_stroke(void);\n",
+}
+SYMBOLS = (b"tidal_cell_at\0tidal_place_popup\0",
+           b"tidal_pixels_path_contains\0tidal_pixels_path_contains_stroke\0")
+
+
 class Doctor(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory(prefix="tidal doctor ")
@@ -60,14 +70,27 @@ class Doctor(unittest.TestCase):
         path.write_bytes(data)
 
     def sdk(self, prefix="dist/linux-x64"):
-        self.write(prefix + "/include/tidal.h", b"fixture")
-        self.write(prefix + "/include/tidal_pixels.h", b"fixture")
-        self.write(prefix + "/lib/" + doctor.PIXEL_LIB,
-                   b"!<arch>\ntidal_pixels_create tidal_pixels_load_png_status\x7fELF\x02\x01" +
-                   bytes(10) + b"\x01\x00\x3e\x00")
-        self.write(prefix + "/lib/" + doctor.LIB,
-                   b"!<arch>\ntidal_app_mouse_pixels tidal_cell_at tidal_ansi_line tidal_split_layout tidal_field_insert tidal_filter tidal_grid_paint tidal_color_scale tidal_wrapped_text"
-                   b"\x7fELF\x02\x01" + bytes(10) + b"\x01\x00\x3e\x00")
+        for name, data in HEADERS.items():
+            self.write("include/" + name, data)
+            self.write(prefix + "/include/" + name, data)
+        for name, data in zip((doctor.LIB, doctor.PIXEL_LIB), SYMBOLS):
+            self.write(prefix + "/lib/" + name, b"!<arch>\n" + data +
+                       b"\x7fELF\x02\x01" + bytes(10) + b"\x01\x00\x3e\x00")
+
+    def test_symbol_prefix_is_not_a_definition(self):
+        self.sdk()
+        path = self.root / "dist/linux-x64/lib" / doctor.PIXEL_LIB
+        path.write_bytes(path.read_bytes().replace(b"tidal_pixels_path_contains\0", b""))
+        self.blocked("rust", "Expected a Tidal")
+        self.blocked("go", "Expected a Tidal")
+
+    def test_macos_symbols_have_leading_underscores(self):
+        self.sdk("dist/macos-arm64")
+        prefix = self.root / "dist/macos-arm64"
+        for name, data in zip((doctor.LIB, doctor.PIXEL_LIB), SYMBOLS):
+            (prefix / "lib" / name).write_bytes(b"!<arch>\n" + data.replace(b"tidal", b"_tidal") +
+                                              b"\xcf\xfa\xed\xfe\x0c\0\0\1")
+        self.assertEqual(len(doctor.native_files(prefix, "macos-arm64")), 4)
 
     def test_matching_headers_with_a_stale_static_library(self):
         self.sdk()
@@ -135,9 +158,10 @@ class Doctor(unittest.TestCase):
                            ("go", "dist/linux-x64/include/tidal.h"), ("go", "dist/linux-x64/include/tidal_pixels.h"),
                            ("rust", "bindings/rust/examples/pixels.rs"), ("rust", "src/fonts/LICENSE-Inter.txt")):
             with self.subTest(name=name):
+                original = (self.root / name).read_bytes()
                 (self.root / name).unlink()
                 self.blocked(lang, f"Missing {name}. Restore")
-                self.write(name, b"fixture")
+                self.write(name, original)
                 self.assertEqual(doctor.check(lang)["status"], "ready")
 
     def test_hosts(self):
@@ -155,8 +179,7 @@ class Doctor(unittest.TestCase):
         self.go.update(GOOS="windows")
         libs = doctor.archive_names("windows-x64")
         self.assertEqual(libs, ("tidal_static.lib", "tidal_pixels_static.lib"))
-        for name, symbol in zip(libs, (b"tidal_app_mouse_pixels tidal_cell_at tidal_ansi_line tidal_split_layout tidal_field_insert tidal_filter tidal_grid_paint tidal_color_scale tidal_wrapped_text",
-                                      b"tidal_pixels_create tidal_pixels_load_png_status")):
+        for name, symbol in zip(libs, SYMBOLS):
             obj = b"!<arch>\n" + symbol + b"\x64\x86" + bytes(18) + b".text\0"
             self.write(prefix + "/lib/" + name, obj)
         with patch.object(sys, "platform", "win32"), patch.object(doctor.platform, "machine", return_value="AMD64"):

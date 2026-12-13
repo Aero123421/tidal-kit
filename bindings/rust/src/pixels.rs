@@ -11,6 +11,7 @@ pub enum PixelError {
     InvalidData,
     Clip,
     Draw,
+    Path,
     Text,
     Kitty,
     PngInvalidOptions,
@@ -31,6 +32,9 @@ impl fmt::Display for PixelError {
             Self::InvalidData => "byte count does not match pixel dimensions",
             Self::Clip => "invalid clip or more than 32 active clips",
             Self::Draw => "pixel drawing failed (check geometry, RGB colors and available memory)",
+            Self::Path => {
+                "path creation or hit test failed (check geometry, complexity and available memory)"
+            }
             Self::Text => "invalid pixel text, font, position or color (maximum 4096 UTF-8 bytes)",
             Self::Kitty => {
                 "Kitty encoding failed (check nonzero ID, placement and available memory)"
@@ -134,7 +138,7 @@ impl PixelFont {
     }
 }
 
-fn check_abi() -> Result<()> {
+pub(crate) fn check_abi() -> Result<()> {
     // SAFETY: a parameterless query.
     if unsafe { ffi::tidal_pixels_version() } == 1 {
         Ok(())
@@ -372,7 +376,7 @@ pub struct PixelCanvas<'a> {
     image: &'a mut PixelSurface,
 }
 
-fn drawn(status: u32) -> Result<()> {
+pub(crate) fn drawn(status: u32) -> Result<()> {
     if status == 1 {
         Ok(())
     } else {
@@ -381,7 +385,7 @@ fn drawn(status: u32) -> Result<()> {
 }
 
 impl PixelCanvas<'_> {
-    fn ctx(&mut self) -> *mut c_void {
+    pub(crate) fn ctx(&mut self) -> *mut c_void {
         self.image.ctx.as_ptr()
     }
 

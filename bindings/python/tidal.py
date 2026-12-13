@@ -27,6 +27,7 @@ __all__ = ["Tidal", "Cell", "Attr", "Mode", "Batch", "Decoder",
            "color_scale", "contrast_ratio", "ink", "wrapped_height",
            "KeyEvent", "MouseEvent", "MousePixel", "FocusEvent", "PasteEvent",
            "PixelSurface", "PngError", "PngStatus", "App", "Action",
+           "VectorPath", "PathCommand", "Transform", "FillRule",
            "Field", "FieldResult", "FieldState", "FilterIndex", "find",
            "TextArea", "TextAreaState", "Edit", "Picker", "Choice", "Command",
            "CommandPalette", "VirtualList", "Theme", "TestScreen", "Focus", "Region", "Route",
@@ -836,7 +837,7 @@ class Decoder:
 
 @lru_cache(maxsize=4)
 def _load_pixels(path):
-    """Load the independent pixel ABI only when a surface is constructed."""
+    """Load the independent pixel ABI only for a pixel surface or vector path."""
     lib = C.CDLL(str(path))
     u, i, p, b, f = C.c_uint32, C.c_int32, C.c_void_p, C.c_char_p, C.c_float
 
@@ -937,6 +938,157 @@ def _bitmap(data, width, height, channels, *, limit=8 * _MAX):
             raise ValueError(f"Expected exactly {size} bytes")
         # The native call releases the GIL. Snapshot mutable inputs first.
         return data if type(data) is bytes else view.tobytes()
+
+
+@lru_cache(maxsize=4)
+def _path_api(lib):
+    u, p, f = C.c_uint32, C.c_void_p, C.c_float
+
+    def bind(name, result, *args):
+        fn = getattr(lib, "tidal_pixels_" + name)
+        fn.argtypes, fn.restype = args, result
+
+    try:
+        bind("path_create", p, p, u, f)
+        bind("path_destroy", None, p)
+        bind("fill_path", u, p, p, p, u, u, u)
+        bind("stroke_path", u, p, p, p, f, u, u)
+        bind("path_contains", C.c_int32, p, p, u, f, f)
+        bind("path_contains_stroke", C.c_int32, p, p, f, f, f)
+    except AttributeError as err:
+        raise NotImplementedError("Rebuild Tidal Pixels for vector paths") from err
+    return lib
+
+
+class FillRule(IntEnum):
+    EVEN_ODD = 0
+    NON_ZERO = 1
+
+
+class PathCommand(NamedTuple):
+    """One path operation. Curve controls precede the endpoint."""
+    kind: str
+    points: tuple[float, ...]
+
+    @staticmethod
+    def move(x, y):
+        return PathCommand("move", (x, y))
+
+    @staticmethod
+    def line(x, y):
+        return PathCommand("line", (x, y))
+
+    @staticmethod
+    def quadratic(cx, cy, x, y):
+        return PathCommand("quadratic", (cx, cy, x, y))
+
+    @staticmethod
+    def cubic(cx1, cy1, cx2, cy2, x, y):
+        return PathCommand("cubic", (cx1, cy1, cx2, cy2, x, y))
+
+    @staticmethod
+    def close():
+        return PathCommand("close", ())
+
+
+@dataclass(frozen=True)
+class Transform:
+    """Immutable affine map (a*x + c*y + tx, b*x + d*y + ty). Chain in operation order."""
+    a: float = 1
+    b: float = 0
+    c: float = 0
+    d: float = 1
+    tx: float = 0
+    ty: float = 0
+
+    def __post_init__(self):
+        for n in (self.a, self.b, self.c, self.d, self.tx, self.ty):
+            _number(n)
+
+    def then(self, other: "Transform") -> "Transform":
+        """Apply this transform first, followed by other."""
+        if not isinstance(other, Transform):
+            raise TypeError("Expected a Transform")
+        return Transform(other.a * self.a + other.c * self.b,
+                         other.b * self.a + other.d * self.b,
+                         other.a * self.c + other.c * self.d,
+                         other.b * self.c + other.d * self.d,
+                         other.a * self.tx + other.c * self.ty + other.tx,
+                         other.b * self.tx + other.d * self.ty + other.ty)
+
+    def translate(self, x: float, y: float) -> "Transform":
+        return self.then(Transform(tx=x, ty=y))
+
+    def scale(self, x: float, y: Optional[float] = None) -> "Transform":
+        return self.then(Transform(a=x, d=x if y is None else y))
+
+    def rotate(self, radians: float) -> "Transform":
+        angle = _number(radians)
+        c, s = math.cos(angle), math.sin(angle)
+        return self.then(Transform(c, s, -s, c))
+
+
+def _matrix(t):
+    if t is None:
+        return None
+    if not isinstance(t, Transform):
+        raise TypeError("Expected a Transform or None")
+    return (C.c_float * 6)(t.a, t.b, t.c, t.d, t.tx, t.ty)
+
+
+def _fill_rule(rule):
+    if not isinstance(rule, FillRule):
+        raise TypeError("Expected a FillRule")
+    return rule.value
+
+
+def _stroke_width(width):
+    if not _number(width, 0, 16384):
+        raise ValueError("Stroke width must be positive")
+    return width
+
+
+class VectorPath(_Owned):
+    """Owned, reusable contours. Compile once and use on the creating thread."""
+    __slots__ = ()
+
+    def __init__(self, commands: Iterable[PathCommand], *, tolerance: float = 0.2, library=None):
+        ops = list(islice(commands, 1025))
+        if not 1 <= len(ops) <= 1024:
+            raise ValueError("Expected 1..1024 path commands")
+        # Aligned native records: uint32 kind followed by six float coordinates.
+        packed = (C.c_uint32 * 7 * len(ops))()
+        for record, op in zip(packed, ops):
+            if not isinstance(op, PathCommand) or type(op.points) is not tuple:
+                raise TypeError("Expected PathCommand instances with coordinate tuples")
+            kind = ("move", "line", "quadratic", "cubic", "close").index(op.kind)
+            if len(op.points) != (2, 2, 4, 6, 0)[kind]:
+                raise ValueError(f"Wrong number of coordinates for {op.kind}")
+            record[0] = kind
+            for i, value in enumerate(op.points, 1):
+                struct.pack_into("=f", record, 4 * i, _number(value))
+        self._lib = _path_api(_library(library, pixels=True))
+        handle = self._lib.tidal_pixels_path_create(packed, len(ops), _number(tolerance, 0.001, 4096))
+        if not handle:
+            raise ValueError("Cannot compile path: invalid commands, too many vertices or insufficient memory")
+        self._adopt(handle, self._lib.tidal_pixels_path_destroy)
+
+    def _hit(self, fn, transform, option, x, y):
+        matrix = _matrix(transform)
+        result = fn(self._ctx, matrix, option, _number(x), _number(y))
+        if result < 0:
+            raise ValueError("Invalid transformed path or hit test")
+        return bool(result)
+
+    def contains(self, x: float, y: float, *, transform: Optional[Transform] = None,
+                 rule: FillRule = FillRule.EVEN_ODD) -> bool:
+        """Test the filled shape in device pixels, independent of clips and alpha."""
+        return self._hit(self._lib.tidal_pixels_path_contains, transform, _fill_rule(rule), x, y)
+
+    def contains_stroke(self, x: float, y: float, *, transform: Optional[Transform] = None,
+                        width: float = 1) -> bool:
+        """Test the stroke in device pixels, independent of clips and alpha."""
+        return self._hit(self._lib.tidal_pixels_path_contains_stroke, transform, _stroke_width(width), x, y)
 
 
 class PixelSurface(_Owned):
@@ -1089,6 +1241,25 @@ class PixelSurface(_Owned):
         self._draw(self._lib.tidal_pixels_line, _number(x0), _number(y0),
                    _number(x1), _number(y1), _number(thickness, 0), _rgb(color),
                    _uint(alpha, 255))
+
+    def _paint_path(self, path, name, transform, option, color, alpha):
+        if not isinstance(path, VectorPath):
+            raise TypeError("Expected a VectorPath")
+        if path._lib._handle != self._lib._handle:
+            raise ValueError("Path and surface must use the same Tidal Pixels library")
+        fn = getattr(path._lib, name)
+        matrix = _matrix(transform)
+        self._draw(fn, path._ctx, matrix, option, _rgb(color), _uint(alpha, 255))
+
+    def fill_path(self, path: VectorPath, color: int, *, transform: Optional[Transform] = None,
+                  rule: FillRule = FillRule.EVEN_ODD, alpha: int = 255) -> None:
+        """Fill all contours, implicitly closing open ones."""
+        self._paint_path(path, "tidal_pixels_fill_path", transform, _fill_rule(rule), color, alpha)
+
+    def stroke_path(self, path: VectorPath, color: int, *, transform: Optional[Transform] = None,
+                    width: float = 1, alpha: int = 255) -> None:
+        """Stroke with round caps and joins. Width stays in device pixels."""
+        self._paint_path(path, "tidal_pixels_stroke_path", transform, _stroke_width(width), color, alpha)
 
     def mask(self, data, width, height, x, y, color, *, alpha=255):
         """Draw one byte of coverage per pixel, e.g. a host-shaped glyph."""

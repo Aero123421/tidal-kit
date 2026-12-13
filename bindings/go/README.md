@@ -621,6 +621,43 @@ For repeated draws, keep `p` on your model, load only when the source changes, t
 - **Transfer.** `RGB` returns an independent copy. `CopyRGB` reuses a caller buffer. `WriteRGB` replaces all pixels, bypassing the clip. `Composite` scales a packed RGB source into a rectangle.
 - **Kitty graphics.** `p.Kitty(id, cols, rows)` and `p.RemoveKitty(id)` return Go-owned command bytes without writing to a terminal. Reserve a unique nonzero image ID. Only send the bytes to a terminal known to support the protocol. Use `DrawTo` for app-managed graphics and cell fallback.
 
+### Draw and hit-test a vector path
+
+With `tidal_pixels`, compile the outline once, keep the [VectorPath](paths.go)
+on the model and defer `pin.Close()` after successful creation. This marker
+has its tip at the origin. Its transform puts the tip at pixel (28, 46).
+
+```go
+func makePin() (*tidal.VectorPath, error) {
+    return tidal.NewVectorPath([]tidal.PathCommand{
+        tidal.MoveTo(0, 0),
+        tidal.QuadraticTo(-8, -8, -8, -12),
+        tidal.CubicTo(-8, -23, 8, -23, 8, -12),
+        tidal.QuadraticTo(8, -8, 0, 0),
+        tidal.ClosePath(),
+    }, 0.1)
+}
+
+func paintPin(s *tidal.PixelSurface, pin *tidal.VectorPath, m tidal.Transform) error {
+    if err := s.FillPath(pin, m, tidal.EvenOdd, 0x64ced3, 220); err != nil {
+        return err
+    }
+    return s.StrokePath(pin, m, 1.5, 0xffdf97, 255)
+}
+```
+
+Pass `m := tidal.Transform{}.Scale(2, 2).Translate(28, 46)` to `paintPin`.
+On a click, use the same transform with `hit, err := pin.Contains(m, tidal.EvenOdd, x, y)`
+or `pin.ContainsStroke(m, 1.5, x, y)`. Use image pixel coordinates. These
+queries ignore opacity and clips. Stroke width stays in device pixels.
+Transforms apply in call order. `Rotate` takes radians clockwise.
+
+Use `LineTo` for straight segments and `MoveTo` for each contour. Fill
+implicitly closes open contours. `EvenOdd` cuts out nested holes regardless
+of direction. `NonZero` uses winding direction. Paths accept 1–1,024 commands
+and up to 1,024 flattened vertices. Tolerance zero selects 0.2 path units.
+A smaller value preserves detail when enlarging and can use more vertices.
+
 ## Draw a clickable bar chart
 
 Use `plot, err := s.DivergingBars(area, bars, tidal.BarOptions{})` with a slice of `tidal.Bar` values. Each bar has unsigned `Up` and `Down` magnitudes and a `Muted` flag. For example, use `tidal.Bar{Up: 24, Down: 7}` for 24 additions and seven deletions. Set `Selected: &i` to highlight a zero-based source index. Use `Logarithmic: true` for large differences in scale or `Monochrome: true` to choose glyphs that indicate direction without color. A monochrome renderer selects these glyphs automatically and suppresses color escapes. Use `tidal.DuskTheme()` for widgets beside the chart.

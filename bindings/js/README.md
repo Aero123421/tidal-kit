@@ -537,6 +537,39 @@ await runApp({
 - Default `mode: "quadrants"` averages four regions per cell and chooses two colors. Try `"half"` for faster animations or `"mono"` for density characters. Monochrome screens select density characters automatically. Draw text afterwards to overlay a label.
 - With a `PixelSurface`, use `pixels.drawTo(ui, { ...bounds, mode: "quadrants" })` to avoid creating an RGB snapshot. `drawTo` still defaults to half blocks. The normal cell renderer handles the diff for both paths. With a custom Wasm build, check `ui.supportsDrawRGB`.
 
+### Draw and hit-test a reusable path
+
+Compile the outline once with `pixels.path`. Reuse it across frames and resizes, with the same transform for painting and hit tests. The pin below has a square hole. The two queries return `false` inside the hole and `true` on the tip.
+
+```js
+import { PixelSurface, Transform } from "tidal-kit/pixels";
+
+const pixels = await PixelSurface.create(64, 48);
+try {
+  const pin = pixels.path([
+    ["move", 12, 28], ["cubic", 7, 22, 1, 16, 1, 11],
+    ["quadratic", 1, 1, 12, 1], ["quadratic", 23, 1, 23, 11],
+    ["cubic", 23, 16, 17, 22, 12, 28], ["close"],
+    ["move", 9, 8], ["line", 15, 8], ["line", 15, 14], ["line", 9, 14], ["close"],
+  ], { tolerance: 0.125 });
+  const transform = new Transform().scale(1.5).translate(14, 2);
+  const stroke = { transform, thickness: 1.75 };
+  pixels.clear(0x172330)
+    .fillPath(pin, { transform, color: 0x64ced3 })
+    .strokePath(pin, { ...stroke, color: 0xffdf97 });
+  console.log(pin.contains(32, 18, { transform }));
+  console.log(pin.containsStroke(32, 44, stroke));
+} finally {
+  pixels.destroy();
+}
+```
+
+Each contour starts with `"move"`. A quadratic takes one control point, a cubic takes two, and both end with the destination. Fills close open contours and use `rule: "evenodd"` by default. Use `"nonzero"` for winding-based fills. Strokes have round caps and joins. The thickness stays in output pixels even when scaled.
+
+Transforms are immutable and run in call order. Use `.rotate(radians)` for clockwise rotation on screen or `new Transform(a, b, c, d, tx, ty)` for an affine matrix. Hit tests take surface pixel coordinates and ignore clipping and opacity.
+
+The limit is 1,024 commands and 1,024 flattened vertices. A smaller `tolerance` (default 0.2 path units, range 0.001–4,096) preserves detail under enlargement. A path belongs to its creating surface's Wasm instance. Call `pin.destroy()` to release it early, especially when replacing a shape. Destroying the surface releases all its paths.
+
 ### Size a generated image to its pane
 
 Call `ui.measureImage(bounds)` just before painting a chart or other generated image. On a region, bounds are local. Omit them for the entire pane. An empty intersection returns `null`. Create `pixels` once with `await PixelSurface.create(1, 1)` and destroy it after the session.

@@ -206,6 +206,12 @@ Ctrl+C をアプリで処理するには、`impl App` に `fn quit_on_ctrl_c(&se
 
 画像の後にメニューを描きます。転送画像の幅と高さがそれぞれ表示領域の列数と行数で割り切れ、見える部分を 16 個以内の矩形に分けられれば、[高解像度表示](PANES.md)を維持できます。条件を満たさない部分表示にはセルを使います。メニューだけが動くときは、キャッシュした RGB タイルを再送せずに配置を更新できます。
 
+### ベクターパスを繰り返し描く
+
+`pixels` 機能を有効にすると、[マーカーの例](../bindings/rust/README.md#reuse-a-vector-path) のように `VectorPath::new(&commands)?` で作った形を複数の位置や画像で使い回せます。各輪郭は `PathCommand::move_to` で始めます。塗りつぶしでは輪郭が自動的に閉じます。線を閉じるには `PathCommand::close()` を指定します。
+
+`Transform::IDENTITY.scale(2., 2.).translate(8., 4.)` は拡大してから移動します。線幅は拡大後の画像のピクセル単位です。`contains` と `contains_stroke` には描画時と同じ変換と画像上の座標を渡します。クリップ範囲や透明度は判定に含まれません。
+
 ## 画面を描く
 
 ```rust

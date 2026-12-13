@@ -74,6 +74,81 @@ async function defaultModule() {
   return WebAssembly.compile(await response.arrayBuffer());
 }
 
+const pathKinds = ["move", "line", "quadratic", "cubic", "close"];
+const pathSizes = [2, 2, 4, 6, 0];
+const pathOps = ["path_create", "path_destroy", "fill_path", "stroke_path", "path_contains", "path_contains_stroke"];
+const strokeWidth = v => {
+  if (Math.fround(real(v, "thickness", 0, 16384)) === 0) throw new RangeError("Expected positive thickness");
+  return v;
+};
+function fillRule(rule) {
+  if (rule === "evenodd") return 0;
+  if (rule === "nonzero") return 1;
+  throw new RangeError('Expected fill rule "evenodd" or "nonzero"');
+}
+function encodePath(commands) {
+  if (!Array.isArray(commands)) throw new TypeError("Expected path commands");
+  const count = integer(commands.length, "path command count", 1, 1024);
+  // Finish reading caller-owned data before borrowing any Wasm storage.
+  const data = new DataView(new ArrayBuffer(28 * count));
+  for (let i = 0; i < count; i++) {
+    const command = commands[i];
+    const kind = Array.isArray(command) ? pathKinds.indexOf(command[0]) : -1;
+    if (kind < 0 || command.length !== pathSizes[kind] + 1)
+      throw new TypeError(`Invalid path command at index ${i}`);
+    data.setUint32(i * 28, kind, true);
+    for (let j = 1; j <= pathSizes[kind]; j++)
+      data.setFloat32(i * 28 + j * 4, pos(command[j]), true);
+  }
+  return new Uint8Array(data.buffer);
+}
+
+let transformBytes, releasePath, queryPath;
+export class Transform {
+  #bytes = new Uint8Array(24);
+  static { transformBytes = transform => transform.#bytes; }
+
+  constructor(a = 1, b = 0, c = 0, d = 1, tx = 0, ty = 0) {
+    const view = new DataView(this.#bytes.buffer);
+    [a, b, c, d, tx, ty].forEach((v, i) => view.setFloat32(i * 4, real(v, "coefficient"), true));
+    Object.assign(this, { a, b, c, d, tx, ty });
+    Object.freeze(this);
+  }
+  // Apply this matrix first, then the next operation in device space.
+  followedBy(next) {
+    if (!(next instanceof Transform)) throw new TypeError("Expected a Transform");
+    const { a, b, c, d, tx, ty } = next;
+    return new Transform(
+      a * this.a + c * this.b, b * this.a + d * this.b,
+      a * this.c + c * this.d, b * this.c + d * this.d,
+      a * this.tx + c * this.ty + tx, b * this.tx + d * this.ty + ty);
+  }
+  translate(x, y) { return this.followedBy(new Transform(1, 0, 0, 1, pos(x), pos(y))); }
+  scale(x, y = x) { return this.followedBy(new Transform(real(x, "scale"), 0, 0, real(y, "scale"))); }
+  rotate(radians) {
+    const c = Math.cos(real(radians, "angle")), s = Math.sin(radians);
+    return this.followedBy(new Transform(c, s, -s, c));
+  }
+}
+
+export class VectorPath {
+  #surface;
+  constructor(key, surface) {
+    if (key !== token) throw new TypeError("Use surface.path(commands)");
+    this.#surface = surface;
+  }
+  destroy() {
+    if (this.#surface) releasePath(this.#surface, this);
+    this.#surface = undefined;
+  }
+  contains(x, y, { transform, rule = "evenodd" } = {}) {
+    return queryPath(this.#surface, this, "tidal_pixels_path_contains", transform, fillRule(rule), pos(x), pos(y));
+  }
+  containsStroke(x, y, { transform, thickness = 1 } = {}) {
+    return queryPath(this.#surface, this, "tidal_pixels_path_contains_stroke", transform, strokeWidth(thickness), pos(x), pos(y));
+  }
+}
+
 export class PixelSurface {
   #api;
   #ptr;
@@ -81,9 +156,24 @@ export class PixelSurface {
   #height;
   #depth = 0;
   #image;
+  #paths = new Map();
 
   // Private to this module. Only read these bytes during synchronous capture.
   static {
+    releasePath = (surface, path) => {
+      const ptr = surface.#paths.get(path);
+      if (ptr) {
+        surface.#api.tidal_pixels_path_destroy(ptr);
+        surface.#paths.delete(path);
+      }
+    };
+    queryPath = (surface, path, op, transform, style, x, y) => {
+      if (!surface) throw new Error("Path is closed");
+      const ptr = surface.#path(path);
+      const hit = surface.#api[op](ptr, surface.#transform(transform), style, x, y);
+      if (hit < 0) throw new RangeError("Invalid transformed path geometry");
+      return hit === 1;
+    };
     readSurface = surface => ({
       width: surface.#width, height: surface.#height, bytes: surface.#view(),
     });
@@ -118,6 +208,7 @@ export class PixelSurface {
   destroy() {
     if (!this.#ptr) return;
     this.#outsideClip();
+    for (const path of this.#paths.keys()) releasePath(this, path);
     this.#api.tidal_pixels_destroy(this.#ptr);
     this.#ptr = 0;
     this.#api = undefined;
@@ -177,6 +268,41 @@ export class PixelSurface {
   line(x0, y0, x1, y1, { thickness = 1, color = 0xffffff, opacity = 1 } = {}) {
     return this.#draw("tidal_pixels_line", pos(x0), pos(y0), pos(x1), pos(y1),
       length(thickness), rgb(color), alpha(opacity));
+  }
+  path(commands, { tolerance = 0.2 } = {}) {
+    this.#open();
+    if (pathOps.some(op => typeof this.#api["tidal_pixels_" + op] !== "function"))
+      throw new Error("This pixel.wasm does not support paths. Use the matching Tidal Pixels build.");
+    real(tolerance, "tolerance", 0.001, 4096);
+    const bytes = encodePath(commands);
+    const input = this.#input(bytes.length);
+    input.set(bytes);
+    const ptr = this.#api.tidal_pixels_path_create(input.byteOffset, bytes.length / 28, tolerance) >>> 0;
+    if (!ptr) throw new Error("Could not compile path. Check contour order, complexity and available memory.");
+    const path = new VectorPath(token, this);
+    this.#paths.set(path, ptr);
+    return path;
+  }
+  #path(path) {
+    this.#open();
+    const ptr = this.#paths.get(path);
+    if (!ptr) throw new Error("Path is closed or belongs to another pixel surface");
+    return ptr;
+  }
+  #transform(transform) {
+    if (transform === undefined) return 0;
+    const bytes = transformBytes(transform);
+    const input = this.#input(bytes.length);
+    input.set(bytes);
+    return input.byteOffset;
+  }
+  fillPath(path, { transform, rule = "evenodd", color = 0xffffff, opacity = 1 } = {}) {
+    return this.#draw("tidal_pixels_fill_path", this.#path(path), this.#transform(transform),
+      fillRule(rule), rgb(color), alpha(opacity));
+  }
+  strokePath(path, { transform, thickness = 1, color = 0xffffff, opacity = 1 } = {}) {
+    return this.#draw("tidal_pixels_stroke_path", this.#path(path), this.#transform(transform),
+      strokeWidth(thickness), rgb(color), alpha(opacity));
   }
   clip(x, y, w, h, draw) {
     if (typeof draw !== "function") throw new TypeError("Expected a synchronous drawing callback");

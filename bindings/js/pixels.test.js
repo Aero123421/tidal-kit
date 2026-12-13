@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { Tidal } from "./index.js";
-import { PixelSurface } from "./pixels.js";
+import { PixelSurface, Transform, VectorPath } from "./pixels.js";
 
 async function surface(t, w = 96, h = 48) {
   const ui = await PixelSurface.create(w, h);
@@ -228,4 +228,143 @@ test("custom hosts fit the clipped rectangle like Wasm, including one-sample axe
       }
     }
   }
+});
+
+test("reusable paths share geometry between transformed fills, strokes and hit tests", async t => {
+  const p = await surface(t, 48, 32);
+  const commands = [
+    ["move", 3, 3], ["line", 17, 3], ["quadratic", 23, 4, 19, 13],
+    ["cubic", 17, 18, 2, 19, 3, 3], ["close"],
+    ["move", 7, 7], ["line", 11, 7], ["line", 11, 10], ["line", 7, 10], ["close"],
+  ];
+  const path = p.path(commands, { tolerance: 0.125 });
+  commands[0][1] = 100;
+  const scale = new Transform().scale(1.5, 1.25);
+  const transform = scale.translate(4, 2);
+  assert.deepEqual(transform, new Transform(1.5, 0, 0, 1.25, 4, 2));
+  assert.equal(scale.tx, 0);
+  assert.equal(path.contains(17, 12, { transform }), false);
+  assert.equal(path.contains(17, 12, { transform, rule: "nonzero" }), true);
+  assert.equal(path.containsStroke(9, 6, { transform, thickness: 1.75 }), true);
+  const fill = { transform, rule: "evenodd", color: 0x64ced3, opacity: 178 / 255 };
+  const stroke = { transform, thickness: 1.75, color: 0xffdf97, opacity: 211 / 255 };
+  const pixel = (x, y) => [...p.rgb().subarray(3 * (48 * y + x), 3 * (48 * y + x + 1))];
+  p.clear(0x172330).fillPath(path, fill);
+  assert.deepEqual(pixel(17, 12), [23, 35, 48]);
+  const inner = pixel(12, 9);
+  assert.ok(inner[0] > 23 && inner[0] < 100 && inner[2] > 48 && inner[2] < 211);
+  p.strokePath(path, stroke);
+  assert.ok(pixel(10, 5)[0] > 100);
+  const rendered = p.rgb();
+  p.clear(0x172330).clip(10, 8, 5, 5, panel => {
+    panel.fillPath(path, fill).strokePath(path, stroke);
+    assert.equal(path.containsStroke(9, 6, stroke), true);
+  });
+  assert.deepEqual(pixel(10, 5), [23, 35, 48]);
+  assert.deepEqual(pixel(12, 9), inner);
+  p.resize(256, 256);
+  p.measure("input staging");
+  p.resize(48, 32);
+  p.clear(0x172330).fillPath(path, fill).strokePath(path, stroke);
+  assert.deepEqual(p.rgb(), rendered);
+});
+
+test("open paths close only for fill, round strokes keep device width after rotation", async t => {
+  const p = await surface(t);
+  const path = p.path([["move", 0, 0], ["line", 8, 0], ["line", 8, 8]]);
+  assert.equal(path.contains(6, 3), true);
+  assert.equal(path.containsStroke(4, 4), false);
+  const transform = new Transform().scale(2).rotate(Math.PI / 2).followedBy(new Transform().translate(20, 8));
+  const stroke = { transform, thickness: 2 };
+  assert.equal(path.containsStroke(20, 7.25, stroke), true);
+  assert.equal(path.containsStroke(21.5, 15, stroke), false);
+  assert.equal(path.contains(14, 20, { transform }), true);
+  p.strokePath(path, stroke);
+  const frame = p.rgb();
+  assert.equal(frame[3 * (p.width * 15 + 20)], 255);
+  assert.equal(frame[3 * (p.width * 15 + 21)], 0);
+});
+
+test("path validation and surface ownership prevent stale or foreign handles", async t => {
+  const p = await surface(t), other = await surface(t);
+  const commands = [["move", 10, 0], ["line", 10, 10], ["line", 0, 10], ["close"]];
+  const path = p.path(commands);
+  const initial = p.rgb();
+  assert.throws(() => new VectorPath(), TypeError);
+  for (const bad of [[], Array(1025).fill(commands[0]), [["move", 1]], [["line", 3, 2]],
+    [...commands, ["close"]], [...commands, ["line", 3, 4]], [["move", NaN, 0]], [["move", 0, 1048577]],
+    [["spline", 0, 0]], [["move", 0, 0], ["cubic", 1e6, 0, 0, 1e6, 1e6, 1e6]],
+  ]) assert.throws(() => p.path(bad, { tolerance: 0.001 }));
+  for (const tolerance of [0, 0.0009, 4097, Infinity])
+    assert.throws(() => p.path(commands, { tolerance }), RangeError);
+  for (const thickness of [0, -1, Number.MIN_VALUE, 16385, NaN]) {
+    assert.throws(() => path.containsStroke(0, 0, { thickness }), RangeError);
+    assert.throws(() => p.strokePath(path, { thickness }), RangeError);
+  }
+  assert.throws(() => new Transform().rotate(Infinity), RangeError);
+  assert.throws(() => path.contains(4, 4, { rule: "bad" }), RangeError);
+  assert.throws(() => p.fillPath(path, { transform: {} }), TypeError);
+  const overflow = { transform: new Transform().scale(1048576) };
+  assert.throws(() => p.fillPath(path, overflow), /rejected/);
+  assert.throws(() => path.contains(1, 1, overflow), RangeError);
+  assert.throws(() => other.fillPath(path), /another/);
+  assert.deepEqual(p.rgb(), initial);
+  path.destroy();
+  path.destroy();
+  const replacement = p.path(commands);
+  assert.throws(() => path.contains(1, 1), /closed/);
+  assert.throws(() => p.strokePath(path), /closed/);
+  p.fillPath(replacement);
+  p.destroy();
+  assert.throws(() => replacement.containsStroke(1, 1), /closed/);
+  replacement.destroy();
+  assert.throws(() => p.path(commands), /closed/);
+});
+
+test("path buffers survive memory growth, release once and tolerate older pixel modules", async t => {
+  const instantiate = WebAssembly.instantiate;
+  let created = 0, released = 0;
+  t.mock.method(WebAssembly, "instantiate", async (...args) => {
+    const { exports: api } = await instantiate(...args);
+    return { exports: {
+      ...api,
+      tidal_pixels_input(...args) {
+        const ptr = api.tidal_pixels_input(...args);
+        api.memory.grow(1);
+        return ptr;
+      },
+      tidal_pixels_path_create(...args) {
+        created++;
+        const ptr = api.tidal_pixels_path_create(...args);
+        api.memory.grow(1);
+        return ptr;
+      },
+      tidal_pixels_path_destroy(ptr) {
+        released++;
+        api.tidal_pixels_path_destroy(ptr);
+      },
+    } };
+  });
+  const p = await surface(t);
+  const commands = [["move", 0, 0], ["line", 10, 0], ["line", 10, 10]];
+  const transform = new Transform().translate(20, 5);
+  const first = p.path(commands), second = p.path(commands);
+  first.destroy();
+  for (let i = 0; i < 3; i++) {
+    p.fillPath(second, { transform });
+    assert.equal(second.contains(26, 7, { transform }), true);
+  }
+  assert.equal(created, 2);
+  assert.equal(released, 1);
+  p.destroy();
+  second.destroy();
+  assert.equal(released, 2);
+  t.mock.restoreAll();
+  t.mock.method(WebAssembly, "instantiate", async (...args) => {
+    const { exports: api } = await instantiate(...args);
+    return { exports: { ...api, tidal_pixels_path_create: undefined } };
+  });
+  const legacy = await surface(t, 1, 1);
+  assert.throws(() => legacy.path(commands), /does not support paths/);
+  assert.deepEqual([...legacy.clear(0x123456).rgb()], [18, 52, 86]);
 });

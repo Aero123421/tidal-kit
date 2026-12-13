@@ -654,6 +654,39 @@ index.js input.js batch.js data-grid.js tidal.wasm pixels.js pixel.wasm
 
 表示領域を画面内に切り詰めてから、既定の `fit: "contain"` で縦横比を保って全体を収めます。余白の色は `background`（既定は黒）で指定します。中央を切り抜く場合は `"cover"`、領域いっぱいに引き伸ばす場合は `"stretch"` を使います。既定の `mode: "quadrants"` は 1 セルを 4 分割し、2 色で近似します。動画には `"half"`、文字の濃淡で表示するには `"mono"` が使えます。画像の上に文字を重ねる場合は後から `ui.text` を呼んでください。
 
+### パスを繰り返し描き、当たり判定に使う
+
+`pixels.path` で輪郭を一度作れば、フレームの更新やサイズ変更の後も使えます。描画と当たり判定には同じ変換を渡します。このピンの中央には四角い穴があります。穴の中では `contains` が `false`、先端では `containsStroke` が `true` を返します。
+
+```js
+import { PixelSurface, Transform } from "tidal-kit/pixels";
+
+const pixels = await PixelSurface.create(64, 48);
+try {
+  const pin = pixels.path([
+    ["move", 12, 28], ["cubic", 7, 22, 1, 16, 1, 11],
+    ["quadratic", 1, 1, 12, 1], ["quadratic", 23, 1, 23, 11],
+    ["cubic", 23, 16, 17, 22, 12, 28], ["close"],
+    ["move", 9, 8], ["line", 15, 8], ["line", 15, 14], ["line", 9, 14], ["close"],
+  ], { tolerance: 0.125 });
+  const transform = new Transform().scale(1.5).translate(14, 2);
+  const stroke = { transform, thickness: 1.75 };
+  pixels.clear(0x172330)
+    .fillPath(pin, { transform, color: 0x64ced3 })
+    .strokePath(pin, { ...stroke, color: 0xffdf97 });
+  console.log(pin.contains(32, 18, { transform }));
+  console.log(pin.containsStroke(32, 44, stroke));
+} finally {
+  pixels.destroy();
+}
+```
+
+各輪郭は `"move"` で始めます。`"quadratic"` は制御点を 1 つ、`"cubic"` は 2 つ指定し、最後に終点を指定します。塗りつぶしでは開いた輪郭も閉じます。既定の偶奇規則 `rule: "evenodd"` のほか、巻き数を使う `"nonzero"` を選べます。線の端と接合部は丸く、拡大縮小しても線幅は出力画素単位で一定です。
+
+変換は呼び出した順に適用し、元の変換は変更しません。`.rotate(ラジアン)` は画面上で時計回りに回転します。`new Transform(a, b, c, d, tx, ty)` でアフィン行列を直接指定できます。当たり判定は描画面の画素座標を使い、クリッピングと不透明度の影響を受けません。
+
+命令数と曲線の分割後の頂点数は、それぞれ 1,024 までです。`tolerance`（パスの座標単位で既定 0.2、範囲 0.001～4,096）を小さくすると拡大時の細部を保てます。パスは作成元の描画面の Wasm インスタンス専用です。図形を差し替えるときは `pin.destroy()` で解放してください。描画面を破棄すると残りのパスも解放されます。
+
 ### 描画領域に合わせて画像を生成する
 
 グラフなどを描く直前に `ui.measureImage(bounds)` を呼びます。領域内の座標には `pane.measureImage(localBounds)` を使います。引数を省略すると領域全体が対象です。表示できる範囲が空なら `null` が返ります。次の例では `pixels` を `await PixelSurface.create(1, 1)` で一度だけ作り、終了時に `pixels.destroy()` を呼びます。

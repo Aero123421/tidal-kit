@@ -1,7 +1,41 @@
 const std = @import("std");
 const t = @import("tidal");
 
+fn pathScene(out: anytype) !void {
+    var rgb: [48 * 32 * 3]u8 = undefined;
+    const surface = try t.raster.Surface.init(48, 32, &rgb);
+    const p = surface.canvas();
+    var storage: [128]t.vector.Vertex = undefined;
+    var path = t.vector.Path.init(&storage);
+    path.tolerance = 0.125;
+    try path.moveTo(3, 3);
+    try path.lineTo(17, 3);
+    try path.quadraticTo(23, 4, 19, 13);
+    try path.cubicTo(17, 18, 2, 19, 3, 3);
+    try path.close();
+    try path.moveTo(7, 7);
+    try path.lineTo(11, 7);
+    try path.lineTo(11, 10);
+    try path.lineTo(7, 10);
+    try path.close();
+
+    const m = (t.vector.Transform{}).scaled(1.5, 1.25).translated(4, 2);
+    const fill = t.vector.Fill{ .transform = m, .color = 0x64ced3, .alpha = 178 };
+    const stroke = t.vector.Stroke{ .transform = m, .width = 1.75, .color = 0xffdf97, .alpha = 211 };
+    p.clear(0x172330);
+    try path.fill(p, fill);
+    try path.stroke(p, stroke);
+    try out.writeByte(@intCast(surface.w));
+    try out.writeByte(@intCast(surface.h));
+    try out.writeByte(@intFromBool(try path.contains(17, 12, fill)));
+    try out.writeByte(@intFromBool(try path.contains(17, 12, .{ .transform = m, .rule = .non_zero })));
+    try out.writeByte(@intFromBool(try path.containsStroke(9, 6, stroke)));
+    try out.writeAll(&rgb);
+}
+
 pub fn main() !void {
+    const out = std.io.getStdOut().writer();
+    try pathScene(out);
     var rgb = [_]u8{0} ** (13 * 7 * 3);
     const surface = try t.raster.Surface.init(13, 7, &rgb);
     const p = surface.canvas();
@@ -11,7 +45,6 @@ pub fn main() !void {
     clip.line(1, 6, 10, 0, 1.5, 0xffcc66, 204);
     p.circle(10, 4, 2, 0x759bff, 180);
     p.pixel(12, 0, 0xff0099, 255);
-    const out = std.io.getStdOut().writer();
     try out.writeAll(&rgb);
 
     for ([_]t.image.Fit{ .contain, .stretch, .cover }) |fit| {

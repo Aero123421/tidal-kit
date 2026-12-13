@@ -3,6 +3,7 @@
  * requires an explicit compatibility decision. Compiled by tests/compat.py. */
 #include <tidal.h>
 #include <tidal_pixels.h>
+#include <stddef.h>
 
 #define VALUE(name, value) _Static_assert((name) == (value), #name)
 VALUE(TIDAL_ABI_VERSION, 1);
@@ -340,6 +341,44 @@ API(tidal_pixels_glass, U, Pixels, F, F, F, F, F, U, U, U);
 API(tidal_pixels_circle, U, Pixels, F, F, F, U, U);
 API(tidal_pixels_glow, U, Pixels, F, F, F, U, U);
 API(tidal_pixels_line, U, Pixels, F, F, F, F, F, U, U);
+
+/* Foreign clients write these records directly, including in Wasm memory.
+ * Check each field as well as the stride so reordered floats cannot pass. */
+VALUE(TIDAL_PATH_MOVE, 0);
+VALUE(TIDAL_PATH_LINE, 1);
+VALUE(TIDAL_PATH_QUADRATIC, 2);
+VALUE(TIDAL_PATH_CUBIC, 3);
+VALUE(TIDAL_PATH_CLOSE, 4);
+VALUE(TIDAL_EVEN_ODD, 0);
+VALUE(TIDAL_NON_ZERO, 1);
+#define MEMBER(record, name, type, offset) \
+    VALUE(offsetof(record, name), offset); \
+    _Static_assert(_Generic(&((record *)0)->name, type *: 1, default: 0), #record "." #name)
+VALUE(sizeof(tidal_path_command), 28);
+VALUE(_Alignof(tidal_path_command), 4);
+MEMBER(tidal_path_command, kind, U, 0);
+MEMBER(tidal_path_command, x1, F, 4);
+MEMBER(tidal_path_command, y1, F, 8);
+MEMBER(tidal_path_command, x2, F, 12);
+MEMBER(tidal_path_command, y2, F, 16);
+MEMBER(tidal_path_command, x3, F, 20);
+MEMBER(tidal_path_command, y3, F, 24);
+VALUE(sizeof(tidal_transform), 24);
+VALUE(_Alignof(tidal_transform), 4);
+MEMBER(tidal_transform, a, F, 0);
+MEMBER(tidal_transform, b, F, 4);
+MEMBER(tidal_transform, c, F, 8);
+MEMBER(tidal_transform, d, F, 12);
+MEMBER(tidal_transform, tx, F, 16);
+MEMBER(tidal_transform, ty, F, 20);
+#undef MEMBER
+API(tidal_pixels_path_create, tidal_pixels_path *, const tidal_path_command *, U, F);
+API(tidal_pixels_path_destroy, void, tidal_pixels_path *);
+API(tidal_pixels_fill_path, U, Pixels, const tidal_pixels_path *, const tidal_transform *, U, U, U);
+API(tidal_pixels_stroke_path, U, Pixels, const tidal_pixels_path *, const tidal_transform *, F, U, U);
+API(tidal_pixels_path_contains, I, const tidal_pixels_path *, const tidal_transform *, U, F, F);
+API(tidal_pixels_path_contains_stroke, I, const tidal_pixels_path *, const tidal_transform *, F, F, F);
+
 API(tidal_pixels_composite, U, Pixels, Bytes, U, U, U, F, F, F, F, F, U);
 API(tidal_pixels_mask, U, Pixels, Bytes, U, U, U, I, I, U, U);
 API(tidal_pixels_measure, F, Text, U, F, U, F);

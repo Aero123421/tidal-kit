@@ -4,6 +4,42 @@ import type { RGBPlacement, Tidal } from "./index.js";
 export interface Paint { color?: number; opacity?: number }
 export interface RoundPaint extends Paint { radius?: number }
 export interface StrokePaint extends Paint { thickness?: number }
+export type PathCommand =
+  | readonly ["move" | "line", x: number, y: number]
+  | readonly ["quadratic", cx: number, cy: number, x: number, y: number]
+  | readonly ["cubic", cx1: number, cy1: number, cx2: number, cy2: number, x: number, y: number]
+  | readonly ["close"];
+export type FillRule = "evenodd" | "nonzero";
+
+/** Immutable affine transform. Maps (x, y) to (a*x + c*y + tx, b*x + d*y + ty).
+ * Defaults to identity. Operations apply in call order. */
+export declare class Transform {
+  private readonly _brand: never;
+  readonly a: number;
+  readonly b: number;
+  readonly c: number;
+  readonly d: number;
+  readonly tx: number;
+  readonly ty: number;
+  constructor(a?: number, b?: number, c?: number, d?: number, tx?: number, ty?: number);
+  followedBy(next: Transform): Transform;
+  translate(x: number, y: number): Transform;
+  scale(x: number, y?: number): Transform;
+  rotate(radians: number): Transform;
+}
+
+export interface PathFill { transform?: Transform; rule?: FillRule }
+export interface PathStroke { transform?: Transform; thickness?: number }
+/** Compiled contours owned by one PixelSurface. Hit tests use device pixel
+ * coordinates and ignore clips and opacity. */
+export declare class VectorPath {
+  private constructor();
+  private readonly _brand: never;
+  contains(x: number, y: number, options?: PathFill): boolean;
+  containsStroke(x: number, y: number, options?: PathStroke): boolean;
+  /** Release early. Also released when the surface is destroyed. */
+  destroy(): void;
+}
 export interface FontStyle { size?: number; tracking?: number; bold?: boolean }
 /** Defaults to half blocks for compatibility. Quadrants require Tidal.drawRGB. */
 export interface PixelPlacement extends RGBPlacement {
@@ -34,6 +70,13 @@ export declare class PixelSurface {
   circle(cx: number, cy: number, radius: number, style?: Paint): this;
   glow(cx: number, cy: number, radius: number, style?: Paint): this;
   line(x0: number, y0: number, x1: number, y1: number, style?: StrokePaint): this;
+  /** Compile 1..1024 commands, starting each contour with "move".
+   * Tolerance in path units defaults to 0.2 (0.001..4096). */
+  path(commands: readonly PathCommand[], options?: { tolerance?: number }): VectorPath;
+  /** Fills close open contours and default to the evenodd rule. */
+  fillPath(path: VectorPath, style?: Paint & PathFill): this;
+  /** Round caps and joins. Thickness in device pixels, default 1, range (0, 16384]. */
+  strokePath(path: VectorPath, style?: Paint & PathStroke): this;
   /** Exclusive synchronous callback, coordinates stay absolute. */
   clip(x: number, y: number, w: number, h: number, draw: (surface: this) => void): this;
   measure(value: string, style?: FontStyle): number;

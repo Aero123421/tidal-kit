@@ -12,10 +12,41 @@
     return 1; \
 } } while (0)
 
+static int path_scene(void) {
+    const tidal_path_command commands[] = {
+        {TIDAL_PATH_MOVE, 3, 3, 0, 0, 0, 0},
+        {TIDAL_PATH_LINE, 17, 3, 0, 0, 0, 0},
+        {TIDAL_PATH_QUADRATIC, 23, 4, 19, 13, 0, 0},
+        {TIDAL_PATH_CUBIC, 17, 18, 2, 19, 3, 3},
+        {TIDAL_PATH_CLOSE, 0, 0, 0, 0, 0, 0},
+        {TIDAL_PATH_MOVE, 7, 7, 0, 0, 0, 0},
+        {TIDAL_PATH_LINE, 11, 7, 0, 0, 0, 0},
+        {TIDAL_PATH_LINE, 11, 10, 0, 0, 0, 0},
+        {TIDAL_PATH_LINE, 7, 10, 0, 0, 0, 0},
+        {TIDAL_PATH_CLOSE, 0, 0, 0, 0, 0, 0}
+    };
+    const tidal_transform t = {1.5f, 0, 0, 1.25f, 4, 2};
+    tidal_pixels_path *path = tidal_pixels_path_create(commands, 10, 0.125f);
+    tidal_pixels_ctx *p = tidal_pixels_create(48, 32);
+    CHECK(path && p);
+    CHECK(tidal_pixels_clear(p, 0x172330));
+    CHECK(tidal_pixels_fill_path(p, path, &t, TIDAL_EVEN_ODD, 0x64ced3, 178));
+    CHECK(tidal_pixels_stroke_path(p, path, &t, 1.75f, 0xffdf97, 211));
+    CHECK(putchar(tidal_pixels_width(p)) != EOF && putchar(tidal_pixels_height(p)) != EOF);
+    CHECK(putchar(tidal_pixels_path_contains(path, &t, TIDAL_EVEN_ODD, 17, 12)) != EOF);
+    CHECK(putchar(tidal_pixels_path_contains(path, &t, TIDAL_NON_ZERO, 17, 12)) != EOF);
+    CHECK(putchar(tidal_pixels_path_contains_stroke(path, &t, 1.75f, 9, 6)) != EOF);
+    CHECK(fwrite(tidal_pixels_data(p), 48 * 32 * 3, 1, stdout) == 1);
+    tidal_pixels_path_destroy(path);
+    tidal_pixels_destroy(p);
+    return 0;
+}
+
 int main(void) {
 #ifdef _WIN32
     CHECK(_setmode(_fileno(stdout), _O_BINARY) >= 0);
 #endif
+    CHECK(path_scene() == 0);
     tidal_pixels_ctx *p = tidal_pixels_create(13, 7);
     CHECK(p);
     CHECK(tidal_pixels_gradient(p, 0, 0, 13, 7, 0, 0x123456, 0x341142, 255));

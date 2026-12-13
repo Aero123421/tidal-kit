@@ -84,6 +84,53 @@ uint32_t tidal_pixels_glow(tidal_pixels_ctx *ctx, float cx, float cy, float radi
 uint32_t tidal_pixels_line(tidal_pixels_ctx *ctx, float x0, float y0, float x1, float y1,
                            float thickness, uint32_t rgb, uint32_t alpha);
 
+/* Optional since 2.0.0. Compile one or more contours and reuse them across
+ * surfaces. A path owns its points independently of both inputs and surfaces.
+ * Commands begin with MOVE. CLOSE joins the current contour to its first
+ * point and requires another MOVE before adding more segments.
+ * MOVE, LINE use x1,y1. QUADRATIC uses the first pair as the control and
+ * ends at x2,y2. CUBIC uses two controls and ends at x3,y3. CLOSE takes no
+ * points. Unused coordinates are ignored. */
+typedef struct tidal_pixels_path tidal_pixels_path;
+enum tidal_path_kind {
+    TIDAL_PATH_MOVE = 0, TIDAL_PATH_LINE = 1, TIDAL_PATH_QUADRATIC = 2,
+    TIDAL_PATH_CUBIC = 3, TIDAL_PATH_CLOSE = 4
+};
+enum tidal_fill_rule { TIDAL_EVEN_ODD = 0, TIDAL_NON_ZERO = 1 };
+typedef struct tidal_path_command {
+    uint32_t kind;
+    float x1, y1, x2, y2, x3, y3;
+} tidal_path_command;
+typedef struct tidal_transform {
+    float a, b, c, d, tx, ty;
+} tidal_transform;
+
+/* Supply 1..1024 commands. Curves flatten to at most 1024 vertices in all,
+ * using tolerance in path units (0.001..4096, try 0.2 at 1:1). A smaller
+ * tolerance preserves detail when enlarged. NULL on invalid input,
+ * excessive complexity or allocation failure. Destroy a successful path once. */
+tidal_pixels_path *tidal_pixels_path_create(const tidal_path_command *commands,
+                                            uint32_t count, float tolerance);
+void tidal_pixels_path_destroy(tidal_pixels_path *path);
+/* Pass NULL for the identity transform. Otherwise a point maps to
+ * (a*x + c*y + tx, b*x + d*y + ty). Coefficients and transformed points
+ * follow the coordinate limits above. Fill closes open contours. Strokes
+ * have round caps and joins. Width is in device pixels, > 0 and <= 16384. */
+uint32_t tidal_pixels_fill_path(tidal_pixels_ctx *ctx, const tidal_pixels_path *path,
+                                const tidal_transform *transform, uint32_t rule,
+                                uint32_t rgb, uint32_t alpha);
+uint32_t tidal_pixels_stroke_path(tidal_pixels_ctx *ctx, const tidal_pixels_path *path,
+                                  const tidal_transform *transform, float width,
+                                  uint32_t rgb, uint32_t alpha);
+/* Query a device-space point using the same geometry. Ignores surface clips
+ * and opacity. Returns 1 inside, 0 outside and -1 on invalid input. */
+int32_t tidal_pixels_path_contains(const tidal_pixels_path *path,
+                                   const tidal_transform *transform, uint32_t rule,
+                                   float x, float y);
+int32_t tidal_pixels_path_contains_stroke(const tidal_pixels_path *path,
+                                          const tidal_transform *transform, float width,
+                                          float x, float y);
+
 /* data must reference exactly len = 3*src_w*src_h RGB24 bytes. */
 uint32_t tidal_pixels_composite(tidal_pixels_ctx *ctx, const uint8_t *data, uint32_t len,
                                 uint32_t src_w, uint32_t src_h, float x, float y, float w,

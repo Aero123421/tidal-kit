@@ -1,10 +1,26 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { Tidal } from "../../bindings/js/index.js";
-import { PixelSurface } from "../../bindings/js/pixels.js";
+import { PixelSurface, Transform } from "../../bindings/js/pixels.js";
 
 const core = readFileSync(process.argv[2]);
-const p = await PixelSurface.create(13, 7, readFileSync(process.argv[3]));
+const p = await PixelSurface.create(48, 32, readFileSync(process.argv[3]));
+const path = p.path([
+  ["move", 3, 3], ["line", 17, 3], ["quadratic", 23, 4, 19, 13],
+  ["cubic", 17, 18, 2, 19, 3, 3], ["close"],
+  ["move", 7, 7], ["line", 11, 7], ["line", 11, 10], ["line", 7, 10], ["close"],
+], { tolerance: 0.125 });
+const transform = new Transform().scale(1.5, 1.25).translate(4, 2);
+const stroke = { transform, thickness: 1.75, color: 0xffdf97, opacity: 211 / 255 };
+p.clear(0x172330)
+  .fillPath(path, { transform, rule: "evenodd", color: 0x64ced3, opacity: 178 / 255 })
+  .strokePath(path, stroke);
+process.stdout.write(Buffer.from([p.width, p.height, path.contains(17, 12, { transform }),
+  path.contains(17, 12, { transform, rule: "nonzero" }), path.containsStroke(9, 6, stroke)]));
+process.stdout.write(p.rgb());
+path.destroy();
+
+p.resize(13, 7);
 p.gradient(0, 0, 13, 7, { top: 0x123456, bottom: 0x341142 })
   .clip(2, 1, 9, 5, c => {
     c.rect(0, 2, 8, 5, { radius: 2, color: 0x20cf95, opacity: 170 / 255 });

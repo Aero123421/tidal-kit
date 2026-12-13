@@ -198,6 +198,12 @@ func main() {
 
 画像の後にメニューを描きます。転送画像の幅と高さがそれぞれ表示領域の列数と行数で割り切れ、見える部分を 16 個以内の矩形に分けられれば、[高解像度表示](PANES.md)を維持できます。条件を満たさない部分表示にはセルを使います。メニューだけが動くときは、キャッシュした RGB タイルを再送せずに配置を更新できます。
 
+## ベクターパスの描画と当たり判定
+
+[`tidal_pixels` のピンの例](../bindings/go/README.md#draw-and-hit-test-a-vector-path) では、`NewVectorPath` で輪郭を一度だけ作り、複数のフレームで使い回します。生成に成功したら `defer pin.Close()` を指定します。曲線の許容誤差に 0 を渡すと 0.2 になります。
+
+`m := tidal.Transform{}.Scale(2, 2).Translate(28, 46)` は拡大してから移動します。`FillPath` と `Contains` には同じ変換と塗りつぶし規則を渡します。`StrokePath` と `ContainsStroke` の線幅は変換後のピクセル単位です。当たり判定には画像内のピクセル座標を使います。クリップや透明度は判定に影響しません。
+
 ## 表示内容を文字列で確認する
 
 特定のセルだけを調べるには `cell, ok, err := ui.CellAt(x, y)` を使います。`cell.Text()`、`cell.Width`、`cell.Style` で文字と幅、表示色や属性を確認できます。全角文字の後半のセルは空文字で幅は 0 です。`ui.TextCursor()` は IME 用に指定した入力位置を返します。どちらも `TestScreen` の `Step` 後に使えます。

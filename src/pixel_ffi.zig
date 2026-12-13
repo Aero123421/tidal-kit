@@ -411,3 +411,185 @@ test "PNG status operation and legacy ABI preserve the surface on failure" {
     try expect(tidal_pixels_pop_clip(ctx) == 1);
     try expect(tidal_pixels_data(ctx) == ptr and ctx.surface.image().pixel(1, 2) == 0x123456);
 }
+
+const vector = @import("vector.zig");
+
+const PathCommand = extern struct {
+    kind: u32,
+    x1: f32 = 0,
+    y1: f32 = 0,
+    x2: f32 = 0,
+    y2: f32 = 0,
+    x3: f32 = 0,
+    y3: f32 = 0,
+
+    fn append(cmd: *align(1) const PathCommand, path: *vector.Path) !void {
+        switch (cmd.kind) {
+            0 => try path.moveTo(cmd.x1, cmd.y1),
+            1 => try path.lineTo(cmd.x1, cmd.y1),
+            2 => try path.quadraticTo(cmd.x1, cmd.y1, cmd.x2, cmd.y2),
+            3 => try path.cubicTo(cmd.x1, cmd.y1, cmd.x2, cmd.y2, cmd.x3, cmd.y3),
+            4 => try path.close(),
+            else => return error.InvalidCommand,
+        }
+    }
+};
+
+const Matrix = extern struct {
+    a: f32 = 1,
+    b: f32 = 0,
+    c: f32 = 0,
+    d: f32 = 1,
+    tx: f32 = 0,
+    ty: f32 = 0,
+};
+
+fn transform(value: ?*align(1) const Matrix) ?vector.Transform {
+    const m = value orelse return .{};
+    for ([_]f32{ m.a, m.b, m.c, m.d, m.tx, m.ty }) |v| {
+        if (!position(v)) return null;
+    }
+    return .{ .a = m.a, .b = m.b, .c = m.c, .d = m.d, .tx = m.tx, .ty = m.ty };
+}
+
+fn fillRule(rule: u32) ?vector.Rule {
+    return switch (rule) {
+        0 => .even_odd,
+        1 => .non_zero,
+        else => null,
+    };
+}
+
+// Allocate the path header and just the flattened vertices in a single
+// block. Native page allocators round even small independent blocks up.
+const path_align = @max(@alignOf(vector.Path), @alignOf(vector.Vertex));
+const vertices_at = std.mem.alignForward(usize, @sizeOf(vector.Path), @alignOf(vector.Vertex));
+
+fn pathBytes(count: usize) usize {
+    return vertices_at + count * @sizeOf(vector.Vertex);
+}
+
+export fn tidal_pixels_path_create(commands: ?[*]align(1) const PathCommand, count: u32, tolerance: f32) ?*vector.Path {
+    if (count == 0 or count > vector.max_vertices or !(tolerance >= 0.001 and tolerance <= 4096)) return null;
+    var buffer: [vector.max_vertices]vector.Vertex = undefined;
+    var path = vector.Path.init(&buffer);
+    path.tolerance = tolerance;
+    for ((commands orelse return null)[0..count]) |*cmd| cmd.append(&path) catch return null;
+
+    const memory = alloc.alignedAlloc(u8, path_align, pathBytes(path.len)) catch return null;
+    const owned: *vector.Path = @ptrCast(memory.ptr);
+    const vertices = std.mem.bytesAsSlice(vector.Vertex, memory[vertices_at..]);
+    @memcpy(vertices, buffer[0..path.len]);
+    owned.* = .{ .storage = vertices, .len = path.len, .tolerance = tolerance };
+    return owned;
+}
+
+export fn tidal_pixels_path_destroy(handle: ?*vector.Path) void {
+    const path = handle orelse return;
+    const ptr: [*]align(path_align) u8 = @alignCast(@ptrCast(path));
+    alloc.free(ptr[0..pathBytes(path.len)]);
+}
+
+export fn tidal_pixels_fill_path(handle: ?*Context, source: ?*const vector.Path, matrix: ?*align(1) const Matrix, rule: u32, rgb: u32, alpha: u32) u32 {
+    const ctx = handle orelse return 0;
+    const path = source orelse return 0;
+    if (!ink(rgb, alpha)) return 0;
+    path.fill(ctx.view, .{
+        .color = rgb,
+        .alpha = @intCast(alpha),
+        .rule = fillRule(rule) orelse return 0,
+        .transform = transform(matrix) orelse return 0,
+    }) catch return 0;
+    return 1;
+}
+
+export fn tidal_pixels_stroke_path(handle: ?*Context, source: ?*const vector.Path, matrix: ?*align(1) const Matrix, width: f32, rgb: u32, alpha: u32) u32 {
+    const ctx = handle orelse return 0;
+    const path = source orelse return 0;
+    if (!ink(rgb, alpha)) return 0;
+    path.stroke(ctx.view, .{
+        .color = rgb,
+        .alpha = @intCast(alpha),
+        .width = width,
+        .transform = transform(matrix) orelse return 0,
+    }) catch return 0;
+    return 1;
+}
+
+export fn tidal_pixels_path_contains(source: ?*const vector.Path, matrix: ?*align(1) const Matrix, rule: u32, x: f32, y: f32) i32 {
+    const path = source orelse return -1;
+    return @intFromBool(path.contains(x, y, .{
+        .rule = fillRule(rule) orelse return -1,
+        .transform = transform(matrix) orelse return -1,
+    }) catch return -1);
+}
+
+export fn tidal_pixels_path_contains_stroke(source: ?*const vector.Path, matrix: ?*align(1) const Matrix, width: f32, x: f32, y: f32) i32 {
+    const path = source orelse return -1;
+    return @intFromBool(path.containsStroke(x, y, .{
+        .width = width,
+        .transform = transform(matrix) orelse return -1,
+    }) catch return -1);
+}
+
+test "compiled paths own exactly their vertices and survive input staging reuse and surface destruction" {
+    const commands = [_]PathCommand{
+        .{ .kind = 0, .x1 = 2, .y1 = 2 },
+        .{ .kind = 1, .x1 = 8, .y1 = 2 },
+        .{ .kind = 2, .x1 = 10, .y1 = 4, .x2 = 8, .y2 = 8 },
+        .{ .kind = 3, .x1 = 5, .y1 = 9, .x2 = 3, .y2 = 9, .x3 = 2, .y3 = 8 },
+        .{ .kind = 4 },
+    };
+    const path = blk: {
+        const staging = tidal_pixels_create(1, 1).?;
+        defer tidal_pixels_destroy(staging);
+        // Wasm and packed command data need not be float-aligned.
+        const bytes = tidal_pixels_input(staging, 1 + @sizeOf(@TypeOf(commands))).? + 1;
+        @memcpy(bytes[0..@sizeOf(@TypeOf(commands))], std.mem.asBytes(&commands));
+        const result = tidal_pixels_path_create(@ptrCast(bytes), commands.len, 0.125).?;
+        @memset(bytes[0..@sizeOf(@TypeOf(commands))], 0);
+        break :blk result;
+    };
+    defer tidal_pixels_path_destroy(path);
+    try expect(path.len > 4 and path.len == path.storage.len);
+    const matrix = Matrix{ .tx = 5, .ty = 3 };
+    try expect(tidal_pixels_path_contains(path, &matrix, 0, 10, 8) == 1);
+    try expect(tidal_pixels_path_contains(path, &matrix, 1, 5, 5) == 0);
+    try expect(tidal_pixels_path_contains_stroke(path, &matrix, 1, 10, 5) == 1);
+    try expect(tidal_pixels_path_contains_stroke(path, null, 1, 10, 5) == 0);
+    const ctx = tidal_pixels_create(20, 20).?;
+    defer tidal_pixels_destroy(ctx);
+    try expect(tidal_pixels_fill_path(ctx, path, &matrix, 0, 0x284297, 255) == 1);
+    try expect(tidal_pixels_stroke_path(ctx, path, &matrix, 1, 0xffffff, 255) == 1);
+    try expect(ctx.surface.image().pixel(10, 8) == 0x284297);
+}
+
+test "path ABI rejects invalid commands, bounds and styles before drawing" {
+    const nan = std.math.nan(f32);
+    const good = [_]PathCommand{ .{ .kind = 0, .x1 = 2, .y1 = 1 }, .{ .kind = 1, .x1 = 4, .y1 = 3 } };
+    for ([_]f32{ nan, -1, 0, 0.0001, 4097 }) |tol| try expect(tidal_pixels_path_create(&good, good.len, tol) == null);
+    try expect(tidal_pixels_path_create(null, 1, 0.2) == null);
+    try expect(tidal_pixels_path_create(&good, 0, 0.2) == null);
+    try expect(tidal_pixels_path_create(&good, 1025, 0.2) == null);
+    try expect(tidal_pixels_path_create(&.{.{ .kind = 8 }}, 1, 0.2) == null);
+    try expect(tidal_pixels_path_create(&.{.{ .kind = 0, .x1 = nan }}, 1, 0.2) == null);
+    try expect(tidal_pixels_path_create(&.{.{ .kind = 1 }}, 1, 0.2) == null);
+    tidal_pixels_path_destroy(null);
+    const path = tidal_pixels_path_create(&good, good.len, 0.2).?;
+    defer tidal_pixels_path_destroy(path);
+    const ctx = tidal_pixels_create(8, 8).?;
+    defer tidal_pixels_destroy(ctx);
+    try expect(tidal_pixels_fill_path(ctx, path, null, 2, 1, 1) == 0);
+    try expect(tidal_pixels_fill_path(ctx, path, null, 1, 0x11223344, 1) == 0);
+    try expect(tidal_pixels_stroke_path(ctx, path, null, 1, 1, 256) == 0);
+    try expect(tidal_pixels_path_contains(null, null, 0, 0, 0) == -1);
+    try expect(tidal_pixels_path_contains(path, null, 2, 0, 0) == -1);
+    try expect(tidal_pixels_path_contains_stroke(path, null, 0, 0, 0) == -1);
+    for ([_]Matrix{ .{ .a = nan }, .{ .tx = max_coord }, .{ .b = max_coord + 1 } }) |matrix| {
+        try expect(tidal_pixels_fill_path(ctx, path, &matrix, 0, 1, 0) == 0);
+        try expect(tidal_pixels_stroke_path(ctx, path, &matrix, 1, 1, 0) == 0);
+        try expect(tidal_pixels_path_contains(path, &matrix, 0, 3, 2) == -1);
+        try expect(tidal_pixels_path_contains_stroke(path, &matrix, 1, 3, 2) == -1);
+    }
+    for (ctx.surface.bytes) |byte| try expect(byte == 0);
+}

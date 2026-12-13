@@ -25,7 +25,7 @@ Windows では `.venv/Scripts/python.exe` を使用してください。wheel �
 | macOS Apple Silicon | libtidal.dylib、libtidal_pixels.dylib | macosx_N_0_arm64。N はビルドしたライブラリの最小 OS メジャー版 |
 | Windows x64 | tidal.dll、tidal_pixels.dll | win_amd64 |
 
-画像用ライブラリは最初の `PixelSurface` 作成時に読み込みます。ソースからビルドする場合は Zig 0.14.1 で `zig build native pixels -Doptimize=ReleaseSafe` を実行します。ソースツリーからも `python3 bindings/python/demo.py` で試せます。通常は Python ファイルの隣のライブラリを使います。ソースツリーの場合のみ zig-out、対応 OS の dist の順にも探します。独自のライブラリを指定する場合は、信頼できるファイルのパスを `Tidal(..., library=path)`、`App(library=path)`、`Decoder(library=path)` または `PixelSurface(..., library=path)` に渡します。
+画像用ライブラリは最初に `PixelSurface` または `VectorPath` を作成したときに読み込みます。ソースからビルドする場合は Zig 0.14.1 で `zig build native pixels -Doptimize=ReleaseSafe` を実行します。ソースツリーからも `python3 bindings/python/demo.py` で試せます。通常は Python ファイルの隣のライブラリを使います。ソースツリーの場合のみ zig-out、対応 OS の dist の順にも探します。独自のライブラリを指定する場合は、信頼できるファイルのパスを `Tidal(..., library=path)`、`App(library=path)`、`Decoder(library=path)` または `PixelSurface(..., library=path)` に渡します。
 
 ## 既存のアプリに描画を追加する
 
@@ -509,6 +509,37 @@ with Tidal(40, 11) as ui:
 - `rgb()` は独立したバイト列を返します。`copy_rgb(output)` なら `bytearray(3 * width * height)` を再利用できます。`write_rgb(data)` は全画素を置き換えます。別の画像を拡大縮小して重ねるには `composite(source, x, y, width, height)`、RGB24 データには `composite_rgb(data, src_width, src_height, x, y, width, height)` を使います。
 - `load_png(data, max_width=1280, max_height=960, background=0xFFFFFF)` は 8 ビット、非インターレースの静止 PNG を読み込みます。縦横比を保ち、必要な場合だけ縮小し、透過部分を背景色と合成して寸法を更新します。入力は 16 MiB、16,777,216 画素以内で各辺 8,192 以下です。`allow_tall=True` では入力の高さだけ 32,768 まで許可します。出力の上限には画像の寸法制限が適用されます。失敗時は元の画像が残ります。`PngError` の `status` を `PngStatus` と比較して原因を判定できます。
 - `kitty(image_id, cols, rows)` と `remove_kitty(image_id)` は Kitty Graphics 用の独立したバイト列を返します。対応を確認済みの端末だけに送り、アプリが所有する重複しない 1〜4,294,967,295 の ID を使います。自動送信や端末の検出は行いません。
+
+### パスを再利用して描画と当たり判定を行う
+
+ピンの輪郭を 1 回だけ作り、変換を変えて 2 か所に描きます。画像上のピクセル座標で、ピンの内部、中央の穴、先端の線を判定します。
+
+```python
+from tidal import PathCommand as P, PixelSurface, Transform, VectorPath
+
+pin = [
+    P.move(0, 12), P.cubic(-2, 9, -6, 5, -6, 0),
+    P.quadratic(-6, -6, 0, -6), P.quadratic(6, -6, 6, 0),
+    P.cubic(6, 5, 2, 9, 0, 12), P.close(),
+    P.move(2, 0), P.quadratic(2, 2, 0, 2), P.quadratic(-2, 2, -2, 0),
+    P.quadratic(-2, -2, 0, -2), P.quadratic(2, -2, 2, 0), P.close(),
+]
+with VectorPath(pin) as path, PixelSurface(72, 36) as image:
+    image.clear(0x172330)
+    for x in (18, 54):
+        t = Transform().scale(1.25).translate(x, 15)
+        image.fill_path(path, 0x64CED3, transform=t, alpha=210)
+        image.stroke_path(path, 0xFFDF97, transform=t, width=2)
+        assert path.contains(x, 22, transform=t)
+        assert not path.contains(x, 15, transform=t)
+        assert path.contains_stroke(x, 30, transform=t, width=2)
+    rgb = image.rgb()
+```
+
+- 各輪郭を `move` で開始し、`line`、`quadratic`、`cubic` で線を追加します。曲線は制御点、終点の順に指定します。塗りつぶしでは開いた輪郭も閉じます。線の端と継ぎ目は丸くなり、始点に戻る線は `P.close()` で追加します。既定の `FillRule.EVEN_ODD` では内側の輪郭が穴になります。巻き数で判定するには塗りつぶしと `contains` の両方に `rule=FillRule.NON_ZERO` を指定します。
+- `Transform()` は恒等変換です。`scale`、`rotate(ラジアン)`、`translate`、`then(other)` を呼んだ順に適用します。線幅は変換後も同じピクセル数（0 より大きく 16,384 以下）です。当たり判定はクリップ、アンチエイリアス、不透明度の影響を受けません。
+- `VectorPath(commands, tolerance=0.2)` には 1～1,024 個の命令を渡せます。曲線を折れ線に変換した後の頂点数は最大 1,024 個です。拡大時の精度を上げるには許容誤差（パス座標で 0.001～4,096）を小さくします。座標、変換後の点、行列の係数は絶対値が 1,048,576 以下の有限値にします。
+- パスと画像には同じ画像用ライブラリを使い、作成したスレッドで操作します。パスは頂点を保持するので、画像をリサイズしたり閉じたりしても再利用できます。`with` または `path.close()` で解放します。パスに未対応の旧版では作成時に `NotImplementedError` が発生します。
 
 ## 複数の命令を一括で送る
 

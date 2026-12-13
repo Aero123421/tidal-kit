@@ -1,6 +1,7 @@
 """Run python3 bindings/python/test_tidal.py from the repository root."""
 import copy
 import ctypes
+import math
 import pickle
 import struct
 import sys
@@ -19,6 +20,7 @@ from tidal import (Action, App, Attr, Batch, Cell, Decoder, FocusEvent, ImageMet
                    DataGrid, GridEffect, GridRect, GridSpan,
                    Field, FieldResult, FieldState, FilterIndex, find,
                    MouseEvent, MousePixel, PasteEvent, PixelSurface, PngError, PngStatus, Tidal,
+                   VectorPath, PathCommand as P, Transform, FillRule,
                    TextArea, TextAreaState, Picker, CommandPalette, Command, Edit,
                    Choice, VirtualList, TestScreen, Theme, Focus, Region, Route, Split, SplitLayout)
 
@@ -737,6 +739,105 @@ assert asyncio.run(asyncio.to_thread(session, quit_on_ctrl_c=False)) == [
             api.tidal_app_images.assert_not_called()
             api.tidal_waker_notify.assert_called_once()
             api.tidal_app_present.assert_not_called()
+
+
+class TestVectorPath(unittest.TestCase):
+    def test_curves_holes_and_reuse(self):
+        ops = [P.move(3, 3), P.line(17, 3), P.quadratic(23, 4, 19, 13),
+               P.cubic(17, 18, 2, 19, 3, 3), P.close(),
+               P.move(7, 7), P.line(11, 7), P.line(11, 10), P.line(7, 10), P.close()]
+        t = Transform().scale(1.5, 1.25).translate(4, 2)
+        self.assertEqual(t, Transform(1.5, 0, 0, 1.25, 4, 2))
+        with VectorPath(iter(ops), tolerance=0.125) as path:
+            ops.clear()
+            self.assertFalse(path.contains(17, 12, transform=t))
+            self.assertTrue(path.contains(17, 12, transform=t, rule=FillRule.NON_ZERO))
+            self.assertTrue(path.contains_stroke(9, 6, transform=t, width=1.75))
+            with PixelSurface(48, 32) as image:
+                image.clear(0x172330)
+                image.fill_path(path, 0x64CED3, transform=t, alpha=178)
+                pixels = image.rgb()
+                hole = (12 * 48 + 17) * 3
+                self.assertEqual(pixels[hole:hole + 3], bytes.fromhex("172330"))
+                self.assertNotEqual(pixels[:3], pixels[hole - 15:hole - 12])
+                image.stroke_path(path, 0xFFDF97, transform=t, width=1.75, alpha=211)
+                self.assertNotEqual(pixels, image.rgb())
+            with PixelSurface(2, 2) as other:
+                other.resize(48, 32)
+                other.fill_path(path, 0xFFFFFF, transform=t, rule=FillRule.NON_ZERO)
+                self.assertEqual(other.rgb()[hole:hole + 3], bytes([255] * 3))
+                self.assertTrue(path.contains(4, 4))
+
+    def test_clip_transform_and_open_contour(self):
+        ops = [P.move(0, 0), P.line(4, 0), P.line(4, 4)]
+        base = Transform().scale(2)
+        t = base.rotate(math.pi / 2).translate(10, 1)
+        self.assertEqual(t, base.then(Transform().rotate(math.pi / 2).translate(10, 1)))
+        self.assertEqual(base, Transform(a=2, d=2))
+        with VectorPath(ops) as path, PixelSurface(12, 12) as image:
+            self.assertTrue(path.contains(8, 7, transform=t))
+            self.assertFalse(path.contains_stroke(6, 5, transform=t))
+            self.assertTrue(path.contains_stroke(10, 0.5, transform=t, width=2))
+            self.assertFalse(path.contains_stroke(11.5, 6, transform=t, width=2))
+            with VectorPath(ops + [P.close()]) as closed:
+                self.assertTrue(closed.contains_stroke(6, 5, transform=t))
+            with image.clip(0, 0, 2, 2):
+                image.fill_path(path, 0xFFFFFF, transform=t)
+                image.stroke_path(path, 0xFFFFFF, transform=t)
+                self.assertTrue(path.contains(8, 7, transform=t))
+            image.fill_path(path, 0xFFFFFF, transform=t, alpha=0)
+            self.assertEqual(image.rgb(), bytes(12 * 12 * 3))
+            image.fill_path(path, 0xFFFFFF, transform=t)
+            self.assertIn(bytes([255] * 3), image.rgb())
+
+    def test_invalid_path(self):
+        move = P.move(0, 0)
+        for commands in ([], [move] * 1025, [P.close()], [P.line(0, 1)],
+                         [move, P.close(), P.line(2, 2)], [P.move(math.inf, 0)],
+                         [move, P.quadratic(1, 1, 2**21, 0)], [P("move", (0,))],
+                         [P("arc", ())], [move] + [P.quadratic(0, 10, 1, 1)] * 1023):
+            with self.assertRaises(ValueError):
+                VectorPath(commands)
+        for value in (0.0009, 4097, math.nan):
+            with self.assertRaises(ValueError):
+                VectorPath([move], tolerance=value)
+        for commands in ([move, "close"], [P.move(True, 0)]):
+            with self.assertRaises(TypeError):
+                VectorPath(commands)
+        with self.assertRaises(ValueError):
+            Transform(tx=math.nan)
+        with self.assertRaises(ValueError):
+            Transform().scale(1024).scale(1025)
+        with self.assertRaises(TypeError):
+            Transform().then(1)
+
+    def test_errors_and_ownership(self):
+        with PixelSurface(4, 4) as image:
+            with VectorPath([P.move(1, 1), P.line(3, 3)]) as path:
+                bad = Transform(tx=2**20)
+                for call in (lambda: path.contains(1, 1, transform=bad),
+                             lambda: image.fill_path(path, 1, transform=bad),
+                             lambda: image.stroke_path(path, 1, width=0),
+                             lambda: image.fill_path(path, 1, alpha=256),
+                             lambda: path.contains_stroke(1, 1, width=16385),
+                             lambda: path.contains(math.nan, 0)):
+                    with self.assertRaises(ValueError):
+                        call()
+                self.assertEqual(image.rgb(), bytes(48))
+                for call in (lambda: image.stroke_path(None, 1), lambda: image.fill_path(path, 1, rule=True),
+                             lambda: path.contains(1, 0, transform=1), lambda: copy.copy(path)):
+                    with self.assertRaises(TypeError):
+                        call()
+                with ThreadPoolExecutor(1) as pool:
+                    with self.assertRaises(RuntimeError):
+                        pool.submit(path.close).result()
+                image.stroke_path(path, 0xFFFFFF)
+                self.assertNotEqual(image.rgb(), bytes(48))
+            path.close()
+            with self.assertRaises(RuntimeError):
+                path.contains(1, 1)
+            with self.assertRaises(RuntimeError):
+                image.fill_path(path, 1)
 
 
 class TestPixels(unittest.TestCase):

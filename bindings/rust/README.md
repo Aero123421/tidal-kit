@@ -450,6 +450,38 @@ To open a thumbnail from memory, call `PixelSurface::from_png(&bytes, PngOptions
 
 When managing terminal output yourself on a known Kitty Graphics terminal, `image.kitty(id, cols, rows)?` returns borrowed bytes for placement at the cursor. Allocate a unique nonzero ID and send `image.remove_kitty(id)?` to delete it. The host controls output. Copy with `.to_vec()` if the bytes must outlive the borrow.
 
+### Reuse a vector path
+
+With `pixels` enabled, compile a shape once, then reuse it across frames and surfaces. This example draws two markers and checks a point on each. Use the same transform for drawing and for pointer coordinates mapped into image pixels.
+
+```rust
+use tidal_kit::{FillRule, PathCommand as P, PixelSurface, Result, Transform, VectorPath};
+
+fn main() -> Result<()> {
+    let marker = VectorPath::new(&[
+        P::move_to(0., 8.),
+        P::quadratic_to(-6., 2., -6., -1.),
+        P::cubic_to(-6., -9., 6., -9., 6., -1.),
+        P::quadratic_to(6., 2., 0., 8.),
+        P::close(),
+    ])?;
+    let mut image = PixelSurface::new(48, 24)?;
+    let mut canvas = image.canvas();
+    for x in [12., 36.] {
+        let pose = Transform::IDENTITY.translate(x, 12.);
+        canvas.fill_path(&marker, pose, FillRule::EvenOdd, 0x64ced3, 220)?;
+        canvas.stroke_path(&marker, pose, 1.5, 0xffdf97, 255)?;
+        assert!(marker.contains(x, 12., pose, FillRule::EvenOdd)?);
+        assert!(marker.contains_stroke(x + 6., 11., pose, 1.5)?);
+    }
+    Ok(())
+}
+```
+
+- **Geometry.** Start each contour with `move_to`. Fills close open contours. Strokes close only on `close()` and use round caps and joins. `EvenOdd` cuts a hole in nested contours regardless of direction. With `NonZero`, wind the inner contour in the opposite direction.
+- **Coordinates.** `scale`, `rotate` (radians, clockwise on screen) and `translate` apply in written order. Stroke width stays in device pixels. Hit tests ignore clips, antialiasing and opacity. Check the visible area separately.
+- **Limits.** Use up to 1,024 commands and 1,024 flattened vertices. `VectorPath::with_tolerance(&commands, 0.1)` preserves more detail when zooming than the default 0.2 path units. Use the matching Tidal Pixels library from this SDK. Earlier ABI 1 libraries may lack the path symbols.
+
 ## Draw a clickable bar chart
 
 Pass a slice of `Bar` values to `ui.diverging_bars(area, &bars, BarOptions::default())?`. Each bar has unsigned `up` and `down` magnitudes and a `muted` flag. For example, use `Bar { up: 24, down: 7, muted: false }` for 24 additions and seven deletions. Set `selected: Some(i)` to highlight a zero-based source index. Use `logarithmic: true` for large differences in scale or `monochrome: true` to choose glyphs that indicate direction without color. A monochrome renderer selects these glyphs automatically and suppresses color escapes. Use `Theme::DUSK` for widgets beside the chart.

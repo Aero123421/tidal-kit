@@ -27,23 +27,23 @@ def main():
     wasm = args.wasm_dir or prefix / "lib"
     zig = [sys.executable, "-m", "ziglang"] if find_spec("ziglang") else ["zig"]
     headers = prefix / "include"
+    declared = set()
     for name in ("tidal.h", "tidal_pixels.h"):
-        if (ROOT / "include" / name).read_bytes() != (headers / name).read_bytes():
+        data = (headers / name).read_bytes()
+        if (ROOT / "include" / name).read_bytes() != data:
             raise ValueError(f"Stale installed header {headers / name}")
+        code = re.sub(r"/\*.*?\*/|//[^\n]*", "", data.decode("utf-8"), flags=re.S)
+        declared.update(re.findall(r"\b(tidal_\w+)\s*\(", code))
     baseline = CLIENT.read_text(encoding="utf-8")
     names = re.findall(r"^API\((tidal_\w+),", baseline, re.M)
     extra = re.findall(r"^NATIVE_API\((tidal_\w+),", baseline, re.M)
-    if len(names) < 55 or len(extra) < 64 or len(names + extra) != len(set(names + extra)):
+    checked = set(names + extra)
+    if len(names) < 87 or len(extra) < 74 or len(names + extra) != len(checked):
         raise ValueError("Invalid ABI 1 baseline")
-    flags = ["-std=c11", "-Werror", "-I", str(headers)]
-    if b"tidal_pixels_load_png(" in (headers / "tidal_pixels.h").read_bytes():
-        flags.append("-DCHECK_PNG")
-    else:
-        names.remove("tidal_pixels_load_png")
-    if b"tidal_pixels_load_png_status(" in (headers / "tidal_pixels.h").read_bytes():
-        flags.append("-DCHECK_PNG_STATUS")
-    else:
-        names.remove("tidal_pixels_load_png_status")
+    if checked != declared:
+        raise ValueError(f"Unverified declarations: {sorted(declared - checked)}, "
+                         f"missing declarations: {sorted(checked - declared)}")
+    flags = ["-std=c11", "-Werror", "-I", str(headers), "-DCHECK_PNG", "-DCHECK_PNG_STATUS"]
     with TemporaryDirectory(prefix="tidal abi ") as tmp:
         obj, module = Path(tmp, "client.o"), Path(tmp, "client.wasm")
         subprocess.run([*zig, "cc", *flags, "-c", CLIENT, "-o", obj], check=True)

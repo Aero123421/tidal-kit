@@ -28,12 +28,12 @@ pub const Point = struct {
     }
 
     // Distance to the finite chord also handles loops and reversals.
-    fn distance2(p: Point, a: Point, b: Point) f32 {
-        const dx = b.x - a.x;
-        const dy = b.y - a.y;
+    fn distance2(p: Point, a: Point, b: Point, comptime T: type) T {
+        const dx = @as(T, b.x) - a.x;
+        const dy = @as(T, b.y) - a.y;
         const length2 = dx * dx + dy * dy;
-        const px = p.x - a.x;
-        const py = p.y - a.y;
+        const px = @as(T, p.x) - a.x;
+        const py = @as(T, p.y) - a.y;
         const t = if (length2 == 0) 0 else std.math.clamp((px * dx + py * dy) / length2, 0, 1);
         const x = px - t * dx;
         const y = py - t * dy;
@@ -108,6 +108,10 @@ pub const Stroke = struct {
     /// Width in device pixels. Round joins and caps.
     width: f32 = 1,
     transform: Transform = .{},
+
+    fn checkWidth(self: Stroke) Error!void {
+        if (!(self.width > 0 and self.width <= axis_limit * 2)) return error.InvalidWidth;
+    }
 };
 
 pub const Path = struct {
@@ -157,7 +161,7 @@ pub const Path = struct {
     }
 
     fn quad(self: *Path, a: Point, c: Point, b: Point, tol2: f32, depth: u8) Error!void {
-        if (c.distance2(a, b) <= tol2) return self.add(.{ .p = b });
+        if (c.distance2(a, b, f32) <= tol2) return self.add(.{ .p = b });
         if (depth == max_depth) return error.CurveTooComplex;
         const l = a.mid(c);
         const r = c.mid(b);
@@ -173,7 +177,7 @@ pub const Path = struct {
     }
 
     fn cubic(self: *Path, a: Point, c: Point, d: Point, b: Point, tol2: f32, depth: u8) Error!void {
-        if (c.distance2(a, b) <= tol2 and d.distance2(a, b) <= tol2) return self.add(.{ .p = b });
+        if (c.distance2(a, b, f32) <= tol2 and d.distance2(a, b, f32) <= tol2) return self.add(.{ .p = b });
         if (depth == max_depth) return error.CurveTooComplex;
         const l = a.mid(c);
         const m = c.mid(d);
@@ -199,7 +203,7 @@ pub const Path = struct {
     /// Stroke width stays constant under scaling. Intersecting strokes in a
     /// single call are combined before blending to avoid darker joins.
     pub fn stroke(self: *const Path, c: raster.Canvas, paint: Stroke) Error!void {
-        if (!(paint.width > 0 and paint.width <= axis_limit * 2)) return error.InvalidWidth;
+        try paint.checkWidth();
         try self.paintPath(c, paint, paint.width * 0.5);
     }
 
@@ -207,23 +211,54 @@ pub const Path = struct {
     /// This is a geometric test and does not apply the canvas clip or alpha.
     pub fn contains(self: *const Path, x: f32, y: f32, paint: Fill) Error!bool {
         _ = try Point.checked(x, y);
-        var list: Edges = .{};
-        try list.build(self, paint.transform, true, 0);
-        var winding: i32 = 0;
-        for (list.items[0..list.len]) |edge| {
-            if (y >= edge.a.y and y < edge.b.y and x >= edge.crossing(y)) winding += edge.dir;
+        var hit = FillHit{ .x = x, .y = y };
+        try self.edges(paint.transform, true, &hit);
+        return inside(hit.winding, paint.rule);
+    }
+
+    /// Test the round stroke in device pixels, including its boundary.
+    /// As with contains, the canvas clip, alpha and antialiasing are ignored.
+    /// Only explicitly closed contours have a final segment to their start.
+    pub fn containsStroke(self: *const Path, x: f32, y: f32, paint: Stroke) Error!bool {
+        try paint.checkWidth();
+        const radius = @as(f64, paint.width) * 0.5;
+        var hit = StrokeHit{ .point = try Point.checked(x, y), .radius2 = radius * radius };
+        try self.edges(paint.transform, false, &hit);
+        return hit.found;
+    }
+
+    // Stream transformed segments to the painter or hit test. Always check
+    // every vertex, including isolated moves and those after a positive hit.
+    fn edges(self: *const Path, matrix: Transform, filling: bool, out: anytype) Error!void {
+        try matrix.check();
+        if (self.len > max_vertices or self.len > self.storage.len) return error.PathFull;
+        const v = self.storage[0..self.len];
+        var first: Point = undefined;
+        var prev: Point = undefined;
+        for (v, 0..) |item, i| {
+            const p = matrix.apply(item.p);
+            _ = try Point.checked(p.x, p.y);
+            if (item.move or i == 0) {
+                first = p;
+            } else {
+                out.add(prev, p);
+                const last = i + 1 == v.len or v[i + 1].move;
+                if (last and (filling or item.closed)) out.add(p, first);
+            }
+            prev = p;
         }
-        return inside(winding, paint.rule);
     }
 
     fn paintPath(self: *const Path, c: raster.Canvas, paint: anytype, radius: f32) Error!void {
         const filling = @TypeOf(paint) == Fill;
         const clip = c.bounds;
         if (clip.x1 > axis_limit or clip.y1 > axis_limit) return error.InvalidCanvas;
-        if (clip.x0 >= clip.x1 or clip.y0 >= clip.y1 or self.len == 0 or paint.alpha == 0) return;
-        var list: Edges = .{};
-        try list.build(self, paint.transform, filling, radius);
-        if (list.len == 0) return;
+        // Keep the scratch array out of the initializer to avoid copying
+        // all 1,024 slots when drawing a small icon.
+        var storage: [max_vertices]Edge = undefined;
+        var list = Edges{ .items = &storage, .radius = radius };
+        try self.edges(paint.transform, filling, &list);
+        if (list.len == 0 or clip.empty() or paint.alpha == 0) return;
         const x0 = @max(clip.x0, index(@floor(list.min.x - radius)));
         const x1 = @min(clip.x1, index(@ceil(list.max.x + radius)));
         const y0 = @max(clip.y0, index(@floor(list.min.y - radius)));
@@ -330,7 +365,14 @@ const Edge = struct {
     a: Point,
     b: Point,
     dir: i32,
-    offset: Point,
+    offset: Point = .{ .x = 0, .y = 0 },
+
+    fn ordered(a: Point, b: Point) Edge {
+        return if (b.y < a.y)
+            .{ .a = b, .b = a, .dir = -1 }
+        else
+            .{ .a = a, .b = b, .dir = 1 };
+    }
 
     fn crossing(e: Edge, y: f32) f32 {
         const t = (y - e.a.y) / (e.b.y - e.a.y);
@@ -370,47 +412,49 @@ const Edge = struct {
     }
 };
 
+const FillHit = struct {
+    x: f32,
+    y: f32,
+    winding: i32 = 0,
+
+    fn add(self: *FillHit, a: Point, b: Point) void {
+        const e = Edge.ordered(a, b);
+        if (self.y >= e.a.y and self.y < e.b.y and self.x >= e.crossing(self.y)) self.winding += e.dir;
+    }
+};
+
+const StrokeHit = struct {
+    point: Point,
+    radius2: f64,
+    found: bool = false,
+
+    fn add(self: *StrokeHit, a: Point, b: Point) void {
+        // The union of finite segments swept by a disk includes the round
+        // joins, caps and any explicit zero-length lines. Keep subpixel
+        // precision even when the segment starts far outside the canvas.
+        if (!self.found) self.found = self.point.distance2(a, b, f64) <= self.radius2;
+    }
+};
+
 const Edges = struct {
-    items: [max_vertices]Edge = undefined,
+    items: []Edge,
+    radius: f32,
     len: usize = 0,
     min: Point = .{ .x = coordinate_limit, .y = coordinate_limit },
     max: Point = .{ .x = -coordinate_limit, .y = -coordinate_limit },
 
-    fn add(self: *Edges, a: Point, b: Point, radius: f32) void {
-        const up = b.y < a.y;
-        const top = if (up) b else a;
-        const bottom = if (up) a else b;
-        const dx = bottom.x - top.x;
-        const dy = bottom.y - top.y;
-        var normal = Point{ .x = 0, .y = 0 };
-        if (radius > 0 and dy > 0) {
+    fn add(self: *Edges, a: Point, b: Point) void {
+        var e = Edge.ordered(a, b);
+        self.min = .{ .x = @min(self.min.x, a.x, b.x), .y = @min(self.min.y, e.a.y) };
+        self.max = .{ .x = @max(self.max.x, a.x, b.x), .y = @max(self.max.y, e.b.y) };
+        if (self.radius > 0 and e.b.y > e.a.y) {
+            const dx = e.b.x - e.a.x;
+            const dy = e.b.y - e.a.y;
             const len = @sqrt(dx * dx + dy * dy);
-            if (len > 0) normal = .{ .x = radius * (dy / len), .y = radius * (dx / len) };
+            if (len > 0) e.offset = .{ .x = self.radius * (dy / len), .y = self.radius * (dx / len) };
         }
-        self.items[self.len] = .{ .a = top, .b = bottom, .dir = if (up) -1 else 1, .offset = normal };
+        self.items[self.len] = e;
         self.len += 1;
-    }
-
-    fn build(self: *Edges, path: *const Path, matrix: Transform, filling: bool, radius: f32) Error!void {
-        try matrix.check();
-        if (path.len > max_vertices or path.len > path.storage.len) return error.PathFull;
-        const v = path.storage[0..path.len];
-        var first: Point = undefined;
-        var prev: Point = undefined;
-        for (v, 0..) |item, i| {
-            const p = matrix.apply(item.p);
-            _ = try Point.checked(p.x, p.y);
-            self.min = .{ .x = @min(self.min.x, p.x), .y = @min(self.min.y, p.y) };
-            self.max = .{ .x = @max(self.max.x, p.x), .y = @max(self.max.y, p.y) };
-            if (item.move or i == 0) {
-                first = p;
-            } else {
-                self.add(prev, p, radius);
-                const last = i + 1 == v.len or v[i + 1].move;
-                if (last and (filling or item.closed)) self.add(p, first, radius);
-            }
-            prev = p;
-        }
     }
 };
 
@@ -549,7 +593,7 @@ test "capsule coverage matches geometric distance over several orientations" {
                     .x = toFloat(x) + (toFloat(sx) + 0.5) / 64,
                     .y = toFloat(y) + (toFloat(sy) + 0.5) / samples,
                 };
-                if (sample.distance2(a, b) <= radius * radius) n += 1;
+                if (sample.distance2(a, b, f32) <= radius * radius) n += 1;
             };
             const expected = @divTrunc(n * 255 + samples * 32, samples * 64);
             const actual: i32 = @intCast(s.image().pixel(x, y) & 255);
@@ -587,4 +631,95 @@ test "bounds, degenerate contours, invalid styles and transform order" {
     try t.expectEqualSlices(u8, &copy, &bytes);
     try p.stroke(s.canvas(), .{ .alpha = 96, .width = 2 });
     try t.expectEqual(96, s.image().pixel(0, 0) & 255);
+}
+
+test "stroke hits follow the painted contour, round caps and joins, and explicit close" {
+    const t = std.testing;
+    var vertices: [8]Vertex = undefined;
+    var path = Path.init(&vertices);
+    const style = Stroke{ .width = 4, .alpha = 0 };
+    try t.expect(!try path.containsStroke(0, 0, style));
+    try path.moveTo(0, 0);
+    try path.lineTo(16, 0);
+    try path.lineTo(16, 16);
+    try t.expect(try path.containsStroke(-2, 0, style));
+    try t.expect(!try path.containsStroke(-2, 0.1, style));
+    try t.expect(try path.containsStroke(17, -1, style));
+    try t.expect(!try path.containsStroke(17.5, -1.5, style));
+    try t.expect(try path.contains(8, 7, .{}));
+    try t.expect(!try path.containsStroke(8, 7, style));
+    try path.close();
+    try t.expect(try path.containsStroke(8, 7, style));
+
+    try path.moveTo(40, 16);
+    try t.expect(!try path.containsStroke(40, 16, style));
+    try path.lineTo(40, 16);
+    try t.expect(try path.containsStroke(40, 18, style));
+    try t.expect(!try path.containsStroke(40, 18.1, style));
+    try t.expect(!try path.containsStroke(28, 16, style));
+}
+
+test "scaled and reflected curves keep device stroke width and match solid pixels" {
+    const t = std.testing;
+    var bytes: [48 * 32 * 3]u8 = @splat(0);
+    const s = try raster.Surface.init(48, 32, &bytes);
+    var vertices: [64]Vertex = undefined;
+    var path = Path.init(&vertices);
+    path.tolerance = 0.01;
+    try path.moveTo(0, 0);
+    try path.quadraticTo(4, -6, 8, 0);
+    try path.lineTo(8, 6);
+    const style = Stroke{ .transform = (Transform{}).scaled(-5, 2).translated(44, 12), .width = 4 };
+    try path.stroke(s.canvas(), style);
+    try t.expect(try path.containsStroke(6, 22, style));
+    try t.expect(!try path.containsStroke(6.1, 22, style));
+    try t.expect(try path.containsStroke(4, 26, style));
+    for (0..32) |y| for (0..48) |x| {
+        const rgb = s.image().pixel(x, y);
+        if (rgb != 0 and rgb != 0xffffff) continue;
+        try t.expectEqual(rgb != 0, try path.containsStroke(toFloat(x) + 0.5, toFloat(y) + 0.5, style));
+    };
+}
+
+test "stroke hit precision with long data lines and collapsed transforms" {
+    const t = std.testing;
+    var vertices: [2]Vertex = undefined;
+    var path = Path.init(&vertices);
+    try path.moveTo(-coordinate_limit, 0);
+    try path.lineTo(0, 0);
+    // Projecting from the far endpoint in f32 would round this to a hit.
+    try t.expect(!try path.containsStroke(0.02, 0, .{ .width = 0.02 }));
+    try t.expect(try path.containsStroke(0.005, 0, .{ .width = 0.02 }));
+    const disk = Stroke{ .width = 2, .transform = .{ .a = 0, .tx = 3 } };
+    try t.expect(try path.containsStroke(3, 1, disk));
+    try t.expect(!try path.containsStroke(4, 1, disk));
+}
+
+test "transparent, clipped and hit-only operations validate all transformed vertices" {
+    const t = std.testing;
+    var bytes: [4 * 4 * 3]u8 = @splat(7);
+    const before = bytes;
+    const surface = try raster.Surface.init(4, 4, &bytes);
+    const c = surface.canvas();
+    const empty = c.clip(.{ .x = 5, .y = 0, .w = 1, .h = 1 });
+    var vertices: [6]Vertex = undefined;
+    var path = Path.init(&vertices);
+    const bad = Transform{ .b = std.math.nan(f32) };
+    try t.expectError(error.InvalidTransform, path.fill(c, .{ .transform = bad }));
+    try t.expectError(error.InvalidTransform, path.containsStroke(0, 0, .{ .transform = bad }));
+    try t.expectError(error.InvalidPoint, path.containsStroke(0, std.math.inf(f32), .{}));
+    for ([_]f32{ 0, -1, 16385, std.math.nan(f32) }) |w|
+        try t.expectError(error.InvalidWidth, path.containsStroke(0, 0, .{ .width = w }));
+    try box(&path, 0, 0, 3, 3);
+    try path.fill(c, .{ .alpha = 0 });
+    try path.stroke(empty, .{});
+    try t.expectError(error.InvalidTransform, path.fill(empty, .{ .transform = bad }));
+    try t.expectError(error.InvalidTransform, path.stroke(c, .{ .alpha = 0, .transform = bad }));
+    try path.moveTo(coordinate_limit, 0);
+    const shifted = Transform{ .tx = 1 };
+    try t.expectError(error.InvalidPoint, path.containsStroke(1, 0, .{ .transform = shifted }));
+    try t.expectError(error.InvalidPoint, path.contains(2, 2, .{ .transform = shifted }));
+    try t.expectError(error.InvalidPoint, path.stroke(empty, .{ .transform = shifted }));
+    try t.expectError(error.InvalidPoint, path.fill(c, .{ .alpha = 0, .transform = shifted }));
+    try t.expectEqualSlices(u8, &before, &bytes);
 }

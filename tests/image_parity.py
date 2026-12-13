@@ -1,9 +1,10 @@
-"""Compare one raster scene, 12 cell placements and idle redraws via public APIs.
+"""Compare paths, hit tests, raster drawing and 12 cell placements via public APIs.
 
-Use --prefix zig-out or --prefix dist/linux-x64. With --static, C, Rust and Go
+Use --prefix zig-out or --prefix dist/linux-x64. With --static, C, C++, Rust and Go
 link archives. Python still loads shared libraries. No network or TTY required.
 """
 import argparse
+from hashlib import sha256
 import os
 from pathlib import Path
 import shutil
@@ -14,16 +15,38 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 CLIENTS = ROOT / "tests/image_parity"
 sys.path.insert(0, str(ROOT / "bindings/python"))
-from tidal import PixelSurface, Tidal
+from tidal import FillRule, PathCommand as P, PixelSurface, Tidal, Transform, VectorPath
 
 FITS = ("contain", "stretch", "cover")
 MODES = ("quadrants", "half", "mono", "auto")
 RGB_LEN = 13 * 7 * 3
+PATH_LEN = 48 * 32 * 3
+PATH_HASH = "094569f334080fb6902f19cc2ab855c3368dbd0306baf267a2c2772b52e0436f"
+# Width, height, then even-odd, non-zero and stroke hit results.
+PATH_META = bytes((48, 32, 0, 1, 1))
+
+
+def path_scene(library):
+    commands = [P.move(3, 3), P.line(17, 3), P.quadratic(23, 4, 19, 13),
+                P.cubic(17, 18, 2, 19, 3, 3), P.close(),
+                P.move(7, 7), P.line(11, 7), P.line(11, 10), P.line(7, 10), P.close()]
+    t = Transform().scale(1.5, 1.25).translate(4, 2)
+    with VectorPath(commands, tolerance=0.125, library=library) as path, \
+            PixelSurface(48, 32, library=library) as p:
+        p.clear(0x172330)
+        p.fill_path(path, 0x64ced3, transform=t, alpha=178)
+        p.stroke_path(path, 0xffdf97, transform=t, width=1.75, alpha=211)
+        meta = bytes((p.width, p.height, path.contains(17, 12, transform=t),
+                      path.contains(17, 12, transform=t, rule=FillRule.NON_ZERO),
+                      path.contains_stroke(9, 6, transform=t, width=1.75)))
+        return {"path metadata": meta, "path RGB": p.rgb()}
 
 
 def python_client(lib):
     suffix = ".dylib" if sys.platform == "darwin" else ".so"
-    with PixelSurface(13, 7, library=lib / ("libtidal_pixels" + suffix)) as p:
+    pixels = lib / ("libtidal_pixels" + suffix)
+    result = path_scene(pixels)
+    with PixelSurface(13, 7, library=pixels) as p:
         p.gradient(0, 0, 13, 7, 0x123456, 0x341142)
         with p.clip(2, 1, 9, 5):
             p.rect(0, 2, 8, 5, 0x20cf95, radius=2, alpha=170)
@@ -31,7 +54,7 @@ def python_client(lib):
         p.circle(10, 4, 2, 0x759bff, alpha=180)
         p.pixel(12, 0, 0xff0099)
         rgb = p.rgb()
-        result = {"RGB": rgb}
+        result["RGB"] = rgb
         # The requested 12×7 cells are clipped to 8×4 before fitting.
         area = (2, 1, 12, 7)
         for fit in FITS:
@@ -69,9 +92,10 @@ def clients(prefix, static, work):
     yield "Zig", run(work / "zig-client")
 
     links = ("-ltidal_static", "-ltidal_pixels_static") if static else ("-ltidal", "-ltidal_pixels")
-    run("cc", "-std=c11", "-Wall", "-Wextra", "-Werror", f"-I{prefix}/include",
-        CLIENTS / "main.c", f"-L{lib}", *links, "-o", work / "c-client")
-    yield "C", run(work / "c-client")
+    for name, compiler, lang, std in [("C", "cc", "c", "c11"), ("C++", "c++", "c++", "c++17")]:
+        run(compiler, "-x", lang, f"-std={std}", "-Wall", "-Wextra", "-Werror", f"-I{prefix}/include",
+            CLIENTS / "main.c", f"-L{lib}", *links, "-o", work / "c-client")
+        yield name, run(work / "c-client")
 
     # Native distributions ship pixel.wasm alongside the libraries. Core
     # Wasm comes from the JS package when the prefix omits it.
@@ -103,9 +127,11 @@ tidal-kit = { path = "tidal", features = ["pixels"] }
 
 
 def compare(name, data, expected):
-    # Each fixture emits raw RGB, then NUL-terminated UTF-8 snapshots and ANSI
-    # frames in the same order as python_client. Neither text format uses NUL.
-    records = [data[:RGB_LEN], *data[RGB_LEN:].split(b"\0")]
+    # Fixed-length binary records precede the NUL-terminated text and ANSI.
+    header = len(PATH_META)
+    end = header + PATH_LEN
+    records = [data[:header], data[header:end], data[end:end + RGB_LEN],
+               *data[end + RGB_LEN:].split(b"\0")]
     if len(records) != len(expected) + 1 or records.pop():
         raise AssertionError(f"{name} malformed output ({len(data)} bytes)")
     for (label, want), got in zip(expected.items(), records):
@@ -123,6 +149,12 @@ def main():
     args = cli.parse_args()
     prefix = args.prefix.resolve()
     expected = python_client(prefix / "lib")
+    if expected["path metadata"] != PATH_META:
+        raise AssertionError(f"Python path dimensions or hits changed: {list(expected['path metadata'])}")
+    pixels = expected["path RGB"]
+    digest = sha256(pixels).hexdigest()
+    if len(pixels) != PATH_LEN or digest != PATH_HASH:
+        raise AssertionError(f"Python path RGB: {len(pixels)} bytes, SHA-256 {digest}, expected {PATH_HASH}")
     # Catch shared regressions, including an accidental no-op or ignored fit.
     rgb = expected["RGB"]
     assert len(rgb) == RGB_LEN and rgb[:3] == b"\x12\x34\x56" and rgb[36:39] == b"\xff\0\x99"
@@ -141,7 +173,9 @@ def main():
     with tempfile.TemporaryDirectory(prefix="tidal-parity-") as tmp:
         for name, data in clients(prefix, args.static, Path(tmp)):
             compare(name, data, expected)
-    print("PASS Zig, C, JS/Wasm, Python, Go and Rust: identical RGB, 12 snapshots, ANSI and idle redraws")
+    print(f"PASS Zig, C, C++, JS/Wasm, Python, Go and Rust ({'static' if args.static else 'shared'}): "
+          f"48x32 paths ({PATH_LEN:,} RGB bytes), fills and stroke hits, "
+          "raster RGB, 12 snapshots, ANSI and idle redraws")
 
 
 if __name__ == "__main__":
