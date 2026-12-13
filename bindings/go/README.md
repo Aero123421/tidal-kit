@@ -283,6 +283,103 @@ up to 1,048,576 labels and 64 MiB of data including embedded NULs and
 newlines. Invalid label bytes never match. Use display-safe labels when
 showing arbitrary records.
 
+## Select cells in a data grid
+
+Keep your rows in Go. [DataGrid](grid.go) asks for just the visible cells
+and paints them in one native batch. Try this as `main.go` in a module
+[using the package](#add-tidal-to-an-existing-module). Move with the arrows,
+extend a selection with Shift, or drag across cells. Click a header or
+press `s` to sort. Enter prints the active job's ID. Esc cancels a drag,
+collapses a range or exits.
+
+```go
+package main
+
+import (
+    "fmt"
+    "log"
+    "sort"
+
+    tidal "github.com/Aero123421/tidal-kit/bindings/go/v2"
+)
+
+type queue struct {
+    grid *tidal.DataGrid
+    rows [][3]string
+    chosen string
+    err error
+}
+
+func (q *queue) Draw(s *tidal.Surface) error {
+    return q.grid.Draw(s, s.Area(), []string{"ID", "Job", "Status"},
+        func(row, col int) (string, error) { return q.rows[row][col], nil },
+        tidal.GridOptions{Focused: true})
+}
+
+func (q *queue) Event(e tidal.Event) tidal.Action {
+    result, err := q.grid.Handle(e)
+    if err != nil { q.err = err; return tidal.Quit }
+    switch result.Kind {
+    case tidal.GridActivate:
+        q.chosen = q.rows[result.Row][0]
+        return tidal.Quit
+    case tidal.GridSort:
+        sort.SliceStable(q.rows, func(i, j int) bool {
+            a, b := q.rows[i][result.Column], q.rows[j][result.Column]
+            if result.Order == tidal.GridDescending { return a > b }
+            return a < b
+        })
+        if q.err = q.grid.SetRows(len(q.rows)); q.err != nil { return tidal.Quit }
+        if q.err = q.grid.SetSort(result.Column, result.Order); q.err != nil { return tidal.Quit }
+    case tidal.GridIgnored:
+        if e.Kind == tidal.Key && e.Code == tidal.Escape { return tidal.Quit }
+        return tidal.Ignore
+    }
+    return tidal.Redraw
+}
+
+func run() error {
+    rows := [][3]string{{"a1", "Test", "Ready"}, {"b2", "Build", "Running"}, {"c3", "Ship", "Waiting"}}
+    g, err := tidal.NewDataGrid(len(rows), []int{6, 16, 12}, 1)
+    if err != nil { return err }
+    defer g.Close()
+
+    q := &queue{grid: g, rows: rows}
+    opts := tidal.Options{Mouse: true, Terminal: tidal.TerminalOptions{ControllingTTY: true}}
+    if err := tidal.Run(q, opts); err != nil { return err }
+    if q.err != nil { return q.err }
+    if q.chosen != "" { _, err = fmt.Println(q.chosen) }
+    return err
+}
+
+func main() {
+    if err := run(); err != nil { log.Fatal(err) }
+}
+```
+
+- **Selection.** `state, err := g.State()` gives zero-based bounds. Use
+  `rows[state.RowStart:state.RowEnd]` and slice each row from
+  `state.ColumnStart` up to `state.ColumnEnd`. Both ranges are empty
+  when there are no rows. Use `g.Select(row, col, false)` to move and
+  `g.Select(endRow, endCol, true)` to extend to an inclusive endpoint.
+- **Sorting and updates.** The example keeps the active position when
+  reordering. To follow an ID, find it again and call `Select` after
+  `SetRows`. Call `SetRows` on every replacement, even at the same length.
+  A click on stale content blocks activation until the next successful
+  paint. Call `SetSort` only after applying the requested order.
+- **Columns.** Supply 1–256 widths in cells (1–8,192 each, excluding
+  separators). The last constructor argument pins leading columns while
+  space permits. Drag a header separator or press Alt+Left/Right.
+  `GridResized` reports the new width. For right-aligned numbers pass
+  `GridOptions.Alignments` with one entry per logical column.
+- **Drawing.** Keep records stable during the draw. Visible labels including
+  headers can total up to 16 MiB. A provider error skips the batch and
+  leaves pointer targets inactive. For custom drawing use
+  `g.WithLayout(s, area, func(f tidal.GridFrame) error { ... })`.
+  Iterate `f.Spans` for each row in `[f.First, f.End)`. Return nil after
+  painting to enable clicks. The callback can read state and draw on
+  the surface. Nested draws on the same grid return `ErrGridBusy`.
+
 ## Display a log line and inspect cells
 
 Use `Text` or `TextN` for ordinary text. For output from a command that

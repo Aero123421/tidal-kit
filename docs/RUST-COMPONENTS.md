@@ -146,6 +146,12 @@ LF and CRLF are accepted. The final newline is optional. Blank rows, empty field
 3. For live updates, let a worker send changes through a bounded channel and then call `Waker::notify`. With `run_with_waker`, `App::wake` can drain the channel even when the terminal is unfocused. [The Rust cookbook](../bindings/rust/README.md#wake-an-idle-screen-from-a-worker) covers coalesced notifications and shutdown. Use `App::tick` for periodic updates while focused. After updating the records, call `list.set_len(records.len())` and request a redraw even if only a status changed. Selection follows the index. To preserve identity during sorting, save the selected ID first and call `list.select(new_index)` after finding it again.
 4. For a paged backing store, use `list.visible()` to prioritize missing rows for the most recent layout. This range is empty before the first draw. Paint placeholders for cache misses and fetch them asynchronously. The list stores only indices and screen geometry.
 
+## Navigate by cell
+
+Choose [`DataGrid`](../bindings/rust/README.md#navigate-a-data-grid) when a queue needs independently resizable columns and a rectangular selection. The example draws a job queue, pins its ID column and maps an activated cell through a separate display order. A `VirtualList` works well when the whole row is the target.
+
+In `App::draw`, pass the current pane and keyboard focus to `grid.draw`. Use `frame.rows` and `frame.spans` for prefetching. A scrolled grid can skip columns after the frozen prefix, so use `span.column()` to index your data. In `App::event`, handle `GridEffect::Sort` in the model and redraw after updating the order. Use `GridEffect::Activate` to open a record. Forward unhandled shortcuts only on `Ignored`.
+
 ## Filter incoming records
 
 Try the [job filter](../bindings/rust/README.md#filter-a-growing-list) to search a changing collection. The example appends batches on F5. For background updates, send a batch through a bounded channel and call [`Waker::notify`](../bindings/rust/README.md#wake-an-idle-screen-from-a-worker) after sending. Append the labels in `App::wake` and filter once per batch.

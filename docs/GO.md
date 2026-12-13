@@ -152,6 +152,7 @@ func main() {
 
 ### バックグラウンド処理と画面部品
 
+- [表からジョブを選ぶ例](../bindings/go/README.md#select-cells-in-a-data-grid) では `DataGrid.Draw` に表示中のセルだけを渡します。Shift と矢印キーで範囲選択、見出しのクリックで並べ替え、Enter でジョブ ID を出力します。行を入れ替えたら、件数が変わらなくても `SetRows` を呼びます。
 - [更新される一覧を絞り込む例](../bindings/go/README.md#filter-a-changing-list) では `tidal.NewField("", tidal.MaxQueryBytes)` で検索欄を作り、`FilterIndex.Append` で表示名を追加します。`Filter` の結果は元の行の添字です。`FieldEdited` で検索し直し、`FieldSubmitted` のときだけ選択を確定します。貼り付けが拒否された場合は、編集し直すか Esc を押すまで Enter で確定できません。
 - [ファイルの SHA-256 を計算する例](../bindings/go/cmd/worker/main.go) では、ワーカーが進捗を送った後に `Options.Wake` のチャネルへ通知します。通知がまとめられることがあるため、`Wake() tidal.Action` で届いているデータをまとめて読み、画面を更新します。画面の操作は `RunContext` を呼ぶ goroutine が担当します。フォーカスがなくても通知は届きます。コンテキストのキャンセルで入力待ちを解除できます。実行中のコールバック、画面への書き込み、ファイルの読み取りは完了を待ちます。
 - [コマンドパレットと差分表示](../bindings/go/README.md#choose-a-command-and-review-a-patch) では `CommandChosen` のときだけコマンドを実行します。`CommandDisabled` でも元の添字が返ります。`DiffView.SetSplit(true)` で左右分割を指定しても、表示幅が 72 列未満になると 1 列に戻ります。描画後の `Info()` で現在の表示方式を確認できます。

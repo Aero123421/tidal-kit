@@ -1,6 +1,6 @@
 //! Private declarations for the subset of include/tidal.h used by this crate.
 //! Use the matching library from this release (ABI 1 including snapshot).
-use super::{Bar, FocusRegion, Plot, Rect, Split, Theme};
+use super::{Bar, FocusRegion, GridSpan, Plot, Rect, Split, Theme};
 use std::ffi::c_void;
 
 #[repr(C)]
@@ -61,7 +61,77 @@ pub struct ImageMetrics {
     pub kind: u32,
 }
 
+#[repr(C)]
+#[derive(Default)]
+pub struct GridState {
+    pub rows: u32,
+    pub columns: u32,
+    pub frozen: u32,
+    pub row: u32,
+    pub column: u32,
+    pub row_start: u32,
+    pub row_end: u32,
+    pub column_start: u32,
+    pub column_end: u32,
+    pub sort_column: u32,
+    pub order: u32,
+    pub dragging: u32,
+}
+
+#[repr(C)]
+#[derive(Default)]
+pub struct GridEffect {
+    pub row: u32,
+    pub column: u32,
+    pub value: u32,
+}
+
+#[repr(C)]
+#[derive(Default)]
+pub struct GridFrame {
+    pub ticket: u32,
+    pub first: u32,
+    pub end: u32,
+    pub count: u32,
+    pub frozen: u32,
+    pub header: Rect,
+    pub body: Rect,
+    pub track: Rect,
+    pub thumb: Rect,
+}
+
 extern "C" {
+    pub fn tidal_grid_create(rows: u32, widths: *const u32, columns: u32, frozen: u32) -> Context;
+    pub fn tidal_grid_destroy(grid: Context);
+    pub fn tidal_grid_set_rows(grid: Context, rows: u32) -> u32;
+    pub fn tidal_grid_freeze(grid: Context, frozen: u32) -> u32;
+    pub fn tidal_grid_select(grid: Context, row: u32, column: u32, extend: u32) -> u32;
+    pub fn tidal_grid_set_sort(grid: Context, column: u32, order: u32) -> u32;
+    pub fn tidal_grid_set_width(grid: Context, column: u32, width: u32) -> u32;
+    pub fn tidal_grid_width(grid: *const c_void, column: u32) -> u32;
+    pub fn tidal_grid_get_state(grid: *const c_void, out: *mut GridState) -> u32;
+    pub fn tidal_grid_event(grid: Context, words: *const [u32; 6], out: *mut GridEffect) -> u32;
+    pub fn tidal_grid_begin(
+        grid: Context,
+        ctx: Context,
+        area: *const Rect,
+        frame: *mut GridFrame,
+        spans: *mut GridSpan,
+        capacity: u32,
+    ) -> u32;
+    pub fn tidal_grid_commit(grid: Context, ticket: u32) -> u32;
+    pub fn tidal_grid_paint(
+        grid: Context,
+        ctx: Context,
+        ticket: u32,
+        data: *const u8,
+        length: u32,
+        offsets: *const u32,
+        count: u32,
+        alignments: *const u32,
+        focused: u32,
+        theme: *const Theme,
+    ) -> u32;
     pub fn tidal_measure_image(
         ctx: Context,
         x: u32,

@@ -32,9 +32,9 @@ def archive_names(target):
 # tests/doctor.py checks this list against both complete binding trees.
 BINDING_FILES = {
     "rust": ("Cargo.toml", "build.rs", "LICENSE", "NOTICE", "src/lib.rs", "src/app.rs",
-             "src/cells.rs", "src/diff.rs", "src/ffi.rs", "src/field.rs", "src/filter.rs", "src/focus.rs", "src/split.rs", "src/input.rs", "src/palette.rs", "src/testing.rs",
+             "src/cells.rs", "src/diff.rs", "src/ffi.rs", "src/field.rs", "src/filter.rs", "src/grid.rs", "src/focus.rs", "src/split.rs", "src/input.rs", "src/palette.rs", "src/testing.rs",
              "src/virtual_list.rs", "src/widgets.rs", "src/pixels.rs", "src/pixel_ffi.rs"),
-    "go": ("go.mod", "LICENSE", "NOTICE", "tidal.go", "link.go", "focus.go", "split.go", "app.go", "batch.go", "cells.go", "diff.go", "field.go", "filter.go",
+    "go": ("go.mod", "LICENSE", "NOTICE", "tidal.go", "link.go", "focus.go", "split.go", "app.go", "batch.go", "cells.go", "diff.go", "field.go", "filter.go", "grid.go",
            "image.go", "input.go", "palette.go", "pixels.go", "testing.go", "textarea.go", "virtual_list.go", "widgets.go"),
 }
 
@@ -104,7 +104,7 @@ def archive(path, target) -> bytes:
     api = ((b"tidal_pixels_create", b"tidal_pixels_load_png_status")
            if path.name == archive_names(target)[1] else
            (b"tidal_app_mouse_pixels", b"tidal_cell_at", b"tidal_ansi_line", b"tidal_split_layout",
-            b"tidal_field_insert", b"tidal_filter"))
+            b"tidal_field_insert", b"tidal_filter", b"tidal_grid_paint"))
     if not (data.startswith(b"!<arch>\n") and all(symbol in data for symbol in api)
             and re.search(marker, data, re.S)):
         raise ValueError(f"Expected a Tidal {target} archive at {path}. Restore the matching SDK.")

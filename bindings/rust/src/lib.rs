@@ -23,6 +23,7 @@ mod ffi;
 mod field;
 mod filter;
 mod focus;
+mod grid;
 mod input;
 mod palette;
 #[cfg(feature = "pixels")]
@@ -42,6 +43,9 @@ pub use diff::{DiffInfo, DiffView};
 pub use field::{Field, FieldResult, FieldState};
 pub use filter::{find, FilterIndex};
 pub use focus::{FocusRegion, FocusResult, FocusRouter};
+pub use grid::{
+    DataGrid, GridEffect, GridFrame, GridOptions, GridOrder, GridSort, GridSpan, GridState,
+};
 pub use input::{Button, Event, Key, Modifiers, MouseKind, MousePixels, Parser};
 pub use palette::{Command, CommandPalette, CommandResult};
 #[cfg(feature = "pixels")]
@@ -94,6 +98,8 @@ pub enum Error {
     InvalidLayout,
     InvalidSplit,
     InvalidFocus,
+    InvalidGrid,
+    GridBatchFull,
     InvalidBars,
     TextArea,
     #[cfg(feature = "pixels")]
@@ -130,6 +136,8 @@ impl fmt::Display for Error {
             Self::InvalidFocus => {
                 "check focus capacity, unique nonzero IDs and omit modal regions when closed"
             }
+            Self::InvalidGrid => "invalid grid dimensions, index, column options or layout",
+            Self::GridBatchFull => "visible grid labels exceed 16 MiB",
             Self::InvalidSplit => "invalid split area, pane minimum, percentage or saved position",
             Self::InvalidLayout => "use 1..64 tracks and percentages up to 100",
             Self::InvalidCommands => "invalid command fields or registry exceeds limits",
@@ -329,6 +337,7 @@ pub struct Tidal {
     ctx: NonNull<c_void>,
     width: u32,
     height: u32,
+    revision: usize,
     _single_owner: PhantomData<Rc<()>>,
 }
 impl Drop for Tidal {
@@ -339,6 +348,14 @@ impl Drop for Tidal {
 }
 
 impl Tidal {
+    // A callback can resize back to the original dimensions or even
+    // replace the surface. Neither operation preserves its painted cells.
+    fn next_revision() -> usize {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    }
+
     pub fn new(width: u32, height: u32) -> Result<Self> {
         check_size(width, height)?;
         check_abi()?;
@@ -349,6 +366,7 @@ impl Tidal {
             ctx,
             width,
             height,
+            revision: Self::next_revision(),
             _single_owner: PhantomData,
         })
     }
@@ -372,6 +390,7 @@ impl Tidal {
         }
         self.width = width;
         self.height = height;
+        self.revision = Self::next_revision();
         Ok(())
     }
     pub fn set_mode(&mut self, mode: Mode) -> Result<()> {

@@ -84,7 +84,7 @@ func (idx *FilterIndex) Append(labels ...string) error { return idx.store(labels
 func (idx *FilterIndex) Reset(labels ...string) error { return idx.store(labels, true) }
 
 // Grow once for a batch, geometrically for streams, never beyond the limit.
-func filterSpace[T any](buf []T, need, limit int) []T {
+func growBounded[T any](buf []T, need, limit int) []T {
 	if cap(buf) >= need {
 		return buf
 	}
@@ -123,8 +123,8 @@ func (idx *FilterIndex) store(labels []string, reset bool) error {
 	if len(labels) == 0 {
 		return nil
 	}
-	idx.data = filterSpace(idx.data, size, MaxFilterBytes)
-	idx.offsets = filterSpace(idx.offsets, rows+len(labels)+1, MaxFilterRows+1)
+	idx.data = growBounded(idx.data, size, MaxFilterBytes)
+	idx.offsets = growBounded(idx.offsets, rows+len(labels)+1, MaxFilterRows+1)
 	if len(idx.offsets) == 0 {
 		idx.offsets = append(idx.offsets, 0)
 	}
@@ -145,7 +145,7 @@ func (idx *FilterIndex) Filter(query string, reuse []uint32) ([]uint32, error) {
 		return nil, ErrRange
 	}
 	rows := idx.count()
-	reuse = filterSpace(reuse[:0], rows, MaxFilterRows)
+	reuse = growBounded(reuse[:0], rows, MaxFilterRows)
 	n, err := idx.filter(query, reuse[:rows])
 	if err != nil {
 		return nil, err

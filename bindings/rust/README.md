@@ -97,6 +97,44 @@ fn main() -> tidal_kit::Result<()> {
 
 `filter(query)?` returns a new vector. `filter_into` reuses a slice and returns the **total** match count, even when only a prefix fits. Resize your results buffer after appending labels or read just `&hits[..count.min(hits.len())]`. For an input stream, [wake the app](#wake-an-idle-screen-from-a-worker) and refresh once per batch.
 
+## Navigate a data grid
+
+Use `DataGrid` for cell selection, sortable headers and resizable columns. Keep one grid per pane. Your app owns the records and the order in which they appear. This headless example shows the newest job first, moves to its duration and handles Enter.
+
+```rust
+use tidal_kit::{Align, DataGrid, Event, GridEffect, GridOptions, Key, Tidal};
+
+fn main() -> tidal_kit::Result<()> {
+    let jobs = [["api/17", "Build", "42s"], ["docs/18", "Test", "9s"]];
+    let order = [1, 0];
+    let mut grid = DataGrid::new(order.len(), &[9, 12, 8], 1)?;
+    grid.select(0, 2, false)?;
+
+    let mut ui = Tidal::new(36, 4)?;
+    let area = ui.area();
+    let options = GridOptions {
+        alignments: &[Align::Left, Align::Left, Align::Right],
+        ..Default::default()
+    };
+    let frame = grid.draw(&mut ui, area, &["ID", "Task", "Time"], options,
+        |row, col| Ok(jobs[order[row]][col]))?;
+    assert_eq!(frame.rows, 0..2);
+    println!("{}", ui.snapshot()?);
+
+    let enter = Event::Key { key: Key::Enter, mods: Default::default() };
+    if let GridEffect::Activate { row, column } = grid.handle(enter)? {
+        let job = jobs[order[row]];
+        assert_eq!((job[0], job[column]), ("docs/18", "9s"));
+    }
+    Ok(())
+}
+```
+
+- **Draw.** Supply 1–256 column widths in cells (1–8,192 each), the number of frozen columns and up to `u32::MAX` rows. Each draw asks for visible cells only, in row order. Return borrowed strings to avoid per-cell allocations. The grid reuses a buffer for one native paint with up to 16 MiB of visible labels including headers. Narrow panes temporarily drop pins to reveal the active cell. A single line shows data when available.
+- **Select.** Route focused keys and absolute mouse events to `grid.handle(event)?`. Enable `Options.mouse` and forward captured moves and releases outside the pane. Arrow keys move, Shift extends a range, Esc cancels a drag or collapses a range. Read the half-open `selected_rows` and `selected_columns` from `grid.state()?`. With no records both ranges are empty and `row` is `None`. Redraw on `Changed` or `Resized`. Alt+Left/Right and dragging a header separator resize a column.
+- **Sort.** Pressing `s` or clicking a header emits `GridEffect::Sort(sort)`. Save the active record ID, reorder your indices, call `grid.set_rows(order.len())?` even for a same-size replacement, then `grid.set_sort(Some(sort))?`. Restore the record at its new display position with `select(row, column, false)` and redraw. Clicks on an outdated layout cannot activate a replacement record.
+- **Customize.** Use `grid.with_layout(&mut ui, area, |ui, frame| { ... })?` to paint your own headers, cells and scrollbar. `frame.cell(row, column)` gives a clipped absolute rectangle or `None` when hidden. Only a successful callback publishes pointer targets.
+
 ## Inspect styled log lines
 
 Use `ansi_line` for one line of captured command output. It accepts a string or bytes up to 1 MiB, stops at LF and skips terminal commands, including hyperlink URIs. Only supported SGR styling affects the grid. **Treat the appearance as untrusted.** For external logs, use `AnsiColors::Plain` with a trusted base style so a source cannot hide text with colors or attributes.

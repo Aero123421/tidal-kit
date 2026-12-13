@@ -280,6 +280,17 @@ including complete bracketed pastes. Check the error from
 and half-open selection in bytes. `Insert(text)` replaces the selection.
 `Set(text)` resets history and moves to the end. Both return an error on failure.
 
+## Select a range in a table
+
+Use [DataGrid](../bindings/go/README.md#select-cells-in-a-data-grid)
+for a table with host-owned rows, draggable column widths and a rectangular
+selection. The example draws a job queue, applies sort requests and emits
+the active ID on Enter. Pass a pane rectangle to `Draw` to embed the grid.
+Route input only while focused or under the pointer. During a drag, keep
+forwarding motion and release even outside the pane. See the
+[grid tests](../bindings/go/grid_test.go) for clipped layouts, custom
+drawing and handling a stale click after a reorder.
+
 ## Browse a large collection
 
 [Jobs](../bindings/go/cmd/jobs/main.go) displays a generated queue of

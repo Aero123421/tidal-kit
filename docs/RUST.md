@@ -156,6 +156,12 @@ fn main() -> tidal_kit::Result<()> {
 
 貼り付けは全体を `field.handle(event)?` に渡します。改行やタブを含むと入力全体が拒否され、直前の値を保ちます。`FieldResult::Rejected` では警告を表示し、`Submitted` のときだけ選択を確定します。`Edited` で検索をやり直します。`find` が返す範囲は元のラベルの UTF-8 バイト位置です。[検索と選択の維持](RUST-COMPONENTS.md#filter-incoming-records) も参照してください。
 
+### 表のセルを選択する
+
+複数列の表には [`DataGrid`](../bindings/rust/README.md#navigate-a-data-grid) を使います。データと表示順はアプリ側で管理します。`draw` が要求するのは画面に見えるセルだけです。固定列が収まらないときは選択中のセルを優先します。矢印キーで移動し、Shift を押しながら範囲を広げます。列幅は Alt と左右の矢印キー、または見出しの境界をドラッグして変更できます。
+
+Enter に対応する `GridEffect::Activate` の行番号は表示順で 0 から始まります。`s` または見出しのクリックで `GridEffect::Sort(sort)` を受け取ったら、アプリ側で並べ替えます。件数が変わらなくても `grid.set_rows(order.len())?` を呼び、`grid.set_sort(Some(sort))?` で見出しの矢印を更新します。選択を保つには元のレコードの ID から新しい行番号を調べ、`select(row, column, false)` で選択して再描画します。
+
 ## 対話アプリを書く
 
 [カウンター](../bindings/rust/examples/counter.rs) は `App` を実装しています。`run(&mut model, Options::default())?` で開始します。

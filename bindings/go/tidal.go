@@ -81,9 +81,10 @@ func valid(nums ...int) bool {
 type Surface struct{ state *state }
 
 type state struct {
-	mu   sync.Mutex
-	ptr  *C.tidal_ctx
-	w, h int
+	mu       sync.Mutex
+	ptr      *C.tidal_ctx
+	w, h     int
+	resizeID uint64 // Invalidate layouts even after a resize back to the original size.
 }
 
 // New allocates two cell grids and a retained native output buffer.
@@ -153,6 +154,7 @@ func (s *Surface) Resize(width, height int) error {
 		return ErrMemory
 	}
 	st.w, st.h = width, height
+	st.resizeID++
 	return nil
 }
 
