@@ -72,6 +72,16 @@ pub const Tracker = struct {
         return self.phase == .pixels;
     }
 
+    /// An out-of-band geometry request expired. Only reset the terminal
+    /// if we had actually attempted to switch it into pixel units.
+    pub fn geometryLost(self: *Tracker) void {
+        switch (self.phase) {
+            .probing, .ready => self.settle(.cells),
+            .enabling, .pixels => self.settle(.fallback),
+            else => {},
+        }
+    }
+
     fn settle(self: *Tracker, phase: Phase) void {
         self.phase = phase;
         self.deadline = never;

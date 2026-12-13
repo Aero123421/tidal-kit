@@ -567,7 +567,74 @@ comptime {
         @export(&takeImage, .{ .name = "_tidal_images_at" });
         @export(&takeVisibleImage, .{ .name = "_tidal_images_visible" });
         @export(&endImages, .{ .name = "_tidal_images_end" });
+        @export(&hostSize, .{ .name = "_tidal_host_size" });
+        @export(&hostReset, .{ .name = "_tidal_host_reset" });
+        @export(&hostResize, .{ .name = "_tidal_host_resize" });
+        @export(&hostStep, .{ .name = "_tidal_host_step" });
+        @export(&hostPoll, .{ .name = "_tidal_host_poll" });
     }
+}
+
+// Optional Node input channel. Keep the ABI 1 six-word parser unchanged.
+// JavaScript owns a hostSize() byte block and 64 separate output bytes.
+// No storage or clock is borrowed between calls.
+const HostInput = @import("host_input.zig").Host;
+
+fn hostSize() callconv(.c) u32 {
+    return @sizeOf(HostInput);
+}
+
+fn hostReset(ptr: ?*align(1) HostInput, mode: u32) callconv(.c) u32 {
+    const host = ptr orelse return 0;
+    host.* = .{ .origin = switch (mode) {
+        0 => null,
+        1 => 0,
+        2 => 1,
+        else => return 0,
+    } };
+    return 1;
+}
+
+fn hostResize(ptr: ?*align(1) HostInput, cols: u32, rows: u32) callconv(.c) u32 {
+    const storage = ptr orelse return 0;
+    if (cols > 65535 or rows > 65535) return 0;
+    var host = storage.*;
+    host.resize(@intCast(cols), @intCast(rows));
+    storage.* = host;
+    return 1;
+}
+
+fn hostStep(ptr: ?*align(1) HostInput, action: u32, out: ?*align(1) [10]u32) callconv(.c) u32 {
+    const storage = ptr orelse return 0;
+    const words = out orelse return 0;
+    var host = storage.*;
+    const result = host.step(action);
+    storage.* = host;
+    var data: [10]u32 = @splat(0);
+    switch (result orelse return 0) {
+        .changed => data[0] = 7,
+        .event => |e| {
+            data[0..6].* = eventWords(e);
+            if (e == .mouse) {
+                if (e.mouse.pixel) |px| data[6..10].* = .{ px.x, px.y, px.cell_w, px.cell_h };
+            }
+        },
+    }
+    for (data, 0..) |word, i| words[i] = std.mem.nativeToLittle(u32, word);
+    return 1;
+}
+
+fn hostPoll(ptr: ?*align(1) HostInput, now_ms: f64, out: ?*[64]u8) callconv(.c) u32 {
+    const storage = ptr orelse return 0;
+    const dst = out orelse return 0;
+    if (!(now_ms >= 0 and now_ms < 1.8e13)) return 0;
+    var host = storage.*;
+    const update = host.poll(@intFromFloat(now_ms * std.time.ns_per_ms));
+    storage.* = host;
+    const words = [_]u32{ update.cell.w, update.cell.h, update.delay_ms, @intFromBool(update.touched), @intCast(update.used) };
+    for (words, 0..) |word, i| std.mem.writeInt(u32, dst[i * 4 ..][0..4], word, .little);
+    @memcpy(dst[20..][0..update.used], update.bytes[0..update.used]);
+    return 1;
 }
 
 fn beginImages(handle: ?*Context, w: u32, h: u32) callconv(.c) u32 {
@@ -899,4 +966,41 @@ test "ANSI C and Wasm entry points validate bounds before writing" {
     const wide = ctx.renderer.canvas().get(2, 1);
     try t.expect(wide.cp == '海' and wide.tail.wide and wide.style.fg == 0xff00 and wide.style.attrs.bold);
     try t.expectEqual(1, ctx.renderer.canvas().get(4, 1).style.fg);
+}
+
+test "the private Wasm bridge preserves parser byte alignment, bounds and little endian pointer data" {
+    const t = std.testing;
+    const Fixture = struct {
+        fn packet(host: *align(1) HostInput, bytes: []const u8, out: *align(1) [10]u32) !void {
+            for (bytes, 0..) |b, i| try t.expectEqual(@as(u32, @intFromBool(i == bytes.len - 1)), hostStep(host, b, out));
+        }
+    };
+    var slab: [1 + hostSize() + 64 + 1]u8 align(8) = @splat(0xf1);
+    const host: *align(1) HostInput = @ptrCast(&slab[1]);
+    const wire: *[64]u8 = slab[1 + hostSize() ..][0..64];
+    const out: *align(1) [10]u32 = @ptrCast(wire);
+    try t.expect(hostReset(null, 0) == 0 and hostReset(host, 3) == 0);
+    try t.expect(hostReset(host, 1) == 1);
+    try t.expect(hostResize(host, 65536, 72) == 0);
+    try t.expect(hostResize(host, 96, 24) == 1);
+    for ([_]f64{ -1, std.math.nan(f64), std.math.inf(f64), 2e13 }) |v|
+        try t.expect(hostPoll(host, v, wire) == 0);
+    try t.expect(hostPoll(host, 0.2, wire) == 1);
+    try t.expectEqualStrings("\x1b[16t", wire[20..25]);
+    try t.expectEqual(1000, std.mem.readInt(u32, wire[8..12], .little));
+    try Fixture.packet(host, "\x1b[6;21;10t", out);
+    try t.expectEqual(7, std.mem.littleToNative(u32, out[0]));
+    try t.expect(hostPoll(host, 1, wire) == 1);
+    try t.expectEqual(10, std.mem.readInt(u32, wire[0..4], .little));
+    try t.expectEqual(21, std.mem.readInt(u32, wire[4..8], .little));
+    try Fixture.packet(host, "\x1b[?1016;2$y", out);
+    try t.expect(hostPoll(host, 2, wire) == 1);
+    try t.expectEqual(1, std.mem.readInt(u32, wire[12..16], .little));
+    try Fixture.packet(host, "\x1b[?1016;1$y", out);
+    try Fixture.packet(host, "\x1b[<0;14;44M", out);
+    for ([_]u32{ 2, 0, 0, 0, 1, 2, 14, 44, 10, 21 }, 0..) |word, i|
+        try t.expectEqual(word, std.mem.littleToNative(u32, out[i]));
+    try Fixture.packet(host, "x", out);
+    for (out[6..]) |value| try t.expectEqual(0, value);
+    try t.expect(slab[0] == 0xf1 and slab[slab.len - 1] == 0xf1);
 }

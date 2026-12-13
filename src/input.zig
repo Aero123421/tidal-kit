@@ -198,6 +198,22 @@ pub const SgrMouse = struct {
 /// produces a report. No extra state is kept on the parser.
 pub const Report = union(enum) { pointer: SgrMouse, mode_1016: u8 };
 
+/// CSI 16 t returns CSI 6 ; height ; width t. Keep this reply separate
+/// from mouse reports so existing hosts never interpret it as input.
+pub const CellSize = struct {
+    w: u16,
+    h: u16,
+
+    fn parse(args: []const u8) ?CellSize {
+        var it = std.mem.splitScalar(u8, args, ';');
+        if (!std.mem.eql(u8, it.next().?, "6")) return null;
+        const h = number(it.next() orelse return null) orelse return null;
+        const w = number(it.next() orelse return null) orelse return null;
+        if (it.next() != null or w == 0 or h == 0 or w > 65535 or h > 65535) return null;
+        return .{ .w = @intCast(w), .h = @intCast(h) };
+    }
+};
+
 fn tilde(n: u32) ?Code {
     return switch (n) {
         1, 7 => .home,
@@ -398,7 +414,14 @@ pub const Parser = struct {
     /// separately so the host can decide which coordinate space is active.
     /// A byte produces at most one event or report. Drain as usual.
     pub fn feedReport(self: *Parser, b: u8, report: ?*?Report) ?Event {
+        return self.feedMeasured(b, report, null);
+    }
+
+    /// Like feedReport, with a separate output for cell-size replies.
+    /// Bracketed paste contents stay literal, including terminal replies.
+    pub fn feedMeasured(self: *Parser, b: u8, report: ?*?Report, size: ?*?CellSize) ?Event {
         if (report) |r| r.* = null;
+        if (size) |s| s.* = null;
         self.pending = 0;
         self.at = 0;
         self.retry = null;
@@ -463,6 +486,10 @@ pub const Parser = struct {
                 if (kind == .csi and b == '~' and std.mem.eql(u8, args, "200")) {
                     self.state = .paste;
                     return .paste_begin;
+                }
+                if (kind == .csi and b == 't') {
+                    if (size) |s| s.* = CellSize.parse(args);
+                    return null;
                 }
                 return control(args, b, kind == .ss3, report);
             },

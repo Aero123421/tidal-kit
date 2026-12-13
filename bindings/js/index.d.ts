@@ -457,12 +457,16 @@ export interface MouseEvent extends Modifiers {
   /** Absolute zero-based terminal cell coordinates. */
   x: number;
   y: number;
+  /** Confirmed pixel mode only. Absolute zero-based screen pixels and measured cell size. */
+  pixel?: { x: number; y: number; cellWidth: number; cellHeight: number };
 }
 export interface FocusEvent { type: "focus"; focused: boolean }
 export interface PasteEvent { type: "paste"; text: string; truncated: boolean }
 export type InputEvent = KeyEvent | MouseEvent | FocusEvent | PasteEvent;
 export interface Controls { stop(): void; redraw(): void }
 export interface Frame extends Controls {
+  /** Present only after the terminal reports its cell size. Rechecked on resize. */
+  readonly cellPixels?: { readonly width: number; readonly height: number };
   /** Seconds since start. */
   time: number;
   /** Seconds since last draw. */
@@ -509,6 +513,12 @@ export interface AppOptions {
   animating?(): boolean;
   /** Request mouse buttons, wheel and drags. */
   mouse?: boolean;
+  /** Probe the terminal cell size at startup and on resize. Default false. */
+  measureCells?: boolean;
+  /** Opt into negotiated pixel coordinates and cell measurement. Requires mouse: true.
+   * Auto detects direct local Kitty on stdout. Explicit modes specify the terminal's
+   * origin (zero-based for Kitty, one-based for xterm). Default "off". */
+  mousePixels?: "off" | "auto" | "zero-based" | "one-based";
   /** Also request unpressed motion. Requires mouse: true. Default false. */
   hover?: boolean;
   focus?: boolean;

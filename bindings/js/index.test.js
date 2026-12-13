@@ -1098,3 +1098,285 @@ test("palette and wrapping boundaries reject invalid values without narrowing", 
   for (const fn of [() => ui.wrappedText(full + "!"), () => ui.wrappedHeight(full + "!"),
     () => ui.measure(full + "!")]) assert.throws(fn, /1 MiB/);
 });
+const outputText = stdout => Buffer.concat(stdout.output.map(chunk => Buffer.from(chunk))).toString();
+const kittyEnv = { TERM: "xterm-kitty", KITTY_WINDOW_ID: "4" };
+
+test("cell and mouse probes are opt-in and partial legacy modules never probe automatically", async t => {
+  const wasm = await core(), old = { ...wasm, _tidal_host_poll: undefined };
+  const ui = await screen(t), host = terminal();
+  host.stdout.isTTY = true;
+  const common = { mouse: true, draw(_, frame) { assert.ok(!("cellPixels" in frame)); frame.stop(); } };
+  for (const [options, message] of [
+    [{ measureCells: 1 }, /boolean/], [{ mousePixels: "on" }, /mousePixels/],
+    [{ mouse: false, mousePixels: "auto" }, /requires mouse/],
+    [{ measureCells: true }, /matching/], [{ mousePixels: "one-based" }, /matching/],
+  ]) await assert.rejects(runSession(ui, old, { ...common, ...options }, host), message);
+  assert.equal(host.stdin.isRaw, undefined);
+  assert.deepEqual(host.stdout.output, []);
+  for (const [env, module = wasm, mousePixels = "auto", fd = 1] of [
+    [{}, old], [{}, wasm, "off"], [{}, wasm, "auto", 2],
+    [{ KITTY_WINDOW_ID: "" }], [{ TERM: "xterm-256color" }], [{ SSH_CONNECTION: "remote" }],
+    [{ TMUX: "session" }], [{ STY: "session" }], [{ ZELLIJ: "session" }],
+  ]) {
+    host.env = { ...kittyEnv, ...env };
+    host.stdout.fd = fd;
+    await runSession(ui, module, { ...common, mousePixels }, host);
+  }
+  assert.doesNotMatch(outputText(host.stdout), /16t|1016/);
+  assert.deepEqual(host.eventNames(), []);
+});
+
+test("measurement alone handles a split reply, preserves paste and rechecks an unchanged grid", async t => {
+  const wasm = await core(), ui = await screen(t), host = terminal();
+  const { stdout, stdin } = host;
+  const events = [], frames = [];
+  const session = runSession(ui, wasm, {
+    measureCells: true,
+    draw(_, frame) { frames.push(frame); },
+    onEvent(e) { events.push(e); wasm.memory.grow(1); },
+  }, host);
+  await tick();
+  assert.equal(frames.length, 1);
+  assert.ok(!("cellPixels" in frames[0]));
+  assert.match(outputText(stdout), /\x1b\[16t/);
+  const payload = "\x1b[6;9;9t\x1b[?1016;2$y";
+  stdin.emit("data", Buffer.from("\x1b[200~" + payload + "\x1b[201~A\x1b[6;21;"));
+  stdin.emit("data", Buffer.from("10t海"));
+  await tick();
+  assert.deepEqual(events.map(e => e.text), [payload, "A", "海"]);
+  assert.deepEqual(frames.at(-1).cellPixels, { width: 10, height: 21 });
+  assert.ok(Object.isFrozen(frames.at(-1).cellPixels));
+  host.emit("SIGWINCH");
+  await tick();
+  assert.ok(!("cellPixels" in frames.at(-1)));
+  stdin.emit("data", Buffer.from("\x1b[6;23;12t"));
+  await tick();
+  assert.deepEqual(frames.at(-1).cellPixels, { width: 12, height: 23 });
+  stdin.emit("data", Buffer.of(3));
+  await session;
+  assert.equal(outputText(stdout).match(/\x1b\[16t/g)?.length, 2);
+  assert.doesNotMatch(outputText(stdout), /1016/);
+  assert.deepEqual(host.eventNames(), []);
+});
+
+test("confirmed mouse origins preserve absolute cell and pixel positions, hover and cancellation", async t => {
+  for (const [mousePixels, offset] of [["auto", 0], ["one-based", 1]]) {
+    const ui = await screen(t), host = terminal(), wasm = await core();
+    host.env = { ...kittyEnv, NO_COLOR: "1" };
+    const { stdout, stdin } = host;
+    stdout.isTTY = true;
+    const events = [];
+    const send = bytes => stdin.emit("data", Buffer.from(bytes));
+    const session = runSession(ui, wasm, {
+      mouse: true, mousePixels, hover: true,
+      draw() {}, onEvent(e) { events.push(e); },
+    }, host);
+    await tick();
+    assert.match(outputText(stdout), /\x1b\[16t/);
+    send("\x1b[6;21;10t");
+    await tick();
+    assert.match(outputText(stdout), /\x1b\[\?1016\$p/);
+    send("\x1b[?1016;2$");
+    send("y");
+    await tick();
+    assert.match(outputText(stdout), /\x1b\[\?1016h\x1b\[\?1016\$p/);
+    send("\x1b[<35;10;21M"); // Discard motion while units are ambiguous.
+    send("\x1b[?1016;1$y\x1b[<35;" + offset + ";" + offset + "M");
+    send("\x1b[<0;" + (offset + 19) + ";" + (offset + 42) + "M");
+    assert.equal(events.length, 2);
+    assert.deepEqual(events[0].pixel, { x: 0, y: 0, cellWidth: 10, cellHeight: 21 });
+    assert.equal(events[0].button, "none");
+    assert.equal(events[1].x, 1);
+    assert.equal(events[1].y, 2);
+    assert.deepEqual(events[1].pixel, { x: 19, y: 42, cellWidth: 10, cellHeight: 21 });
+    stdout.columns++;
+    stdout.emit("resize");
+    assert.equal(events[2].cancelled, true);
+    assert.ok(!("pixel" in events[2]));
+    await tick();
+    send("\x1b[6;20;12t");
+    await tick();
+    send("\x1b[<35;" + (offset + 11) + ";" + (offset + 40) + "M");
+    assert.deepEqual(events.at(-1).pixel, { x: 11, y: 40, cellWidth: 12, cellHeight: 20 });
+    assert.equal(events.at(-1).x, 0);
+    send("\x03");
+    await session;
+    assert.ok(stdout.output.at(-1).startsWith("\x1b[?1016l"));
+    assert.equal(host.eventNames().length + stdout.eventNames().length + stdin.eventNames().length, 0);
+  }
+});
+
+test("probe writes freeze scratch, respect backpressure and discard obsolete frames", async t => {
+  const wasm = await core(), ui = await screen(t), host = terminal();
+  const { stdout, stdin } = host;
+  let probe;
+  const frames = [], keys = [];
+  stdout.write = bytes => {
+    if (!probe && Buffer.from(bytes).includes("\x1b[16t")) {
+      probe = bytes;
+      stdout.writableNeedDrain = true;
+    }
+    stdout.output.push(bytes);
+    return !stdout.writableNeedDrain;
+  };
+  const session = runSession(ui, wasm, {
+    measureCells: true, draw(grid, frame) { frames.push([grid.width, frame.cellPixels]); },
+    onEvent(e) { keys.push(e.text); },
+  }, host);
+  await tick();
+  stdin.emit("data", Buffer.from("\x1b[6;21;10tA"));
+  wasm.memory.grow(1);
+  stdout.columns = 40;
+  stdout.emit("resize");
+  await tick();
+  assert.deepEqual(frames, []);
+  assert.deepEqual(keys, []);
+  assert.equal(Buffer.from(probe).toString(), "\x1b[16t");
+  stdout.writableNeedDrain = false;
+  stdout.emit("drain");
+  await tick();
+  await tick();
+  assert.deepEqual(frames[0], [40, undefined]);
+  assert.deepEqual(keys, ["A"]);
+  stdin.emit("data", Buffer.of(3));
+  await session;
+});
+
+test("missing pixel enable acknowledgement rolls back even with slow frame limits", { timeout: 3000 }, async t => {
+  const host = terminal(), ui = await screen(t), events = [];
+  const { stdin, stdout } = host;
+  const original = stdout.write;
+  const reset = new Promise(resolve => {
+    stdout.write = function (bytes) {
+      if (Buffer.from(bytes).includes("1016l")) resolve();
+      return original.call(this, bytes);
+    };
+  });
+  const send = bytes => stdin.emit("data", Buffer.from(bytes));
+  const session = runSession(ui, await core(), {
+    mouse: true, mousePixels: "zero-based", maxRedrawFps: 1,
+    draw() {}, onEvent(e) { events.push(e); },
+  }, host);
+  await tick();
+  send("\x1b[6;21;10t");
+  await tick();
+  send("\x1b[?1016;2$y");
+  await tick();
+  assert.match(outputText(stdout), /1016h/);
+  send("\x1b[<0;20;30Mx");
+  await reset;
+  assert.match(outputText(stdout), /1016l\x1b\[\?1006h\x1b\[\?1016\$p/);
+  send("\x1b[?1016;2$y\x1b[<0;3;2M\x03");
+  await session;
+  assert.deepEqual(events.map(e => e.text ?? [e.x, e.y]), ["x", [2, 1]]);
+  assert.ok(!("pixel" in events[1]));
+  assert.ok(stdout.output.at(-1).startsWith("\x1b[?1016l"));
+});
+
+test("zero-sized grids suspend measurement, stale and timed-out replies cannot restore it", async t => {
+  const wasm = await core(), host = terminal(), ui = await screen(t);
+  const { stdout, stdin } = host;
+  const frames = [], keys = [];
+  stdout.columns = stdout.rows = 0;
+  let now = 0, polls = 0;
+  const clock = { ...wasm, _tidal_host_poll(ptr, _, out) {
+    polls++;
+    return wasm._tidal_host_poll(ptr, now, out);
+  } };
+  const session = runSession(ui, clock, {
+    mouse: true, mousePixels: "zero-based",
+    draw(grid, frame) { frames.push(frame.cellPixels); },
+    onEvent(event) { keys.push(event.text); },
+  }, host);
+  await tick();
+  assert.equal(polls, 0);
+  stdout.columns = 20;
+  stdout.rows = 8;
+  stdout.emit("resize");
+  await tick();
+  stdout.rows++;
+  stdout.emit("resize");
+  await tick();
+  assert.equal(outputText(stdout).match(/\x1b\[16t/g)?.length, 1);
+  stdin.emit("data", Buffer.from("\x1b[6;21;10t"));
+  await tick(); // Discard the first report and query the resized screen.
+  now = 1001;
+  stdin.emit("data", Buffer.from("a"));
+  await tick();
+  stdin.emit("data", Buffer.from("\x1b[6;21;10tb"));
+  await tick();
+  stdin.emit("data", Buffer.of(3));
+  await session;
+  assert.ok(frames.length && frames.every(x => x === undefined));
+  assert.equal(outputText(stdout).match(/\x1b\[16t/g)?.length, 2);
+  assert.doesNotMatch(outputText(stdout), /1016/);
+  assert.deepEqual(keys, ["a", "b"]);
+});
+
+test("failed pixel mode output still resets the terminal and releases input", async t => {
+  const host = terminal(), ui = await screen(t), wasm = await core();
+  const { stdin, stdout } = host;
+  const original = stdout.write;
+  stdout.write = function (bytes) {
+    if (Buffer.from(bytes).includes("1016h")) throw Error("enable failed");
+    return original.call(this, bytes);
+  };
+  const session = runSession(ui, wasm, { mouse: true, mousePixels: "zero-based", draw() {} }, host);
+  await tick();
+  stdin.emit("data", Buffer.from("\x1b[6;21;10t"));
+  await tick();
+  stdin.emit("data", Buffer.from("\x1b[?1016;2$y"));
+  await assert.rejects(session, /enable failed/);
+  assert.ok(stdout.output.at(-1).startsWith("\x1b[?1016l"));
+  assert.equal(stdin.isRaw, false);
+  assert.equal(host.eventNames().length + stdout.eventNames().length + stdin.eventNames().length, 0);
+});
+
+test("fast measurement replies avoid the estimated image on startup and resize", { timeout: 2500 }, async t => {
+  const host = terminal(), ui = await screen(t), wasm = await core();
+  const { stdin, stdout } = host;
+  const original = stdout.write, sizes = [];
+  stdout.write = function (bytes) {
+    if (Buffer.from(bytes).includes("\x1b[16t"))
+      setImmediate(() => stdin.emit("data", Buffer.from("\x1b[6;21;10t")));
+    return original.call(this, bytes);
+  };
+  const module = { ...wasm, _tidal_images_begin(ctx, w, h) { sizes.push([w, h]); return 0; } };
+  await runSession(ui, module, {
+    images: "kitty", measureCells: true,
+    draw(_, frame) {
+      assert.deepEqual(frame.cellPixels, { width: 10, height: 21 });
+      if (sizes.length === 1) setImmediate(() => {
+        stdout.columns++;
+        stdout.emit("resize");
+      });
+      else frame.stop();
+    },
+  }, host, 1);
+  assert.deepEqual(sizes, [[200, 126], [210, 126]]);
+});
+
+test("only a changed measurement repaints during pixel negotiation", async t => {
+  const host = terminal(), ui = await screen(t), wasm = await core();
+  const { stdin, stdout } = host;
+  const sizes = [];
+  const session = runSession(ui, wasm, {
+    mouse: true, mousePixels: "zero-based",
+    draw(_, frame) { sizes.push(frame.cellPixels?.width); },
+  }, host);
+  await tick();
+  stdin.emit("data", Buffer.from("\x1b[6;21;10t"));
+  await tick();
+  assert.deepEqual(sizes, [undefined, 10]);
+  stdin.emit("data", Buffer.from("\x1b[?1016;2$y"));
+  await tick();
+  assert.ok(outputText(stdout).includes("\x1b[?1016h"));
+  stdin.emit("data", Buffer.from("\x1b[?1016;1$y"));
+  await tick();
+  assert.deepEqual(sizes, [undefined, 10]);
+  stdin.emit("data", Buffer.from("k"));
+  await tick();
+  assert.deepEqual(sizes, [undefined, 10, 10]);
+  stdin.emit("data", Buffer.of(3));
+  await session;
+});

@@ -18,9 +18,8 @@ export function imagePanes(wasm, ctx) {
     collecting = false;
   }
 
-  function begin() {
-    // Node exposes rows and columns but no physical pixel dimensions.
-    collecting = !!wasm._tidal_images_begin(ctx, 0, 0);
+  function begin(width = 0, height = 0) {
+    collecting = !!wasm._tidal_images_begin(ctx, width, height);
     for (const slot of slots) if (slot) slot.box = undefined;
   }
 

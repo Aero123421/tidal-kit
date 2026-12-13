@@ -350,7 +350,7 @@ For side-by-side review, use `tidal review --compare before.png after.png`. The 
 - Use `mouse: true` and `focus: true` to request terminal reports. By default Ctrl+C stops the app. You can also abort with `signal`. Await cleanup before starting another session. A disconnected or stalled terminal may miss reset commands.
 - At startup and after a size change, `runApp` delivers keys, paste and focus events in order after writing the new grid. Ctrl+C still stops immediately by default. The session rejects if more than 4,096 events or 1,048,576 UTF-16 code units of paste accumulate while waiting.
 - A resize cancels a held left button at its last valid cell. Raw handlers receive `kind: "release", cancelled: true`. Check `event.cancelled` before committing on release. `Focus` routes cancellation to the captured control’s cancellation hooks, bypassing normal release handlers. `Split` and `DataGrid` roll back previews. Until the new grid is written, `runApp` ignores mouse reports and any Enter following a discarded left press. A fresh press starts a new drag.
-- Add `hover: true` alongside `mouse: true` to request unpressed motion on supporting terminals. Look for `event.type === "mouse" && event.kind === "move" && event.button === "none"`. Drags identify the held button. Node uses zero-based cells and never requests pixel coordinates. For busy views, try `maxRedrawFps: 30` to limit repaint work while `runApp` continues delivering input.
+- Add `hover: true` alongside `mouse: true` to request unpressed motion on supporting terminals. Look for `event.type === "mouse" && event.kind === "move" && event.button === "none"`. Drags identify the held button. For busy views, try `maxRedrawFps: 30` to limit repaint work while `runApp` continues delivering input.
 
 For a custom overlay, keep `begin`, `prepare` and `invalidate` synchronous. On exit, `runApp` waits up to 350 ms for an in-flight frame. If that finishes, it allows up to 350 ms for `overlay.close`. A stalled close revokes the writer and rejects the session after terminal restoration. Keep slow work, such as saving files, outside that callback.
 
@@ -570,6 +570,14 @@ Transforms are immutable and run in call order. Use `.rotate(radians)` for clock
 
 The limit is 1,024 commands and 1,024 flattened vertices. A smaller `tolerance` (default 0.2 path units, range 0.001–4,096) preserves detail under enlargement. A path belongs to its creating surface's Wasm instance. Call `pin.destroy()` to release it early, especially when replacing a shape. Destroying the surface releases all its paths.
 
+### Measure cells and track the pointer inside a cell
+
+By default `runApp` sends no size or pixel mouse queries. With `measureCells: true`, it asks for the cell size on startup and resize, including font changes reported by SIGWINCH. High-resolution panes wait up to 16 ms for a reply before drawing at an estimated size. When available, `frame.cellPixels` gives the measured `width` and `height` of one cell, even in text mode. Check each frame because a resize clears the measurement.
+
+Use `mouse: true, mousePixels: "auto"` for subcell input in a direct local Kitty window on stdout. This also requests measurement there, independently of color or image settings. For a known terminal, specify how the terminal numbers its pixels with `"zero-based"` (Kitty) or `"one-based"` (xterm). Use a matching Wasm build for explicit options. Auto skips unsupported builds, SSH and multiplexers.
+
+Mouse `x` and `y` stay zero-based cells. After confirmation, `event.pixel` adds absolute zero-based pixel coordinates and the cell size. For a pane starting at cell `(left, top)`, its local x in screen pixels is `event.pixel.x - left * event.pixel.cellWidth`. Check for `event.pixel` on each event. Motion can be dropped while units are uncertain. Handle cancelled releases before hit testing.
+
 ### Size a generated image to its pane
 
 Call `ui.measureImage(bounds)` just before painting a chart or other generated image. On a region, bounds are local. Omit them for the entire pane. An empty intersection returns `null`. Create `pixels` once with `await PixelSurface.create(1, 1)` and destroy it after the session.
@@ -589,7 +597,7 @@ const plot = view((ui, bounds) => {
 
 Use `rasterWidth` and `rasterHeight` for allocation. They preserve the target aspect ratio within 4,096 pixels per axis and 1,048,576 pixels total. `resize` does nothing when the size is unchanged. The full target `width` and `height` can be larger.
 
-`kind` describes the target at draw time. With `"cells"`, each cell represents 8 × 16 target pixels and calls for 4 × 8 source samples before the caps. Node uses `"estimated"` for high-resolution panes, estimating 8 × 16 pixels per cell. `"measured"` is reserved for hosts that report physical pixels. A later overlay can still cause cell rendering.
+`kind` describes the target at draw time. With `"cells"`, each cell represents 8 × 16 target pixels and calls for 4 × 8 source samples before the caps. High-resolution panes use `"measured"` after a valid cell size reply. Until then, `"estimated"` assumes 8 × 16 pixels per cell. A later overlay can still cause cell rendering.
 
 ### High-resolution image panes in Node
 
@@ -601,7 +609,7 @@ The `images` option on `runApp`, React and Solid applies to both `ui.drawRGB` an
 | `"auto"` | Use Kitty Graphics on a recognized local Kitty or Ghostty terminal. Stay in cells with SSH, multiplexers, `NO_COLOR`, an existing `overlay` or an older renderer. |
 | `"kitty"` | Request Kitty Graphics on a known compatible terminal. Requires matching Wasm and cannot share output with a custom `overlay`. |
 
-Up to eight panes use high-resolution graphics. Node estimates 8 × 16 pixels per cell, with a maximum of 1,048,576 transferred pixels per pane. Draw menus and labels after the image. If the transferred bitmap has whole pixels per cell on both axes and up to 16 exposed rectangles, moving the label reuses the stored pixels. Changing just the text inside the same opaque area needs no graphics commands. More complex cuts use cells for that picture, as do monochrome images and extra panes. Moving, hiding or omitting the entire pane retires its old placement.
+Up to eight panes use high-resolution graphics. Set `measureCells: true` for sharper tile boundaries on supporting terminals. Each pane transfers at most 1,048,576 pixels. Draw menus and labels after the image. If the transferred bitmap has whole pixels per cell on both axes and up to 16 exposed rectangles, moving the label reuses the stored pixels. Changing just the text inside the same opaque area needs no graphics commands. More complex cuts use cells for that picture, as do monochrome images and extra panes. Moving, hiding or omitting the entire pane retires its old placement.
 
 `ui.snapshot()` inside a draw resolves pending images to text cells. Standalone rendering and `TestScreen` keep the cell path. For a custom transport, `KittyPresenter.presentRGB(width, height, bytes, placement, write)` accepts RGB24 directly. Await each call before sending the next frame, then `await presenter.close(write)`.
 

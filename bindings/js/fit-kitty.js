@@ -1,6 +1,16 @@
+function indirect(e) {
+  return e.TMUX || e.STY || e.ZELLIJ || e.SSH_CLIENT || e.SSH_TTY || e.SSH_CONNECTION;
+}
+
+// Terminal colors do not affect pointer reports. Only auto-detect a
+// zero-based origin in a direct Kitty window, never from TERM alone.
+export function localKitty(e) {
+  return !!e.KITTY_WINDOW_ID && e.TERM === "xterm-kitty" && !indirect(e);
+}
+
 // Automatic image protocols are restricted to known local terminals.
 export function localGraphics(e) {
-  if (e.NO_COLOR || e.TMUX || e.STY || e.ZELLIJ || e.SSH_CLIENT || e.SSH_TTY || e.SSH_CONNECTION ||
+  if (e.NO_COLOR || indirect(e) ||
       /^(tmux|screen|linux$|dumb$)/i.test(e.TERM || "")) return false;
   return !!(e.KITTY_WINDOW_ID || /^xterm-(kitty|ghostty)$/i.test(e.TERM) || /^(kitty|ghostty)$/i.test(e.TERM_PROGRAM));
 }

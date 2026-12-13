@@ -214,6 +214,70 @@ def image_panes():
     print("PASS Node image panes, cropped and fallback popovers, idle diff, resize, cursor and cleanup")
 
 
+def measured_pointer():
+    from session_view import SYNC_END, TRANSMIT, session
+
+    script = """
+        import { runApp } from "./bindings/js/index.js";
+        let status = "";
+        await runApp({
+          images: "kitty", mouse: true, hover: true, mousePixels: "zero-based",
+          draw(ui, frame) {
+            ui.clear();
+            const box = { x: 1, y: 2, width: 4, height: 2, fit: "stretch" };
+            const m = ui.measureImage(box), c = frame.cellPixels;
+            if (m.kind !== (c ? "measured" : "estimated") ||
+                m.width !== 4 * (c?.width ?? 8) || m.height !== 2 * (c?.height ?? 16))
+              throw Error("image and pointer geometry differ");
+            const rgb = new Uint8Array(m.width * m.height * 3).fill(127);
+            ui.drawRGB(m.width, m.height, rgb, box);
+            ui.text(0, 0, status);
+          },
+          onEvent(e) {
+            if (e.type !== "mouse") throw Error("unexpected input: " + e.type);
+            if (e.cancelled && !e.pixel) status = "CANCEL";
+            else if (e.kind === "press" && e.x === 1 && e.y === 2 &&
+                     e.pixel?.x === 19 && e.pixel.y === 42) status = "HOLD";
+            else if (e.kind === "move" && e.x === 0 && e.y === 2 &&
+                     e.pixel?.x === 11 && e.pixel.y === 40) status = "MOVE";
+            else throw Error("bad coordinates " + JSON.stringify(e));
+          },
+        });
+    """
+
+    def run(size, wait, send, append, output):
+        def image(w, h):
+            frame = wait(TRANSMIT, SYNC_END)
+            assert f"s={w},v={h},".encode() in frame, frame[-300:]
+
+        wait(b"\x1b[16t")
+        image(32, 32)
+        send(b"\x1b[6;21;")
+        send(b"10t")
+        wait(b"\x1b[?1016$p")
+        image(40, 42)
+        send(b"\x1b[?1016;2$y")
+        wait(b"\x1b[?1016h\x1b[?1016$p")
+        send(b"\x1b[?1016;1$y\x1b[<0;19;42M")
+        wait(b"HOLD")
+        # Font zoom can change pixel metrics without a grid size change.
+        for cols, rows in [(120, 32), (80, 20)]:
+            size(cols, rows)
+            wait(b"\x1b[16t", b"CANCEL")
+            image(32, 32)
+            send(b"\x1b[6;20;12t")
+            image(48, 40)
+        send(b"\x1b[<35;11;40M")
+        wait(b"MOVE")
+        send(b"\x03")
+        wait(b"\x1b[?1016l", b"\x1b[0m")
+
+    data = session(None, ["node", "--input-type=module", "-e", script], run)
+    assert data.count(b"\x1b[16t") == 3
+    assert data.count(b"\x1b[?1016h") == data.count(b"\x1b[?1016l") == 1
+    print("PASS measured Node image panes, pixel pointer, zoom, resize and reset")
+
+
 def data_grid():
     """Run the guide's grid, sort by the second column and select the next record."""
     from session_view import session
@@ -386,6 +450,7 @@ if __name__ == "__main__":
             probe(kind)
         typing_during_upload()
         image_panes()
+        measured_pointer()
         data_grid()
         failed_command()
         stderr_picker()

@@ -1,27 +1,43 @@
-import { localGraphics } from "./fit-kitty.js";
+import { localGraphics, localKitty } from "./fit-kitty.js";
 import { ttyOutput } from "./tty-output.js";
 // Single-owner Node session. Keyboard, pointer and paste use Zig's streaming decoder.
 import { codes, buttons, kinds, syncResult } from "./input.js";
 const mods = m => ({ ctrl: !!(m & 1), alt: !!(m & 2), shift: !!(m & 4) });
 
-export function decoder(wasm, emit, limit) {
-  const size = wasm.tidal_parser_size() >>> 0;
-  const len = size + 24;
+function probeMode(wasm, stdout, env, measure, mousePixels) {
+  const auto = mousePixels === "auto" && stdout.fd !== 2 && stdout.isTTY && localKitty(env);
+  const mode = auto || mousePixels === "zero-based" ? 1 : mousePixels === "one-based" ? 2 : 0;
+  if (!mode && !measure) return;
+  if (["size", "reset", "step", "resize", "poll"].every(name => typeof wasm["_tidal_host_" + name] === "function"))
+    return mode;
+  if (measure || !auto) throw new Error("Cell measurement and pixel mouse require a matching tidal.wasm");
+}
+
+export function decoder(wasm, emit, limit, probe, notify) {
+  const active = probe !== undefined;
+  const size = (active ? wasm._tidal_host_size() : wasm.tidal_parser_size()) >>> 0;
+  const capacity = active ? 64 : 24;
+  const len = size + capacity;
   const ptr = wasm.tidal_alloc(len) >>> 0;
   if (!ptr) throw new Error("Input allocation failed");
-  if (!wasm.tidal_parser_reset(ptr)) {
+  if (!(active ? wasm._tidal_host_reset(ptr, probe) : wasm.tidal_parser_reset(ptr))) {
     wasm.tidal_free(ptr, len);
     throw new Error("Input initialization failed");
   }
   const out = ptr + size;
+  const advance = active ? wasm._tidal_host_step : wasm.tidal_parser_step;
   let view, bytes, used, truncated, pasting = false;
+  let touched = false;
   // A leading U+FEFF belongs to the pasted text.
   const utf8 = new TextDecoder("utf-8", { ignoreBOM: true });
-  function step(action) {
-    if (!wasm.tidal_parser_step(ptr, action, out)) return false;
-    // Rendering in an event handler may have grown memory.
+  // Rendering in an event handler may have grown memory.
+  function refresh() {
     if (!view || view.buffer !== wasm.memory.buffer)
-      view = new DataView(wasm.memory.buffer, out, 24);
+      view = new DataView(wasm.memory.buffer, out, capacity);
+  }
+  function step(action) {
+    if (!advance(ptr, action, out)) return false;
+    refresh();
     const type = view.getUint32(0, true), cp = view.getUint32(8, true);
     if (type === 5) {
       if (used < limit) bytes[used++] = cp;
@@ -33,10 +49,16 @@ export function decoder(wasm, emit, limit) {
       case 1:
         emit({ type: "key", code: codes[code], text: code === 0 ? String.fromCodePoint(cp) : "", ...mods(flags) });
         break;
-      case 2:
-        emit({ type: "mouse", button: buttons[code], kind: kinds[cp], x: view.getUint32(16, true),
-          y: view.getUint32(20, true), ...mods(flags) });
+      case 2: {
+        const event = { type: "mouse", button: buttons[code], kind: kinds[cp], x: view.getUint32(16, true),
+          y: view.getUint32(20, true), ...mods(flags) };
+        if (active && view.getUint32(32, true)) event.pixel = {
+          x: view.getUint32(24, true), y: view.getUint32(28, true),
+          cellWidth: view.getUint32(32, true), cellHeight: view.getUint32(36, true),
+        };
+        emit(event);
         break;
+      }
       case 3: emit({ type: "focus", focused: !!cp }); break;
       case 4:
         pasting = true;
@@ -49,11 +71,27 @@ export function decoder(wasm, emit, limit) {
         // Even when full, consume through the terminator before handling keys.
         emit({ type: "paste", text: utf8.decode(bytes.subarray(0, used)), truncated });
         break;
+      case 7: notify(); break;
       default: throw new Error("Unknown input event");
     }
     return true;
   }
   return {
+    get touched() { return touched; },
+    resize(cols, rows) {
+      if (!wasm._tidal_host_resize(ptr, cols, rows)) throw new Error("Invalid terminal size");
+    },
+    poll() {
+      if (!wasm._tidal_host_poll(ptr, performance.now(), out)) throw new Error("Terminal probe failed");
+      refresh();
+      const width = view.getUint32(0, true), height = view.getUint32(4, true);
+      const delay = view.getUint32(8, true), n = view.getUint32(16, true);
+      touched ||= !!view.getUint32(12, true);
+      if (n > 44) throw new Error("Invalid terminal probe");
+      // The next input byte can reuse this scratch area while write awaits.
+      return { delay, cellPixels: width && height ? Object.freeze({ width, height }) : undefined,
+        wire: n ? new Uint8Array(view.buffer, out + 20, n).slice() : undefined };
+    },
     feed(chunk) {
       if (!(chunk instanceof Uint8Array)) throw new TypeError("Input must be a byte stream");
       for (const byte of chunk) {
@@ -81,7 +119,7 @@ export async function runSession(ui, wasm, {
   draw, onEvent, mouse = false, hover = false, focus = false, fps = 0, maxPasteBytes = 65536,
   mode, quitOnCtrlC = true, animating, overlay, maxRedrawFps = 0,
   signal, interruptPaste = false, terminalOutput = "auto",
-  images = "cells",
+  images = "cells", measureCells = false, mousePixels = "off",
 }, host, ctx, stdout = host.stdout) {
   if (signal !== undefined && !(signal instanceof AbortSignal)) throw new TypeError("Expected AbortSignal");
   if (!["auto", "stream"].includes(terminalOutput)) throw new RangeError("terminalOutput");
@@ -89,6 +127,9 @@ export async function runSession(ui, wasm, {
   if (signal?.aborted) return;
   if (typeof hover !== "boolean") throw new TypeError("Expected boolean hover");
   if (hover && mouse !== true) throw new RangeError("hover requires mouse: true");
+  if (typeof measureCells !== "boolean") throw new TypeError("Expected boolean measureCells");
+  if (!["off", "auto", "zero-based", "one-based"].includes(mousePixels)) throw new RangeError("mousePixels");
+  if (mousePixels !== "off" && mouse !== true) throw new RangeError("mousePixels requires mouse: true");
   const motion = hover ? 1003 : mouse ? 1002 : 0;
   if (!Number.isInteger(maxRedrawFps) || maxRedrawFps < 0 || maxRedrawFps > 240)
     throw new RangeError("maxRedrawFps must be 0..240");
@@ -102,6 +143,7 @@ export async function runSession(ui, wasm, {
   if (overlay && (typeof overlay.present !== "function" || typeof overlay.close !== "function"))
     throw new TypeError("Expected an overlay with present and close");
   const { stdin, env = {} } = host;
+  const probe = probeMode(wasm, stdout, env, measureCells, mousePixels);
   const autoColor = env.NO_COLOR ? "mono"
     : /^(truecolor|24bit)$/i.test(env.COLORTERM ?? "") ? "rgb"
     : /-256color$/i.test(env.TERM ?? "") ? "indexed" : "rgb";
@@ -151,16 +193,26 @@ export async function runSession(ui, wasm, {
       redraw();
     } catch (err) { fail(err); }
   }
-  let pending = false, closeError, gate, earliest = 0;
-  const redraw = () => {
-    if (done) return;
-    pending = true;
+  let pending = false, closeError, gate, earliest = 0, probeTimer, pollDue = false, paintedCell;
+  const redraw = () => { pending = true; schedule(); };
+  function schedule() {
+    if (done || (!pending && !pollDue)) return;
     if (next || gate || drawing || stdout.writableNeedDrain || !stdout.columns || !stdout.rows) return;
-    const delay = earliest - performance.now();
-    if (delay > 0) gate = setTimeout(() => { gate = undefined; redraw(); }, Math.ceil(delay));
+    const delay = pollDue ? 0 : earliest - performance.now();
+    if (delay > 0) gate = setTimeout(reopen, Math.ceil(delay));
     else next = setImmediate(render);
-  };
-  const drain = () => { endDrain(); if (pending) redraw(); };
+  }
+  function reopen() { gate = undefined; schedule(); }
+  // Service protocol deadlines on the same writer as rendering. Never
+  // wait for a response or start a second write while a frame drains.
+  function notify() {
+    if (done) return;
+    clearTimeout(gate);
+    gate = undefined;
+    pollDue = true;
+    schedule();
+  }
+  const drain = () => { endDrain(); schedule(); };
   function sync(result) {
     syncResult(result, "draw, onEvent and overlay begin/prepare/invalidate");
   }
@@ -176,13 +228,19 @@ export async function runSession(ui, wasm, {
   const wrongSize = () => ui.width !== stdout.columns || ui.height !== stdout.rows;
   function resize() {
     if (done) return;
-    if (wrongSize()) {
+    if (probe !== undefined) {
+      clearTimeout(probeTimer);
+      try { parser.resize(stdout.columns, stdout.rows); } catch (err) { return fail(err); }
+      notify();
+    }
+    if (wrongSize() || probe !== undefined) {
       layout++;
       discardDrag = true;
       // A fixed pane may retain its capture even as the screen changes.
       // Cancel only a delivered hold, in the old layout at its last known cell.
       if (held) {
         const cancel = { ...held, kind: "release", cancelled: true };
+        delete cancel.pixel;
         held = undefined;
         try { sync(onEvent(cancel, controls)); } catch (err) { return fail(err); }
       }
@@ -236,21 +294,48 @@ export async function runSession(ui, wasm, {
     drawing = renderFrame();
     drawing.then(() => {
       drawing = undefined;
-      if (pending) redraw();
+      schedule();
     }, fail);
   }
   async function renderFrame() {
     if (done || stdout.writableNeedDrain || !stdout.columns || !stdout.rows) return;
     try {
-      pending = false;
       const revision = layout;
+      let cellPixels;
+      if (probe !== undefined) {
+        pollDue = false;
+        const result = parser.poll();
+        clearTimeout(probeTimer);
+        if (result.delay) probeTimer = setTimeout(notify, result.delay);
+        // A screen measurement can change the raster size. Pointer mode
+        // acknowledgements and query timeouts alone need no new frame.
+        cellPixels = result.cellPixels;
+        if (cellPixels?.width !== paintedCell?.width || cellPixels?.height !== paintedCell?.height)
+          pending = true;
+        if (result.wire) {
+          await write(result.wire);
+          if (done || revision !== layout || pollDue) return;
+          // Give fast replies a turn before generating and uploading a
+          // full estimated image. A report wakes us immediately via notify.
+          if (panes && !result.cellPixels) {
+            gate = setTimeout(reopen, 16);
+            return;
+          }
+        }
+        if (!pending || performance.now() < earliest) return;
+      }
+      pending = false;
+      paintedCell = cellPixels;
       ui.resize(stdout.columns, stdout.rows);
       const now = performance.now();
       if (maxRedrawFps) earliest = now + 1000 / maxRedrawFps;
       const delta = restartClock ? 0 : (now - last) / 1000;
       restartClock = false;
-      sync(overlay?.begin?.());
-      sync(draw(ui, { ...controls, time: (now - start) / 1000, delta, focused }));
+      if (panes && cellPixels) panes.begin(ui.width * cellPixels.width, ui.height * cellPixels.height);
+      else sync(overlay?.begin?.());
+      const frame = { ...controls, time: (now - start) / 1000, delta, focused };
+      if (cellPixels) frame.cellPixels = cellPixels;
+      sync(draw(ui, frame));
       sync(overlay?.prepare?.(ui));
       if (!focused) ui._editorCursor();
       last = now;
@@ -282,7 +367,7 @@ export async function runSession(ui, wasm, {
       return;
     }
     deliver(event);
-  }, maxPasteBytes);
+  }, maxPasteBytes, probe, notify);
 
   let lastChunk = 0;
   function input(chunk) {
@@ -307,6 +392,12 @@ export async function runSession(ui, wasm, {
   }
 
   try {
+    if (probe !== undefined) {
+      parser.resize(stdout.columns, stdout.rows);
+      // A font change can leave the row/column count unchanged, in which
+      // case Node's WriteStream does not emit its usual resize notification.
+      host.on("SIGWINCH", resize);
+    }
     output = ttyOutput(host, terminalOutput, stdout);
     signal?.addEventListener("abort",stop,{once:true});
     host.on("SIGINT", stop).on("SIGTERM", stop).on("SIGHUP", stop);
@@ -330,6 +421,7 @@ export async function runSession(ui, wasm, {
     output?.finish();
     clearTimeout(timer);
     clearTimeout(idle);
+    clearTimeout(probeTimer);
     clearImmediate(next);
     clearTimeout(gate);
     // Finish a write already in flight before deleting images. A stopped
@@ -361,6 +453,7 @@ export async function runSession(ui, wasm, {
     const interrupted = closed;
     abortOutput();
     host.off("SIGINT", stop).off("SIGTERM", stop).off("SIGHUP", stop);
+    if (probe !== undefined) host.off("SIGWINCH", resize);
     stdout.off("close", stop).off("resize", resize).off("drain", drain);
     stdin.off("data", input).off("end", stop).off("close", stop);
     try {
@@ -370,7 +463,7 @@ export async function runSession(ui, wasm, {
         try { stdin.setRawMode(wasRaw); }
         finally {
           if (!stdout.destroyed && stdout.writable) {
-            const reset=modes(motion,focus,false);
+            const reset = (parser.touched ? "\x1b[?1016l" : "") + modes(motion, focus, false);
             if (!output) stdout.write(reset);
             else {
               // A stalled receiver may have only part of an image sequence.

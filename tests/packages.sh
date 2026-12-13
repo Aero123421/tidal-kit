@@ -47,9 +47,11 @@ JS
 # Compile the shipped CLI recipe without browser globals, then run it headlessly.
 awk '/^```ts$/ { recipe=1; next } recipe && /^```$/ { exit } recipe' node_modules/tidal-kit/README.md > query.mts
 test -s query.mts
-node_modules/.bin/tsc query.mts node_modules/tidal-kit/pixels.d.ts --strict --module NodeNext --target ES2022 --lib ES2022 --types node \
+cp "$root/tests/image_parity/path.mts" .
+node_modules/.bin/tsc query.mts path.mts node_modules/tidal-kit/pixels.d.ts --strict --module NodeNext --target ES2022 --lib ES2022 --types node \
   --exactOptionalPropertyTypes --noUncheckedIndexedAccess
 node query.mjs --check
+node path.mjs
 # The cell and pixel APIs also work in hosts with just the ES2022 library.
 cat > rgb.mts <<'TS'
 import { FilterIndex, Split, Tidal, type MatchRange, type ImageMetrics, type RGBPlacement, type SplitOptions } from "tidal-kit";
