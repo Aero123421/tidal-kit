@@ -298,11 +298,31 @@ Use `with` to own a native control. Call `control.draw(ui, x, y, width, height)`
 | Control | How to use it |
 | --- | --- |
 | `Picker(labels)` | Copies up to 131,072 labels in 16 MiB including separators. `count` is the number of matches. `selected` is the original zero-based index or `None`, even when labels repeat. |
+| `MultiPicker(labels)` | The same label limits apply. `selected` tracks the cursor. `checked` returns a tuple of checked original indices, in source order, including hidden rows. |
 | `CommandPalette(commands)` | Use `Command("Open", shortcut="Ctrl+O", aliases=("load",))`. A nonempty `disabled` reason keeps a command searchable. The registry holds up to 8,192 commands and 65,536 aliases in 1 MiB. |
 | `TextArea(text="", max_bytes=65536)` | A multiline editor with undo and selection. Assign `text` to reset history. `insert(value)` replaces the selection in one undo step. `move_to(row, column, extend=False)` moves by zero-based rows and terminal cells. |
 | `VirtualList(length)` | A fixed-height list that keeps no records. `rows.draw(ui, lambda i: f"Job {i}")` requests only visible labels. `rows.visible` is a Python range. `rows.handle(event)` returns whether selection moved. Call `set_length(n)` after changing or reordering the records, then redraw. |
 
-For both search controls, check for `Choice.CHOSEN` before using `selected` to dispatch. A highlighted, disabled or rejected choice never authorizes an action. Queries are limited to 1,024 UTF-8 bytes. After `Choice.REJECTED`, redraw the control and edit, navigate or reset it before confirming. `TextArea.handle` returns `Edit.EDITED`, `MOVED`, `IGNORED` or `REJECTED`. Truncated pastes and rejected edits leave the document intact. The maximum document size is 1 MiB. Use `focused=False` when drawing an inactive picker or editor.
+Check for `Choice.CHOSEN` before acting on `selected` or, for `MultiPicker`, `checked`. A highlighted, disabled or rejected choice never authorizes an action. Queries are limited to 1,024 UTF-8 bytes. After `Choice.REJECTED`, redraw the control and edit, navigate or reset it before confirming. `TextArea.handle` returns `Edit.EDITED`, `MOVED`, `IGNORED` or `REJECTED`. Truncated pastes and rejected edits leave the document intact. The maximum document size is 1 MiB. Use `focused=False` when drawing an inactive picker or editor.
+
+### Choose several rows across filters
+
+**F2** toggles the current row in place. **Tab** toggles and advances, **Shift+Tab** toggles and moves back. When routing through `Focus`, keep Tab for focus traversal and use F2. A left click toggles a row. Use Shift+Up, Shift+Down or Shift+click to extend a range. Space edits the query. **Ctrl+T** checks all matching rows or clears them if all are already checked.
+
+```python
+from tidal import Choice, KeyEvent, MultiPicker, PasteEvent
+
+jobs = ["Build", "Test · Linux", "Deploy", "Test · Linux"]
+with MultiPicker(jobs) as picker:
+    picker.set_checked(2)
+    picker.handle(PasteEvent(b"linux"))
+    picker.handle(KeyEvent("char", "t", ctrl=True))
+    assert picker.count == 2 and picker.checked_count == 3
+    if picker.handle(KeyEvent("enter")) is Choice.CHOSEN:
+        assert picker.checked == (1, 2, 3)
+```
+
+**Enter** confirms all checks. With no checks, it checks and confirms the current row if available. **Esc** returns `Choice.CANCELLED`. Use `is_checked(i)` for an individual row, `set_checked(i, False)` to uncheck it and `reset()` to clear both checks and query.
 
 ### Search a changing list with a single-line field
 

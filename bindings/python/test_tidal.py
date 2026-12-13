@@ -24,7 +24,7 @@ from tidal import (Action, App, Attr, Batch, Cell, Decoder, FocusEvent, ImageMet
                    MouseEvent, MousePixel, PasteEvent, PixelSurface, ImageViewport, Sampling,
                    PngError, PngStatus, Tidal,
                    VectorPath, PathCommand as P, Transform, FillRule,
-                   TextArea, TextAreaState, Picker, CommandPalette, Command, Edit,
+                   TextArea, TextAreaState, Picker, MultiPicker, CommandPalette, Command, Edit,
                    Choice, VirtualList, TestScreen, Theme, Focus, Region, Route, Split, SplitLayout)
 
 
@@ -1377,6 +1377,8 @@ class TestCellImages(unittest.TestCase):
                             "tidal_split_layout", "tidal_cell_at", "tidal_text_cursor",
                             "tidal_set_text_cursor", "tidal_ansi_line", "tidal_ansi_width",
                             "tidal_field_create", "tidal_find", "tidal_filter", "tidal_grid_create",
+                            "tidal_picker_create_multi", "tidal_picker_checked",
+                            "tidal_picker_is_checked", "tidal_picker_set_checked",
                             "tidal_textarea_select", "tidal_textarea_selected", "tidal_textarea_move_to"):
                     raise AttributeError(name)
                 return getattr(self.library, name)
@@ -1385,6 +1387,10 @@ class TestCellImages(unittest.TestCase):
             stack.enter_context(patch("tidal.C.CDLL", Legacy))
             stack.enter_context(patch("tidal._load", tidal._load.__wrapped__))
             stack.enter_context(patch("tidal._load_pixels", tidal._load_pixels.__wrapped__))
+            with Picker(["one"]) as picker:
+                self.assertEqual(picker.handle(KeyEvent("enter")), Choice.CHOSEN)
+            with self.assertRaisesRegex(NotImplementedError, "create_multi"):
+                MultiPicker(["one"])
             with TextArea("old") as editor:
                 editor.insert("!")
                 with self.assertRaisesRegex(NotImplementedError, "textarea.select"):
@@ -2696,6 +2702,109 @@ class TestDataGrid(unittest.TestCase):
         grid.close()
         with self.assertRaisesRegex(RuntimeError, "closed"):
             grid.width(0)
+
+
+class TestMultiPicker(unittest.TestCase):
+    def test_filter_checks_include_hidden_rows_in_original_order(self):
+        labels = ["Build", "Deploy 海", "Test", "Deploy 海", "Deploy Paris"]
+        toggle_all = KeyEvent("char", "t", ctrl=True)
+        with MultiPicker(iter(labels)) as p:
+            labels.clear()
+            p.set_checked(4)
+            p.set_checked(0)
+            p.set_checked(0)
+            self.assertEqual((p.checked_count, p.checked, p.selected), (2, (0, 4), 0))
+            self.assertEqual(p.handle(PasteEvent("海".encode())), Choice.CHANGED)
+            self.assertEqual((p.count, p.selected, p.query), (2, 1, "海"))
+            self.assertEqual(p.handle(toggle_all), Choice.CHANGED)
+            self.assertEqual(p.checked, (0, 1, 3, 4))
+            p.handle(toggle_all)
+            self.assertEqual(p.checked, (0, 4))
+            p.set_checked(4, False)
+            p.set_checked(3)
+            self.assertEqual(p.handle(KeyEvent("enter")), Choice.CHOSEN)
+            result = p.checked
+            p.reset()
+            self.assertEqual((p.checked, p.query, p.selected, p.count), ((), "", 0, 5))
+        self.assertEqual(result, (0, 3))
+
+    def test_keys_mouse_and_rejected_paste(self):
+        with MultiPicker(["Set up", "Set up", "Review"]) as p:
+            def update(event):
+                return Action.QUIT if p.handle(event) is Choice.CHOSEN else Action.REDRAW
+
+            with TestScreen(24, 5, p.draw, update, mode="mono") as scene:
+                scene.feed(b"\t")
+                self.assertEqual((p.checked, p.selected), ((0,), 1))
+                scene.feed(b"\x1b[Z")
+                self.assertEqual((p.checked, p.selected), ((0, 1), 0))
+                scene.feed(b" ")
+                self.assertEqual((p.query, p.count), (" ", 2))
+                scene.send(MouseEvent("left", "press", 1, 2))
+                self.assertEqual(p.checked, (0,))
+                scene.send(PasteEvent(b"x", truncated=True))
+                self.assertEqual(scene.feed(b"\r"), Action.REDRAW)
+                self.assertFalse(scene.done)
+                self.assertEqual((p.query, p.checked), (" ", (0,)))
+                p.reset()
+                scene.feed(b"Review")
+                self.assertEqual(scene.feed(b"\r"), Action.QUIT)
+                self.assertEqual(p.checked, (2,))
+                self.assertTrue(scene.done)
+
+    def test_extend_range_and_confirm_with_no_visible_matches(self):
+        with MultiPicker(["A", "B", "C"]) as p, Tidal(24, 5, mode="mono") as ui:
+            p.draw(ui)
+            p.handle(KeyEvent("down", shift=True))
+            self.assertEqual(p.checked, (0, 1))
+            p.handle(MouseEvent("left", "press", 2, 3, shift=True))
+            self.assertEqual(p.checked, (0, 1, 2))
+            p.handle(KeyEvent("up", shift=True))
+            self.assertEqual(p.checked, (0, 1))
+            p.handle(PasteEvent(b"missing"))
+            p.draw(ui)
+            self.assertIn("2 hidden", ui.snapshot())
+            self.assertIsNone(p.selected)
+            self.assertEqual(p.handle(KeyEvent("enter")), Choice.CHOSEN)
+            self.assertEqual(p.checked, (0, 1))
+
+    def test_focus_keeps_tab_traversal_and_f2_toggles_in_place(self):
+        with MultiPicker(["one", "two"]) as p, Focus() as focus, Tidal(24, 4) as ui:
+            focus.sync(ui, [Region(1, 0, 0, 24, 3), Region(2, 0, 3, 8, 1)])
+            p.draw(ui, height=3)
+            key = KeyEvent("f2")
+            self.assertEqual(focus.route(key).target, 1)
+            self.assertEqual(p.handle(key), Choice.CHANGED)
+            self.assertEqual((p.checked, p.selected), ((0,), 0))
+            self.assertEqual(focus.route(KeyEvent("tab")).focused, 2)
+            self.assertEqual(p.checked, (0,))
+
+    def test_limits_validation_and_lifetime(self):
+        with MultiPicker([]) as empty:
+            self.assertEqual((empty.selected, empty.checked), (None, ()))
+            self.assertEqual(empty.handle(KeyEvent("enter")), Choice.IGNORED)
+            self.assertEqual(empty.handle(KeyEvent("escape")), Choice.CANCELLED)
+        with self.assertRaises(ValueError):
+            MultiPicker(["x"] * 131073)
+        with MultiPicker(["x"] * 131072) as p:
+            p.set_checked(131071)
+            self.assertTrue(p.is_checked(131071))
+            self.assertFalse(p.is_checked(0))
+            for index in (-1, 131072, 0xFFFFFFFF):
+                with self.assertRaises(ValueError):
+                    p.set_checked(index)
+                with self.assertRaises(ValueError):
+                    p.is_checked(index)
+            with self.assertRaises(TypeError):
+                p.set_checked(0, 1)
+            self.assertEqual(p.checked, (131071,))
+            p.handle(KeyEvent("char", "t", ctrl=True))
+            self.assertEqual(p.checked_count, 131072)
+            self.assertEqual(p.checked[-1], 131071)
+            with ThreadPoolExecutor(1) as pool, self.assertRaises(RuntimeError):
+                pool.submit(p.set_checked, 0).result()
+        with self.assertRaises(RuntimeError):
+            _ = p.checked
 
 
 class TestWidgets(unittest.TestCase):

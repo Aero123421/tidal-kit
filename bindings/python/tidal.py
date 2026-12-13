@@ -33,7 +33,7 @@ __all__ = ["Tidal", "Cell", "Attr", "Mode", "Batch", "Decoder",
            "Document", "DocumentRange", "DocumentRow", "DocumentPosition", "DocumentHit", "DocumentSpan",
            "TracePlot", "PixelTrace", "SampleRange", "Brush", "BrushResult",
            "Field", "FieldResult", "FieldState", "FilterIndex", "find",
-           "TextArea", "TextAreaState", "Edit", "Picker", "Choice", "Command",
+           "TextArea", "TextAreaState", "Edit", "Picker", "MultiPicker", "Choice", "Command",
            "CommandPalette", "VirtualList", "Theme", "TestScreen", "Focus", "Region", "Route",
            "DataGrid", "GridState", "GridEffect", "GridRect", "GridSpan", "GridFrame",
            "Split", "SplitLayout", "Popup", "place_popup", "ImageMetrics"]
@@ -2223,11 +2223,12 @@ def _event_words(event):
 @lru_cache(maxsize=12)
 def _widget_api(lib, kind):
     api = SimpleNamespace()
+    prefix = "picker" if kind == "multi_picker" else kind
     u, p, b = C.c_uint32, C.c_void_p, C.c_char_p
 
     def bind(name, result, *args, optional=False):
         try:
-            fn = getattr(lib, f"tidal_{kind}_{name}")
+            fn = getattr(lib, f"tidal_{prefix}_{name}")
         except AttributeError as err:
             if optional:
                 def missing(*_args):
@@ -2314,7 +2315,14 @@ def _widget_api(lib, kind):
         bind("text", u, p, p, u)
         bind("state", u, p, p)
     else:
-        bind("create", p, b, u)
+        if kind == "multi_picker":
+            bind("create_multi", p, b, u, optional=True)
+            bind("checked", u, p, p, u, optional=True)
+            bind("is_checked", u, p, u, optional=True)
+            bind("set_checked", u, p, u, u, optional=True)
+            api.create = api.create_multi
+        else:
+            bind("create", p, b, u)
         bind("reset", None, p)
         bind("query", u, p, p, u)
         bind("selected", u, p)
@@ -3250,7 +3258,7 @@ class TextArea(_Editable):
 
 
 class Choice(Enum):
-    """Only CHOSEN confirms a choice. Read selected for the original index."""
+    """Only CHOSEN confirms a choice. Read selected, or checked on MultiPicker."""
     IGNORED = 0
     CHANGED = 1
     CANCELLED = 2
@@ -3291,7 +3299,8 @@ class _Filter(_Widget):
             result = self._dispatch(_EVENT.pack(6, 0, 0, 0, 0, 0))
         else:
             result = self._dispatch(_event_words(event))
-        if isinstance(self, Picker) and result >= 4:
+        # Single returns 4 + original index. Multi returns 4 + the label limit.
+        if isinstance(self, _Picker) and result >= 4:
             return Choice.CHOSEN
         return Choice(result)
 
@@ -3308,23 +3317,71 @@ def _field(out, value, limit, *, required=False):
     out.append(0)
 
 
-class Picker(_Filter):
-    """Search a copied list of UTF-8 labels, retaining duplicate indices."""
+_MAX_LABELS = 131072
+
+
+class _Picker(_Filter):
+    _kind = "picker"
 
     def __init__(self, labels: Iterable[str], *, library: _Library = None) -> None:
         if isinstance(labels, str):
             raise TypeError("Expected a collection of labels")
         data = bytearray()
         for index, label in enumerate(labels):
-            if index >= 131072:
+            if index >= _MAX_LABELS:
                 raise ValueError("Too many labels")
             _field(data, label, 16 * _MAX)
-        self._open(library, "picker", bytes(data))
+        self._open(library, self._kind, bytes(data))
 
     def draw(self, ui: Tidal, x: int = 0, y: int = 0, width: Optional[int] = None,
              height: Optional[int] = None, *, focused: bool = True,
              theme: Optional[Theme] = None) -> None:
         self._draw(ui, _area(ui, x, y, width, height), theme, _flag(focused))
+
+
+class Picker(_Picker):
+    """Search a copied list of UTF-8 labels, retaining duplicate indices."""
+
+
+class MultiPicker(_Picker):
+    """Filter and check labels by original index. Filtering preserves checks.
+
+    F2 toggles in place. Tab or Shift+Tab toggles and moves. Ctrl+T toggles
+    all matches. Space filters. Read checked on Choice.CHOSEN. Enter
+    checks the current row if none are checked. reset() clears all checks.
+    """
+    _kind = "multi_picker"
+
+    @property
+    def checked_count(self) -> int:
+        """Number of checked rows, without copying indices."""
+        count = self._api.checked(self._ctx, None, 0)
+        if count > _MAX_LABELS:
+            raise RuntimeError("Cannot read checked count")
+        return count
+
+    @property
+    def checked(self) -> tuple[int, ...]:
+        """Snapshot of zero-based checked indices in original label order."""
+        count = self.checked_count
+        if not count:
+            return ()
+        out = (C.c_uint32 * count)()
+        if self._api.checked(self._ctx, out, count) != count:
+            raise RuntimeError("Checks changed while reading")
+        return tuple(out)
+
+    def is_checked(self, index: int) -> bool:
+        """Query an original label index, even if filtered out."""
+        result = self._api.is_checked(self._ctx, _uint(index, 0xFFFFFFFF))
+        if result not in (0, 1):
+            raise ValueError("Index outside picker labels")
+        return bool(result)
+
+    def set_checked(self, index: int, checked: bool = True) -> None:
+        """Check or uncheck one original label without moving the cursor."""
+        if not self._api.set_checked(self._ctx, _uint(index, 0xFFFFFFFF), _flag(checked)):
+            raise ValueError("Index outside picker labels")
 
 
 @dataclass(frozen=True)
