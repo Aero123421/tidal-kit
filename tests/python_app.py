@@ -24,7 +24,7 @@ def setUpModule():
     sdk = Path(tmp.name)
     ext = ".dylib" if sys.platform == "darwin" else ".so"
     # Keep the test independent of other installations and checkout fallbacks.
-    for name in ("tidal.py", "preview.py"):
+    for name in ("tidal.py", "preview.py", "async_dashboard.py"):
         shutil.copyfile(ROOT / "bindings/python" / name, sdk / name)
     for name in ("libtidal", "libtidal_pixels"):
         shutil.copyfile(PREFIX / "lib" / (name + ext), sdk / (name + ext))
@@ -36,6 +36,26 @@ def setUpModule():
 
 
 class Pipes(unittest.TestCase):
+    def test_async_pipe_and_failed_startup(self):
+        def run(*args):
+            return subprocess.run([sys.executable, *args], cwd=sdk, env=env, input=b"",
+                                  capture_output=True, start_new_session=True,
+                                  check=True, timeout=TIMEOUT)
+        result = run(sdk / "async_dashboard.py")
+        self.assertRegex(result.stdout, rb"^\d+\.\d GiB free of \d+\.\d GiB\n$")
+        self.assertEqual(result.stderr, b"")
+        result = run("-c", """
+import asyncio
+from async_dashboard import dashboard, samples
+try:
+    asyncio.run(dashboard(samples()))
+except OSError as exc:
+    assert "exclusive TTY" in str(exc)
+else:
+    raise AssertionError("expected terminal startup failure")
+""")
+        self.assertEqual((result.stdout, result.stderr), (b"", b""))
+
     def test_preview(self):
         preview = [sys.executable, sdk / "preview.py"]
         result = subprocess.run(preview, cwd=sdk, env=env, input=b"q", capture_output=True,
@@ -328,6 +348,111 @@ with App(mouse=True) as app:
     app.run(reopened, lambda event: Action.QUIT)
 """)
         self.expect("\033[?1049l")
+        self.expect("Reopened")
+        self.finish()
+
+    def test_worker_wake_unfocused_and_before_run(self):
+        self.start_python("-c", """
+from concurrent.futures import ThreadPoolExecutor
+from queue import Empty, Queue
+from threading import current_thread, Event
+from tidal import App, FocusEvent, Action
+messages = Queue(2)
+away, painted = Event(), Event()
+owner = current_thread()
+label = ""
+def draw(ui):
+    ui.clear()
+    ui.text(0, 0, label)
+    if label == "Updated":
+        painted.set()
+def event(e):
+    if e == FocusEvent(False):
+        away.set()
+def receive():
+    global label
+    assert current_thread() is owner
+    try:
+        label = messages.get_nowait()
+    except Empty:
+        return
+    return Action.QUIT if label == "done" else Action.REDRAW
+def worker():
+    assert away.wait(3)
+    messages.put("Updated")
+    assert app.notify()
+    assert painted.wait(3)
+    messages.put("done")
+    assert app.notify()
+with ThreadPoolExecutor(1) as pool, App(mouse=True) as app:
+    messages.put("Primed")
+    assert app.notify() and app.notify()
+    task = pool.submit(worker)
+    app.run(draw, event, on_wake=receive)
+    assert not app.notify()
+task.result()
+""")
+        self.expect("Primed")
+        os.write(self.master, b"\033[O\033[200~ignored")
+        self.expect("Updated")
+        self.finish(b"")
+
+    def test_async_dashboard(self):
+        import termios
+        self.start_python(sdk / "async_dashboard.py")
+        self.expect("GiB")
+        os.write(self.master, b"q")
+        self.expect("\033[?1049l")
+        self.assertEqual(self.proc.wait(timeout=TIMEOUT), 0)
+        self.assertEqual(termios.tcgetattr(self.slave), self.before)
+
+    def test_async_cleanup(self):
+        self.start_python("-c", """
+import asyncio, termios
+from async_dashboard import dashboard
+from tidal import Action, App
+before = termios.tcgetattr(0)
+async def main():
+    ready, finished = asyncio.Event(), asyncio.Event()
+    async def readings():
+        try:
+            ready.set()
+            yield "Streaming"
+            await asyncio.Event().wait()
+        finally:
+            finished.set()
+    task = asyncio.create_task(dashboard(readings()))
+    await ready.wait()
+    task.cancel()
+    try:
+        await task
+    except asyncio.CancelledError:
+        pass
+    assert task.cancelled() and finished.is_set()
+    assert termios.tcgetattr(0) == before
+    async def broken():
+        yield "starting"
+        raise LookupError("source")
+    async def finite(value):
+        yield value
+    for source, error in ((broken(), LookupError), (finite(object()), TypeError)):
+        try:
+            await dashboard(source)
+        except error:
+            pass
+        else:
+            raise AssertionError("missing source or draw error")
+        assert termios.tcgetattr(0) == before
+    await dashboard(finite("Final reading"))
+    assert termios.tcgetattr(0) == before
+asyncio.run(main())
+def draw(ui):
+    ui.text(0, 0, "Reopened")
+with App(mouse=True) as app:
+    app.run(draw, lambda event: Action.QUIT)
+""")
+        self.expect("Final reading")
+        os.write(self.master, b"q")
         self.expect("Reopened")
         self.finish()
 

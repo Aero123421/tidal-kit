@@ -1083,7 +1083,7 @@ class PixelSurface(_Owned):
 
 
 class Action(Enum):
-    """Return from an App event or tick callback. None also means IGNORE."""
+    """Return from an App event, tick or wake callback. None also means IGNORE."""
 
     IGNORE = 0
     REDRAW = 1
@@ -1094,12 +1094,16 @@ def _action(value):
     if value is None:
         return Action.IGNORE
     if not isinstance(value, Action):
-        raise TypeError("Expected an Action or None from event or tick callback")
+        raise TypeError("Expected an Action or None from event, tick or wake callback")
     return value
 
 
 def _paint(draw, ui):
-    if draw(ui) is not None:
+    owner, revision = ui._cleanup, ui._revision
+    result = draw(ui)
+    if not owner.alive or ui._cleanup is not owner or ui._revision != revision:
+        raise RuntimeError("draw must leave the borrowed screen open and at its original size")
+    if result is not None:
         raise TypeError("draw must return None")
 
 
@@ -1144,7 +1148,7 @@ _MOUSE_PIXELS = {"off": 0, "auto": 0x200, "zero_based": 0x400, "one_based": 0x80
 class App:
     """One native terminal session, entered with 'with' and run once.
 
-    Only stop() may be called from another thread. The native loop owns
+    Only notify() and stop() may be called from another thread. The native loop owns
     input, presentation and terminal modes until the context exits.
     controlling_tty=True leaves standard streams available for pipelines.
     It opens the attached Windows console or the foreground /dev/tty on
@@ -1186,6 +1190,7 @@ class App:
         self._library = library
         self._lock = threading.Lock()
         self._owner = self._session = self._waker = None
+        self._ready = False
         self._stopped = self._started = self._running = False
 
     def __reduce_ex__(self, protocol):
@@ -1220,42 +1225,72 @@ class App:
                     raise OSError("Could not open an exclusive TTY. Run in a foreground terminal "
                                   "or an attached Windows console")
                 raise OSError("Could not open an exclusive TTY with the requested options")
+            # Publish the waker only once both native resources are available.
+            with self._lock:
+                self._ready = True
             return self
         except BaseException:
             self._close()
             raise
 
-    def __exit__(self, *exc):
+    def __exit__(self, exc_type, exc, traceback):
         if threading.current_thread() is not self._owner or self._running:
             raise RuntimeError("Exit App on its owner thread after run() returns")
-        self._close()
+        try:
+            self._close()
+        except OSError as cleanup:
+            if exc is None:
+                raise
+            # Keep the original exception catchable, including cancellation.
+            if hasattr(exc, "add_note"):
+                exc.add_note(f"Terminal cleanup also failed: {cleanup}")
+            else:  # Python 3.9 and 3.10
+                raise exc.with_traceback(traceback) from cleanup
 
     def _close(self):
+        # A notifier borrows the handle only while holding this lock.
+        with self._lock:
+            self._ready = False
+            waker, self._waker = self._waker, None
         try:
             session, self._session = self._session, None
             if session and not self._lib.tidal_app_close(session):
                 raise OSError("Tidal could not fully restore the terminal")
         finally:
-            # No producer can still be in notify after we detach under the lock.
-            with self._lock:
-                waker, self._waker = self._waker, None
             if waker:
                 self._lib.tidal_waker_destroy(waker)
             self._events.reset()
             self._ui.close()
 
+    def _notify_locked(self):
+        if not self._lib.tidal_waker_notify(self._waker):
+            raise OSError("Tidal could not wake the terminal")
+
+    def notify(self) -> bool:
+        """Wake on_wake from any thread, even while unfocused. Publish work first.
+
+        Pending notifications coalesce. False before entry or after stop/exit.
+        True means signalled, not that the receiver has processed the work.
+        """
+        with self._lock:
+            if not self._ready or self._stopped:
+                return False
+            self._notify_locked()
+            return True
+
     def stop(self):
         """Request exit from any thread. Already running callbacks can finish."""
         with self._lock:
             self._stopped = True
-            if self._waker and not self._lib.tidal_waker_notify(self._waker):
-                raise OSError("Tidal could not wake the terminal")
+            if self._ready:
+                self._notify_locked()
 
-    def run(self, draw, on_event, *, on_tick=None):
+    def run(self, draw, on_event, *, on_tick=None, on_wake=None):
         """Run until QUIT, stop(), Ctrl+C or EOF. A redraw follows each resize.
 
         draw(ui) paints the borrowed screen and returns None. on_event(event)
-        and on_tick() return an Action or None. Supply on_tick iff tick_ms > 0.
+        and optional on_tick() and on_wake() return an Action or None.
+        Supply on_tick iff tick_ms > 0. Supply on_wake when using notify().
         """
         if not self._session or threading.current_thread() is not self._owner:
             raise RuntimeError("Use run() on the thread that entered the App context")
@@ -1267,10 +1302,14 @@ class App:
             raise TypeError("A positive tick_ms requires an on_tick callback")
         if not self._tick_ms and on_tick is not None:
             raise ValueError("Set tick_ms to enable on_tick")
+        if on_wake is not None and not callable(on_wake):
+            raise TypeError("Expected a callable on_wake")
         self._started = self._running = True
         try:
-            self._loop(draw, on_event, on_tick)
+            self._loop(draw, on_event, on_tick, on_wake)
         finally:
+            with self._lock:
+                self._ready = False
             self._running = False
 
     def _read_pixel(self) -> Optional[MousePixel]:
@@ -1279,7 +1318,7 @@ class App:
             return MousePixel(*struct.unpack_from("<4I", self._pixel_words))
         return None
 
-    def _loop(self, draw, on_event, on_tick):
+    def _loop(self, draw, on_event, on_tick, on_wake):
         words = (C.c_uint32 * 6)()
         read_pixel = self._read_pixel if self._mouse_pixels else None
         redraw = 0
@@ -1308,7 +1347,11 @@ class App:
                 if not self._lib.tidal_app_present(self._session, self._ui._ctx):
                     raise OSError("Tidal terminal presentation failed")
                 continue
-            elif step in (4, 5):  # Wake or idle timeout
+            elif step == 4:
+                if on_wake is None:
+                    raise RuntimeError("Supply on_wake when using App.notify()")
+                action = on_wake()
+            elif step == 5:  # Idle timeout
                 continue
             else:
                 raise OSError("Tidal terminal poll failed")
@@ -2389,12 +2432,14 @@ class TestScreen:
 
     __test__ = False  # Do not let test runners collect the harness itself.
 
-    def __init__(self, width, height, draw, on_event, *, on_tick=None,
+    def __init__(self, width, height, draw, on_event, *, on_tick=None, on_wake=None,
                  mode=Mode.RGB, max_paste_bytes=65536, library=None):
         if (not callable(draw) or not callable(on_event)
                 or (on_tick is not None and not callable(on_tick))):
             raise TypeError("Expected callable draw, on_event and optional on_tick")
-        self._draw, self._event, self._tick = draw, on_event, on_tick
+        if on_wake is not None and not callable(on_wake):
+            raise TypeError("Expected a callable on_wake")
+        self._draw, self._event, self._tick, self._wake = draw, on_event, on_tick, on_wake
         self._decoder = Decoder(max_paste_bytes=max_paste_bytes, library=library)
         self._ui = Tidal(width, height, mode=mode, library=library)
         self._done = False
@@ -2489,6 +2534,13 @@ class TestScreen:
         if self._tick is None:
             raise RuntimeError("Supply on_tick to enable manual ticks")
         return self._apply(_action(self._tick())) if self._focused else Action.IGNORE
+
+    def wake(self) -> Action:
+        """Deliver one worker notification synchronously, even while unfocused."""
+        self._check()
+        if self._wake is None:
+            raise RuntimeError("Supply on_wake to enable manual wakes")
+        return self._apply(_action(self._wake()))
 
     def resize(self, width, height):
         self._check()

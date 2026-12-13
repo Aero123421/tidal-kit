@@ -292,6 +292,141 @@ class TestCells(unittest.TestCase):
 
 
 class TestApp(unittest.TestCase):
+    def test_worker_wake_and_shutdown(self):
+        seen = []
+
+        def opening(*args):
+            # The waker exists, but session setup could still fail.
+            self.assertFalse(pool.submit(app.notify).result(timeout=2))
+            return 1
+
+        def poll(session, redraw, words, waker, timeout):
+            seen.append(redraw)
+            return 4  # TIDAL_WAKE
+
+        def closing(session):
+            # Another producer may still be finishing when the terminal closes.
+            self.assertFalse(pool.submit(app.notify).result(timeout=2))
+            pool.submit(app.stop).result(timeout=2)
+            return 1
+
+        with ThreadPoolExecutor(1) as pool, patch("tidal._app_api") as bind:
+            api = bind.return_value
+            api.tidal_app_open_ex.side_effect = opening
+            api.tidal_app_poll.side_effect = poll
+            api.tidal_app_close.side_effect = closing
+            app = App()
+            self.assertFalse(app.notify())
+            with app:
+                self.assertTrue(pool.submit(app.notify).result(timeout=2))
+                with self.assertRaises(TypeError):
+                    app.run(lambda ui: None, lambda e: None, on_wake=True)
+
+                def wake():
+                    if len(seen) == 1:
+                        self.assertTrue(app.notify())
+                        return Action.REDRAW
+                    return Action.QUIT
+
+                app.run(lambda ui: None, lambda e: None, on_wake=wake)
+                self.assertEqual(seen, [0, 1])
+                self.assertFalse(app.notify())
+            self.assertFalse(app.notify())
+            app.stop()
+            self.assertEqual(api.tidal_waker_notify.call_count, 2)
+            api.tidal_waker_destroy.assert_called_once_with(api.tidal_waker_create.return_value)
+            with self.assertRaisesRegex(RuntimeError, "cannot be reused"):
+                with app:
+                    self.fail("App was reused")
+
+    def test_worker_wake_validation_and_stop(self):
+        with patch("tidal._app_api") as bind:
+            api = bind.return_value
+            api.tidal_app_poll.return_value = 4
+            with App() as app:
+                api.tidal_waker_notify.return_value = 0
+                with self.assertRaises(OSError):
+                    app.notify()
+                api.tidal_waker_notify.return_value = 1
+                self.assertTrue(app.notify())
+                with self.assertRaisesRegex(RuntimeError, "on_wake"):
+                    app.run(lambda ui: None, lambda e: None)
+            with App() as app:
+                app.stop()
+                self.assertFalse(app.notify())
+                app.run(lambda ui: self.fail(), lambda e: self.fail(), on_wake=self.fail)
+            with App() as app:
+                with self.assertRaisesRegex(TypeError, "Action"):
+                    app.run(lambda ui: None, lambda e: None, on_wake=lambda: True)
+
+    def test_headless_wake_while_unfocused(self):
+        pending, display = [], []
+
+        def wake():
+            if pending:
+                display.append(pending.pop())
+                return Action.QUIT if display[-1] == "stop" else Action.REDRAW
+
+        def draw(ui):
+            ui.text(0, 0, display[-1] if display else "idle")
+
+        with TestScreen(4, 1, draw, lambda e: None, on_wake=wake) as screen:
+            screen.send(FocusEvent(False))
+            self.assertEqual(screen.wake(), Action.IGNORE)
+            pending.append("done")
+            self.assertEqual(screen.wake(), Action.REDRAW)
+            screen.assert_snapshot("done")
+            pending.append("stop")
+            self.assertEqual(screen.wake(), Action.QUIT)
+            self.assertTrue(screen.done)
+            screen.assert_snapshot("done")
+            with self.assertRaises(RuntimeError):
+                screen.wake()
+        with TestScreen(4, 1, draw, lambda e: None) as screen:
+            with self.assertRaisesRegex(RuntimeError, "on_wake"):
+                screen.wake()
+        with self.assertRaisesRegex(TypeError, "on_wake"):
+            TestScreen(4, 1, draw, lambda e: None, on_wake=1)
+
+    def test_borrowed_screen_checks_match(self):
+        def poll(session, redraw, words, waker, timeout):
+            struct.pack_into("<6I", words, 0, 4, 1, 0, 0, 0, 0)
+            return 3
+
+        def resize_twice(ui):
+            ui.resize(2, 1)
+            ui.resize(4, 1)
+
+        for draw in (resize_twice, lambda ui: ui.close()):
+            with self.assertRaisesRegex(RuntimeError, "borrowed screen"):
+                TestScreen(4, 1, draw, lambda e: None)
+            with patch("tidal._app_api") as bind:
+                api = bind.return_value
+                api.tidal_app_poll.side_effect = poll
+                with self.assertRaisesRegex(RuntimeError, "borrowed screen"):
+                    with App() as app:
+                        app.run(draw, lambda e: None)
+                api.tidal_app_present.assert_not_called()
+                api.tidal_app_close.assert_called_once()
+
+    def test_callback_error_survives_teardown_failure(self):
+        def fail():
+            raise LookupError("source failed")
+
+        with patch("tidal._app_api") as bind:
+            api = bind.return_value
+            api.tidal_app_poll.return_value = 4
+            api.tidal_app_close.return_value = 0
+            with self.assertRaisesRegex(LookupError, "source failed") as caught:
+                with App() as app:
+                    app.run(lambda ui: None, lambda e: None, on_wake=fail)
+            error = caught.exception
+            self.assertIn("restore the terminal", str(getattr(error, "__notes__", error.__cause__)))
+            api.tidal_waker_destroy.assert_called_once()
+            with self.assertRaisesRegex(OSError, "restore the terminal"):
+                with App():
+                    pass
+
     def test_options_and_mode(self):
         for kwargs in (dict(mouse=1), dict(inline_rows=1, mouse=True), dict(tick_ms=-1),
                        dict(controlling_tty=1), dict(inline_rows=8193), dict(tick_ms=2**32),

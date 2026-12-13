@@ -244,6 +244,8 @@ with Field("A海") as field:
 
 `feed(bytes)` uses the VT decoder, including split UTF-8 and bracketed paste. A complete paste arrives as one `PasteEvent`. Check its `truncated` flag. With `on_tick`, one tick precedes the initial draw and another runs on refocus. Use `tick()` for further intervals. It pauses while unfocused. `resize()` draws immediately. There is no simulated clock or inline layout.
 
+For [worker results](WORKERS.md), pass the same `on_wake` callback as in `App.run`. Enqueue a result and call `screen.wake()` on the test thread. It runs the callback once and applies its action even while unfocused. The manual screen does not schedule or coalesce notifications. In both hosts, leave the borrowed screen open and at its original size during `draw`.
+
 ## JavaScript
 
 Save as `prompt.mjs` and run `node prompt.mjs` with [tidal-kit](../bindings/js/README.md) installed. The Node test host accepts **decoded events**. Use `press` for a named key or a single Unicode scalar, and `paste(text, truncated)` for a paste.

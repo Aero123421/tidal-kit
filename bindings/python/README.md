@@ -99,13 +99,25 @@ else:
 ```
 
 - `App` reserves the terminal when the context opens and restores it on exit, including callback exceptions. Run once on the entering thread. Keep prints outside the block. An unavailable or busy terminal raises `OSError`.
-- `draw(ui)` receives a borrowed, automatically resized screen. Paint a full frame and return `None`. The loop handles presentation and closes the screen on context exit. For a headless test, call the same function with your own `Tidal`.
+- `draw(ui)` receives a borrowed, automatically resized screen. Paint a full frame and return `None`. Closing or resizing it in `draw` raises `RuntimeError` in both `App` and `TestScreen`. The loop handles presentation and closes the screen on context exit. If terminal restoration also fails, the original callback exception remains catchable, with the cleanup failure attached as a note or chained exception.
 - `on_event` receives a `KeyEvent`, `MouseEvent`, `FocusEvent` or complete `PasteEvent`. It returns `Action.REDRAW`, `Action.QUIT`, `Action.IGNORE` or `None`. The default paste limit is 65,536 bytes. Set `max_paste_bytes` up to 1 MiB, check `event.truncated`, and treat pasted bytes as data. Exit discards an incomplete paste.
 - Ticks are off by default. Pair `App(tick_ms=250)` with `app.run(draw, on_event, on_tick=update)` for periodic updates while focused. The first tick runs before the first draw. Losing focus pauses ticks, and regaining it triggers an immediate tick before repainting. `update()` returns the same actions as the event handler.
 - Ctrl+C and EOF end the loop. A worker can call `app.stop()` to wake an idle session. It cannot interrupt a running callback or blocked output. No signal handlers are installed. The native input wait returns to Python at least every 200 ms when idle so the main thread can handle signals. Forced process termination can prevent cleanup.
 - By default nonempty `NO_COLOR` or `TERM=dumb` selects mono. Truecolor `COLORTERM` takes precedence over a `-256color` TERM suffix. Otherwise the default is RGB. Pass `mode="mono"`, `"indexed"` or `"rgb"` to override.
 - By default `App()` requires interactive stdin and stdout. Use `App(controlling_tty=True)` to keep both streams free for pipes. It opens the foreground `/dev/tty` on Linux and macOS or the process’s existing `CONIN$` and `CONOUT$` on Windows. A detached process gets `OSError`. Tidal never allocates a new console.
 - Only Linux and macOS support `inline_rows=1..8192`. This reserves rows below the prompt and requires mouse input off. On Windows, leave `inline_rows=0` for full-screen operation.
+
+### Wake the UI from a worker
+
+Start producers **after entering** `with app:`. Only `app.notify()` and `app.stop()` can be called from other threads. Publish a result to a bounded queue first, then call `app.notify()`. In `app.run(draw, on_event, on_wake=receive)`, the synchronous `receive()` runs on the UI thread even when unfocused. It can run before the first draw. Return the same actions as `on_event`.
+
+- Notifications coalesce. Accept an empty queue, drain a bounded batch without waiting and call `app.notify()` again if more work remains.
+- `True` means the wake was signalled. Exit can still win. `False` means the session has yet to open, was stopped or has finished running. A native notification failure raises `OSError`. Receiving a wake without `on_wake` raises `RuntimeError`.
+- Cancel producers, release blocked queue writers and join workers on every exit path. Use a fresh `App` for each session.
+
+**Using asyncio.** Run `python3 bindings/python/async_dashboard.py` from the checkout. Press **q** or **Esc** to quit. A pipe gets one disk reading. The [dashboard](async_dashboard.py) takes an async iterable of strings and keeps only the latest progress value. Use a queue instead for results you must retain.
+
+`App.run` blocks its thread. The example puts the **entire** `with app:` block in one dedicated worker, leaving the main asyncio loop and its default executor available for I/O. After opening the terminal, the worker signals readiness with `loop.call_soon_threadsafe(ready.set)`. If startup fails the waiting producer is cancelled. On cancellation or a producer failure the example calls `app.stop()` and awaits terminal restoration before propagating the exception. Cancelling an executor future alone cannot stop its running thread.
 
 ### Track hover and subcell positions
 
@@ -367,7 +379,7 @@ with Focus(4) as focus, Tidal(40, 8) as ui:
 
 ### Test the same callbacks without a terminal
 
-`TestScreen` draws on creation and needs no terminal or clock. Pass the same `draw`, `on_event` and optional `on_tick` callbacks to `app.run` in a live terminal.
+`TestScreen` draws on creation and needs no terminal or clock. Pass the same `draw`, `on_event` and optional `on_tick` and `on_wake` callbacks to `app.run` in a live terminal. To test a worker result, enqueue it and call `screen.wake()` on the test thread. It runs `on_wake()` once, applies the action immediately and returns it, even while unfocused.
 
 ```python
 from tidal import Action, Choice, KeyEvent, Picker, TestScreen

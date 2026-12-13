@@ -136,7 +136,13 @@ release its resources. After closure, `replace` returns the supplied request.
 | Zig | `try waker.notify()` | Set `.waker = &waker` and define `onWake() ui.app.Action` |
 | [Rust](../bindings/rust/README.md) | Clone a `Waker` and call `notify()?` | `run_with_waker` invokes `App::wake` |
 | [Go](../bindings/go/README.md) | Send to a buffered `chan struct{}` | Set `Options.Wake` and implement `Wake() Action` |
+| [Python](../bindings/python/README.md#wake-the-ui-from-a-worker) | Call `app.notify()` after entering `with app:` | Pass `on_wake=receive` to `app.run`. Return an `Action` or `None` from `receive()`. |
 | [Native C](../include/tidal.h) | `tidal_waker_notify` | `tidal_app_next_with_waker` returns `TIDAL_WAKE` |
+
+Python's `app.notify()` returns `False` outside the active session or after
+`app.stop()`. The [asyncio dashboard](../bindings/python/async_dashboard.py)
+runs the full terminal session on a dedicated thread. On cancellation it
+calls `app.stop()` and waits for terminal restoration.
 
 Go's `RunContext` also responds to context cancellation while the UI
 is waiting, including after focus loss. Use `errors.Is` to inspect context
