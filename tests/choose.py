@@ -4,6 +4,7 @@ import fcntl
 import os
 from pathlib import Path
 import pty
+import re
 import select
 import signal
 import shutil
@@ -61,7 +62,8 @@ os.execv(sys.argv[2], sys.argv[2:])
 
 
 class Choose(unittest.TestCase):
-    def exercise(self, exe, data, keys=None, expected=b"", *, repaint=False, rejected=None, args=(), tiny=False):
+    def exercise(self, exe, data, keys=None, expected=b"", *, repaint=False, rejected=None, args=(), tiny=False,
+                 hints=None):
         master, slave = pty.openpty()
         try:
             def resize(rows, cols):
@@ -70,7 +72,8 @@ class Choose(unittest.TestCase):
             resize(*(1, 28) if tiny else (16, 52))
             before = termios.tcgetattr(slave)
             cmd = [sys.executable, "-c", ATTACH, str(slave), exe, *args]
-            with subprocess.Popen(cmd, env=env, cwd=sdk, start_new_session=True, pass_fds=(slave,),
+            child_env = dict(env, **(hints or {}))
+            with subprocess.Popen(cmd, env=child_env, cwd=sdk, start_new_session=True, pass_fds=(slave,),
                                   stdin=slave if data is None else subprocess.PIPE,
                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE) as child:
                 raw = bytearray()
@@ -226,6 +229,26 @@ class Choose(unittest.TestCase):
                                    (b"char\r", b"charlie\n"), (b"\x1b", b""), (b"\x03", b"")]:
                 with self.subTest(client=name, keys=keys):
                     self.exercise(exe, LINES, keys, expected)
+
+    def test_automatic_color(self):
+        # Isolate the client's terminal hints from the build host. An empty
+        # NO_COLOR allows color, while even "0" requests monochrome.
+        indexed = dict(TERM="xterm-256color", COLORTERM="", WT_SESSION="", NO_COLOR="")
+        rgb = dict(indexed, COLORTERM="TrueColor")
+        cases = [(indexed, b"5"), (rgb, b"2"), (dict(indexed, WT_SESSION="local"), b"2"),
+                 (dict(rgb, TERM="dumb"), None), (dict(rgb, NO_COLOR="0"), None)]
+        for name, exe in clients.items():
+            for hints, mode in cases:
+                with self.subTest(client=name, hints=hints):
+                    raw = self.exercise(exe, LINES, b"\r", b"alpha\n", hints=hints)
+                    sgr = re.findall(rb"\x1b\[([0-9;]*)m", raw)
+                    self.assertTrue(sgr)
+                    if mode is None:
+                        # Allow reset and emphasis, but no basic, bright or extended colors.
+                        self.assertTrue(all(int(n or 0) < 30 for code in sgr for n in code.split(b";")))
+                    else:
+                        colors = {pair for code in sgr for pair in re.findall(rb"(?:^|;)([34]8);([25]);", code)}
+                        self.assertEqual(colors, {(b"38", mode), (b"48", mode)})
 
     def test_multi_selection(self):
         tokyo = " 東京 \n".encode()
