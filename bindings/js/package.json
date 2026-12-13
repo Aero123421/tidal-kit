@@ -71,6 +71,7 @@
     "session.d.ts",
     "sixel.js",
     "fit-kitty.js",
+    "image-panes.js",
     "sources.js",
     "transcript.js",
     "session-sample.js",

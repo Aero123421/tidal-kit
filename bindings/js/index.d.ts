@@ -211,6 +211,10 @@ export interface Overlay {
   close(write: (chunk: Uint8Array) => Promise<void>): Promise<unknown>;
 }
 export interface AppOptions {
+  /** Upgrade drawRGB and PixelSurface.drawTo in Node. Default "cells".
+   * "auto" selects direct local Kitty/Ghostty or falls back to cells.
+   * "kitty" requires a matching Wasm build and exclusive overlay ownership. */
+  images?: "cells" | "auto" | "kitty";
   overlay?: Overlay;
   /** Coalesce burst and timer redraws, dispatching all input immediately. Default 0 (uncapped). */
   maxRedrawFps?: number;

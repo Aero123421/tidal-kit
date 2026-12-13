@@ -38,9 +38,12 @@ async function loadDefault() {
   return WebAssembly.compile(await response.arrayBuffer());
 }
 
-let inputCore;
+let inputCore, inputContext;
 export class Tidal {
-  static { inputCore = ui => ui.#wasm; }
+  static {
+    inputCore = ui => ui.#wasm;
+    inputContext = ui => ui.#ptr;
+  }
   #wasm;
   #ptr;
   #width;
@@ -303,7 +306,7 @@ export async function runApp(options) {
     // A newly opened PTY can start at 0 × 0. runSession waits for a real
     // size before dispatching the first draw.
     ui = await Tidal.create(stdout.columns || 1, stdout.rows || 1, options.wasm);
-    await runSession(ui, inputCore(ui), options, host);
+    await runSession(ui, inputCore(ui), options, host, inputContext(ui));
   } finally {
     active = false;
     ui?.destroy();

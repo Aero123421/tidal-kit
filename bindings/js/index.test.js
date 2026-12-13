@@ -413,3 +413,33 @@ test("a stalled overlay cannot retain raw mode or write after restoration", { ti
   await assert.rejects(delayed(Buffer.from("late")), /closed/);
   assert.ok(host.stdout.output.at(-1).includes("\x1b[?1049l"));
 });
+
+test("image pane selection is opt-in, local and compatible with older cell modules", async t => {
+  const ui = await screen(t);
+  const host = terminal();
+  host.stdout.isTTY = true;
+  const wasm = await core();
+  const old = { ...wasm, _tidal_images_begin: undefined };
+  const draw = () => {};
+  const overlay = { async present() {}, async close() {} };
+  await assert.rejects(runSession(ui, wasm, { images: "png", draw }, host), /protocol/);
+  await assert.rejects(runSession(ui, wasm, { images: "kitty", draw, overlay }, host), /exclusive/);
+  await assert.rejects(runSession(ui, old, { images: "kitty", draw }, host, 1), /matching/);
+  assert.equal(host.stdout.output.length, 0);
+
+  let requests = 0;
+  const hooks = { ...wasm, _tidal_images_begin: () => { requests++; return 0; } };
+  for (const [env, options, module = hooks] of [
+    [{}, { images: "cells" }], [{}, {}], [{}, { images: "auto", overlay }],
+    [{ SSH_TTY: "/dev/pts/4" }, { images: "auto" }], [{ STY: "screen" }, { images: "auto" }],
+    [{ TMUX: "session" }, { images: "auto" }], [{ NO_COLOR: "1" }, { images: "auto" }],
+    [{}, { images: "kitty", mode: "mono" }], [{}, { images: "auto" }, old],
+  ]) {
+    host.env = { TERM: "xterm-kitty", ...env };
+    await runSession(ui, module, { ...options, draw(grid, frame) { frame.stop(); } }, host, 1);
+    assert.equal(requests, 0);
+  }
+  host.env = { TERM_PROGRAM: "ghostty" };
+  await runSession(ui, hooks, { images: "auto", draw(grid, frame) { frame.stop(); } }, host, 1);
+  assert.equal(requests, 1);
+});

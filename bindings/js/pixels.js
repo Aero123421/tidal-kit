@@ -651,9 +651,7 @@ export class KittyPresenter {
 
   // No Wasm view escapes this synchronous operation, even if write() mutates
   // the original surface. Compare actual RGB bytes, without hash collisions.
-  #capture(surface, box) {
-    if (!(surface instanceof PixelSurface)) throw new TypeError("Expected a PixelSurface");
-    const src = readSurface(surface);
+  #capture(src, box) {
     if (src.width * src.height > this.#maxPixels)
       throw new RangeError("Kitty frame exceeds maxPixels");
     const full = this.#repair || !sameLayout(this.#layout, src, box);
@@ -683,7 +681,22 @@ export class KittyPresenter {
   }
 
   async present(surface, box, write) {
-    return this.#run(write, () => this.#capture(surface, placement(box)));
+    return this.#run(write, () => {
+      if (!(surface instanceof PixelSurface)) throw new TypeError("Expected a PixelSurface");
+      return this.#capture(readSurface(surface), placement(box));
+    });
+  }
+
+  // Also used by the Node image bridge. No pixel.wasm instantiation, upload
+  // or second rasterization is needed for a source already in RGB24.
+  async presentRGB(width, height, bytes, box, write) {
+    return this.#run(write, () => {
+      dimensions(width, height);
+      if (!(bytes instanceof Uint8Array || bytes instanceof Uint8ClampedArray))
+        throw new TypeError("Expected RGB24 bytes");
+      if (bytes.byteLength !== width * height * 3) throw new RangeError("RGB24 length mismatch");
+      return this.#capture({ width, height, bytes }, placement(box));
+    });
   }
 
   async close(write) {

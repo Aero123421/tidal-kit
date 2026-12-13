@@ -1,3 +1,4 @@
+import { localGraphics } from "./fit-kitty.js";
 import { ttyOutput } from "./tty-output.js";
 // Single-owner Node session. Keyboard, pointer and paste use Zig's streaming decoder.
 export const codes = [
@@ -83,7 +84,8 @@ export async function runSession(ui, wasm, {
   draw, onEvent, mouse = false, focus = false, fps = 0, maxPasteBytes = 65536,
   mode, quitOnCtrlC = true, animating, overlay, maxRedrawFps = 0,
   signal, interruptPaste = false, terminalOutput = "auto",
-}, host) {
+  images = "cells",
+}, host, ctx) {
   if (signal !== undefined && !(signal instanceof AbortSignal)) throw new TypeError("Expected AbortSignal");
   if (!["auto", "stream"].includes(terminalOutput)) throw new RangeError("terminalOutput");
   if (typeof interruptPaste !== "boolean") throw new TypeError("interruptPaste");
@@ -103,7 +105,21 @@ export async function runSession(ui, wasm, {
   const autoColor = env.NO_COLOR ? "mono"
     : /^(truecolor|24bit)$/i.test(env.COLORTERM ?? "") ? "rgb"
     : /-256color$/i.test(env.TERM ?? "") ? "indexed" : "rgb";
-  ui.setMode(mode ?? autoColor);
+  if (!["auto", "cells", "kitty"].includes(images)) throw new RangeError("Unknown images protocol");
+  if (images === "kitty" && overlay) throw new Error("Kitty images require exclusive overlay ownership");
+  const color = mode ?? autoColor;
+  ui.setMode(color);
+  let panes;
+  if (color !== "mono" && !overlay &&
+      (images === "kitty" || (images === "auto" && stdout.isTTY && localGraphics(env)))) {
+    if (ctx && wasm._tidal_images_begin && wasm._tidal_images_at && wasm._tidal_images_end) {
+      const { imagePanes } = await import("./image-panes.js");
+      if (signal?.aborted) return;
+      panes = overlay = imagePanes(wasm, ctx);
+    } else if (images === "kitty") {
+      throw new Error("Kitty images require a matching tidal.wasm");
+    }
+  }
   let focused = true, restartClock = false;
   const wasRaw = !!stdin.isRaw;
   const wasFlowing = stdin.readableFlowing === true;
@@ -309,6 +325,7 @@ export async function runSession(ui, wasm, {
     } finally {
       stdin.off("error", fail);
       stdout.off("error", fail);
+      panes?.abandon();
       output?.close();
     }
   }

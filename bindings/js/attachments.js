@@ -1,4 +1,4 @@
-import { fitKitty } from "./fit-kitty.js";
+import { fitKitty, localGraphics } from "./fit-kitty.js";
 import { Worker } from "node:worker_threads";
 import { PixelSurface, KittyPresenter } from "./pixels.js";
 
@@ -9,11 +9,6 @@ function check(n, limit, field, min = 1) {
 }
 function key(id) {
   if (typeof id !== "string" || !id.length || id.length > 256) throw new TypeError("Invalid attachment ID");
-}
-function localGraphics(e) {
-  if (e.NO_COLOR || e.TMUX || e.STY || e.ZELLIJ || e.SSH_CLIENT || e.SSH_TTY || e.SSH_CONNECTION ||
-      /^(tmux|screen|linux$|dumb$)/i.test(e.TERM || "")) return false;
-  return !!(e.KITTY_WINDOW_ID || /^xterm-(kitty|ghostty)$/i.test(e.TERM) || /^(kitty|ghostty)$/i.test(e.TERM_PROGRAM));
 }
 function same(a, b) {
   return a && b && a.seq === b.seq && a.x === b.x && a.y === b.y && a.cols === b.cols && a.rows === b.rows;

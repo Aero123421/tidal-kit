@@ -357,6 +357,14 @@ ui.batch([
 
 表示領域を画面内に切り詰めてから、既定の `fit: "contain"` で縦横比を保って全体を収めます。余白の色は `background`（既定は黒）で指定します。中央を切り抜く場合は `"cover"`、領域いっぱいに引き伸ばす場合は `"stretch"` を使います。既定の `mode: "quadrants"` は 1 セルを 4 分割し、2 色で近似します。動画には `"half"`、文字の濃淡で表示するには `"mono"` が使えます。画像の上に文字を重ねる場合は後から `ui.text` を呼んでください。
 
+### Node の高解像度画像
+
+`runApp({ images: "auto", draw })` では、ローカルの Kitty と Ghostty で `ui.drawRGB` と `pixels.drawTo` の画像を高解像度で表示します。毎フレーム、通常の描画順で呼び出してください。変更したタイルだけを転送し、描画しなくなった画像を自動で削除します。
+
+既定の `"cells"` は常に文字で表示します。`"auto"` でも SSH、端末マルチプレクサー、`NO_COLOR`、既存の `overlay`、旧版 Wasm では文字表示になります。`"kitty"` は対応を確認済みの端末用で、対応する Wasm が必要です。独自の `overlay` とは併用できません。
+
+高解像度の表示は最大 8 枚、1 枚につき 1,048,576 画素までです。Node は 1 セルを 8 × 16 画素と仮定します。後からメニューや文字を重ねた画像、モノクロ画像、上限を超える枚数の画像はセルに描画します。`ui.snapshot()` もその時点の画像をセルに変換します。
+
 ## ピクセルで描く
 
 ピクセル用の雛形は `node cli.js init art --pixels` で作れます。生成したディレクトリで `npm install --offline --ignore-scripts --no-audit --no-fund` を実行します。npm start では端末に描き、POSIX シェルなら `node main.js --frame > halo.ppm` で 640 × 360 の画像を保存できます。main.js の paint が毎フレーム呼ばれる関数です。画面は使い回し、終了時に destroy します。

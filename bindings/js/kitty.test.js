@@ -389,3 +389,19 @@ test("two real review captures stay tiled and responsive across terminal sizes",
     assert.ok(bytes < 1_500_000, "review pair unexpectedly expanded at " + cols + "x" + rows);
   }
 });
+
+test("raw RGB presenter snapshots before writing and reuses the unchanged baseline", async () => {
+  const bytes = new Uint8ClampedArray(noise(128 * 48 * 3)), expected = new Uint8Array(bytes);
+  const screen = new Screen(), p = new KittyPresenter();
+  try {
+    const upload = p.presentRGB(128, 48, bytes, box, screen.write);
+    bytes.fill(0);
+    assert.ok((await upload).sent > 0);
+    assert.deepEqual(screen.frame(128, 48, box), expected);
+    screen.take();
+    assert.equal((await p.presentRGB(128, 48, expected, box, screen.write)).sent, 0);
+    assert.equal(screen.take(), "");
+    await assert.rejects(p.presentRGB(1, 1, expected, box, screen.write), /length/);
+    await assert.rejects(p.presentRGB(1, 1, [1, 2, 3], box, screen.write), TypeError);
+  } finally { await p.close(screen.write); }
+});

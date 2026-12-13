@@ -190,6 +190,7 @@ const tile = Uint8Array.of(
 const preview = view((ui, bounds) =>
   ui.drawRGB(2, 2, tile, { ...bounds, fit: "stretch" }));
 await runApp({
+  images: "auto",
   draw(ui) { ui.draw(column({}, text("Palette"), preview)); },
 });
 ```
@@ -198,6 +199,20 @@ await runApp({
 - `drawRGB` clips the rectangle to the screen, then fits the image. Default `fit: "contain"` preserves aspect ratio with a black matte. Set `background` to another RGB color, use `"cover"` for a centered crop or `"stretch"` to fill both axes.
 - Default `mode: "quadrants"` averages four regions per cell and chooses two colors. Try `"half"` for faster animations or `"mono"` for density characters. Monochrome screens select density characters automatically. Draw text afterwards to overlay a label.
 - With a `PixelSurface`, use `pixels.drawTo(ui, { ...bounds, mode: "quadrants" })` to avoid creating an RGB snapshot. `drawTo` still defaults to half blocks. The normal cell renderer handles the diff for both paths. With a custom Wasm build, check `ui.supportsDrawRGB`. For direct browser imports keep `pixels.js`, `index.js` and `batch.js` together.
+
+### High-resolution image panes in Node
+
+The `images` option on `runApp`, React and Solid applies to both `ui.drawRGB` and `pixels.drawTo`. Call them in the normal drawing order on every frame. The session owns placement, output pacing and cleanup.
+
+| Setting | Behavior |
+| --- | --- |
+| `"cells"` (default) | Draw in the text grid on all terminals. |
+| `"auto"` | Use Kitty Graphics on a recognized local Kitty or Ghostty terminal. Stay in cells with SSH, multiplexers, `NO_COLOR`, an existing `overlay` or an older renderer. |
+| `"kitty"` | Request Kitty Graphics on a known compatible terminal. Requires matching Wasm and cannot share output with a custom `overlay`. |
+
+Up to eight visible panes use high-resolution graphics. Node estimates 8 × 16 pixels per cell, with a maximum of 1,048,576 transmitted pixels per pane. Unchanged tiles emit no graphics. Moving, omitting or covering a pane retires its old placement. If you paint a label or a popup over an image, the exposed parts of that image render as cells for that frame. Additional panes and monochrome images also use cells.
+
+`ui.snapshot()` inside a draw resolves pending images to text cells. Standalone rendering and `TestScreen` keep the cell path. For a custom transport, `KittyPresenter.presentRGB(width, height, bytes, placement, write)` accepts RGB24 directly. Await each call before sending the next frame, then `await presenter.close(write)`.
 
 ### Running your own loop
 

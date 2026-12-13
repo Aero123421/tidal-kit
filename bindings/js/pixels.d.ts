@@ -108,6 +108,9 @@ export declare class KittyPresenter {
   constructor(options?: KittyPresenterOptions);
   /** Captures RGB synchronously. Await completion before presenting another frame. */
   present(surface: PixelSurface, placement: KittyPlacement, write: KittyWriter): Promise<KittyStats>;
+  /** Present tightly packed RGB24 without a PixelSurface. Synchronously snapshots changed frames. */
+  presentRGB(width: number, height: number, bytes: Uint8Array | Uint8ClampedArray,
+    placement: KittyPlacement, write: KittyWriter): Promise<KittyStats>;
   /** Resynchronize after a screen clear or a failure flushing a host buffer. */
   invalidate(): void;
   /** Delete owned terminal images and free the snapshot. Retry on write failure. */

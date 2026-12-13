@@ -1,3 +1,10 @@
+// Automatic image protocols are restricted to known local terminals.
+export function localGraphics(e) {
+  if (e.NO_COLOR || e.TMUX || e.STY || e.ZELLIJ || e.SSH_CLIENT || e.SSH_TTY || e.SSH_CONNECTION ||
+      /^(tmux|screen|linux$|dumb$)/i.test(e.TERM || "")) return false;
+  return !!(e.KITTY_WINDOW_ID || /^xterm-(kitty|ghostty)$/i.test(e.TERM) || /^(kitty|ghostty)$/i.test(e.TERM_PROGRAM));
+}
+
 // Only ImageDeck owns the choice of letterbox size. The lower-level
 // KittyPresenter always uses the caller's exact requested placement.
 // Mirror spans() in pixels.js without allocating a layout for each candidate.

@@ -46,7 +46,7 @@ export async function start() {
         console.log(JSON.stringify({ bytes, width: s.width, height: s.height }));
       } finally { ui.destroy(); }
     } else await runApp({
-    interruptPaste: true,
+      images: "auto", interruptPaste: true,
       fps: 18, focus: true, draw, animating: () => !paused,
       onEvent(event, { stop }) {
         if (event.type !== "key" || event.ctrl || event.alt) return;
