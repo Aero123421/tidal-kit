@@ -613,6 +613,17 @@ pub struct TextAreaState {
     pub selection: std::ops::Range<usize>,
 }
 
+/// [TextArea::find] defaults to an exact forward search with one wrap.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct SearchOptions {
+    /// Search before the selection and put the caret at the start of the hit.
+    pub backward: bool,
+    /// Use Unicode simple case folding, without normalization.
+    pub ignore_case: bool,
+    /// Stop at the edge of the document.
+    pub no_wrap: bool,
+}
+
 /// An owned multiline editor. The host chooses when to submit or cancel.
 ///
 /// ```
@@ -654,12 +665,83 @@ impl TextArea {
         })
     }
 
-    /// Replace the document, reset history and move to the end.
+    /// Start a clean document, reset history, invalidate old revision tokens
+    /// and move to the end. Failure leaves the current document intact.
     pub fn set(&mut self, text: &str) -> Result<()> {
         let len = size(text)?;
         // SAFETY: exclusive handle and a bounded string valid for the call.
         match unsafe { ffi::tidal_textarea_set(self.handle.as_ptr(), text.as_ptr(), len) } {
             1 => Ok(()),
+            _ => Err(Error::TextArea),
+        }
+    }
+
+    /// Current document token, local to this editor. Undo and redo restore
+    /// prior tokens. Read alongside [Self::text] before starting a save.
+    pub fn revision(&self) -> Result<u64> {
+        // SAFETY: the live editor is borrowed only for this read.
+        match unsafe { ffi::tidal_textarea_revision(self.handle.as_ptr()) } {
+            0 => Err(Error::TextArea),
+            revision => Ok(revision),
+        }
+    }
+
+    /// Does the current revision differ from the last saved revision?
+    /// No text comparison or copy is needed.
+    pub fn modified(&self) -> Result<bool> {
+        // SAFETY: the live editor is borrowed only for this read.
+        match unsafe { ffi::tidal_textarea_modified(self.handle.as_ptr()) } {
+            0 => Ok(false),
+            1 => Ok(true),
+            _ => Err(Error::TextArea),
+        }
+    }
+
+    /// Record a successful write of this editor's snapshot. Serialize writes
+    /// and pass the token captured with the saved text, even if more edits
+    /// arrived meanwhile. [Self::set] invalidates all earlier tokens.
+    ///
+    /// ```
+    /// use tidal_kit::TextArea;
+    /// let mut draft = TextArea::new("title", 64)?;
+    /// draft.insert("!")?;
+    /// let (version, text) = (draft.revision()?, draft.text()?);
+    /// draft.insert("…")?; // While the writer is saving "title!"
+    /// assert_eq!(text, "title!");
+    /// draft.mark_saved(version)?; // Only after success
+    /// assert!(draft.modified()?);
+    /// # Ok::<(), tidal_kit::Error>(())
+    /// ```
+    pub fn mark_saved(&mut self, revision: u64) -> Result<()> {
+        // SAFETY: the exclusive editor validates the scalar token.
+        match unsafe { ffi::tidal_textarea_mark_saved(self.handle.as_ptr(), revision) } {
+            1 => Ok(()),
+            _ => Err(Error::TextArea),
+        }
+    }
+
+    /// Select the next literal match after the selection, expanding to whole
+    /// display glyphs and CRLF. A hit cancels any pending paste or drag.
+    /// A miss or empty query returns false without changes. Queries over
+    /// 512 UTF-8 bytes return [Error::TextArea] without changes.
+    pub fn find(&mut self, query: &str, options: SearchOptions) -> Result<bool> {
+        if query.len() > 512 {
+            return Err(Error::TextArea);
+        }
+        let flags = u32::from(options.backward)
+            | (u32::from(options.ignore_case) << 1)
+            | (u32::from(options.no_wrap) << 2);
+        // SAFETY: the bounded query lives through this call. No pointer is retained.
+        match unsafe {
+            ffi::tidal_textarea_find(
+                self.handle.as_ptr(),
+                query.as_ptr(),
+                query.len() as u32,
+                flags,
+            )
+        } {
+            0 => Ok(false),
+            1 => Ok(true),
             _ => Err(Error::TextArea),
         }
     }

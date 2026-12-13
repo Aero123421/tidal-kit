@@ -96,7 +96,7 @@ pub use viewport::{ImageViewport, Sampling};
 pub use virtual_list::VirtualList;
 pub use widgets::{
     Align, Bar, BarOptions, EditResult, MultiPickResult, MultiPicker, PickResult, Picker, Plot,
-    TextArea, TextAreaState, Theme, Track,
+    SearchOptions, TextArea, TextAreaState, Theme, Track,
 };
 
 pub const MAX_TEXT_BYTES: usize = 1 << 20;

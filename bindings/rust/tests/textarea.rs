@@ -289,3 +289,108 @@ fn only_successful_repositioning_interrupts_a_paste() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn completing_a_save_does_not_hide_later_edits() -> Result<()> {
+    let mut draft = TextArea::new("a", 32)?;
+    assert!(!draft.modified()?);
+    draft.insert("b")?;
+    let (pending, text) = (draft.revision()?, draft.text()?);
+    assert!(draft.modified()?);
+    draft.insert("c")?;
+    let latest = draft.revision()?;
+    assert_ne!(latest, pending);
+    draft.mark_saved(pending)?;
+    assert!(draft.modified()?);
+    assert_eq!(draft.handle(ctrl('z'))?, Edited);
+    assert_eq!(draft.text()?, text);
+    assert_eq!(draft.revision()?, pending);
+    assert!(!draft.modified()?);
+    assert_eq!(draft.handle(ctrl('y'))?, Edited);
+    assert_eq!(draft.revision()?, latest);
+    assert!(draft.modified()?);
+    draft.mark_saved(latest)?;
+    assert!(!draft.modified()?);
+    Ok(())
+}
+
+#[test]
+fn only_a_successful_set_invalidates_prior_tokens() -> Result<()> {
+    let mut draft = TextArea::new("", 8)?;
+    draft.insert("same")?;
+    let old = draft.revision()?;
+    assert!(draft.set("too long!").is_err());
+    assert_eq!(draft.revision()?, old);
+    assert!(draft.modified()?);
+    draft.mark_saved(old)?;
+    draft.set("same")?;
+    assert_ne!(draft.revision()?, old);
+    for token in [0, old, u64::MAX] {
+        assert_eq!(draft.mark_saved(token), Err(tidal_kit::Error::TextArea));
+        assert!(!draft.modified()?);
+    }
+    Ok(())
+}
+
+#[test]
+fn search_moves_in_either_direction_and_preserves_glyphs() -> Result<()> {
+    use tidal_kit::SearchOptions;
+    let mut draft = TextArea::new("Ke\u{301}\r\nke 👩‍💻", 64)?;
+    let first = draft.revision()?;
+    let exact = SearchOptions::default();
+    let back = SearchOptions {
+        backward: true,
+        ignore_case: true,
+        ..exact
+    };
+    assert!(!draft.find(
+        "ke",
+        SearchOptions {
+            no_wrap: true,
+            ..exact
+        }
+    )?);
+    assert!(draft.find("ke", exact)?);
+    assert_eq!(draft.state()?.selection, 8..10);
+    assert!(draft.find("ke", back)?);
+    assert_eq!(draft.state()?.column, 0);
+    assert_eq!(draft.selected_text()?, "Ke\u{301}");
+    let hit = draft.state()?;
+    assert!(!draft.find(
+        "ke",
+        SearchOptions {
+            no_wrap: true,
+            ..back
+        }
+    )?);
+    assert!(!draft.find("", exact)?);
+    assert_eq!(
+        draft.find(&"海".repeat(171), exact),
+        Err(tidal_kit::Error::TextArea)
+    );
+    assert_eq!(draft.state()?, hit);
+    assert!(draft.find("ke", back)?);
+    assert_eq!(draft.state()?.selection, 8..10);
+    assert!(draft.find("💻", exact)?);
+    assert_eq!(draft.selected_text()?, "👩‍💻");
+    assert!(draft.find("\n", exact)?);
+    assert_eq!(draft.selected_text()?, "\r\n");
+    assert_eq!(draft.revision()?, first);
+    assert!(!draft.modified()?);
+    Ok(())
+}
+
+#[test]
+fn only_a_hit_cancels_pending_paste() -> Result<()> {
+    let mut draft = TextArea::new(&"a".repeat(512), 1024)?;
+    draft.handle(Event::PasteBegin)?;
+    draft.handle(Event::PasteByte(b'x'))?;
+    assert!(!draft.find("missing", Default::default())?);
+    assert_eq!(draft.handle(Event::PasteEnd)?, Edited);
+    draft.handle(Event::PasteBegin)?;
+    draft.handle(Event::PasteByte(b'x'))?;
+    assert!(draft.find(&"a".repeat(512), Default::default())?);
+    assert_eq!(draft.handle(Event::PasteEnd)?, Rejected);
+    assert_eq!(draft.state()?.selection, 0..512);
+    Ok(())
+}

@@ -473,6 +473,10 @@ extern "C" {
     pub fn tidal_textarea_create(text: *const u8, len: u32, max_bytes: u32) -> Context;
     pub fn tidal_textarea_destroy(editor: Context);
     pub fn tidal_textarea_set(editor: Context, text: *const u8, len: u32) -> u32;
+    pub fn tidal_textarea_revision(editor: *const c_void) -> u64;
+    pub fn tidal_textarea_modified(editor: *const c_void) -> u32;
+    pub fn tidal_textarea_mark_saved(editor: Context, revision: u64) -> u32;
+    pub fn tidal_textarea_find(editor: Context, query: *const u8, len: u32, flags: u32) -> u32;
     pub fn tidal_textarea_insert(editor: Context, text: *const u8, len: u32) -> u32;
     pub fn tidal_textarea_paste(editor: Context, text: *const u8, len: u32, truncated: u32) -> u32;
     pub fn tidal_textarea_select(editor: Context, anchor: u32, cursor: u32) -> u32;

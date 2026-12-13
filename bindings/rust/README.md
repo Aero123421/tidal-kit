@@ -176,15 +176,15 @@ When your terminal reports the modifiers, `Field`, `Picker` and `TextArea` suppo
 
 ## Select a search result and replace it
 
-`find` returns byte offsets in the original UTF-8 text. Use both endpoints. Here one ASCII query byte matches the three-byte Kelvin sign. Undo restores the original spelling and selection.
+`TextArea::find` searches the live document without copying it. The default search is exact, starts after the selection and wraps once. Here Unicode simple case folding lets an ASCII query match the Kelvin sign. Undo restores the original spelling and selection.
 
 ```rust
-use tidal_kit::{find, Event, Key, Modifiers, Result, TextArea};
+use tidal_kit::{Event, Key, Modifiers, Result, SearchOptions, TextArea};
 
 fn main() -> Result<()> {
     let mut draft = TextArea::new("Temperature: 20 K", 64)?;
-    if let Some(hit) = find(draft.text()?, "k")? {
-        draft.select_bytes(hit.start, hit.end)?;
+    let options = SearchOptions { ignore_case: true, ..Default::default() };
+    if draft.find("k", options)? {
         assert_eq!(draft.selected_text()?, "K");
         draft.insert("K")?;
         assert_eq!(draft.text()?, "Temperature: 20 K");
@@ -198,11 +198,19 @@ fn main() -> Result<()> {
 }
 ```
 
+Set `backward: true` for the previous match or `no_wrap: true` to stop at the document edge. An empty query or miss returns `false` without moving the caret. Queries over 512 UTF-8 bytes return an error. For plain strings, the free function `tidal_kit::find` returns original byte offsets using simple case folding.
+
 `Field` and `TextArea` accept `select_bytes(anchor, cursor)` in either direction. Ranges expand to whole display glyphs and CRLF pairs. Equal offsets place the caret at the left edge. Offsets past the end or inside a UTF-8 character return an error and leave the selection intact. `selected_text()` copies only the selected bytes, in document order.
 
 For a line and column, use `draft.move_to(row, column, extend)?`. Both coordinates start at zero. The column counts terminal cells. Inside a tab or wide glyph the caret stops at its left edge. Pass `true` to extend from the current anchor.
 
 For repeated reads, keep a `Vec<u8>` in your app. Call `buffer.resize(draft.text_len()?, 0)`, then `draft.text_into(&mut buffer)?`. The returned `&str` borrows the filled prefix of your buffer and survives later edits. For just the selection use `draft.selected_text_into(&mut buffer)?`. Both methods leave a short buffer untouched and return `Error::TextArea`.
+
+## Track unsaved changes
+
+Use `draft.modified()?` for the unsaved indicator. Capture `let (revision, text) = (draft.revision()?, draft.text()?)` together on the UI thread. Send the snapshot to your writer and serialize writes. After a successful write, call `draft.mark_saved(revision)?` on the UI thread using that snapshot's token. Newer edits stay marked as modified. Undoing back to the saved revision clears the indicator.
+
+Tokens belong to one editor. A successful `draft.set(text)?` starts a clean document and invalidates earlier tokens. Discard pending save completions for the previous document.
 
 ## Filter a growing list
 
