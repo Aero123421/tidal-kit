@@ -69,6 +69,22 @@ class Composer(TerminalTest):
         self.assertEqual(self.result(b"\x13"),
                          "本日はありがとうございました。\n次のステップ：テスト\r\n海\n".encode())
 
+    def test_modal_traps_input_and_restores_button(self):
+        self.command(b"\r", "Completed:")
+        self.command(b"\t\r", "> Keep editing")
+        # Clicking the picker, pasting or invoking Print cannot leave this scope.
+        self.command(b"\033[<0;3;4M\033[<0;3;4m" + paste("discard") + b"\x13",
+                     "> Keep editing")
+        self.command(b"\033[Z", "> Discard")
+        self.command(b"\t\r", "> Clear")
+        self.assertEqual(self.result(b"\x13"), b"Completed:\nNext steps:\nBlockers:\n\n")
+
+    def test_clear_is_explicit(self):
+        self.command(b"\r", "Completed:")
+        self.command(b"\t\r", "> Keep editing")
+        self.command(b"\t\r", "> Clear")
+        self.assertEqual(self.result(b"\x13"), b"\n")
+
     def test_mouse_and_cancel(self):
         self.command(b"\033[<0;3;4M\033[<0;3;4m\r", "Decisions:")
         self.command(paste("q\x13"), "Edit rejected")

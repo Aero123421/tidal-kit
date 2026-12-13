@@ -14,7 +14,7 @@ import tidal
 from tidal import (Action, App, Attr, Batch, Decoder, FocusEvent, KeyEvent, Mode,
                    MouseEvent, PasteEvent, PixelSurface, PngError, PngStatus, Tidal,
                    TextArea, TextAreaState, Picker, CommandPalette, Command, Edit,
-                   Choice, VirtualList, TestScreen, Theme)
+                   Choice, VirtualList, TestScreen, Theme, Focus, Region, Route)
 
 
 class TestTidal(unittest.TestCase):
@@ -476,6 +476,94 @@ class TestCellImages(unittest.TestCase):
             self.assertNotIn(b"38;", ui.render())
             with self.assertRaises(RuntimeError):
                 p.draw_to(ui)
+
+
+class TestFocus(unittest.TestCase):
+    def test_clip_capture_and_hit_order(self):
+        with Focus(4) as focus, Tidal(20, 5) as ui:
+            regions = [Region(1, 0, 0, 20, 5), Region(2, 3, 1, 10, 2, disabled=True),
+                       Region(3, 12, 2, 30, 5, capture=True), Region(4, 0, 9, 1, 1)]
+            self.assertEqual(focus.sync(ui, regions), 1)
+            self.assertIsNone(focus.bounds(2))
+            self.assertIsNone(focus.bounds(4))
+            self.assertEqual(focus.bounds(3), (12, 2, 8, 3))
+            self.assertFalse(focus.set(2))
+            self.assertIsNone(focus.route(MouseEvent("left", "press", 5, 1)).target)
+            self.assertEqual(focus.route(MouseEvent("left", "press", 12, 2)),
+                             Route(3, 3, 3, True, True, 0, 0))
+            move = MouseEvent("left", "move", 0, 10)
+            self.assertEqual(focus.route(move), Route(3, 3, 3, False, False, 0, 2))
+            self.assertIsNone(focus.route(FocusEvent(False)).captured)
+            self.assertIsNone(focus.route(move).target)
+            self.assertEqual(focus.route(PasteEvent(b"data")).target, 3)
+            self.assertEqual(focus.sync(ui, reversed(regions)), 3)
+            self.assertEqual(focus.route(MouseEvent("left", "press", 12, 2)).target, 1)
+
+    def test_modal_restores_focus_and_blocks_fallback(self):
+        root = [Region(1, 0, 0, 8, 1), Region(2, 0, 1, 8, 1)]
+        dialog = [Region(3, 0, 3, 8, 1, modal=True), Region(4, 8, 3, 8, 1, modal=True)]
+        with Focus() as focus, Tidal(20, 6) as ui:
+            focus.sync(ui, root)
+            self.assertTrue(focus.set(2))
+            self.assertEqual(focus.sync(ui, root + dialog, modal=True), 3)
+            self.assertFalse(focus.set(1))
+            self.assertIsNone(focus.bounds(2))
+            self.assertIsNone(focus.route(MouseEvent("left", "press", 0, 0)).target)
+            self.assertEqual(focus.route(KeyEvent("tab", shift=True)).focused, 4)
+            self.assertEqual(focus.route(KeyEvent("tab", ctrl=True)).target, 4)
+            self.assertEqual(focus.route(KeyEvent("enter")), Route(4, 4, None, True, False, 0, 0))
+            self.assertIsNone(focus.sync(ui, root, modal=True))
+            self.assertTrue(focus.route(PasteEvent(b"blocked")).consumed)
+            self.assertEqual(focus.sync(ui, root), 2)
+
+    def test_invalid_frame_stops_routing_until_resync(self):
+        for capacity in (0, 1025):
+            with self.assertRaises(ValueError):
+                Focus(capacity)
+        with Focus(2) as focus, Tidal(10, 5) as ui:
+            region = Region(0xFFFFFFFF, 0, 0, 5, 1)
+            for invalid in ([region, region], [region] * 3, [Region(0, 0, 0, 5, 1)],
+                            [Region(1, 0, 0, 5, 1, modal=True)], [Region(1, -1, 0, 1, 1)]):
+                self.assertEqual(focus.sync(ui, [region]), region.id)
+                with self.assertRaises(ValueError):
+                    focus.sync(ui, invalid)
+                self.assertIsNone(focus.current)
+                with self.assertRaises(RuntimeError):
+                    focus.route(KeyEvent("enter"))
+            self.assertEqual(focus.sync(ui, [region]), region.id)
+            with self.assertRaises(TypeError):
+                copy.copy(focus)
+            with ThreadPoolExecutor(1) as pool:
+                with self.assertRaises(RuntimeError):
+                    pool.submit(focus.close).result()
+        focus.close()
+        with self.assertRaises(RuntimeError):
+            focus.bounds(1)
+
+    def test_routed_controls_in_headless_app(self):
+        with TextArea("ab") as editor, Focus() as focus:
+            def draw(ui):
+                ui.clear()
+                selected = focus.sync(ui, [Region(1, 0, 0, 8, 1), Region(2, 0, 1, 8, 1)])
+                editor.draw(ui, 0, 0, 8, 1, focused=selected == 1)
+                ui.button(0, 1, 8, 1, "Done", focused=selected == 2)
+
+            def event(e):
+                route = focus.route(e)
+                if route.target == 1:
+                    editor.handle(e)
+                if route.target == 2 and e == KeyEvent("enter"):
+                    return Action.QUIT
+                return Action.REDRAW
+
+            with TestScreen(8, 2, draw, event) as scene:
+                scene.feed(b"\t")
+                self.assertEqual(focus.current, 2)
+                scene.feed(b"\033[<0;1;1M\033[<0;1;1m")
+                scene.feed(b"\033[200~x\033[201~")
+                scene.assert_snapshot("xab     \n  Done  ")
+                scene.feed(b"\033[Z\r")
+                self.assertTrue(scene.done)
 
 
 class TestWidgets(unittest.TestCase):

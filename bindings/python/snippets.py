@@ -2,8 +2,8 @@
 import argparse
 import sys
 
-from tidal import (Action, App, Attr, Choice, Edit, KeyEvent, MouseEvent, PasteEvent,
-                   Picker, TestScreen, TextArea)
+from tidal import (Action, App, Attr, Choice, Edit, Focus, FocusEvent, KeyEvent,
+                   MouseEvent, PasteEvent, Picker, Region, TestScreen, TextArea)
 
 SNIPPETS = (
     ("Project update", "Completed:\nNext steps:\nBlockers:\n"),
@@ -14,64 +14,115 @@ SNIPPETS = (
 )
 
 
+FILTER, DRAFT, CLEAR, PRINT, KEEP, DISCARD = range(1, 7)
+
+
 class Composer:
-    def __init__(self, picker, draft):
-        self.picker, self.draft = picker, draft
-        self.editing = False
-        self.saved = False
-        self.divider = 0
+    def __init__(self, picker, draft, focus):
+        self.picker, self.draft, self.focus = picker, draft, focus
+        self.saved = self.confirming = self.pending = False
+        self.suspended = None
         self.message = ""
 
     def draw(self, ui):
         ui.clear()
-        if ui.width < 48 or ui.height < 6:
-            self.divider = 0
+        self.pending = False
+        w, h = ui.width, ui.height
+        if w < 48 or h < 6:
+            self.suspended = self.focus.current or self.suspended
+            self.focus.sync(ui, [], modal=self.confirming)
             ui.text(0, 0, "Resize to 48 x 6 or Esc to cancel")
             return
-        self.divider = min(ui.width // 2, 28)
-        left = self.divider
-        ui.text(0, 0, "SNIPPETS", attrs=Attr.BOLD if self.editing else Attr.REVERSE)
+
+        left = min(w // 2, 28)
+        search = Region(FILTER, 0, 1, left, h - 2)
+        body = Region(DRAFT, left + 1, 1, w - left - 1, h - 2, capture=True)
+        clear = Region(CLEAR, w - 18, h - 1, 8, 1)
+        output = Region(PRINT, w - 9, h - 1, 8, 1)
+        regions = [search, body, clear, output]
+        if self.confirming:
+            x, y = (w - 38) // 2, (h - 5) // 2
+            keep = Region(KEEP, x + 2, y + 3, 16, 1, modal=True)
+            discard = Region(DISCARD, x + 20, y + 3, 16, 1, modal=True)
+            regions.extend((keep, discard))
+        active = self.focus.sync(ui, regions, modal=self.confirming)
+        if self.suspended is not None:
+            self.focus.set(self.suspended)
+            self.suspended = None
+            active = self.focus.current
+
+        def button(region, label):
+            focused = active == region.id
+            ui.button(*region.area, ("> " if focused else "") + label, focused=focused)
+
+        ui.text(0, 0, "SNIPPETS", attrs=Attr.REVERSE if active == FILTER else Attr.BOLD)
         state = self.draft.state
         ui.text(left + 1, 0, f"DRAFT   {state.row + 1}:{state.column + 1}",
-                attrs=Attr.REVERSE if self.editing else Attr.BOLD)
-        ui.fill(left, 0, 1, ui.height - 1, "│", fg=0x46576B)
-        self.picker.draw(ui, 0, 1, left, ui.height - 2, focused=not self.editing)
-        self.draft.draw(ui, left + 1, 1, height=ui.height - 2, focused=self.editing)
-        help_text = "Tab switch   Ctrl+S print   Esc cancel"
-        if not self.editing:
-            help_text = "Enter insert   " + help_text
-        ui.text(0, ui.height - 1, self.message or help_text, fg=0x6BEBD2)
+                attrs=Attr.REVERSE if active == DRAFT else Attr.BOLD)
+        ui.fill(left, 0, 1, h - 1, "│", fg=0x46576B)
+        self.picker.draw(ui, *search.area, focused=active == FILTER)
+        self.draft.draw(ui, *body.area, focused=active == DRAFT)
+        hint = "Enter insert" if active == FILTER else "Ctrl+S print"
+        hint += "   Tab switch   Esc cancel"
+        if self.confirming:
+            hint = "Tab select   Enter confirm   Esc return"
+        ui.text(0, h - 1, self.message or hint, fg=0x6BEBD2, max_width=w - 19)
+        button(clear, "Clear")
+        button(output, "Print")
+        if self.confirming:
+            ui.panel(x, y, 38, 5)
+            ui.text(x + 2, y + 1, "Clear the entire draft?", attrs=Attr.BOLD)
+            button(keep, "Keep editing")
+            button(discard, "Discard")
+
+    def dialog(self, opened):
+        self.confirming = opened
+        # Never route a second event to a layout that is about to disappear.
+        self.pending = True
+        self.message = ""
+        return Action.REDRAW
 
     def on_event(self, event):
+        if self.pending:
+            return
         if event == KeyEvent("escape"):
-            return Action.QUIT
-        if event == KeyEvent("char", "s", ctrl=True):
+            return self.dialog(False) if self.confirming else Action.QUIT
+        if not self.confirming and event == KeyEvent("char", "s", ctrl=True):
             self.saved = True
             return Action.QUIT
-        if not self.divider:
-            return
-        if event == KeyEvent("tab"):
-            self.message = ""
-            self.editing = not self.editing
-            return Action.REDRAW
-        clicked = isinstance(event, MouseEvent) and event.kind == "press" and event.button == "left"
-        if clicked:
-            self.editing = event.x > self.divider
-        message = ""
-        if self.editing:
-            result = self.draft.handle(event)
-            if result is Edit.REJECTED:
-                message = "Edit rejected. Check size and control characters."
-        else:
+
+        old = self.focus.current
+        route = self.focus.route(event)
+        if old == DRAFT and route.focused != old:
+            self.draft.handle(FocusEvent(False))  # End a drag, even before repaint.
+        target = route.target
+        if target == FILTER:
             result = self.picker.handle(event)
-            if result is Choice.CHOSEN:
+            if result == Choice.CHOSEN:
                 try:
                     self.draft.insert(SNIPPETS[self.picker.selected][1])
-                    self.editing = True
+                    self.focus.set(DRAFT)
                 except ValueError:
-                    message = "Draft full. Remove text before inserting."
-        if clicked or result not in (Edit.IGNORED, Choice.IGNORED):
-            self.message = message
+                    self.message = "Draft full"
+                    return Action.REDRAW
+        elif target == DRAFT:
+            result = self.draft.handle(event)
+            if result == Edit.REJECTED:
+                self.message = "Edit rejected. Check size and control characters."
+                return Action.REDRAW
+        else:
+            activate = event in (KeyEvent("enter"), KeyEvent("char", " ")) or (
+                isinstance(event, MouseEvent) and event.kind == "press" and event.button == "left")
+            if activate and target == PRINT:
+                self.saved = True
+                return Action.QUIT
+            if activate and target in (CLEAR, KEEP, DISCARD):
+                if target == DISCARD:
+                    self.draft.text = ""
+                return self.dialog(target == CLEAR)
+            result = None
+        if old != route.focused or result not in (None, Choice.IGNORED, Edit.IGNORED):
+            self.message = ""
             return Action.REDRAW
 
 
@@ -80,8 +131,9 @@ def main():
     parser.add_argument("--snapshot", action="store_true", help="print a plain 76 x 10 preview")
     parser.add_argument("--filter", default="", help="initial snippet filter")
     args = parser.parse_args()
-    with Picker(title for title, _ in SNIPPETS) as picker, TextArea() as draft:
-        composer = Composer(picker, draft)
+    labels = [title for title, _ in SNIPPETS]
+    with Picker(labels) as picker, TextArea() as draft, Focus(6) as focus:
+        composer = Composer(picker, draft, focus)
         if args.filter and picker.handle(PasteEvent(args.filter.encode())) is Choice.REJECTED:
             parser.error("Use a single filter line up to 1024 UTF-8 bytes")
         if args.snapshot or not (sys.stdin.isatty() and sys.stdout.isatty()):

@@ -18,13 +18,14 @@ from enum import Enum, IntFlag, IntEnum
 from functools import lru_cache
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Optional
 
 __version__ = "2.0.0"
 __all__ = ["Tidal", "Attr", "Mode", "Batch", "Decoder",
            "KeyEvent", "MouseEvent", "FocusEvent", "PasteEvent",
            "PixelSurface", "PngError", "PngStatus", "App", "Action",
            "TextArea", "TextAreaState", "Edit", "Picker", "Choice", "Command",
-           "CommandPalette", "VirtualList", "Theme", "TestScreen"]
+           "CommandPalette", "VirtualList", "Theme", "TestScreen", "Focus", "Region", "Route"]
 
 _BG, _FG, _ACCENT = 0x0B0E18, 0xF2F1FC, 0x69E1E5
 _MAX = 1 << 20
@@ -61,6 +62,8 @@ def _load(path):
     # draw directly. A requested extension must be present.
     if hasattr(lib, "tidal_set_mode"):
         bind("set_mode", u, p, u)
+    if hasattr(lib, "tidal_button"):
+        bind("button", u, p, p, b, u, u, p)
     if hasattr(lib, "tidal_draw_rgb"):
         bind("draw_rgb", u, p, u, u, u, u, p, u, u, u, u, u, u)
     if hasattr(lib, "tidal_batch"):
@@ -218,37 +221,64 @@ class Batch:
         return self._push(4, x, y, width, 0, _level(value), fg, bg, 0)
 
 
-class Tidal:
+class _Owned:
+    """One owner thread, one native destructor, no shallow copies."""
+    __slots__ = ("_owner", "_lib", "_handle", "_cleanup", "__weakref__")
+
+    def _adopt(self, handle, destroy):
+        self._owner = threading.current_thread()
+        self._handle = handle
+        self._cleanup = weakref.finalize(self, destroy, handle)
+
+    def __reduce_ex__(self, protocol):
+        raise TypeError(f"{type(self).__name__} instances cannot be copied or serialized")
+
+    @property
+    def _ctx(self):
+        if threading.current_thread() is not self._owner:
+            raise RuntimeError(f"Use {type(self).__name__} only on its creating thread")
+        if not self._cleanup.alive:
+            raise RuntimeError(f"{type(self).__name__} is closed")
+        return self._handle
+
+    def _check_screen(self, ui):
+        if not isinstance(ui, Tidal):
+            raise TypeError("Expected a Tidal screen")
+        if self._lib._handle != ui._lib._handle:
+            raise ValueError("Control and screen must use the same native library")
+        ui._ctx
+
+    def __enter__(self):
+        self._ctx
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+
+    def close(self):
+        if self._cleanup.alive:
+            self._ctx
+            self._cleanup()
+
+
+class Tidal(_Owned):
     """An owned drawing surface. Use as a context manager or call close()."""
 
-    __slots__ = ("_lib", "_owner", "_width", "_height", "_handle", "_cleanup", "_mode",
-                 "__weakref__")
+    __slots__ = ("_width", "_height", "_mode")
 
     def __init__(self, width: int, height: int, *, library=None, mode=Mode.RGB):
         _size(width, height)
-        self._owner = threading.current_thread()
         self._lib = _library(library)
         self._width, self._height = width, height
-        self._handle = self._lib.tidal_create(width, height)
-        if not self._handle:
+        handle = self._lib.tidal_create(width, height)
+        if not handle:
             raise MemoryError("Tidal allocation failed")
-        self._cleanup = weakref.finalize(self, self._lib.tidal_destroy, self._handle)
+        self._adopt(handle, self._lib.tidal_destroy)
         try:
             self.set_mode(mode)
         except BaseException:
             self.close()
             raise
-
-    def __reduce_ex__(self, protocol):
-        raise TypeError("Tidal instances cannot be copied or serialized")
-
-    @property
-    def _ctx(self):
-        if threading.current_thread() is not self._owner:
-            raise RuntimeError("Use this screen only on its creating thread")
-        if not self._cleanup.alive:
-            raise RuntimeError("Tidal screen is closed")
-        return self._handle
 
     @property
     def width(self):
@@ -280,18 +310,6 @@ class Tidal:
         elif mode != Mode.RGB:
             raise RuntimeError("Rebuild Tidal for color modes")
         self._mode = mode
-
-    def close(self):
-        if self._cleanup.alive:
-            self._ctx  # Check thread affinity before destruction.
-            self._cleanup()
-
-    def __enter__(self):
-        self._ctx
-        return self
-
-    def __exit__(self, *exc):
-        self.close()
 
     def measure(self, value) -> int:
         """Count terminal cells under the renderer's Unicode policy."""
@@ -325,6 +343,16 @@ class Tidal:
     def panel(self, x, y, width, height, *, fg=_ACCENT, bg=_BG):
         self._lib.tidal_panel(self._ctx, _uint(x), _uint(y), _uint(width),
                               _uint(height), _rgb(fg), _rgb(bg))
+
+    def button(self, x, y, width, height, label, *, focused=False, theme=None):
+        """Paint a centered button. Use Focus to route keyboard and pointer input."""
+        if not hasattr(self._lib, "tidal_button"):
+            raise RuntimeError("Rebuild Tidal for buttons")
+        rect = (C.c_uint32 * 4)(*_area(self, x, y, width, height))
+        data = _encode(label)
+        colors = _colors(theme)
+        if not self._lib.tidal_button(self._ctx, rect, data, len(data), _flag(focused), colors):
+            raise RuntimeError("Button drawing failed")
 
     def line(self, x0, y0, x1, y1, fg=_ACCENT):
         """Draw in Braille subpixels. Each cell is 2 wide by 4 high."""
@@ -670,47 +698,23 @@ def _bitmap(data, width, height, channels, *, limit=8 * _MAX):
         return data if type(data) is bytes else view.tobytes()
 
 
-class PixelSurface:
+class PixelSurface(_Owned):
     """Owned RGB24 image. Coordinates are absolute pixels, colors are 0xRRGGBB.
 
     Use on the creating thread with 'with' or close(). Alpha ranges from 0
     (transparent) to 255 (opaque). No native buffer escapes the surface.
     """
 
-    __slots__ = ("_owner", "_lib", "_handle", "_cleanup", "_depth", "__weakref__")
+    __slots__ = ("_depth",)
 
     def __init__(self, width: int, height: int, *, library=None):
         _pixel_size(width, height)
-        self._owner = threading.current_thread()
         self._lib = _library(library, pixels=True)
         self._depth = 0
-        self._handle = self._lib.tidal_pixels_create(width, height)
-        if not self._handle:
+        handle = self._lib.tidal_pixels_create(width, height)
+        if not handle:
             raise MemoryError("Pixel surface allocation failed")
-        self._cleanup = weakref.finalize(self, self._lib.tidal_pixels_destroy, self._handle)
-
-    def __reduce_ex__(self, protocol):
-        raise TypeError("Pixel surfaces cannot be copied or serialized")
-
-    @property
-    def _ctx(self):
-        if threading.current_thread() is not self._owner:
-            raise RuntimeError("Use this pixel surface only on its creating thread")
-        if not self._cleanup.alive:
-            raise RuntimeError("Pixel surface is closed")
-        return self._handle
-
-    def __enter__(self):
-        self._ctx
-        return self
-
-    def __exit__(self, *exc):
-        self.close()
-
-    def close(self):
-        if self._cleanup.alive:
-            self._ctx
-            self._cleanup()
+        self._adopt(handle, self._lib.tidal_pixels_destroy)
 
     @property
     def width(self) -> int:
@@ -1127,6 +1131,15 @@ class Theme:
     selected: int = 0x24223D
 
 
+def _colors(theme):
+    if theme is None:
+        return None
+    if not isinstance(theme, Theme):
+        raise TypeError("Expected a Theme")
+    return (C.c_uint32 * 6)(_rgb(theme.bg), _rgb(theme.fg), _rgb(theme.muted),
+                            _rgb(theme.edge), _rgb(theme.accent), _rgb(theme.selected))
+
+
 def _area(ui, x, y, width, height):
     if not isinstance(ui, Tidal):
         raise TypeError("Expected a Tidal screen")
@@ -1175,6 +1188,14 @@ def _widget_api(lib, kind):
         setattr(api, name, fn)
 
     bind("destroy", None, p)
+    if kind == "focus":
+        bind("create", p, u)
+        bind("sync", u, p, p, p, u, u)
+        bind("current", u, p)
+        bind("set", u, p, u)
+        bind("bounds", u, p, u, p)
+        bind("event", u, p, p, p)
+        return api
     bind("event", u, p, p)
     if kind == "palette":
         bind("draw", u, p, p, p, p)
@@ -1195,38 +1216,132 @@ def _widget_api(lib, kind):
     return api
 
 
-class _Widget:
-    def _open(self, library, kind, data, *args):
-        self._owner = threading.current_thread()
-        self._lib = _library(library)
-        self._api = _widget_api(self._lib, kind)
-        self._handle = self._api.create(data, len(data), *args)
-        if not self._handle:
-            raise ValueError(f"Cannot create {kind}: invalid input or insufficient memory")
-        self._cleanup = weakref.finalize(self, self._api.destroy, self._handle)
+@dataclass(frozen=True)
+class Region:
+    """A stable, nonzero integer ID and its absolute cell rectangle."""
+    id: int
+    x: int
+    y: int
+    width: int
+    height: int
+    disabled: bool = False
+    capture: bool = False
+    modal: bool = False
 
     @property
-    def _ctx(self):
-        if threading.current_thread() is not self._owner:
-            raise RuntimeError("Use this widget only on its creating thread")
-        if not self._cleanup.alive:
-            raise RuntimeError("Widget is closed")
-        return self._handle
+    def area(self):
+        return self.x, self.y, self.width, self.height
 
-    def __reduce_ex__(self, protocol):
-        raise TypeError("Native widgets cannot be copied or serialized")
 
-    def __enter__(self):
+@dataclass(frozen=True)
+class Route:
+    """Deliver the original event to target before checking consumed.
+
+    IDs are None when absent. Mouse x and y are clamped local coordinates
+    for custom controls. Native widgets take the original absolute event.
+    """
+    target: Optional[int]
+    focused: Optional[int]
+    captured: Optional[int]
+    consumed: bool
+    inside: bool
+    x: int
+    y: int
+
+
+def _focus_id(value):
+    if isinstance(value, IntEnum):
+        value = int(value)
+    if not _uint(value, 0xFFFFFFFF):
+        raise ValueError("Focus IDs must be nonzero")
+    return value
+
+
+class Focus(_Owned):
+    """Route input by stable control ID. Sync in Tab and paint order each frame."""
+    __slots__ = ("_api", "_capacity")
+
+    def __init__(self, capacity=64, *, library=None):
+        if not _uint(capacity, 1024):
+            raise ValueError("Focus needs at least one region slot")
+        self._capacity = capacity
+        self._lib = _library(library)
+        self._api = _widget_api(self._lib, "focus")
+        handle = self._api.create(capacity)
+        if not handle:
+            raise MemoryError("Focus allocation failed")
+        self._adopt(handle, self._api.destroy)
+
+    @property
+    def current(self) -> Optional[int]:
+        return self._api.current(self._ctx) or None
+
+    def sync(self, ui, regions, *, modal=False) -> Optional[int]:
+        """Replace geometry, reconcile focus and return the focused ID.
+
+        With modal=True, only modal regions receive input. The next
+        non-modal sync restores the previous focus if still eligible.
+        """
         self._ctx
-        return self
+        try:
+            self._check_screen(ui)
+            overlay = _flag(modal)
+            packed = (C.c_uint32 * 6 * self._capacity)()
+            count = 0
+            for region in regions:
+                if count == self._capacity:
+                    raise ValueError("Too many focus regions")
+                if not isinstance(region, Region):
+                    raise TypeError("Expected a Region")
+                flags = _flag(region.disabled) | _flag(region.capture) << 1 | _flag(region.modal) << 2
+                packed[count][:] = (_focus_id(region.id), *map(_uint, region.area), flags)
+                count += 1
+        except BaseException:
+            # Mirror ABI rejection when Python validation or iteration fails.
+            # Never route a subsequent click against the previous frame.
+            if self._cleanup.alive:
+                self._api.sync(self._ctx, None, None, 0, 0)
+            raise
+        if not self._api.sync(self._ctx, ui._ctx, packed, count, overlay):
+            raise ValueError("Expected unique region IDs and modal regions only in a modal frame")
+        return self.current
 
-    def __exit__(self, *exc):
-        self.close()
+    def set(self, control_id) -> bool:
+        """Focus a visible, enabled control in the active scope."""
+        return bool(self._api.set(self._ctx, _focus_id(control_id)))
 
-    def close(self):
-        if self._cleanup.alive:
-            self._ctx
-            self._cleanup()
+    def bounds(self, control_id):
+        """Return clipped (x, y, width, height), or None if inactive."""
+        out = (C.c_uint32 * 4)()
+        return tuple(out) if self._api.bounds(self._ctx, _focus_id(control_id), out) else None
+
+    def route(self, event) -> Route:
+        out = (C.c_uint32 * 7)()
+
+        def dispatch(words):
+            if not self._api.event(self._ctx, words, out):
+                raise RuntimeError("Sync focus regions before routing input")
+
+        if isinstance(event, PasteEvent):
+            # Decoder gives us the complete payload. Only the ownership
+            # boundaries matter to the router, so route in constant time.
+            dispatch(_EVENT.pack(4, 0, 0, 0, 0, 0))
+            dispatch(_EVENT.pack(6, 0, 0, 0, 0, 0))
+        else:
+            dispatch(_event_words(event))
+        target, focused, captured, consumed, inside, x, y = out
+        return Route(target or None, focused or None, captured or None,
+                     bool(consumed), bool(inside), x, y)
+
+
+class _Widget(_Owned):
+    def _open(self, library, kind, data, *args):
+        self._lib = _library(library)
+        self._api = _widget_api(self._lib, kind)
+        handle = self._api.create(data, len(data), *args)
+        if not handle:
+            raise ValueError(f"Cannot create {kind}: invalid input or insufficient memory")
+        self._adopt(handle, self._api.destroy)
 
     def _read(self, fn):
         n = fn(self._ctx, None, 0)
@@ -1240,14 +1355,8 @@ class _Widget:
         return buf.raw.decode("utf-8")
 
     def _draw(self, ui, area, theme, *flags):
-        if self._lib._handle != ui._lib._handle:
-            raise ValueError("Widget and screen must use the same native library")
-        colors = None
-        if theme is not None:
-            if not isinstance(theme, Theme):
-                raise TypeError("Expected a Theme")
-            colors = (C.c_uint32 * 6)(_rgb(theme.bg), _rgb(theme.fg), _rgb(theme.muted),
-                                      _rgb(theme.edge), _rgb(theme.accent), _rgb(theme.selected))
+        self._check_screen(ui)
+        colors = _colors(theme)
         rect = (C.c_uint32 * 4)(*area)
         if not self._api.draw(self._ctx, ui._ctx, rect, *flags, colors):
             raise RuntimeError("Widget drawing failed")

@@ -115,6 +115,36 @@ Use `with` to own a native control. Call `control.draw(ui, x, y, width, height)`
 
 For both search controls, check for `Choice.CHOSEN` before using `selected` to dispatch. A highlighted, disabled or rejected choice never authorizes an action. Queries are limited to 1,024 UTF-8 bytes. After `Choice.REJECTED`, redraw the control and edit, navigate or reset it before confirming. `TextArea.handle` returns `Edit.EDITED`, `MOVED`, `IGNORED` or `REJECTED`. Truncated pastes and rejected edits leave the document intact. The maximum document size is 1 MiB. Use `focused=False` when drawing an inactive picker or editor.
 
+### Route focus and modal input
+
+Declare the visible hit areas in Tab and paint order. Use a stable positive integer ID per control. The router clips each rectangle to the screen, keeps focus by ID after a resize, and skips disabled or empty controls. `sync()` returns the focused ID, or `None`. Paint a button with `ui.button(x, y, width, height, label, focused=...)`.
+
+```python
+from tidal import Focus, KeyEvent, Region, Tidal
+
+with Focus(4) as focus, Tidal(40, 8) as ui:
+    editor = Region(1, 0, 0, 40, 6, capture=True)
+    clear = Region(2, 0, 7, 10, 1)
+    controls = [editor, clear]
+    focus.sync(ui, controls)
+    route = focus.route(KeyEvent("tab"))
+    assert route.focused == clear.id
+    ui.button(*clear.area, "Clear", focused=focus.current == clear.id)
+
+    keep = Region(3, 5, 3, 12, 1, modal=True)
+    discard = Region(4, 20, 3, 12, 1, modal=True)
+    focus.sync(ui, [*controls, keep, discard], modal=True)
+    assert focus.current == keep.id
+    assert focus.bounds(editor.id) is None
+    focus.sync(ui, controls)
+    assert focus.current == clear.id
+```
+
+- Call `focus.sync(ui, regions, modal=...)` before painting each frame. Resync before routing to a changed layout. `Focus()` fits 64 regions by default, up to 1,024 with `capacity`. A rejected frame clears routing until a valid sync. `focus.set(id)` returns whether the control was eligible.
+- Send the **original** event to `route.target` when present, even if `route.consumed` is true. Check `consumed` before running fallback shortcuts. Tab and Shift+Tab traverse the active scope. A complete `PasteEvent` goes to the focus owner at delivery time.
+- Mouse coordinates in the event are absolute. For custom controls, `route.x` and `route.y` are clamped local coordinates and `route.inside` reports a hit. The last overlapping region wins. A disabled region blocks clicks through it. Set `capture=True` for a drag that can leave its original region. Forward `FocusEvent(False)` to an editor losing focus to end a drag.
+- `modal=True` restricts input to modal regions until the next non-modal sync. In [snippets.py](snippets.py), choose **Clear** and press Tab to switch between **Keep editing** and **Discard**. Esc returns to Clear without changing the draft.
+
 ### Test the same callbacks without a terminal
 
 `TestScreen` draws once on creation. Pass the same `draw` and `on_event` callbacks to `app.run` in a live terminal.

@@ -125,6 +125,36 @@ python3 bindings/python/snippets.py --snapshot --filter 日本
 
 検索部品では `Choice.CHOSEN` を確認してから `selected` に対応する処理を実行します。検索語は UTF-8 で 1,024 バイト以内です。`Choice.REJECTED` の場合は再描画し、検索語の編集、選択の移動、初期化のいずれかを行ってから確定します。`TextArea.handle` の戻り値は `Edit.EDITED`、`MOVED`、`IGNORED`、`REJECTED` です。途中で切れた貼り付けや拒否された編集は文書を変更しません。文書の上限は 1 MiB です。入力先ではない Picker や TextArea には描画時に `focused=False` を渡します。
 
+### フォーカス移動とダイアログの入力
+
+各部品に重複しない正の整数 ID を割り当て、再描画後も同じ ID を使います。Tab で移動する順番と描画順をそろえて領域を登録します。画面からはみ出した部分は切り取り、無効な部品と空の領域は移動先から外します。`sync()` は現在のフォーカス ID、該当なしの場合は `None` を返します。ボタンは `ui.button(x, y, width, height, label, focused=...)` で描画できます。
+
+```python
+from tidal import Focus, KeyEvent, Region, Tidal
+
+with Focus(4) as focus, Tidal(40, 8) as ui:
+    editor = Region(1, 0, 0, 40, 6, capture=True)
+    clear = Region(2, 0, 7, 10, 1)
+    controls = [editor, clear]
+    focus.sync(ui, controls)
+    route = focus.route(KeyEvent("tab"))
+    assert route.focused == clear.id
+    ui.button(*clear.area, "Clear", focused=focus.current == clear.id)
+
+    keep = Region(3, 5, 3, 12, 1, modal=True)
+    discard = Region(4, 20, 3, 12, 1, modal=True)
+    focus.sync(ui, [*controls, keep, discard], modal=True)
+    assert focus.current == keep.id
+    assert focus.bounds(editor.id) is None
+    focus.sync(ui, controls)
+    assert focus.current == clear.id
+```
+
+- 各フレームの描画前に `focus.sync(ui, regions, modal=...)` を呼びます。配置変更後は次の入力処理より前に再登録します。`Focus()` は既定 64 件、`capacity` で最大 1,024 件まで登録できます。不正な配置は拒否され、再登録に成功するまで入力を振り分けません。`focus.set(id)` はフォーカスを設定できたかどうかを返します。
+- `route.target` があれば `route.consumed` が真でもその部品に元のイベントを渡します。共通ショートカットの処理前に `consumed` を確認します。Tab と Shift+Tab は現在の範囲内で移動します。完結した `PasteEvent` は受け渡し時点でフォーカスのある部品に渡します。
+- 元のマウスイベントは絶対座標です。独自の部品には領域内に収めた相対座標 `route.x`、`route.y` と実際に領域内かどうかを表す `route.inside` が使えます。重なった領域では最後の登録が優先され、無効な部品の下にもクリックは届きません。`capture=True` で領域外までドラッグできます。エディタからフォーカスが移ったら `FocusEvent(False)` を渡してドラッグを終了します。
+- `modal=True` を解除するまで入力はダイアログ内に限定されます。[snippets.py](../bindings/python/snippets.py) の **Clear** を選び、Tab で **Keep editing** と **Discard** を切り替えられます。Esc で下書きを残して Clear に戻ります。
+
 ### 同じコールバックを端末なしで試す
 
 `TestScreen` は作成時に 1 回描画します。同じ `draw` と `on_event` を実際の端末の `app.run` に渡せます。
