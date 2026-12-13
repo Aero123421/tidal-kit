@@ -223,6 +223,8 @@ jobs:
           python -I tests/editor_parity.py --prefix zig-out --static
           python -I tests/document_parity.py --prefix zig-out
           python -I tests/document_parity.py --prefix zig-out --static
+          python -I tests/trace_parity.py --prefix zig-out
+          python -I tests/trace_parity.py --prefix zig-out --static
           cargo test --manifest-path bindings/rust/Cargo.toml --locked --offline --release
           cargo test --manifest-path bindings/rust/Cargo.toml --locked --offline --release --features static
           cargo test --manifest-path bindings/rust/Cargo.toml --locked --offline --release --examples
