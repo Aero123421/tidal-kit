@@ -24,6 +24,7 @@ The Zig source examples and tests run offline. Rust and Go can use a [standalone
 | --- | --- | --- |
 | Compare two screenshots and report changed pixels in CI | [Inspect](INSPECT.md) · [Combine images and cells](PANES.md) | [Image viewport](../examples/inspect_view.zig) · [CLI](../examples/inspect.zig) |
 | Browse CSV or pipe a rectangle into another command | [Sheet](SHEET.md) · [Virtual data grids](DATA-GRID.md) | [CSV reader](../src/delimited.zig) · [Interactive heatmap](../examples/sheet_paint.zig) |
+| Search a long document and follow clickable text after a resize | [Indexed documents](DOCUMENT.md) | [Offline API browser](../examples/reference.mjs) · [Interaction tests](../tests/reference.test.mjs) |
 | Find a failure across several colored logs | [Logs](LOGS.md) · [Resizable panes](SPLIT.md) | [Worker](../examples/log_source.zig) · [Search](../examples/log_search.zig) |
 | Open a menu at a moving button or show a tooltip | [Anchored menus](POPOVERS.md) | [Dialog tests](../src/dialog_test.zig) |
 | Select overlapping shapes by their outlines | [Vector drawing and hit testing](VECTOR.md) | [Hit and render checks](../tests/image_parity.py) |
@@ -54,6 +55,7 @@ The Zig source examples and tests run offline. Rust and Go can use a [standalone
 日本語で読める導入手順と、実装の仕組みを詳しく扱う資料です。上の英語のガイドには、同じSDKで試せるアプリとテストが載っています。
 
 - **アプリを動かす**　[画像比較](INSPECT.ja.md) · [CSV の範囲選択と出力](SHEET.ja.md) · [ログ検索](LOGS.ja.md) · [グリッド](DATA-GRID.ja.md) · [セルと画像を組み合わせる](PANES.ja.md)
+- **文書を読む**　[長文の検索とリンク](DOCUMENT.ja.md) · [API の閲覧と宣言の出力](../examples/reference.mjs)
 
 - **導入**　[採用の進め方](ADOPTION.md) · [Zig](ZIG.md) · [Rust](RUST.md) · [Go](GO.md) · [Python](PYTHON.md) · [Node.js](../bindings/js/README.ja.md) · [React](../bindings/react/README.ja.md) · [Solid](../bindings/solid/README.ja.md)
 - **基本設計**　[構成](ARCHITECTURE.md) · [API](API.md) · [フォーカスとモーダル](SCENE.md) · [UIツリー](TREE.md) · [日本語とUnicode](UNICODE.md) · [取り扱い上の注意](SAFETY.md)
