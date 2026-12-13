@@ -188,50 +188,82 @@ pub fn panel(c: Canvas, title: Text, theme: Theme) Canvas {
     return inside;
 }
 
-/// Draw wrapped text. Break at ASCII spaces when possible, otherwise split
-/// between glyphs. LF and CRLF always start a line. Returns rows consumed.
+/// Borrowed, read-only text. CR, LF and CRLF end a row. A final separator
+/// adds no further row. A glyph wider than the viewport becomes an ellipsis.
+pub const WrappedText = struct {
+    text: Text,
+    /// Word wrapping drops ASCII spaces at soft breaks. Glyph wrapping
+    /// preserves every space, including indentation and trailing spaces.
+    wrap: enum { word, glyph } = .word,
+
+    /// Count wrapped rows up to max_rows without laying out the remainder.
+    pub fn height(self: WrappedText, width: usize, max_rows: usize) usize {
+        return self.layout(null, width, 0, max_rows, .{});
+    }
+
+    /// Skip first_visible_row wrapped rows and return the number displayed,
+    /// including blank rows. Clear the canvas first if replacing old text.
+    pub fn draw(self: WrappedText, c: Canvas, first_visible_row: usize, style: Style) usize {
+        return self.layout(c, c.w, first_visible_row, c.h, style);
+    }
+
+    fn layout(self: WrappedText, out: ?Canvas, width: usize, first: usize, limit: usize, style: Style) usize {
+        // Each row consumes at least one byte. Keep skip and count separate
+        // so a large scroll offset cannot overflow the visible limit.
+        if (width == 0 or first >= self.text.len) return 0;
+        var tail = self.text;
+        var skip = first;
+        var count: usize = 0;
+        while (tail.len != 0 and count < limit) {
+            var pos: usize = 0;
+            var cells: usize = 0;
+            var space: usize = 0;
+            var ellipsis = false;
+            while (pos < tail.len and tail[pos] != '\n' and tail[pos] != '\r') {
+                if (self.wrap == .word and tail[pos] == ' ') space = pos;
+                if (cells == width) break;
+                const g = uni.next(tail[pos..]).?;
+                if (g.width > width - cells) {
+                    if (pos == 0) {
+                        pos = g.len;
+                        ellipsis = true;
+                    }
+                    break;
+                }
+                pos += g.len;
+                cells += g.width;
+            }
+            const hard = pos == tail.len or tail[pos] == '\n' or tail[pos] == '\r';
+            const at_space = !hard and space > 0;
+            const end = if (at_space) space else pos;
+            if (skip > 0) {
+                skip -= 1;
+            } else {
+                if (out) |c| _ = c.text(0, count, if (ellipsis) "…" else tail[0..end], style);
+                count += 1;
+                if (count == limit) break; // Avoid scanning a run of spaces after the last visible row.
+            }
+            tail = tail[end..];
+            if (at_space) {
+                tail = std.mem.trimLeft(u8, tail, " ");
+            } else if (hard and (!ellipsis or self.wrap == .glyph)) {
+                // A word-mode ellipsis is a soft break in the original paragraph API.
+                if (tail.len > 0 and tail[0] == '\r') tail = tail[1..];
+                if (tail.len > 0 and tail[0] == '\n') tail = tail[1..];
+            }
+        }
+        return count;
+    }
+};
+
+/// Draw word-wrapped text, breaking between glyphs when a word does not fit.
 pub fn paragraph(c: Canvas, str: Text, style: Style) usize {
-    return wrapParagraph(c, c.w, c.h, str, style);
+    return (WrappedText{ .text = str }).draw(c, 0, style);
 }
 
 /// Measure the rows paragraph would paint, stopping at the visible limit.
 pub fn paragraphHeight(str: Text, width: usize, max_rows: usize) usize {
-    return wrapParagraph(null, width, max_rows, str, .{});
-}
-
-fn wrapParagraph(out: ?Canvas, width: usize, max_rows: usize, str: Text, style: Style) usize {
-    if (width == 0) return 0;
-    var y: usize = 0;
-    var tail = str;
-    while (tail.len != 0 and y < max_rows) : (y += 1) {
-        var pos: usize = 0;
-        var cells: usize = 0;
-        var space: usize = 0;
-        while (pos < tail.len and tail[pos] != '\n' and tail[pos] != '\r') {
-            if (tail[pos] == ' ') space = pos;
-            const g = uni.next(tail[pos..]) orelse break;
-            if (g.width > width - cells) break;
-            pos += g.len;
-            cells += g.width;
-        }
-        if (pos == tail.len or tail[pos] == '\n' or tail[pos] == '\r') {
-            if (out) |c| _ = c.text(0, y, tail[0..pos], style);
-            tail = tail[pos..];
-            if (tail.len > 0 and tail[0] == '\r') tail = tail[1..];
-            if (tail.len > 0 and tail[0] == '\n') tail = tail[1..];
-        } else if (space > 0) {
-            if (out) |c| _ = c.text(0, y, tail[0..space], style);
-            tail = std.mem.trimLeft(u8, tail[space..], " ");
-        } else if (pos == 0) {
-            // A two-cell glyph cannot fit in a one-cell view.
-            if (out) |c| c.put(0, y, '…', style);
-            tail = tail[uni.next(tail).?.len..];
-        } else {
-            if (out) |c| _ = c.text(0, y, tail[0..pos], style);
-            tail = tail[pos..];
-        }
-    }
-    return y;
+    return (WrappedText{ .text = str }).height(width, max_rows);
 }
 
 /// Fill a button, with its label centered both horizontally and vertically.
@@ -763,6 +795,74 @@ test "word wrapping, clipped alignment and fractional bars" {
     try expect(c.get(0, 0).cp == '█' and c.get(1, 0).cp == '▌' and c.get(2, 0).cp == ' ');
     sparkline(c, &.{ 0, 0.1, 1 }, .{});
     try expect(c.get(0, 0).cp == ' ' and c.get(1, 0).cp == '▁' and c.get(2, 0).cp == '█');
+}
+
+test "glyph wrapping keeps spaces, hard breaks and complete clusters" {
+    const t = std.testing;
+    const max = std.math.maxInt(usize);
+    var grid = try core.Grid.init(t.allocator, 3, 6);
+    defer grid.deinit();
+    const c = grid.canvas();
+    c.fill(c.bounds(), '#', .{});
+    const block = WrappedText{ .text = "a   b\r\n\r👩‍💻e\u{301}\n海\r", .wrap = .glyph };
+    try t.expectEqual(5, block.height(3, max));
+    try t.expectEqual(5, block.draw(c, 0, .{}));
+    try t.expectEqual(' ', c.get(2, 0).cp);
+    try t.expectEqual(' ', c.get(0, 1).cp);
+    try t.expectEqual('b', c.get(1, 1).cp);
+    try t.expectEqual('#', c.get(0, 2).cp);
+    try t.expect(c.get(0, 3).tail.wide and c.get(1, 3).cp == 0);
+    try t.expectEqual(0x301, c.get(2, 3).tail.a);
+    try t.expectEqual('海', c.get(0, 4).cp);
+    try t.expectEqual('#', c.get(0, 5).cp);
+    try t.expectEqual(0, block.draw(c, max, .{}));
+    const single = WrappedText{ .text = "海\r\n", .wrap = .glyph };
+    try t.expectEqual(1, single.draw(c.view(.{ .w = 1, .h = 3 }), 0, .{}));
+    try t.expectEqual('…', c.get(0, 0).cp);
+    try t.expectEqual(2, paragraphHeight(single.text, 1, max)); // Legacy soft break.
+    try t.expectEqual(2, paragraph(c, "a   b", .{}));
+    try t.expectEqual('b', c.get(0, 1).cp);
+}
+
+test "wrapped height limits and scrolled slices match complete paintings" {
+    const t = std.testing;
+    const max = std.math.maxInt(usize);
+    var full = try core.Grid.init(t.allocator, 12, 96);
+    defer full.deinit();
+    var window = try core.Grid.init(t.allocator, 14, 9);
+    defer window.deinit();
+    var random = std.Random.DefaultPrng.init(0xd31ca);
+    const r = random.random();
+    const tokens = [_]Text{ "a", " ", "  ", "b", "海", "e\u{301}", "👩‍💻", "\r", "\n", "\r\n", "\xff" };
+    var bytes: [96]u8 = undefined;
+    for (0..300) |_| {
+        var len: usize = 0;
+        for (0..r.uintAtMost(usize, 40)) |_| {
+            const token = tokens[r.uintLessThan(usize, tokens.len)];
+            if (token.len > bytes.len - len) break;
+            @memcpy(bytes[len..][0..token.len], token);
+            len += token.len;
+        }
+        const width = r.uintAtMost(usize, full.w);
+        const limit = r.uintAtMost(usize, 7);
+        const style = Style{ .bg = 7, .attrs = .{ .underline = true } };
+        inline for (.{ .word, .glyph }) |mode| {
+            const block = WrappedText{ .text = bytes[0..len], .wrap = mode };
+            const total = block.height(width, max);
+            const first = r.uintAtMost(usize, total + 1);
+            const all = full.canvas().view(.{ .w = width, .h = full.h });
+            const part = window.canvas().view(.{ .x = 1, .y = 1, .w = width, .h = limit });
+            all.clear(.{});
+            window.canvas().clear(.{});
+            try t.expectEqual(total, block.draw(all, 0, style));
+            try t.expectEqual(@min(total, limit), block.height(width, limit));
+            try t.expectEqual(@min(total -| first, limit), block.draw(part, first, style));
+            for (0..limit) |y| for (0..width) |x| {
+                try t.expect(part.get(x, y).eql(all.get(x, first + y)));
+            };
+            try t.expect(window.canvas().get(0, 1).eql(.{}) and window.canvas().get(width + 1, 1).eql(.{}));
+        }
+    }
 }
 
 test "virtualized rows, partial rows, shrinking and empty selection" {
