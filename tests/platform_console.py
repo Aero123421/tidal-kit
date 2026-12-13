@@ -50,6 +50,15 @@ def saved(proc, path):
     require(list(path.parent.iterdir()) == [path], "Editor left temporary files")
 
 
+def check_termios(fd, before):
+    import termios
+
+    after = termios.tcgetattr(fd)
+    fields = ("iflag", "oflag", "cflag", "lflag", "ispeed", "ospeed", "cc")
+    changes = [f"{name} {a!r} -> {b!r}" for name, a, b in zip(fields, before, after) if a != b]
+    require(after == before, "Input settings were not restored: " + ", ".join(changes))
+
+
 def posix_session(exe, exit_key):
     import fcntl
     import pty
@@ -131,7 +140,7 @@ def posix_session(exe, exit_key):
                 os.write(im, exit_key)
                 until(b"\x1b[?1049l")
                 saved(proc, path)
-            require(termios.tcgetattr(ins) == before, "Input settings were not restored")
+            check_termios(ins, before)
     finally:
         for fd in (im, ins, om, outs):
             if fd is not None:
@@ -169,7 +178,7 @@ def posix_stalled_studio(exe, stop):
         else:
             proc.send_signal(stop)
         require(proc.wait(timeout=2) == 0, f"Failed to stop pending output with {stop!r}")
-        require(termios.tcgetattr(slave) == before, "Stalled transfer left raw mode active")
+        check_termios(slave, before)
         require(fcntl.fcntl(slave, fcntl.F_GETFL) == flags, "TTY file flags changed")
     finally:
         if proc is not None:

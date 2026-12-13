@@ -174,6 +174,14 @@ const PosixTerminal = struct {
             const flags = if (self.guard) |*guard| guard.release() else {};
             self.active = false;
             try input_mode;
+            if (builtin.os.tag == .macos and self.saved.lflag.ICANON and !self.saved.lflag.PENDIN) {
+                // Darwin sets PENDIN when TCSANOW restores canonical input.
+                // Ask the line discipline to process it without reading any
+                // user bytes or waiting for output to drain (TCSAFLUSH).
+                const FIONREAD = 0x4004667f; // _IOR('f', 127, int)
+                var available: c_int = 0;
+                _ = std.c.ioctl(self.inputFd(), FIONREAD, &available);
+            }
             try flags;
             // Saturated output cannot accept VT cleanup. After the
             // shared deadline, termios takes priority over further writes.
