@@ -3,14 +3,18 @@ use std::{
     env, fs,
     time::{Duration, Instant},
 };
-use tidal_kit::{Event, Key, Options, Session, SessionStep, Style};
+use tidal_kit::{Event, Key, SessionOptions, SessionStep, Style};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let file = env::args_os().nth(1).ok_or("usage: session FILE")?;
     let mut size = fs::metadata(&file)?.len();
     let interval = Duration::from_millis(500);
     let mut deadline = Instant::now() + interval;
-    let mut session = Session::open(Options::default())?;
+    let mut session = SessionOptions {
+        standalone: true,
+        ..Default::default()
+    }
+    .open()?;
     loop {
         match session.poll(deadline.saturating_duration_since(Instant::now()))? {
             SessionStep::Draw => {

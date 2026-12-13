@@ -1,6 +1,8 @@
 //! A safe, std-only binding to Tidal Kit's Zig drawing and input engines.
 //!
-//! Use [run] with an [App] for terminal I/O, or manage a [Tidal] screen yourself.
+//! Run an [App] with [run_standalone] in a foreground CLI that owns its
+//! signals, or use [run] when the host handles signals. For a custom renderer,
+//! manage a [Tidal] screen yourself.
 //! Enable the `pixels` feature for RGB24 drawing, PNG loading and Kitty encoding.
 //! Coordinates start at zero. Colors use the low 24 bits, in RGB order.
 //!

@@ -5,8 +5,8 @@ use std::{
     time::Duration,
 };
 use tidal_kit::{
-    run, Action, Align, App, EditResult, Event, Key, Options, Result, TestScreen, TextArea, Theme,
-    Tidal, Track::*,
+    run_standalone, Action, Align, App, EditResult, Event, Key, Options, Result, TestScreen,
+    TextArea, Theme, Tidal, Track::*,
 };
 
 struct Compose {
@@ -99,7 +99,7 @@ fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
     match env::args().skip(1).collect::<Vec<_>>().as_slice() {
         [] => {
             options.terminal.controlling_tty = !io::stdout().is_terminal();
-            run(&mut app, options)?;
+            run_standalone(&mut app, options)?;
             if let Some(text) = app.output {
                 io::stdout().lock().write_all(text?.as_bytes())?;
             }

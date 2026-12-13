@@ -6,7 +6,7 @@ use std::{
     thread,
 };
 use tidal_kit::{
-    run_with_waker, Action, Align, App, Event, Key, Options, Result, Theme, Tidal, Waker,
+    run_standalone_with_waker, Action, Align, App, Event, Key, Options, Result, Theme, Tidal, Waker,
 };
 
 const LIMIT: u32 = 100_000;
@@ -135,7 +135,7 @@ fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
     };
     let mut options = Options::default();
     options.terminal.controlling_tty = exit_on_done && !io::stdout().is_terminal();
-    let result = run_with_waker(&mut app, options, &signal);
+    let result = run_standalone_with_waker(&mut app, options, &signal);
     let output = (exit_on_done && app.latest.through == LIMIT).then(|| app.status());
     // Release a worker waiting for Enter or blocked on a full queue before joining.
     drop(app);

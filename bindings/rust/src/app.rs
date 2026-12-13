@@ -231,7 +231,8 @@ impl Waker {
 
 /// Own the interactive terminal until Quit, EOF or an error. Ctrl+C quits
 /// by default. See [App::quit_on_ctrl_c]. Restoration also runs on unwind.
-/// No signal handlers are installed.
+/// No signal handlers are installed. For a foreground CLI that owns its
+/// signals, use [run_standalone].
 /// Use a matching native library from Tidal Kit 2.0.0 or later in the 2.x line.
 pub fn run(app: &mut impl App, options: Options) -> Result<()> {
     drive(app, options, None, false)
@@ -249,7 +250,10 @@ pub fn run_with_waker(app: &mut impl App, options: Options, waker: &Waker) -> Re
 /// On Linux and macOS, SIGINT, SIGTERM and SIGHUP request a normal return
 /// after terminal cleanup. SIGWINCH requests a repaint. Default SIGTSTP and
 /// SIGCONT dispositions enable shell job control. Closing the session restores
-/// previous handlers. Keep the native library loaded for the process lifetime.
+/// previous handlers, including inherited ignores temporarily replaced for
+/// SIGINT, SIGTERM, SIGHUP and SIGWINCH. If terminal output stalls, restoring
+/// input settings takes priority over sending all display cleanup sequences.
+/// Keep the native library loaded for the process lifetime.
 /// Use [run] in an embedded host or when another runtime manages these signals.
 /// Windows installs no signal handlers.
 ///
@@ -328,6 +332,7 @@ impl Mode {
 /// Choose from a searchable list in the terminal. Returns the original,
 /// zero-based index, or None on Esc, Ctrl+C or EOF. Up to 16,384 labels,
 /// with a combined 1 MiB limit including one NUL separator per label.
+/// Use [pick_standalone] for a foreground CLI that owns its signals.
 pub fn pick(labels: &[impl AsRef<str>]) -> Result<Option<usize>> {
     pick_with_options(labels, TerminalOptions::default())
 }

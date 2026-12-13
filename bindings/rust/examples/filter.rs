@@ -5,8 +5,8 @@ use std::{
     time::Duration,
 };
 use tidal_kit::{
-    run, Action, Align, App, Attrs, Error, Event, Field, FieldResult, FilterIndex, Key, Options,
-    Result, Style, TerminalOptions, TestScreen, Theme, Tidal, Track::*, VirtualList,
+    run_standalone, Action, Align, App, Attrs, Error, Event, Field, FieldResult, FilterIndex, Key,
+    Options, Result, Style, TerminalOptions, TestScreen, Theme, Tidal, Track::*, VirtualList,
 };
 
 struct Jobs {
@@ -154,7 +154,7 @@ fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
     jobs.append(10_000)?;
     match env::args_os().skip(1).collect::<Vec<_>>().as_slice() {
         [] => {
-            run(
+            run_standalone(
                 &mut jobs,
                 Options {
                     mouse: true,

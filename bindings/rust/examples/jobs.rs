@@ -6,8 +6,8 @@ use std::{
     time::Duration,
 };
 use tidal_kit::{
-    run, Action, Align, App, Event, Key, Modifiers, Options, Rect, Result, Style, TerminalOptions,
-    TestScreen, Theme, Tidal, Track::*, VirtualList,
+    run_standalone, Action, Align, App, Event, Key, Modifiers, Options, Rect, Result, Style,
+    TerminalOptions, TestScreen, Theme, Tidal, Track::*, VirtualList,
 };
 
 const MAX_ROWS: usize = 100_000;
@@ -249,7 +249,7 @@ fn jobs() -> std::result::Result<(), Box<dyn std::error::Error>> {
             controlling_tty: true,
             ..TerminalOptions::default()
         };
-        run(
+        run_standalone(
             &mut app,
             Options {
                 mouse: true,

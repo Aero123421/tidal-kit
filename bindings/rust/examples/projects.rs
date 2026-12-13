@@ -4,8 +4,8 @@ use std::{
     io::{self, Write},
 };
 use tidal_kit::{
-    run, Action, Align, App, Bar, BarOptions, Event, FocusRegion, FocusRouter, Key, Options,
-    PickResult, Picker, Rect, Result, Theme, Tidal, Track::*,
+    run_standalone, Action, Align, App, Bar, BarOptions, Event, FocusRegion, FocusRouter, Key,
+    Options, PickResult, Picker, Rect, Result, Theme, Tidal, Track::*,
 };
 
 const LABELS: [&str; 4] = [
@@ -300,7 +300,7 @@ fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
     let mut app = Projects::new()?;
     match env::args().skip(1).collect::<Vec<_>>().as_slice() {
         [] => {
-            run(
+            run_standalone(
                 &mut app,
                 Options {
                     mouse: true,

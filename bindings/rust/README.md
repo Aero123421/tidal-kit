@@ -16,7 +16,7 @@ cargo test --offline --features static
 cargo run --offline --features static --example projects
 ```
 
-The first command renders [Projects](examples/projects.rs) to an 80 × 12 grid using the same `App::draw` as the interactive app. Run the last command in a terminal. Type to filter the list and use ↑/↓ to update the Markdown preview. Enter prints the selected label after `run` restores the terminal. Esc exits without printing.
+The first command renders [Projects](examples/projects.rs) to an 80 × 12 grid using the same `App::draw` as the interactive app. Run the last command in a terminal. Type to filter the list and use ↑/↓ to update the Markdown preview. Enter prints the selected label after `run_standalone` restores the terminal. Esc exits without printing.
 
 On a single row the picker shares space between the query and the selected label. Enter waits until the current result is visible. Widen the terminal if the label cannot fit.
 
@@ -76,17 +76,28 @@ Sessions and pickers use `Mode::detect()`. A nonempty `NO_COLOR` or `TERM=dumb` 
 
 Ctrl+C normally closes the session before `App::event`. To handle it as a key, add `fn quit_on_ctrl_c(&self) -> bool { false }` to your `impl App`. In `event`, match `Event::Key { key: Key::Character('c'), mods }` with `mods.ctrl && !mods.alt && !mods.shift`. Provide another exit key such as Esc that returns `Action::Quit`.
 
-`run`, `run_with_waker` and `TestScreen` read this setting once at startup. In a test, `screen.feed(b"\x03")` sends the key and `screen.paste(b"\x03")` delivers a paste byte instead. The setting leaves `pick` and process signal handlers unchanged.
+The app runners and `TestScreen` read this setting once at startup. In a test, `screen.feed(b"\x03")` sends the key and `screen.paste(b"\x03")` delivers a paste byte instead. The setting leaves `pick` and process signal handlers unchanged.
 
 ## Recover the terminal in a foreground CLI
 
-If your executable owns process signals, call `run_standalone(&mut app, options)?`, `run_standalone_with_waker(&mut app, options, &waker)?` or `pick_standalone(&labels, terminal_options)?`. See [Counter](examples/counter.rs) and [Choose](examples/choose.rs). In a plugin, a library or a runtime that already handles signals, keep using `run`, `run_with_waker`, `pick` or `pick_with_options`. These leave process handlers alone.
+The interactive examples own the foreground terminal and opt in to signal handling. Choose the API that matches who owns process signals.
 
-- On Linux and macOS, SIGINT, SIGTERM and SIGHUP request a normal return after cleanup. A cancelled picker returns `Ok(None)`. SIGWINCH requests a repaint. With default SIGTSTP and SIGCONT dispositions the session yields the terminal when suspended and repaints on foreground resume. Previous handlers are restored on close. Keep the native library loaded for the process lifetime.
+| Use | Foreground CLI | Host manages signals |
+| --- | --- | --- |
+| App loop | `run_standalone` | `run` |
+| Worker notifications | `run_standalone_with_waker` | `run_with_waker` |
+| One selection | `pick_standalone` | `pick` or `pick_with_options` |
+| Multiple selections | `pick_many_standalone` | `pick_many` or `pick_many_with_options` |
+| Host-driven loop | `SessionOptions { standalone: true, ..Default::default() }.open()?` | `Session::open(options)?` |
+
+- On Linux and macOS, SIGINT, SIGTERM and SIGHUP request a normal return after cleanup. A cancelled picker returns `Ok(None)`. SIGWINCH requests a repaint. With default SIGTSTP and SIGCONT dispositions the session yields the terminal when suspended and repaints on foreground resume. Keep the native library loaded for the process lifetime.
+- On these systems the guard temporarily replaces SIGINT, SIGTERM, SIGHUP and SIGWINCH handlers, even if inherited as ignored. Closing restores the previous handlers. Choose the host-managed API when those handlers must stay active.
 - On Windows, standalone mode leaves process signal handlers alone.
 - On every platform, an isolated Ctrl+C after 500 ms of silence during an unfinished bracketed paste exits a standalone session, even with `quit_on_ctrl_c` disabled. Ctrl+C in an ordinary paste remains data.
 
-Keep callbacks short so the loop can service shutdown requests. Forced termination and `panic = "abort"` can prevent cleanup.
+Keep callbacks short so the loop can service shutdown requests. When a POSIX terminal stops accepting output, cleanup prioritizes restoring input settings. Some screen or cursor reset sequences may not reach the terminal. Forced termination and `panic = "abort"` can prevent cleanup.
+
+Write pipeline results **after** the session or picker returns. At this point the host's handlers apply again, even if a downstream reader stops draining stdout. See [Choose](examples/choose.rs) and [Worker](examples/worker.rs).
 
 ## Route input to multiple controls
 
@@ -359,7 +370,7 @@ In headless tests use `screen.cell_at(x, y)` and `screen.text_cursor()` after st
 
 Run `cargo run --offline --features static,pixels --example pixels -- --hover --images=cells` and move the pointer across the [tide chart](examples/pixels.rs). The marker tracks the nearest reading. Press q to exit. Input precision is independent of graphics output. The mouse API itself works without the `pixels` feature.
 
-1. Pass `Options { mouse: true, ..Default::default() }` to `run` or `run_with_waker`. Use a full-screen session.
+1. Pass `Options { mouse: true, ..Default::default() }` to the app runner. Use a full-screen session.
 2. Return `MouseOptions { hover: true, pixels: MousePixelMode::Auto }` from `App::mouse_options(&self)`. This is read once at startup. For hover alone, set `pixels` to `MousePixelMode::Off`. Unpressed motion arrives as `MouseKind::Move` with `Button::None`.
 3. Override `App::mouse_event(&mut self, event: Event, pixels: Option<MousePixels>) -> Action` for precision input. The default forwards each mouse event to `event` once. Use `event.mouse_position(pixels)` for fractional cell coordinates at the pixel center or, without a report, the cell center. Integer `Event::Mouse` coordinates stay in cells. Check bounds before indexing because a release can land outside the grid.
 
@@ -378,7 +389,7 @@ Register the track with `FocusRegion::capture()` so a drag can finish outside. F
 Keep a `Split` for each divider. It returns three rectangles in absolute cells. Your app paints them. Try this in a binary crate with the local dependency. Run `cargo run --offline` in a terminal.
 
 ```rust
-use tidal_kit::{run, Action, Align, App, Event, Key, NarrowPane, Options,
+use tidal_kit::{run_standalone, Action, Align, App, Event, Key, NarrowPane, Options,
                 Result, Split, SplitOptions, Style, Theme, Tidal};
 
 struct Preview(Split);
@@ -409,7 +420,7 @@ impl App for Preview {
 }
 
 fn main() -> Result<()> {
-    run(&mut Preview(Split::default()), Options { mouse: true, ..Default::default() })
+    run_standalone(&mut Preview(Split::default()), Options { mouse: true, ..Default::default() })
 }
 ```
 
@@ -454,7 +465,7 @@ cargo build --offline
 cargo doc --offline
 ```
 
-Open `target/doc/tidal_kit/index.html` for the local API guide. Use `tidal_kit` in imports. Try the example in `third_party/tidal/README.md` and run `cargo run --offline`. The [picker](examples/pick.rs) shows how `pick(&labels)?` returns the original zero-based index in `Some`, or `None` on cancellation.
+Open `target/doc/tidal_kit/index.html` for the local API guide. Use `tidal_kit` in imports. Try the example in `third_party/tidal/README.md` and run `cargo run --offline`. The [picker](examples/pick.rs) shows how `pick_standalone(&labels, TerminalOptions::default())?` returns the original zero-based index in `Some`, or `None` on cancellation.
 
 **Distributing your CLI.** Ship a binary built with the matching static archives for each target, or distribute the source tree including `Cargo.lock` and the whole generated dependency. From a checkout for the matching target, users can run `cargo install --path . --locked`. Include the license and notices, plus the Inter license if you enable pixel graphics.
 
@@ -500,7 +511,7 @@ The [tide chart](examples/pixels.rs) reuses its `PixelSurface`, resizes only whe
 
 ### Opt into high-resolution panes
 
-Return `ImageProtocol::Auto` from `App::image_protocol`. The runtime reads the preference once when `run` or `run_with_waker` starts. This works with raw RGB and requires only the core library.
+Return `ImageProtocol::Auto` from `App::image_protocol`. The runtime reads the preference once when the app runner starts. This works with raw RGB and requires only the core library.
 
 ```rust
 use tidal_kit::{Action, App, Event, ImageOptions, ImageProtocol, Result, Tidal};
@@ -722,7 +733,7 @@ Save this as `src/main.rs` in your CLI with the path dependency above. Run `carg
 
 ```rust,no_run
 use std::{env, fs, sync::mpsc::{sync_channel, Receiver}, thread};
-use tidal_kit::{run_with_waker, Action, Align, App, Event, Key, Options, Result, Theme, Tidal, Waker};
+use tidal_kit::{run_standalone_with_waker, Action, Align, App, Event, Key, Options, Result, Theme, Tidal, Waker};
 
 struct Scan {
     inbox: Receiver<bool>,
@@ -770,7 +781,7 @@ fn main() -> Result<()> {
             }
             Ok(())
         });
-        let result = run_with_waker(&mut app, Options::default(), &signal);
+        let result = run_standalone_with_waker(&mut app, Options::default(), &signal);
         drop(app);
         worker.join().expect("worker panicked")?;
         result

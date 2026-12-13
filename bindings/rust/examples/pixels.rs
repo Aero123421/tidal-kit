@@ -5,9 +5,9 @@ use std::{
     io::{self, Write},
 };
 use tidal_kit::{
-    run, Action, App, Button, Event, ImageFit, ImageOptions, ImageProtocol, Key, Mode, MouseKind,
-    MouseOptions, MousePixelMode, MousePixels, Options, PaneMap, PixelRect, PixelSurface, Rect,
-    Result, Style, Tidal,
+    run_standalone, Action, App, Button, Event, ImageFit, ImageOptions, ImageProtocol, Key, Mode,
+    MouseKind, MouseOptions, MousePixelMode, MousePixels, Options, PaneMap, PixelRect,
+    PixelSurface, Rect, Result, Style, Tidal,
 };
 
 // Synthetic readings every two hours in metres, midnight to midnight.
@@ -205,7 +205,7 @@ fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
             mouse: app.hover,
             ..Default::default()
         };
-        run(&mut app, options)?;
+        run_standalone(&mut app, options)?;
     }
     Ok(())
 }
