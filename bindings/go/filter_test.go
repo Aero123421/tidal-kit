@@ -3,6 +3,8 @@
 package tidal
 
 import (
+	"fmt"
+	"math"
 	"reflect"
 	"strconv"
 	"strings"
@@ -89,6 +91,80 @@ func TestFilterIndexUpdates(t *testing.T) {
 	}
 }
 
+func ExampleFilterIndex_FilterFrom() {
+	var index FilterIndex
+	if err := index.Append("build API", "deploy"); err != nil {
+		panic(err)
+	}
+	hits, err := index.Filter("build", nil)
+	if err != nil {
+		panic(err)
+	}
+	first := index.Len()
+	if err := index.Append("test", "Build docs"); err != nil {
+		panic(err)
+	}
+	more, err := index.FilterFrom("build", first, nil)
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println(append(hits, more...))
+	// Output: [0 3]
+}
+
+func TestFilterFrom(t *testing.T) {
+	var idx FilterIndex
+	if n, err := idx.FilterFromInto("x", 0, nil); n != 0 || err != nil {
+		t.Fatal(n, err)
+	}
+	check(t, idx.Append("ks", "x", "Kſ"))
+	first := idx.Len()
+	check(t, idx.Append("Kſ", "", "k", "s", "\xffKS\n\x00", "ks"))
+	// Spare capacity for only the new rows is enough to reuse the buffer.
+	dst := make([]uint32, idx.Len()-first)
+	hits, err := idx.FilterFrom("ks", first, dst[:0])
+	if err != nil || !reflect.DeepEqual(hits, []uint32{3, 7, 8}) || &hits[0] != &dst[0] {
+		t.Fatal(hits, err)
+	}
+	hits, err = idx.FilterFrom("", first, hits)
+	if err != nil || !reflect.DeepEqual(hits, []uint32{3, 4, 5, 6, 7, 8}) || &hits[0] != &dst[0] {
+		t.Fatal(hits, err)
+	}
+	n, err := idx.FilterFromInto("ks", first, dst[:2])
+	if err != nil || n != 3 || !reflect.DeepEqual(dst, []uint32{3, 7, 5, 6, 7, 8}) {
+		t.Fatal(n, err, dst)
+	}
+	if n, err := idx.FilterFromInto("ks", first+1, nil); n != 2 || err != nil {
+		t.Fatal(n, err)
+	}
+	if hits, err := idx.FilterFrom("", idx.Len(), dst); len(hits) != 0 || err != nil || dst[0] != 3 {
+		t.Fatal(hits, err, dst)
+	}
+	check(t, idx.Reset("", "", ""))
+	if hits, err := idx.FilterFrom("", 1, nil); err != nil || !reflect.DeepEqual(hits, []uint32{1, 2}) {
+		t.Fatal(hits, err)
+	}
+}
+
+func TestFilterFromValidation(t *testing.T) {
+	var idx FilterIndex
+	check(t, idx.Append("a", "a"))
+	for _, tc := range []struct {
+		query string
+		first int
+	}{
+		{"", -1}, {"", 3}, {"", math.MaxInt}, {"\xff", 1}, {"\xff", 2}, {strings.Repeat("a", MaxQueryBytes+1), 2},
+	} {
+		dst := []uint32{99}
+		if hits, err := idx.FilterFrom(tc.query, tc.first, dst); err != ErrRange || hits != nil || dst[0] != 99 {
+			t.Fatal(tc.first, hits, err, dst)
+		}
+		if n, err := idx.FilterFromInto(tc.query, tc.first, dst); err != ErrRange || n != 0 || dst[0] != 99 {
+			t.Fatal(tc.first, n, err, dst)
+		}
+	}
+}
+
 func TestFilterInvalidInputIsAtomic(t *testing.T) {
 	var idx FilterIndex
 	check(t, idx.Append("old"))
@@ -136,6 +212,12 @@ func TestConcurrentFilterRebuild(t *testing.T) {
 					return
 				}
 				dst = hits
+				var suffix [2]uint32
+				n, err := idx.FilterFromInto("A", 1, suffix[:])
+				if err != nil || !(n == 0 || n == 2 && suffix == [2]uint32{1, 2}) {
+					t.Errorf("partial suffix %v %v %v", n, suffix, err)
+					return
+				}
 			}
 		}()
 	}
@@ -163,5 +245,29 @@ func BenchmarkFilterIndex100K(b *testing.B) {
 			b.Fatal(len(hits), err)
 		}
 		dst = hits
+	}
+}
+
+func BenchmarkFilterFromInto(b *testing.B) {
+	for _, prefix := range []int{0, 100000} {
+		b.Run("prefix="+strconv.Itoa(prefix), func(b *testing.B) {
+			var idx FilterIndex
+			labels := make([]string, prefix+16)
+			for i := range labels {
+				labels[i] = "jobs/Build API"
+			}
+			if err := idx.Append(labels...); err != nil {
+				b.Fatal(err)
+			}
+			var dst [16]uint32
+			b.ReportAllocs()
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				n, err := idx.FilterFromInto("build", prefix, dst[:])
+				if err != nil || n != len(dst) || dst[0] != uint32(prefix) {
+					b.Fatal(n, dst, err)
+				}
+			}
+		})
 	}
 }

@@ -139,14 +139,22 @@ func (idx *FilterIndex) store(labels []string, reset bool) error {
 // It uses Find's matching rules. Pass nil for the first call, then the
 // previous result to reuse its backing array. The caller owns the slice.
 func (idx *FilterIndex) Filter(query string, reuse []uint32) ([]uint32, error) {
+	return idx.FilterFrom(query, 0, reuse)
+}
+
+// FilterFrom is Filter over rows [first, Len()). It returns the original
+// zero-based indices and skips earlier rows. Save Len before Append to
+// search just the new batch when the query stays the same. first may
+// equal Len, which gives an empty result.
+func (idx *FilterIndex) FilterFrom(query string, first int, reuse []uint32) ([]uint32, error) {
 	idx.mu.RLock()
 	defer idx.mu.RUnlock()
-	if len(query) > MaxQueryBytes || !utf8.ValidString(query) {
+	rows := idx.count()
+	if first < 0 || first > rows || len(query) > MaxQueryBytes || !utf8.ValidString(query) {
 		return nil, ErrRange
 	}
-	rows := idx.count()
-	reuse = growBounded(reuse[:0], rows, MaxFilterRows)
-	n, err := idx.filter(query, reuse[:rows])
+	reuse = growBounded(reuse[:0], rows-first, MaxFilterRows)
+	n, err := idx.filter(query, first, reuse[:rows-first])
 	if err != nil {
 		return nil, err
 	}
@@ -157,28 +165,36 @@ func (idx *FilterIndex) Filter(query string, reuse []uint32) ([]uint32, error) {
 // of matches, which may exceed len(dst). Use nil to count only. Errors leave
 // dst unchanged. Use a separate destination for each concurrent search.
 func (idx *FilterIndex) FilterInto(query string, dst []uint32) (int, error) {
+	return idx.FilterFromInto(query, 0, dst)
+}
+
+// FilterFromInto is FilterInto over rows [first, Len()). It writes original
+// indices and counts all suffix matches, even if dst is short or nil.
+// An invalid query or first outside [0, Len()] returns ErrRange without
+// changing dst.
+func (idx *FilterIndex) FilterFromInto(query string, first int, dst []uint32) (int, error) {
 	idx.mu.RLock()
 	defer idx.mu.RUnlock()
-	if len(query) > MaxQueryBytes || !utf8.ValidString(query) {
+	if first < 0 || first > idx.count() || len(query) > MaxQueryBytes || !utf8.ValidString(query) {
 		return 0, ErrRange
 	}
-	if len(dst) > idx.count() {
-		dst = dst[:idx.count()]
-	}
-	return idx.filter(query, dst)
+	return idx.filter(query, first, dst)
 }
 
 // Both input buffers stay locked and all pointers are borrowed for one call.
-func (idx *FilterIndex) filter(query string, dst []uint32) (int, error) {
+func (idx *FilterIndex) filter(query string, first int, dst []uint32) (int, error) {
 	rows := idx.count()
-	if rows == 0 {
+	if first == rows {
 		return 0, nil
 	}
-	n := C.tidal_filter((*C.uint8_t)(unsafe.Pointer(unsafe.SliceData(idx.data))), C.uint32_t(len(idx.data)),
-		(*C.uint32_t)(unsafe.Pointer(unsafe.SliceData(idx.offsets))), C.uint32_t(rows),
+	if len(dst) > rows-first {
+		dst = dst[:rows-first]
+	}
+	n := C.tidal_filter_from((*C.uint8_t)(unsafe.Pointer(unsafe.SliceData(idx.data))), C.uint32_t(len(idx.data)),
+		(*C.uint32_t)(unsafe.Pointer(unsafe.SliceData(idx.offsets))), C.uint32_t(rows), C.uint32_t(first),
 		(*C.uint8_t)(unsafe.Pointer(unsafe.StringData(query))), C.uint32_t(len(query)),
 		(*C.uint32_t)(unsafe.Pointer(unsafe.SliceData(dst))), C.uint32_t(len(dst)))
-	if n > C.uint32_t(rows) {
+	if n > C.uint32_t(rows-first) {
 		return 0, ErrABI
 	}
 	return int(n), nil

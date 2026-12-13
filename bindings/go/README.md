@@ -450,24 +450,32 @@ type search struct {
     index   tidal.FilterIndex
     list    tidal.VirtualList
     labels  []string
+    query   string
     matches []uint32
+    batch   []uint32
 }
 
-func (m *search) refresh(newQuery bool) error {
+func (m *search) refresh() error {
     query, err := m.field.Text()
     if err != nil { return err }
     matches, err := m.index.Filter(query, m.matches)
     if err != nil { return err }
-    m.matches = matches
+    m.query, m.matches = query, matches
     m.list.SetLen(len(matches))
-    if newQuery { m.list.Select(0) }
+    m.list.Select(0)
     return nil
 }
 
 func (m *search) add(labels []string) error {
+    first := m.index.Len()
     if err := m.index.Append(labels...); err != nil { return err }
     m.labels = append(m.labels, labels...)
-    return m.refresh(false)
+    batch, err := m.index.FilterFrom(m.query, first, m.batch)
+    if err != nil { return err }
+    m.batch = batch
+    m.matches = append(m.matches, batch...)
+    m.list.SetLen(len(m.matches))
+    return nil
 }
 ```
 
@@ -479,7 +487,7 @@ func (m *search) add(labels []string) error {
    Draw the list below it. For each visible result `i`, read
    `m.labels[m.matches[i]]`. Keep filtering out of `Draw`.
 3. Send input to `kind, err := m.field.Handle(e)`. Check the error first.
-   On `FieldEdited`, call `m.refresh(true)` and redraw. Redraw on
+   On `FieldEdited`, call `m.refresh()` and redraw. Redraw on
    `FieldMoved`. For `FieldIgnored`, let `m.list.Handle(e)` process
    navigation. Forward the entire bracketed paste to the same field.
 4. On `FieldSubmitted`, check `i, ok := m.list.Selected()` and use
@@ -491,9 +499,15 @@ func (m *search) add(labels []string) error {
 `Filter` searches the packed labels in one native call. Pass nil for a fresh
 result or reuse the previous slice. `total, err := m.index.FilterInto(query, dst)`
 writes up to `len(dst)` original indices and returns the full count. Pass
-nil to count only. `Reset(labels...)` replaces all rows and `Reset()`
-empties the index. Both reuse storage. Keep the index in place after its
-first use. It needs no `Close`.
+nil to count only.
+
+For an unchanged query, `FilterFrom` scans only rows starting at `first`
+and keeps the original indices. `FilterFromInto(query, first, dst)` writes
+to a fixed buffer and returns the total number of matches in that suffix.
+Use the old **row count** as `first`, even when only a few rows matched.
+Keep the append and search together on the UI goroutine. After a query
+change or `Reset(labels...)`, refresh the full result. `Reset()` empties
+the index. Keep the index in place after its first use. It needs no `Close`.
 
 For highlighting, `start, end, ok, err := tidal.Find(label, query)` returns
 the first match as a byte range **in the label**. For example, searching
