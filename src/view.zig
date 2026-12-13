@@ -35,7 +35,7 @@ pub const FlowOptions = struct {
     alignment: widgets.Align = .left,
 };
 
-pub const max_depth = 24;
+pub const max_depth = forms.max_depth;
 pub const max_children = 64;
 pub const max_nodes = 1024;
 pub const DrawError = error{ TooDeep, TooManyChildren, TooManyNodes, InvalidControl, MissingState, DuplicateId, DuplicateShortcut, NestedScroll };
@@ -276,6 +276,31 @@ pub fn UI(comptime Id: type) type {
                 return out;
             }
 
+            // Called only after validation, once when the focused control
+            // is offscreen. Find its route and reuse matching window starts.
+            fn findPath(node: *const Node, target: Id, path: *forms.Path, level: usize) bool {
+                const children = switch (node.content) {
+                    .group => |box| box.children,
+                    .flow => |box| box.children,
+                    .scroll_column => |box| box.children,
+                    .label, .paragraph, .progress, .sparkline, .spacer => return false,
+                    else => return node.id == target,
+                };
+                for (children, 0..) |*child, i| {
+                    if (!child.findPath(target, path, level + 1)) continue;
+                    path[level].child = @intCast(i);
+                    if (node.content == .scroll_column) {
+                        const old = node.content.scroll_column.column.state.nested;
+                        for (path[level..], old[level..]) |*step, saved| {
+                            step.first = saved.first;
+                            if (step.child != saved.child) break;
+                        }
+                    }
+                    return true;
+                }
+                return false;
+            }
+
             fn groupAxis(node: *const Node, width_cells: usize) layout.Axis {
                 const group = node.content.group;
                 return if (width_cells < group.options.stack_below) .vertical else group.axis;
@@ -355,7 +380,7 @@ pub fn UI(comptime Id: type) type {
 
                 const border: usize = @intFromBool(!is_flow and node.content.group.title != null);
                 const inner = c.view(c.bounds().inset(node.pad_x +| border, node.pad_y +| border));
-                const rows = if (is_flow) try node.content.flow.place(inner, null, self) else try self.groupHeight(node, inner);
+                const rows = if (is_flow) (try node.content.flow.place(inner, null, self, null)).height else try self.groupHeight(node, inner);
                 return @min(c.h, y +| (2 * border) +| rows);
             }
 
@@ -396,10 +421,18 @@ pub fn UI(comptime Id: type) type {
             options: FlowOptions,
             children: []const Node,
 
-            // The parent column measures with no output.
-            fn place(spec: Flow, c: Canvas, output: ?[]Canvas, sizing: *Sizing) DrawError!usize {
+            const Placement = struct { height: usize, items: forms.Range = .{} };
+
+            // The parent column measures with no output. A scrolling form
+            // needs the remaining lines too, for keyboard-only controls.
+            fn place(spec: Flow, c: Canvas, output: ?[]Canvas, sizing: *Sizing, request: ?forms.Request) DrawError!Placement {
                 if (output) |areas| @memset(areas, c.view(.{}));
-                if (c.w == 0 or c.h == 0 or spec.children.len > max_children) return 0;
+                if (c.w == 0 or c.h == 0 or spec.children.len > max_children)
+                    return .{ .height = 0, .items = .{ .end = spec.children.len } };
+                var starts: [max_children + 1]u8 = undefined;
+                var heights: [max_children]usize = undefined;
+                starts[0] = 0;
+                heights[0] = 0;
                 var wrap = layout.Wrap{ .c = c, .gap_x = spec.options.gap };
                 var breaks: usize = 0;
                 for (spec.children, 0..) |*child, i| {
@@ -416,39 +449,61 @@ pub fn UI(comptime Id: type) type {
                     if (h == 0) continue;
                     const top = wrap.y;
                     const area = wrap.next(w, h);
-                    if (wrap.y >= c.h) break;
-                    if (wrap.y != top) breaks += 1;
-                    if (output) |areas| areas[i] = area;
+                    if (wrap.y >= c.h and request == null) break;
+                    if (wrap.y != top) {
+                        breaks += 1;
+                        starts[breaks] = @intCast(i);
+                    }
+                    heights[breaks] = wrap.row_h;
+                    if (output) |areas| {
+                        areas[i] = area;
+                        if (request != null) {
+                            areas[i].oy = c.oy;
+                            areas[i].h = h;
+                        }
+                    }
                 }
                 const rows = @min(c.h, wrap.y + wrap.row_h);
                 const gap = if (breaks == 0) 0 else @min(spec.options.row_gap, (c.h - rows) / breaks);
-                // Last item on each line determines its unused width. The
-                // reverse pass applies alignment and gutters without a buffer.
-                if (output) |areas| {
-                    if (gap == 0 and spec.options.alignment == .left) return rows;
-                    var line_top = c.oy + c.h;
-                    var dy = (breaks + 1) * gap;
-                    var dx: usize = 0;
-                    var i = areas.len;
-                    while (i > 0) {
-                        i -= 1;
-                        const area = &areas[i];
-                        if (area.h == 0) continue;
-                        if (area.oy != line_top) {
-                            line_top = area.oy;
-                            dy -= gap;
-                            const spare = c.ox + c.w - area.ox - area.w;
-                            dx = switch (spec.options.alignment) {
-                                .left => 0,
-                                .center => spare / 2,
-                                .right => spare,
-                            };
+                const height = rows + gap * breaks;
+                const areas = output orelse return .{ .height = height };
+                const count = breaks + 1;
+                starts[count] = @intCast(areas.len);
+                var lines = forms.Range{ .end = count };
+                if (request) |req| {
+                    // Bookmarks use child indices so rewrapping can move
+                    // both the previous start and the target to new lines.
+                    var start: usize = 0;
+                    var reveal: ?usize = null;
+                    for (starts[0..count], 0..) |index, line| {
+                        if (index <= req.first) start = line;
+                        if (req.reveal) |item| {
+                            if (index <= item) reveal = line;
                         }
-                        area.ox += dx;
-                        area.oy += dy;
                     }
+                    lines = forms.window(heights[0..count], c.h, start, reveal);
                 }
-                return rows + gap * breaks;
+                var y = c.oy;
+                for (lines.first..lines.end) |line| {
+                    const items = areas[starts[line]..starts[line + 1]];
+                    var end = items.len;
+                    while (end != 0 and items[end - 1].w == 0) end -= 1;
+                    if (end == 0) continue;
+                    const last = items[end - 1];
+                    const spare = c.ox + c.w - last.ox - last.w;
+                    const dx = switch (spec.options.alignment) {
+                        .left => 0,
+                        .center => spare / 2,
+                        .right => spare,
+                    };
+                    for (items) |*item| {
+                        if (item.w == 0) continue;
+                        item.ox += dx;
+                        item.oy = y;
+                    }
+                    y += heights[line] + gap;
+                }
+                return .{ .height = height, .items = .{ .first = starts[lines.first], .end = starts[lines.end] } };
             }
         };
 
@@ -457,7 +512,10 @@ pub fn UI(comptime Id: type) type {
         }
         /// A vertical form that reveals keyboard focus one whole child at a
         /// time. Keep a separate Scroll per column. Direct children may be
-        /// groups, but scrolling columns cannot contain another one.
+        /// groups. An overflowing column, stacked row or flow inside the
+        /// window follows focus by whole children or wrapped lines. Keep
+        /// enough room inside panel borders and padding. A scrolling
+        /// column cannot contain another scrolling column.
         pub fn scrollColumn(state: *Scroll, options: ScrollOptions, children: []const Node) Node {
             return .{ .content = .{ .scroll_column = .{
                 .column = .{ .state = state, .options = options },
@@ -665,12 +723,16 @@ pub fn UI(comptime Id: type) type {
             var pass = Pass{ .s = &s };
             try self.measure(model, &pass, c, &root, dialog);
             var reveal = Slot{};
+            var path: forms.Path = @splat(.{});
             if (s.focused_id) |focused_id| {
                 const slot = self.controls[@intCast(focused_id)].slot;
                 if (slot.offscreen) {
                     reveal = slot;
+                    const surface = if (dialog) |*d| &d.body else &root;
+                    const found = surface.findPath(Index.keyForIndex(@intCast(focused_id)), &path, 0);
+                    std.debug.assert(found);
                     s.beginFrame();
-                    pass = .{ .s = &s, .reveal = reveal };
+                    pass = .{ .s = &s, .reveal = reveal, .path = &path };
                     try self.measure(model, &pass, c, &root, dialog);
                 }
             }
@@ -694,7 +756,7 @@ pub fn UI(comptime Id: type) type {
 
             c.clear(self.theme.normal());
             const anchor = pass.anchor;
-            pass = .{ .s = &s, .painting = true, .reveal = reveal };
+            pass = .{ .s = &s, .painting = true, .reveal = reveal, .path = &path };
             try self.walk(model, &pass, c, &root, self.theme, false, 1);
             if (dialog) |d| {
                 const overlay = scene.modal(c, d.title, d.options(self.theme, anchor));
@@ -715,6 +777,10 @@ pub fn UI(comptime Id: type) type {
             columns: u16 = 0,
             slot: Slot = .{},
             reveal: Slot = .{},
+            // Only a reveal replaces the saved branch. Descending into
+            // any other child clears branch until we return to its parent.
+            path: ?*forms.Path = null,
+            branch: ?*const forms.Path = null,
         };
 
         fn measure(self: *Self, model: anytype, pass: *Pass, c: Canvas, root: *const Node, dialog: ?Dialog) DrawError!void {
@@ -771,34 +837,54 @@ pub fn UI(comptime Id: type) type {
                 var areas: [max_children]Canvas = undefined;
                 const views = areas[0..children.len];
                 var sizing = Sizing{ .depth = depth };
-                if (node.content == .flow) {
-                    _ = try node.content.flow.place(c, views, &sizing);
-                    for (children, views) |*child, area| {
-                        if (child.vertical) |height| if (height != .fixed) return error.InvalidControl;
-                        try self.walk(model, pass, area, child, t, inactive, depth + 1);
-                    }
-                    return;
+                const level = depth - 1;
+                const parent_slot = pass.slot;
+                const parent_branch = pass.branch;
+                defer {
+                    pass.slot = parent_slot;
+                    pass.branch = parent_branch;
                 }
                 var tracks: [max_children]layout.Track = undefined;
                 const sizes = tracks[0..children.len];
-                if (scrolling) {
+                var range = forms.Range{ .end = children.len };
+                var branch = pass.branch;
+                const nested = parent_slot.column != 0;
+                const on_path = nested and branch != null and parent_slot.column == pass.reveal.column;
+                const request = forms.Request{
+                    .first = if (branch) |path| path[level].first else 0,
+                    .reveal = if (on_path) branch.?[level].child else null,
+                };
+                if (node.content == .flow) {
+                    range = (try node.content.flow.place(c, views, &sizing, if (nested) request else null)).items;
+                    for (children) |*child| {
+                        if (child.vertical) |height| if (height != .fixed) return error.InvalidControl;
+                    }
+                } else if (scrolling) {
                     if (pass.slot.column != 0) return error.NestedScroll;
                     for (children, sizes) |*child, *track| track.* = try child.track(.vertical, c, false, &sizing);
                     const spec = node.content.scroll_column.column;
                     pass.columns += 1;
                     const reveal: ?usize = if (pass.columns == pass.reveal.column) pass.reveal.child else null;
-                    const range = forms.place(max_children, c, spec, sizes, views, reveal);
-                    for (children, views, 0..) |*child, area, i| {
-                        const offscreen = i < range.first or i >= range.end;
-                        if (pass.painting and offscreen) continue;
-                        pass.slot = .{ .column = pass.columns, .child = @intCast(i), .offscreen = offscreen };
-                        try self.walk(model, pass, area, child, t, inactive, depth + 1);
-                    }
-                    pass.slot = .{};
-                    if (pass.painting) spec.state.* = range;
+                    range = forms.place(max_children, c, spec.options.gap, sizes, views, .{ .first = spec.state.first, .reveal = reveal });
+                    branch = if (reveal != null) pass.path.? else &spec.state.nested;
                 } else {
                     try node.placeGroup(c, sizes, views, &sizing);
-                    for (children, views) |*child, area| try self.walk(model, pass, area, child, t, inactive, depth + 1);
+                    // Preserve ordinary layout until it would clip a track.
+                    // Nested windows reuse the outer column's keyboard order.
+                    if (nested and node.groupAxis(c.w) == .vertical and forms.clipped(sizes, views))
+                        range = forms.place(max_children, c, node.content.group.options.gap, sizes, views, request);
+                }
+                if (on_path) pass.path.?[level].first = @intCast(range.first);
+                for (children, views, 0..) |*child, area, i| {
+                    const offscreen = parent_slot.offscreen or i < range.first or i >= range.end;
+                    if (pass.painting and offscreen) continue;
+                    pass.slot = if (scrolling) .{ .column = pass.columns, .child = @intCast(i) } else parent_slot;
+                    pass.slot.offscreen = offscreen;
+                    pass.branch = if (branch != null and branch.?[level].child == i) branch else null;
+                    try self.walk(model, pass, area, child, t, inactive, depth + 1);
+                }
+                if (pass.painting and scrolling) {
+                    node.content.scroll_column.column.state.* = .{ .first = range.first, .end = range.end, .nested = branch.?.* };
                 }
                 return;
             }

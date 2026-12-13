@@ -3,11 +3,19 @@
 const layout = @import("layout.zig");
 const Canvas = @import("core.zig").Canvas;
 
+// Only the branch containing the most recently revealed control needs
+// a bookmark. Both indices fit one byte under the view child limit.
+pub const max_depth = 24;
+const PathItem = struct { child: u8 = 0, first: u8 = 0 };
+pub const Path = [max_depth]PathItem;
+
 /// Keep one value per scrolling column. The half-open range [first, end)
 /// contains direct child indices from the last draw, including decorations.
 pub const Scroll = struct {
     first: usize = 0,
     end: usize = 0,
+    /// Internal positions for nested groups. Keep the value between draws.
+    nested: Path = @splat(.{}),
 };
 
 pub const Options = struct {
@@ -19,9 +27,12 @@ pub const Column = struct {
     options: Options,
 };
 
+pub const Range = struct { first: usize = 0, end: usize = 0 };
+pub const Request = struct { first: usize = 0, reveal: ?usize = null };
+
 /// Position the smallest possible distance from the previous start while
 /// showing the entire requested row. Backfill after growing or deleting rows.
-fn window(heights: []const usize, rows: usize, start: usize, reveal: ?usize) Scroll {
+pub fn window(heights: []const usize, rows: usize, start: usize, reveal: ?usize) Range {
     var first = @min(start, heights.len);
     if (reveal) |i| {
         first = @min(first, i);
@@ -44,10 +55,10 @@ fn window(heights: []const usize, rows: usize, start: usize, reveal: ?usize) Scr
 /// Normalize each positive flex track to one row plus its weighted share of
 /// leftover space. Percentages refer to the viewport. Saturate before adding:
 /// the sum fits even on 32-bit hosts (at most 64 children of 8192 rows).
-pub fn place(comptime max_children: usize, c: Canvas, column: Column, tracks: []layout.Track, areas: []Canvas, reveal: ?usize) Scroll {
+pub fn place(comptime max_children: usize, c: Canvas, gap_rows: usize, tracks: []layout.Track, areas: []Canvas, request: Request) Range {
     if (c.w == 0 or c.h == 0) {
         @memset(areas, c);
-        const first = @min(column.state.first, tracks.len);
+        const first = @min(request.first, tracks.len);
         return .{ .first = first, .end = first };
     }
     var storage: [max_children]usize = undefined;
@@ -63,7 +74,7 @@ pub fn place(comptime max_children: usize, c: Canvas, column: Column, tracks: []
         if (track.* == .flex) flexible += height.* else track.* = .{ .fixed = height.* };
         needed += height.*;
     }
-    const gap = layout.compactGap(c.h, column.options.gap, tracks);
+    const gap = layout.compactGap(c.h, gap_rows, tracks);
     if (needed <= c.h and flexible != 0) {
         const spare = c.view(.{ .w = c.w, .h = c.h - flexible });
         _ = layout.splitInto(spare, .vertical, gap, tracks, areas) catch unreachable;
@@ -71,7 +82,7 @@ pub fn place(comptime max_children: usize, c: Canvas, column: Column, tracks: []
             if (track == .flex) height.* += area.h;
         }
     }
-    const range = window(heights, c.h, column.state.first, reveal);
+    const range = window(heights, c.h, request.first, request.reveal);
     var y: usize = 0;
     for (areas, heights, 0..) |*area, height, i| {
         const visible = i >= range.first and i < range.end;
@@ -79,4 +90,16 @@ pub fn place(comptime max_children: usize, c: Canvas, column: Column, tracks: []
         if (visible) y += height + gap;
     }
     return range;
+}
+
+pub fn clipped(tracks: []const layout.Track, areas: []const Canvas) bool {
+    for (tracks, areas) |track, area| {
+        const requested: usize = switch (track) {
+            .fixed => |n| n,
+            .percent => |p| @intFromBool(p != 0),
+            .flex => |weight| @intFromBool(weight != 0),
+        };
+        if (area.h < requested) return true;
+    }
+    return false;
 }

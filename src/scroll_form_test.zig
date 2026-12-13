@@ -347,3 +347,229 @@ test "fitted rows stack inside a scrolling form without stranding keyboard focus
     _ = v.handle(&m, back);
     try t.expect(v.focused() == .one);
 }
+
+test "scroll form reveals nested controls after a stack breakpoint or a shorter modal" {
+    var grid = try core.Grid.init(t.allocator, 28, 10);
+    defer grid.deinit();
+    var bytes: [32]u8 = undefined;
+    var m = struct { query: view.Field }{ .query = view.Field.init(&bytes) };
+    var v = V{};
+    var state = view.Scroll{};
+    const root = V.scrollColumn(&state, .{}, &.{
+        V.button(.one, "First"),
+        V.panel("Profile", &.{
+            V.button(.two, "Edit"),
+            V.column(.{}, &.{
+                V.row(.{ .stack_below = 20 }, &.{
+                    V.button(.three, "Search"),
+                    V.field(.query, "Name").shortcut('n'),
+                }).fit(),
+                V.button(.four, "Refresh"),
+            }).fit(),
+            V.button(.five, "Reset").disabled(true),
+            V.button(.six, "Back"),
+        }).fit(),
+        V.button(.save, "Save"),
+    });
+    const c = grid.canvas().view(.{ .x = 2, .y = 1, .w = 21, .h = 3 });
+    v.draw(&m, grid.canvas(), root);
+    try t.expect(v.focus(.query));
+    v.draw(&m, c, root);
+    try t.expect(v.focused() == .query and v.bounds(.query) != null);
+    try t.expect(v.hit(3, 2) == .query and v.hit(3, 1) == null);
+    const ids = [_]Id{ .query, .four, .six, .save, .one, .two, .three };
+    for (ids) |id| {
+        try t.expect(v.focused() == id);
+        const a = v.bounds(id).?;
+        try t.expect(v.hit(a.x, a.y) == id);
+        _ = v.handle(&m, tab);
+        try v.tryDraw(&m, c, root, null);
+    }
+    for (0..ids.len) |i| {
+        _ = v.handle(&m, back);
+        try v.tryDraw(&m, c, root, null);
+        const id = ids[ids.len - i - 1];
+        try t.expect(v.focused() == id and v.bounds(id) != null);
+    }
+    const dialog = V.Dialog{
+        .anchor = .{ .control = .query },
+        .width = 10,
+        .height = 1,
+        .border = false,
+        .body = V.button(.cancel, "Cancel"),
+    };
+    v.drawModal(&m, c, root, dialog);
+    try t.expect(v.modalBounds() != null and v.focused() == .cancel);
+    v.draw(&m, c, root);
+    try t.expect(v.focused() == .query and v.hit(3, 2) == .query);
+    _ = v.handle(&m, mouse(3, 2, .wheel_down));
+    v.draw(&m, c, root);
+    try t.expect(v.focused() == .four and v.hit(3, 2) == .four);
+    _ = v.handle(&m, alt('n'));
+    try t.expect(v.bounds(.query) == null and v.focused() == .query);
+    const typed = v.handle(&m, .{ .key = .{ .code = .char, .cp = '海' } });
+    try t.expect(typed.changed == .query and typed.routed.?.bounds.h == 0);
+    v.draw(&m, c, root);
+    try t.expect(c.get(1, 1).cp == '海');
+}
+
+test "nested section holds its window across reverse traversal, a sticky action and a second column" {
+    var grid = try core.Grid.init(t.allocator, 30, 5);
+    defer grid.deinit();
+    var v = V{};
+    var m = struct {}{};
+    var a = view.Scroll{};
+    var b = view.Scroll{};
+    const root = V.column(.{}, &.{
+        V.row(.{}, &.{
+            V.scrollColumn(&a, .{}, &.{V.column(.{}, &.{
+                V.button(.one, "1"),   V.button(.two, "2"),
+                V.button(.three, "3"), V.button(.four, "4"),
+            }).fit()}),
+            V.scrollColumn(&b, .{}, &.{V.column(.{}, &.{
+                V.button(.five, "5"), V.button(.six, "6"),
+                V.button(.done, "7"), V.button(.cancel, "8"),
+            }).fit()}),
+        }),
+        V.button(.save, "Done"),
+    });
+    const c = grid.canvas().view(.{ .x = 1, .y = 1, .w = 28, .h = 3 });
+    v.draw(&m, c, root);
+    try t.expect(v.focus(.four));
+    v.draw(&m, c, root);
+    try t.expect(v.hit(1, 1) == .three and v.hit(1, 2) == .four);
+    _ = v.handle(&m, back);
+    v.draw(&m, c, root);
+    try t.expect(v.hit(1, 1) == .three and v.hit(1, 2) == .four);
+    try t.expect(v.focus(.cancel));
+    v.draw(&m, c, root);
+    try t.expect(v.hit(1, 1) == .three and v.hit(15, 2) == .cancel);
+    _ = v.handle(&m, tab);
+    v.draw(&m, c, root);
+    try t.expect(v.focused() == .save and v.hit(1, 3) == .save);
+    try t.expect(v.hit(1, 1) == .three and v.hit(15, 2) == .cancel);
+    try t.expect(v.handle(&m, mouse(1, 2, .left)).activated == .four);
+    try t.expect(a.first == 0 and a.end == 1 and b.first == 0 and b.end == 1);
+}
+
+test "nested scroll form reaches every positive track after random reordering and resizing" {
+    var grid = try core.Grid.init(t.allocator, 28, 12);
+    defer grid.deinit();
+    var v = V{};
+    var m = struct {}{};
+    var state = view.Scroll{};
+    var random = std.Random.DefaultPrng.init(0x3f741e);
+    const rand = random.random();
+    var ids = [_]Id{ .one, .two, .three, .four, .five, .six, .cancel, .save };
+    for (0..120) |_| {
+        rand.shuffle(Id, &ids);
+        var nodes: [ids.len]V.Node = undefined;
+        var enabled: [ids.len]bool = undefined;
+        for (ids, &nodes, &enabled) |id, *node, *available| {
+            const disabled = rand.uintLessThan(u8, 6) == 0;
+            const size = rand.uintLessThan(u8, 8);
+            const item = V.button(id, @tagName(id)).disabled(disabled);
+            node.* = switch (size) {
+                0 => item.fixed(0),
+                1 => item.flex(5000),
+                2 => item.percent(20),
+                else => item.fixed(size - 2),
+            };
+            available.* = !disabled and size != 0;
+        }
+        const c = grid.canvas().view(.{ .x = 1, .y = 2, .w = rand.intRangeAtMost(usize, 1, 25), .h = rand.intRangeAtMost(usize, 1, 9) });
+        const root = V.scrollColumn(&state, .{}, &.{
+            nodes[0],
+            V.column(.{ .gap = rand.int(u8) }, &.{
+                V.row(.{ .stack_below = 26 }, nodes[1..4]).fit(),
+                V.column(.{}, nodes[4..7]).fixed(2),
+            }).fit(),
+            nodes[7],
+        });
+        try v.tryDraw(&m, c, root, null);
+        for (ids, enabled) |id, available| {
+            try t.expect(v.focus(id) == available);
+            if (!available) continue;
+            try v.tryDraw(&m, c, root, null);
+            try t.expect(v.focused() == id);
+            const area = v.bounds(id).?;
+            try t.expect(area.y >= 2 and area.y + area.h <= 2 + c.h);
+            try t.expect(v.hit(area.x, area.y) == id);
+        }
+    }
+}
+
+test "scroll form reveals whole wrapped lines, keeps alignment and skips zero-width controls" {
+    var grid = try core.Grid.init(t.allocator, 40, 8);
+    defer grid.deinit();
+    var v = V{};
+    var m = struct {}{};
+    var state = view.Scroll{};
+    const root = V.scrollColumn(&state, .{}, &.{
+        V.flow(.{ .alignment = .right, .row_gap = 1 }, &.{
+            V.button(.one, "A"),
+            V.button(.two, "B"),
+            V.button(.three, "Removed").fixed(0),
+            V.button(.four, "保存").shortcut('f'),
+            V.column(.{}, &.{ V.button(.five, "One"), V.button(.six, "Two") }).fit(),
+            V.button(.save, "Done"),
+        }),
+        V.button(.cancel, "Exit"),
+    });
+    const c = grid.canvas().view(.{ .x = 2, .y = 1, .w = 10, .h = 1 });
+    try v.tryDraw(&m, c, root, null);
+    try t.expect(v.hit(5, 1) == .one and v.hit(9, 1) == .two and !v.focus(.three));
+    _ = v.handle(&m, tab);
+    _ = v.handle(&m, tab);
+    try t.expect(v.focused() == .four and v.bounds(.four) == null);
+    try v.tryDraw(&m, c, root, null);
+    try t.expect(v.hit(5, 1) == null and v.hit(6, 1) == .four and c.get(5, 0).cp == '保');
+    for ([_]Id{ .five, .six, .save, .cancel }) |id| {
+        _ = v.handle(&m, tab);
+        try v.tryDraw(&m, c, root, null);
+        try t.expect(v.focused() == id and v.hit(10, 1) == id);
+    }
+    try t.expect(v.handle(&m, alt('f')).activated == .four);
+    try v.tryDraw(&m, c, root, null);
+    try t.expect(v.hit(6, 1) == .four);
+    for ([_]usize{ 20, 7, 1, 22, 18, 3, 7 }) |width| {
+        const area = grid.canvas().view(.{ .w = width, .h = if (width < 15) 1 else 2 });
+        try v.tryDraw(&m, area, root, null);
+        try t.expect(v.focused() == .four);
+        const spot = v.bounds(.four).?;
+        try t.expect(v.hit(spot.x, spot.y) == .four and spot.x + spot.w == width);
+    }
+}
+
+test "nested modal pages a hidden list by its measured height and restores a valid target" {
+    var grid = try core.Grid.init(t.allocator, 24, 8);
+    defer grid.deinit();
+    var v = V{};
+    var m = struct { menu: widgets.Selection = .{} }{};
+    var state = view.Scroll{};
+    const root = V.button(.save, "Save");
+    const dialog = V.Dialog{ .width = 20, .height = 5, .body = V.scrollColumn(&state, .{}, &.{
+        V.column(.{}, &.{
+            V.button(.one, "Review"),
+            V.list(.menu, &.{ "A", "B", "C", "D", "E", "F", "G" }).fixed(10),
+            V.button(.cancel, "Cancel"),
+        }).fit(),
+    }) };
+    const c = grid.canvas();
+    v.draw(&m, c, root);
+    v.drawModal(&m, c, root, dialog);
+    try t.expect(v.focused() == .one and v.bounds(.menu) == null);
+    _ = v.handle(&m, tab);
+    _ = v.handle(&m, .{ .key = .{ .code = .page_down } });
+    try t.expect(v.focused() == .menu and m.menu.index == 3);
+    v.drawModal(&m, c, root, dialog);
+    try t.expect(v.bounds(.menu).?.h == 3 and v.bounds(.one) == null);
+    v.drawModal(&m, c.view(.{ .w = 20, .h = 2 }), root, dialog);
+    try t.expect(v.focused() == null and v.handle(&m, enter).target == null);
+    v.drawModal(&m, c, root, dialog);
+    try t.expect(v.focused() == .menu and v.bounds(.menu).?.h == 3);
+    _ = v.handle(&m, .{ .key = .{ .code = .page_up } });
+    try t.expect(m.menu.index == 0);
+    v.draw(&m, c, root);
+    try t.expect(v.focused() == .save and v.bounds(.menu) == null);
+}
