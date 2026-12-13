@@ -1,13 +1,7 @@
 import { localGraphics } from "./fit-kitty.js";
 import { ttyOutput } from "./tty-output.js";
 // Single-owner Node session. Keyboard, pointer and paste use Zig's streaming decoder.
-export const codes = [
-  "char", "enter", "tab", "escape", "backspace", "up", "down", "left", "right",
-  "home", "end", "page_up", "page_down", "insert", "delete", "f1", "f2", "f3",
-  "f4", "f5", "f6", "f7", "f8", "f9", "f10", "f11", "f12",
-];
-const buttons = ["left", "middle", "right", "none", "wheel_up", "wheel_down", "wheel_left", "wheel_right"];
-const kinds = ["press", "release", "move"];
+import { codes, buttons, kinds } from "./input.js";
 const mods = m => ({ ctrl: !!(m & 1), alt: !!(m & 2), shift: !!(m & 4) });
 
 export function decoder(wasm, emit, limit) {

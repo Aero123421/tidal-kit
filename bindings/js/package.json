@@ -42,6 +42,7 @@
   "files": [
     "index.js",
     "app.js",
+    "input.js",
     "tty-output.js",
     "index.d.ts",
     "tidal.wasm",

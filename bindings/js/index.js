@@ -1,3 +1,4 @@
+import { codes, buttons, kinds } from "./input.js";
 import { submitBatch } from "./batch.js";
 // The same ABIv1 drawing core is used by the Zig and native clients.
 const MAX = 1 << 20;
@@ -38,11 +39,16 @@ async function loadDefault() {
   return WebAssembly.compile(await response.arrayBuffer());
 }
 
-let inputCore, inputContext;
+let inputCore, inputContext, splitScratch, regionScreen;
 export class Tidal {
   static {
     inputCore = ui => ui.#wasm;
     inputContext = ui => ui.#ptr;
+    splitScratch = ui => {
+      ui.#open();
+      if (!ui.#reserve(112 + 3)) throw new Error("Tidal split allocation failed");
+      return Math.ceil(ui.#scratch / 4) * 4;
+    };
   }
   #wasm;
   #ptr;
@@ -300,6 +306,7 @@ function cellRect(parent, { x = 0, y = 0, width = parent.width, height = parent.
 const screenRGB = Tidal.prototype.drawRGB;
 
 export class Region {
+  static { regionScreen = region => region.#ui; }
   #ui;
   #box;
   constructor(token, ui, box) {
@@ -370,6 +377,92 @@ export const spacer = (flex = 1) => ({ kind: "spacer", options: { flex } });
 export const row = (options, ...children) => ({ kind: "row", options, children });
 export const column = (options, ...children) => ({ kind: "column", options, children });
 export const box = (options, ...children) => ({ kind: "box", options, children });
+
+// ABI event words are little-endian even on a big-endian host.
+function eventWords(event) {
+  const mods = (event.ctrl ? 1 : 0) | (event.alt ? 2 : 0) | (event.shift ? 4 : 0);
+  switch (event.type) {
+    case "key": return [1, codes.indexOf(event.code), event.text?.codePointAt(0) ?? 0, mods, 0, 0];
+    case "mouse": return [2, buttons.indexOf(event.button), kinds.indexOf(event.kind), mods,
+      uint(event.x, "x"), uint(event.y, "y")];
+    case "focus": return [3, 0, event.focused ? 1 : 0, 0, 0, 0];
+    case "paste": return [4, 0, 0, 0, 0, 0];
+    default: throw new TypeError("Unknown input event");
+  }
+}
+
+/** A movable divider. Only the 48-byte state persists between calls. */
+export class Split {
+  #state = new Uint8Array(48);
+  #words = new DataView(this.#state.buffer);
+  #screen;
+  get position() { return this.#words.getUint32(0, true); }
+  set position(value) {
+    uint(value, "position", 9999);
+    this.#state.fill(0);
+    this.#words.setUint32(0, value, true);
+    this.#screen = undefined;
+  }
+  get dragging() { return this.#words.getUint32(4, true) !== 0; }
+
+  layout(area, { axis = "columns", minFirst = 1, minSecond = 1,
+                 initialPercent = 50, narrow = "first" } = {}) {
+    const ui = area instanceof Region ? regionScreen(area) : area;
+    if (!(ui instanceof Tidal)) throw new TypeError("Expected a screen or region");
+    const w = inputCore(ui);
+    if (!w?.tidal_split_layout || !w.tidal_split_event)
+      throw new Error("Split requires an open screen with a matching tidal.wasm");
+    if (!["columns", "rows"].includes(axis) || !["first", "second"].includes(narrow))
+      throw new RangeError("Invalid split axis or narrow pane");
+    uint(minFirst, "minFirst", 8192);
+    uint(minSecond, "minSecond", 8192);
+    uint(initialPercent, "initialPercent", 99);
+    const areaWords = [area.x ?? 0, area.y ?? 0, area.width, area.height];
+    const ptr = splitScratch(ui);
+    // State, area (or event), three output rectangles. No retained Wasm views.
+    const bytes = new Uint8Array(w.memory.buffer, ptr, 112);
+    const view = new DataView(w.memory.buffer, ptr, 112);
+    bytes.set(this.#state);
+    const changed = this.#screen?.deref() !== ui;
+    if (changed && this.dragging) {
+      // The old terminal cannot deliver the release to the new screen.
+      bytes.fill(0, 48, 72);
+      view.setUint32(48, 3, true); // focus loss
+      w.tidal_split_event(ptr, ptr + 48, false);
+    }
+    areaWords.forEach((v, i) => view.setUint32(48 + 4 * i, v, true));
+    if (!w.tidal_split_layout(ptr, ptr + 48, axis === "rows", minFirst, minSecond,
+                              initialPercent, narrow === "second", ptr + 64))
+      throw new RangeError("Invalid split layout");
+    this.#state.set(bytes.subarray(0, 48));
+    if (changed) this.#screen = new WeakRef(ui);
+    const pane = offset => new Region(key, ui, {
+      x: view.getUint32(offset, true), y: view.getUint32(offset + 4, true),
+      width: view.getUint32(offset + 8, true), height: view.getUint32(offset + 12, true),
+    });
+    return { first: pane(64), divider: pane(80), second: pane(96) };
+  }
+
+  handle(event, focused = false) {
+    if (typeof focused !== "boolean") throw new TypeError("Expected boolean focused");
+    const ui = this.#screen?.deref();
+    if (!ui || !inputCore(ui)) return false;
+    const words = eventWords(event);
+    const w = inputCore(ui), ptr = splitScratch(ui);
+    const bytes = new Uint8Array(w.memory.buffer, ptr, 48);
+    const view = new DataView(w.memory.buffer, ptr + 48, 24);
+    bytes.set(this.#state);
+    words.forEach((v, i) => view.setUint32(i * 4, v, true));
+    const result = w.tidal_split_event(ptr, ptr + 48, focused) >>> 0;
+    if (result > 1) throw new RangeError("Invalid split event");
+    this.#state.set(bytes);
+    return result === 1;
+  }
+
+  cancelPointer() {
+    if (this.dragging) this.handle({ type: "focus", focused: false });
+  }
+}
 
 let active = false;
 

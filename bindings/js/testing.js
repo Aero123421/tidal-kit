@@ -1,6 +1,6 @@
 // A manually stepped Node host. No process state, TTY, timers or ANSI parser.
 import { Tidal } from "./index.js";
-import { codes } from "./app.js";
+import { codes } from "./input.js";
 
 const token = Symbol();
 function sync(result) {

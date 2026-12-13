@@ -18,12 +18,12 @@ def read(path):
 def build():
     page = read(here / 'template.html')
     version = json.loads(read(js / 'package.json'))['version']
-    core, count = re.subn(r"^import .*batch\.js.*$", '', read(js / 'index.js'), flags=re.M)
-    if count != 1:
-        raise ValueError('Expected one batch.js import in index.js')
+    core, count = re.subn(r"^import .*(?:batch|input)\.js.*$", '', read(js / 'index.js'), flags=re.M)
+    if count != 2:
+        raise ValueError('Expected batch.js and input.js imports in index.js')
     wasm = b64encode((js / 'tidal.wasm').read_bytes()).decode('ascii')
     demo = read(here / 'show.js').replace('WASM_BYTES', wasm)
-    module = '\n'.join((read(js / 'batch.js'), core, read(here / "language.js"), demo))
+    module = '\n'.join((read(js / 'batch.js'), read(js / 'input.js'), core, read(here / "language.js"), demo))
     if '</script' in module.lower():
         raise ValueError('Unexpected script end tag in bundled sources')
 

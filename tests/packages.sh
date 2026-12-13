@@ -31,7 +31,7 @@ node_modules/.bin/tsc query.mts node_modules/tidal-kit/pixels.d.ts --strict --mo
 node query.mjs --check
 # The cell and pixel APIs also work in hosts with just the ES2022 library.
 cat > rgb.mts <<'TS'
-import { Tidal, type RGBPlacement } from "tidal-kit";
+import { Split, Tidal, type RGBPlacement, type SplitOptions } from "tidal-kit";
 import { PixelSurface } from "tidal-kit/pixels";
 const ui = await Tidal.create(1, 1);
 const placement: RGBPlacement = { fit: "stretch", mode: "quadrants" };
@@ -42,6 +42,12 @@ ui.render();
 const pixels = await PixelSurface.create(2, 2);
 pixels.writeRGB(bytes).drawTo(ui, placement).destroy();
 if (ui.render().length !== 0) throw Error("Pixel and RGB draws differ");
+ui.resize(41, 10);
+const split = new Split();
+const pane: SplitOptions = { initialPercent: 40, minFirst: 8, minSecond: 12, narrow: "second" };
+split.layout(ui, pane).divider.clear(0x51e3c2);
+split.handle({ type: "key", code: "right", text: "", shift: true, ctrl: false, alt: false }, true);
+if (split.layout(ui.region(), pane).first.width !== 21) throw Error("Divider did not move");
 ui.destroy();
 TS
 node_modules/.bin/tsc rgb.mts --strict --module NodeNext --target ES2022 --lib ES2022 --typeRoots ./empty-types \

@@ -263,6 +263,35 @@ const status = row({ gap: 1 }, badge, text("Cancel"));
 
 Text stops before a wide glyph that would straddle an edge. Overwriting one half of a previously drawn wide glyph clears its other half, even across the boundary. Recreate regions from current bounds when layout changes.
 
+### Resize two panes
+
+Keep one `Split` per divider and call `layout` on every draw. Paint each returned region independently. This example keeps the preview visible on narrow screens and restores the preferred ratio when space returns.
+
+```js
+import { runApp, Split, text } from "tidal-kit";
+
+const split = new Split();
+await runApp({
+  mouse: true, focus: true,
+  draw(ui) {
+    const { first, divider, second } = split.layout(ui, {
+      minFirst: 10, minSecond: 16, initialPercent: 35, narrow: "second",
+    });
+    first.draw(text("Files"));
+    divider.clear(split.dragging ? 0x51e3c2 : 0x345574);
+    second.draw(text("Preview · Q quit"));
+  },
+  onEvent(event, { stop }) {
+    if (split.handle(event, true)) return;
+    if (event.type === "key" && event.text === "q") stop();
+  },
+});
+```
+
+Drag the divider or use ← → for one cell and Shift for five. Esc cancels a drag. Enter or middle-click resets the size. Use `axis: "rows"` for top and bottom with ↑ ↓. Pass `true` only for the divider with keyboard focus. Keep calling `handle(event)` for the others so they see releases outside their bounds and terminal focus changes. Call `split.cancelPointer()` when opening a dialog.
+
+Nest another split inside `second` or `ui.region(bounds)`. Save and restore `split.position` in basis points from 1 to 9999. For example, 3500 means 35%, and 0 follows `initialPercent`. Draw again after assigning it before sending more input.
+
 ### Drag across controls
 
 Keep a single `Focus` and one editor instance between frames. Enable `mouse: true` and `focus: true`, call `ui.draw(view(editor, { id: "search", height: 1 }), { focus })` and forward events to `focus.dispatch(event)`. A `LineEditor` or `SessionView` that accepts a left press keeps receiving drag and release events outside its bounds. Wheels and hover still follow the pointer.

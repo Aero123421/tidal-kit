@@ -198,6 +198,33 @@ export interface Region extends Pick<Tidal,
   "width" | "height" | "supportsDrawRGB" | "region" | "measure" | "clear" |
   "fill" | "text" | "panel" | "progress" | "line" | "drawRGB" | "draw" | "inspect"> {}
 
+export interface SplitOptions {
+  /** Default columns (left/right). Rows divide top/bottom. */
+  axis?: "columns" | "rows";
+  /** Minimum sizes in cells, 1..8192 each. Both default to 1. */
+  minFirst?: number;
+  minSecond?: number;
+  /** First pane's starting share, 1..99. Default 50. */
+  initialPercent?: number;
+  /** Pane to show when both minima and the divider cannot fit. Default first. */
+  narrow?: "first" | "second";
+}
+export interface SplitAreas { first: Region; divider: Region; second: Region }
+/** Keep one per movable divider. Uses the supplied screen's Wasm instance. */
+export declare class Split {
+  /** First pane's share in basis points, 1..9999. Set 0 for initialPercent.
+   * Assigning a position discards drag state until the next layout. */
+  position: number;
+  readonly dragging: boolean;
+  /** Returns clipped drawing regions with absolute origins. Call each frame. */
+  layout(area: Tidal | Region, options?: SplitOptions): SplitAreas;
+  /** True if consumed. Pass all pointer, paste and focus events and Escape.
+   * Enable keyboard resizing on one divider with focused=true. */
+  handle(event: InputEvent, focused?: boolean): boolean;
+  /** Restore the pre-drag position, e.g. when opening a dialog. */
+  cancelPointer(): void;
+}
+
 export type KeyCode = "char" | "enter" | "tab" | "escape" | "backspace" |
   "up" | "down" | "left" | "right" | "home" | "end" | "page_up" | "page_down" |
   "insert" | "delete" | "f1" | "f2" | "f3" | "f4" | "f5" | "f6" | "f7" |

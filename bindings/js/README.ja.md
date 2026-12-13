@@ -380,6 +380,35 @@ await runApp({
 
 stack は子を順に重ねて描画します。各子の x、y は stack 内の位置です。モーダルは既定で中央に寄せます。モーダルを最後に配置すると、手前のダイアログ内で Tab / Shift+Tab が循環し、Esc は onDismiss を呼びます。ダイアログが閉じた後は元の入力先を復元します。button のほか、focusable を true にしたノードも入力先になります。各入力先には同じ領域内で一意の id が必要です。disabled は選択対象から外れます。onEvent が true を返すと既定の処理を省きます。1 個の Focus は 1 回の draw に渡すツリーごとに管理します。
 
+## ドラッグでペインの幅を変える
+
+区切り線ごとに `Split` を一つ保持し、描画のたびに `layout` を呼びます。戻り値はそれぞれ独立した描画領域です。幅が足りない場合はプレビューだけを表示し、広げると元の比率に戻ります。
+
+```js
+import { runApp, Split, text } from "tidal-kit";
+
+const split = new Split();
+await runApp({
+  mouse: true, focus: true,
+  draw(ui) {
+    const { first, divider, second } = split.layout(ui, {
+      minFirst: 10, minSecond: 16, initialPercent: 35, narrow: "second",
+    });
+    first.draw(text("Files"));
+    divider.clear(split.dragging ? 0x51e3c2 : 0x345574);
+    second.draw(text("Preview · Q quit"));
+  },
+  onEvent(event, { stop }) {
+    if (split.handle(event, true)) return;
+    if (event.type === "key" && event.text === "q") stop();
+  },
+});
+```
+
+区切り線をドラッグするか、← → で 1 セル、Shift と併用すると 5 セルずつ移動します。Esc でドラッグを取り消し、Enter または中央クリックで初期値に戻します。`axis: "rows"` なら上下に分割し ↑ ↓ を使います。キーボード操作を受け付ける区切り線だけに `handle(event, true)` を使い、ほかには `handle(event)` で領域外のボタン解放やフォーカス変更も渡します。ダイアログを開くときは `split.cancelPointer()` でドラッグを取り消せます。
+
+入れ子にする場合は別の `Split` に `second` や `ui.region(bounds)` を渡します。`split.position` は 1〜9999 の整数で、3500 は 35%、0 は初期値を表します。保存値を代入したら、次の入力を渡す前に再描画してください。
+
 ## 100 万行の仮想リスト
 
 ```js

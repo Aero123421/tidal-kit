@@ -21,7 +21,8 @@ def data(path):
 
 def build():
     page = text(here / "session.html")
-    modules = [text(js / "batch.js"), re.sub(r'^import .*batch\.js.*$', '', text(js / "index.js"), flags=re.M)]
+    modules = [text(js / "batch.js"), text(js / "input.js"),
+               re.sub(r'^import .*(?:batch|input)\.js.*$', '', text(js / "index.js"), flags=re.M)]
     for filename, name in [
         ("line-editor", "LineEditor"), ("transcript", "Transcript"), ("markdown", "formatLine"),
         ("session-wrap", "wrap"), ("session", "SessionView"), ("session-sample", "sampleEntries"),
