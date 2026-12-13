@@ -38,6 +38,7 @@ def verify_files():
         suffix = ".exe" if target == "windows-x64" else ""
         required.update(f"dist/{target}/bin/{app}{suffix}" for app in APPS)
         required.add(f"dist/{target}/include/tidal.h")
+        required.add(f"dist/{target}/include/tidal_app.h")
         required.add(f"dist/{target}/include/tidal_pixels.h")
     missing = sorted(required - seen)
     if missing:
@@ -103,7 +104,7 @@ def smoke(build=None, expect=None):
         if sys.platform != "win32" and not os.access(binary, os.X_OK):
             raise ValueError(f"Cannot execute {binary}. Use unzip to preserve executable permissions "
                              "and check that the filesystem allows execution.")
-    for header in ("tidal.h", "tidal_pixels.h"):
+    for header in ("tidal.h", "tidal_app.h", "tidal_pixels.h"):
         if (dist / "include" / header).read_bytes() != (BASE / "include" / header).read_bytes():
             raise ValueError(f"Outdated installed header {header}")
     sys.path.insert(0, str(BASE / "bindings/python"))

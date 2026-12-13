@@ -1,0 +1,187 @@
+"""Build the native C11 queue and exercise both snapshots and real PTYs."""
+import argparse
+import os
+from pathlib import Path
+import shlex
+import subprocess
+import sys
+import tempfile
+import termios
+import unicodedata
+import unittest
+
+from integration import ROOT, TIMEOUT, TerminalTest, paste
+
+prefix, static = None, False
+
+# A caller can inspect typed fields and still pass the original words to a
+# widget. Use byte fixtures so the test also works on big-endian hosts.
+PROBE = r"""
+#include <tidal_app.h>
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+
+static void check_events(void) {
+    const unsigned char raw[24] = {
+        TIDAL_MOUSE,0,0,0, TIDAL_MOUSE_LEFT,0,0,0, TIDAL_MOUSE_MOVE,0,0,0,
+        TIDAL_SHIFT,0,0,0, 1,2,0,0, 3,4,0,0
+    };
+    uint32_t words[6];
+    memcpy(words, raw, sizeof words);
+    tidal_event e = tidal_decode_event(words);
+    assert(e.kind == TIDAL_MOUSE && e.mouse.button == TIDAL_MOUSE_LEFT);
+    assert(e.mouse.kind == TIDAL_MOUSE_MOVE && e.mods == TIDAL_SHIFT);
+    assert(e.mouse.x == 513 && e.mouse.y == 1027 && !memcmp(e.words, raw, sizeof raw));
+
+    void *p = tidal_alloc(tidal_parser_size());
+    assert(p && tidal_parser_reset(p));
+    const unsigned char packet[] = "\033[200~\000\377\033[201~\033[Ia";
+    unsigned n = 0;
+    for (size_t i = 0; i < sizeof packet - 1; ++i) {
+        if (!tidal_parser_step(p, packet[i], words)) continue;
+        e = tidal_decode_event(words);
+        switch (n++) {
+        case 0: assert(e.kind == TIDAL_PASTE_BEGIN); break;
+        case 1: assert(e.kind == TIDAL_PASTE_BYTE && e.byte == 0); break;
+        case 2: assert(e.kind == TIDAL_PASTE_BYTE && e.byte == 255); break;
+        case 3: assert(e.kind == TIDAL_PASTE_END); break;
+        case 4: assert(e.kind == TIDAL_FOCUS && e.focused); break;
+        case 5: assert(e.kind == TIDAL_KEY && e.key.code == TIDAL_KEY_CHAR && e.key.cp == 'a'); break;
+        }
+        assert(!tidal_parser_step(p, TIDAL_DRAIN, words));
+    }
+    assert(n == 6);
+    tidal_free(p, tidal_parser_size());
+}
+
+static int draw(void *model, tidal_ctx *ctx, tidal_rect size) {
+    assert(ctx && size.w && size.h);
+    return model != NULL;
+}
+static enum tidal_action update(void *model, enum tidal_step step, const tidal_event *e) {
+    unsigned *seen = model;
+    assert(!e && seen);
+    if (step == TIDAL_WAKE) *seen |= 1;
+    if (step == TIDAL_TICK) *seen |= 2;
+    return step == TIDAL_IDLE ? TIDAL_FAIL : TIDAL_IGNORE;
+}
+int main(void) {
+    check_events();
+    tidal_program app = {.draw = draw, .update = update};
+    assert(strstr(tidal_run(&app, NULL), "Draw"));
+    app.poll_ms = 5;
+    app.tick_ms = 1000;
+    app.waker = tidal_waker_create();
+    assert(app.waker && tidal_waker_notify(app.waker));
+    unsigned seen = 0;
+    assert(strstr(tidal_run(&app, &seen), "Update") && seen == 3);
+    tidal_waker_destroy(app.waker);
+    puts("reopened and closed");
+    return 0;
+}
+"""
+
+
+def setUpModule():
+    global work, env
+    tmp = tempfile.TemporaryDirectory(prefix="tidal C client ")
+    unittest.addModuleCleanup(tmp.cleanup)
+    work = Path(tmp.name)
+    include = (prefix or ROOT) / "include"
+    lib = (prefix or ROOT / "zig-out") / "lib"
+    env = dict(os.environ, TERM="xterm-256color", NO_COLOR="1")
+    for key in ("LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH"):
+        env.pop(key, None)
+    links = [lib / "libtidal_static.a"] if static else ["-L", lib, "-ltidal"]
+    if not static:
+        env["DYLD_LIBRARY_PATH" if sys.platform == "darwin" else "LD_LIBRARY_PATH"] = str(lib)
+    flags = ["-I", include, "-Wall", "-Wextra", "-Werror", "-pedantic"]
+    probe = work / "probe.c"
+    probe.write_text(PROBE)
+    counter = work / "counter.c"
+    guide = (ROOT / "docs/C.md").read_text(encoding="utf-8")
+    counter.write_text(guide.split("```c\n", 1)[1].split("```", 1)[0])
+    for source in (ROOT / "examples/queue.c", probe, counter):
+        subprocess.run([*shlex.split(os.environ.get("CC", "cc")), "-std=c11", *flags,
+                        source, *links, "-o", work / source.stem], check=True)
+    subprocess.run([*shlex.split(os.environ.get("CXX", "c++")), "-std=c++11", *flags,
+                    "-x", "c++", "-fsyntax-only", "-"], input=b"#include <tidal_app.h>\n", check=True)
+
+
+class Queue(TerminalTest):
+    def launch(self, name="queue"):
+        self.color = False
+        self.proc = subprocess.Popen([work / name], cwd=self.cwd, env=env,
+                                     stdin=self.slave, stdout=self.slave, stderr=self.slave)
+        self.addCleanup(self.reap)
+
+    def test_snapshot(self):
+        for w, h in [(72, 14), (64, 12), (63, 12), (32, 12), (31, 12), (1, 1)]:
+            args = [] if (w, h) == (72, 14) else [str(w), str(h)]
+            out = subprocess.run([work / "queue", "--snapshot", *args], env=env,
+                                 stdin=subprocess.DEVNULL, capture_output=True, check=True, timeout=TIMEOUT)
+            self.assertFalse(out.stderr)
+            self.assertNotIn(b"\033", out.stdout)
+            rows = out.stdout.decode().split("\n")
+            self.assertEqual(len(rows), h)
+            for row in rows:
+                self.assertEqual(sum(2 if unicodedata.east_asian_width(c) in "WF" else 1 for c in row), w)
+            if w >= 32:
+                self.assertIn("Esc clear/quit", rows[-1])
+                self.assertEqual("Ticket" in rows[1], w >= 64)
+                self.assertIn("> Night bus maps", rows[3])
+        for args in [[], ["--bad"], ["--snapshot", "0", "4"], ["--snapshot", "12x", "12"]]:
+            out = subprocess.run([work / "queue", *args], env=env, stdin=subprocess.DEVNULL,
+                                 capture_output=True, timeout=TIMEOUT)
+            self.assertNotEqual(out.returncode, 0)
+            self.assertTrue(out.stderr and not out.stdout)
+
+    def test_queue(self):
+        self.resize(72, 14)
+        self.launch()
+        self.expect("Esc clear/quit")
+        self.command(paste("東京"), "36 sheets")
+        self.command(b"\r", "Release job?")
+        self.resize(26, 7)
+        self.expect("Resize to 32")
+        self.resize(32, 12)
+        self.expect("Release job?")
+        self.command(b"\r", "Esc clear/quit")  # Cancel is first.
+        self.command(b"\r", "Release job?")
+        self.command(b"\t\r", "Ready for print")
+        self.command(b"\r", "Hold job?")
+        self.finish(b"\x03")
+
+    def test_click_and_exit(self):
+        self.resize(72, 14)
+        self.launch()
+        self.expect("Esc clear/quit")
+        self.command(b"\033[<0;5;5M\033[<0;5;5m", "96 sheets")
+        self.command(b"\r", "Release job?")
+        self.command(b"\033[<0;46;8M\033[<0;46;8m", "Ready for print")
+        self.finish(b"\033")
+
+    def test_guide_counter(self):
+        self.launch("counter")
+        self.expect("Count 0")
+        self.command(b"\r", "Count 1")
+        os.write(self.master, b"\033")
+        self.expect("\033[?1049l")
+        self.assertEqual(self.proc.wait(timeout=TIMEOUT), 0)
+        self.assertEqual(termios.tcgetattr(self.slave), self.before)
+
+    def test_callback_errors_restore_and_reopen(self):
+        self.launch("probe")
+        self.expect("reopened and closed")
+        self.assertEqual(self.proc.wait(timeout=TIMEOUT), 0)
+        self.assertEqual(termios.tcgetattr(self.slave), self.before)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--prefix", type=Path, help="installed native SDK, e.g. zig-out")
+    parser.add_argument("--static", action="store_true", help="use libtidal_static.a")
+    options, remaining = parser.parse_known_args()
+    prefix, static = options.prefix.resolve() if options.prefix else None, options.static
+    unittest.main(argv=[sys.argv[0], *remaining])

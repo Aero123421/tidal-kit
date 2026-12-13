@@ -1,0 +1,174 @@
+/* Print-room simulation. Nothing is sent to a printer. See docs/C.md. */
+#include <tidal_app.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static const struct { const char *name, *stock; unsigned pages; } jobs[] = {
+    {"Night bus maps", "A3 recycled", 24},
+    {"Gallery guide", "A5 silk", 96},
+    {"Station posters", "A2 matte", 12},
+    {"Concert tickets", "A6 card", 480},
+    {"Tokyo / 東京", "A4 gloss", 36},
+    {"Workshop cards", "A6 recycled", 80},
+};
+enum { JOBS = sizeof jobs / sizeof *jobs };
+enum { LIST = 1, CANCEL, APPLY };
+typedef struct {
+    tidal_picker *picker;
+    tidal_focus *focus;
+    int released[JOBS];
+    int modal, drawn_modal, small, mono;
+} Queue;
+
+static int label(tidal_ctx *ctx, tidal_rect box, const char *text) {
+    return tidal_label(ctx, &box, text, (uint32_t)strlen(text), TIDAL_LEFT, NULL);
+}
+
+/* Use the same rectangles for routing and painting. At 32 x 12 each
+ * stacked panel still has three interior rows. */
+static int draw(void *model, tidal_ctx *ctx, tidal_rect screen) {
+    Queue *q = model;
+    if (q->mono && !tidal_set_mode(ctx, 2)) return 0;
+    tidal_clear(ctx, 0x0b0e18);
+    q->drawn_modal = q->modal;
+    q->small = screen.w < 32 || screen.h < 12;
+    if (q->small)
+        return label(ctx, screen, "Resize to 32 x 12 or Esc to quit");
+
+    char title[80], line[100];
+    unsigned held = JOBS;
+    for (unsigned i = 0; i < JOBS; ++i) held -= q->released[i];
+    snprintf(title, sizeof title, "PRINT ROOM   %u held   %u ready", held, JOBS - held);
+    const tidal_track rows[] = {{TIDAL_FIXED, 1}, {TIDAL_FLEX, 1}, {TIDAL_FIXED, 1}};
+    const tidal_track halves[] = {{TIDAL_FLEX, 1}, {TIDAL_FLEX, 1}};
+    tidal_rect bands[3], panels[2], list, detail;
+    unsigned axis = screen.w >= 64 ? TIDAL_COLUMNS : TIDAL_ROWS;
+    if (!tidal_layout_split(ctx, &screen, TIDAL_ROWS, 0, rows, 3, bands) ||
+        !tidal_layout_split(ctx, &bands[1], axis, 0, halves, 2, panels) ||
+        !label(ctx, bands[0], title) ||
+        !tidal_panel_title(ctx, &panels[0], "Jobs", 4, NULL, &list) ||
+        !tidal_panel_title(ctx, &panels[1], "Ticket", 6, NULL, &detail)) return 0;
+
+    uint32_t selected = tidal_picker_selected(q->picker);
+    const char *action = "Release";
+    if (selected) {
+        unsigned i = selected - 1;
+        if (q->released[i]) action = "Hold";
+        snprintf(line, sizeof line, "%u sheets  /  %s", jobs[i].pages, jobs[i].stock);
+        if (!label(ctx, detail, jobs[i].name)) return 0;
+        ++detail.y;
+        if (!label(ctx, detail, line)) return 0;
+        ++detail.y;
+        if (!label(ctx, detail, q->released[i] ? "Ready for print" : "On hold")) return 0;
+    } else if (!label(ctx, detail, "No matching jobs")) return 0;
+
+    /* Cancel comes first, so an extra Enter never releases a job. */
+    uint32_t w = screen.w < 40 ? screen.w : 40;
+    tidal_rect box = {(screen.w - w) / 2, (screen.h - 5) / 2, w, 5};
+    tidal_rect buttons = {box.x + 1, box.y + 3, w - 2, 1}, pair[2];
+    if (!tidal_layout_split(ctx, &buttons, TIDAL_COLUMNS, 1, halves, 2, pair)) return 0;
+    tidal_focus_region controls[] = {
+        {LIST, list, 0}, {CANCEL, pair[0], TIDAL_FOCUS_MODAL}, {APPLY, pair[1], TIDAL_FOCUS_MODAL}
+    };
+    if (!tidal_focus_sync(q->focus, ctx, controls, q->modal ? 3 : 1, q->modal)) return 0;
+    uint32_t focus = tidal_focus_current(q->focus);
+    if (!tidal_picker_draw(q->picker, ctx, &list, focus == LIST, NULL)) return 0;
+    if (!q->modal)
+        return label(ctx, bands[2], screen.w < 44 ? "Enter review  Esc clear/quit" :
+                     "Type to filter  Enter review  Esc clear/quit");
+
+    tidal_rect inside;
+    snprintf(title, sizeof title, "%s job?", action);
+    return selected && tidal_panel_title(ctx, &box, title, (uint32_t)strlen(title), NULL, &inside) &&
+           label(ctx, inside, jobs[selected - 1].name) &&
+           tidal_button(ctx, &pair[0], "Cancel", 6, focus == CANCEL, NULL) &&
+           tidal_button(ctx, &pair[1], action, (uint32_t)strlen(action), focus == APPLY, NULL) &&
+           label(ctx, bands[2], "Tab move  Enter choose  Esc back");
+}
+
+static enum tidal_action update(void *model, enum tidal_step step, const tidal_event *e) {
+    Queue *q = model;
+    if (step != TIDAL_EVENT) return TIDAL_IGNORE;
+    int escape = e->kind == TIDAL_KEY && e->key.code == TIDAL_KEY_ESCAPE;
+    if (q->small) {
+        /* No stale hit tests. Finish only a paste already routed to the list. */
+        if (escape) return TIDAL_QUIT;
+        if (tidal_focus_current(q->focus) != LIST || q->modal ||
+            (e->kind != TIDAL_PASTE_BYTE && e->kind != TIDAL_PASTE_END && e->kind != TIDAL_FOCUS))
+            return TIDAL_IGNORE;
+    }
+    /* A second key can arrive before the new dialog has been painted. */
+    if (q->modal != q->drawn_modal) return TIDAL_IGNORE;
+    tidal_focus_result r;
+    if (!tidal_focus_event(q->focus, e->words, &r)) return TIDAL_FAIL;
+    if (q->modal) {
+        int press = (e->kind == TIDAL_KEY && e->key.code == TIDAL_KEY_ENTER) ||
+                    (e->kind == TIDAL_MOUSE && e->mouse.kind == TIDAL_MOUSE_PRESS &&
+                     e->mouse.button == TIDAL_MOUSE_LEFT);
+        if (escape || (press && r.target == CANCEL)) q->modal = 0;
+        else if (press && r.target == APPLY) {
+            unsigned i = tidal_picker_selected(q->picker) - 1;
+            q->released[i] = !q->released[i];
+            q->modal = 0;
+        }
+        return TIDAL_REDRAW;
+    }
+    if (r.target != LIST) return TIDAL_IGNORE;
+    uint32_t result = tidal_picker_event(q->picker, e->words);
+    if (result == UINT32_MAX) return TIDAL_FAIL;
+    if (result == TIDAL_PICK_IGNORED) return TIDAL_IGNORE;
+    if (result == TIDAL_PICK_CANCELLED) {
+        if (!tidal_picker_query(q->picker, NULL, 0)) return TIDAL_QUIT;
+        tidal_picker_reset(q->picker);
+    } else if (result >= TIDAL_PICK_CHOSEN) q->modal = 1;
+    return TIDAL_REDRAW;
+}
+
+static int snapshot(Queue *q, uint32_t w, uint32_t h) {
+    tidal_ctx *ctx = tidal_create(w, h);
+    if (!ctx) return 0;
+    uint32_t n = draw(q, ctx, (tidal_rect){0, 0, w, h}) ? tidal_snapshot(ctx, NULL, 0) : UINT32_MAX;
+    uint8_t *bytes = n == UINT32_MAX ? NULL : malloc(n);
+    int ok = bytes && tidal_snapshot(ctx, bytes, n) == n && fwrite(bytes, 1, n, stdout) == n;
+    free(bytes);
+    tidal_destroy(ctx);
+    return ok && fflush(stdout) == 0;
+}
+
+static uint32_t size_arg(const char *arg) {
+    char *end;
+    unsigned long n = strtoul(arg, &end, 10);
+    return *arg >= '0' && *arg <= '9' && !*end && n <= 8192 ? (uint32_t)n : 0;
+}
+
+int main(int argc, char **argv) {
+    if (argc != 1 && !((argc == 2 || argc == 4) && !strcmp(argv[1], "--snapshot"))) {
+        fputs("usage: queue [--snapshot [width height]]\n", stderr);
+        return 2;
+    }
+    char labels[512];
+    size_t used = 0;
+    for (unsigned i = 0; i < JOBS; ++i) {
+        size_t len = strlen(jobs[i].name) + 1;
+        if (len > sizeof labels - used) return 1;
+        memcpy(labels + used, jobs[i].name, len);
+        used += len;
+    }
+    Queue q = {0};
+    const char *no_color = getenv("NO_COLOR");
+    q.mono = no_color && *no_color;
+    q.picker = tidal_picker_create((const uint8_t *)labels, (uint32_t)used);
+    q.focus = tidal_focus_create(3);
+    const char *error = NULL;
+    if (!q.picker || !q.focus) error = "Cannot create controls";
+    else if (argc == 1) {
+        const tidal_program app = {.draw = draw, .update = update, .mouse = 1};
+        error = tidal_run(&app, &q);
+    } else if (!snapshot(&q, argc == 4 ? size_arg(argv[2]) : 72,
+                            argc == 4 ? size_arg(argv[3]) : 14)) error = "Cannot export queue";
+    tidal_picker_destroy(q.picker);
+    tidal_focus_destroy(q.focus);
+    if (error) fprintf(stderr, "%s\n", error);
+    return error ? 1 : 0;
+}

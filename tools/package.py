@@ -51,7 +51,7 @@ def collect():
         if not platform.startswith("win"):
             names.add(base / "lib/libtidal_static.a")
             names.add(base / "lib/libtidal_pixels_static.a")
-        for file in ("include/tidal.h", "include/tidal_pixels.h"):
+        for file in ("include/tidal.h", "include/tidal_app.h", "include/tidal_pixels.h"):
             header = base / file
             if header.read_bytes() != Path(file).read_bytes():
                 raise ValueError(f"Stale header in {base}")

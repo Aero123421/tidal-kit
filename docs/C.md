@@ -1,0 +1,104 @@
+# Write a terminal app in C11
+
+Try the [print queue](../examples/queue.c) with a C compiler and the matching native Tidal Kit SDK. The app uses one library, `libtidal`. The optional [tidal_app.h](../include/tidal_app.h) header handles the event loop, terminal cleanup and resizing. It adds no shared-library symbols. Keep it with [tidal.h](../include/tidal.h) and the library from the same release. Older ABI 1 builds can lack the focus, polling and image functions.
+
+## Run the queue
+
+From the repository root on Linux x86-64, link the static archive. Select `dist/linux-arm64` or `dist/macos-arm64` for those systems. To build the native SDK locally, run `zig build native native-static -Doptimize=ReleaseSafe` with Zig 0.14.1 and set `sdk=zig-out` instead.
+
+```sh
+sdk=dist/linux-x64
+cc -std=c11 -Wall -Wextra -I"$sdk/include" examples/queue.c "$sdk/lib/libtidal_static.a" -o queue
+./queue --snapshot 72 14
+./queue
+```
+
+Type `gallery` to filter, or select a job with the arrow keys or mouse. Press Enter to review it. **Cancel** has initial focus. Tab to **Release** and press Enter to move the job from held to ready. Repeat to put it back on hold. Esc backs out, clears a filter or exits. Ctrl+C exits from anywhere. Changes stay in memory and the example never sends work to a printer.
+
+At 64 columns the ticket sits beside the list. Try `./queue --snapshot 32 12` to see it underneath. Snapshots use the same draw callback as the interactive app, without terminal setup or escape sequences. They retain spaces and omit the final newline.
+
+For a shared library on Linux, replace the archive with `-L"$sdk/lib" -ltidal` and run `LD_LIBRARY_PATH="$sdk/lib" ./queue`. On macOS use `DYLD_LIBRARY_PATH`. The header accepts both C11 and C++11 callers. The example source uses C11 syntax.
+
+## Start with two callbacks
+
+Save this as `counter.c` and use the same compile command with `counter.c` and `-o counter`. Press Enter to count and Esc to quit.
+
+```c
+#include <tidal_app.h>
+#include <stdio.h>
+
+static int draw(void *model, tidal_ctx *ctx, tidal_rect screen) {
+    char line[64];
+    int n = snprintf(line, sizeof line, "Count %u    Enter +1    Esc quit", *(unsigned *)model);
+    tidal_clear(ctx, 0x0b0e18);
+    return n >= 0 && (size_t)n < sizeof line &&
+           tidal_label(ctx, &screen, line, (uint32_t)n, TIDAL_CENTER, NULL);
+}
+
+static enum tidal_action update(void *model, enum tidal_step step, const tidal_event *e) {
+    if (step != TIDAL_EVENT || e->kind != TIDAL_KEY) return TIDAL_IGNORE;
+    if (e->key.code == TIDAL_KEY_ESCAPE) return TIDAL_QUIT;
+    if (e->key.code != TIDAL_KEY_ENTER) return TIDAL_IGNORE;
+    ++*(unsigned *)model;
+    return TIDAL_REDRAW;
+}
+
+int main(void) {
+    unsigned count = 0;
+    const tidal_program app = {.draw = draw, .update = update};
+    const char *error = tidal_run(&app, &count);
+    if (error) fprintf(stderr, "%s\n", error);
+    return error != NULL;
+}
+```
+
+`tidal_run` calls both functions serially on the calling thread. Your model and any widget handles belong to you. The runner owns the terminal session and drawing surface.
+
+- **Draw** receives a borrowed surface and its current rectangle in cells. Paint the whole frame and return nonzero on success. Clear first to erase old text. The renderer sends only changed cells. Leave resizing, presenting and destroying this surface to the runner.
+- **Update** returns `TIDAL_IGNORE`, `TIDAL_REDRAW`, `TIDAL_QUIT` or `TIDAL_FAIL`. Several updates can arrive before a draw. The queue checks that the visible dialog matches its state before acting on another key.
+- **Cleanup** runs on Ctrl+C, EOF, a quit action or a reported error. Return normally from callbacks. Avoid `exit`, `longjmp` and C++ exceptions across the runner. Print diagnostics after `tidal_run` returns. Its result is NULL on success or a static message on failure. There are no installed process signal handlers.
+
+## Route input to controls
+
+On `TIDAL_EVENT`, inspect `e->kind` before reading the corresponding field. Every typed field uses host byte order. The event pointer is valid for the callback. Copy `*e` by value if needed later.
+
+| Kind | Fields |
+| --- | --- |
+| `TIDAL_KEY` | `e->key.code`, Unicode scalar `e->key.cp` for `TIDAL_KEY_CHAR`, and `e->mods` |
+| `TIDAL_MOUSE` | `e->mouse.kind`, `button`, absolute zero-based `x` and `y`, and `e->mods` |
+| `TIDAL_FOCUS` | `e->focused` is 1 on focus-in and 0 on blur |
+| `TIDAL_PASTE_BEGIN`, `TIDAL_PASTE_END` | Delimit a single transaction |
+| `TIDAL_PASTE_BYTE` | `e->byte` is one raw byte, possibly zero or part of a UTF-8 character |
+
+Paste bytes are untrusted. Never interpret them as shortcuts or pass them straight to the terminal. Forward the whole transaction to one editor. The original `e->words` remain six **little-endian** words for `tidal_focus_event`, `tidal_picker_event` and `tidal_textarea_event`. When using the lower-level parser directly, call `tidal_decode_event(words)` only after `tidal_parser_step` reports a valid event.
+
+For multiple controls, follow the queue's layout and routing pattern.
+
+1. Compute rectangles with `tidal_layout_split`. Use the same cells to paint and register each control. Call `tidal_focus_sync` with stable, nonzero IDs in Tab order each draw. Use `tidal_focus_current` to style the focused control. Last painted wins for overlapping hits. Disabled controls block clicks behind them.
+2. Pass each event through `tidal_focus_event`. Forward the original words to the returned `target` when nonzero, even when `consumed` prevents fallback shortcuts. Plain Tab and Shift+Tab traverse focus. The result's clamped local `x,y` and `inside` are useful for custom drags. Built-in widgets expect the original absolute coordinates.
+3. Mark dialog controls with `TIDAL_FOCUS_MODAL` and pass 1 for the modal argument while open. Closing restores the previous eligible control. A focus change drops any remaining paste bytes. If a retained child already received paste-begin, send it focus-out and paste-end directly to abandon the edit. The queue prevents opening a dialog mid-paste.
+4. Destroy the handles once after the run. The picker copies packed NUL-terminated labels. Its selected value is the original job index plus one, or zero for no match. Filtering never changes which job a ticket represents.
+
+## Schedule work without a busy loop
+
+The zero-initialized program blocks for input. The following options are independent. For steps other than `TIDAL_EVENT`, the update callback receives a NULL event pointer.
+
+| Option | Behavior |
+| --- | --- |
+| `.mouse = 1` | Enable mouse reporting. Incompatible with inline rows. |
+| `.tick_ms = 250` | Receive `TIDAL_TICK` before the first draw and periodically while focused. |
+| `.waker = signal` | Publish work to your synchronized queue, then call `tidal_waker_notify(signal)` from a worker. Drain on `TIDAL_WAKE`. Notifications can coalesce. Create the waker before running and destroy it after the runner and workers stop. |
+| `.poll_ms = 50` | Receive `TIDAL_IDLE` after a wait times out. Useful for servicing another loop. Zero selects blocking mode. |
+| `.inline_rows = 4` or `.flags = TIDAL_CONTROLLING_TTY` | On Linux and macOS, draw below a prompt or keep stdin/stdout available to a pipeline. |
+| `.images = TIDAL_IMAGES_AUTO` | Prepare embedded images before each draw. Reissue `tidal_draw_rgb` on every frame. The default uses cells. |
+
+If another loop owns the thread, use `tidal_app_open_ex`, `tidal_app_poll`, `tidal_app_present` and `tidal_app_close` directly. The raw poll API permits a zero timeout for a nonblocking check.
+
+## Test from a checkout
+
+```sh
+python3 tests/c_app.py --prefix "$sdk"
+python3 tests/c_app.py --prefix "$sdk" --static
+```
+
+The [C client tests](../tests/c_app.py) compile against the selected SDK and exercise snapshots, mouse and keyboard input, resizing, Unicode paste, callback failures and terminal restoration in a pseudo-terminal on Linux or macOS.

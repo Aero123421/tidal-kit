@@ -33,6 +33,7 @@ pub fn build(b: *std.Build) void {
     if (macos) lib.linkLibC();
     if (windows) lib.linkSystemLibrary("kernel32");
     lib.installHeader(b.path("include/tidal.h"), "tidal.h");
+    lib.installHeader(b.path("include/tidal_app.h"), "tidal_app.h");
     const native = b.addInstallArtifact(lib, .{});
     b.getInstallStep().dependOn(&native.step);
     b.step("native", "Build shared library and C header").dependOn(&native.step);
@@ -51,6 +52,7 @@ pub fn build(b: *std.Build) void {
         if (macos) archive.linkLibC();
         if (windows) archive.linkSystemLibrary("kernel32");
         archive.installHeader(b.path("include/" ++ library[0] ++ ".h"), library[0] ++ ".h");
+        if (comptime std.mem.eql(u8, library[0], "tidal")) archive.installHeader(b.path("include/tidal_app.h"), "tidal_app.h");
         static.dependOn(&b.addInstallArtifact(archive, .{}).step);
     }
     const wasm = b.addExecutable(.{ .name = "tidal", .root_source_file = b.path("src/ffi.zig"), .target = b.resolveTargetQuery(.{ .cpu_arch = .wasm32, .os_tag = .freestanding }), .optimize = .ReleaseSafe, .strip = true });
