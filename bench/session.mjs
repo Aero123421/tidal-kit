@@ -1,7 +1,9 @@
 // node bench/session.mjs --seconds 120 > reports/session-2.0.0.json
+// node bench/session.mjs --seconds 15 --timings > frames.ms
 // Keep long runs bounded. No saved frames, image buffers, timing arrays or
 // log files grow with duration. Avoid catching up in bursts after a slow frame.
 import assert from "node:assert/strict";
+import { once } from "node:events";
 import { readFileSync } from "node:fs";
 import { createHistogram, performance } from "node:perf_hooks";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -10,8 +12,10 @@ import { ImageDeck } from "../bindings/js/attachments.js";
 import { SessionView, Transcript } from "../bindings/js/session.js";
 
 const args = process.argv.slice(2);
+const timings = args.at(-1) === "--timings";
+if (timings) args.pop();
 if (args.length && (args.length !== 2 || args[0] !== "--seconds" || !/^[1-9]\d{0,7}$/.test(args[1])))
-  throw new Error("Usage: node bench/session.mjs [--seconds N] (1..31536000)");
+  throw new Error("Usage: node bench/session.mjs [--seconds N] [--timings] (1..31536000)");
 const seconds = Number(args[1] ?? 120);
 if (seconds > 31536000) throw new RangeError("--seconds must be 1..31536000");
 
@@ -151,6 +155,8 @@ try {
       assert.equal(packet.bytes, 0, "unchanged image placement unexpectedly sent data");
     }
     const elapsed = Math.max(1, Math.round((performance.now() - before) * 1e6));
+    if (timings && !process.stdout.write((elapsed / 1e6).toFixed(6) + "\n"))
+      await once(process.stdout, "drain");
     hist.all.record(elapsed);
     if (!phase) hist.png.record(elapsed);
     else if (!zoom) hist.text.record(elapsed);
@@ -203,7 +209,7 @@ try {
     traffic,
     memory: { start: startMemory, peakRssKiB: process.resourceUsage().maxRSS, samples },
   };
-  console.log(JSON.stringify(report, null, 2));
+  if (!timings) console.log(JSON.stringify(report, null, 2));
 } finally {
   await deck.destroy();
   ui.destroy();

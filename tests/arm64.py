@@ -1,5 +1,6 @@
 """Run Linux AArch64 tests under QEMU user-mode on a Linux host."""
 import argparse
+import json
 import os
 from pathlib import Path
 import shlex
@@ -65,7 +66,12 @@ def packaged_tests(runner, work, apps):
     summary("stream", b"\x1b[0mERROR error\r\n" + b"a" * 512 + b"error\n\xff",
             b"lines=3 errors=1 clipped=1 repaired=1\n")
     summary("sheet", b"id,code\n1,a\n", b"rows=1 columns=2 header=1\n", "-")
-    print("PASS packaged logs, stream and sheet summaries", flush=True)
+    sample = subprocess.run([*runner, apps / "timings", "--summary"], cwd=work,
+                            capture_output=True, check=True, timeout=10)
+    recorded = json.loads(sample.stdout)
+    if sample.stderr or (recorded["count"], recorded["peak"], recorded["over"]) != (434, 1, 7):
+        raise AssertionError(("timings", sample.stdout, sample.stderr))
+    print("PASS packaged logs, stream, sheet and timings summaries", flush=True)
 
 
 def terminal_tests(runner, work, choose):

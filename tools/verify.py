@@ -2,6 +2,7 @@
 import argparse
 import ctypes
 import hashlib
+import json
 import os
 from pathlib import Path
 import platform
@@ -10,7 +11,7 @@ import sys
 from tempfile import TemporaryDirectory
 
 BASE = Path(__file__).resolve().parents[1]
-APPS = ("demo", "studio", "hybrid", "inspect", "scroll-form", "gallery", "editor", "logs", "sheet", "projects", "commands",
+APPS = ("demo", "studio", "hybrid", "inspect", "scroll-form", "gallery", "editor", "logs", "sheet", "timings", "projects", "commands",
         "jobs", "worker", "stream", "choose", "changes", "compose", "tidal-review")
 POSIX_TARGETS = ("linux-x64", "linux-arm64", "macos-arm64")
 STATIC_TARGETS = (*POSIX_TARGETS, "windows-x64")
@@ -173,6 +174,14 @@ def smoke(build=None, expect=None):
         if selected != '"海"\n'.encode():
             raise ValueError(f"Unexpected range from sheet: {selected!r}")
         print(f"PASS {name} sheet --sort --range")
+        binary = dist / "bin" / ("timings.exe" if sys.platform == "win32" else "timings")
+        result = subprocess.run([str(binary), "--range", "2:4", "--budget", "6", "-"],
+                                input=b"5\n-\n6\n10\n", capture_output=True, cwd=tmp, timeout=10, check=True)
+        if result.stderr or json.loads(result.stdout) != {
+                "first": 2, "last": 4, "count": 2, "missing": 1, "min_ms": 6, "mean_ms": 8, "p95_ms": 10,
+                "max_ms": 10, "peak": 4, "over": 1, "budget_ms": 6}:
+            raise ValueError(f"Unexpected timing summary: {result!r}")
+        print(f"PASS {name} timings --range --budget")
         binary = dist / "bin" / ("stream.exe" if sys.platform == "win32" else "stream")
         summary = subprocess.check_output([str(binary), "--once"], input="海\r\nERROR\nend".encode(),
                                           stderr=subprocess.PIPE, cwd=tmp, timeout=10)
