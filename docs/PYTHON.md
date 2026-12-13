@@ -163,7 +163,7 @@ else:
 - 定期更新は既定で無効です。`App(tick_ms=250)` と `app.run(draw, on_event, on_tick=update)` を組み合わせるとフォーカス中に定期的に `update()` を呼びます。初回は最初の描画前に呼びます。フォーカスを失うと停止し、復帰すると再描画前にすぐ呼びます。戻り値はイベント処理と同じです。
 - 既定では Ctrl+C を押すと `on_event` を呼ばずに終了します。コピーや入力の消去、操作の取り消しに使うには、`App` と `TestScreen` の両方に `quit_on_ctrl_c=False` を指定します。`KeyEvent("char", "c", ctrl=True)` を処理し、Esc など別の終了キーも用意します。asyncio のワーカースレッドでも同じです。貼り付けに含まれる Ctrl+C は `PasteEvent` のデータとして届きます。プロセスのシグナルやタスクのキャンセルには影響しません。
 - EOF や別スレッドからの `app.stop()` で入力待ちを終了できます。既定ではシグナル処理をホストに任せます。入力待ちの間も最大 200 ミリ秒ごとに Python に制御が戻ります。
-- 空でない `NO_COLOR` または `TERM=dumb` でモノクロを選びます。次に `COLORTERM` の truecolor または 24bit、`TERM` の末尾の -256color の順に確認し、どちらもなければ RGB にします。`mode` で明示指定もできます。
+- `Mode.detect()` で既定の配色を確認できます。空でない `NO_COLOR` または `TERM=dumb` でモノクロを選びます。次に `COLORTERM` の truecolor または 24bit と、空でない `WT_SESSION` を確認して RGB を選びます。残りは `TERM` が -256color で終われば 256 色、それ以外は RGB です。`mode` で明示指定もできます。
 - 既定の `App()` は標準入力と標準出力の両方が端末である必要があります。`App(controlling_tty=True)` なら標準入出力をパイプに使えます。Linux と macOS ではフォアグラウンドの `/dev/tty`、Windows ではプロセスが接続しているコンソールの `CONIN$` と `CONOUT$` を開きます。制御端末やコンソールがない場合は、新規に作成せず `OSError` を送出します。
 - `inline_rows=1..8192` は Linux と macOS のみ対応し、プロンプトの下に行を確保します。マウス入力とは併用できません。Windows では既定の `inline_rows=0` で全画面表示を使用してください。
 

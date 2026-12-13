@@ -54,6 +54,10 @@ const (
 	Mono
 )
 
+// TerminalMode reads the color hints used by Run and Pick. It does not
+// acquire a terminal. New offscreen surfaces start in RGB until SetMode.
+func TerminalMode() Mode { return Mode(C.tidal_terminal_mode()) }
+
 type Style struct {
 	FG, BG Color
 	Attrs  Attrs

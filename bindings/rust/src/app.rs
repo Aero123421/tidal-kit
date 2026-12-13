@@ -1,6 +1,6 @@
 //! Event-driven terminal applications.
 use super::{ffi, Error, Event, Mode, MousePixels, Result, SessionOptions, SessionStep, Tidal};
-use std::{env, ffi::c_void, ptr::NonNull, sync::Arc, time::Duration};
+use std::{ffi::c_void, ptr::NonNull, sync::Arc, time::Duration};
 
 /// What the runtime should do after an event, tick or wake.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -312,11 +312,16 @@ fn drive(
     session.close()
 }
 
-pub(super) fn default_mode() -> Mode {
-    if env::var_os("NO_COLOR").is_some_and(|s| !s.is_empty()) {
-        Mode::Mono
-    } else {
-        Mode::Rgb
+impl Mode {
+    /// Read the environment color hints used by sessions and pickers.
+    /// Does not acquire a terminal or update existing surfaces.
+    pub fn detect() -> Self {
+        // SAFETY: reads only the process environment, no borrowed output.
+        match unsafe { ffi::tidal_terminal_mode() } {
+            1 => Self::Indexed,
+            2 => Self::Mono,
+            _ => Self::Rgb,
+        }
     }
 }
 
@@ -375,7 +380,7 @@ fn choose(
         ffi::tidal_pick_with_waker(
             data.as_ptr(),
             data.len() as u32,
-            default_mode() as u32,
+            Mode::detect() as u32,
             term.flags(standalone),
             term.inline_rows.into(),
             cancel.map_or(std::ptr::null_mut(), Waker::as_ptr),
@@ -441,7 +446,7 @@ fn choose_many(
                 ffi::tidal_pick_many(
                     data.as_ptr(),
                     data.len() as u32,
-                    default_mode() as u32,
+                    Mode::detect() as u32,
                     term.flags(standalone),
                     term.inline_rows.into(),
                     cancel.map_or(std::ptr::null_mut(), Waker::as_ptr),

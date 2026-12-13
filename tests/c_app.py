@@ -459,12 +459,31 @@ class Queue(TerminalTest):
         self.assertNotIn(b"48;", self.output)
 
     def test_empty_no_color_retains_rgb(self):
-        self.launch("counter", no_color="")
+        self.launch("counter", no_color="", COLORTERM="truecolor")
         self.expect("Count 0")
         self.assertIn(b"38;2;", self.output)
         self.assertIn(b"48;2;", self.output)
         self.command(b"\033", "\033[?1049l")
         self.assertEqual(self.proc.wait(timeout=TIMEOUT), 0)
+
+    def test_indexed_terminal(self):
+        self.launch("counter", no_color="", TERM="xterm-256color", COLORTERM="", WT_SESSION="")
+        self.expect("Count 0")
+        self.command(b"\033", "\033[?1049l")
+        self.assertEqual(self.proc.wait(timeout=TIMEOUT), 0)
+        self.assertEqual(termios.tcgetattr(self.slave), self.before)
+        for code in (b"38;", b"48;"):
+            self.assertIn(code + b"5;", self.output)
+            self.assertNotIn(code + b"2;", self.output)
+
+    def test_dumb_ignores_truecolor_hint(self):
+        self.launch("counter", no_color="", TERM="DUMB", COLORTERM="truecolor")
+        self.expect("Count 0")
+        self.command(b"\033", "\033[?1049l")
+        self.assertEqual(self.proc.wait(timeout=TIMEOUT), 0)
+        self.assertEqual(termios.tcgetattr(self.slave), self.before)
+        self.assertNotIn(b"38;", self.output)
+        self.assertNotIn(b"48;", self.output)
 
     def test_callback_can_override_no_color(self):
         self.launch("override")

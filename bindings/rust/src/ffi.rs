@@ -511,6 +511,7 @@ extern "C" {
         capacity: u32,
     ) -> u32;
     pub fn tidal_app_open_ex(mouse: u32, tick_ms: u32, flags: u32, rows: u32) -> *mut c_void;
+    pub fn tidal_terminal_mode() -> u32;
     pub fn tidal_app_poll(
         app: *mut c_void,
         redraw: u32,

@@ -11,7 +11,6 @@ import (
 	"context"
 	"errors"
 	"math"
-	"os"
 	"runtime"
 	"strings"
 	"sync/atomic"
@@ -302,10 +301,8 @@ func RunContext(ctx context.Context, app App, options Options) (err error) {
 		return err
 	}
 	defer ui.Close()
-	if os.Getenv("NO_COLOR") != "" {
-		if err := ui.SetMode(Mono); err != nil {
-			return err
-		}
+	if err := ui.SetMode(TerminalMode()); err != nil {
+		return err
 	}
 	var mouse C.uint32_t
 	if options.Mouse {
@@ -494,10 +491,7 @@ func pickContext(ctx context.Context, labels []string, term TerminalOptions, man
 	if err != nil {
 		return nil, err
 	}
-	mode := RGB
-	if os.Getenv("NO_COLOR") != "" {
-		mode = Mono
-	}
+	mode := TerminalMode()
 	var cancel *C.tidal_waker
 	if done := ctx.Done(); done != nil {
 		if err := ctx.Err(); err != nil {

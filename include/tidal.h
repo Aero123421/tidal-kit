@@ -845,6 +845,11 @@ uint32_t tidal_field_draw(tidal_field *field, tidal_ctx *ctx, const tidal_rect *
 typedef struct tidal_app tidal_app;
 typedef struct tidal_waker tidal_waker;
 enum tidal_step { TIDAL_DONE = 0, TIDAL_EVENT, TIDAL_TICK, TIDAL_DRAW, TIDAL_WAKE, TIDAL_IDLE };
+/* Suggested mode for tidal_set_mode, using environment hints only. A
+ * nonempty NO_COLOR or TERM=dumb chooses mono. Truecolor hints and Windows
+ * Terminal choose RGB. Otherwise TERM ending in -256color selects indexed.
+ * Does not open the terminal, probe it or affect existing contexts. */
+uint32_t tidal_terminal_mode(void);
 tidal_app *tidal_app_open(uint32_t mouse, uint32_t tick_ms);
 /* TIDAL_CONTROLLING_TTY opens /dev/tty in foreground Linux/macOS jobs or
  * CONIN$ and CONOUT$ on an attached Windows console, leaving stdin/stdout

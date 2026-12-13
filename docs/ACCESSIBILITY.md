@@ -2,7 +2,18 @@
 
 Try your app with the mouse disconnected and `NO_COLOR=1`. Can you find the current field, see a selection, recover from a rejected edit and close a dialog? A plain text snapshot preserves labels but loses most of these cues.
 
-The default interactive loops in Zig, C, Rust, Go, Python and Node honor a nonempty `NO_COLOR`. An explicit mode in Zig, C, Python or Node takes priority. Monochrome still emits terminal controls for positioning and emphasis. Offer a plain text path for pipes and for readers who prefer linear output. Include focus, selection, errors and disabled states in words where they matter.
+The interactive loops in Zig, C, Rust, Go, Python and Node apply the first matching color hint below. An explicit application mode takes priority.
+
+| Environment | Output |
+| --- | --- |
+| Nonempty `NO_COLOR` or `TERM=dumb` | Monochrome |
+| `COLORTERM=truecolor`, `COLORTERM=24bit` or nonempty `WT_SESSION` | RGB |
+| `TERM` ends in `-256color` | 256 colors |
+| Other terminals | RGB |
+
+This check uses the process environment without probing the terminal. To choose a palette before opening a native session, read `ui.app.Capabilities.detect().mode` in Zig, `tidal_terminal_mode()` in C, `Mode::detect()` in Rust, `tidal.TerminalMode()` in Go or `Mode.detect()` in Python. An offscreen surface starts in RGB unless you override it.
+
+Monochrome still emits terminal controls for positioning and emphasis. Offer a plain text path for pipes and for readers who prefer linear output. Include focus, selection, errors and disabled states in words where they matter.
 
 ## Follow focus without a mouse
 

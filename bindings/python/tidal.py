@@ -48,6 +48,17 @@ class Mode(IntEnum):
     INDEXED = 1
     MONO = 2
 
+    @classmethod
+    def detect(cls) -> "Mode":
+        """Read the App color hints without opening or probing a terminal."""
+        term = os.environ.get("TERM", "")
+        term = term.lower() if len(term) <= 128 and term.isascii() else ""
+        if os.environ.get("NO_COLOR") or term == "dumb":
+            return cls.MONO
+        if os.environ.get("WT_SESSION") or os.environ.get("COLORTERM", "").lower() in ("truecolor", "24bit"):
+            return cls.RGB
+        return cls.INDEXED if term.endswith("-256color") else cls.RGB
+
 
 _Library = Optional[Union[str, os.PathLike[str]]]
 _Mode = Union[Mode, int, str]
@@ -1869,15 +1880,6 @@ def _app_api(lib):
     return lib
 
 
-def _terminal_mode():
-    term = os.environ.get("TERM", "").lower()
-    if os.environ.get("NO_COLOR") or term == "dumb":
-        return Mode.MONO
-    if os.environ.get("COLORTERM", "").lower() in ("truecolor", "24bit"):
-        return Mode.RGB
-    return Mode.INDEXED if term.endswith("-256color") else Mode.RGB
-
-
 _MOUSE_PIXELS = {"off": 0, "auto": 0x200, "zero_based": 0x400, "one_based": 0x800}
 
 
@@ -1983,7 +1985,7 @@ class App:
         if self._owner is not None:
             raise RuntimeError("App sessions cannot be reused")
         self._owner = threading.current_thread()
-        mode = _terminal_mode() if self._mode is None else self._mode
+        mode = Mode.detect() if self._mode is None else self._mode
         self._ui = Tidal(1, 1, mode=mode, library=self._library)
         try:
             if self._signals is not None:

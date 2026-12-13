@@ -84,8 +84,7 @@ typedef struct tidal_program {
     tidal_waker *waker; /* borrowed for the duration of tidal_run */
 } tidal_program;
 
-/* Default for the first draw only. An application may explicitly choose
- * a different mode with tidal_set_mode in its draw callback. */
+/* Check just NO_COLOR. For all environment hints use tidal_terminal_mode. */
 static inline int tidal_no_color(void) {
 #if defined(_MSC_VER)
     size_t size = 0;
@@ -121,8 +120,8 @@ static inline const char *tidal_run(const tidal_program *p, void *model) {
             tidal_rect screen = {0, 0, tidal_read_word(words), tidal_read_word(words + 1)};
             if (!ctx) {
                 ctx = tidal_create(screen.w, screen.h);
-                if (ctx && tidal_no_color() && !tidal_set_mode(ctx, 2)) {
-                    error = "Cannot set monochrome mode";
+                if (ctx && !tidal_set_mode(ctx, tidal_terminal_mode())) {
+                    error = "Cannot set terminal color mode";
                     break;
                 }
             } else if (!tidal_resize(ctx, screen.w, screen.h)) {

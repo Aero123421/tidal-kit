@@ -156,8 +156,8 @@ export async function runSession(ui, wasm, {
   }
   if (typeof reducedMotion !== "boolean") throw new TypeError("Expected boolean reducedMotion");
   const probe = probeMode(wasm, stdout, env, measureCells, mousePixels);
-  const autoColor = env.NO_COLOR ? "mono"
-    : /^(truecolor|24bit)$/i.test(env.COLORTERM ?? "") ? "rgb"
+  const autoColor = env.NO_COLOR || /^dumb$/i.test(env.TERM ?? "") ? "mono"
+    : env.WT_SESSION || /^(truecolor|24bit)$/i.test(env.COLORTERM ?? "") ? "rgb"
     : /-256color$/i.test(env.TERM ?? "") ? "indexed" : "rgb";
   if (!["auto", "cells", "kitty"].includes(images)) throw new RangeError("Unknown images protocol");
   if (images === "kitty" && overlay) throw new Error("Kitty images require exclusive overlay ownership");

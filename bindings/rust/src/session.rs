@@ -1,8 +1,7 @@
 //! Let an existing event loop own the terminal thread.
 use crate::{
-    app::{default_mode, duration_ms},
-    ffi, Error, Event, ImageProtocol, MouseOptions, MousePixelMode, MousePixels, Options, Result,
-    Tidal, Waker,
+    app::duration_ms, ffi, Error, Event, ImageProtocol, Mode, MouseOptions, MousePixelMode,
+    MousePixels, Options, Result, Tidal, Waker,
 };
 use std::{ffi::c_void, ptr::NonNull, time::Duration};
 
@@ -34,7 +33,7 @@ impl SessionOptions {
         }
         let interval = self.options.tick_ms()?;
         let mut ui = Tidal::new(1, 1)?;
-        ui.set_mode(default_mode())?;
+        ui.set_mode(Mode::detect())?;
         // SAFETY: scalar settings only. No fallible work between acquiring
         // the unique native handle and returning its owner.
         let handle = NonNull::new(unsafe {

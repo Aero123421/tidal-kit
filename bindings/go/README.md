@@ -190,6 +190,8 @@ terminal cleanup can also fail. An in-progress frame write must finish on
 its own. The package installs no process signal handlers. `Pick` and
 `PickWithOptions` use a background context.
 
+`Run` and `Pick` use `tidal.TerminalMode()`. A nonempty `NO_COLOR` or `TERM=dumb` selects monochrome. Truecolor hints and Windows Terminal take priority over a `-256color` suffix. Offscreen surfaces start in RGB. Use `s.SetMode(tidal.TerminalMode())` to preview the terminal palette.
+
 ## Handle Ctrl+C in your app
 
 By default Ctrl+C quits before `Event` runs. To use it for a shortcut,

@@ -348,6 +348,7 @@ NATIVE_API(tidal_field_state, U, const tidal_field *, U [4]);
 NATIVE_API(tidal_field_event, U, tidal_field *, const U [6]);
 NATIVE_API(tidal_field_draw, U, tidal_field *, Grid, Area, Bytes, U, U, Colors);
 NATIVE_API(tidal_app_open, tidal_app *, U, U);
+NATIVE_API(tidal_terminal_mode, U, void);
 NATIVE_API(tidal_app_open_ex, tidal_app *, U, U, U, U);
 NATIVE_API(tidal_app_open_into, U, U, U, U, U, tidal_app **, tidal_waker **);
 NATIVE_API(tidal_app_next, U, tidal_app *, U, U [6]);

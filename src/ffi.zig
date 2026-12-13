@@ -731,6 +731,7 @@ comptime {
         @export(&pickWithWaker, .{ .name = "tidal_pick_with_waker" });
         @export(&pickMany, .{ .name = "tidal_pick_many" });
         @export(&openApp, .{ .name = "tidal_app_open" });
+        @export(&terminalMode, .{ .name = "tidal_terminal_mode" });
         @export(&openAppOptions, .{ .name = "tidal_app_open_ex" });
         @export(&openAppInto, .{ .name = "tidal_app_open_into" });
         @export(&nextStep, .{ .name = "tidal_app_next" });
@@ -747,6 +748,10 @@ comptime {
         @export(&presentApp, .{ .name = "tidal_app_present" });
         @export(&closeApp, .{ .name = "tidal_app_close" });
     }
+}
+
+fn terminalMode() callconv(.c) u32 {
+    return @intFromEnum(@import("app.zig").Capabilities.detect().mode);
 }
 
 fn openApp(mouse: u32, tick_ms: u32) callconv(.c) ?*Session {

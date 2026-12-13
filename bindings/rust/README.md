@@ -68,6 +68,8 @@ Try the [file size monitor](examples/session.rs) in the full SDK with `cargo run
 - On `Draw`, take `let mut frame = session.frame()?`, paint through `frame.ui()` and call `frame.present()?`. The surface already matches the terminal and supports images and motion. Do not resize or replace it. Dropping a frame early closes the session. Skipping the draw or forgetting the guard closes it on the next poll or wait with `Error::InvalidDraw`.
 - `Done` means the terminal is restored. On application exit use `session.close()?` to check cleanup errors. Dropping a live session also attempts cleanup on early return and panic unwind. By default the host keeps its own signal handlers.
 
+Sessions and pickers use `Mode::detect()`. A nonempty `NO_COLOR` or `TERM=dumb` selects monochrome. Truecolor hints and Windows Terminal take priority over a `-256color` suffix. Offscreen surfaces start in RGB. Use `ui.set_mode(Mode::detect())?` to preview the terminal palette.
+
 ## Handle Ctrl+C in your app
 
 Ctrl+C normally closes the session before `App::event`. To handle it as a key, add `fn quit_on_ctrl_c(&self) -> bool { false }` to your `impl App`. In `event`, match `Event::Key { key: Key::Character('c'), mods }` with `mods.ctrl && !mods.alt && !mods.shift`. Provide another exit key such as Esc that returns `Action::Quit`.

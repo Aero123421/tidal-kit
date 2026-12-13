@@ -1092,12 +1092,16 @@ assert asyncio.run(asyncio.to_thread(session, quit_on_ctrl_c=False)) == [
                        dict(images="kitty", inline_rows=1), dict(images="kitty", controlling_tty=True)):
             with self.assertRaises((TypeError, ValueError)):
                 App(**kwargs)
-        with patch.dict("os.environ", TERM="xterm-256color", NO_COLOR="", COLORTERM=""):
-            self.assertEqual(tidal._terminal_mode(), Mode.INDEXED)
-            with patch.dict("os.environ", COLORTERM="truecolor"):
-                self.assertEqual(tidal._terminal_mode(), Mode.RGB)
+        with patch.dict("os.environ", TERM="xterm-256Color", NO_COLOR="", COLORTERM="", WT_SESSION=""):
+            self.assertEqual(Mode.detect(), Mode.INDEXED)
+            with patch.dict("os.environ", WT_SESSION="1"):
+                self.assertEqual(Mode.detect(), Mode.RGB)
+            with patch.dict("os.environ", COLORTERM="TrueColor"):
+                self.assertEqual(Mode.detect(), Mode.RGB)
+                with patch.dict("os.environ", TERM="DUMB"):
+                    self.assertEqual(Mode.detect(), Mode.MONO)
                 with patch.dict("os.environ", NO_COLOR="1"):
-                    self.assertEqual(tidal._terminal_mode(), Mode.MONO)
+                    self.assertEqual(Mode.detect(), Mode.MONO)
         with self.assertRaises(RuntimeError):
             App().run(lambda ui: None, lambda e: None)
         with self.assertRaises(TypeError):

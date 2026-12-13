@@ -96,12 +96,11 @@ pub const Capabilities = struct {
     const env = environment.get;
 
     fn chooseMode(no_color: bool, colorterm: []const u8, term: []const u8, wt: bool) render.Mode {
-        if (no_color) return .mono;
+        if (no_color or std.ascii.eqlIgnoreCase(term, "dumb")) return .mono;
         if (std.ascii.eqlIgnoreCase(colorterm, "truecolor") or
             std.ascii.eqlIgnoreCase(colorterm, "24bit") or
-            std.mem.endsWith(u8, term, "-direct") or wt) return .rgb;
-        if (std.ascii.eqlIgnoreCase(term, "dumb")) return .mono;
-        return if (std.mem.endsWith(u8, term, "-256color")) .indexed else .rgb;
+            std.ascii.endsWithIgnoreCase(term, "-direct") or wt) return .rgb;
+        return if (std.ascii.endsWithIgnoreCase(term, "-256color")) .indexed else .rgb;
     }
 
     fn truthy(s: []const u8) bool {
@@ -224,6 +223,9 @@ test "explicit color preferences take priority over terminal hints" {
     try std.testing.expect(Capabilities.chooseMode(false, "TRuECOLOR", "xterm-256color", false) == .rgb);
     try std.testing.expect(Capabilities.chooseMode(false, "", "xterm-256color", false) == .indexed);
     try std.testing.expect(Capabilities.chooseMode(false, "", "dumb", false) == .mono);
+    try std.testing.expect(Capabilities.chooseMode(false, "truecolor", "DUMB", true) == .mono);
+    try std.testing.expect(Capabilities.chooseMode(false, "24BIT", "tmux-256color", false) == .rgb);
+    try std.testing.expect(Capabilities.chooseMode(false, "", "Screen-256Color", false) == .indexed);
     try std.testing.expect(Capabilities.chooseMode(false, "", "xterm-256color", true) == .rgb);
     try std.testing.expect(Capabilities.truthy("ON") and !Capabilities.truthy("false") and !Capabilities.truthy("0"));
 }

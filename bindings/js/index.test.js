@@ -176,6 +176,33 @@ function terminal() {
   return host;
 }
 
+test("the session resolves color hints with the same precedence as native applications", async t => {
+  const wasm = await core();
+  for (const [env, mode, expected] of [
+    [{ TERM: "Screen-256Color" }, undefined, "indexed"],
+    [{ TERM: "xterm-256color", WT_SESSION: "yes" }, undefined, "rgb"],
+    [{ TERM: "xterm-256color", COLORTERM: "24BIT" }, undefined, "rgb"],
+    [{ TERM: "DUMB", COLORTERM: "truecolor" }, undefined, "mono"],
+    [{ NO_COLOR: "1", WT_SESSION: "yes" }, undefined, "mono"],
+    [{ NO_COLOR: "1" }, "rgb", "rgb"],
+  ]) {
+    const host = terminal(), ui = await screen(t);
+    host.env = env;
+    const session = runSession(ui, wasm, {
+      mode, draw(grid) { grid.text(0, 0, "paint"); },
+    }, host);
+    await tick();
+    host.stdin.emit("data", Buffer.of(3));
+    await session;
+    const output = Buffer.concat(host.stdout.output.map(s => Buffer.from(s))).toString();
+    assert.match(output, /paint/);
+    for (const code of ["38;", "48;"]) {
+      assert.equal(output.includes(code + "2;"), expected === "rgb", JSON.stringify(env));
+      assert.equal(output.includes(code + "5;"), expected === "indexed", JSON.stringify(env));
+    }
+  }
+});
+
 test("event-driven session coalesces redraws, respects backpressure and restores modes", async t => {
   const host = terminal();
   const { stdin, stdout } = host;
