@@ -377,10 +377,20 @@ export async function runSession(ui, wasm, {
     deliver(event);
   }, maxPasteBytes, probe, notify, () => painted !== layout);
 
-  let lastChunk = 0;
+  let lastChunk = 0, expiry;
+  function expireInput() {
+    if (done) return;
+    try { parser.timeout(); } catch (err) { fail(err); }
+  }
+  function pollBeforeExpiry() {
+    // A synchronous draw can keep libuv from reading an already queued
+    // continuation until after the idle timer. Give stdin one poll turn.
+    if (!done) expiry = setImmediate(expireInput);
+  }
   function input(chunk) {
     if (done) return;
     clearTimeout(idle);
+    clearImmediate(expiry);
     try {
       const now = performance.now();
       if (interruptPaste && quitOnCtrlC && parser.pasting &&
@@ -390,12 +400,11 @@ export async function runSession(ui, wasm, {
       }
       lastChunk = now;
       parser.feed(chunk);
-      // Give split UTF-8 scalars more time than a standalone Escape.
+      if (done || parser.pasting) return;
+      // A lone Escape is a complete key. Resolve it on time so a later
+      // key queued during a slow draw isn't interpreted as an Alt chord.
       const last = chunk.at(-1);
-      const delay = last >= 0x80 ? 500 : 35;
-      if (!done) idle = setTimeout(() => {
-        try { parser.timeout(); } catch (err) { fail(err); }
-      }, delay);
+      idle = setTimeout(last === 0x1b ? expireInput : pollBeforeExpiry, last >= 0x80 ? 500 : 35);
     } catch (err) { fail(err); }
   }
 
@@ -427,6 +436,7 @@ export async function runSession(ui, wasm, {
     output?.finish();
     clearTimeout(timer);
     clearTimeout(idle);
+    clearImmediate(expiry);
     clearTimeout(probeTimer);
     clearImmediate(next);
     clearTimeout(gate);

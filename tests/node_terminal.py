@@ -365,6 +365,69 @@ def failed_command():
     print("PASS rejected command, synchronous callback error and terminal reset")
 
 
+def input_after_slow_draw():
+    """Readable continuations must win over an expired partial-sequence timer."""
+    from session_view import session
+
+    script = """
+        import assert from "node:assert/strict";
+        import { writeSync } from "node:fs";
+        import { runApp } from "./bindings/js/index.js";
+        const pause = new Int32Array(new SharedArrayBuffer(4));
+        const expected = ["up", "down", "海", "paste:abc", "escape", "k", "A"];
+        let busy = 0;
+        await runApp({
+          draw(ui) {
+            ui.text(0, 0, "ready");
+            if (!busy) return;
+            writeSync(1, "<drawing>");
+            Atomics.wait(pause, 0, 0, busy);
+            busy = 0;
+          },
+          onEvent(e, { stop }) {
+            if (e.text === "x" || e.text === "u") {
+              busy = e.text === "u" ? 650 : 180;
+              return;
+            }
+            if (e.text === "i") {
+              setTimeout(() => setImmediate(() => writeSync(1, "<idle>")), 120);
+              return;
+            }
+            const key = e.type === "paste" ? "paste:" + e.text : e.text || e.code;
+            assert.equal(e.alt ?? false, false);
+            assert.equal(key, expected.shift());
+            writeSync(1, "<ok>");
+            if (!expected.length) stop();
+          },
+        });
+        assert.deepEqual(expected, []);
+    """
+
+    def run(size, wait, send, append, output):
+        wait(b"ready")
+        for start, tail in ((b"x\x1b[", b"A"), (b"x\x1bO", b"B"),
+                            (b"u\xe6", b"\xb5\xb7"), (b"x\x1b[200~abc\x1b[20", b"1~")):
+            send(start)
+            wait(b"<drawing>")
+            send(tail)
+            wait(b"<ok>")
+        # An expired standalone Escape is a key. Keep it separate from k,
+        # even if k is queued before the drawing callback returns.
+        send(b"x\x1b")
+        wait(b"<drawing>")
+        time.sleep(.08)
+        send(b"k")
+        wait(b"<ok>", b"<ok>")
+        # With an idle event loop an abandoned CSI still expires.
+        send(b"i\x1b[")
+        wait(b"<idle>")
+        send(b"A")
+        wait(b"<ok>")
+
+    session(None, ["node", "--input-type=module", "-e", script], run)
+    print("PASS queued CSI, SS3, UTF-8 and paste continuations, Escape and idle expiry")
+
+
 def paste_ownership():
     """A partial paste must never move from a hidden editor into its sibling."""
     from session_view import session
@@ -567,6 +630,7 @@ if __name__ == "__main__":
     if sys.platform == "linux" and os.path.isdir("/proc/self/fd"):
         for kind in ("stalled", "signal", "stderr", "paste", "resize"):
             probe(kind)
+        input_after_slow_draw()
         typing_during_upload()
         image_panes()
         measured_pointer()
