@@ -123,6 +123,7 @@ pub const Terminal = struct {
     used: usize = 0,
     last_input: u64 = 0,
     active: bool = true,
+    repaint: bool = false,
 
     /// Open attached Win32 console handles. Roll back setup if any later
     /// step fails, including a partially written VT mode sequence.
@@ -218,6 +219,19 @@ pub const Terminal = struct {
         return screen.srWindow;
     }
 
+    // The payload is the backing buffer, which can exceed the visible
+    // window. Even if a burst ends at the old size, cells may have been lost.
+    fn resizeBurst(self: *Terminal) void {
+        self.repaint = true;
+        while (self.cursor < self.used and self.records[self.cursor].tag == 4)
+            self.cursor += 1;
+    }
+
+    pub fn takeResize(self: *Terminal) bool {
+        defer self.repaint = false;
+        return self.repaint;
+    }
+
     /// Return one event. A finite wait also returns null on a resize, so the
     /// host can re-query the visible window. A negative wait requires an event.
     pub fn next(self: *Terminal, timeout_ms: i32) !?Event {
@@ -248,11 +262,7 @@ pub const Terminal = struct {
                         }
                     },
                     4 => {
-                        // WINDOW_BUFFER_SIZE_EVENT is a wakeup. Its payload is
-                        // the backing buffer, which can exceed the visible area.
-                        self.cursor += 1;
-                        while (self.cursor < self.used and self.records[self.cursor].tag == 4)
-                            self.cursor += 1;
+                        self.resizeBurst();
                         if (timeout_ms >= 0) return null;
                     },
                     16 => {
@@ -618,4 +628,18 @@ test "Windows mouse release beyond the viewport ends drag capture" {
     try t.expect(release.kind == .release and release.button == .left);
     try t.expect(release.y >= windowSize(rect).h);
     try t.expect(d.mouse(rec, rect) == null);
+}
+
+test "Windows shrink and restore requests one repaint without consuming the next key" {
+    var tty: Terminal = undefined;
+    tty.cursor = 0;
+    tty.used = 3;
+    tty.repaint = false;
+    tty.records[0] = .{ .tag = 4, .data = .{ .size = .{ .X = 12, .Y = 5 } } };
+    tty.records[1] = .{ .tag = 4, .data = .{ .size = .{ .X = 80, .Y = 24 } } };
+    tty.records[2] = .{ .tag = 1, .data = .{ .key = keyRecord('X', 'x', 0) } };
+    tty.resizeBurst();
+    try std.testing.expectEqual(2, tty.cursor);
+    try std.testing.expect(tty.takeResize());
+    try std.testing.expect(!tty.takeResize());
 }

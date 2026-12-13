@@ -205,7 +205,12 @@ const PosixTerminal = struct {
             };
         };
         errdefer self.deinit();
-        try self.setModes(true);
+        self.setModes(true) catch |err| {
+            // The built-in loops accept a stop as success only if the
+            // original input settings could also be restored.
+            if (err == error.TerminalStopped) try self.restore();
+            return err;
+        };
         return self;
     }
 
@@ -471,12 +476,24 @@ const PosixTerminal = struct {
     }
 };
 
+/// A stop while entering VT modes is a normal exit for both built-in
+/// loops. Terminal.init already rolls the partially opened session back.
+pub fn initForLoop(options: Options) !?Terminal {
+    return Terminal.init(options) catch |err| {
+        if (@as(anyerror, err) == error.TerminalStopped) return null;
+        return err;
+    };
+}
+
 pub const Viewport = struct { size: Size, invalidate: bool = false };
 
-/// Standalone SIGWINCH and physical resizes under an inline height cap
+/// Windows console resize events, standalone SIGWINCH and changes under an inline height cap
 /// invalidate content even when the final logical size has not changed.
 pub fn viewport(tty: *Terminal) !Viewport {
-    if (builtin.os.tag == .windows) return .{ .size = try tty.size() };
+    if (builtin.os.tag == .windows) {
+        const size = try tty.size();
+        return .{ .size = size, .invalidate = tty.takeResize() };
+    }
     // Consume before querying size, so a concurrent signal survives until
     // the next frame instead of hiding a second geometry change.
     const resized = if (tty.guard) |*g| g.takeResize() else false;

@@ -82,6 +82,7 @@ def posix_session(exe, exit_key):
                 raise TimeoutError(f"Expected {marker!r}, received {data[-160:]!r}")
             data.extend(os.read(om, 65536))
             require(len(data) < 1024 * 1024, "Unexpected volume from idle editor")
+        return data
 
     try:
         size(110, 30)
@@ -95,6 +96,22 @@ def posix_session(exe, exit_key):
                 until(b"\x1b[?1049l")
                 require(proc.wait(timeout=TIMEOUT) == 0, f"Did not exit cleanly on {exit_key}")
                 require(path.read_bytes() == START.encode(), "Unexpected save during shutdown")
+            elif exit_key == "oversize":
+                os.write(im, b"x")
+                until(b"riginalLine")
+                # An excessive axis, then a valid pair exceeding the cell cap.
+                # Read the actual edited line on both sides of each resize.
+                for width, height in ((9000, 20), (1025, 1024), (110, 30)):
+                    size(width, height)
+                    output = until(b"riginalLine")
+                    if width != 110:
+                        require(b"\x1b[2J" in output, "Old cells left outside the bounded canvas")
+                os.write(im, b"\x13")
+                until(b"Saved")
+                os.write(im, b"\x11")
+                until(b"\x1b[?1049l")
+                require(proc.wait(timeout=TIMEOUT) == 0, "Failed to exit after oversized resize")
+                require(path.read_bytes() == b"x" + START.encode(), "Resize lost an unsaved edit")
             elif exit_key in ("delimiter", "gesture"):
                 os.write(im, b"x")
                 until(b"riginalLine")
@@ -145,6 +162,31 @@ def posix_session(exe, exit_key):
         for fd in (im, ins, om, outs):
             if fd is not None:
                 os.close(fd)
+
+
+def posix_stalled_startup(exe):
+    import pty
+    import termios
+
+    master, slave = pty.openpty()
+    try:
+        before = termios.tcgetattr(slave)
+        # Suspend output before opening the session so even the VT setup
+        # sequence stalls. Wait for raw mode, which follows signal setup.
+        termios.tcflow(slave, termios.TCOOFF)
+        with editor(exe, slave, slave) as (proc, path):
+            deadline = time.monotonic() + TIMEOUT
+            while termios.tcgetattr(slave)[3] & termios.ICANON:
+                require(proc.poll() is None and time.monotonic() < deadline, "Raw setup failed")
+                time.sleep(.01)
+            proc.send_signal(signal.SIGTERM)
+            require(proc.wait(timeout=2) == 0, "Stopped startup returned an error")
+            check_termios(slave, before)
+            require(path.read_bytes() == START.encode(), "Startup shutdown changed the file")
+    finally:
+        termios.tcflow(slave, termios.TCOON)
+        os.close(slave)
+        os.close(master)
 
 
 def posix_stalled_studio(exe, stop):
@@ -341,8 +383,10 @@ def main():
         print("PASS isolated Win32 console, UTF-16 repeats, save, Ctrl+Q/C, Compose under CP437, mode and CP restore")
     elif os.name == "posix":
         for keycode in (b"\x11", b"\x03", None, signal.SIGTERM, signal.SIGHUP, signal.SIGINT,
-                        "delimiter", "gesture"):
+                        "delimiter", "gesture", "oversize"):
             posix_session(exe, keycode)
+        if sys.platform.startswith("linux"):
+            posix_stalled_startup(exe)
         for stop in (b"Q", b"\x03", signal.SIGTERM, signal.SIGHUP):
             posix_stalled_studio(exe.with_name("studio"), stop)
         print("PASS POSIX PTY resize, save, paste recovery, hangup, signals, stalled Kitty, termios")

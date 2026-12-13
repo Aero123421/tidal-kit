@@ -94,7 +94,7 @@ pub fn run(allocator: std.mem.Allocator, model: anytype, options: Options) !void
     try validateWaker(@TypeOf(model.*), options);
     const hints = Capabilities.detect();
 
-    var tty = try terminal.Terminal.init(options.terminal);
+    var tty = (try terminal.initForLoop(options.terminal)) orelse return;
     defer tty.deinit();
 
     var r = try render.Renderer.init(allocator, 1, 1);
@@ -109,6 +109,17 @@ pub fn validateWaker(comptime Model: type, options: Options) !void {
     if (options.waker != null and !runtime.hasWakeHandler(Model)) return error.MissingWakeHandler;
 }
 
+// A transient out-of-range size from the host must not end an editor
+// session. Keep the real model visible and interactive in the top left.
+fn drawingSize(size: terminal.Size) terminal.Size {
+    const Grid = @import("core.zig").Grid;
+    const w = @max(1, size.w);
+    const h = @max(1, size.h);
+    if (w > Grid.max_axis or h > Grid.max_axis or w > Grid.max_cells / h)
+        return .{ .w = @min(240, w), .h = @min(80, h) };
+    return .{ .w = w, .h = h };
+}
+
 /// Common host loop for terminal backends. The caller owns tty and backend.
 /// A backend may define nextFrameNs() u64 to suggest a minimum start-to-start
 /// interval after each draw. Return zero to follow the configured frame rates.
@@ -116,13 +127,27 @@ pub fn drive(tty: *terminal.Terminal, model: anytype, options: Options, hints: C
     try validateWaker(@TypeOf(model.*), options);
     var clock = try std.time.Timer.start();
     var loop = runtime.Loop.init(options, hints.mode, hints.reduced_motion);
+    var previous: ?terminal.Size = null;
     main: while (true) {
         if (terminal.stopRequested(tty)) break;
         const area = try terminal.viewport(tty);
-        const w = @max(1, area.size.w);
-        const h = @max(1, area.size.h);
-        if (try backend.resize(w, h)) loop.redraw = true;
-        if (area.invalidate) {
+        const size = drawingSize(area.size);
+        // Physical resizes can map to the same bounded canvas.
+        const changed = if (previous) |last| !std.meta.eql(last, area.size) else false;
+        // A smaller logical canvas cannot overwrite old content outside it.
+        // Inline full paints already erase only their own portion of the screen.
+        if (tty.options.inline_rows == 0 and (previous == null or changed or area.invalidate) and
+            (size.w < area.size.w or size.h < area.size.h))
+        {
+            terminal.frameWriter(tty).writeAll("\x1b[0m\x1b[2J\x1b[H") catch |err| {
+                if (terminal.stopRequested(tty)) break;
+                return err;
+            };
+        }
+        previous = area.size;
+        const resized = try backend.resize(size.w, size.h);
+        if (resized) loop.redraw = true;
+        if (area.invalidate or (changed and !resized)) {
             backend.invalidate();
             loop.redraw = true;
         }
@@ -168,4 +193,14 @@ test "explicit color preferences take priority over terminal hints" {
     try std.testing.expect(Capabilities.chooseMode(false, "", "dumb", false) == .mono);
     try std.testing.expect(Capabilities.chooseMode(false, "", "xterm-256color", true) == .rgb);
     try std.testing.expect(Capabilities.truthy("ON") and !Capabilities.truthy("false") and !Capabilities.truthy("0"));
+}
+
+test "only excessive terminal reports use a bounded interactive viewport" {
+    const Size = terminal.Size;
+    const expect = std.testing.expectEqual;
+    try expect(Size{ .w = 1, .h = 1 }, drawingSize(.{ .w = 0, .h = 0 }));
+    try expect(Size{ .w = 8192, .h = 128 }, drawingSize(.{ .w = 8192, .h = 128 }));
+    try expect(Size{ .w = 240, .h = 80 }, drawingSize(.{ .w = 8192, .h = 129 }));
+    try expect(Size{ .w = 240, .h = 3 }, drawingSize(.{ .w = 65535, .h = 3 }));
+    try expect(Size{ .w = 10, .h = 80 }, drawingSize(.{ .w = 10, .h = 8193 }));
 }
