@@ -12,7 +12,7 @@ from unittest.mock import patch
 import tidal
 
 from tidal import (Action, App, Attr, Batch, Decoder, FocusEvent, ImageMetrics, KeyEvent, Mode,
-                   MouseEvent, PasteEvent, PixelSurface, PngError, PngStatus, Tidal,
+                   MouseEvent, MousePixel, PasteEvent, PixelSurface, PngError, PngStatus, Tidal,
                    TextArea, TextAreaState, Picker, CommandPalette, Command, Edit,
                    Choice, VirtualList, TestScreen, Theme, Focus, Region, Route, Split, SplitLayout)
 
@@ -215,6 +215,80 @@ class TestApp(unittest.TestCase):
                 app.run(lambda ui: None, lambda e: None)
             api.tidal_app_open_ex.assert_called_once_with(1, 0, 1, 0)
             api.tidal_app_close.assert_called_once()
+
+    def test_pointer_flags_and_legacy_fallback(self):
+        for invalid in (dict(hover=True), dict(mouse_pixels="auto"), dict(mouse=True, hover=1),
+                        dict(mouse=True, mouse_pixels="zero"), dict(mouse=True, mouse_pixels=True)):
+            with self.assertRaises((ValueError, TypeError)):
+                App(**invalid)
+        for mode, flag in (("off", 0), ("auto", 0x200), ("zero_based", 0x400), ("one_based", 0x800)):
+            with patch("tidal._app_api") as bind:
+                api = bind.return_value
+                with App(mouse=True, hover=True, controlling_tty=True, mouse_pixels=mode):
+                    api.tidal_app_open_ex.assert_called_once_with(1, 0, 0x101 | flag, 0)
+        with patch("tidal._app_api") as bind:
+            api = bind.return_value
+            del api.tidal_app_mouse_pixels
+            with App(mouse=True, mouse_pixels="auto"):
+                api.tidal_app_open_ex.assert_called_once_with(1, 0, 0, 0)
+            with self.assertRaisesRegex(NotImplementedError, "hover"):
+                with App(mouse=True, hover=True):
+                    self.fail("Expected an unsupported hover error")
+            api.tidal_app_close.assert_called_once()
+
+    def test_mouse_pixel_coordinates(self):
+        # The original seven positional arguments still work.
+        ordinary = MouseEvent("left", "press", 2, 3, True, False, True)
+        self.assertIsNone(ordinary.pixel)
+        self.assertEqual(ordinary.position, (2.5, 3.5))
+        hover = MouseEvent("none", "move", 2, 3, pixel=MousePixel(19, 53, 8, 16))
+        self.assertEqual(hover.position, (2.4375, 3.34375))
+        with self.assertRaises(AttributeError):
+            hover.pixel.x = 100
+        for values in ((-1, 1, 8, 16), (2, 1, 0, 8), (2, 1, True, 8)):
+            with self.assertRaises((ValueError, TypeError)):
+                MousePixel(*values)
+        with self.assertRaises(ValueError):
+            MouseEvent("none", "move", 0, 0, pixel=hover.pixel)
+        seen = []
+        with TestScreen(4, 4, lambda ui: None, seen.append) as screen:
+            screen.send(hover)
+            screen.feed(b"\x1b[<35;3;4M")
+        self.assertEqual(seen, [hover, MouseEvent("none", "move", 2, 3)])
+
+    def test_pixel_metadata_lifetime(self):
+        # Alternate two pixel reports, a key and a cell-only release. The
+        # native getter leaves its out buffer untouched on the last event.
+        reports = iter([(2, 3, 2, 0, 2, 3), (1, 0, ord("a"), 0, 0, 0),
+                        (2, 0, 0, 4, 0, 0), (2, 0, 1, 0, 65535, 65535)])
+        positions = iter([(19, 53, 8, 16), (0, 0, 8, 16), None])
+
+        def poll(app, redraw, words, waker, timeout):
+            report = next(reports, None)
+            if report is None:
+                return 0
+            struct.pack_into("<6I", words, 0, *report)
+            return 1
+
+        def read(app, out):
+            position = next(positions)
+            if position is None:
+                return 0
+            struct.pack_into("<4I", out, 0, *position)
+            return 1
+
+        seen = []
+        with patch("tidal._app_api") as bind:
+            api = bind.return_value
+            api.tidal_app_poll.side_effect = poll
+            api.tidal_app_mouse_pixels.side_effect = read
+            with App(mouse=True, hover=True, mouse_pixels="auto") as app:
+                app.run(lambda ui: None, seen.append)
+            self.assertEqual(api.tidal_app_mouse_pixels.call_count, 3)
+        self.assertEqual(seen, [MouseEvent("none", "move", 2, 3, pixel=MousePixel(19, 53, 8, 16)),
+                                KeyEvent("char", "a"),
+                                MouseEvent("left", "press", 0, 0, shift=True, pixel=MousePixel(0, 0, 8, 16)),
+                                MouseEvent("left", "release", 65535, 65535)])
 
     def test_session_contract(self):
         # Test callbacks without taking ownership of the test process's TTY.

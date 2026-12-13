@@ -18,11 +18,11 @@ from enum import Enum, IntFlag, IntEnum
 from functools import lru_cache
 from pathlib import Path
 from types import SimpleNamespace
-from typing import NamedTuple, Optional
+from typing import Literal, NamedTuple, Optional
 
 __version__ = "2.0.0"
 __all__ = ["Tidal", "Attr", "Mode", "Batch", "Decoder",
-           "KeyEvent", "MouseEvent", "FocusEvent", "PasteEvent",
+           "KeyEvent", "MouseEvent", "MousePixel", "FocusEvent", "PasteEvent",
            "PixelSurface", "PngError", "PngStatus", "App", "Action",
            "TextArea", "TextAreaState", "Edit", "Picker", "Choice", "Command",
            "CommandPalette", "VirtualList", "Theme", "TestScreen", "Focus", "Region", "Route",
@@ -495,7 +495,23 @@ class KeyEvent:
 
 
 @dataclass(frozen=True)
+class MousePixel:
+    """Zero-based device pixel and the measured size of one terminal cell."""
+    x: int
+    y: int
+    cell_w: int
+    cell_h: int
+
+    def __post_init__(self):
+        for value in (self.x, self.y, self.cell_w, self.cell_h):
+            _uint(value, 0xFFFFFFFF)
+        if not self.cell_w or not self.cell_h:
+            raise ValueError("Mouse pixel cell dimensions must be positive")
+
+
+@dataclass(frozen=True)
 class MouseEvent:
+    """Absolute cell coordinates. A release may be outside the current grid."""
     button: str
     kind: str
     x: int
@@ -503,6 +519,23 @@ class MouseEvent:
     ctrl: bool = False
     alt: bool = False
     shift: bool = False
+    pixel: Optional[MousePixel] = None
+
+    def __post_init__(self):
+        p = self.pixel
+        if p is not None:
+            if not isinstance(p, MousePixel):
+                raise TypeError("Expected a MousePixel or None")
+            if (p.x // p.cell_w, p.y // p.cell_h) != (self.x, self.y):
+                raise ValueError("Mouse pixel must lie within the reported cell")
+
+    @property
+    def position(self) -> tuple[float, float]:
+        """Fractional cells at the pixel center, or the cell center without pixels."""
+        p = self.pixel
+        if p is None:
+            return self.x + 0.5, self.y + 0.5
+        return (p.x + 0.5) / p.cell_w, (p.y + 0.5) / p.cell_h
 
 
 @dataclass(frozen=True)
@@ -544,14 +577,15 @@ class _Events:
         self.paste.clear()
         self.truncated = False
 
-    def decode(self, words):
+    def decode(self, words, read_pixel=None):
         kind, code, cp, flags, x, y = _EVENT.unpack_from(words)
         if kind == 1:
             return KeyEvent(_KEYS[code], chr(cp) if code == 0 else "",
                             bool(flags & 1), bool(flags & 2), bool(flags & 4))
         if kind == 2:
             return MouseEvent(_BUTTONS[code], _MOUSE_KINDS[cp], x, y,
-                              bool(flags & 1), bool(flags & 2), bool(flags & 4))
+                              bool(flags & 1), bool(flags & 2), bool(flags & 4),
+                              read_pixel() if read_pixel else None)
         if kind == 3:
             return FocusEvent(bool(cp))
         if kind == 4:
@@ -995,6 +1029,8 @@ def _app_api(lib):
     try:
         bind("app_open_ex", p, u, u, u, u)
         bind("app_poll", u, p, u, p, p, u)
+        if hasattr(lib, "tidal_app_mouse_pixels"):
+            bind("app_mouse_pixels", u, p, p)
         if hasattr(lib, "tidal_app_images"):
             bind("app_images", u, p, p, u)
         bind("app_present", u, p, p)
@@ -1016,6 +1052,9 @@ def _terminal_mode():
     return Mode.INDEXED if term.endswith("-256color") else Mode.RGB
 
 
+_MOUSE_PIXELS = {"off": 0, "auto": 0x200, "zero_based": 0x400, "one_based": 0x800}
+
+
 class App:
     """One native terminal session, entered with 'with' and run once.
 
@@ -1026,12 +1065,20 @@ class App:
     Linux and macOS. Inline rows are available only on Linux and macOS.
     images="cells" is portable. "auto" allows image panes on supported
     local terminals. Use "kitty" only when compatibility is known.
+    With mouse=True, hover=True also reports motion without a button.
+    mouse_pixels="auto" requests subcell input on supported local terminals.
     """
 
-    def __init__(self, *, mouse=False, mode=None, tick_ms=0, max_paste_bytes=65536,
+    def __init__(self, *, mouse: bool = False, hover: bool = False,
+                 mouse_pixels: Literal["off", "auto", "zero_based", "one_based"] = "off",
+                 mode=None, tick_ms=0, max_paste_bytes=65536,
                  controlling_tty=False, inline_rows=0, images="cells", library=None):
-        if type(mouse) is not bool or type(controlling_tty) is not bool:
-            raise TypeError("Expected mouse and controlling_tty to be bools")
+        if type(mouse) is not bool or type(hover) is not bool or type(controlling_tty) is not bool:
+            raise TypeError("Expected mouse, hover and controlling_tty to be bools")
+        if type(mouse_pixels) is not str or mouse_pixels not in _MOUSE_PIXELS:
+            raise ValueError("Expected mouse_pixels to be off, auto, zero_based or one_based")
+        if not mouse and (hover or mouse_pixels != "off"):
+            raise ValueError("Hover and pixel reporting require mouse=True")
         self._rows = _uint(inline_rows, 8192)
         if self._rows and sys.platform == "win32":
             raise ValueError("Inline sessions are unavailable on Windows")
@@ -1044,6 +1091,8 @@ class App:
             raise ValueError("Kitty images require a full-screen stdin/stdout session")
         self._images = protocols.index(images)
         self._mouse = int(mouse)
+        self._hover = hover
+        self._mouse_pixels = _MOUSE_PIXELS[mouse_pixels]
         self._tty = int(controlling_tty)
         self._tick_ms = _uint(tick_ms, 0xFFFFFFFF)
         self._events = _Events(max_paste_bytes)
@@ -1068,11 +1117,18 @@ class App:
                 if self._images == 2:
                     raise RuntimeError("Rebuild Tidal for Kitty image placement")
                 self._images = 0  # Auto on older ABI 1 builds uses cells.
+            if (self._hover or self._mouse_pixels) and not hasattr(self._lib, "tidal_app_mouse_pixels"):
+                if self._hover:
+                    raise NotImplementedError("Rebuild Tidal for mouse hover")
+                self._mouse_pixels = 0
+            if self._mouse_pixels:
+                self._pixel_words = (C.c_uint32 * 4)()
+            flags = self._tty | (0x100 if self._hover else 0) | self._mouse_pixels
             self._waker = self._lib.tidal_waker_create()
             if not self._waker:
                 raise OSError("Could not create a terminal waker")
             self._session = self._lib.tidal_app_open_ex(
-                self._mouse, self._tick_ms, self._tty, self._rows)
+                self._mouse, self._tick_ms, flags, self._rows)
             if not self._session:
                 if self._tty:
                     raise OSError("Could not open an exclusive TTY. Run in a foreground terminal "
@@ -1131,8 +1187,15 @@ class App:
         finally:
             self._running = False
 
+    def _read_pixel(self) -> Optional[MousePixel]:
+        # The native metadata expires at the next poll. Return an owned value.
+        if self._lib.tidal_app_mouse_pixels(self._session, self._pixel_words):
+            return MousePixel(*struct.unpack_from("<4I", self._pixel_words))
+        return None
+
     def _loop(self, draw, on_event, on_tick):
         words = (C.c_uint32 * 6)()
+        read_pixel = self._read_pixel if self._mouse_pixels else None
         redraw = 0
         while not self._stopped:
             # Re-enter Python during idle waits so the main thread can
@@ -1142,7 +1205,7 @@ class App:
             if self._stopped or step == 0:
                 return
             if step == 1:
-                event = self._events.decode(words)
+                event = self._events.decode(words, read_pixel)
                 if event is None:
                     continue
                 action = on_event(event)

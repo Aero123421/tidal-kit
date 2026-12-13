@@ -89,6 +89,27 @@ with App(mouse=True, **options) as app:
 """
 
 
+POINTER_APP = """
+import sys
+from tidal import App, Action, KeyEvent, MouseEvent
+label = "Ready"
+def draw(ui):
+    ui.clear()
+    ui.text(0, 0, label)
+def event(e):
+    global label
+    if isinstance(e, KeyEvent) and e.text == "q":
+        return Action.QUIT
+    if isinstance(e, MouseEvent):
+        p = e.pixel
+        source = f"{p.x},{p.y} in {p.cell_w}x{p.cell_h}" if p else "cells"
+        label = f"{e.button} {e.kind} {e.x},{e.y} {source} {e.position}"
+        return Action.REDRAW
+with App(mouse=True, hover="hover" in sys.argv, mouse_pixels=sys.argv[1]) as app:
+    app.run(draw, event)
+"""
+
+
 class Sessions(TerminalTest):
     def start_python(self, *args, color=False, **overrides):
         self.color = color
@@ -117,13 +138,16 @@ class Sessions(TerminalTest):
         self.expect("q quit  f/click fit  m to quadrants")
         self.finish()
 
-    def test_viewer_measured_target_and_mono_toggle(self):
+    def pixel_grid(self, cols=120, rows=36, width=960, height=576):
         import fcntl
         import struct
         import termios
 
+        fcntl.ioctl(self.slave, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, width, height))
+
+    def test_viewer_measured_target_and_mono_toggle(self):
         # Ten by twenty device pixels per cell, with three rows of chrome.
-        fcntl.ioctl(self.slave, termios.TIOCSWINSZ, struct.pack("HHHH", 16, 57, 570, 320))
+        self.pixel_grid(57, 16, 570, 320)
         self.start_python(sdk / "preview.py", "-i", color=True, TERM="xterm-kitty")
         self.expect("Target: 570x260 px (measured)")
         self.expect("m to mono")
@@ -185,6 +209,55 @@ class Sessions(TerminalTest):
         self.assertNotIn(b"m to ", self.output)
         self.assertNotIn(b"fallback", self.output)
         self.assertNotIn(b"\033_G", self.output)
+
+    def confirm_pixel_mode(self):
+        self.expect("\033[?1016$p")
+        os.write(self.master, b"\033[?1016;2$y")
+        self.expect("\033[?1016h\033[?1016$p")
+        os.write(self.master, b"\033[?1016;1$y")
+
+    def test_hover_and_pixel_reports(self):
+        import termios
+
+        self.pixel_grid()
+        self.start_python("-c", POINTER_APP, "auto", "hover", TERM="xterm-kitty", KITTY_WINDOW_ID="1")
+        self.expect("\033[?1003h")
+        self.confirm_pixel_mode()
+        self.command(b"\033[<35;19;53M", "none move 2,3 19,53 in 8x16 (2.4375, 3.34375)")
+        self.command(b"\033[<0;0;0M", "left press 0,0 0,0 in 8x16 (0.0625, 0.03125)")
+        self.command(b"\033[<0;960;53m", "left release 120,3 cells (120.5, 3.5)")
+        # TerminalTest.finish expects 1002. Hover sessions instead own 1003.
+        os.write(self.master, b"q")
+        self.expect("\033[?1016l")
+        self.expect("\033[?1003l")
+        self.expect("\033[?1049l")
+        self.assertEqual(self.proc.wait(timeout=TIMEOUT), 0)
+        self.assertNotIn(b"\033[?1002", self.output)
+        self.assertEqual(termios.tcgetattr(self.slave), self.before)
+
+    def test_one_based_pixels_normalized(self):
+        self.pixel_grid()
+        self.start_python("-c", POINTER_APP, "one_based")
+        self.confirm_pixel_mode()
+        self.command(b"\033[<0;20;54M", "left press 2,3 19,53 in 8x16 (2.4375, 3.34375)")
+        self.finish()
+
+    def test_remote_auto_keeps_cells_without_probe(self):
+        self.pixel_grid()
+        self.start_python("-c", POINTER_APP, "auto", TERM="xterm-kitty", KITTY_WINDOW_ID="1",
+                          SSH_TTY="/dev/pts/5")
+        self.expect("Ready")
+        self.command(b"\033[<0;3;4M", "left press 2,3 cells (2.5, 3.5)")
+        self.finish()
+        self.assertNotIn(b"\033[?1016", self.output)
+
+    def test_unanswered_pixel_probe_keeps_cell_input(self):
+        self.pixel_grid()
+        self.start_python("-c", POINTER_APP, "zero_based")
+        self.expect("\033[?1016$p")
+        self.command(b"\033[<0;3;4M", "left press 2,3 cells (2.5, 3.5)")
+        self.finish()
+        self.assertNotIn(b"\033[?1016h", self.output)
 
     def test_paste_focus_ctrl_c(self):
         self.start_python("-c", """

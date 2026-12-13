@@ -92,6 +92,37 @@ else:
 - 既定の `App()` は標準入力と標準出力の両方が端末である必要があります。`App(controlling_tty=True)` なら標準入出力をパイプに使えます。Linux と macOS ではフォアグラウンドの `/dev/tty`、Windows ではプロセスが接続しているコンソールの `CONIN$` と `CONOUT$` を開きます。制御端末やコンソールがない場合は、新規に作成せず `OSError` を送出します。
 - `inline_rows=1..8192` は Linux と macOS のみ対応し、プロンプトの下に行を確保します。マウス入力とは併用できません。Windows では既定の `inline_rows=0` で全画面表示を使用してください。
 
+### ホバーとセル内の位置を取得する
+
+`App(mouse=True)` はクリック、ドラッグ、スクロールをセル単位で扱います。`hover=True` を加えるとボタンを押していない移動（`kind="move"`、`button="none"`）も受け取れます。より細かい座標を取得するには、ホバーとは独立に `mouse_pixels="auto"` を指定します。どちらも `mouse=True` が必要で、既定では無効です。次の例を対話型の端末で実行するとポインターの位置が表示されます。
+
+```python
+from tidal import Action, App, KeyEvent, MouseEvent
+
+label = "Move the pointer"
+
+def draw(ui):
+    ui.clear()
+    ui.text(0, 0, f"q quit   {label}")
+
+def on_event(event):
+    global label
+    if event == KeyEvent("char", "q"):
+        return Action.QUIT
+    if isinstance(event, MouseEvent):
+        x, y = event.position
+        source = "pixel" if event.pixel else "cell"
+        label = f"{x:.2f}, {y:.2f}  ({source} center)"
+        return Action.REDRAW
+
+with App(mouse=True, hover=True, mouse_pixels="auto") as app:
+    app.run(draw, on_event)
+```
+
+- `MouseEvent.x` と `y` は従来どおり 0 始まりの整数セル座標です。`event.position` は報告されたピクセルの中心、ピクセル情報がない場合はセルの中心を小数のセル座標で返します。ボタンを離した位置が画面外の場合もあります。ドラッグは終了し、クリックとして扱う前に範囲内か確認してください。
+- `event.pixel` がある場合は、0 始まりの絶対ピクセル座標と実測したセルの大きさを持つ不変の `MousePixel(x, y, cell_w, cell_h)` です。イベントはコールバック終了後も保持できます。`Decoder` と `TestScreen.feed` は端末の寸法を取得しないため `pixel` は `None` です。`screen.send(MouseEvent("none", "move", 2, 3, pixel=MousePixel(19, 53, 8, 16)))` でピクセル単位のホバーを試せます。
+- `mouse_pixels="off"` は端末に問い合わせません。Linux と macOS の `"auto"` は `TERM=xterm-kitty` かつ `KITTY_WINDOW_ID` が空でないローカルの Kitty に限定し、SSH、端末マルチプレクサ、制御端末の使用時は問い合わせません。座標の起点が分かる場合のみ `"zero_based"` または `"one_based"` を指定できます。いずれもセルの縦横が整数ピクセルで端末の確認応答が得られた場合に限り有効です。それ以外はセル座標を使います。Windows はセル単位のホバーに対応します。旧版ライブラリではピクセル座標を要求してもセル単位のままで、ホバーを要求すると `NotImplementedError` が発生します。
+
 ### 端末の画像表示を有効にする
 
 `App()` の既定値は `images="cells"` です。対応端末で高解像度の画像を表示するには、`with App(images="auto") as app:` を使い、`draw` の中で `image.draw_to(ui, ...)` または `ui.draw_rgb(...)` を呼びます。対話型プレビューの既定は auto です。次のコマンドでセル表示と比較できます。

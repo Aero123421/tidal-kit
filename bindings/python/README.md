@@ -82,6 +82,37 @@ else:
 - By default `App()` requires interactive stdin and stdout. Use `App(controlling_tty=True)` to keep both streams free for pipes. It opens the foreground `/dev/tty` on Linux and macOS or the process’s existing `CONIN$` and `CONOUT$` on Windows. A detached process gets `OSError`. Tidal never allocates a new console.
 - Only Linux and macOS support `inline_rows=1..8192`. This reserves rows below the prompt and requires mouse input off. On Windows, leave `inline_rows=0` for full-screen operation.
 
+### Track hover and subcell positions
+
+`App(mouse=True)` keeps ordinary clicks, drags and scrolling in cells. Add `hover=True` for unpressed motion (`kind="move"`, `button="none"`). To request finer coordinates independently, add `mouse_pixels="auto"`. Both options require `mouse=True` and default to off. Run this readout in an interactive terminal.
+
+```python
+from tidal import Action, App, KeyEvent, MouseEvent
+
+label = "Move the pointer"
+
+def draw(ui):
+    ui.clear()
+    ui.text(0, 0, f"q quit   {label}")
+
+def on_event(event):
+    global label
+    if event == KeyEvent("char", "q"):
+        return Action.QUIT
+    if isinstance(event, MouseEvent):
+        x, y = event.position
+        source = "pixel" if event.pixel else "cell"
+        label = f"{x:.2f}, {y:.2f}  ({source} center)"
+        return Action.REDRAW
+
+with App(mouse=True, hover=True, mouse_pixels="auto") as app:
+    app.run(draw, on_event)
+```
+
+- `MouseEvent.x` and `y` stay zero-based integer cells. Use `event.position` for fractional cells. It returns the center of the reported pixel or, without pixel data, the center of the cell. Releases can be outside the grid. End any drag and check bounds before using a release as a hit.
+- When present, `event.pixel` is an immutable `MousePixel(x, y, cell_w, cell_h)` with absolute zero-based pixels and the measured cell dimensions. You can keep the event after the callback. `Decoder` and `TestScreen.feed` have no device geometry and leave `pixel` as `None`. Use `screen.send(MouseEvent("none", "move", 2, 3, pixel=MousePixel(19, 53, 8, 16)))` to test a precise hover.
+- `mouse_pixels="off"` sends no query. On Linux and macOS, `"auto"` probes only local Kitty sessions with `TERM=xterm-kitty` and a nonempty `KITTY_WINDOW_ID`, outside SSH, multiplexers and controlling TTY mode. Use `"zero_based"` or `"one_based"` only if you know the terminal’s reporting origin. All three requests require an integral cell grid and terminal confirmation. Otherwise expect cell coordinates. Windows supports hover in cells. Older libraries keep cell input for pixel requests and raise `NotImplementedError` for hover.
+
 ### Enable image panes
 
 `App()` uses `images="cells"` by default. For higher resolution on supported terminals, use `with App(images="auto") as app:` and call `image.draw_to(ui, ...)` or `ui.draw_rgb(...)` inside `draw`. The interactive preview opts into auto. With either stream redirected, `preview.py -i` opens the controlling terminal and uses cells. To compare both paths on an interactive terminal, run
