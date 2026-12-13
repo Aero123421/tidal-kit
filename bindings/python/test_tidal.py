@@ -1954,7 +1954,11 @@ assert seen == [(PasteEvent(b"old"), None, True), (PasteEvent(b"new"), 2, False)
             self.assertIsNone(focus.route(FocusEvent(False)).captured)
             self.assertIsNone(focus.route(move).target)
             self.assertEqual(focus.route(PasteEvent(b"data")).target, 3)
-            self.assertEqual(focus.sync(ui, reversed(regions)), 3)
+            # The last region now covers the whole screen, including ID 3.
+            self.assertEqual(focus.sync(ui, reversed(regions)), 1)
+            self.assertFalse(focus.set(3))
+            self.assertIsNone(focus.bounds(3))
+            self.assertEqual(focus.route(KeyEvent("enter")).target, 1)
             self.assertEqual(focus.route(MouseEvent("left", "press", 12, 2)).target, 1)
 
     def test_modal_restores_focus_and_blocks_fallback(self):

@@ -99,6 +99,65 @@ static void routing(tidal_ctx *ctx, tidal_focus *focus) {
     assert(tidal_focus_current(focus) == 42);
 }
 
+static void covered(tidal_ctx *ctx, tidal_focus *focus) {
+    tidal_focus_region layers[] = {
+        {1, {1, 1, 8, 4}, TIDAL_FOCUS_CAPTURE},
+        {2, {1, 1, 4, 4}, TIDAL_FOCUS_DISABLED},
+        {3, {5, 1, 4, 3}, TIDAL_FOCUS_DISABLED},
+        {4, {5, 4, 4, 1}, TIDAL_FOCUS_DISABLED},
+        {5, {1, 1, 8, 4}, 0},
+    };
+    tidal_rect b;
+    assert(tidal_focus_sync(focus, ctx, layers, 3, 0));
+    assert(tidal_focus_current(focus) == 1 && tidal_focus_hit(focus, 8, 4) == 1);
+    assert(tidal_focus_bounds(focus, 1, &b) && b.w == 8 && b.h == 4);
+    tidal_focus_result r = mouse(focus, TIDAL_MOUSE_PRESS, 2, 2);
+    assert(!r.target && r.consumed);
+    assert(!mouse(focus, TIDAL_MOUSE_PRESS, 0, 0).consumed);
+    assert(mouse(focus, TIDAL_MOUSE_PRESS, 8, 4).captured == 1);
+
+    /* The union of three disabled layers hides the last exposed strip. */
+    assert(tidal_focus_sync(focus, ctx, layers, 4, 0));
+    assert(!tidal_focus_current(focus) && !tidal_focus_set(focus, 1));
+    assert(!tidal_focus_bounds(focus, 1, &b));
+    r = route(focus, TIDAL_KEY, TIDAL_KEY_ENTER, 0, 0, 0, 0);
+    assert(!r.target && !r.captured);
+    assert(!route(focus, TIDAL_KEY, TIDAL_KEY_TAB, 0, 0, 0, 0).focused);
+
+    /* Don't hand a cancelled gesture to a replacement under the pointer. */
+    assert(tidal_focus_sync(focus, ctx, layers, 5, 0));
+    assert(tidal_focus_current(focus) == 5 && !tidal_focus_set(focus, 1));
+    assert(route(focus, TIDAL_KEY, TIDAL_KEY_ENTER, 0, 0, 0, 0).target == 5);
+    r = mouse(focus, TIDAL_MOUSE_MOVE, 8, 4);
+    assert(!r.target && r.consumed);
+    r = mouse(focus, TIDAL_MOUSE_RELEASE, 8, 4);
+    assert(!r.target && r.consumed);
+    assert(mouse(focus, TIDAL_MOUSE_PRESS, 8, 4).target == 5);
+
+    /* Evaluate only the active scope, even with interleaved paint order. */
+    layers[0].flags = TIDAL_FOCUS_MODAL;
+    layers[1].flags |= TIDAL_FOCUS_MODAL;
+    assert(tidal_focus_sync(focus, ctx, layers, 5, 1));
+    assert(tidal_focus_current(focus) == 1 && tidal_focus_hit(focus, 8, 4) == 1);
+    layers[2].flags |= TIDAL_FOCUS_MODAL;
+    layers[3].flags |= TIDAL_FOCUS_MODAL;
+    assert(tidal_focus_sync(focus, ctx, layers, 5, 1));
+    r = route(focus, TIDAL_KEY, TIDAL_KEY_ENTER, 0, 0, 0, 0);
+    assert(!r.focused && !r.target && r.consumed);
+    assert(tidal_focus_sync(focus, ctx, layers + 4, 1, 0));
+    assert(tidal_focus_current(focus) == 5);
+
+    /* Shrinking can make a previously partial cover complete. */
+    layers[0].flags = 0;
+    layers[1].flags = TIDAL_FOCUS_DISABLED;
+    assert(tidal_focus_sync(focus, ctx, layers, 2, 0));
+    assert(tidal_focus_current(focus) == 1);
+    assert(tidal_resize(ctx, 5, 6) && tidal_focus_sync(focus, ctx, layers, 2, 0));
+    assert(!tidal_focus_current(focus));
+    assert(tidal_resize(ctx, 20, 6) && tidal_focus_sync(focus, ctx, layers, 2, 0));
+    assert(tidal_focus_current(focus) == 1);
+}
+
 static void invalid(tidal_ctx *ctx, tidal_focus *focus) {
     tidal_focus_region region = {10, {0, 0, 4, 1}, 0};
     uint32_t words[] = {le(TIDAL_KEY), le(TIDAL_KEY_TAB), 0, 0, 0, 0};
@@ -191,6 +250,7 @@ int main(void) {
     assert(ctx && focus);
     invalid(ctx, focus);
     routing(ctx, focus);
+    covered(ctx, focus);
     children(ctx, focus);
     tidal_destroy(ctx);
     tidal_focus_destroy(focus);

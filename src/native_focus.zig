@@ -7,11 +7,80 @@ const scene = @import("scene.zig");
 const native = @import("native_widgets.zig");
 const Context = @import("ffi.zig").Context;
 const allocator = if (builtin.is_test) std.testing.allocator else std.heap.page_allocator;
+const max_regions = 1024;
+const max_axis = @import("core.zig").Grid.max_axis;
 
 const disabled = 1;
 const capture = 2;
 const dialog = 4;
 const Region = extern struct { id: u32, area: native.Rect, flags: u32 };
+
+const Edge = struct {
+    y: u16,
+    index: u16,
+
+    fn less(_: void, a: Edge, b: Edge) bool {
+        return a.y < b.y;
+    }
+};
+
+// Only the flat native adapter treats every later rectangle as opaque.
+// Scene parents may deliberately share their entire area with children.
+// Between two horizontal edges the hit map is constant. Sweep just those
+// bands, working front to back with one bit per column, never per cell.
+// Returns true if a new foreground layer has covered the drag owner.
+fn hideCovered(s: *scene.Scene) bool {
+    if (s.len < 2) return false;
+    var owner: ?usize = null;
+    var storage: [max_regions * 2]Edge = undefined;
+    var n: usize = 0;
+    var left: usize = max_axis;
+    var right: usize = 0;
+    for (s.regions[0..s.len], 0..) |*r, index| {
+        if (r.scope != s.activeScope() or r.hidden) continue;
+        if (r.id == s.captured_id) owner = index;
+        const a = r.clip;
+        left = @min(left, a.x);
+        right = @max(right, a.x + a.w);
+        storage[n] = .{ .y = @intCast(a.y), .index = @intCast(index) };
+        storage[n + 1] = .{ .y = @intCast(a.y + a.h), .index = @intCast(index) };
+        n += 2;
+        r.hidden = true; // Re-enable on finding the first exposed cell.
+    }
+    const edges = storage[0..n];
+    std.mem.sortUnstable(Edge, edges, {}, Edge.less);
+    var active = std.StaticBitSet(max_regions).initEmpty();
+    var bits: [max_axis / 64]u64 = undefined;
+    var unseen: usize = 0;
+    for (edges, 0..) |edge, i| {
+        active.toggle(edge.index);
+        // Once an active rectangle has an exposed cell, it only needs to
+        // participate in bands with other, still unclassified rectangles.
+        if (s.regions[edge.index].hidden)
+            unseen = if (active.isSet(edge.index)) unseen + 1 else unseen - 1;
+        if (unseen == 0 or i + 1 == n or edges[i + 1].y == edge.y) continue;
+        @memset(bits[left / 64 .. (right + 63) / 64], 0);
+        var it = active.iterator(.{ .direction = .reverse });
+        while (it.next()) |index| {
+            const r = &s.regions[index];
+            const x = r.clip.x;
+            const end = x + r.clip.w;
+            const all: u64 = std.math.maxInt(u64);
+            for (x / 64..(end + 63) / 64) |word| {
+                var mask = all;
+                if (word == x / 64) mask <<= @intCast(x % 64);
+                if (word == (end - 1) / 64) mask &= all >> @intCast(63 - (end - 1) % 64);
+                if (r.hidden and mask & ~bits[word] != 0) {
+                    r.hidden = false;
+                    unseen -= 1;
+                }
+                bits[word] |= mask;
+            }
+            if (unseen == 0 or (x == left and end == right)) break;
+        }
+    }
+    return if (owner) |i| s.regions[i].hidden else false;
+}
 
 const Result = extern struct {
     target: u32 = 0,
@@ -39,6 +108,17 @@ const Focus = struct {
     scopes: [1]scene.Scope = undefined,
     ready: bool = false,
     paste_owner: ?scene.Id = null,
+    cancelled_drag: bool = false,
+
+    // A new layer must not receive the tail of a drag it never started.
+    fn stale(self: *Focus, m: @import("input.zig").Mouse) bool {
+        if (!self.cancelled_drag) return false;
+        if (m.kind == .press and m.button == .left) self.cancelled_drag = false;
+        if (m.kind == .move and m.button == .left) return true;
+        if (m.kind != .release or (m.button != .left and m.button != .none)) return false;
+        self.cancelled_drag = false;
+        return true;
+    }
 
     fn reconcile(self: *Focus) void {
         const s = &self.router;
@@ -67,6 +147,7 @@ const Focus = struct {
             }) catch return false;
             if (s.captured_id == r.id and r.flags & capture == 0) s.release();
         }
+        if (hideCovered(s)) self.cancelled_drag = true;
         s.endFrame();
         self.reconcile();
         self.ready = true;
@@ -75,7 +156,7 @@ const Focus = struct {
 };
 
 export fn tidal_focus_create(capacity: u32) ?*Focus {
-    if (capacity == 0 or capacity > 1024) return null;
+    if (capacity == 0 or capacity > max_regions) return null;
     const self = allocator.create(Focus) catch return null;
     const regions = allocator.alloc(scene.Region, capacity) catch {
         allocator.destroy(self);
@@ -137,11 +218,68 @@ export fn tidal_focus_event(handle: ?*Focus, words: ?*const [6]u32, out: ?*Resul
     var result = Result{};
     // Discard orphaned tails even if focus later returns to the original ID.
     const orphan = (event == .paste_byte or event == .paste_end) and self.paste_owner == null;
-    result.consumed = @intFromBool(orphan or s.dispatch(event, &result, Result.receive));
+    const stale = event == .mouse and self.stale(event.mouse);
+    result.consumed = @intFromBool(orphan or stale or s.dispatch(event, &result, Result.receive));
+    // A disabled surface also blocks application-level fallback handlers.
+    if (event == .mouse and result.target == 0 and result.consumed == 0) {
+        const m = event.mouse;
+        for (s.regions[0..s.len]) |r| {
+            if (!r.disabled or r.hidden or r.scope != s.activeScope()) continue;
+            const a = r.clip;
+            if (m.x >= a.x and m.x < a.x + a.w and m.y >= a.y and m.y < a.y + a.h) {
+                result.consumed = 1;
+                break;
+            }
+        }
+    }
     if (event == .paste_end) self.paste_owner = null;
     self.reconcile();
     result.focused = @intCast(s.focused_id orelse 0);
     result.captured = @intCast(s.captured_id orelse 0);
     dest.* = result;
     return 1;
+}
+
+test "native focus eligibility agrees with topmost visible cells" {
+    const t = std.testing;
+    var ctx = Context{
+        .renderer = try @import("renderer.zig").Renderer.init(t.allocator, 132, 9),
+        .output = std.ArrayList(u8).init(t.allocator),
+    };
+    defer ctx.output.deinit();
+    defer ctx.renderer.deinit();
+    var regions: [40]Region = undefined;
+    const f = tidal_focus_create(regions.len).?;
+    defer tidal_focus_destroy(f);
+    var prng = std.Random.DefaultPrng.init(0xb5407);
+    const rand = prng.random();
+    for (0..70) |frame| {
+        const modal = frame % 2 != 0;
+        var top = [_]u32{0} ** (132 * 9);
+        for (&regions, 1..) |*r, id| {
+            r.* = .{
+                .id = @intCast(id),
+                .area = .{ .x = rand.int(u7), .y = rand.int(u4), .w = rand.int(u7), .h = rand.int(u4) },
+                .flags = rand.int(u2),
+            };
+            if (modal and rand.boolean()) r.flags |= dialog;
+            if ((r.flags & dialog != 0) != modal) continue;
+            const clip = ctx.renderer.canvas().view(r.area.area());
+            for (clip.oy..clip.oy + clip.h) |y| {
+                const start = y * 132 + clip.ox;
+                @memset(top[start..][0..clip.w], if (r.flags & disabled == 0) r.id else 0);
+            }
+        }
+        try t.expectEqual(1, tidal_focus_sync(f, &ctx, &regions, regions.len, @intFromBool(modal)));
+        var visible = [_]bool{false} ** (regions.len + 1);
+        for (top, 0..) |id, cell| {
+            try t.expectEqual(id, tidal_focus_hit(f, @intCast(cell % 132), @intCast(cell / 132)));
+            visible[id] = true;
+        }
+        for (regions) |r| {
+            var bounds: native.Rect = undefined;
+            try t.expectEqual(@as(u32, @intFromBool(visible[r.id])), tidal_focus_bounds(f, r.id, &bounds));
+            try t.expectEqual(@as(u32, @intFromBool(visible[r.id])), tidal_focus_set(f, r.id));
+        }
+    }
 }
