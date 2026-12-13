@@ -32,7 +32,7 @@ Remove `--snapshot` to use the terminal. To start from another template, replace
 | Template | Try it | Headless preview |
 | --- | --- | --- |
 | `counter` (default) | Press Enter or click to count. | Run the generated test. |
-| `projects` | Search and preview Markdown. Enter prints the selected label. | `--snapshot` |
+| `projects` | Search and preview Markdown. Enter prints the selection. Tab to Review for confirmation. | `--snapshot` |
 | `jobs` | Press End to reach job 100,000. Enter prints its ID. | `--snapshot` or `--tsv --snapshot < queue.tsv` |
 | `compose` | Enter adds a line. Ctrl+S prints the draft. | `--snapshot` |
 
@@ -104,6 +104,30 @@ go test -tags tidal_static ./...
 The snapshot renders an 80 × 12 grid without opening a terminal. Omit `--snapshot` to type a filter, use ↑/↓ and press Enter to print the original label. Esc cancels. For a pipeline, `./cmd/choose` reads lines from stdin and runs a prompt on `/dev/tty`. Check the error from `i, ok, err := tidal.PickWithOptions(labels, term)` first. Use the original zero-based index only when `ok` is true.
 
 The full SDK includes `docs/GO-COMPONENTS.md` for layout, lists and editing, `docs/TEST-SCREEN.md` for headless tests and `docs/INSTALL-NATIVE.md` for platform and linking details. From your own module, use `go doc github.com/Aero123421/tidal-kit/bindings/go/v2` to browse the installed API.
+
+## Route focus between controls
+
+In [Projects](cmd/projects/main.go), type a filter, then press Tab and Enter or click **Review**. Use Tab or Shift+Tab to switch between Print and Cancel. Esc closes the dialog and restores focus to Review. Tab back to the picker to edit the same query. With the picker focused, Enter still prints immediately.
+
+Use [FocusRouter](focus.go) when a screen has more than one interactive control. Allocate it once with `focus, err := tidal.NewFocusRouter(2)`, check the error and defer `focus.Close()`. Keep stable nonzero IDs on the model. In `Draw`, register the current cell rectangles in paint order before drawing the controls.
+
+```go
+focused, err := focus.Sync(s, []tidal.FocusRegion{
+    {ID: searchID, Area: list},
+    {ID: reviewID, Area: button, Disabled: !selected},
+}, false)
+if err != nil {
+    return err
+}
+if err := picker.Draw(s, list, focused == searchID, theme); err != nil {
+    return err
+}
+return s.Button(button, "Review", focused == reviewID, theme)
+```
+
+In `Event`, call `r, err := focus.Handle(e)`. After checking the error, forward the original event to the picker if `r.Target == searchID`. Open the dialog if `r.Activated == reviewID`. Deliver the target event even when `r.Consumed` blocks application shortcuts. Request a redraw on focus changes.
+
+For a dialog, call `Sync` with the last argument set to `true` and mark its children `Modal: true`. The next nonmodal sync restores the previous control if still available. See the full SDK’s `docs/GO-COMPONENTS.md` for capture, paste handling and headless tests.
 
 ## Draw images in terminal cells
 

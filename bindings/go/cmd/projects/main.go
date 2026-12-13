@@ -82,29 +82,104 @@ func activity(s *ui.Surface, area ui.Rect, used, i int) error {
 	return nil
 }
 
+const (
+	searchID ui.FocusID = iota + 1
+	reviewID
+	printID
+	cancelID
+)
+
 type projects struct {
-	picker *ui.Picker
-	choice string
-	err    error
+	picker            *ui.Picker
+	focus             *ui.FocusRouter
+	review, choice    string
+	redrawModal       bool
+	rejected, pasting bool
+	err               error
 }
 
 func (p *projects) Event(e ui.Event) ui.Action {
-	result, err := p.picker.Handle(e)
+	action, err := p.route(e)
 	if err != nil {
 		p.err = err
 		return ui.Quit
 	}
-	switch result.Kind {
-	case ui.PickChosen:
-		p.choice = labels[result.Index]
-		return ui.Quit
-	case ui.PickCancelled:
-		return ui.Quit
-	case ui.PickChanged, ui.PickRejected:
-		return ui.Redraw
-	default:
-		return ui.Ignore
+	return action
+}
+
+func (p *projects) route(e ui.Event) (ui.Action, error) {
+	// Several events can arrive before Draw registers the new controls.
+	if p.redrawModal {
+		return ui.Redraw, nil
 	}
+	r, err := p.focus.Handle(e)
+	if err != nil {
+		return ui.Quit, err
+	}
+	if p.pasting && r.Focused != searchID {
+		// The router drops the rest of the paste. Discard the picker's prefix.
+		if _, err := p.picker.Handle(ui.Event{Kind: ui.Focus}); err != nil {
+			return ui.Quit, err
+		}
+		if _, err := p.picker.Handle(ui.Event{Kind: ui.PasteEnd}); err != nil {
+			return ui.Quit, err
+		}
+		p.pasting, p.rejected = false, true
+		return ui.Redraw, nil
+	}
+	if e.Kind == ui.Key && e.Code == ui.Escape {
+		if p.review == "" {
+			return ui.Quit, nil
+		}
+		p.review, p.redrawModal = "", true
+		return ui.Redraw, nil
+	}
+	switch r.Target {
+	case searchID, reviewID:
+		if r.Target == reviewID {
+			if r.Activated != reviewID {
+				break
+			}
+			// Ask the picker to validate the choice, including rejected pastes.
+			e = ui.Event{Kind: ui.Key, Code: ui.Enter}
+		}
+		if e.Kind == ui.PasteBegin {
+			p.pasting = true
+		}
+		if e.Kind == ui.PasteEnd {
+			p.pasting = false
+		}
+		result, err := p.picker.Handle(e)
+		if err != nil {
+			return ui.Quit, err
+		}
+		switch result.Kind {
+		case ui.PickChosen:
+			if r.Target == reviewID {
+				p.review, p.redrawModal = labels[result.Index], true
+				return ui.Redraw, nil
+			}
+			p.choice = labels[result.Index]
+			return ui.Quit, nil
+		case ui.PickChanged, ui.PickRejected:
+			p.rejected = result.Kind == ui.PickRejected
+			return ui.Redraw, nil
+		}
+	case printID:
+		if r.Activated == printID {
+			p.choice = p.review
+			return ui.Quit, nil
+		}
+	case cancelID:
+		if r.Activated == cancelID {
+			p.review, p.redrawModal = "", true
+			return ui.Redraw, nil
+		}
+	}
+	if r.Consumed {
+		return ui.Redraw, nil
+	}
+	return ui.Ignore, nil
 }
 
 func (p *projects) Draw(s *ui.Surface) error {
@@ -112,60 +187,151 @@ func (p *projects) Draw(s *ui.Surface) error {
 	if err := s.Clear(theme.BG); err != nil {
 		return err
 	}
-	area := s.Area()
-	if area.Width < 24 || area.Height < 10 {
-		return p.picker.Draw(s, area, true, theme)
-	}
-	bands, err := s.Rows(area, 0, ui.Flex(1), ui.Fixed(1))
-	if err != nil {
-		return err
-	}
-	split := s.Columns
-	if area.Width < 60 {
-		split = s.Rows
-	}
-	panes, err := split(bands[0], 1, ui.Flex(2), ui.Flex(3))
-	if err != nil {
-		return err
-	}
-	left, err := s.TitledPanel(panes[0], "Projects", theme)
-	if err != nil {
-		return err
-	}
-	right, err := s.TitledPanel(panes[1], "Details", theme)
-	if err != nil {
-		return err
-	}
-	if err := p.picker.Draw(s, left, true, theme); err != nil {
-		return err
-	}
 	i, selected, err := p.picker.Selected()
 	if err != nil {
 		return err
 	}
-	if selected {
-		if right.Width >= 43 {
-			right.X++
-			right.Width -= 2
+	area := s.Area()
+	search := area
+	var review, footer ui.Rect
+	if area.Width >= 24 && area.Height >= 10 {
+		bands, err := s.Rows(area, 0, ui.Flex(1), ui.Fixed(1))
+		if err != nil {
+			return err
 		}
-		used, drawErr := s.Markdown(right, "# "+labels[i]+"\n\n"+details[i], 0, theme)
-		if drawErr != nil {
-			return drawErr
+		split := s.Columns
+		if area.Width < 60 {
+			split = s.Rows
 		}
-		err = activity(s, right, used, i)
-	} else {
-		err = s.Label(right, "No selection", ui.AlignCenter, theme)
+		panes, err := split(bands[0], 1, ui.Flex(2), ui.Flex(3))
+		if err != nil {
+			return err
+		}
+		left := panes[0]
+		if left.Height >= 5 {
+			left.Height--
+			if selected && !p.rejected {
+				review = ui.Rect{X: left.X + 1, Y: left.Y + left.Height, Width: left.Width - 2, Height: 1}
+			}
+		}
+		search, err = s.TitledPanel(left, "Projects", theme)
+		if err != nil {
+			return err
+		}
+		if err := drawDetails(s, panes[1], i, selected, theme); err != nil {
+			return err
+		}
+		footer = bands[1]
 	}
+
+	// Register only the active layer. Closing the dialog restores focus
+	// by ID even when the layout changed while the dialog was open.
+	p.redrawModal = false
+	var focused ui.FocusID
+	if p.review == "" {
+		focused, err = p.focus.Sync(s, []ui.FocusRegion{
+			{ID: searchID, Area: search}, {ID: reviewID, Area: review},
+		}, false)
+		if err != nil {
+			return err
+		}
+	}
+	if err := p.picker.Draw(s, search, focused == searchID, theme); err != nil {
+		return err
+	}
+	if review.Height > 0 {
+		if err := s.Button(review, "Review", focused == reviewID, theme); err != nil {
+			return err
+		}
+	}
+	if footer.Height > 0 {
+		keys := "Type to filter   ↑↓ Select   Enter Print   Esc Quit"
+		switch {
+		case p.review != "":
+			keys = "Tab Swap   Esc Cancel"
+		case focused == reviewID:
+			keys = "Enter Review  Tab Back"
+		case area.Width < 34:
+			keys = "Enter Print  Esc Quit"
+		case area.Width < 51:
+			keys = "↑↓ Select   Enter Print   Esc Quit"
+		case area.Width >= 63:
+			keys += "   Tab Focus"
+		}
+		if err := s.Label(footer, keys, ui.AlignCenter, theme); err != nil {
+			return err
+		}
+	}
+	if p.review != "" {
+		return p.dialog(s, theme)
+	}
+	return nil
+}
+
+func (p *projects) dialog(s *ui.Surface, theme ui.Theme) error {
+	area := s.Area()
+	if area.Width < 16 || area.Height < 4 {
+		// Even an empty dialog blocks the controls behind it.
+		if _, err := p.focus.Sync(s, nil, true); err != nil {
+			return err
+		}
+		if err := s.Clear(theme.BG); err != nil {
+			return err
+		}
+		return s.Label(area, "Esc Cancel", ui.AlignCenter, theme)
+	}
+	box := area
+	if box.Width > 40 {
+		box.Width = 40
+	}
+	if box.Height > 6 {
+		box.Height = 6
+	}
+	box.X, box.Y = (area.Width-box.Width)/2, (area.Height-box.Height)/2
+	inside, err := s.TitledPanel(box, "Review project", theme)
 	if err != nil {
 		return err
 	}
-	keys := "Type to filter   ↑↓ Select   Enter Print   Esc Quit"
-	if area.Width < 34 {
-		keys = "Enter Print  Esc Quit"
-	} else if area.Width < 51 {
-		keys = "↑↓ Select   Enter Print   Esc Quit"
+	rows, err := s.Rows(inside, 0, ui.Flex(1), ui.Fixed(1))
+	if err != nil {
+		return err
 	}
-	return s.Label(bands[1], keys, ui.AlignCenter, theme)
+	buttons, err := s.Columns(rows[1], 1, ui.Flex(1), ui.Flex(1))
+	if err != nil {
+		return err
+	}
+	focused, err := p.focus.Sync(s, []ui.FocusRegion{
+		{ID: printID, Area: buttons[0], Modal: true}, {ID: cancelID, Area: buttons[1], Modal: true},
+	}, true)
+	if err != nil {
+		return err
+	}
+	if err := s.Label(rows[0], p.review, ui.AlignCenter, theme); err != nil {
+		return err
+	}
+	if err := s.Button(buttons[0], "Print", focused == printID, theme); err != nil {
+		return err
+	}
+	return s.Button(buttons[1], "Cancel", focused == cancelID, theme)
+}
+
+func drawDetails(s *ui.Surface, pane ui.Rect, i int, selected bool, theme ui.Theme) error {
+	right, err := s.TitledPanel(pane, "Details", theme)
+	if err != nil {
+		return err
+	}
+	if !selected {
+		return s.Label(right, "No selection", ui.AlignCenter, theme)
+	}
+	if right.Width >= 43 {
+		right.X++
+		right.Width -= 2
+	}
+	used, err := s.Markdown(right, "# "+labels[i]+"\n\n"+details[i], 0, theme)
+	if err != nil {
+		return err
+	}
+	return activity(s, right, used, i)
 }
 
 func run(snapshot bool) error {
@@ -174,7 +340,12 @@ func run(snapshot bool) error {
 		return err
 	}
 	defer picker.Close()
-	app := &projects{picker: picker}
+	focus, err := ui.NewFocusRouter(2)
+	if err != nil {
+		return err
+	}
+	defer focus.Close()
+	app := &projects{picker: picker, focus: focus}
 	if snapshot {
 		s, err := ui.New(80, 12)
 		if err != nil {

@@ -7,21 +7,32 @@ import (
 	ui "github.com/Aero123421/tidal-kit/bindings/go/v2"
 )
 
-func TestFilterPreviewAndChoose(t *testing.T) {
+func setupProjects(t *testing.T) (*projects, *ui.TestScreen) {
+	t.Helper()
 	picker, err := ui.NewPicker(labels)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer picker.Close()
-	app := &projects{picker: picker}
-	screen, err := ui.NewTestScreen(app, 80, 12, ui.Options{})
+	t.Cleanup(func() { _ = picker.Close() })
+	focus, err := ui.NewFocusRouter(2)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer screen.Close()
+	t.Cleanup(func() { _ = focus.Close() })
+	app := &projects{picker: picker, focus: focus}
+	screen, err := ui.NewTestScreen(app, 80, 12, ui.Options{Mouse: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = screen.Close() })
 	if _, _, err := screen.Step(0); err != nil {
 		t.Fatal(err)
 	}
+	return app, screen
+}
+
+func TestFilterPreviewAndChoose(t *testing.T) {
+	app, screen := setupProjects(t)
 	if err := screen.Feed([]byte("日本")); err != nil {
 		t.Fatal(err)
 	}
@@ -38,5 +49,134 @@ func TestFilterPreviewAndChoose(t *testing.T) {
 	}
 	if app.err != nil || app.choice != labels[1] {
 		t.Fatalf("choice=%q err=%v", app.choice, app.err)
+	}
+}
+
+func expectFrame(t *testing.T, app *projects, screen *ui.TestScreen, focus ui.FocusID, text string) {
+	t.Helper()
+	if _, _, err := screen.Step(0); err != nil {
+		t.Fatal(err)
+	}
+	if app.err != nil || screen.Finished() {
+		t.Fatalf("premature quit: %v", app.err)
+	}
+	if got, err := app.focus.Current(); err != nil || got != focus {
+		t.Fatalf("focus=%d, want %d, err=%v", got, focus, err)
+	}
+	if got, err := screen.Snapshot(); err != nil || !strings.Contains(got, text) {
+		t.Fatalf("want %q in %q, err=%v", text, got, err)
+	}
+}
+
+func TestReviewCancelAndPrint(t *testing.T) {
+	app, screen := setupProjects(t)
+	if err := screen.Feed([]byte("日本\t\r\r")); err != nil {
+		t.Fatal(err)
+	}
+	// A second Enter cannot print before the dialog is visible.
+	expectFrame(t, app, screen, printID, "Review project")
+	if err := screen.Feed([]byte("text\x1b[Z")); err != nil {
+		t.Fatal(err)
+	}
+	expectFrame(t, app, screen, cancelID, "Cancel")
+	if err := screen.Feed([]byte(" \r")); err != nil {
+		t.Fatal(err)
+	}
+	expectFrame(t, app, screen, reviewID, "Enter Review")
+	if q, err := app.picker.Query(); err != nil || q != "日本" {
+		t.Fatal(q, err)
+	}
+	if err := screen.Feed([]byte("\r")); err != nil {
+		t.Fatal(err)
+	}
+	expectFrame(t, app, screen, printID, "Print")
+	if err := screen.Feed([]byte("\r")); err != nil {
+		t.Fatal(err)
+	}
+	if !screen.Finished() || app.choice != labels[1] || app.err != nil {
+		t.Fatal(app.choice, app.err)
+	}
+}
+
+func TestReviewPointerAndResize(t *testing.T) {
+	app, screen := setupProjects(t)
+	click := func(id ui.FocusID) {
+		t.Helper()
+		r, ok, err := app.focus.Bounds(id)
+		if err != nil || !ok {
+			t.Fatal(id, err)
+		}
+		if _, err := screen.Dispatch(ui.Event{Kind: ui.Mouse, Button: ui.MouseLeft, Action: ui.Press, X: r.X, Y: r.Y}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	click(reviewID)
+	expectFrame(t, app, screen, printID, "Review project")
+	// A click on a list row behind the modal must not alter selection.
+	if _, err := screen.Dispatch(ui.Event{Kind: ui.Mouse, Button: ui.MouseLeft, Action: ui.Press, X: 4, Y: 3}); err != nil {
+		t.Fatal(err)
+	}
+	if i, ok, err := app.picker.Selected(); err != nil || !ok || i != 0 {
+		t.Fatal(i, ok, err)
+	}
+	if err := screen.Resize(38, 17); err != nil {
+		t.Fatal(err)
+	}
+	expectFrame(t, app, screen, printID, "Review project")
+	click(cancelID)
+	expectFrame(t, app, screen, reviewID, "Enter Review")
+	click(reviewID)
+	expectFrame(t, app, screen, printID, "Review project")
+	if err := screen.Resize(12, 3); err != nil {
+		t.Fatal(err)
+	}
+	expectFrame(t, app, screen, 0, "Esc Cancel")
+	if err := screen.Feed([]byte("\r\t\r")); err != nil {
+		t.Fatal(err)
+	}
+	expectFrame(t, app, screen, 0, "Esc Cancel")
+	if _, err := screen.Dispatch(ui.Event{Kind: ui.Key, Code: ui.Escape}); err != nil {
+		t.Fatal(err)
+	}
+	expectFrame(t, app, screen, searchID, "Filter")
+	if err := screen.Resize(80, 12); err != nil {
+		t.Fatal(err)
+	}
+	expectFrame(t, app, screen, searchID, "Review")
+	click(reviewID)
+	expectFrame(t, app, screen, printID, "Review project")
+	click(printID)
+	if !screen.Finished() || app.choice != labels[0] || app.err != nil {
+		t.Fatal(app.choice, app.err)
+	}
+}
+
+func TestReviewRejectsStaleSelection(t *testing.T) {
+	for _, interrupted := range []bool{false, true} {
+		app, screen := setupProjects(t)
+		if interrupted {
+			if err := screen.Feed([]byte("\x1b[200~prefix")); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := screen.Dispatch(ui.Event{Kind: ui.Key, Code: ui.Tab}); err != nil {
+				t.Fatal(err)
+			}
+			if err := screen.Feed([]byte("suffix\x1b[201~")); err != nil {
+				t.Fatal(err)
+			}
+		} else if err := screen.Paste([]byte("bad\nline")); err != nil {
+			t.Fatal(err)
+		}
+		if err := screen.Feed([]byte("\t\r")); err != nil {
+			t.Fatal(err)
+		}
+		expectFrame(t, app, screen, searchID, "Edit or move")
+		if app.review != "" || app.choice != "" {
+			t.Fatal("accepted stale selection")
+		}
+		if err := screen.Feed([]byte("Release")); err != nil {
+			t.Fatal(err)
+		}
+		expectFrame(t, app, screen, searchID, "Review")
 	}
 }

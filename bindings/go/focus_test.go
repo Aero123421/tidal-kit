@@ -1,0 +1,193 @@
+//go:build cgo && (linux || darwin)
+
+package tidal
+
+import (
+	"math"
+	"sync"
+	"testing"
+)
+
+func newRouter(t *testing.T, capacity int) *FocusRouter {
+	t.Helper()
+	r, err := NewFocusRouter(capacity)
+	check(t, err)
+	t.Cleanup(func() { _ = r.Close() })
+	return r
+}
+
+func route(t *testing.T, r *FocusRouter, e Event) FocusResult {
+	t.Helper()
+	got, err := r.Handle(e)
+	check(t, err)
+	return got
+}
+
+func TestFocusNavigationAndModalRestore(t *testing.T) {
+	r, s := newRouter(t, 5), surface(t)
+	base := []FocusRegion{
+		{ID: 1, Area: Rect{0, 0, 4, 1}},
+		{ID: 2, Area: Rect{0, 1, 4, 1}, Disabled: true},
+		{ID: 3, Area: Rect{0, 2, 4, 1}},
+		{ID: 4, Area: Rect{0, 3, 4, 1}},
+	}
+	id, err := r.Sync(s, base, false)
+	check(t, err)
+	if id != 1 || r.Set(2) != ErrRange {
+		t.Fatal(id)
+	}
+	tab := Event{Kind: Key, Code: Tab}
+	if got := route(t, r, tab); got.Focused != 3 || !got.Consumed || got.Target != 0 {
+		t.Fatal(got)
+	}
+	tab.Mods = Ctrl
+	if got := route(t, r, tab); got.Target != 3 || got.Consumed {
+		t.Fatal(got)
+	}
+	tab.Mods = Shift
+	if route(t, r, tab).Focused != 1 || route(t, r, tab).Focused != 4 {
+		t.Fatal("reverse tab did not wrap")
+	}
+	check(t, r.Set(3))
+	dialog := append(base, FocusRegion{ID: 5, Modal: true, Area: Rect{10, 3, 5, 1}})
+	id, err = r.Sync(s, dialog, true)
+	check(t, err)
+	if id != 5 || r.Set(3) != ErrRange {
+		t.Fatal(id)
+	}
+	if _, ok, err := r.Bounds(1); ok || err != nil {
+		t.Fatal(ok, err)
+	}
+	if got := route(t, r, Event{Kind: Mouse, Button: MouseLeft, Action: Press}); got.Target != 0 || !got.Consumed {
+		t.Fatal(got)
+	}
+	if got := route(t, r, Event{Kind: Key, Code: Enter}); got.Target != 5 || !got.Consumed {
+		t.Fatal(got)
+	}
+	id, err = r.Sync(s, nil, true)
+	check(t, err)
+	if id != 0 || !route(t, r, tab).Consumed {
+		t.Fatal("empty modal leaked input")
+	}
+	id, err = r.Sync(s, base, false)
+	check(t, err)
+	if id != 3 {
+		t.Fatalf("restored %d", id)
+	}
+}
+
+func TestFocusCaptureAndClipping(t *testing.T) {
+	r, s := newRouter(t, 3), surface(t)
+	base := []FocusRegion{
+		{ID: 1, Area: s.Area()},
+		{ID: 2, Area: Rect{38, 5, 9, 20}, Capture: true},
+		{ID: 3, Area: Rect{38, 5, 1, 1}, Disabled: true},
+	}
+	_, err := r.Sync(s, base, false)
+	check(t, err)
+	if area, ok, err := r.Bounds(2); err != nil || !ok || area != (Rect{38, 5, 2, 3}) {
+		t.Fatal(area, ok, err)
+	}
+	press := Event{Kind: Mouse, Button: MouseLeft, Action: Press, X: 38, Y: 5}
+	if got := route(t, r, press); got.Target != 0 {
+		t.Fatal("click through disabled region", got)
+	}
+	press.X++
+	if got := route(t, r, press); got.Target != 2 || !got.Inside || !got.Consumed || got.X != 1 || got.Y != 0 || got.Captured != 2 {
+		t.Fatal(got)
+	}
+	drag := Event{Kind: Mouse, Button: MouseLeft, Action: Move, X: 0, Y: 20}
+	if got := route(t, r, drag); got.Target != 2 || got.Inside || got.X != 0 || got.Y != 2 || got.Captured != 2 {
+		t.Fatal(got)
+	}
+	drag.Action = Release
+	if got := route(t, r, drag); got.Target != 2 || got.Captured != 0 {
+		t.Fatal(got)
+	}
+	route(t, r, press)
+	if got := route(t, r, Event{Kind: Focus}); got.Captured != 0 {
+		t.Fatal(got)
+	}
+	route(t, r, press)
+	check(t, s.Resize(10, 4))
+	id, err := r.Sync(s, base, false)
+	check(t, err)
+	if id != 1 || route(t, r, drag).Target != 0 {
+		t.Fatal("stale capture")
+	}
+}
+
+func TestFocusPasteOwnership(t *testing.T) {
+	r, s := newRouter(t, 2), surface(t)
+	_, err := r.Sync(s, []FocusRegion{{ID: 1, Area: Rect{0, 0, 5, 1}}, {ID: 2, Area: Rect{0, 1, 5, 1}}}, false)
+	check(t, err)
+	if route(t, r, Event{Kind: PasteBegin}).Target != 1 {
+		t.Fatal("begin")
+	}
+	check(t, r.Set(2))
+	check(t, r.Set(1))
+	for _, e := range []Event{{Kind: PasteByte, Byte: 'x'}, {Kind: PasteEnd}} {
+		if got := route(t, r, e); got.Target != 0 || !got.Consumed {
+			t.Fatal(got)
+		}
+	}
+	for _, e := range []Event{{Kind: PasteBegin}, {Kind: PasteByte, Byte: 'y'}, {Kind: PasteEnd}} {
+		if got := route(t, r, e); got.Target != 1 {
+			t.Fatal(got)
+		}
+	}
+}
+
+func TestFocusInvalidLayoutAndLifetime(t *testing.T) {
+	for _, n := range []int{0, -1, 1025, math.MaxInt} {
+		if _, err := NewFocusRouter(n); err != ErrRange {
+			t.Fatal(n, err)
+		}
+	}
+	r, s := newRouter(t, 2), surface(t)
+	alias := *r
+	valid := FocusRegion{ID: math.MaxUint32, Area: s.Area()}
+	for _, regions := range [][]FocusRegion{
+		{{ID: 0}}, {valid, valid}, {valid, {ID: 2}, {ID: 3}}, {{ID: 1, Area: Rect{Width: -1}}}, {{ID: 1, Modal: true}},
+	} {
+		id, err := alias.Sync(s, []FocusRegion{valid}, false)
+		check(t, err)
+		if id != valid.ID {
+			t.Fatal(id)
+		}
+		if _, err := r.Handle(Event{Kind: Mouse, X: -1}); err != ErrRange {
+			t.Fatal(err)
+		}
+		if current, err := r.Current(); err != nil || current != id {
+			t.Fatal(current, err)
+		}
+		if _, err := r.Sync(s, regions, false); err != ErrRange {
+			t.Fatal(regions, err)
+		}
+		if _, err := alias.Handle(Event{Kind: Key, Code: Tab}); err != ErrRange {
+			t.Fatal("stale routing", err)
+		}
+	}
+	if _, err := r.Sync(nil, nil, false); err != ErrClosed {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for i := 0; i < 50; i++ {
+			if _, err := alias.Sync(s, []FocusRegion{valid}, false); err != nil && err != ErrFocusClosed {
+				t.Error(err)
+			}
+		}
+	}()
+	check(t, r.Close())
+	wg.Wait()
+	check(t, alias.Close())
+	if _, err := alias.Current(); err != ErrFocusClosed {
+		t.Fatal(err)
+	}
+	if err := (*FocusRouter)(nil).Set(1); err != ErrFocusClosed {
+		t.Fatal(err)
+	}
+}

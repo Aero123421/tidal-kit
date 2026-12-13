@@ -1,6 +1,6 @@
 //! Private declarations for the subset of include/tidal.h used by this crate.
 //! Use the matching library from this release (ABI 1 including snapshot).
-use super::{Bar, Plot, Rect, Theme};
+use super::{Bar, FocusRegion, Plot, Rect, Theme};
 use std::ffi::c_void;
 
 #[repr(C)]
@@ -39,7 +39,32 @@ pub struct BarRange {
     pub end: u32,
 }
 
+#[repr(C)]
+#[derive(Default)]
+pub struct FocusResult {
+    pub target: u32,
+    pub focused: u32,
+    pub captured: u32,
+    pub consumed: u32,
+    pub inside: u32,
+    pub x: u32,
+    pub y: u32,
+}
+
 extern "C" {
+    pub fn tidal_focus_create(capacity: u32) -> Context;
+    pub fn tidal_focus_destroy(router: Context);
+    pub fn tidal_focus_sync(
+        router: Context,
+        ctx: Context,
+        regions: *const FocusRegion,
+        count: u32,
+        modal: u32,
+    ) -> u32;
+    pub fn tidal_focus_current(router: Context) -> u32;
+    pub fn tidal_focus_set(router: Context, id: u32) -> u32;
+    pub fn tidal_focus_bounds(router: Context, id: u32, out: *mut Rect) -> u32;
+    pub fn tidal_focus_event(router: Context, event: *const u32, out: *mut FocusResult) -> u32;
     pub fn tidal_draw_rgb(
         ctx: Context,
         x: u32,

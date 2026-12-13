@@ -19,6 +19,7 @@
 mod app;
 mod diff;
 mod ffi;
+mod focus;
 mod input;
 mod palette;
 #[cfg(feature = "pixels")]
@@ -33,6 +34,7 @@ pub use app::{
     TerminalOptions, Waker,
 };
 pub use diff::{DiffInfo, DiffView};
+pub use focus::{FocusRegion, FocusResult, FocusRouter};
 pub use input::{Button, Event, Key, Modifiers, MouseKind, Parser};
 pub use palette::{Command, CommandPalette, CommandResult};
 #[cfg(feature = "pixels")]
@@ -79,6 +81,7 @@ pub enum Error {
     Diff,
     InvalidLabels,
     InvalidLayout,
+    InvalidFocus,
     InvalidBars,
     TextArea,
     #[cfg(feature = "pixels")]
@@ -107,6 +110,9 @@ impl fmt::Display for Error {
             Self::InvalidTerminalOptions => "unsupported terminal mode or invalid inline size",
             Self::TextArea => "text area operation failed (check text and byte limit)",
             Self::InvalidBars => "use up to 131,072 bars and select an existing index",
+            Self::InvalidFocus => {
+                "invalid focus regions (check capacity, unique nonzero IDs and modal flags)"
+            }
             Self::InvalidLayout => "use 1..64 tracks and percentages up to 100",
             Self::InvalidCommands => "invalid command fields or registry exceeds limits",
             Self::Diff => "diff operation failed (check unified patch format and limits)",

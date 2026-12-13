@@ -25,9 +25,9 @@ LIBRARIES = ((LIB, "tidal.h"), (PIXEL_LIB, "tidal_pixels.h"))
 # tests/doctor.py checks this list against both complete binding trees.
 BINDING_FILES = {
     "rust": ("Cargo.toml", "build.rs", "LICENSE", "NOTICE", "src/lib.rs", "src/app.rs",
-             "src/diff.rs", "src/ffi.rs", "src/input.rs", "src/palette.rs", "src/testing.rs",
+             "src/diff.rs", "src/ffi.rs", "src/focus.rs", "src/input.rs", "src/palette.rs", "src/testing.rs",
              "src/virtual_list.rs", "src/widgets.rs", "src/pixels.rs", "src/pixel_ffi.rs"),
-    "go": ("go.mod", "LICENSE", "NOTICE", "tidal.go", "link.go", "app.go", "batch.go", "diff.go",
+    "go": ("go.mod", "LICENSE", "NOTICE", "tidal.go", "link.go", "focus.go", "app.go", "batch.go", "diff.go",
            "image.go", "input.go", "palette.go", "pixels.go", "testing.go", "textarea.go", "virtual_list.go", "widgets.go"),
 }
 

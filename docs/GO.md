@@ -24,7 +24,7 @@ go run . --snapshot
 | テンプレート | 操作 |
 | --- | --- |
 | [counter](../bindings/go/cmd/counter/main.go)（既定） | Enter またはクリックで加算します。端末なしでの確認には生成されたテストを使います。 |
-| [projects](../bindings/go/cmd/projects/main.go) | 検索と Markdown のプレビューを組み合わせ、Enter で元の項目名を出力します。 |
+| [projects](../bindings/go/cmd/projects/main.go) | 検索結果を選んで Enter で出力します。Tab で Review に移動すると、出力前に選択内容を確認できます。 |
 | [jobs](../bindings/go/cmd/jobs/main.go) | 10 万件のうち表示中の行だけを描きます。`--tsv` でヘッダーのない ID・名前・状態の 3 列を標準入力から読み、Enter で ID を出力します。 |
 | [compose](../bindings/go/cmd/compose/main.go) | Enter で改行し、Ctrl+S で本文を標準出力に書き出します。 |
 
@@ -41,6 +41,12 @@ CGO_ENABLED=1 go test -tags tidal_static ./...
 ```
 
 [Projects](../bindings/go/cmd/projects/main.go) は `NewPicker` と `Markdown`、`Columns` と `Rows` を組み合わせます。`HighContrastDark()` と `HighContrastLight()` も選べます。端末なしで試すには `./cmd/projects` の後に `--snapshot` を付けます。
+
+[Projects の操作例](../bindings/go/cmd/projects/main.go)では、Tab を押してから Enter を押すか、Review をクリックすると確認画面が開きます。Tab と Shift+Tab で Print と Cancel を切り替えます。Esc で閉じると Review にフォーカスが戻り、もう一度 Tab を押すと元の検索語を編集できます。
+
+[FocusRouter](../bindings/go/focus.go) は複数の部品に入力を振り分けます。`ui.NewFocusRouter(2)` で作成し、エラーを確認してから `defer router.Close()` で解放します。各部品に 0 以外の固定 ID を割り当てます。描画のたびに `router.Sync(s, regions, modal)` で位置を更新し、返された ID の部品にフォーカスを表示します。確認画面では `modal` を true にして、その中の部品に `Modal: true` を指定します。
+
+`r, err := router.Handle(e)` のエラーを確認し、`r.Target` が 0 以外なら元のイベントをその部品に渡します。`r.Consumed` が true でもこの処理は必要です。その場合はアプリ全体のショートカットを実行しません。ボタンの ID と `r.Activated` を比較すれば、Enter、スペース、左クリックをまとめて処理できます。[詳細とテスト方法](GO-COMPONENTS.md#route-input-between-controls)も参照してください。
 
 [別モジュールから利用](INSTALL-NATIVE.md) · [画面部品の API](GO-COMPONENTS.md) · [NewTestScreen で時刻・入力・表示を検査](TEST-SCREEN.md)
 

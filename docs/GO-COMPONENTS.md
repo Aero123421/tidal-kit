@@ -3,7 +3,10 @@
 [Projects](../bindings/go/cmd/projects/main.go) combines a searchable list
 with a Markdown preview. It switches from columns to rows below 60 cells.
 Type to filter, use the arrow keys or click to select, then press Enter to
-print the original label after terminal restoration. Esc cancels.
+print the original label after terminal restoration. Esc cancels. To check
+your selection before printing, press Tab and Enter or click **Review**.
+Tab or Shift+Tab switches between Print and Cancel. Escape closes the
+dialog and restores focus to Review. Tab again to edit the filter.
 
 The Dusk theme pairs the preview with a [seven-day chart](CHARTS.md) of sample additions and deletions for the selected file. The bars and totals update when the selection changes. At small sizes Markdown takes priority. Below 24 columns or 10 rows the picker fills the screen.
 
@@ -92,7 +95,52 @@ func draw(s *ui.Surface, picker *ui.Picker) error {
   `Theme{BG, FG, Muted, Edge, Accent, Selected}` use `0xRRGGBB`. Invalid
   drawing arguments return `ui.ErrRange`.
 
-## Route input
+## Route input between controls
+
+Create a [FocusRouter](../bindings/go/focus.go) with
+`router, err := ui.NewFocusRouter(2)`. Check the error, then defer
+`router.Close()`. Capacity is the largest number of regions you register
+in one frame, from 1 to 1,024. Copies share a lifetime. Keep the router
+and its widgets on the app goroutine.
+
+1. Give each control a unique, stable, nonzero `ui.FocusID`. In `Draw`,
+   compute the current rectangles. Call `focused, err := router.Sync(s,
+   regions, modal)` before painting the controls. Use the returned ID for
+   their focus indicators. Register `ui.FocusRegion` values in tab and
+   paint order, including after resize. Empty or disabled controls cannot
+   receive focus. The last hit wins, and a disabled region blocks clicks
+   through it. A rejected layout clears previous targets.
+2. In `Event`, call `r, err := router.Handle(e)`. Check the error, then
+   forward the original event to `r.Target` when nonzero. For a button,
+   compare `r.Activated` to its ID to handle Enter, Space or a left press.
+   A consumed event can still have a target. Skip fallback shortcuts when
+   `r.Consumed` is true. Tab and Shift+Tab move focus without targeting
+   a child. Redraw when `r.Focused` changes.
+3. Set `modal` to true when showing a dialog and mark its regions
+   `Modal: true`. You may omit the background regions. Even a dialog
+   with zero targets blocks the background. Sync the root controls with
+   `modal` false to restore the previous ID, falling back to the first
+   eligible control. Several events can arrive before the next draw.
+   [Projects](../bindings/go/cmd/projects/main.go) ignores further input
+   while waiting for the new layer to be painted.
+
+Use `router.Set(id)` for explicit focus and `router.Current()` to read
+the current ID. `area, ok, err := router.Bounds(id)` reports clipped
+absolute geometry only for an eligible control. For a draggable control,
+set `Capture: true`. A left press keeps motion and release events on the
+same target even outside its area. `r.Captured` identifies the owner.
+Custom controls can use clamped local `r.X` and `r.Y` with `r.Inside`.
+Picker and TextArea expect the original absolute mouse coordinates.
+
+Deliver bracketed paste events in order. If focus changes during paste,
+the router drops the remaining bytes and end marker. To discard a prefix
+in a retained widget, send it `ui.Event{Kind: ui.Focus, Focused: false}`
+then `ui.Event{Kind: ui.PasteEnd}` directly. Also send a blur to a retained
+editor that loses focus during a drag. The [Projects tests](../bindings/go/cmd/projects/main_test.go)
+use `TestScreen` to exercise paste rejection, modal restoration, clicks
+and resizes without opening a terminal.
+
+## Handle picker input
 
 Call `result, err := picker.Handle(event)` from your app's `Event` method.
 Enable mouse input with `ui.Options{Mouse: true}`. The last draw determines

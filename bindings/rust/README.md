@@ -16,7 +16,9 @@ cargo test --offline --features static
 cargo run --offline --features static --example projects
 ```
 
-The first command renders [Projects](examples/projects.rs) to an 80 × 12 grid using the same `App::draw` as the interactive app. Run the last command in a terminal. Type to filter the list and use ↑/↓ to update the Markdown preview. Enter prints the selected label after `run` restores the terminal. Esc cancels.
+The first command renders [Projects](examples/projects.rs) to an 80 × 12 grid using the same `App::draw` as the interactive app. Run the last command in a terminal. Type to filter the list and use ↑/↓ to update the Markdown preview. Enter prints the selected label after `run` restores the terminal. Esc exits without printing.
+
+When **Review** is visible, click it or press Tab then Enter. In the dialog, Tab switches between **Print** and **Cancel**. Esc returns focus to Review. Try resizing the window with the dialog open. Run `cargo test --offline --features static --example projects` to check these interactions without a terminal.
 
 ## Start a new app
 
@@ -36,11 +38,15 @@ The generated app already enables the `static` feature in its manifest. Edit `sr
 | Template | Try it |
 | --- | --- |
 | [counter](examples/counter.rs) | Press Enter or click to count. This is the default template and runs interactively. |
-| [projects](examples/projects.rs) | Filter a list with a preview and print the chosen label. |
+| [projects](examples/projects.rs) | Filter a list, review a choice and print the selected label. |
 | [jobs](examples/jobs.rs) | Browse 100,000 rows or pipe three tab-separated fields per line with `--tsv`. |
 | [compose](examples/compose.rs) | Edit a multiline draft and press Ctrl+S to write it to stdout. |
 
 Projects, Jobs and Compose all accept `--snapshot`. For the complete setup and platform notes, see `docs/INSTALL-NATIVE.md` in the full SDK.
+
+## Route input to multiple controls
+
+Keep a `FocusRouter` in your app. During each draw, call `sync` with the same rectangles you paint and one stable, nonzero `FocusRegion` ID per control. Use `current()` to draw focus. Call `route(event)` once per input and deliver the original event to the returned target, even if `consumed` blocks app shortcuts. For a button, `activates(id)` checks Enter, Space or a left press. The Projects example shows how to trap focus in a dialog and restore it on close.
 
 ## Add Tidal to an existing CLI
 

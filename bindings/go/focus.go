@@ -1,0 +1,210 @@
+//go:build cgo && (linux || darwin)
+
+package tidal
+
+/*
+#include <tidal.h>
+*/
+import "C"
+
+import (
+	"errors"
+	"sync"
+	"unsafe"
+)
+
+// FocusID identifies a control across layout changes. Zero means no control.
+type FocusID uint32
+
+// FocusRegion is an absolute cell rectangle in paint and tab order.
+type FocusRegion struct {
+	ID       FocusID
+	Area     Rect
+	Disabled bool // Block clicks through this region and skip it in traversal.
+	Capture  bool // Route motion and release after a left press, even outside.
+	Modal    bool // Participate in the dialog instead of the underlying screen.
+}
+
+// FocusResult describes one routed event. Deliver the original Event to
+// Target when nonzero, even when Consumed prevents further app shortcuts.
+// Mouse coordinates here are local and clamped. Inside distinguishes an
+// actual hit from a captured pointer outside the control.
+type FocusResult struct {
+	Target, Focused, Captured FocusID
+	Activated                 FocusID // Button shortcut: unmodified Enter, Space or a left press inside.
+	Consumed, Inside          bool
+	X, Y                      int
+}
+
+// ErrFocusClosed reports use of a closed or uninitialized FocusRouter.
+var ErrFocusClosed = errors.New("tidal: closed focus router")
+
+// FocusRouter tracks focus, tab order, modal restoration and pointer capture.
+// Copies share one mutex and lifetime. Coordinate events and layout on one
+// goroutine. The router never holds a reference to a Surface or widget.
+type FocusRouter struct{ state *focusState }
+
+type focusState struct {
+	mu      sync.Mutex
+	ptr     *C.tidal_focus
+	regions []C.tidal_focus_region
+}
+
+// NewFocusRouter reserves space for 1..1024 regions including modal controls.
+// Defer Close on success.
+func NewFocusRouter(capacity int) (*FocusRouter, error) {
+	if capacity < 1 || capacity > 1024 {
+		return nil, ErrRange
+	}
+	if C.tidal_version() != C.TIDAL_ABI_VERSION {
+		return nil, ErrABI
+	}
+	ptr := C.tidal_focus_create(C.uint32_t(capacity))
+	if ptr == nil {
+		return nil, ErrMemory
+	}
+	return &FocusRouter{state: &focusState{ptr: ptr, regions: make([]C.tidal_focus_region, capacity)}}, nil
+}
+
+func (r *FocusRouter) acquire() (*focusState, error) {
+	if r == nil || r.state == nil {
+		return nil, ErrFocusClosed
+	}
+	st := r.state
+	st.mu.Lock()
+	if st.ptr == nil {
+		st.mu.Unlock()
+		return nil, ErrFocusClosed
+	}
+	return st, nil
+}
+
+// Close releases the router once across all copies.
+func (r *FocusRouter) Close() error {
+	st, err := r.acquire()
+	if err == nil {
+		C.tidal_focus_destroy(st.ptr)
+		st.ptr = nil
+		st.regions = nil
+		st.mu.Unlock()
+	}
+	return nil
+}
+
+// Use the same fail-closed path as a bad native region for errors detected
+// before a layout can be passed to C. A null context invalidates the frame.
+func (st *focusState) invalidate() {
+	C.tidal_focus_sync(st.ptr, nil, nil, 0, 0)
+}
+
+// Sync clips regions to s and returns the focused ID. Call each draw before
+// painting controls, including after resize. IDs must be unique and nonzero.
+// The last region wins overlapping hits. Invalid layouts clear routing.
+//
+// With modal true, only regions marked Modal can receive events, even if
+// none qualify. Sync with modal false and omit those regions to restore the
+// prior focus when available. Otherwise the first eligible control wins.
+func (r *FocusRouter) Sync(s *Surface, regions []FocusRegion, modal bool) (FocusID, error) {
+	st, err := r.acquire()
+	if err != nil {
+		return 0, err
+	}
+	defer st.mu.Unlock()
+	screen, err := s.acquire()
+	if err != nil {
+		st.invalidate()
+		return 0, err
+	}
+	defer screen.mu.Unlock()
+	if len(regions) > len(st.regions) {
+		st.invalidate()
+		return 0, ErrRange
+	}
+	for i, region := range regions {
+		if !region.Area.valid() {
+			st.invalidate()
+			return 0, ErrRange
+		}
+		var flags C.uint32_t
+		if region.Disabled {
+			flags |= C.TIDAL_FOCUS_DISABLED
+		}
+		if region.Capture {
+			flags |= C.TIDAL_FOCUS_CAPTURE
+		}
+		if region.Modal {
+			flags |= C.TIDAL_FOCUS_MODAL
+		}
+		st.regions[i] = C.tidal_focus_region{id: C.uint32_t(region.ID), area: region.Area.native(), flags: flags}
+	}
+	if C.tidal_focus_sync(st.ptr, screen.ptr, unsafe.SliceData(st.regions), C.uint32_t(len(regions)), flag(modal)) != 1 {
+		return 0, ErrRange
+	}
+	return FocusID(C.tidal_focus_current(st.ptr)), nil
+}
+
+// Current returns the focused ID or zero when no control is eligible.
+func (r *FocusRouter) Current() (FocusID, error) {
+	st, err := r.acquire()
+	if err != nil {
+		return 0, err
+	}
+	defer st.mu.Unlock()
+	return FocusID(C.tidal_focus_current(st.ptr)), nil
+}
+
+// Set focuses a visible, enabled control in the active layer.
+func (r *FocusRouter) Set(id FocusID) error {
+	st, err := r.acquire()
+	if err != nil {
+		return err
+	}
+	defer st.mu.Unlock()
+	if C.tidal_focus_set(st.ptr, C.uint32_t(id)) != 1 {
+		return ErrRange
+	}
+	return nil
+}
+
+// Bounds returns the clipped area of an eligible control, or ok=false.
+func (r *FocusRouter) Bounds(id FocusID) (area Rect, ok bool, err error) {
+	st, err := r.acquire()
+	if err != nil {
+		return Rect{}, false, err
+	}
+	defer st.mu.Unlock()
+	var out C.tidal_rect
+	if C.tidal_focus_bounds(st.ptr, C.uint32_t(id), &out) != 1 {
+		return Rect{}, false, nil
+	}
+	return rectFrom(out), true, nil
+}
+
+// Handle routes a decoded event and advances focus on Tab or Shift+Tab.
+// Pass absolute events unchanged to widgets. Redraw when focus changes.
+// If a paste loses its target, the router drops its remaining bytes and end.
+// Discard any pending paste on the old widget with a blur and PasteEnd.
+func (r *FocusRouter) Handle(e Event) (FocusResult, error) {
+	raw, err := encodeEvent(e)
+	if err != nil {
+		return FocusResult{}, err
+	}
+	st, err := r.acquire()
+	if err != nil {
+		return FocusResult{}, err
+	}
+	defer st.mu.Unlock()
+	var out C.tidal_focus_result
+	if C.tidal_focus_event(st.ptr, &raw[0], &out) != 1 {
+		return FocusResult{}, ErrRange
+	}
+	result := FocusResult{
+		Target: FocusID(out.target), Focused: FocusID(out.focused), Captured: FocusID(out.captured),
+		Consumed: out.consumed != 0, Inside: out.inside != 0, X: int(out.x), Y: int(out.y),
+	}
+	if e.Kind == Mouse && e.Button == MouseLeft && e.Action == Press && result.Inside ||
+		e.Kind == Key && e.Mods == 0 && (e.Code == Enter || (e.Code == Char && e.Rune == ' ')) {
+		result.Activated = result.Target
+	}
+	return result, nil
+}

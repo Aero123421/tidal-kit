@@ -1,6 +1,6 @@
 # A searchable terminal view in Rust
 
-Use [`pick`](../bindings/rust/examples/pick.rs) for a single menu. Use `Picker` when a selection drives another part of the screen. The [Projects app](../bindings/rust/examples/projects.rs) puts a Markdown preview beside the results and moves it below the list in a narrow terminal. It prints the original label after Enter and returns without a selection on Esc or Ctrl+C.
+Use [`pick`](../bindings/rust/examples/pick.rs) for a single menu. Use `Picker` when a selection drives another part of the screen. The [Projects app](../bindings/rust/examples/projects.rs) puts a Markdown preview beside the results and moves it below the list in a narrow terminal. In the list, Enter prints the original label. Esc or Ctrl+C exits without printing.
 
 Using a standalone Rust archive? [Unpack the dependency](INSTALL-NATIVE.md#choose-a-package) and skip to [the headless example](#test-a-selection-in-your-own-app). The named examples such as Projects and Jobs are in the full SDK.
 
@@ -19,7 +19,18 @@ cargo test --locked --offline --features static
 
 The snapshot writes exactly 80 × 12 cells with spaces retained and no final LF. It needs no terminal. The interactive app uses a full-screen terminal with mouse input. Type `日本` to filter, use ↑ or ↓ to move, press Enter to choose or Esc to cancel.
 
+When **Review** is visible, click it or press Tab then Enter. Tab or Shift+Tab switches between **Print** and **Cancel**. Enter or Space activates the focused button. Esc closes the dialog. Focus returns to Review if it still fits, otherwise to the picker. Try resizing with the dialog open. Run `cargo test --locked --offline --features static --example projects` to exercise this flow headlessly.
+
 To edit a standalone app, run `python3 tools/new.py rust my-rust-app --template projects` at the SDK root with Python 3.9+. Edit `my-rust-app/src/main.rs` and run `cargo test --offline` from `my-rust-app`. Choose `counter`, `jobs` or `compose` for a different starting point. The generated app enables `static` in its own manifest.
+
+## Route input to multiple controls
+
+1. Keep a `FocusRouter::new(capacity)?` in the app. Reserve 1–1,024 regions. Give each control a stable, unique nonzero ID.
+2. On each draw, call `router.sync(ui, &regions, false)?` with `FocusRegion::new(id, area)` entries in paint order. Use the same rectangles to paint. Tab follows that order and the last region wins overlaps. A `.disabled()` region blocks clicks through it. `router.bounds(id)` gives the clipped rectangle of a visible, enabled control in the active layer.
+3. Call `router.route(event)` once. Deliver `result.event` to `result.target` even when `result.consumed` is true. That flag suppresses fallback shortcuts. For buttons, `result.activates(id)` recognizes unmodified Enter or Space and a left press inside. Redraw on focus changes. Highlight the control matching `router.current()`.
+4. To open a dialog, mark its controls with `.modal()` and pass `true` to `sync`. An empty modal still blocks input behind it. Sync the main controls with `false` to restore focus. Projects waits for the next draw before accepting more input so repeated Enter cannot confirm an unseen dialog.
+
+For a draggable control, use `.capture()` to keep receiving motion and release outside its bounds. Custom controls can use the clamped local `result.x` and `result.y` and check `result.inside`. Built-in controls take the original event with absolute coordinates. If focus leaves an editor during a drag, send the editor `Event::Focus(false)`. For an interrupted paste, send that blur followed by `Event::PasteEnd` directly to the old editor. The router drops the remaining paste bytes. See the [routing tests](../bindings/rust/tests/focus.rs) for examples.
 
 ## Test a selection in your own app
 

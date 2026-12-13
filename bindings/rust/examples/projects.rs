@@ -1,11 +1,11 @@
-//! A filterable project list with a live Markdown preview.
+//! Filter projects, preview Markdown and review a choice in a modal dialog.
 use std::{
     env,
     io::{self, Write},
 };
 use tidal_kit::{
-    run, Action, Align, App, Bar, BarOptions, Event, Options, PickResult, Picker, Rect, Result,
-    Theme, Tidal, Track::*,
+    run, Action, Align, App, Bar, BarOptions, Event, FocusRegion, FocusRouter, Key, Options,
+    PickResult, Picker, Rect, Result, Theme, Tidal, Track::*,
 };
 
 const LABELS: [&str; 4] = [
@@ -72,65 +72,211 @@ fn activity(ui: &mut Tidal, area: Rect, used: u32, i: usize) -> Result<()> {
     Ok(())
 }
 
+const SEARCH: u32 = 1;
+const REVIEW: u32 = 2;
+const PRINT: u32 = 3;
+const CANCEL: u32 = 4;
+
 struct Projects {
     picker: Picker,
+    focus: FocusRouter,
+    reviewing: Option<usize>,
+    modal_visible: bool,
+    rejected: bool,
+    pasting: bool,
     choice: Option<usize>,
+}
+
+impl Projects {
+    fn new() -> Result<Self> {
+        Ok(Self {
+            picker: Picker::new(&LABELS)?,
+            focus: FocusRouter::new(2)?,
+            reviewing: None,
+            modal_visible: false,
+            rejected: false,
+            pasting: false,
+            choice: None,
+        })
+    }
+
+    fn dialog(&mut self, ui: &mut Tidal, index: usize) -> Result<()> {
+        let theme = Theme::DUSK;
+        if ui.width() < 16 || ui.height() < 4 {
+            // An empty modal still blocks clicks and typing behind the dialog.
+            self.focus.sync(ui, &[], true)?;
+            ui.clear(theme.bg);
+            return ui.label(ui.area(), "Esc Cancel", Align::Center, theme);
+        }
+        let (w, h) = (ui.width().min(40), ui.height().min(6));
+        let area = Rect::new((ui.width() - w) / 2, (ui.height() - h) / 2, w, h);
+        let inner = ui.titled_panel(area, "Review project", theme)?;
+        let [name, actions] = ui.rows(inner, 0, [Flex(1), Fixed(1)])?;
+        let [print, cancel] = ui.columns(actions, 1, [Flex(1), Flex(1)])?;
+        self.focus.sync(
+            ui,
+            &[
+                FocusRegion::new(PRINT, print).modal(),
+                FocusRegion::new(CANCEL, cancel).modal(),
+            ],
+            true,
+        )?;
+        ui.label(name, LABELS[index], Align::Center, theme)?;
+        ui.button(print, "Print", self.focus.current() == Some(PRINT), theme)?;
+        ui.button(
+            cancel,
+            "Cancel",
+            self.focus.current() == Some(CANCEL),
+            theme,
+        )
+    }
 }
 
 impl App for Projects {
     fn event(&mut self, event: Event) -> Action {
-        match self.picker.handle(event) {
-            PickResult::Chosen(index) => {
-                self.choice = Some(index);
-                Action::Quit
+        // A second key in the same input batch must not activate an unseen button.
+        if self.reviewing.is_some() != self.modal_visible {
+            return Action::Redraw;
+        }
+        let Some(route) = self.focus.route(event) else {
+            return Action::Ignore;
+        };
+        if self.pasting && route.focused != Some(SEARCH) {
+            // The router drops the paste tail. Discard the prefix in the editor.
+            self.picker.handle(Event::Focus(false));
+            self.picker.handle(Event::PasteEnd);
+            self.pasting = false;
+            self.rejected = true;
+            return Action::Redraw;
+        }
+        let escape = matches!(
+            event,
+            Event::Key {
+                key: Key::Escape,
+                ..
             }
-            PickResult::Cancelled => Action::Quit,
-            PickResult::Changed | PickResult::Rejected => Action::Redraw,
-            _ => Action::Ignore,
+        );
+        if let Some(index) = self.reviewing {
+            if route.activates(PRINT) {
+                self.choice = Some(index);
+                return Action::Quit;
+            }
+            if route.activates(CANCEL) || escape {
+                self.reviewing = None;
+            }
+        } else if escape {
+            return Action::Quit;
+        } else if route.target == Some(SEARCH) || route.activates(REVIEW) {
+            // A rejected paste can leave a preview visible. Ask the picker
+            // to validate the selection through both activation paths.
+            let review = route.target == Some(REVIEW);
+            let input = if review {
+                Event::Key {
+                    key: Key::Enter,
+                    mods: Default::default(),
+                }
+            } else {
+                event
+            };
+            match input {
+                Event::PasteBegin => self.pasting = true,
+                Event::PasteEnd => self.pasting = false,
+                _ => {}
+            }
+            match self.picker.handle(input) {
+                PickResult::Chosen(i) if review => self.reviewing = Some(i),
+                PickResult::Chosen(i) => {
+                    self.choice = Some(i);
+                    return Action::Quit;
+                }
+                PickResult::Cancelled => return Action::Quit,
+                PickResult::Changed => self.rejected = false,
+                PickResult::Rejected => self.rejected = true,
+                _ if !route.consumed => return Action::Ignore,
+                _ => {}
+            }
+            return Action::Redraw;
+        }
+        if route.consumed {
+            Action::Redraw
+        } else {
+            Action::Ignore
         }
     }
 
     fn draw(&mut self, ui: &mut Tidal) -> Result<()> {
         let theme = Theme::DUSK;
         ui.clear(theme.bg);
-        if ui.width() < 24 || ui.height() < 10 {
-            return self.picker.draw(ui, ui.area(), true, theme);
-        }
-        let [body, footer] = ui.rows(ui.area(), 0, [Flex(1), Fixed(1)])?;
-        let tracks = [Flex(2), Flex(3)];
-        let [left, right] = if ui.width() < 60 {
-            ui.rows(body, 1, tracks)?
+        self.modal_visible = self.reviewing.is_some();
+        let compact = ui.width() < 24 || ui.height() < 10;
+        let (list, review, footer) = if compact {
+            (ui.area(), Rect::default(), None)
         } else {
-            ui.columns(body, 1, tracks)?
-        };
-        let list = ui.titled_panel(left, "Projects", theme)?;
-        let mut detail = ui.titled_panel(right, "Details", theme)?;
-        self.picker.draw(ui, list, true, theme)?;
-        if let Some(i) = self.picker.selected() {
-            if detail.w >= 43 {
-                detail.x += 1;
-                detail.w -= 2;
+            let [body, footer] = ui.rows(ui.area(), 0, [Flex(1), Fixed(1)])?;
+            let tracks = [Flex(2), Flex(3)];
+            let [mut left, right] = if ui.width() < 60 {
+                ui.rows(body, 1, tracks)?
+            } else {
+                ui.columns(body, 1, tracks)?
+            };
+            let review = if left.h >= 5 {
+                left.h -= 1;
+                Rect::new(left.x + 1, left.y + left.h, left.w - 2, 1)
+            } else {
+                Rect::default()
+            };
+            let list = ui.titled_panel(left, "Projects", theme)?;
+            let mut detail = ui.titled_panel(right, "Details", theme)?;
+            if let Some(i) = self.picker.selected() {
+                if detail.w >= 43 {
+                    detail.x += 1;
+                    detail.w -= 2;
+                }
+                let preview = format!("# {}\n\n{}", LABELS[i], DETAILS[i]);
+                let used = ui.markdown(detail, &preview, 0, theme)?;
+                activity(ui, detail, used, i)?;
+            } else {
+                ui.label(detail, "No selection", Align::Center, theme)?;
             }
-            let preview = format!("# {}\n\n{}", LABELS[i], DETAILS[i]);
-            let used = ui.markdown(detail, &preview, 0, theme)?;
-            activity(ui, detail, used, i)?;
-        } else {
-            ui.label(detail, "No selection", Align::Center, theme)?;
-        }
-        let keys = match footer.w {
-            0..=33 => "Enter Print  Esc Quit",
-            34..=50 => "↑↓ Select   Enter Print   Esc Quit",
-            _ => "Type to filter   ↑↓ Select   Enter Print   Esc Quit",
+            (list, review, Some(footer))
         };
-        ui.label(footer, keys, Align::Center, theme)
+        let enabled = review.w > 0 && self.picker.selected().is_some() && !self.rejected;
+        if !self.modal_visible {
+            let button = FocusRegion::new(REVIEW, review);
+            self.focus.sync(
+                ui,
+                &[
+                    FocusRegion::new(SEARCH, list),
+                    if enabled { button } else { button.disabled() },
+                ],
+                false,
+            )?;
+        }
+        let focused = self.focus.current().filter(|_| !self.modal_visible);
+        self.picker.draw(ui, list, focused == Some(SEARCH), theme)?;
+        if enabled {
+            ui.button(review, "Review", focused == Some(REVIEW), theme)?;
+        }
+        if let Some(footer) = footer {
+            let keys = match footer.w {
+                _ if self.modal_visible => "Tab Swap   Esc Cancel",
+                _ if focused == Some(REVIEW) => "Enter Review  Tab Back",
+                0..=33 => "Enter Print  Esc Quit",
+                34..=50 => "↑↓ Select   Enter Print   Esc Quit",
+                51..=62 => "Type to filter   ↑↓ Select   Enter Print   Esc Quit",
+                _ => "Type to filter   ↑↓ Select   Enter Print   Esc Quit   Tab Focus",
+            };
+            ui.label(footer, keys, Align::Center, theme)?;
+        }
+        if let Some(index) = self.reviewing {
+            self.dialog(ui, index)?;
+        }
+        Ok(())
     }
 }
 
 fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
-    let mut app = Projects {
-        picker: Picker::new(&LABELS)?,
-        choice: None,
-    };
+    let mut app = Projects::new()?;
     match env::args().skip(1).collect::<Vec<_>>().as_slice() {
         [] => {
             run(
@@ -157,24 +303,106 @@ fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
 }
 
 #[cfg(test)]
-#[test]
-fn filter_preview_and_choose() -> Result<()> {
+mod tests {
+    use super::*;
     use std::time::Duration;
-    use tidal_kit::TestScreen;
+    use tidal_kit::{Button, MouseKind, TestScreen};
 
-    let mut app = Projects {
-        picker: Picker::new(&LABELS)?,
-        choice: None,
-    };
-    let mut screen = TestScreen::new(&mut app, 80, 12, Options::default())?;
-    screen.step(Duration::ZERO)?;
-    screen.feed("日本".as_bytes());
-    screen.step(Duration::ZERO)?;
-    let preview = screen.snapshot()?;
-    assert!(preview.contains(DETAILS[1]));
-    assert!(preview.contains("guide.md · 7 days") && preview.contains("+78   −13"));
+    #[test]
+    fn filter_preview_and_choose() -> Result<()> {
+        let mut app = Projects::new()?;
+        let mut screen = TestScreen::new(&mut app, 80, 12, Options::default())?;
+        screen.step(Duration::ZERO)?;
+        screen.feed("日本".as_bytes());
+        screen.step(Duration::ZERO)?;
+        let preview = screen.snapshot()?;
+        assert!(preview.contains(DETAILS[1]));
+        assert!(preview.contains("guide.md · 7 days") && preview.contains("+78   −13"));
 
-    screen.feed(b"\r"); // Enter
-    assert_eq!(screen.app().choice, Some(1));
-    Ok(())
+        screen.feed(b"\r"); // Enter
+        assert_eq!(screen.app().choice, Some(1));
+        Ok(())
+    }
+
+    fn click(area: Rect) -> Event {
+        Event::Mouse {
+            button: Button::Left,
+            kind: MouseKind::Press,
+            x: area.x,
+            y: area.y,
+            mods: Default::default(),
+        }
+    }
+
+    #[test]
+    fn review_traps_input_and_restores_focus() -> Result<()> {
+        let mut app = Projects::new()?;
+        let mut screen = TestScreen::new(&mut app, 80, 12, Options::default())?;
+        screen.step(Duration::ZERO)?;
+        let review = screen.app().focus.bounds(REVIEW).unwrap();
+        screen.feed(b"release\t\r\r"); // Repeated Enter cannot confirm an unseen dialog.
+        screen.step(Duration::ZERO)?;
+        assert!(screen.snapshot()?.contains("Review project"));
+        assert_eq!(screen.app().focus.current(), Some(PRINT));
+        screen.dispatch(click(review)); // Block a click behind the modal.
+        screen.resize(52, 18)?; // The picker moves above the preview.
+        screen.step(Duration::ZERO)?;
+        screen.feed(b"ignored\t\r"); // Cancel
+        screen.step(Duration::ZERO)?;
+        assert!(!screen.finished());
+        assert_eq!(screen.app().focus.current(), Some(REVIEW));
+        assert!(screen.snapshot()?.contains("Enter Review"));
+        let resized = screen.app().focus.bounds(REVIEW).unwrap();
+        assert_ne!(resized, review);
+        screen.dispatch(click(resized));
+        screen.step(Duration::ZERO)?;
+        screen.dispatch(click(screen.app().focus.bounds(PRINT).unwrap()));
+        assert_eq!(screen.app().choice, Some(2));
+        Ok(())
+    }
+
+    #[test]
+    fn compact_modal_blocks_input_until_escape() -> Result<()> {
+        let mut app = Projects::new()?;
+        let mut screen = TestScreen::new(&mut app, 80, 12, Options::default())?;
+        screen.step(Duration::ZERO)?;
+        screen.feed(b"\t ");
+        screen.step(Duration::ZERO)?;
+        screen.resize(14, 3)?;
+        screen.step(Duration::ZERO)?;
+        assert!(screen.snapshot()?.contains("Esc Cancel"));
+        screen.feed(b"\r\x1b");
+        screen.timeout();
+        screen.step(Duration::ZERO)?;
+        assert!(!screen.finished());
+        assert_eq!(screen.app().focus.current(), Some(SEARCH));
+        Ok(())
+    }
+
+    #[test]
+    fn rejected_and_interrupted_pastes_do_not_confirm_stale_choices() -> Result<()> {
+        for interrupt in [false, true] {
+            let mut app = Projects::new()?;
+            let mut screen = TestScreen::new(&mut app, 80, 12, Options::default())?;
+            screen.step(Duration::ZERO)?;
+            if interrupt {
+                screen.dispatch(Event::PasteBegin);
+                screen.dispatch(Event::PasteByte(b'x'));
+                screen.feed(b"\t");
+                screen.dispatch(Event::PasteEnd);
+            } else {
+                screen.paste(b"release\n");
+                screen.feed(b"\t");
+            }
+            screen.feed(b"\r");
+            screen.step(Duration::ZERO)?;
+            assert!(!screen.finished());
+            assert!(screen.app().reviewing.is_none());
+            assert_eq!(screen.app().focus.current(), Some(SEARCH));
+            assert!(screen.app().focus.bounds(REVIEW).is_none());
+            screen.feed(b"build\r");
+            assert_eq!(screen.app().choice, Some(0));
+        }
+        Ok(())
+    }
 }

@@ -15,6 +15,10 @@ cargo test --manifest-path bindings/rust/Cargo.toml --locked --offline --feature
 
 [Projects](../bindings/rust/examples/projects.rs) は `Picker` を左に、選択中の説明を `markdown` で右に描きます。小さい画面では `columns` を `rows` に切り替えます。`Theme::HIGH_CONTRAST_LIGHT` と `Theme::HIGH_CONTRAST_DARK` も選べます。`--example projects -- --snapshot` なら対話端末が不要です。
 
+一覧で文字を入力して候補を絞り、↑↓ で移動します。Enter で確定すると、端末を復元してから選択した項目を標準出力に書き出します。**Review** が表示されているときは、クリックまたは Tab → Enter で確認画面を開けます。Tab で **Print** と **Cancel** を切り替え、Enter で実行します。Esc で確認画面を閉じると、**Review** にフォーカスが戻ります。
+
+複数の部品を扱う場合は `FocusRouter` をアプリに保持します。描画ごとに各部品の固定 ID と描画範囲を `FocusRegion` にまとめて `sync` に渡し、`current()` でフォーカスのある部品を確認します。入力は `route(event)` で振り分けます。`consumed` が真でも `target` の部品には元のイベントを渡し、アプリ全体のショートカットだけを抑止します。[モーダル画面やドラッグの実装例](RUST-COMPONENTS.md#route-input-to-multiple-controls) も参照してください。
+
 [別のクレートから利用](INSTALL-NATIVE.md) · [画面部品の API](RUST-COMPONENTS.md) · [TestScreen で時刻・入力・表示を検査](TEST-SCREEN.md)
 
 ## 新しいアプリを作る
@@ -34,7 +38,7 @@ cargo run --offline -- --snapshot
 | テンプレート | 試せる操作 |
 | --- | --- |
 | [counter](../bindings/rust/examples/counter.rs)（既定） | Enter またはクリックで加算。対話端末が必要です。 |
-| [projects](../bindings/rust/examples/projects.rs) | プレビューを見ながら絞り込み、Enter で選択。 |
+| [projects](../bindings/rust/examples/projects.rs) | 候補の絞り込みと確認画面でのフォーカス移動。 |
 | [jobs](../bindings/rust/examples/jobs.rs) | 10 万行の一覧から ID を選択。`--tsv` で [手元のデータ](JOBS.md) も使えます。 |
 | [compose](../bindings/rust/examples/compose.rs) | 複数行を編集し、Ctrl+S で標準出力に書き出し。 |
 
@@ -102,7 +106,7 @@ cargo run --manifest-path bindings/rust/Cargo.toml --offline --locked --example 
 
 ソースから試す場合は先に `zig build native -Doptimize=ReleaseSafe` を実行し、上記の `TIDAL_LIB_DIR` を `$PWD/zig-out/lib` に変更します。macOS では実行時に `DYLD_LIBRARY_PATH` を使用し、Windows MSVC ではリンク時に `tidal.lib` を使い、実行ファイルと同じ場所に `tidal.dll` を置きます。Rust 側の検証環境は Linux x86-64、Rust 1.74.0 と 1.85.1 です。
 
-`TIDAL_LIB_DIR` はビルド時のリンク先を指定します。実行時の共有ライブラリ解決は OS が担当します。配布物にはアプリに対応する共有ライブラリを同梱し、信頼できるパスから読み込んでください。`tidal_app_*`、`tidal_waker_*`、`tidal_palette_*`、`tidal_diff_*`、`tidal_pick_ex` を含む、この SDK と同じ版の ABI 1 ライブラリが必要です。
+`TIDAL_LIB_DIR` はビルド時のリンク先を指定します。実行時の共有ライブラリ解決は OS が担当します。配布物にはアプリに対応する共有ライブラリを同梱し、信頼できるパスから読み込んでください。`tidal_app_*`、`tidal_waker_*`、`tidal_palette_*`、`tidal_focus_*`、`tidal_diff_*`、`tidal_pick_ex` を含む、この SDK と同じ版の ABI 1 ライブラリが必要です。
 
 共有リンクでは、アプリ側の `Cargo.toml` から SDK を直接参照し、`static` を外します。
 
