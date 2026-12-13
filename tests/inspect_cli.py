@@ -177,6 +177,25 @@ class Inspect(unittest.TestCase):
 
 @unittest.skipUnless(sys.platform in ("linux", "darwin"), "requires POSIX PTY")
 class Viewer(TerminalTest):
+    def test_quit_behind_motion_in_a_blocked_transfer(self):
+        import termios
+        self.resize(96, 24)
+        self.proc = subprocess.Popen(
+            [binary, "--images=kitty", "--hover"], cwd=self.cwd,
+            env=dict(os.environ, TERM="xterm-kitty", NO_COLOR="", COLORTERM="truecolor"),
+            stdin=self.slave, stdout=self.slave, stderr=self.slave)
+        self.addCleanup(self.reap)
+        self.expect("\x1b[?1003h")
+        self.expect("\x1b_G")
+        # Stop reading halfway through the image. The batch spans more
+        # events than the entire read-ahead buffer and includes a drag.
+        motion = b"".join(f"\x1b[<35;{i % 90 + 1};12M".encode() for i in range(144))
+        drag = b"".join(f"\x1b[<32;{i % 90 + 1};12M".encode() for i in range(144))
+        packet = motion + b"\x1b[<0;1;12M" + drag + b"\x1b[<0;54;12mq"
+        self.assertEqual(os.write(self.master, packet), len(packet))
+        self.assertEqual(self.proc.wait(timeout=TIMEOUT), 0)
+        self.assertEqual(termios.tcgetattr(self.slave), self.before)
+
     def test_reject_binary_terminal(self):
         import termios
         result = subprocess.run([binary, "--diff-png"], stdin=self.slave, stdout=self.slave,

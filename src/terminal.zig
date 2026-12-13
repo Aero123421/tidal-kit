@@ -61,6 +61,8 @@ pub const Options = struct {
     standalone: bool = false,
     /// Standalone viewers where Q and Ctrl+C always quit. Inspect bounded
     /// input while a stalled frame waits for room, without calling the model.
+    /// Only during a stall, adjacent moves with the same button and modifiers
+    /// share a slot and keep their most recent position.
     quit_during_output: bool = false,
 };
 
@@ -156,6 +158,43 @@ fn waitControlling(fds: []posix.pollfd, timeout: i32) !usize {
     return @intCast(rc);
 }
 
+// This FIFO is only used by viewers that inspect input while writing.
+// A stalled mouse stream must leave room behind it for a quit key.
+const ReadAhead = struct {
+    const capacity = 128;
+    entries: [capacity]input.Event = undefined,
+    head: usize = 0,
+    len: usize = 0,
+
+    fn full(self: *const ReadAhead) bool {
+        return self.len == capacity;
+    }
+
+    fn push(self: *ReadAhead, ev: input.Event) void {
+        std.debug.assert(!self.full());
+        const tail = self.head + self.len;
+        if (self.len != 0 and ev == .mouse and ev.mouse.kind == .move) {
+            const last = &self.entries[(tail - 1) % capacity];
+            if (last.* == .mouse and last.mouse.kind == .move and last.mouse.button == ev.mouse.button and
+                std.meta.eql(last.mouse.mods, ev.mouse.mods))
+            {
+                last.* = ev;
+                return;
+            }
+        }
+        self.entries[tail % capacity] = ev;
+        self.len += 1;
+    }
+
+    fn pop(self: *ReadAhead) ?input.Event {
+        if (self.len == 0) return null;
+        const ev = self.entries[self.head];
+        self.head = (self.head + 1) % capacity;
+        self.len -= 1;
+        return ev;
+    }
+};
+
 const PosixTerminal = struct {
     const Self = @This();
     options: Options,
@@ -174,10 +213,7 @@ const PosixTerminal = struct {
     cleanup_deadline: ?u64 = null,
     cancelled: bool = false,
     discarding_paste: bool = false,
-    // Retain input order when checking for quit during slow output.
-    pending: [128]input.Event = undefined,
-    pending_pos: usize = 0,
-    pending_len: usize = 0,
+    pending: ReadAhead = .{},
 
     fn inputFd(self: *const Self) posix.fd_t {
         return self.private_fd orelse posix.STDIN_FILENO;
@@ -311,7 +347,7 @@ const PosixTerminal = struct {
     // Only read ahead for models with unconditional quit keys. Do not run
     // application callbacks recursively in the middle of a presentation.
     fn waitOutput(self: *Self, fd: posix.fd_t) !void {
-        const inspect = self.options.quit_during_output and self.pending_len < self.pending.len;
+        const inspect = self.options.quit_during_output and !self.pending.full();
         var fds = [_]posix.pollfd{
             .{ .fd = fd, .events = posix.POLL.OUT, .revents = 0 },
             .{ .fd = self.inputFd(), .events = posix.POLL.IN, .revents = 0 },
@@ -321,7 +357,9 @@ const PosixTerminal = struct {
         _ = try self.poll(fds[0..count], if (inspect and buffered_input) 0 else 32);
         if (fds[0].revents & (posix.POLL.HUP | posix.POLL.ERR | posix.POLL.NVAL) != 0) return error.OutputDisconnected;
         if (!inspect or (!buffered_input and fds[1].revents == 0)) return;
-        while (self.pending_len < self.pending.len) {
+        // Recheck output even if every event replaces a previous move.
+        for (0..ReadAhead.capacity) |_| {
+            if (self.pending.full()) return;
             const ev = (self.readEvent(0, null, true) catch |err| switch (err) {
                 error.EndOfStream, error.PasteInterrupted => {
                     self.cancelled = true;
@@ -335,8 +373,7 @@ const PosixTerminal = struct {
                 self.cancelled = true;
                 return error.TerminalStopped;
             }
-            self.pending[self.pending_len] = ev;
-            self.pending_len += 1;
+            self.pending.push(ev);
         }
     }
 
@@ -450,15 +487,7 @@ const PosixTerminal = struct {
     pub fn nextWithWaker(self: *Self, timeout_ms: i32, waker: ?*const Waker) !?input.Event {
         if (!self.active) return error.TerminalClosed;
         if (self.stopped()) return error.EndOfStream;
-        if (self.pending_pos < self.pending_len) {
-            const ev = self.pending[self.pending_pos];
-            self.pending_pos += 1;
-            if (self.pending_pos == self.pending_len) {
-                self.pending_pos = 0;
-                self.pending_len = 0;
-            }
-            return ev;
-        }
+        if (self.pending.pop()) |ev| return ev;
         return self.readEvent(timeout_ms, waker, false);
     }
 
@@ -770,4 +799,48 @@ test "inline overrides alternate screen and rejects absolute mouse input before 
         try t.expectError(error.InvalidSize, Terminal.init(.{ .inline_rows = 8193 }));
         try t.expectError(error.InlineMouseUnsupported, Terminal.init(.{ .inline_rows = 1, .mouse = true }));
     }
+}
+
+test "output stalls retain the latest compatible move and all input boundaries" {
+    var queue: ReadAhead = .{};
+    const t = std.testing;
+    // Advance the last three slots across the end of the ring buffer.
+    for (0..ReadAhead.capacity - 1) |i| queue.push(.{ .paste_byte = @intCast(i) });
+    for (0..ReadAhead.capacity - 1) |i| try t.expectEqual(i, queue.pop().?.paste_byte);
+    var m = input.Mouse{ .kind = .move, .button = .none, .x = 0, .y = 42 };
+    for (0..8192) |i| {
+        m.x = i;
+        queue.push(.{ .mouse = m });
+    }
+    m.button = .left;
+    m.kind = .press;
+    queue.push(.{ .mouse = m });
+    m.kind = .move;
+    queue.push(.{ .mouse = m });
+    m.x = 18;
+    m.pixel = .{ .x = 151, .y = 672, .cell_w = 8, .cell_h = 16 };
+    queue.push(.{ .mouse = m });
+    m.mods.shift = true;
+    queue.push(.{ .mouse = m });
+    m.button = .right;
+    queue.push(.{ .mouse = m });
+    queue.push(.{ .focus = false });
+    queue.push(.{ .mouse = m });
+    m.kind = .release;
+    queue.push(.{ .mouse = m });
+    queue.push(.{ .key = .{ .code = .char, .cp = 'x' } });
+    try t.expectEqual(8191, queue.pop().?.mouse.x);
+    try t.expectEqual(.press, queue.pop().?.mouse.kind);
+    const moved = queue.pop().?.mouse;
+    try t.expectEqual(151, moved.pixel.?.x);
+    try t.expect(moved.x == 18 and !moved.mods.shift);
+    try t.expect(queue.pop().?.mouse.mods.shift);
+    try t.expectEqual(.right, queue.pop().?.mouse.button);
+    try t.expect(!queue.pop().?.focus);
+    try t.expectEqual(.move, queue.pop().?.mouse.kind);
+    try t.expectEqual(.release, queue.pop().?.mouse.kind);
+    try t.expectEqual('x', queue.pop().?.key.cp);
+    try t.expect(queue.pop() == null);
+    for (0..ReadAhead.capacity) |_| queue.push(.paste_end);
+    try t.expect(queue.full());
 }

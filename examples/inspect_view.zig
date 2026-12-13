@@ -24,7 +24,7 @@ mode: Mode,
 position: f64 = 0.5,
 cursor: Point,
 marked: bool = false,
-hover: bool = false;
+hover: bool = false,
 canvas: ui.Rect = .{},
 drag: ?Viewport.Position = null,
 help: bool = false,
