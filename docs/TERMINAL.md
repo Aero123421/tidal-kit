@@ -23,7 +23,14 @@ printf '%s\n' London 東京 Lima | zig-out/rust/debug/examples/choose
 printf '%s\n' London 東京 Lima | zig-out/bin/go-choose
 ```
 
-The following shell example captures only the result. The shell removes the trailing newline.
+On Windows, build with `zig build apps` and use an attached console. This **cmd.exe** example opens a full-screen picker, including when both standard streams are redirected. Enter writes the selected line to the file. Use a fresh destination because the shell opens it before launching the picker.
+
+```bat
+(echo London&echo Tokyo&echo Lima) | zig-out\bin\choose.exe > city.txt
+type city.txt
+```
+
+The following POSIX shell example captures only the result. The shell removes the trailing newline.
 
 ```sh
 if city=$(printf '%s\n' London 東京 Lima | zig-out/bin/choose); then
@@ -43,8 +50,8 @@ Selection writes the exact label followed by LF. Cancellation writes nothing. Bo
 
 | Zig terminal option | Default | When enabled |
 | --- | --- | --- |
-| `controlling_tty` | `false` | Read keys, query size and send all terminal output, including setup and cleanup, through a private read/write handle to `/dev/tty`. |
-| `inline_rows` | `0` | Use at most the requested number of rows on the main screen. Valid heights are 1 through 8192. |
+| `controlling_tty` | `false` | Read keys, query size and send all terminal output, including setup and cleanup, through `/dev/tty` or the attached Windows console. |
+| `inline_rows` | `0` | Linux and macOS only. Use at most the requested number of rows on the main screen. Valid heights are 1 through 8192. |
 | `standalone` | `false` | In a foreground Zig program, handle SIGWINCH for repaint and SIGINT, SIGTERM and SIGHUP for shutdown. |
 
 For example, a Zig model can keep its existing event and drawing methods.
@@ -53,7 +60,7 @@ For example, a Zig model can keep its existing event and drawing methods.
 try ui.run(allocator, &model, .{
     .terminal = .{
         .controlling_tty = true,
-        .inline_rows = 6,
+        .inline_rows = if (@import("builtin").os.tag == .windows) 0 else 6,
         .focus = true,
     },
 });
@@ -66,7 +73,11 @@ Read candidates before the call or arrange a separate producer for streaming inp
 
 Use `try ui.terminal.writeUtf8(std.io.getStdOut(), value)` after cleanup for a plain UTF-8 result. The function checks the entire slice first. Attached Win32 consoles receive UTF-16 through `WriteConsoleW`, even if the restored console code page is 437. Files, pipes and POSIX terminals receive exactly the original bytes. It does not add a newline or escape terminal control characters. Validate the content for its destination.
 
-Linux and macOS support both private terminal I/O and inline drawing. Your process must be in the controlling terminal’s foreground group to use `/dev/tty`. A detached process, a background job or an unavailable device causes an error with no fallback to a pipe. The driver leaves the standard descriptors and their file status flags alone. Terminal attributes such as echo belong to the device, so other handles to the same terminal will also see raw mode. Give the UI exclusive access until it has closed. Windows rejects these options before changing console modes. The portable WebAssembly renderer has no terminal driver.
+With `controlling_tty`, the driver leaves standard streams alone and never falls back to sending terminal traffic down a pipe. Give the UI exclusive access to the device until it has closed. Modes such as echo are shared with other processes attached to it.
+
+- On **Linux and macOS**, open `/dev/tty` from a process in the foreground job. Detached processes and background jobs fail before changing terminal modes.
+- On **Windows**, use an attached console with VT output. The driver opens separate handles to `CONIN$` and `CONOUT$` and closes them on exit. A detached command fails without creating a window. Private sessions read one console record at a time so keystrokes queued after an accepted choice remain available to the next reader. Use `inline_rows = 0`. A positive height is rejected at startup.
+- In **WebAssembly**, the host owns the terminal and its streams.
 
 ## Inline drawing
 
@@ -79,7 +90,7 @@ Start at column one on a **fresh line**, with the space below it available to th
 
 ## Native hosts
 
-Rust and Go expose the same options on their event loops and pickers. Both picker wrappers return **zero-based** indices into the original list.
+In [Python](PYTHON.md), use `App(controlling_tty=True)` for a full-screen app. Rust and Go expose the same options on their event loops and pickers. Both picker wrappers return **zero-based** indices into the original list. Set the height in these Linux and macOS examples to `0` for a full-screen picker on any of the three platforms.
 
 | Binding | Picker call | Cancellation |
 | --- | --- | --- |
@@ -95,7 +106,7 @@ The [C API](../include/tidal.h) adds `tidal_app_open_ex(mouse, tick_ms, flags, i
 int main(void) {
     static const uint8_t labels[] = "dev\0staging\0production";
     uint32_t choice = tidal_pick_ex(labels, sizeof labels, 0,
-                                    TIDAL_CONTROLLING_TTY, 4);
+                                    TIDAL_CONTROLLING_TTY, 0);
     if (choice == UINT32_MAX) return 2;
     if (choice == 0) return 1;
     return printf("%u\n", (unsigned)choice) < 0;
@@ -118,7 +129,7 @@ If the terminal reports more than 8,192 cells on either axis or more than 1,048,
 
 The native API and default Zig loop leave process signal handlers alone. Raw Ctrl+C is an input key and normally ends the loop. An externally delivered signal follows the host's own policy. Zig applications that own process signals can opt into [standalone mode](PLATFORMS.md). When using `Terminal.init` directly, immediately pair it with `defer tty.deinit();` and call `try tty.restore();` on normal exit to check for cleanup errors.
 
-A private terminal is opened nonblocking and close-on-exec. The frame writer in an embedded session fails after about five seconds without write progress. Standalone sessions can instead be stopped by signal while waiting. The Zig app and hybrid loops treat a stop during terminal setup as a normal shutdown, including when the initial VT write stalls. Cleanup allows up to 80 ms of extra waiting on blocked private output, then prioritizes restoring input attributes. Direct `tty.writer()` access is a raw file writer and may return `WouldBlock`. An interrupted frame, a disconnect, a panic or a killed process can leave visual state behind. Once back at a shell, `stty sane` and `reset` can help recover.
+On Linux and macOS a private terminal is opened nonblocking and close-on-exec. The frame writer in an embedded session fails after about five seconds without write progress. Standalone sessions can instead be stopped by signal while waiting. The Zig app and hybrid loops treat a stop during terminal setup as a normal shutdown, including when the initial VT write stalls. Cleanup allows up to 80 ms of extra waiting on blocked private output, then prioritizes restoring input attributes. Direct `tty.writer()` access is a raw file writer and may return `WouldBlock`. An interrupted frame, a disconnect, a panic or a killed process can leave visual state behind. Once back at a shell, `stty sane` and `reset` can help recover.
 
 ## Check the integration
 

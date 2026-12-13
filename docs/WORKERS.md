@@ -14,7 +14,7 @@ behavior to apply backpressure to a fast producer.
 The [Zig worker](../examples/worker.zig) hashes a regular file in 256 KiB
 chunks. Press Enter to start. Escape or Ctrl+C cancels without printing a
 partial digest. The UI runs on the foreground controlling terminal on Linux
-and macOS. Only the final hash goes to stdout.
+and macOS or on the attached Windows console. Only the final hash goes to stdout.
 
 ```sh
 zig build worker -- --sample
@@ -23,10 +23,12 @@ digest=$(zig-out/bin/worker < README.md)
 printf '%s\n' "$digest"
 ```
 
-The sample hashes the three bytes `abc`. The Windows console supports
-the built-in sample. Use `--snapshot` on any platform to inspect the initial
-screen without a terminal. The [Go worker](../bindings/go/cmd/worker/main.go)
-accepts the same regular-file input on Linux and macOS. The
+The sample hashes the three bytes `abc`. On Windows, use
+`zig-out\bin\worker.exe < README.md > digest.txt` in **cmd.exe**.
+Use `--snapshot` on any platform to inspect the initial screen without a
+terminal. The [Go worker](../bindings/go/cmd/worker/main.go) accepts the
+same regular-file input. Pipes are rejected because a blocked file read
+would delay cancellation. The
 [Rust worker](../bindings/rust/examples/worker.rs) counts primes on a separate
 thread. Its `--exit-on-done` flag prints the final count after terminal
 restoration. See the [Rust](../bindings/rust/README.md) and [Go](../bindings/go/README.md) build guides.

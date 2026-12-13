@@ -29,10 +29,10 @@ choice=$(zig-out/bin/jobs --tsv < jobs.tsv)
 printf 'Picked %s\n' "$choice"
 ```
 
-Add `--snapshot` to print an 80 × 12 preview without a terminal. This also
-works for the Windows binary with redirected input. Interactive TSV needs
-a separate controlling terminal, available on Linux and macOS. The generated
-queue is available interactively on all three platforms.
+On Windows, open **cmd.exe** in an attached console and run
+`zig-out\bin\jobs.exe --tsv < jobs.tsv > selected.txt`. The UI uses the
+console while the result goes to the file. For scripts without a terminal,
+add `--snapshot` to print an 80 × 12 preview on any platform.
 
 | Field | Accepted values |
 | --- | --- |

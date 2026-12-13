@@ -1,5 +1,5 @@
 //! Compute a file digest off the UI thread. No polling tick or animation.
-//! On POSIX use "worker < file" and capture stdout in a shell pipeline.
+//! Use "worker < file" in sh or cmd.exe and capture stdout in a pipeline.
 const std = @import("std");
 const ui = @import("tidal");
 const Sha256 = std.crypto.hash.sha2.Sha256;
@@ -76,7 +76,7 @@ const Model = struct {
 const usage =
     \\usage: worker < file  |  worker --sample  |  worker --snapshot
     \\  Enter starts SHA-256. Escape or Ctrl+C cancels without printing a hash.
-    \\  Redirect a regular file on Linux or macOS. The sample hashes "abc".
+    \\  Redirect a regular file. The sample hashes "abc".
     \\
 ;
 
@@ -104,7 +104,7 @@ fn run() !void {
     }
     if (args.len == 2 and !std.mem.eql(u8, flag, "--sample")) return error.Usage;
     if (args.len == 1 and !stdin.isTty()) {
-        if (!ui.stream.supports_pipe or (try stdin.stat()).kind != .file) return error.ExpectedRegularFile;
+        if ((try stdin.stat()).kind != .file) return error.ExpectedRegularFile;
         model.source = stdin;
     }
     try ui.run(allocator, &model, .{
@@ -113,7 +113,7 @@ fn run() !void {
         .terminal = .{
             .focus = true,
             .standalone = true,
-            .controlling_tty = ui.stream.supports_pipe,
+            .controlling_tty = true,
             .inline_rows = if (ui.stream.supports_pipe) 1 else 0,
         },
     });

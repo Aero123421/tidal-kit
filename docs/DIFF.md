@@ -16,7 +16,7 @@ git diff --cached --no-color | zig-out/bin/changes
 zig-out/bin/changes --once < proposed.patch
 ```
 
-On Linux and macOS the interactive pipe uses the foreground controlling terminal for display and keys. Use `--once` for jobs without a foreground terminal. Redirected stdout, empty input, and pipes on other platforms also select the plain summary. Use `--sample` with a terminal to try the viewer without a pipe.
+The interactive pipe reads keys from the foreground terminal on Linux and macOS, or from an attached Windows console. Use `--once` for jobs without a terminal. Redirected stdout or an empty patch also selects the plain summary. Use `--sample` with a terminal to try the viewer without a pipe.
 
 ```console
 $ zig-out/bin/changes --sample --once

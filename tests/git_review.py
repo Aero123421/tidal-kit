@@ -154,6 +154,22 @@ class GitReview(unittest.TestCase):
         self.assertIn("Binary file", binary_view)
         self.assertNotIn("binary payload", binary_view)
 
+    def test_raw_listing_requires_redirection(self):
+        self.write("keep", "first\n")
+        self.commit("initial")
+        self.write("keep", "second\n")
+        master, slave = pty.openpty()
+        try:
+            p = subprocess.run([binary, "--list", "-z"], cwd=self.repo, env=self.env,
+                               input=b"", stdout=slave, stderr=subprocess.PIPE,
+                               start_new_session=True, timeout=TIMEOUT)
+            self.assertEqual(p.returncode, 1, p)
+            self.assertIn(b"requires redirected stdout", p.stderr)
+            self.assertFalse(select.select([master], [], [], 0)[0])
+        finally:
+            os.close(master)
+            os.close(slave)
+
     @unittest.skipUnless(sys.platform == "linux", "raw Linux filename bytes")
     def test_text_in_a_non_utf8_path(self):
         path = b"raw-\xff.txt"

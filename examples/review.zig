@@ -20,7 +20,7 @@ const usage =
     \\  --file PATH    Start at this exact repository-relative path
     \\  --unified      Start with a single column instead of automatic split
     \\  --map          Explore additions and deletions by file
-    \\  --list         Print escaped paths, or raw NUL-separated paths with -z
+    \\  --list         Print escaped paths. -z writes NUL records to a pipe or file.
     \\  --snapshot     Print a plain text screen (default 120 by 24)
     \\  --svg          Export the same screen as a standalone SVG
     \\  --width / --height   Set the preview size in cells
@@ -112,10 +112,9 @@ fn review() !void {
     if (opts.output == .list or (opts.output == .auto and !stdout.isTty())) {
         defer list.destroy();
         if (opts.file != null or opts.unified or opts.map) return error.Usage;
-        var out = std.io.bufferedWriter(stdout.writer());
+        var out = try ui.records.Output.init(stdout, if (opts.nul) .nul else .lines);
         for (list.files, 0..) |file, i| {
-            try out.writer().writeAll(if (opts.nul) file.path else list.labels[i]);
-            try out.writer().writeByte(if (opts.nul) 0 else '\n');
+            try out.write(if (opts.nul) file.path else list.labels[i]);
         }
         return out.flush();
     }
@@ -170,6 +169,8 @@ pub fn main() u8 {
     review() catch |err| {
         if (err == error.Usage) {
             std.debug.print("{s}", .{usage});
+        } else if (err == error.RawTerminalOutput) {
+            std.debug.print("tidal-review: --list -z requires redirected stdout\n", .{});
         } else std.debug.print("tidal-review: {s}\n", .{store.describe(err)});
         return 1;
     };

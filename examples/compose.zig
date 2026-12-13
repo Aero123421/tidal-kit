@@ -83,7 +83,7 @@ pub fn main() !void {
     }
     try ui.run(a, &app, .{ .terminal = .{
         .standalone = true,
-        .controlling_tty = !out.isTty(),
+        .controlling_tty = !out.isTty() or !std.io.getStdIn().isTty(),
         .mouse = true,
         .focus = true,
     } });

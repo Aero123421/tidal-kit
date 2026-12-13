@@ -67,13 +67,13 @@ The list is a snapshot. Switching comparisons also reloads it. Patches are read 
 
 ```sh
 tidal-review --staged --list
-tidal-review --base main --list -z
+tidal-review --base main --list -z > paths.bin
 tidal-review --staged --file src/main.zig --snapshot --width 80 --height 18
 tidal-review --base main --file src/main.zig --svg > review.svg
 tidal-review --base main --map --svg > file-map.svg
 ```
 
-Redirecting standard output selects `--list` by default. It prints one path per line, escaping tabs, line breaks, backslashes, control characters and invalid bytes. Use `--list -z` for the original path bytes terminated by NUL. Pass the original repository-relative path to `--file`. The snapshots include visible source text and default to 120 × 24 cells. Inspect them before sharing.
+Redirecting standard output selects `--list` by default. It prints one path per line, escaping tabs, line breaks, backslashes, control characters and invalid bytes. Use `--list -z` for the original path bytes terminated by NUL. It requires a file or pipe. You can [select one of these paths](CHOOSE.md) without losing embedded line breaks. Pass the original repository-relative path to `--file`. The snapshots include visible source text and default to 120 × 24 cells. Inspect them before sharing.
 
 ## Reproduce the screenshots
 

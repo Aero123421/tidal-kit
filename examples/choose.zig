@@ -26,7 +26,7 @@ const Model = struct {
 const usage =
     \\Usage: choose [--read0] [--print0] [--filter QUERY]
     \\
-    \\Read a pipe or file. Search on /dev/tty, then press Enter to select
+    \\Read a pipe or file. Search in the terminal, then press Enter to select
     \\or Esc to cancel. Default input and output are UTF-8 lines.
     \\
     \\  --read0         Read NUL-separated bytes. Escape names for display.
@@ -82,7 +82,7 @@ fn choose(opts: Options) !u8 {
     }
     // Reject before touching stdin or opening the picker. The raw bytes
     // could contain terminal commands even when the label looks harmless.
-    if (opts.print0 and (stdout.isTty() or stdout.isCygwinPty())) return error.RawTerminalOutput;
+    var out = try ui.records.Output.init(stdout, if (opts.print0) .nul else .lines);
     const stdin = std.io.getStdIn();
     if (stdin.isTty()) return error.PipeOrRedirectInput;
     const data = try allocator.alloc(u8, ui.records.max_bytes + 1);
@@ -96,16 +96,19 @@ fn choose(opts: Options) !u8 {
         var scratch: ui.Picker.LineBuffer = undefined;
         var model = Model{ .picker = try ui.Picker.initLinePrompt(list.labels, &indices, &scratch) };
         try ui.run(allocator, &model, .{
-            .terminal = .{ .controlling_tty = true, .inline_rows = 6, .focus = true, .standalone = true },
+            .terminal = .{
+                .controlling_tty = true,
+                .inline_rows = if (@import("builtin").os.tag == .windows) 0 else 6,
+                .focus = true,
+                .standalone = true,
+            },
         });
         indices[0] = model.chosen orelse return 0;
         break :interactive indices[0..1];
     };
     if (selected.len == 0) return 1;
-    var out = std.io.bufferedWriter(stdout.writer());
     for (selected) |index| {
-        try out.writer().writeAll(if (opts.print0) list.values[index] else list.labels[index]);
-        try out.writer().writeByte(if (opts.print0) 0 else '\n');
+        try out.write(if (opts.print0) list.values[index] else list.labels[index]);
     }
     try out.flush();
     return 0;

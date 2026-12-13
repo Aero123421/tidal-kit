@@ -176,7 +176,7 @@ fn run(bad_row: *usize) !void {
     }
 
     try ui.run(allocator, &app, .{ .terminal = .{
-        .controlling_tty = @import("builtin").os.tag != .windows,
+        .controlling_tty = true,
         .standalone = true,
         .mouse = true,
         .focus = true,

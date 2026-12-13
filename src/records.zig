@@ -16,6 +16,67 @@ pub const Format = enum {
     nul,
 };
 
+/// A pipeline result writer. Open before requesting input, write only after
+/// closing the UI. Lines are checked UTF-8 labels. NUL records are raw bytes
+/// and require a pipe or file. The caller retains the file and must flush.
+pub const Output = struct {
+    format: Format,
+    buffer: std.io.BufferedWriter(4096, std.fs.File.Writer),
+    console: bool,
+
+    pub fn init(file: std.fs.File, format: Format) !Output {
+        const tty = file.isTty();
+        if (format == .nul and (tty or file.isCygwinPty())) return error.RawTerminalOutput;
+        return .{
+            .format = format,
+            .buffer = std.io.bufferedWriter(file.writer()),
+            .console = @import("builtin").os.tag == .windows and tty,
+        };
+    }
+
+    pub fn write(self: *Output, record: Text) !void {
+        if (record.len == 0) return error.EmptyRecord;
+        switch (self.format) {
+            .lines => {
+                try validateLine(record);
+                if (self.console) {
+                    const file = self.buffer.unbuffered_writer.context;
+                    try @import("terminal.zig").writeUtf8(file, record);
+                    return file.writeAll("\r\n");
+                }
+            },
+            .nul => if (std.mem.indexOfScalar(u8, record, 0) != null) return error.EmbeddedNul,
+        }
+        try self.buffer.writer().writeAll(record);
+        try self.buffer.writer().writeByte(if (self.format == .nul) 0 else '\n');
+    }
+
+    pub fn flush(self: *Output) !void {
+        try self.buffer.flush();
+    }
+};
+
+test "pipeline results validate an entire record before writing its first byte" {
+    var tmp = t.tmpDir(.{});
+    defer tmp.cleanup();
+    const file = try tmp.dir.createFile("result", .{ .read = true });
+    defer file.close();
+    var lines = try Output.init(file, .lines);
+    try t.expectError(error.EmptyRecord, lines.write(""));
+    try t.expectError(error.InvalidUtf8, lines.write("broken\xff"));
+    try t.expectError(error.ControlCharacterInLabel, lines.write("first\nsecond"));
+    try t.expectError(error.ControlCharacterInLabel, lines.write("a" ** 4800 ++ "\x1b"));
+    try lines.write("試験");
+    try lines.flush();
+    var raw = try Output.init(file, .nul);
+    try t.expectError(error.EmbeddedNul, raw.write("one\x00two"));
+    try raw.write("name\n\xff");
+    try raw.flush();
+    try file.seekTo(0);
+    var buf: [128]u8 = undefined;
+    try t.expectEqualStrings("試験\nname\n\xff\x00", buf[0..try file.readAll(&buf)]);
+}
+
 pub const List = struct {
     /// Original bytes without record separators. Never send these to a terminal.
     values: []const Text,

@@ -2,6 +2,8 @@
 
 The [Zig chooser](../examples/choose.zig) reads candidates from stdin, searches on the foreground terminal and writes the result to stdout after restoring the terminal. Use `--read0` and `--print0` together to preserve filenames that contain spaces, newlines, backslashes or invalid UTF-8. The [Go and Rust examples](TERMINAL.md) support the default UTF-8 line workflow.
 
+The picker takes six lines in a Linux or macOS foreground terminal. In an attached Windows console it uses the full screen. See the [cmd.exe example](TERMINAL.md) for file redirection. Use a byte-preserving pipe when forwarding raw filenames.
+
 ## Find the last commit touching one file
 
 From a Git worktree on Linux or macOS, build with Zig 0.14.1. Run the following in Bash.

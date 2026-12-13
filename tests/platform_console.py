@@ -236,6 +236,8 @@ def windows_worker(exe):
     # console is already attached. Never detach from or modify a user's tty.
     import ctypes as c
     from ctypes import wintypes as w
+    from hashlib import sha256
+    from tempfile import TemporaryFile
     import msvcrt
 
     kernel = c.WinDLL("kernel32", use_last_error=True)
@@ -270,6 +272,8 @@ def windows_worker(exe):
     cursor_info = bind("GetConsoleCursorInfo", w.BOOL, HANDLE, P(Cursor))
     screen_info = bind("GetConsoleScreenBufferInfo", w.BOOL, HANDLE, P(Screen))
     send = bind("WriteConsoleInputW", w.BOOL, HANDLE, c.c_void_p, DWORD, P(DWORD))
+    pending = bind("GetNumberOfConsoleInputEvents", w.BOOL, HANDLE, P(DWORD))
+    read_keys = bind("ReadConsoleInputW", w.BOOL, HANDLE, c.c_void_p, DWORD, P(DWORD))
     read_cells = bind("ReadConsoleOutputCharacterW", w.BOOL, HANDLE, c.c_void_p,
                       DWORD, w._COORD, P(DWORD))
 
@@ -304,14 +308,15 @@ def windows_worker(exe):
     def shortcut(letter):
         return key(ord(letter) - 64, vk=ord(letter), ctrl=True)
 
-    def deliver(proc, data):
+    def deliver(proc, data, mouse=True):
         end = time.monotonic() + TIMEOUT
         while flags(hi) & 7 or get_cp() != 65001:
             require(proc.poll() is None and time.monotonic() < end,
                     "Win32 console did not enter raw UTF-8 mode")
             time.sleep(.02)
-        require(flags(hi) & 0x18 == 0x18 and not flags(hi) & 0x40,
-                "Expected mouse/window events and Quick Edit disabled")
+        required = 0x18 if mouse else 0x08
+        require(flags(hi) & required == required and not flags(hi) & 0x40,
+                "Expected requested input events and Quick Edit disabled")
         count = DWORD()
         check(send(hi, c.create_string_buffer(data), len(data) // 20, c.byref(count)))
         require(count.value * 20 == len(data), "Short console input write")
@@ -343,10 +348,86 @@ def windows_worker(exe):
             require(pos >= start, f"Missing {ch!r} in Compose result under CP437")
             start = pos + 1
 
+    def check_redirected():
+        # A submit must leave typeahead in the console for the next reader.
+        check_pipeline([str(exe.with_name("compose.exe"))], None, packet + key(ord("!")), SAMPLE.encode())
+        count = DWORD()
+        check(pending(hi, c.byref(count)))
+        require(count.value > 0, "Compose consumed the next console key")
+        records = c.create_string_buffer(count.value * 20)
+        check(read_keys(hi, records, count, c.byref(count)))
+        events = struct.iter_unpack("<H2xI4HI", records.raw[:20 * count.value])
+        require(any(tag == 1 and down and unit == ord("!") for tag, down, _, _, _, unit, _ in events),
+                "Console typeahead was lost")
+
+    def check_pipeline(command, data, keys, expected):
+        before = state()
+        source = subprocess.PIPE if data is None or isinstance(data, bytes) else data
+        destination = handles[1] if expected is None else subprocess.PIPE
+        with subprocess.Popen(command, stdin=source, stdout=destination, stderr=subprocess.PIPE) as proc:
+            try:
+                if isinstance(data, bytes):
+                    proc.stdin.write(data)
+                    proc.stdin.close()
+                    proc.stdin = None
+                deliver(proc, keys, mouse=False)
+                if data is None:
+                    # Keep Compose's input pipe open and empty during the entire interaction.
+                    proc.wait(timeout=TIMEOUT)
+                result, errors = proc.communicate(timeout=TIMEOUT)
+                require((proc.returncode, result, errors) == (0, expected, b""),
+                        f"Unexpected pipeline result: {proc.returncode}, {result!r}, {errors!r}")
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+        require(before == state(), "Pipeline changed console settings")
+
+    def check_private_handles(library):
+        std = bind("GetStdHandle", HANDLE, DWORD)
+        process = bind("GetCurrentProcess", HANDLE)()
+        get_count = bind("GetProcessHandleCount", w.BOOL, HANDLE, P(DWORD))
+
+        def handle_count():
+            count = DWORD()
+            check(get_count(process, c.byref(count)))
+            return count.value
+
+        def streams():
+            return tuple(std(n) for n in (-10, -11, -12))
+
+        before, original = state(), streams()
+        for index in range(8):
+            app = library.tidal_app_open_ex(0, 0, 1, 0)
+            require(app, "Failed to open attached console through DLL")
+            try:
+                require(streams() == original, "Opening the console replaced a standard handle")
+                require(not library.tidal_app_open_ex(0, 0, 1, 0), "Concurrent terminal accepted")
+            finally:
+                require(library.tidal_app_close(app), "Failed to close attached console")
+            require(streams() == original and state() == before, "DLL did not restore console")
+            # Allow initialization during the first session. Wine 10 returns
+            # zero for this counter, so only Windows checks the actual count.
+            if index == 0:
+                baseline = handle_count()
+        require(handle_count() <= baseline, "Private console handle leak")
+
     cjk = b"".join(key(ord(ch)) for ch in SAMPLE[:-2])
     packet = cjk
     high, low = struct.unpack("<HH", SAMPLE[-1].encode("utf-16-le"))
     packet += key(high, repeat=2) + key(low, repeat=2) + shortcut("S")
+    # A detached caller gets an error, without creating a console.
+    detached = subprocess.run([str(exe.with_name("compose.exe"))], input=b"unread",
+                              capture_output=True, creationflags=subprocess.DETACHED_PROCESS, timeout=TIMEOUT)
+    require(detached.returncode != 0 and not detached.stdout and b"NotATerminal" in detached.stderr,
+            f"Detached Compose did not report a missing console: {detached!r}")
+    dll = exe.with_name("tidal.dll")
+    if dll.is_file():  # zig build apps alone does not install the DLL
+        library = c.CDLL(str(dll))
+        library.tidal_app_open_ex.argtypes = [DWORD] * 4
+        library.tidal_app_open_ex.restype = c.c_void_p
+        library.tidal_app_close.argtypes = [c.c_void_p]
+        library.tidal_app_close.restype = DWORD
+        require(not library.tidal_app_open_ex(0, 0, 1, 0), "Detached DLL opened a console")
     check(allocate())
     handles = []
     try:
@@ -363,6 +444,24 @@ def windows_worker(exe):
             after = state()
             require(after == before, f"Console settings changed from {before} to {after}")
         check_compose()
+        check_redirected()
+        choose = [str(exe.with_name("choose.exe"))]
+        lines = "alpha\n東京\n".encode()
+        select_second = key(0, vk=0x28) + key(13, vk=13)
+        check_pipeline(choose, lines, select_second, "東京\n".encode())
+        check_pipeline(choose, lines, key(27, vk=27), b"")
+        jobs = [str(exe.with_name("jobs.exe")), "--tsv"]
+        check_pipeline(jobs, b"api/17\tAPI\trunning\ndocs/18\tDocs\tqueued\n", select_second, b"docs/18\n")
+        patch = b"--- a/file\n+++ b/file\n@@ -1 +1 @@\n-old\n+new\n"
+        check_pipeline([str(exe.with_name("changes.exe"))], patch, key(ord("q")), None)
+        with TemporaryFile() as source:
+            payload = bytes(range(256)) * 1025
+            source.write(payload)
+            source.seek(0)
+            digest = sha256(payload).hexdigest().encode() + b"\n"
+            check_pipeline([str(exe.with_name("worker.exe"))], source, key(13, vk=13), digest)
+        if dll.is_file():
+            check_private_handles(library)
     finally:
         for fd in handles:
             os.close(fd)
@@ -380,7 +479,8 @@ def main():
                         "import sys, platform_console as p; p.windows_worker(p.Path(sys.argv[1]))",
                         str(exe)], cwd=Path(__file__).parent, creationflags=subprocess.DETACHED_PROCESS,
                        stdin=subprocess.DEVNULL, check=True, timeout=TIMEOUT * 7)
-        print("PASS isolated Win32 console, UTF-16 repeats, save, Ctrl+Q/C, Compose under CP437, mode and CP restore")
+        print("PASS isolated Win32 console, UTF-16 repeats, save, Ctrl+Q/C, CP437, "
+              "Compose, Choose, Jobs, Changes, Worker, redirected I/O, typeahead, mode and CP restore")
     elif os.name == "posix":
         for keycode in (b"\x11", b"\x03", None, signal.SIGTERM, signal.SIGHUP, signal.SIGINT,
                         "delimiter", "gesture", "oversize"):

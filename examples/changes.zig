@@ -1,6 +1,5 @@
 //! Read a finite, uncolored patch from stdin. Patch paths are never opened.
 const std = @import("std");
-const builtin = @import("builtin");
 const ui = @import("tidal");
 const chrome = @import("review/chrome.zig");
 
@@ -171,7 +170,6 @@ fn review() !void {
     var patch = try ui.diff.Patch.parse(allocator, bytes, limits);
     defer patch.deinit();
 
-    const tty = builtin.os.tag == .linux or builtin.os.tag == .macos;
     if (output == .snapshot or output == .svg) {
         var app = Model{ .view = try patch.splitView() };
         if (!split) app.view.layout = .unified;
@@ -187,7 +185,7 @@ fn review() !void {
         defer allocator.free(text);
         return ui.terminal.writeUtf8(stdout, text);
     }
-    if (output == .once or !stdout.isTty() or patch.rows.len == 0 or (!tty and !stdin.isTty())) {
+    if (output == .once or !stdout.isTty() or patch.rows.len == 0) {
         const s = patch.stats;
         return stdout.writer().print("files={d} hunks={d} additions={d} deletions={d}\n", .{ s.files, s.hunks, s.additions, s.deletions });
     }
