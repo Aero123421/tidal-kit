@@ -2,7 +2,7 @@
 
 Run `zig build projects` to try the [project review queue](../examples/projects.zig). Type to filter, move with ↑ and ↓, then press Enter to review a project. Tab to Cancel or press Esc to dismiss the dialog. Esc clears a filter before quitting. Uppercase Q quits immediately. Changes last for the session.
 
-Use a [scrolling column](SCROLL-FORMS.md) to keep keyboard access to fields below the bottom edge. To let people drag the boundary between views, use a [resizable split](SPLIT.md).
+Use a [wrapping action bar](FLOW.md) to fit translated buttons on narrow screens. Use a [scrolling column](SCROLL-FORMS.md) to keep keyboard access to fields below the bottom edge. To let people drag the boundary between views, use a [resizable split](SPLIT.md).
 
 The [Dusk palette](ACCESSIBILITY.md#choose-a-palette) pairs a deep blue background with lavender selection and amber accents. For a file browser use `ui.widgets.pathLabel(canvas, path, directory_style, name_style)` to preserve the filename and trailing folders when space runs out. For totals in two directions use a [clickable chart](CHARTS.md). Both accept clipped canvases.
 

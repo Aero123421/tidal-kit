@@ -1,6 +1,6 @@
 # Text and pixels in the same window
 
-[日本語](PANES.ja.md) · [Screenshot inspector](INSPECT.md) · [Raster drawing](RASTER.md) · [Terminal transport](PRESENTER.md)
+[日本語](PANES.ja.md) · [Screenshot inspector](INSPECT.md) · [Zoom and color picking](VIEWPORT.md) · [Raster drawing](RASTER.md) · [Terminal transport](PRESENTER.md)
 
 Keep a filename, an editable command and its shortcuts in terminal cells. Give the rectangle between them to an RGB picture. The same draw function can produce a portable block preview in a log viewer, a high-resolution chart on a local Kitty terminal or a text snapshot in a test.
 

@@ -43,7 +43,7 @@ Windows では `.venv/Scripts/python.exe` を使用してください。wheel �
 | macOS Apple Silicon | libtidal.dylib、libtidal_pixels.dylib | macosx_N_0_arm64。N はビルドしたライブラリの最小 OS メジャー版 |
 | Windows x64 | tidal.dll、tidal_pixels.dll | win_amd64 |
 
-画像用ライブラリは最初に `PixelSurface` または `VectorPath` を作成したときに読み込みます。通常は Python ファイルの隣のライブラリを使います。ソースツリーの場合のみ zig-out、対応 OS の dist の順にも探します。独自のライブラリを指定する場合は、信頼できるファイルのパスを `Tidal(..., library=path)`、`App(library=path)`、`Decoder(library=path)` または `PixelSurface(..., library=path)` に渡します。
+画像用ライブラリは最初に `PixelSurface`、[画像の表示や色の選択に使う `ImageViewport`](VIEWPORT.ja.md) または `VectorPath` を作成したときに読み込みます。通常は Python ファイルの隣のライブラリを使います。ソースツリーの場合のみ zig-out、対応 OS の dist の順にも探します。独自のライブラリを指定する場合は、信頼できるファイルのパスを `Tidal(..., library=path)`、`App(library=path)`、`Decoder(library=path)` または `PixelSurface(..., library=path)` に渡します。
 
 ## 既存のアプリに描画を追加する
 

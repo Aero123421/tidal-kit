@@ -1,5 +1,7 @@
 # Tidal Kit for Python
 
+[Try a PNG color picker with keyboard, mouse and pipe output](../../docs/VIEWPORT.md)
+
 Draw a terminal grid, capture plain text for tests, or send ANSI updates through your own output loop. The `tidal` module uses standard-library `ctypes`. Use `App` for a native terminal loop or `Tidal` for a grid with no terminal I/O.
 
 ## Generate a local app
