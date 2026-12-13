@@ -10,6 +10,7 @@
 
 static int check_palette(void);
 static int check_diff(void);
+static int check_filter(tidal_ctx *ui);
 
 int main(void) {
     tidal_ctx *ui = NULL;
@@ -90,9 +91,42 @@ int main(void) {
     }
     CHECK(check_palette() == 0);
     CHECK(check_diff() == 0);
+    CHECK(check_filter(ui) == 0);
 done:
     if (ui) tidal_destroy(ui);
     if (scratch) tidal_free(scratch, 4);
+    return status;
+}
+
+/* Keep the application records in C. Only matching row numbers cross back. */
+static int check_filter(tidal_ctx *ui) {
+    const uint8_t labels[] = "海Kſ" "bus" "\0KS";
+    const uint32_t offsets[] = {0, 8, 11, 14};
+    const uint32_t enter[6] = {TIDAL_KEY, TIDAL_KEY_ENTER};
+    const tidal_rect area = {1, 2, 12, 1};
+    uint32_t hit[2], rows[3] = {42, 42, 42}, state[4];
+    uint8_t query[6] = {0};
+    int status = 0;
+    tidal_field *field = tidal_field_create(NULL, 0, sizeof query);
+    CHECK(field);
+    CHECK(tidal_field_insert(field, (const uint8_t *)"ks", 2) == TIDAL_FIELD_EDITED);
+    CHECK(tidal_field_event(field, enter) == TIDAL_FIELD_SUBMITTED);
+    CHECK(tidal_field_draw(field, ui, &area, NULL, 0, 1, NULL));
+    CHECK(tidal_text_cursor(ui, hit) && hit[0] == 3 && hit[1] == 2);
+    CHECK(tidal_field_text(field, query, sizeof query) == 2);
+    CHECK(tidal_filter(labels, 14, offsets, 3, query, 2, rows, 1) == 2);
+    CHECK(rows[0] == 0 && rows[1] == 42);
+    CHECK(tidal_filter(labels, 14, offsets, 3, query, 2, rows, 3) == 2);
+    CHECK(rows[1] == 2 && rows[2] == 42);
+    CHECK(tidal_find(labels, offsets[1], query, 2, hit) == 1);
+    CHECK(hit[0] == 3 && hit[1] == 8);
+    CHECK(!tidal_field_set(field, (const uint8_t *)"a\n", 2));
+    CHECK(tidal_field_state(field, state) && state[0] == 2 && state[3] == 1);
+    CHECK(tidal_field_event(field, enter) == TIDAL_FIELD_REJECTED);
+    CHECK(tidal_field_set(field, NULL, 0));
+    CHECK(tidal_field_event(field, enter) == TIDAL_FIELD_SUBMITTED);
+done:
+    tidal_field_destroy(field);
     return status;
 }
 
