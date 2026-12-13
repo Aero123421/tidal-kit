@@ -1,6 +1,6 @@
 //! Private declarations for the subset of include/tidal.h used by this crate.
 //! Use the matching library from this release (ABI 1 including snapshot).
-use super::{Bar, FocusRegion, Plot, Rect, Theme};
+use super::{Bar, FocusRegion, Plot, Rect, Split, Theme};
 use std::ffi::c_void;
 
 #[repr(C)]
@@ -52,6 +52,17 @@ pub struct FocusResult {
 }
 
 extern "C" {
+    pub fn tidal_split_layout(
+        split: *mut Split,
+        area: *const Rect,
+        axis: u32,
+        min_first: u32,
+        min_second: u32,
+        initial_percent: u32,
+        narrow: u32,
+        out: *mut Rect,
+    ) -> u32;
+    pub fn tidal_split_event(split: *mut Split, event: *const u32, focused: u32) -> u32;
     pub fn tidal_focus_create(capacity: u32) -> Context;
     pub fn tidal_focus_destroy(router: Context);
     pub fn tidal_focus_sync(

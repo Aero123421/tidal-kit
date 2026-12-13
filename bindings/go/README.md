@@ -141,6 +141,29 @@ The snapshot renders an 80 × 12 grid without opening a terminal. Omit `--snapsh
 
 The full SDK includes `docs/GO-COMPONENTS.md` for layout, lists and editing, `docs/TEST-SCREEN.md` for headless tests and `docs/INSTALL-NATIVE.md` for platform and linking details. From your own module, use `go doc github.com/Aero123421/tidal-kit/bindings/go/v2` to browse the installed API.
 
+## Resize two panes
+
+Keep a [Split](split.go) on your app model. Its zero value works immediately, copies are independent and there is no `Close`. Call `Layout` in every `Draw`. This example gives the list 40% of the usable width. Below 21 columns only the preview remains visible.
+
+```go
+func drawPanes(s *tidal.Surface, split *tidal.Split) error {
+    p, err := split.Layout(s.Area(), tidal.SplitOptions{
+        MinFirst: 8, MinSecond: 12, InitialPercent: 40, KeepSecond: true,
+    })
+    if err != nil { return err }
+    theme := tidal.DefaultTheme()
+    if err := s.Clear(theme.BG); err != nil { return err }
+    if err := s.Label(p.First, "Files", tidal.AlignLeft, theme); err != nil { return err }
+    if err := s.Label(p.Second, "Preview", tidal.AlignLeft, theme); err != nil { return err }
+    d := p.Divider
+    return s.Fill(d.X, d.Y, d.Width, d.Height, '│', tidal.Style{FG: theme.Accent, BG: theme.BG})
+}
+```
+
+Enable `tidal.Options{Mouse: true}`. In `Event`, call `used, err := split.Handle(e, focused)` with the original absolute event. Check the error, then redraw if consumed. Use `focused = true` only for the divider with keyboard focus. Left and Right move it one column, Shift moves five, Home and End reach the limits and Enter resets it. With `Axis: tidal.SplitRows`, use Up and Down and paint a horizontal divider.
+
+Forward left drags and releases outside the divider too. Middle-click resets the split. Esc cancels a drag. Focus loss and `PasteBegin` also cancel but return `used == false`. If `split.Dragging()` changed, redraw and still pass those events on. Save `split.Position()` after the drag ends. Restore it with `split.SetPosition(n)` before the next layout. The value is in basis points (5250 means 52.5%) or zero for the initial percentage.
+
 ## Route focus between controls
 
 In [Projects](cmd/projects/main.go), type a filter, then press Tab and Enter or click **Review**. Use Tab or Shift+Tab to switch between Print and Cancel. Esc closes the dialog and restores focus to Review. Tab back to the picker to edit the same query. With the picker focused, Enter still prints immediately.

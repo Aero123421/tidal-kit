@@ -14,7 +14,7 @@ import tidal
 from tidal import (Action, App, Attr, Batch, Decoder, FocusEvent, KeyEvent, Mode,
                    MouseEvent, PasteEvent, PixelSurface, PngError, PngStatus, Tidal,
                    TextArea, TextAreaState, Picker, CommandPalette, Command, Edit,
-                   Choice, VirtualList, TestScreen, Theme, Focus, Region, Route)
+                   Choice, VirtualList, TestScreen, Theme, Focus, Region, Route, Split, SplitLayout)
 
 
 class TestTidal(unittest.TestCase):
@@ -437,7 +437,7 @@ class TestCellImages(unittest.TestCase):
                 self.library = cdll(path)
 
             def __getattr__(self, name):
-                if name in ("tidal_draw_rgb", "tidal_pixels_load_png_status"):
+                if name in ("tidal_draw_rgb", "tidal_pixels_load_png_status", "tidal_split_layout"):
                     raise AttributeError(name)
                 return getattr(self.library, name)
 
@@ -454,6 +454,8 @@ class TestCellImages(unittest.TestCase):
                     p.load_png(png, allow_tall=True)
                 with self.assertRaises(RuntimeError):
                     p.draw_to(ui)
+                with self.assertRaisesRegex(RuntimeError, "Rebuild Tidal for split"):
+                    Split()
                 self.assertEqual(ui.snapshot(), "OK")
 
 
@@ -490,6 +492,139 @@ class TestCellImages(unittest.TestCase):
             self.assertNotIn(b"38;", ui.render())
             with self.assertRaises(RuntimeError):
                 p.draw_to(ui)
+
+
+class TestSplit(unittest.TestCase):
+    def test_drag_rollback_and_narrow_restore(self):
+        split = Split()
+
+        def layout(width=41):
+            return split.layout((5, 2, width, 10), min_first=8, min_second=12,
+                                initial_percent=40, narrow="second")
+
+        self.assertFalse(split.handle(KeyEvent("right"), focused=True))
+        start = layout()
+        self.assertEqual(start, SplitLayout((5, 2, 16, 10), (21, 2, 1, 10), (22, 2, 24, 10)))
+        self.assertFalse(split.handle(KeyEvent("right")))
+        self.assertTrue(split.handle(KeyEvent("right", shift=True), focused=True))
+        self.assertEqual(split.position, 5250)
+        self.assertEqual(layout().first, (5, 2, 21, 10))
+        self.assertTrue(split.handle(MouseEvent("left", "press", 26, 5)))
+        self.assertTrue(split.handle(MouseEvent("left", "move", 100, 5)))
+        self.assertTrue(split.dragging)
+        self.assertEqual(layout().first[2], 28)
+        self.assertEqual(split.position, 7000)
+        self.assertTrue(split.handle(KeyEvent("escape")))
+        self.assertFalse(split.dragging)
+        self.assertEqual(split.position, 5250)
+        small = layout(20)
+        self.assertEqual(small.second, (5, 2, 20, 10))
+        self.assertFalse(small.first[2] or small.divider[2])
+        self.assertEqual(layout().first[2], 21)
+        self.assertTrue(split.handle(KeyEvent("enter"), focused=True))
+        self.assertEqual(split.position, 0)
+        self.assertEqual(layout(), start)
+
+    def test_rows_limits_persistence_and_reset(self):
+        split = Split(3000)
+        area = (2, 3, 4, 11)
+        self.assertEqual(split.layout(area, axis="rows").divider, (2, 6, 4, 1))
+        for key in (KeyEvent("left"), KeyEvent("down", alt=True), KeyEvent("up", ctrl=True)):
+            self.assertFalse(split.handle(key, focused=True))
+        for code, height in (("down", 4), ("home", 1), ("end", 9), ("up", 8)):
+            self.assertTrue(split.handle(KeyEvent(code), focused=True))
+            self.assertEqual(split.layout(area, axis="rows").first[3], height)
+        self.assertTrue(split.handle(MouseEvent("left", "press", 3, 11)))
+        self.assertTrue(split.handle(MouseEvent("left", "move", 3, 7)))
+        self.assertTrue(split.handle(MouseEvent("left", "release", 3, 7)))
+        self.assertFalse(split.dragging)
+        self.assertEqual(split.position, 4000)
+        other = Split(split.position)
+        self.assertEqual(split.layout(area, axis="rows").divider, (2, 7, 4, 1))
+        self.assertTrue(split.handle(MouseEvent("middle", "press", 3, 7)))
+        self.assertEqual(split.position, 0)
+        self.assertEqual(other.layout(area, axis="rows").first[3], 4)
+        other.position = 0
+        self.assertFalse(other.handle(KeyEvent("up"), focused=True))
+        self.assertEqual(other.layout(area, axis="rows").first[3], 5)
+
+    def test_drag_cancellation_and_hidden_area(self):
+        split = Split(5000)
+        area = (0, 0, 11, 3)
+        for cancel in (FocusEvent(False), PasteEvent(b"x"), "resize", "options", "reset"):
+            split.layout(area)
+            split.handle(MouseEvent("left", "press", 5, 1))
+            split.handle(MouseEvent("left", "move", 8, 1))
+            self.assertTrue(split.dragging)
+            self.assertEqual(split.position, 8000)
+            if cancel == "resize":
+                split.layout((8192, 8192, 0, 0))
+                self.assertFalse(split.handle(KeyEvent("home"), focused=True))
+            elif cancel == "options":
+                split.layout(area, min_first=2)
+            elif cancel == "reset":
+                split.position = 5000
+            else:
+                self.assertFalse(split.handle(cancel))
+            self.assertFalse(split.dragging)
+            self.assertEqual(split.position, 5000)
+
+    def test_validation_preserves_state(self):
+        split = Split(9999)
+        area = (8181, 8191, 11, 1)
+        self.assertEqual(split.layout(area).first[2], 9)
+        for value in (-1, True, 10000, 1 << 32):
+            with self.assertRaisesRegex((ValueError, TypeError), "position"):
+                split.position = value
+        for options in (dict(min_first=0), dict(min_second=8193), dict(initial_percent=True),
+                        dict(initial_percent=100), dict(axis="x"), dict(narrow="both")):
+            with self.assertRaisesRegex((ValueError, TypeError), next(iter(options))):
+                split.layout(area, **options)
+        for bad in (None, (1,), (0, 0, 1 << 32, 1), (-1, 0, 1, 1), (8182, 0, 11, 1),
+                    (0, 8192, 1, 1), (0, 0, True, 1)):
+            with self.assertRaisesRegex((TypeError, ValueError), "area"):
+                split.layout(bad)
+        with self.assertRaises(TypeError):
+            split.handle(KeyEvent("home"), focused=1)
+        with self.assertRaises(AttributeError):
+            split.dragging = True
+        with self.assertRaises(TypeError):
+            copy.copy(split)
+        with ThreadPoolExecutor(1) as pool:
+            with self.assertRaises(RuntimeError):
+                pool.submit(split.layout, area).result()
+        self.assertEqual(split.position, 9999)
+        self.assertTrue(split.handle(KeyEvent("home"), focused=True))
+        self.assertEqual(split.layout(area).first[2], 1)
+
+    def test_headless_drag_with_native_widgets(self):
+        split = Split()
+        with Picker(["Build", "Test"]) as jobs, TextArea("Build passed") as log:
+            def draw(ui):
+                ui.clear()
+                panes = split.layout((0, 0, ui.width, ui.height), min_first=8,
+                                     min_second=12, initial_percent=40, narrow="second")
+                jobs.draw(ui, *panes.first, focused=False)
+                ui.fill(*panes.divider, "│")
+                log.draw(ui, *panes.second, focused=False)
+
+            def update(event):
+                if split.handle(event, focused=True):
+                    return Action.REDRAW
+
+            with TestScreen(41, 4, draw, update) as screen:
+                self.assertIn("│Build passed", screen.snapshot())
+                screen.feed(b"\x1b[<0;17;2M\x1b[<32;22;2M\x1b[<0;22;2m")
+                self.assertFalse(split.dragging)
+                self.assertEqual(split.position, 5250)
+                self.assertEqual(screen.snapshot().index("│"), 21)
+                screen.resize(20, 4)
+                self.assertNotIn("│", screen.snapshot())
+                self.assertTrue(screen.snapshot().startswith("Build passed"))
+                screen.resize(41, 4)
+                self.assertEqual(screen.snapshot().index("│"), 21)
+                screen.feed(b"\r")
+                self.assertEqual(screen.snapshot().index("│"), 16)
 
 
 class TestFocus(unittest.TestCase):

@@ -112,7 +112,7 @@ cargo run --manifest-path bindings/rust/Cargo.toml --offline --locked --example 
 
 ソースから試す場合は先に `zig build native -Doptimize=ReleaseSafe` を実行し、上記の `TIDAL_LIB_DIR` を `$PWD/zig-out/lib` に変更します。macOS では実行時に `DYLD_LIBRARY_PATH` を使用し、Windows MSVC ではリンク時に `tidal.lib` を使い、実行ファイルと同じ場所に `tidal.dll` を置きます。`pixels` も指定した場合は `tidal_pixels.lib` と `tidal_pixels.dll` も必要です。Linux x86-64 では Rust 1.74.0 と 1.85.1 で検証しています。
 
-`TIDAL_LIB_DIR` はビルド時のリンク先を指定します。実行時の共有ライブラリ解決は OS が担当します。配布物にはアプリに対応する共有ライブラリを同梱し、信頼できるパスから読み込んでください。`tidal_app_*`、`tidal_waker_*`、`tidal_palette_*`、`tidal_focus_*`、`tidal_diff_*`、`tidal_pick_ex` を含む、この SDK と同じ版の ABI 1 ライブラリが必要です。
+`TIDAL_LIB_DIR` はビルド時のリンク先を指定します。実行時の共有ライブラリ解決は OS が担当します。配布物にはアプリに対応する共有ライブラリを同梱し、信頼できるパスから読み込んでください。`tidal_app_*`、`tidal_waker_*`、`tidal_palette_*`、`tidal_focus_*`、`tidal_split_*`、`tidal_diff_*`、`tidal_pick_ex` を含む、この SDK と同じ版の ABI 1 ライブラリが必要です。
 
 共有リンクでは、アプリ側の `Cargo.toml` から SDK を直接参照し、`static` を外します。
 
@@ -161,6 +161,12 @@ fn main() -> tidal_kit::Result<()> {
 既定の `run` と `pick` は対話端末の標準入出力を占有します。非空の `NO_COLOR` で単色になります。Ctrl+C はランタイムが受け取り、通常終了・エラー・Rust のアンワインドで復元を試みます。プロセスのシグナルハンドラーは変更しません。強制終了や `panic=abort` では復元を保証できません。
 
 標準入力から候補を読み、結果だけを標準出力に書く場合は、[choose](../bindings/rust/examples/choose.rs) のように `pick_with_options` と `TerminalOptions { controlling_tty: true, inline_rows: 0 }` を使います。Linux と macOS では `/dev/tty`、Windows では接続中のコンソールに全画面表示します。[PowerShell の実行例](../bindings/rust/README.md#windows-x64-preview) も参照してください。Linux と macOS では `inline_rows: 6` などで高さを制限できます。インライン表示ではマウスを無効にします。
+
+### ペインの境界を動かす
+
+アプリに `Split::default()` を保持し、描画ごとに `split.layout(ui.area(), options)?` で左右の領域と境界線を求めます。`Axis::Rows` なら上下に分割します。両方の最小サイズと境界線が収まらないときは、`SplitOptions` の `narrow` で残す側を選べます。画面を広げると以前の比率に戻ります。
+
+入力は `split.handle(event, focused)` に渡します。境界線にフォーカスがあるときは矢印キーで 1 セル、Shift と同時に押すと 5 セル動きます。ドラッグ中の Esc は取り消し、Enter は初期値へのリセットです。[実行できる例](../bindings/rust/README.md#resize-two-panes) と [フォーカスとの組み合わせ](RUST-COMPONENTS.md#resize-a-pair-of-panes) を参照してください。
 
 ### 入力と描画を組み合わせる
 

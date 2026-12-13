@@ -63,6 +63,50 @@ Projects, Jobs and Compose all accept `--snapshot`. For the complete setup and p
 
 Keep a `FocusRouter` in your app. During each draw, call `sync` with the same rectangles you paint and one stable, nonzero `FocusRegion` ID per control. Use `current()` to draw focus. Call `route(event)` once per input and deliver the original event to the returned target, even if `consumed` blocks app shortcuts. For a button, `activates(id)` checks Enter, Space or a left press. The Projects example shows how to trap focus in a dialog and restore it on close.
 
+## Resize two panes
+
+Keep a `Split` for each divider. It returns three rectangles in absolute cells. Your app paints them. Try this in a binary crate with the local dependency. Run `cargo run --offline` in a terminal.
+
+```rust
+use tidal_kit::{run, Action, Align, App, Event, Key, NarrowPane, Options,
+                Result, Split, SplitOptions, Style, Theme, Tidal};
+
+struct Preview(Split);
+
+impl App for Preview {
+    fn draw(&mut self, ui: &mut Tidal) -> Result<()> {
+        let panes = self.0.layout(ui.area(), SplitOptions {
+            min_first: 8, min_second: 12, initial_percent: 40,
+            narrow: NarrowPane::Second, ..Default::default()
+        })?;
+        let theme = Theme::DUSK;
+        ui.clear(theme.bg);
+        ui.label(panes.first, "Files", Align::Center, theme)?;
+        ui.fill(panes.divider, '│', Style::new(theme.accent, theme.bg));
+        ui.label(panes.second, "Preview", Align::Center, theme)
+    }
+
+    fn event(&mut self, event: Event) -> Action {
+        let dragging = self.0.dragging();
+        if self.0.handle(event, true) || dragging != self.0.dragging() {
+            Action::Redraw
+        } else if matches!(event, Event::Key { key: Key::Escape, .. }) {
+            Action::Quit
+        } else {
+            Action::Ignore
+        }
+    }
+}
+
+fn main() -> Result<()> {
+    run(&mut Preview(Split::default()), Options { mouse: true, ..Default::default() })
+}
+```
+
+Drag the divider or press Left and Right. Hold Shift for five cells. Enter resets the position. Esc undoes a drag or exits. Below 21 columns only Preview remains. Widen the window to recover the previous split. Use `axis: Axis::Rows` for stacked panes and Up or Down to adjust them.
+
+The example has only one focusable control. In a larger app pass `true` only for the focused divider. Forward pointer releases, Escape, focus loss and paste start even during a drag outside the divider. Focus loss and paste start can cancel a drag without consuming the event. Continue dispatching them to other controls.
+
 ## Add Tidal to an existing CLI
 
 Start in the directory containing your app’s `Cargo.toml`. Choose **one** of these ways to create `third_party/tidal`. Use a fresh destination.

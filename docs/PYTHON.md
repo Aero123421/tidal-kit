@@ -134,6 +134,40 @@ Windows のコマンドプロンプトでは SDK のルートで次のコマン�
 
 検索部品では `Choice.CHOSEN` を確認してから `selected` に対応する処理を実行します。検索語は UTF-8 で 1,024 バイト以内です。`Choice.REJECTED` の場合は再描画し、検索語の編集、選択の移動、初期化のいずれかを行ってから確定します。`TextArea.handle` の戻り値は `Edit.EDITED`、`MOVED`、`IGNORED`、`REJECTED` です。途中で切れた貼り付けや拒否された編集は文書を変更しません。文書の上限は 1 MiB です。入力先ではない Picker や TextArea には描画時に `focused=False` を渡します。
 
+### 2 つの領域の大きさを調整する
+
+仕切りごとに `Split` を 1 つ保持し、描画のたびに `layout((x, y, width, height), ...)` を呼びます。戻り値の `SplitLayout` にある 3 つの矩形は絶対座標で、そのまま描画に使えます。次の例では Shift+→ でジョブ一覧を 5 セル広げます。画面が狭くなるとログだけを表示し、広げると元の分割比に戻ります。
+
+```python
+from tidal import Action, KeyEvent, Picker, Split, TestScreen, TextArea
+
+split = Split()
+with Picker(["Build", "Test"]) as jobs, TextArea("Build passed") as log:
+    def draw(ui):
+        ui.clear()
+        panes = split.layout((0, 0, ui.width, ui.height), min_first=8,
+                             min_second=12, initial_percent=40, narrow="second")
+        jobs.draw(ui, *panes.first, focused=False)
+        ui.fill(*panes.divider, "│")
+        log.draw(ui, *panes.second, focused=False)
+
+    def update(event):
+        was_dragging = split.dragging
+        if split.handle(event, focused=True) or (was_dragging and not split.dragging):
+            return Action.REDRAW
+
+    with TestScreen(41, 4, draw, update) as screen:
+        screen.send(KeyEvent("right", shift=True))
+        assert split.position == 5250
+        screen.resize(20, 4)
+        assert screen.snapshot().startswith("Build passed")
+```
+
+- 既定は `axis="columns"`（左右）、両領域の最小幅は各 1 セル、`initial_percent=50`、`narrow="first"` です。上下に分けるときは `axis="rows"` を使います。最小幅または高さは 1〜8192 セル、初期比率は 1〜99％ です。矩形全体が 8192 × 8192 の範囲に収まるようにします。幅か高さが 0 なら入力は無効です。領域や設定の変更でドラッグは取り消されます。
+- `focused=True` を渡すと分割方向の矢印キーで 1 セル、Shift 付きで 5 セル動かせます。Home と End で両端へ移動し、Enter で初期比率に戻します。`App(mouse=True)` では仕切りの外に移動しても絶対座標のマウスイベントを渡します。左ボタンでドラッグし、Esc で取り消し、中ボタンで初期比率に戻します。
+- `handle` は処理したイベントに `True` を返します。キーボードフォーカスがなくても、フォーカス喪失と完結した `PasteEvent` は渡してください。どちらもドラッグを取り消して `False` を返すので、他の部品にも渡せます。ドラッグが取り消されたら、他の部品がそのイベントを無視しても再描画してください。
+- `split.dragging` が偽になったら `split.position` を保存できます。仕切りを除いた最初の領域の割合を 1 万分の 1 単位で表します（1〜9999、5250 は 52.50％）。`Split(position)` または `split.position` への代入で復元し、0 で `initial_percent` に戻します。代入後は次のレイアウトまで入力が無効になります。`Split` に `close()` は不要です。
+
 ### フォーカス移動とダイアログの入力
 
 各部品に重複しない正の整数 ID を割り当て、再描画後も同じ ID を使います。Tab で移動する順番と描画順をそろえて領域を登録します。画面からはみ出した部分は切り取り、無効な部品と空の領域は移動先から外します。`sync()` は現在のフォーカス ID、該当なしの場合は `None` を返します。ボタンは `ui.button(x, y, width, height, label, focused=...)` で描画できます。

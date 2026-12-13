@@ -26,6 +26,7 @@ mod palette;
 mod pixel_ffi;
 #[cfg(feature = "pixels")]
 mod pixels;
+mod split;
 mod testing;
 mod virtual_list;
 mod widgets;
@@ -39,6 +40,7 @@ pub use input::{Button, Event, Key, Modifiers, MouseKind, Parser};
 pub use palette::{Command, CommandPalette, CommandResult};
 #[cfg(feature = "pixels")]
 pub use pixels::{PixelCanvas, PixelError, PixelFont, PixelRect, PixelSurface, PngOptions};
+pub use split::{Axis, NarrowPane, Split, SplitLayout, SplitOptions};
 use std::{
     ffi::c_void,
     fmt,
@@ -81,6 +83,7 @@ pub enum Error {
     Diff,
     InvalidLabels,
     InvalidLayout,
+    InvalidSplit,
     InvalidFocus,
     InvalidBars,
     TextArea,
@@ -113,6 +116,7 @@ impl fmt::Display for Error {
             Self::InvalidFocus => {
                 "invalid focus regions (check capacity, unique nonzero IDs and modal flags)"
             }
+            Self::InvalidSplit => "invalid split area, pane minimum, percentage or saved position",
             Self::InvalidLayout => "use 1..64 tracks and percentages up to 100",
             Self::InvalidCommands => "invalid command fields or registry exceeds limits",
             Self::Diff => "diff operation failed (check unified patch format and limits)",

@@ -69,6 +69,8 @@ CGO_ENABLED=1 go test -tags tidal_static ./...
 
 [Projects の操作例](../bindings/go/cmd/projects/main.go)では、Tab を押してから Enter を押すか、Review をクリックすると確認画面が開きます。Tab と Shift+Tab で Print と Cancel を切り替えます。Esc で閉じると Review にフォーカスが戻り、もう一度 Tab を押すと元の検索語を編集できます。
 
+[Split](../bindings/go/split.go) を使うと、2 つの領域の境界をキーやマウスで動かせます。モデルに `ui.Split` を値として保持し、描画のたびに `p, err := split.Layout(s.Area(), ui.SplitOptions{MinFirst: 8, MinSecond: 12, KeepSecond: true})` を呼びます。エラーを確認し、`p.First`、`p.Divider`、`p.Second` を描画します。この例では幅が 21 列未満になると後者だけを表示し、広げると以前の比率に戻ります。[キー操作とドラッグの例](GO-COMPONENTS.md#resize-panes-with-a-divider)も参照してください。
+
 [FocusRouter](../bindings/go/focus.go) は複数の部品に入力を振り分けます。`ui.NewFocusRouter(2)` で作成し、エラーを確認してから `defer router.Close()` で解放します。各部品に 0 以外の固定 ID を割り当てます。描画のたびに `router.Sync(s, regions, modal)` で位置を更新し、返された ID の部品にフォーカスを表示します。確認画面では `modal` を true にして、その中の部品に `Modal: true` を指定します。
 
 `r, err := router.Handle(e)` のエラーを確認し、`r.Target` が 0 以外なら元のイベントをその部品に渡します。`r.Consumed` が true でもこの処理は必要です。その場合はアプリ全体のショートカットを実行しません。ボタンの ID と `r.Activated` を比較すれば、Enter、スペース、左クリックをまとめて処理できます。[詳細とテスト方法](GO-COMPONENTS.md#route-input-between-controls)も参照してください。

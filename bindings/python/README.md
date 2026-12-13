@@ -123,6 +123,40 @@ Use `with` to own a native control. Call `control.draw(ui, x, y, width, height)`
 
 For both search controls, check for `Choice.CHOSEN` before using `selected` to dispatch. A highlighted, disabled or rejected choice never authorizes an action. Queries are limited to 1,024 UTF-8 bytes. After `Choice.REJECTED`, redraw the control and edit, navigate or reset it before confirming. `TextArea.handle` returns `Edit.EDITED`, `MOVED`, `IGNORED` or `REJECTED`. Truncated pastes and rejected edits leave the document intact. The maximum document size is 1 MiB. Use `focused=False` when drawing an inactive picker or editor.
 
+### Resize a pair of panes
+
+Keep one `Split` per divider. Call `layout((x, y, width, height), ...)` on every draw. It returns a `SplitLayout` of three absolute rectangles you can unpack directly into drawing calls. In this example Shift+Right widens the job list by five cells. A narrow window shows just the log. Widen the window again to restore the split.
+
+```python
+from tidal import Action, KeyEvent, Picker, Split, TestScreen, TextArea
+
+split = Split()
+with Picker(["Build", "Test"]) as jobs, TextArea("Build passed") as log:
+    def draw(ui):
+        ui.clear()
+        panes = split.layout((0, 0, ui.width, ui.height), min_first=8,
+                             min_second=12, initial_percent=40, narrow="second")
+        jobs.draw(ui, *panes.first, focused=False)
+        ui.fill(*panes.divider, "│")
+        log.draw(ui, *panes.second, focused=False)
+
+    def update(event):
+        was_dragging = split.dragging
+        if split.handle(event, focused=True) or (was_dragging and not split.dragging):
+            return Action.REDRAW
+
+    with TestScreen(41, 4, draw, update) as screen:
+        screen.send(KeyEvent("right", shift=True))
+        assert split.position == 5250
+        screen.resize(20, 4)
+        assert screen.snapshot().startswith("Build passed")
+```
+
+- The defaults are `axis="columns"` (left and right), a minimum of one cell per pane, `initial_percent=50` and `narrow="first"`. Use `axis="rows"` for top and bottom. Each minimum is 1–8192 cells, the initial percentage is 1–99, and the area must fit inside 8192 × 8192. A zero-sized area disables input. Changing the area or options cancels a drag.
+- Pass `focused=True` to enable arrow keys along the axis, Shift+arrow for five cells, Home/End for the limits, and Enter to reset. In a live `App(mouse=True)`, forward absolute pointer events even outside the divider. Drag with the left button, press Esc to undo a drag, or middle-click to reset.
+- `handle` returns `True` for consumed events. Forward focus loss and complete `PasteEvent` objects even without keyboard focus. They roll back a drag and return `False` so other controls can process them. If this ends a drag, request a redraw even when the other control ignores the event.
+- Save `split.position` after `split.dragging` becomes false. It is the first pane’s share excluding the divider, in basis points (1–9999, where 5250 means 52.50%). Restore with `Split(position)` or assign `split.position`. Zero follows `initial_percent`. Assignment clears input geometry until the next layout. `Split` needs no `close()`.
+
 ### Route focus and modal input
 
 Declare the visible hit areas in Tab and paint order. Use a stable positive integer ID per control. The router clips each rectangle to the screen, keeps focus by ID after a resize, and skips disabled or empty controls. `sync()` returns the focused ID, or `None`. Paint a button with `ui.button(x, y, width, height, label, focused=...)`.

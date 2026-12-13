@@ -32,6 +32,14 @@ To edit a standalone app, run `python3 tools/new.py rust my-rust-app --template 
 
 For a draggable control, use `.capture()` to keep receiving motion and release outside its bounds. Custom controls can use the clamped local `result.x` and `result.y` and check `result.inside`. Built-in controls take the original event with absolute coordinates. If focus leaves an editor during a drag, send the editor `Event::Focus(false)`. For an interrupted paste, send that blur followed by `Event::PasteEnd` directly to the old editor. The router drops the remaining paste bytes. See the [routing tests](../bindings/rust/tests/focus.rs) for examples.
 
+## Resize a pair of panes
+
+Use `rows` and `columns` for fixed layouts. To let the user move one divider, keep a `Split::default()` in the model. The [runnable preview](../bindings/rust/README.md#resize-two-panes) shows a file list that yields its space to the preview on a narrow screen.
+
+- In `draw`, call `split.layout(area, options)?` with the current rectangle. The first pane starts at 50% of the available space by default. Set `SplitOptions::narrow` to `NarrowPane::Second` to keep the second pane when the two minima plus one cell no longer fit. The hidden pane and divider receive empty rectangles.
+- With a focus router, register `FocusRegion::new(id, panes.divider).capture()`. Pass the original absolute event to `split.handle(event, router.current() == Some(id))` when the divider is the target. Forward the release even outside the divider. When focus leaves a dragging divider, cancel with `split.handle(Event::Focus(false), false)`. Redraw on consumption or cancellation. Let blur and paste start reach the rest of the app.
+- Save `split.position()` after the drag ends. The preference is in basis points, so `5250` means 52.5%. Call `split.set_position(saved)?` before layout to restore it, or pass zero to use the initial percentage. The [split tests](../bindings/rust/tests/split.rs) exercise these transitions without a terminal.
+
 ## Test a selection in your own app
 
 Save this as `src/main.rs` in a Rust binary crate with the [local dependency](INSTALL-NATIVE.md#rust-path-dependency). Both the standalone tarball and `--library` include `tidal-target.txt` and select static linking with just `tidal-kit = { path = "third_party/tidal" }`. A direct path to the full SDK’s `bindings/rust` defaults to shared linking and needs `features = ["static"]` for a static build. Unset `TIDAL_LIB_DIR` and run `cargo run --offline` from the app root. The program uses your real application callbacks and checks both the selected record and its rendered label. It opens no terminal and writes nothing on success.

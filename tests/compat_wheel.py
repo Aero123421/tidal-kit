@@ -64,10 +64,13 @@ def main():
         header = b"P6\n384 144\n255\n"
         if not ppm.startswith(header) or len(ppm) != len(header) + 384 * 144 * 3:
             raise ValueError("Unexpected PPM preview")
+        # A pipe alone still permits the viewer to open the caller's console.
+        detached = (dict(creationflags=subprocess.DETACHED_PROCESS) if os.name == "nt"
+                    else dict(start_new_session=True))
         no_tty = subprocess.run([*preview, "-i"], input=b"", capture_output=True,
-                                cwd=temp, timeout=10)
+                                cwd=temp, timeout=10, **detached)
         if not no_tty.returncode or no_tty.stdout or b"exclusive TTY" not in no_tty.stderr:
-            raise ValueError("Interactive preview should reject redirected input/output")
+            raise ValueError("Interactive preview should report a missing terminal")
         print(f"PASS isolated wheel {wheel.name}")
 
 

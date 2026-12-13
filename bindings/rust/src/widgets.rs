@@ -1,5 +1,5 @@
 //! Native layout and embeddable cell components.
-use super::{check_abi, ffi, size, Error, Event, Rect, Result, Tidal};
+use super::{check_abi, ffi, size, Axis, Error, Event, Rect, Result, Tidal};
 use std::{ffi::c_void, marker::PhantomData, ptr::NonNull, rc::Rc};
 
 /// Fixed cells take precedence over percentages of the gap-free extent.
@@ -103,7 +103,7 @@ impl Tidal {
     fn split<const N: usize>(
         &self,
         area: Rect,
-        axis: u32,
+        axis: Axis,
         gap: u32,
         tracks: [Track; N],
     ) -> Result<[Rect; N]> {
@@ -118,7 +118,7 @@ impl Tidal {
             ffi::tidal_layout_split(
                 self.ctx.as_ptr(),
                 &area,
-                axis,
+                axis as u32,
                 gap,
                 raw.as_ptr(),
                 N as u32,
@@ -139,7 +139,7 @@ impl Tidal {
         gap: u32,
         tracks: [Track; N],
     ) -> Result<[Rect; N]> {
-        self.split(area, 1, gap, tracks)
+        self.split(area, Axis::Rows, gap, tracks)
     }
 
     /// Left to right, with 1..64 tracks and a gap in cells.
@@ -157,7 +157,7 @@ impl Tidal {
         gap: u32,
         tracks: [Track; N],
     ) -> Result<[Rect; N]> {
-        self.split(area, 0, gap, tracks)
+        self.split(area, Axis::Columns, gap, tracks)
     }
 
     /// One line, ellipsized at a glyph boundary.

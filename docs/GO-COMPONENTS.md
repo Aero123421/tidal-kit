@@ -97,6 +97,37 @@ func draw(s *ui.Surface, picker *ui.Picker) error {
   `Theme{BG, FG, Muted, Edge, Accent, Selected}` use `0xRRGGBB`. Invalid
   drawing arguments return `ui.ErrRange`.
 
+## Resize panes with a divider
+
+Keep one [`ui.Split`](../bindings/go/split.go) per divider. Its zero value
+has no resources to release. Call `parts, err := split.Layout(area, opts)`
+before painting each frame. The [drawing example](../bindings/go/README.md#resize-two-panes)
+uses `parts.First`, `parts.Divider` and `parts.Second` directly. The default
+`ui.SplitOptions{}` gives each column half the available space, with at
+least one cell per pane. Set `Axis: ui.SplitRows` to stack panes.
+
+1. When the minima and the one-cell divider no longer fit, the first pane
+   occupies the whole area. Set `KeepSecond: true` to show the second instead.
+   A later resize restores the preferred share. An empty area hides the split.
+2. For keyboard and mouse routing, register `parts.Divider` with a stable ID
+   and `Capture: true` in [FocusRouter](#route-input-between-controls).
+   Enable mouse input and pass the original event to
+   `split.Handle(e, r.Focused == dividerID)` when the divider is targeted.
+   Keep sending captured moves and releases outside the divider.
+3. Forward Esc during a drag, terminal focus changes and `ui.PasteBegin`
+   even without keyboard focus. Focus loss and paste start cancel a drag
+   without consuming the event. Check the error, redraw when consumed or
+   when a drag ends, and continue dispatching unconsumed events. A change
+   of area or options also rolls back an active drag. If a dialog takes
+   capture away, send the split a synthetic `ui.Event{Kind: ui.Focus}`
+   to discard its pending drag.
+
+Save `split.Position()` while idle. The value is the first pane's share of
+space excluding the divider, in basis points from 1 to 9999, or zero to use
+`InitialPercent`. Check the error from `split.SetPosition(saved)`, then
+lay out again before sending input. See the [headless tests](../bindings/go/split_test.go)
+for keyboard, capture and resize examples.
+
 ## Route input between controls
 
 Create a [FocusRouter](../bindings/go/focus.go) with

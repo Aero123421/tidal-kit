@@ -18,14 +18,15 @@ from enum import Enum, IntFlag, IntEnum
 from functools import lru_cache
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Optional
+from typing import NamedTuple, Optional
 
 __version__ = "2.0.0"
 __all__ = ["Tidal", "Attr", "Mode", "Batch", "Decoder",
            "KeyEvent", "MouseEvent", "FocusEvent", "PasteEvent",
            "PixelSurface", "PngError", "PngStatus", "App", "Action",
            "TextArea", "TextAreaState", "Edit", "Picker", "Choice", "Command",
-           "CommandPalette", "VirtualList", "Theme", "TestScreen", "Focus", "Region", "Route"]
+           "CommandPalette", "VirtualList", "Theme", "TestScreen", "Focus", "Region", "Route",
+           "Split", "SplitLayout"]
 
 _BG, _FG, _ACCENT = 0x0B0E18, 0xF2F1FC, 0x69E1E5
 _MAX = 1 << 20
@@ -1195,6 +1196,10 @@ def _widget_api(lib, kind):
         fn.argtypes, fn.restype = args, result
         setattr(api, name, fn)
 
+    if kind == "split":
+        bind("layout", u, p, p, u, u, u, u, u, p)
+        bind("event", u, p, p, u)
+        return api
     bind("destroy", None, p)
     if kind == "focus":
         bind("create", p, u)
@@ -1222,6 +1227,98 @@ def _widget_api(lib, kind):
         bind("selected", u, p)
         bind("count", u, p)
     return api
+
+
+class SplitLayout(NamedTuple):
+    """Three absolute (x, y, width, height) rectangles in terminal cells."""
+    first: tuple[int, int, int, int]
+    divider: tuple[int, int, int, int]
+    second: tuple[int, int, int, int]
+
+
+def _split_int(name, value, low, high):
+    if type(value) is not int:
+        raise TypeError(f"{name} must be an integer")
+    if not low <= value <= high:
+        raise ValueError(f"{name} must be in {low}..{high}")
+    return value
+
+
+class Split:
+    """One resizable divider. Keep it across frames and lay it out before input.
+
+    The native state lives entirely in this object. No screen or close() needed.
+    """
+    __slots__ = ("_owner", "_lib", "_api", "_storage")
+
+    def __init__(self, position=0, *, library=None):
+        self._owner = threading.current_thread()
+        self._lib = _library(library)
+        self._api = _widget_api(self._lib, "split")
+        self._storage = (C.c_uint32 * 12)()  # position, dragging, reserved[10]
+        self.position = position
+
+    def __reduce_ex__(self, protocol):
+        raise TypeError("Use Split(split.position) to start an independent divider")
+
+    @property
+    def _state(self):
+        if threading.current_thread() is not self._owner:
+            raise RuntimeError("Use Split only on its creating thread")
+        return self._storage
+
+    @property
+    def position(self) -> int:
+        """First pane's preference in basis points. Zero uses initial_percent.
+
+        Assigning a position clears the drag and geometry until the next layout.
+        """
+        return self._state[0]
+
+    @position.setter
+    def position(self, value):
+        self._state[:] = (_split_int("position", value, 0, 9999),) + (0,) * 11
+
+    @property
+    def dragging(self) -> bool:
+        return bool(self._state[1])
+
+    def layout(self, area, *, axis="columns", min_first=1, min_second=1,
+               initial_percent=50, narrow="first") -> SplitLayout:
+        """Measure an absolute (x, y, width, height) and update input geometry.
+
+        Choose columns or rows. If the minima plus one divider cell do not
+        fit, narrow selects which pane gets the full area.
+        """
+        if not isinstance(area, (tuple, list)) or len(area) != 4:
+            raise TypeError("Expected area (x, y, width, height)")
+        if type(axis) is not str or axis not in ("columns", "rows"):
+            raise ValueError("axis must be 'columns' or 'rows'")
+        if type(narrow) is not str or narrow not in ("first", "second"):
+            raise ValueError("narrow must be 'first' or 'second'")
+        rect = C.c_uint32 * 4
+        bounds = rect(*(_split_int("area coordinate or size", n, 0, 8192) for n in area))
+        out = (rect * 3)()
+        if not self._api.layout(self._state, bounds, int(axis == "rows"),
+                                _split_int("min_first", min_first, 1, 8192),
+                                _split_int("min_second", min_second, 1, 8192),
+                                _split_int("initial_percent", initial_percent, 1, 99),
+                                int(narrow == "second"), out):
+            raise ValueError("Split area must fit within 8192 columns and 8192 rows")
+        return SplitLayout(*(tuple(part) for part in out))
+
+    def handle(self, event, *, focused=False) -> bool:
+        """Return whether the event was consumed. Only resize keys need focus.
+
+        Forward mouse, Escape, focus and paste events even without focus.
+        Losing focus or receiving a paste cancels a drag without consuming it.
+        """
+        data = _EVENT.pack(4, 0, 0, 0, 0, 0) if isinstance(event, PasteEvent) else _event_words(event)
+        words = (C.c_uint32 * 6).from_buffer_copy(data)
+        result = self._api.event(self._state, words, _flag(focused))
+        if result not in (0, 1):
+            raise ValueError("Invalid split event or state")
+        return bool(result)
 
 
 @dataclass(frozen=True)
