@@ -126,6 +126,27 @@ test("million-row virtual list invokes only visible factories and clamps after d
   assert.equal(viewport.first, 0);
 });
 
+test("virtual list placement retains neighboring rows and validates before mutation", () => {
+  const v = new Viewport();
+  const check = (index, row, expected) => {
+    v.place(index, row);
+    assert.deepEqual([v.selected, v.first], expected);
+  };
+  check(15, 0, [0, 0]);
+  v.fit(30, 9);
+  check(15, 4, [15, 11]);
+  check(15, 100, [15, 7]);
+  check(2, 4, [2, 0]);
+  check(100, 0, [29, 21]);
+  assert.throws(() => v.place(1, -1), RangeError);
+  assert.throws(() => v.place(NaN, 1), RangeError);
+  assert.deepEqual([v.selected, v.first], [29, 21]);
+  v.fit(30, 0);
+  check(29, 4, [29, 29]);
+  v.fit(30, 99);
+  check(10, 6, [10, 0]);
+});
+
 test("theme cascades, explicit props win, paint stays in supplied bounds", async t => {
   const ui = await screen(t);
   const control = await screen(t);

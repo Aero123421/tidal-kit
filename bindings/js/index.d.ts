@@ -202,7 +202,11 @@ export declare class Viewport {
   readonly rows: number;
   readonly count: number;
   fit(count: number, rows: number): void;
+  /** Select an item with the minimum scroll needed to reveal it. */
   select(index: number): void;
+  /** Place the selected item on a preferred visible row (zero-based).
+   * Clamps at either end. Useful for restoring a view after a resize. */
+  place(index: number, row: number): void;
   handle(event: InputEvent): boolean;
 }
 export interface DrawOptions extends Bounds { theme?: Theme; focus?: Focus }

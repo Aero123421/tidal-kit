@@ -1730,6 +1730,12 @@ export class Viewport {
       Math.max(this.first, this.selected - page + 1)));
   }
 
+  place(index, row) {
+    const offset = Math.min(uint(row, "row"), Math.max(0, this.rows - 1));
+    this.select(index);
+    this.#first = Math.max(0, Math.min(this.count - Math.max(1, this.rows), this.selected - offset));
+  }
+
   handle(event) {
     let delta;
     if (event.type === "mouse" && event.kind === "press") {
