@@ -156,17 +156,18 @@ pub fn main() !void {
                 .{ art.columns, art.rows, art.frames, first.glyphs, updates.len, updates[updates.len / 2], updates[0], updates[updates.len - 1] },
             );
         }
-        if (std.mem.eql(u8, flag, "--svg")) {
+        const still = std.mem.eql(u8, flag, "--still-svg");
+        if (still or std.mem.eql(u8, flag, "--svg")) {
             const stdout = std.io.getStdOut();
             if (stdout.isTty()) return error.RedirectSvgToFile;
             var screen = try ui.testing.init(allocator, &model, art.columns, art.rows, options);
             defer screen.deinit();
             var out = std.io.bufferedWriter(stdout.writer());
-            try @import("coast_svg.zig").record(&screen, out.writer());
+            try @import("coast_svg.zig").record(&screen, out.writer(), still);
             return out.flush();
         }
         if (std.mem.eql(u8, flag, "--help")) return std.io.getStdOut().writeAll(
-            \\coast [--stats | --svg > coast.svg]
+            \\coast [--stats | --svg > coast.svg | --still-svg > coast-still.svg]
             \\Space pause or step, T toggle lettering, I or click inspect, arrows move, Q quit
             \\
         );

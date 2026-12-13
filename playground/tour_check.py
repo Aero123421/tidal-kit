@@ -1,5 +1,7 @@
 """Check the README and starter replays in an offline Chromium document, including motion opt-out."""
+from base64 import b64encode
 from os import environ
+import re
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 
@@ -69,6 +71,32 @@ def check_coast(browser, motion):
     page.close()
 
 
+def check_readme(browser, motion):
+    # An SVG loaded as an image can see different motion preferences from
+    # the enclosing page. Test the actual picture markup in each README.
+    files = ("coast", "coast-still", "changes", "changes-narrow")
+    urls = {name: "data:image/svg+xml;base64," + b64encode(
+        (ROOT / f"docs/{name}.svg").read_bytes()).decode("ascii") for name in files}
+    for readme in ("README.md", "README.ja.md"):
+        source = (ROOT / readme).read_text(encoding="utf-8")
+        pictures = re.findall(r"<picture>.*?</picture>", source, re.S)
+        assert len(pictures) == 2
+        html = "".join(pictures)
+        for name, url in urls.items():
+            html = html.replace(f"docs/{name}.svg", url)
+        page = browser.new_page(offline=True, reduced_motion=motion,
+                                viewport={"width": 960, "height": 900})
+        page.set_content(html)
+        for width, patch in ((960, "changes"), (375, "changes-narrow")):
+            page.set_viewport_size({"width": width, "height": 900})
+            coast = "coast-still" if motion == "reduce" else "coast"
+            page.wait_for_function("""expected => expected.every((url, i) => {
+                const image = document.images[i]
+                return image.currentSrc === url && image.complete && image.naturalWidth
+            })""", arg=[urls[coast], urls[patch]], timeout=5000)
+        page.close()
+
+
 if __name__ == "__main__":
     if not __debug__:
         raise RuntimeError("Assertions required")
@@ -77,5 +105,6 @@ if __name__ == "__main__":
         for motion in ("reduce", "no-preference"):
             check(browser, motion)
             check_coast(browser, motion)
+            check_readme(browser, motion)
         browser.close()
     print("PASS Projects and Coast replays, distinct captures, return to start and reduced motion")

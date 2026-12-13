@@ -34,6 +34,7 @@ python3 playground/build.py
 python3 playground/session.py
 zig build tour > docs/tour.svg
 zig build coast -- --svg > docs/coast.svg
+zig build coast -- --still-svg > docs/coast-still.svg
 zig build coast -- --stats
 zig build changes -- --sample --split --svg > docs/changes.svg
 zig build changes -- --sample --split --svg --width 48 > docs/changes-narrow.svg

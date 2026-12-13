@@ -48,7 +48,10 @@ def check(browser, reduce):
     expect(page.locator("#state")).to_contain_text("コマ送り" if reduce else "Playing")
     fp = fingerprint(page)
     if not reduce:
-        wait('nFrames > 4')
+        # Startup can already have painted five frames by the first sample.
+        # Compare against later frames even on a slow test host.
+        sampled = page.evaluate('nFrames')
+        wait(f'nFrames >= {sampled + 4}')
         assert fp != fingerprint(page)
         page.mouse.click(490, 520)
         wait('s & 4')

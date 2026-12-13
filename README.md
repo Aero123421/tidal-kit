@@ -4,7 +4,10 @@ A terminal UI framework written in Zig. Build and test interactive tools in **Zi
 
 [日本語](README.ja.md) · [Documentation](docs/README.md) · [Zig](docs/EMBED.md) · [Rust](bindings/rust/README.md) · [Go](bindings/go/README.md) · [TypeScript](bindings/js/README.md) · [AI coding guide](docs/AI.md) · [MIT](LICENSE)
 
-![Tidal Kit at sunset. Gulls cross the sky above a sailboat and light ripples on the water below the lighthouse.](docs/coast.svg)
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/coast-still.svg">
+  <img src="docs/coast.svg" alt="Tidal Kit at sunset. Gulls cross the sky above a sailboat and light ripples on the water below the lighthouse.">
+</picture>
 
 **Every character in this picture is `▀`.** The foreground paints the top half of a cell and the background paints the bottom. That gives the [scene](examples/coast_art.zig) 160 × 72 color samples in a 160 × 36 terminal.
 

@@ -7,22 +7,29 @@ const width = art.columns;
 const height = art.rows * 2;
 const frame_ms = 100;
 
-pub fn record(screen: anytype, writer: anytype) !void {
+pub fn record(screen: anytype, writer: anytype, still: bool) !void {
     try writer.writeAll(
         \\<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="504" viewBox="0 0 160 72" shape-rendering="crispEdges" role="img" aria-labelledby="title desc">
         \\<title id="title">Tidal Kit</title>
         \\<desc id="desc">A sailboat off the lighthouse at sunset. The terminal draws two colors per cell with the upper half block.</desc>
+        \\
+    );
+    if (!still) try writer.writeAll(
         \\<style>
         \\@media (prefers-reduced-motion:no-preference) {
         \\  @keyframes paint {from,to {visibility:visible}}
         \\  .patch {animation-name:paint}
         \\}
         \\</style>
+        \\
+    );
+    try writer.writeAll(
         \\<g transform="translate(0 .5)" fill="none">
         \\
     );
     var last: [height][width]u32 = undefined;
-    for (0..art.frames) |n| {
+    const count: usize = if (still) 1 else art.frames;
+    for (0..count) |n| {
         _ = screen.step(if (n == 0) 0 else frame_ms) orelse return error.MissingFrame;
         const cells = screen.renderer.canvas();
         var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);

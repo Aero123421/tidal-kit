@@ -4,7 +4,10 @@ Zig製のターミナルUI（TUI）フレームワークです。**Zig・Rust・
 
 [English](README.md) · [ドキュメント一覧](docs/README.md) · [Zig](docs/ZIG.md) · [Rust](docs/RUST.md) · [Go](docs/GO.md) · [TypeScript](bindings/js/README.ja.md) · [AI向け実装ガイド](docs/AI.md) · [MIT](LICENSE)
 
-![夕暮れの海に浮かぶヨットと灯台。Tidal Kitの文字の下をカモメが飛び、水面で夕日が揺れる。](docs/coast.svg)
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/coast-still.svg">
+  <img src="docs/coast.svg" alt="夕暮れの海に浮かぶヨットと灯台。Tidal Kitの文字の下をカモメが飛び、水面で夕日が揺れる。">
+</picture>
 
 **この絵に使った文字は `▀` の1種類です。** 文字色でセルの上半分、背景色で下半分を塗ると、160列×36行の端末に160×72個の色を置けます。[タイトルの文字も、カモメも、波に映る夕日も](examples/coast_art.zig)同じ仕組みで描いています。
 
