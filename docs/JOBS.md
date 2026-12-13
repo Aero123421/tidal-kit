@@ -87,7 +87,7 @@ test "the last page of a million rows" {
     canvas.clear(.{});
     list.draw(canvas, &calls, paint);
     try std.testing.expect(calls == 8);
-    try std.testing.expect(list.selected().? == 999_999);
+    try std.testing.expect(list.activationIndex().? == 999_999);
     try std.testing.expect(canvas.get(0, 3).cp == '>');
 }
 ```
@@ -102,8 +102,18 @@ selection movement. Your app decides when to activate the selection.
 Pointer coordinates refer to the last painted frame, even if a navigation
 key was queued before the click. After changing the data, call `setLen`
 even for a same-size reorder. Select the new index for the previous stable
-ID if it still exists, then request a redraw. Suppress activation in the
-host until the new data is visible when a stale choice would be costly.
+ID if it still exists, then request a redraw.
+
+Use `selected()` to display a cursor and `activationIndex()` when handling
+Enter. A user can type a query, press Down and confirm before the next
+frame. If a click lands on a stale row between those keys, activation
+waits for the next paint. Draw a zero-height body when hiding the list
+so Enter has no target. Check for rejected queries even after the cursor
+leaves the field. Require a separate confirmation for irreversible actions.
+
+The same check is `activation_index()` in [Rust](RUST-COMPONENTS.md),
+`ActivationIndex()` in [Go](GO-COMPONENTS.md) and `activation_index` in
+[Python](../bindings/python/README.md).
 
 ## Start with a working app
 

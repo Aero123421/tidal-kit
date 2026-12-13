@@ -329,12 +329,15 @@ with Field() as query, Tidal(24, 3) as ui:
         rows.set_length(len(hits))
         query.draw(ui, placeholder="Search jobs")
         rows.draw(ui, lambda i: jobs[hits[i]][1], y=1, focused=False)
-        if rows.selected is not None:
-            job_id, label = jobs[hits[rows.selected]]
+        choice = rows.activation_index
+        if choice is not None and not query.state.rejected:
+            job_id, label = jobs[hits[choice]]
             assert job_id == 21
             start, end = find(label, query.text)
             assert label.encode()[start:end].decode() == "Deploy · 東"
 ```
+
+カーソルの表示には `rows.selected`、確定には `rows.activation_index` を使います。一覧を隠すときも高さ 0 で `draw` を呼びます。表示領域がない場合や、絞り込み直後に古い行をクリックした場合は、次に描画が成功するまで確定できません。キーボードだけなら、検索語と下矢印と Enter がまとめて届いても操作できます。フォーカスを一覧に移した後も `query.state.rejected` を確認してください。[フォーカス移動を含む実装例](../bindings/python/README.md)もあります。
 
 - `Field(text="", max_bytes=512)` の容量は 1〜65,536 バイトです。1 行だけ描画し、空欄時の案内は `placeholder` に指定します。貼り付けは `PasteEvent` を分割せず、フォーカス中の入力欄へ渡します。`insert(value)` は選択範囲を一括で置き換え、`text` への代入は値全体を置き換えます。`state.cursor`、`state.selection_start`、`state.selection_end` は UTF-8 のバイト位置です。
 - Enter で `FieldResult.SUBMITTED` を受け取ったときだけ確定します。貼り付けの途中切れ、容量超過、不正な UTF-8、タブや改行を含む端末の制御文字、書字方向を上書きする制御文字は拒否され、元の値が残ります。編集の拒否は `REJECTED`、代入の失敗は `ValueError` です。`state.rejected` が真の間は警告を表示してください。編集か代入に成功するか、Esc（`CANCELLED`）を押すまで Enter は無効です。カーソル移動は `MOVED`、上下キーなど入力欄で処理しないイベントは `IGNORED` になるので一覧へ渡せます。

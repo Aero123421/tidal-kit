@@ -32,7 +32,7 @@ const Jobs = struct {
             switch (ev.key.code) {
                 .escape => return .quit,
                 .enter => {
-                    self.choice = self.list.selected();
+                    self.choice = self.list.activationIndex() orelse return .ignore;
                     return .quit;
                 },
                 else => {},

@@ -14,6 +14,7 @@ area: core.Rect = .{},
 // A key and a click can arrive in one batch. Hit-test the pixels the user
 // saw, even if keyboard navigation has already scrolled the next frame.
 painted: Range = .{ .start = 0, .end = 0 },
+activation: enum { blocked, keyboard, painted } = .blocked,
 
 pub fn init(len: usize) Self {
     return .{ .len = len };
@@ -22,6 +23,7 @@ pub fn init(len: usize) Self {
 /// Keep the index if it still exists. Refilling an empty list starts at zero.
 /// Call this even after a same-size reorder to ignore clicks until the next draw.
 pub fn setLen(self: *Self, len: usize) void {
+    if (self.activation == .painted) self.activation = .keyboard;
     self.painted = .{ .start = 0, .end = 0 };
     self.len = len;
     _ = self.select(self.selection.index);
@@ -29,6 +31,13 @@ pub fn setLen(self: *Self, len: usize) void {
 
 pub fn selected(self: *const Self) ?usize {
     return if (self.len == 0) null else self.selection.index;
+}
+
+/// Index for Enter or another action. A query change can be followed by
+/// keyboard navigation before repaint. A press on stale rows blocks actions
+/// until a fresh draw. Draw a zero-size region when hiding the list.
+pub fn activationIndex(self: *const Self) ?usize {
+    return if (self.activation == .blocked) null else self.selected();
 }
 
 fn height(self: *const Self) usize {
@@ -82,6 +91,10 @@ pub fn handle(self: *Self, event: input.Event) bool {
             const a = self.area;
             if (m.kind != .press or m.mods.alt or m.mods.ctrl or m.mods.shift or
                 m.x < a.x or m.y < a.y or m.x - a.x >= a.w or m.y - a.y >= a.h) return false;
+            if (self.activation != .painted) {
+                if (m.button == .left) self.activation = .blocked;
+                return false;
+            }
             const range = self.painted;
             if (range.len() == 0) return false;
             break :blk switch (m.button) {
@@ -100,6 +113,7 @@ pub fn handle(self: *Self, event: input.Event) bool {
 /// Clear the background first. Each borrowed row is clipped to one line.
 /// Keep the list and underlying grid unchanged until draw returns.
 pub fn draw(self: *Self, canvas: core.Canvas, ctx: anytype, comptime paint: anytype) void {
+    self.activation = .blocked;
     self.area = .{ .x = canvas.ox, .y = canvas.oy, .w = canvas.w, .h = canvas.h };
     self.reveal();
     const range = self.visible();
@@ -108,6 +122,7 @@ pub fn draw(self: *Self, canvas: core.Canvas, ctx: anytype, comptime paint: anyt
         paint(ctx, row, index, index == self.selection.index);
     }
     self.painted = range;
+    if (self.height() != 0) self.activation = .painted;
 }
 
 const Recorder = struct {
@@ -210,4 +225,44 @@ test "batched pointer press uses the last completed paint" {
     list.draw(grid.canvas(), &probe, Recorder.paint);
     try t.expect(list.handle(click));
     try t.expectEqual(@as(?usize, 97), list.selected());
+}
+
+test "activation needs a usable viewport and an uninterrupted choice" {
+    const t = std.testing;
+    var grid = try core.Grid.init(t.allocator, 10, 3);
+    defer grid.deinit();
+    const body = grid.canvas().view(.{ .x = 2, .y = 1, .w = 10, .h = 3 });
+    const click = input.Event{ .mouse = .{ .x = 2, .y = 2, .kind = .press, .button = .left } };
+    var list = init(10);
+    try t.expect(list.activationIndex() == null);
+    var probe: Recorder = .{};
+    list.draw(body, &probe, Recorder.paint);
+    list.setLen(10);
+    try t.expect(list.handle(.{ .key = .{ .code = .down } }));
+    var outside = click;
+    outside.mouse.y = 3;
+    try t.expect(!list.handle(outside));
+    try t.expectEqual(@as(?usize, 1), list.activationIndex());
+    try t.expect(!list.handle(click));
+    try t.expect(list.activationIndex() == null);
+    try t.expectEqual(@as(?usize, 1), list.selected());
+    list.setLen(2);
+    try t.expect(list.handle(.{ .key = .{ .code = .home } }));
+    try t.expect(list.activationIndex() == null);
+    probe = .{};
+    list.draw(body, &probe, Recorder.paint);
+    try t.expectEqual(@as(?usize, 0), list.activationIndex());
+    list.setLen(0);
+    try t.expect(!list.handle(click));
+    list.setLen(1);
+    try t.expect(list.activationIndex() == null);
+    list.setLen(0);
+    list.draw(body, &probe, Recorder.paint);
+    list.setLen(std.math.maxInt(usize));
+    try t.expect(list.handle(.{ .key = .{ .code = .end } }));
+    try t.expectEqual(std.math.maxInt(usize) - 1, list.activationIndex().?);
+    list.draw(body.view(.{ .x = 8, .w = 1, .h = 1 }), &probe, Recorder.paint);
+    try t.expect(list.activationIndex() == null);
+    list.draw(body.view(.{ .w = 1, .h = 0 }), &probe, Recorder.paint);
+    try t.expect(list.activationIndex() == null);
 }
