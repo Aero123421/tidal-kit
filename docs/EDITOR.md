@@ -26,13 +26,14 @@ zig build editor -- notes.txt
 | 次の一致を選択 | F3 |
 | 行番号を指定して移動 | Ctrl+L、1 から始まる行番号、Enter |
 | 移動 | 矢印、Home、End、Page Up、Page Down |
-| 単語の移動 | Ctrl または Alt と左右キー |
+| 単語の移動・選択 | Ctrl または Alt と左右キー。Shift を加えると選択 |
+| 単語の削除 | Ctrl または Alt と Backspace・Delete |
 | 文頭・文末 | Ctrl+Home、Ctrl+End |
 | 範囲を選択 | Shift と移動キー、Shift と左クリック、または左ドラッグ |
 | 全選択 | Ctrl+A |
 | 選択を解除、入力欄を閉じる | Esc |
 | コピー、切り取り、貼り付け | Ctrl+C、Ctrl+X、Ctrl+V。エディタ内で共有 |
-| 戻す、やり直す | Ctrl+Z、Ctrl+Y |
+| 戻す、やり直す | Ctrl+Z、Ctrl+Y。端末が Shift を区別して通知する場合は Ctrl+Shift+Z でもやり直し |
 | 表示位置だけ移動 | マウスホイール |
 | 終了 | Ctrl+Q または選択のない本文で Ctrl+C |
 

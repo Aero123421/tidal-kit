@@ -397,3 +397,30 @@ test "a stationary release preserves the hit even when a wide glyph scrolls into
     try t.expectEqual(Result.ignored, f.handle(release));
     try t.expectEqualStrings("", f.editor.selected());
 }
+
+test "single line word edits work with reported modifiers and keep host shortcuts" {
+    var buf: [64]u8 = undefined;
+    var f = init(&buf);
+    const full = "東京　大阪";
+    for ([_]bool{ false, true }) |ctrl| {
+        const mods = input.Mods{ .ctrl = ctrl, .alt = !ctrl };
+        try t.expect(f.set(full));
+        try t.expectEqual(Result.moved, f.handle(.{ .key = .{ .code = .left, .mods = mods } }));
+        try t.expectEqual("東京　".len, f.editor.cursor);
+        var extend = mods;
+        extend.shift = true;
+        try t.expectEqual(Result.moved, f.handle(.{ .key = .{ .code = .right, .mods = extend } }));
+        try t.expectEqualStrings("大阪", f.editor.selected());
+        try t.expectEqual(Result.edited, f.handle(.{ .key = .{ .code = .delete, .mods = mods } }));
+        try t.expectEqualStrings("東京　", f.value());
+        try t.expect(f.set(full));
+        try t.expectEqual(Result.edited, f.handle(.{ .key = .{ .code = .backspace, .mods = mods } }));
+        try t.expectEqualStrings("東京　", f.value());
+        try t.expect(f.set(full));
+        _ = f.handle(.{ .key = .{ .code = .home } });
+        try t.expectEqual(Result.edited, f.handle(.{ .key = .{ .code = .delete, .mods = mods } }));
+        try t.expectEqualStrings("大阪", f.value());
+        try t.expectEqual(Result.ignored, f.handle(.{ .key = .{ .code = .char, .cp = 'w', .mods = mods } }));
+        try t.expectEqual(Result.ignored, f.handle(.{ .key = .{ .code = .enter, .mods = mods } }));
+    }
+}

@@ -546,6 +546,10 @@ test "Windows character and noncharacter keys preserve modifiers and ignore keyu
     try std.testing.expectEqual(input.Code.f12, d.key(keyRecord(0x7b, 0, 0)).?.key.code);
     const k = d.key(keyRecord(0x25, 0, 0x1a)).?.key;
     try std.testing.expect(k.code == .left and k.mods.ctrl and k.mods.shift and k.mods.alt);
+    const back = d.key(keyRecord(8, 127, 8)).?.key;
+    try std.testing.expect(back.code == .backspace and back.mods.ctrl);
+    const del = d.key(keyRecord(0x2e, 0, 2)).?.key;
+    try std.testing.expect(del.code == .delete and del.mods.alt);
     const tab = d.key(keyRecord(9, 9, 16)).?.key;
     try std.testing.expect(tab.code == .tab and tab.mods.shift);
     const altgr = d.key(keyRecord('Q', '@', 9)).?.key;

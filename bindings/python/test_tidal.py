@@ -1543,6 +1543,22 @@ class TestSearch(unittest.TestCase):
 
 
 class TestField(unittest.TestCase):
+    def test_word_keys_in_fields_pickers_and_drafts(self):
+        for modifier in ("ctrl", "alt"):
+            with Field("東京　大阪") as field, TextArea(field.text) as editor, Picker([field.text]) as picker:
+                picker.handle(PasteEvent(field.text.encode()))
+                for widget in (field, editor, picker):
+                    widget.handle(KeyEvent("left", shift=True, **{modifier: True}))
+                for state in (field.state, editor.state):
+                    self.assertEqual((state.selection_start, state.selection_end), (9, 15))
+                for widget in (field, editor, picker):
+                    widget.handle(KeyEvent("delete", **{modifier: True}))
+                self.assertEqual((field.text, editor.text, picker.query), ("東京　",) * 3)
+                editor.handle(KeyEvent("char", "z", ctrl=True))
+                self.assertEqual(editor.text, "東京　大阪")
+                editor.handle(KeyEvent("char", "z", ctrl=True, shift=True))
+                self.assertEqual(editor.text, "東京　")
+
     def test_wide_selection_and_mouse(self):
         with Field("a海") as field, Tidal(14, 3) as ui:
             self.assertEqual(field.handle(KeyEvent("left", shift=True)), FieldResult.MOVED)

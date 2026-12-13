@@ -188,9 +188,9 @@ pub const Picker = struct {
                 else => return .ignored,
             }
         }
-        if (ev != .key or ev.key.mods.alt) return .ignored;
+        if (ev != .key) return .ignored;
         const k = ev.key;
-        if (!k.mods.ctrl) switch (k.code) {
+        if (!k.mods.ctrl and !k.mods.alt) switch (k.code) {
             .escape => return .cancelled,
             .enter => {
                 if (self.confirmable()) |i| return .{ .chosen = i };
@@ -556,4 +556,20 @@ test "a queued click after page navigation resolves the painted slice" {
     try t.expect(p.handle(click) == .changed);
     try t.expectEqual(3, p.handle(.{ .key = .{ .code = .enter } }).chosen);
     try t.expectEqual(3, p.selection.first);
+}
+
+test "modified word keys edit the filter without stealing host commands" {
+    const t = std.testing;
+    var storage: Picker.Storage(2, 32) = .{};
+    var p = try storage.init(&.{ "東京　大阪", "東京　京都" });
+    try t.expect(p.insert("東京　大阪") == .changed);
+    try t.expect(p.handle(.{ .key = .{ .code = .left, .mods = .{ .alt = true, .shift = true } } }) == .changed);
+    try t.expectEqualStrings("大阪", p.editor.selected());
+    try t.expectEqual(1, p.count);
+    try t.expect(p.handle(.{ .key = .{ .code = .delete, .mods = .{ .ctrl = true } } }) == .changed);
+    try t.expectEqual(2, p.count);
+    try t.expectEqualStrings("東京　", p.query());
+    try t.expect(p.handle(.{ .key = .{ .code = .enter, .mods = .{ .alt = true } } }) == .ignored);
+    try t.expect(p.handle(.{ .key = .{ .code = .char, .cp = 'u', .mods = .{ .alt = true } } }) == .ignored);
+    try t.expectEqualStrings("東京　", p.query());
 }

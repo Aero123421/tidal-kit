@@ -169,6 +169,8 @@ The field and the first row of a picker share `ui.widgets.Editor`. In a picker, 
 | Gesture | Effect |
 | --- | --- |
 | Shift+← or Shift+→ | Extend or shrink the selection by one glyph |
+| Ctrl or Alt with ← or → | Move by word. Hold Shift to select |
+| Ctrl or Alt with Backspace or Delete | Erase the selection or delete back or forward to the same word boundary |
 | Shift+Home or Shift+End | Select to the start or end of the line |
 | Left drag or Shift+click | Select from the press or the existing anchor |
 | ← or → | Collapse a selection to its left or right edge, or move one glyph |
@@ -178,6 +180,8 @@ The field and the first row of a picker share `ui.widgets.Editor`. In a picker, 
 | Ctrl+U | Clear the line |
 
 The focused line underlines the selection. Both cells of a wide glyph belong to the same character. Mouse selection requires terminal mouse reporting. Some terminals reserve Shift+click for their own selection. A focus change ends a drag and keeps the selection. A rejected or empty paste leaves the value and selection intact. Moving the caret during a pending paste in a view rejects that paste at its closing delimiter.
+
+Fields, picker queries and [multiline drafts](TEXTAREA.md#storage-and-input-rules) use the same word boundaries. At the end of `東京　大阪`, Ctrl+Shift+← selects `大阪`. At the start of `src/main.zig`, Ctrl+→ moves to `main`. These bindings require the terminal to report the modifier. A bare Backspace always removes one glyph or the selection.
 
 To support an explicit Copy action, read `self.name.editor.selected()` or `self.search.editor.selected()` for a field or picker. The returned UTF-8 slice borrows storage until the next edit. Copy it into your own buffer to retain it. The editor leaves clipboard access and shortcut choice to the application. The default runtime uses Ctrl+C to quit.
 

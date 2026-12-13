@@ -2,6 +2,7 @@
 //! All storage belongs to the caller. Frame and animation timing stay external.
 const std = @import("std");
 const core = @import("core.zig");
+const motion = @import("edit_motion.zig");
 const uni = @import("unicode.zig");
 const input = @import("input.zig");
 const Canvas = core.Canvas;
@@ -611,14 +612,6 @@ pub const Editor = struct {
         return true;
     }
 
-    fn previous(self: *const Editor) usize {
-        return uni.previous(self.text()[0..self.cursor]);
-    }
-
-    fn following(self: *const Editor) usize {
-        return if (uni.next(self.text()[self.cursor..])) |g| self.cursor + g.len else self.len;
-    }
-
     fn erase(self: *Editor, start: usize, end: usize) void {
         if (start == end) return;
         std.mem.copyForwards(u8, self.storage[start..], self.storage[end..self.len]);
@@ -632,17 +625,20 @@ pub const Editor = struct {
     /// Return true for a handled key. Other shortcuts remain with the app.
     /// Use insert directly if the caller needs an explicit error on overflow.
     pub fn handle(self: *Editor, key: input.Key) bool {
-        if (key.mods.alt) return false;
-        if (key.mods.ctrl) {
-            if (key.isCtrl('u')) {
-                self.clear();
-            } else if (key.isCtrl('a')) {
-                self.moveTo(0, false);
-            } else if (key.isCtrl('e')) {
-                self.moveTo(self.len, false);
-            } else return false;
-            return true;
-        }
+        const by_word = key.mods.ctrl or key.mods.alt;
+        if (by_word) switch (key.code) {
+            .left, .right, .backspace, .delete => {},
+            else => {
+                if (key.isCtrl('u')) {
+                    self.clear();
+                } else if (key.isCtrl('a')) {
+                    self.moveTo(0, false);
+                } else if (key.isCtrl('e')) {
+                    self.moveTo(self.len, false);
+                } else return false;
+                return true;
+            },
+        };
         const range = self.selection();
         const extend = key.mods.shift;
         switch (key.code) {
@@ -654,13 +650,20 @@ pub const Editor = struct {
             },
             .home => self.moveTo(0, extend),
             .end => self.moveTo(self.len, extend),
-            .left => self.moveTo(if (!extend and self.anchor != null) range.start else self.previous(), extend),
-            .right => self.moveTo(if (!extend and self.anchor != null) range.end else self.following(), extend),
+            .left, .right => {
+                const left = key.code == .left;
+                const target = if (!by_word and !extend and self.anchor != null)
+                    (if (left) range.start else range.end)
+                else
+                    motion.boundary(self.text(), self.cursor, left, by_word);
+                self.moveTo(target, extend);
+            },
             .backspace, .delete => if (self.anchor != null) {
                 self.erase(range.start, range.end);
-            } else if (key.code == .backspace) {
-                self.erase(self.previous(), self.cursor);
-            } else self.erase(self.cursor, self.following()),
+            } else {
+                const target = motion.boundary(self.text(), self.cursor, key.code == .backspace, by_word);
+                self.erase(@min(self.cursor, target), @max(self.cursor, target));
+            },
             else => return false,
         }
         return true;

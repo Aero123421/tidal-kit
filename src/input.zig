@@ -543,6 +543,15 @@ test "Linux console F1 through F5 consume the final byte exactly once" {
     try std.testing.expectEqualDeep(character('A', .{}), parser.feed('A').?);
 }
 
+test "word motion and erase keys preserve reported modifiers across terminal encodings" {
+    try expectEvents("\x1b[1;6D\x1b[1;4C\x1b[3;5~\x1b[127;5u\x1b[27;5;127~\x1b\x7f\x08\x7f", &.{
+        key(.left, .{ .ctrl = true, .shift = true }), key(.right, .{ .alt = true, .shift = true }),
+        key(.delete, .{ .ctrl = true }),              key(.backspace, .{ .ctrl = true }),
+        key(.backspace, .{ .ctrl = true }),           key(.backspace, .{ .alt = true }),
+        key(.backspace, .{}),                         key(.backspace, .{}),
+    });
+}
+
 test "application keypad Enter uses SS3, never CSI or pasted bytes" {
     try expectEvents("\x1bOM\x1bO1;5M\x1b[M\x1b[1;5M", &.{
         key(.enter, .{}), key(.enter, .{ .ctrl = true }),

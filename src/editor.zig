@@ -2,6 +2,7 @@
 //! updates and reversible replacements. The model owns the storage. Treat
 //! its fields as private. Returned slices borrow storage until the next edit.
 const std = @import("std");
+const motion = @import("edit_motion.zig");
 const uni = @import("unicode.zig");
 const core = @import("core.zig");
 const input = @import("input.zig");
@@ -212,19 +213,6 @@ pub const Editor = struct {
         }
         return x;
     }
-    fn previous(e: *const Editor, offset: usize) usize {
-        if (offset == 0) return 0;
-        const data = e.data.items;
-        if (data[offset - 1] == '\n' and offset > 1 and data[offset - 2] == '\r') return offset - 2;
-        return uni.previous(data[0..offset]);
-    }
-    fn following(e: *const Editor, offset: usize) usize {
-        if (offset == e.data.items.len) return offset;
-        const tail = e.data.items[offset..];
-        if (tail[0] == '\r') return offset + 2;
-        if (tail[0] == '\n' or tail[0] == '\t') return offset + 1;
-        return offset + uni.next(tail).?.len;
-    }
     // Combining marks can join the text on either side of a replacement.
     fn snap(e: *const Editor, offset: usize, right: bool) usize {
         const data = e.data.items;
@@ -378,55 +366,12 @@ pub const Editor = struct {
         try e.insert(e.clip);
         return true;
     }
-    // Keep ASCII identifier rules. Of the Unicode White_Space characters,
-    // only space separators can occur here in addition to ASCII whitespace.
-    fn wordSeparator(cp: u21) bool {
-        if (cp < 128) return !std.ascii.isAlphanumeric(@intCast(cp)) and cp != '_';
-        return switch (cp) {
-            0xa0, 0x1680, 0x2000...0x200a, 0x202f, 0x205f, 0x3000 => true,
-            else => false,
-        };
-    }
-
-    fn word(e: *const Editor, left: bool) usize {
-        var i = e.current.cursor;
-        const s = e.text();
-        if (left) {
-            // Walk valid UTF-8 backwards once. Calling previous() per glyph
-            // can repeatedly rescan a long run of flags or combining marks.
-            var end = i;
-            while (i != 0) {
-                const limit = i;
-                i -= 1;
-                while (s[i] & 0xc0 == 0x80) i -= 1;
-                const cp = if (s[i] < 128) s[i] else std.unicode.utf8Decode(s[i..limit]) catch unreachable;
-                if (!wordSeparator(cp)) continue;
-                // A separator is always a base. Skip its attached marks
-                // too, so a selection cannot start inside a display glyph.
-                const after = e.following(i);
-                if (after < end) return after;
-                end = i;
-            }
-            return 0;
-        }
-
-        var separators = false;
-        while (i < s.len) {
-            const g = uni.next(s[i..]).?;
-            // next() renders tabs and line breaks as replacement characters.
-            const cp = if (s[i] < 128) s[i] else g.cp;
-            if (wordSeparator(cp)) {
-                separators = true;
-            } else if (separators) break;
-            i += g.len;
-        }
-        return i;
-    }
     /// Ctrl+C copies internally. A host must forward Ctrl+C to use this binding.
     /// Shift extends movement, including Ctrl+Left/Right and Ctrl+Home/End.
     pub fn key(e: *Editor, k: input.Key) !Result {
         e.cancelDrag();
         const extend = k.mods.shift;
+        const by_word = k.mods.ctrl or k.mods.alt;
         const i = e.current.cursor;
         if (k.isCtrl('a')) {
             e.selectAll();
@@ -436,14 +381,16 @@ pub const Editor = struct {
         if (k.isCtrl('x')) return if (try e.cut()) .cut else .no_selection;
         if (k.isCtrl('v')) return if (try e.paste()) .edited else .empty_clipboard;
         if (k.isCtrl('z')) return if (e.undo()) .edited else .no_undo;
-        if (k.isCtrl('y')) return if (e.redo()) .edited else .no_redo;
+        const shift_z = k.code == .char and k.mods.ctrl and k.mods.shift and !k.mods.alt and (k.cp == 'z' or k.cp == 'Z');
+        if (k.isCtrl('y') or shift_z) return if (e.redo()) .edited else .no_redo;
         switch (k.code) {
             .left, .right => {
                 const left = k.code == .left;
                 const r = e.selection();
-                const target = if (k.mods.ctrl or k.mods.alt) e.word(left) else if (!extend and r.start != r.end)
+                const target = if (!by_word and !extend and r.start != r.end)
                     (if (left) r.start else r.end)
-                else if (left) e.previous(i) else e.following(i);
+                else
+                    motion.boundary(e.text(), i, left, by_word);
                 e.seek(target, extend);
             },
             .home => e.seek(if (k.mods.ctrl) 0 else e.starts.items[e.rowAt(i)], extend),
@@ -454,7 +401,9 @@ pub const Editor = struct {
             .delete, .backspace => {
                 var r = e.selection();
                 if (r.start == r.end) {
-                    if (k.code == .backspace) r.start = if (k.mods.ctrl or k.mods.alt) e.word(true) else e.previous(i) else r.end = if (k.mods.ctrl or k.mods.alt) e.word(false) else e.following(i);
+                    const left = k.code == .backspace;
+                    const target = motion.boundary(e.text(), i, left, by_word);
+                    if (left) r.start = target else r.end = target;
                 }
                 if (r.start == r.end) return .ignored;
                 try e.replace(r, "");
@@ -962,4 +911,17 @@ test "word moves across long regional indicator and space runs" {
     try expect(e.selection().start == flags.len + spaces.len);
     _ = try e.key(.{ .code = .left, .mods = .{ .ctrl = true } });
     try expect(e.selection().start == 0);
+}
+
+test "explicit Ctrl Shift Z redoes a change without consuming Alt shortcuts" {
+    var e = try Editor.init(testing.allocator, "", .{});
+    defer e.deinit();
+    try e.insert("海");
+    for ([_]u21{ 'z', 'Z' }) |cp| {
+        try expect(e.undo());
+        try expect(try e.key(.{ .code = .char, .cp = cp, .mods = .{ .ctrl = true, .alt = true, .shift = true } }) == .ignored);
+        try eq("", e.text());
+        try expect(try e.key(.{ .code = .char, .cp = cp, .mods = .{ .ctrl = true, .shift = true } }) == .edited);
+        try eq("海", e.text());
+    }
 }
