@@ -56,20 +56,46 @@ def check(binary):
     assert len(rows) == 16 and "Split" in rows[0]
     assert any("old label" in left and "海辺へ" in right for left, _, right in
                (row.partition("│") for row in rows))
-    svg = subprocess.run([binary, "--sample", "--split", "--svg"], input=b"",
-                         capture_output=True, timeout=5, check=True)
-    assert not svg.stderr and b"\x1b" not in svg.stdout
-    assert ElementTree.fromstring(svg.stdout).tag == "{http://www.w3.org/2000/svg}svg"
-    assert svg.stdout == (ROOT / "docs/changes.svg").read_bytes()
-    narrow = subprocess.check_output([binary, "--sample", "--split", "--svg", "--width", "48"], timeout=5)
-    assert narrow == (ROOT / "docs/changes-narrow.svg").read_bytes()
-    for width, split_mode in [(71, False), (72, True)]:
+    for name, width, height in (("changes", 96, 13), ("changes-narrow", 48, 15)):
+        args = [binary, "--sample", "--split", "--width", str(width), "--height", str(height)]
+        svg = subprocess.run([*args, "--svg"], input=b"", capture_output=True, timeout=5, check=True)
+        assert not svg.stderr and b"\x1b" not in svg.stdout
+        assert ElementTree.fromstring(svg.stdout).tag == "{http://www.w3.org/2000/svg}svg"
+        assert svg.stdout == (ROOT / f"docs/{name}.svg").read_bytes()
+        rows = subprocess.check_output([*args, "--snapshot"], timeout=5).decode().splitlines()
+        assert len(rows) == height and "Enter to continue" in rows[-3]
+        assert "←/→ pan" in rows[-1] and all("…" not in row for row in rows)
+        if width == 48:
+            assert "Unified" in rows[0] and "fn draw() void {  prompt.zig" in rows[8]
+
+    hints = ("q quit", "s split", "n/p hunk", "j/k line", "←/→ pan", "0 reset", "PgUp/PgDn page", "g/G ends")
+    # These labels and hunk headers use only single-cell glyphs.
+    footers = ["q"] + ["  ".join(hints[:i]) for i in range(1, len(hints) + 1)]
+    for width in (1, 5, 6, 7, 15, 44, 45, 48, 71, 72, 73, 79, 80, 95, 96, 97, 100, 101):
         view = subprocess.check_output([binary, "--sample", "--split", "--width", str(width), "--snapshot"], timeout=5)
-        assert (b"Split" in view.splitlines()[0]) == split_mode
+        rows = view.decode().splitlines()
+        assert len(rows) == 16 and ("Split" in rows[0]) == (width >= 72)
+        available = width - 1 if width > len(hints[0]) else width
+        expected = max((f for f in footers if len(f) <= available), key=len)
+        assert rows[-1].strip() == expected, (width, rows[-1])
+        if width < 72:
+            assert all("│" not in row for row in rows)
+            continue
+        headers = [row for row in rows if "@@" in row]
+        assert len(headers) == 3
+        for row, path in zip(headers, ("b/src/prompt.zig", "b/src/prompt.zig", "b/docs/example.txt")):
+            left, bar, right = row.partition("│")
+            assert bar and len(left) == (width - 1) // 2 and "@@" in left and "b/" not in left, row
+            assert right.strip() == path, row
+        assert headers[0].startswith("> @@")
     for flags in (["--snapshot", "--once"], ["--svg", "--snapshot"], ["--wrong"],
                   ["--width", "48"], ["--svg", "--width"], ["--width", "x", "--snapshot"],
                   ["--svg", "--width", "0"], ["--width", "8193", "--svg"],
-                  ["--width", "48", "--width", "72", "--svg"]):
+                  ["--width", "48", "--width", "72", "--svg"],
+                  ["--height", "13", "--once"], ["--snapshot", "--height"], ["--svg", "--height", "x"],
+                  ["--snapshot", "--height", "0"], ["--svg", "--height", "8193"],
+                  ["--height", "13", "--height", "15", "--snapshot"],
+                  ["--width", "8192", "--height", "129", "--svg"]):
         bad = subprocess.run([binary, *flags], input=PATCH, capture_output=True, timeout=5)
         assert bad.returncode and not bad.stdout and b"usage:" in bad.stderr
     print("PASS changes pipe, sample, invalid arguments, split snapshot, SVG, empty, truncated and oversized data")

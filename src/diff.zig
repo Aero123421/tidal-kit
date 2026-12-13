@@ -478,7 +478,7 @@ pub const View = struct {
             const pair = self.pairAt(index);
             const row = patch.rows[pair.first];
             const active = index == self.selection.index;
-            if (split and row.kind != .header and row.kind != .note) {
+            if (split and row.kind != .note) {
                 const left = c.view(.{ .w = pane_width, .h = 1 });
                 const right = tail(c, pane_width + 1);
                 c.put(pane_width, 0, '│', .{ .fg = base.edge, .bg = base.bg });
@@ -508,10 +508,17 @@ pub const View = struct {
         const style = core.Style{ .fg = fg, .bg = bg, .attrs = .{ .bold = row.kind == .header } };
         c.clear(style);
         var x: usize = if (c.w >= 5) 2 else 0;
-        if (active and x != 0) c.put(0, 0, '>', style);
+        // A split header has a single selection marker, beside the range.
+        const path_only = row.kind == .header and numbers == .new;
+        if (active and x != 0 and !path_only) c.put(0, 0, '>', style);
         if (row.kind == .header) {
-            const pos = x + c.text(x, 0, row.text, style);
-            if (pos + 3 < c.w) widgets.label(tail(c, pos + 2), self.patch.hunks[row.hunk].path, .left, style);
+            if (numbers == .old) return widgets.label(tail(c, x), row.text, .left, style);
+            if (!path_only) x += c.text(x, 0, row.text, style) + 2;
+            if (x + 1 < c.w) {
+                const space = tail(c, x);
+                const path = self.patch.hunks[row.hunk].path;
+                widgets.label(space, compactPath(path, space.w), .left, style);
+            }
             return;
         }
         const gutter = core.Style{ .fg = base.muted, .bg = bg };
@@ -540,6 +547,17 @@ pub const View = struct {
         source(tail(c, x + sign_width), row, self.patch.stops, self.offset, style);
     }
 };
+
+// Prefer a complete basename when the full path would be cut off.
+// Only inspect a visible suffix, even when many hunks share a very long path.
+fn compactPath(path: Text, columns: usize) Text {
+    if (path.len <= columns) return path;
+    const suffix = path[path.len -| (uni.max_glyph_bytes * columns + 1)..];
+    if (suffix.len == path.len and uni.width(path) <= columns) return path;
+    const slash = std.mem.lastIndexOfScalar(u8, suffix, '/') orelse return path;
+    const name = suffix[slash + 1 ..];
+    return if (name.len > 0 and uni.width(name) <= columns) name else path;
+}
 
 fn tail(c: core.Canvas, x: usize) core.Canvas {
     return c.view(.{ .x = x, .w = c.w -| x, .h = 1 });
@@ -866,6 +884,35 @@ test "split index pairs runs, respects boundaries and preserves source selection
     view.draw(wide, .{});
     try t.expect(!view.split_active);
     try t.expectEqual(@as(?usize, 0), view.selectedRow());
+}
+
+test "split hunk headers keep wide text, the marker and file names inside their panes" {
+    const t = std.testing;
+    const path = "b/" ++ ("深" ** 40) ++ "/表.zig";
+    const delta = "--- a/old\n+++ " ++ path ++ "\n@@ -1 +1 @@ " ++ ("界" ** 48) ++ "\n-a\n+b";
+    var patch = try Patch.parse(t.allocator, delta, .{});
+    defer patch.deinit();
+    var view = try patch.splitView();
+    var grid = try core.Grid.init(t.allocator, 102, 4);
+    defer grid.deinit();
+    const canvas = grid.canvas();
+    for (View.split_min_width..canvas.w) |width| {
+        const c = canvas.view(.{ .w = width, .h = canvas.h });
+        canvas.put(width, 1, '#', .{});
+        view.draw(c, .{});
+        const divider = (width - 1) / 2;
+        try t.expectEqual('>', c.get(0, 1).cp);
+        try t.expect(c.get(divider - 1, 1).cp == '…' or c.get(divider - 2, 1).cp == '…');
+        try t.expectEqual('│', c.get(divider, 1).cp);
+        try t.expectEqual(' ', c.get(divider + 1, 1).cp);
+        try t.expectEqual('表', c.get(divider + 3, 1).cp);
+        try t.expectEqual(0, c.get(divider + 4, 1).cp);
+        try t.expectEqual('g', c.get(divider + 8, 1).cp);
+        try t.expectEqual('#', canvas.get(width, 1).cp);
+    }
+    try t.expectEqualStrings("b/表.zig", compactPath("b/表.zig", 8));
+    try t.expectEqualStrings("表.zig", compactPath("b/表.zig", 6));
+    try t.expectEqualStrings("b/表.zig", compactPath("b/表.zig", 5));
 }
 
 test "comparison handles empty patches, notes, clipping, and pan after a jump" {

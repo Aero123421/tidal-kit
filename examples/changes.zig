@@ -21,7 +21,7 @@ const sample =
     \\--- /dev/null
     \\+++ b/docs/example.txt
     \\@@ -0,0 +1 @@
-    \\+Open a project   •   Enter to continue
+    \\+Open a project  •  Enter to continue
 ;
 
 const Model = struct {
@@ -54,29 +54,49 @@ const Model = struct {
                 stats.files,     if (stats.files == 1) "" else "s",
                 stats.hunks,     if (stats.hunks == 1) "" else "s",
             }, style);
-            const mode: []const u8 = if (self.view.layout == .unified) "Unified  " else if (c.w < ui.diff.View.split_min_width) "Unified (narrow)  " else "Split   Old │ New  ";
-            if (c.w >= used + mode.len + 1) ui.widgets.label(bar, mode, .right, style);
+            const narrow = "Unified (narrow)  ";
+            const mode: []const u8 = if (self.view.layout == .split and c.w >= ui.diff.View.split_min_width)
+                "Split   Old │ New  "
+            else if (self.view.layout == .split and c.w > used + ui.width(narrow))
+                narrow
+            else
+                "Unified  ";
+            if (c.w > used + ui.width(mode)) ui.widgets.label(bar, mode, .right, style);
         }
         self.view.draw(c.view(.{ .y = header, .w = c.w, .h = c.h - header - footer }), .{});
         if (footer != 0) {
             const bar = c.view(.{ .y = c.h - 1, .w = c.w, .h = 1 });
             const style = ui.Style{ .fg = theme.fg, .bg = theme.selected };
             bar.clear(style);
-            ui.widgets.label(bar, " q quit   s split   n/p hunk   j/k line   ←/→ pan   0 reset   PgUp/PgDn page   g/G ends", .left, style);
+            // Keep key and action together. The arrows occupy one cell each.
+            const hints = [_][]const u8{ "q quit", "s split", "n/p hunk", "j/k line", "←/→ pan", "0 reset", "PgUp/PgDn page", "g/G ends" };
+            var x: usize = @intFromBool(bar.w > hints[0].len);
+            for (hints) |hint| {
+                if (x + ui.width(hint) > bar.w) break;
+                x += bar.text(x, 0, hint, style) + 2;
+            }
+            if (bar.w < hints[0].len) bar.put(0, 0, 'q', style);
         }
     }
 };
 
 const usage =
-    \\usage: changes [--sample] [--split] [--once | --snapshot | --svg] [--width COLS]
+    \\usage: changes [--sample] [--split] [--once | --snapshot | --svg] [--width COLS] [--height ROWS]
     \\       git diff --no-color | changes --split
     \\  --once      Print a summary
-    \\  --snapshot  Print a 96 by 16 text preview
+    \\  --snapshot  Print a plain text preview
     \\  --svg       Export the preview as a standalone SVG
     \\  --width     Set the column count for --snapshot or --svg (default 96)
+    \\  --height    Set the row count for --snapshot or --svg (default 16)
     \\Press s to switch layouts. Narrow terminals use unified lines.
     \\
 ;
+
+fn dimension(value: ?[]const u8) !usize {
+    const n = std.fmt.parseUnsigned(usize, value orelse return error.Usage, 10) catch return error.Usage;
+    if (n == 0 or n > ui.Grid.max_axis) return error.Usage;
+    return n;
+}
 
 fn review() !void {
     const allocator = std.heap.page_allocator;
@@ -86,6 +106,7 @@ fn review() !void {
     var demo = false;
     var split = false;
     var width: ?usize = null;
+    var height: ?usize = null;
     var output: enum { automatic, once, snapshot, svg } = .automatic;
     const stdout = std.io.getStdOut();
     while (args.next()) |arg| {
@@ -94,9 +115,9 @@ fn review() !void {
         } else if (std.mem.eql(u8, arg, "--split")) {
             split = true;
         } else if (std.mem.eql(u8, arg, "--width") and width == null) {
-            const cols = std.fmt.parseUnsigned(usize, args.next() orelse return error.Usage, 10) catch return error.Usage;
-            if (cols == 0 or cols > ui.Grid.max_axis) return error.Usage;
-            width = cols;
+            width = try dimension(args.next());
+        } else if (std.mem.eql(u8, arg, "--height") and height == null) {
+            height = try dimension(args.next());
         } else if (std.mem.eql(u8, arg, "--once") and output == .automatic) {
             output = .once;
         } else if (std.mem.eql(u8, arg, "--snapshot") and output == .automatic) {
@@ -108,7 +129,10 @@ fn review() !void {
         } else return error.Usage;
     }
 
-    if (width != null and output != .snapshot and output != .svg) return error.Usage;
+    if ((width != null or height != null) and output != .snapshot and output != .svg) return error.Usage;
+    const cols = width orelse 96;
+    const rows = height orelse 16;
+    if (cols > ui.Grid.max_cells / rows) return error.Usage;
     const stdin = std.io.getStdIn();
     if (!demo and stdin.isTty()) return error.Usage;
     const limits = ui.diff.Limits{};
@@ -121,7 +145,7 @@ fn review() !void {
     const tty = builtin.os.tag == .linux or builtin.os.tag == .macos;
     if (output == .snapshot or output == .svg) {
         var app = Model{ .view = if (split) try patch.splitView() else .{ .patch = &patch } };
-        var screen = try ui.testing.init(allocator, &app, width orelse 96, 16, .{});
+        var screen = try ui.testing.init(allocator, &app, cols, rows, .{});
         defer screen.deinit();
         _ = screen.step(0);
         if (output == .svg) {

@@ -168,11 +168,13 @@ def smoke(build=None, expect=None):
                                           stderr=subprocess.PIPE, cwd=tmp, timeout=10)
         if summary != b"files=2 hunks=3 additions=4 deletions=2\n":
             raise ValueError(f"Unexpected output from changes: {summary!r}")
-        svg = subprocess.check_output([str(binary), "--sample", "--split", "--svg"],
-                                      stdin=subprocess.DEVNULL, stderr=subprocess.PIPE, cwd=tmp, timeout=10)
-        if svg != (BASE / "docs/changes.svg").read_bytes():
-            raise ValueError("Split review rendering differs from docs/changes.svg")
-        print(f"PASS {name} changes --once and --split --svg")
+        for image, flags in (("changes.svg", ["--height", "13"]),
+                             ("changes-narrow.svg", ["--width", "48", "--height", "15"])):
+            svg = subprocess.check_output([str(binary), "--sample", "--split", "--svg", *flags],
+                                          stdin=subprocess.DEVNULL, stderr=subprocess.PIPE, cwd=tmp, timeout=10)
+            if svg != (BASE / "docs" / image).read_bytes():
+                raise ValueError(f"Review rendering differs from docs/{image}")
+        print(f"PASS {name} changes --once and wide and narrow SVG previews")
         binary = dist / "bin" / ("compose.exe" if sys.platform == "win32" else "compose")
         frame = subprocess.check_output([str(binary), "--snapshot"], stdin=subprocess.DEVNULL,
                                         stderr=subprocess.PIPE, cwd=tmp, timeout=10)

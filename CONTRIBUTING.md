@@ -60,8 +60,8 @@ zig build tour > docs/tour.svg
 zig build coast -- --svg > docs/coast.svg
 zig build coast -- --still-svg > docs/coast-still.svg
 zig build coast -- --stats
-zig build changes -- --sample --split --svg > docs/changes.svg
-zig build changes -- --sample --split --svg --width 48 > docs/changes-narrow.svg
+zig build changes -- --sample --split --svg --height 13 > docs/changes.svg
+zig build changes -- --sample --split --svg --width 48 --height 15 > docs/changes-narrow.svg
 sh tests/check.sh
 sh tests/pixel_smoke.sh
 (cd bindings/react && npm ci --ignore-scripts && npm run check && npm test && npm run build:example && python3 test-session.py)

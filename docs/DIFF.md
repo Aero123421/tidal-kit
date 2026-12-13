@@ -29,16 +29,25 @@ Only counts go to stdout in summary mode. Invalid input returns a nonzero status
 
 Press **s** to switch between unified lines and two panes. The split view
 aligns each run of removed lines with the following additions in order.
-An unmatched line leaves a gap. Context appears on both sides, while hunk
-headings and missing-newline notes span the pane. Below 72 columns the view
-returns to unified lines. Widen it to restore the split. The selected source
-line survives both transitions.
+An unmatched line leaves a gap. Context appears on both sides. Each hunk
+shows its range and function on the left and the file path on the right.
+The `>` marker stays beside the selected range. Missing-newline notes span
+both panes.
 
-`--snapshot` prints the first 96 × 16 cells as plain text. `--svg` exports
-the same frame as a standalone image, including the visible patch text.
-Both options override automatic summary mode. To reproduce the image above,
-run `zig build changes -- --sample --split --svg > review.svg`. Add `--width 48`
-to either preview command to see the [narrow layout](changes-narrow.svg).
+Below 72 columns the view returns to unified lines. Widen it to restore the
+split. The selected source line survives both transitions. When a path is too
+long for a hunk heading, the viewer shows the filename alone if it fits.
+The bottom bar shows only complete shortcuts.
+
+`--snapshot` prints a plain text preview. `--svg` exports the same frame as
+a standalone image, including the visible patch text. Both options override
+automatic summary mode and accept `--width` and `--height` (default 96 × 16).
+To reproduce the image above and the [48-column view](changes-narrow.svg), run
+
+```sh
+zig build changes -- --sample --split --svg --height 13 > review.svg
+zig build changes -- --sample --split --svg --width 48 --height 15 > narrow.svg
+```
 
 ## Reading the pane
 
