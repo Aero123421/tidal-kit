@@ -142,6 +142,7 @@ jobs:
           python tests/integration.py -v
           python tests/studio.py -v
           python tests/idle.py
+          python -I bench/interactive.py --prefix dist/linux-x64 --seconds 4 --rate 25
           python bench/typing.py --rounds 1
           python tools/zig_package.py
           python tests/zig_package.py
