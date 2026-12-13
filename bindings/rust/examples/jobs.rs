@@ -161,8 +161,12 @@ impl App for Jobs<'_> {
                 key: Key::Enter,
                 mods,
             } if mods == Modifiers::default() => {
-                self.choice = self.list.selected();
-                Action::Quit
+                self.choice = self.list.activation_index();
+                if self.choice.is_some() {
+                    Action::Quit
+                } else {
+                    Action::Ignore
+                }
             }
             _ if self.list.handle(event) => Action::Redraw,
             _ => Action::Ignore,

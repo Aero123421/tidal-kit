@@ -143,9 +143,11 @@ LF and CRLF are accepted. The final newline is optional. Blank rows, empty field
 ### Connect your CLI's data
 
 1. Keep records in your app and initialize `VirtualList::new(records.len())`. In `draw`, clear the old frame, split the current area and call `list.draw(ui, body, |ui, row, index, selected| self.queue.paint(ui, row, index, selected))?`. The closure borrows the queue separately from the list. The TSV example keeps a single input buffer alive and borrows the fields of each record. Use `ui.columns` and `ui.label` inside the supplied single-row rectangle so wide glyphs clip at cell boundaries.
-2. Route input to the focused list. Return `Action::Redraw` when `list.handle(event)` returns true. Handle Enter separately and look up the selected record with `list.selected().and_then(|i| records.get(i))`. An empty list has no selection. The application owns activation, cancellation and any empty-state message.
+2. Route input to the focused list. Return `Action::Redraw` when `list.handle(event)` returns true. For Enter use `list.activation_index().and_then(|i| records.get(i))`. It returns no record before the first draw, after a failed draw or if the list is empty or has no space. When hiding a pane, still draw the list with an empty rectangle. Keep `selected()` for inspecting the model.
 3. For live updates, let a worker send changes through a bounded channel and then call `Waker::notify`. With `run_with_waker`, `App::wake` can drain the channel even when the terminal is unfocused. [The Rust cookbook](../bindings/rust/README.md#wake-an-idle-screen-from-a-worker) covers coalesced notifications and shutdown. Use `App::tick` for periodic updates while focused. After updating the records, call `list.set_len(records.len())` and request a redraw even if only a status changed. Selection follows the index. To preserve identity during sorting, save the selected ID first and call `list.select(new_index)` after finding it again.
 4. For a paged backing store, use `list.visible()` to prioritize missing rows for the most recent layout. This range is empty before the first draw. Paint placeholders for cache misses and fetch them asynchronously. The list stores only indices and screen geometry.
+
+Call `set_len` after a reorder, even when the count stays the same. It invalidates pointer hits while allowing a quick Down and Enter. Keep forwarding presses to `list.handle`. A plain left press inside the stale viewport leaves the selection unchanged and blocks activation until a successful repaint.
 
 ## Navigate by cell
 
@@ -162,6 +164,8 @@ Try the [job filter](../bindings/rust/README.md#filter-a-growing-list) to search
 3. Pack labels once with `FilterIndex::from_labels`, then append with `push` or `extend`. Each query scans up to 1,048,576 labels, 64 MiB total. Queries use up to 512 bytes. [Unicode simple case folding](TEXT-SEARCH.md) preserves duplicate positions and original byte offsets. NULs and newlines are valid inside labels. Invalid UTF-8 interrupts a match. Use `get_bytes` for raw data.
 4. Save the selected original row before overwriting the results. Keep a `Vec<u32>` sized to `index.len()`, call `index.filter_into(query, &mut hits)?`, and pass the returned count to `list.set_len`. Use `hits[..count].binary_search(&old_row)` to restore selection if the same record still matches. Paint only visible rows. To reorder or remove records, call `clear` and rebuild the index in the new order.
 5. For an unchanged query, save `first = index.len()` **before** appending. Resize `hits` to the new index length, then use `count += index.filter_from_into(query, first, &mut hits[count..])?` and update `list.set_len(count)`. The old hits remain valid and new IDs follow them in source order. After editing the query or rebuilding the index, repeat the full search in step 4.
+
+For Enter in the search field, act only on `FieldResult::Submitted`. If the result list can take focus, check `!field.state()?.rejected` before its Enter action too. On either path, recover the original ID with `list.activation_index().map(|row| hits[row])`. The [filter example](../bindings/rust/examples/filter.rs) keeps the field focused and forwards navigation and pointer input to the list.
 
 ## Edit multiline text
 

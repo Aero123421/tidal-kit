@@ -5,9 +5,8 @@ use std::{
     time::Duration,
 };
 use tidal_kit::{
-    run, Action, Align, App, Attrs, Button, Error, Event, Field, FieldResult, FilterIndex, Key,
-    MouseKind, Options, Result, Style, TerminalOptions, TestScreen, Theme, Tidal, Track::*,
-    VirtualList,
+    run, Action, Align, App, Attrs, Error, Event, Field, FieldResult, FilterIndex, Key, Options,
+    Result, Style, TerminalOptions, TestScreen, Theme, Tidal, Track::*, VirtualList,
 };
 
 struct Jobs {
@@ -15,8 +14,6 @@ struct Jobs {
     labels: FilterIndex,
     hits: Vec<u32>,
     list: VirtualList,
-    rows_changed: bool,
-    stale_click: bool,
     choice: Option<usize>,
     error: Option<Error>,
 }
@@ -28,8 +25,6 @@ impl Jobs {
             labels: FilterIndex::new(),
             hits: Vec::new(),
             list: VirtualList::default(),
-            rows_changed: true,
-            stale_click: false,
             choice: None,
             error: None,
         })
@@ -50,7 +45,6 @@ impl Jobs {
             .filter_from_into(query, first, &mut self.hits[keep..])?;
         let count = keep + added;
         self.list.set_len(count);
-        self.rows_changed = true;
         // IDs stay sorted. Only the first count slots describe this query.
         let row = previous.and_then(|id| self.hits[..count].binary_search(&(id as u32)).ok());
         self.list.select(row.unwrap_or(0));
@@ -70,9 +64,11 @@ impl Jobs {
     fn input(&mut self, event: Event) -> Result<Action> {
         match self.query.handle(event)? {
             FieldResult::Edited => self.refresh(0)?,
-            FieldResult::Submitted if self.stale_click => return Ok(Action::Redraw),
             FieldResult::Submitted => {
-                self.choice = self.selected();
+                self.choice = self
+                    .list
+                    .activation_index()
+                    .map(|row| self.hits[row] as usize);
                 if self.choice.is_some() {
                     return Ok(Action::Quit);
                 }
@@ -80,13 +76,6 @@ impl Jobs {
             FieldResult::Cancelled => return Ok(Action::Quit),
             FieldResult::Moved | FieldResult::Rejected => {}
             FieldResult::Ignored => match event {
-                // set_len invalidates the old hit map. A queued click followed
-                // by Enter must not print a different job before the repaint.
-                Event::Mouse {
-                    button: Button::Left,
-                    kind: MouseKind::Press,
-                    ..
-                } if self.rows_changed => self.stale_click = true,
                 Event::Key {
                     key: Key::Function(5),
                     mods,
@@ -112,7 +101,9 @@ impl App for Jobs {
     fn draw(&mut self, ui: &mut Tidal) -> Result<()> {
         let theme = Theme::HIGH_CONTRAST_DARK;
         ui.clear(theme.bg);
-        let [search, rows, status] = ui.rows(ui.area(), 0, [Fixed(1), Flex(1), Fixed(1)])?;
+        let rejected = self.query.state()?.rejected;
+        let footer = u32::from(ui.height() >= 3 || (ui.height() == 2 && rejected));
+        let [search, rows, status] = ui.rows(ui.area(), 0, [Fixed(1), Flex(1), Fixed(footer)])?;
         self.query.draw(ui, search, "Filter jobs", true, theme)?;
         self.list.draw(ui, rows, |ui, row, i, selected| {
             let label = self
@@ -130,12 +121,10 @@ impl App for Jobs {
             }
             Ok(())
         })?;
-        self.rows_changed = false;
-        self.stale_click = false;
         if self.list.is_empty() {
             ui.label(rows, "No matches", Align::Left, theme)?;
         }
-        if self.query.state()?.rejected {
+        if rejected {
             return ui.label(
                 status,
                 "! Rejected   Edit before choosing",
@@ -258,5 +247,30 @@ fn keyboard_burst_can_select_before_repaint() -> Result<()> {
     screen.feed(b"\x1b[B\x1b[B\x1b[A\r");
     assert!(screen.finished());
     assert_eq!(screen.app().choice, Some(5));
+    Ok(())
+}
+
+#[test]
+fn hidden_rows_cannot_submit_and_a_second_line_prioritizes_results() -> Result<()> {
+    let mut jobs = Jobs::new()?;
+    jobs.append(40)?;
+    let mut screen = TestScreen::new(&mut jobs, 44, 1, Options::default())?;
+    screen.step(Duration::ZERO)?;
+    screen.feed(b"\x1b[B\r");
+    assert!(!screen.finished());
+    assert_eq!(screen.app().choice, None);
+    screen.resize(44, 2)?;
+    screen.step(Duration::ZERO)?;
+    assert!(screen.snapshot()?.contains("#000002"));
+    screen.paste(b"bad\ninput");
+    screen.feed(b"\r");
+    screen.step(Duration::ZERO)?;
+    assert!(!screen.finished());
+    assert!(screen.snapshot()?.contains("! Rejected"));
+    screen.feed(b"c\r");
+    assert!(!screen.finished()); // The warning still occupies the result row.
+    screen.step(Duration::ZERO)?;
+    screen.feed(b"\r");
+    assert_eq!(screen.app().choice, Some(1));
     Ok(())
 }

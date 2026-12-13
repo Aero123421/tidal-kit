@@ -19,6 +19,7 @@ use std::ops::Range;
 ///     ui.label(row, &format!("{mark} Job {}", index + 1), Align::Left, Theme::default())
 /// })?;
 /// assert_eq!(list.visible(), 99_997..100_000);
+/// assert_eq!(list.activation_index(), Some(99_999));
 /// assert!(ui.snapshot()?.contains("> Job 100000"));
 /// # Ok::<(), tidal_kit::Error>(())
 /// ```
@@ -28,7 +29,17 @@ pub struct VirtualList {
     cursor: usize,
     first: usize,
     area: Rect,
-    painted: Range<usize>,
+    viewport: Viewport,
+}
+
+#[derive(Debug, Default, Clone)]
+enum Viewport {
+    /// Hidden, incomplete, or a press landed on a stale row.
+    #[default]
+    Blocked,
+    /// The viewport has room, but only keyboard selection is reliable.
+    Changed,
+    Painted(Range<usize>),
 }
 
 impl VirtualList {
@@ -54,14 +65,31 @@ impl VirtualList {
     /// record. Refilling an empty list selects the first record. Call this
     /// after a reorder too, to ignore pointer input until a successful draw.
     pub fn set_len(&mut self, len: usize) {
-        self.painted = 0..0;
+        if matches!(self.viewport, Viewport::Painted(_)) {
+            self.viewport = Viewport::Changed;
+        }
         self.len = len;
         self.select(self.cursor);
     }
 
-    /// The zero-based selected index, or None for an empty collection.
+    /// The model's zero-based selection, or None for an empty collection.
+    /// Use [Self::activation_index] for commands such as Enter.
     pub fn selected(&self) -> Option<usize> {
         (!self.is_empty()).then_some(self.cursor)
+    }
+
+    /// The row to act on, if the last draw succeeded and had room for rows.
+    /// Pass an empty area to [Self::draw] when hiding a list.
+    ///
+    /// [Self::set_len] allows immediate keyboard navigation and activation.
+    /// An unmodified left press inside the invalidated viewport blocks
+    /// activation until a successful redraw. Also check any host conditions
+    /// such as a rejected filter edit before accepting a choice.
+    pub fn activation_index(&self) -> Option<usize> {
+        match self.viewport {
+            Viewport::Blocked => None,
+            _ => self.selected(),
+        }
     }
 
     /// Clamp the index and scroll just enough to reveal it. Returns whether
@@ -124,16 +152,23 @@ impl VirtualList {
                 y,
                 mods,
             } if mods == Modifiers::default()
-                && !self.painted.is_empty()
                 && x >= self.area.x
                 && y >= self.area.y
                 && x - self.area.x < self.area.w
                 && y - self.area.y < self.area.h =>
             {
+                let painted = match &self.viewport {
+                    Viewport::Painted(rows) if !rows.is_empty() => rows,
+                    Viewport::Changed if button == Button::Left => {
+                        self.viewport = Viewport::Blocked;
+                        return false;
+                    }
+                    _ => return false,
+                };
                 match button {
                     Button::WheelUp => self.cursor.saturating_sub(3),
                     Button::WheelDown => self.cursor.saturating_add(3),
-                    Button::Left => match self.painted.clone().nth((y - self.area.y) as usize) {
+                    Button::Left => match painted.clone().nth((y - self.area.y) as usize) {
                         Some(index) => index,
                         None => return false,
                     },
@@ -156,7 +191,7 @@ impl VirtualList {
         area: Rect,
         mut paint: impl FnMut(&mut Tidal, Rect, usize, bool) -> Result<()>,
     ) -> Result<()> {
-        self.painted = 0..0;
+        self.viewport = Viewport::Blocked;
         let [clipped] = ui.rows(area, 0, [Track::Flex(1)])?;
         self.area = clipped;
         self.reveal();
@@ -167,7 +202,9 @@ impl VirtualList {
         }
         // Keyboard navigation may scroll before the next frame. Pointer
         // hits still refer to the records the user actually saw.
-        self.painted = visible;
+        if self.height() > 0 {
+            self.viewport = Viewport::Painted(visible);
+        }
         Ok(())
     }
 }

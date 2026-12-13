@@ -167,3 +167,92 @@ fn click_uses_only_completed_paint() -> Result<()> {
     assert!(!list.handle(press(Button::Left, 0, 1)));
     Ok(())
 }
+
+#[test]
+fn activation_requires_a_completed_draw_with_room_for_rows() -> Result<()> {
+    let mut ui = Tidal::new(5, 2)?;
+    let mut list = VirtualList::new(usize::MAX);
+    list.select(usize::MAX);
+    assert_eq!(list.selected(), Some(usize::MAX - 1));
+    assert_eq!(list.activation_index(), None);
+    let area = ui.area();
+    list.draw(&mut ui, area, blank)?;
+    assert_eq!(list.activation_index(), list.selected());
+    assert!(list
+        .draw(&mut ui, area, |_, _, _, last| {
+            if last {
+                Err(Error::Render)
+            } else {
+                Ok(())
+            }
+        })
+        .is_err());
+    assert_eq!(list.activation_index(), None);
+    list.set_len(10);
+    assert_eq!(list.activation_index(), None);
+    for hidden in [Rect::new(5, 0, 5, 1), Rect::new(0, 2, 5, 2)] {
+        list.draw(&mut ui, area, blank)?;
+        assert_eq!(list.activation_index(), Some(9));
+        list.draw(&mut ui, hidden, blank)?;
+        assert_eq!(list.activation_index(), None);
+        assert_eq!(list.selected(), Some(9));
+    }
+    Ok(())
+}
+
+#[test]
+fn only_a_plain_left_press_in_the_stale_viewport_blocks_activation() -> Result<()> {
+    let mut ui = Tidal::new(5, 5)?;
+    let area = Rect::new(2, 2, 10, 10);
+    let mut list = VirtualList::new(5);
+    list.draw(&mut ui, area, blank)?;
+    list.set_len(5); // Reordered without changing the count.
+    let mut shifted = press(Button::Left, 3, 3);
+    if let Event::Mouse { ref mut mods, .. } = shifted {
+        mods.shift = true;
+    }
+    for event in [
+        shifted,
+        press(Button::Left, 1, 3),
+        press(Button::Left, 5, 2),
+        press(Button::Left, 2, 5),
+        press(Button::Right, 2, 2),
+        press(Button::WheelDown, 2, 2),
+    ] {
+        assert!(!list.handle(event));
+        assert_eq!(list.activation_index(), Some(0));
+    }
+    assert!(!list.handle(press(Button::Left, 2, 2)));
+    assert_eq!(list.activation_index(), None);
+    assert!(list.handle(key(Key::Down)));
+    list.set_len(6);
+    assert_eq!(list.selected(), Some(1));
+    assert_eq!(list.activation_index(), None);
+    list.draw(&mut ui, area, blank)?;
+    assert_eq!(list.activation_index(), Some(1));
+    assert!(list.handle(key(Key::End)));
+    assert_eq!(list.activation_index(), Some(5));
+    assert!(list.handle(press(Button::Left, 4, 4)));
+    assert_eq!(list.activation_index(), Some(2)); // What was painted, before End.
+    Ok(())
+}
+
+#[test]
+fn empty_results_distinguish_a_fresh_and_stale_viewport() -> Result<()> {
+    let mut ui = Tidal::new(5, 3)?;
+    let area = ui.area();
+    let mut list = VirtualList::default();
+    list.draw(&mut ui, area, blank)?;
+    assert_eq!(list.activation_index(), None);
+    assert!(!list.handle(press(Button::Left, 0, 0)));
+    list.set_len(5);
+    assert!(list.handle(key(Key::Down)));
+    assert_eq!(list.activation_index(), Some(1));
+    list.set_len(0);
+    assert!(!list.handle(press(Button::Left, 0, 0)));
+    list.set_len(5);
+    assert_eq!(list.activation_index(), None);
+    list.draw(&mut ui, area, blank)?;
+    assert_eq!(list.activation_index(), Some(0));
+    Ok(())
+}
