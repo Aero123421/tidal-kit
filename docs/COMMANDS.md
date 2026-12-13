@@ -43,7 +43,11 @@ Call `palette.reset()` when opening. Route events to `palette.handle(ev)` while 
 
 Draw the dashboard first, then call `palette.draw(body, theme)` on a clipped canvas. Use `ui.widgets.panel` for a border or pass a small canvas directly. The first line is the query. Three lines allow a query, a result and a footer with a disabled reason or keyboard help. Shortcut hints disappear below 24 available result columns. A one-line view has room only for the query. Use `palette.selected()` for a preview, `palette.query()` for the current borrowed text and `palette.count()` for the number of matches.
 
-Up, Down, Page Up and Page Down move the selection. Home and End move the query cursor. A wheel press moves three entries. A left press selects a visible row using absolute terminal coordinates. Enable `.terminal.mouse` in the run options for pointer input. Only Enter can yield `.chosen`. Invalid UTF-8, controls, multiline or over-capacity paste are rejected atomically. Enter stays blocked until a successful edit, Ctrl+U, list navigation or reset.
+Up, Down, Page Up and Page Down move the result selection. The wheel moves three entries. A left press on a result selects that row. Only Enter can yield `.chosen`.
+
+Home and End move the query cursor. Use Ctrl or Alt with ← or → to move by word. Shift extends the selection. Enable `.terminal.mouse` and forward absolute pointer events through release to edit the query by dragging. A drag that starts on the query stays there even if it ends on a result. Only an edit changes the ranking.
+
+The palette rejects invalid UTF-8, controls, multiline input and over-capacity pastes as a whole. Enter stays blocked until a successful edit, Ctrl+U, list navigation or reset.
 
 ## Search order
 

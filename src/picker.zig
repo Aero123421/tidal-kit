@@ -13,6 +13,7 @@ pub const Picker = struct {
     count: usize = 0,
     selection: widgets.Selection = .{},
     editor: widgets.Editor,
+    query_pointer: @import("line_pointer.zig") = .{},
     paste: Paste,
     area: core.Rect = .{},
     rows: usize = 0,
@@ -113,6 +114,7 @@ pub const Picker = struct {
         self.stale_press = false;
         self.selection = .{};
         self.area = .{};
+        self.query_pointer = .{};
         self.count = 0;
         const q = Query.init(self.query());
         for (self.labels, 0..) |label, i| {
@@ -140,7 +142,15 @@ pub const Picker = struct {
     /// A discarded press on a previous result blocks Enter until rows are
     /// redrawn or the user explicitly moves the selection or edits the query.
     pub fn handle(self: *Picker, ev: input.Event) Result {
+        if (ev == .key or ev == .paste_begin or (ev == .focus and !ev.focus)) self.query_pointer.cancel();
+        const cursor = self.editor.cursor;
+        const anchor = self.editor.anchor;
+        const revision = self.editor.revision;
         const result = self.process(ev);
+        // A rejected Enter must not erase the bytes still arriving. Only
+        // displace a paste when its insertion point or contents changed.
+        if (self.paste.active and (cursor != self.editor.cursor or anchor != self.editor.anchor or revision != self.editor.revision))
+            self.paste.displaced = true;
         if (result == .rejected) self.rejected = true;
         return result;
     }
@@ -165,6 +175,7 @@ pub const Picker = struct {
         }
         if (ev == .mouse) {
             const m = ev.mouse;
+            if (self.query_pointer.handle(&self.editor, m)) return .changed;
             const a = self.painted.area;
             if (m.kind != .press or m.x < a.x or m.y < a.y or m.x - a.x >= a.w or m.y - a.y >= a.h) return .ignored;
             const row = m.y - a.y;
@@ -243,6 +254,21 @@ pub const Picker = struct {
     /// Pass the absolute content rectangle excluding the query and scrollbar.
     /// Snapshot the visible origin independently of subsequent keyboard moves.
     pub fn beginRows(self: *Picker, area: core.Rect) void {
+        self.query_pointer = .{};
+        self.recordRows(area);
+    }
+
+    /// Like beginRows, with a single-line query painted on row 0 of c.
+    /// Retain the painted origin through a drag and ignore warning labels.
+    pub fn beginRowsWithQuery(self: *Picker, area: core.Rect, c: core.Canvas, focused: bool) void {
+        if (self.rejected) {
+            self.query_pointer = .{};
+        } else self.query_pointer.painted(&self.editor, c, focused);
+        if (!focused and self.paste.active) self.paste.displaced = true;
+        self.recordRows(area);
+    }
+
+    fn recordRows(self: *Picker, area: core.Rect) void {
         self.area = area;
         self.rows = area.h;
         self.selection.fit(self.count, area.h);
@@ -263,7 +289,7 @@ pub const Picker = struct {
         const list = c.view(.{ .y = 1, .w = c.w, .h = c.h -| 1 });
         const scroll = list.w >= 3 and self.count > list.h;
         const width = list.w - @as(usize, @intFromBool(scroll));
-        self.beginRows(.{ .x = list.ox, .y = list.oy, .w = width, .h = list.h });
+        self.beginRowsWithQuery(.{ .x = list.ox, .y = list.oy, .w = width, .h = list.h }, c, focused);
         if (list.h == 0 or width == 0) return;
         if (self.count == 0) {
             widgets.label(list, "No matches", .left, .{ .fg = theme.muted, .bg = theme.bg });
@@ -572,4 +598,55 @@ test "modified word keys edit the filter without stealing host commands" {
     try t.expect(p.handle(.{ .key = .{ .code = .enter, .mods = .{ .alt = true } } }) == .ignored);
     try t.expect(p.handle(.{ .key = .{ .code = .char, .cp = 'u', .mods = .{ .alt = true } } }) == .ignored);
     try t.expectEqualStrings("東京　", p.query());
+}
+
+test "standalone query drag uses painted cells and leaves the result alone" {
+    const t = std.testing;
+    var storage: Picker.Storage(2, 32) = .{};
+    var p = try storage.init(&.{ "A海", "AB" });
+    var g = try core.Grid.init(t.allocator, 24, 6);
+    defer g.deinit();
+    const c = g.canvas().view(.{ .x = 2, .y = 1, .w = 10, .h = 4 });
+    try t.expect(feedPaste(&p, "A海") == .changed);
+    p.draw(c, .{});
+    const press = input.Event{ .mouse = .{ .x = 3, .y = 1, .kind = .press, .button = .left } };
+    const release = input.Event{ .mouse = .{ .x = 12, .y = 3, .kind = .release, .button = .none } };
+    try t.expect(p.handle(press) == .changed);
+    try t.expect(p.handle(release) == .changed);
+    try t.expectEqualStrings("海", p.editor.selected());
+    try t.expectEqual(0, p.confirmable().?);
+    try t.expect(feedPaste(&p, "B") == .changed);
+    try t.expectEqualStrings("AB", p.query());
+    try t.expectEqual(1, p.confirmable().?);
+    try t.expect(p.handle(press) == .ignored); // old painted query
+    p.draw(c, .{});
+    try t.expect(p.handle(press) == .changed);
+    p.drawFocused(c, .{}, false);
+    try t.expect(p.handle(release) == .ignored);
+    p.draw(c, .{});
+    _ = p.handle(press);
+    p.draw(c.view(.{ .w = 5, .h = 4 }), .{});
+    try t.expect(p.handle(release) == .ignored);
+    p.beginRows(.{ .x = 0, .y = 2, .w = 10, .h = 2 });
+    try t.expect(p.handle(press) == .ignored); // caller now draws its own query
+}
+
+test "query warning cannot move the cursor and a displaced paste cannot overwrite text" {
+    const t = std.testing;
+    var storage: Picker.Storage(1, 16) = .{};
+    var p = try storage.init(&.{"abcd"});
+    var g = try core.Grid.init(t.allocator, 10, 2);
+    defer g.deinit();
+    try t.expect(feedPaste(&p, "abc") == .changed);
+    p.draw(g.canvas(), .{});
+    const press = input.Event{ .mouse = .{ .x = 1, .y = 0, .kind = .press, .button = .left } };
+    _ = p.handle(.paste_begin);
+    _ = p.handle(.{ .paste_byte = 'd' });
+    try t.expect(p.handle(press) == .changed);
+    try t.expect(p.handle(.paste_end) == .rejected);
+    try t.expectEqualStrings("abc", p.query());
+    try t.expect(p.confirmable() == null);
+    p.draw(g.canvas(), .{});
+    try t.expect(p.handle(press) == .ignored);
+    try t.expect(p.confirmable() == null);
 }

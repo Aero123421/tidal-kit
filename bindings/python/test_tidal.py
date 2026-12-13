@@ -1906,6 +1906,20 @@ class TestWidgets(unittest.TestCase):
                         self.assertTrue(attrs & Attr.REVERSE)
                         self.assertEqual(bool(attrs & Attr.UNDERLINE), selected)
 
+    def test_filter_drag_edits_only_the_query_and_reranks_on_commit(self):
+        labels = ["Save", "Send"]
+        for create in (lambda: Picker(labels), lambda: CommandPalette([Command(s) for s in labels])):
+            with create() as p, Tidal(18, 6) as screen:
+                self.assertEqual(p.handle(PasteEvent(b"Save")), Choice.CHANGED)
+                p.draw(screen, 2, 1, 14, 4)
+                self.assertEqual(p.handle(MouseEvent("left", "press", 3, 1)), Choice.CHANGED)
+                p.draw(screen, 2, 1, 14, 4)
+                self.assertEqual(p.handle(MouseEvent("none", "release", 6, 3)), Choice.CHANGED)
+                self.assertEqual((p.query, p.selected), ("Save", 0))
+                self.assertEqual(p.handle(PasteEvent(b"end")), Choice.CHANGED)
+                self.assertEqual((p.query, p.selected), ("Send", 1))
+                self.assertEqual(p.handle(KeyEvent("enter")), Choice.CHOSEN)
+
     def test_picker_duplicate_labels_and_rejected_paste(self):
         with Picker(["abc", "海", "xyz", "海"]) as p, Tidal(20, 7) as ui:
             self.assertEqual(p.handle(PasteEvent("海".encode())), Choice.CHANGED)

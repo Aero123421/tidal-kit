@@ -15,11 +15,7 @@ paste: Paste,
 /// After a rejected edit, Enter cannot submit the previous value.
 rejected: bool = false,
 rejected_revision: usize = 0,
-area: core.Rect = .{},
-first: usize = 0,
-dragging: bool = false,
-drag_x: usize = 0,
-drag_revision: usize = 0,
+pointer: @import("line_pointer.zig") = .{},
 
 /// Keep the buffer alive. Each byte of value capacity needs two bytes of
 /// storage, one in the editor and one for staging a bracketed paste.
@@ -84,30 +80,17 @@ pub fn cancelPaste(self: *Field) void {
 
 /// End capture without changing the selection.
 pub fn cancelDrag(self: *Field) void {
-    self.dragging = false;
+    self.pointer.cancel();
+}
+
+/// True between a captured press and its release or cancellation.
+pub fn dragging(self: *const Field) bool {
+    return self.pointer.drag != null;
 }
 
 fn mouse(self: *Field, m: input.Mouse) Result {
-    const r = self.area;
-    if (m.kind == .press) {
-        if (m.button != .left) return .ignored;
-        self.cancelDrag();
-        if (self.paste.active) self.paste.displaced = true;
-        if (r.h == 0 or m.y != r.y or m.x < r.x or m.x - r.x >= r.w) return .ignored;
-        self.dragging = true;
-        self.drag_revision = self.editor.revision;
-    } else {
-        if (self.editor.revision != self.drag_revision) self.cancelDrag();
-        if (!self.dragging) return .ignored;
-        if (m.button != .left and !(m.kind == .release and m.button == .none)) return .ignored;
-        if (m.kind == .release) self.cancelDrag();
-        // A redraw may have scrolled a different glyph under this cell.
-        const inside = m.x >= r.x and m.x - r.x < r.w;
-        if (m.x == self.drag_x and (inside or m.kind == .release)) return .moved;
-    }
-    self.drag_x = m.x;
-    self.editor.placeCaret(self.first, r, m, m.kind != .press or m.mods.shift);
-    return .moved;
+    if (m.kind == .press and m.button == .left and self.paste.active) self.paste.displaced = true;
+    return if (self.pointer.handle(&self.editor, m)) .moved else .ignored;
 }
 
 /// Paste bytes are ignored until the terminating event commits or rejects
@@ -151,12 +134,9 @@ pub fn handle(self: *Field, event: input.Event) Result {
 /// Paint only row zero. An unfocused draw preserves the selection but ends
 /// capture and displaces any pending paste. Geometry changes also end drags.
 pub fn draw(self: *Field, c: core.Canvas, placeholder: []const u8, focused: bool, theme: widgets.Theme) void {
-    const area = core.Rect{ .x = c.ox, .y = c.oy, .w = c.w, .h = @min(1, c.h) };
-    if (!focused or !std.meta.eql(self.area, area)) self.cancelDrag();
     if (!focused and self.paste.active) self.paste.displaced = true;
-    self.area = area;
     widgets.field(c, &self.editor, placeholder, focused, theme);
-    self.first = if (focused) self.editor.first else 0;
+    self.pointer.painted(&self.editor, c, focused);
 }
 
 const t = std.testing;
@@ -314,7 +294,7 @@ test "host paste and explicit rejection share selection and submission rules" {
     _ = f.handle(.paste_begin);
     _ = f.handle(.{ .paste_byte = 'y' });
     try t.expectEqual(Result.rejected, f.reject());
-    try t.expect(!f.paste.active and !f.dragging);
+    try t.expect(!f.paste.active and !f.dragging());
     try t.expectEqual(Result.ignored, f.insert(""));
     try t.expectEqual(Result.rejected, f.handle(enter));
     try t.expectEqual(Result.rejected, f.insert("12345"));

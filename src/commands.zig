@@ -151,7 +151,7 @@ pub const CommandPalette = struct {
         const list = c.view(.{ .y = 1, .w = c.w, .h = (c.h -| 1) - footer });
         const scroll = p.count > list.h and c.w >= 4;
         const width = list.w - @as(usize, @intFromBool(scroll));
-        p.beginRows(.{ .x = list.ox, .y = list.oy, .w = width, .h = list.h });
+        p.beginRowsWithQuery(.{ .x = list.ox, .y = list.oy, .w = width, .h = list.h }, c, true);
         if (width == 0 or list.h == 0) return;
         const selected_command = self.selected() orelse {
             widgets.label(list, "No matches", .left, muted);
@@ -310,4 +310,22 @@ test "a stale command press cannot activate a different ID after same-count rera
     try t.expect(p.handle(enter) == .ignored);
     try t.expect(paste(&p, " ") == .changed);
     try t.expectEqual(22, p.handle(enter).chosen);
+}
+
+test "replacing a palette selection of the same byte length refreshes the ranking" {
+    const t = std.testing;
+    var storage: CommandPalette.Storage(2, 12) = undefined;
+    var p = try storage.init(&.{ .{ .id = 0, .title = "Save" }, .{ .id = 1, .title = "Send" } });
+    var grid = try core.Grid.init(t.allocator, 24, 4);
+    defer grid.deinit();
+    try t.expect(paste(&p, "Save") == .changed);
+    p.draw(grid.canvas(), .{});
+    try t.expect(p.handle(.{ .mouse = .{ .kind = .press, .button = .left, .x = 1, .y = 0 } }) == .changed);
+    p.draw(grid.canvas(), .{});
+    try t.expect(p.handle(.{ .mouse = .{ .kind = .release, .button = .left, .x = 4, .y = 0 } }) == .changed);
+    try t.expectEqualStrings("ave", p.picker.editor.selected());
+    try t.expectEqual(0, p.selected().?.id);
+    try t.expect(paste(&p, "end") == .changed);
+    try t.expectEqualStrings("Send", p.query());
+    try t.expectEqual(1, p.handle(enter).chosen);
 }

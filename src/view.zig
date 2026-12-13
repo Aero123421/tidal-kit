@@ -651,7 +651,6 @@ pub fn UI(comptime Id: type) type {
                 .picker => {
                     const state = try binding(Picker, model, node.id.?);
                     state.drawFocused(c, t, active);
-                    self.controls[Index.indexOf(node.id.?)].first = if (active) state.editor.first else 0;
                 },
                 .list, .tabs => |labels| {
                     const sel = try binding(widgets.Selection, model, node.id.?);
@@ -854,7 +853,7 @@ pub fn UI(comptime Id: type) type {
                 if (state.handle(msg.event) != .moved) return false;
             } else {
                 const state = binding(Picker, model, id) catch return false;
-                state.editor.placeCaret(ctrl.first, msg.bounds, m, m.kind != .press or m.mods.shift);
+                if (state.handle(msg.event) != .changed) return false;
             }
             if (m.kind == .press and s.capture(msg.current)) self.drag_state = .{ .bounds = msg.bounds };
             result.action = .redraw;
@@ -970,6 +969,8 @@ pub fn UI(comptime Id: type) type {
                 },
                 .picker => {
                     const state = try binding(Picker, model, id);
+                    // Only selectText and scroll can own a drag.
+                    if (ev == .mouse and ev.mouse.kind != .press) return;
                     switch (handleMeasured(state, &state.rows, ctrl, ev)) {
                         .changed => result.changed = id,
                         .chosen => result.activated = id,
