@@ -254,3 +254,19 @@ test("manual frames honor focus and reduced motion without changing the clock", 
     assert.equal(screen.pending, false);
   }
 });
+
+test("restyle preserves a pending Kitty pane and does not trigger a repeat upload", async t => {
+  const deck = await ImageDeck.create({ mode: "kitty" });
+  t.after(() => deck.destroy());
+  deck.putRGB("tile", 96, 48, new Uint8Array(96 * 48 * 3).fill(255));
+  const screen = await TestScreen.create({ width: 12, height: 3, overlay: deck, draw(ui) {
+    ui.clear();
+    deck.draw(ui, "tile");
+    ui.restyle({ bg: 0x204060, opacity: 128, add: Attr.reverse });
+    assert.equal(ui.cellAt(4, 1), null);
+  } });
+  try {
+    assert.ok((await screen.render()).imageBytes > 0);
+    assert.equal((await screen.render()).imageBytes, 0);
+  } finally { await screen.close(); }
+});

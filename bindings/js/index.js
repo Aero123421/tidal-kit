@@ -121,6 +121,7 @@ export class Tidal {
   get height() { return this.#height; }
   get sizeRevision() { return this.#ptr ? this.#revision : undefined; }
   get supportsDrawRGB() { return typeof this.#wasm?.tidal_draw_rgb === "function"; }
+  get supportsRestyle() { return typeof this.#wasm?.tidal_restyle === "function"; }
 
   // Shared Node and TestScreen bridge. Keep the plain browser path free of
   // the optional pixel transport, including when no ImageDeck was supplied.
@@ -452,6 +453,8 @@ export class Tidal {
     this.#editorCursor = undefined;
   }
 
+  restyle(options) { restyleCells(this, this, options); }
+
   fill(x, y, width, height, ch = " ", { fg = FG, bg = BG, attrs = 0 } = {}) {
     this.#open();
     if (typeof ch !== "string" || !ch || ch.length !== (ch.codePointAt(0) > 65535 ? 2 : 1))
@@ -717,6 +720,25 @@ function cellRect(parent, { x = 0, y = 0, width = parent.width, height = parent.
   };
 }
 
+// Read user options before borrowing any pointers. The area may have
+// resized, or even closed, while evaluating a property.
+function restyleCells(ui, area, { x, y, width, height, fg, bg, opacity = 255, add = 0, remove = 0 } = {}) {
+  const wasm = inputCore(ui);
+  if (!wasm) throw new Error("Tidal screen is closed");
+  if (!wasm.tidal_restyle) throw new Error("restyle requires a matching tidal.wasm");
+  const r = cellRect(area, { x, y, width, height });
+  const ink = fg === undefined ? 0xffffffff : rgb(fg);
+  const paper = bg === undefined ? 0xffffffff : rgb(bg);
+  uint(opacity, "opacity", 255);
+  flags(add);
+  flags(remove);
+  if (!r.width || !r.height) return;
+  const ptr = screenScratch(ui, 4);
+  writeWords(new DataView(wasm.memory.buffer), ptr, [r.x, r.y, r.width, r.height]);
+  if (!wasm.tidal_restyle(inputContext(ui), ptr, ink, paper, opacity, add, remove))
+    throw new Error("Tidal restyle failed");
+}
+
 const screenRGB = Tidal.prototype.drawRGB;
 
 export class Region {
@@ -733,6 +755,8 @@ export class Region {
   get width() { return Math.max(0, Math.min(this.#box.width, this.#ui.width - this.x)); }
   get height() { return Math.max(0, Math.min(this.#box.height, this.#ui.height - this.y)); }
   get supportsDrawRGB() { return this.#ui.supportsDrawRGB; }
+  get supportsRestyle() { return this.#ui.supportsRestyle; }
+  restyle(options) { restyleCells(this.#ui, this, options); }
   region(bounds) { return new Region(key, this.#ui, cellRect(this, bounds)); }
   measure(value) { return this.#ui.measure(value); }
   fittedWidth(value, limit = this.width) { return this.#ui.fittedWidth(value, limit); }

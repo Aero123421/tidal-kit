@@ -33,6 +33,14 @@ export interface AnsiLineOptions extends Style {
   colors?: "all" | "foreground" | "plain";
 }
 export interface Bounds { x?: number; y?: number; width?: number; height?: number }
+export interface RestyleOptions extends Bounds, Colors {
+  /** Blend only the supplied colors. Integer 0..255, default 255. */
+  opacity?: number;
+  /** Attr mask to set after removing attributes. */
+  add?: number;
+  /** Attr mask to clear before adding attributes. */
+  remove?: number;
+}
 /** Absolute terminal cells. An omitted width or height means one cell. */
 export interface PopupAnchor { x: number; y: number; width?: number; height?: number }
 export type PopupSide = "below" | "above" | "right" | "left";
@@ -258,6 +266,11 @@ export declare class Tidal {
   readonly sizeRevision: number | undefined;
   /** False for older Wasm builds without the RGB drawing extension. */
   readonly supportsDrawRGB: boolean;
+  /** False for older Wasm builds without tidal_restyle. */
+  readonly supportsRestyle: boolean;
+  /** Restyle complete glyphs in a clipped local rectangle (default whole area).
+   * Preserves text, omitted colors, image cells and the text cursor. */
+  restyle(options?: RestyleOptions): void;
   /** Idempotent. Releases the context, text scratch buffer and Wasm instance. */
   destroy(): void;
   /** Terminal cells, not UTF-16 units. */
@@ -365,7 +378,7 @@ export declare class Region {
   readonly y: number;
 }
 export interface Region extends Pick<Tidal,
-  "width" | "height" | "supportsDrawRGB" | "region" | "measure" | "fittedWidth" | "find" | "clear" |
+  "width" | "height" | "supportsDrawRGB" | "supportsRestyle" | "restyle" | "region" | "measure" | "fittedWidth" | "find" | "clear" |
   "wrappedHeight" | "wrappedText" | "trace" | "colorScale" | "contrastRatio" | "ink" |
   "ansiLine" | "ansiWidth" | "cellAt" | "textCursor" | "setTextCursor" | "clearTextCursor" |
   "fill" | "text" | "panel" | "progress" | "line" | "drawRGB" | "measureImage" | "paneMap" | "draw" | "inspect"> {}

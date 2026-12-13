@@ -594,6 +594,19 @@ const status = row({ gap: 1 }, badge, text("Cancel"));
 
 Text stops before a wide glyph that would straddle an edge. Overwriting one half of a previously drawn wide glyph clears its other half, even across the boundary. Recreate regions from current bounds when layout changes.
 
+### Highlight a row without replacing its text
+
+After drawing the rows, tint the selected line and underline it so the selection remains visible in monochrome. Import `Attr` from `tidal-kit`.
+
+```js
+pane.restyle({ y: selectedRow, height: 1, bg: 0x247fac, opacity: 96,
+  add: Attr.underline, remove: Attr.dim });
+```
+
+`ui.restyle(options)` and `pane.restyle(options)` take local `x`, `y`, `width` and `height`, defaulting to the entire area. Omit `fg` or `bg` to preserve that color. Integer `opacity` (0–255, default 255) affects only colors. Attributes are removed first, then added. Redraw the base before each translucent highlight to avoid accumulating the tint.
+
+A partial wide glyph, a reserved image cell and the text cursor stay untouched. Regions clip to the current screen on each call. An empty region paints nothing. When loading an older Wasm file, check `ui.supportsRestyle` before calling.
+
 ### Resize two panes
 
 Keep one `Split` per divider and call `layout` on every draw. Paint each returned region independently. This example keeps the preview visible on narrow screens and restores the preferred ratio when space returns.

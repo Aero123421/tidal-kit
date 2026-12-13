@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { Tidal, Region, Focus, button, column, row, text, view } from "tidal-kit";
+import { Attr, Tidal, Region, Focus, button, column, row, text, view } from "tidal-kit";
 import { PixelSurface } from "tidal-kit/pixels";
 import { ImageDeck } from "tidal-kit/attachments";
 
@@ -111,4 +111,88 @@ test("nested regions place raw, pixel and Kitty output at the same offset", asyn
   const parts = [];
   await deck.present(chunk => { parts.push(chunk); });
   assert.match(Buffer.concat(parts).toString(), /\x1b\[3;4H\x1b_Ga=T/);
+});
+
+test("restyle preserves glyphs and the cursor, blends colors and patches flags in order", async t => {
+  const ui = await screen(t, 8, 1);
+  ui.text(0, 0, "A海e\u0301👩‍💻B", { fg: 0, bg: 0xffffff, attrs: Attr.dim | Attr.italic });
+  ui.setTextCursor(1, 0);
+  const base = ui.snapshot();
+  ui.render();
+  const pane = ui.region({ x: 1, width: 5 });
+  assert.ok(ui.supportsRestyle && pane.supportsRestyle);
+  pane.restyle({ fg: 0xffffff, bg: 0, opacity: 128,
+    remove: Attr.dim | Attr.underline, add: Attr.bold | Attr.underline });
+  assert.equal(ui.snapshot(), base);
+  assert.deepEqual(ui.textCursor, { x: 1, y: 0 });
+  for (let i = 0; i < 5; i++) {
+    const cell = pane.cellAt(i, 0);
+    assert.equal(cell.fg, 0x808080);
+    assert.equal(cell.bg, 0x7f7f7f);
+    assert.equal(cell.attrs, Attr.italic | Attr.bold | Attr.underline);
+  }
+  assert.deepEqual(ui.cellAt(0, 0), { text: "A", width: 1, fg: 0, bg: 0xffffff, attrs: Attr.dim | Attr.italic });
+  assert.equal(ui.cellAt(6, 0).bg, 0xffffff);
+  assert.ok(ui.render().length > 0);
+  ui.restyle({ x: 3, width: 1, fg: 0x123456 });
+  assert.equal(ui.cellAt(3, 0).fg, 0x123456);
+  assert.equal(ui.cellAt(3, 0).bg, 0x7f7f7f);
+  ui.restyle({ fg: 0, opacity: 0, add: Attr.reverse });
+  assert.ok(ui.cellAt(3, 0).attrs & Attr.reverse);
+  assert.equal(ui.cellAt(3, 0).fg, 0x123456);
+  ui.render();
+  ui.restyle();
+  ui.restyle({ opacity: 0, bg: 0xffffff, add: Attr.reverse });
+  assert.equal(ui.render().length, 0);
+});
+
+test("local restyle skips clipped halves, including nested empty regions after resize", async t => {
+  const ui = await screen(t);
+  ui.text(3, 2, "海A海");
+  const pane = ui.region({ x: 2, y: 1, width: 5 }).region({ x: 2, y: 1, height: 1 });
+  pane.restyle({ width: 999, height: 999, add: Attr.reverse });
+  for (let x = 3; x < 8; x++)
+    assert.equal(ui.cellAt(x, 2).attrs, x === 5 ? Attr.reverse : 0);
+  ui.resize(3, 1);
+  const empty = pane.region();
+  ui.render();
+  for (const region of [pane, empty]) {
+    assert.equal(region.width, 0);
+    assert.equal(region.height, 0);
+    region.restyle({ add: Attr.bold });
+  }
+  assert.equal(ui.render().length, 0);
+  ui.resize(6, 3);
+  assert.equal(pane.width, 2);
+  ui.render();
+  for (const region of [empty, pane.region({ width: 0 }), pane.region({ y: 1 })])
+    region.restyle({ add: Attr.reverse });
+  pane.restyle({ x: 2, add: Attr.bold });
+  assert.equal(ui.render().length, 0);
+  pane.restyle({ x: 1, add: Attr.bold });
+  assert.equal(ui.cellAt(4, 2).attrs, 0);
+  assert.equal(ui.cellAt(5, 2).attrs, Attr.bold);
+});
+
+test("restyle validates before painting and tolerates reentrant changes and legacy Wasm", async t => {
+  const ui = await screen(t);
+  const pane = ui.region({ x: 3 });
+  ui.render();
+  for (const options of [{ fg: -1 }, { bg: 0xffffffff }, { add: 64 }, { remove: -1 },
+    { opacity: 256 }, { opacity: 0.5 }, { opacity: NaN }, { x: 0.1 }, { width: -1 }])
+    assert.throws(() => pane.restyle({ fg: 0, ...options }), RangeError);
+  assert.equal(ui.render().length, 0);
+  pane.restyle({ get add() { ui.measure("x".repeat(1 << 20)); ui.resize(4, 1); return Attr.bold; } });
+  assert.equal(ui.cellAt(3, 0).attrs, Attr.bold);
+  assert.throws(() => pane.restyle({ get opacity() { ui.destroy(); return 100; } }), /closed/);
+  assert.equal(pane.supportsRestyle, false);
+  const instantiate = WebAssembly.instantiate;
+  t.mock.method(WebAssembly, "instantiate", async (...args) => {
+    const { exports } = await instantiate(...args);
+    return { exports: { ...exports, tidal_restyle: undefined } };
+  });
+  const old = await screen(t);
+  assert.equal(old.supportsRestyle, false);
+  assert.throws(() => old.region().restyle({ add: Attr.dim }), /matching/);
+  assert.equal(old.text(0, 0, "ok"), 2);
 });
