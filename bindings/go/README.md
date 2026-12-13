@@ -525,6 +525,41 @@ first foreground. Always include a text label.
 clipped width. For code, use `WrapGlyph` for both calls to preserve indentation.
 Both accept up to 1 MiB of UTF-8. Unused cells keep their previous contents.
 
+## Search and scroll a document
+
+For a long read-only pane, create a [Document](document.go) once with
+`doc, err := tidal.NewDocument(text, pane.Width, tidal.WrapWord)` and defer
+`doc.Close()` after checking the error. Store selections, links and search
+results as half-open UTF-8 byte ranges. They survive `doc.Reflow(width, wrap)`
+on resize. A width of zero hides the pane and keeps search available.
+
+```go
+func showMatch(s *tidal.Surface, pane tidal.Rect, doc *tidal.Document, query string) error {
+    matches, err := doc.Find(query, 0, 1)
+    if err != nil { return err }
+    first := 0
+    var mark *tidal.DocumentSpan
+    if len(matches) > 0 {
+        m := matches[0]
+        row, _, ok, err := doc.Locate(m.Start)
+        if err != nil || !ok { return err }
+        first = row
+        mark = &tidal.DocumentSpan{Start: m.Start, End: m.End,
+            Style: tidal.Style{FG: 0x101820, BG: 0xffda78}}
+    }
+    _, err = doc.Draw(s, pane, first, tidal.Style{FG: 0xe6edf3}, mark)
+    return err
+}
+```
+
+Clear the pane before drawing. `Draw` clips without rewrapping. Use
+`doc.Rows()` for the scroll range and `doc.Hit(x-pane.X, first+y-pane.Y)`
+inside the pane to read a glyph's range and tag. `SetSpans` assigns styles
+and tags to sorted, non-overlapping ranges. A temporary highlight preserves
+the tag. `FindInto` fills a reusable slice with up to 4,096 exact matches.
+Resume at the last match's `End`. `SelectedText(anchor, cursor)` copies
+whole glyphs and original line breaks even for a backwards selection.
+
 ## Display a log line and inspect cells
 
 Use `Text` or `TextN` for ordinary text. For output from a command that

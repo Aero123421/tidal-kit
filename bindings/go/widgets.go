@@ -328,7 +328,7 @@ func (s *Surface) Paragraph(area Rect, text string, theme Theme) (int, error) {
 	})
 }
 
-// Wrap controls soft breaks in WrappedHeight and WrappedText.
+// Wrap controls soft breaks in WrappedHeight, WrappedText and Document.
 type Wrap uint32
 
 const (

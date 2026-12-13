@@ -26,7 +26,7 @@ import (
 const (
 	MaxFilterBytes = 64 << 20 // Bytes in one label or an entire FilterIndex.
 	MaxFilterRows  = 1 << 20
-	MaxQueryBytes  = 512 // UTF-8 bytes for Find and FilterIndex queries.
+	MaxQueryBytes  = 512 // UTF-8 bytes for Find, Document and FilterIndex queries.
 )
 
 // Find returns the half-open byte range of the first match in label.
