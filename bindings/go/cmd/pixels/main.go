@@ -1,4 +1,4 @@
-//go:build tidal_pixels && cgo && (linux || darwin)
+//go:build tidal_pixels && cgo && (linux || darwin || (windows && amd64))
 
 // Command pixels explores a simulated tide cycle with the arrow keys.
 package main

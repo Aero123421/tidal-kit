@@ -9,13 +9,12 @@ else
 fi
 test "$(run_zig version)" = 0.14.1 || { echo "Use Zig 0.14.1" >&2; exit 1; }
 for pair in x86_64-linux-gnu:linux-x64 aarch64-linux-gnu:linux-arm64 aarch64-macos:macos-arm64 x86_64-windows:windows-x64; do
-    set -- apps native pixels
+    run_zig build apps native pixels native-static -Doptimize=ReleaseSafe "-Dtarget=${pair%:*}" --prefix "dist/${pair#*:}" -j3 --summary all
     case "$pair" in
-        *windows*) ;;
-        *) set -- "$@" native-static ;;
-    esac
-    run_zig build "$@" -Doptimize=ReleaseSafe "-Dtarget=${pair%:*}" --prefix "dist/${pair#*:}" -j3 --summary all
-    case "$pair" in
+        *windows*)
+            for library in tidal tidal_pixels; do
+                python3 tools/normalize_archive.py "dist/windows-x64/lib/${library}_static.lib"
+            done ;;
         *linux*)
             for library in tidal tidal_pixels; do
                 python3 tools/normalize_archive.py "dist/${pair#*:}/lib/lib${library}_static.a"

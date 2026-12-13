@@ -14,8 +14,10 @@ The Dusk theme pairs the preview with a [seven-day chart](CHARTS.md) of sample a
 
 Use Go 1.20+ with cgo and a C compiler. Keep the Go package, header and
 library from the same 2.0.0 SDK. Start in the full SDK root for Linux x86-64,
-Linux ARM64 ([QEMU coverage](ARM64.md)) or the macOS ARM64 preview. From
-a checkout, first build the archive with Zig 0.14.1 and
+Linux ARM64 ([QEMU coverage](ARM64.md)) or the macOS ARM64 preview. For the
+[Windows x64 preview](../bindings/go/README.md#windows-x64-preview), follow
+the PowerShell instructions to build and preview Projects. From a checkout,
+first build the archive with Zig 0.14.1 and
 `zig build native-static -Doptimize=ReleaseSafe`.
 
 Choose your setup before running the examples.

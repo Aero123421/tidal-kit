@@ -13,6 +13,7 @@ BASE = Path(__file__).resolve().parents[1]
 APPS = ("demo", "studio", "hybrid", "inspect", "gallery", "editor", "logs", "projects", "commands",
         "jobs", "worker", "stream", "choose", "changes", "compose", "tidal-review")
 POSIX_TARGETS = ("linux-x64", "linux-arm64", "macos-arm64")
+STATIC_TARGETS = (*POSIX_TARGETS, "windows-x64")
 
 
 def verify_files():
@@ -34,7 +35,8 @@ def verify_files():
     for target in POSIX_TARGETS:
         required.add(f"dist/{target}/lib/libtidal_static.a")
         required.add(f"dist/{target}/lib/libtidal_pixels_static.a")
-    for target in (*POSIX_TARGETS, "windows-x64"):
+    required.update({"dist/windows-x64/lib/tidal_static.lib", "dist/windows-x64/lib/tidal_pixels_static.lib"})
+    for target in STATIC_TARGETS:
         suffix = ".exe" if target == "windows-x64" else ""
         required.update(f"dist/{target}/bin/{app}{suffix}" for app in APPS)
         required.add(f"dist/{target}/include/tidal.h")

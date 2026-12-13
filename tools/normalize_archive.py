@@ -1,4 +1,4 @@
-"""Remove build-machine paths from Zig 0.14.1's Linux archive member names."""
+"""Remove build-machine paths from Zig 0.14.1's ELF and COFF archive members."""
 import argparse
 from pathlib import Path
 import shutil
@@ -13,10 +13,13 @@ def normalize(archive):
     def ar(*args):
         return subprocess.check_output([*zig, "ar", *args], timeout=60)
 
-    # Zig emits an ordinary GNU archive with absolute cache paths. Reindex
+    # Zig may emit absolute cache paths as archive members. Reindex
     # using plain filenames, preserving object order and every byte of code.
+    windows = archive.suffix == ".lib"
+    extension = ".obj" if windows else ".o"
+    signature = b"\x64\x86" if windows else b"\x7fELF"
     names = [Path(line).name for line in ar("t", archive).decode().splitlines()]
-    if sorted(names) != ["compiler_rt.o", archive.name + ".o"]:
+    if sorted(names) != ["compiler_rt" + extension, archive.name + extension]:
         raise ValueError(f"Unexpected archive members in {archive}: {names}")
     with TemporaryDirectory(dir=archive.parent) as folder:
         tmp = Path(folder)
@@ -24,12 +27,12 @@ def normalize(archive):
         objects = []
         for name in names:
             data = ar("p", archive, name)
-            if not data.startswith(b"\x7fELF"):
-                raise ValueError(f"Missing Linux object {name} in {archive}")
+            if not data.startswith(signature):
+                raise ValueError(f"Invalid object {name} in {archive}")
             obj = tmp / name
             obj.write_bytes(data)
             objects.append(obj)
-        ar("rcsD", result, *objects)
+        ar("--format=" + ("coff" if windows else "gnu"), "rcsD", result, *objects)
         if ar("t", result).decode().splitlines() != names:
             raise ValueError(f"Failed to strip paths from {archive}")
         for obj in objects:

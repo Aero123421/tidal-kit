@@ -8,7 +8,7 @@ The Dusk theme pairs the preview with a [seven-day chart](CHARTS.md) of sample a
 
 ## Try Projects
 
-Start at the root of the full SDK ZIP with Rust 1.74+, Cargo and a native linker. It includes static libraries for Linux x86-64, Linux ARM64 and a macOS ARM64 preview. Unset `TIDAL_LIB_DIR` if it points to an older build. In a source checkout, first run `zig build native-static -Doptimize=ReleaseSafe` with Zig 0.14.1. See [linking and installation](INSTALL-NATIVE.md) for an app outside the checkout and for other platforms.
+Start at the root of the full SDK ZIP with Rust 1.74+, Cargo and a native linker. It includes static libraries for Linux x86-64, Linux ARM64, macOS ARM64 and [Windows x64 MSVC](../bindings/rust/README.md#windows-x64-preview). Unset `TIDAL_LIB_DIR` if it points to an older build. In a source checkout, first run `zig build native-static -Doptimize=ReleaseSafe` with Zig 0.14.1. See [linking and installation](INSTALL-NATIVE.md) for an app outside the checkout and for other platforms.
 
 ```sh
 cd bindings/rust

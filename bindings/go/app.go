@@ -1,4 +1,4 @@
-//go:build cgo && (linux || darwin)
+//go:build cgo && (linux || darwin || (windows && amd64))
 
 package tidal
 
@@ -12,6 +12,7 @@ import (
 	"errors"
 	"math"
 	"os"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -20,6 +21,7 @@ import (
 )
 
 var (
+	ErrTerminalUnsupported = errors.New("tidal: ControllingTTY and InlineRows require Linux or macOS")
 	ErrTerminalUnavailable = errors.New("tidal: could not open terminal (need exclusive TTY input and output)")
 	ErrTerminalIO          = errors.New("tidal: terminal I/O or restoration failed")
 )
@@ -52,14 +54,23 @@ const (
 	ImagesKitty ImageProtocol = C.TIDAL_IMAGES_KITTY // Force the protocol on a known compatible terminal.
 )
 
-// TerminalOptions selects how a session uses the terminal on Linux and macOS.
-// The zero value requires interactive stdin and stdout.
+// TerminalOptions selects how a session uses the terminal. The zero value
+// requires interactive stdin and stdout. On Windows only the zero value is
+// supported by Run and PickWithOptions. TestScreen can emulate all modes.
 type TerminalOptions struct {
 	// ControllingTTY uses the foreground /dev/tty, leaving stdin and stdout alone.
 	ControllingTTY bool
 	// InlineRows reserves up to this many rows on the current screen,
 	// starting on a fresh blank line. Zero uses the alternate screen.
 	InlineRows int
+}
+
+// Validate real terminal access separately so headless tests stay portable.
+func (o TerminalOptions) checkPlatform() error {
+	if runtime.GOOS == "windows" && (o.ControllingTTY || o.InlineRows != 0) {
+		return ErrTerminalUnsupported
+	}
+	return nil
 }
 
 func (o TerminalOptions) flags() C.uint32_t {
@@ -171,6 +182,9 @@ func RunContext(ctx context.Context, app App, options Options) (err error) {
 	}
 	images, err := term.imageProtocol(app)
 	if err != nil {
+		return err
+	}
+	if err := term.checkPlatform(); err != nil {
 		return err
 	}
 	ui, err := New(1, 1)
@@ -318,6 +332,9 @@ func Pick(labels []string) (index int, ok bool, err error) {
 func PickWithOptions(labels []string, term TerminalOptions) (index int, ok bool, err error) {
 	if term.InlineRows < 0 || term.InlineRows > MaxAxis {
 		return 0, false, ErrRange
+	}
+	if err := term.checkPlatform(); err != nil {
+		return 0, false, err
 	}
 	if C.tidal_version() != C.TIDAL_ABI_VERSION {
 		return 0, false, ErrABI

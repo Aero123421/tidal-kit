@@ -2,9 +2,10 @@
 
 Use [`tidal.Pick`](app.go) to add a searchable prompt to a CLI. For a full app, implement `tidal.App` and let `tidal.Run` handle the terminal. Go dependencies are limited to the standard library. The binding calls a native runtime through cgo.
 
-Use Go 1.20+, `CGO_ENABLED=1` and a C compiler for your target. Keep the Go package, headers and native libraries from the same 2.0.0 SDK. Prebuilt packages cover Linux x86-64, a Linux ARM64 preview tested under QEMU and a macOS ARM64 cross-built preview. Neither the standalone Go package nor the full SDK ZIP requires Zig. From a source checkout, build the static archive at the root with Zig 0.14.1 and `zig build native-static -Doptimize=ReleaseSafe`.
+Use Go 1.20+, `CGO_ENABLED=1` and a C compiler for your target. Keep the Go package, headers and native libraries from the same 2.0.0 SDK. Prebuilt packages cover Linux x86-64, a Linux ARM64 preview tested under QEMU and cross-built previews for macOS ARM64 and Windows x64. Neither the standalone Go package nor the full SDK ZIP requires Zig. From a source checkout, build the static archive at the root with Zig 0.14.1 and `zig build native-static -Doptimize=ReleaseSafe`.
 
 - **Drawing an image?** [Preview RGB in cells or enable the pixel renderer](#draw-images-in-terminal-cells).
+- **Windows x64?** [Build Projects and the chart in PowerShell](#windows-x64-preview).
 - **Starting a project?** Use the [app generator](#start-an-app) with the full SDK or checkout.
 - **Adding a dependency?** Use a [local module](#add-tidal-to-an-existing-module) for the unpublished 2.0.0 candidate.
 - **Already have the Go package?** Check the [native files](#build-with-an-installed-or-copied-package) before building.
@@ -36,7 +37,36 @@ Remove `--snapshot` to use the terminal. To start from another template, replace
 | `jobs` | Press End to reach job 100,000. Enter prints its ID. | `--snapshot` or `--tsv --snapshot < queue.tsv` |
 | `compose` | Enter adds a line. Ctrl+S prints the draft. | `--snapshot` |
 
-Jobs takes tab-separated ID, name and status fields without a header. Try `printf 'ci-42\tBuild API\trunning\n' | go run . --tsv --snapshot` in the generated Jobs app. In interactive mode, Jobs and Compose use the controlling terminal so you can redirect stdout.
+Jobs takes tab-separated ID, name and status fields without a header. Try `printf 'ci-42\tBuild API\trunning\n' | go run . --tsv --snapshot` in the generated Jobs app. On Linux and macOS, interactive Jobs and Compose use the controlling terminal so you can redirect stdout. On Windows use their snapshots or start with Projects.
+
+## Windows x64 preview
+
+Use 64-bit Go with cgo and a Windows GNU C compiler. The commands below use Zig 0.14.1 as the C compiler. The preview was cross-built with Go 1.24.4 and tested headlessly under Wine. Native console input, resize and restoration still need verification on Windows.
+
+Start in the full SDK root in PowerShell. In a source checkout first run `zig build native pixels native-static -Doptimize=ReleaseSafe` from the root.
+
+```powershell
+$env:CGO_ENABLED = '1'
+$env:CC = 'zig cc -target x86_64-windows-gnu'
+Set-Location bindings/go
+go test -tags 'tidal_static,tidal_pixels' ./...
+go run -tags tidal_static ./cmd/projects --snapshot
+go run -tags 'tidal_static,tidal_pixels' ./cmd/pixels --png tide.png
+```
+
+`tidal_static` links `tidal_static.lib` and, with `tidal_pixels`, `tidal_pixels_static.lib`. The resulting executable needs no Tidal DLL. For a shared build, omit `tidal_static`. The linker uses `tidal.lib` and optionally `tidal_pixels.lib`. Place the matching DLLs beside your executable. From the same directory in the full SDK run these commands. For a source build, change `../../dist/windows-x64/bin` to `../../zig-out/bin`.
+
+```powershell
+go build -tags tidal_pixels -o tide.exe ./cmd/pixels
+Copy-Item ../../dist/windows-x64/bin/tidal.dll,../../dist/windows-x64/bin/tidal_pixels.dll .
+.\tide.exe --snapshot
+```
+
+If both `dist/windows-x64/lib` and `zig-out/lib` exist, Windows builds prefer the packaged SDK. To test a fresh local build instead, set `$env:CGO_LDFLAGS = '"-L' + (Resolve-Path ../../zig-out/lib).Path + '"'` before building. Use the matching `zig-out/bin` for DLLs.
+
+To generate a self-contained project, run `python tools/new.py go go-projects --template projects` at the SDK root with the same compiler settings. Run `go test ./...` and `go run . --snapshot` inside `go-projects`. Generated projects link statically by default.
+
+For a full-screen app, use `Run` with interactive console input and output and leave `TerminalOptions` at its zero value. `Run`, `RunContext` and `PickWithOptions` return `ErrTerminalUnsupported` for otherwise valid requests using `ControllingTTY` or nonzero `InlineRows`. `NewTestScreen` emulates these modes on every supported platform. Use `--images=cells` for the interactive chart in Windows Terminal.
 
 ## Add Tidal to an existing module
 
@@ -70,7 +100,7 @@ replace github.com/Aero123421/tidal-kit/bindings/go/v2 => ./third_party/tidal
 
 Import `"github.com/Aero123421/tidal-kit/bindings/go/v2"` as `tidal`. Keep the `/v2` suffix. For a first program, see `third_party/tidal/README.md`. Run `go test ./...` and `go build ./...` from your app root. For a single main package use `go run .`.
 
-Keep the dependency together, including `tidal.h`, `libtidal_static.a`, `tidal_pixels.h`, `libtidal_pixels_static.a` and `link.go`. The generated `link.go` includes archive digests. Upgrade the whole package together so Go sees the new build input. If you vendor dependencies, run `go mod vendor` after adding the import and after each upgrade. Include `LICENSE` and `NOTICE` with your binary. If you ship the pixel renderer, also include `LICENSE-Inter.txt` from the dependency or the full SDK’s `src/fonts/` directory.
+Keep the dependency together, including `tidal.h`, `libtidal_static.a`, `tidal_pixels.h`, `libtidal_pixels_static.a` and `link.go`. On Windows the archives are `tidal_static.lib` and `tidal_pixels_static.lib`. The generated `link.go` includes archive digests. Upgrade the whole package together so Go sees the new build input. If you vendor dependencies, run `go mod vendor` after adding the import and after each upgrade. Include `LICENSE` and `NOTICE` with your binary. If you ship the pixel renderer, also include `LICENSE-Inter.txt` from the dependency or the full SDK’s `src/fonts/` directory.
 
 ## Build with an installed or copied package
 
@@ -101,7 +131,7 @@ go run -tags tidal_static ./cmd/projects --snapshot
 go test -tags tidal_static ./...
 ```
 
-The snapshot renders an 80 × 12 grid without opening a terminal. Omit `--snapshot` to type a filter, use ↑/↓ and press Enter to print the original label. Esc cancels. For a pipeline, `./cmd/choose` reads lines from stdin and runs a prompt on `/dev/tty`. Check the error from `i, ok, err := tidal.PickWithOptions(labels, term)` first. Use the original zero-based index only when `ok` is true.
+The snapshot renders an 80 × 12 grid without opening a terminal. Omit `--snapshot` to type a filter, use ↑/↓ and press Enter to print the original label. Esc cancels. For a Linux or macOS pipeline, `./cmd/choose` reads lines from stdin and runs a prompt on `/dev/tty`. Check the error from `i, ok, err := tidal.PickWithOptions(labels, term)` first. Use the original zero-based index only when `ok` is true.
 
 The full SDK includes `docs/GO-COMPONENTS.md` for layout, lists and editing, `docs/TEST-SCREEN.md` for headless tests and `docs/INSTALL-NATIVE.md` for platform and linking details. From your own module, use `go doc github.com/Aero123421/tidal-kit/bindings/go/v2` to browse the installed API.
 

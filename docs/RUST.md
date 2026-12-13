@@ -6,7 +6,7 @@ Rust 単体のアーカイブを使う場合は [既存の CLI に追加する](
 
 ## 静的リンクで最初の画面を作る
 
-完全版 SDK の ZIP には Linux x86-64、Linux ARM64、macOS ARM64 用の静的ライブラリが入っています。展開先のルートで次を実行します。ソースから試すときは先に Zig 0.14.1 で `zig build native-static -Doptimize=ReleaseSafe` を実行します。別の SDK 用に `TIDAL_LIB_DIR` を設定していたら解除します。Windows x64 MSVC では後述の共有ライブラリを使います。Linux ARM64 版、macOS 版、Windows 版はプレビューです。
+完全版 SDK の ZIP には Linux x86-64、Linux ARM64、macOS ARM64、Windows x64 MSVC 用の静的ライブラリが入っています。展開先のルートで次を実行します。ソースから試すときは先に Zig 0.14.1 で `zig build native-static -Doptimize=ReleaseSafe` を実行します。別の SDK 用に `TIDAL_LIB_DIR` を設定していたら解除します。Linux ARM64 版、macOS 版、Windows 版はプレビューです。
 
 ```sh
 cargo run --manifest-path bindings/rust/Cargo.toml --locked --offline --features static --example projects
@@ -20,6 +20,12 @@ cargo test --manifest-path bindings/rust/Cargo.toml --locked --offline --feature
 複数の部品を扱う場合は `FocusRouter` をアプリに保持します。描画ごとに各部品の固定 ID と描画範囲を `FocusRegion` にまとめて `sync` に渡し、`current()` でフォーカスのある部品を確認します。入力は `route(event)` で振り分けます。`consumed` が真でも `target` の部品には元のイベントを渡し、アプリ全体のショートカットだけを抑止します。[モーダル画面やドラッグの実装例](RUST-COMPONENTS.md#route-input-to-multiple-controls) も参照してください。
 
 [別のクレートから利用](INSTALL-NATIVE.md) · [画面部品の API](RUST-COMPONENTS.md) · [TestScreen で時刻・入力・表示を検査](TEST-SCREEN.md)
+
+### Windows x64 のプレビュー
+
+Rust の `x86_64-pc-windows-msvc` ツールチェーン、Visual Studio の C++ ビルドツール、Windows SDK を用意し、PowerShell で上記の Cargo コマンドを実行します。`static` を指定すると、完全版 SDK の `dist/windows-x64/lib/tidal_static.lib` をリンクします。`pixels` も指定した場合は同じ場所の `tidal_pixels_static.lib` を使います。実行時に Tidal の DLL は不要です。Windows のシステムライブラリと C ランタイムは使用します。
+
+両ライブラリをまとめて試すには `bindings/rust` で `cargo test --locked --offline --features static,pixels --all-targets` を実行します。Rust 1.74 でクロスビルドし、Wine 上で端末を使わずにテストしました。Windows 実機での MSVC リンクと対話操作は別途確認が必要です。
 
 ## 新しいアプリを作る
 
@@ -104,7 +110,7 @@ cargo run --manifest-path bindings/rust/Cargo.toml --offline --locked --example 
 cargo run --manifest-path bindings/rust/Cargo.toml --offline --locked --example frame > frame.ansi
 ```
 
-ソースから試す場合は先に `zig build native -Doptimize=ReleaseSafe` を実行し、上記の `TIDAL_LIB_DIR` を `$PWD/zig-out/lib` に変更します。macOS では実行時に `DYLD_LIBRARY_PATH` を使用し、Windows MSVC ではリンク時に `tidal.lib` を使い、実行ファイルと同じ場所に `tidal.dll` を置きます。Rust 側の検証環境は Linux x86-64、Rust 1.74.0 と 1.85.1 です。
+ソースから試す場合は先に `zig build native -Doptimize=ReleaseSafe` を実行し、上記の `TIDAL_LIB_DIR` を `$PWD/zig-out/lib` に変更します。macOS では実行時に `DYLD_LIBRARY_PATH` を使用し、Windows MSVC ではリンク時に `tidal.lib` を使い、実行ファイルと同じ場所に `tidal.dll` を置きます。`pixels` も指定した場合は `tidal_pixels.lib` と `tidal_pixels.dll` も必要です。Linux x86-64 では Rust 1.74.0 と 1.85.1 で検証しています。
 
 `TIDAL_LIB_DIR` はビルド時のリンク先を指定します。実行時の共有ライブラリ解決は OS が担当します。配布物にはアプリに対応する共有ライブラリを同梱し、信頼できるパスから読み込んでください。`tidal_app_*`、`tidal_waker_*`、`tidal_palette_*`、`tidal_focus_*`、`tidal_diff_*`、`tidal_pick_ex` を含む、この SDK と同じ版の ABI 1 ライブラリが必要です。
 

@@ -25,9 +25,9 @@ def check_packages(directory):
     # Compare every file, including notices and the platform marker, with
     # what the full SDK would generate before unpacking either host copy.
     from new import library_files
-    from verify import POSIX_TARGETS
+    from verify import STATIC_TARGETS
     for lang in ("rust", "go"):
-        for target in POSIX_TARGETS:
+        for target in STATIC_TARGETS:
             base = f"tidal-kit-{lang}-{VERSION}-{target}"
             package = directory / (base + ".tar.gz")
             digest = sha256(package.read_bytes()).hexdigest()

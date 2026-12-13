@@ -18,11 +18,20 @@ fn main() {
     // A generated dependency contains archives for a single target. Only
     // full SDK users need to select a link mode in their Cargo manifest.
     let is_bundled = marker.is_file();
-    let (kind, core, pixels) = if is_bundled || env::var_os("CARGO_FEATURE_STATIC").is_some() {
+    let use_static = is_bundled || env::var_os("CARGO_FEATURE_STATIC").is_some();
+    let (kind, core, pixels) = if use_static && target.contains("windows") {
         assert!(
-            !target.contains("windows"),
-            "The static feature requires a Unix archive. On Windows, use tidal.lib and tidal.dll."
+            target == "x86_64-pc-windows-msvc",
+            "Windows static linking requires x86_64-pc-windows-msvc."
         );
+        // Each Zig archive includes compiler_rt.obj. Rust 1.74 can request
+        // /WHOLEARCHIVE for the crate's own test harness, linking it twice.
+        (
+            "static:-whole-archive",
+            ("tidal_static", "tidal_static.lib"),
+            ("tidal_pixels_static", "tidal_pixels_static.lib"),
+        )
+    } else if use_static {
         (
             "static",
             ("tidal_static", "libtidal_static.a"),
@@ -62,7 +71,7 @@ fn main() {
             manifest
         }
         // Standalone archives with no target metadata can be used natively.
-        None if native && kind == "static" && complete(&manifest) => manifest,
+        None if native && use_static && complete(&manifest) => manifest,
         None => {
             let root = manifest.join("../..");
             let built = root.join("zig-out/lib");
@@ -95,5 +104,9 @@ fn main() {
     for (name, file) in libraries {
         println!("cargo:rerun-if-changed={dir}/{file}");
         println!("cargo:rustc-link-lib={kind}={name}");
+    }
+    if use_static && target == "x86_64-pc-windows-msvc" {
+        // Zig uses Nt* and Rtl* functions in addition to the Win32 APIs.
+        println!("cargo:rustc-link-lib=dylib=ntdll");
     }
 }

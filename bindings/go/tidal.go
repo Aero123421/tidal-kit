@@ -1,4 +1,4 @@
-//go:build cgo && (linux || darwin)
+//go:build cgo && (linux || darwin || (windows && amd64))
 
 // Package tidal draws terminal cells through Tidal Kit's native C ABI.
 // Use Run for an interactive App with terminal I/O and cleanup, or manage a Surface yourself.

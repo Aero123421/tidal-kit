@@ -136,8 +136,29 @@ class Doctor(unittest.TestCase):
         with patch.object(doctor.platform, "machine", return_value="aarch64"):
             self.blocked("go", "Expected a Tidal linux-arm64")
         with patch.object(sys, "platform", "win32"):
-            self.blocked("rust", "Windows")
+            self.blocked("rust", "x86_64-pc-windows-msvc")
             self.assertEqual(doctor.check("zig")["status"], "ready")
+
+    def test_windows_static_archives(self):
+        prefix = "dist/windows-x64"
+        self.sdk(prefix)
+        self.tools["rustc"] = "rustc 1.90.1\nhost: x86_64-pc-windows-msvc"
+        self.go.update(GOOS="windows")
+        libs = doctor.archive_names("windows-x64")
+        self.assertEqual(libs, ("tidal_static.lib", "tidal_pixels_static.lib"))
+        for name, symbol in zip(libs, (b"tidal_app_open", b"tidal_pixels_create")):
+            obj = b"!<arch>\n" + symbol + b"\x64\x86" + bytes(18) + b".text\0"
+            self.write(prefix + "/lib/" + name, obj)
+        with patch.object(sys, "platform", "win32"), patch.object(doctor.platform, "machine", return_value="AMD64"):
+            for lang in ("rust", "go"):
+                result = doctor.check(lang)
+                self.assertEqual(result["status"], "ready", result)
+                self.assertTrue(result["commands"][0].startswith("python tools/new.py"))
+            self.go["CC"] = "zig cc -target x86_64-windows-gnu"
+            self.tools.pop("ld")
+            self.assertEqual(doctor.check("go")["status"], "ready")
+            self.write(prefix + "/lib/" + libs[0], b"!<arch>\n__imp_tidal_app_open")
+            self.blocked("rust", "Expected a Tidal windows-x64")
 
     def test_versions(self):
         self.sdk()

@@ -1,8 +1,8 @@
 # Go で Tidal Kit 2.0.0 を使う
 
-Go 1.20 以上の cgo で、同梱の Tidal Kit C ABI を直接呼び出します。Go 側の依存は標準ライブラリだけです。対象は Linux と macOS で、対応するアーキテクチャの C コンパイラと同じ版のネイティブライブラリが必要です。Windows、Wasm、CGO_ENABLED=0 のビルドには対応していません。
+Go 1.20 以上の cgo で、同梱の Tidal Kit C ABI を直接呼び出します。Go 側の依存は標準ライブラリだけです。対象は Linux、macOS、[Windows x64 プレビュー](#windows-x64-プレビュー) です。対象環境用の C コンパイラと同じ版のネイティブライブラリが必要です。Wasm と `CGO_ENABLED=0` のビルドには対応していません。
 
-2.0.0 は公開前の候補版です。フル SDK の ZIP には Linux x86-64、Linux ARM64、macOS ARM64 用の静的・共有ライブラリがあります。Linux ARM64 は [QEMU で一部を確認](ARM64.md)し、macOS ARM64 はクロスビルドしたプレビュー版です。Go 単体の配布パッケージとフル SDK では Zig のインストールは不要です。ソースから静的ライブラリを作る場合は、ルートで Zig 0.14.1 を使って `zig build native-static -Doptimize=ReleaseSafe` を実行します。
+2.0.0 は公開前の候補版です。フル SDK の ZIP には Linux x86-64、Linux ARM64、macOS ARM64、Windows x64 用の静的・共有ライブラリがあります。Linux ARM64 は [QEMU で一部を確認](ARM64.md)し、macOS ARM64 はクロスビルドしたプレビュー版です。Go 単体の配布パッケージとフル SDK では Zig のインストールは不要です。ソースから静的ライブラリを作る場合は、ルートで Zig 0.14.1 を使って `zig build native-static -Doptimize=ReleaseSafe` を実行します。
 
 ## 新しいアプリを作る
 
@@ -28,7 +28,28 @@ go run . --snapshot
 | [jobs](../bindings/go/cmd/jobs/main.go) | 10 万件のうち表示中の行だけを描きます。`--tsv` でヘッダーのない ID・名前・状態の 3 列を標準入力から読み、Enter で ID を出力します。 |
 | [compose](../bindings/go/cmd/compose/main.go) | Enter で改行し、Ctrl+S で本文を標準出力に書き出します。 |
 
-`counter` 以外の 3 種類は `--snapshot` に対応します。Jobs と Compose は制御端末を使うので、対話中でも標準出力をファイルに保存できます。
+`counter` 以外の 3 種類は `--snapshot` に対応します。Linux と macOS の Jobs と Compose は制御端末を使うので、対話中でも標準出力をファイルに保存できます。Windows ではこの 2 種類は `--snapshot` で試してください。
+
+## Windows x64 プレビュー
+
+Go 1.24.4 と Zig 0.14.1 の C コンパイラで Windows x64 向けにクロスビルドし、Wine 上で端末を開かずにテストしました。Windows 実機での Go アプリの入力、リサイズ、終了時のコンソール復元は未検証です。
+
+64 ビット版の Go を使い、フル SDK のルートから PowerShell で実行します。ソースから試す場合は、その前にルートで `zig build native pixels native-static -Doptimize=ReleaseSafe` を実行してください。
+
+```powershell
+$env:CGO_ENABLED = '1'
+$env:CC = 'zig cc -target x86_64-windows-gnu'
+Set-Location bindings/go
+go test -tags 'tidal_static,tidal_pixels' ./...
+go run -tags tidal_static ./cmd/projects --snapshot
+go run -tags 'tidal_static,tidal_pixels' ./cmd/pixels --png tide.png
+```
+
+静的リンクでは `tidal_static.lib`、画像機能を使う場合はさらに `tidal_pixels_static.lib` を使います。[共有リンクの手順](../bindings/go/README.md#windows-x64-preview)では `tidal_static` タグを外し、対応する DLL を実行ファイルと同じ場所に置きます。
+
+`dist/windows-x64/lib` と `zig-out/lib` の両方がある場合は前者を優先します。ローカルビルドの指定方法は [Windows x64 の手順](../bindings/go/README.md#windows-x64-preview)を参照してください。プロジェクトを生成するには、同じコンパイラ設定で SDK のルートから `python tools/new.py go go-projects --template projects` を実行します。`go-projects` に移動して `go test ./...` と `go run . --snapshot` を試せます。
+
+対話モードでは標準入出力をコンソールにつなぎ、`TerminalOptions{}` を使います。`ControllingTTY` と `InlineRows` は Linux と macOS 専用です。Windows で有効にすると `Run`、`RunContext`、`PickWithOptions` は `ErrTerminalUnsupported` を返します。`NewTestScreen` は Windows でもインライン表示を再現できます。
 
 ## フル SDK のサンプルを試す
 
@@ -82,7 +103,7 @@ replace github.com/Aero123421/tidal-kit/bindings/go/v2 => ./third_party/tidal
 
 import にも `/v2` を付けます。次節の例を新規モジュールに置く場合は `go run .` で起動できます。単体パッケージと `--library` で生成したモジュールは常に静的リンクです。`go test ./...` と `go build ./...` をそのまま使えます。`-tags tidal_static` を付けても動作します。
 
-`link.go` には `libtidal_static.a` のダイジェストが含まれます。`tidal.h` を含むパッケージ全体を一緒に更新してください。vendor を使う場合は import の追加後と更新のたびに `go mod vendor` を実行します。これらのファイルもコピーされます。バイナリの配布時は `LICENSE` と `NOTICE` を添付してください。
+`link.go` には静的ライブラリのダイジェストが含まれます。`tidal.h` を含むパッケージ全体を一緒に更新してください。vendor を使う場合は import の追加後と更新のたびに `go mod vendor` を実行します。これらのファイルもコピーされます。バイナリの配布時は `LICENSE` と `NOTICE` を添付してください。
 
 フル SDK を直接参照する場合は `replace` の右辺を `../tidal-kit/bindings/go` に変更します。この構成では静的リンクに `-tags tidal_static` が必要です。Go パッケージだけをコピーした場合や vendor を使う場合は [cgo にヘッダーとライブラリのパスを指定](INSTALL-NATIVE.md#go-vendoring-with-a-sibling-sdk)します。
 

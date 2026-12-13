@@ -85,6 +85,19 @@ jobs:
           python tests/link_clients.py --target windows-x64 --prefix zig-out --run --report windows-c-clients.json
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Get-Content -LiteralPath windows-c-clients.json
+      - name: Install Go for Windows cgo tests
+        if: runner.os == 'Windows'
+        uses: actions/setup-go@v6
+        with:
+          go-version: '1.24.4'
+          cache: false
+      - name: Windows MSVC and cgo clients and offline starters
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $zig = python -c "import pathlib, ziglang; print(pathlib.Path(ziglang.__file__).parent)"
+          $env:Path = "$zig;$env:Path"
+          python tests/windows_bindings.py --prefix zig-out --cc 'zig cc -target x86_64-windows-gnu'
       - name: Windows native and Wasm parity
         if: runner.os == 'Windows'
         run: python tests/parity.py

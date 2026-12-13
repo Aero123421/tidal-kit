@@ -14,7 +14,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 from zig_package import build as zig_package, write_archive
 from new import library_files
-from verify import APPS as APP_NAMES, POSIX_TARGETS
+from doctor import archive_names
+from verify import APPS as APP_NAMES, STATIC_TARGETS
 from skill_package import build as skill_package
 import versions
 VERSION = versions.sdk_version()
@@ -48,9 +49,7 @@ def collect():
         suffix = ".exe" if platform.startswith("win") else ""
         names.update(base / "bin" / (app + suffix) for app in APP_NAMES)
         names.update(base / lib for lib in libs)
-        if not platform.startswith("win"):
-            names.add(base / "lib/libtidal_static.a")
-            names.add(base / "lib/libtidal_pixels_static.a")
+        names.update(base / "lib" / archive for archive in archive_names(platform))
         for file in ("include/tidal.h", "include/tidal_app.h", "include/tidal_pixels.h"):
             header = base / file
             if header.read_bytes() != Path(file).read_bytes():
@@ -97,7 +96,7 @@ def collect():
 def native_packages(staging):
     """Prepare standalone dependencies beside the ZIP, one target per archive."""
     for language in ("rust", "go"):
-        for target in POSIX_TARGETS:
+        for target in STATIC_TARGETS:
             base = f"tidal-kit-{language}-{VERSION}-{target}"
             archive = staging / (base + ".tar.gz")
             files = library_files(language, ROOT / "dist" / target, target)

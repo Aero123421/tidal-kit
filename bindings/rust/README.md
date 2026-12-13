@@ -2,13 +2,13 @@
 
 Build an interactive terminal app with the `App` trait, or add a searchable [`pick` prompt](examples/pick.rs) to a CLI. The `tidal-kit` crate uses the standard library and the matching Tidal native runtime.
 
-This local 2.0.0 crate needs Rust 1.74+, Cargo and a native linker. The full SDK ZIP includes prebuilt static libraries for Linux x86-64, Linux ARM64 and macOS ARM64. For a source checkout, run `zig build native-static -Doptimize=ReleaseSafe` with Zig 0.14.1 at the repository root first. Windows x64 MSVC uses shared linking. Linux ARM64, macOS ARM64 and Windows builds are previews.
+This local 2.0.0 crate needs Rust 1.74+, Cargo and a native linker. The full SDK ZIP includes prebuilt static libraries for Linux x86-64, Linux ARM64, macOS ARM64 and Windows x64 MSVC. For a source checkout, run `zig build native-static -Doptimize=ReleaseSafe` with Zig 0.14.1 at the repository root first. Linux ARM64, macOS ARM64 and Windows builds are previews.
 
 If you have the standalone Rust tarball, [add it to your CLI](#add-tidal-to-an-existing-cli). The Projects example uses the full SDK.
 
 ## Try a screen without opening a terminal
 
-On Linux or macOS, start in the crate directory, `bindings/rust` in the full SDK. Unset `TIDAL_LIB_DIR` if it points to an older SDK. If you copied `bindings/rust` out of the SDK by hand, set `TIDAL_LIB_DIR` to the absolute directory containing the matching target’s `libtidal_static.a` from the same SDK version.
+Start in the crate directory, `bindings/rust` in the full SDK. Unset `TIDAL_LIB_DIR` if it points to an older SDK. If you copied `bindings/rust` out of the SDK by hand, set `TIDAL_LIB_DIR` to the absolute directory containing the matching target’s `libtidal_static.a` or `tidal_static.lib` from the same SDK version.
 
 ```sh
 cargo run --offline --features static --example projects -- --snapshot
@@ -19,6 +19,12 @@ cargo run --offline --features static --example projects
 The first command renders [Projects](examples/projects.rs) to an 80 × 12 grid using the same `App::draw` as the interactive app. Run the last command in a terminal. Type to filter the list and use ↑/↓ to update the Markdown preview. Enter prints the selected label after `run` restores the terminal. Esc exits without printing.
 
 When **Review** is visible, click it or press Tab then Enter. In the dialog, Tab switches between **Print** and **Cancel**. Esc returns focus to Review. Try resizing the window with the dialog open. Run `cargo test --offline --features static --example projects` to check these interactions without a terminal.
+
+### Windows x64 preview
+
+Use the `x86_64-pc-windows-msvc` Rust toolchain with Visual Studio C++ Build Tools and the Windows SDK. Open PowerShell in `bindings/rust` and use the commands above. The full SDK supplies `dist/windows-x64/lib/tidal_static.lib` and `tidal_pixels_static.lib`. The `static` feature embeds the Tidal code so you can run without Tidal DLLs. Windows system and C runtime dependencies still apply.
+
+To exercise both libraries, run `cargo test --locked --offline --features static,pixels --all-targets`. The preview has been cross-built with Rust 1.74 and tested headlessly under Wine. Native MSVC linking and interactive console behavior need separate validation.
 
 ## Start a new app
 
@@ -106,7 +112,7 @@ cargo build --locked --offline --features static --target aarch64-unknown-linux-
 
 The generator prefers the host archive under `dist` and falls back to `zig-out`. To force a checkout build, pass `--prefix zig-out` from the checkout root or an absolute path to that build prefix from your app. Standalone archives, generated apps and `--library` dependencies each contain a single target. To switch targets, unpack the matching archive or generate a fresh dependency with the corresponding SDK flag, such as `--target linux-arm64`, and update your Cargo path.
 
-For shared linking, use the full SDK binding without the `static` feature. Select the matching library directory at build time with `TIDAL_LIB_DIR`. At runtime, make the same library available to the loader, for example through `LD_LIBRARY_PATH` on Linux or `DYLD_LIBRARY_PATH` on macOS. On Windows x64 MSVC, link with `tidal.lib` and place `tidal.dll` beside your executable.
+For shared linking, use the full SDK binding without the `static` feature. Select the matching library directory at build time with `TIDAL_LIB_DIR`. At runtime, make the same library available to the loader, for example through `LD_LIBRARY_PATH` on Linux or `DYLD_LIBRARY_PATH` on macOS. On Windows x64 MSVC, link with `tidal.lib` and place `tidal.dll` beside your executable. With `pixels`, also link `tidal_pixels.lib` and place `tidal_pixels.dll` alongside it.
 
 ## Draw images in a terminal
 
@@ -162,7 +168,7 @@ cargo doc --offline --features static,pixels --no-deps
 
 The first command prints a monochrome chart without opening a terminal. In the interactive chart, press Left or Right to inspect the next reading and q to quit. The interactive example uses `--images=auto` by default. Append `-- --images=cells` for portable output or `-- --images=kitty` on a known compatible terminal. Try `NO_COLOR=1 cargo run --offline --features static,pixels --example pixels` to inspect the monochrome fallback.
 
-The static build needs `libtidal_static.a` and `libtidal_pixels_static.a` in the same directory. Bundled dependencies with `tidal-target.txt` select static linking automatically, so use `features = ["pixels"]` in your path dependency. With a shared SDK, use `pixels` alone and make both `tidal` and `tidal_pixels` available to the loader. To build both shared libraries from source, run `zig build native pixels -Doptimize=ReleaseSafe` at the repository root.
+Keep both static archives together. Linux and macOS use `libtidal_static.a` and `libtidal_pixels_static.a`. Windows x64 MSVC uses `tidal_static.lib` and `tidal_pixels_static.lib`. Bundled dependencies with `tidal-target.txt` select static linking automatically, so use `features = ["pixels"]` in your path dependency. With a shared SDK, use `pixels` alone and make both `tidal` and `tidal_pixels` available to the loader. To build both shared libraries from source, run `zig build native pixels -Doptimize=ReleaseSafe` at the repository root.
 
 ```rust
 use tidal_kit::{ImageOptions, PixelRect, PixelSurface, Result, Tidal};

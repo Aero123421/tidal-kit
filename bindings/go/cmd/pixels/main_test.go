@@ -1,4 +1,4 @@
-//go:build tidal_pixels && cgo && (linux || darwin)
+//go:build tidal_pixels && cgo && (linux || darwin || (windows && amd64))
 
 package main
 
