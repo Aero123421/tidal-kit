@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"log"
 	"os"
-	"strings"
 
 	ui "github.com/Aero123421/tidal-kit/bindings/go/v2"
 )
@@ -278,18 +277,18 @@ func (p *projects) Draw(s *ui.Surface) error {
 }
 
 func (p *projects) button(s *ui.Surface, area ui.Rect, label string, id, focused ui.FocusID, theme ui.Theme) error {
+	state := ui.ButtonNormal
 	if focused == id {
+		state = ui.ButtonFocused
 		held, err := p.focus.Pressed()
 		if err != nil {
 			return err
 		}
 		if held == id {
-			// Keep a visible cue even in monochrome and narrow dialogs.
-			label = strings.ToUpper(label)
-			theme.Accent = theme.FG
+			state = ui.ButtonPressed
 		}
 	}
-	return s.Button(area, label, focused == id, theme)
+	return s.ButtonState(area, label, state, theme)
 }
 
 func (p *projects) dialog(s *ui.Surface, theme ui.Theme) error {

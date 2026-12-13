@@ -640,3 +640,87 @@ func TestPlacePopup(t *testing.T) {
 		}
 	}
 }
+
+func TestStyledFormControls(t *testing.T) {
+	s := surface(t)
+	check(t, s.SetMode(Mono))
+	cell := func(x, y int) Cell {
+		t.Helper()
+		c, ok, err := s.CellAt(x, y)
+		if err != nil || !ok {
+			t.Fatal(x, y, err)
+		}
+		return c
+	}
+	style := Style{FG: 0xaabbcc, BG: 0x203040, Attrs: Bold | Italic}
+	check(t, s.LabelStyle(Rect{37, 0, 8, 2}, "海港", AlignRight, style))
+	if c := cell(37, 0); c.Text() != "海" || c.Style != style || c.Width != 2 {
+		t.Fatal(c)
+	}
+	if c := cell(39, 0); c.Text() != "…" || c.Style != style {
+		t.Fatal(c)
+	}
+	check(t, s.LabelStyle(Rect{1, 1, 5, 1}, "e\u0301", AlignRight, style))
+	if c := cell(5, 1); c.Text() != "e\u0301" || c.Style != style {
+		t.Fatal(c)
+	}
+
+	theme := DefaultTheme()
+	box := Rect{0, 2, 7, 2}
+	button := Rect{0, 4, 10, 3}
+	for state, want := range []Attrs{0, Bold | Reverse, Bold | Reverse | Underline, Dim} {
+		check(t, s.ButtonState(button, "保存", ButtonState(state), theme))
+		check(t, s.Checkbox(box, "自動", true, ButtonState(state), theme))
+		if c := cell(3, 5); c.Text() != "保" || c.Style.Attrs != want {
+			t.Fatal(state, c)
+		}
+		for x, text := range map[int]string{0: "[", 1: "x", 2: "]", 4: "自", 6: "…"} {
+			if c := cell(x, 2); c.Text() != text || c.Style.Attrs != want {
+				t.Fatal(x, state, c)
+			}
+		}
+		if c := cell(0, 3); c.Style.Attrs != 0 || c.Text() != " " {
+			t.Fatal("checkbox painted a second row", c)
+		}
+		frame(t, s)
+		if state < 2 {
+			check(t, s.Button(button, "保存", state == 1, theme))
+			if len(frame(t, s)) != 0 {
+				t.Fatal("legacy button changed")
+			}
+		}
+	}
+	for _, checked := range []bool{true, false} {
+		check(t, s.Checkbox(Rect{39, 7, 9, 1}, "", checked, ButtonNormal, theme))
+		if c := cell(39, 7); c.Text() != map[bool]string{true: "x", false: "-"}[checked] {
+			t.Fatal(c)
+		}
+	}
+}
+
+func TestFormControlValidation(t *testing.T) {
+	s := surface(t)
+	a, th := s.Area(), DefaultTheme()
+	frame(t, s)
+	for _, err := range []error{
+		s.ButtonState(a, "a", 4, th),
+		s.ButtonState(a, "a", ButtonFocused, Theme{Edge: 1 << 24}),
+		s.Checkbox(a, "b", true, ButtonDisabled+1, th),
+		s.Checkbox(a, "\xff", false, ButtonNormal, th),
+		s.LabelStyle(a, "label", AlignRight+1, Style{}),
+		s.LabelStyle(a, "label", AlignLeft, Style{FG: 1 << 24}),
+		s.LabelStyle(a, "label", AlignLeft, Style{Attrs: 64}),
+		s.LabelStyle(Rect{X: -1}, "label", AlignCenter, Style{}),
+	} {
+		if err != ErrRange {
+			t.Fatal(err)
+		}
+	}
+	if len(frame(t, s)) != 0 {
+		t.Fatal("invalid draw changed the frame")
+	}
+	check(t, s.Close())
+	if s.ButtonState(a, "a", ButtonNormal, th) != ErrClosed || s.Checkbox(a, "a", true, ButtonNormal, th) != ErrClosed || s.LabelStyle(a, "a", AlignCenter, Style{}) != ErrClosed {
+		t.Fatal("closed surface accepted a form control")
+	}
+}

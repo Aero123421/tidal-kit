@@ -332,7 +332,7 @@ Forward left drags and releases outside the divider too. Middle-click resets the
 
 ## Route focus between controls
 
-In [Projects](cmd/projects/main.go), type a filter, then press Tab and Enter or click **Review**. Use Tab or Shift+Tab to switch between Print and Cancel. Esc closes the dialog and restores focus to Review. Tab back to the picker to edit the same query. With the picker focused, Enter prints immediately when the results list is visible. If only the filter fits, enlarge the terminal to confirm.
+In [Projects](cmd/projects/main.go), type a filter, then press Tab and Enter or click **Review**. Use Tab or Shift+Tab to switch between Print and Cancel. Esc closes the dialog and restores focus to Review. Tab back to the picker to edit the same query. With the picker focused, Enter prints the chosen result. On one row, the query and result share the line. Wait for the new result to appear before confirming. Fewer than six columns require a wider terminal.
 
 Use [FocusRouter](focus.go) when a screen has more than one interactive control. Allocate it once with `focus, err := tidal.NewFocusRouter(2)`, check the error and defer `focus.Close()`. Keep stable nonzero IDs on the model. In `Draw`, register the current cell rectangles in paint order before drawing the controls.
 
@@ -347,7 +347,20 @@ if err != nil {
 if err := picker.Draw(s, list, focused == searchID, theme); err != nil {
     return err
 }
-return s.Button(button, "Review", focused == reviewID, theme)
+held, err := focus.Pressed()
+if err != nil {
+    return err
+}
+state := tidal.ButtonNormal
+switch {
+case !selected:
+    state = tidal.ButtonDisabled
+case held == reviewID:
+    state = tidal.ButtonPressed
+case focused == reviewID:
+    state = tidal.ButtonFocused
+}
+return s.ButtonState(button, "Review", state, theme)
 ```
 
 In `Event`, call `r, err := focus.Handle(e)` once. Check the error, then read
@@ -358,12 +371,38 @@ application shortcuts.
 
 With `Capture: true`, releasing the left button over the original control
 confirms it. Drag out to cancel or back in to confirm. Read `focus.Pressed()`
-after `Sync` to paint the held state. Projects shows the button label in
-uppercase while held. Redraw on press, motion and release, even if focus
+after `Sync` to paint the held state. Projects underlines the button while
+held, including in monochrome. Redraw on press, motion and release, even if focus
 stays put. Plain Enter and Space confirm without capture. For actions that
 should fire immediately on press, check `r.Activated` instead.
 
 For a dialog, call `Sync` with the last argument set to `true` and mark its children `Modal: true`. If a resize hides all buttons, call `Sync(s, nil, true)` to block input behind the dialog. The focused ID returns when the buttons reappear. The next nonmodal sync restores the previous control if still available. See the full SDK’s `docs/GO-COMPONENTS.md` for capture, paste handling and headless tests.
+
+### Add a setting and validate before saving
+
+Use the same states with `s.Checkbox(area, "自動更新", checked, state, theme)`.
+Register its first row with `Capture: true` and toggle `checked` only when
+`focus.Confirmed()` returns that control's ID. To disable either control,
+set both `FocusRegion.Disabled` and the visual state `tidal.ButtonDisabled`.
+`s.Button` remains available for a simple focused flag.
+
+For a Save button or shortcut, check the field at activation time.
+
+```go
+name, ok, err := field.Submission()
+if err != nil { return err }
+if !ok { return fmt.Errorf("finish or correct the edit") }
+if name == "" { return fmt.Errorf("enter a name") }
+```
+
+An empty field can submit. The last line is an application rule.
+`Submission` leaves pending pastes and rejected edits alone and returns
+`ok=false` for either. If a resize or focus change drops the paste target,
+call `field.CancelPaste()` and check its error. A cancelled paste preserves
+the previous text but blocks submission until a successful edit, a successful
+`Set` or Esc. For a status line, use `s.LabelStyle(area, message,
+tidal.AlignLeft, tidal.Style{FG: theme.Accent, BG: theme.BG, Attrs: tidal.Bold})`
+to keep emphasis and a glyph-aware ellipsis.
 
 ## Anchor a popup
 
@@ -410,7 +449,9 @@ Check the error and defer `draft.Close()`. In `Draw`, call
 `draft.Draw(s, area, focused, tidal.DefaultTheme())` and return its error.
 The focused editor places the terminal’s hidden cursor at the painted caret
 for input methods. Forward events to `draft.Handle(e)`, including the whole
-sequence from `PasteBegin` through `PasteEnd`.
+sequence from `PasteBegin` through `PasteEnd`. If routing drops the end
+event, call `draft.CancelPaste()` to abandon the unfinished paste without
+changing the selection, text or undo history.
 
 If your host already has a paste as bytes, deliver it once with `Paste`.
 Skip the event sequence for that payload.
@@ -1046,7 +1087,7 @@ if err := view.SetSplit(true); err != nil {
 
 Route events to the active component, including paste boundaries and bytes. Use `result, err := palette.Handle(event)` or `changed, err := view.Handle(event)`. Check the error before using either result. In `Draw`, call `palette.Draw(s, s.Area(), tidal.DefaultTheme())` or the equivalent on `view`.
 
-If a resize or dialog changes focus after a control receives `PasteBegin`, the focus router consumes the remaining bytes. Send focus loss followed by `PasteEnd` directly to the original control if you retain it. This discards the buffered prefix even when that control is offscreen.
+If a resize or dialog changes focus after a control receives `PasteBegin`, the focus router consumes the remaining bytes. For a retained `Field` or `TextArea`, call `CancelPaste()`. For a retained picker or palette, send focus loss followed by `PasteEnd` directly to the original control. This discards the buffered prefix even when that control is offscreen.
 
 - **Palette.** Dispatch only when `result.Kind == tidal.CommandChosen`. For example, index 0 above opens the review. Both `CommandChosen` and `CommandDisabled` carry the original zero-based `result.Index`. `Selected` gives a preview. A rejected paste blocks Enter until the user edits, moves or resets. Shortcuts are labels and the host binds the keys. See [the palette API](palette.go) and the full SDK’s `bindings/go/palette_test.go`.
 - **Diff.** Redraw when `view.Handle` reports a change. Use ↑/↓ to move, n/p to jump between hunks, ←/→ to pan and 0 to reset the horizontal offset. Split mode needs 72 visible columns. Check `info, err := view.Info()` after drawing for the active layout, counts and offset in cells. Check `HasSelection` and `HasHunk` before using the zero-based unified row and hunk indices. See [the diff API](diff.go) and the full SDK’s `bindings/go/diff_test.go`.

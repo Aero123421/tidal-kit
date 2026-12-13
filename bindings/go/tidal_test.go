@@ -275,3 +275,24 @@ func TestInvalidAppInput(t *testing.T) {
 		}
 	}
 }
+
+func TestFittedWidth(t *testing.T) {
+	s := surface(t)
+	for _, text := range []string{"A海", "e\u0301👩‍💻!", "a\xff", ""} {
+		for limit := 0; limit <= 5; limit++ {
+			got, err := FittedWidth(text, limit)
+			check(t, err)
+			want, err := s.TextN(0, 0, limit, text, Style{})
+			check(t, err)
+			if got != want || (text == "A海" && limit == 2 && got != 1) {
+				t.Fatalf("FittedWidth(%q, %d) = %d, TextN painted %d", text, limit, got, want)
+			}
+		}
+	}
+	if _, err := FittedWidth("", -1); err != ErrRange {
+		t.Fatal(err)
+	}
+	if _, err := FittedWidth(strings.Repeat("x", MaxText+1), 1); err != ErrRange {
+		t.Fatal(err)
+	}
+}

@@ -13,6 +13,20 @@ static go_popup_result go_place_popup(tidal_rect bounds, tidal_rect anchor, tida
     return out;
 }
 
+// Keep transient rectangles and themes on the C stack for form controls.
+static uint32_t go_label_style(void *ctx, tidal_rect area, const char *text, uint32_t len,
+        uint32_t align, uint32_t fg, uint32_t bg, uint32_t attrs) {
+    return tidal_label_style(ctx, &area, text, len, align, fg, bg, attrs);
+}
+static uint32_t go_button_ex(void *ctx, tidal_rect area, const char *text, uint32_t len,
+        uint32_t state, tidal_theme theme) {
+    return tidal_button_ex(ctx, &area, text, len, state, &theme);
+}
+static uint32_t go_checkbox(void *ctx, tidal_rect area, const char *text, uint32_t len,
+        uint32_t checked, uint32_t state, tidal_theme theme) {
+    return tidal_checkbox(ctx, &area, text, len, checked, state, &theme);
+}
+
 // Borrow a C stack rectangle to keep scrolled redraws allocation free.
 static uint32_t go_wrapped_text(void *ctx, tidal_rect area, const char *text, uint32_t len,
         uint32_t first, uint32_t wrap, uint32_t fg, uint32_t bg, uint32_t attrs) {
@@ -257,10 +271,10 @@ func flag(value bool) C.uint32_t {
 
 type nativeText struct {
 	ctx    *C.tidal_ctx
-	area   *C.tidal_rect
+	area   C.tidal_rect
 	data   *C.char
 	length C.uint32_t
-	theme  *C.tidal_theme
+	theme  C.tidal_theme
 }
 
 // withText keeps the surface locked for the duration of a synchronous call.
@@ -274,9 +288,8 @@ func (s *Surface) withText(area Rect, text string, theme Theme, paint func(nativ
 		return 0, err
 	}
 	defer st.mu.Unlock()
-	r, t := area.native(), theme.native()
 	n := paint(nativeText{
-		ctx: st.ptr, area: &r, theme: &t,
+		ctx: st.ptr, area: area.native(), theme: theme.native(),
 		data: (*C.char)(unsafe.Pointer(unsafe.StringData(text))), length: C.uint32_t(len(text)),
 	})
 	if n == math.MaxUint32 {
@@ -297,18 +310,62 @@ func widgetResult(n int, err error) error {
 
 // Label draws one aligned line within area.
 func (s *Surface) Label(area Rect, text string, align Alignment, theme Theme) error {
-	if align > AlignRight {
+	if !theme.valid() {
 		return ErrRange
 	}
-	return widgetResult(s.withText(area, text, theme, func(v nativeText) C.uint32_t {
-		return C.tidal_label(v.ctx, v.area, v.data, v.length, C.uint32_t(align), v.theme)
+	return s.LabelStyle(area, text, align, Style{FG: theme.FG, BG: theme.BG})
+}
+
+// LabelStyle aligns one line on the first row and clips it with a glyph-aware
+// ellipsis. The style applies to the text and ellipsis. Other cells are unchanged.
+func (s *Surface) LabelStyle(area Rect, text string, align Alignment, style Style) error {
+	if align > AlignRight || !style.valid() {
+		return ErrRange
+	}
+	return widgetResult(s.withText(area, text, Theme{}, func(v nativeText) C.uint32_t {
+		return C.go_label_style(unsafe.Pointer(v.ctx), v.area, v.data, v.length, C.uint32_t(align),
+			C.uint32_t(style.FG), C.uint32_t(style.BG), C.uint32_t(style.Attrs))
 	}))
 }
 
-// Button draws a button. The caller owns its focus and input handling.
+// ButtonState controls button and checkbox appearance. ButtonDisabled only
+// affects drawing. Set FocusRegion.Disabled to block input as well.
+type ButtonState uint32
+
+const (
+	ButtonNormal   ButtonState = C.TIDAL_BUTTON_NORMAL
+	ButtonFocused  ButtonState = C.TIDAL_BUTTON_FOCUSED
+	ButtonPressed  ButtonState = C.TIDAL_BUTTON_PRESSED
+	ButtonDisabled ButtonState = C.TIDAL_BUTTON_DISABLED
+)
+
+// Button draws a normal or focused button.
 func (s *Surface) Button(area Rect, text string, focused bool, theme Theme) error {
+	state := ButtonNormal
+	if focused {
+		state = ButtonFocused
+	}
+	return s.ButtonState(area, text, state, theme)
+}
+
+// ButtonState centers text in area. Pressed buttons are underlined even in mono.
+func (s *Surface) ButtonState(area Rect, text string, state ButtonState, theme Theme) error {
+	if state > ButtonDisabled {
+		return ErrRange
+	}
 	return widgetResult(s.withText(area, text, theme, func(v nativeText) C.uint32_t {
-		return C.tidal_button(v.ctx, v.area, v.data, v.length, flag(focused), v.theme)
+		return C.go_button_ex(unsafe.Pointer(v.ctx), v.area, v.data, v.length, C.uint32_t(state), v.theme)
+	}))
+}
+
+// Checkbox paints a check mark and label on the first row. Store checked
+// in the app and toggle it when FocusRouter.Confirmed returns this control's ID.
+func (s *Surface) Checkbox(area Rect, text string, checked bool, state ButtonState, theme Theme) error {
+	if state > ButtonDisabled {
+		return ErrRange
+	}
+	return widgetResult(s.withText(area, text, theme, func(v nativeText) C.uint32_t {
+		return C.go_checkbox(unsafe.Pointer(v.ctx), v.area, v.data, v.length, flag(checked), C.uint32_t(state), v.theme)
 	}))
 }
 
@@ -316,7 +373,7 @@ func (s *Surface) Button(area Rect, text string, focused bool, theme Theme) erro
 func (s *Surface) TitledPanel(area Rect, title string, theme Theme) (Rect, error) {
 	var inside C.tidal_rect
 	err := widgetResult(s.withText(area, title, theme, func(v nativeText) C.uint32_t {
-		return C.tidal_panel_title(v.ctx, v.area, v.data, v.length, v.theme, &inside)
+		return C.tidal_panel_title(v.ctx, &v.area, v.data, v.length, &v.theme, &inside)
 	}))
 	return rectFrom(inside), err
 }
@@ -324,7 +381,7 @@ func (s *Surface) TitledPanel(area Rect, title string, theme Theme) (Rect, error
 // Paragraph wraps plain text and returns the number of rows painted.
 func (s *Surface) Paragraph(area Rect, text string, theme Theme) (int, error) {
 	return s.withText(area, text, theme, func(v nativeText) C.uint32_t {
-		return C.tidal_paragraph(v.ctx, v.area, v.data, v.length, v.theme)
+		return C.tidal_paragraph(v.ctx, &v.area, v.data, v.length, &v.theme)
 	})
 }
 
@@ -380,7 +437,7 @@ func (s *Surface) Markdown(area Rect, text string, firstRow int, theme Theme) (i
 		return 0, ErrRange
 	}
 	return s.withText(area, text, theme, func(v nativeText) C.uint32_t {
-		return C.tidal_markdown(v.ctx, v.area, v.data, v.length, C.uint32_t(firstRow), v.theme)
+		return C.tidal_markdown(v.ctx, &v.area, v.data, v.length, C.uint32_t(firstRow), &v.theme)
 	})
 }
 

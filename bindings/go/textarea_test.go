@@ -331,6 +331,7 @@ func TestTextAreaSharedLifetime(t *testing.T) {
 				_ = copy.SelectBytes(0, 2)
 				_ = copy.MoveTo(0, 1, true)
 				_, _ = copy.SelectedText()
+				_ = copy.CancelPaste()
 				_, err := copy.Text()
 				if err != nil && err != ErrTextAreaClosed {
 					t.Error(err)
@@ -370,6 +371,9 @@ func TestTextAreaSharedLifetime(t *testing.T) {
 			t.Fatal(err)
 		}
 		if _, err := closed.SelectedText(); err != ErrTextAreaClosed {
+			t.Fatal(err)
+		}
+		if err := closed.CancelPaste(); err != ErrTextAreaClosed {
 			t.Fatal(err)
 		}
 		if _, err := closed.Paste(nil, false); err != ErrTextAreaClosed {
@@ -528,4 +532,32 @@ func TestTextAreaFindPaste(t *testing.T) {
 		t.Fatal(kind)
 	}
 	wantText(t, a, query)
+}
+
+func TestTextAreaCancelPaste(t *testing.T) {
+	a := testEditor(t, "海", 32)
+	check(t, a.Insert("a"))
+	check(t, a.SelectBytes(3, 0))
+	before, err := a.State()
+	check(t, err)
+	rev, err := a.Revision()
+	check(t, err)
+	edit(t, a, Event{Kind: PasteBegin})
+	edit(t, a, Event{Kind: PasteByte, Byte: 'B'})
+	check(t, a.CancelPaste())
+	check(t, a.CancelPaste())
+	if state, err := a.State(); err != nil || state != before {
+		t.Fatal(state, err)
+	}
+	if text, current, err := a.TextWithRevision(); err != nil || current != rev || text != "海a" {
+		t.Fatal(text, current, err)
+	}
+	edit(t, a, Event{Kind: Key, Mods: Ctrl, Rune: 'z'})
+	wantText(t, a, "海")
+	edit(t, a, Event{Kind: PasteBegin})
+	edit(t, a, Event{Kind: PasteByte, Byte: 'x'})
+	if kind := edit(t, a, Event{Kind: PasteEnd}); kind != EditEdited {
+		t.Fatal(kind)
+	}
+	wantText(t, a, "海x")
 }

@@ -340,6 +340,18 @@ func (a *TextArea) Paste(data []byte, truncated bool) (EditKind, error) {
 	return editKind(C.tidal_textarea_paste(st.ptr, ptr, C.uint32_t(len(data)), flag(truncated)))
 }
 
+// CancelPaste discards an unfinished paste without changing text, selection,
+// revision or undo history. Call it if focus routing drops PasteEnd.
+func (a *TextArea) CancelPaste() error {
+	st, err := a.acquire()
+	if err != nil {
+		return err
+	}
+	defer st.mu.Unlock()
+	C.tidal_textarea_cancel_paste(st.ptr)
+	return nil
+}
+
 // Handle routes one event. Send paste events in order to the focused editor,
 // or use Paste if the host already has the full payload. EditRejected signals
 // rejected input. A malformed Event returns ErrRange.

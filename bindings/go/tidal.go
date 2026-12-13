@@ -198,6 +198,18 @@ func Width(text string) (int, error) {
 	return int(n), nil
 }
 
+// FittedWidth measures the longest prefix fitting in maxColumns cells
+// using TextN's Unicode rules. It never splits a glyph or adds an ellipsis.
+// For example, FittedWidth("A海", 2) returns 1.
+func FittedWidth(text string, maxColumns int) (int, error) {
+	if !valid(maxColumns) || len(text) > MaxText {
+		return 0, ErrRange
+	}
+	n := C.tidal_fitted_width((*C.char)(unsafe.Pointer(unsafe.StringData(text))),
+		C.uint32_t(len(text)), C.uint32_t(maxColumns))
+	return int(n), nil
+}
+
 // Text draws a single line and returns the number of cells actually written.
 func (s *Surface) Text(x, y int, text string, style Style) (int, error) {
 	return s.TextN(x, y, MaxAxis, text, style)

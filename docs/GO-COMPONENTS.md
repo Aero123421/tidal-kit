@@ -90,6 +90,11 @@ func draw(s *ui.Surface, picker *ui.Picker) error {
 - `Label(area, text, align, theme)` uses `AlignLeft`, `AlignCenter` or
   `AlignRight`. `Button(area, text, focused, theme)` draws the button.
   The application decides when to activate it.
+- `LabelStyle(area, text, align, style)` accepts a `ui.Style` for an aligned
+  status or error label. It clips with an ellipsis and keeps whole glyphs.
+  `ui.FittedWidth(text, limit)` measures the prefix that fits **without**
+  an ellipsis. For example, `ui.FittedWidth("A海", 2)` returns `1, nil`.
+  Reserve space for the input before sizing its label in a narrow form.
 - `Paragraph(area, text, theme)` wraps plain text.
   `Markdown(area, text, firstRow, theme)` starts at a zero-based visual
   row. Both return the number of rows painted and an error.
@@ -180,9 +185,10 @@ Custom controls can use clamped local `r.X` and `r.Y` with `r.Inside`.
 Picker and TextArea expect the original absolute mouse coordinates.
 
 Deliver bracketed paste events in order. If focus changes during paste,
-the router drops the remaining bytes and end marker. To discard a prefix
-in a retained widget, send it `ui.Event{Kind: ui.Focus, Focused: false}`
-then `ui.Event{Kind: ui.PasteEnd}` directly. Also send a blur to a retained
+the router drops the remaining bytes and end marker. Call `CancelPaste()`
+on the original `Field` or `TextArea` and check the error. For a retained
+picker or palette, send it `ui.Event{Kind: ui.Focus, Focused: false}` then
+`ui.Event{Kind: ui.PasteEnd}` directly. Also send a blur to a retained
 editor that loses focus during a drag. The [Projects tests](../bindings/go/cmd/projects/main_test.go)
 use `TestScreen` to exercise paste rejection, modal restoration, clicks
 and resizes without opening a terminal.
@@ -202,6 +208,14 @@ is over the held button. A release outside, a new key, paste, lost focus,
 changed button bounds or an overlay covering the original press point
 cancels the click. Keep routing motion and release even outside the button.
 Use `Confirmed` or `Activated` for a given action to avoid running it twice.
+
+Draw with `s.ButtonState(area, label, state, theme)` or
+`s.Checkbox(area, label, checked, state, theme)`. Use `ui.ButtonPressed`
+when held, `ui.ButtonFocused` for keyboard focus and `ui.ButtonNormal`
+otherwise. Held controls are underlined in monochrome. For a disabled
+control, set both `ui.ButtonDisabled` and `FocusRegion.Disabled`.
+The checkbox paints one row. Register that row and toggle the app's
+boolean when its ID is confirmed. See the [form example](../bindings/go/README.md#add-a-setting-and-validate-before-saving).
 
 ## Handle picker input
 
@@ -278,8 +292,12 @@ extend the selection. Home and End move within the value.
   both the error and the returned `FieldKind`. `Set(text)` replaces the
   full value and moves the cursor to its end. Invalid UTF-8, controls,
   directional overrides and overflow reject the edit.
-- Handle `FieldRejected` explicitly. Only `FieldSubmitted` authorizes accepting
-  the value. Esc returns `FieldCancelled` and leaves the text intact.
+- For Enter, require `FieldSubmitted`. For a Save button, read
+  `value, ok, err := field.Submission()`. Check the error first. A pending
+  paste or unresolved rejection returns `ok=false`, even when `Text()`
+  still holds a previous value. An accepted empty string has `ok=true`.
+  Apply your own validation to that value. Esc returns `FieldCancelled`
+  and leaves the text intact.
 
 ## Edit multiline text
 
@@ -290,6 +308,8 @@ run `go run -tags tidal_static ./cmd/compose` or add `--snapshot` for a
 text to stdout after terminal restoration, with no added newline. Esc and
 Ctrl+C cancel silently. You can redirect stdout while editing on `/dev/tty`
 on Linux and macOS or on the attached console on Windows.
+After rejected input, Compose blocks Ctrl+S until a successful edit
+or F2 to keep the previous draft. F2 stays in the editor.
 
 Create `editor, err := ui.NewTextArea(text, maxBytes)` with a limit of
 1–1,048,576 bytes. After checking the error, defer `editor.Close()`. Copies

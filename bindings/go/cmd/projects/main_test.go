@@ -116,29 +116,35 @@ func TestReviewButtonGestures(t *testing.T) {
 		return area
 	}
 
+	expectHeld := func(id ui.FocusID, text string, held bool) {
+		t.Helper()
+		expectFrame(t, app, screen, id, text)
+		r := button(id)
+		c, ok, err := screen.CellAt(r.X+r.Width/2, r.Y)
+		if err != nil || !ok || (c.Style.Attrs&ui.Underline != 0) != held {
+			t.Fatalf("button %d held=%v, cell=%+v ok=%v err=%v", id, held, c, ok, err)
+		}
+	}
 	review := button(reviewID)
 	sendPointer(t, screen, ui.Press, review.X, review.Y)
-	expectFrame(t, app, screen, reviewID, "REVIEW")
+	expectHeld(reviewID, "Review", true)
 	sendPointer(t, screen, ui.Move, 0, 0)
-	expectFrame(t, app, screen, reviewID, "Review")
-	if text, err := screen.Snapshot(); err != nil || strings.Contains(text, "REVIEW") {
-		t.Fatal("stale held cue", text, err)
-	}
+	expectHeld(reviewID, "Review", false)
 	sendPointer(t, screen, ui.Move, review.X, review.Y)
-	expectFrame(t, app, screen, reviewID, "REVIEW")
+	expectHeld(reviewID, "Review", true)
 	sendPointer(t, screen, ui.Release, review.X, review.Y)
 	expectFrame(t, app, screen, printID, "Review project")
 
 	printButton, cancel := button(printID), button(cancelID)
 	sendPointer(t, screen, ui.Press, printButton.X, printButton.Y)
-	expectFrame(t, app, screen, printID, "PRINT")
+	expectHeld(printID, "Print", true)
 	sendPointer(t, screen, ui.Release, cancel.X, cancel.Y)
 	expectFrame(t, app, screen, printID, "Review project")
 	sendPointer(t, screen, ui.Press, printButton.X, printButton.Y)
 	if err := screen.Resize(60, 16); err != nil {
 		t.Fatal(err)
 	}
-	expectFrame(t, app, screen, printID, "Print")
+	expectHeld(printID, "Print", false)
 	moved := button(printID)
 	sendPointer(t, screen, ui.Release, moved.X, moved.Y)
 	expectFrame(t, app, screen, printID, "Review project")

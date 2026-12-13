@@ -244,6 +244,8 @@ func TestFieldAliasesAndClose(t *testing.T) {
 			ready.Done()
 			for j := 0; j < 100; j++ {
 				_, _ = alias.Text()
+				_, _, _ = alias.Submission()
+				_ = alias.CancelPaste()
 				_ = alias.SelectBytes(0, 1)
 				_, _ = alias.SelectedText()
 				_, _ = alias.State()
@@ -255,6 +257,12 @@ func TestFieldAliasesAndClose(t *testing.T) {
 	ready.Wait()
 	check(t, f.Close())
 	wg.Wait()
+	if _, ok, err := alias.Submission(); ok || err != ErrFieldClosed {
+		t.Fatal(ok, err)
+	}
+	if err := alias.CancelPaste(); err != ErrFieldClosed {
+		t.Fatal(err)
+	}
 	if _, err := alias.Text(); err != ErrFieldClosed {
 		t.Fatal(err)
 	}
@@ -295,4 +303,47 @@ func BenchmarkFieldDraw(b *testing.B) {
 			b.Fatal(err)
 		}
 	}
+}
+
+func TestFieldSubmission(t *testing.T) {
+	f := testField(t, "", 8)
+	want := func(text string, ready bool) {
+		t.Helper()
+		got, ok, err := f.Submission()
+		if err != nil || ok != ready || got != text {
+			t.Fatalf("submission = %q %v %v, want %q %v", got, ok, err, text, ready)
+		}
+	}
+	check(t, f.CancelPaste())
+	want("", true)
+	check(t, f.Set("本番"))
+	check(t, f.SelectBytes(6, 3))
+	fieldEvent(t, f, Event{Kind: PasteBegin}, FieldIgnored)
+	fieldEvent(t, f, Event{Kind: PasteByte, Byte: 'A'}, FieldIgnored)
+	want("", false)
+	if state, err := f.State(); err != nil || state != (FieldState{3, 3, 6, false}) {
+		t.Fatal(state, err)
+	}
+	fieldEvent(t, f, Event{Kind: PasteEnd}, FieldEdited)
+	want("本A", true)
+
+	// A Save action cannot submit the old text after a lost paste target.
+	check(t, f.SelectBytes(0, 3))
+	fieldEvent(t, f, Event{Kind: PasteBegin}, FieldIgnored)
+	fieldEvent(t, f, Event{Kind: PasteByte, Byte: 'B'}, FieldIgnored)
+	check(t, f.CancelPaste())
+	check(t, f.CancelPaste())
+	want("", false)
+	if state, err := f.State(); err != nil || state != (FieldState{3, 0, 3, true}) {
+		t.Fatal(state, err)
+	}
+	fieldEvent(t, f, Event{Kind: Key, Code: Enter}, FieldRejected)
+	fieldEvent(t, f, Event{Kind: Key, Code: Escape}, FieldCancelled)
+	want("本A", true)
+	if err := f.Set("too long!"); err != ErrRange {
+		t.Fatal(err)
+	}
+	want("", false)
+	check(t, f.Set("12345678"))
+	want("12345678", true)
 }

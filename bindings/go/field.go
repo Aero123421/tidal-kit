@@ -141,7 +141,42 @@ func (f *Field) SelectBytes(anchor, cursor int) error {
 	return nil
 }
 
-// Text returns a Go-owned copy of the current value.
+// Submission returns a Go-owned copy of the value Enter could submit.
+// A pending paste or unresolved rejection returns ("", false, nil).
+// An accepted empty value returns ("", true, nil). This check does not
+// interrupt a paste or change the selection. Apply app validation separately.
+func (f *Field) Submission() (text string, ok bool, err error) {
+	st, err := f.acquire()
+	if err != nil {
+		return "", false, err
+	}
+	defer st.mu.Unlock()
+	switch C.tidal_field_can_submit(st.ptr) {
+	case 0:
+		return "", false, nil
+	case 1:
+		text, err = st.copyText(false)
+		return text, err == nil, err
+	default:
+		return "", false, ErrABI
+	}
+}
+
+// CancelPaste rejects an unfinished paste, preserving the text and selection.
+// Call it if a focus change prevents the field from receiving PasteEnd.
+// Without an active paste the field is unchanged.
+func (f *Field) CancelPaste() error {
+	st, err := f.acquire()
+	if err != nil {
+		return err
+	}
+	defer st.mu.Unlock()
+	C.tidal_field_cancel_paste(st.ptr)
+	return nil
+}
+
+// Text returns a Go-owned copy of the current value, even after rejection.
+// Use Submission to check whether a Save action can accept it.
 func (f *Field) Text() (string, error) { return f.readText(false) }
 
 // SelectedText copies the selected text in document order, or returns
@@ -154,6 +189,11 @@ func (f *Field) readText(selected bool) (string, error) {
 		return "", err
 	}
 	defer st.mu.Unlock()
+	return st.copyText(selected)
+}
+
+// The caller holds st.mu across both the submission check and the copy.
+func (st *fieldHandle) copyText(selected bool) (string, error) {
 	if st.buf == nil {
 		st.buf = make([]byte, st.limit)
 	}
@@ -219,7 +259,8 @@ func fieldKind(n C.uint32_t) (FieldKind, error) {
 
 // Handle accepts one normalized event with absolute mouse coordinates.
 // Deliver the entire bracketed paste in order, including its end. Only
-// FieldSubmitted authorizes accepting the value. Esc returns FieldCancelled
+// FieldSubmitted authorizes accepting the value from a key event.
+// For an external action, use Submission. Esc returns FieldCancelled
 // and clears rejection without clearing text. Other shortcuts stay with the app.
 func (f *Field) Handle(e Event) (FieldKind, error) {
 	event, err := encodeEvent(e)
