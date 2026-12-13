@@ -20,6 +20,63 @@ static uint32_t event(tidal_textarea *editor, uint32_t kind, uint32_t code,
     return tidal_textarea_event(editor, words);
 }
 
+static void checkpoints(void) {
+    const uint8_t draft[] = "\u212a\u0301\r\nk", key[] = "k", lf[] = "\n", invalid[] = {0xff};
+    uint8_t long_query[513];
+    memset(long_query, 'x', sizeof long_query);
+    uint32_t state[5], before[5];
+    tidal_textarea *e = tidal_textarea_create(draft, sizeof draft - 1, 64);
+    CHECK(e && !tidal_textarea_modified(e));
+    const uint64_t initial = tidal_textarea_revision(e);
+    CHECK(initial && !tidal_textarea_revision(NULL) && tidal_textarea_modified(NULL) == UINT32_MAX);
+    CHECK(!tidal_textarea_mark_saved(NULL, initial) && tidal_textarea_find(NULL, key, 1, 0) == UINT32_MAX);
+    CHECK(!tidal_textarea_mark_saved(e, 0) && !tidal_textarea_mark_saved(e, UINT64_MAX));
+
+    /* Start at EOF. A folded k matches the three-byte Kelvin sign and
+       selects its combining accent too. Reverse wrap lands on the last k. */
+    const uint32_t fold = TIDAL_SEARCH_IGNORE_CASE, back = TIDAL_SEARCH_BACKWARD;
+    CHECK(!tidal_textarea_find(e, key, 1, fold | TIDAL_SEARCH_NO_WRAP));
+    CHECK(tidal_textarea_find(e, key, 1, fold) == 1);
+    CHECK(tidal_textarea_state(e, state) && state[0] == 0 && state[1] == 1 && state[3] == 0 && state[4] == 5);
+    CHECK(!tidal_textarea_find(e, key, 1, back | fold | TIDAL_SEARCH_NO_WRAP));
+    CHECK(tidal_textarea_find(e, key, 1, back | fold) == 1);
+    CHECK(tidal_textarea_state(e, state) && state[0] == 1 && state[1] == 0 && state[3] == 7 && state[4] == 8);
+    CHECK(event(e, TIDAL_PASTE_BEGIN, 0, 0, 0, 0, 0) == TIDAL_EDIT_IGNORED);
+    CHECK(tidal_textarea_find(e, lf, 1, back) == 1);
+    CHECK(event(e, TIDAL_PASTE_END, 0, 0, 0, 0, 0) == TIDAL_EDIT_REJECTED);
+    CHECK(tidal_textarea_state(e, before) && before[0] == 0 && before[1] == 1 && before[3] == 5 && before[4] == 7);
+
+    /* Misses and invalid searches preserve both selection and pending paste. */
+    CHECK(event(e, TIDAL_PASTE_BEGIN, 0, 0, 0, 0, 0) == TIDAL_EDIT_IGNORED);
+    CHECK(event(e, TIDAL_PASTE_BYTE, 0, '!', 0, 0, 0) == TIDAL_EDIT_IGNORED);
+    CHECK(!tidal_textarea_find(e, NULL, 0, 0) && !tidal_textarea_find(e, long_query, 512, 0));
+    CHECK(tidal_textarea_find(e, NULL, 1, 0) == UINT32_MAX);
+    CHECK(tidal_textarea_find(e, long_query, 513, 0) == UINT32_MAX);
+    CHECK(tidal_textarea_find(e, invalid, 1, 0) == UINT32_MAX);
+    CHECK(tidal_textarea_find(e, key, 1, 8) == UINT32_MAX);
+    CHECK(tidal_textarea_state(e, state) && !memcmp(before, state, sizeof state));
+    CHECK(tidal_textarea_revision(e) == initial && !tidal_textarea_modified(e));
+    CHECK(event(e, TIDAL_PASTE_END, 0, 0, 0, 0, 0) == TIDAL_EDIT_EDITED);
+
+    /* A save completes after another edit. Only undo returns to clean. */
+    const uint64_t saving = tidal_textarea_revision(e);
+    CHECK(saving && saving != initial && tidal_textarea_modified(e) == 1);
+    CHECK(tidal_textarea_insert(e, key, 1));
+    const uint64_t latest = tidal_textarea_revision(e);
+    CHECK(latest && latest != saving && latest != initial && tidal_textarea_mark_saved(e, saving) == 1);
+    CHECK(tidal_textarea_revision(e) == latest && tidal_textarea_modified(e) == 1);
+    CHECK(event(e, TIDAL_KEY, TIDAL_KEY_CHAR, 'z', TIDAL_CTRL, 0, 0) == TIDAL_EDIT_EDITED);
+    CHECK(tidal_textarea_revision(e) == saving && !tidal_textarea_modified(e));
+    CHECK(event(e, TIDAL_KEY, TIDAL_KEY_CHAR, 'z', TIDAL_CTRL | TIDAL_SHIFT, 0, 0) == TIDAL_EDIT_EDITED);
+    CHECK(!tidal_textarea_set(e, invalid, 1));
+    CHECK(tidal_textarea_revision(e) == latest && tidal_textarea_modified(e) == 1);
+    CHECK(tidal_textarea_mark_saved(e, latest) == 1 && !tidal_textarea_modified(e));
+    CHECK(tidal_textarea_set(e, draft, sizeof draft - 1));
+    CHECK(!tidal_textarea_mark_saved(e, initial) && !tidal_textarea_mark_saved(e, latest));
+    CHECK(tidal_textarea_revision(e) && !tidal_textarea_modified(e));
+    tidal_textarea_destroy(e);
+}
+
 static void record(const uint8_t *bytes, uint32_t n) {
     CHECK(bytes && fwrite(bytes, 1, n, stdout) == n && putchar(0) != EOF);
 }
@@ -49,6 +106,7 @@ int main(void) {
 #ifdef _WIN32
     CHECK(_setmode(_fileno(stdout), _O_BINARY) >= 0);
 #endif
+    checkpoints();
     const uint8_t initial[] = "a海\r\n東京\u3000大阪";
     const uint8_t bad[] = "bad", paste[] = "🚢\re\u0301\t42\r\nFin";
     const uint8_t next[] = "abc\nabcdefghij", insert[] = "Y";
