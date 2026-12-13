@@ -24,7 +24,7 @@ python3 bindings/python/sample_color.py examples/review/desktop.png --at 610 410
 ビューポートが持つのは寸法、原画上の中心、倍率です。原画と描画先は別に持ち、描画先を再利用します。表示もクリック判定も注釈の位置も、同じビューポートから求めます。
 
 1. **表示領域を測る。** [画像の計測結果](PANES.ja.md) から上限調整済みのラスター寸法を取り、描画先とビューポートをこの大きさにします。描画先をクリアし、原画を描いて `stretch` で端末に渡します。縦横比を合わせる処理が 1 回で済みます。
-2. **座標を換算する。** 小数部を含むセル座標から画像領域の左上を引き、軸ごとにラスター寸法とセル数の比を掛けます。横軸なら `u = (mouseX - left) * rasterWidth / columns` です。最後に画面に出したときの寸法を使います。ビューポート自体がラスター内でずれていれば、その分も引きます。
+2. **座標を換算する。** 最後に描いた領域とラスターの寸法を `ui.image.PaneMap.init(area, raster_size)` で記録します。`map.pointer(mouse, .inside)` は通知されたピクセルまたはセルの中心を、ラスター内の座標に変換します。ドラッグ中は `.clamp` で端に収めるか、`.free` で領域外まで追跡できます。ビューポート自体がラスター内でずれていれば、その分を引きます。
 3. **原画を調べる。** `pixelAt(u, v)` は余白や領域外では該当なしを返します。重なったメニューやクリップで隠れている部分は先に除外してください。縮小表示では周囲の色が混じるため、色は元画像のピクセルから取ります。
 4. **印を追従させる。** 原画の `(x, y)` の中心を `project(x + 0.5, y + 0.5)` で表示位置に戻せます。ドラッグの移動量は描画先のピクセル単位です。倍率は 1〜8,192 で、画像の端に達するまで指定した点を固定して拡大します。リサイズ時は倍率を保ち、中心を表示可能な範囲に収めます。
 
@@ -48,7 +48,12 @@ test "the right pixel stays selectable under zoom" {
     try testing.expect(view.pixelAt(.{ .x = 4.5, .y = 0.5 }) == null);
     try testing.expectEqual(@as(u32, 0x101419), dest.image().pixel(4, 0));
 
-    const mouse = ui.image.Viewport.Position{ .x = 5.5, .y = 3.5 };
+    const pane = try ui.image.PaneMap.init(.{
+        .x = 4, .y = 2, .w = 8, .h = 8,
+    }, view.target);
+    const mouse = pane.pointer(.{
+        .x = 9, .y = 5, .kind = .press, .button = .left,
+    }, .inside).?;
     view.zoomAt(2, mouse);
     const hit = view.pixelAt(mouse).?;
     try testing.expect(hit.x == 1 and hit.y == 0);

@@ -24,7 +24,7 @@ The picker works over ordinary cells and honors `NO_COLOR`. Its `+` marker and h
 A viewport holds only dimensions, the center in source coordinates and zoom. Keep the source and a reusable output surface separate. The same geometry drives drawing, hit testing and overlays.
 
 1. **Measure the visible pane.** Allocate the output using the bounded raster dimensions from [image metrics](PANES.md). Resize the viewport to this raster. Clear the output, draw the image and present the result with `stretch`. This applies the aspect fit once.
-2. **Convert the event.** Read the mouse position in fractional terminal cells. Subtract the pane origin, then multiply by the raster extent divided by the pane extent on each axis. For example, `u = (mouseX - left) * rasterWidth / columns`. Use the geometry of the last displayed frame. If the viewport starts at a nonzero raster offset, subtract that too.
+2. **Convert the event.** Save `ui.image.PaneMap.init(area, raster_size)` for the last displayed frame. `map.pointer(mouse, .inside)` converts a press to local raster pixels, using the center of the reported pixel or cell. Use `.clamp` to keep a captured drag on the edge, or `.free` for an offscreen point. If the viewport starts at a nonzero raster offset, subtract it from this result.
 3. **Check for a hit.** `pixelAt(u, v)` gives a source pixel or a miss in the margins and outside the view. A drawing clip or an overlapping control can hide part of the picture. Test those first. Read the color from the original image. A reduced picture may blend several neighbors.
 4. **Keep annotations attached.** Use `project(x + 0.5, y + 0.5)` for the center of source pixel `(x, y)`. Drag deltas are in raster pixels. Zoom ranges from 1 to 8,192. It keeps the anchor fixed until an edge prevents further scrolling. Resize preserves relative zoom and clamps the center.
 
@@ -48,7 +48,12 @@ test "the right pixel stays selectable under zoom" {
     try testing.expect(view.pixelAt(.{ .x = 4.5, .y = 0.5 }) == null);
     try testing.expectEqual(@as(u32, 0x101419), dest.image().pixel(4, 0));
 
-    const mouse = ui.image.Viewport.Position{ .x = 5.5, .y = 3.5 };
+    const pane = try ui.image.PaneMap.init(.{
+        .x = 4, .y = 2, .w = 8, .h = 8,
+    }, view.target);
+    const mouse = pane.pointer(.{
+        .x = 9, .y = 5, .kind = .press, .button = .left,
+    }, .inside).?;
     view.zoomAt(2, mouse);
     const hit = view.pixelAt(mouse).?;
     try testing.expect(hit.x == 1 and hit.y == 0);
