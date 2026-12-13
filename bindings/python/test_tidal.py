@@ -25,7 +25,8 @@ from tidal import (Action, App, Attr, Batch, Cell, Decoder, FocusEvent, ImageMet
                    PngError, PngStatus, Tidal,
                    VectorPath, PathCommand as P, Transform, FillRule,
                    TextArea, TextAreaState, Picker, MultiPicker, CommandPalette, Command, Edit,
-                   Choice, VirtualList, TestScreen, Theme, Focus, Region, Route, Split, SplitLayout)
+                   Choice, VirtualList, TestScreen, Theme, Focus, Region, Route, Split, SplitLayout,
+                   PaneMap, Slider, SliderResult)
 
 
 class TestTidal(unittest.TestCase):
@@ -1374,7 +1375,8 @@ class TestCellImages(unittest.TestCase):
             def __getattr__(self, name):
                 if name in ("tidal_draw_rgb", "tidal_measure_image", "tidal_pixels_load_png_status",
                             "tidal_pixels_color_at",
-                            "tidal_split_layout", "tidal_cell_at", "tidal_text_cursor",
+                            "tidal_split_layout", "tidal_slider_init", "tidal_pane_project",
+                            "tidal_cell_at", "tidal_text_cursor",
                             "tidal_set_text_cursor", "tidal_ansi_line", "tidal_ansi_width",
                             "tidal_field_create", "tidal_find", "tidal_filter", "tidal_grid_create",
                             "tidal_picker_create_multi", "tidal_picker_checked",
@@ -1422,6 +1424,10 @@ class TestCellImages(unittest.TestCase):
                     ui.ansi_line(0, 0, "X")
                 with self.assertRaisesRegex(RuntimeError, "Rebuild Tidal for split"):
                     Split()
+                with self.assertRaisesRegex(RuntimeError, "Rebuild Tidal for slider"):
+                    Slider(10)
+                with self.assertRaisesRegex(RuntimeError, "Rebuild Tidal for pane"):
+                    PaneMap((0, 0, 1, 1), 1, 1)
                 with self.assertRaisesRegex(RuntimeError, "Rebuild Tidal for field"):
                     Field()
                 with self.assertRaisesRegex(NotImplementedError, "Unicode filtering"):
@@ -1785,6 +1791,149 @@ class TestTrace(unittest.TestCase):
                 pool.submit(brush.cancel).result()
         with self.assertRaises(TypeError):
             copy.copy(brush)
+
+
+class TestPaneMap(unittest.TestCase):
+    def test_local_pixels_and_fractional_cells(self):
+        area = [2, 3, 4, 2]
+        pane = PaneMap(area, 40, 20)
+        area.clear()
+        self.assertEqual((pane.area, pane.width, pane.height), (GridRect(2, 3, 4, 2), 40, 20))
+        self.assertEqual(pane.project(5, 5), (2.5, 3.5))
+        self.assertEqual(pane.unproject(1, 5), (-10, 20))
+        self.assertEqual(pane.unproject(2, 3, mode="inside"), (0, 0))
+        for point in [(1.999, 3), (6, 3), (2, 5)]:
+            self.assertIsNone(pane.unproject(*point, mode="inside"))
+        mouse = MouseEvent("left", "press", 2, 3)
+        self.assertEqual(pane.pointer(mouse), (5, 5))
+        fine = replace(mouse, pixel=MousePixel(17, 50, 8, 16))
+        self.assertEqual(pane.pointer(fine), (1.875, 1.5625))
+        self.assertEqual(pane.project(*pane.pointer(fine)), fine.position)
+        outside = MouseEvent("left", "release", 7, 0)
+        self.assertIsNone(pane.pointer(outside))
+        self.assertEqual(pane.pointer(outside, mode="free"), (55, -25))
+        x, y = pane.pointer(outside, mode="clamp")
+        self.assertTrue(39 <= x < 40)
+        self.assertEqual(y, 0)
+
+    def test_bounds_and_precision(self):
+        pane = PaneMap((8191, 8191, 1, 1), 65535, 65535)
+        point = (17.25, 63228.5)
+        recovered = pane.unproject(*pane.project(*point))
+        for a, b in zip(point, recovered):
+            self.assertAlmostEqual(a, b, delta=1e-7)
+        x, y = pane.unproject(2**40, -(2**40), mode="clamp")
+        self.assertEqual((int(x), y), (65534, 0))
+        for invalid in (lambda: PaneMap((0, 0, 1, 0), 10, 10),
+                        lambda: PaneMap((8191, 0, 2, 1), 1, 1),
+                        lambda: PaneMap(pane.area, 65536, 10),
+                        lambda: PaneMap(pane.area, 10, 0),
+                        lambda: pane.project(math.inf, 0),
+                        lambda: pane.unproject(1, math.nan, mode="inside"),
+                        lambda: pane.unproject(2**40 + 1, 1),
+                        lambda: pane.pointer(MouseEvent("left", "press", 0, 0), mode="near"),
+                        lambda: pane.pointer(MouseEvent("left", "press", 0, 0,
+                                                       pixel=MousePixel(0, 0, 65536, 1)))):
+            with self.assertRaises(ValueError):
+                invalid()
+        with self.assertRaises(TypeError):
+            pane.pointer(KeyEvent("enter"))
+
+
+class TestSlider(unittest.TestCase):
+    def test_keyboard_wheel_and_vertical_track(self):
+        s = Slider(101, 50)
+        self.assertEqual((s.maximum, s.page, s.fraction), (101, 11, 50 / 101))
+        for key, expected in (("right", 51), ("down", 50), ("page_up", 61),
+                              ("page_down", 50), ("end", 101), ("home", 0)):
+            self.assertEqual(s.handle(KeyEvent(key)), SliderResult.CHANGED)
+            self.assertEqual(s.value, expected)
+        s.handle(KeyEvent("up", shift=True))
+        self.assertEqual(s.value, 11)
+        self.assertEqual(s.sync((2, 3, 1, 6), axis="rows"), SliderResult.IGNORED)
+        self.assertEqual(s.handle(MouseEvent("wheel_up", "press", 3, 3)), SliderResult.IGNORED)
+        for wheel, expected in (("wheel_up", 12), ("wheel_right", 13),
+                                ("wheel_down", 12), ("wheel_left", 11)):
+            self.assertEqual(s.handle(MouseEvent(wheel, "press", 2, 3)), SliderResult.CHANGED)
+            self.assertEqual(s.value, expected)
+        s.handle(MouseEvent("left", "press", 2, 8))
+        self.assertEqual(s.value, 0)
+        self.assertEqual(s.handle(MouseEvent("left", "release", 2, 3)), SliderResult.CHANGED)
+        self.assertEqual(s.fraction, 1.0)
+
+    def test_clip_preview_and_rollback(self):
+        s = Slider(100, 25, page=5)
+        press = MouseEvent("left", "press", 9, 2)
+        with Tidal(15, 4, mode="mono") as ui:
+            def draw():
+                return s.draw(ui, 4, 2, 100, 1, focused=False, theme=Theme.HIGH_CONTRAST_LIGHT)
+
+            self.assertEqual(draw(), SliderResult.IGNORED)
+            self.assertEqual(ui.cell_at(7, 2).text, "●")
+            for interrupt in (FocusEvent(False), KeyEvent("escape")):
+                self.assertEqual(s.handle(press), SliderResult.PREVIEW)
+                self.assertEqual((s.value, s.dragging), (50, True))
+                self.assertEqual(draw(), SliderResult.IGNORED)
+                self.assertEqual(ui.cell_at(9, 2).text, "◆")
+                self.assertTrue(s.dragging)
+                s.handle(KeyEvent("end"))
+                self.assertEqual(s.value, 50)
+                self.assertEqual(s.handle(interrupt), SliderResult.CANCELLED)
+                self.assertEqual((s.value, s.dragging), (25, False))
+            s.handle(press)
+            ui.resize(12, 4)
+            self.assertEqual(draw(), SliderResult.CANCELLED)
+            self.assertEqual(s.value, 25)
+        s.sync((4, 2, 11, 1))
+        s.handle(press)
+        self.assertEqual(s.handle(MouseEvent("left", "release", 100, 7)), SliderResult.CHANGED)
+        self.assertEqual((s.value, s.dragging), (100, False))
+        s.handle(press)
+        self.assertEqual(s.sync((4, 2, 0, 1)), SliderResult.CANCELLED)
+        self.assertEqual(s.handle(press), SliderResult.IGNORED)
+        self.assertEqual(s.value, 100)
+
+    def test_pixel_drag_and_stale_scale(self):
+        s = Slider(87, 20)
+        s.sync((4, 1, 11, 1))
+        press = MouseEvent("left", "press", 4, 1, pixel=MousePixel(35, 16, 8, 16))
+        s.handle(press)
+        self.assertEqual(s.value, 3)
+        move = replace(press, kind="move", pixel=MousePixel(36, 16, 8, 16))
+        s.handle(move)
+        self.assertEqual(s.value, 4)
+        changed = replace(move, pixel=MousePixel(40, 16, 10, 16))
+        self.assertEqual(s.handle(changed), SliderResult.CANCELLED)
+        self.assertEqual(s.value, 20)
+        s.handle(press)
+        self.assertEqual(s.cancel(), SliderResult.CANCELLED)
+        self.assertEqual(s.cancel(), SliderResult.IGNORED)
+        s.set(45)
+        thumb = MouseEvent("left", "press", 9, 1)
+        s.handle(thumb)
+        s.handle(replace(thumb, kind="release"))
+        self.assertEqual(s.value, 45)
+
+    def test_validations_lifetime_and_explicit_set(self):
+        for args in ((0,), (2**31,), (10, 11), (10, 1, 11)):
+            with self.assertRaises(ValueError):
+                Slider(*args)
+        s = Slider(100, 25)
+        s.sync((0, 0, 11, 1))
+        s.handle(MouseEvent("left", "press", 0, 0))
+        for invalid in (lambda: s.set(101), lambda: s.sync((8192, 0, 1, 1)),
+                        lambda: s.sync((0, 0, 2048, 1024)), lambda: s.sync((0, 0, 1, 1), axis="x"),
+                        lambda: s.handle(MouseEvent("left", "move", 0, 0,
+                                                    pixel=MousePixel(0, 0, 65536, 8)))):
+            with self.assertRaises(ValueError):
+                invalid()
+            self.assertEqual((s.value, s.dragging), (0, True))
+        s.set(10)
+        self.assertEqual((s.value, s.dragging), (10, False))
+        with self.assertRaises(TypeError):
+            copy.copy(s)
+        with ThreadPoolExecutor(1) as pool, self.assertRaises(RuntimeError):
+            pool.submit(s.set, 9).result()
 
 
 class TestSplit(unittest.TestCase):

@@ -22,7 +22,7 @@ from itertools import count, islice
 from pathlib import Path
 from types import SimpleNamespace, TracebackType
 from typing import (TYPE_CHECKING, Any, AsyncIterable, Callable, ClassVar, ContextManager, Generic,
-                    Iterable, Iterator, Literal, NamedTuple, Optional, Sequence, TypeVar, Union)
+                    Iterable, Iterator, Literal, NamedTuple, Optional, Sequence, TypeVar, Union, overload)
 
 __version__ = "2.0.0"
 __all__ = ["Tidal", "Cell", "Attr", "Mode", "Batch", "Decoder",
@@ -36,7 +36,7 @@ __all__ = ["Tidal", "Cell", "Attr", "Mode", "Batch", "Decoder",
            "TextArea", "TextAreaState", "Edit", "Picker", "MultiPicker", "Choice", "Command",
            "CommandPalette", "VirtualList", "Theme", "TestScreen", "Focus", "Region", "Route",
            "DataGrid", "GridState", "GridEffect", "GridRect", "GridSpan", "GridFrame",
-           "Split", "SplitLayout", "Popup", "place_popup", "ImageMetrics"]
+           "Split", "SplitLayout", "Slider", "SliderResult", "Popup", "place_popup", "ImageMetrics", "PaneMap"]
 
 _BG, _FG, _ACCENT = 0x0B0E18, 0xF2F1FC, 0x69E1E5
 _MAX = 1 << 20
@@ -2220,7 +2220,20 @@ def _event_words(event):
                        mods, _uint(event.x), _uint(event.y))
 
 
-@lru_cache(maxsize=12)
+def _pixel_event(event):
+    # Input words are little-endian. The optional pixel record is host-endian.
+    data = _EVENT.pack(4, 0, 0, 0, 0, 0) if isinstance(event, PasteEvent) else _event_words(event)
+    words = (C.c_uint32 * 6).from_buffer_copy(data)
+    pixel = None
+    if isinstance(event, MouseEvent) and event.pixel is not None:
+        p = event.pixel
+        pixel = (C.c_uint32 * 4)(p.x, p.y, p.cell_w, p.cell_h)
+        if max(pixel) > 65535:
+            raise ValueError("Mouse pixel values must fit in 16 bits")
+    return words, pixel
+
+
+@lru_cache(maxsize=16)
 def _widget_api(lib, kind):
     api = SimpleNamespace()
     prefix = "picker" if kind == "multi_picker" else kind
@@ -2239,6 +2252,19 @@ def _widget_api(lib, kind):
         fn.argtypes, fn.restype = args, result
         setattr(api, name, fn)
 
+    if kind == "pane":
+        bind("project", u, p, C.c_double, C.c_double, p)
+        bind("unproject", u, p, C.c_double, C.c_double, u, p)
+        bind("pointer", u, p, p, p, u, p)
+        return api
+    if kind == "slider":
+        bind("init", u, p, u, u, u)
+        bind("set", u, p, u)
+        bind("sync", u, p, p, u)
+        bind("cancel", u, p)
+        bind("event", u, p, p, p)
+        bind("draw", u, p, p, p, u, u, p)
+        return api
     if kind == "split":
         bind("layout", u, p, p, u, u, u, u, u, p)
         bind("event", u, p, p, u)
@@ -2351,6 +2377,15 @@ def _layout_rect(name, area):
     return (C.c_uint32 * 4)(*(_layout_int(name, n, 0, 8192) for n in area))
 
 
+_Axis = Literal["columns", "rows"]
+
+
+def _axis(axis: _Axis) -> int:
+    if type(axis) is not str or axis not in ("columns", "rows"):
+        raise ValueError("axis must be 'columns' or 'rows'")
+    return int(axis == "rows")
+
+
 class Split:
     """One resizable divider. Keep it across frames and lay it out before input.
 
@@ -2390,7 +2425,7 @@ class Split:
     def dragging(self) -> bool:
         return bool(self._state[1])
 
-    def layout(self, area: _Area, *, axis: Literal["columns", "rows"] = "columns", min_first: int = 1,
+    def layout(self, area: _Area, *, axis: _Axis = "columns", min_first: int = 1,
                min_second: int = 1, initial_percent: int = 50,
                narrow: Literal["first", "second"] = "first") -> SplitLayout:
         """Measure an absolute (x, y, width, height) and update input geometry.
@@ -2399,12 +2434,10 @@ class Split:
         fit, narrow selects which pane gets the full area.
         """
         bounds = _layout_rect("area", area)
-        if type(axis) is not str or axis not in ("columns", "rows"):
-            raise ValueError("axis must be 'columns' or 'rows'")
         if type(narrow) is not str or narrow not in ("first", "second"):
             raise ValueError("narrow must be 'first' or 'second'")
         out = (C.c_uint32 * 4 * 3)()
-        if not self._api.layout(self._state, bounds, int(axis == "rows"),
+        if not self._api.layout(self._state, bounds, _axis(axis),
                                 _layout_int("min_first", min_first, 1, 8192),
                                 _layout_int("min_second", min_second, 1, 8192),
                                 _layout_int("initial_percent", initial_percent, 1, 99),
@@ -2431,6 +2464,164 @@ class GridRect(NamedTuple):
     y: int
     width: int
     height: int
+
+
+_MapMode = Literal["free", "inside", "clamp"]
+_Point = tuple[float, float]
+
+
+def _map_coordinate(value):
+    return _number(value, -(1 << 40), 1 << 40)
+
+
+class PaneMap:
+    """Map a stretched raster to its final visible (x, y, width, height) in cells.
+
+    Use the actual raster dimensions. Pixel and cell centers start at 0.5.
+    """
+    __slots__ = ("_api", "_map")
+
+    def __init__(self, area: _Area, width: int, height: int, *, library: _Library = None) -> None:
+        x, y, w, h = _layout_rect("area", area)
+        if not w or not h or x + w > 8192 or y + h > 8192:
+            raise ValueError("Pane area must be nonempty and fit within 8192 columns and rows")
+        self._map = (C.c_uint32 * 6)(x, y, w, h, _layout_int("width", width, 1, 65535),
+                                     _layout_int("height", height, 1, 65535))
+        self._api = _widget_api(_library(library), "pane")
+
+    @property
+    def area(self) -> GridRect:
+        return GridRect(*self._map[:4])
+
+    @property
+    def width(self) -> int:
+        return self._map[4]
+
+    @property
+    def height(self) -> int:
+        return self._map[5]
+
+    def project(self, x: float, y: float) -> _Point:
+        """Map local raster pixels to fractional absolute cells without clipping."""
+        out = (C.c_double * 2)()
+        if not self._api.project(self._map, _map_coordinate(x), _map_coordinate(y), out):
+            raise ValueError("Invalid pane projection")
+        return out[0], out[1]
+
+    def _to_raster(self, fn, mode, *args):
+        modes = ("free", "inside", "clamp")
+        if type(mode) is not str or mode not in modes:
+            raise ValueError("Expected mode='free', 'inside' or 'clamp'")
+        out = (C.c_double * 2)()
+        if fn(self._map, *args, modes.index(mode), out):
+            return out[0], out[1]
+        if mode == "inside":
+            return None
+        raise ValueError("Invalid pane coordinates")
+
+    @overload
+    def unproject(self, x: float, y: float, *, mode: Literal["free", "clamp"] = "free") -> _Point: ...
+    @overload
+    def unproject(self, x: float, y: float, *, mode: _MapMode) -> Optional[_Point]: ...
+
+    def unproject(self, x: float, y: float, *, mode: _MapMode = "free") -> Optional[_Point]:
+        """Map absolute cells to local pixels. Inside misses return None. Clamp stays in bounds."""
+        return self._to_raster(self._api.unproject, mode, _map_coordinate(x), _map_coordinate(y))
+
+    @overload
+    def pointer(self, event: MouseEvent, *, mode: Literal["free", "clamp"]) -> _Point: ...
+    @overload
+    def pointer(self, event: MouseEvent, *, mode: _MapMode = "inside") -> Optional[_Point]: ...
+
+    def pointer(self, event: MouseEvent, *, mode: _MapMode = "inside") -> Optional[_Point]:
+        """Use the center of the reported pixel or cell. By default return None outside."""
+        if not isinstance(event, MouseEvent):
+            raise TypeError("Expected a MouseEvent")
+        return self._to_raster(self._api.pointer, mode, *_pixel_event(event))
+
+
+class SliderResult(Enum):
+    IGNORED = 0
+    PREVIEW = 1
+    CHANGED = 2
+    CANCELLED = 3
+
+
+class Slider:
+    """Integer steps from 0 to maximum. Keep on the creating thread.
+
+    Draw each frame or sync a custom track. Forward keyboard events only when
+    focused, plus captured moves, releases and focus loss. Escape rolls back.
+    """
+    __slots__ = ("_owner", "_lib", "_api", "_storage")
+
+    def __init__(self, maximum: int, value: int = 0, page: int = 0, *, library: _Library = None) -> None:
+        self._owner = threading.current_thread()
+        self._lib = _library(library)
+        self._api = _widget_api(self._lib, "slider")
+        self._storage = (C.c_uint32 * 12)()
+        if not self._api.init(self._storage, _uint(maximum), _uint(value), _uint(page)):
+            raise ValueError("Expected a positive maximum and value and page in 0..maximum")
+
+    def __reduce_ex__(self, protocol):
+        raise TypeError("Use a separate Slider for each control")
+
+    @property
+    def _state(self):
+        if threading.current_thread() is not self._owner:
+            raise RuntimeError("Use Slider only on its creating thread")
+        return self._storage
+
+    @property
+    def maximum(self) -> int:
+        return self._state[4]
+
+    @property
+    def value(self) -> int:
+        """Current step, including any drag preview."""
+        return self._state[5]
+
+    @property
+    def page(self) -> int:
+        return self._state[6]
+
+    @property
+    def dragging(self) -> bool:
+        return bool(self._state[8])
+
+    @property
+    def fraction(self) -> float:
+        return self.value / self.maximum
+
+    def set(self, value: int) -> None:
+        """Replace the value and abandon any active drag."""
+        if not self._api.set(self._state, _uint(value)):
+            raise ValueError("Slider value must be in 0..maximum")
+
+    def sync(self, area: _Area, *, axis: _Axis = "columns") -> SliderResult:
+        """Set the visible track for custom rendering. Changed geometry rolls back a drag."""
+        result = self._api.sync(self._state, _layout_rect("area", area), _axis(axis))
+        if result == 0xFFFFFFFF:
+            raise ValueError("Invalid slider area")
+        return SliderResult(result)
+
+    def draw(self, ui: Tidal, x: int = 0, y: int = 0, width: Optional[int] = None,
+             height: Optional[int] = None, *, axis: _Axis = "columns", focused: bool = True,
+             theme: Optional[Theme] = None) -> SliderResult:
+        """Clip, sync and draw. Value increases to the right or, for rows, upwards."""
+        rect = (C.c_uint32 * 4)(*_area(ui, x, y, width, height))
+        if self._lib._handle != ui._lib._handle:
+            raise ValueError("Slider and screen must use the same native library")
+        state, direction, focus, colors = self._state, _axis(axis), _flag(focused), _colors(theme)
+        return SliderResult(self._api.draw(state, ui._ctx, rect, direction, focus, colors))
+
+    def handle(self, event: Event) -> SliderResult:
+        """Return PREVIEW during a drag and CHANGED on commit."""
+        return SliderResult(self._api.event(self._state, *_pixel_event(event)))
+
+    def cancel(self) -> SliderResult:
+        """Roll back an active preview."""
+        return SliderResult(self._api.cancel(self._state))
 
 
 class SampleRange(NamedTuple):
@@ -2662,13 +2853,7 @@ class Brush:
 
     def handle(self, event: Event) -> BrushResult:
         """Use navigation keys or drag to select. Shift extends and Escape cancels."""
-        data = _EVENT.pack(4, 0, 0, 0, 0, 0) if isinstance(event, PasteEvent) else _event_words(event)
-        words = (C.c_uint32 * 6).from_buffer_copy(data)
-        pixel = None
-        if isinstance(event, MouseEvent) and event.pixel is not None:
-            p = event.pixel
-            pixel = (C.c_uint32 * 4)(p.x, p.y, p.cell_w, p.cell_h)
-        result = self._api.event(self._state, words, pixel)
+        result = self._api.event(self._state, *_pixel_event(event))
         if result == 0xFFFFFFFF:
             raise ValueError("Invalid brush event or mouse pixel coordinates")
         return BrushResult(result)

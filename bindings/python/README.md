@@ -276,6 +276,40 @@ with PixelSurface(1, 1) as chart:
 
 The suggested bitmap fits within 4096 pixels per axis and 1,048,576 pixels in total. The target itself can be much larger. Measuring leaves the frame unchanged and reserves no placement. Complex overlays, mono images or memory limits can still cause a cell fallback. Older libraries without this query raise `NotImplementedError`.
 
+### Map a pointer to an image
+
+For an image drawn with `fit="stretch"`, use its final visible cell rectangle and actual raster size. Rebuild the map when either changes. [The PNG color picker](sample_color.py) passes the resulting pixels to `ImageViewport.pixel_at` to account for zoom and margins.
+
+```python
+from tidal import MouseEvent, PaneMap
+
+pane = PaneMap((2, 3, 20, 5), 160, 80)
+click = MouseEvent("left", "press", 2, 3)
+assert pane.pointer(click) == (4.0, 8.0)
+assert pane.project(4, 8) == (2.5, 3.5)
+```
+
+`pointer(event)` uses the reported device pixel center when available and the cell center otherwise. Its default `mode="inside"` returns `None` outside the pane. `unproject(x, y)` takes absolute fractional cells and defaults to `mode="free"`, extending beyond the pane. Both accept `mode="clamp"` to keep a captured drag within the raster.
+
+### Preview and commit a slider
+
+```python
+from tidal import MouseEvent, Slider, SliderResult, Tidal
+
+volume = Slider(100, 25, page=5)
+with Tidal(20, 3) as ui:
+    volume.draw(ui, 4, 1, 11, 1)
+    result = volume.handle(MouseEvent("left", "press", 9, 1))
+    assert result is SliderResult.PREVIEW
+    assert volume.dragging and volume.fraction == 0.5
+    result = volume.handle(MouseEvent("left", "release", 14, 1))
+    assert result is SliderResult.CHANGED and volume.value == 100
+```
+
+Keep one slider per track. Call `draw` each frame or `sync(area)` for custom painting. Choose `axis="rows"` for a vertical track with the maximum at the top. Use `set(value)` to replace the value. Arrows and wheel move one step. Shift+arrows and Page Up/Down move by `page`, which defaults to one tenth of the maximum rounded up.
+
+Forward keys to the focused slider and capture pointer moves and releases, even outside. Redraw on every result except `IGNORED`. Save only on `CHANGED`. Esc, focus loss, changed geometry or pixel scale, and `cancel()` roll back a drag and return `CANCELLED`.
+
 ## Filter records and compose a draft
 
 Run [snippets.py](snippets.py) in a terminal. Type to filter the list, use arrows or click to select a snippet, then press **Enter** to insert it at the cursor. **Tab** switches focus. **Ctrl+S** closes the session and prints the draft. **Esc** cancels. Nothing is sent or saved. With either stream redirected, the default is a plain UTF-8 snapshot. Add `-i` to edit on the attached terminal and write only the submitted UTF-8 draft to stdout. Cancellation writes nothing.

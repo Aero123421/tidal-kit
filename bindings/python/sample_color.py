@@ -2,8 +2,10 @@
 import argparse
 from pathlib import Path
 import sys
+from typing import Optional
 
-from tidal import Action, App, Attr, ImageViewport, KeyEvent, Mode, MouseEvent, PixelSurface, ink
+from tidal import (Action, App, Attr, ImageViewport, KeyEvent, Mode, MouseEvent,
+                   PaneMap, PixelSurface, ink)
 
 PAPER = 0x101419
 MUTED = 0xABC0CC
@@ -15,7 +17,8 @@ class Picker:
         self.image, self.canvas = image, canvas
         self.x, self.y = image.width // 2, image.height // 2
         self.view = ImageViewport(image.width, image.height, 1, 1)
-        self.pane = self.painted = None
+        self.pane: Optional[PaneMap] = None
+        self.painted = None
         self.accepted = False
 
     @property
@@ -30,10 +33,8 @@ class Picker:
         if not (0 <= x < self.view.width and 0 <= y < self.view.height):
             self.view.move_to(self.x + 0.5, self.y + 0.5)
 
-    def _paint(self):
+    def _paint(self, cells: bool) -> None:
         view, canvas = self.view, self.canvas
-        assert self.pane is not None
-        cells = self.pane[2] == "cells"
         pose = view.width, view.height, view.zoom, view.center_x, view.center_y, cells
         if self.painted and pose == self.painted[0]:
             if cells:
@@ -69,17 +70,19 @@ class Picker:
             return
 
         cols, rows = ui.width, ui.height - 2
-        metrics = ui.measure_image(y=1, height=rows)
-        self.pane = cols, rows, metrics.kind
-        self.view.resize(metrics.raster_width, metrics.raster_height)
+        area = (0, 1, cols, rows)
+        metrics = ui.measure_image(*area)
+        if metrics is None:
+            return
+        self.pane = PaneMap(area, metrics.raster_width, metrics.raster_height)
+        self.view.resize(self.pane.width, self.pane.height)
         self._reveal()
-        self._paint()
-        self.canvas.draw_to(ui, y=1, height=rows, fit="stretch")
-        if metrics.kind == "cells":
-            x, y = self._cursor()
-            col = min(cols - 1, int(x * cols / self.view.width))
-            row = min(rows - 1, int(y * rows / self.view.height))
-            ui.text(col, 1 + row, "+", bg=color, fg=ink(color, 0, 0xFFFFFF, ui.mode),
+        cells = metrics.kind == "cells"
+        self._paint(cells)
+        self.canvas.draw_to(ui, *area, fit="stretch")
+        if cells:
+            x, y = self.pane.project(*self._cursor())
+            ui.text(int(x), int(y), "+", bg=color, fg=ink(color, 0, 0xFFFFFF, ui.mode),
                     attrs=Attr.BOLD | (Attr.REVERSE if ui.mode == Mode.MONO else 0))
 
         details = (f"{self.x}, {self.y}", f"{self.view.zoom:g}x",
@@ -122,15 +125,15 @@ class Picker:
             else:
                 return
         elif self.pane and isinstance(event, MouseEvent) and event.kind != "release":
-            cols, rows, _ = self.pane
-            x, y = event.position
-            u, v = x * self.view.width / cols, (y - 1) * self.view.height / rows
-            point = self.view.pixel_at(u, v)
+            pixel = self.pane.pointer(event)
+            if pixel is None:
+                return
+            point = self.view.pixel_at(*pixel)
             if point is None:
                 return
             if event.button in ("wheel_up", "wheel_down"):
                 factor = 2 if event.button == "wheel_up" else 0.5
-                self.view.zoom_at(self.view.zoom * factor, u, v)
+                self.view.zoom_at(self.view.zoom * factor, *pixel)
             elif event.button != "left":
                 return
             self.x, self.y = point
