@@ -108,7 +108,7 @@ pub fn UI(comptime Id: type) type {
         sliding: ?Id = null,
         dialog_frame: ?core.Rect = null,
         dismiss_outside: bool = false,
-        dismiss_pressed: bool = false,
+        guard_release: bool = false,
         drag_state: ?struct { thumb_offset: ?usize = null, bounds: core.Rect } = null,
         paste_owner: ?struct { id: Id, kind: Kind, lost: bool = false } = null,
 
@@ -585,6 +585,12 @@ pub fn UI(comptime Id: type) type {
             return Index.keyForIndex(@intCast(self.focus_id orelse return null));
         }
 
+        /// Owner of a live left-button drag. A custom control can compare
+        /// this ID with its preview after focus, layout or input changes.
+        pub fn captured(self: *const Self) ?Id {
+            return Index.keyForIndex(@intCast(self.captured_id orelse return null));
+        }
+
         /// An onRelease control is held and the pointer is still over it.
         pub fn pressed(self: *const Self) ?Id {
             return Index.keyForIndex(@intCast(self.press.pressed() orelse return null));
@@ -863,14 +869,11 @@ pub fn UI(comptime Id: type) type {
             }) catch return error.DuplicateId;
             if (pass.s.captured_id == index) {
                 const previous = self.controls[index];
-                if (control.release != previous.release or (control.release and
-                    (control.kind != previous.kind or control.label_hash != previous.label_hash))) pass.s.release();
-            }
-            if (self.drag_state) |grab| {
-                if (pass.s.captured_id == index) {
-                    const previous = self.controls[index];
+                if (control.kind != previous.kind or control.release != previous.release or
+                    (control.release and control.label_hash != previous.label_hash)) pass.s.release();
+                if (self.drag_state) |grab| {
                     const new_bounds = pass.s.regions[pass.s.len - 1].bounds;
-                    if (control.kind != previous.kind or control.count != previous.count or !std.meta.eql(grab.bounds, new_bounds))
+                    if (control.count != previous.count or !std.meta.eql(grab.bounds, new_bounds))
                         pass.s.release();
                 }
             }
@@ -1003,26 +1006,30 @@ pub fn UI(comptime Id: type) type {
             pending.* = .{ .storage = pending.storage };
         }
 
-        /// Dispatch against the last successful draw. Unowned keys return
-        /// .ignore unless a modal blocks them. Escape sets cancelled.
+        fn dragTail(m: input.Mouse) bool {
+            return (m.kind == .move and m.button == .left) or
+                (m.kind == .release and (m.button == .left or m.button == .none));
+        }
+
         fn outsidePress(self: *Self, m: input.Mouse) ?Result {
-            if (self.dismiss_pressed) {
-                if (m.kind == .release and (m.button == .left or m.button == .none)) {
-                    self.dismiss_pressed = false;
-                    return .{};
+            if (self.guard_release) {
+                if (dragTail(m)) {
+                    if (m.kind == .release) self.guard_release = false;
+                    if (self.captured_id == null) return .{};
                 }
-                if (m.kind == .move and m.button == .left) return .{};
-                if (m.kind == .press and m.button == .left) self.dismiss_pressed = false;
+                if (m.kind == .press and m.button == .left) self.guard_release = false;
             }
             if (!self.dismiss_outside or m.kind != .press or m.button != .left) return null;
             if (self.dialog_frame) |f| {
                 if (m.x >= f.x and m.y >= f.y and m.x - f.x < f.w and m.y - f.y < f.h) return null;
             }
             // The release may arrive after the base layer is visible again.
-            self.dismiss_pressed = true;
+            self.guard_release = true;
             return .{ .cancelled = true, .action = self.invalidate() };
         }
 
+        /// Dispatch against the last successful draw. Unowned keys return
+        /// .ignore unless a modal blocks them. Escape sets cancelled.
         pub fn handle(self: *Self, model: anytype, ev: input.Event) Result {
             const interrupted = self.reconcileSlider(model, switch (ev) {
                 .key => |k| k.code == .tab or k.mods.alt,
@@ -1051,6 +1058,11 @@ pub fn UI(comptime Id: type) type {
             // A fresh edit or navigation takes precedence over the old drag,
             // including a filter that happens to match the same number of rows.
             if (self.drag_state != null and (ev == .key or ev == .paste_begin)) s.release();
+            if (self.captured_id) |id| {
+                // A hover without the pressed button ends a lost drag.
+                if (self.controls[@intCast(id)].kind == .custom and ev == .mouse and
+                    ev.mouse.kind == .move and ev.mouse.button != .left) s.release();
+            }
             // Input interleaved by a host must never commit a paste into a
             // selection created after that paste started.
             if (self.paste_owner) |*owner| {
@@ -1113,6 +1125,15 @@ pub fn UI(comptime Id: type) type {
                 // Do not expose the measurement canvas as a real hit region.
                 if (self.controls[@intCast(msg.current)].slot.offscreen) msg.bounds = .{};
                 if (ev == .mouse) {
+                    if (self.controls[@intCast(msg.current)].kind == .custom) {
+                        const m = ev.mouse;
+                        if (m.kind == .press and m.button == .left) {
+                            self.drag_state = .{ .bounds = msg.bounds };
+                            // The tail must not hit a newly exposed control
+                            // if this capture is interrupted before release.
+                            self.guard_release = true;
+                        } else if (self.captured_id != msg.current and dragTail(m)) return .{};
+                    }
                     if (self.wheelColumn(&s, msg.*)) return .{ .action = .redraw };
                     if (self.selectText(model, &s, msg.*, &result)) return result;
                     if (self.scroll(model, &s, msg.*, &result)) return result;
@@ -2519,4 +2540,65 @@ test "fitted group lookahead is bounded and never invokes custom painters" {
     const many = [_]V.Node{V.column(.{}, &leaves).fit()} ** max_children;
     try t.expectError(error.TooManyNodes, v.tryDraw(&m, c, V.column(.{}, &many), null));
     try t.expect(m.calls == 1 and v.focused() == null);
+}
+
+test "custom capture belongs to the focused control at its original clipped bounds" {
+    const V = TestUI;
+    const t = std.testing;
+    const Probe = struct {
+        fn render(_: *@This(), _: Canvas, _: Theme, _: bool) void {}
+    };
+    var grid = try core.Grid.init(t.allocator, 24, 6);
+    defer grid.deinit();
+    var m = Probe{};
+    const area = grid.canvas();
+    const c = area.view(.{ .x = 2, .y = 1, .w = 20, .h = 4 });
+    const source = V.custom(.status, &m, Probe.render);
+    const other = V.custom(.other, &m, Probe.render).shortcut('o');
+    const root = V.row(.{ .stack_below = 20 }, &.{ source, other });
+    const press = mouseEvent(3, 1, .left);
+    var drag = mouseEvent(20, 3, .left);
+    drag.mouse.kind = .move;
+    var up = drag;
+    up.mouse.kind = .release;
+    up.mouse.button = .none;
+
+    for (0..13) |case| {
+        var v = V{};
+        v.draw(&m, c, root);
+        try t.expect(v.handle(&m, press).target == .status);
+        v.draw(&m, c, root);
+        try t.expect(v.captured() == .status);
+        try t.expect(v.handle(&m, drag).route(.status).?.clamped.?.x == 9);
+        switch (case) {
+            0 => _ = v.handle(&m, keyEvent(.tab)),
+            1 => try t.expect(v.focus(.other)),
+            2 => _ = v.handle(&m, .{ .key = .{ .code = .char, .cp = 'o', .mods = .{ .alt = true } } }),
+            3 => _ = v.handle(&m, .{ .focus = false }),
+            4 => _ = v.handle(&m, .paste_begin),
+            5 => _ = v.invalidate(),
+            6 => v.draw(&m, c.view(.{ .w = 19, .h = 4 }), root),
+            7 => v.draw(&m, area.view(.{ .x = 3, .y = 1, .w = 20, .h = 4 }), root),
+            8 => v.draw(&m, c, V.row(.{}, &.{ source.disabled(true), other })),
+            9 => v.draw(&m, c, V.row(.{}, &.{ V.button(.status, "New"), other })),
+            10 => v.draw(&m, c, other),
+            11 => v.drawModal(&m, c, root, .{ .body = V.button(.save, "OK") }),
+            12 => {
+                var hover = drag;
+                hover.mouse.button = .none;
+                try t.expect(v.handle(&m, hover).target == .other);
+            },
+            else => unreachable,
+        }
+        try t.expect(v.captured() == null);
+        v.draw(&m, c, if (case % 2 == 0) V.button(.save, "Replaced") else root);
+        try t.expect(v.handle(&m, drag).target == null);
+        try t.expect(v.handle(&m, up).target == null);
+        v.draw(&m, c, root);
+        try t.expect(v.handle(&m, up).target == null);
+        // The first fresh press and its release outside still work.
+        try t.expect(v.handle(&m, press).target == .status);
+        try t.expect(v.handle(&m, up).route(.status).?.local == null);
+        try t.expect(v.captured() == null);
+    }
 }

@@ -217,6 +217,8 @@ Include `.cancel` and `.discard` in your enum. Close on `r.cancelled` or `r.acti
 
 `V.custom` calls the painter synchronously with a clipped canvas, inherited theme and focus flag. Pass `null` as the ID for a decorative node. Interactive nodes receive pointer capture during a drag. `r.route(id)` returns a `ui.scene.Routed` with the original event, absolute bounds, optional local point and a clamped point for drags.
 
+`screen.captured()` returns the owner of a left-button drag or `null`. A custom drag survives a redraw at the same clipped bounds. Moving or resizing the control, replacing its kind, losing focus, invalidating the view, a key, a paste or a missing button report ends the drag. The view discards the remaining drag and release. For a preview, handle the routed release first, then discard any unfinished preview if the control no longer owns capture. Check again after layout and programmatic focus changes. Call `screen.invalidate()` when a different record takes over the same ID and bounds.
+
 Here is a model that embeds a virtualized table. It owns the records and delegates navigation to `ui.data.Table`. An app can handle its `.sort` and `.activate` results in the same switch.
 
 ```zig
