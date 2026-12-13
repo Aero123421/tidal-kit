@@ -28,6 +28,30 @@ int main(void) {
     ui = tidal_create(40, 8);
     CHECK(ui);
     {
+        const uint32_t stops[2] = {0, 0xffffff};
+        const char text[] = "abcd海e\r\nz";
+        const tidal_rect clip = {37, 5, 10, 2};
+        uint32_t cell[14], ramp[3] = {0, 0, 0};
+        CHECK(tidal_contrast_ratio(0, 0xffffff, 0) == 21.0);
+        CHECK(tidal_contrast_ratio(0, 0xffffff, 2) == 0.0);
+        CHECK(tidal_color_ink(0, 0, 0xffffff, 1) == 0xffffff);
+        CHECK(tidal_color_ink(0, 0, 0xffffff, 99) == TIDAL_RENDER_ERROR);
+        CHECK(tidal_color_scale(stops, 2, ramp, 3));
+        CHECK(!tidal_color_scale(stops, 257, ramp, 3));
+        CHECK(ramp[0] == 0 && ramp[1] == 0x636363 && ramp[2] == 0xffffff);
+        CHECK(tidal_wrapped_height(text, sizeof text - 1, 3, 99, TIDAL_WRAP_GLYPH) == 4);
+        CHECK(tidal_wrapped_height("海\r\n", 5, 1, 99, TIDAL_WRAP_WORD) == 1);
+        CHECK(tidal_wrapped_text(ui, &clip, text, sizeof text - 1, 1, TIDAL_WRAP_GLYPH, 1, 2, TIDAL_BOLD) == 2);
+        CHECK(tidal_wrapped_text(ui, &clip, "x", 1, 0, 99, 0, 0, 0) == TIDAL_RENDER_ERROR);
+        CHECK(tidal_cell_at(ui, 37, 5, cell) && cell[0] == 'd');
+        CHECK(tidal_cell_at(ui, 38, 5, cell) && cell[0] == 0x6d77 && cell[10] == 2);
+        CHECK(cell[11] == 1 && cell[12] == 2 && cell[13] == TIDAL_BOLD);
+        CHECK(tidal_cell_at(ui, 39, 5, cell) && cell[10] == 0);
+        CHECK(tidal_cell_at(ui, 37, 6, cell) && cell[0] == 'e');
+        CHECK(tidal_cell_at(ui, 37, 7, cell) && cell[0] == ' ');
+        tidal_clear(ui, 0);
+    }
+    {
         const char raw[] = "\033[2J\033[1;38;2;17;34;51mA\t\xe6\xb5\xb7\033[mB\nx";
         uint32_t cell[14] = {0}, cursor[2] = {0};
         CHECK(tidal_ansi_width(raw, sizeof raw - 1, 4) == 7);

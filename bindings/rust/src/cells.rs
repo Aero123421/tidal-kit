@@ -1,5 +1,92 @@
-//! Cell inspection, text input positioning and styled log lines.
-use super::{check_abi, ffi, size, Attrs, Error, Result, Style, Tidal};
+//! Cell inspection, color scales, styled text and cursor placement.
+use super::{check_abi, ffi, size, Attrs, Error, Mode, Rect, Result, Style, Tidal};
+
+/// Relative luminance contrast (1 to 21). Indexed output uses the renderer's
+/// xterm palette. In monochrome the terminal chooses the colors, so returns None.
+pub fn contrast_ratio(a: u32, b: u32, mode: Mode) -> Option<f64> {
+    // SAFETY: only scalar RGB values and a valid mode cross the ABI.
+    let ratio = unsafe { ffi::tidal_contrast_ratio(a, b, mode as u32) };
+    (ratio != 0.0).then_some(ratio)
+}
+
+/// Choose the foreground with higher rendered contrast. Ties and monochrome
+/// use dark. Check [contrast_ratio] if you need a minimum contrast.
+pub fn ink(bg: u32, dark: u32, light: u32, mode: Mode) -> u32 {
+    // SAFETY: only scalar RGB values and a valid mode cross the ABI.
+    unsafe { ffi::tidal_color_ink(bg, dark, light, mode as u32) }
+}
+
+/// Precompute 1..=65,536 colors from 1..=256 evenly spaced OKLab stops.
+/// A single sample takes the first stop. Larger scales include both ends.
+/// Store the resulting RGB table outside the draw loop.
+///
+/// ```
+/// use tidal_kit::{color_scale, ink, Attrs, Rect, Style, Tidal, Wrap};
+/// let heat = color_scale(&[0x14233a, 0xfaca62], 101)?;
+/// let mut ui = Tidal::new(16, 3)?;
+/// let bg = heat[82];
+/// let style = Style::new(ink(bg, 0, 0xffffff, ui.mode()), bg).with(Attrs::BOLD);
+/// ui.text(0, 0, "CPU 82%", style)?;
+/// let details = "Last minute\nBuild queue busy\n3 jobs waiting";
+/// ui.wrapped_text(Rect::new(0, 1, 16, 2), details, 1, Wrap::Word, Style::default())?;
+/// assert_eq!(ui.snapshot()?.lines().nth(1), Some("Build queue busy"));
+/// # Ok::<(), tidal_kit::Error>(())
+/// ```
+pub fn color_scale(stops: &[u32], size: usize) -> Result<Vec<u32>> {
+    if !(1..=256).contains(&stops.len()) || !(1..=65_536).contains(&size) {
+        return Err(Error::InvalidColorScale);
+    }
+    check_abi()?;
+    let mut out = Vec::new();
+    out.try_reserve_exact(size).map_err(|_| Error::Allocation)?;
+    out.resize(size, 0);
+    // SAFETY: both lengths fit u32. The output is disjoint from the stops
+    // and writable for exactly size entries. No references are retained.
+    let ok = unsafe {
+        ffi::tidal_color_scale(
+            stops.as_ptr(),
+            stops.len() as u32,
+            out.as_mut_ptr(),
+            size as u32,
+        )
+    };
+    if ok == 1 {
+        Ok(out)
+    } else {
+        Err(Error::InvalidColorScale)
+    }
+}
+
+/// Where [Tidal::wrapped_text] and [wrapped_height] can break long lines.
+#[repr(u32)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Wrap {
+    /// Prefer ASCII spaces and discard spaces at soft breaks.
+    #[default]
+    Word = 0,
+    /// Break between display glyphs, preserving indentation and spaces.
+    Glyph = 1,
+}
+
+/// Count wrapped rows of plain UTF-8 (up to 1 MiB) at width 0..=8192.
+/// Pass None to measure all rows, or Some(n) to stop after n rows.
+pub fn wrapped_height(text: &str, width: u32, max_rows: Option<u32>, wrap: Wrap) -> Result<u32> {
+    if width > 8192 {
+        return Err(Error::InvalidWrapWidth);
+    }
+    check_abi()?;
+    let len = size(text)?;
+    // SAFETY: the native reader borrows the checked UTF-8 slice only during this call.
+    extent(unsafe {
+        ffi::tidal_wrapped_height(
+            text.as_ptr(),
+            len,
+            width,
+            max_rows.unwrap_or(u32::MAX),
+            wrap as u32,
+        )
+    })
+}
 
 /// A copy of one grid cell, including its glyph. No heap allocation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -55,7 +142,7 @@ impl Default for AnsiOptions {
     }
 }
 
-fn width(n: u32) -> Result<u32> {
+fn extent(n: u32) -> Result<u32> {
     if n == u32::MAX {
         Err(Error::Render)
     } else {
@@ -70,10 +157,40 @@ pub fn ansi_width(line: impl AsRef<[u8]>, tab_stop: u8) -> Result<u32> {
     let bytes = line.as_ref();
     let len = size(bytes)?;
     // SAFETY: the bounded byte slice is borrowed only during the call.
-    width(unsafe { ffi::tidal_ansi_width(bytes.as_ptr(), len, tab_stop.into()) })
+    extent(unsafe { ffi::tidal_ansi_width(bytes.as_ptr(), len, tab_stop.into()) })
 }
 
 impl Tidal {
+    /// Draw plain UTF-8 (up to 1 MiB) from a zero-based wrapped row.
+    /// Wraps at the clipped width and returns visible rows including blank
+    /// lines. Clear the area first to erase old content in unused cells.
+    /// A glyph too wide for a row becomes an ellipsis.
+    pub fn wrapped_text(
+        &mut self,
+        area: Rect,
+        text: &str,
+        first_row: u32,
+        wrap: Wrap,
+        style: Style,
+    ) -> Result<u32> {
+        let len = size(text)?;
+        // SAFETY: the exclusive context, rectangle and bounded UTF-8 slice
+        // stay valid for the entire call. No references are retained.
+        extent(unsafe {
+            ffi::tidal_wrapped_text(
+                self.ctx.as_ptr(),
+                &area,
+                text.as_ptr(),
+                len,
+                first_row,
+                wrap as u32,
+                style.fg,
+                style.bg,
+                style.attrs.0,
+            )
+        })
+    }
+
     /// Draw one ANSI-styled log line from a string or bytes (up to 1 MiB).
     /// Returns columns painted. LF ends the line. A clipped half of a wide
     /// glyph becomes a styled space. The rest of the row is untouched.
@@ -107,7 +224,7 @@ impl Tidal {
         let Style { fg, bg, attrs } = options.style;
         // SAFETY: the exclusive context and bounded slice are live throughout.
         // The native reader retains no references to the input.
-        width(unsafe {
+        extent(unsafe {
             ffi::tidal_ansi_line(
                 self.ctx.as_ptr(),
                 x,

@@ -14,6 +14,7 @@ from unittest.mock import patch
 import tidal
 
 from tidal import (Action, App, Attr, Batch, Cell, Decoder, FocusEvent, ImageMetrics, KeyEvent, Mode,
+                   color_scale, contrast_ratio, ink, wrapped_height,
                    DataGrid, GridEffect, GridRect, GridSpan,
                    Field, FieldResult, FieldState, FilterIndex, find,
                    MouseEvent, MousePixel, PasteEvent, PixelSurface, PngError, PngStatus, Tidal,
@@ -185,6 +186,86 @@ def rgba_png(width, height, pixels):
     rows = b"".join(b"\0" + pixels[i:i + stride] for i in range(0, len(pixels), stride))
     return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header)
             + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
+
+
+class TestStyle(unittest.TestCase):
+    def test_palette(self):
+        black, white = 0, 0xFFFFFF
+        self.assertEqual(contrast_ratio(black, white), 21)
+        self.assertEqual(contrast_ratio(0x111111, 0x121212, "indexed"), 1)
+        self.assertIsNone(contrast_ratio(black, white, Mode.MONO))
+        self.assertEqual(ink(0x202030, black, white), white)
+        self.assertEqual(ink(0x202030, black, white, "mono"), black)
+        self.assertEqual(ink(white, 0x111111, 0x121212, Mode.INDEXED), 0x111111)
+        self.assertEqual(color_scale([black, white], 3), [black, 0x636363, white])
+        stops = [0x2A4251, 0xED1C18, 0xF0D3A8]
+        self.assertEqual(color_scale(iter(stops), 5)[::2], stops)
+        self.assertEqual(color_scale(stops, 1), stops[:1])
+        self.assertEqual(color_scale([stops[0]], 65536), stops[:1] * 65536)
+
+    def test_scrolled_details(self):
+        scale = color_scale([0x17546B, 0xFFB441], 101)
+        details = "Drive 2\nBack up data today"
+        self.assertEqual(wrapped_height(details, 12), 3)
+        self.assertEqual(wrapped_height(details, 12, max_rows=2), 2)
+        for mode in Mode:
+            def draw(ui):
+                bg = scale[85]
+                fg = ink(bg, 0, 0xFFFFFF, ui.mode)
+                ui.text(0, 0, "85%", bg=bg, fg=fg, attrs=Attr.BOLD)
+                self.assertEqual(ui.wrapped_text(0, 1, 12, 2, details, offset=1), 2)
+            with TestScreen(12, 3, draw, lambda e: None, mode=mode) as screen:
+                screen.assert_snapshot("85%         \nBack up data\ntoday       ")
+                cell = screen.cell_at(1, 0)
+                self.assertEqual((cell.bg, cell.attrs), (scale[85], Attr.BOLD))
+                if mode != Mode.MONO:
+                    self.assertGreaterEqual(contrast_ratio(cell.bg, cell.fg, mode), 4.5)
+
+    def test_wrap_clip_and_glyphs(self):
+        label = "a   b\r\n\r👩‍💻e\u0301\n海\r"
+        self.assertEqual(wrapped_height(label, 3, wrap="glyph"), 5)
+        for wrap in ("word", "glyph"):
+            self.assertEqual(wrapped_height("海\r\n", 1, wrap=wrap), 1)
+        self.assertEqual(wrapped_height("", 4), 0)
+        self.assertEqual(wrapped_height(label, 0), 0)
+        self.assertEqual(wrapped_height(label, 2, 0), 0)
+        with Tidal(4, 5) as ui:
+            ui.fill(0, 0, 4, 5, "#")
+            self.assertEqual(ui.wrapped_text(1, 0, 10, 9, label.encode(), wrap="glyph",
+                                             fg=0x102030, attrs=Attr.UNDERLINE), 5)
+            self.assertEqual(ui.snapshot(), "#a  \n# b#\n####\n#👩‍💻e\u0301\n#海#")
+            self.assertEqual(ui.cell_at(3, 3).attrs, Attr.UNDERLINE)
+            self.assertEqual(ui.cell_at(3, 3).fg, 0x102030)
+            self.assertEqual(ui.wrapped_text(0, 0, 1, 5, "海\r\n", wrap="glyph"), 1)
+            self.assertEqual(ui.cell_at(0, 0).text, "…")
+            before = ui.snapshot()
+            self.assertEqual(ui.wrapped_text(0, 0, 3, 2, label, offset=0xFFFFFFFF), 0)
+            self.assertEqual(ui.wrapped_text(4, 0, 3, 2, label), 0)
+            self.assertEqual(ui.snapshot(), before)
+        with self.assertRaises(RuntimeError):
+            ui.wrapped_text(0, 0, 1, 1, label)
+
+    def test_style_limits(self):
+        for stops, size in (([], 1), ([0] * 257, 1), ([0], 0), ([0], 65537), ([-1], 1)):
+            with self.assertRaises(ValueError):
+                color_scale(stops, size)
+        for mode in (True, "gray", -1):
+            with self.assertRaises((ValueError, TypeError)):
+                contrast_ratio(0, 1, mode)
+        with self.assertRaises(ValueError):
+            ink(0, 1, 0x1000000)
+        with self.assertRaises(ValueError):
+            wrapped_height("x", 8193)
+        with self.assertRaises(ValueError):
+            wrapped_height("x", 1, 2**32)
+        with Tidal(2, 1) as ui:
+            for data, wrap in (("海" * 350000, "word"), ("x", "character")):
+                with self.assertRaises(ValueError):
+                    wrapped_height(data, 2, wrap=wrap)
+                with self.assertRaises(ValueError):
+                    ui.wrapped_text(0, 0, 2, 1, data, wrap=wrap)
+            with self.assertRaises(ValueError):
+                ui.wrapped_text(0, 0, 2, 1, "x", offset=2**32)
 
 
 class TestCells(unittest.TestCase):

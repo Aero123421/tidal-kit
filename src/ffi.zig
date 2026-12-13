@@ -57,7 +57,7 @@ fn rgb(value: u32) u32 {
     return value & 0xffffff;
 }
 
-fn style(fg: u32, bg: u32, attrs: u32) core.Style {
+pub fn style(fg: u32, bg: u32, attrs: u32) core.Style {
     return .{ .fg = rgb(fg), .bg = rgb(bg), .attrs = @bitCast(@as(u8, @intCast(attrs & 63))) };
 }
 
@@ -613,6 +613,7 @@ fn advanceDraw() void {
 comptime {
     _ = @import("split_ffi.zig");
     _ = @import("grid_ffi.zig");
+    _ = @import("style_ffi.zig");
     _ = @import("search_ffi.zig");
     if (!builtin.target.cpu.arch.isWasm()) {
         _ = @import("native_widgets.zig");

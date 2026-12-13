@@ -54,6 +54,14 @@ fn encode(x: f64) u32 {
     return byte;
 }
 
+/// Prepare a reusable sRGB palette from OKLab stops. The two slices
+/// must be disjoint. One output entry takes the first stop. Empty stops
+/// produce black. Two or more entries include both endpoints.
+pub fn scale(stops: []const u32, out: []u32) void {
+    const steps: f32 = @floatFromInt(@max(1, out.len -| 1));
+    for (out, 0..) |*c, i| c.* = ramp(stops, @as(f32, @floatFromInt(i)) / steps);
+}
+
 /// Interpolate evenly spaced stops in OKLab and clip to sRGB. Empty scales
 /// return black. NaN and t <= 0 take the first stop, t >= 1 the last.
 /// Only the low 24 bits of each color are used.

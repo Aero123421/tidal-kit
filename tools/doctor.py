@@ -104,7 +104,8 @@ def archive(path, target) -> bytes:
     api = ((b"tidal_pixels_create", b"tidal_pixels_load_png_status")
            if path.name == archive_names(target)[1] else
            (b"tidal_app_mouse_pixels", b"tidal_cell_at", b"tidal_ansi_line", b"tidal_split_layout",
-            b"tidal_field_insert", b"tidal_filter", b"tidal_grid_paint"))
+            b"tidal_field_insert", b"tidal_filter", b"tidal_grid_paint",
+            b"tidal_color_scale", b"tidal_wrapped_text"))
     if not (data.startswith(b"!<arch>\n") and all(symbol in data for symbol in api)
             and re.search(marker, data, re.S)):
         raise ValueError(f"Expected a Tidal {target} archive at {path}. Restore the matching SDK.")

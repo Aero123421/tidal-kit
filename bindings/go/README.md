@@ -380,6 +380,36 @@ func main() {
   painting to enable clicks. The callback can read state and draw on
   the surface. Nested draws on the same grid return `ErrGridBusy`.
 
+## Color a reading and scroll its details
+
+Build a palette once with `scale, err := tidal.ColorScale([]tidal.Color{0x183454, 0xffcd68}, 101)`.
+Check the error and keep the scale on your model. For a load from 0 to 100,
+pass `scale[load]` to the drawing helper on a cleared surface.
+
+```go
+func drawLoad(s *tidal.Surface, bg tidal.Color, mode tidal.Mode, label, details string, first int) error {
+    fg, err := tidal.Ink(bg, 0, 0xffffff, mode)
+    if err != nil { return err }
+    if _, err := s.Text(0, 0, label, tidal.Style{FG: fg, BG: bg, Attrs: tidal.Bold}); err != nil {
+        return err
+    }
+    w, h := s.Size()
+    pane := tidal.Rect{Y: 1, Width: w, Height: h-1}
+    _, err = s.WrappedText(pane, details, first, tidal.WrapWord, tidal.Style{FG: 0xffffff})
+    return err
+}
+```
+
+`ColorScale` interpolates 1–256 RGB stops in OKLab. Use the display mode
+when choosing ink. `ContrastRatio(fg, bg, mode)` returns a ratio, a known
+flag and an error. In `Mono` the ratio is unknown and `Ink` returns the
+first foreground. Always include a text label.
+
+`first` counts wrapped rows from zero. Measure the full height with
+`tidal.WrappedHeight(details, w, tidal.MaxText, tidal.WrapWord)` at the
+clipped width. For code, use `WrapGlyph` for both calls to preserve indentation.
+Both accept up to 1 MiB of UTF-8. Unused cells keep their previous contents.
+
 ## Display a log line and inspect cells
 
 Use `Text` or `TextN` for ordinary text. For output from a command that

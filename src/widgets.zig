@@ -246,8 +246,7 @@ pub const WrappedText = struct {
             tail = tail[end..];
             if (at_space) {
                 tail = std.mem.trimLeft(u8, tail, " ");
-            } else if (hard and (!ellipsis or self.wrap == .glyph)) {
-                // A word-mode ellipsis is a soft break in the original paragraph API.
+            } else if (hard) {
                 if (tail.len > 0 and tail[0] == '\r') tail = tail[1..];
                 if (tail.len > 0 and tail[0] == '\n') tail = tail[1..];
             }
@@ -819,7 +818,7 @@ test "glyph wrapping keeps spaces, hard breaks and complete clusters" {
     const single = WrappedText{ .text = "海\r\n", .wrap = .glyph };
     try t.expectEqual(1, single.draw(c.view(.{ .w = 1, .h = 3 }), 0, .{}));
     try t.expectEqual('…', c.get(0, 0).cp);
-    try t.expectEqual(2, paragraphHeight(single.text, 1, max)); // Legacy soft break.
+    try t.expectEqual(1, paragraphHeight(single.text, 1, max));
     try t.expectEqual(2, paragraph(c, "a   b", .{}));
     try t.expectEqual('b', c.get(0, 1).cp);
 }

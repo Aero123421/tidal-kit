@@ -185,6 +185,8 @@ func main() {
 }
 ```
 
+[負荷と詳細を表示する例](../bindings/go/README.md#color-a-reading-and-scroll-its-details) では、`ColorScale` であらかじめ配色を作り、`Ink` で背景に対して読みやすい文字色を選びます。`Mono` では `ContrastRatio` の第 2 戻り値が `false` になり、`Ink` は最初の候補を返します。詳細の行数は表示幅に合わせて `WrappedHeight` で測り、`WrappedText` に折り返し後の開始行を 0 始まりで渡します。コードの字下げを残すには両方に `WrapGlyph` を指定します。
+
 [ANSI 付きのログを 1 行表示する例](../bindings/go/README.md#display-a-log-line-and-inspect-cells) では、`ANSILine` で描画し、`tidal.ANSIWidth` でスクロール前の幅を測ります。リンク先や端末操作の制御列は破棄されますが、色の指定で文字を隠せます。信頼できない入力には `tidal.ANSIPlain` と読みやすい配色を指定してください。
 
 ## 表示内容を文字列で確認する

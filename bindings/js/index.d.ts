@@ -33,6 +33,13 @@ export interface AnsiLineOptions extends Style {
   colors?: "all" | "foreground" | "plain";
 }
 export interface Bounds { x?: number; y?: number; width?: number; height?: number }
+export type Wrap = "word" | "glyph";
+export interface WrappedTextOptions extends Bounds, Style {
+  /** First wrapped row to display, zero-based. */
+  offset?: number;
+  /** Default word. Glyph keeps indentation and all spaces. */
+  wrap?: Wrap;
+}
 /** A clipped image target for this draw. Later overlays can force cell output. */
 export interface ImageMetrics {
   /** Target pixels. Cells and estimated targets use 8 × 16 pixels per cell. */
@@ -194,6 +201,18 @@ export declare class Tidal {
   destroy(): void;
   /** Terminal cells, not UTF-16 units. */
   measure(value: string): number;
+  /** Measure up to maxRows. Width defaults to this screen or region. */
+  wrappedHeight(value: string, width?: number, options?: { maxRows?: number; wrap?: Wrap }): number;
+  /** Paint plain text inside the clipped bounds. Returns rows painted, including blank rows.
+   * Cells outside the text stay untouched. */
+  wrappedText(value: string, options?: WrappedTextOptions): number;
+  /** Sample 1..256 evenly spaced OKLab stops into an independent 1..65536 color palette. */
+  colorScale(stops: readonly Color[] | Uint32Array, size: number): Uint32Array;
+  /** Contrast from 1 to 21 in the current or supplied mode. Null in monochrome. */
+  contrastRatio(a: Color, b: Color, mode?: Mode): number | null;
+  /** Pick a foreground in the current or supplied mode. Defaults to black and white.
+   * Ties and monochrome return dark. */
+  ink(bg: Color, dark?: Color, light?: Color, mode?: Mode): Color;
   /** First Unicode simple case-insensitive hit, without normalization. */
   find(label: string | Uint8Array, query: string | Uint8Array): MatchRange | null;
   /** Width up to the first LF, with SGR skipped and tabs expanded. */
@@ -256,6 +275,7 @@ export declare class Region {
 }
 export interface Region extends Pick<Tidal,
   "width" | "height" | "supportsDrawRGB" | "region" | "measure" | "find" | "clear" |
+  "wrappedHeight" | "wrappedText" | "colorScale" | "contrastRatio" | "ink" |
   "ansiLine" | "ansiWidth" | "cellAt" | "textCursor" | "setTextCursor" | "clearTextCursor" |
   "fill" | "text" | "panel" | "progress" | "line" | "drawRGB" | "measureImage" | "draw" | "inspect"> {}
 

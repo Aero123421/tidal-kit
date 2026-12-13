@@ -226,6 +226,12 @@ fn main() -> Result<(), tidal_kit::Error> {
 
 ログなどに含まれる ANSI 装飾を表示するときは [`ansi_line` と `ansi_width`](../bindings/rust/README.md#inspect-styled-log-lines) を使います。端末操作やリンク先 URI は読み飛ばしますが、装飾で文字が見えなくなる場合があります。外部から受け取るログは `AnsiColors::Plain` を指定し、アプリ側で読みやすい配色を設定してください。
 
+### 数値に色を付けて詳細をスクロールする
+
+[CPU 使用率の例](../bindings/rust/README.md#color-a-reading-and-scroll-its-details) では、描画ループの前に `color_scale(&[0x14233a, 0xfaca62], 101)?` で 0〜100% に対応する配色を作ります。`ink(bg, 0, 0xffffff, ui.mode())` は端末の色モードに合わせて黒と白のうち背景とのコントラストが高い方を選びます。モノクロでは `contrast_ratio` は `None` を返すので、数値も文字で表示します。
+
+`wrapped_height(text, width, None, Wrap::Word)?` は折り返し後の行数を返します。コードの字下げを残す場合は `Wrap::Glyph` を使います。`ui.wrapped_text(area, text, first, wrap, style)?` の `first` は 0 始まりの表示開始行です。文字がない位置は描き替えないので、古い表示は先に消してください。
+
 ## 表示内容を文字列で確認する
 
 `Tidal::snapshot(&self) -> Result<String>` は現在のセルを UTF-8 で複製します。行末の空白を残し、行の間にだけ LF を入れます。全角文字は 1 回だけ書き出し、色、ANSI 制御列、画像オーバーレイを含みません。文字列はリサイズ後も、画面を破棄した後も保持できます。

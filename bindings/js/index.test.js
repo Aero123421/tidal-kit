@@ -1009,3 +1009,92 @@ test("an asynchronous frame policy rejects and restores the terminal", async t =
   }, host), /animating must be synchronous/);
   assert.equal(host.stdin.isRaw, false);
 });
+
+test("OKLab palettes survive scratch reuse and ink follows the active color mode", async t => {
+  const ui = await screen(t), pane = ui.region();
+  assert.equal(ui.contrastRatio(0, 0xffffff), 21);
+  assert.equal(pane.ink(0x202030), 0xffffff);
+  assert.equal(ui.ink(0xffffff, 0x111111, 0xfefefe), 0x111111);
+  const palette = pane.colorScale([0, 0xffffff], 3);
+  assert.deepEqual(palette, Uint32Array.of(0, 0x636363, 0xffffff));
+  assert.deepEqual(ui.colorScale([0x123456, 0xffffff], 1), Uint32Array.of(0x123456));
+  assert.deepEqual(ui.colorScale([0x345678], 2), Uint32Array.of(0x345678, 0x345678));
+  const stops = Uint32Array.of(0x12ff34, 0x632896, 0x165b82);
+  const colors = ui.colorScale(stops, 5);
+  assert.deepEqual(colors.filter((_, i) => i % 2 === 0), stops);
+  const large = ui.colorScale(Array.from({ length: 256 }, (_, i) => i), 65536);
+  assert.equal(large.length, 65536);
+  assert.equal(large.at(-1), 255);
+  assert.equal(palette[1], 0x636363);
+  ui.setMode("indexed");
+  assert.equal(pane.contrastRatio(0x111111, 0x121212), 1);
+  assert.ok(ui.contrastRatio(0x111111, 0x121212, "rgb") > 1);
+  assert.equal(pane.ink(0, 0x111111, 0x121212), 0x111111);
+  ui.setMode("mono");
+  assert.equal(pane.contrastRatio(0, 0xffffff), null);
+  assert.equal(ui.ink(0, 0x123456, 0xffffff), 0x123456);
+  assert.equal(pane.ink(0, 0, 0xffffff, "rgb"), 0xffffff);
+  ui.setMode("rgb");
+  assert.equal(ui.contrastRatio(0, 0xffffff, "mono"), null);
+  assert.equal(ui.ink(0), 0xffffff);
+  ui.destroy();
+  assert.deepEqual(palette, Uint32Array.of(0, 0x636363, 0xffffff));
+  assert.throws(() => pane.ink(0), /closed/);
+});
+
+test("wrapped rows preserve glyphs, blank lines and styles in a clipped scroll pane", async t => {
+  const ui = await screen(t, 8, 6);
+  const pane = ui.region({ x: 1, y: 1, width: 4, height: 4 }).region({ x: 1 });
+  const code = "a   b\r\n\r👩‍💻e\u0301\n海\r";
+  const style = { fg: 0xffcccc, bg: 0x202030, attrs: Attr.bold | Attr.underline };
+  ui.fill(0, 0, 8, 6, "#");
+  assert.equal(pane.wrappedHeight(code, pane.width, { wrap: "glyph" }), 5);
+  assert.equal(ui.wrappedHeight(code, 3, { maxRows: 2 }), 2);
+  assert.equal(pane.wrappedText(code, { width: 8, offset: 1, wrap: "glyph", ...style }), 4);
+  assert.equal(ui.snapshot(), [
+    "########", "## b####", "########", "##👩‍💻é###", "##海####", "########",
+  ].join("\n"));
+  assert.deepEqual(pane.cellAt(0, 2), { text: "👩‍💻", width: 2, ...style });
+  assert.equal(pane.cellAt(1, 2).width, 0);
+  assert.equal(pane.cellAt(0, 1).text, "#");
+  assert.equal(pane.wrappedText("海\r\n", { x: 2, wrap: "glyph" }), 1);
+  assert.equal(pane.cellAt(2, 0).text, "…");
+  assert.equal(pane.wrappedText("hello", { y: 4 }), 0);
+  assert.equal(ui.wrappedText("empty", { width: 0 }), 0);
+  assert.equal(ui.wrappedText("empty", { offset: 0xffffffff }), 0);
+  for (const wrap of ["glyph", "word"])
+    assert.equal(ui.wrappedHeight("海\r\n", 1, { wrap }), 1);
+  assert.equal(ui.wrappedHeight("", 1), 0);
+  assert.equal(ui.wrappedHeight(code, 0), 0);
+  assert.equal(ui.wrappedHeight(code, 3, { maxRows: 0 }), 0);
+  assert.equal(ui.wrappedText(""), 0);
+  ui.resize(4, 3);
+  pane.clear();
+  assert.equal(pane.wrappedHeight("a   b"), 2);
+  assert.equal(pane.wrappedText("a   b"), 2);
+  assert.equal(pane.cellAt(0, 1).text, "b");
+  ui.render();
+  pane.wrappedText("a   b");
+  assert.equal(ui.render().length, 0);
+});
+
+test("palette and wrapping boundaries reject invalid values without narrowing", async t => {
+  const ui = await screen(t);
+  for (const bad of [-1, 1.5, 0x1000000, NaN]) {
+    assert.throws(() => ui.colorScale([bad], 3), RangeError);
+    assert.throws(() => ui.contrastRatio(0, bad), RangeError);
+    assert.throws(() => ui.ink(0, bad), RangeError);
+  }
+  for (const fn of [
+    () => ui.colorScale([], 1), () => ui.colorScale(Array(257).fill(0), 1),
+    () => ui.colorScale([0], 0), () => ui.colorScale([0], 65537),
+    () => ui.ink(0, 0, 1, "auto"), () => ui.contrastRatio(0, 0, 0),
+    () => ui.wrappedHeight("a", 8193), () => ui.wrappedHeight("a", 1, { maxRows: -1 }),
+    () => ui.wrappedText("a", { offset: 2 ** 32 }), () => ui.wrappedText("a", { width: -1 }),
+    () => ui.wrappedText("a", { attrs: 64 }), () => ui.wrappedText("a", { wrap: "words" }),
+  ]) assert.throws(fn, RangeError);
+  const full = "π".repeat(1 << 19);
+  assert.equal(ui.wrappedText(full, { width: 8, height: 1 }), 1);
+  for (const fn of [() => ui.wrappedText(full + "!"), () => ui.wrappedHeight(full + "!"),
+    () => ui.measure(full + "!")]) assert.throws(fn, /1 MiB/);
+});

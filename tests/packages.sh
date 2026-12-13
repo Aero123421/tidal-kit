@@ -101,6 +101,18 @@ const frame: DataGridFrame = table.draw(ui.region({ x: 2 }), {
 if (frame.body.x !== 2 || frame.end !== 11) throw Error("Grid layout failed");
 table.withLayout(ui, ({ body }) => ui.region(body).clear());
 table.destroy();
+ui.resize(20, 3);
+const heat: Uint32Array = ui.colorScale([0x102542, 0xffc447] as const, 101);
+const bg = heat[83]!, fg = ui.ink(bg);
+ui.text(0, 0, "CPU 83%", { bg, fg });
+const ratio: number | null = ui.contrastRatio(fg, bg);
+const details = "The CPU limit was exceeded for three consecutive checks.";
+const body = ui.region({ y: 1 });
+const options: import("tidal-kit").WrappedTextOptions = { wrap: "word", offset: 1 };
+body.clear();
+if (!ratio || ratio < 7 || body.wrappedHeight(details) !== 3 ||
+    body.wrappedText(details, options) !== 2 || !ui.snapshot().includes("exceeded for three"))
+  throw Error("Wrapped details or palette failed");
 ui.destroy();
 TS
 node_modules/.bin/tsc rgb.mts --strict --module NodeNext --target ES2022 --lib ES2022 --typeRoots ./empty-types \

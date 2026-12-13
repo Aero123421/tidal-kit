@@ -4,6 +4,12 @@ package tidal
 
 /*
 #include <tidal.h>
+
+// Borrow a C stack rectangle to keep scrolled redraws allocation free.
+static uint32_t go_wrapped_text(void *ctx, tidal_rect area, const char *text, uint32_t len,
+        uint32_t first, uint32_t wrap, uint32_t fg, uint32_t bg, uint32_t attrs) {
+    return tidal_wrapped_text(ctx, &area, text, len, first, wrap, fg, bg, attrs);
+}
 */
 import "C"
 
@@ -33,6 +39,46 @@ func rectFrom(r C.tidal_rect) Rect {
 func (s *Surface) Area() Rect {
 	w, h := s.Size()
 	return Rect{Width: w, Height: h}
+}
+
+// ColorScale samples 1..256 evenly spaced RGB stops in OKLab and returns
+// 1..65536 RGB colors. The first sample is the first stop. If size > 1,
+// the final sample is the last stop. Build once and reuse across frames.
+func ColorScale(stops []Color, size int) ([]Color, error) {
+	if len(stops) == 0 || len(stops) > 256 || size < 1 || size > 65536 {
+		return nil, ErrRange
+	}
+	for _, c := range stops {
+		if c > 0xffffff {
+			return nil, ErrRange
+		}
+	}
+	out := make([]Color, size)
+	if C.tidal_color_scale((*C.uint32_t)(unsafe.Pointer(&stops[0])), C.uint32_t(len(stops)),
+		(*C.uint32_t)(unsafe.Pointer(&out[0])), C.uint32_t(size)) != 1 {
+		return nil, ErrRange
+	}
+	return out, nil
+}
+
+// ContrastRatio returns the luminance contrast from 1 to 21 after color
+// mapping. Indexed assumes the standard xterm palette. In Mono the terminal
+// chooses the colors, so the result is (0, false, nil).
+func ContrastRatio(a, b Color, mode Mode) (ratio float64, known bool, err error) {
+	if (a|b) > 0xffffff || mode > Mono {
+		return 0, false, ErrRange
+	}
+	ratio = float64(C.tidal_contrast_ratio(C.uint32_t(a), C.uint32_t(b), C.uint32_t(mode)))
+	return ratio, ratio != 0, nil
+}
+
+// Ink chooses the foreground with higher contrast against bg in mode.
+// It returns dark on a tie or in Mono.
+func Ink(bg, dark, light Color, mode Mode) (Color, error) {
+	if (bg|dark|light) > 0xffffff || mode > Mono {
+		return 0, ErrRange
+	}
+	return Color(C.tidal_color_ink(C.uint32_t(bg), C.uint32_t(dark), C.uint32_t(light), C.uint32_t(mode))), nil
 }
 
 // Theme holds the six RGB colors used by native components.
@@ -207,6 +253,52 @@ func (s *Surface) Paragraph(area Rect, text string, theme Theme) (int, error) {
 	return s.withText(area, text, theme, func(v nativeText) C.uint32_t {
 		return C.tidal_paragraph(v.ctx, v.area, v.data, v.length, v.theme)
 	})
+}
+
+// Wrap controls soft breaks in WrappedHeight and WrappedText.
+type Wrap uint32
+
+const (
+	WrapWord  Wrap = C.TIDAL_WRAP_WORD  // Break at ASCII spaces when possible.
+	WrapGlyph Wrap = C.TIDAL_WRAP_GLYPH // Preserve spaces, including indentation.
+)
+
+// WrappedHeight counts up to maxRows wrapped rows of UTF-8 text. Use
+// MaxText for the full height. Supply the clipped width in cells (0..MaxAxis).
+func WrappedHeight(text string, width, maxRows int, wrap Wrap) (int, error) {
+	if width < 0 || width > MaxAxis || uint64(maxRows) > math.MaxUint32 || wrap > WrapGlyph ||
+		len(text) > MaxText || !utf8.ValidString(text) {
+		return 0, ErrRange
+	}
+	n := C.tidal_wrapped_height((*C.char)(unsafe.Pointer(unsafe.StringData(text))), C.uint32_t(len(text)),
+		C.uint32_t(width), C.uint32_t(maxRows), C.uint32_t(wrap))
+	if n == C.TIDAL_RENDER_ERROR {
+		return 0, ErrRange
+	}
+	return int(n), nil
+}
+
+// WrappedText draws up to MaxText bytes of plain UTF-8 from a zero-based
+// wrapped row. It returns rows painted, including blank rows. CR, LF and
+// CRLF end lines. A glyph wider than the clipped area becomes an ellipsis.
+// Clear the area before replacing old text. Unused cells remain untouched.
+func (s *Surface) WrappedText(area Rect, text string, firstRow int, wrap Wrap, style Style) (int, error) {
+	if !area.valid() || uint64(firstRow) > math.MaxUint32 || wrap > WrapGlyph || !style.valid() ||
+		len(text) > MaxText || !utf8.ValidString(text) {
+		return 0, ErrRange
+	}
+	st, err := s.acquire()
+	if err != nil {
+		return 0, err
+	}
+	defer st.mu.Unlock()
+	n := C.go_wrapped_text(unsafe.Pointer(st.ptr), area.native(), (*C.char)(unsafe.Pointer(unsafe.StringData(text))),
+		C.uint32_t(len(text)), C.uint32_t(firstRow), C.uint32_t(wrap),
+		C.uint32_t(style.FG), C.uint32_t(style.BG), C.uint32_t(style.Attrs))
+	if n == C.TIDAL_RENDER_ERROR {
+		return 0, ErrRange
+	}
+	return int(n), nil
 }
 
 // Markdown starts at a zero-based visual row and returns rows painted.

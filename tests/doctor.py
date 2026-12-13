@@ -66,7 +66,7 @@ class Doctor(unittest.TestCase):
                    b"!<arch>\ntidal_pixels_create tidal_pixels_load_png_status\x7fELF\x02\x01" +
                    bytes(10) + b"\x01\x00\x3e\x00")
         self.write(prefix + "/lib/" + doctor.LIB,
-                   b"!<arch>\ntidal_app_mouse_pixels tidal_cell_at tidal_ansi_line tidal_split_layout tidal_field_insert tidal_filter tidal_grid_paint"
+                   b"!<arch>\ntidal_app_mouse_pixels tidal_cell_at tidal_ansi_line tidal_split_layout tidal_field_insert tidal_filter tidal_grid_paint tidal_color_scale tidal_wrapped_text"
                    b"\x7fELF\x02\x01" + bytes(10) + b"\x01\x00\x3e\x00")
 
     def test_matching_headers_with_a_stale_static_library(self):
@@ -155,7 +155,7 @@ class Doctor(unittest.TestCase):
         self.go.update(GOOS="windows")
         libs = doctor.archive_names("windows-x64")
         self.assertEqual(libs, ("tidal_static.lib", "tidal_pixels_static.lib"))
-        for name, symbol in zip(libs, (b"tidal_app_mouse_pixels tidal_cell_at tidal_ansi_line tidal_split_layout tidal_field_insert tidal_filter tidal_grid_paint",
+        for name, symbol in zip(libs, (b"tidal_app_mouse_pixels tidal_cell_at tidal_ansi_line tidal_split_layout tidal_field_insert tidal_filter tidal_grid_paint tidal_color_scale tidal_wrapped_text",
                                       b"tidal_pixels_create tidal_pixels_load_png_status")):
             obj = b"!<arch>\n" + symbol + b"\x64\x86" + bytes(18) + b".text\0"
             self.write(prefix + "/lib/" + name, obj)

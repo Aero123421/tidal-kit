@@ -38,7 +38,10 @@ pub use app::{
     pick, pick_with_options, run, run_with_waker, Action, App, ImageProtocol, MouseOptions,
     MousePixelMode, Options, TerminalOptions, Waker,
 };
-pub use cells::{ansi_width, AnsiColors, AnsiOptions, Cell};
+pub use cells::{
+    ansi_width, color_scale, contrast_ratio, ink, wrapped_height, AnsiColors, AnsiOptions, Cell,
+    Wrap,
+};
 pub use diff::{DiffInfo, DiffView};
 pub use field::{Field, FieldResult, FieldState};
 pub use filter::{find, FilterIndex};
@@ -77,6 +80,8 @@ pub enum Error {
     WrongAbi,
     InvalidSize,
     InvalidCursor,
+    InvalidColorScale,
+    InvalidWrapWidth,
     InvalidImage,
     Allocation,
     TextTooLong,
@@ -112,6 +117,8 @@ impl fmt::Display for Error {
             Self::Pixels(err) => return err.fmt(f),
             Self::WrongAbi => "expected Tidal ABI 1",
             Self::InvalidSize => "expected axes of 1..8192 and at most 1,048,576 cells",
+            Self::InvalidColorScale => "use 1..256 stops and 1..65536 samples",
+            Self::InvalidWrapWidth => "wrap width must be 0..8192 cells",
             Self::InvalidCursor => "text cursor must be inside the grid",
             Self::InvalidImage => "invalid RGB24 image dimensions or byte count",
             Self::Allocation => "Tidal allocation failed",
@@ -338,6 +345,7 @@ pub struct Tidal {
     width: u32,
     height: u32,
     revision: usize,
+    mode: Mode,
     _single_owner: PhantomData<Rc<()>>,
 }
 impl Drop for Tidal {
@@ -367,6 +375,7 @@ impl Tidal {
             width,
             height,
             revision: Self::next_revision(),
+            mode: Mode::Rgb,
             _single_owner: PhantomData,
         })
     }
@@ -393,9 +402,15 @@ impl Tidal {
         self.revision = Self::next_revision();
         Ok(())
     }
+    /// Current output mode for [ink] and [contrast_ratio]. A new surface
+    /// starts in RGB. [run] also applies the terminal's color policy.
+    pub fn mode(&self) -> Mode {
+        self.mode
+    }
     pub fn set_mode(&mut self, mode: Mode) -> Result<()> {
         // SAFETY: the enum discriminants match the public ABI.
         if unsafe { ffi::tidal_set_mode(self.ctx.as_ptr(), mode as u32) } == 1 {
+            self.mode = mode;
             Ok(())
         } else {
             Err(Error::UnsupportedMode)

@@ -135,6 +135,32 @@ fn main() -> tidal_kit::Result<()> {
 - **Sort.** Pressing `s` or clicking a header emits `GridEffect::Sort(sort)`. Save the active record ID, reorder your indices, call `grid.set_rows(order.len())?` even for a same-size replacement, then `grid.set_sort(Some(sort))?`. Restore the record at its new display position with `select(row, column, false)` and redraw. Clicks on an outdated layout cannot activate a replacement record.
 - **Customize.** Use `grid.with_layout(&mut ui, area, |ui, frame| { ... })?` to paint your own headers, cells and scrollbar. `frame.cell(row, column)` gives a clipped absolute rectangle or `None` when hidden. Only a successful callback publishes pointer targets.
 
+## Color a reading and scroll its details
+
+Build an OKLab scale once for a range of readings. Keep the value in the label so it is readable without color. Use `ui.mode()` to choose the foreground after accounting for indexed output. In monochrome `ink` takes the first candidate and `contrast_ratio` returns `None`.
+
+```rust
+use tidal_kit::{color_scale, ink, wrapped_height, Attrs, Rect, Style, Tidal, Wrap};
+
+fn main() -> tidal_kit::Result<()> {
+    let heat = color_scale(&[0x14233a, 0xfaca62], 101)?;
+    let mut ui = Tidal::new(16, 3)?;
+    let bg = heat[82];
+    let fg = ink(bg, 0, 0xffffff, ui.mode());
+    ui.text(0, 0, "CPU 82%", Style::new(fg, bg).with(Attrs::BOLD))?;
+
+    let details = "Last minute\nBuild queue busy\n3 jobs waiting";
+    let pane = Rect::new(0, 1, 16, 2);
+    let rows = wrapped_height(details, pane.w, None, Wrap::Word)?;
+    let first = rows.saturating_sub(pane.h);
+    ui.wrapped_text(pane, details, first, Wrap::Word, Style::default())?;
+    println!("{}", ui.snapshot()?);
+    Ok(())
+}
+```
+
+`Wrap::Word` breaks at ASCII spaces when possible. Use `Wrap::Glyph` to keep indentation. Both handle CR, LF and CRLF. Measure at the clipped width, or bound work with `Some(max_rows)`. The first visible row is zero-based. Drawing returns visible rows, including blank lines, and leaves unused cells untouched. Clear the pane when replacing old text.
+
 ## Inspect styled log lines
 
 Use `ansi_line` for one line of captured command output. It accepts a string or bytes up to 1 MiB, stops at LF and skips terminal commands, including hyperlink URIs. Only supported SGR styling affects the grid. **Treat the appearance as untrusted.** For external logs, use `AnsiColors::Plain` with a trusted base style so a source cannot hide text with colors or attributes.

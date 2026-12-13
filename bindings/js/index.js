@@ -25,6 +25,18 @@ function uint(n, name, max = 0x7fffffff) {
 const rgb = n => uint(n, "color", 0xffffff);
 const flags = n => uint(n, "attrs", 63);
 
+function colorMode(mode) {
+  const value = ["rgb", "indexed", "mono"].indexOf(mode);
+  if (value < 0) throw new RangeError("Expected rgb, indexed or mono");
+  return value;
+}
+
+function wrapMode(wrap) {
+  if (wrap === "word") return 0;
+  if (wrap === "glyph") return 1;
+  throw new RangeError("Expected word or glyph wrapping");
+}
+
 function imageBounds(bounds = {}) {
   if (!bounds || typeof bounds !== "object" || Array.isArray(bounds))
     throw new TypeError("Expected image bounds");
@@ -74,6 +86,7 @@ export class Tidal {
   #height;
   #scratch = 0;
   #capacity = 0;
+  #mode = "rgb";
   #editorCursor;
   #grids = new Set();
   #revision = 0;
@@ -110,7 +123,7 @@ export class Tidal {
   }
 
   // Text input and snapshot output are synchronous and never overlap.
-  // Keep at most 1 MiB per screen and never cache a view across memory.grow.
+  // Keep at most 1 MiB plus a rect header. Never cache a view across memory.grow.
   #reserve(needed) {
     if (this.#capacity >= needed) return true;
     const capacity = Math.max(256, needed, Math.min(MAX, 2 * this.#capacity));
@@ -122,11 +135,12 @@ export class Tidal {
     return true;
   }
 
-  #encode(value) {
+  #encode(value, prefix = 0) {
     if (typeof value !== "string") throw new TypeError("Expected text");
     if (value.length > MAX) throw new RangeError("Text exceeds 1 MiB");
-    if (!this.#reserve(Math.min(MAX, value.length * 3))) throw new Error("Tidal text allocation failed");
-    const target = new Uint8Array(this.#wasm.memory.buffer, this.#scratch, this.#capacity);
+    if (!this.#reserve(prefix + Math.min(MAX, value.length * 3))) throw new Error("Tidal text allocation failed");
+    const target = new Uint8Array(this.#wasm.memory.buffer, this.#scratch + prefix,
+      Math.min(MAX, this.#capacity - prefix));
     const { read, written } = encoder.encodeInto(value, target);
     if (read !== value.length) throw new RangeError("UTF-8 text exceeds 1 MiB");
     return written;
@@ -228,6 +242,37 @@ export class Tidal {
     this.#open();
     const length = this.#encode(value);
     return length ? this.#wasm.tidal_width(this.#scratch, length) >>> 0 : 0;
+  }
+
+  wrappedHeight(value, width = this.width, { maxRows = 0xffffffff, wrap = "word" } = {}) {
+    this.#open();
+    const w = this.#wasm;
+    if (!w.tidal_wrapped_height) throw new Error("wrappedHeight requires a matching tidal.wasm");
+    const length = this.#encode(value);
+    const rows = w.tidal_wrapped_height(this.#scratch, length, uint(width, "width", 8192),
+      uint(maxRows, "maxRows", 0xffffffff), wrapMode(wrap));
+    if (rows === -1) throw new Error("Tidal wrapped text measurement failed");
+    return rows;
+  }
+
+  wrappedText(value, { x, y, width, height, offset = 0, wrap = "word",
+    fg = FG, bg = BG, attrs = 0 } = {}) {
+    this.#open();
+    const w = this.#wasm;
+    if (!w.tidal_wrapped_text) throw new Error("wrappedText requires a matching tidal.wasm");
+    const r = cellRect(this, { x, y, width, height });
+    // Allow up to three bytes of padding before the aligned four-word rect.
+    const length = this.#encode(value, 19);
+    const ptr = Math.ceil(this.#scratch / 4) * 4;
+    const rect = new DataView(w.memory.buffer, ptr, 16);
+    rect.setUint32(0, r.x, true);
+    rect.setUint32(4, r.y, true);
+    rect.setUint32(8, r.width, true);
+    rect.setUint32(12, r.height, true);
+    const rows = w.tidal_wrapped_text(this.#ptr, ptr, this.#scratch + 19, length,
+      uint(offset, "offset", 0xffffffff), wrapMode(wrap), rgb(fg), rgb(bg), flags(attrs));
+    if (rows === -1) throw new Error("Tidal wrapped text drawing failed");
+    return rows;
   }
 
   find(label, query) {
@@ -406,10 +451,44 @@ export class Tidal {
 
   setMode(mode) {
     this.#open();
-    const value = ["rgb", "indexed", "mono"].indexOf(mode);
-    if (value < 0) throw new RangeError("Expected rgb, indexed or mono");
+    const value = colorMode(mode);
     if (!this.#wasm.tidal_set_mode) return mode === "rgb";
-    return this.#wasm.tidal_set_mode(this.#ptr, value) === 1;
+    if (!this.#wasm.tidal_set_mode(this.#ptr, value)) return false;
+    this.#mode = mode;
+    return true;
+  }
+
+  contrastRatio(a, b, mode = this.#mode) {
+    this.#open();
+    if (!this.#wasm.tidal_contrast_ratio) throw new Error("contrastRatio requires a matching tidal.wasm");
+    return this.#wasm.tidal_contrast_ratio(rgb(a), rgb(b), colorMode(mode)) || null;
+  }
+
+  ink(bg, dark = 0, light = 0xffffff, mode = this.#mode) {
+    this.#open();
+    if (!this.#wasm.tidal_color_ink) throw new Error("ink requires a matching tidal.wasm");
+    return this.#wasm.tidal_color_ink(rgb(bg), rgb(dark), rgb(light), colorMode(mode));
+  }
+
+  colorScale(stops, size) {
+    this.#open();
+    const w = this.#wasm;
+    if (!w.tidal_color_scale) throw new Error("colorScale requires a matching tidal.wasm");
+    if (!Array.isArray(stops) && !(stops instanceof Uint32Array))
+      throw new TypeError("Expected an array of RGB stops");
+    const count = uint(stops.length, "stop count", 256);
+    if (!count || !uint(size, "size", 65536)) throw new RangeError("Expected nonempty stops and scale");
+    // Read user values before borrowing memory. Return an independent palette.
+    const colors = Array.from({ length: count }, (_, i) => rgb(stops[i]));
+    this.#open();
+    const ptr = this.#words(count + size), out = ptr + 4 * count;
+    const inputs = new DataView(w.memory.buffer, ptr, 4 * count);
+    colors.forEach((color, i) => inputs.setUint32(4 * i, color, true));
+    if (!w.tidal_color_scale(ptr, count, out, size)) throw new Error("Tidal color scale failed");
+    const samples = new DataView(w.memory.buffer, out, 4 * size);
+    const palette = new Uint32Array(size);
+    for (let i = 0; i < size; i++) palette[i] = samples.getUint32(4 * i, true);
+    return palette;
   }
 
   invalidate() {
@@ -488,6 +567,13 @@ export class Region {
   get supportsDrawRGB() { return this.#ui.supportsDrawRGB; }
   region(bounds) { return new Region(key, this.#ui, cellRect(this, bounds)); }
   measure(value) { return this.#ui.measure(value); }
+  colorScale(stops, size) { return this.#ui.colorScale(stops, size); }
+  contrastRatio(a, b, mode) { return this.#ui.contrastRatio(a, b, mode); }
+  ink(bg, dark, light, mode) { return this.#ui.ink(bg, dark, light, mode); }
+  wrappedHeight(value, width = this.width, options) { return this.#ui.wrappedHeight(value, width, options); }
+  wrappedText(value, options = {}) {
+    return this.#ui.wrappedText(value, { ...options, ...cellRect(this, options) });
+  }
   find(label, query) { return this.#ui.find(label, query); }
   ansiWidth(value, options) { return this.#ui.ansiWidth(value, options); }
   ansiLine(x, y, value, { maxWidth = this.width, ...options } = {}) {

@@ -17,12 +17,14 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from enum import Enum, IntFlag, IntEnum
 from functools import lru_cache
+from itertools import islice
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Callable, ClassVar, ContextManager, Iterable, Literal, NamedTuple, Optional, Sequence, Union
 
 __version__ = "2.0.0"
 __all__ = ["Tidal", "Cell", "Attr", "Mode", "Batch", "Decoder",
+           "color_scale", "contrast_ratio", "ink", "wrapped_height",
            "KeyEvent", "MouseEvent", "MousePixel", "FocusEvent", "PasteEvent",
            "PixelSurface", "PngError", "PngStatus", "App", "Action",
            "Field", "FieldResult", "FieldState", "FilterIndex", "find",
@@ -151,6 +153,17 @@ def _size(w, h):
 
 def _rgb(n):
     return _uint(n, 0xFFFFFF)
+
+
+def _mode(mode):
+    if type(mode) is str:
+        try:
+            return Mode[mode.upper()]
+        except KeyError:
+            raise ValueError("Expected rgb, indexed or mono") from None
+    if type(mode) in (int, Mode):
+        return Mode(mode)
+    raise TypeError("Expected a Mode or color mode name")
 
 
 def _attrs(n):
@@ -313,6 +326,68 @@ def _cell_api(lib):
     return lib
 
 
+@lru_cache(maxsize=4)
+def _style_api(lib):
+    u, p, b = C.c_uint32, C.c_void_p, C.c_char_p
+
+    def bind(name, result, *args):
+        fn = getattr(lib, "tidal_" + name)
+        fn.argtypes, fn.restype = args, result
+
+    try:
+        bind("color_scale", u, p, u, p, u)
+        bind("contrast_ratio", C.c_double, u, u, u)
+        bind("color_ink", u, u, u, u, u)
+        bind("wrapped_height", u, b, u, u, u, u)
+        bind("wrapped_text", u, p, p, b, u, u, u, u, u, u)
+    except AttributeError as err:
+        raise NotImplementedError("Rebuild Tidal for color scales and wrapped text") from err
+    return lib
+
+
+def color_scale(stops: Iterable[int], size: int, *, library=None) -> list[int]:
+    """Sample evenly spaced RGB stops in OKLab. A single sample uses the first stop."""
+    colors = [_rgb(stop) for stop in islice(stops, 257)]
+    if not 1 <= len(colors) <= 256 or not _uint(size, 65536):
+        raise ValueError("Expected 1..256 RGB stops and 1..65536 samples")
+    source = (C.c_uint32 * len(colors))(*colors)
+    out = (C.c_uint32 * size)()
+    if not _style_api(_library(library)).tidal_color_scale(source, len(colors), out, size):
+        raise ValueError("Tidal rejected color scale")
+    return out[:]
+
+
+def contrast_ratio(a: int, b: int, mode=Mode.RGB, *, library=None) -> Optional[float]:
+    """Return contrast in RGB or the standard xterm palette, or None in mono."""
+    return _style_api(_library(library)).tidal_contrast_ratio(_rgb(a), _rgb(b), _mode(mode)) or None
+
+
+def ink(bg: int, dark: int, light: int, mode=Mode.RGB, *, library=None) -> int:
+    """Choose the higher-contrast foreground. Ties and mono use dark."""
+    return _style_api(_library(library)).tidal_color_ink(_rgb(bg), _rgb(dark), _rgb(light), _mode(mode))
+
+
+def _wrap(wrap):
+    if wrap not in ("word", "glyph"):
+        raise ValueError("Expected word or glyph wrapping")
+    return int(wrap == "glyph")
+
+
+def _wrapped_rows(count):
+    if count == 0xFFFFFFFF:
+        raise ValueError("Tidal rejected wrapped text")
+    return count
+
+
+def wrapped_height(label: Union[str, bytes], width: int, max_rows: Optional[int] = None,
+                   *, wrap: Literal["word", "glyph"] = "word", library=None) -> int:
+    """Measure wrapped rows, stopping at max_rows. Use glyph to preserve spaces."""
+    data = _encode(label)
+    limit = 0xFFFFFFFF if max_rows is None else _uint(max_rows, 0xFFFFFFFF)
+    return _wrapped_rows(_style_api(_library(library)).tidal_wrapped_height(
+        data, len(data), _uint(width, 8192), limit, _wrap(wrap)))
+
+
 class Tidal(_Owned):
     """An owned drawing surface. Use as a context manager or call close()."""
 
@@ -347,15 +422,7 @@ class Tidal(_Owned):
 
     def set_mode(self, mode):
         """Set RGB, indexed or monochrome and repaint on the next change of mode."""
-        if type(mode) is str:
-            try:
-                mode = Mode[mode.upper()]
-            except KeyError:
-                raise ValueError("Expected rgb, indexed or mono") from None
-        elif type(mode) in (int, Mode):
-            mode = Mode(mode)
-        else:
-            raise TypeError("Expected a Mode or color mode name")
+        mode = _mode(mode)
         ctx = self._ctx
         if hasattr(self._lib, "tidal_set_mode"):
             if not self._lib.tidal_set_mode(ctx, mode.value):
@@ -393,6 +460,16 @@ class Tidal(_Owned):
         limit = self.width if max_width is None else _uint(max_width)
         return self._lib.tidal_text(self._ctx, _uint(x), _uint(y), limit, data,
                                     len(data), _rgb(fg), _rgb(bg), _attrs(attrs))
+
+    def wrapped_text(self, x: int, y: int, width: int, height: int, label: Union[str, bytes],
+                     *, offset: int = 0, wrap: Literal["word", "glyph"] = "word",
+                     fg: int = _FG, bg: int = _BG, attrs: int = 0) -> int:
+        """Paint from a zero-based wrapped row. Return visible rows, including blank ones."""
+        area = (C.c_uint32 * 4)(*_area(self, x, y, width, height))
+        data = _encode(label)
+        return _wrapped_rows(_style_api(self._lib).tidal_wrapped_text(
+            self._ctx, area, data, len(data), _uint(offset, 0xFFFFFFFF), _wrap(wrap),
+            _rgb(fg), _rgb(bg), _attrs(attrs)))
 
     def ansi_width(self, value: Union[str, bytes], *, tab_stop: int = 4) -> int:
         """Measure the first ANSI line in cells, before clipping or scrolling."""

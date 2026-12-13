@@ -1,0 +1,63 @@
+//! Portable palette generation and allocation-free scrolling text.
+const std = @import("std");
+const color = @import("color.zig");
+const WrappedText = @import("widgets.zig").WrappedText;
+const max_axis = @import("core.zig").Grid.max_axis;
+const draw = @import("abi_draw.zig");
+const ffi = @import("ffi.zig");
+const failed = std.math.maxInt(u32);
+
+export fn tidal_contrast_ratio(a: u32, b: u32, mode: u32) f64 {
+    if (mode > 2) return 0;
+    return color.contrastRatio(a, b, @enumFromInt(mode)) orelse 0;
+}
+
+export fn tidal_color_ink(bg: u32, dark: u32, light: u32, mode: u32) u32 {
+    if (mode > 2) return failed;
+    return color.ink(bg, dark, light, @enumFromInt(mode)) & 0xffffff;
+}
+
+export fn tidal_color_scale(stops: ?[*]const u32, count: u32, out: ?[*]u32, size: u32) u32 {
+    if (count == 0 or count > 256 or size == 0 or size > 65536) return 0;
+    color.scale((stops orelse return 0)[0..count], (out orelse return 0)[0..size]);
+    return 1;
+}
+
+fn block(ptr: ?[*]const u8, len: u32, wrap: u32) ?WrappedText {
+    if (len > 1 << 20 or wrap > 1) return null;
+    return .{
+        .text = if (len == 0) "" else (ptr orelse return null)[0..len],
+        .wrap = if (wrap == 0) .word else .glyph,
+    };
+}
+
+export fn tidal_wrapped_height(text: ?[*]const u8, len: u32, width: u32, limit: u32, wrap: u32) u32 {
+    if (width > max_axis) return failed;
+    const body = block(text, len, wrap) orelse return failed;
+    return @intCast(body.height(width, limit));
+}
+
+export fn tidal_wrapped_text(ctx: ?*ffi.Context, area: ?*const draw.Rect, text: ?[*]const u8, len: u32, first: u32, wrap: u32, fg: u32, bg: u32, attrs: u32) u32 {
+    const c = draw.canvas(ctx, area) orelse return failed;
+    const body = block(text, len, wrap) orelse return failed;
+    return @intCast(body.draw(c, first, ffi.style(fg, bg, attrs)));
+}
+
+test "bad scale dimensions leave output untouched and wrap limits precede scanning" {
+    const t = std.testing;
+    const stops = [_]u32{ 0, 0xffffff };
+    var scale = [_]u32{ 17, 42, 83 };
+    try t.expectEqual(0, tidal_color_scale(&stops, 257, &scale, scale.len));
+    try t.expectEqual(0, tidal_color_scale(&stops, 2, &scale, 65537));
+    try t.expectEqual(0, tidal_color_scale(null, 2, &scale, 3));
+    try t.expectEqualSlices(u32, &.{ 17, 42, 83 }, &scale);
+    try t.expectEqual(1, tidal_color_scale(&stops, 2, &scale, 3));
+    try t.expectEqualSlices(u32, &.{ 0, 0x636363, 0xffffff }, &scale);
+    try t.expectEqual(failed, tidal_color_ink(0, 1, 2, 3));
+    try t.expectEqual(0, tidal_contrast_ratio(0, 0xffffff, 2));
+    try t.expectEqual(0, tidal_wrapped_height("abc", 3, 2, 0, 1));
+    try t.expectEqual(0, tidal_wrapped_height(null, 0, 1, failed, 0));
+    try t.expectEqual(failed, tidal_wrapped_height(null, 1, 1, 1, 1));
+    try t.expectEqual(failed, tidal_wrapped_height("a", 1, 1, 1, 2));
+    try t.expectEqual(failed, tidal_wrapped_height("a", 1, 8193, 1, 0));
+}

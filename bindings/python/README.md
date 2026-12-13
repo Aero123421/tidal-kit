@@ -41,6 +41,27 @@ with Tidal(26, 2) as ui:
 
 `snapshot()` preserves spaces and separates rows with LF. It leaves the next frame pending. `render()` commits the frame and returns an independent copy of the ANSI and UTF-8 bytes. For live output, write each frame in order to a terminal you control and flush it. Call `ui.invalidate()` after a dropped frame to force a full repaint.
 
+## Color a reading and scroll its details
+
+```python
+from tidal import Attr, Tidal, color_scale, ink, wrapped_height
+
+scale = color_scale([0x17546B, 0xFFB441], 101)
+details = "Drive 2\nBack up data today"
+with Tidal(12, 3, mode="indexed") as ui:
+    bg = scale[85]
+    fg = ink(bg, 0, 0xFFFFFF, ui.mode)
+    ui.text(0, 0, "85%", bg=bg, fg=fg, attrs=Attr.BOLD)
+    assert wrapped_height(details, ui.width) == 3
+    rows = ui.wrapped_text(0, 1, ui.width, 2, details, offset=1)
+    assert rows == 2
+    print(ui.snapshot())
+```
+
+Build the scale once outside the draw loop. It samples 1–256 evenly spaced RGB stops in OKLab and returns a list of 1–65,536 RGB values. `ink(bg, dark, light, mode)` chooses the higher contrast using RGB or the standard xterm palette. Ties and mono use `dark`. Check `contrast_ratio(a, b, mode)` for a threshold. It returns `None` in mono.
+
+Measure with the clipped width (0–8192) and optional `max_rows`. Both calls take up to 1 MiB of plain UTF-8 (`str` or `bytes`) and default to `wrap="word"`. Use `wrap="glyph"` on both to keep indentation. `offset` skips wrapped rows, including blank ones. A glyph too wide for the area becomes `…`. Clear old text before repainting because unused cells stay unchanged.
+
 ## Display a colored log line and inspect the result
 
 Use `ansi_line()` for a log with ANSI styling. Ordinary `text()` keeps its existing behavior.

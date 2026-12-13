@@ -184,6 +184,28 @@ uint32_t tidal_parser_reset(void *storage);
 uint32_t tidal_parser_step(void *storage, uint32_t byte_or_action, uint32_t *out);
 
 typedef struct tidal_rect { uint32_t x, y, w, h; } tidal_rect;
+/* Portable colors. Mode 0 RGB, 1 standard xterm indexed, 2 monochrome.
+ * Contrast is a ratio from 1 to 21, or 0 for an unknown or monochrome mode.
+ * Ink returns the more legible input foreground. Ties and monochrome use
+ * dark. Unknown mode returns TIDAL_RENDER_ERROR. Scale samples 1..256
+ * evenly spaced OKLab stops into 1..65536 sRGB colors in one call.
+ * Both arrays are host-endian and must be disjoint. The first sample is
+ * the first stop. Include both endpoints if size > 1. Returns 1 or 0. */
+double tidal_contrast_ratio(uint32_t a, uint32_t b, uint32_t mode);
+uint32_t tidal_color_ink(uint32_t bg, uint32_t dark, uint32_t light, uint32_t mode);
+uint32_t tidal_color_scale(const uint32_t *stops, uint32_t count, uint32_t *out, uint32_t size);
+
+/* Plain UTF-8 (up to 1 MiB). Word wrap breaks at ASCII spaces when
+ * possible. Glyph wrap preserves them. CR, LF and CRLF end lines. The
+ * final line separator adds no extra row. Height measures at most limit
+ * rows, width 0..8192. Text paints from a zero-based wrapped row in the
+ * clipped rectangle. Unused cells are untouched. Both calls return the
+ * number of rows measured or painted, or TIDAL_RENDER_ERROR. */
+enum tidal_wrap { TIDAL_WRAP_WORD = 0, TIDAL_WRAP_GLYPH = 1 };
+uint32_t tidal_wrapped_height(const char *text, uint32_t len, uint32_t width, uint32_t limit, uint32_t wrap);
+uint32_t tidal_wrapped_text(tidal_ctx *ctx, const tidal_rect *area, const char *text, uint32_t len,
+                            uint32_t first, uint32_t wrap, uint32_t fg, uint32_t bg, uint32_t attrs);
+
 enum tidal_axis { TIDAL_COLUMNS = 0, TIDAL_ROWS = 1 };
 /* Resizable pair of panes. Zero-initialize once per divider. No allocation.
  * position is the preferred first share in basis points (1..9999), or 0

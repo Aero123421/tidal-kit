@@ -504,6 +504,28 @@ await runApp({
 
 高コントラストの 2 配色は、RGB と標準の xterm 256 色で文字を 7:1 以上、枠と進捗バーを 3:1 以上にしています。独自配色ではコントラストを再確認してください。`edge` を指定すると枠と進捗バーの背景に使われ、進捗部分は `accent` になります。`surface` はボタンと選択範囲の背景です。`view(editor, { id: "query" })` 内の `LineEditor` にも配色が引き継がれます。モノクロでもフォーカス中のボタンとカーソルは反転、選択部分は下線で区別できます。`SessionView` は独自の `"light"`、`"dark"` を使います。
 
+### 使用率を色で示し、詳細をスクロールする
+
+配色が決まったら色の配列を一度だけ作ります。ここでは描画中の画面 `ui`、0～100 の整数の使用率、0 以上のスクロール行数を使います。
+
+```js
+const heat = ui.colorScale([0x102542, 0xffc447], 101);
+const details = "The CPU limit was exceeded for three consecutive checks.";
+
+function drawLoad(percent, scroll) {
+  const bg = heat[percent];
+  ui.text(0, 0, `CPU ${String(percent).padStart(3)}%`, { bg, fg: ui.ink(bg) });
+  const pane = ui.region({ y: 1, width: 20, height: 2 });
+  const last = Math.max(0, pane.wrappedHeight(details) - pane.height);
+  pane.clear();
+  pane.wrappedText(details, { offset: Math.min(scroll, last) });
+}
+drawLoad(83, 1);
+```
+
+- `colorScale(stops, size)` は 1～256 色を OKLab で等間隔に補間し、1～65,536 個の RGB 値を `Uint32Array` で返します。`ink(bg, dark, light)` は背景とコントラストが高い方の文字色を選びます。既定の候補は黒と白です。`contrastRatio(fg, bg)` で 1～21 の比を確認できます。どちらも現在の色モードを使い、末尾に `"rgb"`、`"indexed"`、`"mono"` を指定することもできます。インデックス色では標準の xterm 配色で計算します。モノクロでは暗い候補を選び、比は不明のため `null` です。
+- `wrappedHeight(text, width, { maxRows, wrap })` は折り返し後の行数を数えます。幅の既定値は領域の幅です。`wrappedText(text, { x, y, width, height, offset, wrap, fg, bg, attrs })` は空行を含む描画行数を返し、余ったセルは変更しません。既定の `"word"` は折り返し位置の空白を省きます。字下げを維持するには両方に `"glyph"` を指定します。CR・LF・CRLF で改行し、末尾の改行による余分な行は加えません。領域より幅の広い文字は `…` になります。
+
 ## モーダルとフォーカス
 
 ```js

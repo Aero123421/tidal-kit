@@ -322,3 +322,138 @@ func TestDivergingBars(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestColorScaleAndInk(t *testing.T) {
+	stops := []Color{0, 0xffffff}
+	got, err := ColorScale(stops, 3)
+	if err != nil || !reflect.DeepEqual(got, []Color{0, 0x636363, 0xffffff}) {
+		t.Fatal(got, err)
+	}
+	if one, err := ColorScale(stops, 1); err != nil || !reflect.DeepEqual(one, stops[:1]) {
+		t.Fatal(one, err)
+	}
+	got, err = ColorScale([]Color{0x123456, 0xabcdef, 0x010203}, 5)
+	check(t, err)
+	if got[0] != 0x123456 || got[2] != 0xabcdef || got[4] != 0x010203 {
+		t.Fatal(got)
+	}
+	for _, test := range []struct {
+		a, b  Color
+		mode  Mode
+		ratio float64
+	}{
+		{0, 0xffffff, RGB, 21}, {0x111111, 0x121212, Indexed, 1}, {0, 0xffffff, Mono, 0},
+	} {
+		v, ok, err := ContrastRatio(test.a, test.b, test.mode)
+		if err != nil || ok != (test.ratio != 0) || v != test.ratio {
+			t.Fatal(test, v, ok, err)
+		}
+	}
+	for _, test := range []struct {
+		bg   Color
+		mode Mode
+		want Color
+	}{
+		{0x202030, RGB, 0xffffff}, {0x757575, RGB, 0xffffff}, {0x757575, Indexed, 0}, {0, Mono, 0},
+	} {
+		if c, err := Ink(test.bg, 0, 0xffffff, test.mode); err != nil || c != test.want {
+			t.Fatal(test, c, err)
+		}
+	}
+	if c, err := Ink(0xffffff, 0x111111, 0x121212, Indexed); err != nil || c != 0x111111 {
+		t.Fatal(c, err)
+	}
+	for _, test := range []struct {
+		stops []Color
+		size  int
+	}{
+		{nil, 1}, {make([]Color, 257), 2}, {[]Color{1 << 24}, 1}, {stops, 0}, {stops, 65537},
+	} {
+		if _, err := ColorScale(test.stops, test.size); err != ErrRange {
+			t.Fatal(err)
+		}
+	}
+	for _, test := range []struct {
+		color Color
+		mode  Mode
+	}{{1 << 24, RGB}, {0, 3}} {
+		if _, err := Ink(0, 0, test.color, test.mode); err != ErrRange {
+			t.Fatal(err)
+		}
+		if _, _, err := ContrastRatio(0, test.color, test.mode); err != ErrRange {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestWrappedText(t *testing.T) {
+	const code = "start\r\n  a  b\n\r海e\u0301\r"
+	for _, v := range []struct {
+		text         string
+		width, limit int
+		wrap         Wrap
+		want         int
+	}{
+		{"", 3, MaxText, WrapWord, 0}, {"a b", 0, MaxText, WrapWord, 0}, {"text", 5, 0, WrapWord, 0},
+		{"ab   cd", 3, MaxText, WrapWord, 2}, {"ab   cd", 3, MaxText, WrapGlyph, 3},
+		{code, 3, MaxText, WrapGlyph, 6}, {code, 3, 2, WrapGlyph, 2}, {"海\r\n", 1, MaxText, WrapGlyph, 1}, {"海\r\n", 1, MaxText, WrapWord, 1},
+	} {
+		if n, err := WrappedHeight(v.text, v.width, v.limit, v.wrap); err != nil || n != v.want {
+			t.Fatal(v, n, err)
+		}
+	}
+	s := surface(t)
+	check(t, s.Fill(0, 0, 40, 8, '.', Style{}))
+	area := Rect{X: 37, Y: 2, Width: 12, Height: 6}
+	style := Style{FG: 0x123456, BG: 0xabcdef, Attrs: Bold | Underline}
+	n, err := s.WrappedText(area, code, 2, WrapGlyph, style)
+	if err != nil || n != 4 {
+		t.Fatal(n, err)
+	}
+	text, err := s.Snapshot()
+	check(t, err)
+	lines := strings.Split(text, "\n")
+	for i, want := range []string{".  a", ".  b", "....", ".海e\u0301", "...."} {
+		if !strings.HasSuffix(lines[i+2], want) {
+			t.Fatal(text)
+		}
+	}
+	if c, ok, err := s.CellAt(37, 5); err != nil || !ok || c.Style != style || c.Width != 2 {
+		t.Fatal(c, ok, err)
+	}
+	if n, err := s.WrappedText(Rect{Width: 1, Height: 1}, "海", 0, WrapGlyph, style); err != nil || n != 1 {
+		t.Fatal(n, err)
+	}
+	if c, ok, err := s.CellAt(0, 0); err != nil || !ok || c.Text() != "…" {
+		t.Fatal(c, ok, err)
+	}
+	max := int64(1<<32 - 1)
+	if n, err := s.WrappedText(area, code, int(max), WrapWord, style); err != nil || n != 0 {
+		t.Fatal(n, err)
+	}
+	for _, v := range []struct {
+		text string
+		rows int
+		wrap Wrap
+	}{
+		{"ok", -1, WrapWord}, {"ok", int(max + 1), WrapWord}, {"ok", 1, 2}, {"\xff", 0, WrapWord},
+		{strings.Repeat("x", MaxText+1), 0, WrapWord},
+	} {
+		if _, err := WrappedHeight(v.text, 1, v.rows, v.wrap); err != ErrRange {
+			t.Fatal(err)
+		}
+		if _, err := s.WrappedText(area, v.text, v.rows, v.wrap, style); err != ErrRange {
+			t.Fatal(err)
+		}
+	}
+	if _, err := WrappedHeight(code, MaxAxis+1, 1, WrapWord); err != ErrRange {
+		t.Fatal(err)
+	}
+	if _, err := s.WrappedText(area, code, 1, WrapWord, Style{FG: 1 << 24}); err != ErrRange {
+		t.Fatal(err)
+	}
+	check(t, s.Close())
+	if _, err := s.WrappedText(area, code, 1, WrapWord, style); err != ErrClosed {
+		t.Fatal(err)
+	}
+}

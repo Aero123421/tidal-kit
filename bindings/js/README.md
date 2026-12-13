@@ -403,6 +403,28 @@ Pass a theme to `ui.draw`, `region.draw` or a subtree such as `column({ theme: t
 
 The two high-contrast presets provide at least 7:1 for text and 3:1 for borders and progress bars in RGB and the standard xterm 256-color palette. Recheck contrast after overriding colors. Setting `edge` colors panel borders and the progress track, with `accent` for the fill. Buttons and selections use `surface`. A `LineEditor` in `view(editor, { id: "query" })` inherits the theme. In monochrome, focused buttons and carets use reverse video and selected text stays underlined. `SessionView` keeps its own `"light"` and `"dark"` themes.
 
+### Color a reading and scroll its details
+
+Build the scale once per palette. This example uses a live screen `ui`, whole percentages from 0 to 100 and a nonnegative row offset.
+
+```js
+const heat = ui.colorScale([0x102542, 0xffc447], 101);
+const details = "The CPU limit was exceeded for three consecutive checks.";
+
+function drawLoad(percent, scroll) {
+  const bg = heat[percent];
+  ui.text(0, 0, `CPU ${String(percent).padStart(3)}%`, { bg, fg: ui.ink(bg) });
+  const pane = ui.region({ y: 1, width: 20, height: 2 });
+  const last = Math.max(0, pane.wrappedHeight(details) - pane.height);
+  pane.clear();
+  pane.wrappedText(details, { offset: Math.min(scroll, last) });
+}
+drawLoad(83, 1);
+```
+
+- `colorScale(stops, size)` samples 1–256 evenly spaced OKLab stops into a reusable `Uint32Array` of 1–65,536 RGB values. `ink(bg, dark, light)` chooses the higher contrast foreground, defaulting to black and white. Check `contrastRatio(fg, bg)` for the ratio from 1 to 21. Both use the current mode, or accept a final `"rgb"`, `"indexed"` or `"mono"` argument. Indexed uses the standard xterm palette. Mono returns the dark choice and an unknown ratio (`null`).
+- `wrappedHeight(text, width, { maxRows, wrap })` counts rows. Width defaults to the pane width. `wrappedText(text, { x, y, width, height, offset, wrap, fg, bg, attrs })` returns the rows painted, including blank lines. Unused cells stay untouched. Default `"word"` drops spaces at soft breaks. Use `"glyph"` in both calls to keep indentation. CR, LF and CRLF break lines. A final break adds no extra row. A glyph too wide for the pane becomes `…`.
+
 ### Clip a custom painter
 
 Use `ui.region(bounds)` when a long label, chart or image should stop at a widget's edge. Its drawing methods start at the region's own `(0, 0)`. The outer screen owns rendering and cleanup.

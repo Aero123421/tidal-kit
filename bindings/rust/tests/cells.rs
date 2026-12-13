@@ -1,7 +1,8 @@
 use std::time::Duration;
 use tidal_kit::{
-    ansi_width, Action, AnsiColors, AnsiOptions, App, Attrs, Error, Event, Mode, Options, Result,
-    Style, TestScreen, TextArea, Theme, Tidal, MAX_TEXT_BYTES,
+    ansi_width, color_scale, contrast_ratio, ink, wrapped_height, Action, AnsiColors, AnsiOptions,
+    App, Attrs, Error, Event, Mode, Options, Rect, Result, Style, TestScreen, TextArea, Theme,
+    Tidal, Wrap, MAX_TEXT_BYTES,
 };
 
 #[test]
@@ -136,5 +137,94 @@ fn headless_check_tracks_a_wide_caret_with_no_text_change() -> Result<()> {
         .attrs
         .contains(Attrs::REVERSE));
     assert_eq!(screen.step_bytes(Duration::ZERO)?, None);
+    Ok(())
+}
+
+#[test]
+fn perceptual_scale_and_ink_follow_the_active_output_mode() -> Result<()> {
+    let stops = [0, 0xffffff];
+    assert_eq!(color_scale(&stops, 3)?, [0, 0x636363, 0xffffff]);
+    assert_eq!(color_scale(&stops, 1)?, [0]);
+    assert_eq!(color_scale(&[0xff123456], 3)?, [0x123456; 3]);
+    let authored = [0x263448, 0xf1f1f1, 0xc94c35];
+    assert_eq!(color_scale(&authored, 5)?[2], authored[1]);
+    for (input, len) in [
+        (&[][..], 1),
+        (&[1; 257], 1),
+        (&stops, 0),
+        (&stops, 65_537),
+        (&stops, usize::MAX),
+    ] {
+        assert_eq!(color_scale(input, len), Err(Error::InvalidColorScale));
+    }
+    let mut ui = Tidal::new(4, 2)?;
+    assert_eq!(ui.mode(), Mode::Rgb);
+    assert_eq!(contrast_ratio(0, 0xffffff, ui.mode()), Some(21.0));
+    assert_eq!(ink(0x202030, 0, 0xffffff, ui.mode()), 0xffffff);
+    assert_eq!(ink(0x757575, 0, 0xffffff, ui.mode()), 0xffffff);
+    ui.set_mode(Mode::Indexed)?;
+    ui.resize(8, 3)?;
+    assert_eq!(contrast_ratio(0x111111, 0x121212, ui.mode()), Some(1.0));
+    assert_eq!(ink(0x757575, 0, 0xffffff, ui.mode()), 0);
+    assert_eq!(ink(0xffffff, 0x111111, 0x121212, ui.mode()), 0x111111);
+    ui.set_mode(Mode::Mono)?;
+    assert_eq!(contrast_ratio(0, 0xffffff, ui.mode()), None);
+    assert_eq!(ink(0, 0x123456, 0xffffff, ui.mode()), 0x123456);
+    Ok(())
+}
+
+#[test]
+fn wrapped_rows_clip_to_the_pane_and_preserve_code_indentation() -> Result<()> {
+    let mut ui = Tidal::new(5, 3)?;
+    let style = Style::new(0xffffff, 0x123456).with(Attrs::REVERSE);
+    let text = "a   b\r\n\r👩‍💻e\u{301}\n海\r";
+    assert_eq!(wrapped_height(text, 3, None, Wrap::Glyph)?, 5);
+    assert_eq!(wrapped_height(text, 3, Some(2), Wrap::Glyph)?, 2);
+    let area = Rect::new(2, 0, 8, 5);
+    ui.fill(ui.area(), '#', Style::default());
+    assert_eq!(ui.wrapped_text(area, text, 1, Wrap::Glyph, style)?, 3);
+    let expected = "## b#\n#####\n##👩‍💻e\u{301}";
+    assert_eq!(ui.snapshot()?, expected);
+    assert_eq!(ui.cell_at(2, 0).unwrap().style, style);
+    assert_eq!(ui.cell_at(3, 2).unwrap().width, 0);
+    assert_eq!(
+        ui.wrapped_text(area, text, u32::MAX, Wrap::Glyph, style)?,
+        0
+    );
+    assert_eq!(ui.snapshot()?, expected);
+    assert_eq!(ui.wrapped_text(area, "a   b", 1, Wrap::Word, style)?, 1);
+    assert_eq!(ui.cell_at(2, 0).unwrap().text(), "b");
+    for wrap in [Wrap::Word, Wrap::Glyph] {
+        assert_eq!(wrapped_height("海\r\n", 1, None, wrap)?, 1);
+    }
+    let narrow = Rect::new(0, 0, 1, 3);
+    assert_eq!(ui.wrapped_text(narrow, "海\r\n", 0, Wrap::Glyph, style)?, 1);
+    assert_eq!(ui.cell_at(0, 0).unwrap().text(), "…");
+    Ok(())
+}
+
+#[test]
+fn wrapping_handles_empty_and_bounded_input() -> Result<()> {
+    let mut ui = Tidal::new(3, 1)?;
+    let wrap = Wrap::default();
+    assert_eq!(wrap, Wrap::Word);
+    assert_eq!(wrapped_height("", 10, None, wrap)?, 0);
+    assert_eq!(wrapped_height("x", 0, None, wrap)?, 0);
+    assert_eq!(wrapped_height("x", 8192, Some(0), wrap)?, 0);
+    assert_eq!(
+        wrapped_height("x", 8193, None, wrap),
+        Err(Error::InvalidWrapWidth)
+    );
+    let mut text = "x".repeat(MAX_TEXT_BYTES);
+    assert_eq!(wrapped_height(&text, 3, Some(1), wrap)?, 1);
+    text.push('x');
+    assert_eq!(
+        wrapped_height(&text, 3, None, wrap),
+        Err(Error::TextTooLong)
+    );
+    assert_eq!(
+        ui.wrapped_text(ui.area(), &text, 0, wrap, Style::default()),
+        Err(Error::TextTooLong)
+    );
     Ok(())
 }

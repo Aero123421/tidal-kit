@@ -386,6 +386,27 @@ extern "C" {
         tab_stop: u32,
         colors: u32,
     ) -> u32;
+    pub fn tidal_contrast_ratio(a: u32, b: u32, mode: u32) -> f64;
+    pub fn tidal_color_ink(bg: u32, dark: u32, light: u32, mode: u32) -> u32;
+    pub fn tidal_color_scale(stops: *const u32, count: u32, out: *mut u32, size: u32) -> u32;
+    pub fn tidal_wrapped_height(
+        text: *const u8,
+        len: u32,
+        width: u32,
+        limit: u32,
+        wrap: u32,
+    ) -> u32;
+    pub fn tidal_wrapped_text(
+        ctx: Context,
+        area: *const Rect,
+        text: *const u8,
+        len: u32,
+        first: u32,
+        wrap: u32,
+        fg: u32,
+        bg: u32,
+        attrs: u32,
+    ) -> u32;
     pub fn tidal_ansi_width(bytes: *const u8, len: u32, tab_stop: u32) -> u32;
     pub fn tidal_cell_at(ctx: Context, x: u32, y: u32, out: *mut [u32; 14]) -> u32;
     pub fn tidal_text_cursor(ctx: Context, out: *mut [u32; 2]) -> u32;

@@ -51,6 +51,27 @@ with Tidal(48, 6, mode=Mode.RGB) as ui:
 - `line` の座標だけは点字 1 セルを横 2、縦 4 に分割した点単位です。`progress` の値は 0〜1 の範囲に収めます。
 - Tidal と Decoder は作成したスレッドで使用します。Tidal は with を使うか、明示的に close してください。
 
+## 数値に色を付けて詳細をスクロールする
+
+```python
+from tidal import Attr, Tidal, color_scale, ink, wrapped_height
+
+scale = color_scale([0x17546B, 0xFFB441], 101)
+details = "ドライブ 2\nバックアップが必要です"
+with Tidal(12, 3, mode="indexed") as ui:
+    bg = scale[85]
+    fg = ink(bg, 0, 0xFFFFFF, ui.mode)
+    ui.text(0, 0, "85%", bg=bg, fg=fg, attrs=Attr.BOLD)
+    assert wrapped_height(details, ui.width) == 3
+    rows = ui.wrapped_text(0, 1, ui.width, 2, details, offset=1)
+    assert rows == 2
+    print(ui.snapshot())
+```
+
+配色は描画ループの外で一度だけ作成します。`color_scale` は 1～256 色の RGB を等間隔に配置して OKLab で補間し、1～65,536 色の RGB をリストで返します。`ink(bg, dark, light, mode)` は RGB または標準の xterm パレットでコントラストが高い方を選び、同値またはモノクロの場合は `dark` を返します。基準を満たすかは `contrast_ratio(a, b, mode)` で確認できます。モノクロでは `None` です。
+
+高さは実際に表示できる幅（0～8192）で測り、必要なら `max_rows` で上限を指定します。計測も描画も最大 1 MiB の UTF-8 テキスト（`str` または `bytes`）を受け取り、既定は `wrap="word"` です。字下げを残すには両方に `wrap="glyph"` を指定します。`offset` は空行を含む折り返し後の行数です。幅に収まらない文字は `…` になります。未使用のセルは更新されないので、再描画の前に古い文字を消してください。
+
 ## 色付きログを表示してセルを確認する
 
 ANSI で装飾されたログには `ansi_line()` を使います。通常の `text()` は ANSI を解釈しません。

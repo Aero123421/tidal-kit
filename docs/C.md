@@ -79,6 +79,14 @@ For multiple controls, follow the queue's layout and routing pattern.
 3. Mark dialog controls with `TIDAL_FOCUS_MODAL` and pass 1 for the modal argument while open. Closing restores the previous eligible control. A focus change drops any remaining paste bytes. If a retained child already received paste-begin, send it focus-out and paste-end directly to abandon the edit. The queue prevents opening a dialog mid-paste.
 4. Destroy the handles once after the run. The picker copies packed NUL-terminated labels. Its selected value is the original job index plus one, or zero for no match. Filtering never changes which job a ticket represents.
 
+## Draw the visible rows
+
+For a two-dimensional table, use a [data grid](DATA-GRID.md) with your own records. Call `tidal_grid_begin` each draw. Fill a single byte buffer with the visible heading labels, followed by visible data in row-major order. Use the returned column spans to look up the original column numbers. Frozen columns may precede a gap. Pass the offsets, including the end offset, to `tidal_grid_paint`. The [C test](../tests/smoke.c) scrolls to the last row of a virtual table with `UINT32_MAX` rows and supplies four labels.
+
+For long descriptions, choose `TIDAL_WRAP_WORD` for prose or `TIDAL_WRAP_GLYPH` to keep spaces. Pass the clipped width and the same wrap mode to `tidal_wrapped_height` and `tidal_wrapped_text`. The latter starts at a zero-based wrapped row. Fill the area first if shorter text must erase an older value. Both return a row count or `TIDAL_RENDER_ERROR`.
+
+For a heatmap, sample an array of RGB stops once with `tidal_color_scale`. For each background, use `tidal_color_ink` to choose the foreground with higher contrast. `tidal_contrast_ratio` uses the standard xterm palette in indexed mode. A zero result means contrast is unknown. Keep a label, marker or underline visible [without color](ACCESSIBILITY.md).
+
 ## Track hover and precise pointer positions
 
 For a canvas or a draggable divider, set `.mouse = 1` and `.flags = TIDAL_MOUSE_HOVER | TIDAL_MOUSE_PIXELS_AUTO` in the program. Hover reports motion without a pressed button. You can use either option independently. For example, this helper tests a narrow drag handle centered on a divider at column 12. Call it only on `TIDAL_EVENT`.
