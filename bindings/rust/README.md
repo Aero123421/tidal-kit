@@ -193,6 +193,8 @@ fn main() -> Result<()> {
 
 For a line and column, use `draft.move_to(row, column, extend)?`. Both coordinates start at zero. The column counts terminal cells. Inside a tab or wide glyph the caret stops at its left edge. Pass `true` to extend from the current anchor.
 
+For repeated reads, keep a `Vec<u8>` in your app. Call `buffer.resize(draft.text_len()?, 0)`, then `draft.text_into(&mut buffer)?`. The returned `&str` borrows the filled prefix of your buffer and survives later edits. For just the selection use `draft.selected_text_into(&mut buffer)?`. Both methods leave a short buffer untouched and return `Error::TextArea`.
+
 ## Filter a growing list
 
 Use `Picker` for a fixed menu. For a changing collection, keep a `Field` for the query, a `FilterIndex` for the labels and a `VirtualList` for the visible results. Try the [job filter](examples/filter.rs) in the full SDK or a checkout.
@@ -213,11 +215,16 @@ use tidal_kit::{find, Field, FilterIndex};
 fn main() -> tidal_kit::Result<()> {
     let query = Field::new("ks", FilterIndex::MAX_QUERY_BYTES)?;
     let mut labels = FilterIndex::from_labels(["海Kſ", "docs", "海Kſ"])?;
-    labels.push("KS")?;
     let mut buffer = [0; FilterIndex::MAX_QUERY_BYTES];
     let q = query.text_into(&mut buffer)?;
     let mut hits = vec![0; labels.len()];
-    let count = labels.filter_into(q, &mut hits)?;
+    let mut count = labels.filter_into(q, &mut hits)?;
+    assert_eq!(&hits[..count], &[0, 2]);
+
+    let first = labels.len();
+    labels.extend(["KS", "help"])?;
+    hits.resize(labels.len(), 0);
+    count += labels.filter_from_into(q, first, &mut hits[count..])?;
     assert_eq!(&hits[..count], &[0, 2, 3]);
     let label = labels.get(hits[0] as usize).unwrap();
     assert_eq!(&label[find(label, q)?.unwrap()], "Kſ");
@@ -225,7 +232,9 @@ fn main() -> tidal_kit::Result<()> {
 }
 ```
 
-`filter(query)?` returns a new vector. `filter_into` reuses a slice and returns the **total** match count, even when only a prefix fits. Resize your results buffer after appending labels or read just `&hits[..count.min(hits.len())]`. For an input stream, [wake the app](#wake-an-idle-screen-from-a-worker) and refresh once per batch.
+`filter(query)?` returns a new vector. `filter_from(query, first)?` searches only the newly appended rows and returns their original IDs. Reuse results only if the query is unchanged and you kept every previous hit. After a query edit or index rebuild, start over with a full search.
+
+The `_into` methods return the **total** matches in the searched rows, even when only a prefix fits. The example reserves enough slots for every match. With a smaller buffer, use `&hits[..count.min(hits.len())]`. For an input stream, [wake the app](#wake-an-idle-screen-from-a-worker) and refresh once per batch.
 
 ## Navigate a data grid
 

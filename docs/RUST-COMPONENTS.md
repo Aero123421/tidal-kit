@@ -155,12 +155,13 @@ In `App::draw`, pass the current pane and keyboard focus to `grid.draw`. Use `fr
 
 ## Filter incoming records
 
-Try the [job filter](../bindings/rust/README.md#filter-a-growing-list) to search a changing collection. The example appends batches on F5. For background updates, send a batch through a bounded channel and call [`Waker::notify`](../bindings/rust/README.md#wake-an-idle-screen-from-a-worker) after sending. Append the labels in `App::wake` and filter once per batch.
+Try the [job filter](../bindings/rust/README.md#filter-a-growing-list) to search a changing collection. F5 appends a batch and searches only the new labels. For background updates, send a batch through a bounded channel and call [`Waker::notify`](../bindings/rust/README.md#wake-an-idle-screen-from-a-worker) after sending. Append the labels in `App::wake` and filter once per batch.
 
 1. Use `Field::new("", FilterIndex::MAX_QUERY_BYTES)?` for a search box. A standalone field can hold 1–65,536 UTF-8 bytes. Call `draw(ui, area, "Filter", focused, theme)?` each frame. Only the first row is used. Register a capture region for mouse selection. `state()?.cursor` and `state()?.selection` are UTF-8 byte offsets. For the screen position in cells, use `ui.text_cursor()`.
 2. Route keys, focus changes and the entire paste to `field.handle(event)?`. Refilter on `FieldResult::Edited`. Redraw on `Moved` without searching. A paste commits only at its end. Tabs, line breaks, malformed UTF-8 or overflow reject the entire edit. On `Rejected`, keep the last results and display a warning. Only `Submitted` requests a choice. A rejected edit blocks Enter until a successful edit, set or Escape. Escape returns `Cancelled` and leaves the text intact.
 3. Pack labels once with `FilterIndex::from_labels`, then append with `push` or `extend`. Each query scans up to 1,048,576 labels, 64 MiB total. Queries use up to 512 bytes. [Unicode simple case folding](TEXT-SEARCH.md) preserves duplicate positions and original byte offsets. NULs and newlines are valid inside labels. Invalid UTF-8 interrupts a match. Use `get_bytes` for raw data.
 4. Save the selected original row before overwriting the results. Keep a `Vec<u32>` sized to `index.len()`, call `index.filter_into(query, &mut hits)?`, and pass the returned count to `list.set_len`. Use `hits[..count].binary_search(&old_row)` to restore selection if the same record still matches. Paint only visible rows. To reorder or remove records, call `clear` and rebuild the index in the new order.
+5. For an unchanged query, save `first = index.len()` **before** appending. Resize `hits` to the new index length, then use `count += index.filter_from_into(query, first, &mut hits[count..])?` and update `list.set_len(count)`. The old hits remain valid and new IDs follow them in source order. After editing the query or rebuilding the index, repeat the full search in step 4.
 
 ## Edit multiline text
 
@@ -174,6 +175,8 @@ cargo run --locked --offline --features static --example compose | wc -c
 Compose starts empty. Enter inserts a newline. Ctrl+S closes the session and writes the exact UTF-8 bytes to stdout. Esc and Ctrl+C write nothing. The pipeline counts the submitted bytes, including newlines.
 
 Use `TextArea::new("", 65_536)?` for a 64 KiB editor. Route events, including every paste byte, through `handle`, which returns `Result<EditResult>`. Handle errors in your app. Redraw on `EditResult::Moved` or `Edited` and show feedback on `Rejected`. Pass the current focus and rectangle to `draw`. Read `state()?.column` in terminal cells and slice `text()?` with `state()?.selection` in bytes. `insert` replaces that selection and `set` resets history. See [TextArea](TEXTAREA.md) for editing keys and limits.
+
+For repeated snapshots, reuse a byte buffer. `text_len()?` gives the committed byte count without copying. `text_into(&mut buffer)?` and `selected_text_into(&mut buffer)?` return a UTF-8 slice borrowed from the buffer. A short buffer stays untouched and returns `Error::TextArea`. Unfinished pastes stay out of the snapshot.
 
 ## Review a patch with a command menu
 

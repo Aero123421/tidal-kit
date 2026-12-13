@@ -43,8 +43,8 @@ pub fn find(label: impl AsRef<[u8]>, query: &str) -> Result<Option<Range<usize>>
     }
 }
 
-/// Append-only labels packed once for repeated searches. Each query scans
-/// the packed bytes in a single native call using the rules of [find].
+/// Append-only labels packed once for repeated searches. A full query
+/// scans the packed bytes in one native call using the rules of [find].
 /// Labels may be empty or duplicated and may contain NULs and newlines.
 /// Results refer to original, zero-based positions in insertion order.
 ///
@@ -151,14 +151,33 @@ impl FilterIndex {
 
     /// Collect every matching row. Use [Self::filter_into] to reuse storage.
     pub fn filter(&self, query: &str) -> Result<Vec<u32>> {
+        self.filter_from(query, 0)
+    }
+
+    /// Search only rows starting at `first`, returning original row IDs.
+    /// Use the old label count as `first` after appending a batch. A changed
+    /// query or a rebuilt index requires a full search.
+    ///
+    /// ```
+    /// use tidal_kit::FilterIndex;
+    /// let mut files = FilterIndex::from_labels(["main.rs", "notes"])?;
+    /// let mut hits = files.filter(".rs")?;
+    /// let first = files.len();
+    /// files.extend(["README", "lib.rs"])?;
+    /// hits.extend(files.filter_from(".rs", first)?);
+    /// assert_eq!(hits, [0, 3]);
+    /// # Ok::<(), tidal_kit::Error>(())
+    /// ```
+    pub fn filter_from(&self, query: &str, first: usize) -> Result<Vec<u32>> {
+        let count = self.len().checked_sub(first).ok_or(Error::InvalidFilter)?;
         if query.len() > Self::MAX_QUERY_BYTES {
             return Err(Error::InvalidFilter);
         }
         let mut rows = Vec::new();
-        rows.try_reserve_exact(self.len())
+        rows.try_reserve_exact(count)
             .map_err(|_| Error::Allocation)?;
-        rows.resize(self.len(), 0);
-        let total = self.filter_into(query, &mut rows)?;
+        rows.resize(count, 0);
+        let total = self.filter_from_into(query, first, &mut rows)?;
         rows.truncate(total);
         Ok(rows)
     }
@@ -167,25 +186,36 @@ impl FilterIndex {
     /// `min(total, rows.len())` slots with their indices. Further slots are
     /// untouched. Pass an empty slice to count only. No allocation.
     pub fn filter_into(&self, query: &str, rows: &mut [u32]) -> Result<usize> {
-        if query.len() > Self::MAX_QUERY_BYTES {
+        self.filter_from_into(query, 0, rows)
+    }
+
+    /// Like [Self::filter_into], restricted to `first..self.len()`. Returns
+    /// the number of matches in this suffix, even if only a prefix fits.
+    /// IDs still index the original labels. Pass the unused tail of a results
+    /// buffer to append to a previous search. Starting at the end returns
+    /// zero. An index past the end returns [Error::InvalidFilter].
+    pub fn filter_from_into(&self, query: &str, first: usize, rows: &mut [u32]) -> Result<usize> {
+        if first > self.len() || query.len() > Self::MAX_QUERY_BYTES {
             return Err(Error::InvalidFilter);
         }
         check_abi()?;
-        // SAFETY: offsets always contains len()+1 monotone boundaries spanning
+        let count = self.len() - first;
+        // SAFETY: the index contains len()+1 monotone boundaries spanning
         // data. All lengths fit u32 and rows is a separate writable slice.
         let total = unsafe {
-            ffi::tidal_filter(
+            ffi::tidal_filter_from(
                 self.data.as_ptr(),
                 self.data.len() as u32,
                 self.offsets.as_ptr(),
                 self.len() as u32,
+                first as u32,
                 query.as_ptr(),
                 query.len() as u32,
                 rows.as_mut_ptr(),
-                rows.len().min(self.len()) as u32,
+                rows.len().min(count) as u32,
             )
         };
-        if total == u32::MAX {
+        if total as usize > count {
             Err(Error::InvalidFilter)
         } else {
             Ok(total as usize)

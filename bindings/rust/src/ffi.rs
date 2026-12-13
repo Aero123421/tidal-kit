@@ -412,11 +412,12 @@ extern "C" {
         query_len: u32,
         out: *mut [u32; 2],
     ) -> u32;
-    pub fn tidal_filter(
+    pub fn tidal_filter_from(
         data: *const u8,
         len: u32,
         offsets: *const u32,
         count: u32,
+        first: u32,
         query: *const u8,
         query_len: u32,
         indices: *mut u32,

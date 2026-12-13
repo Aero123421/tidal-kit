@@ -14,6 +14,38 @@ fn ctrl(c: char) -> Event {
 }
 
 #[test]
+fn caller_buffers_hold_complete_committed_utf8_or_remain_untouched() -> Result<()> {
+    use tidal_kit::Error;
+    let text = "海\r\nA";
+    let mut draft = TextArea::new(text, 128)?;
+    assert_eq!(draft.text_len()?, text.len());
+    assert_eq!(draft.selected_text_into(&mut [])?, "");
+    draft.select_bytes(5, 0)?;
+    let mut storage = [0xff; 10];
+    assert_eq!(draft.text_into(&mut storage[..5]), Err(Error::TextArea));
+    assert_eq!(
+        draft.selected_text_into(&mut storage[..4]),
+        Err(Error::TextArea)
+    );
+    assert_eq!(storage, [0xff; 10]);
+    let selected = draft.selected_text_into(&mut storage[..5])?;
+    assert_eq!(selected, "海\r\n");
+    draft.handle(Event::PasteBegin)?;
+    draft.handle(Event::PasteByte(b'x'))?;
+    assert_eq!(draft.text_len()?, text.len());
+    let snapshot = draft.text_into(&mut storage)?;
+    assert_eq!(draft.handle(Event::PasteEnd)?, Edited);
+    assert_eq!(snapshot, text);
+    assert_eq!(storage[text.len()..], [0xff; 4]);
+    assert_eq!(draft.text_len()?, 2);
+    assert_eq!(draft.text_into(&mut storage[..2])?, "xA");
+    draft.set("")?;
+    assert_eq!(draft.text_len()?, 0);
+    assert_eq!(draft.text_into(&mut [])?, "");
+    Ok(())
+}
+
+#[test]
 fn limits_and_controls_are_atomic() -> Result<()> {
     for max in [0, MAX_TEXT_BYTES + 1, usize::MAX] {
         assert!(TextArea::new("", max).is_err());

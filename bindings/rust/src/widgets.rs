@@ -744,28 +744,71 @@ impl TextArea {
         }
     }
 
+    fn read(&self, buffer: &mut [u8], selected: bool) -> u32 {
+        let copy = if selected {
+            ffi::tidal_textarea_selected
+        } else {
+            ffi::tidal_textarea_text
+        };
+        let capacity = buffer.len().min(super::MAX_TEXT_BYTES) as u32;
+        // SAFETY: both readers borrow a live editor and copy only if
+        // the complete value fits in the caller's writable storage.
+        unsafe { copy(self.handle.as_ptr(), buffer.as_mut_ptr(), capacity) }
+    }
+
+    fn read_into<'a>(&self, buffer: &'a mut [u8], selected: bool) -> Result<&'a str> {
+        let n = self.read(buffer, selected) as usize;
+        if n > super::MAX_TEXT_BYTES {
+            return Err(Error::TextArea);
+        }
+        let bytes = buffer.get(..n).ok_or(Error::TextArea)?;
+        std::str::from_utf8(bytes).map_err(|_| Error::TextArea)
+    }
+
     /// Copy just the selection in document order. Empty if nothing is selected.
     pub fn selected_text(&self) -> Result<String> {
         copy_editor_text(super::MAX_TEXT_BYTES, Error::TextArea, |buf| {
-            // SAFETY: live editor and at most 1 MiB of writable storage, never retained.
-            unsafe {
-                ffi::tidal_textarea_selected(
-                    self.handle.as_ptr(),
-                    buf.as_mut_ptr(),
-                    buf.len() as u32,
-                )
-            }
+            self.read(buf, true)
         })
+    }
+
+    /// Copy the selection into reusable storage. A short buffer is untouched
+    /// and returns [Error::TextArea]. Use `state()?.selection.len()` to size it.
+    pub fn selected_text_into<'a>(&self, buffer: &'a mut [u8]) -> Result<&'a str> {
+        self.read_into(buffer, true)
     }
 
     /// Copy the document, excluding any paste in progress.
     pub fn text(&self) -> Result<String> {
         copy_editor_text(super::MAX_TEXT_BYTES, Error::TextArea, |buf| {
-            // SAFETY: live editor and at most 1 MiB of writable storage, never retained.
-            unsafe {
-                ffi::tidal_textarea_text(self.handle.as_ptr(), buf.as_mut_ptr(), buf.len() as u32)
-            }
+            self.read(buf, false)
         })
+    }
+
+    /// Committed document length in UTF-8 bytes, without copying the text.
+    pub fn text_len(&self) -> Result<usize> {
+        let n = self.read(&mut [], false) as usize;
+        (n <= super::MAX_TEXT_BYTES)
+            .then_some(n)
+            .ok_or(Error::TextArea)
+    }
+
+    /// Copy the committed document into reusable storage and borrow the filled
+    /// prefix. A short buffer is untouched and returns [Error::TextArea].
+    ///
+    /// ```
+    /// use tidal_kit::TextArea;
+    /// let mut draft = TextArea::new("海", 256)?;
+    /// let mut bytes = vec![0; draft.text_len()?];
+    /// let snapshot = draft.text_into(&mut bytes)?;
+    /// draft.insert("辺")?;
+    /// assert_eq!(snapshot, "海"); // The snapshot borrows only the buffer.
+    /// bytes.resize(draft.text_len()?, 0);
+    /// assert_eq!(draft.text_into(&mut bytes)?, "海辺");
+    /// # Ok::<(), tidal_kit::Error>(())
+    /// ```
+    pub fn text_into<'a>(&self, buffer: &'a mut [u8]) -> Result<&'a str> {
+        self.read_into(buffer, false)
     }
 
     /// Read cursor and selection without copying the document.

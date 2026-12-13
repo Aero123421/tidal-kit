@@ -39,11 +39,16 @@ impl Jobs {
         self.list.selected().map(|row| self.hits[row] as usize)
     }
 
-    fn refresh(&mut self) -> Result<()> {
+    fn refresh(&mut self, first: usize) -> Result<()> {
         let previous = self.selected();
         let mut buffer = [0; FilterIndex::MAX_QUERY_BYTES];
         let query = self.query.text_into(&mut buffer)?;
-        let count = self.labels.filter_into(query, &mut self.hits)?;
+        // Only appending with an unchanged query can keep the old hits.
+        let keep = if first == 0 { 0 } else { self.list.len() };
+        let added = self
+            .labels
+            .filter_from_into(query, first, &mut self.hits[keep..])?;
+        let count = keep + added;
         self.list.set_len(count);
         self.rows_changed = true;
         // IDs stay sorted. Only the first count slots describe this query.
@@ -59,12 +64,12 @@ impl Jobs {
             (start..start + count).map(|i| format!("#{:06}  {}", i + 1, tasks[i % tasks.len()])),
         )?;
         self.hits.resize(self.labels.len(), 0);
-        self.refresh()
+        self.refresh(start)
     }
 
     fn input(&mut self, event: Event) -> Result<Action> {
         match self.query.handle(event)? {
-            FieldResult::Edited => self.refresh()?,
+            FieldResult::Edited => self.refresh(0)?,
             FieldResult::Submitted if self.stale_click => return Ok(Action::Redraw),
             FieldResult::Submitted => {
                 self.choice = self.selected();
