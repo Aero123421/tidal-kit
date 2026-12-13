@@ -16,6 +16,8 @@ test("adding a note keeps the original image and emits its SHA-256", async () =>
     screen.press(":");
     screen.paste("位置を確認");
     screen.press("q");
+    await review.addCapture(2, "second.png", png);
+    assert.match((await screen.render()).rows[0], /Note for #1 · [0-9a-f]{8}/);
     screen.press("enter");
     assert.equal(screen.stopped, false);
     const frame = await screen.render();
@@ -26,6 +28,16 @@ test("adding a note keeps the original image and emits its SHA-256", async () =>
     assert.equal((await screen.render()).ansi.length, 0);
     screen.resize(50, 16);
     assert.match((await screen.render()).text, /位置を確認q/);
+    screen.press(":");
+    screen.paste("Another note");
+    review.log.clear();
+    review.log.push({ text: "Replacement entry" });
+    screen.press("enter");
+    const missing = await screen.render();
+    assert.match(missing.rows[0], /Target unavailable/);
+    assert.match(missing.text, /Another note/);
+    assert.equal(notes.length, 1);
+    screen.press("escape");
     screen.press("q");
     assert.equal(screen.stopped, true);
   } finally {

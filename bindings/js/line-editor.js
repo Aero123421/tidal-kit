@@ -1,6 +1,6 @@
 // Single-line text, selection and bounded history. No filesystem, terminal
 // ownership or clipboard side effects. Offsets are always UTF-16 boundaries.
-import { Attr, defaultTheme } from "./index.js";
+import { Attr, Region, defaultTheme } from "./index.js";
 
 const utf8 = new TextEncoder();
 const MAX_LINE = 65536;
@@ -307,8 +307,11 @@ export class LineEditor {
     const empty = !this.#s;
     const s = empty ? checked(placeholder, MAX_LINE) : this.#s;
     let row = this.#layout;
+    // Painting is local to the region; input always comes from the screen.
+    const left = x + (ui instanceof Region ? ui.x : 0);
+    const top = y + (ui instanceof Region ? ui.y : 0);
     const box = this.#bounds;
-    if (box && (box.x !== x || box.y !== y || box.width !== width || (row.focus && !focused)))
+    if (box && (box.x !== left || box.y !== top || box.width !== width || (row.focus && !focused)))
       this.cancelPointer();
     if (!row || row.owner.deref() !== ui || row.width !== width || row.focus !== focused ||
         row.s !== s || row.cursor !== this.#cursor) {
@@ -318,7 +321,7 @@ export class LineEditor {
       this.#layout = row;
       this.#left = row.start;
     }
-    this.#bounds = { x, y, width };
+    this.#bounds = { x: left, y: top, width };
     ui.fill(x, y, width, 1, " ", { fg, bg });
     const lo = Math.min(this.#cursor, this.#anchor), hi = Math.max(this.#cursor, this.#anchor);
     const themed = theme !== defaultTheme;

@@ -12,7 +12,7 @@ export interface LineEditorOptions {
 export interface LineEditorView extends Colors {
   /** Automatically inherited inside view(editor). Individual color options take priority. */
   theme?: Theme;
-  /** All dimensions are terminal cells. */
+  /** Local terminal cells, relative to the screen or region. */
   x?: number;
   y?: number;
   width?: number;
@@ -49,7 +49,8 @@ export declare class LineEditor {
   /** True when consumed. Inspect lastError to distinguish a rejected edit.
    * Shift extends the selection from its anchor. A left drag uses the last
    * drawn row, including a final movement on a non-cancelled release.
-   * Moving, resizing or blurring the field ends the drag. */
+   * Use absolute screen cells for mouse input, including after drawing
+   * in a region. Moving, resizing or blurring the field ends the drag. */
   handle(event: InputEvent): boolean;
   /** Stop dragging without changing the selection. */
   cancelPointer(): void;

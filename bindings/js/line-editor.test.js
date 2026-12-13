@@ -384,3 +384,20 @@ test("rejected text blocks submission until a real edit, restore or assignment",
     assert.ok(ed.canSubmit);
   }
 });
+
+test("moving a region cancels a drag and hit testing stays in screen coordinates", async t => {
+  const ui = await Tidal.create(80, 16);
+  t.after(() => ui.destroy());
+  const line = new LineEditor({ value: "Note" });
+  const options = { x: 2, y: 2, width: 15 };
+  line.draw(ui.region({ x: 28, y: 3 }), options);
+  assert.deepEqual(ui.textCursor, { x: 34, y: 5 });
+  assert.equal(line.handle(click(3, 2)), false);
+  assert.equal(line.handle(click(31, 5)), true);
+  assert.equal(line.cursor, 1);
+  line.draw(ui.region({ x: 29, y: 3 }), options);
+  assert.equal(line.handle(click(35, 5, "move")), false);
+  assert.equal(line.cursor, 1);
+  assert.equal(line.handle(click(34, 5)), true);
+  assert.equal(line.cursor, 3);
+});

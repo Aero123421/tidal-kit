@@ -2,6 +2,8 @@
 import { Transcript } from "./transcript.js";
 import { wrap } from "./session-wrap.js";
 import { LineEditor } from "./line-editor.js";
+import { Region } from "./index.js";
+import { syncResult } from "./input.js";
 export { Transcript };
 
 const themes = {
@@ -106,6 +108,9 @@ export class SessionView {
   #readVersion = 0;
   #match;
   #mode = "";
+  #draftTarget;
+  #compact = false;
+  #handling = false;
   #term = "";
   #input = new LineEditor({maxBytes:1024});
   #notice = "";
@@ -140,6 +145,7 @@ export class SessionView {
   get following() { return this.#end; }
   get theme() { return this.#theme; }
   get editing() { return this.#mode; }
+  get draftTarget() { return this.#draftTarget; }
   get index() {
     if (!this.#log.length) return -1;
     return Math.max(0,this.#log.indexOf(this.#end ? this.#log.latest.seq : this.#focus));
@@ -260,6 +266,13 @@ export class SessionView {
   }
   #startEdit(mode) {
     this.cancelPointer();
+    // Bind a note to the entry the reader saw. A stream can replace it
+    // before the next draw, or evict it while the reader is typing.
+    const frame = this.#drawn ?? this.#drawnImage;
+    const entry = frame && frame.focus === this.#focus && frame.live === this.#end
+      ? frame.entry : this.selected;
+    if (mode === "compose" && entry)
+      this.#draftTarget = Object.freeze({ seq: entry.seq, image: entry.image, imageKey: entry.imageKey });
     this.#pinLive();
     this.#input.value=mode==="find" ? this.#term : "";
     this.#input.selectAll();
@@ -274,22 +287,41 @@ export class SessionView {
       if (this.#input.canSubmit) this.find(text);
     } else {
       if (!this.#input.canSubmit) return;
-      if (text.trim()) { this.#submit?.(text); this.follow(); }
+      if (text.trim()) {
+        syncResult(this.#submit(text), "onSubmit");
+        this.follow();
+      }
     }
+    this.#endEdit();
+  }
+  #endEdit() {
+    this.#draftTarget=undefined;
     this.#mode="";
     this.#input.value="";
   }
   // Host handles application exit. This consumes q and other shortcut keys
   // as input while searching or composing a line.
   handle(e) {
+    if (this.#handling) throw new Error("SessionView.handle cannot dispatch recursively");
+    this.#handling = true;
+    try { return this.#handle(e); }
+    finally { this.#handling = false; }
+  }
+  #handle(e) {
     if (e.type === "focus" || (e.type === "mouse" && e.cancelled)) {
       this.cancelPointer();
       return false;
     }
     this.#notice="";
     const key=e.type === "key" ? e.code==="char" ? e.text.toLowerCase() : e.code : "";
+    if (this.#compact) {
+      // Keep the draft, but never type or confirm on an invisible form.
+      if (!this.#mode) return false;
+      if (key==="escape") this.#endEdit();
+      return true;
+    }
     if (this.#mode) {
-      if (key==="escape") { this.#mode=""; this.#input.value=""; }
+      if (key==="escape") this.#endEdit();
       else if (key==="enter") this.#send();
       else this.#input.handle(e);
       return true;
@@ -352,7 +384,7 @@ export class SessionView {
       case "t":
         this.#theme=this.#theme==="dark"?"light":"dark";
         // A new paper color repaints the entire terminal, including the image.
-        if (this.#deck?.mode==="sixel") this.#deck.invalidate?.();
+        if (this.#deck?.mode==="sixel") syncResult(this.#deck.invalidate?.(), "Image invalidation");
         break;
       case "i": if (this.#deck) this.#images=!this.#images; this.#fullImage=false; break;
       case "z":
@@ -366,7 +398,7 @@ export class SessionView {
         if (!this.#copy) { this.notify("Clipboard off   ·   start with --clipboard"); break; }
         try {
           const text=this.#copyPainted();
-          if (text) { this.#copy(text); this.notify("Copy requested"); }
+          if (text) { syncResult(this.#copy(text), "onCopy"); this.notify("Copy requested"); }
         } catch (err) { this.notify(err.message); }
         break;
       }
@@ -395,10 +427,11 @@ export class SessionView {
     }
     return value;
   }
-  draw(ui, {x=0,y=0,width=ui.width-x,height=ui.height-y,subtitle=""} = {}) {
+  draw(ui, {x=0,y=0,width=ui.width-x,height=ui.height-y,subtitle="",focused=true} = {}) {
     if (![x,y,width,height].every(v=>Number.isInteger(v)&&v>=0) ||
         x+width>ui.width || y+height>ui.height) throw new RangeError("Session bounds");
     const w=width,h=height,t=themes[this.#theme],log=this.#log, selected=this.index;
+    const leftCell=x+(ui instanceof Region ? ui.x : 0), topCell=y+(ui instanceof Region ? ui.y : 0);
     const print=(cx,cy,str,color=t.ink,bg=t.paper,max=w-cx,attrs=0)=>{
       if (cx<0 || cy<0 || cx>=w || cy>=h || max<=0) return 0;
       return ui.text(x+cx,y+cy,str,{fg:color,bg,maxWidth:Math.min(w-cx,max),attrs});
@@ -416,14 +449,18 @@ export class SessionView {
         this.#rowCount-=cached.rows.length;
       }
     }
-    if (w<34 || h<9) {
-      this.cancelPointer();
+    this.#compact=w<34 || h<9;
+    if (this.#compact || !focused) this.cancelPointer();
+    if (this.#compact) {
       // A hidden editor must not respond at its old coordinates.
       this.#input.draw(ui, { width: 0 });
     }
     if (!w || !h) return;
     ui.fill(x,y,w,h," ",{fg:t.ink,bg:t.paper});
-    if (w<34 || h<9) { print(0,0,"Session   34 × 9   Q quit"); return; }
+    if (this.#compact) {
+      print(0,0,this.#mode ? "Resize to 34 × 9   Esc cancel" : "Session   34 × 9   Q quit");
+      return;
+    }
     if (this.#folded.size) for (const seq of this.#folded.keys()) {
       if (log.indexOf(seq)<0) this.#folded.delete(seq);
     }
@@ -447,15 +484,16 @@ export class SessionView {
     fill(0,1,w,"─",t.rule);
     const top=2, bottom=h-3, room=bottom-top;
     const slot=this.image,key=this.imageKey;
-    const image=this.#deck && slot!=null ? {slot,key,entry:this.selected} : undefined;
+    const image=this.#deck && slot!=null ? {slot,key,entry:this.selected,focus:this.#focus,live:this.#end} : undefined;
     const showing=this.#images && image && (this.#fullImage || w>=100);
     const divider=showing ? (this.#fullImage ? 0 : Math.floor(w*.56)) : w;
     if (showing) {
       const left=divider+2, cols=w-left-2;
       if (divider) ui.fill(x+divider,y+top,1,room,"│",{fg:t.rule,bg:t.paper});
       const id=key ?? String(slot);
-      const imageName=this.#label?.(slot,key) ?? ("Image "+slot);
-      const status=this.#imageStatus?.(slot,key);
+      const version=log.version;
+      const imageName=syncResult(this.#label?.(slot,key), "imageLabel") ?? ("Image "+slot);
+      const status=syncResult(this.#imageStatus?.(slot,key), "imageStatus");
       const imageMode=this.#deck.mode==="kitty" ? "Kitty" : this.#deck.mode==="sixel" ? "SIXEL" : "Preview";
       print(left,top,imageName,t.ink,t.paper,cols-10,1);
       print(w-10,top,imageMode,t.muted);
@@ -463,8 +501,10 @@ export class SessionView {
         const rows=statusRows(ui,status,cols);
         for (let i=0; i<Math.min(room-2,rows.length); i++)
           print(left,top+2+i,rows[i].spans.map(s=>s.text).join(""),t.accent,t.paper,cols);
-      } else if (!this.#deck.draw(ui,id,{x:x+left,y:y+top+2,cols,rows:room-2}))
+      } else if (!syncResult(this.#deck.draw(ui,id,{x:x+left,y:y+top+2,cols,rows:room-2}), "Image drawing"))
         print(left,top+2,"No preview",t.muted);
+      if (version!==log.version || selected!==this.index)
+        throw new Error("Session changed during image drawing");
     }
     let position="";
     if (divider>0 && log.length) {
@@ -517,7 +557,8 @@ export class SessionView {
       let row=top;
       for(const v of visible) {
         const e=log.at(v.i), active=chosen(v.i), base=active?t.selected:t.paper;
-        boxes.push({entry:e,folded:this.collapsed(e),x,y:y+row,end:y+row+1+v.count,right:x+divider,icon:x+2});
+        boxes.push({entry:e,folded:this.collapsed(e),x:leftCell,y:topCell+row,
+          end:topCell+row+1+v.count,right:leftCell+divider,icon:leftCell+2});
         if(active) ui.fill(x,y+row,divider,1+v.count," ",{bg:base});
         const tint=e.state==="error"?t.removed:e.state==="running"?t.accent:e.kind==="tool"?t.added:t.code;
         const tag=e.state==="done" ? (e.kind==="diff" ? "diff" : e.kind==="tool"?"done":"") : e.state;
@@ -558,7 +599,7 @@ export class SessionView {
     if (this.#mode) {
       const title=this.#mode==="find"?"Find":"Write";
       print(2,h-2,title,t.accent,t.paper,6,1);
-      this.#input.draw(ui,{x:x+9,y:y+h-2,width:w-11,bg:t.paper,fg:t.ink,selectionBg:t.mark,selectionFg:0x252923});
+      this.#input.draw(ui,{x:x+9,y:y+h-2,width:w-11,focused,bg:t.paper,fg:t.ink,selectionBg:t.mark,selectionFg:0x252923});
     } else {
       const status=this.#notice || (this.#term ? position+"Find   "+this.#term+"    N next   P previous" :
         (this.#end ? "Following" : "Reading") + (log.evicted?"   ·   "+log.evicted+" expired":"") +

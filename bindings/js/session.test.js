@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { Tidal } from "tidal-kit";
+import { Focus, Tidal, button, column, view } from "tidal-kit";
+import { TestScreen } from "tidal-kit/testing";
 import { Transcript, SessionView } from "tidal-kit/session";
 
 const key = (code, options) => ({ type: "key", code, text: "", ...options });
@@ -685,7 +686,18 @@ test("tiny panes discard stale editor hit boxes and cancelled transcript drags",
   session.handle(mouse(9, 13));
   session.handle(paste("X"));
   session.handle(key("enter"));
-  assert.equal(submitted, "abcX");
+  assert.equal(submitted, undefined);
+  assert.equal(session.editing, "compose");
+  assert.match(frame(ui, session), /Write +abc/);
+  assert.equal(submitted, undefined);
+  session.handle(key("enter"));
+  assert.equal(submitted, "abc");
+  session.draw(ui, { width: 30, height: 6 });
+  assert.equal(session.handle(char(":")), false);
+  assert.equal(session.handle(char("q")), false);
+  session.handle(key("enter"));
+  assert.equal(session.editing, "");
+  assert.equal(submitted, "abc");
 });
 
 test("a rejected paste cannot submit the previous draft", async t => {
@@ -705,4 +717,145 @@ test("a rejected paste cannot submit the previous draft", async t => {
   view.handle(key("enter"));
   assert.equal(view.editing, "");
   assert.deepEqual(sent, ["corrected"]);
+});
+
+test("inactive chat leaves the caret to its focused sibling and restores its own draft", async t => {
+  const history = new SessionView(undefined, { onSubmit: assert.fail });
+  const focus = new Focus();
+  let draft;
+  const app = await TestScreen.create({
+    width: 80, height: 18,
+    draw(ui) {
+      draft ??= ui.textArea({ value: "Note" });
+      ui.draw(column({}, view(draft, { id: "note", height: 3 }),
+        view(history, { id: "history", height: 12 }), button("Save", { id: "save" })), { focus });
+    },
+    onEvent(e) { focus.dispatch(e); },
+  });
+  t.after(() => app.close());
+  await app.render();
+  app.press("tab");
+  app.press(":");
+  app.paste("chat");
+  await app.render();
+  assert.deepEqual(app.textCursor, { x: 13, y: 13 });
+  app.press("tab");
+  await app.render();
+  assert.equal(focus.id, "save");
+  assert.equal(app.textCursor, null);
+  app.press("tab");
+  app.press("x");
+  assert.match((await app.render()).text, /Write +chat/);
+  assert.equal(draft.value, "Notex");
+  assert.deepEqual(app.textCursor, { x: 5, y: 0 });
+  app.press("tab");
+  await app.render();
+  assert.deepEqual(app.textCursor, { x: 13, y: 13 });
+});
+
+test("nested chat regions use absolute pointer hits for rows, folds and composition", async t => {
+  const ui = await screen(t, 120, 32);
+  const panel = ui.region({ x: 28, y: 10 }).region({ x: 2, y: 2, width: 68, height: 15 });
+  let note;
+  const history = new SessionView(undefined, { onSubmit: text => { note = text; } });
+  for (const text of ["first", "second", "third"]) history.transcript.push({ text });
+  const draw = () => history.draw(panel, { x: 1, y: 1 });
+  draw();
+  assert.equal(history.handle(mouse(8, 3)), false);
+  assert.equal(history.selected.text, "third");
+  assert.equal(history.handle(mouse(33, 15)), true);
+  assert.equal(history.selected.text, "first");
+  assert.equal(history.collapsed(history.selected), true);
+  history.handle(mouse(33, 15, "release"));
+  history.handle(char(":"));
+  history.handle(paste("ac"));
+  draw();
+  history.handle(mouse(41, 25));
+  history.handle(mouse(41, 25, "release"));
+  history.handle(char("b"));
+  history.handle(key("enter"));
+  assert.equal(note, "abc");
+});
+
+test("a note targets the displayed capture through replacement, streaming and eviction", async t => {
+  const ui = await screen(t);
+  const log = new Transcript({ maxEntries: 3 });
+  const sent = [];
+  const chat = new SessionView(log, { onSubmit: text => sent.push([text, chat.draftTarget]) });
+  const entry = log.push({ id: "screen", image: 1, imageKey: "a", text: "before" });
+  chat.draw(ui);
+  log.push({ id: "screen", image: 1, imageKey: "b" });
+  chat.handle(char(":"));
+  chat.handle(paste("first capture"));
+  const target = chat.draftTarget;
+  assert.ok(Object.isFrozen(target));
+  assert.deepEqual(target, { seq: entry.seq, image: 1, imageKey: "a" });
+  for (let i = 0; i < 2000; i++) {
+    log.push({ id: String(i), text: "progress " + i });
+    if (!(i % 25)) chat.draw(ui);
+  }
+  assert.equal(chat.draftTarget, target);
+  chat.handle(key("enter"));
+  assert.deepEqual(sent, [["first capture", target]]);
+  assert.equal(chat.draftTarget, undefined);
+  chat.handle(char(":"));
+  chat.handle(key("escape"));
+  assert.equal(chat.draftTarget, undefined);
+});
+
+test("composing from a zoomed preview uses the last visible image", async t => {
+  const ui = await screen(t);
+  const deck = { mode: "cells", draw() { return true; } };
+  const chat = new SessionView(undefined, { deck, onSubmit: assert.fail });
+  chat.transcript.push({ image: 1, imageKey: "original" });
+  chat.draw(ui);
+  chat.handle(char("z"));
+  chat.draw(ui);
+  chat.transcript.push({ image: 2, imageKey: "replacement" });
+  chat.handle(char(":"));
+  assert.equal(chat.draftTarget.imageKey, "original");
+});
+
+test("callback failures cannot double-submit, clear a draft or orphan a rejected promise", async t => {
+  const ui = await screen(t);
+  let attempts = 0;
+  const chat = new SessionView(undefined, {
+    onSubmit(text) {
+      attempts++;
+      assert.equal(text, "retry");
+      if (attempts === 1) return Promise.reject(new Error("rejection"));
+      if (attempts === 2) chat.handle(key("enter"));
+    },
+    async onCopy() { throw Error("rejection"); },
+  });
+  chat.transcript.push({ text: "original" });
+  chat.draw(ui);
+  chat.handle(char(":"));
+  chat.handle(paste("retry"));
+  assert.throws(() => chat.handle(key("enter")), /onSubmit must be synchronous/);
+  assert.equal(chat.editing, "compose");
+  assert.throws(() => chat.handle(key("enter")), /recursively/);
+  assert.equal(attempts, 2);
+  chat.handle(key("enter"));
+  assert.equal(attempts, 3);
+  assert.equal(chat.editing, "");
+  chat.draw(ui);
+  chat.handle(char("y"));
+  assert.match(frame(ui, chat), /onCopy must be synchronous/);
+});
+
+test("image callbacks cannot leave a stale action target or asynchronous work", async t => {
+  const ui = await screen(t, 110, 16);
+  const log = new Transcript();
+  log.push({ text: "image", image: 1 });
+  const deck = { mode: "cells", draw() { return true; } };
+  const fail = async () => { throw Error("rejection"); };
+  for (const options of [{ imageLabel: fail }, { imageStatus: fail }, { deck: { ...deck, draw: fail } }]) {
+    const chat = new SessionView(log, { deck, ...options });
+    assert.throws(() => chat.draw(ui), /must be synchronous/);
+    assert.equal(chat.imageCurrent, false);
+  }
+  const chat = new SessionView(log, { deck, imageStatus() { log.push({ text: "another" }); } });
+  assert.throws(() => chat.draw(ui), /changed during image drawing/);
+  assert.equal(chat.imageCurrent, false);
 });

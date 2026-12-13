@@ -69,6 +69,8 @@ export interface SessionBounds {
   width?: number;
   height?: number;
   subtitle?: string;
+  /** Defaults to true. An inactive view keeps its draft without painting a caret. */
+  focused?: boolean;
 }
 export declare class SessionView {
   constructor(transcript?: Transcript, options?: SessionOptions);
@@ -76,6 +78,10 @@ export declare class SessionView {
   readonly following: boolean;
   readonly theme: "light" | "dark";
   readonly editing: "" | "find" | "compose";
+  /** Entry and capture at the start of composition. Available inside onSubmit.
+   * Undefined without an entry or outside composition. Check current availability
+   * before saving a note. The transcript may have changed since the last draw. */
+  readonly draftTarget: Readonly<{ seq: number; image: number | undefined; imageKey: string | undefined }> | undefined;
   readonly index: number;
   readonly selected: Entry | undefined;
   readonly query: string;
@@ -95,8 +101,11 @@ export declare class SessionView {
   toggle(): void;
   /** Repeat moves by occurrence, including matches in the same entry. */
   find(query: string, direction?: 1 | -1, repeat?: boolean): boolean;
+  /** Mouse coordinates are absolute screen cells. A pane smaller than 34 × 9
+   * suspends editing until a usable redraw and never queues a hidden submit. */
   handle(event: InputEvent): boolean;
   /** Stop dragging without changing the selection. */
   cancelPointer(): void;
+  /** Bounds are local to the screen or region. */
   draw(ui: Pick<Tidal, "width" | "height" | "text" | "fill" | "measure">, bounds?: SessionBounds): void;
 }
