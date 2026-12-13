@@ -612,16 +612,25 @@ with Focus(4) as focus, Tidal(40, 8) as ui:
     focus.route(MouseEvent("left", "release", 2, 7))
     assert focus.confirmed == clear.id
 
+    # Opening a dialog changes the targets. Retire the old layout now.
+    focus.invalidate()
+    late = focus.route(KeyEvent("enter"))
+    assert late.consumed and late.target is None and focus.confirmed is None
+
+    # Sync the new layout when drawing it.
     keep = Region(3, 5, 3, 12, 1, capture=True, modal=True)
     discard = Region(4, 20, 3, 12, 1, capture=True, modal=True)
     focus.sync(ui, [*controls, keep, discard], modal=True)
     assert focus.current == keep.id
     assert focus.bounds(editor.id) is None
+    focus.invalidate()  # close the dialog
     focus.sync(ui, controls)
     assert focus.current == clear.id
 ```
 
-- Call `focus.sync(ui, regions, modal=...)` before painting each frame. Resync before routing to a changed layout. `Focus()` fits 64 regions by default, up to 1,024 with `capacity`. A rejected frame clears routing until a valid sync. `focus.set(id)` returns whether the control was eligible.
+- Call `focus.sync(ui, regions, modal=...)` before painting each frame. `Focus()` fits 64 regions by default, up to 1,024 with `capacity`. A rejected frame clears routing until a valid sync. `focus.set(id)` returns whether the control was eligible.
+- When a handler changes the layout, call `focus.invalidate()` and return `Action.REDRAW`. Until the next sync, routes consume events without a target. This clears capture, confirmation and any paste in progress. It preserves the preferred focus and modal return target. Before the first valid sync or after a rejected sync, invalidation has no effect and routing still raises `RuntimeError`.
+- The guard ends at sync. It cannot discard bytes still buffered in the terminal or protect shortcuts that bypass the router. Guard those separately, as in [snippets.py](snippets.py). If the record behind a confirmation button changes, invalidate the old gesture and verify the record ID before acting.
 - Send the **original** event to `route.target` when present, even if `route.consumed` is true. Check `consumed` before running fallback shortcuts. Tab and Shift+Tab traverse the active scope.
 - Keep the same router and stable IDs across frames. If focus moves, the control disappears or the modal scope changes during a bracketed paste, `focus.route(event)` returns `target=None, consumed=True` even if focus returns. The callback still receives the complete event. A manually created `PasteEvent` targets the currently focused control.
 - Mouse coordinates in the event are absolute. For custom controls, `route.x` and `route.y` are clamped local coordinates and `route.inside` reports a hit. The last overlapping region wins. A disabled region blocks clicks through it. Set `capture=True` for a drag that can leave its original region. Forward `FocusEvent(False)` to an editor losing focus to end a drag.

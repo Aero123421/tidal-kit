@@ -1681,7 +1681,7 @@ class TestCellImages(unittest.TestCase):
                             "tidal_cell_at", "tidal_text_cursor",
                             "tidal_set_text_cursor", "tidal_ansi_line", "tidal_ansi_width",
                             "tidal_field_create", "tidal_find", "tidal_filter", "tidal_grid_create",
-                            "tidal_picker_create_multi", "tidal_picker_checked",
+                            "tidal_focus_invalidate", "tidal_picker_create_multi", "tidal_picker_checked",
                             "tidal_picker_is_checked", "tidal_picker_set_checked",
                             "tidal_textarea_revision", "tidal_textarea_modified",
                             "tidal_textarea_mark_saved", "tidal_textarea_find",
@@ -1693,6 +1693,11 @@ class TestCellImages(unittest.TestCase):
             stack.enter_context(patch("tidal.C.CDLL", Legacy))
             stack.enter_context(patch("tidal._load", tidal._load.__wrapped__))
             stack.enter_context(patch("tidal._load_pixels", tidal._load_pixels.__wrapped__))
+            with Focus() as focus, Tidal(8, 1) as ui:
+                focus.sync(ui, [Region(1, 0, 0, 8, 1)])
+                with self.assertRaisesRegex(NotImplementedError, "focus.invalidate"):
+                    focus.invalidate()
+                self.assertEqual(focus.route(KeyEvent("enter")).target, 1)
             with Picker(["one"]) as picker:
                 self.assertEqual(picker.handle(KeyEvent("enter")), Choice.CHOSEN)
             with self.assertRaisesRegex(NotImplementedError, "create_multi"):
@@ -2447,6 +2452,94 @@ class TestPopup(unittest.TestCase):
 
 
 class TestFocus(unittest.TestCase):
+    def test_invalidate_blocks_input_and_preserves_modal_restore(self):
+        root = [Region(1, 0, 0, 4, 1), Region(2, 4, 0, 4, 1, capture=True)]
+        modal = root + [replace(r, id=r.id + 2, modal=True) for r in root]
+        blocked = Route(None, None, None, True, False, 0, 0)
+        with Focus() as focus, Tidal(8, 1) as ui:
+            focus.invalidate()  # cannot make an unsynced router usable
+            with self.assertRaises(RuntimeError):
+                focus.route(KeyEvent("enter"))
+            focus.sync(ui, root)
+            self.assertTrue(focus.set(2))
+            focus.route(KeyEvent("enter"))
+            self.assertEqual(focus.confirmed, 2)
+            focus.invalidate()
+            focus.invalidate()
+            self.assertIsNone(focus.current)
+            self.assertIsNone(focus.confirmed)
+            self.assertIsNone(focus.hit(4, 0))
+            self.assertIsNone(focus.bounds(2))
+            self.assertFalse(focus.set(1))
+            for event in (KeyEvent("enter"), KeyEvent("tab"), KeyEvent("char", " "),
+                          PasteEvent(b"ok"), FocusEvent(False), FocusEvent(True),
+                          MouseEvent("left", "press", 5, 0), MouseEvent("left", "release", 5, 0)):
+                self.assertEqual(focus.route(event), blocked)
+                self.assertIsNone(focus.pressed)
+                self.assertIsNone(focus.confirmed)
+            with self.assertRaises(ValueError):
+                focus.route(MouseEvent("left", "press", -1, 0))
+            self.assertEqual(focus.sync(ui, modal, modal=True), 3)
+            focus.route(KeyEvent("tab"))
+            focus.invalidate()
+            self.assertEqual(focus.sync(ui, modal, modal=True), 4)
+            focus.invalidate()
+            self.assertEqual(focus.sync(ui, root), 2)
+            with ThreadPoolExecutor(1) as worker, self.assertRaises(RuntimeError):
+                worker.submit(focus.invalidate).result()
+            self.assertEqual(focus.current, 2)
+        with self.assertRaises(RuntimeError):
+            focus.invalidate()
+
+    def test_invalidate_cancels_capture_and_late_paste_at_same_id(self):
+        regions = [Region(1, 0, 0, 6, 1, capture=True)]
+        press = MouseEvent("left", "press", 1, 0)
+        with Focus() as focus, Tidal(6, 1) as ui:
+            focus.sync(ui, regions)
+            self.assertEqual(focus.route(press).captured, 1)
+            self.assertEqual(focus.pressed, 1)
+            focus.invalidate()
+            self.assertIsNone(focus.pressed)
+            focus.sync(ui, regions)
+            self.assertIsNone(focus.route(replace(press, kind="release")).captured)
+            self.assertIsNone(focus.confirmed)
+            for started_before in (True, False):
+                decoder = Decoder()
+                if not started_before:
+                    focus.invalidate()
+                self.assertEqual(decoder.feed(b"\x1b[200~old"), [])
+                if started_before:
+                    focus.invalidate()
+                self.assertEqual(focus.sync(ui, regions), 1)
+                event, = decoder.feed(b" data\x1b[201~")
+                self.assertEqual(event.data, b"old data")
+                result = focus.route(event)
+                self.assertIsNone(result.target)
+                self.assertTrue(result.consumed)
+                self.assertEqual(focus.route(PasteEvent(b"new")).target, 1)
+
+    def test_invalidate_retires_a_dismissed_dialog_in_one_burst(self):
+        base = [Region(1, 0, 0, 8, 1)]
+        buttons = [Region(2, 0, 1, 4, 1, modal=True), Region(3, 4, 1, 4, 1, modal=True)]
+        actions = []
+        with Focus() as focus:
+            def draw(ui):
+                focus.sync(ui, base if actions else base + buttons, modal=not actions)
+
+            def event(value):
+                focus.route(value)
+                if focus.confirmed in (2, 3):
+                    actions.append(focus.confirmed)
+                    focus.invalidate()
+                    return Action.REDRAW
+
+            with TestScreen(8, 2, draw, event) as scene:
+                scene.feed(b"\r\t\r")  # Keep, then stale Tab + Discard
+                self.assertEqual(actions, [2])
+                self.assertEqual(focus.current, 1)
+                scene.feed(b"\r")
+                self.assertEqual(focus.confirmed, 1)
+
     def test_confirm_on_release_over_original_button(self):
         button = Region(1, 0, 0, 6, 1, capture=True)
         regions = [button, Region(2, 4, 0, 4, 1, capture=True)]
@@ -2707,6 +2800,7 @@ assert seen == [(PasteEvent(b"old"), None, True), (PasteEvent(b"new"), 2, False)
                 self.assertEqual(focus.sync(ui, [region]), region.id)
                 with self.assertRaises(ValueError):
                     focus.sync(ui, invalid)
+                focus.invalidate()  # failed sync still requires a valid sync
                 self.assertIsNone(focus.current)
                 self.assertIsNone(focus.hit(0, 0))
                 with self.assertRaises(RuntimeError):

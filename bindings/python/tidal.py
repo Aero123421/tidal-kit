@@ -2495,6 +2495,7 @@ def _widget_api(lib, kind):
     if kind == "focus":
         bind("create", p, u)
         bind("sync", u, p, p, p, u, u)
+        bind("invalidate", None, p, optional=True)
         bind("current", u, p)
         bind("pressed", u, p, optional=True)
         bind("confirmed", u, p, optional=True)
@@ -3201,6 +3202,16 @@ class Focus(_Owned):
             raise ValueError("Expected unique region IDs and modal regions only in a modal frame")
         previous, self._scope = self._scope, (weakref.ref(ui), overlay)
         return self._remember(self.current, scope_changed=previous != self._scope)
+
+    def invalidate(self) -> None:
+        """Retire the last valid layout until the next sync.
+
+        Routes consume input without a target. Cancel capture, confirmation and
+        in-flight paste, retaining the preferred focus and modal return target.
+        This does not discard input still buffered by the terminal.
+        """
+        self._api.invalidate(self._ctx)
+        self._remember(None, scope_changed=True)
 
     def set(self, control_id: int) -> bool:
         """Focus a visible, enabled control in the active scope."""

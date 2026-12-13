@@ -100,8 +100,13 @@ class Composer:
             # Esc can dismiss the dialog while all regions are hidden.
             self.suspended = CLEAR
         self.confirming = opened
-        # Never route a second event to a layout that is about to disappear.
+        # Retire the old buttons now. Esc and Ctrl+S bypass the router,
+        # so also guard the handler until the next draw.
         self.pending = True
+        try:
+            self.focus.invalidate()
+        except NotImplementedError:
+            pass  # Older libraries rely on the handler guard alone.
         self.message = ""
         return Action.REDRAW
 
