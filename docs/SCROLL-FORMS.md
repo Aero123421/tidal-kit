@@ -36,7 +36,7 @@ self.screen.draw(self, canvas, V.column(.{}, &.{
 
 Initialize `window` with `.{}`. The view borrows it during draw. The outer column reserves one row for the actions when there are at least two rows. With one row, the example hides both buttons and keeps Ctrl+S and Esc in its event handler. Reserve fixed space for any other pinned siblings in the same way.
 
-After each draw, `window.first` is the first direct child in the window and `window.end` is one past the last. These are child indices, including labels and spacers. The example paints the range in a `V.custom` footer **after** the column. Reading the range before `screen.draw` would give the previous frame.
+After each draw, `window.first` is the first direct child in the window and `window.end` is one past the last. These are child indices, including labels and spacers. Moving between two fields inside a single group can change what you see without changing these indices. The example paints the range in a `V.custom` footer **after** the column. Reading the range before `screen.draw` would give the previous frame.
 
 ## Input and focus
 
@@ -48,7 +48,7 @@ After each draw, `window.first` is the first direct child in the window and `win
 | Wheel over a field, checkbox or button | In an overflowing column, move focus by one eligible control without wrapping or activating it. The pointer must be over a control. Lists, pickers, tabs, text areas and custom controls keep their own wheel handling. |
 | Click | Hit only painted controls at their absolute terminal positions. |
 
-A Tab followed by typing in one batch edits the newly focused field immediately. Its `screen.bounds(id)` stays null until it is drawn. A custom control receiving keyboard input before it becomes visible gets empty routed bounds. In a [headless test](TEST-SCREEN.md#zig), call `step` after Tab before using `clickId`.
+A Tab followed by typing in one batch edits the newly focused field immediately. Its `screen.bounds(id)` stays null until it is drawn. A custom control receiving keyboard input before it becomes visible gets empty routed bounds. In a [headless test](TEST-SCREEN.md#zig), call `step` after Tab before using `clickId`. Reveal a control before anchoring a popup to it.
 
 When a resize or a new focus moves the selection outside the window, the view scrolls just far enough to reveal the direct child containing it. Growing the viewport or removing rows can bring earlier items back into view. Keep IDs attached to the same logical controls when reordering. If you remove or replace controls between draws, return `screen.invalidate()` to block events against the old layout. A removed or disabled focus falls back to the first eligible control. No control is reachable inside a zero-width or zero-height viewport.
 
@@ -56,8 +56,9 @@ When a resize or a new focus moves the selection outside the window, the view sc
 
 - Single-line controls default to one row. A positive flexible track starts with one row. When everything fits, flexible children divide the spare rows by weight. Give a list or text area `.fixed(4)` if it should stay taller as the form scrolls.
 - Fixed heights are capped at the viewport height. A positive percentage requests that share of the viewport, rounded down with a minimum of one row. Zero-sized tracks remain empty. Preferred gaps shrink before the form starts scrolling.
-- Scrolling advances by **whole direct children**. Put a label and its field in one `V.row` to keep them together. A taller group still uses its own normal layout inside its assigned space. If a panel border or padding leaves no room for a nested control, Tab skips it. For a one-row viewport, use individual fields or side-by-side controls with enough width.
-- Scrolling columns can sit side by side or inside a dialog. Nesting one scrolling column inside another returns `error.NestedScroll` from `tryDraw`. For a long document or dataset, use a text area or a list. Decorative rows alone do not create Tab stops.
+- Scrolling advances by **whole direct children**. Put a label and its field in one `V.row` to keep them together. Inside a scrolling column, a group that needs more height than it has can reveal its own children. A panel keeps its border in place. A wrapped `V.flow` bar advances one line of buttons at a time. Outside a scrolling column, the same groups clip normally.
+- The column keeps one nested position for the most recently revealed branch. For two independent windows, use sibling columns with separate `Scroll` values. Nesting one `scrollColumn` inside another returns `error.NestedScroll` from `tryDraw`. For a long document or dataset, use a text area or a list. Decorative rows alone do not create Tab stops.
+- If a panel border or padding leaves no interior cells, Tab skips the contents. Remove the border or reduce padding at small sizes. Vertical scrolling cannot expose a zero-height field or a control clipped horizontally. Use `stack_below` to keep a narrow pair of fields accessible.
 
 The view measures the bounded tree using the existing canvas. It never allocates a document-sized grid. Hidden controls still participate in validation, including duplicate ID and shortcut checks. Custom painters run only for visible controls, once per draw. The usual view limits of 64 children per group, 24 levels and 1,024 nodes apply.
 
@@ -72,7 +73,7 @@ V.row(.{ .stack_below = 24 }, &.{
 }).fit(),
 ```
 
-At 24 columns the fields share one row. At 23 they stack and the group reserves two rows, so both fields stay reachable in a two-row window. The breakpoint uses the group's available width after layout and padding. The whole group scrolls together. If the window itself can shrink to one row, keep the fields as separate children instead.
+At 24 columns the fields share one row. At 23 they stack and the group requests two rows. The breakpoint uses the group's available width after layout and padding. When only one row fits, Tab reveals City in place of Name. Type immediately to edit City, then press Shift+Tab to return to Name. Widen the terminal again and both fields reappear with the same values and focus.
 
 - A fitted row uses the tallest side-by-side child, measuring paragraphs at the width each child receives. A fitted column or stacked row adds its child tracks and preferred gaps. Panel borders and group padding count toward the height.
 - Fit each nested group that should measure its contents, for example `V.panel("Contact", &.{ pair }).fit()` with a fitted row named `pair`. Groups without `.fit()` keep their normal flexible sizing. In a column use `.fit()` on a paragraph to reserve its wrapped height.
