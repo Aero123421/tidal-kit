@@ -47,6 +47,31 @@ export fn tidal_textarea_insert(handle: ?*TextArea, raw: ?[*]const u8, len: u32)
     return 1;
 }
 
+export fn tidal_textarea_revision(handle: ?*const TextArea) u64 {
+    return (handle orelse return 0).revision();
+}
+
+export fn tidal_textarea_modified(handle: ?*const TextArea) u32 {
+    return @intFromBool((handle orelse return failed).modified());
+}
+
+export fn tidal_textarea_mark_saved(handle: ?*TextArea, token: u64) u32 {
+    const h = handle orelse return 0;
+    h.markSavedAt(token) catch return 0;
+    return 1;
+}
+
+export fn tidal_textarea_find(handle: ?*TextArea, raw: ?[*]const u8, len: u32, flags: u32) u32 {
+    const h = handle orelse return failed;
+    if (flags > 7 or len > 512) return failed;
+    const query = text(raw, len) orelse return failed;
+    return @intFromBool(h.find(query, .{
+        .backward = flags & 1 != 0,
+        .ignore_case = flags & 2 != 0,
+        .wrap = flags & 4 == 0,
+    }) catch return failed);
+}
+
 export fn tidal_textarea_paste(handle: ?*TextArea, raw: ?[*]const u8, len: u32, truncated: u32) u32 {
     const h = handle orelse return failed;
     if (truncated > 1) return failed;

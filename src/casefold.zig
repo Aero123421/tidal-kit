@@ -116,15 +116,39 @@ fn fold(cp: u21) u21 {
 // An invalid byte is a barrier. It cannot equal a valid replacement
 // character, nor can a match skip over it and continue on the other side.
 inline fn read(bytes: *[]const u8) u21 {
+    return foldScalar(nextScalar(bytes));
+}
+
+const invalid = 0x110000;
+
+inline fn foldScalar(cp: u21) u21 {
+    return if (cp >= invalid) invalid else if (cp < 128) std.ascii.toLower(@intCast(cp)) else fold(cp);
+}
+
+inline fn nextScalar(bytes: *[]const u8) u21 {
     const s = bytes.*;
     bytes.* = s[1..];
-    if (s[0] < 128) return std.ascii.toLower(s[0]);
-    const invalid = 0x110000;
+    if (s[0] < 128) return s[0];
     const n = std.unicode.utf8ByteSequenceLength(s[0]) catch return invalid;
     if (n > s.len) return invalid;
     const cp = std.unicode.utf8Decode(s[0..n]) catch return invalid;
     bytes.* = s[n..];
-    return fold(cp);
+    return cp;
+}
+
+// Consume exactly one trailing scalar or one malformed byte. Never search
+// arbitrarily far left through a run of isolated continuation bytes.
+fn previousScalar(bytes: *[]const u8) u21 {
+    const s = bytes.*;
+    var start = s.len - 1;
+    bytes.* = s[0..start];
+    if (s[start] < 128) return s[start];
+    while (start > 0 and start > s.len -| 4 and s[start] & 0xc0 == 0x80) start -= 1;
+    const n = std.unicode.utf8ByteSequenceLength(s[start]) catch return invalid;
+    if (n != s.len - start) return invalid;
+    const cp = std.unicode.utf8Decode(s[start..]) catch return invalid;
+    bytes.* = s[0..start];
+    return cp;
 }
 
 fn ascii(bytes: []const u8) bool {
@@ -231,13 +255,25 @@ pub const Pattern = struct {
     pattern: [capacity]u21 = undefined,
     fallback: [capacity]u16 = undefined,
     len: usize = 0,
+    options: Options = .{},
+
+    pub const Options = struct {
+        backward: bool = false,
+        case_sensitive: bool = false,
+    };
 
     pub fn init(text: []const u8) error{ InvalidUtf8, QueryTooLong }!Pattern {
+        return initWithOptions(text, .{});
+    }
+
+    /// A backward pattern starts at the end of the input, including for
+    /// overlapping occurrences. Byte ranges still refer to the original text.
+    pub fn initWithOptions(text: []const u8, options: Options) error{ InvalidUtf8, QueryTooLong }!Pattern {
         if (text.len > capacity) return error.QueryTooLong;
-        var q = Pattern{};
+        var q = Pattern{ .options = options };
         var rest = text;
         while (rest.len != 0) : (q.len += 1) {
-            const cp = read(&rest);
+            const cp = q.consume(&rest);
             if (cp > 0x10ffff) return error.InvalidUtf8;
             q.pattern[q.len] = cp;
             q.fallback[q.len] = if (q.len == 0) 0 else @intCast(q.step(q.fallback[q.len - 1], cp));
@@ -245,18 +281,34 @@ pub const Pattern = struct {
         return q;
     }
 
-    /// Find the first spelling of a nonempty pattern. Repeated calls
-    /// starting at the last end consume a single linear pass over the text.
+    inline fn consume(q: *const Pattern, bytes: *[]const u8) u21 {
+        const cp = if (q.options.backward) previousScalar(bytes) else nextScalar(bytes);
+        return if (q.options.case_sensitive) cp else foldScalar(cp);
+    }
+
+    /// Find the first occurrence in the configured direction.
     pub fn find(q: *const Pattern, label: []const u8) ?Match {
+        // Specialize the hot loop for the direction and case policy.
+        if (q.options.backward) return q.scan(label, true, q.options.case_sensitive);
+        return q.scan(label, false, q.options.case_sensitive);
+    }
+
+    fn scan(q: *const Pattern, label: []const u8, comptime backward: bool, sensitive: bool) ?Match {
         if (q.len == 0) return null;
         if (label.len < q.len) return null;
         var rest = label;
         var matched: usize = 0;
         while (rest.len != 0) {
-            matched = q.step(matched, read(&rest));
+            const cp = if (backward) previousScalar(&rest) else nextScalar(&rest);
+            matched = q.step(matched, if (sensitive) cp else foldScalar(cp));
             if (matched != q.len) continue;
-            // Byte lengths can change on folding. Walk back only across the
+            // Byte lengths can change on folding. Walk only across the
             // matched scalars, which are guaranteed to be valid UTF-8.
+            if (backward) {
+                var end = rest.len;
+                for (0..matched) |_| end += std.unicode.utf8ByteSequenceLength(label[end]) catch unreachable;
+                return .{ .start = rest.len, .end = end };
+            }
             var byte = label.len - rest.len;
             for (0..matched) |_| {
                 byte -= 1;
@@ -267,10 +319,11 @@ pub const Pattern = struct {
         return null;
     }
 
-    /// Feed a scalar with matched < len. Stop when the result equals len.
+    /// Feed a scalar in the configured direction with matched < len.
+    /// Stop when the result equals len.
     pub inline fn advance(q: *const Pattern, matched: usize, cp: u21) usize {
         if (cp > 0x10ffff) return 0;
-        return q.step(matched, if (cp < 128) std.ascii.toLower(@intCast(cp)) else fold(cp));
+        return q.step(matched, if (q.options.case_sensitive) cp else foldScalar(cp));
     }
 
     // On mismatch, reuse the longest suffix that is also a query prefix.
@@ -412,4 +465,71 @@ test "line search overlaps, malformed barriers, and changes in folded byte lengt
     try t.expectEqual(1, exact.indexOf("a" ** 512 ++ "ſ").?);
     const longer = LineQuery.init("a" ** 512 ++ "s");
     try t.expectEqual(1, longer.indexOf("a" ** 513 ++ "ſ").?);
+}
+
+test "directional search keeps byte ranges, overlapping occurrences and invalid byte barriers" {
+    const t = std.testing;
+    const row = "AéKſ\xffx\x80\x90\x90\x90\x90kS";
+    const forward = try Pattern.init("ks");
+    const backward = try Pattern.initWithOptions("Kſ", .{ .backward = true });
+    try t.expectEqual(Match{ .start = 3, .end = 8 }, forward.find(row).?);
+    try t.expectEqual(Match{ .start = row.len - 2, .end = row.len }, backward.find(row).?);
+    const exact = try Pattern.initWithOptions("Kſ", .{ .backward = true, .case_sensitive = true });
+    try t.expectEqual(Match{ .start = 3, .end = 8 }, exact.find(row).?);
+    const repeated = try Pattern.initWithOptions("aba", .{ .backward = true });
+    try t.expectEqual(Match{ .start = 2, .end = 5 }, repeated.find("ababa").?);
+    const emoji = try Pattern.initWithOptions("🌊", .{ .backward = true });
+    try t.expectEqual(Match{ .start = 1, .end = 5 }, emoji.find("a🌊" ++ "\x80" ** 8192).?);
+    try t.expect((try Pattern.initWithOptions("sx", .{ .backward = true })).find(row) == null);
+    try t.expectError(error.InvalidUtf8, Pattern.initWithOptions("\x80海", .{ .backward = true }));
+    try t.expectError(error.QueryTooLong, Pattern.initWithOptions("a" ** 513, .{ .backward = true }));
+}
+
+test "forward and reverse KMP agree with an independent search on mixed spellings" {
+    const t = std.testing;
+    const pieces = [_][]const u8{ "a", "A", "k", "s", "ſ", "K", "Σ", "ς", "🌊", "日", "é", "\n" };
+    var random = std.Random.DefaultPrng.init(0xe115);
+    const rng = random.random();
+    var buffer: [500]u8 = undefined;
+    var words: [100][]const u8 = undefined;
+    for (0..600) |_| {
+        var offset: usize = 0;
+        for (&words) |*word| {
+            word.* = pieces[rng.uintLessThan(usize, pieces.len)];
+            @memcpy(buffer[offset..][0..word.len], word.*);
+            offset += word.len;
+        }
+        const text = buffer[0..offset];
+        const i = rng.uintLessThan(usize, 96);
+        const n = rng.intRangeAtMost(usize, 1, 5);
+        var needle: [20]u8 = undefined;
+        var len: usize = 0;
+        for (words[i..][0..n]) |word| {
+            @memcpy(needle[len..][0..word.len], word);
+            len += word.len;
+        }
+        const key = needle[0..len];
+        const simple = Query.init(key);
+        for ([_]bool{ true, false }) |sensitive| {
+            var first: ?Match = null;
+            var last: ?Match = null;
+            var start: usize = 0;
+            for (words, 0..) |word, j| {
+                defer start += word.len;
+                if (j + n > words.len) break;
+                var end = start;
+                for (words[j..][0..n]) |w| end += w.len;
+                const candidate = text[start..end];
+                const ok = if (sensitive) std.mem.eql(u8, key, candidate) else simple.find(candidate) != null;
+                if (ok) {
+                    last = .{ .start = start, .end = end };
+                    if (first == null) first = last;
+                }
+            }
+            const left = try Pattern.initWithOptions(key, .{ .case_sensitive = sensitive });
+            const right = try Pattern.initWithOptions(key, .{ .case_sensitive = sensitive, .backward = true });
+            try t.expectEqualDeep(first, left.find(text));
+            try t.expectEqualDeep(last, right.find(text));
+        }
+    }
 }

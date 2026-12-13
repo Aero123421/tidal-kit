@@ -402,6 +402,27 @@ tidal_textarea *tidal_textarea_create(const uint8_t *text, uint32_t length, uint
 void tidal_textarea_destroy(tidal_textarea *editor);
 uint32_t tidal_textarea_set(tidal_textarea *editor, const uint8_t *text, uint32_t length);
 uint32_t tidal_textarea_insert(tidal_textarea *editor, const uint8_t *text, uint32_t length);
+/* Revisions belong to one live editor. Read the token and text together
+ * on the owning thread. Undo/redo restore the original token. After a
+ * successful write, pass that snapshot's token to mark_saved, even if
+ * editing continued. Serialize writes in the host. Set starts a new clean
+ * document and invalidates every earlier token. Revision returns 0 on
+ * error, modified returns 0/1 or UINT32_MAX, and mark_saved returns 1 on
+ * success or 0 for an invalid token or editor. No I/O or text copy. */
+uint64_t tidal_textarea_revision(const tidal_textarea *editor);
+uint32_t tidal_textarea_modified(const tidal_textarea *editor);
+uint32_t tidal_textarea_mark_saved(tidal_textarea *editor, uint64_t revision);
+/* Find the next exact UTF-8 match after the selection, wrapping once.
+ * BACKWARD starts before the selection and puts the caret on the left.
+ * IGNORE_CASE uses Unicode simple case folding. NO_WRAP stops at the edge.
+ * Query length is 0..512 bytes. Return 1 to select whole display glyphs
+ * (including CRLF) and cancel pending paste/drag. A miss or empty query
+ * returns 0, invalid input UINT32_MAX. Both leave the editor unchanged. */
+enum tidal_search_option {
+    TIDAL_SEARCH_BACKWARD = 1, TIDAL_SEARCH_IGNORE_CASE = 2,
+    TIDAL_SEARCH_NO_WRAP = 4
+};
+uint32_t tidal_textarea_find(tidal_textarea *editor, const uint8_t *query, uint32_t length, uint32_t options);
 /* Select a half-open range by UTF-8 byte offsets, in either direction.
  * The cursor follows the second offset. Nonempty ranges expand to whole
  * display glyphs and CRLF. Equal offsets place the caret on the left

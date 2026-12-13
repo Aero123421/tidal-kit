@@ -11,6 +11,7 @@ const Theme = @import("widgets.zig").Theme;
 const TextArea = @This();
 pub const limit = 1 << 20;
 pub const Result = enum(u32) { ignored, moved, edited, rejected };
+pub const SearchOptions = editor.SearchOptions;
 pub const State = struct {
     row: usize,
     column: usize,
@@ -52,6 +53,31 @@ pub fn selected(self: *const TextArea) []const u8 {
     return self.model.selected();
 }
 
+pub fn modified(self: *const TextArea) bool {
+    return self.model.modified();
+}
+
+pub fn revision(self: *const TextArea) u64 {
+    return self.model.revision();
+}
+
+pub fn markSaved(self: *TextArea) void {
+    self.model.markSaved();
+}
+
+/// Use the revision captured with the text sent to the writer.
+pub fn markSavedAt(self: *TextArea, token: u64) error{InvalidRevision}!void {
+    return self.model.markSavedAt(token);
+}
+
+/// Select a literal UTF-8 match, up to 512 query bytes. Only a successful
+/// search changes the cursor or cancels an in-progress paste or drag.
+pub fn find(self: *TextArea, query: []const u8, options: SearchOptions) error{ InvalidUtf8, QueryTooLong }!bool {
+    if (!try self.model.findWithOptions(query, options)) return false;
+    self.cancelPaste();
+    return true;
+}
+
 /// Select a range of UTF-8 bytes in either direction. A nonempty range
 /// expands to whole display glyphs and CRLF. Equal offsets set a caret
 /// on the left boundary. Invalid offsets leave even a pending paste intact.
@@ -74,11 +100,11 @@ pub fn state(self: *const TextArea) State {
     return .{ .row = pos.row, .column = pos.column, .line_count = self.model.lineCount(), .selection = self.model.selection() };
 }
 
-/// Reset history, selection, local clipboard and any pending paste on success.
+/// Start a clean document. Only a successful set resets history, old revision
+/// tokens, selection, local clipboard and any pending paste.
 pub fn set(self: *TextArea, value: []const u8) !void {
-    const next = try draft(self.model.allocator, value, self.paste.storage.len);
-    self.model.deinit();
-    self.model = next;
+    try self.model.reload(value);
+    self.model.moveTo(.{ .row = self.model.lineCount() - 1, .column = std.math.maxInt(usize) }, false);
     self.cancelPaste();
 }
 
@@ -448,4 +474,98 @@ test "search result selection and cell navigation preserve undo, direction and a
     }
     try t.expectEqual(Result.edited, try area.handle(ctrl('y')));
     try t.expectEqualStrings("a海\r\n!\t東京", area.text());
+}
+
+test "save completion tracks the written revision through undo, redo, branches and reloads" {
+    var area = try init(t.allocator, "a", 1024);
+    defer area.deinit();
+    const base = area.revision();
+    try t.expect(base != 0 and !area.modified());
+    try area.insert("b");
+    const writing = area.revision();
+    try area.insert("c");
+    const later = area.revision();
+    try area.markSavedAt(writing);
+    try t.expect(area.modified());
+    try t.expectEqual(Result.edited, try area.handle(ctrl('z')));
+    try t.expect(!area.modified() and area.revision() == writing);
+    try t.expectEqual(Result.edited, try area.handle(ctrl('y')));
+    try t.expect(area.modified() and area.revision() == later);
+    try t.expectEqual(Result.edited, try area.handle(ctrl('z')));
+    try area.insert("d");
+    try t.expect(area.modified() and area.revision() != later);
+    // An earlier save of "abc" can still finish after abandoning its branch.
+    try area.markSavedAt(later);
+    try t.expect(area.modified());
+    area.markSaved();
+    const saved = area.revision();
+    try t.expect(!area.modified());
+    try t.expectError(error.InvalidRevision, area.markSavedAt(0));
+    try t.expectError(error.InvalidRevision, area.markSavedAt(saved + 1));
+    try t.expectError(error.InvalidUtf8, area.set("\xff"));
+    try t.expect(!area.modified() and area.revision() == saved);
+    try area.set(area.text());
+    try t.expect(!area.modified() and area.revision() != saved);
+    try t.expectEqualStrings("abd", area.text());
+    for ([_]u64{ base, writing, later, saved }) |old|
+        try t.expectError(error.InvalidRevision, area.markSavedAt(old));
+    try area.insert("e");
+    try t.expectError(error.InvalidRevision, area.markSavedAt(base));
+    try t.expect(area.modified());
+}
+
+test "selection, no-op replacement and history eviction preserve save semantics" {
+    var area = try init(t.allocator, "a", 512);
+    defer area.deinit();
+    const base = area.revision();
+    try area.selectBytes(0, 1);
+    try area.insert("a");
+    try t.expect(!area.modified());
+    for (0..editor.Editor.history_limit + 3) |_| try area.insert(".");
+    try area.markSavedAt(base);
+    while (area.model.undo()) try t.expect(area.modified());
+    try t.expectEqualStrings("a...", area.text());
+    try t.expect(area.modified());
+}
+
+test "a wrapped search can cross the caret and snap outward without editing" {
+    var area = try init(t.allocator, "cafe\u{301}\r\n海Kſ/KS", 64);
+    defer area.deinit();
+    try area.selectBytes(2, 2);
+    const before = area.state();
+    try t.expect(!try area.find("cafe", .{ .wrap = false }));
+    try t.expectEqualDeep(before, area.state());
+    try t.expect(try area.find("cafe", .{}));
+    try t.expectEqualStrings("cafe\u{301}", area.selected());
+    try t.expect(try area.find("\n", .{}));
+    try t.expectEqualStrings("\r\n", area.selected());
+    try t.expect(try area.find("ks", .{ .ignore_case = true }));
+    try t.expectEqualStrings("Kſ", area.selected());
+    try t.expect(!try area.find("KS", .{ .backward = true, .wrap = false }));
+    try t.expect(try area.find("KS", .{ .backward = true }));
+    try t.expectEqualStrings("KS", area.selected());
+    try t.expect(try area.find("Ks", .{ .backward = true, .ignore_case = true }));
+    try t.expectEqualStrings("Kſ", area.selected());
+    try t.expectEqual(2, area.state().column);
+    try t.expect(!area.modified() and !area.model.undo());
+}
+
+test "failed search and marking saved preserve an in-flight paste, a hit cancels it" {
+    var area = try init(t.allocator, "sea", 64);
+    defer area.deinit();
+    _ = try area.handle(.paste_begin);
+    _ = try area.handle(.{ .paste_byte = '!' });
+    try t.expectError(error.QueryTooLong, area.find("z" ** 513, .{}));
+    try t.expectError(error.InvalidUtf8, area.find("\xf0", .{ .backward = true }));
+    try t.expect(!try area.find("SEa", .{}));
+    try t.expect(!try area.find("", .{}));
+    try area.markSavedAt(area.revision());
+    try t.expectEqual(Result.edited, try area.handle(.paste_end));
+    try t.expectEqualStrings("sea!", area.text());
+    _ = try area.handle(.paste_begin);
+    _ = try area.handle(.{ .paste_byte = 'X' });
+    try t.expect(try area.find("sea", .{}));
+    try t.expectEqual(Result.rejected, try area.handle(.paste_end));
+    try t.expectEqualStrings("sea!", area.text());
+    try t.expectEqualStrings("sea", area.selected());
 }

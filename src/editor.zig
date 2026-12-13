@@ -3,6 +3,7 @@
 //! its fields as private. Returned slices borrow storage until the next edit.
 const std = @import("std");
 const motion = @import("edit_motion.zig");
+const Pattern = @import("casefold.zig").Pattern;
 const uni = @import("unicode.zig");
 const core = @import("core.zig");
 const input = @import("input.zig");
@@ -27,6 +28,11 @@ pub const View = struct {
     focused: bool = true,
 };
 pub const Range = struct { start: usize, end: usize };
+pub const SearchOptions = struct {
+    backward: bool = false,
+    ignore_case: bool = false,
+    wrap: bool = true,
+};
 /// All positions are zero-based. Columns are terminal cells after tab expansion.
 pub const Position = struct { row: usize, column: usize };
 pub const Result = enum { ignored, moved, edited, copied, cut, no_selection, empty_clipboard, no_undo, no_redo };
@@ -156,9 +162,10 @@ pub const Editor = struct {
     changes: std.ArrayList(Change),
     applied: usize = 0,
     history_bytes: usize = 0,
-    next_revision: u64 = 1,
-    saved: u64 = 0,
-    current: Mark = .{},
+    first_revision: u64 = 1,
+    next_revision: u64 = 2,
+    saved: u64 = 1,
+    current: Mark = .{ .revision = 1 },
     desired: ?usize = null,
     clip: Bytes = "",
     viewport: Viewport = .{},
@@ -191,6 +198,19 @@ pub const Editor = struct {
         e.data.deinit();
         e.* = undefined;
     }
+
+    /// Open a clean document at its start. Retain the allocator and limits.
+    /// Outstanding saves from the previous document cannot mark this one.
+    pub fn reload(e: *Editor, source: Bytes) !void {
+        if (e.next_revision == std.math.maxInt(u64)) return error.RevisionExhausted;
+        var next = try init(e.allocator, source, e.options);
+        next.first_revision = e.next_revision;
+        next.current.revision = e.next_revision;
+        next.saved = e.next_revision;
+        next.next_revision = e.next_revision + 1;
+        e.deinit();
+        e.* = next;
+    }
     pub fn text(e: *const Editor) Bytes {
         return e.data.items;
     }
@@ -214,8 +234,18 @@ pub const Editor = struct {
     pub fn modified(e: *const Editor) bool {
         return e.current.revision != e.saved;
     }
+    /// A token scoped to this editor. Undo and redo restore earlier tokens.
+    pub fn revision(e: *const Editor) u64 {
+        return e.current.revision;
+    }
     pub fn markSaved(e: *Editor) void {
         e.saved = e.current.revision;
+    }
+    /// Acknowledge an earlier snapshot after the host finishes writing it.
+    /// Edits made during the write remain modified even on a new branch.
+    pub fn markSavedAt(e: *Editor, token: u64) error{InvalidRevision}!void {
+        if (token < e.first_revision or token >= e.next_revision) return error.InvalidRevision;
+        e.saved = token;
     }
     pub fn newline(e: *const Editor) Bytes {
         return if (e.crlf) "\r\n" else "\n";
@@ -314,9 +344,44 @@ pub const Editor = struct {
     /// Find the next exact substring, with wrap-around. Selection is expanded
     /// to whole display glyphs. A miss or empty query leaves the model intact.
     pub fn find(e: *Editor, query: Bytes) bool {
-        if (query.len == 0 or !std.unicode.utf8ValidateSlice(query)) return false;
+        if (query.len <= Pattern.capacity) return e.findWithOptions(query, .{}) catch false;
+        if (!std.unicode.utf8ValidateSlice(query)) return false;
         const at = mem.indexOfPos(u8, e.text(), e.selection().end, query) orelse mem.indexOf(u8, e.text(), query) orelse return false;
         e.selectBytes(at, at + query.len) catch unreachable;
+        return true;
+    }
+    /// Search toward the start with wrap-around. The caret moves to the
+    /// start of the match, including matches expanded to whole glyphs.
+    pub fn findPrevious(e: *Editor, query: Bytes) bool {
+        if (query.len <= Pattern.capacity) return e.findWithOptions(query, .{ .backward = true }) catch false;
+        if (!std.unicode.utf8ValidateSlice(query)) return false;
+        const at = mem.lastIndexOf(u8, e.text()[0..e.selection().start], query) orelse mem.lastIndexOf(u8, e.text(), query) orelse return false;
+        e.selectBytes(at + query.len, at) catch unreachable;
+        return true;
+    }
+    /// Bounded, linear-time search in either direction. A miss or invalid
+    /// query leaves selection, preferred column and drag state untouched.
+    pub fn findWithOptions(e: *Editor, query: Bytes, options: SearchOptions) error{ InvalidUtf8, QueryTooLong }!bool {
+        if (query.len == 0) return false;
+        const pattern = try Pattern.initWithOptions(query, .{
+            .backward = options.backward,
+            .case_sensitive = !options.ignore_case,
+        });
+        const bytes = e.text();
+        const sel = e.selection();
+        var base = if (options.backward) @as(usize, 0) else sel.end;
+        const region = if (options.backward) bytes[0..sel.start] else bytes[base..];
+        // Search the full text on wrap so a caret in the middle of the
+        // only occurrence cannot hide it.
+        const hit = pattern.find(region) orelse wrapped: {
+            if (!options.wrap or region.len == bytes.len) return false;
+            base = 0;
+            break :wrapped pattern.find(bytes) orelse return false;
+        };
+        const start = base + hit.start;
+        const end = base + hit.end;
+        const anchor, const caret = if (options.backward) .{ end, start } else .{ start, end };
+        e.selectBytes(anchor, caret) catch unreachable;
         return true;
     }
     fn release(e: *Editor, change: Change) void {
@@ -361,6 +426,7 @@ pub const Editor = struct {
             e.seek(range.end, false);
             return;
         }
+        if (e.next_revision == std.math.maxInt(u64)) return error.RevisionExhausted;
         const payload = try Payload.capture(e.allocator, old, bytes);
         errdefer payload.deinit(e.allocator);
         const encoded = payload.bytes();
@@ -379,7 +445,7 @@ pub const Editor = struct {
         e.apply(range.start, n, inserted);
         e.seek(e.snap(range.start + inserted.len, true), false);
         e.current.revision = e.next_revision;
-        e.next_revision +%= 1;
+        e.next_revision += 1;
         e.changes.appendAssumeCapacity(.{
             .start = @intCast(range.start),
             .before = before,
@@ -1096,4 +1162,33 @@ test "multiple long lines retain independent scan starts across edits and collis
             try compare(&e, &a, &b);
         }
     }
+}
+
+test "long literal searches retain the unbounded editor contract in both directions" {
+    const t = std.testing;
+    const needle = "海" ** 220;
+    var e = try Editor.init(t.allocator, needle ++ "!" ++ needle, .{});
+    defer e.deinit();
+    try t.expect(e.findPrevious(needle));
+    try t.expectEqual(needle.len + 1, e.selection().start);
+    try t.expect(e.findPrevious(needle));
+    try t.expectEqual(0, e.selection().start);
+    try t.expect(e.find(needle));
+    try t.expectEqual(needle.len + 1, e.selection().start);
+    try t.expectError(error.QueryTooLong, e.findWithOptions(needle, .{}));
+    try t.expect(!e.modified());
+}
+
+test "revision tokens never wrap or alias a prior save" {
+    const t = std.testing;
+    var e = try Editor.init(t.allocator, "line", .{});
+    defer e.deinit();
+    e.next_revision = std.math.maxInt(u64) - 1;
+    try e.insert("_");
+    try t.expectEqual(std.math.maxInt(u64) - 1, e.revision());
+    try t.expectError(error.RevisionExhausted, e.insert("x"));
+    try t.expectError(error.RevisionExhausted, e.reload("different"));
+    try t.expectEqualStrings("_line", e.text());
+    try t.expect(e.modified());
+    try t.expect(e.undo() and !e.modified());
 }
