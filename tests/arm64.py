@@ -64,7 +64,8 @@ def packaged_tests(runner, work, apps):
             b"file=2 failure=FileNotFound\n", log, work / "absent")
     summary("stream", b"\x1b[0mERROR error\r\n" + b"a" * 512 + b"error\n\xff",
             b"lines=3 errors=1 clipped=1 repaired=1\n")
-    print("PASS packaged logs and stream summaries", flush=True)
+    summary("sheet", b"id,code\n1,a\n", b"rows=1 columns=2 header=1\n", "-")
+    print("PASS packaged logs, stream and sheet summaries", flush=True)
 
 
 def terminal_tests(runner, work, choose):

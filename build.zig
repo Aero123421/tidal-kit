@@ -97,6 +97,7 @@ pub fn build(b: *std.Build) void {
         .{ "gallery", "examples/gallery.zig", true, "Explore widgets, forms and virtual lists" },
         .{ "editor", "examples/editor.zig", true, "Edit a UTF-8 file" },
         .{ "logs", "examples/logs.zig", true, "Filter log files and inspect error summaries" },
+        .{ "sheet", "examples/sheet.zig", true, "Browse and select CSV or TSV ranges" },
         .{ "changes", "examples/changes.zig", true, "Review a unified patch from a pipe or a sample" },
         .{ "review", "examples/review.zig", true, "Review changes in a Git repository" },
         .{ "compose", "examples/compose.zig", true, "Edit a multiline message and return it to a pipeline" },

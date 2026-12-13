@@ -10,7 +10,7 @@ import sys
 from tempfile import TemporaryDirectory
 
 BASE = Path(__file__).resolve().parents[1]
-APPS = ("demo", "studio", "hybrid", "inspect", "scroll-form", "gallery", "editor", "logs", "projects", "commands",
+APPS = ("demo", "studio", "hybrid", "inspect", "scroll-form", "gallery", "editor", "logs", "sheet", "projects", "commands",
         "jobs", "worker", "stream", "choose", "changes", "compose", "tidal-review")
 POSIX_TARGETS = ("linux-x64", "linux-arm64", "macos-arm64")
 STATIC_TARGETS = (*POSIX_TARGETS, "windows-x64")
@@ -163,6 +163,13 @@ def smoke(build=None, expect=None):
         if b"file=2 lines=3 error_lines=1" not in output or b"\x1b" in output:
             raise ValueError("Unexpected output from logs")
         print(f"PASS {name} logs --once")
+        binary = dist / "bin" / ("sheet.exe" if sys.platform == "win32" else "sheet")
+        selected = subprocess.check_output([str(binary), "--print", "--sort", "B", "--range", "A1", "-"],
+                                           input='key,count\n"b,c",10\n"海",2\n'.encode(),
+                                           stderr=subprocess.PIPE, cwd=tmp, timeout=10)
+        if selected != '"海"\n'.encode():
+            raise ValueError(f"Unexpected range from sheet: {selected!r}")
+        print(f"PASS {name} sheet --sort --range")
         binary = dist / "bin" / ("stream.exe" if sys.platform == "win32" else "stream")
         summary = subprocess.check_output([str(binary), "--once"], input="海\r\nERROR\nend".encode(),
                                           stderr=subprocess.PIPE, cwd=tmp, timeout=10)
