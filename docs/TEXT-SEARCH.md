@@ -1,6 +1,6 @@
-# Multilingual picker search
+# Multilingual search and filtering
 
-The built-in Zig `ui.Picker` and its C, Rust and Go wrappers find **contiguous substrings** using Unicode 15.0 default simple case folding. Type `проект` to find `Проекты`. Matching keeps the label, query, duplicate rows and original list order intact. An empty query shows every row.
+Zig `ui.Picker`, the native picker bindings and the portable search functions find **contiguous substrings** using Unicode 15.0 default simple case folding. Type `проект` to find `Проекты`. Matching keeps the label, query, duplicate rows and original list order intact. An empty query shows every row.
 
 | Label | Query | Match | Why |
 | --- | --- | --- | --- |
@@ -14,6 +14,22 @@ The built-in Zig `ui.Picker` and its C, Rust and Go wrappers find **contiguous s
 | `한` | `한` | No | Equivalent display widths do not imply identical code points. |
 
 The picker does no normalization, accent stripping, transliteration or word splitting. Precomposed `é` differs from `e` followed by U+0301. Searching for `e` alone can find the base of that decomposed spelling because matching operates on code points. For display and cursor boundaries see [Text width](TEXT-WIDTH.md).
+
+## Choose by data lifetime
+
+| Input | Use | Result |
+| --- | --- | --- |
+| Fixed set of labels | [Picker](../src/picker.zig) | Query editor, scrolling, selected original index and activation. In Zig the labels are borrowed. Native wrappers copy them. |
+| A list that grows or changes order | `FilterIndex` with a [virtual list](../src/virtual_list.zig) | A packed, reusable copy of just the labels. Each query yields source row numbers. The application retains IDs, metadata and sort order. |
+| One string | `ui.search.Query.init(needle).find(label)` in Zig, `tidal_find` in C | First half-open **byte** range in the label. For `海Kſ` and `ks` the range is `[3, 8)`. |
+| Very long lines | `ui.search.LineQuery` | The same offsets, with a linear-time bound for queries up to 512 bytes. |
+| Styled terminal output | [`ui.ansi.find`](LOGS.md#build-a-search-preview) | First half-open **cell** range in visible text, including the whole glyph. |
+
+The [Rust example](../bindings/rust/examples/filter.rs) adds records on F5 and keeps the active record by ID. See the APIs for [Go](../bindings/go/README.md), [Rust](../bindings/rust/README.md), [Python](../bindings/python/README.md) and [JS/TypeScript](../bindings/js/README.md). In C, pass `tidal_filter` one byte column and `count + 1` offsets, including the final byte length. There is no delimiter. A label can contain NUL or LF. In Zig you can scan the host's own rows with a borrowed query and store positions in [`ui.data.Marks`](../src/marks.zig).
+
+The portable batch API accepts up to 1,048,576 rows, 64 MiB of labels and 512 bytes per UTF-8 query. An empty query matches every row. The [seven-language test](../tests/search_parity.py) checks original offsets, malformed bytes, duplicate rows and the query limit. A match can include part of a grapheme. Snap to display boundaries before styling a string.
+
+Refresh the filter on edits or data changes. Retain the ordered result across paints and keyboard navigation. After replacing rows, invalidate previous pointer targets even if the count is unchanged. A press on a stale picker row blocks Enter until a new paint, edit or selection movement. A keyboard-only edit followed by Enter can still accept the first match.
 
 ## Try it in a Zig test
 
@@ -34,11 +50,11 @@ test "a Greek query returns the original item index" {
 }
 ```
 
-## Cost and input boundaries
+## Picker cost and input boundaries
 
 Each query change scans the labels. The matcher allocates no heap memory. For ordinary ASCII searches it uses Zig's byte search. Searches involving `k` or `s` also consider the Kelvin sign K and long s ſ. For Unicode comparisons the matcher caches up to 16 folded query code points and reads the remainder from the original UTF-8. This cache does not limit the query. Query storage limits still count source bytes.
 
-A long label with many partial matches can require repeated comparisons. Navigation and painting reuse the filtered indices. For a large changing corpus, consider an application index and a custom results view.
+A long label with many partial matches can require repeated comparisons. Navigation and painting reuse the filtered indices. A batch query also scans its inputs. Packing avoids repeated transcoding and per-row foreign calls. For a corpus too large to scan on each edit, use a worker or an application-specific index.
 
 Zig accepts borrowed label bytes. Malformed bytes interrupt a match. A valid substring on either side can still match. The editor rejects malformed query input, and the native embedded picker rejects malformed labels at creation.
 

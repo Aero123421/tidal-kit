@@ -1,6 +1,8 @@
 # Keyboard focus and color in cell apps
 
-With default options, `ui.run` uses monochrome output when `NO_COLOR` has a nonempty value. An explicit `.mode` takes priority. Monochrome output retains cursor movement, reverse video, underline and bold. For plain output to a pipe, provide a text mode in your application. A grid snapshot preserves labels but drops style attributes.
+Try your app with the mouse disconnected and `NO_COLOR=1`. Can you find the current field, see a selection, recover from a rejected edit and close a dialog? A plain text snapshot preserves labels but loses most of these cues.
+
+The default interactive loops in Zig, Rust, Go, Python and Node honor a nonempty `NO_COLOR`. An explicit mode in Zig, Python or Node takes priority. Monochrome still emits terminal controls for positioning and emphasis. Offer a plain text path for pipes and for readers who prefer linear output. Include focus, selection, errors and disabled states in words where they matter.
 
 ## Follow focus without a mouse
 
@@ -14,35 +16,58 @@ In [`ui.view.UI`](../src/view.zig), Tab advances and Shift+Tab goes back. Disabl
 | [TextArea](TEXTAREA.md) | Enter inserts a line. Shift with arrows selects. Ctrl+Z undoes. | A reversed cell marks the caret. The selection also remains visible when focus moves. |
 | Picker | Type to filter, Up and Down to move, Enter to choose. | The caret and selected result use reverse video on focus. The selection stays underlined when focus leaves. |
 
-List and picker rows reserve space for a marker only when at least four content cells remain. Give a picker at least two rows to show a result below its query. A rejected edit displays a warning. Edit, clear with Ctrl+U or navigate before choosing. The [optional xterm test](XTERM.md) checks both color modes.
+List and picker rows reserve space for a marker only when at least four content cells remain. Give a picker at least two rows to show a result below its query. The picker warns about rejected input. Edit, clear with Ctrl+U or navigate before choosing.
 
 Standalone [data views](DATA.md) rely on the app to route input. Tables and trees reverse the selected row. A log search reverses the matching row. Left and Right in a data table move the underline between column titles. Pressing `s` requests a sort. The arrow indicates the applied sort. When composing several views, identify the pane receiving keys in a heading or status line. Use a row's supplied style when painting custom cells.
 
+### Make input errors visible
+
+Give the field a persistent label. Placeholder text disappears as soon as the user types. Leave room for an error next to the input, even in a narrow window.
+
+- In a native `Field`, a rejected edit preserves the previous value and blocks Enter. Check the rejection flag after each event. Show a message such as “Input rejected. Edit or press Esc.” Clear it after a successful edit, replacement or cancellation. Only a submitted result accepts the value. In Python these checks are `field.state.rejected` and `result is FieldResult.SUBMITTED`.
+- In Node, `LineEditor` reports a rejected edit in `lastError`. Read it immediately after `handle(event)`. Later events can clear the error. Check `canSubmit` before accepting Enter. It stays false through cursor movement after rejection. A successful edit, undo, redo or explicit assignment can restore it. The host decides when Enter submits.
+- Route Tab and Shift+Tab through the focus manager. Route complete pastes to the active control as data. A user may press Esc or Enter while choosing a conversion candidate. Only handle keys the terminal actually delivers. See [IME placement](IME.md).
+
 ## Choose a palette
 
-The default palette is unchanged. Assign a preset to a Zig view’s `theme` or pass one directly to a widget. The Rust and Go bindings expose the same colors.
+These named presets share the same RGB values across bindings. Dusk is a softer dark palette. The JavaScript default differs from the native default.
 
-| API | Dark | Light |
-| --- | --- | --- |
-| [Zig](STARTERS.md) | `ui.widgets.Theme.highContrastDark` | `ui.widgets.Theme.highContrastLight` |
-| [Rust](../bindings/rust/README.md) | `Theme::HIGH_CONTRAST_DARK` | `Theme::HIGH_CONTRAST_LIGHT` |
-| [Go](../bindings/go/README.md) | `tidal.HighContrastDark()` | `tidal.HighContrastLight()` |
+| API | Dusk | High-contrast dark | High-contrast light |
+| --- | --- | --- | --- |
+| [Zig](STARTERS.md) | `ui.widgets.Theme.dusk` | `ui.widgets.Theme.highContrastDark` | `ui.widgets.Theme.highContrastLight` |
+| [Rust](../bindings/rust/README.md) | `Theme::DUSK` | `Theme::HIGH_CONTRAST_DARK` | `Theme::HIGH_CONTRAST_LIGHT` |
+| [Go](../bindings/go/README.md) | `tidal.DuskTheme()` | `tidal.HighContrastDark()` | `tidal.HighContrastLight()` |
+| [Python](../bindings/python/README.md) | `Theme.DUSK` | `Theme.HIGH_CONTRAST_DARK` | `Theme.HIGH_CONTRAST_LIGHT` |
+| [JavaScript](../bindings/js/README.md), React, Solid | `themes.dusk` | `themes.highContrastDark` | `themes.highContrastLight` |
 
-[Widget tests](../src/widgets.zig) calculate relative luminance from linearized sRGB for both presets. Indexed output picks the nearest RGB match among the standard xterm six-level color cube and its 24 grayscale entries. Theme tests use that same conversion.
+Use the theme background for the entire screen, including the margins and any popup. Pass the same theme to each native widget. For example, in Python use `ui.clear(theme.bg)` followed by `field.draw(ui, focused=active, theme=theme)`.
 
-| Pairs tested in each palette | Minimum ratio required by the test |
+In JavaScript, use `ui.draw(tree, { theme: themes.highContrastLight, focus })` or set the theme on a subtree. A subtree passes its theme to a `LineEditor` with a stable ID. Keep the editor instance between frames.
+
+| Adapter | Themed editor inside a column |
+| --- | --- |
+| [React](../bindings/react/README.md) | `<Column theme={themes.highContrastLight}><View id="name" painter={editor} height={1} /></Column>` |
+| [Solid](../bindings/solid/README.md) | `column({ theme: themes.highContrastLight }, view(editor, { id: "name", height: 1 }))` |
+
+Both adapters export `themes`. Import `LineEditor` from `tidal-kit/line-editor`. The default caret uses reverse video. Overriding `cursorFg` or `cursorBg` switches the caret to underline, which selection also uses. Check that you can still locate the caret in monochrome.
+
+[Widget tests](../src/widgets.zig) calculate relative luminance from linearized sRGB for both high-contrast presets. Indexed output picks the nearest RGB match among the standard xterm six-level color cube and its 24 grayscale entries. [JavaScript tests](../bindings/js/theme.test.js) also check the colors emitted for actual widgets. The native `selected` color is called `surface` in JavaScript.
+
+| Pairs tested in each high-contrast palette | Minimum ratio required by the test |
 | --- | --- |
 | Foreground, muted text and accent against both background and selection | 7∶1 |
 | Edge against background and progress fill against edge | 3∶1 |
 
-For a softer dark palette, use `ui.widgets.Theme.dusk`, `Theme::DUSK` or `tidal.DuskTheme()`. The [diff view](DIFF.md#make-changes-stand-out) also has a separate Dusk preset with syntax and inline changes. Its tests check readable text and change signs against their actual backgrounds at 4.5∶1 or better in RGB and indexed modes.
+The [diff view](DIFF.md#make-changes-stand-out) has a separate Dusk preset with syntax and inline changes. Its tests check readable text and change signs against their actual backgrounds at 4.5∶1 or better in RGB and indexed modes. The JavaScript `SessionView` also has its own light and dark themes.
 
 To check a custom palette in Zig, call `ui.testing.contrastRatio(foreground, background, mode)`. The result is an optional ratio from 1 to 21. Indexed mode compares the colors after mapping them to the standard palette. Monochrome returns `null` because the terminal supplies the colors. Pair color with a shape, a text label or emphasis. For example, the [file map](CHARTS.md) has a selection diamond and explicit signed counts.
 
-These checks cover the named colors before effects such as modal dimming. Actual terminal palettes, transparency and font rendering can change the result. In monochrome mode the terminal supplies both colors.
+These checks cover the named colors before effects such as modal dimming. Actual terminal palettes, transparency and font rendering can change the result.
 
 ## Check your app
 
-Run `zig build test` for the library checks. The view test drives normalized Tab events, checks individual cells and inspects monochrome ANSI output. In your own tests, set `.mode = .mono` explicitly with `ui.testing.init`, which ignores environment hints. Check focus separately from text snapshots.
+1. Start with the [headless caret tests](TEST-SCREEN.md). Assert the cursor position and reverse attribute, then move focus away. A selection and an insertion point should be distinguishable. Cell inspection returns the original RGB values even in indexed and monochrome modes.
+2. Test a narrow window with a wide glyph at the edge. Open a modal, cycle through its controls in both directions, cancel and check that the opener regains focus. Check that hidden or disabled actions cannot be triggered.
+3. Try a real terminal with colors enabled and disabled. Check both light and dark backgrounds. The [optional xterm test](XTERM.md) exercises a real terminal. If attributes are hard to distinguish, provide a text cue. For motion-sensitive users, honor Zig’s `frame.reduced_motion` and provide a static status.
 
-Try the app with `NO_COLOR=1` on each target terminal. Verify Tab order, reverse video, underlines, narrow layouts, modal return and cancellation. If a terminal suppresses attributes, add a text cue for focus. Label disabled actions in text when their availability matters. For motion-sensitive users, honor `frame.reduced_motion` and provide a static status. These headless checks do not establish screen reader support or accessibility conformance.
+These checks do not establish screen reader support or accessibility conformance. Test with the terminal and assistive technology your audience uses.

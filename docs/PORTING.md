@@ -42,7 +42,7 @@ The `event`, `draw` and optional `animating` methods still work. In 2.0, `ui.run
 - `pub fn tickIntervalMs(self: *const Model) ?u32` returns the interval in milliseconds. Return `null` to pause. Zero is clamped to one millisecond.
 - `pub fn onTick(self: *Model, frame: ui.app.Frame) ui.app.Action` updates state. Return `.redraw` when the visible result changes.
 
-Move periodic polling out of `draw`. The first enabled tick runs before drawing. Ticks pause on blur, skip missed intervals and continue with reduced motion or `fps = 0`. See [Logs](../examples/logs.zig). For a manual inline renderer use `ui.terminal.viewport(&tty)` and `ui.terminal.present(&tty, &renderer)`. Honor the viewport’s invalidation flag even when the size stays the same.
+Move periodic polling out of `draw`. The first enabled tick runs before drawing. Ticks pause on blur, skip missed intervals and continue with reduced motion or `fps = 0`. See [Stream](STREAMING.md). For event-driven delivery see [Logs](LOGS.md) and [worker wakeups](WORKERS.md). For a manual inline renderer use `ui.terminal.viewport(&tty)` and `ui.terminal.present(&tty, &renderer)`. Honor the viewport’s invalidation flag even when the size stays the same.
 
 ## Check Unicode and text input
 

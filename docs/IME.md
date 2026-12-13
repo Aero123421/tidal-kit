@@ -79,14 +79,6 @@ conversion popup appeared directly below the caret in both checks.
   Switch to Anthy and repeat the conversion. The popup aligns with the
   caret on `Z` and the submitted text is `XY日本語Z`.
 
-The Zig editor, `TextArea` and focused fields request this position when
-drawing. Native Rust and Go components use the same renderer. For custom
-Zig inputs call `canvas.setTextCursor(x, y)` with zero-based cell coordinates
-in the local view. Drawing the caret remains the responsibility of the app.
-The last in-bounds position wins. Clearing the containing view also releases
-the position. Call `canvas.clearTextCursor()` if the field loses focus
-without repainting its area.
-
 An inline session returns to the first row of its block after each frame.
 It can honor a cursor position on that row only. The host terminal and
 input method ultimately decide where composition UI appears. In the
@@ -94,6 +86,29 @@ input method ultimately decide where composition UI appears. In the
 moved the popup by exactly one cell. The popup briefly covered part of
 the list below the filter. Committing `日本語` after `XY` and selecting
 `XY日本語Z` returned that line plus LF and preserved the preceding output.
+
+## Anchor a custom input
+
+The **caret** is the visible insertion point painted by the editor. The **text cursor** is a request to place the terminal’s hidden cursor at that cell after rendering. An input method may use the position to place its popup. Setting an anchor alone paints no caret and does not start composition.
+
+Native `Field` and `TextArea` controls and JavaScript’s `LineEditor` request the position when drawn with focus. Pass the correct focus state on every draw. For custom inputs, use this sequence.
+
+1. Clear or repaint the input area. Compute the caret position **after** horizontal scrolling and clipping. Count displayed cells from zero. A native `Field` cursor counts UTF-8 bytes and a `LineEditor` cursor counts JavaScript UTF-16 code units. Neither is a terminal column. At the end of `A海`, the byte offset is 4, the JavaScript offset is 2 and the column is 3.
+2. Mark the glyph at the caret, for example with reverse video. Use both columns of a wide glyph and anchor at the first. At the end of a line reserve one blank cell. Scroll to keep that cell visible.
+3. Request the position on the focused screen before the frame is presented. The last valid request wins. Clear it when focus leaves or a dialog covers the input. Clearing the whole grid also drops the request. Recompute after a resize.
+
+| Binding | Request | Clear | Inspect |
+| --- | --- | --- | --- |
+| Zig canvas | `c.setTextCursor(x, y)` | `c.clearTextCursor()` | `screen.textCursor()` in tests |
+| Rust | `ui.set_text_cursor(Some((x, y)))?` | `ui.set_text_cursor(None)?` | `ui.text_cursor()` |
+| Go | `ui.SetTextCursor(x, y)` | `ui.ClearTextCursor()` | `x, y, ok, err := ui.TextCursor()` |
+| Python | `ui.set_text_cursor(x, y)` | `ui.clear_text_cursor()` | `ui.text_cursor` |
+| JavaScript | `ui.setTextCursor(x, y)` | `ui.clearTextCursor()` | `ui.textCursor` |
+| [C](../include/tidal.h) | `tidal_set_text_cursor(ctx, x, y, 1)` | `tidal_set_text_cursor(ctx, 0, 0, 0)` | `tidal_text_cursor(ctx, out)` |
+
+The full surface uses absolute coordinates. A Zig canvas view or JavaScript region takes local coordinates and clears only a position inside it. The JavaScript region getter also returns local coordinates. In C, provide `uint32_t out[2]` and read the two little-endian words only on success. In Go check errors from both setter calls.
+
+The [headless examples](TEST-SCREEN.md) check the position the renderer **requested**. They cannot locate the actual candidate window, emulate a conversion, or detect keys consumed by the IME. To verify a different host, repeat the manual checks at the start and in the middle of a line and compare the submitted bytes. The xterm observations above cover the Zig applications only.
 
 ## Other scripts and paste
 

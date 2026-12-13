@@ -134,13 +134,15 @@ test "documentation controls receive real input" {
     (work / "textarea.zig").write_text(area, encoding="utf-8")
     (data,) = blocks("docs/DATA.md", "zig")
     (work / "data.zig").write_text(data, encoding="utf-8")
-    for name in ("JOBS", "TEST-SCREEN", "TEXT-WIDTH", "TEXT-SEARCH", "COMMANDS", "DIFF", "CHARTS", "WORKERS", "GRAPHICS", "INSPECT", "PANES", "SPLIT", "CHOOSE"):
+    for name in ("JOBS", "TEST-SCREEN", "TEXT-WIDTH", "TEXT-SEARCH", "COMMANDS", "DIFF", "CHARTS", "WORKERS", "GRAPHICS", "INSPECT", "PANES", "SPLIT", "CHOOSE", "LOGS"):
         snippets = blocks(f"docs/{name}.md", "zig")
         if name == "DIFF":
             viewer, search = snippets
             source = viewer + "\n" + search
         else:
             (source,) = snippets
+        if name == "LOGS" and snippets != blocks("docs/LOGS.ja.md", "zig"):
+            raise ValueError("Logs examples differ across translations")
         if name == "COMMANDS":
             source = 'const ui = @import("tidal");\n' + source + """
 test "registered command" {
@@ -254,6 +256,20 @@ func TestDocs(t *testing.T) {
 """, encoding="utf-8")
     command(work, ["go", "test", "-v", "-buildvcs=false", "-count=1", "-tags", "tidal_static", "."], env, "PASS: TestDocs")
     print("PASS Go components and test screen")
+
+    # Install only the public modules, with the same native build as above.
+    (py,) = blocks("docs/TEST-SCREEN.md", "python")
+    shutil.copyfile(ROOT / "bindings/python/tidal.py", work / "tidal.py")
+    shared = "libtidal.dylib" if sys.platform == "darwin" else "libtidal.so"
+    shutil.copyfile(prefix / "lib" / shared, work / shared)
+    (work / "prompt.py").write_text(py, encoding="utf-8")
+    command(work, [sys.executable, "-E", "-s", "prompt.py"])
+    (js,) = blocks("docs/TEST-SCREEN.md", "js")
+    shutil.copytree(ROOT / "bindings/js", work / "node_modules/tidal-kit",
+                    ignore=shutil.ignore_patterns("node_modules", "*.tgz"))
+    (work / "prompt.mjs").write_text(js, encoding="utf-8")
+    command(work, ["node", "prompt.mjs"])
+    print("PASS Python and JS test screens")
 
 
 if __name__ == "__main__":

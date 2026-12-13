@@ -1,15 +1,25 @@
-# Test an App without a terminal
+# Test an app without a terminal
 
-Test the same model you pass to `run` or `Run`. The screen owns a grid
-and an input parser. You supply terminal bytes or events and a manual clock.
-The default is RGB, independent of environment variables. The Rust and Go
-examples need the matching native library. See [Rust](../bindings/rust/README.md) or [Go](../bindings/go/README.md).
+A text snapshot can stay identical while the caret moves to the wrong cell. In the tests below, the field starts with `A海` and a caret at column 3. Pressing Left moves to the start of `海` at column 1. A good test checks the requested **text cursor**, the **reversed glyph** and its **width of two cells**. All coordinates start at zero.
+
+| Host | Send Left | When to inspect the grid |
+| --- | --- | --- |
+| Zig | `screen.press(.left)` | After `step(0)` or `stepTo(0, writer)` |
+| Rust | `screen.feed(b"\x1b[D")` | After `step(Duration::ZERO)` or `step_bytes(Duration::ZERO)` |
+| Go | `s.Feed([]byte("\x1b[D"))` | After `s.Step(0)` |
+| Python | `screen.send(KeyEvent("left"))` | Immediately on return if the handler requested a redraw |
+| JavaScript | `screen.press("left")` | After `await screen.render()` |
+
+Headless screens default to RGB regardless of `NO_COLOR`. The field tests request monochrome explicitly. Cells retain the original colors and attributes even then. Inspect emitted ANSI separately to check output mode. For [contrast](ACCESSIBILITY.md), try both high-contrast themes in RGB and indexed mode too. For [IME positioning](IME.md), repeat in a real terminal.
+
+The second column of a wide glyph is a continuation. Rust, Go, Python and JavaScript report empty text and width 0 for that cell. A missing cell can mean a position outside the grid or, on a live screen, a pending high-resolution image. Reading a cell leaves the next diff pending.
+
+With the [C API](../include/tidal.h), inspect a `tidal_ctx` directly. Pass `uint32_t words[14]` to `tidal_cell_at(ctx, x, y, words)`. On success, decode the little-endian words as ten zero-padded Unicode scalars, width, foreground RGB, background RGB and an attribute mask. On failure the buffer stays unchanged.
 
 ## Zig
 
-Add this test to an app with the [tidal module](EMBED.md) and run
-`zig build test`. It splits an arrow key over two packets, checks a paste
-and captures the renderer's actual output. It needs no terminal.
+Add these tests to an app with the [tidal module](EMBED.md) and run
+`zig build test`. The first test splits a key over two packets, checks a paste and captures the renderer's actual output. The second checks a single-line field.
 
 ```zig
 const std = @import("std");
@@ -50,6 +60,37 @@ test "two arrow keys share a single draw" {
     try screen.expectText("2  ");
     try t.expect(screen.step(0) == null);
 }
+
+const Prompt = struct {
+    field: ui.Field,
+
+    pub fn event(self: *Prompt, ev: ui.input.Event) ui.app.Action {
+        return if (self.field.handle(ev) == .ignored) .ignore else .redraw;
+    }
+
+    pub fn draw(self: *Prompt, c: ui.Canvas, _: ui.app.Frame) void {
+        self.field.draw(c, "", true, ui.widgets.Theme.highContrastLight);
+    }
+};
+
+test "caret on a wide glyph" {
+    const t = std.testing;
+    var storage: [64]u8 = undefined;
+    var prompt = Prompt{ .field = ui.Field.init(&storage) };
+    try t.expect(prompt.field.set("A海"));
+    var screen = try ui.testing.init(t.allocator, &prompt, 8, 1, .{ .mode = .mono });
+    defer screen.deinit();
+    _ = screen.step(0);
+    try t.expect(screen.textCursor().?.x == 3);
+    _ = screen.press(.left);
+    _ = screen.step(0);
+    try screen.expectText("A海     ");
+    const cursor = screen.textCursor().?;
+    try t.expect(cursor.x == 1 and cursor.y == 0);
+    const c = screen.renderer.canvas();
+    try t.expect(c.get(1, 0).cp == '海' and c.get(1, 0).style.attrs.reverse);
+    try t.expect(c.get(2, 0).cp == 0);
+}
 ```
 
 `screen.click(x, y)` dispatches a left press and release at zero-based
@@ -67,43 +108,44 @@ cursor for the last frame. `screen.writeSvg(writer)` exports a standalone
 image of that frame. See the [Projects exporter](../examples/projects.zig)
 and [split diff](DIFF.md). Use synthetic data when publishing captures.
 
-
 ## Rust
 
-Put this test in your crate's `tests/counter.rs` and run `cargo test`.
+Put this test in `tests/counter.rs` in a crate with the [Rust binding](../bindings/rust/README.md) and run `cargo test`. The diff from `step_bytes` is borrowed. Copy it if it must outlive the current turn.
 
 ```rust
 use std::time::Duration;
-use tidal_kit::{Action, App, Event, Key, Options, Result, Style, TestScreen, Tidal};
+use tidal_kit::{Action, App, Attrs, Event, Field, Mode, Options, Result, TestScreen, Theme, Tidal};
 
-struct Counter(u32);
+struct Prompt(Field);
 
-impl App for Counter {
+impl App for Prompt {
     fn event(&mut self, event: Event) -> Action {
-        if let Event::Key { key: Key::Up, .. } = event {
-            self.0 += 1;
-            return Action::Redraw;
-        }
-        Action::Ignore
+        self.0.handle(event).unwrap();
+        Action::Redraw
     }
 
     fn draw(&mut self, ui: &mut Tidal) -> Result<()> {
-        ui.clear(0);
-        ui.text(0, 0, &self.0.to_string(), Style::default())?;
-        Ok(())
+        self.0.draw(ui, ui.area(), "", true, Theme::HIGH_CONTRAST_LIGHT)
     }
 }
 
 #[test]
-fn two_keys_one_draw() -> Result<()> {
-    let mut app = Counter(0);
-    let mut screen = TestScreen::new(&mut app, 3, 1, Options::default())?;
+fn wide_caret() -> Result<()> {
+    let mut prompt = Prompt(Field::new("A海", 32)?);
+    let mut screen = TestScreen::new(&mut prompt, 8, 1, Options::default())?;
+    screen.set_mode(Mode::Mono)?;
     screen.step(Duration::ZERO)?;
-    screen.feed(b"\x1b[A\x1b[A");
-    screen.paste(b"\x03");
-    assert_eq!(screen.app().0, 2);
-    assert!(screen.step(Duration::ZERO)?.unwrap() > 0);
-    assert_eq!(screen.snapshot()?, "2  ");
+    let before = screen.snapshot()?;
+    assert_eq!(screen.text_cursor(), Some((3, 0)));
+    screen.feed(b"\x1b[D");
+    let diff = String::from_utf8_lossy(screen.step_bytes(Duration::ZERO)?.unwrap());
+    assert!(!diff.contains("38;") && !diff.contains("48;"));
+    assert_eq!(screen.snapshot()?, before);
+    assert_eq!(screen.text_cursor(), Some((1, 0)));
+    let cell = screen.cell_at(1, 0).unwrap();
+    assert_eq!((cell.text(), cell.width), ("海", 2));
+    assert!(cell.style.attrs.contains(Attrs::REVERSE));
+    assert_eq!(screen.cell_at(2, 0).unwrap().width, 0);
     assert_eq!(screen.step(Duration::ZERO)?, None);
     Ok(())
 }
@@ -111,58 +153,136 @@ fn two_keys_one_draw() -> Result<()> {
 
 ## Go
 
-Save as `counter_test.go` in a package named `counter` and run `go test -tags tidal_static` with the [static SDK](INSTALL-NATIVE.md). Omit the tag when the shared library is on your loader path.
+Save as `counter_test.go` in a package named `counter` and run `go test -tags tidal_static` with the [static SDK](INSTALL-NATIVE.md). Omit the tag when the shared library is on your loader path. This test forces monochrome inside its test model. In a live app, let `Run` choose the initial mode unless the user overrides it.
 
 ```go
 package counter
 
 import (
-    "strconv"
     "testing"
-
     tidal "github.com/Aero123421/tidal-kit/bindings/go/v2"
 )
 
-type counter struct{ value int }
-
-func (c *counter) Event(e tidal.Event) tidal.Action {
-    if e.Kind == tidal.Key && e.Code == tidal.Up {
-        c.value++
-        return tidal.Redraw
-    }
-    return tidal.Ignore
+type prompt struct {
+    field *tidal.Field
+    t *testing.T
 }
 
-func (c *counter) Draw(ui *tidal.Surface) error {
-    if err := ui.Clear(0); err != nil {
+func (p *prompt) Event(e tidal.Event) tidal.Action {
+    if _, err := p.field.Handle(e); err != nil {
+        p.t.Fatal(err)
+    }
+    return tidal.Redraw
+}
+
+func (p *prompt) Draw(ui *tidal.Surface) error {
+    if err := ui.SetMode(tidal.Mono); err != nil {
         return err
     }
-    _, err := ui.Text(0, 0, strconv.Itoa(c.value), tidal.Style{})
-    return err
+    area := tidal.Rect{Width: 8, Height: 1}
+    return p.field.Draw(ui, area, "", true, tidal.HighContrastLight())
 }
 
-func TestTwoKeysOneDraw(t *testing.T) {
-    s, err := tidal.NewTestScreen(&counter{}, 3, 1, tidal.Options{})
-    if err != nil {
-        t.Fatal(err)
-    }
+func TestWideCaret(t *testing.T) {
+    field, err := tidal.NewField("A海", 32)
+    if err != nil { t.Fatal(err) }
+    defer field.Close()
+    s, err := tidal.NewTestScreen(&prompt{field, t}, 8, 1, tidal.Options{})
+    if err != nil { t.Fatal(err) }
     defer s.Close()
-    if _, _, err := s.Step(0); err != nil {
-        t.Fatal(err)
+    check := func(want int) {
+        t.Helper()
+        if _, drew, err := s.Step(0); err != nil || !drew {
+            t.Fatalf("drew=%t err=%v", drew, err)
+        }
+        x, y, ok, err := s.TextCursor()
+        if err != nil || !ok || x != want || y != 0 {
+            t.Fatalf("cursor=(%d,%d) ok=%t err=%v", x, y, ok, err)
+        }
     }
-    if err := s.Feed([]byte("\x1b[A\x1b[A")); err != nil {
-        t.Fatal(err)
-    }
-    if n, drew, err := s.Step(0); err != nil || !drew || n == 0 {
-        t.Fatalf("bytes=%d drew=%t err=%v", n, drew, err)
-    }
-    if got, err := s.Snapshot(); err != nil || got != "2  " {
-        t.Fatalf("grid=%q err=%v", got, err)
+    check(3)
+    if err := s.Feed([]byte("\x1b[D")); err != nil { t.Fatal(err) }
+    check(1)
+    c, ok, err := s.CellAt(1, 0)
+    if err != nil || !ok || c.Text() != "海" || c.Width != 2 || c.Style.Attrs&tidal.Reverse == 0 {
+        t.Fatalf("caret=%+v ok=%t err=%v", c, ok, err)
     }
 }
 ```
 
-## Turn semantics
+## Python
+
+Use the [Python wheel](../bindings/python/README.md) or the source binding with a matching library. The constructor draws immediately. `send()`, `feed()` and `timeout()` dispatch synchronously and coalesce redraws within each call. `render()` commits the pending ANSI diff without calling your draw function again.
+
+```python
+from tidal import Action, Attr, Field, TestScreen, Theme
+
+with Field("A海") as field:
+    def draw(ui):
+        field.draw(ui, theme=Theme.HIGH_CONTRAST_LIGHT)
+
+    def update(event):
+        field.handle(event)
+        return Action.REDRAW
+
+    with TestScreen(8, 1, draw, update, mode="mono") as screen:
+        before = screen.snapshot()
+        assert screen.text_cursor == (3, 0)
+        screen.render()
+        screen.feed(b"\x1b[")
+        assert screen.text_cursor == (3, 0)
+        screen.feed(b"D")
+        assert screen.text_cursor == (1, 0)
+        screen.assert_snapshot(before)
+        cell = screen.cell_at(1, 0)
+        assert (cell.text, cell.width) == ("海", 2)
+        assert cell.attrs & Attr.REVERSE
+        assert screen.cell_at(2, 0).width == 0
+        diff = screen.render()
+        assert diff and b"38;" not in diff and b"48;" not in diff
+```
+
+`feed(bytes)` uses the VT decoder, including split UTF-8 and bracketed paste. A complete paste arrives as one `PasteEvent`. Check its `truncated` flag. With `on_tick`, one tick precedes the initial draw and another runs on refocus. Use `tick()` for further intervals. It pauses while unfocused. `resize()` draws immediately. There is no simulated clock or inline layout.
+
+## JavaScript
+
+Save as `prompt.mjs` and run `node prompt.mjs` with [tidal-kit](../bindings/js/README.md) installed. The Node test host accepts **decoded events**. Use `press` for a named key or a single Unicode scalar, and `paste(text, truncated)` for a paste.
+
+```js
+import assert from "node:assert/strict";
+import { Attr, themes } from "tidal-kit";
+import { LineEditor } from "tidal-kit/line-editor";
+import { TestScreen } from "tidal-kit/testing";
+
+const editor = new LineEditor({ value: "A海" });
+const screen = await TestScreen.create({
+  width: 8, height: 1, mode: "mono",
+  draw(ui) { editor.draw(ui, { theme: themes.highContrastLight }); },
+  onEvent(event) { editor.handle(event); },
+});
+try {
+  const before = await screen.render();
+  assert.deepEqual(screen.textCursor, { x: 3, y: 0 });
+  screen.press("left");
+  const after = await screen.render();
+  assert.equal(after.text, before.text);
+  assert.deepEqual(screen.textCursor, { x: 1, y: 0 });
+  const cell = screen.cellAt(1, 0);
+  assert.equal(cell.text, "海");
+  assert.equal(cell.width, 2);
+  assert.ok(cell.attrs & Attr.reverse);
+  assert.equal(screen.cellAt(2, 0).width, 0);
+  assert.doesNotMatch(new TextDecoder().decode(after.ansi), /38;|48;/);
+} finally {
+  await screen.close();
+}
+```
+
+Keep callbacks synchronous and await each frame before the next operation. `render(delta)` advances the clock by **seconds** and always draws, even if `pending` is false. A frame can have an empty `ansi` diff. Read the grid before the app calls `controls.stop()` or you call `screen.close()`. This host does not parse raw VT bytes or schedule ticks.
+
+For [React](../bindings/react/README.md), create a root with `createRoot(ui)` and call `root.render(element)`. For [Solid](../bindings/solid/README.md), `mount(ui, setup)` paints the first frame. With either adapter, dispatch a decoded event with `root.dispatch(event)`, call `root.draw()`, then inspect `ui.cellAt(x, y)` and `ui.textCursor` on your own `Tidal` surface. Commit with `ui.render()` when comparing diffs. Call `root.unmount()` in React or `root.dispose()` in Solid before `ui.destroy()`.
+
+## Turn semantics for Zig, Rust and Go
 
 - Dispatch normalized events or feed terminal bytes in arbitrary chunks. Handlers run immediately. Call `timeout()` or `Timeout()` to resolve a lone Escape. Stepping never flushes the parser. Paste sends begin, one event per byte, then end. Only an actual Ctrl+C key quits automatically.
 - Each step advances by the supplied duration, runs at most one due tick, then draws once if requested. The first draw is pending from construction. Disable ticks with `null` in Zig or a zero interval in Rust and Go. Positive intervals round up to whole milliseconds, with the first tick due immediately. A Zig interval of zero requests a one millisecond minimum. A late tick starts a fresh interval. Go rejects negative durations.

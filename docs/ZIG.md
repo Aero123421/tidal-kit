@@ -36,7 +36,8 @@ Enter または左クリックで増やし、Esc で終了します。対話端�
 | 場所 | 役割 | 実装例 |
 | --- | --- | --- |
 | `event(ev)` | キーやマウスを処理し、`.ignore`、`.redraw`、`.quit` を返す | [Counter](../starter/main.zig) |
-| `tickIntervalMs()` と `onTick(frame)` | 再取得の間隔を選び、短い処理で状態を更新する | [ログ集計](../examples/logs.zig) |
+| `tickIntervalMs()` と `onTick(frame)` | 短い処理を一定間隔で行う | [Stream](../examples/stream.zig) |
+| `onWake()` | バックグラウンド処理の完了通知を受けて結果を取り出す | [Logs](LOGS.ja.md) |
 | `draw(canvas, frame)` | 現在の状態を描く。サイズ変更やフォーカス復帰でも呼ばれる | [Hello](../examples/hello.zig) |
 | ワーカー | 重い仕事をして結果を渡す。端末やモデルには触れない | [Logs](../examples/logs.zig) |
 
@@ -63,7 +64,9 @@ pub fn onTick(self: *Counter, _: ui.app.Frame) ui.app.Action {
 
 ## ワーカーから結果を受け取る
 
-[Logs のソース](../examples/logs.zig) では `ui.Mailbox(Report, 4)` を使い、最大 4 件の結果を待機させます。UI 側は 33 ms ごとに最大 4 件を取り出します。ワーカーの完了後は更新を停止します。
+[Logs](LOGS.ja.md) では、画面からワーカーへの要求を `ui.stream.Latest` の1枠に入れます。未処理の要求は新しいもので置き換え、置き換えた側が古い要求の参照を解放します。ワーカーから戻る結果は `ui.stream.Worker(Message, 1)` が1件ずつ保持します。`ui.Waker` が到着を通知し、画面側の `onWake()` が取り出すため、待機中の定期更新は不要です。実装は [読み込み処理](../examples/log_source.zig) と [入力処理](../examples/log_view.zig) に分かれています。
+
+順番に複数のメッセージを渡す場合は `ui.Mailbox` を使えます。
 
 | 呼び出し | 契約 |
 | --- | --- |
@@ -72,7 +75,7 @@ pub fn onTick(self: *Counter, _: ui.app.Frame) ui.app.Action {
 | `tryReceive()` | 先入れ先出し。空なら null。閉じて残りを読み切ると `error.Closed` |
 | `close()` | 待機中の送信者を起こして新規送信を停止。何度でも呼べる |
 
-メッセージは値コピーです。スライスやポインターの参照先は複製しません。固定長のデータを使うか、解放担当を決めてください。キューを使用中に移動しないでください。終了時は **close → join → 未処理の所有データを解放** の順にします。Zig の defer は記述と逆順なので、例では `defer thread.join();` の次に `defer inbox.close();` と書きます。ファイルや通信の待機を中断する機能はホスト側で用意します。
+メッセージは値コピーです。スライスやポインターの参照先は複製しません。固定長のデータを使うか、解放担当を決めてください。キューを使用中に移動しないでください。終了時は **close → join → 未処理の所有データを解放** の順にします。Zig の defer は記述と逆順なので、独自のスレッドを使う場合、`defer thread.join();` の次に `defer inbox.close();` と書けば、先に受け付けを停止できます。ファイルや通信の待機を中断する機能はホスト側で用意します。
 
 ## 検索して選ぶ
 
@@ -116,5 +119,5 @@ file=3 lines=2 error_lines=1 warn_lines=0 first_error=2
 `zig build logs -- build.log test.log` で自分のファイルを指定できます。Esc と Ctrl+C は選択せず終了します。`--once` または標準入出力のいずれかが非端末なら、全件を引数順に出力します。ファイル名と本文は標準出力の集計に含めません。
 
 - 信頼できるローカルの通常ファイルを最大 64 件、各 4 MiB まで読みます。読み取り失敗は `file=2 failure=FileNotFound` のように個別に返します。プロセスの終了コードだけでは各ファイルの成否を判断できません。
-- LF 区切りで ASCII の ERROR / WARN を含む行をそれぞれ数えます。両方を含めば両方に加算します。`0 errors` も一致します。CI の正式な成否判定にはジョブ本体の結果を使います。先頭の ERROR 行は最大 256 バイトまで表示します。
+- LF 区切りで表示上の ERROR と WARN を含む行をそれぞれ数えます。両方を含めば両方に加算します。`0 errors` も一致します。CI の成否判定にはジョブ本体の結果を使います。本文は横にスクロールできます。Ctrl+F で検索、F3 で次のエラーまたは警告、F5 で再読込です。
 - この例は一度読み込んだ時点の内容を扱います。追記を表示する場合は [virtual.Log](RICHTEXT.md) を使えます。
