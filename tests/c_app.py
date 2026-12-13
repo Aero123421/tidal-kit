@@ -248,7 +248,8 @@ def setUpModule():
     counter.write_text(snippets[0])
     override = work / "override.c"
     override.write_text(snippets[0].replace("tidal_clear(ctx,", "if (!tidal_set_mode(ctx, 0)) return 0;\n    tidal_clear(ctx,"))
-    for source in (ROOT / "examples/queue.c", probe, pointer, counter, interrupt, override, standalone):
+    for source in (ROOT / "examples/queue.c", ROOT / "tests/c_motion.c",
+                   probe, pointer, counter, interrupt, override, standalone):
         subprocess.run([*shlex.split(os.environ.get("CC", "cc")), "-std=c11", *flags,
                         source, *links, "-o", work / source.stem], check=True)
     hover = "#include <tidal_app.h>\n" + snippets[1] + "\nint main() { tidal_event e{}; return over_handle(&e); }"
@@ -257,12 +258,23 @@ def setUpModule():
 
 
 class Queue(TerminalTest):
-    def launch(self, name="queue", *, no_color="1", group=False):
+    def launch(self, name="queue", *, no_color="1", group=False, **overrides):
         self.color = False
-        self.proc = subprocess.Popen([work / name], cwd=self.cwd, env=dict(env, NO_COLOR=no_color),
+        self.proc = subprocess.Popen([work / name], cwd=self.cwd, env=dict(env, NO_COLOR=no_color, **overrides),
                                      stdin=self.slave, stdout=self.slave, stderr=self.slave,
                                      preexec_fn=os.setpgrp if group else None)
         self.addCleanup(self.reap)
+
+    def test_motion(self):
+        for tidal, general, reduced in [("0", "off", False), ("YES", "", True), ("", "on", True)]:
+            with self.subTest(TIDAL_REDUCED_MOTION=tidal, REDUCE_MOTION=general):
+                self.launch("c_motion", TIDAL_REDUCED_MOTION=tidal, REDUCE_MOTION=general)
+                self.expect("READY")
+                os.write(self.master, b"\033[O")
+                self.expect("ASLEEP")
+                os.write(self.master, b"\033[I")
+                self.expect("still" if reduced else "MOVED")
+                self.finish()
 
     def test_standalone_signals(self):
         for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
