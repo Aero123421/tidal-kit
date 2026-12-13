@@ -119,6 +119,8 @@ export interface Grid extends Container {
   minColumnWidth?: number;
   rowHeight?: number;
 }
+/** A mounted dialog isolates input within one Focus tree even when clipped.
+ * Place dialogs outside virtual row factories to keep them mounted on scroll. */
 export interface Modal extends Box {
   id: string;
   /** Direct stack child. Use an earlier visible control ID or an absolute point/rectangle.

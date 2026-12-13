@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { Focus, Tidal, box, button, column, modal, runApp, stack, text, view, virtualList } from "tidal-kit";
+import { Focus, Tidal, box, button, column, grid, modal, row, runApp, stack, text, view, virtualList } from "tidal-kit";
 import { LineEditor } from "tidal-kit/line-editor";
 import { SessionView } from "tidal-kit/session";
 
@@ -606,4 +606,95 @@ test("an ID anchor needs a visible cell inside its own stack, absolute points wo
   draw(controls({ x: 10, y: 1 }));
   assert.deepEqual(focus.bounds(), { x: 6, y: 3, width: 5, height: 1 });
   assert.equal(focus.hit(6, 3), "go");
+});
+
+test("shrinking a dialog's pane never hands the base layer a press or Enter", async t => {
+  const { ui, focus, draw } = await setup(t, 18, 7);
+  const remove = button("Delete", { id: "delete", height: 1, onActivate: assert.fail });
+  let cancelled = 0;
+  const confirm = modal({ id: "confirm" },
+    button("Yes", { id: "yes", onActivate: assert.fail }),
+    button("Cancel", { id: "cancel", capturePointer: true, onPointerCancel() { cancelled++; } }));
+  const tree = column({}, remove, stack({ flex: 1 }, confirm));
+  draw(tree);
+  const { x, y } = focus.bounds("cancel");
+  focus.dispatch(press(x, y));
+  assert.equal(focus.capturedId, "cancel");
+  ui.resize(18, 1);
+  draw(tree);
+  assert.equal(cancelled, 1);
+  assert.equal(focus.capturedId, undefined);
+  for (const bounds of [{}, { width: 0 }, { height: 0 }, { x: 18 }]) {
+    ui.draw(tree, { focus, ...bounds });
+    assert.equal(focus.modalId, "confirm");
+    assert.equal(focus.id, undefined);
+    assert.equal(focus.hit(0, 0), undefined);
+    assert.equal(focus.focus("delete"), false);
+    for (const e of [release(0, 0), press(0, 0), { ...release(0, 0), cancelled: true },
+      press(0, 0, "wheel_down"), key("tab"), key("enter"), key("char", " "), { type: "paste", text: "x" }])
+      assert.equal(focus.dispatch(e), true);
+  }
+  ui.resize(18, 7);
+  draw(tree);
+  assert.equal(focus.id, "cancel");
+  draw(remove);
+  assert.equal(focus.id, "delete");
+});
+
+test("clipped branches isolate dialogs in tree order without creating hidden rows or views", async t => {
+  const { focus, draw } = await setup(t, 18, 7);
+  const remove = button("Delete", { id: "delete", onActivate: assert.fail });
+  let dismissed = 0;
+  const dialog = opts => modal({ id: "front", onDismiss() { dismissed++; }, ...opts },
+    view(assert.fail), virtualList({ count: 1e6 }, assert.fail));
+  for (const branch of [
+    dialog({ width: 0 }), dialog({ height: 0 }), stack({ x: 18 }, dialog()),
+    box({ padding: 10 }, dialog()), grid({ rowHeight: 7 }, text("fill"), dialog()),
+    row({ wrap: true, lineSize: 7 }, text("fill", { width: 18 }), dialog({ width: 10 })),
+    modal({ id: "outer", width: 1 }, dialog()),
+    modal({ id: "outer", anchor: "missing" }, dialog()),
+  ]) {
+    draw(stack({}, remove, branch, remove));
+    assert.equal(focus.modalId, "front");
+    assert.equal(focus.id, undefined);
+    assert.equal(focus.hasViews, false);
+    assert.ok(focus.dispatch(press(0, 0)));
+    assert.ok(focus.dispatch(key("enter")));
+    const before = dismissed;
+    assert.ok(focus.dispatch(key("escape")));
+    assert.equal(dismissed, before + 1);
+  }
+  draw(stack({}, remove, column({ disabled: true, height: 0 }, dialog())));
+  const before = dismissed;
+  assert.ok(focus.dispatch(key("escape")));
+  assert.equal(dismissed, before);
+});
+
+test("a covered or collapsed nested modal preserves focus independently of sibling scopes", async t => {
+  const { ui, focus, draw } = await setup(t, 32, 12);
+  const base = column({}, button("A", { id: "a" }), button("B", { id: "b" }));
+  const outer = (...items) => modal({ id: "outer" }, button("Next", { id: "next" }),
+    button("Back", { id: "back" }), stack({}, ...items));
+  const inner = modal({ id: "inner" }, button("OK", { id: "ok" }), button("Cancel", { id: "cancel" }));
+  draw(base);
+  assert.ok(focus.focus("b"));
+  draw(stack({}, base, outer()));
+  assert.ok(focus.focus("back"));
+  draw(stack({}, base, outer(inner)));
+  assert.ok(focus.focus("cancel"));
+  draw(stack({}, base, outer(inner), view(() => {}, { id: "cover", focusable: true, onActivate: assert.fail })));
+  assert.equal(focus.id, undefined);
+  assert.equal(focus.modalId, "inner");
+  assert.ok(focus.dispatch(key("enter")));
+  ui.region({ height: 0 }).draw(stack({}, base, outer(inner)), { focus });
+  assert.equal(focus.modalId, "inner");
+  const sibling = modal({ id: "sibling" }, button("Done", { id: "done" }));
+  draw(stack({}, base, column({ width: 0 }, outer(inner)), sibling));
+  assert.equal(focus.id, "done");
+  draw(stack({}, base, outer(inner)));
+  assert.equal(focus.id, "cancel");
+  draw(stack({}, base, outer()));
+  assert.equal(focus.id, "back");
+  draw(base);
+  assert.equal(focus.id, "b");
 });

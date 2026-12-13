@@ -1536,7 +1536,7 @@ export class Focus {
       (event.button === "left" || event.button === "none");
     if (released && event.cancelled) {
       // No hit test or mouse-up callback. A control may commit on release.
-      const consumed = !!this.#capture || this.#cancelled;
+      const consumed = !!this.#capture || this.#cancelled || !!this.#dialog;
       this.#cancelPointer();
       return consumed;
     }
@@ -1763,16 +1763,14 @@ function paintTree(ui, node, { x = 0, y = 0, width = ui.width, height = ui.heigh
   const w = Math.min(width, ui.width - x), h = Math.min(height, ui.height - y);
   const base = palette(defaultTheme, theme);
   if (focus && !(focus instanceof Focus)) throw new TypeError("Expected a Focus controller");
-  if (w <= 0 || h <= 0) {
-    if (!trace) focus?._sync([]);
-    return;
-  }
   // Focus needs one deferred pass to select a visible control after layout.
   // Plain paint and inspection can resolve anchors without a second traversal.
   const ctx = { ui, trace, records: focus && !trace ? [] : null };
-  if (!trace) ui.fill(x, y, w, h, " ", { bg: node.options.bg ?? node.options.theme?.bg ?? base.bg });
-  visit(ctx, node, x, y, w, h, { style: base, theme: base,
-    edge: theme === defaultTheme ? undefined : theme?.edge }, 0);
+  if (w > 0 && h > 0) {
+    if (!trace) ui.fill(x, y, w, h, " ", { bg: node.options.bg ?? node.options.theme?.bg ?? base.bg });
+    visit(ctx, node, x, y, w, h, { style: base, theme: base,
+      edge: theme === defaultTheme ? undefined : theme?.edge }, 0);
+  } else if (ctx.records) clipped(ctx, node, {}, 0);
   if (ctx.records) {
     const selected = focus._sync(ctx.records, ui);
     for (const rec of ctx.records) if (rec.w && rec.h) paint(ui, rec, rec === selected);
@@ -1814,12 +1812,33 @@ function paint(ui, rec, focused) {
   }
 }
 
+function registerDialog(ctx, rec) {
+  const { dismissOnOutsidePress } = rec.node.options;
+  if (dismissOnOutsidePress !== undefined && typeof dismissOnOutsidePress !== "boolean")
+    throw new TypeError("dismissOnOutsidePress must be a boolean");
+  ctx.front = rec;
+}
+
+// Clipping removes cells, never a mounted dialog's input scope. Follow only
+// static children in paint order, without measuring, painting or creating rows.
+function clipped(ctx, node, parent, depth, disabled = parent.disabled) {
+  if (depth > 128) throw new RangeError("Layout exceeds 128 levels");
+  disabled ||= node.options.disabled;
+  if (node.kind === "modal") {
+    parent = { node, x: 0, y: 0, w: 0, h: 0, disabled,
+      parentDialog: parent.node?.kind === "modal" ? parent : parent.parentDialog };
+    registerDialog(ctx, parent);
+    ctx.records?.push(parent);
+  }
+  if (node.children) for (const child of node.children) clipped(ctx, child, parent, depth + 1, disabled);
+}
+
 function visit(ctx, node, x, y, w, h, parent, depth) {
   if (depth > 128) throw new RangeError("Layout exceeds 128 levels");
   const o = node.options;
   if (o.width !== undefined) w = Math.min(w, uint(o.width,"width"));
   if (o.height !== undefined) h = Math.min(h, uint(o.height,"height"));
-  if (!w || !h) return;
+  if (!w || !h) return clipped(ctx, node, parent, depth);
   if (ctx.trace) ctx.trace.push({ kind: node.kind, id: o.id, depth, x, y, width: w, height: h });
   if (node.kind === "spacer") return;
   const theme = palette(parent.theme, o.theme);
@@ -1832,11 +1851,7 @@ function visit(ctx, node, x, y, w, h, parent, depth) {
     edge: o.theme === defaultTheme ? undefined : o.theme?.edge ?? parent.edge,
     fill: parent.style.bg !== style.bg || o.bg !== undefined || o.theme?.bg !== undefined,
     parentDialog: parent.node?.kind === "modal" ? parent : parent.parentDialog };
-  if (node.kind === "modal") {
-    if (o.dismissOnOutsidePress !== undefined && typeof o.dismissOnOutsidePress !== "boolean")
-      throw new TypeError("dismissOnOutsidePress must be a boolean");
-    ctx.front = rec;
-  }
+  if (node.kind === "modal") registerDialog(ctx, rec);
   const records = ctx.records ?? ctx.layers;
   if (records) {
     const control = node.kind === "button" || o.focusable;
@@ -1852,10 +1867,19 @@ function visit(ctx, node, x, y, w, h, parent, depth) {
   const px = uint(o.paddingX ?? o.padding ?? 0, "paddingX");
   const py = uint(o.paddingY ?? o.padding ?? 0, "paddingY");
   x += px; y += py; w -= px * 2; h -= py * 2;
-  if (w <= 0 || h <= 0) return;
+  // Flex and grid can stop placing children as soon as they run out of
+  // room. Keep any dialogs in that unplaced suffix, in the same order.
+  let placed = 0;
+  const remaining = () => {
+    for (; placed < (node.children?.length ?? 0); placed++)
+      clipped(ctx, node.children[placed], rec, depth + 1);
+  };
+  if (w <= 0 || h <= 0) return remaining();
   const place = (child, dx, dy, dw, dh) => {
+    placed++;
     const width = Math.min(w - dx, dw), height = Math.min(h - dy, dh);
     if (width > 0 && height > 0) visit(ctx, child, x + dx, y + dy, width, height, rec, depth + 1);
+    else clipped(ctx, child, rec, depth + 1);
   };
   const gap = uint(o.gap ?? 0, "gap");
   switch (node.kind) {
@@ -1877,12 +1901,7 @@ function visit(ctx, node, x, y, w, h, parent, depth) {
           if (popup) {
             const area = popup.area;
             place(child, area.x - x, area.y - y, area.width, area.height);
-          } else {
-            // A missing anchor has no cells but still isolates input.
-            ctx.front = { node: child, x, y, w: 0, h: 0, disabled: rec.disabled || co.disabled,
-              parentDialog: rec.parentDialog };
-            ctx.records?.push(ctx.front);
-          }
+          } else place(child, 0, 0, 0, 0);
           continue;
         }
         const cw = Math.min(w, uint(co.width ?? (isModal ? 52 : w), "width"));
@@ -1940,6 +1959,7 @@ function visit(ctx, node, x, y, w, h, parent, depth) {
       break;
     default: throw new TypeError("Unsupported layout node");
   }
+  remaining();
 }
 
 // A basis reserves cells before flex distribution. A wrapped line receives
