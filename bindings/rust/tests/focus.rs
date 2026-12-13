@@ -30,6 +30,7 @@ fn invalid_frames_clear_stale_targets() -> Result<()> {
     let a = FocusRegion::new(1, ui.area());
     let b = FocusRegion::new(2, ui.area());
     let click = mouse(MouseKind::Press, 1, 1);
+    focus.invalidate();
     assert!(focus.route(click).is_none());
     assert_eq!(focus.hit(1, 1), None);
     let bad: &[&[_]] = &[
@@ -45,6 +46,7 @@ fn invalid_frames_clear_stale_targets() -> Result<()> {
             focus.sync(&ui, regions, false),
             Err(Error::InvalidFocus)
         ));
+        focus.invalidate();
         assert_eq!(focus.current(), None);
         assert_eq!(focus.hit(1, 1), None);
         assert!(!focus.set(1));
@@ -359,4 +361,61 @@ fn popup_geometry_rejects_out_of_range_endpoints_without_wrapping() {
             Err(Error::InvalidPopup)
         );
     }
+}
+
+#[test]
+fn invalidation_consumes_until_sync_and_restores_modal_focus() -> Result<()> {
+    let ui = Tidal::new(8, 2)?;
+    let mut focus = FocusRouter::new(2)?;
+    let root = [
+        FocusRegion::new(1, Rect::new(0, 0, 8, 1)),
+        FocusRegion::new(2, Rect::new(0, 1, 8, 1)).capture(),
+    ];
+    focus.sync(&ui, &root, false)?;
+    let press = mouse(MouseKind::Press, 3, 1);
+    assert_eq!(focus.route(press).unwrap().captured, Some(2));
+    assert_eq!(focus.pressed(), Some(2));
+    focus.invalidate();
+    focus.invalidate();
+    assert_eq!(focus.pressed(), None);
+    assert_eq!(focus.current(), None);
+    assert_eq!(focus.hit(3, 1), None);
+    assert_eq!(focus.bounds(2), None);
+    assert!(!focus.set(1));
+    for event in [
+        press,
+        mouse(MouseKind::Release, 3, 1),
+        key(Key::Enter),
+        key(Key::Tab),
+        Event::PasteBegin,
+    ] {
+        let route = focus.route(event).unwrap();
+        assert!(route.consumed && !route.inside);
+        assert_eq!(
+            (route.target, route.focused, route.captured),
+            (None, None, None)
+        );
+        assert_eq!((route.x, route.y), (0, 0));
+        assert_eq!(focus.confirmed(), None);
+    }
+    focus.sync(&ui, &[FocusRegion::new(3, ui.area()).modal()], true)?;
+    assert_eq!(focus.current(), Some(3));
+    focus.route(key(Key::Enter)).unwrap();
+    assert_eq!(focus.confirmed(), Some(3));
+    focus.invalidate();
+    assert_eq!(focus.confirmed(), None);
+    focus.sync(&ui, &root, false)?;
+    assert_eq!(focus.current(), Some(2));
+
+    // Reusing the same ID does not grant it ownership of a paste tail.
+    assert_eq!(focus.route(Event::PasteBegin).unwrap().target, Some(2));
+    focus.invalidate();
+    focus.sync(&ui, &root, false)?;
+    assert_eq!(focus.current(), Some(2));
+    for event in [Event::PasteByte(b'x'), Event::PasteEnd] {
+        let route = focus.route(event).unwrap();
+        assert!(route.consumed && route.target.is_none());
+    }
+    assert_eq!(focus.route(key(Key::Enter)).unwrap().target, Some(2));
+    Ok(())
 }

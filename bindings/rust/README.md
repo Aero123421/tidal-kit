@@ -18,6 +18,8 @@ cargo run --offline --features static --example projects
 
 The first command renders [Projects](examples/projects.rs) to an 80 × 12 grid using the same `App::draw` as the interactive app. Run the last command in a terminal. Type to filter the list and use ↑/↓ to update the Markdown preview. Enter prints the selected label after `run` restores the terminal. Esc exits without printing.
 
+On a single row the picker shares space between the query and the selected label. Enter waits until the current result is visible. Widen the terminal if the label cannot fit.
+
 When **Review** is visible, click it or press Tab then Enter. In the dialog, Tab switches between **Print** and **Cancel**. Esc returns focus to Review. Try resizing the window with the dialog open. Run `cargo test --offline --features static --example projects` to check these interactions without a terminal.
 
 ### Windows x64 preview
@@ -93,6 +95,8 @@ Keep a `FocusRouter` in your app. During each draw, call `sync` with the same re
 To let users drag away to cancel, register the button with `FocusRegion::new(PRINT, area).capture()`. Immediately after `route(event)` returns `Some`, check `focus.confirmed() == Some(PRINT)` before another event, `sync` or `set`. Plain Enter or Space also confirms the focused control without requiring capture. Always compare the ID because other controls can confirm too.
 
 Use `focus.pressed() == Some(PRINT)` for held feedback. [Projects](examples/projects.rs) shows **PRINT** while held. Drag outside to remove the feedback, then back over the button and release to print. A change in the clipped bounds cancels the gesture. For actions that should run immediately on a left press, use `result.activates(id)` instead.
+
+When a pane changes documents or a dialog opens or closes, call `focus.invalidate()` and request a redraw. Keep routing events. Until the next successful `sync`, the router consumes them without a target, so a queued click cannot edit the newly selected document using old coordinates. It cancels capture and confirmation but keeps the focus preference. Guard any app shortcuts that bypass routing too. Invalidation does not flush terminal input. Ordinary selection moves within a list need no invalidation.
 
 While a dialog is open, mark its controls with `.modal()` and call `sync` with `true`. On close, **omit all modal regions** and pass `false` to restore the previous focus. When the dialog no longer fits, keep its modal scope with `sync(ui, &[], true)`. Hidden controls cannot activate, and the last focused button regains focus when it returns. Even a disabled modal region makes a nonmodal frame invalid.
 

@@ -263,6 +263,20 @@ impl FocusRouter {
         }
     }
 
+    /// Stop routing to stale controls when changing documents or opening or
+    /// closing a dialog. Request a redraw and call [Self::sync] during it.
+    /// Until then, [Self::route] consumes valid events without a target.
+    /// The router keeps the focus preference and modal scope, but drops
+    /// capture, confirmation and any paste in progress. If an editor has
+    /// already received paste bytes, discard its prefix as in [Self::route].
+    ///
+    /// Has no effect before a successful sync or after a failed one. This
+    /// leaves the terminal input queue and application shortcuts untouched.
+    pub fn invalidate(&mut self) {
+        // SAFETY: the live router is exclusively borrowed for this call.
+        unsafe { ffi::tidal_focus_invalidate(self.handle.as_ptr()) }
+    }
+
     /// ID of the control that receives keyboard input, if any.
     pub fn current(&self) -> Option<u32> {
         // SAFETY: read-only query of a live router.

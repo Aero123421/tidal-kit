@@ -205,6 +205,7 @@ extern "C" {
     pub fn tidal_focus_hit(router: *const c_void, x: u32, y: u32) -> u32;
     pub fn tidal_focus_create(capacity: u32) -> Context;
     pub fn tidal_focus_destroy(router: Context);
+    pub fn tidal_focus_invalidate(router: Context);
     pub fn tidal_focus_sync(
         router: Context,
         ctx: Context,

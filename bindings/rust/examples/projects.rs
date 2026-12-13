@@ -141,14 +141,14 @@ impl Projects {
 
 impl App for Projects {
     fn event(&mut self, event: Event) -> Action {
-        // A second key in the same input batch must not activate an unseen button.
-        if self.reviewing.is_some() != self.modal_visible {
-            return Action::Redraw;
-        }
         let held = self.focus.pressed();
         let Some(route) = self.focus.route(event) else {
             return Action::Ignore;
         };
+        // Invalidation stops control dispatch. Gate our own Esc shortcut too.
+        if self.reviewing.is_some() != self.modal_visible {
+            return Action::Redraw;
+        }
         let confirmed = self.focus.confirmed();
         let redraw = route.consumed || held != self.focus.pressed();
         if self.pasting && route.focused != Some(SEARCH) {
@@ -173,6 +173,8 @@ impl App for Projects {
             }
             if confirmed == Some(CANCEL) || escape {
                 self.reviewing = None;
+                self.focus.invalidate();
+                return Action::Redraw;
             }
         } else if escape {
             return Action::Quit;
@@ -194,11 +196,10 @@ impl App for Projects {
                 _ => {}
             }
             match self.picker.handle(input) {
-                // One row holds only the query. Never print a hidden choice.
-                PickResult::Chosen(_) if self.focus.bounds(SEARCH).is_some_and(|r| r.h < 2) => {
-                    return Action::Ignore;
+                PickResult::Chosen(i) if review => {
+                    self.reviewing = Some(i);
+                    self.focus.invalidate();
                 }
-                PickResult::Chosen(i) if review => self.reviewing = Some(i),
                 PickResult::Chosen(i) => {
                     self.choice = Some(i);
                     return Action::Quit;
@@ -281,7 +282,6 @@ impl App for Projects {
             let keys = match footer.w {
                 _ if self.modal_visible => "Tab Swap   Esc Cancel",
                 _ if focused == Some(REVIEW) => "Enter Review  Tab Back",
-                _ if list.h < 2 => "Grow to select  Esc Quit",
                 0..=33 => "Enter Print  Esc Quit",
                 34..=50 => "↑↓ Select   Enter Print   Esc Quit",
                 51..=62 => "Type to filter   ↑↓ Select   Enter Print   Esc Quit",
@@ -417,28 +417,50 @@ mod tests {
     }
 
     #[test]
-    fn a_query_alone_cannot_confirm_a_hidden_row() -> Result<()> {
-        let mut app = Projects::new()?;
-        let mut screen = TestScreen::new(&mut app, 80, 12, Options::default())?;
-        screen.step(Duration::ZERO)?;
-        screen.feed(b"release\t");
-        screen.step(Duration::ZERO)?;
-        assert_eq!(screen.app().focus.current(), Some(REVIEW));
+    fn compact_picker_accepts_a_painted_preview() -> Result<()> {
         for (width, height) in [(40, 1), (24, 10)] {
+            let mut app = Projects::new()?;
+            let mut screen = TestScreen::new(&mut app, 80, 12, Options::default())?;
+            screen.step(Duration::ZERO)?;
+            screen.feed(b"release\t");
+            screen.step(Duration::ZERO)?;
+            assert_eq!(screen.app().focus.current(), Some(REVIEW));
             screen.resize(width, height)?;
             screen.step(Duration::ZERO)?;
             assert_eq!(screen.app().focus.current(), Some(SEARCH));
             assert_eq!(screen.app().focus.bounds(SEARCH).unwrap().h, 1);
+            let snapshot = screen.snapshot()?;
+            assert!(snapshot.contains("> Release"));
+            if height > 1 {
+                assert!(snapshot.contains("Enter Print"));
+            }
             screen.feed(b"\r");
-            assert!(!screen.finished());
-            assert_eq!(screen.app().choice, None);
+            assert_eq!(screen.app().choice, Some(2));
         }
-        assert!(screen.snapshot()?.contains("Grow to select  Esc Quit"));
-        screen.resize(40, 2)?;
+        Ok(())
+    }
+
+    #[test]
+    fn compact_picker_waits_for_the_current_label() -> Result<()> {
+        let mut app = Projects::new()?;
+        let mut screen = TestScreen::new(&mut app, 5, 1, Options::default())?;
         screen.step(Duration::ZERO)?;
-        assert!(screen.snapshot()?.contains(LABELS[2]));
         screen.feed(b"\r");
-        assert_eq!(screen.app().choice, Some(2));
+        assert!(!screen.finished());
+        screen.resize(40, 1)?;
+        screen.step(Duration::ZERO)?;
+        assert!(screen.snapshot()?.contains(LABELS[0]));
+        screen.feed(b"\x1b[B\r"); // Down changes the preview before a repaint.
+        assert!(!screen.finished());
+        screen.resize(1, 2)?;
+        screen.step(Duration::ZERO)?;
+        screen.feed(b"\r"); // One cell cannot show the selected wide glyph.
+        assert!(!screen.finished());
+        screen.resize(40, 1)?;
+        screen.step(Duration::ZERO)?;
+        assert!(screen.snapshot()?.contains(LABELS[1]));
+        screen.feed(b"\r");
+        assert_eq!(screen.app().choice, Some(1));
         Ok(())
     }
 
