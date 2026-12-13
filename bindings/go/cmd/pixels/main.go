@@ -188,7 +188,7 @@ func (c *chart) Draw(s *tidal.Surface) error {
 			return err
 		}
 	}
-	// Keep the title and axis outside the image so it can be a native pane.
+	// Reserve separate rows so the title and axis never cover the plot.
 	w, h := s.Size()
 	header := c.header(w, h)
 	area := tidal.Rect{Y: len(header), Width: w, Height: h - len(header)}

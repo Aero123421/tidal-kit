@@ -4,10 +4,13 @@ import { KittyPresenter } from "./pixels.js";
 
 const start = Buffer.from("\x1b[?2026h\x1b7");
 const finish = Buffer.from("\x1b8\x1b[?2026l");
-const maxPanes = 8, infoSize = 6 * 4;
+const maxPanes = 8, maxClips = 16;
 
 export function imagePanes(wasm, ctx) {
   const slots = [];
+  const clipped = typeof wasm._tidal_images_visible === "function";
+  const take = clipped ? wasm._tidal_images_visible : wasm._tidal_images_at;
+  const infoSize = (clipped ? 7 + 4 * maxClips : 6) * 4;
   let collecting = false, pending;
 
   function end() {
@@ -28,7 +31,7 @@ export function imagePanes(wasm, ctx) {
       // Ending the frame without taking any panes resolves them all as cells.
       if (!out) return;
       for (let i = 0; i < maxPanes; i++) {
-        const ptr = wasm._tidal_images_at(ctx, i, out) >>> 0;
+        const ptr = take(ctx, i, out) >>> 0;
         if (!ptr) continue;
         const memory = wasm.memory.buffer;
         const info = new DataView(memory, out, infoSize);
@@ -45,6 +48,13 @@ export function imagePanes(wasm, ctx) {
         };
         slot.width = width;
         slot.height = height;
+        const count = clipped ? info.getUint32(24, true) : 0;
+        if (count > maxClips) throw new RangeError("Invalid Wasm image clip count");
+        if (count) {
+          slot.clips ??= new Uint32Array(4 * maxClips);
+          for (let j = 0; j < count * 4; j++) slot.clips[j] = info.getUint32(28 + 4 * j, true);
+        }
+        slot.visible = count ? slot.clips.subarray(0, count * 4) : undefined;
         // Wasm may grow on render, and input can run between writes. Reuse
         // owned staging buffers, never a view into the grid's linear memory.
         if (slot.bytes?.length !== length) slot.bytes = new Uint8Array(length);
@@ -72,7 +82,7 @@ export function imagePanes(wasm, ctx) {
         const slot = slots[i];
         if (!slot) continue;
         if (slot.box) {
-          await slot.presenter.presentRGB(slot.width, slot.height, slot.bytes, slot.box, send);
+          await slot.presenter._presentRGB(slot.width, slot.height, slot.bytes, slot.box, send, slot.visible);
         } else {
           await slot.presenter.close(send);
           slots[i] = undefined;

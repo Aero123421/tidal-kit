@@ -565,6 +565,7 @@ comptime {
     if (builtin.target.cpu.arch.isWasm()) {
         @export(&beginImages, .{ .name = "_tidal_images_begin" });
         @export(&takeImage, .{ .name = "_tidal_images_at" });
+        @export(&takeVisibleImage, .{ .name = "_tidal_images_visible" });
         @export(&endImages, .{ .name = "_tidal_images_end" });
     }
 }
@@ -581,10 +582,28 @@ fn takeImage(handle: ?*Context, index: u32, out: ?*[6]u32) callconv(.c) ?[*]cons
     const q = ctx.pictures orelse return null;
     const dst = out orelse return null;
     const item = q.take(&ctx.renderer.grid, index, ctx.renderer.mode != .mono) orelse return null;
+    return writeImageInfo(item, dst);
+}
+
+fn writeImageInfo(item: images.Placement, dst: *[6]u32) [*]const u8 {
     const area = item.area;
     for ([_]usize{ area.x, area.y, area.w, area.h, item.source.w, item.source.h }, 0..) |word, i|
         dst[i] = std.mem.nativeToLittle(u32, @intCast(word));
     return item.source.bytes.ptr;
+}
+
+const image_info_words = 7 + 4 * @import("image_visibility.zig").limit;
+fn takeVisibleImage(handle: ?*Context, index: u32, out: ?*[image_info_words]u32) callconv(.c) ?[*]const u8 {
+    const ctx = handle orelse return null;
+    const q = ctx.pictures orelse return null;
+    const dst = out orelse return null;
+    const item = q.takeVisible(&ctx.renderer.grid, index, ctx.renderer.mode != .mono) orelse return null;
+    dst[6] = std.mem.nativeToLittle(u32, @intCast(item.visible.len));
+    for (item.visible, 0..) |r, j| {
+        for ([_]usize{ r.x, r.y, r.w, r.h }, 0..) |word, i|
+            dst[7 + j * 4 + i] = std.mem.nativeToLittle(u32, @intCast(word));
+    }
+    return writeImageInfo(item, dst[0..6]);
 }
 
 fn endImages(handle: ?*Context) callconv(.c) void {

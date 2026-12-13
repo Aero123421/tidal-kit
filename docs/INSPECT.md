@@ -34,6 +34,8 @@ The readout shows zero-based source coordinates, the two RGB values and the larg
 
 The jump keys take you to one changed pixel per 32 × 32 block in reading order, then wrap. A moved line can cross several blocks. Use **D** to see its full shape. The mask uses yellow for changed colors, coral for a pixel only in A and turquoise for a pixel only in B.
 
+Press **H** for [keyboard help](inspect-help.png). The panel uses text cells over the map. [Image panes](PANES.md#text-over-an-image) keep the visible parts sharp on compatible terminals.
+
 ## Use the result in CI
 
 Build the applications once with `zig build apps -Doptimize=ReleaseSafe`. Call the executable directly when its exit status matters.

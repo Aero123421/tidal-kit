@@ -135,6 +135,7 @@ def image_panes():
         import { runApp } from "./bindings/js/index.js";
         import { PixelSurface } from "./bindings/js/pixels.js";
         const image = await PixelSurface.create(2, 2);
+        const chart = new Uint8Array(224 * 64 * 3).fill(127);
         let state = "a";
         try {
           await runApp({
@@ -142,7 +143,10 @@ def image_panes():
             draw(ui) {
               ui.clear();
               const box = { x: 2, y: 2, width: 6, height: 3, fit: "stretch" };
-              image.clear(0x112233).drawTo(ui, box).clear(0);
+              if (["h", "p", "k"].includes(state)) {
+                ui.drawRGB(224, 64, chart, { ...box, width: 28, height: 4 });
+                if (state !== "h") ui.text(4, 3, state === "k" ? "DEF" : "ABC");
+              } else image.clear(0x112233).drawTo(ui, box).clear(0);
               // Inspection must leave the queued image intact.
               if (ui.region(box).cellAt(0, 0) !== null || ui.cellAt(0, 0)?.text !== " ")
                 throw Error("invalid pending image cell");
@@ -177,6 +181,24 @@ def image_panes():
         assert b"Menu" in popup and "▀".encode() in popup
         send(b"r")
         frame(1, 0)
+        # A 224×64 chart over 28×4 cells has two tiles. An opaque label
+        # rearranges only the left tile; the right tile and second pane stay put.
+        send(b"h")
+        chart = frame(2, 1)
+        first_id = chart.split(TRANSMIT, 1)[1].split(b",i=", 1)[1].split(b",", 1)[0]
+        send(b"p")
+        covered = frame(0, 1)
+        assert b"ABC" in covered and "▀".encode() not in covered
+        assert b"a=d,d=i,i=" + first_id + b"," in covered
+        assert covered.count(b"\x1b_Ga=p,i=" + first_id + b",") == 4
+        assert b"\x1b[4;8H\x1b_Ga=p,i=" + first_id + b",p=3,x=40,y=16,w=72,h=16,c=9,r=1," in covered
+        send(b"k")
+        assert b"\x1b_G" not in wait(b"DEF")  # same mask, changed label only
+        send(b"h")
+        uncovered = frame(0, 1)
+        assert b"\x1b[3;3H\x1b_Ga=p,i=" + first_id + b",p=1,x=0,y=0,w=112,h=64,c=14,r=4," in uncovered
+        send(b"r")
+        frame(1, 2)
         send(b"w")  # Change only the right-hand image pane's geometry.
         frame(1, 1)
         size(72, 20)
@@ -189,7 +211,7 @@ def image_panes():
         frame(0, 2)
 
     session(None, ["node", "--input-type=module", "-e", script], run)
-    print("PASS Node image panes, popover fallback, idle diff, resize, cursor and cleanup")
+    print("PASS Node image panes, cropped and fallback popovers, idle diff, resize, cursor and cleanup")
 
 
 def data_grid():

@@ -144,9 +144,11 @@ pub trait App {
     /// [ImageProtocol::Cells]. Return [ImageProtocol::Auto] to opt in.
     ///
     /// Draw each image again on every frame. The runtime handles presentation
-    /// and removes retired images. Up to eight unobscured panes can use pixels.
-    /// Overlaid widgets, low memory or monochrome rendering can cause a pane
-    /// to use cells. [crate::TestScreen] always draws cells.
+    /// and removes retired images. Up to eight panes can use pixels.
+    /// Partly covered panes can keep pixels in up to 16 visible rectangles
+    /// if each cell spans whole pixels on both axes of the transferred bitmap.
+    /// Other partial overlaps, low memory or monochrome rendering can cause
+    /// a pane to use cells. [crate::TestScreen] always draws cells.
     fn image_protocol(&self) -> ImageProtocol {
         ImageProtocol::Cells
     }

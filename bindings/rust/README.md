@@ -368,7 +368,7 @@ Call `ui.measure_image(area)` just before drawing. The core API returns `None` f
 - `width` and `height` are target pixels. `PaneKind::Measured` uses terminal dimensions. `Estimated` and `Cells` use 8 × 16 pixels per cell.
 - Allocate the bitmap using `raster_width` and `raster_height`. They preserve the aspect ratio within 4,096 pixels per axis and 1,048,576 pixels total. Cell rendering starts with four by eight samples per cell.
 
-The [tide chart](examples/pixels.rs) reuses its `PixelSurface`, resizes only when the raster dimensions change and uses `ImageFit::Stretch` to cover the pane. Resizing a window changes the plot’s proportions while the marker stays round. A target size does not guarantee graphics output. An overlay or an allocation failure can still trigger cell fallback.
+The [tide chart](examples/pixels.rs) reuses its `PixelSurface`, resizes only when the raster dimensions change and uses `ImageFit::Stretch` to cover the pane. Resizing a window changes the plot’s proportions while the marker stays round. A target size does not guarantee graphics output. Complex overlays or allocation failures can still trigger cell fallback.
 
 ### Opt into high-resolution panes
 
@@ -403,7 +403,11 @@ impl App for Preview {
 
 `Auto` uses Kitty Graphics on recognized local Kitty and Ghostty terminals. It falls back to cells over SSH, in a multiplexer, in an inline prompt or when using the controlling TTY. Existing apps default to `Cells`. Use `Kitty` only on a known compatible terminal. Forcing it with inline or controlling TTY options returns `Error::InvalidTerminalOptions`. A nonempty `NO_COLOR` starts the renderer in monochrome and keeps images in cells.
 
-Reissue each image inside every `App::draw`. The runtime presents up to eight unobscured panes and deletes retired placements. An obscured image, an extra placement or limited memory can make the runtime draw cells instead. Keep labels outside the image area for high resolution. Let the app loop present the frame. Calling `ui.render()` or `ui.snapshot()` yourself resolves any pending images to cells. `TestScreen` always uses cells.
+Reissue each image inside every `App::draw`. The runtime manages up to eight pixel panes and removes retired placements. Extra images and panes that exceed memory limits use cells.
+
+Draw menus and labels after the image. A partly covered pane can keep its visible pixels if the runtime can divide the exposed area into at most 16 rectangles. Each cell must span a whole number of pixels on both axes of the transferred bitmap. Otherwise the exposed area uses cells. Moving a menu alone can update placements without uploading cached RGB tiles again.
+
+Let the app loop present the frame. Calling `ui.render()` or `ui.snapshot()` resolves pending panes to cells for that frame. `TestScreen` always uses cells.
 
 ### Paint a chart or load a PNG
 

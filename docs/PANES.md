@@ -79,11 +79,19 @@ The usual app loops default to cells. The separate Zig entry point `ui.panes.run
 ## What happens on each draw
 
 1. **Lay out in cells.** The destination is clipped to the grid before fitting. Contain preserves the entire source with padding. Cover crops to fill. Stretch fills both axes independently.
-2. **Draw back to front.** Reissue every visible image on every draw. A menu painted over an image wins. Tidal resolves that pane in cells and keeps the other pictures at full resolution when possible. Redraw without the menu to restore the placement.
+2. **Draw back to front.** Reissue every visible image on each draw. Paint menus, labels and tooltips last. The runtime keeps the image visible around them and restores it when the overlay closes.
 3. **Let the app present.** The runtime retires stale placements, reuses unchanged image IDs and restores the text cursor. The native backend can update just the dirty tiles when exact cell edges and device pixels align. No image changes and no cell changes produce no output. Keep image draw order stable to minimize retransmission.
 4. **Test portable output.** Headless screens use cells. Explicit snapshot or direct rendering during a queued draw resolves pending panes to cells for that draw. A grid snapshot taken after a graphics present contains the text layer only. Use the original RGB buffer or `ui.png.encode` for pixel assertions.
 
 Sources accept up to 8,192 pixels per axis and 16,777,216 pixels total. A frame can promote up to eight pictures. Each transfer is bounded to 4,096 per axis and 1,048,576 pixels. An image may be resampled or scaled by the terminal. Scaled placements keep an exact cell fallback for at most 65,536 cells per pane. Larger previews, over-budget placements and failed staging allocations use cells. Staging memory is retained per slot until the surface is destroyed. The limit applies to transferred pixels, independent of how much memory the application allocates.
+
+## Text over an image
+
+![Inspect shows keyboard help while the trail and contour lines stay sharp outside the panel](inspect-help.png)
+
+Press **H** in [Inspect](INSPECT.md). The panel covers a rectangle of terminal cells. Four pieces of the map remain visible. Opening and closing this panel changes which parts of the stored image the terminal displays. The pixel data stays in the terminal. Changing just the text inside a fixed opaque panel requires no graphics commands.
+
+The runtime merges matching horizontal runs in adjacent rows. It can place up to 16 visible rectangles per picture when the **transferred bitmap** has a whole number of pixels per cell on both axes. This can differ from your original image after fitting. If the cuts would split a source pixel or need more rectangles, that picture uses cells for the current frame. Completely hidden pictures are retired. A Zig dialog's dim layer tints ordinary text cells and leaves reserved pictures alone. To tint an image, change the RGB before drawing it.
 
 ## When to use a protocol
 

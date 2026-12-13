@@ -284,7 +284,8 @@ func (s *Surface) Invalidate() error {
 }
 
 // Snapshot copies the current grid as plain UTF-8, preserving spaces and
-// separating rows with LF. It does not commit or invalidate an ANSI diff.
+// separating rows with LF. It resolves pending image panes to cells for
+// this frame without committing or invalidating an ANSI diff.
 func (s *Surface) Snapshot() (string, error) {
 	st, err := s.acquire()
 	if err != nil {

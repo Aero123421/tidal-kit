@@ -549,7 +549,11 @@ func (*model) ImageProtocol() tidal.ImageProtocol {
 
 The app loop reads this setting once at startup. `ImagesAuto` uses the Kitty graphics protocol on recognized local Kitty and Ghostty terminals. It falls back to cells over SSH, in multiplexers, on unknown terminals, in inline sessions and with `ControllingTTY`. To always use cells, omit the method or return `ImagesCells`. Choose `ImagesKitty` only when you know the terminal supports it. That setting with inline rows or `ControllingTTY` returns `ErrRange` before opening the terminal.
 
-Draw each image on every frame you want it visible. Keep widgets outside its rectangle as in the example above. The runtime manages up to eight image panes, copies borrowed inputs before returning from the draw call and removes retired images automatically. Later widgets can cover part of a pane, which switches that image to cells so the widgets remain visible. Extra placements and monochrome output also use cells. `TestScreen`, `Snapshot` and standalone `Render` produce cell output without graphics commands.
+Draw each image on every frame you want it visible. The runtime manages up to eight pixel panes, copies borrowed inputs during the draw call and removes retired images. Extra images and monochrome output use cells.
+
+Draw menus and labels after the image. A partly covered pane can keep its visible pixels if the runtime can divide the exposed area into at most 16 rectangles. Each cell must span a whole number of pixels on both axes of the transferred bitmap. Otherwise the exposed area uses cells. Moving a menu alone can update placements without uploading cached RGB tiles again.
+
+Let the app loop present the frame. Calling `Snapshot` or standalone `Render` resolves pending panes to cells for that frame. `TestScreen` always uses cells.
 
 ### Size a chart to the visible pane
 

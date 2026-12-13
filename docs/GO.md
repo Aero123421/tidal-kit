@@ -192,6 +192,12 @@ func main() {
 
 [ANSI 付きのログを 1 行表示する例](../bindings/go/README.md#display-a-log-line-and-inspect-cells) では、`ANSILine` で描画し、`tidal.ANSIWidth` でスクロール前の幅を測ります。リンク先や端末操作の制御列は破棄されますが、色の指定で文字を隠せます。信頼できない入力には `tidal.ANSIPlain` と読みやすい配色を指定してください。
 
+## 画像とメニューを重ねる
+
+[`ImageProtocol()` で `tidal.ImagesAuto` を返す](../bindings/go/README.md#mix-high-resolution-images-and-cell-widgets)と、対応端末で 8 枚まで高解像度の画像を表示できます。毎回 `Draw` で画像を描き、表示はアプリのループに任せます。`Snapshot` や `Render` を呼ぶと、そのフレームの表示待ちの画像はセルに変換されます。
+
+画像の後にメニューを描きます。転送画像の幅と高さがそれぞれ表示領域の列数と行数で割り切れ、見える部分を 16 個以内の矩形に分けられれば、[高解像度表示](PANES.md)を維持できます。条件を満たさない部分表示にはセルを使います。メニューだけが動くときは、キャッシュした RGB タイルを再送せずに配置を更新できます。
+
 ## 表示内容を文字列で確認する
 
 特定のセルだけを調べるには `cell, ok, err := ui.CellAt(x, y)` を使います。`cell.Text()`、`cell.Width`、`cell.Style` で文字と幅、表示色や属性を確認できます。全角文字の後半のセルは空文字で幅は 0 です。`ui.TextCursor()` は IME 用に指定した入力位置を返します。どちらも `TestScreen` の `Step` 後に使えます。

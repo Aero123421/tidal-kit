@@ -91,7 +91,7 @@ pub const Output = struct {
     pub fn present(self: *Output, r: *render.Renderer, batch: ?*images.Queue, writer: anytype) !render.Stats {
         var placements: [images.capacity]?images.Placement = @splat(null);
         if (batch) |q| {
-            for (&placements, 0..) |*slot, i| slot.* = q.take(&r.grid, i, r.mode != .mono);
+            for (&placements, 0..) |*slot, i| slot.* = q.takeVisible(&r.grid, i, r.mode != .mono);
             q.finish(&r.grid);
         }
         errdefer self.fail(r);
@@ -119,8 +119,8 @@ pub const Output = struct {
             p.tiled = q.measured and q.screen.w % r.grid.w == 0 and q.screen.h % r.grid.h == 0 and
                 layer.source.w == q.screen.w / r.grid.w * area.w and
                 layer.source.h == q.screen.h / r.grid.h * area.h;
-            try p.present(&sync, layer.source, area.w, area.h);
-            moved = moved or p.last.sent > 0;
+            try p.presentVisible(&sync, layer.source, area.w, area.h, layer.visible);
+            moved = moved or p.last.sent > 0 or p.last.placed > 0;
         }
         // Image commands position the terminal cursor. Restore the insertion
         // point for input methods even if no text changed in this frame.
@@ -233,9 +233,28 @@ test "a pane, an editable text cursor and two dirty tiles share one terminal upd
     q.draw(area, im, .{ .fit = .stretch });
     _ = area.text(8, 3, "Confirm?", .{});
     _ = try output.present(&r, &q, wire.writer());
-    try t.expectEqual(6, std.mem.count(u8, wire.items, "_Ga=d"));
+    // The eight-cell label intersects two of the six tiles. Both are
+    // cropped in-place. No RGB upload, no retired image IDs.
+    try t.expectEqual(2, std.mem.count(u8, wire.items, "_Ga=d,d=i,"));
+    try t.expectEqual(0, std.mem.count(u8, wire.items, "_Ga=d,d=I,"));
+    try t.expectEqual(4, std.mem.count(u8, wire.items, "_Ga=p,"));
+    try t.expect(std.mem.endsWith(u8, wire.items, "\x1b[11;5H" ++ sync_end));
     try t.expect(std.mem.indexOf(u8, wire.items, "Confirm?") != null);
     try t.expectEqual(0, std.mem.count(u8, wire.items, "_Ga=T"));
+    wire.clearRetainingCapacity();
+    q.begin(&r.grid, extent);
+    q.draw(area, im, .{ .fit = .stretch });
+    _ = area.text(8, 3, "Confirm?", .{});
+    _ = try output.present(&r, &q, wire.writer());
+    try t.expectEqual(0, wire.items.len);
+    q.begin(&r.grid, extent);
+    q.draw(area, im, .{ .fit = .stretch });
+    _ = try output.present(&r, &q, wire.writer());
+    try t.expectEqual(2, std.mem.count(u8, wire.items, "_Ga=p,"));
+    try t.expectEqual(0, std.mem.count(u8, wire.items, "_Ga=T"));
+    wire.clearRetainingCapacity();
+    try output.close(wire.writer());
+    try t.expectEqual(6, std.mem.count(u8, wire.items, "_Ga=d,d=I,"));
     wire.clearRetainingCapacity();
     try output.close(wire.writer());
     try t.expectEqual(0, wire.items.len);

@@ -632,6 +632,56 @@ async function sendTile(tile, id, frame, scratch, zlib, emit) {
   return compressed;
 }
 
+// Local visible cell rectangles, split on the same boundaries as the RGB
+// tiles. Undefined means the full tile, an empty list means fully hidden.
+function tileClips({ x, y, cols, rows, width, height, tiles }, visible) {
+  if (!visible?.length) return;
+  if (!(visible instanceof Uint32Array) || visible.length > 64 || visible.length % 4 ||
+      width % cols || height % rows) throw new RangeError("Invalid Kitty clip geometry");
+  for (let i = 0; i < visible.length; i += 4) {
+    const left = visible[i], top = visible[i + 1], w = visible[i + 2], h = visible[i + 3];
+    if (!w || !h || left + w > cols || top + h > rows) throw new RangeError("Invalid Kitty clip");
+    for (let j = 0; j < i; j += 4) {
+      if (left < visible[j] + visible[j + 2] && visible[j] < left + w &&
+          top < visible[j + 1] + visible[j + 3] && visible[j + 1] < top + h)
+        throw new RangeError("Overlapping Kitty clips");
+    }
+  }
+  const result = [];
+  for (const t of tiles) {
+    const tx = t.col - x - 1, ty = t.row - y - 1;
+    const parts = [];
+    let area = 0;
+    for (let i = 0; i < visible.length; i += 4) {
+      const left = Math.max(tx, visible[i]), top = Math.max(ty, visible[i + 1]);
+      const w = Math.min(tx + t.cols, visible[i] + visible[i + 2]) - left;
+      const h = Math.min(ty + t.rows, visible[i + 1] + visible[i + 3]) - top;
+      if (w <= 0 || h <= 0) continue;
+      area += w * h;
+      parts.push(left - tx, top - ty, w, h);
+    }
+    if (area !== t.cols * t.rows) result[t.index] = parts;
+  }
+  return result.length ? result : undefined;
+}
+
+function sameClip(a, b) {
+  return a === b || (a && b && a.length === b.length && a.every((v, i) => v === b[i]));
+}
+
+// Lowercase i drops placements only. Keep the image in the terminal for
+// subsequent crops. At most 16 placements per tile fit in one small write.
+function replacePlacements(tile, id, parts = [0, 0, tile.cols, tile.rows]) {
+  const dx = tile.width / tile.cols, dy = tile.height / tile.rows;
+  let commands = `\x1b_Ga=d,d=i,i=${id},q=2;${st}`;
+  for (let i = 0; i < parts.length; i += 4) {
+    const x = parts[i], y = parts[i + 1], w = parts[i + 2], h = parts[i + 3];
+    commands += `\x1b[${tile.row + y};${tile.col + x}H\x1b_Ga=p,i=${id},p=${i / 4 + 1},` +
+      `x=${x * dx},y=${y * dy},w=${w * dx},h=${h * dy},c=${w},r=${h},C=1,q=2;${st}`;
+  }
+  return commands;
+}
+
 export class KittyPresenter {
   #preferred;
   #first;
@@ -639,6 +689,7 @@ export class KittyPresenter {
   #compression;
   #synchronized;
   #layout;
+  #clips;
   #frame;
   #scratch;
   #owned = 0;
@@ -658,13 +709,23 @@ export class KittyPresenter {
 
   // No Wasm view escapes this synchronous operation, even if write() mutates
   // the original surface. Compare actual RGB bytes, without hash collisions.
-  #capture(src, box) {
+  #capture(src, box, visible) {
     if (src.width * src.height > this.#maxPixels)
       throw new RangeError("Kitty frame exceeds maxPixels");
     const full = this.#repair || !sameLayout(this.#layout, src, box);
     const next = full ? layout(src, box) : this.#layout;
+    const clips = tileClips(next, visible);
+    const previous = full ? undefined : this.#clips;
     const pending = full ? next.tiles : changes(next, src.bytes, this.#frame);
-    if (!pending.length) return { full, pending };
+    let moved;
+    if (!full && (previous || clips)) {
+      const uploads = new Set(pending);
+      moved = next.tiles.filter(t => !uploads.has(t) && !sameClip(previous?.[t.index], clips?.[t.index]));
+    }
+    if (!pending.length) {
+      this.#clips = clips;
+      return { full, pending, moved };
+    }
 
     let needed = 0;
     for (const t of pending) {
@@ -680,7 +741,8 @@ export class KittyPresenter {
     this.#frame = frame;
     this.#scratch = scratch;
     this.#layout = next;
-    return { full, pending };
+    this.#clips = clips;
+    return { full, pending, moved, previous };
   }
 
   invalidate() {
@@ -697,12 +759,17 @@ export class KittyPresenter {
   // Also used by the Node image bridge. No pixel.wasm instantiation, upload
   // or second rasterization is needed for a source already in RGB24.
   async presentRGB(width, height, bytes, box, write) {
+    return this._presentRGB(width, height, bytes, box, write);
+  }
+
+  // The private Node bridge passes a packed copy of the renderer's clips.
+  async _presentRGB(width, height, bytes, box, write, visible) {
     return this.#run(write, () => {
       dimensions(width, height);
       if (!(bytes instanceof Uint8Array || bytes instanceof Uint8ClampedArray))
         throw new TypeError("Expected RGB24 bytes");
       if (bytes.byteLength !== width * height * 3) throw new RangeError("RGB24 length mismatch");
-      return this.#capture({ width, height, bytes }, placement(box));
+      return this.#capture({ width, height, bytes }, placement(box), visible);
     });
   }
 
@@ -715,10 +782,11 @@ export class KittyPresenter {
     if (typeof write !== "function") throw new TypeError("Expected a Kitty byte writer");
     this.#busy = true;
     try {
-      const { full, pending } = capture ? capture() : { full: true, pending: [] };
+      const { full, pending, moved, previous } = capture ? capture() : { full: true, pending: [] };
       const stats = { tiles: capture ? this.#layout.tiles.length : 0, sent: 0,
         deleted: 0, compressed: 0, bytes: 0 };
-      if (!full && !pending.length) return stats;
+      const changed = pending.length || moved?.length;
+      if (!full && !changed) return stats;
       if (this.#first === undefined) return stats;
 
       const emit = async text => {
@@ -733,7 +801,7 @@ export class KittyPresenter {
         this.#repair = false;
         // A previous writer may have failed after any byte, even within APC.
         if (repair) await emit(st + (this.#synchronized ? syncEnd : ""));
-        const sync = this.#synchronized && pending.length > 0;
+        const sync = this.#synchronized && changed;
         const zlib = this.#compression && pending.length ? await import("node:zlib") : null;
         if (sync) await emit(syncBegin);
         if (full) {
@@ -748,15 +816,21 @@ export class KittyPresenter {
           const compressed = await sendTile(tile, this.#first + tile.index, this.#frame, this.#scratch, zlib, emit);
           if (compressed) stats.compressed++;
           stats.sent++;
+          if (previous?.[tile.index] || this.#clips?.[tile.index])
+            await emit(replacePlacements(tile, this.#first + tile.index, this.#clips?.[tile.index]));
         }
-        if (stats.sent) await emit("\x1b[H" + (sync ? syncEnd : ""));
+        if (moved) {
+          for (const tile of moved)
+            await emit(replacePlacements(tile, this.#first + tile.index, this.#clips?.[tile.index]));
+        }
+        if (changed) await emit("\x1b[H" + (sync ? syncEnd : ""));
       } catch (err) {
         this.#repair = true;
         throw err;
       }
       if (!capture) {
         reservations.delete(this.#first);
-        this.#first = this.#frame = this.#layout = this.#scratch = undefined;
+        this.#first = this.#frame = this.#layout = this.#clips = this.#scratch = undefined;
         this.#repair = false;
       }
       return stats;

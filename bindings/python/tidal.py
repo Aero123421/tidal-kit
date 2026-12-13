@@ -557,8 +557,8 @@ class Tidal(_Owned):
         """Measure an image target before drawing. Empty areas return None.
 
         Use raster_width and raster_height for a generated bitmap. The target
-        kind describes this draw's capabilities. An overlay can still force
-        cell rendering. No image library is needed and no frame is committed.
+        kind describes this draw's capabilities. Complex overlays can still
+        force cell rendering. No image library is needed and no frame is committed.
         """
         ctx = self._ctx
         area = self._image_area(x, y, width, height)
@@ -576,7 +576,10 @@ class Tidal(_Owned):
 
         fit: contain, stretch, cover. mode: quadrants, half, mono. A mono
         screen always uses luminance characters. App can also present this
-        image as pixels when images="auto" or images="kitty".
+        image as pixels when images="auto" or images="kitty". Draw menus
+        afterwards. A partly covered pane can keep pixels in up to 16 visible
+        rectangles if each cell spans whole pixels on both axes of the
+        transferred bitmap. Other partial overlaps use cells.
         """
         data = _bitmap(data, src_width, src_height, 3, limit=16 * _MAX)
         self._draw_rgb((data, src_width, src_height), x, y, width, height, fit, mode, background)
@@ -623,7 +626,7 @@ class Tidal(_Owned):
         self._lib.tidal_invalidate(self._ctx)
 
     def snapshot(self) -> str:
-        """Plain cell contents, LF-separated. Does not consume a frame."""
+        """Plain LF-separated text. Resolve pending panes to cells without committing the ANSI diff."""
         if not hasattr(self._lib, "tidal_snapshot"):
             raise RuntimeError("snapshot requires a Tidal library >= 1.2.0")
         n = self._lib.tidal_snapshot(self._ctx, None, 0)

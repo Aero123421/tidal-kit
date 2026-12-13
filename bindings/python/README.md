@@ -183,7 +183,9 @@ python3 bindings/python/preview.py -i --images=cells
 
 - Auto uses local Kitty or Ghostty environment hints without probing. It falls back to cells over SSH, under a multiplexer, with nonempty `NO_COLOR`, in inline or controlling TTY sessions, and on older app libraries without pane support.
 - Only use `images="kitty"` or `--images=kitty` when the terminal is known to support Kitty Graphics. This setting requires a full-screen session on standard input and output. Monochrome screens and `mode="mono"` images always use cells.
-- Draw the full scene on each redraw. Tidal manages up to eight non-overlapping image panes. If a later widget covers part of a pane, that pane falls back to cells so the widget stays visible. Extra placements use cells too. The preview labels the target for this frame. On a pixel target **m** switches between graphics and mono shading. On a cell target it cycles through quadrants, half blocks and mono. A monochrome terminal has just one mode, so the viewer hides **m**.
+- Redraw the full scene each frame. Tidal manages up to eight pixel panes. Extra images use cells.
+- Draw menus and labels after the image. A partly covered pane can keep its visible pixels if the runtime can divide the exposed area into at most 16 rectangles. Each cell must span a whole number of pixels on both axes of the transferred bitmap. Otherwise the exposed area uses cells. Moving a menu alone can update placements without uploading cached RGB tiles again.
+- The preview labels the target for this frame. On a pixel target **m** switches between graphics and mono shading. On a cell target it cycles through quadrants, half blocks and mono. A monochrome terminal has just one mode, so the viewer hides **m**.
 - Tidal captures the source during the draw call, deletes retired placements, and removes remaining images on exit. Calling `ui.snapshot()` or `ui.render()` resolves pending panes to cells for that frame. Neither emits Kitty commands. Leave presentation to `App` for live graphics.
 
 ### Size a generated image
@@ -219,7 +221,7 @@ with PixelSurface(1, 1) as chart:
 - `"estimated"` assumes 8 × 16 pixels per cell for a graphics target.
 - `"cells"` includes headless and monochrome screens. The nominal target uses 8 × 16 pixels per cell and the suggested bitmap starts at 4 × 8 samples per cell.
 
-The suggested bitmap fits within 4096 pixels per axis and 1,048,576 pixels in total. The target itself can be much larger. Measuring leaves the frame unchanged and reserves no placement. An overlay, a mono image or a memory limit can still cause a cell fallback. Older libraries without this query raise `NotImplementedError`.
+The suggested bitmap fits within 4096 pixels per axis and 1,048,576 pixels in total. The target itself can be much larger. Measuring leaves the frame unchanged and reserves no placement. Complex overlays, mono images or memory limits can still cause a cell fallback. Older libraries without this query raise `NotImplementedError`.
 
 ## Filter records and compose a draft
 

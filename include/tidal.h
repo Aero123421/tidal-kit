@@ -622,7 +622,10 @@ uint32_t tidal_app_poll(tidal_app *app, uint32_t redraw, uint32_t out[6], tidal_
  * before drawing. Under AUTO, a local Kitty-compatible terminal may display
  * tidal_draw_rgb as pixels. KITTY explicitly selects that protocol. Forced
  * Kitty is invalid with inline or controlling TTY sessions. Mono output,
- * limited memory, an obscured image or a ninth placement uses cells instead.
+ * limited memory or a ninth placement uses cells instead. A partial overlay
+ * keeps pixels if the transferred bitmap has whole pixels per cell on both
+ * axes and the remaining image fits in 16 visible rectangles. More complex
+ * cuts use cells for that pane.
  * Reissue pictures on every DRAW. Present removes retired placements. Direct
  * tidal_render or snapshot resolves pending images as ordinary cells. No
  * input pointer is retained. Returns 1 on success (including fallback). */

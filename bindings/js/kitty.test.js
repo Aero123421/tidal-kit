@@ -3,6 +3,8 @@ import test from "node:test";
 import { readFile } from "node:fs/promises";
 import { inflateSync } from "node:zlib";
 import { ImageDeck } from "./attachments.js";
+import { Tidal } from "./index.js";
+import { imagePanes } from "./image-panes.js";
 import { fitKitty } from "./fit-kitty.js";
 import { KittyPresenter, PixelSurface } from "./pixels.js";
 
@@ -404,4 +406,152 @@ test("raw RGB presenter snapshots before writing and reuses the unchanged baseli
     await assert.rejects(p.presentRGB(1, 1, expected, box, screen.write), /length/);
     await assert.rejects(p.presentRGB(1, 1, [1, 2, 3], box, screen.write), TypeError);
   } finally { await p.close(screen.write); }
+});
+
+const chart = { x: 2, y: 1, cols: 28, rows: 4 };
+const labelMask = () => Uint32Array.of(0, 0, 28, 1, 0, 1, 2, 1, 5, 1, 23, 1, 0, 2, 28, 2);
+const crops = wire => Array.from(wire.matchAll(
+  /\x1b\[(\d+);(\d+)H\x1b_Ga=p,i=(\d+),p=(\d+),x=(\d+),y=(\d+),w=(\d+),h=(\d+),c=(\d+),r=(\d+),C=1,q=2;\x1b\\/g
+), match => match.slice(1).map(Number));
+
+test("clipping preserves RGB IDs, leaves full tiles alone and remaps hidden tiles", async () => {
+  const p = new KittyPresenter({ firstId: 5200, compression: true });
+  const bytes = new Uint8Array(224 * 64 * 3).fill(127);
+  let wire = "";
+  const write = chunk => { wire += Buffer.from(chunk).toString("ascii"); };
+  async function show(mask) {
+    wire = "";
+    const result = await p._presentRGB(224, 64, bytes, chart, write, mask);
+    assert.equal(result.bytes, wire.length);
+    return result;
+  }
+  try {
+    assert.equal((await show()).sent, 2);
+    assert.equal((await show(labelMask())).sent, 0);
+    assert.ok(wire.startsWith(syncBegin + "\x1b_Ga=d,d=i,i=5200,q=2;"));
+    assert.ok(wire.endsWith("\x1b[H" + syncEnd));
+    assert.doesNotMatch(wire, /a=T|d=I|i=5201/);
+    const clips = crops(wire);
+    assert.deepEqual(clips, [
+      [2, 3, 5200, 1, 0, 0, 112, 16, 14, 1],
+      [3, 3, 5200, 2, 0, 16, 16, 16, 2, 1],
+      [3, 8, 5200, 3, 40, 16, 72, 16, 9, 1],
+      [4, 3, 5200, 4, 0, 32, 112, 32, 14, 2],
+    ]);
+    assert.equal((await show(labelMask())).bytes, 0);
+    bytes[0]++;
+    assert.equal((await show(labelMask())).sent, 1);
+    assert.ok(wire.indexOf("a=T") < wire.indexOf("a=d,d=i"));
+    assert.deepEqual(crops(wire), clips);
+    assert.equal((await show(Uint32Array.of(14, 0, 14, 4))).sent, 0);
+    assert.match(wire, /a=d,d=i,i=5200,/);
+    assert.doesNotMatch(wire, /a=p|i=5201/);
+    assert.equal((await show()).sent, 0);
+    assert.deepEqual(crops(wire), [[2, 3, 5200, 1, 0, 0, 112, 64, 14, 4]]);
+    assert.equal((await show(Uint32Array.of(0, 0, 17, 4, 17, 0, 11, 4))).bytes, 0);
+    assert.equal((await show(Uint32Array.of(0, 0, 18, 4))).sent, 0);
+    assert.deepEqual(crops(wire), [[2, 17, 5201, 1, 0, 0, 32, 64, 4, 4]]);
+    wire = "";
+    assert.equal((await p.close(write)).deleted, 2);
+    assert.equal(wire, [5200, 5201].map(id => `\x1b_Ga=d,d=I,i=${id},q=2;${st}`).join(""));
+  } finally { await p.close(() => {}); }
+});
+
+test("clipped writes are frozen, serialized and recover after interrupted placement", async () => {
+  const p = new KittyPresenter({ firstId: 6100 });
+  const bytes = new Uint8Array(224 * 64 * 3);
+  const show = (mask, write, box = chart) => p._presentRGB(224, 64, bytes, box, write, mask);
+  let wire = "", resume;
+  const gate = new Promise(resolve => { resume = resolve; });
+  const write = chunk => { wire += Buffer.from(chunk).toString("ascii"); };
+  try {
+    const mask = labelMask();
+    const first = show(mask, async chunk => { await gate; write(chunk); });
+    mask.fill(0);
+    await assert.rejects(show(undefined, write), /busy/);
+    await assert.rejects(p.close(write), /busy/);
+    resume();
+    assert.equal((await first).sent, 2);
+    assert.equal(crops(wire).length, 4);
+    wire = "";
+    for (const invalid of [
+      new Uint32Array(68), Uint32Array.of(1, 1, 1), Uint32Array.of(0, 0, 29, 1),
+      Uint32Array.of(1, 0, 0, 1), Uint32Array.of(0, 0, 2, 2, 1, 1, 1, 1),
+    ]) await assert.rejects(show(invalid, write), RangeError);
+    await assert.rejects(show(labelMask(), write, { ...chart, rows: 5 }), RangeError);
+    assert.equal((await show(labelMask(), write)).bytes, 0);
+    assert.equal(wire, "");
+    await assert.rejects(show(undefined, chunk => {
+      if (Buffer.from(chunk).includes("a=p")) throw Error("cancelled");
+    }), /cancelled/);
+    const repaired = await show(labelMask(), write);
+    assert.ok(wire.startsWith(st + syncEnd + syncBegin));
+    assert.equal(repaired.deleted, 2);
+    assert.equal(repaired.sent, 2);
+    assert.equal(crops(wire).length, 4);
+    p.invalidate();
+    assert.equal((await show(labelMask(), write)).sent, 2);
+  } finally { resume(); await p.close(() => {}); }
+});
+
+test("Node panes copy visible clips before memory growth and fall back cleanly with older Wasm", async t => {
+  const instantiate = WebAssembly.instantiate;
+  let wasm, ctx;
+  t.mock.method(WebAssembly, "instantiate", async (...args) => {
+    const { exports } = await instantiate(...args);
+    wasm = exports;
+    return { exports: { ...exports, tidal_create(...params) { return ctx = exports.tidal_create(...params); } } };
+  });
+  const ui = await Tidal.create(32, 8);
+  const bytes = new Uint8Array(224 * 64 * 3).fill(63);
+  const visible = imagePanes(wasm, ctx);
+  const legacy = imagePanes({ ...wasm, _tidal_images_visible: undefined }, ctx);
+  const limited = imagePanes({ ...wasm, tidal_alloc: () => 0 }, ctx);
+  let wire = "";
+  const write = chunk => { wire += Buffer.from(chunk).toString("ascii"); };
+  function draw(bridge, details = false) {
+    wire = "";
+    bridge.begin();
+    ui.clear();
+    ui.drawRGB(224, 64, bytes, { x: chart.x, y: chart.y, width: chart.cols, height: chart.rows,
+      fit: "stretch", mode: "half" });
+    if (details) {
+      for (let y = 1; y <= 4; y++) for (let x = 2 + y % 2; x < 30; x += 2) ui.text(x, y, "#");
+    } else ui.text(4, 2, "ABC");
+    bridge.prepare();
+  }
+  try {
+    draw(visible);
+    assert.equal(ui.cellAt(2, 1).text, " ");
+    wasm.memory.grow(1);
+    ui.render();
+    await visible.present(write);
+    assert.equal(crops(wire).length, 4);
+    assert.ok(wire.startsWith(syncBegin + "\x1b7") && wire.endsWith("\x1b8" + syncEnd));
+    draw(visible);
+    await visible.present(assert.fail);
+    draw(visible, true); // More than 16 disjoint visible rectangles.
+    assert.equal(ui.cellAt(2, 1).text, "▀");
+    await visible.present(write);
+    assert.equal(wire.match(/a=d,d=I/g)?.length, 2);
+    for (const bridge of [legacy, limited]) {
+      draw(bridge);
+      assert.equal(ui.cellAt(2, 1).text, "▀");
+      assert.match(ui.snapshot(), /ABC/);
+      await bridge.present(assert.fail);
+    }
+    const invalid = imagePanes({ ...wasm, _tidal_images_visible(context, index, out) {
+      const ptr = wasm._tidal_images_visible(context, index, out);
+      new DataView(wasm.memory.buffer).setUint32(out + 24, 17, true);
+      return ptr;
+    } }, ctx);
+    assert.throws(() => draw(invalid), /clip count/);
+    await invalid.close(assert.fail);
+    draw(visible);
+    await visible.present(write);
+    assert.equal(crops(wire).length, 4);
+  } finally {
+    for (const bridge of [legacy, limited, visible]) await bridge.close(write);
+    ui.destroy();
+  }
 });

@@ -568,7 +568,7 @@ The `images` option on `runApp`, React and Solid applies to both `ui.drawRGB` an
 | `"auto"` | Use Kitty Graphics on a recognized local Kitty or Ghostty terminal. Stay in cells with SSH, multiplexers, `NO_COLOR`, an existing `overlay` or an older renderer. |
 | `"kitty"` | Request Kitty Graphics on a known compatible terminal. Requires matching Wasm and cannot share output with a custom `overlay`. |
 
-Up to eight visible panes use high-resolution graphics. Node estimates 8 × 16 pixels per cell, with a maximum of 1,048,576 transmitted pixels per pane. Unchanged tiles emit no graphics. Moving, omitting or covering a pane retires its old placement. If you paint a label or a popup over an image, the exposed parts of that image render as cells for that frame. Additional panes and monochrome images also use cells.
+Up to eight panes use high-resolution graphics. Node estimates 8 × 16 pixels per cell, with a maximum of 1,048,576 transferred pixels per pane. Draw menus and labels after the image. If the transferred bitmap has whole pixels per cell on both axes and up to 16 exposed rectangles, moving the label reuses the stored pixels. Changing just the text inside the same opaque area needs no graphics commands. More complex cuts use cells for that picture, as do monochrome images and extra panes. Moving, hiding or omitting the entire pane retires its old placement.
 
 `ui.snapshot()` inside a draw resolves pending images to text cells. Standalone rendering and `TestScreen` keep the cell path. For a custom transport, `KittyPresenter.presentRGB(width, height, bytes, placement, write)` accepts RGB24 directly. Await each call before sending the next frame, then `await presenter.close(write)`.
 

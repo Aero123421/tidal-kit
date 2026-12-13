@@ -5,6 +5,8 @@ const std = @import("std");
 const builtin = @import("builtin");
 const zlib = @import("tile_zlib.zig");
 const Image = @import("image.zig").Image;
+const Rect = @import("core.zig").Rect;
+const visibility = @import("image_visibility.zig");
 const terminal = @import("terminal.zig");
 const posix = std.posix;
 
@@ -249,6 +251,8 @@ const Tile = struct {
 pub const Stats = struct {
     tiles: usize = 0,
     sent: usize = 0,
+    /// Explicit crop placements of already transferred images.
+    placed: usize = 0,
     deleted: usize = 0,
     bytes: usize = 0,
     /// Number of transmitted tiles sent as zlib instead of raw RGB.
@@ -272,6 +276,8 @@ pub const Presenter = struct {
     active: ?Layout = null,
     owned: usize = 0,
     stamps: [max_tiles]u64 = undefined,
+    visible: visibility.Storage = undefined,
+    visible_count: usize = 0,
     stale: bool = false,
     repair: bool = false,
     syncing: bool = false,
@@ -318,6 +324,7 @@ pub const Presenter = struct {
         }
         self.active = null;
         self.owned = 0;
+        self.visible_count = 0;
     }
 
     fn recover(self: *Presenter, writer: anytype) !void {
@@ -336,18 +343,28 @@ pub const Presenter = struct {
     /// A changed geometry repaints every tile. A stationary frame emits
     /// nothing, including cursor or synchronization commands.
     pub fn present(self: *Presenter, writer: anytype, image: Image, cols: usize, rows: usize) !void {
-        return self.presentFrame(writer, image, cols, rows, false, &.{});
+        return self.presentFrame(writer, image, cols, rows, false, &.{}, &.{});
+    }
+
+    /// Draw visible parts of an RGB pane. Up to 16 disjoint rectangles in
+    /// cells, relative to this placement. An empty slice means the entire
+    /// pane. Partial panes require integral source pixels per cell. Reusing
+    /// an unchanged tile sends placement commands only when its crops move.
+    pub fn presentVisible(self: *Presenter, writer: anytype, image: Image, cols: usize, rows: usize, visible: []const Rect) !void {
+        return self.presentFrame(writer, image, cols, rows, false, &.{}, visible);
     }
 
     /// As present(), with adaptive lossless zlib for each dirty tile. Use
     /// caller-owned scratch independent of the source and writer. One RGB
     /// frame's worth normally suffices. Short buffers fall back to raw.
     pub fn presentCompressed(self: *Presenter, writer: anytype, image: Image, cols: usize, rows: usize, scratch: []u8) !void {
-        return self.presentFrame(writer, image, cols, rows, true, scratch);
+        return self.presentFrame(writer, image, cols, rows, true, scratch, &.{});
     }
 
-    fn presentFrame(self: *Presenter, writer: anytype, image: Image, cols: usize, rows: usize, comptime compress: bool, scratch: []u8) !void {
+    fn presentFrame(self: *Presenter, writer: anytype, image: Image, cols: usize, rows: usize, comptime compress: bool, scratch: []u8, visible: []const Rect) !void {
         const next = try Layout.init(image, cols, rows, self);
+        if (visible.len != 0 and (image.w % cols != 0 or image.h % rows != 0 or
+            !visibility.valid(visible, cols, rows))) return error.InvalidPlacement;
         if (compress and scratch.len != 0) {
             const dest = @intFromPtr(scratch.ptr);
             const src = @intFromPtr(image.bytes.ptr);
@@ -363,23 +380,64 @@ pub const Presenter = struct {
             try self.release(writer);
             self.active = next;
         }
+        const previous = self.visible[0..self.visible_count];
+        const moved = !visibility.same(previous, visible);
         for (0..next.count()) |index| {
             const tile = next.tile(index);
             const digest = tile.digest(image);
-            if (!full and self.stamps[index] == digest) continue;
-            try self.begin(writer);
-            self.owned = @max(self.owned, index + 1);
-            if (compress) {
-                try tile.sendAdaptive(image, writer, scratch, &self.last);
-            } else {
-                self.last.bytes += try tile.send(image, writer);
+            const dirty = full or self.stamps[index] != digest;
+            if (!dirty and !moved) continue;
+            if (dirty) {
+                try self.begin(writer);
+                self.owned = @max(self.owned, index + 1);
+                if (compress) {
+                    try tile.sendAdaptive(image, writer, scratch, &self.last);
+                } else {
+                    self.last.bytes += try tile.send(image, writer);
+                }
+                self.stamps[index] = digest;
+                self.last.sent += 1;
             }
-            self.stamps[index] = digest;
-            self.last.sent += 1;
+            if (previous.len != 0 or visible.len != 0) {
+                const area = Rect{
+                    .x = tile.x.cell - next.origin_x,
+                    .y = tile.y.cell - next.origin_y,
+                    .w = tile.x.cells,
+                    .h = tile.y.cells,
+                };
+                var old_buf: visibility.Storage = undefined;
+                var new_buf: visibility.Storage = undefined;
+                const before = visibility.tile(area, previous, &old_buf);
+                const after = visibility.tile(area, visible, &new_buf);
+                if (visibility.same(before, after) and (!dirty or visibility.whole(after, area))) continue;
+                try self.remap(writer, tile, after);
+            }
         }
-        if (self.last.sent > 0) try self.write(writer, "\x1b[H");
+        if (self.last.sent > 0 or self.last.placed > 0) try self.write(writer, "\x1b[H");
         try self.end(writer);
+        std.mem.copyForwards(Rect, self.visible[0..visible.len], visible);
+        self.visible_count = visible.len;
         self.stale = false;
+    }
+
+    fn remap(self: *Presenter, writer: anytype, tile: Tile, pieces: []const Rect) !void {
+        try self.begin(writer);
+        var packet: [192]u8 = undefined;
+        // Lowercase i removes just this tile's placements. The image data
+        // stays resident, even while the whole tile is hidden by a menu.
+        const clear = std.fmt.bufPrint(&packet, "\x1b_Ga=d,d=i,i={d},q=2;\x1b\\", .{tile.id}) catch unreachable;
+        try self.write(writer, clear);
+        const dx = @divExact(tile.x.pixels, tile.x.cells);
+        const dy = @divExact(tile.y.pixels, tile.y.cells);
+        for (pieces, 1..) |r, id| {
+            const bytes = std.fmt.bufPrint(&packet, "\x1b[{d};{d}H\x1b_Ga=p,i={d},p={d},x={d},y={d},w={d},h={d},c={d},r={d},C=1,q=2;\x1b\\", .{
+                tile.y.cell + r.y + 1, tile.x.cell + r.x + 1, tile.id,  id,
+                r.x * dx,              r.y * dy,              r.w * dx, r.h * dy,
+                r.w,                   r.h,
+            }) catch unreachable;
+            try self.write(writer, bytes);
+            self.last.placed += 1;
+        }
     }
 
     /// Before leaving the alternate screen, remove only IDs we have used.
@@ -712,4 +770,8 @@ test "coprime cell placement keeps a full 1280 by 820 capture compressed" {
     var wire = Wire{ .rest = buf.items };
     try checkCompressed(&wire, "\x1b[1;1H\x1b_Ga=T,f=24,s=1280,v=820,i=47,p=1,c=91,r=29,C=1,", data);
     try check.expectEqualStrings("\x1b[H", wire.rest);
+}
+
+test {
+    _ = @import("presenter_crop_test.zig");
 }

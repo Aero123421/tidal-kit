@@ -320,6 +320,9 @@ fn dimSurface(c: Canvas, color: core.Color, amount: f32) void {
         const last = if (row[c.w - 1].tail.wide) c.w - 1 else c.w;
         if (last <= first) continue;
         for (row[first..last]) |*cell| {
+            // A queued picture reserves its cells until all widgets have
+            // painted. Tint only real text, preserving the picture marker.
+            if (cell.style.attrs._pad != 0) continue;
             cell.style.fg = core.mix(cell.style.fg, color, amount);
             cell.style.bg = core.mix(cell.style.bg, color, amount);
         }

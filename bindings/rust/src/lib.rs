@@ -607,10 +607,11 @@ impl Tidal {
     }
 
     /// Copy the current grid as plain UTF-8, retaining spaces and separating
-    /// rows with LF. This does not commit, invalidate or consume an ANSI diff.
+    /// rows with LF. This resolves pending image panes to cells for this
+    /// frame without committing, invalidating or consuming an ANSI diff.
     pub fn snapshot(&self) -> Result<String> {
         let ctx = self.ctx.as_ptr();
-        // SAFETY: the native query only reads this live, single-owner grid.
+        // SAFETY: the live, single-owner context can resolve its pending panes.
         let n = unsafe { ffi::tidal_snapshot(ctx, std::ptr::null_mut(), 0) };
         // Allow ten UTF-8 scalars per cell (40 bytes). The size
         // limits enforced on create/resize keep this bound within u32.

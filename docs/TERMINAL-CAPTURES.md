@@ -16,6 +16,7 @@ zig-out/bin/logs
 | Program and options | What to do at 96 × 24 | What to check at 57 × 16 |
 | --- | --- | --- |
 | [Inspect](INSPECT.md) | [Wipe centered](inspect.png) at 50%. Press **d** for [Changes](inspect-difference.png), then **w**. | [The map fits](inspect-narrow.png), with the same point on the divider. |
+| Inspect with help | Press **h** at the initial position for [the keyboard panel](inspect-help.png). | Leave the panel open and resize back. Check that the map outside the panel matches the original. |
 | `inspect --images=cells` | [Portable map](inspect-cells.png) with terminal lettering | Zoom, then use **0** to fit. |
 | [Sheet](SHEET.md) | The [initial selection](sheet.png) is Reykjavík in April. Move Right to May. | [Month and hours](sheet-narrow.png) move to the top line. The frozen city and May stay in view. |
 | `sheet --images=cells` | Shift+Right, Shift+Down. Inspect [statistics over four values](sheet-cells.png). | The range and active cell survive. |
@@ -24,6 +25,8 @@ zig-out/bin/logs
 | [Go chart](PANES.md) | Run [the Go example](../bindings/go/cmd/pixels/main.go) with pixel support. Press Right to select 10:00. | [The point stays round](go-chart.png) as the scale changes. |
 
 The sample inputs are deterministic. [Inspect](../examples/inspect_map.zig) uses two generated maps, [Sheet](../examples/sheet_sun.zig) uses a solar model and [Logs](../examples/log_source.zig) reads its own fixtures when given no files. No server, external data, image generator or recording is involved.
+
+At 96 × 24, the help panel covered 34 × 13 cells starting at column 31, row 5 (zero-based). On the Kitty run below, comparing the four surrounding strips with the initial frame found zero changed pixels. The help screen also matched pixel for pixel after resizing to 57 × 16 and back. The screenshot records this terminal and font combination.
 
 ## Check resize and exit
 

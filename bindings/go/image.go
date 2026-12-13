@@ -69,7 +69,7 @@ type ImageMetrics struct {
 // MeasureImage reports a clipped pane's target and recommended raster for
 // this frame. Call after setting the color mode, just before drawing. An
 // empty or fully clipped area returns ok=false and no error. Measuring
-// changes no pixels or placements. A later overlay or presentation limit
+// changes no pixels or placements. A complex overlay or presentation limit
 // can still cause a pixel target to fall back to cells.
 func (s *Surface) MeasureImage(area Rect) (metrics ImageMetrics, ok bool, err error) {
 	if !area.valid() {
@@ -96,8 +96,10 @@ func (s *Surface) MeasureImage(area Rect) (metrics ImageMetrics, ok bool, err er
 // grid. Source dimensions are 1..8192 each with at most 16,777,216 pixels.
 // The call borrows exactly 3*width*height bytes in R,G,B row order. It needs
 // only the core library. In Run with ImagesAuto or ImagesKitty, draw the
-// image again each frame and keep text outside area to allow a pixel pane.
-// Obscured images, monochrome output and headless screens use cells.
+// image again each frame before painting labels or menus. A partly covered
+// pane can keep pixels in up to 16 visible rectangles if each cell spans
+// whole pixels on both axes of the transferred bitmap. Other partial
+// overlaps, monochrome output and headless screens use cells.
 func (s *Surface) DrawRGB(area Rect, src []byte, width, height int, opts ImageOptions) error {
 	if !area.valid() || width <= 0 || height <= 0 || width > MaxAxis || height > MaxAxis ||
 		width*height > 16<<20 || len(src) != 3*width*height || opts.Background > 0xffffff {

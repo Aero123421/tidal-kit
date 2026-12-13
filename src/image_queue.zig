@@ -1,11 +1,11 @@
 //! One draw pass of embedded graphics. Copy the source while it is borrowed.
-//! Reserve cells until the last widget has painted, then resolve only fully
-//! visible rectangles as Kitty placements. Partially covered images use the
-//! cell renderer so a later menu, selection or dialog always wins.
+//! Reserve cells until the last widget has painted. Present only the visible
+//! parts of a pane, using cell rendering when the cuts are too complex.
 const std = @import("std");
 const core = @import("core.zig");
 const image = @import("image.zig");
 const raster = @import("raster.zig");
+const visibility = @import("image_visibility.zig");
 
 pub const capacity = 8;
 pub const max_pixels = 1024 * 1024;
@@ -16,7 +16,12 @@ const max_preview = 65536;
 const Glyph = struct { cp: u21, fg: core.Color, bg: core.Color };
 
 pub const Size = struct { w: usize, h: usize };
-pub const Placement = struct { area: core.Rect, source: image.Image };
+pub const Placement = struct {
+    area: core.Rect,
+    source: image.Image,
+    /// Relative cell rectangles. Empty means the whole image is visible.
+    visible: []const core.Rect = &.{},
+};
 
 const ScaleKey = struct {
     digest: u64,
@@ -32,6 +37,7 @@ const Entry = struct {
     size: Size,
     options: image.Options,
     marker: core.Cell,
+    regions: visibility.Storage = undefined,
     done: bool = false,
     // Kept per slot so a later image allocation cannot move an earlier RGB view.
     storage: std.ArrayListUnmanaged(u8) = .empty,
@@ -146,25 +152,47 @@ pub const Queue = struct {
 
     /// Consume a slot once. Never retain a returned view across a new frame.
     pub fn take(q: *Queue, grid: *core.Grid, index: usize, allow_pixels: bool) ?Placement {
-        if (index >= q.used) return null;
+        return q.consume(grid, index, allow_pixels, false);
+    }
+
+    /// The presenter can crop cached images at integral source pixels.
+    /// Both the image and rectangles borrow this slot until the next begin.
+    pub fn takeVisible(q: *Queue, grid: *core.Grid, index: usize, allow_pixels: bool) ?Placement {
+        return q.consume(grid, index, allow_pixels, true);
+    }
+
+    fn consume(q: *Queue, grid: *core.Grid, index: usize, allow_pixels: bool, crop: bool) ?Placement {
+        if (q.grid_id != @intFromPtr(grid) or index >= q.used) return null;
         const e = &q.entries[index];
         if (e.done) return null;
         e.done = true;
         const c = grid.canvas().view(e.area);
+        // Never map the old preview stride or transfer size to a replacement
+        // grid that no longer contains the complete destination.
+        if (c.w != e.area.w or c.h != e.area.h) return null;
         const im = image.Image{ .w = e.size.w, .h = e.size.h, .bytes = e.storage.items };
-        if (!allow_pixels or !uncovered(c, e.marker)) {
-            if (e.scaled != null) {
-                for (e.preview.items, 0..) |glyph, i| {
-                    const x = i % c.w;
-                    const y = i / c.w;
-                    if (c.get(x, y).eql(e.marker))
-                        c.put(x, y, glyph.cp, .{ .fg = glyph.fg, .bg = glyph.bg });
+        if (allow_pixels) {
+            if (uncovered(c, e.marker)) {
+                c.fill(c.bounds(), ' ', .{ .bg = e.marker.style.bg });
+                return .{ .area = e.area, .source = im };
+            }
+            if (crop and im.w % c.w == 0 and im.h % c.h == 0) {
+                if (visibility.split(c, e.marker, &e.regions)) |regions| {
+                    if (regions.len == 0) return null;
+                    for (regions) |r| c.fill(r, ' ', .{ .bg = e.marker.style.bg });
+                    return .{ .area = e.area, .source = im, .visible = regions };
                 }
-            } else im.paint(c, e.options, e.marker);
-            return null;
+            }
         }
-        c.fill(c.bounds(), ' ', .{ .bg = e.marker.style.bg });
-        return .{ .area = e.area, .source = im };
+        if (e.scaled != null) {
+            for (e.preview.items, 0..) |glyph, i| {
+                const x = i % c.w;
+                const y = i / c.w;
+                if (c.get(x, y).eql(e.marker))
+                    c.put(x, y, glyph.cp, .{ .fg = glyph.fg, .bg = glyph.bg });
+            }
+        } else im.paint(c, e.options, e.marker);
+        return null;
     }
 
     pub fn finish(q: *Queue, grid: *core.Grid) void {
@@ -385,5 +413,72 @@ test "overlay fallback and snapshots sample original colors and geometry" {
                 for (g.cells, expected.cells) |a, b| try t.expect(a.eql(b));
             }
         }
+    }
+}
+
+test "a dimmed dialog over an inset picture preserves RGB outside the panel and wide text inside" {
+    const scene = @import("scene.zig");
+    var grid = try core.Grid.init(t.allocator, 25, 10);
+    defer grid.deinit();
+    var q = Queue{ .allocator = t.allocator };
+    defer q.deinit();
+    const bytes = [_]u8{ 0xdf, 0xe8, 0xeb } ** (20 * 8);
+    const im = try image.Image.init(20, 8, &bytes);
+    const screen = grid.canvas();
+    const where = core.Rect{ .x = 3, .y = 1, .w = 20, .h = 8 };
+    const inset = screen.view(where);
+    for ([_]bool{ true, false }) |graphics| {
+        q.begin(&grid, .{ .w = 25, .h = 10 });
+        screen.put(0, 0, 'a', .{ .fg = 0xffffff });
+        q.draw(inset, im, .{ .fit = .stretch, .mode = .half });
+        const panel = scene.modal(inset, "Help", .{ .width = 8, .height = 4, .dim = 0.6 });
+        _ = panel.body.text(0, 0, "地図", .{});
+        if (graphics) {
+            const placement = q.takeVisible(&grid, 0, true).?;
+            try t.expectEqual(where, placement.area);
+            try t.expectEqualSlices(u8, &bytes, placement.source.bytes);
+            try t.expectEqualSlices(core.Rect, &.{
+                .{ .x = 0, .y = 0, .w = 20, .h = 2 },
+                .{ .x = 0, .y = 2, .w = 6, .h = 4 },
+                .{ .x = 14, .y = 2, .w = 6, .h = 4 },
+                .{ .x = 0, .y = 6, .w = 20, .h = 2 },
+            }, placement.visible);
+        } else {
+            try t.expect(q.takeVisible(&grid, 0, false) == null);
+            try t.expectEqual('▀', inset.get(0, 0).cp);
+            try t.expectEqual(0xdfe8eb, inset.get(0, 0).style.fg);
+        }
+        try t.expectEqual('a', screen.get(0, 0).cp);
+        try t.expectEqual(0xffffff, screen.get(0, 0).style.fg);
+        try t.expectEqual('地', inset.get(7, 3).cp);
+        try t.expectEqual(0, inset.get(8, 3).cp);
+        try t.expectEqual('図', inset.get(9, 3).cp);
+        for (grid.cells) |cell| try t.expectEqual(0, cell.style.attrs._pad);
+        q.finish(&grid);
+    }
+}
+
+test "skip stale panes instead of sampling an old preview into another grid" {
+    var grid = try core.Grid.init(t.allocator, 8, 4);
+    defer grid.deinit();
+    var other = try core.Grid.init(t.allocator, 8, 4);
+    defer other.deinit();
+    var q = Queue{ .allocator = t.allocator };
+    defer q.deinit();
+    const im = try image.Image.init(2, 1, &red_blue);
+    for ([_]bool{ true, false }) |graphics| {
+        q.begin(&grid, .{ .w = 80, .h = 84 });
+        q.draw(grid.canvas().view(.{ .x = 3, .w = 5, .h = 4 }), im, .{ .fit = .contain });
+        try t.expect(q.takeVisible(&other, 0, graphics) == null);
+        try t.expect(!q.entries[0].done);
+        const old = grid;
+        grid = try core.Grid.init(t.allocator, 2, 2);
+        defer {
+            grid.deinit();
+            grid = old;
+        }
+        try t.expect(q.takeVisible(&grid, 0, graphics) == null);
+        q.finish(&grid);
+        for (grid.cells) |cell| try t.expect(cell.eql(.{}));
     }
 }
