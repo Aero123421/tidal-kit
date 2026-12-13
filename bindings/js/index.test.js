@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { Tidal, Attr, box, column, row, text, progress, spacer } from "./index.js";
 
@@ -222,6 +223,65 @@ test("handler failure rejects and restores the previous raw state", async t => {
   assert.equal(host.stdin.listenerCount("data"), 0);
   assert.equal(host.listenerCount("SIGINT"), 0);
   assert.ok(host.stdout.output.at(-1).includes("\x1b[?2004l"));
+});
+
+test("failing to acquire raw input never enters screen mode or starts reading", async t => {
+  const host = terminal();
+  const ui = await screen(t);
+  host.stdin.setRawMode = () => host.stdin.emit("error", new Error("raw input unavailable"));
+  await assert.rejects(runSession(ui, await core(), { draw: assert.fail }, host), /raw input unavailable/);
+  assert.deepEqual(host.stdout.output, []);
+  assert.equal(host.stdin.readableFlowing, undefined);
+  assert.deepEqual(host.stdin.eventNames(), []);
+  assert.deepEqual(host.stdout.eventNames(), []);
+  assert.deepEqual(host.eventNames(), []);
+});
+
+test("piped standard streams never receive terminal setup or cleanup controls", () => {
+  const script = `
+    import assert from "node:assert/strict";
+    import { runApp } from "./index.js";
+    const initial = process.stdin.readableFlowing;
+    for (const terminal of ["stdio", "stderr"]) {
+      await assert.rejects(runApp({ terminal, draw: assert.fail }), /interactive terminal/);
+      assert.equal(process.stdin.readableFlowing, initial);
+    }
+  `;
+  const child = spawnSync(process.execPath, ["--input-type=module", "-e", script], {
+    cwd: new URL(".", import.meta.url), encoding: "utf8", timeout: 5000,
+  });
+  assert.equal(child.status, 0, child.stderr);
+  assert.equal(child.stdout, "");
+  assert.equal(child.stderr, "");
+});
+
+test("stderr owns frames, overlays, and cleanup while stdout remains untouched", async t => {
+  const host = terminal();
+  host.stderr = Object.assign(terminal().stdout, { fd: 2, columns: 25, isTTY: true });
+  host.env = { TERM: "xterm-kitty" };
+  const ui = await screen(t);
+  const wasm = await core();
+  const guarded = { ...wasm, _tidal_images_begin: () => assert.fail("auto must stay in cells") };
+  for (const overlay of [undefined, {
+    async present(write) { await write(Buffer.from("pane")); },
+    async close(write) { await write(Buffer.from("remove")); },
+  }]) {
+    const session = runSession(ui, guarded, {
+      images: "auto", overlay,
+      draw(grid) { grid.text(0, 0, "ready"); },
+    }, host, 1, host.stderr);
+    await tick();
+    assert.equal(ui.width, 25);
+    host.emit("SIGTERM");
+    await session;
+    assert.equal(host.stdin.isRaw, false);
+    assert.deepEqual(host.stdout.output, []);
+    assert.deepEqual(host.stderr.eventNames(), []);
+    assert.deepEqual(host.eventNames(), []);
+    assert.deepEqual(host.stdin.eventNames(), []);
+    assert.ok(host.stderr.output.at(-1).includes("\x1b[?1049l"));
+  }
+  assert.match(Buffer.concat(host.stderr.output.map(chunk => Buffer.from(chunk))).toString(), /ready.*paneremove/s);
 });
 
 test("session suspends idle animation and allows explicit Ctrl+C ownership", async t => {

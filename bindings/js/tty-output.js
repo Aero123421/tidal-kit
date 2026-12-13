@@ -4,15 +4,15 @@
 import { constants as C, fstatSync, closeSync, openSync, writeSync } from "node:fs";
 import { setImmediate as yieldToInput, setTimeout as sleep } from "node:timers/promises";
 
-export function ttyOutput(host, policy) {
-  const {stdout} = host;
+export function ttyOutput(host, policy, stdout) {
+  const source = stdout.fd;
   if (policy === "stream" || host !== process || host.platform !== "linux" ||
-      stdout.fd !== 1 || !stdout.isTTY || stdout.writableLength) return;
+      (source !== 1 && source !== 2) || !stdout.isTTY || stdout.writableLength) return;
   let fd;
   try {
-    const st = fstatSync(1,{bigint:true});
+    const st = fstatSync(source,{bigint:true});
     if (!st.isCharacterDevice()) return;
-    fd = openSync("/proc/self/fd/1", C.O_WRONLY | C.O_NONBLOCK | C.O_NOCTTY);
+    fd = openSync("/proc/self/fd/" + source, C.O_WRONLY | C.O_NONBLOCK | C.O_NOCTTY);
     const out = fstatSync(fd,{bigint:true});
     if (!out.isCharacterDevice() || st.dev!==out.dev || st.rdev!==out.rdev || st.ino!==out.ino)
       throw new Error("Not the same output");

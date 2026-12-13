@@ -238,7 +238,7 @@ export interface Overlay {
 }
 export interface AppOptions {
   /** Upgrade drawRGB and PixelSurface.drawTo in Node. Default "cells".
-   * "auto" selects direct local Kitty/Ghostty or falls back to cells.
+   * "auto" selects direct local Kitty/Ghostty on stdout. Stderr uses cells.
    * "kitty" requires a matching Wasm build and exclusive overlay ownership. */
   images?: "cells" | "auto" | "kitty";
   overlay?: Overlay;
@@ -257,7 +257,9 @@ export interface AppOptions {
   signal?: typeof globalThis extends { AbortSignal: { prototype: infer Signal } } ? Signal : never;
   /** Allow an isolated Ctrl+C after 500 ms of paste silence to stop a CLI. Default false. */
   interruptPaste?: boolean;
-  /** Auto tries nonblocking Linux TTY output. Use stream for a wrapped process.stdout. */
+  /** Use stdin with stdout (default) or stderr. Both selected streams must be TTYs. */
+  terminal?: "stdio" | "stderr";
+  /** Auto tries nonblocking Linux TTY output. Use stream for a wrapped terminal stream. */
   terminalOutput?: "auto" | "stream";
   /** Skip periodic animation frames while this returns false. */
   animating?(): boolean;

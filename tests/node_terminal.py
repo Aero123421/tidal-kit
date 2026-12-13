@@ -21,9 +21,21 @@ def probe(action):
     original = termios.tcgetattr(slave)
     env = dict(os.environ, TERM="xterm-256color", COLORTERM="truecolor")
     env.pop("NO_COLOR", None)
-    block = action in ("stalled", "signal")
-    proc = subprocess.Popen(["node", "examples/session.mjs", "--kitty" if block else "--cells"],
-                            cwd=ROOT, env=env, stdin=slave, stdout=slave, stderr=subprocess.PIPE)
+    block = action in ("stalled", "signal", "stderr")
+    command = ["node", "examples/session.mjs", "--kitty" if block else "--cells"]
+    stdout, stderr = slave, subprocess.PIPE
+    if action == "stderr":
+        command = ["node", "--input-type=module", "-e", """
+            import { runApp } from "./bindings/js/index.js";
+            import { randomBytes } from "node:crypto";
+            const pixels = randomBytes(1024 * 512 * 3);
+            await runApp({
+              terminal: "stderr", images: "kitty",
+              draw(ui) { ui.drawRGB(1024, 512, pixels, {fit: "stretch"}); },
+            });
+        """]
+        stdout, stderr = subprocess.PIPE, slave
+    proc = subprocess.Popen(command, cwd=ROOT, env=env, stdin=slave, stdout=stdout, stderr=stderr)
     try:
         data = bytearray()
         def until(token):
@@ -52,13 +64,15 @@ def probe(action):
             until(b"\x1b[?1049l")
             proc.wait(timeout=3)
             print("PASS interrupted paste and mode cleanup")
-        assert proc.returncode == 0, proc.stderr.read()[:350]
+        assert proc.returncode == 0, (proc.stderr or proc.stdout).read()[:350]
+        if action == "stderr":
+            assert proc.stdout.read() == b""
         assert termios.tcgetattr(slave) == original
     finally:
         if proc.poll() is None:
             proc.kill()
         proc.wait()
-        proc.stderr.close()
+        (proc.stderr or proc.stdout).close()
         os.close(slave)
         os.close(master)
 
@@ -160,11 +174,106 @@ def image_panes():
     print("PASS Node image panes, popover fallback, idle diff, resize, cursor and cleanup")
 
 
+def stderr_picker():
+    """Run the README picker with separate data, keyboard and UI channels."""
+    bindings = ROOT / "bindings/js"
+    def picker(readme):
+        source = (bindings / readme).read_text(encoding="utf-8")
+        return next(block.split("\n```", 1)[0] for block in source.split("```js\n")[1:]
+                    if block.startswith("import { readFileSync }"))
+    recipe = picker("README.md")
+    assert recipe == picker("README.ja.md")
+    script = """
+        import { runApp } from "tidal-kit";
+        import assert from "node:assert/strict";
+        const terminal = "stderr";
+        await assert.rejects(runApp({terminal:"invalid", draw:assert.fail}), /Unknown terminal/);
+        await assert.rejects(runApp({draw:assert.fail}), /interactive/);
+        await assert.rejects(runApp({terminal, draw(){ throw Error("paint failed") }}), /paint failed/);
+        assert.equal(process.stdin.isRaw, false);
+        await runApp({
+          terminal, images: "kitty",
+          draw(ui) {
+            ui.drawRGB(1, 1, Uint8Array.of(30, 90, 170), {y:1, width:4, height:2});
+            ui.text(0, 0, "Width " + ui.width);
+          },
+        });
+        assert.equal(process.stdin.isRaw, false);
+        console.log("done");
+    """
+    for mode in ("pipe", "file", "cancel", "signal"):
+        master, slave = pty.openpty()
+        def configure():
+            os.setsid()
+            fcntl.ioctl(2, termios.TIOCSCTTY, 0)
+        def resize(cols):
+            fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 8, cols, 0, 0))
+        resize(40)
+        attrs = termios.tcgetattr(slave)
+        flags = fcntl.fcntl(slave, fcntl.F_GETFL)
+        data = bytearray()
+        def wait(marker):
+            until = time.monotonic() + 5
+            while marker not in data:
+                if select.select([master], [], [], .1)[0]:
+                    data.extend(os.read(master, 65536))
+                elif time.monotonic() >= until or proc.poll() is not None:
+                    raise AssertionError((mode, marker, data[-500:]))
+        items = "Lagoon\n海風\nCoral\n".encode()
+        with tempfile.NamedTemporaryFile() as file:
+            file.write(items)
+            file.flush()
+            cmd = ["node", "--input-type=module", "-e", script if mode == "signal" else recipe]
+            if mode == "pipe":
+                cmd = ["sh", "-c", 'exec "$@" 3<&0 </dev/tty', "sh", *cmd, "pick.mjs", "--pipe"]
+            elif mode != "signal":
+                cmd.extend(["pick.mjs", file.name])
+            env = dict(os.environ, TERM="xterm-kitty")
+            env.pop("NO_COLOR", None)
+            proc = subprocess.Popen(cmd, stdin=subprocess.PIPE if mode == "pipe" else slave,
+                                    stderr=slave, stdout=subprocess.PIPE, cwd=bindings, env=env,
+                                    preexec_fn=configure)
+            try:
+                if mode == "pipe":
+                    proc.stdin.write(items)
+                    proc.stdin.close()
+                if mode == "signal":
+                    wait(b"Width 40")
+                    wait(b"\x1b_Ga=T")
+                    resize(35)
+                    wait(b"Width 35")
+                    proc.send_signal(signal.SIGTERM)
+                    wait(b"\x1b_Ga=d")
+                    expected = b"done\n"
+                else:
+                    wait(b"Coral")
+                    os.write(master, b"\x1b" if mode == "cancel" else b"\x1b[B\r")
+                    expected = b"" if mode == "cancel" else "海風\n".encode()
+                wait(b"\x1b[?1049l")
+                assert proc.wait(timeout=4) == 0, data[-500:]
+                while select.select([master], [], [], .02)[0]:
+                    data.extend(os.read(master, 65536))
+                assert proc.stdout.read() == expected
+                count = 2 if mode == "signal" else 1
+                assert data.count(b"\x1b[?1049h") == data.count(b"\x1b[?1049l") == count
+                assert termios.tcgetattr(slave) == attrs
+                assert fcntl.fcntl(slave, fcntl.F_GETFL) == flags
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+                proc.wait()
+                proc.stdout.close()
+                os.close(slave)
+                os.close(master)
+    print("PASS stderr chooser, redirected data, keyboard, resize, Kitty, signals and cleanup")
+
+
 if __name__ == "__main__":
     if sys.platform == "linux" and os.path.isdir("/proc/self/fd"):
-        for kind in ("stalled", "signal", "paste"):
+        for kind in ("stalled", "signal", "stderr", "paste"):
             probe(kind)
         typing_during_upload()
         image_panes()
+        stderr_picker()
     else:
         print("SKIP Linux procfs terminal tests")

@@ -382,14 +382,17 @@ export async function runApp(options) {
   let ui;
   try {
     const { runSession } = await import("./app.js");
-    const { default: host } = await import("node:process");
-    const { stdin, stdout } = host;
-    if (!stdin.isTTY || !stdout.isTTY || stdin.readableEncoding)
+    const host = globalThis.process;
+    const { terminal = "stdio" } = options;
+    if (terminal !== "stdio" && terminal !== "stderr") throw new RangeError("Unknown terminal");
+    const { stdin } = host;
+    const stdout = terminal === "stderr" ? host.stderr : host.stdout;
+    if (!stdin.isTTY || !stdin.readable || stdin.readableEncoding || !stdout.isTTY || !stdout.writable)
       throw new Error("Expected an interactive terminal with byte input");
     // A newly opened PTY can start at 0 × 0. runSession waits for a real
     // size before dispatching the first draw.
     ui = await Tidal.create(stdout.columns || 1, stdout.rows || 1, options.wasm);
-    await runSession(ui, inputCore(ui), options, host, inputContext(ui));
+    await runSession(ui, inputCore(ui), options, host, inputContext(ui), stdout);
   } finally {
     active = false;
     ui?.destroy();

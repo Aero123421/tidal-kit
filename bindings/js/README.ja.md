@@ -40,8 +40,10 @@ import { LineEditor } from "tidal-kit/line-editor";
 import { TestScreen } from "tidal-kit/testing";
 
 const line = new LineEditor();
+const useStderr = process.argv.includes("--stderr");
 let result: string | undefined;
 const app: AppOptions = {
+  terminal: useStderr ? "stderr" : "stdio",
   draw(ui) {
     ui.clear();
     line.draw(ui, { placeholder: "検索語を入力" });
@@ -71,7 +73,7 @@ if (process.argv.includes("--check")) {
   } finally {
     await screen.close();
   }
-} else if (process.stdin.isTTY && process.stdout.isTTY && !process.stdin.readableEncoding) {
+} else if (process.stdin.isTTY && (useStderr ? process.stderr : process.stdout).isTTY && !process.stdin.readableEncoding) {
   await runApp(app);
   if (result !== undefined) console.log(result);
 } else {
@@ -84,9 +86,51 @@ if (process.argv.includes("--check")) {
 npx --no-install tsc query.mts --strict --module NodeNext --target ES2022 --lib ES2022 --types node
 node query.mjs --check
 node query.mjs
+node query.mjs --stderr > result.txt
 ```
 
 `--check` は端末を開かず、同じ描画と入力処理を CI で確認します。対話時は Enter で確定、Esc でキャンセルします。既存の CLI では `readline` などが標準入力を読み始める前に呼び出し、結果の出力は `await runApp(app)` の後に行います。パイプやリダイレクトを使う場合は最後の分岐を既存の非対話処理に置き換えます。
+
+## 標準出力に選択結果だけを返す
+
+`terminal: "stderr"` を指定すると、キーボード入力には標準入力、描画と画面復元には標準エラー出力を使います。両方とも端末に接続してください。次の例を `pick.mjs` として保存します。小さな UTF-8 ファイルの空行以外を一覧にし、↑↓ で移動、Enter で確定、Esc で取り消します。
+
+```js
+import { readFileSync } from "node:fs";
+import { runApp, text, virtualList, Viewport } from "tidal-kit";
+
+const source = process.argv[2] === "--pipe" ? 3 : process.argv[2];
+if (!source) throw new Error("Pass a file path or --pipe");
+const lines = readFileSync(source, "utf8").split(/\r?\n/).filter(Boolean);
+const list = new Viewport();
+let result;
+if (lines.length) await runApp({
+  terminal: "stderr",
+  draw(ui) {
+    ui.draw(virtualList({ count: lines.length, viewport: list }, (i, active) =>
+      text((active ? "› " : "  ") + lines[i], { fg: active ? 0x51e3c2 : 0xbbc7da })));
+  },
+  onEvent(event, { stop }) {
+    if (event.type === "key" && event.code === "escape") return stop();
+    if (event.type === "key" && event.code === "enter") {
+      result = lines[list.selected];
+      return stop();
+    }
+    list.handle(event);
+  },
+});
+if (result !== undefined) console.log(result);
+```
+
+```sh
+printf 'Lagoon\nIce blue\nCoral\n' > colors.txt
+node pick.mjs colors.txt > choice.txt
+cat colors.txt | node pick.mjs --pipe 3<&0 </dev/tty | wc -c
+```
+
+最後のコマンドは制御端末のある POSIX シェルのフォアグラウンドで実行します。`3<&0` でパイプをファイル記述子 3 に保存してから、`</dev/tty` で標準入力をキーボードに切り替えます。リダイレクトの順序が重要です。Windows では標準入力と標準エラー出力が Node の TTY になっているコンソールでファイル名を渡してください。Node 版は制御端末を自動では開きません。
+
+画面表示中のログ出力は避け、標準エラー出力を標準出力に混ぜないでください。標準エラー出力では `images: "auto"` はセル描画になります。`images: "kitty"` は実際の出力先が対応する場合だけ指定してください。
 
 ## 画像にメモを付ける画面を組み込む
 

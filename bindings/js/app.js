@@ -86,7 +86,7 @@ export async function runSession(ui, wasm, {
   mode, quitOnCtrlC = true, animating, overlay, maxRedrawFps = 0,
   signal, interruptPaste = false, terminalOutput = "auto",
   images = "cells",
-}, host, ctx) {
+}, host, ctx, stdout = host.stdout) {
   if (signal !== undefined && !(signal instanceof AbortSignal)) throw new TypeError("Expected AbortSignal");
   if (!["auto", "stream"].includes(terminalOutput)) throw new RangeError("terminalOutput");
   if (typeof interruptPaste !== "boolean") throw new TypeError("interruptPaste");
@@ -102,7 +102,7 @@ export async function runSession(ui, wasm, {
     throw new TypeError("Expected an animating() function");
   if (overlay && (typeof overlay.present !== "function" || typeof overlay.close !== "function"))
     throw new TypeError("Expected an overlay with present and close");
-  const { stdin, stdout, env = {} } = host;
+  const { stdin, env = {} } = host;
   const autoColor = env.NO_COLOR ? "mono"
     : /^(truecolor|24bit)$/i.test(env.COLORTERM ?? "") ? "rgb"
     : /-256color$/i.test(env.TERM ?? "") ? "indexed" : "rgb";
@@ -112,7 +112,7 @@ export async function runSession(ui, wasm, {
   ui.setMode(color);
   let panes;
   if (color !== "mono" && !overlay &&
-      (images === "kitty" || (images === "auto" && stdout.isTTY && localGraphics(env)))) {
+      (images === "kitty" || (images === "auto" && stdout.fd !== 2 && stdout.isTTY && localGraphics(env)))) {
     if (ctx && wasm._tidal_images_begin && wasm._tidal_images_at && wasm._tidal_images_end) {
       const { imagePanes } = await import("./image-panes.js");
       if (signal?.aborted) return;
@@ -122,7 +122,7 @@ export async function runSession(ui, wasm, {
     }
   }
   let focused = true, restartClock = false;
-  const wasRaw = !!stdin.isRaw;
+  const wasRaw = stdin.rawMode ?? !!stdin.isRaw;
   const wasFlowing = stdin.readableFlowing === true;
   let timer, idle, next, done = false, entered = false, resolve, reject;
   const finish = new Promise((ok, fail) => { resolve = ok; reject = fail; });
@@ -249,12 +249,13 @@ export async function runSession(ui, wasm, {
   }
 
   try {
-    output = ttyOutput(host, terminalOutput);
+    output = ttyOutput(host, terminalOutput, stdout);
     signal?.addEventListener("abort",stop,{once:true});
     host.on("SIGINT", stop).on("SIGTERM", stop).on("SIGHUP", stop);
     stdout.on("error", fail).on("close", stop).on("resize", invalidate).on("drain", drain);
     stdin.on("error", fail).on("end", stop).on("close", stop);
     stdin.setRawMode(true);
+    if (done) return await finish; // setRawMode may emit an error synchronously.
     entered = true;
     if (output) {
       drawing = output.write(modes(mouse, focus, true));

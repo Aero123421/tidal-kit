@@ -38,7 +38,7 @@ await runApp({
 });
 ```
 
-`runApp` owns the terminal until its promise settles. Start it before `readline` or another input consumer. Use byte-mode stdin and a TTY for both stdin and stdout. Print results after `await runApp(...)` so they appear on the restored screen.
+`runApp` owns the terminal until its promise settles. Start it before `readline` or another input consumer. Use byte-mode stdin and an interactive TTY for both selected streams. The default is stdin and stdout. Print results after `await runApp(...)` so they appear on the restored screen.
 
 ## Build a TypeScript color picker
 
@@ -69,8 +69,10 @@ import { LineEditor } from "tidal-kit/line-editor";
 import { TestScreen } from "tidal-kit/testing";
 
 const line = new LineEditor();
+const useStderr = process.argv.includes("--stderr");
 let result: string | undefined;
 const app: AppOptions = {
+  terminal: useStderr ? "stderr" : "stdio",
   draw(ui) {
     ui.clear();
     line.draw(ui, { placeholder: "Enter a search term" });
@@ -100,7 +102,7 @@ if (process.argv.includes("--check")) {
   } finally {
     await screen.close();
   }
-} else if (process.stdin.isTTY && process.stdout.isTTY && !process.stdin.readableEncoding) {
+} else if (process.stdin.isTTY && (useStderr ? process.stderr : process.stdout).isTTY && !process.stdin.readableEncoding) {
   await runApp(app);
   if (result !== undefined) console.log(result);
 } else {
@@ -109,16 +111,60 @@ if (process.argv.includes("--check")) {
 }
 ```
 
-Install the development tools from your npm cache or registry. The last command opens the interactive editor.
+Install the development tools from your npm cache or registry. The last two commands open the interactive editor. The second saves only the submitted value.
 
 ```sh
 npm install --save-dev --ignore-scripts typescript@5.9.3 @types/node@22.20.8
 npx --no-install tsc query.mts --strict --module NodeNext --target ES2022 --lib ES2022 --types node
 node query.mjs --check
 node query.mjs
+node query.mjs --stderr > result.txt
 ```
 
 Replace the final error branch with your existing noninteractive behavior for pipes and redirection. [LineEditor](line-editor.d.ts) defaults to 8,192 UTF-8 bytes. It edits grapheme clusters, normalizes pasted line breaks to spaces and exposes rejected edits through `lastError`. [TestScreen](testing.d.ts) uses decoded events and a manual clock. Await each render before the next operation. It does not emulate terminal input parsing or an IME.
+
+## Keep stdout clean for pipelines
+
+Set `terminal: "stderr"` to read keys from stdin and send frames and terminal restoration to stderr. Both must be interactive TTYs. Save this example as `pick.mjs`. It reads a small UTF-8 list, skips empty lines and lets you choose with ↑↓ and Enter. Esc cancels without printing a result.
+
+```js
+import { readFileSync } from "node:fs";
+import { runApp, text, virtualList, Viewport } from "tidal-kit";
+
+const source = process.argv[2] === "--pipe" ? 3 : process.argv[2];
+if (!source) throw new Error("Pass a file path or --pipe");
+const lines = readFileSync(source, "utf8").split(/\r?\n/).filter(Boolean);
+const list = new Viewport();
+let result;
+if (lines.length) await runApp({
+  terminal: "stderr",
+  draw(ui) {
+    ui.draw(virtualList({ count: lines.length, viewport: list }, (i, active) =>
+      text((active ? "› " : "  ") + lines[i], { fg: active ? 0x51e3c2 : 0xbbc7da })));
+  },
+  onEvent(event, { stop }) {
+    if (event.type === "key" && event.code === "escape") return stop();
+    if (event.type === "key" && event.code === "enter") {
+      result = lines[list.selected];
+      return stop();
+    }
+    list.handle(event);
+  },
+});
+if (result !== undefined) console.log(result);
+```
+
+```sh
+printf 'Lagoon\nIce blue\nCoral\n' > colors.txt
+node pick.mjs colors.txt > choice.txt
+cat colors.txt | node pick.mjs --pipe 3<&0 </dev/tty | wc -c
+```
+
+Run the last command in a foreground POSIX shell with a controlling terminal. Order matters. `3<&0` saves the incoming pipe on descriptor 3, then `</dev/tty` makes stdin interactive. On Windows use the file argument in a console where Node reports stdin and stderr as TTYs. The Node binding never opens a controlling terminal on its own.
+
+Keep logs off the selected terminal while drawing and keep stderr separate from stdout. With stderr, `images: "auto"` stays in cells. Only set `images: "kitty"` after verifying support on the actual output terminal.
+
+On Linux, `runApp` tries a separate nonblocking descriptor for either TTY output. If a reader stalls, shutdown restores keyboard mode but the last screen reset might never reach the terminal. Use `terminalOutput: "stream"` for wrapped streams. Normal Node stream writes can block on some platforms.
 
 ## Start from a working application
 
