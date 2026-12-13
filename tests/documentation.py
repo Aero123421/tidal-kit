@@ -134,7 +134,7 @@ test "documentation controls receive real input" {
     (work / "textarea.zig").write_text(area, encoding="utf-8")
     (data,) = blocks("docs/DATA.md", "zig")
     (work / "data.zig").write_text(data, encoding="utf-8")
-    for name in ("JOBS", "TEST-SCREEN", "TEXT-WIDTH", "TEXT-SEARCH", "COMMANDS", "DIFF", "CHARTS", "WORKERS", "GRAPHICS", "INSPECT", "PANES"):
+    for name in ("JOBS", "TEST-SCREEN", "TEXT-WIDTH", "TEXT-SEARCH", "COMMANDS", "DIFF", "CHARTS", "WORKERS", "GRAPHICS", "INSPECT", "PANES", "SPLIT", "CHOOSE"):
         snippets = blocks(f"docs/{name}.md", "zig")
         if name == "DIFF":
             viewer, search = snippets

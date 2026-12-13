@@ -2,6 +2,8 @@
 
 Run `zig build projects` to try the [project review queue](../examples/projects.zig). Type to filter, move with ↑ and ↓, then press Enter to review a project. Tab to Cancel or press Esc to dismiss the dialog. Esc clears a filter before quitting. Uppercase Q quits immediately. Changes last for the session.
 
+Use a [scrolling column](SCROLL-FORMS.md) to keep keyboard access to fields below the bottom edge. To let people drag the boundary between views, use a [resizable split](SPLIT.md).
+
 The [Dusk palette](ACCESSIBILITY.md#choose-a-palette) pairs a deep blue background with lavender selection and amber accents. For a file browser use `ui.widgets.pathLabel(canvas, path, directory_style, name_style)` to preserve the filename and trailing folders when space runs out. For totals in two directions use a [clickable chart](CHARTS.md). Both accept clipped canvases.
 
 Run `zig build projects -- --snapshot 60 17` to reproduce the grid below. For a color preview run `zig build projects -- --svg 84 20 > projects.svg`. This captures a real grid from `ui.testing`. In your own app, `ui.snapshot.writeSvg(&grid, writer)` writes a static SVG with escaped text and 10 × 20 pixel cells. Use a buffered writer and flush it afterward. It preserves RGB values, focus and decorations. The viewer supplies fonts. Pixel overlays, the terminal's palette and IME state are outside this export. See [the rendered example](projects.svg) and [snapshot regression checks](../tests/projects.py).
