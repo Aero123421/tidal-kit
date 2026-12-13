@@ -1,6 +1,8 @@
 //! Manual turns for an App, using the native input parser and renderer.
-use super::{check_size, Action, App, Cell, Event, Key, Mode, Options, Parser, Result, Tidal};
-use std::time::Duration;
+use super::{
+    check_size, Action, App, Cell, Event, FrameInfo, Key, Mode, Options, Parser, Result, Tidal,
+};
+use std::{rc::Rc, time::Duration};
 
 /// A caller-owned app on a grid (RGB by default). No terminal, environment reads or sleeps.
 /// Input calls run event handlers synchronously. Only [Self::step] ticks or draws.
@@ -11,12 +13,25 @@ pub struct TestScreen<'a, A: App> {
     session: Session<'a, A>,
 }
 
+// Test draws have no terminal session to stage the frame or receive requests.
+pub(super) type ManualClock = Rc<std::cell::Cell<Option<ManualFrame>>>;
+
+#[derive(Clone, Copy)]
+pub(super) struct ManualFrame {
+    pub info: FrameInfo,
+    pub fps: u32,
+}
+
 // Split from the parser so decoded events can be delivered without buffering.
 struct Session<'a, A> {
     app: &'a mut A,
     ui: Tidal,
     interval: Duration,
     remaining: Duration,
+    now: Duration,
+    clock: ManualClock,
+    next_frame: Option<Duration>,
+    reduced_motion: bool,
     focused: bool,
     redraw: bool,
     finished: bool,
@@ -96,6 +111,10 @@ impl<'a, A: App> TestScreen<'a, A> {
                 ui: Tidal::new(width, viewport_height(height, inline_rows)?)?,
                 interval,
                 remaining: Duration::ZERO,
+                now: Duration::ZERO,
+                clock: ManualClock::default(),
+                next_frame: None,
+                reduced_motion: false,
                 focused: true,
                 redraw: true,
                 finished: false,
@@ -115,6 +134,15 @@ impl<'a, A: App> TestScreen<'a, A> {
         self.session.ui.set_mode(mode)?;
         self.session.redraw = true;
         Ok(())
+    }
+
+    /// Choose the motion preference independently of the environment.
+    /// Defaults to false. A change requests a draw on the next [Self::step].
+    pub fn set_reduced_motion(&mut self, reduced: bool) {
+        if self.session.reduced_motion != reduced {
+            self.session.reduced_motion = reduced;
+            self.session.redraw = true;
+        }
     }
 
     /// Inspect one cell, including its original style. See [Tidal::cell_at].
@@ -196,6 +224,8 @@ impl<'a, A: App> TestScreen<'a, A> {
     }
 
     /// Advance by elapsed time. Run at most one tick, then at most one draw.
+    /// The frame clock starts at zero and advances even while unfocused.
+    /// A due [Tidal::request_frame] causes a draw independently of ticks.
     /// None means idle or finished. Some(0) means a draw with an empty diff.
     /// Counts come from [Tidal::render] on the visible grid. Terminal-specific
     /// inline cursor positioning and cleanup are outside the harness.
@@ -211,6 +241,10 @@ impl<'a, A: App> TestScreen<'a, A> {
         if s.finished {
             return Ok(None);
         }
+        s.now = s.now.saturating_add(elapsed);
+        if s.next_frame.is_some_and(|when| s.now >= when) {
+            s.redraw = true;
+        }
         if s.focused && !s.interval.is_zero() {
             s.remaining = s.remaining.saturating_sub(elapsed);
             if s.remaining.is_zero() {
@@ -223,7 +257,29 @@ impl<'a, A: App> TestScreen<'a, A> {
             return Ok(None);
         }
         s.redraw = false;
-        let result = match s.app.draw(&mut s.ui) {
+        // A callback may swap out its Tidal. Detach any retained clock
+        // before staging another frame, reusing the allocation normally.
+        Rc::make_mut(&mut s.clock).set(Some(ManualFrame {
+            info: FrameInfo {
+                seconds: s.now.as_secs_f64(),
+                focused: s.focused,
+                reduced_motion: s.reduced_motion,
+            },
+            fps: 0,
+        }));
+        s.ui.manual_clock = Some(s.clock.clone());
+        let draw = s.app.draw(&mut s.ui);
+        let presented =
+            s.ui.manual_clock
+                .take()
+                .is_some_and(|clock| Rc::ptr_eq(&clock, &s.clock));
+        // Any draw supersedes the previous request. Late turns never catch up.
+        s.next_frame = s.clock.take().filter(|_| presented).and_then(|frame| {
+            let fps = std::num::NonZeroU32::new(frame.fps)?;
+            let nanos = 1_000_000_000_u64.div_ceil(u64::from(fps.get()));
+            s.now.checked_add(Duration::from_nanos(nanos))
+        });
+        let result = match draw {
             Ok(()) => s.ui.render(),
             Err(error) => Err(error),
         };

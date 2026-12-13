@@ -1,10 +1,18 @@
 //! Private declarations for the subset of include/tidal.h used by this crate.
 //! Use the matching library from this release (ABI 1 including snapshot).
 use super::{
-    Bar, Brush, DocumentHit, DocumentPosition, DocumentRange, DocumentRow, DocumentSpan,
-    FocusRegion, GridSpan, PaneMap, Plot, PopupOptions, Rect, Split, Theme, TracePlot,
+    Bar, Bezier, Brush, DocumentHit, DocumentPosition, DocumentRange, DocumentRow, DocumentSpan,
+    FocusRegion, GridSpan, PaneMap, Plot, PopupOptions, Rect, Split, Theme, TracePlot, Transition,
 };
 use std::ffi::c_void;
+
+#[repr(C)]
+#[derive(Default)]
+pub struct Frame {
+    pub seconds: f64,
+    pub focused: u32,
+    pub reduced_motion: u32,
+}
 
 #[repr(C)]
 pub struct Track {
@@ -502,7 +510,24 @@ extern "C" {
         out: *mut u32,
         waker: *mut c_void,
     ) -> u32;
-    pub fn tidal_app_images(app: *mut c_void, ctx: Context, protocol: u32) -> u32;
+    pub fn tidal_ease(curve: *const Bezier, progress: f64, out: *mut f64) -> u32;
+    pub fn tidal_transition_init(state: *mut Transition, value: f64) -> u32;
+    pub fn tidal_transition_retarget(
+        state: *mut Transition,
+        now: f64,
+        target: f64,
+        duration: f64,
+        curve: *const Bezier,
+    ) -> u32;
+    pub fn tidal_transition_sample(
+        state: *mut Transition,
+        now: f64,
+        reduced: u32,
+        out: *mut f64,
+    ) -> u32;
+    pub fn tidal_app_prepare_frame(app: *mut c_void, ctx: Context, protocol: u32) -> u32;
+    pub fn tidal_frame_info(ctx: *const c_void, out: *mut Frame) -> u32;
+    pub fn tidal_request_frame(ctx: Context, fps: u32) -> u32;
     pub fn tidal_app_present(app: *mut c_void, ctx: Context) -> u32;
     pub fn tidal_app_close(app: *mut c_void) -> u32;
     pub fn tidal_version() -> u32;

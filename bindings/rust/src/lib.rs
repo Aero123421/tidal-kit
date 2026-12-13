@@ -27,6 +27,7 @@ mod focus;
 mod grid;
 mod input;
 mod interaction;
+mod motion;
 mod palette;
 #[cfg(feature = "pixels")]
 mod paths;
@@ -66,6 +67,7 @@ pub use grid::{
 };
 pub use input::{Button, Event, Key, Modifiers, MouseKind, MousePixels, Parser};
 pub use interaction::{MapMode, PaneMap, Slider, SliderResult};
+pub use motion::{Bezier, FrameInfo, MotionSample, Transition};
 pub use palette::{Command, CommandPalette, CommandResult};
 #[cfg(feature = "pixels")]
 pub use paths::{FillRule, PathCommand, Transform, VectorPath};
@@ -119,6 +121,8 @@ pub enum Error {
     TerminalIo,
     Waker,
     InvalidInterval,
+    InvalidMotion,
+    InvalidFrameRequest,
     InvalidCommands,
     Diff,
     InvalidDocument,
@@ -187,6 +191,8 @@ impl fmt::Display for Error {
                 "invalid label count or index, NUL in a label, or label data exceeds the limit"
             }
             Self::InvalidInterval => "tick interval exceeds u32::MAX milliseconds",
+            Self::InvalidMotion => "invalid timing curve, value, progress, time or duration",
+            Self::InvalidFrameRequest => "request 1..=240 fps during an app draw",
         })
     }
 }
@@ -380,6 +386,7 @@ pub struct Tidal {
     height: u32,
     revision: usize,
     mode: Mode,
+    manual_clock: Option<testing::ManualClock>,
     _single_owner: PhantomData<Rc<()>>,
 }
 impl Drop for Tidal {
@@ -410,6 +417,7 @@ impl Tidal {
             height,
             revision: Self::next_revision(),
             mode: Mode::Rgb,
+            manual_clock: None,
             _single_owner: PhantomData,
         })
     }

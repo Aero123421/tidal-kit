@@ -159,6 +159,7 @@ pub trait App {
     }
 
     /// Paint the entire surface at its current size. The runtime presents it.
+    /// Use [Tidal::frame_info] and [Tidal::request_frame] for motion without ticks.
     fn draw(&mut self, ui: &mut Tidal) -> Result<()>;
     fn event(&mut self, event: Event) -> Action;
     /// Called before the first frame, then at most once per interval while focused.
@@ -362,15 +363,13 @@ fn drive(
             4 => app.wake(),
             3 => {
                 ui.resize(u32::from_le(words[0]), u32::from_le(words[1]))?;
-                if images != ImageProtocol::Cells {
-                    // SAFETY: both handles are live and exclusive. This DRAW
-                    // has a matching resized surface and no drawing yet.
-                    let ready = unsafe {
-                        ffi::tidal_app_images(ptr.as_ptr(), ui.ctx.as_ptr(), images as u32)
-                    };
-                    if ready != 1 {
-                        return Err(Error::InvalidTerminalOptions);
-                    }
+                // SAFETY: both handles are live and exclusive. This DRAW
+                // has a matching resized surface and no drawing yet.
+                let ready = unsafe {
+                    ffi::tidal_app_prepare_frame(ptr.as_ptr(), ui.ctx.as_ptr(), images as u32)
+                };
+                if ready != 1 {
+                    return Err(Error::InvalidTerminalOptions);
                 }
                 app.draw(&mut ui)?;
                 // SAFETY: the surface and session are live and exclusively owned.

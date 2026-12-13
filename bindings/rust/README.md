@@ -629,6 +629,48 @@ Use `let found = view.find("CAFÉ", false)?;` to highlight the next matching con
 
 For a modal [`CommandPalette`](src/palette.rs), start with `CommandPalette::new(&[Command::new("Toggle split"), Command::new("Close")])?`. Both widgets copy their input. Keep the requested split setting in your app so a narrow window can remember it. While the palette is open, route all input to it and draw it last. Only `CommandResult::Chosen(0)` should toggle the layout in this example. `Disabled(i)` identifies the original command for feedback. Show its reason, keep the palette open and never dispatch its action. See the [component tests](tests/components.rs) for aliases, disabled commands, paste handling and layout changes.
 
+## Animate only while a value changes
+
+Press Space to move the meter, then press it again mid-transition to reverse direction. Press q to quit. The meter requests another draw only while moving, so it needs no periodic tick.
+
+```rust
+use tidal_kit::{run_standalone, Action, App, Event, Key, Options, Result, Style, Tidal, Transition};
+
+struct Meter { level: Transition, target: f64 }
+
+impl App for Meter {
+    fn event(&mut self, event: Event) -> Action {
+        match event {
+            Event::Key { key: Key::Character(' '), .. } => {
+                self.target = 1.0 - self.target;
+                Action::Redraw
+            }
+            Event::Key { key: Key::Character('q'), .. } => Action::Quit,
+            _ => Action::Ignore,
+        }
+    }
+
+    fn draw(&mut self, ui: &mut Tidal) -> Result<()> {
+        let frame = ui.frame_info().unwrap();
+        self.level.retarget(frame.seconds, self.target, 0.4)?;
+        let sample = self.level.sample_frame(frame)?;
+        ui.clear(0x101826);
+        ui.progress(0, 0, ui.width(), sample.value as f32, Style::new(0x70f4ce, 0x253550));
+        if sample.active { ui.request_frame(60)?; }
+        Ok(())
+    }
+}
+
+fn main() -> Result<()> {
+    let mut app = Meter { level: Transition::new(0.)?, target: 1. };
+    run_standalone(&mut app, Options::default())
+}
+```
+
+Repeating the same target, duration and curve keeps the original timeline. Use `retarget_with_curve` for a preset such as `Bezier::LINEAR` or a custom `Bezier::new(x1, y1, x2, y2)?`. Times are monotonic seconds. During `App::draw`, requests accept 1–240 fps. The fastest request wins and an earlier redraw supersedes it. While unfocused or with reduced motion, requests return `Ok(false)`.
+
+Set `TIDAL_REDUCED_MOTION` or `REDUCE_MOTION` to `1`, `yes`, `true` or `on` to settle transitions immediately with `sample_frame`. For deterministic tests use `TestScreen::set_reduced_motion(true)` and advance time with `step`. A plain `Tidal::new` outside an app has no frame clock. Use `transition.sample(seconds)?` there.
+
 ## Wake an idle screen from a worker
 
 Run the [prime counter](examples/worker.rs) from `bindings/rust` with a matching native library.
