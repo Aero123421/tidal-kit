@@ -210,6 +210,8 @@ export declare class Tidal {
   resize(width: number, height: number): void;
   /** Borrow a clipped drawing area with local coordinates and no frame ownership. */
   region(bounds?: Bounds): Region;
+  /** Create once per table. Destroying this screen closes all of its data grids. */
+  dataGrid(options: DataGridOptions): DataGrid;
   clear(bg?: Color): void;
   fill(x: number, y: number, width: number, height: number, ch?: string, style?: Style): void;
   /** Draws one clipped line and returns its displayed width. */
@@ -253,6 +255,86 @@ export interface Region extends Pick<Tidal,
   "width" | "height" | "supportsDrawRGB" | "region" | "measure" | "find" | "clear" |
   "ansiLine" | "ansiWidth" | "cellAt" | "textCursor" | "setTextCursor" | "clearTextCursor" |
   "fill" | "text" | "panel" | "progress" | "line" | "drawRGB" | "measureImage" | "draw" | "inspect"> {}
+
+export interface DataGridOptions {
+  /** Logical rows, 0..4,294,967,295. The host owns the records. */
+  rows?: number;
+  /** 1..256 columns. Each width is 1..8192 terminal cells, excluding separators. */
+  widths: readonly number[] | Uint32Array;
+  /** Keep these leading columns visible when enough space is available. */
+  frozen?: number;
+}
+export interface DataGridDrawOptions extends Bounds {
+  /** One label per configured column. Omit for blank headers. */
+  headers?: readonly string[];
+  /** Called synchronously in row-major order for visible cells only. */
+  cell(row: number, column: number): string;
+  /** One alignment per configured column. Default left. */
+  alignments?: readonly ("left" | "center" | "right")[];
+  /** Grid colors. The renderer chooses attributes for selection and focus. */
+  theme?: Theme;
+  /** Defaults to true. */
+  focused?: boolean;
+}
+export type DataGridOrder = "none" | "ascending" | "descending";
+/** Snapshot. Selection ends are exclusive. An empty grid has no selection. */
+export interface DataGridState {
+  rows: number; columns: number; frozen: number;
+  row: number; column: number;
+  rowStart: number; rowEnd: number;
+  columnStart: number; columnEnd: number;
+  sortColumn: number | null; order: DataGridOrder;
+  dragging: boolean;
+}
+export interface DataGridSpan {
+  column: number;
+  x: number;
+  width: number;
+  /** Absolute separator column, null at a clipped edge. */
+  separator: number | null;
+}
+/** Absolute screen coordinates, including when drawing inside a region.
+ * The real data rows in view are [first, end). */
+export interface DataGridFrame {
+  first: number;
+  end: number;
+  /** Actual number frozen after fitting the active column. */
+  frozen: number;
+  spans: DataGridSpan[];
+  header: Required<Bounds>;
+  body: Required<Bounds>;
+  track: Required<Bounds>;
+  thumb: Required<Bounds>;
+}
+export type DataGridEffect =
+  | { type: "ignored" }
+  | { type: "handled" }
+  | { type: "changed" }
+  | { type: "activate"; row: number; column: number }
+  | { type: "sort"; column: number; order: "ascending" | "descending" }
+  | { type: "resized"; column: number; width: number };
+export declare class DataGrid {
+  private constructor();
+  readonly state: DataGridState;
+  /** Call after replacing or reordering records, even when the count stays the same. */
+  setRows(rows: number): void;
+  freeze(columns: number): void;
+  /** Zero-based. Pass true to extend the current selection. */
+  select(row: number, column: number, extend?: boolean): void;
+  /** Publish the sort marker after sorting the records in the host. */
+  setSort(column: number, order: DataGridOrder): void;
+  setWidth(column: number, width: number): void;
+  width(column: number): number;
+  /** Pointer events use absolute screen coordinates. Only ignored is unhandled. */
+  handle(event: InputEvent): DataGridEffect;
+  /** Paint and publish pointer targets. Bounds are local to area. */
+  draw(area: Tidal | Region, options: DataGridDrawOptions): DataGridFrame;
+  /** Paint custom content synchronously. Throw to abandon the frame. */
+  withLayout(area: Tidal | Region, paint: (frame: DataGridFrame) => void,
+    bounds?: Bounds): DataGridFrame;
+  /** Idempotent. The owning screen also releases all remaining grids on destroy. */
+  destroy(): void;
+}
 
 /** Pack up to 1,048,576 labels and 64 MiB of UTF-8 once. Queries use Unicode
  * simple case folding and take up to 512 UTF-8 bytes. No terminal required. */

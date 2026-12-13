@@ -1,5 +1,7 @@
 import { codes, buttons, kinds } from "./input.js";
 import { submitBatch } from "./batch.js";
+import { DataGrid, createDataGrid } from "./data-grid.js";
+export { DataGrid };
 // The same ABIv1 drawing core is used by the Zig and native clients.
 const MAX = 1 << 20;
 const FG = 0xf2f1fc;
@@ -73,6 +75,8 @@ export class Tidal {
   #scratch = 0;
   #capacity = 0;
   #editorCursor;
+  #grids = new Set();
+  #revision = 0;
 
   static async create(width, height, wasm) {
     checkSize(width, height);
@@ -98,6 +102,7 @@ export class Tidal {
 
   destroy() {
     if (!this.#ptr) return;
+    for (const release of this.#grids) release();
     if (this.#scratch) this.#wasm.tidal_free(this.#scratch, this.#capacity);
     this.#wasm.tidal_destroy(this.#ptr);
     this.#ptr = 0;
@@ -254,6 +259,22 @@ export class Tidal {
     this.#editorCursor = undefined;
     this.#width = width;
     this.#height = height;
+    this.#revision++;
+  }
+
+  dataGrid(options) {
+    this.#open();
+    return createDataGrid({
+      wasm: this.#wasm, ctx: this.#ptr, owned: this.#grids, eventWords,
+      revision: () => this.#revision,
+      scratch: n => { this.#open(); return this.#words(n); },
+      theme: value => palette(defaultTheme, value),
+      bounds: (area, options) => {
+        if (area !== this && (!(area instanceof Region) || regionScreen(area) !== this))
+          throw new TypeError("DataGrid requires its original screen or a region of it");
+        return cellRect(area, options);
+      },
+    }, options);
   }
 
   region(bounds) {

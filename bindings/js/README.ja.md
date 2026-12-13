@@ -181,6 +181,64 @@ cat colors.txt | node pick.mjs --pipe 3<&0 </dev/tty | wc -c
 - `ui.find("海Kſ", "ks")` は `{ start: 3, end: 8 }` を返します。`index.find(row, query)` なら登録済みのラベルを検索できます。一致しない場合は `null` です。位置は UTF-8 のバイト単位で、末尾は範囲に含みません。強調表示にはバイト配列を切り出します。JavaScript の文字列添字は UTF-16 単位です。
 - Unicode 15 の単純な大文字・小文字変換で比較し、正規化や複数文字への展開は行いません。`σ` と `ς` は一致し、`ß` と `ss` は一致しません。文字列または UTF-8 の `Uint8Array` を渡します。ラベル内の不正なバイトは一致しません。検索語は 512 バイト以内の正しい UTF-8、ラベルは最大 1,048,576 行、合計 64 MiB までです。追加時にメモリの拡張とオフセット表の移動が発生する場合があります。登録済みのラベルはそのまま保持します。検索は同期処理なので、行の移動中は結果を再利用します。
 
+## 表を表示して並べ替える
+
+次の例を `orders.mjs` に保存して `node orders.mjs` で起動します。最初は **West** が選択されています。**→** で Orders 列に移り、**s** で注文数順に並べ替え、**↓** と **Enter** で East の行を出力します。見出しのクリックでも並べ替えを要求できます。見出しの境界をドラッグするか **Alt+←/→** で列幅を変更し、**Shift+矢印** またはドラッグで範囲を選択します。**Esc** でドラッグの取り消し、範囲選択の解除、終了ができます。
+
+```js
+import { runApp, themes } from "tidal-kit";
+
+const records = [
+  ["North", "1024", "Ready"],
+  ["West", "8", "Queued"],
+  ["East", "55", "Ready"],
+];
+let table, picked;
+
+await runApp({
+  mouse: true, focus: true,
+  draw(ui) {
+    if (!table) {
+      table = ui.dataGrid({ rows: records.length, widths: [12, 8, 10], frozen: 1 });
+      table.select(1, 0);
+    }
+    table.draw(ui, {
+      headers: ["Region", "Orders", "Status"],
+      alignments: ["left", "right", "left"],
+      theme: themes.dusk,
+      cell: (row, column) => records[row][column],
+    });
+  },
+  onEvent(event, { stop }) {
+    if (!table) return;
+    const action = table.handle(event);
+    if (action.type === "sort") {
+      const selected = records[table.state.row];
+      const { column, order } = action;
+      const sign = order === "ascending" ? 1 : -1;
+      records.sort((a, b) => sign * a[column].localeCompare(b[column], "en", { numeric: true }));
+      table.setRows(records.length);
+      table.setSort(column, order);
+      table.select(records.indexOf(selected), column);
+    } else if (action.type === "activate") {
+      picked = records[action.row];
+      stop();
+    } else if (action.type === "ignored" && event.type === "key" && event.code === "escape") {
+      stop();
+    }
+  },
+});
+if (picked) console.log(picked.join("\t"));
+```
+
+`ui.dataGrid` でこの画面専用のコントローラーを作り、各フレームで再利用します。終了時に画面が自動で解放します。途中で表を削除する場合は `table.destroy()` で解放できます。TypeScript では `import type { DataGrid } from "tidal-kit"` を使い、`let table: DataGrid | undefined` と宣言します。
+
+- データと並べ替えはアプリ側で管理します。行数が同じでも、入れ替えや並べ替えの後は `setRows` を呼びます。並べ替えの適用後に `setSort` で見出しに矢印を表示し、`setSort(0, "none")` で消します。選択は位置で管理するので、例では並べ替え後に同じレコードを選び直しています。
+- `table.state` で現在の `row` と `column` を取得できます。選択範囲は `[rowStart, rowEnd)` × `[columnStart, columnEnd)` です。座標と添字は 0 から始まります。データが 0 行でも見出しを操作できます。
+- `draw` は表示中のセルだけに文字列を要求し、見出しを含めて UTF-8 で最大 16 MiB を一括送信します。列数は 1～256、列幅は区切りを除く 1～8192 セル、行数は最大 4,294,967,295 です。狭い画面では現在のセルが見えるように列の固定を一時的に解除します。
+- `table.draw(ui.region(bounds), options)` で領域内に描画します。戻り値のフレームは画面の**絶対座標**を使います。`spans` は表示中の列、`first` 以上 `end` 未満が表示中の行です。独自の描画には `table.withLayout(pane, frame => { … })` を使い、同期的に描き終えます。例外が発生した場合、そのフレームのポインター操作は無効になります。独自の描画で書き込んだ内容は残ります。
+- 操作中の表にはドラッグ中のボタン解放やフォーカス喪失も渡してください。`handle` はオブジェクトを返します。`action.type` が `"ignored"` のときだけショートカットを処理します。キーボードだけで移動と確定を続けて行えます。更新前の行をクリックした場合は再描画まで Enter を無視します。
+
 ## 画像にメモを付ける画面を組み込む
 
 展開した npm パッケージのディレクトリから起動します。既にインストールしている場合は `node cli.js` を `npx --no-install tidal` に置き換えます。

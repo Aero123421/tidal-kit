@@ -32,6 +32,7 @@ node query.mjs --check
 # The cell and pixel APIs also work in hosts with just the ES2022 library.
 cat > rgb.mts <<'TS'
 import { FilterIndex, Split, Tidal, type MatchRange, type ImageMetrics, type RGBPlacement, type SplitOptions } from "tidal-kit";
+import type { DataGrid, DataGridEffect, DataGridFrame, DataGridState } from "tidal-kit";
 import { PixelSurface } from "tidal-kit/pixels";
 const ui = await Tidal.create(1, 1);
 const target: ImageMetrics | null = ui.region().measureImage();
@@ -59,6 +60,20 @@ if (range?.start !== 3 || index.find(0, "ks")?.end !== 8 || index.filter("ς")[0
     index.filterInto("ks", hits) !== 2 || hits[1] !== row) throw Error("Unicode search failed");
 index.clear();
 index.destroy();
+const table: DataGrid = ui.dataGrid({ rows: 1000000, widths: [6, 9], frozen: 1 });
+table.select(10, 1);
+const state: DataGridState = table.state;
+const sort: DataGridEffect = table.handle({ type: "key", code: "char", text: "s",
+  shift: false, ctrl: false, alt: false });
+if (sort.type !== "sort" || sort.column !== 1 || state.rowEnd !== 11) throw Error("Grid input failed");
+table.setRows(state.rows);
+table.setSort(sort.column, sort.order);
+const frame: DataGridFrame = table.draw(ui.region({ x: 2 }), {
+  headers: ["ID", "Cost"], cell: (row, column) => String(row + column), alignments: ["left", "right"],
+});
+if (frame.body.x !== 2 || frame.end !== 11) throw Error("Grid layout failed");
+table.withLayout(ui, ({ body }) => ui.region(body).clear());
+table.destroy();
 ui.destroy();
 TS
 node_modules/.bin/tsc rgb.mts --strict --module NodeNext --target ES2022 --lib ES2022 --typeRoots ./empty-types \

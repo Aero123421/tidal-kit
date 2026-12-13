@@ -192,6 +192,30 @@ def image_panes():
     print("PASS Node image panes, popover fallback, idle diff, resize, cursor and cleanup")
 
 
+def data_grid():
+    """Run the guide's grid, sort by the second column and select the next record."""
+    from session_view import session
+
+    def recipe(name):
+        guide = (ROOT / "bindings/js" / name).read_text(encoding="utf-8")
+        return next(block.split("\n```", 1)[0] for block in guide.split("```js\n")[1:]
+                    if block.startswith("import { runApp, themes }"))
+
+    script = recipe("README.md")
+    assert script == recipe("README.ja.md")
+    script = script.replace('from "tidal-kit"', 'from "./bindings/js/index.js"')
+    script += '\nif (picked?.[0] !== "East") throw Error("Incorrect grid selection");'
+
+    def run(size, wait, send, append, output):
+        wait(b"West")
+        send(b"\x1b[Cs")
+        wait("↑".encode())
+        send(b"\x1b[B\r")
+
+    session(None, ["node", "--input-type=module", "-e", script], run)
+    print("PASS Node data grid guide, sort and activation")
+
+
 def stderr_picker():
     """Run the README picker with separate data, keyboard and UI channels."""
     bindings = ROOT / "bindings/js"
@@ -311,6 +335,7 @@ if __name__ == "__main__":
             probe(kind)
         typing_during_upload()
         image_panes()
+        data_grid()
         stderr_picker()
     else:
         print("SKIP Linux procfs terminal tests")

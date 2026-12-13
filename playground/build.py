@@ -18,12 +18,13 @@ def read(path):
 def build():
     page = read(here / 'template.html')
     version = json.loads(read(js / 'package.json'))['version']
-    core, count = re.subn(r"^import .*(?:batch|input)\.js.*$", '', read(js / 'index.js'), flags=re.M)
-    if count != 2:
-        raise ValueError('Expected batch.js and input.js imports in index.js')
+    core, count = re.subn(r"^import .*(?:batch|input|data-grid)\.js.*$", '', read(js / 'index.js'), flags=re.M)
+    if count != 3:
+        raise ValueError('Expected batch.js, input.js and data-grid.js imports in index.js')
     wasm = b64encode((js / 'tidal.wasm').read_bytes()).decode('ascii')
     demo = read(here / 'show.js').replace('WASM_BYTES', wasm)
-    module = '\n'.join((read(js / 'batch.js'), read(js / 'input.js'), core, read(here / "language.js"), demo))
+    grid = re.sub(r'^export ', '', read(js / 'data-grid.js'), flags=re.M)
+    module = '\n'.join((read(js / 'batch.js'), read(js / 'input.js'), grid, core, read(here / "language.js"), demo))
     if '</script' in module.lower():
         raise ValueError('Unexpected script end tag in bundled sources')
 

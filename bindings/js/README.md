@@ -215,6 +215,64 @@ On Linux, `runApp` tries a separate nonblocking descriptor for either TTY output
 - `ui.find("海Kſ", "ks")` returns `{ start: 3, end: 8 }`. `index.find(row, query)` searches an already packed label. A miss returns `null`. Offsets are UTF-8 bytes, end exclusive. Use a byte slice for highlighting. JavaScript string indices count UTF-16 units.
 - Search uses Unicode 15 simple case folding, without normalization or expansions. `σ` matches `ς`, but `ß` does not match `ss`. Pass strings or UTF-8 `Uint8Array` values. Invalid label bytes never match. Queries must be valid UTF-8 up to 512 bytes. Each index holds at most 1,048,576 rows and 64 MiB of labels. Appending can grow memory and move the offsets table. Packed labels stay in place. Scans are synchronous, so reuse results while navigating.
 
+## Browse and sort a table
+
+Save this as `orders.mjs` and run `node orders.mjs`. The grid starts on **West**. Press **→** to reach Orders, **s** to sort by order count, then **↓** and **Enter** to print the East record. Clicking a header also requests a sort. Drag a header separator to resize, or use **Alt+←/→**. **Shift+arrows** or dragging selects a rectangle. **Esc** cancels a drag, collapses a selection or quits.
+
+```js
+import { runApp, themes } from "tidal-kit";
+
+const records = [
+  ["North", "1024", "Ready"],
+  ["West", "8", "Queued"],
+  ["East", "55", "Ready"],
+];
+let table, picked;
+
+await runApp({
+  mouse: true, focus: true,
+  draw(ui) {
+    if (!table) {
+      table = ui.dataGrid({ rows: records.length, widths: [12, 8, 10], frozen: 1 });
+      table.select(1, 0);
+    }
+    table.draw(ui, {
+      headers: ["Region", "Orders", "Status"],
+      alignments: ["left", "right", "left"],
+      theme: themes.dusk,
+      cell: (row, column) => records[row][column],
+    });
+  },
+  onEvent(event, { stop }) {
+    if (!table) return;
+    const action = table.handle(event);
+    if (action.type === "sort") {
+      const selected = records[table.state.row];
+      const { column, order } = action;
+      const sign = order === "ascending" ? 1 : -1;
+      records.sort((a, b) => sign * a[column].localeCompare(b[column], "en", { numeric: true }));
+      table.setRows(records.length);
+      table.setSort(column, order);
+      table.select(records.indexOf(selected), column);
+    } else if (action.type === "activate") {
+      picked = records[action.row];
+      stop();
+    } else if (action.type === "ignored" && event.type === "key" && event.code === "escape") {
+      stop();
+    }
+  },
+});
+if (picked) console.log(picked.join("\t"));
+```
+
+`ui.dataGrid` creates a controller on this screen. Keep it across frames. The screen destroys it when the session ends. Call `table.destroy()` sooner if you remove the table. In TypeScript, use `import type { DataGrid } from "tidal-kit"` and declare `let table: DataGrid | undefined`.
+
+- Keep records and sorting in the app. Call `setRows` after replacement or reordering, even for the same count, and `setSort` after applying the order. To remove a marker use `setSort(0, "none")`. Selection is by position. The example follows the same record through a sort.
+- `table.state` gives the active `row` and `column`. Its selection covers `[rowStart, rowEnd)` × `[columnStart, columnEnd)`. Coordinates and indices start at zero. A grid with zero records still supports sorting by header.
+- `draw` requests plain strings only for visible cells and sends a single batch of up to 16 MiB of UTF-8, including headers. Use 1–256 widths of 1–8192 cells each, excluding separators. The host can supply up to 4,294,967,295 rows. A narrow screen can temporarily unpin columns to keep the active cell visible.
+- `table.draw(ui.region(bounds), options)` clips to a pane. The returned frame uses **absolute** coordinates. Its `spans` give the visible columns, and rows run from `first` up to but excluding `end`. For custom painting use `table.withLayout(pane, frame => { … })`. Finish synchronously. Throwing abandons the pointer targets. Custom drawing already performed remains on the screen.
+- Route events to the active grid, including pointer release and blur during a drag. `handle` returns an object. Test `action.type` for `"ignored"` before handling shortcuts. For a keyboard-only burst, movement and Enter work immediately. A press on outdated rows blocks Enter until repaint.
+
 ## Start from a working application
 
 ```sh
