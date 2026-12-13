@@ -756,6 +756,7 @@ comptime {
         @export(&requestFrame, .{ .name = "tidal_request_frame" });
         @export(&presentApp, .{ .name = "tidal_app_present" });
         @export(&requestStop, .{ .name = "tidal_app_request_stop" });
+        @export(&watchSignals, .{ .name = "tidal_app_watch_signals" });
         @export(&closeApp, .{ .name = "tidal_app_close" });
     }
 }
@@ -974,6 +975,10 @@ fn presentApp(handle: ?*Session, surface: ?*Context) callconv(.c) u32 {
 
 fn requestStop(handle: ?*Session) callconv(.c) void {
     terminal.requestStop(&(handle orelse return).tty);
+}
+
+fn watchSignals(handle: ?*Session, fd: i32, stop_mask: u32) callconv(.c) u32 {
+    return @intFromBool(terminal.watchSignals(&(handle orelse return 0).tty, fd, stop_mask));
 }
 
 fn closeApp(handle: ?*Session) callconv(.c) u32 {

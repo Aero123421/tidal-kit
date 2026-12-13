@@ -202,7 +202,7 @@ with TestScreen(20, 1, draw, lambda event: None) as screen:
 On Linux or macOS, opt in on the main thread when your command owns the process. The counter, snippets editor, image preview and color picker use this pattern. They exit with status 143 on SIGTERM or 129 on SIGHUP. Check the reason **after** leaving the block, before printing a result or treating the exit as confirmation.
 
 ```python
-with App(mouse=True, handle_signals=True) as app:
+with App(mouse=True, handle_signals="cli") as app:
     app.run(draw, on_event)
 
 if app.termination_signal is not None:
@@ -211,8 +211,10 @@ if app.termination_signal is not None:
 
 - `SIGTERM` and `SIGHUP` request a normal return from `run()`. The first handled signal number remains in `app.termination_signal`, otherwise it is `None`. `SIGWINCH` requests a full repaint even if the terminal returns to its previous size during a callback. Ctrl+C and the process's `SIGINT` handler are unchanged.
 - Use the matching native library for interruption-safe startup. It stores the terminal and wake handles before returning to Python. If `KeyboardInterrupt` arrives at that boundary, `App` can still restore the terminal. Older libraries missing `tidal_app_open_into` have a brief interruption window during entry.
-- The context temporarily replaces Python handlers and default or ignored dispositions for these three signals. It restores them on exit, including startup and callback failures. It does not chain handlers or change the signal wakeup fd. Python's `signal.signal()` can reset system call restart settings. An unknown native handler prevents entry.
-- Keep the default in embedded applications and asyncio. Opting in from a worker thread or a running asyncio loop raises `RuntimeError`. This option does not manage job control. Like `stop()`, shutdown waits for callbacks and blocked output. A forced stop, `SIGKILL` or a disconnected terminal can prevent cleanup.
+- `"cli"` also reserves Python's signal wakeup fd while the session is open. With a matching library, a private nonblocking pipe lets a blocked terminal write see the signal while Python is outside the interpreter. No helper thread runs. Another owner of the wakeup fd prevents entry. On Windows `"cli"` leaves signals alone.
+- The existing `handle_signals=True` on POSIX installs the same handlers without touching the wakeup fd. It processes signals on return to Python, so an ongoing native write may delay exit.
+- Both options temporarily replace Python handlers and default or ignored dispositions for these three signals. They restore them on exit, including startup and callback failures. Previous handlers are not chained. Python's `signal.signal()` can reset system call restart settings. An unknown native handler prevents entry.
+- Keep the default in embedded applications and asyncio. Opting in on POSIX from a worker thread or a running asyncio loop raises `RuntimeError`. Neither mode manages job control. Allow running callbacks to finish. A forced stop, `SIGKILL` or a disconnected terminal can prevent cleanup.
 
 ### Wake the UI from a worker
 

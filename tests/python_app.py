@@ -3,11 +3,14 @@ import argparse
 import os
 from pathlib import Path
 import re
+import select
 import shutil
 import signal
+import socket
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 from integration import ROOT, TIMEOUT, TerminalTest, paste
@@ -760,6 +763,74 @@ assert list(map(signal.getsignal, signals)) == before
         self.expect("Away")
         self.proc.send_signal(signal.SIGTERM)
         self.finish(b"")
+
+    def test_cli_signals_interrupt_backpressure_before_the_stall_timeout(self):
+        self.resize(512, 256)
+        self.color = False
+        program = """
+import os, signal, sys
+from tidal import App
+control = int(sys.argv[1])
+def draw(ui):
+    ui.fill(0, 0, ui.width, ui.height, "x")
+    ui.text(0, 0, "BEGIN")
+    ui.text(0, ui.height - 1, "END")
+with App(mouse=True, handle_signals="cli") as app:
+    app.run(draw, lambda e: None)
+    assert app.termination_signal == signal.SIGTERM
+    os.write(control, b"s")
+    assert os.read(control, 1) == b"c"
+assert signal.set_wakeup_fd(-1) == -1
+"""
+        control, peer = socket.socketpair()
+        self.addCleanup(control.close)
+        with peer:
+            self.proc = subprocess.Popen(
+                [sys.executable, "-c", program, str(peer.fileno())], pass_fds=(peer.fileno(),),
+                cwd=self.cwd, env=env, stdin=self.slave, stdout=self.slave, stderr=self.slave)
+        self.addCleanup(self.reap)
+        self.expect("BEGIN")
+        deadline = time.monotonic() + TIMEOUT
+        while select.select([], [self.slave], [], 0)[1]:
+            self.assertLess(time.monotonic(), deadline)
+            time.sleep(.005)
+        # A non-terminating signal must not cancel the presentation.
+        self.proc.send_signal(signal.SIGWINCH)
+        self.assertFalse(select.select([control], [], [], .1)[0])
+        self.proc.send_signal(signal.SIGTERM)
+        control.settimeout(1.6)
+        self.assertEqual(control.recv(1), b"s")
+        while select.select([self.master], [], [], 0)[0]:
+            self.output.extend(os.read(self.master, 65536))
+        control.sendall(b"c")
+        self.finish(b"")
+        self.assertNotIn(b"END", self.output)
+
+    def test_cli_preserves_existing_signal_wakeup_and_recovers_failed_entry(self):
+        self.start_python("-c", """
+import os, signal
+from tidal import App, Action
+reader, writer = os.pipe()
+os.set_blocking(writer, False)
+assert signal.set_wakeup_fd(writer) == -1
+before = signal.getsignal(signal.SIGTERM)
+try:
+    with App(handle_signals="cli"):
+        raise AssertionError("took over another host")
+except RuntimeError as exc:
+    assert "wakeup fd" in str(exc)
+assert signal.getsignal(signal.SIGTERM) == before
+assert signal.set_wakeup_fd(-1) == writer
+os.close(writer)
+os.close(reader)
+def draw(ui):
+    ui.text(0, 0, "Recovered")
+with App(mouse=True, handle_signals="cli") as app:
+    app.run(draw, lambda e: Action.QUIT)
+assert signal.set_wakeup_fd(-1) == -1
+""")
+        self.expect("Recovered")
+        self.finish()
 
     def test_opt_in_repeated_exit_while_locked(self):
         self.start_python("-c", """

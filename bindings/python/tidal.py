@@ -1888,6 +1888,8 @@ def _app_api(lib):
         bind("app_present", u, p, p)
         if hasattr(lib, "tidal_app_request_stop"):
             bind("app_request_stop", None, p)
+        if hasattr(lib, "tidal_app_watch_signals"):
+            bind("app_watch_signals", u, p, C.c_int32, u)
         bind("app_close", u, p)
         bind("waker_create", p)
         bind("waker_notify", u, p)
@@ -1914,13 +1916,15 @@ class App:
     mouse_pixels="auto" requests subcell input on supported local terminals.
     Set quit_on_ctrl_c=False to receive Ctrl+C in on_event. Provide another exit key.
     On the POSIX main thread, handle_signals=True temporarily takes over
-    SIGTERM, SIGHUP and SIGWINCH. Leave it off in embedded hosts and asyncio.
+    SIGTERM, SIGHUP and SIGWINCH. For a standalone command, "cli" also
+    uses the POSIX signal wakeup fd to interrupt blocked output and leaves
+    Windows signal policy unchanged. Leave it off in embedded hosts and asyncio.
     """
 
     def __init__(self, *, mouse: bool = False, hover: bool = False, mouse_pixels: _MousePixels = "off",
                  mode: Optional[_Mode] = None, tick_ms: int = 0, max_paste_bytes: int = 65536,
                  quit_on_ctrl_c: bool = True, controlling_tty: bool = False, inline_rows: int = 0,
-                 images: _Images = "cells", handle_signals: bool = False,
+                 images: _Images = "cells", handle_signals: Union[bool, Literal["cli"]] = False,
                  library: _Library = None) -> None:
         if type(mouse) is not bool or type(hover) is not bool or type(controlling_tty) is not bool:
             raise TypeError("Expected mouse, hover and controlling_tty to be bools")
@@ -1944,7 +1948,9 @@ class App:
         self._mouse_pixels = _MOUSE_PIXELS[mouse_pixels]
         self._tty = int(controlling_tty)
         self._quit_on_ctrl_c = _flag(quit_on_ctrl_c)
-        self._signals = ExitStack() if _flag(handle_signals) else None
+        self._cli = type(handle_signals) is str and handle_signals == "cli"
+        signals = os.name == "posix" if self._cli else _flag(handle_signals)
+        self._signals = ExitStack() if signals else None
         self._termination_signal: Optional[int] = None
         self._resize_pending = False
         self._tick_ms = _uint(tick_ms, 0xFFFFFFFF)
@@ -1978,7 +1984,7 @@ class App:
 
     def _install_signals(self):
         assert self._signals is not None
-        if os.name != "posix":
+        if sys.platform == "win32" or os.name != "posix":
             raise NotImplementedError("handle_signals requires POSIX")
         if threading.current_thread() is not threading.main_thread():
             raise RuntimeError("handle_signals requires the main thread")
@@ -1997,6 +2003,38 @@ class App:
                 raise RuntimeError(f"Cannot restore a non-Python handler for {sig.name}")
             self._signals.callback(signal.signal, sig, previous)
             signal.signal(sig, handler)
+
+    def _watch_signals(self):
+        """Let a blocked native write observe signals before Python gets control."""
+        assert self._signals is not None
+        watch = getattr(self._lib, "tidal_app_watch_signals", None)
+        if sys.platform == "win32" or watch is None:
+            return  # Older ABI 1 libraries check signals between calls.
+        import signal
+        # Don't leave a pipe where deliberately closed standard streams were.
+        with ExitStack() as low:
+            while True:
+                reader, writer = os.pipe()
+                if min(reader, writer) >= 3:
+                    break
+                low.callback(os.close, reader)
+                low.callback(os.close, writer)
+            self._signals.callback(os.close, reader)
+            self._signals.callback(os.close, writer)
+        os.set_blocking(reader, False)
+        os.set_blocking(writer, False)
+        mask = (1 << signal.SIGTERM) | (1 << signal.SIGHUP)
+        if signal.getsignal(signal.SIGINT) is signal.default_int_handler:
+            mask |= 1 << signal.SIGINT
+        if not watch(self._session, reader, mask):
+            raise OSError("Tidal could not monitor the signal pipe")
+        # This mode is only for a CLI that owns the wakeup fd. Register
+        # restoration before assignment, including interrupted entry.
+        previous = -1
+        self._signals.callback(lambda: signal.set_wakeup_fd(previous))
+        previous = signal.set_wakeup_fd(writer, warn_on_full_buffer=False)
+        if previous != -1:
+            raise RuntimeError("The signal wakeup fd is already in use. Leave CLI mode off")
 
     def __enter__(self) -> "App":
         if self._owner is not None:
@@ -2045,6 +2083,8 @@ class App:
                     raise OSError("Could not open an exclusive TTY. Run in a foreground terminal "
                                   "or an attached Windows console")
                 raise OSError("Could not open an exclusive TTY with the requested options")
+            if self._cli and self._signals is not None:
+                self._watch_signals()
             # Publish the waker only once both native resources are available.
             with self._lock:
                 self._ready = True
@@ -2202,6 +2242,8 @@ class App:
                 if self._stopped:
                     return
                 if not self._lib.tidal_app_present(self._session, self._ui._ctx):
+                    if self._termination_signal is not None:
+                        return  # Still check terminal restoration on context exit.
                     raise OSError("Tidal terminal presentation failed")
                 continue
             elif step == 4:
@@ -2255,7 +2297,7 @@ async def run_async(factory: Callable[[ExitStack], AsyncUI[_Update]],
               max_paste_bytes=max_paste_bytes, quit_on_ctrl_c=quit_on_ctrl_c,
               controlling_tty=controlling_tty, inline_rows=inline_rows, images=images,
               handle_signals=handle_signals, library=library)
-    if app._signals is not None:
+    if handle_signals is not False:
         raise ValueError("Leave handle_signals off with run_async")
     if updates is not None and not hasattr(updates, "__aiter__"):
         raise TypeError("Expected an async iterable of updates")

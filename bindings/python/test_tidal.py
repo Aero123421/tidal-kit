@@ -2,6 +2,7 @@
 import copy
 import ctypes
 import math
+import os
 import pickle
 import struct
 import sys
@@ -741,6 +742,12 @@ class TestApp(unittest.TestCase):
             app.stop()
             api.tidal_app_request_stop.assert_called_once()
             api.tidal_waker_notify.assert_called_once()
+
+    def test_cli_signal_mode_is_explicit(self):
+        with self.assertRaises(TypeError):
+            App(handle_signals="yes")
+        app = App(handle_signals="cli")
+        self.assertEqual(app._signals is not None, os.name == "posix")
 
     def test_native_open_owns_handles_even_on_interrupted_return(self):
         for interrupted in (False, True):

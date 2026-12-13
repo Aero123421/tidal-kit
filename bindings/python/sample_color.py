@@ -1,6 +1,5 @@
 """Pick a pixel in a PNG. Print #RRGGBB on Enter, or pass --at X Y for a script."""
 import argparse
-import os
 from pathlib import Path
 import sys
 from typing import Optional
@@ -158,7 +157,7 @@ def main():
             with PixelSurface(1, 1) as canvas:
                 picker = Picker(image, canvas)
                 with App(mouse=True, mouse_pixels="auto", images="auto", controlling_tty=redirected,
-                         handle_signals=os.name == "posix") as app:
+                         handle_signals="cli") as app:
                     app.run(picker.draw, picker.event)
                 if app.termination_signal is not None:
                     raise SystemExit(128 + app.termination_signal)

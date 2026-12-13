@@ -960,6 +960,14 @@ uint32_t tidal_app_present(tidal_app *app, tidal_ctx *ctx);
  * The UI thread still owns polling (DONE) and close. Stop or join every
  * caller before close. Does not install or replace signal handlers. */
 void tidal_app_request_stop(tidal_app *app);
+/* Linux and macOS hosts that own a signal self-pipe can interrupt blocked
+ * output without a helper thread. On the UI thread, attach a dedicated
+ * nonblocking pipe read end (fd >= 3) and keep it open and nonblocking
+ * until detach (fd = -1) or close. One byte per signal. Bit n in stop_mask
+ * requests DONE for signal n (0..31). Other bytes are discarded. Never
+ * installs a handler or closes the pipe. Returns 1 on success, 0 if
+ * unsupported or invalid. Use only one reader. */
+uint32_t tidal_app_watch_signals(tidal_app *app, int32_t fd, uint32_t stop_mask);
 uint32_t tidal_app_close(tidal_app *app);
 /* Standalone searchable list. Takes over the terminal until selection or
  * cancellation. Supply 1..16384 NUL-terminated UTF-8 labels concatenated

@@ -177,6 +177,12 @@ To cancel a live pull session from a worker, call `tidal_app_request_stop(app)` 
 
 When embedding in a runtime that can interrupt a foreign function on return, install cleanup **before** calling `tidal_app_open_into`. Start with `tidal_app *app = NULL` and optionally `tidal_waker *wake = NULL`. Pass `&app, &wake` as the last two arguments, or `&app, NULL` without a waker. The native call fills both slots on success and leaves both empty on failure. Cleanup can now find the handles even if an exception interrupts the assignment of the return value. Close a non-null app once, stop all producers, then destroy a non-null waker.
 
+### Integrate a POSIX signal pipe
+
+A host that already owns signal handling on Linux or macOS can call `tidal_app_watch_signals(app, fd, (1u << SIGTERM) | (1u << SIGHUP))` from the UI thread. Use a **dedicated**, nonblocking pipe read end above descriptor 2. The host sends one byte per signal on the nonblocking write end. Tidal consumes the bytes during input waits and output stalls. A matching bit requests `TIDAL_DONE` and other bytes are discarded. The host still records the actual signal and decides the exit status. See the [Python CLI binding](../bindings/python/tidal.py) for one implementation.
+
+Keep both ends open and the read end nonblocking until `tidal_app_watch_signals(app, -1, 0)` or session close. Tidal closes neither end. Check the return value, as zero indicates an unsupported platform or an invalid request. Keep signal handlers out of the Tidal API. For worker cancellation, use `tidal_app_request_stop` instead.
+
 ## Test from a checkout
 
 ```sh

@@ -233,6 +233,7 @@ const PosixTerminal = struct {
     external_stop: std.atomic.Value(bool) = .init(false),
     ctrl_c_during_output: bool = false,
     cancel_output: ?*Waker = null,
+    signals: ?SignalPipe = null,
     last_window: ?Size = null,
     saved: posix.termios,
     clock: std.time.Timer,
@@ -250,6 +251,46 @@ const PosixTerminal = struct {
     cancelled: bool = false,
     discarding_paste: bool = false,
     pending: ReadAhead = .{},
+
+    // A host runtime can deliver a signal as one byte on its own self-pipe.
+    // Its language-level handler may be deferred until the foreign call
+    // returns. Consume bounded batches even while the terminal cannot write.
+    const SignalPipe = struct {
+        fd: posix.fd_t,
+        stop_mask: u32,
+
+        fn valid(fd: posix.fd_t) bool {
+            if (fd < 3) return false;
+            const flags: u32 = while (true) {
+                const rc = posix.system.fcntl(fd, posix.F.GETFL, @as(usize, 0));
+                switch (posix.errno(rc)) {
+                    .INTR => continue,
+                    .SUCCESS => break @intCast(rc),
+                    else => return false,
+                }
+            };
+            const mode: posix.O = @bitCast(flags);
+            if (!mode.NONBLOCK or mode.ACCMODE != .RDONLY) return false;
+            const st = posix.fstat(fd) catch return false;
+            return posix.S.ISFIFO(st.mode);
+        }
+    };
+
+    fn drainSignals(self: *Self) !void {
+        const pipe = self.signals orelse return;
+        var bytes: [1024]u8 = undefined;
+        const n = posix.read(pipe.fd, &bytes) catch |err| switch (err) {
+            error.WouldBlock => return,
+            else => return err,
+        };
+        if (n == 0) self.signals = null;
+        for (bytes[0..n]) |sig| {
+            if (sig < 32 and (pipe.stop_mask >> @intCast(sig)) & 1 != 0) {
+                self.cancelled = true;
+                return error.TerminalStopped;
+            }
+        }
+    }
 
     fn inputFd(self: *const Self) posix.fd_t {
         return self.private_fd orelse posix.STDIN_FILENO;
@@ -436,6 +477,7 @@ const PosixTerminal = struct {
     // Only read ahead for models with unconditional quit keys. Do not run
     // application callbacks recursively in the middle of a presentation.
     fn waitOutput(self: *Self, fd: posix.fd_t, stalled: u64) !void {
+        try self.drainSignals();
         // Only a one-shot picker's waker signals cancellation. Worker
         // notifications must remain available to the next event batch.
         if (self.cancel_output) |cancel| if (try cancel.take()) {
@@ -639,9 +681,15 @@ const PosixTerminal = struct {
             var fds = [_]posix.pollfd{
                 .{ .fd = self.inputFd(), .events = posix.POLL.IN, .revents = 0 },
                 .{ .fd = if (waker) |w| w.handle[0] else -1, .events = posix.POLL.IN, .revents = 0 },
+                .{ .fd = if (self.signals) |pipe| pipe.fd else -1, .events = posix.POLL.IN, .revents = 0 },
             };
             polled = true;
-            if (try self.poll(fds[0..if (waker != null) @as(usize, 2) else 1], delay) == 0) continue;
+            const count: usize = if (self.signals != null) 3 else if (waker != null) 2 else 1;
+            if (try self.poll(fds[0..count], delay) == 0) continue;
+            if (fds[2].revents != 0) {
+                try self.drainSignals();
+                if (fds[0].revents == 0 and fds[1].revents == 0) continue;
+            }
             // When both are ready, give input a turn even during a flood of
             // notifications. The next bounded batch checks the waker again.
             if (fds[0].revents == 0 and fds[1].revents != 0) {
@@ -737,6 +785,19 @@ pub fn stopRequested(tty: *const Terminal) bool {
 /// Notify a waker as well to end a blocking input wait immediately.
 pub fn requestStop(tty: *Terminal) void {
     tty.external_stop.store(true, .release);
+}
+
+/// Borrow a host's nonblocking self-pipe until detached or closed. The host
+/// owns the signal handler, the pipe and both file descriptors.
+pub fn watchSignals(tty: *Terminal, fd: i32, stop_mask: u32) bool {
+    if (builtin.os.tag != .linux and builtin.os.tag != .macos) return false;
+    if (fd == -1) {
+        tty.signals = null;
+        return true;
+    }
+    if (stop_mask == 0 or !PosixTerminal.SignalPipe.valid(fd)) return false;
+    tty.signals = .{ .fd = fd, .stop_mask = stop_mask };
+    return true;
 }
 
 /// Match the host's key policy even under terminal output backpressure.
@@ -925,6 +986,30 @@ test "inline overrides alternate screen and rejects absolute mouse input before 
         try t.expectError(error.InvalidSize, Terminal.init(.{ .inline_rows = 8193 }));
         try t.expectError(error.InlineMouseUnsupported, Terminal.init(.{ .inline_rows = 1, .mouse = true }));
     }
+}
+
+test "attach a borrowed signal pipe, filter bytes and detach without closing" {
+    if (builtin.os.tag != .linux and builtin.os.tag != .macos) return error.SkipZigTest;
+    const t = std.testing;
+    var tty: Terminal = .{ .options = .{}, .clock = try std.time.Timer.start(), .saved = undefined };
+    const pipe = try posix.pipe2(.{ .NONBLOCK = true, .CLOEXEC = true });
+    defer for (pipe) |fd| posix.close(fd);
+    const mask = @as(u32, 1) << posix.SIG.TERM;
+    try t.expect(!watchSignals(&tty, -2, mask));
+    try t.expect(!watchSignals(&tty, std.math.maxInt(i32), mask));
+    try t.expect(!watchSignals(&tty, pipe[1], mask));
+    try t.expect(!watchSignals(&tty, pipe[0], 0));
+    try t.expect(watchSignals(&tty, pipe[0], mask));
+    try tty.drainSignals();
+    _ = try posix.write(pipe[1], &.{ 0, posix.SIG.WINCH, 32, 255 });
+    try tty.drainSignals();
+    try t.expect(!stopRequested(&tty));
+    try t.expect(watchSignals(&tty, -1, 0));
+    _ = try posix.write(pipe[1], &.{posix.SIG.TERM});
+    try tty.drainSignals();
+    try t.expect(watchSignals(&tty, pipe[0], mask));
+    try t.expectError(error.TerminalStopped, tty.drainSignals());
+    try t.expect(stopRequested(&tty));
 }
 
 test "ordinary applications retain every queued move under backpressure" {
