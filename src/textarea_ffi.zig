@@ -111,6 +111,10 @@ export fn tidal_textarea_state(handle: ?*const TextArea, out: ?*[5]u32) u32 {
     return 1;
 }
 
+export fn tidal_textarea_cancel_paste(handle: ?*TextArea) void {
+    (handle orelse return).cancelPaste();
+}
+
 export fn tidal_textarea_event(handle: ?*TextArea, in: ?*const [6]u32) u32 {
     const h = handle orelse return failed;
     const event = eventFromWords(in) orelse return failed;

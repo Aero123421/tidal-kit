@@ -121,6 +121,12 @@ Windows ではコンソールのシグナル設定を変更しません。どの
 
 入力は一度に複数届くことがあります。キューの例はダイアログを開閉した時点で `tidal_focus_invalidate` を呼び、`TIDAL_REDRAW` を返します。次の描画で領域を登録するまで `tidal_focus_event` は宛先を返さず入力を消費します。復元用のフォーカス ID は保持し、押下と貼り付けは取り消します。同じ位置で操作対象だけを入れ替える場合も使えます。OS に残っている入力は次の描画後にも届きます。取り消せない操作は、確定時に対象の ID と版が変わっていないことを確認してください。
 
+### 保存ボタンと入力欄をつなぐ
+
+保存ボタンから値を取り出す前に `tidal_field_can_submit(field)` を確認します。空文字は確定可能です。編集が拒否されたままの場合や貼り付けの途中では、Enter と同じく確定できません。リサイズで入力欄が隠れ、ルーターが残りの貼り付けを破棄した場合は、`tidal_field_cancel_paste(field)` で不完全な入力を拒否します。次の編集、`tidal_field_set`、または Escape による元の値の確認で再び確定できます。複数行エディタでは `tidal_textarea_cancel_paste(editor)` が未確定のバイトだけを破棄し、履歴を残します。入力内容そのものの検証はアプリが担当します。
+
+`tidal_button_ex` に `TIDAL_BUTTON_NORMAL`、`TIDAL_BUTTON_FOCUSED`、`TIDAL_BUTTON_PRESSED`、`TIDAL_BUTTON_DISABLED` のいずれかを渡します。押している間は下線が付き、白黒表示や日本語のラベルでも区別できます。`tidal_checkbox` は同じ状態の前にチェックの有無を受け取ります。無効な操作はフォーカス側でも無効にします。`tidal_label_style` は色や文字装飾を指定して、揃えと省略処理を行います。通常のテキストでクリックできる幅を計算するときは `tidal_fitted_width` を使います。残り 2 列に `A海` を描くと、表示されるのは `A` の 1 列です。
+
 ## 表示範囲の行を描く
 
 表にはアプリのレコードを使う[データグリッド](DATA-GRID.ja.md)があります。描画のたびに `tidal_grid_begin` を呼び、表示中の見出しとデータを行優先順に 1 つのバイトバッファへ詰めます。返された列範囲から元の列番号を調べます。固定列の後には飛び越した列がある場合があります。末尾を含むオフセット列を `tidal_grid_paint` に渡します。[C テスト](../tests/smoke.c)は `UINT32_MAX` 行の仮想表の最終行まで移動し、4 個のラベルを渡します。
@@ -167,6 +173,12 @@ static int over_handle(const tidal_event *e) {
 | `.images = TIDAL_IMAGES_AUTO` | 描画前に画像表示を準備します。毎回 `tidal_draw_rgb` を呼びます。既定はセル表示です。Kitty を強制する場合は全画面で標準の端末入出力が必要です。 |
 
 別のループがスレッドを管理している場合は、`tidal_app_open_ex`、`tidal_app_poll`、`tidal_app_present`、`tidal_app_close` を直接使います。`tidal_app_poll` のタイムアウトに 0 を指定すると待機せずに確認できます。
+
+### 別スレッドやシグナルから終了を通知する
+
+自前で `tidal_app_poll` を回す場合は、ワーカーから `tidal_app_request_stop(app)`、次に `tidal_waker_notify(wake)` を呼びます。停止要求は取り消せません。UI スレッドで `TIDAL_DONE` を確認し、停止を要求する全スレッドが終了してから `tidal_app_close` を呼びます。Linux と macOS の専用端末記述子では出力待ちにも割り込めます。入力設定が戻っても画面の復元命令が送れなければ終了処理が失敗することがあります。
+
+Linux と macOS でシグナルを自分で管理する場合、専用の非ブロッキングパイプの読み取り側を用意し、UI スレッドで `tidal_app_watch_signals(app, fd, (1u << SIGTERM) | (1u << SIGHUP))` を呼べます。`fd` は 3 以上で、失敗時の戻り値は 0 です。ホストがシグナル番号を 1 バイトずつ書き込むと、入力待ちと出力待ちでそれを消費し、マスクに合うと終了します。`tidal_app_watch_signals(app, -1, 0)` またはセッション終了までパイプを開いたままにします。両端はホストが閉じます。シグナルハンドラ内で Tidal の関数を呼ばないでください。
 
 ## ソースツリーでのテスト
 

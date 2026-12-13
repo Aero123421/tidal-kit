@@ -70,20 +70,7 @@ fn row(c: Canvas, y: usize, x: usize, w: usize) Canvas {
     return c.view(.{ .x = x, .y = y, .w = w, .h = 1 });
 }
 
-const Span = struct { bytes: usize = 0, cells: usize = 0 };
-
-/// Measure only the visible prefix. Keep glyph boundaries at both cut points.
-fn prefix(str: Text, limit: usize, reserve_ellipsis: bool) Span {
-    var out = Span{};
-    while (out.cells < limit) {
-        const glyph = uni.next(str[out.bytes..]) orelse break;
-        if (glyph.width > limit - out.cells) break;
-        if (reserve_ellipsis and glyph.width == limit - out.cells and out.bytes + glyph.len < str.len) break;
-        out.bytes += glyph.len;
-        out.cells += glyph.width;
-    }
-    return out;
-}
+const prefix = uni.fitPrefix;
 
 /// One line of text on row 0. Other cells remain untouched.
 pub fn label(c: Canvas, str: Text, alignment: Align, style: Style) void {
@@ -161,7 +148,7 @@ fn clippedName(c: Canvas, filename: Text, cells: usize, known_start: bool, style
         remaining -= g.width;
         end = end[g.len..];
     }
-    const head = if (known_start) prefix(filename, room - remaining, false) else Span{};
+    const head = if (known_start) prefix(filename, room - remaining, false) else uni.Prefix{};
     _ = c.text(0, 0, filename[0..head.bytes], style);
     c.put(head.cells, 0, '…', style);
     _ = c.text(head.cells + 1, 0, end, style);
@@ -260,6 +247,26 @@ pub fn buttonState(c: Canvas, str: Text, state: ButtonState, theme: Theme) void 
     if (state == .pressed) style.attrs.underline = true;
     c.clear(style);
     label(row(c, (c.h - 1) / 2, 0, c.w), str, .center, style);
+}
+
+/// Paint a single row. Reserve the mark before fitting the caption. In one
+/// or two cells, show the value itself so checked and unchecked stay distinct.
+pub fn checkbox(c: Canvas, str: Text, checked: bool, state: ButtonState, theme: Theme) void {
+    if (c.w == 0 or c.h == 0) return;
+    const line = row(c, 0, 0, c.w);
+    var mark = switch (state) {
+        .focused, .pressed => theme.focusStyle(),
+        .normal, .disabled => theme.normal(),
+    };
+    mark.attrs.dim = state == .disabled;
+    mark.attrs.underline = state == .pressed;
+    line.clear(mark);
+    if (line.w < 3) {
+        line.put(0, 0, if (checked) 'x' else '-', mark);
+        return;
+    }
+    _ = line.text(0, 0, if (checked) "[x]" else "[ ]", mark);
+    label(row(line, 0, 4, line.w -| 4), str, .left, mark);
 }
 
 fn tabWidth(text: Text, limit: usize) usize {

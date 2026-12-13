@@ -59,6 +59,14 @@ export fn tidal_field_selected(handle: ?*const Field, out: ?[*]u8, capacity: u32
     return @import("ffi.zig").copyText(h.selected(), out, capacity);
 }
 
+export fn tidal_field_can_submit(handle: ?*const Field) u32 {
+    return @intFromBool((handle orelse return 0).submission() != null);
+}
+
+export fn tidal_field_cancel_paste(handle: ?*Field) void {
+    (handle orelse return).cancelPaste();
+}
+
 export fn tidal_field_text(handle: ?*const Field, out: ?[*]u8, capacity: u32) u32 {
     const h = handle orelse return failed;
     return @import("ffi.zig").copyText(h.value(), out, capacity);
@@ -135,4 +143,34 @@ test "selected field bytes copy in document order only when they fit" {
     try t.expectEqualStrings("____", &out);
     try t.expectEqual(3, tidal_field_selected(h, &out, 4));
     try t.expectEqualStrings("海_", &out);
+}
+
+test "Save and Enter share acceptance even when a resize interrupts a paste" {
+    const t = std.testing;
+    const field = tidal_field_create("本番", 6, 12).?;
+    defer tidal_field_destroy(field);
+    const begin = [_]u32{ std.mem.nativeToLittle(u32, 4), 0, 0, 0, 0, 0 };
+    const append = [_]u32{ std.mem.nativeToLittle(u32, 5), 0, std.mem.nativeToLittle(u32, 'X'), 0, 0, 0 };
+    const end = [_]u32{ std.mem.nativeToLittle(u32, 6), 0, 0, 0, 0, 0 };
+    const enter = [_]u32{ std.mem.nativeToLittle(u32, 1), std.mem.nativeToLittle(u32, 1), 0, 0, 0, 0 };
+    try t.expectEqual(0, tidal_field_can_submit(null));
+    tidal_field_cancel_paste(null);
+    try t.expectEqual(1, tidal_field_can_submit(field));
+    try t.expectEqual(0, tidal_field_event(field, &begin));
+    try t.expectEqual(0, tidal_field_event(field, &append));
+    try t.expectEqual(0, tidal_field_can_submit(field));
+    // Repeated inspection cannot drop pending input.
+    try t.expectEqual(0, tidal_field_can_submit(field));
+    try t.expectEqual(2, tidal_field_event(field, &end));
+    try t.expectEqualStrings("本番X", field.value());
+    try t.expectEqual(0, tidal_field_event(field, &begin));
+    try t.expectEqual(0, tidal_field_event(field, &append));
+    tidal_field_cancel_paste(field);
+    tidal_field_cancel_paste(field);
+    try t.expectEqual(0, tidal_field_can_submit(field));
+    try t.expectEqual(3, tidal_field_event(field, &enter));
+    try t.expectEqualStrings("本番X", field.value());
+    try t.expectEqual(1, tidal_field_set(field, null, 0));
+    try t.expectEqual(1, tidal_field_can_submit(field));
+    try t.expectEqual(4, tidal_field_event(field, &enter));
 }

@@ -46,9 +46,26 @@ export fn tidal_label(ctx: ?*Context, area: ?*const Rect, raw: ?[*]const u8, len
     return 1;
 }
 
+export fn tidal_label_style(ctx: ?*Context, area: ?*const Rect, raw: ?[*]const u8, len: u32, alignment: u32, fg: u32, bg: u32, attrs: u32) u32 {
+    if (alignment > 2) return 0;
+    widgets.label(canvas(ctx, area) orelse return 0, text(raw, len) orelse return 0, @enumFromInt(alignment), @import("ffi.zig").style(fg, bg, attrs));
+    return 1;
+}
+
 export fn tidal_button(ctx: ?*Context, area: ?*const Rect, raw: ?[*]const u8, len: u32, focused: u32, colors: ?*const Theme) u32 {
     if (focused > 1) return 0;
-    widgets.button(canvas(ctx, area) orelse return 0, text(raw, len) orelse return 0, focused == 1, theme(colors));
+    return tidal_button_ex(ctx, area, raw, len, focused, colors);
+}
+
+export fn tidal_button_ex(ctx: ?*Context, area: ?*const Rect, raw: ?[*]const u8, len: u32, state: u32, colors: ?*const Theme) u32 {
+    if (state > 3) return 0;
+    widgets.buttonState(canvas(ctx, area) orelse return 0, text(raw, len) orelse return 0, @enumFromInt(state), theme(colors));
+    return 1;
+}
+
+export fn tidal_checkbox(ctx: ?*Context, area: ?*const Rect, raw: ?[*]const u8, len: u32, checked: u32, state: u32, colors: ?*const Theme) u32 {
+    if (checked > 1 or state > 3) return 0;
+    widgets.checkbox(canvas(ctx, area) orelse return 0, text(raw, len) orelse return 0, checked == 1, @enumFromInt(state), theme(colors));
     return 1;
 }
 
@@ -186,4 +203,42 @@ test "native bar chart validates input before drawing and rejects forged plot ge
     bars = .{ .{ .up = 0, .down = 8, .muted = 0 }, .{ .up = 0, .down = 1, .muted = 0 } };
     try t.expectEqual(1, tidal_diverging_bars(&ctx, &.{ .x = 0, .y = 0, .w = 2, .h = 2 }, &bars, 2, null, &plot));
     try t.expectEqual('▀', ctx.renderer.canvas().get(1, 1).cp);
+}
+
+test "form captions and button states retain their geometry in mono" {
+    const t = std.testing;
+    var ctx = Context{ .renderer = try @import("renderer.zig").Renderer.init(t.allocator, 9, 4), .output = std.ArrayList(u8).init(t.allocator) };
+    defer ctx.renderer.deinit();
+    ctx.renderer.setMode(.mono);
+    const c = ctx.renderer.canvas();
+    const label = Rect{ .x = 1, .y = 0, .w = 6, .h = 2 };
+    const button = Rect{ .x = 1, .y = 1, .w = 6, .h = 1 };
+    const check = Rect{ .x = 1, .y = 2, .w = 6, .h = 2 };
+    c.fill(c.bounds(), '*', .{});
+    try t.expectEqual(1, tidal_label_style(&ctx, &label, "A海川月", 10, 2, 0x234567, 0xfedcba, 0x208));
+    try t.expectEqual('A', c.get(1, 0).cp);
+    try t.expectEqual('…', c.get(6, 0).cp);
+    const style = c.get(6, 0).style;
+    try t.expect(style.fg == 0x234567 and style.bg == 0xfedcba and style.attrs.underline);
+    try t.expectEqual(1, tidal_button_ex(&ctx, &button, "保存", 6, 1, null));
+    const focused = c.get(2, 1);
+    try t.expect(focused.cp == '保' and focused.style.attrs.reverse and !focused.style.attrs.underline);
+    try t.expectEqual(1, tidal_button_ex(&ctx, &button, "保存", 6, 2, null));
+    const held = c.get(2, 1);
+    try t.expect(held.cp == focused.cp and held.style.attrs.underline and held.style.attrs.reverse);
+    try t.expectEqual(1, tidal_checkbox(&ctx, &check, "ok", 2, 1, 3, null));
+    try t.expect(c.get(2, 2).cp == 'x' and c.get(5, 2).style.attrs.dim);
+    try t.expect(c.get(0, 2).cp == '*' and c.get(1, 3).cp == '*' and c.get(7, 2).cp == '*');
+    try t.expectEqual(0, tidal_button(&ctx, &button, "bad", 3, 2, null));
+    try t.expectEqual(0, tidal_button_ex(&ctx, &button, "bad", 3, 4, null));
+    try t.expectEqual(0, tidal_label_style(&ctx, &button, "bad", 3, 4, 0, 0, 0));
+    try t.expectEqual(0, tidal_checkbox(&ctx, &button, null, 0, 2, 0, null));
+    try t.expectEqual(0, tidal_checkbox(&ctx, &button, "bad", 3, 1, 4, null));
+    try t.expect(held.eql(c.get(2, 1)));
+    var tiny = check;
+    tiny.w = 1;
+    try t.expectEqual(1, tidal_checkbox(&ctx, &tiny, null, 0, 0, 0, null));
+    try t.expectEqual('-', c.get(1, 2).cp);
+    try t.expectEqual(1, tidal_checkbox(&ctx, &tiny, null, 0, 1, 1, null));
+    try t.expectEqual('x', c.get(1, 2).cp);
 }

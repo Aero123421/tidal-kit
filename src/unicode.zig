@@ -359,6 +359,23 @@ pub fn snap(bytes: []const u8, offset: usize, right: bool) usize {
     return i;
 }
 
+pub const Prefix = struct { bytes: usize = 0, cells: usize = 0 };
+
+/// The part of a single line that fits, using the same whole glyphs as
+/// Canvas.text. Reserve one cell for an ellipsis only on overflow. Neither
+/// count includes the ellipsis. The byte count is a safe input slice end.
+pub fn fitPrefix(bytes: []const u8, limit: usize, reserve_ellipsis: bool) Prefix {
+    var out: Prefix = .{};
+    while (out.cells < limit) {
+        const glyph = next(bytes[out.bytes..]) orelse break;
+        if (glyph.width > limit - out.cells) break;
+        if (reserve_ellipsis and glyph.width == limit - out.cells and out.bytes + glyph.len < bytes.len) break;
+        out.bytes += glyph.len;
+        out.cells += glyph.width;
+    }
+    return out;
+}
+
 /// Width measured by the same iterator as the renderer.
 pub fn width(bytes: []const u8) usize {
     var cols: usize = 0;

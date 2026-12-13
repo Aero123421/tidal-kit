@@ -126,6 +126,12 @@ For multiple controls, follow the queue's layout and routing pattern.
 
 One read can contain several keys. When the queue opens or closes its dialog it calls `tidal_focus_invalidate` and returns `TIDAL_REDRAW`. Until the draw callback registers the new controls, `tidal_focus_event` consumes events without a target. The preferred focus ID survives. A held click or paste does not. Invalidate when replacing a control's record too, even if its position stays the same. The OS can still deliver buffered input after the next draw. For irreversible actions, verify the record ID and revision before committing.
 
+### Connect Save to the editor
+
+Check `tidal_field_can_submit(field)` before reading the string for an external action. An empty value is eligible. A rejected edit or unfinished bracketed paste blocks Save, just as it blocks Enter. When a resize hides a field and its router drops the rest of a paste, call `tidal_field_cancel_paste(field)`. This rejects the incomplete value. Ask the user to edit, reset with `tidal_field_set` or acknowledge the previous value with Escape. In a multiline draft, `tidal_textarea_cancel_paste(editor)` discards uncommitted bytes and leaves history alone. Your app still decides which values are valid.
+
+Paint the button with `tidal_button_ex` and pass one of `TIDAL_BUTTON_NORMAL`, `TIDAL_BUTTON_FOCUSED`, `TIDAL_BUTTON_PRESSED` and `TIDAL_BUTTON_DISABLED`. A held button underlines its caption even when the text has no uppercase form. `tidal_checkbox` takes the checked value before that same state. Keep disabled controls disabled in the focus router too. `tidal_label_style` aligns and ellipsizes status text with explicit colors and emphasis. Use `tidal_fitted_width` for hits on ordinary unellipsized text. With two cells available, `A海` paints only the `A`.
+
 ## Draw the visible rows
 
 For a two-dimensional table, use a [data grid](DATA-GRID.md) with your own records. Call `tidal_grid_begin` each draw. Fill a single byte buffer with the visible heading labels, followed by visible data in row-major order. Use the returned column spans to look up the original column numbers. Frozen columns may precede a gap. Pass the offsets, including the end offset, to `tidal_grid_paint`. The [C test](../tests/smoke.c) scrolls to the last row of a virtual table with `UINT32_MAX` rows and supplies four labels.

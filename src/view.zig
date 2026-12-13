@@ -985,15 +985,11 @@ pub fn UI(comptime Id: type) type {
                 else if (self.pressed() == node.id)
                     .pressed
                 else if (active) .focused else .normal, t),
-                .checkbox => |label| {
-                    const checked = try binding(bool, model, node.id.?);
-                    var mark = if (active) t.focusStyle() else t.normal();
-                    if (inactive) mark.attrs.dim = true;
-                    if (self.pressed() == node.id) mark.attrs.underline = true;
-                    c.clear(mark);
-                    _ = c.text(0, 0, if (checked.*) "[x]" else "[ ]", mark);
-                    widgets.label(c.view(.{ .x = 4, .w = c.w -| 4, .h = 1 }), label, .left, mark);
-                },
+                .checkbox => |label| widgets.checkbox(c, label, (try binding(bool, model, node.id.?)).*, if (inactive)
+                    .disabled
+                else if (self.pressed() == node.id)
+                    .pressed
+                else if (active) .focused else .normal, t),
                 .text_area => (try binding(TextArea, model, node.id.?)).draw(c, active, t),
                 .slider => |axis| _ = (try binding(Slider, model, node.id.?)).draw(c, axis, active, t),
                 .field => |label| {

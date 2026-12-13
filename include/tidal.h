@@ -50,6 +50,9 @@ uint32_t tidal_text(tidal_ctx *ctx, uint32_t x, uint32_t y, uint32_t max_cells,
                     const char *text, uint32_t len, uint32_t fg, uint32_t bg,
                     uint32_t attrs);
 uint32_t tidal_width(const char *text, uint32_t len);
+/* As tidal_width, counting only complete glyphs that fit in limit cells.
+ * A wide glyph at the right edge can leave one cell unused. */
+uint32_t tidal_fitted_width(const char *text, uint32_t len, uint32_t limit);
 /* Draw one line with SGR styling and tab expansion. Neither call writes
  * escape sequences to the terminal. The first LF ends the line. Other
  * terminal commands are skipped. ALL accepts color and attribute changes,
@@ -450,6 +453,9 @@ uint32_t tidal_textarea_paste(tidal_textarea *editor, const uint8_t *text,
 uint32_t tidal_textarea_text(const tidal_textarea *editor, uint8_t *out, uint32_t capacity);
 uint32_t tidal_textarea_state(const tidal_textarea *editor, uint32_t out[5]);
 uint32_t tidal_textarea_event(tidal_textarea *editor, const uint32_t words[6]);
+/* Abandon only an unfinished paste, for example when removing a field
+ * during an input batch. Preserves text, revision, history and selection. */
+void tidal_textarea_cancel_paste(tidal_textarea *editor);
 uint32_t tidal_textarea_draw(tidal_textarea *editor, tidal_ctx *ctx, const tidal_rect *area,
                              uint32_t focused, const tidal_theme *theme);
 
@@ -711,8 +717,22 @@ uint32_t tidal_layout_split(tidal_ctx *ctx, const tidal_rect *area, uint32_t axi
  * Markdown return rows painted or UINT32_MAX on rejection. */
 uint32_t tidal_label(tidal_ctx *ctx, const tidal_rect *area, const char *text, uint32_t len,
                      uint32_t alignment, const tidal_theme *theme);
+/* Same alignment and glyph-aware ellipsis with explicit cell styling.
+ * Low 24 bits of fg/bg and low six bits of attrs are used. */
+uint32_t tidal_label_style(tidal_ctx *ctx, const tidal_rect *area, const char *text, uint32_t len,
+                           uint32_t alignment, uint32_t fg, uint32_t bg, uint32_t attrs);
 uint32_t tidal_button(tidal_ctx *ctx, const tidal_rect *area, const char *text, uint32_t len,
                       uint32_t focused, const tidal_theme *theme);
+enum tidal_button_state {
+    TIDAL_BUTTON_NORMAL, TIDAL_BUTTON_FOCUSED, TIDAL_BUTTON_PRESSED, TIDAL_BUTTON_DISABLED
+};
+/* Visual states only. Route events separately. Pressed adds an underline
+ * to the focus indicator, including in mono. Checkbox paints one row,
+ * checked must be 0 or 1. Invalid arguments leave the cells untouched. */
+uint32_t tidal_button_ex(tidal_ctx *ctx, const tidal_rect *area, const char *text, uint32_t len,
+                         uint32_t state, const tidal_theme *theme);
+uint32_t tidal_checkbox(tidal_ctx *ctx, const tidal_rect *area, const char *text, uint32_t len,
+                        uint32_t checked, uint32_t state, const tidal_theme *theme);
 uint32_t tidal_panel_title(tidal_ctx *ctx, const tidal_rect *area, const char *title, uint32_t len,
                            const tidal_theme *theme, tidal_rect *inside);
 uint32_t tidal_paragraph(tidal_ctx *ctx, const tidal_rect *area, const char *text, uint32_t len,
@@ -840,6 +860,12 @@ uint32_t tidal_field_insert(tidal_field *field, const uint8_t *bytes, uint32_t l
 uint32_t tidal_field_select(tidal_field *field, uint32_t anchor, uint32_t cursor);
 uint32_t tidal_field_selected(const tidal_field *field, uint8_t *out, uint32_t capacity);
 uint32_t tidal_field_text(const tidal_field *field, uint8_t *out, uint32_t capacity);
+/* Query before reading text from an external action such as a Save button.
+ * One means Enter could submit the current value, including an empty one.
+ * Zero means pending paste, unresolved rejection or NULL. No state changes.
+ * Cancel rejects a pending paste and otherwise changes nothing. */
+uint32_t tidal_field_can_submit(const tidal_field *field);
+void tidal_field_cancel_paste(tidal_field *field);
 uint32_t tidal_field_state(const tidal_field *field, uint32_t out[4]);
 uint32_t tidal_field_event(tidal_field *field, const uint32_t words[6]);
 uint32_t tidal_field_draw(tidal_field *field, tidal_ctx *ctx, const tidal_rect *area,

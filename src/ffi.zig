@@ -162,6 +162,12 @@ export fn tidal_width(ptr: ?[*]const u8, len: u32) u32 {
     return @intCast(core.width(bytes[0..len]));
 }
 
+export fn tidal_fitted_width(ptr: ?[*]const u8, len: u32, limit: u32) u32 {
+    if (len == 0 or len > max_text) return 0;
+    const bytes = ptr orelse return 0;
+    return @intCast(@import("unicode.zig").fitPrefix(bytes[0..len], limit, false).cells);
+}
+
 fn ansiBytes(ptr: ?[*]const u8, len: u32, tab_stop: u32) ?[]const u8 {
     if (len > max_text or tab_stop > 255) return null;
     if (len == 0) return "";
@@ -1158,4 +1164,22 @@ test "the private Wasm bridge preserves parser byte alignment, bounds and little
     try Fixture.packet(host, "x", out);
     for (out[6..]) |value| try t.expectEqual(0, value);
     try t.expect(slab[0] == 0xf1 and slab[slab.len - 1] == 0xf1);
+}
+
+test "whole glyph fit predicts Canvas.text at every right edge" {
+    const t = std.testing;
+    var g = try core.Grid.init(t.allocator, 48, 1);
+    defer g.deinit();
+    const text = "A海e\u{301}👩‍💻ｶﾞ🇯🇵月🌊a️";
+    for (0..g.w + 1) |w| {
+        const fit = @import("unicode.zig").fitPrefix(text, w, false);
+        const c = g.canvas().view(.{ .w = w, .h = 1 });
+        try t.expectEqual(c.text(0, 0, text, .{}), fit.cells);
+        try t.expectEqual(fit.cells, tidal_fitted_width(text.ptr, text.len, @intCast(w)));
+        try t.expectEqual(fit.cells, core.width(text[0..fit.bytes]));
+        const clipped = @import("unicode.zig").fitPrefix(text, w, true);
+        try t.expect(clipped.cells <= w and (clipped.bytes == text.len or w == 0 or clipped.cells < w));
+    }
+    try t.expectEqual(0, tidal_fitted_width(null, 1, 3));
+    try t.expectEqual(0, tidal_fitted_width("x", max_text + 1, 1));
 }
