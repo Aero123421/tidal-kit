@@ -4,6 +4,10 @@
 
 ### Build a terminal app
 
+- Explore a wave, a rotating trefoil and an editable Unicode cell map with [the terminal demo](docs/GRAPHICS.md#horizon). Export any scene to SVG. The [Projects starter](docs/STARTERS.md) now includes weekly activity and queue progress.
+- Open a [Git file map](docs/GIT-REVIEW.md) with `zig build review -- --base HEAD~1 --map`. Zoom from a group to a file, then click a hunk or a source line. The sidebar illustration tracks review progress.
+- Use [diverging bar charts](docs/CHARTS.md) and [Dusk diff views](docs/DIFF.md#make-changes-stand-out) with inline edits, syntax colors and mouse selection in Zig, C, Rust and Go. ABI 1 adds five native functions. Existing themes keep their defaults.
+- Indexed color now uses the xterm grayscale ramp as well as the color cube. Check a palette with `ui.testing.contrastRatio`. SVG draws block elements with exact geometry.
 - Review tracked changes, staged files or a branch with [`tidal-review`](docs/GIT-REVIEW.md). Search paths and patches, mark files as viewed and export a screen for a code review. Install just the executable with `zig build install-review`.
 - [Find a source line](docs/DIFF.md#jump-to-a-row-or-search-source-text) and restore either side of a split replacement from Zig, C, Rust and Go. Matching uses Unicode simple case folding.
 - Generate an offline Zig 0.14.1 app with `zig build new -- my-app`. Add `--template projects` for a searchable review queue, `--template compose` for a multiline draft or `--template jobs` for a virtual list. Each [starter](docs/STARTERS.md) includes a local SDK and tests.

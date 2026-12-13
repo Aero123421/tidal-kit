@@ -106,7 +106,9 @@ async def exercise(client, tty, executable, key):
             if picker:
                 # The previous frame can also contain the query in a result row.
                 await remote.stdout.readuntil(b"\r\x1b[0m\x1b[J")
-            marker = QUERY if picker or size == SIZES[0] else b"Resize"
+            # The 40x12 stacked project list still accepts input. The 8x3
+            # pane can only fit a resize prompt until the window recovers.
+            marker = b"Resize" if not picker and size == (8, 3) else QUERY
             await remote.stdout.readuntil(marker)
             check(tty.sizes[-1] == size, f"missing resize to {size}")
         check(tty.sizes == SIZES, f"unexpected PTY sizes {tty.sizes}")

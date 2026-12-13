@@ -1,0 +1,661 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="600" height="480" viewBox="0 0 600 480" font-family="DejaVu Sans Mono, Noto Sans Mono CJK JP, ui-monospace, monospace" font-size="16.6" xml:space="preserve" white-space="pre">
+<rect width="100%" height="100%" fill="#101321"/>
+<rect x="120" y="20" width="120" height="20" fill="#68e0df"/>
+<rect x="240" y="20" width="240" height="20" fill="#191e31"/>
+<svg x="130" y="20" width="10" height="20" overflow="hidden" color="#101321" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs" font-weight="bold">1</text></svg>
+<svg x="160" y="20" width="70" height="20" overflow="hidden" color="#101321" fill="currentColor"><text y="15" textLength="70" lengthAdjust="spacingAndGlyphs" font-weight="bold">Horizon</text></svg>
+<svg x="260" y="20" width="10" height="20" overflow="hidden" color="#929fb9" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">2</text></svg>
+<svg x="290" y="20" width="50" height="20" overflow="hidden" color="#929fb9" fill="currentColor"><text y="15" textLength="50" lengthAdjust="spacingAndGlyphs">Orbit</text></svg>
+<svg x="380" y="20" width="10" height="20" overflow="hidden" color="#929fb9" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">3</text></svg>
+<svg x="410" y="20" width="40" height="20" overflow="hidden" color="#929fb9" fill="currentColor"><text y="15" textLength="40" lengthAdjust="spacingAndGlyphs">Type</text></svg>
+<rect x="350" y="60" width="20" height="20" fill="#111321"/>
+<rect x="370" y="60" width="10" height="20" fill="#121422"/>
+<rect x="380" y="60" width="20" height="20" fill="#131422"/>
+<rect x="400" y="60" width="10" height="20" fill="#141522"/>
+<rect x="410" y="60" width="10" height="20" fill="#151523"/>
+<rect x="420" y="60" width="20" height="20" fill="#161623"/>
+<rect x="440" y="60" width="40" height="20" fill="#171623"/>
+<rect x="480" y="60" width="20" height="20" fill="#161623"/>
+<rect x="500" y="60" width="10" height="20" fill="#151523"/>
+<rect x="510" y="60" width="10" height="20" fill="#141522"/>
+<rect x="520" y="60" width="20" height="20" fill="#131422"/>
+<rect x="540" y="60" width="10" height="20" fill="#121422"/>
+<rect x="550" y="60" width="20" height="20" fill="#111321"/>
+<svg x="20" y="60" width="10" height="20" overflow="hidden" color="#443c68" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">·</text></svg>
+<svg x="290" y="60" width="10" height="20" overflow="hidden" color="#332f52" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">·</text></svg>
+<svg x="560" y="60" width="10" height="20" overflow="hidden" color="#9078d1" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">·</text></svg>
+<rect x="340" y="80" width="10" height="20" fill="#111321"/>
+<rect x="350" y="80" width="10" height="20" fill="#121422"/>
+<rect x="360" y="80" width="10" height="20" fill="#131422"/>
+<rect x="370" y="80" width="10" height="20" fill="#141522"/>
+<rect x="380" y="80" width="10" height="20" fill="#161623"/>
+<rect x="390" y="80" width="10" height="20" fill="#171623"/>
+<rect x="400" y="80" width="10" height="20" fill="#171723"/>
+<rect x="410" y="80" width="10" height="20" fill="#191824"/>
+<rect x="420" y="80" width="10" height="20" fill="#1a1824"/>
+<rect x="430" y="80" width="10" height="20" fill="#1b1825"/>
+<rect x="440" y="80" width="30" height="20" fill="#1c1925"/>
+<rect x="470" y="80" width="20" height="20" fill="#1b1825"/>
+<rect x="490" y="80" width="10" height="20" fill="#1a1824"/>
+<rect x="500" y="80" width="10" height="20" fill="#191824"/>
+<rect x="510" y="80" width="10" height="20" fill="#171723"/>
+<rect x="520" y="80" width="10" height="20" fill="#171623"/>
+<rect x="530" y="80" width="10" height="20" fill="#151523"/>
+<rect x="540" y="80" width="10" height="20" fill="#141522"/>
+<rect x="550" y="80" width="10" height="20" fill="#131422"/>
+<rect x="560" y="80" width="10" height="20" fill="#121422"/>
+<rect x="570" y="80" width="10" height="20" fill="#111321"/>
+<svg x="50" y="80" width="50" height="20" overflow="hidden" color="#f2f1fc" fill="currentColor"><path d="M0 20V0H50V20Z"/></svg>
+<svg x="110" y="80" width="30" height="20" overflow="hidden" color="#f2f1fc" fill="currentColor"><path d="M0 20V0H30V20Z"/></svg>
+<svg x="150" y="80" width="10" height="20" overflow="hidden" color="#f1f0fc" fill="currentColor"><path d="M0 20V0H10V20Z"/></svg>
+<svg x="160" y="80" width="10" height="20" overflow="hidden" color="#f0effc" fill="currentColor"><path d="M0 20V0H10V20Z"/></svg>
+<svg x="170" y="80" width="10" height="20" overflow="hidden" color="#f0eefc" fill="currentColor"><path d="M0 20V0H10V20Z"/></svg>
+<svg x="180" y="80" width="10" height="20" overflow="hidden" color="#efedfc" fill="currentColor"><path d="M0 20V0H10V20Z"/></svg>
+<svg x="220" y="80" width="10" height="20" overflow="hidden" color="#eeebfc" fill="currentColor"><path d="M0 20V0H10V20Z"/></svg>
+<svg x="230" y="80" width="10" height="20" overflow="hidden" color="#eeecfc" fill="currentColor"><path d="M0 20V0H10V20Z"/></svg>
+<svg x="240" y="80" width="10" height="20" overflow="hidden" color="#efecfc" fill="currentColor"><path d="M0 20V0H10V20Z"/></svg>
+<svg x="270" y="80" width="10" height="20" overflow="hidden" color="#f1effc" fill="currentColor"><path d="M0 20V0H10V20Z"/></svg>
+<svg x="340" y="80" width="10" height="20" overflow="hidden" color="#2b2745" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">✦</text></svg>
+<svg x="520" y="80" width="10" height="20" overflow="hidden" color="#2d2843" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">·</text></svg>
+<rect x="320" y="100" width="20" height="20" fill="#111321"/>
+<rect x="340" y="100" width="10" height="20" fill="#131422"/>
+<rect x="350" y="100" width="10" height="20" fill="#141522"/>
+<rect x="360" y="100" width="10" height="20" fill="#161623"/>
+<rect x="370" y="100" width="10" height="20" fill="#171623"/>
+<rect x="380" y="100" width="10" height="20" fill="#181724"/>
+<rect x="390" y="100" width="10" height="20" fill="#1a1824"/>
+<rect x="400" y="100" width="10" height="20" fill="#1c1925"/>
+<rect x="410" y="100" width="10" height="20" fill="#1e1a26"/>
+<rect x="420" y="100" width="10" height="20" fill="#201b26"/>
+<rect x="430" y="100" width="10" height="20" fill="#221c27"/>
+<rect x="440" y="100" width="40" height="20" fill="#231c27"/>
+<rect x="480" y="100" width="10" height="20" fill="#221c27"/>
+<rect x="490" y="100" width="10" height="20" fill="#201b26"/>
+<rect x="500" y="100" width="10" height="20" fill="#1e1a26"/>
+<rect x="510" y="100" width="10" height="20" fill="#1c1925"/>
+<rect x="520" y="100" width="10" height="20" fill="#1a1824"/>
+<rect x="530" y="100" width="10" height="20" fill="#181724"/>
+<rect x="540" y="100" width="10" height="20" fill="#171623"/>
+<rect x="550" y="100" width="10" height="20" fill="#151523"/>
+<rect x="560" y="100" width="10" height="20" fill="#141522"/>
+<rect x="570" y="100" width="10" height="20" fill="#121422"/>
+<svg x="70" y="100" width="10" height="20" overflow="hidden" color="#eae5fc" fill="currentColor"><path d="M0 20V0H10V20Z"/></svg>
+<svg x="80" y="100" width="10" height="20" overflow="hidden" color="#2e2a4a" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">·</text></svg>
+<svg x="120" y="100" width="10" height="20" overflow="hidden" color="#e7e1fc" fill="currentColor"><path d="M0 20V0H10V20Z"/></svg>
+<svg x="150" y="100" width="10" height="20" overflow="hidden" color="#e5defd" fill="currentColor"><path d="M0 20V0H10V20Z"/></svg>
+<svg x="190" y="100" width="10" height="20" overflow="hidden" color="#e2dafd" fill="currentColor"><path d="M0 20V0H10V20Z"/></svg>
+<svg x="210" y="100" width="10" height="20" overflow="hidden" color="#e2d9fd" fill="currentColor"><path d="M0 20V0H10V20Z"/></svg>
+<svg x="250" y="100" width="10" height="20" overflow="hidden" color="#e3dbfd" fill="currentColor"><path d="M0 20V0H10V20Z"/></svg>
+<svg x="270" y="100" width="10" height="20" overflow="hidden" color="#e5ddfd" fill="currentColor"><path d="M0 20V0H10V20Z"/></svg>
+<svg x="370" y="100" width="10" height="20" overflow="hidden" color="#6e5ca0" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">·</text></svg>
+<rect x="310" y="120" width="20" height="20" fill="#111321"/>
+<rect x="330" y="120" width="10" height="20" fill="#131422"/>
+<rect x="340" y="120" width="10" height="20" fill="#141522"/>
+<rect x="350" y="120" width="10" height="20" fill="#161623"/>
+<rect x="360" y="120" width="10" height="20" fill="#171723"/>
+<rect x="370" y="120" width="10" height="20" fill="#1a1824"/>
+<rect x="380" y="120" width="10" height="20" fill="#1c1925"/>
+<rect x="390" y="120" width="10" height="20" fill="#1f1a26"/>
+<rect x="400" y="120" width="10" height="20" fill="#221c27"/>
+<rect x="410" y="120" width="10" height="20" fill="#251d28"/>
+<rect x="420" y="120" width="10" height="20" fill="#271e29"/>
+<rect x="430" y="120" width="10" height="20" fill="#291f29"/>
+<rect x="440" y="120" width="10" height="20" fill="#2b202a"/>
+<rect x="450" y="120" width="20" height="20" fill="#2c212a"/>
+<rect x="470" y="120" width="10" height="20" fill="#2b202a"/>
+<rect x="480" y="120" width="10" height="20" fill="#291f29"/>
+<rect x="490" y="120" width="10" height="20" fill="#261e28"/>
+<rect x="500" y="120" width="10" height="20" fill="#251d28"/>
+<rect x="510" y="120" width="10" height="20" fill="#221c27"/>
+<rect x="520" y="120" width="10" height="20" fill="#1f1a26"/>
+<rect x="530" y="120" width="10" height="20" fill="#1c1925"/>
+<rect x="540" y="120" width="10" height="20" fill="#191824"/>
+<rect x="550" y="120" width="10" height="20" fill="#171723"/>
+<rect x="560" y="120" width="10" height="20" fill="#161623"/>
+<rect x="570" y="120" width="10" height="20" fill="#141522"/>
+<svg x="70" y="120" width="10" height="20" overflow="hidden" color="#ddd3fd" fill="currentColor"><path d="M0 20V0H10V20Z"/></svg>
+<svg x="120" y="120" width="10" height="20" overflow="hidden" color="#dbd0fd" fill="currentColor"><path d="M0 20V0H10V20Z"/></svg>
+<svg x="130" y="120" width="10" height="20" overflow="hidden" color="#26243f" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">·</text></svg>
+<svg x="150" y="120" width="10" height="20" overflow="hidden" color="#d9ccfd" fill="currentColor"><path d="M0 20V0H10V20Z"/></svg>
+<svg x="190" y="120" width="10" height="20" overflow="hidden" color="#d6c8fd" fill="currentColor"><path d="M0 20V0H10V20Z"/></svg>
+<svg x="200" y="120" width="10" height="20" overflow="hidden" color="#403963" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">·</text></svg>
+<svg x="210" y="120" width="10" height="20" overflow="hidden" color="#d5c7fd" fill="currentColor"><path d="M0 20V0H10V20Z"/></svg>
+<svg x="220" y="120" width="10" height="20" overflow="hidden" color="#d6c7fd" fill="currentColor"><path d="M0 20V0H10V20Z"/></svg>
+<svg x="230" y="120" width="20" height="20" overflow="hidden" color="#d6c8fd" fill="currentColor"><path d="M0 20V0H20V20Z"/></svg>
+<svg x="250" y="120" width="10" height="20" overflow="hidden" color="#d7c9fd" fill="currentColor"><path d="M0 20V0H10V20Z"/></svg>
+<svg x="270" y="120" width="10" height="20" overflow="hidden" color="#d8cbfd" fill="currentColor"><path d="M0 20V0H10V20Z"/></svg>
+<svg x="410" y="120" width="10" height="20" overflow="hidden" color="#ffd3a1" fill="currentColor"><path d="M0 20V0H10V20Z"/></svg>
+<svg x="420" y="120" width="10" height="20" overflow="hidden" color="#ffd3a1" fill="currentColor"><path d="M0 20V0H10V20Z"/></svg>
+<svg x="430" y="120" width="10" height="20" overflow="hidden" color="#ffd3a1" fill="currentColor"><path d="M0 20V0H10V20Z"/></svg>
+<svg x="440" y="120" width="10" height="20" overflow="hidden" color="#ffd3a1" fill="currentColor"><path d="M0 20V0H10V20Z"/></svg>
+<svg x="450" y="120" width="20" height="20" overflow="hidden" color="#ffd3a1" fill="currentColor"><path d="M0 20V0H20V20Z"/></svg>
+<svg x="470" y="120" width="10" height="20" overflow="hidden" color="#ffd3a1" fill="currentColor"><path d="M0 20V0H10V20Z"/></svg>
+<svg x="480" y="120" width="10" height="20" overflow="hidden" color="#ffd3a1" fill="currentColor"><path d="M0 20V0H10V20Z"/></svg>
+<svg x="490" y="120" width="10" height="20" overflow="hidden" color="#ffd3a1" fill="currentColor"><path d="M0 20V0H10V20Z"/></svg>
+<svg x="500" y="120" width="10" height="20" overflow="hidden" color="#ffd3a1" fill="currentColor"><path d="M0 20V0H10V20Z"/></svg>
+<rect x="310" y="140" width="10" height="20" fill="#111321"/>
+<rect x="320" y="140" width="10" height="20" fill="#121422"/>
+<rect x="330" y="140" width="10" height="20" fill="#141522"/>
+<rect x="340" y="140" width="10" height="20" fill="#151523"/>
+<rect x="350" y="140" width="10" height="20" fill="#171723"/>
+<rect x="360" y="140" width="10" height="20" fill="#191824"/>
+<rect x="370" y="140" width="10" height="20" fill="#1c1925"/>
+<rect x="380" y="140" width="10" height="20" fill="#201b26"/>
+<rect x="390" y="140" width="10" height="20" fill="#231c27"/>
+<rect x="400" y="140" width="10" height="20" fill="#261e28"/>
+<rect x="410" y="140" width="10" height="20" fill="#2a202a"/>
+<rect x="420" y="140" width="10" height="20" fill="#2e222b"/>
+<rect x="430" y="140" width="10" height="20" fill="#32232c"/>
+<rect x="440" y="140" width="10" height="20" fill="#34252d"/>
+<rect x="450" y="140" width="20" height="20" fill="#35252d"/>
+<rect x="470" y="140" width="10" height="20" fill="#34252d"/>
+<rect x="480" y="140" width="10" height="20" fill="#31232c"/>
+<rect x="490" y="140" width="10" height="20" fill="#2e222b"/>
+<rect x="500" y="140" width="10" height="20" fill="#2a202a"/>
+<rect x="510" y="140" width="10" height="20" fill="#261e28"/>
+<rect x="520" y="140" width="10" height="20" fill="#231c27"/>
+<rect x="530" y="140" width="10" height="20" fill="#1f1a26"/>
+<rect x="540" y="140" width="10" height="20" fill="#1c1925"/>
+<rect x="550" y="140" width="10" height="20" fill="#191824"/>
+<rect x="560" y="140" width="10" height="20" fill="#171723"/>
+<rect x="570" y="140" width="10" height="20" fill="#151523"/>
+<svg x="70" y="140" width="10" height="20" overflow="hidden" color="#d1c0fe" fill="currentColor"><path d="M0 20V0H10V20Z"/></svg>
+<svg x="120" y="140" width="10" height="20" overflow="hidden" color="#cfbdfe" fill="currentColor"><path d="M0 20V0H10V20Z"/></svg>
+<svg x="150" y="140" width="10" height="20" overflow="hidden" color="#ccbafe" fill="currentColor"><path d="M0 20V0H10V20Z"/></svg>
+<svg x="190" y="140" width="10" height="20" overflow="hidden" color="#cab6fe" fill="currentColor"><path d="M0 20V0H10V20Z"/></svg>
+<svg x="210" y="140" width="10" height="20" overflow="hidden" color="#c9b5fe" fill="currentColor"><path d="M0 20V0H10V20Z"/></svg>
+<svg x="250" y="140" width="10" height="20" overflow="hidden" color="#cab7fe" fill="currentColor"><path d="M0 20V0H10V20Z"/></svg>
+<svg x="270" y="140" width="10" height="20" overflow="hidden" color="#ccb9fe" fill="currentColor"><path d="M0 20V0H10V20Z"/></svg>
+<svg x="400" y="140" width="10" height="20" overflow="hidden" color="#ffbe93" fill="currentColor"><path d="M0 20V0H10V20Z"/></svg>
+<svg x="410" y="140" width="10" height="20" overflow="hidden" color="#ffbe93" fill="currentColor"><path d="M0 20V0H10V20Z"/></svg>
+<svg x="420" y="140" width="10" height="20" overflow="hidden" color="#ffbe93" fill="currentColor"><path d="M0 20V0H10V20Z"/></svg>
+<svg x="430" y="140" width="10" height="20" overflow="hidden" color="#ffbe93" fill="currentColor"><path d="M0 20V0H10V20Z"/></svg>
+<svg x="440" y="140" width="10" height="20" overflow="hidden" color="#ffbe93" fill="currentColor"><path d="M0 20V0H10V20Z"/></svg>
+<svg x="450" y="140" width="20" height="20" overflow="hidden" color="#ffbe93" fill="currentColor"><path d="M0 20V0H20V20Z"/></svg>
+<svg x="470" y="140" width="10" height="20" overflow="hidden" color="#ffbe93" fill="currentColor"><path d="M0 20V0H10V20Z"/></svg>
+<svg x="480" y="140" width="10" height="20" overflow="hidden" color="#ffbe93" fill="currentColor"><path d="M0 20V0H10V20Z"/></svg>
+<svg x="490" y="140" width="10" height="20" overflow="hidden" color="#ffbe93" fill="currentColor"><path d="M0 20V0H10V20Z"/></svg>
+<svg x="500" y="140" width="10" height="20" overflow="hidden" color="#ffbe93" fill="currentColor"><path d="M0 20V0H10V20Z"/></svg>
+<svg x="510" y="140" width="10" height="20" overflow="hidden" color="#ffbe93" fill="currentColor"><path d="M0 20V0H10V20Z"/></svg>
+<svg x="540" y="140" width="10" height="20" overflow="hidden" color="#685795" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">·</text></svg>
+<svg x="570" y="140" width="10" height="20" overflow="hidden" color="#53477b" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">·</text></svg>
+<rect x="320" y="160" width="10" height="20" fill="#131422"/>
+<rect x="330" y="160" width="10" height="20" fill="#141522"/>
+<rect x="340" y="160" width="10" height="20" fill="#161623"/>
+<rect x="350" y="160" width="10" height="20" fill="#181724"/>
+<rect x="360" y="160" width="10" height="20" fill="#1b1825"/>
+<rect x="370" y="160" width="10" height="20" fill="#1e1a26"/>
+<rect x="380" y="160" width="10" height="20" fill="#221c27"/>
+<rect x="390" y="160" width="10" height="20" fill="#251e28"/>
+<rect x="400" y="160" width="10" height="20" fill="#2a202a"/>
+<rect x="410" y="160" width="10" height="20" fill="#2f222b"/>
+<rect x="420" y="160" width="10" height="20" fill="#33242d"/>
+<rect x="430" y="160" width="10" height="20" fill="#38272e"/>
+<rect x="440" y="160" width="10" height="20" fill="#3e2930"/>
+<rect x="450" y="160" width="20" height="20" fill="#412b31"/>
+<rect x="470" y="160" width="10" height="20" fill="#3d2930"/>
+<rect x="480" y="160" width="10" height="20" fill="#38272e"/>
+<rect x="490" y="160" width="10" height="20" fill="#33242c"/>
+<rect x="500" y="160" width="10" height="20" fill="#2e222b"/>
+<rect x="510" y="160" width="10" height="20" fill="#291f29"/>
+<rect x="520" y="160" width="10" height="20" fill="#251e28"/>
+<rect x="530" y="160" width="10" height="20" fill="#221c27"/>
+<rect x="540" y="160" width="10" height="20" fill="#1e1a26"/>
+<rect x="550" y="160" width="10" height="20" fill="#1a1824"/>
+<rect x="560" y="160" width="10" height="20" fill="#181724"/>
+<rect x="570" y="160" width="10" height="20" fill="#161623"/>
+<svg x="70" y="160" width="10" height="20" overflow="hidden" color="#c5affe" fill="currentColor"><path d="M0 20V0H10V20Z"/></svg>
+<svg x="110" y="160" width="10" height="20" overflow="hidden" color="#c3acfe" fill="currentColor"><path d="M0 20V0H10V20Z"/></svg>
+<svg x="120" y="160" width="10" height="20" overflow="hidden" color="#c2abfe" fill="currentColor"><path d="M0 20V0H10V20Z"/></svg>
+<svg x="130" y="160" width="10" height="20" overflow="hidden" color="#c2aafe" fill="currentColor"><path d="M0 20V0H10V20Z"/></svg>
+<svg x="150" y="160" width="10" height="20" overflow="hidden" color="#c0a8fe" fill="currentColor"><path d="M0 20V0H10V20Z"/></svg>
+<svg x="160" y="160" width="10" height="20" overflow="hidden" color="#bfa6fe" fill="currentColor"><path d="M0 20V0H10V20Z"/></svg>
+<svg x="170" y="160" width="20" height="20" overflow="hidden" color="#bea5fe" fill="currentColor"><path d="M0 20V0H20V20Z"/></svg>
+<svg x="210" y="160" width="10" height="20" overflow="hidden" color="#bda3fe" fill="currentColor"><path d="M0 20V0H10V20Z"/></svg>
+<svg x="220" y="160" width="10" height="20" overflow="hidden" color="#4a4172" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">·</text></svg>
+<svg x="250" y="160" width="10" height="20" overflow="hidden" color="#bea5fe" fill="currentColor"><path d="M0 20V0H10V20Z"/></svg>
+<svg x="270" y="160" width="10" height="20" overflow="hidden" color="#bfa7fe" fill="currentColor"><path d="M0 20V0H10V20Z"/></svg>
+<svg x="280" y="160" width="10" height="20" overflow="hidden" color="#c0a8fe" fill="currentColor"><path d="M0 20V0H10V20Z"/></svg>
+<svg x="290" y="160" width="10" height="20" overflow="hidden" color="#c1aafe" fill="currentColor"><path d="M0 20V0H10V20Z"/></svg>
+<svg x="300" y="160" width="10" height="20" overflow="hidden" color="#c2abfe" fill="currentColor"><path d="M0 20V0H10V20Z"/></svg>
+<svg x="310" y="160" width="10" height="20" overflow="hidden" color="#c3acfe" fill="currentColor"><path d="M0 20V0H10V20Z"/></svg>
+<svg x="390" y="160" width="10" height="20" overflow="hidden" color="#ffa985" fill="currentColor"><path d="M0 20V5h10V20Z"/></svg>
+<svg x="400" y="160" width="10" height="20" overflow="hidden" color="#ffa985" fill="currentColor"><path d="M0 20V5h10V20Z"/></svg>
+<svg x="410" y="160" width="10" height="20" overflow="hidden" color="#ffa985" fill="currentColor"><path d="M0 20V5h10V20Z"/></svg>
+<svg x="420" y="160" width="10" height="20" overflow="hidden" color="#ffa985" fill="currentColor"><path d="M0 20V5h10V20Z"/></svg>
+<svg x="430" y="160" width="10" height="20" overflow="hidden" color="#ffa985" fill="currentColor"><path d="M0 20V5h10V20Z"/></svg>
+<svg x="440" y="160" width="10" height="20" overflow="hidden" color="#ffa985" fill="currentColor"><path d="M0 20V5h10V20Z"/></svg>
+<svg x="450" y="160" width="20" height="20" overflow="hidden" color="#ffa985" fill="currentColor"><path d="M0 20V5h10V20ZM10 20V5h10V20Z"/></svg>
+<svg x="470" y="160" width="10" height="20" overflow="hidden" color="#ffa985" fill="currentColor"><path d="M0 20V5h10V20Z"/></svg>
+<svg x="480" y="160" width="10" height="20" overflow="hidden" color="#ffa985" fill="currentColor"><path d="M0 20V5h10V20Z"/></svg>
+<svg x="490" y="160" width="10" height="20" overflow="hidden" color="#ffa985" fill="currentColor"><path d="M0 20V5h10V20Z"/></svg>
+<svg x="500" y="160" width="10" height="20" overflow="hidden" color="#ffa985" fill="currentColor"><path d="M0 20V5h10V20Z"/></svg>
+<svg x="510" y="160" width="10" height="20" overflow="hidden" color="#ffa985" fill="currentColor"><path d="M0 20V5h10V20Z"/></svg>
+<svg x="520" y="160" width="10" height="20" overflow="hidden" color="#ffa985" fill="currentColor"><path d="M0 20V5h10V20Z"/></svg>
+<g shape-rendering="crispEdges">
+<rect x="310" y="180" width="10" height="20" fill="#111321"/>
+<rect x="320" y="180" width="10" height="20" fill="#121422"/>
+<rect x="330" y="180" width="10" height="20" fill="#141522"/>
+<rect x="340" y="180" width="10" height="20" fill="#151523"/>
+<rect x="350" y="180" width="10" height="20" fill="#171723"/>
+<rect x="360" y="180" width="10" height="20" fill="#191824"/>
+<rect x="370" y="180" width="10" height="20" fill="#1c1925"/>
+<rect x="380" y="180" width="10" height="20" fill="#1f1a26"/>
+<rect x="390" y="180" width="10" height="20" fill="#231c27"/>
+<rect x="400" y="180" width="10" height="20" fill="#261e28"/>
+<rect x="410" y="180" width="10" height="20" fill="#2a202a"/>
+<rect x="420" y="180" width="10" height="20" fill="#2e222b"/>
+<rect x="430" y="180" width="10" height="20" fill="#33242c"/>
+<rect x="440" y="180" width="10" height="20" fill="#37262e"/>
+<rect x="450" y="180" width="20" height="20" fill="#3b282f"/>
+<rect x="470" y="180" width="10" height="20" fill="#37262e"/>
+<rect x="480" y="180" width="10" height="20" fill="#33242c"/>
+<rect x="490" y="180" width="10" height="20" fill="#2e222b"/>
+<rect x="500" y="180" width="10" height="20" fill="#291f29"/>
+<rect x="510" y="180" width="10" height="20" fill="#251e28"/>
+<rect x="520" y="180" width="10" height="20" fill="#221c27"/>
+<rect x="530" y="180" width="10" height="20" fill="#1f1a26"/>
+<rect x="540" y="180" width="10" height="20" fill="#1c1925"/>
+<rect x="550" y="180" width="10" height="20" fill="#191824"/>
+<rect x="560" y="180" width="10" height="20" fill="#171623"/>
+<rect x="570" y="180" width="10" height="20" fill="#151523"/>
+<path fill="#ff9477" d="M390 180H530v10H390Z"/>
+</g>
+<svg x="40" y="180" width="10" height="20" overflow="hidden" color="#2e2a4a" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">·</text></svg>
+<svg x="110" y="180" width="10" height="20" overflow="hidden" color="#4f4578" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">·</text></svg>
+<g shape-rendering="crispEdges">
+<rect x="330" y="200" width="10" height="20" fill="#121422"/>
+<rect x="340" y="200" width="10" height="20" fill="#131422"/>
+<rect x="350" y="200" width="10" height="20" fill="#141522"/>
+<rect x="360" y="200" width="10" height="20" fill="#161623"/>
+<rect x="370" y="200" width="10" height="20" fill="#171623"/>
+<rect x="380" y="200" width="10" height="20" fill="#181724"/>
+<rect x="390" y="200" width="10" height="20" fill="#1a1824"/>
+<rect x="400" y="200" width="10" height="20" fill="#1c1925"/>
+<rect x="410" y="200" width="10" height="20" fill="#1e1a26"/>
+<rect x="420" y="200" width="10" height="20" fill="#201b26"/>
+<rect x="430" y="200" width="10" height="20" fill="#221c27"/>
+<rect x="440" y="200" width="10" height="20" fill="#241d27"/>
+<rect x="450" y="200" width="20" height="20" fill="#251d28"/>
+<rect x="470" y="200" width="10" height="20" fill="#241d27"/>
+<rect x="480" y="200" width="10" height="20" fill="#221c27"/>
+<rect x="490" y="200" width="10" height="20" fill="#201b26"/>
+<rect x="500" y="200" width="10" height="20" fill="#1e1a26"/>
+<rect x="510" y="200" width="10" height="20" fill="#1c1925"/>
+<rect x="520" y="200" width="10" height="20" fill="#1a1824"/>
+<rect x="530" y="200" width="10" height="20" fill="#181724"/>
+<rect x="540" y="200" width="10" height="20" fill="#171623"/>
+<rect x="550" y="200" width="10" height="20" fill="#151523"/>
+<rect x="560" y="200" width="10" height="20" fill="#141522"/>
+<rect x="570" y="200" width="10" height="20" fill="#131422"/>
+<path fill="#ff886f" d="M390 200H520v10H390Z"/>
+</g>
+<svg x="50" y="200" width="20" height="20" overflow="hidden" color="#69599b" fill="currentColor"><text y="15" textLength="20" lengthAdjust="spacingAndGlyphs">⣀⣀</text></svg>
+<svg x="70" y="200" width="10" height="20" overflow="hidden" color="#69599c" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⣀</text></svg>
+<svg x="80" y="200" width="10" height="20" overflow="hidden" color="#6a5a9d" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⣀</text></svg>
+<svg x="260" y="200" width="10" height="20" overflow="hidden" color="#b092fe" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⣀</text></svg>
+<svg x="270" y="200" width="10" height="20" overflow="hidden" color="#917bd3" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⣴</text></svg>
+<svg x="280" y="200" width="10" height="20" overflow="hidden" color="#8c77cd" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⣶</text></svg>
+<svg x="290" y="200" width="10" height="20" overflow="hidden" color="#8974c8" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⣶</text></svg>
+<svg x="300" y="200" width="10" height="20" overflow="hidden" color="#aa8df5" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⡶</text></svg>
+<svg x="310" y="200" width="10" height="20" overflow="hidden" color="#a88bf2" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⣤</text></svg>
+<svg x="320" y="200" width="10" height="20" overflow="hidden" color="#af91fc" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⣀</text></svg>
+<svg x="380" y="200" width="10" height="20" overflow="hidden" color="#7d68b5" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">·</text></svg>
+<rect x="530" y="220" width="10" height="20" fill="#131422"/>
+<svg x="20" y="220" width="10" height="20" overflow="hidden" color="#9881dd" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⣶</text></svg>
+<svg x="30" y="220" width="10" height="20" overflow="hidden" color="#9b83e2" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⣮</text></svg>
+<svg x="40" y="220" width="10" height="20" overflow="hidden" color="#9f86e7" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⣝</text></svg>
+<svg x="50" y="220" width="10" height="20" overflow="hidden" color="#a289eb" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⣒</text></svg>
+<svg x="60" y="220" width="10" height="20" overflow="hidden" color="#7f6bba" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⠒</text></svg>
+<svg x="70" y="220" width="10" height="20" overflow="hidden" color="#836ec0" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⠒</text></svg>
+<svg x="80" y="220" width="10" height="20" overflow="hidden" color="#8771c5" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⠤</text></svg>
+<svg x="90" y="220" width="10" height="20" overflow="hidden" color="#8b74ca" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⢍</text></svg>
+<svg x="100" y="220" width="10" height="20" overflow="hidden" color="#8e77cf" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⣑</text></svg>
+<svg x="110" y="220" width="10" height="20" overflow="hidden" color="#6e5da3" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⠢</text></svg>
+<svg x="120" y="220" width="10" height="20" overflow="hidden" color="#715fa7" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⠤</text></svg>
+<svg x="130" y="220" width="10" height="20" overflow="hidden" color="#7361aa" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⣀</text></svg>
+<svg x="140" y="220" width="10" height="20" overflow="hidden" color="#7764ae" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⣀</text></svg>
+<svg x="150" y="220" width="10" height="20" overflow="hidden" color="#7a66b3" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⣀</text></svg>
+<svg x="230" y="220" width="10" height="20" overflow="hidden" color="#987edc" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⢀</text></svg>
+<svg x="240" y="220" width="10" height="20" overflow="hidden" color="#9b83e2" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⣤</text></svg>
+<svg x="250" y="220" width="10" height="20" overflow="hidden" color="#7163a9" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⣾</text></svg>
+<svg x="260" y="220" width="10" height="20" overflow="hidden" color="#695f9f" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⢯</text></svg>
+<svg x="270" y="220" width="10" height="20" overflow="hidden" color="#6b61a2" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⣓</text></svg>
+<svg x="280" y="220" width="10" height="20" overflow="hidden" color="#6d63a5" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⣒</text></svg>
+<svg x="290" y="220" width="10" height="20" overflow="hidden" color="#695d9d" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⡒</text></svg>
+<svg x="300" y="220" width="10" height="20" overflow="hidden" color="#685c9c" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⠪</text></svg>
+<svg x="310" y="220" width="30" height="20" overflow="hidden" color="#675b9b" fill="currentColor"><text y="15" textLength="30" lengthAdjust="spacingAndGlyphs">⠭⢟⣻</text></svg>
+<svg x="340" y="220" width="10" height="20" overflow="hidden" color="#7866ad" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⡿</text></svg>
+<svg x="350" y="220" width="10" height="20" overflow="hidden" color="#7a639f" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⣶</text></svg>
+<svg x="360" y="220" width="10" height="20" overflow="hidden" color="#a97cbe" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⡶</text></svg>
+<svg x="370" y="220" width="10" height="20" overflow="hidden" color="#ab78ac" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⣒</text></svg>
+<svg x="380" y="220" width="10" height="20" overflow="hidden" color="#d48cb9" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⡒</text></svg>
+<svg x="390" y="220" width="10" height="20" overflow="hidden" color="#da89a8" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⠤</text></svg>
+<svg x="400" y="220" width="10" height="20" overflow="hidden" color="#df8797" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⠤</text></svg>
+<svg x="410" y="220" width="10" height="20" overflow="hidden" color="#e68486" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⣀</text></svg>
+<svg x="420" y="220" width="10" height="20" overflow="hidden" color="#ea8274" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⣀</text></svg>
+<svg x="430" y="220" width="10" height="20" overflow="hidden" color="#ec806c" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⡀</text></svg>
+<svg x="440" y="220" width="10" height="20" overflow="hidden" color="#e77c67" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⣀</text></svg>
+<svg x="450" y="220" width="10" height="20" overflow="hidden" color="#e27a66" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⣀</text></svg>
+<svg x="460" y="220" width="10" height="20" overflow="hidden" color="#dc7764" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⣀</text></svg>
+<svg x="470" y="220" width="10" height="20" overflow="hidden" color="#9f5950" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⣤</text></svg>
+<svg x="480" y="220" width="10" height="20" overflow="hidden" color="#955957" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⣤</text></svg>
+<svg x="490" y="220" width="10" height="20" overflow="hidden" color="#c4797d" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⣤</text></svg>
+<svg x="500" y="220" width="10" height="20" overflow="hidden" color="#c27d8c" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⣤</text></svg>
+<svg x="510" y="220" width="10" height="20" overflow="hidden" color="#91617a" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⣀</text></svg>
+<svg x="520" y="220" width="10" height="20" overflow="hidden" color="#9d6a90" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⣀</text></svg>
+<svg x="540" y="220" width="10" height="20" overflow="hidden" color="#957eb5" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⢀</text></svg>
+<svg x="550" y="220" width="10" height="20" overflow="hidden" color="#8b7cbc" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⣀</text></svg>
+<svg x="560" y="220" width="10" height="20" overflow="hidden" color="#a793f3" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⣤</text></svg>
+<svg x="570" y="220" width="10" height="20" overflow="hidden" color="#aa93f9" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⣾</text></svg>
+<svg x="20" y="240" width="10" height="20" overflow="hidden" color="#626199" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⣿</text></svg>
+<svg x="30" y="240" width="10" height="20" overflow="hidden" color="#6f69a9" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⣫</text></svg>
+<svg x="40" y="240" width="10" height="20" overflow="hidden" color="#9383da" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⢖</text></svg>
+<svg x="50" y="240" width="10" height="20" overflow="hidden" color="#ad95fc" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⡢</text></svg>
+<svg x="60" y="240" width="10" height="20" overflow="hidden" color="#ac94fb" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⢍</text></svg>
+<svg x="70" y="240" width="10" height="20" overflow="hidden" color="#a88df3" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⡉</text></svg>
+<svg x="80" y="240" width="10" height="20" overflow="hidden" color="#aa8ff5" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⠒</text></svg>
+<svg x="90" y="240" width="10" height="20" overflow="hidden" color="#ac90f8" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⠢</text></svg>
+<svg x="100" y="240" width="10" height="20" overflow="hidden" color="#ae92fb" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⠤</text></svg>
+<svg x="110" y="240" width="10" height="20" overflow="hidden" color="#af93fc" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⠭</text></svg>
+<svg x="120" y="240" width="10" height="20" overflow="hidden" color="#af93fd" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⠭</text></svg>
+<svg x="130" y="240" width="10" height="20" overflow="hidden" color="#9b86e3" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⣝</text></svg>
+<svg x="140" y="240" width="10" height="20" overflow="hidden" color="#7065a8" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⣿</text></svg>
+<svg x="150" y="240" width="10" height="20" overflow="hidden" color="#67619d" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⣿</text></svg>
+<svg x="160" y="240" width="10" height="20" overflow="hidden" color="#8784cf" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⣿</text></svg>
+<svg x="170" y="240" width="10" height="20" overflow="hidden" color="#9ea5f6" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⣿</text></svg>
+<svg x="180" y="240" width="10" height="20" overflow="hidden" color="#9fa6f7" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⣷</text></svg>
+<svg x="190" y="240" width="10" height="20" overflow="hidden" color="#8697d8" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⣶</text></svg>
+<svg x="200" y="240" width="10" height="20" overflow="hidden" color="#ffffff" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs" font-weight="bold">◆</text></svg>
+<svg x="210" y="240" width="10" height="20" overflow="hidden" color="#587498" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⣶</text></svg>
+<svg x="220" y="240" width="10" height="20" overflow="hidden" color="#5a769b" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⣮</text></svg>
+<svg x="230" y="240" width="10" height="20" overflow="hidden" color="#5a6d97" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⢿</text></svg>
+<svg x="240" y="240" width="10" height="20" overflow="hidden" color="#9aa1ef" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⣿</text></svg>
+<svg x="250" y="240" width="10" height="20" overflow="hidden" color="#a19df4" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⣟</text></svg>
+<svg x="260" y="240" width="10" height="20" overflow="hidden" color="#a29ef6" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⣓</text></svg>
+<svg x="270" y="240" width="10" height="20" overflow="hidden" color="#8c82d2" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⠢</text></svg>
+<svg x="280" y="240" width="10" height="20" overflow="hidden" color="#8f86d7" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⠤</text></svg>
+<svg x="290" y="240" width="10" height="20" overflow="hidden" color="#9389dc" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⢌</text></svg>
+<svg x="300" y="240" width="10" height="20" overflow="hidden" color="#968be1" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⣉</text></svg>
+<svg x="310" y="240" width="10" height="20" overflow="hidden" color="#998fe6" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⣉</text></svg>
+<svg x="320" y="240" width="10" height="20" overflow="hidden" color="#9c91e9" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⣉</text></svg>
+<svg x="330" y="240" width="10" height="20" overflow="hidden" color="#9f93ed" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⣒</text></svg>
+<svg x="340" y="240" width="10" height="20" overflow="hidden" color="#a296ed" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⣚</text></svg>
+<svg x="350" y="240" width="10" height="20" overflow="hidden" color="#ab96e2" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⣫</text></svg>
+<svg x="360" y="240" width="10" height="20" overflow="hidden" color="#9679b1" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⢞</text></svg>
+<svg x="370" y="240" width="10" height="20" overflow="hidden" color="#7a5c84" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⣕</text></svg>
+<svg x="380" y="240" width="10" height="20" overflow="hidden" color="#815b7b" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⡪</text></svg>
+<svg x="390" y="240" width="10" height="20" overflow="hidden" color="#855970" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⣑</text></svg>
+<svg x="400" y="240" width="10" height="20" overflow="hidden" color="#b06d7c" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⠒</text></svg>
+<svg x="410" y="240" width="10" height="20" overflow="hidden" color="#b1696e" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⠤</text></svg>
+<svg x="420" y="240" width="10" height="20" overflow="hidden" color="#b2665f" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⠤</text></svg>
+<svg x="430" y="240" width="10" height="20" overflow="hidden" color="#b16256" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⠬</text></svg>
+<svg x="440" y="240" width="10" height="20" overflow="hidden" color="#92554d" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⢔</text></svg>
+<svg x="450" y="240" width="10" height="20" overflow="hidden" color="#93554d" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⡲</text></svg>
+<svg x="460" y="240" width="10" height="20" overflow="hidden" color="#ed8c76" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⣻</text></svg>
+<svg x="470" y="240" width="10" height="20" overflow="hidden" color="#df8c78" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⣟</text></svg>
+<svg x="480" y="240" width="10" height="20" overflow="hidden" color="#9d6f6c" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⣯</text></svg>
+<svg x="490" y="240" width="10" height="20" overflow="hidden" color="#936d72" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⠿</text></svg>
+<svg x="500" y="240" width="10" height="20" overflow="hidden" color="#76616f" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⣯</text></svg>
+<svg x="510" y="240" width="10" height="20" overflow="hidden" color="#746377" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⡻</text></svg>
+<svg x="520" y="240" width="10" height="20" overflow="hidden" color="#8d86a1" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⣟</text></svg>
+<svg x="530" y="240" width="10" height="20" overflow="hidden" color="#8c8bae" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⠿</text></svg>
+<svg x="540" y="240" width="10" height="20" overflow="hidden" color="#8b8fbb" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⠭</text></svg>
+<svg x="550" y="240" width="10" height="20" overflow="hidden" color="#8a93c9" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⠭</text></svg>
+<svg x="560" y="240" width="10" height="20" overflow="hidden" color="#8898d7" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⢿</text></svg>
+<svg x="570" y="240" width="10" height="20" overflow="hidden" color="#6c72ab" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⢿</text></svg>
+<svg x="20" y="260" width="10" height="20" overflow="hidden" color="#93a5eb" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⢕</text></svg>
+<svg x="30" y="260" width="10" height="20" overflow="hidden" color="#7b81c1" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⡳</text></svg>
+<svg x="40" y="260" width="10" height="20" overflow="hidden" color="#64639c" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⡳</text></svg>
+<svg x="50" y="260" width="10" height="20" overflow="hidden" color="#6a64a2" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⡪</text></svg>
+<svg x="60" y="260" width="10" height="20" overflow="hidden" color="#8b7ccf" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⡢</text></svg>
+<svg x="70" y="260" width="10" height="20" overflow="hidden" color="#8779ca" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⢌</text></svg>
+<svg x="80" y="260" width="10" height="20" overflow="hidden" color="#a891f6" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⡉</text></svg>
+<svg x="90" y="260" width="10" height="20" overflow="hidden" color="#a790f4" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⠒</text></svg>
+<svg x="100" y="260" width="10" height="20" overflow="hidden" color="#63d3d3" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⢒</text></svg>
+<svg x="110" y="260" width="10" height="20" overflow="hidden" color="#796db5" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⣊</text></svg>
+<svg x="120" y="260" width="10" height="20" overflow="hidden" color="#645e99" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⢝</text></svg>
+<svg x="130" y="260" width="10" height="20" overflow="hidden" color="#7c7abf" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⡾</text></svg>
+<svg x="140" y="260" width="10" height="20" overflow="hidden" color="#93a5ec" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⣽</text></svg>
+<svg x="150" y="260" width="10" height="20" overflow="hidden" color="#91a3e9" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⡻</text></svg>
+<svg x="160" y="260" width="10" height="20" overflow="hidden" color="#6a80b0" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⣝</text></svg>
+<svg x="170" y="260" width="10" height="20" overflow="hidden" color="#677dac" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⠯</text></svg>
+<svg x="180" y="260" width="10" height="20" overflow="hidden" color="#557093" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⡻</text></svg>
+<svg x="190" y="260" width="10" height="20" overflow="hidden" color="#6796b9" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⢝</text></svg>
+<svg x="200" y="260" width="10" height="20" overflow="hidden" color="#68e0df" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">┊</text></svg>
+<svg x="210" y="260" width="10" height="20" overflow="hidden" color="#7ac9e6" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⢛</text></svg>
+<svg x="220" y="260" width="10" height="20" overflow="hidden" color="#6fa3c7" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⡒</text></svg>
+<svg x="230" y="260" width="10" height="20" overflow="hidden" color="#72a7cb" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⠭</text></svg>
+<svg x="240" y="260" width="10" height="20" overflow="hidden" color="#5e7ba2" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⡻</text></svg>
+<svg x="250" y="260" width="10" height="20" overflow="hidden" color="#596b95" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⢭</text></svg>
+<svg x="260" y="260" width="10" height="20" overflow="hidden" color="#969dea" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⡢</text></svg>
+<svg x="270" y="260" width="10" height="20" overflow="hidden" color="#939ae5" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⢍</text></svg>
+<svg x="280" y="260" width="10" height="20" overflow="hidden" color="#a39ff8" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⠒</text></svg>
+<svg x="290" y="260" width="20" height="20" overflow="hidden" color="#a4a0f9" fill="currentColor"><text y="15" textLength="20" lengthAdjust="spacingAndGlyphs">⠤⠤</text></svg>
+<svg x="310" y="260" width="10" height="20" overflow="hidden" color="#a39ff8" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⠤</text></svg>
+<svg x="320" y="260" width="10" height="20" overflow="hidden" color="#a39ff7" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⠔</text></svg>
+<svg x="330" y="260" width="10" height="20" overflow="hidden" color="#8086c9" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⢒</text></svg>
+<svg x="340" y="260" width="10" height="20" overflow="hidden" color="#7e83c2" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⣒</text></svg>
+<svg x="350" y="260" width="10" height="20" overflow="hidden" color="#7f7fb4" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⣒</text></svg>
+<svg x="360" y="260" width="10" height="20" overflow="hidden" color="#817ba7" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⣫</text></svg>
+<svg x="370" y="260" width="10" height="20" overflow="hidden" color="#ae93c3" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⢮</text></svg>
+<svg x="380" y="260" width="10" height="20" overflow="hidden" color="#c797bf" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⣪</text></svg>
+<svg x="390" y="260" width="10" height="20" overflow="hidden" color="#8a5f76" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⡢</text></svg>
+<svg x="400" y="260" width="10" height="20" overflow="hidden" color="#93616f" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⢍</text></svg>
+<svg x="410" y="260" width="10" height="20" overflow="hidden" color="#49979b" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⣲</text></svg>
+<svg x="420" y="260" width="10" height="20" overflow="hidden" color="#4a9b9f" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⣶</text></svg>
+<svg x="430" y="260" width="10" height="20" overflow="hidden" color="#4da0a4" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⣾</text></svg>
+<svg x="440" y="260" width="10" height="20" overflow="hidden" color="#4fa5a8" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⣷</text></svg>
+<svg x="450" y="260" width="10" height="20" overflow="hidden" color="#628787" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⣽</text></svg>
+<svg x="460" y="260" width="10" height="20" overflow="hidden" color="#ab998e" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⣿</text></svg>
+<svg x="470" y="260" width="10" height="20" overflow="hidden" color="#8c736c" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⡽</text></svg>
+<svg x="480" y="260" width="10" height="20" overflow="hidden" color="#8e7775" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⠮</text></svg>
+<svg x="490" y="260" width="10" height="20" overflow="hidden" color="#8e7a7f" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⠭</text></svg>
+<svg x="500" y="260" width="10" height="20" overflow="hidden" color="#aaa7b1" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⢒</text></svg>
+<svg x="510" y="260" width="10" height="20" overflow="hidden" color="#a8aabc" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⡪</text></svg>
+<svg x="520" y="260" width="10" height="20" overflow="hidden" color="#a4abc6" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⠔</text></svg>
+<svg x="530" y="260" width="10" height="20" overflow="hidden" color="#8facc9" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⣉</text></svg>
+<svg x="540" y="260" width="10" height="20" overflow="hidden" color="#89aacd" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⠭</text></svg>
+<svg x="550" y="260" width="10" height="20" overflow="hidden" color="#83a7d0" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⢍</text></svg>
+<svg x="560" y="260" width="10" height="20" overflow="hidden" color="#93b2f1" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⡑</text></svg>
+<svg x="570" y="260" width="10" height="20" overflow="hidden" color="#93b2f2" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⢕</text></svg>
+<svg x="20" y="280" width="10" height="20" overflow="hidden" color="#6e92be" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⣒</text></svg>
+<svg x="30" y="280" width="10" height="20" overflow="hidden" color="#8eacea" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⠪</text></svg>
+<svg x="40" y="280" width="10" height="20" overflow="hidden" color="#8ca9e7" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⢮</text></svg>
+<svg x="50" y="280" width="10" height="20" overflow="hidden" color="#8288cc" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⡪</text></svg>
+<svg x="60" y="280" width="10" height="20" overflow="hidden" color="#6867a1" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⡪</text></svg>
+<svg x="70" y="280" width="10" height="20" overflow="hidden" color="#67619d" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⡢</text></svg>
+<svg x="80" y="280" width="10" height="20" overflow="hidden" color="#65d9d8" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⣬</text></svg>
+<svg x="90" y="280" width="10" height="20" overflow="hidden" color="#64d6d6" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⣟</text></svg>
+<svg x="100" y="280" width="10" height="20" overflow="hidden" color="#70d2e0" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⠿</text></svg>
+<svg x="110" y="280" width="10" height="20" overflow="hidden" color="#61cfcf" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⣿</text></svg>
+<svg x="120" y="280" width="10" height="20" overflow="hidden" color="#5fcbcc" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⣯</text></svg>
+<svg x="130" y="280" width="10" height="20" overflow="hidden" color="#72d5e3" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⣾</text></svg>
+<svg x="140" y="280" width="10" height="20" overflow="hidden" color="#5a82a2" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⣷</text></svg>
+<svg x="150" y="280" width="10" height="20" overflow="hidden" color="#5c86a6" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⣝</text></svg>
+<svg x="160" y="280" width="10" height="20" overflow="hidden" color="#5f8aaa" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⣒</text></svg>
+<svg x="170" y="280" width="10" height="20" overflow="hidden" color="#628eaf" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⠭</text></svg>
+<svg x="180" y="280" width="10" height="20" overflow="hidden" color="#76c2df" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⣊</text></svg>
+<svg x="190" y="280" width="10" height="20" overflow="hidden" color="#78c5e2" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⠕</text></svg>
+<svg x="200" y="280" width="10" height="20" overflow="hidden" color="#68e0df" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">┊</text></svg>
+<svg x="210" y="280" width="10" height="20" overflow="hidden" color="#6bc7d5" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⣁</text></svg>
+<svg x="220" y="280" width="10" height="20" overflow="hidden" color="#69c4d2" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⣈</text></svg>
+<svg x="230" y="280" width="20" height="20" overflow="hidden" color="#7bcbe8" fill="currentColor"><text y="15" textLength="20" lengthAdjust="spacingAndGlyphs">⠑⢔</text></svg>
+<svg x="250" y="280" width="10" height="20" overflow="hidden" color="#77aed4" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⢕</text></svg>
+<svg x="260" y="280" width="10" height="20" overflow="hidden" color="#586b94" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⡪</text></svg>
+<svg x="270" y="280" width="10" height="20" overflow="hidden" color="#6d7ab0" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⡢</text></svg>
+<svg x="280" y="280" width="10" height="20" overflow="hidden" color="#9097e1" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⡉</text></svg>
+<svg x="290" y="280" width="10" height="20" overflow="hidden" color="#8e94dd" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⠒</text></svg>
+<svg x="300" y="280" width="10" height="20" overflow="hidden" color="#8a91d8" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⠒</text></svg>
+<svg x="310" y="280" width="10" height="20" overflow="hidden" color="#878dd3" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⠒</text></svg>
+<svg x="320" y="280" width="10" height="20" overflow="hidden" color="#606d9d" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⢊</text></svg>
+<svg x="330" y="280" width="10" height="20" overflow="hidden" color="#5f6b9b" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⡡</text></svg>
+<svg x="340" y="280" width="10" height="20" overflow="hidden" color="#5e6a97" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⠔</text></svg>
+<svg x="350" y="280" width="10" height="20" overflow="hidden" color="#67789e" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⢒</text></svg>
+<svg x="360" y="280" width="10" height="20" overflow="hidden" color="#6d7a9c" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⣒</text></svg>
+<svg x="370" y="280" width="10" height="20" overflow="hidden" color="#737c99" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⣵</text></svg>
+<svg x="380" y="280" width="10" height="20" overflow="hidden" color="#7a7f97" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⣷</text></svg>
+<svg x="390" y="280" width="10" height="20" overflow="hidden" color="#4b8189" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⣽</text></svg>
+<svg x="400" y="280" width="10" height="20" overflow="hidden" color="#479398" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⣽</text></svg>
+<svg x="410" y="280" width="10" height="20" overflow="hidden" color="#a6b2b3" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⣿</text></svg>
+<svg x="420" y="280" width="10" height="20" overflow="hidden" color="#998d88" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⣷</text></svg>
+<svg x="430" y="280" width="10" height="20" overflow="hidden" color="#9f8f86" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⡿</text></svg>
+<svg x="440" y="280" width="10" height="20" overflow="hidden" color="#826b66" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⠋</text></svg>
+<svg x="450" y="280" width="10" height="20" overflow="hidden" color="#51aaad" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⠙</text></svg>
+<svg x="460" y="280" width="10" height="20" overflow="hidden" color="#4d8083" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⠿</text></svg>
+<svg x="470" y="280" width="10" height="20" overflow="hidden" color="#89a19b" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⡿</text></svg>
+<svg x="480" y="280" width="10" height="20" overflow="hidden" color="#adb5ae" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⡭</text></svg>
+<svg x="490" y="280" width="10" height="20" overflow="hidden" color="#a8b3b4" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⠭</text></svg>
+<svg x="500" y="280" width="10" height="20" overflow="hidden" color="#a2b2ba" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⠥</text></svg>
+<svg x="510" y="280" width="10" height="20" overflow="hidden" color="#9cb1c0" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⠒</text></svg>
+<svg x="520" y="280" width="10" height="20" overflow="hidden" color="#6d8fa0" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⣉</text></svg>
+<svg x="530" y="280" width="10" height="20" overflow="hidden" color="#678ba0" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⠤</text></svg>
+<svg x="540" y="280" width="10" height="20" overflow="hidden" color="#62879f" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⠤</text></svg>
+<svg x="550" y="280" width="10" height="20" overflow="hidden" color="#5e849f" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⠤</text></svg>
+<svg x="560" y="280" width="10" height="20" overflow="hidden" color="#59819f" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⣈</text></svg>
+<svg x="570" y="280" width="10" height="20" overflow="hidden" color="#79a1d0" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⠢</text></svg>
+<svg x="20" y="300" width="10" height="20" overflow="hidden" color="#527693" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⠤</text></svg>
+<svg x="30" y="300" width="10" height="20" overflow="hidden" color="#517592" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⠭</text></svg>
+<svg x="40" y="300" width="10" height="20" overflow="hidden" color="#507491" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⢕</text></svg>
+<svg x="50" y="300" width="10" height="20" overflow="hidden" color="#507390" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⣻</text></svg>
+<svg x="60" y="300" width="10" height="20" overflow="hidden" color="#67dedd" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⣾</text></svg>
+<svg x="70" y="300" width="10" height="20" overflow="hidden" color="#66dbdb" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⣾</text></svg>
+<svg x="80" y="300" width="10" height="20" overflow="hidden" color="#5f9bb4" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⣿</text></svg>
+<svg x="90" y="300" width="10" height="20" overflow="hidden" color="#527693" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⣳</text></svg>
+<svg x="100" y="300" width="10" height="20" overflow="hidden" color="#537795" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⡿</text></svg>
+<svg x="110" y="300" width="10" height="20" overflow="hidden" color="#587499" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⠋</text></svg>
+<svg x="120" y="300" width="10" height="20" overflow="hidden" color="#7790c6" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⠁</text></svg>
+<svg x="130" y="300" width="10" height="20" overflow="hidden" color="#5dc7c8" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⠈</text></svg>
+<svg x="140" y="300" width="10" height="20" overflow="hidden" color="#5bc2c4" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⠻</text></svg>
+<svg x="150" y="300" width="10" height="20" overflow="hidden" color="#59bebf" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⣵</text></svg>
+<svg x="160" y="300" width="10" height="20" overflow="hidden" color="#71d3e1" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⢖</text></svg>
+<svg x="170" y="300" width="10" height="20" overflow="hidden" color="#70d2e0" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⠭</text></svg>
+<svg x="180" y="300" width="10" height="20" overflow="hidden" color="#6fd0de" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⠔</text></svg>
+<svg x="190" y="300" width="10" height="20" overflow="hidden" color="#51aaad" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⢊</text></svg>
+<svg x="200" y="300" width="10" height="20" overflow="hidden" color="#68e0df" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">┊</text></svg>
+<svg x="210" y="300" width="10" height="20" overflow="hidden" color="#4da1a4" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⣀</text></svg>
+<svg x="220" y="300" width="10" height="20" overflow="hidden" color="#4b9ca0" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⣀</text></svg>
+<svg x="230" y="300" width="10" height="20" overflow="hidden" color="#67c0ce" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⠑</text></svg>
+<svg x="240" y="300" width="10" height="20" overflow="hidden" color="#65bcca" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⠢</text></svg>
+<svg x="250" y="300" width="10" height="20" overflow="hidden" color="#7bcbe8" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⡡</text></svg>
+<svg x="260" y="300" width="10" height="20" overflow="hidden" color="#79b2d8" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⡪</text></svg>
+<svg x="270" y="300" width="10" height="20" overflow="hidden" color="#6586af" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⢌</text></svg>
+<svg x="280" y="300" width="10" height="20" overflow="hidden" color="#586b94" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⠬</text></svg>
+<svg x="290" y="300" width="10" height="20" overflow="hidden" color="#596b95" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⣑</text></svg>
+<svg x="300" y="300" width="10" height="20" overflow="hidden" color="#6571a4" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⠒</text></svg>
+<svg x="310" y="300" width="10" height="20" overflow="hidden" color="#5b6e99" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⣉</text></svg>
+<svg x="320" y="300" width="10" height="20" overflow="hidden" color="#5d709b" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⠥</text></svg>
+<svg x="330" y="300" width="10" height="20" overflow="hidden" color="#779dcc" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⢒</text></svg>
+<svg x="340" y="300" width="10" height="20" overflow="hidden" color="#7aa1cf" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⡩</text></svg>
+<svg x="350" y="300" width="10" height="20" overflow="hidden" color="#81a4cd" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⠥</text></svg>
+<svg x="360" y="300" width="10" height="20" overflow="hidden" color="#8cc1dd" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⢔</text></svg>
+<svg x="370" y="300" width="10" height="20" overflow="hidden" color="#8ec0d6" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⡲</text></svg>
+<svg x="380" y="300" width="10" height="20" overflow="hidden" color="#448d92" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⣻</text></svg>
+<svg x="390" y="300" width="10" height="20" overflow="hidden" color="#469095" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⠋</text></svg>
+<svg x="400" y="300" width="10" height="20" overflow="hidden" color="#836c78" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⠈</text></svg>
+<svg x="410" y="300" width="10" height="20" overflow="hidden" color="#85696f" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⠉</text></svg>
+<svg x="460" y="300" width="10" height="20" overflow="hidden" color="#53aeb1" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⠈</text></svg>
+<svg x="470" y="300" width="10" height="20" overflow="hidden" color="#55b3b5" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⠻</text></svg>
+<svg x="480" y="300" width="10" height="20" overflow="hidden" color="#4f8488" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⣞</text></svg>
+<svg x="490" y="300" width="10" height="20" overflow="hidden" color="#577c81" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⠭</text></svg>
+<svg x="500" y="300" width="10" height="20" overflow="hidden" color="#557a82" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⣉</text></svg>
+<svg x="510" y="300" width="10" height="20" overflow="hidden" color="#527983" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⡩</text></svg>
+<svg x="520" y="300" width="10" height="20" overflow="hidden" color="#507885" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⠤</text></svg>
+<svg x="530" y="300" width="10" height="20" overflow="hidden" color="#4f7887" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⠤</text></svg>
+<svg x="540" y="300" width="10" height="20" overflow="hidden" color="#4e7889" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⠤</text></svg>
+<svg x="550" y="300" width="10" height="20" overflow="hidden" color="#4d798c" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⠤</text></svg>
+<svg x="560" y="300" width="10" height="20" overflow="hidden" color="#4c7a90" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⢄</text></svg>
+<svg x="570" y="300" width="10" height="20" overflow="hidden" color="#577e9d" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⡑</text></svg>
+<svg x="20" y="320" width="10" height="20" overflow="hidden" color="#52849b" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⠒</text></svg>
+<svg x="30" y="320" width="10" height="20" overflow="hidden" color="#66bdcb" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⣒</text></svg>
+<svg x="40" y="320" width="10" height="20" overflow="hidden" color="#68c1cf" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⡪</text></svg>
+<svg x="50" y="320" width="20" height="20" overflow="hidden" color="#67dede" fill="currentColor"><text y="15" textLength="20" lengthAdjust="spacingAndGlyphs">⡛⠁</text></svg>
+<svg x="160" y="320" width="10" height="20" overflow="hidden" color="#57b9bb" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⠉</text></svg>
+<svg x="170" y="320" width="10" height="20" overflow="hidden" color="#55b4b6" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⠒</text></svg>
+<svg x="180" y="320" width="10" height="20" overflow="hidden" color="#53afb2" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⠉</text></svg>
+<svg x="190" y="320" width="10" height="20" overflow="hidden" color="#52adb0" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⠁</text></svg>
+<svg x="200" y="320" width="10" height="20" overflow="hidden" color="#68e0df" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">┊</text></svg>
+<svg x="230" y="320" width="10" height="20" overflow="hidden" color="#49989c" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⠑</text></svg>
+<svg x="240" y="320" width="10" height="20" overflow="hidden" color="#479498" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⠢</text></svg>
+<svg x="250" y="320" width="10" height="20" overflow="hidden" color="#469196" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⣈</text></svg>
+<svg x="260" y="320" width="10" height="20" overflow="hidden" color="#61b3c1" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⠪</text></svg>
+<svg x="270" y="320" width="10" height="20" overflow="hidden" color="#7ac9e6" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⡳</text></svg>
+<svg x="280" y="320" width="10" height="20" overflow="hidden" color="#7db8df" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⣕</text></svg>
+<svg x="290" y="320" width="10" height="20" overflow="hidden" color="#7fbae2" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⣢</text></svg>
+<svg x="300" y="320" width="10" height="20" overflow="hidden" color="#6e92bd" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⠭</text></svg>
+<svg x="310" y="320" width="10" height="20" overflow="hidden" color="#82bfe7" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⣔</text></svg>
+<svg x="320" y="320" width="10" height="20" overflow="hidden" color="#83c0e9" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⡪</text></svg>
+<svg x="330" y="320" width="10" height="20" overflow="hidden" color="#71bad5" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⢥</text></svg>
+<svg x="340" y="320" width="10" height="20" overflow="hidden" color="#70b6d0" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⣒</text></svg>
+<svg x="350" y="320" width="10" height="20" overflow="hidden" color="#6fb2c8" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⠭</text></svg>
+<svg x="360" y="320" width="10" height="20" overflow="hidden" color="#4d8893" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⣕</text></svg>
+<svg x="370" y="320" width="10" height="20" overflow="hidden" color="#438a90" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⡽</text></svg>
+<svg x="380" y="320" width="10" height="20" overflow="hidden" color="#448b90" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⠁</text></svg>
+<svg x="480" y="320" width="10" height="20" overflow="hidden" color="#57b8ba" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⠈</text></svg>
+<svg x="490" y="320" width="10" height="20" overflow="hidden" color="#59bdbe" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⠫</text></svg>
+<svg x="500" y="320" width="10" height="20" overflow="hidden" color="#5bc2c3" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⢖</text></svg>
+<svg x="510" y="320" width="10" height="20" overflow="hidden" color="#528e95" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⡒</text></svg>
+<svg x="520" y="320" width="10" height="20" overflow="hidden" color="#53929a" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⠒</text></svg>
+<svg x="530" y="320" width="10" height="20" overflow="hidden" color="#55959f" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⠒</text></svg>
+<svg x="540" y="320" width="10" height="20" overflow="hidden" color="#569aa5" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⠢</text></svg>
+<svg x="550" y="320" width="10" height="20" overflow="hidden" color="#579eab" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⠤</text></svg>
+<svg x="560" y="320" width="10" height="20" overflow="hidden" color="#59a3b1" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⣀</text></svg>
+<svg x="570" y="320" width="10" height="20" overflow="hidden" color="#5ba8b6" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⣈</text></svg>
+<rect x="20" y="360" width="280" height="20" fill="#191e31"/>
+<rect x="300" y="360" width="10" height="20" fill="#303853"/>
+<rect x="310" y="360" width="270" height="20" fill="#191e31"/>
+<svg x="30" y="360" width="10" height="20" overflow="hidden" color="#68e0df" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs" font-weight="bold">◆</text></svg>
+<svg x="50" y="360" width="100" height="20" overflow="hidden" color="#eef3ff" fill="currentColor"><text y="15" textLength="100" lengthAdjust="spacingAndGlyphs" font-weight="bold">Wave probe</text></svg>
+<svg x="210" y="360" width="30" height="20" overflow="hidden" color="#68e0df" fill="currentColor"><text y="15" textLength="30" lengthAdjust="spacingAndGlyphs">⢀⠤⢄</text></svg>
+<svg x="290" y="360" width="10" height="20" overflow="hidden" color="#68e0df" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⢀</text></svg>
+<svg x="300" y="360" width="10" height="20" overflow="hidden" color="#eef3ff" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs" font-weight="bold">⠤</text></svg>
+<svg x="310" y="360" width="10" height="20" overflow="hidden" color="#b192ff" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⢄</text></svg>
+<svg x="360" y="360" width="40" height="20" overflow="hidden" color="#b192ff" fill="currentColor"><text y="15" textLength="40" lengthAdjust="spacingAndGlyphs">⢀⠔⠢⡀</text></svg>
+<svg x="440" y="360" width="40" height="20" overflow="hidden" color="#eef3ff" fill="currentColor"><text y="15" textLength="40" lengthAdjust="spacingAndGlyphs" font-weight="bold">Time</text></svg>
+<rect x="20" y="380" width="280" height="20" fill="#191e31"/>
+<rect x="300" y="380" width="10" height="20" fill="#303853"/>
+<rect x="310" y="380" width="270" height="20" fill="#191e31"/>
+<svg x="50" y="380" width="100" height="20" overflow="hidden" color="#929fb9" fill="currentColor"><text y="15" textLength="100" lengthAdjust="spacingAndGlyphs">Column 019</text></svg>
+<svg x="190" y="380" width="10" height="20" overflow="hidden" color="#5a6481" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">·</text></svg>
+<svg x="200" y="380" width="20" height="20" overflow="hidden" color="#68e0df" fill="currentColor"><text y="15" textLength="20" lengthAdjust="spacingAndGlyphs">⡰⠁</text></svg>
+<svg x="230" y="380" width="10" height="20" overflow="hidden" color="#5a6481" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">·</text></svg>
+<svg x="240" y="380" width="20" height="20" overflow="hidden" color="#68e0df" fill="currentColor"><text y="15" textLength="20" lengthAdjust="spacingAndGlyphs">⠱⡀</text></svg>
+<svg x="270" y="380" width="30" height="20" overflow="hidden" color="#68e0df" fill="currentColor"><text y="15" textLength="30" lengthAdjust="spacingAndGlyphs">⢀⠔⠁</text></svg>
+<svg x="300" y="380" width="10" height="20" overflow="hidden" color="#eef3ff" fill="currentColor"><path fill="none" stroke="currentColor" stroke-width="2" d="M5 0V20"/></svg>
+<svg x="310" y="380" width="10" height="20" overflow="hidden" color="#5a6481" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">·</text></svg>
+<svg x="320" y="380" width="20" height="20" overflow="hidden" color="#b192ff" fill="currentColor"><text y="15" textLength="20" lengthAdjust="spacingAndGlyphs">⠣⡀</text></svg>
+<svg x="350" y="380" width="20" height="20" overflow="hidden" color="#b192ff" fill="currentColor"><text y="15" textLength="20" lengthAdjust="spacingAndGlyphs">⢀⠎</text></svg>
+<svg x="390" y="380" width="20" height="20" overflow="hidden" color="#b192ff" fill="currentColor"><text y="15" textLength="20" lengthAdjust="spacingAndGlyphs">⠘⡄</text></svg>
+<svg x="440" y="380" width="60" height="20" overflow="hidden" color="#68e0df" fill="currentColor"><text y="15" textLength="60" lengthAdjust="spacingAndGlyphs">2.00 s</text></svg>
+<rect x="20" y="400" width="280" height="20" fill="#191e31"/>
+<rect x="300" y="400" width="10" height="20" fill="#303853"/>
+<rect x="310" y="400" width="270" height="20" fill="#191e31"/>
+<svg x="50" y="400" width="80" height="20" overflow="hidden" color="#68e0df" fill="currentColor"><text y="15" textLength="80" lengthAdjust="spacingAndGlyphs">5.6 dots</text></svg>
+<svg x="190" y="400" width="10" height="20" overflow="hidden" color="#68e0df" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">⠜</text></svg>
+<svg x="250" y="400" width="30" height="20" overflow="hidden" color="#68e0df" fill="currentColor"><text y="15" textLength="30" lengthAdjust="spacingAndGlyphs">⠈⠒⠊</text></svg>
+<svg x="300" y="400" width="10" height="20" overflow="hidden" color="#eef3ff" fill="currentColor"><path fill="none" stroke="currentColor" stroke-width="2" d="M5 0V20"/></svg>
+<svg x="330" y="400" width="30" height="20" overflow="hidden" color="#b192ff" fill="currentColor"><text y="15" textLength="30" lengthAdjust="spacingAndGlyphs">⠑⠤⠃</text></svg>
+<svg x="400" y="400" width="20" height="20" overflow="hidden" color="#b192ff" fill="currentColor"><text y="15" textLength="20" lengthAdjust="spacingAndGlyphs">⠈⠦</text></svg>
+<svg x="440" y="400" width="100" height="20" overflow="hidden" color="#929fb9" fill="currentColor"><text y="15" textLength="100" lengthAdjust="spacingAndGlyphs">±12 s view</text></svg>
+<rect x="20" y="440" width="10" height="20" fill="#191e31"/>
+<rect x="30" y="440" width="50" height="20" fill="#303853"/>
+<rect x="80" y="440" width="70" height="20" fill="#191e31"/>
+<rect x="150" y="440" width="30" height="20" fill="#303853"/>
+<rect x="180" y="440" width="80" height="20" fill="#191e31"/>
+<rect x="260" y="440" width="20" height="20" fill="#303853"/>
+<rect x="280" y="440" width="70" height="20" fill="#191e31"/>
+<rect x="350" y="440" width="10" height="20" fill="#303853"/>
+<rect x="360" y="440" width="80" height="20" fill="#191e31"/>
+<rect x="440" y="440" width="10" height="20" fill="#303853"/>
+<rect x="450" y="440" width="130" height="20" fill="#191e31"/>
+<svg x="30" y="440" width="50" height="20" overflow="hidden" color="#b1c6ff" fill="currentColor"><text y="15" textLength="50" lengthAdjust="spacingAndGlyphs" font-weight="bold">Space</text></svg>
+<svg x="90" y="440" width="40" height="20" overflow="hidden" color="#b8c3dc" fill="currentColor"><text y="15" textLength="40" lengthAdjust="spacingAndGlyphs">play</text></svg>
+<svg x="150" y="440" width="30" height="20" overflow="hidden" color="#b1c6ff" fill="currentColor"><text y="15" textLength="30" lengthAdjust="spacingAndGlyphs" font-weight="bold">A/D</text></svg>
+<svg x="190" y="440" width="50" height="20" overflow="hidden" color="#b8c3dc" fill="currentColor"><text y="15" textLength="50" lengthAdjust="spacingAndGlyphs">probe</text></svg>
+<svg x="260" y="440" width="20" height="20" overflow="hidden" color="#b1c6ff" fill="currentColor"><text y="15" textLength="20" lengthAdjust="spacingAndGlyphs" font-weight="bold">[]</text></svg>
+<svg x="290" y="440" width="40" height="20" overflow="hidden" color="#b8c3dc" fill="currentColor"><text y="15" textLength="40" lengthAdjust="spacingAndGlyphs">step</text></svg>
+<svg x="350" y="440" width="10" height="20" overflow="hidden" color="#b1c6ff" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs" font-weight="bold">T</text></svg>
+<svg x="370" y="440" width="50" height="20" overflow="hidden" color="#b8c3dc" fill="currentColor"><text y="15" textLength="50" lengthAdjust="spacingAndGlyphs">color</text></svg>
+<svg x="440" y="440" width="10" height="20" overflow="hidden" color="#b1c6ff" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs" font-weight="bold">Q</text></svg>
+<svg x="460" y="440" width="40" height="20" overflow="hidden" color="#b8c3dc" fill="currentColor"><text y="15" textLength="40" lengthAdjust="spacingAndGlyphs">quit</text></svg>
+</svg>

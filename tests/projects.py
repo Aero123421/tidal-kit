@@ -24,7 +24,9 @@ def check(exe):
     assert (ROOT / "docs/projects.svg").read_bytes() == svg, "Regenerate docs/projects.svg with projects --svg 84 20"
     example = (ROOT / "docs/COMPONENTS.md").read_text(encoding="utf-8")
     sample = re.search(r"^```text\n(.+?)\n```", example, re.M | re.S).group(1)
-    for w, h in ((1, 1), (24, 5), (30, 14), (31, 16), (59, 17), (60, 17), (84, 20), (120, 36)):
+    sizes = ((1, 1), (24, 5), (30, 9), (32, 9), (30, 14), (31, 16), (40, 15),
+             (59, 17), (60, 9), (60, 17), (84, 20), (110, 30), (120, 36))
+    for w, h in sizes:
         size = str(w), str(h)
         text = export(exe, "--snapshot", *size).decode("utf-8")
         rows = text.split("\n")
@@ -39,7 +41,9 @@ def check(exe):
         if w >= 30:
             assert "In review" in text and "Release notes" in text
             assert "In review" in "".join(node.itertext())
+            assert "Mark complete" in text and "install." in text
             assert any("Projects" in line and "Details" in line for line in rows) == (w >= 60)
+            assert ("Activity · 7 days" in text and "38 edits" in text) == (w >= 60 and h >= 17)
         if (w, h) == (84, 20):
             assert data == svg and export(exe, "--snapshot").decode("utf-8") == text
         if (w, h) == (60, 17):
@@ -48,7 +52,7 @@ def check(exe):
                  ("--snapshot", "20"), ("--svg", "2", "3", "extra"), ("--bad",)):
         run = subprocess.run([exe, *args], stdin=subprocess.DEVNULL, capture_output=True, timeout=10)
         assert run.returncode != 0 and not run.stdout, (args, run.returncode, run.stdout[:50])
-    print("PASS Projects text and SVG at 8 sizes, docs match, invalid arguments fail")
+    print(f"PASS Projects text and SVG at {len(sizes)} sizes, docs match, invalid arguments fail")
 
 
 if __name__ == "__main__":

@@ -5,15 +5,74 @@ Zig製のターミナルUI（TUI）フレームワークです。**Zig・Rust・
 [English](README.md) · [ドキュメント一覧](docs/README.md) · [Zig](docs/ZIG.md) · [Rust](docs/RUST.md) · [Go](docs/GO.md) · [TypeScript](bindings/js/README.ja.md) · [AI向け実装ガイド](docs/AI.md) · [MIT](LICENSE)
 
 <picture>
+  <source media="(max-width: 700px)" srcset="docs/horizon-narrow.svg">
+  <img src="docs/horizon.svg" alt="開始から2秒のHorizon。白いひし形が波の上の1点を示し、下のグラフにはその点の高さの変化が映る。">
+</picture>
+
+**デモを起動したら、水面をクリックしてみてください。** 白いひし形がその列の波の高さを示し、下のグラフで前後12秒の変化を追えます。[Horizon](examples/demo.zig) の水面は点字、夕日はブロック文字で描いています。
+
+[Zig 0.14.1](https://ziglang.org/download/) と36列×12行以上のフルカラー対応端末を用意し、クローンしたリポジトリで実行します。Zigのコアに外部ライブラリは不要です。
+
+```sh
+zig build demo
+```
+
+ドラッグか **A** と **D** で測る位置を変え、**[** と **]** で0.25秒ずつ時間を進めたり戻したりできます。**Space** で一時停止・再開、**T** で配色を変更。**Tab** を押すと、[結び目](docs/GRAPHICS.md#orbit)をドラッグや **WASD** で回せます。もう一度押すと[文字の幅とバイト列を調べる画面](docs/GRAPHICS.md#type)に移ります。**Ctrl+C** で終了します。[波の描き方](examples/ocean.zig) · [この画面を出力する](docs/GRAPHICS.md#horizon)
+
+## どの変更から読むか、地図で決める
+
+[Tidal自身の変更履歴を開いた画面](docs/GIT-REVIEW.md)です。横に並んだ棒はそれぞれ1ファイル。追加した行は上に、削除した行は下に伸びます。狭い画面では隣り合うファイルが1本の棒にまとまります。気になるグループを選び、**Enter** で拡大できます。
+
+<picture>
+  <source media="(max-width: 700px)" srcset="docs/git-review-map-narrow.svg">
+  <img src="docs/git-review-map.svg" alt="Tidal Kitの変更57ファイルを一覧表示。オレンジ色の印はsrc/diff.zigの位置を示し、狭い画面ではそのファイルを含むグループを示す。">
+</picture>
+
+Gitを用意し、コミットが2件以上あるクローンで直近の変更を開きます。
+
+```sh
+zig build review -- --base HEAD~1 --map
+```
+
+**Enter** でファイルを開き、コードの上にある棒をクリックすると、該当箇所に移動します。**/** で検索、**m** で地図に戻ります。**Space** で確認済みにすると、次の未確認ファイルが開きます。100列×20行以上のカラー端末では、サイドバーに浮かぶ船が進み具合を示します。**v** で絵を隠し、**q** で終了します。[レビューアー](examples/review.zig)はファイルの編集やステージ操作を行いません。
+
+<picture>
+  <source media="(max-width: 700px)" srcset="docs/git-review-narrow.svg">
+  <img src="docs/git-review.svg" alt="同じファイルを開いた画面。上部に変更の分布、下に構文の色分けと行内の変更部分を強調したZigコード。">
+</picture>
+
+[グラフ](docs/CHARTS.md)と[差分ビュー](docs/DIFF.md)はZig・Rust・Goで使えます。[共通テスト](tests/review_parity.py)では、同じ操作の後に表示される文字と、RGBの色情報を含む端末出力を照合します。
+
+<details>
+<summary>端末を狭めても、同じ変更を読み続ける</summary>
+
+<picture>
+  <source media="(max-width: 700px)" srcset="docs/changes-narrow.svg">
+  <img src="docs/changes.svg" alt="2ファイルの差分を表示するChanges。画面の幅に合わせて変更前後を左右または上下に表示。">
+</picture>
+
+`zig build changes -- --sample --split` を実行し、**n** で次の変更箇所に移動してから、幅を72列未満に縮めてみてください。[差分ビュー](examples/changes.zig)が選択中の行を保ったまま1列に切り替わります。幅を広げると左右の比較に戻ります。[48列](docs/changes-narrow.svg)と[96列](docs/changes.svg)の表示を比較できます。
+
+</details>
+
+### パイプで使う
+
+LinuxかmacOSのフォアグラウンド端末では、パイプで差分を `changes` に渡したり、途中に選択画面を挟んだりできます。選択画面は制御端末に描かれ、選んだ1行だけが標準出力に返ります。
+
+```sh
+zig build apps
+git diff --no-color | zig-out/bin/changes --split
+printf '%s\n' London 東京 Lima | zig-out/bin/choose
+```
+
+## 1種類の文字で海辺を描く
+
+<picture>
   <source media="(prefers-reduced-motion: reduce)" srcset="docs/coast-still.svg">
   <img src="docs/coast.svg" alt="夕暮れの海に浮かぶヨットと灯台。Tidal Kitの文字の下をカモメが飛び、水面で夕日が揺れる。">
 </picture>
 
 **この絵に使った文字は `▀` の1種類です。** 文字色でセルの上半分、背景色で下半分を塗ると、160列×36行の端末に160×72個の色を置けます。[タイトルの文字も、カモメも、波に映る夕日も](examples/coast_art.zig)同じ仕組みで描いています。
-
-## まず動かす
-
-**[Zig 0.14.1](https://ziglang.org/download/)** を用意し、フルカラー対応の端末でリポジトリのルートから実行します。Zigのコアに外部パッケージは不要です。
 
 ```sh
 zig build coast
@@ -21,7 +80,7 @@ zig build coast
 
 波をクリックするか **I** を押すと、時間が止まり、選んだセルの上下のRGB値が見えます。矢印キーで移動、**Space** でコマ送り、もう一度 **I** で再生に戻ります。**T** でタイトルを消し、**Q** で終了します。
 
-冒頭の[アニメーション](examples/coast_svg.zig)は、[実際のアプリ](examples/coast.zig)から48フレームを記録したものです。変化のないセルは飛ばすので、端末に書き出す文字数は初回が **5,760文字**、続く47フレームは中央値で **294文字**。`zig build coast -- --stats` で同じ条件の測定を再現できます。
+上の[アニメーション](examples/coast_svg.zig)は、[実際のアプリ](examples/coast.zig)から48フレームを記録したものです。変化のないセルは飛ばすので、端末に書き出す文字数は初回が **5,760文字**、続く47フレームは中央値で **294文字**。`zig build coast -- --stats` で同じ条件の測定を再現できます。
 
 <details>
 <summary>波の反射を1セルだけZigで描く</summary>
@@ -39,44 +98,6 @@ pixels.plot(80, 57, 0x416a92);
 ```
 
 </details>
-
-## 狭い端末でGitの差分を読む
-
-<picture>
-  <source media="(max-width: 700px)" srcset="docs/changes-narrow.svg">
-  <img src="docs/changes.svg" alt="2ファイルの差分を表示するChanges。画面の幅に合わせて変更前後を左右または上下に表示。">
-</picture>
-
-`zig build changes -- --sample --split` を実行し、**n** で次の変更箇所に移動してから、幅を72列未満に縮めてみてください。[差分ビュー](examples/changes.zig)が選択中の行を保ったまま1列に切り替わります。幅を広げると左右の比較に戻ります。[48列](docs/changes-narrow.svg)と[96列](docs/changes.svg)の表示や、[Zig・Rust・Goの実装](tests/review_widgets)を比較できます。
-
-### 実際のコミットをレビューする
-
-[`tidal-review`](docs/GIT-REVIEW.md) はこの差分ビューを使い、作業中の変更、ステージ済みの変更、ブランチ全体を切り替えて読めます。GitとZig 0.14.1を用意し、2件以上のコミットがあるクローンから直近のコミットを開いてみてください。
-
-```sh
-zig build review -- --base HEAD~1
-```
-
-**f** でファイルを絞り込み、**/** で差分内を検索します。**Space** で確認済みの印を付けると次の未確認ファイルに進みます。**i** で次のコミットに入る内容を表示し、**q** で終了します。[アプリ](examples/review.zig)はファイルの編集やステージ操作を行いません。
-
-<details>
-<summary>Tidal自身の画面のはみ出しを直したコミットを開いた例</summary>
-
-![9ファイルのうち、差分見出しを枠内に収めるZigの修正を選択した画面。](docs/git-review.svg)
-
-[レビューアー](examples/review/model.zig)はファイルを切り替えても、選択していたソース行を覚えています。[共通テスト](tests/review_parity.py)では、検索が左右どちらの行に一致したかをZig・Rust・Goで照合します。[単体でのインストール手順](docs/GIT-REVIEW.md#install-only-the-reviewer)
-
-</details>
-
-### パイプで使う
-
-LinuxかmacOSのフォアグラウンド端末では、パイプで差分を `changes` に渡したり、途中に選択画面を挟んだりできます。選択画面は制御端末に描かれ、選んだ1行だけが標準出力に返ります。
-
-```sh
-zig build apps
-git diff --no-color | zig-out/bin/changes --split
-printf '%s\n' London 東京 Lima | zig-out/bin/choose
-```
 
 ## 文字セルとピクセルで描き比べる
 
@@ -107,6 +128,8 @@ printf '%s\n' London 東京 Lima | zig-out/bin/choose
 実運用では[キーボード操作と配色](docs/ACCESSIBILITY.md)、[日本語入力](docs/IME.md)、[文字幅の制約](docs/TEXT-WIDTH.md)、[端末と標準入出力の分離](docs/TERMINAL.md)もご確認ください。
 
 ## 自分のアプリを作る
+
+![Projectsの一覧と、選択中のプロジェクトの進捗、直近7日間の作業量。](docs/projects.svg)
 
 [Projectsのテンプレート](docs/STARTERS.md)には検索できる一覧、詳細ペイン、確認ダイアログがあります。ビルド設定、SDKのソース、テストを含むディレクトリを生成します。ほかに `counter`、`compose`、`jobs` を選べます。
 

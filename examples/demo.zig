@@ -5,10 +5,13 @@ const g = ui.graphics;
 const layout = ui.layout;
 const Canvas = ui.Canvas;
 const Str = []const u8;
-const bg = 0x0b0e18;
+const ocean = @import("ocean.zig");
+const chrome = @import("review/chrome.zig");
+const bg = chrome.theme.bg;
 const ink = 0xeef3ff;
 const muted = 0x929fb9;
-const edge = 0x283248;
+const TypeLab = @import("type_lab.zig");
+const orbit = @import("orbit_lab.zig");
 const themes = [_][3]u32{ .{ 0x68e0df, 0xb192ff, 0xff886f }, .{ 0x94f8ce, 0x4b98fd, 0xa5eeff }, .{ 0xffb9cf, 0x9776ff, 0xff569b } };
 const names = [_]Str{ "Sundown", "Glacier", "Orchid" };
 const scenes = [_]Str{ "1  Horizon", "2  Orbit", "3  Type" };
@@ -21,119 +24,179 @@ fn f(n: anytype) f32 {
 fn row(c: Canvas, y: usize) Canvas {
     return c.view(.{ .y = y, .w = c.w, .h = 1 });
 }
-fn card(c: Canvas, name: Str, color: u32, t: f32, i: usize) void {
-    const box = w.panel(c, "", .{ .edge = edge });
-    const v = box.view(box.bounds().inset(2, 0));
-    if (v.h < 3 or v.w < 12) return;
-    _ = v.text(0, 0, name, style(muted));
-    var data: [160]f32 = undefined;
-    for (&data, 0..) |*a, j| {
-        const phi = f(j) * 0.21 + t * (0.95 + f(i) * 0.25) + f(i) * 3;
-        a.* = 0.48 + 0.29 * @sin(phi) + 0.19 * @cos(phi * 2.8 + f(i));
+// Draw the selected strand over a 24-second window centered on the marker.
+fn trace(c: Canvas, x: usize, width: usize, t: f32, colors: [3]u32) void {
+    const p = g.Pixels.braille(c);
+    const mid = @divExact(p.width(), 2);
+    for (0..c.w) |col| {
+        if (col % 4 == 0) c.put(col, c.h / 2, '·', chrome.ink(0x5a6481, chrome.rail));
     }
-    const k: usize = @intFromFloat(data[data.len - 1] * 100);
-    _ = v.print(v.w - 3, 0, "{d: >2}%", .{k}, style(color));
-    w.sparkline(row(v, v.h - 1), &data, .{ .accent = color });
-}
-fn horizon(c: Canvas, t: f32, palette: [3]u32) void {
-    const show = c.h >= 20 and c.w >= 64;
-    const h = if (show) c.h - 7 else c.h;
-    @import("ocean.zig").draw(c.view(.{ .w = c.w, .h = h }), t, palette);
-    if (!show) return;
-    const cards = layout.split(c.view(.{ .y = h + 1, .w = c.w, .h = 6 }), .horizontal, 2, &.{ .{ .flex = 1 }, .{ .flex = 1 }, .{ .flex = 1 } });
-    for (cards, [_]Str{ "Swell", "Drift", "Radiance" }, 0..) |v, title, i| card(v, title, palette[i], t, i);
-}
-fn orbit(c: Canvas, t: f32, palette: [3]u32) void {
-    const duo = layout.split(c, .horizontal, 2, &.{ .{ .flex = 2 }, .{ .flex = 1 } });
-    const scene = if (c.w >= 78) duo[0] else c;
-    const p = g.Pixels.braille(scene);
-    const cx = f(p.width()) * 0.5;
-    const cy = f(p.height()) * 0.5;
-    const radius = @min(cx, cy) * 0.92;
-    for (0..scene.h) |y| for (0..scene.w) |x| {
-        if (x % 6 == 0 and y % 3 == 0) scene.put(x, y, '·', style(edge));
-    };
-    // Sample a trefoil in 3D and project a rotating bundle of parallel filaments.
-    const angle = t * 0.56;
-    const tilt = 0.65 + @sin(t * 0.46) * 0.62;
-    for (0..22) |j| {
-        const offset = f(j) / 22 * std.math.tau;
-        const delta = 0.10 * @cos(offset);
-        var prev: [2]i32 = undefined;
-        for (0..361) |k| {
-            const u = f(k) * std.math.tau / 360;
-            const r = 0.58 + 0.24 * @cos(3 * u) + delta;
-            const x = r * @cos(2 * u + angle);
-            const y = r * @sin(2 * u + angle);
-            const z = 0.32 * @sin(3 * u) + 0.10 * @sin(offset);
-            const dy = y * @cos(tilt) - z * @sin(tilt);
-            const depth = y * @sin(tilt) + z * @cos(tilt);
-            const scale = radius / (1 - 0.25 * depth);
-            const px: i32 = @intFromFloat(@round(cx + x * scale));
-            const py: i32 = @intFromFloat(@round(cy + dy * scale));
-            const shade = ui.mix(bg, g.ramp(&palette, 0.5 + 0.5 * @sin(u + t * 0.6)), 0.64 + 0.48 * depth);
-            if (k > 0) p.line(prev[0], prev[1], px, py, shade);
-            prev = .{ px, py };
-        }
+    var previous: i32 = 0;
+    for (0..@as(usize, @intCast(p.width()))) |i| {
+        const px: i32 = @intCast(i);
+        const dt = 12 * f(px - mid) / f(mid);
+        const py: i32 = @intFromFloat((0.5 - ocean.sample(x, width, t + dt) / 18) * f(p.height()));
+        if (i != 0) p.line(px - 1, previous, px, py, if (px <= mid) colors[0] else colors[1]);
+        previous = py;
     }
-    if (c.w < 78) return;
-    const pane = w.panel(duo[1], "Projection", .{ .edge = edge, .accent = palette[0] });
-    const v = pane.view(pane.bounds().inset(2, 1));
-    _ = v.text(0, 0, "Trefoil knot", .{ .fg = ink, .bg = bg, .attrs = .{ .bold = true } });
-    _ = v.text(0, 1, "22 strands  /  3D", style(muted));
-    for ([_]Str{ "Rotation", "Inclination", "Phase" }, 0..) |label, i| {
-        const y = 4 + i * 4;
-        if (y + 1 >= v.h) break;
-        const pct = if (i == 0) @mod(angle / std.math.tau, 1) else if (i == 1) tilt / 1.27 else g.pulse(t / 4);
-        _ = v.text(0, y, label, style(muted));
-        _ = v.print(v.w - 4, y, "{d: >3}%", .{@as(u32, @intFromFloat(pct * 100))}, style(palette[i]));
-        w.progress(row(v, y + 1), pct, .{ .accent = palette[i] });
-    }
-    if (v.h >= 20) {
-        _ = v.text(0, v.h - 3, "BRAILLE SURFACE", style(muted));
-        _ = v.print(0, v.h - 1, "{d} × {d} dots", .{ p.width(), p.height() }, style(ink));
+    const marker = c.w / 2;
+    for (0..c.h) |y| {
+        const cell = c.get(marker, y);
+        c.put(marker, y, if (cell.cp >= 0x2800) cell.cp else '│', chrome.bold(ink, chrome.key));
     }
 }
-const Demo = struct {
+
+fn horizon(c: Canvas, t: f32, colors: [3]u32, x: usize) ui.Rect {
+    const h: usize = if (c.h >= 21) 5 else if (c.h >= 15) 3 else 1;
+    const gap: usize = @intFromBool(c.h >= 17);
+    const scene = c.view(.{ .w = c.w, .h = c.h - h - gap });
+    ocean.draw(scene, t, colors, x);
+    const rail = c.view(.{ .y = c.h - h, .w = c.w, .h = h });
+    rail.clear(chrome.ink(ink, chrome.rail));
+    const level = ocean.sample(x, c.w, t);
+    const y = h / 2;
+    const narrow = c.w < 50;
+    const left: usize = if (narrow) 1 else 3;
+    if (!narrow) _ = rail.text(1, y -| 1, "◆", chrome.bold(colors[0], chrome.rail));
+    if (h == 1 and narrow) {
+        _ = rail.print(1, 0, "Wave {d:0>3}", .{x + 1}, chrome.bold(ink, chrome.rail));
+    } else {
+        _ = rail.text(left, y -| 1, "Wave probe", chrome.bold(ink, chrome.rail));
+    }
+    if (h == 1) {
+        if (!narrow) _ = rail.print(15, 0, "x {d:0>3}", .{x + 1}, chrome.ink(muted, chrome.rail));
+        _ = rail.print(if (narrow) 11 else 22, 0, "{d:1.1} dots", .{level}, chrome.ink(colors[0], chrome.rail));
+        _ = rail.print(rail.w - 13, 0, "{d:1.2} s", .{t}, chrome.ink(ink, chrome.rail));
+    } else {
+        const start: usize = if (narrow) 13 else 17;
+        const end = if (narrow) rail.w - 10 else rail.w - 14;
+        const gap_x: usize = if (narrow) 1 else 2;
+        _ = rail.print(left, y, "Column {d:0>3}", .{x + 1}, chrome.ink(muted, chrome.rail));
+        _ = rail.print(left, y + 1, "{d:1.1} dots", .{level}, chrome.ink(colors[0], chrome.rail));
+        trace(rail.view(.{ .x = start, .w = end - gap_x - start, .h = h }), x, c.w, t, colors);
+        _ = rail.text(end, y - 1, "Time", chrome.bold(ink, chrome.rail));
+        _ = rail.print(end, y, "{d:1.2} s", .{t}, chrome.ink(colors[0], chrome.rail));
+        _ = rail.text(end, y + 1, if (narrow) "±12 s" else "±12 s view", chrome.ink(muted, chrome.rail));
+    }
+    return .{ .x = scene.ox, .y = scene.oy, .w = scene.w, .h = scene.h };
+}
+
+pub const Demo = struct {
+    scene: ui.Rect = .{},
+    body_rect: ui.Rect = .{},
+    angle: orbit.Axis = .{},
+    grab: ?ui.input.Mouse = null,
+    probe: usize = 0,
+    reduced: bool = false,
     mode: usize = 0,
     page: usize = 0,
     paused: bool = false,
     time: f32 = 0,
     last: f64 = 0,
     editor: w.Editor,
+    lab: TypeLab = .{},
     paste: ui.interaction.Paste,
     bad: bool = false,
     tab_x: usize = 0,
     tab_y: usize = 0,
+    fn step(d: *Demo, delta: f32) void {
+        d.paused = true;
+        d.time += delta;
+    }
     pub fn animating(d: *Demo) bool {
         return !d.paused and d.page != 2;
     }
+    fn pointer(d: *Demo, m: ui.input.Mouse) bool {
+        if (m.kind != .move) d.grab = null;
+        if (m.button != .left or m.kind == .release) return false;
+        const r = if (d.page == 0) d.scene else d.body_rect;
+        if (m.kind == .press) {
+            if (m.y == d.tab_y and m.x >= d.tab_x and m.x < d.tab_x + 36) {
+                d.page = (m.x - d.tab_x) / 12;
+                return true;
+            }
+            if (d.page == 2) {
+                if (!d.lab.select(&d.editor, m.x, m.y)) return false;
+                d.bad = false;
+                return true;
+            }
+            if (m.x < r.x or m.x >= r.x + r.w or m.y < r.y or m.y >= r.y + r.h) return false;
+            d.grab = m;
+            if (d.page == 1) return false;
+        }
+        const prev = d.grab orelse return false;
+        // Capture only a drag that began in the drawing. Motion reports can
+        // continue past the pane until the terminal sends a release.
+        var next = m;
+        next.x = std.math.clamp(m.x, r.x, r.x + r.w - 1);
+        next.y = std.math.clamp(m.y, r.y, r.y + r.h - 1);
+        d.grab = next;
+        if (d.page == 0) {
+            d.probe = next.x - r.x;
+        } else {
+            if (next.x == prev.x and next.y == prev.y) return false;
+            d.angle.rotate(std.math.tau * (f(next.x) - f(prev.x)) / f(r.w), std.math.pi * (f(prev.y) - f(next.y)) / f(r.h));
+            d.paused = true;
+        }
+        return true;
+    }
+
     pub fn event(d: *Demo, ev: ui.input.Event) ui.app.Action {
+        if (ev != .mouse) d.grab = null;
         switch (ev) {
             .key => |k| {
-                if (k.code == .tab) d.page = (d.page + (if (k.mods.shift) @as(usize, 2) else 1)) % 3 else if (k.isCtrl('t')) d.mode = (d.mode + 1) % 3 else if (k.code == .escape) {
+                if (k.code == .tab) {
+                    d.page = (d.page + (if (k.mods.shift) @as(usize, 2) else 1)) % 3;
+                } else if (k.isCtrl('t')) {
+                    d.mode = (d.mode + 1) % 3;
+                } else if (k.code == .escape) {
                     if (d.page == 0) return .quit;
                     d.page = 0;
                 } else if (d.page == 2) {
                     d.bad = false;
-                    _ = d.editor.handle(k);
-                } else if (k.code == .left) d.page = (d.page + 2) % 3 else if (k.code == .right) d.page = (d.page + 1) % 3 else if (k.code == .char) switch (k.cp) {
-                    'q' => return .quit,
+                    if (k.isCtrl('n')) {
+                        d.lab.scalar +%= 1;
+                    } else {
+                        d.lab.changed();
+                        if (k.code == .char and !k.mods.ctrl and !k.mods.alt) {
+                            if (k.cp > 0x10ffff) return .ignore;
+                            var buf: [4]u8 = undefined;
+                            const n = std.unicode.utf8Encode(k.cp, &buf) catch return .ignore;
+                            d.bad = !d.editor.insert(buf[0..n]);
+                        } else _ = d.editor.handle(k);
+                    }
+                } else if (k.code == .left) {
+                    d.page = (d.page + 2) % 3;
+                } else if (k.code == .right) {
+                    d.page = (d.page + 1) % 3;
+                } else if (k.code == .char and d.page == 1 and d.angle.key(k.cp)) {
+                    d.paused = true;
+                } else if (k.code == .char) switch (k.cp) {
+                    'q', 'Q' => return .quit,
                     '1'...'3' => d.page = k.cp - '1',
-                    ' ' => d.paused = !d.paused,
-                    't' => d.mode = (d.mode + 1) % 3,
+                    ' ' => if (d.reduced) d.step(0.25) else {
+                        d.paused = !d.paused;
+                    },
+                    '[', ']' => d.step(if (k.cp == '[') -0.25 else 0.25),
+                    'a', 'A', 'd', 'D' => {
+                        if (d.page != 0 or d.scene.w == 0) return .ignore;
+                        d.probe = if (k.cp == 'a' or k.cp == 'A') d.probe -| 1 else @min(d.probe + 1, d.scene.w - 1);
+                    },
+                    't', 'T' => d.mode = (d.mode + 1) % 3,
                     else => return .ignore,
                 };
             },
-            .mouse => |m| {
-                if (m.kind != .press or m.button != .left or m.y != d.tab_y or m.x < d.tab_x or m.x >= d.tab_x + 36) return .ignore;
-                d.page = (m.x - d.tab_x) / 12;
-            },
+            .mouse => |m| if (!d.pointer(m)) return .ignore,
             .paste_begin, .paste_byte, .paste_end => switch (d.paste.feed(ev)) {
                 .complete => |line| {
-                    if (d.page == 2) d.bad = !d.editor.insert(line);
+                    if (d.page == 2) {
+                        d.lab.changed();
+                        d.bad = !d.editor.insert(line);
+                    }
                 },
-                .rejected => d.bad = true,
+                .rejected => if (d.page == 2) {
+                    d.bad = true;
+                },
                 else => return .ignore,
             },
             else => return .ignore,
@@ -141,55 +204,69 @@ const Demo = struct {
         d.last = 0;
         return .redraw;
     }
-    fn typeLab(d: *Demo, c: Canvas, colors: [3]u32) void {
-        const box = layout.center(c, 82, 17);
-        const inner = w.panel(box, "Text playground", .{ .accent = colors[0] });
-        const v = inner.view(inner.bounds().inset(2, 1));
-        _ = v.text(0, 0, "Edit the line below", style(ink));
-        w.field(row(v, 2), &d.editor, "Type or paste a single line…", true, .{ .accent = colors[0] });
-        const msg = d.editor.text();
-        if (d.bad) {
-            _ = v.text(0, 4, "Paste rejected. Use a short UTF-8 line.", style(colors[2]));
-        } else _ = v.print(0, 4, "{d} columns   /   {d} of 512 bytes", .{ ui.width(msg), msg.len }, style(muted));
-        for (colors, 0..) |color, i| {
-            w.label(row(v, 7 + i * 2), msg, ([_]w.Align{ .left, .center, .right })[i], .{ .bg = bg, .fg = color, .attrs = .{ .bold = i == 0, .italic = i == 1, .underline = i == 2 } });
-        }
-    }
     pub fn draw(d: *Demo, screen: Canvas, frame: ui.app.Frame) void {
-        if (d.last != 0 and d.animating() and frame.focused) d.time += @floatCast(@min(frame.seconds - d.last, 0.1));
+        d.reduced = frame.reduced_motion;
+        if (d.last != 0 and d.animating() and frame.focused and !d.reduced) d.time += @floatCast(@min(frame.seconds - d.last, 0.1));
         d.last = frame.seconds;
         const colors = themes[d.mode];
         screen.clear(style(ink));
-        if (screen.w < 54 or screen.h < 17) {
-            _ = screen.text(1, 1, "Tidal Kit  /  54 × 17 minimum", style(colors[0]));
+        if (screen.w < 36 or screen.h < 12) {
+            d.scene = .{};
+            d.body_rect = .{};
+            d.grab = null;
+            d.lab.changed();
+            d.tab_y = screen.h;
+            _ = screen.text(1, 1, "Tidal Kit  /  36 × 12 min", style(colors[0]));
             _ = screen.text(1, 3, "Ctrl+C  exit", style(muted));
             return;
         }
-        const c = layout.center(screen, @min(screen.w - 6, 132), @min(screen.h - 2, 44));
+        // Give up outer margins before taking space from the drawing.
+        const w_frame = @min(screen.w, std.math.clamp(screen.w - 4, 50, 132));
+        const h_frame = @min(screen.h, std.math.clamp(screen.h - 2, 15, 44));
+        const c = layout.center(screen, w_frame, h_frame);
         d.tab_x = c.ox + (c.w - 36) / 2;
         d.tab_y = c.oy;
         for (scenes, 0..) |name, i| {
             const tab = c.view(.{ .x = (c.w - 36) / 2 + i * 12, .w = 12, .h = 1 });
-            w.button(tab, name, i == d.page, .{ .accent = colors[0] });
+            w.button(tab, name, i == d.page, .{ .accent = colors[0], .bg = bg, .selected = chrome.rail, .fg = muted });
         }
         if (c.w >= 70) {
-            _ = c.text(0, 0, "///", style(colors[0]));
-            _ = c.text(4, 0, "tidal kit", .{ .fg = ink, .bg = bg, .attrs = .{ .bold = true } });
-            _ = c.text(c.w - 12, 0, "●", style(colors[2]));
-            _ = c.text(c.w - 10, 0, names[d.mode], style(muted));
+            chrome.mark(c, bg);
+            _ = c.text(7, 0, "Tidal Kit", chrome.bold(ink, bg));
+            for (colors, 0..) |color, i| c.put(c.w - 15 + 2 * i, 0, '■', style(color));
+            _ = c.text(c.w - 8, 0, names[d.mode], style(ink));
         }
-        const body = c.view(.{ .y = 2, .h = c.h - 5, .w = c.w });
+        const body = layout.center(c, c.w, @min(c.h - 2, @max(11, c.h - 4)));
+        const area = ui.Rect{ .x = body.ox, .y = body.oy, .w = body.w, .h = body.h };
+        if (!std.meta.eql(d.body_rect, area)) d.grab = null;
+        d.body_rect = area;
         switch (d.page) {
-            0 => horizon(body, d.time, colors),
-            1 => orbit(body, d.time, colors),
-            else => d.typeLab(body, colors),
+            0 => {
+                if (d.scene.w == 0) d.probe = body.w / 3;
+                d.probe = @min(d.probe, body.w - 1);
+                d.scene = horizon(body, d.time, colors, d.probe);
+            },
+            1 => orbit.draw(body, d.time, colors, d.angle),
+            else => d.lab.draw(body, &d.editor, colors, d.bad, frame.mode == .mono),
         }
         const footer = row(c, c.h - 1);
-        const tips: Str = if (d.page == 2) "tab  next    ^U  clear    esc  home    ^C  quit" else if (d.paused) "tab  next    space  play    t  color    q  quit" else "tab  next    space  pause   t  color    q  quit";
-        w.label(footer, tips, .left, style(muted));
-        if (c.w > 80) {
-            _ = footer.print(c.w - 22, 0, "{d: >4} × {d: <4}", .{ screen.w, screen.h }, style(muted));
-            _ = footer.text(c.w - 8, 0, if (d.page == 2) "●  EDIT" else if (!frame.focused or d.paused) "Ⅱ  HOLD" else "●  LIVE", style(colors[0]));
+        const space: Str = if (d.reduced) "step" else if (d.paused) "play" else "pause";
+        const hints: []const chrome.Hint = if (c.w < 50 and d.page == 2) &.{
+            .{ "^U", "clear" }, .{ "Esc", "home" }, .{ "^C", "quit" },
+        } else if (c.w < 50) &.{
+            .{ "Space", space }, if (d.page == 0) .{ "A/D", "probe" } else .{ "WASD", "turn" }, .{ "Q", "quit" },
+        } else if (d.page == 2) &.{
+            .{ "Tab", "next" }, .{ "^U", "clear" }, .{ "Esc", "home" }, .{ "^C", "quit" }, .{ "^T", "color" },
+        } else if (d.page == 0) &.{
+            .{ "Space", space }, .{ "A/D", "probe" }, .{ "[]", "step" }, .{ "T", "color" }, .{ "Q", "quit" }, .{ "Tab", "next" },
+        } else &.{
+            .{ "Space", space }, .{ "WASD", "rotate" }, .{ "R", "reset" }, .{ "Q", "quit" }, .{ "[]", "step" }, .{ "T", "color" }, .{ "Tab", "next" },
+        };
+        footer.clear(chrome.ink(ink, chrome.rail));
+        const keys = if (c.w >= 70) chrome.part(footer, 0, c.w - 10) else footer;
+        chrome.hints(keys, hints, frame.mode == .mono);
+        if (c.w >= 70) {
+            _ = footer.text(c.w - 9, 0, if (d.page == 2) "●  EDIT" else if (!frame.focused or d.paused or d.reduced) "Ⅱ  HOLD" else "●  LIVE", chrome.bold(colors[0], chrome.rail));
         }
     }
 };
@@ -197,6 +274,248 @@ pub fn main() !void {
     var buf: [512]u8 = undefined;
     var paste: [512]u8 = undefined;
     var demo = Demo{ .editor = w.Editor.init(&buf), .paste = .{ .storage = &paste } };
-    _ = demo.editor.insert("Tidal Kit");
-    try ui.run(std.heap.page_allocator, &demo, .{ .fps = 40, .terminal = .{ .standalone = true, .mouse = true, .focus = true } });
+    const before = "cafe\u{301}  ";
+    _ = demo.editor.insert(before ++ "海辺  Tide");
+    demo.editor.cursor = before.len;
+    const allocator = std.heap.page_allocator;
+    var args = try std.process.argsWithAllocator(allocator);
+    defer args.deinit();
+    _ = args.skip();
+    var option = args.next();
+    var page: usize = 0;
+    if (option) |arg| {
+        if (std.mem.eql(u8, arg, "--help")) return std.io.getStdOut().writeAll(
+            "usage: demo [--scene horizon|orbit|type] [--svg [columns rows]]\n" ++
+                "Start the selected scene or export its frame at 2.00 s (default 100 × 30).\n",
+        );
+        if (std.mem.eql(u8, arg, "--scene")) {
+            const name = args.next() orelse return error.ExpectedScene;
+            page = if (std.mem.eql(u8, name, "horizon")) 0 else if (std.mem.eql(u8, name, "orbit")) 1 else if (std.mem.eql(u8, name, "type")) 2 else return error.UnknownScene;
+            option = args.next();
+        }
+    }
+    if (option) |arg| {
+        const out = std.io.getStdOut();
+        if (!std.mem.eql(u8, arg, "--svg")) return error.InvalidOption;
+        const cols = args.next();
+        const rows = args.next();
+        if ((cols == null) != (rows == null) or args.next() != null) return error.ExpectedColumnsAndRows;
+        const width = try std.fmt.parseUnsigned(usize, cols orelse "100", 10);
+        const height = try std.fmt.parseUnsigned(usize, rows orelse "30", 10);
+        var screen = try ui.testing.init(allocator, &demo, width, height, .{});
+        defer screen.deinit();
+        screen.feed("]" ** 8);
+        screen.feed(([_]Str{ "1", "2", "3" })[page]);
+        _ = screen.step(0);
+        var output = std.io.bufferedWriter(out.writer());
+        try screen.writeSvg(output.writer());
+        return output.flush();
+    }
+    demo.page = page;
+    try ui.run(allocator, &demo, .{ .fps = 40, .terminal = .{ .standalone = true, .mouse = true, .focus = true } });
+}
+
+test "Horizon steps to the export frame and samples a movable column while paused" {
+    var buf: [512]u8 = undefined;
+    var paste: [512]u8 = undefined;
+    var demo = Demo{ .editor = w.Editor.init(&buf), .paste = .{ .storage = &paste } };
+    var screen = try ui.testing.init(std.testing.allocator, &demo, 100, 30, .{ .fps = 40 });
+    defer screen.deinit();
+    screen.feed("]" ** 8);
+    _ = screen.step(0);
+    try screen.expectContains("Column 033");
+    try screen.expectContains("2.00 s");
+    try screen.expectContains("HOLD");
+    try std.testing.expect(screen.step(5000) == null);
+    screen.feed("d[");
+    _ = screen.step(0);
+    try screen.expectContains("Column 034");
+    try screen.expectContains("1.75 s");
+    screen.click(demo.scene.x + demo.scene.w - 1, demo.scene.y + 1);
+    screen.feed("d");
+    _ = screen.step(0);
+    try screen.expectContains("Column 096");
+    try screen.resize(54, 17);
+    _ = screen.step(0);
+    try screen.expectContains("Wave probe");
+    try screen.expectContains("x 050");
+    try screen.expectContains("Q quit");
+    screen.feed("a ");
+    _ = screen.step(0);
+    try screen.expectContains("x 049");
+    try std.testing.expect(screen.step(50) != null and demo.time > 1.75);
+}
+
+test "reduced motion holds the scene through resize and steps only on request" {
+    var buf: [512]u8 = undefined;
+    var paste: [512]u8 = undefined;
+    var demo = Demo{ .editor = w.Editor.init(&buf), .paste = .{ .storage = &paste } };
+    var screen = try ui.testing.init(std.testing.allocator, &demo, 80, 24, .{ .fps = 40, .reduced_motion = true });
+    defer screen.deinit();
+    _ = screen.step(100);
+    try screen.expectContains("Space step");
+    try std.testing.expect(screen.step(2000) == null);
+    try screen.resize(82, 25);
+    _ = screen.step(500);
+    try std.testing.expectEqual(0, demo.time);
+    screen.feed("[");
+    _ = screen.step(100);
+    try screen.expectContains("-0.25 s");
+    screen.feed(" ");
+    _ = screen.step(100);
+    try std.testing.expectEqual(0, demo.time);
+    screen.click(demo.tab_x + 24, demo.tab_y);
+    screen.feed("a[d] ");
+    _ = screen.step(100);
+    try screen.expectContains("Glyph inspector");
+    try std.testing.expectEqualStrings("a[d] ", demo.editor.text());
+    try std.testing.expect(screen.step(1000) == null);
+}
+
+test "Type distinguishes terminal widths, source scalars and UTF-8 bytes" {
+    const expect = std.testing;
+    var buf: [512]u8 = undefined;
+    var paste: [512]u8 = undefined;
+    var demo = Demo{ .page = 2, .editor = w.Editor.init(&buf), .paste = .{ .storage = &paste } };
+    var screen = try ui.testing.init(expect.allocator, &demo, 100, 30, .{});
+    defer screen.deinit();
+    screen.paste("e\u{301}海Z");
+    _ = screen.step(0);
+    try screen.expectContains("4 columns");
+    try screen.expectContains("1 cell   1 byte");
+    const r = demo.lab.strip;
+    // The first glyph contains two scalars. The second fills two columns.
+    screen.click(r.x + demo.lab.unit * 3 - 1, r.y + 2);
+    _ = screen.step(0);
+    try expect.expectEqual("e\u{301}".len, demo.editor.cursor);
+    try screen.expectContains("U+6D77");
+    try screen.expectContains("2 cells   3 bytes");
+    for ([_]Str{ "E6", "B5", "B7" }) |hex| try screen.expectContains(hex);
+    screen.click(r.x, r.y);
+    _ = screen.step(0);
+    try screen.expectContains("U+0065");
+    try screen.expectContains("1/2");
+    screen.feed("\x0e");
+    _ = screen.step(0);
+    try screen.expectContains("U+0301");
+    try screen.expectContains("2/2");
+    screen.click(demo.lab.field.x + 2, demo.lab.field.y);
+    _ = screen.step(0);
+    try screen.expectContains("U+6D77");
+    try expect.expectEqual(0, demo.lab.scalar);
+    screen.feed("\x15");
+    _ = screen.step(0);
+    try screen.expectContains("Type or paste");
+    try expect.expectEqual(0, demo.lab.strip.w);
+    try expect.expect(screen.step(1000) == null);
+}
+
+test "Type keeps long lines, emoji, rejected input and cursor hits in bounds through resize" {
+    var buf: [512]u8 = undefined;
+    var paste: [512]u8 = undefined;
+    var demo = Demo{ .page = 2, .editor = w.Editor.init(&buf), .paste = .{ .storage = &paste } };
+    var screen = try ui.testing.init(std.testing.allocator, &demo, 54, 17, .{ .mode = .mono });
+    defer screen.deinit();
+    screen.paste("海" ** 166 ++ "👩‍💻");
+    _ = screen.step(0);
+    try screen.expectContains("U+1F469");
+    try screen.expectContains("2 cells   11 bytes");
+    for (17..49) |h| {
+        try screen.resize(54 + (h * 31) % 120, h);
+        _ = screen.step(1);
+        const r = demo.lab.strip;
+        try std.testing.expect(r.w >= demo.lab.unit * 2);
+        screen.click(r.x + r.w - 1, r.y + r.h - 1);
+        _ = screen.step(1);
+        try std.testing.expectEqual(498, demo.editor.cursor);
+        try screen.expectContains("U+1F469");
+    }
+    screen.feed("\x0e\x0e");
+    _ = screen.step(1);
+    try screen.expectContains("U+1F4BB");
+    screen.paste("full");
+    _ = screen.step(1);
+    try screen.expectContains("byte limit");
+    try std.testing.expectEqual(509, demo.editor.len);
+    try screen.resize(1, 1);
+    _ = screen.step(0);
+    try std.testing.expectEqual(0, demo.lab.strip.h);
+    try screen.resize(54, 17);
+    _ = screen.step(0);
+    try screen.expectContains("U+1F469");
+}
+
+test "all three scenes remain interactive across compact pane breakpoints" {
+    var buf: [512]u8 = undefined;
+    var demo = Demo{ .editor = w.Editor.init(&buf), .paste = .{ .storage = &.{} } };
+    try std.testing.expect(demo.editor.insert("e\u{301} 海 👩‍💻"));
+    var screen = try ui.testing.init(std.testing.allocator, &demo, 35, 11, .{ .reduced_motion = true });
+    defer screen.deinit();
+    _ = screen.step(0);
+    try screen.expectContains("36 × 12");
+    for ([_]usize{ 36, 40, 47, 48, 49, 50, 53, 54 }) |width| {
+        for ([_]usize{ 12, 13, 14, 15, 16, 17, 21, 24 }) |height| {
+            try screen.resize(width, height);
+            _ = screen.step(0);
+            try screen.expectContains("Wave");
+            try screen.expectContains("dots");
+            try screen.expectContains("Q quit");
+            screen.click(demo.scene.x + demo.scene.w - 1, demo.scene.y);
+            try std.testing.expectEqual(demo.scene.w - 1, demo.probe);
+            screen.click(demo.tab_x + 12, demo.tab_y);
+            _ = screen.step(0);
+            try screen.expectContains("Trefoil knot");
+            try screen.expectContains("Turn");
+            screen.click(demo.tab_x + 35, demo.tab_y);
+            _ = screen.step(0);
+            try screen.expectContains("Glyph inspector");
+            try screen.expectContains("U+1F469");
+            try screen.expectContains("^N next");
+            screen.feed("\x0e\x0e");
+            _ = screen.step(0);
+            try screen.expectContains("U+1F4BB");
+            screen.feed("\x0e\t");
+        }
+    }
+}
+
+test "capture scene drags, stop on release or resize, and rotate without changing time" {
+    var buf: [32]u8 = undefined;
+    var demo = Demo{ .editor = w.Editor.init(&buf), .paste = .{ .storage = &.{} } };
+    var screen = try ui.testing.init(std.testing.allocator, &demo, 100, 30, .{ .fps = 40 });
+    defer screen.deinit();
+    _ = screen.step(0);
+    screen.feed("\x1b[<0;23;12M\x1b[<32;200;90M\x1b[<0;200;90m\x1b[<32;3;12M");
+    _ = screen.step(0);
+    try screen.expectContains("Column 096");
+    try std.testing.expect(!demo.paused);
+    screen.feed("2");
+    _ = screen.step(0);
+    try screen.expectContains("WASD rotate");
+    // A quarter of the scene width and a quarter of its height.
+    screen.feed("\x1b[<0;23;12M\x1b[<32;47;6M\x1b[<0;47;6m");
+    _ = screen.step(0);
+    try screen.expectContains("104°");
+    try screen.expectContains("58°");
+    try screen.expectContains("HOLD");
+    try std.testing.expect(screen.step(2000) == null);
+    screen.feed("rdw");
+    _ = screen.step(0);
+    try screen.expectContains("24°");
+    try screen.expectContains("23°");
+    try std.testing.expectEqual(0, demo.time);
+    screen.feed("\x1b[<0;23;12M\x1b[O\x1b[I\x1b[<32;1;1M");
+    _ = screen.step(0);
+    try screen.expectContains("24°");
+    screen.feed("\x1b[<0;23;12M");
+    try screen.resize(36, 12);
+    _ = screen.step(0);
+    screen.feed("\x1b[<32;5;5M");
+    _ = screen.step(0);
+    try screen.expectContains("24°");
+    try screen.expectContains("23°");
+    screen.feed("r ");
+    _ = screen.step(1);
+    try screen.expectContains("14°");
+    try std.testing.expect(demo.animating());
 }

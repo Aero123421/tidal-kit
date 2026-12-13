@@ -28,7 +28,8 @@ func TestFilterPreviewAndChoose(t *testing.T) {
 	if _, _, err := screen.Step(0); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := screen.Snapshot(); err != nil || !strings.Contains(got, details[1]) {
+	if got, err := screen.Snapshot(); err != nil || !strings.Contains(got, details[1]) ||
+		!strings.Contains(got, "guide.md · 7 days") || !strings.Contains(got, "+78   −13") {
 		t.Fatalf("filtered grid=%q err=%v", got, err)
 	}
 

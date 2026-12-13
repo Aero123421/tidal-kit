@@ -157,6 +157,9 @@ class Snapshot(unittest.TestCase):
                 self.assertIn("Run the test suite before packaging.", rows[3])
                 self.assertIn("Release notes", rows[4])
                 self.assertIn("Keyboard navigation", rows[5])
+                self.assertRegex(rows[5], r"build\.yml · 7 days\s+\+73\s+−22")
+                self.assertIn("▀", rows[8])  # a top-aligned negative bar in plain text
+                self.assertRegex(rows[9], r"Mon\s+Tue\s+Wed\s+Thu\s+Fri\s+Sat\s+Sun")
                 self.assertIn("Type to filter   ↑↓ Select   Enter Print   Esc Quit", rows[-1])
                 frames.append(result.stdout)
         if len(frames) == 2:

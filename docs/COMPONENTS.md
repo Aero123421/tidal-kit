@@ -2,28 +2,30 @@
 
 Run `zig build projects` to try the [project review queue](../examples/projects.zig). Type to filter, move with ↑ and ↓, then press Enter to review a project. Tab to Cancel or press Esc to dismiss the dialog. Esc clears a filter before quitting. Uppercase Q quits immediately. Changes last for the session.
 
+The [Dusk palette](ACCESSIBILITY.md#choose-a-palette) pairs a deep blue background with lavender selection and amber accents. For a file browser use `ui.widgets.pathLabel(canvas, path, directory_style, name_style)` to preserve the filename and trailing folders when space runs out. For totals in two directions use a [clickable chart](CHARTS.md). Both accept clipped canvases.
+
 Run `zig build projects -- --snapshot 60 17` to reproduce the grid below. For a color preview run `zig build projects -- --svg 84 20 > projects.svg`. This captures a real grid from `ui.testing`. In your own app, `ui.snapshot.writeSvg(&grid, writer)` writes a static SVG with escaped text and 10 × 20 pixel cells. Use a buffered writer and flush it afterward. It preserves RGB values, focus and decorations. The viewer supplies fonts. Pixel overlays, the terminal's palette and IME state are outside this export. See [the rendered example](projects.svg) and [snapshot regression checks](../tests/projects.py).
 
-This is the first frame at 60 × 17. Below 60 terminal columns the two panels stack. If the window is too small, resize to at least 30 × 14 to resume with your filter and progress intact.
+This is the first frame at 60 × 17. Below 60 columns the queue and details stack. At 30 × 9 you can still filter, select and update projects. Use 60 × 17 or larger to see the selected project’s activity for the week. Resizing preserves your filter and progress.
 
 ```text
- Project review                             6 of 6 projects
- ╭─ Projects ─────────╮ ╭─ Details ───────────────────────╮
- │  Filter            │ │ Release notes           Emi Tan │
- │> Release notes     │ │ In review  85%                  │
- │  Mobile checkout   │ │ ██████████████████████████▍     │
- │  Search ranking    │ │                                 │
- │  Invoice export    │ │ Next step                       │
- │  日本語ガイド      │ │ Check the upgrade steps against │
- │  Keyboard access   │ │ a fresh install.                │
- │                    │ │                                 │
- │                    │ │                                 │
- │                    │ │                                 │
- │                    │ │ Activity · 7 days       ▁▄▃▇█▆▄ │
- │                    │ │                                 │
- │                    │ │          Mark complete          │
- ╰────────────────────╯ ╰─────────────────────────────────╯
- Type to filter  ↑↓ Move  Enter Review  Esc / Q Quit
+ ▂▅█▅▂ Project review                       6 of 6 projects
+
+ Projects                  Details
+   Filter                  Release notes          Emi Tan
+ > Release notes           In review  85%    ██████████▎
+   Mobile checkout
+   Search ranking          Next step
+   Invoice export          Check the upgrade steps
+   日本語ガイド            against a fresh install.
+   Keyboard access
+                           Activity · 7 days     38 edits
+                           ▁▁▁ ▃▃▃ ▂▂▂▂ ▆▆▆ ████ ▆▆▆ ▄▄▄▄
+                           Mon Tue Wed  Thu Fri  Sat Sun
+ 0 of 6 complete
+ ── ─── ─── ── ─── ───             Mark complete
+
+ ↑↓ Move  Enter Review  Tab Focus  Esc / Q Quit
 ```
 
 ## Start with a form

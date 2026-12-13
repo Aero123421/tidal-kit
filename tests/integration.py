@@ -138,14 +138,39 @@ class ReleaseTests(TerminalTest):
         self.assertFalse(os.access(binary, os.X_OK))
 
     def test_demo(self):
-        self.start("demo", "Swell", "54 × 17", color=True)
+        self.start("demo", "Wave probe", "36 × 12", color=True)
         # In RGB mode each frame ends with a single standalone SGR reset.
         self.expect("\033[0m")
         self.expect("\033[0m")
         self.command(b" ", "HOLD")
-        self.command(paste("q\x03") + b"2", "Trefoil knot")
-        self.command(b"\t", "Text playground")
+        self.command(b"d", "Column 040")
+        self.command(b"a", "Column 039")
+        self.command(b"t", "Glacier")
+        self.command(b"]", "HOLD")
+
+        def orbit(keys):
+            self.command(keys, "Trefoil knot")
+            start = self.cursor
+            self.expect("WASD")
+            values = re.findall(rb"(\d{1,3})\xc2\xb0", self.output[start:self.cursor])
+            self.assertEqual(len(values), 2)
+            self.expect("HOLD")
+            return tuple(map(int, values))
+
+        turn, tilt = orbit(paste("q\x03") + b"2")
+        # The body is 116×30. Drag right a quarter turn and down 48 degrees.
+        rotated = orbit(b"\033[<0;23;12M\033[<32;52;20M\033[<0;52;20m")
+        self.assertEqual(rotated, ((turn + 90) % 360, (tilt - 48) % 360))
+        self.assertEqual(orbit(b"r"), (turn, tilt))
+        self.command(b"\t", "Glyph inspector")
         self.command(b"\x15" + paste("波と風"), "波と風")
+        self.resize(36, 12)
+        self.expect("Glyph inspector")
+        self.expect("U+98A8")
+        self.command(b"\t", "Wave ")
+        self.command(b"2", "Trefoil knot")
+        self.resize(120, 36)
+        self.expect("Trefoil knot")
         self.finish(b"\x03")
 
     def test_gallery(self):

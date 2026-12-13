@@ -31,6 +31,8 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          # The README captures show a comparison between two Tidal commits.
+          fetch-depth: ${{ matrix.target == 'linux-x64' && '0' || '1' }}
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -90,6 +92,7 @@ jobs:
           python -m ziglang build docs
           python -m ziglang build tour > "$RUNNER_TEMP/tour.svg"
           cmp "$RUNNER_TEMP/tour.svg" docs/tour.svg
+          python -I tests/showcase.py
           python -m ziglang build coast -- --svg > "$RUNNER_TEMP/coast.svg"
           cmp "$RUNNER_TEMP/coast.svg" docs/coast.svg
           python -m ziglang build coast -- --still-svg > "$RUNNER_TEMP/coast-still.svg"

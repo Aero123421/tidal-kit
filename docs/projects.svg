@@ -1,101 +1,89 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="840" height="400" viewBox="0 0 840 400" font-family="DejaVu Sans Mono, Noto Sans Mono CJK JP, ui-monospace, monospace" font-size="16.6" xml:space="preserve" white-space="pre">
-<rect width="100%" height="100%" fill="#0b0e18"/>
-<svg x="10" y="20" width="140" height="20" overflow="hidden" color="#73ebcf" fill="currentColor"><text y="15" textLength="140" lengthAdjust="spacingAndGlyphs" font-weight="bold">Project review</text></svg>
-<svg x="680" y="20" width="150" height="20" overflow="hidden" color="#959fbc" fill="currentColor"><text y="15" textLength="150" lengthAdjust="spacingAndGlyphs">6 of 6 projects</text></svg>
-<svg x="10" y="40" width="20" height="20" overflow="hidden" color="#425677" fill="currentColor"><path fill="none" stroke="currentColor" stroke-width="1.5" d="M5 20v-5q0-5 5-5M10 10H20"/></svg>
-<svg x="40" y="40" width="80" height="20" overflow="hidden" color="#73ebcf" fill="currentColor"><text y="15" textLength="80" lengthAdjust="spacingAndGlyphs" font-weight="bold">Projects</text></svg>
-<svg x="130" y="40" width="200" height="20" overflow="hidden" color="#425677" fill="currentColor"><path fill="none" stroke="currentColor" stroke-width="1.5" d="M0 10H190M190 10q5 0 5 5v5"/></svg>
-<svg x="340" y="40" width="20" height="20" overflow="hidden" color="#425677" fill="currentColor"><path fill="none" stroke="currentColor" stroke-width="1.5" d="M5 20v-5q0-5 5-5M10 10H20"/></svg>
-<svg x="370" y="40" width="70" height="20" overflow="hidden" color="#73ebcf" fill="currentColor"><text y="15" textLength="70" lengthAdjust="spacingAndGlyphs" font-weight="bold">Details</text></svg>
-<svg x="450" y="40" width="380" height="20" overflow="hidden" color="#425677" fill="currentColor"><path fill="none" stroke="currentColor" stroke-width="1.5" d="M0 10H370M370 10q5 0 5 5v5"/></svg>
-<rect x="20" y="60" width="10" height="20" fill="#73ebcf"/>
-<rect x="30" y="60" width="290" height="20" fill="#183350"/>
-<svg x="10" y="60" width="10" height="20" overflow="hidden" color="#425677" fill="currentColor"><path fill="none" stroke="currentColor" stroke-width="1.5" d="M5 0V20"/></svg>
-<svg x="40" y="60" width="60" height="20" overflow="hidden" color="#959fbc" fill="currentColor"><text y="15" textLength="60" lengthAdjust="spacingAndGlyphs">Filter</text></svg>
-<svg x="320" y="60" width="10" height="20" overflow="hidden" color="#425677" fill="currentColor"><path fill="none" stroke="currentColor" stroke-width="1.5" d="M5 0V20"/></svg>
-<svg x="340" y="60" width="10" height="20" overflow="hidden" color="#425677" fill="currentColor"><path fill="none" stroke="currentColor" stroke-width="1.5" d="M5 0V20"/></svg>
-<svg x="360" y="60" width="130" height="20" overflow="hidden" color="#73ebcf" fill="currentColor"><text y="15" textLength="130" lengthAdjust="spacingAndGlyphs" font-weight="bold">Release notes</text></svg>
-<svg x="740" y="60" width="70" height="20" overflow="hidden" color="#959fbc" fill="currentColor"><text y="15" textLength="70" lengthAdjust="spacingAndGlyphs">Emi Tan</text></svg>
-<svg x="820" y="60" width="10" height="20" overflow="hidden" color="#425677" fill="currentColor"><path fill="none" stroke="currentColor" stroke-width="1.5" d="M5 0V20"/></svg>
-<rect x="20" y="80" width="300" height="20" fill="#73ebcf"/>
-<svg x="10" y="80" width="10" height="20" overflow="hidden" color="#425677" fill="currentColor"><path fill="none" stroke="currentColor" stroke-width="1.5" d="M5 0V20"/></svg>
-<svg x="20" y="80" width="150" height="20" overflow="hidden" color="#183350" fill="currentColor"><text y="15" textLength="150" lengthAdjust="spacingAndGlyphs" font-weight="bold">&gt; Release notes</text></svg>
-<svg x="320" y="80" width="10" height="20" overflow="hidden" color="#425677" fill="currentColor"><path fill="none" stroke="currentColor" stroke-width="1.5" d="M5 0V20"/></svg>
-<svg x="340" y="80" width="10" height="20" overflow="hidden" color="#425677" fill="currentColor"><path fill="none" stroke="currentColor" stroke-width="1.5" d="M5 0V20"/></svg>
-<svg x="360" y="80" width="90" height="20" overflow="hidden" color="#f2f1fc" fill="currentColor"><text y="15" textLength="90" lengthAdjust="spacingAndGlyphs">In review</text></svg>
-<svg x="470" y="80" width="30" height="20" overflow="hidden" color="#f2f1fc" fill="currentColor"><text y="15" textLength="30" lengthAdjust="spacingAndGlyphs">85%</text></svg>
-<svg x="820" y="80" width="10" height="20" overflow="hidden" color="#425677" fill="currentColor"><path fill="none" stroke="currentColor" stroke-width="1.5" d="M5 0V20"/></svg>
-<rect x="360" y="100" width="450" height="20" fill="#425677"/>
-<svg x="10" y="100" width="10" height="20" overflow="hidden" color="#425677" fill="currentColor"><path fill="none" stroke="currentColor" stroke-width="1.5" d="M5 0V20"/></svg>
-<svg x="40" y="100" width="150" height="20" overflow="hidden" color="#f2f1fc" fill="currentColor"><text y="15" textLength="150" lengthAdjust="spacingAndGlyphs">Mobile checkout</text></svg>
-<svg x="320" y="100" width="10" height="20" overflow="hidden" color="#425677" fill="currentColor"><path fill="none" stroke="currentColor" stroke-width="1.5" d="M5 0V20"/></svg>
-<svg x="340" y="100" width="10" height="20" overflow="hidden" color="#425677" fill="currentColor"><path fill="none" stroke="currentColor" stroke-width="1.5" d="M5 0V20"/></svg>
-<svg x="360" y="100" width="390" height="20" overflow="hidden" color="#73ebcf" fill="currentColor"><path d="M0 20V0H380V20ZM380 20V0h3V20Z"/></svg>
-<svg x="820" y="100" width="10" height="20" overflow="hidden" color="#425677" fill="currentColor"><path fill="none" stroke="currentColor" stroke-width="1.5" d="M5 0V20"/></svg>
-<svg x="10" y="120" width="10" height="20" overflow="hidden" color="#425677" fill="currentColor"><path fill="none" stroke="currentColor" stroke-width="1.5" d="M5 0V20"/></svg>
-<svg x="40" y="120" width="140" height="20" overflow="hidden" color="#f2f1fc" fill="currentColor"><text y="15" textLength="140" lengthAdjust="spacingAndGlyphs">Search ranking</text></svg>
-<svg x="320" y="120" width="10" height="20" overflow="hidden" color="#425677" fill="currentColor"><path fill="none" stroke="currentColor" stroke-width="1.5" d="M5 0V20"/></svg>
-<svg x="340" y="120" width="10" height="20" overflow="hidden" color="#425677" fill="currentColor"><path fill="none" stroke="currentColor" stroke-width="1.5" d="M5 0V20"/></svg>
-<svg x="820" y="120" width="10" height="20" overflow="hidden" color="#425677" fill="currentColor"><path fill="none" stroke="currentColor" stroke-width="1.5" d="M5 0V20"/></svg>
-<svg x="10" y="140" width="10" height="20" overflow="hidden" color="#425677" fill="currentColor"><path fill="none" stroke="currentColor" stroke-width="1.5" d="M5 0V20"/></svg>
-<svg x="40" y="140" width="140" height="20" overflow="hidden" color="#f2f1fc" fill="currentColor"><text y="15" textLength="140" lengthAdjust="spacingAndGlyphs">Invoice export</text></svg>
-<svg x="320" y="140" width="10" height="20" overflow="hidden" color="#425677" fill="currentColor"><path fill="none" stroke="currentColor" stroke-width="1.5" d="M5 0V20"/></svg>
-<svg x="340" y="140" width="10" height="20" overflow="hidden" color="#425677" fill="currentColor"><path fill="none" stroke="currentColor" stroke-width="1.5" d="M5 0V20"/></svg>
-<svg x="360" y="140" width="90" height="20" overflow="hidden" color="#73ebcf" fill="currentColor"><text y="15" textLength="90" lengthAdjust="spacingAndGlyphs" font-weight="bold">Next step</text></svg>
-<svg x="820" y="140" width="10" height="20" overflow="hidden" color="#425677" fill="currentColor"><path fill="none" stroke="currentColor" stroke-width="1.5" d="M5 0V20"/></svg>
-<svg x="10" y="160" width="10" height="20" overflow="hidden" color="#425677" fill="currentColor"><path fill="none" stroke="currentColor" stroke-width="1.5" d="M5 0V20"/></svg>
-<svg x="40" y="160" width="20" height="20" overflow="hidden" color="#f2f1fc" fill="currentColor"><text y="15" textLength="20" lengthAdjust="spacingAndGlyphs">日</text></svg>
-<svg x="60" y="160" width="20" height="20" overflow="hidden" color="#f2f1fc" fill="currentColor"><text y="15" textLength="20" lengthAdjust="spacingAndGlyphs">本</text></svg>
-<svg x="80" y="160" width="20" height="20" overflow="hidden" color="#f2f1fc" fill="currentColor"><text y="15" textLength="20" lengthAdjust="spacingAndGlyphs">語</text></svg>
-<svg x="100" y="160" width="20" height="20" overflow="hidden" color="#f2f1fc" fill="currentColor"><text y="15" textLength="20" lengthAdjust="spacingAndGlyphs">ガ</text></svg>
-<svg x="120" y="160" width="20" height="20" overflow="hidden" color="#f2f1fc" fill="currentColor"><text y="15" textLength="20" lengthAdjust="spacingAndGlyphs">イ</text></svg>
-<svg x="140" y="160" width="20" height="20" overflow="hidden" color="#f2f1fc" fill="currentColor"><text y="15" textLength="20" lengthAdjust="spacingAndGlyphs">ド</text></svg>
-<svg x="320" y="160" width="10" height="20" overflow="hidden" color="#425677" fill="currentColor"><path fill="none" stroke="currentColor" stroke-width="1.5" d="M5 0V20"/></svg>
-<svg x="340" y="160" width="10" height="20" overflow="hidden" color="#425677" fill="currentColor"><path fill="none" stroke="currentColor" stroke-width="1.5" d="M5 0V20"/></svg>
-<svg x="360" y="160" width="390" height="20" overflow="hidden" color="#959fbc" fill="currentColor"><text y="15" textLength="390" lengthAdjust="spacingAndGlyphs">Check the upgrade steps against a fresh</text></svg>
-<svg x="820" y="160" width="10" height="20" overflow="hidden" color="#425677" fill="currentColor"><path fill="none" stroke="currentColor" stroke-width="1.5" d="M5 0V20"/></svg>
-<svg x="10" y="180" width="10" height="20" overflow="hidden" color="#425677" fill="currentColor"><path fill="none" stroke="currentColor" stroke-width="1.5" d="M5 0V20"/></svg>
-<svg x="40" y="180" width="150" height="20" overflow="hidden" color="#f2f1fc" fill="currentColor"><text y="15" textLength="150" lengthAdjust="spacingAndGlyphs">Keyboard access</text></svg>
-<svg x="320" y="180" width="10" height="20" overflow="hidden" color="#425677" fill="currentColor"><path fill="none" stroke="currentColor" stroke-width="1.5" d="M5 0V20"/></svg>
-<svg x="340" y="180" width="10" height="20" overflow="hidden" color="#425677" fill="currentColor"><path fill="none" stroke="currentColor" stroke-width="1.5" d="M5 0V20"/></svg>
-<svg x="360" y="180" width="80" height="20" overflow="hidden" color="#959fbc" fill="currentColor"><text y="15" textLength="80" lengthAdjust="spacingAndGlyphs">install.</text></svg>
-<svg x="820" y="180" width="10" height="20" overflow="hidden" color="#425677" fill="currentColor"><path fill="none" stroke="currentColor" stroke-width="1.5" d="M5 0V20"/></svg>
-<svg x="10" y="200" width="10" height="20" overflow="hidden" color="#425677" fill="currentColor"><path fill="none" stroke="currentColor" stroke-width="1.5" d="M5 0V20"/></svg>
-<svg x="320" y="200" width="10" height="20" overflow="hidden" color="#425677" fill="currentColor"><path fill="none" stroke="currentColor" stroke-width="1.5" d="M5 0V20"/></svg>
-<svg x="340" y="200" width="10" height="20" overflow="hidden" color="#425677" fill="currentColor"><path fill="none" stroke="currentColor" stroke-width="1.5" d="M5 0V20"/></svg>
-<svg x="820" y="200" width="10" height="20" overflow="hidden" color="#425677" fill="currentColor"><path fill="none" stroke="currentColor" stroke-width="1.5" d="M5 0V20"/></svg>
-<svg x="10" y="220" width="10" height="20" overflow="hidden" color="#425677" fill="currentColor"><path fill="none" stroke="currentColor" stroke-width="1.5" d="M5 0V20"/></svg>
-<svg x="320" y="220" width="10" height="20" overflow="hidden" color="#425677" fill="currentColor"><path fill="none" stroke="currentColor" stroke-width="1.5" d="M5 0V20"/></svg>
-<svg x="340" y="220" width="10" height="20" overflow="hidden" color="#425677" fill="currentColor"><path fill="none" stroke="currentColor" stroke-width="1.5" d="M5 0V20"/></svg>
-<svg x="820" y="220" width="10" height="20" overflow="hidden" color="#425677" fill="currentColor"><path fill="none" stroke="currentColor" stroke-width="1.5" d="M5 0V20"/></svg>
-<svg x="10" y="240" width="10" height="20" overflow="hidden" color="#425677" fill="currentColor"><path fill="none" stroke="currentColor" stroke-width="1.5" d="M5 0V20"/></svg>
-<svg x="320" y="240" width="10" height="20" overflow="hidden" color="#425677" fill="currentColor"><path fill="none" stroke="currentColor" stroke-width="1.5" d="M5 0V20"/></svg>
-<svg x="340" y="240" width="10" height="20" overflow="hidden" color="#425677" fill="currentColor"><path fill="none" stroke="currentColor" stroke-width="1.5" d="M5 0V20"/></svg>
-<svg x="820" y="240" width="10" height="20" overflow="hidden" color="#425677" fill="currentColor"><path fill="none" stroke="currentColor" stroke-width="1.5" d="M5 0V20"/></svg>
-<svg x="10" y="260" width="10" height="20" overflow="hidden" color="#425677" fill="currentColor"><path fill="none" stroke="currentColor" stroke-width="1.5" d="M5 0V20"/></svg>
-<svg x="320" y="260" width="10" height="20" overflow="hidden" color="#425677" fill="currentColor"><path fill="none" stroke="currentColor" stroke-width="1.5" d="M5 0V20"/></svg>
-<svg x="340" y="260" width="10" height="20" overflow="hidden" color="#425677" fill="currentColor"><path fill="none" stroke="currentColor" stroke-width="1.5" d="M5 0V20"/></svg>
-<svg x="820" y="260" width="10" height="20" overflow="hidden" color="#425677" fill="currentColor"><path fill="none" stroke="currentColor" stroke-width="1.5" d="M5 0V20"/></svg>
-<svg x="10" y="280" width="10" height="20" overflow="hidden" color="#425677" fill="currentColor"><path fill="none" stroke="currentColor" stroke-width="1.5" d="M5 0V20"/></svg>
-<svg x="320" y="280" width="10" height="20" overflow="hidden" color="#425677" fill="currentColor"><path fill="none" stroke="currentColor" stroke-width="1.5" d="M5 0V20"/></svg>
-<svg x="340" y="280" width="10" height="20" overflow="hidden" color="#425677" fill="currentColor"><path fill="none" stroke="currentColor" stroke-width="1.5" d="M5 0V20"/></svg>
-<svg x="360" y="280" width="170" height="20" overflow="hidden" color="#959fbc" fill="currentColor"><text y="15" textLength="170" lengthAdjust="spacingAndGlyphs">Activity · 7 days</text></svg>
-<svg x="740" y="280" width="70" height="20" overflow="hidden" color="#73ebcf" fill="currentColor"><path d="M0 20V18h10V20ZM10 20V10h10V20ZM20 20V13h10V20ZM30 20V3h10V20ZM40 20V0H50V20ZM50 20V5h10V20ZM60 20V10h10V20Z"/></svg>
-<svg x="820" y="280" width="10" height="20" overflow="hidden" color="#425677" fill="currentColor"><path fill="none" stroke="currentColor" stroke-width="1.5" d="M5 0V20"/></svg>
-<svg x="10" y="300" width="10" height="20" overflow="hidden" color="#425677" fill="currentColor"><path fill="none" stroke="currentColor" stroke-width="1.5" d="M5 0V20"/></svg>
-<svg x="320" y="300" width="10" height="20" overflow="hidden" color="#425677" fill="currentColor"><path fill="none" stroke="currentColor" stroke-width="1.5" d="M5 0V20"/></svg>
-<svg x="340" y="300" width="10" height="20" overflow="hidden" color="#425677" fill="currentColor"><path fill="none" stroke="currentColor" stroke-width="1.5" d="M5 0V20"/></svg>
-<svg x="820" y="300" width="10" height="20" overflow="hidden" color="#425677" fill="currentColor"><path fill="none" stroke="currentColor" stroke-width="1.5" d="M5 0V20"/></svg>
-<rect x="360" y="320" width="450" height="20" fill="#183350"/>
-<svg x="10" y="320" width="10" height="20" overflow="hidden" color="#425677" fill="currentColor"><path fill="none" stroke="currentColor" stroke-width="1.5" d="M5 0V20"/></svg>
-<svg x="320" y="320" width="10" height="20" overflow="hidden" color="#425677" fill="currentColor"><path fill="none" stroke="currentColor" stroke-width="1.5" d="M5 0V20"/></svg>
-<svg x="340" y="320" width="10" height="20" overflow="hidden" color="#425677" fill="currentColor"><path fill="none" stroke="currentColor" stroke-width="1.5" d="M5 0V20"/></svg>
-<svg x="520" y="320" width="130" height="20" overflow="hidden" color="#f2f1fc" fill="currentColor"><text y="15" textLength="130" lengthAdjust="spacingAndGlyphs">Mark complete</text></svg>
-<svg x="820" y="320" width="10" height="20" overflow="hidden" color="#425677" fill="currentColor"><path fill="none" stroke="currentColor" stroke-width="1.5" d="M5 0V20"/></svg>
-<svg x="10" y="340" width="320" height="20" overflow="hidden" color="#425677" fill="currentColor"><path fill="none" stroke="currentColor" stroke-width="1.5" d="M5 0v5q0 5 5 5M10 10H310M310 10q5 0 5-5V0"/></svg>
-<svg x="340" y="340" width="490" height="20" overflow="hidden" color="#425677" fill="currentColor"><path fill="none" stroke="currentColor" stroke-width="1.5" d="M5 0v5q0 5 5 5M10 10H480M480 10q5 0 5-5V0"/></svg>
-<svg x="10" y="360" width="140" height="20" overflow="hidden" color="#959fbc" fill="currentColor"><text y="15" textLength="140" lengthAdjust="spacingAndGlyphs">Type to filter</text></svg>
-<svg x="170" y="360" width="70" height="20" overflow="hidden" color="#959fbc" fill="currentColor"><text y="15" textLength="70" lengthAdjust="spacingAndGlyphs">↑↓ Move</text></svg>
-<svg x="260" y="360" width="120" height="20" overflow="hidden" color="#959fbc" fill="currentColor"><text y="15" textLength="120" lengthAdjust="spacingAndGlyphs">Enter Review</text></svg>
-<svg x="400" y="360" width="120" height="20" overflow="hidden" color="#959fbc" fill="currentColor"><text y="15" textLength="120" lengthAdjust="spacingAndGlyphs">Esc / Q Quit</text></svg>
+<rect width="100%" height="100%" fill="#101321"/>
+<svg x="30" y="20" width="30" height="20" overflow="hidden" color="#72e5bc" fill="currentColor"><path d="M0 20V15h10V20ZM10 20V8h10V20ZM20 20V0H30V20Z"/></svg>
+<svg x="60" y="20" width="20" height="20" overflow="hidden" color="#ffc18f" fill="currentColor"><path d="M0 20V8h10V20ZM10 20V15h10V20Z"/></svg>
+<svg x="90" y="20" width="140" height="20" overflow="hidden" color="#ffc18f" fill="currentColor"><text y="15" textLength="140" lengthAdjust="spacingAndGlyphs" font-weight="bold">Project review</text></svg>
+<svg x="660" y="20" width="150" height="20" overflow="hidden" color="#a3adca" fill="currentColor"><text y="15" textLength="150" lengthAdjust="spacingAndGlyphs">6 of 6 projects</text></svg>
+<rect x="350" y="60" width="460" height="20" fill="#1b2138"/>
+<svg x="30" y="60" width="80" height="20" overflow="hidden" color="#a3adca" fill="currentColor"><text y="15" textLength="80" lengthAdjust="spacingAndGlyphs">Projects</text></svg>
+<svg x="370" y="60" width="70" height="20" overflow="hidden" color="#a3adca" fill="currentColor"><text y="15" textLength="70" lengthAdjust="spacingAndGlyphs">Details</text></svg>
+<rect x="30" y="80" width="10" height="20" fill="#b1baff"/>
+<rect x="350" y="80" width="460" height="20" fill="#1b2138"/>
+<svg x="50" y="80" width="60" height="20" overflow="hidden" color="#a3adca" fill="currentColor"><text y="15" textLength="60" lengthAdjust="spacingAndGlyphs">Filter</text></svg>
+<svg x="370" y="80" width="130" height="20" overflow="hidden" color="#fff7e7" fill="currentColor"><text y="15" textLength="130" lengthAdjust="spacingAndGlyphs" font-weight="bold">Release notes</text></svg>
+<svg x="720" y="80" width="70" height="20" overflow="hidden" color="#a3adca" fill="currentColor"><text y="15" textLength="70" lengthAdjust="spacingAndGlyphs">Emi Tan</text></svg>
+<rect x="30" y="100" width="300" height="20" fill="#b1baff"/>
+<rect x="350" y="100" width="200" height="20" fill="#1b2138"/>
+<rect x="550" y="100" width="240" height="20" fill="#343e59"/>
+<rect x="790" y="100" width="20" height="20" fill="#1b2138"/>
+<svg x="30" y="100" width="150" height="20" overflow="hidden" color="#101321" fill="currentColor"><text y="15" textLength="150" lengthAdjust="spacingAndGlyphs" font-weight="bold">&gt; Release notes</text></svg>
+<svg x="370" y="100" width="90" height="20" overflow="hidden" color="#ffc18f" fill="currentColor"><text y="15" textLength="90" lengthAdjust="spacingAndGlyphs" font-weight="bold">In review</text></svg>
+<svg x="480" y="100" width="30" height="20" overflow="hidden" color="#ffc18f" fill="currentColor"><text y="15" textLength="30" lengthAdjust="spacingAndGlyphs" font-weight="bold">85%</text></svg>
+<svg x="550" y="100" width="210" height="20" overflow="hidden" color="#72e5bc" fill="currentColor"><path d="M0 20V0H200V20ZM200 20V0h4V20Z"/></svg>
+<rect x="350" y="120" width="460" height="20" fill="#1b2138"/>
+<svg x="50" y="120" width="150" height="20" overflow="hidden" color="#e5e8f4" fill="currentColor"><text y="15" textLength="150" lengthAdjust="spacingAndGlyphs">Mobile checkout</text></svg>
+<rect x="350" y="140" width="460" height="20" fill="#1b2138"/>
+<svg x="50" y="140" width="140" height="20" overflow="hidden" color="#e5e8f4" fill="currentColor"><text y="15" textLength="140" lengthAdjust="spacingAndGlyphs">Search ranking</text></svg>
+<svg x="370" y="140" width="90" height="20" overflow="hidden" color="#a3adca" fill="currentColor"><text y="15" textLength="90" lengthAdjust="spacingAndGlyphs">Next step</text></svg>
+<rect x="350" y="160" width="460" height="20" fill="#1b2138"/>
+<svg x="50" y="160" width="140" height="20" overflow="hidden" color="#e5e8f4" fill="currentColor"><text y="15" textLength="140" lengthAdjust="spacingAndGlyphs">Invoice export</text></svg>
+<svg x="370" y="160" width="390" height="20" overflow="hidden" color="#e5e8f4" fill="currentColor"><text y="15" textLength="390" lengthAdjust="spacingAndGlyphs">Check the upgrade steps against a fresh</text></svg>
+<rect x="350" y="180" width="460" height="20" fill="#1b2138"/>
+<svg x="50" y="180" width="20" height="20" overflow="hidden" color="#e5e8f4" fill="currentColor"><text y="15" textLength="20" lengthAdjust="spacingAndGlyphs">日</text></svg>
+<svg x="70" y="180" width="20" height="20" overflow="hidden" color="#e5e8f4" fill="currentColor"><text y="15" textLength="20" lengthAdjust="spacingAndGlyphs">本</text></svg>
+<svg x="90" y="180" width="20" height="20" overflow="hidden" color="#e5e8f4" fill="currentColor"><text y="15" textLength="20" lengthAdjust="spacingAndGlyphs">語</text></svg>
+<svg x="110" y="180" width="20" height="20" overflow="hidden" color="#e5e8f4" fill="currentColor"><text y="15" textLength="20" lengthAdjust="spacingAndGlyphs">ガ</text></svg>
+<svg x="130" y="180" width="20" height="20" overflow="hidden" color="#e5e8f4" fill="currentColor"><text y="15" textLength="20" lengthAdjust="spacingAndGlyphs">イ</text></svg>
+<svg x="150" y="180" width="20" height="20" overflow="hidden" color="#e5e8f4" fill="currentColor"><text y="15" textLength="20" lengthAdjust="spacingAndGlyphs">ド</text></svg>
+<svg x="370" y="180" width="80" height="20" overflow="hidden" color="#e5e8f4" fill="currentColor"><text y="15" textLength="80" lengthAdjust="spacingAndGlyphs">install.</text></svg>
+<rect x="350" y="200" width="460" height="20" fill="#1b2138"/>
+<svg x="50" y="200" width="150" height="20" overflow="hidden" color="#e5e8f4" fill="currentColor"><text y="15" textLength="150" lengthAdjust="spacingAndGlyphs">Keyboard access</text></svg>
+<rect x="350" y="220" width="460" height="20" fill="#1b2138"/>
+<svg x="370" y="220" width="170" height="20" overflow="hidden" color="#a3adca" fill="currentColor"><text y="15" textLength="170" lengthAdjust="spacingAndGlyphs">Activity · 7 days</text></svg>
+<svg x="710" y="220" width="80" height="20" overflow="hidden" color="#e5e8f4" fill="currentColor"><text y="15" textLength="80" lengthAdjust="spacingAndGlyphs">38 edits</text></svg>
+<rect x="350" y="240" width="460" height="20" fill="#1b2138"/>
+<svg x="550" y="240" width="50" height="20" overflow="hidden" color="#b1baff" fill="currentColor"><path d="M0 20V8h10V20ZM10 20V8h10V20ZM20 20V8h10V20ZM30 20V8h10V20ZM40 20V8h10V20Z"/></svg>
+<svg x="610" y="240" width="50" height="20" overflow="hidden" color="#ffc18f" fill="currentColor"><path d="M0 20V0H50V20Z"/></svg>
+<svg x="670" y="240" width="50" height="20" overflow="hidden" color="#b1baff" fill="currentColor"><path d="M0 20V13h10V20ZM10 20V13h10V20ZM20 20V13h10V20ZM30 20V13h10V20ZM40 20V13h10V20Z"/></svg>
+<rect x="350" y="260" width="460" height="20" fill="#1b2138"/>
+<svg x="370" y="260" width="50" height="20" overflow="hidden" color="#b1baff" fill="currentColor"><path d="M0 20V15h10V20ZM10 20V15h10V20ZM20 20V15h10V20ZM30 20V15h10V20ZM40 20V15h10V20Z"/></svg>
+<svg x="430" y="260" width="50" height="20" overflow="hidden" color="#b1baff" fill="currentColor"><path d="M0 20V5h10V20ZM10 20V5h10V20ZM20 20V5h10V20ZM30 20V5h10V20ZM40 20V5h10V20Z"/></svg>
+<svg x="490" y="260" width="50" height="20" overflow="hidden" color="#b1baff" fill="currentColor"><path d="M0 20V8h10V20ZM10 20V8h10V20ZM20 20V8h10V20ZM30 20V8h10V20ZM40 20V8h10V20Z"/></svg>
+<svg x="550" y="260" width="50" height="20" overflow="hidden" color="#3a4773" fill="currentColor"><path d="M0 20V0H50V20Z"/></svg>
+<svg x="610" y="260" width="50" height="20" overflow="hidden" color="#3a4773" fill="currentColor"><path d="M0 20V0H50V20Z"/></svg>
+<svg x="670" y="260" width="50" height="20" overflow="hidden" color="#3a4773" fill="currentColor"><path d="M0 20V0H50V20Z"/></svg>
+<svg x="730" y="260" width="60" height="20" overflow="hidden" color="#b1baff" fill="currentColor"><path d="M0 20V0H60V20Z"/></svg>
+<rect x="350" y="280" width="460" height="20" fill="#1b2138"/>
+<svg x="380" y="280" width="30" height="20" overflow="hidden" color="#a3adca" fill="currentColor"><text y="15" textLength="30" lengthAdjust="spacingAndGlyphs">Mon</text></svg>
+<svg x="440" y="280" width="30" height="20" overflow="hidden" color="#a3adca" fill="currentColor"><text y="15" textLength="30" lengthAdjust="spacingAndGlyphs">Tue</text></svg>
+<svg x="500" y="280" width="30" height="20" overflow="hidden" color="#a3adca" fill="currentColor"><text y="15" textLength="30" lengthAdjust="spacingAndGlyphs">Wed</text></svg>
+<svg x="560" y="280" width="30" height="20" overflow="hidden" color="#a3adca" fill="currentColor"><text y="15" textLength="30" lengthAdjust="spacingAndGlyphs">Thu</text></svg>
+<svg x="620" y="280" width="30" height="20" overflow="hidden" color="#a3adca" fill="currentColor"><text y="15" textLength="30" lengthAdjust="spacingAndGlyphs">Fri</text></svg>
+<svg x="680" y="280" width="30" height="20" overflow="hidden" color="#a3adca" fill="currentColor"><text y="15" textLength="30" lengthAdjust="spacingAndGlyphs">Sat</text></svg>
+<svg x="740" y="280" width="30" height="20" overflow="hidden" color="#a3adca" fill="currentColor"><text y="15" textLength="30" lengthAdjust="spacingAndGlyphs">Sun</text></svg>
+<rect x="350" y="300" width="460" height="20" fill="#1b2138"/>
+<svg x="30" y="300" width="150" height="20" overflow="hidden" color="#a3adca" fill="currentColor"><text y="15" textLength="150" lengthAdjust="spacingAndGlyphs">0 of 6 complete</text></svg>
+<rect x="350" y="320" width="20" height="20" fill="#1b2138"/>
+<rect x="370" y="320" width="420" height="20" fill="#3a4773"/>
+<rect x="790" y="320" width="20" height="20" fill="#1b2138"/>
+<svg x="30" y="320" width="40" height="20" overflow="hidden" color="#575e89" fill="currentColor"><path fill="none" stroke="currentColor" stroke-width="1.5" d="M0 10H40"/></svg>
+<svg x="80" y="320" width="40" height="20" overflow="hidden" color="#575e89" fill="currentColor"><path fill="none" stroke="currentColor" stroke-width="1.5" d="M0 10H40"/></svg>
+<svg x="130" y="320" width="40" height="20" overflow="hidden" color="#575e89" fill="currentColor"><path fill="none" stroke="currentColor" stroke-width="1.5" d="M0 10H40"/></svg>
+<svg x="180" y="320" width="40" height="20" overflow="hidden" color="#575e89" fill="currentColor"><path fill="none" stroke="currentColor" stroke-width="1.5" d="M0 10H40"/></svg>
+<svg x="230" y="320" width="40" height="20" overflow="hidden" color="#575e89" fill="currentColor"><path fill="none" stroke="currentColor" stroke-width="1.5" d="M0 10H40"/></svg>
+<svg x="280" y="320" width="40" height="20" overflow="hidden" color="#575e89" fill="currentColor"><path fill="none" stroke="currentColor" stroke-width="1.5" d="M0 10H40"/></svg>
+<svg x="510" y="320" width="130" height="20" overflow="hidden" color="#e5e8f4" fill="currentColor"><text y="15" textLength="130" lengthAdjust="spacingAndGlyphs">Mark complete</text></svg>
+<rect x="30" y="360" width="20" height="20" fill="#252c45"/>
+<rect x="120" y="360" width="50" height="20" fill="#252c45"/>
+<rect x="260" y="360" width="30" height="20" fill="#252c45"/>
+<rect x="370" y="360" width="30" height="20" fill="#252c45"/>
+<svg x="30" y="360" width="20" height="20" overflow="hidden" color="#b1baff" fill="currentColor"><text y="15" textLength="20" lengthAdjust="spacingAndGlyphs" font-weight="bold">↑↓</text></svg>
+<svg x="60" y="360" width="40" height="20" overflow="hidden" color="#a3adca" fill="currentColor"><text y="15" textLength="40" lengthAdjust="spacingAndGlyphs">Move</text></svg>
+<svg x="120" y="360" width="50" height="20" overflow="hidden" color="#b1baff" fill="currentColor"><text y="15" textLength="50" lengthAdjust="spacingAndGlyphs" font-weight="bold">Enter</text></svg>
+<svg x="180" y="360" width="60" height="20" overflow="hidden" color="#a3adca" fill="currentColor"><text y="15" textLength="60" lengthAdjust="spacingAndGlyphs">Review</text></svg>
+<svg x="260" y="360" width="30" height="20" overflow="hidden" color="#b1baff" fill="currentColor"><text y="15" textLength="30" lengthAdjust="spacingAndGlyphs" font-weight="bold">Tab</text></svg>
+<svg x="300" y="360" width="50" height="20" overflow="hidden" color="#a3adca" fill="currentColor"><text y="15" textLength="50" lengthAdjust="spacingAndGlyphs">Focus</text></svg>
+<svg x="370" y="360" width="30" height="20" overflow="hidden" color="#b1baff" fill="currentColor"><text y="15" textLength="30" lengthAdjust="spacingAndGlyphs" font-weight="bold">Esc</text></svg>
+<svg x="410" y="360" width="80" height="20" overflow="hidden" color="#a3adca" fill="currentColor"><text y="15" textLength="80" lengthAdjust="spacingAndGlyphs">/ Q Quit</text></svg>
+<svg x="670" y="360" width="140" height="20" overflow="hidden" color="#a3adca" fill="currentColor"><text y="15" textLength="140" lengthAdjust="spacingAndGlyphs">Type to filter</text></svg>
 </svg>

@@ -74,26 +74,28 @@ def check_coast(browser, motion):
 def check_readme(browser, motion):
     # An SVG loaded as an image can see different motion preferences from
     # the enclosing page. Test the actual picture markup in each README.
-    files = ("coast", "coast-still", "changes", "changes-narrow")
+    responsive = ("horizon", "git-review-map", "git-review", "changes")
+    files = (*responsive, *(name + "-narrow" for name in responsive), "coast", "coast-still")
     urls = {name: "data:image/svg+xml;base64," + b64encode(
         (ROOT / f"docs/{name}.svg").read_bytes()).decode("ascii") for name in files}
     for readme in ("README.md", "README.ja.md"):
         source = (ROOT / readme).read_text(encoding="utf-8")
         pictures = re.findall(r"<picture>.*?</picture>", source, re.S)
-        assert len(pictures) == 2
+        assert len(pictures) == len(responsive) + 1
         html = "".join(pictures)
         for name, url in urls.items():
             html = html.replace(f"docs/{name}.svg", url)
         page = browser.new_page(offline=True, reduced_motion=motion,
                                 viewport={"width": 960, "height": 900})
         page.set_content(html)
-        for width, patch in ((960, "changes"), (375, "changes-narrow")):
+        for width, suffix in ((960, ""), (375, "-narrow"), (700, "-narrow"), (701, "")):
+            screens = [urls[name + suffix] for name in responsive]
             page.set_viewport_size({"width": width, "height": 900})
             coast = "coast-still" if motion == "reduce" else "coast"
             page.wait_for_function("""expected => expected.every((url, i) => {
                 const image = document.images[i]
                 return image.currentSrc === url && image.complete && image.naturalWidth
-            })""", arg=[urls[coast], urls[patch]], timeout=5000)
+            })""", arg=[*screens, urls[coast]], timeout=10000)
         page.close()
 
 
@@ -107,4 +109,4 @@ if __name__ == "__main__":
             check_coast(browser, motion)
             check_readme(browser, motion)
         browser.close()
-    print("PASS Projects and Coast replays, distinct captures, return to start and reduced motion")
+    print("PASS Projects and Coast replays, reduced motion and responsive README pictures in both languages")

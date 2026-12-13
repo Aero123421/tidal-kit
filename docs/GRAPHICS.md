@@ -14,6 +14,42 @@ zig build studio -- --auto --eco
 
 For a local browser preview, open [TidalStudio.html](../TidalStudio.html) from disk. The browser renders through WebAssembly. To export the visible frame as a PNG, press **S** or tap **Help → Save PNG**. A browser preview cannot check terminal protocol support.
 
+## Horizon
+
+`zig build demo` starts a terminal app with three views. All three views fit in 36 × 12 cells. At 21 rows the wave probe adds a time trace. A 100 × 30 terminal shows the full controls and palette. For the clearest colors use an RGB terminal with a font that covers Braille and block elements. No image protocol or icon font is required.
+
+[Horizon](horizon.svg) samples a moving surface twice per column. Each cell holds a two-by-four pattern of Braille dots. The white diamond tracks the ninth of fifteen strands at the left dot of the selected column. The readout measures upward displacement from the resting line in dots. Both the [water](../examples/ocean.zig) and the [trace](../examples/demo.zig) evaluate the same function. The right half of the trace can show the future because the wave is simulated.
+
+Click or drag across the sea, or use **A** and **D** to move the probe. **Space** pauses and resumes. **[** and **]** pause and step by a quarter of a second. With `TIDAL_REDUCED_MOTION=1`, Space advances one step. **T** cycles Sundown, Glacier and Orchid. **Tab**, **Shift+Tab** or a click on a tab changes scenes. **Esc** returns to Horizon or quits from there. **Ctrl+C** exits from any scene.
+
+```sh
+zig build demo -- --svg > horizon.svg
+zig build demo -- --svg 60 24 > horizon-narrow.svg
+```
+
+The exporter uses a [test screen](TEST-SCREEN.md) and steps to 2.00 seconds. It writes one standalone SVG to standard output without opening a terminal.
+
+## Orbit
+
+![A rotating trefoil in colored Braille dots. Gaps show which strand is in front at each crossing. The axes on the right follow the knot.](orbit.svg)
+
+Run `zig build demo -- --scene orbit`. Drag the knot to rotate it, or use **A** and **D** to turn and **W** and **S** to tilt in ten-degree steps. Manual rotation freezes time. **R** resets the viewpoint without changing the clock. **Space** resumes from the current angle, or advances one step with reduced motion. Use **[** and **]** to watch a strand pass behind another, one step at a time. The [renderer](../examples/orbit_lab.zig) projects 480 overlapping spheres. It keeps the nearest surface at each dot and leaves a gap around a crossing. The depth buffer spans four dot rows at a time. The axes and angle readouts use the same projection. Try `NO_COLOR=1` to see the silhouette.
+
+## Type
+
+![A glyph map shows 海 occupying columns seven and eight. Its UTF-8 bytes E6 B5 B7 are broken down into prefix and payload bits.](type.svg)
+
+Run `zig build demo -- --scene type`. Click a glyph on the strip or move with **←** and **→**. The [inspector](../examples/type_lab.zig) uses the same [width rules](TEXT-WIDTH.md) as the editor. The ruler counts terminal columns from one. A dot represents a space. Arrows at either end of the strip indicate more text.
+
+The sample includes `海`, which spans two cells and three bytes, and `e` followed by a combining acute accent. Select the accented letter and press **Ctrl+N** to cycle between U+0065 and U+0301. The totals describe the entire glyph. The hex and binary rows describe one scalar at a time. At the end of the line the inspector shows the last glyph.
+
+**Ctrl+U** clears the line. Type or paste a single line of up to 512 UTF-8 bytes. **Ctrl+T** changes the palette while the editor has focus.
+
+```sh
+zig build demo -- --scene orbit --svg > orbit.svg
+zig build demo -- --scene type --svg > type.svg
+```
+
 ## Choose a presentation
 
 | Situation | Suggested setup |

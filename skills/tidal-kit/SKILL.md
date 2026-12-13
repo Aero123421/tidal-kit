@@ -57,6 +57,14 @@ In an app, store the index on `.chosen` and return `.quit`. On `.cancelled` leav
 - For a large table, tree or live log, keep application data outside `ui.data` and draw the visible range. Refer to `docs/DATA.md` or `src/data.zig`. Use `ui.stream.Worker` for a cancellable producer and `ui.stream.Lines` for chunks that can split UTF-8, as in `examples/stream.zig`.
 - For shell selection in a Linux or macOS foreground process, set `.terminal = .{ .controlling_tty = true, .inline_rows = 6 }` to reserve the UI on the terminal while keeping stdout clean. Disable mouse in inline mode. Preserve the plain path for CI and detached sessions. Never turn a missing terminal into implicit agreement.
 
+## Design for the task and the terminal
+
+- Start with the action people take most often. Give that pane the space. Prefer real counts, status and input to decorative statistics. At small sizes hide secondary panels before clipping labels. Test a narrow size, the exact layout boundary and a wide size.
+- For a dark palette start with `ui.widgets.Theme.dusk`. Pair colors with text and shapes. Check foreground and background pairs using `ui.testing.contrastRatio` in `.rgb` and `.indexed` modes. With `.mono` the terminal chooses colors, so inspect the text and attributes directly. Avoid animating idle views.
+- Draw two magnitudes per item with `ui.charts.divergingBars` and `.monochrome = frame.mode == .mono`. Save the returned `Plot` only until the next layout. `plot.at(mouse.x, mouse.y)` returns a half-open source range. Keep selection by source index when columns regroup. See `examples/review/map.zig`.
+- For inline edits and clickable hunk counts, create a view with `try patch.splitView()`, choose `.layout`, draw with `ui.diff.Theme.dusk` and use `view.selectAt` on a mouse press. Hit tests use absolute grid coordinates. Rust and Go have `draw_dusk` / `DrawDusk` and `select_at` / `SelectAt`. Use `ui.widgets.pathLabel` to retain the useful end of long paths.
+- For interactive graphics, see `examples/demo.zig`. The wave probe, trefoil and editable cell map use terminal glyphs. Honor `frame.reduced_motion` and keep redraws under input control when paused. Confirm actual screenshots with `--svg` when the app provides it.
+
 ## Verify behavior without a terminal
 
 Test the same model that the application runs. This test can be appended to the unmodified Zig starter. Replace the assertions with the user’s acceptance criteria as the model changes.

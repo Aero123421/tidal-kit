@@ -12,6 +12,7 @@ import unittest
 
 import changes
 import projects
+import showcase
 from integration import ROOT, TerminalTest
 from link_clients import baseline
 from verify import check_commands, check_compose, check_jobs
@@ -30,6 +31,7 @@ def packaged_tests(runner, work, apps):
         return path
 
     print(f"Testing packaged apps in {apps}", flush=True)
+    showcase.demo_frames(launcher("demo"))
     projects.check(launcher("projects"))
     changes.check(launcher("changes"))
     check_compose(projects.export(launcher("compose"), "--snapshot"))

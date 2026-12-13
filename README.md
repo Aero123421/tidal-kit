@@ -5,15 +5,74 @@ A terminal UI framework written in Zig. Build and test interactive tools in **Zi
 [日本語](README.ja.md) · [Documentation](docs/README.md) · [Zig](docs/EMBED.md) · [Rust](bindings/rust/README.md) · [Go](bindings/go/README.md) · [TypeScript](bindings/js/README.md) · [AI coding guide](docs/AI.md) · [MIT](LICENSE)
 
 <picture>
+  <source media="(max-width: 700px)" srcset="docs/horizon-narrow.svg">
+  <img src="docs/horizon.svg" alt="Horizon at two seconds. A white diamond picks a point on a wave. The graph below shows its height over time.">
+</picture>
+
+**Click the water in the running demo.** The diamond follows one wave at the column you pick. The curve below shows its height twelve seconds into the past and future. [Horizon](examples/demo.zig) draws the water with Braille dots and the sun with block characters.
+
+Run it from a checkout with [Zig 0.14.1](https://ziglang.org/download/) in a truecolor terminal at least 36 columns wide and 12 rows tall. The Zig core has no third-party dependencies.
+
+```sh
+zig build demo
+```
+
+Drag the probe or use **A** and **D** to move it. Press **Space** to pause and **[** or **]** to step by a quarter second. **T** changes the palette. Press **Tab** to rotate a [trefoil knot](docs/GRAPHICS.md#orbit) with the mouse or **WASD**. Press it again to [inspect the bytes of a glyph](docs/GRAPHICS.md#type). **Ctrl+C** quits. [Explore the drawing code](examples/ocean.zig) · [Export this frame](docs/GRAPHICS.md#horizon)
+
+## Find the change that matters
+
+This is [Tidal reviewing its own history](docs/GIT-REVIEW.md). Each column represents a file. Additions rise above the line and deletions fall below it. On a small screen, neighboring files share a column. Select a group and press **Enter** to zoom in.
+
+<picture>
+  <source media="(max-width: 700px)" srcset="docs/git-review-map-narrow.svg">
+  <img src="docs/git-review-map.svg" alt="File map of 57 changed files in Tidal Kit. The amber marker locates src/diff.zig or its group on a narrow screen.">
+</picture>
+
+Try the latest commit in a clone with at least two commits and Git on your path.
+
+```sh
+zig build review -- --base HEAD~1 --map
+```
+
+Open a file with **Enter**. Click a bar above the code to jump to a hunk, press **/** to search, or **m** to return to the map. **Space** marks a file viewed and opens the next unread file. In color at 100 × 20 or larger, the boat in the sidebar tracks your progress. Press **v** to hide it or **q** to quit. [The reviewer](examples/review.zig) never stages or edits your files.
+
+<picture>
+  <source media="(max-width: 700px)" srcset="docs/git-review-narrow.svg">
+  <img src="docs/git-review.svg" alt="The same file open in Tidal, with a hunk overview, syntax coloring and a changed part of a Zig declaration highlighted.">
+</picture>
+
+The [chart](docs/CHARTS.md) and [diff view](docs/DIFF.md) are reusable in Zig, Rust and Go. [Cross-language tests](tests/review_parity.py) compare the characters and the RGB terminal output for the same interactions.
+
+<details>
+<summary>Keep your place when a split diff becomes unified</summary>
+
+<picture>
+  <source media="(max-width: 700px)" srcset="docs/changes-narrow.svg">
+  <img src="docs/changes.svg" alt="Changes shows a two-file patch side by side in wide windows and as unified lines in narrow ones.">
+</picture>
+
+Run `zig build changes -- --sample --split`. Press **n** to jump to the next hunk, then shrink the terminal below 72 columns. The [diff viewer](examples/changes.zig) switches to unified lines and keeps your place. Widen it to bring the two sides back. Compare the [48-column](docs/changes-narrow.svg) and [96-column](docs/changes.svg) captures.
+
+</details>
+
+### Use a pipe
+
+In a foreground Linux or macOS terminal, you can also feed a patch to `changes` or put a picker in a pipeline. The picker draws on the controlling terminal and writes just the chosen line to stdout.
+
+```sh
+zig build apps
+git diff --no-color | zig-out/bin/changes --split
+printf '%s\n' London 東京 Lima | zig-out/bin/choose
+```
+
+## Paint a coastline with one character
+
+<picture>
   <source media="(prefers-reduced-motion: reduce)" srcset="docs/coast-still.svg">
   <img src="docs/coast.svg" alt="Tidal Kit at sunset. Gulls cross the sky above a sailboat and light ripples on the water below the lighthouse.">
 </picture>
 
 **Every character in this picture is `▀`.** The foreground paints the top half of a cell and the background paints the bottom. That gives the [scene](examples/coast_art.zig) 160 × 72 color samples in a 160 × 36 terminal.
-
-## Try it
-
-From a checkout with **[Zig 0.14.1](https://ziglang.org/download/)**, run this in a truecolor terminal. The Zig core has no third-party dependencies.
 
 ```sh
 zig build coast
@@ -39,44 +98,6 @@ pixels.plot(80, 57, 0x416a92);
 ```
 
 </details>
-
-## Review a patch in a narrow pane
-
-<picture>
-  <source media="(max-width: 700px)" srcset="docs/changes-narrow.svg">
-  <img src="docs/changes.svg" alt="Changes shows a two-file patch side by side in wide windows and as unified lines in narrow ones.">
-</picture>
-
-Run `zig build changes -- --sample --split`. Press **n** to jump to the next hunk, then shrink the terminal below 72 columns. The [diff viewer](examples/changes.zig) switches to unified lines and keeps your place. Widen it to bring the two sides back. Compare the [48-column](docs/changes-narrow.svg) and [96-column](docs/changes.svg) captures or try the same view in [Zig, Rust and Go](tests/review_widgets).
-
-### Review a real commit
-
-[`tidal-review`](docs/GIT-REVIEW.md) uses that same widget to browse a Git worktree, the index or an entire branch. From a clone with at least two commits, open the last commit with Git and Zig 0.14.1.
-
-```sh
-zig build review -- --base HEAD~1
-```
-
-Press **f** to find a file, **/** to search its patch, and **Space** to mark it viewed and move on. **i** shows what would go into your next commit. Press **q** to quit. The [app](examples/review.zig) never stages or edits files.
-
-<details>
-<summary>See Tidal reviewing its own split-pane fix</summary>
-
-![Tidal reviewing nine changed files. The selected Zig change keeps a hunk header inside its pane.](docs/git-review.svg)
-
-The [reviewer](examples/review/model.zig) remembers each selected source row while you switch files. The [search tests](tests/review_parity.py) check that Zig, Rust and Go agree on the matching side of a split row. [Install the reviewer on its own](docs/GIT-REVIEW.md#install-only-the-reviewer).
-
-</details>
-
-### Use a pipe
-
-In a foreground Linux or macOS terminal, you can also feed a patch to `changes` or put a picker in a pipeline. The picker draws on the controlling terminal and writes just the chosen line to stdout.
-
-```sh
-zig build apps
-git diff --no-color | zig-out/bin/changes --split
-printf '%s\n' London 東京 Lima | zig-out/bin/choose
-```
 
 ## One landscape, two renderers
 
@@ -107,6 +128,8 @@ You can also open [Studio](TidalStudio.html), the [widget gallery](TidalKit.html
 For production tools, check [keyboard and color behavior](docs/ACCESSIBILITY.md), [multilingual input](docs/IME.md), [text width limits](docs/TEXT-WIDTH.md) and [terminal I/O](docs/TERMINAL.md).
 
 ## Start an app
+
+![Projects shows an editable queue, a progress indicator and seven days of activity for the selected project.](docs/projects.svg)
 
 The [Projects starter](docs/STARTERS.md) gives you a searchable list, a detail pane and a confirmation dialog. Generate a directory with its own build file, source dependency and tests. Other templates include `counter`, `compose` and `jobs`.
 

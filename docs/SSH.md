@@ -27,7 +27,7 @@ All three cases passed against both prefixes on Linux 6.18.64 x86-64 with Python
 
 | Case | Observed terminal output |
 | --- | --- |
-| Projects, Ctrl+C | A resize prompt at both small sizes, then cursor restoration and alternate screen exit on quit |
+| Projects, Ctrl+C | The query in the 40×12 stacked layout, a resize prompt at 8×3, then cursor restoration and alternate screen exit on quit |
 | Choose, Ctrl+C | Filtered piped labels and canceled without printing a selection |
 | Choose, Enter | Printed `東京` after restoring the cursor |
 

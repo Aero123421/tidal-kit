@@ -107,7 +107,7 @@ test "documentation controls receive real input" {
     (work / "textarea.zig").write_text(area, encoding="utf-8")
     (data,) = blocks("docs/DATA.md", "zig")
     (work / "data.zig").write_text(data, encoding="utf-8")
-    for name in ("JOBS", "TEST-SCREEN", "TEXT-WIDTH", "TEXT-SEARCH", "COMMANDS", "DIFF", "WORKERS", "GRAPHICS"):
+    for name in ("JOBS", "TEST-SCREEN", "TEXT-WIDTH", "TEXT-SEARCH", "COMMANDS", "DIFF", "CHARTS", "WORKERS", "GRAPHICS"):
         snippets = blocks(f"docs/{name}.md", "zig")
         if name == "DIFF":
             viewer, search = snippets
@@ -146,7 +146,7 @@ test "render a patch" {
         print(f"PASS Zig {name}")
     for action, source, expected in (("test", "glint", "All 1 tests passed"),
                                      ("test", "build_view", "All 1 tests passed"),
-                                     ("test", "readme", "All 5 tests passed"),
+                                     ("test", "readme", "complete the invoice project...OK"),
                                      ("test", "skill", "All 3 tests passed"),
                                      ("test", "form", "All 1 tests passed"),
                                      ("test", "textarea", "All 1 tests passed"),

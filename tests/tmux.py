@@ -82,9 +82,9 @@ def projects(path):
         for width, height in [(66, 16), (42, 18), (80, 22), (24, 7)] * 3:
             run("resize-window", "-x", str(width), "-y", str(height))
         run("resize-window", "-x", "92", "-y", "24")
-        expect("Update project", "Hana Ito", "Activity")
+        expect("Update project", "Hana Ito", "Cancel")
         run("send-keys", "Enter")
-        expect("Complete  100%", "Reopen")
+        expect("Complete  100%", "Reopen", "Activity")
         run("send-keys", "Q")
     print("PASS projects", path)
 

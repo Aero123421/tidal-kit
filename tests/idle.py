@@ -32,7 +32,7 @@ def ticks():
     return sum(map(int, fields[13:15]))
 
 try:
-    read(5, b"Swell")
+    read(5, b"Wave probe")
     os.write(master, b" ")
     read(5, b"HOLD")
     read(.25)

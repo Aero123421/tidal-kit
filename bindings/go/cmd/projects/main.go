@@ -17,6 +17,61 @@ var details = []string{
 	"Test focus order on the settings screen.",
 }
 
+// Sample additions and deletions, Monday through Sunday.
+var week = [][7][2]uint32{
+	{{7, 0}, {18, 6}, {4, 2}, {28, 13}, {13, 0}, {0, 0}, {3, 1}},
+	{{15, 3}, {6, 0}, {24, 7}, {11, 1}, {0, 0}, {4, 2}, {18, 0}},
+	{{0, 0}, {3, 1}, {6, 0}, {14, 6}, {23, 8}, {9, 0}, {1, 1}},
+	{{13, 6}, {32, 18}, {0, 0}, {6, 0}, {20, 2}, {9, 0}, {0, 0}},
+}
+
+func activity(s *ui.Surface, area ui.Rect, used, i int) error {
+	if area.Width < 28 || area.Height < used+5 {
+		return nil
+	}
+	theme := ui.DuskTheme()
+	var bars [7]ui.Bar
+	var added, removed uint32
+	for n, pair := range week[i] {
+		bars[n] = ui.Bar{Up: pair[0], Down: pair[1]}
+		added += pair[0]
+		removed += pair[1]
+	}
+	if area.Height > used+5 {
+		used++
+	}
+	rows, err := s.Rows(area, 0, ui.Fixed(used), ui.Fixed(1), ui.Flex(1), ui.Fixed(1))
+	if err != nil {
+		return err
+	}
+	title := rows[1]
+	file := []string{"build.yml", "guide.md", "notes.md", "focus.rs"}[i]
+	if err = s.Label(title, file+" · 7 days", ui.AlignLeft, theme); err != nil {
+		return err
+	}
+	end := title.X + title.Width
+	if _, err = s.Text(end-10, title.Y, fmt.Sprintf("+%d", added), ui.Style{FG: 0x72e5bc, BG: theme.BG}); err != nil {
+		return err
+	}
+	if _, err = s.Text(end-4, title.Y, fmt.Sprintf("−%d", removed), ui.Style{FG: 0xff9195, BG: theme.BG}); err != nil {
+		return err
+	}
+	plot, err := s.DivergingBars(rows[2], bars[:], ui.BarOptions{})
+	if err != nil {
+		return err
+	}
+	theme.FG = theme.Muted
+	for n, day := range []string{"Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"} {
+		if band, ok := plot.Band(n); ok {
+			label := ui.Rect{X: band.X, Y: rows[3].Y, Width: band.Width - 1, Height: 1}
+			if err := s.Label(label, day, ui.AlignCenter, theme); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 type projects struct {
 	picker *ui.Picker
 	choice string
@@ -43,11 +98,14 @@ func (p *projects) Event(e ui.Event) ui.Action {
 }
 
 func (p *projects) Draw(s *ui.Surface) error {
-	theme := ui.DefaultTheme()
+	theme := ui.DuskTheme()
 	if err := s.Clear(theme.BG); err != nil {
 		return err
 	}
 	area := s.Area()
+	if area.Width < 24 || area.Height < 10 {
+		return p.picker.Draw(s, area, true, theme)
+	}
 	bands, err := s.Rows(area, 0, ui.Flex(1), ui.Fixed(1))
 	if err != nil {
 		return err
@@ -76,14 +134,28 @@ func (p *projects) Draw(s *ui.Surface) error {
 		return err
 	}
 	if selected {
-		_, err = s.Markdown(right, "# "+labels[i]+"\n\n"+details[i], 0, theme)
+		if right.Width >= 43 {
+			right.X++
+			right.Width -= 2
+		}
+		used, drawErr := s.Markdown(right, "# "+labels[i]+"\n\n"+details[i], 0, theme)
+		if drawErr != nil {
+			return drawErr
+		}
+		err = activity(s, right, used, i)
 	} else {
 		err = s.Label(right, "No selection", ui.AlignCenter, theme)
 	}
 	if err != nil {
 		return err
 	}
-	return s.Label(bands[1], "Type to filter   ↑↓ Select   Enter Print   Esc Quit", ui.AlignCenter, theme)
+	keys := "Type to filter   ↑↓ Select   Enter Print   Esc Quit"
+	if area.Width < 34 {
+		keys = "Enter Print  Esc Quit"
+	} else if area.Width < 51 {
+		keys = "↑↓ Select   Enter Print   Esc Quit"
+	}
+	return s.Label(bands[1], keys, ui.AlignCenter, theme)
 }
 
 func run(snapshot bool) error {
@@ -99,6 +171,10 @@ func run(snapshot bool) error {
 			return err
 		}
 		defer s.Close()
+		// A text snapshot has no background color for partial downward bars.
+		if err := s.SetMode(ui.Mono); err != nil {
+			return err
+		}
 		if err := app.Draw(s); err != nil {
 			return err
 		}

@@ -3,14 +3,14 @@ const std = @import("std");
 const ui = @import("tidal");
 const V = ui.view.UI(enum { search, review, confirm, back });
 
-const Project = struct { name: []const u8, status: []const u8, percent: u8, owner: []const u8, activity: [7]f32, next: []const u8 };
+const Project = struct { name: []const u8, status: []const u8, percent: u8, owner: []const u8, activity: [7]u8, next: []const u8 };
 const projects = [_]Project{
-    .{ .name = "Release notes", .status = "In review", .percent = 85, .owner = "Emi Tan", .activity = .{ 0.1, 0.4, 0.3, 0.8, 1, 0.7, 0.5 }, .next = "Check the upgrade steps against a fresh install." },
-    .{ .name = "Mobile checkout", .status = "Testing", .percent = 70, .owner = "Leo Park", .activity = .{ 0.3, 0.1, 0.8, 0.6, 0.4, 0.7, 1 }, .next = "Verify that a failed payment keeps the cart intact." },
-    .{ .name = "Search ranking", .status = "Research", .percent = 25, .owner = "Mina Clark", .activity = .{ 0.1, 0.2, 0.3, 0.3, 0.4, 0.7, 0.3 }, .next = "Compare the first five results for common queries." },
-    .{ .name = "Invoice export", .status = "In progress", .percent = 50, .owner = "Luca Bell", .activity = .{ 0.1, 0.7, 0.4, 0.4, 0.2, 1, 0.8 }, .next = "Add a sample CSV with two tax rates." },
-    .{ .name = "日本語ガイド", .status = "Editing", .percent = 60, .owner = "Hana Ito", .activity = .{ 0.1, 0.4, 0.6, 1, 0.8, 0.5, 0.4 }, .next = "Review the Japanese installation guide." },
-    .{ .name = "Keyboard access", .status = "Testing", .percent = 90, .owner = "Sam Lee", .activity = .{ 1, 0.8, 0.3, 0.6, 0.5, 0.6, 0.2 }, .next = "Verify focus order on the settings page." },
+    .{ .name = "Release notes", .status = "In review", .percent = 85, .owner = "Emi Tan", .activity = .{ 1, 4, 3, 8, 10, 7, 5 }, .next = "Check the upgrade steps against a fresh install." },
+    .{ .name = "Mobile checkout", .status = "Testing", .percent = 70, .owner = "Leo Park", .activity = .{ 3, 1, 8, 6, 4, 7, 10 }, .next = "Verify that a failed payment keeps the cart intact." },
+    .{ .name = "Search ranking", .status = "Research", .percent = 25, .owner = "Mina Clark", .activity = .{ 1, 2, 3, 3, 4, 7, 3 }, .next = "Compare the first five results for common queries." },
+    .{ .name = "Invoice export", .status = "In progress", .percent = 50, .owner = "Luca Bell", .activity = .{ 1, 7, 4, 4, 2, 10, 8 }, .next = "Add a sample CSV with two tax rates." },
+    .{ .name = "日本語ガイド", .status = "Editing", .percent = 60, .owner = "Hana Ito", .activity = .{ 1, 4, 6, 10, 8, 5, 4 }, .next = "Review the Japanese installation guide." },
+    .{ .name = "Keyboard access", .status = "Testing", .percent = 90, .owner = "Sam Lee", .activity = .{ 10, 8, 3, 6, 5, 6, 2 }, .next = "Verify focus order on the settings page." },
 };
 const names = blk: {
     var result: [projects.len][]const u8 = undefined;
@@ -19,8 +19,17 @@ const names = blk: {
 };
 pub const Storage = ui.Picker.Storage(names.len, 96);
 
+const Theme = ui.widgets.Theme;
+const melon = 0xffc18f;
+const ink = Theme{ .bg = 0x101321, .fg = 0xe5e8f4, .muted = 0xa3adca, .accent = melon, .edge = 0x575e89, .selected = 0x252c45 };
+const paper = Theme{ .bg = 0x1b2138, .fg = 0xe5e8f4, .muted = 0xa3adca, .accent = 0xfff7e7, .edge = 0x343e59, .selected = 0x3a4773 };
+const pending = Theme{ .bg = paper.bg, .accent = melon };
+const glass = 0x72e5bc;
+const complete = Theme{ .bg = paper.bg, .edge = paper.edge, .accent = glass };
+const filter = Theme{ .bg = ink.bg, .fg = ink.fg, .muted = ink.muted, .accent = 0xb1baff, .selected = ink.bg };
+
 const Projects = struct {
-    screen: V = .{ .theme = .{ .accent = 0x73ebcf, .edge = 0x425677, .selected = 0x183350 } },
+    screen: V = .{ .theme = ink },
     search: ui.Picker,
     done: [names.len]bool = @splat(false),
     reviewing: ?usize = null,
@@ -47,43 +56,151 @@ const Projects = struct {
         return r.action;
     }
 
+    fn sail(_: *Projects, c: ui.Canvas, t: Theme, _: bool) void {
+        _ = c.text(0, 0, "▂▅█", .{ .fg = glass, .bg = t.bg });
+        _ = c.text(3, 0, "▅▂", .{ .fg = melon, .bg = t.bg });
+    }
+
+    fn summary(self: *Projects, c: ui.Canvas, t: Theme, _: bool) void {
+        var n: usize = 0;
+        for (self.done) |done| n += @intFromBool(done);
+        var buf: [40]u8 = undefined;
+        const label = std.fmt.bufPrint(&buf, "{d} of {d} complete", .{ n, names.len }) catch unreachable;
+        ui.widgets.label(c, label, .left, .{ .fg = t.muted, .bg = t.bg });
+        for (self.done, 0..) |done, i| {
+            const x = i * c.w / names.len;
+            const w = (i + 1) * c.w / names.len - x -| 1;
+            c.fill(.{ .x = x, .y = 1, .w = w, .h = 1 }, if (done) '█' else '─', .{ .fg = if (done) glass else t.edge, .bg = t.bg });
+        }
+    }
+
+    // A week of edits for the selected project, Monday through Sunday.
+    fn activity(p: *const Project, c: ui.Canvas, t: Theme, _: bool) void {
+        var total: usize = 0;
+        for (p.activity) |value| total += value;
+        var buf: [24]u8 = undefined;
+        const edits = std.fmt.bufPrint(&buf, "{d} edits", .{total}) catch unreachable;
+        const muted = ui.Style{ .fg = t.muted, .bg = t.bg };
+        ui.widgets.label(c, "Activity · 7 days", .left, muted);
+        ui.widgets.label(c, edits, .right, t.normal());
+        const peak = std.mem.max(u8, &p.activity);
+        if (peak == 0) return;
+        const values = c.h >= 6;
+        const height = c.h - 2 - @as(usize, @intFromBool(values));
+        for (p.activity, 0..) |value, i| {
+            const x = i * (c.w + 1) / 7;
+            const width = (i + 1) * (c.w + 1) / 7 - x - 1;
+            const top = if (value == peak) melon else filter.accent;
+            const eighths = (height * 8 * value + peak / 2) / peak;
+            const base = c.h - 2;
+            if (values) {
+                const number = std.fmt.bufPrint(&buf, "{d}", .{value}) catch unreachable;
+                ui.widgets.label(c.view(.{ .x = x, .y = base - (eighths + 7) / 8, .w = width, .h = 1 }), number, .center, .{ .fg = top, .bg = t.bg });
+            }
+            for (0..height) |y| {
+                const units = @min(8, eighths -| y * 8);
+                if (units == 0) break;
+                const color = if (y == (eighths - 1) / 8) top else t.selected;
+                c.fill(.{ .x = x, .y = base - y, .w = width, .h = 1 }, 0x2580 + @as(u21, units), .{ .fg = color, .bg = t.bg });
+            }
+            const day = c.view(.{ .x = x, .y = c.h - 1, .w = width, .h = 1 });
+            ui.widgets.label(day, ("MonTueWedThuFriSatSun")[3 * i ..][0..3], .center, muted);
+        }
+    }
+
+    fn hints(self: *Projects, c: ui.Canvas, t: Theme, _: bool) void {
+        const filtered = self.search.query().len != 0;
+        const narrow = c.w < 50;
+        const hint: []const u8 = if (self.reviewing != null)
+            (if (narrow) "Tab Swap  Enter  Esc Cancel" else "Tab Switch  Enter Select  Esc Cancel")
+        else if (self.search.rejected or self.search.count == 0)
+            (if (filtered) "Esc Clear filter  Q Quit" else "↑↓ Move  Esc Quit")
+        else if (self.screen.focused() == .review)
+            "Tab Filter  Enter  Esc  Q"
+        else if (narrow)
+            (if (filtered) "↑↓ Move  Enter  Esc Clear  Q" else "↑↓ Move  Enter  Esc / Q Quit")
+        else if (filtered)
+            "↑↓ Move  Enter Review  Esc Clear filter  Q Quit"
+        else
+            "↑↓ Move  Enter Review  Tab Focus  Esc / Q Quit";
+        const key = ui.Style{ .fg = filter.accent, .bg = t.selected, .attrs = .{ .bold = true } };
+        var parts = std.mem.splitSequence(u8, hint, "  ");
+        var x: usize = 0;
+        while (parts.next()) |part| {
+            const n = std.mem.indexOfScalar(u8, part, ' ') orelse part.len;
+            x += c.text(x, 0, part[0..n], key);
+            x += c.text(x, 0, part[n..], .{ .fg = t.muted, .bg = t.bg }) + 2;
+        }
+        if (c.w >= 65 and self.reviewing == null and !filtered and self.screen.focused() == .search)
+            ui.widgets.label(c, "Type to filter", .right, .{ .fg = t.muted, .bg = t.bg });
+    }
+
     pub fn draw(self: *Projects, c: ui.Canvas, _: ui.app.Frame) void {
-        if (c.w < 30 or c.h < 9 or (c.w < 60 and c.h < 14))
-            return self.screen.draw(self, c, V.paragraph("Resize to 30×14 or larger. Q to quit.").accent());
+        if (c.w < 30 or c.h < 9)
+            return self.screen.draw(self, c, V.paragraph("Resize to 30×14 for details. Q to quit.").accent());
+
+        const wide = c.w >= 60;
+        const roomy = wide and c.h >= 17;
+        const margin: usize = if (c.w >= 80) 3 else 1;
+        const inset: usize = if (c.h >= 24) 2 else if (c.h >= 19) 1 else 0;
+        const gap: usize = @intFromBool(c.h >= 17);
+        const rows = c.h - 2 * (inset + gap + 1);
+        const spacious = rows >= 20;
+        const show_next = roomy or (!wide and rows >= 13);
         const selected = self.search.selected();
         const i = selected orelse 0;
         const p = projects[i];
         const percent = if (self.done[i]) 100 else p.percent;
         var count_buf: [32]u8 = undefined;
         var status_buf: [48]u8 = undefined;
-        const count = std.fmt.bufPrint(&count_buf, "{d} of {d} projects", .{ self.search.count, names.len }) catch unreachable;
+        const count = std.fmt.bufPrint(&count_buf, "{d} of {d}{s}", .{ self.search.count, names.len, if (c.w >= 34) @as([]const u8, " projects") else "" }) catch unreachable;
         const status = std.fmt.bufPrint(&status_buf, "{s}  {d}%", .{ if (self.done[i]) "Complete" else p.status, percent }) catch unreachable;
-        const roomy = c.h >= 17 and c.w >= 60;
-        const details = if (selected == null) V.text("Esc to clear the filter").muted() else V.column(.{}, &.{
-            V.row(.{}, &.{ V.text(p.name).accent().flex(2), V.text(p.owner).muted().alignText(.right) }).fixed(1),
-            V.text(status),
-            V.progress(@as(f32, @floatFromInt(percent)) / 100),
-            V.spacer().fixed(@intFromBool(roomy)),
-            V.text("Next step").accent().fixed(@intFromBool(roomy and !self.done[i])),
-            V.paragraph(if (self.done[i]) "All steps completed." else p.next).muted(),
-            V.row(.{}, &.{ V.text("Activity · 7 days").muted(), V.sparkline(&p.activity).fixed(7) }).fixed(@intFromBool(roomy)),
-            V.spacer().fixed(@intFromBool(roomy)),
-            V.button(.review, if (self.done[i]) "Reopen" else "Mark complete").disabled(self.search.rejected),
+
+        const queue = V.column(.{}, &.{
+            V.text("Projects").muted().fixed(@intFromBool(wide)),
+            V.spacer().fixed(@intFromBool(spacious)),
+            V.picker(.search).themed(filter),
+            V.custom(null, self, summary).fixed(if (roomy) 2 else 0),
         });
-        const root = V.column(.{}, &.{
-            V.row(.{}, &.{ V.text("Project review").accent(), V.text(count).alignText(.right).muted() }).fixed(1),
-            V.row(.{ .gap = 1, .stack_below = 58 }, &.{
-                V.panel("Projects", &.{V.picker(.search)}).flex(2),
-                V.panel("Details", &.{details}).padding(1, 0).flex(3),
-            }),
-            V.text(if (c.w < 54) "↑↓ Move  Enter  Esc  Q Quit" else "Type to filter  ↑↓ Move  Enter Review  Esc / Q Quit").muted(),
-        }).padding(@intFromBool(c.w >= 40), @intFromBool(c.h >= 20));
+        const action = V.button(.review, if (self.done[i]) "Reopen" else "Mark complete").disabled(self.search.rejected);
+        // Reserve room for the title, owner, status, three lines of notes and the action.
+        const reserved: usize = if (spacious) 13 else 10;
+        const chart_rows = if (roomy) @min(10, rows - reserved) else 0;
+        const title = V.row(.{}, &.{ V.text(p.name).accent(), V.text(p.owner).muted().alignText(.right).fixed(10) });
+        const details = if (selected == null) V.text("Esc to clear the filter").muted() else V.column(.{}, &.{
+            V.text("Details").muted().fixed(@intFromBool(wide)),
+            V.spacer().fixed(@intFromBool(spacious)),
+            title.fixed(@intFromBool(wide or c.h >= 11)),
+            V.row(.{ .gap = 1 }, &.{
+                V.text(status).accent().themed(if (self.done[i]) complete else pending).fixed(17),
+                V.progress(@as(f32, @floatFromInt(percent)) / 100).themed(complete),
+            }).fixed(1),
+            V.spacer().fixed(@intFromBool(show_next)),
+            V.text("Next step").muted().fixed(@intFromBool(show_next and !self.done[i])),
+            V.paragraph(if (self.done[i]) "All steps completed." else p.next),
+            V.custom(null, &p, activity).fixed(chart_rows),
+            V.spacer().fixed(@intFromBool(roomy or rows >= 15)),
+            action,
+        });
+        const body = V.row(.{ .gap = if (wide) 2 else @intFromBool(c.h >= 12), .stack_below = 58 }, &.{
+            queue.flex(2).padding(0, @intFromBool(spacious and wide)),
+            details.flex(3).themed(paper).padding(if (wide) 2 else 1, @intFromBool(spacious)),
+        });
+        const root = V.column(.{ .gap = gap }, &.{
+            V.row(.{}, &.{
+                V.custom(null, self, sail).fixed(if (wide) 6 else 0),
+                V.text("Project review").accent(),
+                V.text(count).muted().alignText(.right).fixed(ui.width(count)),
+            }).fixed(1),
+            body,
+            V.custom(null, self, hints).fixed(1),
+        }).padding(margin, inset);
         self.screen.drawModal(self, c, root, if (self.reviewing) |n| .{
             .title = "Update project",
             .height = 6,
             .body = V.column(.{}, &.{
                 V.text(projects[n].name).accent(),
-                V.text("Changes last until you quit.").muted(),
+                V.text("Changes last until exit.").muted(),
                 V.spacer(),
                 V.row(.{ .gap = 1 }, &.{ V.button(.confirm, if (self.done[n]) "Reopen" else "Complete"), V.button(.back, "Cancel") }).fixed(1),
             }).padding(1, 0),
@@ -141,9 +258,11 @@ test "search, review, cancel, and confirm in a narrow window" {
     defer screen.deinit();
     _ = screen.step(0);
     try screen.expectContains("In review  85%");
+    try screen.expectContains("38 edits");
     screen.paste("invoice");
     _ = screen.step(0);
     try screen.expectContains("1 of 6 projects");
+    try screen.expectContains("36 edits");
     try screen.expectContains("In progress  50%");
     try screen.resize(38, 17);
     _ = screen.step(0);
@@ -163,6 +282,9 @@ test "search, review, cancel, and confirm in a narrow window" {
     _ = screen.press(.escape);
     _ = screen.step(0);
     try screen.expectContains("6 of 6 projects");
+    try screen.resize(84, 20);
+    _ = screen.step(0);
+    try screen.expectContains("1 of 6 complete");
     try std.testing.expect(screen.press(.escape) == .quit);
 }
 
@@ -229,7 +351,7 @@ test "mouse, batched input, Unicode and tiny resizes" {
     defer screen.deinit();
     _ = screen.step(0);
     try screen.expectContains("Activity · 7 days");
-    _ = screen.dispatch(.{ .mouse = .{ .x = 6, .y = 5, .kind = .press, .button = .left } });
+    _ = screen.dispatch(.{ .mouse = .{ .x = 6, .y = 6, .kind = .press, .button = .left } });
     try std.testing.expect(model.search.selected() == 1);
     _ = screen.press(.enter);
     _ = screen.press(.down);
@@ -262,4 +384,24 @@ test "mouse, batched input, Unicode and tiny resizes" {
         try std.testing.expect(model.screen.focused() == .search);
     }
     try std.testing.expect(screen.dispatch(.{ .key = .{ .code = .char, .cp = 'Q' } }) == .quit);
+}
+
+test "every project keeps its full next step and review action across layout changes" {
+    var storage: Storage = undefined;
+    var model = try init(&storage);
+    var screen = try ui.testing.init(std.testing.allocator, &model, 30, 9, .{});
+    defer screen.deinit();
+    for ([_]usize{ 30, 59, 60, 84 }) |w| {
+        for (9..28) |h| {
+            try screen.resize(w, h);
+            for (projects) |p| {
+                _ = screen.step(0);
+                try screen.expectContains(p.name);
+                try screen.expectContains(p.next[std.mem.lastIndexOfScalar(u8, p.next, ' ').? + 1 ..]);
+                try screen.expectContains("Mark complete");
+                _ = screen.press(.down);
+            }
+            model.search.reset();
+        }
+    }
 }
