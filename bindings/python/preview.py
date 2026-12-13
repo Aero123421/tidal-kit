@@ -30,7 +30,7 @@ def interact(image, title, images):
     fits = ("contain", "cover", "stretch")
     fit = 0
     style = "quadrants"
-    modes = ()
+    modes: tuple[str, ...] = ()
 
     def draw(ui):
         nonlocal modes, style

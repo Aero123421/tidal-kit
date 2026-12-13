@@ -32,6 +32,7 @@ class Picker:
 
     def _paint(self):
         view, canvas = self.view, self.canvas
+        assert self.pane is not None
         cells = self.pane[2] == "cells"
         pose = view.width, view.height, view.zoom, view.center_x, view.center_y, cells
         if self.painted and pose == self.painted[0]:

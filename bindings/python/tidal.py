@@ -20,14 +20,14 @@ from enum import Enum, IntFlag, IntEnum
 from functools import lru_cache
 from itertools import count, islice
 from pathlib import Path
-from types import SimpleNamespace
-from typing import (AsyncIterable, Callable, ClassVar, ContextManager, Generic, Iterable, Iterator,
-                    Literal, NamedTuple, Optional, Sequence, TypeVar, Union)
+from types import SimpleNamespace, TracebackType
+from typing import (TYPE_CHECKING, Any, AsyncIterable, Callable, ClassVar, ContextManager, Generic,
+                    Iterable, Iterator, Literal, NamedTuple, Optional, Sequence, TypeVar, Union)
 
 __version__ = "2.0.0"
 __all__ = ["Tidal", "Cell", "Attr", "Mode", "Batch", "Decoder",
            "color_scale", "contrast_ratio", "ink", "wrapped_height",
-           "KeyEvent", "MouseEvent", "MousePixel", "FocusEvent", "PasteEvent",
+           "Event", "KeyEvent", "MouseEvent", "MousePixel", "FocusEvent", "PasteEvent",
            "PixelSurface", "ImageViewport", "Sampling", "PngError", "PngStatus", "App", "Action", "AsyncUI", "run_async",
            "VectorPath", "PathCommand", "Transform", "FillRule",
            "Document", "DocumentRange", "DocumentRow", "DocumentPosition", "DocumentHit", "DocumentSpan",
@@ -46,6 +46,27 @@ class Mode(IntEnum):
     RGB = 0
     INDEXED = 1
     MONO = 2
+
+
+_Library = Optional[Union[str, os.PathLike[str]]]
+_Mode = Union[Mode, int, str]
+_Text = Union[str, bytes]
+_Records = Iterable[dict[str, Any]]
+_Area = Union[tuple[int, int, int, int], list[int]]
+_Fit = Literal["contain", "stretch", "cover"]
+_ImageMode = Literal["quadrants", "half", "mono"]
+_MousePixels = Literal["off", "auto", "zero_based", "one_based"]
+_Images = Literal["cells", "auto", "kitty"]
+
+# Python 3.9 has no runtime Buffer ABC. Keep type hints introspectable
+# without importing typing_extensions in a standalone installation.
+if TYPE_CHECKING:
+    from typing_extensions import Buffer as _Buffer
+    _Indices = array[int]
+else:
+    _Buffer = Union[bytes, bytearray, memoryview, array]
+    _Indices = array
+_Output = TypeVar("_Output", bound=Union[bytearray, memoryview, _Indices])
 
 
 class Attr(IntFlag):
@@ -160,13 +181,13 @@ def _rgb(n):
     return _uint(n, 0xFFFFFF)
 
 
-def _mode(mode):
+def _mode(mode: _Mode) -> Mode:
     if type(mode) is str:
         try:
             return Mode[mode.upper()]
         except KeyError:
             raise ValueError("Expected rgb, indexed or mono") from None
-    if type(mode) in (int, Mode):
+    if type(mode) is int or type(mode) is Mode:
         return Mode(mode)
     raise TypeError("Expected a Mode or color mode name")
 
@@ -206,18 +227,19 @@ class Batch:
 
     __slots__ = ("_table", "_strings", "_packed")
 
-    def __init__(self, records=()):
+    def __init__(self, records: _Records = ()) -> None:
         self._table, self._strings = bytearray(), bytearray()
-        self._packed = None
-        methods = {"fill": self.fill, "text": self.text,
-                   "line": self.line, "progress": self.progress}
+        self._packed: Optional[tuple[bytes, bytes]] = None
+        methods: dict[str, Callable[..., Batch]] = {
+            "fill": self.fill, "text": self.text, "line": self.line, "progress": self.progress,
+        }
         for record in records:
             if type(record) is not dict or record.get("op") not in methods:
                 raise ValueError("Expected a fill, text, line or progress record")
             params = dict(record)
             methods[params.pop("op")](**params)
 
-    def __len__(self):
+    def __len__(self) -> int:
         return len(self._table) // _RECORD.size
 
     def _pack(self):
@@ -237,24 +259,32 @@ class Batch:
         self._strings.extend(data)
         return self
 
-    def text(self, x, y, value, *, fg=_FG, bg=_BG, attrs=0, max_width=None):
+    def text(self, x: int, y: int, value: _Text, *, fg: int = _FG, bg: int = _BG, attrs: int = 0,
+             max_width: Optional[int] = None) -> "Batch":
         data = _encode(value)
         width = 8192 if max_width is None else max_width
         return self._push(2, x, y, width, len(data), len(self._strings), fg, bg, attrs, data)
 
-    def fill(self, x, y, width, height, ch=" ", *, fg=_FG, bg=_BG, attrs=0):
+    def fill(self, x: int, y: int, width: int, height: int, ch: str = " ", *, fg: int = _FG,
+             bg: int = _BG, attrs: int = 0) -> "Batch":
         return self._push(1, x, y, width, height, _scalar(ch), fg, bg, attrs)
 
-    def line(self, x, y, x1, y1, fg=_ACCENT):
+    def line(self, x: int, y: int, x1: int, y1: int, fg: int = _ACCENT) -> "Batch":
         return self._push(3, x, y, x1, y1, 0, fg, 0, 0)
 
-    def progress(self, x, y, width, value, *, fg=_ACCENT, bg=_BG):
+    def progress(self, x: int, y: int, width: int, value: float, *, fg: int = _ACCENT,
+                 bg: int = _BG) -> "Batch":
         return self._push(4, x, y, width, 0, _level(value), fg, bg, 0)
+
+
+_Owner = TypeVar("_Owner", bound="_Owned")
 
 
 class _Owned:
     """One owner thread, one native destructor, no shallow copies."""
     __slots__ = ("_owner", "_lib", "_handle", "_cleanup", "__weakref__")
+
+    _lib: C.CDLL
 
     def _adopt(self, handle, destroy):
         self._owner = threading.current_thread()
@@ -279,14 +309,14 @@ class _Owned:
             raise ValueError("Control and screen must use the same native library")
         ui._ctx
 
-    def __enter__(self):
+    def __enter__(self: _Owner) -> _Owner:
         self._ctx
         return self
 
-    def __exit__(self, *exc):
+    def __exit__(self, *exc: object) -> None:
         self.close()
 
-    def close(self):
+    def close(self) -> None:
         if self._cleanup.alive:
             self._ctx
             self._cleanup()
@@ -350,7 +380,7 @@ def _style_api(lib):
     return lib
 
 
-def color_scale(stops: Iterable[int], size: int, *, library=None) -> list[int]:
+def color_scale(stops: Iterable[int], size: int, *, library: _Library = None) -> list[int]:
     """Sample evenly spaced RGB stops in OKLab. A single sample uses the first stop."""
     colors = [_rgb(stop) for stop in islice(stops, 257)]
     if not 1 <= len(colors) <= 256 or not _uint(size, 65536):
@@ -362,12 +392,13 @@ def color_scale(stops: Iterable[int], size: int, *, library=None) -> list[int]:
     return out[:]
 
 
-def contrast_ratio(a: int, b: int, mode=Mode.RGB, *, library=None) -> Optional[float]:
+def contrast_ratio(a: int, b: int, mode: _Mode = Mode.RGB, *,
+                   library: _Library = None) -> Optional[float]:
     """Return contrast in RGB or the standard xterm palette, or None in mono."""
     return _style_api(_library(library)).tidal_contrast_ratio(_rgb(a), _rgb(b), _mode(mode)) or None
 
 
-def ink(bg: int, dark: int, light: int, mode=Mode.RGB, *, library=None) -> int:
+def ink(bg: int, dark: int, light: int, mode: _Mode = Mode.RGB, *, library: _Library = None) -> int:
     """Choose the higher-contrast foreground. Ties and mono use dark."""
     return _style_api(_library(library)).tidal_color_ink(_rgb(bg), _rgb(dark), _rgb(light), _mode(mode))
 
@@ -384,8 +415,8 @@ def _wrapped_rows(count):
     return count
 
 
-def wrapped_height(label: Union[str, bytes], width: int, max_rows: Optional[int] = None,
-                   *, wrap: Literal["word", "glyph"] = "word", library=None) -> int:
+def wrapped_height(label: Union[str, bytes], width: int, max_rows: Optional[int] = None, *,
+                   wrap: Literal["word", "glyph"] = "word", library: _Library = None) -> int:
     """Measure wrapped rows, stopping at max_rows. Use glyph to preserve spaces."""
     data = _encode(label)
     limit = 0xFFFFFFFF if max_rows is None else _uint(max_rows, 0xFFFFFFFF)
@@ -398,7 +429,8 @@ class Tidal(_Owned):
 
     __slots__ = ("_width", "_height", "_mode", "_revision")
 
-    def __init__(self, width: int, height: int, *, library=None, mode=Mode.RGB):
+    def __init__(self, width: int, height: int, *, library: _Library = None,
+                 mode: _Mode = Mode.RGB) -> None:
         _size(width, height)
         self._lib = _library(library)
         self._width, self._height = width, height
@@ -414,35 +446,35 @@ class Tidal(_Owned):
             raise
 
     @property
-    def width(self):
+    def width(self) -> int:
         return self._width
 
     @property
-    def height(self):
+    def height(self) -> int:
         return self._height
 
     @property
     def mode(self) -> Mode:
         return self._mode
 
-    def set_mode(self, mode):
+    def set_mode(self, mode: _Mode) -> None:
         """Set RGB, indexed or monochrome and repaint on the next change of mode."""
-        mode = _mode(mode)
+        selected = _mode(mode)
         ctx = self._ctx
         if hasattr(self._lib, "tidal_set_mode"):
-            if not self._lib.tidal_set_mode(ctx, mode.value):
+            if not self._lib.tidal_set_mode(ctx, selected.value):
                 raise RuntimeError("Tidal rejected color mode")
-        elif mode != Mode.RGB:
+        elif selected != Mode.RGB:
             raise RuntimeError("Rebuild Tidal for color modes")
-        self._mode = mode
+        self._mode = selected
 
-    def measure(self, value) -> int:
+    def measure(self, value: _Text) -> int:
         """Count terminal cells under the renderer's Unicode policy."""
         self._ctx
         data = _encode(value)
         return self._lib.tidal_width(data, len(data)) if data else 0
 
-    def resize(self, width, height):
+    def resize(self, width: int, height: int) -> None:
         _size(width, height)
         ctx = self._ctx
         if (width, height) == (self.width, self.height):
@@ -452,14 +484,16 @@ class Tidal(_Owned):
         self._width, self._height = width, height
         self._revision += 1
 
-    def clear(self, bg=_BG):
+    def clear(self, bg: int = _BG) -> None:
         self._lib.tidal_clear(self._ctx, _rgb(bg))
 
-    def fill(self, x, y, width, height, ch=" ", *, fg=_FG, bg=_BG, attrs=0):
+    def fill(self, x: int, y: int, width: int, height: int, ch: str = " ", *, fg: int = _FG,
+             bg: int = _BG, attrs: int = 0) -> None:
         self._lib.tidal_fill(self._ctx, _uint(x), _uint(y), _uint(width),
                              _uint(height), _scalar(ch), _rgb(fg), _rgb(bg), _attrs(attrs))
 
-    def text(self, x, y, value, *, fg=_FG, bg=_BG, attrs=0, max_width=None) -> int:
+    def text(self, x: int, y: int, value: _Text, *, fg: int = _FG, bg: int = _BG, attrs: int = 0,
+             max_width: Optional[int] = None) -> int:
         """Draw a clipped line of str or UTF-8 bytes. Return cells drawn."""
         data = _encode(value)
         limit = self.width if max_width is None else _uint(max_width)
@@ -529,11 +563,13 @@ class Tidal(_Owned):
         if not _cell_api(self._lib).tidal_set_text_cursor(self._ctx, 0, 0, 0):
             raise RuntimeError("Unable to clear text cursor")
 
-    def panel(self, x, y, width, height, *, fg=_ACCENT, bg=_BG):
+    def panel(self, x: int, y: int, width: int, height: int, *, fg: int = _ACCENT,
+              bg: int = _BG) -> None:
         self._lib.tidal_panel(self._ctx, _uint(x), _uint(y), _uint(width),
                               _uint(height), _rgb(fg), _rgb(bg))
 
-    def button(self, x, y, width, height, label, *, focused=False, theme=None):
+    def button(self, x: int, y: int, width: int, height: int, label: _Text, *, focused: bool = False,
+               theme: Optional["Theme"] = None) -> None:
         """Paint a centered button. Use Focus to route keyboard and pointer input."""
         if not hasattr(self._lib, "tidal_button"):
             raise RuntimeError("Rebuild Tidal for buttons")
@@ -543,14 +579,15 @@ class Tidal(_Owned):
         if not self._lib.tidal_button(self._ctx, rect, data, len(data), _flag(focused), colors):
             raise RuntimeError("Button drawing failed")
 
-    def line(self, x0, y0, x1, y1, fg=_ACCENT):
+    def line(self, x0: int, y0: int, x1: int, y1: int, fg: int = _ACCENT) -> None:
         """Draw in Braille subpixels. Each cell is 2 wide by 4 high."""
         self._lib.tidal_line(self._ctx, _uint(x0), _uint(y0), _uint(x1), _uint(y1), _rgb(fg))
 
-    def trace(self, values: Iterable[float], x=0, y=0, width=None, height=None, *,
-              extent: Optional[tuple[float, float]] = None, highlight: Optional[tuple[int, int]] = None,
-              brush: Optional["Brush"] = None, fg=_ACCENT, bg=_BG, attrs=0,
-              selected_fg=_ACCENT, selected_bg=_BG, selected_attrs=Attr.REVERSE) -> "TracePlot":
+    def trace(self, values: Iterable[float], x: int = 0, y: int = 0, width: Optional[int] = None,
+              height: Optional[int] = None, *, extent: Optional[tuple[float, float]] = None,
+              highlight: Optional[tuple[int, int]] = None, brush: Optional["Brush"] = None,
+              fg: int = _ACCENT, bg: int = _BG, attrs: int = 0, selected_fg: int = _ACCENT,
+              selected_bg: int = _BG, selected_attrs: int = Attr.REVERSE) -> "TracePlot":
         """Replace a lane with up to 1,048,576 regularly spaced float32 samples.
 
         NaN and infinities mark gaps. An optional Brush supplies the highlight
@@ -579,7 +616,8 @@ class Tidal(_Owned):
                 raise ValueError("Invalid trace area, options or brush")
         return TracePlot(api, plot)
 
-    def progress(self, x, y, width, value, *, fg=_ACCENT, bg=_BG):
+    def progress(self, x: int, y: int, width: int, value: float, *, fg: int = _ACCENT,
+                 bg: int = _BG) -> None:
         """Draw a fraction, clamped to the interval [0, 1]."""
         level = _level(value)
         self._lib.tidal_progress(self._ctx, _uint(x), _uint(y), _uint(width),
@@ -590,7 +628,8 @@ class Tidal(_Owned):
         return (_uint(x), _uint(y), self.width if width is None else _uint(width),
                 self.height if height is None else _uint(height))
 
-    def measure_image(self, x=0, y=0, width=None, height=None) -> Optional[ImageMetrics]:
+    def measure_image(self, x: int = 0, y: int = 0, width: Optional[int] = None,
+                      height: Optional[int] = None) -> Optional[ImageMetrics]:
         """Measure an image target before drawing. Empty areas return None.
 
         Use raster_width and raster_height for a generated bitmap. The target
@@ -607,8 +646,9 @@ class Tidal(_Owned):
             raise RuntimeError("Unknown Tidal image target")
         return ImageMetrics(w, h, rw, rh, ("cells", "estimated", "measured")[kind])
 
-    def draw_rgb(self, data, src_width, src_height, x=0, y=0, width=None, height=None,
-                 *, fit="contain", mode="quadrants", background=0):
+    def draw_rgb(self, data: _Buffer, src_width: int, src_height: int, x: int = 0, y: int = 0,
+                 width: Optional[int] = None, height: Optional[int] = None, *, fit: _Fit = "contain",
+                 mode: _ImageMode = "quadrants", background: int = 0) -> None:
         """Draw packed RGB24 into a cell rectangle. No pixel library is required.
 
         fit: contain, stretch, cover. mode: quadrants, half, mono. A mono
@@ -638,7 +678,7 @@ class Tidal(_Owned):
                                         w, h, fit, mode, background):
             raise ValueError("Tidal rejected the RGB image or placement")
 
-    def batch(self, records):
+    def batch(self, records: Union[Batch, _Records]) -> None:
         """Validate then submit an iterable of draw dictionaries or a reusable Batch."""
         self._ctx
         if not isinstance(records, Batch):
@@ -651,14 +691,14 @@ class Tidal(_Owned):
             raise ValueError("Tidal rejected the batch or its total drawing cost")
 
     @contextmanager
-    def commands(self):
+    def commands(self) -> Iterator[Batch]:
         """Defer drawing until the block exits successfully. Does not render."""
         self._ctx
         batch = Batch()
         yield batch
         self.batch(batch)
 
-    def invalidate(self):
+    def invalidate(self) -> None:
         """Force a full repaint after dropping a frame or switching outputs."""
         self._lib.tidal_invalidate(self._ctx)
 
@@ -757,6 +797,8 @@ class PasteEvent:
         return self.data.decode("utf-8", "replace")
 
 
+Event = Union[KeyEvent, MouseEvent, FocusEvent, PasteEvent]
+
 _EVENT = struct.Struct("<6I")
 _KEYS = ("char", "enter", "tab", "escape", "backspace", "up", "down", "left",
          "right", "home", "end", "page_up", "page_down", "insert", "delete",
@@ -830,7 +872,7 @@ class Decoder:
     """
     __slots__ = ("_lib", "_owner", "_state", "_out", "_events")
 
-    def __init__(self, *, max_paste_bytes=65536, library=None):
+    def __init__(self, *, max_paste_bytes: int = 65536, library: _Library = None) -> None:
         self._owner = threading.current_thread()
         self._events = _Events(max_paste_bytes)
         self._lib = _library(library)
@@ -850,17 +892,17 @@ class Decoder:
         if threading.current_thread() is not self._owner:
             raise RuntimeError("Use the decoder only on its creating thread")
 
-    def reset(self):
+    def reset(self) -> None:
         self._check()
         if not self._lib.tidal_parser_reset(self._state):
             raise RuntimeError("Tidal input reset failed")
         self._events.reset()
 
-    def feed(self, data: bytes) -> list:
+    def feed(self, data: Union[bytes, bytearray]) -> list[Event]:
         """Decode a complete batch. For ordered focus routing use iter_feed()."""
         return list(self.iter_feed(data))
 
-    def iter_feed(self, data: bytes) -> Iterator[Union[KeyEvent, MouseEvent, FocusEvent, PasteEvent]]:
+    def iter_feed(self, data: Union[bytes, bytearray]) -> Iterator[Event]:
         """Decode one event at a time, so Tab can move focus before a paste starts.
 
         Exhaust the iterator on the owner thread before using the decoder again.
@@ -879,7 +921,7 @@ class Decoder:
 
         return events()
 
-    def timeout(self) -> list:
+    def timeout(self) -> list[Event]:
         self._check()
         return list(self._step(257))
 
@@ -960,7 +1002,7 @@ class PngStatus(IntEnum):
 class PngError(ValueError):
     """PNG replacement failed. The original image is still available."""
 
-    def __init__(self, status):
+    def __init__(self, status: int) -> None:
         self.status = PngStatus(status)
         super().__init__("PNG decode failed: " + self.status.name.lower().replace("_", " "))
 
@@ -997,7 +1039,7 @@ def _font(value, size, bold, tracking):
     return data, len(data), _number(size, 1, 256), int(bold), _number(tracking, -64, 64)
 
 
-def _bitmap(data, width, height, channels, *, limit=8 * _MAX):
+def _bitmap(data: _Buffer, width: int, height: int, channels: int, *, limit: int = 8 * _MAX) -> bytes:
     _pixel_size(width, height, limit)
     size = width * height * channels
     with memoryview(data) as view:
@@ -1034,23 +1076,23 @@ class PathCommand(NamedTuple):
     points: tuple[float, ...]
 
     @staticmethod
-    def move(x, y):
+    def move(x: float, y: float) -> "PathCommand":
         return PathCommand("move", (x, y))
 
     @staticmethod
-    def line(x, y):
+    def line(x: float, y: float) -> "PathCommand":
         return PathCommand("line", (x, y))
 
     @staticmethod
-    def quadratic(cx, cy, x, y):
+    def quadratic(cx: float, cy: float, x: float, y: float) -> "PathCommand":
         return PathCommand("quadratic", (cx, cy, x, y))
 
     @staticmethod
-    def cubic(cx1, cy1, cx2, cy2, x, y):
+    def cubic(cx1: float, cy1: float, cx2: float, cy2: float, x: float, y: float) -> "PathCommand":
         return PathCommand("cubic", (cx1, cy1, cx2, cy2, x, y))
 
     @staticmethod
-    def close():
+    def close() -> "PathCommand":
         return PathCommand("close", ())
 
 
@@ -1115,7 +1157,8 @@ class VectorPath(_Owned):
     """Owned, reusable contours. Compile once and use on the creating thread."""
     __slots__ = ()
 
-    def __init__(self, commands: Iterable[PathCommand], *, tolerance: float = 0.2, library=None):
+    def __init__(self, commands: Iterable[PathCommand], *, tolerance: float = 0.2,
+                 library: _Library = None) -> None:
         ops = list(islice(commands, 1025))
         if not 1 <= len(ops) <= 1024:
             raise ValueError("Expected 1..1024 path commands")
@@ -1196,7 +1239,8 @@ class ImageViewport:
     """
     __slots__ = ("_lib", "_state")
 
-    def __init__(self, source_width: int, source_height: int, width: int, height: int, *, library=None):
+    def __init__(self, source_width: int, source_height: int, width: int, height: int, *,
+                 library: _Library = None) -> None:
         self._lib = _view_api(_library(library, pixels=True))
         state = _ImageView()
         if not self._lib.tidal_pixels_view_init(
@@ -1306,7 +1350,7 @@ class PixelSurface(_Owned):
 
     __slots__ = ("_depth",)
 
-    def __init__(self, width: int, height: int, *, library=None):
+    def __init__(self, width: int, height: int, *, library: _Library = None) -> None:
         _pixel_size(width, height)
         self._lib = _library(library, pixels=True)
         self._depth = 0
@@ -1328,7 +1372,7 @@ class PixelSurface(_Owned):
         if self._depth:
             raise RuntimeError("Cannot replace the image inside a clip")
 
-    def resize(self, width, height):
+    def resize(self, width: int, height: int) -> None:
         """Clear to black if the dimensions change. Failure preserves the image."""
         self._unclipped()
         _pixel_size(width, height)
@@ -1361,7 +1405,7 @@ class PixelSurface(_Owned):
                 return color
         raise ValueError("Pixel outside the image")
 
-    def copy_rgb(self, output):
+    def copy_rgb(self, output: _Output) -> _Output:
         """Copy to a caller-owned writable contiguous buffer of exactly 3*w*h bytes."""
         with memoryview(output) as view:
             if view.readonly or not view.c_contiguous or view.itemsize != 1:
@@ -1373,7 +1417,7 @@ class PixelSurface(_Owned):
             C.memmove(target, data, view.nbytes)
         return output
 
-    def write_rgb(self, data):
+    def write_rgb(self, data: _Buffer) -> None:
         """Replace all pixels with tightly packed RGB bytes of the same size."""
         with memoryview(data) as view:
             self._unclipped()
@@ -1383,8 +1427,8 @@ class PixelSurface(_Owned):
             source = data if type(data) is bytes else view.tobytes()
             C.memmove(target, source, view.nbytes)
 
-    def load_png(self, data, *, max_width=1280, max_height=960, background=0xFFFFFF,
-                 allow_tall=False):
+    def load_png(self, data: _Buffer, *, max_width: int = 1280, max_height: int = 960,
+                 background: int = 0xFFFFFF, allow_tall: bool = False) -> None:
         """Replace from PNG bytes, fitting within the bounds without enlargement."""
         self._unclipped()
         if type(allow_tall) is not bool:
@@ -1392,7 +1436,7 @@ class PixelSurface(_Owned):
         _pixel_size(max_width, max_height)
         self._load_png(data, max_width, max_height, background, int(allow_tall))
 
-    def load_png_exact(self, data, *, background=0xFFFFFF):
+    def load_png_exact(self, data: _Buffer, *, background: int = 0xFFFFFF) -> None:
         """Replace at original dimensions over an RGB background or fail unchanged.
 
         Limit 8,192 per axis and 8,388,608 pixels. No downsampling.
@@ -1421,7 +1465,7 @@ class PixelSurface(_Owned):
             raise ValueError(f"{fn.__name__} failed")
 
     @contextmanager
-    def clip(self, x, y, width, height):
+    def clip(self, x: float, y: float, width: float, height: float) -> Iterator["PixelSurface"]:
         """Intersect the active clip until block exit, including exceptional exit."""
         self._draw(self._lib.tidal_pixels_push_clip, *_box(x, y, width, height))
         self._depth += 1
@@ -1432,43 +1476,49 @@ class PixelSurface(_Owned):
                 self._draw(self._lib.tidal_pixels_pop_clip)
                 self._depth -= 1
 
-    def clear(self, color=0):
+    def clear(self, color: int = 0) -> None:
         self._draw(self._lib.tidal_pixels_clear, _rgb(color))
 
-    def pixel(self, x, y, color, *, alpha=255):
+    def pixel(self, x: int, y: int, color: int, *, alpha: int = 255) -> None:
         self._draw(self._lib.tidal_pixels_pixel, _integer(x), _integer(y),
                    _rgb(color), _uint(alpha, 255))
 
-    def rect(self, x, y, width, height, color, *, radius=0, alpha=255):
+    def rect(self, x: float, y: float, width: float, height: float, color: int, *, radius: float = 0,
+             alpha: int = 255) -> None:
         self._draw(self._lib.tidal_pixels_rect, *_box(x, y, width, height),
                    _number(radius, 0), _rgb(color), _uint(alpha, 255))
 
-    def border(self, x, y, width, height, color, *, radius=0, thickness=1, alpha=255):
+    def border(self, x: float, y: float, width: float, height: float, color: int, *, radius: float = 0,
+               thickness: float = 1, alpha: int = 255) -> None:
         self._draw(self._lib.tidal_pixels_border, *_box(x, y, width, height),
                    _number(radius, 0), _number(thickness, 0), _rgb(color), _uint(alpha, 255))
 
-    def gradient(self, x, y, width, height, top, bottom, *, radius=0, alpha=255):
+    def gradient(self, x: float, y: float, width: float, height: float, top: int, bottom: int, *,
+                 radius: float = 0, alpha: int = 255) -> None:
         self._draw(self._lib.tidal_pixels_gradient, *_box(x, y, width, height),
                    _number(radius, 0), _rgb(top), _rgb(bottom), _uint(alpha, 255))
 
-    def shadow(self, x, y, width, height, color=0, *, radius=0, blur=8, alpha=128):
+    def shadow(self, x: float, y: float, width: float, height: float, color: int = 0, *,
+               radius: float = 0, blur: float = 8, alpha: int = 128) -> None:
         self._draw(self._lib.tidal_pixels_shadow, *_box(x, y, width, height),
                    _number(radius, 0), _number(blur, 0, 256), _rgb(color), _uint(alpha, 255))
 
-    def glass(self, x, y, width, height, tint=0xFFFFFF, *, radius=0, blur=8, alpha=64):
+    def glass(self, x: float, y: float, width: float, height: float, tint: int = 0xFFFFFF, *,
+              radius: float = 0, blur: int = 8, alpha: int = 64) -> None:
         """Blur the backdrop within a rounded rectangle and apply a tint."""
         self._draw(self._lib.tidal_pixels_glass, *_box(x, y, width, height),
                    _number(radius, 0), _uint(blur, 256), _rgb(tint), _uint(alpha, 255))
 
-    def circle(self, cx, cy, radius, color, *, alpha=255):
+    def circle(self, cx: float, cy: float, radius: float, color: int, *, alpha: int = 255) -> None:
         self._draw(self._lib.tidal_pixels_circle, _number(cx), _number(cy),
                    _number(radius, 0), _rgb(color), _uint(alpha, 255))
 
-    def glow(self, cx, cy, radius, color, *, alpha=255):
+    def glow(self, cx: float, cy: float, radius: float, color: int, *, alpha: int = 255) -> None:
         self._draw(self._lib.tidal_pixels_glow, _number(cx), _number(cy),
                    _number(radius, 0), _rgb(color), _uint(alpha, 255))
 
-    def line(self, x0, y0, x1, y1, color, *, thickness=1, alpha=255):
+    def line(self, x0: float, y0: float, x1: float, y1: float, color: int, *, thickness: float = 1,
+             alpha: int = 255) -> None:
         self._draw(self._lib.tidal_pixels_line, _number(x0), _number(y0),
                    _number(x1), _number(y1), _number(thickness, 0), _rgb(color),
                    _uint(alpha, 255))
@@ -1516,18 +1566,19 @@ class PixelSurface(_Owned):
         """Stroke with round caps and joins. Width stays in device pixels."""
         self._paint_path(path, "tidal_pixels_stroke_path", transform, _stroke_width(width), color, alpha)
 
-    def mask(self, data, width, height, x, y, color, *, alpha=255):
+    def mask(self, data: _Buffer, width: int, height: int, x: int, y: int, color: int, *,
+             alpha: int = 255) -> None:
         """Draw one byte of coverage per pixel, e.g. a host-shaped glyph."""
-        data = _bitmap(data, width, height, 1)
-        self._draw(self._lib.tidal_pixels_mask, data, len(data), width, height,
+        raw = _bitmap(data, width, height, 1)
+        self._draw(self._lib.tidal_pixels_mask, raw, len(raw), width, height,
                    _integer(x, -_MAX, _MAX), _integer(y, -_MAX, _MAX),
                    _rgb(color), _uint(alpha, 255))
 
-    def composite_rgb(self, data, src_width, src_height, x, y, width, height, *,
-                      radius=0, alpha=255):
+    def composite_rgb(self, data: _Buffer, src_width: int, src_height: int, x: float, y: float,
+                      width: float, height: float, *, radius: float = 0, alpha: int = 255) -> None:
         """Scale a packed RGB24 image into the destination rectangle."""
-        data = _bitmap(data, src_width, src_height, 3)
-        self._draw(self._lib.tidal_pixels_composite, data, len(data), src_width, src_height,
+        raw = _bitmap(data, src_width, src_height, 3)
+        self._draw(self._lib.tidal_pixels_composite, raw, len(raw), src_width, src_height,
                    *_box(x, y, width, height), _number(radius, 0), _uint(alpha, 255))
 
     def draw_view(self, source: "PixelSurface", view: ImageViewport, x: int = 0, y: int = 0, *,
@@ -1546,7 +1597,8 @@ class PixelSurface(_Owned):
                   _integer(y, -_MAX, _MAX), sampling.value, _uint(alpha, 255)):
             raise ValueError("Source dimensions must match the image viewport")
 
-    def composite(self, source, x, y, width, height, *, radius=0, alpha=255):
+    def composite(self, source: "PixelSurface", x: float, y: float, width: float, height: float, *,
+                  radius: float = 0, alpha: int = 255) -> None:
         """Borrow another surface for the draw. Self-compositing uses a snapshot."""
         if not isinstance(source, PixelSurface):
             raise TypeError("Expected a PixelSurface")
@@ -1561,7 +1613,8 @@ class PixelSurface(_Owned):
         self._draw(self._lib.tidal_pixels_composite, data, size, w, h,
                    *box, radius, alpha)
 
-    def measure(self, value, *, size=16, bold=False, tracking=0) -> float:
+    def measure(self, value: _Text, *, size: float = 16, bold: bool = False,
+                tracking: float = 0) -> float:
         """Return the built-in font's advance in pixels."""
         self._ctx
         advance = self._lib.tidal_pixels_measure(*_font(value, size, bold, tracking))
@@ -1569,8 +1622,8 @@ class PixelSurface(_Owned):
             raise ValueError("Expected valid UTF-8 pixel text")
         return advance
 
-    def text(self, x, y, value, color=0xFFFFFF, *, size=16, bold=False, tracking=0,
-             alpha=255) -> float:
+    def text(self, x: float, y: float, value: _Text, color: int = 0xFFFFFF, *, size: float = 16,
+             bold: bool = False, tracking: float = 0, alpha: int = 255) -> float:
         """Draw from the top left and return the advance in pixels."""
         font = _font(value, size, bold, tracking)
         advance = self._lib.tidal_pixels_text(self._ctx, _number(x), _number(y), *font,
@@ -1579,8 +1632,9 @@ class PixelSurface(_Owned):
             raise ValueError("Expected valid UTF-8 pixel text")
         return advance
 
-    def draw_to(self, ui: Tidal, x=0, y=0, width=None, height=None, *,
-                fit="contain", mode="quadrants", background=0):
+    def draw_to(self, ui: Tidal, x: int = 0, y: int = 0, width: Optional[int] = None,
+                height: Optional[int] = None, *, fit: _Fit = "contain", mode: _ImageMode = "quadrants",
+                background: int = 0) -> None:
         """Draw into cells or an App image pane using the options of draw_rgb()."""
         if not isinstance(ui, Tidal):
             raise TypeError("Expected a Tidal screen")
@@ -1594,12 +1648,12 @@ class PixelSurface(_Owned):
             raise RuntimeError("Kitty command encoding failed")
         return C.string_at(self._lib.tidal_pixels_output(self._ctx), n)
 
-    def kitty(self, image_id, cols, rows) -> bytes:
+    def kitty(self, image_id: int, cols: int, rows: int) -> bytes:
         """Encode a full Kitty image at the cursor without performing I/O."""
         _pixel_size(cols, rows)
         return self._kitty(self._lib.tidal_pixels_kitty, image_id, cols, rows)
 
-    def remove_kitty(self, image_id) -> bytes:
+    def remove_kitty(self, image_id: int) -> bytes:
         """Encode deletion of one owned Kitty image."""
         return self._kitty(self._lib.tidal_pixels_remove_kitty, image_id)
 
@@ -1610,6 +1664,11 @@ class Action(Enum):
     IGNORE = 0
     REDRAW = 1
     QUIT = 2
+
+
+_Draw = Callable[[Tidal], None]
+_OnEvent = Callable[[Event], Optional[Action]]
+_Callback = Callable[[], Optional[Action]]
 
 
 def _sync_callback(name, callback):
@@ -1701,11 +1760,11 @@ class App:
     SIGTERM, SIGHUP and SIGWINCH. Leave it off in embedded hosts and asyncio.
     """
 
-    def __init__(self, *, mouse: bool = False, hover: bool = False,
-                 mouse_pixels: Literal["off", "auto", "zero_based", "one_based"] = "off",
-                 mode=None, tick_ms=0, max_paste_bytes=65536, quit_on_ctrl_c: bool = True,
-                 controlling_tty=False, inline_rows=0, images="cells", handle_signals: bool = False,
-                 library=None):
+    def __init__(self, *, mouse: bool = False, hover: bool = False, mouse_pixels: _MousePixels = "off",
+                 mode: Optional[_Mode] = None, tick_ms: int = 0, max_paste_bytes: int = 65536,
+                 quit_on_ctrl_c: bool = True, controlling_tty: bool = False, inline_rows: int = 0,
+                 images: _Images = "cells", handle_signals: bool = False,
+                 library: _Library = None) -> None:
         if type(mouse) is not bool or type(hover) is not bool or type(controlling_tty) is not bool:
             raise TypeError("Expected mouse, hover and controlling_tty to be bools")
         if type(mouse_pixels) is not str or mouse_pixels not in _MOUSE_PIXELS:
@@ -1729,14 +1788,16 @@ class App:
         self._tty = int(controlling_tty)
         self._quit_on_ctrl_c = _flag(quit_on_ctrl_c)
         self._signals = ExitStack() if _flag(handle_signals) else None
-        self._termination_signal = None
+        self._termination_signal: Optional[int] = None
         self._resize_pending = False
         self._tick_ms = _uint(tick_ms, 0xFFFFFFFF)
         self._events = _Events(max_paste_bytes)
         self._mode = mode
         self._library = library
         self._lock = threading.Lock()
-        self._owner = self._session = self._waker = None
+        self._owner: Optional[threading.Thread] = None
+        self._session: Optional[int] = None
+        self._waker: Optional[int] = None
         self._ready = False
         self._stopped = self._started = self._running = False
 
@@ -1759,6 +1820,7 @@ class App:
         self._resize_pending = True
 
     def _install_signals(self):
+        assert self._signals is not None
         if os.name != "posix":
             raise NotImplementedError("handle_signals requires POSIX")
         if threading.current_thread() is not threading.main_thread():
@@ -1779,7 +1841,7 @@ class App:
             self._signals.callback(signal.signal, sig, previous)
             signal.signal(sig, handler)
 
-    def __enter__(self):
+    def __enter__(self) -> "App":
         if self._owner is not None:
             raise RuntimeError("App sessions cannot be reused")
         self._owner = threading.current_thread()
@@ -1820,7 +1882,8 @@ class App:
             self._close()
             raise
 
-    def __exit__(self, exc_type, exc, traceback):
+    def __exit__(self, exc_type: Optional[type[BaseException]], exc: Optional[BaseException],
+                 traceback: Optional[TracebackType]) -> None:
         if threading.current_thread() is not self._owner or self._running:
             raise RuntimeError("Exit App on its owner thread after run() returns")
         try:
@@ -1869,7 +1932,7 @@ class App:
             self._notify_locked()
             return True
 
-    def stop(self):
+    def stop(self) -> None:
         """Request exit from any thread. Already running callbacks can finish."""
         with self._lock:
             self._stopped = True
@@ -1883,7 +1946,8 @@ class App:
         if not self._tick_ms and on_tick is not None:
             raise ValueError("Set tick_ms to enable on_tick")
 
-    def run(self, draw, on_event, *, on_tick=None, on_wake=None):
+    def run(self, draw: _Draw, on_event: _OnEvent, *, on_tick: Optional[_Callback] = None,
+            on_wake: Optional[_Callback] = None) -> None:
         """Run until QUIT, stop(), EOF, a handled exit signal or (by default) Ctrl+C.
 
         draw(ui) paints the borrowed screen and returns None. on_event(event)
@@ -1964,14 +2028,19 @@ _Update = TypeVar("_Update")
 @dataclass(frozen=True)
 class AsyncUI(Generic[_Update]):
     """Synchronous callbacks created on the UI thread by run_async."""
-    draw: Callable[[Tidal], None]
-    on_event: Callable[[Union[KeyEvent, MouseEvent, PasteEvent, FocusEvent]], Optional[Action]]
+    draw: _Draw
+    on_event: _OnEvent
     on_update: Optional[Callable[[_Update], Optional[Action]]] = None
-    on_tick: Optional[Callable[[], Optional[Action]]] = None
+    on_tick: Optional[_Callback] = None
 
 
 async def run_async(factory: Callable[[ExitStack], AsyncUI[_Update]],
-                    updates: Optional[AsyncIterable[_Update]] = None, **options) -> None:
+                    updates: Optional[AsyncIterable[_Update]] = None, *,
+                    mouse: bool = False, hover: bool = False, mouse_pixels: _MousePixels = "off",
+                    mode: Optional[_Mode] = None, tick_ms: int = 0, max_paste_bytes: int = 65536,
+                    quit_on_ctrl_c: bool = True, controlling_tty: bool = False, inline_rows: int = 0,
+                    images: _Images = "cells", handle_signals: Literal[False] = False,
+                    library: _Library = None) -> None:
     """Run a terminal on a dedicated thread. Pass App options as keywords.
 
     factory(resources) returns AsyncUI. Use resources.enter_context for widgets.
@@ -1985,23 +2054,26 @@ async def run_async(factory: Callable[[ExitStack], AsyncUI[_Update]],
     from concurrent.futures import ThreadPoolExecutor
 
     _sync_callback("factory", factory)
-    app = App(**options)
+    app = App(mouse=mouse, hover=hover, mouse_pixels=mouse_pixels, mode=mode, tick_ms=tick_ms,
+              max_paste_bytes=max_paste_bytes, quit_on_ctrl_c=quit_on_ctrl_c,
+              controlling_tty=controlling_tty, inline_rows=inline_rows, images=images,
+              handle_signals=handle_signals, library=library)
     if app._signals is not None:
         raise ValueError("Leave handle_signals off with run_async")
     if updates is not None and not hasattr(updates, "__aiter__"):
         raise TypeError("Expected an async iterable of updates")
     loop = asyncio.get_running_loop()
     ready, received = asyncio.Event(), asyncio.Event()
-    pending = deque()  # A single outstanding item, including None.
+    pending: deque[_Update] = deque()  # A single outstanding item, including None.
 
-    def terminal():
+    def terminal() -> None:
         try:
             run_session()
         except StopIteration as exc:
             # asyncio Futures cannot transport StopIteration.
             raise RuntimeError("A UI callback raised StopIteration") from exc
 
-    def run_session():
+    def run_session() -> None:
         with ExitStack() as resources:
             ui = factory(resources)
             if not isinstance(ui, AsyncUI):
@@ -2012,21 +2084,22 @@ async def run_async(factory: Callable[[ExitStack], AsyncUI[_Update]],
                 if updates is None:
                     raise ValueError("Supply updates with on_update")
 
-            def receive():
-                if pending:
+            def receive() -> Optional[Action]:
+                if pending and ui.on_update is not None:
                     action = _action(ui.on_update(pending.popleft()))
                     if action is not Action.QUIT:
                         loop.call_soon_threadsafe(received.set)
                     return action
+                return None
 
             if not app._stopped:
                 with app:
                     loop.call_soon_threadsafe(ready.set)
                     app.run(ui.draw, ui.on_event, on_tick=ui.on_tick, on_wake=receive)
 
-    async def publish():
+    async def publish(source: AsyncIterable[_Update]) -> None:
         await ready.wait()
-        iterator = updates.__aiter__()
+        iterator = source.__aiter__()
         try:
             while True:
                 try:
@@ -2047,10 +2120,10 @@ async def run_async(factory: Callable[[ExitStack], AsyncUI[_Update]],
     with ThreadPoolExecutor(max_workers=1, thread_name_prefix="tidal") as pool:
         owner = loop.run_in_executor(pool, terminal)
         producer = cancelled = None
-        tasks = (owner,)
+        tasks: tuple[asyncio.Future[None], ...] = (owner,)
         try:
             if updates is not None:
-                producer = asyncio.create_task(publish())
+                producer = asyncio.create_task(publish(updates))
                 tasks = (owner, producer)
             await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
             if producer and producer.done():
@@ -2277,7 +2350,7 @@ class Split:
     """
     __slots__ = ("_owner", "_lib", "_api", "_storage")
 
-    def __init__(self, position=0, *, library=None):
+    def __init__(self, position: int = 0, *, library: _Library = None) -> None:
         self._owner = threading.current_thread()
         self._lib = _library(library)
         self._api = _widget_api(self._lib, "split")
@@ -2302,15 +2375,16 @@ class Split:
         return self._state[0]
 
     @position.setter
-    def position(self, value):
+    def position(self, value: int) -> None:
         self._state[:] = (_layout_int("position", value, 0, 9999),) + (0,) * 11
 
     @property
     def dragging(self) -> bool:
         return bool(self._state[1])
 
-    def layout(self, area, *, axis="columns", min_first=1, min_second=1,
-               initial_percent=50, narrow="first") -> SplitLayout:
+    def layout(self, area: _Area, *, axis: Literal["columns", "rows"] = "columns", min_first: int = 1,
+               min_second: int = 1, initial_percent: int = 50,
+               narrow: Literal["first", "second"] = "first") -> SplitLayout:
         """Measure an absolute (x, y, width, height) and update input geometry.
 
         Choose columns or rows. If the minima plus one divider cell do not
@@ -2330,7 +2404,7 @@ class Split:
             raise ValueError("Split area must fit within 8192 columns and 8192 rows")
         return SplitLayout(*(tuple(part) for part in out))
 
-    def handle(self, event, *, focused=False) -> bool:
+    def handle(self, event: Event, *, focused: bool = False) -> bool:
         """Return whether the event was consumed. Only resize keys need focus.
 
         Forward mouse, Escape, focus and paste events even without focus.
@@ -2441,7 +2515,7 @@ class PixelTrace:
     count: int
     columns: int
     extent: tuple[float, float]
-    _point: Callable = field(repr=False, compare=False)
+    _point: Callable[..., int] = field(repr=False, compare=False)
 
     def _record(self):
         return _PixelTraceData(self.area, self.columns, self.count, *self.extent)
@@ -2461,7 +2535,7 @@ class TracePlot:
     """
     __slots__ = ("_api", "_data")
 
-    def __init__(self, api, data):
+    def __init__(self, api: SimpleNamespace, data: _TraceData) -> None:
         self._api, self._data = api, data
 
     @property
@@ -2534,7 +2608,7 @@ class Brush:
     """
     __slots__ = ("_owner", "_lib", "_api", "_storage")
 
-    def __init__(self, *, library=None):
+    def __init__(self, *, library: _Library = None) -> None:
         self._owner = threading.current_thread()
         self._lib = _library(library)
         self._api = _widget_api(self._lib, "brush")
@@ -2578,7 +2652,7 @@ class Brush:
         """Roll back an active preview."""
         return BrushResult(self._api.cancel(self._state))
 
-    def handle(self, event) -> BrushResult:
+    def handle(self, event: Event) -> BrushResult:
         """Use navigation keys or drag to select. Shift extends and Escape cancels."""
         data = _EVENT.pack(4, 0, 0, 0, 0, 0) if isinstance(event, PasteEvent) else _event_words(event)
         words = (C.c_uint32 * 6).from_buffer_copy(data)
@@ -2592,10 +2666,13 @@ class Brush:
         return BrushResult(result)
 
 
+_Side = Literal["below", "above", "right", "left"]
+
+
 class Popup(NamedTuple):
     """Visible rectangle and actual side after placement."""
     area: GridRect
-    side: Literal["below", "above", "right", "left"]
+    side: _Side
 
 
 @lru_cache(maxsize=4)
@@ -2609,17 +2686,18 @@ def _popup_api(lib):
     return lib
 
 
-def place_popup(bounds, anchor, width: int, height: int, *,
-                side: Literal["below", "above", "right", "left"] = "below",
+def place_popup(bounds: _Area, anchor: _Area, width: int, height: int, *,
+                side: _Side = "below",
                 align: Literal["start", "center", "end"] = "start", gap: int = 0,
-                policy: Literal["flip", "around", "fixed"] = "flip", library=None) -> Optional[Popup]:
+                policy: Literal["flip", "around", "fixed"] = "flip",
+                library: _Library = None) -> Optional[Popup]:
     """Fit a popup beside an absolute cell rectangle. Return None if hidden."""
     def choice(name, value, choices):
         if type(value) is not str or value not in choices:
             raise ValueError(f"Expected {name} in {choices}")
         return choices.index(value)
 
-    sides = ("below", "above", "right", "left")
+    sides: tuple[_Side, ...] = ("below", "above", "right", "left")
     outer = _layout_rect("bounds", bounds)
     target = _layout_rect("anchor", anchor)
     options = (C.c_uint32 * 6)(
@@ -2645,7 +2723,7 @@ class Region:
     modal: bool = False
 
     @property
-    def area(self):
+    def area(self) -> tuple[int, int, int, int]:
         return self.x, self.y, self.width, self.height
 
 
@@ -2677,11 +2755,12 @@ class Focus(_Owned):
     """Route input by stable control ID. Sync in Tab and paint order each frame."""
     __slots__ = ("_api", "_capacity", "_scope", "_active", "_changed")
 
-    def __init__(self, capacity=64, *, library=None):
+    def __init__(self, capacity: int = 64, *, library: _Library = None) -> None:
         if not _uint(capacity, 1024):
             raise ValueError("Focus needs at least one region slot")
         self._capacity = capacity
-        self._scope = self._active = None
+        self._scope: Optional[tuple[weakref.ReferenceType[Tidal], bool]] = None
+        self._active: Optional[int] = None
         self._changed = next(_input_order)
         self._lib = _library(library)
         self._api = _widget_api(self._lib, "focus")
@@ -2713,7 +2792,7 @@ class Focus(_Owned):
             self._changed = next(_input_order)
         return current
 
-    def sync(self, ui, regions, *, modal=False) -> Optional[int]:
+    def sync(self, ui: Tidal, regions: Iterable[Region], *, modal: bool = False) -> Optional[int]:
         """Replace geometry, reconcile focus and return the focused ID.
 
         With modal=True, only modal regions receive input. The next
@@ -2731,7 +2810,7 @@ class Focus(_Owned):
                 if not isinstance(region, Region):
                     raise TypeError("Expected a Region")
                 flags = _flag(region.disabled) | _flag(region.capture) << 1 | _flag(region.modal) << 2
-                packed[count][:] = (_focus_id(region.id), *map(_uint, region.area), flags)
+                packed[count][:] = [_focus_id(region.id), *map(_uint, region.area), flags]
                 count += 1
         except BaseException:
             # Mirror ABI rejection when Python validation or iteration fails.
@@ -2746,7 +2825,7 @@ class Focus(_Owned):
         previous, self._scope = self._scope, (weakref.ref(ui), overlay)
         return self._remember(self.current, scope_changed=previous != self._scope)
 
-    def set(self, control_id) -> bool:
+    def set(self, control_id: int) -> bool:
         """Focus a visible, enabled control in the active scope."""
         control_id = _focus_id(control_id)
         if not self._api.set(self._ctx, control_id):
@@ -2754,7 +2833,7 @@ class Focus(_Owned):
         self._remember(control_id)
         return True
 
-    def bounds(self, control_id):
+    def bounds(self, control_id: int) -> Optional[tuple[int, int, int, int]]:
         """Return clipped (x, y, width, height), or None if inactive."""
         out = (C.c_uint32 * 4)()
         return tuple(out) if self._api.bounds(self._ctx, _focus_id(control_id), out) else None
@@ -2764,7 +2843,7 @@ class Focus(_Owned):
         return _popup_api(self._lib).tidal_focus_hit(
             self._ctx, _uint(x, 0xFFFFFFFF), _uint(y, 0xFFFFFFFF)) or None
 
-    def route(self, event) -> Route:
+    def route(self, event: Event) -> Route:
         out = (C.c_uint32 * 7)()
 
         def dispatch(words):
@@ -2873,7 +2952,8 @@ class Document(_Owned):
     """
     __slots__ = ("_api", "_length", "_width", "_wrap")
 
-    def __init__(self, text: Union[str, bytes], width: int, *, wrap: _DocWrap = "word", library=None):
+    def __init__(self, text: Union[str, bytes], width: int, *, wrap: _DocWrap = "word",
+                 library: _Library = None) -> None:
         if hasattr(self, "_cleanup"):
             raise RuntimeError("Document is already initialized")
         data = _encode(text)
@@ -3041,7 +3121,7 @@ class _Editable(_Widget):
 class Field(_Editable):
     """Single-line input with selection and atomic pasted edits."""
 
-    def __init__(self, text="", *, max_bytes=512, library=None):
+    def __init__(self, text: _Text = "", *, max_bytes: int = 512, library: _Library = None) -> None:
         if not _uint(max_bytes, 65536):
             raise ValueError("A field needs at least one byte")
         self._open(library, "field", _encode(text, max_bytes), max_bytes)
@@ -3059,7 +3139,7 @@ class Field(_Editable):
         return self._read(self._api.text)
 
     @text.setter
-    def text(self, value):
+    def text(self, value: _Text) -> None:
         data = self._value(value)
         if not self._api.set(self._ctx, data, len(data)):
             raise ValueError(f"Expected single-line UTF-8 within {self._max_bytes} bytes")
@@ -3076,14 +3156,15 @@ class Field(_Editable):
         data = self._value(value)
         return FieldResult(self._api.insert(self._ctx, data, len(data)))
 
-    def handle(self, event) -> FieldResult:
+    def handle(self, event: Event) -> FieldResult:
         if isinstance(event, PasteEvent):
             if type(event.data) is not bytes:
                 raise TypeError("Expected pasted bytes")
             return self.insert(b"\xff" if _flag(event.truncated) else event.data)
         return FieldResult(self._dispatch(_event_words(event)))
 
-    def draw(self, ui, x=0, y=0, width=None, height=1, *, placeholder="", focused=True, theme=None):
+    def draw(self, ui: Tidal, x: int = 0, y: int = 0, width: Optional[int] = None, height: int = 1, *,
+             placeholder: _Text = "", focused: bool = True, theme: Optional[Theme] = None) -> None:
         """Draw the first row of the area and remember its absolute mouse coordinates."""
         data = _encode(placeholder)
         if isinstance(placeholder, bytes):
@@ -3112,7 +3193,7 @@ class TextAreaState:
 class TextArea(_Editable):
     """Bounded multiline editor with selection, undo and a private clipboard."""
 
-    def __init__(self, text="", *, max_bytes=65536, library=None):
+    def __init__(self, text: _Text = "", *, max_bytes: int = 65536, library: _Library = None) -> None:
         if not _uint(max_bytes, _MAX):
             raise ValueError("A text area needs at least one byte")
         self._open(library, "textarea", _encode(text), max_bytes)
@@ -3122,7 +3203,7 @@ class TextArea(_Editable):
         return self._read(self._api.text)
 
     @text.setter
-    def text(self, value):
+    def text(self, value: _Text) -> None:
         """Replace the document and clear edit history."""
         data = _encode(value)
         if not self._api.set(self._ctx, data, len(data)):
@@ -3144,13 +3225,13 @@ class TextArea(_Editable):
         if not self._api.move_to(self._ctx, min(row, 0xFFFFFFFF), min(column, 0xFFFFFFFF), _flag(extend)):
             raise RuntimeError("Cannot move text area cursor")
 
-    def insert(self, value):
+    def insert(self, value: _Text) -> None:
         """Replace the selection as one undoable operation."""
         data = _encode(value)
         if not self._api.insert(self._ctx, data, len(data)):
             raise ValueError("Text area rejected the insertion")
 
-    def handle(self, event) -> Edit:
+    def handle(self, event: Event) -> Edit:
         if not isinstance(event, PasteEvent):
             return Edit(self._dispatch(_event_words(event)))
         if type(event.data) is not bytes:
@@ -3162,7 +3243,9 @@ class TextArea(_Editable):
             raise RuntimeError("Text area paste failed")
         return Edit(result)
 
-    def draw(self, ui, x=0, y=0, width=None, height=None, *, focused=True, theme=None):
+    def draw(self, ui: Tidal, x: int = 0, y: int = 0, width: Optional[int] = None,
+             height: Optional[int] = None, *, focused: bool = True,
+             theme: Optional[Theme] = None) -> None:
         self._draw(ui, _area(ui, x, y, width, height), theme, _flag(focused))
 
 
@@ -3187,15 +3270,15 @@ class _Filter(_Widget):
         return self._api.count(self._ctx)
 
     @property
-    def selected(self):
+    def selected(self) -> Optional[int]:
         """Zero-based original index or None when there are no matches."""
         index = self._api.selected(self._ctx)
         return index - 1 if index else None
 
-    def reset(self):
+    def reset(self) -> None:
         self._api.reset(self._ctx)
 
-    def handle(self, event) -> Choice:
+    def handle(self, event: Event) -> Choice:
         if isinstance(event, PasteEvent):
             if type(event.data) is not bytes:
                 raise TypeError("Expected pasted bytes")
@@ -3228,7 +3311,7 @@ def _field(out, value, limit, *, required=False):
 class Picker(_Filter):
     """Search a copied list of UTF-8 labels, retaining duplicate indices."""
 
-    def __init__(self, labels, *, library=None):
+    def __init__(self, labels: Iterable[str], *, library: _Library = None) -> None:
         if isinstance(labels, str):
             raise TypeError("Expected a collection of labels")
         data = bytearray()
@@ -3238,7 +3321,9 @@ class Picker(_Filter):
             _field(data, label, 16 * _MAX)
         self._open(library, "picker", bytes(data))
 
-    def draw(self, ui, x=0, y=0, width=None, height=None, *, focused=True, theme=None):
+    def draw(self, ui: Tidal, x: int = 0, y: int = 0, width: Optional[int] = None,
+             height: Optional[int] = None, *, focused: bool = True,
+             theme: Optional[Theme] = None) -> None:
         self._draw(ui, _area(ui, x, y, width, height), theme, _flag(focused))
 
 
@@ -3247,13 +3332,13 @@ class Command:
     title: str
     shortcut: str = ""
     disabled: str = ""
-    aliases: tuple = ()
+    aliases: tuple[str, ...] = ()
 
 
 class CommandPalette(_Filter):
     """Search command titles and aliases. The host decides what to execute."""
 
-    def __init__(self, commands, *, library=None):
+    def __init__(self, commands: Iterable[Command], *, library: _Library = None) -> None:
         data = bytearray()
         aliases = 0
         for index, command in enumerate(commands):
@@ -3272,7 +3357,8 @@ class CommandPalette(_Filter):
             _field(data, "", _MAX)
         self._open(library, "palette", bytes(data))
 
-    def draw(self, ui, x=0, y=0, width=None, height=None, *, theme=None):
+    def draw(self, ui: Tidal, x: int = 0, y: int = 0, width: Optional[int] = None,
+             height: Optional[int] = None, *, theme: Optional[Theme] = None) -> None:
         self._draw(ui, _area(ui, x, y, width, height), theme)
 
 
@@ -3288,7 +3374,7 @@ def _search_api(lib):
 
 
 def find(label: Union[str, bytes], query: Union[str, bytes], *,
-         library=None) -> Optional[tuple[int, int]]:
+         library: _Library = None) -> Optional[tuple[int, int]]:
     """Return the first simple case-insensitive match as a half-open UTF-8 byte span."""
     data, needle = _encode(label, 64 * _MAX), _encode(query, 512)
     span = (C.c_uint32 * 2)()
@@ -3317,7 +3403,7 @@ class FilterIndex:
     """Pack labels once and filter them in source order on the creating thread."""
     __slots__ = ("_lib", "_owner", "_packed", "_scratch")
 
-    def __init__(self, labels: Iterable[Union[str, bytes]] = (), *, library=None):
+    def __init__(self, labels: Iterable[Union[str, bytes]] = (), *, library: _Library = None) -> None:
         if array("I").itemsize != 4:
             raise RuntimeError("FilterIndex requires 32-bit unsigned int")
         self._owner = threading.current_thread()
@@ -3339,7 +3425,8 @@ class FilterIndex:
     def append(self, label: Union[str, bytes]) -> int:
         """Append one label and return its original zero-based row number."""
         self._check()
-        _append_label(*self._packed, label)
+        data, offsets = self._packed
+        _append_label(data, offsets, label)
         return len(self) - 1
 
     def clear(self) -> None:
@@ -3355,7 +3442,7 @@ class FilterIndex:
             _append_label(data, offsets, label)
         self._packed, self._scratch = (data, offsets), array("I")
 
-    def filter(self, query: Union[str, bytes]) -> array:
+    def filter(self, query: Union[str, bytes]) -> _Indices:
         """Return an independent array('I') of original matching indices."""
         self._check()
         needle = _encode(query, 512)
@@ -3378,7 +3465,7 @@ class FilterIndex:
 
 _GridOrder = Literal["ascending", "descending"]
 _GridText = Union[str, bytes]
-_GRID_ORDERS = (None, "ascending", "descending")
+_GRID_ORDERS: tuple[Optional[_GridOrder], ...] = (None, "ascending", "descending")
 _GRID_ALIGN = ("left", "center", "right")
 
 
@@ -3445,7 +3532,8 @@ class DataGrid(_Owned):
     """Native virtual grid. Keep your records and sort order in Python."""
     __slots__ = ("_api", "_columns", "_busy", "_data", "_offsets")
 
-    def __init__(self, rows: int, widths: Sequence[int], *, frozen: int = 0, library=None):
+    def __init__(self, rows: int, widths: Sequence[int], *, frozen: int = 0,
+                 library: _Library = None) -> None:
         if hasattr(self, "_cleanup"):
             raise RuntimeError("DataGrid is already initialized")
         self._columns = len(widths)
@@ -3470,11 +3558,11 @@ class DataGrid(_Owned):
             raise RuntimeError("Cannot change DataGrid during drawing")
         return self._ctx
 
-    def close(self):
+    def close(self) -> None:
         if self._cleanup.alive:
             self._idle()
             super().close()
-            self._data = self._offsets = None
+            del self._data, self._offsets
 
     @property
     def state(self) -> GridState:
@@ -3482,7 +3570,9 @@ class DataGrid(_Owned):
         if not self._api.get_state(self._ctx, words):
             raise RuntimeError("Cannot read DataGrid state")
         order = _GRID_ORDERS[words[10]]
-        return GridState(*words[:9], words[9] if order else None, order, bool(words[11]))
+        return GridState(words[0], words[1], words[2], words[3], words[4],
+                         words[5], words[6], words[7], words[8],
+                         words[9] if order else None, order, bool(words[11]))
 
     def width(self, column: int) -> int:
         """Configured width, excluding the separator and before clipping."""
@@ -3518,7 +3608,7 @@ class DataGrid(_Owned):
         if not self._api.set_sort(self._idle(), _uint(column), _GRID_ORDERS.index(order)):
             raise ValueError("Invalid grid sort column")
 
-    def handle(self, event: Union[KeyEvent, MouseEvent, FocusEvent, PasteEvent]) -> GridEffect:
+    def handle(self, event: Event) -> GridEffect:
         """Route focused keys and absolute mouse events, including drag releases."""
         data = _EVENT.pack(4, 0, 0, 0, 0, 0) if isinstance(event, PasteEvent) else _event_words(event)
         words = (C.c_uint32 * 6).from_buffer_copy(data)
@@ -3547,8 +3637,8 @@ class DataGrid(_Owned):
         ticket, first, end, count, frozen = words[:5]
         visible = tuple(GridSpan(col, x, w, None if sep == 0xFFFFFFFF else sep)
                         for col, x, w, sep in spans[:count])
-        rects = (GridRect(*words[i:i + 4]) for i in range(5, 21, 4))
-        frame = GridFrame(first, end, frozen, *rects, visible)
+        header, body, track, thumb = (GridRect(*words[i:i + 4]) for i in range(5, 21, 4))
+        frame = GridFrame(first, end, frozen, header, body, track, thumb, visible)
         self._busy = True
         try:
             yield frame
@@ -3623,26 +3713,26 @@ class DataGrid(_Owned):
 class VirtualList:
     """Fixed-height rows backed by a caller-owned data source. No row cache."""
 
-    def __init__(self, length):
+    def __init__(self, length: int) -> None:
         self._index = self._first = 0
         self._area = (0, 0, 0, 0)
         self.set_length(length)
 
-    def set_length(self, length):
+    def set_length(self, length: int) -> None:
         """Clamp selection. Also call after reordering to invalidate old mouse hits."""
         self._length = _uint(length, sys.maxsize)
         self._painted = range(0)
         self.select(self._index)
 
     @property
-    def selected(self):
+    def selected(self) -> Optional[int]:
         return self._index if self._length else None
 
     @property
     def visible(self) -> range:
         return range(self._first, min(self._length, self._first + self._area[3]))
 
-    def select(self, index) -> bool:
+    def select(self, index: int) -> bool:
         """Clamp and scroll just enough to reveal index. Return whether it moved."""
         old = self._index
         self._index = min(_uint(index, sys.maxsize), max(0, self._length - 1))
@@ -3652,7 +3742,7 @@ class VirtualList:
             self._first = max(self._first, self._index + 1 - height)
         return old != self._index
 
-    def handle(self, event) -> bool:
+    def handle(self, event: Event) -> bool:
         """Move selection only. The application decides how to activate a row."""
         if not isinstance(event, (KeyEvent, MouseEvent)) or event.alt or event.ctrl or event.shift:
             return False
@@ -3671,7 +3761,9 @@ class VirtualList:
             return False
         return target is not None and self.select(max(0, min(target, self._length)))
 
-    def draw(self, ui, label, x=0, y=0, width=None, height=None, *, focused=True, theme=Theme()):
+    def draw(self, ui: Tidal, label: Callable[[int], _Text], x: int = 0, y: int = 0,
+             width: Optional[int] = None, height: Optional[int] = None, *, focused: bool = True,
+             theme: Optional[Theme] = Theme()) -> None:
         """Call label(index) only for visible records. Use absolute screen coordinates."""
         x, y, w, h = _area(ui, x, y, width, height)
         _flag(focused)
@@ -3711,8 +3803,10 @@ class TestScreen:
 
     __test__ = False  # Do not let test runners collect the harness itself.
 
-    def __init__(self, width, height, draw, on_event, *, on_tick=None, on_wake=None,
-                 mode=Mode.RGB, max_paste_bytes=65536, quit_on_ctrl_c: bool = True, library=None):
+    def __init__(self, width: int, height: int, draw: _Draw, on_event: _OnEvent, *,
+                 on_tick: Optional[_Callback] = None, on_wake: Optional[_Callback] = None,
+                 mode: _Mode = Mode.RGB, max_paste_bytes: int = 65536, quit_on_ctrl_c: bool = True,
+                 library: _Library = None) -> None:
         _callbacks(draw, on_event, on_tick, on_wake)
         self._quit_on_ctrl_c = _flag(quit_on_ctrl_c)
         self._draw, self._event, self._tick, self._wake = draw, on_event, on_tick, on_wake
@@ -3729,18 +3823,18 @@ class TestScreen:
     def __reduce_ex__(self, protocol):
         raise TypeError("Test screens cannot be copied or serialized")
 
-    def __enter__(self):
+    def __enter__(self) -> "TestScreen":
         self._ui._ctx
         return self
 
-    def __exit__(self, *exc):
+    def __exit__(self, *exc: object) -> None:
         self.close()
 
-    def close(self):
+    def close(self) -> None:
         self._ui.close()
 
     @property
-    def done(self):
+    def done(self) -> bool:
         return self._done
 
     def _check(self):
@@ -3783,7 +3877,7 @@ class TestScreen:
                 result = action
         return self._restart() if paused and self._focused else self._apply(result)
 
-    def send(self, event) -> Action:
+    def send(self, event: Event) -> Action:
         self._check()
         if isinstance(event, PasteEvent):
             if type(event.data) is not bytes or type(event.truncated) is not bool:
@@ -3795,7 +3889,7 @@ class TestScreen:
             _event_words(event)  # Validate hand-built events before calling application code.
         return self._dispatch((event,))
 
-    def feed(self, data) -> Action:
+    def feed(self, data: Union[bytes, bytearray]) -> Action:
         self._check()
         # Route a preceding Tab or click before decoding a paste in this burst.
         return self._dispatch(self._decoder.iter_feed(data))
@@ -3819,7 +3913,7 @@ class TestScreen:
             raise RuntimeError("Supply on_wake to enable manual wakes")
         return self._apply(_action(self._wake()))
 
-    def resize(self, width, height):
+    def resize(self, width: int, height: int) -> None:
         self._check()
         self._ui.resize(width, height)
         _paint(self._draw, self._ui)
@@ -3834,7 +3928,7 @@ class TestScreen:
     def snapshot(self) -> str:
         return self._ui.snapshot()
 
-    def assert_snapshot(self, expected: str):
+    def assert_snapshot(self, expected: str) -> None:
         """Compare every row including trailing spaces. Works under python -O."""
         actual = self.snapshot()
         if actual != expected:
