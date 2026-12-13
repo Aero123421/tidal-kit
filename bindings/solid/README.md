@@ -59,6 +59,8 @@ Pass `{ mouse: true, hover: true }` to `render` to request unpressed motion in t
 
 Place `modal` layers last in a `stack` and give sibling dialogs distinct, stable IDs. Positioned dialogs shift inside the stack on resize. Outside clicks stay blocked. **Esc** first lets the focused view cancel an edit, then calls `onDismiss` if unhandled. Closing a dialog restores focus in the layer below.
 
+Attach a menu to an earlier button with ID `file` using `modal({ id: "menu", anchor: "file", width: 18, height: 4, dismissOnOutsidePress: true, onDismiss: close }, ...items)`. Placement follows the current layout. If the trigger disappears the menu stays modal but invisible, so keep a dismissal handler or close it with its trigger. Outside dismissal consumes the entire left click.
+
 After a reactive change, input to focused controls can be suppressed until the next paint to prevent actions on unseen replacements. For fast typing, keep one `LineEditor` from `tidal-kit/line-editor` in a `view` with a stable ID. Commit `editor.value` to application state on submit.
 
 The app owns the terminal until `await render(...)` finishes. Save other stdout writes until then. For cancellation, pass `signal: controller.signal` and call `controller.abort()`. When a terminal omits a bracketed paste terminator, `interruptPaste: true` lets a standalone Ctrl+C stop the app after at least 500 ms of input silence.

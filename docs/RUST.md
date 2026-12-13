@@ -183,6 +183,12 @@ Ctrl+C をアプリで処理するには、`impl App` に `fn quit_on_ctrl_c(&se
 
 入力は `split.handle(event, focused)` に渡します。境界線にフォーカスがあるときは矢印キーで 1 セル、Shift と同時に押すと 5 セル動きます。ドラッグ中の Esc は取り消し、Enter は初期値へのリセットです。[実行できる例](../bindings/rust/README.md#resize-two-panes) と [フォーカスとの組み合わせ](RUST-COMPONENTS.md#resize-a-pair-of-panes) を参照してください。
 
+### ボタンのそばにメニューを表示する
+
+描画のたびに現在のレイアウトからボタンの矩形を求め、`place_popup(ui.area(), anchor, PopupOptions::new(14, 1))?` に渡します。既定では下側を優先し、上側により広く表示できる場合は上に移ります。ボタンが範囲外にある場合や空きがない場合は `None` です。[リサイズとフォーカス復帰の例](../bindings/rust/README.md#anchor-a-popup-to-a-button) を参照してください。
+
+配置の計算と開閉処理は別です。モーダル表示中はメニューの操作対象に `.modal()` を付け、`sync` の最後の引数を `true` にします。`focus.hit(x, y)` はフォーカスを変えずにセル上の対象を調べます。Esc やメニューの外側のクリックで閉じるときは、その入力を背後の画面に渡さず、次の描画でモーダルの登録を外して `false` で同期します。
+
 ### 入力と描画を組み合わせる
 
 - [バックグラウンド処理](../bindings/rust/examples/worker.rs) では `run_with_waker` を使います。結果をチャネルに送ってから `Waker::notify` を呼びます。フォーカスが外れていても `App::wake` が呼ばれます。複数の通知がまとまるため、受信待ちの結果をまとめて処理します。[Rust の実装例](../bindings/rust/README.md#wake-an-idle-screen-from-a-worker) も参照してください。

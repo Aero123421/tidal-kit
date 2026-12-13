@@ -290,12 +290,23 @@ pub const Scene = struct {
 };
 
 pub const Overlay = struct { frame: Canvas, body: Canvas };
+pub const Placement = struct {
+    side: layout.Popup.Side = .below,
+    alignment: layout.Popup.Align = .start,
+    gap: usize = 0,
+    policy: layout.Popup.Policy = .flip,
+};
 pub const ModalOptions = struct {
     width: usize = 44,
     height: usize = 9,
     theme: widgets.Theme = .{},
     /// Paint fresh background content before applying the dim layer.
     dim: f32 = 0.6,
+    /// Absolute cell bounds. A null anchor centers the dialog.
+    anchor: ?Rect = null,
+    placement: Placement = .{},
+    /// A borderless dialog gives the whole frame to its contents.
+    border: bool = true,
 };
 
 /// Tint the existing scene without reconstructing glyphs or splitting a
@@ -317,13 +328,42 @@ fn dimSurface(c: Canvas, color: core.Color, amount: f32) void {
     }
 }
 
-/// Paint a centered panel over the current canvas. Geometry and focus are
+fn anchored(c: Canvas, a: Rect, width: usize, height: usize, p: Placement) Canvas {
+    const popup = layout.placePopup(absolute(c), a, .{
+        .width = width,
+        .height = height,
+        .side = p.side,
+        .alignment = p.alignment,
+        .gap = p.gap,
+        .policy = p.policy,
+    }) orelse return c.view(.{});
+    const r = popup.area;
+    return c.view(.{ .x = r.x - c.ox, .y = r.y - c.oy, .w = r.w, .h = r.h });
+}
+
+/// Compute both rectangles without writing any cells. A hidden anchor
+/// yields an empty frame, even if there is space for a centered dialog.
+pub fn measureModal(c: Canvas, opts: ModalOptions) Overlay {
+    const frame = if (opts.anchor) |a|
+        anchored(c, a, opts.width, opts.height, opts.placement)
+    else
+        layout.center(c, opts.width, opts.height);
+    return .{ .frame = frame, .body = if (opts.border) frame.view(frame.bounds().inset(1, 1)) else frame };
+}
+
+/// Paint a centered or anchored panel. Geometry and focus are
 /// separate. Push a scope once on open, then register this frame and its
 /// controls with that scope on each draw.
 pub fn modal(c: Canvas, title: []const u8, opts: ModalOptions) Overlay {
+    const overlay = measureModal(c, opts);
+    if (overlay.frame.w == 0 or overlay.frame.h == 0) return overlay;
     dimSurface(c, opts.theme.bg, opts.dim);
-    const frame = layout.center(c, opts.width, opts.height);
-    return .{ .frame = frame, .body = widgets.panel(frame, title, opts.theme) };
+    if (opts.border) {
+        _ = widgets.panel(overlay.frame, title, opts.theme);
+    } else {
+        overlay.frame.clear(opts.theme.normal());
+    }
+    return overlay;
 }
 
 pub const PopoverOptions = struct {
@@ -338,20 +378,17 @@ pub const PopoverOptions = struct {
 /// other side if needed, then shrink to the larger gap. No room gives an
 /// empty view. Coordinates are relative to the supplied surface.
 pub fn popover(c: Canvas, anchor: Canvas, title: []const u8, opts: PopoverOptions) Overlay {
-    const a = absolute(c).intersect(absolute(anchor));
-    if (c.grid != anchor.grid or a.w == 0 or a.h == 0) {
-        const empty = c.view(.{});
-        return .{ .frame = empty, .body = empty };
-    }
-    const w = @min(opts.width, c.w);
-    const top = a.y - c.oy;
-    const bottom = top + a.h;
-    const below = c.h - bottom;
-    const above = if (opts.prefer_above) top >= opts.height or (below < opts.height and top >= below) else below < opts.height and top > below;
-    const h = @min(opts.height, if (above) top else below);
-    const x = if (opts.align_end) (a.x - c.ox + a.w) -| w else a.x - c.ox;
-    const frame = c.view(.{ .x = @min(x, c.w - w), .y = if (above) top - h else bottom, .w = w, .h = h });
-    return .{ .frame = frame, .body = widgets.panel(frame, title, opts.theme) };
+    return modal(c, title, .{
+        .anchor = if (c.grid == anchor.grid) absolute(anchor) else Rect{},
+        .width = opts.width,
+        .height = opts.height,
+        .placement = .{
+            .side = if (opts.prefer_above) .above else .below,
+            .alignment = if (opts.align_end) .end else .start,
+        },
+        .dim = 0,
+        .theme = opts.theme,
+    });
 }
 
 const expect = std.testing.expect;

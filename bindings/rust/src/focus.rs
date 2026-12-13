@@ -1,6 +1,113 @@
-//! Reconcile focus with a changing layout and route terminal input.
+//! Place anchored overlays and route input to visible controls.
 use crate::{check_abi, ffi, Button, Error, Event, Key, MouseKind, Rect, Result, Tidal};
 use std::{ffi::c_void, ptr::NonNull};
+
+/// Edge of the visible anchor beside which the popup appears.
+#[repr(u32)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PopupSide {
+    Below = 0,
+    Above = 1,
+    RightOf = 2,
+    LeftOf = 3,
+}
+
+/// Horizontal alignment for above/below and vertical alignment for left/right.
+#[repr(u32)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PopupAlign {
+    Start = 0,
+    Center = 1,
+    End = 2,
+}
+
+/// Which sides [place_popup] may try. The largest visible area wins.
+/// Equal areas favor the first candidate.
+#[repr(u32)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PopupPolicy {
+    /// Try the preferred side, then its opposite.
+    Flip = 0,
+    /// Also try right then left for a vertical preference, or below then
+    /// above for a horizontal preference.
+    Around = 1,
+    /// Stay on the requested side even if another would fit better.
+    FixedSide = 2,
+}
+
+/// Desired size and placement in terminal cells.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PopupOptions {
+    pub width: u32,
+    pub height: u32,
+    pub side: PopupSide,
+    pub align: PopupAlign,
+    /// Minimum space between anchor and popup.
+    pub gap: u32,
+    pub policy: PopupPolicy,
+}
+
+impl PopupOptions {
+    /// Start below the anchor, left aligned, with no gap. Flip if useful.
+    pub const fn new(width: u32, height: u32) -> Self {
+        Self {
+            width,
+            height,
+            side: PopupSide::Below,
+            align: PopupAlign::Start,
+            gap: 0,
+            policy: PopupPolicy::Flip,
+        }
+    }
+}
+
+/// Visible popup rectangle and the side chosen for this frame.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Popup {
+    pub area: Rect,
+    pub side: PopupSide,
+}
+
+/// Place a menu or tooltip beside the visible part of an anchor. Pass both
+/// rectangles in absolute cells from the current layout. They must end at
+/// or before boundary 8192. Requested width, height and gap are at most 8192.
+/// Returns None for an invisible anchor, a zero size or no room.
+/// This does not paint, change focus or dismiss a popup.
+///
+/// ```
+/// use tidal_kit::{place_popup, PopupOptions, PopupSide, Rect, Tidal, Track::*};
+/// let ui = Tidal::new(24, 8)?;
+/// let [_, toolbar] = ui.rows(ui.area(), 0, [Flex(1), Fixed(1)])?;
+/// let [_, button] = ui.columns(toolbar, 0, [Flex(1), Fixed(6)])?;
+/// let menu = place_popup(ui.area(), button, PopupOptions::new(12, 3))?.unwrap();
+/// assert_eq!(menu.side, PopupSide::Above);
+/// assert_eq!(menu.area, Rect::new(12, 4, 12, 3));
+/// # Ok::<(), tidal_kit::Error>(())
+/// ```
+pub fn place_popup(bounds: Rect, anchor: Rect, options: PopupOptions) -> Result<Option<Popup>> {
+    check_abi()?;
+    let mut out = ffi::Popup::default();
+    // SAFETY: the inputs have C layout with u32 fields and discriminants.
+    // The independent output stores a raw word until the side is validated.
+    if unsafe { ffi::tidal_place_popup(&bounds, &anchor, &options, &mut out) } != 1 {
+        return Err(Error::InvalidPopup);
+    }
+    if out.area.w == 0 || out.area.h == 0 {
+        return Ok(None);
+    }
+    let side = match out.side {
+        0 => PopupSide::Below,
+        1 => PopupSide::Above,
+        2 => PopupSide::RightOf,
+        3 => PopupSide::LeftOf,
+        _ => return Err(Error::InvalidPopup),
+    };
+    Ok(Some(Popup {
+        area: out.area,
+        side,
+    }))
+}
 
 /// One control in paint and Tab order. IDs must be unique, stable and nonzero.
 #[repr(C)]
@@ -151,6 +258,14 @@ impl FocusRouter {
     pub fn current(&self) -> Option<u32> {
         // SAFETY: read-only query of a live router.
         id(unsafe { ffi::tidal_focus_current(self.handle.as_ptr()) })
+    }
+
+    /// Topmost active control at an absolute cell. A disabled region
+    /// blocks controls below it. Ignores pointer capture and leaves focus
+    /// unchanged. Use [Self::route] to deliver the actual event.
+    pub fn hit(&self, x: u32, y: u32) -> Option<u32> {
+        // SAFETY: read-only query of a live router with scalar coordinates.
+        id(unsafe { ffi::tidal_focus_hit(self.handle.as_ptr(), x, y) })
     }
 
     /// Move keyboard focus to a visible enabled control in the active layer.

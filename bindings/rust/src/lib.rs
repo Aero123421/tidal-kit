@@ -45,7 +45,10 @@ pub use cells::{
 pub use diff::{DiffInfo, DiffView};
 pub use field::{Field, FieldResult, FieldState};
 pub use filter::{find, FilterIndex};
-pub use focus::{FocusRegion, FocusResult, FocusRouter};
+pub use focus::{
+    place_popup, FocusRegion, FocusResult, FocusRouter, Popup, PopupAlign, PopupOptions,
+    PopupPolicy, PopupSide,
+};
 pub use grid::{
     DataGrid, GridEffect, GridFrame, GridOptions, GridOrder, GridSort, GridSpan, GridState,
 };
@@ -103,6 +106,7 @@ pub enum Error {
     InvalidLayout,
     InvalidSplit,
     InvalidFocus,
+    InvalidPopup,
     InvalidGrid,
     GridBatchFull,
     InvalidBars,
@@ -140,6 +144,9 @@ impl fmt::Display for Error {
                 "filter requires at most 1,048,576 labels, 64 MiB of data and a 512-byte query"
             }
             Self::InvalidBars => "use up to 131,072 bars and select an existing index",
+            Self::InvalidPopup => {
+                "popup dimensions, gap and rectangle endpoints must be at most 8192"
+            }
             Self::InvalidFocus => {
                 "check focus capacity, unique nonzero IDs and omit modal regions when closed"
             }

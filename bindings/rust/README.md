@@ -69,6 +69,50 @@ Ctrl+C normally closes the session before `App::event`. To handle it as a key, a
 
 Keep a `FocusRouter` in your app. During each draw, call `sync` with the same rectangles you paint and one stable, nonzero `FocusRegion` ID per control. Use `current()` to draw focus. Call `route(event)` once per input and deliver the original event to the returned target, even if `consumed` blocks app shortcuts. For a button, `activates(id)` checks Enter, Space or a left press. While a dialog is open, mark its controls with `.modal()` and call `sync` with `true`. On close, **omit all modal regions** and pass `false` to restore the previous focus. When the dialog no longer fits, keep its modal scope with `sync(ui, &[], true)`. Hidden controls cannot activate, and the last focused button regains focus when it returns. Even a disabled modal region makes a nonmodal frame invalid. See [Projects](examples/projects.rs).
 
+## Anchor a popup to a button
+
+Recompute the anchor from the **current layout** on every draw, including after a resize. `place_popup` only calculates geometry. This example opens a one-action menu above a bottom toolbar, resizes it and restores focus when the app dismisses the menu.
+
+```rust
+use tidal_kit::{place_popup, FocusRegion, FocusRouter, PopupOptions, Result, Theme, Tidal, Track::*};
+
+fn draw(ui: &mut Tidal, focus: &mut FocusRouter, open: bool) -> Result<()> {
+    ui.clear(Theme::DUSK.bg);
+    let [_, bar] = ui.rows(ui.area(), 0, [Flex(1), Fixed(1)])?;
+    let [_, anchor] = ui.columns(bar, 0, [Flex(1), Fixed(9)])?;
+    let menu = if open {
+        place_popup(ui.area(), anchor, PopupOptions::new(14, 1))?
+    } else {
+        None
+    };
+    if let Some(popup) = menu {
+        focus.sync(ui, &[FocusRegion::new(2, popup.area).modal()], true)?;
+        ui.button(popup.area, "Retry build", focus.current() == Some(2), Theme::DUSK)?;
+    } else {
+        // With no room, keep an open modal from routing input to the toolbar.
+        focus.sync(ui, &[FocusRegion::new(1, anchor)], open)?;
+    }
+    ui.button(anchor, "Actions", focus.current() == Some(1), Theme::DUSK)
+}
+
+fn main() -> Result<()> {
+    let mut ui = Tidal::new(32, 5)?;
+    let mut focus = FocusRouter::new(1)?;
+    draw(&mut ui, &mut focus, false)?;
+    draw(&mut ui, &mut focus, true)?;
+    ui.resize(20, 4)?;
+    draw(&mut ui, &mut focus, true)?;
+    assert_eq!(focus.hit(19, 2), Some(2));
+    draw(&mut ui, &mut focus, false)?;
+    assert_eq!(focus.current(), Some(1));
+    Ok(())
+}
+```
+
+In an app, use `focus.route(event)` for activation. Close on Esc or an outside press, consume that event, then redraw with `open = false`. Here the whole menu is a button, so `focus.hit(x, y).is_none()` means outside. For a panel with padding, check the panel rectangle too. A hit query ignores capture and leaves focus unchanged.
+
+By default a popup starts below the anchor and flips if more fits above. Use `PopupPolicy::Around` to consider all four sides or `FixedSide` to keep one. A missing anchor or no available space returns `Ok(None)`.
+
 ## Filter a growing list
 
 Use `Picker` for a fixed menu. For a changing collection, keep a `Field` for the query, a `FilterIndex` for the labels and a `VirtualList` for the visible results. Try the [job filter](examples/filter.rs) in the full SDK or a checkout.

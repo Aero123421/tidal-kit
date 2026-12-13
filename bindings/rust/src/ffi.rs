@@ -1,6 +1,6 @@
 //! Private declarations for the subset of include/tidal.h used by this crate.
 //! Use the matching library from this release (ABI 1 including snapshot).
-use super::{Bar, FocusRegion, GridSpan, Plot, Rect, Split, Theme};
+use super::{Bar, FocusRegion, GridSpan, Plot, PopupOptions, Rect, Split, Theme};
 use std::ffi::c_void;
 
 #[repr(C)]
@@ -37,6 +37,13 @@ pub struct BarOptions {
 pub struct BarRange {
     pub first: u32,
     pub end: u32,
+}
+
+#[repr(C)]
+#[derive(Default)]
+pub struct Popup {
+    pub area: Rect,
+    pub side: u32,
 }
 
 #[repr(C)]
@@ -151,6 +158,13 @@ extern "C" {
         out: *mut Rect,
     ) -> u32;
     pub fn tidal_split_event(split: *mut Split, event: *const u32, focused: u32) -> u32;
+    pub fn tidal_place_popup(
+        bounds: *const Rect,
+        anchor: *const Rect,
+        options: *const PopupOptions,
+        out: *mut Popup,
+    ) -> u32;
+    pub fn tidal_focus_hit(router: *const c_void, x: u32, y: u32) -> u32;
     pub fn tidal_focus_create(capacity: u32) -> Context;
     pub fn tidal_focus_destroy(router: Context);
     pub fn tidal_focus_sync(

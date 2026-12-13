@@ -25,6 +25,13 @@ function uint(n, name, max = 0x7fffffff) {
 const rgb = n => uint(n, "color", 0xffffff);
 const flags = n => uint(n, "attrs", 63);
 
+const popupSides = ["below", "above", "right", "left"];
+function popupEnum(value, choices) {
+  const i = choices.indexOf(value);
+  if (i < 0) throw new RangeError("Expected " + choices.join(", "));
+  return i;
+}
+
 function colorMode(mode) {
   const value = ["rgb", "indexed", "mono"].indexOf(mode);
   if (value < 0) throw new RangeError("Expected rgb, indexed or mono");
@@ -369,6 +376,28 @@ export class Tidal {
     if (!Number.isFinite(value)) throw new RangeError("Expected a finite fraction");
     this.#wasm.tidal_progress(this.#ptr, uint(x,"x"), uint(y,"y"), uint(width,"width"),
       Math.round(Math.max(0, Math.min(1, value)) * 1000), rgb(fg), rgb(bg));
+  }
+
+  placePopup(bounds, anchor, { width, height, side = "below", align = "start",
+    gap = 0, policy = "flip" }) {
+    this.#open();
+    const w = this.#wasm;
+    if (!w.tidal_place_popup) throw new Error("placePopup requires a matching tidal.wasm");
+    const { x, y, width: aw = 1, height: ah = 1 } = anchor;
+    const args = [
+      bounds.x, bounds.y, bounds.width, bounds.height, x, y, aw, ah,
+      width, height, popupEnum(side, popupSides), popupEnum(align, ["start", "center", "end"]),
+      gap, popupEnum(policy, ["flip", "around", "fixed"]),
+    ];
+    this.#open();
+    const ptr = this.#words(19);
+    const data = new DataView(w.memory.buffer, ptr, 76);
+    args.forEach((v, i) => data.setUint32(4 * i, uint(v, "popup dimension", 8192), true));
+    if (!w.tidal_place_popup(ptr, ptr + 16, ptr + 32, ptr + 56))
+      throw new RangeError("Popup bounds and anchor must end within 8192 cells");
+    const area = { x: data.getUint32(56, true), y: data.getUint32(60, true),
+      width: data.getUint32(64, true), height: data.getUint32(68, true) };
+    return area.width && area.height ? { area, side: popupSides[data.getUint32(72, true)] } : null;
   }
 
   measureImage(bounds) {
@@ -979,6 +1008,47 @@ function textSpan(ui, rec) {
   return { x: rec.x + pad, y: rec.y, w: width, h: 1 };
 }
 
+// Shared paint order for the final hit map and same-frame popup anchors.
+function hitRect(ui, rec) {
+  const { node } = rec;
+  if (rec.disabled || rec.fill || node.kind === "button" || node.options.focusable ||
+      node.kind === "box" || node.kind === "modal" || node.kind === "view") return rec;
+  if (node.kind === "text") return textSpan(ui, rec);
+  if (node.kind === "progress") return { ...rec, h: 1 };
+  return null;
+}
+
+function popupAnchor(ctx, id, bounds) {
+  const records = ctx.records ?? ctx.layers;
+  if (!records) return;
+  const index = records.findLastIndex(r => r.parentDialog === ctx.front &&
+    r.node.options.id === id && (r.node.kind === "button" || r.node.options.focusable));
+  const target = records[index];
+  if (!target || target.disabled) return;
+  const x = Math.max(target.x, bounds.x), y = Math.max(target.y, bounds.y);
+  const w = Math.min(target.x + target.w, bounds.x + bounds.width) - x;
+  const h = Math.min(target.y + target.h, bounds.y + bounds.height) - y;
+  if (w <= 0 || h <= 0) return;
+  // Only overlapping paint needs a mask, sized to this control. A passive
+  // child still belongs to its interactive ancestor. No replay of painters.
+  let covered;
+  for (let i = index + 1; i < records.length; i++) {
+    const rec = records[i];
+    if (!covered && rec.owner === index) continue;
+    const r = hitRect(ctx.ui, rec);
+    if (!r) continue;
+    const left = Math.max(x, r.x), right = Math.min(x + w, r.x + r.w);
+    const top = Math.max(y, r.y), bottom = Math.min(y + h, r.y + r.h);
+    if (left >= right || top >= bottom) continue;
+    covered ??= new Uint8Array(w * h);
+    for (let row = top; row < bottom; row++) {
+      const start = (row - y) * w - x;
+      covered.fill(rec.owner === index ? 0 : 1, start + left, start + right);
+    }
+  }
+  if (!covered || covered.includes(0)) return { x, y, width: w, height: h };
+}
+
 function noMods(e) { return !e.alt && !e.ctrl; }
 
 /** Keyboard and mouse dispatch for one tree. Active dialogs isolate input. */
@@ -1017,6 +1087,28 @@ export class Focus {
   bounds(id = this.id) {
     const rec = id === this.id ? this.#active : this.#nodes.find(it => it.node.options.id === id);
     if (rec) return { x: rec.x, y: rec.y, width: rec.w, height: rec.h };
+  }
+
+  #cell(x, y) {
+    x -= this.#left;
+    y -= this.#top;
+    return x >= 0 && x < this.#stride && y >= 0 ? this.#cells[y * this.#stride + x] : 0;
+  }
+
+  hit(x, y) {
+    if (this.#pending || !Number.isInteger(x) || !Number.isInteger(y)) return;
+    return this.#targets[this.#cell(x, y) - 1]?.node.options.id;
+  }
+
+  #dismiss(dialog) {
+    this.#cancelPointer();
+    if (this.#dialog === dialog && !dialog.disabled && dialog.node.options.onDismiss) {
+      // A dismissal can remove the whole layer. Do not route later input
+      // from this packet to its controls while the next draw is pending.
+      this.invalidate();
+      syncResult(dialog.node.options.onDismiss(), "onDismiss");
+    }
+    return true;
   }
 
   /** Hold events for existing controls until the next successful paint. */
@@ -1062,7 +1154,19 @@ export class Focus {
       if (released) this.#cancelled = false;
       return true;
     }
-    if (this.#pending) return event.type !== "focus";
+    if (this.#pending) {
+      if (clicked) this.#cancelled = true;
+      return event.type !== "focus";
+    }
+    const dialog = this.#dialog;
+    if (clicked && dialog?.node.options.dismissOnOutsidePress &&
+        (event.x < dialog.x || event.x >= dialog.x + dialog.w ||
+         event.y < dialog.y || event.y >= dialog.y + dialog.h)) {
+      // Even a synchronous dismissal must not send this drag or release to
+      // the newly exposed layer.
+      this.#cancelled = true;
+      return this.#dismiss(dialog);
+    }
     let dismiss;
     if (event.type === "key" && noMods(event)) {
       if (event.code === "tab") return this.next(event.shift) || !!this.#dialog;
@@ -1075,8 +1179,7 @@ export class Focus {
     if (dismiss && (this.#capture || !current?.node.painter?.handle)) current = undefined;
     if (released) this.#capture = undefined;
     if (mouse && !owner) {
-      const x = event.x - this.#left, y = event.y - this.#top;
-      const cell = x >= 0 && x < this.#stride && y >= 0 ? this.#cells[y * this.#stride + x] : 0;
+      const cell = this.#cell(event.x, event.y);
       if (cell === -1) return true;
       current = this.#targets[cell - 1];
     }
@@ -1109,16 +1212,7 @@ export class Focus {
       if (activate && o.onActivate) { syncResult(o.onActivate(), "onActivate"); return true; }
       if (clicked || owner) return true;
     }
-    if (dismiss) {
-      this.#cancelPointer();
-      if (this.#dialog === dismiss && !dismiss.disabled && dismiss.node.options.onDismiss) {
-        // A dismissal can remove the whole layer. Do not route later input
-        // from this packet to its controls while the next draw is pending.
-        this.invalidate();
-        syncResult(dismiss.node.options.onDismiss(), "onDismiss");
-      }
-      return true;
-    }
+    if (dismiss) return this.#dismiss(dismiss);
     return !!this.#dialog && event.type !== "focus";
   }
 
@@ -1166,7 +1260,7 @@ export class Focus {
           throw new TypeError("capturePointer must be a boolean");
         seen.add(o.id);
         rec.target = targets.push(rec);
-      } else rec.target = records[rec.parentIndex]?.target ?? 0;
+      } else rec.target = records[rec.owner]?.target ?? 0;
     }
     // Flatten the paint order once. A positive cell identifies its control,
     // -1 consumes input and zero leaves the event for the application.
@@ -1181,17 +1275,11 @@ export class Focus {
       else this.#cells.fill(0);
       const cells = this.#cells, stride = this.#stride = root.w;
       for (const rec of records) {
-        const { node, target } = rec;
-        const owns = rec.disabled || node.kind === "button" || node.options.focusable;
-        let rect = rec;
-        if (!owns && !rec.fill && node.kind !== "box" && node.kind !== "modal" && node.kind !== "view") {
-          if (node.kind === "text") rect = textSpan(ui, rec);
-          else if (node.kind === "progress") rect = { ...rec, h: 1 };
-          else continue; // Transparent layout grouping.
-        }
+        const rect = hitRect(ui, rec);
+        if (!rect) continue;
         for (let y = rect.y; y < rect.y + rect.h; y++) {
           const start = (y - root.y) * stride + rect.x - root.x;
-          cells.fill(target ?? 0, start, start + rect.w);
+          cells.fill(rec.target ?? 0, start, start + rect.w);
         }
       }
       for (let i = 0; i < n; i++) {
@@ -1270,14 +1358,14 @@ function paintTree(ui, node, { x = 0, y = 0, width = ui.width, height = ui.heigh
     return;
   }
   // Focus needs one deferred pass to select a visible control after layout.
-  // Plain paint and inspection never build the deferred command buffer.
+  // Plain paint and inspection can resolve anchors without a second traversal.
   const ctx = { ui, trace, records: focus && !trace ? [] : null };
   if (!trace) ui.fill(x, y, w, h, " ", { bg: node.options.bg ?? node.options.theme?.bg ?? base.bg });
   visit(ctx, node, x, y, w, h, { style: base, theme: base,
     edge: theme === defaultTheme ? undefined : theme?.edge }, 0);
   if (ctx.records) {
     const selected = focus._sync(ctx.records, ui);
-    for (const rec of ctx.records) paint(ui, rec, rec === selected);
+    for (const rec of ctx.records) if (rec.w && rec.h) paint(ui, rec, rec === selected);
   }
 }
 
@@ -1334,10 +1422,18 @@ function visit(ctx, node, x, y, w, h, parent, depth) {
     edge: o.theme === defaultTheme ? undefined : o.theme?.edge ?? parent.edge,
     fill: parent.style.bg !== style.bg || o.bg !== undefined || o.theme?.bg !== undefined,
     parentDialog: parent.node?.kind === "modal" ? parent : parent.parentDialog };
-  if (ctx.records) {
-    rec.parentIndex = parent.index;
-    rec.index = ctx.records.push(rec) - 1;
-  } else if (!ctx.trace) paint(ctx.ui, rec, false);
+  if (node.kind === "modal") {
+    if (o.dismissOnOutsidePress !== undefined && typeof o.dismissOnOutsidePress !== "boolean")
+      throw new TypeError("dismissOnOutsidePress must be a boolean");
+    ctx.front = rec;
+  }
+  const records = ctx.records ?? ctx.layers;
+  if (records) {
+    const control = node.kind === "button" || o.focusable;
+    rec.owner = control || rec.disabled || node.kind === "modal" ? records.length : parent.owner;
+    records.push(rec);
+  }
+  if (!ctx.records && !ctx.trace) paint(ctx.ui, rec, false);
   if (["text", "button", "progress", "view"].includes(node.kind)) return;
 
   if (node.kind === "box" || node.kind === "modal") {
@@ -1353,10 +1449,32 @@ function visit(ctx, node, x, y, w, h, parent, depth) {
   };
   const gap = uint(o.gap ?? 0, "gap");
   switch (node.kind) {
-    case "stack":
+    case "stack": {
+      // Only stacks can overlap. A plain paint or inspection can discard
+      // earlier layers as soon as it leaves the outermost stack.
+      const previous = ctx.layers;
+      if (!ctx.records && !previous) ctx.layers = [];
       for (const child of node.children) {
         const co = child.options;
         const isModal = child.kind === "modal";
+        if (isModal && co.anchor !== undefined) {
+          const bounds = { x, y, width: w, height: h };
+          const target = typeof co.anchor === "string"
+            ? popupAnchor(ctx, co.anchor, bounds) ?? { x, y, width: 0, height: 0 }
+            : co.anchor;
+          const popup = ctx.ui.placePopup(bounds, target,
+            { ...co.placement, width: co.width ?? 52, height: co.height ?? 9 });
+          if (popup) {
+            const area = popup.area;
+            place(child, area.x - x, area.y - y, area.width, area.height);
+          } else {
+            // A missing anchor has no cells but still isolates input.
+            ctx.front = { node: child, x, y, w: 0, h: 0, disabled: rec.disabled || co.disabled,
+              parentDialog: rec.parentDialog };
+            ctx.records?.push(ctx.front);
+          }
+          continue;
+        }
         const cw = Math.min(w, uint(co.width ?? (isModal ? 52 : w), "width"));
         const ch = Math.min(h, uint(co.height ?? (isModal ? 9 : h), "height"));
         const dx = uint(co.x ?? (isModal ? Math.floor((w - cw) / 2) : 0), "x");
@@ -1366,7 +1484,9 @@ function visit(ctx, node, x, y, w, h, parent, depth) {
         if (isModal) place(child, Math.min(dx, w - cw), Math.min(dy, h - ch), cw, ch);
         else place(child, dx, dy, cw, ch);
       }
+      ctx.layers = previous;
       break;
+    }
     case "virtual": {
       const count = uint(o.count, "count"), rows = Math.min(count, h);
       const view = o.viewport;

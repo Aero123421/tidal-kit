@@ -1,5 +1,6 @@
 use tidal_kit::{
-    Button, Error, Event, FocusRegion, FocusRouter, Key, Modifiers, MouseKind, Rect, Result, Tidal,
+    place_popup, Button, Error, Event, FocusRegion, FocusRouter, Key, Modifiers, MouseKind, Popup,
+    PopupAlign, PopupOptions, PopupPolicy, PopupSide, Rect, Result, Tidal,
 };
 
 fn key(key: Key) -> Event {
@@ -30,6 +31,7 @@ fn invalid_frames_clear_stale_targets() -> Result<()> {
     let b = FocusRegion::new(2, ui.area());
     let click = mouse(MouseKind::Press, 1, 1);
     assert!(focus.route(click).is_none());
+    assert_eq!(focus.hit(1, 1), None);
     let bad: &[&[_]] = &[
         &[FocusRegion::new(0, ui.area())],
         &[a, a],
@@ -44,6 +46,7 @@ fn invalid_frames_clear_stale_targets() -> Result<()> {
             Err(Error::InvalidFocus)
         ));
         assert_eq!(focus.current(), None);
+        assert_eq!(focus.hit(1, 1), None);
         assert!(!focus.set(1));
         assert!(focus.route(click).is_none());
     }
@@ -110,14 +113,21 @@ fn topmost_hit_can_capture_and_clamp_outside_motion() -> Result<()> {
     let b = FocusRegion::new(2, Rect::new(3, 2, 5, 3));
     let press = mouse(MouseKind::Press, 4, 3);
     focus.sync(&ui, &[a, b.disabled()], false)?;
+    assert_eq!(focus.hit(4, 3), None);
+    assert_eq!(focus.hit(3, 1), Some(1));
+    assert_eq!(focus.hit(u32::MAX, u32::MAX), None);
     assert_eq!(focus.route(press).unwrap().target, None);
     focus.sync(&ui, &[a, b.capture()], false)?;
+    assert_eq!(focus.hit(4, 3), Some(2));
+    assert_eq!(focus.current(), Some(1));
     let hit = focus.route(press).unwrap();
     assert!(hit.activates(2) && hit.inside);
     assert_eq!(
         (hit.focused, hit.captured, hit.x, hit.y),
         (Some(2), Some(2), 1, 1)
     );
+    assert_eq!(focus.hit(10, 0), Some(1));
+    assert_eq!(focus.current(), Some(2));
     let event = mouse(MouseKind::Move, 10, 0);
     let drag = focus.route(event).unwrap();
     assert_eq!(drag.event, event);
@@ -149,9 +159,18 @@ fn modal_restores_focus_without_leaking_paste() -> Result<()> {
     focus.sync(&ui, &root, true)?;
     assert!(!focus.set(1));
     assert_eq!(focus.bounds(2), None);
+    assert_eq!(focus.hit(0, 0), None);
     let enter = focus.route(key(Key::Enter)).unwrap();
     assert!(enter.consumed && enter.target.is_none());
-    focus.sync(&ui, &[FocusRegion::new(3, ui.area()).modal()], true)?;
+    let anchor = Rect::new(1, 1, 4, 1);
+    let menu = place_popup(ui.area(), anchor, PopupOptions::new(6, 2))?.unwrap();
+    focus.sync(
+        &ui,
+        &[root[0], root[1], FocusRegion::new(3, menu.area).modal()],
+        true,
+    )?;
+    assert_eq!(focus.hit(anchor.x, anchor.y), None);
+    assert_eq!(focus.hit(menu.area.x, menu.area.y), Some(3));
     let enter = focus.route(key(Key::Enter)).unwrap();
     assert!(enter.consumed && enter.activates(3));
     focus.sync(&ui, &root, false)?;
@@ -161,4 +180,114 @@ fn modal_restores_focus_without_leaking_paste() -> Result<()> {
         assert!(route.consumed && route.target.is_none());
     }
     Ok(())
+}
+
+#[test]
+fn popup_flips_shifts_and_tries_adjacent_edges_only_when_requested() -> Result<()> {
+    let bounds = Rect::new(2, 3, 22, 10);
+    let anchor = Rect::new(20, 11, 3, 1);
+    let mut options = PopupOptions::new(9, 4);
+    assert_eq!(
+        place_popup(bounds, anchor, options)?,
+        Some(Popup {
+            area: Rect::new(15, 7, 9, 4),
+            side: PopupSide::Above
+        })
+    );
+    options.policy = PopupPolicy::FixedSide;
+    options.gap = 1;
+    assert_eq!(place_popup(bounds, anchor, options)?, None);
+    options.height = 5;
+    options.align = PopupAlign::Center;
+    options.policy = PopupPolicy::Around;
+    assert_eq!(
+        place_popup(bounds, Rect::new(3, 6, 3, 3), options)?,
+        Some(Popup {
+            area: Rect::new(7, 5, 9, 5),
+            side: PopupSide::RightOf
+        })
+    );
+    let options = PopupOptions {
+        side: PopupSide::RightOf,
+        gap: 1,
+        align: PopupAlign::End,
+        ..PopupOptions::new(5, 3)
+    };
+    assert_eq!(
+        place_popup(bounds, Rect::new(20, 5, 2, 4), options)?,
+        Some(Popup {
+            area: Rect::new(14, 6, 5, 3),
+            side: PopupSide::LeftOf
+        })
+    );
+    Ok(())
+}
+
+#[test]
+fn popup_uses_the_visible_anchor_and_prefers_the_requested_side_on_ties() -> Result<()> {
+    let bounds = Rect::new(5, 4, 9, 5);
+    let anchor = Rect::new(2, 5, 6, 2);
+    let mut options = PopupOptions::new(7, 3);
+    assert_eq!(
+        place_popup(bounds, anchor, options)?.unwrap().area,
+        Rect::new(5, 7, 7, 2)
+    );
+    let middle = Rect::new(7, 6, 1, 1);
+    assert_eq!(
+        place_popup(bounds, middle, options)?.unwrap().side,
+        PopupSide::Below
+    );
+    options.side = PopupSide::Above;
+    assert_eq!(
+        place_popup(bounds, middle, options)?.unwrap().side,
+        PopupSide::Above
+    );
+    for hidden in [Rect::default(), Rect::new(2, 4, 3, 1), bounds] {
+        assert_eq!(place_popup(bounds, hidden, options)?, None);
+    }
+    for opts in [
+        PopupOptions::new(0, 1),
+        PopupOptions::new(1, 0),
+        PopupOptions {
+            gap: 8192,
+            ..options
+        },
+    ] {
+        assert_eq!(place_popup(bounds, middle, opts)?, None);
+    }
+    Ok(())
+}
+
+#[test]
+fn popup_geometry_rejects_out_of_range_endpoints_without_wrapping() {
+    let bounds = Rect::new(0, 0, 8192, 8192);
+    let anchor = Rect::new(8191, 8191, 1, 1);
+    let options = PopupOptions::new(8192, 8192);
+    for invalid in [
+        Rect::new(8192, 0, 1, 1),
+        Rect::new(0, 8191, 1, 2),
+        Rect::new(u32::MAX, 1, 2, 1),
+    ] {
+        assert_eq!(
+            place_popup(bounds, invalid, options),
+            Err(Error::InvalidPopup)
+        );
+        assert_eq!(
+            place_popup(invalid, anchor, options),
+            Err(Error::InvalidPopup)
+        );
+    }
+    for invalid in [
+        PopupOptions::new(8193, 1),
+        PopupOptions::new(1, u32::MAX),
+        PopupOptions {
+            gap: 8193,
+            ..options
+        },
+    ] {
+        assert_eq!(
+            place_popup(bounds, anchor, invalid),
+            Err(Error::InvalidPopup)
+        );
+    }
 }

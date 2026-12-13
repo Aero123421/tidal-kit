@@ -28,6 +28,20 @@ int main(void) {
     ui = tidal_create(40, 8);
     CHECK(ui);
     {
+        const tidal_rect bounds = {2, 3, 22, 10}, anchor = {3, 6, 3, 3};
+        tidal_popup_options opts = {9, 5, TIDAL_BELOW, TIDAL_ALIGN_CENTER, 1, TIDAL_AROUND};
+        tidal_popup popup;
+        CHECK(tidal_place_popup(&bounds, &anchor, &opts, &popup));
+        CHECK(popup.side == TIDAL_RIGHT_OF && popup.area.x == 7 && popup.area.y == 5);
+        CHECK(popup.area.w == 9 && popup.area.h == 5);
+        opts.policy = UINT32_MAX;
+        CHECK(!tidal_place_popup(&bounds, &anchor, &opts, &popup));
+        CHECK(popup.side == TIDAL_RIGHT_OF && popup.area.x == 7);
+        opts.policy = TIDAL_FLIP;
+        CHECK(tidal_place_popup(&bounds, &bounds, &opts, &popup));
+        CHECK(popup.side == TIDAL_BELOW && !popup.area.w && !popup.area.h);
+    }
+    {
         const uint32_t stops[2] = {0, 0xffffff};
         const char text[] = "abcd海e\r\nz";
         const tidal_rect clip = {37, 5, 10, 2};

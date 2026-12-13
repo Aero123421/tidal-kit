@@ -33,6 +33,12 @@ static void routing(tidal_ctx *ctx, tidal_focus *focus) {
     };
     assert(tidal_focus_sync(focus, ctx, controls, 4, 0));
     assert(tidal_focus_current(focus) == UINT32_MAX);
+    assert(!tidal_focus_hit(NULL, 9, 2));
+    assert(!tidal_focus_hit(focus, UINT32_MAX, UINT32_MAX));
+    assert(!tidal_focus_hit(focus, 8, 1)); /* covered by a disabled control */
+    assert(tidal_focus_hit(focus, 9, 2) == 42);
+    assert(tidal_focus_hit(focus, 3, 2) == UINT32_MAX);
+    assert(tidal_focus_current(focus) == UINT32_MAX);
     tidal_rect b;
     assert(tidal_focus_bounds(focus, 42, &b));
     assert(b.x == 9 && b.y == 2 && b.w == 11 && b.h == 4);
@@ -49,6 +55,7 @@ static void routing(tidal_ctx *ctx, tidal_focus *focus) {
     assert(r.target == 42 && r.focused == 42 && r.inside && r.consumed);
     r = mouse(focus, TIDAL_MOUSE_PRESS, 3, 2);
     assert(r.target == UINT32_MAX && r.captured == r.target && r.x == 1 && r.y == 1);
+    assert(tidal_focus_hit(focus, 11, 4) == 42);
     assert(tidal_focus_sync(focus, ctx, controls, 4, 0));
     r = mouse(focus, TIDAL_MOUSE_MOVE, UINT32_MAX, 0);
     assert(r.target == UINT32_MAX && !r.inside && r.x == 8 && r.y == 0);
@@ -72,6 +79,7 @@ static void routing(tidal_ctx *ctx, tidal_focus *focus) {
         case 5:
             assert(tidal_focus_sync(focus, ctx, controls, 5, 1));
             assert(tidal_focus_current(focus) == 1 && !tidal_focus_set(focus, 42));
+            assert(tidal_focus_hit(focus, 2, 1) == 1 && !tidal_focus_hit(focus, 11, 4));
             assert(!tidal_focus_bounds(focus, 42, &b));
             r = mouse(focus, TIDAL_MOUSE_PRESS, 11, 4);
             assert(!r.target && !r.captured && r.consumed);

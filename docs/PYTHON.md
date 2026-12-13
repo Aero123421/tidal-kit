@@ -410,6 +410,34 @@ with Focus(4) as focus, Tidal(40, 8) as ui:
 - 元のマウスイベントは絶対座標です。独自の部品には領域内に収めた相対座標 `route.x`、`route.y` と実際に領域内かどうかを表す `route.inside` が使えます。重なった領域では最後の登録が優先され、無効な部品の下にもクリックは届きません。`capture=True` で領域外までドラッグできます。エディタからフォーカスが移ったら `FocusEvent(False)` を渡してドラッグを終了します。
 - `modal=True` を解除するまで入力はダイアログ内に限定されます。[snippets.py](../bindings/python/snippets.py) の **Clear** を選び、Tab で **Keep editing** と **Discard** を切り替えられます。Esc で下書きを残して Clear に戻ります。
 
+### ツールチップを配置する
+
+`App(mouse=True, hover=True)` でマウスの最新の座標 `(x, y)` を保存し、再描画を要求します。フォーカスを失ったら座標を消します。端末のサイズ変更に追従するため、描画のたびに基準位置とポインターの重なりを判定します。
+
+```python
+from tidal import Attr, Focus, Region, Tidal, place_popup
+
+def draw(ui, focus, pointer):
+    ui.clear()
+    help_key = Region(1, max(0, ui.width - 3), ui.height - 1, 3, 1)
+    focus.sync(ui, [help_key])
+    ui.text(help_key.x, help_key.y, "[?]")
+    if pointer and focus.hit(*pointer) == help_key.id:
+        hint = "F5 で更新"
+        width = ui.measure(hint)
+        tip = place_popup((0, 0, ui.width, ui.height), help_key.area, width, 1)
+        if tip and tip.area.width == width:
+            ui.wrapped_text(*tip.area, hint, attrs=Attr.REVERSE)
+
+with Focus() as focus, Tidal(16, 2) as ui:
+    draw(ui, focus, (14, 1))
+    assert "F5 で更新" in ui.snapshot()
+```
+
+`focus.hit(x, y)` は最前面の操作可能な ID、または `None` を返します。キャプチャ中も実際の座標を使い、モーダルの範囲を守ります。フォーカスは移りません。無効な部品の下には反応しません。
+
+`place_popup(bounds, anchor, width, height)` はセルの絶対座標で指定した矩形から配置だけを計算します。戻り値は表示領域 `area` と実際の方向 `side` を持つ `Popup` で、表示できない場合は `None` です。方向は `side="below"`（既定）、`"above"`、`"right"`、`"left"`、位置合わせは `align="start"`、`"center"`、`"end"` です。間隔は `gap`（既定 0 セル）で指定します。既定の `policy="flip"` は反対側も、`"around"` は 4 方向、`"fixed"` は指定した方向だけを調べます。表示面積が最も広い向きを選び、同じなら指定方向を優先します。矩形の端点、寸法、間隔の範囲は 0～8192 です。
+
 ### 同じコールバックを端末なしで試す
 
 `TestScreen` は作成時に描画し、端末や時計を使わずに動作します。実際の端末の `app.run` にも同じ `draw`、`on_event`、任意の `on_tick`、`on_wake` を渡せます。ワーカーからの通知を試すには、結果をキューに入れてテストスレッドで `screen.wake()` を呼びます。フォーカスがない間でも `on_wake()` を 1 回呼び、アクションを即座に反映して返します。

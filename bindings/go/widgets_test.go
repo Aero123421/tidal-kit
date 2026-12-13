@@ -457,3 +457,45 @@ func TestWrappedText(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestPlacePopup(t *testing.T) {
+	bounds := Rect{2, 3, 22, 10}
+	corner := Rect{20, 11, 3, 1}
+	for _, tc := range []struct {
+		anchor Rect
+		opts   PopupOptions
+		area   Rect
+		side   PopupSide
+	}{
+		{corner, PopupOptions{Width: 9, Height: 4}, Rect{15, 7, 9, 4}, PopupAbove},
+		{corner, PopupOptions{Width: 9, Height: 4, Gap: 1, Policy: PopupFixedSide}, Rect{}, PopupBelow},
+		{corner, PopupOptions{Width: 6, Height: 4, Gap: 1, Side: PopupRightOf, Align: PopupEnd}, Rect{13, 8, 6, 4}, PopupLeftOf},
+		{Rect{3, 6, 3, 3}, PopupOptions{Width: 9, Height: 5, Gap: 1, Align: PopupCenter, Policy: PopupAround}, Rect{7, 5, 9, 5}, PopupRightOf},
+		// Center on the clipped eight-cell anchor, biasing odd slack to the left.
+		{Rect{0, 4, 10, 1}, PopupOptions{Width: 3, Height: 2, Align: PopupCenter}, Rect{4, 5, 3, 2}, PopupBelow},
+		// A tie keeps the preferred side. Oversized requests shrink to fit.
+		{Rect{10, 7, 3, 2}, PopupOptions{Width: MaxAxis, Height: 8, Side: PopupAbove}, Rect{2, 3, 22, 4}, PopupAbove},
+		{Rect{0, 0, 2, 3}, PopupOptions{Width: 4, Height: 1, Side: PopupLeftOf}, Rect{}, PopupLeftOf},
+		{corner, PopupOptions{Width: 0, Height: 4}, Rect{}, PopupBelow},
+	} {
+		got, visible, err := PlacePopup(bounds, tc.anchor, tc.opts)
+		if err != nil || visible != (tc.area != Rect{}) || got.Area != tc.area || got.Side != tc.side {
+			t.Fatal(tc, got, visible, err)
+		}
+	}
+	for _, bad := range []PopupOptions{
+		{Width: -1}, {Height: MaxAxis + 1}, {Gap: MaxAxis + 1}, {Side: 4}, {Align: 3}, {Policy: 3},
+	} {
+		if _, _, err := PlacePopup(bounds, corner, bad); err != ErrRange {
+			t.Fatal(bad, err)
+		}
+	}
+	for _, bad := range []Rect{{X: -1}, {X: MaxAxis, Width: 1}, {Y: MaxAxis, Height: 1}} {
+		if _, _, err := PlacePopup(bounds, bad, PopupOptions{}); err != ErrRange {
+			t.Fatal(bad, err)
+		}
+		if _, _, err := PlacePopup(bad, corner, PopupOptions{}); err != ErrRange {
+			t.Fatal(bad, err)
+		}
+	}
+}

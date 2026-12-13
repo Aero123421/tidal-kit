@@ -399,6 +399,34 @@ with Focus(4) as focus, Tidal(40, 8) as ui:
 - Mouse coordinates in the event are absolute. For custom controls, `route.x` and `route.y` are clamped local coordinates and `route.inside` reports a hit. The last overlapping region wins. A disabled region blocks clicks through it. Set `capture=True` for a drag that can leave its original region. Forward `FocusEvent(False)` to an editor losing focus to end a drag.
 - `modal=True` restricts input to modal regions until the next non-modal sync. In [snippets.py](snippets.py), choose **Clear** and press Tab to switch between **Keep editing** and **Discard**. Esc returns to Clear without changing the draft.
 
+### Place a tooltip
+
+With `App(mouse=True, hover=True)`, save the latest mouse `(x, y)`, request a redraw and clear the pointer on focus loss. Recompute the anchor and hit each frame so resizing can hide or move the hint.
+
+```python
+from tidal import Attr, Focus, Region, Tidal, place_popup
+
+def draw(ui, focus, pointer):
+    ui.clear()
+    help_key = Region(1, max(0, ui.width - 3), ui.height - 1, 3, 1)
+    focus.sync(ui, [help_key])
+    ui.text(help_key.x, help_key.y, "[?]")
+    if pointer and focus.hit(*pointer) == help_key.id:
+        hint = "F5 to refresh"
+        width = ui.measure(hint)
+        tip = place_popup((0, 0, ui.width, ui.height), help_key.area, width, 1)
+        if tip and tip.area.width == width:
+            ui.wrapped_text(*tip.area, hint, attrs=Attr.REVERSE)
+
+with Focus() as focus, Tidal(16, 2) as ui:
+    draw(ui, focus, (14, 1))
+    assert "F5 to refresh" in ui.snapshot()
+```
+
+`focus.hit(x, y)` returns the topmost eligible ID or `None`. It ignores capture, respects the modal scope and leaves focus unchanged. Disabled controls block hits beneath them.
+
+`place_popup(bounds, anchor, width, height)` takes absolute cell rectangles and returns a `Popup` with the visible `area` and actual `side`, or `None` if hidden. It only computes geometry. Use `side="below"` (default), `"above"`, `"right"` or `"left"`, `align="start"`, `"center"` or `"end"`, and a cell `gap` (default 0). The default `policy="flip"` tries the opposite side too. `"around"` considers all four and `"fixed"` only the requested side. The largest visible area wins, preferring the requested side on ties. Rectangle endpoints, sizes and gap must fit 0–8192.
+
 ### Test the same callbacks without a terminal
 
 `TestScreen` draws on creation and needs no terminal or clock. Pass the same `draw`, `on_event` and optional `on_tick` and `on_wake` callbacks to `app.run` in a live terminal. To test a worker result, enqueue it and call `screen.wake()` on the test thread. It runs `on_wake()` once, applies the action immediately and returns it, even while unfocused.

@@ -5,6 +5,8 @@ const Canvas = @import("core.zig").Canvas;
 
 pub const Axis = enum { horizontal, vertical };
 pub const Point = struct { x: usize, y: usize };
+pub const Popup = @import("popup.zig");
+pub const placePopup = Popup.place;
 
 pub const Track = union(enum) {
     /// Columns or rows. Earlier fixed tracks take precedence if over budget.

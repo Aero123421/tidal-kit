@@ -468,3 +468,142 @@ test("a controller ignoring Escape never traps the dialog, even on immediate red
   focus.dispatch(key("enter"));
   assert.deepEqual(events, ["escape", "back"]);
 });
+
+test("placePopup uses absolute cell geometry without touching the screen", async t => {
+  const { ui } = await setup(t, 30, 15);
+  const bounds = ui.region({ x: 2, y: 3, width: 22, height: 10 });
+  const anchor = { x: 20, y: 11, width: 3, height: 1 }, size = { width: 9, height: 4 };
+  ui.render();
+  assert.deepEqual(ui.placePopup(bounds, anchor, size),
+    { area: { x: 15, y: 7, width: 9, height: 4 }, side: "above" });
+  assert.equal(ui.placePopup(bounds, anchor, { ...size, policy: "fixed", gap: 1 }), null);
+  assert.deepEqual(ui.placePopup(bounds, { x: 3, y: 6, width: 3, height: 3 },
+    { width: 9, height: 5, gap: 1, align: "center", policy: "around" }),
+    { area: { x: 7, y: 5, width: 9, height: 5 }, side: "right" });
+  assert.deepEqual(ui.placePopup(bounds, { x: 1, y: 3, width: 3 }, { ...size, align: "end" }),
+    { area: { x: 2, y: 4, ...size }, side: "below" });
+  assert.equal(ui.placePopup(bounds, { x: 0, y: 0 }, size), null);
+  assert.equal(ui.placePopup(bounds, anchor, { ...size, height: 0 }), null);
+  assert.equal(ui.render().length, 0);
+  for (const invalid of [{ x: -1 }, { y: 0.5 }, { x: 8192 }, { width: 8192 }, { height: null }])
+    assert.throws(() => ui.placePopup(bounds, { ...anchor, ...invalid }, size), RangeError);
+  for (const invalid of [{ width: -1 }, { height: 8193 }, { gap: 1.5 }, { side: "north" },
+    { align: "left" }, { policy: "priority" }])
+    assert.throws(() => ui.placePopup(bounds, anchor, { ...size, ...invalid }), RangeError);
+});
+
+test("hit follows visible cells, ignoring capture and refusing stale or blocked controls", async t => {
+  const { ui, focus } = await setup(t);
+  let callbacks = 0;
+  const tree = stack({},
+    button("Back", { id: "back", capturePointer: true, onActivate() { callbacks++; } }),
+    text("XX", { x: 3, y: 1 }),
+    button("Off", { id: "off", x: 6, width: 3, disabled: true }),
+    button("Top", { id: "top", x: 9, width: 3 }));
+  ui.region({ x: 2, y: 2, width: 12, height: 2 }).draw(tree, { focus });
+  focus.dispatch(press(3, 2));
+  assert.equal(focus.hit(3, 2), "back");
+  assert.equal(focus.hit(11, 3), "top");
+  for (const [x, y] of [[0, 0], [5, 3], [8, 2], [14, 2], [3.5, 3], [3, -1]])
+    assert.equal(focus.hit(x, y), undefined);
+  assert.equal(focus.capturedId, "back");
+  assert.equal(focus.id, "back");
+  assert.equal(callbacks, 1);
+  focus.invalidate();
+  assert.equal(focus.hit(3, 2), undefined);
+});
+
+test("nested stack resolves the current trigger once in absolute coordinates, also during inspect", async t => {
+  const { ui, focus } = await setup(t, 40, 16);
+  const pane = ui.region({ x: 3, y: 2, width: 27, height: 13 }).region({ x: 2, y: 1 });
+  let paints = 0;
+  const menu = modal({ id: "menu", anchor: "tools", width: 10, height: 4, placement: { gap: 1 } },
+    button("Edit", { id: "edit" }));
+  const tree = y => stack({ padding: 1 }, stack({ x: 2, y: 1, width: 18, height: 9 },
+    view(() => { paints++; }, { id: "tools", focusable: true, x: 13, y, width: 5, height: 1 }),
+    menu));
+  const top = tree(0);
+  const rect = pane.inspect(top).find(r => r.id === "menu");
+  assert.deepEqual([rect.x, rect.y, rect.width, rect.height], [16, 7, 10, 4]);
+  assert.equal(paints, 0);
+  pane.draw(top);
+  const plain = ui.snapshot();
+  pane.draw(top, { focus });
+  assert.equal(ui.snapshot(), plain);
+  assert.equal(focus.hit(17, 8), "edit");
+  assert.equal(focus.hit(21, 5), undefined);
+  pane.draw(tree(8), { focus });
+  assert.deepEqual(focus.bounds(), { x: 17, y: 9, width: 8, height: 1 });
+  assert.equal(paints, 3);
+});
+
+test("unavailable anchors hide the menu, cancel capture and keep input off the base layer", async t => {
+  const { focus, draw, ui } = await setup(t, 30, 10);
+  let cancels = 0, closes = 0;
+  const trigger = button("Tools", { id: "tools", width: 6, height: 1 });
+  const menu = modal({ id: "menu", anchor: "tools", width: 12, height: 5,
+    onDismiss() { closes++; } },
+    button("Edit", { id: "edit", capturePointer: true, onPointerCancel() { cancels++; } }));
+  const show = (...layers) => draw(stack({}, button("Delete", { id: "base", onActivate: assert.fail }),
+    ...layers, menu));
+  show(trigger, text("part"));
+  focus.dispatch(press(2, 2));
+  assert.equal(focus.capturedId, "edit");
+  for (const layers of [[], [button("Tools", { id: "tools", disabled: true })],
+    [trigger, text("123"), text("456", { x: 3 })], [button("Tools", { id: "tools" })]]) {
+    show(...layers);
+    assert.equal(focus.modalId, "menu");
+    assert.equal(focus.id, undefined);
+    assert.equal(focus.hit(0, 0), undefined);
+    assert.doesNotMatch(ui.snapshot(), /Edit/);
+    assert.equal(focus.dispatch(press(0, 0)), true);
+    assert.equal(focus.dispatch(key("enter")), true);
+  }
+  assert.equal(cancels, 1);
+  focus.dispatch(key("escape"));
+  assert.equal(closes, 1);
+  show(trigger);
+  assert.equal(focus.id, "edit");
+});
+
+test("outside dismissal consumes the press through release even when the parent redraws immediately", async t => {
+  const { focus, draw } = await setup(t, 40, 12);
+  const events = [];
+  const base = button("Base", { id: "base", onEvent(e) { events.push(e.kind); } });
+  const parent = modal({ id: "parent", x: 1, y: 1, width: 18, height: 6 },
+    button("More", { id: "more", onEvent(e) { events.push(e.kind); } }));
+  const show = () => draw(stack({}, base, parent));
+  show();
+  const child = modal({ id: "child", anchor: "more", width: 10, height: 5,
+    placement: { side: "right" }, dismissOnOutsidePress: true,
+    onDismiss() { events.push("close"); show(); } }, button("Edit", { id: "edit" }));
+  draw(stack({}, base, parent, child));
+  assert.equal(focus.id, "edit");
+  focus.dispatch(press(18, 2)); // border
+  focus.dispatch(press(2, 2, "wheel_down"));
+  focus.dispatch(press(2, 2, "right"));
+  assert.deepEqual(events, []);
+  assert.ok(focus.dispatch(press(2, 2)));
+  assert.equal(focus.id, "more");
+  assert.ok(focus.dispatch(move(2, 2)));
+  assert.ok(focus.dispatch(release(2, 2)));
+  assert.deepEqual(events, ["close"]);
+  focus.dispatch(press(2, 2));
+  assert.deepEqual(events, ["close", "press"]);
+});
+
+test("an ID anchor needs a visible cell inside its own stack, absolute points work in nested stacks", async t => {
+  const { ui, focus, draw } = await setup(t, 30, 12);
+  const controls = anchor => stack({},
+    button("Toolbar", { id: "tools", height: 1 }),
+    text("covered", { x: 5 }),
+    stack({ x: 5, width: 7, height: 6 },
+      modal({ id: "m", width: 7, height: 4, anchor }, button("Go", { id: "go" }))));
+  draw(controls("tools"));
+  assert.equal(focus.modalId, "m");
+  assert.equal(focus.id, undefined);
+  assert.ok(!ui.inspect(controls("tools")).some(r => r.id === "go"));
+  draw(controls({ x: 10, y: 1 }));
+  assert.deepEqual(focus.bounds(), { x: 6, y: 3, width: 5, height: 1 });
+  assert.equal(focus.hit(6, 3), "go");
+});

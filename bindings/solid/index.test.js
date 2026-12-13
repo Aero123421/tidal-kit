@@ -305,3 +305,29 @@ test("a positioned menu survives resize and restores focus after a sibling dialo
   root.dispatch(key("enter"));
   assert.deepEqual(actions, ["exit", "exit"]);
 });
+
+test("Solid menus use the current trigger position and block the base when the trigger disappears", async t => {
+  const { attach } = await surface(t);
+  const [x, move] = createSignal(1);
+  let focus, dismissals = 0;
+  const root = attach(session => {
+    focus = session.focus;
+    return () => stack({},
+      button("Delete", { id: "base", onActivate: assert.fail }),
+      button("File", { id: "file", x: x(), width: 8, height: 1 }),
+      modal({ id: "menu", anchor: "file", width: 12, height: 4,
+        dismissOnOutsidePress: true, onDismiss() { dismissals++; } },
+        button("Save", { id: "save" })));
+  });
+  assert.equal(focus.hit(2, 2), "save");
+  move(9);
+  root.draw();
+  assert.equal(focus.hit(2, 2), undefined);
+  assert.equal(focus.hit(10, 2), "save");
+  move(60);
+  root.draw();
+  assert.equal(focus.id, undefined);
+  root.dispatch(key("enter"));
+  root.dispatch({ type: "mouse", kind: "press", button: "left", x: 0, y: 0 });
+  assert.equal(dismissals, 1);
+});

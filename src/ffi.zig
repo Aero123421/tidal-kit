@@ -614,6 +614,7 @@ comptime {
     _ = @import("split_ffi.zig");
     _ = @import("grid_ffi.zig");
     _ = @import("style_ffi.zig");
+    _ = @import("popup_ffi.zig");
     _ = @import("search_ffi.zig");
     if (!builtin.target.cpu.arch.isWasm()) {
         _ = @import("native_widgets.zig");

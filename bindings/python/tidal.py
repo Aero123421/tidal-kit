@@ -31,7 +31,7 @@ __all__ = ["Tidal", "Cell", "Attr", "Mode", "Batch", "Decoder",
            "TextArea", "TextAreaState", "Edit", "Picker", "Choice", "Command",
            "CommandPalette", "VirtualList", "Theme", "TestScreen", "Focus", "Region", "Route",
            "DataGrid", "GridState", "GridEffect", "GridRect", "GridSpan", "GridFrame",
-           "Split", "SplitLayout", "ImageMetrics"]
+           "Split", "SplitLayout", "Popup", "place_popup", "ImageMetrics"]
 
 _BG, _FG, _ACCENT = 0x0B0E18, 0xF2F1FC, 0x69E1E5
 _MAX = 1 << 20
@@ -1578,12 +1578,18 @@ class SplitLayout(NamedTuple):
     second: tuple[int, int, int, int]
 
 
-def _split_int(name, value, low, high):
+def _layout_int(name, value, low, high):
     if type(value) is not int:
         raise TypeError(f"{name} must be an integer")
     if not low <= value <= high:
         raise ValueError(f"{name} must be in {low}..{high}")
     return value
+
+
+def _layout_rect(name, area):
+    if not isinstance(area, (tuple, list)) or len(area) != 4:
+        raise TypeError(f"Expected {name} (x, y, width, height)")
+    return (C.c_uint32 * 4)(*(_layout_int(name, n, 0, 8192) for n in area))
 
 
 class Split:
@@ -1619,7 +1625,7 @@ class Split:
 
     @position.setter
     def position(self, value):
-        self._state[:] = (_split_int("position", value, 0, 9999),) + (0,) * 11
+        self._state[:] = (_layout_int("position", value, 0, 9999),) + (0,) * 11
 
     @property
     def dragging(self) -> bool:
@@ -1632,19 +1638,16 @@ class Split:
         Choose columns or rows. If the minima plus one divider cell do not
         fit, narrow selects which pane gets the full area.
         """
-        if not isinstance(area, (tuple, list)) or len(area) != 4:
-            raise TypeError("Expected area (x, y, width, height)")
+        bounds = _layout_rect("area", area)
         if type(axis) is not str or axis not in ("columns", "rows"):
             raise ValueError("axis must be 'columns' or 'rows'")
         if type(narrow) is not str or narrow not in ("first", "second"):
             raise ValueError("narrow must be 'first' or 'second'")
-        rect = C.c_uint32 * 4
-        bounds = rect(*(_split_int("area coordinate or size", n, 0, 8192) for n in area))
-        out = (rect * 3)()
+        out = (C.c_uint32 * 4 * 3)()
         if not self._api.layout(self._state, bounds, int(axis == "rows"),
-                                _split_int("min_first", min_first, 1, 8192),
-                                _split_int("min_second", min_second, 1, 8192),
-                                _split_int("initial_percent", initial_percent, 1, 99),
+                                _layout_int("min_first", min_first, 1, 8192),
+                                _layout_int("min_second", min_second, 1, 8192),
+                                _layout_int("initial_percent", initial_percent, 1, 99),
                                 int(narrow == "second"), out):
             raise ValueError("Split area must fit within 8192 columns and 8192 rows")
         return SplitLayout(*(tuple(part) for part in out))
@@ -1661,6 +1664,53 @@ class Split:
         if result not in (0, 1):
             raise ValueError("Invalid split event or state")
         return bool(result)
+
+
+class GridRect(NamedTuple):
+    x: int
+    y: int
+    width: int
+    height: int
+
+
+class Popup(NamedTuple):
+    """Visible rectangle and actual side after placement."""
+    area: GridRect
+    side: Literal["below", "above", "right", "left"]
+
+
+@lru_cache(maxsize=4)
+def _popup_api(lib):
+    u, p = C.c_uint32, C.c_void_p
+    try:
+        lib.tidal_place_popup.argtypes, lib.tidal_place_popup.restype = (p, p, p, p), u
+        lib.tidal_focus_hit.argtypes, lib.tidal_focus_hit.restype = (p, u, u), u
+    except AttributeError as err:
+        raise NotImplementedError("Rebuild Tidal for popup placement and focus hits") from err
+    return lib
+
+
+def place_popup(bounds, anchor, width: int, height: int, *,
+                side: Literal["below", "above", "right", "left"] = "below",
+                align: Literal["start", "center", "end"] = "start", gap: int = 0,
+                policy: Literal["flip", "around", "fixed"] = "flip", library=None) -> Optional[Popup]:
+    """Fit a popup beside an absolute cell rectangle. Return None if hidden."""
+    def choice(name, value, choices):
+        if type(value) is not str or value not in choices:
+            raise ValueError(f"Expected {name} in {choices}")
+        return choices.index(value)
+
+    sides = ("below", "above", "right", "left")
+    outer = _layout_rect("bounds", bounds)
+    target = _layout_rect("anchor", anchor)
+    options = (C.c_uint32 * 6)(
+        _layout_int("width", width, 0, 8192), _layout_int("height", height, 0, 8192),
+        choice("side", side, sides), choice("align", align, ("start", "center", "end")),
+        _layout_int("gap", gap, 0, 8192), choice("policy", policy, ("flip", "around", "fixed")))
+    out = (C.c_uint32 * 5)()
+    if not _popup_api(_library(library)).tidal_place_popup(outer, target, options, out):
+        raise ValueError("Popup bounds and anchor must fit within 8192 columns and 8192 rows")
+    return Popup(GridRect(*out[:4]), sides[out[4]]) if out[2] and out[3] else None
 
 
 @dataclass(frozen=True)
@@ -1761,6 +1811,11 @@ class Focus(_Owned):
         """Return clipped (x, y, width, height), or None if inactive."""
         out = (C.c_uint32 * 4)()
         return tuple(out) if self._api.bounds(self._ctx, _focus_id(control_id), out) else None
+
+    def hit(self, x: int, y: int) -> Optional[int]:
+        """Topmost eligible ID at this absolute cell, ignoring capture and preserving focus."""
+        return _popup_api(self._lib).tidal_focus_hit(
+            self._ctx, _uint(x, 0xFFFFFFFF), _uint(y, 0xFFFFFFFF)) or None
 
     def route(self, event) -> Route:
         out = (C.c_uint32 * 7)()
@@ -2206,13 +2261,6 @@ class GridEffect:
     column: Optional[int] = None
     order: Optional[_GridOrder] = None
     width: Optional[int] = None
-
-
-class GridRect(NamedTuple):
-    x: int
-    y: int
-    width: int
-    height: int
 
 
 class GridSpan(NamedTuple):

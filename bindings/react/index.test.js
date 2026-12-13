@@ -330,3 +330,27 @@ test("a positioned menu survives resize and restores focus after a sibling dialo
   root.dispatch(key("enter"));
   assert.deepEqual(actions, ["exit", "exit"]);
 });
+
+test("a menu anchored to a live React button flips and cannot release through a dismissal", async t => {
+  const { root, ui } = await harness(t);
+  const events = [];
+  function App() {
+    const [open, set] = useState(true);
+    return h(Stack, {},
+      h(Button, { id: "file", x: 32, y: 9, width: 8, height: 1,
+        onEvent: e => { events.push(e.kind); } }, "File"),
+      open && h(Modal, { id: "menu", anchor: "file", width: 12, height: 4,
+        placement: { align: "end" }, dismissOnOutsidePress: true, onDismiss: () => set(false) },
+        h(Button, { id: "save" }, "Save")));
+  }
+  root.render(h(App));
+  assert.match(ui.snapshot().split("\n")[6], /Save/);
+  const press = { type: "mouse", kind: "press", button: "left", x: 34, y: 9 };
+  root.dispatch(press);
+  root.draw();
+  assert.doesNotMatch(ui.snapshot(), /Save/);
+  root.dispatch({ ...press, kind: "release" });
+  assert.deepEqual(events, []);
+  root.dispatch(press);
+  assert.deepEqual(events, ["press"]);
+});

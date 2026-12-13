@@ -356,6 +356,37 @@ For a custom overlay, keep `begin`, `prepare` and `invalidate` synchronous. On e
 
 Use `focus.bounds()` to position a popup beside the focused control or `focus.bounds("save")` to locate a button in a test. Both read the last draw without running layout again. The result is a copy of the clipped layout rectangle in absolute cells. Hidden, disabled and out-of-scope controls return `undefined`. For partially covered controls, only the uncovered cells accept presses.
 
+### Attach a menu to a control
+
+Use an earlier visible control’s ID inside a `stack`. The layout resolves it again on every draw. Press Enter to open the menu. Esc or a left press outside the border closes it. The matching release is consumed, even over the newly exposed button.
+
+```js
+import { runApp, stack, modal, button, Focus } from "tidal-kit";
+
+const focus = new Focus();
+let open = false;
+function show(value) { open = value; focus.invalidate(); }
+
+await runApp({
+  mouse: true,
+  draw(ui, { stop }) {
+    const file = button("File", { id: "file", width: 8, height: 1, onActivate: () => show(true) });
+    const menu = modal({
+      id: "menu", anchor: "file", width: 18, height: 4,
+      placement: { side: "below", policy: "around" },
+      dismissOnOutsidePress: true, onDismiss: () => show(false),
+    }, button("Back", { id: "back", onActivate: () => show(false) }),
+       button("Quit", { id: "quit", onActivate: stop }));
+    ui.draw(stack({}, file, ...(open ? [menu] : [])), { focus });
+  },
+  onEvent(event) { focus.dispatch(event); },
+});
+```
+
+- An `anchor` replaces the modal’s `x` and `y`. It can also be an absolute point `{ x, y }` or rectangle `{ x, y, width, height }`. If the trigger disappears, becomes disabled or fully covered, or the menu cannot fit even one cell, the modal stays active without painting. Keep an `onDismiss` handler or remove the modal when the trigger goes away. Outside presses dismiss only when enabled.
+- For custom layers use `ui.placePopup(bounds, anchor, { width, height, side, align, gap, policy })`. Pass a region or a full rectangle as bounds and an absolute point or rectangle as anchor. This pure calculation returns `{ area, side }` in absolute cells, or `null`. Paint with `ui.region(area)`. The preferred side defaults to `"below"`, with `"above"`, `"right"` and `"left"` also available. The default `"flip"` policy tries the opposite side too. `"around"` tries all four and `"fixed"` tries just the preferred side. The largest visible area wins, preserving `gap` (default 0). Align with `"start"` (default), `"center"` or `"end"`.
+- `focus.hit(x, y)` returns the control ID at an absolute cell without changing focus, even during pointer capture. It returns `undefined` for covered, disabled or out-of-scope controls and while the hit map is invalidated.
+
 ### Display an ANSI log line
 
 `ui.ansiLine` accepts a string or UTF-8 `Uint8Array` up to 1 MiB. It stops at the first LF and returns the number of cells painted. `ansiWidth` measures the full line. Both expand tabs at multiples of `tabStop` (default 4, range 0–255, zero means one).

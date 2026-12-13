@@ -184,6 +184,24 @@ uint32_t tidal_parser_reset(void *storage);
 uint32_t tidal_parser_step(void *storage, uint32_t byte_or_action, uint32_t *out);
 
 typedef struct tidal_rect { uint32_t x, y, w, h; } tidal_rect;
+/* Place a menu or tooltip beside the visible part of an anchor. All
+ * rectangles use the same coordinate system. Keep the requested gap.
+ * The candidate with the most visible cells wins, first wins ties.
+ * FLIP tries side then its opposite. AROUND adds right then left after
+ * vertical sides, below then above after horizontal sides. FIXED_SIDE
+ * uses only side. Align across the anchor, shifting to stay in bounds.
+ * Returns 1 on success. An empty area and the requested side mean there
+ * is no room or the anchor is outside bounds. Both rectangles must end
+ * at or before cell boundary 8192, and width, height, gap must be <=8192.
+ * NULL or invalid arguments return 0 without writing. No drawing or I/O. */
+enum tidal_popup_side { TIDAL_BELOW, TIDAL_ABOVE, TIDAL_RIGHT_OF, TIDAL_LEFT_OF };
+enum tidal_popup_align { TIDAL_ALIGN_START, TIDAL_ALIGN_CENTER, TIDAL_ALIGN_END };
+enum tidal_popup_policy { TIDAL_FLIP, TIDAL_AROUND, TIDAL_FIXED_SIDE };
+typedef struct tidal_popup_options { uint32_t width, height, side, align, gap, policy; } tidal_popup_options;
+typedef struct tidal_popup { tidal_rect area; uint32_t side; } tidal_popup;
+uint32_t tidal_place_popup(const tidal_rect *bounds, const tidal_rect *anchor,
+                           const tidal_popup_options *options, tidal_popup *out);
+
 /* Portable colors. Mode 0 RGB, 1 standard xterm indexed, 2 monochrome.
  * Contrast is a ratio from 1 to 21, or 0 for an unknown or monochrome mode.
  * Ink returns the more legible input foreground. Ties and monochrome use
@@ -336,6 +354,9 @@ uint32_t tidal_focus_sync(tidal_focus *focus, tidal_ctx *ctx, const tidal_focus_
 /* Current ID or 0 for none. Set and bounds return 1 on success, otherwise
  * 0 without changes. Bounds are clipped absolute cells, ignoring overlap. */
 uint32_t tidal_focus_current(const tidal_focus *focus);
+/* Topmost eligible ID at an absolute cell, or 0. Ignores pointer capture
+ * and does not change focus. Disabled controls block hits below them. */
+uint32_t tidal_focus_hit(const tidal_focus *focus, uint32_t x, uint32_t y);
 uint32_t tidal_focus_set(tidal_focus *focus, uint32_t id);
 uint32_t tidal_focus_bounds(const tidal_focus *focus, uint32_t id, tidal_rect *out);
 /* Route a parser event. Returns 1 even on a miss. Returns 0 without changes

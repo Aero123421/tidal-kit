@@ -4,6 +4,11 @@ package tidal
 
 /*
 #include <tidal.h>
+
+// Avoid boxing the opaque handle on each pointer move on Go 1.20.
+static uint32_t go_focus_hit(const void *focus, uint32_t x, uint32_t y) {
+    return tidal_focus_hit(focus, x, y);
+}
 */
 import "C"
 
@@ -153,6 +158,21 @@ func (r *FocusRouter) Current() (FocusID, error) {
 	}
 	defer st.mu.Unlock()
 	return FocusID(C.tidal_focus_current(st.ptr)), nil
+}
+
+// Hit returns the topmost enabled control at an absolute cell in the
+// active layer, or zero on a miss. Disabled regions block hits below.
+// Hit ignores capture and leaves focus and capture unchanged.
+func (r *FocusRouter) Hit(x, y int) (FocusID, error) {
+	if !valid(x, y) {
+		return 0, ErrRange
+	}
+	st, err := r.acquire()
+	if err != nil {
+		return 0, err
+	}
+	defer st.mu.Unlock()
+	return FocusID(C.go_focus_hit(unsafe.Pointer(st.ptr), C.uint32_t(x), C.uint32_t(y))), nil
 }
 
 // Set focuses a visible, enabled control in the active layer.

@@ -539,7 +539,9 @@ await runApp({
   draw(ui) {
     const base = button("Help", { id: "show", width: 12, height: 1,
       onActivate: () => { open = true; focus.invalidate(); } });
-    const popup = modal({ id: "help", width: 40, height: 5, onDismiss: close },
+    const popup = modal({ id: "help", anchor: "show", width: 40, height: 5,
+      placement: { side: "below", policy: "around" },
+      dismissOnOutsidePress: true, onDismiss: close },
       text("Tab / Shift+Tab    Move"),
       text("Enter              Activate"),
       button("Close", { id: "close", onActivate: close }));
@@ -564,6 +566,10 @@ await runApp({
 - 手前のダイアログ内で Tab / Shift+Tab が循環し、外側のクリックは背面に届きません。閉じると元の層の入力先に戻ります。入力先が一時的にすべて隠れた層でも、最後の ID は記憶されます。
 - 選択中のビューが Esc を処理すれば編集中の検索などを取り消せます。処理しない場合はダイアログの `onDismiss` を呼びます。ドラッグ中は先にキャプチャを解除します。閉じる操作の後は再描画まで入力を抑えます。自分で層を開いたり交換したりするときは `focus.invalidate()` で古い部品への入力を防ぎます。
 - `button` のほか、`focusable: true` のノードも入力先になります。同じ領域内で一意の `id` が必要です。`disabled` は選択対象から外れます。`onEvent` が true を返すと既定の処理を省きます。`Focus` は 1 回の draw に渡すツリーごとに管理します。
+
+- `stack` 直下の `modal` に `anchor` を渡すと、`x` と `y` の代わりに毎回その位置を基準にします。先に配置した表示中の部品の ID、画面上の点 `{ x, y }`、または矩形 `{ x, y, width, height }` を使えます。部品が消えた、無効になった、完全に隠れた、または 1 セルも確保できない場合は背面への入力を遮ったまま非表示になります。`onDismiss` を設定するか、部品と一緒に閉じてください。`dismissOnOutsidePress: true` なら枠の外で左ボタンを押すと閉じ、離す操作も背面に届きません。
+- 自作のレイヤーには `ui.placePopup(bounds, anchor, { width, height, side, align, gap, policy })` を使えます。領域または矩形と、画面上の点または矩形を渡します。描画せず、絶対座標の `{ area, side }` または `null` を返します。`ui.region(area)` に描画できます。`side` は `"below"`（既定）、`"above"`、`"right"`、`"left"`。既定の `"flip"` は反対側も、`"around"` は四方向、`"fixed"` は指定方向だけを試し、`gap`（既定 0）を保って最も広く表示できる面を選びます。`align` は `"start"`（既定）、`"center"`、`"end"` です。
+- `focus.hit(x, y)` はキャプチャ中もフォーカスを変えずに絶対座標のセルにある部品の ID を返します。隠れた部品、無効な部品、対象範囲外、または入力先の再計算待ちでは `undefined` です。
 
 ## ドラッグでペインの幅を変える
 

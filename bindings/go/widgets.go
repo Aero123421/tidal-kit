@@ -5,6 +5,14 @@ package tidal
 /*
 #include <tidal.h>
 
+// Pass only values through cgo. All placement storage stays on the stack.
+typedef struct { tidal_popup popup; uint32_t ok; } go_popup_result;
+static go_popup_result go_place_popup(tidal_rect bounds, tidal_rect anchor, tidal_popup_options opts) {
+    go_popup_result out = {0};
+    out.ok = tidal_place_popup(&bounds, &anchor, &opts, &out.popup);
+    return out;
+}
+
 // Borrow a C stack rectangle to keep scrolled redraws allocation free.
 static uint32_t go_wrapped_text(void *ctx, tidal_rect area, const char *text, uint32_t len,
         uint32_t first, uint32_t wrap, uint32_t fg, uint32_t bg, uint32_t attrs) {
@@ -39,6 +47,71 @@ func rectFrom(r C.tidal_rect) Rect {
 func (s *Surface) Area() Rect {
 	w, h := s.Size()
 	return Rect{Width: w, Height: h}
+}
+
+// PopupSide identifies an edge of the anchor.
+type PopupSide uint32
+
+const (
+	PopupBelow   PopupSide = C.TIDAL_BELOW
+	PopupAbove   PopupSide = C.TIDAL_ABOVE
+	PopupRightOf PopupSide = C.TIDAL_RIGHT_OF
+	PopupLeftOf  PopupSide = C.TIDAL_LEFT_OF
+)
+
+// PopupAlign aligns the popup across the visible anchor. Start means
+// left for vertical placement and top for horizontal placement.
+type PopupAlign uint32
+
+const (
+	PopupStart  PopupAlign = C.TIDAL_ALIGN_START
+	PopupCenter PopupAlign = C.TIDAL_ALIGN_CENTER
+	PopupEnd    PopupAlign = C.TIDAL_ALIGN_END
+)
+
+// PopupPolicy controls the sides tried in order of preference.
+type PopupPolicy uint32
+
+const (
+	PopupFlip      PopupPolicy = C.TIDAL_FLIP       // Preferred side, then opposite.
+	PopupAround    PopupPolicy = C.TIDAL_AROUND     // Also try right then left, or below then above.
+	PopupFixedSide PopupPolicy = C.TIDAL_FIXED_SIDE // Preferred side only.
+)
+
+// PopupOptions requests a size in cells. By default placement starts
+// below the anchor with left edges aligned, no gap and PopupFlip.
+type PopupOptions struct {
+	Width, Height int
+	Side          PopupSide
+	Align         PopupAlign
+	Gap           int
+	Policy        PopupPolicy
+}
+
+// Popup gives the fitted area and chosen side in absolute cells.
+type Popup struct {
+	Area Rect
+	Side PopupSide
+}
+
+// PlacePopup fits a menu or tooltip beside the visible part of anchor
+// within bounds, preserving Gap. The largest visible area wins, with
+// earlier sides winning ties. It returns visible=false for a hidden
+// anchor, zero size or no room. Dimensions, gap and rectangle endpoints
+// must be in 0..MaxAxis. Placement does not draw or change focus.
+func PlacePopup(bounds, anchor Rect, opts PopupOptions) (popup Popup, visible bool, err error) {
+	if !bounds.valid() || !anchor.valid() || !valid(opts.Width, opts.Height, opts.Gap) {
+		return Popup{}, false, ErrRange
+	}
+	out := C.go_place_popup(bounds.native(), anchor.native(), C.tidal_popup_options{
+		width: C.uint32_t(opts.Width), height: C.uint32_t(opts.Height), side: C.uint32_t(opts.Side),
+		align: C.uint32_t(opts.Align), gap: C.uint32_t(opts.Gap), policy: C.uint32_t(opts.Policy),
+	})
+	if out.ok != 1 {
+		return Popup{}, false, ErrRange
+	}
+	popup = Popup{Area: rectFrom(out.popup.area), Side: PopupSide(out.popup.side)}
+	return popup, popup.Area.Width > 0 && popup.Area.Height > 0, nil
 }
 
 // ColorScale samples 1..256 evenly spaced RGB stops in OKLab and returns

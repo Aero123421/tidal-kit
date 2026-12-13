@@ -227,6 +227,44 @@ In `Event`, call `r, err := focus.Handle(e)`. After checking the error, forward 
 
 For a dialog, call `Sync` with the last argument set to `true` and mark its children `Modal: true`. If a resize hides all buttons, call `Sync(s, nil, true)` to block input behind the dialog. The focused ID returns when the buttons reappear. The next nonmodal sync restores the previous control if still available. See the full SDK’s `docs/GO-COMPONENTS.md` for capture, paste handling and headless tests.
 
+## Anchor a popup
+
+Compute the anchor from **this draw's layout**, including after a resize.
+Use absolute cells for both rectangles. When the menu is open, draw the
+background and call this helper instead of syncing the background controls.
+
+```go
+const clearID tidal.FocusID = 3
+
+func drawMenu(s *tidal.Surface, focus *tidal.FocusRouter, anchor tidal.Rect) error {
+    popup, visible, err := tidal.PlacePopup(s.Area(), anchor, tidal.PopupOptions{
+        Width: 16, Height: 1, Align: tidal.PopupEnd, Policy: tidal.PopupAround,
+    })
+    if err != nil { return err }
+    if !visible || popup.Area.Width < 8 {
+        _, err = focus.Sync(s, nil, true) // Keep the background blocked.
+        return err
+    }
+    id, err := focus.Sync(s, []tidal.FocusRegion{
+        {ID: clearID, Area: popup.Area, Modal: true},
+    }, true)
+    if err != nil { return err }
+    return s.Button(popup.Area, "Clear", id == clearID, tidal.DefaultTheme())
+}
+```
+
+By default placement tries below then above. `PopupAround` also tries the
+other two sides. `PopupFixedSide` stays on the requested side. The largest
+visible area wins, with earlier sides winning ties. The result includes
+the actual `Side`. No space or a hidden anchor gives `visible == false`.
+
+The app owns dismissal. On Esc or activation, close the menu, consume the
+event and redraw with the background regions and `modal=false`. For an
+outside left press in this one-button menu, `id, err := focus.Hit(e.X, e.Y)`
+returns zero on a miss. For a menu with padding, check its painted rectangle
+too. `Hit` ignores capture and leaves focus unchanged. Continue routing
+events through `Handle` for activation and drags.
+
 ## Filter a changing list
 
 Use [Field](field.go) for a single editable line and [FilterIndex](filter.go)

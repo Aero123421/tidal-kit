@@ -33,6 +33,18 @@ export interface AnsiLineOptions extends Style {
   colors?: "all" | "foreground" | "plain";
 }
 export interface Bounds { x?: number; y?: number; width?: number; height?: number }
+/** Absolute terminal cells. An omitted width or height means one cell. */
+export interface PopupAnchor { x: number; y: number; width?: number; height?: number }
+export type PopupSide = "below" | "above" | "right" | "left";
+export interface PopupPlacement {
+  side?: PopupSide;
+  align?: "start" | "center" | "end";
+  gap?: number;
+  /** Default flip also tries the opposite side. Around tries all four. */
+  policy?: "flip" | "around" | "fixed";
+}
+export interface PopupOptions extends PopupPlacement { width: number; height: number }
+export interface Popup { area: Required<Bounds>; side: PopupSide }
 export type Wrap = "word" | "glyph";
 export interface WrappedTextOptions extends Bounds, Style {
   /** First wrapped row to display, zero-based. */
@@ -107,7 +119,17 @@ export interface Grid extends Container {
   minColumnWidth?: number;
   rowHeight?: number;
 }
-export interface Modal extends Box { id: string; onDismiss?(): void }
+export interface Modal extends Box {
+  id: string;
+  /** Direct stack child. Use an earlier visible control ID or an absolute point/rectangle.
+   * Replaces x/y. A missing anchor hides the menu while keeping its modal scope. */
+  anchor?: string | PopupAnchor;
+  /** Placement gap is separate from the layout gap between children. */
+  placement?: PopupPlacement;
+  /** Dismiss on a left press outside the final border. Default false. */
+  dismissOnOutsidePress?: boolean;
+  onDismiss?(): void;
+}
 export interface Button extends Layout { id: string }
 export interface Virtual extends Layout {
   count: number;
@@ -165,6 +187,8 @@ export declare class Focus {
   /** Absolute clipped layout rectangle for a visible control in the last draw.
    * Defaults to the focused control. Does not re-run painters or row factories. */
   bounds(id?: string): Readonly<Required<Bounds>> | undefined;
+  /** Control ID at this absolute cell, ignoring capture. Undefined for no target or stale input. */
+  hit(x: number, y: number): string | undefined;
   /** Suppress stale control input until the next draw. Does not schedule a frame. */
   invalidate(): void;
   focus(id: string): boolean;
@@ -232,6 +256,9 @@ export declare class Tidal {
   resize(width: number, height: number): void;
   /** Borrow a clipped drawing area with local coordinates and no frame ownership. */
   region(bounds?: Bounds): Region;
+  /** Absolute geometry only. Pass a Region as bounds or provide an explicit rectangle.
+   * Returns null when the anchor is outside or no cells fit. */
+  placePopup(bounds: Required<Bounds>, anchor: PopupAnchor, options: PopupOptions): Popup | null;
   /** Create once per table. Destroying this screen closes all of its data grids. */
   dataGrid(options: DataGridOptions): DataGrid;
   clear(bg?: Color): void;

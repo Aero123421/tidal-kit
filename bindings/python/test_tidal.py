@@ -15,7 +15,7 @@ from unittest.mock import patch
 import tidal
 
 from tidal import (Action, App, Attr, Batch, Cell, Decoder, FocusEvent, ImageMetrics, KeyEvent, Mode,
-                   color_scale, contrast_ratio, ink, wrapped_height,
+                   color_scale, contrast_ratio, ink, wrapped_height, Popup, place_popup,
                    DataGrid, GridEffect, GridRect, GridSpan,
                    Field, FieldResult, FieldState, FilterIndex, find,
                    MouseEvent, MousePixel, PasteEvent, PixelSurface, PngError, PngStatus, Tidal,
@@ -1144,9 +1144,75 @@ class TestSplit(unittest.TestCase):
                 self.assertEqual(screen.snapshot().index("│"), 16)
 
 
+class TestPopup(unittest.TestCase):
+    def test_clipping_and_candidates(self):
+        bounds = (2, 3, 22, 10)
+        anchor = GridRect(20, 11, 3, 1)
+        self.assertEqual(place_popup(bounds, anchor, 9, 4), Popup(GridRect(15, 7, 9, 4), "above"))
+        self.assertIsNone(place_popup(bounds, anchor, 9, 4, policy="fixed", gap=1))
+        self.assertEqual(place_popup(bounds, (3, 6, 3, 3), 9, 5, gap=1, align="center", policy="around"),
+                         Popup(GridRect(7, 5, 9, 5), "right"))
+        self.assertEqual(place_popup(bounds, (0, 0, 6, 5), 2, 1, align="end"),
+                         Popup(GridRect(4, 5, 2, 1), "below"))
+        self.assertEqual(place_popup(bounds, anchor, 40, 20, side="right", gap=1),
+                         Popup(GridRect(2, 3, 17, 10), "left"))
+        self.assertIsNone(place_popup(bounds, (0, 0, 2, 3), 1, 1))
+        self.assertIsNone(place_popup(bounds, anchor, 0, 1))
+        self.assertIsNone(place_popup(bounds, bounds, 1, 1, policy="around"))
+
+    def test_limits(self):
+        area = (0, 0, 2, 1)
+        for bad in ((8192, 0, 1, 0), (0, 2, 1, 8191), (-1, 0, 1, 1), (0, 0, 1, True), (1,)):
+            with self.assertRaises((TypeError, ValueError)):
+                place_popup(area, bad, 1, 1)
+            with self.assertRaises((TypeError, ValueError)):
+                place_popup(bad, area, 1, 1)
+        for bad in (dict(width=-1), dict(height=8193), dict(width=1.0), dict(gap=2**32),
+                    dict(gap=True), dict(side="bottom"), dict(align="middle"), dict(policy=0)):
+            with self.assertRaisesRegex((TypeError, ValueError), next(iter(bad))):
+                place_popup(area, area, **{"width": 2, "height": 1, **bad})
+
+    def test_tooltip_tracks_current_frame(self):
+        pointer = None
+        hint = "F5 to refresh"
+        with Focus() as focus:
+            def update(event):
+                nonlocal pointer
+                if isinstance(event, MouseEvent):
+                    pointer = (event.x, event.y)
+                    return Action.REDRAW
+
+            def draw(ui):
+                ui.clear()
+                help_key = Region(1, max(0, ui.width - 3), ui.height - 1, 3, 1)
+                focus.sync(ui, [help_key])
+                ui.text(help_key.x, help_key.y, "[?]")
+                if pointer and focus.hit(*pointer) == help_key.id:
+                    width = ui.measure(hint)
+                    tip = place_popup((0, 0, ui.width, ui.height), help_key.area, width, 1)
+                    if tip and tip.area.width == width:
+                        ui.wrapped_text(*tip.area, hint, attrs=Attr.REVERSE)
+
+            with TestScreen(16, 2, draw, update) as screen:
+                screen.send(MouseEvent("none", "move", 14, 1))
+                screen.assert_snapshot("   F5 to refresh\n             [?]")
+                self.assertEqual(screen.cell_at(3, 0).attrs, Attr.REVERSE)
+                screen.resize(20, 2)
+                self.assertNotIn(hint, screen.snapshot())
+                screen.send(MouseEvent("none", "move", 17, 1))
+                self.assertIn(hint, screen.snapshot())
+                screen.resize(20, 1)
+                screen.send(MouseEvent("none", "move", 17, 0))
+                screen.assert_snapshot("                 [?]")
+                screen.resize(6, 2)
+                screen.send(MouseEvent("none", "move", 4, 1))
+                screen.assert_snapshot("      \n   [?]")
+
+
 class TestFocus(unittest.TestCase):
     def test_clip_capture_and_hit_order(self):
         with Focus(4) as focus, Tidal(20, 5) as ui:
+            self.assertIsNone(focus.hit(0, 0))
             regions = [Region(1, 0, 0, 20, 5), Region(2, 3, 1, 10, 2, disabled=True),
                        Region(3, 12, 2, 30, 5, capture=True), Region(4, 0, 9, 1, 1)]
             self.assertEqual(focus.sync(ui, regions), 1)
@@ -1154,9 +1220,16 @@ class TestFocus(unittest.TestCase):
             self.assertIsNone(focus.bounds(4))
             self.assertEqual(focus.bounds(3), (12, 2, 8, 3))
             self.assertFalse(focus.set(2))
+            self.assertIsNone(focus.hit(5, 1))
+            self.assertIsNone(focus.hit(20, 2))
+            self.assertIsNone(focus.hit(0xFFFFFFFF, 0xFFFFFFFF))
+            self.assertEqual(focus.hit(12, 2), 3)
+            self.assertEqual(focus.current, 1)
             self.assertIsNone(focus.route(MouseEvent("left", "press", 5, 1)).target)
             self.assertEqual(focus.route(MouseEvent("left", "press", 12, 2)),
                              Route(3, 3, 3, True, True, 0, 0))
+            self.assertEqual(focus.hit(0, 0), 1)
+            self.assertEqual(focus.current, 3)
             move = MouseEvent("left", "move", 0, 10)
             self.assertEqual(focus.route(move), Route(3, 3, 3, False, False, 0, 2))
             self.assertIsNone(focus.route(FocusEvent(False)).captured)
@@ -1172,6 +1245,8 @@ class TestFocus(unittest.TestCase):
             focus.sync(ui, root)
             self.assertTrue(focus.set(2))
             self.assertEqual(focus.sync(ui, root + dialog, modal=True), 3)
+            self.assertIsNone(focus.hit(1, 0))
+            self.assertEqual(focus.hit(8, 3), 4)
             self.assertFalse(focus.set(1))
             self.assertIsNone(focus.bounds(2))
             self.assertIsNone(focus.route(MouseEvent("left", "press", 0, 0)).target)
@@ -1194,6 +1269,7 @@ class TestFocus(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     focus.sync(ui, invalid)
                 self.assertIsNone(focus.current)
+                self.assertIsNone(focus.hit(0, 0))
                 with self.assertRaises(RuntimeError):
                     focus.route(KeyEvent("enter"))
             self.assertEqual(focus.sync(ui, [region]), region.id)
@@ -1202,7 +1278,15 @@ class TestFocus(unittest.TestCase):
             with ThreadPoolExecutor(1) as pool:
                 with self.assertRaises(RuntimeError):
                     pool.submit(focus.close).result()
+                with self.assertRaises(RuntimeError):
+                    pool.submit(focus.hit, 1, 0).result()
+            with self.assertRaises(ValueError):
+                focus.hit(-1, 0)
+            with self.assertRaises(TypeError):
+                focus.hit(1, True)
         focus.close()
+        with self.assertRaises(RuntimeError):
+            focus.hit(0, 0)
         with self.assertRaises(RuntimeError):
             focus.bounds(1)
 

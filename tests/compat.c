@@ -72,6 +72,16 @@ VALUE(TIDAL_MOUSE_WHEEL_RIGHT, 7);
 VALUE(TIDAL_MOUSE_PRESS, 0);
 VALUE(TIDAL_MOUSE_RELEASE, 1);
 VALUE(TIDAL_MOUSE_MOVE, 2);
+VALUE(TIDAL_BELOW, 0);
+VALUE(TIDAL_ABOVE, 1);
+VALUE(TIDAL_RIGHT_OF, 2);
+VALUE(TIDAL_LEFT_OF, 3);
+VALUE(TIDAL_ALIGN_START, 0);
+VALUE(TIDAL_ALIGN_CENTER, 1);
+VALUE(TIDAL_ALIGN_END, 2);
+VALUE(TIDAL_FLIP, 0);
+VALUE(TIDAL_AROUND, 1);
+VALUE(TIDAL_FIXED_SIDE, 2);
 
 /* C11 checks the host declarations. On Wasm the pointers additionally force
  * typed imports. Instantiating that module links the two real renderers to
@@ -106,6 +116,7 @@ API(tidal_color_ink, U, U, U, U, U);
 API(tidal_contrast_ratio, double, U, U, U);
 API(tidal_wrapped_height, U, Text, U, U, U, U);
 API(tidal_wrapped_text, U, Grid, const tidal_rect *, Text, U, U, U, U, U, U);
+API(tidal_place_popup, U, const tidal_rect *, const tidal_rect *, const tidal_popup_options *, tidal_popup *);
 VALUE(sizeof(tidal_split), 48);
 API(tidal_split_layout, U, tidal_split *, const tidal_rect *, U, U, U, U, U, tidal_rect [3]);
 API(tidal_split_event, U, tidal_split *, const U [6], U);
@@ -147,6 +158,7 @@ VALUE(TIDAL_EVENT, 1);
 VALUE(TIDAL_TICK, 2);
 VALUE(TIDAL_DRAW, 3);
 VALUE(TIDAL_CONTROLLING_TTY, 1);
+VALUE(TIDAL_HANDLE_CTRL_C, 0x10);
 VALUE(TIDAL_MOUSE_HOVER, 0x100);
 VALUE(TIDAL_MOUSE_PIXELS_AUTO, 0x200);
 VALUE(TIDAL_MOUSE_PIXELS_ZERO, 0x400);
@@ -180,6 +192,7 @@ NATIVE_API(tidal_focus_sync, U, tidal_focus *, Grid, const tidal_focus_region *,
 NATIVE_API(tidal_focus_current, U, const tidal_focus *);
 NATIVE_API(tidal_focus_set, U, tidal_focus *, U);
 NATIVE_API(tidal_focus_bounds, U, const tidal_focus *, U, tidal_rect *);
+NATIVE_API(tidal_focus_hit, U, const tidal_focus *, U, U);
 NATIVE_API(tidal_focus_event, U, tidal_focus *, const U [6], tidal_focus_result *);
 NATIVE_API(tidal_layout_split, U, Grid, Area, U, U, const tidal_track *, U, tidal_rect *);
 NATIVE_API(tidal_label, U, Grid, Area, Text, U, U, Colors);

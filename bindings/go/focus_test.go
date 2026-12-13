@@ -197,3 +197,77 @@ func TestFocusInvalidLayoutAndLifetime(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestFocusHit(t *testing.T) {
+	r, s := newRouter(t, 3), surface(t)
+	hit := func(x, y int, want FocusID) {
+		t.Helper()
+		if got, err := r.Hit(x, y); err != nil || got != want {
+			t.Fatal(x, y, got, err)
+		}
+	}
+	hit(0, 0, 0)
+	regions := []FocusRegion{
+		{ID: 1, Area: s.Area(), Capture: true},
+		{ID: 2, Area: Rect{32, 5, 20, 2}},
+		{ID: 3, Area: Rect{37, 5, 2, 1}, Disabled: true},
+	}
+	_, err := r.Sync(s, regions, false)
+	check(t, err)
+	if got := route(t, r, Event{Kind: Mouse, Button: MouseLeft, Action: Press}); got.Captured != 1 {
+		t.Fatal(got)
+	}
+	hit(37, 5, 0)
+	hit(39, 5, 2)
+	hit(40, 5, 0)
+	if id, err := r.Current(); err != nil || id != 1 {
+		t.Fatal(id, err)
+	}
+	if got := route(t, r, Event{Kind: Mouse, Button: MouseLeft, Action: Move, X: 39, Y: 5}); got.Target != 1 || got.Captured != 1 {
+		t.Fatal(got)
+	}
+	regions[1].Modal = true
+	_, err = r.Sync(s, regions, true)
+	check(t, err)
+	hit(0, 0, 0)
+	hit(37, 5, 2)
+	check(t, s.Resize(30, 6))
+	_, err = r.Sync(s, regions, true)
+	check(t, err)
+	hit(37, 5, 0)
+	if _, err := r.Hit(-1, 0); err != ErrRange {
+		t.Fatal(err)
+	}
+	check(t, r.Close())
+	if _, err := r.Hit(0, 0); err != ErrFocusClosed {
+		t.Fatal(err)
+	}
+}
+
+func BenchmarkPopupHitAndPlace(b *testing.B) {
+	s, err := New(80, 24)
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer s.Close()
+	r, err := NewFocusRouter(1)
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer r.Close()
+	bounds, anchor := s.Area(), Rect{65, 19, 10, 1}
+	if _, err := r.Sync(s, []FocusRegion{{ID: 1, Area: anchor}}, false); err != nil {
+		b.Fatal(err)
+	}
+	opts := PopupOptions{Width: 20, Height: 6, Gap: 1}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if id, err := r.Hit(65+i%10, 19); id != 1 || err != nil {
+			b.Fatal(id, err)
+		}
+		if _, ok, err := PlacePopup(bounds, anchor, opts); err != nil || !ok {
+			b.Fatal(ok, err)
+		}
+	}
+}

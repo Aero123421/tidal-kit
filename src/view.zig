@@ -76,6 +76,9 @@ pub fn UI(comptime Id: type) type {
         focus_id: ?scene.Id = null,
         suspended_id: ?scene.Id = null,
         captured_id: ?scene.Id = null,
+        dialog_frame: ?core.Rect = null,
+        dismiss_outside: bool = false,
+        dismiss_pressed: bool = false,
         drag_state: ?struct { thumb_offset: ?usize = null, bounds: core.Rect } = null,
         paste_owner: ?struct { id: Id, kind: Kind, lost: bool = false } = null,
 
@@ -95,11 +98,34 @@ pub fn UI(comptime Id: type) type {
         };
 
         pub const Dialog = struct {
-            title: Text,
+            title: Text = "",
             width: usize = 44,
             height: usize = 9,
             dim: f32 = 0.6,
             body: Node,
+            /// Resolve against the current layout, including during resize.
+            /// An unavailable anchor hides the panel but keeps the scope.
+            anchor: ?union(enum) {
+                control: Id,
+                area: core.Rect,
+                point: layout.Point,
+            } = null,
+            placement: scene.Placement = .{},
+            border: bool = true,
+            /// Report cancelled on a left press outside the entire frame.
+            dismiss_outside: bool = false,
+
+            fn options(self: Dialog, theme: Theme, anchor: ?core.Rect) scene.ModalOptions {
+                return .{
+                    .theme = theme,
+                    .width = self.width,
+                    .height = self.height,
+                    .dim = self.dim,
+                    .anchor = anchor,
+                    .placement = self.placement,
+                    .border = self.border,
+                };
+            }
         };
 
         pub const Node = struct {
@@ -347,6 +373,8 @@ pub fn UI(comptime Id: type) type {
         /// focus ID. Return its action from the app's event or tick handler.
         pub fn invalidate(self: *Self) Action {
             self.len = 0;
+            self.dialog_frame = null;
+            self.dismiss_outside = false;
             self.captured_id = null;
             self.drag_state = null;
             if (self.paste_owner) |*owner| owner.lost = true;
@@ -380,6 +408,18 @@ pub fn UI(comptime Id: type) type {
         /// modal opening or closing and the next scheduled draw.
         pub fn modalActive(self: *const Self) bool {
             return self.depth != 0;
+        }
+
+        /// Absolute outer rectangle, including the border. A modal with no
+        /// visible frame still blocks the underlying controls.
+        pub fn modalBounds(self: *const Self) ?core.Rect {
+            return self.dialog_frame;
+        }
+
+        /// Topmost eligible control under the pointer, ignoring capture.
+        pub fn hit(self: *Self, x: usize, y: usize) ?Id {
+            const s = self.router();
+            return Index.keyForIndex(@intCast(s.hit(x, y) orelse return null));
         }
 
         pub fn draw(self: *Self, model: anytype, c: Canvas, root: Node) void {
@@ -425,12 +465,19 @@ pub fn UI(comptime Id: type) type {
             }
             self.save(&s);
             self.last_error = null;
+            self.dialog_frame = null;
+            self.dismiss_outside = false;
 
             c.clear(self.theme.normal());
+            const anchor = pass.anchor;
             pass = .{ .s = &s, .painting = true, .reveal = reveal };
             try self.walk(model, &pass, c, &root, self.theme, false, 1);
             if (dialog) |d| {
-                const overlay = scene.modal(c, d.title, .{ .theme = self.theme, .width = d.width, .height = d.height, .dim = d.dim });
+                const overlay = scene.modal(c, d.title, d.options(self.theme, anchor));
+                const f = overlay.frame;
+                if (f.w != 0 and f.h != 0)
+                    self.dialog_frame = .{ .x = f.ox, .y = f.oy, .w = f.w, .h = f.h };
+                self.dismiss_outside = d.dismiss_outside;
                 try self.walk(model, &pass, overlay.body, &d.body, self.theme, false, 1);
             }
         }
@@ -440,6 +487,7 @@ pub fn UI(comptime Id: type) type {
             painting: bool = false,
             scope: scene.Id = 0,
             remaining: usize = max_nodes,
+            anchor: ?core.Rect = null,
             columns: u16 = 0,
             slot: Slot = .{},
             reveal: Slot = .{},
@@ -449,8 +497,21 @@ pub fn UI(comptime Id: type) type {
             try self.walk(model, pass, c, root, self.theme, false, 1);
             if (dialog) |d| {
                 pass.scope = 1;
-                const frame = layout.center(c, d.width, d.height);
-                try self.walk(model, pass, frame.view(frame.bounds().inset(1, 1)), &d.body, self.theme, false, 1);
+                if (d.anchor) |target| pass.anchor = switch (target) {
+                    .control => |id| blk: {
+                        // Only controls already measured in this frame can
+                        // anchor a dialog. Scroll placeholders have no pixels.
+                        const index = Index.indexOf(id);
+                        for (pass.s.regions[0..pass.s.len]) |r| {
+                            if (r.id == index and r.pointer and !r.hidden and !r.disabled) break :blk r.clip;
+                        }
+                        break :blk core.Rect{};
+                    },
+                    .area => |r| r,
+                    .point => |p| core.Rect{ .x = p.x, .y = p.y, .w = 1, .h = 1 },
+                };
+                const overlay = scene.measureModal(c, d.options(self.theme, pass.anchor));
+                try self.walk(model, pass, overlay.body, &d.body, self.theme, false, 1);
             }
             pass.s.endFrame();
         }
@@ -653,7 +714,28 @@ pub fn UI(comptime Id: type) type {
 
         /// Dispatch against the last successful draw. Unowned keys return
         /// .ignore unless a modal blocks them. Escape sets cancelled.
+        fn outsidePress(self: *Self, m: input.Mouse) ?Result {
+            if (self.dismiss_pressed) {
+                if (m.kind == .release and (m.button == .left or m.button == .none)) {
+                    self.dismiss_pressed = false;
+                    return .{};
+                }
+                if (m.kind == .move and m.button == .left) return .{};
+                if (m.kind == .press and m.button == .left) self.dismiss_pressed = false;
+            }
+            if (!self.dismiss_outside or m.kind != .press or m.button != .left) return null;
+            if (self.dialog_frame) |f| {
+                if (m.x >= f.x and m.y >= f.y and m.x - f.x < f.w and m.y - f.y < f.h) return null;
+            }
+            // The release may arrive after the base layer is visible again.
+            self.dismiss_pressed = true;
+            return .{ .cancelled = true, .action = self.invalidate() };
+        }
+
         pub fn handle(self: *Self, model: anytype, ev: input.Event) Result {
+            if (ev == .mouse) {
+                if (self.outsidePress(ev.mouse)) |result| return result;
+            }
             var s = self.router();
             defer self.save(&s);
             var result = Result{};
@@ -734,9 +816,9 @@ pub fn UI(comptime Id: type) type {
             if (m.kind != .press or s.captured_id != null) return false;
             const up = m.button == .wheel_up;
             if (!up and m.button != .wheel_down) return false;
-            const hit = self.controls[@intCast(msg.current)];
-            const group_id = hit.slot.column;
-            if (group_id == 0 or (hit.kind != .button and hit.kind != .checkbox and hit.kind != .field)) return false;
+            const control = self.controls[@intCast(msg.current)];
+            const group_id = control.slot.column;
+            if (group_id == 0 or (control.kind != .button and control.kind != .checkbox and control.kind != .field)) return false;
             var anchor = msg.current;
             if (s.focused_id) |focused_id| {
                 if (self.controls[@intCast(focused_id)].slot.column == group_id) anchor = focused_id;
@@ -1613,6 +1695,7 @@ test "view bounds follow clipped nested controls and disappear on invalidation o
 
 test {
     _ = @import("scroll_form_test.zig");
+    _ = @import("dialog_test.zig");
 }
 
 test "field rejection survives traversal and interrupted paste even after focus returns" {
