@@ -183,3 +183,35 @@ func TestJobArguments(t *testing.T) {
 		}
 	}
 }
+
+func TestJobsActivationAfterRefresh(t *testing.T) {
+	app := newJobs(nil)
+	screen, err := ui.NewTestScreen(app, 40, 4, ui.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer screen.Close()
+	if _, _, err := screen.Step(0); err != nil {
+		t.Fatal(err)
+	}
+	app.list.SetLen(app.list.Len())
+	// The second row was clicked before repaint. Enter must not print the first.
+	if err := screen.Feed([]byte("\x1b[<0;2;3M\r")); err != nil {
+		t.Fatal(err)
+	}
+	if screen.Finished() || app.choice != "" {
+		t.Fatalf("submitted stale choice %q", app.choice)
+	}
+	if err := screen.Feed([]byte("\x1b[B")); err != nil {
+		t.Fatal(err)
+	}
+	if _, drew, err := screen.Step(0); err != nil || !drew {
+		t.Fatal(drew, err)
+	}
+	if err := screen.Feed([]byte("\r")); err != nil {
+		t.Fatal(err)
+	}
+	if !screen.Finished() || app.choice != "#000002" {
+		t.Fatal(app.choice)
+	}
+}

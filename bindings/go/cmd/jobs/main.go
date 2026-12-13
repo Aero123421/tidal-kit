@@ -123,7 +123,7 @@ func (j *jobs) Event(e ui.Event) ui.Action {
 		case ui.Escape:
 			return ui.Quit
 		case ui.Enter:
-			if i, ok := j.list.Selected(); ok {
+			if i, ok := j.list.ActivationIndex(); ok {
 				j.choice = j.at(i).id
 				return ui.Quit
 			}

@@ -360,7 +360,6 @@ input and changes to the collection.
 func drawNames(s *ui.Surface, list *ui.VirtualList, names []string) error {
     theme := ui.DefaultTheme()
     if err := s.Clear(theme.BG); err != nil { return err }
-    list.SetLen(len(names))
     return list.Draw(s, s.Area(), func(s *ui.Surface, row ui.Rect, i int, selected bool) error {
         marker := "  "
         if selected { marker = "> " }
@@ -386,11 +385,18 @@ mutating the list or resizing the grid inside the callback.
   `SetLen` keeps the index when possible and selects the last remaining
   item if needed. A nonpositive length clears selection. Growing an empty
   list selects the first item.
-- After reordering or replacing data, call `SetLen` even if the count is
-  unchanged. It disables pointer selection until the next successful draw.
-  To keep the same record selected after sorting, map its ID to the new
-  index and call `Select`. A click after a navigation key in the same
-  batch targets the row shown in the last completed draw.
+- On Enter, use `i, ok := list.ActivationIndex()` and act only when `ok`.
+  This requires data and a successful draw with space for a row. Pass
+  `ui.Rect{}` to `Draw` when hiding the list. In a filtered list, route
+  Enter through the field and require `ui.FieldSubmitted` even after a
+  focus change. A rejected edit leaves the previous results on screen.
+- Call `list.SetLen(len(names))` when changing the data, even for a reorder
+  with the same count, and request a redraw. To preserve the selected
+  record after sorting, map its ID to the new index and call `Select`.
+  Typing, Down and Enter can still run before the next frame. A left press
+  inside the stale viewport blocks activation until a successful redraw,
+  even though `Handle` returns false. Without a data change, a click after
+  a navigation key still targets the row shown in the last completed draw.
 - `start, end := list.Visible()` gives the half-open range for the current
   selection using the last draw geometry. It returns `0, 0` before the
   first draw or when no cells fit. A resize takes effect on the next

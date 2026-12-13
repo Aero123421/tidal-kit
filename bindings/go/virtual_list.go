@@ -8,6 +8,7 @@ type VirtualList struct {
 	length, selected, offset int
 	area                     Rect
 	paintedStart, paintedEnd int
+	stale, canActivate       bool
 }
 
 // NewVirtualList selects the first item if length is positive.
@@ -22,9 +23,9 @@ func (l *VirtualList) Len() int { return l.length }
 
 // SetLen updates the count and clamps the selection to the remaining items.
 // A nonpositive length empties the list. Call this after a reorder too,
-// to ignore pointer input until the next successful draw.
+// then request a redraw. Pointer selection pauses until Draw succeeds.
 func (l *VirtualList) SetLen(length int) {
-	l.paintedStart, l.paintedEnd = 0, 0
+	l.stale = true
 	if length <= 0 {
 		l.length, l.selected, l.offset = 0, 0, 0
 		return
@@ -34,8 +35,21 @@ func (l *VirtualList) SetLen(length int) {
 }
 
 // Selected returns the zero-based selection and reports whether an item exists.
+// Use ActivationIndex instead when acting on the selected record.
 func (l *VirtualList) Selected() (index int, ok bool) {
 	return l.selected, l.length > 0
+}
+
+// ActivationIndex reports the current selection for Enter or another action.
+// It requires a successful Draw with a nonempty viewport. Keyboard changes
+// can take effect before the next frame. After SetLen, a left press in the
+// stale viewport blocks activation until a successful redraw. Pass an empty
+// area to Draw when hiding the list. Validate any query separately.
+func (l *VirtualList) ActivationIndex() (index int, ok bool) {
+	if !l.canActivate {
+		return 0, false
+	}
+	return l.Selected()
 }
 
 // Select clamps index to the collection and scrolls it into view.
@@ -103,14 +117,18 @@ func (l *VirtualList) move(delta int) bool {
 
 // Handle reports a selection change on unmodified Up, Down, Home, End,
 // PageUp, PageDown, left press or vertical wheel press (three items).
-// Pointer events must land inside the last clipped viewport. The app owns
+// Pointer events must land inside the last clipped viewport. A stale press
+// can block ActivationIndex even when Handle returns false. The app owns
 // focus, activation and cancellation.
 func (l *VirtualList) Handle(e Event) bool {
-	if e.Mods != 0 || l.length == 0 {
+	if e.Mods != 0 {
 		return false
 	}
 	switch e.Kind {
 	case Key:
+		if l.length == 0 {
+			return false
+		}
 		page := l.height()
 		if page == 0 {
 			page = 1
@@ -130,11 +148,19 @@ func (l *VirtualList) Handle(e Event) bool {
 			return l.move(page)
 		}
 	case Mouse:
-		if l.paintedStart == l.paintedEnd {
-			return false
-		}
 		r := l.area
 		if e.Action != Press || e.X < r.X || e.X >= r.X+r.Width || e.Y < r.Y || e.Y >= r.Y+r.Height {
+			return false
+		}
+		if l.stale {
+			// A discarded click may have targeted an entirely different row.
+			// Don't submit the fallback selection on a following Enter.
+			if e.Button == MouseLeft {
+				l.canActivate = false
+			}
+			return false
+		}
+		if l.paintedStart == l.paintedEnd {
 			return false
 		}
 		switch e.Button {
@@ -157,6 +183,7 @@ func (l *VirtualList) Handle(e Event) bool {
 // Clear the background before drawing. Paint within each supplied rectangle
 // and do not mutate the list or resize the surface from the callback.
 func (l *VirtualList) Draw(s *Surface, area Rect, row func(*Surface, Rect, int, bool) error) error {
+	l.canActivate = false
 	l.paintedStart, l.paintedEnd = 0, 0
 	if row == nil {
 		return ErrRange
@@ -177,5 +204,7 @@ func (l *VirtualList) Draw(s *Surface, area Rect, row func(*Surface, Rect, int, 
 		r.Y++
 	}
 	l.paintedStart, l.paintedEnd = start, end
+	l.stale = false
+	l.canActivate = l.height() > 0
 	return nil
 }

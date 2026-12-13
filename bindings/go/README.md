@@ -501,16 +501,24 @@ func (m *search) add(labels []string) error {
    [worker](#deliver-work-to-the-ui) publishes a batch.
 2. Draw `m.field.Draw(s, header, "Filter", true, theme)` and check the error.
    Draw the list below it. For each visible result `i`, read
-   `m.labels[m.matches[i]]`. Keep filtering out of `Draw`.
+   `m.labels[m.matches[i]]`. Keep filtering out of `Draw`. At two rows,
+   give the second row to the list before adding a footer. When only the
+   field fits, pass `tidal.Rect{}` to `m.list.Draw` to disable activation.
 3. Send input to `kind, err := m.field.Handle(e)`. Check the error first.
    On `FieldEdited`, call `m.refresh()` and redraw. Redraw on
    `FieldMoved`. For `FieldIgnored`, let `m.list.Handle(e)` process
    navigation. Forward the entire bracketed paste to the same field.
-4. On `FieldSubmitted`, check `i, ok := m.list.Selected()` and use
+4. Route Enter through the field even when the list has focus. Only on
+   `FieldSubmitted`, check `i, ok := m.list.ActivationIndex()` and use
    `m.matches[i]` as the original row index when `ok`. Show an error on
    `FieldRejected`. Rejected edits preserve the old value and block
    submission until a successful edit, a successful `Set`, or Esc.
    Esc returns `FieldCancelled` and keeps the text.
+
+Call `SetLen` whenever the results change, even if the count stays the same,
+and request a redraw. In a visible list, typing, Down and Enter can all work
+in one input batch. A left press on stale results blocks activation until
+the next successful draw. Use `Selected()` for previews.
 
 `Filter` searches the packed labels in one native call. Pass nil for a fresh
 result or reuse the previous slice. `total, err := m.index.FilterInto(query, dst)`

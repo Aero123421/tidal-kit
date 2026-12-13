@@ -144,7 +144,7 @@ func TestClickUsesOnlyCompletedPaint(t *testing.T) {
 	if !list.Handle(Event{Kind: Key, Code: End}) || !list.Handle(Event{Kind: Mouse, Button: MouseLeft}) {
 		t.Fatal("missed End or click")
 	}
-	if index, _ := list.Selected(); index != 0 {
+	if index, ok := list.ActivationIndex(); !ok || index != 0 {
 		t.Fatalf("clicked visible row 0 and selected %d", index)
 	}
 	click := Event{Kind: Mouse, Button: MouseLeft, Y: 1}
@@ -156,5 +156,103 @@ func TestClickUsesOnlyCompletedPaint(t *testing.T) {
 	failed := func(*Surface, Rect, int, bool) error { return ErrRange }
 	if list.Draw(s, bounds, failed) == nil || list.Handle(click) {
 		t.Fatal("clicked after a failed draw")
+	}
+}
+
+func TestVirtualListActivationViewport(t *testing.T) {
+	s := surface(t)
+	list := NewVirtualList(2)
+	row := func(*Surface, Rect, int, bool) error { return nil }
+	blocked := func() {
+		t.Helper()
+		if i, ok := list.ActivationIndex(); ok {
+			t.Fatalf("unexpected activation at %d", i)
+		}
+	}
+	blocked()
+	for _, hidden := range []Rect{{40, 0, 1, 1}, {0, 8, 1, 1}, {}} {
+		check(t, list.Draw(s, s.Area(), row))
+		if i, ok := list.ActivationIndex(); !ok || i != 0 {
+			t.Fatal(i, ok)
+		}
+		check(t, list.Draw(s, hidden, row))
+		blocked()
+	}
+	check(t, list.Draw(s, s.Area(), row))
+	if err := list.Draw(s, s.Area(), func(_ *Surface, _ Rect, i int, _ bool) error {
+		blocked()
+		if i == 1 {
+			return ErrRange
+		}
+		return nil
+	}); err != ErrRange {
+		t.Fatal(err)
+	}
+	blocked()
+	check(t, list.Draw(s, s.Area(), row))
+	if err := list.Draw(s, s.Area(), nil); err != ErrRange {
+		t.Fatal(err)
+	}
+	blocked()
+
+	// A visible empty result set can be repopulated and submitted in one batch.
+	list.SetLen(0)
+	check(t, list.Draw(s, s.Area(), row))
+	blocked()
+	list.SetLen(math.MaxInt)
+	list.Handle(Event{Kind: Key, Code: End})
+	if i, ok := list.ActivationIndex(); !ok || i != math.MaxInt-1 {
+		t.Fatal(i, ok)
+	}
+}
+
+func TestVirtualListActivationAfterReorder(t *testing.T) {
+	s := surface(t)
+	list := NewVirtualList(2)
+	draw := func() {
+		t.Helper()
+		check(t, list.Draw(s, Rect{37, 4, 90, 100}, func(*Surface, Rect, int, bool) error { return nil }))
+	}
+	draw()
+	list.SetLen(2)
+	for _, e := range []Event{
+		{Kind: Mouse, Button: MouseLeft, X: 40, Y: 4},
+		{Kind: Mouse, Button: MouseLeft, X: 37, Y: 8},
+		{Kind: Mouse, Button: MouseLeft, X: 36, Y: 4},
+		{Kind: Mouse, Button: MouseLeft, X: 37, Y: 3},
+		{Kind: Mouse, Button: MouseLeft, X: 37, Y: 4, Mods: Shift},
+		{Kind: Mouse, Button: MouseLeft, X: 37, Y: 4, Action: Release},
+		{Kind: Mouse, Button: MouseLeft, X: 37, Y: 4, Action: Move},
+		{Kind: Mouse, Button: MouseRight, X: 37, Y: 4},
+		{Kind: Mouse, Button: WheelDown, X: 37, Y: 4},
+	} {
+		if list.Handle(e) {
+			t.Fatalf("handled %+v", e)
+		}
+		if i, ok := list.ActivationIndex(); !ok || i != 0 {
+			t.Fatalf("activation after %+v: %d %v", e, i, ok)
+		}
+	}
+	// Clicking even the current row before repaint blocks a following Enter.
+	if list.Handle(Event{Kind: Mouse, Button: MouseLeft, X: 37, Y: 4}) {
+		t.Fatal("selection changed")
+	}
+	list.Handle(Event{Kind: Key, Code: Down})
+	list.SetLen(3)
+	if i, ok := list.Selected(); !ok || i != 1 {
+		t.Fatal(i, ok)
+	}
+	if _, ok := list.ActivationIndex(); ok {
+		t.Fatal("navigation or edits cleared the guard")
+	}
+	draw()
+	if i, ok := list.ActivationIndex(); !ok || i != 1 {
+		t.Fatal(i, ok)
+	}
+	list.SetLen(0)
+	list.Handle(Event{Kind: Mouse, Button: MouseLeft, X: 39, Y: 7})
+	list.SetLen(1)
+	if _, ok := list.ActivationIndex(); ok {
+		t.Fatal("stale press on a blank row did not block activation")
 	}
 }
