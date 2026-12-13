@@ -60,7 +60,7 @@ const Viewport = struct {
     top: usize = 0,
     left: usize = 0,
     follow: bool = true,
-    dragging: bool = false,
+    drag_at: ?struct { x: usize, y: usize } = null,
 };
 // A glyph boundary near the visible part of the active line. Keep offsets,
 // never slices, so appending to the document can relocate its allocation.
@@ -181,13 +181,21 @@ pub const Editor = struct {
     }
 
     fn offsetAt(e: *const Editor, row: usize, col: usize) usize {
+        return e.hitOffset(row, col, false);
+    }
+    fn hitOffset(e: *const Editor, row: usize, col: usize, past_right_edge: bool) usize {
         const end = e.lineEnd(row);
         const start = e.scanStart(row, end, col);
         var i = start.byte;
         var x = start.column;
         while (i < end and x < col) {
             const s = step(e.data.items[i..end], x, e.options.tab_width);
-            if (x + s.width > col) break;
+            if (x + s.width > col) {
+                // A drag past the viewport must be able to cross even a
+                // clipped tab or a glyph wider than the entire viewport.
+                if (past_right_edge) i += s.len;
+                break;
+            }
             i += s.len;
             x += s.width;
         }
@@ -225,6 +233,7 @@ pub const Editor = struct {
         return uni.snap(data, offset, right);
     }
     fn seek(e: *Editor, offset: usize, extend: bool) void {
+        e.cancelDrag();
         e.current.cursor = offset;
         if (!extend) e.current.anchor = offset;
         e.desired = null;
@@ -259,6 +268,7 @@ pub const Editor = struct {
     /// Replace only the affected line starts and adjust the untouched suffix.
     /// Deletion never shrinks allocated capacity, so undo/redo need no allocation.
     fn apply(e: *Editor, at: usize, remove: usize, bytes: Bytes) void {
+        e.cancelDrag();
         // Edits, undo and redo share this path. Even an edit just past a
         // boundary can regroup combining marks or a joined emoji nearby.
         if (e.hint) |h| {
@@ -415,6 +425,7 @@ pub const Editor = struct {
     /// Ctrl+C copies internally. A host must forward Ctrl+C to use this binding.
     /// Shift extends movement, including Ctrl+Left/Right and Ctrl+Home/End.
     pub fn key(e: *Editor, k: input.Key) !Result {
+        e.cancelDrag();
         const extend = k.mods.shift;
         const i = e.current.cursor;
         if (k.isCtrl('a')) {
@@ -466,13 +477,14 @@ pub const Editor = struct {
     }
     /// Scroll independently of the insertion point. Cursor input resumes tracking.
     pub fn scroll(e: *Editor, lines: isize) void {
+        e.cancelDrag();
         const v = &e.viewport;
         v.follow = false;
         v.top = if (lines < 0) v.top -| @abs(lines) else @min(e.lineCount() -| @max(v.h, 1), v.top +| @abs(lines));
     }
     /// End pointer capture on blur, even if focus returns before another draw.
     pub fn cancelDrag(e: *Editor) void {
-        e.viewport.dragging = false;
+        e.viewport.drag_at = null;
     }
 
     /// Pass absolute terminal coordinates. The hit target is the last drawn view.
@@ -480,34 +492,40 @@ pub const Editor = struct {
         const v = &e.viewport;
         if (v.h == 0 or v.w <= v.gutter) return false;
         const inside = m.x >= v.x and m.x < v.x + v.w and m.y >= v.y and m.y < v.y + v.h;
-        var extend = m.mods.shift;
-        if (m.kind == .release) {
-            if (!v.dragging) return false;
-            v.dragging = false;
-            extend = true;
-        } else if (m.kind == .move) {
-            if (!v.dragging or m.button != .left) return false;
-            extend = true;
-        } else if (!inside) return false else switch (m.button) {
-            .wheel_up, .wheel_down => {
-                e.scroll(if (m.button == .wheel_up) -3 else 3);
-                return true;
-            },
-            .left => v.dragging = true,
-            else => return false,
+        if (m.kind == .press) {
+            if (m.button == .left) e.cancelDrag();
+            if (!inside) return false;
+            switch (m.button) {
+                .wheel_up, .wheel_down => {
+                    e.scroll(if (m.button == .wheel_up) -3 else 3);
+                    return true;
+                },
+                .left => {},
+                else => return false,
+            }
+        } else {
+            const prev = v.drag_at orelse return false;
+            if (m.button != .left and !(m.kind == .release and m.button == .none)) return false;
+            if (m.kind == .release) e.cancelDrag();
+            // Following the caret can move text under a stationary pointer
+            // between press and release. Only new cells extend a selection.
+            // Repeated moves outside still allow continuous edge scrolling.
+            if (prev.x == m.x and prev.y == m.y and (inside or m.kind == .release)) return true;
         }
         if (m.y < v.y) e.scroll(-1);
         if (m.y >= v.y + v.h) e.scroll(1);
         const offset = if (m.y < v.y) 0 else @min(m.y - v.y, v.h - 1);
         const target_row = @min(e.lineCount() - 1, v.top + offset);
         const target_col = if (m.x < v.x + v.gutter) v.left -| 1 else v.left +| @min(m.x - v.x - v.gutter, v.w - v.gutter);
-        e.moveTo(.{ .row = target_row, .column = target_col }, extend);
+        e.seek(e.hitOffset(target_row, target_col, m.x >= v.x + v.w), m.kind != .press or m.mods.shift);
+        if (m.kind != .release) v.drag_at = .{ .x = m.x, .y = m.y };
         return true;
     }
 
     fn syncViewport(e: *Editor, c: core.Canvas, gutter: usize) void {
         const v = &e.viewport;
         const resized = v.h != c.h or v.w != c.w or v.gutter != gutter;
+        if (resized or v.x != c.ox or v.y != c.oy) e.cancelDrag();
         v.x = c.ox;
         v.y = c.oy;
         v.w = c.w;
@@ -521,7 +539,7 @@ pub const Editor = struct {
             // Keep drag coordinates relative to the last painted viewport.
             const row = e.rowAt(e.current.cursor);
             if (row < v.top or row >= v.top + v.h) {
-                if (!v.dragging) v.left = 0;
+                if (v.drag_at == null) v.left = 0;
                 return;
             }
         }
@@ -557,6 +575,11 @@ pub const Editor = struct {
         var token = lexer.next();
         const r = e.selection();
         const origin = e.scanStart(row, base + data.len, left);
+        const caret = core.Style{
+            .fg = syntax.accent,
+            .bg = bg,
+            .attrs = .{ .reverse = true, .underline = e.current.cursor >= r.start and e.current.cursor < r.end },
+        };
         var col = origin.column;
         var offset = origin.byte - base;
         // Keep some text before the viewport for backspace and small pans.
@@ -578,11 +601,11 @@ pub const Editor = struct {
                 if (has_caret) c.setTextCursor(x, y);
                 if (data[offset] == '\t') {
                     c.fill(.{ .x = x, .y = y, .w = @min(end, next) - @max(col, left), .h = 1 }, ' ', style);
-                    if (has_caret) c.put(x, y, ' ', .{ .fg = syntax.accent, .bg = bg, .attrs = .{ .reverse = true } });
+                    if (has_caret) c.put(x, y, ' ', caret);
                 } else if (col >= left and next <= end) {
-                    if (has_caret) style = .{ .fg = syntax.accent, .bg = bg, .attrs = .{ .reverse = true } };
+                    if (has_caret) style = caret;
                     _ = c.text(x, y, data[offset..][0..s.len], style);
-                } else if (has_caret) c.put(x, y, ' ', .{ .fg = syntax.accent, .bg = bg, .attrs = .{ .reverse = true } });
+                } else if (has_caret) c.put(x, y, ' ', caret);
             }
             col = next;
             offset += s.len;
@@ -591,7 +614,7 @@ pub const Editor = struct {
             const at = base + offset;
             const x = gutter + col - left;
             if (view.focused and at == e.current.cursor) {
-                c.put(x, y, ' ', .{ .fg = syntax.accent, .bg = bg, .attrs = .{ .reverse = true } });
+                c.put(x, y, ' ', caret);
                 c.setTextCursor(x, y);
             } else if (at >= r.start and at < r.end) c.put(x, y, ' ', .{ .fg = theme.selection, .bg = bg, .attrs = .{ .reverse = true } });
         }
@@ -600,8 +623,8 @@ pub const Editor = struct {
     pub fn draw(e: *Editor, c: core.Canvas, view: View) void {
         const digits = std.fmt.count("{d}", .{e.lineCount()});
         const gutter = if (view.numbers and c.w >= digits + 9) @as(usize, @intCast(digits)) + 4 else 0;
-        e.syncViewport(c, gutter);
         if (!view.focused or c.h == 0 or c.w <= gutter) e.cancelDrag();
+        e.syncViewport(c, gutter);
         c.clear(view.theme.syntax.normal());
         if (c.w == 0 or c.h == 0) return;
         const current_row = e.rowAt(e.current.cursor);

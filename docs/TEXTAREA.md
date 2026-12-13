@@ -26,11 +26,14 @@ For a pipeline, try `zig-out/bin/compose | wc -c`. The editor stays on the [cont
 | Zig 0.14.1 | `try ui.TextArea.init(allocator, "", 65536)`, then defer `deinit()` | [Compose](../examples/compose.zig) · [Form controls](COMPONENTS.md) |
 | Rust | `TextArea::new("", 65536)?`, dropped with the model | [Compose](../bindings/rust/examples/compose.rs) · [State and events](RUST-COMPONENTS.md#edit-multiline-text) |
 | Go | `editor, err := ui.NewTextArea("", 65536)`, then defer `editor.Close()` after checking the error | [Compose](../bindings/go/cmd/compose/main.go) · [State and events](GO-COMPONENTS.md#edit-multiline-text) |
+| Python | `with TextArea("", max_bytes=65536) as editor:` | [Python guide](../bindings/python/README.md) · [Examples and tests](../bindings/python/test_tidal.py) |
 | C | `tidal_textarea_create(NULL, 0, 65536)`, check for NULL, destroy once | [Native ABI](../include/tidal.h) · [Caller test](../tests/compat.c) |
 
 Route shortcuts such as Submit before forwarding normal key events. Route all paste events to the same owner. A completed paste is one edit. A lost focus, an unfocused draw or an intervening key cancels partial input. When a control is removed mid-paste, cancel it explicitly in Zig or keep it unfocused for a draw. Typed forms handle this routing with `V.textArea(.body)`. In a form, Tab and Shift+Tab move focus. When used directly, Tab inserts a tab.
 
-Draw into the available area on every frame. Mouse events use absolute terminal coordinates from the last draw. Drag to select, scroll to browse and type to return to the cursor. Request a redraw for a move or edit. On rejection, show a brief message and keep the draft. The active line scrolls horizontally. Enter inserts a line break.
+Draw into the available area on every frame. Request a redraw for a move or edit. On rejection, show a brief message and keep the draft. Enter inserts a line break.
+
+Mouse events use absolute terminal coordinates from the last draw. Forward a left drag through release, including events outside the view. Drag past an edge to scroll the selection. A stationary click places the cursor even if the active line scrolls horizontally between press and release. Shift+click extends the selection. A reversed, underlined cursor means the character under it is selected. A key, paste, wheel scroll, changed bounds or loss of focus ends the drag.
 
 ## Test the editing contract
 

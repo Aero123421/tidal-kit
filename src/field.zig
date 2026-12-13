@@ -18,6 +18,8 @@ rejected_revision: usize = 0,
 area: core.Rect = .{},
 first: usize = 0,
 dragging: bool = false,
+drag_x: usize = 0,
+drag_revision: usize = 0,
 
 /// Keep the buffer alive. Each byte of value capacity needs two bytes of
 /// storage, one in the editor and one for staging a bracketed paste.
@@ -93,11 +95,17 @@ fn mouse(self: *Field, m: input.Mouse) Result {
         if (self.paste.active) self.paste.displaced = true;
         if (r.h == 0 or m.y != r.y or m.x < r.x or m.x - r.x >= r.w) return .ignored;
         self.dragging = true;
+        self.drag_revision = self.editor.revision;
     } else {
+        if (self.editor.revision != self.drag_revision) self.cancelDrag();
         if (!self.dragging) return .ignored;
         if (m.button != .left and !(m.kind == .release and m.button == .none)) return .ignored;
         if (m.kind == .release) self.cancelDrag();
+        // A redraw may have scrolled a different glyph under this cell.
+        const inside = m.x >= r.x and m.x - r.x < r.w;
+        if (m.x == self.drag_x and (inside or m.kind == .release)) return .moved;
     }
+    self.drag_x = m.x;
     self.editor.placeCaret(self.first, r, m, m.kind != .press or m.mods.shift);
     return .moved;
 }
@@ -365,4 +373,27 @@ test "a shortcut on the previous form cannot submit a rejected or pending edit" 
     _ = form.handle(&model, .{ .key = .{ .code = .backspace } });
     try t.expect(form.handle(&model, save).activated == .save);
     try t.expectEqualStrings("old", model.name.submission().?);
+}
+
+test "a stationary release preserves the hit even when a wide glyph scrolls into view" {
+    var grid = try core.Grid.init(t.allocator, 4, 1);
+    defer grid.deinit();
+    var buf: [32]u8 = undefined;
+    var f = init(&buf);
+    try t.expect(f.set("abc海"));
+    _ = f.handle(.{ .key = .{ .code = .home } });
+    const press = input.Event{ .mouse = .{ .kind = .press, .button = .left, .x = 3, .y = 0 } };
+    const release = input.Event{ .mouse = .{ .kind = .release, .button = .left, .x = 3, .y = 0 } };
+    f.draw(grid.canvas(), "", true, .{});
+    try t.expectEqual(Result.moved, f.handle(press));
+    f.draw(grid.canvas(), "", true, .{});
+    try t.expectEqual('海', grid.canvas().get(2, 0).cp);
+    try t.expectEqual(Result.moved, f.handle(release));
+    try t.expectEqualStrings("", f.editor.selected());
+    try t.expectEqual(Result.edited, f.insert("!"));
+    try t.expectEqualStrings("abc!海", f.value());
+    _ = f.handle(press);
+    try t.expect(f.editor.set("refilled"));
+    try t.expectEqual(Result.ignored, f.handle(release));
+    try t.expectEqualStrings("", f.editor.selected());
 }

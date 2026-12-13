@@ -62,8 +62,10 @@ pub fn set(self: *TextArea, value: []const u8) !void {
     self.cancelPaste();
 }
 
-/// Insert at the cursor, replacing any selection. An empty insert is a no-op.
+/// End a pointer gesture and insert at the cursor. Empty or rejected input
+/// leaves the selection and document intact.
 pub fn insert(self: *TextArea, value: []const u8) !void {
+    self.model.cancelDrag();
     try self.model.insert(value);
     self.cancelPaste();
 }
@@ -80,6 +82,7 @@ fn rejected(err: anyerror) error{OutOfMemory}!Result {
 /// Pass paste events intact. Bytes accumulate without redrawing. Only the
 /// final event can edit the document. A host action can call cancelPaste().
 pub fn handle(self: *TextArea, event: input.Event) error{OutOfMemory}!Result {
+    if (event == .paste_begin) self.model.cancelDrag();
     switch (self.paste.feed(event)) {
         .pending => return .ignored,
         .rejected => return .rejected,
@@ -251,4 +254,99 @@ test "blur cancels an unfinished mouse drag before a batched focus return" {
     try t.expectEqual(Result.ignored, try area.handle(.{ .mouse = .{ .kind = .release, .button = .left, .x = 4, .y = 0 } }));
     try area.insert("!");
     try t.expectEqualStrings("a!bcdef\nghi", area.text());
+}
+
+test "a press survives scrolling without reinterpreting its cell after repaint" {
+    var g = try Grid.init(t.allocator, 5, 2);
+    defer g.deinit();
+    for ([_]bool{ false, true }) |redraw| {
+        var a = try init(t.allocator, "abc\nabcdefghij", 24);
+        defer a.deinit();
+        a.draw(g.canvas(), true, .{});
+        try t.expectEqual('g', g.canvas().get(0, 1).cp);
+        var pointer = input.Mouse{ .kind = .press, .button = .left, .x = 0, .y = 0 };
+        try t.expectEqual(Result.moved, try a.handle(.{ .mouse = pointer }));
+        if (redraw) {
+            a.draw(g.canvas(), true, .{});
+            try t.expectEqual('a', g.canvas().get(0, 0).cp);
+            try t.expectEqual(Grid.TextCursor{ .x = 3, .y = 0 }, g.text_cursor.?);
+            pointer.kind = .move;
+            try t.expectEqual(Result.moved, try a.handle(.{ .mouse = pointer }));
+        }
+        pointer.kind = .release;
+        pointer.button = .none;
+        try t.expectEqual(Result.moved, try a.handle(.{ .mouse = pointer }));
+        try t.expectEqualStrings("", a.model.selected());
+        try a.insert("Y");
+        try t.expectEqualStrings("abcY\nabcdefghij", a.text());
+    }
+}
+
+test "only a live drag may extend the selection on release" {
+    var g = try Grid.init(t.allocator, 15, 3);
+    defer g.deinit();
+    const c = g.canvas().view(.{ .w = 10, .h = 2 });
+    const press = input.Event{ .mouse = .{ .kind = .press, .button = .left, .x = 1, .y = 0 } };
+    const release = input.Event{ .mouse = .{ .kind = .release, .button = .left, .x = 4, .y = 0 } };
+    const Change = enum { key, paste, undo, reposition, resize, gutter, scroll, blur, outside };
+    for (std.enums.values(Change)) |change| {
+        var a = try init(t.allocator, "abcdef", 24);
+        defer a.deinit();
+        try a.insert("!");
+        a.draw(c, true, .{});
+        try t.expectEqual(Result.moved, try a.handle(press));
+        switch (change) {
+            .key => _ = try a.handle(.{ .key = .{ .code = .char, .cp = 'X' } }),
+            .paste => try t.expectEqual(Result.rejected, try sendPaste(&a, "\x1b")),
+            .undo => try t.expect(a.model.undo()),
+            .reposition => a.draw(g.canvas().view(.{ .x = 1, .w = 10, .h = 2 }), true, .{}),
+            .resize => a.draw(g.canvas(), true, .{}),
+            .gutter => a.model.draw(c, .{ .numbers = true }),
+            .scroll => a.model.scroll(1),
+            .blur => a.draw(c, false, .{}),
+            .outside => _ = try a.handle(.{ .mouse = .{ .kind = .press, .button = .left, .x = 12, .y = 0 } }),
+        }
+        const before = a.state();
+        try t.expectEqual(Result.ignored, try a.handle(release));
+        try t.expectEqualDeep(before, a.state());
+    }
+}
+
+test "dragging off a tiny viewport advances across clipped tabs and wide glyphs" {
+    var g = try Grid.init(t.allocator, 1, 1);
+    defer g.deinit();
+    var a = try init(t.allocator, "海\tz", 24);
+    defer a.deinit();
+    a.model.moveTo(.{ .row = 0, .column = 0 }, false);
+    a.draw(g.canvas(), true, .{});
+    _ = try a.handle(.{ .mouse = .{ .kind = .press, .button = .left, .x = 0, .y = 0 } });
+    for ([_][]const u8{ "海", "海\t", "海\tz" }) |selection| {
+        _ = try a.handle(.{ .mouse = .{ .kind = .move, .button = .left, .x = 1, .y = 0 } });
+        try t.expectEqualStrings(selection, a.model.selected());
+        a.draw(g.canvas(), true, .{});
+    }
+    _ = try a.handle(.{ .mouse = .{ .kind = .release, .button = .left, .x = 1, .y = 0 } });
+    try t.expectEqualStrings("海\tz", a.model.selected());
+}
+
+test "a backwards selection stays distinguishable under the caret through undo" {
+    var g = try Grid.init(t.allocator, 8, 1);
+    defer g.deinit();
+    for ([_][]const u8{ "ab", "a海", "a👩‍💻", "abc\t", "a\r\n", "a\n" }) |value| {
+        var a = try init(t.allocator, value, 32);
+        defer a.deinit();
+        for ([_]bool{ false, true }) |extend| {
+            try a.set(value);
+            _ = try a.handle(.{ .key = .{ .code = .left, .mods = .{ .shift = extend } } });
+            a.draw(g.canvas(), true, .{});
+            const cursor = g.text_cursor.?;
+            const attrs = g.canvas().get(cursor.x, cursor.y).style.attrs;
+            try t.expect(attrs.reverse and attrs.underline == extend);
+            try a.insert("!");
+            try t.expect(a.model.undo());
+            a.draw(g.canvas(), true, .{});
+            try t.expectEqual(cursor, g.text_cursor.?);
+            try t.expectEqual(attrs, g.canvas().get(cursor.x, cursor.y).style.attrs);
+        }
+    }
 }

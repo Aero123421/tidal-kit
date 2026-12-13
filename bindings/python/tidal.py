@@ -2172,17 +2172,16 @@ class TextArea(_Widget):
         self._ctx
         if type(event.data) is not bytes:
             raise TypeError("Expected pasted bytes")
-        if _flag(event.truncated) or len(event.data) > _MAX:
-            return Edit.REJECTED
-        if not event.data:
-            return Edit.IGNORED
+        if _flag(event.truncated) or len(event.data) > _MAX or not event.data or b"\0" in event.data:
+            # Even an aborted or empty paste ends a pending drag. Send
+            # an empty insert so it cannot replace the selection.
+            self._api.insert(self._ctx, b"", 0)
+            return Edit.REJECTED if event.data or event.truncated else Edit.IGNORED
         # A complete paste is one atomic insert. Match native line endings
         # without crossing the FFI once per byte for a multi-line document.
         data = event.data
         if b"\r" in data:
             # Only bare CR becomes LF. Preserve CRLF and reject embedded NUL.
-            if b"\0" in data:
-                return Edit.REJECTED
             data = data.replace(b"\r\n", b"\0").replace(b"\r", b"\n").replace(b"\0", b"\r\n")
         return Edit.EDITED if self._api.insert(self._ctx, data, len(data)) else Edit.REJECTED
 

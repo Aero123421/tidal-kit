@@ -1854,6 +1854,42 @@ class TestWidgets(unittest.TestCase):
             self.assertIn("aX", ui.snapshot())
             self.assertIn("def", ui.snapshot())
 
+    def test_textarea_click_never_replaces_text_after_horizontal_scrolling(self):
+        for redraw in (False, True):
+            with TextArea("abc\nabcdefghij") as editor, Tidal(5, 2) as ui:
+                editor.draw(ui)
+                editor.handle(MouseEvent("left", "press", 0, 0))
+                if redraw:
+                    editor.draw(ui)
+                    editor.handle(MouseEvent("left", "move", 0, 0))
+                self.assertEqual(editor.handle(MouseEvent("none", "release", 0, 0)), Edit.MOVED)
+                self.assertEqual(editor.state, TextAreaState(0, 3, 2, 3, 3))
+                editor.handle(KeyEvent("char", "Y"))
+                self.assertEqual(editor.text, "abcY\nabcdefghij")
+
+    def test_textarea_paste_ends_drag_even_on_rejection(self):
+        for event in (PasteEvent(b""), PasteEvent(b"", True), PasteEvent(b"\xff"),
+                      PasteEvent(b"\0\r"), PasteEvent(b"too long"), PasteEvent(b"!", True)):
+            with TextArea("abcde", max_bytes=6) as editor, Tidal(6, 1) as ui:
+                editor.draw(ui)
+                editor.handle(MouseEvent("left", "press", 1, 0))
+                self.assertEqual(editor.handle(event), Edit.IGNORED if event == PasteEvent(b"") else Edit.REJECTED)
+                self.assertEqual(editor.handle(MouseEvent("left", "release", 4, 0)), Edit.IGNORED)
+                editor.insert("!")
+                self.assertEqual(editor.text, "a!bcde")
+
+    def test_backwards_selection_and_plain_caret_survive_narrow_layout(self):
+        for control in (Field, TextArea):
+            for width in (1, 6):
+                with control("a海") as editor, Tidal(width, 1) as ui:
+                    for selected in (True, False):
+                        editor.text = "a海"
+                        editor.handle(KeyEvent("left", shift=selected))
+                        editor.draw(ui)
+                        attrs = ui.cell_at(0 if width == 1 else 1, 0).attrs
+                        self.assertTrue(attrs & Attr.REVERSE)
+                        self.assertEqual(bool(attrs & Attr.UNDERLINE), selected)
+
     def test_picker_duplicate_labels_and_rejected_paste(self):
         with Picker(["abc", "海", "xyz", "海"]) as p, Tidal(20, 7) as ui:
             self.assertEqual(p.handle(PasteEvent("海".encode())), Choice.CHANGED)
