@@ -58,6 +58,21 @@ Run `node bench/captures.mjs` from the SDK or repository root to repeat this [lo
 
 Both runs produced the same ANSI frames, evicted 59 entries and retained 506,880 RGB bytes. This measures repeated PNGs already in memory. It excludes file reads, drawing and terminal I/O. A stream of unique screenshots cannot benefit from this reuse.
 
+## Four hours of screenshots and terminal output
+
+Two workloads ran concurrently on Linux x86-64 with other builds in progress. The measured snapshot was `289ae5b`, using Zig 0.14.1 and Node 24.22.3. These runs check long sessions and resource limits. For latency on your own machine, repeat the shorter typing measurement below.
+
+- The [Studio PTY run](../reports/images-pty-2.0.0.txt) checked 28,959 frames and 203,726 RGB tiles through 479 geometry changes. A bounded reader decoded the Kitty chunks and checked compressed lengths, dimensions and removals. The process restored the original terminal settings.
+- The [session replay](../reports/session-2.0.0.json) produced 420,397 frames and resized 3,284 times. Across 380,985 frames with unchanged placements, additional image traffic was zero bytes. The transcript topped out at 49,152 bytes and retained RGB images at 714,240 bytes. Peak process RSS, including the worker, was 233,684 KiB.
+- Replay counted emitted bytes in memory. It waited for a fresh PNG every 32 frames and skipped 11,603 target slots at 30 fps. The 95th percentile was 1.061 ms on text frames and 92.209 ms when waiting for PNGs. In an interactive app, start decoding outside the draw callback and request a redraw when the result is ready.
+
+After building `zig build apps -Doptimize=ReleaseSafe`, run the two commands in separate shells. Replace `14400` with `30` for a short check.
+
+```sh
+python3 tests/platform_images.py --prefix zig-out --seconds 14400
+node bench/session.mjs --seconds 14400
+```
+
 ## Keystrokes during a transfer
 
 A separate [Linux regression test](../tests/node_terminal.py) waits for the first Kitty packet of each replacement image, then sends a multibyte character in two writes. It checks that the image finishes before the text appears, that typing does not upload the image again and that exit restores the original terminal settings. This checks ordering and delivery without imposing a deadline on a single keystroke.
