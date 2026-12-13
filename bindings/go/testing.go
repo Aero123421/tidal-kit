@@ -2,12 +2,20 @@
 
 package tidal
 
-import "time"
+import (
+	"math"
+	"time"
+)
 
 // TestScreen drives an App on an RGB grid without a terminal or wall clock.
 // Copies share one session. Use it from one goroutine, outside app callbacks.
 // Draw borrows the Surface only for the callback, as in Run.
 type TestScreen struct{ *testSession }
+
+type testFrame struct {
+	info      FrameInfo
+	remaining time.Duration
+}
 
 type testSession struct {
 	app                        App
@@ -17,6 +25,8 @@ type testSession struct {
 	ticker                     appTicker
 	waker                      appWaker
 	interval, remaining        time.Duration
+	elapsed                    time.Duration
+	frame                      testFrame
 	inlineRows, physicalHeight int
 	focused, redraw, finished  bool
 	quitOnCtrlC                bool
@@ -228,7 +238,43 @@ func (s *TestScreen) Resize(width, height int) error {
 	return nil
 }
 
+// SetReducedMotion changes the next draw's preference and requests a redraw
+// when it changes. Test screens start with motion enabled, independent of
+// environment variables.
+func (s *TestScreen) SetReducedMotion(reduced bool) error {
+	if s.closed() {
+		return ErrClosed
+	}
+	if s.frame.info.ReducedMotion != reduced {
+		s.frame.info.ReducedMotion = reduced
+		s.redraw = true
+	}
+	return nil
+}
+
+// Publish a virtual frame only for the callback, including across aliases.
+// Never hold the surface lock while running user code.
+func (s *TestScreen) draw() error {
+	st, err := s.ui.acquire()
+	if err != nil {
+		return err
+	}
+	s.frame.info.Seconds = s.elapsed.Seconds()
+	s.frame.info.Focused = s.focused
+	s.frame.remaining = 0
+	st.testFrame = &s.frame
+	st.mu.Unlock()
+	defer func() {
+		st.mu.Lock()
+		st.testFrame = nil
+		st.mu.Unlock()
+	}()
+	return s.app.Draw(s.ui)
+}
+
 // Step advances by elapsed time, running at most one tick and then one draw.
+// The virtual frame clock starts at zero. It advances even while unfocused.
+// A pending RequestFrame also triggers a draw once its interval has elapsed.
 // The byte count measures the Surface.Render diff, excluding inline terminal
 // positioning. A draw may produce zero bytes. Draw and render errors stop the app.
 func (s *TestScreen) Step(elapsed time.Duration) (bytes int, drew bool, err error) {
@@ -240,6 +286,17 @@ func (s *TestScreen) Step(elapsed time.Duration) (bytes int, drew bool, err erro
 	}
 	if s.finished {
 		return 0, false, nil
+	}
+	if elapsed > math.MaxInt64-s.elapsed {
+		s.elapsed = math.MaxInt64
+	} else {
+		s.elapsed += elapsed
+	}
+	if s.frame.remaining > 0 {
+		s.frame.remaining -= elapsed
+		if s.frame.remaining <= 0 {
+			s.redraw = true
+		}
 	}
 	if s.focused && s.interval > 0 {
 		s.remaining -= elapsed
@@ -254,7 +311,7 @@ func (s *TestScreen) Step(elapsed time.Duration) (bytes int, drew bool, err erro
 		return 0, false, nil
 	}
 	s.redraw = false
-	if err := s.app.Draw(s.ui); err != nil {
+	if err := s.draw(); err != nil {
 		s.finished = true
 		return 0, false, err
 	}

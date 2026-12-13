@@ -369,10 +369,8 @@ func RunContext(ctx context.Context, app App, options Options) (err error) {
 			if err := ui.Resize(int(size[0]), int(size[1])); err != nil {
 				return err
 			}
-			if images != ImagesCells {
-				if err := ui.prepareImages(session, images); err != nil {
-					return err
-				}
+			if err := ui.prepareFrame(session, images); err != nil {
+				return err
 			}
 			if err := ui.drawAndPresent(ctx, app, session); err != nil {
 				return err
@@ -393,13 +391,13 @@ func RunContext(ctx context.Context, app App, options Options) (err error) {
 	}
 }
 
-func (s *Surface) prepareImages(session *C.tidal_app, protocol ImageProtocol) error {
+func (s *Surface) prepareFrame(session *C.tidal_app, protocol ImageProtocol) error {
 	st, err := s.acquire()
 	if err != nil {
 		return err
 	}
 	defer st.mu.Unlock()
-	if C.tidal_app_images(session, st.ptr, C.uint32_t(protocol)) != 1 {
+	if C.tidal_app_prepare_frame(session, st.ptr, C.uint32_t(protocol)) != 1 {
 		return ErrTerminalIO
 	}
 	return nil

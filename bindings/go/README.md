@@ -229,6 +229,37 @@ When present, `MouseEvent` receives each mouse event **instead of** `Event`, inc
 - The app loop reads `MouseOptions` once. Mouse tracking requires a full screen. Nonzero settings without `Options.Mouse`, or a pixel request without `MouseEvent`, return `ErrRange`. Omit the optional methods to keep the default behavior.
 - For headless tests, `TestScreen.DispatchMouse(e, sample)` accepts a pixel sample inside the specified cell. Use `Dispatch(e)` or `Feed` to exercise cell fallback.
 
+## Animate only while a value changes
+
+Keep a `tidal.Transition` in `m.level` and change `m.target` on input,
+returning `tidal.Redraw`. The zero value starts at zero. In `Draw`, use the
+same frame clock for retargeting and sampling. Times are in seconds.
+Repeating a target, duration and curve preserves the original timeline.
+
+```go
+func (m *model) Draw(s *tidal.Surface) error {
+    frame, ok := s.FrameInfo()
+    if !ok { return tidal.ErrNoFrame }
+    if err := m.level.Retarget(frame.Seconds, m.target, 0.25, tidal.EaseOut()); err != nil {
+        return err
+    }
+    value, active, err := m.level.Sample(frame.Seconds, frame.ReducedMotion)
+    if err != nil { return err }
+    if active {
+        if _, err := s.RequestFrame(60); err != nil { return err }
+    }
+    if err := s.Clear(0); err != nil { return err }
+    _, err = s.Text(0, 0, fmt.Sprintf("%.1f%%", value), tidal.Style{FG: 0xffffff})
+    return err
+}
+```
+
+Each request schedules one draw. The fastest request wins, and an earlier
+redraw replaces it. Requests pause without focus. Set `TIDAL_REDUCED_MOTION=1`
+or `REDUCE_MOTION=1` to suppress requests and settle the example immediately.
+Ticks and wakes stay independent. For deterministic tests, `TestScreen.Step`
+advances the clock and `screen.SetReducedMotion(true)` changes the preference.
+
 ## Add a slider
 
 Initialize a model field once with `gain, err := tidal.NewSlider(100, 25)`.
