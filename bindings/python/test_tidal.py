@@ -1562,6 +1562,8 @@ class TestCellImages(unittest.TestCase):
                             "tidal_field_create", "tidal_find", "tidal_filter", "tidal_grid_create",
                             "tidal_picker_create_multi", "tidal_picker_checked",
                             "tidal_picker_is_checked", "tidal_picker_set_checked",
+                            "tidal_textarea_revision", "tidal_textarea_modified",
+                            "tidal_textarea_mark_saved", "tidal_textarea_find",
                             "tidal_textarea_select", "tidal_textarea_selected", "tidal_textarea_move_to"):
                     raise AttributeError(name)
                 return getattr(self.library, name)
@@ -1582,6 +1584,14 @@ class TestCellImages(unittest.TestCase):
                     _ = editor.selected_text
                 with self.assertRaisesRegex(NotImplementedError, "textarea.move_to"):
                     editor.move_to(0, 1)
+                with self.assertRaisesRegex(NotImplementedError, "textarea.revision"):
+                    _ = editor.revision
+                with self.assertRaisesRegex(NotImplementedError, "textarea.modified"):
+                    _ = editor.modified
+                with self.assertRaisesRegex(NotImplementedError, "textarea.mark_saved"):
+                    editor.mark_saved(1)
+                with self.assertRaisesRegex(NotImplementedError, "textarea.find"):
+                    editor.find("old")
                 self.assertEqual("old!", editor.text)
             with Tidal(2, 1) as ui, PixelSurface(1, 1) as p:
                 ui.text(0, 0, "OK")
@@ -3206,6 +3216,118 @@ class TestMultiPicker(unittest.TestCase):
 
 
 class TestWidgets(unittest.TestCase):
+    def test_save_revision_after_continued_edits(self):
+        from tempfile import TemporaryDirectory
+        from pathlib import Path
+
+        undo, redo = KeyEvent("char", "z", ctrl=True), KeyEvent("char", "y", ctrl=True)
+        with TextArea("draft") as editor, TemporaryDirectory() as directory, ThreadPoolExecutor(1) as pool:
+            self.assertFalse(editor.modified)
+            initial = editor.revision
+            self.assertGreater(initial, 0)
+            editor.insert(" 海")
+            revision, text = editor.revision, editor.text
+            self.assertTrue(editor.modified)
+            self.assertNotEqual(initial, revision)
+            path = Path(directory) / "note.txt"
+            write = pool.submit(path.write_bytes, text.encode())
+            editor.insert("!")
+            latest = editor.revision
+            self.assertEqual(write.result(), len(text.encode()))
+            editor.mark_saved(revision)
+            self.assertEqual((editor.revision, editor.text, editor.modified), (latest, "draft 海!", True))
+            editor.handle(undo)
+            self.assertEqual((editor.revision, editor.modified), (revision, False))
+            self.assertEqual(editor.text.encode(), path.read_bytes())
+            editor.handle(undo)
+            self.assertEqual((editor.revision, editor.modified), (initial, True))
+            editor.handle(redo)
+            self.assertEqual((editor.revision, editor.modified), (revision, False))
+            editor.handle(redo)
+            self.assertEqual((editor.revision, editor.modified), (latest, True))
+            editor.mark_saved()
+            self.assertFalse(editor.modified)
+            with self.assertRaisesRegex(RuntimeError, "creating thread"):
+                pool.submit(editor.mark_saved, revision).result()
+            self.assertFalse(editor.modified)
+        with self.assertRaises(RuntimeError):
+            _ = editor.revision
+
+    def test_revision_tokens_expire_only_after_successful_set(self):
+        with TextArea("a", max_bytes=2) as editor:
+            initial = editor.revision
+            editor.insert("b")
+            edited = editor.revision
+            with self.assertRaises(ValueError):
+                editor.text = "abc"
+            editor.mark_saved(edited)
+            self.assertFalse(editor.modified)
+            editor.text = "ab"
+            current = editor.revision
+            self.assertNotIn(current, (initial, edited))
+            self.assertFalse(editor.modified)
+            for invalid in (0, initial, edited, -1, (1 << 32) + current, 1 << 64, (1 << 64) + current):
+                with self.assertRaises(ValueError):
+                    editor.mark_saved(invalid)
+            for bad in (True, 1.0, "1"):
+                with self.assertRaises(TypeError):
+                    editor.mark_saved(bad)
+            self.assertEqual((editor.revision, editor.modified), (current, False))
+            editor.handle(KeyEvent("char", "z", ctrl=True))
+            self.assertEqual(editor.text, "ab")
+
+    def test_search_wrap_fold_and_direction(self):
+        with TextArea("Kſ\r\n海e\u0301 ks") as editor:
+            start = editor.revision
+            self.assertFalse(editor.find("ks", wrap=False))
+            self.assertTrue(editor.find("ks", ignore_case=True))
+            self.assertEqual(editor.selected_text, "Kſ")
+            self.assertEqual(editor.state, TextAreaState(0, 2, 2, 0, 5))
+            self.assertTrue(editor.find(b"ks"))
+            self.assertEqual(editor.selected_text, "ks")
+            self.assertFalse(editor.find("ks", backward=True, wrap=False))
+            self.assertTrue(editor.find("E", backward=True, ignore_case=True, wrap=False))
+            self.assertEqual(editor.selected_text, "e\u0301")
+            self.assertEqual(editor.state, TextAreaState(1, 2, 2, 10, 13))
+            self.assertTrue(editor.find(b"\n", backward=True))
+            self.assertEqual(editor.selected_text, "\r\n")
+            self.assertEqual(editor.state, TextAreaState(0, 2, 2, 5, 7))
+            self.assertTrue(editor.find("ks", backward=True, ignore_case=True))
+            self.assertEqual(editor.state, TextAreaState(0, 0, 2, 0, 5))
+            self.assertTrue(editor.find("ks", backward=True))
+            self.assertEqual(editor.selected_text, "ks")
+            self.assertEqual((editor.revision, editor.modified), (start, False))
+
+    def test_find_miss_or_error_preserves_drag_and_selection(self):
+        with TextArea("abcdef") as editor, Tidal(8, 1) as ui:
+            editor.draw(ui)
+            editor.handle(MouseEvent("left", "press", 1, 0))
+            editor.handle(MouseEvent("left", "move", 3, 0))
+            before = editor.state
+            self.assertEqual(editor.selected_text, "bc")
+            for query in ("", b"XY", "é" * 256):
+                self.assertFalse(editor.find(query))
+            for invalid in (b"\xff", "é" * 257, b"x" * 513):
+                with self.assertRaises(ValueError):
+                    editor.find(invalid)
+            for name in ("backward", "ignore_case", "wrap"):
+                with self.assertRaises(TypeError):
+                    editor.find("x", **{name: 1})
+            with self.assertRaises(TypeError):
+                editor.find(None)
+            self.assertEqual(editor.state, before)
+            self.assertEqual(editor.handle(MouseEvent("left", "release", 5, 0)), Edit.MOVED)
+            self.assertEqual(editor.selected_text, "bcde")
+            editor.handle(MouseEvent("left", "press", 0, 0))
+            self.assertTrue(editor.find("cd"))
+            self.assertEqual(editor.handle(MouseEvent("left", "release", 4, 0)), Edit.IGNORED)
+            self.assertEqual(editor.selected_text, "cd")
+            editor.insert("X")
+            self.assertEqual(editor.text, "abXef")
+            editor.handle(KeyEvent("char", "z", ctrl=True))
+            self.assertEqual(editor.selected_text, "cd")
+            self.assertFalse(editor.modified)
+
     def test_edit_and_undo_unicode_selection(self):
         original = "A\r\n海e\u0301"
         with TextArea(original, max_bytes=32) as editor:

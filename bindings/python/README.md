@@ -371,6 +371,34 @@ Use `with` to own a native control. Call `control.draw(ui, x, y, width, height)`
 
 Check for `Choice.CHOSEN` before acting on `selected` or, for `MultiPicker`, `checked`. A highlighted, disabled or rejected choice never authorizes an action. Queries are limited to 1,024 UTF-8 bytes. After `Choice.REJECTED`, redraw the control and edit, navigate or reset it before confirming. `TextArea.handle` returns `Edit.EDITED`, `MOVED`, `IGNORED` or `REJECTED`. Truncated pastes and rejected edits leave the document intact. The maximum document size is 1 MiB. Use `focused=False` when drawing an inactive picker or editor.
 
+### Search a draft and track unsaved edits
+
+`editor.find(query)` selects the next exact match after the selection and wraps once. Pass `backward=True` to search before the selection and leave the caret on the left, `wrap=False` to stop at the edge, or `ignore_case=True` for Unicode simple case folding. A match selects whole glyphs and CRLF, ends a drag and returns `True`. A miss or empty query returns `False` without changing the editor. Queries must be valid UTF-8 up to 512 bytes.
+
+Capture `revision` and `text` together on the UI thread. After a successful write, call `mark_saved(revision)` on that same thread. Later edits stay marked as modified. Undo and redo restore their original revisions.
+
+```python
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from tidal import KeyEvent, TextArea
+
+with TemporaryDirectory() as folder, TextArea("Ship to 東京") as editor:
+    if editor.find("東京"):
+        editor.insert("大阪")
+    revision, text = editor.revision, editor.text
+    with ThreadPoolExecutor(max_workers=1) as writer:
+        pending = writer.submit((Path(folder) / "note.txt").write_bytes, text.encode())
+        editor.insert("!")
+        pending.result()
+        editor.mark_saved(revision)
+    assert editor.modified
+    editor.handle(KeyEvent("char", "z", ctrl=True))
+    assert editor.text == "Ship to 大阪" and not editor.modified
+```
+
+For a live app, serialize writes and notify the UI when each completes. Call `pending.result()` in `on_wake` once the future is ready. On failure, report the error and leave the saved revision unchanged. Use `mark_saved()` without a token only when saving the current revision synchronously. Tokens belong to one live editor. Assigning `editor.text` starts a clean document and expires previous tokens. Passing an expired token raises `ValueError`.
+
 ### Choose several rows across filters
 
 **F2** toggles the current row in place. **Tab** toggles and advances, **Shift+Tab** toggles and moves back. When routing through `Focus`, keep Tab for focus traversal and use F2. A left click toggles a row. Use Shift+Up, Shift+Down or Shift+click to extend a range. Space edits the query. **Ctrl+T** checks all matching rows or clears them if all are already checked.
@@ -415,7 +443,7 @@ with Field() as query, Tidal(24, 3) as ui:
 ```
 
 - `Field(text="", max_bytes=512)` accepts 1–65,536 bytes of capacity. It draws one row with optional `placeholder` text. Route the entire `PasteEvent` to the focused field. `insert(value)` replaces the selection atomically. Assign `text` to replace the whole value. Read `state.cursor`, `state.selection_start` and `state.selection_end` as UTF-8 byte offsets.
-- Both `Field` and `TextArea` expose `selected_text`. Use `hit = find(editor.text, query)`, then `editor.select_bytes(*hit)` only when `hit is not None` and the text has not changed. This expands a match to whole display glyphs and CRLF. A single offset places the caret. Out-of-bounds offsets and offsets inside a UTF-8 code point raise `ValueError` without moving the selection.
+- Both `Field` and `TextArea` expose `selected_text`. To select the first case-insensitive match in a field, use `hit = find(field.text, query)`, then `field.select_bytes(*hit)` only when `hit is not None` and the text has not changed. This expands a match to whole display glyphs and CRLF. A single offset places the caret. Out-of-bounds offsets and offsets inside a UTF-8 code point raise `ValueError` without moving the selection.
 - Submit only on `FieldResult.SUBMITTED` (Enter). A truncated paste, overflow, malformed UTF-8, terminal control (including Tab and newlines) or directional override leaves the previous text intact. A rejected edit returns `REJECTED`, and failed assignment raises `ValueError`. Show a warning while `state.rejected` is true. Enter stays blocked until a successful edit, assignment or Esc (`CANCELLED`). Cursor movement returns `MOVED`. Forward `IGNORED` events such as Up/Down to the list.
 - `index.filter(query)` returns an independent `array('I')` of zero-based indices in source order, including duplicates. An empty query matches all rows. `len(index)` counts all labels. `append(label)` returns the new row number. Use `rebuild(labels)` after sorting or replacing records, or `clear()` to release the buffers. Keep the index on its creating thread. It needs no `close()`.
 - Both search functions take `str` or `bytes`. Queries must be valid UTF-8 up to 512 bytes. Labels can include NUL and newlines. A malformed byte breaks a match. The limit is 64 MiB per `find` label or per entire index, with up to 1,048,576 rows. `find` returns the first half-open byte range or `None`. Unicode 15 simple case folding matches `Kſ` with `ks` and `σ` with `ς`. It leaves `ß` distinct from `ss` and performs no normalization.

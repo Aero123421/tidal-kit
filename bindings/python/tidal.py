@@ -2493,6 +2493,10 @@ def _widget_api(lib, kind):
         bind("select", u, p, u, u, optional=True)
         bind("selected", u, p, p, u, optional=True)
         if kind == "textarea":
+            bind("revision", C.c_uint64, p, optional=True)
+            bind("modified", u, p, optional=True)
+            bind("mark_saved", u, p, C.c_uint64, optional=True)
+            bind("find", u, p, b, u, u, optional=True)
             bind("move_to", u, p, u, u, u, optional=True)
             bind("paste", u, p, b, u, u)
         bind("text", u, p, p, u)
@@ -3554,10 +3558,50 @@ class TextArea(_Editable):
 
     @text.setter
     def text(self, value: _Text) -> None:
-        """Replace the document and clear edit history."""
+        """Start a clean document, clearing history and invalidating previous revisions."""
         data = _encode(value)
         if not self._api.set(self._ctx, data, len(data)):
             raise ValueError("Text area rejected the document")
+
+    @property
+    def revision(self) -> int:
+        """Opaque snapshot token for this document. Undo and redo restore it."""
+        token = self._api.revision(self._ctx)
+        if not token:
+            raise RuntimeError("Cannot read editor revision")
+        return int(token)
+
+    @property
+    def modified(self) -> bool:
+        """Whether the current revision differs from the last saved revision."""
+        result = self._api.modified(self._ctx)
+        if result == 0xFFFFFFFF:
+            raise RuntimeError("Cannot read editor modification status")
+        return bool(result)
+
+    def mark_saved(self, revision: Optional[int] = None) -> None:
+        """Record a successful save without writing any files.
+
+        Pass the revision captured with the saved text for a delayed write.
+        Omit it to mark the current revision. Assigning text expires old tokens.
+        """
+        token = self.revision if revision is None else _uint(revision, (1 << 64) - 1)
+        if not token or not self._api.mark_saved(self._ctx, token):
+            raise ValueError("Invalid or expired editor revision")
+
+    def find(self, query: _Text, *, backward: bool = False, ignore_case: bool = False,
+             wrap: bool = True) -> bool:
+        """Select the next match as whole glyphs. Leave the editor untouched on a miss.
+
+        Start after the selection, or before it for backward search. By default
+        wrap once. ignore_case uses Unicode simple case folding.
+        """
+        data = _encode(query, 512)
+        options = _flag(backward) | (_flag(ignore_case) << 1) | (0 if _flag(wrap) else 4)
+        result = self._api.find(self._ctx, data, len(data), options)
+        if result == 0xFFFFFFFF:
+            raise ValueError("Expected a valid UTF-8 query")
+        return bool(result)
 
     @property
     def state(self) -> TextAreaState:
