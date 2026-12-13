@@ -134,15 +134,15 @@ test "documentation controls receive real input" {
     (work / "textarea.zig").write_text(area, encoding="utf-8")
     (data,) = blocks("docs/DATA.md", "zig")
     (work / "data.zig").write_text(data, encoding="utf-8")
-    for name in ("JOBS", "TEST-SCREEN", "TEXT-WIDTH", "TEXT-SEARCH", "COMMANDS", "DIFF", "CHARTS", "WORKERS", "GRAPHICS", "INSPECT", "PANES", "SPLIT", "CHOOSE", "LOGS"):
+    for name in ("JOBS", "TEST-SCREEN", "TEXT-WIDTH", "TEXT-SEARCH", "COMMANDS", "DIFF", "CHARTS", "WORKERS", "GRAPHICS", "INSPECT", "PANES", "SPLIT", "CHOOSE", "LOGS", "SHEET", "DATA-GRID"):
         snippets = blocks(f"docs/{name}.md", "zig")
         if name == "DIFF":
             viewer, search = snippets
             source = viewer + "\n" + search
         else:
             (source,) = snippets
-        if name == "LOGS" and snippets != blocks("docs/LOGS.ja.md", "zig"):
-            raise ValueError("Logs examples differ across translations")
+        if name in ("LOGS", "SHEET", "DATA-GRID") and snippets != blocks(f"docs/{name}.ja.md", "zig"):
+            raise ValueError(f"{name} examples differ across translations")
         if name == "COMMANDS":
             source = 'const ui = @import("tidal");\n' + source + """
 test "registered command" {

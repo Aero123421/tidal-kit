@@ -1,5 +1,7 @@
 # Large datasets in Zig
 
+Use [DataGrid](DATA-GRID.md) for cell navigation, rectangular selections, frozen columns or a custom renderer. [Sheet](SHEET.md) shows how to fetch a window from a CSV file. For searchable ANSI logs with worker threads, see [Logs](LOGS.md).
+
 Use `ui.data.Table` when records live in your application, `ui.data.Tree` for a fixed hierarchy with changing expansion, and `ui.data.LogView` for bounded streaming history. All three accept a clipped `ui.Canvas` and a `ui.widgets.Theme`. Keep the view state between frames. Drawing and handling input use no heap allocations inside these views.
 
 ## A complete table, tree and log

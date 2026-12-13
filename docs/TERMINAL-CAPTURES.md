@@ -1,0 +1,44 @@
+# Reproduce the terminal screenshots
+
+The PNGs below are **window captures of running programs**. Each program draws its own contents. The small windows show what a user sees after resizing. No borders, titles, shading or labels were added to the images.
+
+## Run the programs
+
+From a checkout with Zig 0.14.1, build once. For the RGB examples, run the binaries in a local Kitty terminal with normal stdin and stdout. Use the default font size in your own terminal if you just want to try the interface.
+
+```sh
+zig build apps -Doptimize=ReleaseSafe
+zig-out/bin/inspect
+zig-out/bin/sheet
+zig-out/bin/logs
+```
+
+| Program and options | What to do at 96 × 24 | What to check at 57 × 16 |
+| --- | --- | --- |
+| [Inspect](INSPECT.md) | [Wipe centered](inspect.png) at 50%. Press **d** for [Changes](inspect-difference.png), then **w**. | [The map fits](inspect-narrow.png), with the same point on the divider. |
+| `inspect --images=cells` | [Portable map](inspect-cells.png) with terminal lettering | Zoom, then use **0** to fit. |
+| [Sheet](SHEET.md) | The [initial selection](sheet.png) is Reykjavík in April. Move Right to May. | [Month and hours](sheet-narrow.png) move to the top line. The frozen city and May stay in view. |
+| `sheet --images=cells` | Shift+Right, Shift+Down. Inspect [statistics over four values](sheet-cells.png). | The range and active cell survive. |
+| `sheet --mono` | Shift+Down, Shift+Right. Check [selection without color](sheet-mono.png). | The cursor and selection remain distinct. |
+| [Logs](LOGS.md) | Press Ctrl+F, type `s19` and press Enter. The [first result](logs.png) crosses a change of text style. | [The file list moves](logs-narrow.png). The same line and match stay selected. |
+| [Go chart](PANES.md) | Run [the Go example](../bindings/go/cmd/pixels/main.go) with pixel support. Press Right to select 10:00. | [The point stays round](go-chart.png) as the scale changes. |
+
+The sample inputs are deterministic. [Inspect](../examples/inspect_map.zig) uses two generated maps, [Sheet](../examples/sheet_sun.zig) uses a solar model and [Logs](../examples/log_source.zig) reads its own fixtures when given no files. No server, external data, image generator or recording is involved.
+
+## Check resize and exit
+
+For these captures, Kitty 0.41.1 ran under X11 with Xvfb and Mesa software rendering on Linux x86-64. The terminal used DejaVu Sans Mono at 13 points with 10 × 21 pixel cells. A different DPI or font changes window sizes and text. CJK glyphs depend on font fallback. To match the terminal settings, run from a local desktop session.
+
+```sh
+kitty -c NONE -o remember_window_size=no \
+  -o initial_window_width=96c -o initial_window_height=24c \
+  -o 'font_family=DejaVu Sans Mono' -o font_size=13 \
+  -o shell_integration=disabled -o enable_audio_bell=no \
+  -o 'background=#10151f' -o 'foreground=#e4ebff'
+```
+
+1. Capture the application after a key changes the view. Wait for any search or image update to finish.
+2. Resize to 57 × 16, then back to 96 × 24. Capture again without touching the keyboard. Compare against the **changed** view from step 1.
+3. Exit with **q**, Esc in the Go chart, or Esc twice in Logs after the search. Compare `stty -g` before launch and after exit. Type a line into the shell to check input.
+
+The captures used ImageMagick's `import -window`. In the recorded runs, `compare -metric AE changed.png restored.png null:` reported zero differing pixels after resizing back. Terminal flags matched and the shell accepted a line. This check covers one X11 configuration. Compare [cell snapshots](TEST-SCREEN.md) for repeatable layout assertions across machines. A snapshot omits terminal font rendering and resolves pending image panes to cells.
