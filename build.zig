@@ -93,6 +93,7 @@ pub fn build(b: *std.Build) void {
         .{ "tour", "examples/tour.zig", false, "Replay the Projects example as a self-contained SVG" },
         .{ "commands", "examples/commands.zig", true, "Find and preview actions in a command palette" },
         .{ "jobs", "examples/jobs.zig", true, "Pick from 100,000 jobs with a virtual list" },
+        .{ "scroll-form", "examples/scroll_form.zig", true, "Edit a short form with a pinned action row" },
         .{ "gallery", "examples/gallery.zig", true, "Explore widgets, forms and virtual lists" },
         .{ "editor", "examples/editor.zig", true, "Edit a UTF-8 file" },
         .{ "logs", "examples/logs.zig", true, "Filter log files and inspect error summaries" },

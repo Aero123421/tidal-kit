@@ -1,5 +1,6 @@
 """Linux x86-64 release smoke tests. Run with python3 tests/integration.py -v."""
 
+import json
 import os
 from pathlib import Path
 import platform
@@ -185,6 +186,44 @@ class ReleaseTests(TerminalTest):
         self.command(b"?", "Keyboard guide")
         self.command(b"\r1", "Twilight lake")
         self.finish()
+
+    def start_scroll_form(self, cols, rows):
+        # Keep stdout separate so a successful save must be pure JSON.
+        from tty_session import attached
+        self.resize(cols, rows)
+        self.color = False
+        self.proc = subprocess.Popen(
+            attached([BIN / "scroll-form"], fd=2), cwd=self.cwd, start_new_session=True,
+            env=dict(os.environ, TERM="xterm-256color", NO_COLOR="1"),
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=self.slave,
+        )
+        self.addCleanup(self.proc.stdout.close)
+        self.addCleanup(self.reap)
+
+    def test_scroll_form_resize_and_save(self):
+        self.start_scroll_form(30, 3)
+        self.expect("1-2/6")
+        self.command(b"\t" * 5 + b" ", "[x] Weekly digest")
+        self.expect("5-6/6")
+        self.resize(24, 1)
+        self.expect("[x] Weekly digest")
+        self.command(b"\033[Z", "New releases")
+        self.resize(44, 5)
+        self.expect("Notifications")
+        self.expect("[x] Weekly digest")
+        self.expect("4-6/6")
+        self.finish(b"\x13")  # Ctrl+S
+        self.assertEqual(json.loads(self.proc.stdout.read()), {
+            "mentions": True, "assignments": True, "reviews": False,
+            "failures": True, "releases": False, "digest": True,
+        })
+
+    def test_scroll_form_cancel_without_stdout(self):
+        self.start_scroll_form(24, 1)
+        self.expect("[x] Direct mentions")
+        self.command(b" ", "[ ] Direct mentions")
+        self.finish(b"\033")
+        self.assertEqual(self.proc.stdout.read(), b"")
 
     def test_projects(self):
         self.start("projects", "Project review", "Resize to 30×14")

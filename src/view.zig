@@ -6,6 +6,9 @@ const widgets = @import("widgets.zig");
 const unicode = @import("unicode.zig");
 const scene = @import("scene.zig");
 const layout = @import("layout.zig");
+const forms = @import("scroll_form.zig");
+pub const Scroll = forms.Scroll;
+pub const ScrollOptions = forms.Options;
 const input = @import("input.zig");
 const TextArea = @import("textarea.zig");
 const Picker = @import("picker.zig").Picker;
@@ -41,7 +44,7 @@ pub const Box = struct {
 pub const max_depth = 24;
 pub const max_children = 64;
 pub const max_nodes = 1024;
-pub const DrawError = error{ TooDeep, TooManyChildren, TooManyNodes, InvalidControl, MissingState, DuplicateId, DuplicateShortcut };
+pub const DrawError = error{ TooDeep, TooManyChildren, TooManyNodes, InvalidControl, MissingState, DuplicateId, DuplicateShortcut, NestedScroll };
 
 // Use the painted origin, but resnap if a batched edit changed the string.
 fn placeCaret(editor: *widgets.Editor, first: usize, bounds: core.Rect, mouse: input.Mouse, extend: bool) void {
@@ -66,7 +69,11 @@ fn placeCaret(editor: *widgets.Editor, first: usize, bounds: core.Rect, mouse: i
 }
 
 const Kind = enum { button, checkbox, field, text_area, picker, list, tabs, custom };
+// Compact indices into this draw only. No borrowed nodes or Scroll pointers
+// survive draw. Column 0 denotes an ordinary control.
+const Slot = struct { column: u16 = 0, child: u8 = 0, offscreen: bool = false };
 const Control = struct {
+    slot: Slot = .{},
     kind: Kind,
     shortcut: ?u21 = null,
     count: usize = 0,
@@ -135,6 +142,7 @@ pub fn UI(comptime Id: type) type {
         pub const Node = struct {
             content: union(enum) {
                 group: struct { axis: layout.Axis, options: Box, children: []const Node, title: ?Text = null },
+                scroll_column: struct { column: forms.Column, children: []const Node },
                 label: Text,
                 paragraph: Text,
                 progress: f32,
@@ -276,6 +284,15 @@ pub fn UI(comptime Id: type) type {
         pub fn column(options: Box, children: []const Node) Node {
             return .{ .content = .{ .group = .{ .axis = .vertical, .options = options, .children = children } } };
         }
+        /// A vertical form that reveals keyboard focus one whole child at a
+        /// time. Keep a separate Scroll per column. Direct children may be
+        /// groups, but scrolling columns cannot contain another one.
+        pub fn scrollColumn(state: *Scroll, options: ScrollOptions, children: []const Node) Node {
+            return .{ .content = .{ .scroll_column = .{
+                .column = .{ .state = state, .options = options },
+                .children = children,
+            } } };
+        }
         pub fn row(options: Box, children: []const Node) Node {
             return .{ .content = .{ .group = .{ .axis = .horizontal, .options = options, .children = children } } };
         }
@@ -376,7 +393,7 @@ pub fn UI(comptime Id: type) type {
             const index = Index.indexOf(id);
             const scope = if (self.depth == 0) scene.root_scope else self.scopes[self.depth - 1].id;
             for (self.regions[0..self.len]) |r| {
-                if (r.id == index and r.scope == scope and !r.hidden and !r.disabled) return r.clip;
+                if (r.id == index and r.scope == scope and r.pointer and !r.hidden and !r.disabled) return r.clip;
             }
             return null;
         }
@@ -418,19 +435,26 @@ pub fn UI(comptime Id: type) type {
             s.beginFrame();
             if (dialog != null and s.depth == 0) s.push(1) catch unreachable;
             if (dialog == null and s.depth != 0) _ = s.pop();
+            // The first pass discovers the complete Tab order, including
+            // keyboard-only rows. Only a newly hidden focus needs a second
+            // geometry pass. Both are paint-free, even for custom controls.
             var pass = Pass{ .s = &s };
-            try self.walk(model, &pass, c, &root, self.theme, false, 1);
-            if (dialog) |d| {
-                pass.scope = 1;
-                const frame = layout.center(c, d.width, d.height);
-                try self.walk(model, &pass, frame.view(frame.bounds().inset(1, 1)), &d.body, self.theme, false, 1);
+            try self.measure(model, &pass, c, &root, dialog);
+            var reveal = Slot{};
+            if (s.focused_id) |focused_id| {
+                const slot = self.controls[@intCast(focused_id)].slot;
+                if (slot.offscreen) {
+                    reveal = slot;
+                    s.beginFrame();
+                    pass = .{ .s = &s, .reveal = reveal };
+                    try self.measure(model, &pass, c, &root, dialog);
+                }
             }
-            s.endFrame();
             self.save(&s);
             self.last_error = null;
 
             c.clear(self.theme.normal());
-            pass = .{ .s = &s, .painting = true };
+            pass = .{ .s = &s, .painting = true, .reveal = reveal };
             try self.walk(model, &pass, c, &root, self.theme, false, 1);
             if (dialog) |d| {
                 const overlay = scene.modal(c, d.title, .{ .theme = self.theme, .width = d.width, .height = d.height, .dim = d.dim });
@@ -443,7 +467,20 @@ pub fn UI(comptime Id: type) type {
             painting: bool = false,
             scope: scene.Id = 0,
             remaining: usize = max_nodes,
+            columns: u16 = 0,
+            slot: Slot = .{},
+            reveal: Slot = .{},
         };
+
+        fn measure(self: *Self, model: anytype, pass: *Pass, c: Canvas, root: *const Node, dialog: ?Dialog) DrawError!void {
+            try self.walk(model, pass, c, root, self.theme, false, 1);
+            if (dialog) |d| {
+                pass.scope = 1;
+                const frame = layout.center(c, d.width, d.height);
+                try self.walk(model, pass, frame.view(frame.bounds().inset(1, 1)), &d.body, self.theme, false, 1);
+            }
+            pass.s.endFrame();
+        }
 
         fn walk(self: *Self, model: anytype, pass: *Pass, canvas: Canvas, node: *const Node, inherited: Theme, disabled: bool, depth: usize) DrawError!void {
             if (depth > max_depth) return error.TooDeep;
@@ -463,17 +500,35 @@ pub fn UI(comptime Id: type) type {
                 }
             }
             c = c.view(c.bounds().inset(node.pad_x, node.pad_y));
-            if (node.content == .group) {
-                const g = node.content.group;
-                if (g.children.len > max_children) return error.TooManyChildren;
-                const axis: layout.Axis = if (c.w < g.options.stack_below) .vertical else g.axis;
+            if (node.content == .group or node.content == .scroll_column) {
+                const scrolling = node.content == .scroll_column;
+                const children = if (scrolling) node.content.scroll_column.children else node.content.group.children;
+                if (children.len > max_children) return error.TooManyChildren;
+                const axis: layout.Axis = if (scrolling or c.w < node.content.group.options.stack_below) .vertical else node.content.group.axis;
                 var tracks: [max_children]layout.Track = undefined;
                 var areas: [max_children]Canvas = undefined;
-                for (g.children, 0..) |*child, i| tracks[i] = child.track(axis, c);
-                const sizes = tracks[0..g.children.len];
-                const gap = layout.compactGap(if (axis == .horizontal) c.w else c.h, g.options.gap, sizes);
-                const views = layout.splitInto(c, axis, gap, sizes, &areas) catch unreachable;
-                for (g.children, views) |*child, view| try self.walk(model, pass, view, child, t, inactive, depth + 1);
+                const sizes = tracks[0..children.len];
+                const views = areas[0..children.len];
+                for (children, sizes) |*child, *track| track.* = child.track(axis, c);
+                if (scrolling) {
+                    if (pass.slot.column != 0) return error.NestedScroll;
+                    const spec = node.content.scroll_column.column;
+                    pass.columns += 1;
+                    const reveal: ?usize = if (pass.columns == pass.reveal.column) pass.reveal.child else null;
+                    const range = forms.place(max_children, c, spec, sizes, views, reveal);
+                    for (children, views, 0..) |*child, area, i| {
+                        const offscreen = i < range.first or i >= range.end;
+                        if (pass.painting and offscreen) continue;
+                        pass.slot = .{ .column = pass.columns, .child = @intCast(i), .offscreen = offscreen };
+                        try self.walk(model, pass, area, child, t, inactive, depth + 1);
+                    }
+                    pass.slot = .{};
+                    if (pass.painting) spec.state.* = range;
+                } else {
+                    const gap = layout.compactGap(if (axis == .horizontal) c.w else c.h, node.content.group.options.gap, sizes);
+                    _ = layout.splitInto(c, axis, gap, sizes, views) catch unreachable;
+                    for (children, views) |*child, area| try self.walk(model, pass, area, child, t, inactive, depth + 1);
+                }
                 return;
             }
             if (node.content == .field or node.content == .checkbox or node.content == .tabs) c.h = @min(c.h, 1);
@@ -497,22 +552,30 @@ pub fn UI(comptime Id: type) type {
             };
             const id = node.id orelse return error.InvalidControl;
             const index = Index.indexOf(id);
-            var control = Control{ .kind = kind, .shortcut = node.key };
+            var control = Control{ .kind = kind, .shortcut = node.key, .slot = pass.slot };
             switch (control.kind) {
                 .field => _ = try binding(Field, model, id),
-                .text_area => _ = try binding(TextArea, model, id),
+                .text_area => {
+                    _ = try binding(TextArea, model, id);
+                    control.visible = c.h;
+                },
                 .checkbox => _ = try binding(bool, model, id),
-                .picker => control.count = (try binding(Picker, model, id)).count,
+                .picker => {
+                    control.count = (try binding(Picker, model, id)).count;
+                    control.visible = c.h -| 1; // The query occupies the first row.
+                },
                 .list, .tabs => {
                     _ = try binding(widgets.Selection, model, id);
                     control.count = if (control.kind == .list) node.content.list.len else node.content.tabs.len;
+                    // A PageDown can follow Tab in the same input batch.
+                    control.visible = if (control.kind == .list) c.h else @min(control.count, @max(1, c.w / 8));
                 },
                 else => {},
             }
             if (node.key) |key| for (self.regions[0..pass.s.len]) |r| {
                 if (r.scope == pass.scope and self.controls[@intCast(r.id)].shortcut == key) return error.DuplicateShortcut;
             };
-            pass.s.register(index, c, .{ .disabled = inactive, .scope = pass.scope, .capture = control.kind == .custom or control.kind == .text_area }) catch return error.DuplicateId;
+            pass.s.register(index, c, .{ .disabled = inactive, .scope = pass.scope, .pointer = !pass.slot.offscreen, .capture = control.kind == .custom or control.kind == .text_area }) catch return error.DuplicateId;
             if (self.drag_state) |grab| {
                 if (pass.s.captured_id == index) {
                     const previous = self.controls[index];
@@ -532,7 +595,7 @@ pub fn UI(comptime Id: type) type {
                 .accent => core.Style{ .fg = t.accent, .bg = t.bg, .attrs = .{ .bold = true } },
             };
             switch (node.content) {
-                .group => unreachable,
+                .group, .scroll_column => unreachable,
                 .spacer => {},
                 .label => |label| widgets.label(c, label, node.alignment, style),
                 .paragraph => |label| _ = widgets.paragraph(c, label, style),
@@ -562,9 +625,7 @@ pub fn UI(comptime Id: type) type {
                     const control = &self.controls[Index.indexOf(node.id.?)];
                     if (control.kind == .list) {
                         widgets.listFocused(c, labels, sel, t, active);
-                        control.visible = c.h;
                     } else {
-                        control.visible = @min(labels.len, @max(1, c.w / 8));
                         sel.fit(labels.len, control.visible);
                         for (0..control.visible) |i| {
                             const x = i * c.w / control.visible;
@@ -677,10 +738,14 @@ pub fn UI(comptime Id: type) type {
             };
             if (ev == .mouse and ev.mouse.kind == .press and ev.mouse.button == .left) self.drag_state = null;
             if (s.dispatch(ev, &result, Route.receive)) result.action = .redraw;
-            if (result.routed) |msg| {
+            if (result.routed) |*msg| {
+                // Batched Tab + typing can reach a row before its first paint.
+                // Do not expose the measurement canvas as a real hit region.
+                if (self.controls[@intCast(msg.current)].slot.offscreen) msg.bounds = .{};
                 if (ev == .mouse) {
-                    if (self.selectText(model, &s, msg, &result)) return result;
-                    if (self.scroll(model, &s, msg, &result)) return result;
+                    if (self.wheelColumn(&s, msg.*)) return .{ .action = .redraw };
+                    if (self.selectText(model, &s, msg.*, &result)) return result;
+                    if (self.scroll(model, &s, msg.*, &result)) return result;
                 }
             }
             if (result.routed) |msg| self.respond(model, result.target.?, msg, &result) catch {
@@ -688,6 +753,34 @@ pub fn UI(comptime Id: type) type {
             };
             if (result.activated != null or result.changed != null or result.rejected != null) result.action = .redraw;
             return result;
+        }
+
+        // Move by one eligible control without wrapping or leaving the
+        // column. Lists, editors and custom controls own their wheel events.
+        fn wheelColumn(self: *Self, s: *scene.Scene, msg: scene.Routed) bool {
+            const m = msg.event.mouse;
+            if (m.kind != .press or s.captured_id != null) return false;
+            const up = m.button == .wheel_up;
+            if (!up and m.button != .wheel_down) return false;
+            const hit = self.controls[@intCast(msg.current)];
+            const group_id = hit.slot.column;
+            if (group_id == 0 or (hit.kind != .button and hit.kind != .checkbox and hit.kind != .field)) return false;
+            var anchor = msg.current;
+            if (s.focused_id) |focused_id| {
+                if (self.controls[@intCast(focused_id)].slot.column == group_id) anchor = focused_id;
+            }
+            var overflow = false;
+            var found = false;
+            var next: ?scene.Id = null;
+            for (0..s.len) |i| {
+                const r = s.regions[if (up) s.len - 1 - i else i];
+                const slot = self.controls[@intCast(r.id)].slot;
+                if (slot.column != group_id or r.hidden or r.disabled) continue;
+                overflow = overflow or slot.offscreen;
+                if (found and next == null) next = r.id;
+                if (r.id == anchor) found = true;
+            }
+            return overflow and s.focus(next orelse return false);
         }
 
         fn selectText(self: *Self, model: anytype, s: *scene.Scene, msg: scene.Routed, result: *Result) bool {
@@ -761,6 +854,18 @@ pub fn UI(comptime Id: type) type {
             return true;
         }
 
+        // A page key can arrive before a just-focused row has been painted.
+        // Supply the measured height only while the widget handles this key.
+        // Its previous viewport must remain intact for pointer hit testing.
+        fn handleMeasured(state: anytype, height: *usize, ctrl: Control, ev: input.Event) @TypeOf(state.handle(ev)) {
+            if (!ctrl.slot.offscreen or ev != .key or
+                (ev.key.code != .page_up and ev.key.code != .page_down)) return state.handle(ev);
+            const painted = height.*;
+            height.* = ctrl.visible;
+            defer height.* = painted;
+            return state.handle(ev);
+        }
+
         fn respond(self: *Self, model: anytype, id: Id, msg: scene.Routed, result: *Result) DrawError!void {
             const ev = msg.event;
             const ctrl = self.controls[Index.indexOf(id)];
@@ -787,7 +892,7 @@ pub fn UI(comptime Id: type) type {
                         return;
                     }
                     // The editor tracks its painted origin and handles drags outside it.
-                    switch (state.handle(ev) catch .rejected) {
+                    switch (handleMeasured(state, &state.model.viewport.h, ctrl, ev) catch .rejected) {
                         .edited => result.changed = id,
                         .moved => result.action = .redraw,
                         .rejected => result.rejected = id,
@@ -819,7 +924,7 @@ pub fn UI(comptime Id: type) type {
                 },
                 .picker => {
                     const state = try binding(Picker, model, id);
-                    switch (state.handle(ev)) {
+                    switch (handleMeasured(state, &state.rows, ctrl, ev)) {
                         .changed => result.changed = id,
                         .chosen => result.activated = id,
                         .rejected => result.rejected = id,
@@ -1540,4 +1645,8 @@ test "view bounds follow clipped nested controls and disappear on invalidation o
         V.button(.save, "A"), V.button(.save, "B"),
     }), null));
     try expect(v.bounds(.save) == null and v.bounds(.cancel) == null);
+}
+
+test {
+    _ = @import("scroll_form_test.zig");
 }
