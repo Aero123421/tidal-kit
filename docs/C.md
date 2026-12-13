@@ -78,7 +78,18 @@ With a nonempty `NO_COLOR`, `tidal_run` starts the drawing surface in monochrome
 
 - **Draw** receives a borrowed surface and its current rectangle in cells. Paint the whole frame and return nonzero on success. Clear first to erase old text. The renderer sends only changed cells. Leave resizing, presenting and destroying this surface to the runner.
 - **Update** returns `TIDAL_IGNORE`, `TIDAL_REDRAW`, `TIDAL_QUIT` or `TIDAL_FAIL`. Several updates can arrive before a draw. The queue checks that the visible dialog matches its state before acting on another key.
-- **Cleanup** runs on Ctrl+C, EOF, a quit action or a reported error. Return normally from callbacks. Avoid `exit`, `longjmp` and C++ exceptions across the runner. Print diagnostics after `tidal_run` returns. Its result is NULL on success or a static message on failure. There are no installed process signal handlers.
+- **Cleanup** runs on Ctrl+C, EOF, a quit action or a reported error. Return normally from callbacks. Avoid `exit`, `longjmp` and C++ exceptions across the runner. Print diagnostics after `tidal_run` returns. Its result is NULL on success or a static message on failure. By default, the host owns all process signal handlers.
+
+## Run a foreground CLI
+
+If your program owns the process and its signals, set `.flags = TIDAL_STANDALONE` as in [queue.c](../examples/queue.c). The same flag works with `tidal_app_open_ex`. Leave it off in an embedded runtime or a library that can be unloaded. Keep Tidal loaded for the life of the process. The blocking picker `tidal_pick_ex` rejects this flag.
+
+On Linux and macOS the session temporarily handles SIGINT, SIGTERM, SIGHUP and SIGWINCH. Closing restores the previous handlers. Keep these signals unblocked. Signal handlers only set flags. The loop acts on them when it regains control.
+
+- SIGINT, SIGTERM and SIGHUP request a normal exit (`TIDAL_DONE` for a pull loop), even during a stalled frame write. A callback must still return. If interrupted during terminal setup, opening can fail. Always close a successfully opened session once. On blocked output, cleanup prioritizes restoring input settings and some screen modes may remain active.
+- SIGWINCH forces a full repaint even if the terminal returns to the same size. With default SIGTSTP and SIGCONT dispositions, the app yields the terminal before suspension and repaints on foreground resume. See [job control](JOB-CONTROL.md) for limits including forced stops. Raw Ctrl+Z remains a key.
+
+Windows keeps its console signal policy. On all three platforms, standalone mode also lets the user abandon an unfinished bracketed paste. After at least 500 ms without input, pressing Ctrl+C alone ends the session. Windows requires a native Ctrl+C key record. Discard any partial paste on exit. This gesture also applies when `TIDAL_HANDLE_CTRL_C` routes ordinary Ctrl+C keys to your callback.
 
 ## Route input to controls
 
@@ -131,7 +142,7 @@ The helpers return the center of a reported pixel in cell units. On a cell-only 
 
 ## Let the app handle Ctrl+C
 
-The default loop exits on Ctrl+C. Use `.flags = TIDAL_HANDLE_CTRL_C` in a `tidal_program` to receive that key in the event callback. This lets an editor copy its selection or a search cancel its current request. Provide a separate exit such as Esc. Bytes inside a bracketed paste remain paste data. The flag changes terminal input only. Signal handlers belong to the host process.
+The default loop exits on Ctrl+C. Use `.flags = TIDAL_HANDLE_CTRL_C` in a `tidal_program` to receive that key in the event callback. This lets an editor copy its selection or a search cancel its current request. Provide a separate exit such as Esc. Bytes inside a bracketed paste remain paste data. This flag alone changes terminal input only. Combine it with `TIDAL_STANDALONE` using `|` for the foreground CLI behavior above.
 
 ## Schedule work without a busy loop
 

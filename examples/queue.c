@@ -160,7 +160,7 @@ int main(int argc, char **argv) {
     const char *error = NULL;
     if (!q.picker || !q.focus) error = "Cannot create controls";
     else if (argc == 1) {
-        const tidal_program app = {.draw = draw, .update = update, .mouse = 1};
+        const tidal_program app = {.draw = draw, .update = update, .mouse = 1, .flags = TIDAL_STANDALONE};
         error = tidal_run(&app, &q);
     } else if (!snapshot(&q, argc == 4 ? size_arg(argv[2]) : 72,
                             argc == 4 ? size_arg(argv[3]) : 14)) error = "Cannot export queue";

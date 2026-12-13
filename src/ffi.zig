@@ -742,7 +742,7 @@ fn openApp(mouse: u32, tick_ms: u32) callconv(.c) ?*Session {
 
 fn openAppOptions(mouse: u32, tick_ms: u32, flags: u32, inline_rows: u32) callconv(.c) ?*Session {
     if (inline_rows > 8192 or (inline_rows != 0 and mouse != 0)) return null;
-    if (flags & ~@as(u32, 0xf11) != 0 or (flags & 0xf00 != 0 and mouse == 0)) return null;
+    if (flags & ~@as(u32, 0xf31) != 0 or (flags & 0xf00 != 0 and mouse == 0)) return null;
     const pixels: @import("terminal.zig").MousePixels = switch (flags & 0xe00) {
         0 => .off,
         0x200 => .auto,
@@ -761,6 +761,7 @@ fn openAppOptions(mouse: u32, tick_ms: u32, flags: u32, inline_rows: u32) callco
         .hover = flags & 0x100 != 0,
         .mouse_pixels = pixels,
         .controlling_tty = flags & 1 != 0,
+        .standalone = flags & 0x20 != 0,
         .inline_rows = @intCast(inline_rows),
     }, tick_ms) catch {
         allocator.destroy(session);
@@ -809,7 +810,12 @@ fn sessionStep(handle: ?*Session, redraw: u32, out: ?*[6]u32, waker: ?*Waker, ti
     session.mouse_pixel = null;
     const dst = out orelse return failed;
     if (redraw > 1) return failed;
-    const step = (session.poll(redraw == 1, waker, timeout_ms) catch return failed) orelse return 5;
+    const step = (session.poll(redraw == 1, waker, timeout_ms) catch |err| {
+        // Like a standalone Zig model without a pasteRecovery callback,
+        // stop on an explicit recovery gesture. Never replay paste bytes.
+        if (@as(anyerror, err) == error.PasteInterrupted or terminal.stopRequested(&session.tty)) return 0;
+        return failed;
+    }) orelse return 5;
     const words: [6]u32 = switch (step) {
         .done => return 0,
         .event => |e| blk: {
@@ -864,9 +870,12 @@ fn presentApp(handle: ?*Session, surface: ?*Context) callconv(.c) u32 {
     if (ctx.pictures) |q| {
         if (q.ticket != draw_ticket.load(.monotonic) or session.pictures == null) ctx.resolve();
     }
-    session.presentWithImages(&ctx.renderer, ctx.pictures) catch {
+    session.presentWithImages(&ctx.renderer, ctx.pictures) catch |err| {
         session.invalidate();
         ctx.renderer.invalidate();
+        // Shutdown may have interrupted a blocked write. The next poll
+        // reports DONE and close still owns terminal and image cleanup.
+        if (@as(anyerror, err) == error.TerminalStopped and terminal.stopRequested(&session.tty)) return 1;
         return 0;
     };
     terminal_frame +%= 1;
@@ -882,10 +891,13 @@ fn closeApp(handle: ?*Session) callconv(.c) u32 {
     defer allocator.destroy(session);
     var ok: u32 = 1;
     if (session.pictures) |out| {
-        terminal.beginCleanup(&session.tty);
-        out.close(terminal.frameWriter(&session.tty)) catch {
-            ok = 0;
-        };
+        // A suspended job has already handed the terminal to its shell.
+        if (builtin.os.tag == .windows or !session.tty.suspended) {
+            terminal.beginCleanup(&session.tty);
+            out.close(terminal.frameWriter(&session.tty)) catch |err| {
+                if (!session.tty.options.standalone or @as(anyerror, err) != error.WouldBlock) ok = 0;
+            };
+        }
         allocator.destroy(out);
     }
     session.tty.restore() catch return 0;
@@ -897,7 +909,7 @@ fn pickApp(bytes: ?[*]const u8, len: u32, mode: u32) callconv(.c) u32 {
 }
 
 fn pickAppOptions(bytes: ?[*]const u8, len: u32, mode: u32, flags: u32, inline_rows: u32) callconv(.c) u32 {
-    if (len == 0 or len > max_text or mode > 2) return failed;
+    if (len == 0 or len > max_text or mode > 2 or flags & 0x20 != 0) return failed;
     const labels = (bytes orelse return failed)[0..len];
     const session = openAppOptions(@intFromBool(inline_rows == 0), 0, flags, inline_rows) orelse return failed;
     const result = @import("native_app.zig").choose(session, allocator, labels, @enumFromInt(mode)) catch failed;

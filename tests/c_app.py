@@ -4,11 +4,13 @@ import fcntl
 import os
 from pathlib import Path
 import shlex
+import signal
 import struct
 import subprocess
 import sys
 import tempfile
 import termios
+import time
 import unicodedata
 import unittest
 
@@ -124,6 +126,66 @@ int main(void) {
 """
 
 
+STANDALONE = r"""
+#ifdef __APPLE__
+#define _DARWIN_C_SOURCE 1 /* SIGWINCH */
+#else
+#define _POSIX_C_SOURCE 200809L
+#endif
+#include <tidal_app.h>
+#include <assert.h>
+#include <signal.h>
+
+static volatile sig_atomic_t previous;
+static void handler(int sig) { previous = sig; }
+static const int signals[] = {SIGINT, SIGTERM, SIGHUP, SIGWINCH};
+
+static void check_handlers(void) {
+    for (unsigned i = 0; i < sizeof signals / sizeof *signals; ++i) {
+        struct sigaction old;
+        assert(!sigaction(signals[i], NULL, &old));
+        assert(old.sa_handler == handler && sigismember(&old.sa_mask, SIGUSR1) == 1);
+    }
+}
+static int draw(void *model, tidal_ctx *ctx, tidal_rect screen) {
+    const uint8_t rgb[] = {80, 180, 240};
+    tidal_text(ctx, 0, 0, screen.w, *(int *)model ? "COPIED" : "active", 6, 0xffffff, 0, 0);
+    return tidal_draw_rgb(ctx, 0, 2, 2, 2, rgb, sizeof rgb, 1, 1, TIDAL_IMAGE_STRETCH, 0, 0);
+}
+static enum tidal_action update(void *model, enum tidal_step step, const tidal_event *e) {
+    if (step == TIDAL_EVENT && e->kind == TIDAL_KEY) {
+        if (e->key.cp == 'q') return TIDAL_QUIT;
+        if (e->key.cp == 'c' && e->mods == TIDAL_CTRL) {
+            *(int *)model = 1;
+            return TIDAL_REDRAW;
+        }
+    }
+    return TIDAL_IGNORE;
+}
+int main(void) {
+    struct sigaction action = {0};
+    sigemptyset(&action.sa_mask);
+    action.sa_handler = SIG_DFL;
+    assert(!sigaction(SIGTSTP, &action, NULL) && !sigaction(SIGCONT, &action, NULL));
+    sigaddset(&action.sa_mask, SIGUSR1);
+    action.sa_handler = handler;
+    for (unsigned i = 0; i < sizeof signals / sizeof *signals; ++i)
+        assert(!sigaction(signals[i], &action, NULL));
+    assert(!tidal_app_open_ex(1, 0, TIDAL_STANDALONE, 5));
+    assert(!tidal_app_open_ex(0, 0, TIDAL_STANDALONE | 0x80, 0));
+    assert(tidal_pick_ex((const uint8_t *)"a", 2, 0, TIDAL_STANDALONE, 0) == UINT32_MAX);
+    check_handlers();
+    int copied = 0;
+    const tidal_program app = {.draw = draw, .update = update,
+        .flags = TIDAL_STANDALONE | TIDAL_HANDLE_CTRL_C, .images = TIDAL_IMAGES_KITTY};
+    assert(!tidal_run(&app, &copied));
+    check_handlers();
+    assert(!previous && !raise(SIGTERM) && previous == SIGTERM);
+    return 0;
+}
+"""
+
+
 # Run the same callback on a cell terminal and on a simulated pixel terminal.
 POINTER = r"""
 #include <tidal_app.h>
@@ -178,13 +240,15 @@ def setUpModule():
     pointer.write_text(POINTER)
     interrupt = work / "interrupt.c"
     interrupt.write_text(INTERRUPT)
+    standalone = work / "standalone.c"
+    standalone.write_text(STANDALONE)
     counter = work / "counter.c"
     guide = (ROOT / "docs/C.md").read_text(encoding="utf-8")
     snippets = [block.split("```", 1)[0] for block in guide.split("```c\n")[1:]]
     counter.write_text(snippets[0])
     override = work / "override.c"
     override.write_text(snippets[0].replace("tidal_clear(ctx,", "if (!tidal_set_mode(ctx, 0)) return 0;\n    tidal_clear(ctx,"))
-    for source in (ROOT / "examples/queue.c", probe, pointer, counter, interrupt, override):
+    for source in (ROOT / "examples/queue.c", probe, pointer, counter, interrupt, override, standalone):
         subprocess.run([*shlex.split(os.environ.get("CC", "cc")), "-std=c11", *flags,
                         source, *links, "-o", work / source.stem], check=True)
     hover = "#include <tidal_app.h>\n" + snippets[1] + "\nint main() { tidal_event e{}; return over_handle(&e); }"
@@ -193,11 +257,79 @@ def setUpModule():
 
 
 class Queue(TerminalTest):
-    def launch(self, name="queue", *, no_color="1"):
+    def launch(self, name="queue", *, no_color="1", group=False):
         self.color = False
         self.proc = subprocess.Popen([work / name], cwd=self.cwd, env=dict(env, NO_COLOR=no_color),
-                                     stdin=self.slave, stdout=self.slave, stderr=self.slave)
+                                     stdin=self.slave, stdout=self.slave, stderr=self.slave,
+                                     preexec_fn=os.setpgrp if group else None)
         self.addCleanup(self.reap)
+
+    def test_standalone_signals(self):
+        for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+            with self.subTest(sig=sig):
+                self.launch("standalone")
+                self.expect("active")
+                self.proc.send_signal(sig)
+                self.expect("\033[?1049l")
+                self.assertEqual(self.proc.wait(timeout=TIMEOUT), 0)
+                self.assertEqual(termios.tcgetattr(self.slave), self.before)
+        self.assertEqual(self.output.count(b"\033[?1049h"), 3)
+
+    def test_standalone_winch_and_ctrl_c_key(self):
+        self.launch("standalone")
+        self.expect("active")
+        self.resize(20, 5)
+        self.resize(120, 36)
+        self.proc.send_signal(signal.SIGWINCH)
+        self.expect("active")
+        os.write(self.master, b"\x03")
+        self.expect("COPIED")
+        os.write(self.master, b"q")
+        self.expect("\033[?1049l")
+        self.assertEqual(self.proc.wait(timeout=TIMEOUT), 0)
+        self.assertEqual(termios.tcgetattr(self.slave), self.before)
+
+    def test_standalone_interrupts_unfinished_paste(self):
+        self.launch()
+        self.expect("Esc clear/quit")
+        os.write(self.master, b"\033[200~draft")
+        time.sleep(.65)  # A lone Ctrl+C after 500 ms is a recovery gesture.
+        self.finish(b"\x03")
+
+    def test_standalone_blocked_writer(self):
+        self.resize(1024, 256)
+        self.launch("standalone", no_color="")
+        self.expect("active")
+        # Leave almost the entire frame unread, including any image repair.
+        self.proc.send_signal(signal.SIGTERM)
+        self.assertEqual(self.proc.wait(timeout=TIMEOUT), 0)
+        self.assertEqual(termios.tcgetattr(self.slave), self.before)
+
+    def test_standalone_job_control(self):
+        # A separate, non-orphaned group makes SIGTSTP stop just this child.
+        self.launch("standalone", no_color="", group=True)
+        for cancel in (False, True):
+            self.expect("active")
+            self.expect("\033_Ga=T")
+            self.expect("\033[?2026l")
+            self.proc.send_signal(signal.SIGTSTP)
+            self.expect("\033[?1049l")
+            deadline = time.monotonic() + TIMEOUT
+            while time.monotonic() < deadline:
+                pid, status = os.waitpid(self.proc.pid, os.WUNTRACED | os.WNOHANG)
+                if pid:
+                    self.assertTrue(os.WIFSTOPPED(status))
+                    self.assertEqual(os.WSTOPSIG(status), signal.SIGTSTP)
+                    break
+                time.sleep(.01)
+            else:
+                self.fail("Job did not stop")
+            self.assertEqual(termios.tcgetattr(self.slave), self.before)
+            if cancel:
+                self.proc.send_signal(signal.SIGTERM)
+            self.proc.send_signal(signal.SIGCONT)
+        self.assertEqual(self.proc.wait(timeout=TIMEOUT), 0)
+        self.assertEqual(termios.tcgetattr(self.slave), self.before)
 
     def test_app_owned_interrupt(self):
         self.launch("interrupt")

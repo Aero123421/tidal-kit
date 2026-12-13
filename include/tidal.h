@@ -709,7 +709,7 @@ uint32_t tidal_field_draw(tidal_field *field, tidal_ctx *ctx, const tidal_rect *
  * TICK runs immediately and then at the interval while focused. DONE means
  * Ctrl+C (by default) or EOF. Stop on UINT32_MAX or failed present. Always close once,
  * including on application-requested exit. present and close return 1 on
- * success. No process signal handlers are installed. */
+ * success. The default session installs no process signal handlers. */
 typedef struct tidal_app tidal_app;
 enum tidal_step { TIDAL_DONE = 0, TIDAL_EVENT, TIDAL_TICK, TIDAL_DRAW, TIDAL_WAKE, TIDAL_IDLE };
 tidal_app *tidal_app_open(uint32_t mouse, uint32_t tick_ms);
@@ -724,6 +724,13 @@ tidal_app *tidal_app_open(uint32_t mouse, uint32_t tick_ms);
  * separate way to quit. Does not intercept signals or change paste events.
  * This flag is for app sessions only, not tidal_pick_ex. */
 #define TIDAL_HANDLE_CTRL_C 0x10u
+/* Foreground programs that own process signals only. On Linux/macOS,
+ * SIGINT, SIGTERM and SIGHUP request DONE, SIGWINCH repaints and default
+ * SIGTSTP/SIGCONT dispositions enable job control. Close restores handlers.
+ * Keep the library loaded for the process lifetime. On Windows this does
+ * not install signal handlers. On all platforms an isolated Ctrl+C after
+ * a stalled paste requests DONE. For app sessions only, not tidal_pick_ex. */
+#define TIDAL_STANDALONE 0x20u
 /* Additional flags for tidal_app_open_ex with mouse=1. Hover requests
  * unpressed moves (TIDAL_MOUSE_NONE). Select at most one pixel flag.
  * AUTO probes local Kitty only. ZERO and ONE select a known wire origin

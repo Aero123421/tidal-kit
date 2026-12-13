@@ -67,12 +67,15 @@ pub const Session = struct {
     /// Like nextWithWaker, but let an embedding host service its own event loop
     /// or check for cancellation. Incomplete input stays in the terminal parser.
     pub fn poll(self: *Session, redraw: bool, waker: ?*Waker, timeout_ms: ?u32) !?Step {
+        if (terminal.stopRequested(&self.tty)) return .done;
         if (redraw) self.loop.redraw = true;
         const deadline = if (timeout_ms) |ms| self.clock.read() +| @as(u64, ms) * std.time.ns_per_ms else null;
         var polled = false;
         while (true) switch (self.phase) {
             .update => {
                 const area = try terminal.viewport(&self.tty);
+                // A suspended job can be cancelled before resuming.
+                if (terminal.stopRequested(&self.tty)) return .done;
                 const w = @max(1, area.size.w);
                 const h = @max(1, area.size.h);
                 if (area.invalidate or w != self.size.w or h != self.size.h) {
