@@ -726,6 +726,34 @@ For repeated draws, keep `p` on your model, load only when the source changes, t
 - **Transfer.** `RGB` returns an independent copy. `CopyRGB` reuses a caller buffer. `WriteRGB` replaces all pixels, bypassing the clip. `Composite` scales a packed RGB source into a rectangle.
 - **Kitty graphics.** `p.Kitty(id, cols, rows)` and `p.RemoveKitty(id)` return Go-owned command bytes without writing to a terminal. Reserve a unique nonzero image ID. Only send the bytes to a terminal known to support the protocol. Use `DrawTo` for app-managed graphics and cell fallback.
 
+### Draw a signal and mark a sample
+
+`PixelSurface.Trace` strokes up to 1,048,576 regularly spaced samples over
+existing pixels. Pass a finite extent with `Min <= Max`. Equal bounds center
+the line. NaN and infinities leave gaps. The default stroke is opaque black
+and 1.75 pixels wide. This example uses the cyan of the cell trace.
+
+```go
+func markSample(p *tidal.PixelSurface, values []float32, i int) error {
+    w, h := p.Size()
+    plot, err := p.Trace(tidal.Rect{Width: w, Height: h}, values,
+        tidal.TraceExtent{Min: -1, Max: 1}, tidal.PixelTraceOptions{Color: 0x69e1e5})
+    if err != nil { return err }
+    if i >= 0 && i < len(values) {
+        if x, y, ok := plot.Point(i, values[i]); ok {
+            return p.Circle(x, y, 3, 0xffda78, 255)
+        }
+    }
+    return nil
+}
+```
+
+The rectangle uses integer pixels. `Point` returns absolute pixel centers
+before clipping, so a marker stays aligned when only part of the plot is
+visible. To pair the raster with an existing `Surface.Trace`, use its
+`Extent` when `HasExtent` is true and set `PixelTraceOptions.Columns` to
+its `Area.Width`. Allow at least two pixels per cell column for dot alignment.
+
 ### Zoom and pan an image
 
 Keep a source `PixelSurface` and a separate destination for the preview.
