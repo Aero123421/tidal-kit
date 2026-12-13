@@ -136,6 +136,7 @@ class Choose(unittest.TestCase):
                 if keys is None:
                     self.assertNotEqual(child.returncode, 0)
                     self.assertTrue(err.startswith(b"choose:"), err)
+                    self.assertNotIn(b"\x1b", err)
                     self.assertFalse(raw)
                 else:
                     self.assertEqual((child.returncode, err), (0, b""))
@@ -168,7 +169,7 @@ class Choose(unittest.TestCase):
         master, slave = pty.openpty()
         try:
             before = termios.tcgetattr(slave)
-            for args in [[], ["--filter", ""]]:
+            for args in [[], ["--filter", ""], ["--multi"]]:
                 with self.subTest(args=args):
                     p = subprocess.run([clients["zig"], "--read0", "--print0", *args],
                                        input=b"\x1b]9;unsafe\x07\0", stdout=slave, stderr=subprocess.PIPE,
@@ -189,6 +190,7 @@ class Choose(unittest.TestCase):
         help_result = run("--help", data=b"")
         self.assertEqual((help_result.returncode, help_result.stderr), (0, b""))
         self.assertIn(b"--print0", help_result.stdout)
+        self.assertIn(b"--multi", help_result.stdout)
         p = run("--filter=ALPHA")
         self.assertEqual((p.returncode, p.stdout, p.stderr), (0, b"alpha\nalpha\n", b""))
         p = run("--filter", "no match")
@@ -224,6 +226,76 @@ class Choose(unittest.TestCase):
                                    (b"char\r", b"charlie\n"), (b"\x1b", b""), (b"\x03", b"")]:
                 with self.subTest(client=name, keys=keys):
                     self.exercise(exe, LINES, keys, expected)
+
+    def test_multi_selection(self):
+        tokyo = " 東京 \n".encode()
+        cases = [
+            # With no checks, Enter accepts the cursor. Space is query text.
+            (b"\r", b"alpha\n"),
+            (b" \r", tokyo),
+            (b"\t\t\r", b"alpha\n" + tokyo),
+            # Check charlie, the second alpha, then Tokyo in reverse order.
+            (b"\x1b[B" * 3 + b"\x1b[Z" * 3 + b"\r", tokyo + b"alpha\ncharlie\n"),
+            # Backtab checks the second alpha, then unchecks only Tokyo.
+            (b"\t\t\x1b[Z\x1b[Z\r", b"alpha\nalpha\n"),
+            (b"\t\x1b", b""),
+            (b"\x14\x03", b""),
+        ]
+        for name, exe in clients.items():
+            for keys, expected in cases:
+                with self.subTest(client=name, keys=keys):
+                    self.exercise(exe, LINES, keys, expected, args=("--multi",))
+
+    def test_multi_toggle_matches_and_keep_hidden_checks(self):
+        # Ctrl+T checks a partially checked set, clears a fully checked
+        # set, and leaves nonmatches alone. Ctrl+U clears only the query.
+        for name, exe in clients.items():
+            for keys, expected in [
+                (b"\tALPHA\x14\x15char\x14\r", b"alpha\nalpha\ncharlie\n"),
+                (b"\x14alpha\x14\r", " 東京 \ncharlie\n".encode()),
+                (b"char\x14\x15no-match\x14\r", b"charlie\n"),
+            ]:
+                with self.subTest(client=name, keys=keys):
+                    self.exercise(exe, LINES, keys, expected, args=("--multi",))
+
+    def test_multi_bulk_selection_beyond_visible_rows(self):
+        labels = [f"job {n:03} {'ready' if n % 3 else 'held'}\n".encode() for n in range(4096)]
+        expected = b"".join(labels[::3])
+        for name, exe in clients.items():
+            with self.subTest(client=name):
+                self.exercise(exe, b"".join(labels), b"held\x14\r", expected, args=("--multi",))
+
+    def test_pasted_ctrl_t_never_checks_records(self):
+        for name, exe in clients.items():
+            with self.subTest(client=name):
+                self.exercise(exe, LINES, b"\x1b[B\r", " 東京 \n".encode(),
+                              args=("--multi",), rejected=b"\x14")
+
+    def test_zig_multi_filename_output(self):
+        odd = b"doc\nname\t\xff\x1b]9;unsafe\x07\r"
+        literal = br"doc\nname"
+        names = [odd, literal, odd]
+        data = b"first\0" + b"\0".join(names)  # Final record need not end in NUL.
+        args = ("--multi", "--read0")
+        keys = b"doc\x14\r"
+        raw = self.exercise(clients["zig"], data, keys, b"\0".join(names) + b"\0",
+                            args=(*args, "--print0"))
+        escaped = br"doc\nname\t\xff\x1b]9;unsafe\x07\r"
+        self.assertIn(escaped, raw)
+        self.assertIn(br"doc\\nname", raw)
+        self.assertNotIn(b"\x1b]9;", raw)
+        self.assertNotIn(b"\xff", raw)
+        self.exercise(clients["zig"], data, keys,
+                      b"\n".join([escaped, br"doc\\nname", escaped]) + b"\n", args=args)
+
+    def test_multi_rejects_invalid_input_before_opening_terminal(self):
+        for name, exe in clients.items():
+            with self.subTest(client=name):
+                self.exercise(exe, b"first\nbad\x1b[2J", args=("--multi",))
+        for args in [("--multi", "--filter", "alpha"), ("--filter=", "--multi"),
+                     ("--multi", "--multi")]:
+            with self.subTest(args=args):
+                self.exercise(clients["zig"], LINES, args=args)
 
     def test_single_row_preview_resize_and_recovery(self):
         for name, exe in clients.items():
@@ -267,12 +339,13 @@ class Choose(unittest.TestCase):
 
     def test_headless(self):
         for name, exe in clients.items():
-            with self.subTest(client=name):
-                p = subprocess.run([exe], input=LINES, env=env, cwd=sdk, start_new_session=True,
-                                   capture_output=True, timeout=TIMEOUT)
-                self.assertNotEqual(p.returncode, 0)
-                self.assertEqual(p.stdout, b"")
-                self.assertTrue(p.stderr.startswith(b"choose:"), p.stderr)
+            for args in ((), ("--multi",)):
+                with self.subTest(client=name, args=args):
+                    p = subprocess.run([exe, *args], input=LINES, env=env, cwd=sdk, start_new_session=True,
+                                       capture_output=True, timeout=TIMEOUT)
+                    self.assertNotEqual(p.returncode, 0)
+                    self.assertEqual(p.stdout, b"")
+                    self.assertTrue(p.stderr.startswith(b"choose:"), p.stderr)
 
 
 if __name__ == "__main__":
