@@ -1684,3 +1684,112 @@ test("Kitty attachments follow modal coverage in a live session and restore the 
   }
   assert.equal(host.stdin.isRaw, false);
 });
+
+test("a same-size ANSI write never targets a new left click at an unseen replacement", async t => {
+  const wasm = await core();
+  for (const activateOn of ["press", "release"]) {
+    const ui = await screen(t), host = terminal(), focus = new Focus(), actions = [], events = [];
+    const { stdout, stdin } = host;
+    const send = data => stdin.emit("data", Buffer.from(data));
+    const down = "\x1b[<0;9;2M", up = "\x1b[<0;9;2m";
+    let queued, redraw, label = "Preview";
+    const session = runSession(ui, wasm, {
+      mouse: true, focus: true,
+      draw(grid, frame) {
+        redraw = frame.redraw;
+        const id = label;
+        grid.draw(button(id, { id, activateOn, onActivate: () => actions.push(id) }), { focus });
+      },
+      onEvent(e) { events.push(e); focus.dispatch(e); },
+    }, host);
+    await tick();
+    assert.match(Buffer.from(stdout.output.at(-1)).toString(), /Preview/);
+    const write = stdout.write;
+    stdout.write = bytes => {
+      queued = bytes;
+      stdout.writableNeedDrain = true;
+      return false;
+    };
+    label = "DELETE";
+    redraw();
+    await tick();
+    assert.match(Buffer.from(queued).toString(), /DELETE/);
+    assert.equal(focus.id, label); // The in-memory tree has already been replaced.
+    send(down + up + "\r" + down + "\x1b[<32;10;2M\r");
+    assert.deepEqual(actions, []);
+    assert.deepEqual(events, []);
+    send("a\x1b[200~海\x1b[201~\x1b[O\x1b");
+    await new Promise(resolve => setTimeout(resolve, 65));
+    assert.deepEqual(events.map(e => e.code ?? e.type), ["char", "paste", "focus", "escape"]);
+    send("\r");
+    assert.deepEqual(actions, []);
+    stdout.write = write;
+    stdout.writableNeedDrain = false;
+    stdout.emit("drain");
+    await tick();
+    send("\x1b[<32;10;2M" + up + "\r"); // No orphaned gesture after the writer recovers.
+    assert.equal(events.length, 4);
+    send("\r"); // A fresh key is intentional.
+    send(down + up + "\r");
+    assert.deepEqual(actions, ["DELETE", "DELETE", "DELETE"]);
+    send("\x03");
+    await session;
+  }
+});
+
+test("same-size backpressure keeps a delivered drag, keyboard-only Enter and Ctrl+C live", async t => {
+  const ui = await screen(t), host = terminal(), events = [];
+  const { stdout, stdin } = host;
+  const send = data => stdin.emit("data", Buffer.from(data));
+  const down = "\x1b[<0;2;1M", up = "\x1b[<0;4;1m";
+  const session = runSession(ui, await core(), {
+    mouse: true,
+    draw(grid) { grid.text(0, 0, String(events.length)); },
+    onEvent(e) { events.push(e.cancelled ? "cancelled" : e.kind ?? e.code); },
+  }, host);
+  await tick();
+  const write = stdout.write;
+  stdout.write = function (bytes) {
+    this.writableNeedDrain = true;
+    this.write = write;
+    return false;
+  };
+  send(down);
+  await tick();
+  assert.equal(stdout.writableNeedDrain, true);
+  send("\x1b[<32;3;1M" + up + "a\r" + down + up + "\r");
+  assert.deepEqual(events, ["press", "move", "release", "char", "enter"]);
+  send("\x03");
+  stdout.writableNeedDrain = false;
+  stdout.emit("drain");
+  await session;
+  assert.equal(stdin.isRaw, false);
+});
+
+test("new clicks remain live during an overlay transfer after the ANSI frame drains", async t => {
+  const ui = await screen(t), host = terminal(), focus = new Focus();
+  const { stdout, stdin } = host;
+  let hits = 0;
+  const session = runSession(ui, await core(), {
+    mouse: true,
+    draw(grid) {
+      grid.draw(button("Apply", { id: "apply", activateOn: "release", onActivate() { hits++; } }), { focus });
+    },
+    onEvent(e) { focus.dispatch(e); },
+    overlay: {
+      async present(write) {
+        stdout.writableNeedDrain = true;
+        await write(Buffer.from("image"));
+      },
+      async close() {},
+    },
+  }, host);
+  await tick();
+  assert.ok(stdout.writableNeedDrain);
+  stdin.emit("data", Buffer.from("\x1b[<0;2;1M\x1b[<0;2;1m"));
+  assert.equal(hits, 1);
+  stdin.emit("data", Buffer.of(3));
+  stdout.writableNeedDrain = false;
+  stdout.emit("drain");
+  await session;
+});

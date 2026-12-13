@@ -234,10 +234,21 @@ export async function runSession(ui, wasm, {
 
   // Before the first layout (and after resize) there is no reliable target
   // for input. Keep decoding so Ctrl+C and paste framing remain responsive.
-  // A slow write at a stable size does not stall normal interaction.
-  let layout = 0, painted = -1, stalePress = false, discardDrag = false, held;
+  // At a stable size the hit map can change before its ANSI diff drains.
+  // Guard only new left clicks while that write is outstanding.
+  let writingGrid = false;
+  let layout = 0, painted = -1, stalePress = false, discardDrag, held;
   let queued = [], pasteUnits = 0;
   const wrongSize = () => ui.width !== stdout.columns || ui.height !== stdout.rows;
+  // Cancel only a delivered hold, in the old layout at its last known cell.
+  function cancelHold() {
+    if (!held) return;
+    const cancel = { ...held, kind: "release", cancelled: true };
+    delete cancel.pixel;
+    held = undefined;
+    sync(onEvent(cancel, controls));
+    redraw();
+  }
   function resize() {
     if (done) return;
     if (probe !== undefined) {
@@ -247,15 +258,9 @@ export async function runSession(ui, wasm, {
     }
     if (wrongSize() || probe !== undefined) {
       layout++;
-      discardDrag = true;
+      discardDrag ??= "cancelled";
       // A fixed pane may retain its capture even as the screen changes.
-      // Cancel only a delivered hold, in the old layout at its last known cell.
-      if (held) {
-        const cancel = { ...held, kind: "release", cancelled: true };
-        delete cancel.pixel;
-        held = undefined;
-        try { sync(onEvent(cancel, controls)); } catch (err) { return fail(err); }
-      }
+      try { cancelHold(); } catch (err) { return fail(err); }
     }
     invalidate();
   }
@@ -267,17 +272,25 @@ export async function runSession(ui, wasm, {
       // Never reinterpret an old coordinate on a new control. In particular
       // do not let a stale click followed by Enter submit its replacement.
       if (event.kind === "press" && event.button === "left") {
-        discardDrag = painted !== layout;
-        if (discardDrag) stalePress = true;
+        stalePress = painted !== layout || writingGrid;
+        discardDrag = stalePress ? "unseen" : undefined;
+        // A new press may replace a hold whose release was lost.
+        if (discardDrag) cancelHold();
       }
-      if (painted !== layout || (discardDrag && (event.button === "left" ||
-          (event.kind === "release" && event.button === "none")))) return;
-      if (event.kind === "release" && (event.button === "left" || event.button === "none")) held = undefined;
+      const release = event.kind === "release" && (event.button === "left" || event.button === "none");
+      // A resize can cancel an already delivered press. Only a gesture
+      // that started on an unseen frame also suppresses a following Enter.
+      if (discardDrag === "unseen" && release) {
+        stalePress = true;
+        discardDrag = "cancelled";
+      }
+      if (painted !== layout || (discardDrag && (event.button === "left" || release))) return;
+      if (release) held = undefined;
       else if (event.button === "left" && (event.kind === "press" || held)) held = event;
     }
     if (event.type === "focus" && !event.focused) held = undefined;
+    if (stalePress && event.type === "key" && event.code === "enter") return;
     if (painted !== layout) {
-      if (stalePress && event.type === "key" && event.code === "enter") return;
       if (event.type === "paste") pasteUnits += event.text.length;
       if (queued.length >= 4096 || pasteUnits > 1048576)
         throw new RangeError("Too much input waiting for the terminal to repaint");
@@ -288,9 +301,9 @@ export async function runSession(ui, wasm, {
   function publish(revision) {
     if (done || revision !== layout) return;
     if (wrongSize()) return resize();
+    stalePress = false;
     if (painted === layout) return;
     painted = revision;
-    stalePress = false;
     const events = queued;
     queued = [];
     pasteUnits = 0;
@@ -353,7 +366,11 @@ export async function runSession(ui, wasm, {
       if (!focused) ui._editorCursor();
       last = now;
       const bytes = ui.render();
-      if (bytes.length) await write(bytes);
+      if (bytes.length) {
+        writingGrid = true;
+        try { await write(bytes); }
+        finally { writingGrid = false; }
+      }
       publish(revision);
       if (overlay && !done) await overlay.present(write);
       if (fps && !done) {
@@ -405,6 +422,9 @@ export async function runSession(ui, wasm, {
       }
       lastChunk = now;
       parser.feed(chunk);
+      // A discarded release can arrive after the write. Suppress Enter
+      // in that same read, then accept fresh keyboard input.
+      if (!writingGrid && painted === layout) stalePress = false;
       if (done || parser.pasting) return;
       // A lone Escape is a complete key. Resolve it on time so a later
       // key queued during a slow draw isn't interpreted as an Alt chord.
