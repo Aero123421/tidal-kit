@@ -331,6 +331,14 @@ Run `cargo run --offline --features static,pixels --example pixels -- --hover --
 
 `Auto` probes local Kitty on Linux and macOS. SSH, multiplexers, controlling terminals and Windows use cells in this mode. Use `ZeroBased` or `OneBased` only if you know the terminal’s pixel origin. Either still requires a confirmed mode switch and an integral cell size. `TestScreen` delivers ordinary cell reports with `pixels: None`. For a precise synthetic report, call the app’s `mouse_event` directly, as in the chart test.
 
+For a stretched chart, save `ui.pane_map(area)` each draw. Its `area` is the visible rectangle and its `width` and `height` are the recommended raster size. For an existing bitmap use `PaneMap::new(visible_area, width, height)` with its actual size. In `mouse_event`, `pane.pointer(event, pixels)` returns local pixel coordinates or `None` outside. For a captured drag, use `pane.pointer_with_mode(event, pixels, MapMode::Clamp)`. Use `pane.project(x, y)` to place a cell label beside a raster point.
+
+## Adjust a value with a slider
+
+Keep a `Slider::new(100, 40)?` in your app. Draw it with `volume.draw(ui, track, Axis::Columns, focused, Theme::default())?`. Use `Axis::Rows` for a vertical track that increases upward. Forward keys to the focused slider with `volume.handle(event)?`. Arrows step by one, Shift+arrows step by a page, and Home and End jump to the limits.
+
+Register the track with `FocusRegion::capture()` so a drag can finish outside. Forward mouse input with `volume.handle_with_pixels(event, pixels)?` and redraw on any result except `SliderResult::Ignored`. Show `volume.value()` during `Preview` and save it on `Changed`. Escape, focus loss and track changes restore the previous value. Call `volume.cancel()?` if the router drops capture.
+
 ## Resize two panes
 
 Keep a `Split` for each divider. It returns three rectangles in absolute cells. Your app paints them. Try this in a binary crate with the local dependency. Run `cargo run --offline` in a terminal.

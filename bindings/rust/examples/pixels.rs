@@ -6,8 +6,8 @@ use std::{
 };
 use tidal_kit::{
     run, Action, App, Button, Event, ImageFit, ImageOptions, ImageProtocol, Key, Mode, MouseKind,
-    MouseOptions, MousePixelMode, MousePixels, Options, PixelRect, PixelSurface, Rect, Result,
-    Style, Tidal,
+    MouseOptions, MousePixelMode, MousePixels, Options, PaneMap, PixelRect, PixelSurface, Rect,
+    Result, Style, Tidal,
 };
 
 // Synthetic readings every two hours in metres, midnight to midnight.
@@ -23,7 +23,7 @@ struct Tides {
     selected: usize,
     images: ImageProtocol,
     hover: bool,
-    area: Rect,
+    pane: Option<PaneMap>,
     inset: f64,
 }
 
@@ -35,17 +35,21 @@ impl Tides {
             selected: 8,
             images: ImageProtocol::Auto,
             hover: false,
-            area: Rect::default(),
+            pane: None,
             inset: 0.,
         }
     }
 
-    fn plot(&mut self, ui: &mut Tidal) -> Result<()> {
-        let area = self.area;
-        let Some(pane) = ui.measure_image(area) else {
+    fn plot(&mut self, ui: &mut Tidal, area: Rect) -> Result<()> {
+        self.pane = ui.pane_map(area);
+        let Some(PaneMap {
+            area,
+            width,
+            height,
+        }) = self.pane
+        else {
             return Ok(());
         };
-        let (width, height) = (pane.raster_width, pane.raster_height);
         let chart = match &mut self.chart {
             Some(surface) => surface,
             None => self.chart.insert(PixelSurface::new(width, height)?),
@@ -60,7 +64,7 @@ impl Tides {
         let stroke = (short / 34.).clamp(2.4, 6.);
         let radius = (2.1 * stroke).min(short * 0.2);
         let pad = (radius + 1.).min(short * 0.25);
-        self.inset = f64::from(pad / w) * f64::from(area.w);
+        self.inset = f64::from(pad);
         let point = |i: usize| {
             let x = pad + (w - 2. * pad) * i as f32 / (HEIGHTS.len() - 1) as f32;
             let y = h - pad - (h - 2. * pad) * HEIGHTS[i] / 3.;
@@ -111,16 +115,14 @@ impl App for Tides {
         else {
             return Action::Ignore;
         };
-        let Some((x, y)) = event.mouse_position(pixels) else {
+        let Some(pane) = self.pane else {
             return Action::Ignore;
         };
-        let (x, y) = (x - f64::from(self.area.x), y - f64::from(self.area.y));
-        let width = f64::from(self.area.w);
-        if !(0.0..width).contains(&x) || !(0.0..f64::from(self.area.h)).contains(&y) {
+        let Some((x, _)) = pane.pointer(event, pixels) else {
             return Action::Ignore;
-        }
+        };
         // Invert the plotted x scale and redraw only on a new reading.
-        let t = ((x - self.inset) / (width - 2. * self.inset)).clamp(0., 1.);
+        let t = ((x - self.inset) / (f64::from(pane.width) - 2. * self.inset)).clamp(0., 1.);
         let index = (t * (HEIGHTS.len() - 1) as f64).round() as usize;
         if index == self.selected {
             return Action::Ignore;
@@ -161,8 +163,7 @@ impl App for Tides {
             self.label.push_str("   Sample tides");
         }
         ui.text(0, 0, &self.label, Style::new(MINT, BG))?;
-        self.area = Rect::new(0, 1, w, h.saturating_sub(2));
-        self.plot(ui)?;
+        self.plot(ui, Rect::new(0, 1, w, h.saturating_sub(2)))?;
         if h > 1 {
             let hints = match w {
                 40.. => "Left / Right   Select time      q   Quit",

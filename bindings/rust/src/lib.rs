@@ -26,6 +26,7 @@ mod filter;
 mod focus;
 mod grid;
 mod input;
+mod interaction;
 mod palette;
 #[cfg(feature = "pixels")]
 mod paths;
@@ -64,6 +65,7 @@ pub use grid::{
     DataGrid, GridEffect, GridFrame, GridOptions, GridOrder, GridSort, GridSpan, GridState,
 };
 pub use input::{Button, Event, Key, Modifiers, MouseKind, MousePixels, Parser};
+pub use interaction::{MapMode, PaneMap, Slider, SliderResult};
 pub use palette::{Command, CommandPalette, CommandResult};
 #[cfg(feature = "pixels")]
 pub use paths::{FillRule, PathCommand, Transform, VectorPath};
@@ -125,6 +127,7 @@ pub enum Error {
     Field,
     InvalidLayout,
     InvalidSplit,
+    InvalidSlider,
     InvalidFocus,
     InvalidPopup,
     InvalidGrid,
@@ -175,6 +178,7 @@ impl fmt::Display for Error {
             Self::InvalidGrid => "invalid grid dimensions, index, column options or layout",
             Self::GridBatchFull => "visible grid labels exceed 16 MiB",
             Self::InvalidSplit => "invalid split area, pane minimum, percentage or saved position",
+            Self::InvalidSlider => "invalid slider range, value, page, geometry or pointer report",
             Self::InvalidLayout => "use 1..64 tracks and percentages up to 100",
             Self::InvalidCommands => "invalid command fields or registry exceeds limits",
             Self::InvalidDocument => "invalid document offset, style, span or search limit",

@@ -2,7 +2,7 @@
 //! Use the matching library from this release (ABI 1 including snapshot).
 use super::{
     Bar, Brush, DocumentHit, DocumentPosition, DocumentRange, DocumentRow, DocumentSpan,
-    FocusRegion, GridSpan, Plot, PopupOptions, Rect, Split, Theme, TracePlot,
+    FocusRegion, GridSpan, PaneMap, Plot, PopupOptions, Rect, Split, Theme, TracePlot,
 };
 use std::ffi::c_void;
 
@@ -10,6 +10,18 @@ use std::ffi::c_void;
 pub struct Track {
     pub kind: u32,
     pub value: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Default)]
+pub struct Slider {
+    area: Rect,
+    pub maximum: u32,
+    pub value: u32,
+    pub page: u32,
+    axis: u32,
+    pub dragging: u32,
+    reserved: [u32; 3],
 }
 
 #[repr(C)]
@@ -253,6 +265,38 @@ extern "C" {
         brush: *mut Brush,
         words: *const [u32; 6],
         pixel: *const [u32; 4],
+    ) -> u32;
+    pub fn tidal_pane_project(map: *const PaneMap, x: f64, y: f64, out: *mut [f64; 2]) -> u32;
+    pub fn tidal_pane_unproject(
+        map: *const PaneMap,
+        x: f64,
+        y: f64,
+        mode: u32,
+        out: *mut [f64; 2],
+    ) -> u32;
+    pub fn tidal_pane_pointer(
+        map: *const PaneMap,
+        words: *const [u32; 6],
+        pixel: *const [u32; 4],
+        mode: u32,
+        out: *mut [f64; 2],
+    ) -> u32;
+    pub fn tidal_slider_init(slider: *mut Slider, maximum: u32, value: u32, page: u32) -> u32;
+    pub fn tidal_slider_set(slider: *mut Slider, value: u32) -> u32;
+    pub fn tidal_slider_sync(slider: *mut Slider, area: *const Rect, axis: u32) -> u32;
+    pub fn tidal_slider_cancel(slider: *mut Slider) -> u32;
+    pub fn tidal_slider_event(
+        slider: *mut Slider,
+        words: *const [u32; 6],
+        pixel: *const [u32; 4],
+    ) -> u32;
+    pub fn tidal_slider_draw(
+        slider: *mut Slider,
+        ctx: Context,
+        area: *const Rect,
+        axis: u32,
+        focused: u32,
+        theme: *const Theme,
     ) -> u32;
     pub fn tidal_layout_split(
         ctx: Context,
