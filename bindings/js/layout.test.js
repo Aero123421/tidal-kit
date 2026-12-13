@@ -154,3 +154,22 @@ test("mode change invalidates, mono preserves attributes", async t => {
   assert.match(decoder.decode(ui.render()),/38;5;/);
   assert.throws(() => ui.setMode("invalid"), RangeError);
 });
+
+test("invalidating interactive virtual rows blocks old clicks and Enter until repaint", async t => {
+  const ui = await screen(t);
+  const focus = new Focus(), viewport = new Viewport();
+  let rows = ["one", "two"];
+  const actions = [];
+  const draw = () => ui.draw(virtualList({ count: rows.length, viewport }, i =>
+    button(rows[i], { id: rows[i], onActivate() { actions.push(rows[i]); } })), { focus });
+  draw();
+  // The new records have the same count and occupy the same cells.
+  rows = ["three", "four"];
+  focus.invalidate();
+  assert.ok(focus.dispatch(click(1, 0)));
+  assert.ok(focus.dispatch(key("enter")));
+  assert.deepEqual(actions, []);
+  draw();
+  assert.ok(focus.dispatch(click(1, 1)));
+  assert.deepEqual(actions, ["four"]);
+});

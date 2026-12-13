@@ -76,9 +76,11 @@ const app: AppOptions = {
   draw(ui) {
     ui.clear();
     line.draw(ui, { placeholder: "Enter a search term" });
+    if (!line.canSubmit) ui.text(0, 1, "Input rejected · edit or Esc");
   },
   onEvent(event, { stop }) {
     if (event.type === "key" && event.code === "enter") {
+      if (!line.canSubmit) return;
       result = line.value;
       stop();
     } else if (event.type === "key" && event.code === "escape") {
@@ -94,6 +96,11 @@ if (process.argv.includes("--check")) {
   try {
     await screen.render();
     screen.paste("検索語");
+    screen.paste("partial", true);
+    screen.press("end");
+    screen.press("enter");
+    assert.equal(screen.stopped, false);
+    assert.equal(result, undefined);
     screen.press("backspace");
     assert.equal((await screen.render()).rows[0]?.trimEnd(), "検索");
     assert.equal(screen.cellAt(0, 0)?.text, "検");
@@ -126,6 +133,8 @@ node query.mjs --stderr > result.txt
 
 Replace the final error branch with your existing noninteractive behavior for pipes and redirection. [LineEditor](line-editor.d.ts) defaults to 8,192 UTF-8 bytes. It edits grapheme clusters, normalizes pasted line breaks to spaces and exposes rejected edits through `lastError`. [TestScreen](testing.d.ts) uses decoded events and a manual clock. Await each render before the next operation. It does not emulate terminal input parsing or an IME.
 
+Check `line.canSubmit` before accepting Enter. A rejected edit or truncated paste keeps it false across cursor movement and selection changes. A successful edit, undo, redo or assignment to `value` enables submission again.
+
 ## Keep stdout clean for pipelines
 
 Set `terminal: "stderr"` to read keys from stdin and send frames and terminal restoration to stderr. Both must be interactive TTYs. Save this example as `pick.mjs`. It reads a UTF-8 list, skipping empty lines. Type to filter, then choose with ↑↓ and Enter. Esc cancels without printing a result.
@@ -141,7 +150,8 @@ const lines = readFileSync(source, "utf8").split(/\r?\n/).filter(Boolean);
 const list = new Viewport(), query = new LineEditor({ maxBytes: 512 });
 const index = await FilterIndex.create(lines);
 const hits = new Uint32Array(index.length);
-let previous, count, result;
+let previous, painted, count, result;
+let stalePress = false;
 function refresh() {
   if (previous === query.value) return;
   count = index.filterInto(query.value, hits);
@@ -156,16 +166,21 @@ try {
     draw(ui) {
       refresh();
       query.draw(ui, { placeholder: "Type to filter" });
-      const message = query.lastError ? "Input rejected" : !count ? "No matches" : "";
+      const message = !query.canSubmit ? "Input rejected" : !count ? "No matches" : "";
       ui.region({ y: 1 }).draw(message ? text(message) :
         virtualList({ count, viewport: list }, (i, active) =>
           text((active ? "› " : "  ") + lines[hits[i]], { fg: active ? 0x51e3c2 : 0xbbc7da })));
+      painted = query.value;
+      stalePress = false;
     },
     onEvent(event, { stop }) {
       if (event.type === "key" && event.code === "escape") return stop();
+      if (event.type === "mouse" && event.kind === "press" && event.button === "left" &&
+          painted !== query.value && event.y >= 1 && event.y <= list.rows)
+        stalePress = true;
       if (event.type === "key" && event.code === "enter") {
         refresh();
-        if (!query.lastError && count) {
+        if (query.canSubmit && count && !stalePress) {
           result = lines[hits[list.selected]];
           stop();
         }
@@ -193,7 +208,7 @@ On Linux, `runApp` tries a separate nonblocking descriptor for either TTY output
 
 ### Search changing lists
 
-`FilterIndex` copies each label once into its own Wasm memory. Keep your records in JavaScript. The picker above refreshes matches before drawing, moving or submitting, so a burst of typing followed by Enter uses the latest query. Only visible rows become views.
+`FilterIndex` copies each label once into its own Wasm memory. Keep your records in JavaScript. The picker above refreshes matches before drawing, moving or submitting, so a burst of typing followed by Enter uses the latest query. Only visible rows become views. A click on old rows blocks Enter until the next draw. If your virtual rows contain buttons, call `focus.invalidate()` when replacing the data so the old callbacks cannot run before repaint.
 
 - `index.filter(query)` returns an independent `Uint32Array` of matching row numbers in input order. `filterInto(query, hits)` returns the total count, writes only as many matches as fit and leaves the unused suffix untouched. An empty query matches every row.
 - For live data, start with `await FilterIndex.create()` and declare `hits` with `let`. Each `index.append(record.name)` returns its zero-based row. After a batch, grow `hits` if needed, reset `previous` and request a redraw. To replace or reorder records, `index.clear()` and append the new labels in order. Clearing reuses capacity. `destroy()` drops the instance and its storage.

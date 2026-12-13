@@ -219,7 +219,7 @@ def stderr_picker():
         assert.equal(process.stdin.isRaw, false);
         console.log("done");
     """
-    for mode in ("pipe", "file", "filter", "reject", "cancel", "signal"):
+    for mode in ("pipe", "file", "filter", "stale", "reject", "cancel", "signal"):
         master, slave = pty.openpty()
         def configure():
             os.setsid()
@@ -269,8 +269,15 @@ def stderr_picker():
                         # Query and submit in one read, before a new frame.
                         os.write(master, b"ks\r")
                         expected = "海Kſ\n".encode()
+                    elif mode == "stale":
+                        # An old row press and release must not redirect Enter
+                        # to the unseen first result of a new filter.
+                        os.write(master, b"\x1b[200~ks\x1b[201~\x1b[<0;3;2M\x1b[<0;3;2m\r")
+                        wait(b"ks")
+                        os.write(master, b"\x1b")
+                        expected = b""
                     elif mode == "reject":
-                        os.write(master, b"\x1b[200~" + b"x" * 513 + b"\x1b[201~\r")
+                        os.write(master, b"\x1b[200~" + b"x" * 513 + b"\x1b[201~\x1b[D\r")
                         wait(b"Input rejected")
                         os.write(master, b"zzz\r")
                         wait(b"No matches")

@@ -35,6 +35,9 @@ export declare class LineEditor {
   readonly anchor: number;
   readonly selectedText: string;
   readonly lastError: LineEditError | null;
+  /** False after a rejected edit or truncated paste until a successful edit,
+   * undo, redo or value assignment. Navigation alone never clears this guard. */
+  readonly canSubmit: boolean;
   /** Requires UTF-16 offsets at grapheme boundaries. Omitting cursor collapses selection. */
   select(anchor: number, cursor?: number): void;
   selectAll(): void;

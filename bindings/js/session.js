@@ -268,8 +268,14 @@ export class SessionView {
   }
   #send() {
     const text=this.#input.value;
-    if (this.#mode==="find") this.find(text);
-    else if (text.trim()) { this.#submit?.(text); this.follow(); }
+    if (this.#mode==="find") {
+      // Keep Enter's cancel behavior for a rejected search. Replaying
+      // the previous term could move the selection to another entry.
+      if (this.#input.canSubmit) this.find(text);
+    } else {
+      if (!this.#input.canSubmit) return;
+      if (text.trim()) { this.#submit?.(text); this.follow(); }
+    }
     this.#mode="";
     this.#input.value="";
   }
@@ -557,7 +563,7 @@ export class SessionView {
         (this.#copy?"    Y copy":""));
       print(2,h-2,status,this.#notice?t.accent:t.muted,t.paper,w-4);
     }
-    const keys=this.#mode ? (this.#input.lastError?"Input rejected   "+this.#input.lastError:"Enter confirm    Esc cancel    Ctrl+A select all") :
+    const keys=this.#mode ? (!this.#input.canSubmit?"Input rejected   "+(this.#input.lastError ?? "Edit or Esc"):"Enter confirm    Esc cancel    Ctrl+A select all") :
       w<70 ? "↑↓ move   / find   End live   Q quit" : "↑↓ move   Enter fold   / find   End live   T theme   Q quit";
     print(2,h-1,keys,t.ink,t.paper,w-3);
     this.#boxes=boxes;

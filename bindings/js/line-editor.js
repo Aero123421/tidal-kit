@@ -109,6 +109,7 @@ export class LineEditor {
   #bounds;
   #drag = false;
   #error = null;
+  #rejected = false;
 
   constructor({ value = "", maxBytes = 8192, historyLimit = 64 } = {}) {
     this.#max = limit(maxBytes, "maxBytes", MAX_LINE, 1);
@@ -124,6 +125,7 @@ export class LineEditor {
   get cursor() { return this.#cursor; }
   get anchor() { return this.#anchor; }
   get lastError() { return this.#error; }
+  get canSubmit() { return !this.#rejected; }
   get selectedText() {
     return this.#s.slice(Math.min(this.#anchor, this.#cursor), Math.max(this.#anchor, this.#cursor));
   }
@@ -153,6 +155,7 @@ export class LineEditor {
     this.#left = 0;
     this.#drag = false;
     this.#error = null;
+    this.#rejected = false;
   }
   undo() {
     if (!this.#past.length) return false;
@@ -167,16 +170,21 @@ export class LineEditor {
     return true;
   }
 
+  #reject(reason) {
+    this.#error = reason;
+    this.#rejected = true;
+    return false;
+  }
   #replace(from, to, text) {
-    this.#error = errorFor(text, this.#max);
-    if (this.#error) return false;
+    const error = errorFor(text, this.#max);
+    if (error) return this.#reject(error);
     const s = this.#s.slice(0, from) + text + this.#s.slice(to);
-    if (s.length > this.#max || bytes(s) > this.#max) {
-      this.#error = "too_long";
-      return false;
-    }
+    if (s.length > this.#max || bytes(s) > this.#max) return this.#reject("too_long");
     const caret = from + text.length;
     if (s === this.#s) {
+      // Replacing a selection with itself is a real edit. Backspace at
+      // the beginning and Delete at the end are not.
+      if (from !== to) this.#rejected = false;
       this.select(caret);
       return true;
     }
@@ -235,8 +243,8 @@ export class LineEditor {
     this.#drag = false;
     this.#error = null;
     if (event.type === "paste") {
-      if (event.truncated) this.#error = "truncated";
-      else if (event.text.length > 2 * this.#max) this.#error = "too_long";
+      if (event.truncated) this.#reject("truncated");
+      else if (event.text.length > 2 * this.#max) this.#reject("too_long");
       else if (event.text) this.insert(event.text.replace(/\r\n|[\r\n\t\u2028\u2029]/g, " "));
       return true;
     }

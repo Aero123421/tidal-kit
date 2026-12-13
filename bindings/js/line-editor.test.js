@@ -254,3 +254,38 @@ test("a clipped or inactive editor leaves other caret anchors alone", async t =>
   a.draw(left, { y: 1, focused: false });
   assert.deepEqual(ui.textCursor, { x: 0, y: 1 });
 });
+
+test("rejected text blocks submission until a real edit, restore or assignment", async t => {
+  const ui = await Tidal.create(10, 2);
+  t.after(() => ui.destroy());
+  const ed = new LineEditor({ value: "海x", maxBytes: 4 });
+  assert.ok(ed.canSubmit);
+  ed.select(1, 0);
+  ed.handle(paste("海海"));
+  assert.equal(ed.selectedText, "海");
+  assert.equal(ed.canSubmit, false);
+  ed.draw(ui, { y: 1 });
+  for (const event of [click(1), key("end"), key("delete"), key("home"), key("backspace"),
+    ctrl("a"), paste(""), key("enter"), { type: "focus", focused: false }]) {
+    ed.handle(event);
+    assert.equal(ed.canSubmit, false);
+  }
+  assert.equal(ed.lastError, null);
+  assert.equal(ed.undo(), false);
+  assert.equal(ed.canSubmit, false);
+  ed.select(1, 0);
+  ed.handle(paste("海"));
+  assert.equal(ed.value, "海x");
+  assert.ok(ed.canSubmit);
+  ed.handle(paste("partial", true));
+  assert.equal(ed.canSubmit, false);
+  ed.selectAll();
+  ed.handle(paste("ok"));
+  assert.ok(ed.canSubmit);
+  for (const restore of [() => ed.undo(), () => ed.redo(), () => { ed.value = ""; }]) {
+    ed.handle(paste("\x1b"));
+    assert.equal(ed.canSubmit, false);
+    restore();
+    assert.ok(ed.canSubmit);
+  }
+});

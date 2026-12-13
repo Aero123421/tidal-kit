@@ -47,9 +47,11 @@ const app: AppOptions = {
   draw(ui) {
     ui.clear();
     line.draw(ui, { placeholder: "検索語を入力" });
+    if (!line.canSubmit) ui.text(0, 1, "入力できません。修正または Esc");
   },
   onEvent(event, { stop }) {
     if (event.type === "key" && event.code === "enter") {
+      if (!line.canSubmit) return;
       result = line.value;
       stop();
     } else if (event.type === "key" && event.code === "escape") {
@@ -65,6 +67,11 @@ if (process.argv.includes("--check")) {
   try {
     await screen.render();
     screen.paste("検索語");
+    screen.paste("partial", true);
+    screen.press("end");
+    screen.press("enter");
+    assert.equal(screen.stopped, false);
+    assert.equal(result, undefined);
     screen.press("backspace");
     assert.equal((await screen.render()).rows[0]?.trimEnd(), "検索");
     assert.equal(screen.cellAt(0, 0)?.text, "検");
@@ -94,6 +101,8 @@ node query.mjs --stderr > result.txt
 
 `--check` は端末を開かず、同じ描画と入力処理を CI で確認します。対話時は Enter で確定、Esc でキャンセルします。既存の CLI では `readline` などが標準入力を読み始める前に呼び出し、結果の出力は `await runApp(app)` の後に行います。パイプやリダイレクトを使う場合は最後の分岐を既存の非対話処理に置き換えます。
 
+Enter で確定する前に `line.canSubmit` を確認します。編集が拒否された場合や貼り付けが途中で切れた場合は、カーソルを移動したり選択範囲を変更したりしても `false` のままです。編集、取り消し、やり直し、または `value` への代入に成功すると、再び確定できます。
+
 ## 標準出力に選択結果だけを返す
 
 `terminal: "stderr"` を指定すると、キーボード入力には標準入力、描画と画面復元には標準エラー出力を使います。両方とも端末に接続してください。次の例を `pick.mjs` として保存します。UTF-8 ファイルの空行以外を一覧にし、文字を入力して絞り込みます。↑↓ で移動、Enter で確定、Esc で取り消します。
@@ -109,7 +118,8 @@ const lines = readFileSync(source, "utf8").split(/\r?\n/).filter(Boolean);
 const list = new Viewport(), query = new LineEditor({ maxBytes: 512 });
 const index = await FilterIndex.create(lines);
 const hits = new Uint32Array(index.length);
-let previous, count, result;
+let previous, painted, count, result;
+let stalePress = false;
 function refresh() {
   if (previous === query.value) return;
   count = index.filterInto(query.value, hits);
@@ -124,16 +134,21 @@ try {
     draw(ui) {
       refresh();
       query.draw(ui, { placeholder: "Type to filter" });
-      const message = query.lastError ? "Input rejected" : !count ? "No matches" : "";
+      const message = !query.canSubmit ? "Input rejected" : !count ? "No matches" : "";
       ui.region({ y: 1 }).draw(message ? text(message) :
         virtualList({ count, viewport: list }, (i, active) =>
           text((active ? "› " : "  ") + lines[hits[i]], { fg: active ? 0x51e3c2 : 0xbbc7da })));
+      painted = query.value;
+      stalePress = false;
     },
     onEvent(event, { stop }) {
       if (event.type === "key" && event.code === "escape") return stop();
+      if (event.type === "mouse" && event.kind === "press" && event.button === "left" &&
+          painted !== query.value && event.y >= 1 && event.y <= list.rows)
+        stalePress = true;
       if (event.type === "key" && event.code === "enter") {
         refresh();
-        if (!query.lastError && count) {
+        if (query.canSubmit && count && !stalePress) {
           result = lines[hits[list.selected]];
           stop();
         }
@@ -159,7 +174,7 @@ cat colors.txt | node pick.mjs --pipe 3<&0 </dev/tty | wc -c
 
 ### 更新される一覧を検索する
 
-`FilterIndex` はラベルを 1 回だけ専用の Wasm メモリにコピーします。レコード本体は JavaScript 側で管理します。上の例では描画・移動・確定の前に検索結果を更新するので、続けて文字を入力し、すぐ Enter を押しても最新の検索語で選択できます。表示中の行だけを描画します。
+`FilterIndex` はラベルを 1 回だけ専用の Wasm メモリにコピーします。レコード本体は JavaScript 側で管理します。上の例では描画・移動・確定の前に検索結果を更新するので、続けて文字を入力し、すぐ Enter を押しても最新の検索語で選択できます。表示中の行だけを描画します。更新前の行をクリックした場合は次の描画まで Enter を無視します。行にボタンがある場合は、データを入れ替えたときに `focus.invalidate()` を呼び、再描画前に古いコールバックが実行されるのを防ぎます。
 
 - `index.filter(query)` は一致した行番号を入力順に格納した独立の `Uint32Array` を返します。`filterInto(query, hits)` は一致した総数を返し、収まる分だけ先頭から書き込みます。残りの要素は変更しません。検索語が空なら全行が一致します。
 - レコードを順次追加するには `await FilterIndex.create()` で開始し、`hits` は `let` で宣言します。`index.append(record.name)` は 0 から始まる行番号を返します。まとめて追加したら、必要に応じて `hits` を大きくし、`previous` をリセットして再描画を要求します。入れ替えや並べ替えの際は `index.clear()` の後に新しい順序で追加します。クリアすると確保済みの領域を再利用し、`destroy()` でインスタンスと記憶領域を手放します。

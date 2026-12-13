@@ -27,7 +27,19 @@ if (process.argv.includes("--check")) {
     assert.equal(screen.stopped, false);
     screen.resize(40, 10);
     await screen.render();
+    screen.paste("too long", true);
+    screen.press("left");
+    screen.press("enter");
+    assert.equal(screen.stopped, false);
+    assert.match((await screen.render()).text, /Input rejected/);
+    screen.paste("x");
+    screen.press("backspace");
+    await screen.render();
     screen.paste("blue");
+    screen.dispatch({ type: "mouse", button: "left", kind: "press", x: 6, y: 2 });
+    screen.press("enter");
+    assert.equal(screen.stopped, false);
+    assert.equal(choice, undefined);
     screen.press("down");
     screen.resize(26, 5);
     const frame = await screen.render();
@@ -38,6 +50,13 @@ if (process.argv.includes("--check")) {
     assert.ok(screen.stopped);
     assert.equal(choice, "#96e4ff");
   } finally { await screen.close(); }
+  const keys = await TestScreen.create({ ...createPicker(value => { choice = value; }), width: 40, height: 10 });
+  try {
+    await keys.render();
+    keys.paste("blue");
+    keys.press("enter");
+    assert.equal(choice, "#709aff");
+  } finally { await keys.close(); }
 } else {
   await runApp(app);
   if (choice) console.log(choice);

@@ -359,11 +359,14 @@ test("rejected queries preserve the previous search and leave the editor usable"
     assert.throws(() => view.find(invalid), RangeError);
     assert.equal(view.query, "対象");
   }
+  view.transcript.push({ text: "another entry" });
+  view.select(1);
   view.handle(char("/"));
   view.handle(paste("字".repeat(342)));
   assert.match(frame(ui, view), /Input rejected/);
   view.handle(key("enter"));
   assert.equal(view.query, "対象");
+  assert.equal(view.index, 1);
   assert.equal(view.editing, "");
 });
 
@@ -683,4 +686,23 @@ test("tiny panes discard stale editor hit boxes and cancelled transcript drags",
   session.handle(paste("X"));
   session.handle(key("enter"));
   assert.equal(submitted, "abcX");
+});
+
+test("a rejected paste cannot submit the previous draft", async t => {
+  const ui = await screen(t);
+  const sent = [];
+  const view = new SessionView(undefined, { onSubmit: text => sent.push(text) });
+  view.handle(char(":"));
+  view.handle(paste("original"));
+  view.handle({ ...paste("partial"), truncated: true });
+  view.handle(key("left"));
+  view.handle(key("enter"));
+  assert.match(frame(ui, view), /Input rejected/);
+  assert.equal(view.editing, "compose");
+  assert.deepEqual(sent, []);
+  view.handle(char("a", { ctrl: true }));
+  view.handle(paste("corrected"));
+  view.handle(key("enter"));
+  assert.equal(view.editing, "");
+  assert.deepEqual(sent, ["corrected"]);
 });
