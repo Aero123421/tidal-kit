@@ -40,7 +40,7 @@ pub fn select(self: *Lab, editor: *ui.widgets.Editor, x: usize, y: usize) bool {
         cols -= g.width;
         at += g.len;
     }
-    editor.cursor = at;
+    editor.moveTo(at, false);
     self.scalar = 0;
     return true;
 }

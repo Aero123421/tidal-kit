@@ -75,7 +75,7 @@ pub fn main() !void {
 }
 ```
 
-The app owns all storage. `Field.init` splits the buffer between the editor and an atomic paste buffer, so this example accepts 64 UTF-8 bytes. If a field, text area or picker loses focus mid-paste, the view discards the whole paste and reports the original ID in `r.rejected` at the end. A dedicated state struct or fields containing mutable pointers work too. Supply the same state to both calls.
+The app owns all storage. `Field.init` splits the buffer between the editor and an atomic paste buffer, so this example accepts 64 UTF-8 bytes. If a field, text area, picker or the terminal itself loses focus mid-paste, the view discards the whole paste and reports the original ID in `r.rejected` at the end. A dedicated state struct or fields containing mutable pointers work too. Supply the same state to both calls.
 
 For a multiline draft, add `.body` to the enum and `body: ui.TextArea` to the form. Initialize it with `.body = try ui.TextArea.init(allocator, "", 4096)` and call `defer form.body.deinit();` after constructing the form. Add `V.textArea(.body)` to the column to share the remaining height, or use `.fixed(4)` for four rows. Enter inserts a newline. Tab and Shift+Tab move focus. Read `form.body.text()` when the user activates a separate Save button. See [TextArea](TEXTAREA.md) for editing shortcuts and storage limits.
 
@@ -88,6 +88,34 @@ For a multiline draft, add `.body` to the enum and `body: ui.TextArea` to the fo
 - `.padding(x, y)` insets the content on both sides of each axis. On a panel this comes inside the border. `V.text("…").alignText(.right)` aligns a clipped line. `V.paragraph(bytes)` wraps text within its assigned space.
 - Set `screen.theme` to a `ui.widgets.Theme` or use `.themed(palette)` for a subtree. Text and paragraphs accept `.muted()` and `.accent()`. `V.progress(fraction)` and `V.sparkline(samples)` take values from 0 to 1.
 
+### Keep a sidebar usable when the layout stacks
+
+A fixed width of 24 columns can become a height of three rows on a narrow screen. Give the sidebar separate tracks for each axis. The editor receives the remaining space. Focus stays on the same control as long as it remains visible.
+
+```zig
+const content = V.row(.{ .gap = 1, .stack_below = 48 }, &.{
+    V.list(.files, names).width(.{ .fixed = 24 }).height(.{ .fixed = 3 }),
+    V.textArea(.body),
+});
+self.screen.draw(self, c, content);
+```
+
+Use `.width(track)` for a horizontal row and `.height(track)` for a column or stacked row. Each accepts a fixed, percent or flex track. Only the parent’s current axis applies. The matching axis override wins over `.fixed()`, `.percent()` or `.flex()`, which in turn win over `.fit()`. Unspecified axes keep their normal defaults.
+
+### Size controls to their content
+
+In a row, `.fit()` reserves the display width of a label, a checkbox with its mark, or a button with one extra cell on each side. In a column these controls take one row and a fitted paragraph takes the rows it actually wraps to. Both axes include explicit padding. Other node kinds keep their defaults. Fitted sizes use the fixed track budget, so place long text in a flexible track when actions must stay visible.
+
+```zig
+const actions = V.row(.{ .gap = 1 }, &.{
+    V.text("Release notes"),
+    V.checkbox(.done, "Ready").fit(),
+    V.button(.save, "保存").fit(),
+});
+```
+
+Here the button gets six cells at any width with room for the fixed controls and gaps. The title clips first. For custom drawing, `ui.widgets.paragraphHeight(text, width, max_rows)` measures wrapping with the same line breaks and glyph widths as `ui.widgets.paragraph`.
+
 Children can be a runtime slice. For a dynamic form, fill a local `[n]V.Node` and pass its initialized prefix to a row or column. For a large dataset, use a single list, picker or virtualized custom control.
 
 ## Route input
@@ -98,18 +126,41 @@ Tab and Shift+Tab cycle through visible, enabled controls in declaration order. 
 | --- | --- | --- |
 | `V.button(.save, "Save")` | None | Enter, Space or left press |
 | `V.checkbox(.done, "Done")` | `bool` | Enter, Space or left press |
-| `V.field(.name, "Name")` | `ui.view.Field` | Edit, paste, click to position, Enter to submit |
+| `V.field(.name, "Name")` | `ui.view.Field` | Edit, Shift+arrow or drag to select, paste, Enter to submit |
 | `V.textArea(.body)` | `ui.TextArea` | Enter for a newline, drag to select, paste multiple lines |
 | `V.list(.files, labels)` | `ui.widgets.Selection` | ↑/↓, Home/End, page keys, wheel, left press, Enter |
 | `V.tabs(.page, labels)` | `ui.widgets.Selection` | ←/→, Home/End, page keys, wheel, left press, Enter |
 | `V.picker(.search)` | `ui.Picker` | Filter by typing or paste, navigate with ↑/↓, click a row, Enter to choose |
 | `V.custom(.jobs, self, paint)` | Caller-defined | Use `r.route(.jobs)` to receive events |
 
+When a list or picker overflows at three or more columns, click the scrollbar above or below its thumb to move one page. Drag the thumb to scroll while keeping the selected item at the same screen row. Release anywhere to finish. If the track moves or resizes, the item count changes, the control loses focus, or keyboard input takes over, the view cancels the drag. These gestures move the selection. Only Enter confirms it. A one-row track has no drag travel, so use the wheel or keyboard. Custom controls can call `ui.widgets.Scrollbar.init(total, rows, first)` for the same optional geometry as `ui.widgets.scrollbar`. Its `top` and `thumb` are in rows, and `firstAt(top)` converts a dragged thumb position to the first visible item.
+
 `r.activated` identifies a submission or button action. Read a selection from `.index` or call `picker.selected()` for the original item index. `r.changed` identifies an edit, toggle or selection/navigation request, including navigation at an edge. `r.rejected` identifies rejected input such as an overflowing paste. `r.cancelled` reports Esc. Return `r.action` unless your app needs a redraw or quit of its own.
 
 A rejected paste leaves the previous selection visible. In [Projects](../examples/projects.zig), the Review button is disabled while `search.rejected` is set. The event handler also checks `search.rejected` and `search.paste.active` before opening the dialog. Check at activation time because Tab and Enter can arrive together before the next draw.
 
 Input targets the most recent successful draw. If a handler removes a control or replaces a list, use `return self.screen.invalidate();` after the change. This requests a redraw and stops further events in the same batch from activating stale targets. The next frame restores focus by ID. Global shortcuts such as Esc still reach the application. Call `screen.focus(.name)` after registration to move focus explicitly, and request a redraw to display it.
+
+## Select and replace text in a single line
+
+The field and the first row of a picker share `ui.widgets.Editor`. In a picker, editing the query updates the matches. Selecting query text leaves the highlighted result alone.
+
+| Gesture | Effect |
+| --- | --- |
+| Shift+← or Shift+→ | Extend or shrink the selection by one glyph |
+| Shift+Home or Shift+End | Select to the start or end of the line |
+| Left drag or Shift+click | Select from the press or the existing anchor |
+| ← or → | Collapse a selection to its left or right edge, or move one glyph |
+| Home or Ctrl+A, End or Ctrl+E | Move to the start or end and clear the selection |
+| Backspace or Delete | Delete the selection, or one adjacent glyph |
+| Type or paste | Replace the selection if the entire edit fits |
+| Ctrl+U | Clear the line |
+
+The focused line underlines the selection. Both cells of a wide glyph belong to the same character. Mouse selection requires terminal mouse reporting. Some terminals reserve Shift+click for their own selection. A focus change ends a drag and keeps the selection. A rejected or empty paste leaves the value and selection intact. Moving the caret during a pending paste in a view rejects that paste at its closing delimiter.
+
+To support an explicit Copy action, read `self.name.editor.selected()` or `self.search.editor.selected()` for a field or picker. The returned UTF-8 slice borrows storage until the next edit. Copy it into your own buffer to retain it. The editor leaves clipboard access and shortcut choice to the application. The default runtime uses Ctrl+C to quit.
+
+For programmatic selection, call `editor.moveTo(start, false)` followed by `editor.moveTo(end, true)`. Both arguments are byte offsets. The editor clamps them to the text and snaps to the glyph boundary on the left. `editor.selection()` returns the ordered half-open byte range. A custom filter can compare `editor.revision` before and after input to detect a replacement even when the byte count stays the same.
 
 ## Ask for confirmation
 

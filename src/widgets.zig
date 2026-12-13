@@ -191,34 +191,43 @@ pub fn panel(c: Canvas, title: Text, theme: Theme) Canvas {
 /// Draw wrapped text. Break at ASCII spaces when possible, otherwise split
 /// between glyphs. LF and CRLF always start a line. Returns rows consumed.
 pub fn paragraph(c: Canvas, str: Text, style: Style) usize {
-    if (c.w == 0) return 0;
+    return wrapParagraph(c, c.w, c.h, str, style);
+}
+
+/// Measure the rows paragraph would paint, stopping at the visible limit.
+pub fn paragraphHeight(str: Text, width: usize, max_rows: usize) usize {
+    return wrapParagraph(null, width, max_rows, str, .{});
+}
+
+fn wrapParagraph(out: ?Canvas, width: usize, max_rows: usize, str: Text, style: Style) usize {
+    if (width == 0) return 0;
     var y: usize = 0;
     var tail = str;
-    while (tail.len != 0 and y < c.h) : (y += 1) {
+    while (tail.len != 0 and y < max_rows) : (y += 1) {
         var pos: usize = 0;
         var cells: usize = 0;
         var space: usize = 0;
         while (pos < tail.len and tail[pos] != '\n' and tail[pos] != '\r') {
             if (tail[pos] == ' ') space = pos;
             const g = uni.next(tail[pos..]) orelse break;
-            if (g.width > c.w - cells) break;
+            if (g.width > width - cells) break;
             pos += g.len;
             cells += g.width;
         }
         if (pos == tail.len or tail[pos] == '\n' or tail[pos] == '\r') {
-            _ = c.text(0, y, tail[0..pos], style);
+            if (out) |c| _ = c.text(0, y, tail[0..pos], style);
             tail = tail[pos..];
             if (tail.len > 0 and tail[0] == '\r') tail = tail[1..];
             if (tail.len > 0 and tail[0] == '\n') tail = tail[1..];
         } else if (space > 0) {
-            _ = c.text(0, y, tail[0..space], style);
+            if (out) |c| _ = c.text(0, y, tail[0..space], style);
             tail = std.mem.trimLeft(u8, tail[space..], " ");
         } else if (pos == 0) {
             // A two-cell glyph cannot fit in a one-cell view.
-            c.put(0, y, '…', style);
+            if (out) |c| c.put(0, y, '…', style);
             tail = tail[uni.next(tail).?.len..];
         } else {
-            _ = c.text(0, y, tail[0..pos], style);
+            if (out) |c| _ = c.text(0, y, tail[0..pos], style);
             tail = tail[pos..];
         }
     }
@@ -327,14 +336,41 @@ fn scaled(a: usize, b: usize, d: usize) usize {
     return @intCast(@as(Wide, a) * b / d);
 }
 
+/// Shared metrics for painting and hit testing a vertical scrollbar.
+/// All coordinates are relative to the top of the track.
+pub const Scrollbar = struct {
+    top: usize,
+    thumb: usize,
+    travel: usize,
+    last: usize,
+
+    pub fn init(total: usize, rows: usize, first: usize) ?Scrollbar {
+        if (rows == 0 or total <= rows) return null;
+        const thumb = @max(1, scaled(rows, rows, total));
+        const last = total - rows;
+        const travel = rows - thumb;
+        return .{
+            .top = scaled(@min(first, last), travel, last),
+            .thumb = thumb,
+            .travel = travel,
+            .last = last,
+        };
+    }
+
+    /// Map a dragged thumb top to the first visible item. Round up so
+    /// drawing the result puts the thumb on the requested cell.
+    pub fn firstAt(self: Scrollbar, top: usize) usize {
+        if (self.travel == 0) return 0;
+        return self.last - scaled(self.travel -| top, self.last, self.travel);
+    }
+};
+
 /// Draw a proportional scrollbar in the last column when content overflows.
 pub fn scrollbar(c: Canvas, total: usize, first: usize, theme: Theme) void {
-    if (c.w == 0 or c.h == 0 or total <= c.h) return;
-    const thumb = @max(1, scaled(c.h, c.h, total));
-    const last = total - c.h;
-    const y = scaled(@min(first, last), c.h - thumb, last);
+    if (c.w == 0) return;
+    const bar = Scrollbar.init(total, c.h, first) orelse return;
     c.fill(.{ .x = c.w - 1, .w = 1, .h = c.h }, '│', .{ .fg = theme.edge, .bg = theme.bg });
-    c.fill(.{ .x = c.w - 1, .y = y, .w = 1, .h = thumb }, '┃', .{ .fg = theme.accent, .bg = theme.bg });
+    c.fill(.{ .x = c.w - 1, .y = bar.top, .w = 1, .h = bar.thumb }, '┃', .{ .fg = theme.accent, .bg = theme.bg });
 }
 
 /// One row per item. Only visible items are measured and painted.
@@ -417,12 +453,16 @@ pub fn table(c: Canvas, columns: []const Column, cells: []const Text, selection:
     if (scroll) scrollbar(c.view(.{ .y = 1, .w = c.w, .h = h }), count, first, theme);
 }
 
-/// Single-line editor backed by caller-owned storage. Treat all fields as
-/// internal and keep the buffer alive for the duration of the editor.
+/// Single-line editor backed by caller-owned storage. Keep the buffer alive
+/// for the duration of the editor and treat all fields as read-only.
 pub const Editor = struct {
     storage: []u8,
     len: usize = 0,
     cursor: usize = 0,
+    anchor: ?usize = null,
+    /// Wrapping edit counter. Compare across an input event to distinguish
+    /// a replacement of the same byte length from cursor movement.
+    revision: usize = 0,
     first: usize = 0,
     last_width: usize = 0,
 
@@ -436,7 +476,31 @@ pub const Editor = struct {
 
     /// Reset the visible value. This leaves the old bytes in storage.
     pub fn clear(self: *Editor) void {
+        const revision = self.revision +% @as(usize, @intFromBool(self.len != 0));
         self.* = init(self.storage);
+        self.revision = revision;
+    }
+
+    /// Half-open byte range, ordered even for a backwards selection.
+    pub fn selection(self: *const Editor) @import("editor.zig").Range {
+        const anchor = self.anchor orelse self.cursor;
+        return .{ .start = @min(anchor, self.cursor), .end = @max(anchor, self.cursor) };
+    }
+
+    /// Borrow the selected UTF-8 until the next edit. The host owns copy policy.
+    pub fn selected(self: *const Editor) Text {
+        const range = self.selection();
+        return self.text()[range.start..range.end];
+    }
+
+    /// Move to a byte offset, snapping left to a full glyph. Set extend to
+    /// keep the original anchor while moving either end of a selection.
+    pub fn moveTo(self: *Editor, offset: usize, extend: bool) void {
+        const at = uni.snap(self.text(), offset, false);
+        const anchor = self.anchor orelse self.cursor;
+        self.anchor = if (extend and anchor != at) anchor else null;
+        self.cursor = at;
+        self.first = @min(self.first, at);
     }
 
     // An edit can join glyphs across the cursor. Snap to the right edge of
@@ -446,24 +510,34 @@ pub const Editor = struct {
         self.first = uni.snap(self.text(), @min(self.first, self.cursor), false);
     }
 
-    /// Atomic insertion. Rejects overflow, overlap with storage, malformed
+    /// Atomic insertion replaces a selection. Empty input is a no-op.
+    /// Rejects overflow, overlap with storage, malformed
     /// UTF-8, terminal controls and directional overrides. Buffer a bracketed
     /// paste separately before passing it to this method.
     pub fn insert(self: *Editor, bytes: Text) bool {
         if (bytes.len == 0) return true;
-        if (bytes.len > self.storage.len - self.len) return false;
+        const range = self.selection();
+        const remaining = self.len - (range.end - range.start);
+        if (bytes.len > self.storage.len - remaining) return false;
         if (@intFromPtr(bytes.ptr) < @intFromPtr(self.storage.ptr) + self.storage.len and
             @intFromPtr(self.storage.ptr) < @intFromPtr(bytes.ptr) + bytes.len) return false;
         const view = std.unicode.Utf8View.init(bytes) catch return false;
         var it = view.iterator();
         while (it.nextCodepoint()) |cp| if (uni.continuation(cp) != cp) return false;
-        const at = self.cursor;
-        const after = at + bytes.len;
-        self.len += bytes.len;
-        std.mem.copyBackwards(u8, self.storage[after..self.len], self.storage[at .. self.len - bytes.len]);
-        @memcpy(self.storage[at..after], bytes);
+        const after = range.start + bytes.len;
+        const new_len = remaining + bytes.len;
+        const tail = self.storage[range.end..self.len];
+        if (after > range.end) {
+            std.mem.copyBackwards(u8, self.storage[after..new_len], tail);
+        } else if (after < range.end) {
+            std.mem.copyForwards(u8, self.storage[after..new_len], tail);
+        }
+        @memcpy(self.storage[range.start..after], bytes);
+        self.len = new_len;
         self.cursor = after;
-        if (after != self.len or bytes[0] >= 0x80) self.snap();
+        self.anchor = null;
+        self.revision +%= 1;
+        if (range.start != range.end or after != self.len or bytes[0] >= 0x80) self.snap();
         return true;
     }
 
@@ -480,6 +554,8 @@ pub const Editor = struct {
         std.mem.copyForwards(u8, self.storage[start..], self.storage[end..self.len]);
         self.len -= end - start;
         self.cursor = start;
+        self.anchor = null;
+        self.revision +%= 1;
         self.snap();
     }
 
@@ -491,12 +567,14 @@ pub const Editor = struct {
             if (key.isCtrl('u')) {
                 self.clear();
             } else if (key.isCtrl('a')) {
-                self.cursor = 0;
+                self.moveTo(0, false);
             } else if (key.isCtrl('e')) {
-                self.cursor = self.len;
+                self.moveTo(self.len, false);
             } else return false;
             return true;
         }
+        const range = self.selection();
+        const extend = key.mods.shift;
         switch (key.code) {
             .char => {
                 var buf: [4]u8 = undefined;
@@ -504,12 +582,15 @@ pub const Editor = struct {
                 const n = std.unicode.utf8Encode(key.cp, &buf) catch return false;
                 _ = self.insert(buf[0..n]);
             },
-            .home => self.cursor = 0,
-            .end => self.cursor = self.len,
-            .left => self.cursor = self.previous(),
-            .right => self.cursor = self.following(),
-            .backspace => self.erase(self.previous(), self.cursor),
-            .delete => self.erase(self.cursor, self.following()),
+            .home => self.moveTo(0, extend),
+            .end => self.moveTo(self.len, extend),
+            .left => self.moveTo(if (!extend and self.anchor != null) range.start else self.previous(), extend),
+            .right => self.moveTo(if (!extend and self.anchor != null) range.end else self.following(), extend),
+            .backspace, .delete => if (self.anchor != null) {
+                self.erase(range.start, range.end);
+            } else if (key.code == .backspace) {
+                self.erase(self.previous(), self.cursor);
+            } else self.erase(self.cursor, self.following()),
             else => return false,
         }
         return true;
@@ -521,7 +602,7 @@ pub const Editor = struct {
 pub fn field(c: Canvas, editor: *Editor, placeholder: Text, focused: bool, theme: Theme) void {
     if (c.w == 0 or c.h == 0) return;
     const style = Style{ .fg = theme.fg, .bg = theme.selected };
-    const caret = Style{ .fg = theme.accent, .bg = theme.bg, .attrs = .{ .reverse = true } };
+    var caret = Style{ .fg = theme.accent, .bg = theme.bg, .attrs = .{ .reverse = true } };
     row(c, 0, 0, c.w).clear(style);
     const str = editor.text();
     if (str.len == 0) {
@@ -548,6 +629,15 @@ pub fn field(c: Canvas, editor: *Editor, placeholder: Text, focused: bool, theme
         x -= g.width;
     }
     _ = c.text(0, 0, str[editor.first..], style);
+    if (editor.anchor != null) {
+        const range = editor.selection();
+        const start = @max(range.start, editor.first);
+        if (start < range.end) {
+            const left = uni.width(str[editor.first..start]);
+            _ = c.text(left, 0, str[start..range.end], theme.selectionStyle(false));
+            caret.attrs.underline = editor.cursor == range.start;
+        }
+    }
     if (glyph != null and needed <= c.w) {
         _ = c.text(x, 0, str[editor.cursor..][0..glyph.?.len], caret);
     } else c.put(x, 0, ' ', caret);
@@ -686,7 +776,7 @@ test "editor cursor and scroll stay on glyph boundaries through mixed edits" {
     const parts = [_]Text{ "a", "日", "👩", "🏽", "🇯", "🇵", "\u{301}", "\u{200d}", "💻", "1️⃣" };
     for (0..1200) |_| {
         if (random.boolean()) {
-            _ = editor.handle(.{ .code = keys[random.uintLessThan(usize, keys.len)] });
+            _ = editor.handle(.{ .code = keys[random.uintLessThan(usize, keys.len)], .mods = .{ .shift = random.boolean() } });
         } else {
             _ = editor.insert(parts[random.uintLessThan(usize, parts.len)]);
         }
@@ -694,6 +784,7 @@ test "editor cursor and scroll stay on glyph boundaries through mixed edits" {
         field(row(c, 0, 0, w), &editor, "", true, .{});
         try expect(std.unicode.utf8ValidateSlice(editor.text()));
         try expect(editor.first <= editor.cursor and editor.cursor <= editor.len);
+        if (editor.anchor) |anchor| try expect(anchor <= editor.len and uni.snap(editor.text(), anchor, false) == anchor);
         var i: usize = 0;
         while (i < editor.first) i += uni.next(editor.text()[i..]).?.len;
         try expect(i == editor.first);
@@ -735,4 +826,87 @@ test "contrast themes keep text at 7:1 and borders and progress at 3:1" {
             try expect(ratio(t.edge, t.accent, mode).? >= 3);
         }
     }
+}
+
+test "scrollbar inverse maps each thumb position back to its painted cell" {
+    try expect(Scrollbar.init(8, 8, 0) == null and Scrollbar.init(8, 0, 0) == null);
+    for (1..24) |rows| {
+        for ([_]usize{ rows + 1, rows * 2, 200, std.math.maxInt(usize) }) |total| {
+            const bar = Scrollbar.init(total, rows, total).?;
+            try expect(bar.top + bar.thumb == rows);
+            for (0..bar.travel + 1) |y| {
+                const first = bar.firstAt(y);
+                try expect(first <= total - rows);
+                try expect(Scrollbar.init(total, rows, first).?.top == y);
+            }
+        }
+    }
+}
+
+test "single-line selections move by glyph and replacement validates before erasing" {
+    const t = std.testing;
+    const initial = "a海e\u{301}👩‍💻z";
+    var bytes: [initial.len]u8 = undefined;
+    var e = Editor.init(&bytes);
+    try expect(e.insert(initial));
+    try expect(e.handle(.{ .code = .left }));
+    const shift_left = input.Key{ .code = .left, .mods = .{ .shift = true } };
+    try expect(e.handle(shift_left));
+    try t.expectEqualStrings("👩‍💻", e.selected());
+    try expect(e.handle(shift_left));
+    try t.expectEqualStrings("e\u{301}👩‍💻", e.selected());
+    const rev = e.revision;
+    for ([_]Text{ "123456789012345", "\xff", "\n", e.selected() }) |bad| {
+        try expect(!e.insert(bad) and e.revision == rev);
+        try t.expectEqualStrings(initial, e.text());
+        try t.expectEqualStrings("e\u{301}👩‍💻", e.selected());
+    }
+    try expect(e.insert("Q"));
+    try t.expectEqualStrings("a海Qz", e.text());
+    try expect(e.selected().len == 0 and e.revision != rev);
+    try expect(e.handle(shift_left) and e.insert("hello"));
+    try t.expectEqualStrings("a海helloz", e.text());
+    try expect(e.handle(.{ .code = .home, .mods = .{ .shift = true } }));
+    try t.expectEqualStrings("a海hello", e.selected());
+    try expect(e.handle(.{ .code = .right }) and e.cursor == "a海hello".len and e.selected().len == 0);
+    e.moveTo(2, false);
+    try expect(e.cursor == 1);
+    try expect(e.handle(.{ .code = .end, .mods = .{ .shift = true } }));
+    try t.expectEqualStrings("海helloz", e.selected());
+    try expect(e.handle(.{ .code = .left }) and e.cursor == 1 and e.selected().len == 0);
+    try expect(e.handle(.{ .code = .right, .mods = .{ .shift = true } }));
+    try expect(e.handle(.{ .code = .delete }));
+    try t.expectEqualStrings("ahelloz", e.text());
+    try expect(e.handle(.{ .code = .char, .cp = 'e', .mods = .{ .ctrl = true } }) and e.cursor == e.len);
+    try expect(e.handle(shift_left));
+    try expect(e.handle(.{ .code = .char, .cp = 'a', .mods = .{ .ctrl = true } }) and e.cursor == 0 and e.selected().len == 0);
+    try expect(e.handle(.{ .code = .end, .mods = .{ .shift = true } }));
+    try expect(e.handle(.{ .code = .backspace }) and e.len == 0);
+}
+
+test "single-line highlight clips to whole visible glyphs and preserves the caret" {
+    var bytes: [64]u8 = undefined;
+    var e = Editor.init(&bytes);
+    try expect(e.insert("abc海水"));
+    var grid = try core.Grid.init(std.testing.allocator, 10, 1);
+    defer grid.deinit();
+    const c = grid.canvas();
+    const narrow = row(c, 0, 1, 4);
+    c.put(5, 0, '!', .{});
+    e.moveTo(3, false);
+    e.moveTo(e.len, true);
+    field(narrow, &e, "", true, .{});
+    try expect(narrow.get(0, 0).cp == '水' and narrow.get(1, 0).cp == 0);
+    try expect(narrow.get(0, 0).style.attrs.underline and narrow.get(1, 0).style.attrs.underline);
+    try expect(narrow.get(2, 0).style.attrs.reverse and c.get(5, 0).cp == '!');
+    e.moveTo(e.len, false);
+    e.moveTo(3, true);
+    field(narrow, &e, "", true, .{});
+    try expect(narrow.get(0, 0).style.attrs.reverse and narrow.get(0, 0).style.attrs.underline);
+    try expect(narrow.get(3, 0).style.attrs.underline and c.get(5, 0).cp == '!');
+    field(row(c, 0, 0, 1), &e, "", true, .{});
+    try expect(c.get(0, 0).cp == ' ' and c.get(0, 0).style.attrs.reverse);
+    field(c, &e, "", true, .{});
+    try expect(c.get(0, 0).cp == 'a' and !c.get(2, 0).style.attrs.underline);
+    try expect(c.get(3, 0).style.attrs.underline and c.get(6, 0).style.attrs.underline);
 }

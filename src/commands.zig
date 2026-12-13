@@ -117,14 +117,14 @@ pub const CommandPalette = struct {
     /// While open, route all events here. Left press previews a row.
     /// Only Enter may choose a command. Paste never becomes a shortcut.
     pub fn handle(self: *CommandPalette, ev: input.Event) Result {
-        const old_len = self.query().len;
+        const prior_revision = self.picker.editor.revision;
         switch (self.picker.handle(ev)) {
             .ignored => return .ignored,
             .cancelled => return .cancelled,
             .rejected => return .rejected,
             .changed => {
-                // Picker edits are single insertions, deletions or clear.
-                if (old_len != self.query().len or (ev == .key and ev.key.isCtrl('u'))) self.rank();
+                // Replacing a selection can keep the byte length unchanged.
+                if (prior_revision != self.picker.editor.revision or (ev == .key and ev.key.isCtrl('u'))) self.rank();
                 return .changed;
             },
             .chosen => |i| {
@@ -271,4 +271,18 @@ test "disabled rows, bounded mouse input, resize and empty registries" {
     try t.expect(p.selected() == null and p.handle(enter) == .ignored);
     var small: CommandPalette.Storage(0, 4) = undefined;
     try t.expectError(error.InsufficientStorage, small.init(&.{.{ .id = 1, .title = "A" }}));
+}
+
+test "command search reranks equal-length typed and pasted replacements" {
+    var storage: CommandPalette.Storage(2, 4) = undefined;
+    var p = try storage.init(&.{ .{ .id = 10, .title = "X" }, .{ .id = 11, .title = "Y" } });
+    const select = input.Event{ .key = .{ .code = .home, .mods = .{ .shift = true } } };
+    _ = paste(&p, "x");
+    try std.testing.expect(p.handle(enter).chosen == 10);
+    _ = p.handle(select);
+    _ = p.handle(.{ .key = .{ .code = .char, .cp = 'y' } });
+    try std.testing.expect(p.handle(enter).chosen == 11);
+    _ = p.handle(select);
+    _ = paste(&p, "x");
+    try std.testing.expect(p.handle(enter).chosen == 10);
 }

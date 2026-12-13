@@ -43,17 +43,25 @@ pub const max_nodes = 1024;
 pub const DrawError = error{ TooDeep, TooManyChildren, TooManyNodes, InvalidControl, MissingState, DuplicateId, DuplicateShortcut };
 
 // Use the painted origin, but resnap if a batched edit changed the string.
-fn placeCaret(editor: *widgets.Editor, first: usize, x: usize) void {
+fn placeCaret(editor: *widgets.Editor, first: usize, bounds: core.Rect, mouse: input.Mouse, extend: bool) void {
     const value = editor.text();
     var offset = unicode.snap(value, first, false);
+    if (mouse.x < bounds.x) {
+        editor.moveTo(unicode.previous(value[0..offset]), extend);
+        return;
+    }
+    const x = @min(mouse.x - bounds.x, bounds.w);
     var column: usize = 0;
     while (unicode.next(value[offset..])) |g| {
-        if (column + g.width > x) break;
+        if (column + g.width > x) {
+            // Dragging past the edge can advance over a clipped wide glyph.
+            if (x == bounds.w and column < x) offset += g.len;
+            break;
+        }
         offset += g.len;
         column += g.width;
     }
-    editor.cursor = offset;
-    editor.first = @min(editor.first, offset);
+    editor.moveTo(offset, extend);
 }
 
 const Kind = enum { button, checkbox, field, text_area, picker, list, tabs, custom };
@@ -97,6 +105,7 @@ pub fn UI(comptime Id: type) type {
         depth: usize = 0,
         focus_id: ?scene.Id = null,
         captured_id: ?scene.Id = null,
+        drag_state: ?struct { thumb_offset: ?usize = null, bounds: core.Rect } = null,
         paste_owner: ?struct { id: Id, kind: Kind, lost: bool = false } = null,
 
         pub const Result = struct {
@@ -143,6 +152,9 @@ pub fn UI(comptime Id: type) type {
             tone: enum { normal, accent, muted } = .normal,
             alignment: widgets.Align = .left,
             size: ?layout.Track = null,
+            horizontal: ?layout.Track = null,
+            vertical: ?layout.Track = null,
+            intrinsic: bool = false,
             palette: ?Theme = null,
             pad_x: usize = 0,
             pad_y: usize = 0,
@@ -162,6 +174,25 @@ pub fn UI(comptime Id: type) type {
             pub fn percent(node: Node, n: u8) Node {
                 var out = node;
                 out.size = .{ .percent = n };
+                return out;
+            }
+            /// Override the track only when the parent arranges children horizontally.
+            pub fn width(node: Node, value: layout.Track) Node {
+                var out = node;
+                out.horizontal = value;
+                return out;
+            }
+            /// Override the track in a column or after a responsive row stacks.
+            pub fn height(node: Node, value: layout.Track) Node {
+                var out = node;
+                out.vertical = value;
+                return out;
+            }
+            /// Fit static labels, buttons and checkboxes including padding, or
+            /// reserve the wrapped height of a paragraph in a column.
+            pub fn fit(node: Node) Node {
+                var out = node;
+                out.intrinsic = true;
                 return out;
             }
             pub fn padding(node: Node, x: usize, y: usize) Node {
@@ -202,8 +233,37 @@ pub fn UI(comptime Id: type) type {
                 return out;
             }
 
-            fn track(node: *const Node, axis: layout.Axis) layout.Track {
+            fn track(node: *const Node, axis: layout.Axis, parent: Canvas) layout.Track {
+                if (if (axis == .horizontal) node.horizontal else node.vertical) |value| return value;
                 if (node.size) |size| return size;
+                if (node.intrinsic) {
+                    const x = node.pad_x *| 2;
+                    const y = node.pad_y *| 2;
+                    switch (node.content) {
+                        .label, .button, .checkbox => |label| {
+                            if (axis == .vertical) return .{ .fixed = y +| 1 };
+                            const extra: usize = switch (node.content) {
+                                .checkbox => if (label.len == 0) 3 else 4,
+                                .button => 2,
+                                else => 0,
+                            };
+                            // Measure at most one viewport of a long label.
+                            var n = x +| extra;
+                            var tail = label;
+                            while (n < parent.w) {
+                                const glyph = unicode.next(tail) orelse break;
+                                n += glyph.width;
+                                tail = tail[glyph.len..];
+                            }
+                            return .{ .fixed = n };
+                        },
+                        .paragraph => |label| if (axis == .vertical) {
+                            const rows = widgets.paragraphHeight(label, parent.w -| x, parent.h -| y);
+                            return .{ .fixed = y +| rows };
+                        },
+                        else => {},
+                    }
+                }
                 if (axis == .vertical) switch (node.content) {
                     .label, .button, .checkbox, .field, .progress, .sparkline, .tabs => return .{ .fixed = 1 },
                     else => {},
@@ -281,6 +341,11 @@ pub fn UI(comptime Id: type) type {
             self.depth = s.depth;
             self.focus_id = s.focused_id;
             self.captured_id = s.captured_id;
+            if (s.captured_id) |id| {
+                if (id != s.focused_id and (self.drag_state != null or self.controls[@intCast(id)].kind == .text_area))
+                    self.captured_id = null;
+            }
+            if (self.captured_id == null) self.drag_state = null;
             if (self.paste_owner) |*owner| {
                 if (self.focused() != owner.id or self.controls[Index.indexOf(owner.id)].kind != owner.kind)
                     owner.lost = true;
@@ -293,6 +358,7 @@ pub fn UI(comptime Id: type) type {
         pub fn invalidate(self: *Self) Action {
             self.len = 0;
             self.captured_id = null;
+            self.drag_state = null;
             if (self.paste_owner) |*owner| owner.lost = true;
             return .redraw;
         }
@@ -390,7 +456,7 @@ pub fn UI(comptime Id: type) type {
                 const axis: layout.Axis = if (c.w < g.options.stack_below) .vertical else g.axis;
                 var tracks: [max_children]layout.Track = undefined;
                 var areas: [max_children]Canvas = undefined;
-                for (g.children, 0..) |*child, i| tracks[i] = child.track(axis);
+                for (g.children, 0..) |*child, i| tracks[i] = child.track(axis, c);
                 const views = layout.splitInto(c, axis, g.options.gap, tracks[0..g.children.len], &areas) catch unreachable;
                 for (g.children, views) |*child, view| try self.walk(model, pass, view, child, t, inactive, depth + 1);
                 return;
@@ -421,7 +487,7 @@ pub fn UI(comptime Id: type) type {
                 .field => _ = try binding(Field, model, id),
                 .text_area => _ = try binding(TextArea, model, id),
                 .checkbox => _ = try binding(bool, model, id),
-                .picker => _ = try binding(Picker, model, id),
+                .picker => control.count = (try binding(Picker, model, id)).count,
                 .list, .tabs => {
                     _ = try binding(widgets.Selection, model, id);
                     control.count = if (control.kind == .list) node.content.list.len else node.content.tabs.len;
@@ -432,6 +498,14 @@ pub fn UI(comptime Id: type) type {
                 if (r.scope == pass.scope and self.controls[@intCast(r.id)].shortcut == key) return error.DuplicateShortcut;
             };
             pass.s.register(index, c, .{ .disabled = inactive, .scope = pass.scope, .capture = control.kind == .custom or control.kind == .text_area }) catch return error.DuplicateId;
+            if (self.drag_state) |grab| {
+                if (pass.s.captured_id == index) {
+                    const previous = self.controls[index];
+                    const bounds = pass.s.regions[pass.s.len - 1].bounds;
+                    if (control.kind != previous.kind or control.count != previous.count or !std.meta.eql(grab.bounds, bounds))
+                        pass.s.release();
+                }
+            }
             self.controls[index] = control;
         }
 
@@ -535,6 +609,17 @@ pub fn UI(comptime Id: type) type {
             var s = self.router();
             defer self.save(&s);
             var result = Result{};
+            // A fresh edit or navigation takes precedence over the old drag,
+            // including a filter that happens to match the same number of rows.
+            if (self.drag_state != null and (ev == .key or ev == .paste_begin)) s.release();
+            // Input interleaved by a host must never commit a paste into a
+            // selection created after that paste started.
+            if (self.paste_owner) |*owner| {
+                if (owner.kind == .field or owner.kind == .picker) {
+                    if (ev == .key or (ev == .mouse and ev.mouse.kind == .press and ev.mouse.button == .left))
+                        owner.lost = true;
+                }
+            }
             switch (ev) {
                 .paste_begin => {
                     self.abandonPaste(model);
@@ -575,12 +660,90 @@ pub fn UI(comptime Id: type) type {
                     return false;
                 }
             };
+            if (ev == .mouse and ev.mouse.kind == .press and ev.mouse.button == .left) self.drag_state = null;
             if (s.dispatch(ev, &result, Route.receive)) result.action = .redraw;
+            if (result.routed) |msg| {
+                if (ev == .mouse) {
+                    if (self.selectText(model, &s, msg, &result)) return result;
+                    if (self.scroll(model, &s, msg, &result)) return result;
+                }
+            }
             if (result.routed) |msg| self.respond(model, result.target.?, msg, &result) catch {
                 result.rejected = result.target;
             };
             if (result.activated != null or result.changed != null or result.rejected != null) result.action = .redraw;
             return result;
+        }
+
+        fn selectText(self: *Self, model: anytype, s: *scene.Scene, msg: scene.Routed, result: *Result) bool {
+            const m = msg.event.mouse;
+            const ctrl = self.controls[@intCast(msg.current)];
+            if (ctrl.kind != .field and ctrl.kind != .picker) return false;
+            if (m.kind == .press) {
+                if (m.button != .left or msg.local.?.y != 0) return false;
+            } else {
+                const drag = self.drag_state orelse return false;
+                if (drag.thumb_offset != null or self.captured_id != msg.current) return false;
+                if (m.button != .left and !(m.kind == .release and m.button == .none)) return false;
+            }
+            const id = result.target.?;
+            const editor = if (ctrl.kind == .field)
+                &(binding(Field, model, id) catch return false).editor
+            else
+                &(binding(Picker, model, id) catch return false).editor;
+            if (m.kind == .press and s.capture(msg.current)) self.drag_state = .{ .bounds = msg.bounds };
+            placeCaret(editor, ctrl.first, msg.bounds, m, m.kind != .press or m.mods.shift);
+            result.action = .redraw;
+            return true;
+        }
+
+        // Only thumb drags capture the pointer. Track presses page exactly
+        // like the keyboard, and never select the item behind the track.
+        fn scroll(self: *Self, model: anytype, s: *scene.Scene, msg: scene.Routed, result: *Result) bool {
+            const m = msg.event.mouse;
+            const dragging = self.drag_state != null and self.drag_state.?.thumb_offset != null and self.captured_id == msg.current;
+            if (m.kind != .press and !dragging) return false;
+            const ctrl = self.controls[@intCast(msg.current)];
+            if (ctrl.kind != .picker and ctrl.kind != .list) return false;
+            const id = result.target.?;
+            const picker_state = if (ctrl.kind == .picker) binding(Picker, model, id) catch return false else null;
+            const inset: usize = @intFromBool(picker_state != null);
+            const rows = msg.bounds.h -| inset;
+            const count = if (picker_state) |p| p.count else ctrl.count;
+            // A filter edit clears the painted hit area until the next draw.
+            if (picker_state) |p| if (p.area.h == 0) return false;
+            if (msg.bounds.w < 3 or rows == 0 or count <= rows) return false;
+            const sel = if (picker_state) |p| &p.selection else binding(widgets.Selection, model, id) catch return false;
+            const bar = widgets.Scrollbar.init(count, rows, sel.first).?;
+            const y = msg.clamped.?.y -| inset;
+            if (m.kind == .press) {
+                const point = msg.local orelse return false;
+                if (point.x != msg.bounds.w - 1 or point.y < inset) return false;
+                const page: isize = @intCast(rows);
+                switch (m.button) {
+                    .wheel_up => sel.move(-3, count),
+                    .wheel_down => sel.move(3, count),
+                    .left => {
+                        if (y >= bar.top and y < bar.top + bar.thumb) {
+                            if (bar.travel != 0 and s.capture(msg.current)) self.drag_state = .{ .thumb_offset = y - bar.top, .bounds = msg.bounds };
+                            return true;
+                        }
+                        sel.move(if (y < bar.top) -page else page, count);
+                    },
+                    else => return false,
+                }
+            } else {
+                if (m.button != .left and !(m.kind == .release and m.button == .none)) return false;
+                const top = @min(bar.travel, y -| self.drag_state.?.thumb_offset.?);
+                if (top == bar.top) return true;
+                const visible_row = @min(sel.index -| sel.first, rows - 1);
+                sel.first = bar.firstAt(top);
+                sel.index = sel.first + visible_row;
+            }
+            if (picker_state) |p| p.rejected = false;
+            result.changed = id;
+            result.action = .redraw;
+            return true;
         }
 
         fn respond(self: *Self, model: anytype, id: Id, msg: scene.Routed, result: *Result) DrawError!void {
@@ -602,6 +765,12 @@ pub fn UI(comptime Id: type) type {
                 },
                 .text_area => {
                     const state = try binding(TextArea, model, id);
+                    // A modal, invalidation, Tab or a new press may have ended
+                    // capture without routing a release to this editor.
+                    if (ev == .mouse and ev.mouse.kind != .press and self.captured_id != msg.current) {
+                        state.model.cancelDrag();
+                        return;
+                    }
                     // The editor tracks its painted origin and handles drags outside it.
                     switch (state.handle(ev) catch .rejected) {
                         .edited => result.changed = id,
@@ -612,11 +781,6 @@ pub fn UI(comptime Id: type) type {
                 },
                 .field => {
                     const state = try binding(Field, model, id);
-                    if (click) {
-                        placeCaret(&state.editor, ctrl.first, msg.local.?.x);
-                        result.action = .redraw;
-                        return;
-                    }
                     switch (state.paste.feed(ev)) {
                         .complete => |bytes| if (bytes.len == 0) return else if (state.editor.insert(bytes)) {
                             result.changed = id;
@@ -626,11 +790,11 @@ pub fn UI(comptime Id: type) type {
                         .rejected => result.rejected = id,
                         .pending => {},
                         .other => if (enter) {
-                            result.activated = id;
+                            if (state.paste.active) result.rejected = id else result.activated = id;
                         } else if (ev == .key) {
-                            const before = state.editor.len;
+                            const before = state.editor.revision;
                             if (!state.editor.handle(ev.key)) return;
-                            if (before != state.editor.len) {
+                            if (before != state.editor.revision) {
                                 result.changed = id;
                             } else if (plain and ev.key.code == .char) {
                                 result.rejected = id;
@@ -640,11 +804,6 @@ pub fn UI(comptime Id: type) type {
                 },
                 .picker => {
                     const state = try binding(Picker, model, id);
-                    if (click and msg.local.?.y == 0) {
-                        placeCaret(&state.editor, ctrl.first, msg.local.?.x);
-                        result.action = .redraw;
-                        return;
-                    }
                     switch (state.handle(ev)) {
                         .changed => result.changed = id,
                         .chosen => result.activated = id,
@@ -676,7 +835,6 @@ pub fn UI(comptime Id: type) type {
                         .wheel_down => sel.move(if (horizontal) 1 else 3, ctrl.count),
                         .left => {
                             const p = msg.local orelse return;
-                            if (!horizontal and ctrl.count > ctrl.visible and msg.bounds.w >= 3 and p.x == msg.bounds.w - 1) return;
                             const i = ctrl.first + if (horizontal) ((p.x + 1) * ctrl.visible - 1) / msg.bounds.w else p.y;
                             if (i >= ctrl.count) return;
                             sel.index = i;
@@ -748,7 +906,7 @@ fn keyEvent(code: input.Code) input.Event {
 fn mouseEvent(x: usize, y: usize, button: input.MouseButton) input.Event {
     return .{ .mouse = .{ .x = x, .y = y, .kind = .press, .button = button } };
 }
-fn pasteInto(v: *TestUI, model: *TestModel, bytes: Text) TestUI.Result {
+fn pasteInto(v: *TestUI, model: anytype, bytes: Text) TestUI.Result {
     _ = v.handle(model, .paste_begin);
     for (bytes) |b| _ = v.handle(model, .{ .paste_byte = b });
     return v.handle(model, .paste_end);
@@ -806,7 +964,7 @@ test "view routes clicks to painted tabs and list rows with nested offsets" {
     try expect(v.handle(&m, mouseEvent(4, 4, .wheel_down)).changed == .menu and m.menu.index == 4);
     v.draw(&m, c, root);
     try expect(v.handle(&m, mouseEvent(3, 4, .left)).changed == .menu and m.menu.index == 3);
-    try expect(v.handle(&m, mouseEvent(27, 4, .left)).changed == null);
+    try expect(v.handle(&m, mouseEvent(27, 4, .left)).changed == .menu and m.menu.index == 1);
     try expect(v.handle(&m, mouseEvent(28, 4, .left)).target == null);
 }
 
@@ -1020,4 +1178,291 @@ test "text area uses absolute coordinates and captures selection outside the pan
     try std.testing.expectEqualStrings("abc\nd", body.text()[range.start..range.end]);
     drag.mouse.kind = .release;
     try expect(v.handle(&m, drag).target == .body and v.captured_id == null);
+}
+
+test "view keeps the focused field usable as a fixed sidebar stacks" {
+    const V = TestUI;
+    const expect = std.testing.expect;
+    var grid = try core.Grid.init(std.testing.allocator, 60, 10);
+    defer grid.deinit();
+    var bytes: [32]u8 = undefined;
+    var m = struct { menu: widgets.Selection = .{}, query: Field }{ .query = Field.init(&bytes) };
+    var v = V{};
+    const root = V.row(.{ .stack_below = 48, .gap = 1 }, &.{
+        V.list(.menu, &.{ "One", "Two" }).width(.{ .fixed = 24 }).height(.{ .percent = 30 }),
+        V.field(.query, "Search"),
+    });
+    const c = grid.canvas();
+    v.draw(&m, c, root);
+    try expect(v.handle(&m, mouseEvent(25, 0, .left)).target == .query);
+    v.draw(&m, c.view(.{ .w = 32, .h = 10 }), root);
+    try expect(v.focused() == .query);
+    try expect(v.handle(&m, mouseEvent(31, 3, .left)).target == .query);
+    try expect(pasteInto(&v, &m, "水").changed == .query);
+    try expect(v.handle(&m, mouseEvent(31, 1, .left)).target == .menu);
+    _ = v.handle(&m, keyEvent(.tab));
+    v.draw(&m, c, root);
+    try expect(v.focused() == .query and grid.cells[25].cp == '水');
+}
+
+test "view fits label and controls in glyph cells and preserves padding when stacked" {
+    const V = TestUI;
+    const expect = std.testing.expect;
+    var grid = try core.Grid.init(std.testing.allocator, 30, 6);
+    defer grid.deinit();
+    var m = struct { done: bool = false }{};
+    var v = V{};
+    const root = V.row(.{ .stack_below = 18 }, &.{
+        V.text("e\u{301}水").fit(),
+        V.checkbox(.done, "OK").fit().padding(1, 0),
+        V.button(.save, "保存").padding(0, 1).fit(),
+        V.button(.cancel, "Cancel"),
+    });
+    const c = grid.canvas();
+    v.draw(&m, c, root);
+    try expect(grid.cells[1].cp == '水' and grid.cells[4].cp == '[');
+    try expect(v.handle(&m, mouseEvent(9, 0, .left)).changed == .done);
+    try expect(v.handle(&m, mouseEvent(10, 0, .left)).target == null);
+    try expect(v.handle(&m, mouseEvent(16, 2, .left)).activated == .save);
+    try expect(v.handle(&m, mouseEvent(17, 2, .left)).activated == .cancel);
+    v.draw(&m, c.view(.{ .w = 12, .h = 6 }), root);
+    try expect(v.handle(&m, mouseEvent(11, 3, .left)).activated == .save);
+    try expect(v.handle(&m, mouseEvent(11, 5, .left)).activated == .cancel);
+    v.draw(&m, c, V.column(.{}, &.{
+        V.paragraph("水水水\r\nA").fit().padding(13, 0),
+        V.button(.save, "OK"),
+    }));
+    try expect(grid.cells[2 * 30 + 13].cp == 'A');
+    try expect(v.handle(&m, mouseEvent(0, 3, .left)).activated == .save);
+}
+
+test "view rejects a field or picker paste interrupted by terminal blur" {
+    var storage: Picker.Storage(2, 8) = undefined;
+    var bytes: [16]u8 = undefined;
+    var m = TestModel{ .query = Field.init(&bytes), .other = try storage.init(&.{ "x", "y" }) };
+    var v = TestUI{};
+    var grid = try core.Grid.init(std.testing.allocator, 20, 4);
+    defer grid.deinit();
+    const root = TestUI.column(.{}, &.{ TestUI.field(.query, ""), TestUI.picker(.other) });
+    v.draw(&m, grid.canvas(), root);
+    inline for (.{ .query, .other }) |id| {
+        try std.testing.expect(v.focus(id));
+        _ = v.handle(&m, .paste_begin);
+        _ = v.handle(&m, .{ .paste_byte = 'x' });
+        _ = v.handle(&m, .{ .focus = false });
+        v.draw(&m, grid.canvas(), root);
+        _ = v.handle(&m, .{ .focus = true });
+        _ = v.handle(&m, .{ .paste_byte = 'y' });
+        try std.testing.expect(v.handle(&m, .paste_end).rejected == id);
+        try std.testing.expect(m.query.value().len == 0 and m.other.query().len == 0);
+    }
+    try std.testing.expect(v.handle(&m, keyEvent(.enter)).rejected == .other);
+    try std.testing.expect(pasteInto(&v, &m, "y").changed == .other and m.other.selected() == 1);
+}
+
+test "text area ignores a stale drag after Tab moves focus" {
+    const V = UI(enum { body, save });
+    var grid = try core.Grid.init(std.testing.allocator, 30, 4);
+    defer grid.deinit();
+    var m = struct { body: TextArea }{ .body = try TextArea.init(std.testing.allocator, "abcdef", 16) };
+    defer m.body.deinit();
+    var v = V{};
+    v.draw(&m, grid.canvas(), V.column(.{}, &.{ V.textArea(.body), V.button(.save, "Save") }));
+    _ = v.handle(&m, mouseEvent(1, 0, .left));
+    _ = v.handle(&m, keyEvent(.tab));
+    var end = mouseEvent(5, 0, .left);
+    end.mouse.kind = .release;
+    _ = v.handle(&m, end);
+    try std.testing.expect(v.focused() == .save and m.body.state().column == 1);
+}
+
+test "scrollbar jumps one page and captures a nested drag without activating a row" {
+    const V = TestUI;
+    const expect = std.testing.expect;
+    var grid = try core.Grid.init(std.testing.allocator, 30, 16);
+    defer grid.deinit();
+    var m = struct { menu: widgets.Selection = .{ .index = 1 } }{};
+    var v = V{};
+    const labels = [_]Text{"file"} ** 18;
+    const c = grid.canvas().view(.{ .x = 2, .y = 1, .w = 12, .h = 9 });
+    const root = V.panel("Files", &.{ V.list(.menu, &labels), V.button(.save, "Save") });
+    v.draw(&m, c, root);
+    try expect(v.focus(.save));
+    // Six visible rows. The thumb occupies rows 2 and 3.
+    const jump = v.handle(&m, mouseEvent(12, 7, .left));
+    try expect(jump.changed == .menu and jump.activated == null and m.menu.index == 7 and v.focused() == .menu);
+    _ = v.handle(&m, keyEvent(.home));
+    _ = v.handle(&m, keyEvent(.down));
+    v.draw(&m, c, root);
+    const press = v.handle(&m, mouseEvent(12, 3, .left));
+    try expect(press.changed == null and press.activated == null and v.captured_id != null);
+    var drag = mouseEvent(0, 5, .left);
+    drag.mouse.kind = .move;
+    try expect(v.handle(&m, drag).changed == .menu and m.menu.first == 6 and m.menu.index == 7);
+    v.draw(&m, c, root);
+    try expect(grid.canvas().get(12, 4).cp == '┃');
+    drag.mouse.kind = .release;
+    drag.mouse.y = 8;
+    const end = v.handle(&m, drag);
+    try expect(end.changed == .menu and end.activated == null and v.captured_id == null);
+    try expect(m.menu.first == 12 and m.menu.index == 13);
+    try expect(v.handle(&m, keyEvent(.enter)).activated == .menu);
+}
+
+test "picker thumb uses result rows only and loses capture on blur" {
+    const V = TestUI;
+    const expect = std.testing.expect;
+    const labels = [_]Text{"result"} ** 16;
+    var storage: Picker.Storage(labels.len, 8) = undefined;
+    var m = struct { other: Picker }{ .other = try storage.init(&labels) };
+    var grid = try core.Grid.init(std.testing.allocator, 20, 6);
+    defer grid.deinit();
+    var v = V{};
+    const c = grid.canvas();
+    const root = V.picker(.other);
+    v.draw(&m, c, root);
+    _ = v.handle(&m, mouseEvent(19, 1, .left));
+    var drag = mouseEvent(0, 5, .left);
+    drag.mouse.kind = .move;
+    const result = v.handle(&m, drag);
+    try expect(result.changed == .other and result.activated == null and m.other.selected() == 11);
+    v.draw(&m, c, root);
+    _ = v.handle(&m, .{ .focus = false });
+    drag.mouse.y = 0;
+    try expect(v.handle(&m, drag).changed == null and m.other.selected() == 11);
+    try expect(v.handle(&m, mouseEvent(19, 1, .wheel_up)).changed == .other and m.other.selected() == 8);
+    _ = v.handle(&m, mouseEvent(19, 5, .left));
+    try expect(v.captured_id != null);
+    try expect(v.handle(&m, .{ .key = .{ .code = .char, .cp = 'r' } }).changed == .other);
+    try expect(v.captured_id == null);
+    try expect(v.handle(&m, mouseEvent(19, 5, .left)).changed == null and m.other.selected() == 0);
+}
+
+test "stacking or shrinking the dataset cancels an active thumb drag but keeps focus" {
+    const V = TestUI;
+    const expect = std.testing.expect;
+    var grid = try core.Grid.init(std.testing.allocator, 60, 12);
+    defer grid.deinit();
+    const labels = [_]Text{"row"} ** 40;
+    var m = struct { menu: widgets.Selection = .{} }{};
+    var v = V{};
+    var nodes = [_]V.Node{
+        V.button(.save, "Save").width(.{ .fixed = 10 }),
+        V.list(.menu, &labels),
+    };
+    const root = V.row(.{ .stack_below = 48 }, &nodes);
+    const wide = grid.canvas();
+    const narrow = wide.view(.{ .w = 28, .h = 12 });
+    v.draw(&m, wide, root);
+    _ = v.handle(&m, mouseEvent(59, 0, .left));
+    try expect(v.captured_id != null and v.focused() == .menu);
+    v.draw(&m, narrow, root);
+    try expect(v.captured_id == null and v.focused() == .menu);
+    var drag = mouseEvent(27, 11, .left);
+    drag.mouse.kind = .move;
+    try expect(v.handle(&m, drag).changed == null and m.menu.index == 0);
+    _ = v.handle(&m, mouseEvent(27, 1, .left));
+    try expect(v.captured_id != null);
+    nodes[1] = V.list(.menu, labels[0..20]);
+    v.draw(&m, narrow, root);
+    try expect(v.captured_id == null and v.focused() == .menu);
+    drag.mouse.kind = .release;
+    try expect(v.handle(&m, drag).changed == null and m.menu.index == 0);
+}
+
+test "field drag uses the painted origin and replaces a selection atomically" {
+    const V = TestUI;
+    const t = std.testing;
+    var bytes: [16]u8 = undefined;
+    var m = struct { query: Field }{ .query = Field.init(&bytes) };
+    var v = V{};
+    var grid = try core.Grid.init(t.allocator, 25, 6);
+    defer grid.deinit();
+    const c = grid.canvas().view(.{ .x = 2, .y = 1, .w = 14, .h = 4 });
+    const root = V.panel("Edit", &.{ V.field(.query, ""), V.button(.save, "Save") });
+    try t.expect(m.query.editor.insert("a海e\u{301}z"));
+    v.draw(&m, c, root);
+    _ = v.handle(&m, mouseEvent(5, 2, .left));
+    var drag = mouseEvent(7, 3, .left);
+    drag.mouse.kind = .move;
+    try t.expect(v.handle(&m, drag).target == .query);
+    try t.expectEqualStrings("海e\u{301}", m.query.editor.selected());
+    v.draw(&m, c, root);
+    drag.mouse.kind = .release;
+    try t.expect(v.handle(&m, drag).activated == null and v.captured_id == null);
+    try t.expect(pasteInto(&v, &m, "1234567").rejected == .query);
+    try t.expectEqualStrings("海e\u{301}", m.query.editor.selected());
+    try t.expect(pasteInto(&v, &m, "123456").changed == .query);
+    try t.expectEqualStrings("a123456z", m.query.value());
+    _ = v.handle(&m, .{ .key = .{ .code = .left, .mods = .{ .shift = true } } });
+    try t.expect(v.handle(&m, .{ .key = .{ .code = .char, .cp = 'X' } }).changed == .query);
+    try t.expectEqualStrings("a12345Xz", m.query.value());
+    var shift_click = mouseEvent(8, 2, .left);
+    shift_click.mouse.mods.shift = true;
+    _ = v.handle(&m, shift_click);
+    try t.expectEqualStrings("5X", m.query.editor.selected());
+    _ = v.handle(&m, .{ .focus = false });
+    drag.mouse.x = 3;
+    _ = v.handle(&m, drag);
+    try t.expectEqualStrings("5X", m.query.editor.selected());
+    _ = v.handle(&m, .paste_begin);
+    _ = v.handle(&m, .{ .paste_byte = 'Y' });
+    _ = v.handle(&m, mouseEvent(3, 2, .left));
+    try t.expect(v.handle(&m, .paste_end).rejected == .query);
+    try t.expectEqualStrings("a12345Xz", m.query.value());
+}
+
+test "picker query drag stays separate from row selection and cancels on typing" {
+    const V = TestUI;
+    const t = std.testing;
+    var storage: Picker.Storage(2, 8) = undefined;
+    var m = struct { other: Picker }{ .other = try storage.init(&.{ "A海", "AB" }) };
+    var v = V{};
+    var grid = try core.Grid.init(t.allocator, 8, 4);
+    defer grid.deinit();
+    const c = grid.canvas();
+    v.draw(&m, c, V.picker(.other));
+    _ = pasteInto(&v, &m, "A海");
+    v.draw(&m, c, V.picker(.other));
+    _ = v.handle(&m, mouseEvent(1, 0, .left));
+    var drag = mouseEvent(9, 2, .left);
+    drag.mouse.kind = .move;
+    try t.expect(v.handle(&m, drag).action == .redraw);
+    try t.expectEqualStrings("海", m.other.editor.selected());
+    try t.expect(m.other.selected() == 0);
+    const replace = v.handle(&m, .{ .key = .{ .code = .char, .cp = 'B' } });
+    try t.expect(replace.changed == .other and v.captured_id == null and m.other.selected() == 1);
+    drag.mouse.kind = .release;
+    drag.mouse.x = 0;
+    _ = v.handle(&m, drag);
+    try t.expectEqualStrings("AB", m.other.query());
+    try t.expect(m.other.editor.selected().len == 0 and m.other.editor.cursor == 2);
+}
+
+test "field drags in a scrolled subview extend over the clipped edge" {
+    const V = TestUI;
+    const t = std.testing;
+    var bytes: [40]u8 = undefined;
+    var m = struct { query: Field }{ .query = Field.init(&bytes) };
+    var v = V{};
+    var grid = try core.Grid.init(t.allocator, 14, 3);
+    defer grid.deinit();
+    const c = grid.canvas().view(.{ .x = 3, .y = 1, .w = 4, .h = 1 });
+    const root = V.field(.query, "");
+    try t.expect(m.query.editor.insert("a海xyz"));
+    v.draw(&m, c, root);
+    try t.expect(c.get(0, 0).cp == 'x');
+    _ = v.handle(&m, mouseEvent(6, 1, .left));
+    var drag = mouseEvent(0, 0, .left);
+    drag.mouse.kind = .move;
+    _ = v.handle(&m, drag);
+    try t.expectEqualStrings("海xyz", m.query.editor.selected());
+    v.draw(&m, c, root);
+    try t.expect(c.get(0, 0).cp == '海' and c.get(0, 0).style.attrs.underline);
+    _ = v.handle(&m, keyEvent(.home));
+    v.draw(&m, c, root);
+    _ = v.handle(&m, mouseEvent(3, 1, .left));
+    drag.mouse.x = 12;
+    _ = v.handle(&m, drag);
+    try t.expectEqualStrings("a海x", m.query.editor.selected());
 }

@@ -23,6 +23,7 @@ pub const Paste = struct {
     storage: []u8,
     used: usize = 0,
     overflow: bool = false,
+    displaced: bool = false,
     active: bool = false,
     pub const Result = union(enum) { other, pending, rejected, complete: []const u8 };
     pub fn feed(self: *Paste, event: input.Event) Result {
@@ -30,8 +31,15 @@ pub const Paste = struct {
             .paste_begin => {
                 self.used = 0;
                 self.overflow = false;
+                self.displaced = false;
                 self.active = true;
                 return .pending;
+            },
+            // Keep consuming the original transaction through its delimiter,
+            // but never commit a partial value after terminal focus loss.
+            .focus => |focused| {
+                if (!focused and self.active) self.displaced = true;
+                return .other;
             },
             .paste_byte => |b| {
                 if (!self.active) return .rejected;
@@ -44,7 +52,7 @@ pub const Paste = struct {
             .paste_end => {
                 if (!self.active) return .rejected;
                 self.active = false;
-                if (self.overflow) return .rejected;
+                if (self.overflow or self.displaced) return .rejected;
                 return .{ .complete = self.storage[0..self.used] };
             },
             else => return .other,

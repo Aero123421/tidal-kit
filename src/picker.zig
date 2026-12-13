@@ -180,9 +180,9 @@ pub const Picker = struct {
             },
             else => {},
         };
-        const before = self.query().len;
+        const before = self.editor.revision;
         if (!self.editor.handle(k)) return .ignored;
-        if (self.query().len != before or k.isCtrl('u')) self.filter();
+        if (self.editor.revision != before or k.isCtrl('u')) self.filter();
         return .changed;
     }
 

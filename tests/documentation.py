@@ -78,7 +78,34 @@ test "checkbox binds to the model and close honors focus" {
         raise ValueError("Expected two runnable skill examples")
     starter = (ROOT / "starter/main.zig").read_text(encoding="utf-8")
     (work / "skill.zig").write_text(starter + "\n" + "\n".join(cases), encoding="utf-8")
-    form, _, jobs = blocks("docs/COMPONENTS.md", "zig")
+    form, sidebar, actions, _, jobs = blocks("docs/COMPONENTS.md", "zig")
+    (work / "responsive.zig").write_text("""const ui = @import("tidal");
+const t = @import("std").testing;
+const V = ui.view.UI(enum { files, body, done, save });
+test "responsive layout keeps the editor focused and fits the save label" {
+    var grid = try ui.Grid.init(t.allocator, 60, 9);
+    defer grid.deinit();
+    var model = struct {
+        screen: V = .{},
+        files: ui.widgets.Selection = .{},
+        body: ui.TextArea,
+        done: bool = false,
+    }{ .body = try ui.TextArea.init(t.allocator, "", 64) };
+    const self = &model;
+    defer self.body.deinit();
+    const names = &.{ "A", "B" };
+    for ([_]usize{ 60, 24 }) |w| {
+        const c = grid.canvas().view(.{ .w = w, .h = 9 });
+""" + sidebar + """
+        if (w == 60) try t.expect(self.screen.focus(.body));
+        try t.expect(self.screen.focused() == .body);
+    }
+""" + actions + """
+    const bar = grid.canvas().view(.{ .w = 24, .h = 1 });
+    self.screen.draw(self, bar, actions);
+    try t.expect(bar.get(19, 0).cp == '保' and bar.get(21, 0).cp == '存');
+}
+""", encoding="utf-8")
     (work / "form.zig").write_text(form + "\n" + jobs + """
 test "documentation controls receive real input" {
     var buffer: [128]u8 = undefined;
@@ -149,6 +176,7 @@ test "render a patch" {
                                      ("test", "readme", "complete the invoice project...OK"),
                                      ("test", "skill", "All 3 tests passed"),
                                      ("test", "form", "All 1 tests passed"),
+                                     ("test", "responsive", "All 1 tests passed"),
                                      ("test", "textarea", "All 1 tests passed"),
                                      ("run", "data", "first=cache nodes=3 following=false")):
         command(work, [*zig, action, "--dep", "tidal", "-Mroot=" + source + ".zig",

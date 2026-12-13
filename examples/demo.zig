@@ -277,7 +277,7 @@ pub fn sample(buf: *[512]u8, paste: *[512]u8) Demo {
     var demo = Demo{ .editor = w.Editor.init(buf), .paste = .{ .storage = paste } };
     const before = "cafe\u{301}  ";
     _ = demo.editor.insert(before ++ "海辺  Tide");
-    demo.editor.cursor = before.len;
+    demo.editor.moveTo(before.len, false);
     return demo;
 }
 
