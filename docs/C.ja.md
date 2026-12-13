@@ -65,7 +65,7 @@ static enum tidal_action update(void *model, enum tidal_step step, const tidal_e
 
 int main(void) {
     unsigned count = 0;
-    const tidal_program app = {.draw = draw, .update = update};
+    const tidal_program app = {.draw = draw, .update = update, .flags = TIDAL_STANDALONE};
     const char *error = tidal_run(&app, &count);
     if (error) fprintf(stderr, "%s\n", error);
     return error != NULL;
@@ -80,7 +80,7 @@ int main(void) {
 
 ## フォアグラウンドで動く CLI
 
-プロセスのシグナルを自分で管理する実行ファイルでは、[queue.c](../examples/queue.c) のように `.flags = TIDAL_STANDALONE` を指定できます。`tidal_app_open_ex`、`tidal_pick_ex`、`tidal_pick_with_waker` でも使えます。組み込み先がシグナルを扱う場合や、実行中にライブラリをアンロードする場合は指定しないでください。
+プロセスのシグナルを自分で管理する実行ファイルでは、上のカウンターや [queue.c](../examples/queue.c) のように `.flags = TIDAL_STANDALONE` を指定できます。`tidal_app_open_ex`、`tidal_pick_ex`、`tidal_pick_with_waker` でも使えます。組み込み先がシグナルを扱う場合や、実行中にライブラリをアンロードする場合は指定しないでください。
 
 Linux と macOS では SIGINT、SIGTERM、SIGHUP で終了を要求し、SIGWINCH で再描画します。ハンドラーはフラグだけを更新し、ループに制御が戻ると処理します。これらのシグナルをブロックせず、開いたセッションは必ず閉じてください。閉じると元のハンドラーに戻ります。出力が詰まったときは入力設定の復元を優先するため、画面の一部が残ることがあります。[ジョブ制御](JOB-CONTROL.md)も参照してください。
 

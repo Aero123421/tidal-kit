@@ -65,7 +65,7 @@ static enum tidal_action update(void *model, enum tidal_step step, const tidal_e
 
 int main(void) {
     unsigned count = 0;
-    const tidal_program app = {.draw = draw, .update = update};
+    const tidal_program app = {.draw = draw, .update = update, .flags = TIDAL_STANDALONE};
     const char *error = tidal_run(&app, &count);
     if (error) fprintf(stderr, "%s\n", error);
     return error != NULL;
@@ -82,7 +82,7 @@ int main(void) {
 
 ## Run a foreground CLI
 
-If your program owns the process and its signals, set `.flags = TIDAL_STANDALONE` as in [queue.c](../examples/queue.c). The same flag works with `tidal_app_open_ex`, `tidal_pick_ex` and `tidal_pick_with_waker`. Leave it off in an embedded runtime or a library that can be unloaded. Keep Tidal loaded for the life of the process.
+If your program owns the process and its signals, set `.flags = TIDAL_STANDALONE` as in the counter above and [queue.c](../examples/queue.c). The same flag works with `tidal_app_open_ex`, `tidal_pick_ex` and `tidal_pick_with_waker`. Leave it off in an embedded runtime or a library that can be unloaded. Keep Tidal loaded for the life of the process.
 
 On Linux and macOS the session temporarily handles SIGINT, SIGTERM, SIGHUP and SIGWINCH. Closing restores the previous handlers. Keep these signals unblocked. Signal handlers only set flags. The loop acts on them when it regains control.
 

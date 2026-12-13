@@ -46,7 +46,7 @@ static int snapshot(Counter *c) {
 
 int main(int argc, char **argv) {
     Counter c = {0};
-    const tidal_program app = {.draw = draw, .update = update, .mouse = 1};
+    const tidal_program app = {.draw = draw, .update = update, .mouse = 1, .flags = TIDAL_STANDALONE};
     const char *error;
     if (argc == 1) error = tidal_run(&app, &c);
     else if (argc == 2 && !strcmp(argv[1], "--snapshot"))

@@ -15,6 +15,7 @@ import unicodedata
 import unittest
 
 from integration import ROOT, TIMEOUT, TerminalTest, paste
+from tty_session import attached
 
 prefix, static = None, False
 
@@ -243,13 +244,15 @@ def setUpModule():
     standalone = work / "standalone.c"
     standalone.write_text(STANDALONE)
     counter = work / "counter.c"
+    starter = work / "starter.c"
+    starter.write_bytes((ROOT / "examples/counter.c").read_bytes())
     guide = (ROOT / "docs/C.md").read_text(encoding="utf-8")
     snippets = [block.split("```", 1)[0] for block in guide.split("```c\n")[1:]]
     counter.write_text(snippets[0])
     override = work / "override.c"
     override.write_text(snippets[0].replace("tidal_clear(ctx,", "if (!tidal_set_mode(ctx, 0)) return 0;\n    tidal_clear(ctx,"))
     for source in (ROOT / "examples/queue.c", ROOT / "tests/c_motion.c",
-                   probe, pointer, counter, interrupt, override, standalone):
+                   probe, pointer, counter, starter, interrupt, override, standalone):
         subprocess.run([*shlex.split(os.environ.get("CC", "cc")), "-std=c11", *flags,
                         source, *links, "-o", work / source.stem], check=True)
     hover = "#include <tidal_app.h>\n" + snippets[1] + "\nint main() { tidal_event e{}; return over_handle(&e); }"
@@ -446,6 +449,19 @@ class Queue(TerminalTest):
         self.command(b"\033[<0;46;8m\033", "Esc clear/quit")
         self.assertNotIn(b"Ready for print", self.output)
         self.finish(b"\033")
+
+    def test_starter_sigterm(self):
+        # The session leader forwards SIGTERM and checks termios before it
+        # exits, while the controlling PTY is still available on Darwin.
+        self.proc = subprocess.Popen(attached([work / "starter"]), cwd=self.cwd, env=env,
+                                     stdin=self.slave, stdout=self.slave, stderr=self.slave,
+                                     start_new_session=True)
+        self.addCleanup(self.reap)
+        self.expect("Count   0")
+        self.proc.terminate()
+        self.expect("\033[?25h")
+        self.expect("\033[?1049l")
+        self.assertEqual(self.proc.wait(timeout=TIMEOUT), 0)
 
     def test_guide_counter(self):
         self.launch("counter")
