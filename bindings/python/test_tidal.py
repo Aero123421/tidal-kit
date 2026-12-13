@@ -2716,6 +2716,74 @@ class TestSearch(unittest.TestCase):
         self.assertEqual(list(index.filter("")), [0, 1, 2])
         self.assertEqual(first, array("I", [1, 2, 5]))
 
+    def test_streaming_batches_preserve_original_ids(self):
+        index = FilterIndex(["Kſ", "other", "KS"])
+        hits = index.filter("ks")
+        for batch in [[], ["", "k", "s", "Kſ"], [b"kS", b"\xffks", "other"]]:
+            first = len(index)
+            for label in batch:
+                index.append(label)
+            hits.extend(index.filter(b"ks", first=first))
+            self.assertEqual(hits, index.filter("ks"))
+            self.assertEqual(list(index.filter("", first=first)), list(range(first, len(index))))
+            self.assertFalse(index.filter("ks", first=len(index)))
+        self.assertEqual(list(hits), [0, 2, 6, 7, 8])
+        self.assertEqual(list(index.filter("other")), [1, 9])
+
+    def test_filter_into_capacity_and_reuse(self):
+        index = FilterIndex(["k", "k", "x", "K", "K"])
+        rows = array("I", [99, 99])
+        self.assertEqual(index.filter_into("k", rows, first=1), 3)
+        self.assertEqual(list(rows), [1, 3])
+        self.assertEqual(index.filter_into("x", rows), 1)
+        self.assertEqual(list(rows), [2, 3])
+        self.assertEqual(index.filter_into("", rows, first=len(index)), 0)
+        self.assertEqual(list(rows), [2, 3])
+        self.assertEqual(index.filter_into("", array("I"), first=2), 3)
+        self.assertEqual(FilterIndex().filter_into("", rows), 0)
+        self.assertEqual(list(rows), [2, 3])
+
+    def test_suffix_validation_does_not_modify_or_pin_output(self):
+        index = FilterIndex(["α", "β"])
+        rows = array("I", [42])
+        for first in (-1, 3, 2**32, True, 1.0):
+            error = ValueError if type(first) is int else TypeError
+            with self.assertRaises(error):
+                index.filter("", first=first)
+            with self.assertRaises(error):
+                index.filter_into("", rows, first=first)
+        for invalid in (array("i"), array("L"), [], bytearray(4), memoryview(array("I"))):
+            with self.assertRaises(TypeError):
+                index.filter_into("", invalid)
+        with self.assertRaises(TypeError):
+            index.filter("β", 1)
+        with self.assertRaises(TypeError):
+            index.filter_into("β", rows, 1)
+        with self.assertRaises(ValueError):
+            index.filter(b"\xff", first=len(index))
+        try:
+            index.filter_into(b"\xff", rows, first=1)
+        except ValueError:
+            rows.append(43)
+            index.append("γ")
+        else:
+            self.fail("Invalid suffix query accepted")
+        self.assertEqual(list(rows), [42, 43])
+
+    def test_legacy_filter_without_suffix(self):
+        current = tidal._library(None)
+        with patch("tidal._library") as load:
+            legacy = load.return_value
+            del legacy.tidal_filter_from
+            legacy.tidal_filter = current.tidal_filter
+            index = FilterIndex(["α", "β"])
+            rows = array("I", [42])
+            self.assertEqual(list(index.filter("α", first=0)), [0])
+            self.assertEqual(index.filter_into("β", rows), 1)
+            with self.assertRaisesRegex(NotImplementedError, "incremental filtering"):
+                index.filter_into("", rows, first=1)
+            self.assertEqual(list(rows), [1])
+
     def test_invalid_query_and_thread_ownership(self):
         index = FilterIndex(["jobs"])
         for value in (b"\xff", b"x" * 513, "é" * 257):
@@ -2730,7 +2798,7 @@ class TestSearch(unittest.TestCase):
                 self.fail("Invalid filter query accepted")
         with ThreadPoolExecutor(1) as pool:
             for fn, args in ((index.append, ("x",)), (index.clear, ()), (index.rebuild, ([],)),
-                             (index.filter, ("",))):
+                             (index.filter, ("",)), (index.filter_into, ("", array("I")))):
                 with self.assertRaisesRegex(RuntimeError, "creating thread"):
                     pool.submit(fn, *args).result()
         with self.assertRaises(TypeError):

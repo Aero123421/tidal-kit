@@ -420,6 +420,31 @@ with Field() as query, Tidal(24, 3) as ui:
 - `index.filter(query)` returns an independent `array('I')` of zero-based indices in source order, including duplicates. An empty query matches all rows. `len(index)` counts all labels. `append(label)` returns the new row number. Use `rebuild(labels)` after sorting or replacing records, or `clear()` to release the buffers. Keep the index on its creating thread. It needs no `close()`.
 - Both search functions take `str` or `bytes`. Queries must be valid UTF-8 up to 512 bytes. Labels can include NUL and newlines. A malformed byte breaks a match. The limit is 64 MiB per `find` label or per entire index, with up to 1,048,576 rows. `find` returns the first half-open byte range or `None`. Unicode 15 simple case folding matches `Kſ` with `ks` and `σ` with `ς`. It leaves `ß` distinct from `ss` and performs no normalization.
 
+### Filter only new rows in a stream
+
+When the query stays the same, save the row count before each batch and extend the previous hits. `first` includes that row and skips earlier labels and offsets. Use `first=len(index)` for an empty suffix. After changing the query or rebuilding the index, replace the hits with a full `index.filter(term)` search.
+
+```python
+from array import array
+from tidal import FilterIndex
+
+index = FilterIndex(["Build", "Deploy · 東京"])
+term = "deploy"
+hits = index.filter(term)
+
+first = len(index)
+for label in ["Build", "Deploy · 大阪", "Deploy · 福岡"]:
+    index.append(label)
+hits.extend(index.filter(term, first=first))
+assert list(hits) == [1, 3, 4]
+
+rows = array("I", [0, 0])
+total = index.filter_into(term, rows)
+assert total == 3 and list(rows) == [1, 3]
+```
+
+For a bounded preview, reuse an `array('I')` with `filter_into(term, rows, first=0)`. It returns the total matches in the searched range. Read only `rows[:min(total, len(rows))]`. Unused entries keep their previous values. An empty array counts matches. Older native libraries support full searches and raise `NotImplementedError` for a nonzero `first`.
+
 ### Draw and select cells in a large table
 
 `DataGrid` keeps column widths, scrolling and selection. Your app owns the records. This example selects the last two columns of the last two jobs. The five-row screen needs one header and **16 calls to `cell`** for a million jobs.

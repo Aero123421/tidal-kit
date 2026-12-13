@@ -3767,6 +3767,9 @@ def _search_api(lib):
     try:
         lib.tidal_find.argtypes, lib.tidal_find.restype = (b, u, b, u, p), u
         lib.tidal_filter.argtypes, lib.tidal_filter.restype = (p, u, p, u, b, u, p, u), u
+        if hasattr(lib, "tidal_filter_from"):
+            lib.tidal_filter_from.argtypes = (p, u, p, u, u, b, u, p, u)
+            lib.tidal_filter_from.restype = u
     except AttributeError as err:
         raise NotImplementedError("Rebuild Tidal for Unicode filtering") from err
     return lib
@@ -3841,25 +3844,53 @@ class FilterIndex:
             _append_label(data, offsets, label)
         self._packed, self._scratch = (data, offsets), array("I")
 
-    def filter(self, query: Union[str, bytes]) -> _Indices:
-        """Return an independent array('I') of original matching indices."""
+    def filter(self, query: Union[str, bytes], *, first: int = 0) -> _Indices:
+        """Return independent original row numbers for matches in [first, len(self))."""
+        scratch, total = self._filter(query, first, _MAX)
+        return scratch[:total]
+
+    def filter_into(self, query: Union[str, bytes], rows: _Indices, *, first: int = 0) -> int:
+        """Write matching row numbers from first into an array('I'). Return the total,
+        even when truncated. Leave unused entries untouched. An empty array counts only.
+        """
+        if type(rows) is not array or rows.typecode != "I":
+            raise TypeError("Expected an array('I') for matching rows")
+        # Pin the output length, but keep foreign writes private while ctypes
+        # releases the GIL. Only copy the matching prefix after validation.
+        with memoryview(rows) as out:
+            scratch, total = self._filter(query, first, len(out))
+            written = min(total, len(out))
+            with memoryview(scratch) as matches:
+                out[:written] = matches[:written]
+            return total
+
+    def _filter(self, query: Union[str, bytes], first: int, limit: int) -> tuple[_Indices, int]:
         self._check()
         needle = _encode(query, 512)
         data, offsets = self._packed
         count = len(offsets) - 1
+        remaining = count - _uint(first, count)
+        search = self._lib.tidal_filter
+        if first:
+            search = getattr(self._lib, "tidal_filter_from", None)
+            if search is None:
+                raise NotImplementedError("Rebuild Tidal for incremental filtering with first > 0")
+        bounds = (count, first) if first else (count,)
+        capacity = min(remaining, limit)
         scratch = self._scratch
-        if count > len(scratch):
-            capacity = min(_MAX, max(count, 2 * len(scratch)))
-            self._scratch = scratch = array("I", [0]) * capacity
+        if capacity > len(scratch):
+            size = min(_MAX, max(capacity, 2 * len(scratch)))
+            self._scratch = scratch = array("I", [0]) * size
         # Scope buffer exports to the call. Retaining an error traceback must
         # not keep the label storage pinned against later append operations.
-        total = self._lib.tidal_filter(
+        total = search(
             C.byref(C.c_char.from_buffer(data)) if data else None, len(data),
-            C.byref(C.c_uint32.from_buffer(offsets)), count, needle, len(needle),
-            C.byref(C.c_uint32.from_buffer(scratch)) if count else None, count)
-        if total > count:
+            C.byref(C.c_uint32.from_buffer(offsets)), *bounds,
+            needle, len(needle), C.byref(C.c_uint32.from_buffer(scratch)) if capacity else None,
+            capacity)
+        if total > remaining:
             raise ValueError("Expected a valid UTF-8 query")
-        return scratch[:total]
+        return scratch, total
 
 
 _GridOrder = Literal["ascending", "descending"]

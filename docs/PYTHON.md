@@ -313,7 +313,7 @@ Windows のコマンドプロンプトでは SDK のルートで次のコマン�
 
 ### 1 行の入力欄で更新される一覧を検索する
 
-レコードは Python 側に保持し、ラベルだけを `FilterIndex` にまとめます。検索ごとにネイティブ関数を 1 回呼び出してラベル全体を走査します。`FieldResult.EDITED` を受け取ったら検索し直し、元の行番号を使って `VirtualList` に表示します。
+レコードは Python 側に保持し、ラベルだけを `FilterIndex` にまとめます。ネイティブ関数を 1 回呼び出して検索範囲のラベルを走査します。`FieldResult.EDITED` を受け取ったら検索し直し、元の行番号を使って `VirtualList` に表示します。
 
 ```python
 from tidal import Field, FieldResult, FilterIndex, PasteEvent, Tidal, VirtualList, find
@@ -339,6 +339,31 @@ with Field() as query, Tidal(24, 3) as ui:
 - Enter で `FieldResult.SUBMITTED` を受け取ったときだけ確定します。貼り付けの途中切れ、容量超過、不正な UTF-8、タブや改行を含む端末の制御文字、書字方向を上書きする制御文字は拒否され、元の値が残ります。編集の拒否は `REJECTED`、代入の失敗は `ValueError` です。`state.rejected` が真の間は警告を表示してください。編集か代入に成功するか、Esc（`CANCELLED`）を押すまで Enter は無効です。カーソル移動は `MOVED`、上下キーなど入力欄で処理しないイベントは `IGNORED` になるので一覧へ渡せます。
 - `index.filter(query)` は一致した元の行番号（0 始まり）を独立した `array('I')` で返します。同じラベルも元の順序で残り、空の検索語なら全件一致します。`len(index)` は全件数で、`append(label)` は新しい行番号を返します。並べ替えや置き換えの後は `rebuild(labels)`、バッファを解放するには `clear()` を使います。作成したスレッドで使用し、`close()` は不要です。
 - 検索には `str` と `bytes` が使えます。検索語は正しい UTF-8 で 512 バイト以内です。ラベルに NUL や改行を含められ、不正なバイトをまたいだ一致はありません。`find` のラベルまたはインデックス全体の上限は 64 MiB、件数は最大 1,048,576 行です。`find` は最初の一致のバイト範囲（終端を含まない）または `None` を返します。Unicode 15 の単純ケースフォールディングにより `Kſ` と `ks`、`σ` と `ς` は一致します。`ß` と `ss` は区別し、正規化は行いません。
+
+### ストリームに追加された行だけを検索する
+
+検索語が変わらなければ、追加前の行数を記録しておき、新しい一致だけを前回の結果に追加します。`first` で指定した行から検索し、それより前のラベルやオフセットは読み直しません。`first=len(index)` なら検索対象は 0 件です。検索語を変更したりインデックスを作り直したりした場合は、`index.filter(term)` で全件を検索し直して結果を置き換えます。
+
+```python
+from array import array
+from tidal import FilterIndex
+
+index = FilterIndex(["Build", "Deploy · 東京"])
+term = "deploy"
+hits = index.filter(term)
+
+first = len(index)
+for label in ["Build", "Deploy · 大阪", "Deploy · 福岡"]:
+    index.append(label)
+hits.extend(index.filter(term, first=first))
+assert list(hits) == [1, 3, 4]
+
+rows = array("I", [0, 0])
+total = index.filter_into(term, rows)
+assert total == 3 and list(rows) == [1, 3]
+```
+
+先頭の数件だけを表示する場合は、`filter_into(term, rows, first=0)` に `array('I')` を渡して使い回せます。戻り値は検索範囲内の一致総数です。書き込まれなかった要素には前の値が残るため、`rows[:min(total, len(rows))]` だけを参照します。空の配列を渡せば件数だけを取得できます。旧版のネイティブライブラリでも全件検索は使えますが、`first` が 0 以外の場合は `NotImplementedError` が発生します。
 
 ### 大きな表を描画してセルを範囲選択する
 
