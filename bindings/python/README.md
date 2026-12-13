@@ -416,7 +416,8 @@ with Focus(4) as focus, Tidal(40, 8) as ui:
 ```
 
 - Call `focus.sync(ui, regions, modal=...)` before painting each frame. Resync before routing to a changed layout. `Focus()` fits 64 regions by default, up to 1,024 with `capacity`. A rejected frame clears routing until a valid sync. `focus.set(id)` returns whether the control was eligible.
-- Send the **original** event to `route.target` when present, even if `route.consumed` is true. Check `consumed` before running fallback shortcuts. Tab and Shift+Tab traverse the active scope. A complete `PasteEvent` goes to the focus owner at delivery time.
+- Send the **original** event to `route.target` when present, even if `route.consumed` is true. Check `consumed` before running fallback shortcuts. Tab and Shift+Tab traverse the active scope.
+- Keep the same router and stable IDs across frames. If focus moves, the control disappears or the modal scope changes during a bracketed paste, `focus.route(event)` returns `target=None, consumed=True` even if focus returns. The callback still receives the complete event. A manually created `PasteEvent` targets the currently focused control.
 - Mouse coordinates in the event are absolute. For custom controls, `route.x` and `route.y` are clamped local coordinates and `route.inside` reports a hit. The last overlapping region wins. A disabled region blocks clicks through it. Set `capture=True` for a drag that can leave its original region. Forward `FocusEvent(False)` to an editor losing focus to end a drag.
 - `modal=True` restricts input to modal regions until the next non-modal sync. In [snippets.py](snippets.py), choose **Clear** and press Tab to switch between **Keep editing** and **Discard**. Esc returns to Clear without changing the draft.
 
@@ -575,5 +576,6 @@ python3 bindings/python/test_tidal.py
 - Each grid dimension is 1–8,192 cells, with at most 1,048,576 cells total. Resizing to different dimensions clears the grid.
 - `text()` draws one line of `str` or UTF-8 `bytes`, up to 1 MiB. It returns the number of columns drawn. Pass `max_width` to clip the line.
 - `Decoder.feed()` accepts up to 65,536 bytes per call. It recognizes bracketed paste when the terminal supplies the delimiters. Check `PasteEvent.truncated` before accepting a paste. Keep pasted data separate from keyboard shortcuts.
+- For custom loops, route events as you iterate `for event in decoder.iter_feed(data):`. Finish the iterator before using the decoder again. This lets Tab move focus before a paste in the same batch, as in `App` and `TestScreen`. With the eager list from `feed()`, routing Tab after decoding the paste causes the router to discard it.
 
 [日本語ガイド](../../docs/PYTHON.md) · [Python tests](test_tidal.py)

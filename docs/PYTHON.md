@@ -426,7 +426,8 @@ with Focus(4) as focus, Tidal(40, 8) as ui:
 ```
 
 - 各フレームの描画前に `focus.sync(ui, regions, modal=...)` を呼びます。配置変更後は次の入力処理より前に再登録します。`Focus()` は既定 64 件、`capacity` で最大 1,024 件まで登録できます。不正な配置は拒否され、再登録に成功するまで入力を振り分けません。`focus.set(id)` はフォーカスを設定できたかどうかを返します。
-- `route.target` があれば `route.consumed` が真でもその部品に元のイベントを渡します。共通ショートカットの処理前に `consumed` を確認します。Tab と Shift+Tab は現在の範囲内で移動します。完結した `PasteEvent` は受け渡し時点でフォーカスのある部品に渡します。
+- `route.target` があれば `route.consumed` が真でもその部品に元のイベントを渡します。共通ショートカットの処理前に `consumed` を確認します。Tab と Shift+Tab は現在の範囲内で移動します。
+- 再描画しても同じ `Focus` と部品 ID を使い続けます。貼り付けの途中でフォーカスが移動したり、入力先が隠れたり、モーダルの範囲が切り替わったりすると、元の部品に戻っても `focus.route(event)` は `target=None, consumed=True` を返します。コールバックには完結したイベントが届きます。手動で作成した `PasteEvent` はその時点でフォーカスのある部品に届きます。
 - 元のマウスイベントは絶対座標です。独自の部品には領域内に収めた相対座標 `route.x`、`route.y` と実際に領域内かどうかを表す `route.inside` が使えます。重なった領域では最後の登録が優先され、無効な部品の下にもクリックは届きません。`capture=True` で領域外までドラッグできます。エディタからフォーカスが移ったら `FocusEvent(False)` を渡してドラッグを終了します。
 - `modal=True` を解除するまで入力はダイアログ内に限定されます。[snippets.py](../bindings/python/snippets.py) の **Clear** を選び、Tab で **Keep editing** と **Discard** を切り替えられます。Esc で下書きを残して Clear に戻ります。
 
@@ -590,6 +591,8 @@ assert decoder.feed(b"\x1b[200~abc\x1b[201~") == [PasteEvent(b"abc")]
 ```
 
 1 回につき最大 65,536 バイトの VT 入力を `feed` に渡します。戻り値は KeyEvent、MouseEvent、FocusEvent、PasteEvent のリストです。続きが届かなければ約 35 ms 後に `timeout()` の結果を処理すると単独の Esc を確定できます。入力元を切り替える前は `reset()` を呼んでください。
+
+独自の入力ループでは `for event in decoder.iter_feed(data):` で 1 件ずつ `focus.route(event)` に渡し、最後まで処理してからデコーダを再利用します。同じ入力に Tab と貼り付けが続けて含まれていても、`App` や `TestScreen` と同じくフォーカス移動後に貼り付けが始まります。`feed()` はリスト全体を先にデコードするため、その後に Tab でフォーカスを移すと貼り付けは破棄されます。
 
 貼り付けは端末の bracketed paste が有効なときに識別できます。保持するバイト数は既定 65,536、最大 1,048,576 です。超過時は `truncated` が真になり、終端までの超過分を捨てます。`data` は元のバイト列、`text` は不正な UTF-8 を置換した文字列です。入力は信頼せず、表示には `ui.text` を使ってください。貼り付けの区切りは送信元を保証しません。
 

@@ -17,10 +17,10 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from enum import Enum, IntFlag, IntEnum
 from functools import lru_cache
-from itertools import islice
+from itertools import count, islice
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Callable, ClassVar, ContextManager, Iterable, Literal, NamedTuple, Optional, Sequence, Union
+from typing import Callable, ClassVar, ContextManager, Iterable, Iterator, Literal, NamedTuple, Optional, Sequence, Union
 
 __version__ = "2.0.0"
 __all__ = ["Tidal", "Cell", "Attr", "Mode", "Batch", "Decoder",
@@ -730,19 +730,33 @@ _BUTTONS = ("left", "middle", "right", "none",
 _MOUSE_KINDS = ("press", "release", "move")
 
 
+# A logical clock orders paste starts and focus changes without retaining
+# routers or subscribing them to a particular input source.
+_input_order = count()
+
+
+def _paste_event(data, truncated, started):
+    event = PasteEvent(data, truncated)
+    if started is not None:
+        # Internal routing metadata, outside the public value and equality.
+        object.__setattr__(event, "_started", started)
+    return event
+
+
 class _Events:
     """Assemble native parser or session words into the same owned events."""
 
-    __slots__ = ("limit", "paste", "truncated")
+    __slots__ = ("limit", "paste", "truncated", "started")
 
     def __init__(self, limit):
         self.limit = _uint(limit, _MAX)
         self.paste = bytearray()
-        self.truncated = False
+        self.reset()
 
     def reset(self):
         self.paste.clear()
         self.truncated = False
+        self.started = None
 
     def decode(self, words, read_pixel=None):
         kind, code, cp, flags, x, y = _EVENT.unpack_from(words)
@@ -757,13 +771,14 @@ class _Events:
             return FocusEvent(bool(cp))
         if kind == 4:
             self.reset()
+            self.started = next(_input_order)
         elif kind == 5:
             if len(self.paste) < self.limit:
                 self.paste.append(cp)
             else:
                 self.truncated = True
         elif kind == 6:
-            event = PasteEvent(bytes(self.paste), self.truncated)
+            event = _paste_event(bytes(self.paste), self.truncated, self.started)
             self.reset()
             return event
         else:
@@ -806,30 +821,41 @@ class Decoder:
         self._events.reset()
 
     def feed(self, data: bytes) -> list:
+        """Decode a complete batch. For ordered focus routing use iter_feed()."""
+        return list(self.iter_feed(data))
+
+    def iter_feed(self, data: bytes) -> Iterator[Union[KeyEvent, MouseEvent, FocusEvent, PasteEvent]]:
+        """Decode one event at a time, so Tab can move focus before a paste starts.
+
+        Exhaust the iterator on the owner thread before using the decoder again.
+        """
         self._check()
         if type(data) not in (bytes, bytearray):
             raise TypeError("Expected bytes or bytearray")
         if len(data) > 65536:
             raise ValueError("Feed up to 65536 bytes at a time")
-        events = []
-        for b in bytes(data):
-            self._step(b, events)
-        return events
+        data = bytes(data)
+
+        def events():
+            self._check()
+            for b in data:
+                yield from self._step(b)
+
+        return events()
 
     def timeout(self) -> list:
         self._check()
-        events = []
-        self._step(257, events)
-        return events
+        return list(self._step(257))
 
-    def _step(self, action, events):
+    def _step(self, action):
         step = self._lib.tidal_parser_step
         while True:
             emitted = step(self._state, action, self._out)
             if emitted:
                 event = self._events.decode(self._out)
                 if event is not None:
-                    events.append(event)
+                    yield event
+                    self._check()  # The iterator could resume on a different thread.
             if action == 256 and not emitted:
                 return
             action = 256
@@ -1932,12 +1958,14 @@ def _focus_id(value):
 
 class Focus(_Owned):
     """Route input by stable control ID. Sync in Tab and paint order each frame."""
-    __slots__ = ("_api", "_capacity")
+    __slots__ = ("_api", "_capacity", "_scope", "_active", "_changed")
 
     def __init__(self, capacity=64, *, library=None):
         if not _uint(capacity, 1024):
             raise ValueError("Focus needs at least one region slot")
         self._capacity = capacity
+        self._scope = self._active = None
+        self._changed = next(_input_order)
         self._lib = _library(library)
         self._api = _widget_api(self._lib, "focus")
         handle = self._api.create(capacity)
@@ -1948,6 +1976,12 @@ class Focus(_Owned):
     @property
     def current(self) -> Optional[int]:
         return self._api.current(self._ctx) or None
+
+    def _remember(self, current, *, scope_changed=False):
+        if scope_changed or self._active != current:
+            self._active = current
+            self._changed = next(_input_order)
+        return current
 
     def sync(self, ui, regions, *, modal=False) -> Optional[int]:
         """Replace geometry, reconcile focus and return the focused ID.
@@ -1974,14 +2008,21 @@ class Focus(_Owned):
             # Never route a subsequent click against the previous frame.
             if self._cleanup.alive:
                 self._api.sync(self._ctx, None, None, 0, 0)
+                self._remember(None)
             raise
         if not self._api.sync(self._ctx, ui._ctx, packed, count, overlay):
+            self._remember(None)
             raise ValueError("Expected unique region IDs and modal regions only in a modal frame")
-        return self.current
+        previous, self._scope = self._scope, (weakref.ref(ui), overlay)
+        return self._remember(self.current, scope_changed=previous != self._scope)
 
     def set(self, control_id) -> bool:
         """Focus a visible, enabled control in the active scope."""
-        return bool(self._api.set(self._ctx, _focus_id(control_id)))
+        control_id = _focus_id(control_id)
+        if not self._api.set(self._ctx, control_id):
+            return False
+        self._remember(control_id)
+        return True
 
     def bounds(self, control_id):
         """Return clipped (x, y, width, height), or None if inactive."""
@@ -2001,13 +2042,15 @@ class Focus(_Owned):
                 raise RuntimeError("Sync focus regions before routing input")
 
         if isinstance(event, PasteEvent):
-            # Decoder gives us the complete payload. Only the ownership
-            # boundaries matter to the router, so route in constant time.
-            dispatch(_EVENT.pack(4, 0, 0, 0, 0, 0))
+            # Send an orphan end if focus changed during assembly, even if
+            # the original ID has returned. Hand-built pastes are atomic.
+            if getattr(event, "_started", self._changed) >= self._changed:
+                dispatch(_EVENT.pack(4, 0, 0, 0, 0, 0))
             dispatch(_EVENT.pack(6, 0, 0, 0, 0, 0))
         else:
             dispatch(_event_words(event))
         target, focused, captured, consumed, inside, x, y = out
+        self._remember(focused or None)
         return Route(target or None, focused or None, captured or None,
                      bool(consumed), bool(inside), x, y)
 
@@ -2812,14 +2855,15 @@ class TestScreen:
                 raise TypeError("Expected pasted bytes and a bool truncation flag")
             limit = self._decoder._events.limit
             if len(event.data) > limit:
-                event = PasteEvent(event.data[:limit], truncated=True)
+                event = _paste_event(event.data[:limit], True, getattr(event, "_started", None))
         else:
             _event_words(event)  # Validate hand-built events before calling application code.
         return self._dispatch((event,))
 
     def feed(self, data) -> Action:
         self._check()
-        return self._dispatch(self._decoder.feed(data))
+        # Route a preceding Tab or click before decoding a paste in this burst.
+        return self._dispatch(self._decoder.iter_feed(data))
 
     def timeout(self) -> Action:
         """Resolve a pending Escape or incomplete key sequence."""

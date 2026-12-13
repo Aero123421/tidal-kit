@@ -1311,6 +1311,123 @@ class TestPopup(unittest.TestCase):
 
 
 class TestFocus(unittest.TestCase):
+    def test_streaming_decoder_routes_tab_before_paste(self):
+        decoder = Decoder()
+        data = bytearray(b"\t\x1b[200~new\x1b[201~")
+        with Focus() as focus, Tidal(8, 2) as ui:
+            focus.sync(ui, [Region(1, 0, 0, 8, 1), Region(2, 0, 1, 8, 1)])
+            events = decoder.iter_feed(data)
+            data.clear()
+            self.assertEqual(focus.route(next(events)).focused, 2)
+            event, = events
+            self.assertEqual(event, PasteEvent(b"new"))
+            self.assertEqual(focus.route(event).target, 2)
+            # Eager lists have already begun their paste before a caller can route Tab.
+            tab, event = decoder.feed(b"\t\x1b[200~new\x1b[201~")
+            self.assertEqual(focus.route(tab).focused, 1)
+            self.assertIsNone(focus.route(event).target)
+        with ThreadPoolExecutor(1) as pool:
+            events = decoder.iter_feed(b"ab")
+            self.assertEqual(next(events), KeyEvent("char", "a"))
+            with self.assertRaises(RuntimeError):
+                pool.submit(next, events).result()
+
+    def test_paste_keeps_its_original_owner(self):
+        seen = []
+
+        def draw(ui):
+            focus.sync(ui, [Region(1, 0, 1, ui.width, 1), Region(2, 0, 0, ui.width, 1)])
+
+        def receive(event):
+            route = focus.route(event)
+            if isinstance(event, PasteEvent):
+                seen.append((event, route.target))
+                self.assertEqual(route.consumed, route.target is None)
+            return Action.REDRAW
+
+        with Focus() as focus, TestScreen(8, 2, draw, receive) as screen:
+            screen.feed(b"\x1b[200~note")
+            screen.resize(8, 1)
+            self.assertEqual(focus.current, 2)
+            screen.feed(b"\x1b[201~")
+            self.assertEqual(seen.pop(), (PasteEvent(b"note"), None))
+
+            screen.feed(b"\x1b[200~title")
+            screen.resize(12, 2)
+            self.assertTrue(focus.set(2))
+            screen.feed(b"\x1b[201~")
+            self.assertEqual(seen.pop(), (PasteEvent(b"title"), 2))
+
+            # Route a Tab before the next paste, including in one input burst.
+            screen.feed(b"\t\x1b[200~ok\x1b[201~\x1b[200~stale")
+            self.assertEqual(seen.pop(), (PasteEvent(b"ok"), 1))
+            screen.resize(12, 1)
+            screen.resize(12, 2)
+            self.assertTrue(focus.set(1))
+            screen.feed(b"\x1b[201~")
+            self.assertEqual(seen.pop(), (PasteEvent(b"stale"), None))
+            screen.feed(b"\x1b[200~before")
+            screen.send(KeyEvent("tab"))
+            screen.send(KeyEvent("tab"))
+            self.assertEqual(focus.current, 1)
+            screen.feed(b"\x1b[201~")
+            self.assertEqual(seen.pop(), (PasteEvent(b"before"), None))
+            screen.send(PasteEvent(b"now"))
+            self.assertEqual(seen.pop(), (PasteEvent(b"now"), 1))
+
+    def test_paste_crossing_scopes_and_typed_truncation(self):
+        decoder = Decoder()
+        seen = []
+        region = Region(1, 0, 0, 8, 1)
+        with Focus() as focus, Tidal(8, 1) as ui:
+            focus.sync(ui, [region])
+            decoder.feed(b"\x1b[200~word")
+            focus.sync(ui, [replace(region, modal=True)], modal=True)
+            focus.sync(ui, [region])
+            event, = decoder.feed(b"\x1b[201~")
+            self.assertEqual(astuple(event), (b"word", False))
+            self.assertEqual(focus.route(event), Route(None, 1, None, True, False, 0, 0))
+            with TestScreen(8, 1, lambda ui: None, seen.append, max_paste_bytes=2) as screen:
+                screen.send(event)
+            self.assertEqual(seen, [PasteEvent(b"wo", True)])
+            self.assertIsNone(focus.route(seen[0]).target)
+
+    @unittest.skipUnless(sys.platform in ("linux", "darwin"), "Requires a POSIX PTY")
+    def test_paste_during_focus_change_terminal(self):
+        import subprocess
+        from pathlib import Path
+
+        script = r"""
+import fcntl, os, struct, termios
+from tidal import Action, App, Focus, PasteEvent, Region
+master, slave = os.openpty()
+fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 3, 12, 0, 0))
+os.dup2(slave, 0)
+os.dup2(slave, 1)
+before = termios.tcgetattr(slave)
+seen = []
+def draw(ui):
+    focus.sync(ui, [Region(1, 0, 0, 12, 1), Region(2, 0, 1, 12, 1)])
+    os.write(master, b"\x1b[200~old")
+def tick():
+    # Synchronize on actual input, not a sleep or assumed PTY latency.
+    if app._events.paste == b"old" and focus.current == 1:
+        assert focus.set(2)
+        os.write(master, b"\x1b[201~\x1b[200~new\x1b[201~")
+def receive(event):
+    route = focus.route(event)
+    seen.append((event, route.target, route.consumed))
+    if len(seen) == 2:
+        return Action.QUIT
+with Focus() as focus, App(tick_ms=10) as app:
+    app.run(draw, receive, on_tick=tick)
+assert termios.tcgetattr(slave) == before
+assert seen == [(PasteEvent(b"old"), None, True), (PasteEvent(b"new"), 2, False)], seen
+"""
+        flag = "-I" if sys.flags.isolated else "-E"
+        subprocess.run([sys.executable, flag, "-c", script], cwd=Path(tidal.__file__).parent,
+                       check=True, timeout=10)
+
     def test_clip_capture_and_hit_order(self):
         with Focus(4) as focus, Tidal(20, 5) as ui:
             self.assertIsNone(focus.hit(0, 0))
