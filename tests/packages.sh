@@ -48,13 +48,29 @@ for guide in README.md README.ja.md; do
 done
 for file in $files; do cp "node_modules/tidal-kit/$file" browser/; done
 node --input-type=module <<'JS'
-import { readFile } from "node:fs/promises";
+import assert from "node:assert/strict";
+import { readFile, readdir } from "node:fs/promises";
+import ts from "typescript";
+// Browser bundlers resolve literal dynamic imports even inside Node-only
+// branches. Any import outside the static browser set must be excluded.
+const { browser } = JSON.parse(await readFile("node_modules/tidal-kit/package.json", "utf8"));
+const files = new Set((await readdir("browser")).map(name => "./" + name));
+for (const file of files) {
+  if (!file.endsWith(".js")) continue;
+  const source = await readFile("browser/" + file, "utf8");
+  for (const { fileName } of ts.preProcessFile(source, true, true).importedFiles) {
+    if (files.has(fileName)) assert.notEqual(browser[fileName], false, fileName);
+    else assert.equal(browser[fileName], false, file + " brings " + fileName + " into a browser bundle");
+  }
+}
 globalThis.process = undefined;
 globalThis.fetch = url => ({ ok: true, arrayBuffer: () => readFile(url) });
-const { Tidal } = await import("./browser/index.js");
+const { Tidal, runApp } = await import("./browser/index.js");
+await assert.rejects(runApp({ draw: assert.fail }), /requires a Node.js terminal/);
 const { CanvasRenderer } = await import("./browser/canvas.js");
 if (typeof CanvasRenderer.prototype.present !== "function") throw Error("Missing browser presenter");
-const { PixelSurface } = await import("./browser/pixels.js");
+const { PixelSurface, KittyPresenter } = await import("./browser/pixels.js");
+assert.throws(() => new KittyPresenter({ compression: true }), /requires node:zlib/);
 const screen = await Tidal.create(4, 2);
 const note = screen.textArea({ value: "海" });
 if (note.handle({ type: "paste", text: "\r次", truncated: false }) !== "edited")

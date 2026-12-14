@@ -1093,6 +1093,15 @@ const image = await PixelSurface.create(320, 160, await bytes(pixelURL));
 
 `?url` に対応していない場合は、同じバージョンのパッケージから Wasm ファイルを公開ディレクトリへコピーし、URL の import を `const coreURL = "/assets/tidal.wasm"` のようなパスに置き換えます。
 
+esbuild でブラウザー向けの ESM を作る場合は、`?url` を使わず、生成した JavaScript と同じ場所に Wasm を置けます。`Tidal.create` と `PixelSurface.create` が自動で読み込みます。セルだけを描く場合は `pixel.wasm` は不要です。
+
+```sh
+esbuild main.ts --bundle --platform=browser --format=esm --target=es2022 --outfile=public/app.js
+cp node_modules/tidal-kit/tidal.wasm node_modules/tidal-kit/pixel.wasm public/
+```
+
+ブラウザーでは `CanvasRenderer` を使います。端末用の `runApp`、`ImageDeck`、Kitty の圧縮には Node.js が必要です。Node.js 向けのバンドルは `--platform=node --format=esm --packages=external` で作成すると、インストール済みパッケージから Wasm を読み込めます。
+
 バンドラーでは `tidal-kit/canvas` から `CanvasRenderer` を読み込みます。次は固定の往復時間データを調べる例です。棒をクリックするか、スライダーにフォーカスを移して矢印キーを押します。HTML の後に続く JavaScript は上のファイルと同じディレクトリでモジュールとして読み込みます。
 
 ```html

@@ -47,6 +47,13 @@
       "import": "./testing.js"
     }
   },
+  "browser": {
+    "./app.js": false,
+    "./image-panes.js": false,
+    "node:fs/promises": false,
+    "node:stream/promises": false,
+    "node:zlib": false
+  },
   "main": "./index.js",
   "types": "./index.d.ts",
   "files": [

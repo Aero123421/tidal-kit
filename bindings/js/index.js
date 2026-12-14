@@ -135,6 +135,7 @@ export class Tidal {
   // Shared Node and TestScreen bridge. Keep the plain browser path free of
   // the optional pixel transport, including when no ImageDeck was supplied.
   async _deckPanes(deck) {
+    if (!globalThis.process?.versions?.node) throw new Error("ImageDeck requires Node.js");
     const { deckPanes } = await import("./image-panes.js");
     this.#open();
     return deckPanes(deck, this.#wasm, this.#ptr, this.#mode === "mono", () => !!this.#ptr);
@@ -2331,6 +2332,8 @@ let active = false;
 export async function runApp(options) {
   // A cancelled launch needs neither an interactive TTY nor a Wasm instance.
   if (options?.signal instanceof AbortSignal && options.signal.aborted) return;
+  const host = globalThis.process;
+  if (!host?.versions?.node) throw new Error("runApp requires a Node.js terminal. Use Tidal.create() in a browser.");
   if (active) throw new Error("A Tidal app already owns the terminal");
   const { onDispose } = options;
   if (onDispose !== undefined && typeof onDispose !== "function") throw new TypeError("Expected onDispose(ui)");
@@ -2338,7 +2341,6 @@ export async function runApp(options) {
   let ui, completed = false;
   try {
     const { runSession } = await import("./app.js");
-    const host = globalThis.process;
     const { terminal = "stdio" } = options;
     if (terminal !== "stdio" && terminal !== "stderr") throw new RangeError("Unknown terminal");
     const { stdin } = host;

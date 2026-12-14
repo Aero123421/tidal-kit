@@ -1281,6 +1281,15 @@ const image = await PixelSurface.create(320, 160, await bytes(pixelURL));
 
 The `?url` suffix is bundler-specific. If unsupported, copy the Wasm files from the same package version to your public assets directory and replace the URL imports with paths such as `const coreURL = "/assets/tidal.wasm"`.
 
+For esbuild, emit a browser ES module and put the Wasm files beside it. `Tidal.create` and `PixelSurface.create` then load them automatically, without `?url` imports. Omit `pixel.wasm` for cell-only apps.
+
+```sh
+esbuild main.ts --bundle --platform=browser --format=esm --target=es2022 --outfile=public/app.js
+cp node_modules/tidal-kit/tidal.wasm node_modules/tidal-kit/pixel.wasm public/
+```
+
+Use `CanvasRenderer` in the browser. Terminal sessions with `runApp`, `ImageDeck` and Kitty compression require Node.js. For a Node bundle, use `--platform=node --format=esm --packages=external` to load Wasm from the installed package.
+
 In a bundle import `CanvasRenderer` from `tidal-kit/canvas`. Try a round-trip latency chart with sample data. Click a bar or focus the slider and use the arrow keys. For a plain page, add this markup and load the JavaScript as a module beside the files above.
 
 ```html
