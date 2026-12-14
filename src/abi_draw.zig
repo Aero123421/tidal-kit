@@ -2,6 +2,7 @@
 const std = @import("std");
 const core = @import("core.zig");
 const widgets = @import("widgets.zig");
+const design = @import("design.zig");
 const Context = @import("ffi.zig").Context;
 
 pub const Rect = extern struct {
@@ -24,6 +25,30 @@ pub const Rect = extern struct {
 };
 
 pub const Theme = extern struct { bg: u32, fg: u32, muted: u32, edge: u32, accent: u32, selected: u32 };
+
+pub fn checkedState(bits: u32) ?design.State {
+    if (bits > 31) return null;
+    return .{
+        .hovered = bits & 1 != 0,
+        .selected = bits & 2 != 0,
+        .focused = bits & 4 != 0,
+        .pressed = bits & 8 != 0,
+        .disabled = bits & 16 != 0,
+    };
+}
+
+pub fn checkedPatch(fg: u32, bg: u32, opacity: u32, add: u32, remove: u32) ?core.StylePatch {
+    const keep = std.math.maxInt(u32);
+    if ((fg > 0xffffff and fg != keep) or (bg > 0xffffff and bg != keep) or
+        opacity > 255 or (add | remove) > 63) return null;
+    return .{
+        .fg = if (fg == keep) null else fg,
+        .bg = if (bg == keep) null else bg,
+        .opacity = @as(f32, @floatFromInt(opacity)) / 255,
+        .add = @bitCast(@as(u8, @intCast(add))),
+        .remove = @bitCast(@as(u8, @intCast(remove))),
+    };
+}
 
 /// New ABI calls reject invalid RGB components. Older calls retain their
 /// established masking behavior through theme().

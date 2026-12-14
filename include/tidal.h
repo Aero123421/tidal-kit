@@ -580,6 +580,94 @@ uint32_t tidal_theme_preset(uint32_t preset, tidal_theme *out);
 uint32_t tidal_design_style(const tidal_theme *theme, uint32_t role, uint32_t state,
                             tidal_style *out);
 
+/* Optional ABI 1 design system and master/detail painters. A NULL system
+ * or a zeroed tidal_system uses Harbor, regular spacing and no patches.
+ * All pointers are borrowed only during the call. No heap or global state.
+ * Use a separate output. Return 1 on success or 0 on invalid arguments
+ * with no drawing and no change to outputs. */
+enum tidal_part {
+    TIDAL_PART_BODY, TIDAL_PART_TITLE, TIDAL_PART_SECONDARY, TIDAL_PART_ACCENT,
+    TIDAL_PART_RULE, TIDAL_PART_ROW, TIDAL_PART_MARKER, TIDAL_PART_LINE_NUMBER,
+    TIDAL_PART_MATCH, TIDAL_PART_SUCCESS, TIDAL_PART_WARNING, TIDAL_PART_DANGER,
+    TIDAL_PART_FIELD, TIDAL_PART_BUTTON, TIDAL_PART_TAB, TIDAL_PART_HEADER,
+    TIDAL_PART_FOOTER
+};
+enum tidal_density { TIDAL_REGULAR, TIDAL_COMPACT, TIDAL_SPACIOUS };
+enum tidal_system_flags {
+    TIDAL_USE_THEME = 1, TIDAL_USE_INSET = 2, TIDAL_USE_GAP = 4
+};
+/* At most one patch per part. fg/bg are RGB or TIDAL_KEEP_COLOR.
+ * Blend colors with opacity 0..255, remove attributes, then add. */
+typedef struct tidal_part_patch {
+    uint32_t part, fg, bg, opacity, add, remove;
+} tidal_part_patch;
+#define TIDAL_PATCH_INIT(part) { (part), TIDAL_KEEP_COLOR, TIDAL_KEEP_COLOR, 255, 0, 0 }
+typedef struct tidal_system {
+    uint32_t density, flags;
+    tidal_theme theme;
+    uint32_t inset_cells, gap_cells;
+    const tidal_part_patch *styles;
+    uint32_t count;
+} tidal_system;
+uint32_t tidal_system_style(const tidal_system *system, uint32_t part, uint32_t state,
+                            tidal_style *out);
+/* out = {inset on each side, gap between panes}, clamped to fit width.
+ * Width, inset_cells and gap_cells are in the range 0..8192. */
+uint32_t tidal_system_spacing(const tidal_system *system, uint32_t width, uint32_t out[2]);
+
+/* Pure layout. Coordinates are absolute cells, within 0..8192 including
+ * the exclusive ends. NULL options use TIDAL_WORKSPACE_INIT. Below the
+ * breakpoint or without enough room for two panes, detail_only (0/1)
+ * chooses which pane fills the area. Check has_detail before using detail.
+ * minimum and maximum are in 1..8192, percent in 0..100. */
+typedef struct tidal_workspace_options {
+    uint32_t breakpoint, minimum, maximum, percent, detail_only;
+} tidal_workspace_options;
+#define TIDAL_WORKSPACE_INIT { 80, 30, 52, 40, 0 }
+typedef struct tidal_workspace {
+    tidal_rect list, detail;
+    uint32_t has_detail;
+} tidal_workspace;
+uint32_t tidal_workspace_split(const tidal_rect *area, const tidal_system *system,
+                               const tidal_workspace_options *options, tidal_workspace *out);
+
+/* Clipped painters. Supply single-line UTF-8, up to 1 MiB combined per
+ * call. A NULL string requires length 0. Rectangles are absolute.
+ * A panel clears the area, draws its title and returns the inner bounds. */
+uint32_t tidal_workspace_panel(tidal_ctx *ctx, const tidal_rect *area,
+                               const tidal_system *system, const char *title,
+                               uint32_t title_len, tidal_rect *inside);
+/* First line only. inset = UINT32_MAX inherits the system's inset. */
+typedef struct tidal_heading {
+    const char *title;
+    uint32_t title_len;
+    const char *context;
+    uint32_t context_len;
+    const char *meta;
+    uint32_t meta_len, inset;
+} tidal_heading;
+uint32_t tidal_workspace_heading(tidal_ctx *ctx, const tidal_rect *area,
+                                 const tidal_system *system, const tidal_heading *heading);
+
+/* First line only. Pass NULL ctx to measure without drawing. minimum
+ * (normally 12) is the space to preserve for the label before showing
+ * metadata. strong is 0/1. state combines tidal_state bits. match_start
+ * and match_end are a half-open UTF-8 byte range in label or both zero.
+ * label_cells counts the complete label. An omitted meta has zero width. */
+typedef struct tidal_row {
+    const char *label;
+    uint32_t label_len;
+    const char *meta;
+    uint32_t meta_len, state, strong, minimum, match_start, match_end;
+} tidal_row;
+typedef struct tidal_row_layout {
+    tidal_rect label, meta;
+    uint32_t label_cells, clipped;
+} tidal_row_layout;
+uint32_t tidal_workspace_row(tidal_ctx *ctx, const tidal_rect *area,
+                             const tidal_system *system, const tidal_row *row,
+                             tidal_row_layout *out);
+
 /* One row of atomic shortcut hints. Strings are borrowed UTF-8 with byte
  * lengths. A NULL compact pointer requires the full label. Pass "" with
  * zero length to allow the key alone. Higher priorities (0..255) fit first.

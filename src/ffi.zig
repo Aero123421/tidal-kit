@@ -1058,6 +1058,7 @@ comptime {
     _ = @import("picker_ffi.zig");
     _ = @import("document_ffi.zig");
     _ = @import("style_ffi.zig");
+    _ = @import("workspace_ffi.zig");
     _ = @import("hints_ffi.zig");
     _ = @import("form_ffi.zig");
     _ = @import("popup_ffi.zig");

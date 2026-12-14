@@ -28,28 +28,14 @@ export fn tidal_design_style(raw: ?*const draw.Theme, role: u32, state: u32, out
     const dest = out orelse return 0;
     const theme = draw.checkedTheme(raw) orelse return 0;
     const r = std.meta.intToEnum(design.Role, role) catch return 0;
-    if (state > 31) return 0;
-    dest.* = draw.Style.from(design.style(theme, r, .{
-        .hovered = state & 1 != 0,
-        .selected = state & 2 != 0,
-        .focused = state & 4 != 0,
-        .pressed = state & 8 != 0,
-        .disabled = state & 16 != 0,
-    }));
+    dest.* = draw.Style.from(design.style(theme, r, draw.checkedState(state) orelse return 0));
     return 1;
 }
 
 export fn tidal_restyle(ctx: ?*ffi.Context, area: ?*const draw.Rect, fg: u32, bg: u32, opacity: u32, add: u32, remove: u32) u32 {
-    if ((fg > 0xffffff and fg != failed) or (bg > 0xffffff and bg != failed) or
-        opacity > 255 or (add | remove) > 63) return 0;
+    const patch = draw.checkedPatch(fg, bg, opacity, add, remove) orelse return 0;
     const c = draw.canvas(ctx, area) orelse return 0;
-    c.restyle(.{
-        .fg = if (fg == failed) null else fg,
-        .bg = if (bg == failed) null else bg,
-        .opacity = @as(f32, @floatFromInt(opacity)) / 255,
-        .add = @bitCast(@as(u8, @intCast(add))),
-        .remove = @bitCast(@as(u8, @intCast(remove))),
-    });
+    c.restyle(patch);
     return 1;
 }
 

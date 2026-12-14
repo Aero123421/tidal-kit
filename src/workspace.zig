@@ -7,6 +7,7 @@ const uni = @import("unicode.zig");
 const System = design.System;
 const Text = []const u8;
 const Canvas = core.Canvas;
+const Rect = core.Rect;
 
 pub const Options = struct {
     breakpoint: usize = 80,
@@ -23,23 +24,41 @@ pub const Panes = struct {
     detail: ?Canvas,
 };
 
-/// No decoration or input policy. Use the returned views for both hit
-/// testing and drawing. Both panes must have at least one column.
-pub fn split(c: Canvas, system: System, options: Options) Panes {
-    const gap = system.gap(c.w);
-    const available = c.w -| gap;
+pub const Layout = struct {
+    list: Rect,
+    detail: ?Rect,
+};
+
+/// Resolve absolute pane bounds without a screen. A hidden list has
+/// zero width and a hidden detail has no rectangle.
+pub fn layout(area: Rect, system: System, options: Options) Layout {
+    const gap = system.gap(area.w);
+    const available = area.w - gap;
     const min = @max(1, options.minimum);
-    if (c.w < options.breakpoint or available <= min) {
+    if (area.w < options.breakpoint or available <= min) {
         return if (options.detail_only)
-            .{ .list = c.view(.{ .h = c.h }), .detail = c }
+            .{ .list = .{ .x = area.x, .y = area.y, .h = area.h }, .detail = area }
         else
-            .{ .list = c, .detail = null };
+            .{ .list = area, .detail = null };
     }
-    const w = std.math.clamp(c.w * @min(@as(usize, options.percent), 100) / 100, min, @min(available - 1, @max(min, options.maximum)));
+    const percent: usize = @min(100, options.percent);
+    const target = area.w / 100 * percent + area.w % 100 * percent / 100;
+    const w = std.math.clamp(target, min, @min(available - 1, @max(min, options.maximum)));
     return .{
-        .list = c.view(.{ .w = w, .h = c.h }),
-        .detail = c.view(.{ .x = w + gap, .w = available - w, .h = c.h }),
+        .list = .{ .x = area.x, .y = area.y, .w = w, .h = area.h },
+        .detail = .{ .x = area.x +| (w + gap), .y = area.y, .w = available - w, .h = area.h },
     };
+}
+
+/// Use the returned views for both hit testing and drawing.
+pub fn split(c: Canvas, system: System, options: Options) Panes {
+    const panes = layout(c.bounds(), system, options);
+    return .{ .list = c.view(panes.list), .detail = if (panes.detail) |d| c.view(d) else null };
+}
+
+/// Optional one-cell border with a title. Return the actual inner view.
+pub fn panel(c: Canvas, system: System, title: Text) Canvas {
+    return @import("widgets.zig").panelStyled(c, title, system.style(.body, .{}), system.style(.rule, .{}), system.style(.title, .{}));
 }
 
 pub const Heading = struct {
@@ -54,17 +73,18 @@ fn line(c: Canvas) Canvas {
     return c.view(.{ .w = c.w, .h = 1 });
 }
 
-fn tail(s: Text, width: usize) Text {
-    var n = s.len;
-    var left = width;
-    while (n > 0 and left > 0) {
-        const i = uni.previous(s[0..n]);
-        const cells = uni.width(s[i..n]);
-        if (cells > left) break;
-        left -= cells;
-        n = i;
+fn tail(s: Text, cells: usize, width: usize) Text {
+    if (width == 0) return "";
+    // Walk forward so a long run of regional indicators is paired once.
+    // Repeated reverse lookup would rescan the run for every glyph.
+    var skip = cells -| width;
+    var result = s;
+    while (skip != 0) {
+        const glyph = uni.next(result).?;
+        result = result[glyph.len..];
+        skip -|= glyph.width;
     }
-    return s[n..];
+    return result;
 }
 
 /// Put the object's name first in the space budget. Metadata is atomic.
@@ -79,33 +99,37 @@ pub fn heading(c: Canvas, system: System, data: Heading) void {
     if (system.styles.secondary.bg == null) subdued.bg = surface;
     if (system.styles.title.bg == null) title.bg = surface;
     const size = uni.width(data.meta);
+    const name_cells = uni.width(data.title);
     const gap = @max(1, system.gap(c.w));
     var room = inner.w;
-    if (size != 0 and room -| size -| gap >= @min(12, uni.width(data.title))) {
-        if (size + gap <= room) {
-            _ = inner.text(room - size, 0, data.meta, subdued);
-            room -= size + gap;
-        }
+    if (size != 0 and size <= room and gap <= room - size and room - size - gap >= @min(12, name_cells)) {
+        _ = inner.text(room - size, 0, data.meta, subdued);
+        room -= size + gap;
     }
-    const rest = room -| uni.width(data.title);
-    const clipped = uni.width(data.context) > rest;
+    const rest = room -| name_cells;
     var x: usize = 0;
     if (rest != 0) {
+        const context_cells = uni.width(data.context);
+        const clipped = context_cells > rest;
         if (clipped) x = inner.text(0, 0, "…", subdued);
-        x += inner.text(x, 0, if (clipped) tail(data.context, rest - x) else data.context, subdued);
+        x += inner.text(x, 0, if (clipped) tail(data.context, context_cells, rest - x) else data.context, subdued);
     }
-    middle(inner.view(.{ .x = x, .w = room - x, .h = 1 }), data.title, title);
+    middleMeasured(inner.view(.{ .x = x, .w = room - x, .h = 1 }), data.title, name_cells, title);
 }
 
 /// Preserve a filename extension or the end of a long identifier.
 pub fn middle(c: Canvas, value: Text, style: core.Style) void {
     if (c.w == 0 or c.h == 0) return;
-    const fits = uni.fitPrefix(value, c.w, false);
-    if (fits.bytes == value.len) {
+    middleMeasured(c, value, uni.width(value), style);
+}
+
+fn middleMeasured(c: Canvas, value: Text, cells: usize, style: core.Style) void {
+    if (c.w == 0 or c.h == 0) return;
+    if (cells <= c.w) {
         _ = c.text(0, 0, value, style);
         return;
     }
-    const suffix = tail(value, (c.w - 1) / 2);
+    const suffix = tail(value, cells, (c.w - 1) / 2);
     const prefix = uni.fitPrefix(value, c.w - 1 - uni.width(suffix), false);
     const x = c.text(0, 0, value[0..prefix.bytes], style);
     _ = c.text(x, 0, "…", style);
@@ -122,41 +146,110 @@ pub const Row = struct {
     minimum: usize = 12,
 };
 
-/// A single selectable record. Returned bounds cover the label column
-/// in absolute grid coordinates, useful for a custom replacement painter.
-pub fn row(c: Canvas, system: System, data: Row) core.Rect {
-    const state = data.state;
+pub const RowLayout = struct {
+    /// Absolute coordinates within the supplied rectangle.
+    label: Rect,
+    /// The zero rectangle when metadata was omitted.
+    meta: Rect,
+    label_cells: usize,
+    clipped: bool,
+};
+
+/// Measure first to decide e.g. whether a long name needs a detail view.
+/// Pass the same bounds to paintRow or row to use these exact columns.
+pub fn measureRow(bounds: Rect, system: System, data: Row) RowLayout {
+    const inset = system.inset(bounds.w);
+    const gap = @max(1, system.gap(bounds.w));
+    const meta_width = uni.width(data.meta);
+    const label_cells = uni.width(data.label);
+    var label = bounds.inset(inset, 0);
+    label.h = @min(1, bounds.h);
+    var meta = Rect{};
+    if (meta_width > 0 and meta_width <= label.w and
+        gap <= label.w - meta_width and data.minimum <= label.w - meta_width - gap)
+    {
+        label.w -= meta_width + gap;
+        meta = .{ .x = label.x +| label.w +| gap, .y = bounds.y, .w = meta_width, .h = label.h };
+    }
+    return .{
+        .label = label,
+        .meta = meta,
+        .label_cells = label_cells,
+        .clipped = label_cells > label.w or (label.h == 0 and label_cells != 0),
+    };
+}
+
+/// Draw context on both sides of a match. At small widths keep the
+/// matching characters visible, even if an ellipsis must give way.
+fn matchedLabel(c: Canvas, value: Text, start: usize, end: usize, normal: core.Style, highlight: core.Style) void {
+    if (c.w == 0 or c.h == 0) return;
+    const hit = value[start..end];
+    const cells = uni.width(hit);
+    if (cells >= c.w) {
+        if (cells > c.w and uni.next(hit).?.width == c.w) {
+            _ = c.text(0, 0, hit, highlight);
+        } else middleMeasured(c, hit, cells, highlight);
+        return;
+    }
+    const before = value[0..start];
+    const after = value[end..];
+    const remaining = c.w - cells;
+    const right = uni.fitPrefix(after, remaining / 2, false).cells;
+    const before_cells = uni.width(before);
+    const left = @min(before_cells, remaining - right);
+    var x: usize = 0;
+    if (left != 0) {
+        if (before_cells <= left) {
+            x = c.text(0, 0, before, normal);
+        } else {
+            x = c.text(0, 0, "…", normal);
+            x += c.text(x, 0, tail(before, before_cells, left - 1), normal);
+        }
+    }
+    x += c.text(x, 0, hit, highlight);
+    const suffix = uni.fitPrefix(after, c.w - x, true);
+    x += c.text(x, 0, after[0..suffix.bytes], normal);
+    if (suffix.bytes < after.len) _ = c.text(x, 0, "…", normal);
+}
+
+/// Paint one record and return the same geometry as measureRow.
+pub fn paintRow(c: Canvas, system: System, data: Row) RowLayout {
     const area = line(c);
+    const result = measureRow(.{ .x = c.ox, .y = c.oy, .w = c.w, .h = c.h }, system, data);
+    if (area.w == 0 or area.h == 0) return result;
+    const state = data.state;
     const surface = system.style(.row, state);
     area.clear(surface);
-    const inset = system.inset(c.w);
-    const right = c.w -| inset;
-    if (inset > 0 and state.focused and !state.disabled)
-        area.put(0, 0, ' ', system.style(.marker, state));
-    const gap = @max(1, system.gap(c.w));
-    const mw = uni.width(data.meta);
-    var w = right -| inset;
-    if (mw > 0 and mw +| gap +| data.minimum <= w) {
+    const inset = result.label.x - c.ox;
+    if (inset > 0 and state.focused and !state.disabled) {
+        var marker = system.style(.marker, state);
+        if (system.styles.marker.bg == null) marker.bg = surface.bg;
+        area.put(0, 0, ' ', marker);
+    }
+    if (result.meta.w != 0) {
         var secondary = system.style(.secondary, state);
         if (system.styles.secondary.bg == null) secondary.bg = surface.bg;
-        _ = area.text(right - mw, 0, data.meta, secondary);
-        w -= mw + gap;
+        _ = area.text(result.meta.x - c.ox, 0, data.meta, secondary);
     }
-    const label = area.view(.{ .x = inset, .w = w, .h = 1 });
+    const label = area.view(.{ .x = inset, .w = result.label.w, .h = 1 });
     var normal = system.style(if (data.strong) .title else .body, state);
     if ((if (data.strong) system.styles.title.bg else system.styles.body.bg) == null) normal.bg = surface.bg;
-    middle(label, data.label, normal);
     if (data.match) |m| {
-        if (m.end > m.start and m.end <= data.label.len and uni.width(data.label) <= w) {
+        if (m.end > m.start and m.end <= data.label.len) {
             const start = uni.snap(data.label, m.start, false);
             const end = uni.snap(data.label, m.end, true);
             var matched = system.style(.match, state);
             if (system.styles.match.bg == null) matched.bg = normal.bg;
-            _ = label.text(uni.width(data.label[0..start]), 0, data.label[start..end], matched);
-        }
-    }
+            matchedLabel(label, data.label, start, end, normal, matched);
+        } else middleMeasured(label, data.label, result.label_cells, normal);
+    } else middleMeasured(label, data.label, result.label_cells, normal);
     if (inset == 0 and state.focused and !state.disabled) label.restyle(.{ .add = .{ .reverse = true } });
-    return .{ .x = label.ox, .y = label.oy, .w = label.w, .h = label.h };
+    return result;
+}
+
+/// Return only the label bounds for a replacement painter.
+pub fn row(c: Canvas, system: System, data: Row) Rect {
+    return paintRow(c, system, data).label;
 }
 
 test "workspace panes and rows never escape nested bounds" {
@@ -213,4 +306,79 @@ test "compact focus and surface overrides cover whole records" {
     const tiny = row(c.view(.{ .w = 2, .h = 1 }), .{}, .{ .label = "海" });
     try std.testing.expectEqual(@as(usize, 2), tiny.w);
     try std.testing.expectEqual(@as(u21, '海'), c.get(0, 0).cp);
+}
+
+test "the active match survives a one-glyph column without dividing a cluster" {
+    var grid = try core.Grid.init(std.testing.allocator, 9, 3);
+    defer grid.deinit();
+    const sys = System{ .inset_cells = 0, .styles = .{ .match = .{ .fg = 0x220055 } } };
+    const c = grid.canvas();
+    const samples = [_]struct { label: Text, start: usize, end: usize, width: usize, first: u21 }{
+        .{ .label = "abcde", .start = 1, .end = 4, .width = 1, .first = 'b' },
+        .{ .label = "abc東京def", .start = 3, .end = 9, .width = 2, .first = '東' },
+        .{ .label = "a👩‍💻b", .start = 8, .end = 12, .width = 2, .first = '👩' },
+        .{ .label = "aがき", .start = 4, .end = 7, .width = 2, .first = 'か' },
+        .{ .label = "a🇯🇵b", .start = 5, .end = 9, .width = 2, .first = '🇯' },
+    };
+    for (samples) |sample| {
+        c.clear(.{});
+        const area = c.view(.{ .x = 2, .y = 1, .w = sample.width, .h = 1 });
+        const data: Row = .{
+            .label = sample.label,
+            .match = .{ .start = sample.start, .end = sample.end },
+        };
+        const result = paintRow(area, sys, data);
+        try std.testing.expect(result.clipped);
+        try std.testing.expectEqual(sample.first, area.get(0, 0).cp);
+        try std.testing.expectEqual(@as(core.Color, 0x220055), area.get(0, 0).style.fg);
+        if (sample.width == 2) try std.testing.expectEqual(@as(u21, 0), area.get(1, 0).cp);
+        try std.testing.expectEqual(@as(u21, ' '), c.get(1, 1).cp);
+        try std.testing.expectEqual(@as(u21, ' '), c.get(2 + sample.width, 1).cp);
+    }
+}
+
+test "measurement agrees with a nested painter including zero size and hidden metadata" {
+    var grid = try core.Grid.init(std.testing.allocator, 128, 5);
+    defer grid.deinit();
+    const sample: Row = .{ .label = "議事録 2026.txt", .meta = "2 MiB", .state = .{ .focused = true } };
+    const systems = [_]System{
+        .{ .density = .compact },                                                        .{}, .{ .density = .spacious }, .{ .gap_cells = 0, .inset_cells = 8 },
+        .{ .gap_cells = std.math.maxInt(usize), .inset_cells = std.math.maxInt(usize) },
+    };
+    for (systems) |sys| {
+        for (0..125) |w| {
+            for (0..3) |h| {
+                const r: Rect = .{ .x = 3, .y = 2, .w = w, .h = h };
+                const region = grid.canvas().view(r);
+                const plan = measureRow(r, sys, sample);
+                try std.testing.expectEqualDeep(plan, paintRow(region, sys, sample));
+                try std.testing.expectEqual(@as(usize, 15), plan.label_cells);
+                try std.testing.expectEqual((h == 0 or plan.label.w < plan.label_cells), plan.clipped);
+                if (plan.meta.w != 0) {
+                    try std.testing.expect(plan.label.w >= sample.minimum);
+                    try std.testing.expect(plan.meta.x > plan.label.x + plan.label.w);
+                    try std.testing.expectEqual(r.x + w - sys.inset(w), plan.meta.x + plan.meta.w);
+                }
+                const predicted = layout(r, sys, .{});
+                const drawn = split(region, sys, .{});
+                try std.testing.expectEqual(predicted.list.w, drawn.list.w);
+                if (drawn.detail) |detail| {
+                    try std.testing.expectEqual(predicted.detail.?.x, detail.ox);
+                    try std.testing.expectEqual(predicted.detail.?.w, detail.w);
+                } else try std.testing.expect(predicted.detail == null);
+            }
+        }
+    }
+}
+
+test "heading keeps the last whole directory before the title and drops oversized metadata" {
+    var grid = try core.Grid.init(std.testing.allocator, 12, 1);
+    defer grid.deinit();
+    const c = grid.canvas();
+    heading(c, .{ .inset_cells = 0 }, .{ .title = "file.txt", .context = "src/東京/", .meta = "90 KB" });
+    try std.testing.expectEqual(@as(u21, '…'), c.get(0, 0).cp);
+    try std.testing.expectEqual(@as(u21, '京'), c.get(1, 0).cp);
+    try std.testing.expectEqual(@as(u21, '/'), c.get(3, 0).cp);
+    try std.testing.expectEqual(@as(u21, 'f'), c.get(4, 0).cp);
+    try std.testing.expectEqual(@as(u21, 't'), c.get(11, 0).cp);
 }
