@@ -143,20 +143,7 @@ fn run(a: std.mem.Allocator, config: Config) !void {
         return out.writer().print("rows={d} columns={d} header={d}\n", .{ view.grid.rows, view.grid.columns, @intFromBool(table.header) });
     }
     if (config.mode == .snapshot or config.mode == .svg) {
-        var screen = try ui.testing.init(a, &view, config.width, config.height, .{ .mode = mode });
-        defer screen.deinit();
-        _ = screen.step(0);
-        if (config.mode == .svg) {
-            var buffered = std.io.bufferedWriter(out.writer());
-            try ui.snapshot.writeSvgWithOptions(&screen.renderer.grid, buffered.writer(), .{
-                .mode = screen.renderer.mode,
-                .vector_dots = true,
-            });
-            return buffered.flush();
-        }
-        const text = try screen.text(a);
-        defer a.free(text);
-        return ui.terminal.writeUtf8(out, text);
+        return @import("frame_export.zig").write(a, &view, config.width, config.height, mode, out, if (config.mode == .svg) .svg else .snapshot);
     }
 
     // No worker, queue notifications or background threads for small files.
