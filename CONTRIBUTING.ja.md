@@ -99,6 +99,18 @@ unzip -q release/TidalKit-2.0.0.zip -d "$tmp"
 
 配布 ZIP の `python3 tests/bundles.py --reports` はアーカイブの中身を SDK と照合し、C リンク、JS 比較、Zig の入力応答測定のハッシュが記録と同じかを調べます。独自に再ビルドした場合は `--reports` を外してください。
 
+### ソースからの再ビルドを配布版と照合する
+
+同じコミットを新しいディレクトリにチェックアウトし、Zig 0.14.1 を使います。ソースのルートから次の手順を実行します。`sdk` に配布 ZIP の展開先を指定してください。
+
+```sh
+sdk=/absolute/path/to/extracted/tidal-kit
+ZIG_GLOBAL_CACHE_DIR="$(mktemp -d)" sh tools/build_dist.sh
+python3 -I "$sdk/tools/verify.py" --compare-build "$PWD"
+```
+
+配布版のマニフェストを照合してから、4 環境のアプリ、ライブラリ、ヘッダーと Wasm 2 本、オフライン HTML 4 本のハッシュを比較します。再ビルドしたコードは実行せず、差があればファイル名を列挙します。ツールチェーンが違うと結果も変わり得ます。言語ごとのパッケージは別途 [アーカイブ検査](tests/bundles.py) で確認します。
+
 [xterm](docs/XTERM.md)、[日本語 IME](docs/IME.md)、[libvterm](docs/VTERM.md)、[tmux](docs/TMUX.md)、[SSH](docs/SSH.md)、[ARM64](docs/ARM64.md) には任意の追加試験があります。公開する検証記録は [測定条件](docs/PERFORMANCE.md) を明記し、対象ビルドで取り直してください。配布スクリプトは過去の記録を自動更新しません。
 
 CI の定義は [.github/workflows/ci.yml](.github/workflows/ci.yml) です。ビルドと試験だけを行います。署名、GitHub への転送、レジストリへの公開は実行しません。

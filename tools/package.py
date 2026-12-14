@@ -14,8 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 from zig_package import build as zig_package, write_archive
 from new import library_files
-from doctor import archive_names
-from verify import APPS as APP_NAMES, STATIC_TARGETS
+from verify import STATIC_TARGETS, WEB_OUTPUTS, native_outputs
 from skill_package import build as skill_package
 import versions
 VERSION = versions.sdk_version()
@@ -25,18 +24,12 @@ SKIP = {"node_modules", "target", "__pycache__", "zig-out", ".zig-cache", ".veri
 # The SDK's native artifacts come only from the target-specific lists below.
 BUILD_OUTPUTS = {".a", ".dll", ".dylib", ".exe", ".lib", ".o", ".obj", ".pdb", ".pyc", ".so",
                  ".tgz", ".tmp", ".whl"}
-PLATFORMS = {
-    "linux-x64": ("lib/libtidal.so", "lib/libtidal_pixels.so"),
-    "linux-arm64": ("lib/libtidal.so", "lib/libtidal_pixels.so"),
-    "macos-arm64": ("lib/libtidal.dylib", "lib/libtidal_pixels.dylib"),
-    "windows-x64": ("lib/tidal.lib", "bin/tidal.dll", "lib/tidal_pixels.lib", "bin/tidal_pixels.dll"),
-}
 
 
 def collect():
     names = set(map(Path, ("README.md", "README.en.md", "README.ja.md", "CHANGELOG.md", "SECURITY.md",
         "CONTRIBUTING.md", "CONTRIBUTING.ja.md", "LICENSE", "NOTICE", "build.zig", "build.zig.zon", "demo.sh",
-        "demo.ps1", ".gitignore", ".gitattributes", "TidalDemo.html", "TidalKit.html", "TidalStudio.html", "TidalSession.html")))
+        "demo.ps1", ".gitignore", ".gitattributes", *WEB_OUTPUTS)))
     for tree in ("src", "examples", "bench", "include", "docs", "bindings", "tests",
                  "starter", "tools", "playground", ".github", "reports", "skills"):
         for root, dirs, files in os.walk(tree):
@@ -52,17 +45,10 @@ def collect():
                     raise ValueError(f"Unexpected symlink {file}")
                 names.add(file)
 
-    for platform, libs in PLATFORMS.items():
-        base = Path("dist", platform)
-        suffix = ".exe" if platform.startswith("win") else ""
-        names.update(base / "bin" / (app + suffix) for app in APP_NAMES)
-        names.update(base / lib for lib in libs)
-        names.update(base / "lib" / archive for archive in archive_names(platform))
-        for file in ("include/tidal.h", "include/tidal_app.h", "include/tidal_pixels.h"):
-            header = base / file
-            if header.read_bytes() != Path(file).read_bytes():
-                raise ValueError(f"Stale header in {base}")
-            names.add(header)
+    for file in map(Path, native_outputs()):
+        if file.suffix == ".h" and file.read_bytes() != Path("include", file.name).read_bytes():
+            raise ValueError(f"Stale header in {file.parent}")
+        names.add(file)
 
     names.add(zig_package(Path("dist/zig"), VERSION))
     names.add(skill_package(Path("dist/skills")))
@@ -79,7 +65,7 @@ def collect():
                             str(dest)], cwd=path, check=True)
         for ext, folder in (("whl", "wheels"), ("tgz", "npm")):
             products = list(dest.glob("*." + ext))
-            if len(products) != (len(PLATFORMS) if ext == "whl" else 3):
+            if len(products) != (len(STATIC_TARGETS) if ext == "whl" else 3):
                 raise ValueError(f"Unexpected number of {ext} packages")
             for item in products:
                 target = Path("dist", folder, item.name)

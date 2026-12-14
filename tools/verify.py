@@ -14,11 +14,62 @@ APPS = ("demo", "studio", "hybrid", "inspect", "scroll-form", "gallery", "editor
         "easing", "palette", "contact-sheet", "projects", "commands", "jobs", "worker", "stream", "choose", "changes", "compose", "tidal-review", "meter")
 POSIX_TARGETS = ("linux-x64", "linux-arm64", "macos-arm64")
 STATIC_TARGETS = (*POSIX_TARGETS, "windows-x64")
+WEB_OUTPUTS = ("bindings/js/tidal.wasm", "bindings/js/pixel.wasm", "TidalDemo.html",
+               "TidalKit.html", "TidalSession.html", "TidalStudio.html")
+
+
+def native_outputs():
+    """Paths shared by the packager and the standalone verifier."""
+    for target in STATIC_TARGETS:
+        root = f"dist/{target}"
+        windows = target == "windows-x64"
+        for app in APPS:
+            yield f"{root}/bin/{app}" + (".exe" if windows else "")
+        for header in ("tidal.h", "tidal_app.h", "tidal_pixels.h"):
+            yield f"{root}/include/{header}"
+        for library in ("tidal", "tidal_pixels"):
+            if windows:
+                yield f"{root}/bin/{library}.dll"
+                yield f"{root}/lib/{library}.lib"
+                yield f"{root}/lib/{library}_static.lib"
+            else:
+                extension = "dylib" if target.startswith("macos-") else "so"
+                yield f"{root}/lib/lib{library}.{extension}"
+                yield f"{root}/lib/lib{library}_static.a"
+
+
+def compare_build(root, checksums):
+    """Compare outputs of build_dist.sh. Never execute the other tree's code."""
+    root = root.resolve(strict=True)
+    if root == BASE:
+        raise ValueError("Use a separate build directory for --compare-build")
+    outputs = [*native_outputs(), *WEB_OUTPUTS]
+    failures = []
+    for name in outputs:
+        file = root / name
+        if (not file.is_file() or file.is_symlink() or not file.resolve().is_relative_to(root)
+                or file.samefile(BASE / name)):
+            failures.append(f"{name} (missing or not a separate file)")
+        elif hashlib.sha256(file.read_bytes()).hexdigest() != checksums[name]:
+            failures.append(f"{name} (different bytes)")
+    if failures:
+        raise ValueError(f"{len(failures)} of {len(outputs)} rebuild outputs failed:\n" + "\n".join(failures))
+    print(f"PASS {len(outputs)} native, Wasm and HTML outputs match the SDK")
+
+
+def required_files():
+    return {*native_outputs(), *WEB_OUTPUTS, "LICENSE", "NOTICE", "src/fonts/LICENSE-Inter.txt",
+            "skills/tidal-kit/SKILL.md", "dist/skills/tidal-kit.zip",
+            "bindings/go/go.mod", "bindings/rust/Cargo.toml", "tools/new.py", "tools/versions.py",
+            "tools/native_artifacts.py", "tools/doctor.py", "tools/verify.py", "demo.sh", "demo.ps1",
+            "examples/counter.c", "examples/queue.c", "examples/test_counter.c", "examples/test_queue.c",
+            "bindings/python/tidal.py", "bindings/python/counter.py", "bindings/python/snippets.py",
+            "bindings/python/test_counter.py", "bindings/python/test_snippets.py"}
 
 
 def verify_files():
     entries = (BASE / "SHA256SUMS").read_text(encoding="utf-8").splitlines()
-    seen = set()
+    seen = {}
     for line in entries:
         checksum, name = line.split("  ", 1)
         file = BASE / name
@@ -27,28 +78,12 @@ def verify_files():
             raise ValueError("Missing or invalid release entry: " + name)
         if hashlib.sha256(file.read_bytes()).hexdigest() != checksum:
             raise ValueError("Checksum mismatch: " + name)
-        seen.add(name)
-    required = {"LICENSE", "NOTICE", "bindings/js/tidal.wasm", "bindings/js/pixel.wasm",
-                "TidalDemo.html", "TidalKit.html", "TidalSession.html", "TidalStudio.html", "src/fonts/LICENSE-Inter.txt",
-                "skills/tidal-kit/SKILL.md", "dist/skills/tidal-kit.zip",
-                "bindings/go/go.mod", "bindings/rust/Cargo.toml", "tools/new.py", "tools/versions.py",
-                "tools/native_artifacts.py", "tools/doctor.py", "examples/counter.c", "examples/queue.c",
-                "bindings/python/tidal.py", "bindings/python/counter.py", "bindings/python/snippets.py",
-                "bindings/python/test_counter.py", "bindings/python/test_snippets.py"}
-    for target in POSIX_TARGETS:
-        required.add(f"dist/{target}/lib/libtidal_static.a")
-        required.add(f"dist/{target}/lib/libtidal_pixels_static.a")
-    required.update({"dist/windows-x64/lib/tidal_static.lib", "dist/windows-x64/lib/tidal_pixels_static.lib"})
-    for target in STATIC_TARGETS:
-        suffix = ".exe" if target == "windows-x64" else ""
-        required.update(f"dist/{target}/bin/{app}{suffix}" for app in APPS)
-        required.add(f"dist/{target}/include/tidal.h")
-        required.add(f"dist/{target}/include/tidal_app.h")
-        required.add(f"dist/{target}/include/tidal_pixels.h")
-    missing = sorted(required - seen)
+        seen[name] = checksum
+    missing = sorted(required_files() - seen.keys())
     if missing:
         raise ValueError("Incomplete release manifest: " + ", ".join(missing))
     print(f"PASS SHA256 for {len(entries)} files")
+    return seen
 
 
 def host():
@@ -314,17 +349,21 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--files-only", action="store_true", help="skip native execution")
+    mode.add_argument("--compare-build", type=Path, metavar="TREE",
+                      help="check SDK hashes and compare a separate build_dist.sh tree without running it")
     mode.add_argument("--build", type=Path, help="test a fresh Zig install prefix without ZIP checks")
     parser.add_argument("--expect-host", help="fail if the detected platform differs from this target")
     parser.add_argument("--terminal", action="store_true",
                         help="also check session restoration, plus pipes, inline UI and images on POSIX")
     args = parser.parse_args()
     try:
-        if args.files_only and (args.expect_host or args.terminal):
+        if (args.files_only or args.compare_build is not None) and (args.expect_host or args.terminal):
             parser.error("--expect-host and --terminal require native tests")
         if args.build is None:
-            verify_files()
-        if not args.files_only:
+            checksums = verify_files()
+        if args.compare_build is not None:
+            compare_build(args.compare_build, checksums)
+        elif not args.files_only:
             dist = smoke(args.build, args.expect_host)
             if args.terminal:
                 terminal_checks(dist)

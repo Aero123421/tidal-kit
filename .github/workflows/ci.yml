@@ -44,6 +44,7 @@ jobs:
         if: runner.os != 'Windows'
         run: python -c 'import pathlib, ziglang; print(pathlib.Path(ziglang.__file__).parent)' >> "$GITHUB_PATH"
       - run: python tools/versions.py
+      - run: python -I tests/rebuild.py
       - run: python -m ziglang fmt --check build.zig build.zig.zon starter src examples bench tools/new.zig tools/check_emoji.zig
       - run: python -m ziglang build test test-apps --summary all
       - run: python -m ziglang build test test-apps native native-static apps wasm pixels studio-web demo-web -Doptimize=ReleaseSafe --summary all
@@ -305,6 +306,7 @@ jobs:
           python -I tests/native_library.py --archives release -v
           unzip -q 'release/*.zip' -d "$RUNNER_TEMP/rehearsal"
           cd "$RUNNER_TEMP/rehearsal/tidal-kit"
+          python -I tools/verify.py --compare-build "$GITHUB_WORKSPACE"
           python tools/verify.py --terminal --expect-host linux-x64
           python -I tests/doctor.py
           python -I tools/doctor.py --template jobs --json

@@ -106,6 +106,20 @@ python3 -I tests/native_library.py --archives release -v
 
 The eight [standalone archives](docs/INSTALL-NATIVE.md#choose-a-package) sit beside the SDK ZIP. The archive test compares each member with its SDK source, unpacks the host archives and builds the Rust and Go examples in their READMEs. It moves the local dependencies, runs without a shared Tidal library and exercises Go vendoring.
 
+### Compare a clean build with the SDK
+
+Use the same source revision, Zig 0.14.1 and a separate checkout. From its root, point `sdk` to the unpacked distribution. Use a new cache to avoid reusing compiled objects.
+
+```sh
+sdk=/absolute/path/to/extracted/tidal-kit
+ZIG_GLOBAL_CACHE_DIR="$(mktemp -d)" sh tools/build_dist.sh
+python3 -I "$sdk/tools/verify.py" --compare-build "$PWD"
+```
+
+The verifier checks the distribution manifest, then compares the applications, libraries and headers for all four targets, both Wasm modules and all four offline pages. It reads these files without running the rebuilt programs. A mismatch lists the affected paths. Different toolchains may produce different bytes. The result describes the selected build outputs. Use the [archive checks](tests/bundles.py) for the language packages.
+
+### Test the unpacked SDK
+
 Extract the SDK ZIP to a new directory and test the copies a user would receive.
 
 ```sh
