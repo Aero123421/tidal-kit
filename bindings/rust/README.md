@@ -2,7 +2,7 @@
 
 Build an interactive terminal app with the `App` trait, or add a searchable [`pick` prompt](examples/pick.rs) to a CLI. The `tidal-kit` crate uses the standard library and the matching Tidal native runtime.
 
-This local 2.0.0 crate needs Rust 1.74+, Cargo and a native linker. The full SDK ZIP includes prebuilt static libraries for Linux x86-64, Linux ARM64, macOS 13+ on ARM64 and Windows x64 MSVC. For a source checkout, run `zig build native-static -Doptimize=ReleaseSafe` with Zig 0.14.1 at the repository root first. Linux ARM64, macOS ARM64 and Windows builds are previews.
+The Rust crate in [Tidal Kit 2.0.0](https://github.com/Aero123421/tidal-kit/releases/tag/v2.0.0) needs Rust 1.74+, Cargo and a native linker. The full SDK ZIP includes prebuilt static libraries for Linux x86-64, Linux ARM64, macOS 13+ on ARM64 and Windows x64 MSVC. For a source checkout, run `zig build native-static -Doptimize=ReleaseSafe` with Zig 0.14.1 at the repository root first. Linux ARM64, macOS ARM64 and Windows builds are previews.
 
 If you have the standalone Rust tarball, [add it to your CLI](#add-tidal-to-an-existing-cli). The Projects example uses the full SDK.
 

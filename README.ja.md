@@ -1,29 +1,55 @@
 # Tidal Kit
 
-**Zig、Rust、Go、C、Python、JavaScript、TypeScript** から使えるターミナル UI フレームワークです。1 行の進捗表示から、ズームできる地図とキーボード操作を組み合わせたアプリまで作れます。描画と入力を担うコアは Zig 製で、実行時に外部ライブラリを追加する必要はありません。
+[English](README.md) · [v2.0.0 をダウンロード](https://github.com/Aero123421/tidal-kit/releases/download/v2.0.0/TidalKit-2.0.0.zip) · [言語別ガイド](#使いたい言語から始める) · [Zig アプリとテスト](#アプリを作ってテストする) · [ドキュメント一覧](docs/README.md) · [端末の対応範囲](docs/TERMINAL.md) · [MIT](LICENSE)
 
-[English](README.md) · [最初のアプリを作る](docs/STARTERS.ja.md) · [ドキュメント一覧](docs/README.md) · [端末の対応範囲](docs/TERMINAL.md) · [2.0.0 公開前候補](docs/VERIFICATION.md) · [MIT](LICENSE)
+Tidal Kit は **Zig 製のターミナル UI ツールキット**です。地図にメニューを重ねたり、グラフ上のカーソルをドラッグして測定値を読んだり、シェルのパイプラインに選択画面を組み込んだりできます。Zig コアの実行に外部ライブラリは不要です。
 
 <picture>
   <source media="(max-width: 700px)" srcset="docs/inspect-narrow.png">
   <img src="docs/inspect.png" alt="海岸沿いの赤い遊歩道が境界線をまたいで内陸へ移る。画面下には同じ座標の変更前後の色が並ぶ。">
 </picture>
 
-**遊歩道はどこで変わった？** 境界線をドラッグするか **← →** で動かします。**d** で[変わった部分](docs/inspect-difference.png)を浮かび上がらせ、**]** で次の変更に移動し、**+** で拡大できます。地図も座標と色の表示も[ヘルプ](docs/inspect-help.png)も、ひとつの端末の中で動いています。
+**遊歩道のルートを変えると、16,735 ピクセルの色が変わりました。** [Inspect](docs/INSPECT.ja.md) は[新旧の地図](examples/inspect_map.zig)をメモリ上に描き、元の解像度で比較します。境界線をドラッグしてみてください。**d** で[差分を表示](docs/inspect-difference.png)し、**]** で次の変更箇所に移動します。**+** で拡大、**?** で[ヘルプ](docs/inspect-help.png)、**q** で終了です。
 
-**配布版ですぐ試す**　SDK を展開した `tidal-kit` ディレクトリで、Linux と macOS なら `sh demo.sh inspect`、Windows の PowerShell なら `.\demo.ps1 inspect` を実行します。終了は **q** です。`inspect` を `help` に替えると全 24 本の作例が表示されます。
+## Inspect を起動する
 
-**ソースから起動する**　[Zig 0.14.1](https://ziglang.org/download/) を使い、リポジトリのルートで [Inspect](docs/INSPECT.ja.md) を起動できます。[新旧の地図](examples/inspect_map.zig)は手元で描きます。
+[SDK 一式](https://github.com/Aero123421/tidal-kit/releases/download/v2.0.0/TidalKit-2.0.0.zip)にはビルド済みの作例が 24 本入っています。主な動作対象の **Linux x86-64** では空のディレクトリで次のコマンドを実行すると、SDK をダウンロードし、[SHA-256 チェックサム](https://github.com/Aero123421/tidal-kit/releases/download/v2.0.0/TidalKit-2.0.0.zip.sha256)を照合してから地図を開きます。
 
 ```sh
-zig build inspect -Doptimize=ReleaseSafe
+base=https://github.com/Aero123421/tidal-kit/releases/download/v2.0.0
+curl -fLO "$base/TidalKit-2.0.0.zip" &&
+curl -fLO "$base/TidalKit-2.0.0.zip.sha256" &&
+sha256sum -c TidalKit-2.0.0.zip.sha256 &&
+unzip -q TidalKit-2.0.0.zip &&
+cd tidal-kit &&
+sh demo.sh inspect
 ```
 
-対応するローカル端末では[画像ペイン](docs/PANES.ja.md)が Kitty graphics を使います。[文字セル版](docs/inspect-cells.png)と、[xterm で SIXEL を指定した場合](docs/inspect-sixel.png)も見比べてください。[掲載画像の再現手順](docs/TERMINAL-CAPTURES.md)には各アプリの操作と端末サイズを記載しています。
+作例の一覧は `sh demo.sh help` で表示できます。
+
+Linux arm64、Apple シリコン搭載 Mac（macOS 13 以降）、Windows x64 は**プレビュー版**です。macOS では `sha256sum -c` を `shasum -a 256 -c` に置き換えます。Windows では ZIP を展開し、PowerShell で `tidal-kit` フォルダーに移って `.\demo.ps1 inspect` を実行します。バイナリは未署名です。[OS ごとの検証範囲](docs/VERIFICATION.md) · [検証結果（英語）](docs/VALIDATION.md)
+
+**ソースから試す場合**は [Zig 0.14.1](https://ziglang.org/download/) を使い、リポジトリのルートで `zig build inspect -Doptimize=ReleaseSafe` を実行します。以下の作例を使うには、先に一度 `zig build apps -Doptimize=ReleaseSafe` を実行してください。
+
+対応するローカル端末では[画像ペイン](docs/PANES.ja.md)が Kitty graphics を使います。[文字セル版](docs/inspect-cells.png)でも、[xterm で SIXEL を指定した場合](docs/inspect-sixel.png)でも、色を読み取るのは元画像のピクセルです。
+
+<details>
+<summary>小さな色の差を無視すると、何ピクセル残る？</summary>
+
+SDK で次のコマンドを 1 行ずつ実行します。どちらも JSON を出力し、最初のコマンドは差分があるため終了コード 1 を返します。
+
+```sh
+sh demo.sh inspect --check --threshold 198
+sh demo.sh inspect --check --threshold 199
+```
+
+RGB のどれか 1 成分でも差がしきい値を**超えた**ピクセルを数えます。198 なら 72 個、199 なら 0 個で、後者の終了コードは 0 です。末尾に `before.png after.png` を追加すると[手元のスクリーンショットを CI で比較](docs/INSPECT.ja.md#ci-で判定する)できます。
+
+</details>
 
 ## 使いたい言語から始める
 
-[スターター](docs/STARTERS.ja.md)からテスト付きのアプリを生成できます。既存のプロジェクトに組み込む場合は[言語別の API 比較](docs/API.md)から同じ操作の実装を見比べられます。ネイティブ版は [C ABI](include/tidal.h) を通して Zig コアを使います。JavaScript パッケージには WebAssembly を同梱しています。別の OS でビルドする前に[開発環境を確認](docs/DOCTOR.ja.md)できます。
+[スターター](docs/STARTERS.ja.md)からテスト付きのアプリを生成できます。既存のプロジェクトに組み込む場合は[言語別の API 比較](docs/API.md)から同じ操作の実装を見比べられます。ネイティブ版は [C ABI](include/tidal.h) を通して Zig コアを使います。JavaScript パッケージには WebAssembly を同梱しています。[開発環境の確認](docs/DOCTOR.ja.md)
 
 | 言語 | 最初のアプリ | 次に読むもの |
 | --- | --- | --- |
@@ -35,7 +61,7 @@ zig build inspect -Doptimize=ReleaseSafe
 | [JavaScript と Node.js 20 以降](bindings/js/README.ja.md) | [ファイル閲覧](docs/STARTERS.ja.md#javascript-または-typescript-で始める) | [セッションの確認](docs/AGENT-UI.md) · [React](bindings/react/README.ja.md) · [Solid](bindings/solid/README.ja.md) |
 | [TypeScript](bindings/js/README.ja.md#typescript-でカラーピッカーを作る) | [色の選択](docs/STARTERS.ja.md#javascript-または-typescript-で始める) | [既存 CLI に入力欄を追加](bindings/js/README.ja.md#既存の-typescript-cli-に入力欄を追加する) |
 
-**コンパイラーなしで試すには**、リポジトリのルートで Node.js 20 以降を使って次のどちらかを実行します。上は時間帯の選択、下は日英のマニュアル検索です。どちらもオフラインで動きます。
+**Node.js で試すには**、リポジトリのルートで Node.js 20 以降を使って次のどちらかを実行します。上は時間帯の選択、下は日英のマニュアル検索です。どちらもオフラインで動きます。
 
 ```sh
 node examples/quiet-hours.mjs
@@ -61,18 +87,28 @@ node tools/help.mjs python pick_many
   <img src="docs/plot.png" alt="3 つの黒体放射スペクトル。5,772 K の曲線がピークを迎える 502 nm 付近に縦のカーソルがある。">
 </picture>
 
-`zig build plot` でスペクトルを表示できます。**← →** で測定点を移動し、ドラッグで拡大します。**u** でひとつ戻り、**Enter** で表示範囲の行を選びます。[Plot](docs/PLOT.ja.md) は描画する点の数を抑えながら、値の読み取りとエクスポートには元のデータを使います。[文字セルでの表示](docs/plot-cells.png)も確認できます。
+`sh demo.sh plot` で[スペクトル](docs/PLOT.ja.md)を開き、**2** で 5,772 K の曲線を選んで **← →** で値を読みます。この倍率では頂上が平らに見えます。Plot は画面に合わせて描画する点を間引きますが、元の測定値はすべて保持します。[文字セルでの表示](docs/plot-cells.png)
 
-手元のデータを扱うときは、標準入出力をデータに使い、操作画面を端末に出せます。対話中の POSIX シェルで試してください。最初の例では 4 秒の値が欠けているので線が途切れます。
+最大値をとる波長を、同じデータの 3 列目から探してみましょう。
 
 ```sh
-zig build apps -Doptimize=ReleaseSafe
-printf 'seconds,ms\n0,6\n1,9\n4,\n10,85\n16,8\n' | zig-out/bin/plot --tty - | cat
-printf '%s\n' London 東京 Lima | zig-out/bin/choose
-printf 'abc' | zig-out/bin/meter --label Index --total 3 | wc -c
+sh demo.sh plot --print | awk -F, '
+  NR > 1 && $3 + 0 > peak { peak = $3; nm = $1 }
+  END { print nm, peak }
+'
 ```
 
-[Choose](docs/CHOOSE.ja.md) は選んだ行を返します。[Meter](docs/LIVE.ja.md) は進捗を標準エラー出力に表示し、標準入力の 3 バイトをそのまま `wc` に渡します。CI では [Inspect](docs/INSPECT.ja.md#ci-で判定する) で 2 枚の PNG の差を調べ、JSON と終了コードを受け取れます。
+結果は `502 99.99999850673777` です。左が波長（nm）、右が理論上の最大値を 100 としたときの放射輝度です。
+
+次は対話中の POSIX シェルで測定値を渡します。グラフをドラッグして範囲を絞り、**Enter** を押すと見えている行と見出しだけが CSV で `cat` に届きます。1 行だけ選ぶときは **e** を押します。4 秒の値は空欄なので線が途切れます。
+
+```sh
+printf 'seconds,ms\n0,6\n1,9\n4,\n10,85\n16,8\n' | sh demo.sh plot --tty - | cat
+printf '%s\n' London 東京 Lima | sh demo.sh choose
+printf 'abc' | sh demo.sh meter --label Index --total 3 | wc -c
+```
+
+[Choose](docs/CHOOSE.ja.md) は選んだ 1 行を返します。[Meter](docs/LIVE.ja.md) は進捗を標準エラー出力に表示するので、`wc` が数えるのは入力の 3 バイトだけです。
 
 ## アプリを作ってテストする
 
@@ -140,15 +176,15 @@ pub fn main() !void {
 </details>
 
 <details>
-<summary>端末を開かずにプロジェクトの完了操作をテストする</summary>
+<summary>確認ダイアログを開いたまま画面を狭めるテスト</summary>
 
-このテストを `review/main.zig` の末尾に追加し、`review` の中で `zig build test` を実行します。
+画面幅を狭めた後も、2 回目の Enter で Invoice export を完了できるか確認します。このテストを `review/main.zig` の末尾に追加し、`review` の中で `zig build test` を実行します。
 
 ```zig
 test "complete the invoice project" {
     var storage: Storage = undefined;
     var model = try init(&storage);
-    var screen = try ui.testing.init(std.testing.allocator, &model, 84, 20, .{});
+    var screen = try ui.testing.init(std.testing.allocator, &model, 60, 17, .{});
     defer screen.deinit();
 
     _ = screen.step(0);
@@ -156,8 +192,12 @@ test "complete the invoice project" {
     _ = screen.step(0);
     try screen.expectContains("Update project");
 
+    try screen.resize(59, 17);
+    _ = screen.step(0);
+    try screen.expectContains("Update project");
     screen.feed("\r");
     _ = screen.step(0);
+    try screen.expectContains("Invoice export");
     try screen.expectContains("Complete  100%");
 }
 ```
@@ -190,10 +230,8 @@ Linux x86-64 版 Jobs の実行ファイルは約 207 KiB です。キャッシ�
 
 ## 配布の前に
 
-**2.0.0 は未公開のリリース候補です。** 主な動作対象は Linux x86-64 です。Linux arm64、macOS 13 以降の arm64、Windows x64 はプレビューです。[OS ごとの検証範囲](docs/VALIDATION.md)と[端末の制約](docs/TERMINAL.md)を確認してください。ローカルビルドのバイナリは未署名です。
-
 - [キーボードと配色](docs/ACCESSIBILITY.md)、[日本語入力](docs/IME.md)、[文字幅](docs/TEXT-WIDTH.md)、[狭い画面のレイアウト](docs/ARRANGE.ja.md)を確認する。
 - [性能の測定結果](docs/PERFORMANCE.md)、[入力遅延](docs/TYPING.md)、[設計の考え方](docs/ECOSYSTEM.md)、[移行ガイド](docs/PORTING.md)を読む。
-- [変更を提案する](CONTRIBUTING.md)前に `zig build test test-apps` を実行する。[AI 向けの実装ガイド](docs/AI.ja.md)・[スキル](skills/tidal-kit/SKILL.md)・[変更履歴](CHANGELOG.md)・[セキュリティ方針](SECURITY.md)
+- [変更を提案する](CONTRIBUTING.ja.md)（[英語版](CONTRIBUTING.md)）前に `zig build test test-apps` を実行する。[AI 向けの実装ガイド](docs/AI.ja.md)・[スキル](skills/tidal-kit/SKILL.md)・[変更履歴](CHANGELOG.md)・[セキュリティ方針](SECURITY.md)
 
 [MIT ライセンス](LICENSE) · [第三者の著作物](NOTICE)

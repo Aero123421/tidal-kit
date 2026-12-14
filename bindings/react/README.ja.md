@@ -2,7 +2,7 @@
 
 [English](README.md) · 日本語
 
-**2.0.0 は未公開のリリース候補です。** この版は手元の配布ファイルから導入してください。
+[GitHub の v2.0.0 リリース](https://github.com/Aero123421/tidal-kit/releases/tag/v2.0.0)からフル SDK の ZIP を取得し、`dist/npm/` 内のファイルを使って導入してください。
 
 React 19.2 用のオプションパッケージです。React の state や effect を使って端末画面を組み立てます。React が更新したツリーを Tidal Kit に渡し、Zig 製 Wasm が ANSI 差分を生成します。React を使わないアプリにはこの依存関係は不要です。
 

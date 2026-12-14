@@ -1,8 +1,8 @@
 # Tidal Kit の検証記録
 
-## 2.0.0 公開前候補
+## 2.0.0 の検証範囲
 
-2026 年 12 月 12 日から 14 日に Linux x86-64 上で実施しました。[公開判断の基準](V2.md) · [再現手順](../CONTRIBUTING.ja.md) · [English summary](VALIDATION.md)。以下はローカルでの実測です。以前の [`cac9117` の CI](https://github.com/Aero123421/tidal-kit/actions/runs/49112924977) では macOS arm64、Windows x64、Linux 2 環境を含む全 8 ジョブが通過しました。今回の変更を含む全 OS での再実行が必要です。[最新の実行結果](https://github.com/Aero123421/tidal-kit/actions/workflows/ci.yml)も確認できます。
+2026 年 12 月 12 日から 14 日に Linux x86-64 上で実施しました。[公開判断の基準](V2.md) · [再現手順](../CONTRIBUTING.ja.md) · [English summary](VALIDATION.md)。以下はローカルでの実測です。以前の [`cac9117` の CI](https://github.com/Aero123421/tidal-kit/actions/runs/49112924977) では macOS arm64、Windows x64、Linux 2 環境を含む全 8 ジョブが通過しました。この実行は [GitHub の v2.0.0 リリース](https://github.com/Aero123421/tidal-kit/releases/tag/v2.0.0)のタグに対する検証ではありません。[最新の実行結果](https://github.com/Aero123421/tidal-kit/actions/workflows/ci.yml)も確認できます。
 
 | 対象 | 今回確認したこと |
 | --- | --- |
@@ -39,7 +39,7 @@ Linux x86-64 で `7fdd153` の Git アーカイブから生成済みの HTML と
 
 ビルドと並行した Node 20 の React デモ試験では、最初の出力が従来の待ち時間 750 ms に間に合わないケースを再現しました。試験を [画面の内容と端末復元の信号を待つ方式](../bindings/react/test-session.py) に変更し、Node 20・22・24 でデモを各 3 回、カウンターをカラーと単色で各 1 回ずつ検査しました。
 
-物理キーボードでの日本語入力、ほかの IME、実在するリモートサーバーへの SSH、Kitty・SIXEL の物理画面での確認、署名、公証、タグの作成と公開は未実施です。
+物理キーボードでの日本語入力、ほかの IME、実在するリモートサーバーへの SSH、Kitty・SIXEL の物理画面での確認、署名、公証は今回の検証に含まれません。
 
 ---
 

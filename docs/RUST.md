@@ -1,6 +1,6 @@
 # Rust バインディング
 
-2.0.0 候補版の `tidal-kit` は Rust 1.74 以降、Cargo、対象環境のリンカー、同じ版の `libtidal` を使います。`run` で対話アプリを起動し、`pick` で候補を検索できます。独自のイベントループには `Tidal` と `Parser` を個別に組み込めます。
+[GitHub の v2.0.0 リリース](https://github.com/Aero123421/tidal-kit/releases/tag/v2.0.0)の `tidal-kit` は Rust 1.74 以降、Cargo、対象環境のリンカー、同じ版の `libtidal` を使います。`run` で対話アプリを起動し、`pick` で候補を検索できます。独自のイベントループには `Tidal` と `Parser` を個別に組み込めます。
 
 Rust 単体のアーカイブを使う場合は [既存の CLI に追加する](#既存の-cli-に追加する) に進んでください。以下の Projects は完全版 SDK のサンプルです。
 

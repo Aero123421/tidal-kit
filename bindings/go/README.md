@@ -7,7 +7,7 @@ Use Go 1.20+, `CGO_ENABLED=1` and a C compiler for your target. Keep the Go pack
 - **Drawing an image?** [Preview RGB in cells or enable the pixel renderer](#draw-images-in-terminal-cells).
 - **Windows x64?** [Build Projects and the chart in PowerShell](#windows-x64-preview).
 - **Starting a project?** Use the [app generator](#start-an-app) with the full SDK or checkout.
-- **Adding a dependency?** Use a [local module](#add-tidal-to-an-existing-module) for the unpublished 2.0.0 candidate.
+- **Adding a dependency?** Use a [local module](#add-tidal-to-an-existing-module) from [Tidal Kit 2.0.0](https://github.com/Aero123421/tidal-kit/releases/tag/v2.0.0).
 - **Already have the Go package?** Check the [native files](#build-with-an-installed-or-copied-package) before building.
 
 | Where the binding comes from | Linking the Tidal runtime |

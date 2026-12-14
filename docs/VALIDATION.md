@@ -1,6 +1,6 @@
 # Tidal Kit 2.0.0 validation
 
-The release candidate targets **Linux x86-64** for interactive cell applications and headless rendering. It is unsigned and unpublished. These results cover local tests of the candidate on Linux through 14 December 2026. Separately, [the hosted run for `cac9117`](https://github.com/Aero123421/tidal-kit/actions/runs/49112924977) passed all eight jobs, including macOS arm64, Windows x64 and both Linux targets. That earlier run predates many of the changes below. The current candidate still needs a fresh hosted run. See the [latest checks](https://github.com/Aero123421/tidal-kit/actions/workflows/ci.yml) for newer commits.
+[Tidal Kit 2.0.0](https://github.com/Aero123421/tidal-kit/releases/tag/v2.0.0) targets **Linux x86-64** for interactive cell applications and headless rendering. Linux arm64, macOS arm64 and Windows x64 builds are previews. The SDK is unsigned. These results cover local tests of development builds on Linux through 14 December 2026. Separately, [the hosted run for `cac9117`](https://github.com/Aero123421/tidal-kit/actions/runs/49112924977) passed all eight jobs, including macOS arm64, Windows x64 and both Linux targets. That run predates many of the changes below and does not verify the release tag. See the [latest checks](https://github.com/Aero123421/tidal-kit/actions/workflows/ci.yml) for newer commits.
 
 ## Compatibility in 2.x
 

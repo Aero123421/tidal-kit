@@ -2,7 +2,7 @@
 
 [English](README.md) · 日本語
 
-**2.0.0 は未公開のリリース候補です。** この版は手元の配布ファイルから導入してください。
+[GitHub の v2.0.0 リリース](https://github.com/Aero123421/tidal-kit/releases/tag/v2.0.0)からフル SDK の ZIP を取得し、`dist/npm/` 内のファイルを使って導入してください。
 
 Zig 製の描画エンジンを WebAssembly で呼び出す ESM パッケージです。実行時の npm 依存はありません。画面の配置をツリーで記述して、グラフや文字を座標で重ねられます。Node の画面管理と入力処理は `runApp` に任せることも、`Tidal` を直接組み込むこともできます。
 

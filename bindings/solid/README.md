@@ -4,13 +4,13 @@ English · [日本語](README.ja.md) · [API types](index.d.ts) · [MIT](LICENSE
 
 Build terminal interfaces with Solid signals, effects and Tidal Kit’s layout functions. The adapter tracks the signals read while drawing, then schedules one repaint for a batch of changes. It runs in Node.js 20+ with ES modules and needs no DOM or JSX compiler.
 
-**Unpublished 2.0.0 release candidate.** The peer dependencies are `tidal-kit@^2.0.0` and `solid-js@~1.9.0`. The examples use Solid 1.9.20.
+The peer dependencies are `tidal-kit@^2.0.0` and `solid-js@~1.9.0`. The examples use Solid 1.9.20.
 
 Solid’s type declarations reference DOM types even in Node. If you set TypeScript’s `lib` explicitly, use `["ES2022", "DOM"]`. Node needs no DOM at runtime.
 
 ## Try the packaged demo
 
-Copy the two tarballs from the full SDK’s `dist/npm/` directory into your project. npm also needs Solid in its cache or access to your configured registry.
+Copy the two tarballs from `dist/npm/` in the [2.0.0 SDK ZIP](https://github.com/Aero123421/tidal-kit/releases/tag/v2.0.0) into your project. npm also needs Solid in its cache or access to your configured registry.
 
 ```sh
 npm install --ignore-scripts ./tidal-kit-2.0.0.tgz ./tidal-kit-solid-2.0.0.tgz solid-js@1.9.20

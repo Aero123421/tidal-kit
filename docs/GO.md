@@ -2,7 +2,7 @@
 
 Go 1.20 以上の cgo で、同梱の Tidal Kit C ABI を直接呼び出します。Go 側の依存は標準ライブラリだけです。対象は Linux、macOS、[Windows x64 プレビュー](#windows-x64-プレビュー) です。対象環境用の C コンパイラと同じ版のネイティブライブラリが必要です。Wasm と `CGO_ENABLED=0` のビルドには対応していません。
 
-2.0.0 は公開前の候補版です。フル SDK の ZIP には Linux x86-64、Linux ARM64、macOS 13 以降の ARM64、Windows x64 用の静的・共有ライブラリがあります。Linux ARM64 は [QEMU で一部を確認](ARM64.md)し、macOS ARM64 はクロスビルドしたプレビュー版です。Go 単体の配布パッケージとフル SDK では Zig のインストールは不要です。ソースから静的ライブラリを作る場合は、ルートで Zig 0.14.1 を使って `zig build native-static -Doptimize=ReleaseSafe` を実行します。
+[GitHub の v2.0.0 リリース](https://github.com/Aero123421/tidal-kit/releases/tag/v2.0.0)のフル SDK ZIP には Linux x86-64、Linux ARM64、macOS 13 以降の ARM64、Windows x64 用の静的・共有ライブラリがあります。主な対象は Linux x86-64 です。Linux ARM64（[QEMU で一部を確認](ARM64.md)）、macOS ARM64、Windows x64 はプレビュー版です。Go 単体の配布パッケージとフル SDK では Zig のインストールは不要です。ソースから静的ライブラリを作る場合は、ルートで Zig 0.14.1 を使って `zig build native-static -Doptimize=ReleaseSafe` を実行します。
 
 ## 新しいアプリを作る
 

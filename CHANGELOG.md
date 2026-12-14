@@ -1,8 +1,8 @@
 # Changes
 
-## 2.0.0 (unreleased)
+## 2.0.0
 
-The 2.0 candidate includes a Zig framework, native and WebAssembly libraries, and [starters](docs/STARTERS.md) for Zig, Rust, Go, C, Python, JavaScript and TypeScript. See [platform validation](docs/VALIDATION.md) before deploying. Linux x86-64 is the primary runtime target.
+[Tidal Kit 2.0.0](https://github.com/Aero123421/tidal-kit/releases/tag/v2.0.0) includes a Zig framework, native and WebAssembly libraries, and [starters](docs/STARTERS.md) for Zig, Rust, Go, C, Python, JavaScript and TypeScript. See [platform validation](docs/VALIDATION.md) before deploying. Linux x86-64 is the primary runtime target. Linux ARM64, macOS ARM64 and Windows x64 builds are previews.
 
 ### Upgrade from 1.x
 

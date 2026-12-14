@@ -1,5 +1,7 @@
 # Tidal Kit
 
-The [main README](README.md) is now in English. Start with the [interactive example](docs/GRAPHICS.md#horizon), the [documentation map](docs/README.md) or the [1.x migration guide](docs/PORTING.md).
+[Read the English guide](README.md) · [日本語](README.ja.md)
 
-[日本語はこちら](README.ja.md)
+[Download the v2.0.0 SDK](https://github.com/Aero123421/tidal-kit/releases/download/v2.0.0/TidalKit-2.0.0.zip) and [run the map comparison](README.md#run-inspect), or [build an app in your language](README.md#start-with-your-language).
+
+[Horizon demo](docs/GRAPHICS.md#horizon) · [Documentation](docs/README.md) · [Migrating from 1.x](docs/PORTING.md)

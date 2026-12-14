@@ -2,7 +2,7 @@
 
 [日本語](MIGRATION.md) · [Changes](../CHANGELOG.md) · [Installation](INSTALL-NATIVE.md)
 
-This guide compares 1.2.0 with the local 2.0.0 candidate. If you started on 1.0 or 1.1, also review the [1.2 changes](../CHANGELOG.md#120), especially image history and exhaustive TypeScript unions. Keep a working copy of the old dependency and capture a representative screen and your CLI’s stdout before upgrading.
+This guide compares 1.2.0 with [Tidal Kit 2.0.0](https://github.com/Aero123421/tidal-kit/releases/tag/v2.0.0). If you started on 1.0 or 1.1, also review the [1.2 changes](../CHANGELOG.md#120), especially image history and exhaustive TypeScript unions. Keep a working copy of the old dependency and capture a representative screen and your CLI’s stdout before upgrading.
 
 ## Replace the SDK
 

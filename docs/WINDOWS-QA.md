@@ -46,9 +46,9 @@ py -3 tests/platform_console.py --prefix zig-out
 
 DLL の検査には `bin/tidal.dll` が必要です。Wine 10 では `GetProcessHandleCount` が 0 を返すため、実際のハンドル数の比較は Windows 実機で確認してください。Wine では一部の VT 命令が画面バッファに文字列として残るため、Windows Terminal 上での代替画面や表示位置の目視確認も別途必要です。
 
-## 2.0.0 候補で確認した範囲
+## 2.0.0 の Windows プレビュー版で確認した範囲
 
-配布版の Windows x64 バイナリを Linux 上の Wine 10 で起動しました。Windows 実機、物理キーボード、IME での確認は残っています。各テストは [Windows Terminal での確認](#windows-terminal-で手動確認する) と組み合わせてください。
+検証用の Windows x64 バイナリを Linux 上の Wine 10 で起動しました。Windows 実機、物理キーボード、IME での確認は残っています。各テストは [Windows Terminal での確認](#windows-terminal-で手動確認する) と組み合わせてください。
 
 独立した 80 × 25 の仮想コンソールで、Commands の検索と配色変更、Inspect の境界線移動とヘルプ、画像一覧での選択も確認しました。Wine がコンソールバッファに残した制御文字を含む出力を取り出し、[libvterm](VTERM.md) で 11 場面の表示内容を再検査しました。画像一覧ではキーボードで 2 枚目に印を付けてから End で 3 枚目に移り、Enter で 2 枚目だけが NUL 区切りで出ることを確認しました。これは個別の測定で、Windows のフォントや GPU の描画は対象外です。
 

@@ -1,25 +1,51 @@
 # Tidal Kit
 
-Build terminal apps in **Zig, Rust, Go, C, Python, JavaScript or TypeScript**. Combine keyboard-driven controls with a drawing surface, from a single progress line to a zoomable map. The core is written in Zig and has no third-party runtime dependencies.
+[日本語](README.ja.md) · [Download v2.0.0](https://github.com/Aero123421/tidal-kit/releases/download/v2.0.0/TidalKit-2.0.0.zip) · [Languages](#start-with-your-language) · [Zig app and tests](#build-and-test-an-app) · [Documentation](docs/README.md) · [Terminal support](docs/TERMINAL.md) · [MIT](LICENSE)
 
-[日本語](README.ja.md) · [Start an app](docs/STARTERS.md) · [Documentation](docs/README.md) · [Terminal support](docs/TERMINAL.md) · [2.0.0 candidate](docs/VALIDATION.md) · [MIT](LICENSE)
+Tidal Kit is a **Zig toolkit for terminal user interfaces**. Draw a map beneath a keyboard menu, drag a cursor across a graph, or put a picker in a shell pipeline. The Zig core has no third-party runtime dependencies.
 
 <picture>
   <source media="(max-width: 700px)" srcset="docs/inspect-narrow.png">
   <img src="docs/inspect.png" alt="The red trail moves inland at the divider. Inspect compares two versions of a walking map and reads both colors at the same coordinate.">
 </picture>
 
-**Where did the trail move?** Drag the divider or press **← →**. Press **d** to [isolate the change](docs/inspect-difference.png), **]** to jump to it and **+** to zoom. The map, the readout and the [help menu](docs/inspect-help.png) share one terminal window.
+**Rerouting the trail changed 16,735 pixels.** [Inspect](docs/INSPECT.md) draws [two versions of this map](examples/inspect_map.zig) in memory and compares them at full resolution. Drag the divider, press **d** to [see the difference](docs/inspect-difference.png), then **]** to jump to a changed pixel. Zoom with **+**, open [help](docs/inspect-help.png) with **?** or quit with **q**.
 
-**Try it from the full SDK.** In the extracted `tidal-kit` directory, run `sh demo.sh inspect` on Linux or macOS, or `.\demo.ps1 inspect` in Windows PowerShell. Press **q** to quit. Replace `inspect` with `help` to list all 24 examples.
+## Run Inspect
 
-**Build from source.** Run [Inspect](docs/INSPECT.md) from the repository root with [Zig 0.14.1](https://ziglang.org/download/). It [draws both maps](examples/inspect_map.zig) locally.
+The [full SDK](https://github.com/Aero123421/tidal-kit/releases/download/v2.0.0/TidalKit-2.0.0.zip) includes 24 prebuilt examples. On **Linux x86-64**, the primary target, run this in an empty directory to download the SDK, verify its [SHA-256 checksum](https://github.com/Aero123421/tidal-kit/releases/download/v2.0.0/TidalKit-2.0.0.zip.sha256) and open the map.
 
 ```sh
-zig build inspect -Doptimize=ReleaseSafe
+base=https://github.com/Aero123421/tidal-kit/releases/download/v2.0.0
+curl -fLO "$base/TidalKit-2.0.0.zip" &&
+curl -fLO "$base/TidalKit-2.0.0.zip.sha256" &&
+sha256sum -c TidalKit-2.0.0.zip.sha256 &&
+unzip -q TidalKit-2.0.0.zip &&
+cd tidal-kit &&
+sh demo.sh inspect
 ```
 
-The [image pane](docs/PANES.md) uses Kitty graphics on a compatible local terminal. Compare the [cell rendering](docs/inspect-cells.png) and [opt-in SIXEL in xterm](docs/inspect-sixel.png). The [screenshots](docs/TERMINAL-CAPTURES.md) are captures of the running programs.
+Run `sh demo.sh help` to list the examples.
+
+Linux arm64, macOS 13+ on Apple silicon and Windows x64 are **preview** targets. On macOS use `shasum -a 256 -c` in place of `sha256sum -c`. On Windows, extract the ZIP and run `.\demo.ps1 inspect` in PowerShell from the `tidal-kit` folder. The binaries are unsigned. [Platform checks](docs/VALIDATION.md)
+
+**Building from source?** Run `zig build inspect -Doptimize=ReleaseSafe` at the repository root with [Zig 0.14.1](https://ziglang.org/download/). Run `zig build apps -Doptimize=ReleaseSafe` once to use the demo commands below.
+
+The [image pane](docs/PANES.md) uses Kitty graphics on compatible local terminals. Compare [text cells](docs/inspect-cells.png) and [opt-in SIXEL in xterm](docs/inspect-sixel.png). All three views sample the same source pixels.
+
+<details>
+<summary>How many pixels have the largest color difference?</summary>
+
+Run these separately in the SDK. Each prints JSON. The first deliberately returns exit status 1.
+
+```sh
+sh demo.sh inspect --check --threshold 198
+sh demo.sh inspect --check --threshold 199
+```
+
+Inspect counts a pixel if any RGB channel differs by **more than** the threshold. At 198, 72 pixels qualify. At 199, zero qualify and the command exits with status 0. Append `before.png after.png` to [check your own screenshots in CI](docs/INSPECT.md#use-the-result-in-ci).
+
+</details>
 
 ## Start with your language
 
@@ -35,7 +61,7 @@ Generate an app with tests from a [starter](docs/STARTERS.md), or [compare APIs 
 | [JavaScript on Node.js 20+](bindings/js/README.md) | [Browse a file](docs/STARTERS.md#start-with-javascript-or-typescript) | [Review a session](docs/AGENT-UI.md) · [React](bindings/react/README.md) · [Solid](bindings/solid/README.md) |
 | [TypeScript](bindings/js/README.md#build-a-typescript-color-picker) | [Pick a color](docs/STARTERS.md#start-with-javascript-or-typescript) | [Prompt from a CLI](bindings/js/README.md#add-a-prompt-to-a-typescript-cli) |
 
-**No compiler handy?** Run either example from the repository with Node.js 20+. The first opens a time picker. The second searches the local manual in English and Japanese. Both work offline.
+**Using Node.js 20+?** Run either example from the repository. The first opens a time picker. The second searches the local manual in English and Japanese. Both work offline.
 
 ```sh
 node examples/quiet-hours.mjs
@@ -61,18 +87,28 @@ node tools/help.mjs python pick_many
   <img src="docs/plot.png" alt="Three blackbody spectra with a probe at 502 nm, near the peak of the 5,772 K curve.">
 </picture>
 
-Run `zig build plot` for the spectra. Move the probe with **← →**. Drag over a range to zoom, press **u** to go back or **Enter** to keep the visible rows. [Plot](docs/PLOT.md) draws a reduced path for each series and keeps the original samples for inspection and export. [Compare the cell view](docs/plot-cells.png).
+Open the [spectra](docs/PLOT.md) with `sh demo.sh plot`. Press **2** to follow the 5,772 K curve and **← →** to probe it. The peak looks flat at this scale. Plot draws fewer points to fit the screen, but keeps every sample. [Compare the cell view](docs/plot-cells.png).
 
-With your own readings, the terminal can carry the controls while stdin and stdout carry the data. In a foreground POSIX shell, try the commands below. The missing reading at four seconds leaves a gap.
+Where is the highest sample? Search the third column of the same data from your shell.
 
 ```sh
-zig build apps -Doptimize=ReleaseSafe
-printf 'seconds,ms\n0,6\n1,9\n4,\n10,85\n16,8\n' | zig-out/bin/plot --tty - | cat
-printf '%s\n' London 東京 Lima | zig-out/bin/choose
-printf 'abc' | zig-out/bin/meter --label Index --total 3 | wc -c
+sh demo.sh plot --print | awk -F, '
+  NR > 1 && $3 + 0 > peak { peak = $3; nm = $1 }
+  END { print nm, peak }
+'
 ```
 
-[Choose](docs/CHOOSE.md) returns the selected line. [Meter](docs/LIVE.md) sends progress to stderr and passes all three bytes to `wc`. For CI, [Inspect](docs/INSPECT.md#use-the-result-in-ci) can compare two PNGs and return JSON and an exit status.
+The result is `502 99.99999850673777`. The first number gives the wavelength in nanometres, the second the radiance as a percentage of the theoretical maximum.
+
+To select your own measurements in a foreground POSIX shell, drag across the graph and press **Enter**. Only the visible CSV rows and header reach `cat`. Press **e** instead to keep a single row. The blank at four seconds leaves a gap.
+
+```sh
+printf 'seconds,ms\n0,6\n1,9\n4,\n10,85\n16,8\n' | sh demo.sh plot --tty - | cat
+printf '%s\n' London 東京 Lima | sh demo.sh choose
+printf 'abc' | sh demo.sh meter --label Index --total 3 | wc -c
+```
+
+[Choose](docs/CHOOSE.md) returns one selected line. [Meter](docs/LIVE.md) sends progress to stderr, so `wc` counts exactly three bytes.
 
 ## Build and test an app
 
@@ -140,15 +176,15 @@ pub fn main() !void {
 </details>
 
 <details>
-<summary>Test the invoice workflow without opening a terminal</summary>
+<summary>Test a resize halfway through confirming an invoice</summary>
 
-Append this test to `review/main.zig` and run `zig build test` inside `review`.
+Shrink the screen with the confirmation dialog open. The second Enter should still complete Invoice export. Append this test to `review/main.zig` and run `zig build test` inside `review`.
 
 ```zig
 test "complete the invoice project" {
     var storage: Storage = undefined;
     var model = try init(&storage);
-    var screen = try ui.testing.init(std.testing.allocator, &model, 84, 20, .{});
+    var screen = try ui.testing.init(std.testing.allocator, &model, 60, 17, .{});
     defer screen.deinit();
 
     _ = screen.step(0);
@@ -156,8 +192,12 @@ test "complete the invoice project" {
     _ = screen.step(0);
     try screen.expectContains("Update project");
 
+    try screen.resize(59, 17);
+    _ = screen.step(0);
+    try screen.expectContains("Update project");
     screen.feed("\r");
     _ = screen.step(0);
+    try screen.expectContains("Invoice export");
     try screen.expectContains("Complete  100%");
 }
 ```
@@ -189,8 +229,6 @@ On Linux x86-64 the Jobs executable is 207 KiB. Its first frame reached a pseudo
 For a browser preview, download a raw HTML file and open it locally. [Horizon](TidalDemo.html) · [Widget gallery](TidalKit.html) · [Studio](TidalStudio.html) · [Session viewer](TidalSession.html)
 
 ## Before you ship
-
-**2.0.0 is an unpublished release candidate.** Linux x86-64 is the primary runtime target. Linux arm64, macOS 13+ on arm64 and Windows x64 are previews. Read [what ran on each platform](docs/VALIDATION.md) and the [terminal limits](docs/TERMINAL.md). Local binaries are unsigned.
 
 - Design for [keyboard and color accessibility](docs/ACCESSIBILITY.md), [IME input](docs/IME.md), [text width](docs/TEXT-WIDTH.md) and [small windows](docs/ARRANGE.md).
 - Check [measurements](docs/PERFORMANCE.md), [typing latency](docs/TYPING.md), [design choices](docs/ECOSYSTEM.md) and the [migration guide](docs/PORTING.md).

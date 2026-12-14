@@ -12,7 +12,7 @@ node examples/session.mjs --cells
 
 Use **↑ / ↓** to pause following and select a record. Press **Enter** to expand a tool result, **/** to search, **n / p** to move between matches and **End** to resume following. **Z** enlarges the image pane. **:** opens a local note. Press **Esc** to cancel editing and **q** to exit.
 
-For an existing ESM project, copy `tidal-kit-2.0.0.tgz` from the full SDK’s `dist/npm/` directory. This release candidate is unpublished. A source checkout can produce the same package format with `npm pack --ignore-scripts` from `bindings/js`. In your project, install the tarball and render a single ANSI frame without opening a terminal.
+For an existing ESM project, copy `tidal-kit-2.0.0.tgz` from `dist/npm/` in the [2.0.0 SDK ZIP](https://github.com/Aero123421/tidal-kit/releases/tag/v2.0.0). A source checkout can produce the same package format with `npm pack --ignore-scripts` from `bindings/js`. In your project, install the tarball and render a single ANSI frame without opening a terminal.
 
 ```sh
 npm install --offline --ignore-scripts --no-audit --no-fund ./tidal-kit-2.0.0.tgz

@@ -1,6 +1,6 @@
 # Install Tidal Kit 2.0 for Rust or Go
 
-Use a local SDK for the unpublished 2.0.0 candidate. Static linking embeds the Tidal runtime in your executable, so you can deploy it without a separate Tidal shared library or loader path. The target still needs a compatible OS, CPU and system libraries.
+Download the full SDK ZIP or a standalone package from the [v2.0.0 release](https://github.com/Aero123421/tidal-kit/releases/tag/v2.0.0). Static linking embeds the Tidal runtime in your executable, so you can deploy it without a separate Tidal shared library or loader path. The target still needs a compatible OS, CPU and system libraries.
 
 For a new app, start with [the generator](#generate-a-movable-app). To try the SDK first, [run Projects](#run-projects-directly-from-the-sdk). Use the [offline setup check](DOCTOR.md) to diagnose a missing tool or archive.
 
@@ -68,7 +68,7 @@ Use `tidal_kit` in imports, as in the [picker example](../bindings/rust/examples
 
 The generated library also works as a local Cargo package. To verify an archive, put a clean copy outside other Cargo workspaces and run `cargo package --offline --features pixels` inside it. Cargo extracts the crate and checks that it builds. Its target marker, headers, static libraries, license and font notices travel with the source. The package works only for the stated target. Store packages for different targets separately because the crate filenames are identical.
 
-This is an unpublished dependency. To distribute your own app today, ship its executable and notices or include the path dependency with its sources. Cargo requires a registry version of each dependency for an app published to a registry.
+The SDK crate has registry publication disabled. To distribute your app, ship its executable and notices or include the path dependency with its sources. Cargo requires a registry version of each dependency for an app published to a registry.
 
 ### Go local module
 
@@ -281,10 +281,10 @@ Go can reuse an existing executable when only the native library changes. Use `g
 
 ## Platform coverage
 
-| SDK directory | Native libraries | Candidate checks |
+| SDK directory | Native libraries | Validation |
 | --- | --- | --- |
 | `dist/linux-x64` | Static and shared | Primary runtime target, including offline installs |
-| `dist/linux-arm64` | Static and shared | [Selected checks under QEMU](ARM64.md), including shared Go tests |
+| `dist/linux-arm64` | Static and shared | Preview with [selected checks under QEMU](ARM64.md), including shared Go tests |
 | `dist/macos-arm64` | Static and shared | Cross-built preview for macOS 13+ |
 | `dist/windows-x64` | Static and shared | [Rust MSVC](../bindings/rust/README.md#windows-x64-preview) and [Go cgo](../bindings/go/README.md#windows-x64-preview) preview, cross-built and tested headlessly under Wine |
 

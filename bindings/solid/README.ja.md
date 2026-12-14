@@ -2,7 +2,7 @@
 
 [English](README.md) · 日本語
 
-**2.0.0 は未公開のリリース候補です。** この版は手元の配布ファイルから導入してください。
+[GitHub の v2.0.0 リリース](https://github.com/Aero123421/tidal-kit/releases/tag/v2.0.0)からフル SDK の ZIP を取得し、`dist/npm/` 内のファイルを使って導入してください。
 
 Solid の signal と effect で Tidal Kit の端末画面を更新する小さなアダプターです。Node.js 20 以上の ESM 用です。画面は Tidal Kit の `box`、`row`、`button` などを組み合わせて返します。JSX コンパイラーや DOM は不要です。Solid JSX の独自レンダラーは含みません。
 

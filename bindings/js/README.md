@@ -4,7 +4,7 @@ English · [日本語](README.ja.md) · [API types](index.d.ts) · [MIT](LICENSE
 
 Build a terminal interface in Node.js 20+ with ES modules. Tidal Kit lays out text and controls in terminal cells. Its Zig renderer runs in WebAssembly and emits ANSI updates for changed cells. The core package includes the Wasm binaries and has no runtime npm dependencies.
 
-**2.0.0 is an unpublished release candidate.** Use the local archive from `dist/npm/` in the full SDK ZIP. A source checkout with both Wasm files can produce the archive with `npm pack --ignore-scripts` in `bindings/js`.
+Use the archive from `dist/npm/` in the [2.0.0 SDK ZIP](https://github.com/Aero123421/tidal-kit/releases/tag/v2.0.0). A source checkout with both Wasm files can produce the archive with `npm pack --ignore-scripts` in `bindings/js`.
 
 ## Try it in a project
 

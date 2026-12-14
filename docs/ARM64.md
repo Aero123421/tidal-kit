@@ -1,6 +1,6 @@
 # Linux ARM64 runtime checks
 
-The 2.0.0 candidate passed the following checks under QEMU user-mode on Linux x86-64. The host supplied the kernel and pseudo-terminals. These results do not establish behavior on physical ARM hardware, performance, glyph rendering or Japanese IME composition.
+A 2.0.0 preview build passed the following checks under QEMU user-mode on Linux x86-64. The host supplied the kernel and pseudo-terminals. These results do not establish behavior on physical ARM hardware, performance, glyph rendering or Japanese IME composition.
 
 ## Packaged applications
 

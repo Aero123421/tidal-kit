@@ -4,11 +4,11 @@ English · [日本語](README.ja.md) · [API types](index.d.ts) · [MIT](LICENSE
 
 Build terminal apps with React state, effects and JSX. The reconciler sends a tree of terminal components to Tidal Kit. Its Zig/Wasm renderer computes the ANSI changes. Use this adapter when you want React to own the component lifecycle.
 
-**Unpublished 2.0.0 release candidate.** Requires Node.js 20+, ES modules, `tidal-kit@^2.0.0` and React 19.2.x. The adapter uses `react-reconciler@0.33.0`. React DOM, HTML elements and nested `Text` components are unsupported.
+Requires Node.js 20+, ES modules, `tidal-kit@^2.0.0` and React 19.2.x. The adapter uses `react-reconciler@0.33.0`. React DOM, HTML elements and nested `Text` components are unsupported.
 
 ## Try the packaged demo
 
-Copy both tarballs from the full SDK’s `dist/npm/` directory to your project. npm also needs the React dependencies in its cache or access to your configured registry.
+Copy both tarballs from `dist/npm/` in the [2.0.0 SDK ZIP](https://github.com/Aero123421/tidal-kit/releases/tag/v2.0.0) into your project. npm also needs the React dependencies in its cache or access to your configured registry.
 
 ```sh
 npm install --ignore-scripts react@19.2.3 ./tidal-kit-2.0.0.tgz ./tidal-kit-react-2.0.0.tgz
