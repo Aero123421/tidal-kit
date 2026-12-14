@@ -760,7 +760,7 @@ pub fn UI(comptime Id: type) type {
                 if (self.controls[@intCast(id)].release and self.press.hold == null) self.captured_id = null;
             }
             if (self.paste_owner) |*owner| {
-                if (self.focused() != owner.id or self.controls[Index.indexOf(owner.id)].kind != owner.kind)
+                if (!self.window_focused or self.focused() != owner.id or self.controls[Index.indexOf(owner.id)].kind != owner.kind)
                     owner.lost = true;
             }
         }
@@ -1557,14 +1557,30 @@ pub fn UI(comptime Id: type) type {
                 (m.kind == .release and (m.button == .left or m.button == .none));
         }
 
-        fn outsidePress(self: *Self, m: input.Mouse) ?Result {
-            // Some hosts forward clicks while another window owns the keyboard.
-            // Stop them before dispatch can move focus or dismiss a dialog.
-            // A release can arrive after focus has already returned.
-            if (!self.window_focused and ((m.kind == .press and m.button == .left) or dragTail(m))) {
-                self.guard_release = m.kind != .release;
-                return .{};
+        // Even a wheel or Tab can change what Enter confirms after refocus.
+        // Leave cancellation and unrelated scrolling available to the host.
+        fn blurred(self: *Self, ev: input.Event) Result {
+            switch (ev) {
+                .key => |k| {
+                    if (k.isCtrl('c')) return .{};
+                    if (k.code == .escape and !k.mods.alt and !k.mods.ctrl and !k.mods.shift)
+                        return .{ .cancelled = true };
+                },
+                .mouse => |m| {
+                    // A drag tail can arrive after focus has already returned.
+                    if ((m.kind == .press and m.button == .left) or dragTail(m))
+                        self.guard_release = m.kind != .release;
+                    if (!self.modalActive() and m.kind == .press) switch (m.button) {
+                        .wheel_up, .wheel_down, .wheel_left, .wheel_right => if (self.hit(m.x, m.y) == null) return .{},
+                        else => {},
+                    };
+                },
+                else => {},
             }
+            return .{ .action = if (self.len != 0 or self.modalActive()) .redraw else .ignore };
+        }
+
+        fn outsidePress(self: *Self, m: input.Mouse) ?Result {
             if (self.guard_release) {
                 if (dragTail(m)) {
                     if (m.kind == .release) self.guard_release = false;
@@ -1584,7 +1600,14 @@ pub fn UI(comptime Id: type) type {
         /// Dispatch against the last successful draw. Unowned keys return
         /// .ignore unless a modal blocks them. Escape sets cancelled.
         pub fn handle(self: *Self, model: anytype, ev: input.Event) Result {
-            if (ev == .focus) self.window_focused = ev.focus;
+            if (ev == .focus) {
+                self.window_focused = ev.focus;
+            } else if (!self.window_focused) {
+                // Finish rejecting a paste started before blur, but never
+                // give a new paste an owner until focus returns.
+                if (ev == .paste_begin) self.abandonPaste(model);
+                if (ev != .paste_end or self.paste_owner == null) return self.blurred(ev);
+            }
             const new_gesture = switch (ev) {
                 .paste_begin => true,
                 .mouse => |m| (m.kind == .press and m.button == .left) or (m.kind == .move and m.button == .none),
@@ -2565,8 +2588,10 @@ test "picker thumb uses result rows only and loses capture on blur" {
     _ = v.handle(&m, .{ .focus = false });
     drag.mouse.y = 0;
     try expect(v.handle(&m, drag).changed == null and m.other.selected() == 11);
-    try expect(v.handle(&m, mouseEvent(19, 1, .wheel_up)).changed == .other and m.other.selected() == 8);
+    try expect(v.handle(&m, mouseEvent(19, 1, .wheel_up)).changed == null and m.other.selected() == 11);
     _ = v.handle(&m, .{ .focus = true });
+    try expect(v.handle(&m, keyEvent(.enter)).activated == .other and m.other.selected() == 11);
+    try expect(v.handle(&m, mouseEvent(19, 1, .wheel_up)).changed == .other and m.other.selected() == 8);
     _ = v.handle(&m, mouseEvent(19, 5, .left));
     try expect(v.captured_id != null);
     try expect(v.handle(&m, .{ .key = .{ .code = .char, .cp = 'r' } }).changed == .other);
@@ -3071,6 +3096,71 @@ test "button release feedback, disabled attributes and checkbox activation use t
     try t.expect(v.handle(&m, event).changed == .done and m.done);
     try t.expect(v.handle(&m, keyEvent(.enter)).changed == .done and !m.done);
     try t.expectError(error.InvalidControl, v.tryDraw(&m, c, V.text("Info").onRelease(), null));
+}
+
+test "blurred keys and wheel cannot change the next confirmation" {
+    const V = TestUI;
+    const expect = std.testing.expect;
+    var grid = try core.Grid.init(std.testing.allocator, 32, 6);
+    defer grid.deinit();
+    const c = grid.canvas();
+    var m = struct {}{};
+    var scroll = Scroll{};
+    const choices = V.scrollColumn(&scroll, .{}, &.{
+        V.button(.cancel, "Cancel"), V.button(.save, "Delete").shortcut('d'), V.button(.other, "Help"),
+    });
+    const dialog = V.Dialog{ .width = 24, .height = 4, .body = choices };
+    const root = V.text("Actions");
+    const shortcut = input.Event{ .key = .{ .code = .char, .cp = 'd', .mods = .{ .alt = true } } };
+    for ([_]input.Event{ keyEvent(.tab), mouseEvent(5, 2, .wheel_down), shortcut, keyEvent(.enter) }) |ev| {
+        var v = V{};
+        try v.tryDraw(&m, c, root, dialog);
+        try expect(v.focused() == .cancel and v.hit(5, 2) == .cancel);
+        _ = v.handle(&m, .{ .focus = false });
+        const r = v.handle(&m, ev);
+        try expect(r.activated == null and v.focused() == .cancel);
+        try expect(r.action == .redraw and r.target == null);
+        try expect(v.handle(&m, mouseEvent(0, 0, .wheel_down)).action == .redraw);
+        try expect(v.handle(&m, keyEvent(.escape)).cancelled);
+        const ctrl_c = input.Event{ .key = .{ .code = .char, .cp = 'c', .mods = .{ .ctrl = true } } };
+        try expect(v.handle(&m, ctrl_c).action == .ignore);
+        _ = v.handle(&m, .{ .focus = true });
+        try v.tryDraw(&m, c, root, dialog);
+        try expect(v.handle(&m, keyEvent(.enter)).activated == .cancel);
+        try expect(v.handle(&m, shortcut).activated == .save);
+    }
+}
+
+test "blurred edits stay out of the field and unrelated scrolling passes through" {
+    const V = TestUI;
+    const expect = std.testing.expect;
+    var grid = try core.Grid.init(std.testing.allocator, 24, 4);
+    defer grid.deinit();
+    var bytes: [32]u8 = undefined;
+    var m = struct { query: Field }{ .query = Field.init(&bytes) };
+    var v = V{};
+    v.draw(&m, grid.canvas(), V.text("Status"));
+    _ = v.handle(&m, .{ .focus = false });
+    try expect(v.handle(&m, keyEvent(.enter)).action == .ignore);
+    v.draw(&m, grid.canvas(), V.field(.query, "Name"));
+    try expect(v.handle(&m, mouseEvent(0, 2, .wheel_down)).action == .ignore);
+    try expect(v.handle(&m, mouseEvent(0, 0, .wheel_down)).action == .redraw);
+    _ = v.handle(&m, .{ .key = .{ .code = .char, .cp = 'x' } });
+    _ = v.handle(&m, .paste_begin);
+    _ = v.handle(&m, .{ .paste_byte = 'A' });
+    _ = v.handle(&m, .{ .focus = true });
+    _ = v.handle(&m, .{ .paste_byte = 'B' });
+    try expect(v.handle(&m, .paste_end).changed == null and m.query.value().len == 0);
+    try expect(pasteInto(&v, &m, "ok").changed == .query);
+
+    // A paste that already had an owner still reports the interrupted edit.
+    _ = v.handle(&m, .paste_begin);
+    _ = v.handle(&m, .{ .paste_byte = 'C' });
+    _ = v.handle(&m, .{ .focus = false });
+    try expect(v.handle(&m, .paste_end).rejected == .query);
+    _ = v.handle(&m, .{ .focus = true });
+    try expect(v.handle(&m, keyEvent(.enter)).rejected == .query);
+    try std.testing.expectEqualStrings("ok", m.query.value());
 }
 
 test "blurred presses cannot retarget Enter, edit or dismiss a dialog" {
