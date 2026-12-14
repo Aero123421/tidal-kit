@@ -289,6 +289,16 @@ class ReleaseTests(TerminalTest):
         self.finish(b"\033")
         self.assertEqual(self.proc.stdout.read(), b"")
 
+    def test_scroll_form_abandons_mouse_presses_without_saving_or_cancelling(self):
+        self.start_scroll_form(44, 5)
+        self.expect("Notifications")
+        for x in (11, 33):
+            down = f"\033[<0;{x};5M".encode()
+            self.command(down + b"\033[<32;5;1M\033[<0;5;1m", "Notifications")
+            self.assertIsNone(self.proc.poll())
+        self.finish(b"\033[<0;11;5M\033[<0;11;5m")
+        self.assertTrue(json.loads(self.proc.stdout.read())["mentions"])
+
     def test_projects(self):
         self.start("projects", "Project review", "Resize to 30×14")
         self.command(paste("日本"), "日本語ガイド")

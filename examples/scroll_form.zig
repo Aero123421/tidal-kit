@@ -56,15 +56,15 @@ const Preferences = struct {
             .{ .min = if (c.w >= 32) 11 else 6 },
         } }, &.{
             V.custom(null, &self.window, range),
-            V.button(.save, if (c.w >= 32) "Save  Ctrl+S" else "Save"),
-            V.button(.cancel, if (c.w >= 32) "Cancel  Esc" else "Cancel"),
+            V.button(.save, if (c.w >= 32) "Save  Ctrl+S" else "Save").onRelease(),
+            V.button(.cancel, if (c.w >= 32) "Cancel  Esc" else "Cancel").onRelease(),
         });
         const actions = if (c.w >= 10) buttons else V.text(if (c.w >= 6) "^S Esc" else "Esc");
         const title = switch (c.w) {
             0...15 => "^S  Esc",
             16...21 => "Ctrl+S save  Esc",
             22...31 => "Notifications  ^S  Esc",
-            32...39 => "Notifications",
+            32...39 => "Notifications  Space toggle",
             else => "Notifications   Tab move   Space toggle",
         };
         self.screen.draw(&self.settings, c, V.column(.{}, &.{
@@ -132,6 +132,34 @@ test "edit the last setting on a three-row screen and save using the pinned foot
     try screen.expectContains(" Cancel");
     try screen.clickId(&model.screen, .save);
     try t.expect(model.saved and screen.finished());
+}
+
+test "a held save or cancel can be abandoned even across a resize" {
+    const t = std.testing;
+    for ([_]bool{ true, false }) |saving| {
+        var model = Preferences{};
+        var s = try ui.testing.init(t.allocator, &model, 44, 5, .{});
+        defer s.deinit();
+        _ = s.step(0);
+        const down = if (saving) "\x1b[<0;11;5M" else "\x1b[<0;33;5M";
+        const up = if (saving) "\x1b[<0;11;5m" else "\x1b[<0;33;5m";
+        s.feed(down);
+        _ = s.step(0);
+        try t.expect(!s.finished() and !model.saved);
+        s.feed("\x1b[<32;5;1M\x1b[<0;5;1m");
+        _ = s.step(0);
+        try t.expect(!s.finished() and !model.saved);
+        s.feed(down);
+        _ = s.step(0);
+        try s.resize(36, 5);
+        _ = s.step(0);
+        try s.expectContains("Notifications  Space toggle");
+        s.feed(up);
+        _ = s.step(0);
+        try t.expect(!s.finished() and !model.saved);
+        if (saving) try s.clickId(&model.screen, .save) else try s.clickId(&model.screen, .cancel);
+        try t.expect(s.finished() and model.saved == saving);
+    }
 }
 
 test "one row still supports keyboard editing and cancellation" {

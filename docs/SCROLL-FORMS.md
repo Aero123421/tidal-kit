@@ -2,7 +2,15 @@
 
 Run `zig build scroll-form` from a checkout with Zig 0.14.1. The [notification preferences example](../examples/scroll_form.zig) has six settings, a Save button and a Cancel button. Make the terminal three rows high, press Tab five times and press Space. Weekly digest comes into view and toggles. The action row stays put.
 
-Press Ctrl+S to save. The program prints one JSON object after closing the terminal. Esc leaves without writing a result. When stdin or stdout is redirected, the example sets `.controlling_tty = true`. The interface uses `/dev/tty` in a foreground Linux or macOS terminal, or `CONIN$` and `CONOUT$` in an attached Windows console. This leaves stdout available for the result. Try `zig build scroll-form > preferences.json` in a terminal. The shell creates or truncates the file even on cancellation.
+Press Ctrl+S to save. The program prints one JSON object after closing the terminal. Esc leaves without writing a result. In this checkout, Save and Cancel also wait for a mouse release on the same button. Drag off the button to abandon a click.
+
+When stdin or stdout is redirected, the example sets `.controlling_tty = true`. The interface uses `/dev/tty` in a foreground Linux or macOS terminal, or `CONIN$` and `CONOUT$` in an attached Windows console. This leaves stdout available for the result. In a POSIX shell, collect the output before opening your settings file. Cancelling or a build failure then leaves an existing file untouched.
+
+```sh
+if settings=$(zig build scroll-form) && [ -n "$settings" ]; then
+    printf '%s\n' "$settings" > preferences.json
+fi
+```
 
 For a preview without a terminal, run `zig build scroll-form -- --snapshot`. The 44 × 5 frame starts like this, with the range of visible settings on the left of the footer.
 
@@ -25,8 +33,8 @@ const fields = V.scrollColumn(&self.window, .{ .gap = 1 }, &.{
     V.checkbox(.alerts, "Send alerts"),
 });
 const actions = V.row(.{ .gap = 1, .tracks = &.{ .{ .min = 4 }, .{ .min = 6 } } }, &.{
-    V.button(.save, "Save"),
-    V.button(.cancel, "Cancel"),
+    V.button(.save, "Save").onRelease(),
+    V.button(.cancel, "Cancel").onRelease(),
 });
 self.screen.draw(self, canvas, V.column(.{}, &.{
     fields,
