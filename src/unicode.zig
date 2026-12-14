@@ -391,9 +391,12 @@ fn couple(bytes: []const u8, first: Glyph, raw: []const u21, pos: usize) ?Glyph 
     if (std.mem.indexOfScalar(u21, &people, first.cp) == null) return null;
     const toned = tone(raw[0]);
     const seq = raw[@intFromBool(toned)..];
-    if (seq.len != 5 or !std.mem.eql(u21, seq[0..4], &.{ joiner, '❤', 0xfe0f, joiner })) return null;
-    const kiss = seq[4] == '💋';
-    var last = seq[4];
+    // A minimally qualified kiss omits VS16 after the heart. Keep its
+    // ZWJ + kiss as a pair instead of inserting the missing selector.
+    const minimal = toned and std.mem.eql(u21, seq, &.{ joiner, '❤', joiner, '💋' });
+    if (!minimal and (seq.len != 5 or !std.mem.eql(u21, seq[0..4], &.{ joiner, '❤', 0xfe0f, joiner }))) return null;
+    var last = seq[seq.len - 1];
+    const kiss = last == '💋';
     var end = pos;
     if (kiss) {
         if (!std.mem.startsWith(u8, bytes[pos..], "\u{200d}")) return null;
@@ -415,7 +418,7 @@ fn couple(bytes: []const u8, first: Glyph, raw: []const u21, pos: usize) ?Glyph 
     if (end == pos) return null; // Prefer the existing pair encoding.
     return .{ .cp = first.cp, .len = end, .width = 2, .extra = .{
         if (toned) tone_heart + (raw[0] - first_tone) else packed_join + '❤',
-        if (kiss) variation_kiss else 0xfe0f,
+        if (minimal) packed_join + '💋' else if (kiss) variation_kiss else 0xfe0f,
         tail,
     } };
 }
@@ -908,7 +911,7 @@ test "joiners cannot absorb flags, math symbols or isolated skin tones" {
 }
 
 test "long emoji preserve each completed prefix, cursor boundaries and trailing text" {
-    for ([_][]const u8{ "👨‍❤️‍💋‍👨", "🧑🏿‍❤️‍🧑🏻", "👩🏻‍❤️‍💋‍👨🏾", "👩‍❤️‍💋‍👩🏼", "👨🏿‍❤️‍💋‍👨", "🚶🏻‍♀️‍➡️", "🏃🏿‍♂️‍➡️", "🧎🏾‍♀️‍➡️" }) |s| {
+    for ([_][]const u8{ "👨‍❤️‍💋‍👨", "👩🏻‍❤‍💋‍👨🏾", "🧑🏿‍❤️‍🧑🏻", "👩🏻‍❤️‍💋‍👨🏾", "👩‍❤️‍💋‍👩🏼", "👨🏿‍❤️‍💋‍👨", "🚶🏻‍♀️‍➡️", "🏃🏿‍♂️‍➡️", "🧎🏾‍♀️‍➡️" }) |s| {
         try expectUnit(s, 2);
         for (1..s.len) |i| {
             try std.testing.expectEqual(0, snap(s, i, false));
@@ -927,6 +930,23 @@ test "long emoji preserve each completed prefix, cursor boundaries and trailing 
     try std.testing.expectEqual(msg.len, previous(msg ++ "A"));
     try std.testing.expectEqual(msg.len, next(msg ++ "\u{200d}").?.len);
     try std.testing.expectEqual(0xfffd, next("\u{e0067}").?.cp);
+}
+
+test "minimally qualified kisses preserve the absent selector and stop before incomplete joins" {
+    const t = std.testing;
+    const prefix = "🧑🏻‍❤‍💋";
+    const kiss = prefix ++ "\u{200d}🧑🏼";
+    try expectUnit(kiss, 2);
+    const glyph = next(kiss).?;
+    try t.expectEqual([2]u21{ joiner, '💋' }, unpack(glyph.extra[1]));
+    try t.expectEqual(0, fitPrefix(kiss, 1, false).bytes);
+    try t.expectEqual(kiss.len, fitPrefix(kiss ++ "!", 2, false).bytes);
+    for ([_][]const u8{ "", "X", "\xff", "\xf0\x9f", "🇯🇵", "💻" }) |suffix| {
+        var buf: [max_glyph_bytes]u8 = undefined;
+        const s = try std.fmt.bufPrint(&buf, prefix ++ "\u{200d}{s}", .{suffix});
+        try t.expectEqual(next(prefix).?, next(s).?);
+        try t.expectEqual(replacement, next(s[prefix.len..]).?.cp);
+    }
 }
 
 test "triples are a closed set and legacy pair decoding fails visibly" {

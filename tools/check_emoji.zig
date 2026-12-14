@@ -20,11 +20,14 @@ pub fn main() !void {
 
     var grid = try ui.Grid.init(allocator, 2, 1);
     defer grid.deinit();
-    var passed: usize = 0;
+    var full: usize = 0;
+    var minimal: usize = 0;
     var filtered: usize = 0;
     var lines = std.mem.tokenizeScalar(u8, data, '\n');
     while (lines.next()) |line| {
-        const sep = std.mem.indexOf(u8, line, "; fully-qualified") orelse continue;
+        const sep = std.mem.indexOfScalar(u8, line, ';') orelse continue;
+        const is_full = std.mem.startsWith(u8, line[sep..], "; fully-qualified");
+        if (!is_full and !std.mem.startsWith(u8, line[sep..], "; minimally-qualified")) continue;
         errdefer std.debug.print("Failed on {s}\n", .{line});
         var bytes: [uni.max_glyph_bytes]u8 = undefined;
         var n: usize = 0;
@@ -65,8 +68,9 @@ pub fn main() !void {
         var result: [uni.max_glyph_bytes]u8 = undefined;
         if (grid.canvas().text(0, 0, text, .{}) != 2 or ui.snapshot.copy(&grid, &result) != n or
             !std.mem.eql(u8, text, result[0..n])) return error.RoundTripFailed;
-        passed += 1;
+        if (is_full) full += 1 else minimal += 1;
     }
-    if (passed != (if (v15) @as(usize, 3652) else 3941) or filtered != 3) return error.UnexpectedCounts;
-    std.debug.print("Emoji {s} fully qualified: {d} single wide glyphs round-tripped, {d} tag flags filtered.\n", .{ if (v15) "15.0" else "17.0", passed, filtered });
+    if (full != (if (v15) @as(usize, 3652) else 3941) or
+        minimal != (if (v15) @as(usize, 827) else 1029) or filtered != 3) return error.UnexpectedCounts;
+    std.debug.print("Emoji {s}: {d} fully qualified and {d} minimally qualified single wide glyphs round-tripped, {d} tag flags filtered.\n", .{ if (v15) "15.0" else "17.0", full, minimal, filtered });
 }
