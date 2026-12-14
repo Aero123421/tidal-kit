@@ -173,6 +173,20 @@ Each label ends in a NUL, including the implicit terminator of the C string. The
 
 ## Keyboard input across reads
 
+When the native loop detects a resize, it discards presses already buffered
+for the previous layout and the matching moves and releases. A drag that
+started earlier can still deliver its release. If the tracked keyboard owner
+changes during layout, the loop discards a buffered bracketed paste that has
+yet to start, including its contents through the closing delimiter. A split
+opener also belongs to the owner that received its prefix.
+
+For a discarded paste, the loop ignores immediately following unmodified
+Enter events (including CR and LF) only in the same read as the closing
+delimiter. Another event or a new read ends that rule. A paste sent to the
+same owner survives a resize. Tab followed by paste after the layout update
+can still select the next field. The loop can only check input it has read
+and targets that the view or focus router tracks.
+
 The native terminal loops decode UTF-8, CSI and SS3 keys across reads,
 including the Linux console's F1–F5 sequences. In application keypad mode,
 `ESC O M` produces the same Enter key as Return. Tidal does not switch

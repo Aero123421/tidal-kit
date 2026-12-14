@@ -1,5 +1,5 @@
-//! A VT mouse report or paste opener can span reads and repaints. Mark
-//! only the prefix already in the decoder when its destination changes.
+//! A VT mouse report or paste opener can span reads and repaints. A resize
+//! can also invalidate more than one report in the same buffered read.
 //! Never reset the parser: its suffix and any paste controls remain inert.
 const input = @import("input.zig");
 
@@ -15,29 +15,46 @@ pub const Boundary = struct {
     dropping: bool = false,
     held_paste: bool = false,
     buttons: u3 = 0,
+    // Keep stale presses separate from moves and releases of an older drag.
+    buffered: enum { current, resizing, resized, owner_lost } = .current,
+    stale_press: bool = false,
+    skip_enter: bool = false,
+
+    pub inline fn beginRead(self: *Boundary) void {
+        self.buffered = .current;
+        self.skip_enter = false;
+    }
 
     pub inline fn byte(self: *Boundary, b: u8) void {
         if (b == 27) {
             self.mouse = false;
-            self.paste = false;
+            self.stale_press = self.buffered != .current;
+            self.paste = self.buffered == .owner_lost;
         }
     }
 
     pub fn deliver(self: *Boundary, ev: input.Event) bool {
+        if (self.skip_enter) {
+            // An adjacent submit in the same read belongs to the lost paste.
+            if (ev == .key and ev.key.code == .enter and ev.key.activates()) return false;
+            self.skip_enter = false;
+        }
         switch (ev) {
             .paste_begin => self.dropping = self.paste,
             .paste_byte => {},
             .paste_end => {
+                self.skip_enter = self.dropping;
                 defer self.dropping = false;
                 return !self.dropping;
             },
-            .mouse => |m| return self.pointer(m, self.mouse),
+            .mouse => |m| return self.pointer(m, self.mouse or (self.stale_press and m.kind == .press)),
             else => return true,
         }
         return !self.dropping;
     }
 
     pub fn pointer(self: *Boundary, m: input.Mouse, retired: bool) bool {
+        self.skip_enter = false;
         const button: u3 = switch (m.button) {
             .left => 1,
             .middle => 2,
@@ -71,9 +88,27 @@ pub fn retire(tty: anytype, mouse: bool, paste: bool) void {
         d.boundary.held_paste = false;
         d.boundary.dropping = true;
     }
+    if (paste and d.boundary.buffered == .resizing) {
+        d.boundary.buffered = .owner_lost;
+        if (@hasField(@TypeOf(d.*), "pending")) d.pending.retire(&d.boundary, .paste);
+    }
     if (d.parser.state != .esc and d.parser.state != .csi) return;
     if (mouse) d.boundary.mouse = true;
     if (paste) d.boundary.paste = true;
+}
+
+pub fn resized(tty: anytype) void {
+    retire(tty, true, false);
+    const d = decoder(tty);
+    if (d.boundary.buffered != .owner_lost) d.boundary.buffered = .resizing;
+    if (@hasField(@TypeOf(d.*), "pending")) d.pending.retire(&d.boundary, .mouse);
+}
+
+// Only a focus change during layout invalidates the unread paste opener.
+// A later Tab followed by paste in the same read remains intentional.
+pub fn finishResize(tty: anytype) void {
+    const b = &decoder(tty).boundary;
+    if (b.buffered == .resizing) b.buffered = .resized;
 }
 
 pub fn observe(tty: anytype, current: Targets) void {

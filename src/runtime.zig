@@ -42,6 +42,7 @@ pub const InputBatch = struct {
     // Hold one event across the layout refresh. A click cannot start in
     // the old geometry and a paste must retain its original owner.
     fn read(self: *InputBatch, tty: *terminal.Terminal, painted: terminal.Size, wait: i32, waker: ?*const Waker) !?input.Event {
+        boundary.finishResize(tty);
         if (self.held) |event| {
             self.held = null;
             return if (boundary.resumeHeld(tty, event)) event else null;

@@ -206,7 +206,9 @@ fn waitControlling(fds: []posix.pollfd, timeout: i32) !usize {
 // A stalled mouse stream must leave room behind it for a quit key.
 const ReadAhead = struct {
     const capacity = 128;
-    entries: [capacity]input.Event = undefined,
+    const Entry = struct { event: input.Event, first: bool };
+    entries: [capacity]Entry = undefined,
+    first: bool = true,
     head: usize = 0,
     len: usize = 0,
 
@@ -216,7 +218,8 @@ const ReadAhead = struct {
 
     fn push(self: *ReadAhead, ev: input.Event, coalesce: bool) void {
         std.debug.assert(!self.full());
-        self.entries[(self.head + self.len) % capacity] = ev;
+        self.entries[(self.head + self.len) % capacity] = .{ .event = ev, .first = self.first };
+        self.first = false;
         self.len += 1;
         if (!coalesce or !self.full()) return;
 
@@ -225,24 +228,52 @@ const ReadAhead = struct {
         // Compact in place, handling wrapped runs as one sequence.
         var kept: usize = 1;
         for (1..capacity) |i| {
-            const current = self.entries[(self.head + i) % capacity];
-            const last = &self.entries[(self.head + kept - 1) % capacity];
+            const entry = self.entries[(self.head + i) % capacity];
+            const current = entry.event;
+            const last = &self.entries[(self.head + kept - 1) % capacity].event;
             if (current == .mouse and current.mouse.kind == .move and last.* == .mouse and
                 last.mouse.kind == .move and last.mouse.button == current.mouse.button and
                 std.meta.eql(last.mouse.mods, current.mouse.mods))
             {
                 last.* = current;
             } else {
-                if (kept != i) self.entries[(self.head + kept) % capacity] = current;
+                if (kept != i) self.entries[(self.head + kept) % capacity] = entry;
                 kept += 1;
             }
         }
         self.len = kept;
     }
 
+    // Output pressure can leave a bounded queue of already decoded events
+    // ahead of the unread bytes. Compact those events in place on resize.
+    pub fn retire(self: *ReadAhead, boundary: *@import("input_boundary.zig").Boundary, comptime kind: enum { mouse, paste }) void {
+        var kept: usize = 0;
+        for (0..self.len) |i| {
+            const entry = self.entries[(self.head + i) % capacity];
+            const ev = entry.event;
+            if (kind == .paste and boundary.skip_enter) {
+                if (!entry.first and ev == .key and ev.key.code == .enter and ev.key.activates()) continue;
+                boundary.skip_enter = false;
+            }
+            switch (ev) {
+                .mouse => |m| if (kind == .mouse and !boundary.pointer(m, m.kind == .press)) continue,
+                .paste_begin => if (kind == .paste) {
+                    boundary.dropping = true;
+                    continue;
+                },
+                .paste_byte, .paste_end => if (kind == .paste and !boundary.deliver(ev)) continue,
+                else => {},
+            }
+            self.entries[(self.head + kept) % capacity] = entry;
+            kept += 1;
+        }
+        self.len = kept;
+        if (self.first) boundary.skip_enter = false;
+    }
+
     fn pop(self: *ReadAhead) ?input.Event {
         if (self.len == 0) return null;
-        const ev = self.entries[self.head];
+        const ev = self.entries[self.head].event;
         self.head = (self.head + 1) % capacity;
         self.len -= 1;
         return ev;
@@ -764,6 +795,8 @@ const PosixTerminal = struct {
             };
             self.cursor = 0;
             if (self.used == 0) return error.EndOfStream;
+            self.boundary.beginRead();
+            self.pending.first = true;
             self.input_generation +%= 1;
             if (self.options.canInterruptPaste() and self.parser.inPaste() and self.used == 1 and
                 self.bytes[0] == 3 and self.clock.read() -| self.last_input >= 500 * ms)
@@ -1077,6 +1110,35 @@ test "attach a borrowed signal pipe, filter bytes and detach without closing" {
     try t.expect(watchSignals(&tty, pipe[0], mask));
     try t.expectError(error.TerminalStopped, tty.drainSignals());
     try t.expect(stopRequested(&tty));
+}
+
+test "resize filters queued clicks and pastes across wrapped read-ahead slots" {
+    const t = std.testing;
+    var queue: ReadAhead = .{ .head = ReadAhead.capacity - 2 };
+    var boundary: @import("input_boundary.zig").Boundary = .{};
+    const release: input.Event = .{ .mouse = .{ .kind = .release, .button = .left, .x = 2, .y = 1 } };
+    const enter: input.Event = .{ .key = .{ .code = .enter } };
+    queue.push(release, false);
+    queue.push(.{ .mouse = .{ .kind = .press, .button = .left, .x = 2, .y = 1 } }, false);
+    queue.push(release, false);
+    queue.push(.paste_begin, false);
+    queue.push(.{ .paste_byte = 3 }, false);
+    queue.push(.paste_end, false);
+    queue.push(enter, false);
+    queue.first = true;
+    queue.push(enter, false);
+    queue.push(.paste_begin, false);
+    queue.push(.{ .paste_byte = 'x' }, false);
+    queue.retire(&boundary, .mouse);
+    queue.retire(&boundary, .paste);
+    try t.expectEqualDeep(release, queue.pop().?);
+    try t.expectEqualDeep(enter, queue.pop().?);
+    try t.expect(queue.pop() == null);
+    try t.expect(!boundary.deliver(.{ .paste_byte = 13 }));
+    try t.expect(!boundary.deliver(.paste_end));
+    try t.expect(!boundary.deliver(enter));
+    try t.expect(boundary.deliver(.{ .key = .{ .code = .enter, .mods = .{ .ctrl = true } } }));
+    try t.expect(boundary.deliver(enter));
 }
 
 test "ordinary applications retain every queued move under backpressure" {

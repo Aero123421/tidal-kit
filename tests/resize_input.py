@@ -146,6 +146,49 @@ class NativeResize(TerminalTest):
                 self.assertEqual(self.route(click), ((2, 0, 0), 1, 0))
                 self.assertEqual(self.route(), ((2, 0, 1), 1, 1))
 
+    def test_resize_retires_all_buffered_clicks_but_preserves_keys(self):
+        self.focus()
+        click = b"\x1b[<0;1;1M\x1b[<0;1;1m"
+        self.draw(40, 5, click * 3 + b"x" + click + b"!")
+        self.layout(2, 3)
+        for ch in b"x!":
+            self.assertEqual(self.route()[0], (1, 0, ch))
+        self.assertEqual(self.route(click), ((2, 0, 0), 2, 0))
+        self.assertEqual(self.route(), ((2, 0, 1), 2, 2))
+        # A report beginning in the old buffer can finish in a fresh read.
+        self.draw(80, 24, b"x\x1b[<0;1;1")
+        self.layout(1, 2)
+        self.assertEqual(self.route()[0], (1, 0, ord("x")))
+        self.assertEqual(self.route(b"M\x1b[<0;1;1m!")[0], (1, 0, ord("!")))
+
+    def test_resize_retires_buffered_paste_and_adjacent_submit_only_for_lost_owner(self):
+        self.focus()
+        paste = b"\x1b[200~BAD\r\x03\x1b[A\x1b[201~"
+        self.draw(40, 5, b"x" + paste + b"\r\n!")
+        self.layout(2, 3)
+        for ch in b"x!":
+            self.assertEqual(self.route()[0], (1, 0, ch))
+        self.draw(80, 24, b"x" + paste)
+        self.layout(1, 4)
+        self.assertEqual(self.route()[0], (1, 0, ord("x")))
+        self.assertEqual(self.poll()[0], IDLE)
+        self.assertEqual(self.poll(b"\r", 100)[1][:3], (1, 1, 0))
+        # A Tab after the repaint deliberately chooses the next owner.
+        self.draw(40, 5, b"\t\x1b[200~Y\x1b[201~\r")
+        self.layout(1, 4)
+        self.assertEqual(self.route()[0], (1, 2, 0))
+        self.assertEqual(self.route(), ((4, 0, 0), 4, 0))
+        self.assertEqual(self.route(), ((5, 0, ord("Y")), 4, 0))
+        self.assertEqual(self.route(), ((6, 0, 0), 4, 0))
+        self.assertEqual(self.poll()[1][:3], (1, 1, 0))
+
+    def test_buffered_resize_preserves_drag_release_then_retires_new_press(self):
+        self.start()
+        self.assertEqual(self.poll(b"\x1b[<0;1;1M", 100)[1][:3], (2, 0, 0))
+        self.draw(40, 5, b"x\x1b[<32;2;1M\x1b[<0;2;1m\x1b[<0;1;1M\x1b[<0;1;1m!")
+        for expected in [(1, 0, ord("x")), (2, 0, 2), (2, 0, 1), (1, 0, ord("!"))]:
+            self.assertEqual(self.poll()[1][:3], expected)
+
     def test_split_paste_follows_only_the_original_owner(self):
         self.focus()
         self.assertEqual(self.poll(b"\x1b[200")[0], IDLE)
@@ -157,7 +200,8 @@ class NativeResize(TerminalTest):
         self.assertEqual(self.poll(b"\x1b[200")[0], IDLE)
         self.draw(80, 24)
         self.layout(2, 3)
-        self.assertEqual(self.route(b"~OLD\r\x03\x1b[20!\x1b[201~!"), ((1, 0, 33), 2, 0))
+        self.assertEqual(self.route(b"~OLD\r\x03\x1b[20!\x1b[201~\r\n!"), ((1, 0, 33), 2, 0))
+        self.assertEqual(self.poll(b"\r", 100)[1][:3], (1, 1, 0))
         self.assertEqual(self.poll(b"\x1b[20")[0], IDLE)
         for target in (3, 2):
             self.assertEqual(self.lib.tidal_focus_set(self.router, target), 1)

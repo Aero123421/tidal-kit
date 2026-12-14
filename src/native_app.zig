@@ -86,7 +86,7 @@ pub const Session = struct {
                 const w = @max(1, area.size.w);
                 const h = @max(1, area.size.h);
                 if (area.invalidate or w != self.size.w or h != self.size.h) {
-                    @import("input_boundary.zig").retire(&self.tty, true, false);
+                    if (self.size.w != 0) @import("input_boundary.zig").resized(&self.tty);
                     self.invalidate();
                     self.loop.redraw = true;
                 }

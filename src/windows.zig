@@ -368,6 +368,7 @@ pub const Terminal = struct {
             if (ReadConsoleInputW(self.in, &self.records, capacity, &n) == 0 or n == 0) return error.EndOfStream;
             self.used = n;
             self.cursor = 0;
+            self.decoder.boundary.beginRead();
             self.input_generation +%= 1;
         }
     }
@@ -469,7 +470,8 @@ const Decoder = struct {
         // packet still in the parser. Only forwarded SGR uses that prefix.
         defer self.wire_mouse = false;
         if (!self.discarding) {
-            if (ev == .mouse and !self.wire_mouse) return self.boundary.pointer(ev.mouse, false);
+            if (ev == .mouse and !self.wire_mouse)
+                return self.boundary.pointer(ev.mouse, self.boundary.buffered != .current and ev.mouse.kind == .press);
             return self.boundary.deliver(ev);
         }
         if (ev == .paste_end) {
@@ -1060,6 +1062,27 @@ test "Windows shrink and restore requests one repaint without consuming the next
     try std.testing.expectEqual(2, tty.cursor);
     try std.testing.expect(tty.takeResize());
     try std.testing.expect(!tty.takeResize());
+}
+
+test "Windows resize retires buffered presses and stale forwarded pastes" {
+    const t = std.testing;
+    const input_boundary = @import("input_boundary.zig");
+    var d: Decoder = .{};
+    input_boundary.resized(&d);
+    input_boundary.observe(&d, .{ .owner = 2 });
+    input_boundary.finishResize(&d);
+    const press: Event = .{ .mouse = .{ .kind = .press, .button = .left, .x = 0, .y = 0 } };
+    const release: Event = .{ .mouse = .{ .kind = .release, .button = .left, .x = 0, .y = 0 } };
+    try t.expect(try d.deliver(release));
+    try t.expect(!try d.deliver(press));
+    try t.expect(!try d.deliver(release));
+    for ("\x1b[200~NO\x03\x1b[201~\r\n") |b| {
+        var ev = d.key(keyRecord(0xe7, b, 0));
+        while (ev) |event| : (ev = d.drain()) try t.expect(!try d.deliver(event));
+    }
+    d.boundary.beginRead();
+    try t.expect(try d.deliver(d.key(keyRecord(13, 13, 0)).?));
+    try t.expect(try d.deliver(press));
 }
 
 test "Windows split VT reports retire independently of complete console records" {

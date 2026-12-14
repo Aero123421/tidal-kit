@@ -164,7 +164,7 @@ pub fn drive(tty: *terminal.Terminal, model: anytype, options: Options, hints: C
         const size = drawingSize(area.size);
         // Physical resizes can map to the same bounded canvas.
         const changed = if (previous) |last| !std.meta.eql(last, area.size) else false;
-        if (changed or area.invalidate) @import("input_boundary.zig").retire(tty, true, false);
+        if (changed or area.invalidate) @import("input_boundary.zig").resized(tty);
         // A smaller logical canvas cannot overwrite old content outside it.
         // Inline full paints already erase only their own portion of the screen.
         if (tty.options.inline_rows == 0 and (previous == null or changed or area.invalidate) and
