@@ -428,6 +428,9 @@ export declare class Tidal {
   destroy(): void;
   /** Terminal cells, not UTF-16 units. */
   measure(value: string): number;
+  /** Unicode 17 extended grapheme clusters (UAX #29), independent of cell width.
+   * Up to 1 MiB of UTF-8. Rejects lone UTF-16 surrogates. */
+  graphemes(value: string): string[];
   /** Cells occupied by a prefix of complete glyphs. Defaults to this area’s width. */
   fittedWidth(value: string, limit?: number): number;
   /** Measure up to maxRows. Width defaults to this screen or region. */
@@ -552,7 +555,7 @@ export declare class Region {
   readonly y: number;
 }
 export interface Region extends Pick<Tidal,
-  "width" | "height" | "supportsDrawRGB" | "supportsRestyle" | "restyle" | "region" | "measure" | "fittedWidth" | "find" | "clear" |
+  "width" | "height" | "supportsDrawRGB" | "supportsRestyle" | "restyle" | "region" | "measure" | "graphemes" | "fittedWidth" | "find" | "clear" |
   "supportsLayers" | "captureLayer" | "drawLayer" |
   "formRow" | "measureFormRow" | "hints" | "measureHints" | "wrappedHeight" | "wrappedText" | "scale" | "trace" |
   "oklchFromRGB" | "oklchToRGB" | "oklchInGamut" | "oklchMaxChroma" | "indexedColor" |
@@ -714,6 +717,7 @@ export interface TextAreaState {
   selectionEnd: number;
 }
 export type TextAreaEffect = "ignored" | "moved" | "edited" | "rejected";
+/** Multiline editing follows Unicode 17 extended grapheme clusters. */
 export declare class TextArea {
   private constructor();
   /** Replaced on value assignment. Undefined after destruction. */
@@ -728,7 +732,7 @@ export declare class TextArea {
   /** Record a successful save of this editor's revision (default current).
    * Returns false for invalid tokens, including those from before a value assignment. */
   markSaved(revision?: bigint): boolean;
-  /** Select the next literal match as whole glyphs and CRLF. Limit 512 UTF-8 bytes.
+  /** Select the next literal match as whole grapheme clusters, including CRLF. Limit 512 UTF-8 bytes.
    * Returns false on a miss or empty query, preserving the selection. */
   find(query: string, options?: TextAreaFindOptions): boolean;
   /** False after a rejected input or truncated paste, including via view().
@@ -737,7 +741,7 @@ export declare class TextArea {
   readonly canSubmit: boolean;
   /** Selected text in document order, or an empty string at a caret. */
   readonly selectedText: string;
-  /** UTF-8 byte offsets, like a search match. Expands to whole glyphs and CRLF in either direction.
+  /** UTF-8 byte offsets, like a search match. Expands to whole grapheme clusters in either direction.
    * A single offset places the caret on the left. Invalid offsets throw without changing selection. */
   selectBytes(anchor: number, cursor?: number): void;
   /** Zero-based row and display column, clamped to the document. Pass true to retain the anchor. */

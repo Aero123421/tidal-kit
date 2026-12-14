@@ -509,6 +509,7 @@ test("invisible controls and detached half-spaces reject atomically through ever
   for (const text of [
     "x\u202ey", "\u200e", "\u2066", "\u061c", "\u0600", "\u200b", "\ufeff",
     "\u00ad", "\ufffb", "\ufdd0", "\u{1fffe}", "\u{10ffff}", "\u{e0061}",
+    "\ufff0", "\ufff8", "\u{e0080}", "\u{e00ff}", "\u{e01f0}", "\u{e0fff}",
     z, "a" + z, "ی" + z + z, "ب" + "\u064e".repeat(3) + z, "١" + z, "ـ" + z,
   ]) {
     assert.equal(LineEditor.isValid(text), false);
@@ -571,6 +572,8 @@ test("JS and Wasm agree on Arabic attachment, control ranges and exceptional mar
   }
   for (let cp = 0x600; cp < 0x900; cp++) compare(String.fromCodePoint(cp) + "\u200c");
   for (let cp = 0x2000; cp <= 0x2070; cp++) compare(String.fromCodePoint(cp));
+  for (const cp of [0xffef, 0xfff0, 0xfff8, 0xe0080, 0xe00ff, 0xe0100, 0xe01ef, 0xe01f0, 0xe0fff, 0xe1000])
+    compare(String.fromCodePoint(cp));
   for (const cp of [0x897, 0x1acf, 0x1171e, 0x11f5a, 0x1e6e6, 0x1e944, 0xe0100])
     compare("ی" + String.fromCodePoint(cp) + "\u200c");
 });

@@ -289,6 +289,36 @@ export class Tidal {
     return length ? this.#wasm.tidal_width(this.#scratch, length) >>> 0 : 0;
   }
 
+  graphemes(value) {
+    this.#open();
+    const w = this.#wasm;
+    if (!w.tidal_grapheme_ends) throw new Error("graphemes requires a matching tidal.wasm");
+    if (typeof value !== "string") throw new TypeError("Expected text");
+    if (value.length > MAX) throw new RangeError("Text exceeds 1 MiB");
+    if (/[\ud800-\udfff]/u.test(value)) throw new RangeError("Expected well-formed Unicode text");
+    if (!value.length) return [];
+    // Each cluster uses at least one UTF-16 unit. Reserve one output word
+    // per unit before the encoded input and make a single call to Wasm.
+    const prefix = 4 * value.length, length = this.#encode(value, prefix);
+    const count = w.tidal_grapheme_ends(this.#scratch + prefix, length, this.#scratch, value.length) >>> 0;
+    if (count > value.length) throw new Error("Tidal grapheme segmentation failed");
+    const ends = new DataView(w.memory.buffer, this.#scratch, count * 4);
+    const result = new Array(count);
+    // Convert UTF-8 offsets in one pass. Slice the original string to keep
+    // leading U+FEFF and all combining marks without decoding per cluster.
+    let bytes = 0, index = 0;
+    for (let i = 0; i < count; i++) {
+      const start = index, end = ends.getUint32(4 * i, true);
+      while (bytes < end) {
+        const cp = value.codePointAt(index);
+        bytes += cp < 0x80 ? 1 : cp < 0x800 ? 2 : cp < 0x10000 ? 3 : 4;
+        index += cp > 0xffff ? 2 : 1;
+      }
+      result[i] = value.slice(start, index);
+    }
+    return result;
+  }
+
   fittedWidth(value, limit = this.width) {
     this.#open();
     uint(limit, "limit");
@@ -1020,6 +1050,7 @@ export class Region {
   restyle(options) { restyleCells(this.#ui, this, options); }
   region(bounds) { return new Region(key, this.#ui, cellRect(this, bounds)); }
   measure(value) { return this.#ui.measure(value); }
+  graphemes(value) { return this.#ui.graphemes(value); }
   fittedWidth(value, limit = this.width) { return this.#ui.fittedWidth(value, limit); }
   paneMap(width, height, bounds) { return this.#ui.paneMap(width, height, cellRect(this, imageBounds(bounds))); }
   scale(...args) { return this.#ui.scale(...args); }
