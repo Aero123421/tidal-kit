@@ -223,15 +223,20 @@ test "latest requests supersede active work and close interrupts a waiting worke
 test "owned messages are released exactly once on cancellation and early return" {
     if (builtin.single_threaded) return error.SkipZigTest;
     const t = std.testing;
+    // Zig 0.14 cannot always unwind past a Linux pthread entry point.
+    // Retain cross-thread leak and double-free checks without backtraces.
+    var heap: std.heap.DebugAllocator(.{ .stack_trace_frames = 0, .thread_safe = true }) = .init;
+    defer std.debug.assert(heap.deinit() == .ok);
     const Job = Worker(*u8, 2);
     const Owner = struct {
+        allocator: std.mem.Allocator,
         full: std.Thread.ResetEvent = .{},
         dropped: u8 = 0,
 
         fn run(self: *@This(), sender: *Job.Sender) !void {
             for (0..4) |i| {
-                const value = try t.allocator.create(u8);
-                errdefer t.allocator.destroy(value);
+                const value = try self.allocator.create(u8);
+                errdefer self.allocator.destroy(value);
                 value.* = @intCast(i);
                 if (i == 2) self.full.set();
                 try sender.send(value);
@@ -239,10 +244,10 @@ test "owned messages are released exactly once on cancellation and early return"
         }
         fn drop(self: *@This(), value: *u8) void {
             self.dropped |= @as(u8, 1) << @intCast(value.*);
-            t.allocator.destroy(value);
+            self.allocator.destroy(value);
         }
     };
-    var owner = Owner{};
+    var owner = Owner{ .allocator = heap.allocator() };
     var job = Job{};
     try job.start(&owner, Owner.run);
     defer job.deinitWith(&owner, Owner.drop);
@@ -251,7 +256,7 @@ test "owned messages are released exactly once on cancellation and early return"
     var batch: [1]*u8 = undefined;
     try t.expectEqual(1, job.drain(&batch).count);
     try t.expectEqual(0, batch[0].*);
-    t.allocator.destroy(batch[0]);
+    owner.allocator.destroy(batch[0]);
     job.deinitWith(&owner, Owner.drop);
     try t.expectEqual(2, owner.dropped);
 }
