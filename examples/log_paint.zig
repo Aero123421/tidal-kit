@@ -29,11 +29,9 @@ fn columns(c: Canvas, x: usize) Canvas {
 }
 
 fn header(v: *const View, c: Canvas) void {
-    c.clear(style(white, sea, false));
-    const tag = style(ink, teal, true);
-    _ = c.text(0, 0, if (c.w >= 6) " LOGS " else "LOGS", tag);
+    const sys = ui.design.System{ .theme = graph };
     const i = v.selected orelse {
-        _ = c.text(7, 0, "No matching file", style(white, sea, false));
+        ui.workspace.heading(c, sys, .{ .title = "No matching file" });
         return;
     };
     var buf: [64]u8 = undefined;
@@ -46,39 +44,49 @@ fn header(v: *const View, c: Canvas) void {
         }
         break :blk "Empty";
     } else "Unreadable";
-    const reserved = if (c.w >= 17 + status.len) status.len + 2 else 0;
-    if (reserved > 0) _ = c.text(c.w - reserved + 1, 0, status, style(white, sea, true));
-    const name = c.view(.{ .x = 8, .w = c.w -| 8 -| reserved, .h = 1 });
-    ui.widgets.pathLabel(name, v.picker.labels[i], style(dim, sea, false), style(white, sea, true));
+    const path = v.picker.labels[i];
+    const name = std.fs.path.basename(path);
+    ui.workspace.heading(c, sys, .{
+        .title = if (name.len == 0) path else name,
+        .context = if (name.len == 0) "" else path[0 .. path.len - name.len],
+        .meta = status,
+    });
 }
 
 fn fileRow(v: *const View, c: Canvas, item: ui.Picker.Row) void {
     const r = v.reports[item.index];
     const fg: ui.Color = if (r) |value| if (value.failure != null or value.errors > 0) coral else if (value.warnings > 0) gold else teal else dim;
-    const mark: u21 = if (r) |value| if (value.failure != null) '?' else if (value.errors > 0) '!' else if (value.warnings > 0) '~' else '·' else '…';
-    const selected = item.selected;
-    const active = selected and v.focus == .files;
-    const bg: ui.Color = if (selected) sea else rail;
-    var text_style = style(white, bg, selected);
-    text_style.attrs.reverse = v.mono and active;
-    if (v.mono and selected and !active) text_style.attrs.underline = true;
-    if (selected) c.clear(text_style);
-    const pad: usize = if (c.w >= 8) 2 else 0;
-    if (selected and pad > 0) c.put(0, 0, if (active) '>' else '│', style(teal, bg, true));
-    const suffix: usize = if (c.w >= 13) 3 else 0;
-    const label = c.view(.{ .x = pad, .w = c.w -| pad -| suffix, .h = 1 });
-    ui.widgets.pathLabel(label, item.label, if (selected) text_style else style(dim, bg, false), text_style);
-    if (suffix > 0) c.put(c.w - 2, 0, mark, style(fg, bg, true));
+    const mark: Text = if (r) |value| if (value.failure != null) "?" else if (value.errors > 0) "!" else if (value.warnings > 0) "~" else "·" else "…";
+    const filter = v.picker.editor.text();
+    const sys = ui.design.System{ .theme = theme, .styles = .{ .secondary = .{ .fg = fg, .add = .{ .bold = true } } } };
+    _ = ui.workspace.row(c, sys, .{
+        .label = item.label,
+        .match = if (filter.len == 0) null else ui.search.Query.init(filter).find(item.label),
+        .meta = mark,
+        .minimum = 8,
+        .state = .{ .selected = item.selected },
+    });
 }
 
 fn files(v: *View, c: Canvas) void {
     v.files_area = ui.data.area(c);
+    if (c.w == 0 or c.h == 0) return;
     c.clear(theme.normal());
     const title: usize = @intFromBool(c.h >= 4 and c.w >= 14);
-    if (title != 0) _ = c.print(1, 0, "Files  {d}/{d}", .{ v.picker.count, v.picker.labels.len }, style(if (v.focus == .files) teal else dim, rail, true));
+    if (title != 0) {
+        const x = 3 + c.print(1, 0, "Files  {d}/{d}", .{ v.picker.count, v.picker.labels.len }, style(if (v.focus == .files) teal else dim, rail, true));
+        if (v.focus == .files and v.query.len > 0 and c.w >= x + 9) {
+            _ = c.text(x, 0, "Find ", style(dim, rail, false));
+            ui.widgets.label(columns(row(c, 0), x + 5), v.query.value(), .left, style(white, rail, true));
+        }
+    }
     const totals: usize = if (c.h >= 12 and c.w >= 18) 6 else 0;
     const picker = c.view(.{ .y = title, .w = c.w, .h = c.h -| title -| totals });
-    v.picker.drawRows(picker, theme, v.focus == .files and !v.help, @as(*const View, v), fileRow);
+    // Only the filter owns a caret. Keep selection on the file name
+    // even when keyboard focus moves to the document.
+    var filter_theme = theme;
+    filter_theme.selected = rail;
+    v.picker.drawRows(picker, filter_theme, v.active and v.focus == .files and !v.help, @as(*const View, v), fileRow);
     if (totals == 0) return;
     var errors: usize = 0;
     var warnings: usize = 0;
@@ -93,11 +101,11 @@ fn files(v: *View, c: Canvas) void {
     }
     const y = c.h - totals;
     c.fill(.{ .x = 1, .y = y, .w = c.w - 2, .h = 1 }, '─', style(theme.edge, rail, false));
-    if (failures != 0) {
-        _ = c.print(1, y + 1, "{d} unreadable", .{failures}, style(coral, rail, true));
-    } else if (v.loaded == v.picker.labels.len) {
-        _ = c.text(1, y + 1, "All files", style(white, rail, true));
-    } else _ = c.print(1, y + 1, "Read {d}/{d}", .{ v.loaded, v.picker.labels.len }, style(dim, rail, true));
+    if (v.loaded < v.picker.labels.len) {
+        _ = c.print(1, y + 1, "Read {d}/{d}", .{ v.loaded, v.picker.labels.len }, style(dim, rail, true));
+    } else if (failures != 0) {
+        _ = c.print(1, y + 1, "Read {d}/{d}", .{ v.loaded - failures, v.loaded }, style(coral, rail, true));
+    } else _ = c.text(1, y + 1, "All files", style(white, rail, true));
     for ([_]Text{ "Lines", "Errors", "Warnings" }, [_]usize{ lines, errors, warnings }, [_]ui.Color{ white, coral, gold }, 0..) |label, n, fg, j| {
         const line = row(c, y + 2 + j);
         var buf: [32]u8 = undefined;
@@ -108,8 +116,10 @@ fn files(v: *View, c: Canvas) void {
 }
 
 fn prefix(w: usize, digits: usize) usize {
-    const number = if (w >= digits + 13) digits + 2 else 0;
-    return number + if (w >= number + 6) @as(usize, 2) else 0;
+    // In a narrow view put the marker in the outer margin. This keeps
+    // all fifty cells of the sample's source reference visible at 56.
+    if (w >= digits + 13) return if (w < 62) digits + 2 else digits + 4;
+    return if (w >= 6) 2 else 0;
 }
 
 const Rows = struct {
@@ -126,29 +136,25 @@ const Rows = struct {
         const warning = doc.warnings.has(i);
         const fg: ui.Color = if (failed) coral else if (warning) gold else white;
         const bg: ui.Color = if (selected) (if (failed) 0x49292d else if (warning) 0x403526 else sea) else ink;
-        var s = style(fg, bg, selected);
-        s.attrs.reverse = selected and v.mono;
+        const s = style(fg, bg, selected);
         if (selected) c.clear(s);
-        var x: usize = 0;
-        if (c.w >= self.digits + 13) {
+        const x = prefix(c.w, self.digits);
+        if (x > 2) {
             var buf: [32]u8 = undefined;
             const number = std.fmt.bufPrint(&buf, "{d}", .{i + 1}) catch "";
-            x = self.digits + 1;
-            _ = c.text(x - number.len, 0, number, if (selected) s else style(dim, bg, false));
-            x += 1;
+            _ = c.text(self.digits + 1 - number.len, 0, number, if (selected) s else style(dim, bg, false));
         }
-        if (c.w >= x + 6) {
-            c.put(x, 0, if (selected) '>' else if (failed) '!' else if (warning) '~' else ' ', s);
-            x += 2;
+        if (x != 0) {
+            var marker = s;
+            marker.attrs.reverse = selected and v.focus == .lines and v.active and !v.help and !v.finding;
+            c.put(if (c.w >= 62) x - 2 else 0, 0, if (selected) '>' else if (failed) '!' else if (warning) '~' else ' ', marker);
         }
         const hit = if (v.hits) |*hits| hits.range(i, line) else null;
-        var highlight = style(ink, if (selected) teal else 0xbdd9ed, true);
-        if (v.mono) {
-            highlight.attrs.reverse = !selected;
-            highlight.attrs.underline = true;
-        }
+        var highlight = style(teal, bg, true);
+        highlight.attrs.reverse = selected;
+        highlight.attrs.underline = !selected;
         if (x != 0 and v.scroll != 0) c.put(x - 1, 0, '‹', style(dim, bg, false));
-        const content = columns(c, x);
+        const content = c.view(.{ .x = x, .w = textWidth(c.w, self.digits), .h = 1 });
         _ = ui.ansi.drawLine(content, line, .{
             .ellipsis = content.w >= 5 and (hit == null or hit.?.end != v.scroll + content.w),
             .highlight = if (hit) |h| .{ .start = h.start, .end = h.end, .style = highlight } else null,
@@ -159,7 +165,12 @@ const Rows = struct {
     }
 };
 
-fn levels(v: *const View, c: Canvas) void {
+fn textWidth(w: usize, digits: usize) usize {
+    const available = w - prefix(w, digits);
+    return available - @as(usize, @intFromBool(available > 4));
+}
+
+fn levels(v: *const View, c: Canvas, chart: bool) void {
     const current = v.list.selection.index;
     const marks = v.marks();
     const e = v.document.?.errors.count();
@@ -167,28 +178,31 @@ fn levels(v: *const View, c: Canvas) void {
     var err_buf: [32]u8 = undefined;
     var warn_buf: [32]u8 = undefined;
     var pos_buf: [48]u8 = undefined;
-    const position = if (marks.has(current))
-        std.fmt.bufPrint(&pos_buf, "{d} of {d}", .{ marks.rank(current + 1), marks.count() }) catch unreachable
+    var position = if (marks.has(current))
+        std.fmt.bufPrint(&pos_buf, "{s} {d} of {d}", .{ if (v.level == .errors) @as(Text, "Error") else "Warning", marks.rank(current + 1), marks.count() }) catch unreachable
     else
         "";
-    var errors = std.fmt.bufPrint(&err_buf, "{s} {d} error{s}", .{
-        if (v.level == .errors) @as(Text, ">") else " ", e, if (e == 1) @as(Text, "") else "s",
+    var errors = std.fmt.bufPrint(&err_buf, "{d} error{s}{s}", .{
+        e, if (e == 1) @as(Text, "") else "s", if (chart) @as(Text, " ↑") else "",
     }) catch unreachable;
-    var warnings = std.fmt.bufPrint(&warn_buf, "{s} {d} warning{s}", .{
-        if (v.level == .warnings) @as(Text, ">") else " ", w, if (w == 1) @as(Text, "") else "s",
+    var warnings = std.fmt.bufPrint(&warn_buf, "{d} warning{s}{s}", .{
+        w, if (w == 1) @as(Text, "") else "s", if (chart) @as(Text, " ↓") else "",
     }) catch unreachable;
-    if (errors.len + warnings.len + 4 > c.w) {
-        errors = std.fmt.bufPrint(&err_buf, "{s}E {d}", .{ if (v.level == .errors) @as(Text, ">") else " ", e }) catch unreachable;
-        warnings = std.fmt.bufPrint(&warn_buf, "{s}W {d}", .{ if (v.level == .warnings) @as(Text, ">") else " ", w }) catch unreachable;
+    if (ui.width(errors) + ui.width(warnings) + 4 > c.w) {
+        errors = std.fmt.bufPrint(&err_buf, "E {d}", .{e}) catch unreachable;
+        warnings = std.fmt.bufPrint(&warn_buf, "W {d}", .{w}) catch unreachable;
     }
-    if (errors.len + warnings.len + 4 > c.w) {
-        const is_error = v.level == .errors;
-        _ = c.text(1, 0, if (is_error) errors else warnings, style(if (is_error) coral else gold, ink, true));
+    const ends = ui.width(errors) + ui.width(warnings) + 4;
+    if (ends > c.w) {
+        const err = v.level == .errors;
+        _ = c.text(1, 0, if (err) errors else warnings, style(if (err) coral else gold, ink, true));
         return;
     }
     _ = c.text(1, 0, errors, style(coral, ink, v.level == .errors));
-    _ = c.text(3 + errors.len, 0, warnings, style(gold, ink, v.level == .warnings));
-    if (c.w >= errors.len + warnings.len + 6 + position.len)
+    _ = c.text(3 + ui.width(errors), 0, warnings, style(gold, ink, v.level == .warnings));
+    if (position.len != 0 and c.w < ends + 2 + position.len)
+        position = std.fmt.bufPrint(&pos_buf, "{s} {d}/{d}", .{ if (v.level == .errors) @as(Text, "Error") else "Warn", marks.rank(current + 1), marks.count() }) catch unreachable;
+    if (c.w >= ends + 2 + position.len)
         _ = c.text(c.w - 1 - position.len, 0, position, style(if (v.focus == .lines) teal else dim, ink, false));
 }
 
@@ -214,11 +228,12 @@ fn detail(v: *View, c: Canvas) void {
     }
 
     var top: usize = 0;
+    const chart_visible = v.has_divider and c.h >= 12 and c.w >= 16 and doc.lines.len > 1;
     if (c.h >= 5 and c.w >= 12) {
-        levels(v, row(c, 0));
+        levels(v, row(c, 0), chart_visible);
         top += 1;
     }
-    if (c.h >= 9 and c.w >= 16 and doc.lines.len > 1) {
+    if (chart_visible) {
         const h: usize = if (c.h >= 17) 5 else 3;
         const chart = c.view(.{ .x = 1, .y = top, .w = c.w - 2, .h = h });
         v.plot = ui.charts.divergingRanges(chart, doc.lines.len, .{
@@ -238,32 +253,61 @@ fn detail(v: *View, c: Canvas) void {
     var rows = Rows{ .v = v, .digits = std.fmt.count("{d}", .{doc.lines.len}) };
     const scroll = lines.w >= 18 and doc.lines.len > lines.h;
     const w = lines.w - @as(usize, @intFromBool(scroll));
-    v.fitSearch(w - prefix(w, rows.digits));
+    v.fitSearch(textWidth(w, rows.digits));
     v.list.draw(lines.view(.{ .w = w, .h = lines.h }), &rows, Rows.paint);
     if (scroll) ui.widgets.scrollbar(lines, doc.lines.len, v.list.selection.first, graph);
 }
 
-fn best(width: usize, choices: []const Text) Text {
-    for (choices) |choice| if (ui.width(choice) <= width) return choice;
-    return "";
-}
+const Bar = struct {
+    actions: [12]View.Footer.Action = undefined,
+    n: usize = 0,
+    right: ?usize = null,
+
+    fn add(self: *Bar, id: ?View.Command, key: Text, label: Text, priority: u8) void {
+        self.actions[self.n] = .{ .id = id, .key = key, .label = label, .priority = priority, .compact = if (id != null) "" else null };
+        self.n += 1;
+    }
+
+    // Keep the verb on actions with different effects in other modes.
+    fn named(self: *Bar, id: View.Command, key: Text, label: Text, priority: u8) void {
+        self.add(id, key, label, priority);
+        self.actions[self.n - 1].compact = null;
+    }
+
+    fn draw(self: *Bar, v: *View, c: Canvas) void {
+        if (self.n == 0 or c.w == 0 or c.h == 0) return v.footer.invalidate();
+        const tight = c.w < 78;
+        const spare: usize = @intFromBool(tight and c.w >= 13);
+        const bar = c.view(.{ .x = spare, .w = c.w - 2 * spare, .h = 1 });
+        _ = v.footer.draw(bar, self.actions[0..self.n], .{
+            .theme = theme,
+            .padding = if (tight) 0 else 1,
+            .gap = if (tight) 2 else 1,
+            .primary = 0,
+            .trailing = self.right,
+        }) catch unreachable;
+        if (!v.active) v.footer.invalidate();
+    }
+};
 
 fn findBar(v: *View, c: Canvas) void {
     const bad = v.field.rejected;
-    const fg = if (bad) @as(ui.Color, coral) else teal;
-    const hint = best(c.w -| 14, if (bad) &.{ "Single line, 512 bytes max", "Invalid query", "Rejected" } else &.{ "Enter search   Esc cancel", "Enter search" });
-    const left = best(c.w -| 1, if (bad) &.{ " Retry ", "!" } else &.{ " Find ", "/" });
-    _ = c.text(0, 0, left, style(ink, fg, true));
-    if (hint.len != 0) _ = c.text(c.w - hint.len - 1, 0, hint, style(fg, sea, true));
-    const x = if (c.w >= 14) left.len + 1 else left.len;
-    const field = c.view(.{ .x = x, .w = c.w -| x -| (if (hint.len == 0) @as(usize, 0) else hint.len + 2), .h = 1 });
+    const fg: ui.Color = if (bad) coral else teal;
+    const title: Text = if (bad and c.w >= 46) "Single line, 512 bytes max" else if (bad) "Retry" else "Find";
+    const prefix_w = if (c.w >= 14) 3 + c.text(1, 0, title, style(fg, rail, true)) else 0;
+    const hints: usize = if (c.w >= 46) 28 else if (c.w >= 36) 26 else if (c.w >= 26) 15 else if (c.w >= 14) 5 else 0;
+    const end = c.w -| @min(hints, c.w -| (prefix_w + 4));
     var t = theme;
-    t.bg = sea;
     t.accent = fg;
-    v.field.draw(field, "Text in this file", true, t);
+    v.field.draw(c.view(.{ .x = prefix_w, .w = end - prefix_w, .h = 1 }), "Text in this file", v.active, t);
+    var bar = Bar{};
+    if (!bad and c.w >= 26) bar.add(.enter, "Enter", "Search", 8);
+    bar.right = bar.n;
+    bar.add(.escape, "Esc", "Cancel", 10);
+    bar.draw(v, columns(c, end));
 }
 
-fn results(v: *const View, c: Canvas) void {
+fn results(v: *View, c: Canvas) void {
     var buf: [64]u8 = undefined;
     const status: Text = if (v.search_error) |err| @errorName(err) else if (v.hits) |*hits| blk: {
         const m = &hits.marks;
@@ -271,75 +315,84 @@ fn results(v: *const View, c: Canvas) void {
         if (m.count() == 0) break :blk "No matches";
         if (m.has(i)) break :blk std.fmt.bufPrint(&buf, "{d}/{d}", .{ m.rank(i + 1), m.count() }) catch unreachable;
         break :blk std.fmt.bufPrint(&buf, "{d} match{s}", .{ m.count(), if (m.count() == 1) @as(Text, "") else "es" }) catch unreachable;
-    } else "Searching…";
-    const info = style(if (v.search_error != null) coral else teal, sea, true);
-    if (c.w < ui.width(status) + 6) {
-        ui.widgets.label(c, status, .center, info);
-        return;
-    }
+    } else if (v.pending) "Reading…" else "Searching…";
+    const info = style(if (v.search_error != null) coral else teal, rail, true);
     const can_jump = if (v.hits) |*hits| hits.marks.count() > 0 else false;
-    const hints = best(c.w -| ui.width(status) -| 17, if (can_jump)
-        &.{ "n next   N previous   / edit   Esc clear", "n/N jump   Esc clear", "n/N  Esc" }
-    else
-        &.{ "/ edit   Esc clear", "Esc clear", "Esc" });
-    const reserve = if (hints.len == 0) @as(usize, 1) else hints.len + 3;
-    if (hints.len != 0) _ = c.text(c.w - hints.len - 1, 0, hints, style(white, sea, false));
-    const after = 3 + c.text(1, 0, status, info);
-    const x = if (c.w >= after + reserve + 12) after + c.text(after, 0, "Find  ", style(dim, sea, false)) else after;
-    ui.widgets.label(c.view(.{ .x = x, .w = c.w -| x -| reserve, .h = 1 }), v.query.value(), .left, style(white, sea, true));
-}
-
-fn fileHints(v: *const View, room: usize) Text {
-    if (v.selected == null) return best(room, &.{ "Ctrl+U clear filter   Esc quit", "Ctrl+U clear   Esc quit", "Ctrl+U clear  Esc", "Ctrl+U Esc", "Ctrl+U", "Esc" });
-    if (v.picker.rejected) return best(room, &.{ "Edit filter   Ctrl+U clear", "Ctrl+U clear", "Ctrl+U" });
-    // Esc still clears a search when the file pane hides the results.
-    if (v.query.len > 0) return best(room, &.{ "Type to filter   Tab results   Enter print   Esc clear search", "Tab results  Esc clear search", "Tab  Esc clear", "Esc clear", "Esc" });
-    if (v.pending) return best(room, &.{ "Type to filter   Tab lines   Esc quit", "Tab lines   Esc quit", "Tab lines  Esc", "Tab Esc", "Esc" });
-    if (v.document == null) return best(room, &.{ "Tab lines  Enter print  Esc quit", "Enter print  Esc quit", "Esc quit", "Esc" });
-    return best(room, &.{
-        "Type to filter  Tab lines  Ctrl+F find  Enter print  Esc quit",
-        "Tab lines   Ctrl+F find   Enter print   Esc quit",
-        "Tab lines  Enter print  Esc quit",
-        "Tab lines  Ctrl+F find  Esc",
-        "Tab  Enter print  Esc",
-        "Tab lines Enter Esc",
-        "Tab Enter Esc",
-        "Tab Esc",
-        "Esc",
-    });
+    const start: usize = @intFromBool(c.w > 10);
+    const room = c.w -| 5;
+    var x = start;
+    if (c.w >= 48 and room >= start + ui.width(status) + 5) x += c.text(x, 0, "Find ", style(dim, rail, false));
+    if (room >= x + ui.width(status)) x += c.text(x, 0, status, info);
+    // At 36 cells the status and query leave just enough space for
+    // "n Next Tab Files Esc Clear" and a one-cell margin on each side.
+    const gap: usize = if (c.w >= 48) 2 else 1;
+    const budget: usize = if (c.w >= 56) 36 else if (c.w >= 36) 28 else if (c.w >= 26) 18 else 10;
+    const query_w = @min(ui.width(v.query.value()), c.w -| (x + budget + gap));
+    if (query_w > 0 and x > start) {
+        x += gap;
+        ui.widgets.label(c.view(.{ .x = x, .w = query_w, .h = 1 }), v.query.value(), .left, style(white, rail, true));
+        x += query_w;
+    }
+    const origin = if (x > start) x + gap - 1 else 0;
+    const space = c.w -| origin;
+    var bar = Bar{};
+    if (can_jump) {
+        bar.add(.next, "n", "Next", 8);
+        if (space >= 35) bar.add(.previous, "N", "Prev", 7);
+    }
+    if (c.w >= 60 or !can_jump) bar.add(.edit, "/", "Edit", 4);
+    if (space >= 28) bar.add(.tab, "Tab", "Files", 6);
+    if (v.has_divider and space >= 60) bar.add(.resize, "F4", "Resize", 2);
+    bar.right = bar.n;
+    if (c.w >= 72) bar.add(.help, "F1", "Help", 3);
+    bar.add(.escape, "Esc", "Clear", 10);
+    bar.draw(v, columns(c, origin));
 }
 
 fn footer(v: *View, c: Canvas) void {
-    c.clear(style(dim, sea, false));
-    const room = c.w -| 2;
+    c.clear(theme.normal());
+    var bar = Bar{};
     if (v.split.dragging()) {
-        const full = if (v.focus == .divider) "Drag to resize   Enter reset   Esc cancel" else "Drag to resize   Esc cancel";
-        const tip = best(room, &.{ full, "Drag   Esc cancel", "Esc cancel", "Esc" });
-        _ = c.text(1, 0, tip, style(white, sea, false));
-        return;
+        if (v.focus == .divider) bar.add(.enter, "Enter", "Reset", 7) else bar.add(null, "Drag", "to resize", 4);
+        bar.right = bar.n;
+        bar.add(.escape, "Esc", "Cancel", 10);
+        return bar.draw(v, c);
     }
     if (v.finding) return findBar(v, c);
     if (v.query.len > 0 and v.focus == .lines) return results(v, c);
-    // Keep F1 discoverable even when the longer hotkey descriptions fit exactly.
-    const available = if (room >= 13) room - 4 else room;
-    const resize = if (v.split.options.axis == .vertical) "↑↓ resize Esc" else "←→ resize Esc";
-    const tips = if (v.focus == .divider)
-        best(room, &.{ "Arrows resize   Shift fast   Enter reset   Esc done", "Arrows resize   Esc done", resize, "Esc done", "Esc" })
-    else if (v.focus == .files or v.selected == null)
-        fileHints(v, available)
-    else if (v.document == null)
-        best(available, &.{ "Tab files   Esc quit", "Tab files Esc", "Tab Esc", "Esc" })
+    if (v.focus == .divider) {
+        bar.add(null, if (v.split.options.axis == .vertical) "↑↓" else "←→", "Resize", 9);
+        if (c.w >= 48) bar.add(null, "Shift", "Fast", 1);
+        bar.add(.enter, "Enter", "Reset", 6);
+        bar.right = bar.n;
+        bar.add(.escape, "Esc", "Done", 10);
+        return bar.draw(v, c);
+    }
+    const files_active = v.focus == .files;
+    if (v.selected == null or v.picker.rejected) {
+        bar.add(.clear_filter, "Ctrl+U", "Clear", 9);
+    } else {
+        if (!files_active and v.document != null and c.w >= 30) bar.add(.edit, "/", "Find", 7);
+        bar.add(.tab, "Tab", if (!files_active) "Files" else if (v.query.len > 0) "Results" else "Lines", 9);
+        if (files_active and v.picker.editor.text().len != 0) {
+            if (c.w >= 44) bar.named(.clear_filter, "Ctrl+U", "Clear filter", 8) else bar.add(.clear_filter, "Ctrl+U", "Clear", 8);
+        }
+        if (files_active and (v.document != null or v.pending) and c.w >= 30 and (v.query.len == 0 or c.w >= 60)) bar.add(.find, "Ctrl+F", "Find", 7);
+        if (!files_active and v.document != null and c.w >= 45) {
+            bar.add(null, "[ ]", "Jump", 3);
+            bar.add(null, "e/w", "Level", 1);
+        }
+        if (!v.pending and v.picker.confirmable() != null and c.w >= 44) bar.named(.enter, "Enter", "Print", 6);
+        if (v.has_divider and c.w >= 48) bar.add(.resize, "F4", "Resize", 3);
+        if (c.w >= 65) bar.add(.reload, "F5", "Reload", 2);
+    }
+    bar.right = bar.n;
+    bar.add(.help, "F1", if (c.w < 44) "" else "Help", 8);
+    if (v.query.len > 0 and c.w >= 24)
+        bar.named(.escape, "Esc", "Clear search", 10)
     else
-        best(available, &.{ "↑↓ line   / find   [ ] jump   e/w level   Tab files   Esc quit", "/ find   [ ] jump   Tab files   Esc quit", "/ find  [ ] jump  Tab  Esc", "/ find  Tab  Esc", "/ Tab Esc", "Tab Esc", "Esc" });
-    _ = c.text(1, 0, tips, style(white, sea, false));
-    const space = room -| ui.width(tips) -| 2;
-    const suffix = if (v.focus == .divider) @as(Text, "") else if (v.selected == null)
-        best(space, &.{ "F1 help", "F1" })
-    else if (v.has_divider)
-        best(space, &.{ "F4 resize   F5 reload   F1 help", "F5 reload   F1 help", "F1 help", "F1" })
-    else
-        best(space, &.{ "F5 reload   F1 help", "F1 help", "F1" });
-    if (suffix.len != 0) _ = c.text(c.w - 1 - suffix.len, 0, suffix, style(teal, sea, true));
+        bar.add(.escape, "Esc", if (v.query.len > 0) "Clear" else "Quit", 10);
+    bar.draw(v, c);
 }
 
 const keys = [_][2]Text{
@@ -366,16 +419,26 @@ fn shortcuts(v: *View, c: Canvas) void {
     c.clearTextCursor();
     body.clear(theme.normal());
     const h = body.h - @as(usize, @intFromBool(body.h > 1));
-    v.help_top = @min(v.help_top, keys.len -| h);
-    for (keys[v.help_top..][0..@min(h, keys.len)], 0..) |item, y| {
+    var available: [keys.len][2]Text = undefined;
+    var n: usize = 0;
+    for (keys) |item| {
+        if (!v.has_divider and std.mem.eql(u8, item[0], "F4")) continue;
+        available[n] = item;
+        n += 1;
+    }
+    v.help_top = @min(v.help_top, n -| h);
+    for (available[v.help_top..][0..@min(h, n)], 0..) |item, y| {
         const x = if (body.w < 36) @as(usize, 7) else 10;
         _ = body.text(0, y, item[0], style(teal, rail, true));
         ui.widgets.label(columns(row(body, y), x), item[1], .left, theme.normal());
     }
     if (body.h > 1) {
-        const tip = if (h < keys.len) best(body.w, &.{ "↑↓ more   Esc close", "↑↓  Esc close", "↑↓ Esc", "Esc" }) else "Esc close";
-        _ = body.text(0, body.h - 1, tip, style(gold, rail, true));
-    }
+        var bar = Bar{};
+        if (h < n) bar.add(null, "↑↓", "More", 4);
+        bar.right = bar.n;
+        bar.add(.escape, "Esc", "Close", 10);
+        bar.draw(v, row(body, body.h - 1));
+    } else v.footer.invalidate();
 }
 
 pub fn screen(v: *View, c: Canvas) void {
@@ -383,18 +446,42 @@ pub fn screen(v: *View, c: Canvas) void {
     const head: usize = @intFromBool(c.h >= 3);
     const tail: usize = @intFromBool(c.h >= 4 or v.finding or (v.query.len > 0 and c.h >= 2 and v.focus == .lines));
     const body = c.view(.{ .y = head, .w = c.w, .h = c.h -| head -| tail });
-    const horizontal = c.w >= 62;
+    // Reserve 54 text cells plus a two-digit line number, marker,
+    // gaps and scrollbar by default. An explicit resize can go
+    // narrower. Enter restores this width-aware default.
+    const file_cols = 18;
+    const detail_cols = 60;
+    const span = c.w -| 1;
+    const horizontal = span >= file_cols + detail_cols;
+    const initial: u8 = if (horizontal) @intCast(@min(28, ((span - detail_cols) * 100 + span / 2) / span)) else 30;
+    if ((v.split.options.axis == .horizontal) != horizontal) {
+        v.split.cancel();
+        std.mem.swap(u16, &v.split.position, &v.other_position);
+    }
     const first = v.focus == .files or (v.focus == .divider and v.before_divider == .files);
+    const file_rows = 5;
+    const detail_rows = 9;
+    const can_stack = body.h >= file_rows + detail_rows + 2;
     const pair = v.split.views(body, .{
         .axis = if (horizontal) .horizontal else .vertical,
-        .initial_percent = if (horizontal) 28 else 30,
-        .min_first = if (horizontal) 18 else 4,
-        .min_second = if (horizontal) 36 else 6,
+        .initial_percent = initial,
+        // Leave the filter and three rows above, counts and eight lines
+        // below, plus one cell of divider travel. A fixed divider would
+        // misleadingly offer F4 when neither arrow can move it.
+        .min_first = if (horizontal) file_cols else file_rows,
+        .min_second = if (horizontal) 36 else if (can_stack) detail_rows else ui.Grid.max_axis,
         .narrow = if (first) .first else .second,
     });
     v.has_divider = pair.divider.w > 0 and pair.divider.h > 0;
     if (!v.has_divider and v.focus == .divider) v.focus = v.before_divider;
     files(v, pair.first);
+    if (pair.first.h == 0 or pair.first.w == 0) {
+        // The selected filename in the header is also the Enter target.
+        // Register it without moving the list's scroll origin on Tab.
+        const first_row = v.picker.selection.first;
+        v.picker.beginRowsWithQuery(.{ .x = c.ox, .y = c.oy, .w = c.w, .h = head }, c.view(.{}), false);
+        v.picker.selection.first = first_row;
+    }
     detail(v, pair.second);
     // Search can adjust the horizontal offset when laying out the lines.
     if (head != 0) header(v, row(c, 0));
@@ -404,6 +491,5 @@ pub fn screen(v: *View, c: Canvas) void {
         divider.fill(divider.bounds(), if (horizontal) '│' else '─', style(if (active) teal else theme.edge, ink, active));
         if (horizontal) divider.put(0, divider.h / 2, '╫', style(teal, ink, active)) else divider.put(divider.w / 2, 0, '╪', style(teal, ink, active));
     }
-    if (tail != 0) footer(v, row(c, c.h - 1));
-    if (v.help) shortcuts(v, c);
+    if (v.help) shortcuts(v, c) else if (tail != 0) footer(v, row(c, c.h - 1)) else v.footer.invalidate();
 }

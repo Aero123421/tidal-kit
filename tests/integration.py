@@ -305,7 +305,7 @@ class ReleaseTests(TerminalTest):
         self.finish(b"\x11")
 
     def test_logs(self):
-        self.start("logs", "LOGS", "LOGS")
+        self.start("logs", "All files", "L20/43")
         self.command(paste("テスト"), "テスト.log")
         self.expect("期待した値")
         self.finish(b"\r")

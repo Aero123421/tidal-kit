@@ -2,14 +2,18 @@
 
 [日本語](LOGS.ja.md) · [Run the example](../examples/logs.zig) · [Stream live output](STREAMING.md)
 
-A timetable checker reports a missing stop. Which trips still use it? Run `zig build logs`, press **Ctrl+F**, type **S19** and press **Enter**. The current error is the second of six matching lines. **N** takes you to the original row in the input. **n** walks through every affected trip.
+A timetable checker reports a missing stop. Which input row should you check? Run `zig build logs`, press **Ctrl+F**, type **S19** and press **Enter**. Line 20 reports the missing stop. Line 21 points to `stop_times.txt:1282`. Press **N** to see row 1282 on line 19, where Ferry Road still uses S19. Press **n** to follow the matching lines forward.
+
+**This guide covers the current checkout.** The v2.0.0 release also includes Logs. Build from source with Zig 0.14.1 for the updated layout, clickable shortcuts and search during loading.
 
 <picture>
   <source media="(max-width: 700px)" srcset="logs-narrow.png">
-  <img src="logs.png" alt="Logs with Ferry Road stop S19 highlighted on line 20. The histogram shows four errors above the axis and six warnings below.">
+  <img src="logs.png" alt="Line 20 reports missing stop S19. The next line identifies row 1282 in stop_times.txt.">
 </picture>
 
-Both captures show the same search running in kitty at [96 × 24](logs.png) and [57 × 16](logs-narrow.png). The file list moves above the document, then gives way to the focused pane when space gets tight. Press **Tab** to switch panes even if only one is visible.
+Compare the [wide view](logs.png) and the [narrow view](logs-narrow.png). **Find 2/6** means the second of six matching lines. **Error 1 of 4** means the first error in this file. **All files** includes every input, even when you filter the list. On the chart, errors rise above the axis and warnings fall below it.
+
+At 79 columns or more, the panes sit side by side. The default split leaves at least 60 columns for the document. Narrower screens stack the panes at 18 rows or more. On shorter screens, **Tab** switches views. At 56 × 16 you can read lines 14–26 together. At 36 × 8 press **→** three times to see the end of line 20, then **0** to return to the timestamp.
 
 ## Use your own files
 
@@ -20,7 +24,7 @@ zig-out/bin/logs --once build.log test.log
 zig-out/bin/logs --tty build.log test.log > selected.txt
 ```
 
-With either standard stream redirected, the default is one summary per file in argument order. `--tty` opens the controlling terminal so a pipe receives only the chosen summary. Files are numbered from 1. Paths and contents stay out of that stream. Esc or Ctrl+C cancels without a result. In a search or another temporary view, Esc backs out first.
+With stdin or stdout redirected, the default is one summary per file in argument order. `--tty` opens the controlling terminal so a pipe receives only the chosen summary. Files are numbered from 1. Paths and contents stay out of that stream. Esc or Ctrl+C cancels without a result. In a search or another temporary view, Esc backs out first.
 
 ```text
 file=1 lines=43 error_lines=4 warn_lines=6 first_error=20
@@ -29,12 +33,25 @@ file=2 failure=FileNotFound
 
 Read each record for per-file failures. The process can exit successfully even when a file could not be read. A usage or application error exits with 2. `first_error=0` means no match. Counts use case-insensitive substrings of visible text. A line with both words counts in both columns and `0 errors` is a hit. Use the build tool's exit status to decide whether a build passed.
 
-- Read up to 64 local regular files, 4 MiB each. Use `--` before filenames that begin with a dash. **F5** reloads the selected file. Returning to a file reads it again and restores the line number when possible.
-- **Enter** prints the selected file summary after restoring the terminal. **F1** shows keys. Use arrows to scroll short help panels.
-- Type in the file pane to filter names. Drag across the filter to select text for replacement. **Ctrl+U** clears the filter.
-- **Ctrl+F** searches the selected document from either pane. In the document, **/** edits the search. The first match on each matching line is highlighted. Search wraps. After you return to the file pane with **Tab**, **Esc** still clears the search. Press it again to quit.
-- **F2** switches errors and warnings. **F3** and **Shift+F3** visit them. Click a histogram column to go to the corresponding group of lines. In the document use **e** or **w** to choose a level, **[** and **]** to jump, **←** and **→** to pan and **0** to return to column one.
-- Drag the divider or press **F4** and use the arrows. Hold **Shift** for larger steps. Enter resets the split while the divider has focus.
+Logs reads up to 64 local regular files, 4 MiB each. Put `--` before names starting with a dash.
+
+| Where | Keys | Result |
+| --- | --- | --- |
+| Files | Type, ↑ ↓, Ctrl+U | Filter names, move through results or clear the name filter. The open file stays selected while it matches. Typing q or ? adds it to the filter |
+| Either pane | Ctrl+F, then Enter | Find text in the selected file. You can submit while it loads |
+| Lines | /, n, N | Edit the search, jump to the next match or go back. Matches wrap |
+| Either pane | Tab, Esc | Tab keeps the search. Esc clears it even from Files. Press Esc again to quit |
+| Either pane | F2, F3, Shift+F3 | F2 switches between errors and warnings. F3 goes forward and Shift+F3 goes back |
+| Lines | e, w, [, ] | Select errors or warnings. Use [ for the previous issue and ] for the next |
+| Lines | ↑ ↓, Page Up, Page Down, ← →, 0 | Move by line or page, pan eight cells or return to column one |
+| Divider | F4, arrows, Shift, Enter, Esc | F4 focuses a visible divider. Move with arrows, hold Shift for larger steps, press Enter to reset or Esc to finish |
+| Either pane | F5 | Reload the selected file |
+| Either pane | Enter | Restore the terminal and print the selected summary |
+| Either pane | F1 | Open help. Scroll with ↑ ↓ and close with Esc |
+
+The file filter accepts 256 UTF-8 bytes and the search accepts 512, each on one line. The first hit on each matching line is underlined, with the current hit in reverse video. Changing files or reloading clears the search. Returning to a file rereads it and restores the line number when possible.
+
+Click a file or line to select it, or a chart column to jump to its group of lines. The wheel moves the selection under the pointer without changing keyboard focus. Drag across the filter to select text for replacement. Drag the divider to resize, or press Esc during the drag to cancel. Logs remembers separate proportions for each orientation. Press and release on the same single-action footer hint to run it.
 
 ## Export intentionally
 
@@ -43,7 +60,7 @@ zig-out/bin/logs --snapshot --width 57 --height 16
 zig-out/bin/logs --svg --width 96 --height 24 > logs.svg
 ```
 
-Exports include **filenames and visible contents** from the first view. Review them before sharing. The example ignores input styles by default. For logs from a source you trust, `--ansi` enables SGR foreground colors and emphasis on ordinary rows. Styled text can disguise content. `--mono` keeps non-color cues.
+Exports start with focus on Files. The 57 × 16 example shows the list. The 96 × 24 example also shows the document. Check for **filenames and visible contents** before sharing. The example ignores input styles by default. For logs from a source you trust, `--ansi` enables SGR foreground colors and emphasis on ordinary rows. Styled text can disguise content. `--mono` keeps non-color cues.
 
 ## Build a search preview
 

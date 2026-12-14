@@ -10,6 +10,38 @@ const Event = ui.input.Event;
 const Action = ui.app.Action;
 
 pub const Focus = enum { files, lines, divider };
+pub const Command = enum {
+    tab,
+    find,
+    clear_filter,
+    next,
+    previous,
+    edit,
+    help,
+    resize,
+    reload,
+    enter,
+    escape,
+
+    // Share the actual input handlers, including modal Enter and Esc semantics.
+    fn key(cmd: Command) ui.input.Key {
+        return switch (cmd) {
+            .tab => .{ .code = .tab },
+            .find, .clear_filter => .{ .code = .char, .cp = if (cmd == .find) 'f' else 'u', .mods = .{ .ctrl = true } },
+            .next, .previous, .edit => .{ .code = .char, .cp = switch (cmd) {
+                .next => 'n',
+                .previous => 'N',
+                else => '/',
+            } },
+            .help => .{ .code = .f1 },
+            .resize => .{ .code = .f4 },
+            .reload => .{ .code = .f5 },
+            .enter => .{ .code = .enter },
+            .escape => .{ .code = .escape },
+        };
+    }
+};
+pub const Footer = ui.hints.Controller(Command);
 pub const Level = enum { errors, warnings };
 pub const Storage = struct {
     files: ui.Picker.Storage(data.limit, 256) = .{},
@@ -44,6 +76,9 @@ help: bool = false,
 help_top: usize = 0,
 before_divider: Focus = .files,
 split: ui.Split = .{},
+other_position: u16 = 0,
+footer: Footer = .{},
+active: bool = true,
 plot: ui.charts.Plot = .{},
 files_area: ui.Rect = .{},
 detail_area: ui.Rect = .{},
@@ -65,6 +100,7 @@ pub fn deinit(self: *View) void {
 }
 
 fn request(self: *View) void {
+    self.footer.invalidate();
     if (self.selected) |old| {
         if (self.list.selected()) |i| self.bookmarks[old] = i;
     }
@@ -103,10 +139,12 @@ pub fn receive(self: *View, msg: data.Message) void {
     }
     self.pending = false;
     self.document = msg.document;
-    const doc = self.document orelse return;
-    self.level = if (doc.errors.count() == 0 and doc.warnings.count() != 0) .warnings else .errors;
-    self.list = ui.VirtualList.init(doc.lines.len);
-    self.goto(self.bookmarks[msg.index] orelse self.marks().select(0) orelse 0);
+    if (self.document) |doc| {
+        self.level = if (doc.errors.count() == 0 and doc.warnings.count() != 0) .warnings else .errors;
+        self.list = ui.VirtualList.init(doc.lines.len);
+        self.goto(self.bookmarks[msg.index] orelse self.marks().select(0) orelse 0);
+    }
+    if (self.searching) self.startSearch();
 }
 
 pub fn onWake(self: *View) Action {
@@ -158,7 +196,7 @@ fn clearSearch(self: *View) void {
 }
 
 fn openFind(self: *View) void {
-    if (self.document == null) return;
+    if (!self.pending and self.document == null) return;
     self.focus = .lines;
     self.finding = true;
     if (!self.field.set(self.query.value())) unreachable;
@@ -175,28 +213,40 @@ fn searchEvent(self: *View, ev: Event) Action {
             if (term.len == 0) return .redraw;
             self.searching = true;
             self.query = Hits.Term.init(term);
-            const req = data.Request{
-                .index = self.selected.?,
-                .generation = self.generation,
-                .search = .{ .doc = self.document.?, .term = self.query, .id = self.search_id },
-            };
-            if (self.reader) |reader| {
-                reader.request(req);
-            } else {
-                // In a headless test the host supplies documents directly.
-                const lines = &self.document.?.lines;
-                var queue = ui.stream.Latest(u8){};
-                var result = data.Result{ .id = self.search_id };
-                result.hits = Hits.scan(lines.allocator, lines, term, &queue) catch |err| blk: {
-                    result.failure = err;
-                    break :blk null;
-                };
-                self.receive(.{ .index = req.index, .generation = req.generation, .result = result });
-            }
+            if (!self.pending) self.startSearch();
         },
         else => {},
     }
     return .redraw;
+}
+
+/// A user can submit Find before the first read finishes. Only queue a
+/// search once that generation's document has been received. Switching
+/// files or clearing the query cancels the waiting submission.
+fn startSearch(self: *View) void {
+    const doc = self.document orelse {
+        self.searching = false;
+        self.search_error = self.reports[self.selected.?].?.failure orelse error.Unreadable;
+        return;
+    };
+    const req = data.Request{
+        .index = self.selected.?,
+        .generation = self.generation,
+        .search = .{ .doc = doc, .term = self.query, .id = self.search_id },
+    };
+    if (self.reader) |reader| {
+        reader.request(req);
+    } else {
+        // In a headless test the host supplies documents directly.
+        const lines = &doc.lines;
+        var queue = ui.stream.Latest(u8){};
+        var result = data.Result{ .id = self.search_id };
+        result.hits = Hits.scan(lines.allocator, lines, self.query.value(), &queue) catch |err| blk: {
+            result.failure = err;
+            break :blk null;
+        };
+        self.receive(.{ .index = req.index, .generation = req.generation, .result = result });
+    }
 }
 
 fn gotoMatch(self: *View, row: usize) void {
@@ -209,10 +259,14 @@ pub fn fitSearch(self: *View, width: usize) void {
     if (width == 0) return;
     defer self.text_width = width;
     if (!self.reveal_match and self.text_width == width) return;
-    const hits = if (self.hits) |*hits| hits else return;
+    if (self.hits == null and self.scroll == 0) return;
     const i = self.list.selected() orelse return;
     const line = self.document.?.lines.line(i).?;
-    const hit = hits.range(i, line) orelse return;
+    const match = if (self.hits) |*hits| hits.range(i, line) else null;
+    const hit = match orelse {
+        if (self.scroll != 0) self.scroll = ui.ansi.widthAtMost(line, 4, self.scroll + width) -| width;
+        return;
+    };
     self.reveal_match = false;
     // A resize must give the same context as finding this row at the
     // new width. Leave the start visible whenever the match fits there.
@@ -258,6 +312,7 @@ fn in(r: ui.Rect, m: ui.input.Mouse) bool {
 }
 
 fn fileEvent(self: *View, ev: Event) Action {
+    const revision = self.picker.editor.revision;
     switch (self.picker.handle(ev)) {
         .cancelled => return .quit,
         .chosen => |i| {
@@ -265,8 +320,17 @@ fn fileEvent(self: *View, ev: Event) Action {
             self.choice = i;
             return .quit;
         },
-        .changed => if (self.picker.selected() != self.selected) {
-            self.request();
+        .changed => {
+            // Picker resets to the first match on edits. Keep the open
+            // document and its search if the file is still in the list.
+            const filtered = revision != self.picker.editor.revision or (ev == .key and ev.key.isCtrl('u'));
+            if (filtered) {
+                if (self.selected) |i| {
+                    const matches = self.picker.matches[0..self.picker.count];
+                    if (std.mem.indexOfScalar(usize, matches, i)) |row| self.picker.selection.index = row;
+                }
+            }
+            if (self.picker.selected() != self.selected) self.request();
         },
         .rejected => {},
         .ignored => return .ignore,
@@ -274,7 +338,26 @@ fn fileEvent(self: *View, ev: Event) Action {
     return .redraw;
 }
 
-pub fn event(self: *View, ev: Event) Action {
+pub fn event(self: *View, raw: Event) Action {
+    const hint = self.footer.handle(raw);
+    if (raw == .focus) {
+        self.active = raw.focus;
+        if (!self.active) {
+            self.footer.invalidate();
+            self.split.cancel();
+            _ = self.picker.handle(raw);
+            _ = self.field.handle(raw);
+        }
+        return .redraw;
+    }
+    if (!self.active) return .ignore;
+    const ev: Event = if (hint.activated) |cmd|
+        .{ .key = cmd.key() }
+    else if (hint.consumed)
+        return .redraw
+    else
+        raw;
+
     // A key can open help or Find before the pointer is released. Roll
     // back the preview now so a release under an overlay cannot strand it.
     const dragging = self.split.dragging();
@@ -284,7 +367,12 @@ pub fn event(self: *View, ev: Event) Action {
         if (ev.key.code == .enter and self.focus != .divider) return .redraw;
     }
     const action = self.route(ev);
-    return if (dragging and !self.split.dragging() and action == .ignore) .redraw else action;
+    // Discard old click targets immediately on a change of mode, even if
+    // several input events arrive between paints.
+    if (action == .redraw and (ev == .key or ev == .paste_end or (ev == .mouse and ev.mouse.kind == .press)))
+        self.footer.invalidate();
+    if (action == .ignore and (hint.redraw or (dragging and !self.split.dragging()))) return .redraw;
+    return action;
 }
 
 fn route(self: *View, ev: Event) Action {
@@ -295,7 +383,7 @@ fn route(self: *View, ev: Event) Action {
                 self.help_top +|= 1;
             } else if (ev == .key and ev.key.code == .up or ev == .mouse and ev.mouse.button == .wheel_up) {
                 self.help_top -|= 1;
-            } else {
+            } else if (ev == .key) {
                 self.help = false;
                 self.help_top = 0;
             }
@@ -303,8 +391,8 @@ fn route(self: *View, ev: Event) Action {
         }
         return .ignore;
     }
-    if (self.split.handle(ev, self.focus == .divider)) return .redraw;
-    if (ev == .key and ev.key.isCtrl('u') and self.selected == null) {
+    if (self.has_divider and self.split.handle(ev, self.focus == .divider)) return .redraw;
+    if (ev == .key and ev.key.isCtrl('u') and (self.selected == null or self.picker.rejected)) {
         self.focus = .files;
         return self.fileEvent(ev);
     }
@@ -316,18 +404,25 @@ fn route(self: *View, ev: Event) Action {
         const m = ev.mouse;
         // Finish a drag in the file filter even outside the file pane.
         if (m.kind != .press) return if (self.focus == .files) self.fileEvent(ev) else .ignore;
+        if (m.button != .left and m.button != .wheel_down and m.button != .wheel_up) return .ignore;
         if (in(self.files_area, m)) {
-            self.focus = .files;
+            if (m.button == .left) self.focus = .files;
             _ = self.fileEvent(ev);
             return .redraw;
         }
         if (!in(self.detail_area, m)) return .ignore;
-        self.focus = .lines;
+        if (m.button == .left) self.focus = .lines;
         if (self.file_version == self.generation and self.document != null) {
             if (m.button == .left) {
                 if (self.plot.at(m.x, m.y)) |r| self.visitColumn(r, m.y);
             }
-            if (self.list.handle(ev)) self.navigated();
+            // The chart and scrollbar belong to the same document.
+            var pointer = m;
+            if (m.button != .left) {
+                pointer.x = self.list.area.x;
+                pointer.y = self.list.area.y;
+            }
+            if (self.list.handle(.{ .mouse = pointer })) self.navigated();
         }
         return .redraw;
     }
@@ -363,6 +458,10 @@ fn route(self: *View, ev: Event) Action {
                     self.navigated();
                     return .redraw;
                 }
+                if (k.cp == '/') {
+                    self.openFind();
+                    return .redraw;
+                }
                 const doc = self.document orelse return .ignore;
                 switch (k.code) {
                     .left => self.scroll -|= 8,
@@ -373,7 +472,6 @@ fn route(self: *View, ev: Event) Action {
                     },
                     .char => switch (k.cp) {
                         '0' => self.scroll = 0,
-                        '/' => self.openFind(),
                         'n', 'N' => if (self.hits) |*hits| self.jumpIn(&hits.marks, k.cp == 'N' or k.mods.shift, true),
                         ']' => self.jump(false),
                         '[' => self.jump(true),
@@ -394,6 +492,7 @@ fn route(self: *View, ev: Event) Action {
 }
 
 pub fn draw(self: *View, c: ui.Canvas, frame: ui.app.Frame) void {
+    self.active = frame.focused;
     self.mono = frame.mode == .mono;
     paint.screen(self, c);
 }

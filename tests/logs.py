@@ -95,7 +95,8 @@ class Files(unittest.TestCase):
             content = self.cli("--snapshot", *args)
             self.assertEqual(len(content.split(b"\n")), h)
             if (w, h) == (25, 13):
-                self.assertIn("…".encode(), content)
+                self.assertIn(b"build.log", content)
+                self.assertIn(b"Tab", content)
             svg = ET.fromstring(self.cli("--svg", *args))
             self.assertEqual(svg.get("viewBox"), f"0 0 {w * 10} {h * 20}")
 
@@ -109,7 +110,7 @@ class Browse(TerminalTest):
             env=dict(os.environ, TERM="xterm-256color", COLORTERM="truecolor",
                      NO_COLOR="" if color else "1"))
         self.addCleanup(self.reap)
-        self.expect("LOGS")
+        self.expect("\033[?1002h")
 
     def test_search_and_reflow(self):
         self.launch(color=True)
@@ -122,10 +123,30 @@ class Browse(TerminalTest):
         self.resize(26, 6)
         self.expect("3/6")
         self.resize(96, 24)
-        self.expect("n next")
+        self.expect("Next")
         self.command(b"N", "2/6")
         self.command(b"/" + paste("wrong\nrow") + b"\r", "Single line")
         self.command(b"\x1b", "2/6")
+        self.finish(b"\r")
+        self.expect("file=1 lines=43 error_lines=4 warn_lines=6 first_error=20")
+
+    def test_narrow_search_can_switch_panes_and_print_from_lines(self):
+        self.resize(56, 16)
+        self.launch()
+        self.command(b"\x06S19\r", "2/6")
+        self.command(b"", "stop_times.txt:1282")
+        for width in (62, 79, 78):
+            self.resize(width, 16)
+            self.expect("stop_times.txt:1282")
+            self.expect("2/6")
+        self.resize(36, 8)
+        self.expect("2/6")
+        self.expect("Next")
+        self.command(b"\t", "review.log")
+        self.expect("Clear search")
+        self.resize(56, 16)
+        self.expect("review.log")
+        self.command(b"\t", "stop_times.txt:1282")
         self.finish(b"\r")
         self.expect("file=1 lines=43 error_lines=4 warn_lines=6 first_error=20")
 

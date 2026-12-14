@@ -24,7 +24,7 @@ test "compact file hints follow search, filter and pointer selection" {
     defer screen.deinit();
     _ = screen.step(0);
     try screen.expectContains("F1");
-    try screen.expectContains("Ctrl+F find");
+    try screen.expectContains("Ctrl+F Find");
     for ([_][2]usize{ .{ 26, 6 }, .{ 16, 4 } }) |dims| {
         try screen.resize(dims[0], dims[1]);
         for (0..2) |_| {
@@ -39,12 +39,12 @@ test "compact file hints follow search, filter and pointer selection" {
     _ = screen.step(0);
     screen.feed("\x06S19\r\t");
     _ = screen.step(0);
-    try screen.expectContains("Esc clear search");
+    try screen.expectContains("Esc Clear");
     _ = screen.press(.escape);
     try t.expect(!screen.finished() and view.hits == null);
     screen.feed("zzzz");
     _ = screen.step(0);
-    try screen.expectContains("Ctrl+U clear");
+    try screen.expectContains("Ctrl+U Clear");
     _ = screen.press(.enter);
     try t.expect(!screen.finished());
     _ = screen.dispatch(.{ .mouse = .{ .button = .left, .kind = .press, .x = 0, .y = 2 } });
@@ -175,13 +175,13 @@ test "divider drag cannot print a file or survive a modal" {
     _ = screen.step(0);
     _ = screen.press(.f4);
     _ = screen.step(0);
-    try screen.expectContains("↑↓ resize");
+    try screen.expectContains("↑↓ Resize");
     _ = screen.press(.down);
     try t.expect(view.split.position != 0);
 
-    try screen.resize(57, 16);
+    try screen.resize(57, 19);
     _ = screen.step(0);
-    try screen.expectContains("Enter reset");
+    try screen.expectContains("Enter Reset");
     const Case = enum { reset, enter, help, find };
     for ([_]Case{ .reset, .enter, .help, .find }) |case| {
         const y = view.files_area.y + view.files_area.h;
@@ -189,7 +189,8 @@ test "divider drag cannot print a file or survive a modal" {
         _ = screen.dispatch(.{ .mouse = .{ .kind = .move, .button = .left, .x = 30, .y = y + 1 } });
         _ = screen.step(0);
         try t.expect(view.split.dragging() and view.split.position != 0);
-        try screen.expectContains(if (case == .reset) "Enter reset   Esc cancel" else "Drag to resize   Esc cancel");
+        try screen.expectContains(if (case == .reset) "Enter Reset" else "Drag to resize");
+        try screen.expectContains("Esc Cancel");
         switch (case) {
             .reset, .enter => _ = screen.press(.enter),
             .help => _ = screen.press(.f1),
@@ -286,4 +287,303 @@ test "queued searches own their input while the UI changes files or exits" {
             try t.expectEqual(1, view.hits.?.marks.count());
         }
     }
+}
+
+test "narrow search preserves thirteen lines, hit styles, focus and confirmation" {
+    var storage = Model.Storage{};
+    var view = try sample(&storage);
+    defer view.deinit();
+    var screen = try ui.testing.init(t.allocator, &view, 56, 16, .{ .mode = .mono });
+    defer screen.deinit();
+    _ = screen.step(0);
+    screen.feed("\x06S19\r");
+    _ = screen.step(0);
+    try t.expect(!view.has_divider and view.files_area.h == 0);
+    try t.expectEqual(13, view.list.area.h);
+    try t.expectEqual(13, view.list.selection.first);
+    try screen.expectContains("stop_times.txt:1282");
+    try screen.expectContains("Error 1 of 4");
+    try screen.expectContains("Find 2/6");
+    const c = screen.renderer.canvas();
+    const y = view.list.area.y + 6;
+    const x = view.list.area.w - 1 - view.text_width;
+    const hit = x + "08:47:01  ERROR  Stop ".len;
+    try t.expectEqual('S', c.get(hit, y).cp);
+    try t.expect(c.get(hit, y).style.attrs.reverse);
+    try t.expect(!c.get(hit - 1, y).style.attrs.reverse);
+    try t.expect(c.get(x + "08:47:01  Row 1282   06:21   Ferry Road    ".len, y - 1).style.attrs.underline);
+    try t.expectEqual(' ', c.get(view.list.area.w - 1, y).cp);
+    _ = screen.press(.f4);
+    try t.expectEqual(Model.Focus.lines, view.focus);
+    _ = screen.press(.tab);
+    _ = screen.step(0);
+    try t.expect(screen.textCursor() != null and view.detail_area.h == 0);
+    try screen.expectContains("Esc Clear");
+    _ = screen.press(.tab);
+    _ = screen.step(0);
+    try t.expect(screen.textCursor() == null);
+    try screen.expectContains("Find 2/6");
+    try t.expectEqual(19, view.list.selected().?);
+    _ = screen.press(.enter);
+    try t.expect(screen.finished() and view.choice == 0);
+}
+
+test "divider ratios are per orientation and disappear without losing the search" {
+    var storage = Model.Storage{};
+    var view = try sample(&storage);
+    defer view.deinit();
+    var screen = try ui.testing.init(t.allocator, &view, 96, 24, .{});
+    defer screen.deinit();
+    _ = screen.step(0);
+    screen.feed("\x06S19\r");
+    _ = screen.press(.f4);
+    _ = screen.press(.right);
+    _ = screen.step(0);
+    const wide = view.files_area.w;
+    try screen.resize(61, 24);
+    _ = screen.step(0);
+    try t.expectEqual(0, view.split.position);
+    _ = screen.press(.down);
+    _ = screen.step(0);
+    const stacked = view.files_area.h;
+    for ([_]usize{ 18, 17, 16 }) |h| {
+        try screen.resize(61, h);
+        _ = screen.step(0);
+        try t.expectEqual(h >= 18, view.has_divider);
+        try t.expect(view.list.area.h >= 8);
+    }
+    try t.expectEqual(Model.Focus.lines, view.focus);
+    try screen.resize(62, 16);
+    _ = screen.step(0);
+    try t.expect(!view.has_divider);
+    try screen.expectContains("stop_times.txt:1282");
+    try screen.resize(96, 24);
+    _ = screen.step(0);
+    try t.expectEqual(wide, view.files_area.w);
+    try screen.resize(61, 24);
+    _ = screen.step(0);
+    try t.expectEqual(stacked, view.files_area.h);
+    try screen.expectContains("Find 2/6");
+}
+
+fn target(view: *const Model, id: Model.Command) !ui.Rect {
+    for (view.footer.regions[0..view.footer.len]) |region| {
+        if (view.footer.ids[@intCast(region.id)] == id) return region.bounds;
+    }
+    return error.MissingTarget;
+}
+
+test "footer clicks use current actions and require release on the same target" {
+    var storage = Model.Storage{};
+    var view = try sample(&storage);
+    defer view.deinit();
+    var screen = try ui.testing.init(t.allocator, &view, 96, 24, .{});
+    defer screen.deinit();
+    _ = screen.step(0);
+    const print = try target(&view, .enter);
+    const down = ui.input.Event{ .mouse = .{ .kind = .press, .button = .left, .x = print.x, .y = print.y } };
+    var release = down;
+    release.mouse.kind = .release;
+    _ = screen.dispatch(down);
+    _ = screen.step(0);
+    try t.expect(!screen.finished() and view.footer.pressed() == .enter);
+    _ = screen.dispatch(.{ .mouse = .{ .kind = .release, .button = .left, .x = 0, .y = 0 } });
+    try t.expect(!screen.finished() and view.focus == .files);
+    _ = screen.dispatch(down);
+    _ = screen.dispatch(.{ .focus = false });
+    _ = screen.dispatch(.{ .focus = true });
+    _ = screen.step(0);
+    _ = screen.dispatch(release);
+    try t.expect(!screen.finished());
+    _ = screen.dispatch(down);
+    _ = screen.press(.f1);
+    _ = screen.step(0);
+    _ = screen.dispatch(release);
+    try t.expect(view.help and !screen.finished());
+    const close = try target(&view, .escape);
+    screen.click(close.x, close.y);
+    _ = screen.step(0);
+    try t.expect(!view.help and view.focus == .files);
+    const find = try target(&view, .find);
+    screen.click(find.x + find.w - 1, find.y);
+    _ = screen.step(0);
+    try t.expect(view.finding);
+    screen.feed("S19");
+    _ = screen.step(0);
+    const submit = try target(&view, .enter);
+    screen.click(submit.x, submit.y);
+    _ = screen.step(0);
+    try screen.expectContains("Find 2/6");
+    const next = try target(&view, .next);
+    screen.click(next.x, next.y);
+    _ = screen.step(0);
+    try screen.expectContains("Find 3/6");
+    const clear = try target(&view, .escape);
+    screen.click(clear.x, clear.y);
+    _ = screen.step(0);
+    try t.expect(view.hits == null and view.focus == .lines);
+    const confirm = try target(&view, .enter);
+    screen.click(confirm.x, confirm.y);
+    try t.expect(screen.finished() and view.choice == 0);
+}
+
+test "wheel scrolls under the pointer without stealing the filter" {
+    var storage = Model.Storage{};
+    var view = try sample(&storage);
+    defer view.deinit();
+    var screen = try ui.testing.init(t.allocator, &view, 96, 24, .{});
+    defer screen.deinit();
+    _ = screen.step(0);
+    _ = screen.dispatch(.{ .mouse = .{ .kind = .press, .button = .wheel_down, .x = view.detail_area.x, .y = view.detail_area.y } });
+    _ = screen.step(0);
+    try t.expect(view.focus == .files and screen.textCursor() != null);
+    try t.expectEqual(22, view.list.selected().?);
+    screen.feed("q?");
+    try t.expectEqualStrings("q?", view.picker.editor.text());
+    try t.expect(!screen.finished() and !view.help);
+}
+
+test "Find entered before a read belongs to that document and can be cancelled" {
+    var storage = Model.Storage{};
+    var view = try Model.init(&storage, data.Source.demo, null);
+    defer view.deinit();
+    var screen = try ui.testing.init(t.allocator, &view, 56, 16, .{});
+    defer screen.deinit();
+    _ = screen.step(0);
+    screen.feed("\x06S19\r");
+    try t.expect(view.pending and view.searching and view.focus == .lines);
+    try t.expectEqualStrings("", view.picker.editor.text());
+    load(&view);
+    try t.expectEqual(6, view.hits.?.marks.count());
+    _ = screen.press(.f5);
+    screen.feed("/Ferry\r");
+    _ = screen.press(.escape);
+    load(&view);
+    try t.expect(view.hits == null and !view.searching);
+    _ = screen.press(.f5);
+    screen.feed("/Road\r\t\x1b[B");
+    load(&view);
+    try t.expect(view.selected == 1 and view.hits == null and !view.searching);
+}
+
+test "automatic split keeps source context while deliberate resizing survives reflow" {
+    var storage = Model.Storage{};
+    var view = try sample(&storage);
+    defer view.deinit();
+    var screen = try ui.testing.init(t.allocator, &view, 62, 16, .{});
+    defer screen.deinit();
+    _ = screen.step(0);
+    screen.feed("\x06S19\r");
+    for (61..97) |w| {
+        try screen.resize(w, 16);
+        _ = screen.step(0);
+        try t.expectEqual(w >= 79, view.has_divider);
+        try t.expect(view.text_width >= 54);
+        try t.expectEqual(19, view.list.selected().?);
+        try screen.expectContains("stop_times.txt:1282");
+        try screen.expectContains("S18 → S19");
+    }
+    try screen.resize(79, 16);
+    _ = screen.step(0);
+    const divider = view.files_area.w;
+    try t.expectEqual(18, divider);
+    _ = screen.dispatch(.{ .mouse = .{ .kind = .press, .button = .left, .x = divider, .y = 3 } });
+    _ = screen.dispatch(.{ .mouse = .{ .kind = .release, .button = .left, .x = divider + 8, .y = 3 } });
+    _ = screen.step(0);
+    try t.expectEqual(26, view.files_area.w);
+    // Losing the divider mid-drag must discard the provisional ratio.
+    _ = screen.dispatch(.{ .mouse = .{ .kind = .press, .button = .left, .x = 26, .y = 3 } });
+    _ = screen.dispatch(.{ .mouse = .{ .kind = .move, .button = .left, .x = 29, .y = 3 } });
+    _ = screen.step(0);
+    try t.expect(view.split.dragging() and view.files_area.w == 29);
+    try screen.resize(78, 16);
+    _ = screen.step(0);
+    try t.expect(!view.has_divider and !view.split.dragging());
+    _ = screen.dispatch(.{ .mouse = .{ .kind = .release, .button = .left, .x = 29, .y = 3 } });
+    try screen.resize(79, 16);
+    _ = screen.step(0);
+    try t.expectEqual(26, view.files_area.w);
+    _ = screen.press(.f4);
+    _ = screen.press(.enter);
+    _ = screen.step(0);
+    try t.expectEqual(18, view.files_area.w);
+    try t.expect(!screen.finished());
+    try screen.expectContains("stop_times.txt:1282");
+}
+
+test "compact search labels drive clicks and clearing the filter keeps the search" {
+    var storage = Model.Storage{};
+    var view = try sample(&storage);
+    defer view.deinit();
+    var screen = try ui.testing.init(t.allocator, &view, 36, 8, .{});
+    defer screen.deinit();
+    _ = screen.step(0);
+    screen.feed("\x06S19");
+    _ = screen.step(0);
+    try screen.expectContains("Enter Search");
+    try screen.expectContains("Esc Cancel");
+    _ = screen.press(.enter);
+    _ = screen.step(0);
+    try screen.expectContains("2/6 S19 n Next Tab Files Esc Clear");
+    for (0..3) |_| _ = screen.press(.right);
+    _ = screen.step(0);
+    try screen.expectContains("absent from stops.txt");
+    const next = try target(&view, .next);
+    screen.click(next.x, next.y);
+    _ = screen.step(0);
+    try screen.expectContains("3/6 S19");
+    try screen.expectContains("S18 → S19");
+    const tab = try target(&view, .tab);
+    screen.click(tab.x, tab.y);
+    _ = screen.step(0);
+    try screen.expectContains("Find S19");
+    try screen.expectContains("Esc Clear search");
+    const c = screen.renderer.canvas();
+    try t.expect(c.get(0, 2).style.attrs.reverse);
+    try t.expect(!c.get(0, 3).style.attrs.reverse);
+    try t.expect(c.get(1, 3).style.attrs.underline);
+    try t.expectEqual(c.get(0, 1).style.bg, c.get(1, 2).style.bg);
+    screen.feed("bu");
+    try screen.resize(56, 16);
+    _ = screen.step(0);
+    try screen.expectContains("Ctrl+U Clear filter");
+    try screen.expectContains("Esc Clear search");
+    const clear = try target(&view, .clear_filter);
+    screen.click(clear.x, clear.y);
+    _ = screen.step(0);
+    try t.expectEqualStrings("", view.picker.editor.text());
+    try t.expectEqualStrings("S19", view.query.value());
+    try t.expectEqual(22, view.list.selected().?);
+    screen.feed("bu");
+    _ = screen.step(0);
+    const escape = try target(&view, .escape);
+    screen.click(escape.x, escape.y);
+    _ = screen.step(0);
+    try t.expectEqualStrings("bu", view.picker.editor.text());
+    try t.expect(view.query.len == 0 and !screen.finished());
+}
+
+test "expanding a filter keeps the second document, search and print target" {
+    var storage = Model.Storage{};
+    var view = try sample(&storage);
+    defer view.deinit();
+    var screen = try ui.testing.init(t.allocator, &view, 56, 16, .{});
+    defer screen.deinit();
+    _ = screen.step(0);
+    screen.feed("review");
+    try t.expect(view.pending and view.selected == 1);
+    load(&view);
+    screen.feed("\x06guide\r\t");
+    _ = screen.step(0);
+    try screen.expectContains("Find guide");
+    screen.feed("\x15");
+    _ = screen.step(0);
+    try t.expect(view.selected == 1 and !view.pending and view.picker.count == 3);
+    try t.expectEqualStrings("guide", view.query.value());
+    _ = screen.press(.tab);
+    _ = screen.step(0);
+    try screen.expectContains("Find 1/1");
+    try screen.expectContains("broken link: guide.md");
+    _ = screen.press(.enter);
+    try t.expect(screen.finished() and view.choice == 1);
 }
