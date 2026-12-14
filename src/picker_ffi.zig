@@ -85,6 +85,13 @@ export fn tidal_picker_selected(handle: ?*const OwnedPicker) u32 {
     return @intCast((self.picker().selected() orelse return 0) + 1);
 }
 
+export fn tidal_picker_confirmation(handle: ?*const OwnedPicker) u32 {
+    const self = handle orelse return 0;
+    return switch (self.value) {
+        inline else => |*p| @intFromEnum(p.confirmation()),
+    };
+}
+
 export fn tidal_picker_query(handle: ?*const OwnedPicker, out: ?[*]u8, capacity: u32) u32 {
     const self = handle orelse return failed;
     const s = self.picker().query();
@@ -273,4 +280,60 @@ test "styled picker validates system, state and bounds before changing cells or 
         try t.expectEqual(1, dispatch(p, .{ 2, 0, 0, 0, 4, 3 }));
         try t.expectEqual(2, tidal_picker_selected(p));
     }
+}
+
+test "confirmation is a read-only prediction, including stale and unreadable labels" {
+    const t = std.testing;
+    const labels = "海\x00海\x00";
+    const p = tidal_picker_create(labels, labels.len).?;
+    defer tidal_picker_destroy(p);
+    var ctx = Context{ .renderer = try @import("renderer.zig").Renderer.init(t.allocator, 24, 4), .output = std.ArrayList(u8).init(t.allocator) };
+    defer ctx.renderer.deinit();
+    const compact = Rect{ .x = 1, .y = 1, .w = 18, .h = 1 };
+    const enter = [6]u32{ 1, 1, 0, 0, 0, 0 };
+    try t.expectEqual(0, tidal_picker_confirmation(null));
+    // Headless use before the first paint is supported.
+    try t.expectEqual(1, tidal_picker_confirmation(p));
+    try t.expectEqual(4, dispatch(p, enter));
+    try t.expectEqual(1, tidal_picker_draw(p, &ctx, &compact, 1, null));
+    try t.expectEqual(1, dispatch(p, .{ 1, 6, 0, 0, 0, 0 }));
+    for (0..3) |_| try t.expectEqual(6, tidal_picker_confirmation(p));
+    try t.expectEqual(0, dispatch(p, enter));
+    try t.expectEqual(1, tidal_picker_draw(p, &ctx, &compact, 1, null));
+    try t.expectEqual(1, tidal_picker_confirmation(p));
+    try t.expectEqual(5, dispatch(p, enter));
+    for ([_]u32{ 5, 8 }, [_]u32{ 1, 3 }) |reason, h| {
+        const small = Rect{ .x = 0, .y = 0, .w = 1, .h = h };
+        try t.expectEqual(1, tidal_picker_draw(p, &ctx, &small, 1, null));
+        try t.expectEqual(reason, tidal_picker_confirmation(p));
+        try t.expectEqual(0, dispatch(p, enter));
+    }
+    try t.expectEqual(1, tidal_picker_draw(p, &ctx, &compact, 1, null));
+    try t.expectEqual(0, dispatch(p, .{ 4, 0, 0, 0, 0, 0 }));
+    try t.expectEqual(3, tidal_picker_confirmation(p));
+    try t.expect(!p.picker().rejected);
+    _ = dispatch(p, .{ 5, 0, '\n', 0, 0, 0 });
+    try t.expectEqual(3, dispatch(p, .{ 6, 0, 0, 0, 0, 0 }));
+    try t.expectEqual(4, tidal_picker_confirmation(p));
+    try t.expectEqual(3, dispatch(p, enter));
+    try t.expectEqual(1, dispatch(p, .{ 1, 0, 'z', 0, 0, 0 }));
+    try t.expectEqual(7, tidal_picker_confirmation(p));
+    try t.expectEqual(0, dispatch(p, enter));
+}
+
+test "multi confirmation observes all checks without checking the highlighted item" {
+    const t = std.testing;
+    const labels = "Anna\x00Ben\x00";
+    const p = tidal_picker_create_multi(labels, labels.len).?;
+    defer tidal_picker_destroy(p);
+    try t.expectEqual(1, tidal_picker_confirmation(p));
+    try t.expectEqual(0, tidal_picker_checked(p, null, 0));
+    try t.expectEqual(1, tidal_picker_set_checked(p, 1, 1));
+    try t.expectEqual(1, dispatch(p, .{ 1, 0, 'x', 0, 0, 0 }));
+    try t.expectEqual(0, tidal_picker_count(p));
+    try t.expectEqual(0, tidal_picker_selected(p));
+    try t.expectEqual(2, tidal_picker_confirmation(p));
+    try t.expectEqual(confirmed, dispatch(p, .{ 1, 1, 0, 0, 0, 0 }));
+    try t.expectEqual(1, tidal_picker_checked(p, null, 0));
+    try t.expectEqual(1, tidal_picker_is_checked(p, 1));
 }

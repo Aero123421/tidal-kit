@@ -118,17 +118,34 @@ pub const Picker = struct {
         return if (self.count == 0) null else self.matches[self.selection.index];
     }
 
+    /// What plain Enter would do inside this picker, independent of host
+    /// focus, modal routing or validation. Values match tidal.h.
+    pub const Confirmation = enum(u32) {
+        current = 1,
+        checked = 2,
+        pending_paste = 3,
+        rejected = 4,
+        too_small = 5,
+        stale = 6,
+        no_matches = 7,
+        unreadable = 8,
+
+        pub fn canConfirm(self: Confirmation) bool {
+            return self == .current or self == .checked;
+        }
+    };
+
+    /// Inspect without dispatching an event, changing a check or copying
+    /// any text. A compact preview can be stale even if the labels match.
+    pub fn confirmation(self: *const Picker) Confirmation {
+        return checkConfirmation(self, false, true);
+    }
+
     /// The original item index that Enter would choose right now. Read at
     /// activation time, even if a button was enabled in the previous draw.
     /// A one-line preview must be repainted after filtering or moving.
     pub fn confirmable(self: *const Picker) ?usize {
-        if (self.rejected or self.paste.active or self.stale_press) return null;
-        const index = self.selected() orelse return null;
-        switch (self.painted.confirmation) {
-            .any => {},
-            .only => |shown| if (self.area.h == 0 or index != shown) return null,
-        }
-        return if (self.readable(index)) index else null;
+        return if (self.confirmation() == .current) self.selected() else null;
     }
 
     pub const LabelLayout = enum {
@@ -315,8 +332,11 @@ pub const Picker = struct {
             .escape => return .cancelled,
             .enter => {
                 if (k.mods.shift) return .ignored;
-                if (self.confirmable()) |i| return .{ .chosen = i };
-                return if (self.rejected or self.paste.active) .rejected else .ignored;
+                return switch (self.confirmation()) {
+                    .current => .{ .chosen = self.selected().? },
+                    .pending_paste, .rejected => .rejected,
+                    else => .ignored,
+                };
             },
             .up => return self.move(-1),
             .down => return self.move(1),
@@ -462,6 +482,28 @@ pub const Picker = struct {
         look.drawRows(self, c, ctx, paint);
     }
 };
+
+/// Shared with MultiPicker and the layout recorder. A headless picker
+/// starts with .any even though its area is empty. A painted Grow
+/// placeholder uses .only with an empty area and must block confirmation.
+pub fn checkConfirmation(p: *const Picker, checked: bool, usable: bool) Picker.Confirmation {
+    if (p.paste.active) return .pending_paste;
+    if (p.rejected) return .rejected;
+    if (!usable or (p.painted.confirmation == .only and (p.painted.area.w == 0 or p.painted.area.h == 0)))
+        return .too_small;
+    if (p.stale_press) return .stale;
+    if (checked) return .checked;
+    const index = p.selected() orelse return .no_matches;
+    switch (p.painted.confirmation) {
+        .any => {},
+        .only => |shown| {
+            if (p.area.h == 0) return .stale;
+            if (shown == null and (p.painted.labels == null or !p.readable(index))) return .unreadable;
+            if (index != shown) return .stale;
+        },
+    }
+    return if (p.readable(index)) .current else .unreadable;
+}
 
 // Shared by typed lists and both pickers. Resolve once per state, never
 // once per row. A label or marker inherits the surface unless explicitly set.

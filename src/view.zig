@@ -2634,6 +2634,32 @@ test "picker thumb uses result rows only and loses capture on blur" {
     try expect(v.handle(&m, mouseEvent(19, 5, .left)).changed == null and m.other.selected() == 0);
 }
 
+test "a hidden multi picker keeps its checks but cannot confirm them before being revealed" {
+    const t = std.testing;
+    const V = TestUI;
+    var storage: MultiPicker.Storage(2, 16) = .{};
+    var model = struct { other: MultiPicker }{ .other = try storage.init(&.{ "first", "second" }) };
+    var grid = try core.Grid.init(t.allocator, 32, 7);
+    defer grid.deinit();
+    var v = V{};
+    var window = Scroll{};
+    const root = V.scrollColumn(&window, .{}, &.{
+        V.button(.save, "Save").fixed(1),
+        V.picker(.other).fixed(5),
+    });
+    try t.expect(model.other.setChecked(1, true));
+    try v.tryDraw(&model, grid.canvas(), root, null);
+    try t.expect(model.other.confirmation() == .checked);
+    const narrow = grid.canvas().view(.{ .w = 32, .h = 1 });
+    try v.tryDraw(&model, narrow, root, null);
+    try t.expect(model.other.confirmation() == .too_small);
+    _ = v.handle(&model, keyEvent(.tab));
+    try t.expect(v.handle(&model, keyEvent(.enter)).activated == null);
+    try v.tryDraw(&model, grid.canvas(), root, null);
+    try t.expect(model.other.confirmation() == .checked and model.other.isChecked(1));
+    try t.expect(v.handle(&model, keyEvent(.enter)).activated == .other);
+}
+
 test "offscreen lists and tabs fit new data before batched focus and Enter" {
     const t = std.testing;
     const V = TestUI;

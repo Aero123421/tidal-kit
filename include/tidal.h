@@ -1122,6 +1122,18 @@ void tidal_picker_destroy(tidal_picker *picker);
 void tidal_picker_reset(tidal_picker *picker);
 uint32_t tidal_picker_count(const tidal_picker *picker);
 uint32_t tidal_picker_selected(const tidal_picker *picker);
+/* Optional, side-effect-free check for plain Enter at this instant.
+ * CURRENT accepts the highlighted source item (and checks it in a multi
+ * picker). CHECKED accepts all checks, including those hidden by the
+ * filter. All other values block confirmation. STALE requests a repaint.
+ * This describes the picker only. The host controls event routing, focus,
+ * disabled state and validation. NULL returns INVALID. */
+enum tidal_pick_confirmation {
+    TIDAL_CONFIRM_INVALID = 0, TIDAL_CONFIRM_CURRENT = 1, TIDAL_CONFIRM_CHECKED = 2,
+    TIDAL_CONFIRM_PENDING_PASTE = 3, TIDAL_CONFIRM_REJECTED = 4, TIDAL_CONFIRM_TOO_SMALL = 5,
+    TIDAL_CONFIRM_STALE = 6, TIDAL_CONFIRM_NO_MATCHES = 7, TIDAL_CONFIRM_UNREADABLE = 8
+};
+uint32_t tidal_picker_confirmation(const tidal_picker *picker);
 uint32_t tidal_picker_query(const tidal_picker *picker, uint8_t *out, uint32_t capacity);
 uint32_t tidal_picker_event(tidal_picker *picker, const uint32_t words[6]);
 uint32_t tidal_picker_draw(tidal_picker *picker, tidal_ctx *ctx, const tidal_rect *area,

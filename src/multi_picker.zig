@@ -26,6 +26,16 @@ tab_hint: bool = false,
 const Range = struct { anchor: usize, end: usize, value: bool };
 pub const Result = enum { ignored, changed, rejected, cancelled, confirmed };
 
+/// A checked set takes precedence over the current row, even when all
+/// checks are hidden by the filter. This never adds a check.
+pub fn confirmation(self: *const MultiPicker) Picker.Confirmation {
+    return self.check(true);
+}
+
+fn check(self: *const MultiPicker, accept: bool) Picker.Confirmation {
+    return @import("picker.zig").checkConfirmation(&self.picker, accept and self.total != 0, self.usable);
+}
+
 pub fn bytesFor(len: usize) usize {
     return len / 4 + @as(usize, @intFromBool(len % 4 != 0));
 }
@@ -202,16 +212,21 @@ pub fn handle(self: *MultiPicker, ev: input.Event) Result {
         if (toggle or accept or k.isCtrl('t')) {
             p.query_pointer.cancel();
             p.thumb_offset = null;
-            if (p.paste.active or p.rejected) {
-                p.rejected = true;
-                return .rejected;
+            // Toggling needs a readable row. Enter can submit existing
+            // checks without a visible row.
+            switch (self.check(accept)) {
+                .pending_paste, .rejected => {
+                    p.rejected = true;
+                    return .rejected;
+                },
+                .checked => {
+                    self.range = null;
+                    return .confirmed;
+                },
+                .current => {},
+                else => return .ignored,
             }
-            if (!self.usable or p.stale_press) return .ignored;
-            if (accept and self.total != 0) {
-                self.range = null;
-                return .confirmed;
-            }
-            const i = p.confirmable() orelse return .ignored;
+            const i = p.selected().?;
             if (accept) {
                 self.range = null;
                 self.set(i, true, true);
@@ -311,7 +326,7 @@ fn drawWith(self: *MultiPicker, c: core.Canvas, look: Appearance) void {
     if (c.w <= at) return;
     const selected = self.picker.confirmable();
     const toggle: []const u8 = if (self.tab_hint) "Tab" else "F2";
-    const accept = selected != null or (self.total != 0 and !self.picker.rejected and !self.picker.paste.active and !self.picker.stale_press);
+    const accept = selected != null or (self.total != 0 and self.confirmation() == .checked);
     const row = c.view(.{ .x = at, .y = y, .w = c.w - at, .h = 1 });
     var options = hints.Options.themed(theme);
     if (look.system) |sys| {

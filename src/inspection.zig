@@ -129,20 +129,10 @@ pub const Record = struct {
             .selected = p.selected(),
             .checked = checked,
         };
-        self.input_issue = if (p.paste.active)
-            .pending_paste
-        else if (p.rejected)
-            .rejected
-        else if (small)
-            .too_small
-        else if (p.stale_press)
-            .stale
-        else if ((checked orelse 0) != 0 or p.confirmable() != null)
-            null
-        else if (p.count == 0)
-            .no_matches
-        else
-            .unreadable;
+        self.input_issue = switch (@import("picker.zig").checkConfirmation(p, (checked orelse 0) != 0, !small)) {
+            .current, .checked => null,
+            inline else => |issue| @field(InputIssue, @tagName(issue)),
+        };
         if (self.reason == null) {
             if (small) self.reason = .minimum else if (self.input_issue == .unreadable) self.reason = .caption;
         }
