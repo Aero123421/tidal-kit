@@ -8,7 +8,7 @@ from playwright.sync_api import sync_playwright
 sdk = Path(__file__).resolve().parent.parent / "bindings/js"
 origin = "https://tidal.invalid/"
 modules = {"index.js", "input.js", "batch.js", "data-grid.js", "text-area.js",
-           "picker.js", "canvas.js", "tidal.wasm"}
+           "picker.js", "canvas.js", "browser-input.js", "tidal.wasm"}
 
 
 def serve(route):
@@ -21,6 +21,47 @@ def serve(route):
         route.fulfill(content_type=mime, path=sdk / name)
     else:
         route.abort()
+
+
+def check_input(browser, guide):
+    source = (sdk / guide).read_text(encoding="utf-8")
+    recipe = re.search(r'```html\n(<label for="entry">.*?)\n```\n\n```js\n(.*?)\n```', source, re.S)
+    assert recipe, f"IME example missing from {guide}"
+    page = browser.new_page(offline=True)
+    page.route("**/*", serve)
+    page.goto(origin)
+    page.set_content('<form>' + recipe[1] + '</form>')
+    page.add_script_tag(type="module", content=recipe[2] + "\nwindow.cleanup = dispose;")
+    page.wait_for_function("typeof window.cleanup === 'function'", timeout=5000)
+    entry, mirror = page.locator("#entry"), page.locator("#committed")
+    entry.focus()
+    cdp = page.context.new_cdp_session(page)
+    # Drive Chromium's preedit path without a desktop or installed IME.
+    cdp.send("Input.imeSetComposition", {"text": "とうきょう", "selectionStart": 5, "selectionEnd": 5})
+    assert mirror.input_value() == ""
+    # A parent form may have an Enter shortcut. Do not submit while the
+    # native IME is accepting its current candidate.
+    entry.evaluate("""el => {
+        el.form.addEventListener('keydown', e => { if (e.key === 'Enter') el.form.dataset.ran = '1'; });
+        el.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', isComposing: true, bubbles: true}));
+    }""")
+    assert not entry.evaluate("el => el.form.dataset.ran")
+    cdp.send("Input.insertText", {"text": "東京Ａ"})
+    assert mirror.input_value() == "東京Ａ" and entry.input_value() == ""
+    entry.press("Shift+ArrowLeft")
+    page.keyboard.type("x")
+    assert mirror.input_value() == "東京x"
+    entry.press("Control+z")
+    assert mirror.input_value() == "東京Ａ"
+    entry.press("End")
+    entry.press("Enter")
+    page.keyboard.type("z")
+    assert mirror.input_value() == "東京Ａ\nz"
+    entry.press("Tab")
+    assert mirror.evaluate("e => document.activeElement === e")
+    page.evaluate("cleanup()")
+    page.close()
+    print("PASS browser IME, selection, undo and keyboard focus", guide)
 
 
 def check_recipe(browser, guide, *, width=800):
@@ -218,5 +259,7 @@ if __name__ == "__main__":
             check(browser)
             check_recipe(browser, "README.md")
             check_recipe(browser, "README.ja.md", width=257)
+            check_input(browser, "README.md")
+            check_input(browser, "README.ja.md")
         finally:
             browser.close()

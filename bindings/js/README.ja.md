@@ -945,6 +945,47 @@ select(0);
 
 ビットマップのサイズはホストが決めます。描画先はクリップしていない専用の 2D コンテキストにし、罫線や余白は親要素に指定してください。各セルの画素数が整数なら `cell.pixel` からセル内の位置も取れます。フォントの変更や同じサイズでのビットマップの初期化後は、`screen.invalidate()` を呼んで描き直します。終了時はイベントリスナーを解除し、`screen.invalidate()` と `ui.destroy()` を呼びます。文字の境界には端末と同じセル情報を使い、ブロックと点字はピクセルで描きます。書体はブラウザに依存します。ラベルとキーボード操作はページにも用意してください。
 
+### ブラウザの IME で入力する
+
+バンドラーでは `tidal-kit/browser-input` から `bindTextInput` を読み込みます。直接配信する場合は上記のファイルに `browser-input.js` を追加します。文字入力と変換には空の専用テキストエリアを用意し、確定した文章は読み上げやコピーができるようラベル付きの別の欄に表示します。
+
+```html
+<label for="entry">メモへの入力</label>
+<p id="hint">確定すると入力欄は空になります。Tab キーで下の欄に移動して文章を確認、コピーできます。</p>
+<textarea id="entry" rows="1" autocomplete="off" spellcheck="false" aria-describedby="hint"></textarea>
+<label for="committed">現在のメモ</label>
+<textarea id="committed" rows="4" readonly dir="auto"></textarea>
+<canvas id="preview" width="400" height="80" aria-hidden="true"></canvas>
+```
+
+```js
+import { Tidal, Focus, view } from "./index.js";
+import { CanvasRenderer } from "./canvas.js";
+import { bindTextInput } from "./browser-input.js";
+
+const ui = await Tidal.create(40, 4);
+const note = ui.textArea(), focus = new Focus();
+const screen = new CanvasRenderer(document.querySelector("#preview").getContext("2d"));
+const entry = document.querySelector("#entry");
+const mirror = document.querySelector("#committed");
+function redraw() {
+  ui.draw(view(note, { id: "note" }), { focus });
+  screen.present(ui);
+  mirror.value = note.value;
+}
+redraw();
+const detach = bindTextInput(entry, focus, redraw);
+function dispose() {
+  detach();
+  screen.invalidate();
+  ui.destroy();
+}
+```
+
+終了時に `dispose()` を呼びます。DOM のフォーカスと Tab の移動順はページ側で管理します。複数のエディターを切り替えるときは `focus.focus(id)` を呼び、再描画します。変換候補はブラウザのキャレットの近くに表示されるため、入力欄を隠さず編集箇所の近くに置きます。キャンバスのカーソルに合わせるには描画後の `ui.textCursor` のセル座標を CSS ピクセルに変換します。キャンバスは論理順に字形を個別に描き、アラビア文字の連結や双方向テキストの並べ替えは行いません。こうした表示や左右混在の移動、支援技術による選択が必要なら DOM の標準エディターを使ってください。
+
+IME の確定文字列は貼り付けとして 1 回だけ届き、変換中の Enter は IME で処理します。変換中にフォーカスや文書が変わると確定を破棄します。変換とプレーンテキストの貼り付けは既定で UTF-8 の 65,536 バイトまでです。第 4 引数に `{ maxPasteBytes: 1048576 }` を渡すと上限を変更できます。超過時は全体を拒否します。矢印キー、Shift での選択、Ctrl/Cmd+A と Z は Tidal のエディターに届きます。コピーには読み取り専用欄を使います。切り取り、コピー、アプリのショートカットは自動処理しません。入力欄に文字や Enter の処理を重ねて登録しないでください。
+
 ソース配布でのテストは、同梱の Wasm ファイルを使って `node --test` を実行します。自分でコアを再ビルドした場合は、生成された `zig-out/lib/tidal.wasm` を `index.js` と同じフォルダに配置してから実行します。
 
 ## RGB 画像を文字画面に描く

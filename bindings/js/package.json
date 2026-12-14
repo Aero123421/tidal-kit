@@ -14,6 +14,10 @@
       "types": "./pixels.d.ts",
       "import": "./pixels.js"
     },
+    "./browser-input": {
+      "types": "./browser-input.d.ts",
+      "import": "./browser-input.js"
+    },
     "./canvas": {
       "types": "./canvas.d.ts",
       "import": "./canvas.js"
@@ -47,6 +51,8 @@
   "types": "./index.d.ts",
   "files": [
     "index.js",
+    "browser-input.js",
+    "browser-input.d.ts",
     "canvas.js",
     "canvas.d.ts",
     "data-grid.js",

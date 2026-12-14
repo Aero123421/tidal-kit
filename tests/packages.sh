@@ -29,6 +29,8 @@ node --input-type=module <<'JS'
 import { readFile } from "node:fs/promises";
 import { Tidal } from "tidal-kit";
 import { PixelSurface } from "tidal-kit/pixels";
+import { bindTextInput } from "tidal-kit/browser-input";
+if (typeof bindTextInput !== "function") throw Error("Missing browser input bridge");
 const asset = name => readFile(new URL(import.meta.resolve(name)));
 const ui = await Tidal.create(4, 2, await asset("tidal-kit/tidal.wasm"));
 const pixels = await PixelSurface.create(2, 2, await asset("tidal-kit/pixel.wasm"));
@@ -87,6 +89,14 @@ if (cell) {
 }
 screen.invalidate();
 TS
+cat > input.mts <<'TS'
+import { Focus } from "tidal-kit";
+import { bindTextInput } from "tidal-kit/browser-input";
+const detach = bindTextInput(document.createElement("textarea"), new Focus(), () => {});
+detach();
+TS
+node_modules/.bin/tsc input.mts --strict --noEmit --exactOptionalPropertyTypes \
+  --module NodeNext --target ES2022 --lib ES2022,DOM --typeRoots ./empty-types
 for platform in DOM WebWorker; do
   node_modules/.bin/tsc browser.mts --strict --noEmit --exactOptionalPropertyTypes \
     --module NodeNext --target ES2022 --lib ES2022,$platform --typeRoots ./empty-types

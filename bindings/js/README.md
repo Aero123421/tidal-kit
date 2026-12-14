@@ -987,6 +987,47 @@ Call `screen.present(ui)` after each draw. It consumes the diff and returns its 
 
 After changing fonts or clearing the same-size bitmap, call `screen.invalidate()` and present again. At teardown, detach your listeners, call `screen.invalidate()` and `ui.destroy()`. The renderer accepts a live Tidal grid. It uses the grid's Unicode boundaries and draws blocks and Braille in pixels. Browser fonts can still differ from a terminal. Keep accessible labels and keyboard controls in the page.
 
+### Enter text with a browser IME
+
+For a bundle, import `bindTextInput` from `tidal-kit/browser-input`. For direct imports add `browser-input.js` to the files above. Use a dedicated empty textarea for typing and composition. Keep the committed text available to screen readers in a separate labelled control.
+
+```html
+<label for="entry">Type into the note</label>
+<p id="hint">This box clears after each edit. Tab to review or copy the committed text below.</p>
+<textarea id="entry" rows="1" autocomplete="off" spellcheck="false" aria-describedby="hint"></textarea>
+<label for="committed">Current note</label>
+<textarea id="committed" rows="4" readonly dir="auto"></textarea>
+<canvas id="preview" width="400" height="80" aria-hidden="true"></canvas>
+```
+
+```js
+import { Tidal, Focus, view } from "./index.js";
+import { CanvasRenderer } from "./canvas.js";
+import { bindTextInput } from "./browser-input.js";
+
+const ui = await Tidal.create(40, 4);
+const note = ui.textArea(), focus = new Focus();
+const screen = new CanvasRenderer(document.querySelector("#preview").getContext("2d"));
+const entry = document.querySelector("#entry");
+const mirror = document.querySelector("#committed");
+function redraw() {
+  ui.draw(view(note, { id: "note" }), { focus });
+  screen.present(ui);
+  mirror.value = note.value;
+}
+redraw();
+const detach = bindTextInput(entry, focus, redraw);
+function dispose() {
+  detach();
+  screen.invalidate();
+  ui.destroy();
+}
+```
+
+Call `dispose()` on unmount. The page owns DOM focus and Tab order. For multiple editors, set `focus.focus(id)` and redraw when the user selects one. Keep the input box visible near the editor. IME candidates follow its browser caret. To position it near the canvas caret, map `ui.textCursor` from cells to CSS pixels after drawing. Canvas draws individual glyphs in logical order and cannot shape joined Arabic text or reorder bidi runs. Use a native DOM editor when accessible selection, shaping or bidi navigation is essential.
+
+The bridge sends an IME commit once as a paste. Enter during composition stays with the IME. Moving focus or changing the document cancels a pending commit. Plain text paste and compositions default to 65,536 UTF-8 bytes. Override with a fourth argument `{ maxPasteBytes: 1048576 }`. Oversize edits are rejected whole. Arrow keys, Shift selection and Ctrl/Cmd+A and Z act on the Tidal editor. Copy from the read-only mirror. The bridge does not implement cutting, copying or app shortcuts. Avoid a second text or Enter handler on the target.
+
 ### Limits to plan around
 
 | Resource | Limit or default |
