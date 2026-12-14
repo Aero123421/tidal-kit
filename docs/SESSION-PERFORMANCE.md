@@ -64,14 +64,14 @@ We ran Studio and a Node.js session replay alongside the [grid test](VALIDATION.
 
 | Revision | Hours | PTY frames | Tiles | PTY resizes | Replay frames | Missed slots | Stable frames | Replay peak RSS (KiB) |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `2b893e0` | 1 | [7,245](../reports/images-pty-2.0.0.txt) | 50,934 | 119 | [104,513](../reports/session-2.0.0.json) | 3,487 | 94,714 | 242,972 |
+| `d15f6ea` | 1 | [7,252](../reports/images-pty-2.0.0.txt) | 51,029 | 119 | [105,533](../reports/session-2.0.0.json) | 2,467 | 95,640 | 243,328 |
 | `a4850d5` | 5 | [36,214](../reports/images-pty-5h-2.0.0.txt) | 255,103 | 599 | [521,029](../reports/session-5h-2.0.0.json) | 18,971 | 472,182 | 252,840 |
 
 Studio sent Kitty images to a pseudo-terminal. A bounded reader decoded the packets and checked compressed lengths, dimensions and removals. Both runs restored the original terminal settings. The reader measures the protocol stream, excluding display time.
 
 The Node 24.22.3 replay counted emitted bytes in memory. In both runs the stable frames sent **zero additional image bytes**, including frames with hidden previews. During the one-hour run the transcript peaked at 49,152 bytes and retained RGB images at 714,240 bytes. The image cache returned to zero on destruction. Process RSS includes the decode worker.
 
-The replay targeted 30 fps and waited for a fresh PNG every 32 frames. When work ran late the driver skipped elapsed slots. During the one-hour run it drew 29.031 frames per second. The 95th percentile was 1.245 ms for text frames and 115.540 ms for frames that waited for PNGs. In an interactive app, decode outside the draw callback and request a redraw when the result is ready.
+The replay targeted 30 fps and waited for a fresh PNG every 32 frames. When work ran late the driver skipped elapsed slots. During the one-hour run it drew 29.315 frames per second. The 95th percentile was 0.780 ms for text frames and 69.730 ms for frames that waited for PNGs. In an interactive app, decode outside the draw callback and request a redraw when the result is ready.
 
 To repeat the one-hour checks in the extracted Linux x86-64 SDK, run the commands in separate shells. Use `30` seconds for a short check.
 

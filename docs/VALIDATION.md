@@ -39,7 +39,7 @@ Each program ran once to warm the cache, then 60 times in rotating order on a sh
 
 ## Rendering endurance
 
-The [one-hour run](../reports/soak-2.0.0.txt) completed 63,950,896 frames in 62,453 batches on Linux x86-64. A separate [five-hour run](../reports/soak-5h-2.0.0.txt) at `a4850d5` completed 295,129,984 frames in 288,213 batches. Both used the same renderer benchmark binary. Each batch created a renderer, resized it twice and drew up to 1,024 frames of multilingual text and Braille graphics. Every immediate repeat emitted zero bytes. The fixed allocator stayed at the same offset during each steady-state loop and peaked at 695,040 bytes in both runs.
+The [one-hour run](../reports/soak-2.0.0.txt) completed 77,105,152 frames in 75,298 batches on Linux x86-64. A separate [five-hour run](../reports/soak-5h-2.0.0.txt) at `a4850d5` completed 295,129,984 frames in 288,213 batches. Both used the same renderer benchmark binary. Each batch created a renderer, resized it twice and drew up to 1,024 frames of multilingual text and Braille graphics. Every immediate repeat emitted zero bytes. The fixed allocator stayed at the same offset during each steady-state loop and peaked at 695,040 bytes in both runs.
 
 The [workload](../bench/soak.zig) discards output. The counts describe the renderer and exclude terminal display speed and process RSS. To repeat the one-hour run with Zig 0.14.1, use `zig build soak -j1 -Doptimize=ReleaseSafe -- 3600`. See [how to record a run](../CONTRIBUTING.md#record-an-endurance-run) and the [parallel image and session results](SESSION-PERFORMANCE.md#sustained-image-and-text-output).
 
