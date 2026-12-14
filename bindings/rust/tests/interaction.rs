@@ -193,3 +193,187 @@ fn precise_drag_rejects_mismatched_reports_and_rolls_back_on_scale_change() -> R
     assert_eq!(s.handle(press)?, Ignored);
     Ok(())
 }
+
+#[test]
+fn clicks_use_release_to_press_time_and_survive_stable_redraws() -> Result<()> {
+    use tidal_kit::{Gesture, GestureResult::*};
+    let mut g = Gesture::default();
+    let area = Rect::new(4, 2, 8, 1);
+    let press = mouse(Press, Button::Left, 5, 2);
+    let release = mouse(Release, Button::None, 5, 2);
+    assert_eq!(g.handle(press, 0)?, Ignored);
+    g.sync(area)?;
+    let base = u64::from(u32::MAX);
+    for (time, count) in [
+        (base - 10, 1),
+        (base + 410, 2), // Exactly 400 ms since the last release.
+        (base + 430, 3),
+        (base + 450, 1),
+        (base + 871, 1),
+        (base, 1), // Backward clock.
+        (u64::MAX - 20, 1),
+    ] {
+        assert_eq!(g.handle(press, time)?, Pressed);
+        assert!(g.held() && !g.dragging());
+        assert_eq!(g.clicks(), count);
+        assert_eq!(g.sync(area)?, Ignored);
+        assert_eq!(g.handle(release, time + 20)?, Clicked);
+        assert_eq!(g.clicks(), count);
+        assert!(!g.held());
+    }
+    assert_eq!(g.cancel()?, Ignored);
+    assert_eq!(g.clicks(), 0);
+
+    let mut single = Gesture::new(0, u16::MAX);
+    single.sync(area)?;
+    for _ in 0..2 {
+        single.handle(press, 42)?;
+        assert_eq!(single.handle(release, 42)?, Clicked);
+        assert_eq!(single.clicks(), 1);
+    }
+    Ok(())
+}
+
+#[test]
+fn repeated_clicks_compare_press_positions_and_modifiers() -> Result<()> {
+    use tidal_kit::{Gesture, GestureResult::*};
+    let mut g = Gesture::default();
+    g.sync(Rect::new(1, 0, 2, 1))?;
+    let event = |kind, shift| Event::Mouse {
+        kind,
+        button: Button::Left,
+        x: 1,
+        y: 0,
+        mods: Modifiers {
+            shift,
+            ..Default::default()
+        },
+    };
+    let px = |x| {
+        Some(MousePixels {
+            x,
+            y: 0,
+            cell_width: 16,
+            cell_height: 16,
+        })
+    };
+    for (start, end, shift, count) in [
+        (16, 19, false, 1),
+        (22, 22, false, 1), // Near the release, too far from the first press.
+        (25, 25, false, 2),
+        (25, 25, true, 1),
+    ] {
+        g.handle_with_pixels(event(Press, shift), px(start), start.into())?;
+        assert_eq!(
+            g.handle_with_pixels(event(Release, shift), px(end), end.into())?,
+            Clicked
+        );
+        assert_eq!(g.clicks(), count);
+    }
+    assert_eq!(g.sync(Rect::new(1, 0, 1, 1))?, Ignored);
+    assert_eq!(g.clicks(), 0);
+    Ok(())
+}
+
+#[test]
+fn drag_latches_until_release_and_honors_the_last_position() -> Result<()> {
+    use tidal_kit::{Gesture, GestureResult::*};
+    let mut g = Gesture::new(u32::MAX, 2);
+    g.sync(Rect::new(2, 1, 4, 1))?;
+    let at = |kind| mouse(kind, Button::Left, 2, 1);
+    let px = |x| {
+        Some(MousePixels {
+            x,
+            y: 17,
+            cell_width: 8,
+            cell_height: 16,
+        })
+    };
+    assert_eq!(g.handle_with_pixels(at(Press), px(16), 0)?, Pressed);
+    assert_eq!(g.handle_with_pixels(at(Move), px(18), 1)?, Ignored);
+    assert_eq!(g.handle_with_pixels(at(Move), px(19), 2)?, Dragged);
+    assert!(g.dragging() && g.held());
+    assert_eq!(g.clicks(), 0);
+    assert_eq!(g.handle_with_pixels(at(Move), px(16), 3)?, Dragged);
+    assert_eq!(g.handle_with_pixels(at(Release), px(16), 4)?, Released);
+    assert!(!g.dragging() && !g.held());
+
+    g.handle_with_pixels(at(Press), px(16), 5)?;
+    assert_eq!(g.handle_with_pixels(at(Release), px(19), 6)?, Released);
+    g.handle(at(Press), 7)?;
+    assert_eq!(g.handle(mouse(Release, Button::Left, 9, 3), 8)?, Released);
+    assert_eq!(g.clicks(), 0);
+    Ok(())
+}
+
+#[test]
+fn bad_geometry_or_pixels_leave_capture_intact_but_a_scale_change_cancels() -> Result<()> {
+    use tidal_kit::{Gesture, GestureResult::*};
+    let mut g = Gesture::default();
+    g.sync(Rect::new(1, 1, 2, 1))?;
+    let start = MousePixels {
+        x: 12,
+        y: 16,
+        cell_width: 8,
+        cell_height: 16,
+    };
+    let press = mouse(Press, Button::Left, 1, 1);
+    let drag = mouse(Move, Button::Left, 1, 1);
+    g.handle_with_pixels(press, Some(start), 1)?;
+    for bad in [Rect::new(8192, 0, 1, 1), Rect::new(0, 0, 8192, 8192)] {
+        assert_eq!(g.sync(bad), Err(Error::InvalidGesture));
+    }
+    for bad in [
+        MousePixels { x: 0, ..start },
+        MousePixels {
+            cell_height: 0,
+            ..start
+        },
+    ] {
+        assert_eq!(
+            g.handle_with_pixels(drag, Some(bad), 2),
+            Err(Error::InvalidGesture)
+        );
+    }
+    assert!(g.held() && !g.dragging());
+    assert_eq!(g.clicks(), 1);
+    let changed = MousePixels {
+        cell_width: 10,
+        ..start
+    };
+    assert_eq!(g.handle_with_pixels(drag, Some(changed), 3)?, Cancelled);
+    assert_eq!(g.clicks(), 0);
+    g.handle(press, 4)?;
+    assert_eq!(g.handle_with_pixels(drag, Some(start), 5)?, Cancelled);
+    Ok(())
+}
+
+#[test]
+fn interruptions_discard_the_hold_and_ignore_late_releases() -> Result<()> {
+    use tidal_kit::{Gesture, GestureResult::*};
+    let mut g = Gesture::default();
+    let press = mouse(Press, Button::Left, 1, 1);
+    let release = mouse(Release, Button::Left, 1, 1);
+    g.sync(Rect::new(1, 1, 1, 1))?;
+    for interrupt in [
+        press,
+        mouse(Move, Button::None, 1, 1),
+        Event::Focus(false),
+        key(Key::Enter),
+        Event::PasteBegin,
+    ] {
+        assert_eq!(g.handle(press, 0)?, Pressed);
+        assert_eq!(g.handle(interrupt, 1)?, Cancelled);
+        assert_eq!(g.handle(release, 2)?, Ignored);
+        assert!(!g.held() && !g.dragging());
+        assert_eq!(g.clicks(), 0);
+    }
+    g.handle(press, 3)?;
+    assert_eq!(g.handle(Event::Focus(true), 4)?, Ignored);
+    assert_eq!(g.handle(mouse(Release, Button::Right, 1, 1), 5)?, Ignored);
+    assert_eq!(g.cancel()?, Cancelled);
+    g.handle(press, 6)?;
+    assert_eq!(g.sync(Rect::default())?, Cancelled);
+    assert_eq!(g.handle(press, 7)?, Ignored);
+    Ok(())
+}

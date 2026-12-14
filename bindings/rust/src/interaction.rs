@@ -1,4 +1,4 @@
-//! Pointer mapping and integer step controls, available without the pixels feature.
+//! Pointer mapping, gestures and integer step controls. No pixels feature required.
 use crate::{check_abi, ffi, Axis, Error, Event, MousePixels, Rect, Result, Theme, Tidal};
 use std::ptr;
 
@@ -107,6 +107,141 @@ impl Tidal {
         area.w = area.w.min(self.width().saturating_sub(area.x));
         area.h = area.h.min(self.height().saturating_sub(area.y));
         Some(PaneMap::new(area, size.raster_width, size.raster_height))
+    }
+}
+
+/// Outcome for one [Gesture] target. This classifies input without consuming it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GestureResult {
+    Ignored,
+    /// Left press inside the target. Save the anchor if needed.
+    Pressed,
+    /// Motion past the drag threshold, or any subsequent held motion.
+    Dragged,
+    /// Released as a click. Read [Gesture::clicks] for the count.
+    Clicked,
+    /// Finished a drag. The release itself may be the first movement.
+    Released,
+    /// A hold was interrupted. Discard any preview.
+    Cancelled,
+}
+
+impl GestureResult {
+    fn decode(code: u32) -> Result<Self> {
+        match code {
+            0 => Ok(Self::Ignored),
+            1 => Ok(Self::Pressed),
+            2 => Ok(Self::Dragged),
+            3 => Ok(Self::Clicked),
+            4 => Ok(Self::Released),
+            5 => Ok(Self::Cancelled),
+            _ => Err(Error::InvalidGesture),
+        }
+    }
+}
+
+/// Classify clicks and drags on one target without timers or allocations.
+/// Sync to the painted bounds and keep sending captured motion and release
+/// even outside them. Use the final coordinates for both clicks and drags.
+/// Supply monotonic milliseconds at event time, independent of redraws.
+///
+/// ```
+/// use tidal_kit::{Button, Event, Gesture, GestureResult, MouseKind, Rect};
+/// let mut row = Gesture::default();
+/// row.sync(Rect::new(2, 1, 12, 1))?;
+/// let mouse = |kind| Event::Mouse {
+///     kind, button: Button::Left, x: 5, y: 1, mods: Default::default(),
+/// };
+/// // Two clicks in one cell. The first is reported immediately.
+/// for (now, count) in [(100, 1), (320, 2)] {
+///     row.handle(mouse(MouseKind::Press), now)?;
+///     assert_eq!(row.handle(mouse(MouseKind::Release), now + 20)?, GestureResult::Clicked);
+///     assert_eq!(row.clicks(), count);
+/// }
+/// # Ok::<(), tidal_kit::Error>(())
+/// ```
+#[derive(Clone)]
+pub struct Gesture(ffi::Gesture);
+
+impl Default for Gesture {
+    /// Group clicks within 400 ms and tolerate three pixels per axis.
+    fn default() -> Self {
+        Self::new(400, 3)
+    }
+}
+
+impl Gesture {
+    /// Set the maximum release-to-press interval (zero disables grouping)
+    /// and pixel tolerance per axis within a cell. Crossing a cell always
+    /// starts a drag. Call [Self::sync] before the first event.
+    pub fn new(repeat_ms: u32, slop_px: u16) -> Self {
+        let mut state = ffi::Gesture::default();
+        // SAFETY: valid output and a u16 tolerance cover every allowed input.
+        let ok = unsafe { ffi::tidal_gesture_init(&mut state, repeat_ms, slop_px.into()) };
+        debug_assert_eq!(ok, 1);
+        Self(state)
+    }
+
+    /// True from press until release or cancellation, including during a drag.
+    pub const fn held(&self) -> bool {
+        self.0.held != 0
+    }
+
+    pub const fn dragging(&self) -> bool {
+        self.0.dragging != 0
+    }
+
+    /// Prospective count on press, retained after a click. Counts cycle
+    /// through 1, 2, 3. Zero means no click sequence or a drag in progress.
+    pub const fn clicks(&self) -> u32 {
+        self.0.clicks
+    }
+
+    /// Use the last painted absolute, clipped rectangle. A geometry change
+    /// cancels the hold and resets click counting. Empty disables the target.
+    /// Bounds must fit within 8192 per axis and at most 1,048,576 cells.
+    pub fn sync(&mut self, area: Rect) -> Result<GestureResult> {
+        // SAFETY: exclusive state and a C-layout rectangle live through the call.
+        GestureResult::decode(unsafe { ffi::tidal_gesture_sync(&mut self.0, &area) })
+    }
+
+    /// Reset click counting and cancel a hold, for example on lost capture
+    /// or replacement of the record under the pointer.
+    pub fn cancel(&mut self) -> Result<GestureResult> {
+        // SAFETY: exclusive access to the initialized state.
+        GestureResult::decode(unsafe { ffi::tidal_gesture_cancel(&mut self.0) })
+    }
+
+    /// Classify a cell event. Keys, focus loss and paste start interrupt
+    /// a hold. Keep routing the original event to its usual handler.
+    pub fn handle(&mut self, event: Event, now_ms: u64) -> Result<GestureResult> {
+        self.handle_with_pixels(event, None, now_ms)
+    }
+
+    /// Supply the report from [crate::App::mouse_event], or None for cell
+    /// input and other events. A precision change cancels a hold. Malformed
+    /// pixel reports return [Error::InvalidGesture] without changing state.
+    pub fn handle_with_pixels(
+        &mut self,
+        event: Event,
+        pixels: Option<MousePixels>,
+        now_ms: u64,
+    ) -> Result<GestureResult> {
+        let Some(words) = event.words() else {
+            return Ok(GestureResult::Ignored);
+        };
+        let words = words.map(u32::to_le);
+        let pixel = pixels.map(|p| [p.x, p.y, p.cell_width, p.cell_height]);
+        // SAFETY: exclusive state, six little-endian event words and an
+        // optional native-endian pixel report. No pointers are retained.
+        GestureResult::decode(unsafe {
+            ffi::tidal_gesture_event(
+                &mut self.0,
+                &words,
+                pixel.as_ref().map_or(ptr::null(), |p| p),
+                now_ms,
+            )
+        })
     }
 }
 

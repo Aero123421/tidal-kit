@@ -76,7 +76,7 @@ pub use grid::{
 };
 pub use hints::{layout_hints, Hint, HintLayout, HintSpan, HintStyle};
 pub use input::{Button, Event, Key, Modifiers, MouseKind, MousePixels, Parser};
-pub use interaction::{MapMode, PaneMap, Slider, SliderResult};
+pub use interaction::{Gesture, GestureResult, MapMode, PaneMap, Slider, SliderResult};
 pub use layer::{Layer, LayerOptions};
 pub use motion::{Bezier, FrameInfo, MotionSample, Transition};
 pub use palette::{Command, CommandPalette, CommandResult};
@@ -149,6 +149,7 @@ pub enum Error {
     InvalidLayout,
     InvalidSplit,
     InvalidSlider,
+    InvalidGesture,
     InvalidFocus,
     InvalidPopup,
     InvalidGrid,
@@ -212,6 +213,7 @@ impl fmt::Display for Error {
             Self::GridBatchFull => "visible grid labels exceed 16 MiB",
             Self::InvalidSplit => "invalid split area, pane minimum, percentage or saved position",
             Self::InvalidSlider => "invalid slider range, value, page, geometry or pointer report",
+            Self::InvalidGesture => "invalid gesture geometry or pointer report",
             Self::InvalidLayout => "use 1..64 tracks and percentages up to 100",
             Self::InvalidCommands => "invalid command fields or registry exceeds limits",
             Self::InvalidDocument => "invalid document offset, style, span or search limit",

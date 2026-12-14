@@ -22,6 +22,18 @@ pub struct Track {
 
 #[repr(C)]
 #[derive(Clone, Default)]
+pub struct Gesture {
+    area: Rect,
+    repeat_ms: u32,
+    slop_px: u32,
+    pub held: u32,
+    pub dragging: u32,
+    pub clicks: u32,
+    reserved: [u32; 11],
+}
+
+#[repr(C)]
+#[derive(Clone, Default)]
 pub struct Slider {
     area: Rect,
     pub maximum: u32,
@@ -362,6 +374,15 @@ extern "C" {
         pixel: *const [u32; 4],
         mode: u32,
         out: *mut [f64; 2],
+    ) -> u32;
+    pub fn tidal_gesture_init(state: *mut Gesture, repeat_ms: u32, slop_px: u32) -> u32;
+    pub fn tidal_gesture_sync(state: *mut Gesture, area: *const Rect) -> u32;
+    pub fn tidal_gesture_cancel(state: *mut Gesture) -> u32;
+    pub fn tidal_gesture_event(
+        state: *mut Gesture,
+        words: *const [u32; 6],
+        pixel: *const [u32; 4],
+        now_ms: u64,
     ) -> u32;
     pub fn tidal_slider_init(slider: *mut Slider, maximum: u32, value: u32, page: u32) -> u32;
     pub fn tidal_slider_set(slider: *mut Slider, value: u32) -> u32;
