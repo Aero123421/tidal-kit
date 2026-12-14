@@ -555,6 +555,14 @@ void tidal_grid_destroy(tidal_grid *grid);
  * Set the sort marker only after applying the sort. Unsorted ignores column.
  * Width returns the configured width, or 0 for an invalid column. */
 uint32_t tidal_grid_set_rows(tidal_grid *grid, uint32_t rows);
+/* Add to the row count only if the old records remain at the same indices.
+ * Preserves selection and drags. Redraw to expose new records. Existing
+ * pointer hits use the last painted geometry. Adding zero is a no-op.
+ * Returns 0 without changes if the total would exceed UINT32_MAX. */
+uint32_t tidal_grid_append_rows(tidal_grid *grid, uint32_t additional);
+/* After routing, cancel a drag if the grid lost capture. Returns 1 when
+ * a drag was rolled back (redraw), 0 for no drag or a null grid. */
+uint32_t tidal_grid_cancel_drag(tidal_grid *grid);
 uint32_t tidal_grid_freeze(tidal_grid *grid, uint32_t frozen);
 uint32_t tidal_grid_select(tidal_grid *grid, uint32_t row, uint32_t column, uint32_t extend);
 uint32_t tidal_grid_set_sort(tidal_grid *grid, uint32_t column, uint32_t order);
@@ -905,6 +913,9 @@ uint32_t tidal_focus_sync(tidal_focus *focus, tidal_ctx *ctx, const tidal_focus_
  * 0 without changes. For a partly exposed control, bounds return the entire
  * clipped rectangle in absolute cells. Use hit to check an individual cell. */
 uint32_t tidal_focus_current(const tidal_focus *focus);
+/* Pointer capture owner, including while dragging outside, or 0. Query
+ * after sync to cancel gestures whose control no longer owns capture. */
+uint32_t tidal_focus_captured(const tidal_focus *focus);
 /* Optional release-inside activation. Register buttons with CAPTURE and
  * stable IDs. pressed is the held ID while inside its topmost cells, else
  * 0. It may refer to any captured region. confirmed is the target of a

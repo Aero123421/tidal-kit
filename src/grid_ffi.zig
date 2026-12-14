@@ -55,6 +55,14 @@ export fn tidal_grid_set_rows(grid: ?*Grid, rows: u32) u32 {
     return @intFromBool((grid orelse return 0).setRows(rows));
 }
 
+export fn tidal_grid_append_rows(grid: ?*Grid, additional: u32) u32 {
+    return @intFromBool((grid orelse return 0).appendRows(additional));
+}
+
+export fn tidal_grid_cancel_drag(grid: ?*Grid) u32 {
+    return @intFromBool((grid orelse return 0).cancelDrag());
+}
+
 export fn tidal_grid_freeze(grid: ?*Grid, frozen: u32) u32 {
     return @intFromBool((grid orelse return 0).freeze(frozen));
 }

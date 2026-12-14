@@ -162,6 +162,12 @@ export fn tidal_focus_current(handle: ?*const Focus) u32 {
     return @intCast(f.router.focused_id orelse 0);
 }
 
+export fn tidal_focus_captured(handle: ?*const Focus) u32 {
+    const f = handle orelse return 0;
+    if (!f.live()) return 0;
+    return @intCast(f.router.captured_id orelse 0);
+}
+
 export fn tidal_focus_pressed(handle: ?*const Focus) u32 {
     const f = handle orelse return 0;
     if (!f.live()) return 0;

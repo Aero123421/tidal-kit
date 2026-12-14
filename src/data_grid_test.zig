@@ -347,3 +347,78 @@ test "grid clipped redraw preserves capture but release during an abandoned pain
     try t.expect(mouse(&g, .move, max, max) == .ignored);
     try t.expect(key(&g, .enter, .{}) == .activate);
 }
+
+test "grid append preserves range, sorting and old hits until paint" {
+    var g = try Grid.init(0, &.{ 4, 6 }, 1);
+    const area = Rect{ .x = 2, .y = 1, .w = 15, .h = 6 };
+    const empty = try publish(&g, area);
+    try t.expect(g.appendRows(3));
+    try t.expectEqual(Grid.Cell{}, g.selected().?);
+    try t.expect(mouse(&g, .press, empty.body.x, empty.body.y + 1) == .ignored);
+    try t.expect(g.setSort(.{ .column = 1 }));
+    try t.expect(g.select(.{ .row = 2, .column = 1 }, true));
+    const before = g.selection();
+    const f = try publish(&g, area);
+    try t.expect(g.appendRows(2));
+    try t.expectEqual(before, g.selection());
+    try t.expectEqual(1, g.sort.?.column);
+    try t.expect(mouse(&g, .press, f.body.x, f.body.y + 4) == .ignored);
+    try t.expect(mouse(&g, .press, f.body.x, f.body.y + 1) == .changed);
+    try t.expect(g.appendRows(1)); // scrollbar appears on redraw
+    const grown = try publish(&g, area);
+    try t.expect(grown.track.w == 1 and g.dragging());
+    _ = mouse(&g, .release, f.body.x, f.body.y + 4);
+    try t.expectEqual(1, g.selection().row_start);
+    try t.expectEqual(5, g.selection().row_end);
+    try t.expect(g.setRows(g.rows));
+    try t.expectEqual(4, g.selection().row_start); // replacement still resets the anchor
+}
+
+test "grid append validates count and invalidates only changed paint tickets" {
+    var g = try Grid.init(Grid.max_rows - 1, &.{5}, 0);
+    const area = Rect{ .w = 8, .h = 4 };
+    var ticket = g.begin(area).ticket;
+    try t.expect(!g.appendRows(2) and !g.appendRows(std.math.maxInt(usize)));
+    try t.expectEqual(Grid.max_rows - 1, g.rows);
+    try t.expect(g.appendRows(0) and !g.cancelDrag() and g.commit(ticket));
+    ticket = g.begin(area).ticket;
+    try t.expect(g.appendRows(1) and !g.commit(ticket));
+    try t.expectEqual(Grid.max_rows, g.rows);
+    try t.expect(!g.appendRows(1));
+}
+
+test "grid append keeps drag previews and cancellation restores original state" {
+    var g = try Grid.init(12, &.{ 5, 5 }, 0);
+    const area = Rect{ .w = 18, .h = 7 };
+    const frame = try publish(&g, area);
+    const x = frame.spans[0].separator.?;
+    _ = mouse(&g, .press, x, 0);
+    _ = mouse(&g, .move, x + 2, 0);
+    try t.expect(g.appendRows(1));
+    try t.expect(g.dragging() and g.width(0) == 7);
+    const pending = g.begin(area);
+    try t.expect(g.cancelDrag() and !g.commit(pending.ticket));
+    try t.expect(!g.cancelDrag() and g.width(0) == 5 and g.rows == 13);
+    _ = try publish(&g, area);
+    _ = mouse(&g, .press, x, 0);
+    try t.expect(g.appendRows(1));
+    _ = try publish(&g, area);
+    try t.expectEqual(9, mouse(&g, .release, x + 4, 0).resized.width);
+}
+
+test "grid thumb uses the painted count and adapts when appending shrinks it" {
+    var g = try Grid.init(12, &.{5}, 0);
+    const area = Rect{ .w = 8, .h = 7 };
+    const f = try publish(&g, area);
+    try t.expectEqual(3, f.thumb.h);
+    _ = mouse(&g, .press, f.thumb.x, f.thumb.y + 2);
+    try t.expect(g.appendRows(88));
+    _ = mouse(&g, .move, f.thumb.x, f.track.y + 5);
+    try t.expectEqual(6, g.cursor.row); // original last top row
+    const changed = try publish(&g, area);
+    try t.expect(changed.thumb.h == 1 and g.dragging());
+    _ = mouse(&g, .move, f.thumb.x, f.track.y + 4);
+    _ = mouse(&g, .release, f.thumb.x, f.track.y + 5);
+    try t.expectEqual(94, g.cursor.row);
+    try t.expect(!g.dragging());
+}

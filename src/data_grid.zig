@@ -63,6 +63,7 @@ sort: ?Sort = null,
 scroll: layout.Scroll = .{},
 window: layout.Layout = .{},
 published: Rect = .{},
+published_rows: usize = 0,
 serial: u32 = 0,
 pending: bool = false,
 painted: bool = false,
@@ -113,6 +114,19 @@ pub fn setRows(self: *Grid, rows: usize) bool {
     return true;
 }
 
+/// Grow an unchanged prefix of records by additional rows. Preserve the
+/// cursor, anchor, sort indicator and drag. Redraw to expose new rows.
+/// Existing cells and the scrollbar keep their last painted hit geometry.
+/// Use setRows instead if any record changed position.
+pub fn appendRows(self: *Grid, additional: usize) bool {
+    if (additional > max_rows - self.rows) return false;
+    if (additional != 0) {
+        self.rows += additional;
+        self.pending = false;
+    }
+    return true;
+}
+
 pub fn freeze(self: *Grid, count: usize) bool {
     if (count > self.columns) return false;
     self.invalidate();
@@ -123,7 +137,7 @@ pub fn freeze(self: *Grid, count: usize) bool {
 /// Move the active cell. A false return leaves the current range intact.
 pub fn select(self: *Grid, cell: Cell, extend: bool) bool {
     if (cell.row >= self.rows or cell.column >= self.columns) return false;
-    self.cancelDrag();
+    _ = self.cancelDrag();
     _ = self.move(cell, extend);
     self.pending = false;
     return true;
@@ -151,7 +165,7 @@ pub fn width(self: *const Grid, column: usize) ?usize {
 }
 
 fn invalidate(self: *Grid) void {
-    self.cancelDrag();
+    _ = self.cancelDrag();
     self.pending = false;
     self.painted = false;
 }
@@ -162,7 +176,7 @@ fn invalidate(self: *Grid) void {
 pub fn begin(self: *Grid, area: Rect) Frame {
     const limit = core.Grid.max_axis;
     const bounds = (Rect{ .w = limit, .h = limit }).intersect(area);
-    if (!std.meta.eql(bounds, self.window.bounds)) self.cancelDrag();
+    if (!std.meta.eql(bounds, self.window.bounds)) _ = self.cancelDrag();
     self.serial +%= 1;
     if (self.serial == 0) self.serial = 1;
     self.pending = true;
@@ -179,6 +193,7 @@ pub fn pendingFrame(self: *const Grid, ticket: u32) ?Frame {
 pub fn commit(self: *Grid, ticket: u32) bool {
     if (self.pendingFrame(ticket) == null) return false;
     self.published = self.window.bounds;
+    self.published_rows = self.rows;
     self.pending = false;
     self.painted = true;
     self.stale_press = false;
@@ -266,8 +281,11 @@ fn capture(self: *Grid, m: input.Mouse, kind: @FieldType(Drag, "kind")) void {
     self.pending = false;
 }
 
-fn cancelDrag(self: *Grid) void {
-    const drag = self.drag orelse return;
+/// Restore the selection, scroll and width from before a drag. Call when
+/// routing loses capture without delivering the final event to this grid.
+/// True requests a repaint. With no drag, leave even pending paint intact.
+pub fn cancelDrag(self: *Grid) bool {
+    const drag = self.drag orelse return false;
     self.cursor = drag.cursor;
     self.anchor = drag.anchor;
     self.scroll = drag.scroll;
@@ -277,6 +295,7 @@ fn cancelDrag(self: *Grid) void {
     }
     self.drag = null;
     self.pending = false;
+    return true;
 }
 
 fn inside(r: Rect, x: usize, y: usize) bool {
@@ -306,7 +325,7 @@ fn continueDrag(self: *Grid, frame: Frame, m: input.Mouse) Result {
             if (m.y < frame.body.y) {
                 target.row = self.cursor.row -| 1;
             } else if (m.y - frame.body.y >= frame.body.h) {
-                target.row = @min(self.cursor.row +| 1, self.rows - 1);
+                target.row = @min(self.cursor.row +| 1, self.published_rows - 1);
             } else target.row = @min(frame.end - 1, frame.first +| (m.y - frame.body.y));
             // Revealing a partially visible cell can change what lies
             // under a stationary pointer between press and release.
@@ -316,9 +335,10 @@ fn continueDrag(self: *Grid, frame: Frame, m: input.Mouse) Result {
             return if (release) .changed else result;
         },
         .thumb => |offset| {
-            const bar = widgets.Scrollbar.init(self.rows, frame.body.h, frame.first) orelse return .handled;
+            const bar = widgets.Scrollbar.init(self.published_rows, frame.body.h, frame.first) orelse return .handled;
             if (m.y == d.y or bar.travel == 0) return if (release) .changed else .handled;
-            const first = bar.firstAt(m.y -| frame.track.y -| offset);
+            // Appending records can shrink the thumb under the pointer.
+            const first = bar.firstAt(m.y -| frame.track.y -| @min(offset, bar.thumb - 1));
             const delta = @min(d.cursor.row -| d.scroll.first, frame.body.h - 1);
             self.scroll.first = first;
             _ = self.move(.{ .row = @min(self.rows - 1, first +| delta), .column = d.cursor.column }, false);
@@ -339,7 +359,7 @@ fn pointer(self: *Grid, m: input.Mouse) Result {
     const lost_release = m.kind == .move and m.button == .none;
     const stale_end = !self.painted and (m.kind == .release or (m.kind == .press and m.button == .left));
     if (self.drag != null and (lost_release or stale_end)) {
-        self.cancelDrag();
+        _ = self.cancelDrag();
         if (!self.painted) self.stale_press = true;
         return .changed;
     }
@@ -357,7 +377,7 @@ fn pointer(self: *Grid, m: input.Mouse) Result {
     // Some terminals drop the release when the pointer leaves the
     // window. Never silently publish a resize preview on the next press.
     if (m.button == .left and self.drag != null and self.drag.?.kind == .resize) {
-        self.cancelDrag();
+        _ = self.cancelDrag();
         self.stale_press = true;
         return .changed;
     }
@@ -408,12 +428,12 @@ fn pointer(self: *Grid, m: input.Mouse) Result {
 pub fn handle(self: *Grid, ev: input.Event) Result {
     if (self.drag != null) {
         if (ev == .paste_begin or (ev == .focus and !ev.focus) or (ev == .key and ev.key.code == .escape)) {
-            self.cancelDrag();
+            _ = self.cancelDrag();
             return .changed;
         }
         if (ev == .key) {
             if (self.drag.?.kind == .resize) {
-                self.cancelDrag();
+                _ = self.cancelDrag();
                 return switch (self.key(ev.key)) {
                     .ignored, .handled => .changed,
                     else => |result| result,
