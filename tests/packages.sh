@@ -280,7 +280,10 @@ const images = await ImageDeck.create({ mode: "cells" });
 const app: AppOptions = { overlay: images, maxRedrawFps: 30, draw(grid){ images.draw(grid, "A"); } };
 import { SessionView, Transcript } from "tidal-kit/session";
 import { LineEditor, osc52 } from "tidal-kit/line-editor";
-import { MarkdownStream } from "tidal-kit/markdown";
+import { MarkdownStream, formatLine } from "tidal-kit/markdown";
+// @ts-expect-error The state brand is private and has no runtime export.
+import { stateBrand } from "tidal-kit/markdown";
+formatLine("continued", formatLine("heading").state);
 const transcript = new Transcript({maxEntries: 512});
 transcript.push({id:"1", text:"日本語"});
 transcript.push({id:"1", delta:"テスト"});

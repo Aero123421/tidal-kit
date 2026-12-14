@@ -76,3 +76,6 @@ export declare class MarkdownStream {
   /** Clear retained lines, counters, parser state and partial input. Keep configured limits. */
   reset(): void;
 }
+
+// Keep the state brand private in this ambient module.
+export {};
