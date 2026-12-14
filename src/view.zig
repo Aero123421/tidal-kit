@@ -799,6 +799,7 @@ pub fn UI(comptime Id: type) type {
             pass = .{ .s = &s, .painting = true, .reveal = reveal, .path = &path };
             try self.walk(model, &pass, c, &root, self.theme, false, 1);
             if (dialog) |d| {
+                pass.scope = 1;
                 const overlay = scene.modal(c, d.title, d.options(self.theme, anchor));
                 const f = overlay.frame;
                 if (f.w != 0 and f.h != 0)
@@ -937,6 +938,19 @@ pub fn UI(comptime Id: type) type {
             if (!pass.painting) return self.register(model, pass, node, c, inactive);
             if (c.w == 0 or c.h == 0) return;
             const active = if (node.id) |id| pass.s.isFocused(Index.indexOf(id)) else false;
+            // Width was checked during registration. Only overlapping
+            // layouts need a second check with the complete paint order.
+            // Virtual shortcut targets skip paint and keep their width check.
+            if (pass.s.may_overlap and node.content == .button and pass.scope == pass.s.activeScope()) {
+                const index = Index.indexOf(node.id.?);
+                if (pass.s.buttonCaption(index, node.content.button) == .hidden) {
+                    self.controls[index].caption_visible = false;
+                    if (self.captured_id == index) {
+                        self.captured_id = null;
+                        self.press = .{};
+                    }
+                }
+            }
             try self.paint(model, node, c, t, active, inactive);
             if (inactive and node.id != null) switch (node.content) {
                 .button, .checkbox, .custom => {},
@@ -2828,6 +2842,44 @@ test "custom capture belongs to the focused control at its original clipped boun
         try t.expect(v.handle(&m, up).route(.status).?.local == null);
         try t.expect(v.captured() == null);
     }
+}
+
+test "covering only the button caption blocks activation and interrupts a held click" {
+    const V = TestUI;
+    const t = std.testing;
+    var m = struct {}{};
+    var v = V{};
+    var grid = try core.Grid.init(t.allocator, 8, 1);
+    defer grid.deinit();
+    const c = grid.canvas();
+    const button = V.button(.save, "Delete").shortcut('d').onRelease();
+    const cover = V.button(.cancel, "Busy").disabled(true);
+    const middle = c.view(.{ .x = 1, .w = 6, .h = 1 });
+    v.draw(&m, c, button);
+    var pointer = mouseEvent(0, 0, .left);
+    _ = v.handle(&m, pointer);
+    try t.expect(v.captured_id != null);
+
+    // Supply intersecting siblings directly to both layout passes.
+    var s = v.router();
+    s.beginFrame();
+    var pass = V.Pass{ .s = &s };
+    for ([_]bool{ false, true }) |painting| {
+        pass.painting = painting;
+        try v.walk(&m, &pass, c, &button, v.theme, false, 1);
+        try v.walk(&m, &pass, middle, &cover, v.theme, false, 1);
+        if (!painting) {
+            s.endFrame();
+            v.save(&s);
+        }
+    }
+    try t.expect(v.focused() == .save and v.captured_id == null);
+    try t.expect(v.handle(&m, keyEvent(.enter)).rejected == .save);
+    try t.expect(v.handle(&m, .{ .key = .{ .code = .char, .cp = 'd', .mods = .{ .alt = true } } }).rejected == .save);
+    v.draw(&m, c, button);
+    pointer.mouse.kind = .release;
+    try t.expect(v.handle(&m, pointer).activated == null);
+    try t.expect(v.handle(&m, keyEvent(.enter)).activated == .save);
 }
 
 test "unreadable action captions keep focus but reject clicks, keys and shortcuts" {

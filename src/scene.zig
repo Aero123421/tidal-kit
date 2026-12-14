@@ -5,12 +5,14 @@ const std = @import("std");
 const core = @import("core.zig");
 const input = @import("input.zig");
 const widgets = @import("widgets.zig");
+const unicode = @import("unicode.zig");
 const layout = @import("layout.zig");
 const Rect = core.Rect;
 const Canvas = core.Canvas;
 const Point = layout.Point;
 
 pub const Id = u64;
+pub const Caption = enum(u32) { hidden, partial, full };
 pub const Press = @import("press.zig");
 pub const root_scope: Id = 0;
 
@@ -139,6 +141,8 @@ pub const Scene = struct {
     cancelled_drag: bool = false,
     building: bool = false,
     invalidated: bool = false,
+    // Cleared only when the active scope is known to be disjoint.
+    may_overlap: bool = true,
     epoch: usize = 0,
 
     pub fn init(regions: []Region, scopes: []Scope) Scene {
@@ -219,6 +223,7 @@ pub const Scene = struct {
     // just those bands in front-to-back order with one bit per axis position.
     // Caller-provided region storage has no fixed length limit.
     fn hideCovered(s: *Scene) void {
+        s.may_overlap = false;
         if (s.len < 2) return;
         const limit = core.Grid.max_axis;
         const scope = s.activeScope();
@@ -244,6 +249,7 @@ pub const Scene = struct {
         }
         // A single row or column of disjoint controls needs no sweep.
         if (!overlaps) return;
+        s.may_overlap = true;
         var bits: [limit / 64]u64 = undefined;
         var it = edges.iterator(.{});
         while (it.next()) |y| {
@@ -424,6 +430,57 @@ pub const Scene = struct {
     pub fn hit(s: *const Scene, x: usize, y: usize) ?Id {
         return s.regions[s.hitIndex(x, y) orelse return null].id;
     }
+
+    /// Check the centered label of a widgets.buttonState in this region.
+    /// Pass the original text and register all covering regions in paint
+    /// order. The query uses geometry only and never borrows painted cells.
+    /// Require .full for actions whose entire name must be readable.
+    pub fn buttonCaption(s: *const Scene, id: Id, label: []const u8) Caption {
+        if (s.building or s.invalidated) return .hidden;
+        const i = s.valid(id, false) orelse return .hidden;
+        const r = s.regions[i];
+        const b = r.bounds;
+        const y = b.y + (b.h - 1) / 2;
+        if (y < r.clip.y or y >= r.clip.y + r.clip.h) return .hidden;
+        const text = widgets.actionCaption(label, b.w) orelse return .hidden;
+        const run = widgets.fitLabel(text, b.w, .center);
+        const start = b.x + run.x;
+        const end = start + run.cells;
+        const left = @max(start, r.clip.x);
+        const right = @min(end, r.clip.x + r.clip.w);
+        if (left >= right) return .hidden;
+
+        var intact = left == start and right == end;
+        const fitted: Caption = if (run.text.len == label.len) .full else .partial;
+        if (intact and (!s.may_overlap or i + 1 == s.len)) return fitted;
+
+        // One bit per column on the caption row. Intersect whole spans
+        // once instead of hit-testing every cell against all later layers.
+        var exposed = std.StaticBitSet(core.Grid.max_axis).initEmpty();
+        exposed.setRangeValue(.{ .start = left, .end = right }, true);
+        for (s.regions[i + 1 .. s.len]) |*above| {
+            if (!above.pointer or above.hidden or above.scope != r.scope) continue;
+            const a = above.clip;
+            if (y < a.y or y >= a.y + a.h) continue;
+            const lo = @max(left, a.x);
+            const hi = @min(right, a.x + a.w);
+            if (lo >= hi) continue;
+            if (lo == left and hi == right) return .hidden;
+            exposed.setRangeValue(.{ .start = lo, .end = hi }, false);
+            intact = false;
+        }
+        if (intact) return fitted;
+        var x = start;
+        var rest = run.text;
+        while (unicode.next(rest)) |g| {
+            if (!unicode.spaceSeparator(g.cp) and exposed.isSet(x) and
+                (g.width == 1 or exposed.isSet(x + 1))) return .partial;
+            rest = rest[g.len..];
+            x += g.width;
+        }
+        return .hidden;
+    }
+
     /// Override automatic capture, e.g. from a bubbling parent drag handler.
     pub fn capture(s: *Scene, id: Id) bool {
         if (s.building or s.valid(id, false) == null) return false;
@@ -971,6 +1028,74 @@ test "modal and popover geometry respect subviews, narrow screens and wide glyph
     try expect(tiny.frame.w == 1 and tiny.body.w == 0);
     const empty = popover(c, v.view(.{}), "", .{});
     try expect(empty.frame.w == 0 and empty.frame.h == 0);
+}
+
+test "button caption follows centered source glyphs through disabled layers and scopes" {
+    var grid = try core.Grid.init(std.testing.allocator, 70, 6);
+    defer grid.deinit();
+    const c = grid.canvas().view(.{ .x = 60, .y = 1, .w = 8, .h = 4 });
+    var regions: [7]Region = undefined;
+    var scopes: [1]Scope = undefined;
+    var s = Scene.init(&regions, &scopes);
+    for ([_]Caption{ .full, .partial, .hidden }, 0..) |expected, n| {
+        s.beginFrame();
+        try s.register(1, c, .{});
+        try expect(s.buttonCaption(1, "Delete") == .hidden);
+        try s.register(2, c, .{ .pointer = false });
+        try s.register(3, c, .{ .scope = 8 });
+        try s.register(4, c.view(.{ .y = 2, .w = 8, .h = 2 }), .{});
+        try s.register(5, c.view(.{ .x = 7, .w = 1, .h = 4 }), .{});
+        if (n >= 1) try s.register(6, c.view(.{ .x = 1, .y = 1, .w = 3, .h = 1 }), .{ .disabled = true });
+        if (n >= 2) try s.register(7, c.view(.{ .x = 4, .y = 1, .w = 3, .h = 1 }), .{ .disabled = true });
+        s.endFrame();
+        try expect(s.hit(60, 2) == 1);
+        try expect(s.buttonCaption(1, "Delete") == expected);
+        try expect(s.buttonCaption(1, " 👩‍💻 ") == if (n == 0) Caption.full else Caption.hidden);
+        try expect(s.buttonCaption(2, "Delete") == .hidden);
+        try expect(s.buttonCaption(3, "Delete") == .hidden);
+        try expect(s.buttonCaption(6, "x") == .hidden);
+    }
+    try s.push(8);
+    try expect(s.buttonCaption(3, "Delete") == .full);
+    s.invalidate();
+    try expect(s.buttonCaption(3, "Delete") == .hidden);
+}
+
+test "button caption distinguishes truncation from an ellipsis or incomplete glyph" {
+    var grid = try core.Grid.init(std.testing.allocator, 8, 3);
+    defer grid.deinit();
+    const c = grid.canvas();
+    var regions: [2]Region = undefined;
+    var s = Scene.init(&regions, &.{});
+    for (1..4) |width| {
+        s.beginFrame();
+        const strip = c.view(.{ .w = width, .h = 1 });
+        try s.register(1, strip, .{});
+        s.endFrame();
+        widgets.buttonState(strip, "削除", .normal, .{});
+        try expect(strip.get(0, 0).cp == if (width == 1) @as(u21, '…') else '削');
+        try expect(s.buttonCaption(1, "削除") == if (width == 1) Caption.hidden else Caption.partial);
+        try expect(s.buttonCaption(1, "Delete") == .partial);
+        try expect(s.buttonCaption(1, "é") == .full);
+        try expect(s.buttonCaption(1, "  ") == .hidden);
+    }
+    s.beginFrame();
+    try s.register(1, c.view(.{ .w = 3, .h = 1 }), .{});
+    try s.register(2, c.view(.{ .w = 2, .h = 1 }), .{});
+    s.endFrame();
+    try expect(s.buttonCaption(1, "Delete") == .hidden); // Only the ellipsis survives.
+    s.beginFrame();
+    try s.register(1, c.view(.{ .x = 4, .w = 4, .h = 3 }), .{});
+    try s.register(2, c, .{ .parent = 1 });
+    s.endFrame();
+    try expect(s.buttonCaption(2, "海") == .hidden); // Only the continuation cell survives.
+    try expect(s.buttonCaption(2, "海風") == .partial);
+    try expect(s.buttonCaption(2, "海風山川") == .partial);
+    s.beginFrame();
+    try s.register(1, c.view(.{ .w = 8, .h = 1 }), .{});
+    try s.register(2, c, .{ .parent = 1 });
+    s.endFrame();
+    try expect(s.buttonCaption(2, "Delete") == .hidden);
 }
 
 test "combined sibling coverage drops focus and consumes interrupted drag before a replacement" {

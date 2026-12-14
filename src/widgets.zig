@@ -89,19 +89,26 @@ fn row(c: Canvas, y: usize, x: usize, w: usize) Canvas {
 
 const prefix = uni.fitPrefix;
 
-/// One line of text on row 0. Other cells remain untouched.
-pub fn label(c: Canvas, str: Text, alignment: Align, style: Style) void {
-    if (c.w == 0 or c.h == 0) return;
-    const span = prefix(str, c.w, true);
+/// Source text and its horizontal position. A trailing synthetic ellipsis
+/// occupies a cell when clipped but is not part of the returned text.
+pub fn fitLabel(str: Text, width: usize, alignment: Align) struct { x: usize, cells: usize, text: Text, clipped: bool } {
+    const span = prefix(str, width, true);
     const clipped = span.bytes < str.len;
-    const slack = c.w - span.cells - @as(usize, @intFromBool(clipped));
+    const slack = width - span.cells -| @as(usize, @intFromBool(clipped));
     const x = switch (alignment) {
         .left => 0,
         .center => slack / 2,
         .right => slack,
     };
-    _ = c.text(x, 0, str[0..span.bytes], style);
-    if (clipped) c.put(x + span.cells, 0, '…', style);
+    return .{ .x = x, .cells = span.cells, .text = str[0..span.bytes], .clipped = clipped };
+}
+
+/// One line of text on row 0. Other cells remain untouched.
+pub fn label(c: Canvas, str: Text, alignment: Align, style: Style) void {
+    if (c.w == 0 or c.h == 0) return;
+    const run = fitLabel(str, c.w, alignment);
+    _ = c.text(run.x, 0, run.text, style);
+    if (run.clipped) c.put(run.x + run.cells, 0, '…', style);
 }
 
 /// Draw a literal slash-separated path on row 0. Keep whole trailing
