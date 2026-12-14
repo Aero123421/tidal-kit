@@ -23,4 +23,17 @@ pub fn main() !void {
     try row(&data);
     var ticks: [7]f64 = undefined;
     try row(Scale.init(.log, 100, 1, 0, 100).?.ticks(&ticks));
+    const time = Scale.init(.linear, 1, 5, 8, 0).?;
+    const series = @import("tidal").Series.init(&.{ 0, 1, 1, 1, 1, 1, 1, 1, 2, 3, 4, 5, 5, 6 }).?;
+    const ys = [_]f64{ 2, 100, 1000, 10, 100, 0, 1, 10, 1, 1e5, 100, gap, 1, 3 };
+    var picks: [3]f64 = undefined;
+    for (&picks, [_]f64{ 7, 4, 0 }) |*pick, at| pick.* = @floatFromInt(series.nearest(time, at).?);
+    try row(&picks);
+    var it = series.points(&ys, time, y).?;
+    var values: [56]f64 = undefined;
+    var n: usize = 0;
+    while (it.next()) |pt| : (n += 4) {
+        values[n..][0..4].* = .{ @floatFromInt(pt.index), pt.x, pt.y, if (pt.move) 1 else 0 };
+    }
+    try row(values[0..n]);
 }

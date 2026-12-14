@@ -28,5 +28,23 @@ int main(void) {
     uint32_t n = tidal_scale_ticks(&rev, ticks, 7);
     assert(n <= 7);
     row(ticks, n);
+    assert(tidal_scale_init(&x, TIDAL_SCALE_LINEAR, 1, 5, 8, 0));
+    double xs[] = {0, 1, 1, 1, 1, 1, 1, 1, 2, 3, 4, 5, 5, 6};
+    double ys[] = {2, 100, 1000, 10, 100, 0, 1, 10, 1, 1e5, 100, NAN, 1, 3};
+    p[0] = tidal_series_nearest(&x, xs, 14, 7);
+    p[1] = tidal_series_nearest(&x, xs, 14, 4);
+    p[2] = tidal_series_nearest(&x, xs, 14, 0);
+    row(p, 3);
+    tidal_series_point points[14];
+    double values[56];
+    n = tidal_series_points(&x, &y, xs, ys, 14, points, 14);
+    assert(n <= 14);
+    for (uint32_t i = 0; i < n; ++i) {
+        values[4*i] = points[i].index;
+        values[4*i+1] = points[i].x;
+        values[4*i+2] = points[i].y;
+        values[4*i+3] = points[i].move;
+    }
+    row(values, 4*n);
     return 0;
 }
