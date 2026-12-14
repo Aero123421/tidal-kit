@@ -107,6 +107,10 @@ def check(browser, reduce):
         old = page.evaluate('nFrames')
         page.set_viewport_size(dict(width=w,height=h))
         wait(f'nFrames > {old} && Math.abs(studio.width / studio.height - {w/h}) < 0.01')
+        if (w,h) == (270,205):
+            # The canvas wordmark ends at y=18 and the STUDY caption starts near y=70.
+            guide = page.locator("#guide").bounding_box()
+            assert guide["y"] > 18 and guide["y"] + guide["height"] < 70
     page.tap("#guide")
     expect(page.locator("dialog")).to_be_visible()
     page.click("#language")
