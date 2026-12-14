@@ -49,13 +49,60 @@ const Dashboard = struct {
         return .redraw;
     }
 
+    fn dashboard(self: *Dashboard, c: ui.Canvas, theme: ui.widgets.Theme) void {
+        // Keep the palette and exit keys even when the page shortcut has to go.
+        const footer = c.view(.{ .y = c.h -| 1, .w = c.w, .h = 1 });
+        var hints = ui.hints.Options.themed(theme);
+        hints.alignment = .center;
+        _ = ui.hints.draw(footer, &.{
+            .{ .key = if (c.w >= 10) "Ctrl+P" else "^P", .label = "Commands", .compact = if (c.w < 24) "" else null, .priority = 2 },
+            .{ .key = if (self.activity) "o" else "a", .label = if (self.activity) "Overview" else "Activity" },
+            .{ .key = "Esc", .label = "Quit", .compact = if (c.w < 15) "" else null, .priority = 3 },
+        }, hints) catch unreachable;
+        if (c.h < 3) return;
+
+        const tip = c.h >= 10 and c.w >= 33;
+        const available = c.h - 2 - @as(usize, @intFromBool(tip));
+        const w = @min(c.w, 36);
+        const h = @min(available, 5);
+        const run = c.view(.{ .x = (c.w - w) / 2, .y = 1 + (available - h) / 2, .w = w, .h = h });
+        var body = run;
+        if (w >= 26 and h == 5) {
+            const panel = ui.widgets.panel(run, "Sample run", theme);
+            body = panel.view(panel.bounds().inset(1, 0));
+        }
+        const Row = struct { []const u8, []const u8 };
+        const rows: [3]Row = if (self.activity)
+            .{ .{ "Build started", "00:00" }, .{ "Build passed", "00:04" }, .{ "Tests passed", "00:06" } }
+        else
+            .{ .{ if (w < 17) "2/2 passed" else "Two checks passed", "6 s" }, .{ "Build", "4 s" }, .{ "Tests", "2 s" } };
+        // Keep the latest activity on short screens. Drop times before labels.
+        const first = if (self.activity) rows.len -| body.h else 0;
+        for (rows[first..], 0..) |item, y| {
+            const line = body.view(.{ .y = y, .w = body.w, .h = 1 });
+            ui.widgets.label(line, item[0], .left, theme.normal());
+            if (ui.width(item[0]) + ui.width(item[1]) < line.w)
+                ui.widgets.label(line, item[1], .right, .{ .fg = theme.accent, .bg = theme.bg });
+        }
+        if (tip) {
+            const line = c.view(.{ .y = c.h - 2, .w = c.w, .h = 1 });
+            ui.widgets.label(line, if (self.activity) "Try \"home\" or \"theme\" in Commands" else "Try \"log\" or \"theme\" in Commands", .center, .{ .fg = theme.muted, .bg = theme.bg });
+        }
+    }
+
     pub fn draw(self: *Dashboard, c: ui.Canvas, _: ui.app.Frame) void {
         const theme: ui.widgets.Theme = if (self.contrast) .highContrastDark else .{};
         c.clear(theme.normal());
-        const title = if (self.activity) "Activity  /  Build passed · Tests passed" else "Overview  /  Two checks passed";
-        ui.widgets.label(c, title, .left, theme.normal());
-        if (!self.visible and c.h > 1) ui.widgets.label(c.view(.{ .y = c.h - 1, .w = c.w, .h = 1 }), "Ctrl+P Commands   a Activity   o Overview   Esc Quit", .left, .{ .fg = theme.muted, .bg = theme.bg });
-        if (!self.visible) return;
+        ui.widgets.label(c, if (self.activity) "Activity" else "Overview", .left, .{ .fg = theme.accent, .bg = theme.bg, .attrs = .{ .bold = true } });
+        // The setting should be visible even with NO_COLOR.
+        if (c.w >= 16) {
+            const status: []const u8 = if (c.w >= 26)
+                (if (self.contrast) "High contrast on" else "High contrast off")
+            else
+                (if (self.contrast) "High" else "Normal");
+            ui.widgets.label(c, status, .right, theme.normal());
+        }
+        if (!self.visible) return self.dashboard(c, theme);
         const w = @min(c.w, 52);
         const h = @min(c.h, commands.len + 4);
         const modal = c.view(.{ .x = (c.w - w) / 2, .y = (c.h - h) / 2, .w = w, .h = h });
@@ -116,6 +163,9 @@ test "batched events stay in the modal until cancellation or a valid choice" {
     _ = screen.press(.enter);
     _ = screen.step(10);
     try screen.expectContains("Activity");
+    try screen.expectContains("Tests passed");
+    try screen.expectContains("Ctrl+P");
+    try screen.expectContains("Esc Quit");
     try t.expect(!app.visible and app.activity);
     try t.expect(screen.step(1_000) == null);
     try t.expect(screen.press(.escape) == .quit);

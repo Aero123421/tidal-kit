@@ -6,10 +6,12 @@ Start here for Zig. For the same selection and dispatch rules in another languag
 
 From the repository root with Zig 0.14.1, run `zig build commands`. For a reproducible 60 × 12 preview without a terminal, run `zig build commands -- --snapshot`.
 
-- Press Ctrl+P, type `show log`, then press Enter. The dashboard switches to Activity. The word `show` matches the title and `log` matches an alias.
+- Press Ctrl+P, type `show log`, then press Enter. Activity shows the sample build and test events. The word `show` matches the title and `log` matches an alias.
 - Open it again and search for `export`. The selected row explains why export is disabled. Enter keeps the palette open.
-- Press Ctrl+U to clear the query. Search for `theme` and press Enter to toggle high contrast.
-- Esc dismisses the palette. A second Esc exits the dashboard.
+- Press Ctrl+U to clear the query. Search for `theme` and press Enter. The header shows the high contrast setting even with `NO_COLOR=1`.
+- With the palette closed, press **o** for the Overview or **a** for Activity. Esc dismisses an open palette or quits from the dashboard.
+
+Try 40 × 10 cells. The [keyboard hints](HINTS.md) show the shortcut for the other page alongside Ctrl+P and Esc. In a narrower window, the page shortcut still works when its hint disappears. The activity list keeps the newest events visible and omits timestamps when space is tight.
 
 ## Register commands
 
@@ -41,7 +43,7 @@ Call `palette.reset()` when opening. Route events to `palette.handle(ev)` while 
 | `.cancelled` | Dismiss and restore focus. |
 | `.chosen` | Dismiss and dispatch the returned ID after checking current application state. |
 
-Draw the dashboard first, then call `palette.draw(body, theme)` on a clipped canvas. Use `ui.widgets.panel` for a border or pass a small canvas directly. The first line is the query. Three lines allow a query, a result and a footer with a disabled reason or keyboard help. Shortcut hints disappear below 24 available result columns. A one-line view has room only for the query. Use `palette.selected()` for a preview, `palette.query()` for the current borrowed text and `palette.count()` for the number of matches.
+Draw the page header first, then call `palette.draw(body, theme)` on a clipped canvas while the palette is open. Use `ui.widgets.panel` for a border or pass a small canvas directly. The first line is the query. Three lines allow a query, a result and a footer with a disabled reason or keyboard help. Shortcut hints disappear below 24 available result columns. A one-line view has room only for the query. Use `palette.selected()` for a preview, `palette.query()` for the current borrowed text and `palette.count()` for the number of matches.
 
 When space is tight, the palette drops the selection marker and keeps the highlight in reverse video. Two columns can show a whole wide glyph. If even the first glyph cannot fit, `↔` asks for more space and Enter waits for a visible result. In a single result column, repaint after moving or filtering before confirming. Before the first draw, keyboard-only callers can still submit a selection.
 
