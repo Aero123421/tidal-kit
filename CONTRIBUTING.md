@@ -108,7 +108,7 @@ The eight [standalone archives](docs/INSTALL-NATIVE.md#choose-a-package) sit bes
 
 ### Compare a clean build with the SDK
 
-The manual [release rehearsal](.github/workflows/ci.yml) builds twice. The second build starts from a Git archive without the generated Wasm modules or HTML pages and uses empty caches. For a local check, use Zig 0.14.1 and a fresh checkout of the same revision. From its root, point `sdk` to the unpacked distribution.
+The manual [release rehearsal](.github/workflows/ci.yml) builds twice. The first job uploads the SDK as a workflow artifact. Four runners test the same ZIP, check their target identities and upload one host report each. Use [host checks](docs/HOST-CHECK.md) to compare the reports with the manifest you intend to publish. The second build starts from a Git archive without the generated Wasm modules or HTML pages and uses empty caches. For a local check, use Zig 0.14.1 and a fresh checkout of the same revision. From its root, point `sdk` to the unpacked distribution.
 
 ```sh
 sdk=/absolute/path/to/extracted/tidal-kit

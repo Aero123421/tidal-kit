@@ -290,7 +290,7 @@ jobs:
           python tests/native_apps.py --prefix zig-out --static -v
           python tests/workers.py --prefix zig-out --static
           python -I tests/review_parity.py --prefix zig-out --static
-  rehearsal:
+  assemble:
     if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
     timeout-minutes: 120
@@ -320,7 +320,82 @@ jobs:
           python tools/package.py
           (cd release && sha256sum -c *.zip.sha256 *.tar.gz.sha256)
           python -I tests/native_library.py --archives release -v
-          unzip -q 'release/*.zip' -d "$RUNNER_TEMP/rehearsal"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sdk
+          path: release/
+          compression-level: 0
+          if-no-files-found: error
+  packaged:
+    needs: assemble
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            target: linux-x64
+          - os: ubuntu-24.04-arm
+            target: linux-arm64
+          - os: macos-15
+            target: macos-arm64
+          - os: windows-2025
+            target: windows-x64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: sdk
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: python -m pip install --only-binary=:all: ziglang==0.14.1
+      - name: Check the same ZIP on every target
+        shell: bash
+        run: |
+          python -c "import pathlib,hashlib; f, = pathlib.Path().glob('TidalKit-*.zip'); assert hashlib.sha256(f.read_bytes()).hexdigest() == pathlib.Path(str(f) + '.sha256').read_text().split()[0]"
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            python -m zipfile -e TidalKit-*.zip .
+          else
+            unzip -q 'TidalKit-*.zip'
+          fi
+          cd tidal-kit
+          python -I tools/host_check.py --require-all --out ../host.json || { cat ../host.json; exit 1; }
+          cat ../host.json
+          python -c "import json; assert json.load(open('../host.json'))['target'] == '${{ matrix.target }}'"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: host-${{ matrix.target }}
+          path: host.json
+          if-no-files-found: error
+  rehearsal:
+    needs: assemble
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Install the pinned Zig compiler
+        run: |
+          python -m pip install --only-binary=:all: ziglang==0.14.1
+          python -c 'import pathlib, ziglang; print(pathlib.Path(ziglang.__file__).parent)' >> "$GITHUB_PATH"
+      - uses: actions/download-artifact@v4
+        with:
+          name: sdk
+          path: release
+      - name: Extract the packaged SDK
+        run: unzip -q 'release/*.zip' -d "$RUNNER_TEMP/rehearsal"
       - name: Compare the SDK with an independent build
         shell: bash
         run: |
@@ -353,7 +428,6 @@ jobs:
       - name: Check the assembly and run the extracted applications
         run: |
           cd "$RUNNER_TEMP/rehearsal/tidal-kit"
-          python -I tools/verify.py --compare-build "$GITHUB_WORKSPACE"
           python -I tests/c_starters.py
           python tools/verify.py --terminal --expect-host linux-x64
           python -I tests/doctor.py
@@ -427,5 +501,5 @@ jobs:
           done
           (cd bindings/react && npm run build:example && python3 test-session.py && python3 test-session.py .verify/counter.js)
           sh tests/packages.sh
-          python3 bench/review_wire.py
+          python3 -I bench/review_wire.py
           node bench/session.mjs --seconds 3
