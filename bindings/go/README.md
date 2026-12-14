@@ -1471,10 +1471,58 @@ func preview(s *tidal.Surface, data []byte) error {
 
 For repeated draws, keep `p` on your model, load only when the source changes, then close it when the app exits. Copies share one lifetime. A failed load or resize leaves the previous image intact. PNG input supports non-interlaced 8-bit images up to 16 MiB, 8192 × 8192 and 16,777,216 total source pixels. Set `AllowTall` for sources up to 32,768 rows. The decoder fits within `MaxWidth` and `MaxHeight` (default 1280 × 960) without enlarging. Use `errors.Is(err, tidal.PNGTooLarge)` to distinguish a size rejection.
 
-- **Drawing.** Pixel surfaces hold up to 8,388,608 pixels with axes of 1–8192. Use `PixelRect` for geometry, `Color` for 0xRRGGBB and alpha 0–255. `PixelFont.Measure` and `Text` share the same advance. For host-shaped text, pass an 8-bit coverage bitmap to `Mask`.
+- **Drawing.** Pixel surfaces hold up to 8,388,608 pixels with axes of 1–8192. Use `PixelRect` for geometry, `Color` for 0xRRGGBB and alpha 0–255. `PixelSurface.Metrics` and `Text` share the same advance. For host-shaped text, pass an 8-bit coverage bitmap to `Mask`.
 - **Clipping.** Call `p.Clip(area, func() error { return p.Clear(0x101321) })`. Coordinates stay absolute. Clips intersect, nest up to 32 levels and unwind even on error or panic. Use one goroutine for the full callback. Finish clipping before resizing or loading a PNG.
 - **Transfer.** `RGB` returns an independent copy. `CopyRGB` reuses a caller buffer. `WriteRGB` replaces all pixels, bypassing the clip. `Composite` scales a packed RGB source into a rectangle.
 - **Kitty graphics.** `p.Kitty(id, cols, rows)` and `p.RemoveKitty(id)` return Go-owned command bytes without writing to a terminal. Reserve a unique nonzero image ID. Only send the bytes to a terminal known to support the protocol. Use `DrawTo` for app-managed graphics and cell fallback.
+
+### Measure localized pixel labels
+
+With `-tags tidal_pixels`, this example centers a label by its ink bounds
+and aligns its baseline at y=22. Run once without an argument, then pass
+a matching `labels.tka` as the first argument. For a font containing 海
+and 月, `Missing` drops from two to zero and `Fallback` becomes two.
+
+```go
+package main
+
+import (
+    "fmt"
+    "math"
+    "os"
+    tidal "github.com/Aero123421/tidal-kit/bindings/go/v2"
+)
+
+func main() {
+    p, err := tidal.NewPixelSurface(128, 32)
+    if err != nil { panic(err) }
+    defer p.Close()
+    if len(os.Args) > 1 {
+        data, err := os.ReadFile(os.Args[1])
+        if err != nil { panic(err) }
+        if err := p.SetAtlas(data); err != nil { panic(err) }
+    }
+    const label = "海月 42"
+    font := tidal.PixelFont{Size: 16}
+    m, err := p.Metrics(label, font)
+    if err != nil { panic(err) }
+    x := float32(math.Round(float64(128-m.Left-m.Right) / 2))
+    advance, err := p.Text(x, 22-m.Baseline, label, font, 0xffffff, 255)
+    if err != nil { panic(err) }
+    fmt.Printf("advance=%.2f fallback=%d missing=%d\n", advance, m.Fallback, m.Missing)
+}
+```
+
+To generate the file from a font you can redistribute, run
+`python3 src/fonts/coverage.py --font /path/to/font.otf --size 16 --chars "海月" --out labels.tka`
+in the source checkout. Only generation needs Pillow. Include any required font notices.
+
+`SetAtlas` copies up to 16 MiB. The masks apply at exact sizes for both
+weights and survive resizing and PNG loads. A failed replacement keeps the
+previous atlas. Redraw after `SetAtlas` or `ClearAtlas`. `PixelFont.Measure`
+uses only the built-in font. `Metrics` includes the atlas and accepts up to
+4,096 UTF-8 bytes. Its bounds can extend beyond the advance and are all
+zero for text without ink.
 
 ### Paint a color scale
 

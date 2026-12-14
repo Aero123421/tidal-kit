@@ -1,6 +1,6 @@
 //! Private native declarations for include/tidal_pixels.h (ABI 1).
 //! Rust passes slices directly and uses the detailed PNG status entry point.
-use crate::{Gradient, ImageViewport, PathBounds, PathCommand, PixelTrace, Transform};
+use crate::{Gradient, ImageViewport, PathBounds, PathCommand, PixelTrace, TextMetrics, Transform};
 use std::ffi::c_void;
 
 type Context = *mut c_void;
@@ -297,6 +297,16 @@ extern "C" {
         bold: u32,
         tracking: f32,
     ) -> f32;
+    pub fn tidal_pixels_set_atlas(ctx: Context, data: *const u8, len: u32) -> u32;
+    pub fn tidal_pixels_metrics(
+        ctx: *const c_void,
+        value: *const u8,
+        len: u32,
+        size: f32,
+        bold: u32,
+        tracking: f32,
+        out: *mut TextMetrics,
+    ) -> u32;
     pub fn tidal_pixels_text(
         ctx: Context,
         x: f32,

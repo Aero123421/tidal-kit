@@ -3,7 +3,7 @@
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use tidal_kit::{
     Error, ImageOptions, PixelCanvas, PixelError, PixelFont, PixelRect, PixelSurface, PngOptions,
-    Result, Tidal,
+    Result, TextMetrics, Tidal,
 };
 
 #[test]
@@ -137,6 +137,99 @@ fn shapes_colors_and_font_advance() -> Result<()> {
         assert_eq!(result, Err(Error::Pixels(PixelError::Draw)));
     }
     assert!(image.rgb().iter().any(|&v| v > 0));
+    Ok(())
+}
+
+// TKA1. One 3 × 2 coverage mask for 海 at size 16, bearing (-1, 2), advance 8.25.
+const ATLAS: &[u8] = b"TKA1\0\0\x01\0\
+    \x77\x6d\0\0\x1c\0\0\0\x03\0\x02\0\xff\xff\x02\0\x10\x02\x10\0\
+    \xff\x80\0\0\x40\xff";
+
+#[test]
+fn atlas_metrics_follow_the_surface_and_drawn_masks() -> Result<()> {
+    let mut image = PixelSurface::new(1, 1)?;
+    let font = PixelFont::new(16.);
+    let original = image.metrics("海", font)?;
+    assert_eq!((original.fallback, original.missing), (0, 1));
+    let mut bytes = ATLAS.to_vec();
+    image.set_atlas(&bytes)?;
+    bytes.fill(0);
+    for bad in [&[][..], &bytes, &ATLAS[..33], &vec![0; (16 << 20) + 1]] {
+        assert_eq!(image.set_atlas(bad), Err(Error::Pixels(PixelError::Atlas)));
+    }
+    image.load_png_exact(PNG, 0)?;
+    image.resize(64, 24)?;
+    let expected = TextMetrics {
+        advance: 8.25,
+        baseline: 16. * 0.864,
+        left: -1.,
+        top: 2.,
+        right: 2.,
+        bottom: 4.,
+        fallback: 1,
+        missing: 0,
+    };
+    assert_eq!(image.metrics("海", font)?, expected);
+    assert_eq!(
+        image.metrics("海", PixelFont { bold: true, ..font })?,
+        expected
+    );
+    assert_eq!(image.metrics("海", PixelFont::new(16.5))?.missing, 1);
+    assert_eq!(PixelSurface::new(1, 1)?.metrics("海", font)?, original);
+    assert_eq!(font.measure("海")?, original.advance);
+    let mixed = image.metrics("A海月", font)?;
+    assert_eq!((mixed.fallback, mixed.missing), (1, 1));
+    assert_eq!(
+        image.canvas().text(0., 0., "A海月", font, 0, 0)?,
+        mixed.advance
+    );
+
+    image
+        .canvas()
+        .with_clip(PixelRect::new(0., 0., 2., 4.), |c| {
+            assert_eq!(c.metrics("海", font)?, expected);
+            assert_eq!(c.text(1., 0., "海", font, 0xffffff, 255)?, expected.advance);
+            Ok(())
+        })?;
+    assert_eq!(image.color_at(0, 2), Some(0xffffff));
+    assert_eq!(image.color_at(1, 2), Some(0x808080));
+    assert_eq!(image.color_at(2, 3), Some(0)); // clipped
+    image.clear_atlas()?;
+    assert_eq!(image.metrics("海", font)?, original);
+    assert_eq!(image.color_at(0, 2), Some(0xffffff));
+    Ok(())
+}
+
+#[test]
+fn metrics_observe_byte_limits_and_separate_ink_from_advance() -> Result<()> {
+    let image = PixelSurface::new(1, 1)?;
+    let font = PixelFont::new(16.);
+    let spaces = image.metrics("   ", font)?;
+    assert!(spaces.advance > 0.);
+    assert_eq!(
+        (spaces.left, spaces.top, spaces.right, spaces.bottom),
+        (0., 0., 0., 0.)
+    );
+    let tight = PixelFont {
+        tracking: -64.,
+        ..font
+    };
+    assert_eq!(image.metrics("AV", tight)?.advance, 0.);
+    let limit = "é".repeat(2048);
+    assert_eq!(image.metrics(&limit, font)?.advance, font.measure(&limit)?);
+    for result in [
+        image.metrics(&(limit + "a"), font),
+        image.metrics("A", PixelFont::new(f32::NAN)),
+        image.metrics(
+            "A",
+            PixelFont {
+                tracking: 65.,
+                ..font
+            },
+        ),
+    ] {
+        assert_eq!(result, Err(Error::Pixels(PixelError::Text)));
+    }
     Ok(())
 }
 

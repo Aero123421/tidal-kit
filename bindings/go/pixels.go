@@ -16,10 +16,20 @@ static uint32_t go_paint_rect(void *surface, float x, float y, float w, float h,
                               float radius, tidal_gradient paint, uint32_t alpha) {
     return tidal_pixels_paint_rect(surface, x, y, w, h, radius, &paint, alpha);
 }
+
+// Keep the metrics output on the C stack for labels measured on every frame.
+typedef struct { tidal_text_metrics value; uint32_t ok; } go_metrics_result;
+static go_metrics_result go_text_metrics(const void *surface, const char *text,
+        uint32_t len, float size, uint32_t bold, float tracking) {
+    go_metrics_result out = {0};
+    out.ok = tidal_pixels_metrics(surface, text, len, size, bold, tracking, &out.value);
+    return out;
+}
 */
 import "C"
 
 import (
+	"errors"
 	"math"
 	"sync"
 	"sync/atomic"
@@ -27,8 +37,9 @@ import (
 )
 
 const (
-	MaxPixels   = 8 << 20  // Maximum area of an RGB surface in pixels.
-	MaxPNGBytes = 16 << 20 // Maximum encoded PNG length.
+	MaxPixels     = 8 << 20  // Maximum area of an RGB surface in pixels.
+	MaxPNGBytes   = 16 << 20 // Maximum encoded PNG length.
+	MaxAtlasBytes = 16 << 20 // Maximum packed fallback atlas length.
 )
 
 // PixelRect is an absolute rectangle in pixels. Width and Height are nonnegative.
@@ -413,7 +424,7 @@ func (s *PixelSurface) Mask(src []byte, width, height, x, y int, rgb Color, alph
 	})
 }
 
-// PixelFont selects the built-in proportional face. Size is 1..256 pixels
+// PixelFont selects the proportional face. Size is 1..256 pixels
 // per em and Tracking adds -64..64 pixels between glyphs.
 type PixelFont struct {
 	Size     float32
@@ -421,7 +432,8 @@ type PixelFont struct {
 	Tracking float32
 }
 
-// Measure returns the horizontal advance in pixels for up to 4096 UTF-8 bytes.
+// Measure returns the built-in advance in pixels for up to 4096 UTF-8 bytes.
+// Use PixelSurface.Metrics to include a fallback atlas.
 func (f PixelFont) Measure(text string) (float32, error) {
 	if len(text) > 4096 {
 		return 0, ErrRange
@@ -434,8 +446,74 @@ func (f PixelFont) Measure(text string) (float32, error) {
 	return float32(n), nil
 }
 
-// Text draws up to 4096 UTF-8 bytes at the top left of the em box and
-// returns the same logical advance as PixelFont.Measure.
+// ErrAtlas means the native renderer could not validate or copy an atlas.
+var ErrAtlas = errors.New("tidal: could not load fallback atlas (check TKA format and available memory)")
+
+// SetAtlas copies a nonempty .tka fallback atlas of at most MaxAtlasBytes.
+// Missing glyphs use masks at the exact pixel size for both weights.
+// The atlas survives resizing. Existing pixels stay unchanged until redraw.
+// Invalid lengths return ErrRange. ErrAtlas leaves the previous atlas intact.
+func (s *PixelSurface) SetAtlas(data []byte) error {
+	if len(data) == 0 || len(data) > MaxAtlasBytes {
+		return ErrRange
+	}
+	return s.replaceAtlas(data)
+}
+
+// ClearAtlas releases this surface's fallback masks without repainting.
+func (s *PixelSurface) ClearAtlas() error {
+	return s.replaceAtlas(nil)
+}
+
+func (s *PixelSurface) replaceAtlas(data []byte) error {
+	st, err := s.acquire()
+	if err != nil {
+		return err
+	}
+	defer st.mu.Unlock()
+	if C.tidal_pixels_set_atlas(st.ptr, (*C.uint8_t)(unsafe.Pointer(unsafe.SliceData(data))), C.uint32_t(len(data))) != 1 {
+		return ErrAtlas
+	}
+	return nil
+}
+
+// TextMetrics uses pixels relative to the top left of the em box. Conservative
+// ink bounds may start at negative coordinates or overhang Advance. All four
+// edges are zero for text without ink. Clipping and opacity have no effect.
+type TextMetrics struct {
+	Advance                  float32 // Horizontal advance returned by Text.
+	Baseline                 float32 // Distance from the top of the em box to the baseline.
+	Left, Top, Right, Bottom float32
+	Fallback                 uint32 // Glyphs supplied by the surface's atlas.
+	Missing                  uint32 // Substitutions for unavailable glyphs.
+}
+
+// Metrics measures up to 4096 UTF-8 bytes with the same fallback masks,
+// kerning and tracking as Text. It does not draw.
+func (s *PixelSurface) Metrics(text string, font PixelFont) (TextMetrics, error) {
+	if len(text) > 4096 {
+		return TextMetrics{}, ErrRange
+	}
+	st, err := s.acquire()
+	if err != nil {
+		return TextMetrics{}, err
+	}
+	defer st.mu.Unlock()
+	result := C.go_text_metrics(unsafe.Pointer(st.ptr), (*C.char)(unsafe.Pointer(unsafe.StringData(text))),
+		C.uint32_t(len(text)), C.float(font.Size), flag(font.Bold), C.float(font.Tracking))
+	if result.ok != 1 {
+		return TextMetrics{}, ErrRange
+	}
+	m := result.value
+	return TextMetrics{
+		Advance: float32(m.advance), Baseline: float32(m.baseline),
+		Left: float32(m.left), Top: float32(m.top), Right: float32(m.right), Bottom: float32(m.bottom),
+		Fallback: uint32(m.fallback), Missing: uint32(m.missing),
+	}, nil
+}
+
+// Text draws up to 4096 UTF-8 bytes with the top left of the em box at
+// (x, y). It returns the same advance in pixels as PixelSurface.Metrics.
 func (s *PixelSurface) Text(x, y float32, text string, f PixelFont, rgb Color, alpha uint8) (float32, error) {
 	if len(text) > 4096 {
 		return 0, ErrRange

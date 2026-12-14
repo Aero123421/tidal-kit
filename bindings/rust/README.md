@@ -915,6 +915,32 @@ To open a thumbnail from memory, call `PixelSurface::from_png(&bytes, PngOptions
 
 When managing terminal output yourself on a known Kitty Graphics terminal, `image.kitty(id, cols, rows)?` returns borrowed bytes for placement at the cursor. Allocate a unique nonzero ID and send `image.remove_kitty(id)?` to delete it. The host controls output. Copy with `.to_vec()` if the bytes must outlive the borrow.
 
+### Measure localized pixel labels
+
+With the `pixels` feature, this example centers a label by its ink bounds and aligns its baseline at y=22. Run it first without an argument, then pass a matching `labels.tka` as the first argument. For a font containing 海 and 月, `missing` drops from two to zero and `fallback` becomes two.
+
+```rust
+use tidal_kit::{PixelFont, PixelSurface};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut image = PixelSurface::new(128, 32)?;
+    if let Some(path) = std::env::args_os().nth(1) {
+        image.set_atlas(&std::fs::read(path)?)?;
+    }
+    let label = "海月 42";
+    let font = PixelFont::new(16.);
+    let m = image.metrics(label, font)?;
+    let x = ((128. - m.left - m.right) / 2.).round();
+    let advance = image.canvas().text(x, 22. - m.baseline, label, font, 0xffffff, 255)?;
+    println!("advance={advance:.2} fallback={} missing={}", m.fallback, m.missing);
+    Ok(())
+}
+```
+
+To generate the file from a font you can redistribute, run `python3 src/fonts/coverage.py --font /path/to/font.otf --size 16 --chars "海月" --out labels.tka` in the source checkout. Only generation needs Pillow. Include any required font notices.
+
+`set_atlas` copies up to 16 MiB. The masks apply at exact sizes for both weights and survive resizing and PNG loads. A failed replacement keeps the previous atlas. Redraw after `set_atlas` or `clear_atlas`. `PixelFont::measure` uses only the built-in font. Both `PixelSurface::metrics` and `PixelCanvas::metrics` include the atlas and accept up to 4,096 UTF-8 bytes. Bounds can extend beyond the advance and are all zero for text without ink.
+
 ### Paint a color scale
 
 Use `Gradient` for linear, radial or clockwise sweep gradients. With

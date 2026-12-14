@@ -202,6 +202,9 @@ func TestPixelText(t *testing.T) {
 		t.Fatalf("advance %v, measured %v", got, want)
 	}
 	for _, bad := range []string{"\xff", strings.Repeat("a", 4097)} {
+		if _, err := p.Metrics(bad, font); err != ErrRange {
+			t.Fatal(err)
+		}
 		if _, err := font.Measure(bad); err != ErrRange {
 			t.Fatal(err)
 		}
@@ -214,6 +217,110 @@ func TestPixelText(t *testing.T) {
 	}
 	if _, err := (PixelFont{Size: 12, Tracking: 65}).Measure("a"); err != ErrRange {
 		t.Fatal(err)
+	}
+}
+
+// One TKA1 mask for 海 at size 16, bearing (-1, 2), advance 8.25.
+const seaAtlas = "TKA1\x00\x00\x01\x00" +
+	"\x77\x6d\x00\x00\x1c\x00\x00\x00\x03\x00\x02\x00\xff\xff\x02\x00\x10\x02\x10\x00" +
+	"\xff\x80\x00\x00\x40\xff"
+
+func TestPixelAtlas(t *testing.T) {
+	p := pixels(t, 1, 1)
+	alias := *p
+	font := PixelFont{Size: 16}
+	original, err := p.Metrics("海", font)
+	check(t, err)
+	if original.Fallback != 0 || original.Missing != 1 {
+		t.Fatal(original)
+	}
+	data := []byte(seaAtlas)
+	check(t, alias.SetAtlas(data))
+	for i := range data {
+		data[i] = 0
+	}
+	for _, bad := range [][]byte{nil, {}, make([]byte, MaxAtlasBytes+1)} {
+		if err := p.SetAtlas(bad); err != ErrRange {
+			t.Fatal(err)
+		}
+	}
+	for _, bad := range [][]byte{data, []byte(seaAtlas[:33])} {
+		if err := p.SetAtlas(bad); err != ErrAtlas {
+			t.Fatal(err)
+		}
+	}
+	check(t, p.Resize(64, 24))
+	want := TextMetrics{
+		Advance: 8.25, Baseline: 16 * 0.864, Left: -1, Top: 2, Right: 2, Bottom: 4, Fallback: 1,
+	}
+	for _, bold := range []bool{false, true} {
+		if m, err := p.Metrics("海", PixelFont{Size: 16, Bold: bold}); err != nil || m != want {
+			t.Fatal(m, err)
+		}
+	}
+	if m, err := p.Metrics("海", PixelFont{Size: 16.5}); err != nil || m.Missing != 1 {
+		t.Fatal(m, err)
+	}
+	if m, err := pixels(t, 1, 1).Metrics("海", font); err != nil || m != original {
+		t.Fatal(m, err)
+	}
+	if n, err := font.Measure("海"); err != nil || n != original.Advance {
+		t.Fatal(n, err)
+	}
+	mixed, err := p.Metrics("A海月", font)
+	check(t, err)
+	if n, err := p.Text(0, 0, "A海月", font, 0, 0); err != nil || n != mixed.Advance || mixed.Fallback != 1 || mixed.Missing != 1 {
+		t.Fatal(mixed, n, err)
+	}
+	check(t, p.Clip(PixelRect{Width: 2, Height: 4}, func() error {
+		if m, err := p.Metrics("海", font); err != nil || m != want {
+			t.Fatal(m, err)
+		}
+		if n, err := p.Text(1, 0, "海", font, 0xffffff, 255); err != nil || n != want.Advance {
+			t.Fatal(n, err)
+		}
+		return nil
+	}))
+	check(t, p.ClearAtlas())
+	if m, err := p.Metrics("海", font); err != nil || m != original {
+		t.Fatal(m, err)
+	}
+	for _, pt := range []struct {
+		x, y int
+		rgb  Color
+	}{{0, 2, 0xffffff}, {1, 2, 0x808080}, {2, 3, 0}} {
+		if got, err := p.ColorAt(pt.x, pt.y); err != nil || got != pt.rgb {
+			t.Fatal(pt, got, err)
+		}
+	}
+	check(t, p.SetAtlas([]byte(seaAtlas)))
+	check(t, alias.Close())
+	if _, err := p.Metrics("海", font); err != ErrClosed || p.ClearAtlas() != ErrClosed || p.SetAtlas([]byte(seaAtlas)) != ErrClosed {
+		t.Fatal("closed atlas")
+	}
+}
+
+func TestPixelTextMetrics(t *testing.T) {
+	p := pixels(t, 1, 1)
+	font := PixelFont{Size: 16}
+	spaces, err := p.Metrics("   ", font)
+	check(t, err)
+	if spaces.Advance <= 0 || spaces.Left != 0 || spaces.Top != 0 || spaces.Right != 0 || spaces.Bottom != 0 {
+		t.Fatal(spaces)
+	}
+	if m, err := p.Metrics("AV", PixelFont{Size: 16, Tracking: -64}); err != nil || m.Advance != 0 {
+		t.Fatal(m, err)
+	}
+	limit := strings.Repeat("é", 2048)
+	width, err := font.Measure(limit)
+	check(t, err)
+	if m, err := p.Metrics(limit, font); err != nil || m.Advance != width {
+		t.Fatal(m, err)
+	}
+	for _, bad := range []PixelFont{{Size: 16, Tracking: 65}, {Size: float32(math.NaN())}} {
+		if _, err := p.Metrics("A", bad); err != ErrRange {
+			t.Fatal(err)
+		}
 	}
 }
 

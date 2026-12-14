@@ -16,6 +16,7 @@ pub enum PixelError {
     Path,
     Viewport,
     Text,
+    Atlas,
     Kitty,
     PngInvalidOptions,
     PngInvalid,
@@ -40,6 +41,7 @@ impl fmt::Display for PixelError {
             }
             Self::Viewport => "invalid image viewport dimensions, source size or coordinates",
             Self::Text => "invalid pixel text, font, position or color (maximum 4096 UTF-8 bytes)",
+            Self::Atlas => "could not load fallback atlas (check TKA format, 16 MiB limit and available memory)",
             Self::Kitty => {
                 "Kitty encoding failed (check nonzero ID, placement and available memory)"
             }
@@ -254,7 +256,29 @@ impl Gradient {
     }
 }
 
-/// Built-in typeface. Use [PixelCanvas::mask] for externally shaped glyphs.
+/// Measurements relative to the top-left of the em box, in pixels.
+/// The conservative ink bounds may overhang the advance or start at negative
+/// coordinates. All four edges are zero when there is no ink. Clipping,
+/// opacity and antialiasing do not affect these measurements.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct TextMetrics {
+    /// Horizontal advance returned by [PixelCanvas::text].
+    pub advance: f32,
+    /// Distance from the top of the em box to the baseline.
+    pub baseline: f32,
+    pub left: f32,
+    pub top: f32,
+    pub right: f32,
+    pub bottom: f32,
+    /// Number of glyphs supplied by the surface's atlas.
+    pub fallback: u32,
+    /// Number of substitutions for unavailable glyphs.
+    pub missing: u32,
+}
+
+/// Proportional pixel font. Use [PixelSurface::set_atlas] for fallback
+/// glyphs or [PixelCanvas::mask] for externally shaped text.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PixelFont {
     /// Height in pixels, 1..=256.
@@ -273,7 +297,8 @@ impl PixelFont {
         }
     }
 
-    /// Horizontal advance in pixels for up to 4096 bytes of UTF-8.
+    /// Built-in horizontal advance for up to 4096 bytes of UTF-8.
+    /// Use [PixelSurface::metrics] to include a fallback atlas.
     pub fn measure(self, text: &str) -> Result<f32> {
         check_abi()?;
         let len = text_len(text)?;
@@ -459,6 +484,60 @@ impl PixelSurface {
             Ok(())
         } else {
             Err(Error::Allocation)
+        }
+    }
+
+    /// Copy a nonempty `.tka` fallback atlas (up to 16 MiB) onto this surface.
+    /// Missing glyphs use masks at the exact pixel size for both weights.
+    /// The atlas survives resizing. Failure preserves the previous atlas.
+    /// Existing pixels stay unchanged until you redraw.
+    pub fn set_atlas(&mut self, bytes: &[u8]) -> Result<()> {
+        if bytes.is_empty() || bytes.len() > 16 << 20 {
+            return Err(Error::Pixels(PixelError::Atlas));
+        }
+        // SAFETY: the checked byte slice lives through the synchronous copy.
+        let ok = unsafe {
+            ffi::tidal_pixels_set_atlas(self.ctx.as_ptr(), bytes.as_ptr(), bytes.len() as u32)
+        };
+        if ok == 1 {
+            Ok(())
+        } else {
+            Err(Error::Pixels(PixelError::Atlas))
+        }
+    }
+
+    /// Release this surface's fallback masks without repainting.
+    pub fn clear_atlas(&mut self) -> Result<()> {
+        // SAFETY: a null pointer and zero length explicitly clear the atlas.
+        if unsafe { ffi::tidal_pixels_set_atlas(self.ctx.as_ptr(), std::ptr::null(), 0) } == 1 {
+            Ok(())
+        } else {
+            Err(Error::Pixels(PixelError::Atlas))
+        }
+    }
+
+    /// Measure up to 4096 UTF-8 bytes with the same fallback masks, kerning
+    /// and tracking as [PixelCanvas::text]. This does not draw.
+    pub fn metrics(&self, text: &str, font: PixelFont) -> Result<TextMetrics> {
+        let len = text_len(text)?;
+        let mut out = TextMetrics::default();
+        // SAFETY: the surface and bounded UTF-8 slice stay live during this
+        // read-only query. The exclusive C-layout output is disjoint.
+        let ok = unsafe {
+            ffi::tidal_pixels_metrics(
+                self.ctx.as_ptr(),
+                text.as_ptr(),
+                len,
+                font.size,
+                font.bold.into(),
+                font.tracking,
+                &mut out,
+            )
+        };
+        if ok == 1 {
+            Ok(out)
+        } else {
+            Err(Error::Pixels(PixelError::Text))
         }
     }
 
@@ -902,8 +981,13 @@ impl PixelCanvas<'_> {
         })
     }
 
-    /// Draw up to 4096 UTF-8 bytes at the top left (x, y) and return the
-    /// horizontal advance in pixels. See [PixelFont::measure].
+    /// [PixelSurface::metrics] while painting, independent of the active clip.
+    pub fn metrics(&self, text: &str, font: PixelFont) -> Result<TextMetrics> {
+        self.image.metrics(text, font)
+    }
+
+    /// Draw up to 4096 UTF-8 bytes with the top left of the em box at
+    /// (x, y) and return the same advance in pixels as [Self::metrics].
     pub fn text(
         &mut self,
         x: f32,

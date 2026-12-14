@@ -86,7 +86,7 @@ pub use paths::{FillRule, PathBounds, PathCommand, PathNearest, Transform, Vecto
 #[cfg(feature = "pixels")]
 pub use pixels::{
     Gradient, GradientKind, GradientSpread, GradientStop, PixelCanvas, PixelError, PixelFont,
-    PixelRect, PixelSurface, PixelTrace, PixelTraceOptions, PngOptions,
+    PixelRect, PixelSurface, PixelTrace, PixelTraceOptions, PngOptions, TextMetrics,
 };
 pub use scale::{Scale, SeriesPoint};
 pub use session::{DrawFrame, Session, SessionOptions, SessionStep, StopHandle};
