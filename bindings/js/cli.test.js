@@ -254,6 +254,11 @@ test("the pipeline guide rejects hidden and stale results, including after a rej
       check.equal(screen.stopped, false);
       screen.resize(24, 2);
       check.match((await screen.render()).rows[1], /Lagoon/);
+      screen.dispatch({ type: "focus", focused: false });
+      screen.press("escape");
+      screen.press("enter");
+      check.equal(screen.stopped, false);
+      screen.dispatch({ type: "focus", focused: true });
       screen.paste("partial", true);
       screen.press("left");
       screen.press("enter");

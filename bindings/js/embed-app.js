@@ -46,7 +46,7 @@ export function createReview({ deck, onNote }) {
       }
     },
     app: {
-      overlay: deck, mouse: true, interruptPaste: true,
+      overlay: deck, mouse: true, focusedInput: true, interruptPaste: true,
       draw(ui) {
         const dark = session.theme === "dark";
         const theme = { fg: dark ? 0xf3efe5 : 0x272b26, bg: dark ? 0x242923 : 0xebece5 };

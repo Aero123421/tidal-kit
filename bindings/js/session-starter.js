@@ -209,7 +209,7 @@ export async function start(argv = process.argv.slice(2)) {
       return;
     }
     schedule(0); load();
-    await runApp({ draw, interruptPaste:true, mouse:true, focus:true, maxRedrawFps,
+    await runApp({ draw, interruptPaste:true, mouse:true, focusedInput:true, maxRedrawFps,
       overlay: {
         begin() { deck?.begin(); },
         prepare(ui) { deck?.prepare(ui); },

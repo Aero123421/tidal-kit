@@ -55,6 +55,7 @@ const useStderr = process.argv.includes("--stderr");
 let result: string | undefined;
 const app: AppOptions = {
   terminal: useStderr ? "stderr" : "stdio",
+  focusedInput: true,
   draw(ui) {
     ui.clear();
     line.draw(ui, { placeholder: "検索語を入力" });
@@ -77,6 +78,10 @@ if (process.argv.includes("--check")) {
   const screen = await TestScreen.create({ ...app, width: 24, height: 3 });
   try {
     await screen.render();
+    screen.dispatch({ type: "focus", focused: false });
+    screen.press("enter");
+    assert.equal(screen.stopped, false);
+    screen.dispatch({ type: "focus", focused: true });
     screen.paste("検索語");
     screen.paste("partial", true);
     screen.press("end");
@@ -159,7 +164,7 @@ import { runApp } from "tidal-kit";
 
 let draft, result;
 await runApp({
-  terminal: "stderr", mouse: true, focus: true,
+  terminal: "stderr", mouse: true, focusedInput: true,
   draw(ui, frame) {
     draft ??= ui.textArea({ maxBytes: 65536, wrap: "word" });
     ui.clear();
@@ -213,6 +218,7 @@ const files = process.argv.slice(2);
 let picker, choice;
 if (files.length) await runApp({
   terminal: "stderr",
+  focusedInput: true,
   inlineRows: process.platform === "win32" ? 0 : 4,
   draw(ui) {
     picker ??= ui.picker(files);
@@ -260,7 +266,7 @@ function refresh() {
 try {
   refresh();
   if (lines.length) await runApp({
-    terminal: "stderr", mouse: true,
+    terminal: "stderr", mouse: true, focusedInput: true,
     draw(ui) {
       const rows = query.canSubmit ? count : 0;
       ui.draw(column({},
@@ -354,7 +360,7 @@ const records = [
 let table, picked = [];
 
 await runApp({
-  mouse: true, focus: true,
+  mouse: true, focusedInput: true,
   draw(ui) {
     if (!table) {
       table = ui.dataGrid({ rows: records.length, widths: [12, 8, 10], frozen: 1 });

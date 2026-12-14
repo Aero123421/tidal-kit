@@ -154,7 +154,8 @@ def exercise(log, with_images):
         if with_images:
             wait(DELETE)
         assert OSC52 not in output
-        send(b"y")
+        # A background copy or quit must not act on the current entry.
+        send(b"\x1b[Oyq\x1b[Iy")
         if with_images:
             wait(b"Copy requested", OSC52 + b"c;" + base64.b64encode(original.encode()) + b"\x1b\\")
         else:

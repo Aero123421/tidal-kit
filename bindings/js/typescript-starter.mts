@@ -28,7 +28,7 @@ export function createPicker(choose: (value: string) => void): AppOptions {
   }
 
   return {
-    mouse: true, focus: true,
+    mouse: true, focusedInput: true,
     draw(ui) {
       visible = ui.width >= 24 && ui.height >= 4;
       if (!visible) {

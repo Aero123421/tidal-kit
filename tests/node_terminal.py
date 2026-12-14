@@ -590,7 +590,7 @@ def inline_picker():
                 wait(b"\x1b[1A")
                 size(50, 1)
                 wait(b"alpha.csv")
-                os.write(master, "\x1b[200~海\x1b[201~".encode())
+                os.write(master, "\x1b[O\r\x1b[I\x1b[200~海\x1b[201~".encode())
                 wait("海".encode())
                 os.write(master, b"\r")
                 expected = '"海.csv"\n'.encode()

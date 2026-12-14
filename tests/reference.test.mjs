@@ -20,6 +20,20 @@ async function open(t, initial, options) {
   return { screen, frame, app };
 }
 
+test("a background paste or Enter cannot change or print a signature", async t => {
+  const { screen, app } = await open(t);
+  screen.dispatch({ type: "focus", focused: false });
+  screen.press("enter");
+  screen.paste("tidal_create");
+  screen.press("down");
+  assert.equal(screen.stopped, false);
+  assert.equal(app.accepted, undefined);
+  screen.dispatch({ type: "focus", focused: true });
+  screen.press("enter");
+  assert.ok(screen.stopped);
+  assert.match(app.accepted, /tidal_document_find\(/);
+});
+
 test("the index covers each ABI function once, with correct source locations and tags", () => {
   const baseline = readFileSync(new URL("./compat.c", import.meta.url), "utf8");
   const names = [...baseline.matchAll(/^(?:NATIVE_)?API\((tidal_\w+),/gm)].map(m => m[1]);

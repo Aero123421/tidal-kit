@@ -15,6 +15,13 @@ test("adding a note keeps the original image and emits its SHA-256", async () =>
     assert.match((await screen.render()).text, /desktop\.png/);
     screen.press(":");
     screen.paste("位置を確認");
+    screen.dispatch({ type: "focus", focused: false });
+    await screen.render();
+    screen.paste("hidden");
+    screen.press("enter");
+    assert.equal(screen.pending, false);
+    assert.equal(notes.length, 0);
+    screen.dispatch({ type: "focus", focused: true });
     screen.press("q");
     await review.addCapture(2, "second.png", png);
     assert.match((await screen.render()).rows[0], /Note for #1 · [0-9a-f]{8}/);

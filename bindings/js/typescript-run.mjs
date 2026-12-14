@@ -70,6 +70,12 @@ if (process.argv.includes("--check")) {
   const keys = await TestScreen.create({ ...createPicker(value => { choice = value; }), width: 40, height: 10 });
   try {
     await keys.render();
+    keys.dispatch({ type: "focus", focused: false });
+    keys.paste("coral");
+    keys.press("enter");
+    keys.press("escape");
+    assert.equal(keys.stopped, false);
+    keys.dispatch({ type: "focus", focused: true });
     keys.paste("blue");
     keys.press("enter");
     assert.equal(choice, "#709aff");

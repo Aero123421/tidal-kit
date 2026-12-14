@@ -248,7 +248,7 @@ export function reference(book, initial = "tidal_document_find") {
       updateFilter();
     }
   }
-  return { draw, onEvent, mouse: true, interruptPaste: true, get accepted() { return accepted; } };
+  return { draw, onEvent, mouse: true, focusedInput: true, interruptPaste: true, get accepted() { return accepted; } };
 }
 
 // C identifiers are ASCII. Preserve the suffix that distinguishes related APIs.
