@@ -94,6 +94,78 @@ pub struct DiffInfo {
 pub type Context = *mut c_void;
 
 #[repr(C)]
+#[derive(Default, Clone, Copy)]
+pub struct PartPatch {
+    pub part: u32,
+    pub fg: u32,
+    pub bg: u32,
+    pub opacity: u32,
+    pub add: u32,
+    pub remove: u32,
+}
+
+#[repr(C)]
+pub struct System {
+    pub density: u32,
+    pub flags: u32,
+    pub theme: Theme,
+    pub inset_cells: u32,
+    pub gap_cells: u32,
+    pub styles: *const PartPatch,
+    pub count: u32,
+}
+
+#[repr(C)]
+pub struct WorkspaceOptions {
+    pub breakpoint: u32,
+    pub minimum: u32,
+    pub maximum: u32,
+    pub percent: u32,
+    pub detail_only: u32,
+}
+
+#[repr(C)]
+#[derive(Default)]
+pub struct Workspace {
+    pub list: Rect,
+    pub detail: Rect,
+    pub has_detail: u32,
+}
+
+#[repr(C)]
+pub struct Heading {
+    pub title: *const u8,
+    pub title_len: u32,
+    pub context: *const u8,
+    pub context_len: u32,
+    pub meta: *const u8,
+    pub meta_len: u32,
+    pub inset: u32,
+}
+
+#[repr(C)]
+pub struct Row {
+    pub label: *const u8,
+    pub label_len: u32,
+    pub meta: *const u8,
+    pub meta_len: u32,
+    pub state: u32,
+    pub strong: u32,
+    pub minimum: u32,
+    pub match_start: u32,
+    pub match_end: u32,
+}
+
+#[repr(C)]
+#[derive(Default)]
+pub struct RowLayout {
+    pub label: Rect,
+    pub meta: Rect,
+    pub label_cells: u32,
+    pub clipped: u32,
+}
+
+#[repr(C)]
 pub struct FormOptions {
     pub label_width: u32,
     pub min_input: u32,
@@ -327,6 +399,36 @@ extern "C" {
     ) -> u32;
     pub fn tidal_theme_preset(preset: u32, out: *mut Theme) -> u32;
     pub fn tidal_design_style(theme: *const Theme, role: u32, state: u32, out: *mut Style) -> u32;
+    pub fn tidal_system_style(system: *const System, part: u32, state: u32, out: *mut Style)
+        -> u32;
+    pub fn tidal_system_spacing(system: *const System, width: u32, out: *mut u32) -> u32;
+    pub fn tidal_workspace_split(
+        area: *const Rect,
+        system: *const System,
+        options: *const WorkspaceOptions,
+        out: *mut Workspace,
+    ) -> u32;
+    pub fn tidal_workspace_panel(
+        ctx: Context,
+        area: *const Rect,
+        system: *const System,
+        title: *const u8,
+        title_len: u32,
+        inside: *mut Rect,
+    ) -> u32;
+    pub fn tidal_workspace_heading(
+        ctx: Context,
+        area: *const Rect,
+        system: *const System,
+        heading: *const Heading,
+    ) -> u32;
+    pub fn tidal_workspace_row(
+        ctx: Context,
+        area: *const Rect,
+        system: *const System,
+        row: *const Row,
+        out: *mut RowLayout,
+    ) -> u32;
     pub fn tidal_hint_bar(
         ctx: Context,
         area: *const Rect,

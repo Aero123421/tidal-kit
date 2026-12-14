@@ -62,7 +62,10 @@ pub use cells::{
     ansi_width, color_scale, contrast_ratio, indexed_color, ink, wrapped_height, AnsiColors,
     AnsiOptions, Cell, IndexedColor, Oklch, Wrap,
 };
-pub use design::{DesignRole, DesignState, ThemePreset};
+pub use design::{
+    Density, DesignPart, DesignRole, DesignState, DesignSystem, RowLayout, ThemePreset, Workspace,
+    WorkspaceHeading, WorkspaceOptions, WorkspaceRow,
+};
 pub use diff::{DiffInfo, DiffView};
 pub use document::{
     Document, DocumentHit, DocumentPosition, DocumentRange, DocumentRow, DocumentSpan,

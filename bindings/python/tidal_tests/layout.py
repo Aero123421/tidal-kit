@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 from tidal import (
     Action, Arrangement, Attr, Cell, Focus, FocusEvent, FormLayout, GridRect, Hint, HintLayout,
+    DesignSystem, PartPatch, RowLayout, Workspace,
     HintBarOptions, HintSpan, KeyEvent, MouseEvent, MousePixel, PasteEvent, Picker, Popup, Region, Slider,
     SliderResult, Split, SplitLayout, Style, TestScreen, TextArea, Theme, Tidal, Tiles, TrackSpec,
     arrange, measure_form_row, measure_hint_bar, measure_hints, place_popup,
@@ -776,3 +777,123 @@ class TestSlider(unittest.TestCase):
             copy.copy(s)
         with ThreadPoolExecutor(1) as pool, self.assertRaises(RuntimeError):
             pool.submit(s.set, 9).result()
+
+
+class TestDesignSystem(unittest.TestCase):
+    def test_parts_and_state_patches(self):
+        base = DesignSystem()
+        self.assertEqual(base.style("body"), Style(0xE5F6FF, 0x071B27))
+        self.assertTrue(base.style("marker", focused=True).attrs & Attr.REVERSE)
+        self.assertFalse(base.style("marker", selected=True).attrs & Attr.REVERSE)
+        paper = Theme.preset("paper")
+        custom = DesignSystem(theme=paper, styles=(
+            PartPatch("title", fg=0x161616, add=Attr.ITALIC, remove=Attr.BOLD),
+            PartPatch("secondary", bg=0x112233, opacity=0, add=Attr.STRIKE),
+        ))
+        self.assertEqual(custom.style("title"), Style(0x161616, paper.bg, Attr.ITALIC))
+        self.assertEqual(custom.style("secondary"), Style(paper.muted, paper.bg, Attr.STRIKE))
+        self.assertEqual(custom.style("button", pressed=True, disabled=True),
+                         paper.style("control", disabled=True))
+        self.assertEqual(custom.style("body"), Style(paper.fg, paper.bg))
+        with self.assertRaises(AttributeError):
+            custom.theme = None
+        with self.assertRaises(ValueError):
+            DesignSystem(styles=(PartPatch("row"), PartPatch("row")))
+        with self.assertRaises(TypeError):
+            DesignSystem(styles=[PartPatch("title")])
+
+    def test_spacing_and_responsive_panes(self):
+        system = DesignSystem()
+        self.assertEqual(system.spacing(80), (1, 2))
+        self.assertEqual(DesignSystem(density="compact").spacing(80), (0, 1))
+        self.assertEqual(DesignSystem(density="spacious").spacing(80), (2, 3))
+        self.assertEqual(DesignSystem(inset_cells=0, gap_cells=4).spacing(80), (0, 4))
+        self.assertEqual(DesignSystem(inset_cells=8192, gap_cells=8192).spacing(1), (0, 0))
+        self.assertEqual(system.split((3, 2, 80, 8)),
+                         Workspace(GridRect(3, 2, 32, 8), GridRect(37, 2, 46, 8)))
+        area = GridRect(7, 1, 79, 6)
+        self.assertEqual(system.split(area), Workspace(area, None))
+        self.assertEqual(system.split(area, detail_only=True).detail, area)
+        self.assertEqual(system.split(area, breakpoint=60, maximum=35, percent=60).list.width, 35)
+        self.assertEqual(system.split((8192, 8192, 0, 0)).list.width, 0)
+
+    def test_nested_panel_heading_and_row(self):
+        system = DesignSystem(styles=(PartPatch("title", add=Attr.ITALIC),
+                                      PartPatch("match", fg=0xAABBCC)))
+        with Tidal(48, 8) as ui:
+            ui.clear(0x111111)
+            pane = ui.view(2, 1, 40, 6)
+            inner = pane.workspace_panel(0, 0, 100, 20, "Files", system=system)
+            self.assertEqual(inner, GridRect(3, 2, 38, 4))
+            self.assertTrue(ui.cell_at(5, 1).attrs & Attr.ITALIC)
+            body = ui.view(*inner)
+            body.workspace_heading(0, 0, 38, 4, "src", context="/", meta="2/5", inset=0, system=system)
+            self.assertIn("/src", ui.snapshot())
+            self.assertEqual(ui.cell_at(4, 2).text, "s")
+            self.assertEqual(ui.cell_at(4, 3).text, " ")
+            opts = dict(meta="2 B", match=(0, 3), focused=True, selected=True, strong=True)
+            actual = body.workspace_row(0, 1, 80, 3, "海.txt", system=system, **opts)
+            self.assertEqual(actual, system.measure_row((3, 3, 38, 3), "海.txt", **opts))
+            self.assertEqual(actual, RowLayout(GridRect(4, 3, 31, 1), GridRect(37, 3, 3, 1), 6, False))
+            self.assertTrue(ui.cell_at(3, 3).attrs & Attr.REVERSE)
+            self.assertEqual(ui.cell_at(4, 3).fg, 0xAABBCC)
+            self.assertTrue(ui.cell_at(6, 3).attrs & Attr.ITALIC)
+            self.assertEqual(ui.cell_at(42, 3).bg, 0x111111)
+            narrow = ui.workspace_row(1, 7, 5, 1, "long name", meta="3 B")
+            self.assertTrue(narrow.clipped)
+            self.assertEqual(narrow.meta.width, 0)
+            self.assertEqual(narrow, DesignSystem().measure_row((1, 7, 5, 1), "long name", meta="3 B"))
+            ui.resize(20, 5)
+            with self.assertRaises(RuntimeError):
+                body.workspace_panel(0, 0, 8, 2, "Expired")
+
+    def test_reject_before_painting(self):
+        system = DesignSystem()
+        for area in ((8192, 0, 1, 1), (0, 1, 1, 8192), (0, 0, 1, -1)):
+            with self.assertRaises(ValueError):
+                system.split(area)
+            with self.assertRaises(ValueError):
+                system.measure_row(area, "abc")
+        with self.assertRaises(ValueError):
+            system.split((0, 0, 32, 4), percent=101)
+        with self.assertRaises(TypeError):
+            system.style("body", pressed=1)
+        with self.assertRaises(ValueError):
+            system.style("unknown")
+        with Tidal(20, 5) as ui:
+            ui.text(0, 0, "keep")
+            before = ui.snapshot()
+            for label in ("a\nb", "a\rb", b"\xff", "a" * (1 << 20) + "b"):
+                with self.assertRaises(ValueError):
+                    ui.workspace_panel(0, 0, 20, 5, label)
+            with self.assertRaises(ValueError):
+                ui.workspace_heading(0, 0, 20, 1, "x", context="a" * ((1 << 20) - 1), meta="z")
+            with self.assertRaises(ValueError):
+                ui.workspace_heading(0, 0, 20, 1, "x", inset=0xFFFFFFFF)
+            for match in ((1, 0), (1, 1), (0, 4), (-1, 2), (0, 2), (1, 3)):
+                with self.assertRaises(ValueError):
+                    ui.workspace_row(0, 0, 20, 1, "海", match=match)
+            for part in (PartPatch("row", fg=-1), PartPatch("row", opacity=256),
+                         PartPatch("row", add=64), PartPatch("unknown")):
+                with self.assertRaises(ValueError):
+                    ui.workspace_row(0, 0, 20, 1, "a", system=DesignSystem(styles=(part,)))
+            self.assertEqual(ui.snapshot(), before)
+
+    def test_optional_exports(self):
+        system = DesignSystem()
+        with patch("tidal._library", return_value=object()):
+            with self.assertRaises(NotImplementedError):
+                system.style("body")
+            with self.assertRaises(NotImplementedError):
+                system.spacing(10)
+            with self.assertRaises(NotImplementedError):
+                system.split((0, 0, 10, 1))
+            with self.assertRaises(NotImplementedError):
+                system.measure_row((0, 0, 10, 1), "a")
+        with Tidal(20, 5) as ui:
+            with patch.object(ui, "_lib", object()):
+                for paint in (ui.workspace_row, ui.workspace_heading, ui.workspace_panel):
+                    with self.assertRaises(NotImplementedError):
+                        paint(0, 0, 20, 2, "test")
+            ui.text(0, 0, "still works")
+            self.assertIn("still works", ui.snapshot())

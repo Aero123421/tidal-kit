@@ -31,6 +31,7 @@ __all__ = ["Tidal", "Canvas", "Layer", "Cell", "Attr", "Mode", "Batch", "Decoder
            "Oklch", "IndexedColor", "indexed_color",
            "Hint", "HintSpan", "HintLayout", "measure_hints",
            "Style", "HintVariant", "HintPlacement", "HintBarOptions", "HintBarLayout", "measure_hint_bar",
+           "DesignPart", "PartPatch", "DesignSystem", "Workspace", "RowLayout",
            "FormLayout", "measure_form_row",
            "Event", "KeyEvent", "MouseEvent", "MousePixel", "FocusEvent", "PasteEvent",
            "Gesture", "GestureResult",
@@ -161,6 +162,18 @@ def _load(path: Path) -> C.CDLL:
         bind("theme_preset", u, u, p)
     if hasattr(lib, "tidal_design_style"):
         bind("design_style", u, p, u, u, p)
+    if hasattr(lib, "tidal_system_style"):
+        bind("system_style", u, p, u, u, p)
+    if hasattr(lib, "tidal_system_spacing"):
+        bind("system_spacing", u, p, u, p)
+    if hasattr(lib, "tidal_workspace_split"):
+        bind("workspace_split", u, p, p, p, p)
+    if hasattr(lib, "tidal_workspace_panel"):
+        bind("workspace_panel", u, p, p, p, b, u, p)
+    if hasattr(lib, "tidal_workspace_heading"):
+        bind("workspace_heading", u, p, p, p, p)
+    if hasattr(lib, "tidal_workspace_row"):
+        bind("workspace_row", u, p, p, p, p, p)
     if hasattr(lib, "tidal_form_row"):
         bind("form_row", u, p, p, b, u, b, u, p, p, p)
     if hasattr(lib, "tidal_draw_rgb"):
@@ -1140,6 +1153,39 @@ class _Controls:
         draw = _widget_api(self._lib, "layer").draw
         if not draw(layer._ctx, self._ctx, rect, sx, sy, _flag(skip_spaces)):
             raise RuntimeError("Cannot draw layer")
+
+    def workspace_panel(self, x: int, y: int, width: int, height: int, title: _Text, *,
+                        system: Optional["DesignSystem"] = None) -> "GridRect":
+        """Draw a titled panel in local cells and return absolute inner bounds."""
+        fn = _design_fn(self._lib, "workspace_panel")
+        data = _encode(title)
+        out = (C.c_uint32 * 4)()
+        if not fn(self._ctx, self._rect(x, y, width, height), _system_arg(system), data, len(data), out):
+            raise ValueError("Tidal rejected workspace panel")
+        return GridRect(*out)
+
+    def workspace_heading(self, x: int, y: int, width: int, height: int, title: _Text, *,
+                          context: _Text = "", meta: _Text = "", inset: Optional[int] = None,
+                          system: Optional["DesignSystem"] = None) -> None:
+        """Draw a single heading with optional leading context and trailing metadata."""
+        fn = _design_fn(self._lib, "workspace_heading")
+        name = _encode(title)
+        prefix = _encode(context, _MAX - len(name))
+        suffix = _encode(meta, _MAX - len(name) - len(prefix))
+        data = _HeadingData(name, len(name), prefix, len(prefix), suffix, len(suffix),
+                            0xFFFFFFFF if inset is None else _uint(inset, 8192))
+        if not fn(self._ctx, self._rect(x, y, width, height), _system_arg(system), C.byref(data)):
+            raise ValueError("Tidal rejected workspace heading")
+
+    def workspace_row(self, x: int, y: int, width: int, height: int, label: _Text, *,
+                      meta: _Text = "", strong: bool = False, minimum: int = 12,
+                      match: tuple[int, int] = (0, 0), hovered: bool = False, selected: bool = False,
+                      focused: bool = False, pressed: bool = False, disabled: bool = False,
+                      system: Optional["DesignSystem"] = None) -> "RowLayout":
+        """Draw in local cells and return absolute bounds. match uses UTF-8 byte offsets."""
+        return _workspace_row(self._lib, self._ctx, self._rect(x, y, width, height), system,
+                              label, meta, strong, minimum, match, hovered, selected, focused,
+                              pressed, disabled)
 
     def restyle(self, x: int, y: int, width: int, height: int, *,
                 fg: Optional[int] = None, bg: Optional[int] = None, opacity: int = 255,
@@ -3762,8 +3808,7 @@ class Theme:
         """Resolve a role and state flags. Disabled takes precedence over pressed and focused."""
         index = _choice(role, ("text", "muted", "accent", "border", "surface", "control",
                                "keycap", "selection", "progress"))
-        state = sum(_flag(value) << bit for bit, value in
-                    enumerate((hovered, selected, focused, pressed, disabled)))
+        state = _design_state(hovered, selected, focused, pressed, disabled)
         lib = _library(library)
         if not hasattr(lib, "tidal_design_style"):
             raise NotImplementedError("Rebuild Tidal for Theme.style")
@@ -4134,6 +4179,185 @@ class GridRect(NamedTuple):
     y: int
     width: int
     height: int
+
+
+DesignPart = Literal["body", "title", "secondary", "accent", "rule", "row", "marker",
+                     "line_number", "match", "success", "warning", "danger", "field",
+                     "button", "tab", "header", "footer"]
+_PARTS = ("body", "title", "secondary", "accent", "rule", "row", "marker",
+          "line_number", "match", "success", "warning", "danger", "field",
+          "button", "tab", "header", "footer")
+
+
+@dataclass(frozen=True)
+class PartPatch:
+    """Override one part after interaction styling. None preserves a color."""
+    part: DesignPart
+    fg: Optional[int] = None
+    bg: Optional[int] = None
+    opacity: int = 255
+    add: int = 0
+    remove: int = 0
+
+
+class Workspace(NamedTuple):
+    """Absolute cell bounds. The list has zero width in detail-only mode."""
+    list: GridRect
+    detail: Optional[GridRect]
+
+
+class RowLayout(NamedTuple):
+    """Absolute label and metadata bounds, and the untruncated label width."""
+    label: GridRect
+    meta: GridRect
+    label_cells: int
+    clipped: bool
+
+
+class _SystemData(C.Structure):
+    _fields_ = [("density", C.c_uint32), ("flags", C.c_uint32),
+                ("theme", C.c_uint32 * 6), ("inset_cells", C.c_uint32),
+                ("gap_cells", C.c_uint32), ("styles", C.POINTER(C.c_uint32 * 6)),
+                ("count", C.c_uint32)]
+
+
+class _HeadingData(C.Structure):
+    _fields_ = [("title", C.c_char_p), ("title_len", C.c_uint32),
+                ("context", C.c_char_p), ("context_len", C.c_uint32),
+                ("meta", C.c_char_p), ("meta_len", C.c_uint32), ("inset", C.c_uint32)]
+
+
+class _RowData(C.Structure):
+    _fields_ = [("label", C.c_char_p), ("label_len", C.c_uint32),
+                ("meta", C.c_char_p), ("meta_len", C.c_uint32),
+                ("state", C.c_uint32), ("strong", C.c_uint32), ("minimum", C.c_uint32),
+                ("match_start", C.c_uint32), ("match_end", C.c_uint32)]
+
+
+def _design_fn(lib: C.CDLL, name: str) -> _Native:
+    try:
+        return cast(_Native, getattr(lib, "tidal_" + name))
+    except AttributeError as err:
+        raise NotImplementedError("Rebuild Tidal for " + name) from err
+
+
+def _design_state(hovered: bool, selected: bool, focused: bool, pressed: bool, disabled: bool) -> int:
+    return sum(_flag(value) << bit for bit, value in
+               enumerate((hovered, selected, focused, pressed, disabled)))
+
+
+def _workspace_area(area: _Area) -> _Words:
+    rect = _layout_rect("area", area)
+    if rect[0] + rect[2] > 8192 or rect[1] + rect[3] > 8192:
+        raise ValueError("Workspace must fit within 8192 columns and rows")
+    return rect
+
+
+@dataclass(frozen=True)
+class DesignSystem:
+    """Immutable workspace settings. A missing theme selects Harbor.
+
+    styles is a tuple of PartPatch values, at most one per part. Pass
+    library= to pure operations when using a custom native library.
+    """
+    theme: Optional[Theme] = None
+    density: Literal["regular", "compact", "spacious"] = "regular"
+    inset_cells: Optional[int] = None
+    gap_cells: Optional[int] = None
+    styles: tuple[PartPatch, ...] = ()
+
+    def __post_init__(self) -> None:
+        if type(self.styles) is not tuple or any(not isinstance(p, PartPatch) for p in self.styles):
+            raise TypeError("Expected a tuple of PartPatch values")
+        if len({p.part for p in self.styles}) != len(self.styles):
+            raise ValueError("Duplicate style for one design part")
+
+    def style(self, part: DesignPart, *, hovered: bool = False, selected: bool = False,
+              focused: bool = False, pressed: bool = False, disabled: bool = False,
+              library: _Library = None) -> Style:
+        """Resolve a part and interaction state to a complete cell style."""
+        fn = _design_fn(_library(library), "system_style")
+        state = _design_state(hovered, selected, focused, pressed, disabled)
+        out = (C.c_uint32 * 3)()
+        if not fn(_system_arg(self), _choice(part, _PARTS), state, out):
+            raise ValueError("Tidal rejected design style")
+        return Style(out[0], out[1], Attr(out[2]))
+
+    def spacing(self, width: int, *, library: _Library = None) -> tuple[int, int]:
+        """Return (inset per side, gap between panes), clamped to the available width."""
+        fn = _design_fn(_library(library), "system_spacing")
+        out = (C.c_uint32 * 2)()
+        if not fn(_system_arg(self), _uint(width, 8192), out):
+            raise ValueError("Tidal rejected spacing")
+        return out[0], out[1]
+
+    def split(self, area: _Area, *, breakpoint: int = 80, minimum: int = 30,
+              maximum: int = 52, percent: int = 40, detail_only: bool = False,
+              library: _Library = None) -> Workspace:
+        """Lay out a list and optional detail pane without a screen."""
+        fn = _design_fn(_library(library), "workspace_split")
+        options = (C.c_uint32 * 5)(_uint(breakpoint, 8192), _layout_int("minimum", minimum, 1, 8192),
+                                    _layout_int("maximum", maximum, minimum, 8192),
+                                    _uint(percent, 100), _flag(detail_only))
+        out = (C.c_uint32 * 9)()
+        if not fn(_workspace_area(area), _system_arg(self), options, out):
+            raise ValueError("Tidal rejected workspace split")
+        return Workspace(GridRect(*out[:4]), GridRect(*out[4:8]) if out[8] else None)
+
+    def measure_row(self, area: _Area, label: _Text, *, meta: _Text = "", strong: bool = False,
+                    minimum: int = 12, match: tuple[int, int] = (0, 0), hovered: bool = False,
+                    selected: bool = False, focused: bool = False, pressed: bool = False,
+                    disabled: bool = False, library: _Library = None) -> RowLayout:
+        """Measure without drawing. match is a half-open UTF-8 byte range in label."""
+        return _workspace_row(_library(library), None, _workspace_area(area), self, label, meta,
+                              strong, minimum, match, hovered, selected, focused, pressed, disabled)
+
+
+def _system_arg(system: Optional[DesignSystem]) -> Optional[_ByRef]:
+    if system is None:
+        return None
+    if not isinstance(system, DesignSystem):
+        raise TypeError("Expected a DesignSystem")
+    data = _SystemData()
+    data.density = _choice(system.density, ("regular", "compact", "spacious"))
+    if system.theme is not None:
+        data.flags |= 1
+        data.theme = _colors(system.theme)
+    if system.inset_cells is not None:
+        data.flags |= 2
+        data.inset_cells = _uint(system.inset_cells, 8192)
+    if system.gap_cells is not None:
+        data.flags |= 4
+        data.gap_cells = _uint(system.gap_cells, 8192)
+    if system.styles:
+        patches = ((C.c_uint32 * 6) * len(system.styles))()
+        for row, patch in zip(patches, system.styles):
+            row[:] = (_choice(patch.part, _PARTS), 0xFFFFFFFF if patch.fg is None else _rgb(patch.fg),
+                      0xFFFFFFFF if patch.bg is None else _rgb(patch.bg), _uint(patch.opacity, 255),
+                      _attrs(patch.add), _attrs(patch.remove))
+        data.styles = patches  # ctypes keeps the array alive with the structure.
+        data.count = len(patches)
+    return C.byref(data)
+
+
+def _workspace_row(lib: C.CDLL, ctx: Optional[int], area: _Words, system: Optional[DesignSystem],
+                   label: _Text, meta: _Text, strong: bool, minimum: int, match: tuple[int, int],
+                   hovered: bool, selected: bool, focused: bool, pressed: bool, disabled: bool) -> RowLayout:
+    fn = _design_fn(lib, "workspace_row")
+    name = _encode(label)
+    suffix = _encode(meta, _MAX - len(name))
+    if not isinstance(match, tuple) or len(match) != 2:
+        raise TypeError("Expected a (start, end) byte range")
+    start, end = _uint(match[0], len(name)), _uint(match[1], len(name))
+    if (start or end) and start >= end:
+        raise ValueError("Expected a nonempty match or (0, 0)")
+    state = _design_state(hovered, selected, focused, pressed, disabled)
+    row = _RowData(name, len(name), suffix, len(suffix), state, _flag(strong),
+                   _uint(minimum, 8192), start, end)
+    out = (C.c_uint32 * 10)()
+    if not fn(ctx, area, _system_arg(system), C.byref(row), out):
+        raise ValueError("Tidal rejected workspace row")
+    return RowLayout(GridRect(*out[:4]), GridRect(*out[4:8]), out[8], bool(out[9]))
 
 
 @dataclass(frozen=True)

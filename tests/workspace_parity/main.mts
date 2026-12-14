@@ -1,0 +1,39 @@
+import { Attr, Tidal } from "tidal-kit";
+
+export async function run(wasm = new Uint8Array()) {
+  const ui = await Tidal.create(40, 6, wasm);
+  try {
+    const system = ui.designSystem({
+      theme: ui.themePreset("paper"), density: "spacious", gapCells: 4,
+      styles: { title: { fg: 0x123456, opacity: 128, add: Attr.italic, remove: Attr.bold } },
+    });
+    const empty = { x: 0, y: 0, width: 0, height: 0 };
+    const rect = (r = empty) => [r.x, r.y, r.width, r.height].join(",");
+    const records = [3, 96].map(width => {
+      const { inset, gap } = system.spacing(width);
+      return [inset, gap].join(",");
+    });
+    for (const width of [79, 80, 96]) {
+      const panes = system.split({ x: 3, y: 2, width, height: 8 });
+      records.push([rect(panes.list), rect(panes.detail ?? empty)].join(","));
+    }
+    const inner = ui.workspacePanel({ x: 1, y: 0, width: 38, height: 6 }, "Files", system);
+    records.push(rect(inner));
+    ui.workspaceHeading(inner, { title: "Docs", context: "src/", meta: "1/2", inset: 0 }, system);
+    const row = { label: "notes-東京テ\u3099モ-file.txt", meta: "4 B", match: { start: 9, end: 15 },
+                  selected: true, focused: true };
+    for (const [y, width] of [[2, 36], [3, 13], [4, 7]]) {
+      const area = { x: 2, y, width, height: 1 };
+      for (const r of [system.measureRow(area, row), ui.workspaceRow(area, row, system)]) {
+        records.push([rect(r.label), rect(r.meta), r.labelCells, Number(r.clipped)].join(","));
+      }
+    }
+    for (const x of [21, 22]) {
+      ui.text(x, 4, "B", system.style("button", { pressed: true, focused: true, disabled: x === 22 }));
+    }
+    records.push(ui.snapshotSvg());
+    return records;
+  } finally {
+    ui.destroy();
+  }
+}
