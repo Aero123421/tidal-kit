@@ -184,14 +184,19 @@ test "contact loader rejects nonfiles, malformed and oversized input" {
 extern "c" fn mkfifo(path: [*:0]const u8, mode: std.posix.mode_t) c_int;
 
 test "contact loader returns without a FIFO writer" {
-    if (builtin.os.tag == .windows or !builtin.link_libc) return error.SkipZigTest;
+    if (builtin.os.tag == .windows) return error.SkipZigTest;
     var tmp = t.tmpDir(.{});
     defer tmp.cleanup();
     const dir = try tmp.dir.realpathAlloc(t.allocator, ".");
     defer t.allocator.free(dir);
     const path = try std.fs.path.joinZ(t.allocator, &.{ dir, "fifo" });
     defer t.allocator.free(path);
-    try t.expectEqual(0, mkfifo(path, 0o600));
+    if (builtin.os.tag == .linux and !builtin.link_libc) {
+        const linux = std.os.linux;
+        try t.expectEqual(0, linux.mknodat(tmp.dir.fd, "fifo", linux.S.IFIFO | 0o600, 0));
+    } else if (builtin.link_libc) {
+        try t.expectEqual(0, mkfifo(path, 0o600));
+    } else return error.SkipZigTest;
     var result = load(t.allocator, path, 1);
     defer result.deinit(t.allocator);
     try t.expect(result.failure.? == error.ExpectedRegularFile and result.bitmap == null);
