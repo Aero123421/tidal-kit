@@ -1,6 +1,6 @@
 # Find a slow frame
 
-[日本語](TRACE.ja.md) · [Guide index](README.md) · [Example](../examples/timings.zig) · [Input](../examples/session.ms)
+[日本語](TRACE.ja.md) · [Guide index](README.md) · [Example](../examples/timings.zig) · [Input](../examples/session.ms) · [Irregular samples](SCALES.md)
 
 A session replay alternates text edits with PNG loads. In this recording the first frame took 209 ms. With a 30 fps budget, six later frames also ran long. Press **2** to inspect the second slowest frame, then **+** three times to see its neighbors.
 

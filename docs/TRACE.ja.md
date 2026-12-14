@@ -1,6 +1,6 @@
 # 遅いフレームを探す
 
-[English](TRACE.md) · [ガイド一覧](README.md) · [作例](../examples/timings.zig) · [計測データ](../examples/session.ms)
+[English](TRACE.md) · [ガイド一覧](README.md) · [作例](../examples/timings.zig) · [計測データ](../examples/session.ms) · [不等間隔の記録](SCALES.ja.md)
 
 セッション画面の再生中に、テキストの編集と PNG の読み込みを繰り返しました。この記録では最初のフレームに 209 ms かかり、その後も 6 回、30 fps の目安を超えています。**2** を押して 2 番目に遅いフレームを選び、**+** を 3 回押して前後を見てみましょう。
 
