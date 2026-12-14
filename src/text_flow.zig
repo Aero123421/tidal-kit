@@ -56,7 +56,7 @@ pub fn first(text: []const u8, width: usize, wrap: Wrap) Row {
             if (wrap == .word and space(text[pos..])) split = pos;
             break;
         }
-        const g = uni.next(text[pos..]).?;
+        const g = @call(.always_inline, uni.next, .{text[pos..]}).?;
         if (wrap != .glyph and text[pos] == ' ' and g.len == 1) split = pos;
         if (wrap == .prose) {
             // Inspect the first glyph that does not fit as well. It can

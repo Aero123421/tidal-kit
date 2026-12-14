@@ -107,7 +107,12 @@ inline fn decode(bytes: []const u8) Unit {
     const invalid: Unit = .{ .cp = replacement, .len = 1 };
     const len = std.unicode.utf8ByteSequenceLength(bytes[0]) catch return invalid;
     if (len > bytes.len) return invalid;
-    const cp = std.unicode.utf8Decode(bytes[0..len]) catch return invalid;
+    const cp = switch (len) {
+        2 => std.unicode.utf8Decode2(bytes[0..2].*) catch return invalid,
+        3 => @call(.always_inline, std.unicode.utf8Decode3, .{bytes[0..3].*}) catch return invalid,
+        4 => std.unicode.utf8Decode4(bytes[0..4].*) catch return invalid,
+        else => unreachable,
+    };
     return .{ .cp = cp, .len = len };
 }
 
@@ -251,6 +256,15 @@ pub fn cellWidth(cp: u21) u2 {
     return if (contains(&wide, cp)) 2 else 1;
 }
 
+// Frequent two-cell bases that cannot be emoji, continuations or the
+// second part of a Hangul pair. Check the whole set against the data below.
+fn commonWide(cp: u21) bool {
+    return switch (cp) {
+        0x3000...0x3029, 0x3041...0x3096, 0x309b...0x30ff, 0x3400...0x9fff, 0xac00...0xd7a3, 0xff01...0xff60 => true,
+        else => false,
+    };
+}
+
 /// Read the next display glyph. A nonempty slice always makes progress.
 /// The decoder examines only a bounded prefix, even on a very long line.
 pub fn next(bytes: []const u8) ?Glyph {
@@ -259,6 +273,15 @@ pub fn next(bytes: []const u8) ?Glyph {
         return .{ .cp = bytes[0], .len = 1, .width = 1 };
     }
     const unit = decode(bytes);
+    if (commonWide(unit.cp)) {
+        const tail = bytes[unit.len..];
+        if (tail.len == 0 or tail[0] < 0x80 or commonWide(decode(tail).cp))
+            return .{ .cp = unit.cp, .len = unit.len, .width = 2 };
+    }
+    return extended(bytes, unit);
+}
+
+fn extended(bytes: []const u8, unit: Unit) Glyph {
     const base = @call(.always_inline, scalar, .{unit.cp});
     var g: Glyph = .{ .cp = base, .len = unit.len, .width = cellWidth(base) };
     if (base == replacement or bytes.len == g.len or bytes[g.len] < 0x80) return g;
@@ -734,6 +757,10 @@ test "all two-byte inputs advance and keep valid glyph invariants" {
 test "Unicode 17 width, mark and pictograph shortcuts agree with the complete tables" {
     for (0..0x110000) |i| {
         const cp: u21 = @intCast(i);
+        if (commonWide(cp)) {
+            try std.testing.expect(scalar(cp) == cp and cellWidth(cp) == 2 and !pictographic(cp));
+            try std.testing.expect(!hangulVowel(cp) and !hangulFinal(cp) and !kanaVoice(cp));
+        }
         if (mark(cp) != contains(&marks, cp) or spacingMark(cp) != contains(&spacing_marks, cp) or
             pictographic(cp) != contains(&extended_pictographic, cp) or
             textEmojiBase(cp) != contains(&text_emoji_bases, cp) or
@@ -946,5 +973,25 @@ test "ZWNJ is a bounded continuation of an Arabic letter only" {
         try t.expectEqual(prefix.len, previous(line));
         try t.expectEqual(replacement, next(line[prefix.len..]).?.cp);
         try t.expect(!validEditScalar(non_joiner, "", prefix));
+    }
+}
+
+test "common wide pairs and their combining tails agree with full decoding" {
+    var bytes: [32]u8 = undefined;
+    var generator = std.Random.DefaultPrng.init(20260218);
+    const random = generator.random();
+    const tails = [_][]const u8{ "", "猫", "。", "が", "\u{3099}", "\u{309a}", "\u{fe00}", "\u{e0100}", "\u{11a8}", "🙂", "🇹🇭", "字\u{301}", "\xe3\x82", "\xff" };
+    for (0..16000) |i| {
+        const cp: u21 = switch (i % 4) {
+            0 => random.intRangeAtMost(u21, 0x3000, 0x30ff),
+            1 => random.intRangeAtMost(u21, 0x3400, 0x9fff),
+            2 => random.intRangeAtMost(u21, 0xac00, 0xd7a3),
+            else => random.intRangeAtMost(u21, 0xff01, 0xff61),
+        };
+        const n: usize = try std.unicode.utf8Encode(cp, &bytes);
+        const tail = tails[random.uintLessThan(usize, tails.len)];
+        @memcpy(bytes[n..][0..tail.len], tail);
+        const text = bytes[0 .. n + tail.len];
+        try std.testing.expectEqualDeep(extended(text, decode(text)), next(text).?);
     }
 }

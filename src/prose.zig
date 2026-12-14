@@ -31,13 +31,18 @@ pub fn first(bytes: []const u8) Kind {
     return classify(c);
 }
 
-pub fn classify(c: u21) Kind {
+pub inline fn classify(c: u21) Kind {
     if (c < 0x80) return switch (c) {
         ' ', '\t' => .space,
         '(', '[', '{', '$' => .latin_open,
         ')', ']', '}', ',', '.', ';', ':', '!', '?', '%' => .latin_close,
         else => .other,
     };
+    if ((c >= 0x3400 and c <= 0x9fff) or (c >= 0xac00 and c <= 0xd7a3)) return .ideograph;
+    return punctuation(c);
+}
+
+fn punctuation(c: u21) Kind {
     switch (c) {
         // Pairs, including halfwidth forms.
         '「', '『', '【', '〔', '〈', '《', '〖', '〘', '〚', '〝', '｢', '（', '［', '｛', '￥' => return .open,

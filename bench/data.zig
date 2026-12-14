@@ -100,6 +100,7 @@ pub fn main() !void {
     try measureSearch(a);
     try measureEditor(a);
     try measureReflow(a);
+    try measureProse(a);
 }
 
 // The caret is at the right edge. Unchanged frames still draw all visible
@@ -197,5 +198,52 @@ fn measureSearch(a: std.mem.Allocator) !void {
     try std.io.getStdOut().writer().print(
         "patch search  {d} ns median of {d} misses  {d} source bytes  {d} query bytes\n",
         .{ samples[samples.len / 2], samples.len, size, query.len },
+    );
+}
+
+// A resize rebuilds the index for the entire document. Typing at its
+// tail should require only a local layout update and a visible frame.
+fn measureProse(a: std.mem.Allocator) !void {
+    const unit = "Press Enter を押すと記事を表示します。Tidal Kit の「ガイド」を開いてください。";
+    const bytes = try a.alloc(u8, @divFloor(1024 * 1024 - 4096, unit.len) * unit.len);
+    defer a.free(bytes);
+    var offset: usize = 0;
+    while (offset < bytes.len) : (offset += unit.len) @memcpy(bytes[offset..][0..unit.len], unit);
+
+    var doc = try ui.Document.initBorrowed(a, bytes, 80, .prose);
+    defer doc.deinit();
+    const rows = [2]usize{ doc.rows(), try doc.reflow(81, .prose) };
+    var times: [13]u64 = undefined;
+    var timer = try std.time.Timer.start();
+    for (&times, 0..) |*sample, i| {
+        const size = i % 2;
+        timer.reset();
+        const actual = try doc.reflow(80 + size, .prose);
+        sample.* = timer.read();
+        if (actual != rows[size]) return error.UnexpectedRows;
+        std.mem.doNotOptimizeAway(&doc);
+    }
+    std.mem.sort(u64, &times, {}, std.sort.asc(u64));
+    const reflow = times[times.len / 2];
+
+    var editor = try ui.editor.Editor.init(a, bytes, .{ .wrap = .prose });
+    defer editor.deinit();
+    editor.moveTo(.{ .row = 0, .column = bytes.len }, false);
+    var renderer = try ui.Renderer.init(a, 80, 24);
+    defer renderer.deinit();
+    const view = ui.editor.View{ .numbers = false };
+    editor.draw(renderer.canvas(), view);
+    _ = try renderer.present(std.io.null_writer);
+    for (&times) |*sample| {
+        timer.reset();
+        try editor.insert("あ");
+        editor.draw(renderer.canvas(), view);
+        if ((try renderer.present(std.io.null_writer)).bytes == 0) return error.MissingUpdate;
+        sample.* = timer.read();
+    }
+    std.mem.sort(u64, &times, {}, std.sort.asc(u64));
+    try std.io.getStdOut().writer().print(
+        "prose   {d} bytes mixed Japanese and ASCII  median of {d}  {d} ns/reflow 80/81 columns  {d} ns/append and draw 80x24\n",
+        .{ bytes.len, times.len, reflow, times[times.len / 2] },
     );
 }
