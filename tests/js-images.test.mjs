@@ -77,12 +77,14 @@ test("a slow draw cannot turn a split mouse or paste report into Escape and lite
         expire();
         if (frame === 2) send("[<0;4;5M\x1b[<0;4;5m\x1b");
         if (frame === 3) send("[200~hello\x1b[201~\x1b");
+        if (frame === 4) send("OB\x1b");
+        if (frame === 5) send("k\x1b");
       });
     },
     onEvent(event, { stop }) {
       events.push(event.kind || event.text || event.code);
-      if (frame === 4 && event.code === "escape") stop();
+      if (frame === 6 && event.code === "escape") stop();
     },
   });
-  assert.deepEqual(events, ["x", "press", "release", "hello", "escape"]);
+  assert.deepEqual(events, ["x", "press", "release", "hello", "down", "escape", "k", "escape"]);
 });

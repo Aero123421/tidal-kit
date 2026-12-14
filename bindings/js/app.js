@@ -482,10 +482,11 @@ export async function runSession(ui, wasm, {
   // Keep a single ordered path for typeahead and live input. As in the
   // native loop, start charging callback time with the first delivery.
   const reads = [];
-  let lastChunk = 0, expiry, expired = false, pollOnResume = false;
+  let lastChunk = 0, expiry, expired = false, pollOnResume = false, escapeDue = false;
   let count, deadline, spent, continuation, pumping = false, paused = false;
   const exhausted = () => done || spent;
   function expireInput(loneEscape = false) {
+    escapeDue = false;
     if (done || suspended) return;
     // During replay a UTF-8 or CSI continuation may still be in stdin.
     // Only a lone Escape is a complete key at its original deadline.
@@ -502,14 +503,18 @@ export async function runSession(ui, wasm, {
     // While replaying typeahead stdin is paused, so a poll cannot help.
     // On a live stream the ESC may begin a mouse or paste report that
     // arrived in full while a slow synchronous frame was rendering.
-    if (paused) expireInput(true);
-    else pollBeforeExpiry();
+    if (paused) return expireInput(true);
+    escapeDue = true;
+    pollBeforeExpiry();
   }
   function input(chunk) {
     if (done || suspended) return;
     clearTimeout(idle);
     clearImmediate(expiry);
-    pollOnResume = false;
+    // Only CSI ('[') or SS3 ('O') can continue a structured report.
+    // Deliver an overdue Escape before any other key, without marking it Alt.
+    if (escapeDue && chunk[0] !== 0x5b && chunk[0] !== 0x4f) expired = true;
+    escapeDue = pollOnResume = false;
     reads.push({ chunk, offset: 0, layout: painted, visible: writingGrid ? -1 : writes });
     pump();
   }
@@ -603,7 +608,7 @@ export async function runSession(ui, wasm, {
     cancelHold();
     // No queued keys, stale release or split sequence crosses a shell turn.
     reads.length = queued.length = pasteUnits = 0;
-    expired = pollOnResume = paused = stalePress = false;
+    expired = escapeDue = pollOnResume = paused = stalePress = false;
     discardDrag = "cancelled";
     layout++;
     if (drawing) await drawing;
