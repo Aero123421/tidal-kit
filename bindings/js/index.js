@@ -688,6 +688,41 @@ export class Tidal {
     this.#coverEditor(x, y, width, 1);
   }
 
+  arrange({ x, y, width, height }, axis, gap, tracks) {
+    this.#open();
+    const w = this.#wasm;
+    if (!w.tidal_arrange) throw new Error("arrange requires a matching tidal.wasm");
+    const direction = popupEnum(axis, ["columns", "rows"]);
+    uint(gap, "gap", 8192);
+    if (!Array.isArray(tracks)) throw new TypeError("Expected a track array");
+    const count = uint(tracks.length, "track count", 64);
+    if (!count) throw new RangeError("Expected at least one track");
+    // Read every getter before borrowing shared scratch. A track may itself use the screen.
+    const input = [uint(x, "x", 8192), uint(y, "y", 8192),
+      uint(width, "width", 8192), uint(height, "height", 8192)];
+    for (let i = 0; i < count; i++) {
+      const spec = tracks[i];
+      if (!spec || typeof spec !== "object" || Array.isArray(spec))
+        throw new TypeError("Expected a track object");
+      const { min = 1, max = 0, weight = 1, priority = 0 } = spec;
+      input.push(uint(min, "min", 8192), uint(max, "max", 8192),
+        uint(weight, "weight", 65535), uint(priority, "priority", 255));
+    }
+    this.#open();
+    // Bounds + specs, then rectangles + summary. Each record is four u32s.
+    const bytes = 16 * (count + 1);
+    const ptr = this.#words(8 * (count + 1));
+    writeWords(new DataView(w.memory.buffer, ptr, bytes), 0, input);
+    const output = ptr + bytes;
+    if (!w.tidal_arrange(ptr, direction, gap, ptr + 16, count, output, output + 16 * count))
+      throw new RangeError("Bounds must end within 8192 cells and nonzero maxima must be at least the minima");
+    const data = new DataView(w.memory.buffer, output, bytes);
+    const info = 16 * count;
+    return { rects: Array.from({ length: count }, (_, i) => readRect(data, i * 16)),
+      fits: !!data.getUint32(info, true), shown: data.getUint32(info + 4, true),
+      gap: data.getUint32(info + 8, true), spare: data.getUint32(info + 12, true) };
+  }
+
   tiles({ x, y, width, height }, count, { minWidth, minHeight, gapX = 0, gapY = 0,
     maxColumns = 0, maxRows = 0, first = 0, reveal = 0xffffffff }) {
     this.#open();

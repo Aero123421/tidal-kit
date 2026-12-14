@@ -1,5 +1,5 @@
 // Compile with --strict --noEmit. Focus requires stable IDs for input routing.
-import { Focus, view, type Tidal, type ViewController } from "tidal-kit";
+import { Focus, view, type Arrangement, type Tidal, type TrackSpec, type ViewController } from "tidal-kit";
 import { LineEditor } from "tidal-kit/line-editor";
 
 import { bindCanvasPointer, bindTextInput } from "tidal-kit/browser-input";
@@ -46,3 +46,11 @@ draft.wrap = null;
 draft.wrap = "none";
 // @ts-expect-error The read-only wrapper always has a wrap mode.
 ui.wrappedHeight("abc", 3, { wrap: null });
+
+const tracks: readonly TrackSpec[] = [{ min: 8, max: 14, priority: 1 }, { weight: 2 }];
+const panes: Arrangement = ui.arrange(ui.region(), "columns", 1, tracks);
+if (panes.fits) ui.region(panes.rects[1]).clear();
+// @ts-expect-error Geometry needs a complete rectangle.
+ui.arrange({ width: 30, height: 4 }, "rows", 1, tracks);
+// @ts-expect-error The axis must specify columns or rows.
+ui.arrange(ui.region(), "vertical", 1, tracks);

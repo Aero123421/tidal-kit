@@ -133,6 +133,27 @@ export interface PopupPlacement {
 }
 export interface PopupOptions extends PopupPlacement { width: number; height: number }
 export interface Popup { area: Required<Bounds>; side: PopupSide }
+export interface TrackSpec {
+  /** Minimum cells, 0..8192. Zero or omitted means one. */
+  min?: number;
+  /** Maximum cells, up to 8192. Zero or omitted means unlimited. */
+  max?: number;
+  /** Share of extra cells, 0..65535. Zero or omitted means one. */
+  weight?: number;
+  /** Zero or omitted means required. Higher optional priorities (1..255) win. */
+  priority?: number;
+}
+export interface Arrangement {
+  /** Absolute cells in input order. Hidden tracks have all fields set to zero. */
+  rects: Required<Bounds>[];
+  /** False if no track fits or any required minimum cannot fit. */
+  fits: boolean;
+  shown: number;
+  /** Actual spacing between adjacent visible tracks. */
+  gap: number;
+  /** Unassigned cells at the end of the axis. */
+  spare: number;
+}
 export interface TileOptions {
   /** Positive cell sizes. A single tile may shrink to fit the available area. */
   minWidth: number;
@@ -479,6 +500,10 @@ export declare class Tidal {
   resize(width: number, height: number): void;
   /** Borrow a clipped drawing area with local coordinates and no frame ownership. */
   region(bounds?: Bounds): Region;
+  /** Arrange 1..64 tracks within absolute bounds. Recompute on resize.
+   * Bounds must end within 8192 cells. Requested gap is 0..8192 cells. */
+  arrange(bounds: Required<Bounds>, axis: "columns" | "rows", gap: number,
+    tracks: readonly TrackSpec[]): Arrangement;
   /** Lay out up to 2^32−1 items in absolute cells with constant storage. */
   tiles(area: Required<Bounds>, count: number, options: TileOptions): Tiles;
   /** Absolute geometry only. Pass a Region as bounds or provide an explicit rectangle.

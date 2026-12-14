@@ -481,6 +481,29 @@ For a custom overlay, keep `begin`, `prepare` and `invalidate` synchronous. On e
 
 Use `focus.bounds()` to position a popup beside the focused control or `focus.bounds("save")` to locate a button in a test. Both read the last draw without running layout again. The result is a copy of the clipped layout rectangle in absolute cells. Hidden, disabled and out-of-scope controls return `undefined`. For partially covered controls, only the uncovered cells accept presses. After resizing or destroying a screen, `Focus` remembers its preferred ID but ignores old hit boxes and actions until the next draw.
 
+### Keep the editor visible on narrow screens
+
+Call `ui.arrange` on each draw to divide a region into 1–64 columns or rows. Here the editor needs at least 24 cells. The action pane has higher priority than the sidebar.
+
+```js
+const plan = ui.arrange(ui.region(), "columns", 2, [
+  { min: 12, max: 16, priority: 1 },
+  { min: 24 },
+  { min: 10, max: 10, priority: 2 },
+]);
+ui.clear();
+if (plan.fits) {
+  const [sidebar, editor, actions] = plan.rects;
+  if (sidebar.width) ui.region(sidebar).text(0, 0, "Files");
+  ui.region(editor).text(0, 0, "Draft");
+  if (actions.width) ui.region(actions).text(0, 0, "Save");
+} else {
+  ui.text(0, 0, "> Widen to edit");
+}
+```
+
+At 35 columns, the sidebar collapses and `plan.gap` shrinks to one cell. Hidden panes keep their indices with zero rectangles. Below 24 columns, `fits` is false and all rectangles are empty. Reuse the absolute rectangles for mouse input. Use `"rows"` to stack panes and `weight` to divide extra cells up to each maximum.
+
 ### Browse a virtual grid of cards
 
 For a launcher or contact sheet, keep the selected index and paint only `[page.first, page.end)`. This example supports arrow keys, Page Up/Down, Home, End and clicks. Escape exits.

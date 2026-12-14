@@ -563,6 +563,29 @@ try {
 - `ui.line(x0, y0, x1, y1, fg)` は 1 セルを横 2、縦 4 の点に分けて描きます。他の描画の座標は 0 起点のセル単位です。色は `0xRRGGBB`、属性は `Attr.bold | Attr.underline` のように合成できます。
 - 画面は各辺 1～8192、合計 1,048,576 セルまでです。文字列は 1 回につき UTF-8 で 1 MiB までです。全 API の型は `index.d.ts` にあります。
 
+### 画面が狭くても編集欄を残す
+
+描画のたびに `ui.arrange` で領域を 1～64 列または行に分けます。編集欄には最低 24 列を確保し、サイドバーよりも操作欄を優先します。
+
+```js
+const plan = ui.arrange(ui.region(), "columns", 2, [
+  { min: 12, max: 16, priority: 1 },
+  { min: 24 },
+  { min: 10, max: 10, priority: 2 },
+]);
+ui.clear();
+if (plan.fits) {
+  const [sidebar, editor, actions] = plan.rects;
+  if (sidebar.width) ui.region(sidebar).text(0, 0, "ファイル");
+  ui.region(editor).text(0, 0, "下書き");
+  if (actions.width) ui.region(actions).text(0, 0, "保存");
+} else {
+  ui.text(0, 0, "> 幅を広げてください");
+}
+```
+
+幅が 35 列になるとサイドバーが消え、`plan.gap` は 1 セルになります。非表示の領域も配列内の位置を保ち、座標と寸法はすべて 0 です。24 列未満では `fits` が false になり、すべての領域が空になります。マウス操作にも同じ絶対座標を使えます。縦に並べる場合は `"rows"` を指定します。余ったセルは各領域の上限まで `weight` の比率で配分されます。
+
 ## 可変幅のレイアウトとテーマ
 
 ```js

@@ -11,6 +11,77 @@ async function screen(t, w = 32, h = 9) {
   return ui;
 }
 
+test("arrange keeps absolute track slots across resizes and shrinks gaps first", async t => {
+  const ui = await screen(t, 1, 1);
+  ui.render();
+  const tracks = [{ min: 12, max: 16, priority: 1 }, { min: 24 }, { min: 10, max: 10, priority: 2 }];
+  const columns = width => ui.arrange({ x: 3, y: 5, width, height: 8 }, "columns", 2, tracks);
+  const hidden = { x: 0, y: 0, width: 0, height: 0 };
+  const wide = columns(66);
+  assert.deepEqual(columns(35), {
+    rects: [hidden, { x: 3, y: 5, width: 24, height: 8 }, { x: 28, y: 5, width: 10, height: 8 }],
+    fits: true, shown: 2, gap: 1, spare: 0,
+  });
+  assert.deepEqual(columns(33), {
+    rects: [hidden, { x: 3, y: 5, width: 33, height: 8 }, hidden],
+    fits: true, shown: 1, gap: 0, spare: 0,
+  });
+  assert.deepEqual(columns(23), {
+    rects: [hidden, hidden, hidden], fits: false, shown: 0, gap: 0, spare: 23,
+  });
+  assert.deepEqual(wide, {
+    rects: [{ x: 3, y: 5, width: 16, height: 8 }, { x: 21, y: 5, width: 36, height: 8 },
+      { x: 59, y: 5, width: 10, height: 8 }],
+    fits: true, shown: 3, gap: 2, spare: 0,
+  });
+  assert.equal(ui.render().length, 0);
+});
+
+test("arrange accepts regions, shares extra rows by weight and reports unused cells", async t => {
+  const ui = await screen(t, 8, 12);
+  const pane = ui.region({ x: 2, y: 3 });
+  const layout = ui.arrange(pane, "rows", 1, [{ weight: 2 }, {
+    get weight() { ui.measure("x".repeat(2048)); return 0; },
+  }]);
+  assert.deepEqual(layout.rects, [
+    { x: 2, y: 3, width: 6, height: 5 }, { x: 2, y: 9, width: 6, height: 3 },
+  ]);
+  assert.equal(ui.arrange(pane, "rows", 1, [{ max: 2 }, { max: 3 }]).spare, 3);
+  const empty = ui.arrange(ui.region({ width: 0 }), "rows", 1, [{}]);
+  assert.equal(empty.fits, false);
+  assert.equal(empty.spare, 12);
+  const full = ui.arrange({ x: 8128, y: 8191, width: 64, height: 1 }, "columns", 8192,
+    Array(64).fill({ min: 0, weight: 65535, priority: 255 }));
+  assert.equal(full.shown, 64);
+  assert.deepEqual(full.rects[63], { x: 8191, y: 8191, width: 1, height: 1 });
+});
+
+test("arrange rejects invalid requests before coercion and checks lifetime after getters", async t => {
+  const ui = await screen(t);
+  const bounds = ui.region();
+  const arrange = tracks => ui.arrange(bounds, "columns", 1, tracks);
+  for (const invalid of [null, {}, [null], [1], [[]], Array(1)])
+    assert.throws(() => arrange(invalid), TypeError);
+  for (const invalid of [[], Array(65).fill({}), [{ min: 3, max: 2 }], [{ min: 8193 }], [{ max: -1 }],
+    [{ priority: 256 }], [{ weight: 65536 }], [{ weight: 1.5 }], [{ min: "1" }], [{ max: null }]])
+    assert.throws(() => arrange(invalid), RangeError);
+  assert.throws(() => ui.arrange(bounds, "column", 0, [{}]), RangeError);
+  assert.throws(() => ui.arrange(bounds, "rows", 8193, [{}]), RangeError);
+  assert.throws(() => ui.arrange({ x: 1, y: 0, width: 8192, height: 1 }, "rows", 0, [{}]), RangeError);
+  assert.throws(() => arrange([{ get min() { ui.destroy(); return 1; } }]), /closed/);
+});
+
+test("older Wasm modules allow ordinary drawing without arrange", async t => {
+  const instantiate = WebAssembly.instantiate;
+  t.mock.method(WebAssembly, "instantiate", async (...args) => {
+    const { exports } = await instantiate(...args);
+    return { exports: { ...exports, tidal_arrange: undefined } };
+  });
+  const ui = await screen(t);
+  assert.throws(() => ui.arrange(ui.region(), "rows", 0, [{}]), /matching/);
+  assert.equal(ui.text(0, 0, "ok"), 2);
+});
+
 test("grid responds to constrained bounds, distributes exact cells, and inspect does not render", async t => {
   const ui = await screen(t);
   ui.render();
