@@ -272,7 +272,7 @@ cat colors.txt | node pick.mjs --pipe 3<&0 </dev/tty | wc -c
 
 Run the last command in a foreground POSIX shell with a controlling terminal. Order matters. `3<&0` saves the incoming pipe on descriptor 3, then `</dev/tty` makes stdin interactive. On Windows use the file argument in a console where Node reports stdin and stderr as TTYs. The Node binding never opens a controlling terminal on its own.
 
-Keep logs off the selected terminal while drawing and keep stderr separate from stdout. With stderr, `images: "auto"` stays in cells. Only set `images: "kitty"` after verifying support on the actual output terminal.
+Keep logs off the selected terminal while drawing and keep stderr separate from stdout. With stderr, `images: "auto"` stays in cells. Only force `"kitty"` or `"sixel"` after verifying support on the selected terminal.
 
 On Linux, `runApp` tries a separate nonblocking descriptor for either TTY output. If a reader stalls, shutdown restores keyboard mode but the last screen reset might never reach the terminal. Use `terminalOutput: "stream"` for wrapped streams. Normal Node stream writes can block on some platforms.
 
@@ -1000,8 +1000,13 @@ The `images` option on `runApp`, React and Solid applies to both `ui.drawRGB` an
 | `"cells"` (default) | Draw in the text grid on all terminals. |
 | `"auto"` | Use Kitty Graphics on a recognized local Kitty or Ghostty terminal. Stay in cells with SSH, multiplexers, `NO_COLOR`, an existing `overlay` or an older renderer. |
 | `"kitty"` | Request Kitty Graphics on a known compatible terminal. Requires matching Wasm and cannot share output with a custom `overlay`. |
+| `"sixel"` | Use SIXEL on a compatible terminal with a known cell size. Requires `sixelCell` and matching Wasm. |
 
-Up to eight panes use high-resolution graphics. Set `measureCells: true` for sharper tile boundaries on supporting terminals. Each pane transfers at most 1,048,576 pixels. Draw menus and labels after the image. If the transferred bitmap has whole pixels per cell on both axes and up to 16 exposed rectangles, moving the label reuses the stored pixels. Changing just the text inside the same opaque area needs no graphics commands. More complex cuts use cells for that picture, as do monochrome images and extra panes. Moving, hiding or omitting the entire pane retires its old placement.
+For **Kitty**, up to eight panes use high-resolution graphics. Set `measureCells: true` for sharper tile boundaries on supporting terminals. Each pane transfers at most 1,048,576 pixels. Draw menus and labels after the image. If the transferred bitmap has whole pixels per cell on both axes and up to 16 exposed rectangles, moving the label reuses the stored pixels. Changing just the text inside the same opaque area needs no graphics commands. More complex cuts use cells for that picture, as do monochrome images and extra panes. Moving, hiding or omitting the entire pane retires its old placement.
+
+For **SIXEL**, use `runApp({ images: "sixel", sixelCell: { width: 10, height: 20 }, draw })` only if each terminal cell is 10 × 20 pixels. Supply the actual integer dimensions (1–256 per axis). The session exposes them as `frame.cellPixels` and never probes for SIXEL. The terminal must erase images when text overwrites them. Restart after changing the font or zoom. Incorrect dimensions can cause overlap or scrolling. Use full screen without `overlay`, `measureCells`, `mousePixels` or `jobControl`.
+
+SIXEL sends up to eight opaque panes with up to 256 colors each. Leave at least six pixels below each pane before the bottom of the terminal. Panes use cells if they extend into that margin, exceed 4,096 pixels per axis or 1,048,576 pixels total, or are even partially covered by later drawing. Monochrome mode uses cells. A terminal exceeding 65,535 pixels on either axis uses cells throughout. Updating a label outside the pane usually sends only text. Moving or removing a pane restores the grid and repaints remaining images.
 
 `ui.snapshot()` inside a draw resolves pending images to text cells. Standalone rendering and `TestScreen` keep the cell path. For a custom transport, `KittyPresenter.presentRGB(width, height, bytes, placement, write)` accepts RGB24 directly. Await each call before sending the next frame, then `await presenter.close(write)`.
 

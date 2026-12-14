@@ -1031,7 +1031,7 @@ export interface Frame extends Controls {
    * Returns false outside this draw, after stop, on blur or with reduced motion. */
   requestFrame(fps?: number): boolean;
   readonly reducedMotion: boolean;
-  /** Present only after the terminal reports its cell size. Rechecked on resize. */
+  /** Reported by the terminal when measured, or provided explicitly by sixelCell. */
   readonly cellPixels?: { readonly width: number; readonly height: number };
   /** Seconds since start. */
   time: number;
@@ -1051,8 +1051,11 @@ export interface Overlay {
 export interface AppOptions {
   /** Upgrade drawRGB and PixelSurface.drawTo in Node. Default "cells".
    * "auto" selects direct local Kitty/Ghostty on stdout. Stderr uses cells.
-   * "kitty" requires a matching Wasm build and exclusive overlay ownership. */
-  images?: "cells" | "auto" | "kitty";
+   * "kitty" and "sixel" require matching Wasm and exclusive overlay ownership. */
+  images?: "cells" | "auto" | "kitty" | "sixel";
+  /** Required with images: "sixel". Fixed pixels per cell, each 1..256.
+   * Full-screen only. Leave measureCells and mousePixels off. */
+  sixelCell?: { width: number; height: number };
   overlay?: Overlay;
   /** Coalesce redraws independently of input batches. Default 0 (uncapped). */
   maxRedrawFps?: number;

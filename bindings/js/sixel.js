@@ -1,6 +1,7 @@
 // SIXEL overlay for a known compatible terminal. Nothing in auto mode probes
 // the terminal or selects this protocol. One DCS per changed, disjoint pane.
 import { setImmediate as yieldLoop } from "node:timers/promises";
+import { imageFrame, paneBatch } from "./image-panes.js";
 
 const ST = "\x1b\\";
 const maxArea = 1536 * 1024;
@@ -235,7 +236,7 @@ export class SixelPresenter {
       this.#prepared = true;
     }
   }
-  async present(desired, dirty, write, stats) {
+  async present(desired, dirty, write, stats, repainted = false) {
     const emit = async text => {
       for (let i = 0; i < text.length; i += 16384) {
         const chunk = Buffer.from(text.slice(i, i + 16384), "ascii");
@@ -259,7 +260,7 @@ export class SixelPresenter {
       }
       for (let i = 0; i < desired.length; i++) {
         const { item, ...placement } = desired[i];
-        if (!redraw && placement.seq === this.#last[i]?.seq) continue;
+        if (!redraw && !repainted && placement.seq === this.#last[i]?.seq) continue;
         this.#last[i] = placement;
         await encode(desired[i], emit);
         stats.sent++;
@@ -273,4 +274,57 @@ export class SixelPresenter {
       this.#prepared = false;
     }
   }
+}
+
+// runApp serializes draws and writes. The core already fitted each whole
+// opaque pane to physical pixels, so skip the standalone thumbnail layout.
+export function sixelPanes(wasm, ctx, cell, live) {
+  const presenter = new SixelPresenter(cell.width, cell.height);
+  const desired = [];
+  let used = 0, dirty = false;
+  const batch = paneBatch(wasm, ctx, { live, exact: true }, (_, box, w, h, rgb) => {
+    if (w !== box.cols * cell.width || h !== box.rows * cell.height)
+      throw new RangeError("SIXEL pane does not match the cell dimensions");
+    const prev = desired[used];
+    // A caller may reuse and mutate the same source between frames. Compare
+    // the final pixels and retain only owned copies for asynchronous writes.
+    let item = prev?.item;
+    if (!item || item.rgb.length !== rgb.length) {
+      item = { width: w, height: h, rgb: Buffer.from(rgb), seq: Symbol() };
+    } else if (item.width !== w || !item.rgb.equals(rgb)) {
+      item.rgb.set(rgb);
+      item = { width: w, height: h, rgb: item.rgb, seq: Symbol() };
+    }
+    desired[used++] = { ...box, w, h, item, seq: item.seq };
+  });
+
+  function send(write, repainted) {
+    const stats = { sent: 0, deleted: 0, bytes: 0 };
+    return imageFrame(write, emit => presenter.present(desired, false, emit, stats, repainted), "SIXEL");
+  }
+
+  return {
+    begin(width, height) {
+      used = 0;
+      presenter.begin();
+      batch.begin(width, height);
+    },
+    prepare(ui) {
+      batch.prepare();
+      desired.length = used;
+      presenter.prepare(ui, desired, dirty);
+      dirty = false;
+    },
+    invalidate() { dirty = true; },
+    present(write) {
+      // A full ANSI refresh or a glyph repair can erase unchanged pixels.
+      return send(write, desired.length && live() && wasm._tidal_images_repainted(ctx));
+    },
+    close(write) {
+      batch.end();
+      desired.length = 0;
+      presenter.begin();
+      return send(write, false);
+    },
+  };
 }

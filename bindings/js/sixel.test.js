@@ -216,3 +216,74 @@ test("SIXEL replaces a single image in place and replays all on invalidate", asy
   assert.ok(draw());
   assert.equal((await send(d)).stats.sent, 2);
 });
+
+test("exact panes own fitted bytes, retire covered images and repair interrupted or overwritten graphics", async t => {
+  const { sixelPanes } = await import("./sixel.js");
+  const instantiate = WebAssembly.instantiate;
+  let wasm, ctx;
+  t.mock.method(WebAssembly, "instantiate", async (...args) => {
+    wasm = (await instantiate(...args)).exports;
+    return { exports: { ...wasm, tidal_create(...params) { return ctx = wasm.tidal_create(...params); } } };
+  });
+  const ui = await Tidal.create(20, 8);
+  t.after(() => ui.destroy());
+  const bridge = sixelPanes(wasm, ctx, { width: 8, height: 6 }, () => ui.sizeRevision !== undefined);
+  const rgb = Uint8Array.of(255, 0, 0), second = Uint8Array.of(0, 0, 255);
+  const draw = ({ x = 3, y = 5, overlay, hide, bg = 0, wide = 160 } = {}) => {
+    bridge.begin(wide, 48);
+    ui.clear();
+    ui.text(0, 0, "Title");
+    if (!hide) ui.drawRGB(1, 1, rgb, { x, y, width: 3, height: 2, background: bg, mode: "half", fit: "stretch" });
+    ui.drawRGB(1, 1, second, { x: 10, y: 1, width: 2, height: 2, mode: "half", fit: "stretch" });
+    overlay?.();
+    bridge.prepare(ui);
+    return Buffer.from(ui.render()).toString();
+  };
+  const flush = async () => {
+    const chunks = [];
+    await bridge.present(chunk => { chunks.push(chunk); });
+    return Buffer.concat(chunks).toString("ascii");
+  };
+  draw();
+  rgb.fill(255);
+  wasm.memory.grow(1);
+  const first = decode(await flush());
+  assert.deepEqual(first.map(p => [p.x, p.y, p.w, p.h]), [[3,5,24,12],[10,1,16,12]]);
+  assert.ok(first[0].rgb.every((v, i) => v === (i % 3 ? 0 : 255)));
+  assert.equal(draw(), "");
+  const changed = decode(await flush());
+  assert.equal(changed.length, 1);
+  assert.ok(changed[0].rgb.every(v => v === 255));
+  assert.equal(draw({ bg: 0x123456 }), "");
+  assert.equal(await flush(), "");
+  draw({ overlay: () => ui.text(0, 5, "👩‍💻") });
+  assert.equal(decode(await flush()).length, 2);
+  ui.invalidate();
+  draw();
+  assert.equal(decode(await flush()).length, 2);
+  const moved = draw({ x: 4 });
+  assert.match(moved, /Title/); // A full repaint restores the vacated cells.
+  assert.equal(decode(await flush())[0].x, 4);
+  const covered = draw({ overlay: () => ui.text(4, 5, "X") });
+  assert.match(covered.replace(/\x1b\[[0-9;]*m/g, ""), /▀X▀/);
+  const remaining = decode(await flush());
+  assert.deepEqual(remaining.map(p => p.x), [10]);
+  draw({ hide: true });
+  assert.equal(await flush(), "");
+  draw({ y: 6 }); // No room for the final sixel band.
+  assert.equal(ui.cellAt(3, 6).text, "▀");
+  assert.equal(await flush(), "");
+  draw({ wide: 65536 }); // Physical size outside the bridge range.
+  assert.equal(ui.cellAt(10, 1).text, "▀");
+  assert.equal(await flush(), "");
+  draw();
+  await assert.rejects(bridge.present(chunk => !chunk.includes("\x1bP")), /SIXEL writer/);
+  draw();
+  const repaired = await flush();
+  assert.ok(repaired.startsWith("\x1b[?2026h\x1b7\x1b\\"));
+  assert.equal(decode(repaired).length, 2);
+  draw({ overlay: () => ui.snapshot() });
+  assert.equal(await flush(), "");
+  assert.equal(ui.cellAt(3, 5).text, "▀");
+  await bridge.close(assert.fail);
+});

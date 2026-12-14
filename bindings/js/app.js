@@ -133,7 +133,7 @@ export async function runSession(ui, wasm, {
   draw, onEvent, mouse = false, hover = false, focus = false, fps = 0, maxPasteBytes = 65536,
   mode, quitOnCtrlC = true, animating, overlay, maxRedrawFps = 0, reducedMotion,
   signal, interruptPaste = false, terminalOutput = "auto", jobControl = false,
-  images = "cells", measureCells = false, mousePixels = "off", inlineRows = 0,
+  images = "cells", sixelCell, measureCells = false, mousePixels = "off", inlineRows = 0,
 }, host, ctx, stdout = host.stdout) {
   if (signal !== undefined && !(signal instanceof AbortSignal)) throw new TypeError("Expected AbortSignal");
   if (!["auto", "stream"].includes(terminalOutput)) throw new RangeError("terminalOutput");
@@ -174,14 +174,31 @@ export async function runSession(ui, wasm, {
   const autoColor = env.NO_COLOR || /^dumb$/i.test(env.TERM ?? "") ? "mono"
     : env.WT_SESSION || /^(truecolor|24bit)$/i.test(env.COLORTERM ?? "") ? "rgb"
     : /-256color$/i.test(env.TERM ?? "") ? "indexed" : "rgb";
-  if (!["auto", "cells", "kitty"].includes(images)) throw new RangeError("Unknown images protocol");
+  if (!["auto", "cells", "kitty", "sixel"].includes(images)) throw new RangeError("Unknown images protocol");
   if (jobControl && (terminalOutput !== "auto" || inlineRows || overlay ||
       images !== "cells" || mousePixels !== "off" || measureCells))
     throw new Error("jobControl requires full-screen cells without overlays, probes or wrapped output");
   if (images === "kitty" && overlay) throw new Error("Kitty images require exclusive overlay ownership");
+  let fixedCell;
+  if (images === "sixel") {
+    if (inlineRows || overlay || measureCells || mousePixels !== "off")
+      throw new Error("SIXEL requires exclusive full-screen output without overlays or terminal probes");
+    const { width, height } = sixelCell ?? {};
+    if (![width, height].every(n => Number.isInteger(n) && n >= 1 && n <= 256))
+      throw new RangeError("SIXEL requires sixelCell width and height in pixels, each 1..256");
+    fixedCell = Object.freeze({ width, height });
+  }
   const color = mode ?? autoColor;
   ui.setMode(color);
   let panes;
+  if (fixedCell && color !== "mono") {
+    if (!ctx || !wasm.tidal_draw_rgb || !wasm._tidal_images_begin_exact || !wasm._tidal_images_at ||
+        !wasm._tidal_images_end || !wasm._tidal_images_repainted)
+      throw new Error("SIXEL images require a matching tidal.wasm");
+    const { sixelPanes } = await import("./sixel.js");
+    if (signal?.aborted) return;
+    panes = overlay = sixelPanes(wasm, ctx, fixedCell, () => ui.sizeRevision !== undefined);
+  }
   if (kittyDecks.has(overlay)) {
     panes = await ui._deckPanes(overlay);
     if (signal?.aborted) return;
@@ -361,7 +378,7 @@ export async function runSession(ui, wasm, {
     if (done || stdout.writableNeedDrain || !stdout.columns || !stdout.rows) return;
     try {
       const revision = layout;
-      let cellPixels;
+      let cellPixels = fixedCell;
       if (probe !== undefined) {
         pollDue = false;
         const result = parser.poll();
@@ -661,10 +678,13 @@ export async function runSession(ui, wasm, {
         try { stdin.setRawMode(wasRaw); }
         finally {
           if (!stdout.destroyed && stdout.writable) {
-            if (!output) stdout.write(reset());
+            // A stalled receiver may have only a partial DCS. Cancel it
+            // and leave synchronized output before restoring terminal modes.
+            const repair = interrupted && fixedCell && panes ? "\x18\x1b\\\x1b[?2026l"
+              : interrupted && output ? "\x18\x1b\\" : "";
+            if (!output) stdout.write(repair + reset());
             else {
-              // A stalled receiver may have only part of an image sequence.
-              try { await output.write((interrupted ? "\x18\x1b\\" : "")+reset(),true); }
+              try { await output.write(repair + reset(), true); }
               catch (error) {
                 if (error.code !== "TIDAL_DRAIN_TIMEOUT" && !interrupted) throw error;
               }
@@ -676,7 +696,7 @@ export async function runSession(ui, wasm, {
       if (job) host.off("SIGTSTP", suspend);
       closeInput();
       stdout.off("error", fail);
-      panes?.abandon();
+      panes?.abandon?.();
       output?.close();
     }
   }

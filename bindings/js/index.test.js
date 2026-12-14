@@ -2227,3 +2227,106 @@ test("aborting or failing mid-read releases the stream and cancels pending work"
     clock.idle();
   }
 });
+
+test("SIXEL validates exclusive fixed geometry before touching the terminal, mono bypasses graphics", async t => {
+  const ui = await screen(t), host = terminal(), wasm = await core();
+  const old = { ...wasm, _tidal_images_begin_exact: undefined };
+  const options = { images: "sixel", sixelCell: { width: 10, height: 20 }, draw: assert.fail };
+  for (const sixelCell of [undefined, {}, { width: 1, height: 0 }, { width: 257, height: 2 }, { width: 2.5, height: 5 }])
+    await assert.rejects(runSession(ui, wasm, { ...options, sixelCell }, host, 1), /sixelCell/);
+  for (const extra of [{ inlineRows: 1 }, { measureCells: true }, { mouse: true, mousePixels: "auto" },
+    { overlay: { present: assert.fail, close: assert.fail } }])
+    await assert.rejects(runSession(ui, wasm, { ...options, ...extra }, host, 1), /exclusive/);
+  await assert.rejects(runSession(ui, old, options, host, 1), /matching/);
+  assert.equal(host.stdin.isRaw, undefined);
+  assert.equal(host.stdout.output.length, 0);
+  await runSession(ui, old, { ...options, mode: "mono", draw(grid, frame) {
+    assert.equal(grid.measureImage().kind, "cells");
+    grid.drawRGB(1, 1, Uint8Array.of(255, 0, 0));
+    frame.stop();
+  } }, host, 1);
+  assert.doesNotMatch(outputText(host.stdout), /\x1bP|\x1b\[16t/);
+});
+
+async function sixelSession(t) {
+  await import("./sixel.js");
+  const instantiate = WebAssembly.instantiate;
+  let ctx, wasm;
+  t.mock.method(WebAssembly, "instantiate", async (...args) => {
+    wasm = (await instantiate(...args)).exports;
+    return { exports: { ...wasm, tidal_create(...params) { return ctx = wasm.tidal_create(...params); } } };
+  });
+  const ui = await screen(t), host = terminal();
+  return { ui, host, stdout: host.stdout, wasm, ctx };
+}
+
+test("runSession sends exact SIXEL pane sizes, preserves the editor cursor and clears on resize and exit", async t => {
+  const { ui, host, stdout, wasm, ctx } = await sixelSession(t);
+  const sixelCell = { width: 7, height: 9 };
+  const dims = [];
+  let redraw, frames = 0, title = "A";
+  const session = runSession(ui, { ...wasm, _tidal_images_begin_exact(ptr, w, h) {
+    dims.push([w, h]);
+    return wasm._tidal_images_begin_exact(ptr, w, h);
+  } }, {
+    images: "sixel", sixelCell,
+    draw(grid, frame) {
+      redraw = frame.redraw;
+      assert.deepEqual(frame.cellPixels, { width: 7, height: 9 });
+      grid.clear();
+      grid.text(0, 0, title);
+      grid.setTextCursor(2, 0);
+      const pane = grid.region({ x: 1, y: 1, width: grid.width - 2, height: 2 });
+      assert.equal(pane.measureImage().kind, "measured");
+      pane.drawRGB(1, 1, Uint8Array.of(255, 255, 255), { fit: "stretch" });
+      frames++;
+    },
+  }, host, ctx);
+  async function wire(n) {
+    for (let i = 0; i < 200 && frames < n; i++) await tick();
+    assert.equal(frames, n);
+    return stdout.output.splice(0).map(data => Buffer.from(data).toString()).join("");
+  }
+  try {
+    const first = await wire(1);
+    assert.doesNotMatch(first, /\x1b_G|\x1b\[16t/);
+    assert.match(first, /\x1b\[1;3H\x1b\[\?2026h\x1b7\x1b\[2;2H\x1bP0;1;0q"1;1;126;18#/);
+    assert.ok(first.endsWith("\x1b8\x1b[?2026l"));
+    sixelCell.width = 99;
+    redraw();
+    assert.equal(await wire(2), "");
+    title = "B";
+    redraw();
+    const label = await wire(3);
+    assert.match(label, /B/);
+    assert.doesNotMatch(label, /\x1bP/);
+    stdout.columns = 18;
+    stdout.emit("resize");
+    assert.match(await wire(4), /\x1bP0;1;0q"1;1;112;18#/);
+    assert.deepEqual(dims, [[140, 54], [140, 54], [140, 54], [126, 54]]);
+  } finally {
+    host.stdin.emit("end");
+    await session;
+  }
+  assert.match(outputText(stdout), /\x1b\[2;2H\x1b\[16X\x1b\[3;2H\x1b\[16X/);
+  assert.equal(host.stdin.isRaw, false);
+});
+
+test("interrupted SIXEL streaming cancels a partial DCS and exits synchronized output on Ctrl+C", { timeout: 3000 }, async t => {
+  const { ui, host, stdout, wasm, ctx } = await sixelSession(t);
+  const original = stdout.write;
+  stdout.write = function (data) {
+    if (Buffer.from(data).includes("\x1bP")) {
+      this.writableNeedDrain = true;
+      setImmediate(() => host.stdin.emit("data", Buffer.of(3)));
+    }
+    return original.call(this, data);
+  };
+  await runSession(ui, wasm, {
+    images: "sixel", sixelCell: { width: 8, height: 16 }, terminalOutput: "stream",
+    draw(grid) { grid.drawRGB(1, 1, Uint8Array.of(0, 0, 255), { height: 3 }); },
+  }, host, ctx);
+  assert.equal(host.stdin.isRaw, false);
+  assert.ok(stdout.output.at(-1).startsWith("\x18\x1b\\\x1b[?2026l"));
+  assert.ok(stdout.output.at(-1).endsWith("\x1b[?1049l"));
+});
