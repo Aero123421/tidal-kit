@@ -187,6 +187,8 @@ Linux と macOS でシグナルを自分で管理する場合、専用の非ブ�
 ## ソースツリーでのテスト
 
 ```sh
+zig build native native-static -Doptimize=ReleaseSafe
+sdk=zig-out
 python3 tests/c_app.py --prefix "$sdk"
 python3 tests/c_app.py --prefix "$sdk" --static
 ```

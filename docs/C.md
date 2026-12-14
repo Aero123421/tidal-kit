@@ -200,6 +200,8 @@ Keep both ends open and the read end nonblocking until `tidal_app_watch_signals(
 ## Test from a checkout
 
 ```sh
+zig build native native-static -Doptimize=ReleaseSafe
+sdk=zig-out
 python3 tests/c_app.py --prefix "$sdk"
 python3 tests/c_app.py --prefix "$sdk" --static
 ```

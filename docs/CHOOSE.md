@@ -22,7 +22,7 @@ Type part of a filename, move with ↑ or ↓ and press Enter. Git prints the mo
 
 The loop reads through the NUL separator and keeps the filename in one quoted argument. `--literal-pathspecs` makes Git treat wildcard characters literally. Avoid shell command substitution for raw output because it cannot retain NUL bytes and strips trailing newlines. Keep the downstream command safe for arbitrary filenames too.
 
-For a readable preview, omit `--print0`. For example, search the working directory with `find . -type f -print0 | zig-out/bin/choose --read0`. The selected label prints on one line. Use `--help` to see the options without reading stdin.
+For a readable preview, omit `--print0`. Search the source tree with `find src -type f -print0 | zig-out/bin/choose --read0`. Limiting the search to `src` keeps build caches and dependencies out of the 256 KiB input budget. The selected label prints on one line. Use `--help` to see the options without reading stdin.
 
 ## Collect files across several searches
 
@@ -36,7 +36,7 @@ for path in sys.stdin.buffer.read().split(b"\0"):
         print(repr(path))'
 ```
 
-1. Type `picker.zig`. Press **Tab** to check a row and move down. **Shift+Tab** toggles and moves up. **F2** toggles in place.
+1. Type `src/picker.zig`. Press **Tab** to check the source file. With several matches, Tab also moves down. **Shift+Tab** toggles and moves up. **F2** toggles in place.
 2. Press **Ctrl+U** to clear the query. Search for `choose.py`. The footer counts every check, including any hidden by the search.
 3. Press **Ctrl+T** to check every match. A second press clears those matches. Checks outside the filter stay as they were.
 4. Press **Enter** to emit the checked records in original input order, including hidden ones. If nothing is checked, Enter takes the current row. Esc cancels the whole selection.
