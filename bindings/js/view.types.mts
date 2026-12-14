@@ -1,11 +1,21 @@
 // Compile with --strict --noEmit. Focus requires stable IDs for input routing.
 import { Focus, view, type Arrangement, type Tidal, type TrackSpec, type ViewController } from "tidal-kit";
 import { LineEditor } from "tidal-kit/line-editor";
+import type { LiveAction, LiveOptions } from "tidal-kit";
 
 import { bindCanvasPointer, bindTextInput } from "tidal-kit/browser-input";
 import { CanvasRenderer } from "tidal-kit/canvas";
 
 declare const ui: Tidal;
+const action: LiveAction = "log";
+const options: LiveOptions = { plain: true, text: "Ready" };
+const frame: Uint8Array = ui.supportsLive ? ui.renderLive(action, options) : ui.render();
+ui.renderLive();
+// @ts-expect-error Unrecognized progress action.
+ui.renderLive("draw");
+// @ts-expect-error Plain output is a boolean choice.
+ui.renderLive("finish", { plain: 1 });
+
 declare const custom: ViewController;
 view((screen, bounds) => screen.region(bounds).clear());
 view({ draw(screen, bounds) { screen.region(bounds).clear(); } });

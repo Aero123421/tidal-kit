@@ -135,6 +135,42 @@ Replace the final error branch with your existing noninteractive behavior for pi
 
 Check `line.canSubmit` before accepting Enter. A rejected edit or truncated paste keeps it false across cursor movement and selection changes. A successful edit, undo, redo or assignment to `value` enables submission again.
 
+## Show progress without reading stdin
+
+Save this as `progress.mjs` and run `node progress.mjs`. Progress goes to stderr, leaving stdout free for data. `ui.renderLive()` returns an independent `Uint8Array`. It never writes to a stream or changes terminal modes.
+
+```js
+import { once } from "node:events";
+import { setTimeout as pause } from "node:timers/promises";
+import { Tidal } from "tidal-kit";
+
+const out = process.stderr;
+const plain = !out.isTTY || process.env.TERM === "dumb" ||
+  !(out.columns >= 21 && out.rows >= 2);
+const ui = await Tidal.create(20, 2);
+async function send(action, text = "") {
+  const bytes = ui.renderLive(action, { plain, text });
+  if (bytes.length && !out.write(bytes)) await once(out, "drain");
+}
+try {
+  for (let step = 1; step <= 3; step++) {
+    ui.text(0, 0, `Build ${step}/3`);
+    ui.progress(0, 1, ui.width, step / 3);
+    await send(step === 3 ? "finish" : "update");
+    if (step === 1) await send("log", "Checked inputs");
+    if (step < 3) await pause(150);
+  }
+} finally {
+  ui.destroy();
+}
+```
+
+On a VT terminal, start on a fresh line and reserve the area below it. Keep the grid within the terminal height and leave at least one column free for wrapping. Serialize every write to the same stream. After a partial write, start a fresh line and call `ui.invalidate()` before repainting.
+
+- `"update"` (default) draws only changes. `"log"` adds a line above the current block and repaints it. Only logs accept nonempty `text` (up to 1 MiB of UTF-8). Embedded controls and newlines are sanitized.
+- `"finish"` leaves the final grid in history and advances to a fresh line. `"clear"` erases an active block. Send one of these before switching renderers.
+- For pipes or terminals without VT support, pass `plain: true`. Only logs and the final grid produce output, with LF after each line and trailing spaces trimmed from grid rows. Plain calls leave the live terminal diff untouched. With a custom Wasm build, check `ui.supportsLive` first.
+
 ## Edit a multiline note
 
 Save this as `note.mjs`. Run `node note.mjs > note.txt` in a POSIX shell with stdin and stderr attached to a terminal. Enter starts a line, Shift+arrows selects text, Ctrl+Z undoes and Ctrl+Y redoes. Ctrl+D writes the note to stdout after the terminal is restored. Esc exits without printing a note. Shell redirection opens the file before the program runs, so use a new file.

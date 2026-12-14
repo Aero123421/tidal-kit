@@ -416,6 +416,14 @@ export interface Geometry extends Required<Bounds> {
   depth: number;
 }
 export type Mode = "rgb" | "indexed" | "mono";
+export type LiveAction = "update" | "log" | "finish" | "clear";
+export interface LiveOptions {
+  /** Use for pipes and non-VT output. Only log and finish produce bytes.
+   * Plain output leaves the terminal diff unchanged. Defaults to false. */
+  plain?: boolean;
+  /** One sanitized line, up to 1 MiB of UTF-8. Only log accepts nonempty text. */
+  text?: string;
+}
 
 export declare class Tidal {
   private constructor();
@@ -428,6 +436,8 @@ export declare class Tidal {
   readonly sizeRevision: number | undefined;
   /** False for older Wasm builds without the RGB drawing extension. */
   readonly supportsDrawRGB: boolean;
+  /** False for older Wasm builds without live output. */
+  readonly supportsLive: boolean;
   /** Paint a label, marker and message around an untouched input rectangle. */
   formRow(label: string, options?: FormRowOptions): FormLayout;
   /** Measure without painting. Dimensions in 0..8192. Use height 0 for desired height alone. */
@@ -569,6 +579,11 @@ export declare class Tidal {
    * display below that line. After a complete frame the cursor returns to
    * the first row. For a managed Node prompt, use runApp({ inlineRows }). */
   renderInline(destination?: symbol): Uint8Array;
+  /** Owned bytes for output-only progress. No I/O. Update (default) redraws
+   * changed cells, log adds a line above the block, finish keeps the final
+   * frame and clear erases the active block. Serialize writes to one stream.
+   * For VT, start at a fresh line and leave the last column free. */
+  renderLive(action?: LiveAction, options?: LiveOptions): Uint8Array;
   /** Plain grid, LF between rows, spaces retained. Does not consume the next diff. */
   snapshot(): string;
 }

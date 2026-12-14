@@ -103,6 +103,42 @@ node query.mjs --stderr > result.txt
 
 Enter で確定する前に `line.canSubmit` を確認します。編集が拒否された場合や貼り付けが途中で切れた場合は、カーソルを移動したり選択範囲を変更したりしても `false` のままです。編集、取り消し、やり直し、または `value` への代入に成功すると、再び確定できます。
 
+## 標準入力を読まずに進捗を表示する
+
+次の例を `progress.mjs` に保存し、`node progress.mjs` で実行します。進捗は標準エラー出力に送り、標準出力はデータ用に空けておきます。`ui.renderLive()` は独立した `Uint8Array` を返します。ストリームへの書き込みや端末モードの変更は行いません。
+
+```js
+import { once } from "node:events";
+import { setTimeout as pause } from "node:timers/promises";
+import { Tidal } from "tidal-kit";
+
+const out = process.stderr;
+const plain = !out.isTTY || process.env.TERM === "dumb" ||
+  !(out.columns >= 21 && out.rows >= 2);
+const ui = await Tidal.create(20, 2);
+async function send(action, text = "") {
+  const bytes = ui.renderLive(action, { plain, text });
+  if (bytes.length && !out.write(bytes)) await once(out, "drain");
+}
+try {
+  for (let step = 1; step <= 3; step++) {
+    ui.text(0, 0, `Build ${step}/3`);
+    ui.progress(0, 1, ui.width, step / 3);
+    await send(step === 3 ? "finish" : "update");
+    if (step === 1) await send("log", "Checked inputs");
+    if (step < 3) await pause(150);
+  }
+} finally {
+  ui.destroy();
+}
+```
+
+VT 対応端末では空行の先頭から始め、その下を描画用に空けておきます。高さは端末の行数以内に収め、自動折り返しを避けるために右端を 1 列以上空けます。出力は同じストリームへ順番に書き込んでください。途中までしか書き込めなかった場合は、新しい行の先頭に移り、`ui.invalidate()` を呼んでから再描画します。
+
+- `"update"`（既定）は変化した部分だけを描きます。`"log"` は進捗表示の上に 1 行追加してから進捗を描き直します。空でない `text`（UTF-8 で最大 1 MiB）を渡せるのはログだけです。改行を含む制御文字は置き換えます。
+- `"finish"` は最終画面を残して次の空行に進み、`"clear"` は進捗表示を消します。描画方法を切り替える前にどちらかを出力してください。
+- パイプや VT 非対応の端末では `plain: true` を指定します。ログと最終画面だけを各行末に LF を付けて出力し、画面の各行の末尾の空白を取り除きます。端末用の差分には影響しません。独自ビルドの Wasm では先に `ui.supportsLive` を確認してください。
+
 ## 複数行のメモを編集する
 
 次の例を `note.mjs` に保存します。標準入力と標準エラー出力が端末につながった POSIX シェルで `node note.mjs > note.txt` を実行します。Enter で改行し、Shift+矢印で範囲を選び、Ctrl+Z で取り消し、Ctrl+Y でやり直します。Ctrl+D で端末を復元した後にメモを標準出力へ書き出します。Esc ではメモを出力せずに終了します。シェルは起動前に出力先を開くため、新しいファイル名を指定してください。

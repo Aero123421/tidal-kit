@@ -12,6 +12,7 @@ const ACCENT = 0x69e1e5;
 const encoder = new TextEncoder();
 const snapshotDecoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 const key = Symbol("Tidal");
+const liveActions = ["update", "log", "finish", "clear"];
 let defaultModule;
 
 export const Attr = Object.freeze({
@@ -124,6 +125,7 @@ export class Tidal {
   get height() { return this.#height; }
   get sizeRevision() { return this.#ptr ? this.#revision : undefined; }
   get supportsDrawRGB() { return typeof this.#wasm?.tidal_draw_rgb === "function"; }
+  get supportsLive() { return typeof this.#wasm?.tidal_render_live === "function"; }
   get supportsRestyle() { return typeof this.#wasm?.tidal_restyle === "function"; }
   get supportsLayers() {
     const w = this.#wasm;
@@ -973,6 +975,21 @@ export class Tidal {
     return this.#render(destination, true);
   }
 
+  renderLive(action = "update", options = {}) {
+    const code = liveActions.indexOf(action);
+    if (code < 0) throw new RangeError("Expected update, log, finish or clear");
+    if (!options || typeof options !== "object" || Array.isArray(options))
+      throw new TypeError("Expected live render options");
+    const { plain = false, text = "" } = options;
+    if (typeof plain !== "boolean") throw new TypeError("plain must be a boolean");
+    if (typeof text !== "string") throw new TypeError("Expected log text");
+    if (action !== "log" && text) throw new RangeError("Only log accepts text");
+    this.#open();
+    if (!this.supportsLive) throw new Error("renderLive requires a matching tidal.wasm");
+    const length = text ? this.#encode(text) : 0;
+    return this.#frame(this.#wasm.tidal_render_live(this.#ptr, code, Number(plain), this.#scratch, length));
+  }
+
   #render(destination, relative) {
     this.#open();
     const render = relative ? this.#wasm.tidal_render_inline : this.#wasm.tidal_render;
@@ -985,7 +1002,11 @@ export class Tidal {
       this.invalidate();
       this.#destination = destination;
     }
-    const length = render(this.#ptr) >>> 0;
+    return this.#frame(render(this.#ptr));
+  }
+
+  #frame(result) {
+    const length = result >>> 0;
     if (length === 0xffffffff) throw new Error("Tidal render failed");
     if (!length) return new Uint8Array(0);
     const ptr = this.#wasm.tidal_output(this.#ptr) >>> 0;
