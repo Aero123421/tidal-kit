@@ -7,6 +7,7 @@ pub const Style = core.Style;
 pub const StylePatch = core.StylePatch;
 pub const Grid = core.Grid;
 pub const Layer = core.Layer;
+pub const History = @import("history.zig").History;
 pub const snapshot = @import("snapshot.zig");
 pub const Cell = core.Cell;
 pub const Canvas = core.Canvas;
@@ -26,6 +27,7 @@ pub const graphics = @import("graphics.zig");
 test {
     _ = core;
     _ = color;
+    _ = @import("history.zig");
     _ = input;
     _ = terminal;
     _ = app;
