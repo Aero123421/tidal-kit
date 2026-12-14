@@ -347,3 +347,26 @@ func TestFieldSubmission(t *testing.T) {
 	check(t, f.Set("12345678"))
 	want("12345678", true)
 }
+
+func TestEditorsPersianNonJoiner(t *testing.T) {
+	const word = "می\u200cخواهم"
+	for _, wire := range []string{word, "\x1b[200~" + word + "\x1b[201~"} {
+		f := testField(t, "", len(word))
+		a := testEditor(t, "", len(word))
+		var p Parser
+		p.Feed([]byte(wire), func(e Event) {
+			_, err := f.Handle(e)
+			check(t, err)
+			edit(t, a, e)
+		})
+		if got, ok, err := f.Submission(); err != nil || !ok || got != word {
+			t.Fatalf("field received %q via %q, submit=%v err=%v", got, wire, ok, err)
+		}
+		wantText(t, a, word)
+		// Selecting only U+200C expands to the preceding Arabic letter.
+		check(t, a.SelectBytes(len("می"), len("می\u200c")))
+		if got, err := a.SelectedText(); err != nil || got != "ی\u200c" {
+			t.Fatal(got, err)
+		}
+	}
+}
