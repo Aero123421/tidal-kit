@@ -27,6 +27,16 @@ fn path_scene(out: &mut impl Write) -> Result<(), Box<dyn std::error::Error>> {
     p.clear(0x172330)?;
     p.fill_path(&path, t, EvenOdd, 0x64ced3, 178)?;
     p.stroke_path(&path, t, 1.75, 0xffdf97, 211)?;
+    let b = path.stroke_bounds(t, 1.5)?.unwrap();
+    assert!(b.min_y == 5. && b.contains(19., 5.));
+    let n = path.nearest(19., 2.75, t)?.unwrap();
+    assert_eq!(
+        (n.x, n.y, n.distance, n.t, n.segment),
+        (19., 5.75, 3., 0.5, 0)
+    );
+    let flip = Transform::IDENTITY.scale(2., -4.).translate(8., 12.);
+    assert_eq!(flip.apply_vector(3., 5.)?, (6., -20.));
+    assert_eq!(flip.inverse()?.try_apply(14., -8.)?, (3., 5.));
     out.write_all(&[
         image.width() as u8,
         image.height() as u8,

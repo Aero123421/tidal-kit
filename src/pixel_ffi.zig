@@ -513,6 +513,70 @@ fn transform(value: ?*align(1) const Matrix) ?vector.Transform {
     return .{ .a = m.a, .b = m.b, .c = m.c, .d = m.d, .tx = m.tx, .ty = m.ty };
 }
 
+export fn tidal_pixels_transform_inverse(raw: ?*align(1) const Matrix, out: ?*align(1) Matrix) u32 {
+    const m = transform(raw) orelse return 0;
+    const inv = m.inverse() catch return 0;
+    const result = Matrix{ .a = inv.a, .b = inv.b, .c = inv.c, .d = inv.d, .tx = inv.tx, .ty = inv.ty };
+    if (transform(&result) == null) return 0;
+    (out orelse return 0).* = result;
+    return 1;
+}
+
+fn apply(raw: ?*align(1) const Matrix, x: f32, y: f32, displacement: bool, out: ?*align(1) [2]f32) u32 {
+    const m = transform(raw) orelse return 0;
+    if (!position(x) or !position(y)) return 0;
+    const p = vector.Point{ .x = x, .y = y };
+    const result = if (displacement) m.applyVector(p) else m.apply(p);
+    if (!position(result.x) or !position(result.y)) return 0;
+    (out orelse return 0).* = .{ result.x, result.y };
+    return 1;
+}
+
+export fn tidal_pixels_transform_point(raw: ?*align(1) const Matrix, x: f32, y: f32, out: ?*align(1) [2]f32) u32 {
+    return apply(raw, x, y, false, out);
+}
+
+export fn tidal_pixels_transform_vector(raw: ?*align(1) const Matrix, dx: f32, dy: f32, out: ?*align(1) [2]f32) u32 {
+    return apply(raw, dx, dy, true, out);
+}
+
+const PathBounds = extern struct {
+    min_x: f64,
+    min_y: f64,
+    max_x: f64,
+    max_y: f64,
+};
+
+const PathNearest = extern struct {
+    x: f32,
+    y: f32,
+    distance: f64,
+    t: f64,
+    segment: u32,
+    reserved: u32 = 0,
+};
+
+export fn tidal_pixels_path_bounds(source: ?*const vector.Path, matrix: ?*align(1) const Matrix, width: f32, out: ?*align(1) PathBounds) i32 {
+    const path = source orelse return -1;
+    const dst = out orelse return -1;
+    const m = transform(matrix) orelse return -1;
+    const b = ((if (width == 0) path.bounds(m) else path.strokeBounds(.{
+        .width = width,
+        .transform = m,
+    })) catch return -1) orelse return 0;
+    dst.* = .{ .min_x = b.min_x, .min_y = b.min_y, .max_x = b.max_x, .max_y = b.max_y };
+    return 1;
+}
+
+export fn tidal_pixels_path_nearest(source: ?*const vector.Path, matrix: ?*align(1) const Matrix, x: f32, y: f32, out: ?*align(1) PathNearest) i32 {
+    const path = source orelse return -1;
+    const dst = out orelse return -1;
+    const m = transform(matrix) orelse return -1;
+    const hit = (path.nearest(x, y, m) catch return -1) orelse return 0;
+    dst.* = .{ .x = hit.point.x, .y = hit.point.y, .distance = hit.distance, .t = hit.t, .segment = @intCast(hit.segment) };
+    return 1;
+}
+
 fn fillRule(rule: u32) ?vector.Rule {
     return switch (rule) {
         0 => .even_odd,
@@ -714,4 +778,67 @@ test "trace ABI clips strokes, rejects invalid buffers and leaves misses untouch
             try expect(actual == if (x == 6 and y == 2) @as(u32, 0xaaffcc) else 0);
         }
     }
+}
+
+test "vector helpers check transform results, allow in-place inversion and leave failed outputs alone" {
+    const t = std.testing;
+    var map = Matrix{ .a = 2, .d = -4, .tx = 8, .ty = 12 };
+    var p: [2]f32 = undefined;
+    try t.expectEqual(1, tidal_pixels_transform_point(&map, 3, 5, &p));
+    try t.expectEqual([2]f32{ 14, -8 }, p);
+    try t.expectEqual(1, tidal_pixels_transform_inverse(&map, &map));
+    try t.expectEqual(1, tidal_pixels_transform_point(&map, p[0], p[1], &p));
+    try t.expectEqual([2]f32{ 3, 5 }, p);
+    try t.expectEqual(1, tidal_pixels_transform_vector(&map, 6, -20, &p));
+    try t.expectEqual([2]f32{ 3, 5 }, p);
+    const sentinel = map;
+    try t.expectEqual(0, tidal_pixels_transform_inverse(&.{ .a = 0 }, &map));
+    try t.expectEqual(0, tidal_pixels_transform_inverse(&.{ .d = 1e-7 }, &map));
+    try t.expectEqual(0, tidal_pixels_transform_inverse(&.{ .tx = std.math.nan(f32) }, &map));
+    try t.expectEqual(0, tidal_pixels_transform_inverse(null, null));
+    try t.expectEqualDeep(sentinel, map);
+    try t.expectEqual(0, tidal_pixels_transform_point(null, 3, 5, null));
+    try t.expectEqual(0, tidal_pixels_transform_point(&.{ .a = max_coord }, 2, 4, &p));
+    try t.expectEqual(0, tidal_pixels_transform_vector(&.{ .d = max_coord }, 2, 4, &p));
+    try t.expectEqual(0, tidal_pixels_transform_vector(null, 1, std.math.inf(f32), &p));
+    try t.expectEqual([2]f32{ 3, 5 }, p);
+    try t.expectEqual(1, tidal_pixels_transform_inverse(null, &map));
+    try t.expectEqualDeep(Matrix{}, map);
+}
+
+test "vector queries return no result on isolated moves and reject invalid queries atomically" {
+    const t = std.testing;
+    try t.expectEqual(32, @sizeOf(PathBounds));
+    try t.expectEqual(32, @sizeOf(PathNearest));
+    try t.expectEqual(8, @offsetOf(PathNearest, "distance"));
+    try t.expectEqual(24, @offsetOf(PathNearest, "segment"));
+    const commands = [_]PathCommand{
+        .{ .kind = 0, .x1 = 2, .y1 = 1 },
+        .{ .kind = 1, .x1 = 4, .y1 = 1 },
+        .{ .kind = 1, .x1 = 4, .y1 = 3 },
+        .{ .kind = 4 },
+    };
+    const move = tidal_pixels_path_create(&commands, 1, 0.2).?;
+    defer tidal_pixels_path_destroy(move);
+    const path = tidal_pixels_path_create(&commands, commands.len, 0.2).?;
+    defer tidal_pixels_path_destroy(path);
+    const old = PathBounds{ .min_x = 1, .min_y = 2, .max_x = 3, .max_y = 4 };
+    var b = old;
+    const prev = PathNearest{ .x = 1, .y = 2, .distance = 3, .t = 4, .segment = 5, .reserved = 6 };
+    var hit = prev;
+    try t.expectEqual(0, tidal_pixels_path_bounds(move, null, 0, &b));
+    try t.expectEqual(0, tidal_pixels_path_nearest(move, null, 2, 1, &hit));
+    try t.expectEqual(-1, tidal_pixels_path_bounds(null, null, 0, &b));
+    try t.expectEqual(-1, tidal_pixels_path_nearest(null, null, 2, 1, &hit));
+    try t.expectEqual(-1, tidal_pixels_path_bounds(path, null, 0, null));
+    try t.expectEqual(-1, tidal_pixels_path_nearest(path, null, 1, 1, null));
+    try t.expectEqual(-1, tidal_pixels_path_nearest(path, null, std.math.nan(f32), 2, &hit));
+    try t.expectEqual(-1, tidal_pixels_path_nearest(path, &.{ .tx = max_coord }, 2, 1, &hit));
+    for ([_]f32{ -1, 16385, std.math.nan(f32) }) |w| try t.expectEqual(-1, tidal_pixels_path_bounds(path, null, w, &b));
+    try t.expectEqualDeep(prev, hit);
+    try t.expectEqualDeep(old, b);
+    try t.expectEqual(1, tidal_pixels_path_bounds(path, null, 2, &b));
+    try t.expectEqualDeep(PathBounds{ .min_x = 1, .min_y = 0, .max_x = 5, .max_y = 4 }, b);
+    try t.expectEqual(1, tidal_pixels_path_nearest(path, null, 3, 2, &hit));
+    try t.expectEqualDeep(PathNearest{ .x = 3, .y = 2, .distance = 0, .t = 0.5, .segment = 2 }, hit);
 }

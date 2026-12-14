@@ -1,6 +1,6 @@
 # 重なった地図のピンを描き、クリックで選ぶ
 
-[English](VECTOR.md) · [画像ペイン](PANES.ja.md) · [Zig API](../src/vector.zig) · [C API](../include/tidal_pixels.h)
+[English](VECTOR.md) · [画像ペイン](PANES.ja.md) · [曲線や折れ線への吸着](VECTOR-QUERIES.ja.md) · [Zig API](../src/vector.zig) · [C API](../include/tidal_pixels.h)
 
 <img src="vector-pins.png" width="96" height="104" alt="青緑色のピンと、その手前に重なるオレンジ色のピン">
 

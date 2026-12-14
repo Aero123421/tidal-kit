@@ -1,6 +1,6 @@
 # Draw and select overlapping map pins
 
-[日本語](VECTOR.ja.md) · [Image panes](PANES.md) · [Zig API](../src/vector.zig) · [C API](../include/tidal_pixels.h)
+[日本語](VECTOR.ja.md) · [Image panes](PANES.md) · [Snap to a wire](VECTOR-QUERIES.md) · [Zig API](../src/vector.zig) · [C API](../include/tidal_pixels.h)
 
 <img src="vector-pins.png" width="96" height="104" alt="Orange pin overlapping a larger teal pin">
 

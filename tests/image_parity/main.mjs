@@ -12,6 +12,13 @@ const path = p.path([
 ], { tolerance: 0.125 });
 const transform = new Transform().scale(1.5, 1.25).translate(4, 2);
 const stroke = { transform, thickness: 1.75, color: 0xffdf97, opacity: 211 / 255 };
+const bounds = path.bounds({ transform, thickness: 1.5 });
+assert.ok(bounds.minY === 5 && bounds.contains(19, 5));
+const q = path.nearest(19, 2.75, { transform });
+assert.deepEqual([q.x, q.y, q.distance, q.t, q.segment], [19, 5.75, 3, 0.5, 0]);
+const flipped = new Transform().scale(2, -4).translate(8, 12);
+assert.deepEqual(flipped.vector(3, 5), { x: 6, y: -20 });
+assert.deepEqual(flipped.inverse().point(14, -8), { x: 3, y: 5 });
 p.clear(0x172330)
   .fillPath(path, { transform, rule: "evenodd", color: 0x64ced3, opacity: 178 / 255 })
   .strokePath(path, stroke);

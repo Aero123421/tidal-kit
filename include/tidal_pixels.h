@@ -130,6 +130,25 @@ typedef struct tidal_path_command {
 typedef struct tidal_transform {
     float a, b, c, d, tx, ty;
 } tidal_transform;
+typedef struct tidal_path_bounds {
+    double min_x, min_y, max_x, max_y;
+} tidal_path_bounds;
+typedef struct tidal_path_nearest {
+    float x, y;
+    double distance, t;
+    uint32_t segment, reserved;
+} tidal_path_nearest;
+
+/* NULL denotes the identity transform. Points include translation and
+ * displacement vectors omit it. Components, inputs and results must be in
+ * [-1048576,1048576]. Inversion permits in-place use and rejects singular
+ * matrices, including those that lose rank after rounding. Returns 1 on
+ * success or 0 without writing out on invalid or out-of-range input. */
+uint32_t tidal_pixels_transform_inverse(const tidal_transform *transform, tidal_transform *out);
+uint32_t tidal_pixels_transform_point(const tidal_transform *transform,
+                                      float x, float y, float out[2]);
+uint32_t tidal_pixels_transform_vector(const tidal_transform *transform,
+                                       float dx, float dy, float out[2]);
 
 /* Supply 1..1024 commands. Curves flatten to at most 1024 vertices in all,
  * using tolerance in path units (0.001..4096, try 0.2 at 1:1). A smaller
@@ -156,6 +175,21 @@ int32_t tidal_pixels_path_contains(const tidal_pixels_path *path,
 int32_t tidal_pixels_path_contains_stroke(const tidal_pixels_path *path,
                                           const tidal_transform *transform, float width,
                                           float x, float y);
+
+/* Device-space geometry of the flattened segments, including explicit
+ * closing edges. Ignores clips, opacity and isolated moves. Returns 1 and
+ * writes out, 0 for no segments or -1 on invalid input. Leaves out unchanged
+ * unless successful. Width 0 gives inclusive centerline bounds. A positive
+ * width up to 16384 expands by half the width for round caps and joins. */
+int32_t tidal_pixels_path_bounds(const tidal_pixels_path *path,
+                                 const tidal_transform *transform, float stroke_width,
+                                 tidal_path_bounds *out);
+/* Snap to the nearest point on the centerline. Distance is in device pixels.
+ * The first zero-based segment wins ties, including across contours.
+ * t is its fraction in [0,1], zero for a collapsed edge. reserved is zero. */
+int32_t tidal_pixels_path_nearest(const tidal_pixels_path *path,
+                                  const tidal_transform *transform, float x, float y,
+                                  tidal_path_nearest *out);
 
 /* A fitted and pannable image plane. No allocation or retained pointers.
  * Initialize with view_init. The fields may be read and the whole record

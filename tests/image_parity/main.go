@@ -34,6 +34,26 @@ func pathScene() {
 	check(p.Clear(0x172330))
 	check(p.FillPath(path, m, t.EvenOdd, 0x64ced3, 178))
 	check(p.StrokePath(path, m, 1.75, 0xffdf97, 211))
+	b, ok, err := path.Bounds(m, 1.5)
+	check(err)
+	if !ok || b.MinY != 5 || !b.Contains(19, 5) {
+		panic("stroke bounds")
+	}
+	n, ok, err := path.Nearest(m, 19, 2.75)
+	check(err)
+	if !ok || n.X != 19 || n.Y != 5.75 || n.Distance != 3 || n.T != 0.5 || n.Segment != 0 {
+		panic("nearest segment")
+	}
+	flip := t.Transform{}.Scale(2, -4).Translate(8, 12)
+	dx, dy, err := flip.Vector(3, 5)
+	check(err)
+	inv, err := flip.Inverse()
+	check(err)
+	sx, sy, err := inv.Point(14, -8)
+	check(err)
+	if dx != 6 || dy != -20 || sx != 3 || sy != 5 {
+		panic("inverse transform")
+	}
 	hit := func(inside bool, err error) byte {
 		check(err)
 		if inside {

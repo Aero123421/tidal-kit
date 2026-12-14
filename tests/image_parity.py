@@ -40,6 +40,13 @@ def path_scene(library):
         p.clear(0x172330)
         p.fill_path(path, 0x64ced3, transform=t, alpha=178)
         p.stroke_path(path, 0xffdf97, transform=t, width=1.75, alpha=211)
+        b = path.bounds(transform=t, stroke_width=1.5)
+        assert b.min_y == 5 and b.contains(19, 5)
+        n = path.nearest(19, 2.75, transform=t)
+        assert (n.x, n.y, n.distance, n.t, n.segment) == (19, 5.75, 3, 0.5, 0)
+        flip = Transform().scale(2, -4).translate(8, 12)
+        assert flip.vector(3, 5, library=library) == (6, -20)
+        assert flip.inverse(library=library).point(14, -8, library=library) == (3, 5)
         meta = bytes((p.width, p.height, path.contains(17, 12, transform=t),
                       path.contains(17, 12, transform=t, rule=FillRule.NON_ZERO),
                       path.contains_stroke(9, 6, transform=t, width=1.75)))
@@ -262,7 +269,7 @@ def main():
             compare(name, data, expected)
     wasm = "JS + strict TS" if args.typescript else "JS"
     print(f"PASS Zig, C, C++, {wasm}/Wasm, Python, Go and Rust ({'static' if args.static else 'shared'}): "
-          f"48x32 paths ({PATH_LEN:,} RGB bytes), fills and stroke hits, {VIEW_LEN:,} viewport bytes, "
+          f"48x32 paths ({PATH_LEN:,} RGB bytes), fills, hits, snapping and inverse transforms, {VIEW_LEN:,} viewport bytes, "
           "trace points, brush hits, trace and raster RGB, 12 snapshots, ANSI and idle redraws")
 
 

@@ -30,6 +30,14 @@ fn pathScene(out: anytype) !void {
     try out.writeByte(@intFromBool(try path.contains(17, 12, fill)));
     try out.writeByte(@intFromBool(try path.contains(17, 12, .{ .transform = m, .rule = .non_zero })));
     try out.writeByte(@intFromBool(try path.containsStroke(9, 6, stroke)));
+    const b = (try path.strokeBounds(.{ .transform = m, .width = 1.5 })).?;
+    try std.testing.expect(b.min_y == 5 and b.contains(19, 5));
+    const snap = (try path.nearest(19, 2.75, m)).?;
+    try std.testing.expect(snap.point.x == 19 and snap.point.y == 5.75 and snap.distance == 3 and snap.t == 0.5 and snap.segment == 0);
+    const flip = (t.vector.Transform{}).scaled(2, -4).translated(8, 12);
+    const d = flip.applyVector(.{ .x = 3, .y = 5 });
+    const q = (try flip.inverse()).apply(.{ .x = 14, .y = -8 });
+    try std.testing.expect(d.x == 6 and d.y == -20 and q.x == 3 and q.y == 5);
     try out.writeAll(&rgb);
 
     var bytes: [50 * 26 * 3]u8 = undefined;

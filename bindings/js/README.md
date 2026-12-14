@@ -909,6 +909,8 @@ Each contour starts with `"move"`. A quadratic takes one control point, a cubic 
 
 Transforms are immutable and run in call order. Use `.rotate(radians)` for clockwise rotation on screen or `new Transform(a, b, c, d, tx, ty)` for an affine matrix. Hit tests take surface pixel coordinates and ignore clipping and opacity.
 
+Filter candidates with `pin.bounds(stroke)`, then call `pin.nearest(x, y, { transform })` for the closest point on the centerline and its distance in pixels. Both return `null` for paths with no segments. Use `transform.inverse().point(x, y)` for local positions and `transform.inverse().vector(dx, dy)` for drag deltas. Inverting a singular transform throws `RangeError`.
+
 The limit is 1,024 commands and 1,024 flattened vertices. A smaller `tolerance` (default 0.2 path units, range 0.001–4,096) preserves detail under enlargement. A path belongs to its creating surface's Wasm instance. Call `pin.destroy()` to release it early, especially when replacing a shape. Destroying the surface releases all its paths.
 
 ### Zoom, pan and inspect a source pixel

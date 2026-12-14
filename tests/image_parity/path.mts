@@ -21,6 +21,14 @@ surface.clear(0x172330)
 assert.equal(path.contains(17, 12, { transform }), false);
 assert.equal(path.contains(17, 12, { transform, rule: "nonzero" }), true);
 assert.equal(path.containsStroke(9, 6, stroke), true);
+const bounds = path.bounds({ transform, thickness: 1.5 });
+assert.ok(bounds && bounds.minY === 5 && bounds.contains(19, 5));
+const n = path.nearest(19, 2.75, { transform });
+assert.ok(n);
+assert.deepEqual([n.x, n.y, n.distance, n.t, n.segment], [19, 5.75, 3, 0.5, 0]);
+const flipped = new Transform().scale(2, -4).translate(8, 12);
+assert.deepEqual(flipped.vector(3, 5), { x: 6, y: -20 });
+assert.deepEqual(flipped.inverse().point(14, -8), { x: 3, y: 5 });
 assert.equal(createHash("sha256").update(surface.rgb()).digest("hex"),
   "094569f334080fb6902f19cc2ab855c3368dbd0306baf267a2c2772b52e0436f");
 

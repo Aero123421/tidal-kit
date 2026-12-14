@@ -569,6 +569,15 @@ API(tidal_pixels_fill_path, U, Pixels, const tidal_pixels_path *, const tidal_tr
 API(tidal_pixels_stroke_path, U, Pixels, const tidal_pixels_path *, const tidal_transform *, F, U, U);
 API(tidal_pixels_path_contains, I, const tidal_pixels_path *, const tidal_transform *, U, F, F);
 API(tidal_pixels_path_contains_stroke, I, const tidal_pixels_path *, const tidal_transform *, F, F, F);
+VALUE(sizeof(tidal_path_bounds), 32);
+VALUE(sizeof(tidal_path_nearest), 32);
+VALUE(offsetof(tidal_path_nearest, distance), 8);
+VALUE(offsetof(tidal_path_nearest, segment), 24);
+API(tidal_pixels_path_bounds, I, const tidal_pixels_path *, const tidal_transform *, F, tidal_path_bounds *);
+API(tidal_pixels_path_nearest, I, const tidal_pixels_path *, const tidal_transform *, F, F, tidal_path_nearest *);
+API(tidal_pixels_transform_inverse, U, const tidal_transform *, tidal_transform *);
+API(tidal_pixels_transform_point, U, const tidal_transform *, F, F, F [2]);
+API(tidal_pixels_transform_vector, U, const tidal_transform *, F, F, F [2]);
 
 API(tidal_pixels_composite, U, Pixels, Bytes, U, U, U, F, F, F, F, F, U);
 API(tidal_pixels_mask, U, Pixels, Bytes, U, U, U, I, I, U, U);

@@ -37,6 +37,18 @@ static int path_scene(void) {
     CHECK(putchar(tidal_pixels_path_contains(path, &t, TIDAL_EVEN_ODD, 17, 12)) != EOF);
     CHECK(putchar(tidal_pixels_path_contains(path, &t, TIDAL_NON_ZERO, 17, 12)) != EOF);
     CHECK(putchar(tidal_pixels_path_contains_stroke(path, &t, 1.75f, 9, 6)) != EOF);
+    tidal_path_bounds bounds;
+    tidal_path_nearest near_point;
+    CHECK(tidal_pixels_path_bounds(path, &t, 1.5f, &bounds) == 1);
+    CHECK(bounds.min_y == 5 && bounds.min_x < 19 && bounds.max_x > 19);
+    CHECK(tidal_pixels_path_nearest(path, &t, 19, 2.75f, &near_point) == 1);
+    CHECK(near_point.x == 19 && near_point.y == 5.75 && near_point.distance == 3);
+    CHECK(near_point.t == 0.5 && near_point.segment == 0 && near_point.reserved == 0);
+    tidal_transform flip = {2, 0, 0, -4, 8, 12};
+    float pt[2];
+    CHECK(tidal_pixels_transform_vector(&flip, 3, 5, pt) && pt[0] == 6 && pt[1] == -20);
+    CHECK(tidal_pixels_transform_inverse(&flip, &flip));
+    CHECK(tidal_pixels_transform_point(&flip, 14, -8, pt) && pt[0] == 3 && pt[1] == 5);
     CHECK(fwrite(tidal_pixels_data(p), 48 * 32 * 3, 1, stdout) == 1);
     tidal_pixels_ctx *dest = tidal_pixels_create(50, 26);
     tidal_image_view view;
