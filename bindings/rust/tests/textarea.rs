@@ -1,6 +1,6 @@
 use tidal_kit::{
     Button, EditResult::*, Event, Key, Mode, Modifiers, MouseKind, Rect, Result, TextArea,
-    TextAreaState, Theme, Tidal, MAX_TEXT_BYTES,
+    TextAreaState, Theme, Tidal, Wrap, MAX_TEXT_BYTES,
 };
 
 fn ctrl(c: char) -> Event {
@@ -11,6 +11,71 @@ fn ctrl(c: char) -> Event {
             ..Default::default()
         },
     }
+}
+
+#[test]
+fn wrap_measures_editable_rows_and_preserves_pending_edits() -> Result<()> {
+    let mut draft = TextArea::new("", 64)?;
+    assert_eq!(draft.wrap()?, None);
+    assert_eq!(draft.height_for_width(1, None)?, 1);
+    draft.set("abcdef")?;
+    assert_eq!(draft.height_for_width(3, None)?, 1);
+    draft.set_wrap(Some(Wrap::Glyph))?;
+    assert_eq!(draft.height_for_width(3, None)?, 3); // Last row holds the caret.
+    assert_eq!(draft.height_for_width(3, Some(2))?, 2);
+    assert_eq!(draft.height_for_width(3, Some(0))?, 0);
+    assert_eq!(draft.height_for_width(0, None)?, 0);
+    assert_eq!(draft.height_for_width(8192, None)?, 1);
+    assert_eq!(
+        draft.height_for_width(8193, None),
+        Err(tidal_kit::Error::InvalidWrapWidth)
+    );
+    draft.set("A海B")?;
+    assert_eq!(draft.wrap()?, Some(Wrap::Glyph));
+    assert_eq!(draft.height_for_width(3, None)?, 2);
+
+    draft.select_bytes(4, 1)?;
+    let before = draft.state()?;
+    let revision = draft.revision()?;
+    draft.handle(Event::PasteBegin)?;
+    draft.handle(Event::PasteByte(b'x'))?;
+    draft.set_wrap(Some(Wrap::Word))?;
+    assert_eq!(draft.state()?, before);
+    assert_eq!(draft.revision()?, revision);
+    assert!(!draft.modified()?);
+    assert_eq!(draft.handle(Event::PasteEnd)?, Edited);
+    assert_eq!(draft.text()?, "AxB");
+    draft.set_wrap(None)?;
+    assert_eq!(draft.wrap()?, None);
+    assert_eq!(draft.handle(ctrl('z'))?, Edited);
+    assert_eq!(draft.text()?, "A海B");
+    assert_eq!(draft.revision()?, revision);
+    Ok(())
+}
+
+#[test]
+fn visual_navigation_uses_drawn_width_and_reports_logical_positions() -> Result<()> {
+    let mut draft = TextArea::new("abc defg", 64)?;
+    let mut ui = Tidal::new(6, 2)?;
+    for (mode, start) in [(Wrap::Word, 4), (Wrap::Glyph, 6)] {
+        draft.set_wrap(Some(mode))?;
+        draft.move_to(0, 0, false)?;
+        assert_eq!(draft.wrap()?, Some(mode));
+        assert_eq!(draft.height_for_width(6, None)?, 2);
+        let area = ui.area();
+        draft.draw(&mut ui, area, true, Theme::default())?;
+        // Measuring another width must not change the presented layout.
+        assert_eq!(draft.height_for_width(20, None)?, 1);
+        draft.handle(Event::Key {
+            key: Key::Down,
+            mods: Modifiers::default(),
+        })?;
+        let state = draft.state()?;
+        assert_eq!((state.row, state.column, state.line_count), (0, start, 1));
+        assert_eq!(state.selection, start as usize..start as usize);
+    }
+    assert_eq!(draft.text()?, "abc defg");
+    Ok(())
 }
 
 #[test]

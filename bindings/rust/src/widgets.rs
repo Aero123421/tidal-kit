@@ -1,5 +1,5 @@
 //! Native layout and embeddable cell components.
-use super::{check_abi, ffi, size, Axis, Error, Event, Rect, Result, Style, Tidal};
+use super::{check_abi, ffi, size, Axis, Error, Event, Rect, Result, Style, Tidal, Wrap};
 use std::{ffi::c_void, marker::PhantomData, ptr::NonNull, rc::Rc};
 
 /// Fixed cells take precedence over percentages of the gap-free extent.
@@ -741,8 +741,9 @@ impl EditResult {
 pub struct TextAreaState {
     /// Zero-based logical line.
     pub row: u32,
-    /// Zero-based terminal cell column.
+    /// Zero-based cell column in the logical line, even with soft wrapping.
     pub column: u32,
+    /// Logical lines. Use [TextArea::height_for_width] for visual rows.
     pub line_count: u32,
     /// Half-open UTF-8 byte range. Empty at the cursor when nothing is selected.
     pub selection: std::ops::Range<usize>,
@@ -782,6 +783,8 @@ impl Drop for TextArea {
 }
 
 impl TextArea {
+    const WRAP_NONE: u32 = 2;
+
     /// Copy plain text (tabs, LF and CRLF allowed), starting at its end.
     /// The document limit must be between 1 byte and 1 MiB inclusive.
     pub fn new(text: &str, max_bytes: usize) -> Result<Self> {
@@ -808,6 +811,56 @@ impl TextArea {
         match unsafe { ffi::tidal_textarea_set(self.handle.as_ptr(), text.as_ptr(), len) } {
             1 => Ok(()),
             _ => Err(Error::TextArea),
+        }
+    }
+
+    /// Set soft wrapping. `None` restores horizontal scrolling (the default).
+    /// [Wrap::Word] prefers breaks after ASCII spaces and tabs. [Wrap::Glyph]
+    /// breaks at grapheme boundaries. Both preserve all bytes and edit history.
+    /// The mode survives [Self::set]. Redraw after a change before mouse input.
+    pub fn set_wrap(&mut self, wrap: Option<Wrap>) -> Result<()> {
+        let mode = wrap.map_or(Self::WRAP_NONE, |w| w as u32);
+        // SAFETY: a live, exclusive editor and one of the three native modes.
+        match unsafe { ffi::tidal_textarea_set_wrap(self.handle.as_ptr(), mode) } {
+            1 => Ok(()),
+            0 => Err(Error::Allocation),
+            _ => Err(Error::WrongAbi),
+        }
+    }
+
+    /// Current soft wrap mode, or `None` for horizontal scrolling.
+    pub fn wrap(&self) -> Result<Option<Wrap>> {
+        // SAFETY: the live editor is borrowed only for this read.
+        match unsafe { ffi::tidal_textarea_wrap(self.handle.as_ptr()) } {
+            0 => Ok(Some(Wrap::Word)),
+            1 => Ok(Some(Wrap::Glyph)),
+            Self::WRAP_NONE => Ok(None),
+            _ => Err(Error::WrongAbi),
+        }
+    }
+
+    /// Count visual rows at a width of 0..=8192 cells without moving the viewport.
+    /// Include space for the caret. Zero width or a zero cap gives zero rows.
+    /// Pass `None` for all rows, or `Some(n)` to stop at n rows.
+    ///
+    /// ```
+    /// use tidal_kit::{TextArea, Wrap};
+    /// let mut draft = TextArea::new("abcdef", 64)?;
+    /// draft.set_wrap(Some(Wrap::Word))?;
+    /// assert_eq!(draft.height_for_width(3, None)?, 3); // abc, def, caret
+    /// assert_eq!(draft.state()?.line_count, 1);
+    /// # Ok::<(), tidal_kit::Error>(())
+    /// ```
+    pub fn height_for_width(&mut self, width: u32, max_rows: Option<u32>) -> Result<u32> {
+        if width > 8192 {
+            return Err(Error::InvalidWrapWidth);
+        }
+        // SAFETY: measurement may update the exclusively borrowed editor's index.
+        match unsafe {
+            ffi::tidal_textarea_height(self.handle.as_ptr(), width, max_rows.unwrap_or(u32::MAX))
+        } {
+            u32::MAX => Err(Error::WrongAbi),
+            rows => Ok(rows),
         }
     }
 

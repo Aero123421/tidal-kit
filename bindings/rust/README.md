@@ -276,6 +276,28 @@ To embed a checklist in an app, keep a `MultiPicker`. Call `draw` each frame and
 
 `selected()` tracks the highlighted row. Check marks survive filtering, even on duplicate labels. On `MultiPickResult::Confirmed`, use `checked()?` to read all checked indices. Enter checks the highlighted row if nothing was checked. For a reusable buffer, `checked_into(&mut [u32])?` returns the required count and writes only if the full result fits. `reset()` clears both checks and filter.
 
+## Grow a draft as you type
+
+Enable soft wrapping once, then call `height_for_width` on each draw with the current pane width and an optional row limit. This example leaves room for the caret after a completely filled row.
+
+```rust
+use tidal_kit::{Result, TextArea, Wrap};
+
+fn main() -> Result<()> {
+    let mut draft = TextArea::new("abcdef", 256)?;
+    draft.set_wrap(Some(Wrap::Word))?;
+    assert_eq!(draft.height_for_width(3, Some(5))?, 3); // abc, def, caret
+    assert_eq!(draft.height_for_width(8, None)?, 1);
+    assert_eq!(draft.state()?.line_count, 1);
+    assert_eq!(draft.text()?, "abcdef");
+    Ok(())
+}
+```
+
+`Wrap::Word` prefers breaks after ASCII spaces and tabs, falling back to grapheme boundaries for long words. `Wrap::Glyph` breaks at grapheme boundaries throughout. Both preserve whitespace and line endings. Read the current mode with `draft.wrap()?`. It survives `set`. Restore the default horizontal scrolling with `draft.set_wrap(None)?`.
+
+Widths range from 0 to 8,192 cells. Zero width or a zero cap gives zero rows. Measuring leaves the viewport unchanged. Redraw after a mode change before handling mouse input. Up, Down and the Page keys follow the drawn rows. Home, End, `move_to` and `state` use logical lines. Selection offsets still count UTF-8 bytes.
+
 ## Paste clipboard bytes into a draft
 
 For a Save button attached to a single-line field, use `if let Some(value) = field.submission()? { /* save value */ }`. An accepted empty field yields an empty string. While a paste is pending or an edit is rejected, this returns `None` even though `field.text()?` still contains the previous value.

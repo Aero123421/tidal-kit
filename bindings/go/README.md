@@ -678,6 +678,40 @@ sequence from `PasteBegin` through `PasteEnd`. If routing drops the end
 event, call `draft.CancelPaste()` to abandon the unfinished paste without
 changing the selection, text or undo history.
 
+### Grow a draft as you type
+
+Enable soft wrapping once with `draft.SetWrap(tidal.WrapWord)` and check the
+returned error. On each draw, measure the draft at the available width.
+This example lets the editor grow to five rows.
+
+```go
+func drawDraft(draft *tidal.TextArea, s *tidal.Surface) error {
+    width, available := s.Size()
+    if available > 5 {
+        available = 5
+    }
+    rows, err := draft.HeightForWidth(width, available)
+    if err != nil { return err }
+    area := tidal.Rect{Width: width, Height: rows}
+    return draft.Draw(s, area, true, tidal.DefaultTheme())
+}
+```
+
+`WrapWord` prefers breaks after ASCII spaces and tabs, falling back to
+grapheme boundaries for long words. `WrapGlyph` breaks at grapheme boundaries
+throughout. Both preserve whitespace and line endings. Read the mode with
+`draft.Wrap()`. It survives `Set`. Use `SetWrap(tidal.WrapNone)` to restore
+the default horizontal scrolling.
+
+Measure at 0 to 8,192 cells wide. A zero width or cap gives zero rows.
+Use `math.MaxUint32` for the full height. A completely filled final row needs
+another row for the caret. Measuring leaves the viewport unchanged.
+Redraw after a mode change before handling mouse input. Up, Down and the
+Page keys follow the drawn rows. Home, End, `MoveTo` and `State` use logical
+lines. Selection offsets still count UTF-8 bytes.
+
+### Paste clipboard bytes
+
 If your host already has a paste as bytes, deliver it once with `Paste`.
 Skip the event sequence for that payload.
 

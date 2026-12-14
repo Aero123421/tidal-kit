@@ -532,12 +532,13 @@ func (s *Surface) Paragraph(area Rect, text string, theme Theme) (int, error) {
 	})
 }
 
-// Wrap controls soft breaks in WrappedHeight, WrappedText and Document.
+// Wrap controls soft breaks in WrappedHeight, WrappedText, Document and TextArea.
 type Wrap uint32
 
 const (
-	WrapWord  Wrap = C.TIDAL_WRAP_WORD  // Break at ASCII spaces when possible.
-	WrapGlyph Wrap = C.TIDAL_WRAP_GLYPH // Preserve spaces, including indentation.
+	WrapWord  Wrap = C.TIDAL_WRAP_WORD  // Prefer ASCII spaces (also tabs in editors).
+	WrapGlyph Wrap = C.TIDAL_WRAP_GLYPH // Break between glyphs (grapheme clusters in editors).
+	WrapNone  Wrap = C.TIDAL_WRAP_NONE  // Scroll horizontally. Only valid for TextArea.
 )
 
 // WrappedHeight counts up to maxRows wrapped rows of UTF-8 text. Use

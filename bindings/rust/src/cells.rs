@@ -143,14 +143,16 @@ pub fn color_scale(stops: &[u32], size: usize) -> Result<Vec<u32>> {
     }
 }
 
-/// Where [Tidal::wrapped_text] and [wrapped_height] can break long lines.
+/// Where plain text and [crate::TextArea] can break long lines.
 #[repr(u32)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Wrap {
-    /// Prefer ASCII spaces and discard spaces at soft breaks.
+    /// Prefer ASCII spaces. Plain text discards spaces at soft breaks.
+    /// Editors also break after tabs and preserve all source bytes.
     #[default]
     Word = 0,
-    /// Break between display glyphs, preserving indentation and spaces.
+    /// Break between display glyphs (grapheme clusters in editors),
+    /// preserving indentation and spaces.
     Glyph = 1,
 }
 

@@ -78,6 +78,62 @@ func (a *TextArea) Close() error {
 // revision tokens and places the cursor at the end.
 func (a *TextArea) Set(text string) error { return a.write(text, false) }
 
+// SetWrap controls soft wrapping. WrapNone (the default) scrolls horizontally.
+// WrapWord prefers breaks after ASCII spaces and tabs. WrapGlyph breaks at
+// grapheme boundaries. Both preserve all bytes and edit history. The mode
+// survives Set. After a change, redraw before handling mouse input.
+func (a *TextArea) SetWrap(wrap Wrap) error {
+	st, err := a.acquire()
+	if err != nil {
+		return err
+	}
+	defer st.mu.Unlock()
+	if wrap > WrapNone {
+		return ErrRange
+	}
+	switch C.tidal_textarea_set_wrap(st.ptr, C.uint32_t(wrap)) {
+	case 1:
+		return nil
+	case 0:
+		return ErrMemory
+	default:
+		return ErrABI
+	}
+}
+
+// Wrap returns the current soft wrap mode.
+func (a *TextArea) Wrap() (Wrap, error) {
+	st, err := a.acquire()
+	if err != nil {
+		return WrapNone, err
+	}
+	defer st.mu.Unlock()
+	mode := Wrap(C.tidal_textarea_wrap(st.ptr))
+	if mode > WrapNone {
+		return WrapNone, ErrABI
+	}
+	return mode, nil
+}
+
+// HeightForWidth counts visual rows including space for the caret, up to
+// maxRows, without moving the viewport. Width is in cells (0..MaxAxis).
+// Zero width or a zero cap gives zero rows. Use math.MaxUint32 for all rows.
+func (a *TextArea) HeightForWidth(width, maxRows int) (int, error) {
+	st, err := a.acquire()
+	if err != nil {
+		return 0, err
+	}
+	defer st.mu.Unlock()
+	if width < 0 || width > MaxAxis || uint64(maxRows) > math.MaxUint32 {
+		return 0, ErrRange
+	}
+	rows := C.tidal_textarea_height(st.ptr, C.uint32_t(width), C.uint32_t(maxRows))
+	if rows == math.MaxUint32 {
+		return 0, ErrABI
+	}
+	return int(rows), nil
+}
+
 // Insert replaces the selection or inserts at the cursor.
 func (a *TextArea) Insert(text string) error { return a.write(text, true) }
 
@@ -293,8 +349,9 @@ func (st *textAreaHandle) readText(selected bool) (string, error) {
 	return string(buf), nil
 }
 
-// TextAreaState uses a zero-based cursor row and cell column. The selection
-// is a half-open range of UTF-8 byte offsets, equal when empty.
+// TextAreaState uses logical lines and zero-based cell columns, even with
+// soft wrapping. The selection is a half-open range of UTF-8 byte offsets,
+// equal when empty. Use HeightForWidth for the number of visual rows.
 type TextAreaState struct {
 	Row, Column, LineCount       int
 	SelectionStart, SelectionEnd int

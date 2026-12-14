@@ -91,6 +91,77 @@ func TestTextAreaSelectSearchResult(t *testing.T) {
 	}
 }
 
+func TestTextAreaWrapHeight(t *testing.T) {
+	a := testEditor(t, "", 64)
+	if mode, err := a.Wrap(); err != nil || mode != WrapNone {
+		t.Fatal(mode, err)
+	}
+	for _, tc := range []struct {
+		text             string
+		mode             Wrap
+		width, cap, want int
+	}{
+		{"", WrapWord, 1, 1, 1},
+		{"abcdef", WrapNone, 3, 4, 1},
+		{"abcdef", WrapGlyph, 3, math.MaxUint32, 3}, // Last row holds the caret.
+		{"abcdef", WrapGlyph, 3, 2, 2},
+		{"abcdef", WrapGlyph, 0, 2, 0},
+		{"abcdef", WrapWord, 3, 0, 0},
+		{"abcdef", WrapWord, MaxAxis, 5, 1},
+		{"A海B", WrapWord, 3, 5, 2},
+	} {
+		check(t, a.SetWrap(tc.mode))
+		check(t, a.Set(tc.text))
+		if mode, err := a.Wrap(); err != nil || mode != tc.mode {
+			t.Fatal(tc, mode, err)
+		}
+		if n, err := a.HeightForWidth(tc.width, tc.cap); err != nil || n != tc.want {
+			t.Fatal(tc, n, err)
+		}
+	}
+	if err := a.SetWrap(Wrap(3)); err != ErrRange {
+		t.Fatal(err)
+	}
+	for _, dims := range [][2]int{{-1, 1}, {MaxAxis + 1, 0}, {1, -1}, {1, math.MaxUint32 + 1}} {
+		if _, err := a.HeightForWidth(dims[0], dims[1]); err != ErrRange {
+			t.Fatal(dims, err)
+		}
+	}
+}
+
+func TestTextAreaWrapNavigation(t *testing.T) {
+	a := testEditor(t, "abc defg", 64)
+	s := surface(t)
+	revision, err := a.Revision()
+	check(t, err)
+	for _, tc := range []struct {
+		mode  Wrap
+		start int
+	}{{WrapWord, 4}, {WrapGlyph, 6}} {
+		check(t, a.SetWrap(tc.mode))
+		check(t, a.MoveTo(0, 0, false))
+		check(t, a.Draw(s, Rect{0, 0, 6, 2}, true, DefaultTheme()))
+		// Measuring another width must not change the presented layout.
+		if n, err := a.HeightForWidth(20, 5); err != nil || n != 1 {
+			t.Fatal(n, err)
+		}
+		edit(t, a, Event{Kind: Key, Code: Down})
+		want := TextAreaState{Row: 0, Column: tc.start, LineCount: 1, SelectionStart: tc.start, SelectionEnd: tc.start}
+		if got, err := a.State(); err != nil || got != want {
+			t.Fatal(tc, got, err)
+		}
+		check(t, a.Draw(s, Rect{0, 0, 8, 3}, true, DefaultTheme()))
+		check(t, a.SetWrap(WrapNone))
+		if got, err := a.State(); err != nil || got != want {
+			t.Fatal(tc, got, err)
+		}
+	}
+	if got, err := a.Revision(); err != nil || got != revision {
+		t.Fatal(got, err)
+	}
+	wantText(t, a, "abc defg")
+}
+
 func TestTextAreaMoveTo(t *testing.T) {
 	a := testEditor(t, "a\t海z\r\nend!", 64)
 	want := func(row, column int, text string) {
@@ -346,6 +417,15 @@ func TestTextAreaSharedLifetime(t *testing.T) {
 	wg.Wait()
 	for _, closed := range []*TextArea{a, &alias, nil, {}} {
 		check(t, closed.Close())
+		if err := closed.SetWrap(WrapWord); err != ErrTextAreaClosed {
+			t.Fatal(err)
+		}
+		if _, err := closed.Wrap(); err != ErrTextAreaClosed {
+			t.Fatal(err)
+		}
+		if _, err := closed.HeightForWidth(1, 1); err != ErrTextAreaClosed {
+			t.Fatal(err)
+		}
 		if _, err := closed.Revision(); err != ErrTextAreaClosed {
 			t.Fatal(err)
 		}
