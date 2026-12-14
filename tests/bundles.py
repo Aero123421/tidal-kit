@@ -148,16 +148,29 @@ def last_counters(lines, pattern):
     return previous
 
 
-def endurance(reports, version, seconds):
+def endurance_inputs(root):
+    """Return a sha256sum-compatible list for the packaged endurance workloads."""
+    paths = {
+        "bench/session.mjs", "bench/soak.zig", "tests/platform_images.py",
+        "dist/linux-x64/bin/studio", "bindings/js/package.json",
+        "examples/review/desktop.png", "examples/review/mobile.png",
+    }
+    for pattern in ("src/**/*.zig", "src/**/*.bin", "bindings/js/*.wasm", "bindings/js/*.js"):
+        paths.update(p.relative_to(root).as_posix() for p in root.glob(pattern)
+                     if not p.name.endswith(".test.js"))
+    return "".join(f"{sha256((root / p).read_bytes()).hexdigest()}  {p}\n" for p in sorted(paths))
+
+
+def endurance(reports, version, seconds, *, suffix=""):
     """Reject a smoke test, a truncated log or a cache limit violation."""
-    cells = (reports / f"soak-{version}.txt").read_text(encoding="utf-8").splitlines()
+    cells = (reports / f"soak{suffix}-{version}.txt").read_text(encoding="utf-8").splitlines()
     if len(cells) < seconds // 120 or cells[-1] != f"PASS requested_seconds={seconds}":
         raise ValueError("Missing grid soak samples or completion marker")
     elapsed, frames, written, epochs, peak = last_counters(
         cells[:-1], r"elapsed_ms=(\d+) frames=(\d+) bytes=(\d+) epochs=(\d+) peak_arena=(\d+)")
     if elapsed < seconds * 1000 or not 0 < epochs <= frames <= written or not 0 < peak <= 768 * 1024:
         raise ValueError("Invalid grid soak totals")
-    images = (reports / f"images-pty-{version}.txt").read_text(encoding="utf-8").splitlines()
+    images = (reports / f"images-pty{suffix}-{version}.txt").read_text(encoding="utf-8").splitlines()
     if len(images) < seconds // 120 or not re.fullmatch(r"scaled_frames=[1-9]\d*", images[-2]):
         raise ValueError("Incomplete image output or missing scale change")
     counters = r"(\d+\.\d+)s frames=(\d+) tiles=(\d+) zlib=(\d+) wire_bytes=(\d+) resizes=(\d+)"
@@ -165,7 +178,7 @@ def endurance(reports, version, seconds):
     final = last_counters(images[-1:], "PASS " + counters + r" removed=(\d+)")
     if final[0] < seconds or min(final[1:]) <= 0 or any(a > b for a, b in zip(prior, final)):
         raise ValueError("Invalid image test totals")
-    session = json.loads((reports / f"session-{version}.json").read_bytes())
+    session = json.loads((reports / f"session{suffix}-{version}.json").read_bytes())
     setup, run = session["setup"], session["run"]
     transcript, deck, traffic = session["transcript"], session["imageDeck"], session["traffic"]
     if (session["version"] != version or setup["requestedSeconds"] != seconds or run["seconds"] < seconds
@@ -281,8 +294,14 @@ def evidence(version):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--reports", action="store_true", help="compare this exact build to the published measurements")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--reports", action="store_true", help="compare this exact build to the published measurements")
+    mode.add_argument("--endurance-inputs", action="store_true",
+                      help="print hashes before running Linux x86-64 grid, image and session workloads")
     args = parser.parse_args()
+    if args.endurance_inputs:
+        sys.stdout.write(endurance_inputs(ROOT))
+        sys.exit(0)
     version = check()
     bundles(version)
     if args.reports:

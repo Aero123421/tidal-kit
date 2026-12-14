@@ -156,6 +156,26 @@ sh tests/packages.sh --archives
 
 For the exact candidate, add `--reports` to `tests/bundles.py` to compare the binaries and benchmark inputs with the recorded hashes. Different toolchains can produce different bytes. Document the environment for any new measurements and retain the underlying reports.
 
+### Record an endurance run
+
+On Linux x86-64, save the inputs before running a long test. Work from a
+single checkout with a built SDK. Use a fresh directory for each run so
+an interrupted command leaves earlier measurements intact.
+
+```sh
+out=$(mktemp -d)
+python3 -I tests/bundles.py --endurance-inputs > "$out/inputs.sha256"
+zig build soak -j1 -Doptimize=ReleaseSafe -- 3600 > "$out/grid.txt"
+python3 -I tests/platform_images.py --prefix dist/linux-x64 --seconds 3600 > "$out/images.txt"
+node bench/session.mjs --seconds 3600 > "$out/session.json"
+sha256sum -c --quiet "$out/inputs.sha256"
+```
+
+The commands run one at a time. For a concurrent run, start them in
+separate shells with the same `out` path and check the hashes once all
+three have exited. Keep the duration, host load and revision with the logs.
+Use `30` seconds for a quick check.
+
 ## Send a pull request
 
 Explain what users can do after the change, how to reproduce it and which checks ran. Include a text snapshot or a short recording for a visual change and a migration example for a public API change. Distinguish native, emulated, cross-linked and untested platforms. Report failures and limitations explicitly. The [pull request template](.github/PULL_REQUEST_TEMPLATE.md) has a short checklist.

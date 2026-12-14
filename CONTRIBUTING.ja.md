@@ -99,6 +99,21 @@ unzip -q release/TidalKit-2.0.0.zip -d "$tmp"
 
 配布 ZIP の `python3 tests/bundles.py --reports` はアーカイブの中身を SDK と照合し、C リンク、JS 比較、Zig の入力応答測定のハッシュが記録と同じかを調べます。独自に再ビルドした場合は `--reports` を外してください。
 
+### 連続試験の入力を記録する
+
+Linux x86-64 で SDK をビルドし、同じソースツリーのまま試験します。実行前に入力のハッシュを保存しておくと、終了後に実行ファイルやソースが途中の更新で変わっていないか確認できます。
+
+```sh
+out=$(mktemp -d)
+python3 -I tests/bundles.py --endurance-inputs > "$out/inputs.sha256"
+zig build soak -j1 -Doptimize=ReleaseSafe -- 3600 > "$out/grid.txt"
+python3 -I tests/platform_images.py --prefix dist/linux-x64 --seconds 3600 > "$out/images.txt"
+node bench/session.mjs --seconds 3600 > "$out/session.json"
+sha256sum -c --quiet "$out/inputs.sha256"
+```
+
+この例は 3 本を順番に実行します。並行して測る場合は、同じ `out` のパスを指定した別々のシェルで実行し、すべて終了してから照合します。試験時間、ホストの負荷、リビジョンも記録します。動作確認だけなら各 `3600` を `30` に変えてください。
+
 ### ソースからの再ビルドを配布版と照合する
 
 手動で起動する [CI の配布試験](.github/workflows/ci.yml) は 2 回ビルドします。2 回目は生成済みの Wasm と HTML を除いた Git アーカイブを使い、空のキャッシュから始めます。手元では同じコミットを新しいディレクトリにチェックアウトし、Zig 0.14.1 を使います。ソースのルートから次の手順を実行します。`sdk` に配布 ZIP の展開先を指定してください。
