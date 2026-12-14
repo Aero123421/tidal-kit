@@ -184,7 +184,7 @@ test "complete the invoice project" {
 | [`zig build jobs`](docs/JOBS.md) | Jump to the last of 100,000 jobs with End. Only visible rows need labels. |
 | [`zig build demo`](docs/GRAPHICS.md#horizon) | Sample a wave, rotate a knot and inspect a Unicode glyph. |
 
-On Linux x86-64 the Jobs executable is 207 KiB. Its first frame reached a pseudo-terminal in a median of **2.23 ms** across 60 warm starts. [See startup time and memory for six apps](docs/VALIDATION.md#launch-time-and-memory).
+On Linux x86-64 the Jobs executable is 207 KiB. Its first frame reached a pseudo-terminal in a median of **2.06 ms** across 60 warm starts. [See startup time and memory for six apps](docs/VALIDATION.md#launch-time-and-memory).
 
 For a browser preview, download a raw HTML file and open it locally. [Horizon](TidalDemo.html) · [Widget gallery](TidalKit.html) · [Studio](TidalStudio.html) · [Session viewer](TidalSession.html)
 

@@ -16,12 +16,12 @@ How quickly can you open a list of 100,000 jobs? [Jobs](JOBS.md) generates label
 
 | Linux x86-64 program | Executable bytes | Median ms | p95 ms | Median RSS (KiB) |
 | --- | ---: | ---: | ---: | ---: |
-| Jobs | 212,304 | 2.23 | 4.84 | 404 |
-| Projects | 352,416 | 2.18 | 5.86 | 560 |
-| Compose | 288,088 | 2.08 | 2.95 | 560 |
-| Plot | 546,720 | 2.88 | 5.65 | 948 |
-| Inspect | 611,728 | 68.62 | 111.49 | 5,104 |
-| Studio | 752,560 | 2.99 | 8.18 | 1,184 |
+| Jobs | 212,304 | 2.06 | 2.85 | 404 |
+| Projects | 352,416 | 2.08 | 3.62 | 560 |
+| Compose | 288,088 | 2.05 | 3.32 | 560 |
+| Plot | 546,720 | 2.75 | 8.61 | 948 |
+| Inspect | 611,728 | 70.17 | 85.26 | 5,096 |
+| Studio | 753,216 | 2.88 | 6.00 | 1,184 |
 
 The [runner](../bench/launch.py) opened a fresh 96 × 24 pseudo-terminal for each launch. It timed Python's process creation through receipt of the complete first frame and then read the child's resident memory from `smaps_rollup`. Every frame had to match a reference byte for byte. Ctrl+C had to restore the terminal settings.
 
@@ -29,7 +29,9 @@ Each program ran once to warm the cache, then 60 times in rotating order on a sh
 
 ## Rendering endurance
 
-Run `zig build soak -j1 -Doptimize=ReleaseSafe -- 14400` with Zig 0.14.1. In a four-hour Linux x64 run, the [workload](../bench/soak.zig) completed 304,947,200 frames in 297,800 batches. Each batch created a renderer, resized it twice and drew up to 1,024 frames of multilingual text and Braille graphics. Every immediate repeat emitted zero bytes. The fixed allocator stayed at the same offset during each steady-state loop and peaked at 695,040 bytes across the run. The sink discarded output. These figures measure the renderer and exclude terminal display speed and process RSS.
+The [one-hour run](../reports/soak-2.0.0.txt) completed 63,950,896 frames in 62,453 batches on Linux x86-64. A separate [five-hour run](../reports/soak-5h-2.0.0.txt) at `a4850d5` completed 295,129,984 frames in 288,213 batches. Both used the same renderer benchmark binary. Each batch created a renderer, resized it twice and drew up to 1,024 frames of multilingual text and Braille graphics. Every immediate repeat emitted zero bytes. The fixed allocator stayed at the same offset during each steady-state loop and peaked at 695,040 bytes in both runs.
+
+The [workload](../bench/soak.zig) discards output. The counts describe the renderer and exclude terminal display speed and process RSS. To repeat the one-hour run with Zig 0.14.1, use `zig build soak -j1 -Doptimize=ReleaseSafe -- 3600`. See [how to record a run](../CONTRIBUTING.md#record-an-endurance-run) and the [parallel image and session results](SESSION-PERFORMANCE.md#sustained-image-and-text-output).
 
 ## Editing over a long session
 
@@ -62,7 +64,7 @@ This run used development revision `1d85ee9` on Linux x86-64 and Python 3.12.14.
 | JavaScript and TypeScript | Node.js 20.20.2, 22.24.0 and 24.22.3 each passed 39 repository tests, 552 core tests, 37 React tests and 31 Solid tests. [Package tests](../tests/packages.sh) install the tarballs and compile consumers. [Guide and skill tests](../tests/documentation.py) run code from both READMEs, the coding skill and the guides. |
 | Python | The [wheel test](../tests/compat_wheel.py) ran 290 tests in isolation with Python 3.12.14. Additional checks covered type annotations, 34 app cases, 13 widget cases and 13 CLI cases. Installation and starter checks also covered Python 3.9 and 3.15. |
 | Browser | The four self-contained HTML pages ran offline in Chromium in English and Japanese. The [terminal preview](../playground/demo_check.py) passed touch, resize and text entry checks. Four exported SVGs [matched the native frames](../tests/demo_web.mjs) byte for byte. Checks included viewports from 270 to 1440 pixels, WebAssembly unavailable, keyboard image navigation, PNG output and changes to the reduced motion preference. Studio exports matched the visible frame byte for byte from keyboard and touch, including a retry after an encoding failure. The environment blocked direct `file://` navigation, so these runs loaded the file contents in memory. The [Coast and Projects replays](../playground/tour_check.py) each showed four distinct captures, returned to frame one and stayed still with reduced motion. |
-| Performance | [Grid rendering](../reports/soak-2.0.0.txt) ran for four hours. [Image output on a PTY](../reports/images-pty-2.0.0.txt) and [session replay](../reports/session-2.0.0.json) each ran for four hours on the same development snapshot (`289ae5b`). The [repeated capture test](SESSION-PERFORMANCE.md#repeated-screenshots) checks that digest-based reuse keeps the same frames and memory limits. The [live typing check](SESSION-PERFORMANCE.md#choosing-a-redraw-limit) measures 864 keystrokes across three preview and redraw settings. A [separate PTY test](../tests/node_terminal.py) sends input during an active Kitty transfer. Read the [terminal typing measurement](TYPING.md) and [JS workload and timing limits](COMPARISON.md) before comparing JS buffers. |
+| Performance | Grid rendering, image output on a PTY and session replay ran for one hour each with the [SDK inputs](../reports/endurance-2.0.0.sha256). The [five-hour results](SESSION-PERFORMANCE.md#sustained-image-and-text-output) cover an earlier build. The [repeated capture test](SESSION-PERFORMANCE.md#repeated-screenshots) checks that digest-based reuse keeps the same frames and memory limits. The [live typing check](SESSION-PERFORMANCE.md#choosing-a-redraw-limit) measures 864 keystrokes across three preview and redraw settings. A [separate PTY test](../tests/node_terminal.py) sends input during an active Kitty transfer. Read the [terminal typing measurement](TYPING.md) and [JS workload and timing limits](COMPARISON.md) before comparing JS buffers. |
 
 ## Rebuilding from source
 
@@ -106,6 +108,6 @@ python3 tests/bundles.py --reports
 
 - [Verify](../tools/verify.py) checks the manifest and runs the native API and sample programs. `--terminal` adds private terminal sessions. Use `--files-only` to skip execution.
 - [Host check](../tools/host_check.py) writes a JSON report to stdout or to a new file with `--out ../tidal-host.json`. It checks the manifest before running the native samples, private console, ABI checks and Node session example. For all five checks, put Node 20+ and Zig 0.14.1 on PATH. Without them the report can say `partial`. The `--require-all` flag makes a partial result exit with status 1. Use [`--compare`](../CONTRIBUTING.md#compare-host-reports) to check results from several machines against this SDK.
-- [Bundle tests](../tests/bundles.py) check the nine inner packages against the SDK. `--reports` also checks recorded C client, JavaScript benchmark and Zig Compose input hashes. Omit this option when checking a build of your own.
+- [Bundle tests](../tests/bundles.py) check the nine inner packages against the SDK. `--reports` also checks launch binaries, C clients, interactive and rendering workloads, and the inputs to the JavaScript and Zig Compose benchmarks. Omit this option when checking a build of your own.
 
 Use a trusted distribution channel. The included SHA-256 manifest can detect a mismatch with packaged files. Authentication of the publisher requires a separate trusted source. See [migration](PORTING.md), [local release steps](../CONTRIBUTING.md) and [reporting a problem](../SECURITY.md).

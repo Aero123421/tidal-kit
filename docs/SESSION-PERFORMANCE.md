@@ -58,19 +58,26 @@ Run `node bench/captures.mjs` from the SDK or repository root to repeat this [lo
 
 Both runs produced the same ANSI frames, evicted 59 entries and retained 506,880 RGB bytes. This measures repeated PNGs already in memory. It excludes file reads, drawing and terminal I/O. A stream of unique screenshots cannot benefit from this reuse.
 
-## Four hours of screenshots and terminal output
+## Sustained image and text output
 
-Two workloads ran concurrently on Linux x86-64 with other builds in progress. The measured snapshot was `289ae5b`, using Zig 0.14.1 and Node 24.22.3. These runs check long sessions and resource limits. For latency on your own machine, repeat the shorter typing measurement below.
+We ran Studio and a Node.js session replay alongside the [grid test](VALIDATION.md#rendering-endurance) on Linux x86-64. The one-hour run used the SDK's Studio binary, Zig sources, JS modules, Wasm and fixtures. The [input hashes](../reports/endurance-2.0.0.sha256) were recorded before the run and checked again afterward. The five-hour run used an earlier build. Other builds and tests shared the host.
 
-- The [Studio PTY run](../reports/images-pty-2.0.0.txt) checked 28,959 frames and 203,726 RGB tiles through 479 geometry changes. A bounded reader decoded the Kitty chunks and checked compressed lengths, dimensions and removals. The process restored the original terminal settings.
-- The [session replay](../reports/session-2.0.0.json) produced 420,397 frames and resized 3,284 times. Across 380,985 frames with unchanged placements, additional image traffic was zero bytes. The transcript topped out at 49,152 bytes and retained RGB images at 714,240 bytes. Peak process RSS, including the worker, was 233,684 KiB.
-- Replay counted emitted bytes in memory. It waited for a fresh PNG every 32 frames and skipped 11,603 target slots at 30 fps. The 95th percentile was 1.061 ms on text frames and 92.209 ms when waiting for PNGs. In an interactive app, start decoding outside the draw callback and request a redraw when the result is ready.
+| Revision | Hours | PTY frames | Tiles | PTY resizes | Replay frames | Missed slots | Stable frames | Replay peak RSS (KiB) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `2b893e0` | 1 | [7,245](../reports/images-pty-2.0.0.txt) | 50,934 | 119 | [104,513](../reports/session-2.0.0.json) | 3,487 | 94,714 | 242,972 |
+| `a4850d5` | 5 | [36,214](../reports/images-pty-5h-2.0.0.txt) | 255,103 | 599 | [521,029](../reports/session-5h-2.0.0.json) | 18,971 | 472,182 | 252,840 |
 
-After building `zig build apps -Doptimize=ReleaseSafe`, run the two commands in separate shells. Replace `14400` with `30` for a short check.
+Studio sent Kitty images to a pseudo-terminal. A bounded reader decoded the packets and checked compressed lengths, dimensions and removals. Both runs restored the original terminal settings. The reader measures the protocol stream, excluding display time.
+
+The Node 24.22.3 replay counted emitted bytes in memory. In both runs the stable frames sent **zero additional image bytes**, including frames with hidden previews. During the one-hour run the transcript peaked at 49,152 bytes and retained RGB images at 714,240 bytes. The image cache returned to zero on destruction. Process RSS includes the decode worker.
+
+The replay targeted 30 fps and waited for a fresh PNG every 32 frames. When work ran late the driver skipped elapsed slots. During the one-hour run it drew 29.031 frames per second. The 95th percentile was 1.245 ms for text frames and 115.540 ms for frames that waited for PNGs. In an interactive app, decode outside the draw callback and request a redraw when the result is ready.
+
+To repeat the one-hour checks in the extracted Linux x86-64 SDK, run the commands in separate shells. Use `30` seconds for a short check.
 
 ```sh
-python3 tests/platform_images.py --prefix zig-out --seconds 14400
-node bench/session.mjs --seconds 14400
+python3 -I tests/platform_images.py --prefix dist/linux-x64 --seconds 3600
+node bench/session.mjs --seconds 3600
 ```
 
 ## Keystrokes during a transfer

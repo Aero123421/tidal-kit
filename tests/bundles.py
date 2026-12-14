@@ -304,7 +304,10 @@ def evidence(version):
         data = (reports / f"{name}-{version}.txt").read_text(encoding="utf-8")
         if any(not any(line.startswith(marker) for line in data.splitlines()) for marker in markers):
             raise ValueError(f"Incomplete benchmark output for {name}")
-    endurance(reports, version, 14400)
+    if endurance_inputs(ROOT) != (reports / f"endurance-{version}.sha256").read_text(encoding="utf-8"):
+        raise ValueError("Endurance inputs differ from the recorded run")
+    endurance(reports, version, 3600)
+    endurance(reports, version, 18000, suffix="-5h")
     if (len(comparison["trials"]) != 2 * comparison["settings"]["pairs"]
             or not comparison["trials"]
             or any(set(typing["latencyUs"][lang]) != {"short", "many_lines", "single_line"}
