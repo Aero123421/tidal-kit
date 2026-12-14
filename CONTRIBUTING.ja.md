@@ -112,6 +112,18 @@ python3 -I "$sdk/tools/verify.py" --compare-build "$PWD"
 
 配布版のマニフェストを照合してから、4 環境のアプリ、ライブラリ、ヘッダーと Wasm 2 本、オフライン HTML 4 本のハッシュを比較します。再ビルドしたコードは実行せず、差があればファイル名を列挙します。ツールチェーンが違うと結果も変わり得ます。言語ごとのパッケージは別途 [アーカイブ検査](tests/bundles.py) で確認します。
 
+梱包工程も照合する場合は、最初の配布物を作ったときと同じバージョンの Python、Node.js、npm を使います。`original` には SDK の ZIP とネイティブ依存パッケージ 8 本を置いたディレクトリを指定します。
+
+```sh
+original=/absolute/path/to/release
+python3 -I tools/package.py --out "$fresh/repacked"
+for file in "$original"/*.zip "$original"/*.tar.gz; do
+    cmp "$file" "$fresh/repacked/${file##*/}" || exit 1
+done
+```
+
+差が出たときはまず展開後のファイルを比べます。内容が同じでも、タイムスタンプ、実行権限、圧縮方法によって ZIP のバイト列は変わります。
+
 [xterm](docs/XTERM.md)、[日本語 IME](docs/IME.md)、[libvterm](docs/VTERM.md)、[tmux](docs/TMUX.md)、[SSH](docs/SSH.md)、[ARM64](docs/ARM64.md) には任意の追加試験があります。公開する検証記録は [測定条件](docs/PERFORMANCE.md) を明記し、対象ビルドで取り直してください。配布スクリプトは過去の記録を自動更新しません。
 
 CI の定義は [.github/workflows/ci.yml](.github/workflows/ci.yml) です。ビルドと試験だけを行います。署名、GitHub への転送、レジストリへの公開は実行しません。

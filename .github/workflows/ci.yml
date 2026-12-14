@@ -330,6 +330,10 @@ jobs:
           cd "$fresh/source"
           ZIG_GLOBAL_CACHE_DIR="$fresh/cache" ZIG_LOCAL_CACHE_DIR="$fresh/local" sh tools/build_dist.sh
           python -I "$RUNNER_TEMP/rehearsal/tidal-kit/tools/verify.py" --compare-build "$PWD"
+          python -I tools/package.py --out "$fresh/repacked"
+          for original in "$GITHUB_WORKSPACE"/release/*.zip "$GITHUB_WORKSPACE"/release/*.tar.gz; do
+            cmp "$original" "$fresh/repacked/${original##*/}"
+          done
       - name: Resize the packaged apps in an independent terminal parser
         run: |
           runtime=$(mktemp -d)

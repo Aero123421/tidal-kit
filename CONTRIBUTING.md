@@ -119,6 +119,21 @@ python3 -I "$sdk/tools/verify.py" --compare-build "$PWD"
 
 The verifier checks the distribution manifest, then compares the applications, libraries and headers for all four targets, both Wasm modules and all four offline pages. It reads these files without running the rebuilt programs. A mismatch lists the affected paths. Different toolchains may produce different bytes. The result describes the selected build outputs. Use the [archive checks](tests/bundles.py) for the language packages.
 
+To check the packaging step too, use the same versions of Python, Node.js
+and npm that created the first archives. Set `original` to the directory
+that contains the SDK ZIP and the eight native dependency archives.
+
+```sh
+original=/absolute/path/to/release
+python3 -I tools/package.py --out "$fresh/repacked"
+for file in "$original"/*.zip "$original"/*.tar.gz; do
+    cmp "$file" "$fresh/repacked/${file##*/}" || exit 1
+done
+```
+
+If an archive differs, compare the unpacked files first. Two ZIP files can
+hold the same data with different timestamps, file modes or compression.
+
 ### Test the unpacked SDK
 
 Extract the SDK ZIP to a new directory and test the copies a user would receive.
