@@ -71,31 +71,28 @@ def check_coast(browser, motion):
     page.close()
 
 
-def check_readme(browser, motion):
-    # An SVG loaded as an image can see different motion preferences from
-    # the enclosing page. Test the actual picture markup in each README.
-    responsive = ("horizon", "git-review-map", "git-review", "changes")
-    files = (*responsive, *(name + "-narrow" for name in responsive), "coast", "coast-still")
-    urls = {name: "data:image/svg+xml;base64," + b64encode(
-        (ROOT / f"docs/{name}.svg").read_bytes()).decode("ascii") for name in files}
+def check_readme(browser):
+    # Load the actual bilingual picture markup and images without a server.
+    responsive = ("inspect", "plot", "contact-sheet")
+    files = (*responsive, *(name + "-narrow" for name in responsive))
+    urls = {name: "data:image/png;base64," + b64encode(
+        (ROOT / f"docs/{name}.png").read_bytes()).decode("ascii") for name in files}
     for readme in ("README.md", "README.ja.md"):
         source = (ROOT / readme).read_text(encoding="utf-8")
         pictures = re.findall(r"<picture>.*?</picture>", source, re.S)
-        assert len(pictures) == len(responsive) + 1
+        assert len(pictures) == len(responsive), readme
         html = "".join(pictures)
         for name, url in urls.items():
-            html = html.replace(f"docs/{name}.svg", url)
-        page = browser.new_page(offline=True, reduced_motion=motion,
-                                viewport={"width": 960, "height": 900})
+            html = html.replace(f"docs/{name}.png", url)
+        page = browser.new_page(offline=True, viewport={"width": 960, "height": 900})
         page.set_content(html)
         for width, suffix in ((960, ""), (375, "-narrow"), (700, "-narrow"), (701, "")):
             screens = [urls[name + suffix] for name in responsive]
             page.set_viewport_size({"width": width, "height": 900})
-            coast = "coast-still" if motion == "reduce" else "coast"
             page.wait_for_function("""expected => expected.every((url, i) => {
                 const image = document.images[i]
-                return image.currentSrc === url && image.complete && image.naturalWidth
-            })""", arg=[*screens, urls[coast]], timeout=10000)
+                return image.currentSrc === url && image.complete && image.naturalWidth && image.alt.trim()
+            })""", arg=screens, timeout=10000)
         page.close()
 
 
@@ -107,6 +104,6 @@ if __name__ == "__main__":
         for motion in ("reduce", "no-preference"):
             check(browser, motion)
             check_coast(browser, motion)
-            check_readme(browser, motion)
+        check_readme(browser)
         browser.close()
     print("PASS Projects and Coast replays, reduced motion and responsive README pictures in both languages")
