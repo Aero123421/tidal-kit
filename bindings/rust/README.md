@@ -65,7 +65,7 @@ The generated app already enables the `static` feature in its manifest. Edit `sr
 
 All four templates accept `--snapshot`. The counter prints a 33 × 2 preview without opening a terminal. For the complete setup and platform notes, see `docs/INSTALL-NATIVE.md` in the full SDK.
 
-In a generated Compose app, compare `cargo run --offline -- --wrap=word --snapshot` with `cargo run --offline -- --wrap=glyph --snapshot`. Word wrapping keeps “terminal” together. Glyph wrapping splits it across rows. Omit `--snapshot` to edit a blank draft. Both modes preserve the line breaks you enter. Without `--wrap`, long lines scroll horizontally.
+In a generated Compose app, compare `cargo run --offline -- --wrap=word --snapshot` with `cargo run --offline -- --wrap=glyph --snapshot`. Word wrapping keeps “terminal” together. Glyph wrapping splits it across rows. Try `--wrap=prose` for mixed East Asian and Latin text. Omit `--snapshot` to edit a blank draft. All modes preserve the line breaks you enter. Without `--wrap`, long lines scroll horizontally.
 
 ## Drive the terminal from your own loop
 
@@ -298,7 +298,7 @@ fn main() -> Result<()> {
 }
 ```
 
-`Wrap::Word` prefers breaks after ASCII spaces and tabs, falling back to grapheme boundaries for long words. `Wrap::Glyph` breaks at grapheme boundaries throughout. Both preserve whitespace and line endings. Read the current mode with `draft.wrap()?`. It survives `set`. Restore the default horizontal scrolling with `draft.set_wrap(None)?`.
+`Wrap::Word` prefers breaks after ASCII spaces and tabs, falling back to grapheme boundaries for long words. `Wrap::Glyph` breaks at grapheme boundaries throughout. `Wrap::Prose` also looks for East Asian breaks. At four cells `海辺。明日` wraps to `海`, `辺。` and `明日`, plus a row for the caret. All modes preserve whitespace and line endings. Read the current mode with `draft.wrap()?`. It survives `set`. Restore the default horizontal scrolling with `draft.set_wrap(None)?`.
 
 Widths range from 0 to 8,192 cells. Zero width or a zero cap gives zero rows. Measuring leaves the viewport unchanged. Redraw after a mode change before handling mouse input. Up, Down and the Page keys follow the drawn rows. Home, End, `move_to` and `state` use logical lines. Selection offsets still count UTF-8 bytes.
 
@@ -533,7 +533,9 @@ fn main() -> tidal_kit::Result<()> {
 }
 ```
 
-`Wrap::Word` breaks at ASCII spaces when possible. Use `Wrap::Glyph` to keep indentation. Both handle CR, LF and CRLF. Measure at the clipped width, or bound work with `Some(max_rows)`. The first visible row is zero-based. Drawing returns visible rows, including blank lines, and leaves unused cells untouched. Clear the pane when replacing old text.
+`Wrap::Word` breaks at ASCII spaces when possible. Use `Wrap::Glyph` to keep indentation. All modes handle CR, LF and CRLF. Measure at the clipped width, or bound work with `Some(max_rows)`. The first visible row is zero-based. Drawing returns visible rows, including blank lines, and leaves unused cells untouched. Clear the pane when replacing old text.
+
+For mixed prose, pass `Wrap::Prose` to both calls or to `Document::new` and `Document::reflow`. It follows `Wrap::Word` for spaces and avoids breaks after opening brackets or before common closing punctuation and small kana when possible. At six cells, `海「空」へ` wraps to `海`, `「空」` and `へ`.
 
 ## Inspect styled log lines
 

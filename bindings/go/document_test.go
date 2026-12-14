@@ -46,6 +46,44 @@ func newTestDocument(t testing.TB, text string, width int) *Document {
 	return doc
 }
 
+func TestDocumentProse(t *testing.T) {
+	const text = "海「空」へ"
+	d, err := NewDocument(text, 6, WrapProse)
+	check(t, err)
+	defer d.Close()
+	if n, err := d.Rows(); err != nil || n != 3 {
+		t.Fatal(n, err)
+	}
+	check(t, d.Reflow(6, WrapWord))
+	if n, err := d.Rows(); err != nil || n != 2 {
+		t.Fatal(n, err)
+	}
+	check(t, d.Reflow(6, WrapProse))
+	if row, ok, err := d.Row(1); err != nil || !ok || text[row.Start:row.End] != "「空」" {
+		t.Fatal(row, ok, err)
+	}
+
+	s := surface(t)
+	check(t, s.Resize(6, 3))
+	const want = "海    \n「空」\nへ    "
+	if n, err := WrappedHeight(text, 6, MaxText, WrapProse); err != nil || n != 3 {
+		t.Fatal(n, err)
+	}
+	if n, err := s.WrappedText(s.Area(), text, 0, WrapProse, Style{}); err != nil || n != 3 {
+		t.Fatal(n, err)
+	}
+	if got, err := s.Snapshot(); err != nil || got != want {
+		t.Fatal(got, err)
+	}
+	check(t, s.Clear(0))
+	if n, err := d.Draw(s, s.Area(), 0, Style{}, nil); err != nil || n != 3 {
+		t.Fatal(n, err)
+	}
+	if got, err := s.Snapshot(); err != nil || got != want {
+		t.Fatal(got, err)
+	}
+}
+
 func TestDocumentCoordinates(t *testing.T) {
 	const text = "ab cd\r\n海e\u0301\n"
 	d := newTestDocument(t, text, 3)
@@ -189,13 +227,16 @@ func TestDocumentRejectsInvalidInputs(t *testing.T) {
 		text  string
 		width int
 		wrap  Wrap
-	}{{"\xff", 5, WrapWord}, {strings.Repeat("a", MaxText+1), 1, WrapWord}, {"", MaxAxis + 1, WrapWord}, {"", 1, Wrap(9)}} {
+	}{
+		{"\xff", 5, WrapWord}, {strings.Repeat("a", MaxText+1), 1, WrapWord},
+		{"", MaxAxis + 1, WrapWord}, {"", 1, WrapNone}, {"", 1, Wrap(9)},
+	} {
 		if _, err := NewDocument(bad.text, bad.width, bad.wrap); err != ErrRange {
 			t.Fatal(err)
 		}
 	}
 	d := newTestDocument(t, "海a", 3)
-	if d.Reflow(-1, WrapWord) != ErrRange || d.Reflow(0, Wrap(2)) != ErrRange {
+	if d.Reflow(-1, WrapWord) != ErrRange || d.Reflow(0, WrapNone) != ErrRange {
 		t.Fatal("invalid reflow")
 	}
 	for _, offset := range []int{-1, 2, 5, math.MaxInt} {

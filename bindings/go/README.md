@@ -37,7 +37,7 @@ Remove `--snapshot` to use the terminal. To start from another template, replace
 | `jobs` | Press End to reach job 100,000. Enter prints its ID. | `--snapshot` or `--tsv --snapshot < queue.tsv` |
 | `compose` | Enter adds a line. Ctrl+S prints the draft. | `--snapshot` or `--wrap=word --snapshot` |
 
-In a generated Compose app, compare `go run . --wrap=word --snapshot` with `go run . --wrap=glyph --snapshot`. Word wrapping keeps “terminal” together. Glyph wrapping splits it across rows. Omit `--snapshot` to edit a blank draft. Both modes preserve the line breaks you enter. Without `--wrap`, long lines scroll horizontally.
+In a generated Compose app, compare `go run . --wrap=word --snapshot` with `go run . --wrap=glyph --snapshot`. Word wrapping keeps “terminal” together. Glyph wrapping splits it across rows. Try `--wrap=prose` for mixed East Asian and Latin text. Omit `--snapshot` to edit a blank draft. All modes preserve the line breaks you enter. Without `--wrap`, long lines scroll horizontally.
 
 Jobs takes tab-separated ID, name and status fields without a header. Try `printf 'ci-42\tBuild API\trunning\n' | go run . --tsv --snapshot` in the generated Jobs app. Interactive Jobs and Compose use the controlling terminal so you can redirect stdout, including on Windows with an attached console. Projects and Pick use the controlling terminal when input or output is redirected.
 
@@ -717,7 +717,9 @@ func drawDraft(draft *tidal.TextArea, s *tidal.Surface) error {
 
 `WrapWord` prefers breaks after ASCII spaces and tabs, falling back to
 grapheme boundaries for long words. `WrapGlyph` breaks at grapheme boundaries
-throughout. Both preserve whitespace and line endings. Read the mode with
+throughout. `WrapProse` also looks for East Asian breaks. At four cells
+`海辺。明日` wraps to `海`, `辺。` and `明日`, plus a row for the caret.
+All modes preserve whitespace and line endings. Read the mode with
 `draft.Wrap()`. It survives `Set`. Use `SetWrap(tidal.WrapNone)` to restore
 the default horizontal scrolling.
 
@@ -1132,6 +1134,11 @@ first foreground. Always include a text label.
 `tidal.WrappedHeight(details, w, tidal.MaxText, tidal.WrapWord)` at the
 clipped width. For code, use `WrapGlyph` for both calls to preserve indentation.
 Both accept up to 1 MiB of UTF-8. Unused cells keep their previous contents.
+
+For mixed prose, pass `tidal.WrapProse` to both calls or to `NewDocument`
+and `Reflow`. It follows `WrapWord` for spaces and avoids breaks after
+opening brackets or before common closing punctuation and small kana
+when possible. At six cells, `海「空」へ` wraps to `海`, `「空」` and `へ`.
 
 ## Search and scroll a document
 

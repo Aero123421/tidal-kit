@@ -273,7 +273,9 @@ fn wrapped_rows_clip_to_the_pane_and_preserve_code_indentation() -> Result<()> {
     assert_eq!(ui.snapshot()?, expected);
     assert_eq!(ui.wrapped_text(area, "a   b", 1, Wrap::Word, style)?, 1);
     assert_eq!(ui.cell_at(2, 0).unwrap().text(), "b");
-    for wrap in [Wrap::Word, Wrap::Glyph] {
+    assert_eq!(wrapped_height("手順 CLIを開く", 8, None, Wrap::Word)?, 3);
+    assert_eq!(wrapped_height("手順 CLIを開く", 8, None, Wrap::Prose)?, 2);
+    for wrap in [Wrap::Word, Wrap::Glyph, Wrap::Prose] {
         assert_eq!(wrapped_height("海\r\n", 1, None, wrap)?, 1);
     }
     let narrow = Rect::new(0, 0, 1, 3);

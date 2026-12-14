@@ -80,15 +80,16 @@ func (a *TextArea) Set(text string) error { return a.write(text, false) }
 
 // SetWrap controls soft wrapping. WrapNone (the default) scrolls horizontally.
 // WrapWord prefers breaks after ASCII spaces and tabs. WrapGlyph breaks at
-// grapheme boundaries. Both preserve all bytes and edit history. The mode
-// survives Set. After a change, redraw before handling mouse input.
+// grapheme boundaries. WrapProse also considers East Asian punctuation.
+// All modes preserve bytes and edit history and survive Set. Redraw after
+// a change before handling mouse input.
 func (a *TextArea) SetWrap(wrap Wrap) error {
 	st, err := a.acquire()
 	if err != nil {
 		return err
 	}
 	defer st.mu.Unlock()
-	if wrap > WrapNone {
+	if wrap != WrapNone && !wrap.validForText() {
 		return ErrRange
 	}
 	switch C.tidal_textarea_set_wrap(st.ptr, C.uint32_t(wrap)) {
@@ -109,7 +110,7 @@ func (a *TextArea) Wrap() (Wrap, error) {
 	}
 	defer st.mu.Unlock()
 	mode := Wrap(C.tidal_textarea_wrap(st.ptr))
-	if mode > WrapNone {
+	if mode != WrapNone && !mode.validForText() {
 		return WrapNone, ErrABI
 	}
 	return mode, nil

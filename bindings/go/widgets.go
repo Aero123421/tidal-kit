@@ -601,12 +601,17 @@ const (
 	WrapWord  Wrap = C.TIDAL_WRAP_WORD  // Prefer ASCII spaces (also tabs in editors).
 	WrapGlyph Wrap = C.TIDAL_WRAP_GLYPH // Break between glyphs (grapheme clusters in editors).
 	WrapNone  Wrap = C.TIDAL_WRAP_NONE  // Scroll horizontally. Only valid for TextArea.
+	WrapProse Wrap = C.TIDAL_WRAP_PROSE // Prefer word and East Asian breaks, keeping punctuation with its text.
 )
+
+func (w Wrap) validForText() bool {
+	return w == WrapWord || w == WrapGlyph || w == WrapProse
+}
 
 // WrappedHeight counts up to maxRows wrapped rows of UTF-8 text. Use
 // MaxText for the full height. Supply the clipped width in cells (0..MaxAxis).
 func WrappedHeight(text string, width, maxRows int, wrap Wrap) (int, error) {
-	if width < 0 || width > MaxAxis || uint64(maxRows) > math.MaxUint32 || wrap > WrapGlyph ||
+	if width < 0 || width > MaxAxis || uint64(maxRows) > math.MaxUint32 || !wrap.validForText() ||
 		len(text) > MaxText || !utf8.ValidString(text) {
 		return 0, ErrRange
 	}
@@ -623,7 +628,7 @@ func WrappedHeight(text string, width, maxRows int, wrap Wrap) (int, error) {
 // CRLF end lines. A glyph wider than the clipped area becomes an ellipsis.
 // Clear the area before replacing old text. Unused cells remain untouched.
 func (s *Surface) WrappedText(area Rect, text string, firstRow int, wrap Wrap, style Style) (int, error) {
-	if !area.valid() || uint64(firstRow) > math.MaxUint32 || wrap > WrapGlyph || !style.valid() ||
+	if !area.valid() || uint64(firstRow) > math.MaxUint32 || !wrap.validForText() || !style.valid() ||
 		len(text) > MaxText || !utf8.ValidString(text) {
 		return 0, ErrRange
 	}

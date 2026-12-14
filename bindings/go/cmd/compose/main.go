@@ -103,11 +103,12 @@ func footerHint(width int, rejected bool) string {
 	return fallback
 }
 
-const usage = `usage: compose [--snapshot] [--wrap=word|--wrap=glyph]
+const usage = `usage: compose [--snapshot] [--wrap=word|glyph|prose]
 Enter inserts a line. Ctrl+S prints the exact draft. Esc cancels.
 Long lines scroll horizontally by default. Wrapping adds no newlines.
   --wrap=word   Prefer breaks after spaces and tabs.
   --wrap=glyph  Break at grapheme boundaries.
+  --wrap=prose  Prefer word and East Asian punctuation breaks.
   --snapshot    Print a 60 x 12 sample without opening a terminal.`
 
 func run(args []string) (string, error) {
@@ -120,6 +121,8 @@ func run(args []string) (string, error) {
 			wrap = ui.WrapWord
 		case arg == "--wrap=glyph" && wrap == ui.WrapNone:
 			wrap = ui.WrapGlyph
+		case arg == "--wrap=prose" && wrap == ui.WrapNone:
+			wrap = ui.WrapProse
 		case (arg == "--help" || arg == "-h") && len(args) == 1:
 			return usage + "\n", nil
 		default:

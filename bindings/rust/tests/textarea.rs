@@ -54,10 +54,27 @@ fn wrap_measures_editable_rows_and_preserves_pending_edits() -> Result<()> {
 }
 
 #[test]
+fn prose_keeps_the_period_with_the_preceding_glyph_and_reserves_a_caret_row() -> Result<()> {
+    let text = "海辺。明日";
+    let mut draft = TextArea::new("", 64)?;
+    draft.set_wrap(Some(Wrap::Prose))?;
+    draft.set(text)?;
+    assert_eq!(draft.wrap()?, Some(Wrap::Prose));
+    assert_eq!(draft.height_for_width(4, None)?, 4);
+    let mut ui = Tidal::new(4, 4)?;
+    let area = ui.area();
+    draft.draw(&mut ui, area, true, Theme::default())?;
+    assert_eq!(ui.snapshot()?, "海  \n辺。\n明日\n    ");
+    assert_eq!(ui.text_cursor(), Some((0, 3)));
+    assert_eq!(draft.text()?, text);
+    Ok(())
+}
+
+#[test]
 fn visual_navigation_uses_drawn_width_and_reports_logical_positions() -> Result<()> {
     let mut draft = TextArea::new("abc defg", 64)?;
     let mut ui = Tidal::new(6, 2)?;
-    for (mode, start) in [(Wrap::Word, 4), (Wrap::Glyph, 6)] {
+    for (mode, start) in [(Wrap::Word, 4), (Wrap::Glyph, 6), (Wrap::Prose, 4)] {
         draft.set_wrap(Some(mode))?;
         draft.move_to(0, 0, false)?;
         assert_eq!(draft.wrap()?, Some(mode));

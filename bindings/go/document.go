@@ -73,7 +73,7 @@ func NewDocument(text string, width int, wrap Wrap) (*Document, error) {
 	if C.tidal_version() != C.TIDAL_ABI_VERSION {
 		return nil, ErrABI
 	}
-	if len(text) > MaxText || !utf8.ValidString(text) || width < 0 || width > MaxAxis || wrap > WrapGlyph {
+	if len(text) > MaxText || !utf8.ValidString(text) || width < 0 || width > MaxAxis || !wrap.validForText() {
 		return nil, ErrRange
 	}
 	ptr := C.tidal_document_create((*C.uint8_t)(unsafe.Pointer(unsafe.StringData(text))),
@@ -126,7 +126,7 @@ func (d *Document) Rows() (int, error) {
 // Reflow changes the width and wrap policy, preserving byte offsets and spans.
 // On failure the previous layout remains usable.
 func (d *Document) Reflow(width int, wrap Wrap) error {
-	if width < 0 || width > MaxAxis || wrap > WrapGlyph {
+	if width < 0 || width > MaxAxis || !wrap.validForText() {
 		return ErrRange
 	}
 	st, err := d.acquire()

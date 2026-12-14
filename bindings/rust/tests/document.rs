@@ -155,10 +155,32 @@ fn empty_documents_and_failure_atomicity() -> Result<()> {
 }
 
 #[test]
+fn prose_keeps_quoted_text_together_at_a_soft_break() -> Result<()> {
+    let text = "海「空」へ";
+    let mut doc = Document::new(text, 6, Wrap::Prose)?;
+    assert_eq!(doc.rows(), 3);
+    assert_eq!(doc.reflow(6, Wrap::Word)?, 2);
+    assert_eq!(doc.reflow(6, Wrap::Prose)?, 3);
+    assert_eq!(&text[doc.row(1)?.unwrap().range()], "「空」");
+
+    let mut ui = Tidal::new(6, 3)?;
+    let area = ui.area();
+    let base = Style::default();
+    let expected = "海    \n「空」\nへ    ";
+    assert_eq!(tidal_kit::wrapped_height(text, 6, None, Wrap::Prose)?, 3);
+    assert_eq!(ui.wrapped_text(area, text, 0, Wrap::Prose, base)?, 3);
+    assert_eq!(ui.snapshot()?, expected);
+    ui.clear(0);
+    assert_eq!(doc.draw(&mut ui, area, 0, base, None)?, 3);
+    assert_eq!(ui.snapshot()?, expected);
+    Ok(())
+}
+
+#[test]
 fn indexed_and_immediate_wrapping_agree() -> Result<()> {
     let text = "a  海\r\n\ne\u{301} 👩‍💻\n";
     let mut doc = Document::new(text, 0, Wrap::Word)?;
-    for wrap in [Wrap::Word, Wrap::Glyph] {
+    for wrap in [Wrap::Word, Wrap::Glyph, Wrap::Prose] {
         for width in 1..=6 {
             let rows = doc.reflow(width, wrap)?;
             assert_eq!(tidal_kit::wrapped_height(text, width, None, wrap)?, rows);

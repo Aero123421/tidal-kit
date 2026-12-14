@@ -602,6 +602,7 @@ func TestWrappedText(t *testing.T) {
 	}{
 		{"", 3, MaxText, WrapWord, 0}, {"a b", 0, MaxText, WrapWord, 0}, {"text", 5, 0, WrapWord, 0},
 		{"ab   cd", 3, MaxText, WrapWord, 2}, {"ab   cd", 3, MaxText, WrapGlyph, 3},
+		{"手順 CLIを開く", 8, MaxText, WrapWord, 3}, {"手順 CLIを開く", 8, MaxText, WrapProse, 2},
 		{code, 3, MaxText, WrapGlyph, 6}, {code, 3, 2, WrapGlyph, 2}, {"海\r\n", 1, MaxText, WrapGlyph, 1}, {"海\r\n", 1, MaxText, WrapWord, 1},
 	} {
 		if n, err := WrappedHeight(v.text, v.width, v.limit, v.wrap); err != nil || n != v.want {
@@ -642,7 +643,7 @@ func TestWrappedText(t *testing.T) {
 		rows int
 		wrap Wrap
 	}{
-		{"ok", -1, WrapWord}, {"ok", int(max + 1), WrapWord}, {"ok", 1, 2}, {"\xff", 0, WrapWord},
+		{"ok", -1, WrapWord}, {"ok", int(max + 1), WrapWord}, {"ok", 1, WrapNone}, {"ok", 1, Wrap(4)}, {"\xff", 0, WrapWord},
 		{strings.Repeat("x", MaxText+1), 0, WrapWord},
 	} {
 		if _, err := WrappedHeight(v.text, 1, v.rows, v.wrap); err != ErrRange {

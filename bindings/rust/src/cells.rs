@@ -154,6 +154,10 @@ pub enum Wrap {
     /// Break between display glyphs (grapheme clusters in editors),
     /// preserving indentation and spaces.
     Glyph = 1,
+    /// Prefer word and East Asian breaks. Keep opening brackets with the
+    /// following text and common closing punctuation with the preceding text
+    /// when possible. Spaces follow the same rules as [Self::Word].
+    Prose = 3,
 }
 
 /// Count wrapped rows of plain UTF-8 (up to 1 MiB) at width 0..=8192.

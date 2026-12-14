@@ -911,11 +911,12 @@ impl TextArea {
 
     /// Set soft wrapping. `None` restores horizontal scrolling (the default).
     /// [Wrap::Word] prefers breaks after ASCII spaces and tabs. [Wrap::Glyph]
-    /// breaks at grapheme boundaries. Both preserve all bytes and edit history.
+    /// breaks at grapheme boundaries. [Wrap::Prose] also considers East Asian
+    /// punctuation. All modes preserve source bytes and edit history.
     /// The mode survives [Self::set]. Redraw after a change before mouse input.
     pub fn set_wrap(&mut self, wrap: Option<Wrap>) -> Result<()> {
         let mode = wrap.map_or(Self::WRAP_NONE, |w| w as u32);
-        // SAFETY: a live, exclusive editor and one of the three native modes.
+        // SAFETY: a live, exclusive editor and a supported native mode.
         match unsafe { ffi::tidal_textarea_set_wrap(self.handle.as_ptr(), mode) } {
             1 => Ok(()),
             0 => Err(Error::Allocation),
@@ -930,6 +931,7 @@ impl TextArea {
             0 => Ok(Some(Wrap::Word)),
             1 => Ok(Some(Wrap::Glyph)),
             Self::WRAP_NONE => Ok(None),
+            3 => Ok(Some(Wrap::Prose)),
             _ => Err(Error::WrongAbi),
         }
     }

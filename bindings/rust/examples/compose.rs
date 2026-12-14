@@ -106,11 +106,12 @@ fn footer_hint(width: u32, rejected: bool) -> &'static str {
         .unwrap_or(if rejected { "Err" } else { "Esc" })
 }
 
-const USAGE: &str = "usage: compose [--snapshot] [--wrap=word|--wrap=glyph]
+const USAGE: &str = "usage: compose [--snapshot] [--wrap=word|glyph|prose]
 Enter inserts a line. Ctrl+S prints the exact draft. Esc cancels.
 Long lines scroll horizontally by default. Wrapping adds no newlines.
   --wrap=word   Prefer breaks after spaces and tabs.
   --wrap=glyph  Break at grapheme boundaries.
+  --wrap=prose  Prefer word and East Asian punctuation breaks.
   --snapshot    Print a 60 x 12 sample without opening a terminal.";
 
 const SAMPLE: &str = "Release notes\n日本語のガイド";
@@ -127,6 +128,7 @@ fn run() -> std::result::Result<(), Box<dyn std::error::Error>> {
             Some("--snapshot") if !snapshot => snapshot = true,
             Some("--wrap=word") if wrap.is_none() => wrap = Some(Wrap::Word),
             Some("--wrap=glyph") if wrap.is_none() => wrap = Some(Wrap::Glyph),
+            Some("--wrap=prose") if wrap.is_none() => wrap = Some(Wrap::Prose),
             Some("--help" | "-h") if !snapshot && wrap.is_none() && args.len() == 0 => {
                 writeln!(io::stdout().lock(), "{USAGE}")?;
                 return Ok(());

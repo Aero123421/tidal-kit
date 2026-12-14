@@ -119,7 +119,7 @@ func TestTextAreaWrapHeight(t *testing.T) {
 			t.Fatal(tc, n, err)
 		}
 	}
-	if err := a.SetWrap(Wrap(3)); err != ErrRange {
+	if err := a.SetWrap(Wrap(4)); err != ErrRange {
 		t.Fatal(err)
 	}
 	for _, dims := range [][2]int{{-1, 1}, {MaxAxis + 1, 0}, {1, -1}, {1, math.MaxUint32 + 1}} {
@@ -127,6 +127,29 @@ func TestTextAreaWrapHeight(t *testing.T) {
 			t.Fatal(dims, err)
 		}
 	}
+}
+
+func TestTextAreaProse(t *testing.T) {
+	const text = "海辺。明日"
+	a := testEditor(t, "", 64)
+	check(t, a.SetWrap(WrapProse))
+	check(t, a.Set(text))
+	if mode, err := a.Wrap(); err != nil || mode != WrapProse {
+		t.Fatal(mode, err)
+	}
+	if n, err := a.HeightForWidth(4, 10); err != nil || n != 4 {
+		t.Fatal(n, err)
+	}
+	s := surface(t)
+	check(t, s.Resize(4, 4))
+	check(t, a.Draw(s, s.Area(), true, DefaultTheme()))
+	if got, err := s.Snapshot(); err != nil || got != "海  \n辺。\n明日\n    " {
+		t.Fatal(got, err)
+	}
+	if x, y, ok, err := s.TextCursor(); err != nil || !ok || x != 0 || y != 3 {
+		t.Fatal(x, y, ok, err)
+	}
+	wantText(t, a, text)
 }
 
 func TestTextAreaWrapNavigation(t *testing.T) {
@@ -137,7 +160,7 @@ func TestTextAreaWrapNavigation(t *testing.T) {
 	for _, tc := range []struct {
 		mode  Wrap
 		start int
-	}{{WrapWord, 4}, {WrapGlyph, 6}} {
+	}{{WrapWord, 4}, {WrapGlyph, 6}, {WrapProse, 4}} {
 		check(t, a.SetWrap(tc.mode))
 		check(t, a.MoveTo(0, 0, false))
 		check(t, a.Draw(s, Rect{0, 0, 6, 2}, true, DefaultTheme()))
