@@ -752,12 +752,15 @@ test("IME edits update the current form synchronously and cannot follow a replac
   emit("compositionend", "波");
   assert.equal(fields[1].value, "波");
   assert.equal(changes, 2);
+  const savedDispatch = root.focus.dispatch;
+  assert.equal(savedDispatch(key("left")), true);
   emit("compositionstart");
   root.dispose();
   const before = redraws;
   emit("compositionend", "遅");
   assert.equal(redraws, before);
   assert.equal(root.focus.dispatch(key("enter")), false);
+  assert.equal(savedDispatch(key("left")), false);
   assert.equal(root.focus.id, undefined);
   assert.equal(changes, 2);
   assert.equal(ui.measure("海"), 2);

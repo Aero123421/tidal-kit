@@ -162,6 +162,14 @@ function store(value) {
   };
 }
 
+// Keep the route outside the root's closure. A saved Focus or dispatch
+// function must not keep the host, painter or borrowed screen after teardown.
+function bindControls(focus, route) {
+  const handle = focus.dispatch.bind(focus);
+  focus.dispatch = event => route?.(event, false) ?? false;
+  return { handle, detach() { route = undefined; } };
+}
+
 function attach(ui, { stop = noop, redraw = noop }) {
   let dirty = true, closed = false, painting = false, failure;
   let publishingClock = false;
@@ -170,8 +178,7 @@ function attach(ui, { stop = noop, redraw = noop }) {
   let paintedId, paintedPress;
   // Browser bridges need the real Focus (including ownership checks), but
   // control callbacks must commit through the reconciler, as in root.dispatch.
-  const dispatchControl = focus.dispatch.bind(focus);
-  focus.dispatch = event => !closed && dispatch(event, false);
+  const controls = bindControls(focus, dispatch);
   const pending = { ui, tree: () => hostTree(root) };
   const size = store(Object.freeze({ width: ui.width, height: ui.height }));
   const clock = store(initial);
@@ -234,7 +241,7 @@ function attach(ui, { stop = noop, redraw = noop }) {
     if (publishingClock || !sameSize()) focus.invalidate();
     let handled;
     host.sync(() => {
-      handled = dispatchControl(event);
+      handled = controls.handle(event);
       // An unrelated shortcut can disarm a held button and still belong to the app.
       if (handled || pressed !== focus.pressedId) requestPaint();
       if (handled || !bubble) return;
@@ -293,6 +300,7 @@ function attach(ui, { stop = noop, redraw = noop }) {
     unmount() {
       if (closed) return;
       closed = true;
+      controls.detach();
       listeners.clear();
       // Cancel previews before component cleanup releases their controllers.
       const previous = failure;

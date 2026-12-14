@@ -37,11 +37,19 @@ export function mount(ui, setup, controls = {}, initialFrame) {
   return attach(ui, setup, controls, initialFrame);
 }
 
+// Keep the route outside the root's closure. A saved Focus or dispatch
+// function must not keep the host, painter or borrowed screen after teardown.
+function bindControls(focus, route) {
+  const handle = focus.dispatch.bind(focus);
+  focus.dispatch = event => route?.(event, false) ?? false;
+  return { handle, detach() { route = undefined; } };
+}
+
 function attach(ui, setup, { stop = noop, redraw = noop }, initialFrame) {
   const focus = new Focus();
   let paintedId, paintedPress;
   const listeners = new Set();
-  let dirty = true, painting = false, closed = false, dispose;
+  let dirty = true, painting = false, closed = false, dispose, controls;
   let publishingClock = false;
   function check() {
     if (closed) throw new Error("Solid view is disposed");
@@ -61,6 +69,7 @@ function attach(ui, setup, { stop = noop, redraw = noop }, initialFrame) {
   function close() {
     if (closed) return;
     closed = true;
+    controls?.detach();
     listeners.clear();
     // Cancel previews before component cleanup releases their controllers.
     try { focus.reset(); }
@@ -79,8 +88,7 @@ function attach(ui, setup, { stop = noop, redraw = noop }, initialFrame) {
       // Preserve the actual Focus for browser ownership checks. Route its
       // events through the same signal batch as root.dispatch.
       const sameSize = () => ui.width === size().width && ui.height === size().height;
-      const dispatchControl = focus.dispatch.bind(focus);
-      focus.dispatch = event => !closed && dispatch(event, false);
+      controls = bindControls(focus, dispatch);
       const view = sync(setup({ ui, size, frame, focus, stop, onInput, redraw: invalidate }), "Solid setup");
       if (typeof view !== "function") throw new TypeError("Setup must return a function producing a Tidal tree");
       const pending = { ui, tree: () => untrack(view) };
@@ -137,7 +145,7 @@ function attach(ui, setup, { stop = noop, redraw = noop }, initialFrame) {
         if (publishingClock || !sameSize()) focus.invalidate();
         let handled;
         batch(() => {
-          handled = dispatchControl(event);
+          handled = controls.handle(event);
           if (handled || pressed !== focus.pressedId) invalidate();
           if (handled || !bubble) return;
           for (const fn of [...listeners]) {
