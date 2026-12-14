@@ -4,7 +4,8 @@ use std::f32::consts::FRAC_PI_2;
 use tidal_kit::{
     Error,
     FillRule::{EvenOdd, NonZero},
-    PathCommand as P, PixelError, PixelRect, PixelSurface, Result, Transform, VectorPath,
+    PathBounds, PathCommand as P, PathNearest, PixelError, PixelRect, PixelSurface, Result,
+    Transform, VectorPath,
 };
 
 fn sample() -> Result<VectorPath> {
@@ -121,10 +122,13 @@ fn invalid_hits_are_errors_and_failed_draws_preserve_pixels() -> Result<()> {
     let id = Transform::IDENTITY;
     let mut c = image.canvas();
     for width in [0., -1., 16385., f32::NAN] {
+        assert!(path.stroke_bounds(id, width).is_err());
         assert!(path.contains_stroke(1., 1., id, width).is_err());
         assert!(c.stroke_path(&path, id, width, 0xffffff, 255).is_err());
     }
     for transform in [id.translate(f32::NAN, 1.), id.scale(1_000_000., 1.)] {
+        assert!(path.bounds(transform).is_err());
+        assert!(path.nearest(0., 0., transform).is_err());
         assert!(path.contains(1., 1., transform, EvenOdd).is_err());
         assert!(c
             .fill_path(&path, transform, NonZero, 0xffffff, 255)
@@ -132,9 +136,115 @@ fn invalid_hits_are_errors_and_failed_draws_preserve_pixels() -> Result<()> {
     }
     assert!(path.contains(f32::INFINITY, 0., id, NonZero).is_err());
     assert!(path.contains_stroke(0., -1_048_577., id, 2.).is_err());
+    assert!(path.nearest(0., f32::NAN, id).is_err());
+    assert!(path.nearest(1_048_577., 0., id).is_err());
     assert!(c.fill_path(&path, id, NonZero, 0x1000000, 255).is_err());
     c.fill_path(&path, id, NonZero, 0xffffff, 0)?;
     assert!(image.rgb().iter().all(|b| *b == 0));
     assert!(path.contains(9., 8., id, NonZero)?);
+    Ok(())
+}
+
+#[test]
+fn checked_transform_round_trip_and_limits() -> Result<()> {
+    let id = Transform::IDENTITY;
+    let pose = id.scale(-2., 4.).translate(16., -12.);
+    assert_eq!(pose.try_apply(5., 2.)?, (6., -4.));
+    assert_eq!(pose.apply_vector(5., 2.)?, (-10., 8.));
+    let local = pose.inverse()?;
+    assert_eq!(local.try_apply(6., -4.)?, (5., 2.));
+    assert_eq!(local.apply_vector(-10., 8.)?, (5., 2.));
+    assert_eq!(local.inverse()?, pose);
+
+    let limit = 1_048_576.;
+    let large = id.scale(limit, 1.);
+    assert_eq!(large.try_apply(1., 0.)?, (limit, 0.));
+    assert_eq!(large.inverse()?.apply_vector(limit, 0.)?, (1., 0.));
+    assert!(large.apply_vector(2., 0.).is_err());
+    assert!(large.try_apply(-2., 0.).is_err());
+    assert!(id.try_apply(0., f32::INFINITY).is_err());
+    assert!(id.apply_vector(limit + 1., 0.).is_err());
+    for bad in [id.translate(limit + 1., 0.), id.translate(0., f32::NAN)] {
+        assert!(bad.try_apply(0., 0.).is_err());
+        assert!(bad.apply_vector(0., 0.).is_err());
+        assert!(bad.inverse().is_err());
+    }
+    assert!(id.scale(0.0000001, 1.).inverse().is_err());
+    assert!(matches!(
+        id.scale(1., 0.).inverse(),
+        Err(Error::Pixels(PixelError::Path))
+    ));
+    Ok(())
+}
+
+#[test]
+fn snapping_uses_device_geometry_and_flattened_segment_order() -> Result<()> {
+    let pose = Transform::IDENTITY.scale(2., 1.).translate(1., 2.);
+    let commands = [
+        P::move_to(0., 0.),
+        P::line_to(2., 0.),
+        P::line_to(2., 2.),
+        P::close(),
+        P::move_to(0., 6.),
+        P::line_to(2., 6.),
+    ];
+    let open = VectorPath::new(&commands[..3])?;
+    let b = open.bounds(pose)?.unwrap();
+    assert_eq!(
+        b,
+        PathBounds {
+            min_x: 1.,
+            min_y: 2.,
+            max_x: 5.,
+            max_y: 4.
+        }
+    );
+    let stroke = open.stroke_bounds(pose, 1.5)?.unwrap();
+    assert!(stroke.contains(0.25, 4.75));
+    assert!(!stroke.contains(0.24, 4.75));
+    assert!(!open.contains_stroke(0.25, 4.75, pose, 1.5)?);
+    assert_eq!(
+        open.nearest(3., 3., pose)?,
+        Some(PathNearest {
+            x: 3.,
+            y: 2.,
+            distance: 1.,
+            t: 0.5,
+            segment: 0,
+        })
+    );
+    assert_eq!(open.nearest(5., 2., pose)?.unwrap().segment, 0);
+    let closed = VectorPath::new(&commands)?;
+    let diagonal = closed.nearest(2., 3., pose)?.unwrap();
+    assert_eq!(diagonal.segment, 2);
+    assert!((diagonal.t - 0.7).abs() < 1e-14);
+    assert!((diagonal.distance - 0.2_f64.sqrt()).abs() < 1e-14);
+    // Two equally close edges on different contours. The first wins.
+    assert_eq!(closed.nearest(5., 6., pose)?.unwrap().segment, 1);
+    assert_eq!(closed.nearest(3., 8., pose)?.unwrap().segment, 3);
+    Ok(())
+}
+
+#[test]
+fn empty_and_collapsed_paths_are_distinct() -> Result<()> {
+    let id = Transform::IDENTITY;
+    let moves = VectorPath::new(&[P::move_to(1., 1.), P::move_to(2., 2.)])?;
+    assert_eq!(moves.bounds(id)?, None);
+    assert_eq!(moves.stroke_bounds(id, 2.)?, None);
+    assert_eq!(moves.nearest(0., 0., id)?, None);
+    assert!(moves.stroke_bounds(id, -0.).is_err());
+    let dot = id.scale(0., 0.).translate(3., 4.);
+    let path = sample()?;
+    assert_eq!(
+        path.nearest(0., 0., dot)?,
+        Some(PathNearest {
+            x: 3.,
+            y: 4.,
+            distance: 5.,
+            t: 0.,
+            segment: 0,
+        })
+    );
+    assert!(path.bounds(dot)?.unwrap().contains(3., 4.));
     Ok(())
 }

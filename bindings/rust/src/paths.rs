@@ -80,12 +80,49 @@ impl Transform {
         ty: 0.,
     };
 
-    /// Map a point to `(a*x + c*y + tx, b*x + d*y + ty)`.
+    /// Map a point to `(a*x + c*y + tx, b*x + d*y + ty)` without validation.
+    /// Use [Self::try_apply] to enforce native path coordinate limits.
     pub fn apply(self, x: f32, y: f32) -> (f32, f32) {
         (
             self.a * x + self.c * y + self.tx,
             self.b * x + self.d * y + self.ty,
         )
+    }
+
+    /// Map a point, checking the matrix, input and output against path limits.
+    pub fn try_apply(self, x: f32, y: f32) -> Result<(f32, f32)> {
+        pixels::check_abi()?;
+        let mut out = [0.; 2];
+        // SAFETY: repr(C) input and disjoint two-float output live for this call.
+        let ok = unsafe { ffi::tidal_pixels_transform_point(&self, x, y, &mut out) };
+        (ok == 1)
+            .then_some((out[0], out[1]))
+            .ok_or(Error::Pixels(PixelError::Path))
+    }
+
+    /// Map a displacement such as a drag delta, ignoring translation.
+    /// Checks the same coordinate limits as [Self::try_apply].
+    pub fn apply_vector(self, dx: f32, dy: f32) -> Result<(f32, f32)> {
+        pixels::check_abi()?;
+        let mut out = [0.; 2];
+        // SAFETY: repr(C) input and disjoint two-float output live for this call.
+        let ok = unsafe { ffi::tidal_pixels_transform_vector(&self, dx, dy, &mut out) };
+        (ok == 1)
+            .then_some((out[0], out[1]))
+            .ok_or(Error::Pixels(PixelError::Path))
+    }
+
+    /// Reverse the mapping. Returns [PixelError::Path] for a singular matrix
+    /// or if the matrix or inverse exceeds path limits. Near-singular matrices
+    /// can amplify rounding errors.
+    pub fn inverse(self) -> Result<Self> {
+        pixels::check_abi()?;
+        let mut out = Self::IDENTITY;
+        // SAFETY: separate repr(C) matrices live for the duration of the call.
+        let ok = unsafe { ffi::tidal_pixels_transform_inverse(&self, &mut out) };
+        (ok == 1)
+            .then_some(out)
+            .ok_or(Error::Pixels(PixelError::Path))
     }
 
     /// Apply this transform first, then next.
@@ -128,6 +165,36 @@ impl Transform {
             ..Self::IDENTITY
         })
     }
+}
+
+/// Inclusive device-space extents. A point or line may have zero span.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct PathBounds {
+    pub min_x: f64,
+    pub min_y: f64,
+    pub max_x: f64,
+    pub max_y: f64,
+}
+
+impl PathBounds {
+    /// A quick rejection test. A point inside the box can still miss the path.
+    pub fn contains(self, x: f64, y: f64) -> bool {
+        self.min_x <= x && x <= self.max_x && self.min_y <= y && y <= self.max_y
+    }
+}
+
+/// Closest point on the transformed, flattened centerline.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PathNearest {
+    pub x: f32,
+    pub y: f32,
+    /// Euclidean distance in device pixels before rounding x and y to f32.
+    pub distance: f64,
+    /// Fraction along this segment, zero for a collapsed segment.
+    pub t: f64,
+    /// Zero-based across contours, counting explicit closing segments.
+    pub segment: usize,
 }
 
 /// Which parts of overlapping contours count as interior.
@@ -189,6 +256,60 @@ impl VectorPath {
         };
         let handle = NonNull::new(ptr).ok_or(Error::Pixels(PixelError::Path))?;
         Ok(Self { handle })
+    }
+
+    /// Device bounds of the flattened segments. Isolated moves contribute
+    /// nothing. Returns `None` if the path has no segments.
+    pub fn bounds(&self, transform: Transform) -> Result<Option<PathBounds>> {
+        self.query_bounds(transform, 0.)
+    }
+
+    /// Expand [Self::bounds] by half the stroke width in device pixels,
+    /// including round caps and joins. Width must be positive and at most 16,384.
+    pub fn stroke_bounds(&self, transform: Transform, width: f32) -> Result<Option<PathBounds>> {
+        if width == 0. {
+            return Err(Error::Pixels(PixelError::Path));
+        }
+        self.query_bounds(transform, width)
+    }
+
+    fn query_bounds(&self, transform: Transform, width: f32) -> Result<Option<PathBounds>> {
+        let mut out = PathBounds::default();
+        // SAFETY: the path and transform remain live and the repr(C) output is exclusive.
+        let status = unsafe {
+            ffi::tidal_pixels_path_bounds(self.handle.as_ptr(), &transform, width, &mut out)
+        };
+        Ok(hit(status)?.then_some(out))
+    }
+
+    /// Snap a device point to the closest segment, ignoring width, clip and
+    /// opacity. Only explicit closes contribute a final edge. The first segment
+    /// wins ties. Returns `None` if there are no segments.
+    ///
+    /// ```
+    /// use tidal_kit::{PathCommand as P, Transform, VectorPath};
+    /// let wire = VectorPath::new(&[P::move_to(0., 0.), P::line_to(10., 0.)])?;
+    /// let view = Transform::IDENTITY.scale(2., 4.).translate(20., 10.);
+    /// let snap = wire.nearest(32., 13., view)?.unwrap();
+    /// assert_eq!(snap.distance, 3.);
+    /// let local = view.inverse()?;
+    /// assert_eq!(local.try_apply(snap.x, snap.y)?, (6., 0.));
+    /// assert_eq!(local.apply_vector(4., -4.)?, (2., -1.));
+    /// # Ok::<(), tidal_kit::Error>(())
+    /// ```
+    pub fn nearest(&self, x: f32, y: f32, transform: Transform) -> Result<Option<PathNearest>> {
+        let mut out = ffi::PathNearest::default();
+        // SAFETY: the path and transform remain live and the repr(C) output is exclusive.
+        let status = unsafe {
+            ffi::tidal_pixels_path_nearest(self.handle.as_ptr(), &transform, x, y, &mut out)
+        };
+        Ok(hit(status)?.then_some(PathNearest {
+            x: out.x,
+            y: out.y,
+            distance: out.distance,
+            t: out.t,
+            segment: out.segment as usize,
+        }))
     }
 
     /// Test a device point against the fill, ignoring opacity and clips.

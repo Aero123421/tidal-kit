@@ -1,9 +1,20 @@
 //! Private native declarations for include/tidal_pixels.h (ABI 1).
 //! Rust passes slices directly and uses the detailed PNG status entry point.
-use crate::{ImageViewport, PathCommand, PixelTrace, Transform};
+use crate::{ImageViewport, PathBounds, PathCommand, PixelTrace, Transform};
 use std::ffi::c_void;
 
 type Context = *mut c_void;
+
+#[repr(C)]
+#[derive(Default)]
+pub struct PathNearest {
+    pub x: f32,
+    pub y: f32,
+    pub distance: f64,
+    pub t: f64,
+    pub segment: u32,
+    reserved: u32,
+}
 
 extern "C" {
     pub fn tidal_pixels_version() -> u32;
@@ -48,12 +59,38 @@ extern "C" {
         sampling: u32,
         alpha: u32,
     ) -> u32;
+    pub fn tidal_pixels_transform_inverse(transform: *const Transform, out: *mut Transform) -> u32;
+    pub fn tidal_pixels_transform_point(
+        transform: *const Transform,
+        x: f32,
+        y: f32,
+        out: *mut [f32; 2],
+    ) -> u32;
+    pub fn tidal_pixels_transform_vector(
+        transform: *const Transform,
+        dx: f32,
+        dy: f32,
+        out: *mut [f32; 2],
+    ) -> u32;
     pub fn tidal_pixels_path_create(
         commands: *const PathCommand,
         count: u32,
         tolerance: f32,
     ) -> Context;
     pub fn tidal_pixels_path_destroy(path: Context);
+    pub fn tidal_pixels_path_bounds(
+        path: *const c_void,
+        transform: *const Transform,
+        stroke_width: f32,
+        out: *mut PathBounds,
+    ) -> i32;
+    pub fn tidal_pixels_path_nearest(
+        path: *const c_void,
+        transform: *const Transform,
+        x: f32,
+        y: f32,
+        out: *mut PathNearest,
+    ) -> i32;
     pub fn tidal_pixels_path_contains(
         path: *const c_void,
         transform: *const Transform,

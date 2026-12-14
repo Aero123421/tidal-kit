@@ -865,6 +865,12 @@ fn main() -> Result<()> {
         canvas.stroke_path(&marker, pose, 1.5, 0xffdf97, 255)?;
         assert!(marker.contains(x, 12., pose, FillRule::EvenOdd)?);
         assert!(marker.contains_stroke(x + 6., 11., pose, 1.5)?);
+        let bounds = marker.stroke_bounds(pose, 1.5)?.unwrap();
+        assert!(bounds.contains(f64::from(x) + 6., 11.));
+        let snap = marker.nearest(x + 6., 11., pose)?.unwrap();
+        let local = pose.inverse()?;
+        assert_eq!(local.try_apply(snap.x, snap.y)?, (6., -1.));
+        assert_eq!(local.apply_vector(1., 2.)?, (1., 2.));
     }
     Ok(())
 }
@@ -872,6 +878,7 @@ fn main() -> Result<()> {
 
 - **Geometry.** Start each contour with `move_to`. Fills close open contours. Strokes close only on `close()` and use round caps and joins. `EvenOdd` cuts a hole in nested contours regardless of direction. With `NonZero`, wind the inner contour in the opposite direction.
 - **Coordinates.** `scale`, `rotate` (radians, clockwise on screen) and `translate` apply in written order. Stroke width stays in device pixels. Hit tests ignore clips, antialiasing and opacity. Check the visible area separately.
+- **Snapping.** Cache `bounds(pose)?` or `stroke_bounds(pose, width)?` to reject distant markers. Inside the box, compare `nearest` centerline distance to half the stroke width plus any pick tolerance. Expand the cached box by the same tolerance. These queries return `None` for move-only paths. The marker above always has segments. Use the inverse to map positions with `try_apply` and drag deltas with `apply_vector`. Singular transforms still support picking but cannot be inverted.
 - **Limits.** Use up to 1,024 commands and 1,024 flattened vertices. `VectorPath::with_tolerance(&commands, 0.1)` preserves more detail when zooming than the default 0.2 path units. Use the matching Tidal Pixels library from this SDK. Earlier ABI 1 libraries may lack the path symbols.
 
 ## Draw a clickable bar chart

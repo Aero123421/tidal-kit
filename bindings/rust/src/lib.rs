@@ -81,7 +81,7 @@ pub use layer::{Layer, LayerOptions};
 pub use motion::{Bezier, FrameInfo, MotionSample, Transition};
 pub use palette::{Command, CommandPalette, CommandResult};
 #[cfg(feature = "pixels")]
-pub use paths::{FillRule, PathCommand, Transform, VectorPath};
+pub use paths::{FillRule, PathBounds, PathCommand, PathNearest, Transform, VectorPath};
 #[cfg(feature = "pixels")]
 pub use pixels::{
     PixelCanvas, PixelError, PixelFont, PixelRect, PixelSurface, PixelTrace, PixelTraceOptions,
