@@ -704,6 +704,18 @@ same modifiers delete to a word boundary. For example, Ctrl+Backspace at
 the end of `東京　大阪` removes `大阪` if the terminal reports Ctrl.
 An ordinary Backspace removes only `阪`.
 
+### Count editing units and terminal columns
+
+`tidal.Graphemes("क्षि海")` returns `[]string{"क्षि", "海"}` and a nil error.
+It splits up to 1 MiB into Unicode 17 extended grapheme clusters. Each
+malformed UTF-8 byte is returned separately. The substrings share the
+input’s storage.
+
+`Field` and `TextArea` move and delete by cluster. One Backspace removes
+all of `क्षि`, including the spacing vowel sign. In a multiline draft,
+CRLF also forms one editing unit. Use `tidal.Width` for terminal columns,
+where `海` occupies two cells, and `len(text)` for UTF-8 byte offsets.
+
 ### Save a draft while editing continues
 
 Use `dirty, err := draft.Modified()` for a save indicator. It compares the
@@ -742,13 +754,13 @@ If you already have byte offsets, both `Field` and `TextArea` accept
 `SelectBytes(start, end)`. For example, pass both offsets returned by
 `tidal.Find(label, query)` since a folded match may differ in byte length.
 Use `SelectBytes(end, start)` to leave the caret at the beginning.
-Selections expand to whole display glyphs and CRLF pairs. Equal offsets
+Selections expand to whole grapheme clusters, including CRLF. Equal offsets
 place the caret at the left boundary. An offset inside a UTF-8 encoding or
 outside the text returns `ErrRange` without changing the selection.
 
 For a line and display column, use `draft.MoveTo(row, column, false)`.
 Both count from zero. Pass `true` to extend from the current anchor.
-Columns inside a tab or wide glyph snap left. Use `math.MaxInt` as the
+Columns inside a tab or a grapheme cluster snap left. Use `math.MaxInt` as the
 column to jump to the end of a line.
 
 ## Filter a changing list

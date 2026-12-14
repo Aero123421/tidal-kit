@@ -561,3 +561,41 @@ func TestTextAreaCancelPaste(t *testing.T) {
 	}
 	wantText(t, a, "海x")
 }
+
+func TestTextAreaGraphemeEditing(t *testing.T) {
+	a := testEditor(t, "", 128)
+	for _, cluster := range []string{"क्षि", "का", "a\u0301\u0302\u0303\u0304\u0305", "\r\n"} {
+		check(t, a.Set("A"))
+		if kind, err := a.Paste([]byte(cluster), false); kind != EditEdited || err != nil {
+			t.Fatal(kind, err)
+		}
+		edit(t, a, Event{Kind: Key, Code: Backspace})
+		wantText(t, a, "A")
+		edit(t, a, Event{Kind: Key, Mods: Ctrl, Rune: 'z'})
+		wantText(t, a, "A"+cluster)
+		edit(t, a, Event{Kind: Key, Code: Left, Mods: Shift})
+		if got, err := a.SelectedText(); err != nil || got != cluster {
+			t.Fatalf("Shift+Left selected %q, want %q (%v)", got, cluster, err)
+		}
+	}
+	check(t, a.Set("Aक्षिB"))
+	if found, err := a.Find("ष", SearchOptions{}); err != nil || !found {
+		t.Fatal(found, err)
+	}
+	if got, err := a.SelectedText(); err != nil || got != "क्षि" {
+		t.Fatal(got, err)
+	}
+	// The editor can paint multiple columns for a single editing unit.
+	columns, err := Width("क्षि")
+	check(t, err)
+	for i := 0; i <= columns; i++ {
+		check(t, a.MoveTo(0, 1+i, false))
+		want := 1
+		if i == columns {
+			want += len("क्षि")
+		}
+		if state, err := a.State(); err != nil || state.SelectionStart != want || state.SelectionEnd != want {
+			t.Fatal(i, state, err)
+		}
+	}
+}

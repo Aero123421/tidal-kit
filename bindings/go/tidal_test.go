@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"io"
 	"math"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -294,5 +295,31 @@ func TestFittedWidth(t *testing.T) {
 	}
 	if _, err := FittedWidth(strings.Repeat("x", MaxText+1), 1); err != ErrRange {
 		t.Fatal(err)
+	}
+}
+
+func TestGraphemes(t *testing.T) {
+	for _, want := range [][]string{
+		{},
+		{"A", "क्षि", "का", "x\u0301\u0302\u0303\u0304\u0305", "海", "\r\n", "\n"},
+		{"🇮🇳", "🇯🇵", "👩🏾‍💻", "각"},
+		{"\U0001e6c0\U0001e6e3", "B"}, // Tai Yo, added in Unicode 17.
+		{"क्\u200c", "ष", "क्\u200dष"},
+		{"\x00", "海", "\x80", "\xff", "\u0301", "�\u0301", "\xf0", "\x9f"},
+	} {
+		text := strings.Join(want, "")
+		got, err := Graphemes(text)
+		if err != nil || !reflect.DeepEqual(got, want) {
+			t.Fatalf("Graphemes(%q) = %q, %v, want %q", text, got, err, want)
+		}
+	}
+	// One editing unit can contain more marks than a terminal cell stores.
+	long := "ab" + strings.Repeat("\u0301", (MaxText-2)/2)
+	got, err := Graphemes(long)
+	if err != nil || len(got) != 2 || got[0] != "a" || got[1] != long[1:] {
+		t.Fatal("lost part of a long cluster", len(got), err)
+	}
+	if got, err := Graphemes(long + "x"); err != ErrRange || got != nil {
+		t.Fatal("oversize", err)
 	}
 }

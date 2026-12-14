@@ -201,6 +201,36 @@ func Width(text string) (int, error) {
 	return int(n), nil
 }
 
+// Graphemes splits up to MaxText bytes into Unicode 17 extended grapheme
+// clusters (UAX #29). Each malformed UTF-8 byte stands alone. The returned
+// substrings share text's storage. Use Width for terminal columns instead
+// of counting editing units.
+func Graphemes(text string) ([]string, error) {
+	if len(text) > MaxText {
+		return nil, ErrRange
+	}
+	if len(text) == 0 {
+		return []string{}, nil
+	}
+	// At most one cluster per byte, so even malformed input fits in one pass.
+	ends := make([]C.uint32_t, len(text))
+	size := C.uint32_t(len(text))
+	n := C.tidal_grapheme_ends((*C.char)(unsafe.Pointer(unsafe.StringData(text))), size, &ends[0], size)
+	if n == 0 || n > size || ends[n-1] != size {
+		return nil, ErrABI
+	}
+	clusters := make([]string, n)
+	var start C.uint32_t
+	for i, end := range ends[:n] {
+		if end <= start || end > size {
+			return nil, ErrABI
+		}
+		clusters[i] = text[start:end]
+		start = end
+	}
+	return clusters, nil
+}
+
 // FittedWidth measures the longest prefix fitting in maxColumns cells
 // using TextN's Unicode rules. It never splits a glyph or adds an ellipsis.
 // For example, FittedWidth("A海", 2) returns 1.

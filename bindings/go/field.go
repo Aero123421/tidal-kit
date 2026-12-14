@@ -129,8 +129,8 @@ func (f *Field) Insert(text string) (FieldKind, error) {
 }
 
 // SelectBytes sets the anchor and active cursor at UTF-8 byte offsets.
-// Either direction is valid. A nonempty range expands to whole display
-// glyphs. Equal offsets place the cursor at the glyph's left boundary.
+// Either direction is valid. A nonempty range expands to whole extended
+// grapheme clusters. Equal offsets snap left to a cluster boundary.
 // An out-of-range offset or one inside a UTF-8 encoding returns ErrRange
 // without moving the cursor. A successful selection ends a drag and rejects
 // an unfinished paste. It does not clear a previous rejection.

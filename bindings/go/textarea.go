@@ -112,7 +112,7 @@ type SearchOptions struct {
 }
 
 // Find selects the next match after the selection, expanding to whole
-// display glyphs and CRLF pairs. A hit cancels any drag or unfinished
+// grapheme clusters, including CRLF. A hit cancels any drag or unfinished
 // paste. A miss, including an empty query, leaves the editor unchanged.
 // Query must be valid UTF-8 of at most MaxQueryBytes.
 func (a *TextArea) Find(query string, opts SearchOptions) (bool, error) {
@@ -146,8 +146,8 @@ func (a *TextArea) Find(query string, opts SearchOptions) (bool, error) {
 }
 
 // SelectBytes sets the anchor and active cursor at UTF-8 byte offsets.
-// Either direction is valid. A nonempty range expands to whole display
-// glyphs and CRLF pairs. Equal offsets snap left to a boundary. An offset
+// Either direction is valid. A nonempty range expands to whole grapheme
+// clusters, including CRLF. Equal offsets snap left to a boundary. An offset
 // outside the document or inside a UTF-8 encoding returns ErrRange and
 // leaves the selection unchanged. Success ends any drag or unfinished paste.
 func (a *TextArea) SelectBytes(anchor, cursor int) error {
@@ -163,9 +163,9 @@ func (a *TextArea) SelectBytes(anchor, cursor int) error {
 }
 
 // MoveTo places the cursor at a zero-based document row and display column.
-// Set extend to keep the current anchor. A position inside a tab or wide
-// glyph snaps to its start. Large coordinates clamp to the last row and
-// the end of the chosen line. Negative coordinates return ErrRange.
+// Set extend to keep the current anchor. A position inside a tab or a
+// grapheme cluster snaps to its start. Large coordinates clamp to the last
+// row and the end of the chosen line. Negative coordinates return ErrRange.
 // Success ends any drag or unfinished paste.
 func (a *TextArea) MoveTo(row, column int, extend bool) error {
 	st, err := a.acquire()

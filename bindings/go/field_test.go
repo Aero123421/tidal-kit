@@ -448,3 +448,32 @@ func TestFieldRevisionForDelayedValidation(t *testing.T) {
 		t.Fatal("Set must invalidate the prior result")
 	}
 }
+
+func TestFieldGraphemeEditing(t *testing.T) {
+	f := testField(t, "", 128)
+	for _, cluster := range []string{"क्षि", "का", "a\u0301\u0302\u0303\u0304\u0305"} {
+		check(t, f.Set("A"))
+		for _, r := range cluster {
+			fieldEvent(t, f, Event{Kind: Key, Rune: r}, FieldEdited)
+		}
+		fieldEvent(t, f, Event{Kind: Key, Code: Left, Mods: Shift}, FieldMoved)
+		if got, err := f.SelectedText(); err != nil || got != cluster {
+			t.Fatalf("Shift+Left selected %q, want %q (%v)", got, cluster, err)
+		}
+		fieldEvent(t, f, Event{Kind: Key, Code: Right}, FieldMoved)
+		fieldEvent(t, f, Event{Kind: Key, Code: Backspace}, FieldEdited)
+		if got, err := f.Text(); err != nil || got != "A" {
+			t.Fatalf("Backspace left %q after %q (%v)", got, cluster, err)
+		}
+	}
+	check(t, f.Set("Aक्षिB"))
+	inside := len("Aक")
+	check(t, f.SelectBytes(inside, inside))
+	if st, err := f.State(); err != nil || st.Cursor != 1 {
+		t.Fatal(st, err)
+	}
+	fieldEvent(t, f, Event{Kind: Key, Code: Delete}, FieldEdited)
+	if got, err := f.Text(); err != nil || got != "AB" {
+		t.Fatal(got, err)
+	}
+}
