@@ -859,6 +859,42 @@ again before repeating a translucent patch. As with surface drawing,
 replacing one half of an existing wide glyph with new text clears its
 other half to a space, even across a view edge.
 
+## Cache a pane as a layer
+
+For a short help page, draw once into an offscreen grid sized for the
+content, then scroll by copying visible rows. Choose a row budget that
+fits the page. Text below that grid is clipped.
+
+```go
+func buildHelp(width, rows int, page string) (*tidal.Layer, error) {
+    grid, err := tidal.New(width, rows)
+    if err != nil { return nil, err }
+    defer grid.Close()
+
+    theme := tidal.DefaultTheme()
+    if err := grid.Clear(theme.BG); err != nil { return nil, err }
+    if _, err := grid.Markdown(grid.Area(), page, 0, theme); err != nil {
+        return nil, err
+    }
+    return grid.CaptureLayer(grid.Area())
+}
+```
+
+Keep the layer on the model. In `Draw`, clear the pane and call
+`s.DrawLayer(pane, help, tidal.LayerOptions{SourceY: firstRow})`.
+Offsets start at zero within the captured cells. Check `help.Size()` to
+limit scrolling. Rebuild when the width, content or theme changes and
+call `Close` on the replaced layer and on the last one at shutdown.
+
+- `Surface` and `Canvas` both support `CaptureLayer` and `DrawLayer`.
+  A layer owns its cells even after the original surface closes. Copies
+  share one lifetime. Empty captures are valid.
+- Drawing skips partial wide glyphs and keeps the destination text cursor.
+  For a transparent overlay, `SkipSpaces: true` skips even colored spaces.
+  Spaces with combining marks still draw.
+- Capture cell content before placing high-resolution images. An overlapping
+  pending image or an allocation failure returns `tidal.ErrLayerCapture`.
+
 ## Display a log line and inspect cells
 
 Use `Text` or `TextN` for ordinary text. For output from a command that
