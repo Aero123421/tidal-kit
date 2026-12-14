@@ -1,5 +1,4 @@
-//! All input paths use the same image viewport. Only the picture is raster
-//! graphics. Text, keyboard hints and status remain ordinary terminal cells.
+//! All input paths use the same image viewport and keyboard actions.
 const std = @import("std");
 const ui = @import("tidal");
 const Viewer = @This();
@@ -7,13 +6,24 @@ const Viewport = ui.image.Viewport;
 const Mode = ui.compare.Mode;
 const Point = ui.compare.Point;
 const Canvas = ui.Canvas;
-const ink = 0x10242e;
+const ink = 0x102630;
 const panel = 0x173541;
 const paper = 0xf0f4ec;
 const muted = 0xb4cdd0;
 const accent = 0xffd075;
 const crimson = 0xff997b;
 const mint = 0x80e1c4;
+
+const Shortcut = enum(u8) { changes = 'd', wipe = 'w', swap = ' ', help = '?', quit = 'q', close = 27 };
+const Footer = ui.hints.Controller(Shortcut);
+const theme = ui.widgets.Theme{
+    .bg = ink,
+    .fg = 0xfff9df,
+    .edge = 0x50797d,
+    .muted = 0xb5ccce,
+    .accent = mint,
+    .selected = 0x20414c,
+};
 
 allocator: std.mem.Allocator,
 index: ui.compare.Index,
@@ -35,6 +45,7 @@ help_scroll: ui.virtual.Viewport = .{},
 help_lines: usize = 0,
 help_rows: usize = 0,
 tabs: [4]ui.Rect = @splat(.{}),
+footer: Footer = .{},
 pixels: std.ArrayListUnmanaged(u8) = .empty,
 
 pub fn init(a: std.mem.Allocator, pair: ui.compare.Pair, mode: Mode, threshold: u8) !Viewer {
@@ -142,8 +153,25 @@ pub fn event(self: *Viewer, ev: ui.input.Event) ui.app.Action {
 }
 
 fn eventAt(self: *Viewer, ev: ui.input.Event, now_ms: u64) ui.app.Action {
+    const previous_mode = self.mode;
+    const previous_help = self.help;
+    defer if (self.help != previous_help or self.mode != previous_mode) self.footer.invalidate();
     if (ev == .focus) self.focused = ev.focus;
+    const controls = self.footer.handle(ev);
     if (!self.focused and ev != .focus) return .ignore;
+    if (controls.activated) |action| {
+        const key = if (action == .close) ui.input.Key{ .code = .escape } else ui.input.Key{ .code = .char, .cp = @intFromEnum(action) };
+        return self.dispatch(.{ .key = key }, now_ms);
+    }
+    if (controls.consumed) {
+        if (self.gesture.cancel() == .cancelled) self.rollback();
+        return .redraw;
+    }
+    const action = self.dispatch(ev, now_ms);
+    return if (controls.redraw and action == .ignore) .redraw else action;
+}
+
+fn dispatch(self: *Viewer, ev: ui.input.Event, now_ms: u64) ui.app.Action {
     if (ev != .mouse and self.gesture.handle(ev, now_ms) == .cancelled) {
         self.rollback();
         if (ev != .key or ev.key.code == .escape) return .redraw;
@@ -365,20 +393,54 @@ fn status(self: *const Viewer, c: Canvas, mono: bool) void {
     }
 }
 
-fn hints(self: *const Viewer, c: Canvas) void {
+// Keep the divider controls in the same row as Help and Quit. An arrow
+// pair is a legend, not a button. Only unambiguous commands have an ID.
+fn legend(self: *Viewer, row: Canvas) void {
+    const opts = ui.hints.BarOptions{
+        .theme = theme,
+        .padding = 1,
+        .gap = if (row.w < 84) 1 else 2,
+    };
+    if (self.help) {
+        var help = opts;
+        help.trailing = 0;
+        _ = self.footer.draw(row, &.{
+            .{ .id = .close, .key = "Esc", .label = "Close", .compact = "", .priority = 2 },
+            .{ .id = .quit, .key = "q", .label = "Quit", .compact = "", .priority = 1 },
+        }, help) catch unreachable;
+        return;
+    }
     const wipe = self.mode == .wipe;
-    const row = if (c.w >= 8) c.view(c.bounds().inset(1, 0)) else c;
-    const text = style(muted, ink, false);
-    _ = ui.hints.draw(row, &.{
-        .{ .key = if (wipe) "←→" else "Arrows", .label = if (wipe) "wipe" else "inspect", .priority = 4 },
-        .{ .key = "+/-", .label = "zoom", .priority = 6 },
-        .{ .key = if (wipe) "d" else "w", .label = if (wipe) "changes" else "wipe", .priority = 2 },
-        .{ .key = "[ ]", .label = "jump", .priority = 3 },
-        .{ .key = "0", .label = "fit", .priority = 5 },
-        .{ .key = "Space", .label = "A/B" },
-        .{ .key = "?", .label = "help", .compact = "", .priority = 7 },
-        .{ .key = "q", .label = "quit", .compact = if (row.w < 6) "" else null, .priority = 8 },
-    }, .{ .gap = 3, .key = style(paper, ink, true), .label = text }) catch unreachable;
+    // Width includes the key, its space and the label. Keep both toggles
+    // in the same columns, even when the caption changes under a pointer.
+    const lead: u32 = if (row.w < 39) 9 else 12;
+    const widths = [_]u32{ lead, 9 };
+    const tools = [_]Footer.Action{
+        if (wipe) .{ .key = "← →", .label = "Slide" } else .{ .key = "↑↓←→", .label = if (lead == 9) "Move" else "Inspect" },
+        if (wipe) .{ .id = .changes, .key = "d", .label = "Changes" } else .{ .id = .wipe, .key = "w", .label = "Wipe" },
+        .{ .id = .swap, .key = "Space", .label = "A/B" },
+        .{ .key = "[ ]", .label = "Jump", .disabled = self.index.stats.changed == 0 },
+        .{ .key = "− +", .label = "Zoom" },
+    };
+    // Reserve the same amount of space in both modes. At smaller sizes
+    // move whole commands to Help before sacrificing readable spacing.
+    const n: usize = switch (row.w) {
+        0...23 => 0,
+        24...35 => 1,
+        36...55 => 2,
+        56...66 => 3,
+        67...77 => 4,
+        else => tools.len,
+    };
+    var actions: [tools.len + 2]Footer.Action = undefined;
+    @memcpy(actions[0..n], tools[0..n]);
+    actions[n] = .{ .id = .help, .key = "?", .label = if (row.w < 44) "" else "Help", .compact = "", .priority = 1 };
+    actions[n + 1] = .{ .id = .quit, .key = "q", .label = "Quit", .compact = if (row.w < 6) "" else null, .priority = 2 };
+    var options = opts;
+    options.trailing = n;
+    options.reserve = widths[0..@min(n, widths.len)];
+    if (n != 0) options.primary = 0;
+    _ = self.footer.draw(row, actions[0 .. n + 2], options) catch unreachable;
 }
 
 fn preview(self: *Viewer, c: Canvas, frame: ui.app.Frame) !void {
@@ -488,12 +550,15 @@ pub fn draw(self: *Viewer, c: Canvas, frame: ui.app.Frame) void {
     self.focused = frame.focused;
     if (c.w == 0 or c.h == 0) {
         self.canvas = .{};
+        self.footer.invalidate();
         _ = self.gesture.sync(.{});
         self.rollback();
         return;
     }
     const top: usize = if (c.h >= 8) 2 else 1;
-    const bottom: usize = if (c.h >= 7) 2 else if (c.h >= 3) 1 else 0;
+    const status_rows = @as(usize, @intFromBool(c.h >= 7));
+    const footer_rows = @as(usize, @intFromBool(c.h >= 3));
+    const bottom = status_rows + footer_rows;
     const next = ui.Rect{ .x = c.ox, .y = c.oy + top, .w = c.w, .h = c.h - top - bottom };
     if (self.gesture.sync(if (self.help or !frame.focused) .{} else next) == .cancelled) self.rollback();
     self.canvas = next;
@@ -508,9 +573,10 @@ pub fn draw(self: *Viewer, c: Canvas, frame: ui.app.Frame) void {
             _ = picture.text(0, 0, "Preview unavailable", style(crimson, ink, true));
         };
     }
-    if (bottom == 2) self.status(c.view(.{ .y = c.h - 2, .w = c.w, .h = 1 }), frame.mode == .mono);
-    if (bottom >= 1) self.hints(c.view(.{ .y = c.h - 1, .w = c.w, .h = 1 }));
-    if (self.help) self.shortcuts(c);
+    if (status_rows > 0) self.status(c.view(.{ .y = c.h - bottom, .w = c.w, .h = 1 }), frame.mode == .mono);
+    if (self.help) self.shortcuts(c.view(.{ .w = c.w, .h = c.h - footer_rows }));
+    if (footer_rows != 0) self.legend(c.view(.{ .y = c.h - 1, .w = c.w, .h = 1 }));
+    if (footer_rows == 0 or !frame.focused) self.footer.invalidate();
 }
 
 const testing = std.testing;
@@ -563,9 +629,9 @@ test "screen, pointer, jump, zoom, tabs, help and resize" {
         try screen.resize(w, @min(12, w));
         _ = screen.step(17);
         try testing.expect(!screen.finished());
-        if (w >= 6) try screen.expectContains("q quit");
-        if (w >= 32) try screen.expectContains("+/- zoom");
-        if (w >= 40) try screen.expectContains("←→ wipe");
+        if (w >= 6) try screen.expectContains("q Quit");
+        if (w >= 75) try screen.expectContains("− + Zoom");
+        if (w >= 24) try screen.expectContains("← → Slide");
     }
     screen.feed("D");
     try testing.expectEqual(Mode.difference, view.mode);
@@ -670,4 +736,104 @@ test "a stale release cannot move a divider after hover, scale loss, blur, resiz
         try testing.expect(!viewer.gesture.held and viewer.drag == null);
         try testing.expectEqual(0.5, viewer.position);
     }
+}
+
+test "the legend keeps the picture height and its actions survive narrow widths" {
+    const image = try ui.image.Image.init(1, 1, &.{ 0, 0, 0 });
+    var view = try init(testing.allocator, .{ .before = image, .after = image }, .wipe, 0);
+    defer view.deinit();
+    var screen = try ui.testing.init(testing.allocator, &view, 96, 12, .{});
+    defer screen.deinit();
+    for ([_]Mode{ .wipe, .difference }) |mode| {
+        view.mode = mode;
+        for (1..131) |w| {
+            try screen.resize(w, 12);
+            _ = screen.step(0);
+            try testing.expectEqual(8, view.canvas.h);
+            const c = screen.renderer.grid.canvas();
+            const line = c.view(.{ .y = 11, .w = w, .h = 1 });
+            if (w >= 6) try screen.expectContains("q Quit");
+            if (w >= 12) {
+                try testing.expectEqual(@as(u21, 'q'), line.get(w - 7, 0).cp);
+                try testing.expectEqual(@as(u21, ' '), line.get(w - 1, 0).cp);
+                try screen.expectContains("?");
+            }
+            if (w >= 24) {
+                const guide = line.get(1, 0);
+                try testing.expectEqual(@as(u21, if (mode == .wipe) '←' else '↑'), guide.cp);
+                try testing.expect(guide.style.attrs.bold and guide.style.fg == mint);
+            }
+            if (w >= 36) try screen.expectContains(if (mode == .wipe) "d Changes" else "w Wipe");
+            if (w >= 56) try screen.expectContains("Space A/B");
+            if (w >= 67) try screen.expectContains("[ ] Jump");
+            if (w >= 78) try screen.expectContains("− + Zoom");
+            // Keep the switch directly under the pointer in either mode.
+            if (w >= 36) {
+                const x: usize = if (w < 39) 13 else if (w < 84) 16 else 17;
+                try testing.expectEqual(@as(u21, if (mode == .wipe) 'd' else 'w'), line.get(x, 0).cp);
+            }
+        }
+    }
+}
+
+test "the legend handles whole labels and cancels presses across mode, focus, popup and resize" {
+    const image = try ui.image.Image.init(1, 1, &.{ 0, 0, 0 });
+    var view = try init(testing.allocator, .{ .before = image, .after = image }, .wipe, 0);
+    defer view.deinit();
+    var screen = try ui.testing.init(testing.allocator, &view, 96, 12, .{});
+    defer screen.deinit();
+    _ = screen.step(0);
+    screen.click(2, 11); // Informational arrows have no single action.
+    try testing.expectEqual(Mode.wipe, view.mode);
+    _ = screen.dispatch(.{ .mouse = .{ .kind = .move, .button = .none, .x = 19, .y = 11 } });
+    _ = screen.step(0);
+    try testing.expectEqual(Shortcut.changes, view.footer.hovered().?);
+    _ = screen.dispatch(timed(.press, 19, 11));
+    _ = screen.step(0);
+    try testing.expectEqual(Shortcut.changes, view.footer.pressed().?);
+    try testing.expectEqual(Mode.wipe, view.mode);
+    _ = screen.dispatch(timed(.release, 17, 11));
+    _ = screen.step(0);
+    try testing.expectEqual(Mode.difference, view.mode);
+    try screen.expectContains("↑↓←→ Inspect");
+    screen.click(25, 11); // Space held for the longer Changes caption.
+    try testing.expectEqual(Mode.difference, view.mode);
+    screen.click(17, 11);
+    _ = screen.step(0);
+    try testing.expectEqual(Mode.wipe, view.mode);
+    screen.click(17, 11);
+    _ = screen.step(0);
+    try testing.expectEqual(Mode.difference, view.mode);
+
+    for (0..4) |i| {
+        _ = screen.dispatch(timed(.press, 91, 11));
+        try testing.expectEqual(Shortcut.quit, view.footer.pressed().?);
+        switch (i) {
+            0 => screen.feed("w"),
+            1 => {
+                _ = screen.dispatch(.{ .focus = false });
+                _ = screen.dispatch(.{ .focus = true });
+            },
+            2 => screen.feed("?"),
+            3 => {
+                try screen.resize(26, 12);
+                try screen.resize(96, 12);
+            },
+            else => unreachable,
+        }
+        _ = screen.step(0);
+        _ = screen.dispatch(timed(.release, 91, 11));
+        try testing.expect(!screen.finished());
+        if (i == 2) {
+            try testing.expect(view.help);
+            screen.click(81, 11);
+            try testing.expect(!view.help);
+        }
+        _ = screen.step(0);
+    }
+    screen.click(83, 11);
+    _ = screen.step(0);
+    try testing.expect(view.help);
+    screen.click(92, 11);
+    try testing.expect(screen.finished());
 }

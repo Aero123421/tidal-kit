@@ -46,7 +46,7 @@ zig-out/bin/contact-sheet docs/inspect.png docs/easing.png docs/palette.png \
 
 The sample inputs are deterministic. [Inspect](../examples/inspect_map.zig) uses two generated maps, [Sheet](../examples/sheet_sun.zig) uses a solar model and [Logs](../examples/log_source.zig) reads its own fixtures when given no files. [Timings](../examples/timings.zig) reads a [bundled recording](../examples/session.ms). All four examples run offline.
 
-At 96 × 24, the help panel covered 34 × 13 cells starting at column 31, row 5 (zero-based). On the Kitty run below, comparing the four surrounding strips with the initial frame found zero changed pixels. The help screen also matched pixel for pixel after resizing to 57 × 16 and back. The screenshot records this terminal and font combination.
+At 96 × 24, the help panel covered 34 × 13 cells starting at column 31, row 5 (zero-based). The last row changed to **Esc Close** and **q Quit**. In Kitty, every pixel outside those two regions matched the initial frame. The initial view and the help screen each matched pixel for pixel after resizing to 57 × 16 and back. Clicking **d Changes** in the last row produced the same image as pressing **d**.
 
 ## Check resize and exit
 
@@ -76,4 +76,4 @@ xterm -ti vt340 -xrm '*maxGraphicSize: 2000x1280' -u8 \
   -geometry 96x24 -e zig-out/bin/inspect --images=sixel:12x24
 ```
 
-Press **?** for the guide. The 408 × 312 pixel panel was the only changed region. The four areas around the panel had zero differing pixels. Shrinking to 57 × 16 and restoring the original size with the guide open reproduced the entire window exactly. Closing the guide and exiting restored the original terminal flags. A separate run of [Contact sheet](TILES.md) compared `-b 0` with measured cell dimensions against the bordered window with explicit dimensions. Excluding the borders, the initial view, selection change, narrow view and restored view all matched. See [SIXEL image panes](SIXEL-PANES.md) for requirements and fallback behavior.
+Press **?** or **h** for the guide. Every pixel outside the 408 × 312 pixel panel and the last text row matched the initial frame. Shrinking to 57 × 16 and restoring the original size with the guide open reproduced the entire window exactly. Exiting restored the original terminal flags. A separate run of [Contact sheet](TILES.md) compared `-b 0` with measured cell dimensions against the bordered window with explicit dimensions. Excluding the borders, the initial view, selection change, narrow view and restored view all matched. See [SIXEL image panes](SIXEL-PANES.md) for requirements and fallback behavior.

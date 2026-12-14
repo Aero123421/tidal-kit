@@ -138,7 +138,7 @@ class Inspect(unittest.TestCase):
             rows = text.split("\n")
             self.assertEqual([len(line) for line in rows], [width] * height)
             if height >= 3:
-                self.assertIn("q quit", rows[-1])
+                self.assertIn("q Quit", rows[-1])
             if width == 96:
                 self.assertIn("1 px changed", rows[0])
                 self.assertIn("Diff 255", rows[-2])
@@ -156,6 +156,40 @@ class Inspect(unittest.TestCase):
 
 @unittest.skipUnless(sys.platform in ("linux", "darwin"), "requires POSIX PTY")
 class Viewer(TerminalTest):
+    def test_shortcut_row_under_a_stationary_pointer(self):
+        self.color = False
+        self.resize(96, 24)
+        self.proc = subprocess.Popen(
+            [binary, "--images=cells"], cwd=self.cwd,
+            env=dict(os.environ, TERM="xterm-256color", NO_COLOR="1"),
+            stdin=self.slave, stdout=self.slave, stderr=self.slave)
+        self.addCleanup(self.reap)
+        self.expect("Slide")
+        self.expect("Quit")
+
+        def click(column, row):
+            # SGR coordinates start at one. Press and release can share a read.
+            return f"\x1b[<0;{column};{row}M\x1b[<0;{column};{row}m".encode()
+
+        # The pointer stays still while the label changes. The space that
+        # belonged to Changes is inert once the shorter Wipe takes its place.
+        for cols, rows, column in ((96, 24, 18), (57, 16, 17), (36, 12, 14)):
+            if cols != 96:
+                self.resize(cols, rows)
+                self.expect("Slide")
+                self.expect("Quit")
+            toggle = click(column, rows)
+            self.command(toggle, "↑↓←→")
+            self.expect("Quit")
+            self.command(click(column + 8, rows), "↑↓←→")
+            self.expect("Quit")
+            self.command(toggle, "Slide")
+            self.expect("Quit")
+
+        self.command(click(26, 12), "Close")
+        self.expect("Quit")
+        self.finish(click(30, 12))
+
     def test_quit_behind_motion_in_a_blocked_transfer(self):
         import termios
         self.resize(96, 24)
@@ -217,9 +251,9 @@ class Viewer(TerminalTest):
         self.expect("\x1b[0m")  # Drain the old footer before waiting for the compact one.
         start = self.cursor
         self.resize(12, 3)
-        self.expect("quit")
+        self.expect("Quit")
         # The key is now bold. Verify the same visible phrase with SGR removed.
-        self.assertIn(b"q quit", re.sub(rb"\x1b\[[0-9;]*m", b"", self.output[start:self.cursor]))
+        self.assertIn(b"q Quit", re.sub(rb"\x1b\[[0-9;]*m", b"", self.output[start:self.cursor]))
         self.resize(100, 20)
         self.expect("2 px changed")
         self.expect("Threshold 0   8x")
