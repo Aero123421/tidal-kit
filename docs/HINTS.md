@@ -47,6 +47,8 @@ Use `ui.hints.Options.themed(theme)` for bold keys and muted labels. Set `key` a
 
 ## Handle a click
 
+When a shortcut sits beside a text field, use a [pointer-only target](ACCESSIBILITY.md#keep-typing-after-a-click) for its visible span. Keep the shortcut available from the keyboard even when the footer is too narrow to show it.
+
 The bar reports geometry. Your app handles the keys, validates the current action and owns pointer capture. A hidden hint has width zero. Check the mouse row and bounds first. Subtract the view's absolute origin from the mouse column before calling `hit`. Save the original item ID and span on press. Pass the index as `pressed` for feedback. Commit only after a release over that same action. Cancel on movement of the target, focus loss, a different key or a replaced model. Grouped hints such as `1–6 preset` can remain keyboard-only.
 
 A row accepts up to 64 items. The native and Wasm interfaces accept up to 1 MiB of UTF-8 across all labels and keys. A screen can be at most 8,192 columns wide.

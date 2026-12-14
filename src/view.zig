@@ -194,6 +194,7 @@ pub fn UI(comptime Id: type) type {
             pad_y: usize = 0,
             inactive: bool = false,
             release: bool = false,
+            pointer_only: bool = false,
             key: ?u21 = null,
 
             pub fn fixed(node: Node, n: usize) Node {
@@ -268,6 +269,13 @@ pub fn UI(comptime Id: type) type {
             pub fn onRelease(node: Node) Node {
                 var out = node;
                 out.release = true;
+                return out;
+            }
+            /// Click a button or checkbox without moving keyboard focus.
+            /// Pair with a shortcut or an application key for keyboard access.
+            pub fn pointerOnly(node: Node) Node {
+                var out = node;
+                out.pointer_only = true;
                 return out;
             }
             /// Alt + scalar activates a button/checkbox, focuses other controls.
@@ -810,7 +818,7 @@ pub fn UI(comptime Id: type) type {
         fn walk(self: *Self, model: anytype, pass: *Pass, canvas: Canvas, node: *const Node, inherited: Theme, disabled: bool, depth: usize) DrawError!void {
             if (depth > max_depth) return error.TooDeep;
             if (pass.remaining == 0) return error.TooManyNodes;
-            if (node.release and node.content != .button and node.content != .checkbox) return error.InvalidControl;
+            if ((node.release or node.pointer_only) and node.content != .button and node.content != .checkbox) return error.InvalidControl;
             pass.remaining -= 1;
             const inactive = disabled or node.inactive;
             var t = node.palette orelse inherited;
@@ -963,6 +971,7 @@ pub fn UI(comptime Id: type) type {
             pass.s.register(index, c, .{
                 .disabled = inactive,
                 .scope = pass.scope,
+                .focusable = !node.pointer_only,
                 .pointer = !pass.slot.offscreen,
                 .capture = control.release or control.kind == .custom or control.kind == .text_area,
             }) catch return error.DuplicateId;
@@ -1128,7 +1137,7 @@ pub fn UI(comptime Id: type) type {
         pub fn handle(self: *Self, model: anytype, ev: input.Event) Result {
             const interrupted = self.reconcileSlider(model, switch (ev) {
                 .key => |k| k.code == .tab or k.mods.alt,
-                .mouse => |m| m.kind == .press and m.button == .left,
+                .mouse => |m| (m.kind == .press and m.button == .left) or (m.kind == .move and m.button == .none),
                 .paste_begin => true,
                 else => false,
             });
@@ -1187,7 +1196,10 @@ pub fn UI(comptime Id: type) type {
             if (ev == .key and ev.key.code == .char and ev.key.mods.alt and !ev.key.mods.ctrl) {
                 for (self.regions[0..self.len]) |r| {
                     const control = self.controls[@intCast(r.id)];
-                    if (control.shortcut != ev.key.cp or !s.focus(r.id)) continue;
+                    if (control.shortcut != ev.key.cp) continue;
+                    if (r.focusable) {
+                        if (!s.focus(r.id)) continue;
+                    } else if (r.disabled or r.hidden or r.scope != s.activeScope() or !r.pointer) continue;
                     const id = Index.keyForIndex(@intCast(r.id));
                     result.target = id;
                     result.action = .redraw;
@@ -2762,4 +2774,42 @@ test "an unfocused field stays distinguishable from a disabled one even with onl
     v.draw(&m, c, V.column(.{}, &.{ first, field.disabled(true) }));
     const disabled = c.get(0, 1).style;
     try t.expect(disabled.attrs.italic and !disabled.attrs.dim);
+}
+
+test "pointer-only buttons and checkboxes preserve the caret and skip Tab" {
+    const V = TestUI;
+    const expect = std.testing.expect;
+    var grid = try core.Grid.init(std.testing.allocator, 18, 4);
+    defer grid.deinit();
+    const c = grid.canvas();
+    var bytes: [40]u8 = undefined;
+    var m = struct { query: Field, done: bool = false }{ .query = Field.init(&bytes) };
+    var v = V{};
+    const root = V.column(.{}, &.{
+        V.field(.query, "Search"),
+        V.button(.menu, "Help").pointerOnly().onRelease().shortcut('h'),
+        V.checkbox(.done, "Done").pointerOnly().shortcut('d'),
+        V.button(.cancel, "Cancel"),
+    });
+    v.draw(&m, c, root);
+    try expect(v.last_error == null and v.focused() == .query and !v.focus(.menu));
+    try expect(v.hit(0, 1) == .menu and v.hit(0, 2) == .done);
+    const press = mouseEvent(0, 1, .left);
+    var release = press;
+    release.mouse.kind = .release;
+    try expect(v.handle(&m, press).activated == null and v.pressed() == .menu);
+    v.draw(&m, c, root);
+    try expect(v.focused() == .query and v.pressed() == .menu);
+    try expect(v.handle(&m, release).activated == .menu and v.focused() == .query);
+    try expect(v.handle(&m, mouseEvent(0, 2, .left)).changed == .done and m.done);
+    try expect(v.handle(&m, .{ .key = .{ .code = .char, .cp = 'h', .mods = .{ .alt = true } } }).activated == .menu);
+    try expect(v.handle(&m, .{ .key = .{ .code = .char, .cp = 'd', .mods = .{ .alt = true } } }).changed == .done);
+    try expect(!m.done and v.focused() == .query);
+    try expect(pasteInto(&v, &m, "海").changed == .query);
+    _ = v.handle(&m, press);
+    _ = v.handle(&m, keyEvent(.tab));
+    try expect(v.focused() == .cancel and v.pressed() == null);
+    try expect(v.handle(&m, release).activated == null);
+    try expect(v.handle(&m, keyEvent(.enter)).activated == .cancel);
+    try std.testing.expectError(error.InvalidControl, v.tryDraw(&m, c, V.field(.query, "Input").pointerOnly(), null));
 }

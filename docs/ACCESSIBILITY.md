@@ -50,6 +50,21 @@ For a button that changes data, let the user press, drag away and release to can
 
 With a native focus router, check the confirmed ID immediately after routing each event. It can identify any focused or captured control. Compare it to the specific button ID. If a resize hides all actions, sync the empty scope so a later release cannot apply the old action.
 
+### Keep typing after a click
+
+Clicking **Help** next to a search field should leave the caret in the field. If the same action has a visible keyboard shortcut, you can keep its mouse target out of the Tab order. Example for a Zig form, `V.button(.help, "Alt+H Help").pointerOnly().onRelease().shortcut('h')`. Both the click and Alt+H report `.help` in `activated`. A checkbox uses `changed`. Text input remains with the previous field.
+
+| Host | Pointer-only target | Confirm inside |
+| --- | --- | --- |
+| Zig Scene | Top-level `.focusable = false` | `.capture = true` with `ui.scene.Press` |
+| C | `TIDAL_FOCUS_POINTER_ONLY` | Add `TIDAL_FOCUS_CAPTURE` |
+| Rust | `.pointer_only()` | Chain `.capture()` |
+| Go | `PointerOnly: true` | Set `Capture: true` |
+| Python | `pointer_only=True` | Set `capture=True` |
+| JS and TS | `pointerOnly: true` | Set `activateOn: "release"` |
+
+Map the key to the same action in your handler when you use these lower-level options. For a [shortcut bar](HINTS.md), register only the spans that fit and keep their action IDs stable. If the keyboard owner changes while a click is held, the old action must not run. In a native app, buttonless movement after a lost release resumes hover over the actual target.
+
 ### Make input errors visible
 
 Give the field a persistent label. Placeholder text disappears as soon as the user types. Leave room for an error next to the input, even in a narrow window.

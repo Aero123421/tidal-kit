@@ -11,6 +11,9 @@ const Id = scene.Id;
 
 const Hold = struct {
     id: Id,
+    // A pointer-only shortcut can be held while typing focus stays in
+    // the editor, or when its scope has no keyboard controls at all.
+    owner: ?Id,
     clip: Rect,
     start: Point,
     pointer: Point,
@@ -30,7 +33,8 @@ pub fn pressed(self: *const Press) ?Id {
 fn clip(s: *const scene.Scene, id: Id) ?Rect {
     for (s.regions[0..s.len]) |r| {
         if (r.id == id and r.scope == s.activeScope() and !r.hidden and
-            !r.disabled and r.pointer and r.capture) return r.clip;
+            !r.disabled and r.pointer and r.capture and
+            r.focusable == (s.focused_id == id)) return r.clip;
     }
     return null;
 }
@@ -41,7 +45,7 @@ pub fn sync(self: *Press, s: *const scene.Scene) void {
     self.confirmed = null;
     const h = if (self.hold) |*h| h else return;
     const area = clip(s, h.id);
-    if (s.captured_id != h.id or s.focused_id != h.id or area == null or
+    if (s.captured_id != h.id or s.focused_id != h.owner or area == null or
         !std.meta.eql(area.?, h.clip) or s.hit(h.start.x, h.start.y) != h.id)
     {
         self.hold = null;
@@ -70,13 +74,20 @@ pub fn update(self: *Press, s: *const scene.Scene, ev: input.Event, target: ?Id)
             if (m.kind == .press) {
                 self.hold = null;
                 const id = target orelse return;
-                if (m.button != .left or id != s.captured_id or id != s.focused_id or s.hit(m.x, m.y) != id) return;
-                self.hold = .{ .id = id, .clip = clip(s, id) orelse return, .start = pt, .pointer = pt, .inside = true };
+                if (m.button != .left or id != s.captured_id or s.hit(m.x, m.y) != id) return;
+                self.hold = .{
+                    .id = id,
+                    .owner = s.focused_id,
+                    .clip = clip(s, id) orelse return,
+                    .start = pt,
+                    .pointer = pt,
+                    .inside = true,
+                };
                 return;
             }
             const h = self.hold orelse return;
             self.hold = null;
-            if (target != h.id or s.focused_id != h.id) return;
+            if (target != h.id or s.focused_id != h.owner) return;
             if (m.kind == .move) {
                 if (m.button != .left or s.captured_id != h.id) return;
                 self.hold = h;

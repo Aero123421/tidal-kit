@@ -60,4 +60,6 @@ test "keep the save key and its hit area together" {
 | [Python](../bindings/python/README.md#fit-keyboard-shortcuts-in-one-row) | `measure_hints` | `ui.hints` |
 | [JS・TS](../bindings/js/README.ja.md) | `ui.measureHints` | `ui.hints` |
 
+入力欄の横のヒントには、表示された範囲だけを[クリック専用の領域](ACCESSIBILITY.md#keep-typing-after-a-click)として登録できます。クリック後も同じ入力欄に打ち込めます。幅が狭くてヒントが隠れても、キーボードからは同じ操作を使えるようにしてください。
+
 [言語間テスト](../tests/interaction_parity.py)では、同じ幅でボタンを押している間の項目番号と端末に送るバイト列を比較します。実際のクリック処理は [Easing](../examples/ease_model.zig) を参照してください。

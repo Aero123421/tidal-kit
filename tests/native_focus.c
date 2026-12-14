@@ -187,7 +187,7 @@ static void invalid(tidal_ctx *ctx, tidal_focus *focus) {
     tidal_focus_invalidate(focus);
     assert(!tidal_focus_event(focus, words, &r) && r.target == 123);
     assert(!tidal_focus_current(focus) && !tidal_focus_set(focus, 10));
-    region.flags = 8;
+    region.flags = 16;
     assert(!tidal_focus_sync(focus, ctx, &region, 1, 0));
     region.flags = TIDAL_FOCUS_MODAL;
     assert(!tidal_focus_sync(focus, ctx, &region, 1, 0));
@@ -278,6 +278,53 @@ static void children(tidal_ctx *ctx, tidal_focus *focus) {
     tidal_picker_destroy(picker);
 }
 
+static void shortcuts(tidal_ctx *ctx, tidal_focus *focus) {
+    tidal_focus_region items[] = {
+        {8, {0, 0, 10, 1}, 0},
+        {9, {0, 1, 10, 1}, TIDAL_FOCUS_CAPTURE | TIDAL_FOCUS_POINTER_ONLY},
+        {10, {0, 2, 10, 1}, 0},
+    };
+    tidal_rect bounds;
+    assert(tidal_focus_sync(focus, ctx, items, 3, 0));
+    assert(tidal_focus_current(focus) == 8);
+    assert(tidal_focus_bounds(focus, 9, &bounds) && bounds.y == 1);
+    assert(tidal_focus_hit(focus, 3, 1) == 9 && !tidal_focus_set(focus, 9));
+    tidal_focus_result r = mouse(focus, TIDAL_MOUSE_PRESS, 3, 1);
+    assert(r.target == 9 && r.captured == 9 && r.focused == 8);
+    assert(tidal_focus_sync(focus, ctx, items, 3, 0));
+    assert(tidal_focus_pressed(focus) == 9);
+    assert(mouse(focus, TIDAL_MOUSE_MOVE, 1, 2).target == 9 && !tidal_focus_pressed(focus));
+    r = mouse(focus, TIDAL_MOUSE_RELEASE, 2, 1);
+    assert(r.target == 9 && !r.captured && r.focused == 8 && tidal_focus_confirmed(focus) == 9);
+    assert(route(focus, TIDAL_KEY, TIDAL_KEY_CHAR, 'a', 0, 0, 0).target == 8);
+    assert(!tidal_focus_confirmed(focus));
+
+    assert(mouse(focus, TIDAL_MOUSE_PRESS, 0, 1).captured == 9);
+    r = route(focus, TIDAL_MOUSE, TIDAL_MOUSE_NONE, TIDAL_MOUSE_MOVE, 0, 2, 2);
+    assert(r.target == 10 && r.inside && r.focused == 8 && !r.captured && !tidal_focus_pressed(focus));
+    r = route(focus, TIDAL_MOUSE, TIDAL_MOUSE_NONE, TIDAL_MOUSE_MOVE, 0, 0, 0);
+    assert(r.target == 8 && r.inside);
+    r = mouse(focus, TIDAL_MOUSE_RELEASE, 1, 2);
+    assert(!r.target && r.consumed && !tidal_focus_confirmed(focus));
+
+    assert(mouse(focus, TIDAL_MOUSE_PRESS, 0, 1).captured == 9);
+    r = route(focus, TIDAL_KEY, TIDAL_KEY_TAB, 0, 0, 0, 0);
+    assert(r.focused == 10 && !r.captured && !tidal_focus_pressed(focus));
+    assert(tidal_focus_set(focus, 8));
+    r = mouse(focus, TIDAL_MOUSE_RELEASE, 2, 1);
+    assert(!r.target && r.consumed && !tidal_focus_confirmed(focus));
+
+    /* The only item can still be clicked in a pointer-only frame. */
+    assert(tidal_focus_sync(focus, ctx, items + 1, 1, 0));
+    assert(!tidal_focus_current(focus));
+    assert(mouse(focus, TIDAL_MOUSE_PRESS, 1, 1).captured == 9);
+    assert(tidal_focus_sync(focus, ctx, items + 1, 1, 0));
+    assert(mouse(focus, TIDAL_MOUSE_RELEASE, 1, 1).target == 9);
+    assert(tidal_focus_confirmed(focus) == 9);
+    assert(!route(focus, TIDAL_KEY, TIDAL_KEY_ENTER, 0, 0, 0, 0).target);
+    assert(!tidal_focus_confirmed(focus));
+}
+
 int main(void) {
     assert(!tidal_focus_create(0) && !tidal_focus_create(1025));
     tidal_focus_destroy(NULL);
@@ -292,6 +339,7 @@ int main(void) {
     covered(ctx, focus);
     retired(ctx, focus);
     children(ctx, focus);
+    shortcuts(ctx, focus);
     tidal_destroy(ctx);
     tidal_focus_destroy(focus);
     puts("PASS native focus routing");

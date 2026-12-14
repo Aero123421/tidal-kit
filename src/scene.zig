@@ -19,6 +19,8 @@ pub const Options = struct {
     parent: ?Id = null,
     /// Defaults to the parent's scope, or the root scope for a top-level region.
     scope: ?Id = null,
+    /// False skips Tab and direct focus. A press can focus an eligible
+    /// ancestor. At the top level it leaves the keyboard owner unchanged.
     focusable: bool = true,
     disabled: bool = false,
     hidden: bool = false,
@@ -345,6 +347,12 @@ pub const Scene = struct {
     }
 
     fn mouseTarget(s: *Scene, m: input.Mouse) ?usize {
+        if (m.kind == .move and m.button == .none and s.captured_id != null) {
+            // The terminal lost our release. Deliver the hover to the true
+            // target now and swallow a late tail instead of retargeting it.
+            s.cancelled_drag = true;
+            s.release();
+        }
         if (m.kind == .move or (m.kind == .release and (m.button == .left or m.button == .none))) {
             const locked = s.valid(s.captured_id, false);
             if (m.kind == .release) s.release();

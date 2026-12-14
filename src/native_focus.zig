@@ -12,6 +12,7 @@ const max_regions = 1024;
 const disabled = 1;
 const capture = 2;
 const dialog = 4;
+const pointer_only = 8;
 const Region = extern struct { id: u32, area: native.Rect, flags: u32 };
 
 const Result = extern struct {
@@ -40,11 +41,20 @@ const Focus = struct {
     scopes: [1]scene.Scope = undefined,
     ready: bool = false,
     paste_owner: ?scene.Id = null,
+    // Keep the keyboard owner from the start of a grab, even when it
+    // was null. The captured region may disappear during a layout pass.
+    grab: ?struct { target: scene.Id, owner: ?scene.Id } = null,
     press: scene.Press = .{},
 
     fn reconcile(self: *Focus) void {
         const s = &self.router;
-        if (s.captured_id != s.focused_id) s.release();
+        if (self.grab) |g| {
+            if (s.focused_id != g.owner or s.captured_id != g.target) {
+                if (g.target != g.owner) s.cancelled_drag = true;
+                s.release();
+                self.grab = null;
+            }
+        }
         if (self.paste_owner != s.focused_id) self.paste_owner = null;
     }
 
@@ -58,16 +68,20 @@ const Focus = struct {
             self.paste_owner = null;
         }
         for (regions) |r| {
-            if (r.id == 0 or r.flags > (disabled | capture | dialog)) return false;
+            if (r.id == 0 or r.flags > (disabled | capture | dialog | pointer_only)) return false;
             const overlay = r.flags & dialog != 0;
             if (overlay and modal == 0) return false;
             const c = native.canvas(ctx, &r.area) orelse return false;
             s.register(r.id, c, .{
                 .disabled = r.flags & disabled != 0,
                 .capture = r.flags & capture != 0,
+                .focusable = r.flags & pointer_only == 0,
                 .scope = @intFromBool(overlay),
             }) catch return false;
-            if (s.captured_id == r.id and r.flags & capture == 0) s.release();
+            if (self.grab) |g| {
+                if (g.target == r.id and (r.flags & capture == 0 or
+                    (r.flags & pointer_only == 0) != (r.id == g.owner))) s.release();
+            }
         }
         s.endFrame();
         self.reconcile();
@@ -99,6 +113,7 @@ export fn tidal_focus_invalidate(handle: ?*Focus) void {
     if (!self.ready) return;
     self.router.invalidate();
     self.paste_owner = null;
+    self.grab = null;
     self.press = .{};
 }
 
@@ -171,6 +186,13 @@ export fn tidal_focus_event(handle: ?*Focus, words: ?*const [6]u32, out: ?*Resul
         }
     }
     if (event == .paste_end) self.paste_owner = null;
+    if (event == .mouse) {
+        const m = event.mouse;
+        if (m.kind == .press and m.button == .left) {
+            self.grab = if (s.captured_id) |id| .{ .target = id, .owner = s.focused_id } else null;
+        }
+        if (m.kind == .release and (m.button == .left or m.button == .none)) self.grab = null;
+    }
     self.reconcile();
     self.press.update(s, event, if (result.target == 0) null else result.target);
     result.focused = @intCast(s.focused_id orelse 0);

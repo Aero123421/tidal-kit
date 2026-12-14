@@ -742,7 +742,13 @@ enum tidal_track_kind { TIDAL_FIXED = 0, TIDAL_PERCENT = 1, TIDAL_FLEX = 2 };
  * Neither the context nor region pointers are retained. */
 typedef struct tidal_focus tidal_focus;
 typedef struct tidal_focus_region { uint32_t id; tidal_rect area; uint32_t flags; } tidal_focus_region;
-enum tidal_focus_flags { TIDAL_FOCUS_DISABLED = 1, TIDAL_FOCUS_CAPTURE = 2, TIDAL_FOCUS_MODAL = 4 };
+enum tidal_focus_flags {
+    TIDAL_FOCUS_DISABLED = 1, TIDAL_FOCUS_CAPTURE = 2, TIDAL_FOCUS_MODAL = 4,
+    /* Click a shortcut without taking keyboard focus or joining Tab order.
+     * Can report hits and bounds. Combine with CAPTURE for confirmation.
+     * Provide an equivalent keyboard command in the application. */
+    TIDAL_FOCUS_POINTER_ONLY = 8
+};
 typedef struct tidal_focus_result { uint32_t target, focused, captured, consumed, inside, x, y; } tidal_focus_result;
 tidal_focus *tidal_focus_create(uint32_t capacity);
 void tidal_focus_destroy(tidal_focus *focus);
@@ -779,7 +785,10 @@ uint32_t tidal_focus_current(const tidal_focus *focus);
  * Check it immediately after each successful tidal_focus_event, before
  * another event, sync or set. Only handle IDs that are buttons. A blur,
  * lost capture, new key, paste, covered press point or change in the
- * clipped bounds cancels the pointer gesture. */
+ * clipped bounds cancels the pointer gesture. POINTER_ONLY keeps the
+ * current keyboard owner. Changing that owner cancels the gesture too.
+ * A buttonless move ends stale capture, reaches the hovered region and
+ * suppresses any late left release. */
 uint32_t tidal_focus_pressed(const tidal_focus *focus);
 uint32_t tidal_focus_confirmed(const tidal_focus *focus);
 /* Topmost eligible ID at an absolute cell, or 0. Ignores pointer capture
@@ -795,7 +804,8 @@ uint32_t tidal_focus_bounds(const tidal_focus *focus, uint32_t id, tidal_rect *o
  * x,y are clamped local coordinates, inside=1 for a hit within the rectangle.
  * All three are 0 without a mouse target. focused and captured are post-event.
  * consumed=1 prevents fallback (traversal, focus change, modal, orphan paste).
- * Plain Tab/Shift+Tab traverse without reaching children. Left press focuses.
+ * Plain Tab/Shift+Tab traverse without reaching children. Left press focuses
+ * unless the region is POINTER_ONLY.
  * CAPTURE keeps motion and left release on the pressed control until release,
  * blur, loss of focus/eligibility, removal of CAPTURE or a modal transition.
  * If full coverage hides a captured control, held motion and release are

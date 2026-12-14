@@ -300,6 +300,7 @@ VALUE(sizeof(tidal_track), 8);
 VALUE(TIDAL_FOCUS_DISABLED, 1);
 VALUE(TIDAL_FOCUS_CAPTURE, 2);
 VALUE(TIDAL_FOCUS_MODAL, 4);
+VALUE(TIDAL_FOCUS_POINTER_ONLY, 8);
 VALUE(sizeof(tidal_focus_region), 24);
 VALUE(sizeof(tidal_focus_result), 28);
 NATIVE_API(tidal_focus_create, tidal_focus *, U);
