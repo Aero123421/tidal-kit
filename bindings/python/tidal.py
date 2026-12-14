@@ -2389,6 +2389,8 @@ def _app_api(lib):
         bind("app_poll", u, p, u, p, p, u)
         if hasattr(lib, "tidal_app_mouse_pixels"):
             bind("app_mouse_pixels", u, p, p)
+        if hasattr(lib, "tidal_app_prepare_sixel_frame"):
+            bind("app_prepare_sixel_frame", u, p, p, u, u)
         if hasattr(lib, "tidal_app_prepare_frame"):
             bind("app_prepare_frame", u, p, p, u)
             bind("frame_info", u, p, p)
@@ -2422,7 +2424,8 @@ class App:
     Linux and macOS. Inline rows are available only on Linux and macOS.
     images="cells" is portable. "auto" allows image panes on supported
     local Kitty-compatible terminals. Force "kitty" or "sixel" only on
-    compatible terminals. Sixel needs a measured POSIX pixel grid.
+    compatible terminals. For Sixel, set sixel_cell=(width, height) in
+    pixels if the terminal cannot report the exact cell size.
     With mouse=True, hover=True also reports motion without a button.
     mouse_pixels="auto" requests subcell input on supported local terminals.
     Set quit_on_ctrl_c=False to receive Ctrl+C in on_event. Provide another exit key.
@@ -2435,8 +2438,8 @@ class App:
     def __init__(self, *, mouse: bool = False, hover: bool = False, mouse_pixels: _MousePixels = "off",
                  mode: Optional[_Mode] = None, tick_ms: int = 0, max_paste_bytes: int = 65536,
                  quit_on_ctrl_c: bool = True, controlling_tty: bool = False, inline_rows: int = 0,
-                 images: _Images = "cells", handle_signals: Union[bool, Literal["cli"]] = False,
-                 library: _Library = None) -> None:
+                 images: _Images = "cells", sixel_cell: Optional[tuple[int, int]] = None,
+                 handle_signals: Union[bool, Literal["cli"]] = False, library: _Library = None) -> None:
         if type(mouse) is not bool or type(hover) is not bool or type(controlling_tty) is not bool:
             raise TypeError("Expected mouse, hover and controlling_tty to be bools")
         if type(mouse_pixels) is not str or mouse_pixels not in _MOUSE_PIXELS:
@@ -2453,6 +2456,16 @@ class App:
         if images in ("kitty", "sixel") and (inline_rows or controlling_tty):
             raise ValueError(f"{images.title()} images require a full-screen stdin/stdout session")
         self._images = _IMAGE_PROTOCOLS[images]
+        self._prepare_name = "tidal_app_prepare_frame"
+        self._prepare_args: tuple[int, ...] = (self._images,)
+        if sixel_cell is not None:
+            if images != "sixel":
+                raise ValueError("sixel_cell requires images='sixel'")
+            if not isinstance(sixel_cell, tuple) or len(sixel_cell) != 2:
+                raise TypeError("Expected sixel_cell=(width, height) in pixels")
+            self._prepare_name = "tidal_app_prepare_sixel_frame"
+            self._prepare_args = (_layout_int("cell width", sixel_cell[0], 1, 256),
+                                  _layout_int("cell height", sixel_cell[1], 1, 256))
         self._mouse = int(mouse)
         self._hover = hover
         self._mouse_pixels = _MOUSE_PIXELS[mouse_pixels]
@@ -2556,7 +2569,7 @@ class App:
             if self._signals is not None:
                 self._install_signals()
             self._lib = _app_api(self._ui._lib)
-            self._prepare = getattr(self._lib, "tidal_app_prepare_frame", None)
+            self._prepare = getattr(self._lib, self._prepare_name, None)
             if self._prepare is not None:
                 self._frame = _FrameData()
             elif self._images == _IMAGE_PROTOCOLS["sixel"]:
@@ -2745,7 +2758,7 @@ class App:
             elif step == 3:
                 self._ui.resize(*_EVENT.unpack_from(words)[:2])
                 if self._prepare is not None:
-                    if not self._prepare(self._session, self._ui._ctx, self._images):
+                    if not self._prepare(self._session, self._ui._ctx, *self._prepare_args):
                         if self._images == _IMAGE_PROTOCOLS["sixel"]:
                             raise OSError("Could not prepare the frame. Rebuild Tidal with Sixel support")
                         raise OSError("Tidal could not prepare the terminal frame")
@@ -2791,8 +2804,8 @@ async def run_async(factory: Callable[[ExitStack], AsyncUI[_Update]],
                     mouse: bool = False, hover: bool = False, mouse_pixels: _MousePixels = "off",
                     mode: Optional[_Mode] = None, tick_ms: int = 0, max_paste_bytes: int = 65536,
                     quit_on_ctrl_c: bool = True, controlling_tty: bool = False, inline_rows: int = 0,
-                    images: _Images = "cells", handle_signals: Literal[False] = False,
-                    library: _Library = None) -> None:
+                    images: _Images = "cells", sixel_cell: Optional[tuple[int, int]] = None,
+                    handle_signals: Literal[False] = False, library: _Library = None) -> None:
     """Run a terminal on a dedicated thread. Pass App options as keywords.
 
     factory(resources) returns AsyncUI. Use resources.enter_context for widgets.
@@ -2810,7 +2823,7 @@ async def run_async(factory: Callable[[ExitStack], AsyncUI[_Update]],
     app = App(mouse=mouse, hover=hover, mouse_pixels=mouse_pixels, mode=mode, tick_ms=tick_ms,
               max_paste_bytes=max_paste_bytes, quit_on_ctrl_c=quit_on_ctrl_c,
               controlling_tty=controlling_tty, inline_rows=inline_rows, images=images,
-              handle_signals=handle_signals, library=library)
+              sixel_cell=sixel_cell, handle_signals=handle_signals, library=library)
     if handle_signals is not False:
         raise ValueError("Leave handle_signals off with run_async")
     if updates is not None and not hasattr(updates, "__aiter__"):

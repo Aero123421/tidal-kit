@@ -446,8 +446,9 @@ python3 bindings/python/preview.py -i --images=cells
 
 - Auto uses local Kitty or Ghostty environment hints without probing. It falls back to cells over SSH, under a multiplexer, with nonempty `NO_COLOR`, in inline or controlling TTY sessions, and on older app libraries without pane support.
 - Force `images="kitty"` or `images="sixel"` only on a terminal known to support that protocol. Both require a full-screen session on standard input and output. Monochrome screens and `mode="mono"` images always use cells.
-- Auto never selects Sixel. On Linux or macOS, try `python3 bindings/python/preview.py -i --images=sixel` if the terminal supports private color registers, cursor-relative graphics and erasing images by writing text.
-- Sixel needs a cell size of 1–256 whole pixels on each axis, reported through `TIOCGWINSZ` without probing. Limit panes to 4096 pixels per axis and 1,048,576 pixels total. Leave at least six pixels below the pane. Tidal uses cells when any condition fails or on Windows.
+- Auto never selects Sixel. Only opt in if the terminal supports private color registers, cursor-relative graphics and erasing images by writing text. On Linux and macOS, `--images=sixel` uses the pixel dimensions reported by `TIOCGWINSZ` without probing.
+- A border can throw off that measurement. If you know the exact cell size, use `App(images="sixel", sixel_cell=(12, 24))` or the same keywords with `run_async`. This overrides the measurement and also works on a compatible Windows terminal. Match the current font and zoom in pixels per cell. Restart with new values if either changes. Try `python3 bindings/python/preview.py -i --images=sixel --sixel-cell 12 24`.
+- Sixel needs 1–256 whole pixels per cell on each axis and a terminal grid at most 65,535 pixels per axis. Limit panes to 4096 pixels per axis and 1,048,576 pixels total. Leave at least six pixels below the pane. Tidal uses cells if the size is unknown or the layout exceeds these limits.
 - Redraw the full scene each frame. Tidal manages up to eight pixel panes. Extra images use cells.
 - Draw menus and labels after the image. A partly covered pane can keep its visible pixels if the runtime can divide the exposed area into at most 16 rectangles. Each cell must span a whole number of pixels on both axes of the transferred bitmap. Otherwise the exposed area uses cells. With Kitty Graphics, moving a menu alone can update placements without uploading cached RGB tiles again.
 - The preview labels the target for this frame. On a pixel target **m** switches between graphics and mono shading. On a cell target it cycles through quadrants, half blocks and mono. A monochrome terminal has just one mode, so the viewer hides **m**.
@@ -482,7 +483,7 @@ with PixelSurface(1, 1) as chart:
 
 `ImageMetrics.width` and `height` describe the target in pixels. The `kind` string tells you how to interpret them.
 
-- `"measured"` uses the terminal’s reported pixel size.
+- `"measured"` uses the terminal’s reported pixel size or your explicit Sixel cell size.
 - `"estimated"` assumes 8 × 16 pixels per cell for a graphics target.
 - `"cells"` includes headless and monochrome screens. The nominal target uses 8 × 16 pixels per cell and the suggested bitmap starts at 4 × 8 samples per cell.
 

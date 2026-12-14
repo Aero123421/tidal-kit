@@ -26,7 +26,7 @@ def tide(chart):
     chart.circle(x, y, 5, 0xFFFFFF)
 
 
-def interact(image, title, images):
+def interact(image, title, images, sixel_cell=None):
     fits = ("contain", "cover", "stretch")
     fit = 0
     style = "quadrants"
@@ -101,7 +101,7 @@ def interact(image, title, images):
         return Action.REDRAW
 
     redirected = not (sys.stdin.isatty() and sys.stdout.isatty())
-    with App(mouse=True, images=images, controlling_tty=redirected,
+    with App(mouse=True, images=images, sixel_cell=sixel_cell, controlling_tty=redirected,
              handle_signals="cli") as app:
         app.run(draw, on_event)
     if app.termination_signal is not None:
@@ -118,9 +118,16 @@ def main():
                         help="open the attached terminal viewer even with redirected streams (q to quit)")
     parser.add_argument("--images", choices=("auto", "cells", "kitty", "sixel"),
                         help="interactive display (default auto, force kitty or sixel only on compatible terminals)")
+    parser.add_argument("--sixel-cell", type=int, nargs=2, metavar=("WIDTH", "HEIGHT"),
+                        help="override the Sixel cell size in pixels (1–256 per axis)")
     args = parser.parse_args()
     if args.images and not args.interactive:
         parser.error("--images requires --interactive")
+    if args.sixel_cell:
+        if args.images != "sixel":
+            parser.error("--sixel-cell requires --images=sixel")
+        if not all(1 <= n <= 256 for n in args.sixel_cell):
+            parser.error("--sixel-cell needs width and height from 1 to 256")
 
     with PixelSurface(384, 144) as image:
         if args.png:
@@ -130,7 +137,8 @@ def main():
         else:
             tide(image)
         if args.interactive:
-            interact(image, "PNG preview" if args.png else "Tide level", args.images or "auto")
+            interact(image, "PNG preview" if args.png else "Tide level", args.images or "auto",
+                     tuple(args.sixel_cell) if args.sixel_cell else None)
             return
         if args.ppm:
             header = f"P6\n{image.width} {image.height}\n255\n".encode("ascii")

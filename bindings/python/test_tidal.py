@@ -1901,27 +1901,52 @@ assert asyncio.run(asyncio.to_thread(session, quit_on_ctrl_c=False)) == [
             api.tidal_app_present.assert_not_called()
             api.tidal_app_close.assert_called_once()
 
+    def test_sixel_cell_validation_and_legacy_library(self):
+        for protocol in ("auto", "cells", "kitty"):
+            with self.assertRaisesRegex(ValueError, "requires images='sixel'"):
+                App(images=protocol, sixel_cell=(8, 16))
+        for size in ((0, 1), (1, -1), (257, 8), (8, 257)):
+            with self.assertRaises(ValueError):
+                App(images="sixel", sixel_cell=size)
+        for size in ((False, 12), (8, 1.5), (7,), (8, 16, 32), "8x16"):
+            with self.assertRaises(TypeError):
+                App(images="sixel", sixel_cell=size)
+        with legacy_app_api() as bind:
+            api = bind.return_value
+            del api.tidal_app_prepare_sixel_frame
+            with self.assertRaisesRegex(RuntimeError, "Rebuild Tidal for Sixel"):
+                with App(images="sixel", sixel_cell=(1, 256)):
+                    self.fail("Expected a missing feature error")
+            api.tidal_app_open_ex.assert_not_called()
+            with App(images="sixel"):
+                pass
+            api.tidal_app_open_ex.assert_called_once()
+
     @unittest.skipUnless(sys.platform in ("linux", "darwin"), "Requires a POSIX PTY")
-    def test_sixel_only_on_request_with_measured_grid(self):
+    def test_sixel_only_on_request_with_exact_grid(self):
         import subprocess
         from pathlib import Path
 
         script = r"""
-import fcntl, os, re, select, struct, termios
-from tidal import Action, App
+import asyncio, fcntl, os, re, select, struct, termios
+from tidal import Action, App, AsyncUI, run_async
 master, slave = os.openpty()
 os.dup2(slave, 0)
 os.dup2(slave, 1)
 before = termios.tcgetattr(slave)
-def frame(images="sixel", mode="rgb", pixels=(160, 96)):
+def frame(images="sixel", mode="rgb", pixels=(160, 96), cell=None, asynchronous=False):
     fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 8, 20, *pixels))
     targets = []
     def draw(ui):
         targets.append(ui.measure_image(1, 1, 18, 6))
         ui.draw_rgb(b"\x00\x90\xff", 1, 1, 1, 1, 18, 6, fit="stretch")
         os.write(master, b"q")
-    with App(images=images, mode=mode) as app:
-        app.run(draw, lambda event: Action.QUIT)
+    options = dict(images=images, mode=mode, sixel_cell=cell)
+    if asynchronous:
+        asyncio.run(run_async(lambda stack: AsyncUI(draw, lambda event: Action.QUIT), **options))
+    else:
+        with App(**options) as app:
+            app.run(draw, lambda event: Action.QUIT)
     assert termios.tcgetattr(slave) == before
     raw = bytearray()
     while select.select([master], [], [], 0)[0]:
@@ -1933,16 +1958,34 @@ def frame(images="sixel", mode="rgb", pixels=(160, 96)):
         assert target.kind == ("measured" if sent else "cells"), target
         if sent:
             assert tuple(map(int, sent.groups())) == (target.width, target.height)
+            if cell:
+                assert (target.width, target.height) == (18 * cell[0], 6 * cell[1])
     return sent is not None
 
 assert frame()
 assert frame(pixels=(160, 48))  # Exactly six pixels remain below the pane.
+assert frame(pixels=(0, 0), cell=(12, 24))
+assert frame(pixels=(161, 96), cell=(12, 24), asynchronous=True)
+assert frame(cell=(7, 13))  # Explicit dimensions win even over an integral measurement.
+assert not frame(cell=(8, 5))
 assert not frame(images="auto")
 assert not frame(mode="mono")
 # No pixel grid, fractional cells, too little bottom clearance, oversized
 # cells, too wide a pane, and too many total pixels respectively.
 for size in [(0, 0), (161, 96), (160, 40), (160, 8*257), (20*256, 96), (20*128, 8*128)]:
     assert not frame(pixels=size), size
+
+# A single cell fits in the pane budget. The full terminal must also fit
+# in the native pixel extent, even when the cell size is explicit.
+for cols, expected in ((255, "measured"), (256, "cells")):
+    fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 2, cols, 0, 0))
+    def inspect(ui):
+        assert ui.frame_info() is not None
+        assert ui.measure_image(0, 0, 1, 1).kind == expected
+        app.stop()
+    with App(images="sixel", mode="rgb", sixel_cell=(256, 12)) as app:
+        app.run(inspect, lambda event: Action.QUIT)
+    assert termios.tcgetattr(slave) == before
 """
         flag = "-I" if sys.flags.isolated else "-E"
         subprocess.run([sys.executable, flag, "-c", script], cwd=Path(tidal.__file__).parent,
