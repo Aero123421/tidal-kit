@@ -3,6 +3,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#endif
 
 static const struct { const char *name, *stock; unsigned pages; } jobs[] = {
     {"Night bus maps", "A3 recycled", 24},
@@ -159,15 +163,47 @@ static void queue_destroy(Queue *q) {
 }
 
 #ifndef TIDAL_NO_MAIN
+static int print_snapshot(const uint8_t *data, uint32_t n) {
+#ifdef _WIN32
+    /* A pipe takes UTF-8. A console may still be using an OEM code page.
+       Write UTF-16 directly without changing a shared console setting. */
+    HANDLE out = GetStdHandle(STD_OUTPUT_HANDLE);
+    DWORD mode;
+    if (GetConsoleMode(out, &mode)) {
+        while (n) {
+            WCHAR text[4096 + 2];
+            uint32_t take = n < 4096 ? n : 4096;
+            const uint8_t *lf = memchr(data, '\n', take);
+            if (lf) take = (uint32_t)(lf - data);
+            else while (take < n && take && (data[take] & 0xc0) == 0x80) --take;
+            int units = take ? MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS,
+                (const char *)data, (int)take, text, 4096) : 0;
+            if (!units && (take || !lf)) return 0;
+            if (lf) {
+                text[units++] = '\r';
+                text[units++] = '\n';
+                ++take;
+            }
+            DWORD written;
+            if (!WriteConsoleW(out, text, (DWORD)units, &written, NULL) || written != (DWORD)units) return 0;
+            data += take;
+            n -= take;
+        }
+        return 1;
+    }
+#endif
+    return fwrite(data, 1, n, stdout) == n && fflush(stdout) == 0;
+}
+
 static int snapshot(Queue *q, uint32_t w, uint32_t h) {
     tidal_ctx *ctx = tidal_create(w, h);
     if (!ctx) return 0;
     uint32_t n = draw(q, ctx, (tidal_rect){0, 0, w, h}) ? tidal_snapshot(ctx, NULL, 0) : UINT32_MAX;
     uint8_t *bytes = n == UINT32_MAX ? NULL : malloc(n);
-    int ok = bytes && tidal_snapshot(ctx, bytes, n) == n && fwrite(bytes, 1, n, stdout) == n;
+    int ok = bytes && tidal_snapshot(ctx, bytes, n) == n && print_snapshot(bytes, n);
     free(bytes);
     tidal_destroy(ctx);
-    return ok && fflush(stdout) == 0;
+    return ok;
 }
 
 static uint32_t size_arg(const char *arg) {

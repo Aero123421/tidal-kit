@@ -231,7 +231,7 @@ def posix_stalled_studio(exe, stop):
         os.close(slave)
 
 
-def windows_worker(exe):
+def windows_worker(exe, queue_preview=False):
     # Only reached in the detached helper below. AllocConsole fails if a
     # console is already attached. Never detach from or modify a user's tty.
     import ctypes as c
@@ -351,18 +351,21 @@ def windows_worker(exe):
                 if proc.poll() is None:
                     proc.kill()
         require(before == state(), "Compose changed console settings")
+        check_visible(SAMPLE[:-2], 1)
+
+    def check_visible(text, rows_back):
         screen = Screen()
         check(screen_info(ho, c.byref(screen)))
-        origin = w._COORD(0, max(0, screen.cursor.Y - 1))
+        origin = w._COORD(0, max(0, screen.cursor.Y - rows_back))
         size = screen.size.X * (screen.cursor.Y - origin.Y + 1)
         cells, count = (w.WCHAR * size)(), DWORD()
         check(read_cells(ho, cells, size, origin, c.byref(count)))
         # Hosts vary in their treatment of continuation cells for wide text.
         visible = "".join(cells[:count.value])
         start = 0
-        for ch in SAMPLE[:-2]:
+        for ch in text:
             pos = visible.find(ch, start)
-            require(pos >= start, f"Missing {ch!r} in Compose result under CP437")
+            require(pos >= start, f"Missing {ch!r} in {exe.name} session under CP437")
             start = pos + 1
 
     def check_redirected(keys, expected):
@@ -467,6 +470,20 @@ def windows_worker(exe):
                 baseline = handle_count()
         require(handle_count() <= baseline, "Private console handle leak")
 
+    if queue_preview:
+        check(allocate())
+        try:
+            with os.fdopen(console_file("CONOUT$"), "wb", buffering=0) as output:
+                ho = msvcrt.get_osfhandle(output.fileno())
+                check(set_cp(437))
+                subprocess.run([str(exe), "--snapshot"], stdin=subprocess.DEVNULL,
+                               stdout=output, check=True, timeout=TIMEOUT)
+                require(get_cp() == 437, "Queue changed console output code page")
+                check_visible("Tokyo / 東京", 40)
+        finally:
+            check(release())
+        return
+
     cjk = b"".join(key(ord(ch)) for ch in SAMPLE[:-2])
     packet = cjk
     high, low = struct.unpack("<HH", SAMPLE[-1].encode("utf-16-le"))
@@ -528,20 +545,25 @@ def windows_worker(exe):
         check(release())
 
 
+def windows_session(exe, *, queue_preview=False):
+    # This worker only needs the standard library. Bypass the Windows
+    # venv redirector, which may give its child a fresh console even
+    # when the redirector itself was started with DETACHED_PROCESS.
+    python = getattr(sys, "_base_executable", None) or sys.executable
+    subprocess.run([python, "-c",
+                    "import sys, platform_console as p; p.windows_worker(p.Path(sys.argv[1]), sys.argv[2] == 'queue')",
+                    str(exe), "queue" if queue_preview else "apps"],
+                   cwd=Path(__file__).parent, creationflags=subprocess.DETACHED_PROCESS,
+                   stdin=subprocess.DEVNULL, check=True, timeout=TIMEOUT * 7)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--prefix", type=Path, default=ROOT / "zig-out")
     args = parser.parse_args()
     exe = (args.prefix / "bin" / ("editor.exe" if os.name == "nt" else "editor")).resolve(strict=True)
     if os.name == "nt":
-        # This worker only needs the standard library. Bypass the Windows
-        # venv redirector, which may give its child a fresh console even
-        # when the redirector itself was started with DETACHED_PROCESS.
-        python = getattr(sys, "_base_executable", None) or sys.executable
-        subprocess.run([python, "-c",
-                        "import sys, platform_console as p; p.windows_worker(p.Path(sys.argv[1]))",
-                        str(exe)], cwd=Path(__file__).parent, creationflags=subprocess.DETACHED_PROCESS,
-                       stdin=subprocess.DEVNULL, check=True, timeout=TIMEOUT * 7)
+        windows_session(exe)
         print("PASS isolated Win32 console, UTF-16 repeats, save, Ctrl+Q/C, CP437, "
               "paste recovery, Escape typeahead, "
               "Compose, Choose, Jobs, Changes, Worker, redirected I/O, typeahead, mode and CP restore")

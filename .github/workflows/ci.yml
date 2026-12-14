@@ -49,6 +49,17 @@ jobs:
       - run: python -m ziglang build test test-apps --summary all
       - run: python -m ziglang build test test-apps native native-static apps wasm pixels studio-web demo-web -Doptimize=ReleaseSafe --summary all
       - run: python tools/verify.py --build zig-out --expect-host ${{ matrix.target }}
+      - name: Build C starters with the commands generated for this host
+        if: runner.os != 'Windows'
+        run: python -I tests/c_starters.py --prefix zig-out
+      - name: Build C starters with MSVC and check Unicode under CP437
+        if: runner.os == 'Windows'
+        shell: cmd
+        run: |
+          for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VSROOT=%%i"
+          if not defined VSROOT exit /b 1
+          call "%VSROOT%\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
+          python -I tests/c_starters.py --prefix zig-out
       - run: python tests/compat.py
       - name: Compare native output with Wasm on this host
         run: python tests/portable_outputs.py
@@ -307,6 +318,7 @@ jobs:
           unzip -q 'release/*.zip' -d "$RUNNER_TEMP/rehearsal"
           cd "$RUNNER_TEMP/rehearsal/tidal-kit"
           python -I tools/verify.py --compare-build "$GITHUB_WORKSPACE"
+          python -I tests/c_starters.py
           python tools/verify.py --terminal --expect-host linux-x64
           python -I tests/doctor.py
           python -I tools/doctor.py --template jobs --json
