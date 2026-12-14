@@ -127,3 +127,74 @@ test "scale maps unaligned, in-place batches with holes and no partial writes" {
     try t.expectEqual(5, tidal_scale_ticks(&axis, a, 5));
     try t.expectEqualDeep([6]f64{ -1, 0, 1, 2, 3, 99 }, a.*);
 }
+
+const Series = @import("series.zig");
+const Point = extern struct { x: f64, y: f64, index: u32, move: u32 };
+
+fn samples(src: ?[*]align(1) const f64, count: u32) ?[]align(1) const f64 {
+    if (count == 0) return &.{};
+    if (count > 1 << 20) return null;
+    return (src orelse return null)[0..count];
+}
+
+export fn tidal_series_nearest(horizontal: ?*align(1) const Axis, xs: ?[*]align(1) const f64, count: u32, position: f64) u32 {
+    const x = Axis.read(horizontal) orelse return failed;
+    const series = Series.init(samples(xs, count) orelse return failed) orelse return failed;
+    return @intCast(series.nearest(x, position) orelse return count);
+}
+
+fn overlaps(src: []align(1) const f64, dst: [*]align(1) Point, n: usize) bool {
+    const a = @intFromPtr(src.ptr);
+    const b = @intFromPtr(dst);
+    return if (a <= b) b - a < src.len * @sizeOf(f64) else a - b < n * @sizeOf(Point);
+}
+
+export fn tidal_series_points(horizontal: ?*align(1) const Axis, vertical: ?*align(1) const Axis, xs: ?[*]align(1) const f64, ys: ?[*]align(1) const f64, count: u32, out: ?[*]align(1) Point, capacity: u32) u32 {
+    const x = Axis.read(horizontal) orelse return failed;
+    const y = Axis.read(vertical) orelse return failed;
+    const series = Series.init(samples(xs, count) orelse return failed) orelse return failed;
+    const values = samples(ys, count) orelse return failed;
+    if (capacity != 0) {
+        const dst = out orelse return failed;
+        const n = @min(capacity, count);
+        if (overlaps(series.xs, dst, n) or overlaps(values, dst, n)) return failed;
+    }
+    var it = series.points(values, x, y) orelse return failed;
+    var size: u32 = 0;
+    while (it.next()) |pt| : (size += 1) {
+        if (size < capacity) out.?[size] = .{ .x = pt.x, .y = pt.y, .index = @intCast(pt.index), .move = @intFromBool(pt.move) };
+    }
+    return size;
+}
+
+test "series validates buffers, reports full size, and preserves a gap on an inverted scale" {
+    var a: Axis = undefined;
+    try t.expectEqual(1, tidal_scale_init(&a, 0, 1, 3, 8, 0));
+    const times = [_]f64{ 0, 1, 2, 3, 4 };
+    const readings = [_]f64{ 2, 2, 0, 3, 3 };
+    const wrong = [_]f64{ 0, 1, 3, 1, 2 };
+    var out: [5]Point = undefined;
+    try t.expectEqual(0, tidal_series_points(&a, &a, null, null, 0, null, 0));
+    try t.expectEqual(failed, tidal_series_points(&a, &a, &wrong, &readings, 5, &out, 5));
+    try t.expectEqual(failed, tidal_series_points(&a, &a, null, &readings, 5, &out, 5));
+    try t.expectEqual(failed, tidal_series_points(&a, null, &times, &readings, 5, &out, 5));
+    try t.expectEqual(failed, tidal_series_points(&a, &a, &times, &readings, 5, null, 1));
+    try t.expectEqual(failed, tidal_series_points(&a, &a, &times, null, 5, &out, 5));
+    try t.expectEqual(failed, tidal_series_points(&a, &a, &times, &readings, failed, &out, 5));
+    var shared = [_]f64{ 0, 1, 2, 3, 4, 0 };
+    try t.expectEqual(failed, tidal_series_points(&a, &a, &shared, &readings, 5, @ptrCast(&shared[3]), 1));
+    try t.expectEqual(failed, tidal_series_points(&a, &a, &times, shared[1..].ptr, 5, @ptrCast(&shared), 1));
+    try t.expectEqual(2, tidal_series_points(&a, &a, &times, &readings, 5, null, 0));
+    out[1].index = 99;
+    try t.expectEqual(2, tidal_series_points(&a, &a, &times, &readings, 5, &out, 1));
+    try t.expectEqual(99, out[1].index);
+    try t.expectEqual(2, tidal_series_points(&a, &a, &times, &readings, 5, &out, 5));
+    try t.expectEqual(Point{ .x = 8, .y = 4, .index = 1, .move = 1 }, out[0]);
+    try t.expectEqual(Point{ .x = 0, .y = 0, .index = 3, .move = 1 }, out[1]);
+    try t.expectEqual(0, tidal_series_nearest(&a, null, 0, 1));
+    try t.expectEqual(2, tidal_series_nearest(&a, &times, 5, 4));
+    try t.expectEqual(5, tidal_series_nearest(&a, &times, 5, 9));
+    try t.expectEqual(failed, tidal_series_nearest(&a, &wrong, 5, 4));
+    try t.expectEqual(failed, tidal_series_nearest(&a, null, 1, 4));
+    try t.expectEqual(failed, tidal_series_nearest(&a, &times, failed, 4));
+}

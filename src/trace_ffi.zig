@@ -205,10 +205,14 @@ export fn tidal_brush_sync(state: ?*State, area: ?*const Rect, count: u32) u32 {
 }
 
 export fn tidal_brush_set(state: ?*State, first: u32, end: u32) u32 {
+    return tidal_brush_set_directional(state, first, end, 0);
+}
+
+export fn tidal_brush_set_directional(state: ?*State, first: u32, end: u32, reverse: u32) u32 {
     const s = state orelse return 0;
-    if (first > end) return 0;
+    if (first > end or reverse > 1) return 0;
     var b = s.decode() orelse return 0;
-    b.set(.{ .first = first, .end = end });
+    b.setDirectional(.{ .first = first, .end = end }, reverse != 0);
     s.* = State.encode(b);
     return 1;
 }
@@ -369,4 +373,21 @@ test "trace ABI checks every word of a live brush and pixel units atomically" {
     try t.expectEqualDeep(before, s);
     try t.expectEqual(2, tidal_brush_event(&s, &eventWords(.{ 2, 0, 1, 0, 4, 1 }), &px));
     try t.expectEqual(0, s.dragging);
+}
+
+test "reverse brush rebase extends the earlier end" {
+    const t = std.testing;
+    var s = std.mem.zeroes(State);
+    const r = Rect{ .x = 0, .y = 0, .w = 10, .h = 4 };
+    try t.expectEqual(1, tidal_brush_sync(&s, &r, 12));
+    try t.expectEqual(1, tidal_brush_set_directional(&s, 4, 9, 1));
+    try t.expectEqual(4, s.current.cursor);
+    const before = s;
+    try t.expectEqual(0, tidal_brush_set_directional(&s, 5, 8, 2));
+    try t.expectEqualDeep(before, s);
+    const shift_left = eventWords(.{ 1, 7, 0, 4, 0, 0 });
+    try t.expectEqual(2, tidal_brush_event(&s, &shift_left, null));
+    try t.expectEqualDeep(Selection{ .first = 3, .end = 9, .cursor = 3 }, s.current);
+    try t.expectEqual(1, tidal_brush_set(&s, 4, 9));
+    try t.expectEqual(8, s.current.cursor);
 }

@@ -331,6 +331,27 @@ uint32_t tidal_scale_ticks(const tidal_scale *scale, double *out, uint32_t capac
 uint32_t tidal_scale_map(const tidal_scale *scale, const double *values,
                          double *out, uint32_t count, uint32_t inverse);
 
+/* Irregular series. xs holds up to 1048576 finite, nondecreasing values.
+ * Duplicate times are allowed. NULL input arrays require count=0.
+ * Nearest returns the first visible row closest to position in screen
+ * space, count on a miss, or UINT32_MAX for malformed data or scale. */
+uint32_t tidal_series_nearest(const tidal_scale *x, const double *xs,
+                              uint32_t count, double position);
+typedef struct tidal_series_point {
+    double x, y;
+    uint32_t index, move;
+} tidal_series_point;
+/* Emit first, min, max and last visible sample in each rounded x column
+ * once in source order. Nonfinite and out-of-domain ys break the line.
+ * move=1 starts a stroke, including at the first point. Other runs within
+ * one column may disappear. Return the full point count (<= count), even
+ * when only the first capacity points fit. Query with NULL out, capacity=0.
+ * Return UINT32_MAX on invalid input. The output must be disjoint from
+ * both input arrays. Both scales and both arrays are read-only. */
+uint32_t tidal_series_points(const tidal_scale *x, const tidal_scale *y,
+                             const double *xs, const double *ys, uint32_t count,
+                             tidal_series_point *out, uint32_t capacity);
+
 /* Portable colors. Mode 0 RGB, 1 standard xterm indexed, 2 monochrome.
  * Contrast is a ratio from 1 to 21, or 0 for an unknown or monochrome mode.
  * Ink returns the more legible input foreground. Ties and monochrome use
@@ -713,6 +734,10 @@ uint32_t tidal_trace_value(const tidal_trace_plot *plot, uint32_t y, uint32_t do
  * first <= end. An empty range clears the selection. */
 uint32_t tidal_brush_sync(tidal_brush *brush, const tidal_rect *area, uint32_t count);
 uint32_t tidal_brush_set(tidal_brush *brush, uint32_t first, uint32_t end);
+/* As set, with reverse=1 to put the active cursor on the first sample
+ * after rebasing a right-to-left selection. Pass 0 for the last sample. */
+uint32_t tidal_brush_set_directional(tidal_brush *brush, uint32_t first, uint32_t end,
+                                     uint32_t reverse);
 /* Both return a tidal_brush_result, or UINT32_MAX on invalid input without
  * changes. Cancel on lost capture or source replacement. The event uses
  * parser_step's six little-endian words. An optional mouse pixel record
