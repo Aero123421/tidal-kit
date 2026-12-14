@@ -50,6 +50,12 @@ Use the most recent complete layout. Call the move operation on a plain arrow in
 
 In C, pass a nonzero query result to `tidal_focus_set`. Go returns an ID and an error for both operations. Zero with no error means no move. The other move methods return a boolean. Zig supports both `ui.view.UI` and `ui.scene.Scene`. With a standalone `ui.scene.Press`, call `sync` after changing focus.
 
+## Keep actions on the screen that received the press
+
+With the C, Rust, Go and Python routers, resizing or destroying the synchronized surface immediately retires the old hit targets, including keyboard confirmation. A resize back to the starting size still needs a fresh layout. Resizing to the current dimensions is a no-op. When switching surfaces, synchronize before routing any events. A press on the old screen cannot finish on the new one, even if the button IDs and positions match.
+
+A change in meaning can leave the geometry untouched. If a different file now occupies the same row, explicitly invalidate the router, then draw and synchronize again. JavaScript's managed loop also guards resize. In Zig, call `Scene.invalidate()` when replacing a page outside the normal draw cycle.
+
 ## How a neighbor wins
 
 1. Use the clipped rectangles of enabled keyboard stops in the active scope. Ignore hidden and fully covered targets. A rightward candidate must start at or beyond the current right edge. The other directions work symmetrically.

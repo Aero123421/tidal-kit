@@ -18,6 +18,34 @@ const allocator = if (builtin.target.cpu.arch.isWasm()) std.heap.wasm_allocator 
 const max_text = 1 << 20;
 const failed = std.math.maxInt(u32);
 const FrameInfo = extern struct { seconds: f64, focused: u32, reduced_motion: u32 };
+
+/// A native router can outlive its surface. Keep the generation counter in
+/// the existing handle allocation, never the renderer's grid, output or
+/// images. Separate owners may release their handles in either order.
+pub const SurfaceLifetime = struct {
+    references: std.atomic.Value(usize) = .init(1),
+    epoch: std.atomic.Value(usize) = .init(0),
+
+    pub fn retain(life: *SurfaceLifetime) void {
+        _ = life.references.fetchAdd(1, .monotonic);
+    }
+
+    pub fn release(life: *SurfaceLifetime) void {
+        if (life.references.fetchSub(1, .acq_rel) == 1) {
+            const ctx: *Context = @fieldParentPtr("lifetime", life);
+            allocator.destroy(ctx);
+        }
+    }
+
+    fn invalidate(life: *SurfaceLifetime) void {
+        _ = life.epoch.fetchAdd(1, .release);
+    }
+
+    pub fn generation(life: *const SurfaceLifetime) usize {
+        return life.epoch.load(.acquire);
+    }
+};
+
 pub const Context = struct {
     renderer: Renderer,
     output: std.ArrayList(u8),
@@ -28,6 +56,7 @@ pub const Context = struct {
     frame_info: FrameInfo = .{ .seconds = 0, .focused = 0, .reduced_motion = 0 },
     requested_fps: u16 = 0,
     pictures: ?*images.Queue = null,
+    lifetime: if (builtin.target.cpu.arch.isWasm()) struct {} else SurfaceLifetime = .{},
 
     fn prepare(ctx: *Context, extent: ?images.Size) ?*images.Queue {
         if (ctx.pictures == null) {
@@ -115,13 +144,14 @@ export fn tidal_create(w: u32, h: u32) ?*Context {
 
 export fn tidal_destroy(handle: ?*Context) void {
     const ctx = handle orelse return;
+    if (!builtin.target.cpu.arch.isWasm()) ctx.lifetime.invalidate();
     if (ctx.pictures) |q| {
         q.deinit();
         allocator.destroy(q);
     }
     ctx.output.deinit();
     ctx.renderer.deinit();
-    allocator.destroy(ctx);
+    if (builtin.target.cpu.arch.isWasm()) allocator.destroy(ctx) else ctx.lifetime.release();
 }
 
 export fn tidal_resize(handle: ?*Context, w: u32, h: u32) u32 {
@@ -130,6 +160,7 @@ export fn tidal_resize(handle: ?*Context, w: u32, h: u32) u32 {
     const changed = w != ctx.renderer.grid.w or h != ctx.renderer.grid.h;
     ctx.renderer.resize(w, h) catch return 0;
     if (changed) {
+        if (!builtin.target.cpu.arch.isWasm()) ctx.lifetime.invalidate();
         if (ctx.pictures) |q| q.discard();
         ctx.resolve();
     }
@@ -141,6 +172,27 @@ export fn tidal_clear(handle: ?*Context, bg: u32) void {
     const ctx = handle orelse return;
     if (ctx.pictures) |q| q.discard();
     ctx.renderer.canvas().clear(.{ .bg = rgb(bg) });
+}
+
+test "native routing tokens outlive their renderer without a separate allocation" {
+    if (builtin.target.cpu.arch.isWasm()) return;
+    const t = std.testing;
+    const ctx = tidal_create(20, 2).?;
+    const life = &ctx.lifetime;
+    life.retain();
+    defer life.release();
+    life.retain();
+    const before = life.generation();
+    const same = tidal_resize(ctx, 20, 2);
+    const invalid = tidal_resize(ctx, 0, 2);
+    const unchanged = life.generation();
+    const resized = tidal_resize(ctx, 8, 4);
+    const after = life.generation();
+    life.release();
+    tidal_destroy(ctx);
+    try t.expect(same == 1 and invalid == 0 and resized == 1);
+    try t.expect(unchanged == before and after != before and life.generation() != after);
+    try t.expectEqual(1, life.references.load(.monotonic));
 }
 
 export fn tidal_fill(handle: ?*Context, x: u32, y: u32, w: u32, h: u32, cp: u32, fg: u32, bg: u32, attrs: u32) void {

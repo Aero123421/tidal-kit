@@ -86,7 +86,8 @@ static void routing(tidal_ctx *ctx, tidal_focus *focus) {
     assert(r.target == UINT32_MAX && !r.captured && !r.inside);
     assert(mouse(focus, TIDAL_MOUSE_MOVE, 11, 4).target == 42);
 
-    /* Every cancellation path must also release a drag before the next move. */
+    /* Hover follows the cursor after cancellation. A still-held move
+     * belongs to the interrupted drag, as does its eventual release. */
     for (int i = 0; i < 7; ++i) {
         controls[0].flags = TIDAL_FOCUS_CAPTURE;
         assert(tidal_focus_sync(focus, ctx, controls, 4, 0));
@@ -104,14 +105,19 @@ static void routing(tidal_ctx *ctx, tidal_focus *focus) {
             assert(tidal_focus_current(focus) == 1 && !tidal_focus_set(focus, 42));
             assert(tidal_focus_hit(focus, 2, 1) == 1 && !tidal_focus_hit(focus, 11, 4));
             assert(!tidal_focus_bounds(focus, 42, &b));
-            r = mouse(focus, TIDAL_MOUSE_PRESS, 11, 4);
+            r = route(focus, TIDAL_MOUSE, TIDAL_MOUSE_NONE, TIDAL_MOUSE_MOVE, 0, 11, 4);
             assert(!r.target && !r.captured && r.consumed);
             assert(tidal_focus_sync(focus, ctx, controls, 4, 0));
             assert(tidal_focus_current(focus) == UINT32_MAX);
             break;
         case 6: assert(route(focus, TIDAL_KEY, TIDAL_KEY_TAB, 0, 0, 0, 0).focused == 42); break;
         }
-        assert(mouse(focus, TIDAL_MOUSE_MOVE, 11, 4).target == 42);
+        r = route(focus, TIDAL_MOUSE, TIDAL_MOUSE_NONE, TIDAL_MOUSE_MOVE, 0, 11, 4);
+        assert(r.target == 42 && !r.captured);
+        r = mouse(focus, TIDAL_MOUSE_MOVE, 11, 4);
+        assert(!r.target && r.consumed);
+        r = mouse(focus, TIDAL_MOUSE_RELEASE, 11, 4);
+        assert(!r.target && r.consumed);
     }
     assert(tidal_focus_set(focus, 42));
     assert(tidal_focus_sync(focus, ctx, controls, 4, 1));
@@ -355,7 +361,61 @@ static void shortcuts(tidal_ctx *ctx, tidal_focus *focus) {
     assert(!tidal_focus_confirmed(focus));
 }
 
+static void lifetime(void) {
+    const tidal_focus_region buttons[] = {
+        {1, {0, 0, 5, 1}, TIDAL_FOCUS_CAPTURE},
+        {2, {10, 0, 8, 1}, TIDAL_FOCUS_CAPTURE},
+    };
+    tidal_ctx *a = tidal_create(20, 2);
+    tidal_ctx *b = tidal_create(20, 2);
+    tidal_focus *f = tidal_focus_create(2);
+    tidal_focus *g = tidal_focus_create(2);
+    assert(a && b && f && g);
+    assert(tidal_focus_sync(f, a, buttons, 2, 0));
+    assert(tidal_focus_sync(g, a, buttons, 2, 0));
+    assert(mouse(f, TIDAL_MOUSE_PRESS, 11, 0).captured == 2);
+    assert(route(g, TIDAL_KEY, TIDAL_KEY_ENTER, 0, 0, 0, 0).target == 1);
+    assert(tidal_focus_confirmed(g) == 1);
+    /* Managed loops can ask for the current size again each draw. */
+    assert(tidal_resize(a, 20, 2));
+    assert(!tidal_resize(a, 0, 0));
+    assert(tidal_focus_pressed(f) == 2 && tidal_focus_hit(f, 11, 0) == 2);
+    assert(tidal_resize(a, 5, 1));
+    tidal_rect box = {0, 0, 777, 0};
+    assert(!tidal_focus_current(f) && !tidal_focus_pressed(f));
+    assert(!tidal_focus_confirmed(g) && !tidal_focus_hit(f, 11, 0));
+    assert(!tidal_focus_set(f, 2) && !tidal_focus_neighbor(f, TIDAL_KEY_LEFT));
+    assert(!tidal_focus_bounds(f, 2, &box) && box.w == 777);
+    assert(tidal_resize(a, 20, 2));
+    tidal_focus_result r = route(g, TIDAL_KEY, TIDAL_KEY_ENTER, 0, 0, 0, 0);
+    assert(!r.target && !r.focused && r.consumed && !tidal_focus_confirmed(g));
+    assert(tidal_focus_sync(f, a, buttons, 2, 0));
+    assert(tidal_focus_current(f) == 2);
+    r = mouse(f, TIDAL_MOUSE_RELEASE, 11, 0);
+    assert(!r.target && r.consumed && !tidal_focus_confirmed(f));
+    assert(mouse(f, TIDAL_MOUSE_PRESS, 11, 0).captured == 2);
+    assert(tidal_focus_sync(f, b, buttons, 2, 0));
+    r = mouse(f, TIDAL_MOUSE_RELEASE, 11, 0);
+    assert(!r.target && r.consumed && !tidal_focus_confirmed(f));
+    assert(route(f, TIDAL_PASTE_BEGIN, 0, 0, 0, 0, 0).target == 2);
+    assert(tidal_focus_sync(f, a, buttons, 2, 0));
+    r = route(f, TIDAL_PASTE_END, 0, 0, 0, 0, 0);
+    assert(!r.target && r.consumed);
+    assert(tidal_focus_sync(g, a, buttons, 2, 0));
+    tidal_destroy(a);
+    assert(!tidal_focus_current(f) && !tidal_focus_hit(g, 0, 0));
+    r = route(f, TIDAL_KEY, TIDAL_KEY_ENTER, 0, 0, 0, 0);
+    assert(!r.target && r.consumed && !tidal_focus_confirmed(f));
+    tidal_focus_destroy(g);
+    assert(tidal_focus_sync(f, b, buttons, 2, 0));
+    assert(route(f, TIDAL_KEY, TIDAL_KEY_ENTER, 0, 0, 0, 0).target == 2);
+    assert(tidal_focus_confirmed(f) == 2);
+    tidal_focus_destroy(f);
+    tidal_destroy(b);
+}
+
 int main(void) {
+    lifetime();
     assert(!tidal_focus_create(0) && !tidal_focus_create(1025));
     tidal_focus_destroy(NULL);
     tidal_focus *maximum = tidal_focus_create(1024);

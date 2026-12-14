@@ -1,11 +1,12 @@
 //! Native focus routing. The host supplies the whole frame in paint order,
 //! then dispatches the original event to the returned target. Only Scene's
-//! clipped geometry and stable IDs survive the call.
+//! clipped geometry, stable IDs and a surface lifetime token survive the call.
 const std = @import("std");
 const builtin = @import("builtin");
 const scene = @import("scene.zig");
 const native = @import("native_widgets.zig");
 const Context = @import("ffi.zig").Context;
+const SurfaceLifetime = @import("ffi.zig").SurfaceLifetime;
 const allocator = if (builtin.is_test) std.testing.allocator else std.heap.page_allocator;
 const max_regions = 1024;
 
@@ -39,19 +40,29 @@ const Result = extern struct {
 const Focus = struct {
     router: scene.Scene,
     scopes: [1]scene.Scope = undefined,
-    ready: bool = false,
+    surface: ?*SurfaceLifetime = null,
+    generation: usize = 0,
     paste_owner: ?scene.Id = null,
     // Keep the keyboard owner from the start of a grab, even when it
     // was null. The captured region may disappear during a layout pass.
     grab: ?struct { target: scene.Id, owner: ?scene.Id } = null,
     press: scene.Press = .{},
 
+    fn live(self: *const Focus) bool {
+        const surface = self.surface orelse return false;
+        return self.generation == surface.generation();
+    }
+
+    fn detach(self: *Focus) void {
+        if (self.surface) |surface| surface.release();
+        self.surface = null;
+    }
+
     fn reconcile(self: *Focus) void {
         const s = &self.router;
         if (self.grab) |g| {
             if (s.focused_id != g.owner or s.captured_id != g.target) {
-                if (g.target != g.owner) s.cancelled_drag = true;
-                s.release();
+                s.cancelCapture();
                 self.grab = null;
             }
         }
@@ -62,6 +73,10 @@ const Focus = struct {
         const s = &self.router;
         if (ctx == null or count > s.regions.len or modal > 1) return false;
         const regions: []const Region = if (count == 0) &.{} else (raw orelse return false)[0..count];
+        const surface = &ctx.?.lifetime;
+        // A press belongs to the painted surface, even when the replacement
+        // has identical bounds and IDs or was resized back to the old size.
+        if (self.surface != surface or !self.live()) tidal_focus_invalidate(self);
         s.beginFrame();
         if (modal != s.depth) {
             if (modal == 1) s.push(1) catch unreachable else _ = s.pop();
@@ -80,13 +95,18 @@ const Focus = struct {
             }) catch return false;
             if (self.grab) |g| {
                 if (g.target == r.id and (r.flags & capture == 0 or
-                    (r.flags & pointer_only == 0) != (r.id == g.owner))) s.release();
+                    (r.flags & pointer_only == 0) != (r.id == g.owner))) s.cancelCapture();
             }
         }
         s.endFrame();
         self.reconcile();
         self.press.sync(s);
-        self.ready = true;
+        if (self.surface != surface) {
+            self.detach();
+            surface.retain();
+            self.surface = surface;
+        }
+        self.generation = surface.generation();
         return true;
     }
 };
@@ -104,13 +124,14 @@ export fn tidal_focus_create(capacity: u32) ?*Focus {
 
 export fn tidal_focus_destroy(handle: ?*Focus) void {
     const self = handle orelse return;
+    self.detach();
     allocator.free(self.router.regions);
     allocator.destroy(self);
 }
 
 export fn tidal_focus_invalidate(handle: ?*Focus) void {
     const self = handle orelse return;
-    if (!self.ready) return;
+    if (self.surface == null) return;
     self.router.invalidate();
     self.paste_owner = null;
     self.grab = null;
@@ -121,45 +142,54 @@ export fn tidal_focus_sync(handle: ?*Focus, ctx: ?*Context, raw: ?[*]const Regio
     const self = handle orelse return 0;
     if (self.sync(ctx, raw, count, modal)) return 1;
     // A rejected frame must never leave partial or stale targets active.
+    self.detach();
     self.* = .{ .router = scene.Scene.init(self.router.regions, &self.scopes) };
     return 0;
 }
 
 export fn tidal_focus_current(handle: ?*const Focus) u32 {
-    return @intCast((handle orelse return 0).router.focused_id orelse 0);
+    const f = handle orelse return 0;
+    if (!f.live()) return 0;
+    return @intCast(f.router.focused_id orelse 0);
 }
 
 export fn tidal_focus_pressed(handle: ?*const Focus) u32 {
-    return @intCast((handle orelse return 0).press.pressed() orelse 0);
+    const f = handle orelse return 0;
+    if (!f.live()) return 0;
+    return @intCast(f.press.pressed() orelse 0);
 }
 
 export fn tidal_focus_confirmed(handle: ?*const Focus) u32 {
-    return @intCast((handle orelse return 0).press.confirmed orelse 0);
+    const f = handle orelse return 0;
+    if (!f.live()) return 0;
+    return @intCast(f.press.confirmed orelse 0);
 }
 
 export fn tidal_focus_hit(handle: ?*const Focus, x: u32, y: u32) u32 {
     const f = handle orelse return 0;
-    if (!f.ready) return 0;
+    if (!f.live()) return 0;
     return @intCast(f.router.hit(x, y) orelse 0);
 }
 
 export fn tidal_focus_neighbor(handle: ?*const Focus, code: u32) u32 {
     const f = handle orelse return 0;
     const Code = @import("input.zig").Code;
-    if (!f.ready or code < @intFromEnum(Code.up) or code > @intFromEnum(Code.right)) return 0;
+    if (!f.live() or code < @intFromEnum(Code.up) or code > @intFromEnum(Code.right)) return 0;
     return @intCast(f.router.neighbor(@enumFromInt(code)) orelse 0);
 }
 
 export fn tidal_focus_set(handle: ?*Focus, id: u32) u32 {
     const self = handle orelse return 0;
-    if (!self.router.focus(id)) return 0;
+    if (!self.live() or !self.router.focus(id)) return 0;
     self.reconcile();
     self.press.sync(&self.router);
     return 1;
 }
 
 export fn tidal_focus_bounds(handle: ?*const Focus, id: u32, out: ?*native.Rect) u32 {
-    const s = &(handle orelse return 0).router;
+    const f = handle orelse return 0;
+    if (!f.live()) return 0;
+    const s = &f.router;
     for (s.regions[0..s.len]) |r| {
         if (r.id != id or r.scope != s.activeScope() or r.disabled or r.hidden) continue;
         const b = r.clip;
@@ -171,9 +201,10 @@ export fn tidal_focus_bounds(handle: ?*const Focus, id: u32, out: ?*native.Rect)
 
 export fn tidal_focus_event(handle: ?*Focus, words: ?*const [6]u32, out: ?*Result) u32 {
     const self = handle orelse return 0;
-    if (!self.ready) return 0;
+    if (self.surface == null) return 0;
     const event = native.eventFromWords(words) orelse return 0;
     const dest = out orelse return 0;
+    if (!self.live()) tidal_focus_invalidate(self);
     const s = &self.router;
     if (event == .paste_begin) self.paste_owner = s.focused_id;
     var result = Result{};

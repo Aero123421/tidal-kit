@@ -834,7 +834,11 @@ enum tidal_track_kind { TIDAL_FIXED = 0, TIDAL_PERCENT = 1, TIDAL_FLEX = 2 };
  * returns NULL for invalid capacity or allocation failure. No allocation
  * per frame or event. Supply all controls in Tab and paint order to sync
  * before painting, after resizing and before routing to changed controls.
- * Neither the context nor region pointers are retained. */
+ * Region pointers and surface buffers are never retained. A lifetime
+ * counter shares the context handle allocation until all synchronized
+ * routers detach. Actual resizing and destruction invalidate routing until
+ * the next successful sync, even after resizing back to the previous size.
+ * Switching to a different surface also cancels capture and paste. */
 typedef struct tidal_focus tidal_focus;
 typedef struct tidal_focus_region { uint32_t id; tidal_rect area; uint32_t flags; } tidal_focus_region;
 enum tidal_focus_flags {
@@ -911,8 +915,8 @@ uint32_t tidal_focus_bounds(const tidal_focus *focus, uint32_t id, tidal_rect *o
  * unless the region is POINTER_ONLY.
  * CAPTURE keeps motion and left release on the pressed control until release,
  * blur, loss of focus/eligibility, removal of CAPTURE or a modal transition.
- * If full coverage hides a captured control, held motion and release are
- * consumed so the drag cannot end on the covering control.
+ * When a capture is cancelled, held motion and release are consumed so
+ * the drag cannot end on another control. Hover and a new press still work.
  * A focus change drops the rest of a bracketed paste. To abandon a pending
  * paste in a retained child, send it focus-out then paste-end directly. */
 uint32_t tidal_focus_event(tidal_focus *focus, const uint32_t event[6], tidal_focus_result *out);
