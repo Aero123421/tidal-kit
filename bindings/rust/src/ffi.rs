@@ -729,6 +729,11 @@ extern "C" {
     pub fn tidal_contrast_ratio(a: u32, b: u32, mode: u32) -> f64;
     pub fn tidal_color_ink(bg: u32, dark: u32, light: u32, mode: u32) -> u32;
     pub fn tidal_color_scale(stops: *const u32, count: u32, out: *mut u32, size: u32) -> u32;
+    pub fn tidal_oklch_from_rgb(rgb: u32, out: *mut f64) -> u32;
+    pub fn tidal_oklch_to_rgb(l: f64, c: f64, h: f64) -> u32;
+    pub fn tidal_oklch_in_gamut(l: f64, c: f64, h: f64) -> u32;
+    pub fn tidal_oklch_max_chroma(l: f64, h: f64) -> f64;
+    pub fn tidal_indexed_color(rgb: u32, out: *mut u32) -> u32;
     pub fn tidal_wrapped_height(
         text: *const u8,
         len: u32,

@@ -16,6 +16,92 @@ pub fn ink(bg: u32, dark: u32, light: u32, mode: Mode) -> u32 {
     unsafe { ffi::tidal_color_ink(bg, dark, light, mode as u32) }
 }
 
+/// A color in cylindrical OKLab. Values are unbounded until conversion.
+///
+/// ```
+/// use tidal_kit::{indexed_color, Oklch};
+/// let mut accent = Oklch::from_rgb(0x69e1e5)?;
+/// accent.h += 60.0;
+/// accent.c = 0.8 * Oklch::max_chroma(accent.l, accent.h);
+/// assert!(accent.in_gamut());
+/// let rgb = accent.to_rgb();
+/// let preview = indexed_color(rgb)?;
+/// assert_eq!(indexed_color(preview.color)?, preview);
+/// # Ok::<(), tidal_kit::Error>(())
+/// ```
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
+pub struct Oklch {
+    /// Lightness from 0 (black) to 1 (white).
+    pub l: f64,
+    /// Nonnegative chroma in OKLab units.
+    pub c: f64,
+    /// Hue in degrees, wrapping every 360 degrees.
+    pub h: f64,
+}
+
+impl Oklch {
+    /// Convert 24-bit sRGB. Gray has exactly zero chroma and hue.
+    /// Values above `0xffffff` return [Error::InvalidRgb].
+    pub fn from_rgb(rgb: u32) -> Result<Self> {
+        check_abi()?;
+        let mut out = [0.0; 3];
+        // SAFETY: the native call writes three doubles and retains no pointer.
+        if unsafe { ffi::tidal_oklch_from_rgb(rgb, out.as_mut_ptr()) } != 1 {
+            return Err(Error::InvalidRgb);
+        }
+        let [l, c, h] = out;
+        Ok(Self { l, c, h })
+    }
+
+    /// Map to 24-bit sRGB by reducing chroma as needed at fixed lightness
+    /// and hue. Nonfinite components become zero, lightness is clamped to
+    /// 0..=1, negative chroma becomes zero and hue wraps.
+    pub fn to_rgb(self) -> u32 {
+        // SAFETY: the native function accepts all scalar inputs.
+        unsafe { ffi::tidal_oklch_to_rgb(self.l, self.c, self.h) }
+    }
+
+    /// Whether the color fits sRGB without adjustment, allowing for matrix
+    /// rounding. Returns false for any nonfinite component.
+    pub fn in_gamut(self) -> bool {
+        // SAFETY: the native function accepts all scalar inputs.
+        unsafe { ffi::tidal_oklch_in_gamut(self.l, self.c, self.h) == 1 }
+    }
+
+    /// End of the continuous sRGB range starting from neutral. Use this for
+    /// a chroma slider. Near blue, larger values can re-enter the gamut,
+    /// so check arbitrary colors with [Self::in_gamut]. Returns zero unless
+    /// `0 < l < 1`. A nonfinite hue is treated as zero degrees.
+    pub fn max_chroma(l: f64, h: f64) -> f64 {
+        // SAFETY: the native function accepts all scalar inputs.
+        unsafe { ffi::tidal_oklch_max_chroma(l, h) }
+    }
+}
+
+/// The renderer's choice for [Mode::Indexed].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct IndexedColor {
+    /// Xterm palette index, skipping configurable slots 0 through 15.
+    pub index: u8,
+    /// Standard sRGB value of that slot, packed as `0xRRGGBB`.
+    pub color: u32,
+}
+
+/// Find the nearest standard xterm color by squared sRGB distance.
+/// Ties choose the lower index. Values above `0xffffff` return [Error::InvalidRgb].
+pub fn indexed_color(rgb: u32) -> Result<IndexedColor> {
+    check_abi()?;
+    let mut out = [0; 2];
+    // SAFETY: the call writes two u32 values and retains no pointer.
+    if unsafe { ffi::tidal_indexed_color(rgb, out.as_mut_ptr()) } != 1 {
+        return Err(Error::InvalidRgb);
+    }
+    Ok(IndexedColor {
+        index: out[0] as u8,
+        color: out[1],
+    })
+}
+
 /// Precompute 1..=65,536 colors from 1..=256 evenly spaced OKLab stops.
 /// A single sample takes the first stop. Larger scales include both ends.
 /// Store the resulting RGB table outside the draw loop.

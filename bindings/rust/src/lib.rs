@@ -57,8 +57,8 @@ pub use app::{
 };
 pub use canvas::{Canvas, StylePatch};
 pub use cells::{
-    ansi_width, color_scale, contrast_ratio, ink, wrapped_height, AnsiColors, AnsiOptions, Cell,
-    Wrap,
+    ansi_width, color_scale, contrast_ratio, indexed_color, ink, wrapped_height, AnsiColors,
+    AnsiOptions, Cell, IndexedColor, Oklch, Wrap,
 };
 pub use diff::{DiffInfo, DiffView};
 pub use document::{
@@ -119,6 +119,7 @@ pub enum Error {
     InvalidSize,
     InvalidCursor,
     InvalidColorScale,
+    InvalidRgb,
     InvalidTheme,
     InvalidWrapWidth,
     InvalidImage,
@@ -168,6 +169,7 @@ impl fmt::Display for Error {
             Self::WrongAbi => "expected Tidal ABI 1",
             Self::InvalidSize => "expected axes of 1..8192 and at most 1,048,576 cells",
             Self::InvalidColorScale => "use 1..256 stops and 1..65536 samples",
+            Self::InvalidRgb => "expected a 24-bit RGB color (0x000000..=0xffffff)",
             Self::InvalidTheme => {
                 "expected 24-bit RGB colors and a background supporting the requested contrast"
             }

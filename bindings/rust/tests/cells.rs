@@ -1,8 +1,8 @@
 use std::time::Duration;
 use tidal_kit::{
-    ansi_width, color_scale, contrast_ratio, ink, wrapped_height, Action, AnsiColors, AnsiOptions,
-    App, Attrs, Error, Event, Mode, Options, Rect, Result, Style, TestScreen, TextArea, Theme,
-    Tidal, Wrap, MAX_TEXT_BYTES,
+    ansi_width, color_scale, contrast_ratio, indexed_color, ink, wrapped_height, Action,
+    AnsiColors, AnsiOptions, App, Attrs, Error, Event, IndexedColor, Mode, Oklch, Options, Rect,
+    Result, Style, TestScreen, TextArea, Theme, Tidal, Wrap, MAX_TEXT_BYTES,
 };
 
 #[test]
@@ -137,6 +137,85 @@ fn headless_check_tracks_a_wide_caret_with_no_text_change() -> Result<()> {
         .attrs
         .contains(Attrs::REVERSE));
     assert_eq!(screen.step_bytes(Duration::ZERO)?, None);
+    Ok(())
+}
+
+#[test]
+fn oklch_round_trips_srgb_including_the_outer_blue_lobe() -> Result<()> {
+    let red = Oklch::from_rgb(0xff0000)?;
+    assert!((red.l - 0.62795536).abs() < 1e-7);
+    assert!((red.c - 0.25768331).abs() < 1e-7);
+    assert!((red.h - 29.233885).abs() < 1e-5);
+    for rgb in [0xff0000, 0x00ff00, 0x0000ff, 0x69e1e5, 0xffc18f] {
+        let color = Oklch::from_rgb(rgb)?;
+        assert!(color.in_gamut());
+        assert_eq!(color.to_rgb(), rgb);
+    }
+    for gray in 0..=255 {
+        let rgb = gray * 0x010101;
+        let color = Oklch::from_rgb(rgb)?;
+        assert_eq!((color.c, color.h), (0.0, 0.0));
+        assert_eq!(color.to_rgb(), rgb);
+    }
+    let blue = Oklch::from_rgb(0x0000ff)?;
+    assert!(Oklch::max_chroma(blue.l, blue.h) < 0.28 && 0.28 < blue.c);
+    assert!(!Oklch { c: 0.28, ..blue }.in_gamut());
+    Ok(())
+}
+
+#[test]
+fn chroma_mapping_wraps_hue_and_handles_nonfinite_components() {
+    for h in [-630.0, 90.0, 450.0] {
+        let color = Oklch { l: 0.6, c: 0.2, h };
+        let c = Oklch::max_chroma(color.l, h);
+        assert!((c - 0.12261436).abs() < 1e-7);
+        assert!(Oklch { c, ..color }.in_gamut());
+        assert!(!color.in_gamut());
+        assert_eq!(color.to_rgb(), 0x9d7c00);
+    }
+    let base = Oklch {
+        l: 0.5,
+        c: 0.1,
+        h: 0.0,
+    };
+    for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        let hue = Oklch { h: bad, ..base };
+        assert!(!hue.in_gamut());
+        assert_eq!(hue.to_rgb(), base.to_rgb());
+        assert_eq!(
+            Oklch::max_chroma(base.l, bad),
+            Oklch::max_chroma(base.l, 0.0)
+        );
+        assert_eq!(Oklch::max_chroma(bad, 0.0), 0.0);
+        assert_eq!(Oklch { l: bad, ..base }.to_rgb(), 0);
+        assert_eq!(Oklch { c: bad, ..base }.to_rgb(), 0x636363);
+    }
+    assert_eq!(Oklch { l: 1.5, ..base }.to_rgb(), 0xffffff);
+    assert_eq!(Oklch { c: -1.0, ..base }.to_rgb(), 0x636363);
+}
+
+#[test]
+fn indexed_color_matches_rendered_foreground_and_background() -> Result<()> {
+    for rgb in [0x1000000, u32::MAX] {
+        assert_eq!(Oklch::from_rgb(rgb), Err(Error::InvalidRgb));
+        assert_eq!(indexed_color(rgb), Err(Error::InvalidRgb));
+    }
+    for (rgb, index, color) in [
+        (0, 16, 0),
+        (0xfe0201, 196, 0xff0000),
+        (0xffffff, 231, 0xffffff),
+        (0x0d0d0d, 232, 0x080808), // Tie with slot 233.
+        (0x111111, 233, 0x121212),
+    ] {
+        assert_eq!(indexed_color(rgb)?, IndexedColor { index, color });
+    }
+    let mut ui = Tidal::new(1, 1)?;
+    ui.set_mode(Mode::Indexed)?;
+    let style = Style::new(0xfe0201, 0x111111);
+    ui.text(0, 0, "X", style)?;
+    let bytes = String::from_utf8_lossy(ui.render()?);
+    assert!(bytes.contains(&format!("38;5;{}", indexed_color(style.fg)?.index)));
+    assert!(bytes.contains(&format!("48;5;{}", indexed_color(style.bg)?.index)));
     Ok(())
 }
 

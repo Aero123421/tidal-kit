@@ -421,6 +421,10 @@ Call `Theme::from_colors(0xffffff, 0x333333, 0xffc18f, true)?` once at startup. 
 
 Colors must fit in 24 bits. A background such as `0x808080` cannot support 7:1 text. On `Error::InvalidTheme`, choose another background or use `Theme::HIGH_CONTRAST_LIGHT` or `Theme::HIGH_CONTRAST_DARK`. Include a label or attribute so users can identify status in monochrome.
 
+For a palette editor, start with `let mut accent = Oklch::from_rgb(theme.accent)?;`. Rotate hue in degrees with `accent.h += 60.0;` and call `accent.to_rgb()` to reduce chroma as needed for sRGB. For a chroma slider starting at gray, use `Oklch::max_chroma(accent.l, accent.h)` as the upper bound. Near blue, some stronger colors fit again beyond this limit, so use `accent.in_gamut()` to check an individual color.
+
+Preview indexed output with `let swatch = indexed_color(accent.to_rgb())?;`. The renderer sends `swatch.index` to the terminal. Use `swatch.color` for the corresponding standard xterm RGB preview.
+
 ## Color a reading and scroll its details
 
 Build an OKLab scale once for a range of readings. Keep the value in the label so it is readable without color. Use `ui.mode()` to choose the foreground after accounting for indexed output. In monochrome `ink` takes the first candidate and `contrast_ratio` returns `None`.
