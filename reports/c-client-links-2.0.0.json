@@ -18,7 +18,7 @@
         "include/tidal.h": "0e52f664f4f0db5d3097b6e5ec9f326721875eb30f72bc59cd6c17e4e95d9a4d",
         "include/tidal_app.h": "09eb60a9958be5454a70826f05a6cae845cca8c087b729fec1d29a3d92c9492f",
         "include/tidal_pixels.h": "e0328b941b2138e4f1db766858e60698121bfede1341a8484dea8435681d0122",
-        "lib/libtidal.so": "38a67c3e30a46e00eb70f73c0287de3a322942eb2b21433b8cc4f0e2f12a456c",
+        "lib/libtidal.so": "fa892bd26af3bf0613c74d65dae336c052d3b75ece81440575347b9ac3ce62fb",
         "lib/libtidal_pixels.so": "fe3b648827b67a29d71ff5c9ddaf3ef20a3a2a1541b49f1caf26dbbf5d0367c0"
       }
     },
@@ -35,7 +35,7 @@
         "include/tidal.h": "0e52f664f4f0db5d3097b6e5ec9f326721875eb30f72bc59cd6c17e4e95d9a4d",
         "include/tidal_app.h": "09eb60a9958be5454a70826f05a6cae845cca8c087b729fec1d29a3d92c9492f",
         "include/tidal_pixels.h": "e0328b941b2138e4f1db766858e60698121bfede1341a8484dea8435681d0122",
-        "lib/libtidal.so": "b4786abc1f1cba6777f5688aea311540268dbc4c6193b41e06153f2b4eeef9ac",
+        "lib/libtidal.so": "f63915f2e82580701e22ff01fc2c17082662dc338e1cc576e88d208475fca5cf",
         "lib/libtidal_pixels.so": "1b735ef14632f1fb17e37cab4875c3cb5ce19f2d22acb23deb061d2b665710a7"
       }
     },
@@ -52,7 +52,7 @@
         "include/tidal.h": "0e52f664f4f0db5d3097b6e5ec9f326721875eb30f72bc59cd6c17e4e95d9a4d",
         "include/tidal_app.h": "09eb60a9958be5454a70826f05a6cae845cca8c087b729fec1d29a3d92c9492f",
         "include/tidal_pixels.h": "e0328b941b2138e4f1db766858e60698121bfede1341a8484dea8435681d0122",
-        "lib/libtidal.dylib": "8cadeecafb6eca50a7e90b1d780d92df725a6af3ff5987fd2c392045825b4aeb",
+        "lib/libtidal.dylib": "7ad7d41c8410b60f31bdb54cb5155ea3ef9e7cbc16444d370867d9f701062a5e",
         "lib/libtidal_pixels.dylib": "1ca1ce8e1586e4976fb4494bfafe3eb70dd8b3a492bfc2e17f45f5088ba91a19"
       }
     },
@@ -70,7 +70,7 @@
         "include/tidal.h": "0e52f664f4f0db5d3097b6e5ec9f326721875eb30f72bc59cd6c17e4e95d9a4d",
         "include/tidal_app.h": "09eb60a9958be5454a70826f05a6cae845cca8c087b729fec1d29a3d92c9492f",
         "include/tidal_pixels.h": "e0328b941b2138e4f1db766858e60698121bfede1341a8484dea8435681d0122",
-        "bin/tidal.dll": "022ddfbb4c9b2c54cb0e29b63968b53a9175e973a6dc6dfa2e25f122f23e0548",
+        "bin/tidal.dll": "26e4ba44b900da47a202f81090cf82ef381cc7c5c5670572602ff08a35528961",
         "bin/tidal_pixels.dll": "888a50be7ab14af9ad91750299949b6eff56f715ba48f931845454b25a80cab8",
         "lib/tidal.lib": "cdae1910260d2bf4f36797ca1abc78a2532c6bf6284bb5195015d6a96e04a710",
         "lib/tidal_pixels.lib": "597d97695ede705992fd11822874e47cf94a3316054bab16578dfbb6d7a43e19"
