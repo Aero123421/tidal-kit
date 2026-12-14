@@ -560,6 +560,15 @@ export interface Region extends Pick<Tidal,
   "ansiLine" | "ansiWidth" | "cellAt" | "textCursor" | "setTextCursor" | "clearTextCursor" |
   "fill" | "text" | "panel" | "progress" | "line" | "drawRGB" | "measureImage" | "paneMap" | "draw" | "inspect"> {}
 
+export interface SeriesPoint {
+  /** Projected screen coordinates, before rounding. */
+  x: number;
+  y: number;
+  /** Original zero-based sample index. */
+  index: number;
+  /** Start a new stroke here, including after a gap. */
+  move: boolean;
+}
 export type ScaleKind = "linear" | "log";
 export type ScaleValues = Float64Array | Float32Array | readonly number[];
 /** Immutable axis, usable while the screen is open. Values outside the
@@ -573,6 +582,12 @@ export declare class Scale {
   /** Up to 1,048,576 inputs. Returns a new array and preserves indices. */
   projectMany(values: ScaleValues): Float64Array;
   invertMany(positions: ScaleValues): Float64Array;
+  /** First closest visible source index in screen space, or null on a miss.
+   * xs must be finite and nondecreasing. Duplicate values are allowed. */
+  nearest(xs: ScaleValues, position: number): number | null;
+  /** Up to four readings per rounded x column in source order. Use axes
+   * from the same screen and finite nondecreasing xs. Invalid ys break strokes. */
+  points(yScale: Scale, xs: ScaleValues, ys: ScaleValues): SeriesPoint[];
 }
 
 export interface DocumentOptions {
@@ -987,6 +1002,8 @@ export declare class Brush {
   sync(area: Tidal | Region, count: number): SampleRange | null;
   /** After trace or sync, clamp to available samples. Pass null to clear. */
   set(range: SampleRange | null): void;
+  /** Set [first,end). True puts the active cursor on first for Shift+arrow. */
+  setDirectional(first: number, end: number, reverse: boolean): void;
   /** Route absolute mouse events, including captured drags outside the lane.
    * Forward keyboard events to the active lane. Only ignored is unhandled. */
   handle(event: InputEvent): BrushEffect;

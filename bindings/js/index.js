@@ -158,8 +158,8 @@ export class Tidal {
   }
 
   // Text input and snapshot output are synchronous and never overlap.
-  // Text uses up to 1 MiB plus a header. A trace can reuse up to 4 MiB
-  // plus its records. Never cache a view across memory.grow.
+  // A series uses two input doubles and up to one 24-byte point per
+  // sample. Never cache a view across memory.grow.
   #reserve(needed) {
     if (this.#capacity >= needed) return true;
     const capacity = Math.max(256, needed, Math.min(MAX, 2 * this.#capacity));
@@ -1847,6 +1847,14 @@ function numericSamples(values, Type) {
   return samples;
 }
 
+function scaleInput(w, ptr, samples) {
+  if (littleEndian) new Float64Array(w.memory.buffer, ptr, samples.length).set(samples);
+  else {
+    const view = new DataView(w.memory.buffer, ptr, samples.length * 8);
+    for (let i = 0; i < samples.length; i++) view.setFloat64(8 * i, samples[i], true);
+  }
+}
+
 function scaleOutput(w, ptr, count) {
   if (littleEndian) return new Float64Array(w.memory.buffer, ptr, count).slice();
   const output = new Float64Array(count), data = new DataView(w.memory.buffer, ptr, count * 8);
@@ -1865,11 +1873,11 @@ export class Scale {
     Object.freeze(this);
   }
 
-  #stage(count) {
-    // One aligned record followed by the output doubles. Amortize growth
+  #stage(count, extra = 0) {
+    // One aligned record followed by doubles. Amortize growth
     // above the screen's usual 1 MiB scratch buffer for streaming data.
     const capacity = count > MAX / 8 ? 2 ** Math.ceil(Math.log2(count)) : count;
-    const ptr = Math.ceil(screenScratch(this.#screen, 11 + 2 * capacity) / 8) * 8;
+    const ptr = Math.ceil(screenScratch(this.#screen, 11 + 2 * (capacity + extra)) / 8) * 8;
     new Uint8Array(inputCore(this.#screen).memory.buffer, ptr, 40).set(this.#state);
     return ptr;
   }
@@ -1897,17 +1905,57 @@ export class Scale {
     const samples = numericSamples(values, Float64Array), count = samples.length;
     const ptr = this.#stage(count), data = ptr + 40, w = inputCore(this.#screen);
     // The native map may overwrite its input. Only pass our private copy.
-    if (littleEndian) new Float64Array(w.memory.buffer, data, count).set(samples);
-    else {
-      const view = new DataView(w.memory.buffer, data, count * 8);
-      for (let i = 0; i < count; i++) view.setFloat64(8 * i, samples[i], true);
-    }
+    scaleInput(w, data, samples);
     if (!w.tidal_scale_map(ptr, data, data, count, inverse)) throw new Error("Scale mapping failed");
     return scaleOutput(w, data, count);
   }
 
   projectMany(values) { return this.#many(values, 0); }
   invertMany(positions) { return this.#many(positions, 1); }
+
+  nearest(xs, position) {
+    if (typeof position !== "number") throw new TypeError("Expected a numeric position");
+    const x = numericSamples(xs, Float64Array);
+    const ptr = this.#stage(x.length), w = inputCore(this.#screen);
+    if (!w.tidal_series_nearest) throw new Error("nearest requires a matching tidal.wasm");
+    scaleInput(w, ptr + 40, x);
+    const i = w.tidal_series_nearest(ptr, ptr + 40, x.length, position) >>> 0;
+    if (i > x.length) throw new RangeError("Expected finite nondecreasing x values");
+    return i === x.length ? null : i;
+  }
+
+  points(yScale, xs, ys) {
+    if (!(yScale instanceof Scale) || yScale.#screen !== this.#screen)
+      throw new TypeError("Expected a y scale from the same screen");
+    const x = numericSamples(xs, Float64Array), y = numericSamples(ys, Float64Array);
+    const count = x.length;
+    if (y.length !== count) throw new RangeError("Expected equal x and y sample counts");
+    // Reserve for typical terminal widths first. The API reports the full
+    // point count, so a wider plot needs at most one retry after growth.
+    let capacity = Math.min(count, 1024);
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const ptr = this.#stage(count * 2, 5 + 3 * capacity), w = inputCore(this.#screen);
+      if (!w.tidal_series_points) throw new Error("points requires a matching tidal.wasm");
+      const xp = ptr + 80, yp = xp + 8 * count, out = yp + 8 * count;
+      new Uint8Array(w.memory.buffer, ptr + 40, 40).set(yScale.#state);
+      scaleInput(w, xp, x);
+      scaleInput(w, yp, y);
+      const n = w.tidal_series_points(ptr, ptr + 40, xp, yp, count, out, capacity) >>> 0;
+      if (n > count) throw new RangeError("Expected finite nondecreasing x values");
+      if (n > capacity) {
+        capacity = Math.min(count, 2 ** Math.ceil(Math.log2(n)));
+        continue;
+      }
+      const view = new DataView(w.memory.buffer, out, n * 24), points = new Array(n);
+      for (let i = 0; i < n; i++) {
+        const at = 24 * i;
+        points[i] = { x: view.getFloat64(at, true), y: view.getFloat64(at + 8, true),
+          index: view.getUint32(at + 16, true), move: !!view.getUint32(at + 20, true) };
+      }
+      return points;
+    }
+    throw new Error("Series changed during projection");
+  }
 }
 
 function drawTrace(ui, area, values, { x, y, width, height, extent = null, style = {},
@@ -2082,11 +2130,17 @@ export class Brush {
     this.#accept(ui, ptr, true);
     return this.range;
   }
-  set(range) {
-    const [first, end] = traceRange(range);
+  set(range) { this.setDirectional(...traceRange(range), false); }
+  setDirectional(first, end, reverse) {
+    uint(first, "first", 0xffffffff);
+    uint(end, "end", 0xffffffff);
+    if (typeof reverse !== "boolean") throw new TypeError("Expected boolean reverse");
     const ui = this.#screen;
     const { w, ptr } = this.#prepare(ui);
-    if (!w.tidal_brush_set(ptr, first, end)) throw new RangeError("Invalid brush range");
+    if (reverse && !w.tidal_brush_set_directional)
+      throw new Error("Reverse brush selection requires a matching tidal.wasm");
+    const ok = reverse ? w.tidal_brush_set_directional(ptr, first, end, 1) : w.tidal_brush_set(ptr, first, end);
+    if (!ok) throw new RangeError("Invalid brush range");
     this.#accept(ui, ptr);
   }
   #result(ui, ptr, result) {

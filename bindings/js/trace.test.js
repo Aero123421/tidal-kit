@@ -231,3 +231,36 @@ test("user getters run before staging and a closed screen cannot strand a previe
   assert.equal(brush.handle(mouse("release", 0, 0)), "ignored");
   assert.equal(brush.cursor, 1);
 });
+
+test("directional selections keep the active end across a window rebase", async t => {
+  const ui = await screen(t), brush = new Brush();
+  brush.sync(ui, 10);
+  brush.setDirectional(2, 6, true);
+  assert.equal(brush.cursor, 2);
+  assert.equal(brush.handle(key("left", true)), "changed");
+  assert.deepEqual(brush.range, { first: 1, end: 6 });
+  assert.throws(() => brush.setDirectional(2, 6, 1), TypeError);
+  assert.throws(() => brush.setDirectional(6, 2, false), RangeError);
+  assert.equal(brush.cursor, 1);
+  brush.setDirectional(5, 20, false);
+  assert.equal(brush.cursor, 9);
+  brush.setDirectional(5, 5, true);
+  assert.equal(brush.range, null);
+});
+
+test("optional series and directional selection exports leave legacy operations available", async t => {
+  const instantiate = WebAssembly.instantiate;
+  t.mock.method(WebAssembly, "instantiate", async (...args) => {
+    const { exports } = await instantiate(...args);
+    return { exports: { ...exports, tidal_series_nearest: undefined, tidal_series_points: undefined,
+      tidal_brush_set_directional: undefined } };
+  });
+  const ui = await screen(t), brush = new Brush(), axis = ui.scale(0, 1, 0, 10);
+  assert.equal(axis.project(0.5), 5);
+  assert.throws(() => axis.nearest([1], 1), /matching/);
+  assert.throws(() => axis.points(axis, [1], [1]), /matching/);
+  brush.sync(ui, 10);
+  brush.set({ first: 0, end: 4 });
+  assert.throws(() => brush.setDirectional(0, 4, true), /matching/);
+  assert.equal(brush.cursor, 3);
+});

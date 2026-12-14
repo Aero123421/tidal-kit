@@ -758,11 +758,14 @@ const plot = ui.region({ x: 4 });
 if (plot.width && plot.height >= 3) {
   const time = plot.scale(0, 60, 0, 2 * plot.width - 1);
   const signal = plot.scale(1, 100, 4 * plot.height - 1, 0, "log");
-  const x = time.projectMany([0, 4, 8, 19, 23, 41, 60]).map(Math.round);
-  const y = signal.projectMany([2, 70, 22, NaN, 4, 32, 9]).map(Math.round);
-  for (let i = 1; i < x.length; i++) {
-    if (Number.isFinite(y[i - 1]) && Number.isFinite(y[i]))
-      plot.line(x[i - 1], y[i - 1], x[i], y[i]);
+  const seconds = [0, 4, 8, 19, 23, 41, 60];
+  const readings = [2, 70, 22, NaN, 4, 32, 9];
+  let lastX = 0, lastY = 0;
+  for (const p of time.points(signal, seconds, readings)) {
+    const x = Math.round(p.x), y = Math.round(p.y);
+    plot.line(p.move ? x : lastX, p.move ? y : lastY, x, y);
+    lastX = x;
+    lastY = y;
   }
   for (const tick of signal.ticks(3)) {
     const dot = signal.project(tick);
@@ -770,6 +773,10 @@ if (plot.width && plot.height >= 3) {
   }
 }
 ```
+
+For a click, `time.nearest(seconds, 2 * (event.x - 4) + 0.5)` returns the closest visible source index in screen space, or `null`. Ties favor the first index. Missing readings are still selectable. Pass the same finite, nondecreasing times you drew. Both methods copy and validate the data on each call, so prefer a typed array for large series.
+
+`time.points(signal, seconds, readings)` uses two axes from the same screen. Each rounded x column keeps up to four source readings in order (first, minimum, maximum and last). A point has projected `x`, `y`, the original `index` and a `move` flag that starts a stroke. Smaller runs in the same column may disappear. For a selection on an index-based `ui.trace` chart, call `brush.setDirectional(first, end, true)` after synchronizing a `Brush` to put its cursor on the first selected sample. Pass `false` for the last. The end index is exclusive.
 
 Keep the latest `time` axis for picking. For example, `time.invert(2 * (event.x - 4) + 0.5)` maps a screen column’s center to seconds. Rebuild the axes when the plot size changes. Both intervals need distinct finite endpoints. The default scale is linear. Log domains must be positive.
 

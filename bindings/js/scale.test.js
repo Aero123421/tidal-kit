@@ -116,3 +116,53 @@ test("legacy Wasm still supports ordinary drawing without scale exports", async 
   assert.throws(() => ui.scale(0, 1, 0, 1), /matching/);
   assert.equal(ui.text(0, 0, "ok"), 2);
 });
+
+test("irregular series retain extrema in source order and break paths at missing readings", async t => {
+  const ui = await screen(t), time = ui.scale(0, 5, 5, 0);
+  const height = ui.region().scale(0, 100, 0, 100);
+  const xs = Float64Array.of(-2, -1, 0, 0, 0, 0, 0, 1, 2, 3, 4, 5, 6).subarray(1);
+  const ys = Float32Array.of(0, 0, 55, 60, 30, 40, 51, NaN, 38, 50, 110, 99, 0).subarray(1);
+  assert.deepEqual(time.points(height, xs, ys), [
+    { x: 5, y: 55, index: 1, move: true },
+    { x: 5, y: 60, index: 2, move: false },
+    { x: 5, y: 30, index: 3, move: false },
+    { x: 5, y: 51, index: 5, move: false },
+    { x: 3, y: 38, index: 7, move: true },
+    { x: 2, y: 50, index: 8, move: false },
+    { x: 0, y: 99, index: 10, move: true },
+  ]);
+  assert.equal(time.nearest(xs, 4.5), 1);
+  assert.equal(time.nearest(xs, 4), 6); // missing y can still be inspected
+  for (const p of [-0.1, 6, NaN, Infinity]) assert.equal(time.nearest(xs, p), null);
+  assert.equal(time.nearest([], 3), null);
+  assert.equal(time.nearest([-3, -2, 6], 3), null);
+  assert.deepEqual(time.points(height, [], []), []);
+  const log = ui.scale(100, 1, 0, 20, "log");
+  assert.equal(log.nearest([1, 100], 9), 1); // display distance, not raw value
+  assert.deepEqual(log.points(height, [10, 10, 10], [2, Infinity, 5]).map(p => p.move), [true, true]);
+});
+
+test("series retries wide plots, handles dense columns and rechecks ownership after getters", async t => {
+  const ui = await screen(t), axis = ui.scale(0, 4096, 0, 4096);
+  const xs = Float64Array.from({ length: 4097 }, (_, i) => i);
+  const points = axis.points(axis, xs, xs);
+  assert.equal(points.length, 4097);
+  assert.deepEqual(points.at(-1), { x: 4096, y: 4096, index: 4096, move: false });
+  const dense = new Float64Array(1 << 20).fill(12);
+  assert.deepEqual(axis.points(axis, dense, dense).map(p => p.index), [0, dense.length - 1]);
+  assert.equal(axis.nearest(dense, 18), 0);
+  assert.equal(points[123].index, 123);
+  for (const bad of [[0, 2, 1], [0, NaN, 1], [0, Infinity, 1]]) {
+    assert.throws(() => axis.nearest(bad, 1), RangeError);
+    assert.throws(() => axis.points(axis, bad, [1, 2, 3]), RangeError);
+  }
+  assert.throws(() => axis.nearest([1], "1"), TypeError);
+  assert.throws(() => axis.nearest(new Array((1 << 20) + 1), 3), RangeError);
+  assert.throws(() => axis.points(axis, [0], []), RangeError);
+  const other = await screen(t);
+  assert.throws(() => axis.points(other.scale(1, 2, 1, 2), [1], [1]), TypeError);
+  const ys = [0];
+  Object.defineProperty(ys, 0, { get() { ui.destroy(); return 3; } });
+  assert.throws(() => axis.points(axis, [2], ys), /closed/);
+  assert.throws(() => axis.nearest([2], 2), /closed/);
+});

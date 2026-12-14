@@ -752,11 +752,14 @@ const plot = ui.region({ x: 4 });
 if (plot.width && plot.height >= 3) {
   const time = plot.scale(0, 60, 0, 2 * plot.width - 1);
   const signal = plot.scale(1, 100, 4 * plot.height - 1, 0, "log");
-  const x = time.projectMany([0, 4, 8, 19, 23, 41, 60]).map(Math.round);
-  const y = signal.projectMany([2, 70, 22, NaN, 4, 32, 9]).map(Math.round);
-  for (let i = 1; i < x.length; i++) {
-    if (Number.isFinite(y[i - 1]) && Number.isFinite(y[i]))
-      plot.line(x[i - 1], y[i - 1], x[i], y[i]);
+  const seconds = [0, 4, 8, 19, 23, 41, 60];
+  const readings = [2, 70, 22, NaN, 4, 32, 9];
+  let lastX = 0, lastY = 0;
+  for (const p of time.points(signal, seconds, readings)) {
+    const x = Math.round(p.x), y = Math.round(p.y);
+    plot.line(p.move ? x : lastX, p.move ? y : lastY, x, y);
+    lastX = x;
+    lastY = y;
   }
   for (const tick of signal.ticks(3)) {
     const dot = signal.project(tick);
@@ -764,6 +767,10 @@ if (plot.width && plot.height >= 3) {
   }
 }
 ```
+
+クリック時に `time.nearest(seconds, 2 * (event.x - 4) + 0.5)` を呼ぶと、表示範囲内で画面上の距離が最も近い元データの添字を取得できます。該当なしは `null`、同距離なら先頭の添字です。欠測値も選択できます。時刻は有限値を昇順（重複可）で渡します。どちらのメソッドも呼び出しごとにデータをコピーして検証するので、大量のデータでは型付き配列を推奨します。
+
+`time.points(signal, seconds, readings)` には同じ画面の軸を使います。x 座標を丸めた各列から先頭、最小、最大、末尾の最大 4 点を元の順で残します。各点には変換後の `x`、`y`、元の添字 `index` と、新しい線の始まりを示す `move` が入ります。同じ列に複数の線がある場合、短い線が省かれることがあります。添字を横軸にする `ui.trace` の場合は、`Brush` を同期してから `brush.setDirectional(first, end, true)` で選択範囲の先頭にカーソルを置けます。末尾に置くには `false` を指定します。`end` 自体は範囲に含みません。
 
 直近の描画で作った `time` を保持すると、`time.invert(2 * (event.x - 4) + 0.5)` でクリックした列の中心を秒に戻せます。表示サイズが変わったら軸を作り直します。入力と出力の各区間には異なる有限の端点が必要です。既定は線形で、対数軸では入力区間の両端を正にします。
 
