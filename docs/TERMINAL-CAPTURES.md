@@ -41,6 +41,8 @@ zig-out/bin/contact-sheet docs/inspect.png docs/easing.png docs/palette.png \
 | `palette --mono --format python` | [Braille wheel](palette-mono.png) with a reversed cursor. Press **x**. | The three controls for input, cancel and apply remain available. |
 | `sheet --images=cells` | Compare the [cell chart](sheet-cells.png) with the pixel view. Press **g**, type `E3:F4`, then **Enter** for [statistics over four values](sheet-range.png). | The range and active cell survive. |
 | `sheet --mono` | Shift+Down, Shift+Right. Check [selection without color](sheet-mono.png). | The cursor and selection remain distinct. |
+| [Files](FILES.md) | Run `files src` at 116 × 24. Move down past `design.zig`, then back up to put it [near the middle](files.png). Repeat with [`--theme paper --density spacious`](files-paper.png) before `src`. | At 56 × 12, press Tab to switch between the [same entry](files-list.png) and its [source](files-preview.png). |
+| [Frozen layout](LAYOUT-INSPECTION.md) | Run `files --inspect-layout 38 14 reports`. Press Esc, move down to `interactive-target25-2.0.0.json` and press F12. Resize to 96 × 19 for the [captured frame and its measurements](layout-viewer.png). | At 36 × 8, the original 38 columns still exist. Tab shows the measurements on their own. |
 | [Logs](LOGS.md) | Press Ctrl+F, type `S19` and press Enter. The [second of six matches](logs.png) is the error on line 20. | [The log fills the width](logs-narrow.png) at 56 × 16. Press Tab to see the files. Returning keeps the selection. |
 | [Go chart](PANES.md) | Run [the Go example](../bindings/go/cmd/pixels/main.go) with pixel support. Press Right to select 10:00. | [The point stays round](go-chart.png) as the scale changes. |
 

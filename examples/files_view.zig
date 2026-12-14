@@ -54,7 +54,13 @@ fn drawList(m: *Model, c: Canvas) void {
         return;
     }
     const query = ui.search.Query.init(m.query.text());
-    for (0..@min(c.h, m.count - m.selection.first)) |y| {
+    const visible = @min(c.h, m.count - m.selection.first);
+    const parent = if (m.trace) |trace| trace.sink.note(.list, "files", ui.data.area(rows(c, 0, visible)), .{
+        .pointer = m.inspection == null,
+        .focusable = true,
+        .focused = m.focus and !m.reading and !m.editing and m.inspection == null,
+    }) else null;
+    for (0..visible) |y| {
         const i = y + m.selection.first;
         const e = m.dir.entries[m.indices[i]];
         const dir = e.kind == .directory;
@@ -70,6 +76,19 @@ fn drawList(m: *Model, c: Canvas) void {
             .state = .{ .selected = selected, .focused = selected and m.focus and !m.reading and !m.editing and m.inspection == null, .hovered = m.hover == i, .pressed = m.pressed == i },
         });
         if (selected) m.path_hint = measured.clipped or !std.mem.eql(u8, e.name, e.display);
+        if (m.trace) |trace| {
+            const index = trace.sink.note(.label, null, measured.label, .{
+                .parent = parent,
+                .part = if (dir) .title else .body,
+                .text_cells = measured.label_cells,
+            });
+            if (selected and !m.reading and m.inspection == null) trace.selected = index;
+            if (measured.meta.w != 0) _ = trace.sink.note(.label, null, measured.meta, .{
+                .parent = parent,
+                .part = .secondary,
+                .text_cells = measured.meta.w,
+            });
+        }
     }
 }
 
@@ -77,6 +96,11 @@ fn drawDetail(m: *Model, c: Canvas, top: usize, header: bool) void {
     const body = rows(c, top, c.h -| top);
     m.pane = ui.data.area(body);
     const e = m.selected() orelse return;
+    if (m.trace) |trace| _ = trace.sink.note(.custom, "preview", m.pane, .{
+        .pointer = m.inspection == null and !m.reading,
+        .focusable = true,
+        .focused = m.focus and m.reading and m.inspection == null,
+    });
     m.ensureDetail();
     const d = &m.detail;
     d.fit(body.w, body.h);
@@ -91,12 +115,12 @@ fn drawDetail(m: *Model, c: Canvas, top: usize, header: bool) void {
         ui.workspace.heading(c, m.system, .{ .title = e.display, .inset = inset, .meta = meta });
     }
     if (d.message.len > 0) {
-        if (m.reading and m.focus and inset > 0)
+        if (m.reading and m.focus and m.inspection == null and inset > 0)
             body.put(inset - 1, 0, ' ', m.system.style(.marker, .{ .focused = true }));
         _ = body.text(inset, 0, d.message, m.system.style(.secondary, .{}));
         return;
     }
-    preview.draw(body, m.system, if (e.kind == .directory) "" else e.display, lines, d.first, d.column, m.focus and m.reading);
+    preview.draw(body, m.system, if (e.kind == .directory) "" else e.display, lines, d.first, d.column, m.focus and m.reading and m.inspection == null);
 }
 
 const guide = [_][2]Text{
@@ -130,15 +154,51 @@ fn help(m: *Model, c: Canvas) void {
     }
 }
 
+fn notice(m: *Model, c: Canvas) void {
+    const why = m.notice.?;
+    const message: Text = switch (why) {
+        .check_filter => "Check filter",
+        .filter => "Filter input rejected",
+        .paste => "Paste rejected",
+        .see_name => "End to see name",
+        .resize => "Resize or F2 for path",
+        .raw => "Redirect --print0 output",
+        .gone => "Entry gone",
+        .changed => "Entry changed",
+        .open => "Cannot open directory",
+        .denied => "Permission denied",
+        .capture => "Layout capture unavailable",
+    };
+    const reload = why == .gone or why == .changed or why == .open or why == .denied;
+    const action = if (reload)
+        Action{ .id = .refresh, .key = "Ctrl+R", .label = "Reload" }
+    else
+        Action{ .id = .back, .key = "Esc", .label = if (m.inspection != null or m.reading or m.help) "Back" else if (m.editing) "Clear" else "Quit" };
+    const inset = m.system.inset(c.w);
+    const width = c.w - 2 * inset;
+    const room = width -| (action.key.len + 3);
+    var label_width = width;
+    if (room >= @min(message.len, 10)) {
+        var hint = action;
+        if (room < message.len + action.label.len + 1) hint.label = "";
+        const size = hint.key.len + (if (hint.label.len > 0) hint.label.len + 1 else 0);
+        const bar = c.view(.{ .x = inset + width - size, .w = size, .h = 1 });
+        const frame = m.footer.draw(bar, &.{hint}, .{ .theme = m.system.theme, .padding = 0 }) catch unreachable;
+        if (m.trace) |trace| trace.hints(bar, &.{hint}, &frame);
+        label_width = width - size - 2;
+    } else m.footer.invalidate();
+    ui.widgets.label(c.view(.{ .x = inset, .w = label_width, .h = 1 }), message, .left, m.system.style(.warning, .{}));
+}
+
 fn legend(m: *Model, c: Canvas) void {
-    var actions: [10]Action = undefined;
+    var actions: [11]Action = undefined;
     var n: usize = 0;
     const editing = m.editing and !m.reading and !m.help;
     const current = m.selected();
     if (m.inspection != null) {
         const e = current.?;
         if (canIdentify(m, e.display) and !m.rejected) {
-            actions[n] = .{ .id = .accept, .key = "Enter", .label = if (e.kind == .directory) "Open" else "Choose", .compact = "", .priority = 10 };
+            actions[n] = .{ .id = .accept, .key = "Enter", .label = if (e.kind == .directory) "Open" else "Choose", .compact = if (c.w < 26) "" else null, .priority = 10 };
             n += 1;
         }
         if (pathWindow(m).clipped) {
@@ -160,7 +220,7 @@ fn legend(m: *Model, c: Canvas) void {
         }
     } else {
         if (current) |e| if (canIdentify(m, e.display) and !m.rejected) {
-            actions[n] = .{ .id = .accept, .key = "Enter", .label = if (e.kind == .directory) "Open" else "Choose", .compact = "", .priority = 10 };
+            actions[n] = .{ .id = .accept, .key = "Enter", .label = if (e.kind == .directory) "Open" else "Choose", .compact = if (c.w < 26) "" else null, .priority = 10 };
             n += 1;
         };
         if (m.count > 1 and c.w >= 64) {
@@ -182,13 +242,17 @@ fn legend(m: *Model, c: Canvas) void {
             n += 1;
         }
         if (m.path_hint) {
-            actions[n] = .{ .id = .inspect, .key = "F2", .label = "Path", .priority = 2 };
+            actions[n] = .{ .id = .inspect, .key = "F2", .label = "Path", .priority = 6 };
             n += 1;
         }
-        if (!editing and (!m.path_hint or c.w >= 110) and (c.w >= 80 or current == null)) {
+        if (!editing and (!m.path_hint or c.w >= 110) and (c.w >= 90 or current == null)) {
             actions[n] = .{ .id = .hidden, .key = ".", .label = if (m.hidden) "Hide dotfiles" else "Hidden", .priority = 1 };
             n += 1;
         }
+    }
+    if (m.debug != null and m.trace == null and c.w >= 28) {
+        actions[n] = .{ .id = .freeze, .key = "F12", .label = "Freeze", .priority = 8 };
+        n += 1;
     }
     const trailing = n;
     if (m.inspection != null) {
@@ -205,17 +269,18 @@ fn legend(m: *Model, c: Canvas) void {
         actions[n] = .{ .id = .quit, .key = "q", .label = "Quit", .compact = if (c.w < 28) "" else null, .priority = 8 };
         n += 1;
     }
-    const tight = c.w < 61;
-    const inset: usize = if (tight) m.system.inset(c.w) else 0;
+    const inset = m.system.inset(c.w);
     const bar = c.view(.{ .x = inset, .w = c.w - 2 * inset, .h = 1 });
-    _ = m.footer.draw(bar, actions[0..n], .{
+    const layout = m.footer.draw(bar, actions[0..n], .{
         .theme = m.system.theme,
-        .padding = if (tight) 0 else 1,
-        .gap = if (tight) 2 else 1,
+        .padding = 0,
+        .gap = if (c.w >= 90) 3 else 2,
+        .keep_gap = c.w >= 28,
         .primary = if (trailing != 0) 0 else null,
         .trailing = trailing,
         .reserve = if (current != null and !m.help and !m.reading and c.w >= 36) &.{12} else &.{},
     }) catch unreachable;
+    if (m.trace) |trace| trace.hints(bar, actions[0..n], &layout);
     c.restyle(m.system.styles.footer);
 }
 
@@ -254,6 +319,13 @@ fn pathHeading(m: *Model, c: Canvas) void {
     const window = pathWindow(m);
     const p = &m.inspection.?;
     p.start = window.start;
+    if (m.trace) |trace| trace.selected = trace.sink.note(.label, "path", ui.data.area(rows(c, 0, 1)), .{
+        .content = ui.data.area(rows(c, 0, 1)).inset(m.system.inset(c.w), 0),
+        .part = .title,
+        .text_cells = p.cells,
+        .focusable = true,
+        .focused = m.focus,
+    });
     const muted = m.system.style(.secondary, .{});
     var x = m.system.inset(c.w);
     if (window.start != 0) x += c.text(x, 0, "…", muted);
@@ -294,7 +366,11 @@ pub fn draw(m: *Model, c: Canvas, focused: bool) void {
     const main = rows(c, 0, c.h -| footer);
     if (m.inspection != null) {
         pathHeading(m, main);
-        if (main.h > 1) drawList(m, rows(main, 1, main.h - 1));
+        if (main.h > 1) {
+            const panes = ui.workspace.split(main, m.system, .{ .detail_only = m.reading });
+            if (panes.list.w > 0) drawList(m, rows(panes.list, 1, main.h - 1));
+            if (panes.detail) |detail| drawDetail(m, detail, 1, false);
+        }
     } else if (m.help) {
         help(m, main);
     } else {
@@ -315,14 +391,22 @@ pub fn draw(m: *Model, c: Canvas, focused: bool) void {
                 const input = field.view(.{ .x = left, .w = field.w - left, .h = 1 });
                 ui.widgets.field(input, &m.query, "Filter", focused, theme);
                 input.restyle(m.system.styles.field);
+                if (m.trace) |trace| _ = trace.sink.note(.field, "filter", ui.data.area(input), .{
+                    .focusable = true,
+                    .focused = focused,
+                    .part = .field,
+                    .text_cells = ui.width(m.query.text()),
+                });
             }
             drawList(m, rows(panes.list, top, main.h -| top));
         }
         if (panes.detail) |detail| drawDetail(m, detail, top, header != 0);
     }
-    if (footer != 0 and m.notice.len == 0) legend(m, rows(c, c.h - 1, 1)) else {
+    if (m.notice != null and c.h > 0)
+        notice(m, rows(c, c.h - 1, 1))
+    else if (footer != 0)
+        legend(m, rows(c, c.h - 1, 1))
+    else
         m.footer.invalidate();
-        if (c.h > 0 and m.notice.len != 0) _ = c.text(m.system.inset(c.w), c.h - 1, m.notice, m.system.style(.warning, .{}));
-    }
     if (!focused) m.footer.invalidate();
 }

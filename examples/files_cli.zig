@@ -18,6 +18,7 @@ pub const usage =
     \\  --filter QUERY          Start with a single-line UTF-8 filter (256 bytes max)
     \\  --print0                Write the original path and a NUL to redirected stdout
     \\  --snapshot WIDTH HEIGHT Print a plain view without opening a terminal
+    \\  --inspect-layout W H    Freeze a W by H view. Tab details, Esc back, F12 again
     \\  -h, --help              Print this help
     \\
     \\Selection normally prints one path followed by a newline. Use --print0
@@ -26,13 +27,15 @@ pub const usage =
 ;
 
 pub const max_filter = 256;
+pub const Size = struct { w: usize, h: usize };
 pub const Options = struct {
     path: Text = ".",
     hidden: bool = false,
     filter: Text = "",
     print0: bool = false,
     system: ui.design.System = .{},
-    snapshot: ?struct { w: usize, h: usize } = null,
+    snapshot: ?Size = null,
+    inspect_layout: ?Size = null,
     help: bool = false,
 };
 
@@ -77,11 +80,12 @@ pub fn parse(args: []const Text) !Options {
             opts.hidden = true;
         } else if (eq(u8, arg, "--print0")) {
             opts.print0 = true;
-        } else if (eq(u8, arg, "--snapshot") and i + 2 < args.len) {
+        } else if ((eq(u8, arg, "--snapshot") or eq(u8, arg, "--inspect-layout")) and i + 2 < args.len) {
             const w = try axis(args[i + 1]);
             const h = try axis(args[i + 2]);
-            if (w > ui.Grid.max_cells / h or opts.snapshot != null) return error.Usage;
-            opts.snapshot = .{ .w = w, .h = h };
+            const field = if (eq(u8, arg, "--snapshot")) &opts.snapshot else &opts.inspect_layout;
+            if (w > ui.Grid.max_cells / h or field.* != null) return error.Usage;
+            field.* = .{ .w = w, .h = h };
             i += 2;
         } else if (eq(u8, arg, "--theme") and i + 1 < args.len) {
             i += 1;

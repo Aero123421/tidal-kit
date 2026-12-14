@@ -6,11 +6,12 @@ const cli = @import("files_cli.zig");
 const src = @import("files_source.zig");
 const view = @import("files_view.zig");
 const preview = @import("files_preview.zig");
+const layout = @import("files_layout.zig");
 const Text = []const u8;
 const Action = ui.app.Action;
 const path = std.fs.path;
 
-pub const Command = enum { accept, parent, hidden, filter, back, tab, inspect, help, quit, refresh };
+pub const Command = enum { accept, parent, hidden, filter, back, tab, inspect, help, quit, refresh, freeze };
 pub const Footer = ui.hints.Controller(Command);
 
 const Detail = struct {
@@ -95,11 +96,25 @@ pub const Model = struct {
     height: usize = 0,
     width: usize = 0,
     inspection: ?Inspection = null,
+    debug: ?*layout.Mode = null,
+    trace: ?*layout.Trace = null,
     path_hint: bool = false,
     rejected: bool = false,
     hover: ?usize = null,
     pressed: ?usize = null,
-    notice: Text = "",
+    notice: ?enum {
+        check_filter,
+        see_name,
+        resize,
+        raw,
+        denied,
+        gone,
+        changed,
+        open,
+        filter,
+        paste,
+        capture,
+    } = null,
     footer: Footer = .{},
     chosen: ?Text = null,
 
@@ -225,11 +240,11 @@ pub const Model = struct {
     fn accept(self: *Model) !Action {
         const e = self.selected() orelse return .redraw;
         if (self.rejected) {
-            self.notice = "Check filter · Esc clears";
+            self.notice = .check_filter;
             return .redraw;
         }
         if (!view.canIdentify(self, e.display)) {
-            self.notice = if (self.inspection != null) "End to see name" else "Resize or F2 for path";
+            self.notice = if (self.inspection != null) .see_name else .resize;
             return .redraw;
         }
         const dest = try path.join(self.a, &.{ self.dir.path, e.name });
@@ -245,7 +260,7 @@ pub const Model = struct {
         }
         if (!self.print0 and !cli.safeText(dest)) {
             self.a.free(dest);
-            self.notice = "Use --print0 with redirected output";
+            self.notice = .raw;
             return .redraw;
         }
         self.chosen = dest;
@@ -291,19 +306,22 @@ pub const Model = struct {
                 self.editing = false;
                 self.rebuild(current);
             } else return .quit,
+            .freeze => if (self.debug) |dev| {
+                dev.requested = true;
+            },
             .quit => return .quit,
         }
         return .redraw;
     }
 
     fn command(self: *Model, cmd: Command) Action {
-        self.notice = "";
+        self.notice = null;
         return self.dispatch(cmd) catch |err| {
             self.notice = switch (err) {
-                error.AccessDenied => "Permission denied",
-                error.FileNotFound => "Entry gone · Ctrl+R reloads",
-                error.EntryChanged, error.NotDir => "Entry changed · Ctrl+R reloads",
-                else => "Cannot open directory",
+                error.AccessDenied => .denied,
+                error.FileNotFound => .gone,
+                error.EntryChanged, error.NotDir => .changed,
+                else => .open,
             };
             return .redraw;
         };
@@ -317,7 +335,7 @@ pub const Model = struct {
             self.footer.invalidate();
             self.hover = null;
             self.pressed = null;
-            self.notice = "";
+            self.notice = null;
         }
     }
 
@@ -327,9 +345,10 @@ pub const Model = struct {
     }
 
     fn key(self: *Model, k: ui.input.Key) Action {
-        self.notice = "";
+        self.notice = null;
         self.pressed = null;
         if (k.code == .escape) return self.command(.back);
+        if (k.code == .enter and !k.activates()) return .redraw;
         if (self.inspection) |*i| {
             const content = self.width -| (2 * self.system.inset(self.width) + 2);
             const step = @min(8, @max(1, content / 2));
@@ -374,7 +393,7 @@ pub const Model = struct {
                 self.rebuild(null);
             } else if (k.code == .char and !k.mods.ctrl and !k.mods.alt) {
                 self.rejected = true;
-                self.notice = "Filter input rejected";
+                self.notice = .filter;
             }
             return .redraw;
         }
@@ -425,6 +444,19 @@ pub const Model = struct {
     }
 
     pub fn event(self: *Model, ev: ui.input.Event) Action {
+        if (self.debug) |dev| {
+            if (!self.focus and ev != .focus) return .ignore;
+            if (dev.event(ev)) |response| {
+                if (ev == .focus) {
+                    self.focus = ev.focus;
+                    _ = self.footer.handle(ev);
+                }
+                self.pressed = null;
+                self.hover = null;
+                self.bytes = 0;
+                return response;
+            }
+        }
         const hints = self.footer.handle(ev);
         if (ev == .focus) {
             self.focus = ev.focus;
@@ -453,10 +485,10 @@ pub const Model = struct {
             },
             .paste_end => if (self.bytes != 0 and self.editing and !self.reading and !self.help and self.inspection == null) {
                 if (self.bytes > self.paste.len or !self.query.insert(self.paste[0..self.bytes])) {
-                    self.notice = "Paste rejected";
+                    self.notice = .paste;
                     self.rejected = true;
                 } else {
-                    self.notice = "";
+                    self.notice = null;
                     self.rebuild(null);
                 }
                 return .redraw;
@@ -467,10 +499,21 @@ pub const Model = struct {
     }
 
     pub fn draw(self: *Model, c: ui.Canvas, frame: ui.app.Frame) void {
-        if (self.height == 1 and c.h > 1) self.notice = "";
+        if (self.debug) |dev| {
+            if (dev.requested) dev.capture(self, frame.focused) catch {
+                self.notice = .capture;
+            };
+            if (dev.viewer) |*v| return v.draw(c);
+            dev.resuming = false;
+        }
+        self.drawApp(c, frame.focused);
+    }
+
+    pub fn drawApp(self: *Model, c: ui.Canvas, focused: bool) void {
+        if (self.height == 1 and c.h > 1) self.notice = null;
         self.height = c.h;
         self.width = c.w;
-        view.draw(self, c, frame.focused);
+        view.draw(self, c, focused);
     }
 };
 
@@ -478,6 +521,12 @@ fn run(a: std.mem.Allocator, opts: cli.Options) !void {
     var filter_storage: [cli.max_filter]u8 = undefined;
     var model = try Model.init(a, opts, &filter_storage);
     defer model.deinit();
+    var dev: layout.Mode = undefined;
+    if (opts.inspect_layout) |size| {
+        dev = .{ .size = size };
+        model.debug = &dev;
+    }
+    defer if (model.debug) |mode| mode.deinit();
     const stdout = std.io.getStdOut();
     if (opts.snapshot) |size| {
         var screen = try ui.testing.init(a, &model, size.w, size.h, .{});
@@ -560,7 +609,7 @@ test "Files keeps list and preview navigation separate through resize, refresh a
     s.feed("\r");
     _ = s.step(0);
     try t.expectEqualStrings(base, m.dir.path);
-    try t.expect(m.notice.len != 0);
+    try t.expect(m.notice != null);
     s.feed("\x12");
     _ = s.step(0);
     try t.expectEqualStrings("a", m.selected().?.name);
@@ -587,10 +636,10 @@ test "Files isolates paste, clears stale contents and paints every small layout"
     try t.expect(m.detail.lines().len == 0 and m.chosen == null);
     s.feed("/\x1b[200~x\rq\x1b[201~");
     _ = s.step(0);
-    try t.expect(m.query.text().len == 0 and m.notice.len > 0);
+    try t.expect(m.query.text().len == 0 and m.notice != null);
     s.feed("\x1b[200~q\x1b[201~");
     _ = s.step(0);
-    try t.expect(m.notice.len == 0);
+    try t.expect(m.notice == null);
     s.feed(".?");
     _ = s.step(0);
     try t.expect(m.editing and m.count == 0 and !m.help);
@@ -626,7 +675,7 @@ test "Files never confirms an invisible filtered result in a single row" {
     _ = s.step(0);
     s.feed("\r");
     _ = s.step(0);
-    try t.expect(m.chosen == null and m.notice.len > 0);
+    try t.expect(m.chosen == null and m.notice != null);
     try s.resize(36, 2);
     _ = s.step(0);
     try t.expect(m.list.h == 1);
@@ -714,9 +763,110 @@ test "a one-row preview, a clipping mark or a stale entry cannot confirm a choic
     try tmp.dir.makeDir("cat.txt");
     s.feed("\r");
     _ = s.step(0);
-    try t.expect(m.chosen == null and m.notice.len != 0);
+    try t.expect(m.chosen == null and m.notice != null);
     try t.expectEqualStrings(base, m.dir.path);
     s.feed("\x12\r");
     _ = s.step(0);
     try t.expectEqualStrings("cat.txt", path.basename(m.dir.path));
+}
+
+test "a simulated resize leaves the live query, path, details and action targets intact" {
+    var tmp = t.tmpDir(.{});
+    defer tmp.cleanup();
+    const prefix = "record-of-individual-captures-";
+    const name = prefix ++ "海" ** 12 ++ ".txt";
+    try tmp.dir.writeFile(.{ .sub_path = name, .data = ("abcdefgh" ** 20 ++ "\n") ** 30 });
+    const base = try tmp.dir.realpathAlloc(t.allocator, ".");
+    defer t.allocator.free(base);
+    var storage: [cli.max_filter]u8 = undefined;
+    var m = try Model.init(t.allocator, .{ .path = base, .filter = prefix }, &storage);
+    defer m.deinit();
+    var dev = layout.Mode{ .requested = false, .size = .{ .w = 160, .h = 48 } };
+    defer dev.deinit();
+    m.debug = &dev;
+    var s = try ui.testing.init(t.allocator, &m, 18, 7, .{});
+    defer s.deinit();
+    _ = s.step(0);
+    const start = m.query.first;
+    try t.expect(start > 0 and m.detail.data == null);
+
+    _ = s.press(.f12);
+    _ = s.press(.enter);
+    _ = s.step(0);
+    try t.expect(dev.viewer != null and m.detail.data == null and m.chosen == null);
+    try t.expectEqual(start, m.query.first);
+    try t.expectEqual(18, m.width);
+    try t.expectEqual(160, dev.viewer.?.bounds.w);
+    _ = s.press(.escape);
+    _ = s.press(.enter);
+    _ = s.step(0);
+    try t.expect(m.chosen == null and m.editing);
+    try t.expectEqual(start, m.query.first);
+    _ = s.press(.f2);
+    _ = s.press(.end);
+    _ = s.step(0);
+    const offset = m.inspection.?.start;
+    try t.expect(offset > m.inspection.?.basename);
+    _ = s.press(.f12);
+    _ = s.step(0);
+    try t.expectEqualStrings("path", dev.viewer.?.selection().?.id.?);
+    try t.expectEqual(offset, m.inspection.?.start);
+    _ = s.press(.f12);
+    _ = s.step(0);
+    try t.expectEqual(offset, m.inspection.?.start);
+    _ = s.press(.escape);
+    _ = s.press(.tab);
+    _ = s.step(0);
+    s.feed("\x1b[F\x1b[C");
+    _ = s.step(0);
+    const row = m.detail.first;
+    const col = m.detail.column;
+    try t.expect(row > 0 and col > 0);
+    _ = s.press(.f12);
+    _ = s.step(0);
+    try t.expectEqual(row, m.detail.first);
+    try t.expectEqual(col, m.detail.column);
+    try t.expectEqualStrings("preview", dev.viewer.?.selection().?.id.?);
+    _ = s.press(.escape);
+    _ = s.step(0);
+    try t.expect(m.reading and m.chosen == null);
+    try t.expectEqual(row, m.detail.first);
+    try t.expectEqual(col, m.detail.column);
+}
+
+test "Files recovery notices only activate their own displayed actions on release" {
+    var tmp = t.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(.{ .sub_path = "cat.txt", .data = "ok" });
+    const base = try tmp.dir.realpathAlloc(t.allocator, ".");
+    defer t.allocator.free(base);
+    var storage: [cli.max_filter]u8 = undefined;
+    var m = try Model.init(t.allocator, .{ .path = base, .filter = "cat" }, &storage);
+    defer m.deinit();
+    var s = try ui.testing.init(t.allocator, &m, 48, 8, .{});
+    defer s.deinit();
+    _ = s.step(0);
+    _ = m.event(.{ .key = .{ .code = .enter, .mods = .{ .shift = true } } });
+    try t.expect(m.chosen == null);
+    try tmp.dir.deleteFile("cat.txt");
+    _ = s.press(.enter);
+    _ = s.step(0);
+    try s.expectContains("Entry gone");
+    try s.expectContains("Ctrl+R Reload");
+    s.feed("\x1b[<0;44;8M");
+    _ = s.step(0);
+    try t.expect(m.count == 1 and m.notice == .gone);
+    s.feed("\x1b[<0;1;8m");
+    _ = s.step(0);
+    try t.expect(m.count == 1 and m.notice == .gone);
+    s.click(43, 7);
+    _ = s.step(0);
+    try t.expect(m.count == 0 and m.notice == null and m.editing);
+    s.paste("x\nq");
+    _ = s.step(0);
+    try s.expectContains("Paste rejected");
+    try s.expectContains("Esc Clear");
+    s.click(43, 7);
+    _ = s.step(0);
+    try t.expect(m.notice == null and !m.editing and m.query.text().len == 0);
 }

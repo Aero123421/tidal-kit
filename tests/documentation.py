@@ -141,7 +141,8 @@ test "documentation controls receive real input" {
     (work / "data.zig").write_text(data, encoding="utf-8")
     translated = ("LOGS", "SHEET", "DATA-GRID", "POPOVERS", "VECTOR", "VECTOR-QUERIES", "PAINTS", "VIEWPORT",
                   "DOCUMENT", "TRACE", "CHOOSE", "MOTION", "SLIDER", "CANVAS", "HINTS", "HINT_BARS", "DESIGN", "LAYERS",
-                  "FORM-ROWS", "PALETTE", "GESTURES", "NAVIGATION", "TILES", "SCALES", "ARRANGE", "LABELS", "LIVE")
+                  "FORM-ROWS", "PALETTE", "GESTURES", "NAVIGATION", "TILES", "SCALES", "ARRANGE", "LABELS", "LIVE",
+                  "LAYOUT-INSPECTION")
     for name in ("JOBS", "TEST-SCREEN", "TEXT-WIDTH", "TEXT-SEARCH", "COMMANDS", "DIFF", "CHARTS",
                  "WORKERS", "GRAPHICS", "INSPECT", "PANES", "SPLIT", "FLOW", *translated):
         snippets = blocks(f"docs/{name}.md", "zig")
@@ -290,7 +291,12 @@ func TestDocs(t *testing.T) {
                     ignore=shutil.ignore_patterns("node_modules", "*.tgz"))
     (work / "prompt.mjs").write_text(js, encoding="utf-8")
     command(work, ["node", "prompt.mjs"])
-    print("PASS Python and JS test screens")
+    (inspection,) = blocks("docs/LAYOUT-INSPECTION.md", "js")
+    if [inspection] != blocks("docs/LAYOUT-INSPECTION.ja.md", "js"):
+        raise ValueError("Layout inspection JS examples differ across translations")
+    (work / "inspection.mjs").write_text(inspection, encoding="utf-8")
+    command(work, ["node", "inspection.mjs"])
+    print("PASS Python and JS test screens and JS layout inspection")
 
 
 if __name__ == "__main__":

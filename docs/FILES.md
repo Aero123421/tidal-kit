@@ -2,31 +2,37 @@
 
 [日本語](FILES.ja.md) · [Source](../examples/files.zig) · [Design system](DESIGN.md) · [Terminal I/O](TERMINAL.md)
 
-Files lets you read a preview before choosing a path. Start with a directory. If you already have a list of candidates on stdin, use [Choose](CHOOSE.md).
+Use Files to preview a file and send its absolute path to another command. If the candidates already come from stdin, use [Choose](CHOOSE.md).
 
-From the root of this checkout, run the following with Zig 0.14.1. Files was added after the v2.0.0 release.
+**Files was added after v2.0.0.** Run it from the root of this checkout with Zig 0.14.1. Use a foreground terminal on Linux or macOS, or an attached console with VT output on Windows.
 
 ```sh
 zig build files -- --filter design src
 ```
 
-The filter opens ready to edit. Find `design.zig`, press Tab to read it, then Tab to return to the list. Enter chooses the file. On Linux and macOS, run in a foreground terminal. On Windows, use an attached console with VT output.
+To check where the `harbor` preset is declared, select `design.zig` in the filtered list. Press **Tab** to read the `Preset` enum, then **F2** to check the exact path. Press **Enter** to choose it or **Esc** to return to the preview.
 
 ## Move around
 
 | Where | Keys | Result |
 | --- | --- | --- |
 | List | ↑ ↓, Page Up, Page Down, Home, End | Move by row, page or to either end |
-| List | Enter | Open a directory or choose a file |
 | List | ← or Backspace | Go to the parent directory |
-| List | / | Filter names in the current directory |
-| Filter | ↑ ↓, Enter | Move through matches or open the current entry |
-| List | . or Ctrl+R | Toggle dotfiles or reread the directory |
-| List or preview | Tab | Switch focus. Below 80 columns the active pane fills the width |
-| Preview | ↑ ↓, Page Up, Page Down, ← → | Scroll through lines and across long lines |
-| List | ? | Show help |
+| List | . | Show or hide dotfiles |
+| List | / | Edit a filter for this directory. Use ↑ ↓ to move through matches |
+| List, filter or preview | Tab | Switch between list and preview. Below 80 columns only the active pane is visible |
+| Preview | ↑ ↓, Page Up, Page Down, Home, End, ← → | Scroll by line or page, jump to either end or pan across a long line |
+| List, filter or preview | F2 | Inspect the quoted absolute path without losing the filter |
+| Path | ← →, Home, End | Scroll the path or jump to its start or end. F2 or Esc returns |
+| Any of these views | Enter | Open a directory or send the selected path to stdout |
+| Any of these views | Ctrl+R | Reload the directory, keeping the selected name if present |
+| List or preview | ? | Show help |
 
-Esc closes help, returns from the preview or clears the filter. At the list with no filter, Esc or q cancels. While editing, q, . and ? are text. Click a row to select it. The wheel moves the selection over the list and scrolls text over the preview.
+**Esc** closes the current view or clears the filter. Esc or **q** in the unfiltered list cancels. While editing, q, . and ? are text. If a paste is rejected, edit or clear the filter before choosing.
+
+Click a row to select it or click the preview to focus it. The wheel moves the selection over the list and scrolls text over the preview. To run a single footer action, press and release on the same hint.
+
+**If two names look alike**, press F2 even when the hint is hidden. The view starts near the filename. A newline appears as `\n`, a literal backslash as `\\` and a leading or trailing space as `\x20`. The filter matches these displayed names. If the name is clipped and fewer than four cells are available, Enter waits. Widen the window or press F2, then End, to bring the filename into view.
 
 ## Pass the choice to another command
 
@@ -40,7 +46,9 @@ zig-out/bin/files --print0 src |
   done
 ```
 
-The loop runs only after a complete NUL-terminated path arrives. It skips links and special files. Use a trusted directory because a path can change between selection and use. Quoting preserves spaces, wildcards and embedded newlines. Avoid command substitution for this stream. It loses the NUL delimiter and can strip trailing newlines.
+The loop waits for a complete NUL-terminated path and skips links and special files. Files checks that the entry still exists and has the same type when you choose it. Another file can take its place, and the path can change before the command runs. Use a trusted directory.
+
+Quoting preserves spaces, wildcards and embedded newlines. Avoid command substitution for this stream. It loses the NUL delimiter and can strip trailing newlines.
 
 On Windows, use **cmd.exe** with a new destination outside the directory being browsed. Redirection opens the destination even if you cancel.
 
@@ -59,6 +67,7 @@ Use `files [options] [--] [DIRECTORY]`. The directory defaults to the current on
 | `--theme NAME` | Choose `harbor` (default), `paper`, or a high-contrast preset, `dark` or `light` |
 | `--density NAME` | Set horizontal spacing to `compact`, `regular` (default) or `spacious` |
 | `--print0` | Write the original absolute path and a NUL to redirected stdout. The default separator is a newline |
+| `--inspect-layout WIDTH HEIGHT` | Open a [frozen layout](LAYOUT-INSPECTION.md) at the requested size. Esc returns to Files. F12 captures again. The same size limits as for snapshots apply |
 | `--snapshot WIDTH HEIGHT` | Print a plain frame without a terminal. Use 1–8192 per axis and at most 1,048,576 cells. Incompatible with `--print0` |
 | `-h`, `--help` | Print usage |
 
@@ -69,11 +78,14 @@ zig build files -- --snapshot 96 16 --filter design src
 zig build files -- --snapshot 56 10 --density compact --filter design src
 ```
 
+To find out why a label is short, try `zig build files -- --inspect-layout 38 14 --filter target reports`. The first filename needs 31 cells. Its column has 27. Use **Tab** for all the recorded properties and **Esc** to go back. In the viewer, clicking a filename or an action inspects its cells. It cannot select a file. Only the live Files view can write a path.
+
 ## What gets read
 
-- Files takes up to 4,096 directory entries in filesystem order, including hidden entries, then sorts that sample by raw name with directories first. Filtering searches only the loaded names. A directory preview scans at most 128 entries.
-- A regular file preview shows up to 64 KiB or 512 lines, whichever comes first. NUL or invalid UTF-8 in the sample gives a binary file notice. Tabs advance to four-column stops. Markdown, diffs and Zig get lightweight highlighting that keeps the original punctuation visible.
-- Display labels replace unsafe bytes and controls. Distinct names can look alike. Line mode refuses paths with invalid UTF-8, controls or directional overrides. Use `--print0` for exact path bytes. It requires redirected stdout.
+- The list reads up to 4,096 entries in filesystem order, including hidden entries. It sorts directories first, then by raw name within each group. When the list says **Partial**, the filter covers only the loaded sample. A missing match may still exist on disk.
+- Directory previews scan at most 128 entries, including hidden ones. Reaching that limit marks the preview **Partial** even if every entry was hidden. Files previews regular files and directories only. It does not follow a selected symbolic link for preview.
+- Text previews stop at 64 KiB or 512 lines. A NUL or invalid UTF-8 in the sample gives a binary file notice. Tabs advance to four-column stops. Markdown, diffs and Zig keep their punctuation with light highlighting.
+- The default newline output refuses invalid UTF-8, control characters and directional overrides. Use `--print0` with redirected stdout for the original path bytes. The quotes and escapes shown by F2 are for display only.
 
 ## Reuse the layout in a Zig app
 

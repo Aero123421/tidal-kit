@@ -43,9 +43,11 @@ class Snapshots(unittest.TestCase):
     def test_help_and_errors(self):
         usage = self.cli("--help")
         self.assertEqual(usage, self.cli("-h"))
-        for flag in ("--snapshot", "--theme", "--hidden", "--filter", "--print0"):
+        for flag in ("--snapshot", "--theme", "--hidden", "--filter", "--print0", "--inspect-layout"):
             self.assertIn(flag, usage)
         for flags in ("--unknown", "--snapshot", "--snapshot 80", "--snapshot 0 12",
+                      "--inspect-layout 20", "--inspect-layout 0 2", "--inspect-layout 8192 129",
+                      "--inspect-layout 10 24 --inspect-layout 10 25",
                       "--snapshot 80 bad", "--theme unknown", "--filter", "zebra zebra"):
             with self.subTest(flags=flags):
                 self.cli(*flags.split(), status=2)
@@ -58,6 +60,25 @@ class Snapshots(unittest.TestCase):
         self.assertLess(frame.index("zebra/"), frame.index("alpha.txt"))
         self.assertNotIn(".private", frame)
         self.assertIn(".private", self.cli("--snapshot", "80", "12", "--hidden"))
+
+    def test_layout_viewer_preserves_the_source_size_and_reports_real_clipping(self):
+        name = "station-hourly-observations-2025-09-14-corrected-latitudes.csv"
+        (self.cwd / name).write_bytes(b"x" * 8600)
+        opts = ("--filter", "station", "--theme", "paper")
+        frame = self.cli("--snapshot", "56", "16", *opts)
+        inspected = self.cli("--snapshot", "96", "24", "--inspect-layout", "56", "16", *opts)
+        for y, line in enumerate(frame.splitlines()):
+            self.assertEqual(line, inspected.splitlines()[y][:56].rstrip())
+        self.assertIn("62 cells in 45", inspected)
+        self.assertIn("Text clipped", inspected)
+        self.assertIn("Focus         filter", inspected)
+        self.assertIn("Pointer       files", inspected)
+        self.assertIn("U+2026", inspected)
+        for width, height in ((56, 16), (36, 8)):
+            resized = self.cli("--snapshot", str(width), str(height), "--inspect-layout", "56", "16", *opts)
+            self.assertEqual(len(resized.splitlines()), height)
+            self.assertIn("62 in 45", resized)
+            self.assertIn("Esc Close", resized)
 
     def test_partial_folder_preview(self):
         folder = self.cwd / "zebra"
@@ -131,6 +152,19 @@ class Selection(Pipeline):
         self.command(b"\r", "Inside folder")
         self.command(b"\x7f", "alpha.txt")
         self.command(b"\r", "Inside folder")
+        self.select_path(b"\r", picked)
+
+    def test_layout_viewer_keeps_input_out_of_the_live_picker(self):
+        picked = self.cwd / "a-very-long-filename-to-inspect-in-a-tiny-pane.txt"
+        picked.write_bytes(b"Selected document\n")
+        (self.cwd / "b.txt").touch()
+        self.launch("--inspect-layout", "27", "8")
+        self.expect("Text clipped")
+        self.command(b"\r" + paste("b.txt") + b"q\t", "Back")
+        self.command(b"\t", "Close")
+        self.command(b"\x1b[24~", "Selected document")
+        self.command(b"\x1b[24~", "Text clipped")
+        self.command(b"\x1b", "Selected document")
         self.select_path(b"\r", picked)
 
     def test_paste_and_move_with_filter_active(self):

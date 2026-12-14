@@ -1,0 +1,101 @@
+# Find out which part of a terminal layout clipped a label
+
+[日本語](LAYOUT-INSPECTION.ja.md) · [Files](FILES.md) · [Zig API](../src/inspection.zig) · [JavaScript tests](../bindings/js/recorder.test.js)
+
+A filename disappears in a narrow pane. Does the window need to grow, or can you give the name a few more columns by removing a size label? Freeze the view at the width that fails. You can widen your terminal to study that frame without triggering another layout.
+
+These tools are available in the source tree after v2.0.0. From the root of this checkout with Zig 0.14.1, try the interactive viewer or print one frame.
+
+```sh
+zig build files -- --inspect-layout 38 14 --filter target reports
+zig build files -- --snapshot 96 19 --inspect-layout 38 14 --filter target reports
+```
+
+![Files captured in Kitty at 38 by 14. The selected name needs 31 cells and its label has 27. The list receives clicks and has keyboard focus.](layout-viewer.png)
+
+This [capture](TERMINAL-CAPTURES.md) shows the same file with the filter cleared. The 38-column list spends 11 columns on margins, the size and the gap. **Text clipped** tells you that the label needs four more cells. **Pointer** names the list that handles a click. **Focus** names the control that receives the next key. Run the filtered command above and compare those last two lines. The filter now owns the keyboard while the list still takes clicks.
+
+## Look around a frozen frame
+
+| Input | Effect |
+| --- | --- |
+| Arrows, click, Page Up/Down | Select a character or move through the original frame. A wide glyph counts as one stop. Coordinates start at zero. |
+| `]` or `[` | Visit the next or previous record marked as clipped. |
+| `p` | Inspect the parent of the selected record. |
+| Tab | Switch between the frame and the full property list. Use Up/Down to scroll through properties. |
+| Esc | Leave the properties, then leave the viewer. |
+| F12 in Files | Return to the live app, or capture the current selection at the requested size. This shortcut requires `--inspect-layout`. |
+
+A click on a frozen **Choose** action only selects its cells. Return to the live app before choosing a file. The viewer keeps a copy of every captured cell, including paths and visible input. Close it when finished and check the contents before sharing a screen.
+
+## Test a layout without a terminal
+
+Attach a recorder to a typed Zig view to inspect the draw you already perform. In this test the three Japanese characters take six cells. The extra punctuation no longer fits. The test also checks that the button below still receives a click in the inset pane.
+
+```zig
+const std = @import("std");
+const ui = @import("tidal");
+
+test "a narrow pane still has a usable Save button" {
+    const a = std.testing.allocator;
+    var grid = try ui.Grid.init(a, 24, 6);
+    defer grid.deinit();
+    const pane = grid.canvas().view(.{ .x = 2, .y = 1, .w = 6, .h = 2 });
+
+    const V = ui.view.UI(enum { save });
+    var recorder = ui.inspection.Recorder(8){};
+    const sink = recorder.sink();
+    var view = V{ .inspector = sink };
+    var model = struct {}{};
+    try view.tryDraw(&model, pane, V.column(.{}, &.{
+        V.text("青い山!"),
+        V.button(.save, "Save"),
+    }), null);
+
+    try std.testing.expect(sink.stats.omitted == 0);
+    const label = sink.records()[1];
+    try std.testing.expect(label.text_cells == 7 and label.reason == .text);
+    const save = sink.find("save") orelse return error.MissingControl;
+    try std.testing.expect(sink.hit(3, 2) == save);
+
+    var frozen = try ui.inspection.Viewer.capture(a, pane, sink);
+    defer frozen.deinit();
+    frozen.select(save);
+    frozen.draw(grid.canvas());
+    try std.testing.expect(frozen.selection().?.focused);
+}
+```
+
+- Keep the recorder at a stable address while attached. A draw or invalidation replaces its records. `Recorder(8)` reserves space for eight nodes, including containers. Use `Sink.init(storage)` with your own buffer for larger trees. Check `stats.omitted` before drawing conclusions from missing nodes.
+- `outer` is the allocation. `content` is the area left for drawing. `clip` is the visible input rectangle when known. Use `hit` for a possible pointer target and `pick` to include non-interactive content. Neither dispatches an event. Disabled controls, modal scope and an active drag can affect routing.
+- Check `input_issue` when a control refuses Enter. A picker also records its query and results rectangles, the number of matches, the first visible match and the selected source index. A multi-picker counts checked items even when filtered out. Your application's validation still runs separately.
+- To inspect an immediate-mode painter, call `sink.reset(true)` and add `sink.note` records in paint order. Pass static IDs and the rectangles actually used. See [Files](../examples/files_layout.zig) and [its painters](../examples/files_view.zig).
+
+For a live Zig app, capture after the draw and pass all events exclusively to `frozen.event`. A `.quit` result closes the viewer. Redraw the app to restore its input regions before processing another command. A capture with a null sink still exposes glyphs, colors and attributes. A pending image placement needs a cell fallback. Use `deinit` to free the frame and records.
+
+## Record a JavaScript or TypeScript view
+
+The JS recorder returns immutable metadata from one draw. You can use it on a full screen or a region. It uses absolute cell coordinates and keeps IDs, geometry and sampled styles. Give controls stable IDs that contain no user data.
+
+```js
+import assert from "node:assert/strict";
+import { Tidal, Focus, ViewRecorder, column, text, button } from "tidal-kit";
+
+const ui = await Tidal.create(24, 6);
+try {
+  const recorder = new ViewRecorder();
+  const pane = ui.region({ x: 2, y: 1, width: 6, height: 2 });
+  const tree = column({}, text("青い山!"), button("Save", { id: "save" }));
+  pane.draw(tree, { recorder, focus: new Focus() });
+  const label = recorder.records[1];
+  assert.equal(label.textCells, 7);
+  assert.equal(label.reason, "text");
+  const save = recorder.find("save");
+  assert.notEqual(save, undefined);
+  assert.equal(recorder.hit(3, 2), save);
+} finally {
+  ui.destroy();
+}
+```
+
+Read `recorder.stats.failed` after a draw error. Call `recorder.reset()` to drop the current recording. The interactive cell viewer and picker refusal diagnostics above are Zig APIs.
