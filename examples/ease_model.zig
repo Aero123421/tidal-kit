@@ -11,25 +11,6 @@ const Settings = Curve.Settings;
 const Mouse = ui.input.Mouse;
 const Transition = ui.motion.Transition;
 const Focus = enum(u2) { a, b, duration, time };
-const History = struct {
-    items: [32]Settings = undefined,
-    len: usize = 0,
-
-    fn push(h: *History, entry: Settings) void {
-        if (h.len == h.items.len) {
-            std.mem.copyForwards(Settings, h.items[0 .. h.len - 1], h.items[1..]);
-            h.len -= 1;
-        }
-        h.items[h.len] = entry;
-        h.len += 1;
-    }
-
-    fn pop(h: *History) ?Settings {
-        if (h.len == 0) return null;
-        h.len -= 1;
-        return h.items[h.len];
-    }
-};
 
 const Drag = struct {
     before: Settings,
@@ -81,8 +62,7 @@ duration: ui.Slider,
 time: ui.Slider,
 layout: Layout = .{},
 focus: Focus = .a,
-past: History = .{},
-future: History = .{},
+history: ui.History(Settings, 32) = .{},
 drag: ?Drag = null,
 pressed: ?Shortcut = null,
 before_slider: ?Settings = null,
@@ -131,9 +111,7 @@ fn play(m: *Model) void {
 }
 
 fn change(m: *Model, previous: Settings) void {
-    if (std.meta.eql(previous, m.settings())) return;
-    m.past.push(previous);
-    m.future.len = 0;
+    _ = m.history.commit(previous, m.settings());
 }
 
 fn restore(m: *Model, data: Settings) void {
@@ -143,10 +121,9 @@ fn restore(m: *Model, data: Settings) void {
 }
 
 fn undo(m: *Model, redo: bool) void {
-    const old, const next = if (redo) .{ &m.future, &m.past } else .{ &m.past, &m.future };
-    const entry = old.pop() orelse return;
-    next.push(m.settings());
-    m.restore(entry);
+    const current = m.settings();
+    const entry = if (redo) m.history.redo(current) else m.history.undo(current);
+    m.restore(entry orelse return);
 }
 
 fn preset(m: *Model, index: usize) void {

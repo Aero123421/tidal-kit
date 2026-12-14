@@ -98,7 +98,7 @@ test "second press aborts a lost release, changing reporting precision cancels a
     release.mouse.pixel = .{ .x = @intCast((x + 2) * 10), .y = @intCast(y * 18), .cell_w = 10, .cell_h = 18 };
     _ = screen.dispatch(release);
     try t.expectEqualDeep(before, model.settings());
-    try t.expect(model.drag == null and model.past.len == 0);
+    try t.expect(model.drag == null and !model.history.canUndo());
 }
 
 test "one duration gesture uses one undo step, cancellation preserves redo" {
@@ -116,8 +116,9 @@ test "one duration gesture uses one undo step, cancellation preserves redo" {
     }
     _ = screen.dispatch(mouse(300, d.y, .release));
     try t.expectEqual(2500, model.settings().duration);
-    try t.expectEqual(1, model.past.len);
+    try t.expect(model.history.canUndo());
     screen.feed("u");
+    try t.expect(!model.history.canUndo() and model.history.canRedo());
     try t.expectEqualDeep(initial, model.settings());
     _ = screen.dispatch(mouse(d.x, d.y, .press));
     _ = screen.dispatch(mouse(d.x + 1, d.y, .move));
