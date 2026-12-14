@@ -109,11 +109,16 @@ class TestField(unittest.TestCase):
 
         async def check():
             with Field("dev", max_bytes=3) as field:
-                async def validate():
+                async def validate(edit=None):
                     token, text = field.revision, field.submission()
                     if text is None:
                         return None
-                    valid = await asyncio.to_thread(str.isalpha, text)
+                    # An already finished worker need not yield to call_soon.
+                    # Edit after submission and before consuming its result.
+                    pending = asyncio.get_running_loop().run_in_executor(None, str.isalpha, text)
+                    if edit is not None:
+                        edit()
+                    valid = await pending
                     if field.revision == token and field.can_submit:
                         return valid
                     return None
@@ -122,12 +127,9 @@ class TestField(unittest.TestCase):
                     field.text = "ops"
                     field.text = "dev"
 
-                loop = asyncio.get_running_loop()
-                loop.call_soon(replace_and_restore)
-                self.assertIsNone(await validate())
+                self.assertIsNone(await validate(replace_and_restore))
                 self.assertTrue(await validate())
-                loop.call_soon(field.insert, "!")
-                self.assertIsNone(await validate())
+                self.assertIsNone(await validate(lambda: field.insert("!")))
                 self.assertFalse(field.can_submit)
 
         asyncio.run(check())
