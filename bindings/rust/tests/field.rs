@@ -212,3 +212,33 @@ fn external_submission_respects_pending_and_rejected_edits() -> Result<()> {
     assert_eq!(field.submission()?, None);
     Ok(())
 }
+
+#[test]
+fn persian_non_joiner_survives_typing_and_bracketed_paste() -> Result<()> {
+    use tidal_kit::{measure, Parser, TextArea};
+
+    let word = "می\u{200c}خواهم";
+    assert_eq!(measure(word)?, 7);
+    for input in [word.to_owned(), format!("\x1b[200~{word}\x1b[201~")] {
+        let mut field = Field::new("", word.len())?;
+        let mut draft = TextArea::new("", 128)?;
+        let mut parser = Parser::new()?;
+        let mut events = Vec::new();
+        for byte in input.as_bytes().chunks(1) {
+            parser.feed(byte, |e| events.push(e));
+        }
+        for event in events {
+            field.handle(event)?;
+            draft.handle(event)?;
+        }
+        assert_eq!(field.submission()?.as_deref(), Some(word));
+        assert_eq!(draft.text()?, word);
+        let mut ui = Tidal::new(12, 1)?;
+        let row = ui.area();
+        field.draw(&mut ui, row, "", true, Theme::default())?;
+        assert_eq!(ui.text_cursor(), Some((7, 0)));
+        assert_eq!(ui.cell_at(1, 0).unwrap().text(), "ی\u{200c}");
+        assert_eq!(ui.snapshot()?.trim_end(), word);
+    }
+    Ok(())
+}
