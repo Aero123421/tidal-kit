@@ -33,6 +33,40 @@ export interface AnsiLineOptions extends Style {
   colors?: "all" | "foreground" | "plain";
 }
 export interface Bounds { x?: number; y?: number; width?: number; height?: number }
+export interface HintItem {
+  key: string;
+  label?: string;
+  /** Omit to require the full label. An empty string permits the bare key. */
+  compact?: string;
+  /** 0..255, higher first. Earlier items win ties. */
+  priority?: number;
+}
+export interface HintStyle {
+  /** Preferred cell gap, default 2. Shrinks to 1 as needed. */
+  gap?: number;
+  align?: "left" | "center" | "right";
+  /** Original zero-based index. Emphasis only. */
+  pressed?: number | null;
+  key?: Style;
+  label?: Style;
+}
+export interface HintOptions extends HintStyle, Bounds {}
+export interface HintSpan {
+  /** Column relative to the start of the hint row. */
+  readonly x: number;
+  /** Hidden items have zero width. */
+  readonly width: number;
+  readonly compact: boolean;
+}
+export interface HintLayout {
+  readonly shown: number;
+  /** Includes gaps and excludes alignment padding. */
+  readonly width: number;
+  /** One span per input item in declaration order. */
+  readonly spans: readonly HintSpan[];
+  /** Original index at a local column, or null for gaps and padding. */
+  hit(column: number): number | null;
+}
 export interface RestyleOptions extends Bounds, Colors {
   /** Blend only the supplied colors. Integer 0..255, default 255. */
   opacity?: number;
@@ -273,6 +307,10 @@ export declare class Tidal {
   readonly sizeRevision: number | undefined;
   /** False for older Wasm builds without the RGB drawing extension. */
   readonly supportsDrawRGB: boolean;
+  /** Replace the first row of a clipped local rectangle. At most 64 items and 1 MiB of text. */
+  hints(items: readonly HintItem[], options?: HintOptions): HintLayout;
+  /** Plan the row at a given width (0..8192) without touching the screen. */
+  measureHints(width: number, items: readonly HintItem[], options?: HintStyle): HintLayout;
   /** False for older Wasm builds without tidal_restyle. */
   readonly supportsRestyle: boolean;
   /** Restyle complete glyphs in a clipped local rectangle (default whole area).
@@ -389,7 +427,8 @@ export declare class Region {
 }
 export interface Region extends Pick<Tidal,
   "width" | "height" | "supportsDrawRGB" | "supportsRestyle" | "restyle" | "region" | "measure" | "fittedWidth" | "find" | "clear" |
-  "wrappedHeight" | "wrappedText" | "trace" | "colorScale" | "themeFromColors" | "contrastRatio" | "ink" |
+  "hints" | "measureHints" | "wrappedHeight" | "wrappedText" | "trace" |
+  "colorScale" | "themeFromColors" | "contrastRatio" | "ink" |
   "ansiLine" | "ansiWidth" | "cellAt" | "textCursor" | "setTextCursor" | "clearTextCursor" |
   "fill" | "text" | "panel" | "progress" | "line" | "drawRGB" | "measureImage" | "paneMap" | "draw" | "inspect"> {}
 

@@ -79,10 +79,11 @@ async function instantiateCore(wasm) {
   return exports;
 }
 
-let inputCore, inputContext, inputRevision, screenMode, screenScratch, regionScreen;
+let inputCore, inputContext, inputRevision, screenMode, screenScratch, regionScreen, regionHints;
 export class Tidal {
   static {
     inputCore = ui => ui.#wasm;
+    regionHints = (ui, area, items, options) => ui.#hints(area, items, options);
     screenMode = ui => ui.#mode;
     inputContext = ui => ui.#ptr;
     inputRevision = ui => ui.#revision;
@@ -453,6 +454,63 @@ export class Tidal {
     this.#editorCursor = undefined;
   }
 
+  hints(items, options) { return this.#hints(this, items, options); }
+  measureHints(width, items, options) { return this.#hints(uint(width, "width", 8192), items, options); }
+
+  #hints(area, items, { x, y, width, height, gap = 2, align = "left", pressed,
+    key, label } = {}) {
+    // Snapshot getters before clipping or borrowing the shared scratch space.
+    if (!Array.isArray(items)) throw new TypeError("Expected a hint array");
+    const count = uint(items.length, "hint count", 64);
+    const style = [uint(gap, "gap", 0xffffffff), popupEnum(align, ["left", "center", "right"]),
+      pressed == null ? 0 : uint(pressed, "pressed", count - 1) + 1,
+      ...hintStyle(key, FG, Attr.bold), ...hintStyle(label, 0x959fbc, 0)];
+    let units = 0;
+    const rows = Array.from({ length: count }, (_, i) => {
+      const { key, label = "", compact, priority = 0 } = items[i];
+      if (typeof key !== "string" || typeof label !== "string" ||
+          (compact !== undefined && typeof compact !== "string"))
+        throw new TypeError("Expected hint text");
+      units += key.length + label.length + (compact?.length ?? 0);
+      if (units > MAX) throw new RangeError("Hint text exceeds 1 MiB");
+      return { key, label, compact, priority: uint(priority, "priority", 255) };
+    });
+    const measure = typeof area === "number";
+    const r = measure ? { x: 0, y: 0, width: area, height: 1 } : cellRect(area, { x, y, width, height });
+    this.#open();
+    const wasm = this.#wasm;
+    if (!wasm.tidal_hints) throw new Error("hints requires a matching tidal.wasm");
+
+    // One rect, style, 7-word item records, 3-word spans and UTF-8 pool.
+    const capacity = Math.min(MAX, units * 3);
+    const rect = this.#words(4 + 9 + count * 10 + Math.ceil(capacity / 4));
+    const styles = rect + 16, table = styles + 36, out = table + 28 * count;
+    const pool = new Uint8Array(wasm.memory.buffer, out + 12 * count, capacity);
+    const data = new DataView(wasm.memory.buffer);
+    writeWords(data, rect, [r.x, r.y, r.width, r.height]);
+    writeWords(data, styles, style);
+    let used = 0;
+    function pack(offset, value) {
+      const { read, written } = encoder.encodeInto(value ?? "", pool.subarray(used));
+      if (read !== (value?.length ?? 0)) throw new RangeError("UTF-8 hint text exceeds 1 MiB");
+      // A missing compact label forbids shortening. Empty allows a bare key.
+      data.setUint32(offset, value === undefined ? 0 : pool.byteOffset + used, true);
+      data.setUint32(offset + 4, written, true);
+      used += written;
+    }
+    rows.forEach(({ key, label, compact, priority }, i) => {
+      const offset = table + i * 28;
+      pack(offset, key);
+      pack(offset + 8, label);
+      pack(offset + 16, compact);
+      data.setUint32(offset + 24, priority, true);
+    });
+    const shown = wasm.tidal_hints(measure ? 0 : this.#ptr, rect, table, count, styles, out) >>> 0;
+    if (shown > count) throw new Error("Tidal hint layout failed");
+    if (!measure && r.height) this.#coverEditor(r.x, r.y, r.width, 1);
+    return new HintLayout(new DataView(wasm.memory.buffer, out, count * 12), count, shown);
+  }
+
   restyle(options) { restyleCells(this, this, options); }
 
   fill(x, y, width, height, ch = " ", { fg = FG, bg = BG, attrs = 0 } = {}) {
@@ -723,6 +781,31 @@ export class Tidal {
   }
 }
 
+function hintStyle(style = {}, fg, attrs) {
+  if (!style || typeof style !== "object" || Array.isArray(style)) throw new TypeError("Expected a hint style");
+  const { fg: ink = fg, bg = BG, attrs: mask = attrs } = style;
+  return [rgb(ink), rgb(bg), flags(mask)];
+}
+
+class HintLayout {
+  constructor(data, count, shown) {
+    this.shown = shown;
+    this.width = 0;
+    this.spans = [];
+    let left;
+    for (let i = 0; i < count * 12; i += 12) {
+      const x = data.getUint32(i, true), width = data.getUint32(i + 4, true);
+      this.spans.push({ x, width, compact: !!data.getUint32(i + 8, true) });
+      if (width) this.width = x + width - (left ??= x);
+    }
+  }
+  hit(column) {
+    if (!Number.isInteger(column)) return null;
+    const i = this.spans.findIndex(s => column >= s.x && column < s.x + s.width);
+    return i < 0 ? null : i;
+  }
+}
+
 // Resolve nested coordinates once. Every operation still clips to the live
 // screen, so a borrowed pane can safely outlive a terminal shrink.
 function cellRect(parent, { x = 0, y = 0, width = parent.width, height = parent.height } = {}) {
@@ -772,6 +855,8 @@ export class Region {
   get height() { return Math.max(0, Math.min(this.#box.height, this.#ui.height - this.y)); }
   get supportsDrawRGB() { return this.#ui.supportsDrawRGB; }
   get supportsRestyle() { return this.#ui.supportsRestyle; }
+  hints(items, options) { return regionHints(this.#ui, this, items, options); }
+  measureHints(width, items, options) { return this.#ui.measureHints(width, items, options); }
   restyle(options) { restyleCells(this.#ui, this, options); }
   region(bounds) { return new Region(key, this.#ui, cellRect(this, bounds)); }
   measure(value) { return this.#ui.measure(value); }

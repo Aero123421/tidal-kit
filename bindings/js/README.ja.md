@@ -559,6 +559,24 @@ console.log(ui.inspect(chips, { width: 16 }));  // 端末を専有していな�
 - theme には fg、bg、attrs、accent、surface、muted、edge を指定できます。子の theme は一部だけ変更できます。個別の fg、bg、attrs が最優先です。
 - ui.inspect はレイアウトを計算して、表示される各ノードの kind、id、depth、x、y、width、height を返します。描画内容やフォーカス位置を変えません。ただし仮想リストの行コールバックは呼び出すため、副作用を持たせないでください。
 
+### ショートカットを 1 行に収める
+
+`draw` 内で領域の先頭行を置き換えます。`ui.hints` に領域内の座標と寸法を渡すこともできます。優先度の高い項目から場所を確保し、同じ優先度なら先の項目を優先します。表示順は元の配列と同じです。
+
+```js
+const items = [
+  { key: "↑↓", label: "上下に移動", compact: "移動" },
+  { key: "Enter", label: "開く", priority: 2 },
+  { key: "Esc", label: "キャンセル", compact: "", priority: 1 },
+];
+const footer = ui.region({ y: ui.height - 1 });
+const layout = footer.hints(items, { align: "center", key: { fg: 0x69e1e5 } });
+```
+
+`compact` の省略時はラベル全体が必要です。`""` ならキーだけでも表示します。`gap` は希望する間隔（既定 2、最小 1）、`key` と `label` はそれぞれの書式です。上限は 64 項目、UTF-8 で合計 1 MiB、優先度は 0～255 です。
+
+`ui.measureHints(width, items, options)` で描画せずに同じ配置を取得できます。`layout.shown` は表示数、`layout.width` は使用幅です。`layout.spans` で幅 0 の項目は非表示です。フッター行では `layout.hit(event.x - footer.x)` が元の添字または `null` を返します。キーとクリックの処理はアプリ側で行います。`pressed` に添字を渡すと強調できます。押している間に対象が移動・変更されたらクリックを取り消してください。
+
 ### ANSI 付きログを 1 行表示する
 
 `ui.ansiLine` は 1 MiB までの文字列または UTF-8 の `Uint8Array` を受け取り、最初の LF まで描いて、描画したセル数を返します。`ansiWidth` は表示範囲で切る前の行幅を測ります。どちらも `tabStop` の倍数の位置までタブを展開します。既定値は 4、範囲は 0～255 で、0 は 1 として扱います。

@@ -503,6 +503,24 @@ await runApp({
 - For custom layers use `ui.placePopup(bounds, anchor, { width, height, side, align, gap, policy })`. Pass a region or a full rectangle as bounds and an absolute point or rectangle as anchor. This pure calculation returns `{ area, side }` in absolute cells, or `null`. Paint with `ui.region(area)`. The preferred side defaults to `"below"`, with `"above"`, `"right"` and `"left"` also available. The default `"flip"` policy tries the opposite side too. `"around"` tries all four and `"fixed"` tries just the preferred side. The largest visible area wins, preserving `gap` (default 0). Align with `"start"` (default), `"center"` or `"end"`.
 - `focus.hit(x, y)` returns the control ID at an absolute cell without changing focus, even during pointer capture. It returns `undefined` for covered, disabled or out-of-scope controls and while the hit map is invalidated.
 
+### Fit shortcuts on one row
+
+In `draw`, replace the first row of a region or pass local bounds to `ui.hints`. Higher priorities fit first. Ties favor earlier items. The visible shortcuts stay in their original order.
+
+```js
+const items = [
+  { key: "↑↓", label: "Navigate", compact: "Move" },
+  { key: "Enter", label: "Open", priority: 2 },
+  { key: "Esc", label: "Cancel", compact: "", priority: 1 },
+];
+const footer = ui.region({ y: ui.height - 1 });
+const layout = footer.hints(items, { align: "center", key: { fg: 0x69e1e5 } });
+```
+
+Omit `compact` to require the full label. Set it to `""` to allow a bare key. Set `gap` for the preferred spacing (default 2, minimum 1) and `key` and `label` for styles. Up to 64 items, 1 MiB of UTF-8 total and priorities 0–255 are supported.
+
+`ui.measureHints(width, items, options)` returns the same layout without drawing. Check `layout.shown`, `layout.width` and `layout.spans` (zero width means hidden). For a pointer on the footer row, use `layout.hit(event.x - footer.x)` to get the original index or `null`. The app handles keys and clicks. Pass the index as `pressed` for emphasis. Cancel a pending click if its target moves or changes.
+
 ### Display an ANSI log line
 
 `ui.ansiLine` accepts a string or UTF-8 `Uint8Array` up to 1 MiB. It stops at the first LF and returns the number of cells painted. `ansiWidth` measures the full line. Both expand tabs at multiples of `tabStop` (default 4, range 0–255, zero means one).
