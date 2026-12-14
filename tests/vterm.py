@@ -11,6 +11,7 @@ import select
 import struct
 import subprocess
 import sys
+import tempfile
 import termios
 import time
 import unicodedata
@@ -61,7 +62,7 @@ def attach():
 
 
 class Session:
-    def __init__(self, stack, lib, exe, size, env):
+    def __init__(self, stack, lib, exe, size, env, *, args=(), records=None):
         self.lib = lib
         self.term = lib.vterm_new(size[1], size[0])
         if not self.term:
@@ -79,13 +80,20 @@ class Session:
         stack.callback(os.close, self.slave)
         self.resize(size)
         self.before = termios.tcgetattr(self.slave)
-        # Compose pipes stdout and Stream pipes stdin. Both use the
-        # controlling terminal for interaction.
+        # Compose pipes stdout. Stream and Choose pipe stdin. All three
+        # read interaction from the controlling terminal.
+        pipe_in = exe.name == "stream" or records is not None
         self.proc = stack.enter_context(subprocess.Popen(
-            [exe], env=env, preexec_fn=attach, stdin=subprocess.PIPE if exe.name == "stream" else self.slave,
+            [exe, *args], env=env, preexec_fn=attach, stdin=subprocess.PIPE if pipe_in else self.slave,
             stdout=subprocess.PIPE if exe.name == "compose" else self.slave,
             stderr=subprocess.PIPE))
         stack.callback(self.reap)
+        if records is not None:
+            self.proc.stdin.write(records)
+            self.proc.stdin.flush()
+            if exe.name != "stream":
+                self.proc.stdin.close()
+                self.proc.stdin = None
 
     def reap(self):
         if self.proc.poll() is None:
@@ -344,12 +352,82 @@ def live_output(lib, prefix):
     print("PASS live CLI width at right edge, bottom scroll, partial edit, 12 log records, shrink, finish and clear")
 
 
+def resize_screens(lib, prefix, env, mode):
+    """Shrink live interfaces past their minimum size and restore all cells."""
+    sys.path.insert(0, str(ROOT / "tools"))
+    try:
+        from verify import APPS
+    finally:
+        sys.path.pop(0)
+
+    with tempfile.TemporaryDirectory(prefix="tidal-resize-") as tmp:
+        home = Path(tmp).resolve()
+        env = {k: v for k, v in env.items() if not k.startswith("GIT_")}
+        env.pop("COLORTERM", None)
+        env.update(HOME=str(home), XDG_CONFIG_HOME=str(home), TIDAL_REDUCED_MOTION="1",
+                   GIT_CONFIG_NOSYSTEM="1", GIT_CEILING_DIRECTORIES=str(home))
+        repo = home / "project"
+        repo.mkdir()
+        log = home / "data.txt"
+        log.write_bytes(b"INFO data imported\nERROR code 4\n")
+        (repo / "notes.txt").write_bytes(b"Review this change\n")
+        for command in (["init", "-q"], ["add", "notes.txt"]):
+            subprocess.run(["git", *command], check=True, env=env, cwd=repo, timeout=TIMEOUT)
+        # Every interactive executable. Meter writes progress without taking input.
+        # Wait for initial data, then assert whole labels at 16 columns.
+        cases = {
+            "changes": (("--sample", "--split"), "prompt.zig", ("@@", "q quit", "↑↓ move")),
+            "choose": ((), "東京", ("Filter", "Esc", "東京")),
+            "commands": ((), "Ctrl+P", ("Ctrl+P", "Esc Quit")),
+            "compose": ((), "Submit", ("Ctrl+S", "Esc")),
+            "contact-sheet": ((ROOT / "examples/review/mobile.png",), "390×790", ("20×6", "q quits")),
+            "demo": ((), "Tidal Kit", ("36 × 12 minimum", "Ctrl+C")),
+            "easing": ((), "cubic-bezier", ("34 × 10", "q quit")),
+            "editor": ((), "scratch.zig", ("28 x 7 minimum", "Ctrl+Q")),
+            "gallery": ((), "Gallery", ("52×16", "Ctrl+C")),
+            "hybrid": (("--cells",), "Paper Tide", ("38×10", "q quit")),
+            "inspect": (("--images=cells",), "Sample", ("0 fit", "q quit")),
+            "jobs": ((), "Job queue", ("Enter", "Esc")),
+            "logs": ((log,), "L2/2", ("Tab", "Esc", "F1")),
+            "palette": ((), "Palette", ("40 × 11", "Quit")),
+            "plot": ((), "Blackbody", ("28 × 9", "q Quit")),
+            "projects": ((), "Project review", ("30×14", "quit")),
+            "scroll-form": ((), "Notifications", ("Ctrl+S save", "Esc", "Save", "Cancel")),
+            "sheet": ((), "Reykjavík", ("E3", "q quit")),
+            "stream": ((), "first line", ("Space", "Esc")),
+            "studio": (("--cells", "--still"), "Tidal Studio", ("36 x 13 minimum", "q quit")),
+            "tidal-review": (("--repo", repo, "--staged"), "notes.txt", ("@@", "q quit", "? keys")),
+            "timings": ((), "Timings", ("24 × 6 minimum", "q quit")),
+            "worker": (("--sample",), "Enter hash", ("Enter hash", "Esc")),
+        }
+        missing = (set(APPS) - {"meter"}) ^ set(cases)
+        if missing:
+            raise AssertionError(f"resize cases differ from interactive SDK apps: {sorted(missing)}")
+        records = {"choose": "London\n東京\nLima\nNew York\n".encode(), "stream": b"first line\n"}
+        for name, (args, ready, compact) in cases.items():
+            size = (40, 10)
+            try:
+                with ExitStack() as stack:
+                    s = Session(stack, lib, prefix / "bin" / name, size, env,
+                                args=args, records=records.get(name))
+                    initial = s.expect(ready)
+                    for size in ((72, 17), (26, 6), (16, 4), (4, 2), (1, 1), (96, 24), (40, 10)):
+                        s.resize(size)
+                        labels = compact if size == (16, 4) else ()
+                        s.expect(*labels, keys=b"\x1b[I", exact=initial if size == (40, 10) else None)
+                    s.finish(b"\x03", b"" if name == "compose" else None)
+            except (AssertionError, OSError, subprocess.TimeoutExpired) as exc:
+                raise SystemExit(f"FAIL resize {name} {mode} {size}: {exc}") from exc
+            print("PASS resize", name, mode)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--prefix", type=Path, default=ROOT / "zig-out", help="directory containing bin/")
     parser.add_argument("--library", type=Path, help="path to the libvterm shared library")
     parser.add_argument("--live", action="store_true", help="also verify output-only CLI status and scrollback")
     parser.add_argument("--stream", action="store_true", help="also verify split UTF-8 and sanitized pipe output")
+    parser.add_argument("--resize", action="store_true", help="also resize every interactive app (requires Git)")
     parser.add_argument("--width", action="store_true", help="also compare full and sparse frames using libtidal.so")
     args = parser.parse_args()
     try:
@@ -366,6 +444,8 @@ def main():
         env.pop("NO_COLOR", None)
         if mode == "NO_COLOR":
             env["NO_COLOR"] = "1"
+        if args.resize:
+            resize_screens(lib, args.prefix.resolve(), env, mode)
         if args.stream:
             with ExitStack() as stack:
                 stream(Session(stack, lib, args.prefix.resolve() / "bin/stream", (98, 18), env))

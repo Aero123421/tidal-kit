@@ -39,6 +39,16 @@ both with and without `NO_COLOR=1`.
   empty draft, across a wide character and after each resize.
 - Every case checks the exit status, empty stderr and restored terminal settings.
 
+For a full resize pass, install Git and run `python3 tests/vterm.py --resize`.
+The test drives all 23 interactive applications in both color modes, adding
+46 cases. Each application stays open as the terminal changes size. It starts
+at 40×10, visits 72×17, 26×6, 16×4, 4×2, 1×1 and 96×24, then returns to
+40×10. The test checks compact labels at 16×4 and compares every visible
+character with the original frame after the last resize. The review runs on
+a staged file in a temporary repository. Stream reads a pipe that stays open.
+Animations use reduced motion so time does not change the reference screen.
+Meter is an output-only command, covered separately by the progress checks.
+
 Add `--stream` for two checks of a pipe reader with a separate controlling terminal. The test writes the UTF-8 bytes for a wave emoji across two writes, an embedded terminal title sequence and a final unterminated line. It compares the three visible rows, including the replacement characters. The [pipe test](../tests/streaming.py) separately checks that partial records are withheld and no title command reaches the terminal.
 
 Use `python3 tests/vterm.py --live` with a matching Linux native library to exercise [live CLI progress](LIVE.md). It checks the cursor and the surrounding text when a joined emoji at the right edge could wrap. The test also starts a progress display at the bottom of the screen, inserts twelve permanent log records, shrinks the display, commits the result and checks that the next prompt starts on a fresh line. It then expands a new block and erases it, checking that earlier output stays in place.
