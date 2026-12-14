@@ -392,7 +392,8 @@ uint32_t tidal_indexed_color(uint32_t rgb, uint32_t out[2]);
  * rows, width 0..8192. Text paints from a zero-based wrapped row in the
  * clipped rectangle. Unused cells are untouched. Both calls return the
  * number of rows measured or painted, or TIDAL_RENDER_ERROR. */
-enum tidal_wrap { TIDAL_WRAP_WORD = 0, TIDAL_WRAP_GLYPH = 1 };
+/* NONE is supported by editable text areas only. */
+enum tidal_wrap { TIDAL_WRAP_WORD = 0, TIDAL_WRAP_GLYPH = 1, TIDAL_WRAP_NONE = 2 };
 uint32_t tidal_wrapped_height(const char *text, uint32_t len, uint32_t width, uint32_t limit, uint32_t wrap);
 uint32_t tidal_wrapped_text(tidal_ctx *ctx, const tidal_rect *area, const char *text, uint32_t len,
                             uint32_t first, uint32_t wrap, uint32_t fg, uint32_t bg, uint32_t attrs);
@@ -642,6 +643,19 @@ enum tidal_edit_event { TIDAL_EDIT_IGNORED = 0, TIDAL_EDIT_MOVED, TIDAL_EDIT_EDI
 tidal_textarea *tidal_textarea_create(const uint8_t *text, uint32_t length, uint32_t max_bytes);
 void tidal_textarea_destroy(tidal_textarea *editor);
 uint32_t tidal_textarea_set(tidal_textarea *editor, const uint8_t *text, uint32_t length);
+/* Soft wrapping preserves every byte, including indentation and trailing
+ * spaces. NONE (default) scrolls horizontally. GLYPH breaks at grapheme
+ * boundaries. WORD prefers breaks after ASCII spaces and tabs. Up/Down
+ * and Page keys use visual rows after drawing. Positions reported by
+ * state and accepted by move remain logical. Redraw before mouse input.
+ * Set returns 1 on success, 0 on invalid input or allocation failure.
+ * Wrap survives a text reset. The getter returns UINT32_MAX on error. */
+uint32_t tidal_textarea_set_wrap(tidal_textarea *editor, uint32_t wrap);
+uint32_t tidal_textarea_wrap(const tidal_textarea *editor);
+/* Required rows including the insertion point, capped at max_rows.
+ * Pass UINT32_MAX for no cap. Zero width or cap yields zero rows.
+ * Does not move the viewport. NULL or width >8192 yields UINT32_MAX. */
+uint32_t tidal_textarea_height(tidal_textarea *editor, uint32_t width, uint32_t max_rows);
 uint32_t tidal_textarea_insert(tidal_textarea *editor, const uint8_t *text, uint32_t length);
 /* Revisions belong to one live editor. Read the token and text together
  * on the owning thread. Undo/redo restore the original token. After a

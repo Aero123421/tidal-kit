@@ -1,5 +1,6 @@
 //! zig build bench-data -Doptimize=ReleaseSafe
-//! Measures input, Canvas drawing and patch search, excluding terminal diff and I/O.
+//! Tables and trees measure input and painting. Editors also diff each
+//! frame. No terminal I/O is timed.
 const std = @import("std");
 const ui = @import("tidal");
 const data = ui.data;
@@ -98,6 +99,7 @@ pub fn main() !void {
     , .{ @tagName(@import("builtin").mode), count, width, height, frames, table_ns / frames, table_calls / frames, table_calls, tree_ns / frames, reader.calls / frames, reader.calls, setup });
     try measureSearch(a);
     try measureEditor(a);
+    try measureReflow(a);
 }
 
 // The caret is at the right edge. Unchanged frames still draw all visible
@@ -131,6 +133,42 @@ fn measureEditor(a: std.mem.Allocator) !void {
     try std.io.getStdOut().writer().print(
         "editor  {d} ns/frame median of {d} batches x {d} warm draws  {d} lines x {d} ASCII  120x36  0 output bytes\n",
         .{ samples[samples.len / 2], samples.len, batch, lines, columns },
+    );
+}
+
+// A single, valid minified JSON line. A visual row must not restart a
+// lexer at byte zero. Include the diff pass, but exclude the first layout.
+fn measureReflow(a: std.mem.Allocator) !void {
+    const bytes = try a.alloc(u8, 1024 * 1024);
+    defer a.free(bytes);
+    bytes[0] = '[';
+    var i: usize = 1;
+    while (i < bytes.len - 7) : (i += 8) @memcpy(bytes[i..][0..8], "1,23,42,");
+    @memcpy(bytes[i..], "false] ");
+    var editor = try ui.editor.Editor.init(a, bytes, .{ .wrap = .word });
+    defer editor.deinit();
+    editor.moveTo(.{ .row = 0, .column = bytes.len }, false);
+    var renderer = try ui.Renderer.init(a, 60, 40);
+    defer renderer.deinit();
+    const view = ui.editor.View{ .language = .json, .numbers = false };
+    editor.draw(renderer.canvas(), view);
+    _ = try renderer.present(std.io.null_writer);
+    const batch = 50;
+    var samples: [7]u64 = undefined;
+    var timer = try std.time.Timer.start();
+    for (&samples) |*sample| {
+        timer.reset();
+        for (0..batch) |_| {
+            editor.draw(renderer.canvas(), view);
+            if ((try renderer.present(std.io.null_writer)).bytes != 0) return error.UnexpectedChanges;
+            std.mem.doNotOptimizeAway(&renderer);
+        }
+        sample.* = timer.read() / batch;
+    }
+    std.mem.sort(u64, &samples, {}, std.sort.asc(u64));
+    try std.io.getStdOut().writer().print(
+        "wrapped {d} ns/frame median of {d} batches x {d} warm draws  1 MiB JSON  60x40  0 output bytes\n",
+        .{ samples[samples.len / 2], samples.len, batch },
     );
 }
 

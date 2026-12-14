@@ -12,6 +12,7 @@ const TextArea = @This();
 pub const limit = 1 << 20;
 pub const Result = enum(u32) { ignored, moved, edited, rejected };
 pub const SearchOptions = editor.SearchOptions;
+pub const Wrap = editor.Wrap;
 pub const State = struct {
     row: usize,
     column: usize,
@@ -46,6 +47,20 @@ pub fn deinit(self: *TextArea) void {
 /// Borrows the current document until the next edit.
 pub fn text(self: *const TextArea) []const u8 {
     return self.model.text();
+}
+
+/// Use null for horizontal scrolling. A change cancels any old drag.
+pub fn setWrap(self: *TextArea, mode: ?Wrap) error{OutOfMemory}!void {
+    try self.model.setWrap(mode);
+}
+
+pub fn wrap(self: *const TextArea) ?Wrap {
+    return self.model.wrap();
+}
+
+/// Count editable rows at this width without changing the presented view.
+pub fn heightForWidth(self: *TextArea, width: usize, max_rows: usize) usize {
+    return self.model.heightForWidth(width, max_rows);
 }
 
 /// Selected UTF-8 borrowed until the next edit.

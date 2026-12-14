@@ -8,12 +8,16 @@ const uni = @import("unicode.zig");
 const core = @import("core.zig");
 const input = @import("input.zig");
 const rich = @import("richtext.zig");
+const soft = @import("editor_wrap.zig");
 const mem = std.mem;
 const Bytes = []const u8;
 
+pub const Wrap = soft.Wrap;
 pub const Options = struct {
     max_bytes: usize = 2 * 1024 * 1024,
     tab_width: u8 = 4,
+    /// Prefer horizontal scrolling unless soft rows are requested.
+    wrap: ?Wrap = null,
 };
 pub const Theme = struct {
     syntax: rich.Theme = .{},
@@ -103,6 +107,8 @@ const Viewport = struct {
     h: usize = 0,
     gutter: usize = 0,
     top: usize = 0,
+    painted_top: usize = 0,
+    top_byte: usize = 0,
     left: usize = 0,
     follow: bool = true,
     drag_at: ?struct { x: usize, y: usize } = null,
@@ -137,6 +143,50 @@ const LineHints = struct {
     }
 };
 const Scan = struct { byte: usize, column: usize };
+
+// No borrowed source survives a draw. Keep only a token and the lexer
+// state after it so a small upward scroll can resume near the viewport.
+const TokenHint = struct { row: usize, language: rich.Language, token: rich.Token, state: rich.LexState };
+
+const PaintTokens = struct {
+    row: ?usize = null,
+    lexer: rich.Lexer = undefined,
+    token: ?rich.Token = null,
+    saved: bool = false,
+
+    fn advance(self: *PaintTokens, byte: usize) void {
+        while (self.token != null and self.token.?.end <= byte) self.token = self.lexer.next();
+    }
+
+    fn style(self: *PaintTokens, e: *Editor, view: View, row: usize, offset: usize) core.Style {
+        const syntax = view.theme.syntax;
+        if (view.language == .plain) return syntax.normal();
+        if (self.row != row) {
+            self.row = row;
+            self.lexer = rich.Lexer.init(e.line(row), view.language);
+            self.token = null;
+            if (e.token_hint) |hint| {
+                if (hint.row == row and hint.language == view.language and hint.token.start <= offset) {
+                    self.lexer.offset = hint.token.end;
+                    self.lexer.state = hint.state;
+                    self.token = hint.token;
+                }
+            }
+            if (self.token == null) self.token = self.lexer.next();
+            if (!self.saved and offset > 2048) {
+                self.advance(offset - 2048);
+                if (self.token) |tok| {
+                    e.token_hint = .{ .row = row, .language = view.language, .token = tok, .state = self.lexer.state };
+                    self.saved = true;
+                }
+            }
+        }
+        // Successive visual rows of one logical line share this lexer.
+        self.advance(offset);
+        return if (self.token) |tok| tok.style(syntax) else syntax.normal();
+    }
+};
+
 const Step = struct { len: usize, width: usize };
 fn step(s: Bytes, col: usize, tab: usize) Step {
     if (s[0] == '\t') return .{ .len = 1, .width = tab - col % tab };
@@ -171,7 +221,9 @@ pub const Editor = struct {
     desired: ?usize = null,
     clip: Bytes = "",
     viewport: Viewport = .{},
+    breaks: soft.Index = .{},
     hints: LineHints = .{},
+    token_hint: ?TokenHint = null,
     crlf: bool = false,
     pub const max_size = 32 * 1024 * 1024;
     pub const history_limit = 256;
@@ -183,6 +235,7 @@ pub const Editor = struct {
         var e = Editor{ .allocator = a, .options = options, .data = std.ArrayList(u8).init(a), .starts = std.ArrayList(u32).init(a), .changes = std.ArrayList(Change).init(a) };
         errdefer e.deinit();
         try e.data.appendSlice(source);
+        if (options.wrap != null) try e.breaks.reserve(a, e.data.capacity);
         try e.starts.ensureTotalCapacityPrecise(1 + mem.count(u8, source, "\n"));
         e.starts.appendAssumeCapacity(0);
         for (source, 0..) |byte, i| if (byte == '\n') {
@@ -197,6 +250,7 @@ pub const Editor = struct {
         e.changes.deinit();
         e.allocator.free(e.clip);
         e.starts.deinit();
+        e.breaks.deinit(e.allocator);
         e.data.deinit();
         e.* = undefined;
     }
@@ -218,6 +272,38 @@ pub const Editor = struct {
     }
     pub fn lineCount(e: *const Editor) usize {
         return e.starts.items.len;
+    }
+
+    /// Preserve the source, undo history, selection and revision. The new
+    /// geometry becomes available to keyboard and pointer input at draw.
+    pub fn setWrap(e: *Editor, mode: ?Wrap) error{OutOfMemory}!void {
+        if (mode == e.options.wrap) return;
+        if (mode != null) {
+            // Undo may restore a larger document without allocating.
+            try e.breaks.reserve(e.allocator, e.data.capacity);
+        } else e.breaks.deinit(e.allocator);
+        e.options.wrap = mode;
+        e.viewport = .{};
+        e.desired = null;
+    }
+
+    pub fn wrap(e: *const Editor) ?Wrap {
+        return e.options.wrap;
+    }
+
+    /// Editable height at a text width excluding the optional line numbers.
+    /// This query can populate the index without changing any hit regions.
+    pub fn heightForWidth(e: *Editor, width: usize, max_rows: usize) usize {
+        if (width == 0 or max_rows == 0) return 0;
+        const mode = e.options.wrap orelse return @min(e.lineCount(), max_rows);
+        return e.breaks.view(e.text(), width, e.options.tab_width, mode).height(max_rows);
+    }
+
+    fn wrapped(e: *Editor) ?soft.View {
+        const v = &e.viewport;
+        const mode = e.options.wrap orelse return null;
+        if (v.h == 0 or v.w <= v.gutter) return null;
+        return e.breaks.view(e.text(), v.w - v.gutter, e.options.tab_width, mode);
     }
     pub fn line(e: *const Editor, row: usize) Bytes {
         if (row >= e.lineCount()) return "";
@@ -272,12 +358,18 @@ pub const Editor = struct {
     }
     fn scanStart(e: *const Editor, row: usize, end: usize, col: usize) Scan {
         const base = e.starts.items[row];
+        var best = Scan{ .byte = base, .column = 0 };
         if (e.hints.tab == e.options.tab_width) {
             const h = e.hints.rows[row % LineHints.count];
             if (h.row == row and h.skip <= end - base and h.column <= col)
-                return .{ .byte = base + h.skip, .column = h.column };
+                best = .{ .byte = base + h.skip, .column = h.column };
         }
-        return .{ .byte = base, .column = 0 };
+        if (e.options.wrap != null and e.breaks.tab == e.options.tab_width) {
+            if (e.breaks.prefix(base, end, col)) |p| {
+                if (p.start > best.byte) return .{ .byte = p.start, .column = p.column };
+            }
+        }
+        return best;
     }
 
     fn offsetAt(e: *const Editor, row: usize, col: usize) usize {
@@ -340,6 +432,14 @@ pub const Editor = struct {
         e.seek(e.data.items.len, true);
     }
     fn vertical(e: *Editor, count: usize, up: bool, extend: bool) void {
+        if (e.wrapped()) |flow| {
+            const here = flow.at(e.current.cursor);
+            const col = e.desired orelse flow.column(here, e.current.cursor);
+            const target = flow.rowAt(if (up) here.number -| count else here.number +| count);
+            e.seek(flow.hit(target, col, false), extend);
+            e.desired = col;
+            return;
+        }
         const row = e.rowAt(e.current.cursor);
         const col = e.desired orelse e.column(row, e.current.cursor);
         e.moveTo(.{ .row = if (up) row -| count else row +| count, .column = col }, extend);
@@ -402,6 +502,8 @@ pub const Editor = struct {
         // Edits, undo and redo share this path. A multiline replacement
         // can change later lines even if the total line count stays equal.
         e.hints.invalidate(start - 1, at - e.starts.items[start - 1], n != 0 or m != 0);
+        e.token_hint = null;
+        if (e.options.wrap != null) e.breaks.invalidate(at);
         if (m > n) {
             _ = e.starts.addManyAtAssumeCapacity(start + n, m - n);
         } else if (n > m) {
@@ -438,6 +540,7 @@ pub const Editor = struct {
         const next_count = e.lineCount() - mem.count(u8, old, "\n") + mem.count(u8, inserted, "\n");
         try e.starts.ensureTotalCapacity(next_count);
         try e.changes.ensureTotalCapacity(@min(history_limit, e.applied + 1));
+        if (e.options.wrap != null) try e.breaks.reserve(e.allocator, e.data.items.len - n + inserted.len);
         try e.data.ensureTotalCapacity(e.data.items.len - n + inserted.len);
         // Commit only after every fallible operation is complete.
         while (e.changes.items.len > e.applied) e.release(e.changes.pop().?);
@@ -572,7 +675,11 @@ pub const Editor = struct {
         e.cancelDrag();
         const v = &e.viewport;
         v.follow = false;
-        v.top = if (lines < 0) v.top -| @abs(lines) else @min(e.lineCount() -| @max(v.h, 1), v.top +| @abs(lines));
+        if (e.wrapped()) |flow| {
+            const top = if (lines < 0) v.top -| @abs(lines) else v.top +| @abs(lines);
+            v.top = @min(top, flow.height(top +| v.h) -| v.h);
+            v.top_byte = flow.rowAt(v.top).start;
+        } else v.top = if (lines < 0) v.top -| @abs(lines) else @min(e.lineCount() -| @max(v.h, 1), v.top +| @abs(lines));
     }
     /// End pointer capture on blur, even if focus returns before another draw.
     pub fn cancelDrag(e: *Editor) void {
@@ -592,7 +699,9 @@ pub const Editor = struct {
                     e.scroll(if (m.button == .wheel_up) -3 else 3);
                     return true;
                 },
-                .left => {},
+                // A wheel and press can arrive in one input batch. Hit
+                // the content still on screen, not the pending scroll.
+                .left => v.top = v.painted_top,
                 else => return false,
             }
         } else {
@@ -611,9 +720,15 @@ pub const Editor = struct {
         if (m.y < v.y) e.scroll(-1);
         if (m.y >= v.y + v.h) e.scroll(1);
         const offset = if (m.y < v.y) 0 else @min(m.y - v.y, v.h - 1);
-        const target_row = @min(e.lineCount() - 1, v.top + offset);
         const target_col = if (m.x < v.x + v.gutter) v.left -| 1 else v.left +| @min(m.x - v.x - v.gutter, v.w - v.gutter);
-        e.seek(e.hitOffset(target_row, target_col, m.x >= v.x + v.w), m.kind != .press or m.mods.shift);
+        const past = m.x >= v.x + v.w;
+        // While vertically autoscrolling, hitting the far side of a
+        // soft break would move the caret onto the next visual row.
+        const byte = if (e.wrapped()) |flow|
+            flow.hit(flow.rowAt(v.top + offset), target_col, past and m.y >= v.y and m.y < v.y + v.h)
+        else
+            e.hitOffset(@min(e.lineCount() - 1, v.top + offset), target_col, past);
+        e.seek(byte, m.kind != .press or m.mods.shift);
         if (m.kind != .release) v.drag_at = .{ .x = m.x, .y = m.y };
         return true;
     }
@@ -628,6 +743,21 @@ pub const Editor = struct {
         v.h = c.h;
         v.gutter = gutter;
         if (c.w <= gutter or c.h == 0) return;
+        if (e.wrapped()) |flow| {
+            v.left = 0;
+            if (resized) {
+                e.desired = null;
+                v.top = flow.at(v.top_byte).number;
+            }
+            if (v.follow) {
+                const row = flow.at(e.current.cursor).number;
+                if (row < v.top) v.top = row;
+                if (row >= v.top + v.h) v.top = row - v.h + 1;
+            }
+            if (v.top != 0) v.top = @min(v.top, flow.height(v.top + v.h) -| v.h);
+            v.top_byte = flow.rowAt(v.top).start;
+            return;
+        }
         v.top = @min(v.top, e.lineCount() -| v.h);
         if (!v.follow) {
             // Horizontal scrolling follows the insertion point. Once that row
@@ -650,7 +780,7 @@ pub const Editor = struct {
         if (p.column < v.left) v.left = if (p.column < width) 0 else p.column;
         if (p.column + need > v.left + width) v.left = p.column + need - width;
     }
-    fn renderRow(e: *Editor, c: core.Canvas, y: usize, row: usize, active: bool, view: View) void {
+    fn renderRow(e: *Editor, c: core.Canvas, y: usize, row: usize, active: bool, view: View, segment: ?soft.Row, tokens: *PaintTokens) void {
         const theme = view.theme;
         const syntax = theme.syntax;
         const bg = if (active) theme.active else syntax.bg;
@@ -660,17 +790,17 @@ pub const Editor = struct {
             var buf: [16]u8 = undefined;
             const number = std.fmt.bufPrint(&buf, "{d}", .{row + 1}) catch unreachable;
             const style: core.Style = .{ .fg = if (active) syntax.accent else theme.gutter, .bg = bg, .attrs = .{ .bold = active } };
-            _ = c.text(gutter - number.len - 3, y, number, style);
+            if (segment == null or segment.?.start == e.starts.items[row])
+                _ = c.text(gutter - number.len - 3, y, number, style);
             c.put(gutter - 2, y, if (active) '┃' else '│', style);
         }
         const left = e.viewport.left;
         const end = left + c.w - gutter;
         const data = e.line(row);
         const base = e.starts.items[row];
-        var lexer = rich.Lexer.init(data, view.language);
-        var token = lexer.next();
         const r = e.selection();
-        const origin = e.scanStart(row, base + data.len, left);
+        const origin = if (segment) |s| Scan{ .byte = s.start, .column = 0 } else e.scanStart(row, base + data.len, left);
+        const limit = if (segment) |s| s.end - base else data.len;
         // Underline marks the selected range. Reverse marks only the caret,
         // which is just past the last selected glyph for forward selections.
         const highlight = core.Style{ .fg = syntax.fg, .bg = theme.selection, .attrs = .{ .underline = true } };
@@ -683,14 +813,22 @@ pub const Editor = struct {
         var offset = origin.byte - base;
         // Keep some text before the viewport for backspace and small pans.
         const anchor = left -| (2 * uni.max_glyph_bytes);
-        while (offset < data.len and col < end) {
+        if (segment != null and segment.?.ellipsis) {
+            const at = base + offset;
+            const has_caret = view.focused and at == e.current.cursor;
+            const style = if (has_caret) caret else if (at >= r.start and at < r.end) highlight else core.Style{ .fg = syntax.fg, .bg = bg };
+            c.put(gutter, y, '…', style);
+            if (has_caret) c.setEditorCursor(gutter, y);
+            offset = limit;
+            col = 1;
+        }
+        while (offset < limit and col < end) {
             const s = step(data[offset..], col, e.options.tab_width);
             const next = col + s.width;
             if (col != 0 and col <= anchor and next > anchor)
                 e.hints.remember(row, offset, col, e.options.tab_width);
             if (next > left) {
-                while (token != null and token.?.end <= offset) token = lexer.next();
-                var style = if (token) |tok| tok.style(syntax) else syntax.normal();
+                var style = tokens.style(e, view, row, offset);
                 style.bg = bg;
                 const at = base + offset;
                 const has_caret = view.focused and at == e.current.cursor;
@@ -711,7 +849,7 @@ pub const Editor = struct {
         // A shorter row can be entirely offscreen to the left.
         if (col != 0 and col <= anchor and offset == data.len)
             e.hints.remember(row, offset, col, e.options.tab_width);
-        if (col >= left and col < end) {
+        if (col >= left and col < end and (segment == null or !segment.?.soft())) {
             const at = base + offset;
             const x = gutter + col - left;
             if (view.focused and at == e.current.cursor) {
@@ -726,17 +864,32 @@ pub const Editor = struct {
         const gutter = if (view.numbers and c.w >= digits + 9) @as(usize, @intCast(digits)) + 4 else 0;
         if (!view.focused or c.h == 0 or c.w <= gutter) e.cancelDrag();
         e.syncViewport(c, gutter);
+        e.viewport.painted_top = e.viewport.top;
         c.clear(view.theme.syntax.normal());
         if (c.w == 0 or c.h == 0) return;
         const current_row = e.rowAt(e.current.cursor);
+        var tokens = PaintTokens{};
+        if (e.wrapped()) |flow| {
+            var part = flow.rowAt(e.viewport.top);
+            for (0..c.h) |y| {
+                const row = e.rowAt(part.start);
+                e.renderRow(c, y, row, row == current_row, view, part, &tokens);
+                if (y + 1 == c.h) break;
+                part = flow.next(part) orelse break;
+            }
+            return;
+        }
         for (0..@min(c.h, e.lineCount() - e.viewport.top)) |y| {
             const row = e.viewport.top + y;
-            e.renderRow(c, y, row, row == current_row, view);
+            e.renderRow(c, y, row, row == current_row, view, null, &tokens);
         }
     }
 };
 
 const testing = std.testing;
+test {
+    _ = @import("editor_wrap_test.zig");
+}
 const expect = testing.expect;
 const eq = testing.expectEqualStrings;
 fn ctrl(cp: u21) input.Key {
