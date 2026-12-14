@@ -1,0 +1,284 @@
+{
+  "version": "2.0.0",
+  "environment": {
+    "node": "v24.22.3",
+    "platform": "linux",
+    "arch": "x64",
+    "zlib": "1.3.2.1-motley-285e94b"
+  },
+  "setup": {
+    "requestedSeconds": 18000,
+    "targetFps": 30,
+    "grids": [
+      [
+        132,
+        40
+      ],
+      [
+        168,
+        50
+      ],
+      [
+        92,
+        32
+      ],
+      [
+        112,
+        36
+      ]
+    ],
+    "imageCycleFrames": 32,
+    "pngFiles": [
+      "desktop.png",
+      "mobile.png"
+    ],
+    "transcriptLimits": {
+      "maxEntries": 512,
+      "maxBytes": 49152,
+      "maxEntryBytes": 8192
+    },
+    "imageLimits": {
+      "mode": "kitty",
+      "maxEntries": 3,
+      "maxBytes": 1048576,
+      "maxWidth": 400,
+      "maxHeight": 260,
+      "maxVisible": 1
+    }
+  },
+  "notes": [
+    "Paced SessionView + Transcript + Tidal + ImageDeck with a counting sink. No terminal or network I/O.",
+    "Synthetic Japanese conversation, streamed replies, folded tools, unified diffs, search, zoom and resize.",
+    "New PNG every 32 frames including when a narrow viewport hides the preview. The worker decodes one at a time.",
+    "Work times include drawing and encoding, excluding pacing sleep. Text frames exclude PNG loads and zoom.",
+    "Stable frames include hidden previews. Image bytes exclude cleanup. CPU includes worker usage.",
+    "Memory samples in bytes include normal GC fluctuations. RSS includes Node, worker, Wasm and native allocators.",
+    "Configured transcript and image-cache limits are checked each frame. RSS is measured, not a process limit."
+  ],
+  "run": {
+    "seconds": 18000.005,
+    "frames": 521029,
+    "fps": 28.946,
+    "missedFrameSlots": 18971,
+    "cpuSeconds": 995.432,
+    "recordsPerSecond": 25.328,
+    "searches": 65128,
+    "folds": 65129,
+    "resizes": 4070,
+    "zooms": 32564
+  },
+  "workMs": {
+    "all": {
+      "count": 521029,
+      "mean": 2.209,
+      "p50": 0.42,
+      "p95": 5.62,
+      "p99": 51.577,
+      "max": 1246.757
+    },
+    "text": {
+      "count": 472182,
+      "mean": 0.776,
+      "p50": 0.412,
+      "p95": 1.51,
+      "p99": 8.954,
+      "max": 245.76
+    },
+    "png": {
+      "count": 16283,
+      "mean": 46.516,
+      "p50": 39.092,
+      "p95": 120.783,
+      "p99": 191.103,
+      "max": 1246.757
+    }
+  },
+  "transcript": {
+    "writes": 455901,
+    "retained": 394,
+    "evicted": 325249,
+    "bytes": 49068,
+    "peakEntries": 401,
+    "peakBytes": 49152
+  },
+  "imageDeck": {
+    "evictions": 16280,
+    "superseded": 0,
+    "decoded": 16283,
+    "reused": 0,
+    "sent": 52930,
+    "bytes": 828567242,
+    "entries": 3,
+    "cachedBytes": 714240,
+    "pending": 0,
+    "peakCachedBytes": 714240,
+    "cachedBytesAfterDestroy": 0
+  },
+  "traffic": {
+    "textBytes": 2101648253,
+    "imageBytes": 828567242,
+    "uploadedTiles": 52930,
+    "compressedTiles": 52930,
+    "deletedTiles": 52930,
+    "framesWithUploads": 12212,
+    "stableFrames": 472182,
+    "stableImageBytes": 0,
+    "cleanupBytes": 0
+  },
+  "memory": {
+    "start": {
+      "rss": 36880384,
+      "heapTotal": 10702848,
+      "heapUsed": 6180304,
+      "external": 3082517,
+      "arrayBuffers": 995642
+    },
+    "peakRssKiB": 252840,
+    "samples": [
+      {
+        "seconds": 1500.004,
+        "frames": 43989,
+        "rss": 240922624,
+        "heapUsed": 55451448,
+        "external": 25354353,
+        "arrayBuffers": 19515819,
+        "retainedEntries": 396,
+        "transcriptBytes": 49061,
+        "cachedImageBytes": 714240,
+        "evictedEntries": 27097
+      },
+      {
+        "seconds": 3000.016,
+        "frames": 87719,
+        "rss": 242130944,
+        "heapUsed": 44889320,
+        "external": 22088549,
+        "arrayBuffers": 16250015,
+        "retainedEntries": 394,
+        "transcriptBytes": 49019,
+        "cachedImageBytes": 506880,
+        "evictedEntries": 54431
+      },
+      {
+        "seconds": 4500.009,
+        "frames": 130899,
+        "rss": 242262016,
+        "heapUsed": 26513448,
+        "external": 20687593,
+        "arrayBuffers": 14849059,
+        "retainedEntries": 394,
+        "transcriptBytes": 49055,
+        "cachedImageBytes": 714240,
+        "evictedEntries": 81418
+      },
+      {
+        "seconds": 6000.02,
+        "frames": 173565,
+        "rss": 257204224,
+        "heapUsed": 40970776,
+        "external": 26426032,
+        "arrayBuffers": 20587498,
+        "retainedEntries": 394,
+        "transcriptBytes": 49068,
+        "cachedImageBytes": 506880,
+        "evictedEntries": 108084
+      },
+      {
+        "seconds": 7500.002,
+        "frames": 216828,
+        "rss": 256847872,
+        "heapUsed": 19998776,
+        "external": 13166465,
+        "arrayBuffers": 7327931,
+        "retainedEntries": 395,
+        "transcriptBytes": 49110,
+        "cachedImageBytes": 506880,
+        "evictedEntries": 135123
+      },
+      {
+        "seconds": 9000.005,
+        "frames": 260736,
+        "rss": 257110016,
+        "heapUsed": 45094000,
+        "external": 27983659,
+        "arrayBuffers": 22145125,
+        "retainedEntries": 394,
+        "transcriptBytes": 49018,
+        "cachedImageBytes": 506880,
+        "evictedEntries": 162566
+      },
+      {
+        "seconds": 10500.005,
+        "frames": 304883,
+        "rss": 257110016,
+        "heapUsed": 46901336,
+        "external": 28620952,
+        "arrayBuffers": 22782418,
+        "retainedEntries": 394,
+        "transcriptBytes": 49057,
+        "cachedImageBytes": 506880,
+        "evictedEntries": 190158
+      },
+      {
+        "seconds": 12000.023,
+        "frames": 348717,
+        "rss": 257110016,
+        "heapUsed": 53078392,
+        "external": 24578645,
+        "arrayBuffers": 18740111,
+        "retainedEntries": 394,
+        "transcriptBytes": 49069,
+        "cachedImageBytes": 506880,
+        "evictedEntries": 217554
+      },
+      {
+        "seconds": 13500.043,
+        "frames": 392456,
+        "rss": 257110016,
+        "heapUsed": 59314296,
+        "external": 27846720,
+        "arrayBuffers": 22008186,
+        "retainedEntries": 394,
+        "transcriptBytes": 49018,
+        "cachedImageBytes": 714240,
+        "evictedEntries": 244891
+      },
+      {
+        "seconds": 15000.018,
+        "frames": 434566,
+        "rss": 257110016,
+        "heapUsed": 41544672,
+        "external": 20425629,
+        "arrayBuffers": 14587095,
+        "retainedEntries": 394,
+        "transcriptBytes": 49055,
+        "cachedImageBytes": 714240,
+        "evictedEntries": 271210
+      },
+      {
+        "seconds": 16500.009,
+        "frames": 477334,
+        "rss": 257110016,
+        "heapUsed": 11244664,
+        "external": 15938168,
+        "arrayBuffers": 10099634,
+        "retainedEntries": 394,
+        "transcriptBytes": 49055,
+        "cachedImageBytes": 714240,
+        "evictedEntries": 297940
+      },
+      {
+        "seconds": 18000.006,
+        "frames": 521029,
+        "rss": 257241088,
+        "heapUsed": 28979936,
+        "external": 22236608,
+        "arrayBuffers": 16398074,
+        "retainedEntries": 394,
+        "transcriptBytes": 49068,
+        "cachedImageBytes": 714240,
+        "evictedEntries": 325249
+      }
+    ]
+  }
+}
