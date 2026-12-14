@@ -102,5 +102,22 @@ fn main() -> Result {
     frame(&mut out, &mut ui, &mut draft, area)?;
     draft.handle(ctrl(Key::Character('z'), false))?;
     assert!(!draft.modified()? && draft.revision()? == writing);
-    frame(&mut out, &mut ui, &mut draft, area)
+    frame(&mut out, &mut ui, &mut draft, area)?;
+
+    let text = "a\r\n\u{1faea}क्षि";
+    draft.set(text)?;
+    for (key, shift) in [(Key::Left, true), (Key::Delete, false)] {
+        draft.handle(Event::Key {
+            key,
+            mods: Modifiers {
+                shift,
+                ..Default::default()
+            },
+        })?;
+        frame(&mut out, &mut ui, &mut draft, Rect::new(2, 1, 12, 3))?;
+    }
+    for cluster in tidal_kit::graphemes(text)? {
+        write!(out, "{cluster}\0")?;
+    }
+    Ok(())
 }

@@ -64,4 +64,17 @@ pub fn main() !void {
     _ = try area.handle(.{ .key = .{ .code = .char, .cp = 'z', .mods = .{ .ctrl = true } } });
     try std.testing.expect(!area.modified() and area.revision() == writing);
     try frame(&area, &renderer, narrow);
+
+    const text = "a\r\n\u{1faea}क्षि";
+    try area.set(text);
+    _ = try area.handle(.{ .key = .{ .code = .left, .mods = .{ .shift = true } } });
+    try frame(&area, &renderer, full);
+    _ = try area.handle(.{ .key = .{ .code = .delete } });
+    try frame(&area, &renderer, full);
+    const out = std.io.getStdOut().writer();
+    var rest: []const u8 = text;
+    while (t.grapheme.next(rest)) |len| {
+        try out.print("{s}\x00", .{rest[0..len]});
+        rest = rest[len..];
+    }
 }

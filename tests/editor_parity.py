@@ -1,4 +1,4 @@
-"""Compare document contents, mouse placement, cursor and output in seven bindings.
+"""Compare document contents, mouse placement, cursor and output in eight clients.
 
 Use --prefix zig-out or --prefix dist/linux-x64. As for grid_parity.py, pass
 --static to link native archives and TSC to override the TypeScript compiler.
@@ -9,11 +9,12 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "tests"), str(ROOT / "bindings/python")]
 from control_clients import compare
-from tidal import Attr, Edit, KeyEvent, MouseEvent, PasteEvent, TextArea, Tidal, find
+from tidal import Attr, Edit, KeyEvent, MouseEvent, PasteEvent, TextArea, Tidal, find, graphemes
 
 FRAMES = ("select", "paste", "undo", "redo", "narrow click", "search", "extend by cells",
-          "previous match", "edit during save", "undo to saved")
+          "previous match", "edit during save", "undo to saved", "select cluster", "delete cluster")
 RECORDS = [f"{frame} {kind}" for frame in FRAMES for kind in ("state", "document", "snapshot", "ANSI")]
+RECORDS.extend(["ASCII", "CRLF", "Unicode 17 emoji", "Indic conjunct"])
 
 
 def python_client(library):
@@ -83,7 +84,25 @@ def python_client(library):
         assert not editor.modified and editor.revision == writing
         yield from frame((1, 3, 3, 7, 7, 5, 2), "ks\n海A\nkS")
 
+        # A single Shift+Left selects all 12 bytes across three display cells.
+        parts = ["a", "\r\n", "\U0001faea", "क्षि"]
+        editor.text = text = "".join(parts)
+        box = (2, 1, 12, 3)
+        if editor.handle(KeyEvent("left", shift=True)) != Edit.MOVED:
+            raise AssertionError("Shift+Left failed")
+        assert editor.selected_text == parts[-1]
+        yield from frame((1, 2, 2, 7, 19, 4, 2), text)
+        assert all(screen.cell_at(x, 2).attrs & Attr.UNDERLINE for x in range(4, 7))
+        if editor.handle(KeyEvent("delete")) != Edit.EDITED:
+            raise AssertionError("Delete failed")
+        yield from frame((1, 2, 2, 7, 7, 4, 2), "".join(parts[:-1]))
+
+        clusters = graphemes(text, library=library)
+        assert clusters == parts
+        for cluster in clusters:
+            yield cluster.encode()
+
 
 if __name__ == "__main__":
     compare(ROOT / "tests/editor_parity", python_client, RECORDS, cpp=True)
-    print(f"PASS Zig, C, C++, Rust, Go, Python, JS and compiled TS: {len(FRAMES)} matching editor states, text and ANSI")
+    print(f"PASS Zig, C, C++, Rust, Go, Python, JS and compiled TS: {len(FRAMES)} matching editor states, text, ANSI and graphemes")

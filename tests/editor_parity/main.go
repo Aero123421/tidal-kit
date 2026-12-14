@@ -103,4 +103,16 @@ func main() {
 		panic("undo did not restore saved revision")
 	}
 	frame()
+
+	const text = "a\r\n\U0001faeaक्षि"
+	check(editor.Set(text))
+	area.Width, area.Height = 12, 3
+	must(editor.Handle(ui.Event{Kind: ui.Key, Code: ui.Left, Mods: ui.Shift}))
+	frame()
+	must(editor.Handle(ui.Event{Kind: ui.Key, Code: ui.Delete}))
+	frame()
+	for _, cluster := range must(ui.Graphemes(text)) {
+		_, err := fmt.Printf("%s\x00", cluster)
+		check(err)
+	}
 }

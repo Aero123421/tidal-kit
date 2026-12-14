@@ -63,6 +63,16 @@ export async function run(wasm = new Uint8Array()) {
   editor.handle({ type: "key", code: "char", text: "z", ctrl: true, shift: false, alt: false });
   if (editor.modified || editor.revision !== writing) throw new Error("Undo did not restore saved revision");
   result.push(...frame());
+
+  const text = "a\r\n\u{1faea}क्षि";
+  editor.value = text;
+  box.width = 12;
+  box.height = 3;
+  editor.handle({ type: "key", code: "left", text: "", ctrl: false, shift: true, alt: false });
+  result.push(...frame());
+  editor.handle({ type: "key", code: "delete", text: "", ctrl: false, shift: false, alt: false });
+  result.push(...frame());
+  result.push(...screen.graphemes(text));
   screen.destroy();
   return result;
 }

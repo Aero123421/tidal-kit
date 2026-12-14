@@ -159,6 +159,20 @@ int main(void) {
     CHECK(event(editor, TIDAL_KEY, TIDAL_KEY_CHAR, 'z', TIDAL_CTRL, 0, 0) == TIDAL_EDIT_EDITED);
     CHECK(tidal_textarea_modified(editor) == 0 && tidal_textarea_revision(editor) == writing);
     frame(editor, ui, &small);
+
+    const char text[] = "a\r\n\U0001faeaक्षि";
+    CHECK(tidal_textarea_set(editor, (const uint8_t *)text, sizeof text - 1));
+    CHECK(event(editor, TIDAL_KEY, TIDAL_KEY_LEFT, 0, TIDAL_SHIFT, 0, 0) == TIDAL_EDIT_MOVED);
+    frame(editor, ui, &area);
+    CHECK(event(editor, TIDAL_KEY, TIDAL_KEY_DELETE, 0, 0, 0, 0) == TIDAL_EDIT_EDITED);
+    frame(editor, ui, &area);
+    uint32_t ends[4], start = 0;
+    CHECK(tidal_grapheme_ends(text, sizeof text - 1, ends, 4) == 4);
+    for (unsigned i = 0; i < 4; ++i) {
+        CHECK(start < ends[i] && ends[i] < sizeof text);
+        record((const uint8_t *)text + start, ends[i] - start);
+        start = ends[i];
+    }
     tidal_textarea_destroy(editor);
     tidal_destroy(ui);
     return fflush(stdout) == 0 ? 0 : 1;
