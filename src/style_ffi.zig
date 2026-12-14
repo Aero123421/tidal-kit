@@ -1,6 +1,7 @@
 //! Portable palette generation and allocation-free scrolling text.
 const std = @import("std");
 const color = @import("color.zig");
+const renderer = @import("renderer.zig");
 const WrappedText = @import("widgets.zig").WrappedText;
 const max_axis = @import("core.zig").Grid.max_axis;
 const draw = @import("abi_draw.zig");
@@ -42,6 +43,34 @@ export fn tidal_color_ink(bg: u32, dark: u32, light: u32, mode: u32) u32 {
 export fn tidal_color_scale(stops: ?[*]const u32, count: u32, out: ?[*]u32, size: u32) u32 {
     if (count == 0 or count > 256 or size == 0 or size > 65536) return 0;
     color.scale((stops orelse return 0)[0..count], (out orelse return 0)[0..size]);
+    return 1;
+}
+
+export fn tidal_oklch_from_rgb(rgb: u32, out: ?*[3]f64) u32 {
+    const dest = out orelse return 0;
+    if (rgb > 0xffffff) return 0;
+    const value = color.Oklch.fromRgb(rgb);
+    dest.* = .{ value.l, value.c, value.h };
+    return 1;
+}
+
+export fn tidal_oklch_to_rgb(l: f64, c: f64, h: f64) u32 {
+    return (color.Oklch{ .l = l, .c = c, .h = h }).toRgb();
+}
+
+export fn tidal_oklch_in_gamut(l: f64, c: f64, h: f64) u32 {
+    return @intFromBool((color.Oklch{ .l = l, .c = c, .h = h }).inGamut());
+}
+
+export fn tidal_oklch_max_chroma(l: f64, h: f64) f64 {
+    return color.Oklch.maxChroma(l, h);
+}
+
+export fn tidal_indexed_color(rgb: u32, out: ?*[2]u32) u32 {
+    const dest = out orelse return 0;
+    if (rgb > 0xffffff) return 0;
+    const mapped = renderer.indexedColor(rgb);
+    dest.* = .{ mapped.index, mapped.color };
     return 1;
 }
 

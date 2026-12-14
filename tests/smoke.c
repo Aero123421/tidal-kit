@@ -1,5 +1,6 @@
 /* cc -std=c11 -Iinclude tests/smoke.c -Lzig-out/lib -ltidal -o smoke */
 #include <tidal.h>
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -40,6 +41,33 @@ int main(void) {
         opts.policy = TIDAL_FLIP;
         CHECK(tidal_place_popup(&bounds, &bounds, &opts, &popup));
         CHECK(popup.side == TIDAL_BELOW && !popup.area.w && !popup.area.h);
+    }
+    {
+        double lch[3] = {1, 2, 3};
+        uint32_t indexed[2] = {4, 5};
+        CHECK(!tidal_oklch_from_rgb(0, NULL));
+        CHECK(!tidal_oklch_from_rgb(0x1000000, lch));
+        CHECK(lch[0] == 1 && lch[1] == 2 && lch[2] == 3);
+        CHECK(!tidal_indexed_color(0, NULL));
+        CHECK(!tidal_indexed_color(0x1000000, indexed));
+        CHECK(indexed[0] == 4 && indexed[1] == 5);
+        CHECK(tidal_indexed_color(0x818181, indexed) == 1);
+        CHECK(indexed[0] == 244 && indexed[1] == 0x808080);
+        CHECK(tidal_oklch_from_rgb(0xffffff, lch) == 1);
+        CHECK(lch[0] == 1 && lch[1] == 0 && lch[2] == 0);
+        CHECK(tidal_oklch_from_rgb(0x0000ff, lch) == 1);
+        CHECK(lch[2] > 264 && lch[2] < 265);
+        CHECK(tidal_oklch_to_rgb(lch[0], lch[1], lch[2]) == 0x0000ff);
+        /* Blue is in gamut beyond a gap on the same ray. */
+        CHECK(tidal_oklch_max_chroma(lch[0], lch[2]) < 0.28);
+        CHECK(!tidal_oklch_in_gamut(lch[0], 0.28, lch[2]));
+        CHECK(tidal_oklch_in_gamut(lch[0], lch[1], lch[2]) == 1);
+        const double edge = tidal_oklch_max_chroma(0.6, -270);
+        CHECK(edge > 0.122614 && edge < 0.122615);
+        CHECK(tidal_oklch_to_rgb(0.6, 0.2, 450) == 0x9d7c00);
+        CHECK(tidal_oklch_to_rgb(0.5, NAN, 90) == 0x636363);
+        CHECK(!tidal_oklch_in_gamut(0.5, 0, NAN));
+        CHECK(tidal_oklch_max_chroma(0.5, NAN) == tidal_oklch_max_chroma(0.5, 0));
     }
     {
         const uint32_t stops[2] = {0, 0xffffff};

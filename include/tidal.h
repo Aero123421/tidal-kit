@@ -288,6 +288,21 @@ double tidal_contrast_ratio(uint32_t a, uint32_t b, uint32_t mode);
 uint32_t tidal_color_ink(uint32_t bg, uint32_t dark, uint32_t light, uint32_t mode);
 uint32_t tidal_color_scale(const uint32_t *stops, uint32_t count, uint32_t *out, uint32_t size);
 
+/* OKLCH uses lightness [0,1], nonnegative chroma and hue in degrees.
+ * From RGB writes {l,c,h}, with c=h=0 for gray. Indexed color writes
+ * {xterm index 16..255, mapped RGB}. Both return 1 on success or 0
+ * without writing if rgb > 0xffffff or out is NULL.
+ * To RGB replaces nonfinite inputs with zero, clamps lightness and
+ * negative chroma, wraps hue and reduces chroma to fit sRGB. In gamut
+ * returns 1 for sRGB colors, 0 otherwise (including nonfinite inputs).
+ * Max chroma ends the continuous in-gamut range from neutral. It returns
+ * zero unless 0 < l < 1 and treats nonfinite hue as zero degrees. */
+uint32_t tidal_oklch_from_rgb(uint32_t rgb, double out[3]);
+uint32_t tidal_oklch_to_rgb(double l, double c, double h);
+uint32_t tidal_oklch_in_gamut(double l, double c, double h);
+double tidal_oklch_max_chroma(double l, double h);
+uint32_t tidal_indexed_color(uint32_t rgb, uint32_t out[2]);
+
 /* Plain UTF-8 (up to 1 MiB). Word wrap breaks at ASCII spaces when
  * possible. Glyph wrap preserves them. CR, LF and CRLF end lines. The
  * final line separator adds no extra row. Height measures at most limit
