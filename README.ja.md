@@ -190,6 +190,6 @@ test "complete the invoice project" {
 
 - [キーボードと配色](docs/ACCESSIBILITY.md)、[日本語入力](docs/IME.md)、[文字幅](docs/TEXT-WIDTH.md)、[狭い画面のレイアウト](docs/ARRANGE.ja.md)を確認する。
 - [性能の測定結果](docs/PERFORMANCE.md)、[入力遅延](docs/TYPING.md)、[設計の考え方](docs/ECOSYSTEM.md)、[移行ガイド](docs/PORTING.md)を読む。
-- [変更を提案する](CONTRIBUTING.md)前に `zig build test test-apps` を実行する。[AI 向けの実装ガイド](docs/AI.md)・[スキル](skills/tidal-kit/SKILL.md)・[変更履歴](CHANGELOG.md)・[セキュリティ方針](SECURITY.md)
+- [変更を提案する](CONTRIBUTING.md)前に `zig build test test-apps` を実行する。[AI 向けの実装ガイド](docs/AI.ja.md)・[スキル](skills/tidal-kit/SKILL.md)・[変更履歴](CHANGELOG.md)・[セキュリティ方針](SECURITY.md)
 
 [MIT ライセンス](LICENSE) · [第三者の著作物](NOTICE)

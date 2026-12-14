@@ -4,7 +4,7 @@
 
 Start with a [working app](STARTERS.md) or [check your toolchain](DOCTOR.md). Tidal Kit 2.0.0 is an unpublished candidate. Commands that use `dist/` assume an unpacked full SDK or a [local distribution build](../CONTRIBUTING.md#rehearse-a-release). For supported hosts and the checks completed on each, see [validation](VALIDATION.md).
 
-Search this SDK offline with `node tools/help.mjs`. The [manual](MANUAL.md) opens a matching example, follows links and sends a selected section to stdout. [日本語で検索する](MANUAL.ja.md)
+Search this SDK offline with `node tools/help.mjs`. The [manual](MANUAL.md) opens a matching example, follows links and sends a selected section to stdout. [日本語で検索する](MANUAL.ja.md) · [AI 向けの実装ガイド](AI.ja.md)
 
 ## Choose your entry point
 

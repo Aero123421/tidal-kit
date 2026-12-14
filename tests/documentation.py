@@ -35,6 +35,10 @@ def zig_docs(work):
             raise ValueError("Expected a standalone skill folder with its license and notice")
         if package.read("tidal-kit/SKILL.md") != (ROOT / "skills/tidal-kit/SKILL.md").read_bytes():
             raise ValueError("Skill source and archive differ")
+        skill = package.read("tidal-kit/SKILL.md").decode("utf-8")
+        for name in re.findall(r"`((?:bindings|docs|examples|include|src|starter|tools)/[\w/.-]+)`", skill):
+            if not (ROOT / name).is_file():
+                raise ValueError(f"Skill references a missing SDK file: {name}")
     for language in ("zig", "sh"):
         if blocks("README.md", language) != blocks("README.ja.md", language):
             raise ValueError(f"README {language} examples differ across translations")
