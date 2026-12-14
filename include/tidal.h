@@ -184,6 +184,14 @@ const uint8_t *tidal_output(tidal_ctx *ctx);
  * A smaller buffer stays untouched. Does not change borrowed output or the
  * next render. New in 1.2.0, link against a matching or newer library. */
 uint32_t tidal_snapshot(tidal_ctx *ctx, uint8_t *out, uint32_t capacity);
+/* Standalone UTF-8 SVG of the current grid in its output mode, 10 x 20
+ * units per cell. Pass 1 for vector Braille dots, 0 for font glyphs.
+ * Same size query, atomic copy and error contract as tidal_snapshot.
+ * An SVG over 64 MiB returns TIDAL_RENDER_ERROR without a partial write.
+ * Both calls preview queued graphics as cells without retiring them.
+ * The viewer supplies text fonts. No trailing NUL. */
+uint32_t tidal_snapshot_svg(tidal_ctx *ctx, uint32_t vector_dots,
+                            uint8_t *out, uint32_t capacity);
 
 /* Streaming input decoder. Allocate tidal_parser_size() bytes, e.g. with
  * tidal_alloc. Reset before first use (1 = success, 0 = null pointer).
@@ -1337,7 +1345,8 @@ uint32_t tidal_app_poll(tidal_app *app, uint32_t redraw, uint32_t out[6], tidal_
  * bitmap has whole pixels per cell on both axes and the visible area fits
  * in 16 rectangles. More complex cuts use cells for that pane.
  * Reissue pictures on every DRAW. Present removes retired placements. Direct
- * tidal_render or snapshot resolves pending images as ordinary cells. No
+ * tidal_render resolves pending images as ordinary cells. Snapshots leave
+ * the transfers pending and show the same cell representation. No
  * input pointer is retained. Returns 1 on success (including fallback). */
 enum tidal_image_protocol {
     TIDAL_IMAGES_CELLS = 0, TIDAL_IMAGES_AUTO = 1, TIDAL_IMAGES_KITTY = 2, TIDAL_IMAGES_SIXEL = 3

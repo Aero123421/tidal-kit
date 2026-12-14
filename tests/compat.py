@@ -45,7 +45,7 @@ def main():
         raise ValueError(f"Header-only API mismatch: {sorted(inline)} vs {sorted(helpers)}")
     declared -= inline
     checked = set(names + extra)
-    if len(names) < 215 or len(checked) < 298 or len(names + extra) != len(checked):
+    if len(names) < 216 or len(checked) < 299 or len(names + extra) != len(checked):
         raise ValueError("Invalid ABI 1 baseline")
     if checked != declared:
         raise ValueError(f"Unverified declarations: {sorted(declared - checked)}, "

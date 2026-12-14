@@ -95,6 +95,11 @@ pub const Context = struct {
     fn resolve(ctx: *Context) void {
         if (ctx.pictures) |q| q.finish(&ctx.renderer.grid);
     }
+
+    fn preview(ctx: *const Context) !?core.Grid {
+        const q = ctx.pictures orelse return null;
+        return q.preview(&ctx.renderer.grid);
+    }
 };
 
 fn dimensions(w: u32, h: u32) bool {
@@ -732,10 +737,22 @@ const snapshot = @import("snapshot.zig");
 /// borrowed output or diff state. No partial writes on insufficient space.
 export fn tidal_snapshot(handle: ?*Context, dest: ?[*]u8, capacity: u32) u32 {
     const ctx = handle orelse return failed;
-    ctx.resolve();
-    const grid = &ctx.renderer.grid;
+    var preview = ctx.preview() catch return failed;
+    defer if (preview) |*g| g.deinit();
+    const grid = if (preview) |*g| g else &ctx.renderer.grid;
     const ptr = dest orelse return @intCast(snapshot.length(grid));
     return @intCast(snapshot.copy(grid, ptr[0..capacity]));
+}
+
+export fn tidal_snapshot_svg(handle: ?*Context, vector_dots: u32, dest: ?[*]u8, capacity: u32) u32 {
+    const ctx = handle orelse return failed;
+    if (vector_dots > 1) return failed;
+    var preview = ctx.preview() catch return failed;
+    defer if (preview) |*g| g.deinit();
+    const grid = if (preview) |*g| g else &ctx.renderer.grid;
+    const options = snapshot.SvgOptions{ .mode = ctx.renderer.mode, .vector_dots = vector_dots == 1 };
+    const buf = if (dest) |ptr| ptr[0..capacity] else null;
+    return @import("abi_snapshot.zig").svg(grid, options, buf) catch failed;
 }
 
 test "ABI snapshots are independent of ANSI output and reject short buffers atomically" {
@@ -753,6 +770,62 @@ test "ABI snapshots are independent of ANSI output and reject short buffers atom
     try std.testing.expect(borrowed == tidal_output(ctx));
     try std.testing.expectEqual(0, tidal_render(ctx));
     try std.testing.expectEqual(failed, tidal_snapshot(null, null, 0));
+}
+
+test "SVG copies are atomic and preserve ANSI and the active color mode" {
+    const t = std.testing;
+    const ctx = tidal_create(6, 1).?;
+    defer tidal_destroy(ctx);
+    _ = tidal_text(ctx, 0, 0, 6, "<&海⠁", "<&海⠁".len, 0x123456, 0x456789, 0);
+    try t.expect(tidal_render(ctx) > 0);
+    const borrowed = tidal_output(ctx);
+    var buf: [2048]u8 = @splat(0xcc);
+    try t.expectEqual(failed, tidal_snapshot_svg(null, 0, null, 0));
+    try t.expectEqual(failed, tidal_snapshot_svg(ctx, 2, &buf, buf.len));
+    const n = tidal_snapshot_svg(ctx, 1, null, 0);
+    try t.expect(n > 0 and n < buf.len);
+    try t.expectEqual(n, tidal_snapshot_svg(ctx, 1, &buf, n - 1));
+    try t.expect(std.mem.allEqual(u8, &buf, 0xcc));
+    try t.expectEqual(n, tidal_snapshot_svg(ctx, 1, &buf, n));
+    try t.expectEqual(0xcc, buf[n]);
+    for ([_][]const u8{ "&lt;&amp;", "海", "<circle ", "#123456", "#456789" }) |piece|
+        try t.expect(std.mem.indexOf(u8, buf[0..n], piece) != null);
+    try t.expect(borrowed == tidal_output(ctx));
+    try t.expectEqual(0, tidal_render(ctx));
+    try t.expectEqual(1, tidal_set_mode(ctx, 2));
+    const m = tidal_snapshot_svg(ctx, 0, &buf, buf.len);
+    try t.expect(std.mem.indexOf(u8, buf[0..m], "#123456") == null);
+    try t.expect(std.mem.indexOf(u8, buf[0..m], "⠁") != null);
+    try t.expect(tidal_render(ctx) > 0);
+}
+
+test "text and SVG previews keep overlays intact and queued graphics available to the presenter" {
+    const t = std.testing;
+    const ctx = tidal_create(5, 1).?;
+    defer tidal_destroy(ctx);
+    const q = ctx.prepare(.{ .w = 50, .h = 20 }).?;
+    const grid = &ctx.renderer.grid;
+    var plain: [128]u8 = undefined;
+    var svg: [2048]u8 = undefined;
+    try t.expectEqual(5, tidal_snapshot(ctx, null, 0));
+    try t.expect(q.active);
+    const red = image.Image{ .w = 1, .h = 1, .bytes = &.{ 255, 0, 0 } };
+    q.draw(grid.canvas().view(.{ .w = 2, .h = 1 }), red, .{ .fit = .stretch });
+    q.draw(grid.canvas().view(.{ .x = 2, .w = 3, .h = 1 }), red, .{ .fit = .stretch });
+    _ = tidal_text(ctx, 3, 0, 2, "海", "海".len, 0x123456, 0, 0);
+    grid.markClean();
+    const tag = grid.cells[0];
+    const len = tidal_snapshot(ctx, &plain, plain.len);
+    try t.expect(std.mem.endsWith(u8, plain[0..len], "海"));
+    const n = tidal_snapshot_svg(ctx, 1, &svg, svg.len);
+    try t.expect(std.mem.indexOf(u8, svg[0..n], "#ff0000") != null);
+    try t.expect(std.mem.indexOf(u8, svg[0..n], "海") != null);
+    try t.expect(q.active and q.used == 2);
+    try t.expect(tag.eql(grid.cells[0]));
+    try t.expectEqual(core.Dirty{}, grid.rows);
+    const placement = q.take(grid, 0, true).?;
+    try t.expectEqual(2, placement.area.w);
+    try t.expect(q.take(grid, 1, true) == null);
 }
 
 // Internal bridge for the matching Node package. The core has no host imports.

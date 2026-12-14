@@ -200,6 +200,11 @@ pub const Queue = struct {
                 }
             }
         }
+        fallback(c, e, im);
+        return null;
+    }
+
+    fn fallback(c: core.Canvas, e: *const Entry, im: image.Image) void {
         if (e.scaled != null) {
             for (e.preview.items, 0..) |glyph, i| {
                 const x = i % c.w;
@@ -208,7 +213,21 @@ pub const Queue = struct {
                     c.put(x, y, glyph.cp, .{ .fg = glyph.fg, .bg = glyph.bg });
             }
         } else im.paint(c, e.options, e.marker);
-        return null;
+    }
+
+    /// Only an active presenter with queued pixels needs a scratch grid.
+    /// A preview must preserve markers, cached pixels and the next transfer.
+    pub fn preview(q: *const Queue, grid: *const core.Grid) !?core.Grid {
+        if (q.grid_id != @intFromPtr(grid) or q.used == 0) return null;
+        var copy = try core.Grid.init(q.allocator, grid.w, grid.h);
+        @memcpy(copy.cells, grid.cells);
+        for (q.entries[0..q.used]) |*e| {
+            if (e.done) continue;
+            const c = copy.canvas().view(e.area);
+            if (c.w != e.area.w or c.h != e.area.h) continue;
+            fallback(c, e, .{ .w = e.size.w, .h = e.size.h, .bytes = e.storage.items });
+        }
+        return copy;
     }
 
     pub fn finish(q: *Queue, grid: *core.Grid) void {
@@ -423,8 +442,11 @@ test "overlay fallback and snapshots sample original colors and geometry" {
                 if (overlay) {
                     g.canvas().put(0, 0, 'A', .{});
                     expected.canvas().put(0, 0, 'A', .{});
-                    try t.expect(q.take(&g, 0, true) == null);
                 }
+                var copy = (try q.preview(&g)).?;
+                defer copy.deinit();
+                for (copy.cells, expected.cells) |a, b| try t.expect(a.eql(b));
+                if (overlay) try t.expect(q.take(&g, 0, true) == null);
                 q.finish(&g);
                 for (g.cells, expected.cells) |a, b| try t.expect(a.eql(b));
             }

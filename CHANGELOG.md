@@ -8,7 +8,8 @@ The 2.0 candidate includes a Zig framework, native and WebAssembly libraries, an
 
 - Use [Zig 0.14.1](docs/EMBED.md) for the source framework. A [separate Zig 0.17.1 adapter](bindings/zig17/README.md) uses a smaller API with native archives. Review the optional callbacks and event handling in the [migration guide](docs/PORTING.md).
 - The Go module path ends in `/bindings/go/v2`. Rust and Go support shared and static linking. Keep native libraries, headers and bindings together when upgrading.
-- The C interface retains ABI 1. The [signature checks](tests/compat.c) cover 298 native exports across the core and pixel libraries. Of these, 215 are available in WebAssembly. Check for required functions when loading an older ABI 1 library.
+- The C interface retains ABI 1. The [signature checks](tests/compat.c) cover 299 native exports across the core and pixel libraries. Of these, 216 are available in WebAssembly. Check for required functions when loading an older ABI 1 library.
+- Save a standalone SVG from all seven languages. Plain and SVG snapshots in the bindings preview pending pictures as cells and keep the original transfers available for the terminal.
 - React and Solid require `tidal-kit@^2.0.0`. Browser applications can use the [Canvas renderer](bindings/js/README.md) and the bundled Wasm files. Standalone terminal sessions use Node.js 20+.
 - Removed the standalone Monitor and Momus demos and their dedicated fixtures. The metrics and text APIs remain available.
 
