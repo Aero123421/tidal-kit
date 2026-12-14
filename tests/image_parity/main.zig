@@ -91,6 +91,8 @@ fn pathScene(out: anytype) !void {
     try path.fill(p, .{ .gradient = &sweep, .alpha = 199 });
     try path.stroke(p, .{ .width = 1.25, .color = 0xffda86, .alpha = 231 });
     try out.writeAll(&rgb);
+    var png: [t.png.encodedSize(48, 32) catch unreachable]u8 = undefined;
+    try out.writeAll(try t.png.encodeBuffer(&png, surface.image()));
 }
 
 fn traceScene(out: anytype) !void {

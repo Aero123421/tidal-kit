@@ -104,6 +104,7 @@ fn path_scene(out: &mut impl Write) -> Result<(), Box<dyn std::error::Error>> {
     p.fill_gradient(&arcs, Transform::IDENTITY, EvenOdd, &sweep, 199)?;
     p.stroke_path(&arcs, Transform::IDENTITY, 1.25, 0xffda86, 231)?;
     out.write_all(image.rgb())?;
+    out.write_all(image.encode_png()?)?;
     Ok(())
 }
 

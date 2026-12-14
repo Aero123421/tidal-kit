@@ -41,7 +41,7 @@ export async function gradientScene(wasm = new Uint8Array()) {
     } finally {
       arcs.destroy();
     }
-    return new Uint8Array([...samples, ...p.rgb()]);
+    return new Uint8Array([...samples, ...p.rgb(), ...p.encodePNG()]);
   } finally {
     path.destroy();
     p.destroy();

@@ -1,4 +1,4 @@
-"""Compare gradients, paths, traces, hits, text metrics, atlas RGB and 12 cell placements via public APIs.
+"""Compare gradients, paths, traces, hits, text metrics, atlas RGB, PNG and 12 cell placements via public APIs.
 
 Use --prefix zig-out or --prefix dist/linux-x64. With --static, C, C++, Rust and Go
 link archives. Python still loads shared libraries. No network or TTY required.
@@ -16,7 +16,8 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 CLIENTS = ROOT / "tests/image_parity"
-sys.path.insert(0, str(ROOT / "bindings/python"))
+sys.path[:0] = [str(ROOT / "tests"), str(ROOT / "bindings/python")]
+from png_reference import decode_rgb
 from tidal import (Brush, FillRule, Gradient, GradientStop, ImageViewport, MouseEvent,
                    MousePixel, PathCommand as P, PixelSurface, Sampling, Tidal, Transform, VectorPath)
 
@@ -115,7 +116,10 @@ def gradient_scene(p, path, transform, library):
         p.fill_gradient(arcs, paints[2], alpha=199)
         p.stroke_path(arcs, 0xffda86, width=1.25, alpha=231)
         assert p.color_at(41, 20) != background and p.color_at(35, 27) != background
-    return {"gradient samples": bytes(samples), "gradient RGB": p.rgb()}
+    # Export always captures the complete surface, even inside a draw clip.
+    with p.clip(3, 4, 5, 6):
+        png = p.encode_png()
+    return {"gradient samples": bytes(samples), "gradient RGB": p.rgb(), "gradient PNG": png}
 
 
 def path_scene(library):
@@ -311,11 +315,11 @@ tidal-kit = { path = "tidal", features = ["pixels"] }
 
 
 def compare(name, data, expected):
-    # Fixed-length binary records precede the NUL-terminated text and ANSI.
+    # Binary records matching the reference lengths precede the NUL-terminated text and ANSI.
     records = []
     offset = 0
     for label in ("path metadata", "path RGB", "viewport RGB", "gradient samples", "gradient RGB",
-                  "trace points", "trace RGB", "text metrics", "atlas RGB", "RGB"):
+                  "gradient PNG", "trace points", "trace RGB", "text metrics", "atlas RGB", "RGB"):
         end = offset + len(expected[label])
         records.append(data[offset:end])
         offset = end
@@ -353,6 +357,10 @@ def main():
     painted = expected["gradient RGB"]
     if len(painted) != PATH_LEN or sha256(painted).hexdigest() != GRADIENT_HASH:
         raise AssertionError(f"Python gradient RGB: {len(painted)} bytes, SHA-256 {sha256(painted).hexdigest()}")
+    # Each client must emit the same PNG in this build. Compare decoded
+    # pixels independently so compression can change between releases.
+    if decode_rgb(expected["gradient PNG"], 48, 32) != painted:
+        raise AssertionError("Decoded PNG differs from the gradient surface")
     trace = expected["trace RGB"]
     if len(trace) != 36 * 27 * 3 or sha256(trace).hexdigest() != TRACE_HASH:
         raise AssertionError(f"Python trace RGB: {len(trace)} bytes, SHA-256 {sha256(trace).hexdigest()}")
@@ -380,7 +388,7 @@ def main():
     wasm = "JS + strict TS" if args.typescript else "JS"
     print(f"PASS Zig, C, C++, {wasm}/Wasm, Python, Go and Rust ({'static' if args.static else 'shared'}): "
           f"48x32 paths ({PATH_LEN:,} RGB bytes), fills, hits, snapping and inverse transforms, {VIEW_LEN:,} viewport bytes, "
-          "15 gradient samples, gradient and arc RGB, trace points, brush hits, trace and raster RGB, "
+          "15 gradient samples, gradient and arc RGB + PNG, trace points, brush hits, trace and raster RGB, "
           "text metrics and atlas RGB, 12 snapshots, ANSI and idle redraws")
 
 

@@ -128,6 +128,7 @@ func pathScene() {
 	check(p.FillGradient(arcs, t.Transform{}, t.EvenOdd, sweep, 199))
 	check(p.StrokePath(arcs, t.Transform{}, 1.25, 0xffda86, 231))
 	emit(p.RGB())
+	emit(p.EncodePNG())
 }
 
 func traceScene() {

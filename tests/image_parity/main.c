@@ -112,6 +112,9 @@ static int path_scene(void) {
     CHECK(tidal_pixels_stroke_path(p, arcs, NULL, 1.25f, 0xffda86, 231));
     tidal_pixels_path_destroy(arcs);
     CHECK(fwrite(tidal_pixels_data(p), 48 * 32 * 3, 1, stdout) == 1);
+    const uint32_t png_len = tidal_pixels_encode_png(p);
+    const uint8_t *png = tidal_pixels_output(p);
+    CHECK(png_len && png && fwrite(png, 1, png_len, stdout) == png_len);
     tidal_pixels_path_destroy(path);
     tidal_pixels_destroy(p);
     return 0;

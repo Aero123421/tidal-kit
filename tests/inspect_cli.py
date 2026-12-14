@@ -15,10 +15,10 @@ import zlib
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from integration import ROOT, TIMEOUT, TerminalTest
+from png_reference import PNG, decode_rgb
 
 NAME = "inspect.exe" if os.name == "nt" else "inspect"
 binary = ROOT / "zig-out/bin" / NAME
-PNG = b"\x89PNG\r\n\x1a\n"
 BLACK, WHITE = bytes(3), b"\xff" * 3
 BACKGROUND, DIM, CHANGED, ADDED, REMOVED = map(
     bytes.fromhex, ("121923", "526174", "ffd54a", "48e4c2", "ff607a"))
@@ -56,29 +56,7 @@ class Inspect(unittest.TestCase):
         return result.stdout
 
     def mask(self, w, h, *args):
-        """Verify every chunk and the complete single zlib stream, independent of Zig."""
-        data = self.cli("--diff-png", *args)
-        self.assertTrue(data.startswith(PNG))
-        offset, chunks = len(PNG), []
-        while offset < len(data):
-            size, name = struct.unpack_from(">I4s", data, offset)
-            start = offset + 8
-            end = start + size
-            payload = data[start:end]
-            self.assertEqual(struct.unpack_from(">I", data, end)[0], zlib.crc32(name + payload))
-            chunks.append((name, payload))
-            offset = end + 4
-        self.assertEqual(offset, len(data))
-        self.assertEqual(chunks[0], (b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)))
-        self.assertEqual(chunks[-1], (b"IEND", b""))
-        self.assertEqual({name for name, _ in chunks[1:-1]}, {b"IDAT"})
-        decoder = zlib.decompressobj()
-        rows = decoder.decompress(b"".join(data for _, data in chunks[1:-1]))
-        self.assertTrue(decoder.eof and not decoder.unused_data)
-        stride = 1 + w * 3
-        self.assertEqual(len(rows), stride * h)
-        self.assertEqual(rows[::stride], bytes(h))  # filter None
-        return b"".join(rows[i + 1:i + stride] for i in range(0, len(rows), stride))
+        return decode_rgb(self.cli("--diff-png", *args), w, h)
 
     def test_sample(self):
         report = json.loads(self.cli())
