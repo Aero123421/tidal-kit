@@ -136,7 +136,7 @@ pub fn Screen(comptime ModelPtr: type) type {
         pub fn stepTo(self: *Self, elapsed_ms: u32, writer: anytype) !?render.Stats {
             self.now +|= @as(u64, elapsed_ms) * std.time.ns_per_ms;
             if (!self.loop.update(self.model, self.now)) return null;
-            self.model.draw(self.renderer.canvas(), self.loop.drawingFrame());
+            runtime.paint(self.model, &self.renderer, self.loop.drawingFrame());
             errdefer self.loop.redraw = true;
             const stats = if (self.inline_rows != 0)
                 try self.renderer.presentInline(writer)

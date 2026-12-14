@@ -862,6 +862,12 @@ pub fn UI(comptime Id: type) type {
         /// Validate the tree before touching the canvas. Failure clears old
         /// hit regions and focus. A subsequent valid frame recovers normally.
         pub fn tryDraw(self: *Self, model: anytype, c: Canvas, root: Node, dialog: ?Dialog) DrawError!void {
+            // A manual host can signal focus via handle(), the built-in
+            // runtime also supplies it while painting. Never leak an inactive
+            // nested view's state into the rest of the frame.
+            const foreground = c.grid.window_focused;
+            c.grid.window_focused = foreground and self.window_focused;
+            defer c.grid.window_focused = foreground;
             if (self.inspector) |sink| sink.reset(true);
             errdefer |err| {
                 self.last_error = err;
@@ -871,6 +877,15 @@ pub fn UI(comptime Id: type) type {
                 self.depth = 0;
                 self.focus_id = null;
                 self.suspended_id = null;
+            }
+            // Hosts that only forward keys and pointer events still receive
+            // a background frame. Do not let a held click survive that frame.
+            if (!c.grid.window_focused) {
+                self.cancelTextDrag(model);
+                self.captured_id = null;
+                self.drag_state = null;
+                self.press = .{};
+                _ = self.interruptPaste(model);
             }
             var s = self.router();
             s.beginFrame();
@@ -1254,6 +1269,7 @@ pub fn UI(comptime Id: type) type {
         noinline fn walkHints(self: *Self, pass: *Pass, c: Canvas, spec: HintBar, theme: Theme, inactive: bool, depth: usize) DrawError!void {
             var plan = try spec.prepare(c, theme, inactive);
             if (pass.painting) {
+                if (!c.grid.window_focused) return plan.paint(c);
                 if (self.pressed()) |held| {
                     for (spec.actions, 0..) |action, i| {
                         if (action.id == held) plan.options.pressed = i;
@@ -1404,8 +1420,9 @@ pub fn UI(comptime Id: type) type {
             return c.view(.{ .x = x, .w = (i + 1) * c.w / count - x, .h = 1 });
         }
 
-        fn paint(self: *Self, model: anytype, node: *const Node, c: Canvas, look: Appearance, active: bool, inactive: bool) DrawError!void {
+        fn paint(self: *Self, model: anytype, node: *const Node, c: Canvas, look: Appearance, owner: bool, inactive: bool) DrawError!void {
             const t = look.theme;
+            const active = owner and c.grid.window_focused;
             switch (node.content) {
                 .group, .scroll_column, .flow, .form_row, .hint_bar => unreachable,
                 .spacer => {},
@@ -1425,7 +1442,7 @@ pub fn UI(comptime Id: type) type {
                 .sparkline => |values| widgets.sparkline(c, values, t),
                 .button, .checkbox => |label| {
                     const checked = if (node.content == .checkbox) (try binding(bool, model, node.id.?)).* else null;
-                    const pressed_now = self.pressed() == node.id;
+                    const pressed_now = c.grid.window_focused and self.pressed() == node.id;
                     if (look.system) |sys| {
                         const mark = sys.style(.button, .{ .disabled = inactive, .pressed = pressed_now, .focused = active });
                         if (checked) |value| widgets.checkboxStyled(c, label, value, mark) else widgets.buttonStyled(c, label, mark);
@@ -1438,20 +1455,20 @@ pub fn UI(comptime Id: type) type {
                 .slider => |axis| _ = (try binding(Slider, model, node.id.?)).draw(c, axis, active, t),
                 .field => |label| {
                     const state = try binding(Field, model, node.id.?);
-                    state.draw(c, label, active, t);
+                    state.draw(c, label, owner, t);
                 },
                 .picker => {
                     const id = node.id.?;
-                    const state_flags = design.State{ .focused = active, .disabled = inactive };
+                    const state_flags = design.State{ .focused = owner, .disabled = inactive };
                     if (self.controls[Index.indexOf(id)].kind == .multi_picker) {
                         const state = try binding(MultiPicker, model, id);
                         const saved = state.tab_hint;
                         state.tab_hint = false;
                         defer state.tab_hint = saved;
-                        if (look.system) |sys| state.drawStyled(c, sys, state_flags) else state.drawFocused(c, t, active);
+                        if (look.system) |sys| state.drawStyled(c, sys, state_flags) else state.drawFocused(c, t, owner);
                     } else {
                         const state = try binding(Picker, model, id);
-                        if (look.system) |sys| state.drawStyled(c, sys, state_flags) else state.drawFocused(c, t, active);
+                        if (look.system) |sys| state.drawStyled(c, sys, state_flags) else state.drawFocused(c, t, owner);
                     }
                 },
                 .list, .tabs => |labels| {
@@ -1526,6 +1543,15 @@ pub fn UI(comptime Id: type) type {
 
         // Input may span multiple layout passes. Never finish a prefix or
         // suffix in a control that lost ownership, even if it reappeared.
+        /// A foreground-only host drops the entire tail. Release the storage
+        /// now but keep the owner for raw hosts that deliver the delimiter.
+        fn interruptPaste(self: *Self, model: anytype) ?Id {
+            const owner = self.paste_owner orelse return null;
+            self.abandonPaste(model);
+            self.paste_owner = .{ .id = owner.id, .kind = owner.kind, .lost = true };
+            return owner.id;
+        }
+
         fn abandonPaste(self: *Self, model: anytype) void {
             const owner = self.paste_owner orelse return;
             self.paste_owner = null;
@@ -1609,6 +1635,7 @@ pub fn UI(comptime Id: type) type {
         /// Dispatch against the last successful draw. Unowned keys return
         /// .ignore unless a modal blocks them. Escape sets cancelled.
         pub fn handle(self: *Self, model: anytype, ev: input.Event) Result {
+            const focus_changed = ev == .focus and self.window_focused != ev.focus;
             if (ev == .focus) {
                 self.window_focused = ev.focus;
             } else if (!self.window_focused) {
@@ -1637,17 +1664,8 @@ pub fn UI(comptime Id: type) type {
             var s = self.router();
             defer self.save(&s);
             var result = Result{};
-            if (interrupted) result.action = .redraw;
-            if (ev == .focus and !ev.focus) {
-                if (self.paste_owner) |owner| {
-                    // A foreground-only host drops the entire tail. Release
-                    // the owner's storage now, keeping its ID solely so raw
-                    // hosts can still observe rejection at the delimiter.
-                    self.abandonPaste(model);
-                    self.paste_owner = .{ .id = owner.id, .kind = owner.kind, .lost = true };
-                    result.rejected = owner.id;
-                }
-            }
+            if (interrupted or focus_changed) result.action = .redraw;
+            if (ev == .focus and !ev.focus) result.rejected = self.interruptPaste(model);
             const held = self.press.pressed();
             if (self.press.hold != null and (ev == .key or ev == .paste_begin)) {
                 s.release();
@@ -4178,4 +4196,119 @@ test "wheel focus skips pointer-only controls in both directions" {
     try std.testing.expect(v.hit(0, 0) == .menu);
     _ = v.handle(&m, mouseEvent(0, 0, .wheel_up));
     try std.testing.expect(v.focused() == .save);
+}
+
+test "background window keeps the keyboard owner, viewport and selection without a live caret" {
+    const t = std.testing;
+    const V = TestUI;
+    var grid = try core.Grid.init(t.allocator, 8, 4);
+    defer grid.deinit();
+    const c = grid.canvas();
+    var store: [64]u8 = undefined;
+    var picks: Picker.Storage(3, 32) = undefined;
+    var m = TestModel{ .query = Field.init(&store), .other = try picks.init(&.{ "Osaka", "東京", "横浜" }) };
+    try t.expect(m.query.set("0123456789abc"));
+    try m.query.selectBytes(10, 13);
+    var inspection_data: inspection.Recorder(8) = .{};
+    const sink = inspection_data.sink();
+    var v = V{ .inspector = sink };
+    const root = V.column(.{}, &.{
+        V.field(.query, ""),
+        V.button(.save, "Save").onRelease(),
+        V.list(.menu, &.{ "Osaka", "東京" }).fixed(2),
+    });
+    v.draw(&m, c, root);
+    const cursor = grid.text_cursor.?;
+    try t.expect(cursor.x == 7 and c.get(0, 0).cp == '6');
+    const state = m.query.editor.first;
+    try t.expect(sink.records()[sink.find("query").?].focused);
+    try t.expectEqual(Action.redraw, v.handle(&m, .{ .focus = false }).action);
+    v.draw(&m, c, root);
+    try t.expect(v.focused() == .query and grid.text_cursor == null);
+    try t.expect(!sink.records()[sink.find("query").?].focused);
+    try t.expectEqual(state, m.query.editor.first);
+    try t.expect(c.get(0, 0).cp == '6' and c.get(4, 0).style.attrs.underline);
+    try t.expect(!c.get(7, 0).style.attrs.reverse);
+    try t.expectEqual(Action.redraw, v.handle(&m, .{ .focus = true }).action);
+    v.draw(&m, c, root);
+    try t.expectEqual(cursor, grid.text_cursor.?);
+    try t.expectEqualStrings("abc", m.query.selected());
+    try t.expect(c.get(7, 0).style.attrs.reverse);
+
+    const down = input.Event{ .mouse = .{ .button = .left, .kind = .press, .x = 2, .y = 1 } };
+    _ = v.handle(&m, down);
+    try t.expect(v.pressed() == .save);
+    _ = v.handle(&m, .{ .focus = false });
+    v.draw(&m, c, root);
+    try t.expect(v.pressed() == null and v.focused() == .save and !c.get(0, 1).style.attrs.reverse);
+    _ = v.handle(&m, .{ .focus = true });
+    var up = down;
+    up.mouse.kind = .release;
+    try t.expect(v.handle(&m, up).activated == null);
+    v.draw(&m, c, root);
+    try t.expect(c.get(0, 1).style.attrs.reverse);
+    try t.expect(v.focus(.menu));
+    _ = v.handle(&m, keyEvent(.down));
+    _ = v.handle(&m, .{ .focus = false });
+    v.draw(&m, c, root);
+    try t.expect(v.focused() == .menu and m.menu.index == 1);
+    try t.expect(c.get(0, 3).style.attrs.underline and !c.get(0, 3).style.attrs.reverse);
+    _ = v.handle(&m, .{ .focus = true });
+    v.draw(&m, c, root);
+    try t.expect(c.get(0, 3).style.attrs.reverse);
+}
+
+test "a background window frame disarms a modal even in a host that only forwards keys and mouse" {
+    const V = TestUI;
+    const t = std.testing;
+    const Model = struct {
+        v: V,
+        modal: bool = false,
+        submitted: bool = false,
+
+        pub fn event(self: *@This(), ev: input.Event) Action {
+            if (ev == .focus) return .ignore;
+            const result = self.v.handle(self, ev);
+            if (result.activated == .save) self.modal = true;
+            if (result.activated == .status) self.submitted = true;
+            if (result.cancelled) self.modal = false;
+            return result.action;
+        }
+
+        pub fn draw(self: *@This(), c: Canvas, _: @import("app.zig").Frame) void {
+            const dialog = V.Dialog{ .title = "Save?", .body = V.row(.{}, &.{
+                V.button(.cancel, "Cancel"), V.button(.status, "OK").onRelease(),
+            }) };
+            self.v.tryDraw(self, c, V.button(.save, "Save"), if (self.modal) dialog else null) catch unreachable;
+        }
+    };
+    const sys = System{ .theme = design.preset(.paper) };
+    for ([_]@import("renderer.zig").Mode{ .rgb, .mono }) |mode| {
+        var m = Model{ .v = .{ .system = &sys } };
+        var s = try @import("testing.zig").init(t.allocator, &m, 60, 12, .{ .mode = mode, .focused_input = true });
+        defer s.deinit();
+        _ = s.step(0);
+        _ = s.press(.enter);
+        _ = s.step(0);
+        const rect = m.v.bounds(.status).?;
+        var click = input.Event{ .mouse = .{ .kind = .press, .button = .left, .x = @intCast(rect.x), .y = @intCast(rect.y) } };
+        _ = s.dispatch(click);
+        _ = s.step(0);
+        try t.expect(m.v.pressed() == .status);
+        _ = s.dispatch(.{ .focus = false });
+        const bg = s.step(0).?;
+        try t.expect(bg.bytes != 0 and m.v.modalActive());
+        try t.expect(m.v.focused() == .status and m.v.pressed() == null and m.v.captured() == null);
+        const c = s.renderer.canvas();
+        try t.expect(!c.get(rect.x, rect.y).style.attrs.reverse);
+        _ = s.dispatch(.{ .focus = true });
+        click.mouse.kind = .release;
+        _ = s.dispatch(click);
+        _ = s.step(0);
+        try t.expect(!m.submitted and m.v.focused() == .status);
+        try t.expect(c.get(rect.x, rect.y).style.attrs.reverse);
+        _ = s.press(.escape);
+        _ = s.step(0);
+        try t.expect(!m.v.modalActive() and m.v.focused() == .save);
+    }
 }

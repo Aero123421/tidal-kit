@@ -806,7 +806,7 @@ pub fn field(c: Canvas, editor: *Editor, placeholder: Text, focused: bool, theme
     if (str.len == 0) {
         const x: usize = if (focused) @min(2, c.w) else 0;
         label(row(c, 0, x, c.w - x), placeholder, .left, .{ .fg = theme.muted, .bg = style.bg });
-        if (focused) {
+        if (focused and c.grid.window_focused) {
             c.put(0, 0, ' ', caret);
             c.setEditorCursor(0, 0);
         }
@@ -854,6 +854,7 @@ pub fn field(c: Canvas, editor: *Editor, placeholder: Text, focused: bool, theme
             caret.attrs.underline = editor.cursor == range.start;
         }
     }
+    if (!c.grid.window_focused) return;
     if (glyph != null and needed <= c.w) {
         _ = c.text(x, 0, str[editor.cursor..][0..glyph.?.len], caret);
     } else c.put(x, 0, ' ', caret);

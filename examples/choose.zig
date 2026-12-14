@@ -173,13 +173,18 @@ test "a background paste or check-all cannot change the accepted records" {
         var s = try ui.testing.init(t.allocator, &model, 50, 6, .{ .focused_input = true });
         defer s.deinit();
         _ = s.step(0);
+        try t.expect(s.textCursor() != null);
         s.feed("\x1b[O");
         s.paste("cherry");
         s.feed("\x14\t\r");
         try t.expect(!s.finished() and !model.accepted);
         try s.resize(24, 4);
         _ = s.step(0);
-        s.feed("\x1b[I\x1b[B\r");
+        try t.expect(s.textCursor() == null);
+        s.feed("\x1b[I");
+        _ = s.step(0);
+        try t.expect(s.textCursor() != null);
+        s.feed("\x1b[B\r");
         try t.expect(s.finished() and model.accepted);
         switch (model.picker) {
             .single => |*p| try t.expectEqual(1, p.selected().?),

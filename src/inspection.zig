@@ -364,9 +364,9 @@ pub const Sink = struct {
                 const region = &s.regions[n];
                 n += 1;
                 const ctrl = &controls[@intCast(region.id)];
-                r.focused = s.focused_id == region.id;
+                r.focused = c.grid.window_focused and s.focused_id == region.id;
                 r.captured = captured == region.id;
-                r.pressed = pressed == region.id;
+                r.pressed = c.grid.window_focused and pressed == region.id;
                 r.focusable = region.focusable;
                 r.pointer = region.pointer;
                 r.hidden = r.hidden or region.hidden;

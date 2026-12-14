@@ -16,7 +16,7 @@ pub fn cancel(self: *LinePointer) void {
 
 pub fn painted(self: *LinePointer, editor: *const Editor, c: core.Canvas, focused: bool) void {
     const area = core.Rect{ .x = c.ox, .y = c.oy, .w = c.w, .h = @min(1, c.h) };
-    if (!focused or !std.meta.eql(self.area, area)) self.cancel();
+    if (!focused or !c.grid.window_focused or !std.meta.eql(self.area, area)) self.cancel();
     self.area = area;
     self.first = if (focused) editor.first else 0;
 }

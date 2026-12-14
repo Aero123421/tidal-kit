@@ -155,7 +155,7 @@ const PixelBackend = struct {
                 model.modeChanged(if (self.cells == null) Mode.kitty else Mode.cells);
         }
         if (self.cells) |*r| {
-            model.draw(r.canvas(), frame);
+            @import("runtime.zig").paint(model, r, frame);
             @import("input_boundary.zig").painted(tty, &r.grid);
             return r.present(terminal.frameWriter(tty));
         }

@@ -391,7 +391,8 @@ pub const Picker = struct {
         self.drawWith(c, Appearance.styled(sys, state));
     }
 
-    fn drawWith(self: *Picker, c: core.Canvas, look: Appearance) void {
+    fn drawWith(self: *Picker, c: core.Canvas, appearance: Appearance) void {
+        const look = appearance.inWindow(c);
         look.drawRows(self, c, LabelContext{ .owner = self, .styles = &look.rows }, drawLabel);
         self.painted.labels = .single;
     }
@@ -447,7 +448,7 @@ pub const Picker = struct {
         if (self.rejected) {
             self.query_pointer = .{};
         } else self.query_pointer.painted(&self.editor, c, focused);
-        if (!focused) {
+        if (!focused or !c.grid.window_focused) {
             self.thumb_offset = null;
             if (self.paste.active) self.paste.displaced = true;
         }
@@ -478,7 +479,7 @@ pub const Picker = struct {
     /// On one line, share the row between the query and selected item.
     /// Fewer than six columns cannot fit both. Enter waits for a resize.
     pub fn drawRows(self: *Picker, c: core.Canvas, theme: widgets.Theme, focused: bool, ctx: anytype, comptime paint: fn (@TypeOf(ctx), core.Canvas, Row) void) void {
-        const look = Appearance.themed(theme, focused);
+        const look = Appearance.themed(theme, focused).inWindow(c);
         look.drawRows(self, c, ctx, paint);
     }
 };
@@ -535,6 +536,7 @@ pub const Appearance = struct {
     system: ?*const design.System = null,
     focused: bool,
     disabled: bool = false,
+    retain_query: bool = false,
     rows: widgets.ListStyles,
 
     pub fn themed(theme: widgets.Theme, focused: bool) Appearance {
@@ -563,6 +565,14 @@ pub const Appearance = struct {
         };
     }
 
+    // An inactive terminal keeps the same editor origin without a caret.
+    pub fn inWindow(look: Appearance, c: core.Canvas) Appearance {
+        if (c.grid.window_focused or !look.focused) return look;
+        var background = if (look.system) |sys| styled(sys, .{}) else themed(look.theme, false);
+        background.retain_query = true;
+        return background;
+    }
+
     fn surface(look: *const Appearance) core.Style {
         return if (look.system) |sys| sys.style(.body, .{ .disabled = look.disabled }) else look.theme.normal();
     }
@@ -580,7 +590,7 @@ pub const Appearance = struct {
 
     fn query(look: *const Appearance, p: *Picker, field: core.Canvas) void {
         if (!p.rejected) {
-            widgets.field(field, &p.editor, filter_placeholder, look.focused, look.theme);
+            widgets.field(field, &p.editor, filter_placeholder, look.focused or look.retain_query, look.theme);
             if (look.system) |sys| {
                 if (look.disabled) field.restyle(.{ .fg = look.theme.muted, .add = look.theme.disabledAttrs() });
                 field.restyle(sys.styles.field);
@@ -627,7 +637,7 @@ pub const Appearance = struct {
         } else c.view(.{ .y = 1, .w = c.w, .h = c.h -| 1 });
         const scroll = needsScrollbar(list.w, list.h, self.count);
         const width = list.w - @as(usize, @intFromBool(scroll));
-        self.beginRowsWithQuery(.{ .x = list.ox, .y = list.oy, .w = width, .h = list.h }, field, look.focused);
+        self.beginRowsWithQuery(.{ .x = list.ox, .y = list.oy, .w = width, .h = list.h }, field, look.focused or look.retain_query);
         if (list.h == 0 or width == 0) return;
         if (compact) self.painted.confirmation = .{ .only = self.selected() };
         if (self.count == 0) {

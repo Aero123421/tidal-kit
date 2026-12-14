@@ -270,6 +270,15 @@ pub const Loop = struct {
     }
 };
 
+/// Give views the effective window state even in models which route only
+/// key events. Keep standalone and subsequently reused grids independent.
+pub fn paint(model: anytype, r: *render.Renderer, frame: Frame) void {
+    const previous = r.grid.window_focused;
+    r.grid.window_focused = frame.focused;
+    defer r.grid.window_focused = previous;
+    model.draw(r.canvas(), frame);
+}
+
 pub const CellBackend = struct {
     r: *render.Renderer,
     pub fn resize(self: CellBackend, w: usize, h: usize) !bool {
@@ -278,7 +287,7 @@ pub const CellBackend = struct {
         return true;
     }
     pub fn draw(self: CellBackend, model: anytype, frame: Frame, tty: *terminal.Terminal) !render.Stats {
-        model.draw(self.r.canvas(), frame);
+        paint(model, self.r, frame);
         boundary.painted(tty, &self.r.grid);
         return terminal.present(tty, self.r);
     }

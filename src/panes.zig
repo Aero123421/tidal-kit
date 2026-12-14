@@ -197,7 +197,7 @@ const Backend = struct {
         self.queue.exact = self.exact;
         var current = frame;
         current.pictures = &self.queue;
-        model.draw(r.canvas(), current);
+        runtime.paint(model, r, current);
         @import("input_boundary.zig").painted(tty, &r.grid);
         return self.output.present(r, &self.queue, terminal.frameWriter(tty));
     }

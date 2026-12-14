@@ -156,7 +156,7 @@ pub fn handle(self: *Field, event: input.Event) Result {
 /// Paint only row zero. An unfocused draw preserves the selection but ends
 /// capture and displaces any pending paste. Geometry changes also end drags.
 pub fn draw(self: *Field, c: core.Canvas, placeholder: []const u8, focused: bool, theme: widgets.Theme) void {
-    if (!focused and self.paste.active) self.paste.displaced = true;
+    if ((!focused or !c.grid.window_focused) and self.paste.active) self.paste.displaced = true;
     widgets.field(c, &self.editor, placeholder, focused, theme);
     self.pointer.painted(&self.editor, c, focused);
 }

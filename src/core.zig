@@ -114,6 +114,9 @@ pub const Grid = struct {
     /// Requested input position in grid coordinates. The rendered caret is
     /// still part of the cells, independent of terminal cursor visibility.
     text_cursor: ?TextCursor = null,
+    /// Foreground state while painting. A keyboard owner can keep its
+    /// viewport and selection when the terminal temporarily loses focus.
+    window_focused: bool = true,
     // Zero for explicit input positions. Track both cells of a painted
     // editor caret so even a write to its continuation releases the anchor.
     editor_cursor_width: u2 = 0,

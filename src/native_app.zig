@@ -220,6 +220,7 @@ pub fn choose(session: *Session, allocator: std.mem.Allocator, packed_labels: []
             },
             .draw => |size| {
                 try r.resize(size.w, size.h);
+                r.grid.window_focused = session.loop.frame.focused;
                 if (multi) |*m| m.draw(r.canvas(), .{}) else picker.drawPrompt(r.canvas(), .{});
                 try session.present(&r);
             },

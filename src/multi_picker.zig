@@ -287,7 +287,8 @@ pub fn drawStyled(self: *MultiPicker, c: core.Canvas, sys: *const design.System,
     self.drawWith(c, Appearance.styled(sys, state));
 }
 
-fn drawWith(self: *MultiPicker, c: core.Canvas, look: Appearance) void {
+fn drawWith(self: *MultiPicker, c: core.Canvas, appearance: Appearance) void {
+    const look = appearance.inWindow(c);
     const theme = look.theme;
     var buf: [64]u8 = undefined;
     const hidden = self.total - self.visible;
