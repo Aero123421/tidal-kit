@@ -64,6 +64,9 @@ type focusState struct {
 	mu      sync.Mutex
 	ptr     *C.tidal_focus
 	regions []C.tidal_focus_region
+	// Each byte of a bracketed paste is an event. Reuse both C buffers under mu.
+	event  [6]C.uint32_t
+	result C.tidal_focus_result
 }
 
 // NewFocusRouter reserves space for 1..1024 regions including modal controls.
@@ -349,8 +352,9 @@ func (r *FocusRouter) Handle(e Event) (FocusResult, error) {
 		return FocusResult{}, err
 	}
 	defer st.mu.Unlock()
-	var out C.tidal_focus_result
-	if C.tidal_focus_event(st.ptr, &raw[0], &out) != 1 {
+	st.event = raw
+	out := &st.result
+	if C.tidal_focus_event(st.ptr, &st.event[0], out) != 1 {
 		return FocusResult{}, ErrRange
 	}
 	result := FocusResult{

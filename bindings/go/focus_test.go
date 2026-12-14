@@ -788,3 +788,52 @@ func TestFocusButtonSurfaceLifetime(t *testing.T) {
 	route(t, r, Event{Kind: Key, Code: Enter})
 	expect(CaptionFull, 1)
 }
+
+// A terminal streams bracketed paste one byte at a time. Include routing
+// as well as editing to catch allocations on either side of the handoff.
+func BenchmarkFocusPaste(b *testing.B) {
+	const size = 4096
+	r, err := NewFocusRouter(1)
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer r.Close()
+	s, err := New(40, 5)
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer s.Close()
+	if _, err := r.Sync(s, []FocusRegion{{ID: 1, Area: s.Area()}}, false); err != nil {
+		b.Fatal(err)
+	}
+	a, err := NewTextArea("", size)
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer a.Close()
+	send := func(e Event) EditKind {
+		if got, err := r.Handle(e); err != nil || got.Target != 1 {
+			b.Fatal(got, err)
+		}
+		result, err := a.Handle(e)
+		if err != nil {
+			b.Fatal(err)
+		}
+		return result
+	}
+	b.SetBytes(size)
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if err := a.Set(""); err != nil {
+			b.Fatal(err)
+		}
+		send(Event{Kind: PasteBegin})
+		for j := 0; j < size; j++ {
+			send(Event{Kind: PasteByte, Byte: 'x'})
+		}
+		if got := send(Event{Kind: PasteEnd}); got != EditEdited {
+			b.Fatal(got)
+		}
+	}
+}

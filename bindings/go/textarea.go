@@ -23,8 +23,9 @@ var ErrTextAreaClosed = errors.New("tidal: closed text area")
 type TextArea struct{ state *textAreaHandle }
 
 type textAreaHandle struct {
-	mu  sync.Mutex
-	ptr *C.tidal_textarea
+	mu    sync.Mutex
+	ptr   *C.tidal_textarea
+	event [6]C.uint32_t // Reuse under mu, including during paste.
 }
 
 // NewTextArea copies plain UTF-8 text and starts at its end. maxBytes must
@@ -365,7 +366,8 @@ func (a *TextArea) Handle(e Event) (EditKind, error) {
 		return EditIgnored, err
 	}
 	defer st.mu.Unlock()
-	return editKind(C.tidal_textarea_event(st.ptr, &raw[0]))
+	st.event = raw
+	return editKind(C.tidal_textarea_event(st.ptr, &st.event[0]))
 }
 
 func editKind(n C.uint32_t) (EditKind, error) {

@@ -593,6 +593,7 @@ type Picker struct{ state *pickerState }
 type pickerState struct {
 	mu     sync.Mutex
 	ptr    *C.tidal_picker
+	event  [6]C.uint32_t // Reuse under mu, including during paste.
 	labels int
 }
 
@@ -842,7 +843,8 @@ func (p *Picker) Handle(e Event) (PickResult, error) {
 		return PickResult{}, err
 	}
 	defer st.mu.Unlock()
-	n := C.tidal_picker_event(st.ptr, &raw[0])
+	st.event = raw
+	n := C.tidal_picker_event(st.ptr, &st.event[0])
 	if n == math.MaxUint32 {
 		return PickResult{}, ErrRange
 	}
