@@ -44,5 +44,7 @@ def write_archive(artifact, base, files):
 
 
 if __name__ == "__main__":
+    import sys
+    sys.path.insert(0, str(ROOT / "tools"))
     from versions import sdk_version
     print(build(ROOT / "dist/zig", sdk_version()))
