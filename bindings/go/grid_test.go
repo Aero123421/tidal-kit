@@ -355,3 +355,121 @@ func BenchmarkGridDraw(b *testing.B) {
 		}
 	}
 }
+
+func TestGridAppendRows(t *testing.T) {
+	s, g := surface(t), testGrid(t, 3, 6, 12)
+	check(t, g.SetSort(1, GridDescending))
+	check(t, g.Select(2, 1, true))
+	check(t, g.Draw(s, s.Area(), []string{"ID", "Owner"}, func(int, int) (string, error) { return "", nil }, GridOptions{}))
+	before := gridState(t, g)
+	check(t, g.AppendRows(0))
+	check(t, g.AppendRows(2))
+	before.Rows += 2
+	if got := gridState(t, g); got != before {
+		t.Fatalf("append changed state: %+v want %+v", got, before)
+	}
+	press := Event{Kind: Mouse, Button: MouseLeft, Action: Press, X: 1, Y: 5}
+	if got := gridEvent(t, g, press); got.Kind != GridIgnored {
+		t.Fatalf("unpainted new row: %+v", got)
+	}
+	press.Y = 2
+	if got := gridEvent(t, g, press); got.Kind != GridChanged || gridState(t, g).Row != 1 {
+		t.Fatalf("painted row: %+v", got)
+	}
+	if changed, err := g.CancelDrag(); err != nil || !changed || gridState(t, g) != before {
+		t.Fatal(changed, err, gridState(t, g))
+	}
+	if g.AppendRows(-1) != ErrRange || g.AppendRows(math.MaxUint32) != ErrRange || gridState(t, g) != before {
+		t.Fatal("invalid append changed state")
+	}
+	check(t, g.AppendRows(math.MaxUint32-before.Rows))
+	if g.AppendRows(1) != ErrRange || gridState(t, g).Rows != math.MaxUint32 {
+		t.Fatal("row count overflow")
+	}
+	check(t, g.Close())
+	if g.AppendRows(0) != ErrGridClosed {
+		t.Fatal("append to closed grid")
+	}
+	if changed, err := g.CancelDrag(); changed || err != ErrGridClosed {
+		t.Fatal(changed, err)
+	}
+}
+
+func TestGridCaptureReleaseAndLoss(t *testing.T) {
+	s, g, r := surface(t), testGrid(t, 12, 6, 12), newRouter(t, 1)
+	const id FocusID = 1
+	area := Rect{Width: 20, Height: 5}
+	syncGrid := func(capture bool) {
+		t.Helper()
+		_, err := r.Sync(s, []FocusRegion{{ID: id, Area: area, Capture: capture}}, false)
+		check(t, err)
+	}
+	draw := func() {
+		t.Helper()
+		syncGrid(true)
+		check(t, g.Draw(s, area, []string{"ID", "Owner"}, func(int, int) (string, error) { return "", nil }, GridOptions{}))
+	}
+	reconcile := func(wantRollback bool) {
+		t.Helper()
+		owner, err := r.Captured()
+		check(t, err)
+		rolledBack := false
+		if gridState(t, g).Dragging && owner != id {
+			rolledBack, err = g.CancelDrag()
+			check(t, err)
+		}
+		if rolledBack != wantRollback {
+			t.Fatalf("rollback %t, owner %d", rolledBack, owner)
+		}
+	}
+	send := func(kind MouseAction, x int) GridResult {
+		t.Helper()
+		e := Event{Kind: Mouse, Button: MouseLeft, Action: kind, X: x}
+		routed := route(t, r, e)
+		if routed.Target != id {
+			t.Fatal(routed)
+		}
+		// A release already dropped capture, but must reach the grid first.
+		result := gridEvent(t, g, e)
+		reconcile(false)
+		return result
+	}
+	width := func(want int) {
+		t.Helper()
+		if w, err := g.Width(0); err != nil || w != want {
+			t.Fatalf("width %d, want %d (%v)", w, want, err)
+		}
+	}
+	draw()
+	send(Press, 6)
+	send(Move, 8)
+	check(t, g.AppendRows(1))
+	draw()
+	if owner, err := r.Captured(); owner != id || err != nil || !gridState(t, g).Dragging {
+		t.Fatal(owner, err)
+	}
+	width(8)
+	if got := send(Release, 9); got != (GridResult{Kind: GridResized, Width: 9}) {
+		t.Fatal(got)
+	}
+	width(9)
+	if changed, err := g.CancelDrag(); err != nil || changed {
+		t.Fatal(changed, err)
+	}
+	draw()
+	send(Press, 9)
+	send(Move, 23)
+	if owner, err := r.Captured(); owner != id || err != nil {
+		t.Fatal(owner, err)
+	}
+	syncGrid(false)
+	reconcile(true)
+	width(9)
+	if st := gridState(t, g); st.Dragging || st.Rows != 13 {
+		t.Fatal(st)
+	}
+	check(t, r.Close())
+	if owner, err := r.Captured(); owner != 0 || err != ErrFocusClosed {
+		t.Fatal(owner, err)
+	}
+}

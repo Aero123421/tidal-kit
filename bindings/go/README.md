@@ -962,6 +962,11 @@ func main() {
   `SetRows`. Call `SetRows` on every replacement, even at the same length.
   A click on stale content blocks activation until the next successful
   paint. Call `SetSort` only after applying the requested order.
+- **Live rows.** In `Wake`, if every old row keeps its index, check
+  `g.AppendRows(len(batch))`, append the batch to your Go slice and redraw.
+  This preserves the selection, sort indicator and any drag. New rows
+  become clickable after painting. If sorting inserts rows in the middle,
+  rebuild the order and use `SetRows` instead.
 - **Columns.** Supply 1–256 widths in cells (1–8,192 each, excluding
   separators). The last constructor argument pins leading columns while
   space permits. Drag a header separator or press Alt+Left/Right.
@@ -974,6 +979,24 @@ func main() {
   Iterate `f.Spans` for each row in `[f.First, f.End)`. Return nil after
   painting to enable clicks. The callback can read state and draw on
   the surface. Nested draws on the same grid return `ErrGridBusy`.
+
+### Route a grid alongside other controls
+
+Register the grid with `Capture: true`. Forward each event targeted at the
+grid to `g.Handle(e)` **before** checking for loss of capture. A normal
+release drops capture and commits a column resize in that order.
+
+After routing and after each `Sync`, call this helper. Redraw if it reports
+a rollback. In particular a drag that loses its target during a layout
+change must not leave a temporary column width behind.
+
+```go
+func checkDrag(g *tidal.DataGrid, focus *tidal.FocusRouter, id tidal.FocusID) (bool, error) {
+    owner, err := focus.Captured()
+    if err != nil || owner == id { return false, err }
+    return g.CancelDrag() // A no-op if the grid has already committed.
+}
+```
 
 ## Build a theme from three colors
 

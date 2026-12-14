@@ -186,6 +186,36 @@ func (g *DataGrid) SetRows(rows int) error {
 	return nil
 }
 
+// AppendRows grows the count when existing records keep their indices.
+// It preserves selection, sorting and any drag. Pointer hits use the last
+// painted geometry until the next draw. Adding zero is a no-op. Negative
+// counts or a total above math.MaxUint32 return ErrRange without changes.
+// For replacement or reordering, use SetRows instead.
+func (g *DataGrid) AppendRows(additional int) error {
+	st, err := g.acquire()
+	if err != nil {
+		return err
+	}
+	defer st.mu.Unlock()
+	if uint64(additional) > math.MaxUint32 || C.tidal_grid_append_rows(st.ptr, C.uint32_t(additional)) != 1 {
+		return ErrRange
+	}
+	return nil
+}
+
+// CancelDrag rolls back an active selection, scrollbar or column drag
+// and reports whether to redraw. Forward the event to Handle first,
+// including a captured release, so a committed resize stays in effect.
+// Cancel if the grid is still dragging after losing pointer capture.
+func (g *DataGrid) CancelDrag() (bool, error) {
+	st, err := g.acquire()
+	if err != nil {
+		return false, err
+	}
+	defer st.mu.Unlock()
+	return C.tidal_grid_cancel_drag(st.ptr) != 0, nil
+}
+
 // Freeze pins up to n leading columns when space permits.
 func (g *DataGrid) Freeze(n int) error {
 	st, err := g.acquire()

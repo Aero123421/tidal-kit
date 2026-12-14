@@ -198,6 +198,18 @@ func (r *FocusRouter) Current() (FocusID, error) {
 	return FocusID(C.tidal_focus_current(st.ptr)), nil
 }
 
+// Captured returns the pointer capture owner or zero. Unlike Pressed, it
+// includes a drag outside its control. Check after Sync to cancel a gesture
+// whose control has lost capture. After Handle use FocusResult.Captured.
+func (r *FocusRouter) Captured() (FocusID, error) {
+	st, err := r.acquire()
+	if err != nil {
+		return 0, err
+	}
+	defer st.mu.Unlock()
+	return FocusID(C.tidal_focus_captured(st.ptr)), nil
+}
+
 // Pressed returns the captured ID while the left button is held over its
 // original topmost control, or zero. Dragging out clears the visual cue.
 // Dragging back in restores it. Read after Sync to paint held feedback.
