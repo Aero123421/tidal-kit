@@ -4,6 +4,7 @@ package tidal
 
 import (
 	"math"
+	"strings"
 	"sync"
 	"testing"
 )
@@ -678,4 +679,112 @@ func TestFocusPointerOnlyCaptureLoss(t *testing.T) {
 		t.Fatal(id, err)
 	}
 	cancelled()
+}
+
+func TestFocusButtonCaption(t *testing.T) {
+	r, s := newRouter(t, 4), surface(t)
+	regions := []FocusRegion{
+		{ID: 1, Area: Rect{0, 0, 12, 3}, Capture: true},
+		{ID: 2, Area: Rect{39, 0, 8, 1}},
+		// Cover only one cell of each double-width glyph, in paint order.
+		{ID: 3, Area: Rect{5, 1, 1, 1}, Disabled: true},
+		{ID: 4, Area: Rect{6, 1, 1, 1}, Disabled: true},
+	}
+	syncRegions := func(n int) {
+		t.Helper()
+		_, err := r.Sync(s, regions[:n], false)
+		check(t, err)
+	}
+	expect := func(id FocusID, label string, want Caption) {
+		t.Helper()
+		if got, err := r.ButtonCaption(id, label); err != nil || got != want {
+			t.Fatalf("caption %d %q = %v, %v, want %v", id, label, got, err, want)
+		}
+	}
+	expect(1, "保存", CaptionHidden)
+	syncRegions(2)
+	expect(1, "保存", CaptionFull)
+	expect(1, "", CaptionHidden)
+	expect(1, "   ", CaptionHidden)
+	expect(0, "Save", CaptionHidden)
+	expect(2, "保存", CaptionHidden)
+	expect(2, "Save", CaptionPartial)
+	syncRegions(3)
+	expect(1, "保存", CaptionPartial)
+	expect(3, "X", CaptionHidden)
+	syncRegions(4)
+	// Exposed padding still receives Enter. Confirmation alone cannot tell
+	// whether the user could read what the button does.
+	route(t, r, Event{Kind: Key, Code: Enter})
+	expect(1, "保存", CaptionHidden)
+	if id, err := r.Confirmed(); err != nil || id != 1 {
+		t.Fatalf("confirmation: %d %v", id, err)
+	}
+	for _, label := range []string{"\xff", strings.Repeat("x", MaxText+1)} {
+		if got, err := r.ButtonCaption(1, label); got != CaptionHidden || err != ErrRange {
+			t.Fatalf("invalid caption: %v %v", got, err)
+		}
+	}
+	alias := *r
+	check(t, r.Close())
+	if got, err := alias.ButtonCaption(1, "保存"); got != CaptionHidden || err != ErrFocusClosed {
+		t.Fatalf("closed caption: %v %v", got, err)
+	}
+}
+
+func TestFocusButtonSurfaceLifetime(t *testing.T) {
+	r, a, b := newRouter(t, 1), surface(t), surface(t)
+	button := []FocusRegion{{ID: 1, Area: Rect{0, 0, 8, 1}, Capture: true}}
+	syncButton := func(s *Surface) {
+		t.Helper()
+		_, err := r.Sync(s, button, false)
+		check(t, err)
+	}
+	expect := func(want Caption, id FocusID) {
+		t.Helper()
+		if got, err := r.ButtonCaption(1, "Save"); err != nil || got != want {
+			t.Fatalf("caption: %v, %v, want %v", got, err, want)
+		}
+		if got, err := r.Confirmed(); err != nil || got != id {
+			t.Fatalf("confirmed: %v, %v, want %v", got, err, id)
+		}
+	}
+	press := Event{Kind: Mouse, Button: MouseLeft, Action: Press, X: 2}
+	release := press
+	release.Action = Release
+	lateRelease := func() {
+		t.Helper()
+		if got := route(t, r, release); got.Target != 0 || !got.Consumed {
+			t.Fatalf("late release: %+v", got)
+		}
+		expect(CaptionFull, 0)
+	}
+	syncButton(a)
+	route(t, r, press)
+	check(t, a.Resize(40, 8))
+	route(t, r, release)
+	expect(CaptionFull, 1)
+
+	route(t, r, press)
+	check(t, a.Resize(39, 8)) // The button still fits, but the layout is stale.
+	expect(CaptionHidden, 0)
+	check(t, a.Resize(40, 8))
+	expect(CaptionHidden, 0)
+	syncButton(a)
+	lateRelease()
+
+	route(t, r, press)
+	syncButton(b) // Same size, ID and bounds on a different surface.
+	lateRelease()
+	route(t, r, press)
+	route(t, r, release)
+	expect(CaptionFull, 1)
+	check(t, b.Close())
+	expect(CaptionHidden, 0)
+	if got := route(t, r, Event{Kind: Key, Code: Enter}); got.Target != 0 || !got.Consumed {
+		t.Fatal(got)
+	}
+	syncButton(a)
+	route(t, r, Event{Kind: Key, Code: Enter})
+	expect(CaptionFull, 1)
 }

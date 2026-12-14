@@ -192,6 +192,16 @@ func TestReviewPointerAndResize(t *testing.T) {
 	if _, err := screen.Dispatch(ui.Event{Kind: ui.Key, Code: ui.Escape}); err != nil {
 		t.Fatal(err)
 	}
+	// The modal's previous focus was Review. Until the user presses Tab
+	// or Review reappears, Enter cannot print directly from the picker.
+	expectFrame(t, app, screen, 0, "Filter")
+	if err := screen.Feed([]byte("\r")); err != nil {
+		t.Fatal(err)
+	}
+	expectFrame(t, app, screen, 0, "Filter")
+	if err := screen.Feed([]byte("\t")); err != nil {
+		t.Fatal(err)
+	}
 	expectFrame(t, app, screen, searchID, "Filter")
 	if err := screen.Resize(80, 12); err != nil {
 		t.Fatal(err)
@@ -317,4 +327,24 @@ func TestOneRowPickerWaitsForEnoughColumns(t *testing.T) {
 	if !screen.Finished() || app.choice != labels[0] || app.err != nil {
 		t.Fatal(app.choice, app.err)
 	}
+}
+
+func TestReviewSuspendsWhenClipped(t *testing.T) {
+	app, screen := setupProjects(t)
+	if err := screen.Feed([]byte("\t")); err != nil {
+		t.Fatal(err)
+	}
+	expectFrame(t, app, screen, reviewID, "Enter Review")
+	if err := screen.Resize(24, 10); err != nil {
+		t.Fatal(err)
+	}
+	expectFrame(t, app, screen, 0, "Tab Filter")
+	if err := screen.Feed([]byte("\r ")); err != nil {
+		t.Fatal(err)
+	}
+	expectFrame(t, app, screen, 0, "Tab Filter")
+	if err := screen.Resize(80, 12); err != nil {
+		t.Fatal(err)
+	}
+	expectFrame(t, app, screen, reviewID, "Enter Review")
 }

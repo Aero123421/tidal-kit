@@ -237,8 +237,11 @@ func (p *projects) Draw(s *ui.Surface) error {
 	p.redrawModal = false
 	var focused ui.FocusID
 	if p.review == "" {
+		// A rejected or missing choice returns focus to search. When only
+		// space is missing, suspend Review so Enter cannot switch to Print.
 		focused, err = p.focus.Sync(s, []ui.FocusRegion{
-			{ID: searchID, Area: search}, {ID: reviewID, Area: review, Capture: true},
+			{ID: searchID, Area: search},
+			{ID: reviewID, Area: review, Capture: true, Disabled: !selected || p.rejected},
 		}, false)
 		if err != nil {
 			return err
@@ -257,6 +260,8 @@ func (p *projects) Draw(s *ui.Surface) error {
 		switch {
 		case p.review != "":
 			keys = "Tab Swap   Esc Cancel"
+		case focused == 0:
+			keys = "Tab Filter  Esc Quit"
 		case focused == reviewID:
 			keys = "Enter Review  Tab Back"
 		case area.Width < 34:

@@ -9,6 +9,9 @@ package tidal
 static uint32_t go_focus_hit(const void *focus, uint32_t x, uint32_t y) {
     return tidal_focus_hit(focus, x, y);
 }
+static uint32_t go_focus_button_caption(const void *focus, uint32_t id, const char *label, uint32_t len) {
+    return tidal_focus_button_caption(focus, id, label, len);
+}
 static uint32_t go_focus_neighbor(const void *focus, uint32_t code) {
     return tidal_focus_neighbor(focus, code);
 }
@@ -21,6 +24,7 @@ import "C"
 import (
 	"errors"
 	"sync"
+	"unicode/utf8"
 	"unsafe"
 )
 
@@ -127,11 +131,15 @@ func (st *focusState) rejectLayout() {
 
 // Sync clips regions to s and returns the focused ID. Call each draw before
 // painting controls, including after resize. IDs must be unique and nonzero.
+// Changing the size or closing s retires the layout until the next Sync.
+// Pointer presses cannot carry across such a resize or to another surface.
 // The last region wins overlapping hits. Invalid layouts clear routing.
 //
 // With modal true, only regions marked Modal can receive events, even if
 // none qualify. Sync with modal false and omit those regions to restore the
-// prior focus when available. Otherwise the first eligible control wins.
+// prior focus when available. An enabled focused control clipped to zero
+// cells suspends focus until it reappears or the user navigates elsewhere.
+// A removed or disabled control falls back to the first eligible control.
 // A frame with no keyboard targets returns zero and remembers the prior
 // ID for the next eligible frame in that layer. PointerOnly regions can
 // still receive mouse input and capture while keyboard focus is zero.
@@ -213,6 +221,36 @@ func (r *FocusRouter) Confirmed() (FocusID, error) {
 	}
 	defer st.mu.Unlock()
 	return FocusID(C.tidal_focus_confirmed(st.ptr)), nil
+}
+
+// Caption describes how much of a centered button label is visible.
+type Caption uint8
+
+const (
+	CaptionHidden  Caption = C.TIDAL_CAPTION_HIDDEN  // No whole non-space glyph is exposed.
+	CaptionPartial Caption = C.TIDAL_CAPTION_PARTIAL // Some of the label is clipped or covered.
+	CaptionFull    Caption = C.TIDAL_CAPTION_FULL    // The entire label fits and is exposed.
+)
+
+// ButtonCaption checks the original label passed to Button or ButtonState
+// against the last Sync. It uses geometry only, so register every overlay in
+// paint order. Missing, disabled or stale targets, padding alone and a lone
+// truncation mark yield CaptionHidden. Invalid UTF-8 or more than MaxText
+// bytes returns CaptionHidden and ErrRange.
+//
+// For an irreversible action, require both Confirmed matching id and
+// CaptionFull immediately after Handle, before changing the layout.
+func (r *FocusRouter) ButtonCaption(id FocusID, label string) (Caption, error) {
+	if len(label) > MaxText || !utf8.ValidString(label) {
+		return CaptionHidden, ErrRange
+	}
+	st, err := r.acquire()
+	if err != nil {
+		return CaptionHidden, err
+	}
+	defer st.mu.Unlock()
+	return Caption(C.go_focus_button_caption(unsafe.Pointer(st.ptr), C.uint32_t(id),
+		(*C.char)(unsafe.Pointer(unsafe.StringData(label))), C.uint32_t(len(label)))), nil
 }
 
 // Hit returns the topmost enabled control at an absolute cell in the

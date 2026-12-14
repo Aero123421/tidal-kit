@@ -373,6 +373,11 @@ Forward left drags and releases outside the divider too. Middle-click resets the
 
 In [Projects](cmd/projects/main.go), type a filter, then press Tab and Enter or click **Review**. Use Tab or Shift+Tab to switch between Print and Cancel. Esc closes the dialog and restores focus to Review. Tab back to the picker to edit the same query. With the picker focused, Enter prints the chosen result. On one row, the query and result share the line. Wait for the new result to appear before confirming. Fewer than six columns require a wider terminal.
 
+If a resize hides the focused Review button, focus pauses. Enter cannot
+suddenly print a result. Press Tab to focus the filter, or grow the screen
+to restore Review. When a rejected paste makes Review unavailable, Projects
+disables the button so focus returns to the filter for editing.
+
 Use [FocusRouter](focus.go) when a screen has more than one interactive control. Allocate it once with `focus, err := tidal.NewFocusRouter(2)`, check the error and defer `focus.Close()`. Keep stable nonzero IDs on the model. In `Draw`, register the current cell rectangles in paint order before drawing the controls.
 
 ```go
@@ -414,6 +419,27 @@ after `Sync` to paint the held state. Projects underlines the button while
 held, including in monochrome. Redraw on press, motion and release, even if focus
 stays put. Plain Enter and Space confirm without capture. For actions that
 should fire immediately on press, check `r.Activated` instead.
+
+For irreversible actions, require a fully readable caption as well as
+confirmation. A button can still receive Enter or a click on exposed padding
+when an overlay hides its label. Immediately after `Handle`, check both
+conditions on the UI goroutine.
+
+```go
+func confirmDelete(focus *tidal.FocusRouter, deleteID tidal.FocusID) (bool, error) {
+    id, err := focus.Confirmed()
+    if err != nil || id != deleteID { return false, err }
+    caption, err := focus.ButtonCaption(id, "Delete")
+    return caption == tidal.CaptionFull, err
+}
+```
+
+Pass the same original label used for `ButtonState`. The check uses geometry
+from `Sync`, so register every overlay in paint order. `CaptionPartial` means
+at least one whole non-space glyph remains. `CaptionHidden` includes a lone
+truncation mark and stale or disabled controls. A resize to different
+dimensions or a closed surface retires the layout until the next `Sync`.
+A press cannot carry over to a different surface with identical controls.
 
 For a dialog, call `Sync` with the last argument set to `true` and mark its children `Modal: true`. If a resize hides all buttons, call `Sync(s, nil, true)` to block input behind the dialog. The focused ID returns when the buttons reappear. The next nonmodal sync restores the previous control if still available. See the full SDK’s `docs/GO-COMPONENTS.md` for capture, paste handling and headless tests.
 
