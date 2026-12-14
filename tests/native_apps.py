@@ -1,6 +1,5 @@
 """Build independent Rust and Go applications from a minimal POSIX SDK."""
 import argparse
-import fcntl
 import os
 from pathlib import Path
 import platform
@@ -15,6 +14,7 @@ import unicodedata
 import unittest
 
 from integration import ROOT, TIMEOUT, TerminalTest, paste
+from tty_session import attached
 
 TARGET = {
     ("Linux", "x86_64"): "linux-x64",
@@ -304,13 +304,9 @@ class Cases:
         self.assertEqual(termios.tcgetattr(self.slave), self.before)
 
     def capture_selection(self, name, marker, keys, result, *, redirect_stdin=False):
-        def own_terminal():
-            os.setsid()
-            fcntl.ioctl(self.slave, termios.TIOCSCTTY, 0)
-
         self.color = False
         self.proc = subprocess.Popen(
-            [self.program(name)], cwd=self.cwd, env=env, preexec_fn=own_terminal,
+            attached([self.program(name)], self.slave), cwd=self.cwd, env=env, start_new_session=True,
             pass_fds=(self.slave,), stdin=subprocess.DEVNULL if redirect_stdin else self.slave,
             stdout=subprocess.PIPE, stderr=subprocess.PIPE,
         )
@@ -318,9 +314,7 @@ class Cases:
         self.addCleanup(self.proc.stdout.close)
         self.addCleanup(self.reap)
         self.expect(marker)
-        self.finish(keys)
-        self.assertEqual(self.proc.stdout.read(), result.encode())
-        self.assertEqual(self.proc.stderr.read(), b"")
+        self.assertEqual(self.finish_attached(keys), result.encode())
 
     def test_capture_project(self):
         self.capture_selection("projects", "Projects", paste("日本") + b"\r", "日本語ガイド\n")

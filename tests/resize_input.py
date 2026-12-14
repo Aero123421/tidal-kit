@@ -7,14 +7,13 @@ import select
 import struct
 import subprocess
 import sys
-import termios
 import time
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from choose import ATTACH
 from integration import TerminalTest, TIMEOUT
 from panes import api, geometry
+from tty_session import attached
 
 prefix = Path("zig-out")
 EVENT, TICK, DRAW, WAKE, IDLE = 1, 2, 3, 4, 5
@@ -24,7 +23,7 @@ PGDN = b"\x1b[6~"
 class ZigResize(TerminalTest):
     def test_jobs_pages_in_resized_view(self):
         self.resize(80, 24)
-        cmd = [sys.executable, "-c", ATTACH, str(self.slave), prefix / "bin/jobs"]
+        cmd = attached([prefix / "bin/jobs"], self.slave)
         self.proc = subprocess.Popen(cmd, start_new_session=True, pass_fds=(self.slave,),
                                      stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                      stderr=subprocess.PIPE, env=dict(os.environ, NO_COLOR="1"))
@@ -35,7 +34,6 @@ class ZigResize(TerminalTest):
         self.expect("\x1b[?1049l")
         out, err = self.proc.communicate(timeout=TIMEOUT)
         self.assertEqual((self.proc.returncode, out, err), (0, b"#000004\n", b""))
-        self.assertEqual(termios.tcgetattr(self.slave), self.before)
 
 
 class NativeResize(TerminalTest):

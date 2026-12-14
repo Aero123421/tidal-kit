@@ -9,7 +9,7 @@ import tempfile
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from integration import ROOT, TIMEOUT, TerminalTest, paste
+from integration import ROOT, TerminalTest, paste
 from png_reference import decode_rgb
 
 PY = ROOT / "bindings/python"
@@ -223,15 +223,6 @@ class Interactive(TerminalTest):
         self.addCleanup(self.reap)
         self.expect("Label proof")
 
-    def result(self, keys):
-        self.assertEqual(os.write(self.master, keys), len(keys))
-        self.expect("\x1b[?1049l")
-        # The session leader checks termios before Darwin revokes the slave.
-        out, _ = self.proc.communicate(timeout=TIMEOUT)
-        self.assertEqual(self.proc.returncode, 0, bytes(self.output[-320:]))
-        self.assert_terminal_modes()
-        return out
-
     def test_resize_and_edit_before_export(self):
         self.launch(True)
         self.command(b"\x1b[Be", "Edit label")
@@ -239,14 +230,14 @@ class Interactive(TerminalTest):
         self.expect("Resize")
         self.resize(96, 24)
         self.expect("Edit label")
-        result = json.loads(self.result(paste("Zürich") + b"\rbf\r"))
+        result = json.loads(self.finish_attached(paste("Zürich") + b"\rbf\r"))
         self.assertTrue(result["bold"])
         self.assertEqual([row["text"] for row in result["labels"]], ["London", "Zürich"])
         self.assertEqual(result["width"], max(row["required"] for row in result["labels"]))
 
     def test_cancel_after_edit_has_empty_stdout_in_mono(self):
         self.launch(False)
-        self.assertEqual(self.result(b"e" + paste("q") + b"\rq"), b"")
+        self.assertEqual(self.finish_attached(b"e" + paste("q") + b"\rq"), b"")
 
 
 if __name__ == "__main__":

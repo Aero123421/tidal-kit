@@ -108,6 +108,16 @@ class TerminalTest(unittest.TestCase):
         self.assertEqual(termios.tcgetattr(self.slave), self.before)
         self.assert_terminal_modes()
 
+    def finish_attached(self, keys):
+        """tty_session.attached verifies termios before Darwin revokes the slave."""
+        self.assertEqual(os.write(self.master, keys), len(keys))
+        self.expect("\033[?1049l")
+        out, err = self.proc.communicate(timeout=TIMEOUT)
+        self.assertEqual(self.proc.returncode, 0, err or bytes(self.output[-320:]))
+        self.assertFalse(err)
+        self.assert_terminal_modes()
+        return out
+
     def assert_terminal_modes(self):
         for mode, on, off in [(1049, "h", "l"), (25, "l", "h"), (7, "l", "h"),
                               (2004, "h", "l"), (1004, "h", "l"),
