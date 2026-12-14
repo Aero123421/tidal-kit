@@ -22,7 +22,7 @@ from tidal import (Action, App, Attr, Batch, Cell, Decoder, FocusEvent, ImageMet
                    Oklch, IndexedColor, indexed_color,
                    Hint, HintSpan, HintLayout, measure_hints,
                    FormLayout, measure_form_row,
-                   DataGrid, GridEffect, GridRect, GridSpan,
+                   DataGrid, GridEffect, GridRect, GridSpan, Tiles,
                    TracePlot, PixelTrace, SampleRange, Brush, BrushResult,
                    Document, DocumentRange, DocumentRow, DocumentHit, DocumentPosition, DocumentSpan,
                    Field, FieldResult, FieldState, FilterIndex, find,
@@ -2313,6 +2313,7 @@ class TestCellImages(unittest.TestCase):
                             "tidal_restyle", "tidal_theme_from_colors", "tidal_markdown", "tidal_hints",
                             "tidal_oklch_from_rgb", "tidal_indexed_color",
                             "tidal_diff_find", "tidal_diff_draw_dusk", "tidal_layer_capture", "tidal_form_row",
+                            "tidal_tiles_layout",
                             "tidal_find", "tidal_filter", "tidal_grid_create",
                             "tidal_focus_invalidate", "tidal_focus_neighbor",
                             "tidal_picker_create_multi", "tidal_picker_checked",
@@ -2371,6 +2372,8 @@ class TestCellImages(unittest.TestCase):
                     focus.invalidate()
                 with self.assertRaisesRegex(NotImplementedError, "focus.neighbor"):
                     focus.move_focus("right")
+                with self.assertRaisesRegex(NotImplementedError, "tile layout"):
+                    ui.tiles(ui.bounds, 2, min_width=4, min_height=1)
                 self.assertEqual(focus.route(KeyEvent("enter")).target, 1)
             with Picker(["one"]) as picker:
                 self.assertEqual(picker.handle(KeyEvent("enter")), Choice.CHOSEN)
@@ -3160,6 +3163,77 @@ class TestSplit(unittest.TestCase):
                 self.assertEqual(screen.snapshot().index("│"), 21)
                 screen.feed(b"\r")
                 self.assertEqual(screen.snapshot().index("│"), 16)
+
+
+class TestTiles(unittest.TestCase):
+    def test_uneven_cards_absolute_hit_and_lifetime(self):
+        with Tidal(18, 7) as ui:
+            area = ui.view(2, 1, 20, 10).bounds
+            page = ui.tiles(area, 11, min_width=4, min_height=2, gap_x=1, gap_y=1, first=1, reveal=10)
+        self.assertEqual(page.area, GridRect(2, 1, 16, 6))
+        self.assertEqual((page.first, page.end, page.columns, page.rows), (6, 11, 3, 2))
+        self.assertEqual((page.gap_x, page.gap_y, page.count), (1, 1, 11))
+        self.assertEqual(page.rect(6), GridRect(2, 1, 4, 2))
+        self.assertEqual(page.rect(10), GridRect(7, 4, 5, 3))
+        self.assertIsNone(page.rect(5))
+        self.assertIsNone(page.rect(11))
+        for i in range(page.first, page.end):
+            x, y, w, h = page.rect(i)
+            self.assertEqual(page.hit(x, y), i)
+            self.assertEqual(page.hit(x + w - 1, y + h - 1), i)
+        for miss in ((1, 1), (6, 1), (2, 3), (13, 4), (18, 5)):
+            self.assertIsNone(page.hit(*miss))
+        with self.assertRaises(AttributeError):
+            page.first = 0
+        with self.assertRaises(RuntimeError):
+            ui.tiles(area, 2, min_width=4, min_height=2)
+
+    def test_navigation_and_reflow(self):
+        page = Tiles((0, 0, 12, 4), 11, min_width=1, min_height=1, max_columns=3, max_rows=2, first=5)
+        self.assertEqual((page.first, page.end), (3, 9))
+        for start, key, target in ((1, "left", 0), (2, "right", None), (3, "left", None),
+                                   (1, "page_down", 7), (5, "page_up", 2), (8, "down", 10),
+                                   (8, "page_down", 10), (4, "end", 10), (8, "home", 0),
+                                   (10, "down", None), (11, "up", None), (0, "tab", None)):
+            self.assertEqual(page.step(start, key), target, (start, key))
+        resized = Tiles((0, 0, 8, 2), 11, min_width=4, min_height=1,
+                        first=page.first, reveal=page.step(8, "down"))
+        self.assertEqual((resized.first, resized.end), (8, 11))
+        self.assertEqual(resized.rect(10), GridRect(0, 1, 4, 1))
+
+    def test_capacity_empty_and_large_counts(self):
+        for count in (0, 1):
+            page = Tiles([0, 0, 12, 6], count, min_width=4, min_height=3)
+            self.assertEqual((page.columns, page.rows, page.first, page.end), (3, 2, 0, count))
+            self.assertEqual(page.hit(0, 0), 0 if count else None)
+            self.assertIsNone(page.hit(5, 2))
+        for width, height in ((0, 2), (2, 0)):
+            page = Tiles((0, 0, width, height), 10, min_width=1, min_height=1, reveal=9)
+            self.assertEqual((page.columns, page.rows, page.first, page.end), (0, 0, 0, 0))
+            self.assertIsNone(page.step(0, "end"))
+        limit = 2**32 - 1
+        page = Tiles((8191, 8191, 1, 1), limit, min_width=10, min_height=6, first=limit)
+        self.assertEqual((page.first, page.end), (limit - 1, limit))
+        self.assertEqual(page.hit(8191, 8191), limit - 1)
+        self.assertEqual(page.step(0, "end"), limit - 1)
+        self.assertEqual(page.rect(limit - 1), page.area)
+
+    def test_validation(self):
+        args = dict(area=(1, 0, 8, 4), count=8, min_width=2, min_height=2)
+        for bad in (dict(area=(1, 0, 8192, 1)), dict(min_width=0), dict(min_height=-1),
+                    dict(max_columns=8193), dict(gap_x=-1), dict(count=2**32), dict(first=-1),
+                    dict(reveal=2**32 - 1)):
+            with self.assertRaises(ValueError):
+                Tiles(**{**args, **bad})
+        with self.assertRaises(TypeError):
+            Tiles(**args, gap_y=False)
+        page = Tiles(**args)
+        with self.assertRaises(TypeError):
+            page.hit(True, 0)
+        with self.assertRaises(ValueError):
+            page.rect(-1)
+        with self.assertRaises(ValueError):
+            page.step(0, "diagonal")
 
 
 class TestPopup(unittest.TestCase):

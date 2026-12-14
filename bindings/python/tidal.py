@@ -41,7 +41,7 @@ __all__ = ["Tidal", "Canvas", "Layer", "Cell", "Attr", "Mode", "Batch", "Decoder
            "Field", "FieldResult", "FieldState", "FilterIndex", "find",
            "TextArea", "TextAreaState", "Edit", "Picker", "MultiPicker", "Choice", "Command",
            "CommandPalette", "VirtualList", "Theme", "TestScreen", "Focus", "Region", "Route",
-           "DataGrid", "GridState", "GridEffect", "GridRect", "GridSpan", "GridFrame",
+           "DataGrid", "GridState", "GridEffect", "GridRect", "GridSpan", "GridFrame", "Tiles",
            "Split", "SplitLayout", "Slider", "SliderResult", "Popup", "place_popup", "ImageMetrics", "PaneMap"]
 
 _BG, _FG, _ACCENT = 0x0B0E18, 0xF2F1FC, 0x69E1E5
@@ -907,6 +907,14 @@ class Tidal(_Owned, _Controls):
     def view(self, x: int, y: int, width: int, height: int) -> "Canvas":
         """Borrow a clipped region until resize, close or the end of this draw callback."""
         return Canvas(self, x, y, width, height)
+
+    def tiles(self, area: _Area, count: int, *, min_width: int, min_height: int,
+              gap_x: int = 0, gap_y: int = 0, max_columns: int = 0, max_rows: int = 0,
+              first: int = 0, reveal: Optional[int] = None) -> "Tiles":
+        """Lay out cards in absolute cells. Pass ui.bounds or a clipped view's bounds."""
+        return Tiles(area, count, min_width=min_width, min_height=min_height, gap_x=gap_x,
+                     gap_y=gap_y, max_columns=max_columns, max_rows=max_rows,
+                     first=first, reveal=reveal, library=self)
 
     def frame_info(self) -> Optional[FrameInfo]:
         """Return the current App or TestScreen draw's clock, or None outside a draw."""
@@ -3266,6 +3274,92 @@ class GridRect(NamedTuple):
     height: int
 
 
+def _key_code(code: str) -> int:
+    if not isinstance(code, str):
+        raise TypeError("Expected a KeyEvent code string")
+    try:
+        return _KEYS.index(code)
+    except ValueError:
+        raise ValueError(f"Unknown key code: {code!r}") from None
+
+
+_TILE_NONE = 0xFFFFFFFF
+
+
+@lru_cache(maxsize=4)
+def _tiles_api(lib):
+    u, p = C.c_uint32, C.c_void_p
+    try:
+        lib.tidal_tiles_layout.argtypes, lib.tidal_tiles_layout.restype = (p, u, p, u, u, p), u
+        lib.tidal_tiles_rect.argtypes, lib.tidal_tiles_rect.restype = (p, u, p), u
+        lib.tidal_tiles_hit.argtypes, lib.tidal_tiles_hit.restype = (p, u, u), u
+        lib.tidal_tiles_step.argtypes, lib.tidal_tiles_step.restype = (p, u, u), u
+    except AttributeError as err:
+        raise NotImplementedError("Rebuild Tidal for tile layout") from err
+    return lib
+
+
+@dataclass(frozen=True, init=False)
+class Tiles:
+    """Virtual grid in absolute cells. Paint indices in range(first, end).
+
+    Columns and rows describe page capacity, even with few items. A zero
+    maximum leaves its axis uncapped. No surface or item records are retained.
+    """
+    area: GridRect
+    count: int
+    first: int
+    end: int
+    columns: int
+    rows: int
+    gap_x: int
+    gap_y: int
+    _api: C.CDLL = field(repr=False, compare=False)
+    _data: C.Array = field(repr=False, compare=False)
+
+    def __init__(self, area: _Area, count: int, *, min_width: int, min_height: int,
+                 gap_x: int = 0, gap_y: int = 0, max_columns: int = 0, max_rows: int = 0,
+                 first: int = 0, reveal: Optional[int] = None,
+                 library: Union[_Library, Tidal] = None) -> None:
+        if isinstance(library, Tidal):
+            library._ctx
+            api = _tiles_api(library._lib)
+        else:
+            api = _tiles_api(_library(library))
+        bounds = _layout_rect("area", area)
+        options = (C.c_uint32 * 6)(
+            _layout_int("min_width", min_width, 1, 8192), _layout_int("min_height", min_height, 1, 8192),
+            _layout_int("gap_x", gap_x, 0, 8192), _layout_int("gap_y", gap_y, 0, 8192),
+            _layout_int("max_columns", max_columns, 0, 8192), _layout_int("max_rows", max_rows, 0, 8192))
+        target = _TILE_NONE if reveal is None else _uint(reveal, _TILE_NONE - 1)
+        out = (C.c_uint32 * 11)()
+        if not api.tidal_tiles_layout(bounds, _uint(count, _TILE_NONE), options,
+                                      _uint(first, _TILE_NONE), target, out):
+            raise ValueError("Tile bounds must fit within 8192 columns and rows")
+        object.__setattr__(self, "_api", api)
+        object.__setattr__(self, "_data", out)
+        object.__setattr__(self, "area", GridRect(*out[:4]))
+        for name, value in zip(("count", "first", "end", "columns", "rows", "gap_x", "gap_y"), out[4:]):
+            object.__setattr__(self, name, value)
+
+    def rect(self, index: int) -> Optional[GridRect]:
+        """Absolute rectangle of a visible item, or None."""
+        out = (C.c_uint32 * 4)()
+        if self._api.tidal_tiles_rect(self._data, _uint(index, _TILE_NONE), out):
+            return GridRect(*out)
+        return None
+
+    def hit(self, x: int, y: int) -> Optional[int]:
+        """Index at an absolute cell, or None in gaps and empty space."""
+        index = self._api.tidal_tiles_hit(self._data, _uint(x, _TILE_NONE), _uint(y, _TILE_NONE))
+        return None if index == _TILE_NONE else index
+
+    def step(self, index: int, code: str) -> Optional[int]:
+        """Return a new index, possibly off this page, or None for no move."""
+        target = self._api.tidal_tiles_step(self._data, _uint(index, _TILE_NONE), _key_code(code))
+        return None if target == _TILE_NONE else target
+
+
 _MapMode = Literal["free", "inside", "clamp"]
 _Point = tuple[float, float]
 
@@ -3910,12 +4004,7 @@ class Focus(_Owned):
 
     def neighbor(self, code: str) -> Optional[int]:
         """Preview the next eligible ID for an arrow key without moving focus."""
-        if not isinstance(code, str):
-            raise TypeError("Expected a KeyEvent code string")
-        try:
-            key = _KEYS.index(code)
-        except ValueError:
-            raise ValueError(f"Unknown key code: {code!r}") from None
+        key = _key_code(code)
         return self._api.neighbor(self._ctx, key) or None
 
     def move_focus(self, code: str) -> bool:

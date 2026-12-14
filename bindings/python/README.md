@@ -724,6 +724,36 @@ assert total == 3 and list(rows) == [1, 3]
 
 For a bounded preview, reuse an `array('I')` with `filter_into(term, rows, first=0)`. It returns the total matches in the searched range. Read only `rows[:min(total, len(rows))]`. Unused entries keep their previous values. An empty array counts matches. Older native libraries support full searches and raise `NotImplementedError` for a nonzero `first`.
 
+### Page through a grid of cards
+
+Use `ui.tiles` with `ui.bounds` or a clipped view's absolute bounds. This launcher paints only six jobs, even with a million in the data set.
+
+```python
+from tidal import Tidal
+
+with Tidal(38, 5) as ui:
+    def layout(first, selected):
+        return ui.tiles(ui.bounds, 1_000_000, min_width=12, min_height=2,
+                        gap_x=1, gap_y=1, first=first, reveal=selected)
+
+    selected = 5
+    page = layout(0, selected)
+    target = page.step(selected, "page_down")
+    if target is not None:
+        selected = target
+        page = layout(page.first, selected)
+
+    for index in range(page.first, page.end):
+        card = page.rect(index)
+        assert card is not None
+        ui.button(*card, f"Job {index + 1}", focused=index == selected)
+    assert page.hit(0, 0) == 6 and "Job 12" in ui.snapshot()
+```
+
+Keep the immutable page for input. `hit(x, y)` returns an index or `None` in a gap or unused slot. `step(index, event.code)` supports arrows, Page Up/Down, Home and End across the data set. It returns `None` for no move. Check explicitly because zero is a valid index.
+
+On resize, pass the old `first` and optionally `reveal` the selected index. Keep the old anchor while the area is empty. `columns` and `rows` are capacity, independent of item count. Use `max_columns` and `max_rows` to cap them. Both default to zero (uncapped). For layout without a screen, use `Tiles(area, count, min_width=…, min_height=…)` with the same options.
+
 ### Draw and select cells in a large table
 
 `DataGrid` keeps column widths, scrolling and selection. Your app owns the records. This example selects the last two columns of the last two jobs. The five-row screen needs one header and **16 calls to `cell`** for a million jobs.
