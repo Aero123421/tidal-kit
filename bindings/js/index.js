@@ -1,7 +1,8 @@
-import { MAX, FG, BG, ACCENT, encoder, uint, rgb, flags, popupEnum, writeWords, readRect, defaultTheme, palette, designTheme, hintRows, hintStyle, packHints, hintBarBridge, prepareHintBar, packHintBar, readHintBar } from "./abi.js";
-export { defaultTheme };
-import { designPart, designState, prepareSystem, packWorkspace, workspaceBounds,
+import { MAX, FG, BG, ACCENT, encoder, uint, rgb, flags, popupEnum, writeWords, readRect,
+  defaultTheme, palette, designTheme, hintRows, hintStyle, packHints, hintBarBridge,
+  prepareHintBar, packHintBar, readHintBar, designPart, designState, prepareSystem, packWorkspace, workspaceBounds,
   workspaceOptions, workspaceHeading, workspaceRow } from "./abi.js";
+export { defaultTheme };
 import { codes, buttons, kinds, syncResult, disposeScreen, rowLimit, inputSequence, inputStarts, clipboardEditor, pointerFrame, pointerOwner } from "./input.js";
 import { submitBatch } from "./batch.js";
 import { DataGrid, createDataGrid } from "./data-grid.js";
