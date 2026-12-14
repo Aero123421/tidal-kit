@@ -1,86 +1,109 @@
 # Create an offline starter app
 
-[日本語](STARTERS.ja.md)
+[日本語](STARTERS.ja.md) · [Check your setup](DOCTOR.md) · [Test without a terminal](TEST-SCREEN.md) · [Search offline](MANUAL.md)
 
-Choose [C or Python](#start-with-c-or-python), [Rust or Go](#start-with-rust-or-go), or follow the Zig walkthrough below. The [setup check](DOCTOR.md) also lists the JavaScript and TypeScript templates.
+Choose one example. Run its commands from the SDK root in a POSIX shell. Each generator needs a **new directory** under an existing parent. The generated README explains how to run and edit the app.
+
+| Build | Start here | Edit |
+| --- | --- | --- |
+| A searchable project queue | [Zig](#build-a-project-review-app-with-zig) | `main.zig` |
+| A file viewer or color picker | [JavaScript or TypeScript](#start-with-javascript-or-typescript) | `main.js` or `main.mts` |
+| A counter, print queue or draft editor | [C or Python](#start-with-c-or-python) | `counter.c`, `queue.c`, `counter.py` or `snippets.py` |
+| A project picker that prints a selection | [Rust or Go](#start-with-rust-or-go) | `src/main.rs` or `main.go` |
 
 ## Build a project review app with Zig
 
-Start in the root of a Tidal Kit checkout or unpacked Zig SDK with Zig 0.14.1. The generator and the app work offline.
+Use **Zig 0.14.1** in a source checkout, the full SDK ZIP or the [Zig-only archive](../starter/README.md). For Zig 0.17.1, see the [native adapter](../bindings/zig17/README.md).
 
 ```sh
 zig build new -- my-app --template projects
-cd my-app
-zig build run
+(cd my-app && zig build test && zig build run -- --snapshot 60 17)
 ```
 
-Type `invoice` to find **Invoice export**. Press Enter to review it, then Enter to mark it complete. The progress bar fills and the action changes to **Reopen**. Press Esc to clear the filter and use the arrow keys to move. Narrow the terminal to see the details move below the list. Ctrl+Q quits. The sample keeps changes in memory until you exit.
+In `my-app`, run `zig build run`. Type `invoice` to find **Invoice export**. Press Enter to review it, then Enter again to mark it complete. The action changes to **Reopen**. Esc clears the filter. Ctrl+Q quits and discards changes.
 
-Select a project to see its owner, completion percentage, next step and daily edits over the past week. Below 60 columns the details move under the list and the chart gives way to the next step when space is tight. The queue and review actions still work from the keyboard.
+Try resizing below 60 columns. Details move below the list and the activity chart disappears. [Watch the replay](tour.svg) or export a [static view](projects.svg) with `zig build run -- --svg 84 20 > preview.svg`.
 
-[Watch the replay](tour.svg) recorded from the [Projects app](../examples/projects.zig) at 84 × 20 cells, or open the [static view](projects.svg).
+### Make your first change
 
-For CI or a shell without a terminal, run `zig build test install` in the app directory. This runs the screen tests and installs `zig-out/bin/projects` (`projects.exe` on Windows).
+1. In `main.zig`, find **Invoice export** in the `projects` array. Change `.percent` from `50` to `75`.
+2. Run `zig build test`. The filter test still expects `In progress  50%`.
+3. Change both matching assertions to `In progress  75%`. Run `zig build test install` to check both layouts and install the executable in `zig-out/bin/`.
 
-## Make your first change
+When adapting [Projects](../examples/projects.zig), keep the names and picker storage alive. Use `self.search.selected()` for the preview. In `Projects.event`, `self.search.confirmable()` gives the original array index when the selection is safe to act on. It can return `null` after a rejected paste or a click on stale results.
 
-The generated `README.md` lists the controls, build commands and local SDK links. Open `main.zig`. It's a copy of [the projects example](../examples/projects.zig), including the tests. You can leave `vendor/tidal` alone.
+### Choose another Zig template
 
-1. Find **Invoice export** in the `projects` array. Change its `.percent` from `50` to `75`.
-2. Run `zig build test`. The test that filters for `invoice` still expects `In progress  50%`.
-3. Update both matching assertions to `In progress  75%` and run the tests again. They check the wide and narrow layouts without opening a terminal.
-
-To connect your own data, start with the fields of `Project`. The picker borrows the names, so keep them and the picker storage alive for the full run. Even after filtering, `self.search.selected()` returns the original array index. Use that index in `Projects.event` when the user confirms an action. Keep the display logic in `Projects.draw`, which may run again on resize. If you change the sample records, update tests that rely on their order, names or count.
-
-The generated Projects app can also write a text grid or static SVG. Run `zig build run -- --snapshot 60 17` or `zig build run -- --svg 84 20 > preview.svg`. These commands do not take over the terminal.
-
-## Choose a starting point
-
-Run these commands from the SDK root.
-
-| Command | Result |
+| From the SDK root | What to try |
 | --- | --- |
-| `zig build projects` | Preview the queue without generating an app |
-| `zig build new -- --template projects "Review Queue"` | Generate the queue in a directory with spaces |
-| `zig build new -- my-counter` | Generate a [small counter](../starter/main.zig) with one screen test |
-| `zig build new -- queue --template jobs` | Generate a [100,000-record job picker](JOBS.md) |
-| `zig build new -- notes --template compose` | Generate a [multiline editor](TEXTAREA.md) |
-| `zig build new -- --help` | List the templates and syntax |
+| `zig build new -- my-counter` | [Counter](../starter/main.zig) is the default. Enter or a left click increments it. Esc quits. |
+| `zig build new -- queue --template jobs` | In [Jobs](JOBS.md), press End to reach the last of 100,000 rows. Enter prints its ID. |
+| `zig build new -- notes --template compose` | In [Compose](TEXTAREA.md), Enter inserts a line, Ctrl+S prints the draft and Esc cancels. |
+| `zig build new -- --help` | List the templates and syntax. |
 
-The counter also accepts `--template counter`. Press Enter or left click to increment it and Esc to quit. Its executable is `counter`. All four starters use the template name for the binary, independent of the directory name. Change `app_name` in the generated `build.zig` to rename it.
+Keep `vendor/tidal` with the app. To upgrade, replace it with a compatible unpacked Zig SDK with `build.zig` at its root and rerun `zig build test install`. Change `app_name` in the generated [build script](../starter/build.zig) to rename the executable.
 
-Choose a fresh directory under an existing parent. The generator rejects existing destinations, even empty directories. Prefix a name starting with a dash with `./`. A write failure can leave a partial directory.
+## Start with JavaScript or TypeScript
 
-## Start with multiline input
+Use Node.js 20+ and npm in the full SDK or a checkout containing both Wasm files in `bindings/js`. The generator copies the package into `vendor/tidal-kit`. Keep that directory and the generated `.gitignore` in version control.
 
-Run `zig build new -- notes --template compose` and switch to `notes`. Try `zig build run -- --snapshot` in CI or `zig build run` in a terminal. Enter inserts a line. Ctrl+S submits the text to stdout. Esc cancels. Use the [TextArea guide](TEXTAREA.md) to turn the example into part of a larger form.
+**JavaScript file viewer** (`dashboard`)
 
-## Move or update the app
+```sh
+node bindings/js/cli.js init my-viewer
+(cd my-viewer && npm install --offline --ignore-scripts --no-audit --no-fund && npm test)
+```
 
-Keep the whole generated directory together, including `vendor/tidal`. The manifest points to this relative path. The [build script](../starter/build.zig) imports the local `tidal` module into both the application and its tests. Commit the vendored sources and licenses along with your code. To upgrade, replace `vendor/tidal` with a compatible unpacked SDK containing `build.zig` at its root, then rerun `zig build test install`. Your edited `main.zig` stays separate.
+Run `npm start` in `my-viewer` to inspect its own source, or `node main.js FILE` to open another file. Press End to jump to the last row and q to quit. For a different starter, add `--pixels` (drawing), `--agent` (screenshot review), `--session` (transcript) or `--embed` (image notes) after the new directory name.
+
+**TypeScript color picker** (`palette`)
+
+Use Node.js 22.18+ with type stripping enabled or have TypeScript 5.5+ available as `tsc` on PATH.
+
+```sh
+node bindings/js/cli.js init my-palette --typescript
+(cd my-palette && npm install --offline --ignore-scripts --no-audit --no-fund && npm test)
+```
+
+Run `npm start` in `my-palette`. Type `coral` and press Enter to print `#ff8866`. Esc cancels. For existing apps, see the [Node package](../bindings/js/README.md), [React](../bindings/react/README.md) or [Solid](../bindings/solid/README.md).
+
+## Choose the native SDK
+
+For **C, Python, Rust and Go**, the following examples use Python 3.9+ and the full SDK ZIP. The generator checks `dist/<target>` first. It tries `zig-out` only when the host’s core library is missing from `dist/`. On Windows, use `python` and follow the [setup check](DOCTOR.md) for compiler and shell commands.
+
+**Building from source?** Use Zig 0.14.1. Run `zig build native-static -Doptimize=ReleaseSafe` for C, Rust or Go, or `zig build native pixels -Doptimize=ReleaseSafe` for Python. Add `--prefix zig-out` to both the check and the generator to select your build even if `dist/` contains an older SDK. For example, this creates the Python draft editor.
+
+```sh
+python3 tools/doctor.py python --template snippets --prefix zig-out
+python3 tools/new.py python my-notes --template snippets --prefix zig-out
+(cd my-notes && python3 -m unittest test_snippets && python3 snippets.py --snapshot)
+```
+
+For an existing project, run `tools/new.py` with `--library` in place of `--template NAME`. To prepare files for another platform, supply the matching SDK and use `--target` with `linux-x64`, `linux-arm64`, `macos-arm64` or `windows-x64`. Build and test on that platform.
 
 ## Start with C or Python
 
-From the full SDK root, use Python 3.9+ to create a new directory for each app. On Linux or macOS these commands run the smallest examples without taking over the terminal. With a source checkout, run any Zig build shown by the [setup check](DOCTOR.md) before generating the app.
+Choose either counter. C needs a C11 compiler and linker. Python needs a 64-bit interpreter with `ctypes`. For a source checkout, follow the [local build instructions](#choose-the-native-sdk).
 
 ```sh
-python3 tools/doctor.py c python --template counter
+python3 tools/doctor.py c --template counter
 python3 tools/new.py c my-c-app
 (cd my-c-app && cc -std=c11 -Wall -Wextra -Isdk/include counter.c sdk/lib/libtidal_static.a -o counter && ./counter --snapshot)
 ```
 
 ```sh
+python3 tools/doctor.py python --template counter
 python3 tools/new.py python my-python-app
 (cd my-python-app && python3 -m unittest test_counter && python3 counter.py --snapshot)
 ```
 
-In the app directory, run `./counter` or `python3 counter.py` in a terminal. Enter or a left click increments the count. Esc quits. Edit `counter.c` or `counter.py` and keep the local `sdk/` or `tidal/` folder with it. The generated README includes commands for the selected target. Windows x64 users can run `python tools/doctor.py c python` in a Visual Studio x64 Developer Command Prompt.
+Run `./counter` or `python3 counter.py` in the app directory. Enter or a left click increments the count. Esc quits. Keep `sdk/` for C or `tidal/` for Python, including the generated `.gitignore` files.
 
-For an app with multiple controls, choose the [C print queue](C.md) with `--template queue` or the [Python draft editor](../bindings/python/README.md#generate-a-local-app) with `--template snippets`. Use `--library` instead of a template for only the dependency. Use `--target linux-x64`, `linux-arm64`, `macos-arm64` or `windows-x64` to prepare files for another host with matching binaries in `dist/`. Build and test on that host.
+For multiple controls, add `--template queue` for the [C print queue](C.md) or `--template snippets` for the [Python draft editor](../bindings/python/README.md#generate-a-local-app).
 
 ## Start with Rust or Go
 
-With the full SDK ZIP and Python 3.9+, choose your language at the SDK root. On Linux or macOS, try one of these sequences.
+Choose Rust 1.74+ with Cargo and a linker or Go 1.20+ with cgo and a C compiler. See the [local build instructions](#choose-the-native-sdk) for a source checkout or the [PowerShell instructions](INSTALL-NATIVE.md#generate-a-movable-app) for Windows x64.
 
 ```sh
 python3 tools/doctor.py rust --template projects
@@ -95,8 +118,6 @@ python3 tools/new.py go go-queue --template projects
 (cd go-queue && go test ./... && go run . --snapshot)
 ```
 
-On Windows x64, follow the [PowerShell instructions](INSTALL-NATIVE.md#generate-a-movable-app) for Rust MSVC or Go with cgo. For a source checkout, the [setup check](DOCTOR.md) prints the Zig command if the native archives need building.
+Run `cargo run --offline` or `go run .` in the app directory. Type `release` and press Enter to print the selection. To review it first, click **Review** or press Tab then Enter. Esc closes the dialog.
 
-To run interactively, use `cargo run --offline` or `go run .` inside the generated app. Type `release` to preview a project. Enter prints the selection. To review it first, click **Review** or press Tab then Enter. Esc closes the dialog and restores focus.
-
-Edit `src/main.rs` or `main.go` and keep the local `sdk/` directory with your app. It contains the core and optional pixel libraries for one target. To add Tidal to an existing project, use a [standalone package or the library generator](INSTALL-NATIVE.md#choose-a-package).
+Both generators also offer `counter` (default), `jobs` and `compose`. Keep `sdk/` with the app. To use a separate package, see [native installation](INSTALL-NATIVE.md#choose-a-package).

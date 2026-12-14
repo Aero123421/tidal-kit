@@ -1,86 +1,109 @@
 # オフラインでアプリのひな形を作る
 
-[English](STARTERS.md)
+[English](STARTERS.md) · [開発環境の確認](DOCTOR.ja.md) · [端末を使わずにテストする](TEST-SCREEN.md) · [オフライン検索](MANUAL.ja.md)
 
-[C または Python](#c-または-python-で始める)、[Rust または Go](#rust-または-go-で始める) を選ぶか、以下の Zig の例から始めます。[開発環境の確認](DOCTOR.ja.md)には JavaScript と TypeScript のひな形もあります。
+作りたいアプリを選び、SDK のルートで POSIX シェルからコマンドを実行します。出力先には既存の親ディレクトリの下にある**未使用の名前**を指定してください。生成された `README.md` に実行方法と編集箇所が載っています。
+
+| 作りたいもの | 手順 | 編集するファイル |
+| --- | --- | --- |
+| 検索できるプロジェクト一覧 | [Zig](#zig-でプロジェクトを確認するアプリを作る) | `main.zig` |
+| ファイルビューアまたはカラーピッカー | [JavaScript または TypeScript](#javascript-または-typescript-で始める) | `main.js` または `main.mts` |
+| カウンター、印刷キュー、下書きエディタ | [C または Python](#c-または-python-で始める) | `counter.c`、`queue.c`、`counter.py`、`snippets.py` |
+| 選んだプロジェクトを出力するアプリ | [Rust または Go](#rust-または-go-で始める) | `src/main.rs` または `main.go` |
 
 ## Zig でプロジェクトを確認するアプリを作る
 
-Zig 0.14.1 を用意し、ソースツリーまたは展開した Zig SDK のルートから始めます。生成も実行もオフラインで行えます。
+**Zig 0.14.1** を用意し、ソースツリー、展開したフル SDK ZIP、[Zig 専用アーカイブ](../starter/README.md)のいずれかを使います。Zig 0.17.1 を使う場合は[ネイティブアダプター](../bindings/zig17/README.md)を参照してください。
 
 ```sh
 zig build new -- my-app --template projects
-cd my-app
-zig build run
+(cd my-app && zig build test && zig build run -- --snapshot 60 17)
 ```
 
-`invoice` と入力して **Invoice export** を探します。Enter で確認画面を開き、もう一度 Enter を押して完了にすると、進捗バーがいっぱいになり、操作が **Reopen** に変わります。Esc で検索を解除して矢印キーで選択を移動します。Ctrl+Q で終了します。変更は終了までメモリ上に保持されます。
+`my-app` で `zig build run` を実行します。`invoice` と入力して **Invoice export** を探します。Enter で確認画面を開き、もう一度 Enter を押すと完了になり、ボタンが **Reopen** に変わります。Esc で検索を解除し、Ctrl+Q で変更を破棄して終了します。
 
-選択した項目の担当者、進捗率、次の作業、過去 1 週間の編集回数が表示されます。60 列未満では詳細が一覧の下に移り、さらに狭くなると次の作業を優先してグラフを隠します。キーボードから引き続き操作できます。
+幅を 60 列未満にすると、詳細が一覧の下に移り、活動グラフが消えます。[操作例](tour.svg)を再生するか、`zig build run -- --svg 84 20 > preview.svg` で[静止画](projects.svg)を出力してみてください。
 
-[Projects](../examples/projects.zig) の 84 × 20 セルでの[操作例](tour.svg)と[静止画](projects.svg)を確認できます。
+### 最初の変更を試す
 
-CI など端末を使わない場合は、アプリのディレクトリで `zig build test install` を実行します。画面テストが走り、実行ファイルが `zig-out/bin/projects`（Windows では `projects.exe`）に入ります。
+1. `main.zig` の `projects` 配列で **Invoice export** を探し、`.percent` を `50` から `75` に変えます。
+2. `zig build test` を実行します。検索のテストはまだ `In progress  50%` を期待しているので失敗します。
+3. 該当する 2 か所を `In progress  75%` に直します。`zig build test install` で両方のレイアウトを検証し、実行ファイルを `zig-out/bin/` にインストールします。
 
-## 最初の変更を試す
+[Projects](../examples/projects.zig) を自分のデータで使うときは、名前と選択リストの作業領域を実行中ずっと保持します。プレビューには `self.search.selected()` を使います。`Projects.event` で `self.search.confirmable()` を呼ぶと、確定できる場合に元の配列の添字が得られます。貼り付けが拒否された直後や更新前の検索結果をクリックした場合は `null` になることがあります。
 
-生成された `README.md` に操作方法、ビルド手順、同梱 SDK へのリンクがあります。`main.zig` はテストを含む [Projects の例](../examples/projects.zig)のコピーです。`vendor/tidal` を変更せずに試せます。
+### ほかの Zig のひな形を選ぶ
 
-1. `projects` 配列で **Invoice export** の `.percent` を `50` から `75` に変えます。
-2. `zig build test` を実行します。`invoice` を検索するテストはまだ `In progress  50%` を期待しているので失敗します。
-3. 該当する 2 か所を `In progress  75%` に直してもう一度テストします。幅の広い画面と狭い画面を端末なしで確認できます。
-
-自分のデータを使うには `Project` の各フィールドから始めます。選択リストが名前を参照するので、名前とリストの作業領域は実行中ずっと保持します。絞り込んだ後も `self.search.selected()` は元の配列の添字を返します。確定時に `Projects.event` でその添字を使います。表示処理はリサイズ時にも呼ばれる `Projects.draw` にまとめます。データの順序、名前、件数に依存するテストも合わせて更新してください。
-
-`zig build run -- --snapshot 60 17` で文字列、`zig build run -- --svg 84 20 > preview.svg` で静止画を出力できます。どちらも対話用に端末を切り替えません。
-
-## ひな形を選ぶ
-
-SDK のルートから実行します。
-
-| コマンド | 結果 |
+| SDK のルートで実行するコマンド | 試す操作 |
 | --- | --- |
-| `zig build projects` | 作成前に一覧を試す |
-| `zig build new -- --template projects "Review Queue"` | 空白のあるディレクトリ名で作成する |
-| `zig build new -- my-counter` | 画面テスト付きの[カウンター](../starter/main.zig) |
-| `zig build new -- queue --template jobs` | [10 万件のジョブ選択](JOBS.md) |
-| `zig build new -- notes --template compose` | [複数行のエディタ](TEXTAREA.md) |
-| `zig build new -- --help` | ひな形と使い方を表示する |
+| `zig build new -- my-counter` | 既定の[カウンター](../starter/main.zig)は Enter または左クリックで加算し、Esc で終了します。 |
+| `zig build new -- queue --template jobs` | [Jobs](JOBS.md) では End で 10 万件の末尾に移動し、Enter で ID を出力します。 |
+| `zig build new -- notes --template compose` | [Compose](TEXTAREA.md) では Enter で改行し、Ctrl+S で下書きを出力します。Esc で取り消します。 |
+| `zig build new -- --help` | ひな形の一覧と使い方を表示します。 |
 
-既定のカウンターは `--template counter` でも選べます。Enter または左クリックで加算し、Esc で終了します。実行ファイル名は `counter` です。4 種類とも実行ファイル名はひな形の名前です。変える場合は生成された `build.zig` の `app_name` を編集します。
+`vendor/tidal` をアプリと一緒に保存します。更新するには、ルートに `build.zig` がある互換 Zig SDK を展開してこのディレクトリを置き換え、`zig build test install` を再実行します。実行ファイル名は生成された[ビルド設定](../starter/build.zig)の `app_name` で変更できます。
 
-既存の親ディレクトリの下に新しい名前を指定します。空でも既存のディレクトリは使えません。ハイフンで始まる名前には `./` を付けます。書き込みに失敗するとディレクトリが一部残ることがあります。
+## JavaScript または TypeScript で始める
 
-## 複数行の入力から始める
+Node.js 20 以降と npm を用意し、フル SDK または `bindings/js` に両方の Wasm ファイルがあるソースツリーを使います。パッケージは `vendor/tidal-kit` にコピーされます。このディレクトリと生成された `.gitignore` を一緒にバージョン管理してください。
 
-`zig build new -- notes --template compose` で生成し、`notes` に移動します。CI では `zig build run -- --snapshot`、端末では `zig build run` で試します。Enter で改行、Ctrl+S で標準出力に送信、Esc で取り消しです。フォームに組み込む場合は [TextArea](TEXTAREA.md) を参照してください。
+**JavaScript のファイルビューア**（`dashboard`）
 
-## 移動と更新
+```sh
+node bindings/js/cli.js init my-viewer
+(cd my-viewer && npm install --offline --ignore-scripts --no-audit --no-fund && npm test)
+```
 
-`vendor/tidal` を含むディレクトリ全体を一緒に移します。マニフェストは相対パスを使い、[ビルド設定](../starter/build.zig)はアプリとテストの両方にローカルの `tidal` モジュールを読み込みます。ソースとライセンスも一緒に管理します。更新するには、`vendor/tidal` をルートに `build.zig` がある互換 SDK に置き換え、`zig build test install` を再実行します。編集した `main.zig` は別に残ります。
+`my-viewer` で `npm start` を実行するとアプリ自身のソースが開きます。別のファイルを開くには `node main.js FILE` を使います。End で最終行へ移動し、q で終了します。別のひな形を選ぶには、新しいディレクトリ名の後に `--pixels`（描画）、`--agent`（スクリーンショットの確認）、`--session`（会話履歴）、`--embed`（画像へのメモ）のいずれかを付けます。
+
+**TypeScript のカラーピッカー**（`palette`）
+
+型の除去が有効な Node.js 22.18 以降、または PATH 上で `tsc` として実行できる TypeScript 5.5 以降を用意します。
+
+```sh
+node bindings/js/cli.js init my-palette --typescript
+(cd my-palette && npm install --offline --ignore-scripts --no-audit --no-fund && npm test)
+```
+
+`my-palette` で `npm start` を実行します。`coral` と入力して Enter を押すと `#ff8866` が出力されます。Esc で取り消します。既存のアプリに組み込む場合は [Node パッケージ](../bindings/js/README.ja.md)、[React](../bindings/react/README.ja.md)、[Solid](../bindings/solid/README.ja.md) を参照してください。
+
+## ネイティブ SDK を選ぶ
+
+**C、Python、Rust、Go** の例では Python 3.9 以降とフル SDK ZIP を使います。生成ツールはまず `dist/<target>` を調べます。手元の環境用のコアライブラリが `dist/` にない場合だけ `zig-out` を探します。Windows では `python` を使い、コンパイラとシェルの設定は[開発環境の確認](DOCTOR.ja.md)に従ってください。
+
+**ソースからビルドする場合**は Zig 0.14.1 を使います。C、Rust、Go には `zig build native-static -Doptimize=ReleaseSafe`、Python には `zig build native pixels -Doptimize=ReleaseSafe` を実行します。`dist/` に古い SDK が残っていても今回のビルドを使うには、環境確認と生成の両方に `--prefix zig-out` を付けます。次の例では Python の下書きエディタを作ります。
+
+```sh
+python3 tools/doctor.py python --template snippets --prefix zig-out
+python3 tools/new.py python my-notes --template snippets --prefix zig-out
+(cd my-notes && python3 -m unittest test_snippets && python3 snippets.py --snapshot)
+```
+
+既存のプロジェクトに依存ファイルだけを追加するには、`tools/new.py` で `--template NAME` の代わりに `--library` を使います。別の環境向けに準備するには、その環境用の SDK を用意し、`--target` に `linux-x64`、`linux-arm64`、`macos-arm64`、`windows-x64` のいずれかを指定します。ビルドとテストは対象環境で行ってください。
 
 ## C または Python で始める
 
-フル SDK のルートで Python 3.9 以降を使い、アプリごとに新しいディレクトリを作ります。Linux と macOS では以下のコマンドで最小の例を端末なしで試せます。ソースツリーから使うときは、[環境確認](DOCTOR.ja.md)で表示された Zig のビルドを先に実行します。
+どちらかのカウンターを選びます。C には C11 対応のコンパイラとリンカー、Python には `ctypes` が使える 64 ビット版が必要です。ソースツリーを使う場合は[ローカルビルドの手順](#ネイティブ-sdk-を選ぶ)を参照してください。
 
 ```sh
-python3 tools/doctor.py c python --template counter
+python3 tools/doctor.py c --template counter
 python3 tools/new.py c my-c-app
 (cd my-c-app && cc -std=c11 -Wall -Wextra -Isdk/include counter.c sdk/lib/libtidal_static.a -o counter && ./counter --snapshot)
 ```
 
 ```sh
+python3 tools/doctor.py python --template counter
 python3 tools/new.py python my-python-app
 (cd my-python-app && python3 -m unittest test_counter && python3 counter.py --snapshot)
 ```
 
-アプリのディレクトリで `./counter` または `python3 counter.py` を実行します。Enter または左クリックで加算し、Esc で終了します。`counter.c` または `counter.py` を編集し、移動時には同梱の `sdk/` または `tidal/` を一緒に移します。生成された README に対象環境の手順があります。Windows x64 では Visual Studio の x64 開発者コマンドプロンプトで `python tools/doctor.py c python` を実行できます。
+アプリのディレクトリで `./counter` または `python3 counter.py` を実行します。Enter または左クリックで加算し、Esc で終了します。生成された `.gitignore` とともに、C では `sdk/`、Python では `tidal/` を保存します。
 
-複数の部品を使う例は、`--template queue` の [C の印刷キュー](C.ja.md) と `--template snippets` の [Python の下書きエディタ](PYTHON.md) です。依存ファイルだけを用意するには、ひな形の代わりに `--library` を使います。別の環境向けに準備するには、`dist/` に対応するファイルを用意し、`--target` に `linux-x64`、`linux-arm64`、`macos-arm64`、`windows-x64` のいずれかを指定します。ビルドとテストは対象環境で行います。
+複数の部品を使う場合は、[C の印刷キュー](C.ja.md)には `--template queue`、[Python の下書きエディタ](PYTHON.md#アプリのひな形を作る)には `--template snippets` を指定します。
 
 ## Rust または Go で始める
 
-フル SDK ZIP を展開し、Python 3.9 以降で SDK のルートから実行します。Linux または macOS では次のいずれかを試します。
+Rust 1.74 以降と Cargo、リンカー、または Go 1.20 以降と cgo、C コンパイラを用意します。ソースツリーでは[ローカルビルドの手順](#ネイティブ-sdk-を選ぶ)、Windows x64 では [PowerShell の手順](INSTALL-NATIVE.md#generate-a-movable-app)を参照してください。
 
 ```sh
 python3 tools/doctor.py rust --template projects
@@ -95,8 +118,6 @@ python3 tools/new.py go go-queue --template projects
 (cd go-queue && go test ./... && go run . --snapshot)
 ```
 
-Windows x64 では Rust MSVC または cgo を使う Go の [PowerShell 手順](INSTALL-NATIVE.md#generate-a-movable-app)に従います。ソースツリーで静的ライブラリのビルドが必要な場合、[環境確認](DOCTOR.ja.md)で Zig のコマンドが表示されます。
+アプリのディレクトリで `cargo run --offline` または `go run .` を実行します。`release` と入力して Enter を押すと選択結果が出力されます。確認画面を先に開くには **Review** をクリックするか、Tab、Enter の順に押します。Esc で確認画面を閉じます。
 
-アプリのディレクトリで `cargo run --offline` または `go run .` を実行します。`release` で検索し、Enter で選択した項目を出力します。確認画面を先に開くには **Review** をクリックするか、Tab、Enter の順に押します。Esc で閉じると元の部品にフォーカスが戻ります。
-
-`src/main.rs` または `main.go` を編集します。同梱の `sdk/` には対象環境用のコアと画像用ライブラリがあります。アプリと一緒に保存してください。既存のプロジェクトには[単独パッケージまたはライブラリ生成機能](INSTALL-NATIVE.md#choose-a-package)を使えます。
+どちらも `counter`（既定）、`jobs`、`compose` を選べます。`sdk/` はアプリと一緒に保存します。単独のパッケージを使う場合は[ネイティブ版の導入手順](INSTALL-NATIVE.md#choose-a-package)を参照してください。
