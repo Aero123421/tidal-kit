@@ -277,6 +277,27 @@ class ReleaseTests(TerminalTest):
         self.assertEqual((self.cwd / "report.txt").read_bytes(), source.read_bytes())
         self.assertFalse((self.cwd / "report").exists())
 
+    def test_editor_wrap(self):
+        path = self.cwd / "wrapped.txt"
+        source = ("one two three " * 10 + "東京\r\n").encode()
+        path.write_bytes(source)
+        self.start("editor", path.name, "28 x 7", path.name)
+        self.resize(28, 12)
+        self.expect(path.name)
+        self.command(b"\033OP", "F5  Cycle wrap")
+        self.command(b"\033OP", "Ln 1")
+        f5 = b"\033[15~"
+        self.command(f5, "Wrap at words")
+        self.command(b"\033[B", "Ln 1   Col 19")
+        self.resize(52, 15)
+        self.expect("Ln 1   Col 19")
+        self.command(f5, "Wrap at graphemes")
+        self.command(b"!", "Col 20")
+        self.command(f5, "Horizontal scroll")
+        self.command(b"\x13", "Saved")
+        self.finish(b"\x11")
+        self.assertEqual(path.read_bytes(), source[:18] + b"!" + source[18:])
+
     def test_editor(self):
         path = self.cwd / "下書き draft.txt"
         original = "\ufeff先頭\r\nOriginalText\r\n".encode()

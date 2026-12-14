@@ -42,6 +42,27 @@ Draw into the available area on every frame. Request a redraw for a move or edit
 
 Mouse events use absolute terminal coordinates from the last draw. Forward a left drag through release, including events outside the view. Drag past an edge to scroll the selection. A stationary click places the cursor even if the active line scrolls horizontally between press and release. Shift+click extends the selection. Underlining marks the selection. Reverse video marks the caret, including when it follows the last selected character. A reversed, underlined cursor means the character under it is selected. A key, paste, wheel scroll, changed bounds or loss of focus ends the drag.
 
+## Grow a draft as you type
+
+For a message box above a conversation, turn on wrapping once. During layout, measure at the **inner width** after borders and padding. Limit the height to the smaller of the space left and six rows. Draw into a rectangle of that height, anchored at the bottom. A longer draft scrolls inside the box. Measuring at another width leaves the last drawn mouse targets in place.
+
+| Host | Enable word wrap on `d` | Measure up to six rows at width `w` | Restore horizontal scrolling |
+| --- | --- | --- | --- |
+| Zig | `try d.setWrap(.word)` | `d.heightForWidth(w, 6)` | `try d.setWrap(null)` |
+| Rust | `d.set_wrap(Some(Wrap::Word))?` | `d.height_for_width(w, Some(6))?` | `d.set_wrap(None)?` |
+| Go | `d.SetWrap(tidal.WrapWord)` | `d.HeightForWidth(w, 6)` | `d.SetWrap(tidal.WrapNone)` |
+| Python | `d.wrap = "word"` | `d.height_for_width(w, 6)` | `d.wrap = None` |
+| JS and TypeScript | `d.wrap = "word"` | `d.heightForWidth(w, 6)` | `d.wrap = null` |
+| C | `tidal_textarea_set_wrap(d, TIDAL_WRAP_WORD)` | `tidal_textarea_height(d, w, 6)` | `tidal_textarea_set_wrap(d, TIDAL_WRAP_NONE)` |
+
+Check errors in Go. In C the setter returns 1 on success and measurement returns `UINT32_MAX` on error. Use widths from 0 through 8,192. A width or limit of zero yields zero rows.
+
+- **What wraps.** Word mode prefers a break after an ASCII space or tab and falls back to a grapheme boundary. Glyph mode uses grapheme boundaries throughout. Both keep indentation, trailing spaces and line endings. Tab stops restart at the left of each visual row. A cluster wider than the entire box appears as `…`. Selecting it still selects the original text.
+- **Where the caret goes.** At width three, `abcdef` needs three editable rows. The third holds the insertion point after `f`. A full row just before a newline also needs that cell. The [read-only document](DOCUMENT.md) has no caret to accommodate.
+- **What stays stable.** Wrapping leaves the saved revision, selection, paste and undo history intact. Redraw after changing the mode. Up, Down, Page Up and Page Down now use the visible rows. Home, End, the reported position and `moveTo` use the original lines. Selection offsets still count UTF-8 bytes.
+
+Try `zig-out/bin/compose --wrap=word --snapshot`. Compare `--wrap=glyph`, then remove `--snapshot` and resize while typing. Rust and Go accept the same options. Submitting never adds a newline at a visual break.
+
 ## Jump to a search result or a diagnostic
 
 Use the two byte offsets from [a search match](TEXT-SEARCH.md#select-the-match) or your parser. Apply them to the same document revision. For an error reported as a line and a display column, use the last column of the table. Rows and columns start at zero.
@@ -112,6 +133,10 @@ test "multiline paste and undo preserve the draft" {
     try std.testing.expectEqual(@as(usize, 1), draft.state().row);
 
     const writing = draft.revision();
+    try draft.setWrap(.word);
+    try std.testing.expectEqual(@as(usize, 3), draft.heightForWidth(3, 6));
+    try std.testing.expectEqual(@as(usize, 2), draft.heightForWidth(6, 6));
+    try std.testing.expectEqual(writing, draft.revision());
     try std.testing.expect(try draft.find("HELLO", .{ .ignore_case = true }));
     try draft.insert("updated");
     try draft.markSavedAt(writing);
@@ -130,7 +155,7 @@ test "multiline paste and undo preserve the draft" {
 
 To generate the full app, run `zig build new -- notes --template compose` from an SDK root. Run `zig build test` in `notes`. [Test screens](TEST-SCREEN.md) also drive Rust and Go app callbacks, time, input decoding and resize without an interactive terminal.
 
-For long documents, the [typing benchmark](TYPING.md) measures input through the running Zig, Rust and Go examples on Linux. Run `zig build bench-data -Doptimize=ReleaseSafe` to measure warm redraws at the right edge of 32 lines of 25,000 characters each. The editor caches up to 64 line positions in fixed storage. Jumping to a new area can require a scan. Only the plain text editor is timed here, without syntax highlighting or a real terminal.
+For long documents, the [typing benchmark](TYPING.md) measures input through the running Zig, Rust and Go examples on Linux. Run `zig build bench-data -Doptimize=ReleaseSafe` to measure warm redraws at the right edge of 32 lines of 25,000 characters each and at the end of one wrapped, syntax-colored 1 MiB JSON line. Both include the renderer's diff pass and verify that an unchanged frame emits zero bytes. Neither times the terminal. The editor keeps up to 64 horizontal positions. Wrapping uses sparse checkpoints every 192 rows or 2,048 bytes. The initial layout, a width change or a jump into unmeasured text can require a scan.
 
 The [seven-language comparison](../tests/editor_parity.py) uses the same selection color in every client. It checks the draft, byte ranges, cursor, visible cells, ANSI output and empty repeat frames. Cases include rejecting a paste, replacing several lines, undo and redo, clicking in a five-column pane, extending a selection across CRLF, finding a previous match with a different byte length and undoing to a saved version after a delayed write.
 

@@ -348,6 +348,16 @@ const App = struct {
             a.prompt(.save_as);
         } else if (k.code == .f3) {
             a.nextMatch(k.mods.shift);
+        } else if (k.code == .f5 and !k.mods.alt and !k.mods.ctrl and !k.mods.shift) {
+            const mode: ?ui.editor.Wrap = if (model.wrap()) |current|
+                if (current == .word) .glyph else null
+            else
+                .word;
+            model.setWrap(mode) catch {
+                a.fail("No memory for line wrap");
+                return .redraw;
+            };
+            a.show(if (mode) |m| if (m == .word) "Wrap at words" else "Wrap at graphemes" else "Horizontal scroll");
         } else {
             const result = model.key(k) catch |err| {
                 a.fail(@errorName(err));
@@ -414,30 +424,34 @@ const App = struct {
     }
     fn overlay(a: *App, c: ui.Canvas) void {
         const help = a.mode == .help;
-        const box = ui.layout.center(c, if (help) 56 else 52, if (help) 16 else 7);
+        const box = ui.layout.center(c, if (help) 56 else 52, if (help) 17 else 7);
         const v = w.panel(box, if (help) "Shortcuts" else "Unsaved changes", .{ .edge = if (help) violet else coral, .bg = bar, .accent = if (help) violet else coral });
         if (v.h == 0 or v.w == 0) return;
         if (help) {
-            const hints = [_]Bytes{
-                "Ctrl+S            Save",
-                "F2                Save as a new file",
-                "Ctrl+F            Find, F4 toggles case",
-                "F3 / Shift+F3     Next / previous match",
-                "Ctrl+L            Jump to line",
-                "Shift + arrows    Select",
-                "Ctrl + arrows     Move by word (left / right)",
-                "Ctrl+A            Select all",
-                "Ctrl+C X V        Copy, cut, paste (internal)",
-                "Ctrl+Z Y          Undo, redo",
-                "Mouse drag        Select text",
-                "Wheel             Scroll",
-                "Ctrl+Q            Quit",
+            const hints = [_][2]Bytes{
+                .{ "Ctrl+S            Save", "^S  Save" },
+                .{ "F2                Save as a new file", "F2  Save as" },
+                .{ "Ctrl+F            Find, F4 toggles case", "^F  Find" },
+                .{ "F5                Wrap by word, glyph or off", "F5  Cycle wrap" },
+                .{ "F3 / Shift+F3     Next / previous match", "F3 / Shift+F3  Match" },
+                .{ "Ctrl+L            Jump to line", "^L  Jump to line" },
+                .{ "Shift + arrows    Select", "Shift + arrows  Select" },
+                .{ "Ctrl + arrows     Move by word (left / right)", "Ctrl + arrows  Word" },
+                .{ "Ctrl+A            Select all", "^A  Select all" },
+                .{ "Ctrl+C X V        Copy, cut, paste (internal)", "^C X V  Copy, cut, paste" },
+                .{ "Ctrl+Z Y          Undo, redo", "^Z Y  Undo, redo" },
+                .{ "Mouse drag        Select text", "Drag  Select" },
+                .{ "Wheel             Scroll", "Wheel  Scroll" },
+                .{ "Ctrl+Q            Quit", "^Q  Quit" },
             };
-            for (hints, 0..) |hint, i| _ = v.text(2, i, hint, style(ink, bar));
-            if (v.h >= 14) _ = v.text(2, 13, "Press any key to return", style(violet, bar));
+            const compact = v.w < 49;
+            const x: usize = if (compact) 1 else 2;
+            for (hints[0..@min(v.h - 1, hints.len)], 0..) |hint, i|
+                _ = v.text(x, i, hint[@intFromBool(compact)], style(ink, bar));
+            _ = v.text(x, v.h - 1, "Press any key to return", style(violet, bar));
         } else {
             _ = v.text(1, 0, "Keep your changes?", style(ink, bar));
-            _ = v.text(1, 1, "Ctrl+S  save    Esc  keep editing", style(accent, bar));
+            _ = v.text(1, 1, if (v.w >= 35) "Ctrl+S  save    Esc  keep editing" else "^S save  Esc keep editing", style(accent, bar));
             const discard = "D  discard and exit";
             a.discard_visible = v.text(1, 2, discard, style(coral, bar)) == discard.len;
             if (a.warn) _ = v.text(1, 4, a.notice, style(coral, bar));
@@ -501,6 +515,9 @@ const App = struct {
             if (c.w >= 59) {
                 const picked = model.selected().len;
                 if (picked > 0) _ = status.print(25, 0, "{d} B selected", .{picked}, style(violet, bar)) else _ = status.print(25, 0, "{d} lines", .{model.lineCount()}, style(muted, bar));
+                if (c.w >= 74) if (model.wrap()) |m| {
+                    _ = status.print(c.w - 30, 0, "Wrap {s}", .{@tagName(m)}, style(accent, bar));
+                };
                 _ = status.print(c.w - 15, 0, "UTF-8   {s}", .{if (model.newline().len == 2) @as(Bytes, "CRLF") else "LF"}, style(muted, bar));
             }
         }
@@ -508,7 +525,7 @@ const App = struct {
             "Edit to retry   Esc cancel"
         else if (a.mode == .find)
             if (c.w < 46) "Enter find   F4 case   Esc" else if (a.prompt_ignore_case) "Enter find   F4 match case   Esc cancel" else "Enter find   F4 ignore case   Esc cancel"
-        else if (prompt_active) "Enter  accept   Esc  cancel" else if (c.w >= 78) "^S  Save     ^F  Find     ^L  Line     ^Z  Undo     F1  Help     ^Q  Quit" else if (c.w >= 45) "^S Save    ^F Find    F1 Help    ^Q Quit" else "^S Save   F1 Help   ^Q Quit";
+        else if (prompt_active) "Enter accept   Esc cancel" else if (c.w >= 78) "^S Save    ^F Find    ^L Line    ^Z Undo    F5 Wrap    F1 Help    ^Q Quit" else if (c.w >= 45) "^S Save    ^F Find    F1 Help    ^Q Quit" else "^S Save  F1 Help  ^Q Quit";
         w.label(slot(c, 1, c.h - 1, c.w - 2), hints, .left, style(muted, bg));
         if (a.mode == .help or a.mode == .confirm) a.overlay(c);
     }
@@ -519,7 +536,7 @@ pub fn main() !void {
     const args = try std.process.argsAlloc(alloc);
     defer std.process.argsFree(alloc, args);
     if (args.len > 2 or (args.len == 2 and std.mem.eql(u8, args[1], "--help"))) {
-        try std.io.getStdOut().writeAll("tidal-editor [path]\nCtrl+S save   F2 save as   Ctrl+F find   F1 help   Ctrl+Q quit\n");
+        try std.io.getStdOut().writeAll("tidal-editor [path]\nCtrl+S save   F2 save as   Ctrl+F find   F5 wrap   F1 help   Ctrl+Q quit\n");
         return;
     }
     var doc = try Document.open(alloc, std.fs.cwd(), if (args.len == 2) args[1] else null);

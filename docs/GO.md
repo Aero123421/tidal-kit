@@ -26,7 +26,7 @@ go run . --snapshot
 | [counter](../bindings/go/cmd/counter/main.go)（既定） | Enter またはクリックで加算し、Esc で終了します。 |
 | [projects](../bindings/go/cmd/projects/main.go) | 検索結果を選んで Enter で出力します。Tab で Review に移動すると、出力前に選択内容を確認できます。 |
 | [jobs](../bindings/go/cmd/jobs/main.go) | 10 万件のうち表示中の行だけを描きます。`--tsv` でヘッダーのない ID・名前・状態の 3 列を標準入力から読み、Enter で ID を出力します。 |
-| [compose](../bindings/go/cmd/compose/main.go) | Enter で改行し、Ctrl+S で本文を標準出力に書き出します。 |
+| [compose](../bindings/go/cmd/compose/main.go) | Enter で改行、Ctrl+S で標準出力へ。`--wrap=word` または `--wrap=glyph` で[折り返し](TEXTAREA.md#grow-a-draft-as-you-type)を試せます。 |
 
 4 種類とも `--snapshot` で端末を開かずに表示を確認できます。Jobs と Compose は制御端末を使うので、対話中でも標準出力をファイルに保存できます。Projects も標準入力か標準出力が端末でない場合は制御端末を使います。
 
