@@ -123,3 +123,74 @@ test "every interrupted status operation can repaint on a fresh line" {
         try t.expect(std.mem.indexOf(u8, complete.getWritten(), "Recover") != null);
     }
 }
+
+test "live protects the wrap column on a first paint, a sparse edit and a log repaint" {
+    var r = try Renderer.init(t.allocator, 5, 1);
+    defer r.deinit();
+    r.setMode(.mono);
+    var bytes: [512]u8 = undefined;
+    var out = std.io.fixedBufferStream(&bytes);
+    const w = out.writer();
+    const c = r.canvas();
+    _ = c.text(0, 0, "abc👩‍💻", .{});
+    try r.presentLive(w, .update, .tty);
+    try t.expectEqualStrings(erase ++ "\r\x1b[0mabc? \x1b[0m\r", out.getWritten());
+    out.reset();
+    try r.presentLive(w, .update, .tty);
+    try t.expectEqual(0, out.pos);
+    _ = c.text(3, 0, "海", .{});
+    try r.presentLive(w, .update, .tty);
+    try t.expectEqualStrings("\r\x1b[3C\x1b[0m海\x1b[0m\r", out.getWritten());
+    out.reset();
+    _ = c.text(3, 0, "🇯🇵", .{});
+    try r.presentLive(w, .update, .tty);
+    try t.expectEqualStrings("\r\x1b[3C\x1b[0m? \x1b[0m\r", out.getWritten());
+    out.reset();
+    try r.presentLive(w, .{ .log = "🇯🇵" }, .tty);
+    try t.expectEqualStrings(erase ++ "🇯🇵\r\n" ++ erase ++ "\r\x1b[0mabc? \x1b[0m\r", out.getWritten());
+    out.reset();
+    try r.presentLive(w, .finish, .plain);
+    try t.expectEqualStrings("abc🇯🇵\n", out.getWritten());
+    for ([_]bool{ true, false }) |relative| {
+        out.reset();
+        const stats = if (relative) try r.presentInline(w) else try r.present(w);
+        try t.expectEqual(4, stats.glyphs);
+        try t.expect(std.mem.indexOf(u8, out.getWritten(), "🇯🇵") != null);
+        out.reset();
+        try r.presentLive(w, .update, .tty);
+        try t.expectEqualStrings(erase ++ "\r\x1b[0mabc? \x1b[0m\r", out.getWritten());
+    }
+}
+
+test "live keeps complete glyphs where adjacent cells can absorb their spill" {
+    var r = try Renderer.init(t.allocator, 4, 1);
+    defer r.deinit();
+    r.setMode(.mono);
+    var bytes: [512]u8 = undefined;
+    var out = std.io.fixedBufferStream(&bytes);
+    const w = out.writer();
+    _ = r.canvas().text(0, 0, "👩‍💻XY", .{});
+    try r.presentLive(w, .update, .tty);
+    try t.expectEqualStrings(erase ++ "\r\x1b[0m\x1b[2X👩‍💻\r\x1b[2CXY\x1b[0m\r", out.getWritten());
+    out.reset();
+    _ = r.canvas().text(0, 0, "👩🏻‍❤️‍💋‍👨🏾", .{});
+    try r.presentLive(w, .update, .tty);
+    try t.expectEqualStrings("\r\x1b[0m? \x1b[0m\r", out.getWritten());
+    out.reset();
+    _ = r.canvas().text(0, 0, "🇯🇵", .{});
+    try r.presentLive(w, .update, .tty);
+    try t.expectEqualStrings("\r\x1b[0m\x1b[2X🇯🇵\r\x1b[2CXY\x1b[0m\r", out.getWritten());
+
+    for ([_][]const u8{ "海", "🌊", "e\u{301}", "Ω", "❤️", "कि" }) |glyph| {
+        r.canvas().clear(.{});
+        _ = r.canvas().text(4 - @import("unicode.zig").width(glyph), 0, glyph, .{});
+        out.reset();
+        try r.presentLive(w, .update, .tty);
+        try t.expect(std.mem.indexOf(u8, out.getWritten(), glyph) != null);
+    }
+    r.canvas().clear(.{});
+    _ = r.canvas().text(3, 0, "✌︎", .{});
+    out.reset();
+    try r.presentLive(w, .finish, .tty);
+    try t.expect(std.mem.endsWith(u8, out.getWritten(), "?\x1b[0m\r\r\n"));
+}

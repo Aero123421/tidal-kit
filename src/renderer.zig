@@ -103,8 +103,12 @@ pub const Renderer = struct {
             },
             .update, .finish => if (!r.live_active) r.invalidate(),
         }
-        _ = try r.paint(writer, true);
+        const was_active = r.live_active;
         r.live_active = true;
+        _ = r.paint(writer, true) catch |err| {
+            r.live_active = was_active;
+            return err;
+        };
         if (action == .finish) {
             // Inline paint returns to the first row. LF at the last row
             // scrolls the completed block naturally into terminal history.
@@ -193,7 +197,8 @@ pub const Renderer = struct {
                 } else if (c.tail.a == 0 and plainScalar(c.cp)) {
                     buf.scalar(c.cp);
                 } else {
-                    const guard = buf.glyph(c);
+                    const room = if (relative and r.live_active) r.grid.w -| next else std.math.maxInt(usize);
+                    const guard = buf.glyph(c, room);
                     // Re-anchor even on full paints. When a terminal instead
                     // expands a cluster, restore any adjacent cells it touched.
                     if (guard.spill != 0) {
@@ -372,8 +377,16 @@ const Buffer = struct {
         b.num(x + 1);
         b.byte('H');
     }
-    fn glyph(b: *Buffer, c: Cell) Guard {
+    fn glyph(b: *Buffer, c: Cell, spill_room: usize) Guard {
         const guard = widthGuard(c);
+        // Live output leaves auto-wrap enabled. A decomposed glyph can
+        // push the cursor down a row before we can repair its neighbours.
+        // Keep the wrap column free even on consoles that wrap immediately.
+        // Substitute a whole glyph, never part of a flag or a ZWJ chain.
+        if (guard.spill > spill_room) {
+            b.str(if (c.tail.wide) "? " else "?");
+            return .{};
+        }
         // ECH clears the allocated cells without moving the cursor.
         // Otherwise an older width table can leave part of the old label
         // visible underneath the replacement.
