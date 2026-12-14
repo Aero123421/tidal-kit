@@ -1,4 +1,4 @@
-//! An indexed view of immutable UTF-8. Word and glyph wrapping match
+//! An indexed view of immutable UTF-8. All wrapping modes match
 //! widgets.WrappedText. Reflow once when the width changes. Drawing, hit
 //! testing, selection and searching allocate nothing and perform no I/O.
 const std = @import("std");
@@ -78,31 +78,45 @@ pub fn rows(doc: *const Document) usize {
     return doc.index.items.len;
 }
 
-/// A zero width hides all rows. On allocation failure the old layout
-/// remains usable. Once the index has room, reflow reuses its storage.
-pub fn reflow(doc: *Document, width: usize, wrap: Wrap) !usize {
-    if (width > core.Grid.max_axis) return error.InvalidWidth;
-    if (doc.width == width and doc.wrap == wrap) return doc.rows();
-    if (width > 0 and doc.index.capacity < doc.text.len) {
-        // Count before overwriting anything. Reserve precisely eight bytes
-        // per row, even for a million one-character lines.
-        var needed: usize = 0;
-        var tail = doc.text;
-        while (tail.len > 0) : (needed += 1)
-            tail = tail[flow.first(tail, width, wrap).consumed(tail)..];
-        try doc.index.ensureTotalCapacityPrecise(doc.allocator, needed);
-    }
-    doc.width = width;
-    doc.wrap = wrap;
-    doc.index.clearRetainingCapacity();
-    if (width == 0) return 0;
-    var start: usize = 0;
-    while (start < doc.text.len) {
+// Return the first unindexed byte, or text.len if the current capacity
+// sufficed. No allocator calls, including when restoring a previous layout.
+fn appendRows(doc: *Document, width: usize, wrap: Wrap, begin: usize) usize {
+    if (width == 0) return doc.text.len;
+    var start = begin;
+    while (start < doc.text.len and doc.rows() < doc.index.capacity) {
         const tail = doc.text[start..];
         const line = flow.first(tail, width, wrap);
         doc.index.appendAssumeCapacity(.{ .start = @intCast(start), .end = @intCast(start + line.end) });
         start += line.consumed(tail);
     }
+    return start;
+}
+
+/// A zero width hides all rows. On allocation failure the old layout
+/// remains usable. Once the index has room, reflow needs a single pass.
+pub fn reflow(doc: *Document, width: usize, wrap: Wrap) !usize {
+    if (width > core.Grid.max_axis) return error.InvalidWidth;
+    if (doc.width == width and doc.wrap == wrap) return doc.rows();
+    doc.index.clearRetainingCapacity();
+    const start = doc.appendRows(width, wrap, 0);
+    if (start < doc.text.len) {
+        // Count only the tail so we still reserve exactly eight bytes per
+        // row. The original layout is deterministic and already fits.
+        var needed = doc.rows();
+        var tail = doc.text[start..];
+        while (tail.len > 0) : (needed += 1)
+            tail = tail[flow.first(tail, width, wrap).consumed(tail)..];
+        doc.index.ensureTotalCapacityPrecise(doc.allocator, needed) catch |err| {
+            doc.index.clearRetainingCapacity();
+            const restored = doc.appendRows(doc.width, doc.wrap, 0);
+            std.debug.assert(restored == doc.text.len);
+            return err;
+        };
+        const end = doc.appendRows(width, wrap, start);
+        std.debug.assert(end == doc.text.len);
+    }
+    doc.width = width;
+    doc.wrap = wrap;
     return doc.rows();
 }
 
@@ -457,5 +471,33 @@ test "indexed rows agree with immediate paint and round-trip both halves of each
                 try t.expect((if (clipped) core.Cell{} else cell).eql(window.canvas().get(x + 1, y + 1)));
             };
         }
+    }
+}
+
+test "failed growth restores every row even after overwriting a full index" {
+    const t = std.testing;
+    const source = "月が出る「空」。 A table\r\n\nfoo bar 観測値。" ** 5;
+    for ([_]Wrap{ .word, .glyph, .prose }) |mode| {
+        var fail = t.FailingAllocator.init(t.allocator, .{});
+        var doc = try initBorrowed(fail.allocator(), source, 19, mode);
+        defer doc.deinit();
+        const expected = try t.allocator.dupe(Entry, doc.index.items);
+        defer t.allocator.free(expected);
+        try t.expect(expected.len > 5);
+        const link = Span{ .start = 0, .end = 3, .tag = 8, .style = .{} };
+        try doc.setSpans(&.{link});
+        fail.fail_index = fail.alloc_index;
+        fail.resize_fail_index = fail.resize_index;
+        try t.expectError(error.OutOfMemory, doc.reflow(1, .prose));
+        try t.expectEqual(mode, doc.wrap);
+        try t.expectEqual(19, doc.width);
+        try t.expectEqualSlices(Entry, expected, doc.index.items);
+        try t.expectEqual(8, doc.hit(1, 0).?.tag);
+        _ = try doc.reflow(0, .glyph);
+        try t.expectError(error.OutOfMemory, doc.reflow(1, .word));
+        try t.expectEqual(0, doc.rows());
+        try t.expectEqual(0, doc.width);
+        _ = try doc.reflow(19, mode);
+        try t.expectEqualSlices(Entry, expected, doc.index.items);
     }
 }

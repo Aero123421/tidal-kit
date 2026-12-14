@@ -52,16 +52,19 @@ pub fn first(text: []const u8, width: usize, wrap: Wrap) Row {
     var split: usize = 0;
     var prior: prose.Kind = .space;
     while (pos < text.len and text[pos] != '\n' and text[pos] != '\r') {
-        if (wrap != .glyph and space(text[pos..])) split = pos;
+        if (cells == width and wrap != .prose) {
+            if (wrap == .word and space(text[pos..])) split = pos;
+            break;
+        }
+        const g = uni.next(text[pos..]).?;
+        if (wrap != .glyph and text[pos] == ' ' and g.len == 1) split = pos;
         if (wrap == .prose) {
             // Inspect the first glyph that does not fit as well. It can
             // prohibit a break after the last visible character.
-            const kind = prose.first(text[pos..]);
+            const kind = prose.classify(g.cp);
             if (prose.between(prior, kind)) split = pos;
             prior = kind;
         }
-        if (cells == width) break;
-        const g = uni.next(text[pos..]).?;
         if (g.width > width - cells) {
             if (pos == 0) return .{ .end = g.len, .ellipsis = true };
             break;
