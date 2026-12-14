@@ -100,10 +100,13 @@ class Session:
             self.proc.kill()
         self.proc.wait(timeout=TIMEOUT)
 
+    def resize_pty(self, cols, rows):
+        fcntl.ioctl(self.slave, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
+
     def resize(self, size):
         self.cols, self.rows = size
         self.lib.vterm_set_size(self.term, self.rows, self.cols)
-        fcntl.ioctl(self.slave, termios.TIOCSWINSZ, struct.pack("HHHH", self.rows, self.cols, 0, 0))
+        self.resize_pty(*size)
 
     def text(self):
         buf = c.create_string_buffer(32 * self.cols)
@@ -131,12 +134,8 @@ class Session:
         if os.write(self.master, keys) != len(keys):
             raise AssertionError("short PTY write")
 
-    def expect(self, *labels, keys=None, exact=None):
-        if keys:
-            self.send(keys)
-        deadline = time.monotonic() + TIMEOUT
+    def read_batch(self, deadline):
         pending = bytearray()
-        text = ""
         while time.monotonic() < deadline:
             if select.select([self.master], [], [], .05)[0]:
                 pending.extend(os.read(self.master, 65536))
@@ -146,18 +145,52 @@ class Session:
             if self.proc.poll() is not None:
                 raise AssertionError(f"early exit {self.proc.returncode}: {self.proc.stderr.read()!r}")
             if pending:
-                n = self.lib.vterm_input_write(self.term, bytes(pending), len(pending))
-                if n != len(pending):
-                    raise AssertionError("libvterm did not consume the complete PTY stream")
-                pending.clear()
-                text = self.text()
-                if all(label in text for label in labels) and (exact is None or text == exact):
-                    return text
+                return bytes(pending)
+        return b""
+
+    def consume(self, data):
+        # Old frames may contain a two-cell glyph that cannot fit anywhere
+        # on a one-column screen. Never hand those bytes to libvterm.
+        if self.cols == 1 and any(unicodedata.east_asian_width(ch) in "WF" for ch in data.decode()):
+            raise AssertionError("wide text queued for a one-column screen")
+        if self.lib.vterm_input_write(self.term, data, len(data)) != len(data):
+            raise AssertionError("libvterm did not consume the complete PTY stream")
+        return self.text()
+
+    def expect(self, *labels, keys=None, exact=None):
+        if keys:
+            self.send(keys)
+        deadline = time.monotonic() + TIMEOUT
+        text = ""
+        while pending := self.read_batch(deadline):
+            text = self.consume(pending)
+            if all(label in text for label in labels) and (exact is None or text == exact):
+                return text
         if exact is not None:
             diff = difflib.unified_diff(exact.splitlines(), text.splitlines(), "expected", "libvterm",
                                         lineterm="")
             raise AssertionError("screen mismatch\n" + "\n".join(diff))
         raise AssertionError(f"waiting for {labels!r}, saw\n{text}")
+
+    def check_burst(self, sizes, *, wait_first=False):
+        """Check the last resize before parsing bytes at the final geometry."""
+        for i, size in enumerate(sizes[:-1]):
+            self.resize_pty(*size)
+            if i == 0 and wait_first and not select.select([self.master], [], [], TIMEOUT)[0]:
+                raise AssertionError("missing intermediate frame")
+        self.resize(sizes[-1])
+        raw = self.read_batch(time.monotonic() + TIMEOUT)
+        if not raw:
+            raise AssertionError("no output after burst")
+        # A PTY does not mark frame boundaries. A focus-in asks the app for
+        # a fresh full frame. Its exact bytes must already end the burst.
+        self.send(b"\x1b[I")
+        redraw = self.read_batch(time.monotonic() + TIMEOUT)
+        if not redraw or not raw.endswith(redraw):
+            raise AssertionError(f"missing final repaint at {sizes[-1]} ({len(raw)}, {len(redraw)} bytes)")
+        if wait_first and len(raw) == len(redraw):
+            raise AssertionError("expected an undrained intermediate frame")
+        return self.consume(redraw)
 
     def check_resize(self, size, *labels, exact=None, cursor=None):
         """Compare the resize alone with a full repaint of the same app state."""
@@ -379,6 +412,28 @@ def resize_form(s):
     s.check_resize((44, 5), exact=wide)
 
 
+def resize_bursts(lib, prefix, env, mode):
+    env = dict(env, TIDAL_REDUCED_MOTION="1")
+    env.pop("COLORTERM", None)
+    with ExitStack() as stack:
+        s = Session(stack, lib, prefix / "bin/changes", (100, 24), env, args=("--sample", "--split"))
+        initial = s.expect("prompt.zig")
+        # Leave the split diff (including Japanese text) queued before
+        # shrinking to one column. A normal resize race is nondeterministic.
+        tiny = s.check_resize((1, 1))
+        s.check_resize((16, 4))
+        if s.check_burst([(105, 10), (1, 1)], wait_first=True) != tiny:
+            raise AssertionError("collapsed diff changed after a queued wide frame")
+        for i, final in enumerate(((114, 30), (72, 17), (71, 17), (27, 8), (28, 9), (29, 14),
+                                   (30, 14), (45, 12), (4, 2), (8, 3), (16, 4), (1, 1), (100, 24))):
+            steps = [(1 + (i * 23 + j * 31) % 129, 1 + (i * 11 + j * 7) % 32) for j in range(17)]
+            result = s.check_burst(steps + [final])
+        if result != initial:
+            raise AssertionError("diff did not recover its original screen")
+        s.finish(b"q")
+    print("PASS queued and rapid Changes resizes", mode)
+
+
 def resize_screens(lib, prefix, env, mode):
     """Shrink live interfaces past their minimum size and restore all cells."""
     sys.path.insert(0, str(ROOT / "tools"))
@@ -474,6 +529,7 @@ def main():
         if mode == "NO_COLOR":
             env["NO_COLOR"] = "1"
         if args.resize:
+            resize_bursts(lib, args.prefix.resolve(), env, mode)
             resize_screens(lib, args.prefix.resolve(), env, mode)
         if args.stream:
             with ExitStack() as stack:

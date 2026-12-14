@@ -52,11 +52,11 @@ and labels before continuing. Inspect the optional captures for glyphs,
 colors and cursor appearance. For full cell comparisons, see the
 [libvterm check](VTERM.md).
 
-Use Xterm for these bursts. In a separate experiment, the Python process
-driving libvterm 0.3.3 exited twice with a segmentation fault when queued
-output from several sizes was read together during Changes. Both Changes
-processes exited with status 0. We have not isolated the cause. The
-[libvterm test](../tests/vterm.py) drains each frame before resizing again.
+Xterm processes window size changes and display output together. The
+[libvterm check](VTERM.md) also tests bursts, with an explicit boundary
+between queued output and the final frame. Use both checks when changing
+the resize loop. Xterm checks what a user sees, including the restored
+pixels. The PTY check verifies the bytes the application actually wrote.
 
 The virtual display run has a 60-second timeout. If a screen check fails,
 look for the last printed frame and the expected labels in stderr. If no

@@ -41,7 +41,7 @@ both with and without `NO_COLOR=1`.
 
 For a full resize pass, install Git and run `python3 tests/vterm.py --resize`.
 The test drives all 23 interactive applications in both color modes, adding
-46 cases. Each application stays open as the terminal changes size. It starts
+46 cases plus two burst checks. Each application stays open as the terminal changes size. It starts
 at 40×10, visits 72×17, 71×17, 60×17, 59×17, 26×6, 16×4, 4×2, 1×1 and
 96×24, then returns to 40×10. It checks compact labels at 16×4 and compares
 the final screen with the original frame.
@@ -55,6 +55,24 @@ erase it. The review runs on a staged file in a temporary repository.
 Stream reads a pipe that stays open.
 Animations use reduced motion so time does not change the reference screen.
 Meter is an output-only command, covered separately by the progress checks.
+
+### Why queued output needs a separate check
+
+A PTY read can contain output for more than one size. During a Changes
+stress test, a single 3,730-byte read held a 105×10 split view (3,697 bytes,
+including double-width Japanese characters) followed by a 1×1 view (33
+bytes). Feeding both into a 1×1 libvterm 0.3.3 screen crashed the test
+process in `vterm_input_write`. The same two frames replayed at their own
+sizes passed 100 times.
+
+The regression test deliberately leaves the wide view unread before
+shrinking. It also sends 13 bursts of 18 resize requests per color mode.
+After each burst, the test drains the PTY as raw bytes and requests an
+independent full repaint. That repaint must already be present at the end
+of the drained output. Only the verified frame for the final size enters
+libvterm. A one-column screen rejects wide text before the native call.
+The test compares the collapsed and restored views against reference
+screens. It does not infer which intermediate sizes the OS coalesced.
 
 The settings test also toggles the last checkbox and compares the 44×5 and
 16×4 screens with both [layout guides](ARRANGE.md#keep-the-active-field-when-space-runs-out).
