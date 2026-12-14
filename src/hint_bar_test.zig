@@ -60,6 +60,7 @@ fn checkLayout(w: usize, h: usize, options: hints.BarOptions) !void {
         }
         if (last) |prev| {
             if (b.y == prev.y) {
+                if (options.keep_gap) try t.expect(plan.gap >= if (options.gap == 0) @as(usize, 2) else options.gap);
                 const split = options.trailing orelse items.len;
                 if (last_index < split and i >= split) {
                     try t.expect(b.x >= prev.x + prev.w + plan.gap);
@@ -90,6 +91,34 @@ fn checkLayout(w: usize, h: usize, options: hints.BarOptions) !void {
         last_index = i;
     }
     try t.expectEqual(shown, plan.shown);
+}
+
+test "preserve a minimum gap before restoring labels, reservations and padding" {
+    const shortcuts = [_]hints.Item{ .{ .key = "x" }, .{ .key = "q", .priority = 2 } };
+    try t.expectEqual(2, (try hints.measureBar(3, 1, &shortcuts, .{})).shown);
+    const narrow = try hints.measureBar(3, 1, &shortcuts, .{ .keep_gap = true });
+    try t.expectEqual(1, narrow.shown);
+    try t.expectEqual(1, narrow.hit(0, 0).?);
+    const snap = try hints.measureBar(4, 1, &shortcuts, .{ .gap = 0, .keep_gap = true, .reserve = &.{2} });
+    try t.expectEqual(2, snap.shown);
+    try t.expectEqual(3, snap.slots[1].bounds.x);
+    for (std.enums.values(hints.Variant)) |variant| {
+        for ([_]usize{ 0, 1, 2, 4, 8192 }) |gap| {
+            for (0..80) |w| {
+                for (1..6) |h| {
+                    try checkLayout(w, h, .{
+                        .variant = variant,
+                        .gap = gap,
+                        .keep_gap = true,
+                        .wrap = h > 1,
+                        .trailing = 5,
+                        .padding = 1,
+                        .reserve = &.{ 11, 10, 3 },
+                    });
+                }
+            }
+        }
+    }
 }
 
 test "trailing groups keep the last action at the edge across wraps, clipping and hidden members" {

@@ -233,6 +233,43 @@ fn primary_and_trailing_keep_original_indices_and_resolve_background() -> Result
 }
 
 #[test]
+fn keep_gap_preserves_spacing_and_original_indices() -> Result<()> {
+    let mut ui = Tidal::new(5, 1)?;
+    let mut items = [Hint::new("A", ""), Hint::new("B", ""), Hint::new("Q", "")];
+    items[2].priority = 1;
+    let soft = measure_hint_bar(5, 1, &items, HintBarOptions::default())?;
+    assert_eq!((soft.shown, soft.gap), (3, 1));
+    let key = Style::new(0x458df0, 0);
+    for (gap, expected) in [(0, 2), (3, 3)] {
+        let options = HintBarOptions {
+            keep_gap: true,
+            gap,
+            key: Some(key),
+            ..Default::default()
+        };
+        let cells = ui.hint_bar(ui.area(), &items, options)?;
+        assert_eq!(cells, measure_hint_bar(5, 1, &items, options)?);
+        assert_eq!((cells.shown, cells.gap), (2, expected));
+        assert_eq!(cells.slots()[1].bounds.w, 0);
+        assert_eq!(cells.hit(expected, 0), None);
+        assert_eq!(cells.hit(expected + 1, 0), Some(2));
+        assert_eq!(ui.cell_at(expected + 1, 0).unwrap().style, key);
+        #[cfg(feature = "pixels")]
+        {
+            let mut image = tidal_kit::PixelSurface::new(50, 24)?;
+            let pixels = image
+                .hint_bar(Rect::new(0, 0, 50, 24), 10, 24, &items, options)?
+                .unwrap();
+            assert_eq!(pixels.cells, cells);
+            let x = (expected + 1) * 10;
+            assert_eq!(pixels.hit(x - 1, 0), None);
+            assert_eq!(pixels.hit(x, 0), Some(2));
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn reserved_columns_hold_positions_without_extending_targets() -> Result<()> {
     let mut ui = Tidal::new(12, 1)?;
     let options = HintBarOptions {

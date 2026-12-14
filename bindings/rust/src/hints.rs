@@ -264,6 +264,8 @@ pub struct HintBarOptions<'a> {
     pub alignment: Align,
     /// Preferred columns between items. Zero requests two.
     pub gap: u32,
+    /// Keep at least `gap` columns between items on the same row, even if fewer fit.
+    pub keep_gap: bool,
     /// Accent this item's key and label without selecting it.
     pub primary: Option<usize>,
     /// Right-align this item and those after it. Earlier items align left.
@@ -300,6 +302,7 @@ impl Default for HintBarOptions<'_> {
             variant: HintVariant::Minimal,
             alignment: Align::Left,
             gap: 2,
+            keep_gap: false,
             primary: None,
             trailing: None,
             padding: None,
@@ -335,7 +338,8 @@ impl HintBarOptions<'_> {
         let overrides = u32::from(self.key.is_some())
             | (u32::from(self.label.is_some()) << 1)
             | (u32::from(self.surface.is_some()) << 2)
-            | (u32::from(self.divider.is_some()) << 3);
+            | (u32::from(self.divider.is_some()) << 3)
+            | (u32::from(self.keep_gap) << 4);
         Ok(ffi::HintBarOptions {
             variant: self.variant as u32,
             alignment: self.alignment as u32,

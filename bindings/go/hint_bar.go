@@ -24,7 +24,8 @@ const (
 type HintBarOptions struct {
 	Variant                             HintVariant
 	Alignment                           Alignment
-	Gap                                 int     // Preferred cell gap, 0 for two. Can shrink to one.
+	Gap                                 int     // Preferred cell gap, 0 for two.
+	KeepGap                             bool    // Keep at least Gap cells between items on the same row, even if fewer fit.
 	Padding                             *int    // Cells per side. Keycaps also pad the key before a label. Nil for automatic.
 	Wrap                                bool    // Allow extra rows within the available height.
 	Separator                           *string // Nil uses the variant default. An empty string suppresses it.
@@ -104,6 +105,9 @@ func (o HintBarOptions) native(count int) (C.tidal_hint_bar_options, error) {
 		return opts, ErrRange
 	}
 	opts.variant, opts.alignment, opts.gap, opts.wrap = C.uint32_t(o.Variant), C.uint32_t(o.Alignment), C.uint32_t(o.Gap), flag(o.Wrap)
+	if o.KeepGap {
+		opts.overrides |= C.TIDAL_HINT_KEEP_GAP
+	}
 	if o.Padding != nil {
 		if *o.Padding < 0 || *o.Padding > MaxAxis {
 			return opts, ErrRange

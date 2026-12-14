@@ -41,6 +41,10 @@ pub const BarOptions = struct {
     primary: ?usize = null,
     /// Preferred space between targets. Zero requests the default (2).
     gap: usize = 2,
+    /// Keep at least gap cells between items on the same row. When the
+    /// bar fills, compact, wrap or drop an action before reducing that gap.
+    /// The default allows a single cell between adjacent targets.
+    keep_gap: bool = false,
     /// Cells on each side of the item. Keycaps also pad the key before
     /// a caption. The whole padded item is clickable.
     /// Automatic is zero for minimal and one for all other variants.
@@ -241,13 +245,14 @@ const Flow = struct {
     width: usize,
     rows: usize,
     variant: Variant,
+    min_gap: usize,
     occupied: usize = 0,
 
     // One-line bars are common. Their width depends only on the sum, so
     // adding a lower-priority command or expanding a caption costs O(1).
     // Wrapping depends on source order and needs a new packing pass.
     fn admit(self: *Flow, entries: []const Entry, extra: usize) bool {
-        if (self.rows != 1) return self.fits(entries, 0, 1, null);
+        if (self.rows != 1) return self.fits(entries, 0, self.min_gap, null);
         if (extra > self.width - self.occupied) return false;
         self.occupied += extra;
         return true;
@@ -278,11 +283,11 @@ const Flow = struct {
 
     /// Restore uniform spacing without displacing any chosen label.
     fn spacing(self: Flow, entries: []const Entry, preferred: usize, padding: ?usize) usize {
-        var lo: usize = if (padding == null) 0 else 1;
+        var lo: usize = if (padding == null) 0 else self.min_gap;
         var hi = @min(preferred, self.width);
         while (lo < hi) {
             const mid = (lo + hi + 1) / 2;
-            if (self.fits(entries, padding orelse mid, if (padding != null) mid else 1, null))
+            if (self.fits(entries, padding orelse mid, if (padding != null) mid else self.min_gap, null))
                 lo = mid
             else
                 hi = mid - 1;
@@ -375,10 +380,12 @@ pub fn measureBar(width: usize, height: usize, items: []const hints.Item, option
     const entries = scratch[0..items.len];
     const stacked = result.variant == .toolbar;
     var border: usize = @intFromBool(result.variant == .floating);
+    const gap = if (options.gap == 0) 2 else options.gap;
     var flow = Flow{
         .width = width - 2 * border,
         .rows = if (!options.wrap) 1 else if (stacked) height / 2 else height - 2 * border,
         .variant = result.variant,
+        .min_gap = if (options.keep_gap) gap else 1,
     };
     @memset(entries, .{});
     for (order) |i| {
@@ -397,7 +404,7 @@ pub fn measureBar(width: usize, height: usize, items: []const hints.Item, option
             result.variant = .keycaps;
             flow.variant = .keycaps;
         }
-        const cost = e.size(flow.variant, 0) + @as(usize, @intFromBool(result.shown != 0));
+        const cost = e.size(flow.variant, 0) + if (result.shown != 0) flow.min_gap else 0;
         if (flow.admit(entries, cost)) result.shown += 1 else e.form = .hidden;
     }
     if (result.shown == 0) return result;
@@ -416,13 +423,12 @@ pub fn measureBar(width: usize, height: usize, items: []const hints.Item, option
         for (reserved, options.reserve) |*e, width_hint| {
             if (e.form != .hidden) e.spare = width_hint -| e.size(flow.variant, 0);
         }
-        if (!flow.fits(entries, 0, 1, null)) {
+        if (!flow.fits(entries, 0, flow.min_gap, null)) {
             for (reserved) |*e| e.spare = 0;
         }
     }
     const pad = options.padding orelse @as(usize, @intFromBool(result.variant != .minimal));
     result.padding = flow.spacing(entries, pad, null);
-    const gap = if (options.gap == 0) 2 else options.gap;
     result.gap = flow.spacing(entries, gap, result.padding);
     const divider = metrics.measure(options.separatorText(result.variant), flow.width);
     if (divider > result.gap and divider <= flow.width and flow.fits(entries, result.padding, divider, null))

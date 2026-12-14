@@ -136,9 +136,10 @@ export function prepareHintBar(items, options) {
   if (!Array.isArray(items)) throw new TypeError("Expected a hint array");
   if (!options || typeof options !== "object" || Array.isArray(options)) throw new TypeError("Expected hint bar options");
   const count = uint(items.length, "hint count", 64);
-  const { variant = "minimal", align = "left", gap = 2, padding, wrap = false, separator, reserve = [],
+  const { variant = "minimal", align = "left", gap = 2, keepGap = false, padding, wrap = false, separator, reserve = [],
     primary, trailing, hovered, selected, focused, pressed, disabled = [], theme, key, label, surface, divider } = options;
   if (typeof wrap !== "boolean") throw new TypeError("Expected boolean wrap");
+  if (typeof keepGap !== "boolean") throw new TypeError("Expected boolean keepGap");
   if (separator !== undefined && typeof separator !== "string") throw new TypeError("Expected a separator string");
   if (!Array.isArray(reserve)) throw new TypeError("Expected an array of reserved widths");
   const length = uint(reserve.length, "reserve length", count);
@@ -157,7 +158,7 @@ export function prepareHintBar(items, options) {
   const config = [popupEnum(variant, hintVariants), popupEnum(align, ["left", "center", "right"]),
     uint(gap, "gap", 8192), padding === undefined ? 0 : uint(padding, "padding", 8192) + 1, Number(wrap),
     index(hovered, "hovered"), index(selected, "selected"), index(focused, "focused"), index(pressed, "pressed"),
-    ...mask, styleMask];
+    ...mask, styleMask | (keepGap ? 16 : 0)];
   for (const style of overrides) config.push(...hintStyle(style, colors?.[1] ?? FG, 0, colors?.[0] ?? BG));
   config.push(index(primary, "primary"), index(trailing, "trailing"));
   const { rows, capacity } = hintRows(items, count, separator);

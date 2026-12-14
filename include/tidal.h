@@ -719,7 +719,11 @@ enum tidal_hint_variant {
     TIDAL_HINT_FLOATING, TIDAL_HINT_TOOLBAR
 };
 enum tidal_hint_override {
-    TIDAL_HINT_KEY = 1, TIDAL_HINT_LABEL = 2, TIDAL_HINT_SURFACE = 4, TIDAL_HINT_DIVIDER = 8
+    TIDAL_HINT_KEY = 1, TIDAL_HINT_LABEL = 2, TIDAL_HINT_SURFACE = 4, TIDAL_HINT_DIVIDER = 8,
+    /* Preserve at least gap cells (default 2) between items on one line.
+     * Shorten labels, wrap or omit actions to fit. Otherwise the gap can
+     * shrink to one cell. Combine with the style flags in overrides. */
+    TIDAL_HINT_KEEP_GAP = 16
 };
 typedef struct tidal_hint_bar_options {
     uint32_t variant, alignment, gap, padding, wrap;

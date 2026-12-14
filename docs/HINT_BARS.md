@@ -69,6 +69,8 @@ Keep `footer` in the application model. Call `draw` each frame. Pass each event 
 
 Keep a toggle under the pointer. For `P Play` and `P Pause` in the first position, set `.reserve = &.{7}`. Both captions then leave the next command in the same column. The spare cell after Play stays outside its hit area. Give preferred widths in cells, before padding, in item order. Zero and omitted entries use their natural size. The whole group of reservations yields when needed to fit the text.
 
+If the keys and labels run together at narrow widths, set `.keep_gap = true` and `.gap = 2`. This reserves two cells between neighboring commands even if a less important action has to move to another row or disappear. The first test above then shows only **Enter Open** at 12 columns. Give **Help** a higher priority to keep it instead. The setting is `keepGap: true` in JS and TypeScript, `KeepGap: true` in Go, `keep_gap` in Rust and Python, and `options.overrides |= TIDAL_HINT_KEEP_GAP` in C. A gap of zero requests the default two cells.
+
 | `variant` | Useful for | Space to reserve |
 | --- | --- | --- |
 | `.minimal` (default) | A continuous line beneath a document or map | One row |

@@ -655,11 +655,28 @@ class TestHintBar(unittest.TestCase):
         self.assertEqual(measure_hint_bar(items, 12, 1, replace(opts, reserve=(8192, 0))),
                          measure_hint_bar(items, 12, 1))
 
+    def test_keep_gap_prioritizes_spacing_over_low_priority_hints(self):
+        items = [Hint("x"), Hint("q", priority=10)]
+        with Tidal(6, 1) as ui:
+            for gap, minimum in ((0, 2), (2, 2), (4, 4)):
+                opts = HintBarOptions(gap=gap, divider=Style(0, 0))
+                width = minimum + 1
+                self.assertEqual(measure_hint_bar(items, width, 1, opts).shown, 2)
+                opts = replace(opts, keep_gap=True)
+                bar = ui.hint_bar(0, 0, width, 1, items, opts)
+                self.assertEqual(bar, measure_hint_bar(items, width, 1, opts))
+                self.assertEqual(bar.shown, 1)
+                self.assertEqual(bar.hit(0, 0), 1)
+                wide = ui.hint_bar(0, 0, width + 1, 1, items, opts)
+                self.assertEqual((wide.shown, wide.gap), (2, minimum))
+                self.assertIsNone(wide.hit(minimum, 0))
+                self.assertEqual(wide.hit(minimum + 1, 0), 1)
+
     def test_invalid_input_and_stale_canvas(self):
         with Tidal(8, 1) as ui:
             ui.text(0, 0, "original")
             for kwargs in (dict(variant="unknown"), dict(align="start"), dict(gap=8193),
-                           dict(padding=8193), dict(padding=-1), dict(wrap=0), dict(separator=b""),
+                           dict(padding=8193), dict(padding=-1), dict(wrap=0), dict(keep_gap=1), dict(separator=b""),
                            dict(separator="é" * (1 << 19)), dict(disabled=[3]), dict(disabled=[False]),
                            dict(pressed=True), dict(focused=-1), dict(selected=3), dict(hovered=64),
                            dict(reserve=(0,) * 4), dict(reserve=(8193,)), dict(reserve=(-1,)),

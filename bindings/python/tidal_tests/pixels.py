@@ -125,6 +125,19 @@ class TestPixels(unittest.TestCase):
             self.assertEqual(reverse.background, 0x123456)
             self.assertEqual(staged[-1][1], reverse.background)
 
+    def test_keep_gap_matches_cell_and_pixel_hits_at_the_breakpoint(self):
+        items = [Hint("x"), Hint("q", priority=10)]
+        opts = HintBarOptions(keep_gap=True)
+        with PixelSurface(40, 24) as pixels, Tidal(4, 1) as ui:
+            for width, shown in ((3, 1), (4, 2)):
+                expected = measure_hint_bar(items, width, 1, opts)
+                self.assertEqual(expected.shown, shown)
+                self.assertEqual(pixels.present_hint_bar(ui, 0, 0, width, 1, items, opts), expected)
+                bar = pixels.hint_bar(0, 0, width * 10, 24, items, opts)
+                self.assertEqual(bar.cells, expected)
+                for x in range(width):
+                    self.assertEqual(bar.hit(x * 10, 0), expected.hit(x, 0))
+
     def test_reserved_columns_are_inert_in_pixels(self):
         items = [Hint("x"), Hint("q")]
         opts = HintBarOptions(reserve=(4,))

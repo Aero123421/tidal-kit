@@ -86,7 +86,7 @@ test "bar ABI preserves one-based state indices, trailing group, underlay and hi
     inline for (indices, 0..) |name, i|
         try t.expectEqual(i, @field(decoded, name).?);
     options.disabled_hi = 1 << 31;
-    options.overrides = 4;
+    options.overrides = 4 | 16;
     options.surface = .{ .fg = 123, .bg = 456, .attrs = 16 };
     var slots: [64]shared.Placement = undefined;
     var layout: shared.BarLayout = undefined;
@@ -98,6 +98,11 @@ test "bar ABI preserves one-based state indices, trailing group, underlay and hi
     try t.expect(slots[5].bounds.x > slots[4].bounds.x + 1 + layout.gap);
     try t.expectEqual(area.w, slots[63].bounds.x + slots[63].bounds.w);
     for (slots, 0..) |slot, i| try t.expectEqual(@intFromBool(i == 63), slot.disabled);
+    const narrow = abi.Rect{ .x = 0, .y = 0, .w = 3, .h = 1 };
+    options = std.mem.zeroes(shared.BarOptions);
+    try t.expectEqual(2, tidal_hint_bar(null, &narrow, &items, 2, &options, null, &slots, &layout));
+    options.overrides = 16;
+    try t.expectEqual(1, tidal_hint_bar(null, &narrow, &items, 2, &options, null, &slots, &layout));
 }
 
 test "bar ABI rejects invalid input before changing cells or either output" {
@@ -127,7 +132,7 @@ test "bar ABI rejects invalid input before changing cells or either output" {
         .variant = 5,
         .alignment = 3,
         .wrap = 2,
-        .overrides = 16,
+        .overrides = 32,
         .primary = 2,
         .trailing = 2,
         .pressed = 2,

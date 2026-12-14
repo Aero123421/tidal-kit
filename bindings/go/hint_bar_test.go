@@ -9,6 +9,41 @@ import (
 	"testing"
 )
 
+func TestHintBarKeepGap(t *testing.T) {
+	s := surface(t)
+	check(t, s.Resize(5, 1))
+	items := []Hint{{Key: "A"}, {Key: "B"}, {Key: "Q", Priority: 1}}
+	soft, err := MeasureHintBar(5, 1, items, HintBarOptions{})
+	check(t, err)
+	if soft.Shown != 3 || soft.Gap != 1 {
+		t.Fatal(soft)
+	}
+	key := Style{FG: 0x458df0}
+	for _, gap := range []int{0, 3} {
+		opts := HintBarOptions{KeepGap: true, Gap: gap, Key: &key}
+		measured, err := MeasureHintBar(5, 1, items, opts)
+		check(t, err)
+		layout, err := s.HintBar(s.Area(), items, opts)
+		check(t, err)
+		want := gap
+		if want == 0 {
+			want = 2
+		}
+		if !reflect.DeepEqual(layout, measured) || layout.Shown != 2 || layout.Gap != want || layout.Slots[1].Bounds.Width != 0 {
+			t.Fatal(gap, layout, measured)
+		}
+		if _, ok := layout.Hit(want, 0); ok {
+			t.Fatal("gap received hit")
+		}
+		i, hit := layout.Hit(want+1, 0)
+		cell, ok, err := s.CellAt(want+1, 0)
+		check(t, err)
+		if !hit || i != 2 || !ok || cell.Style != key {
+			t.Fatal(i, hit, cell, ok)
+		}
+	}
+}
+
 func TestHintBarReservedSpace(t *testing.T) {
 	items := []Hint{{Key: "P", Label: "Play"}, {Key: "Q"}}
 	options := HintBarOptions{Reserve: []int{7}}

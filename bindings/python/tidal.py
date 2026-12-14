@@ -806,6 +806,8 @@ class HintBarOptions:
     Keycaps also pad the key before a label. Reserve sets preferred content
     widths by original item index. Extra space is outside click targets.
     None selects automatic padding or separator. Zero or "" turn them off.
+    With keep_gap=True, gap is the minimum spacing between items on a
+    line. A zero gap requests the default two cells in either mode.
     """
     variant: HintVariant = "minimal"
     align: Literal["left", "center", "right"] = "left"
@@ -826,6 +828,7 @@ class HintBarOptions:
     primary: Optional[int] = None
     trailing: Optional[int] = None
     reserve: Sequence[int] = ()
+    keep_gap: bool = False
 
     def __post_init__(self) -> None:
         # Snapshot generators so measurement and drawing see the same state.
@@ -933,6 +936,8 @@ def _bar_call(items: Iterable[Hint], options: HintBarOptions) -> _BarCall:
     padding, text = options.padding, options.separator
     data.padding = 0 if padding is None else _uint(padding, 8192) + 1
     data.wrap = _flag(options.wrap)
+    # TIDAL_HINT_KEEP_GAP shares the override word with four style bits.
+    data.overrides = _flag(options.keep_gap) << 4
     if text is not None:
         if type(text) is not str:
             raise TypeError("Expected a string separator")

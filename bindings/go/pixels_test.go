@@ -595,6 +595,25 @@ func BenchmarkGradient(b *testing.B) {
 	}
 }
 
+func TestPixelHintBarKeepGap(t *testing.T) {
+	p := pixels(t, 50, 24)
+	items := []Hint{{Key: "A"}, {Key: "B"}, {Key: "Q", Priority: 1}}
+	opts := HintBarOptions{KeepGap: true}
+	cells, err := MeasureHintBar(5, 1, items, opts)
+	check(t, err)
+	layout, err := p.HintBar(Rect{0, 0, 50, 24}, 10, 24, items, opts)
+	check(t, err)
+	if layout == nil || cells.Shown != 2 || !reflect.DeepEqual(layout.Cells, cells) {
+		t.Fatal(layout, cells)
+	}
+	if _, ok := layout.Hit(29, 0); ok {
+		t.Fatal("gap received hit")
+	}
+	if i, ok := layout.Hit(30, 0); !ok || i != 2 {
+		t.Fatal(i, ok)
+	}
+}
+
 func TestPixelHintBar(t *testing.T) {
 	p := pixels(t, 256, 128)
 	area := Rect{5, 3, 247, 122}

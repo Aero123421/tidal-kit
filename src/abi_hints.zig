@@ -66,13 +66,14 @@ pub const BarOptions = extern struct {
     }
 
     fn read(self: *const BarOptions, remaining: *u32) ?hints.BarOptions {
-        if (self.alignment > 2 or self.wrap > 1 or self.overrides > 15) return null;
+        if (self.alignment > 2 or self.wrap > 1 or self.overrides > 31) return null;
         if (self.separator == null and self.separator_len != 0) return null;
         if (self.reserve_len > hints.max_items or (self.reserve == null and self.reserve_len != 0)) return null;
         var opts = hints.BarOptions{
             .variant = std.meta.intToEnum(hints.Variant, self.variant) catch return null,
             .alignment = @enumFromInt(self.alignment),
             .gap = self.gap,
+            .keep_gap = self.overrides & 16 != 0,
             .primary = index(self.primary),
             .trailing = index(self.trailing),
             .reserve = if (self.reserve) |ptr| ptr[0..self.reserve_len] else &.{},

@@ -187,6 +187,9 @@ export interface HintBarOptions extends HintStyle {
    * Zero or omitted entries use natural widths. Extra space is inert.
    * All reservations yield together when space is tight. */
   reserve?: readonly number[];
+  /** Keep at least gap cells between items on the same row. If omitted,
+   * the gap may shrink to one cell to make room for further actions. */
+  keepGap?: boolean;
   /** Use additional rows if available. Defaults to false. */
   wrap?: boolean;
   /** Omit for the variant default. An empty string suppresses separators. */

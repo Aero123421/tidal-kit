@@ -34,6 +34,22 @@ test("disabled indices survive measurement and redraw", async t => {
   assert.throws(() => ui.hintBar(items, { disabled: [0].values() }), TypeError);
 });
 
+test("keepGap trades low-priority shortcuts for readable spacing", async t => {
+  const ui = await screen(t);
+  const shortcuts = [{ key: "x" }, { key: "q", priority: 2 }];
+  const bar = ui.region({ x: 1, y: 1, width: 3, height: 1 });
+  assert.equal(ui.measureHintBar(3, 1, shortcuts).shown, 2);
+  const options = { gap: 0, keepGap: true, surface: { bg: 0x112233 } };
+  const planned = ui.measureHintBar(3, 1, shortcuts, options);
+  assert.equal(planned.shown, 1);
+  assert.equal(planned.hit(0, 0), 1);
+  assert.equal(planned.background, 0x112233);
+  assert.deepEqual(bar.hintBar(shortcuts, options), planned);
+  const wrapped = ui.measureHintBar(3, 2, shortcuts, { ...options, wrap: true });
+  assert.equal(wrapped.hit(0, 1), 1);
+  assert.throws(() => bar.hintBar(shortcuts, { keepGap: 1 }), TypeError);
+});
+
 test("theme presets and role states round-trip through regions", async t => {
   const ui = await screen(t), pane = ui.region();
   assert.equal(pane.supportsDesign, true);
