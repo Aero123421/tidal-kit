@@ -235,7 +235,13 @@ export async function runSession(ui, wasm, {
   let suspended = false, transition;
   const finish = new Promise((ok, fail) => { resolve = ok; reject = fail; });
   const running = () => !done;
-  const stop = () => { done = true; resolve(); };
+  const stop = () => {
+    if (done) return;
+    done = true;
+    // Stop dispatch immediately. Let a callback that requested stop finish
+    // (including the synchronous-return check) before reporting success.
+    queueMicrotask(resolve);
+  };
   const fail = error => { done = true; reject(error); };
   // An overlay owns one or more reserved image regions. Serialize text and
   // graphics, while continuing to dispatch input and coalescing redraw requests.

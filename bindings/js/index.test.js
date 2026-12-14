@@ -2464,3 +2464,32 @@ test("split paste openers retain selection ownership and claims after queued Tab
   assert.equal(host.stdin.listenerCount("data"), 0);
   assert.equal(host.stdin.isRaw, false);
 });
+
+test("stop in a failing callback ends dispatch but still rejects after cleanup", async t => {
+  const ui = await screen(t), wasm = await core();
+  for (const phase of ["draw", "typeahead", "input"]) {
+    for (const async of [false, true]) {
+      const host = terminal();
+      let calls = 0;
+      function finish({ stop }) {
+        calls++;
+        stop();
+        if (async) return Promise.reject(new Error("background rejection"));
+        throw new Error("save failed");
+      }
+      const session = runSession(ui, wasm, {
+        draw(grid, frame) { if (phase === "draw") return finish(frame); },
+        onEvent(event, controls) { return finish(controls); },
+      }, host);
+      const rejected = assert.rejects(session, async ? /must be synchronous/ : /save failed/);
+      if (phase === "input") await tick();
+      if (phase !== "draw") host.stdin.emit("data", Buffer.from("xy"));
+      await rejected;
+      assert.equal(calls, 1);
+      assert.equal(host.stdin.isRaw, false);
+      assert.equal(host.stdin.listenerCount("data"), 0);
+      assert.equal(host.stdout.listenerCount("drain"), 0);
+      assert.match(host.stdout.output.at(-1), /\x1b\[\?25h/);
+    }
+  }
+});
