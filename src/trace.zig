@@ -51,6 +51,14 @@ pub const Options = struct {
     selected: core.Style = .{ .fg = 0x69e1e5, .bg = 0x0b0e18, .attrs = .{ .reverse = true } },
 };
 
+pub const OverlayOptions = struct {
+    /// Use the same explicit bounds for every layer to share a scale.
+    extent: ?Extent = null,
+    fg: core.Color = 0xffbf69,
+    /// Added to existing attributes in each cell touched by the stroke.
+    attrs: core.Attrs = .{},
+};
+
 pub const Plot = struct {
     area: Rect = .{},
     count: usize = 0,
@@ -186,8 +194,8 @@ fn join(px: Pixels, p: Plot, a: Vertex, b: Vertex, color: core.Color) void {
     px.line(x0, @intCast(p.dotY(va)), x1, @intCast(p.dotY(vb)), color);
 }
 
-fn render(c: core.Canvas, p: Plot, values: []const f32, fg: core.Color) void {
-    const px = Pixels.braille(c);
+fn render(px: Pixels, p: Plot, values: []const f32, fg: core.Color) void {
+    const c = px.canvas;
     const e = p.extent.?;
     var storage: [core.Grid.max_axis * 4 / 64]Word = undefined;
     const words = storage[0 .. (4 * c.h + 63) / 64];
@@ -219,16 +227,34 @@ fn render(c: core.Canvas, p: Plot, values: []const f32, fg: core.Color) void {
     }
 }
 
+fn stroke(px: Pixels, values: []const f32, extent: ?Extent, fg: core.Color) Plot {
+    const c = px.canvas;
+    const a = Rect{ .x = c.ox, .y = c.oy, .w = c.w, .h = c.h };
+    if (c.w == 0 or c.h == 0) return Plot.init(a, values.len, extent);
+    const p = Plot.init(a, values.len, if (extent) |e| e else Extent.fit(values));
+    if (p.extent != null) render(px, p, values, fg);
+    return p;
+}
+
+/// Add a regular trace without clearing. Geometry, clipping and gaps match
+/// draw. Existing Braille dots share the last stroke's foreground. Backgrounds
+/// and emphasis (including a selection from draw) survive. Other glyphs are
+/// replaced on contact, clearing the partner of a wide glyph as Canvas.put
+/// does, even across a view edge. Paint annotations after the final stroke.
+pub fn overlay(c: core.Canvas, values: []const f32, options: OverlayOptions) Plot {
+    var px = Pixels.braille(c);
+    px.braille_add = options.attrs;
+    return stroke(px, values, options.extent, options.fg);
+}
+
 /// Replace this canvas with one chronological trace. NaN and infinities are
 /// gaps. Every contiguous run contributes all of its vertical range and only
 /// adjacent finite samples connect across dot columns. O(samples + cells),
 /// bounded scratch, no allocation. Empty and all-gap input has no auto extent.
 pub fn draw(c: core.Canvas, values: []const f32, options: Options) Plot {
     c.clear(options.style);
-    const a = Rect{ .x = c.ox, .y = c.oy, .w = c.w, .h = c.h };
-    if (c.w == 0 or c.h == 0) return Plot.init(a, values.len, options.extent);
-    const p = Plot.init(a, values.len, if (options.extent) |e| e else Extent.fit(values));
-    if (p.extent != null) render(c, p, values, options.style.fg);
+    const p = stroke(Pixels.braille(c), values, options.extent, options.style.fg);
+    if (c.w == 0 or c.h == 0) return p;
     // Pixels preserves backgrounds but resets attributes on touched cells.
     const marked = if (options.highlight) |range| p.selection(range) else null;
     if (marked == null and @as(u8, @bitCast(options.style.attrs)) == 0) return p;
@@ -285,6 +311,68 @@ test "chronological hit geometry includes endpoints, inverse bands and nested do
 
 const nan = std.math.nan(f32);
 const inf = std.math.inf(f32);
+
+test "overlay shares a negative scale and preserves selected bands, gaps and existing masks" {
+    const t = std.testing;
+    var grid = try core.Grid.init(t.allocator, 9, 3);
+    defer grid.deinit();
+    const c = grid.canvas().view(.{ .x = 1, .w = 7, .h = 3 }).view(.{ .x = 1, .y = 1, .w = 5, .h = 1 });
+    const extent = Extent{ .min = -7, .max = -3 };
+    const base = draw(c, &.{ -7, -7, -7 }, .{
+        .extent = extent,
+        .highlight = .{ .first = 0, .end = 1 },
+        .selected = .{ .bg = 0x123456, .attrs = .{ .reverse = true } },
+    });
+    const gap = c.get(2, 0);
+    try t.expect(gap.cp == '⣀');
+    const top = overlay(c, &.{ -3, nan, -3 }, .{ .extent = extent, .fg = 11, .attrs = .{ .bold = true } });
+    try t.expectEqual(base, top);
+    try t.expect(top.dot(0, -3).?.x == 4 and top.dot(0, -3).?.y == 4);
+    try t.expect(c.get(0, 0).cp == '⣁' and c.get(4, 0).cp == '⣈');
+    try t.expect(c.get(0, 0).style.eql(.{ .bg = 0x123456, .fg = 11, .attrs = .{ .reverse = true, .bold = true } }));
+    try t.expect(c.get(4, 0).style.bg == gap.style.bg and !c.get(4, 0).style.attrs.reverse);
+    try t.expect(c.get(2, 0).eql(gap));
+    _ = overlay(c, &.{ -3, -3 }, .{ .extent = extent, .fg = 22 });
+    for (0..5) |x| try t.expect(c.get(x, 0).cp == '⣉' and c.get(x, 0).style.fg == 22);
+    try t.expect(c.get(0, 0).style.attrs.bold and c.get(0, 0).style.attrs.reverse);
+    try t.expect(grid.canvas().get(1, 1).eql(.{}) and grid.canvas().get(7, 1).eql(.{}));
+    _ = draw(c, &.{ -7, -7 }, .{ .extent = extent });
+    try t.expect(c.get(0, 0).eql(gap));
+}
+
+test "overlay with no visible samples leaves text untouched and a zero extent admits crossings" {
+    const t = std.testing;
+    var grid = try core.Grid.init(t.allocator, 3, 1);
+    defer grid.deinit();
+    const c = grid.canvas();
+    _ = c.text(0, 0, "a海", .{ .bg = 8 });
+    const before = grid.cells[0..3].*;
+    for ([_]Extent{ .{ .min = 1, .max = 0 }, .{ .min = nan, .max = 0 }, .{ .min = 0, .max = inf } }) |bad| {
+        try t.expect(overlay(c, &.{ -1, 1 }, .{ .extent = bad }).extent == null);
+    }
+    try t.expect(overlay(c, &.{}, .{}).count == 0);
+    try t.expect(overlay(c, &.{ nan, inf, -inf }, .{}).extent == null);
+    try t.expect(overlay(c.view(.{ .w = 0, .h = 1 }), &.{1}, .{}).area.w == 0);
+    const zero = Extent{ .min = 0, .max = 0 };
+    _ = overlay(c, &.{ 1, 2 }, .{ .extent = zero });
+    try t.expectEqualSlices(core.Cell, &before, grid.cells);
+    const p = overlay(c, &.{ -1, 1 }, .{ .extent = zero });
+    try t.expect(p.valueAt(0).? == 0);
+    try t.expect(c.get(0, 0).eql(before[0]) and c.get(1, 0).cp == '⠐' and c.get(2, 0).cp == ' ');
+    for (grid.cells) |cell| try t.expect(cell.style.bg == 8);
+}
+
+test "overlay repairs wide glyphs straddling both edges while retaining their backgrounds" {
+    const t = std.testing;
+    var grid = try core.Grid.init(t.allocator, 6, 1);
+    defer grid.deinit();
+    const c = grid.canvas();
+    _ = c.text(0, 0, "A海山B", .{ .bg = 9 });
+    _ = overlay(c.view(.{ .x = 2, .w = 2, .h = 1 }), &.{ 0, 0 }, .{});
+    for ("A  B", [_]usize{ 0, 1, 4, 5 }) |cp, x| try t.expect(c.get(x, 0).cp == cp);
+    for (2..4) |x| try t.expect(c.get(x, 0).cp == '⠒' and !c.get(x, 0).tail.wide);
+    for (grid.cells) |cell| try t.expect(cell.style.bg == 9);
+}
 
 test "gaps inside one dot column preserve separate points and never bridge" {
     const t = std.testing;

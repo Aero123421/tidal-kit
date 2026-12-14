@@ -85,6 +85,29 @@ test "a missing frame keeps its place when selecting a spike" {
 - 独自のグラフでは `brush.sync(plot)` と `plot.raster(area)` を使います。`frame.measureImage` で実際の画像寸法を取得し、RGB の描画面に描いて `frame.image` で配置します。`raster.point(i, value)` は注釈を置くピクセル中心の絶対座標を返します。[描画の実装](../examples/timing_paint.zig)は両方の表示で選択を共有します。
 - [Stats](../src/trace_stats.zig) は補償和を使った 64 ビットの平均、最大と最小、最初に現れる位置を求めます。取り出す前に `count` を確認します。パーセンタイルには最大 5 回の走査と 256 個のカウンターを使います。どちらも動的確保や入力の並べ替えはありません。統計ヘルパーは現在 Zig 用です。
 
+## Zig で基準線を重ねる
+
+毎フレーム、最初の系列を `draw` で描き、同じキャンバスと明示した値域で `overlay` を呼びます。標本数をそろえると同じ番号の点が横方向にそろいます。上の例に次のテストを追加してみましょう。
+
+```zig
+test "compare frame times with a 16 ms budget" {
+    var grid = try ui.Grid.init(std.testing.allocator, 36, 6);
+    defer grid.deinit();
+    const c = grid.canvas();
+    const scale = ui.trace.Extent{ .min = 0, .max = 32 };
+    _ = ui.trace.draw(c, &.{ 8, 24, 12, 10 }, .{
+        .extent = scale, .highlight = .{ .first = 1, .end = 2 },
+    });
+    _ = ui.trace.overlay(c, &.{ 16, 16, 16, 16 }, .{
+        .extent = scale, .fg = 0xffbf69, .attrs = .{ .bold = true },
+    });
+}
+```
+
+戻り値の `Plot` は系列ごとに独立しています。欠測部分では下の線が見えます。同じセルの点字の点はすべて残り、前景色は最後に描いた線の色になります。背景色や、選択範囲の反転などの属性も残ります。この例ではモノクロでも 16 ms の目安を太字で示します。正確に比較するには数値も併記しましょう。
+
+ラベルは最後に描きます。線が文字に重なると文字は置き換わります。全角文字の片側に線が触れると、もう片側は描画領域の外でも背景色を保ったまま空白になります。
+
 ## 言語別の実装
 
 各リンクは[セル](../tests/trace_parity.py)と[ピクセル](../tests/image_parity.py)の比較テストで実行するコードです。ピクセル描画は任意です。セルのグラフに画像を重ねるときは、ピクセル寸法に加えて表示列数も指定すると、目印と選択位置が揃います。

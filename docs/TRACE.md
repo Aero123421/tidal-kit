@@ -85,6 +85,29 @@ test "a missing frame keeps its place when selecting a spike" {
 - For a custom plot call `brush.sync(plot)` and `plot.raster(area)`. Use `frame.measureImage` for the actual raster dimensions. Draw to an RGB surface and place it through `frame.image`. `raster.point(i, value)` gives the absolute pixel center for an annotation. The [painter](../examples/timing_paint.zig) shares one selection between both renderers.
 - [Stats](../src/trace_stats.zig) computes a compensated 64-bit mean, extrema and their first indices. Check `count` before reading them. Exact rank selection uses up to five passes and 256 counters. Neither operation allocates or reorders samples. The statistics helper is currently a Zig API.
 
+## Add a reference line in Zig
+
+Start each frame with `draw`. Add one or more series with `overlay` using the same canvas and explicit extent. Equal sample counts keep indices aligned. Append this test to the example above.
+
+```zig
+test "compare frame times with a 16 ms budget" {
+    var grid = try ui.Grid.init(std.testing.allocator, 36, 6);
+    defer grid.deinit();
+    const c = grid.canvas();
+    const scale = ui.trace.Extent{ .min = 0, .max = 32 };
+    _ = ui.trace.draw(c, &.{ 8, 24, 12, 10 }, .{
+        .extent = scale, .highlight = .{ .first = 1, .end = 2 },
+    });
+    _ = ui.trace.overlay(c, &.{ 16, 16, 16, 16 }, .{
+        .extent = scale, .fg = 0xffbf69, .attrs = .{ .bold = true },
+    });
+}
+```
+
+Each call returns its own `Plot`. Gaps leave earlier marks visible. A cell combines all Braille dots and uses the last stroke’s foreground. It keeps its background and emphasis, including the reversed selection. Here bold marks the budget in monochrome. For exact comparisons provide a numeric readout as well.
+
+Draw labels last. A stroke replaces text it touches. Hitting either half of a wide glyph blanks the other half, even across a subview edge, preserving its background.
+
 ## Working clients
 
 Each link opens code exercised by the [cell](../tests/trace_parity.py) or [pixel](../tests/image_parity.py) comparison. The pixel surface is optional. When drawing over a cell plot, pass the cell width in columns as well as the pixel dimensions so that marks and selections line up.

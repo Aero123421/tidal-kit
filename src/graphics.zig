@@ -85,6 +85,9 @@ pub fn gradient(canvas: Canvas, rect: Rect, from: Color, to: Color, axis: Axis) 
 pub const Pixels = struct {
     canvas: Canvas,
     mode: enum { braille, half },
+    /// In Braille mode, preserve attributes and add these on each hit.
+    /// The default (null) clears emphasis as usual.
+    braille_add: ?core.Attrs = null,
 
     const Self = @This();
     const dots = [4][2]u8{ .{ 1, 8 }, .{ 2, 16 }, .{ 4, 32 }, .{ 64, 128 } };
@@ -131,7 +134,12 @@ pub const Pixels = struct {
     fn addDots(self: Self, x: usize, y: usize, mask: u8, color: Color) void {
         const cell = self.canvas.get(x, y);
         const bits = if ((cell.cp & 0x1fff00) == 0x2800) cell.cp else 0x2800;
-        self.canvas.put(x, y, bits | mask, .{ .fg = color, .bg = cell.style.bg });
+        var style = core.Style{ .fg = color, .bg = cell.style.bg };
+        if (self.braille_add) |add| {
+            style.attrs = @bitCast(@as(u8, @bitCast(cell.style.attrs)) | @as(u8, @bitCast(add)));
+            style.attrs._pad = 0; // Never copy internal image markers.
+        }
+        self.canvas.put(x, y, bits | mask, style);
     }
 
     pub fn line(self: Self, x0: i32, y0: i32, x1: i32, y1: i32, color: Color) void {
@@ -337,6 +345,19 @@ test "gradients clip against views without rescaling" {
     gradient(sub, .{ .w = 1, .h = 3 }, 1, 2, .diagonal);
     try eq(@as(Color, 1), c.get(1, 0).style.bg);
     try eq(@as(Color, 2), c.get(1, 2).style.bg);
+}
+
+test "Braille attribute composition is opt-in and never propagates image markers" {
+    var grid = try core.Grid.init(std.testing.allocator, 2, 1);
+    defer grid.deinit();
+    const c = grid.canvas();
+    c.clear(.{ .attrs = .{ .reverse = true, ._pad = 1 } });
+    var px = Pixels.braille(c);
+    px.plot(0, 0, 1);
+    px.braille_add = .{ .bold = true };
+    px.plot(2, 0, 1);
+    try eq(core.Attrs{}, c.get(0, 0).style.attrs);
+    try eq(core.Attrs{ .reverse = true, .bold = true }, c.get(1, 0).style.attrs);
 }
 
 test "Braille merges eight dots with background intact and half-blocks preserve both colors" {
