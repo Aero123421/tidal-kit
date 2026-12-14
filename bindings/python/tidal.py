@@ -20,9 +20,10 @@ from enum import Enum, IntFlag, IntEnum
 from functools import lru_cache
 from itertools import count, islice
 from pathlib import Path
-from types import SimpleNamespace, TracebackType
+from types import FrameType, SimpleNamespace, TracebackType
 from typing import (TYPE_CHECKING, Any, AsyncIterable, Callable, ClassVar, ContextManager, Generic,
-                    Iterable, Iterator, Literal, NamedTuple, Optional, Sequence, TypeVar, Union, overload)
+                    Iterable, Iterator, Literal, NamedTuple, NoReturn, Optional, Sequence, SupportsIndex,
+                    TypeVar, Union, cast, overload)
 
 __version__ = "2.0.0"
 __all__ = ["Tidal", "Canvas", "Layer", "Cell", "Attr", "Mode", "Batch", "Decoder",
@@ -82,16 +83,23 @@ _LIVE_ACTIONS = ("update", "log", "finish", "clear")
 _IMAGE_PROTOCOLS = {"cells": 0, "auto": 1, "kitty": 2, "sixel": 3}
 _ALIGNMENTS = ("left", "center", "right")
 
-# Python 3.9 has no runtime Buffer ABC. Keep type hints introspectable
-# without importing typing_extensions in a standalone installation.
+# The ctypes stub names and Buffer ABC are unavailable at runtime on
+# Python 3.9. Keep annotations introspectable without typing_extensions.
 if TYPE_CHECKING:
+    from ctypes import _NamedFuncPointer as _Native
     from typing_extensions import Buffer as _Buffer
+
+    _ByRef = C._CArgObject
     _Indices = array[int]
     _Doubles = array[float]
 else:
     _Buffer = Union[bytes, bytearray, memoryview, array]
+    _Native = C._CFuncPtr
+    _ByRef = type(C.byref(C.c_int()))
     _Indices = array
     _Doubles = array
+
+_Words = C.Array[C.c_uint32]
 _Output = TypeVar("_Output", bound=Union[bytearray, memoryview, _Indices])
 
 
@@ -114,12 +122,12 @@ class Cell(NamedTuple):
 
 
 @lru_cache(maxsize=4)
-def _load(path):
+def _load(path: Path) -> C.CDLL:
     lib = C.CDLL(str(path))
     u, p, b = C.c_uint32, C.c_void_p, C.c_char_p
 
-    def bind(name, result, *args):
-        fn = getattr(lib, "tidal_" + name)
+    def bind(name: str, result: Optional[type], *args: type) -> _Native:
+        fn: _Native = getattr(lib, "tidal_" + name)
         fn.argtypes, fn.restype = args, result
         return fn
 
@@ -181,7 +189,7 @@ def _load(path):
     return lib
 
 
-def _library(path, *, pixels=False):
+def _library(path: _Library, *, pixels: bool = False) -> C.CDLL:
     load = _load_pixels if pixels else _load
     if path is not None:
         return load(Path(path).resolve(strict=True))
@@ -233,7 +241,7 @@ def live_size(stream: Literal["stdout", "stderr"] = "stderr", *,
     return size[0], size[1]
 
 
-def _uint(n, maximum=0x7FFFFFFF):
+def _uint(n: int, maximum: int = 0x7FFFFFFF) -> int:
     if type(n) is not int:
         raise TypeError("Expected an integer")
     if not 0 <= n <= maximum:
@@ -241,12 +249,12 @@ def _uint(n, maximum=0x7FFFFFFF):
     return n
 
 
-def _size(w, h):
+def _size(w: int, h: int) -> None:
     if not _uint(w, 8192) or not _uint(h, 8192) or w * h > _MAX:
         raise ValueError("Expected a nonempty grid of at most 1,048,576 cells")
 
 
-def _rgb(n):
+def _rgb(n: int) -> int:
     return _uint(n, 0xFFFFFF)
 
 
@@ -261,7 +269,7 @@ def _mode(mode: _Mode) -> Mode:
     raise TypeError("Expected a Mode or color mode name")
 
 
-def _attrs(n):
+def _attrs(n: int) -> int:
     return _uint(int(n) if isinstance(n, Attr) else n, 63)
 
 
@@ -276,13 +284,13 @@ def _encode(value: _Text, limit: int = _MAX) -> bytes:
     return data
 
 
-def _scalar(ch):
+def _scalar(ch: str) -> int:
     if type(ch) is not str or len(ch) != 1 or 0xD800 <= ord(ch) <= 0xDFFF:
         raise ValueError("Expected a single Unicode scalar")
     return ord(ch)
 
 
-def _level(value):
+def _level(value: float) -> int:
     if type(value) not in (int, float) or (type(value) is float and not math.isfinite(value)):
         raise ValueError("Expected a finite number")
     return round(1000 * max(0, min(value, 1)))
@@ -311,12 +319,13 @@ class Batch:
     def __len__(self) -> int:
         return len(self._table) // _RECORD.size
 
-    def _pack(self):
+    def _pack(self) -> tuple[bytes, bytes]:
         if self._packed is None:
             self._packed = (bytes(self._table), bytes(self._strings))
         return self._packed
 
-    def _push(self, op, x, y, w, h, value, fg, bg, attrs, data=b""):
+    def _push(self, op: int, x: int, y: int, w: int, h: int, value: int, fg: int, bg: int, attrs: int,
+              data: bytes = b"") -> "Batch":
         if len(self) >= 16384:
             raise ValueError("A batch holds up to 16384 draws")
         if len(self._strings) + len(data) > _MAX:
@@ -355,23 +364,23 @@ class _Owned:
 
     _lib: C.CDLL
 
-    def _adopt(self, handle, destroy):
+    def _adopt(self, handle: int, destroy: Callable[[int], object]) -> None:
         self._owner = threading.current_thread()
         self._handle = handle
         self._cleanup = weakref.finalize(self, destroy, handle)
 
-    def __reduce_ex__(self, protocol):
+    def __reduce_ex__(self, protocol: SupportsIndex) -> NoReturn:
         raise TypeError(f"{type(self).__name__} instances cannot be copied or serialized")
 
     @property
-    def _ctx(self):
+    def _ctx(self) -> int:
         if threading.current_thread() is not self._owner:
             raise RuntimeError(f"Use {type(self).__name__} only on its creating thread")
         if not self._cleanup.alive:
             raise RuntimeError(f"{type(self).__name__} is closed")
         return self._handle
 
-    def _check_screen(self, ui):
+    def _check_screen(self, ui: "_Controls") -> None:
         if not isinstance(ui, Tidal):
             raise TypeError("Expected a Tidal screen")
         if self._lib._handle != ui._lib._handle:
@@ -401,7 +410,7 @@ class ImageMetrics(NamedTuple):
 
 
 @lru_cache(maxsize=4)
-def _measure_image_api(lib):
+def _measure_image_api(lib: C.CDLL) -> _Native:
     try:
         measure = lib.tidal_measure_image
     except AttributeError as err:
@@ -412,11 +421,11 @@ def _measure_image_api(lib):
 
 
 @lru_cache(maxsize=4)
-def _cell_api(lib):
+def _cell_api(lib: C.CDLL) -> C.CDLL:
     u, p, b = C.c_uint32, C.c_void_p, C.c_char_p
 
-    def bind(name, *args):
-        fn = getattr(lib, "tidal_" + name)
+    def bind(name: str, *args: type) -> None:
+        fn: _Native = getattr(lib, "tidal_" + name)
         fn.argtypes, fn.restype = args, u
 
     try:
@@ -431,11 +440,11 @@ def _cell_api(lib):
 
 
 @lru_cache(maxsize=4)
-def _style_api(lib):
+def _style_api(lib: C.CDLL) -> C.CDLL:
     u, p, b = C.c_uint32, C.c_void_p, C.c_char_p
 
-    def bind(name, result, *args):
-        fn = getattr(lib, "tidal_" + name)
+    def bind(name: str, result: Optional[type], *args: type) -> None:
+        fn: _Native = getattr(lib, "tidal_" + name)
         fn.argtypes, fn.restype = args, result
 
     try:
@@ -471,15 +480,15 @@ def contrast_ratio(a: int, b: int, mode: _Mode = Mode.RGB, *,
 
 def ink(bg: int, dark: int, light: int, mode: _Mode = Mode.RGB, *, library: _Library = None) -> int:
     """Choose the higher-contrast foreground. Ties and mono use dark."""
-    return _style_api(_library(library)).tidal_color_ink(_rgb(bg), _rgb(dark), _rgb(light), _mode(mode))
+    return cast(int, _style_api(_library(library)).tidal_color_ink(_rgb(bg), _rgb(dark), _rgb(light), _mode(mode)))
 
 
 @lru_cache(maxsize=4)
-def _oklch_api(lib):
+def _oklch_api(lib: C.CDLL) -> C.CDLL:
     u, d, p = C.c_uint32, C.c_double, C.c_void_p
 
-    def bind(name, result, *args):
-        fn = getattr(lib, "tidal_" + name)
+    def bind(name: str, result: Optional[type], *args: type) -> None:
+        fn: _Native = getattr(lib, "tidal_" + name)
         fn.argtypes, fn.restype = args, result
 
     try:
@@ -522,7 +531,7 @@ class Oklch:
 
     def to_rgb(self, *, library: _Library = None) -> int:
         """Map to sRGB, reducing chroma as needed. Nonfinite components become zero."""
-        return _oklch_api(_library(library)).tidal_oklch_to_rgb(self.l, self.c, self.h)
+        return cast(int, _oklch_api(_library(library)).tidal_oklch_to_rgb(self.l, self.c, self.h))
 
     def in_gamut(self, *, library: _Library = None) -> bool:
         """True when the original color is within sRGB. Nonfinite inputs fail."""
@@ -531,7 +540,7 @@ class Oklch:
     @staticmethod
     def max_chroma(l: float, h: float, *, library: _Library = None) -> float:
         """End of the continuous sRGB chroma range from neutral at this lightness and hue."""
-        return _oklch_api(_library(library)).tidal_oklch_max_chroma(_component(l), _component(h))
+        return cast(float, _oklch_api(_library(library)).tidal_oklch_max_chroma(_component(l), _component(h)))
 
 
 @dataclass(frozen=True)
@@ -582,7 +591,7 @@ def _wrap(wrap: _DocWrap) -> int:
     return _WRAPS.index(wrap)
 
 
-def _wrapped_rows(count):
+def _wrapped_rows(count: int) -> int:
     if count == 0xFFFFFFFF:
         raise ValueError("Tidal rejected wrapped text")
     return count
@@ -638,7 +647,7 @@ class _HintData(C.Structure):
                 ("compact", C.c_char_p), ("compact_len", C.c_uint32), ("priority", C.c_uint32)]
 
 
-def _hint_items(items):
+def _hint_items(items: Iterable[Hint]) -> C.Array[_HintData]:
     if isinstance(items, (str, bytes)):
         raise TypeError("Expected an iterable of hints")
     chosen = tuple(islice(items, 65))
@@ -646,7 +655,7 @@ def _hint_items(items):
         raise ValueError("Expected at most 64 hints")
     remaining = _MAX
 
-    def encode(value):
+    def encode(value: str) -> bytes:
         nonlocal remaining
         if type(value) is not str:
             raise TypeError("Expected a string for hint text")
@@ -670,8 +679,9 @@ def _hint_items(items):
     return rows
 
 
-def _hint_layout(lib, ui, rect, rows, gap, align, pressed=None,
-                 key_fg=0, key_bg=0, key_attrs=0, label_fg=0, label_bg=0, label_attrs=0):
+def _hint_layout(lib: C.CDLL, ui: Optional["_Controls"], rect: _Words, rows: C.Array[_HintData], gap: int,
+                 align: str, pressed: Optional[int] = None, key_fg: int = 0, key_bg: int = 0,
+                 key_attrs: int = 0, label_fg: int = 0, label_bg: int = 0, label_attrs: int = 0) -> HintLayout:
     if not hasattr(lib, "tidal_hints"):
         raise NotImplementedError("Rebuild Tidal for shortcut hints")
     if type(align) is not str or align not in _ALIGNMENTS:
@@ -716,7 +726,8 @@ class FormLayout(NamedTuple):
     message_clipped: bool
 
 
-def _form_row(lib, ui, rect, label, message, status, label_width, min_input, reserve_message, colors):
+def _form_row(lib: C.CDLL, ui: Optional["_Controls"], rect: _Words, label: _Text, message: _Text, status: str,
+              label_width: int, min_input: int, reserve_message: bool, colors: Optional[_Words]) -> FormLayout:
     if not hasattr(lib, "tidal_form_row"):
         raise NotImplementedError("Rebuild Tidal for form rows")
     if type(status) is not str or status not in _FORM_STATUSES:
@@ -769,13 +780,13 @@ class _Controls:
         raise NotImplementedError
 
     @property
-    def _ctx(self):
+    def _ctx(self) -> int:
         raise NotImplementedError
 
-    def _rect(self, x, y, width, height):
+    def _rect(self, x: int, y: int, width: int, height: int) -> _Words:
         return (C.c_uint32 * 4)(*_clip(self.bounds, x, y, width, height))
 
-    def _clipped_rect(self, x, y, width, height):
+    def _clipped_rect(self, x: int, y: int, width: Optional[int], height: Optional[int]) -> _Words:
         bounds = self.bounds
         w = bounds[2] if width is None else width
         h = bounds[3] if height is None else height
@@ -815,7 +826,9 @@ class _Controls:
         data = _bitmap(data, src_width, src_height, 3, limit=16 * _MAX)
         self._draw_rgb((data, src_width, src_height), x, y, width, height, fit, mode, background)
 
-    def _draw_rgb(self, source, x, y, width, height, fit, mode, background):
+    def _draw_rgb(self, source: Union["PixelSurface", tuple[bytes, int, int]], x: int, y: int,
+                  width: Optional[int], height: Optional[int], fit: _Fit, mode: _ImageMode,
+                  background: int) -> None:
         if not hasattr(self._lib, "tidal_draw_rgb"):
             raise RuntimeError("Rebuild Tidal for RGB cell drawing")
         fits = ("contain", "stretch", "cover")
@@ -824,12 +837,12 @@ class _Controls:
             raise ValueError("Expected fit to be contain, stretch or cover")
         if type(mode) is not str or mode not in modes:
             raise ValueError("Expected image mode to be quadrants, half or mono")
-        fit, mode = fits.index(fit), modes.index(mode)
+        fit_id, mode_id = fits.index(fit), modes.index(mode)
         area = self._clipped_rect(x, y, width, height)
         background = _rgb(background)
         data, w, h = source._buffer() if isinstance(source, PixelSurface) else source
         if not self._lib.tidal_draw_rgb(self._ctx, *area, data, 3 * w * h,
-                                        w, h, fit, mode, background):
+                                        w, h, fit_id, mode_id, background):
             raise ValueError("Tidal rejected the RGB image or placement")
 
     def capture_layer(self, x: int = 0, y: int = 0, width: Optional[int] = None,
@@ -920,7 +933,7 @@ class _Controls:
         data = _encode(text)
         colors = _colors(theme)
         rect = self._rect(x, y, width, height)
-        rows = self._lib.tidal_markdown(self._ctx, rect, data, len(data), _uint(offset, 0xFFFFFFFF), colors)
+        rows: int = self._lib.tidal_markdown(self._ctx, rect, data, len(data), _uint(offset, 0xFFFFFFFF), colors)
         if rows == 0xFFFFFFFF:
             raise ValueError("Tidal rejected Markdown")
         return rows
@@ -1067,7 +1080,7 @@ class Tidal(_Owned, _Controls):
         if not hasattr(self._lib, "tidal_fitted_width"):
             raise NotImplementedError("Rebuild Tidal for fitted widths")
         data = _encode(value)
-        return self._lib.tidal_fitted_width(data, len(data), _uint(limit, 0xFFFFFFFF))
+        return cast(int, self._lib.tidal_fitted_width(data, len(data), _uint(limit, 0xFFFFFFFF)))
 
     def resize(self, width: int, height: int) -> None:
         _size(width, height)
@@ -1092,8 +1105,9 @@ class Tidal(_Owned, _Controls):
         """Draw a clipped line of str or UTF-8 bytes. Return cells drawn."""
         data = _encode(value)
         limit = self.width if max_width is None else _uint(max_width)
-        return self._lib.tidal_text(self._ctx, _uint(x), _uint(y), limit, data,
-                                    len(data), _rgb(fg), _rgb(bg), _attrs(attrs))
+        cells: int = self._lib.tidal_text(self._ctx, _uint(x), _uint(y), limit, data,
+                                          len(data), _rgb(fg), _rgb(bg), _attrs(attrs))
+        return cells
 
     def wrapped_text(self, x: int, y: int, width: int, height: int, label: Union[str, bytes],
                      *, offset: int = 0, wrap: _DocWrap = "word",
@@ -1109,7 +1123,7 @@ class Tidal(_Owned, _Controls):
         """Measure the first ANSI line in cells, before clipping or scrolling."""
         self._ctx
         data = _encode(value)
-        width = _cell_api(self._lib).tidal_ansi_width(data, len(data), _uint(tab_stop, 255))
+        width: int = _cell_api(self._lib).tidal_ansi_width(data, len(data), _uint(tab_stop, 255))
         if width == 0xFFFFFFFF:
             raise ValueError("Tidal rejected ANSI measurement")
         return width
@@ -1124,7 +1138,7 @@ class Tidal(_Owned, _Controls):
         if type(colors) is not str or colors not in policies:
             raise ValueError("Expected colors='all', 'foreground' or 'plain'")
         limit = self.width if max_width is None else _uint(max_width)
-        drawn = _cell_api(self._lib).tidal_ansi_line(
+        drawn: int = _cell_api(self._lib).tidal_ansi_line(
             self._ctx, _uint(x), _uint(y), limit, data, len(data), _rgb(fg), _rgb(bg),
             _attrs(attrs), _uint(scroll), _uint(tab_stop, 255), policies.index(colors))
         if drawn == 0xFFFFFFFF:
@@ -1304,7 +1318,7 @@ class Canvas(_Controls):
         self._owner, self._revision = self._ui._cleanup, self._ui._revision
 
     @property
-    def _ctx(self):
+    def _ctx(self) -> int:
         if self._ui._cleanup is not self._owner or self._ui._revision != self._revision:
             raise RuntimeError("Canvas expired after draw, resize or screen replacement")
         return self._ui._ctx
@@ -1379,7 +1393,7 @@ class MousePixel:
     cell_w: int
     cell_h: int
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         for value in (self.x, self.y, self.cell_w, self.cell_h):
             _uint(value, 0xFFFFFFFF)
         if not self.cell_w or not self.cell_h:
@@ -1398,7 +1412,7 @@ class MouseEvent:
     shift: bool = False
     pixel: Optional[MousePixel] = None
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         p = self.pixel
         if p is not None:
             if not isinstance(p, MousePixel):
@@ -1447,7 +1461,7 @@ _MOUSE_KINDS = ("press", "release", "move")
 _input_order = count()
 
 
-def _paste_event(data, truncated, started):
+def _paste_event(data: bytes, truncated: bool, started: Optional[int]) -> PasteEvent:
     event = PasteEvent(data, truncated)
     if started is not None:
         # Internal routing metadata, outside the public value and equality.
@@ -1460,17 +1474,18 @@ class _Events:
 
     __slots__ = ("limit", "paste", "truncated", "started")
 
-    def __init__(self, limit):
+    def __init__(self, limit: int) -> None:
         self.limit = _uint(limit, _MAX)
         self.paste = bytearray()
         self.reset()
 
-    def reset(self):
+    def reset(self) -> None:
         self.paste.clear()
         self.truncated = False
-        self.started = None
+        self.started: Optional[int] = None
 
-    def decode(self, words, read_pixel=None):
+    def decode(self, words: Union[C.Array[C.c_char], _Words],
+               read_pixel: Optional[Callable[[], Optional[MousePixel]]] = None) -> Optional[Event]:
         kind, code, cp, flags, x, y = _EVENT.unpack_from(words)
         if kind == 1:
             return KeyEvent(_KEYS[code], chr(cp) if code == 0 else "",
@@ -1519,10 +1534,10 @@ class Decoder:
         self._out = C.create_string_buffer(_EVENT.size)
         self.reset()
 
-    def __reduce_ex__(self, protocol):
+    def __reduce_ex__(self, protocol: SupportsIndex) -> NoReturn:
         raise TypeError("A Tidal decoder cannot be copied or serialized")
 
-    def _check(self):
+    def _check(self) -> None:
         if threading.current_thread() is not self._owner:
             raise RuntimeError("Use the decoder only on its creating thread")
 
@@ -1548,7 +1563,7 @@ class Decoder:
             raise ValueError("Feed up to 65536 bytes at a time")
         data = bytes(data)
 
-        def events():
+        def events() -> Iterator[Event]:
             self._check()
             for b in data:
                 yield from self._step(b)
@@ -1559,7 +1574,7 @@ class Decoder:
         self._check()
         return list(self._step(257))
 
-    def _step(self, action):
+    def _step(self, action: int) -> Iterator[Event]:
         step = self._lib.tidal_parser_step
         while True:
             emitted = step(self._state, action, self._out)
@@ -1579,16 +1594,16 @@ class _TextMetricsData(C.Structure):
                 ("fallback", C.c_uint32), ("missing", C.c_uint32)]
 
 
-def _pixels_binder(lib):
-    def bind(name, result, *args):
-        fn = getattr(lib, "tidal_pixels_" + name)
+def _pixels_binder(lib: C.CDLL) -> Callable[..., _Native]:
+    def bind(name: str, result: Optional[type], *args: type) -> _Native:
+        fn: _Native = getattr(lib, "tidal_pixels_" + name)
         fn.argtypes, fn.restype = args, result
         return fn
     return bind
 
 
 @lru_cache(maxsize=4)
-def _load_pixels(path):
+def _load_pixels(path: Path) -> C.CDLL:
     """Load the independent pixel ABI on first use."""
     lib = C.CDLL(str(path))
     u, i, p, b, f = C.c_uint32, C.c_int32, C.c_void_p, C.c_char_p, C.c_float
@@ -1653,7 +1668,7 @@ class PngError(ValueError):
         super().__init__("PNG decode failed: " + self.status.name.lower().replace("_", " "))
 
 
-def _pixel_size(width, height, limit=8 * _MAX):
+def _pixel_size(width: int, height: int, limit: int = 8 * _MAX) -> None:
     if not _uint(width, 8192) or not _uint(height, 8192) or width * height > limit:
         raise ValueError(f"Expected a nonempty image of at most {limit:,} pixels")
 
@@ -1667,11 +1682,11 @@ def _number(value: float, low: float = -_MAX, high: float = _MAX) -> float:
 
 
 @lru_cache(maxsize=4)
-def _motion_api(lib):
+def _motion_api(lib: C.CDLL) -> C.CDLL:
     u, p, d = C.c_uint32, C.c_void_p, C.c_double
 
-    def bind(name, *args):
-        fn = getattr(lib, "tidal_" + name)
+    def bind(name: str, *args: type) -> None:
+        fn: _Native = getattr(lib, "tidal_" + name)
         fn.argtypes, fn.restype = args, u
 
     if lib is None:
@@ -1740,10 +1755,10 @@ class Transition:
         if not self._api.tidal_transition_init(self._state, _number(initial, -1e100, 1e100)):
             raise ValueError("Invalid initial value")
 
-    def __reduce_ex__(self, protocol):
+    def __reduce_ex__(self, protocol: SupportsIndex) -> NoReturn:
         raise TypeError("Use a separate Transition for each value")
 
-    def _check(self):
+    def _check(self) -> None:
         if threading.current_thread() is not self._owner:
             raise RuntimeError("Use Transition only on its creating thread")
 
@@ -1767,13 +1782,14 @@ class Transition:
         return TransitionSample(self._out.value, bool(active))
 
 
-def _integer(value, low=-(1 << 31), high=(1 << 31) - 1):
+def _integer(value: int, low: int = -(1 << 31), high: int = (1 << 31) - 1) -> int:
     if type(value) is not int:
         raise TypeError("Expected an integer")
-    return _number(value, low, high)
+    _number(value, low, high)
+    return value
 
 
-def _box(x, y, width, height):
+def _box(x: float, y: float, width: float, height: float) -> tuple[float, float, float, float]:
     return _number(x), _number(y), _number(width, 0), _number(height, 0)
 
 
@@ -1793,7 +1809,7 @@ class _GradientData(C.Structure):
 
 
 @lru_cache(maxsize=4)
-def _gradient_api(lib):
+def _gradient_api(lib: C.CDLL) -> C.CDLL:
     if lib is None:
         lib = _library(None, pixels=True)
     u, p, f = C.c_uint32, C.c_void_p, C.c_float
@@ -1872,7 +1888,7 @@ class Gradient:
         return out[0], out[1]
 
 
-def _gradient_data(gradient):
+def _gradient_data(gradient: Gradient) -> _ByRef:
     if not isinstance(gradient, Gradient):
         raise TypeError("Expected a Gradient")
     return C.byref(gradient._data)
@@ -1915,7 +1931,7 @@ def _bitmap(data: _Buffer, width: int, height: int, channels: int, *, limit: int
 
 
 @lru_cache(maxsize=4)
-def _path_api(lib):
+def _path_api(lib: C.CDLL) -> C.CDLL:
     u, p, f = C.c_uint32, C.c_void_p, C.c_float
     bind = _pixels_binder(lib)
     try:
@@ -1931,7 +1947,7 @@ def _path_api(lib):
 
 
 @lru_cache(maxsize=4)
-def _path_queries(lib):
+def _path_queries(lib: Optional[C.CDLL]) -> C.CDLL:
     if lib is None:
         lib = _library(None, pixels=True)
     u, i, p, f = C.c_uint32, C.c_int32, C.c_void_p, C.c_float
@@ -1947,7 +1963,7 @@ def _path_queries(lib):
     return lib
 
 
-def _transform_queries(library):
+def _transform_queries(library: _Library) -> C.CDLL:
     return _path_queries(None if library is None else _library(library, pixels=True))
 
 
@@ -2026,7 +2042,7 @@ class Transform:
     tx: float = 0
     ty: float = 0
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         for n in (self.a, self.b, self.c, self.d, self.tx, self.ty):
             _number(n)
 
@@ -2059,7 +2075,7 @@ class Transform:
             raise ValueError("Transform is singular or its inverse is out of range")
         return Transform(*out)
 
-    def _map(self, fn, x, y) -> tuple[float, float]:
+    def _map(self, fn: _Native, x: float, y: float) -> tuple[float, float]:
         out = (C.c_float * 2)()
         if not fn(_matrix(self), _number(x), _number(y), out):
             raise ValueError("Transformed coordinates out of range")
@@ -2074,7 +2090,7 @@ class Transform:
         return self._map(_transform_queries(library).tidal_pixels_transform_vector, dx, dy)
 
 
-def _matrix(t):
+def _matrix(t: Optional[Transform]) -> Optional[C.Array[C.c_float]]:
     if t is None:
         return None
     if not isinstance(t, Transform):
@@ -2082,13 +2098,13 @@ def _matrix(t):
     return (C.c_float * 6)(t.a, t.b, t.c, t.d, t.tx, t.ty)
 
 
-def _fill_rule(rule):
+def _fill_rule(rule: FillRule) -> int:
     if not isinstance(rule, FillRule):
         raise TypeError("Expected a FillRule")
     return rule.value
 
 
-def _stroke_width(width):
+def _stroke_width(width: float) -> float:
     if not _number(width, 0, 16384):
         raise ValueError("Stroke width must be positive")
     return width
@@ -2123,7 +2139,7 @@ class VectorPath(_Owned):
             raise ValueError(message)
         self._adopt(handle, self._lib.tidal_pixels_path_destroy)
 
-    def _hit(self, fn, transform, option, x, y):
+    def _hit(self, fn: _Native, transform: Optional[Transform], option: float, x: float, y: float) -> bool:
         matrix = _matrix(transform)
         result = fn(self._ctx, matrix, option, _number(x), _number(y))
         if result < 0:
@@ -2177,7 +2193,7 @@ class _ImageView(C.Structure):
 
 
 @lru_cache(maxsize=4)
-def _view_api(lib):
+def _view_api(lib: C.CDLL) -> C.CDLL:
     u, i, p, d = C.c_uint32, C.c_int32, C.c_void_p, C.c_double
     v = C.POINTER(_ImageView)
     bind = _pixels_binder(lib)
@@ -2215,45 +2231,45 @@ class ImageViewport:
             raise ValueError("Invalid image viewport dimensions")
         self._state = state
 
-    def __deepcopy__(self, memo):
+    def __deepcopy__(self, memo: dict[int, object]) -> "ImageViewport":
         # Published records never change. Share the CDLL instead of copying its pointers.
         from copy import copy
         return copy(self)
 
     @property
     def source_width(self) -> int:
-        return self._state.source_width
+        return cast(int, self._state.source_width)
 
     @property
     def source_height(self) -> int:
-        return self._state.source_height
+        return cast(int, self._state.source_height)
 
     @property
     def width(self) -> int:
-        return self._state.width
+        return cast(int, self._state.width)
 
     @property
     def height(self) -> int:
-        return self._state.height
+        return cast(int, self._state.height)
 
     @property
     def center_x(self) -> float:
-        return self._state.center_x
+        return cast(float, self._state.center_x)
 
     @property
     def center_y(self) -> float:
-        return self._state.center_y
+        return cast(float, self._state.center_y)
 
     @property
     def zoom(self) -> float:
-        return self._state.zoom
+        return cast(float, self._state.zoom)
 
     @property
     def scale(self) -> float:
         """Display pixels per source pixel."""
-        return self._lib.tidal_pixels_view_scale(self._state)
+        return cast(float, self._lib.tidal_pixels_view_scale(self._state))
 
-    def _change(self, fn, *args):
+    def _change(self, fn: _Native, *args: float) -> None:
         # ctypes releases the GIL. Never mutate a record borrowed by a draw
         # or shared with a shallow copy of this viewport.
         state = _ImageView.from_buffer_copy(self._state)
@@ -2282,7 +2298,7 @@ class ImageViewport:
         """Set zoom relative to fit (1..8192), anchored at a display point."""
         self._change(self._lib.tidal_pixels_view_zoom_at, _number(zoom), _number(x), _number(y))
 
-    def _map(self, fn, x, y):
+    def _map(self, fn: _Native, x: float, y: float) -> tuple[float, float]:
         out = (C.c_double * 2)()
         if not fn(self._state, _number(x), _number(y), out):
             raise ValueError("Invalid image viewport projection")
@@ -2327,13 +2343,13 @@ class PixelSurface(_Owned):
 
     @property
     def width(self) -> int:
-        return self._lib.tidal_pixels_width(self._ctx)
+        return cast(int, self._lib.tidal_pixels_width(self._ctx))
 
     @property
     def height(self) -> int:
-        return self._lib.tidal_pixels_height(self._ctx)
+        return cast(int, self._lib.tidal_pixels_height(self._ctx))
 
-    def _unclipped(self):
+    def _unclipped(self) -> None:
         self._ctx
         if self._depth:
             raise RuntimeError("Cannot replace the image inside a clip")
@@ -2345,7 +2361,7 @@ class PixelSurface(_Owned):
         if not self._lib.tidal_pixels_resize(self._ctx, width, height):
             raise MemoryError("Pixel surface resize failed")
 
-    def _buffer(self):
+    def _buffer(self) -> tuple[int, int, int]:
         # Use the allocation's actual dimensions even in subclasses. Borrow
         # only until the next synchronous native call, never across a resize.
         ctx = self._ctx
@@ -2366,7 +2382,7 @@ class PixelSurface(_Owned):
             if x < w and y < h:
                 return int.from_bytes(C.string_at(data + 3 * (y * w + x), 3), "big")
         else:
-            color = sample(self._ctx, x, y)
+            color: int = sample(self._ctx, x, y)
             if color != 0xFFFFFFFF:
                 return color
         raise ValueError("Pixel outside the image")
@@ -2428,7 +2444,7 @@ class PixelSurface(_Owned):
         self._unclipped()
         self._load_png(data, 0, 0, background, 2)  # TIDAL_PNG_EXACT
 
-    def _load_png(self, data, max_width, max_height, background, flags):
+    def _load_png(self, data: _Buffer, max_width: int, max_height: int, background: int, flags: int) -> None:
         with memoryview(data) as view:
             if view.nbytes > 16 * _MAX:
                 raise PngError(PngStatus.TOO_LARGE)
@@ -2444,7 +2460,7 @@ class PixelSurface(_Owned):
         else:
             raise RuntimeError("Rebuild Tidal Pixels for this PNG operation")
 
-    def _draw(self, fn, *args):
+    def _draw(self, fn: _Native, *args: object) -> None:
         if not fn(self._ctx, *args):
             raise ValueError(f"{fn.__name__} failed")
 
@@ -2537,13 +2553,14 @@ class PixelSurface(_Owned):
                 raise ValueError("Invalid pixel trace geometry or stroke")
         return plot
 
-    def _check_path(self, path):
+    def _check_path(self, path: VectorPath) -> None:
         if not isinstance(path, VectorPath):
             raise TypeError("Expected a VectorPath")
         if path._lib._handle != self._lib._handle:
             raise ValueError("Path and surface must use the same Tidal Pixels library")
 
-    def _paint_path(self, path, name, transform, option, color, alpha):
+    def _paint_path(self, path: VectorPath, name: str, transform: Optional[Transform], option: float,
+                    color: int, alpha: int) -> None:
         self._check_path(path)
         fn = getattr(path._lib, name)
         matrix = _matrix(transform)
@@ -2615,10 +2632,9 @@ class PixelSurface(_Owned):
         radius, alpha = _number(radius, 0), _uint(alpha, 255)
         # Both owners stay live on this thread for the synchronous call.
         # The native compositor requires disjoint source and destination.
-        data, w, h = source._buffer()
+        address, w, h = source._buffer()
         size = 3 * w * h
-        if source is self:
-            data = C.string_at(data, size)
+        data = C.string_at(address, size) if source is self else address
         self._draw(self._lib.tidal_pixels_composite, data, size, w, h,
                    *box, radius, alpha)
 
@@ -2681,8 +2697,8 @@ class PixelSurface(_Owned):
              bold: bool = False, tracking: float = 0, alpha: int = 255) -> float:
         """Draw from the top left and return the advance in pixels."""
         font = _font(value, size, bold, tracking)
-        advance = self._lib.tidal_pixels_text(self._ctx, _number(x), _number(y), *font,
-                                              _rgb(color), _uint(alpha, 255))
+        advance: float = self._lib.tidal_pixels_text(self._ctx, _number(x), _number(y), *font,
+                                                     _rgb(color), _uint(alpha, 255))
         if advance < 0:
             raise ValueError("Expected valid UTF-8 pixel text")
         return advance
@@ -2695,7 +2711,7 @@ class PixelSurface(_Owned):
             raise TypeError("Expected a Tidal screen or Canvas")
         ui._draw_rgb(self, x, y, width, height, fit, mode, background)
 
-    def _kitty(self, fn, image_id, *placement):
+    def _kitty(self, fn: _Native, image_id: int, *placement: int) -> bytes:
         if not _uint(image_id, 0xFFFFFFFF):
             raise ValueError("Kitty image IDs must be nonzero")
         return self._encoded(fn(self._ctx, image_id, *placement), "Kitty command")
@@ -2723,7 +2739,7 @@ _OnEvent = Callable[[Event], Optional[Action]]
 _Callback = Callable[[], Optional[Action]]
 
 
-def _sync_callback(name, callback):
+def _sync_callback(name: str, callback: object) -> None:
     if not callable(callback):
         raise TypeError(f"Expected callable {name}")
     for fn in (callback, getattr(callback, "__call__", None)):
@@ -2731,7 +2747,8 @@ def _sync_callback(name, callback):
             raise TypeError(f"{name} must be synchronous. Use run_async for async data sources")
 
 
-def _callbacks(draw, on_event, on_tick, on_wake=None):
+def _callbacks(draw: _Draw, on_event: _OnEvent, on_tick: Optional[_Callback],
+               on_wake: Optional[_Callback] = None) -> None:
     _sync_callback("draw", draw)
     _sync_callback("on_event", on_event)
     if on_tick is not None:
@@ -2740,7 +2757,7 @@ def _callbacks(draw, on_event, on_tick, on_wake=None):
         _sync_callback("on_wake", on_wake)
 
 
-def _action(value):
+def _action(value: Optional[Action]) -> Action:
     if value is None:
         return Action.IGNORE
     if not isinstance(value, Action):
@@ -2748,7 +2765,7 @@ def _action(value):
     return value
 
 
-def _paint(draw, ui, frames):
+def _paint(draw: Callable[[Tidal], object], ui: Tidal, frames: Union["App", "TestScreen"]) -> None:
     owner, revision = ui._cleanup, ui._revision
     ui._frames = frames
     try:
@@ -2768,12 +2785,12 @@ class _FrameData(C.Structure):
 
 
 @lru_cache(maxsize=4)
-def _app_api(lib):
+def _app_api(lib: C.CDLL) -> C.CDLL:
     """Bind only on entry, using the exact library that owns the screen."""
     u, p = C.c_uint32, C.c_void_p
 
-    def bind(name, result, *args):
-        fn = getattr(lib, "tidal_" + name)
+    def bind(name: str, result: Optional[type], *args: type) -> None:
+        fn: _Native = getattr(lib, "tidal_" + name)
         fn.argtypes, fn.restype = args, result
 
     try:
@@ -2887,7 +2904,7 @@ class App:
         self._ready = False
         self._stopped = self._started = self._running = False
 
-    def __reduce_ex__(self, protocol):
+    def __reduce_ex__(self, protocol: SupportsIndex) -> NoReturn:
         raise TypeError("App sessions cannot be copied or serialized")
 
     @property
@@ -2897,15 +2914,15 @@ class App:
 
     # Python can run these callbacks between arbitrary instructions, even
     # while this thread holds _lock. No stop(), terminal calls or user code.
-    def _request_exit(self, signum, frame):
+    def _request_exit(self, signum: int, frame: Optional[FrameType]) -> None:
         if self._termination_signal is None:
             self._termination_signal = signum
         self._stopped = True
 
-    def _request_resize(self, signum, frame):
+    def _request_resize(self, signum: int, frame: Optional[FrameType]) -> None:
         self._resize_pending = True
 
-    def _install_signals(self):
+    def _install_signals(self) -> None:
         assert self._signals is not None
         if sys.platform == "win32" or os.name != "posix":
             raise NotImplementedError("handle_signals requires POSIX")
@@ -2927,7 +2944,7 @@ class App:
             self._signals.callback(signal.signal, sig, previous)
             signal.signal(sig, handler)
 
-    def _watch_signals(self):
+    def _watch_signals(self) -> None:
         """Let a blocked native write observe signals before Python gets control."""
         assert self._signals is not None
         watch = getattr(self._lib, "tidal_app_watch_signals", None)
@@ -3035,7 +3052,7 @@ class App:
             else:  # Python 3.9 and 3.10
                 raise exc.with_traceback(traceback) from cleanup
 
-    def _close(self):
+    def _close(self) -> None:
         # A notifier or stop request borrows handles only under this lock.
         with self._lock:
             self._ready = False
@@ -3054,7 +3071,7 @@ class App:
                 if self._signals is not None:
                     self._signals.close()
 
-    def _notify_locked(self):
+    def _notify_locked(self) -> None:
         if not self._lib.tidal_waker_notify(self._waker):
             raise OSError("Tidal could not wake the terminal")
 
@@ -3084,7 +3101,8 @@ class App:
                     request(self._session)
                 self._notify_locked()
 
-    def _validate(self, draw, on_event, on_tick, on_wake=None):
+    def _validate(self, draw: _Draw, on_event: _OnEvent, on_tick: Optional[_Callback],
+                  on_wake: Optional[_Callback] = None) -> None:
         _callbacks(draw, on_event, on_tick, on_wake)
         if self._tick_ms and on_tick is None:
             raise TypeError("A positive tick_ms requires an on_tick callback")
@@ -3133,7 +3151,8 @@ class App:
             return MousePixel(*struct.unpack_from("<4I", self._pixel_words))
         return None
 
-    def _loop(self, draw, on_event, on_tick, on_wake):
+    def _loop(self, draw: _Draw, on_event: _OnEvent, on_tick: Optional[_Callback],
+              on_wake: Optional[_Callback]) -> None:
         words = (C.c_uint32 * 6)()
         read_pixel = self._read_pixel if self._mouse_pixels else None
         redraw = 0
@@ -3156,6 +3175,8 @@ class App:
                     continue
                 action = on_event(event)
             elif step == 2:
+                if on_tick is None:
+                    raise RuntimeError("Received tick without on_tick")
                 action = on_tick()
             elif step == 3:
                 self._ui.resize(*_EVENT.unpack_from(words)[:2])
@@ -3371,7 +3392,7 @@ Theme.HIGH_CONTRAST_LIGHT = Theme(bg=0xFFFFFF, fg=0x081420, muted=0x30184A,
                                   edge=0x72798A, accent=0x001756, selected=0xE5F0FF)
 
 
-def _colors(theme):
+def _colors(theme: Optional[Theme]) -> Optional[_Words]:
     if theme is None:
         return None
     if not isinstance(theme, Theme):
@@ -3380,7 +3401,7 @@ def _colors(theme):
                             _rgb(theme.edge), _rgb(theme.accent), _rgb(theme.selected))
 
 
-def _area(ui, x, y, width, height):
+def _area(ui: Tidal, x: int, y: int, width: Optional[int], height: Optional[int]) -> tuple[int, int, int, int]:
     if not isinstance(ui, Tidal):
         raise TypeError("Expected a Tidal screen")
     ui._ctx
@@ -3393,18 +3414,18 @@ def _area(ui, x, y, width, height):
     return x, y, w, h
 
 
-def _flag(value):
+def _flag(value: object) -> int:
     if type(value) is not bool:
         raise TypeError("Expected a bool")
     return int(value)
 
 
-def _button_state(focused, pressed, disabled):
+def _button_state(focused: bool, pressed: bool, disabled: bool) -> int:
     focus, hold, inactive = _flag(focused), _flag(pressed), _flag(disabled)
     return 3 if inactive else 2 if hold else focus
 
 
-def _event_words(event):
+def _event_words(event: Event) -> bytes:
     if isinstance(event, FocusEvent):
         return _EVENT.pack(3, 0, _flag(event.focused), 0, 0, 0)
     if not isinstance(event, (KeyEvent, MouseEvent)):
@@ -3422,7 +3443,7 @@ def _event_words(event):
                        mods, _uint(event.x), _uint(event.y))
 
 
-def _pixel_event(event):
+def _pixel_event(event: Event) -> tuple[_Words, Optional[_Words]]:
     # Input words are little-endian. The optional pixel record is host-endian.
     data = _EVENT.pack(4, 0, 0, 0, 0, 0) if isinstance(event, PasteEvent) else _event_words(event)
     words = (C.c_uint32 * 6).from_buffer_copy(data)
@@ -3434,17 +3455,17 @@ def _pixel_event(event):
 
 
 @lru_cache(maxsize=16)
-def _widget_api(lib, kind):
+def _widget_api(lib: C.CDLL, kind: str) -> SimpleNamespace:
     api = SimpleNamespace()
     prefix = "picker" if kind == "multi_picker" else kind
     u, p, b = C.c_uint32, C.c_void_p, C.c_char_p
 
-    def bind(name, result, *args, optional=False):
+    def bind(name: str, result: Optional[type], *args: type, optional: bool = False) -> None:
         try:
-            fn = getattr(lib, f"tidal_{prefix}_{name}")
+            fn: _Native = getattr(lib, f"tidal_{prefix}_{name}")
         except AttributeError as err:
             if optional:
-                def missing(*_args):
+                def missing(*_args: object) -> NoReturn:
                     raise NotImplementedError(f"Rebuild Tidal for {kind}.{name}")
                 setattr(api, name, missing)
                 return
@@ -3606,7 +3627,7 @@ class SplitLayout(NamedTuple):
     second: tuple[int, int, int, int]
 
 
-def _layout_int(name, value, low, high):
+def _layout_int(name: str, value: int, low: int, high: int) -> int:
     if type(value) is not int:
         raise TypeError(f"{name} must be an integer")
     if not low <= value <= high:
@@ -3614,7 +3635,7 @@ def _layout_int(name, value, low, high):
     return value
 
 
-def _layout_rect(name, area):
+def _layout_rect(name: str, area: _Area) -> _Words:
     if not isinstance(area, (tuple, list)) or len(area) != 4:
         raise TypeError(f"Expected {name} (x, y, width, height)")
     return (C.c_uint32 * 4)(*(_layout_int(name, n, 0, 8192) for n in area))
@@ -3643,11 +3664,11 @@ class Split:
         self._storage = (C.c_uint32 * 12)()  # position, dragging, reserved[10]
         self.position = position
 
-    def __reduce_ex__(self, protocol):
+    def __reduce_ex__(self, protocol: SupportsIndex) -> NoReturn:
         raise TypeError("Use Split(split.position) to start an independent divider")
 
     @property
-    def _state(self):
+    def _state(self) -> _Words:
         if threading.current_thread() is not self._owner:
             raise RuntimeError("Use Split only on its creating thread")
         return self._storage
@@ -3662,7 +3683,7 @@ class Split:
 
     @position.setter
     def position(self, value: int) -> None:
-        self._state[:] = (_layout_int("position", value, 0, 9999),) + (0,) * 11
+        self._state[:] = [_layout_int("position", value, 0, 9999), *(0,) * 11]
 
     @property
     def dragging(self) -> bool:
@@ -3728,7 +3749,7 @@ class Arrangement(NamedTuple):
 
 
 @lru_cache(maxsize=4)
-def _arrange_api(lib):
+def _arrange_api(lib: C.CDLL) -> _Native:
     u, p = C.c_uint32, C.c_void_p
     try:
         fn = lib.tidal_arrange
@@ -3784,7 +3805,7 @@ _TILE_NONE = 0xFFFFFFFF
 
 
 @lru_cache(maxsize=4)
-def _tiles_api(lib):
+def _tiles_api(lib: C.CDLL) -> C.CDLL:
     u, p = C.c_uint32, C.c_void_p
     try:
         lib.tidal_tiles_layout.argtypes, lib.tidal_tiles_layout.restype = (p, u, p, u, u, p), u
@@ -3812,7 +3833,7 @@ class Tiles:
     gap_x: int
     gap_y: int
     _api: C.CDLL = field(repr=False, compare=False)
-    _data: C.Array = field(repr=False, compare=False)
+    _data: _Words = field(repr=False, compare=False)
 
     def __init__(self, area: _Area, count: int, *, min_width: int, min_height: int,
                  gap_x: int = 0, gap_y: int = 0, max_columns: int = 0, max_rows: int = 0,
@@ -3860,7 +3881,7 @@ class Tiles:
 _MapMode = Literal["free", "inside", "clamp"]
 
 
-def _map_coordinate(value):
+def _map_coordinate(value: float) -> float:
     return _number(value, -(1 << 40), 1 << 40)
 
 
@@ -3898,7 +3919,8 @@ class PaneMap:
             raise ValueError("Invalid pane projection")
         return out[0], out[1]
 
-    def _to_raster(self, fn, mode, *args):
+    def _to_raster(self, fn: _Native, mode: str,
+                   *args: Union[float, _Words, None]) -> Optional[tuple[float, float]]:
         modes = ("free", "inside", "clamp")
         if type(mode) is not str or mode not in modes:
             raise ValueError("Expected mode='free', 'inside' or 'clamp'")
@@ -3954,11 +3976,11 @@ class Gesture:
         if not self._api.init(self._storage, _uint(repeat_ms, 0xFFFFFFFF), _uint(slop_px, 65535)):
             raise ValueError("Invalid gesture options")
 
-    def __reduce_ex__(self, protocol):
+    def __reduce_ex__(self, protocol: SupportsIndex) -> NoReturn:
         raise TypeError("Use a separate Gesture for each target")
 
     @property
-    def _state(self):
+    def _state(self) -> _Words:
         if threading.current_thread() is not self._owner:
             raise RuntimeError("Use Gesture only on its creating thread")
         return self._storage
@@ -4020,11 +4042,11 @@ class Slider:
         if not self._api.init(self._storage, _uint(maximum), _uint(value), _uint(page)):
             raise ValueError("Expected a positive maximum and value and page in 0..maximum")
 
-    def __reduce_ex__(self, protocol):
+    def __reduce_ex__(self, protocol: SupportsIndex) -> NoReturn:
         raise TypeError("Use a separate Slider for each control")
 
     @property
-    def _state(self):
+    def _state(self) -> _Words:
         if threading.current_thread() is not self._owner:
             raise RuntimeError("Use Slider only on its creating thread")
         return self._storage
@@ -4091,11 +4113,11 @@ class _ScaleData(C.Structure):
 
 
 @lru_cache(maxsize=4)
-def _scale_api(lib):
+def _scale_api(lib: C.CDLL) -> C.CDLL:
     u, d, p = C.c_uint32, C.c_double, C.c_void_p
 
-    def bind(name, *args):
-        fn = getattr(lib, "tidal_scale_" + name)
+    def bind(name: str, *args: type) -> None:
+        fn: _Native = getattr(lib, "tidal_scale_" + name)
         fn.argtypes, fn.restype = args, u
 
     try:
@@ -4118,7 +4140,7 @@ def _scale_sample(value: float) -> float:
         return math.nan  # An integer outside the finite double range.
 
 
-def _scale_buffer(samples: _Doubles):
+def _scale_buffer(samples: _Doubles) -> Optional[_ByRef]:
     return C.byref(C.c_double.from_buffer(samples)) if samples else None
 
 
@@ -4168,7 +4190,7 @@ class Scale:
     def range(self) -> tuple[float, float]:
         return self._data.range_start, self._data.range_end
 
-    def _one(self, fn, value) -> Optional[float]:
+    def _one(self, fn: _Native, value: float) -> Optional[float]:
         out = C.c_double()
         return out.value if fn(C.byref(self._data), _scale_sample(value), C.byref(out)) else None
 
@@ -4267,7 +4289,7 @@ class SampleRange(NamedTuple):
 _F32_MAX = float.fromhex("0x1.fffffep127")
 
 
-def _trace_extent(extent):
+def _trace_extent(extent: tuple[float, float]) -> tuple[float, float]:
     low, high = (_number(v, -_F32_MAX, _F32_MAX) for v in extent)
     if low > high:
         raise ValueError("Expected extent minimum <= maximum")
@@ -4284,13 +4306,13 @@ class _TraceOptions(C.Structure):
                 ("has_extent", C.c_uint32), ("low", C.c_float), ("high", C.c_float)]
 
 
-def _sample_range(first, end):
+def _sample_range(first: int, end: int) -> tuple[int, int]:
     if _uint(first, 0xFFFFFFFF) > _uint(end, 0xFFFFFFFF):
         raise ValueError("Expected first <= end")
     return first, end
 
 
-def _sample(value):
+def _sample(value: float) -> float:
     if type(value) not in (float, int):
         raise TypeError("Expected numeric trace samples")
     if abs(value) > _F32_MAX and not (type(value) is float and math.isinf(value)):
@@ -4299,7 +4321,7 @@ def _sample(value):
 
 
 @contextmanager
-def _trace_samples(values):
+def _trace_samples(values: Iterable[float]) -> Iterator[tuple[int, int, bool]]:
     if type(values) is memoryview or (type(values) is array and values.typecode == "f"):
         with memoryview(values) as view:
             if view.ndim != 1 or view.format not in ("f", "@f", "=f") or view.itemsize != 4:
@@ -4329,7 +4351,7 @@ class _PixelTraceData(C.Structure):
 
 
 @lru_cache(maxsize=4)
-def _pixel_trace_api(lib):
+def _pixel_trace_api(lib: C.CDLL) -> SimpleNamespace:
     u, p, f = C.c_uint32, C.c_void_p, C.c_float
     bind = _pixels_binder(lib)
     try:
@@ -4350,7 +4372,7 @@ class PixelTrace:
     extent: tuple[float, float]
     _point: Callable[..., int] = field(repr=False, compare=False)
 
-    def _record(self):
+    def _record(self) -> _PixelTraceData:
         return _PixelTraceData(self.area, self.columns, self.count, *self.extent)
 
     def point(self, index: int, value: float) -> Optional[tuple[float, float]]:
@@ -4377,13 +4399,13 @@ class TracePlot:
 
     @property
     def count(self) -> int:
-        return self._data.count
+        return cast(int, self._data.count)
 
     @property
     def extent(self) -> Optional[tuple[float, float]]:
         return (self._data.low, self._data.high) if self._data.has_extent else None
 
-    def _hit(self, x, y, dots):
+    def _hit(self, x: int, y: int, dots: int) -> Optional[SampleRange]:
         out = (C.c_uint32 * 2)()
         if self._api.hit(C.byref(self._data), _uint(x, 0xFFFFFFFF), _uint(y, 0xFFFFFFFF), dots, out):
             return SampleRange(*out)
@@ -4413,7 +4435,7 @@ class TracePlot:
             return out[0], out[1]
         return None
 
-    def _value(self, y, dots):
+    def _value(self, y: int, dots: int) -> Optional[float]:
         value = C.c_float()
         if self._api.value(C.byref(self._data), _uint(y, 0xFFFFFFFF), dots, C.byref(value)):
             return value.value
@@ -4447,11 +4469,11 @@ class Brush:
         self._api = _widget_api(self._lib, "brush")
         self._storage = (C.c_uint32 * 16)()
 
-    def __reduce_ex__(self, protocol):
+    def __reduce_ex__(self, protocol: SupportsIndex) -> NoReturn:
         raise TypeError("Use a separate Brush for each timeline")
 
     @property
-    def _state(self):
+    def _state(self) -> _Words:
         if threading.current_thread() is not self._owner:
             raise RuntimeError("Use Brush only on its creating thread")
         return self._storage
@@ -4505,7 +4527,7 @@ class Popup(NamedTuple):
 
 
 @lru_cache(maxsize=4)
-def _popup_api(lib):
+def _popup_api(lib: C.CDLL) -> C.CDLL:
     u, p = C.c_uint32, C.c_void_p
     try:
         lib.tidal_place_popup.argtypes, lib.tidal_place_popup.restype = (p, p, p, p), u
@@ -4521,7 +4543,7 @@ def place_popup(bounds: _Area, anchor: _Area, width: int, height: int, *,
                 policy: Literal["flip", "around", "fixed"] = "flip",
                 library: _Library = None) -> Optional[Popup]:
     """Fit a popup beside an absolute cell rectangle. Return None if hidden."""
-    def choice(name, value, choices):
+    def choice(name: str, value: str, choices: Sequence[str]) -> int:
         if type(value) is not str or value not in choices:
             raise ValueError(f"Expected {name} in {choices}")
         return choices.index(value)
@@ -4573,7 +4595,7 @@ class Route:
     y: int
 
 
-def _focus_id(value):
+def _focus_id(value: int) -> int:
     if isinstance(value, IntEnum):
         value = int(value)
     if not _uint(value, 0xFFFFFFFF):
@@ -4589,7 +4611,7 @@ class Focus(_Owned):
         if not _uint(capacity, 1024):
             raise ValueError("Focus needs at least one region slot")
         self._capacity = capacity
-        self._scope: Optional[tuple[weakref.finalize, bool]] = None
+        self._scope: Optional[tuple[weakref.finalize[[int], _Owned], int]] = None
         self._active: Optional[int] = None
         self._changed = next(_input_order)
         self._lib = _library(library)
@@ -4632,7 +4654,7 @@ class Focus(_Owned):
         result = self._api.button_caption(self._ctx, target, data, len(data))
         return ("hidden", "partial", "full")[result]
 
-    def _remember(self, current, *, scope_changed=False):
+    def _remember(self, current: Optional[int], *, scope_changed: bool = False) -> Optional[int]:
         if scope_changed or self._active != current:
             self._active = current
             self._changed = next(_input_order)
@@ -4718,7 +4740,7 @@ class Focus(_Owned):
     def route(self, event: Event) -> Route:
         out = (C.c_uint32 * 7)()
 
-        def dispatch(words):
+        def dispatch(words: bytes) -> None:
             if not self._api.event(self._ctx, words, out):
                 raise RuntimeError("Sync focus regions before routing input")
 
@@ -4737,7 +4759,7 @@ class Focus(_Owned):
 
 
 class _Widget(_Owned):
-    def _open(self, library, kind, data, *args):
+    def _open(self, library: _Library, kind: str, data: bytes, *args: int) -> None:
         self._lib = _library(library)
         self._api = _widget_api(self._lib, kind)
         handle = self._api.create(data, len(data), *args)
@@ -4745,7 +4767,7 @@ class _Widget(_Owned):
             raise ValueError(f"Cannot create {kind}: invalid input or insufficient memory")
         self._adopt(handle, self._api.destroy)
 
-    def _read(self, fn):
+    def _read(self, fn: Callable[..., int]) -> str:
         n = fn(self._ctx, None, 0)
         if n > _MAX:
             raise RuntimeError("Invalid widget text length")
@@ -4756,15 +4778,15 @@ class _Widget(_Owned):
             raise RuntimeError("Widget changed while reading")
         return buf.raw.decode("utf-8")
 
-    def _draw(self, ui, area, theme, *flags):
+    def _draw(self, ui: Tidal, area: tuple[int, int, int, int], theme: Optional[Theme], *flags: object) -> None:
         self._check_screen(ui)
         colors = _colors(theme)
         rect = (C.c_uint32 * 4)(*area)
         if not self._api.draw(self._ctx, ui._ctx, rect, *flags, colors):
             raise RuntimeError("Widget drawing failed")
 
-    def _dispatch(self, words):
-        result = self._api.event(self._ctx, words)
+    def _dispatch(self, words: bytes) -> int:
+        result: int = self._api.event(self._ctx, words)
         if result == 0xFFFFFFFF:
             raise RuntimeError("Widget input failed")
         return result
@@ -4895,10 +4917,11 @@ class DocumentSpan(NamedTuple):
     tag: int = 0
 
 
+_Lookup = TypeVar("_Lookup", DocumentRow, DocumentPosition, DocumentHit)
 _DocSpan = C.c_uint32 * 6
 
 
-def _span_words(span):
+def _span_words(span: DocumentSpan) -> tuple[int, int, int, int, int, int]:
     if not isinstance(span, DocumentSpan):
         raise TypeError("Expected a DocumentSpan")
     return (_uint(span.start, _MAX), _uint(span.end, _MAX), _rgb(span.fg), _rgb(span.bg),
@@ -4946,7 +4969,7 @@ class Document(_Owned):
     def rows(self) -> int:
         return _wrapped_rows(self._api.rows(self._ctx))
 
-    def _slice(self, start, end):
+    def _slice(self, start: int, end: int) -> str:
         ctx = self._ctx
         if start == end:
             return ""
@@ -4965,13 +4988,13 @@ class Document(_Owned):
         if wrap is None:
             wrap = self._wrap
         options = _uint(width, 8192), _wrap(wrap)
-        count = self._api.reflow(self._ctx, *options)
+        count: int = self._api.reflow(self._ctx, *options)
         if count == 0xFFFFFFFF:
             raise ValueError("Document reflow failed")
         self._width, self._wrap = width, wrap
         return count
 
-    def _lookup(self, fn, kind, *args):
+    def _lookup(self, fn: Callable[..., int], kind: type[_Lookup], *args: int) -> Optional[_Lookup]:
         out = (C.c_uint32 * 3)()
         result = fn(self._ctx, *args, out)
         if result == 0xFFFFFFFF:
@@ -5036,7 +5059,7 @@ class Document(_Owned):
         if isinstance(highlight, DocumentRange):
             highlight = DocumentSpan(*highlight, fg, bg, attrs ^ Attr.REVERSE)
         mark = None if highlight is None else _DocSpan(*_span_words(highlight))
-        count = self._api.draw(self._ctx, ui._ctx, area, _uint(first, 0xFFFFFFFF), fg, bg, attrs, mark)
+        count: int = self._api.draw(self._ctx, ui._ctx, area, _uint(first, 0xFFFFFFFF), fg, bg, attrs, mark)
         if count == 0xFFFFFFFF:
             raise ValueError("Invalid document area or highlight range")
         return count
@@ -5092,7 +5115,7 @@ class Field(_Editable):
         self._open(library, "field", _encode(text, max_bytes), max_bytes)
         self._max_bytes = max_bytes
 
-    def _value(self, value):
+    def _value(self, value: _Text) -> bytes:
         # Even a failed Python encoding must block Enter on the old value.
         try:
             return _encode(value, self._max_bytes)
@@ -5119,7 +5142,7 @@ class Field(_Editable):
     @property
     def revision(self) -> int:
         """Compare edit tokens within this field. Check can_submit before using delayed results."""
-        return self._api.revision(self._ctx)
+        return cast(int, self._api.revision(self._ctx))
 
     @property
     def can_submit(self) -> bool:
@@ -5328,7 +5351,7 @@ class _Filter(_Widget):
     @property
     def count(self) -> int:
         """Number of matches."""
-        return self._api.count(self._ctx)
+        return cast(int, self._api.count(self._ctx))
 
     @property
     def selected(self) -> Optional[int]:
@@ -5358,7 +5381,7 @@ class _Filter(_Widget):
         return Choice(result)
 
 
-def _field(out, value, limit, *, required=False):
+def _field(out: bytearray, value: str, limit: int, *, required: bool = False) -> None:
     if type(value) is not str:
         raise TypeError("Expected a string field")
     if len(value) >= limit or "\0" in value or (required and not value):
@@ -5408,7 +5431,7 @@ class MultiPicker(_Picker):
     @property
     def checked_count(self) -> int:
         """Number of checked rows, without copying indices."""
-        count = self._api.checked(self._ctx, None, 0)
+        count: int = self._api.checked(self._ctx, None, 0)
         if count > _MAX_LABELS:
             raise RuntimeError("Cannot read checked count")
         return count
@@ -5534,7 +5557,7 @@ class CommandPalette(_Filter):
 
 
 @lru_cache(maxsize=4)
-def _search_api(lib):
+def _search_api(lib: C.CDLL) -> C.CDLL:
     u, p, b = C.c_uint32, C.c_void_p, C.c_char_p
     try:
         lib.tidal_find.argtypes, lib.tidal_find.restype = (b, u, b, u, p), u
@@ -5558,7 +5581,7 @@ def find(label: Union[str, bytes], query: Union[str, bytes], *,
     return (span[0], span[1]) if found else None
 
 
-def _append_label(data, offsets, label):
+def _append_label(data: bytearray, offsets: _Indices, label: _Text) -> None:
     if len(offsets) > _MAX:
         raise ValueError("FilterIndex accepts at most 1,048,576 labels")
     raw = _encode(label, 64 * _MAX)
@@ -5584,10 +5607,10 @@ class FilterIndex:
         self._lib = _search_api(_library(library))
         self.rebuild(labels)
 
-    def __reduce_ex__(self, protocol):
+    def __reduce_ex__(self, protocol: SupportsIndex) -> NoReturn:
         raise TypeError("Build a separate FilterIndex for an independent copy")
 
-    def _check(self):
+    def _check(self) -> None:
         # ctypes releases the GIL while the library borrows our packed arrays.
         if threading.current_thread() is not self._owner:
             raise RuntimeError("Use FilterIndex only on its creating thread")
@@ -5642,11 +5665,12 @@ class FilterIndex:
         data, offsets = self._packed
         count = len(offsets) - 1
         remaining = count - _uint(first, count)
-        search = self._lib.tidal_filter
         if first:
             search = getattr(self._lib, "tidal_filter_from", None)
             if search is None:
                 raise NotImplementedError("Rebuild Tidal for incremental filtering with first > 0")
+        else:
+            search = self._lib.tidal_filter
         bounds = (count, first) if first else (count,)
         capacity = min(remaining, limit)
         scratch = self._scratch
@@ -5754,7 +5778,7 @@ class DataGrid(_Owned):
             raise MemoryError("DataGrid allocation failed")
         self._adopt(handle, self._api.destroy)
 
-    def _idle(self):
+    def _idle(self) -> int:
         if self._busy:
             raise RuntimeError("Cannot change DataGrid during drawing")
         return self._ctx
@@ -5777,7 +5801,7 @@ class DataGrid(_Owned):
 
     def width(self, column: int) -> int:
         """Configured width, excluding the separator and before clipping."""
-        return self._api.width(self._ctx, _uint(column, self._columns - 1))
+        return cast(int, self._api.width(self._ctx, _uint(column, self._columns - 1)))
 
     def set_width(self, column: int, width: int) -> None:
         if not self._api.set_width(self._idle(), _uint(column), _uint(width, 8192)):
@@ -5836,7 +5860,8 @@ class DataGrid(_Owned):
         raise ValueError("Invalid grid event")
 
     @contextmanager
-    def _frame(self, ui, area, paint=None):
+    def _frame(self, ui: Tidal, area: tuple[int, int, int, int],
+               paint: Optional[tuple[Optional[_Words], int, Optional[_Words]]] = None) -> Iterator[GridFrame]:
         self._check_screen(ui)
         identity = ui._cleanup, ui._revision
         rect = (C.c_uint32 * 4)(*area)
@@ -5901,7 +5926,7 @@ class DataGrid(_Owned):
             # Reuse both high-water buffers. Only the populated prefix crosses the ABI.
             offset = index = 0
 
-            def add(value):
+            def add(value: _Text) -> None:
                 nonlocal offset, index
                 raw = _encode(value, 16 * _MAX)
                 end = offset + len(raw)
@@ -6069,7 +6094,7 @@ class TestScreen:
             self.close()
             raise
 
-    def __reduce_ex__(self, protocol):
+    def __reduce_ex__(self, protocol: SupportsIndex) -> NoReturn:
         raise TypeError("Test screens cannot be copied or serialized")
 
     def __enter__(self) -> "TestScreen":
@@ -6087,7 +6112,7 @@ class TestScreen:
     def done(self) -> bool:
         return self._done
 
-    def _check(self):
+    def _check(self) -> None:
         self._ui._ctx
         if self._done:
             raise RuntimeError("The test app has quit")
@@ -6121,7 +6146,7 @@ class TestScreen:
             return self._apply(Action.REDRAW)
         return Action.IGNORE
 
-    def _apply(self, action):
+    def _apply(self, action: Action) -> Action:
         if action is Action.QUIT:
             self._fps = None
             self._done = True
@@ -6134,13 +6159,13 @@ class TestScreen:
                 raise
         return action
 
-    def _restart(self):
+    def _restart(self) -> Action:
         # Startup and refocus already require a frame, even for an ignored tick.
         if self._tick is not None and _action(self._tick()) is Action.QUIT:
             return self._apply(Action.QUIT)
         return self._apply(Action.REDRAW)
 
-    def _dispatch(self, events):
+    def _dispatch(self, events: Iterable[Event]) -> Action:
         # Like App, coalesce a burst of input into a single completed draw.
         result = Action.IGNORE
         paused = not self._focused

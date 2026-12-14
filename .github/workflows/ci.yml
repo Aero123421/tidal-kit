@@ -67,7 +67,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           python -m pip install --only-binary=:all: mypy==1.18.2
-          python -m mypy --python-version 3.9 --check-untyped-defs bindings/python/tidal.py
+          python -m mypy --python-version 3.9 --strict bindings/python/tidal.py
           python tests/compat_wheel.py --types
       - run: python tests/compat_wheel.py
         if: runner.os != 'Linux'
