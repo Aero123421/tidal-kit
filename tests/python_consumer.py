@@ -1,10 +1,20 @@
-"""Independent typed wheel consumer for compat_wheel.py --types (Python 3.12)."""
-from typing import Optional, assert_type
+"""Run against the installed wheel on Python 3.9+ or check with mypy --strict."""
+import sys
+from typing import TYPE_CHECKING, Optional
 
 from tidal import (
     Action, Brush, Cell, Event, Field, FieldResult, KeyEvent, PixelSurface, PixelTrace,
     SampleRange, TestScreen, Tidal, TracePlot,
 )
+
+if sys.version_info >= (3, 11):
+    from typing import assert_type
+elif TYPE_CHECKING:
+    from typing_extensions import assert_type
+else:
+    # Like typing.assert_type, evaluate the expression and return it unchanged.
+    def assert_type(value: object, expected: object) -> object:
+        return value
 
 
 def check() -> None:

@@ -23,9 +23,18 @@ python3 snippets.py --snapshot
 
 Run `python3 snippets.py` in a terminal. Type `meeting`, press Enter to insert the notes and edit the draft. Ctrl+S prints the text after the terminal closes. Esc cancels. The app prints a preview when redirected. To edit and pipe the result, use `python3 snippets.py -i > draft.txt` with an attached terminal.
 
-Keep the local `tidal/` package beside the script. It includes both shared libraries for one target and the notices. From the SDK root, `python3 tools/new.py python my-counter` generates the smaller Enter/click counter and `test_counter.py`. For an existing app, run `python3 tools/new.py python my-deps --library` and copy `my-deps/tidal/` beside your entry point.
+Keep the local `tidal/` package beside the script. It includes both shared libraries for one target and the notices. From the SDK root, `python3 tools/new.py python my-counter` generates the smaller Enter/click counter and `test_counter.py`.
 
-To install a wheel instead, return to the SDK root.
+### Add Tidal to an existing app
+
+Run `python3 tools/new.py python my-deps --library` from the SDK root. Copy the entire `my-deps/tidal/` folder so `from tidal import Tidal` works with your launch command.
+
+| How you run the app | Where to put `tidal/` |
+| --- | --- |
+| `python3 report.py` | Beside `report.py` |
+| `python3 -m invoice` from a project root containing `invoice/__main__.py` | In the project root, beside `invoice/` |
+
+For an installed console script, [install the matching wheel](#install-offline) in the same environment as the command.
 
 ## Install offline
 
@@ -55,7 +64,7 @@ Wheels and generated projects include `py.typed`. Type an event handler as `def 
 
 ## Pick one or more rows in a script
 
-Save this as `choose.py` and run `python3 choose.py > job.txt` from a terminal. Type to filter, move with the arrows or click a row, then press Enter. The script prints only the selected job ID.
+Save this as `choose.py` and run `.venv/bin/python choose.py > job.txt` from a terminal. On Windows use `.venv\Scripts\python.exe choose.py > job.txt`. Type to filter, move with the arrows or click a row, then press Enter. The script prints only the selected job ID.
 
 ```python
 from tidal import pick
@@ -92,9 +101,10 @@ if indices is not None:
 
 ## Render a status line
 
-Save this as `status.py` and run `.venv/bin/python status.py`. It prints a plain snapshot and checks that rendering an unchanged grid produces no extra output. It works without a terminal.
+Save this as `status.py` and run `.venv/bin/python status.py`. It writes a plain UTF-8 snapshot even when redirected and checks that rendering an unchanged grid produces no extra output.
 
 ```python
+import sys
 from tidal import Attr, Tidal
 
 with Tidal(26, 2) as ui:
@@ -105,7 +115,7 @@ with Tidal(26, 2) as ui:
 
     preview = ui.snapshot()
     assert preview.startswith("東京 → 서울 75%")
-    print(preview)
+    sys.stdout.buffer.write((preview + "\n").encode("utf-8"))
 
     frame = ui.render()
     assert frame

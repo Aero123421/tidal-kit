@@ -20,9 +20,18 @@ python3 snippets.py --snapshot
 
 端末で `python3 snippets.py` を実行し、`meeting` と入力して Enter で議事録のひな形を挿入します。下書きを編集して Ctrl+S を押すと、端末を復元してから本文を出力します。Esc で取り消します。リダイレクト時は既定でプレビューを表示します。端末で編集して結果をファイルに保存するには `python3 snippets.py -i > draft.txt` を使います。
 
-移動するときは、対象環境用の共有ライブラリ 2 個とライセンスを含む `tidal/` をスクリプトの隣に置きます。SDK のルートで `python3 tools/new.py python my-counter` を実行すると、Enter またはクリックで数える小さなアプリと `test_counter.py` が生成されます。既存のアプリには `python3 tools/new.py python my-deps --library` で生成した `my-deps/tidal/` を起動スクリプトの隣にコピーします。
+移動するときは、対象環境用の共有ライブラリ 2 個とライセンスを含む `tidal/` をスクリプトの隣に置きます。SDK のルートで `python3 tools/new.py python my-counter` を実行すると、Enter またはクリックで数える小さなアプリと `test_counter.py` が生成されます。
 
-wheel を使う場合は SDK のルートに戻り、次の手順で導入します。
+### 既存のアプリに組み込む
+
+SDK のルートで `python3 tools/new.py python my-deps --library` を実行します。`from tidal import Tidal` で読み込めるよう、起動方法に合わせて `my-deps/tidal/` をフォルダごとコピーします。
+
+| 起動方法 | `tidal/` の配置先 |
+| --- | --- |
+| `python3 report.py` | `report.py` と同じディレクトリ |
+| `invoice/__main__.py` があるプロジェクトのルートで `python3 -m invoice` | `invoice/` と同じ階層のプロジェクトルート |
+
+インストールして使う CLI には、コマンドと同じ環境に次の手順で wheel を導入します。
 
 ## オフラインで導入する
 
@@ -57,7 +66,7 @@ wheel と生成したプロジェクトには `py.typed` を含めています�
 
 ## スクリプトで候補を 1 件または複数選ぶ
 
-次の例を `choose.py` に保存し、端末で `python3 choose.py > job.txt` を実行します。文字を入力して絞り込み、矢印キーかクリックで行を選び、Enter で確定します。ファイルにはジョブの ID だけが入ります。
+次の例を `choose.py` に保存し、端末で `.venv/bin/python choose.py > job.txt` を実行します。Windows では `.venv\Scripts\python.exe choose.py > job.txt` を使います。文字を入力して絞り込み、矢印キーかクリックで行を選び、Enter で確定します。ファイルにはジョブの ID だけが入ります。
 
 ```python
 from tidal import pick
