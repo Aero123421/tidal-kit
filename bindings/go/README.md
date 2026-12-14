@@ -1342,6 +1342,43 @@ visible. To pair the raster with an existing `Surface.Trace`, use its
 `Extent` when `HasExtent` is true and set `PixelTraceOptions.Columns` to
 its `Area.Width`. Allow at least two pixels per cell column for dot alignment.
 
+### Plot irregular measurements
+
+For a frequency sweep, each reading has its own frequency. Use a logarithmic
+axis for 20 Hz to 20 kHz and a descending display range so louder readings
+appear higher. [Scale](scale.go) works without a surface or build tags.
+This scatter plot uses `tidal_pixels` for the markers and imports `math`.
+
+```go
+func sweep(p *tidal.PixelSurface, hz, db []float64) error {
+    if len(hz) != len(db) { return tidal.ErrRange }
+    w, h := p.Size()
+    if w < 2 || h < 2 { return nil }
+    x, err := tidal.NewScale(tidal.ScaleLog, 20, 20000, 0.5, float64(w)-0.5)
+    if err != nil { return err }
+    y, err := tidal.NewScale(tidal.ScaleLinear, -90, 0, float64(h)-0.5, 0.5)
+    if err != nil { return err }
+    xs, err := x.ProjectAll(hz)
+    if err != nil { return err }
+    ys, err := y.ProjectAll(db)
+    if err != nil { return err }
+    for i := range xs {
+        if math.IsNaN(xs[i]) || math.IsNaN(ys[i]) { continue }
+        if err := p.Circle(float32(xs[i]), float32(ys[i]), 2, 0x69e1e5, 255); err != nil {
+            return err
+        }
+    }
+    return nil
+}
+```
+
+Batch calls preserve indices, marking nonfinite or out-of-bounds samples
+with NaN. For live data, reuse slices with `x.ProjectInto(hz, xs)` or map
+in place with `x.ProjectInto(xs, xs)`. Each call handles up to 1,048,576
+samples. Use `ticks, err := x.Ticks(6)` and `px, ok := x.Project(tick)` for
+axis labels. For a pointer at pixel index `i`, recover its frequency with
+`freq, ok := x.Invert(float64(i) + 0.5)`.
+
 ### Zoom and pan an image
 
 Keep a source `PixelSurface` and a separate destination for the preview.
