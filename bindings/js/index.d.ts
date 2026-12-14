@@ -320,6 +320,10 @@ export declare class Focus {
    * lets an unchanged, visible editor keep accepting input meanwhile. */
   invalidate(current?: { ui: Tidal; tree: () => Tree }): void;
   focus(id: string): boolean;
+  /** Visible neighbor in an arrow direction, without changing focus. No wrapping. */
+  neighbor(code: KeyCode): string | undefined;
+  /** Opt in to directional navigation. False for other keys or no painted neighbor. */
+  moveFocus(code: KeyCode): boolean;
   next(reverse?: boolean): boolean;
   dispatch(event: InputEvent): boolean;
 }

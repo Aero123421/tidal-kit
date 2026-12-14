@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { Attr, Focus, Tidal, box, button, column, grid, modal, row, runApp, stack, text, view, virtualList } from "tidal-kit";
+import { Attr, Focus, Tidal, Viewport, box, button, column, grid, modal, row, runApp, stack, text, view, virtualList } from "tidal-kit";
 import { LineEditor } from "tidal-kit/line-editor";
 import { SessionView } from "tidal-kit/session";
 
@@ -1059,4 +1059,85 @@ test("a lost release cancels the old capture once, hit-tests hover and suppresse
   assert.equal(focus.cancelPointer(), false);
   assert.ok(focus.dispatch(release(1, 1)));
   assert.deepEqual(calls.slice(4), ["a:press", "cancel"]);
+});
+
+test("directional focus uses strict alignment, squared edge distance, cross centers and tree order", async t => {
+  const { focus, draw } = await setup(t, 30, 15);
+  const cell = (id, x, y, width = 1, height = 1) => button("*", { id, x, y, width, height });
+  const src = cell("src", 6, 5, 4, 4);
+  draw(stack({}, src, cell("straddles", 9, 5, 3), cell("corner", 10, 9),
+    cell("aligned", 29, 8), cell("left", 5, 5), cell("up", 8, 4), cell("down", 6, 9)));
+  assert.equal(focus.dispatch(key("right")), false);
+  for (const [code, id] of [["right", "aligned"], ["left", "left"], ["up", "up"], ["down", "down"]])
+    assert.equal(focus.neighbor(code), id);
+  assert.equal(focus.id, "src");
+  for (const code of ["home", "tab", "enter", "char"]) {
+    assert.equal(focus.neighbor(code), undefined);
+    assert.equal(focus.moveFocus(code), false);
+  }
+  // 0² + 5² versus 3² + 3².
+  draw(stack({}, src, cell("far", 10, 14), cell("near", 13, 12)));
+  assert.equal(focus.neighbor("right"), "near");
+  draw(stack({}, src, cell("edge", 10, 5), cell("first", 10, 7), cell("second", 10, 6)));
+  assert.equal(focus.moveFocus("right"), true);
+  assert.equal(focus.id, "first");
+  assert.equal(focus.moveFocus("right"), false);
+  assert.equal(focus.moveFocus("left"), true);
+  assert.equal(focus.id, "src");
+});
+
+test("directional focus follows the clipped modal ring, skipping unreadable or hidden controls", async t => {
+  const { ui, focus } = await setup(t, 40, 12);
+  const cell = (id, x, extra) => button(id, { id, x, width: 1, ...extra });
+  const owner = cell("owner", 0, { activateOn: "release", onActivate: assert.fail });
+  ui.region({ x: 2, y: 1, width: 24, height: 6 }).draw(stack({},
+    cell("base", 2), modal({ id: "m" }, stack({},
+      owner, cell("disabled", 1, { disabled: true }), cell("pointer", 2, { pointerOnly: true }),
+      cell("hidden", 3), cell("cover", 3, { disabled: true }), cell("海", 4),
+      cell("empty", 5, { width: 0 }), cell("clipped", 22), cell("ok", 20, { width: 7 })))), { focus });
+  assert.equal(focus.bounds("ok").width, 2);
+  const { x, y } = focus.bounds("owner");
+  focus.dispatch(press(x, y));
+  assert.equal(focus.neighbor("right"), "ok");
+  assert.equal(focus.capturedId, "owner");
+  assert.equal(focus.moveFocus("right"), true);
+  assert.equal(focus.capturedId, undefined);
+  focus.dispatch(release(x, y));
+  assert.equal(focus.neighbor("left"), "owner");
+  assert.ok(focus.focus("海"));
+  assert.equal(focus.moveFocus("left"), false);
+});
+
+test("directional focus waits for a complete current frame and live editor and row identities", async t => {
+  const { ui, focus, draw } = await setup(t);
+  const none = () => {
+    assert.equal(focus.neighbor("down"), undefined);
+    assert.equal(focus.moveFocus("down"), false);
+  };
+  const a = button("A", { id: "a", height: 1 }), b = button("B", { id: "b", height: 1 });
+  const tree = column({}, a, b, view(none));
+  none();
+  draw(tree);
+  assert.equal(focus.neighbor("down"), "b");
+  focus.invalidate();
+  none();
+  draw(tree);
+  ui.resize(24, 4);
+  none();
+  draw(tree);
+  assert.equal(focus.neighbor("down"), "b");
+  const field = new LineEditor();
+  draw(column({}, a, view(field, { id: "edit" })));
+  assert.equal(focus.neighbor("down"), "edit");
+  field.value = "new document";
+  none();
+  const viewport = new Viewport();
+  draw(column({}, a, virtualList({ id: "list", count: 10, viewport, pointer: true, flex: 1 },
+    i => button("Row", { id: String(i) }))));
+  assert.equal(focus.neighbor("down"), "0");
+  viewport.select(9);
+  none();
+  draw(tree);
+  ui.destroy();
+  none();
 });

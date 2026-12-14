@@ -474,6 +474,18 @@ On `"pressed"` save the origin. On `"dragged"` preview the move. Commit the fina
 
 Buttons activate on left press by default. For a consequential action, use `button("Publish", { id: "publish", activateOn: "release", onActivate: publish })`. Keep a `Focus` across draws and forward events to `focus.dispatch(event)`. Enable `mouse: true` and `focus: true`. Plain Enter and Space still activate immediately.
 
+For a directional pad or button grid, opt in to arrow navigation locally. This example gives ordinary controls first chance at the keys. Inside a modal, which consumes unmatched keys, call `focus.moveFocus(event.code)` in the grid buttons’ `onEvent` instead.
+
+```js
+function onEvent(event) {
+  if (focus.dispatch(event)) return;
+  if (event.type === "key" && !event.ctrl && !event.alt && !event.shift)
+    focus.moveFocus(event.code);
+}
+```
+
+`focus.neighbor(code)` previews the ID without moving. It prefers controls aligned with the focused one, then the nearest edges and closest center on the cross axis, with ties in tree order. It uses clipped bounds in the current scope and skips hidden, disabled, pointer-only and unreadable buttons. Other keys, a missing neighbor and a stale layout return `undefined` (`false` for `moveFocus`). Arrows never wrap. Tab keeps its usual order.
+
 If a resize completely clips the focused control, its ID is remembered and `focus.id` becomes `undefined`. Enter and Space cannot activate a neighbor. Expand to restore focus, or choose another control with Tab, a click or `focus.focus(id)`. Removing or disabling a control still allows normal fallback.
 
 If a resize or overlap leaves only the button background visible, focus stays on the button. This prevents Enter from activating a neighbor. Until a complete non-space glyph is visible, clicks, activation and the button’s `onEvent` are blocked, and `focus.hit` omits it. Tab still moves focus. For compatibility, an empty string keeps the rectangular target. For a custom button, prefer a `view` painter with a visible label.

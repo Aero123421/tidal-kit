@@ -2227,9 +2227,15 @@ function noMods(e) { return !e.alt && !e.ctrl; }
 // A viewport can be scrolled or refitted between the draw and the next
 // pointer report. Route clicks using only the last painted row identities.
 const listBindings = new WeakMap();
+function layoutFrame(ui) {
+  return { screen: new WeakRef(ui), revision: inputRevision(ui), painted: false };
+}
+function layoutLive(frame) {
+  const ui = frame.screen.deref();
+  return ui && inputCore(ui) && inputRevision(ui) === frame.revision;
+}
 function listLive(list) {
-  const ui = list?.frame.screen.deref();
-  return ui && inputCore(ui) && inputRevision(ui) === list.frame.revision;
+  return list && layoutLive(list.frame);
 }
 function listCurrent(list) {
   return listBindings.get(list.view) === list && !list.stale &&
@@ -2309,8 +2315,17 @@ function pendingEditor({ ui, tree }, active) {
   if (owner && popupAnchor(ctx, id, bounds)) return owner.node;
 }
 
+// The focus ring already accounts for modality, occlusion and pointer-only
+// targets. Directional moves also require a usable painted identity.
+function navigable(rec) {
+  return rec && rec.w && rec.h && !rec.unreadable && !rec.node.options.disabled &&
+    !rec.node.options.pointerOnly && (!rec.inputKey || liveInput(rec)) &&
+    (!rec.rowList || (listCurrent(rec.rowList) && rec.rowList.first === rec.rowList.view.first));
+}
+
 /** Keyboard and mouse dispatch for one tree. Active dialogs isolate input. */
 export class Focus {
+  #layout;
   #nodes = [];
   #active;
   #changed = 0;
@@ -2360,6 +2375,7 @@ export class Focus {
   /** Detach the tree without painting over a borrowed surface. */
   reset() {
     this.#detachLists();
+    this.#layout = undefined;
     this.#targets = [];
     this.#nodes = [];
     this.#active = this.#dialog = undefined;
@@ -2467,6 +2483,41 @@ export class Focus {
   focus(id) {
     return this.#select(this.#nodes.find(it => it.node.options.id === id));
   }
+
+  #neighbor(code) {
+    const horizontal = code === "left" || code === "right";
+    if (!horizontal && code !== "up" && code !== "down") return;
+    const src = this.#active, frame = this.#layout;
+    if (this.#pending || !frame?.painted || !layoutLive(frame) || !navigable(src)) return;
+
+    // Project rectangles onto the direction of travel and the cross axis.
+    const forward = code === "right" || code === "down";
+    const edge = horizontal ? src.x + (forward ? src.w : 0) : src.y + (forward ? src.h : 0);
+    const start = horizontal ? src.y : src.x;
+    const end = start + (horizontal ? src.h : src.w);
+    let best, aligned, distance, offset;
+    for (const rec of this.#nodes) {
+      const pos = horizontal ? rec.x : rec.y;
+      const gap = forward ? pos - edge : edge - pos - (horizontal ? rec.w : rec.h);
+      if (gap < 0 || !navigable(rec)) continue;
+      const a = horizontal ? rec.y : rec.x;
+      const b = a + (horizontal ? rec.h : rec.w);
+      const overlap = a < end && b > start;
+      const cross = Math.max(0, a - end, start - b);
+      const d = gap * gap + cross * cross;
+      const delta = Math.abs(a + b - start - end);
+      if (!best || (overlap !== aligned ? overlap : d < distance || (d === distance && delta < offset))) {
+        best = rec;
+        aligned = overlap;
+        distance = d;
+        offset = delta;
+      }
+    }
+    return best;
+  }
+
+  neighbor(code) { return this.#neighbor(code)?.node.options.id; }
+  moveFocus(code) { return this.#select(this.#neighbor(code)); }
 
   next(reverse = false) {
     const n = this.#nodes.length;
@@ -2680,6 +2731,7 @@ export class Focus {
   // A stack may keep several sibling dialogs mounted. Remember each open
   // scope's last control, including the base layer, but never a closed dialog.
   _sync(records, ui, frame, clippedIds) {
+    this.#layout = frame?.layout;
     let dialog, open;
     this.#views = false;
     for (const rec of records) {
@@ -2879,6 +2931,7 @@ function paintTree(ui, node, { x = 0, y = 0, width = ui.width, height = ui.heigh
   // Focus needs one deferred pass to select a visible control after layout.
   // Plain paint and inspection can resolve anchors without a second traversal.
   const ctx = { ui, trace, records: focus && !trace ? [] : null };
+  if (ctx.records) ctx.layout = layoutFrame(ui);
   const parent = { style: base, theme: base, edge: theme === defaultTheme ? undefined : theme?.edge };
   if (w > 0 && h > 0) {
     if (!trace) ui.fill(x, y, w, h, " ", { bg: node.options.bg ?? node.options.theme?.bg ?? base.bg });
@@ -2887,11 +2940,12 @@ function paintTree(ui, node, { x = 0, y = 0, width = ui.width, height = ui.heigh
   if (ctx.records) {
     const selected = focus._sync(ctx.records, ui, {
       ui, revision: inputRevision(ui), bounds: { x, y, width: w, height: h }, parent,
+      layout: ctx.layout,
     }, ctx.clippedIds);
     for (const rec of ctx.records) if (rec.w && rec.h) paint(ui, rec, rec === selected);
   }
   // Even a later sibling's painter may fail after all rows were laid out.
-  if (ctx.listFrame) ctx.listFrame.painted = true;
+  if (ctx.layout) ctx.layout.painted = true;
 }
 
 function disabledAttrs(ui, { bg, surface, muted }) {
@@ -3089,7 +3143,7 @@ function visit(ctx, node, x, y, w, h, parent, depth) {
         if (ctx.probe && (o.pointer ?? o.focusable)) {
           rec.rowList = true;
         } else if (!ctx.trace && !ctx.probe) {
-          const frame = ctx.listFrame ??= { screen: new WeakRef(ctx.ui), revision: inputRevision(ctx.ui), painted: false };
+          const frame = ctx.layout ??= layoutFrame(ctx.ui);
           const pointer = !!(ctx.records && (o.pointer ?? o.focusable));
           const list = { view, first, rows, x, y, w, h, frame, pointer, blocked: rec.disabled };
           listBindings.set(view, list);
