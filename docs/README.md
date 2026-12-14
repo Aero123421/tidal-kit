@@ -82,7 +82,7 @@ The Zig source examples and tests run offline. Rust and Go can use a [standalone
 - **画面を共有する**　[7 言語での SVG 出力](SNAPSHOTS.ja.md) · [96 列の文字盤](quiet-hours.svg) · [18 列の入力欄](quiet-hours-compact.svg)
 - **性能を調べる**　[遅いフレームと範囲選択](TRACE.ja.md) · [計測データ](../examples/session.ms)
 
-- **導入**　[採用の進め方](ADOPTION.md) · [Zig](ZIG.md) · [Rust](RUST.md) · [Go](GO.md) · [Python](PYTHON.md) · [Node.js](../bindings/js/README.ja.md) · [React](../bindings/react/README.ja.md) · [Solid](../bindings/solid/README.ja.md)
+- **導入**　[環境を確認する](DOCTOR.ja.md) · [最初のアプリを作る](STARTERS.ja.md) · [採用の進め方](ADOPTION.md) · [Zig](ZIG.md) · [Rust](RUST.md) · [Go](GO.md) · [C11](C.ja.md) · [Python](PYTHON.md) · [Node.js](../bindings/js/README.ja.md) · [React](../bindings/react/README.ja.md) · [Solid](../bindings/solid/README.ja.md)
 - **基本設計**　[構成](ARCHITECTURE.md) · [API](API.md) · [フォーカスとモーダル](SCENE.md) · [UIツリー](TREE.md) · [日本語とUnicode](UNICODE.md) · [取り扱い上の注意](SAFETY.md)
 - **エディタと作業履歴**　[エディタ](EDITOR.md) · [1行入力](LINE-EDITOR.md) · [履歴](SESSION.md) · [Markdown](MARKDOWN.md) · [装飾と仮想スクロール](RICHTEXT.md) · [画像添付](ATTACHMENTS.md) · [キャプチャ](CAPTURES.md)
 - **画像とアニメーション**　[ギャラリー](GALLERY.md) · [セルとピクセル](HYBRID.md) · [Studio](STUDIO.md) · [操作デモ](FILM.md) · [ピクセルAPI](PIXELS.md) · [RGB画像](IMAGES.md) · [ラスタライズ](RASTER.md) · [メニューの配置](POPOVERS.ja.md) · [ベクター](VECTOR.ja.md) · [文字](TYPEFACE.md) · [端末への送信](PRESENTER.md) · [Kitty](KITTY-JS.md) · [SIXEL](SIXEL.md)

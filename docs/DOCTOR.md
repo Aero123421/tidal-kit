@@ -8,13 +8,18 @@ From a source checkout or the extracted full SDK ZIP, run the [offline check](..
 python3 tools/doctor.py c python
 python3 tools/doctor.py --template snippets
 python3 tools/doctor.py rust go --template jobs
-python3 tools/doctor.py rust go --template jobs --prefix zig-out --json
 python3 tools/doctor.py --json
 ```
 
 With no arguments, the check covers all seven languages. With only `--template`, it checks the languages that offer that template. Naming an incompatible pair explicitly, such as `c --template snippets`, gives a blocked result. The first template in each row is the **doctor default**. The separate `tools/new.py` generator defaults to `counter` for all four languages it supports.
 
-Use `--prefix "my build"` to check an existing native SDK directory for Rust, Go, C or Python. Relative paths start in your current directory. The printed `tools/new.py` commands use the same directory by absolute path. A missing or incompatible library gives `blocked` without trying another directory. If you also check Zig, JavaScript or TypeScript, their checks are unchanged.
+With the full SDK ZIP, omit `--prefix` to use the libraries in `dist/<target>`. If you already ran `zig build native-static` in a checkout, you can check that local build explicitly.
+
+```sh
+python3 tools/doctor.py rust go --template jobs --prefix zig-out --json
+```
+
+For Rust, Go, C or Python, `--prefix` selects an existing native SDK directory. Relative paths start in your current directory. The printed `tools/new.py` commands use the same directory by absolute path. A missing or incompatible library gives `blocked` without trying another directory. If you also check Zig, JavaScript or TypeScript, their checks are unchanged.
 
 | Language | Templates | What to have installed |
 | --- | --- | --- |

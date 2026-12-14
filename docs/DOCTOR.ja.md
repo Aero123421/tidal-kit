@@ -8,13 +8,18 @@
 python3 tools/doctor.py c python
 python3 tools/doctor.py --template snippets
 python3 tools/doctor.py rust go --template jobs
-python3 tools/doctor.py rust go --template jobs --prefix zig-out --json
 python3 tools/doctor.py --json
 ```
 
 引数なしなら 7 言語すべて、`--template` だけならそのひな形がある言語を調べます。`c --template snippets` のように対応しない組み合わせを明示すると `blocked` になります。各行の先頭が**環境確認の既定値**です。別のコマンド `tools/new.py` で生成する場合、対応する 4 言語すべてで既定値は `counter` です。
 
-Rust、Go、C、Python では `--prefix "my build"` でビルド済みのネイティブ SDK を指定できます。相対パスの基準は現在のディレクトリです。表示される `tools/new.py` のコマンドにも同じ場所が絶対パスで入ります。必要なライブラリがない場合や互換性がない場合は、別の場所を探さずに `blocked` を返します。Zig、JavaScript、TypeScript を一緒に指定しても、これらの言語の確認方法は変わりません。
+フル SDK の ZIP を展開した場合は、`--prefix` を省略すると `dist/<target>` にあるライブラリを使えます。ソースツリーで `zig build native-static` を実行済みなら、次のように手元のビルドを指定して確認できます。
+
+```sh
+python3 tools/doctor.py rust go --template jobs --prefix zig-out --json
+```
+
+Rust、Go、C、Python では `--prefix` でビルド済みのネイティブ SDK のディレクトリを指定できます。相対パスの基準は現在のディレクトリです。表示される `tools/new.py` のコマンドにも同じ場所が絶対パスで入ります。必要なライブラリがない場合や互換性がない場合は、別の場所を探さずに `blocked` を返します。Zig、JavaScript、TypeScript を一緒に指定しても、これらの言語の確認方法は変わりません。
 
 | 言語 | ひな形 | 必要な環境 |
 | --- | --- | --- |
@@ -23,7 +28,7 @@ Rust、Go、C、Python では `--prefix "my build"` でビルド済みのネイ�
 | [Go](GO.md) | `projects`、`counter`、`jobs`、`compose` | Go 1.20 以降、ホストに合う `GOOS` と `GOARCH`、`CGO_ENABLED=1`、C コンパイラとリンカー。 |
 | [C](C.ja.md) | `counter`、`queue` | C11 コンパイラとリンカー。Linux と macOS では `cc` と `ld`、Windows では Visual Studio の x64 開発者コマンドプロンプトで `cl`、`link`、Windows SDK を使います。 |
 | [Python](PYTHON.md) | `counter`、`snippets` | `ctypes` が使える 64 ビット版 Python 3.9 以降。ローカルパッケージをコピーするので pip は不要です。 |
-| JavaScript（`js`） | `dashboard`、`pixels`、`agent`、`session`、`embed` | Node.js 20 以降と npm。[ローカルパッケージ](../bindings/js/README.md)と Wasm は SDK に含まれます。 |
+| JavaScript（`js`） | `dashboard`、`pixels`、`agent`、`session`、`embed` | Node.js 20 以降と npm。[ローカルパッケージ](../bindings/js/README.ja.md)と Wasm は SDK に含まれます。 |
 | TypeScript（`ts`） | `palette` | JavaScript の要件に加えて、型の除去が有効な Node.js、または PATH 上の `tsc` 5.5 以降。 |
 
 Windows x64 では `python` を使います。次の PowerShell の例では Go 用の C コンパイラとリンカーに Zig 0.14.1 を使います。PATH に x64 MinGW-w64 GCC がある場合は `$env:CC = 'gcc'` も使えます。

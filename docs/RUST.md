@@ -21,7 +21,9 @@ cargo test --manifest-path bindings/rust/Cargo.toml --locked --offline --feature
 
 確認画面の開閉や書類の入れ替えで操作対象が変わったら、`router.invalidate()` を呼んで再描画を要求します。次の `sync` まで `route` は宛先を返さず入力を消費します。戻る先の ID を保持し、押下や貼り付けは取り消します。ルーター外で扱うショートカットは別に制御してください。
 
-Projects では、左ボタンを押したまま **Print** の外に移動して離すと、出力を取り消せます。押したまま戻ると再び **PRINT** と表示され、その位置で離すと確定します。実装では `FocusRegion::new(PRINT, area).capture()` で登録し、描画時に `focus.pressed() == Some(PRINT)` を調べます。`route(event)` が `Some` を返した直後に、次のイベントや `sync`、`set` より先に `focus.confirmed() == Some(PRINT)` で確定を判定します。修飾キーなしの Enter と Space でも確定でき、この場合は `.capture()` が不要です。マウスを押した時点で実行したい場合は `result.activates(PRINT)` を使います。
+Projects では、**Print** の上でマウスの左ボタンを押すとラベルに下線が付きます。押したままボタンの外に移動すると下線が消え、そのまま離すと出力を取り消せます。ボタンの上に戻ると再び下線が付き、そこで離すと確定します。
+
+`FocusRegion::new(PRINT, area).capture()` で登録し、描画時に `focus.button_state(PRINT)` を `ui.button_state` に渡します。`route(event)` が `Some` を返した直後に、次のイベントや `sync`、`set` より先に `focus.confirmed() == Some(PRINT)` で確定を判定します。修飾キーなしの Enter と Space でも確定でき、この場合は `.capture()` が不要です。マウスを押した時点で実行したい場合は `result.activates(PRINT)` を使います。
 
 [別のクレートから利用](INSTALL-NATIVE.md) · [画面部品の API](RUST-COMPONENTS.md) · [TestScreen で時刻・入力・表示を検査](TEST-SCREEN.md)
 
@@ -33,7 +35,7 @@ Rust の `x86_64-pc-windows-msvc` ツールチェーン、Visual Studio の C++ 
 
 ## 新しいアプリを作る
 
-静的リンク用のひな形を使います。Python 3.9 以降で [環境を確認](DOCTOR.md) し、SDK のルートから未作成のディレクトリを指定します。
+静的リンク用のひな形を使います。Python 3.9 以降で [環境を確認](DOCTOR.ja.md) し、SDK のルートから未作成のディレクトリを指定します。
 
 ```sh
 python3 tools/doctor.py rust --template projects
