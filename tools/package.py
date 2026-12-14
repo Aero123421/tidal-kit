@@ -3,10 +3,11 @@ import argparse
 import hashlib
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import re
 import subprocess
 import sys
+import tarfile
 import tempfile
 from zipfile import ZipFile, ZipInfo, ZIP_DEFLATED
 
@@ -24,6 +25,27 @@ SKIP = {"node_modules", "target", "__pycache__", "zig-out", ".zig-cache", ".veri
 # The SDK's native artifacts come only from the target-specific lists below.
 BUILD_OUTPUTS = {".a", ".dll", ".dylib", ".exe", ".lib", ".o", ".obj", ".pdb", ".pyc", ".so",
                  ".tgz", ".tmp", ".whl"}
+
+
+def normalize_npm(archive):
+    """Keep npm's file selection and contents, independent of checkout modes."""
+    files = {}
+    with tarfile.open(archive, "r:gz") as tar:
+        for entry in tar:
+            path = PurePosixPath(entry.name).relative_to("package")
+            if not entry.isfile() or not path.parts or ".." in path.parts or path.as_posix() in files:
+                raise ValueError(f"Unexpected npm archive member {entry.name}")
+            with tar.extractfile(entry) as data:
+                files[path.as_posix()] = data.read()
+
+    # Zig may emit executable Wasm. npm also inherits the caller's umask.
+    # Only commands declared in package.json should be executable.
+    commands = json.loads(files["package.json"]).get("bin", {})
+    paths = [commands] if isinstance(commands, str) else commands.values()
+    bins = {PurePosixPath(path).as_posix() for path in paths}
+    if not bins.issubset(files):
+        raise ValueError(f"Missing npm commands in {archive.name}")
+    write_archive(archive, "package", files, executables=bins)
 
 
 def collect():
@@ -68,6 +90,8 @@ def collect():
             if len(products) != (len(STATIC_TARGETS) if ext == "whl" else 3):
                 raise ValueError(f"Unexpected number of {ext} packages")
             for item in products:
+                if ext == "tgz":
+                    normalize_npm(item)
                 target = Path("dist", folder, item.name)
                 target.parent.mkdir(exist_ok=True, parents=True)
                 target.write_bytes(item.read_bytes())

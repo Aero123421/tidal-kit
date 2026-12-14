@@ -32,14 +32,14 @@ def build(output, version):
     return artifact
 
 
-def write_archive(artifact, base, files):
+def write_archive(artifact, base, files, *, executables=()):
     """Create a reproducible, single-directory tarball from SDK files."""
     with artifact.open("wb") as file, GzipFile(filename="", mode="wb", fileobj=file, mtime=0) as compressed:
         with tarfile.open(fileobj=compressed, mode="w|", format=tarfile.USTAR_FORMAT) as tar:
             for name, data in sorted(files.items()):
                 item = tarfile.TarInfo(base + "/" + name)
                 item.size = len(data)
-                item.mode = 0o644
+                item.mode = 0o755 if name in executables else 0o644
                 tar.addfile(item, BytesIO(data))
 
 

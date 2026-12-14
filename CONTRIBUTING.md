@@ -136,6 +136,11 @@ for file in "$original"/*.zip "$original"/*.tar.gz; do
 done
 ```
 
+To repeat the permissions check from CI, run the second packaging step in
+the disposable source tree with `umask 077` and executable `bindings/js/*.wasm`
+files. npm selects the files for each package. The SDK stores its command
+entry points as 0755 and data files, including Wasm, as 0644.
+
 If an archive differs, compare the unpacked files first. Two ZIP files can
 hold the same data with different timestamps, file modes or compression.
 

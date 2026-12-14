@@ -141,6 +141,8 @@ for file in "$original"/*.zip "$original"/*.tar.gz; do
 done
 ```
 
+CI と同じ権限の試験を行うには、一時ソースツリー内の `bindings/js/*.wasm` に実行権限を付け、2 回目の梱包だけ `umask 077` で実行します。npm が選んだファイルのうち、配布用アーカイブではコマンドだけを 0755、Wasm を含むほかのファイルを 0644 にそろえます。
+
 差が出たときはまず展開後のファイルを比べます。内容が同じでも、タイムスタンプ、実行権限、圧縮方法によって ZIP のバイト列は変わります。
 
 [xterm](docs/XTERM.md)、[日本語 IME](docs/IME.md)、[libvterm](docs/VTERM.md)、[tmux](docs/TMUX.md)、[SSH](docs/SSH.md)、[ARM64](docs/ARM64.md) には任意の追加試験があります。公開する検証記録は [測定条件](docs/PERFORMANCE.md) を明記し、対象ビルドで取り直してください。配布スクリプトは過去の記録を自動更新しません。

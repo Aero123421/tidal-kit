@@ -24,13 +24,16 @@ def require_bytes(data, expected):
         raise ValueError(f"Bundle disagrees with {expected.relative_to(ROOT)}")
 
 
-def sources(path, prefix, base, required, overrides=None):
+def sources(path, prefix, base, required, overrides=None, *, executables=()):
     names = set()
     with tarfile.open(path, mode="r:gz") as tar:
         for member in tar:
             name = Path(member.name).relative_to(prefix)
             if not member.isfile() or ".." in name.parts or name in names:
                 raise ValueError(f"Unexpected archive member {member.name}")
+            expected_mode = 0o755 if name.as_posix() in executables else 0o644
+            if member.mode != expected_mode or member.mtime != 0:
+                raise ValueError(f"Unexpected file mode or timestamp for {member.name}")
             names.add(name)
             source = (overrides or {}).get(name, base / name)
             with tar.extractfile(member) as data:
@@ -67,7 +70,8 @@ def bundles(version):
         required = ["package.json", "LICENSE", "index.js", "index.d.ts"]
         if binding == "js":
             required += ["NOTICE", "cli.js", "tidal.wasm", "pixel.wasm", "canvas.js", "canvas.d.ts"]
-        sources(DIST / "npm" / f"{package}-{version}.tgz", "package", base, required)
+        sources(DIST / "npm" / f"{package}-{version}.tgz", "package", base, required,
+                executables=("cli.js",) if binding == "js" else ())
 
     for target, tag, library in (
         ("linux-x64", "linux_x86_64", "lib/libtidal.so"),
