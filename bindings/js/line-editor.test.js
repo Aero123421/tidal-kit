@@ -159,7 +159,8 @@ test("draw clips by cell, keeps caret visible and preserves zero-output idle fra
   ed.draw(ui, view);
   assert.deepEqual(ui.draws.map(d => [d.x, d.s]), [[2, "か\u3099🌊"], [6, " "]]);
   assert.equal(ui.draws[1].attrs, 16);
-  assert.ok(decode(ui.real.render()).includes("か\u3099🌊"));
+  // Terminal width guards may insert a move or an erase between glyphs.
+  assert.ok(decode(ui.real.render()).replace(/\x1b\[[0-9;]*[HmX]/g, "").includes("か\u3099🌊"));
   ed.draw(ui, view);
   assert.equal(ui.real.render().length, 0);
   ed.select(5, 7);

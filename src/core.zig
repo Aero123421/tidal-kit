@@ -330,7 +330,7 @@ pub const Canvas = struct {
     pub fn put(self: Canvas, x: usize, y: usize, cp: u21, style: Style) void {
         if (x >= self.w or y >= self.h) return;
         const safe = @call(.always_inline, unicode.scalar, .{cp});
-        const wide = unicode.cellWidth(safe) == 2;
+        const wide = @call(.always_inline, unicode.cellWidth, .{safe}) == 2;
         if (wide and x + 1 >= self.w) return;
         const gy = self.oy + y;
         const start = gy * self.grid.w;

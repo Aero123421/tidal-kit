@@ -42,3 +42,11 @@ both with and without `NO_COLOR=1`.
 The comparisons cover visible characters and spaces, including trailing
 blank cells. Colors, other styles, cursor appearance and font rendering are
 outside the scope of this check.
+
+To check text updates against a terminal with a different Unicode version,
+build the shared library too. From the repository root, run
+`zig build apps native` and `python3 tests/vterm.py --width`.
+The two extra checks draw into a fresh screen, cover the glyph with ASCII,
+then put it back using only the changed cells. They compare the glyph area,
+the columns on both sides and an idle render in fullscreen and inline mode.
+The cases include [spacing vowels, decomposed Hangul, flags and joined emoji](TEXT-WIDTH.md).

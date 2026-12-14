@@ -10,6 +10,7 @@ from pathlib import Path
 import select
 import struct
 import subprocess
+import sys
 import termios
 import time
 import unicodedata
@@ -199,15 +200,67 @@ def compose(session, snapshot):
     session.finish(b"\x13", DRAFT.encode())
 
 
+def width_changes(lib, prefix, inline):
+    # Inspect fixed columns, not the number of code points returned for a
+    # glyph. The emulator can use a different Unicode version from Tidal.
+    sys.path.insert(0, str(ROOT / "bindings/python"))
+    from tidal import Tidal
+
+    terms = ("☰", "🫪", "✈️", "🇯", "🇯🇵", "각", "か\u3099", "👋🏽", "👨‍👩‍👧‍👦",
+             "कु", "कि", "की", "गि", "✌", "✌🏻", "1️⃣", "❤️", "🏃‍➡️", "👩🏻‍❤️‍💋‍👨🏾")
+    suffix = "|abcdefghi|"
+    with ExitStack() as stack:
+        term = lib.vterm_new(2, 24)
+        if not term:
+            raise MemoryError("vterm_new failed")
+        stack.callback(lib.vterm_free, term)
+        lib.vterm_set_utf8(term, 1)
+        screen = lib.vterm_obtain_screen(term)
+        if not screen:
+            raise MemoryError("vterm_obtain_screen failed")
+        lib.vterm_screen_reset(screen, 1)
+        ui = stack.enter_context(Tidal(24, 1, library=prefix / "lib/libtidal.so"))
+        present = ui.render_inline if inline else ui.render
+        buf = c.create_string_buffer(256)
+
+        def read(x, end):
+            n = lib.vterm_screen_get_text(screen, buf, len(buf), Rect(0, 1, x, end))
+            return buf.raw[:n].decode()
+
+        def paint(text):
+            ui.clear()
+            ui.text(0, 0, "<" + text + suffix)
+            data = present()
+            if lib.vterm_input_write(term, data, len(data)) != len(data):
+                raise AssertionError("short libvterm write")
+            x = 1 + ui.measure(text)
+            if read(0, 1) != "<" or read(x, x + len(suffix)) != suffix or present():
+                raise AssertionError(f"misaligned or unstable frame for {text!r}: {read(0, 24)!r}")
+            return read(1, x)
+
+        for text in terms:
+            ui.invalidate()
+            full = paint(text)
+            paint("W" * ui.measure(text))
+            diff = paint(text)
+            if "W" in diff or diff != full:
+                raise AssertionError(f"stale cells after {text!r}: full {full!r}, diff {diff!r}")
+    print("PASS width changes", "inline" if inline else "fullscreen", len(terms), "glyphs")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--prefix", type=Path, default=ROOT / "zig-out", help="directory containing bin/")
     parser.add_argument("--library", type=Path, help="path to the libvterm shared library")
+    parser.add_argument("--width", action="store_true", help="also compare full and sparse frames using libtidal.so")
     args = parser.parse_args()
     try:
         lib = library(str(args.library.resolve()) if args.library else None)
     except (OSError, AttributeError) as exc:
         parser.error(f"cannot load libvterm ({exc}). See docs/VTERM.md or use --library.")
+    if args.width:
+        for inline in (False, True):
+            width_changes(lib, args.prefix.resolve(), inline)
     for mode in ("color", "NO_COLOR"):
         env = dict(os.environ, TERM="xterm-256color")
         env.pop("NO_COLOR", None)

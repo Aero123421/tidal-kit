@@ -133,13 +133,16 @@ pub const Pixels = struct {
 
     fn addDots(self: Self, x: usize, y: usize, mask: u8, color: Color) void {
         const cell = self.canvas.get(x, y);
-        const bits = if ((cell.cp & 0x1fff00) == 0x2800) cell.cp else 0x2800;
+        const bits: u8 = if ((cell.cp & 0x1fff00) == 0x2800) @truncate(cell.cp) else 0;
         var style = core.Style{ .fg = color, .bg = cell.style.bg };
         if (self.braille_add) |add| {
             style.attrs = @bitCast(@as(u8, @bitCast(cell.style.attrs)) | @as(u8, @bitCast(add)));
             style.attrs._pad = 0; // Never copy internal image markers.
         }
-        self.canvas.put(x, y, bits | mask, style);
+        // Keep the code point range visible to Canvas.put. Every dot
+        // pattern is one printable column, even on the shared width path.
+        const cp = 0x2800 | @as(u21, bits | mask);
+        @call(.always_inline, Canvas.put, .{ self.canvas, x, y, cp, style });
     }
 
     pub fn line(self: Self, x0: i32, y0: i32, x1: i32, y1: i32, color: Color) void {

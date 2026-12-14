@@ -163,6 +163,14 @@ fn mark(cp: u21) bool {
     return contains(&marks, cp);
 }
 
+/// Narrow Mc signs which extend a grapheme. Attach them to the base so
+/// clipping, changed vowels and changed consonants redraw atomically.
+pub fn spacingMark(cp: u21) bool {
+    if (cp < 0x903 or (cp >= 0x2000 and cp < 0xa800) or
+        (cp >= 0xac00 and cp < 0x11000) or cp > 0x1d172) return false;
+    return contains(&spacing_marks, cp);
+}
+
 // Arabic letters in the Arabic, Supplement and Extended-A/B blocks.
 // Exclude punctuation, digits, tatweel and presentation-form ligatures.
 fn arabicLetter(cp: u21) bool {
@@ -207,12 +215,12 @@ pub fn continuation(cp: u21) u21 {
 // With Zig 0.14.1, LLVM can make different inlining decisions for scalar
 // and pairStart on identical input. Pin the decisions where we draw cells
 // and decode glyphs. Keep scalar callable through a normal function pointer.
-/// A standalone scalar with controls, isolated Mn/Me marks and ZWJ replaced.
+/// A standalone scalar with controls, isolated combining marks and ZWJ replaced.
 pub fn scalar(cp: u21) u21 {
     if ((cp >= 0x20 and cp < 0x7f) or
         (cp >= 0x2500 and cp < 0x2900) or
         (cp >= 0x4e00 and cp <= 0x9fff)) return cp;
-    if (cp == joiner or mark(cp)) return replacement;
+    if (cp == joiner or mark(cp) or spacingMark(cp)) return replacement;
     return continuation(cp);
 }
 
@@ -224,12 +232,22 @@ pub fn spaceSeparator(cp: u21) bool {
     };
 }
 
+/// Emoji modifier bases with default text presentation. Some terminals
+/// reserve two columns before a tone or presentation selector arrives.
+pub fn textEmojiBase(cp: u21) bool {
+    if (cp < 0x261d or (cp > 0x270d and cp < 0x1f3cb) or cp > 0x1f590) return false;
+    return contains(&text_emoji_bases, cp);
+}
+
 /// Column width of an isolated scalar under the same policy as scalar().
 pub fn cellWidth(cp: u21) u2 {
     if (cp < 0x1100 or (cp >= 0x2500 and cp < 0x25fd) or (cp >= 0x2800 and cp < 0x2900)) return 1;
     if (cp >= 0x4e00 and cp <= 0x9fff) return 2;
     if (cp >= 0x3041 and cp <= 0x3096) return 2;
     if (cp >= 0x30a0 and cp <= 0x30ff) return 2;
+    // A lone regional indicator can already be a wide letter. Reserve
+    // both cells while the user enters the second half of the flag.
+    if (regional(cp) or textEmojiBase(cp)) return 2;
     return if (contains(&wide, cp)) 2 else 1;
 }
 
@@ -266,7 +284,9 @@ pub fn next(bytes: []const u8) ?Glyph {
             g.len += u.len;
             continue;
         }
-        if (!mark(u.cp) and !hangulContinuation(g, i, u.cp)) break;
+        if (spacingMark(u.cp)) {
+            g.width = 2;
+        } else if (!mark(u.cp) and !hangulContinuation(g, i, u.cp)) break;
         if (u.cp == 0x20e3 and keyBase(base)) g.width = 2;
         slot.* = u.cp;
         g.len += u.len;
@@ -301,6 +321,7 @@ fn emojiGlyph(bytes: []const u8, first: Glyph) Glyph {
         if (used < g.extra.len) {
             g.extra[used] = token;
             used += 1;
+            if (used == 1 and u.cp == 0xfe0e and textEmojiBase(g.cp)) g.width = 1;
             if (u.cp == joiner or u.cp == 0xfe0f or tone(u.cp)) g.width = 2;
             g.len = pos;
         }
@@ -387,7 +408,7 @@ fn anchorBefore(bytes: []const u8, offset: usize) usize {
         while (i != 0 and bytes[i] & 0xc0 == 0x80) i -= 1;
         if (bytes[i] < 128) break;
         const cp = decode(bytes[i..]).cp;
-        if (mark(cp) or cp == joiner or cp == non_joiner or kanaVoice(cp) or tone(cp) or regional(cp) or hangulVowel(cp) or hangulFinal(cp)) continue;
+        if (mark(cp) or spacingMark(cp) or cp == joiner or cp == non_joiner or kanaVoice(cp) or tone(cp) or regional(cp) or hangulVowel(cp) or hangulFinal(cp)) continue;
         if (i >= 3 and std.mem.eql(u8, bytes[i - 3 .. i], "\u{200d}") and pictographic(cp)) continue;
         break;
     }
@@ -573,6 +594,48 @@ const marks = [_]Interval{
     .{0x1e6e3,0x1e6e3}, .{0x1e6e6,0x1e6e6}, .{0x1e6ee,0x1e6ef}, .{0x1e6f5,0x1e6f5}, .{0x1e8d0,0x1e8d6},
     .{0x1e944,0x1e94a}, .{0xe0100,0xe01ef},
 };
+const spacing_marks = [_]Interval{
+    .{0x0903,0x0903}, .{0x093b,0x093b}, .{0x093e,0x0940}, .{0x0949,0x094c}, .{0x094e,0x094f},
+    .{0x0982,0x0983}, .{0x09be,0x09c0}, .{0x09c7,0x09c8}, .{0x09cb,0x09cc}, .{0x09d7,0x09d7},
+    .{0x0a03,0x0a03}, .{0x0a3e,0x0a40}, .{0x0a83,0x0a83}, .{0x0abe,0x0ac0}, .{0x0ac9,0x0ac9},
+    .{0x0acb,0x0acc}, .{0x0b02,0x0b03}, .{0x0b3e,0x0b3e}, .{0x0b40,0x0b40}, .{0x0b47,0x0b48},
+    .{0x0b4b,0x0b4c}, .{0x0b57,0x0b57}, .{0x0bbe,0x0bbf}, .{0x0bc1,0x0bc2}, .{0x0bc6,0x0bc8},
+    .{0x0bca,0x0bcc}, .{0x0bd7,0x0bd7}, .{0x0c01,0x0c03}, .{0x0c41,0x0c44}, .{0x0c82,0x0c83},
+    .{0x0cbe,0x0cbe}, .{0x0cc0,0x0cc4}, .{0x0cc7,0x0cc8}, .{0x0cca,0x0ccb}, .{0x0cd5,0x0cd6},
+    .{0x0cf3,0x0cf3}, .{0x0d02,0x0d03}, .{0x0d3e,0x0d40}, .{0x0d46,0x0d48}, .{0x0d4a,0x0d4c},
+    .{0x0d57,0x0d57}, .{0x0d82,0x0d83}, .{0x0dcf,0x0dd1}, .{0x0dd8,0x0ddf}, .{0x0df2,0x0df3},
+    .{0x0f3e,0x0f3f}, .{0x0f7f,0x0f7f}, .{0x1031,0x1031}, .{0x103b,0x103c}, .{0x1056,0x1057},
+    .{0x1084,0x1084}, .{0x1715,0x1715}, .{0x1734,0x1734}, .{0x17b6,0x17b6}, .{0x17be,0x17c5},
+    .{0x17c7,0x17c8}, .{0x1923,0x1926}, .{0x1929,0x192b}, .{0x1930,0x1931}, .{0x1933,0x1938},
+    .{0x1a19,0x1a1a}, .{0x1a55,0x1a55}, .{0x1a57,0x1a57}, .{0x1a6d,0x1a72}, .{0x1b04,0x1b04},
+    .{0x1b35,0x1b35}, .{0x1b3b,0x1b3b}, .{0x1b3d,0x1b41}, .{0x1b43,0x1b44}, .{0x1b82,0x1b82},
+    .{0x1ba1,0x1ba1}, .{0x1ba6,0x1ba7}, .{0x1baa,0x1baa}, .{0x1be7,0x1be7}, .{0x1bea,0x1bec},
+    .{0x1bee,0x1bee}, .{0x1bf2,0x1bf3}, .{0x1c24,0x1c2b}, .{0x1c34,0x1c35}, .{0x1ce1,0x1ce1},
+    .{0x1cf7,0x1cf7}, .{0xa823,0xa824}, .{0xa827,0xa827}, .{0xa880,0xa881}, .{0xa8b4,0xa8c3},
+    .{0xa952,0xa953}, .{0xa983,0xa983}, .{0xa9b4,0xa9b5}, .{0xa9ba,0xa9bb}, .{0xa9be,0xa9c0},
+    .{0xaa2f,0xaa30}, .{0xaa33,0xaa34}, .{0xaa4d,0xaa4d}, .{0xaaeb,0xaaeb}, .{0xaaee,0xaaef},
+    .{0xaaf5,0xaaf5}, .{0xabe3,0xabe4}, .{0xabe6,0xabe7}, .{0xabe9,0xabea}, .{0xabec,0xabec},
+    .{0x11000,0x11000}, .{0x11002,0x11002}, .{0x11082,0x11082}, .{0x110b0,0x110b2}, .{0x110b7,0x110b8},
+    .{0x1112c,0x1112c}, .{0x11145,0x11146}, .{0x11182,0x11182}, .{0x111b3,0x111b5}, .{0x111bf,0x111c0},
+    .{0x111ce,0x111ce}, .{0x1122c,0x1122e}, .{0x11232,0x11233}, .{0x11235,0x11235}, .{0x112e0,0x112e2},
+    .{0x11302,0x11303}, .{0x1133e,0x1133f}, .{0x11341,0x11344}, .{0x11347,0x11348}, .{0x1134b,0x1134d},
+    .{0x11357,0x11357}, .{0x11362,0x11363}, .{0x113b8,0x113ba}, .{0x113c2,0x113c2}, .{0x113c5,0x113c5},
+    .{0x113c7,0x113ca}, .{0x113cc,0x113cd}, .{0x113cf,0x113cf}, .{0x11435,0x11437}, .{0x11440,0x11441},
+    .{0x11445,0x11445}, .{0x114b0,0x114b2}, .{0x114b9,0x114b9}, .{0x114bb,0x114be}, .{0x114c1,0x114c1},
+    .{0x115af,0x115b1}, .{0x115b8,0x115bb}, .{0x115be,0x115be}, .{0x11630,0x11632}, .{0x1163b,0x1163c},
+    .{0x1163e,0x1163e}, .{0x116ac,0x116ac}, .{0x116ae,0x116af}, .{0x116b6,0x116b6}, .{0x1171e,0x1171e},
+    .{0x11726,0x11726}, .{0x1182c,0x1182e}, .{0x11838,0x11838}, .{0x11930,0x11935}, .{0x11937,0x11938},
+    .{0x1193d,0x1193d}, .{0x11940,0x11940}, .{0x11942,0x11942}, .{0x119d1,0x119d3}, .{0x119dc,0x119df},
+    .{0x119e4,0x119e4}, .{0x11a39,0x11a39}, .{0x11a57,0x11a58}, .{0x11a97,0x11a97}, .{0x11b61,0x11b61},
+    .{0x11b65,0x11b65}, .{0x11b67,0x11b67}, .{0x11c2f,0x11c2f}, .{0x11c3e,0x11c3e}, .{0x11ca9,0x11ca9},
+    .{0x11cb1,0x11cb1}, .{0x11cb4,0x11cb4}, .{0x11d8a,0x11d8e}, .{0x11d93,0x11d94}, .{0x11d96,0x11d96},
+    .{0x11ef5,0x11ef6}, .{0x11f03,0x11f03}, .{0x11f34,0x11f35}, .{0x11f3e,0x11f3f}, .{0x11f41,0x11f41},
+    .{0x1612a,0x1612c}, .{0x16f51,0x16f87}, .{0x1d165,0x1d166}, .{0x1d16d,0x1d172},
+};
+const text_emoji_bases = [_]Interval{
+    .{0x261d,0x261d}, .{0x26f9,0x26f9}, .{0x270c,0x270d}, .{0x1f3cb,0x1f3cc}, .{0x1f574,0x1f575},
+    .{0x1f590,0x1f590},
+};
 const extended_pictographic = [_]Interval{
     .{0x00a9,0x00a9}, .{0x00ae,0x00ae}, .{0x203c,0x203c}, .{0x2049,0x2049}, .{0x2122,0x2122},
     .{0x2139,0x2139}, .{0x2194,0x2199}, .{0x21a9,0x21aa}, .{0x231a,0x231b}, .{0x2328,0x2328},
@@ -671,8 +734,10 @@ test "all two-byte inputs advance and keep valid glyph invariants" {
 test "Unicode 17 width, mark and pictograph shortcuts agree with the complete tables" {
     for (0..0x110000) |i| {
         const cp: u21 = @intCast(i);
-        if (mark(cp) != contains(&marks, cp) or pictographic(cp) != contains(&extended_pictographic, cp) or
-            (cellWidth(cp) == 2) != contains(&wide, cp))
+        if (mark(cp) != contains(&marks, cp) or spacingMark(cp) != contains(&spacing_marks, cp) or
+            pictographic(cp) != contains(&extended_pictographic, cp) or
+            textEmojiBase(cp) != contains(&text_emoji_bases, cp) or
+            (cellWidth(cp) == 2) != (regional(cp) or textEmojiBase(cp) or contains(&wide, cp)))
         {
             std.debug.print("fast path mismatch at U+{X}\n", .{cp});
             return error.TableMismatch;
@@ -787,6 +852,17 @@ test "combining marks preserve the original spelling across scripts" {
     }
     try std.testing.expectEqual(@as(usize, 2), width("कि"));
     try std.testing.expectEqual(@as(u21, replacement), scalar(0x200c));
+}
+
+test "spacing vowels share a wide glyph and flags reserve both columns while typing" {
+    for ([_][]const u8{ "कि", "की", "গি", "கொ", "🇯", "🇯🇵", "✌", "✌️", "✌🏻" }) |s| {
+        try expectUnit(s, 2);
+        try std.testing.expectEqual(@as(usize, 0), fitPrefix(s, 1, false).bytes);
+    }
+    try expectUnit("✌︎", 1);
+    // U+102B is Mc but has its own grapheme boundary. U+093F is attached.
+    try std.testing.expectEqual(@as(usize, 3), next("ကါ").?.len);
+    try std.testing.expectEqual(@as(u21, replacement), scalar(0x93f));
 }
 
 test "joiners cannot absorb flags, math symbols or isolated skin tones" {

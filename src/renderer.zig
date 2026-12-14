@@ -10,7 +10,7 @@ pub const Renderer = struct {
     previous: []Cell,
     full: bool = true,
     /// The latest ANSI pass rewrote unchanged cells (including any blank
-    /// cells under inline graphics) on a full paint or joiner repair.
+    /// cells under inline graphics) on a full paint or width repair.
     repainted: bool = false,
     inline_frame: bool = false,
     mode: Mode = .rgb,
@@ -124,21 +124,19 @@ pub const Renderer = struct {
                 next = x + 1 + @as(usize, @intFromBool(c.tail.wide));
                 buf.sgr(c.style, style, r.mode);
                 style = c.style;
-                buf.scalar(@call(.always_inline, uni.scalar, .{c.cp}));
-                if (c.tail.a != 0) {
-                    buf.token(c.tail.a);
-                    if (c.tail.b != 0) buf.token(c.tail.b);
-                    if (c.tail.c != 0) buf.token(c.tail.c);
-                    if (uni.hasJoiner(c.tail.a) or uni.hasJoiner(c.tail.b) or uni.hasJoiner(c.tail.c)) {
-                        // Re-anchor the following run even on full paints.
-                        // If the terminal expanded a joiner into separate
-                        // glyphs, restore any unchanged cells it overwrote.
-                        // Each of three continuation tokens can carry a
-                        // further double-width pictograph.
-                        repair_to = @min(r.grid.w, next + 6);
+                if (c.tail.a == 0 and c.cp >= 0x20 and c.cp < 0x7f) {
+                    buf.byte(@intCast(c.cp));
+                } else if (c.tail.a == 0 and plainScalar(c.cp)) {
+                    buf.scalar(c.cp);
+                } else {
+                    const guard = buf.glyph(c);
+                    // Re-anchor even on full paints. When a terminal instead
+                    // expands a cluster, restore any adjacent cells it touched.
+                    if (guard.spill != 0) {
+                        repair_to = @max(repair_to, @min(r.grid.w, next + guard.spill));
                         r.repainted = true;
-                        next = r.grid.w;
                     }
+                    if (guard.erase or guard.spill != 0) next = r.grid.w;
                 }
                 stats.glyphs += 1;
             }
@@ -184,6 +182,58 @@ pub const Renderer = struct {
     }
 };
 
+const Guard = struct { erase: bool = false, spill: u8 = 0 };
+
+// Visible, unambiguous scalars needing neither sanitizing nor width guards.
+inline fn plainScalar(cp: u21) bool {
+    return (cp >= 0x2500 and cp < 0x2600) or (cp >= 0x2800 and cp < 0x2900) or
+        (cp >= 0x3041 and cp <= 0x3096) or (cp >= 0x30a0 and cp <= 0x30ff) or
+        (cp >= 0x3400 and cp <= 0x9fff) or (cp >= 0xac00 and cp <= 0xd7a3);
+}
+
+fn widthGuard(c: Cell) Guard {
+    const cp = c.cp;
+
+    var guard: Guard = .{};
+    // New emoji, symbols reclassified as wide, and recently encoded
+    // scripts can occupy one column in an older emulator.
+    if (c.tail.wide) {
+        guard.erase = (cp >= 0x2630 and cp <= 0x2637) or (cp >= 0x268a and cp <= 0x268f) or
+            cp == 0x3164 or cp >= 0x16fe0 or cp == 0x302e or cp == 0x302f or uni.textEmojiBase(cp);
+    } else if ((cp >= 0x1160 and cp <= 0x11ff) or
+        (cp >= 0xd7b0 and cp <= 0xd7fb) or cp == 0xffa0 or cp == 0x6de)
+    {
+        guard.erase = true;
+    } else if (uni.textEmojiBase(cp) or (cp >= 0x3248 and cp <= 0x324f) or cp == 0x1f93b or cp == 0x1f946) {
+        guard.spill = 1;
+    }
+
+    if (c.tail.a == 0) return guard;
+    var occupied = false;
+    for ([_]u21{ c.tail.a, c.tail.b, c.tail.c }) |token| {
+        if (token == 0) break;
+        for (uni.expand(token)) |part| {
+            if (part == 0) break;
+            switch (part) {
+                // Selectors, keycaps and modifiers can change the
+                // presentation of a one-column base without advancing.
+                0xfe0e, 0xfe0f, 0x20e3 => guard.erase = true,
+                0x200c, 0x200d, 0x300...0x36f, 0xff9e, 0xff9f, 0xe0100...0xe01ef => {},
+                // Hangul V/T, recently added marks, skin tones, and every
+                // pictograph in a chain can be separate printable glyphs.
+                else => {
+                    if (uni.spacingMark(part)) {
+                        guard.erase = true;
+                        if (occupied or uni.cellWidth(cp) == 2) guard.spill += 1;
+                        occupied = true;
+                    } else guard.spill += 2;
+                },
+            }
+        }
+    }
+    return guard;
+}
+
 const cube = [_]u8{ 0, 95, 135, 175, 215, 255 };
 
 inline fn squaredDifference(a: u32, b: u32) u32 {
@@ -228,7 +278,7 @@ pub fn indexedColor(rgb: core.Color) struct { index: u8, color: core.Color } {
     };
 }
 
-// Per glyph: CUP (12), SGR (<56), UTF-8 (40), reset (4) and final CUP (12).
+// Per glyph: CUP (12), SGR (<56), ECH (4), UTF-8 (40), reset (4), final CUP (12).
 const Buffer = struct {
     data: [8192]u8 = undefined,
     n: usize = 0,
@@ -257,6 +307,20 @@ const Buffer = struct {
         b.byte(';');
         b.num(x + 1);
         b.byte('H');
+    }
+    fn glyph(b: *Buffer, c: Cell) Guard {
+        const guard = widthGuard(c);
+        // ECH clears the allocated cells without moving the cursor.
+        // Otherwise an older width table can leave part of the old label
+        // visible underneath the replacement.
+        if (guard.erase) b.str(if (c.tail.wide) "\x1b[2X" else "\x1b[1X");
+        b.scalar(uni.scalar(c.cp));
+        if (c.tail.a != 0) {
+            b.token(c.tail.a);
+            if (c.tail.b != 0) b.token(c.tail.b);
+            if (c.tail.c != 0) b.token(c.tail.c);
+        }
+        return guard;
     }
     fn token(b: *Buffer, v: u21) void {
         for (uni.expand(v)) |cp| {
@@ -436,7 +500,7 @@ test "packed pairs round-trip across a formatting boundary and clip atomically" 
     var storage: [1024]u8 = undefined;
     var stream = std.io.fixedBufferStream(&storage);
     _ = try r.present(stream.writer());
-    try check(std.mem.indexOf(u8, stream.getWritten(), "🧑🏾‍🤝‍🧑🏻\x1b[1;245H👩🏻‍❤️‍👨\x1b[1;247H👨‍❤️‍👨🏽\x1b[1;249Hｶﾞﾊﾟ!") != null);
+    try check(std.mem.indexOf(u8, stream.getWritten(), "🧑🏾‍🤝‍🧑🏻\x1b[1;245H\x1b[2X👩🏻‍❤️‍👨\x1b[1;247H\x1b[2X👨‍❤️‍👨🏽\x1b[1;249Hｶﾞﾊﾟ!") != null);
     try check(c.text(270, 0, "ｶﾞ", .{}) == 0 and c.get(270, 0).cp == ' ');
     try check(c.text(x, 0, glyphs, .{}) == 10);
     try check((try r.present(stream.writer())).bytes == 0);
@@ -460,6 +524,40 @@ test "joined emoji re-anchor the next run and repair adjacent unchanged columns"
     _ = try r.present(stream.writer());
     try check(std.mem.indexOf(u8, stream.getWritten(), "👩‍👩‍👧‍👦\x1b[1;3H next") != null);
     try check((try r.present(stream.writer())).bytes == 0);
+}
+
+test "width guards isolate new symbols and combining signs on full and sparse frames" {
+    var r = try Renderer.init(std.testing.allocator, 10, 1);
+    defer r.deinit();
+    const c = r.canvas();
+    var bytes: [1024]u8 = undefined;
+    var stream = std.io.fixedBufferStream(&bytes);
+    _ = c.text(0, 0, "कि|XY|ABCD", .{});
+    _ = try r.present(stream.writer());
+    try check(std.mem.indexOf(u8, stream.getWritten(), "\x1b[2Xकि\x1b[1;3H|XY|ABCD") != null);
+    for ([_][]const u8{ "की", "खी", "🫪", "☰" }) |s| {
+        stream.reset();
+        try check(c.text(0, 0, s, .{}) == 2);
+        const diff = try r.present(stream.writer());
+        try check(diff.glyphs == 1 and !r.repainted);
+        try check(std.mem.indexOf(u8, stream.getWritten(), "\x1b[2X") != null);
+        try check(std.mem.indexOf(u8, stream.getWritten(), s) != null);
+        try check((try r.present(stream.writer())).bytes == 0);
+    }
+    for ([_][]const u8{ "각", "か\u{3099}", "👋🏽" }) |s| {
+        stream.reset();
+        _ = c.text(0, 0, s, .{});
+        _ = try r.present(stream.writer());
+        try check(r.repainted);
+        try check(std.mem.indexOf(u8, stream.getWritten(), "\x1b[1;3H|X") != null);
+    }
+    stream.reset();
+    _ = try r.presentInline(stream.writer());
+    try check(std.mem.indexOf(u8, stream.getWritten(), "👋🏽\r\x1b[2C|XY|ABCD") != null);
+    stream.reset();
+    _ = c.text(8, 0, "각", .{});
+    const edge = try r.presentInline(stream.writer());
+    try check(edge.compared == 2 and edge.glyphs == 1);
 }
 
 test "switching between prompt-relative and absolute destinations repaints even a clean screen" {
