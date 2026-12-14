@@ -244,6 +244,7 @@ func TestFieldAliasesAndClose(t *testing.T) {
 			ready.Done()
 			for j := 0; j < 100; j++ {
 				_, _ = alias.Text()
+				_, _ = alias.Revision()
 				_, _, _ = alias.Submission()
 				_ = alias.CancelPaste()
 				_ = alias.SelectBytes(0, 1)
@@ -257,6 +258,11 @@ func TestFieldAliasesAndClose(t *testing.T) {
 	ready.Wait()
 	check(t, f.Close())
 	wg.Wait()
+	for _, closed := range []*Field{nil, {}, &alias} {
+		if revision, err := closed.Revision(); err != ErrFieldClosed || revision != 0 {
+			t.Fatal(revision, err)
+		}
+	}
 	if _, ok, err := alias.Submission(); ok || err != ErrFieldClosed {
 		t.Fatal(ok, err)
 	}
@@ -368,5 +374,77 @@ func TestEditorsPersianNonJoiner(t *testing.T) {
 		if got, err := a.SelectedText(); err != nil || got != "ی\u200c" {
 			t.Fatal(got, err)
 		}
+	}
+}
+
+func TestFieldRevisionForDelayedValidation(t *testing.T) {
+	f := testField(t, "cat", 3)
+	revision := func() uint64 {
+		t.Helper()
+		r, err := f.Revision()
+		check(t, err)
+		return r
+	}
+	// Capture and compare only on the UI goroutine. Simulate a worker
+	// returning the token for a previously accepted value.
+	original := revision()
+	accept := func(token uint64) bool {
+		t.Helper()
+		if token != revision() {
+			return false
+		}
+		_, ok, err := f.Submission()
+		check(t, err)
+		return ok
+	}
+	fieldEvent(t, f, Event{Kind: Key, Code: Left}, FieldMoved)
+	check(t, f.SelectBytes(0, 1))
+	if !accept(original) {
+		t.Fatal("navigation invalidated result")
+	}
+
+	// A pending paste and a rejected edit block even a matching token.
+	fieldEvent(t, f, Event{Kind: PasteBegin}, FieldIgnored)
+	fieldEvent(t, f, Event{Kind: PasteByte, Byte: 'b'}, FieldIgnored)
+	if revision() != original || accept(original) {
+		t.Fatal("pending paste")
+	}
+	check(t, f.CancelPaste())
+	if revision() != original || accept(original) {
+		t.Fatal("rejected paste")
+	}
+	fieldEvent(t, f, Event{Kind: Key, Code: Escape}, FieldCancelled)
+	if !accept(original) {
+		t.Fatal("recovery changed the text revision")
+	}
+	if err := f.Set("oversized"); err != ErrRange {
+		t.Fatal(err)
+	}
+	if revision() != original || accept(original) {
+		t.Fatal("rejected replacement")
+	}
+
+	// Equal byte lengths and even returning to the original string must
+	// never revive an old validation result.
+	check(t, f.SelectBytes(0, 1))
+	fieldEvent(t, f, Event{Kind: Key, Rune: 'b'}, FieldEdited)
+	replacement := revision()
+	if accept(original) || !accept(replacement) {
+		t.Fatal("cat to bat")
+	}
+	check(t, f.SelectBytes(0, 1))
+	if kind, err := f.Insert("c"); err != nil || kind != FieldEdited {
+		t.Fatal(kind, err)
+	}
+	if got, ok, err := f.Submission(); err != nil || !ok || got != "cat" {
+		t.Fatal(got, ok, err)
+	}
+	if accept(original) || accept(replacement) {
+		t.Fatal("revived an earlier result")
+	}
+	restored := revision()
+	check(t, f.Set("cat"))
+	if accept(restored) || !accept(revision()) {
+		t.Fatal("Set must invalidate the prior result")
 	}
 }

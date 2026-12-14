@@ -141,6 +141,23 @@ func (f *Field) SelectBytes(anchor, cursor int) error {
 	return nil
 }
 
+// Revision returns a token for this live field without copying its text.
+// Successful edits and Set change the token, even when restoring a prior
+// value. Movement, selection and rejected edits leave it unchanged.
+//
+// For delayed validation, read Submission and Revision together on the UI
+// goroutine. Send the worker only the copied value and token. On the same UI
+// goroutine, apply the result only if the token still matches and Submission
+// still allows it. Separate calls do not form an atomic snapshot.
+func (f *Field) Revision() (uint64, error) {
+	st, err := f.acquire()
+	if err != nil {
+		return 0, err
+	}
+	defer st.mu.Unlock()
+	return uint64(C.tidal_field_revision(st.ptr)), nil
+}
+
 // Submission returns a Go-owned copy of the value Enter could submit.
 // A pending paste or unresolved rejection returns ("", false, nil).
 // An accepted empty value returns ("", true, nil). This check does not

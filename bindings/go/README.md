@@ -404,6 +404,40 @@ the previous text but blocks submission until a successful edit, a successful
 tidal.AlignLeft, tidal.Style{FG: theme.Accent, BG: theme.BG, Attrs: tidal.Bold})`
 to keep emphasis and a glyph-aware ellipsis.
 
+### Ignore stale validation results
+
+Keep all edits, checks and model updates on the UI goroutine. Each method
+locks separately, so editing the field concurrently could invalidate the
+check. Call these helpers from `Event` and [`Wake`](#deliver-work-to-the-ui)
+respectively. Have the worker take a copy of the name and return the
+revision with its message.
+
+```go
+func (m *model) checkName() error {
+    name, ok, err := m.field.Submission()
+    if err != nil || !ok { return err }
+    revision, err := m.field.Revision()
+    if err != nil { return err }
+    m.enqueueValidation(name, revision)
+    return nil
+}
+
+func (m *model) applyCheck(revision uint64, message string) error {
+    current, err := m.field.Revision()
+    if err != nil || current != revision { return err }
+    _, ok, err := m.field.Submission()
+    if err != nil || !ok { return err }
+    m.status = message
+    return nil
+}
+```
+
+A successful edit or `Set` changes the token even when the byte length
+stays the same or the user types the original name again. Moving the cursor
+and changing the selection keep the token. A pending paste or rejected
+edit also keeps it, which is why the second `Submission` check matters.
+Discard outstanding results if you replace the field.
+
 ## Fit shortcuts on one row
 
 Give essential actions a higher priority (0–255). Each hint stays whole.
