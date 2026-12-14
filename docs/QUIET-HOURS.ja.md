@@ -44,8 +44,12 @@ node examples/quiet-hours.mjs --start 23:15 --end 06:40 |
 ```sh
 node examples/quiet-hours.mjs --images=cells
 node examples/quiet-hours.mjs --snapshot 18 5
+node examples/quiet-hours.mjs --svg 96 24 > wide.svg
+node examples/quiet-hours.mjs --svg 18 5 > compact.svg
 node --test tests/quiet-hours.test.mjs
 ```
+
+同じ描画関数から [96 × 24 の文字盤](quiet-hours.svg)と [18 × 5 の入力欄](quiet-hours-compact.svg)を書き出します。テストでは両方をメモリ上で再生成し、公開画像とバイト単位で照合します。[各言語で画面を保存する方法](SNAPSHOTS.ja.md)も参照してください。
 
 [SIXEL 対応の xterm](quiet-hours-sixel.png) では、1 セルの実測値が幅 12、高さ 24 ピクセルの場合に `--images=sixel:12x24` を指定できます。[撮影時の設定](TERMINAL-CAPTURES.md)も参照してください。
 

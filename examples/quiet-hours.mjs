@@ -3,11 +3,13 @@ import { Tidal, runApp } from "../bindings/js/index.js";
 import { quietHours } from "./quiet-hours/picker.mjs";
 
 const help = `Usage: node examples/quiet-hours.mjs [--start HH:MM] [--end HH:MM]
-       [--images=auto|cells|kitty|sixel:WIDTHxHEIGHT] [--snapshot COLS ROWS]
+       [--images=auto|cells|kitty|sixel:WIDTHxHEIGHT]
+       [--snapshot COLS ROWS | --svg COLS ROWS]
 
 Print one JSON interval on Enter, or nothing on cancellation. Defaults to
 22:30 through 07:15. The interval may cross midnight. SIXEL needs measured
-cell dimensions in pixels. Use --snapshot for plain text without a terminal.
+cell dimensions in pixels. Export cells without a terminal with --snapshot
+for plain text or --svg for a standalone image on stdout.
 
 Tab selects the other field. Type four digits or drag either handle.
 Paste one time or a pair such as 21:45-06:30 to replace both times.
@@ -16,13 +18,17 @@ Space inverts the interval. r resets. Esc cancels an edit or exits.`;
 
 async function main(args) {
   const options = { images: "auto" };
-  let snapshot;
+  let snapshot, format;
   while (args.length) {
     const arg = args.shift();
     if (arg === "--help") return console.log(help);
-    if (arg === "--snapshot") {
-      snapshot = [Number(args.shift()), Number(args.shift())];
-      if (!snapshot.every(n => Number.isInteger(n) && n >= 1 && n <= 8192)) throw Error(help);
+    if (arg === "--snapshot" || arg === "--svg") {
+      if (format) throw Error(help);
+      format = arg;
+      const dims = [args.shift(), args.shift()];
+      if (!dims.every(n => /^[0-9]+$/.test(n))) throw Error(help);
+      snapshot = dims.map(Number);
+      if (!snapshot.every(n => n >= 1 && n <= 8192) || snapshot[0] * snapshot[1] > 1_048_576) throw Error(help);
     } else if (arg === "--start" || arg === "--end") {
       if (!args.length) throw Error(help);
       options[arg.slice(2)] = args.shift();
@@ -45,7 +51,8 @@ async function main(args) {
       const ui = await Tidal.create(...snapshot);
       try {
         app.draw(ui);
-        console.log(ui.snapshot());
+        if (format === "--svg") process.stdout.write(ui.snapshotSvg({ vectorDots: true }));
+        else console.log(ui.snapshot());
       } finally { ui.destroy(); }
     } else {
       const terminal = process.stdout.isTTY ? "stdio" : "stderr";

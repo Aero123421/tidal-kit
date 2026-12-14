@@ -108,6 +108,10 @@ cursor for the last frame. `screen.writeSvg(writer)` exports a standalone
 image of that frame. See the [Projects exporter](../examples/projects.zig)
 and [split diff](DIFF.md). Use synthetic data when publishing captures.
 
+## Save the painted grid
+
+Use a [plain or SVG snapshot](SNAPSHOTS.md) after a step that drew the view. The bindings capture the grid without advancing the test clock or consuming the next diff. To include pending pictures as cells when a graphics sink is in use, export from the surface at the end of the draw callback.
+
 ## Rust
 
 Put this test in `tests/counter.rs` in a crate with the [Rust binding](../bindings/rust/README.md) and run `cargo test`. The diff from `step_bytes` is borrowed. Copy it if it must outlive the current turn.

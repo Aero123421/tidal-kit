@@ -9,6 +9,7 @@ import { layout } from "../examples/quiet-hours/view.mjs";
 
 const defaults = { start: "22:30", end: "07:15", durationMinutes: 525, overnight: true };
 const program = fileURLToPath(new URL("../examples/quiet-hours.mjs", import.meta.url));
+const cli = (...args) => spawnSync(process.execPath, [program, ...args], { encoding: "utf8", timeout: 4000 });
 
 test("English and Japanese guides show the same commands and actual return value", async t => {
   function examples(lang) {
@@ -48,17 +49,32 @@ test("strict HH:MM parsing and plain snapshots without a tty", () => {
   for (const value of ["24:00", "3:00", "18:60", "-1:23", "09:15\n", undefined]) {
     assert.equal(parseClock(value), null);
   }
-  const cli = (...args) => spawnSync(process.execPath, [program, ...args], { encoding: "utf8", timeout: 4000 });
   const p = cli("--start", "19:12", "--end", "02:09", "--snapshot", "18", "5");
   assert.equal(p.status, 0, p.stderr);
   assert.match(p.stdout, /19:12\n  End \+1d +02:09\n6 h 57 min/);
   assert.ok(!p.stdout.includes("\x1b"));
-  for (const args of [["--start", "07:15"], ["--start", "2:45"], ["--images=sixel:0x24"], ["--snapshot", "1"]]) {
+  for (const args of [["--start", "07:15"], ["--start", "2:45"], ["--images=sixel:0x24"], ["--snapshot", "1"],
+    ["--svg", "7.5", "5"], ["--svg", "5", "0"], ["--svg", "8192", "129"], ["--svg", "18", "5", "--snapshot", "18", "5"]]) {
     const bad = cli(...args);
     assert.equal(bad.status, 1);
     assert.equal(bad.stdout, "");
     assert.match(bad.stderr, /^quiet-hours: /);
   }
+});
+
+test("wide and compact SVGs match the published cell views, including selected times", () => {
+  for (const [cols, rows, name] of [["96", "24", "quiet-hours.svg"], ["18", "5", "quiet-hours-compact.svg"]]) {
+    const p = cli("--svg", cols, rows);
+    assert.equal(p.status, 0, p.stderr);
+    assert.equal(p.stderr, "");
+    assert.equal(p.stdout, readFileSync(new URL("../docs/" + name, import.meta.url), "utf8"));
+    assert.ok(p.stdout.includes('viewBox="0 0 ' + (+cols * 10) + ' ' + (+rows * 20) + '"'));
+    assert.ok(!p.stdout.includes("\x1b"));
+    for (const label of ["22:30", "07:15", "8 h 45 min"]) assert.ok(p.stdout.includes(label));
+  }
+  const custom = cli("--start", "19:12", "--end", "02:09", "--svg", "18", "5");
+  assert.equal(custom.status, 0, custom.stderr);
+  assert.match(custom.stdout, /19:12.*02:09.*6 h 57 min/s);
 });
 
 test("resize across the dial threshold and reject an invisible confirmation", async t => {

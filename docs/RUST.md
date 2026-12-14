@@ -219,7 +219,7 @@ Ctrl+C をアプリで処理するには、`impl App` に `fn quit_on_ctrl_c(&se
 
 `width` と `height` は出力先のピクセル数です。画像の生成には `raster_width` と `raster_height` を使います。各辺 4,096 ピクセル、全体で 1,048,576 ピクセル以内に収まり、セル表示では 1 セルあたり最大 4 × 8 点です。[潮位グラフ](../bindings/rust/examples/pixels.rs) は画像サイズが変わったときだけ `PixelSurface` をリサイズし、`ImageFit::Stretch` で表示します。[表示方式と寸法](../bindings/rust/README.md#size-a-generated-chart) も参照してください。
 
-`App::image_protocol` で `ImageProtocol::Auto` を返すと、対応端末で 8 枚まで高解像度の画像を表示できます。毎回 `App::draw` で画像を描き、表示はアプリのループに任せます。`ui.snapshot()` や `ui.render()` を呼ぶと、そのフレームの表示待ちの画像はセルに変換されます。
+`App::image_protocol` で `ImageProtocol::Auto` を返すと、対応端末で 8 枚まで高解像度の画像を表示できます。毎回 `App::draw` で画像を描き、表示はアプリのループに任せます。`ui.snapshot()` や [`ui.snapshot_svg(SvgOptions::default())?`](SNAPSHOTS.ja.md) では転送待ちの画像をセルで記録し、端末への画像転送は保たれます。`ui.render()` ではそのフレームのセル表示が確定します。
 
 画像の後にメニューを描きます。転送画像の幅と高さがそれぞれ表示領域の列数と行数で割り切れ、見える部分を 16 個以内の矩形に分けられれば、[高解像度表示](PANES.md)を維持できます。条件を満たさない部分表示にはセルを使います。メニューだけが動くときは、キャッシュした RGB タイルを再送せずに配置を更新できます。
 

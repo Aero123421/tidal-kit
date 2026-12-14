@@ -90,7 +90,7 @@ input.Event は key、mouse、focus、paste_begin、paste_byte、paste_end に�
 
 C は `tidal_snapshot(ctx, NULL, 0)` で必要なバイト数を確認し、同じフレームに対して出力先と容量を渡します。末尾の NUL は付きません。[C の例](../tests/smoke.c) と [ヘッダー](../include/tidal.h) を参照してください。1.2.0 の新しい関数は `tidal_snapshot` と `tidal_pixels_load_png_status` です。
 
-`ui.snapshot.writeSvg(&grid, writer)` は文字とスタイルを 1 セル 10 × 20 ピクセルで出力します。画像レイヤーは含みません。端末と SVG のフォントにより字形は変わります。[出力例](projects.svg) は `zig build projects -- --svg 84 20` で作成できます。
+`ui.snapshot.writeSvg(&grid, writer)` は文字とスタイルを 1 セル 10 × 20 ピクセルで出力します。画像レイヤーは含みません。端末と SVG のフォントにより字形は変わります。[出力例](projects.svg) は `zig build projects -- --svg 84 20` で作成できます。[7 言語の書き出し例](SNAPSHOTS.ja.md)には C の `tidal_snapshot_svg` と、画像を表示する前後の違いも載せています。
 
 ## 外部言語と ABI 1
 

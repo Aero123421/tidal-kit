@@ -61,6 +61,7 @@ The Zig source examples and tests run offline. Rust and Go can use a [standalone
 | Review a coding session with screenshots | [Node.js event stream and notes](AGENT-UI.md) | [Local viewer](../TidalSession.html) · [Session example](../examples/session.mjs) |
 | Draw an animated panel | [Cells and pixels in Zig](GRAPHICS.md) · [JS and Wasm](../bindings/js/README.md) · [Native pixel API](../include/tidal_pixels.h) | [Terminal demo](../TidalDemo.html) · [Gallery](../TidalKit.html) · [Studio](../TidalStudio.html) |
 | Reproduce a bug without a terminal | [Manual time, raw input and snapshots](TEST-SCREEN.md) | [Tour generator](../examples/tour.zig) · [Cross-language tests](../tests/review_parity.py) |
+| Share a layout for review | [Save text and SVG in seven languages](SNAPSHOTS.md) | [96-column dial](quiet-hours.svg) · [18-column form](quiet-hours-compact.svg) |
 
 ## Ship and maintain
 
@@ -76,6 +77,7 @@ The Zig source examples and tests run offline. Rust and Go can use a [standalone
 
 - **アプリを動かす**　[画像比較](INSPECT.ja.md) · [CSV の範囲選択と出力](SHEET.ja.md) · [ログ検索](LOGS.ja.md) · [グリッド](DATA-GRID.ja.md) · [セルと画像を組み合わせる](PANES.ja.md)
 - **文書を読む**　[長文の検索とリンク](DOCUMENT.ja.md) · [API の閲覧と宣言の出力](../examples/reference.mjs)
+- **画面を共有する**　[7 言語での SVG 出力](SNAPSHOTS.ja.md) · [96 列の文字盤](quiet-hours.svg) · [18 列の入力欄](quiet-hours-compact.svg)
 - **性能を調べる**　[遅いフレームと範囲選択](TRACE.ja.md) · [計測データ](../examples/session.ms)
 
 - **導入**　[採用の進め方](ADOPTION.md) · [Zig](ZIG.md) · [Rust](RUST.md) · [Go](GO.md) · [Python](PYTHON.md) · [Node.js](../bindings/js/README.ja.md) · [React](../bindings/react/README.ja.md) · [Solid](../bindings/solid/README.ja.md)

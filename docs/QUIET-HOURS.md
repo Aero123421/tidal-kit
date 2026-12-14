@@ -44,8 +44,12 @@ With the original defaults, the picker returns
 ```sh
 node examples/quiet-hours.mjs --images=cells
 node examples/quiet-hours.mjs --snapshot 18 5
+node examples/quiet-hours.mjs --svg 96 24 > wide.svg
+node examples/quiet-hours.mjs --svg 18 5 > compact.svg
 node --test tests/quiet-hours.test.mjs
 ```
+
+Compare the exported [96 × 24 dial](quiet-hours.svg) and [18 × 5 form](quiet-hours-compact.svg). Both images come from the same draw function. The test regenerates both files in memory and compares every byte. [Save a frame in your language](SNAPSHOTS.md).
 
 For [xterm with SIXEL](quiet-hours-sixel.png), pass `--images=sixel:12x24` only if your terminal supports SIXEL and its cells measure 12 by 24 pixels. See [capture settings](TERMINAL-CAPTURES.md) for the tested configurations.
 
