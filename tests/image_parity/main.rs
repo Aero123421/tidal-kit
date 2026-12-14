@@ -1,11 +1,11 @@
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 use tidal_kit::{
     FillRule::{EvenOdd, NonZero},
     Gradient, GradientKind, GradientSpread, GradientStop,
     ImageFit::*,
     ImageMode::*,
-    ImageOptions, Mode, PathCommand as P, PixelRect, PixelSurface, PixelTraceOptions, Rect,
-    Sampling, Tidal, Transform, VectorPath,
+    ImageOptions, Mode, PathCommand as P, PixelFont, PixelRect, PixelSurface, PixelTraceOptions,
+    Rect, Sampling, Tidal, Transform, VectorPath,
 };
 
 fn path_scene(out: &mut impl Write) -> Result<(), Box<dyn std::error::Error>> {
@@ -155,10 +155,42 @@ fn trace_scene(out: &mut impl Write) -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
+fn atlas_scene(out: &mut impl Write) -> Result<(), Box<dyn std::error::Error>> {
+    let label = "海g月";
+    let mut atlas = Vec::new();
+    io::stdin().read_to_end(&mut atlas)?;
+    let mut image = PixelSurface::new(48, 54)?;
+    image.canvas().clear(0)?;
+    image.set_atlas(&atlas)?;
+    for (row, size) in [16., 15., 16.].into_iter().enumerate() {
+        if row == 2 {
+            image.clear_atlas()?;
+        }
+        let font = PixelFont {
+            size,
+            bold: true,
+            tracking: 0.375,
+        };
+        let m = image.metrics(label, font)?;
+        let advance = image
+            .canvas()
+            .text(2., (row * 18) as f32, label, font, 0xffffff, 255)?;
+        assert_eq!(advance, m.advance);
+        for value in [m.advance, m.baseline, m.left, m.top, m.right, m.bottom] {
+            out.write_all(&value.to_le_bytes())?;
+        }
+        out.write_all(&m.fallback.to_le_bytes())?;
+        out.write_all(&m.missing.to_le_bytes())?;
+    }
+    out.write_all(image.rgb())?;
+    Ok(())
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut out = io::stdout().lock();
     path_scene(&mut out)?;
     trace_scene(&mut out)?;
+    atlas_scene(&mut out)?;
     let mut image = PixelSurface::new(13, 7)?;
     let mut p = image.canvas();
     p.gradient(PixelRect::new(0., 0., 13., 7.), 0x123456, 0x341142, 255)?;

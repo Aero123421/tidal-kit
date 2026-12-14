@@ -122,10 +122,38 @@ fn traceScene(out: anytype) !void {
     try out.writeAll(&rgb);
 }
 
+fn atlasScene(out: anytype) !void {
+    var data: [34]u8 = undefined;
+    try std.io.getStdIn().reader().readNoEof(&data);
+    const atlas = try t.typeface.PackedAtlas.init(&data);
+    var rgb: [48 * 54 * 3]u8 = undefined;
+    const surface = try t.raster.Surface.init(48, 54, &rgb);
+    const canvas = surface.canvas();
+    canvas.clear(0);
+    const label = "海g月";
+    for ([_]f32{ 16, 15, 16 }, 0..) |size, row| {
+        const style = t.typeface.Style{
+            .size = size,
+            .bold = true,
+            .tracking = 0.375,
+            .fallback = if (row == 2) null else atlas.fallback(),
+        };
+        const m = t.typeface.metrics(label, style);
+        const advance = t.typeface.text(canvas, 2, @floatFromInt(row * 18), label, style);
+        try std.testing.expectEqual(m.advance, advance);
+        for ([_]f32{ m.advance, m.baseline, m.left, m.top, m.right, m.bottom }) |value|
+            try out.writeInt(u32, @bitCast(value), .little);
+        try out.writeInt(u32, @intCast(m.fallback), .little);
+        try out.writeInt(u32, @intCast(m.missing), .little);
+    }
+    try out.writeAll(&rgb);
+}
+
 pub fn main() !void {
     const out = std.io.getStdOut().writer();
     try pathScene(out);
     try traceScene(out);
+    try atlasScene(out);
     var rgb = [_]u8{0} ** (13 * 7 * 3);
     const surface = try t.raster.Surface.init(13, 7, &rgb);
     const p = surface.canvas();

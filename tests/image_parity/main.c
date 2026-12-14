@@ -4,6 +4,7 @@
 #endif
 #include <math.h>
 #include <stdio.h>
+#include <string.h>
 #include <tidal.h>
 #include <tidal_pixels.h>
 
@@ -146,12 +147,43 @@ static int trace_scene(void) {
     return 0;
 }
 
+static int atlas_scene(void) {
+    uint8_t atlas[34];
+    const char label[] = "海g月";
+    tidal_pixels_ctx *p = tidal_pixels_create(48, 54);
+    CHECK(p && tidal_pixels_clear(p, 0));
+    CHECK(fread(atlas, sizeof atlas, 1, stdin) == 1);
+    CHECK(tidal_pixels_set_atlas(p, atlas, sizeof atlas));
+    for (int row = 0; row < 3; ++row) {
+        if (row == 2) CHECK(tidal_pixels_set_atlas(p, NULL, 0));
+        const float size = row == 1 ? 15 : 16;
+        tidal_text_metrics m;
+        CHECK(tidal_pixels_metrics(p, label, sizeof label - 1, size, 1, 0.375f, &m));
+        CHECK(tidal_pixels_text(p, 2, row * 18, label, sizeof label - 1, size, 1, 0.375f,
+                                0xffffff, 255) == m.advance);
+        /* Serialize the fields as little-endian words without struct padding. */
+        const float fields[] = {m.advance, m.baseline, m.left, m.top, m.right, m.bottom};
+        uint32_t words[8];
+        memcpy(words, fields, sizeof fields);
+        words[6] = m.fallback;
+        words[7] = m.missing;
+        for (int i = 0; i < 8; ++i)
+            for (int shift = 0; shift < 32; shift += 8)
+                CHECK(putchar((words[i] >> shift) & 255) != EOF);
+    }
+    CHECK(fwrite(tidal_pixels_data(p), 48 * 54 * 3, 1, stdout) == 1);
+    tidal_pixels_destroy(p);
+    return 0;
+}
+
 int main(void) {
 #ifdef _WIN32
+    CHECK(_setmode(_fileno(stdin), _O_BINARY) >= 0);
     CHECK(_setmode(_fileno(stdout), _O_BINARY) >= 0);
 #endif
     CHECK(path_scene() == 0);
     CHECK(trace_scene() == 0);
+    CHECK(atlas_scene() == 0);
     tidal_pixels_ctx *p = tidal_pixels_create(13, 7);
     CHECK(p);
     CHECK(tidal_pixels_gradient(p, 0, 0, 13, 7, 0, 0x123456, 0x341142, 255));

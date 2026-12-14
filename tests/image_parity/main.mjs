@@ -47,8 +47,10 @@ try {
 
 const { gradientScene } = await import(process.argv[4]);
 const { traceScene } = await import(process.argv[5]);
+const { atlasScene } = await import(process.argv[6]);
 process.stdout.write(await gradientScene(wasm));
 process.stdout.write(await traceScene(wasm));
+process.stdout.write(await atlasScene(wasm, readFileSync(0)));
 
 p.resize(13, 7);
 p.gradient(0, 0, 13, 7, { top: 0x123456, bottom: 0x341142 })

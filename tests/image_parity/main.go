@@ -1,6 +1,8 @@
 package main
 
 import (
+	"encoding/binary"
+	"io"
 	"math"
 	"os"
 
@@ -170,9 +172,38 @@ func traceScene() {
 	emit(p.RGB())
 }
 
+func atlasScene() {
+	const label = "海g月"
+	data, err := io.ReadAll(os.Stdin)
+	check(err)
+	p, err := t.NewPixelSurface(48, 54)
+	check(err)
+	defer p.Close()
+	check(p.Clear(0))
+	check(p.SetAtlas(data))
+	for row, size := range []float32{16, 15, 16} {
+		if row == 2 {
+			check(p.ClearAtlas())
+		}
+		font := t.PixelFont{Size: size, Bold: true, Tracking: 0.375}
+		m, err := p.Metrics(label, font)
+		check(err)
+		advance, err := p.Text(2, float32(row*18), label, font, 0xffffff, 255)
+		check(err)
+		if advance != m.Advance {
+			panic("draw and measure disagree")
+		}
+		fields := []float32{m.Advance, m.Baseline, m.Left, m.Top, m.Right, m.Bottom}
+		check(binary.Write(os.Stdout, binary.LittleEndian, fields))
+		check(binary.Write(os.Stdout, binary.LittleEndian, []uint32{m.Fallback, m.Missing}))
+	}
+	emit(p.RGB())
+}
+
 func main() {
 	pathScene()
 	traceScene()
+	atlasScene()
 	p, err := t.NewPixelSurface(13, 7)
 	check(err)
 	defer p.Close()

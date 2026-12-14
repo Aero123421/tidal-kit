@@ -1,4 +1,4 @@
-"""Compare gradients, paths, traces, hit tests, raster drawing and 12 cell placements via public APIs.
+"""Compare gradients, paths, traces, hits, text metrics, atlas RGB and 12 cell placements via public APIs.
 
 Use --prefix zig-out or --prefix dist/linux-x64. With --static, C, C++, Rust and Go
 link archives. Python still loads shared libraries. No network or TTY required.
@@ -9,6 +9,7 @@ import math
 import os
 from pathlib import Path
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -24,6 +25,7 @@ MODES = ("quadrants", "half", "mono", "auto")
 RGB_LEN = 13 * 7 * 3
 PATH_LEN = 48 * 32 * 3
 VIEW_LEN = 50 * 26 * 3
+ATLAS_HASH = "fb6065034aa3b2c3d658a52031b2fe16ac9b779c9eb74d5515efadaef545999b"
 TRACE_HASH = "c937f5ec68523fa9d8f8fe1a00db3650afc02d2c54e6e1fc8bcdd10a504282d8"
 VIEW_HASH = "616000cddaff8a4ce1f09e950e481f2d22b90935c6b8a4985d65cf853f64e0eb"
 PATH_HASH = "094569f334080fb6902f19cc2ab855c3368dbd0306baf267a2c2772b52e0436f"
@@ -36,6 +38,44 @@ GRADIENT_SAMPLES = bytes.fromhex(
 )
 # Width, height, then even-odd, non-zero and stroke hit results.
 PATH_META = bytes((48, 32, 0, 1, 1))
+# Send the same portable one-glyph atlas to every process on stdin.
+# The 3×2 mask overhangs by one pixel and advances 8.25 pixels at size 16.
+MASK = bytes((255, 128, 0, 0, 64, 255))
+ATLAS = struct.pack("<4sHHIIHHhhHH", b"TKA1", 0, 1, ord("海"), 28, 3, 2, -1, 2, 528, 16) + MASK
+
+
+def atlas_scene(library):
+    with PixelSurface(48, 54, library=library) as p:
+        p.clear(0)
+        p.set_atlas(ATLAS)
+        glyph = p.metrics("海", size=16)
+        assert (glyph.advance, glyph.left, glyph.top, glyph.right, glyph.bottom) == (8.25, -1, 2, 2, 4)
+
+        # A fallback, a built-in glyph and a missing scalar. Only the first
+        # line has the matching size and an attached atlas.
+        label = "海g月"
+        metrics = bytearray()
+        for row, size in enumerate((16, 15, 16)):
+            if row == 2:
+                p.clear_atlas()
+            style = dict(size=size, bold=True, tracking=0.375)
+            m = p.metrics(label, **style)
+            assert (m.fallback, m.missing) == ((1, 1) if row == 0 else (0, 2))
+            assert math.isclose(m.baseline, size * 0.864, abs_tol=1e-5)
+            # A descender keeps bottom distinct from baseline in the packed fields.
+            if row == 0:
+                assert (m.advance, m.left, m.top, m.right) == (30.5, -1, 2, 29.25)
+                assert math.isclose(m.bottom - m.baseline, 3.4375, abs_tol=1e-5)
+            assert p.measure(label, **style) == m.advance
+            advance = p.text(2, row * 18, label, 0xffffff, **style)
+            assert advance == m.advance
+            metrics.extend(struct.pack("<6f2I", m.advance, m.baseline, m.left, m.top,
+                                       m.right, m.bottom, m.fallback, m.missing))
+
+        # Clearing the atlas must leave the first row's mask intact.
+        for i, coverage in enumerate(MASK):
+            assert p.color_at(1 + i % 3, 2 + i // 3) == 0x010101 * coverage
+        return {"text metrics": bytes(metrics), "atlas RGB": p.rgb()}
 
 
 def gradient_scene(p, path, transform, library):
@@ -165,6 +205,7 @@ def python_client(lib):
     pixels = lib / ("libtidal_pixels" + suffix)
     result = path_scene(pixels)
     result.update(trace_scene(lib / ("libtidal" + suffix), pixels))
+    result.update(atlas_scene(pixels))
     with PixelSurface(13, 7, library=pixels) as p:
         p.gradient(0, 0, 13, 7, 0x123456, 0x341142)
         with p.clip(2, 1, 9, 5):
@@ -203,35 +244,35 @@ def clients(prefix, static, work, typescript):
                 "CPATH", "C_INCLUDE_PATH", "RUSTFLAGS"):
         env.pop(key, None)
 
-    def run(*args, cwd=ROOT):
-        return subprocess.check_output(args, cwd=cwd, env=env, stdin=subprocess.DEVNULL, timeout=180)
+    def run(*args, cwd=ROOT, data=b""):
+        return subprocess.check_output(args, cwd=cwd, env=env, input=data, timeout=180)
 
     run("zig", "build-exe", "-j1", "--dep", "tidal", f"-Mroot={CLIENTS}/main.zig",
         "-Mtidal=src/root.zig", f"-femit-bin={work}/zig-client")
-    yield "Zig", run(work / "zig-client")
+    yield "Zig", run(work / "zig-client", data=ATLAS)
 
     links = ("-ltidal_static", "-ltidal_pixels_static") if static else ("-ltidal", "-ltidal_pixels")
     for name, compiler, lang, std in [("C", "cc", "c", "c11"), ("C++", "c++", "c++", "c++17")]:
         run(compiler, "-x", lang, f"-std={std}", "-Wall", "-Wextra", "-Werror", f"-I{prefix}/include",
             CLIENTS / "main.c", f"-L{lib}", *links, "-o", work / "c-client")
-        yield name, run(work / "c-client")
+        yield name, run(work / "c-client", data=ATLAS)
 
     # Native distributions ship pixel.wasm alongside the libraries. Core
     # Wasm comes from the JS package when the prefix omits it.
     core = lib / "tidal.wasm"
     if not core.exists():
         core = ROOT / "bindings/js/tidal.wasm"
-    # The gradient and trace fixtures run directly as JS and also as strict TS.
+    # The scene fixtures run directly as JS and also as strict TS.
     (work / "node_modules").mkdir()
     (work / "node_modules/tidal-kit").symlink_to(ROOT / "bindings/js", target_is_directory=True)
-    scenes = ("gradient", "trace")
+    scenes = ("gradient", "trace", "atlas")
     for scene in scenes:
         shutil.copyfile(CLIENTS / f"{scene}.mts", work / f"{scene}.mjs")
     js = ("node", CLIENTS / "main.mjs", core, lib / "pixel.wasm")
 
     def run_scenes(folder):
         urls = [(folder / f"{scene}.mjs").as_uri() for scene in scenes]
-        return run(*js, *urls)
+        return run(*js, *urls, data=ATLAS)
 
     yield "JS/Wasm", run_scenes(work)
     if typescript:
@@ -253,7 +294,7 @@ def clients(prefix, static, work, typescript):
     go = work / "bindings/go"
     shutil.copytree(ROOT / "bindings/go", go, ignore=shutil.ignore_patterns("cmd", "*_test.go"))
     tags = "tidal_pixels,tidal_static" if static else "tidal_pixels"
-    yield "Go", run("go", "run", "-buildvcs=false", "-tags", tags, CLIENTS / "main.go", cwd=go)
+    yield "Go", run("go", "run", "-buildvcs=false", "-tags", tags, CLIENTS / "main.go", cwd=go, data=ATLAS)
 
     (work / "tidal").symlink_to(ROOT / "bindings/rust", target_is_directory=True)
     (work / "src").mkdir()
@@ -266,7 +307,7 @@ edition = "2021"
 tidal-kit = { path = "tidal", features = ["pixels"] }
 """)
     flags = ["--features", "tidal-kit/static"] if static else []
-    yield "Rust", run("cargo", "run", "--offline", "--quiet", *flags, cwd=work)
+    yield "Rust", run("cargo", "run", "--offline", "--quiet", *flags, cwd=work, data=ATLAS)
 
 
 def compare(name, data, expected):
@@ -274,7 +315,7 @@ def compare(name, data, expected):
     records = []
     offset = 0
     for label in ("path metadata", "path RGB", "viewport RGB", "gradient samples", "gradient RGB",
-                  "trace points", "trace RGB", "RGB"):
+                  "trace points", "trace RGB", "text metrics", "atlas RGB", "RGB"):
         end = offset + len(expected[label])
         records.append(data[offset:end])
         offset = end
@@ -293,7 +334,7 @@ def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--prefix", type=Path, default=ROOT / "zig-out")
     cli.add_argument("--static", action="store_true")
-    cli.add_argument("--typescript", action="store_true", help="also compile gradient and trace clients with strict tsc")
+    cli.add_argument("--typescript", action="store_true", help="also compile pixel scenes with strict tsc")
     args = cli.parse_args()
     prefix = args.prefix.resolve()
     expected = python_client(prefix / "lib")
@@ -315,6 +356,9 @@ def main():
     trace = expected["trace RGB"]
     if len(trace) != 36 * 27 * 3 or sha256(trace).hexdigest() != TRACE_HASH:
         raise AssertionError(f"Python trace RGB: {len(trace)} bytes, SHA-256 {sha256(trace).hexdigest()}")
+    labels = expected["atlas RGB"]
+    if len(labels) != 48 * 54 * 3 or sha256(labels).hexdigest() != ATLAS_HASH:
+        raise AssertionError(f"Python atlas RGB: {len(labels)} bytes, SHA-256 {sha256(labels).hexdigest()}")
     # Catch shared regressions, including an accidental no-op or ignored fit.
     rgb = expected["RGB"]
     assert len(rgb) == RGB_LEN and rgb[:3] == b"\x12\x34\x56" and rgb[36:39] == b"\xff\0\x99"
@@ -336,7 +380,8 @@ def main():
     wasm = "JS + strict TS" if args.typescript else "JS"
     print(f"PASS Zig, C, C++, {wasm}/Wasm, Python, Go and Rust ({'static' if args.static else 'shared'}): "
           f"48x32 paths ({PATH_LEN:,} RGB bytes), fills, hits, snapping and inverse transforms, {VIEW_LEN:,} viewport bytes, "
-          "15 gradient samples, gradient and arc RGB, trace points, brush hits, trace and raster RGB, 12 snapshots, ANSI and idle redraws")
+          "15 gradient samples, gradient and arc RGB, trace points, brush hits, trace and raster RGB, "
+          "text metrics and atlas RGB, 12 snapshots, ANSI and idle redraws")
 
 
 if __name__ == "__main__":
