@@ -54,14 +54,15 @@ def build(name, prefix, static):
 
 
 class Pipeline(TerminalTest):
-    def start_client(self, exe, env, heading, width, height, *, args=(), data=None):
+    def start_client(self, exe, env, heading, width, height, *, args=(), data=None, stdout=subprocess.PIPE):
         self.resize(width, height)
         self.color = False
         cmd = [sys.executable, "-c", ATTACH, str(self.slave), exe, *args]
         self.proc = subprocess.Popen(cmd, env=env, cwd=self.cwd, start_new_session=True,
                                      pass_fds=(self.slave,), stdin=subprocess.DEVNULL if data is None else subprocess.PIPE,
-                                     stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-        self.addCleanup(self.proc.stdout.close)
+                                     stdout=stdout, stderr=subprocess.PIPE)
+        if self.proc.stdout is not None:
+            self.addCleanup(self.proc.stdout.close)
         self.addCleanup(self.proc.stderr.close)
         self.addCleanup(self.reap)
         if data is not None:

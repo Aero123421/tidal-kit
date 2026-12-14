@@ -153,12 +153,15 @@ fn run() -> std::result::Result<(), Box<dyn std::error::Error>> {
             .lock()
             .write_all(screen.snapshot()?.as_bytes())?;
     } else {
-        options.terminal.controlling_tty = !io::stdout().is_terminal();
+        options.terminal.controlling_tty =
+            !io::stdin().is_terminal() || !io::stdout().is_terminal();
         run_standalone(&mut app, options)?;
         if let Some(text) = app.output {
             io::stdout().lock().write_all(text?.as_bytes())?;
         }
     }
+    // Drafts and snapshots can end without a newline. Report buffered write failures.
+    io::stdout().flush()?;
     Ok(())
 }
 

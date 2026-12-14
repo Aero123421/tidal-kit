@@ -67,6 +67,8 @@ All four templates accept `--snapshot`. The counter prints a 33 × 2 preview wit
 
 In a generated Compose app, compare `cargo run --offline -- --wrap=word --snapshot` with `cargo run --offline -- --wrap=glyph --snapshot`. Word wrapping keeps “terminal” together. Glyph wrapping splits it across rows. Try `--wrap=prose` for mixed East Asian and Latin text. Omit `--snapshot` to edit a blank draft. All modes preserve the line breaks you enter. Without `--wrap`, long lines scroll horizontally.
 
+With stdin or stdout redirected, interactive Compose uses the controlling terminal or attached console. Ctrl+S restores the terminal, writes the draft to stdout without adding a newline and flushes it. Check the exit status for write failures. Esc writes nothing.
+
 ## Drive the terminal from your own loop
 
 Try the [file size monitor](examples/session.rs) in the full SDK with `cargo run --offline --features static --example session -- README.md`. Append to the watched file from another shell. The monitor polls until its next metadata check, redraws only on changes or terminal updates, and uses `?` for both filesystem and drawing errors. Press q or Esc to close.

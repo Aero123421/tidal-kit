@@ -79,6 +79,21 @@ class Cases:
     def close_editor(self, expected="", key=b"\x13"):
         self.finish_client(key, expected)
 
+    def test_redirected_stdin_only(self):
+        self.start_client(clients[self.name], env, "Compose", 60, 12, stdout=self.slave)
+        self.command(b"draft", "draft")
+        self.finish(b"\x13")
+        self.expect("draft")  # Submission follows terminal restoration.
+
+    def test_closed_output_pipe(self):
+        self.start_editor()
+        self.command(b"draft", "draft")
+        self.proc.stdout.close()
+        # A short draft without a newline can remain buffered until exit.
+        self.assertEqual(os.write(self.master, b"\x13"), 1)
+        self.expect("\033[?1049l")
+        self.assertNotEqual(self.proc.wait(timeout=TIMEOUT), 0)
+
     def test_input_anchor(self):
         self.start_editor()
         # XIM follows the physical cursor, including after a repaint.
