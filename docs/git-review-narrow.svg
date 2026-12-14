@@ -13,8 +13,8 @@
 <rect x="420" y="20" width="30" height="20" fill="#504a54"/>
 <rect x="450" y="20" width="250" height="20" fill="#252c45"/>
 <svg x="10" y="20" width="90" height="20" overflow="hidden" color="#e5e8f4" fill="currentColor"><text y="15" textLength="90" lengthAdjust="spacingAndGlyphs" font-weight="bold">Hunk 1/16</text></svg>
-<svg x="120" y="20" width="60" height="20" overflow="hidden" color="#9da8ca" fill="currentColor"><text y="15" textLength="60" lengthAdjust="spacingAndGlyphs">b/src/</text></svg>
-<svg x="180" y="20" width="80" height="20" overflow="hidden" color="#e5e8f4" fill="currentColor"><text y="15" textLength="80" lengthAdjust="spacingAndGlyphs" font-weight="bold">diff.zig</text></svg>
+<svg x="120" y="20" width="40" height="20" overflow="hidden" color="#b1c6ff" fill="currentColor"><text y="15" textLength="40" lengthAdjust="spacingAndGlyphs">src/</text></svg>
+<svg x="160" y="20" width="80" height="20" overflow="hidden" color="#e5e8f4" fill="currentColor"><text y="15" textLength="80" lengthAdjust="spacingAndGlyphs" font-weight="bold">diff.zig</text></svg>
 <svg x="420" y="20" width="10" height="20" overflow="hidden" color="#ffc18f" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs" font-weight="bold">›</text></svg>
 <svg x="440" y="20" width="10" height="20" overflow="hidden" color="#72e5bc" fill="currentColor"><path d="M0 20V18h10V20Z"/></svg>
 <svg x="460" y="20" width="10" height="20" overflow="hidden" color="#d47d85" fill="currentColor"><path d="M0 20V18h10V20Z"/></svg>
@@ -153,25 +153,18 @@
 <svg x="350" y="340" width="10" height="20" overflow="hidden" color="#b0b8d3" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs">,</text></svg>
 <rect x="0" y="360" width="700" height="20" fill="#1b2b33"/>
 <svg x="90" y="360" width="40" height="20" overflow="hidden" color="#72e5bc" fill="currentColor"><text y="15" textLength="40" lengthAdjust="spacingAndGlyphs">34 +</text></svg>
-<rect x="10" y="380" width="10" height="20" fill="#303853"/>
-<rect x="90" y="380" width="10" height="20" fill="#303853"/>
-<rect x="170" y="380" width="10" height="20" fill="#303853"/>
-<rect x="240" y="380" width="10" height="20" fill="#303853"/>
-<rect x="330" y="380" width="10" height="20" fill="#303853"/>
-<rect x="410" y="380" width="30" height="20" fill="#303853"/>
-<rect x="510" y="380" width="50" height="20" fill="#303853"/>
-<svg x="10" y="380" width="10" height="20" overflow="hidden" color="#b1c6ff" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs" font-weight="bold">q</text></svg>
-<svg x="30" y="380" width="40" height="20" overflow="hidden" color="#b8c3dc" fill="currentColor"><text y="15" textLength="40" lengthAdjust="spacingAndGlyphs">quit</text></svg>
-<svg x="90" y="380" width="10" height="20" overflow="hidden" color="#b1c6ff" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs" font-weight="bold">?</text></svg>
-<svg x="110" y="380" width="40" height="20" overflow="hidden" color="#b8c3dc" fill="currentColor"><text y="15" textLength="40" lengthAdjust="spacingAndGlyphs">keys</text></svg>
-<svg x="170" y="380" width="10" height="20" overflow="hidden" color="#b1c6ff" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs" font-weight="bold">m</text></svg>
-<svg x="190" y="380" width="30" height="20" overflow="hidden" color="#b8c3dc" fill="currentColor"><text y="15" textLength="30" lengthAdjust="spacingAndGlyphs">map</text></svg>
-<svg x="240" y="380" width="10" height="20" overflow="hidden" color="#b1c6ff" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs" font-weight="bold">f</text></svg>
-<svg x="260" y="380" width="50" height="20" overflow="hidden" color="#b8c3dc" fill="currentColor"><text y="15" textLength="50" lengthAdjust="spacingAndGlyphs">files</text></svg>
-<svg x="330" y="380" width="10" height="20" overflow="hidden" color="#b1c6ff" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs" font-weight="bold">/</text></svg>
-<svg x="350" y="380" width="40" height="20" overflow="hidden" color="#b8c3dc" fill="currentColor"><text y="15" textLength="40" lengthAdjust="spacingAndGlyphs">find</text></svg>
-<svg x="410" y="380" width="30" height="20" overflow="hidden" color="#b1c6ff" fill="currentColor"><text y="15" textLength="30" lengthAdjust="spacingAndGlyphs" font-weight="bold">n/p</text></svg>
-<svg x="450" y="380" width="40" height="20" overflow="hidden" color="#b8c3dc" fill="currentColor"><text y="15" textLength="40" lengthAdjust="spacingAndGlyphs">hunk</text></svg>
-<svg x="510" y="380" width="50" height="20" overflow="hidden" color="#b1c6ff" fill="currentColor"><text y="15" textLength="50" lengthAdjust="spacingAndGlyphs" font-weight="bold">Space</text></svg>
-<svg x="570" y="380" width="60" height="20" overflow="hidden" color="#b8c3dc" fill="currentColor"><text y="15" textLength="60" lengthAdjust="spacingAndGlyphs">viewed</text></svg>
+<svg x="10" y="380" width="30" height="20" overflow="hidden" color="#ffc18f" fill="currentColor"><text y="15" textLength="30" lengthAdjust="spacingAndGlyphs" font-weight="bold">n/p</text></svg>
+<svg x="50" y="380" width="40" height="20" overflow="hidden" color="#ffc18f" fill="currentColor"><text y="15" textLength="40" lengthAdjust="spacingAndGlyphs" font-weight="bold">Hunk</text></svg>
+<svg x="110" y="380" width="30" height="20" overflow="hidden" color="#e5e8f4" fill="currentColor"><text y="15" textLength="30" lengthAdjust="spacingAndGlyphs" font-weight="bold">Tab</text></svg>
+<svg x="150" y="380" width="50" height="20" overflow="hidden" color="#9da8ca" fill="currentColor"><text y="15" textLength="50" lengthAdjust="spacingAndGlyphs">Files</text></svg>
+<svg x="220" y="380" width="10" height="20" overflow="hidden" color="#e5e8f4" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs" font-weight="bold">/</text></svg>
+<svg x="240" y="380" width="40" height="20" overflow="hidden" color="#9da8ca" fill="currentColor"><text y="15" textLength="40" lengthAdjust="spacingAndGlyphs">Find</text></svg>
+<svg x="300" y="380" width="10" height="20" overflow="hidden" color="#e5e8f4" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs" font-weight="bold">f</text></svg>
+<svg x="320" y="380" width="60" height="20" overflow="hidden" color="#9da8ca" fill="currentColor"><text y="15" textLength="60" lengthAdjust="spacingAndGlyphs">Filter</text></svg>
+<svg x="400" y="380" width="50" height="20" overflow="hidden" color="#e5e8f4" fill="currentColor"><text y="15" textLength="50" lengthAdjust="spacingAndGlyphs" font-weight="bold">Space</text></svg>
+<svg x="460" y="380" width="60" height="20" overflow="hidden" color="#9da8ca" fill="currentColor"><text y="15" textLength="60" lengthAdjust="spacingAndGlyphs">Viewed</text></svg>
+<svg x="550" y="380" width="10" height="20" overflow="hidden" color="#e5e8f4" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs" font-weight="bold">?</text></svg>
+<svg x="570" y="380" width="40" height="20" overflow="hidden" color="#9da8ca" fill="currentColor"><text y="15" textLength="40" lengthAdjust="spacingAndGlyphs">Help</text></svg>
+<svg x="630" y="380" width="10" height="20" overflow="hidden" color="#e5e8f4" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs" font-weight="bold">q</text></svg>
+<svg x="650" y="380" width="40" height="20" overflow="hidden" color="#9da8ca" fill="currentColor"><text y="15" textLength="40" lengthAdjust="spacingAndGlyphs">Quit</text></svg>
 </svg>

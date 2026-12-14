@@ -3,6 +3,7 @@
 const std = @import("std");
 const ui = @import("tidal");
 const store = @import("store.zig");
+const legend = @import("legend.zig");
 const chrome = @import("chrome.zig");
 const Map = @This();
 const Canvas = ui.Canvas;
@@ -288,7 +289,7 @@ fn entry(self: *const Map, c: Canvas, list: *const store.Listing, i: usize, mono
     var style = if (selected_row) bold(fg, bg) else ink(fg, bg);
     style.attrs.reverse = selected_row and mono;
     if (single) {
-        ui.widgets.pathLabel(label, list.labels[range.first], ink(if (selected_row) chrome.blue else theme.muted, bg), style);
+        list.drawPath(label, range.first, ink(if (selected_row) chrome.blue else theme.muted, bg), style);
     } else {
         const used = label.print(0, 0, "{d}–{d}   ", .{ range.first + 1, range.end }, style);
         if (used < label.w) {
@@ -339,7 +340,7 @@ fn geometry(width: usize, height: usize, list: *const store.Listing) Geometry {
     };
 }
 
-pub fn draw(self: *Map, list: *const store.Listing, c: Canvas, mono: bool) void {
+pub fn draw(self: *Map, list: *const store.Listing, c: Canvas, mono: bool, footer: *legend.Controller) void {
     c.clear(theme.normal());
     const body = c.view(c.bounds().inset(padding(c.w), 0));
     self.fit(list, c.w);
@@ -353,19 +354,9 @@ pub fn draw(self: *Map, list: *const store.Listing, c: Canvas, mono: bool) void 
     self.first = @min(self.columns -| rows.h, self.selected() -| (rows.h / 2));
     for (self.first..@min(self.columns, self.first + rows.h)) |i| self.entry(line(rows, i - self.first), list, i, mono);
     if (g.footer) {
-        const bar = line(c, c.h - 1);
-        bar.clear(ink(theme.muted, chrome.rail));
         const target = self.group(self.selected());
-        const action: Text = if (target.end - target.first > 1) "zoom" else "open";
-        const shortcuts = [_]chrome.Hint{
-            .{ "Esc", "back" }, .{ "Enter", action },     .{ "←/→", "move" }, .{ "s", "scale" },
-            .{ "g/G", "ends" }, .{ "PgUp/PgDn", "page" }, .{ "m", "close" },      .{ "q", "quit" },
-        };
-        if (self.peak == 0) {
-            const without_scale = shortcuts[0..3].* ++ shortcuts[4..].*;
-            chrome.hints(bar, &without_scale, mono);
-        } else chrome.hints(bar, &shortcuts, mono);
-    }
+        legend.fileMap(footer, line(c, c.h - 1), target.end - target.first > 1, self.peak != 0);
+    } else footer.invalidate();
 }
 
 test "file map groups 50,000 paths, preserves a file across zoom and rejects stale clicks" {
@@ -393,7 +384,8 @@ test "file map groups 50,000 paths, preserves a file across zoom and rejects sta
     defer grid.deinit();
     const c = grid.canvas();
     var map = Map.init(&list, 0, c.bounds());
-    map.draw(&list, c, false);
+    var footer = legend.Controller{};
+    map.draw(&list, c, false, &footer);
     var total: usize = 0;
     for (map.bars[0..map.columns]) |bar| {
         total += bar.up;
@@ -417,7 +409,7 @@ test "file map groups 50,000 paths, preserves a file across zoom and rejects sta
     _ = map.handle(.{ .key = .{ .code = .escape } });
     try t.expectEqual(0, map.depth);
     for ([_]usize{ 80, 36, 2, 1, 99, 159, 48, 1 }) |w| {
-        map.draw(&list, c.view(.{ .w = w, .h = 13 }), true);
+        map.draw(&list, c.view(.{ .w = w, .h = 13 }), true, &footer);
         try t.expectEqual(n, map.group(map.selected()).end);
     }
     // All events in a single frame, even on a one-cell terminal.

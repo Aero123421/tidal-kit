@@ -67,6 +67,7 @@ pub const Listing = struct {
     arena: std.heap.ArenaAllocator,
     files: []const git.File,
     labels: []Text,
+    suffixes: []const Text = &.{},
     visits: []Visit,
     picker: ui.Picker,
     added: usize = 0,
@@ -98,8 +99,14 @@ pub const Listing = struct {
             self.max_added = @max(self.max_added, file.added orelse 0);
             self.max_removed = @max(self.max_removed, file.removed orelse 0);
         }
+        self.suffixes = try @import("paths.zig").suffixes(mem, self.labels);
         self.picker = try ui.Picker.init(self.labels, try mem.alloc(usize, self.files.len), try mem.alloc(u8, 2048));
         return self;
+    }
+
+    pub fn drawPath(self: *const Listing, c: ui.Canvas, i: usize, dir: ui.Style, name: ui.Style) void {
+        const suffix = if (i < self.suffixes.len) self.suffixes[i] else "";
+        @import("paths.zig").draw(c, self.labels[i], suffix, dir, name);
     }
 
     pub fn destroy(self: *Listing) void {

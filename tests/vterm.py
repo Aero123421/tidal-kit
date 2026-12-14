@@ -479,7 +479,7 @@ def resize_screens(lib, prefix, env, mode):
             "sheet": ((), "Reykjavík", ("E3", "q Quit")),
             "stream": ((), "first line", ("Space", "Esc")),
             "studio": (("--cells", "--still"), "Tidal Studio", ("36 x 13 minimum", "q quit")),
-            "tidal-review": (("--repo", repo, "--staged"), "notes.txt", ("@@", "q quit", "? keys")),
+            "tidal-review": (("--repo", repo, "--staged"), "notes.txt", ("@@", "Tab Files", "? q")),
             "timings": ((), "Timings", ("24 × 6 minimum", "q quit")),
             "worker": (("--sample",), "Enter hash", ("Enter hash", "Esc")),
         }

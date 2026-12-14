@@ -1,5 +1,9 @@
 # Review a Git change with Tidal
 
+The [2.0.0 SDK](https://github.com/Aero123421/tidal-kit/releases/tag/v2.0.0) includes the Git reviewer. With Git installed, you can [run the packaged executable](#install-only-the-reviewer) without Zig. The comparison commands and keyboard workflows below work in both versions.
+
+**Build this checkout for the layout shown here.** The file list has more room and shows distinguishing folders for repeated names. Split mode adapts to the space left for code, and you can click individual shortcuts.
+
 Start at the root of a trusted Tidal Kit checkout with Zig 0.14.1 and Git on your path. With at least two commits in your clone, you can review the latest commit even if your working tree is clean.
 
 ```sh
@@ -14,13 +18,28 @@ The [file map](../examples/review/map.zig) opens from Git's file statistics, so 
 - Additions and deletions use the same [scale](CHARTS.md). Press **s** to switch between logarithmic and linear. The numbers beside each path are exact totals. Binary files have no line counts. A binary-only group is labeled `binary`.
 - Adjacent paths share a bar when they outnumber the available columns, up to 160 columns. On the [48-column screen](git-review-map-narrow.svg) the same 57 files fit in 15 groups. The selection follows a file through resizing and zooming.
 
-![Tidal Kit with src/diff.zig open, a hunk chart above the code and the file list under a lighthouse.](git-review.svg)
+## Trace a change through a patch
 
-The images compare [fd93e85 and 4d355ac](https://github.com/Aero123421/tidal-kit/compare/fd93e85...4d355ac). The diamond on the map marks `src/diff.zig`. In the patch view the bar pairs above the code summarize hunks. Click one to jump to the start of its group. Click either side of a split replacement to choose the exact source row.
+![Tidal Kit with src/diff.zig selected in the file list and a hunk chart above its unified patch.](git-review.svg)
 
-In color at 100 × 20 cells or larger, the [harbor](../examples/review/harbor.zig) occupies the top of the sidebar. The boat moves with the number of files viewed. The scene uses no timer. Press **v** to give that space back to the list. With `NO_COLOR=1` the numeric progress and selection markers remain visible. Below 100 columns the [patch](git-review-narrow.svg) gets the full width.
+The images compare [fd93e85 and 4d355ac](https://github.com/Aero123421/tidal-kit/compare/fd93e85...4d355ac). The diamond on the map marks `src/diff.zig`. That patch adds two functions called `find`. To compare what each function returns, open the [same comparison](#reproduce-the-screenshots) and try these steps.
 
-Press **f**, type part of a path, then press **Enter**. Use **n** to jump to the next hunk. Press **/**, enter a search term and press **Enter**. A hit on a long line scrolls into view. The marker follows the matching side of a replacement when the window shrinks. Press **Space** to mark the file as viewed and open the next unread one. Press **q** to leave.
+1. Press **f**, type `src/diff.zig`, select the path and press **Enter**. The **f Filter** shortcut in this checkout searches filenames and directories. In the checkout, the list keeps a distinguishing parent when space allows, so two paths ending in `items/index.ts` can appear as `alpha/…/index.ts` and `beta/…/index.ts`. Type the parent name to narrow the results.
+2. Press **/**, type `pub fn find` and press **Enter**. This search reads the open patch. The first hit from the top is on `Patch` and returns `?Match`. Press **.** to see the method on `View`, which returns `bool`. Use **,** to go back. A hit on a long line scrolls into view.
+3. Press **n** to jump to the next hunk. The heading shows the hunk position and path. In color, the bar pairs above the code summarize hunks when space permits. Click one to jump to the start of its group. In split mode, click either side of a replacement to select that source row.
+4. Press **Space** to mark the file as viewed and open the next unread one. Press **q** to leave. Review marks stay in memory.
+
+## Review in a narrow terminal
+
+Below 100 columns the [patch](git-review-narrow.svg) gets the full width. Press **Tab** to see the list. Press **Tab** again without moving to return to the same hunk, or use the arrows and **Enter** to open another file. In this checkout, `3/57` beside Files means the third file is selected. The separate viewed count tracks progress.
+
+The checkout keeps at least 32 cells of code on each side of a split, after line numbers, signs and markers. With two-digit line numbers this takes 79 columns of patch space. Narrow the window and the patch switches to unified. Widen it and the split returns with the same source row selected, including the matching side of a replacement. Press **s** in the patch or start with `--unified` to stay in a single column. Press **s** again to restore automatic sizing. **z** hides or restores the sidebar.
+
+In this checkout, press and release on the same [footer shortcut](../examples/review/legend.zig) to run it. Click **Tab Files** to browse the list and **Enter Open** to return to the patch. Use **f Filter** for a path and **/ Find** for patch text. Paired keys such as **n/p Hunk** are keyboard reminders. Press **?** for the full list and **Esc** to close it.
+
+At 100 × 20 cells or larger in color, **v** toggles the [harbor](../examples/review/harbor.zig). The boat moves with the number of files viewed. The scene uses no timer. At 120 × 24 this checkout starts with 21 file rows. Turning on the harbor leaves 14. Look for **v** in help. With `NO_COLOR=1` the checkout omits the hunk chart. Read the hunk position and the signed counts beside the path when space permits. Added and removed lines retain their `+` and `-` signs.
+
+**In the 2.0.0 SDK**, the harbor starts visible in a roomy color sidebar. Press **v** to reclaim those rows. The split threshold is 72 columns of patch space, and footer hints are keyboard reminders.
 
 ## Install only the reviewer
 
@@ -55,7 +74,7 @@ The first two comparisons start from the empty tree before the first commit. The
 | **j** / **k**, arrows, **PgUp** / **PgDn**, **g** / **G** | Move by row, page or to either end of the focused pane. Click a file or scroll either pane with the mouse. |
 | **n** / **p** | Next or previous hunk in the patch. |
 | **/** then **Enter**, **.** / **,** | Find text in this file, then visit the next or previous matching line. Search wraps and skips metadata. |
-| **s**, **z** | Switch split and unified layouts, or give the patch the full width. Split needs 72 columns of patch space. |
+| **s**, **z** | In the patch, **s** toggles automatic split and **z** toggles the sidebar. In the map, **s** changes the chart scale. |
 | **←** / **→**, **0** | Pan long lines and reset the offset. |
 | **Space** | Toggle a review mark. Marking advances to the next unviewed file. Marks only live in this comparison. |
 | **r** | Reload the listing after external edits, clear marks and keep the current path if it still exists. |
@@ -79,7 +98,7 @@ Redirecting standard output selects `--list` by default. It prints one path per 
 
 With a full clone of Tidal Kit, run `zig build apps -Doptimize=ReleaseSafe` and `python3 -I tests/showcase.py`. The [check](../tests/showcase.py) makes a temporary local clone named `tidal-kit` at `4d355ac`. It compares exports at desktop and narrow sizes against the tracked SVGs. Add `--write` to update them after changing the design.
 
-To inspect the two large frames manually, set `REPO` to the path of a checkout at `4d355ac` and run the current reviewer from the repository root.
+To inspect the two large frames manually, set `REPO` to the path of a checkout at `4d355ac` and run the current reviewer from the repository root. To try the search above, run `zig-out/bin/tidal-review --repo "$REPO" --base fd93e85 --file src/diff.zig` in your terminal. The following commands export the images.
 
 ```sh
 zig-out/bin/tidal-review --repo "$REPO" --base fd93e85 --file src/diff.zig --map --width 120 --height 29 --svg > map.svg

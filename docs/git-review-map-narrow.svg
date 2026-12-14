@@ -142,16 +142,14 @@
 <svg x="130" y="260" width="60" height="20" overflow="hidden" color="#cbd2e5" fill="currentColor"><text y="15" textLength="60" lengthAdjust="spacingAndGlyphs">tests/</text></svg>
 <svg x="380" y="260" width="40" height="20" overflow="hidden" color="#9da8ca" fill="currentColor"><text y="15" textLength="40" lengthAdjust="spacingAndGlyphs">+303</text></svg>
 <svg x="440" y="260" width="20" height="20" overflow="hidden" color="#9da8ca" fill="currentColor"><text y="15" textLength="20" lengthAdjust="spacingAndGlyphs">-3</text></svg>
-<rect x="10" y="280" width="30" height="20" fill="#303853"/>
-<rect x="110" y="280" width="50" height="20" fill="#303853"/>
-<rect x="230" y="280" width="30" height="20" fill="#303853"/>
-<rect x="330" y="280" width="10" height="20" fill="#303853"/>
-<svg x="10" y="280" width="30" height="20" overflow="hidden" color="#b1c6ff" fill="currentColor"><text y="15" textLength="30" lengthAdjust="spacingAndGlyphs" font-weight="bold">Esc</text></svg>
-<svg x="50" y="280" width="40" height="20" overflow="hidden" color="#b8c3dc" fill="currentColor"><text y="15" textLength="40" lengthAdjust="spacingAndGlyphs">back</text></svg>
-<svg x="110" y="280" width="50" height="20" overflow="hidden" color="#b1c6ff" fill="currentColor"><text y="15" textLength="50" lengthAdjust="spacingAndGlyphs" font-weight="bold">Enter</text></svg>
-<svg x="170" y="280" width="40" height="20" overflow="hidden" color="#b8c3dc" fill="currentColor"><text y="15" textLength="40" lengthAdjust="spacingAndGlyphs">zoom</text></svg>
-<svg x="230" y="280" width="30" height="20" overflow="hidden" color="#b1c6ff" fill="currentColor"><text y="15" textLength="30" lengthAdjust="spacingAndGlyphs" font-weight="bold">←/→</text></svg>
-<svg x="270" y="280" width="40" height="20" overflow="hidden" color="#b8c3dc" fill="currentColor"><text y="15" textLength="40" lengthAdjust="spacingAndGlyphs">move</text></svg>
-<svg x="330" y="280" width="10" height="20" overflow="hidden" color="#b1c6ff" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs" font-weight="bold">s</text></svg>
-<svg x="350" y="280" width="50" height="20" overflow="hidden" color="#b8c3dc" fill="currentColor"><text y="15" textLength="50" lengthAdjust="spacingAndGlyphs">scale</text></svg>
+<svg x="10" y="280" width="50" height="20" overflow="hidden" color="#ffc18f" fill="currentColor"><text y="15" textLength="50" lengthAdjust="spacingAndGlyphs" font-weight="bold">Enter</text></svg>
+<svg x="70" y="280" width="40" height="20" overflow="hidden" color="#ffc18f" fill="currentColor"><text y="15" textLength="40" lengthAdjust="spacingAndGlyphs" font-weight="bold">zoom</text></svg>
+<svg x="130" y="280" width="30" height="20" overflow="hidden" color="#e5e8f4" fill="currentColor"><text y="15" textLength="30" lengthAdjust="spacingAndGlyphs" font-weight="bold">Esc</text></svg>
+<svg x="170" y="280" width="40" height="20" overflow="hidden" color="#9da8ca" fill="currentColor"><text y="15" textLength="40" lengthAdjust="spacingAndGlyphs">back</text></svg>
+<svg x="230" y="280" width="10" height="20" overflow="hidden" color="#e5e8f4" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs" font-weight="bold">s</text></svg>
+<svg x="250" y="280" width="50" height="20" overflow="hidden" color="#9da8ca" fill="currentColor"><text y="15" textLength="50" lengthAdjust="spacingAndGlyphs">scale</text></svg>
+<svg x="320" y="280" width="10" height="20" overflow="hidden" color="#e5e8f4" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs" font-weight="bold">m</text></svg>
+<svg x="340" y="280" width="50" height="20" overflow="hidden" color="#9da8ca" fill="currentColor"><text y="15" textLength="50" lengthAdjust="spacingAndGlyphs">close</text></svg>
+<svg x="410" y="280" width="10" height="20" overflow="hidden" color="#e5e8f4" fill="currentColor"><text y="15" textLength="10" lengthAdjust="spacingAndGlyphs" font-weight="bold">q</text></svg>
+<svg x="430" y="280" width="40" height="20" overflow="hidden" color="#9da8ca" fill="currentColor"><text y="15" textLength="40" lengthAdjust="spacingAndGlyphs">quit</text></svg>
 </svg>

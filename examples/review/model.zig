@@ -22,7 +22,8 @@ failure: ?anyerror = null,
 notice: Text = "",
 split: bool = true,
 zoom: bool = false,
-compact: bool = false,
+art: bool = false,
+footer: @import("legend.zig").Controller = .{},
 files_focused: bool = false,
 overlay: enum { none, help, files, search, map } = .none,
 map: FileMap = undefined,
@@ -57,6 +58,7 @@ pub fn deinit(self: *Model) void {
 pub fn attach(self: *Model, preview: *store.Preview) void {
     self.list.restore(self.selection.index, preview);
     if (self.overlay == .map) self.map.cached = false;
+    self.footer.invalidate();
     self.preview = preview;
     self.failure = null;
     if (self.search_on_load) |backwards| self.find(backwards);
@@ -76,6 +78,7 @@ fn request(self: *Model, change: Request) void {
         self.pending = change;
         return;
     }
+    self.footer.invalidate();
     self.load = .{
         .allocator = self.allocator,
         .repo = self.repo,
@@ -111,6 +114,7 @@ pub fn onWake(self: *Model) Action {
     if (!batch.done) return .ignore;
     job.deinit();
     self.worker = null;
+    self.footer.invalidate();
     if (self.pending) |latest| {
         self.load.discard();
         self.pending = null;
@@ -321,6 +325,18 @@ fn navigateMap(self: *Model, ev: Event) Action {
 }
 
 pub fn event(self: *Model, ev: Event) Action {
+    const hints = self.footer.handle(ev);
+    if (hints.activated) |command| {
+        self.footer.invalidate();
+        return self.route(command.event());
+    }
+    if (hints.consumed) return if (hints.redraw) .redraw else .ignore;
+    const result = self.route(ev);
+    if (result == .redraw) self.footer.invalidate();
+    return if (result == .ignore and hints.redraw) .redraw else result;
+}
+
+fn route(self: *Model, ev: Event) Action {
     if (self.overlay == .map) return self.navigateMap(ev);
     if (self.overlay == .files) return self.filter(ev);
     if (self.overlay == .search) return self.edit(ev);
@@ -396,13 +412,20 @@ fn shortcut(self: *Model, ev: Event) Action {
         '[' => self.move(-1),
         ']' => self.move(1),
         ' ' => self.mark(),
-        's' => self.split = !self.split,
+        's' => {
+            self.split = !self.split;
+            if (self.view()) |v| {
+                if (self.patch_rect.w < render.splitWidth(v)) {
+                    self.notice = if (self.split) "Auto split" else "Unified only";
+                }
+            }
+        },
         'z' => {
             self.files_focused = false;
             self.zoom = !self.zoom;
         },
         'm' => self.showMap(),
-        'v' => self.compact = !self.compact,
+        'v' => self.art = !self.art,
         'l' => self.request(.{ .list = .{ .branch = "HEAD~1" } }),
         'r' => self.request(.{ .list = self.source }),
         'a' => self.request(.{ .list = .worktree }),
@@ -416,7 +439,7 @@ fn shortcut(self: *Model, ev: Event) Action {
         '.', ',' => self.find(cp == ','),
         else => {
             if (self.view()) |v| {
-                v.layout = if (self.split) .split else .unified;
+                v.layout = if (render.canSplit(self, v.viewport_width)) .split else .unified;
                 _ = v.handle(ev);
             }
         },
@@ -487,23 +510,23 @@ test "narrow reflow, mouse, query cancellation, paste and per-file progress" {
     for (1..161) |width| {
         try screen.resize(width, 12);
         _ = screen.step(0);
-        try t.expectEqual(width >= 72, m.view().?.split_active);
+        try t.expectEqual(width >= 77, m.view().?.split_active);
         try t.expectEqual(width >= 100, m.files_rect.w != 0);
         try t.expectEqual(2, m.view().?.selectedRow().?);
     }
     try screen.resize(16, 4);
     _ = screen.step(0);
     try screen.expectContains("Québec");
-    try screen.expectContains("q quit  ? keys");
+    try screen.expectContains("Tab Files");
     screen.feed("?");
     _ = screen.step(0);
-    try screen.expectContains("Esc back");
+    try screen.expectContains("Esc Close");
     _ = screen.press(.escape);
     screen.feed("\t");
     try screen.resize(16, 2);
     _ = screen.step(0);
     try screen.expectContains("海.zig");
-    try screen.expectContains("q quit");
+    try screen.expectContains("Enter Open");
     _ = screen.press(.escape);
     for ([_][]const u8{ "?", "f海", "/", "\t" }) |keys| {
         screen.feed(keys);
@@ -519,7 +542,7 @@ test "narrow reflow, mouse, query cancellation, paste and per-file progress" {
     const first_file = m.files_rect.y;
     screen.feed("v");
     _ = screen.step(0);
-    try t.expect(m.files_rect.y < first_file);
+    try t.expect(m.files_rect.y > first_file);
     screen.feed("vm");
     _ = screen.step(0);
     try screen.expectContains("File map");
@@ -549,4 +572,141 @@ test "narrow reflow, mouse, query cancellation, paste and per-file progress" {
     m.load = .{ .allocator = t.allocator, .repo = m.repo, .request = .list, .source = .worktree };
     m.failed(error.NoMergeBase);
     try t.expectEqual(error.NoMergeBase, m.failure.?);
+}
+
+fn footerX(screen: *ui.testing.Screen(*Model), label: Text) !usize {
+    const text = try screen.text(std.testing.allocator);
+    defer std.testing.allocator.free(text);
+    var lines = std.mem.splitBackwardsScalar(u8, text, '\n');
+    const footer = lines.first();
+    const start = std.mem.indexOf(u8, footer, label) orelse return error.MissingFooterAction;
+    return ui.width(footer[0..start]);
+}
+
+test "the same addition survives automatic reflow, layout preference and pointer navigation" {
+    const t = std.testing;
+    var state = [_]store.Visit{.{}};
+    var labels = [_]Text{"src/main.zig"};
+    var storage: ui.Picker.Storage(1, 512) = undefined;
+    var listing = store.Listing{
+        .arena = std.heap.ArenaAllocator.init(t.allocator),
+        .files = &.{.{ .path = labels[0], .added = 2, .removed = 2 }},
+        .labels = &labels,
+        .visits = &state,
+        .picker = try storage.init(&labels),
+    };
+    defer listing.arena.deinit();
+    var p = store.Preview{ .arena = std.heap.ArenaAllocator.init(t.allocator) };
+    defer p.arena.deinit();
+    p.patch = try ui.diff.Patch.parse(p.arena.allocator(), "--- a/src/main.zig\n+++ b/src/main.zig\n@@ -1 +1 @@\n-old\n+new\n@@ -42 +42 @@\n-tail\n+target\n", .{});
+    p.view = try p.patch.splitView();
+    var m = Model{ .allocator = t.allocator, .repo = .{ .root = "/work/project" }, .list = &listing, .source = .worktree };
+    m.attach(&p);
+    var screen = try ui.testing.init(t.allocator, &m, 120, 24, .{});
+    defer screen.deinit();
+    _ = screen.step(0);
+    try t.expect(m.view().?.overview_rect.w > 0);
+    try screen.expectContains("Tab Files  / Find  f Filter  Space Viewed");
+    try t.expectError(error.MissingFooterAction, footerX(&screen, "v Art"));
+    screen.click(try footerX(&screen, "Filter"), 23);
+    _ = screen.step(0);
+    try t.expect(m.overlay == .files);
+    _ = screen.press(.escape);
+    _ = screen.step(0);
+    screen.feed("n");
+    _ = screen.step(0);
+    try screen.resize(36, 6);
+    _ = screen.step(0);
+    try screen.expectContains("Hunk 2/2");
+    try screen.expectContains("project / Working tree");
+    try screen.expectContains("n/p Hunk  Tab Files  / Find");
+    try screen.expectContains("- tail");
+    try screen.expectContains("+ target");
+    try screen.resize(120, 24);
+    _ = screen.step(0);
+    screen.feed("/target");
+    _ = screen.press(.enter);
+    _ = screen.step(0);
+    const v = m.view().?;
+    try t.expectEqual(5, v.selectedRow().?);
+    for ([_]usize{ 96, 79, 78, 56, 36, 16, 100, 120, 36 }) |w| {
+        try screen.resize(w, @min(w / 4, 24));
+        _ = screen.step(0);
+        try t.expectEqual(w >= 79, v.split_active);
+        if (v.split_active) try t.expect(v.available >= 32);
+        try t.expectEqual(5, v.selectedRow().?);
+        try screen.expectContains(if (w >= 36) "Hunk 2/2" else "2/2");
+        try screen.expectContains("target");
+    }
+    screen.feed("s");
+    _ = screen.step(0);
+    try screen.expectContains("Unified only");
+    try screen.resize(120, 24);
+    _ = screen.step(0);
+    try t.expect(!v.split_active);
+    try screen.resize(36, 8);
+    _ = screen.step(0);
+    screen.feed("s");
+    _ = screen.step(0);
+    try screen.expectContains("Auto split");
+
+    // A combined hint has no single command. A click on the Tab label
+    // switches to the list on release, and Enter returns to the same row.
+    screen.click(try footerX(&screen, "n/p"), 7);
+    try t.expectEqual(5, v.selectedRow().?);
+    const files = try footerX(&screen, "Files");
+    const press: Event = .{ .mouse = .{ .kind = .press, .button = .left, .x = files, .y = 7 } };
+    const release: Event = .{ .mouse = .{ .kind = .release, .button = .left, .x = files, .y = 7 } };
+    _ = screen.dispatch(press);
+    _ = screen.step(0);
+    try t.expect(!m.files_focused);
+    _ = screen.dispatch(release);
+    _ = screen.step(0);
+    try t.expect(m.files_focused);
+    try screen.expectContains("src/main.zig");
+    screen.click(try footerX(&screen, "Enter Open"), 7);
+    _ = screen.step(0);
+    try t.expect(!m.files_focused);
+
+    _ = screen.dispatch(press);
+    _ = screen.dispatch(.{ .mouse = .{ .kind = .release, .button = .left, .x = 0, .y = 6 } });
+    try t.expect(!m.files_focused);
+    _ = screen.dispatch(press);
+    _ = screen.dispatch(.{ .focus = false });
+    _ = screen.dispatch(.{ .focus = true });
+    _ = screen.dispatch(release);
+    try t.expect(!m.files_focused);
+    _ = screen.dispatch(press);
+    screen.feed("?");
+    _ = screen.step(0);
+    _ = screen.dispatch(release);
+    try t.expect(m.overlay == .help and !m.files_focused);
+    screen.click(try footerX(&screen, "Esc Close"), 7);
+    _ = screen.step(0);
+    try t.expect(m.overlay == .none);
+    _ = screen.dispatch(press);
+    try screen.resize(120, 24);
+    _ = screen.step(0);
+    _ = screen.dispatch(release);
+    try t.expect(!m.files_focused and v.split_active);
+    try t.expectEqual(5, v.selectedRow().?);
+    screen.click(try footerX(&screen, "q Quit"), 23);
+    try t.expect(screen.finished());
+
+    // A chart with indistinguishable series would also leave invisible
+    // mouse targets. Signed counts remain usable without color.
+    var mono = try ui.testing.init(t.allocator, &m, 78, 16, .{ .mode = .mono });
+    defer mono.deinit();
+    _ = mono.step(0);
+    try t.expectEqual(0, v.overview_rect.w);
+    try mono.expectContains("Hunk 2/2");
+    try mono.expectContains("+1 -1");
+    try mono.expectContains("Tab Files  / Find  f Filter  Space Viewed");
+    m.notice = store.describe(error.GitFailed);
+    for ([_]usize{ 79, 80 }) |width| {
+        try mono.resize(width, 16);
+        _ = mono.step(0);
+        try mono.expectContains(m.notice);
+        try mono.expectContains("Tab Files");
+    }
 }
