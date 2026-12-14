@@ -464,6 +464,12 @@ For a custom overlay, keep `begin`, `prepare` and `invalidate` synchronous. On e
 
 Use `focus.bounds()` to position a popup beside the focused control or `focus.bounds("save")` to locate a button in a test. Both read the last draw without running layout again. The result is a copy of the clipped layout rectangle in absolute cells. Hidden, disabled and out-of-scope controls return `undefined`. For partially covered controls, only the uncovered cells accept presses.
 
+### Separate clicks from drags
+
+Create `const g = ui.gesture({ repeatMs: 400, slopPx: 3 })` once per interactive region. During each draw call `g.sync(region)`. In your event handler call `g.handle(event, Math.floor(performance.now()))`. Use the event clock for this, since an idle app may go minutes between draws.
+
+On `"pressed"` save the origin. On `"dragged"` preview the move. Commit the final pointer position on `"released"` even if the terminal skipped intermediate moves. A `"clicked"` result gives you `g.clicks` from one to three without delaying the first click. On `"cancelled"` restore your original value. `sync` can also report cancellation. Use `g.cancel()` when replacing a target inside the same rectangle. [Test cases](interaction.test.js)
+
 ### Let users drag away to cancel a click
 
 Buttons activate on left press by default. For a consequential action, use `button("Publish", { id: "publish", activateOn: "release", onActivate: publish })`. Keep a `Focus` across draws and forward events to `focus.dispatch(event)`. Enable `mouse: true` and `focus: true`. Plain Enter and Space still activate immediately.

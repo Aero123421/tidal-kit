@@ -43,10 +43,12 @@ pub const run = app.run;
 pub const layout = @import("layout.zig");
 pub const Split = @import("split.zig");
 pub const Slider = @import("slider.zig");
+pub const Gesture = @import("gesture.zig");
 test {
     _ = layout;
     _ = Split;
     _ = Slider;
+    _ = Gesture;
     _ = @import("ffi.zig");
 }
 pub const motion = @import("motion.zig");

@@ -436,6 +436,14 @@ export class Tidal {
     return new Slider(key, this, maximum, value, page);
   }
 
+  gesture(options = {}) {
+    if (!options || typeof options !== "object" || Array.isArray(options))
+      throw new TypeError("Expected gesture options");
+    const { repeatMs = 400, slopPx = 3 } = options;
+    this.#open();
+    return new Gesture(key, this, repeatMs, slopPx);
+  }
+
   paneMap(width, height, bounds) {
     const area = cellRect(this, imageBounds(bounds));
     this.#open();
@@ -1590,6 +1598,78 @@ export class PaneMap {
     const words = pointerWords(input);
     if (inputRevision(this.#screen) !== this.#revision) return null;
     return this.#query("pointer", 0, 0, mode, words);
+  }
+}
+
+const gestureEffects = ["ignored", "pressed", "dragged", "clicked", "released", "cancelled"];
+const gestureOps = ["init", "sync", "event", "cancel"];
+
+/** One target, including all presses of a multiple click. No timer or Wasm allocation is retained. */
+export class Gesture {
+  #screen;
+  #revision;
+  #state = new Uint8Array(80);
+  #words = new DataView(this.#state.buffer);
+
+  constructor(token, ui, repeatMs, slopPx) {
+    if (token !== key) throw new TypeError("Use ui.gesture(options)");
+    const w = inputCore(ui);
+    if (gestureOps.some(op => !w?.["tidal_gesture_" + op]))
+      throw new Error("Gesture requires a matching tidal.wasm");
+    this.#screen = ui;
+    this.#revision = inputRevision(ui);
+    const ptr = screenScratch(ui, 20);
+    if (!w.tidal_gesture_init(ptr, uint(repeatMs, "repeatMs", 0xffffffff), uint(slopPx, "slopPx", 65535)))
+      throw new RangeError("Invalid gesture options");
+    this.#accept(ptr, 0);
+  }
+
+  #current() { return !!inputCore(this.#screen) && this.#revision === inputRevision(this.#screen); }
+  get held() { return this.#current() && !!this.#words.getUint32(24, true); }
+  get dragging() { return this.#current() && !!this.#words.getUint32(28, true); }
+  get clicks() { return this.#current() ? this.#words.getUint32(32, true) : 0; }
+
+  #stage(words) {
+    const ui = this.#screen, ptr = screenScratch(ui, 30), w = inputCore(ui);
+    new Uint8Array(w.memory.buffer, ptr, 80).set(this.#state);
+    if (words) writeWords(new DataView(w.memory.buffer, ptr + 80, 40), 0, words);
+    return { w, ptr };
+  }
+
+  #accept(ptr, result) {
+    if (!gestureEffects[result]) throw new RangeError("Invalid gesture input");
+    this.#state.set(new Uint8Array(inputCore(this.#screen).memory.buffer, ptr, 80));
+    return gestureEffects[result];
+  }
+
+  sync(area) {
+    const ui = this.#screen;
+    if (area !== ui && (!(area instanceof Region) || regionScreen(area) !== ui))
+      throw new TypeError("Gesture requires its original screen or a region of it");
+    const r = cellRect(area);
+    const { w, ptr } = this.#stage([r.x, r.y, r.width, r.height]);
+    // Resizing away and back also breaks the sequence, even if the box matches.
+    const cancelled = this.#current() ? 0 : w.tidal_gesture_cancel(ptr);
+    const result = this.#accept(ptr, w.tidal_gesture_sync(ptr, ptr + 80));
+    this.#revision = inputRevision(ui);
+    return cancelled ? "cancelled" : result;
+  }
+
+  cancel() {
+    if (!inputCore(this.#screen)) return "ignored";
+    const { w, ptr } = this.#stage();
+    return this.#accept(ptr, w.tidal_gesture_cancel(ptr));
+  }
+  cancelPointer() { this.cancel(); }
+
+  handle(event, nowMs) {
+    const time = BigInt(uint(nowMs, "nowMs", Number.MAX_SAFE_INTEGER));
+    const input = { ...event };
+    if (input.type === "mouse" && input.cancelled) return this.cancel();
+    const words = pointerWords(input);
+    if (!this.#current()) return this.cancel();
+    const { w, ptr } = this.#stage(words);
+    return this.#accept(ptr, w.tidal_gesture_event(ptr, ptr + 80, words.length > 6 ? ptr + 104 : 0, time));
   }
 }
 

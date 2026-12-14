@@ -200,3 +200,79 @@ test("older builds missing interaction exports still support other screen operat
   assert.throws(() => ui.paneMap(10, 20), /matching/);
   assert.equal(ui.measure("海"), 2);
 });
+
+test("gestures deliver each click immediately and end a series after three releases", async t => {
+  const ui = await screen(t);
+  const g = ui.gesture();
+  const region = ui.region({ x: 6, y: 2, width: 16, height: 8 }).region({ x: 1, y: 1 });
+  assert.equal(g.sync(region), "ignored");
+  assert.equal(g.handle(mouse("press", 6, 3), 0), "ignored");
+  const start = 2 ** 32 + 12345;
+  for (const [i, count] of [1, 2, 3, 1].entries()) {
+    const now = start + 410 * i;
+    assert.equal(g.handle(mouse("press", 7, 3), now), "pressed");
+    assert.deepEqual([g.held, g.dragging, g.clicks], [true, false, count]);
+    assert.equal(g.sync(region), "ignored");
+    assert.equal(g.handle({ ...mouse("release", 7, 3), button: "none" }, now + 10), "clicked");
+    assert.deepEqual([g.held, g.dragging, g.clicks], [false, false, count]);
+  }
+  assert.equal(g.handle(mouse("press", 7, 3), start), "pressed");
+  assert.equal(g.clicks, 1);
+  assert.equal(g.handle(mouse("release", 6, 3), start + 1), "released");
+  assert.equal(g.clicks, 0);
+  assert.equal(g.handle(mouse("press", 7, 3), start + 2), "pressed");
+  assert.equal(g.handle({ ...mouse("move", 7, 3), button: "none" }, start + 3), "cancelled");
+  assert.equal(g.handle(mouse("release", 7, 3), start + 4), "ignored");
+});
+
+test("gesture pixel slop and cancellation survive scratch growth and repeated resizes", async t => {
+  const ui = await screen(t);
+  const g = ui.gesture({ slopPx: 3, repeatMs: 0 });
+  const px = (kind, offset) => mouse(kind, 6, 4, { x: 60 + offset, y: 85, cellWidth: 10, cellHeight: 21 });
+  g.sync(ui);
+  assert.equal(g.handle(px("press", 0), 1), "pressed");
+  ui.text(0, 0, "ab海".repeat(50000));
+  assert.equal(g.handle(px("move", 3), 2), "ignored");
+  assert.equal(g.handle(px("move", 4), 3), "dragged");
+  assert.ok(g.dragging);
+  assert.equal(g.handle(px("release", 1), 4), "released");
+  assert.equal(g.clicks, 0);
+  assert.equal(g.handle(px("press", 0), 5), "pressed");
+  assert.equal(g.handle(mouse("move", 6, 4), 6), "cancelled");
+  assert.equal(g.handle(px("press", 0), 7), "pressed");
+  assert.equal(g.handle({ ...px("release", 0), cancelled: true }, 8), "cancelled");
+  assert.equal(g.handle(px("press", 0), 9), "pressed");
+  ui.resize(10, 5);
+  ui.resize(32, 12);
+  assert.deepEqual([g.held, g.dragging, g.clicks], [false, false, 0]);
+  assert.equal(g.sync(ui), "cancelled");
+  assert.equal(g.handle(px("release", 0), 10), "ignored");
+  assert.equal(g.sync(ui), "ignored");
+  assert.equal(g.handle(px("press", 0), 11), "pressed");
+  assert.equal(g.handle({ type: "focus", focused: false }, 12), "cancelled");
+});
+
+test("gesture rejects invalid input without weakening lifetime checks", async t => {
+  const ui = await screen(t);
+  for (const options of [false, [], null]) assert.throws(() => ui.gesture(options), TypeError);
+  for (const options of [{ repeatMs: -1 }, { slopPx: 65536 }, { repeatMs: 2 ** 32 }])
+    assert.throws(() => ui.gesture(options), RangeError);
+  const g = ui.gesture();
+  const foreign = await screen(t);
+  assert.throws(() => g.sync(foreign.region({})), TypeError);
+  g.sync(ui);
+  g.handle(mouse("press", 1, 1), 4);
+  for (const ms of [-1, Infinity, NaN, 1.5, 2 ** 53, 0n]) {
+    assert.throws(() => g.handle(mouse("release", 1, 1), ms), RangeError);
+    assert.ok(g.held);
+  }
+  assert.throws(() => g.handle(mouse("release", 1, 1, {
+    x: 0, y: 0, cellWidth: 10, cellHeight: 21,
+  }), 5), RangeError);
+  assert.ok(g.held);
+  g.cancelPointer();
+  assert.equal(g.cancel(), "ignored");
+  ui.destroy();
+  assert.deepEqual([g.held, g.dragging, g.clicks], [false, false, 0]);
+  assert.throws(() => g.sync(ui), /closed/);
+});

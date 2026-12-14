@@ -247,6 +247,8 @@ jobs:
           python -I tests/interaction_parity.py --prefix zig-out --static
           python tests/color_parity.py --prefix zig-out
           python tests/color_parity.py --prefix zig-out --static
+          python tests/gesture_parity.py --prefix zig-out
+          python tests/gesture_parity.py --prefix zig-out --static
           python tests/palette_clients.py --prefix zig-out
           python tests/palette_clients.py --prefix zig-out --static
           python -I tests/document_parity.py --prefix zig-out

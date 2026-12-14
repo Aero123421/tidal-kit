@@ -444,6 +444,8 @@ export declare class Tidal {
   /** An integer control over 0..maximum (1..2^31−1). Value defaults to 0.
    * Page defaults to one tenth of the travel rounded up. */
   slider(maximum: number, value?: number, page?: number): Slider;
+  /** Recognize clicks and drags in one painted region. Reuse between frames. */
+  gesture(options?: GestureOptions): Gesture;
   /** Evaluate a timing curve at finite progress, clamped to 0..1. Defaults to CSS ease. */
   ease(progress: number, curve?: Bezier): number;
   /** A scalar timeline driven by your clock. Initial value defaults to 0. */
@@ -862,6 +864,27 @@ export declare class PaneMap {
 }
 
 export type BrushEffect = "ignored" | "preview" | "changed" | "cancelled";
+export interface GestureOptions {
+  /** Time from the previous release to a new press. Default 400. Zero disables grouping. */
+  repeatMs?: number;
+  /** Maximum same-cell movement per axis, in pixels. Default 3. */
+  slopPx?: number;
+}
+export type GestureEffect = "ignored" | "pressed" | "dragged" | "clicked" | "released" | "cancelled";
+export declare class Gesture {
+  private constructor();
+  readonly held: boolean;
+  readonly dragging: boolean;
+  /** 1 to 3 on pressed and clicked. A drag clears the count. */
+  readonly clicks: number;
+  /** Supply the current visible region. A resize or change in geometry breaks the sequence. */
+  sync(area: Tidal | Region): "ignored" | "cancelled";
+  /** Supply absolute events and a monotonic, nonnegative safe integer in milliseconds.
+   * A released drag can end outside the area or without any intervening move. */
+  handle(event: InputEvent, nowMs: number): GestureEffect;
+  cancel(): "ignored" | "cancelled";
+  cancelPointer(): void;
+}
 export type SliderEffect = BrushEffect;
 export type SliderAxis = "columns" | "rows";
 export interface SliderDrawOptions extends Bounds {
