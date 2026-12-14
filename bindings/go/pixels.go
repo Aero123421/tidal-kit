@@ -690,3 +690,103 @@ func (s *PixelSurface) DrawTo(dst *Surface, area Rect, opts ImageOptions) error 
 func (s *PixelSurface) DrawToCanvas(dst Canvas, area Rect, opts ImageOptions) error {
 	return s.DrawTo(&dst.surface, dst.absolute(area), opts)
 }
+
+// PixelHintBarLayout pairs local cell placements with the absolute pixel
+// area and active clip at draw time. Keep it until the next frame.
+type PixelHintBarLayout struct {
+	Cells                 HintBarLayout
+	Area, Clip            Rect
+	CellWidth, CellHeight int
+}
+
+// Rect projects a local cell rectangle from Cells to absolute pixels,
+// before clipping. For example use l.Rect(l.Cells.Slots[i].Bounds).
+func (l PixelHintBarLayout) Rect(local Rect) Rect {
+	return Rect{
+		X: l.Area.X + local.X*l.CellWidth, Y: l.Area.Y + local.Y*l.CellHeight,
+		Width: local.Width * l.CellWidth, Height: local.Height * l.CellHeight,
+	}
+}
+
+// Hit returns the original item index at an absolute pixel on the surface.
+// Pixels outside the clip and disabled or hidden items have no target.
+func (l PixelHintBarLayout) Hit(x, y int) (index int, ok bool) {
+	c := l.Clip
+	if l.CellWidth <= 0 || l.CellHeight <= 0 || x < c.X || y < c.Y || x-c.X >= c.Width || y-c.Y >= c.Height {
+		return 0, false
+	}
+	return l.Cells.Hit((x-l.Area.X)/l.CellWidth, (y-l.Area.Y)/l.CellHeight)
+}
+
+// HintBar draws in an absolute integer pixel area with endpoints up to
+// MaxAxis. Cell dimensions are 1..MaxAxis pixels. Start with 10 by 24.
+// The clip restricts painting and hits while layout uses the full area.
+// A nil layout and nil error mean a glyph is missing or text cannot fit.
+// In that case draw Surface.HintBar in area.Width/cellWidth columns and
+// area.Height/cellHeight rows. Fallback and errors leave pixels unchanged.
+func (s *PixelSurface) HintBar(area Rect, cellWidth, cellHeight int, items []Hint, options HintBarOptions) (*PixelHintBarLayout, error) {
+	if !area.valid() || area.X > MaxAxis-area.Width || area.Y > MaxAxis-area.Height ||
+		cellWidth < 1 || cellWidth > MaxAxis || cellHeight < 1 || cellHeight > MaxAxis {
+		return nil, ErrRange
+	}
+	st, err := s.acquire()
+	if err != nil {
+		return nil, err
+	}
+	defer st.mu.Unlock()
+	result, err := renderHintBar(unsafe.Pointer(st.ptr), nil, area, cellWidth, cellHeight, items, options)
+	if err != nil || result.useCells {
+		return nil, err
+	}
+	return &PixelHintBarLayout{
+		Cells: result.cells, Area: area, Clip: result.clip,
+		CellWidth: cellWidth, CellHeight: cellHeight,
+	}, nil
+}
+
+// HintBarTarget is a *Surface or Canvas for PresentHintBar.
+type HintBarTarget interface {
+	HintBar(Rect, []Hint, HintBarOptions) (HintBarLayout, error)
+	hintBarTarget(Rect) (*Surface, Rect)
+}
+
+func (s *Surface) hintBarTarget(area Rect) (*Surface, Rect) { return s, area }
+func (c Canvas) hintBarTarget(area Rect) (*Surface, Rect)   { return &c.surface, c.absolute(area) }
+
+// PresentHintBar draws readable cells on dst and queues a high-resolution
+// overlay when the terminal supports it. Coordinates and hits follow dst's
+// HintBar method. Call on every draw with a dedicated reusable PixelSurface,
+// initially as small as 1x1. A pixel attempt may resize and overwrite it.
+// Inside Clip, in monochrome or on a headless surface only cells are drawn.
+// Missing glyphs and overlay failures also leave the cell bar in place.
+func (s *PixelSurface) PresentHintBar(dst HintBarTarget, area Rect, items []Hint, options HintBarOptions) (HintBarLayout, error) {
+	if dst == nil || dst == (*Canvas)(nil) {
+		return HintBarLayout{}, ErrClosed
+	}
+	if !area.valid() {
+		return HintBarLayout{}, ErrRange
+	}
+	target, area := dst.hintBarTarget(area)
+	// As in DrawTo, lock pixels before cells. Keep both handles stable
+	// until the renderer has copied the overlay and returned the layout.
+	pixels, err := s.acquire()
+	if err != nil {
+		return HintBarLayout{}, err
+	}
+	defer pixels.mu.Unlock()
+	cells, err := target.acquire()
+	if err != nil {
+		return HintBarLayout{}, err
+	}
+	defer cells.mu.Unlock()
+	area = clipLocal(Rect{Width: cells.w, Height: cells.h}, area)
+	var overlay unsafe.Pointer
+	if pixels.depth == 0 {
+		overlay = unsafe.Pointer(pixels.ptr)
+	}
+	result, err := renderHintBar(unsafe.Pointer(cells.ptr), overlay, area, 0, 0, items, options)
+	if result.pixelWidth != 0 {
+		pixels.w, pixels.h = result.pixelWidth, result.pixelHeight
+	}
+	return result.cells, err
+}

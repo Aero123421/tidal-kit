@@ -697,6 +697,63 @@ optional zero-based input index and changes only the appearance. Handle
 keys and clicks in the app, redrawing and cancelling stale presses when
 the layout or actions change.
 
+### Wrap shortcuts across rows
+
+Use the same `[]tidal.Hint` with `Surface.HintBar` or `Canvas.HintBar`. For
+example, reserve up to four rows for a floating bar and disable Quit while
+saving.
+
+```go
+func shortcuts(s *tidal.Surface, area tidal.Rect, saving bool) (tidal.HintBarLayout, error) {
+    theme, err := tidal.ThemePreset(tidal.PresetHarbor)
+    if err != nil { return tidal.HintBarLayout{}, err }
+    save, quit := 1, 2
+    opts := tidal.HintBarOptions{
+        Variant: tidal.HintFloating, Primary: &save, Trailing: &quit,
+        Theme: &theme, Wrap: true,
+    }
+    if saving { opts.Disabled = []int{quit} }
+    bare := ""
+    return s.HintBar(area, []tidal.Hint{
+        {Key: "F1", Label: "Help"},
+        {Key: "Enter", Label: "保存", Compact: &bare, Priority: 10},
+        {Key: "Esc", Label: "Quit", Compact: &bare, Priority: 9},
+    }, opts)
+}
+```
+
+`tidal.MeasureHintBar(width, height, items, opts)` returns the same layout
+for the clipped dimensions. Check `layout.Variant` for the actual style.
+`HintFloating` needs three rows and `HintToolbar` needs two. Both fall back
+to `HintKeycaps` in shorter areas. Other choices include `HintMinimal`
+(the default) and `HintSegmented`. Padding surrounds the item. Keycaps
+also pad the key before the label. Set `Padding: &zero`
+to remove padding. An empty `Separator` string suppresses the default
+separator. The separator counts toward the 1 MiB limit.
+
+`Primary` accents Save's key and label without changing its fitting priority.
+`Trailing` starts a right-aligned group at Quit and keeps earlier items on
+the left, overriding `Alignment`. Both take pointers to zero-based indices.
+
+Set `Reserve: []int{7}` when the first item changes between `P Play` and
+`P Pause`. This keeps the next key still. Spare cells after Play are inert.
+Use 0 or omit an entry for the natural width. If the preferred widths cannot
+fit together with the visible text, the whole row uses natural widths.
+
+Only the first `layout.Frame.Height` rows are cleared. Redraw the background
+when a bar shrinks. For a surface, use
+`i, ok := layout.Hit(mouseX-area.X, mouseY-area.Y)`. Coordinates in
+`layout.Slots` are also relative to the area. Disabled items have no hit
+target. Check the same condition in your keyboard handler. Set `Hovered`,
+`Selected`, `Focused` and `Pressed` to pointers to input indices for feedback
+without changing the layout.
+
+For custom controls, use `style, err := theme.DesignStyle(tidal.RoleKeycap,
+tidal.StateFocused|tidal.StatePressed)`. Pass zero for the resting style.
+Styles include terminal attributes for monochrome output. Choose a palette
+with `ThemePreset` (Default, Dusk, HighContrastDark, HighContrastLight,
+Paper or Harbor), then edit the returned theme as needed.
+
 ### Make a hint clickable without moving focus
 
 Set `PointerOnly` for actions that already have a keyboard shortcut. For
@@ -1504,7 +1561,7 @@ to identify a source pixel.
 Add the `tidal_pixels` build tag to use [PixelSurface](pixels.go). From the full SDK or checkout’s `bindings/go` directory, try the [simulated tide chart](cmd/pixels/main.go). The first two commands work without a terminal.
 
 Upgrade the Go binding, `tidal_pixels.h` and the native pixel library together.
-With `tidal_pixels` enabled, cgo links the viewport and gradient functions
+With `tidal_pixels` enabled, cgo links the viewport, gradient and shortcut bar functions
 even when your app only uses earlier drawing APIs.
 
 `go doc` can omit declarations behind build tags, including `NewGradient`
@@ -1551,6 +1608,36 @@ For repeated draws, keep `p` on your model, load only when the source changes, t
 - **Transfer.** `RGB` returns an independent copy. `CopyRGB` reuses a caller buffer. `WriteRGB` replaces all pixels, bypassing the clip. `Composite` scales a packed RGB source into a rectangle.
 - **PNG export.** `p.EncodePNG()` returns a Go-owned copy of the whole image as a lossless RGB8 PNG, even inside a clip. Keep the bytes after resizing or closing the surface. Large exports can exceed the decoder's 16 MiB input limit. See the [tide chart](cmd/pixels/main.go) for saving a new file.
 - **Kitty graphics.** `p.Kitty(id, cols, rows)` and `p.RemoveKitty(id)` return Go-owned command bytes without writing to a terminal. Reserve a unique nonzero image ID. Only send the bytes to a terminal known to support the protocol. Use `DrawTo` for app-managed graphics and cell fallback.
+
+### Draw shortcuts in pixels
+
+For a live terminal with `tidal_pixels`, create a dedicated scratch image
+once with `tidal.NewPixelSurface(1, 1)`. Check the error, keep the image on
+your model, and close it when the app exits. Enable [embedded images](#mix-high-resolution-images-and-cell-widgets)
+by returning `tidal.ImagesAuto` from your app’s `ImageProtocol()` method. On each
+draw, use the same layout and click handling as a cell bar.
+
+```go
+func shortcutsWithPixels(p *tidal.PixelSurface, s *tidal.Surface, area tidal.Rect) (tidal.HintBarLayout, error) {
+    items := []tidal.Hint{{Key: "F1", Label: "Help"}, {Key: "Esc", Label: "Close"}}
+    return p.PresentHintBar(s, area, items, tidal.HintBarOptions{
+        Variant: tidal.HintKeycaps, Wrap: true,
+    })
+}
+```
+
+Pass a `Canvas` instead of `s` for local coordinates. The method draws real
+text first, then resizes and paints the scratch image when the terminal can
+show an overlay. Missing glyphs, clipping on the scratch image, monochrome
+and headless output keep the cell bar. Snapshots retain the text.
+
+For an image or PNG, call `bar, err := p.HintBar(area, 10, 24, items, opts)`
+with an integer `tidal.Rect` in absolute pixels. A missing glyph or type
+that cannot fit returns `nil, nil` and leaves the image intact. A successful
+layout with no visible shortcuts still returns a non-nil bar. Use
+`bar.Hit(x, y)` with absolute pixels on the image or `bar.Cells.Hit(col, row)`
+with local cells. The pixel method respects the active clip.
+`bar.Rect(bar.Cells.Slots[i].Bounds)` gives the full target before clipping.
 
 ### Measure localized pixel labels
 

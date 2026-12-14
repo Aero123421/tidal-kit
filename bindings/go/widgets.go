@@ -322,10 +322,14 @@ func ThemeFromColors(bg, fg, accent Color, highContrast bool) (Theme, error) {
 	if C.tidal_theme_from_colors(C.uint32_t(bg), C.uint32_t(fg), C.uint32_t(accent), flag(highContrast), &t) != 1 {
 		return Theme{}, ErrRange
 	}
+	return themeFrom(t), nil
+}
+
+func themeFrom(t C.tidal_theme) Theme {
 	return Theme{
 		BG: Color(t.bg), FG: Color(t.fg), Muted: Color(t.muted),
 		Edge: Color(t.edge), Accent: Color(t.accent), Selected: Color(t.selected),
-	}, nil
+	}
 }
 
 // DefaultTheme returns an independent copy of the standard palette.

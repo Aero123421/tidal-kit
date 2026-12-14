@@ -9,6 +9,7 @@ import (
 	"image/color"
 	"image/png"
 	"math"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -591,5 +592,159 @@ func BenchmarkGradient(b *testing.B) {
 		if err := p.PaintRect(PixelRect{0, 0, 8, 8}, 0, g, a); err != nil {
 			b.Fatal(err)
 		}
+	}
+}
+
+func TestPixelHintBar(t *testing.T) {
+	p := pixels(t, 256, 128)
+	area := Rect{5, 3, 247, 122}
+	bare := ""
+	items := []Hint{{Key: "W", Label: "Write"}, {Key: "Esc", Label: "Close"}, {Key: "A", Label: strings.Repeat("a", 1024), Compact: &bare}}
+	focused := 0
+	for v := HintMinimal; v <= HintToolbar; v++ {
+		opts := HintBarOptions{Variant: v, Wrap: true, Focused: &focused, Disabled: []int{1}}
+		reference, err := MeasureHintBar(24, 5, items, opts)
+		check(t, err)
+		check(t, p.Clear(0xff00ff))
+		var l *PixelHintBarLayout
+		check(t, p.Clip(PixelRect{12, 0, 230, 128}, func() error {
+			l, err = p.HintBar(area, 10, 24, items, opts)
+			return err
+		}))
+		if l == nil || l.Clip != (Rect{12, 3, 230, 122}) || l.Area != area || !reflect.DeepEqual(l.Cells, reference) {
+			t.Fatal(v, l, reference)
+		}
+		box := l.Rect(l.Cells.Slots[0].Bounds)
+		if i, ok := l.Hit(box.X+box.Width-1, box.Y+box.Height-1); !ok || i != 0 {
+			t.Fatal(v, box, i, ok)
+		}
+		rgb, err := p.RGB()
+		check(t, err)
+		for y := 0; y < 128; y++ {
+			for x := 0; x < 256; x++ {
+				inside := x >= 12 && x < 242 && y >= 3 && y < 3+reference.Frame.Height*24
+				want, active := reference.Hit((x-5)/10, (y-3)/24)
+				i, hit := l.Hit(x, y)
+				if hit != (inside && active) || hit && i != want {
+					t.Fatal(v, x, y, i, hit)
+				}
+				offset := 3 * (256*y + x)
+				if inside == bytes.Equal(rgb[offset:offset+3], []byte{255, 0, 255}) {
+					t.Fatal(v, x, y, inside)
+				}
+			}
+		}
+	}
+}
+
+func TestPixelHintBarFallback(t *testing.T) {
+	p := pixels(t, 180, 72)
+	area := Rect{0, 0, 180, 72}
+	opts := HintBarOptions{Variant: HintFloating}
+	items := []Hint{{Key: "W", Label: "Write"}, {Key: "S", Label: "保存"}}
+	check(t, p.Clear(0x102030))
+	before, err := p.RGB()
+	check(t, err)
+	if l, err := p.HintBar(area, 10, 24, items, opts); err != nil || l != nil {
+		t.Fatal(l, err)
+	}
+	if l, err := p.HintBar(area, 10, 4, items[:1], opts); err != nil || l != nil {
+		t.Fatal(l, err)
+	}
+	for _, dim := range []int{-1, 0, MaxAxis + 1, math.MaxInt} {
+		if l, err := p.HintBar(area, dim, 24, items, opts); err != ErrRange || l != nil {
+			t.Fatal(dim, l, err)
+		}
+		if l, err := p.HintBar(area, 10, dim, items, opts); err != ErrRange || l != nil {
+			t.Fatal(dim, l, err)
+		}
+	}
+	for _, bad := range []Rect{{X: -1}, {X: MaxAxis, Width: 1}, {Y: 1, Height: MaxAxis}, {Width: math.MaxInt}} {
+		if l, err := p.HintBar(bad, 10, 24, items, opts); err != ErrRange || l != nil {
+			t.Fatal(bad, l, err)
+		}
+	}
+	if l, err := p.HintBar(area, 10, 24, items, HintBarOptions{Disabled: []int{2}}); err != ErrRange || l != nil {
+		t.Fatal(l, err)
+	}
+	if l, err := p.HintBar(area, 10, 24, []Hint{{Key: "\xff"}}, opts); err != ErrRange || l != nil {
+		t.Fatal(l, err)
+	}
+	assertRGB(t, p, 180, 72, before)
+	if l, err := p.HintBar(area, 10, 24, nil, opts); err != nil || l == nil || l.Cells.Shown != 0 {
+		t.Fatal(l, err)
+	}
+	check(t, p.Close())
+	if l, err := p.HintBar(area, 10, 24, nil, opts); err != ErrClosed || l != nil {
+		t.Fatal(l, err)
+	}
+}
+
+func TestPresentHintBarFallback(t *testing.T) {
+	p := pixels(t, 2, 3)
+	check(t, p.Clear(0x123456))
+	before, err := p.RGB()
+	check(t, err)
+	s := surface(t)
+	check(t, s.Resize(22, 6))
+	canvas, err := s.View(Rect{1, 1, 18, 4})
+	check(t, err)
+	items := testHints()
+	opts := HintBarOptions{Variant: HintFloating, Wrap: true, Disabled: []int{0}}
+	area := Rect{2, 1, 80, 10}
+	for _, dst := range []HintBarTarget{s, canvas} {
+		for _, mode := range []Mode{RGB, Mono} {
+			check(t, s.SetMode(mode))
+			check(t, s.Fill(0, 0, 22, 6, '#', Style{}))
+			normal, err := dst.HintBar(area, items, opts)
+			check(t, err)
+			want, err := s.Snapshot()
+			check(t, err)
+			if !strings.Contains(want, "Enter") {
+				t.Fatal(want)
+			}
+			for _, clipped := range []bool{false, true} {
+				check(t, s.Fill(0, 0, 22, 6, '#', Style{}))
+				draw := func() error {
+					bar, err := p.PresentHintBar(dst, area, items, opts)
+					if !reflect.DeepEqual(bar, normal) {
+						t.Fatal(bar, normal, err)
+					}
+					return err
+				}
+				if clipped {
+					check(t, p.Clip(PixelRect{0, 1, 1, 1}, draw))
+				} else {
+					check(t, draw())
+				}
+				got, err := s.Snapshot()
+				check(t, err)
+				if got != want {
+					t.Fatalf("got %q, want %q", got, want)
+				}
+				assertRGB(t, p, 2, 3, before)
+			}
+		}
+	}
+	frame(t, s)
+	if _, err := p.PresentHintBar(canvas, area, items, HintBarOptions{Gap: -1}); err != ErrRange {
+		t.Fatal(err)
+	}
+	if _, err := p.PresentHintBar(s, Rect{X: -1}, items, opts); err != ErrRange {
+		t.Fatal(err)
+	}
+	if _, err := p.PresentHintBar((*Canvas)(nil), area, items, opts); err != ErrClosed {
+		t.Fatal(err)
+	}
+	if len(frame(t, s)) != 0 {
+		t.Fatal("invalid input changed cells")
+	}
+	check(t, s.Resize(12, 2))
+	if _, err := p.PresentHintBar(canvas, area, items, opts); err != ErrClosed {
+		t.Fatal(err)
+	}
+	check(t, p.Close())
+	if _, err := p.PresentHintBar(s, area, items, opts); err != ErrClosed {
+		t.Fatal(err)
 	}
 }
