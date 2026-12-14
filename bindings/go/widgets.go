@@ -5,6 +5,11 @@ package tidal
 /*
 #include <tidal.h>
 
+// Accept the opaque handle as void * to avoid boxing it per paste byte on Go 1.20.
+static uint32_t go_picker_event(void *handle, const uint32_t words[6]) {
+    return tidal_picker_event(handle, words);
+}
+
 // Pass only values through cgo. All placement storage stays on the stack.
 typedef struct { tidal_popup popup; uint32_t ok; } go_popup_result;
 static go_popup_result go_place_popup(tidal_rect bounds, tidal_rect anchor, tidal_popup_options opts) {
@@ -844,7 +849,7 @@ func (p *Picker) Handle(e Event) (PickResult, error) {
 	}
 	defer st.mu.Unlock()
 	st.event = raw
-	n := C.tidal_picker_event(st.ptr, &st.event[0])
+	n := C.go_picker_event(unsafe.Pointer(st.ptr), &st.event[0])
 	if n == math.MaxUint32 {
 		return PickResult{}, ErrRange
 	}

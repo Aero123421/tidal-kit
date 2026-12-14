@@ -811,7 +811,10 @@ func BenchmarkFocusPaste(b *testing.B) {
 		b.Fatal(err)
 	}
 	defer a.Close()
-	send := func(e Event) EditKind {
+	var parser Parser
+	parser.Reset()
+	paste := []byte("\x1b[200~" + strings.Repeat("x", size) + "\x1b[201~")
+	send := func(e Event) {
 		if got, err := r.Handle(e); err != nil || got.Target != 1 {
 			b.Fatal(got, err)
 		}
@@ -819,21 +822,15 @@ func BenchmarkFocusPaste(b *testing.B) {
 		if err != nil {
 			b.Fatal(err)
 		}
-		return result
+		if (e.Kind == PasteEnd || e.Kind == Key) && result != EditEdited {
+			b.Fatal(result)
+		}
 	}
 	b.SetBytes(size)
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		if err := a.Set(""); err != nil {
-			b.Fatal(err)
-		}
-		send(Event{Kind: PasteBegin})
-		for j := 0; j < size; j++ {
-			send(Event{Kind: PasteByte, Byte: 'x'})
-		}
-		if got := send(Event{Kind: PasteEnd}); got != EditEdited {
-			b.Fatal(got)
-		}
+		parser.Feed(paste, send)
+		send(Event{Kind: Key, Rune: 'z', Mods: Ctrl}) // Undo the complete paste.
 	}
 }

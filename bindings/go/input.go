@@ -162,7 +162,8 @@ func (p *Parser) step(action uint32, emit func(Event)) {
 		p.Reset()
 	}
 	for {
-		ok := C.tidal_parser_step(unsafe.Pointer(&p.buf[0]), C.uint32_t(action), &p.raw[0])
+		// SliceData keeps the slice header out of older cgo argument checks.
+		ok := C.tidal_parser_step(unsafe.Pointer(unsafe.SliceData(p.buf)), C.uint32_t(action), &p.raw[0])
 		if ok == 0 {
 			return
 		}

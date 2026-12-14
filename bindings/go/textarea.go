@@ -4,6 +4,11 @@ package tidal
 
 /*
 #include <tidal.h>
+
+// Accept the opaque handle as void * to avoid boxing it per paste byte on Go 1.20.
+static uint32_t go_textarea_event(void *handle, const uint32_t words[6]) {
+    return tidal_textarea_event(handle, words);
+}
 */
 import "C"
 
@@ -367,7 +372,7 @@ func (a *TextArea) Handle(e Event) (EditKind, error) {
 	}
 	defer st.mu.Unlock()
 	st.event = raw
-	return editKind(C.tidal_textarea_event(st.ptr, &st.event[0]))
+	return editKind(C.go_textarea_event(unsafe.Pointer(st.ptr), &st.event[0]))
 }
 
 func editKind(n C.uint32_t) (EditKind, error) {

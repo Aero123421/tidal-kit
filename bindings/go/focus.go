@@ -5,6 +5,11 @@ package tidal
 /*
 #include <tidal.h>
 
+// Accept the opaque handle as void * to avoid boxing it per paste byte on Go 1.20.
+static uint32_t go_focus_event(void *handle, const uint32_t words[6], tidal_focus_result *out) {
+    return tidal_focus_event(handle, words, out);
+}
+
 // Avoid boxing the opaque handle on each pointer or focus move on Go 1.20.
 static uint32_t go_focus_hit(const void *focus, uint32_t x, uint32_t y) {
     return tidal_focus_hit(focus, x, y);
@@ -366,7 +371,7 @@ func (r *FocusRouter) Handle(e Event) (FocusResult, error) {
 	defer st.mu.Unlock()
 	st.event = raw
 	out := &st.result
-	if C.tidal_focus_event(st.ptr, &st.event[0], out) != 1 {
+	if C.go_focus_event(unsafe.Pointer(st.ptr), &st.event[0], out) != 1 {
 		return FocusResult{}, ErrRange
 	}
 	result := FocusResult{

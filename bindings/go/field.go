@@ -5,6 +5,11 @@ package tidal
 /*
 #include <tidal.h>
 
+// Accept the opaque handle as void * to avoid boxing it per paste byte on Go 1.20.
+static uint32_t go_field_event(void *handle, const uint32_t words[6]) {
+    return tidal_field_event(handle, words);
+}
+
 // Pass the rectangle and theme by value instead of allocating per draw.
 // As in go_measure_image, void * avoids boxing opaque handles on Go 1.20.
 static uint32_t go_field_draw(void *field, void *ctx, tidal_rect area,
@@ -290,7 +295,7 @@ func (f *Field) Handle(e Event) (FieldKind, error) {
 	}
 	defer st.mu.Unlock()
 	st.event = event
-	return fieldKind(C.tidal_field_event(st.ptr, &st.event[0]))
+	return fieldKind(C.go_field_event(unsafe.Pointer(st.ptr), &st.event[0]))
 }
 
 // Draw paints the first row of area, registering it for mouse input.

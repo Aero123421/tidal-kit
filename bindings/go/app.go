@@ -5,6 +5,12 @@ package tidal
 /*
 #include <tidal.h>
 
+// Each paste byte arrives separately. Avoid boxing opaque handles on Go 1.20.
+// The native call accepts a null waker for an ordinary blocking wait.
+static uint32_t go_app_next(void *session, uint32_t redraw, uint32_t out[6], void *waker) {
+    return tidal_app_next_with_waker(session, redraw, out, waker);
+}
+
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -412,12 +418,12 @@ func RunContext(ctx context.Context, app App, options Options) (err error) {
 	for {
 		var step C.uint32_t
 		if bridge == nil {
-			step = C.tidal_app_next(session, redraw, &raw[0])
+			step = C.go_app_next(unsafe.Pointer(session), redraw, &raw[0], nil)
 		} else {
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			step = C.tidal_app_next_with_waker(session, redraw, &raw[0], bridge.ptr)
+			step = C.go_app_next(unsafe.Pointer(session), redraw, &raw[0], unsafe.Pointer(bridge.ptr))
 			if step == math.MaxUint32 {
 				return ErrTerminalIO
 			}
