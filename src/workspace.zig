@@ -87,6 +87,19 @@ fn tail(s: Text, cells: usize, width: usize) Text {
     return result;
 }
 
+// A directory prefix such as /workspace/tidal-kit/ should read
+// …/tidal-kit/ when that fits. Keep the partial parent as a last resort
+// if even the closest directory name would otherwise disappear.
+fn contextTail(context: Text, cells: usize, room: usize) Text {
+    const suffix = tail(context, cells, room);
+    if (suffix.len <= 1) return suffix;
+    const sep = suffix[suffix.len - 1];
+    if (sep == '/' or sep == '\\') {
+        if (std.mem.indexOfScalar(u8, suffix[0 .. suffix.len - 1], sep)) |i| return suffix[i..];
+    }
+    return suffix;
+}
+
 /// Put the object's name first in the space budget. Metadata is atomic.
 pub fn heading(c: Canvas, system: System, data: Heading) void {
     if (c.w == 0 or c.h == 0) return;
@@ -112,7 +125,7 @@ pub fn heading(c: Canvas, system: System, data: Heading) void {
         const context_cells = uni.width(data.context);
         const clipped = context_cells > rest;
         if (clipped) x = inner.text(0, 0, "…", subdued);
-        x += inner.text(x, 0, if (clipped) tail(data.context, context_cells, rest - x) else data.context, subdued);
+        x += inner.text(x, 0, if (clipped) contextTail(data.context, context_cells, rest - x) else data.context, subdued);
     }
     middleMeasured(inner.view(.{ .x = x, .w = room - x, .h = 1 }), data.title, name_cells, title);
 }
@@ -371,7 +384,15 @@ test "measurement agrees with a nested painter including zero size and hidden me
     }
 }
 
-test "heading keeps the last whole directory before the title and drops oversized metadata" {
+test "heading keeps whole directory components when they fit" {
+    try std.testing.expectEqualStrings("/tidal-kit/", contextTail("/workspace/tidal-kit/", 21, 16));
+    const windows = "C:\\Projects\\設計\\";
+    try std.testing.expectEqualStrings("\\設計\\", contextTail(windows, uni.width(windows), 9));
+    try std.testing.expectEqualStrings("ample ", contextTail("example ", 8, 6));
+    try std.testing.expectEqualStrings("京/", contextTail("src/東京/", 9, 3));
+}
+
+test "heading keeps part of the last directory before the title and drops oversized metadata" {
     var grid = try core.Grid.init(std.testing.allocator, 12, 1);
     defer grid.deinit();
     const c = grid.canvas();
