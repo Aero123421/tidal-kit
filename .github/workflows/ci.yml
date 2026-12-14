@@ -58,6 +58,7 @@ jobs:
       - run: python tests/easing.py --prefix zig-out -v
       - run: python tests/palette.py --prefix zig-out -v
       - run: python tests/contact_sheet.py --prefix zig-out -v
+      - run: python -I tests/label_proof.py -v
       - run: python tests/native_sixel.py --prefix zig-out -v
         if: runner.os != 'Windows'
       - run: python tests/platform_console.py
