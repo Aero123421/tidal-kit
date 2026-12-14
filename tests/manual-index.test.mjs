@@ -1,0 +1,117 @@
+import assert from "node:assert/strict";
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+import { pathToFileURL } from "node:url";
+import { indexManual, loadManual } from "../tools/manual/index.mjs";
+
+test("raw sections preserve source lines and skip headings inside examples", () => {
+  const lines = [
+    "---", "name: test", "---", "", "# **Widgets**", "Intro.",
+    "````md", "# Example", "```", "## Still in a fence", "~~~~", "````",
+    "  ## [Draw](guide.md) with `pane.drawTo` ###", "  ~~~sh", "# one", "  ~~~~",
+    "    ## Indented code", "### Colors", "\x1b[31mred\x1b[0m and \0blue",
+  ];
+  const { entries } = indexManual(new Map([["docs/guide.md", lines.join("\r\n")]]));
+  assert.deepEqual(entries.map(e => [e.line, e.title]), [
+    [5, "Widgets"], [13, "Draw with pane.drawTo"], [18, "Colors"],
+  ]);
+  assert.ok(entries.every(e => e.book === "Widgets" && e.file === "docs/guide.md" && e.lang === "en"));
+  assert.equal(entries[0].text, lines.slice(4, 12).join("\n"));
+  assert.equal(entries[1].text, lines.slice(12, 17).join("\n"));
+  assert.equal(entries[2].text, "### Colors\nred and blue");
+});
+
+test("search is conjunctive, ranks headings and binding guides, and preserves API punctuation", () => {
+  const { entries, search } = indexManual(new Map([
+    ["docs/commands.md", "# Search an archive\n## Paths\nDraw an arc."],
+    ["other.md", "# Ongoing widgets\nA slider and drawTo example.\n## Gradient\nA Rust example."],
+    ["bindings/rust/README.md", "# Paint\n## Color scale\nUse Gradient::new()."],
+    ["bindings/js/README.md", "# Charts\nSee pane.drawTo\n## drawTo\nPaint a pane."],
+    ["bindings/go/README.md", "# Charts\n## Slider\nKeyboard control."],
+    ["docs/README.md", "# Start\n## Index\nPick a section."],
+    ["docs/API.md", "# Examples\n\n```zig\n// scatter\n```\n## Ctrl+C\nQuit."],
+  ]));
+  assert.equal(entries[0].file, "docs/README.md");
+  assert.deepEqual(search("  \t "), entries);
+  assert.equal(search("gradient")[0].title, "Gradient");
+  assert.equal(search("arc")[0].title, "Paths");
+  assert.equal(search("RUST gradient")[0].title, "Color scale");
+  assert.equal(search("go slider").length, 1);
+  assert.equal(search("go slider")[0].title, "Slider");
+  assert.equal(search("zig scatter")[0].file, "docs/API.md");
+  assert.equal(search("ts drawTo")[0].title, "drawTo");
+  assert.equal(search("js/ts pane.drawTo").length, 1);
+  assert.deepEqual(search("gradient:new"), []);
+  assert.deepEqual(search("pane-drawTo"), []);
+  assert.equal(search("ctrl+c")[0].title, "Ctrl+C");
+  assert.deepEqual(search("ctrl c++"), []);
+  assert.equal(search("gradient::new()")[0], entries.find(e => e.title === "Color scale"));
+});
+
+test("Unicode normalization and language hints work for Japanese and mixed-script guides", () => {
+  const { search } = indexManual(new Map([
+    ["docs/PAINTS.ja.md", "# Gradients\n画像\n## Color scale\nCafé"],
+    ["docs/PAINTS.md", "# Gradients\n## Color scale\nCafé"],
+    ["docs/IMAGES.md", "# 画像を表示する\nUTF-8\n## API\nパネル"],
+    ["docs/PYTHON.md", "# Python\n端末で動くアプリを作ります。"],
+  ]));
+  assert.equal(search("画像")[0].title, "画像を表示する");
+  assert.equal(search("ﾊﾟﾈﾙ")[0].lang, "ja");
+  assert.equal(search("ＣＡＦＥ\u0301").length, 2);
+  assert.equal(search("ja cafe\u0301")[0].file, "docs/PAINTS.ja.md");
+  assert.equal(search("en café")[0].file, "docs/PAINTS.md");
+  assert.equal(search("python")[0].lang, "ja");
+  assert.deepEqual(search("ja en"), []);
+});
+
+test("local links resolve to the original section with numbered duplicate anchors", () => {
+  const { entries, search, resolve } = indexManual(new Map([
+    ["docs/README.md", "# Map\n## Quick link"],
+    ["docs/Paint here.md", "# Paint\n## Ctrl+C\n## Ctrl+C\n## 日本語の見出し"],
+    ["bindings/js/README.md", "# Code sample\n## `pick_many`"],
+  ]));
+  const from = entries[0];
+  assert.equal(resolve(from, "#quick-link"), entries[1]);
+  assert.equal(resolve(from, "./Paint%20here.md"), search("Paint")[0]);
+  assert.equal(resolve(from, "Paint%20here.md#ctrlc-1"), search("ctrl+c")[1]);
+  assert.equal(resolve(from, "Paint%20here.md#" + encodeURIComponent("日本語の見出し")), search("日本語")[0]);
+  assert.equal(resolve(from, "../bindings/js/#pick_many"), search("pick_many")[0]);
+  assert.equal(resolve(search("pick_many")[0], "../../docs/README.md"), from);
+  for (const href of ["", null, "#missing", "%", "%2Fdocs/README.md", "../unlisted.md", "../../docs/README.md",
+    "file:///docs/README.md", "https://example.org/README.md", "//docs/README.md", "README.md#missing"])
+    assert.equal(resolve(from, href), null, href);
+  assert.equal(resolve({ ...from }, "#quick-link"), null);
+});
+
+test("the loader skips unrelated trees and symlinks, including intermediate directories", {
+  skip: process.platform === "win32",
+}, async t => {
+  const root = mkdtempSync(join(tmpdir(), "tidal-manual-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  for (const dir of ["tools/manual", "docs", "node_modules", "other/js"])
+    mkdirSync(join(root, dir), { recursive: true });
+  const index = join(root, "tools/manual/index.mjs");
+  copyFileSync(new URL("../tools/manual/index.mjs", import.meta.url), index);
+  writeFileSync(join(root, "docs/README.md"), "# Guide");
+  writeFileSync(join(root, "node_modules/outside.md"), "# Ignored");
+  writeFileSync(join(root, "other/js/README.md"), "# Ignored");
+  symlinkSync("../node_modules/outside.md", join(root, "docs/alias.md"));
+  symlinkSync("other", join(root, "bindings"));
+  const fixture = await import(pathToFileURL(index));
+  assert.deepEqual(fixture.loadManual().entries.map(e => e.file), ["docs/README.md"]);
+});
+
+test("the real manual exposes starter guides and cross-language API examples", () => {
+  const { entries, search, resolve } = loadManual();
+  assert.equal(entries[0].file, "docs/README.md");
+  for (const file of ["README.md", "docs/PAINTS.md", "skills/tidal-kit/SKILL.md", "starter/README.md",
+    ...["js", "go", "python", "rust", "solid", "react", "zig17"].map(name => "bindings/" + name + "/README.md")])
+    assert.ok(entries.some(e => e.file === file), file);
+  for (const query of ["python pick_many", "rust gradient", "zig scatter", "go slider", "ts drawTo", "画像", "TextArea"]) {
+    const results = search(query);
+    assert.ok(results.length && entries.includes(results[0]), query);
+  }
+  assert.equal(resolve(entries[0], "../README.md")?.file, "README.md");
+});
