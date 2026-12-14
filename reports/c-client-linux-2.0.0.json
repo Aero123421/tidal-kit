@@ -16,7 +16,7 @@
       "execution": "native",
       "sha256": {
         "include/tidal.h": "0e52f664f4f0db5d3097b6e5ec9f326721875eb30f72bc59cd6c17e4e95d9a4d",
-        "include/tidal_app.h": "09eb60a9958be5454a70826f05a6cae845cca8c087b729fec1d29a3d92c9492f",
+        "include/tidal_app.h": "5bc11f9d7f03628c36e5807d7d2fc28e14f70bd8788ed4e9aaa7dd5198d38efc",
         "include/tidal_pixels.h": "e0328b941b2138e4f1db766858e60698121bfede1341a8484dea8435681d0122",
         "lib/libtidal.so": "fa892bd26af3bf0613c74d65dae336c052d3b75ece81440575347b9ac3ce62fb",
         "lib/libtidal_pixels.so": "fe3b648827b67a29d71ff5c9ddaf3ef20a3a2a1541b49f1caf26dbbf5d0367c0"

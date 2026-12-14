@@ -11,21 +11,29 @@
 extern "C" {
 #endif
 
+/* C++11 requires the member types to be declared outside the anonymous union. */
+typedef struct tidal_key_fields {
+    enum tidal_key_code code;
+    uint32_t cp;
+} tidal_key_fields;
+
+typedef struct tidal_mouse_fields {
+    enum tidal_mouse_button button;
+    enum tidal_mouse_kind kind;
+    uint32_t x, y; /* zero-based cells for widget routing */
+    /* Absolute zero-based pixels when available. Both cell
+     * dimensions are zero for a cell-only report. */
+    uint32_t pixel_x, pixel_y, cell_w, cell_h;
+} tidal_mouse_fields;
+
 /* Typed fields are host-endian. Forward words unchanged to native controls. */
 typedef struct tidal_event {
     uint32_t words[6];
     enum tidal_event_kind kind;
     uint32_t mods;
     union {
-        struct { enum tidal_key_code code; uint32_t cp; } key;
-        struct {
-            enum tidal_mouse_button button;
-            enum tidal_mouse_kind kind;
-            uint32_t x, y; /* zero-based cells for widget routing */
-            /* Absolute zero-based pixels when available. Both cell
-             * dimensions are zero for a cell-only report. */
-            uint32_t pixel_x, pixel_y, cell_w, cell_h;
-        } mouse;
+        tidal_key_fields key;
+        tidal_mouse_fields mouse;
         uint32_t focused;
         uint8_t byte;
     };

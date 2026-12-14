@@ -284,8 +284,10 @@ def setUpModule():
         subprocess.run([*shlex.split(os.environ.get("CC", "cc")), "-std=c11", *flags,
                         source, *links, "-o", work / source.stem], check=True)
     hover = "#include <tidal_app.h>\n" + snippets[1] + "\nint main() { tidal_event e{}; return over_handle(&e); }"
+    cpp = work / "hover.cpp"
+    cpp.write_text(hover, encoding="utf-8")
     subprocess.run([*shlex.split(os.environ.get("CXX", "c++")), "-std=c++11", *flags,
-                    "-x", "c++", "-fsyntax-only", "-"], input=hover.encode(), check=True)
+                    "-c", cpp, "-o", work / "hover.o"], check=True)
 
 
 class Queue(TerminalTest):
