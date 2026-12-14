@@ -14,17 +14,20 @@ master, slave = pty.openpty()
 fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 36, 120, 0, 0))
 before = termios.tcgetattr(slave)
 p = subprocess.Popen(["sh", str(root / "demo.sh")], stdin=slave, stdout=slave, stderr=slave,
-                     env={**os.environ, "NO_COLOR":"", "COLORTERM":"truecolor"})
+                     env={**os.environ, "NO_COLOR": "", "COLORTERM": "truecolor",
+                          "TIDAL_REDUCED_MOTION": "0", "REDUCE_MOTION": "0"})
 
 def read(seconds, until=None):
     buf = bytearray()
     end = time.monotonic() + seconds
-    while time.monotonic() < end and p.poll() is None:
+    # The child can exit before we are scheduled to read the last packet.
+    # We still hold the slave for the termios comparison, so use the deadline.
+    while time.monotonic() < end:
         if select.select([master], [], [], max(0, end - time.monotonic()))[0]:
             buf.extend(os.read(master, 65536))
             if until and until in buf:
                 return buf
-    assert not until or until in buf
+    assert not until or until in buf, (until, p.poll(), bytes(buf[-160:]))
     return buf
 
 def ticks():

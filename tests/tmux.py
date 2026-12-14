@@ -85,7 +85,10 @@ def projects(path):
         expect("Update project", "Hana Ito", "Cancel")
         run("send-keys", "Enter")
         expect("Complete  100%", "Reopen", "Activity")
-        run("send-keys", "Q")
+        # Closing the dialog returns focus to the editable filter.
+        run("send-keys", "-l", "Q")
+        expect("日本Q", "No matches", "Ctrl+Q Quit")
+        run("send-keys", "C-q")
     print("PASS projects", path)
 
 
