@@ -1,7 +1,7 @@
 use std::io::{self, Write};
 use tidal_kit::{
-    Attrs, Axis, Button, Event, Key, MapMode, Modifiers, MouseKind, MousePixels, PaneMap, Rect,
-    Slider, Style, StylePatch, Theme, Tidal,
+    Align, Attrs, Axis, Button, Event, Hint, HintStyle, Key, MapMode, Modifiers, MouseKind,
+    MousePixels, PaneMap, Rect, Slider, Style, StylePatch, Theme, Tidal,
 };
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -121,5 +121,37 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             t.bg, t.fg, t.muted, t.edge, t.accent, t.selected
         )?;
     }
+    let bar = ui.hints(
+        Rect::new(1, 5, 10, 1),
+        &[
+            Hint::new("Ctrl+E", "export"),
+            Hint {
+                key: "F2",
+                label: "保存",
+                compact: Some(""),
+                priority: 3,
+            },
+            Hint {
+                key: "?",
+                label: "help",
+                compact: Some(""),
+                priority: 2,
+            },
+        ],
+        HintStyle {
+            gap: 1,
+            alignment: Align::Right,
+            pressed: Some(1),
+            ..HintStyle::default()
+        },
+    )?;
+    assert_eq!(
+        [0, 1, 8, 9].map(|x| bar.hit(x)),
+        [None, Some(1), None, Some(2)]
+    );
+    assert!(bar.spans()[2].compact);
+    write!(out, "{}\0", ui.snapshot()?)?;
+    ui.present(&mut out)?;
+    out.write_all(&[0])?;
     Ok(())
 }

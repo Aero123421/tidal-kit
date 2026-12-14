@@ -76,4 +76,15 @@ pub fn main() !void {
         const p = try t.widgets.Theme.fromColors(0xfaf3e8, 0x414b60, 0xee7400, if (high) .high else .standard);
         try out.print("{d},{d},{d},{d},{d},{d}\x00", .{ p.bg, p.fg, p.muted, p.edge, p.accent, p.selected });
     }
+    const bar = try t.hints.draw(c.view(.{ .x = 1, .y = 5, .w = 10, .h = 1 }), &.{
+        .{ .key = "Ctrl+E", .label = "export" },
+        .{ .key = "F2", .label = "保存", .compact = "", .priority = 3 },
+        .{ .key = "?", .label = "help", .compact = "", .priority = 2 },
+    }, .{ .gap = 1, .alignment = .right, .pressed = 1 });
+    if (bar.shown != 2 or bar.hit(0) != null or bar.hit(1) != 1 or bar.hit(9) != 2 or
+        !bar.spans()[2].compact or bar.hit(8) != null) return error.BadHints;
+    try t.snapshot.write(&ui.grid, out);
+    try out.writeByte(0);
+    _ = try ui.present(out);
+    try out.writeByte(0);
 }

@@ -379,6 +379,34 @@ uint32_t tidal_theme_from_colors(uint32_t bg, uint32_t fg, uint32_t accent,
                                  uint32_t high_contrast, tidal_theme *out);
 enum tidal_alignment { TIDAL_LEFT = 0, TIDAL_CENTER = 1, TIDAL_RIGHT = 2 };
 
+/* One row of atomic shortcut hints. Strings are borrowed UTF-8 with byte
+ * lengths. A NULL compact pointer requires the full label. Pass "" with
+ * zero length to allow the key alone. Higher priorities (0..255) fit first.
+ * Earlier entries win ties. Visible entries stay in declaration order. */
+#define TIDAL_MAX_HINTS 64
+typedef struct tidal_hint {
+    const char *key;
+    uint32_t key_len;
+    const char *label;
+    uint32_t label_len;
+    const char *compact;
+    uint32_t compact_len, priority;
+} tidal_hint;
+typedef struct tidal_hint_style {
+    uint32_t gap, alignment, pressed;
+    uint32_t key_fg, key_bg, key_attrs, label_fg, label_bg, label_attrs;
+} tidal_hint_style;
+typedef struct tidal_hint_span { uint32_t x, width, compact; } tidal_hint_span;
+/* Replace only the first row of area. NULL ctx measures without drawing
+ * (area->w <= 8192). NULL style selects the default theme and gap of 2.
+ * Preferred gap shrinks to one. Use TIDAL_LEFT/CENTER/RIGHT. pressed is
+ * index + 1, or zero for none. If provided, out receives count spans in
+ * original order. x is relative to area. Hidden entries have zero width.
+ * At most 64 items and 1 MiB total text. Inputs and output must be disjoint.
+ * Returns visible count, or UINT32_MAX without changes on invalid input. */
+uint32_t tidal_hints(tidal_ctx *ctx, const tidal_rect *area, const tidal_hint *items,
+                     uint32_t count, const tidal_hint_style *style, tidal_hint_span *out);
+
 /* Virtual data grid, native and WebAssembly. The host owns all records,
  * source IDs and sort order. The controller copies 1..256 widths in cells
  * (each 1..8192, excluding separators). The first frozen columns stay on

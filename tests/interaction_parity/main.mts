@@ -45,6 +45,14 @@ export async function run(wasm = new Uint8Array()) {
     const t = ui.themeFromColors({ bg: 0xfaf3e8, fg: 0x414b60, accent: 0xee7400, highContrast });
     frames.push([t.bg, t.fg, t.muted, t.edge, t.accent, t.surface].join(","));
   }
+  const bar = ui.hints([
+    { key: "Ctrl+E", label: "export" },
+    { key: "F2", label: "保存", compact: "", priority: 3 },
+    { key: "?", label: "help", compact: "", priority: 2 },
+  ], { x: 1, y: 5, width: 10, gap: 1, align: "right", pressed: 1 });
+  if (bar.shown !== 2 || bar.hit(0) !== null || bar.hit(1) !== 1 || bar.hit(9) !== 2 ||
+      !bar.spans[2].compact || bar.hit(8) !== null) throw new Error("Bad shortcut row");
+  frames.push(ui.snapshot(), ui.render());
   ui.destroy();
   return [geometry, ...frames];
 }

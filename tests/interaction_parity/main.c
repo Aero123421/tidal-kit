@@ -102,6 +102,32 @@ int main(void) {
         CHECK(printf("%u,%u,%u,%u,%u,%u", t.bg, t.fg, t.muted, t.edge, t.accent, t.selected) > 0);
         CHECK(putchar(0) != EOF);
     }
+    const tidal_rect bar = {1, 5, 10, 1};
+    const tidal_hint entries[] = {
+        {"Ctrl+E", 6, "export", 6, NULL, 0, 0},
+        {"F2", 2, "保存", 6, "", 0, 3},
+        {"?", 1, "help", 4, "", 0, 2},
+    };
+    const tidal_hint_style style = {1, TIDAL_RIGHT, 2, 0xf2f1fc, 0x0b0e18, TIDAL_BOLD, 0x959fbc, 0x0b0e18, 0};
+    tidal_hint_span spans[3];
+    CHECK(tidal_hints(NULL, &bar, entries, 3, &style, spans) == 2);
+    CHECK(!spans[0].width && spans[1].x == 1 && spans[1].width == 7 && !spans[1].compact);
+    CHECK(spans[2].x == 9 && spans[2].width == 1 && spans[2].compact);
+    CHECK(tidal_hints(ui, &bar, entries, 3, &style, spans) == 2);
+    CHECK(!spans[0].width && spans[1].x == 1 && spans[1].width == 7 && !spans[1].compact);
+    CHECK(spans[2].x == 9 && spans[2].width == 1 && spans[2].compact);
+    size = tidal_snapshot(ui, snap, sizeof snap);
+    CHECK(size <= sizeof snap && fwrite(snap, 1, size, stdout) == size && putchar(0) != EOF);
+    size = tidal_render(ui);
+    CHECK(size && size != TIDAL_RENDER_ERROR && fwrite(tidal_output(ui), 1, size, stdout) == size);
+    CHECK(putchar(0) != EOF);
+    CHECK(tidal_hints(ui, &bar, entries, 65, &style, spans) == UINT32_MAX);
+    CHECK(tidal_hints(ui, &bar, NULL, 3, NULL, spans) == UINT32_MAX);
+    tidal_hint invalid = {"a", 1, "\xff", 1, NULL, 0, 1};
+    CHECK(tidal_hints(ui, &bar, &invalid, 1, NULL, spans) == UINT32_MAX);
+    invalid.label_len = 1048576;
+    CHECK(tidal_hints(ui, &bar, &invalid, 1, NULL, spans) == UINT32_MAX);
+    CHECK(!tidal_render(ui) && spans[1].width == 7);
     tidal_destroy(ui);
     return fflush(stdout) == 0 ? 0 : 1;
 }

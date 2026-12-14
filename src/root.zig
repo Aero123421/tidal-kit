@@ -19,6 +19,7 @@ pub const Terminal = terminal.Terminal;
 pub const renderer = @import("renderer.zig");
 pub const Renderer = renderer.Renderer;
 pub const widgets = @import("widgets.zig");
+pub const hints = @import("hints.zig");
 pub const graphics = @import("graphics.zig");
 test {
     _ = core;
@@ -28,6 +29,7 @@ test {
     _ = app;
     _ = renderer;
     _ = widgets;
+    _ = hints;
     _ = graphics;
     _ = unicode;
 }

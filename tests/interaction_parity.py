@@ -5,13 +5,14 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "tests"), str(ROOT / "bindings/python")]
 from control_clients import compare
-from tidal import Attr, KeyEvent, MouseEvent, MousePixel, PaneMap, Slider, Theme, Tidal
+from tidal import Attr, Hint, KeyEvent, MouseEvent, MousePixel, PaneMap, Slider, Theme, Tidal
 
 FRAMES = ("page", "pixel press", "same-cell drag", "rollback", "bottom", "release above")
 RECORDS = ["pane"] + [f"{step} {field}" for step in FRAMES for field in ("state", "snapshot", "ANSI")]
 RECORDS += ["inline prompt", "inline idle", "back to absolute"]
 RECORDS += ["nested snapshot", "nested ANSI", "restyled ANSI", "clipped half idle"]
 RECORDS += ["derived colors", "high-contrast colors"]
+RECORDS += ["shortcut row", "held shortcut ANSI"]
 
 
 def python_client(library):
@@ -87,8 +88,15 @@ def python_client(library):
             t = Theme.from_colors(0xFAF3E8, 0x414B60, 0xEE7400, high_contrast=high, library=library)
             assert t.bg == 0xFAF3E8 and t.accent != 0xEE7400
             yield ",".join(map(str, (t.bg, t.fg, t.muted, t.edge, t.accent, t.selected))).encode()
+        items = [Hint("Ctrl+E", "export"), Hint("F2", "保存", "", 3), Hint("?", "help", "", 2)]
+        bar = ui.hints(1, 5, 10, items, gap=1, align="right", pressed=1)
+        assert bar.shown == 2 and bar.hit(0) is None and bar.hit(1) == 1 and bar.hit(9) == 2
+        assert bar.spans[2].compact and not bar.spans[1].compact and bar.hit(8) is None
+        assert ui.snapshot().splitlines()[5] == "  F2 保存 ? "
+        yield ui.snapshot().encode()
+        yield ui.render()
 
 
 if __name__ == "__main__":
     compare(ROOT / "tests/interaction_parity", python_client, RECORDS, cpp=True)
-    print("PASS Zig, C, C++, Rust, Go, Python, JS and compiled TS: pane, slider, inline, clipping, restyle, palettes")
+    print("PASS Zig, C, C++, Rust, Go, Python, JS and compiled TS: pane, slider, inline, clipping, restyle, palettes, hints")

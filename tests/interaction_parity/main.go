@@ -84,4 +84,16 @@ func main() {
 		t := must(ui.ThemeFromColors(0xfaf3e8, 0x414b60, 0xee7400, high))
 		fmt.Printf("%d,%d,%d,%d,%d,%d\x00", t.BG, t.FG, t.Muted, t.Edge, t.Accent, t.Selected)
 	}
+	bare, held := "", 1
+	spans := must(screen.Hints(ui.Rect{X: 1, Y: 5, Width: 10, Height: 1}, []ui.Hint{
+		{Key: "Ctrl+E", Label: "export"},
+		{Key: "F2", Label: "保存", Compact: &bare, Priority: 3},
+		{Key: "?", Label: "help", Compact: &bare, Priority: 2},
+	}, ui.HintStyle{Gap: 1, Alignment: ui.AlignRight, Pressed: &held}))
+	for x, want := range map[int]int{0: -1, 1: 1, 8: -1, 9: 2} {
+		if i, ok := spans.Hit(x); !spans[2].Compact || ok != (want >= 0) || ok && i != want {
+			panic("bad shortcut row")
+		}
+	}
+	fmt.Printf("%s\x00%s\x00", must(screen.Snapshot()), must(screen.Render()))
 }

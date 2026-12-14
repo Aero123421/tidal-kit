@@ -734,6 +734,7 @@ comptime {
     _ = @import("picker_ffi.zig");
     _ = @import("document_ffi.zig");
     _ = @import("style_ffi.zig");
+    _ = @import("hints_ffi.zig");
     _ = @import("popup_ffi.zig");
     _ = @import("search_ffi.zig");
     if (!builtin.target.cpu.arch.isWasm()) {
