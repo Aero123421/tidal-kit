@@ -334,13 +334,20 @@ jobs:
           for original in "$GITHUB_WORKSPACE"/release/*.zip "$GITHUB_WORKSPACE"/release/*.tar.gz; do
             cmp "$original" "$fresh/repacked/${original##*/}"
           done
-      - name: Resize the packaged apps in an independent terminal parser
+      - name: Check resizing and styles in an independent terminal parser
         run: |
           runtime=$(mktemp -d)
-          (cd "$runtime" && apt-get download libvterm0 && dpkg-deb -x libvterm0_*.deb .)
+          cd "$runtime"
+          apt-get download libvterm0 libvterm-dev
+          dpkg-deb -x libvterm0_*.deb .
+          dpkg-deb -x libvterm-dev_*.deb .
+          vterm="$runtime/usr/lib/x86_64-linux-gnu"
           cd "$RUNNER_TEMP/rehearsal/tidal-kit"
           python -I tests/vterm.py --prefix dist/linux-x64 --resize --stream --width --live \
-            --library "$runtime/usr/lib/x86_64-linux-gnu/libvterm.so.0"
+            --library "$vterm/libvterm.so.0"
+          cc -std=c11 -Wall -Wextra -Werror -I"$runtime/usr/include" -Idist/linux-x64/include \
+            tests/vterm_style.c dist/linux-x64/lib/libtidal_static.a "$vterm/libvterm.a" -o "$runtime/style"
+          "$runtime/style"
       - name: Check the assembly and run the extracted applications
         run: |
           cd "$RUNNER_TEMP/rehearsal/tidal-kit"

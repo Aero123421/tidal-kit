@@ -14,7 +14,7 @@
 | Linux x64 の端末 | [統合試験](../tests/integration.py) 15 件、Studio 10 件、[端末 I/O](../tests/terminal_io.py) 32 件。パイプ切断や出力停止、貼り付け、終了時の復元、差分、ストリームの停止と再開を確認 |
 | エミュレーターと日本語変換 | [xterm 398](XTERM.md) の 4 件で Projects（カラー・単色）、Compose、Editor を検査。[Fcitx 5 と Anthy](IME.md) では変換中のキャンセル、`にほんご` → `日本語` の変換確定、改行と送信を検査。Xvfb 上で X11 にキーを送り、画面、13 B の出力と termios の復元を確認 |
 | 端末上の画像 | Xvfb で [kitty 0.41.1](KITTY-JS.md) と [xterm 398 の SIXEL](SIXEL.md) を使用。画像切替やリサイズの後で元に戻し、表示の復元と終了後の端末設定を確認 |
-| 独立した表示と接続 | [libvterm](VTERM.md) 69 件で文字列、入力位置、差分描画、右端での折り返しを照合。対話型アプリ 23 本はカラーと単色の両方で 1×1 まで縮小し、元のサイズに戻した後に全行が一致。[tmux](TMUX.md) で Projects・Stream・Review・Choose を操作。[AsyncSSH](SSH.md) は同一ホスト内のソケットペアと PTY で 3 件に合格 |
+| 独立した表示と接続 | [libvterm](VTERM.md) 69 件で文字列、入力位置、差分描画、右端での折り返しを照合。対話型アプリ 23 本はカラーと単色の両方で 1×1 まで縮小し、元のサイズに戻した後に全行が一致。[色と装飾の検査](VTERM.md#check-colors-and-text-styles) は共有・静的リンクで各 256 フレームを照合し、描画後の色と装飾が初期状態に戻ることを確認。[tmux](TMUX.md) で Projects・Stream・Review・Choose を操作。[AsyncSSH](SSH.md) は同一ホスト内のソケットペアと PTY で 3 件に合格 |
 | Rust と Go | Rust 1.74.0 の Debug と Release で共有・静的、画像あり・なしを検査。画像ありでは各構成で単体 2 件、統合 230 件、ドキュメント 65 件。Go 1.24.4 の 4 構成で race、cgocheck2、vet に合格。Go 1.20.14 でも動作を確認 |
 | 外部アプリ | 共有・静的それぞれで [Rust・Go の端末試験](../tests/native_apps.py) 27 件、[Compose](../tests/compose.py) 60 件、[Jobs](../tests/jobs.py) 41 件、[Worker](../tests/workers.py) 16 件に合格。[Zig・Rust・Go の 18 画面](../tests/review_parity.py)と [400 サイズの部品](../tests/widgets_parity.py)を照合 |
 | [端末グラフィックス](GRAPHICS.md#horizon) | Horizon・Orbit・Type の SVG は Linux x64、QEMU 上の Linux arm64、Wine 上の Windows x64 で一致。kitty 0.41.1 と Xvfb でデモ、Git レビュー、Changes、Projects の表示と端末の復元を確認。 |

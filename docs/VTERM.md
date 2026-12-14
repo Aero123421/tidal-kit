@@ -58,9 +58,9 @@ Add `--stream` for two checks of a pipe reader with a separate controlling termi
 
 Use `python3 tests/vterm.py --live` with a matching Linux native library to exercise [live CLI progress](LIVE.md). It checks the cursor and the surrounding text when a joined emoji at the right edge could wrap. The test also starts a progress display at the bottom of the screen, inserts twelve permanent log records, shrinks the display, commits the result and checks that the next prompt starts on a fresh line. It then expands a new block and erases it, checking that earlier output stays in place.
 
-The comparisons cover visible characters and spaces, including trailing
-blank cells. Colors, other styles, cursor appearance and font rendering are
-outside the scope of this check.
+The Python comparisons cover visible characters and spaces, including
+trailing blank cells. The separate C check below reads colors and styles.
+Neither test measures cursor appearance or font rendering.
 
 To check text updates against a terminal with a different Unicode version,
 build the shared library too. From the repository root, run
@@ -69,3 +69,29 @@ The two extra checks draw into a fresh screen, cover the glyph with ASCII,
 then put it back using only the changed cells. They compare the glyph area,
 the columns on both sides and an idle render in fullscreen and inline mode.
 The cases include [spacing vowels, decomposed Hangul, flags and joined emoji](TEXT-WIDTH.md).
+
+## Check colors and text styles
+
+The [C test](../tests/vterm_style.c) sends the renderer's output to libvterm
+and compares the resulting screen with `tidal_cell_at`. It changes just
+the foreground, background or attributes on different rows. The last row
+alternates between a wide glyph and two narrow characters at the right edge.
+An underlined row of spaces makes stale backgrounds visible.
+
+The test cycles through RGB, 256 colors, monochrome and RGB again. For
+indexed output it checks that the terminal receives the palette index
+returned by `tidal_indexed_color`. It tests all 32 combinations of bold,
+italic, underline, reverse and strikethrough. libvterm 0.3 has no dim field.
+Each of the 256 frames across fullscreen and inline mode must leave the
+terminal's drawing attributes at their defaults and emit no bytes on repeat.
+
+On Linux x86-64 with the SDK, a C11 compiler and the libvterm development
+package, run the following commands. The application library itself has
+no libvterm dependency.
+
+```sh
+work=$(mktemp -d)
+cc -std=c11 -Wall -Wextra -Werror -Idist/linux-x64/include tests/vterm_style.c \
+  dist/linux-x64/lib/libtidal_static.a -lvterm -o "$work/style"
+"$work/style"
+```
