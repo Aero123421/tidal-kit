@@ -1,8 +1,10 @@
 """Exercise offline starter diagnostics without relying on installed compilers."""
 import importlib.util
+import io
 import json
 import os
 from pathlib import Path
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -18,6 +20,7 @@ spec.loader.exec_module(doctor)
 
 HEADERS = {
     "tidal.h": b"int tidal_cell_at(void);\nint tidal_place_popup(void);\n"
+               b"static inline int tidal_local(void) { return tidal_cell_at(); }\n"
                b"/* Ask for tidal_unused() after reading the header. */",
     "tidal_pixels.h": b"int tidal_pixels_path_contains(void);\n"
                       b"int tidal_pixels_path_contains_stroke(void);\n",
@@ -97,7 +100,9 @@ class Doctor(unittest.TestCase):
     def test_matching_headers_with_a_stale_static_library(self):
         self.sdk()
         path = self.root / "dist/linux-x64/lib" / doctor.LIB
+        self.assertEqual(doctor.missing_symbols(path.read_bytes(), self.root / "include/tidal.h"), [])
         path.write_bytes(path.read_bytes().replace(b"tidal_cell_at", b"tidal_old_api"))
+        self.assertEqual(doctor.missing_symbols(path.read_bytes(), self.root / "include/tidal.h"), ["tidal_cell_at"])
         self.blocked("rust", "Expected a Tidal")
         self.blocked("go", "Expected a Tidal")
 
@@ -151,6 +156,30 @@ class Doctor(unittest.TestCase):
         self.blocked("go", "differs")
         self.write("dist/linux-x64/lib/" + doctor.LIB, b"invalid")
         self.blocked("rust", "Expected a Tidal")
+        for lang in ("go", "rust"):
+            result = doctor.check(lang, prefix=self.root / "zig-out")
+            self.assertEqual(result["status"], "ready", result)
+            self.assertEqual(shlex.split(result["commands"][0])[-2:], ["--prefix", str(self.root / "zig-out")])
+
+    def test_explicit_prefix_never_substitutes_a_default_or_source_build(self):
+        self.sdk()
+        prefix = self.root / "builds" / "today's SDK"
+        self.assertEqual(doctor.check("go", prefix=prefix)["status"], "blocked")
+        self.sdk(str(prefix.relative_to(self.root)))
+        self.write("examples/counter.c", b"fixture")
+        self.write("include/tidal_app.h", b"app")
+        self.write(prefix / "include/tidal_app.h", b"stale")
+        self.assertEqual(doctor.check("c", prefix=prefix)["status"], "blocked")
+        self.write(prefix / "include/tidal_app.h", b"app")
+        args = [str(SCRIPT), "zig", "c", "--prefix", prefix.name, "--json"]
+        with patch.object(sys, "argv", args), patch.object(sys, "stdout", io.StringIO()) as output, \
+                patch.object(os, "getcwd", return_value=str(prefix.parent)):
+            self.assertEqual(doctor.main(), 0, output.getvalue())
+        checks = json.loads(output.getvalue())["checks"]
+        self.assertNotIn("--prefix", checks["zig"]["commands"][0])
+        self.assertEqual(shlex.split(checks["c"]["commands"][0])[-2:], ["--prefix", str(prefix)])
+        self.write(prefix / "lib" / doctor.PIXEL_LIB, b"invalid")
+        self.assertEqual(doctor.check("rust", prefix=prefix)["status"], "blocked")
 
     def test_missing_generator_inputs(self):
         self.sdk()
@@ -189,6 +218,8 @@ class Doctor(unittest.TestCase):
                 result = doctor.check(lang)
                 self.assertEqual(result["status"], "ready", result)
                 self.assertTrue(result["commands"][0].startswith("python tools/new.py"))
+                explicit = doctor.check(lang, prefix=self.root / prefix)
+                self.assertTrue(explicit["commands"][0].endswith(f'--prefix "{self.root / prefix}"'))
             self.go["CC"] = "zig cc -target x86_64-windows-gnu"
             self.tools.pop("ld")
             self.assertEqual(doctor.check("go")["status"], "ready")
@@ -237,6 +268,10 @@ class Doctor(unittest.TestCase):
         self.assertEqual(ready["status"], "ready", ready)
         self.assertEqual(ready["commands"][-1], "python3 snippets.py --snapshot")
         self.assertNotIn("pip", " ".join(ready["commands"]))
+        self.assertEqual(doctor.check("python", prefix=self.root / "zig-out")["status"], "blocked")
+        explicit = doctor.check("python", prefix=self.root / "dist/linux-x64")
+        self.assertEqual(explicit["status"], "ready", explicit)
+        self.assertIn("--prefix", explicit["commands"][0])
         self.write("dist/linux-x64/lib/libtidal.so", header[:-2] + b"\xb7\0" + SYMBOLS[0])
         self.blocked("python", "linux-x64")
 

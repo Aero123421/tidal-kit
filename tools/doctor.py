@@ -168,17 +168,20 @@ def native_host():
     return host
 
 
-def native(language, details, commands, host):
+def native(language, details, commands, host, prefix=None):
     target, go_target, rust_target = host
     core, pixels = archive_names(target)
     details.append(target)
-    prefix = Path("dist") / target
     shared = language == "python"
     primary = LIBRARIES[target] if shared else Path("lib") / core
-    if not (ROOT / prefix / primary).is_file():
-        prefix = Path("zig-out")
-    library = ROOT / prefix / primary
-    build = not library.is_file()
+    if prefix is None:
+        prefix = Path("dist") / target
+        if not (ROOT / prefix / primary).is_file():
+            prefix = Path("zig-out")
+        build = not (ROOT / prefix / primary).is_file()
+    else:
+        # An explicit prefix must stand on its own, just as in new.py.
+        build = False
     if not build and shared:
         files, tag = python_libraries(ROOT, ROOT / prefix, target)
         details.append(tag)
@@ -282,7 +285,18 @@ def node_project(language, template, details, commands):
                      "npm install --offline --ignore-scripts --no-audit --no-fund", "npm test"])
 
 
-def check(language, template=None):
+def prefix_argument(prefix):
+    path = str(prefix)
+    if sys.platform != "win32":
+        return shlex.quote(path)
+    # Double quotes also work at a Developer Command Prompt. Prefer a
+    # literal PowerShell string if the path would trigger interpolation.
+    if "$" in path or "`" in path:
+        return "'" + path.replace("'", "''") + "'"
+    return '"' + path + '"'
+
+
+def check(language, template=None, prefix=None):
     details, commands = [], []
     try:
         template = template or DEFAULTS[language]
@@ -311,15 +325,23 @@ def check(language, template=None):
                               f"bindings/python/test_{template}.py"])
         for name in files:
             require_file(ROOT / name)
+        app = "my-" + language + "-app"
         if language == "zig":
             details.append(zig())
             status = "ready"
+            create = f"zig build new -j2 -- {app} --template {template}"
         else:
             host = native_host()
-            status = native(language, details, commands, host)
-        app = "my-" + language + "-app"
-        create = "zig build new -j2 --" if language == "zig" else ("python " if sys.platform == "win32" else "python3 ") + "tools/new.py " + language
-        commands.extend([f"{create} {app} --template {template}", f"cd {app}"])
+            # Input paths are relative to the caller. Printed commands run
+            # from the SDK root, which may be a different directory.
+            if prefix is not None:
+                prefix = Path(prefix).absolute()
+            status = native(language, details, commands, host, prefix)
+            python = "python" if sys.platform == "win32" else "python3"
+            create = f"{python} tools/new.py {language} {app} --template {template}"
+            if prefix is not None:
+                create += " --prefix " + prefix_argument(prefix)
+        commands.extend([create, f"cd {app}"])
         if language in ("c", "python"):
             steps = c_commands if language == "c" else python_commands
             commands.extend(steps(host[0], template)[:2])
@@ -336,13 +358,17 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("languages", nargs="*", metavar="LANG", help=", ".join(LANGUAGES) + " (default all matching)")
     parser.add_argument("--json", action="store_true", help="print a machine-readable report")
+    parser.add_argument("--prefix", type=Path,
+                        help="use only this native SDK directory for Rust, Go, C and Python (e.g. zig-out)")
     parser.add_argument("--template", choices=sorted(set().union(*TEMPLATES.values())),
                         help="check starters offering this example")
     args = parser.parse_args()
     if set(args.languages) - set(LANGUAGES):
         parser.error("choose " + ", ".join(LANGUAGES))
     languages = args.languages or [lang for lang in LANGUAGES if not args.template or args.template in TEMPLATES[lang]]
-    results = {lang: check(lang, args.template) for lang in dict.fromkeys(languages)}
+    if args.prefix is not None and not set(languages).intersection(("rust", "go", "c", "python")):
+        parser.error("--prefix requires a Rust, Go, C or Python check")
+    results = {lang: check(lang, args.template, args.prefix) for lang in dict.fromkeys(languages)}
     host = f"{sys.platform} {platform.machine()}"
     if args.json:
         print(json.dumps(dict(host=host, checks=results), indent=2))

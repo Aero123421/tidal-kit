@@ -8,10 +8,13 @@ From a source checkout or the extracted full SDK ZIP, run the [offline check](..
 python3 tools/doctor.py c python
 python3 tools/doctor.py --template snippets
 python3 tools/doctor.py rust go --template jobs
+python3 tools/doctor.py rust go --template jobs --prefix zig-out --json
 python3 tools/doctor.py --json
 ```
 
 With no arguments, the check covers all seven languages. With only `--template`, it checks the languages that offer that template. Naming an incompatible pair explicitly, such as `c --template snippets`, gives a blocked result. The first template in each row is the **doctor default**. The separate `tools/new.py` generator defaults to `counter` for all four languages it supports.
+
+Use `--prefix "my build"` to check an existing native SDK directory for Rust, Go, C or Python. Relative paths start in your current directory. The printed `tools/new.py` commands use the same directory by absolute path. A missing or incompatible library gives `blocked` without trying another directory. If you also check Zig, JavaScript or TypeScript, their checks are unchanged.
 
 | Language | Templates | What to have installed |
 | --- | --- | --- |
@@ -48,7 +51,7 @@ For CI, `--json` returns `host` and `checks` keyed by language. Each entry conta
 The Rust, Go, C and Python checks target the current host on Linux x64 or ARM64, macOS ARM64 and Windows x64. To prepare another machine’s dependency, use `tools/new.py` with `--target` and test there.
 
 - **Missing or stale binaries.** The generator prefers `dist/<target>`. It only falls back to `zig-out` when the host’s core library of the required kind is absent. Restore the core and pixel libraries from one SDK. Rust, Go and C need both static archives and matching headers. C also needs `tidal_app.h`. Python needs both shared libraries for the same platform. A Windows DLL import library cannot replace a static archive.
-- **Local rebuild.** Use `zig build native-static -Doptimize=ReleaseSafe` for Rust, Go or C, or `zig build native pixels -Doptimize=ReleaseSafe` for Python. Pass `--prefix zig-out` to `tools/new.py` to use it explicitly. To make the default check pass again, update the matching directory under `dist/`.
+- **Local rebuild.** Use `zig build native-static -Doptimize=ReleaseSafe` for Rust, Go or C, or `zig build native pixels -Doptimize=ReleaseSafe` for Python. Pass `--prefix zig-out` to `tools/doctor.py` and `tools/new.py` to use the rebuilt libraries while keeping `dist/` intact.
 - **Rust override.** An absolute `TIDAL_LIB_DIR` can override a generated dependency. Clear it with `unset TIDAL_LIB_DIR` or `Remove-Item Env:TIDAL_LIB_DIR` in PowerShell. Clear a stale `CARGO_BUILD_TARGET` too.
 - **Wrong Go target.** Inspect `go env GOOS GOARCH CGO_ENABLED CC`. Clear cross-build overrides, enable cgo and check the compiler target.
 

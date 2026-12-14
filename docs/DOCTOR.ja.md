@@ -8,10 +8,13 @@
 python3 tools/doctor.py c python
 python3 tools/doctor.py --template snippets
 python3 tools/doctor.py rust go --template jobs
+python3 tools/doctor.py rust go --template jobs --prefix zig-out --json
 python3 tools/doctor.py --json
 ```
 
 引数なしなら 7 言語すべて、`--template` だけならそのひな形がある言語を調べます。`c --template snippets` のように対応しない組み合わせを明示すると `blocked` になります。各行の先頭が**環境確認の既定値**です。別のコマンド `tools/new.py` で生成する場合、対応する 4 言語すべてで既定値は `counter` です。
+
+Rust、Go、C、Python では `--prefix "my build"` でビルド済みのネイティブ SDK を指定できます。相対パスの基準は現在のディレクトリです。表示される `tools/new.py` のコマンドにも同じ場所が絶対パスで入ります。必要なライブラリがない場合や互換性がない場合は、別の場所を探さずに `blocked` を返します。Zig、JavaScript、TypeScript を一緒に指定しても、これらの言語の確認方法は変わりません。
 
 | 言語 | ひな形 | 必要な環境 |
 | --- | --- | --- |
@@ -48,7 +51,7 @@ CI では `--json` を使います。出力には `host` と、言語をキー�
 Rust、Go、C、Python の確認対象は実行中のホストです。Linux x64 と ARM64、macOS ARM64、Windows x64 に対応します。別の環境用に用意するには `tools/new.py` に `--target` を指定し、対象環境でテストします。
 
 - **ライブラリが古い、または見つからない場合**　`dist/<target>` を優先し、ホスト用のコアライブラリが必要な形式で存在しないときだけ `zig-out` を探します。同じ SDK のコアと画像用の両方をそろえます。Rust、Go、C は静的ライブラリと対応するヘッダー、C はさらに `tidal_app.h` が必要です。Python は同じ対象環境の共有ライブラリを使います。Windows の DLL 用インポートライブラリは静的ライブラリの代わりには使えません。
-- **手元で再ビルドする場合**　Rust、Go、C には `zig build native-static -Doptimize=ReleaseSafe`、Python には `zig build native pixels -Doptimize=ReleaseSafe` を使います。`tools/new.py` に `--prefix zig-out` を渡すと、ビルド結果を直接選択できます。既定の環境確認でも使うには `dist/` の対応ディレクトリを更新します。
+- **手元で再ビルドする場合**　Rust、Go、C には `zig build native-static -Doptimize=ReleaseSafe`、Python には `zig build native pixels -Doptimize=ReleaseSafe` を使います。`tools/doctor.py` と `tools/new.py` に `--prefix zig-out` を渡すと、`dist/` を変更せずにビルド結果を使えます。
 - **Rust の参照先が異なる場合**　絶対パスの `TIDAL_LIB_DIR` は生成したアプリのライブラリより優先されます。`unset TIDAL_LIB_DIR`、PowerShell では `Remove-Item Env:TIDAL_LIB_DIR` で解除します。古い `CARGO_BUILD_TARGET` も解除します。
 - **Go のターゲットが違う場合**　`go env GOOS GOARCH CGO_ENABLED CC` で確認します。クロスビルドの設定を解除し、cgo を有効にして C コンパイラの対象を確認します。
 

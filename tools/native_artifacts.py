@@ -56,6 +56,9 @@ def missing_symbols(data, header):
     """
     declarations = re.sub(rb"/\*.*?\*/", b"", header.read_bytes(), flags=re.S)
     api = set(re.findall(rb"\b(tidal_\w+)\s*\(", declarations))
+    # Header-only helpers have no external symbol. Keep calls from their
+    # bodies in the check, as they can depend on real exports.
+    api.difference_update(re.findall(rb"\bstatic\s+inline\s+\w+\s+(tidal_\w+)\s*\(", declarations))
     if not api:
         raise ValueError(f"No Tidal function declarations found in {header}")
     symbols = set(re.findall(rb"\b_?(tidal_\w+)\0", data))
