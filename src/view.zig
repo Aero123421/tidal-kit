@@ -1512,6 +1512,22 @@ pub fn UI(comptime Id: type) type {
             pending.* = .{ .storage = pending.storage };
         }
 
+        // A hover, a new press or a shortcut can bypass the original
+        // editor entirely. End its local drag without moving the selection.
+        fn cancelTextDrag(self: *Self, model: anytype) void {
+            const index = self.captured_id orelse return;
+            const id = Index.keyForIndex(@intCast(index));
+            const kind = self.controls[@intCast(index)].kind;
+            switch (kind) {
+                .field => (binding(Field, model, id) catch return).cancelDrag(),
+                .picker, .multi_picker => (pickerBase(model, id, kind) catch return).query_pointer.cancel(),
+                .text_area => (binding(TextArea, model, id) catch return).model.cancelDrag(),
+                else => return,
+            }
+            self.captured_id = null;
+            self.drag_state = null;
+        }
+
         fn dragTail(m: input.Mouse) bool {
             return (m.kind == .move and m.button == .left) or
                 (m.kind == .release and (m.button == .left or m.button == .none));
@@ -1538,12 +1554,14 @@ pub fn UI(comptime Id: type) type {
         /// .ignore unless a modal blocks them. Escape sets cancelled.
         pub fn handle(self: *Self, model: anytype, ev: input.Event) Result {
             if (ev == .focus) self.window_focused = ev.focus;
-            const interrupted = self.reconcileSlider(model, switch (ev) {
-                .key => |k| k.code == .tab or k.mods.alt,
-                .mouse => |m| (m.kind == .press and m.button == .left) or (m.kind == .move and m.button == .none),
+            const new_gesture = switch (ev) {
                 .paste_begin => true,
+                .mouse => |m| (m.kind == .press and m.button == .left) or (m.kind == .move and m.button == .none),
                 else => false,
-            });
+            };
+            if (new_gesture or ev == .key) self.cancelTextDrag(model);
+            const interrupted = self.reconcileSlider(model, new_gesture or
+                (ev == .key and (ev.key.code == .tab or ev.key.mods.alt)));
             if (ev == .mouse) {
                 if (self.outsidePress(ev.mouse)) |result| {
                     if (self.press.hold != null) {
@@ -1652,6 +1670,15 @@ pub fn UI(comptime Id: type) type {
                         if (m.kind == .press and m.button == .left) {
                             self.drag_state = .{ .bounds = msg.bounds };
                         } else if (self.captured_id != msg.current and dragTail(m)) return .{};
+                    }
+                    // TextArea ends selection on a geometry change or wheel
+                    // scroll. Keep the view's capture in step with the editor.
+                    if (control.kind == .text_area and s.captured_id == msg.current and ev.mouse.kind == .press) {
+                        switch (ev.mouse.button) {
+                            .left => self.drag_state = .{ .bounds = msg.bounds },
+                            .wheel_up, .wheel_down => s.release(),
+                            else => {},
+                        }
                     }
                     if (self.wheelColumn(&s, msg.*)) return .{ .action = .redraw };
                     if (self.selectText(model, &s, msg.*, &result)) return result;
@@ -1847,12 +1874,16 @@ pub fn UI(comptime Id: type) type {
                     // Only selectText owns captured mouse events. A stale release
                     // can otherwise arrive here after Tab or invalidation.
                     if (ev == .mouse) return;
+                    const was_rejected = state.rejected;
                     switch (state.handle(ev)) {
                         .submitted => result.activated = id,
                         .edited => result.changed = id,
                         .moved => result.action = .redraw,
                         .rejected => result.rejected = id,
-                        .cancelled, .ignored => {},
+                        .cancelled => if (was_rejected) {
+                            result.action = .redraw;
+                        },
+                        .ignored => {},
                     }
                 },
                 .picker => {
@@ -2564,6 +2595,95 @@ test "stacking or shrinking the dataset cancels an active thumb drag but keeps f
     try expect(v.captured_id == null and v.focused() == .menu);
     drag.mouse.kind = .release;
     try expect(v.handle(&m, drag).changed == null and m.menu.index == 0);
+}
+
+test "view input keeps modified Enter with the host and redraws after clearing an error" {
+    const t = std.testing;
+    var bytes: [8]u8 = undefined;
+    var m = struct { query: Field }{ .query = Field.init(&bytes) };
+    var v = TestUI{};
+    var grid = try core.Grid.init(t.allocator, 16, 1);
+    defer grid.deinit();
+    v.draw(&m, grid.canvas(), TestUI.field(.query, "Name"));
+    try t.expect(m.query.set("full"));
+    const bad = input.Event{ .key = .{ .code = .char, .cp = '!' } };
+    try t.expect(v.handle(&m, bad).rejected == .query);
+    const escape = v.handle(&m, keyEvent(.escape));
+    try t.expect(escape.cancelled and escape.action == .redraw and m.query.submission() != null);
+    try t.expect(escape.changed == null and escape.activated == null);
+    for ([_]input.Mods{ .{ .shift = true }, .{ .ctrl = true }, .{ .alt = true } }) |mods| {
+        const r = v.handle(&m, .{ .key = .{ .code = .enter, .mods = mods } });
+        try t.expect(r.activated == null and r.rejected == null and r.action == .ignore);
+    }
+    try t.expect(v.handle(&m, keyEvent(.enter)).activated == .query);
+}
+
+test "view input cancels the editor drag when capture ends outside the editor" {
+    const t = std.testing;
+    const V = TestUI;
+    var bytes: [16]u8 = undefined;
+    var storage: Picker.Storage(1, 8) = undefined;
+    var m = struct { query: Field, other: Picker, menu: TextArea }{
+        .query = Field.init(&bytes),
+        .other = try storage.init(&.{"abc"}),
+        .menu = try TextArea.init(t.allocator, "abc", 16),
+    };
+    defer m.menu.deinit();
+    try t.expect(m.query.set("abc"));
+    var grid = try core.Grid.init(t.allocator, 16, 6);
+    defer grid.deinit();
+    var v = V{};
+    const root = V.column(.{}, &.{ V.field(.query, ""), V.picker(.other).fixed(2), V.textArea(.menu).fixed(2), V.button(.save, "Save") });
+    v.draw(&m, grid.canvas(), root);
+    try t.expect(v.focus(.other) and pasteInto(&v, &m, "abc").changed == .other);
+    var hover = mouseEvent(1, 5, .none);
+    hover.mouse.kind = .move;
+    for ([_]TestId{ .query, .other, .menu }) |id| {
+        for ([_]input.Event{ hover, keyEvent(.tab), mouseEvent(1, 5, .left), keyEvent(.end) }) |interrupt| {
+            try t.expect(v.focus(id));
+            v.draw(&m, grid.canvas(), root);
+            const y = v.bounds(id).?.y;
+            _ = v.handle(&m, mouseEvent(0, y, .left));
+            var drag = mouseEvent(1, y, .left);
+            drag.mouse.kind = .move;
+            _ = v.handle(&m, drag);
+            try t.expect(v.captured() == id);
+            _ = v.handle(&m, interrupt);
+            try t.expect(v.captured() == null);
+            try t.expect(!m.query.dragging() and m.other.query_pointer.drag == null and m.menu.model.viewport.drag_at == null);
+            drag.mouse.kind = .release;
+            drag.mouse.x = 3;
+            const late = v.handle(&m, drag);
+            try t.expect(late.changed == null and late.activated == null);
+            const selected = switch (id) {
+                .query => m.query.selected(),
+                .other => m.other.editor.selected(),
+                .menu => m.menu.selected(),
+                else => unreachable,
+            };
+            try t.expectEqualStrings(if (interrupt == .key and interrupt.key.code == .end) "" else "a", selected);
+        }
+    }
+}
+
+test "view input releases text area capture after resizing or scrolling during selection" {
+    const t = std.testing;
+    var m = struct { menu: TextArea }{ .menu = try TextArea.init(t.allocator, "one\ntwo\nthree", 32) };
+    defer m.menu.deinit();
+    var grid = try core.Grid.init(t.allocator, 10, 2);
+    defer grid.deinit();
+    const root = TestUI.textArea(.menu);
+    var v = TestUI{};
+    for ([_]bool{ true, false }) |resize| {
+        v.draw(&m, grid.canvas(), root);
+        _ = v.handle(&m, mouseEvent(1, 0, .left));
+        try t.expect(v.captured() == .menu);
+        if (resize) {
+            v.draw(&m, grid.canvas().view(.{ .w = 8, .h = 2 }), root);
+        } else _ = v.handle(&m, mouseEvent(1, 0, .wheel_down));
+        try t.expect(m.menu.model.viewport.drag_at == null);
+        try t.expect(v.captured() == null);
+    }
 }
 
 test "field drag uses the painted origin and replaces a selection atomically" {

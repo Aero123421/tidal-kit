@@ -139,7 +139,7 @@ pub fn handle(self: *Field, event: input.Event) Result {
     }
     // Existing view.Field callers can also edit through the public editor.
     if (self.editor.revision != self.rejected_revision) self.rejected = false;
-    if (plain and key.code == .enter) {
+    if (key.code == .enter and key.activates()) {
         if (self.submission() == null) return self.reject();
         return .submitted;
     }
