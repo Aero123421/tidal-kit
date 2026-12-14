@@ -234,3 +234,34 @@ test("manual relative and absolute destinations repaint independently after a sw
   assert.deepEqual(ui.render(), absolute);
   assert.equal(ui.render().length, 0);
 });
+
+test("runApp restores the terminal before disposal and keeps the first error", async t => {
+  const aborted = { signal: AbortSignal.abort(), draw: assert.fail, onDispose: assert.fail };
+  await runApp(aborted);
+  await assert.rejects(runApp({ draw: assert.fail, onDispose: true }), /onDispose/);
+  for (const failDraw of [true, false]) {
+    let surface, disposals = 0;
+    const { stdin, stdout: stderr } = terminal();
+    t.mock.getter(process, "stdin", () => stdin);
+    t.mock.getter(process, "stderr", () => stderr);
+    try {
+      await assert.rejects(runApp({
+        terminal: "stderr", terminalOutput: "stream", wasm: binary,
+        draw(ui, { stop }) {
+          surface = ui;
+          stop();
+          if (failDraw) throw Error("first frame failed");
+        },
+        onDispose(ui) {
+          assert.equal(ui, surface);
+          assert.equal(ui.measure("海"), 2);
+          assert.deepEqual(stdin.raw, [true, false]);
+          disposals++;
+          throw Error("cleanup failed");
+        },
+      }), failDraw ? /first frame failed/ : /cleanup failed/);
+    } finally { t.mock.restoreAll(); }
+    assert.equal(disposals, 1);
+    assert.equal(surface.sizeRevision, undefined);
+  }
+});

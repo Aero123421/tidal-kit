@@ -1150,6 +1150,9 @@ export interface AppOptions {
   /** Synchronous. During startup and resize, keys, paste and focus wait for the new layout.
    * Stale pointer reports and Enter after a discarded left press are ignored until repaint. */
   onEvent?(event: InputEvent, controls: Controls): void;
+  /** Synchronous. Called once for an allocated screen after session cleanup,
+   * before destruction, including on failure. A draw may never have completed. */
+  onDispose?(ui: Tidal): void;
   /** 0 for event-driven updates (default), or integer 1..240. */
   fps?: number;
   /** Suppress requestFrame, leaving explicit periodic fps unchanged.

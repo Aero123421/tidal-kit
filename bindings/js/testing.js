@@ -1,7 +1,7 @@
 // A manually stepped Node host. No process state, TTY, timers or ANSI parser.
 import { kittyDecks } from "./fit-kitty.js";
 import { Tidal } from "./index.js";
-import { codes, drawFrame, rowLimit, syncResult } from "./input.js";
+import { codes, disposeScreen, drawFrame, rowLimit, syncResult } from "./input.js";
 
 const token = Symbol();
 function heightWithin(height, maxRows) {
@@ -27,9 +27,10 @@ export class TestScreen {
   });
 
   static async create(options) {
-    const { width = 80, height = 24, mode = "rgb", wasm, draw, overlay, reducedMotion = false } = options;
+    const { width = 80, height = 24, mode = "rgb", wasm, draw, onDispose, overlay, reducedMotion = false } = options;
     if (typeof reducedMotion !== "boolean") throw new TypeError("Expected boolean reducedMotion");
     if (typeof draw !== "function") throw new TypeError("Expected draw(ui, frame)");
+    if (onDispose !== undefined && typeof onDispose !== "function") throw new TypeError("Expected onDispose(ui)");
     if (overlay && (typeof overlay.present !== "function" || typeof overlay.close !== "function"))
       throw new TypeError("Expected an overlay with present and close");
     const { inlineRows = 0 } = options;
@@ -136,10 +137,14 @@ export class TestScreen {
     if (this.#closed) return;
     if (this.#busy) throw new Error("Await the current frame before closing");
     this.#closed = true;
-    try { await this.#app.overlay?.close(async () => {}); }
-    finally {
-      this.#ui.destroy();
-      this.#app = null;
+    const { overlay, onDispose } = this.#app;
+    this.#app = null;
+    let completed = false;
+    try {
+      await overlay?.close(async () => {});
+      completed = true;
+    } finally {
+      disposeScreen(this.#ui, onDispose, completed);
     }
   }
 }

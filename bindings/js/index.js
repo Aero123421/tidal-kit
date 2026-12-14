@@ -1,4 +1,4 @@
-import { codes, buttons, kinds, syncResult, rowLimit, inputSequence, inputStarts, clipboardEditor, pointerFrame, pointerOwner } from "./input.js";
+import { codes, buttons, kinds, syncResult, disposeScreen, rowLimit, inputSequence, inputStarts, clipboardEditor, pointerFrame, pointerOwner } from "./input.js";
 import { submitBatch } from "./batch.js";
 import { DataGrid, createDataGrid } from "./data-grid.js";
 import { TextArea, createTextArea, areaLayout, wrapMode } from "./text-area.js";
@@ -2311,8 +2311,10 @@ export async function runApp(options) {
   // A cancelled launch needs neither an interactive TTY nor a Wasm instance.
   if (options?.signal instanceof AbortSignal && options.signal.aborted) return;
   if (active) throw new Error("A Tidal app already owns the terminal");
+  const { onDispose } = options;
+  if (onDispose !== undefined && typeof onDispose !== "function") throw new TypeError("Expected onDispose(ui)");
   active = true;
-  let ui;
+  let ui, completed = false;
   try {
     const { runSession } = await import("./app.js");
     const host = globalThis.process;
@@ -2327,9 +2329,10 @@ export async function runApp(options) {
     const rows = Math.min(stdout.rows || 1, rowLimit(options.inlineRows));
     ui = await Tidal.create(stdout.columns || 1, rows, options.wasm);
     await runSession(ui, inputCore(ui), options, host, inputContext(ui), stdout);
+    completed = true;
   } finally {
-    active = false;
-    ui?.destroy();
+    try { if (ui) disposeScreen(ui, onDispose, completed); }
+    finally { active = false; }
   }
 }
 

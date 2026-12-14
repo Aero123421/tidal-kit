@@ -291,3 +291,46 @@ test("a manually resized TestScreen cannot confirm a stale focused button before
   focus.dispatch({ type: "key", code: "enter" });
   assert.equal(actions, 1);
 });
+
+test("close disposes once, after placements and before screen resources, even on failure", async () => {
+  for (const failOverlay of [false, true]) {
+    const steps = [];
+    let draft, surface;
+    const screen = await TestScreen.create({
+      overlay: {
+        present: assert.fail,
+        async close() {
+          steps.push("overlay");
+          if (failOverlay) throw new Error("overlay failed");
+        },
+      },
+      draw(ui) {
+        surface = ui;
+        draft = ui.textArea({ value: "海" });
+        throw new Error("partial draw");
+      },
+      onDispose(ui) {
+        assert.equal(ui, surface);
+        steps.push(draft.value, ui.measure("海"));
+        throw new Error("cleanup failed");
+      },
+    });
+    await assert.rejects(screen.render(), /partial draw/);
+    await assert.rejects(screen.close(), failOverlay ? /overlay failed/ : /cleanup failed/);
+    await screen.close();
+    assert.deepEqual(steps, ["overlay", "海", 2]);
+    assert.equal(surface.sizeRevision, undefined);
+  }
+});
+
+test("onDispose requires synchronous cleanup even when no frames have run", async () => {
+  await assert.rejects(TestScreen.create({ draw: assert.fail, onDispose: false }), /onDispose/);
+  let surface;
+  const screen = await TestScreen.create({
+    draw: assert.fail,
+    async onDispose(ui) { surface = ui; throw Error("observed rejection"); },
+  });
+  await assert.rejects(screen.close(), /onDispose must be synchronous/);
+  assert.equal(surface.sizeRevision, undefined);
+  await screen.close();
+});

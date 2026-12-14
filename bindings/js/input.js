@@ -46,6 +46,22 @@ export function syncResult(value, callback) {
   return value;
 }
 
+// Run user cleanup with a live screen, even if the session failed. Preserve
+// the first error while still attempting to release the native resources.
+export function disposeScreen(ui, onDispose, completed) {
+  try {
+    syncResult(onDispose?.(ui), "onDispose");
+  } catch (error) {
+    if (completed) {
+      completed = false;
+      throw error;
+    }
+  } finally {
+    try { ui.destroy(); }
+    catch (error) { if (completed) throw error; }
+  }
+}
+
 // The host owns the clock. A draw can request just one continuation, shared
 // by all animated controls. A saved callback cannot restart an idle session.
 export function drawFrame(ui, draw, frame, running) {
