@@ -1,4 +1,6 @@
-use crate::{Button, Event, Key, Modifiers, MouseKind, Rect, Result, Tidal, Track};
+use crate::{
+    check_abi, ffi, Button, Error, Event, Key, Modifiers, MouseKind, Rect, Result, Tidal, Track,
+};
 use std::ops::Range;
 
 /// Selection and scrolling for one-line rows in a caller-owned collection.
@@ -207,5 +209,170 @@ impl VirtualList {
             self.viewport = Viewport::Painted(visible);
         }
         Ok(())
+    }
+}
+
+/// Cell dimensions and scroll position for [Tiles]. Defaults to one-cell
+/// minima with no gaps, caps or scroll offset.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TileOptions {
+    pub min_width: u32,
+    pub min_height: u32,
+    pub gap_x: u32,
+    pub gap_y: u32,
+    /// Zero allows as many columns as fit.
+    pub max_columns: u32,
+    /// Zero allows as many rows as fit.
+    pub max_rows: u32,
+    /// Requested first item. Layout aligns this index to a row boundary.
+    pub first: usize,
+    /// Scroll just enough to show this item, clamped to the last record.
+    pub reveal: Option<usize>,
+}
+
+impl TileOptions {
+    pub const fn new(min_width: u32, min_height: u32) -> Self {
+        Self {
+            min_width,
+            min_height,
+            gap_x: 0,
+            gap_y: 0,
+            max_columns: 0,
+            max_rows: 0,
+            first: 0,
+            reveal: None,
+        }
+    }
+}
+
+impl Default for TileOptions {
+    fn default() -> Self {
+        Self::new(1, 1)
+    }
+}
+
+/// One layout of a virtual card grid, independent of the underlying data.
+/// Keep the painted layout for pointer hits. Rebuild on resize, passing
+/// [Self::first] as the scroll anchor and the selection as [TileOptions::reveal].
+/// Layout and queries allocate no per-item storage.
+///
+/// ```
+/// use tidal_kit::{Key, Rect, TileOptions, Tiles};
+/// let area = Rect::new(2, 1, 25, 6);
+/// let mut options = TileOptions { gap_x: 1, ..TileOptions::new(12, 3) };
+/// let tiles = Tiles::new(area, 100_000, options)?;
+/// assert_eq!(tiles.visible(), 0..4);
+/// assert_eq!(tiles.hit(14, 1), None); // Gap between columns.
+/// options.reveal = tiles.step(3, Key::Down);
+/// let next = Tiles::new(area, tiles.count(), options)?;
+/// assert_eq!(next.visible(), 2..6);
+/// assert_eq!(next.rect(5), Some(Rect::new(15, 4, 12, 3)));
+/// # Ok::<(), tidal_kit::Error>(())
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Tiles(ffi::Tiles);
+
+impl Tiles {
+    /// Use absolute, clipped bounds ending at or before 8192 on each axis.
+    /// Minima must be positive. Dimensions, gaps and caps are at most 8192.
+    /// Count and first fit in u32. Reveal must be below u32::MAX.
+    /// Invalid inputs return [Error::InvalidTiles]. An empty area disables
+    /// navigation. A single tile can shrink below the requested minima.
+    pub fn new(area: Rect, count: usize, options: TileOptions) -> Result<Self> {
+        let word = |n: usize| u32::try_from(n).map_err(|_| Error::InvalidTiles);
+        let count = word(count)?;
+        let first = word(options.first)?;
+        let reveal = match options.reveal {
+            Some(i) if i < u32::MAX as usize => i as u32,
+            Some(_) => return Err(Error::InvalidTiles),
+            None => u32::MAX,
+        };
+        check_abi()?;
+        let raw = ffi::TileOptions {
+            min_width: options.min_width,
+            min_height: options.min_height,
+            gap_x: options.gap_x,
+            gap_y: options.gap_y,
+            max_columns: options.max_columns,
+            max_rows: options.max_rows,
+        };
+        let mut out = ffi::Tiles::default();
+        // SAFETY: both C-layout inputs and a disjoint writable output live
+        // through this call. The native layout retains no references.
+        let ok = unsafe { ffi::tidal_tiles_layout(&area, count, &raw, first, reveal, &mut out) };
+        if ok == 1 {
+            Ok(Self(out))
+        } else {
+            Err(Error::InvalidTiles)
+        }
+    }
+
+    pub const fn area(&self) -> Rect {
+        self.0.area
+    }
+
+    /// Total item count, including items outside this page.
+    pub const fn count(&self) -> usize {
+        self.0.count as usize
+    }
+
+    /// Actual first visible index, clamped to the last page.
+    pub const fn first(&self) -> usize {
+        self.0.first as usize
+    }
+
+    /// Exclusive upper bound of visible indices.
+    pub const fn end(&self) -> usize {
+        self.0.end as usize
+    }
+
+    /// Indices to paint, in row-major order.
+    pub const fn visible(&self) -> Range<usize> {
+        self.first()..self.end()
+    }
+
+    /// Column capacity, independent of item count.
+    pub const fn columns(&self) -> usize {
+        self.0.columns as usize
+    }
+
+    /// Row capacity, independent of item count.
+    pub const fn rows(&self) -> usize {
+        self.0.rows as usize
+    }
+
+    pub const fn gap_x(&self) -> u32 {
+        self.0.gap_x
+    }
+
+    pub const fn gap_y(&self) -> u32 {
+        self.0.gap_y
+    }
+
+    /// Absolute cell rectangle of a visible item.
+    pub fn rect(&self, index: usize) -> Option<Rect> {
+        let index = u32::try_from(index).ok()?;
+        let mut out = Rect::default();
+        // SAFETY: initialized immutable layout and separate rectangle output.
+        let ok = unsafe { ffi::tidal_tiles_rect(&self.0, index, &mut out) };
+        (ok == 1).then_some(out)
+    }
+
+    /// Resolve absolute cells. Gutters and unused slots return None.
+    pub fn hit(&self, x: u32, y: u32) -> Option<usize> {
+        // SAFETY: read-only query of an initialized layout with scalar coordinates.
+        let i = unsafe { ffi::tidal_tiles_hit(&self.0, x, y) };
+        (i != u32::MAX).then_some(i as usize)
+    }
+
+    /// Navigate from any valid index, including off-page items. Arrows never
+    /// wrap. Page Up/Down move by the row capacity, and Home/End jump to
+    /// the first/last item. Returns None for an invalid index or no change.
+    pub fn step(&self, index: usize, code: Key) -> Option<usize> {
+        let index = u32::try_from(index).ok()?;
+        let (code, _) = code.encode()?;
+        // SAFETY: read-only query of an initialized layout with scalar inputs.
+        let i = unsafe { ffi::tidal_tiles_step(&self.0, index, code) };
+        (i != u32::MAX).then_some(i as usize)
     }
 }

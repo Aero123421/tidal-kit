@@ -379,6 +379,36 @@ fn main() -> tidal_kit::Result<()> {
 
 The `_into` methods return the **total** matches in the searched rows, even when only a prefix fits. The example reserves enough slots for every match. With a smaller buffer, use `&hits[..count.min(hits.len())]`. For an input stream, [wake the app](#wake-an-idle-screen-from-a-worker) and refresh once per batch.
 
+## Lay out a virtual card grid
+
+Use `Tiles` for a launcher or contact sheet. The layout keeps only the geometry and visible range, so you can fetch labels or thumbnails just for those indices. Pass the clipped area in absolute cells. The same layout handles painting and clicks.
+
+```rust
+use tidal_kit::{Key, Theme, Tidal, TileOptions, Tiles};
+
+fn main() -> tidal_kit::Result<()> {
+    let tools = ["Jobs", "Docs", "Search", "Palette", "Settings"];
+    let mut ui = Tidal::new(25, 3)?;
+    let selected = 4;
+    let options = TileOptions {
+        gap_x: 1, gap_y: 1, reveal: Some(selected), ..TileOptions::new(12, 1)
+    };
+    let page = Tiles::new(ui.area(), tools.len(), options)?;
+    for index in page.visible() {
+        let area = page.rect(index).unwrap();
+        ui.button(area, tools[index], index == selected, Theme::default())?;
+    }
+    assert_eq!(page.visible(), 2..5);
+    assert_eq!(page.hit(0, 2), Some(selected));
+    assert_eq!(page.hit(13, 2), None); // Empty slot on the last row.
+    assert_eq!(page.step(selected, Key::Up), Some(2));
+    println!("{}", ui.snapshot()?);
+    Ok(())
+}
+```
+
+Keep the last painted page for pointer hits. When `page.step(selected, key)` returns a new index, set `options.first = page.first()` and `options.reveal = Some(new_index)` on the next draw. Recompute after resize. Keep the previous scroll anchor while a pane has no space. Left and Right stay within a row. Page Up and Page Down move by a page. Home and End jump to the first and last items.
+
 ## Navigate a data grid
 
 Use `DataGrid` for cell selection, sortable headers and resizable columns. Keep one grid per pane. Your app owns the records and the order in which they appear. This headless example shows the newest job first, moves to its duration and handles Enter.

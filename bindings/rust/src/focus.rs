@@ -371,11 +371,7 @@ impl FocusRouter {
     /// Returns None for other keys, stale geometry,
     /// missing focus or no neighbor. There is no wraparound.
     pub fn neighbor(&self, code: Key) -> Option<u32> {
-        let [_, code, ..] = Event::Key {
-            key: code,
-            mods: Default::default(),
-        }
-        .words()?;
+        let (code, _) = code.encode()?;
         // SAFETY: read-only query of a live router. The key code is a native scalar.
         id(unsafe { ffi::tidal_focus_neighbor(self.handle.as_ptr(), code) })
     }

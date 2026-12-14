@@ -103,7 +103,7 @@ pub use testing::TestScreen;
 pub use trace::{Brush, BrushResult, TraceOptions, TracePlot};
 #[cfg(feature = "pixels")]
 pub use viewport::{ImageViewport, Sampling};
-pub use virtual_list::VirtualList;
+pub use virtual_list::{TileOptions, Tiles, VirtualList};
 pub use widgets::{
     Align, Bar, BarOptions, ButtonState, EditResult, MultiPickResult, MultiPicker, PickResult,
     Picker, Plot, SearchOptions, TextArea, TextAreaState, Theme, Track,
@@ -147,6 +147,7 @@ pub enum Error {
     InvalidFilter,
     Field,
     InvalidLayout,
+    InvalidTiles,
     InvalidSplit,
     InvalidSlider,
     InvalidGesture,
@@ -215,6 +216,7 @@ impl fmt::Display for Error {
             Self::InvalidSlider => "invalid slider range, value, page, geometry or pointer report",
             Self::InvalidGesture => "invalid gesture geometry or pointer report",
             Self::InvalidLayout => "use 1..64 tracks and percentages up to 100",
+            Self::InvalidTiles => "invalid tile bounds, dimensions, count or scroll index",
             Self::InvalidCommands => "invalid command fields or registry exceeds limits",
             Self::InvalidDocument => "invalid document offset, style, span or search limit",
             Self::Diff => "diff operation failed (check unified patch format and limits)",

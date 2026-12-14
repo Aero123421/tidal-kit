@@ -21,6 +21,29 @@ pub struct Track {
 }
 
 #[repr(C)]
+pub struct TileOptions {
+    pub min_width: u32,
+    pub min_height: u32,
+    pub gap_x: u32,
+    pub gap_y: u32,
+    pub max_columns: u32,
+    pub max_rows: u32,
+}
+
+#[repr(C)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct Tiles {
+    pub area: Rect,
+    pub count: u32,
+    pub first: u32,
+    pub end: u32,
+    pub columns: u32,
+    pub rows: u32,
+    pub gap_x: u32,
+    pub gap_y: u32,
+}
+
+#[repr(C)]
 #[derive(Clone, Default)]
 pub struct Gesture {
     area: Rect,
@@ -212,6 +235,17 @@ pub struct GridFrame {
 }
 
 extern "C" {
+    pub fn tidal_tiles_layout(
+        bounds: *const Rect,
+        count: u32,
+        options: *const TileOptions,
+        first: u32,
+        reveal: u32,
+        out: *mut Tiles,
+    ) -> u32;
+    pub fn tidal_tiles_rect(tiles: *const Tiles, index: u32, out: *mut Rect) -> u32;
+    pub fn tidal_tiles_hit(tiles: *const Tiles, x: u32, y: u32) -> u32;
+    pub fn tidal_tiles_step(tiles: *const Tiles, index: u32, code: u32) -> u32;
     pub fn tidal_form_row(
         ctx: Context,
         area: *const Rect,

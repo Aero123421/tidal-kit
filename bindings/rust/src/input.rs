@@ -90,6 +90,31 @@ pub enum Event {
     Unknown([u32; 6]),
 }
 
+impl Key {
+    /// Native scalar key code and optional character for events and navigation.
+    pub(crate) fn encode(self) -> Option<(u32, u32)> {
+        Some(match self {
+            Key::Character(c) => (0, c as u32),
+            Key::Enter => (1, 0),
+            Key::Tab => (2, 0),
+            Key::Escape => (3, 0),
+            Key::Backspace => (4, 0),
+            Key::Up => (5, 0),
+            Key::Down => (6, 0),
+            Key::Left => (7, 0),
+            Key::Right => (8, 0),
+            Key::Home => (9, 0),
+            Key::End => (10, 0),
+            Key::PageUp => (11, 0),
+            Key::PageDown => (12, 0),
+            Key::Insert => (13, 0),
+            Key::Delete => (14, 0),
+            Key::Function(i @ 1..=12) => (14 + u32::from(i), 0),
+            Key::Function(_) => return None,
+        })
+    }
+}
+
 impl Event {
     /// Fractional cell coordinates at the center of the reported pixel.
     /// Pass the pixels from this event's [crate::App::mouse_event] callback.
@@ -114,25 +139,7 @@ impl Event {
         let bits = |m: Modifiers| (m.ctrl as u32) | ((m.alt as u32) << 1) | ((m.shift as u32) << 2);
         Some(match self {
             Self::Key { key, mods } => {
-                let (code, cp) = match key {
-                    Key::Character(c) => (0, c as u32),
-                    Key::Enter => (1, 0),
-                    Key::Tab => (2, 0),
-                    Key::Escape => (3, 0),
-                    Key::Backspace => (4, 0),
-                    Key::Up => (5, 0),
-                    Key::Down => (6, 0),
-                    Key::Left => (7, 0),
-                    Key::Right => (8, 0),
-                    Key::Home => (9, 0),
-                    Key::End => (10, 0),
-                    Key::PageUp => (11, 0),
-                    Key::PageDown => (12, 0),
-                    Key::Insert => (13, 0),
-                    Key::Delete => (14, 0),
-                    Key::Function(i @ 1..=12) => (14 + u32::from(i), 0),
-                    Key::Function(_) => return None,
-                };
+                let (code, cp) = key.encode()?;
                 [1, code, cp, bits(mods), 0, 0]
             }
             Self::Mouse {
