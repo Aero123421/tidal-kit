@@ -777,7 +777,7 @@ pub const View = struct {
                 const named_below = patch.stats.files > 1 and self.position(header_index) >= first and
                     (split or patch.rows[header_index].text.len <= canvas.w -| 12);
                 const counts = patch.tally(h, h + 1);
-                const size = std.fmt.count("+{d} -{d}", .{ counts[1], counts[0] });
+                const size: usize = @intCast(std.fmt.count("+{d} -{d}", .{ counts[1], counts[0] }));
                 const show_stats = space.w >= size and ((named_below and canvas.w >= 40) or space.w >= size + 30);
                 if (show_stats) {
                     const at = if (named_below) 0 else space.w - size - 1;
