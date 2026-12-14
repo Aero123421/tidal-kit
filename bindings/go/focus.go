@@ -5,9 +5,15 @@ package tidal
 /*
 #include <tidal.h>
 
-// Avoid boxing the opaque handle on each pointer move on Go 1.20.
+// Avoid boxing the opaque handle on each pointer or focus move on Go 1.20.
 static uint32_t go_focus_hit(const void *focus, uint32_t x, uint32_t y) {
     return tidal_focus_hit(focus, x, y);
+}
+static uint32_t go_focus_neighbor(const void *focus, uint32_t code) {
+    return tidal_focus_neighbor(focus, code);
+}
+static uint32_t go_focus_set(void *focus, uint32_t id) {
+    return tidal_focus_set(focus, id);
 }
 */
 import "C"
@@ -224,6 +230,39 @@ func (r *FocusRouter) Hit(x, y int) (FocusID, error) {
 	return FocusID(C.go_focus_hit(unsafe.Pointer(st.ptr), C.uint32_t(x), C.uint32_t(y))), nil
 }
 
+// Neighbor returns the next focusable ID in the direction Up, Down, Left or
+// Right without changing focus or capture. It returns zero for other keys,
+// missing or stale layouts, no current focus or no neighbor. It never wraps.
+//
+// The search uses the clipped rectangles in the active layer. Controls beyond
+// the current edge that overlap on the perpendicular axis take priority.
+// Ties use distance to the edge, then center offset, then registration order.
+func (r *FocusRouter) Neighbor(code KeyCode) (FocusID, error) {
+	return r.neighbor(code, false)
+}
+
+// MoveFocus focuses the Neighbor in one operation and returns its ID.
+// With no neighbor it returns zero and leaves the router unchanged.
+// Call after Handle only for arrows your control leaves unused.
+func (r *FocusRouter) MoveFocus(code KeyCode) (FocusID, error) {
+	return r.neighbor(code, true)
+}
+
+func (r *FocusRouter) neighbor(code KeyCode, move bool) (FocusID, error) {
+	st, err := r.acquire()
+	if err != nil {
+		return 0, err
+	}
+	defer st.mu.Unlock()
+	id := FocusID(C.go_focus_neighbor(unsafe.Pointer(st.ptr), C.uint32_t(code)))
+	if move && id != 0 {
+		if err := st.set(id); err != nil {
+			return 0, err
+		}
+	}
+	return id, nil
+}
+
 // Set focuses a visible, enabled control in the active layer.
 // A PointerOnly region returns ErrRange and leaves focus unchanged.
 func (r *FocusRouter) Set(id FocusID) error {
@@ -232,7 +271,11 @@ func (r *FocusRouter) Set(id FocusID) error {
 		return err
 	}
 	defer st.mu.Unlock()
-	if C.tidal_focus_set(st.ptr, C.uint32_t(id)) != 1 {
+	return st.set(id)
+}
+
+func (st *focusState) set(id FocusID) error {
+	if C.go_focus_set(unsafe.Pointer(st.ptr), C.uint32_t(id)) != 1 {
 		return ErrRange
 	}
 	return nil
@@ -254,6 +297,7 @@ func (r *FocusRouter) Bounds(id FocusID) (area Rect, ok bool, err error) {
 }
 
 // Handle routes a decoded event and advances focus on Tab or Shift+Tab.
+// Arrows route to the focused control. Use MoveFocus to opt into navigation.
 // Pass absolute events unchanged to widgets. Redraw when focus changes.
 // If a paste loses its target, the router drops its remaining bytes and end.
 // Discard any pending paste on the old widget with a blur and PasteEnd.

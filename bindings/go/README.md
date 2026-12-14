@@ -417,6 +417,32 @@ should fire immediately on press, check `r.Activated` instead.
 
 For a dialog, call `Sync` with the last argument set to `true` and mark its children `Modal: true`. If a resize hides all buttons, call `Sync(s, nil, true)` to block input behind the dialog. The focused ID returns when the buttons reappear. The next nonmodal sync restores the previous control if still available. See the full SDK’s `docs/GO-COMPONENTS.md` for capture, paste handling and headless tests.
 
+### Navigate a button grid with arrow keys
+
+`Handle` leaves arrows for the focused control. After calling it once, opt in
+for controls that have no use for those keys. Here `r` is the result of
+`focus.Handle(e)` and `isButton` checks the target ID. The handler returns
+`(tidal.Action, error)` as in Projects.
+
+```go
+if e.Kind == tidal.Key && e.Mods == 0 && isButton(r.Target) {
+    id, err := focus.MoveFocus(e.Code)
+    if err != nil {
+        return tidal.Quit, err
+    }
+    if id != 0 {
+        return tidal.Redraw, nil
+    }
+}
+// Continue normal dispatch, including Enter and Space.
+```
+
+`focus.Neighbor(e.Code)` previews the same ID without moving focus. Both
+methods use the clipped rectangles from the last `Sync` in the active layer.
+They prefer controls aligned with the current row or column, skip disabled
+and pointer-only controls, and return zero on a non-arrow or at the edge.
+Tab and Shift+Tab still wrap in registration order.
+
 ### Add a setting and validate before saving
 
 Use the same states with `s.Checkbox(area, "自動更新", checked, state, theme)`.

@@ -255,6 +255,108 @@ func TestFocusInvalidLayoutAndLifetime(t *testing.T) {
 	}
 }
 
+func TestFocusNeighbor(t *testing.T) {
+	r, s := newRouter(t, 7), surface(t)
+	regions := []FocusRegion{
+		{ID: 1, Area: Rect{0, 0, 2, 1}, Capture: true},
+		{ID: 2, Area: Rect{2, 0, 1, 1}}, // Covered by the disabled region.
+		{ID: 3, Area: Rect{2, 0, 1, 1}, Disabled: true},
+		{ID: 4, Area: Rect{3, 0, 1, 1}, PointerOnly: true},
+		{ID: math.MaxUint32, Area: Rect{10, 0, 3, 1}},
+	}
+	_, err := r.Sync(s, regions, false)
+	check(t, err)
+	if got := route(t, r, Event{Kind: Key, Code: Right}); got.Target != 1 || got.Focused != 1 || got.Consumed {
+		t.Fatal("arrow was intercepted", got)
+	}
+	route(t, r, Event{Kind: Mouse, Button: MouseLeft, Action: Press})
+	if id, err := r.Neighbor(Right); err != nil || id != math.MaxUint32 {
+		t.Fatal(id, err)
+	}
+	if id, err := r.Pressed(); err != nil || id != 1 {
+		t.Fatal("query interrupted capture", id, err)
+	}
+	route(t, r, Event{Kind: Mouse, Button: MouseLeft, Action: Release})
+	move := func(code KeyCode, want FocusID) {
+		t.Helper()
+		if id, err := r.MoveFocus(code); err != nil || id != want {
+			t.Fatalf("MoveFocus(%d) = %d, %v, want %d", code, id, err, want)
+		}
+	}
+	move(Tab, 0)
+	move(KeyCode(math.MaxUint32), 0)
+	move(Left, 0)
+	if id, err := r.Confirmed(); err != nil || id != 1 {
+		t.Fatal("miss cleared confirmation", id, err)
+	}
+	move(Right, math.MaxUint32)
+	if id, err := r.Confirmed(); err != nil || id != 0 {
+		t.Fatal("move retained confirmation", id, err)
+	}
+	move(Right, 0)
+	if id, err := r.Current(); err != nil || id != math.MaxUint32 {
+		t.Fatal(id, err)
+	}
+
+	dialog := append(regions, FocusRegion{ID: 5, Area: Rect{4, 0, 1, 1}, Modal: true},
+		FocusRegion{ID: 6, Area: Rect{8, 0, 1, 1}, Modal: true})
+	_, err = r.Sync(s, dialog, true)
+	check(t, err)
+	move(Left, 0)
+	move(Right, 6)
+	move(Right, 0)
+	move(Left, 5)
+	check(t, s.Resize(5, 2))
+	if id, err := r.Sync(s, regions, false); err != nil || id != 0 {
+		t.Fatal("expected clipped focus to be suspended", id, err)
+	}
+	move(Left, 0)
+	check(t, s.Resize(40, 8))
+	_, err = r.Sync(s, regions, false)
+	check(t, err)
+	move(Left, 1)
+	check(t, r.Invalidate())
+	move(Right, 0)
+	if id, err := r.Neighbor(Right); err != nil || id != 0 {
+		t.Fatal("stale layout", id, err)
+	}
+	alias := *r
+	check(t, r.Close())
+	if _, err := alias.MoveFocus(Left); err != ErrFocusClosed {
+		t.Fatal(err)
+	}
+	if _, err := (*FocusRouter)(nil).Neighbor(Up); err != ErrFocusClosed {
+		t.Fatal(err)
+	}
+}
+
+func TestFocusNeighborRanking(t *testing.T) {
+	r, s := newRouter(t, 6), surface(t)
+	regions := []FocusRegion{
+		{ID: 1, Area: Rect{17, 0, 8, 2}},
+		{ID: 2, Area: Rect{26, 2, 1, 1}}, // Adjacent row, outside the column band.
+		{ID: 3, Area: Rect{20, 7, 2, 1}}, // Centered, but farther down.
+		{ID: 4, Area: Rect{17, 5, 1, 1}},
+		{ID: 6, Area: Rect{22, 5, 1, 1}}, // Same center offset as 5, registered first.
+		{ID: 5, Area: Rect{19, 5, 1, 1}},
+	}
+	_, err := r.Sync(s, regions, false)
+	check(t, err)
+	if id, err := r.Neighbor(Down); err != nil || id != 6 {
+		t.Fatal(id, err)
+	}
+	// Clipping the right edge shifts the source center toward 5.
+	check(t, s.Resize(23, 8))
+	_, err = r.Sync(s, regions, false)
+	check(t, err)
+	if id, err := r.MoveFocus(Down); err != nil || id != 5 {
+		t.Fatal(id, err)
+	}
+	if id, err := r.MoveFocus(Up); err != nil || id != 1 {
+		t.Fatal(id, err)
+	}
+}
+
 func TestFocusHit(t *testing.T) {
 	r, s := newRouter(t, 3), surface(t)
 	hit := func(x, y int, want FocusID) {
@@ -298,6 +400,30 @@ func TestFocusHit(t *testing.T) {
 	check(t, r.Close())
 	if _, err := r.Hit(0, 0); err != ErrFocusClosed {
 		t.Fatal(err)
+	}
+}
+
+func BenchmarkFocusMove(b *testing.B) {
+	s, err := New(12, 1)
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer s.Close()
+	r, err := NewFocusRouter(2)
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer r.Close()
+	buttons := []FocusRegion{{ID: 1, Area: Rect{0, 0, 5, 1}}, {ID: 2, Area: Rect{6, 0, 6, 1}}}
+	if _, err := r.Sync(s, buttons, false); err != nil {
+		b.Fatal(err)
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if id, err := r.MoveFocus([2]KeyCode{Right, Left}[i%2]); err != nil || id == 0 {
+			b.Fatal(id, err)
+		}
 	}
 }
 
