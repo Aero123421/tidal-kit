@@ -35,14 +35,20 @@ pub const Paste = struct {
                 self.active = true;
                 return .pending;
             },
-            // Keep consuming the original transaction through its delimiter,
-            // but never commit a partial value after terminal focus loss.
+            // A host may stop forwarding the transaction at focus loss.
+            // Release the buffer now. Raw hosts can still send the tail,
+            // which stays inert through its original delimiter.
             .focus => |focused| {
-                if (!focused and self.active) self.displaced = true;
+                if (!focused and self.active) {
+                    self.active = false;
+                    self.displaced = true;
+                    self.used = 0;
+                    return .rejected;
+                }
                 return .other;
             },
             .paste_byte => |b| {
-                if (!self.active) return .rejected;
+                if (!self.active) return if (self.displaced) .pending else .rejected;
                 if (self.used < self.storage.len) {
                     self.storage[self.used] = b;
                     self.used += 1;
@@ -74,4 +80,25 @@ test "bounded paste rejects overflow as a unit and recovers" {
     _ = state.feed(.paste_begin);
     _ = state.feed(.{ .paste_byte = 'X' });
     try std.testing.expectEqualStrings("X", state.feed(.paste_end).complete);
+}
+
+test "focus loss releases paste storage even when the host drops the delimiter" {
+    const t = std.testing;
+    var bytes: [8]u8 = undefined;
+    var state = Paste{ .storage = &bytes };
+    for ([_]bool{ true, false }) |send_tail| {
+        _ = state.feed(.paste_begin);
+        _ = state.feed(.{ .paste_byte = 'a' });
+        try t.expect(state.feed(.{ .focus = false }) == .rejected);
+        try t.expect(!state.active and state.used == 0 and state.displaced);
+        _ = state.feed(.{ .focus = true });
+        if (send_tail) {
+            try t.expect(state.feed(.{ .paste_byte = 'b' }) == .pending);
+            try t.expect(state.feed(.paste_end) == .rejected);
+            try t.expectEqual(0, state.used);
+        }
+        _ = state.feed(.paste_begin);
+        _ = state.feed(.{ .paste_byte = 'c' });
+        try t.expectEqualStrings("c", state.feed(.paste_end).complete);
+    }
 }

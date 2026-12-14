@@ -1490,6 +1490,12 @@ tidal_app *tidal_app_open(uint32_t mouse, uint32_t tick_ms);
  * TIDAL_STANDALONE already includes this behavior. Leave both off if an
  * isolated Ctrl+C inside a slow paste must always be treated as data. */
 #define TIDAL_INTERRUPT_PASTE 0x40u
+/* Deliver both focus transitions, but withhold key, pointer and paste
+ * input while the terminal reports focus loss. A drag or paste cannot
+ * resume after focus returns. Cancel any local preview on focus loss.
+ * Wakes and built-in Ctrl+C exit still work. With TIDAL_HANDLE_CTRL_C,
+ * Ctrl+C is filtered like any other key. Valid for app and picker sessions. */
+#define TIDAL_FOCUSED_INPUT 0x80u
 /* Additional flags for tidal_app_open_ex with mouse=1. Hover requests
  * unpressed moves (TIDAL_MOUSE_NONE). Select at most one pixel flag.
  * AUTO probes local Kitty only. ZERO and ONE select a known wire origin
@@ -1597,7 +1603,8 @@ uint32_t tidal_app_close(tidal_app *app);
 uint32_t tidal_pick(const uint8_t *labels, uint32_t length, uint32_t mode);
 /* Same return values as tidal_pick. Inline pickers disable mouse tracking.
  * TIDAL_STANDALONE, TIDAL_INTERRUPT_PASTE and TIDAL_CONTROLLING_TTY
- * are independent here too.
+ * are independent here too. All pickers that open their own terminal
+ * apply TIDAL_FOCUSED_INPUT automatically.
  * TIDAL_HANDLE_CTRL_C is invalid, as the picker has no event callback. */
 uint32_t tidal_pick_ex(const uint8_t *labels, uint32_t length, uint32_t mode,
                        uint32_t flags, uint32_t inline_rows);

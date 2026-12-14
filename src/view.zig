@@ -1526,6 +1526,7 @@ pub fn UI(comptime Id: type) type {
                 .text_area => return (binding(TextArea, model, owner.id) catch return).cancelPaste(),
                 .picker, .multi_picker => blk: {
                     const picker_state = pickerBase(model, owner.id, owner.kind) catch return;
+                    if (!picker_state.paste.active) return;
                     // The old selection is a preview after any failed paste,
                     // even if the picker regained focus before the delimiter.
                     picker_state.rejected = true;
@@ -1629,6 +1630,16 @@ pub fn UI(comptime Id: type) type {
             defer self.save(&s);
             var result = Result{};
             if (interrupted) result.action = .redraw;
+            if (ev == .focus and !ev.focus) {
+                if (self.paste_owner) |owner| {
+                    // A foreground-only host drops the entire tail. Release
+                    // the owner's storage now, keeping its ID solely so raw
+                    // hosts can still observe rejection at the delimiter.
+                    self.abandonPaste(model);
+                    self.paste_owner = .{ .id = owner.id, .kind = owner.kind, .lost = true };
+                    result.rejected = owner.id;
+                }
+            }
             const held = self.press.pressed();
             if (self.press.hold != null and (ev == .key or ev == .paste_begin)) {
                 s.release();
@@ -3156,7 +3167,8 @@ test "blurred edits stay out of the field and unrelated scrolling passes through
     // A paste that already had an owner still reports the interrupted edit.
     _ = v.handle(&m, .paste_begin);
     _ = v.handle(&m, .{ .paste_byte = 'C' });
-    _ = v.handle(&m, .{ .focus = false });
+    try expect(v.handle(&m, .{ .focus = false }).rejected == .query);
+    try expect(!m.query.paste.active and m.query.submission() == null);
     try expect(v.handle(&m, .paste_end).rejected == .query);
     _ = v.handle(&m, .{ .focus = true });
     try expect(v.handle(&m, keyEvent(.enter)).rejected == .query);

@@ -37,15 +37,15 @@ pub const Session = struct {
     }
 
     pub fn initOptions(options: terminal.Options, tick_ms: u32) !Session {
-        return initManaged(options, tick_ms, true, null);
+        return initManaged(.{ .terminal = options }, tick_ms, null);
     }
 
-    pub fn initManaged(options: terminal.Options, tick_ms: u32, ctrl_c: bool, cancel: ?*Waker) !Session {
+    pub fn initManaged(options: app.Options, tick_ms: u32, cancel: ?*Waker) !Session {
         const clock = try std.time.Timer.start();
         return .{
-            .tty = try terminal.initManaged(options, ctrl_c, cancel),
+            .tty = try terminal.initManaged(options.terminalOptions(), options.quit_on_ctrl_c, cancel),
             .clock = clock,
-            .loop = runtime.Loop.init(.{ .quit_on_ctrl_c = ctrl_c }, .rgb, app.Capabilities.detect().reduced_motion),
+            .loop = runtime.Loop.init(options, .rgb, app.Capabilities.detect().reduced_motion),
             .tick_ms = tick_ms,
         };
     }
@@ -136,8 +136,12 @@ pub const Session = struct {
                     self.phase = .update;
                     continue;
                 };
-                if (terminal.stopRequested(&self.tty) or !self.loop.receive(self, event)) return .done;
-                return .{ .event = event };
+                if (terminal.stopRequested(&self.tty)) return .done;
+                switch (self.loop.receive(self, event)) {
+                    .quit => return .done,
+                    .skip => continue,
+                    .deliver => return .{ .event = event },
+                }
             },
         };
     }

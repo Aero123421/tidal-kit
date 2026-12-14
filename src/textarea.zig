@@ -164,7 +164,7 @@ fn commitPaste(self: *TextArea, len: usize) error{OutOfMemory}!Result {
 /// Pass paste events intact. Bytes accumulate without redrawing. Only the
 /// final event can edit the document. A host action can call cancelPaste().
 pub fn handle(self: *TextArea, event: input.Event) error{OutOfMemory}!Result {
-    if (event == .paste_begin) self.model.cancelDrag();
+    if (event == .paste_begin or (event == .focus and !event.focus)) self.model.cancelDrag();
     switch (self.paste.feed(event)) {
         .pending => return .ignored,
         .rejected => return .rejected,
@@ -173,7 +173,6 @@ pub fn handle(self: *TextArea, event: input.Event) error{OutOfMemory}!Result {
     }
     // A displaced paste must never replace a selection made since it began.
     if (self.paste.active) self.cancelPaste();
-    if (event == .focus and !event.focus) self.model.cancelDrag();
     switch (event) {
         .key => |key| return switch (self.model.key(key) catch |err| return rejected(err)) {
             .edited, .cut => .edited,

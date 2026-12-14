@@ -563,3 +563,93 @@ test "manual clock wakes a tween only until it settles" {
     try s.expectText("    o");
     try t.expect(s.step(5000) == null);
 }
+
+test "focused input checks every event, including paste and pointer tails" {
+    const t = std.testing;
+    const Trace = struct {
+        changes: usize = 0,
+        count: usize = 0,
+        wakes: usize = 0,
+        bytes: usize = 0,
+
+        pub fn event(self: *@This(), ev: input.Event) app.Action {
+            if (ev == .focus) {
+                self.changes += 1;
+            } else {
+                self.count += 1;
+                if (ev == .paste_byte) self.bytes += 1;
+            }
+            return .ignore;
+        }
+        pub fn draw(_: *@This(), _: @import("core.zig").Canvas, _: app.Frame) void {}
+        pub fn onWake(self: *@This()) app.Action {
+            self.wakes += 1;
+            return .redraw;
+        }
+    };
+    var m = Trace{};
+    const options = app.Options{
+        .terminal = .{ .mouse = true },
+        .focused_input = true,
+        .quit_on_ctrl_c = false,
+    };
+    try t.expect(options.terminalOptions().mouse and options.terminalOptions().focus);
+    var s = try init(t.allocator, &m, 30, 6, options);
+    defer s.deinit();
+    _ = s.step(0);
+    // A terminal can send both focus reports before the next draw.
+    s.feed("\x1b[O\t\r\x03\x1b[<0;1;1M\x1b[200~x\x1b[201~\x1b[I\x1b[<0;1;1mX");
+    try t.expect(m.count == 1 and m.changes == 2 and m.bytes == 0 and !s.finished());
+
+    // In manually interleaved input even the tail of a gesture started
+    // before blur is stale. A worker can still deliver results.
+    _ = s.dispatch(.paste_begin);
+    _ = s.dispatch(.{ .paste_byte = 'A' });
+    _ = s.dispatch(.{ .focus = false });
+    try t.expect(s.wake() == .redraw and m.wakes == 1);
+    _ = s.dispatch(.{ .focus = true });
+    _ = s.dispatch(.{ .paste_byte = 'B' });
+    _ = s.dispatch(.paste_end);
+    try t.expect(m.count == 3 and m.bytes == 1);
+    // A focus sequence inside an actual VT paste is ordinary payload.
+    s.feed("\x1b[200~\x1b[O\x1b[201~\x03");
+    try t.expect(m.count == 9 and m.bytes == 4 and m.changes == 4);
+
+    for ([_]input.MouseButton{ .left, .middle, .right }) |button| {
+        const mouse = struct {
+            fn send(screen: anytype, b: input.MouseButton, kind: input.MouseKind) void {
+                _ = screen.dispatch(.{ .mouse = .{ .x = 0, .y = 0, .button = b, .kind = kind } });
+            }
+        }.send;
+        m.count = 0;
+        mouse(&s, button, .press);
+        _ = s.dispatch(.{ .focus = false });
+        _ = s.dispatch(.{ .focus = true });
+        mouse(&s, button, .move);
+        mouse(&s, button, .release);
+        mouse(&s, .none, .release);
+        try t.expectEqual(1, m.count);
+        mouse(&s, button, .press);
+        mouse(&s, .none, .move);
+        mouse(&s, button, .release);
+        try t.expectEqual(3, m.count);
+        mouse(&s, button, .press);
+        try s.resize(32, 7);
+        mouse(&s, button, .move);
+        mouse(&s, .none, .release);
+        mouse(&s, button, .release);
+        mouse(&s, .wheel_down, .press);
+        try t.expectEqual(7, m.count);
+    }
+}
+
+test "focused input keeps built-in interruption and raw hosts retain their original stream" {
+    const t = std.testing;
+    for ([_]bool{ false, true }) |guarded| {
+        var m = Probe{};
+        var s = try init(t.allocator, &m, 30, 6, .{ .focused_input = guarded });
+        defer s.deinit();
+        s.feed("\x1b[OX\x1b[200~A\x1b[201~\x03");
+        try t.expect(s.finished() and m.keys == @intFromBool(!guarded) and m.pasted == m.keys);
+    }
+}

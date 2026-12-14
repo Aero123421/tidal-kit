@@ -19,8 +19,20 @@ pub const Options = struct {
     max_redraw_fps: u16 = 0,
     /// Set false for applications that need to receive Ctrl+C as a key.
     quit_on_ctrl_c: bool = true,
+    /// Ask for focus reports and deliver keys, mouse and paste only while
+    /// the terminal is focused. Blur cancels an in-flight gesture. Forward
+    /// the focus event to controls so they can discard their own previews.
+    /// Worker wakes and the built-in Ctrl+C exit stay available. With no
+    /// focus reports the initial, focused state is retained.
+    focused_input: bool = false,
     /// When true, draw only on input or resize. By default honor the environment.
     reduced_motion: ?bool = null,
+
+    pub fn terminalOptions(self: Options) terminal.Options {
+        var options = self.terminal;
+        if (self.focused_input) options.focus = true;
+        return options;
+    }
 };
 pub const Frame = struct {
     seconds: f64,
@@ -137,7 +149,7 @@ pub fn run(allocator: std.mem.Allocator, model: anytype, options: Options) !void
     try validateWaker(@TypeOf(model.*), options);
     const hints = Capabilities.detect();
 
-    var tty = try terminal.initManaged(options.terminal, options.quit_on_ctrl_c, null);
+    var tty = try terminal.initManaged(options.terminalOptions(), options.quit_on_ctrl_c, null);
     defer tty.deinit();
     if (terminal.stopRequested(&tty)) return tty.restore();
 

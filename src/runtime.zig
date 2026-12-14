@@ -95,10 +95,53 @@ pub fn hasWakeHandler(comptime Model: type) bool {
     return Handler == fn (*Model) Action or Handler == fn (*const Model) Action;
 }
 
+// Input is checked as it arrives. One terminal read may contain a loss of
+// focus, a command, and a return to focus before there is another frame.
+const Foreground = struct {
+    pressed: u3 = 0,
+    pasting: bool = false,
+
+    fn accept(self: *Foreground, ev: input.Event) bool {
+        switch (ev) {
+            .paste_begin => self.pasting = true,
+            .paste_byte => return self.pasting,
+            .paste_end => {
+                const valid = self.pasting;
+                self.pasting = false;
+                return valid;
+            },
+            .mouse => |m| {
+                const mask: u3 = switch (m.button) {
+                    .left => 1,
+                    .middle => 2,
+                    .right => 4,
+                    // Legacy reports may release an unspecified button.
+                    .none => blk: {
+                        if (m.kind == .release) break :blk 7;
+                        if (m.kind == .move) self.pressed = 0;
+                        return true;
+                    },
+                    else => return true,
+                };
+                if (m.kind == .press) {
+                    self.pressed |= mask;
+                } else {
+                    const owned = self.pressed & mask != 0;
+                    if (m.kind == .release) self.pressed &= ~mask;
+                    return owned;
+                }
+            },
+            .focus, .key => {},
+        }
+        return true;
+    }
+};
+
 pub const Loop = struct {
     pacer: Pacer,
     frame: Frame,
     quit_on_ctrl_c: bool,
+    foreground: ?Foreground = null,
     redraw: bool = true,
     finished: bool = false,
     last_tick: ?u64 = null,
@@ -109,6 +152,7 @@ pub const Loop = struct {
         return .{
             .pacer = Pacer.init(options),
             .quit_on_ctrl_c = options.quit_on_ctrl_c,
+            .foreground = if (options.focused_input) .{} else null,
             .frame = .{ .seconds = 0, .focused = true, .last = .{}, .mode = options.mode orelse mode, .reduced_motion = options.reduced_motion orelse reduced },
         };
     }
@@ -122,26 +166,35 @@ pub const Loop = struct {
     }
 
     /// Handle framework shortcuts and focus before yielding to the model.
-    pub fn receive(self: *Loop, backend: anytype, ev: input.Event) bool {
-        if (self.finished) return false;
+    pub fn receive(self: *Loop, backend: anytype, ev: input.Event) enum { deliver, skip, quit } {
+        if (self.finished) return .quit;
         switch (ev) {
             .key => |k| if (self.quit_on_ctrl_c and k.isCtrl('c')) {
                 self.finished = true;
-                return false;
+                return .quit;
             },
             .focus => |v| {
                 if (!v) self.last_tick = null;
                 self.frame.focused = v;
                 self.redraw = true;
                 if (v) backend.invalidate();
+                if (!v and self.foreground != null) self.foreground = .{};
+                return .deliver;
             },
             else => {},
         }
-        return true;
+        if (self.foreground) |*fg| {
+            if (!self.frame.focused or !fg.accept(ev)) return .skip;
+        }
+        return .deliver;
     }
 
     pub fn dispatch(self: *Loop, model: anytype, backend: anytype, ev: input.Event) Action {
-        if (!self.receive(backend, ev)) return .quit;
+        switch (self.receive(backend, ev)) {
+            .deliver => {},
+            .skip => return .ignore,
+            .quit => return .quit,
+        }
         const action = backend.event(model, ev);
         self.accept(action);
         return action;
