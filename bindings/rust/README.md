@@ -283,6 +283,46 @@ fn main() -> Result<()> {
 
 Keep the returned layout for pointer events. Check the row and use `x.checked_sub(bar.x).and_then(|column| layout.hit(column))` with the absolute bar origin. Padding and gaps return `None`. Both `Tidal::hints` and `Canvas::hints` replace only the first row. Set `style.pressed` to the original item index for held feedback. Handle keys and clicks in your app, and cancel any pending click when a resize or data change moves its target.
 
+### Wrap shortcuts across rows
+
+Use `Tidal::hint_bar` or `Canvas::hint_bar` for two-dimensional targets. Choose `Minimal`, `Keycaps`, `Segmented`, `Floating` or `Toolbar`. A floating frame needs three rows and a toolbar needs two. Check `layout.variant` for fallback to keycaps.
+
+```rust
+use tidal_kit::{measure_hint_bar, Hint, HintBarOptions, HintVariant, Result,
+                Theme, ThemePreset, Tidal};
+
+fn main() -> Result<()> {
+    let mut ui = Tidal::new(32, 4)?;
+    let items = [
+        Hint::new("S", "保存"),
+        Hint::new("F1", "Help"),
+        Hint::new("Esc", "Cancel"),
+    ];
+    let options = HintBarOptions {
+        theme: Theme::preset(ThemePreset::Harbor)?,
+        variant: HintVariant::Floating,
+        wrap: true,
+        primary: Some(0),
+        trailing: Some(2),
+        disabled: &[1],
+        ..Default::default()
+    };
+    let layout = ui.hint_bar(ui.area(), &items, options)?;
+    assert_eq!(layout, measure_hint_bar(32, 4, &items, options)?);
+    let help = layout.slots()[1].key;
+    assert_eq!(layout.hit(help.x, help.y), None);
+    Ok(())
+}
+```
+
+Here `primary` accents the Save key and label without selecting them. `trailing` starts a right-aligned group at Esc and keeps earlier items on the left. Both indices start at zero. `layout.background` gives the resolved RGB background.
+
+Each slot gives local cell rectangles for one original item. Convert both pointer coordinates to the clipped bar’s origin before calling `hit`. Padding counts as a hit. Dividers, gaps, hidden and disabled items return `None`. Changing `hovered`, `selected`, `focused` or `pressed` keeps targets in place. Padding surrounds the item. Keycaps also pad the key before its label. Use `padding: Some(0)` to remove it or `separator: Some("")` to hide dividers.
+
+To keep the next shortcut steady when `P Play` changes to `P Pause`, set `reserve: &[7]` for the first item. Widths count terminal columns before padding, in original item order. Zero or omitted entries use natural widths. Extra space after a short caption ignores clicks. The bar drops reservations together when it needs room for commands or captions.
+
+For custom controls, resolve a complete style with `theme.style(DesignRole::Keycap, DesignState::FOCUSED | DesignState::SELECTED)?`. Use `DesignState::default()` for idle controls. Both `ThemePreset::Paper` and `ThemePreset::Harbor` return ordinary editable themes.
+
 ## Route input to multiple controls
 
 Keep a `FocusRouter` in your app. During each draw, call `sync` with the same rectangles you paint and one stable, nonzero `FocusRegion` ID per control. Use `current()` to draw focus. Call `route(event)` once per input and deliver the original event to the returned target, even if `consumed` blocks app shortcuts.
@@ -967,6 +1007,18 @@ To export the whole image as a lossless RGB8 PNG, pass `image.encode_png()?` dir
 To open a thumbnail from memory, call `PixelSurface::from_png(&bytes, PngOptions::default())?`. The default fits within 1280 × 960 on white. Use `image.load_png(&bytes, options)?` to replace the image only on success. Match `Error::Pixels(PixelError::PngTooLarge)` to report an oversized file or source image separately from malformed data. The decoder accepts static non-interlaced 8-bit PNGs up to 16 MiB and 16,777,216 source pixels.
 
 When managing terminal output yourself on a known Kitty Graphics terminal, `image.kitty(id, cols, rows)?` returns borrowed bytes for placement at the cursor. Allocate a unique nonzero ID and send `image.remove_kitty(id)?` to delete it. The host controls output. Copy with `.to_vec()` if the bytes must outlive the borrow.
+
+### Present shortcuts in a live terminal
+
+Return `ImageProtocol::Auto` from `App::image_protocol` to enable terminal graphics. Create a dedicated `let mut scratch = PixelSurface::new(1, 1)?;` once. In each draw, use `let layout = ui.present_hint_bar(area, &items, options, &mut scratch)?;` on either `Tidal` or a nested `Canvas`. Use the returned cell layout for pointer events.
+
+This paints ordinary shortcuts first and queues high-resolution artwork when the terminal and glyphs support it. The overlay may resize and overwrite the scratch image. Snapshots retain the text. Headless and monochrome draws skip the image and leave the scratch surface intact.
+
+### Draw a shortcut bar on a pixel surface
+
+Use `image.hint_bar(area, 10, 24, &items, options)?` on a `PixelSurface` or clipped `PixelCanvas`. The integer `Rect` is in absolute pixels. `Some(layout)` includes the same `layout.cells` as a terminal bar with `area.w / 10` columns and `area.h / 24` rows. Pass absolute pixels to `layout.hit(x, y)`. Use `layout.rect(slot.key)` to project a cell rectangle before clipping.
+
+If a visible glyph is unavailable or the type is too small, the call returns `None` and leaves the surface untouched. Draw `ui.hint_bar(dest, &items, options)?` in a terminal rectangle with the same column and row budget. A successful draw with no visible shortcuts still returns `Some(layout)`.
 
 ### Measure localized pixel labels
 

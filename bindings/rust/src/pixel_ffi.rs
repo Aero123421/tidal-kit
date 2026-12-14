@@ -1,6 +1,9 @@
 //! Private native declarations for include/tidal_pixels.h (ABI 1).
 //! Rust passes slices directly and uses the detailed PNG status entry point.
-use crate::{Gradient, ImageViewport, PathBounds, PathCommand, PixelTrace, TextMetrics, Transform};
+use crate::{
+    ffi, Gradient, ImageViewport, PathBounds, PathCommand, PixelTrace, Rect, TextMetrics, Theme,
+    Transform,
+};
 use std::ffi::c_void;
 
 type Context = *mut c_void;
@@ -17,6 +20,19 @@ pub struct PathNearest {
 }
 
 extern "C" {
+    pub fn tidal_pixels_hint_bar(
+        ctx: Context,
+        area: *const Rect,
+        cell_w: u32,
+        cell_h: u32,
+        items: *const ffi::Hint,
+        count: u32,
+        options: *const ffi::HintBarOptions,
+        theme: *const Theme,
+        slots: *mut ffi::HintPlacement,
+        out: *mut ffi::HintBarLayout,
+        clip: *mut Rect,
+    ) -> u32;
     pub fn tidal_pixels_version() -> u32;
     pub fn tidal_pixels_color_at(ctx: *const c_void, x: u32, y: u32) -> u32;
     pub fn tidal_pixels_view_init(

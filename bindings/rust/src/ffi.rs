@@ -2,8 +2,8 @@
 //! Use the matching library from this release (ABI 1 including snapshot).
 use super::{
     Bar, Bezier, Brush, DocumentHit, DocumentPosition, DocumentRange, DocumentRow, DocumentSpan,
-    FocusRegion, GridSpan, PaneMap, Plot, PopupOptions, Rect, Scale, SeriesPoint, Split, Theme,
-    TracePlot, TrackSpec, Transition,
+    FocusRegion, GridSpan, PaneMap, Plot, PopupOptions, Rect, Scale, SeriesPoint, Split, Style,
+    Theme, TracePlot, TrackSpec, Transition,
 };
 use std::ffi::c_void;
 
@@ -127,6 +127,54 @@ pub struct Hint {
 }
 
 #[repr(C)]
+pub struct HintBarOptions {
+    pub variant: u32,
+    pub alignment: u32,
+    pub gap: u32,
+    pub padding: u32,
+    pub wrap: u32,
+    pub hovered: u32,
+    pub selected: u32,
+    pub focused: u32,
+    pub pressed: u32,
+    pub disabled_lo: u32,
+    pub disabled_hi: u32,
+    pub overrides: u32,
+    pub key: Style,
+    pub label: Style,
+    pub surface: Style,
+    pub divider: Style,
+    pub primary: u32,
+    pub trailing: u32,
+    pub separator: *const u8,
+    pub separator_len: u32,
+    pub reserve: *const u32,
+    pub reserve_len: u32,
+}
+
+#[repr(C)]
+#[derive(Default, Clone, Copy)]
+pub struct HintPlacement {
+    pub bounds: Rect,
+    pub cap: Rect,
+    pub key: Rect,
+    pub label: Rect,
+    pub separator: Rect,
+    pub compact: u32,
+    pub disabled: u32,
+}
+
+#[repr(C)]
+#[derive(Default)]
+pub struct HintBarLayout {
+    pub frame: Rect,
+    pub variant: u32,
+    pub gap: u32,
+    pub padding: u32,
+    pub background: u32,
+}
+
+#[repr(C)]
 pub struct HintStyle {
     pub gap: u32,
     pub alignment: u32,
@@ -205,6 +253,16 @@ pub struct ImageMetrics {
     pub kind: u32,
 }
 
+#[cfg(feature = "pixels")]
+#[repr(C)]
+#[derive(Default)]
+pub struct OverlayMetrics {
+    pub width: u32,
+    pub height: u32,
+    pub cell_w: u32,
+    pub cell_h: u32,
+}
+
 #[repr(C)]
 #[derive(Default)]
 pub struct GridState {
@@ -267,6 +325,18 @@ extern "C" {
         theme: *const Theme,
         out: *mut FormLayout,
     ) -> u32;
+    pub fn tidal_theme_preset(preset: u32, out: *mut Theme) -> u32;
+    pub fn tidal_design_style(theme: *const Theme, role: u32, state: u32, out: *mut Style) -> u32;
+    pub fn tidal_hint_bar(
+        ctx: Context,
+        area: *const Rect,
+        items: *const Hint,
+        count: u32,
+        options: *const HintBarOptions,
+        theme: *const Theme,
+        slots: *mut HintPlacement,
+        out: *mut HintBarLayout,
+    ) -> u32;
     pub fn tidal_hints(
         ctx: Context,
         area: *const Rect,
@@ -307,6 +377,18 @@ extern "C" {
         alignments: *const u32,
         focused: u32,
         theme: *const Theme,
+    ) -> u32;
+    #[cfg(feature = "pixels")]
+    pub fn tidal_overlay_size(ctx: Context, area: *const Rect, out: *mut OverlayMetrics) -> u32;
+    #[cfg(feature = "pixels")]
+    pub fn tidal_overlay_rgb(
+        ctx: Context,
+        area: *const Rect,
+        data: *const u8,
+        len: u32,
+        width: u32,
+        height: u32,
+        background: u32,
     ) -> u32;
     pub fn tidal_measure_image(
         ctx: Context,

@@ -165,20 +165,33 @@ impl Tidal {
     }
 }
 
+fn raw_hints(items: &[Hint<'_>]) -> Result<[ffi::Hint; HintLayout::MAX_ITEMS]> {
+    if items.len() > HintLayout::MAX_ITEMS {
+        return Err(Error::InvalidHints);
+    }
+    let mut raw = [Hint::new("", "").raw(); HintLayout::MAX_ITEMS];
+    for (dest, item) in raw.iter_mut().zip(items) {
+        *dest = item.raw();
+    }
+    Ok(raw)
+}
+
+fn raw_index(index: Option<usize>, count: usize) -> Result<u32> {
+    match index {
+        None => Ok(0),
+        Some(i) if i < count => Ok(i as u32 + 1),
+        _ => Err(Error::InvalidHints),
+    }
+}
+
 fn hints(
     ui: Option<&mut Tidal>,
     area: Rect,
     items: &[Hint<'_>],
     style: HintStyle,
 ) -> Result<HintLayout> {
-    if items.len() > HintLayout::MAX_ITEMS {
-        return Err(Error::InvalidHints);
-    }
-    let pressed = match style.pressed {
-        None => 0,
-        Some(i) if i < items.len() => i as u32 + 1,
-        _ => return Err(Error::InvalidHints),
-    };
+    let raw = raw_hints(items)?;
+    let pressed = raw_index(style.pressed, items.len())?;
     let options = ffi::HintStyle {
         gap: style.gap,
         alignment: style.alignment as u32,
@@ -190,10 +203,6 @@ fn hints(
         label_bg: style.label.bg,
         label_attrs: style.label.attrs.0,
     };
-    let mut raw = [Hint::new("", "").raw(); HintLayout::MAX_ITEMS];
-    for (dest, item) in raw.iter_mut().zip(items) {
-        *dest = item.raw();
-    }
     let mut spans = [ffi::HintSpan::default(); HintLayout::MAX_ITEMS];
     // SAFETY: the optional screen is exclusive. Both disjoint arrays have
     // capacity for all items. Their UTF-8 slices remain live for this call,
@@ -233,4 +242,401 @@ fn hints(
         }
     }
     Ok(layout)
+}
+
+/// Requested or actual shortcut bar appearance.
+#[repr(u32)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum HintVariant {
+    #[default]
+    Minimal,
+    Keycaps,
+    Segmented,
+    Floating,
+    Toolbar,
+}
+
+/// Interaction states use original, zero-based indices and never move items.
+/// Override individual base styles or let the variant use the theme.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HintBarOptions<'a> {
+    pub variant: HintVariant,
+    pub alignment: Align,
+    /// Preferred columns between items. Zero requests two.
+    pub gap: u32,
+    /// Accent this item's key and label without selecting it.
+    pub primary: Option<usize>,
+    /// Right-align this item and those after it. Earlier items align left.
+    /// Overrides `alignment`.
+    pub trailing: Option<usize>,
+    /// Cells per side of the item. Keycaps also pad the key before the label.
+    /// None uses the variant default.
+    pub padding: Option<u32>,
+    /// Allow additional rows when available.
+    pub wrap: bool,
+    /// None uses the variant default. Some("") suppresses the separator.
+    pub separator: Option<&'a str>,
+    /// Preferred minimum content widths before padding, in original item order.
+    /// Supply at most one entry per item, each 0..=8192 columns. Zero and
+    /// omitted entries use natural widths. Unused space never receives hits.
+    /// Reservations drop together if needed to fit commands and captions.
+    pub reserve: &'a [u32],
+    pub hovered: Option<usize>,
+    pub selected: Option<usize>,
+    pub focused: Option<usize>,
+    pub pressed: Option<usize>,
+    /// Disabled shortcuts still occupy space but never receive hits.
+    pub disabled: &'a [usize],
+    pub theme: Theme,
+    pub key: Option<Style>,
+    pub label: Option<Style>,
+    pub surface: Option<Style>,
+    pub divider: Option<Style>,
+}
+
+impl Default for HintBarOptions<'_> {
+    fn default() -> Self {
+        Self {
+            variant: HintVariant::Minimal,
+            alignment: Align::Left,
+            gap: 2,
+            primary: None,
+            trailing: None,
+            padding: None,
+            wrap: false,
+            separator: None,
+            reserve: &[],
+            hovered: None,
+            selected: None,
+            focused: None,
+            pressed: None,
+            disabled: &[],
+            theme: Theme::default(),
+            key: None,
+            label: None,
+            surface: None,
+            divider: None,
+        }
+    }
+}
+
+impl HintBarOptions<'_> {
+    fn raw(&self, count: usize) -> Result<ffi::HintBarOptions> {
+        if self.reserve.len() > count || self.reserve.iter().any(|&width| width > 8192) {
+            return Err(Error::InvalidHints);
+        }
+        let mut disabled = 0u64;
+        for &i in self.disabled {
+            if i >= count {
+                return Err(Error::InvalidHints);
+            }
+            disabled |= 1u64 << i;
+        }
+        let overrides = u32::from(self.key.is_some())
+            | (u32::from(self.label.is_some()) << 1)
+            | (u32::from(self.surface.is_some()) << 2)
+            | (u32::from(self.divider.is_some()) << 3);
+        Ok(ffi::HintBarOptions {
+            variant: self.variant as u32,
+            alignment: self.alignment as u32,
+            gap: self.gap,
+            padding: self.padding.map_or(0, |n| n.saturating_add(1)),
+            wrap: self.wrap.into(),
+            hovered: raw_index(self.hovered, count)?,
+            selected: raw_index(self.selected, count)?,
+            focused: raw_index(self.focused, count)?,
+            pressed: raw_index(self.pressed, count)?,
+            disabled_lo: disabled as u32,
+            disabled_hi: (disabled >> 32) as u32,
+            overrides,
+            key: self.key.unwrap_or_default(),
+            label: self.label.unwrap_or_default(),
+            surface: self.surface.unwrap_or_default(),
+            divider: self.divider.unwrap_or_default(),
+            primary: raw_index(self.primary, count)?,
+            trailing: raw_index(self.trailing, count)?,
+            separator: self.separator.map_or(ptr::null(), str::as_ptr),
+            separator_len: self
+                .separator
+                .map_or(0, |s| u32::try_from(s.len()).unwrap_or(u32::MAX)),
+            reserve: if self.reserve.is_empty() {
+                ptr::null()
+            } else {
+                self.reserve.as_ptr()
+            },
+            reserve_len: self.reserve.len() as u32,
+        })
+    }
+}
+
+/// Rectangles relative to the clipped bar, in terminal cells.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct HintPlacement {
+    /// Full target including padding. Empty for hidden items.
+    pub bounds: Rect,
+    /// Key including any padding applied directly to it.
+    pub cap: Rect,
+    pub key: Rect,
+    pub label: Rect,
+    /// Divider before this item, outside the target.
+    pub separator: Rect,
+    pub compact: bool,
+    pub disabled: bool,
+}
+
+impl HintPlacement {
+    /// Caption chosen for the corresponding item. Check bounds for visibility.
+    pub fn label_text(self, item: Hint<'_>) -> &str {
+        if self.compact {
+            item.compact.unwrap_or(item.label)
+        } else {
+            item.label
+        }
+    }
+}
+
+/// Owned geometry, safe to retain after the items and options expire.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HintBarLayout {
+    /// Includes the border of a floating bar.
+    pub frame: Rect,
+    /// Floating and toolbar bars can fall back to keycaps in short areas.
+    pub variant: HintVariant,
+    pub gap: u32,
+    pub padding: u32,
+    /// Resolved 0xRRGGBB background beneath the bar.
+    pub background: u32,
+    pub shown: usize,
+    count: usize,
+    slots: [HintPlacement; Self::MAX_ITEMS],
+}
+
+impl Default for HintBarLayout {
+    fn default() -> Self {
+        Self {
+            frame: Rect::default(),
+            variant: HintVariant::Minimal,
+            gap: 0,
+            padding: 0,
+            background: 0,
+            shown: 0,
+            count: 0,
+            slots: [HintPlacement::default(); Self::MAX_ITEMS],
+        }
+    }
+}
+
+impl HintBarLayout {
+    pub const MAX_ITEMS: usize = HintLayout::MAX_ITEMS;
+
+    /// One placement per input, including hidden items.
+    pub fn slots(&self) -> &[HintPlacement] {
+        &self.slots[..self.count]
+    }
+
+    /// Original index at a local column and row. Skips disabled items and gaps.
+    pub fn hit(&self, x: u32, y: u32) -> Option<usize> {
+        self.slots().iter().position(|slot| {
+            let r = slot.bounds;
+            !slot.disabled && x >= r.x && x - r.x < r.w && y >= r.y && y - r.y < r.h
+        })
+    }
+}
+
+/// Measure a bar without opening a screen. Both dimensions must be 0..=8192.
+/// Use the clipped size to match [Tidal::hint_bar].
+pub fn measure_hint_bar(
+    width: u32,
+    height: u32,
+    items: &[Hint<'_>],
+    options: HintBarOptions<'_>,
+) -> Result<HintBarLayout> {
+    check_abi()?;
+    hint_bar(None, Rect::new(0, 0, width, height), items, options)
+}
+
+impl Tidal {
+    /// Paint a responsive bar, clearing only the first `frame.h` rows across
+    /// the clipped width. The layout takes local coordinates for pointer events.
+    /// Invalid indices, colors, gap or padding above 8192, over 64 items or
+    /// over 1 MiB of combined text including the separator return
+    /// [Error::InvalidHints] before painting.
+    ///
+    /// ```
+    /// use tidal_kit::{Hint, HintBarOptions, HintVariant, Theme, ThemePreset, Tidal};
+    /// let mut ui = Tidal::new(32, 3)?;
+    /// let items = [Hint::new("S", "保存"), Hint::new("Esc", "Cancel")];
+    /// let options = HintBarOptions {
+    ///     variant: HintVariant::Floating,
+    ///     theme: Theme::preset(ThemePreset::Harbor)?,
+    ///     disabled: &[1],
+    ///     ..Default::default()
+    /// };
+    /// let layout = ui.hint_bar(ui.area(), &items, options)?;
+    /// let key = layout.slots()[0].key;
+    /// assert_eq!(layout.hit(key.x, key.y), Some(0));
+    /// # Ok::<(), tidal_kit::Error>(())
+    /// ```
+    pub fn hint_bar(
+        &mut self,
+        area: Rect,
+        items: &[Hint<'_>],
+        options: HintBarOptions<'_>,
+    ) -> Result<HintBarLayout> {
+        hint_bar(Some(self), area, items, options)
+    }
+}
+
+fn hint_bar(
+    ui: Option<&mut Tidal>,
+    area: Rect,
+    items: &[Hint<'_>],
+    options: HintBarOptions<'_>,
+) -> Result<HintBarLayout> {
+    with_hint_bar(items, options, |raw, opts, slots, out| {
+        // SAFETY: the optional screen is exclusive. Input and output slices
+        // have equal lengths and all borrowed strings live through the call.
+        unsafe {
+            ffi::tidal_hint_bar(
+                ui.map_or(ptr::null_mut(), |ui| ui.ctx.as_ptr()),
+                &area,
+                raw.as_ptr(),
+                raw.len() as u32,
+                opts,
+                &options.theme,
+                slots.as_mut_ptr(),
+                out,
+            )
+        }
+    })?
+    .ok_or(Error::WrongAbi)
+}
+
+// Both painters consume identical records. Keep their storage and borrowed
+// strings alive together, then decode the common cell layout only on success.
+pub(crate) fn with_hint_bar(
+    items: &[Hint<'_>],
+    options: HintBarOptions<'_>,
+    paint: impl FnOnce(
+        &[ffi::Hint],
+        &ffi::HintBarOptions,
+        &mut [ffi::HintPlacement],
+        &mut ffi::HintBarLayout,
+    ) -> u32,
+) -> Result<Option<HintBarLayout>> {
+    let raw = raw_hints(items)?;
+    let raw_options = options.raw(items.len())?;
+    let mut slots = [ffi::HintPlacement::default(); HintBarLayout::MAX_ITEMS];
+    let mut out = ffi::HintBarLayout::default();
+    let shown = paint(
+        &raw[..items.len()],
+        &raw_options,
+        &mut slots[..items.len()],
+        &mut out,
+    );
+    if shown == u32::MAX {
+        return Err(Error::InvalidHints);
+    }
+    if shown == u32::MAX - 1 {
+        // TIDAL_PIXELS_USE_CELLS
+        return Ok(None);
+    }
+    let mut layout = HintBarLayout {
+        frame: out.frame,
+        variant: match out.variant {
+            0 => HintVariant::Minimal,
+            1 => HintVariant::Keycaps,
+            2 => HintVariant::Segmented,
+            3 => HintVariant::Floating,
+            4 => HintVariant::Toolbar,
+            _ => return Err(Error::WrongAbi),
+        },
+        gap: out.gap,
+        padding: out.padding,
+        background: out.background,
+        shown: shown as usize,
+        count: items.len(),
+        ..Default::default()
+    };
+    for (dest, slot) in layout.slots.iter_mut().zip(&slots[..items.len()]) {
+        *dest = HintPlacement {
+            bounds: slot.bounds,
+            cap: slot.cap,
+            key: slot.key,
+            label: slot.label,
+            separator: slot.separator,
+            compact: slot.compact != 0,
+            disabled: slot.disabled != 0,
+        };
+    }
+    Ok(Some(layout))
+}
+
+#[cfg(feature = "pixels")]
+impl Tidal {
+    /// Draw [Self::hint_bar] and try to queue a high-resolution overlay for
+    /// the next presentation. The grid keeps readable text for snapshots,
+    /// unsupported glyphs, cell-only terminals and resource limits.
+    ///
+    /// Dedicate one reusable [crate::PixelSurface] to these draws. The
+    /// overlay can resize and overwrite it. Headless and monochrome draws
+    /// leave it untouched. Always use the returned cell layout for input.
+    ///
+    /// ```
+    /// use tidal_kit::{Hint, HintBarOptions, PixelSurface, Tidal};
+    /// let mut scratch = PixelSurface::new(1, 1)?;
+    /// let mut ui = Tidal::new(32, 1)?;
+    /// let items = [Hint::new("S", "Save"), Hint::new("Esc", "Cancel")];
+    /// let layout = ui.present_hint_bar(ui.area(), &items, HintBarOptions::default(), &mut scratch)?;
+    /// assert_eq!(layout.hit(0, 0), Some(0));
+    /// assert!(ui.snapshot()?.contains("Save"));
+    /// # Ok::<(), tidal_kit::Error>(())
+    /// ```
+    pub fn present_hint_bar(
+        &mut self,
+        area: Rect,
+        items: &[Hint<'_>],
+        options: HintBarOptions<'_>,
+        scratch: &mut crate::PixelSurface,
+    ) -> Result<HintBarLayout> {
+        let mut area = self.area().intersection(area);
+        let cells = self.hint_bar(area, items, options)?;
+        if cells.shown == 0 {
+            return Ok(cells);
+        }
+        // Use the complete rows cleared by the cell painter, including
+        // alignment space. Further failures only skip the optional overlay.
+        area.h = cells.frame.h;
+        let mut m = ffi::OverlayMetrics::default();
+        // SAFETY: the grid is exclusive and the C-layout records are disjoint.
+        if unsafe { ffi::tidal_overlay_size(self.ctx.as_ptr(), &area, &mut m) } != 1 {
+            return Ok(cells);
+        }
+        if (scratch.width(), scratch.height()) != (m.width, m.height)
+            && scratch.resize(m.width, m.height).is_err()
+        {
+            return Ok(cells);
+        }
+        let image = Rect::new(0, 0, m.width, m.height);
+        let Ok(Some(painted)) = scratch.hint_bar(image, m.cell_w, m.cell_h, items, options) else {
+            return Ok(cells);
+        };
+        if painted.cells == cells && painted.clip == image {
+            let rgb = scratch.rgb();
+            // SAFETY: the separate surface keeps these tightly packed bytes
+            // live until copied. PixelSurface caps byte length below u32::MAX.
+            unsafe {
+                ffi::tidal_overlay_rgb(
+                    self.ctx.as_ptr(),
+                    &area,
+                    rgb.as_ptr(),
+                    rgb.len() as u32,
+                    m.width,
+                    m.height,
+                    cells.background,
+                );
+            }
+        }
+        Ok(cells)
+    }
 }

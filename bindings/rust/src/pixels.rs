@@ -1,6 +1,7 @@
 //! Optional RGB drawing. See include/tidal_pixels.h for the underlying ABI.
 use crate::{
-    pixel_ffi as ffi, viewport, Error, ImageOptions, ImageViewport, Rect, Result, Sampling, Tidal,
+    hints, pixel_ffi as ffi, viewport, Error, Hint, HintBarLayout, HintBarOptions, ImageOptions,
+    ImageViewport, Rect, Result, Sampling, Tidal,
 };
 use std::{ffi::c_void, fmt, ptr::NonNull, slice};
 
@@ -129,6 +130,45 @@ impl PixelTrace {
         // SAFETY: the borrowed C-layout plot and writable float pair are disjoint.
         let ok = unsafe { ffi::tidal_pixels_trace_point(self, index, value, &mut out) };
         (ok == 1).then_some((out[0], out[1]))
+    }
+}
+
+/// Cell placements and the absolute pixel mapping used for this draw.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PixelHintBarLayout {
+    pub cells: HintBarLayout,
+    /// Visible portion of the area after applying the current clip.
+    pub clip: Rect,
+    pub area: Rect,
+    pub cell_width: u32,
+    pub cell_height: u32,
+}
+
+impl PixelHintBarLayout {
+    /// Project a local cell rectangle into absolute pixels before clipping.
+    pub fn rect(&self, local: Rect) -> Rect {
+        Rect::new(
+            self.area
+                .x
+                .saturating_add(local.x.saturating_mul(self.cell_width)),
+            self.area
+                .y
+                .saturating_add(local.y.saturating_mul(self.cell_height)),
+            local.w.saturating_mul(self.cell_width),
+            local.h.saturating_mul(self.cell_height),
+        )
+    }
+
+    /// Original shortcut index at an absolute pixel, respecting the draw clip.
+    pub fn hit(&self, x: u32, y: u32) -> Option<usize> {
+        if x.checked_sub(self.clip.x)? >= self.clip.w || y.checked_sub(self.clip.y)? >= self.clip.h
+        {
+            return None;
+        }
+        self.cells.hit(
+            x.checked_sub(self.area.x)?.checked_div(self.cell_width)?,
+            y.checked_sub(self.area.y)?.checked_div(self.cell_height)?,
+        )
     }
 }
 
@@ -594,6 +634,66 @@ impl PixelSurface {
         PixelCanvas { image: self }
     }
 
+    /// Paint shortcuts in an absolute pixel area. Start with 10 by 24 pixels
+    /// per cell. Area endpoints and positive cell dimensions must be <= 8192.
+    /// `Ok(None)` requests [Tidal::hint_bar] for unavailable glyphs or type
+    /// too small to draw. Both fallback and errors leave the image untouched.
+    ///
+    /// ```
+    /// use tidal_kit::{Hint, HintBarOptions, ImageOptions, PixelSurface, Rect, Tidal};
+    /// let mut image = PixelSurface::new(240, 24)?;
+    /// let mut ui = Tidal::new(24, 1)?;
+    /// let items = [Hint::new("S", "保存")];
+    /// let options = HintBarOptions::default();
+    /// let area = Rect::new(0, 0, 240, 24);
+    /// let cells = match image.hint_bar(area, 10, 24, &items, options)? {
+    ///     Some(layout) => {
+    ///         let dest = ui.area();
+    ///         image.draw_to(&mut ui, dest, ImageOptions::default())?;
+    ///         layout.cells
+    ///     }
+    ///     None => ui.hint_bar(ui.area(), &items, options)?,
+    /// };
+    /// assert_eq!(cells.shown, 1);
+    /// # Ok::<(), tidal_kit::Error>(())
+    /// ```
+    pub fn hint_bar(
+        &mut self,
+        area: Rect,
+        cell_width: u32,
+        cell_height: u32,
+        items: &[Hint<'_>],
+        options: HintBarOptions<'_>,
+    ) -> Result<Option<PixelHintBarLayout>> {
+        let mut clip = Rect::default();
+        let cells = hints::with_hint_bar(items, options, |raw, opts, slots, out| {
+            // SAFETY: exclusive live surface. Both slices have count entries,
+            // outputs are disjoint, and native code retains no borrowed text.
+            unsafe {
+                ffi::tidal_pixels_hint_bar(
+                    self.ctx.as_ptr(),
+                    &area,
+                    cell_width,
+                    cell_height,
+                    raw.as_ptr(),
+                    raw.len() as u32,
+                    opts,
+                    &options.theme,
+                    slots.as_mut_ptr(),
+                    out,
+                    &mut clip,
+                )
+            }
+        })?;
+        Ok(cells.map(|cells| PixelHintBarLayout {
+            cells,
+            clip,
+            area,
+            cell_width,
+            cell_height,
+        }))
+    }
+
     /// Draw into a terminal cell rectangle. Uses the same presentation and
     /// fallback rules as [Tidal::draw_rgb], including opt-in native panes.
     pub fn draw_to(&self, ui: &mut Tidal, area: Rect, options: ImageOptions) -> Result<()> {
@@ -713,6 +813,20 @@ impl PixelCanvas<'_> {
         }
         let guard = Clip(self.image);
         paint(&mut guard.0.canvas())
+    }
+
+    /// Like [PixelSurface::hint_bar]. The current clip limits drawing and
+    /// pointer hits while layout uses the full area.
+    pub fn hint_bar(
+        &mut self,
+        area: Rect,
+        cell_width: u32,
+        cell_height: u32,
+        items: &[Hint<'_>],
+        options: HintBarOptions<'_>,
+    ) -> Result<Option<PixelHintBarLayout>> {
+        self.image
+            .hint_bar(area, cell_width, cell_height, items, options)
     }
 
     /// Fill the current clip.

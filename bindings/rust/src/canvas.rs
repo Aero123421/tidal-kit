@@ -1,8 +1,8 @@
 //! Compose controls in clipped, local coordinates on one cell grid.
 use crate::{
     ffi, widgets::drawn, Align, AnsiOptions, Attrs, ButtonState, Cell, Document, DocumentSpan,
-    Error, FormLayout, FormRow, Hint, HintLayout, HintStyle, ImageMetrics, ImageOptions, Layer,
-    LayerOptions, Rect, Result, Style, Theme, Tidal, Wrap,
+    Error, FormLayout, FormRow, Hint, HintBarLayout, HintBarOptions, HintLayout, HintStyle,
+    ImageMetrics, ImageOptions, Layer, LayerOptions, Rect, Result, Style, Theme, Tidal, Wrap,
 };
 
 impl Rect {
@@ -365,6 +365,30 @@ impl Canvas<'_> {
     /// `canvas.view(area).view(layout.input).bounds()` for absolute input cells.
     pub fn form_row(&mut self, area: Rect, row: FormRow<'_>, theme: Theme) -> Result<FormLayout> {
         self.ui.form_row(self.absolute(area), row, theme)
+    }
+
+    /// Like [Tidal::present_hint_bar], clipped to this canvas. Use the
+    /// returned layout with pointer coordinates local to the clipped bar.
+    #[cfg(feature = "pixels")]
+    pub fn present_hint_bar(
+        &mut self,
+        area: Rect,
+        items: &[Hint<'_>],
+        options: HintBarOptions<'_>,
+        scratch: &mut crate::PixelSurface,
+    ) -> Result<HintBarLayout> {
+        self.ui
+            .present_hint_bar(self.absolute(area), items, options, scratch)
+    }
+
+    /// Like [Tidal::hint_bar]. Placements are local to the clipped bar.
+    pub fn hint_bar(
+        &mut self,
+        area: Rect,
+        items: &[Hint<'_>],
+        options: HintBarOptions<'_>,
+    ) -> Result<HintBarLayout> {
+        self.ui.hint_bar(self.absolute(area), items, options)
     }
 
     /// Like [Tidal::hints], with local coordinates. Span positions are

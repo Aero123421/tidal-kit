@@ -21,6 +21,7 @@
 mod app;
 mod canvas;
 mod cells;
+mod design;
 mod diff;
 mod document;
 mod ffi;
@@ -61,6 +62,7 @@ pub use cells::{
     ansi_width, color_scale, contrast_ratio, indexed_color, ink, wrapped_height, AnsiColors,
     AnsiOptions, Cell, IndexedColor, Oklch, Wrap,
 };
+pub use design::{DesignRole, DesignState, ThemePreset};
 pub use diff::{DiffInfo, DiffView};
 pub use document::{
     Document, DocumentHit, DocumentPosition, DocumentRange, DocumentRow, DocumentSpan,
@@ -75,7 +77,10 @@ pub use form::{layout_form_row, FormLayout, FormRow, FormStatus};
 pub use grid::{
     DataGrid, GridEffect, GridFrame, GridOptions, GridOrder, GridSort, GridSpan, GridState,
 };
-pub use hints::{layout_hints, Hint, HintLayout, HintSpan, HintStyle};
+pub use hints::{
+    layout_hints, measure_hint_bar, Hint, HintBarLayout, HintBarOptions, HintLayout, HintPlacement,
+    HintSpan, HintStyle, HintVariant,
+};
 pub use input::{Button, Event, Key, Modifiers, MouseKind, MousePixels, Parser};
 pub use interaction::{Gesture, GestureResult, MapMode, PaneMap, Slider, SliderResult};
 pub use layer::{Layer, LayerOptions};
@@ -86,7 +91,8 @@ pub use paths::{FillRule, PathBounds, PathCommand, PathNearest, Transform, Vecto
 #[cfg(feature = "pixels")]
 pub use pixels::{
     Gradient, GradientKind, GradientSpread, GradientStop, PixelCanvas, PixelError, PixelFont,
-    PixelRect, PixelSurface, PixelTrace, PixelTraceOptions, PngOptions, TextMetrics,
+    PixelHintBarLayout, PixelRect, PixelSurface, PixelTrace, PixelTraceOptions, PngOptions,
+    TextMetrics,
 };
 pub use scale::{Scale, SeriesPoint};
 pub use session::{DrawFrame, Session, SessionOptions, SessionStep, StopHandle};
@@ -213,7 +219,7 @@ impl fmt::Display for Error {
             Self::InvalidFocus => {
                 "check focus capacity, unique nonzero IDs and omit modal regions when closed"
             }
-            Self::InvalidHints => "invalid shortcut hint count, text length, style or width",
+            Self::InvalidHints => "invalid shortcut count, text length, index, style or dimensions",
             Self::InvalidForm => "expected form dimensions of 0..8192 and at most 1 MiB of text",
             Self::InvalidGrid => "invalid grid dimensions, index, column options or layout",
             Self::GridBatchFull => "visible grid labels exceed 16 MiB",
@@ -239,6 +245,7 @@ impl std::error::Error for Error {}
 pub type Result<T> = std::result::Result<T, Error>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[repr(transparent)]
 pub struct Attrs(u32);
 impl Attrs {
     pub const BOLD: Self = Self(1);
@@ -266,6 +273,7 @@ impl BitOrAssign for Attrs {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(C)]
 pub struct Style {
     pub fg: u32,
     pub bg: u32,
