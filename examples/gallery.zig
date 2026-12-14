@@ -31,6 +31,7 @@ const palettes = [_]Palette{
     .{ .name = "Orchid", .accent = 0xff8cdc, .second = 0x9984fc, .sun = 0xffceeb, .zenith = 0x170e3d, .horizon = 0xe655bd },
 };
 const pages = [_]Str{ "Pixels", "Motion", "Inputs", "Type", "Logs" };
+const titles = [_]Str{ "Twilight lake", "Rosette study", "Beacon settings", "Rich text", "Virtual log" };
 const speeds = [_]f32{ 0.25, 0.5, 1, 1.5, 2, 3 };
 const rates = [_]Str{ "0.25×", "0.50×", "1.00×", "1.50×", "2.00×", "3.00×" };
 const curves = [_]ui.graphics.Curve{ .linear, .smooth, .sine, .cubic_out, .back_out };
@@ -491,16 +492,58 @@ const Gallery = struct {
         }
         widget.label(row(inner, inner.h - 2), "Any key to return", .center, .{ .fg = muted, .bg = panel });
     }
+    fn preview(self: *Gallery, screen: Canvas) void {
+        // Keep the same scratch bounds as the full landscape. A very short
+        // terminal can still be hundreds of columns wide.
+        const c = ui.layout.center(screen, 144, 44);
+        if (c.w == 0 or c.h == 0) return;
+        const p = palettes[self.palette];
+        // Ctrl+C works even while q is text input or dismisses help.
+        const exit: Str = switch (c.w) {
+            1 => if (self.editing or self.help) "↔" else "q",
+            2...5 => "^C",
+            6...10 => "Ctrl+C",
+            else => "Ctrl+C quit",
+        };
+        widget.label(row(c, c.h - 1), exit, .center, bold(p.accent));
+        if (c.h < 2) return;
+        const size: Str = if (c.w >= 17) "Resize to 52 × 16" else if (c.w >= 15) "Resize to 52×16" else if (c.w >= 5) "52×16" else "↔";
+        widget.label(row(c, c.h - 2), size, .center, s(muted));
+        if (c.h < 3 or c.w < 7) return;
+        widget.label(row(c, 0), "Gallery", .left, bold(ink));
+        if (c.w >= 15) {
+            const title = if (self.help) "Help" else if (self.editing) "Editing" else pages[self.scene];
+            widget.label(row(c, 0), title, .right, s(p.accent));
+        }
+        if (c.h < 4 or c.w < 16) return;
+        const body = dim(c, 0, 1, c.w, c.h - 3);
+        if (self.help) return widget.label(body, "Any key to close", .center, s(ink));
+        if (self.scene < 2 and body.h == 1) return widget.label(body, titles[self.scene], .center, s(ink));
+        switch (self.scene) {
+            0 => landscape(body, p, self.time, self.mono),
+            1 => ribbons(body, p, self.time, self.shape),
+            2 => {
+                widget.field(row(body, 0), &self.editor, "Enter a name", self.editing, .{ .bg = bg, .accent = p.accent, .selected = panel });
+                if (self.rejected) return widget.label(row(body, 1), "Paste rejected", .left, bold(p.accent));
+                _ = body.print(0, 1, "Intensity {d}%", .{self.gain}, s(ink));
+                widget.label(row(body, 2), p.name, .left, s(p.accent));
+            },
+            3 => if (body.h >= 4) self.types(body, p) else widget.label(body, files[self.syntax], .left, bold(p.accent)),
+            else => {
+                self.log_rows = body.h;
+                _ = self.first.drawStyled(body, count, s(ink), p, paintLog);
+            },
+        }
+    }
+
     pub fn draw(self: *Gallery, screen: Canvas, frame: ui.app.Frame) void {
         screen.clear(s(ink));
         self.small = screen.w < 52 or screen.h < 16;
         self.reduced = frame.reduced_motion;
         if (self.small) {
-            _ = screen.text(1, 1, "TIDAL  /  Gallery", bold(ink));
-            _ = screen.text(1, 3, "Resize to 52 × 16    Ctrl+C exits", s(muted));
             self.tab_width = 0;
             self.last = null;
-            return;
+            return self.preview(screen);
         }
         if (self.last) |last| {
             if (self.animating() and frame.focused and !self.reduced) {
@@ -531,7 +574,7 @@ const Gallery = struct {
             const desc = std.fmt.bufPrint(&label, "{d} {s}", .{ i + 1, name }) catch unreachable;
             widget.label(tab, if (self.tab_width == 9) name else desc, .center, fill);
         }
-        const title = ([_]Str{ "Twilight lake", "Rosette study", "Beacon settings", "Rich text", "Virtual log" })[self.scene];
+        const title = titles[self.scene];
         const caption = ([_]Str{ "Half-block rendering", "Easing & curves", "Live preview", "Markdown + syntax", "1,000,000 rows" })[self.scene];
         const title_y: usize = if (self.compact) 2 else 3;
         _ = c.print(0, title_y, "0{d}", .{self.scene + 1}, bold(p.accent));
@@ -603,7 +646,7 @@ test "all scenes, reduced motion, tiny screens, navigation and help" {
     var clip: [240]u8 = undefined;
     var lab = Gallery{ .editor = widget.Editor.init(&data), .paste = .{ .storage = &clip } };
     var frame = ui.app.Frame{ .seconds = 1, .focused = true, .last = .{} };
-    for ([_][2]usize{ .{ 10, 2 }, .{ 52, 16 }, .{ 66, 19 }, .{ 80, 24 }, .{ 96, 36 }, .{ 124, 42 }, .{ 200, 70 } }) |size| {
+    for ([_][2]usize{ .{ 10, 2 }, .{ 16, 4 }, .{ 40, 10 }, .{ 52, 16 }, .{ 66, 19 }, .{ 80, 24 }, .{ 96, 36 }, .{ 124, 42 }, .{ 200, 70 } }) |size| {
         var grid = try ui.Grid.init(std.testing.allocator, size[0], size[1]);
         defer grid.deinit();
         for (0..5) |i| {
@@ -630,6 +673,42 @@ test "all scenes, reduced motion, tiny screens, navigation and help" {
     for ("海") |b| _ = lab.event(.{ .paste_byte = b });
     _ = lab.event(.paste_end);
     try std.testing.expectEqualStrings("海", lab.editor.text());
+}
+
+test "gallery previews reserve exit and resize rows through editing and reflow" {
+    const t = std.testing;
+    var data: [32]u8 = undefined;
+    var clip: [32]u8 = undefined;
+    var lab = Gallery{ .editor = widget.Editor.init(&data), .paste = .{ .storage = &clip }, .mono = true };
+    var screen = try ui.testing.init(t.allocator, &lab, 52, 16, .{ .mode = .mono });
+    defer screen.deinit();
+    _ = screen.step(0);
+    const old_tab = lab.tab_x + lab.tab_width;
+    for ([_][2]usize{ .{ 210, 10 }, .{ 40, 10 }, .{ 26, 6 }, .{ 16, 4 } }) |size| {
+        try screen.resize(size[0], size[1]);
+        _ = screen.step(0);
+        try screen.expectContains(if (size[0] >= 17) "Resize to 52 × 16" else "Resize to 52×16");
+        try screen.expectContains("Ctrl+C quit");
+        screen.click(old_tab, lab.tab_y);
+        try t.expect(lab.scene == 0 and !lab.animating());
+    }
+    try screen.expectContains("Twilight lake");
+    screen.feed("3\rq");
+    _ = screen.step(0);
+    try screen.expectContains("Editing");
+    try screen.expectContains("Ctrl+C quit");
+    try t.expectEqualStrings("q", lab.editor.text());
+    try screen.resize(4, 2);
+    _ = screen.step(0);
+    try screen.expectContains("^C");
+    _ = screen.press(.escape);
+    try screen.resize(1, 1);
+    _ = screen.step(0);
+    try screen.expectContains("q");
+    try screen.resize(52, 16);
+    _ = screen.step(0);
+    try screen.expectContains("Beacon settings");
+    try t.expect(lab.tab_width > 0);
 }
 
 test "pause, help, palette, editing shortcuts and timeline" {

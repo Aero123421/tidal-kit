@@ -106,17 +106,10 @@ const Tide = struct {
         m.pointer_space = space;
         m.group.begin();
     }
-    pub fn draw(m: *Tide, c: ui.Canvas, frame: ui.app.Frame) void {
-        m.tick(frame);
-        m.begin(.{ .w = c.w, .h = c.h }, 0, 0);
-        defer m.group.end();
-        const ink = ui.Style{ .fg = mint, .bg = 0x081529 };
-        c.clear(ink);
-        _ = c.text(1, 0, "Paper Tide", ink);
-        if (c.w < 38 or c.h < 10) return;
-        const pix = ui.graphics.Pixels.braille(c.view(.{ .y = 1, .w = c.w, .h = c.h - 4 }));
+    fn drawSea(m: *const Tide, c: ui.Canvas) void {
+        const pix = ui.graphics.Pixels.braille(c);
         const w = f(c.w * 2);
-        const h = f((c.h - 4) * 4);
+        const h = f(c.h * 4);
         pix.disc(i(w * 0.74), i(h * 0.22), i(@min(w, h) * 0.095), 0xffdcab);
         for (0..sea.len) |k| {
             var prev = i(h * m.wave(0, k));
@@ -128,11 +121,48 @@ const Tide = struct {
         }
         const bx = i(w * 0.4);
         const by = i(h * m.wave(0.4, 2));
-        for (0..9) |n| {
+        // Short previews have less sky above the waterline.
+        const sail = @min(9, bx, @max(1, by - 2));
+        for (0..@as(usize, @intCast(sail))) |n| {
             const y: i32 = @intCast(n);
-            pix.line(bx - y, by - 11 + y, bx, by - 11 + y, 0xfff2de);
+            pix.line(bx - y, by - sail - 2 + y, bx, by - sail - 2 + y, 0xfff2de);
         }
-        pix.line(bx - 9, by - 1, bx + 8, by - 1, 0xffac88);
+        pix.line(bx - sail, by - 1, bx + sail - 1, by - 1, 0xffac88);
+    }
+    fn preview(m: *const Tide, c: ui.Canvas, ink: ui.Style) void {
+        if (c.w == 0 or c.h == 0) return;
+        const footer = c.view(.{ .y = c.h - 1, .w = c.w, .h = 1 });
+        _ = ui.hints.draw(footer, &.{
+            .{ .key = "Space", .label = m.label(), .compact = "", .priority = 2 },
+            .{ .key = "←→", .label = "wind", .compact = "", .priority = 3 },
+            .{ .key = if (m.can_switch) "M" else "", .label = "pixels" },
+            .{ .key = "q", .label = "quit", .compact = if (c.w < 6) "" else null, .priority = 4 },
+        }, .{ .alignment = .center, .key = ink, .label = ink }) catch unreachable;
+        if (c.h < 2) return;
+        const size: []const u8 = if (c.w >= 17) "Resize to 38 × 10" else if (c.w >= 15) "Resize to 38×10" else if (c.w >= 5) "38×10" else "↔";
+        ui.widgets.label(c.view(.{ .y = c.h - 2, .w = c.w, .h = 1 }), size, .center, ink);
+        if (c.h < 3 or c.w < 10) return;
+        _ = c.text(0, 0, "Paper Tide", ink);
+        if (c.h == 4 and c.w >= 15) {
+            const status = c.view(.{ .y = 1, .w = c.w, .h = 1 });
+            _ = status.print(0, 0, "Wind {d}%", .{i(m.wind * 100)}, ink);
+            ui.widgets.label(status, m.label(), .right, ink);
+        } else if (c.w >= 15) {
+            var buf: [16]u8 = undefined;
+            const wind = std.fmt.bufPrint(&buf, "{d}%", .{i(m.wind * 100)}) catch unreachable;
+            ui.widgets.label(c, wind, .right, ink);
+        }
+        if (c.h >= 5) m.drawSea(c.view(.{ .y = 1, .w = c.w, .h = c.h - 3 }));
+    }
+    pub fn draw(m: *Tide, c: ui.Canvas, frame: ui.app.Frame) void {
+        m.tick(frame);
+        m.begin(.{ .w = c.w, .h = c.h }, 0, 0);
+        defer m.group.end();
+        const ink = ui.Style{ .fg = mint, .bg = 0x081529 };
+        c.clear(ink);
+        if (c.w < 38 or c.h < 10) return m.preview(c, ink);
+        _ = c.text(1, 0, "Paper Tide", ink);
+        m.drawSea(c.view(.{ .y = 1, .w = c.w, .h = c.h - 4 }));
         const row = c.h - 3;
         m.group.add(.play, box(1, f(row), 7, 1), .button) catch unreachable;
         m.group.add(.wind, box(16, f(row), f(c.w - 23), 1), .slider) catch unreachable;
@@ -231,6 +261,40 @@ test "wind reaches both cell endpoints and keeps its last value through reflow" 
     _ = screen.step(0);
     _ = screen.dispatch(.{ .mouse = .{ .x = 23, .y = 7, .kind = .release, .button = .left } });
     try std.testing.expectEqual(0.5, m.wind);
+}
+
+test "paper tide keeps keyboard feedback while the pointer controls are hidden" {
+    const t = std.testing;
+    var m = Tide{ .can_switch = true };
+    var screen = try ui.testing.init(t.allocator, &m, 40, 10, .{ .mode = .mono, .reduced_motion = true });
+    defer screen.deinit();
+    _ = screen.step(0);
+    _ = screen.dispatch(.{ .mouse = .{ .x = 24, .y = 7, .kind = .press, .button = .left } });
+    try t.expect(m.group.held == .wind and m.wind == 0.5);
+    try screen.resize(26, 6);
+    _ = screen.step(0);
+    try screen.expectContains("Paper Tide");
+    try screen.expectContains("Resize to 38 × 10");
+    try screen.expectContains("q quit");
+    try t.expect(m.group.len == 0 and m.group.held == null);
+    _ = screen.dispatch(.{ .mouse = .{ .x = 16, .y = 7, .kind = .release, .button = .left } });
+    try screen.resize(16, 4);
+    _ = screen.press(.right);
+    _ = screen.step(0);
+    try screen.expectContains("Wind 55%");
+    try screen.expectContains("Step");
+    try screen.expectContains("Resize to 38×10");
+    try screen.expectContains("q quit");
+    try screen.resize(4, 2);
+    _ = screen.step(0);
+    try screen.expectContains("q");
+    try screen.resize(1, 1);
+    _ = screen.step(0);
+    try screen.expectContains("q");
+    try screen.resize(40, 10);
+    _ = screen.step(0);
+    try screen.expectContains("55%");
+    try t.expect(m.group.len == 2);
 }
 
 test "buttonless motion restores hover without seeking or clicking" {
