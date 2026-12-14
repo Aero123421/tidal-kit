@@ -140,7 +140,7 @@ if (result !== undefined) process.stdout.write(result);
 
 このメモ欄は入力に合わせて画面の下端まで広がります。`draft.heightForWidth(width, maxRows)` は表示位置を動かさず、指定した幅（0～8,192 セル）で編集に必要な表示行数を返します。上限を省くと全行を数え、幅か上限が 0 なら 0 を返します。幅がある場合、空のメモにも 1 行、末尾が行幅ぴったりならカーソル用にさらに 1 行が必要です。
 
-`draft.wrap` に `"word"` を指定すると半角空白やタブの直後を優先し、`"glyph"` では書記素クラスタの境界で折り返します。どちらも空白、タブ、元の改行を保持します。タブ位置は表示行の先頭から 4 セルごとです。幅に収まらないクラスタは `…` と表示します。既定の `null` では横スクロールします。`value` を代入しても折り返し設定は変わりません。設定を切り替えると選択範囲、履歴、リビジョンを保ったままドラッグを終了します。マウス操作の前に再描画してください。上下矢印と Page Up・Page Down は表示行、Home・End と `state`、`moveTo` は元の論理行を基準にします。
+`draft.wrap` に `"word"` を指定すると半角空白やタブの直後を優先し、`"glyph"` では書記素クラスタの境界で折り返します。日本語と英語が混じる文章には `"prose"` が使えます。どのモードでも空白、タブ、元の改行を保持します。タブ位置は表示行の先頭から 4 セルごとです。幅に収まらないクラスタは `…` と表示します。既定の `null` では横スクロールします。`value` を代入しても折り返し設定は変わりません。設定を切り替えると選択範囲、履歴、リビジョンを保ったままドラッグを終了します。マウス操作の前に再描画してください。上下矢印と Page Up・Page Down は表示行、Home・End と `state`、`moveTo` は元の論理行を基準にします。
 
 - 矢印、Shift での選択、Backspace、Delete は Unicode 17 の拡張書記素クラスタ単位です。たとえば `क्षि` や結合記号が 5 個付いた文字は Backspace 1 回で削除できます。CRLF も一度に移動、削除します。
 - `draft.state` の `row` と `column` は 0 起点の行と端末のセル列、`lineCount` は総行数です。選択範囲の `selectionStart` と `selectionEnd` は UTF-8 のバイト位置で、終端を含みません。選択した文字列は `draft.selectedText` で取得できます。
@@ -774,6 +774,7 @@ drawLoad(83, 1);
 - `colorScale(stops, size)` は 1～256 色を OKLab で等間隔に補間し、1～65,536 個の RGB 値を `Uint32Array` で返します。`ink(bg, dark, light)` は背景とコントラストが高い方の文字色を選びます。既定の候補は黒と白です。`contrastRatio(fg, bg)` で 1～21 の比を確認できます。どちらも現在の色モードを使い、末尾に `"rgb"`、`"indexed"`、`"mono"` を指定することもできます。インデックス色では標準の xterm 配色で計算します。モノクロでは暗い候補を選び、比は不明のため `null` です。
 - 色相を変えるには `const tone = ui.oklchFromRGB(0x69e1e5)` で変換し、`ui.oklchToRGB({ ...tone, h: tone.h + 30 })` で 30 度回転させます。色相は 360 度で一周し、sRGB に収まらない場合は彩度を下げます。スライダーには `ui.oklchMaxChroma(tone.l, tone.h)` で無彩色から連続する彩度の上限を求めます。青の付近ではさらに彩度を上げると再び色域内に入る場合があるため、任意の色の判定には `ui.oklchInGamut(tone)` を使います。`const { index, color } = ui.indexedColor(0x69e1e5)` で表示モードに関係なく xterm の固定パレット番号と対応する RGB 値を確認できます。
 - `wrappedHeight(text, width, { maxRows, wrap })` は折り返し後の行数を数えます。幅の既定値は領域の幅です。`wrappedText(text, { x, y, width, height, offset, wrap, fg, bg, attrs })` は空行を含む描画行数を返し、余ったセルは変更しません。既定の `"word"` は折り返し位置の空白を省きます。字下げを維持するには両方に `"glyph"` を指定します。CR・LF・CRLF で改行し、末尾の改行による余分な行は加えません。領域より幅の広い文字は `…` になります。
+- 両方に `{ wrap: "prose" }` を渡すと、句読点や閉じ括弧、小書きの仮名ができるだけ行頭に来ないように折り返します。折り返し位置の空白は省きます。例えば `ui.document("海辺。明日", 4, { wrap: "prose" })` では `海`、`辺。`、`明日` の 3 行になります。`doc.reflow(width)` で幅を変えても設定は維持されます。`doc.reflow(width, { wrap: "word" })` で既定の設定に戻せます。
 
 ### 不規則な間隔の測定値を描く
 

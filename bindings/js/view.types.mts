@@ -41,6 +41,12 @@ bindCanvasPointer(canvas, renderer, focus, () => {}, { hover: true })();
 const draft = ui.textArea({ wrap: "word" });
 const rows: number = draft.heightForWidth(ui.width, ui.height);
 draft.wrap = "glyph";
+draft.wrap = "prose";
+const prose = ui.document("海辺。明日", 4, { wrap: "prose" });
+prose.reflow(6, { wrap: "prose" });
+ui.wrappedHeight(prose.text, 6, { wrap: prose.wrap });
+ui.region().wrappedText(prose.text, { wrap: "prose" });
+ui.textArea({ value: prose.text, wrap: "prose" });
 draft.wrap = null;
 // @ts-expect-error Disable soft wrapping with null.
 draft.wrap = "none";

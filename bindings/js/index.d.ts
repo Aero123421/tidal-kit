@@ -187,11 +187,13 @@ export declare class Tiles {
   /** Arrow, page, home or end navigation across pages. Null for no move. */
   step(index: number, code: KeyCode): number | null;
 }
-export type Wrap = "word" | "glyph";
+/** Prose also looks for breaks around East Asian characters and keeps
+ * common punctuation with its text when space permits. */
+export type Wrap = "word" | "glyph" | "prose";
 export interface WrappedTextOptions extends Bounds, Style {
   /** First wrapped row to display, zero-based. */
   offset?: number;
-  /** Default word. Glyph keeps indentation and all spaces. */
+  /** Default word. Word and prose omit spaces at soft breaks. Glyph keeps all spaces. */
   wrap?: Wrap;
 }
 /** A clipped image target for this draw. Later overlays can force cell output. */
@@ -751,8 +753,9 @@ export declare class TextArea {
   readonly inputKey: symbol | undefined;
   /** Assignment resets history, selection and the editor's private clipboard. */
   value: string;
-  /** "word" prefers breaks after ASCII spaces and tabs. "glyph" wraps by
-   * grapheme. Set null to scroll horizontally. Redraw before pointer input. */
+  /** "word" prefers breaks after ASCII spaces and tabs. "prose" adds East Asian
+   * break opportunities. "glyph" wraps by grapheme. All modes preserve spaces.
+   * Set null to scroll horizontally. Redraw before pointer input. */
   wrap: Wrap | null;
   /** Editable rows including space for the caret, without moving the viewport.
    * Width 0..8192 cells. Optional maxRows 0..4294967295. */

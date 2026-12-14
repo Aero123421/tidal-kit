@@ -1,7 +1,7 @@
 import { codes, buttons, kinds, syncResult, rowLimit, inputSequence, inputStarts, clipboardEditor, pointerFrame, pointerOwner } from "./input.js";
 import { submitBatch } from "./batch.js";
 import { DataGrid, createDataGrid } from "./data-grid.js";
-import { TextArea, createTextArea, areaLayout } from "./text-area.js";
+import { TextArea, createTextArea, areaLayout, wrapMode } from "./text-area.js";
 import { Picker, createPicker } from "./picker.js";
 export { DataGrid, Picker, TextArea };
 // The same ABIv1 drawing core is used by the Zig and native clients.
@@ -45,12 +45,6 @@ function colorMode(mode) {
   const value = ["rgb", "indexed", "mono"].indexOf(mode);
   if (value < 0) throw new RangeError("Expected rgb, indexed or mono");
   return value;
-}
-
-function wrapMode(wrap) {
-  if (wrap === "word") return 0;
-  if (wrap === "glyph") return 1;
-  throw new RangeError("Expected word or glyph wrapping");
 }
 
 function imageBounds(bounds = {}) {
@@ -346,7 +340,7 @@ export class Tidal {
     const length = this.#encode(value);
     const rows = w.tidal_wrapped_height(this.#scratch, length, uint(width, "width", 8192),
       uint(maxRows, "maxRows", 0xffffffff), wrapMode(wrap));
-    if (rows === -1) throw new Error("Tidal wrapped text measurement failed");
+    if (rows === -1) throw new Error("Tidal wrapped text measurement failed. Check for a matching tidal.wasm.");
     return rows;
   }
 
@@ -366,7 +360,7 @@ export class Tidal {
     rect.setUint32(12, r.height, true);
     const rows = w.tidal_wrapped_text(this.#ptr, ptr, this.#scratch + 19, length,
       uint(offset, "offset", 0xffffffff), wrapMode(wrap), rgb(fg), rgb(bg), flags(attrs));
-    if (rows === -1) throw new Error("Tidal wrapped text drawing failed");
+    if (rows === -1) throw new Error("Tidal wrapped text drawing failed. Check for a matching tidal.wasm.");
     return rows;
   }
 
@@ -1302,7 +1296,7 @@ export class TextDocument {
     if (docOps.some(op => typeof wasm["tidal_document_" + op] !== "function"))
       throw new Error("TextDocument requires a matching tidal.wasm");
     this.#ptr = wasm.tidal_document_create(input, size, uint(width, "width", 8192), wrapMode(wrap)) >>> 0;
-    if (!this.#ptr) throw new Error("Could not create TextDocument");
+    if (!this.#ptr) throw new Error("Could not create TextDocument. Check memory and use a matching tidal.wasm.");
     this.#owner = owner;
     this.#size = size;
     this.#width = width;
@@ -1335,7 +1329,7 @@ export class TextDocument {
   reflow(width, { wrap = this.#wrap } = {}) {
     const { wasm } = this.#open();
     const count = wasm.tidal_document_reflow(this.#ptr, uint(width, "width", 8192), wrapMode(wrap));
-    if (count === -1) throw new Error("Cannot reflow document");
+    if (count === -1) throw new Error("Cannot reflow document. Check memory and use a matching tidal.wasm.");
     this.#width = width;
     this.#wrap = wrap;
     return count;

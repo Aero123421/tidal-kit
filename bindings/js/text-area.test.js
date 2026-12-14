@@ -517,6 +517,34 @@ test("soft wrap measures editable rows without changing the logical document or 
   assert.equal(ui.cellAt(0, 1).text, "…");
 });
 
+test("prose wraps punctuation without losing editable spaces or the last caret row", async t => {
+  const ui = await screen(t, 4, 4);
+  const value = "海辺。明日";
+  const area = ui.textArea({ value, wrap: "prose" });
+  assert.equal(area.wrap, "prose");
+  assert.equal(area.heightForWidth(4), 4);
+  area.draw(ui);
+  assert.equal(ui.snapshot(), "海  \n辺。\n明日\n    ");
+  assert.deepEqual(ui.textCursor, { x: 0, y: 3 });
+  assert.equal(area.handle(mouse(0, 1)), "moved");
+  assert.equal(area.state.selectionStart, 3);
+  const { revision, state } = area;
+  for (const mode of ["glyph", null, "word", "prose"]) {
+    area.wrap = mode;
+    assert.equal(area.wrap, mode);
+    assert.equal(area.handle(mouse(0, 2, "release")), "ignored");
+    assert.deepEqual(area.state, state);
+    assert.equal(area.revision, revision);
+    assert.equal(area.value, value);
+  }
+  area.value = "a   b";
+  assert.equal(area.wrap, "prose");
+  area.draw(ui);
+  assert.equal(area.handle(mouse(0, 1)), "moved");
+  assert.equal(area.state.selectionStart, 4);
+  assert.equal(area.value, "a   b");
+});
+
 test("wrap toggles preserve source bytes, rejection, clipboard and edit history", async t => {
   const ui = await screen(t), value = "  a\t海 \r\ne\u0301🍊 ";
   const area = ui.textArea({ value, wrap: "glyph" });

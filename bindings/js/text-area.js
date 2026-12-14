@@ -1,7 +1,16 @@
 // A Wasm editor lives on its creating screen. The screen's scratch buffer
 // may be relocated on any call, so retain neither pointers nor borrowed views.
 const areaToken = Symbol("TextArea");
-const areaWraps = ["word", "glyph", null];
+// Shared Wasm wrap codes. Only editable text supports horizontal scrolling.
+const wrapModes = ["word", "glyph", null, "prose"];
+export function wrapMode(value, editable = false) {
+  const mode = wrapModes.indexOf(value);
+  if (mode < 0 || (!editable && value === null))
+    throw new RangeError(editable ? "Expected word, glyph, prose or null for TextArea wrap" :
+      "Expected word, glyph or prose wrapping");
+  return mode;
+}
+
 // Pointer geometry can expire without changing the document or invalidating
 // the selection targeted by an in-flight paste or browser composition.
 export const areaLayout = Symbol("TextArea layout");
@@ -80,19 +89,18 @@ export class TextArea {
   get wrap() {
     const { wasm } = this.#open();
     if (!wasm.tidal_textarea_wrap) throw new Error("TextArea wrap requires a matching tidal.wasm");
-    const mode = areaWraps[wasm.tidal_textarea_wrap(this.#ptr)];
+    const mode = wrapModes[wasm.tidal_textarea_wrap(this.#ptr)];
     if (mode === undefined) throw new Error("Cannot read TextArea wrap");
     return mode;
   }
 
   set wrap(value) {
     const { wasm, ui } = this.#open();
-    const mode = areaWraps.indexOf(value);
-    if (mode < 0) throw new RangeError("Expected word, glyph or null for TextArea wrap");
+    const mode = wrapMode(value, true);
     if (!wasm.tidal_textarea_set_wrap) throw new Error("TextArea wrap requires a matching tidal.wasm");
     if (this.wrap === value) return;
     if (wasm.tidal_textarea_set_wrap(this.#ptr, mode) !== 1)
-      throw new Error("Cannot set TextArea wrap. Check available memory.");
+      throw new Error("Cannot set TextArea wrap. Check available memory and use a matching tidal.wasm.");
     this.#layout++;
     this.#screenRevision = undefined;
     ui._editorCursor(this.#cursor);

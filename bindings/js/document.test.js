@@ -37,6 +37,57 @@ test("document maps UTF-8 bytes to terminal cells and expands selections to whol
   assert.equal(doc.selectedText(18, 18), "");
 });
 
+test("prose measurement, drawing and indexed rows agree on mixed-script breaks", async t => {
+  const ui = await screen(t, 8, 3);
+  const wrap = "prose";
+  for (const [value, width, lines] of [
+    ["海辺。明日", 4, ["海", "辺。", "明日"]],
+    ["海「空」へ", 6, ["海", "「空」", "へ"]],
+    ["東京からGoへ", 6, ["東京か", "らGoへ"]],
+    ["手順 CLIを開く", 8, ["手順 CLI", "を開く"]],
+    ["次のページ", 5, ["次の", "ペー", "ジ"]],
+    ["a   b", 3, ["a", "b"]],
+  ]) {
+    const pane = ui.region({ width });
+    assert.equal(pane.wrappedHeight(value, width, { wrap }), lines.length);
+    assert.equal(ui.wrappedHeight(value, width, { maxRows: 1, wrap }), 1);
+    ui.clear();
+    assert.equal(pane.wrappedText(value, { wrap }), lines.length);
+    const snapshot = ui.snapshot();
+    assert.deepEqual(snapshot.trimEnd().split("\n").map(s => s.trimEnd()), lines);
+    const doc = ui.document(value, width, { wrap });
+    assert.equal(doc.wrap, wrap);
+    assert.equal(doc.rows, lines.length);
+    ui.clear();
+    assert.equal(doc.draw(pane), lines.length);
+    assert.equal(ui.snapshot(), snapshot);
+    doc.destroy();
+  }
+});
+
+test("prose reflow preserves byte tags and keeps read-only defaults distinct from the editor", async t => {
+  const ui = await screen(t, 4, 1), value = "海辺。明日";
+  const doc = ui.document(value);
+  assert.equal(doc.wrap, "word");
+  assert.equal(doc.row(0).end, 6);
+  doc.setSpans([{ start: 6, end: 9, tag: 17 }]);
+  assert.equal(doc.reflow(4, { wrap: "prose" }), 3);
+  assert.deepEqual(doc.row(1), { start: 3, end: 9, next: 9 });
+  assert.deepEqual(doc.locate(6), { row: 1, column: 2 });
+  assert.deepEqual(doc.hit(3, 1), { start: 6, end: 9, tag: 17 });
+  assert.equal(ui.wrappedText(value, { offset: 1, wrap: doc.wrap }), 1);
+  assert.equal(ui.snapshot(), "辺。");
+  doc.reflow(8);
+  assert.equal(doc.wrap, "prose");
+  for (const wrap of [null, 3, "Prose"]) {
+    assert.throws(() => doc.reflow(4, { wrap }), RangeError);
+    assert.throws(() => ui.wrappedHeight(value, 4, { wrap }), RangeError);
+    assert.throws(() => ui.wrappedText(value, { wrap }), RangeError);
+  }
+  assert.equal(doc.width, 8);
+  assert.equal(doc.wrap, "prose");
+});
+
 test("reflow keeps byte positions and styles, width zero hides the layout only", async t => {
   const ui = await screen(t, 1);
   const doc = ui.document("a   b");
@@ -59,7 +110,7 @@ test("reflow keeps byte positions and styles, width zero hides the layout only",
   assert.equal(doc.reflow(2), 3);
   assert.equal(doc.wrap, "glyph");
   assert.equal(doc.hit(0, 2).tag, 7);
-  for (const wrap of ["word", "glyph"]) {
+  for (const wrap of ["word", "glyph", "prose"]) {
     const narrow = ui.document("海\r\n", 1, { wrap });
     assert.equal(narrow.rows, 1);
     assert.equal(narrow.draw(ui), 1);
