@@ -39,9 +39,9 @@ In a [Linux x86-64 measurement](../reports/session-typing-2.0.0.json) with Node 
 
 | Preview limit | Redraw limit | Median key delay | p95 key delay | Bytes on the PTY |
 | --- | ---: | ---: | ---: | ---: |
-| Default | 30 fps | 33.90 ms | 135.67 ms | 8,095,617 |
-| 480×360 | 30 fps | 33.88 ms | 35.71 ms | 1,405,970 |
-| 480×360 | 120 fps | 8.89 ms | 13.82 ms | 1,406,234 |
+| Default | 30 fps | 33.96 ms | 153.48 ms | 8,095,749 |
+| 480×360 | 30 fps | 34.00 ms | 36.31 ms | 1,405,904 |
+| 480×360 | 120 fps | 8.89 ms | 11.44 ms | 1,406,282 |
 
 The timer starts as each character is sent and stops when its bytes return. The test requests an image update before each group of eight characters. In a fast trial, all eight can return before the upload starts. The wait for any remaining image data is separate and does not count toward key delay. These numbers describe this interaction pattern. A redraw limit cannot guarantee the same latency during an active transfer.
 

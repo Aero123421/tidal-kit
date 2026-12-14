@@ -10,8 +10,8 @@
     "tests/session_view.py": "5a82476b2fe91cd568e14b7f02c35402a5b4402eec4a607025a8199088680244",
     "bindings/js/cli.js": "c0b7625c955003f2a766b777894793c1f529752078bce862466c5c562f0df0d6",
     "bindings/js/session-starter.js": "d6670d36727a1b52d7d6c7f035834c06b7c3fd36cff5c2867435613f0b71cf63",
-    "bindings/js/app.js": "5b8d6f02cb93113a21198db3c620c96442c1d41b32b0413fef596d31281d1b5d",
-    "bindings/js/tty-output.js": "eb5fb7e0ada87798e6477a7f1caa7287c1516bbc08d6d7a88218c9ffe07a8f3e",
+    "bindings/js/app.js": "8833917edd571dac92237a3443de0d2f561674222df5a22437201a9a59d8962e",
+    "bindings/js/tty-output.js": "82d719cf633523782e8efd197a3f6295af6d6dbfec97d83754735908c1266b5d",
     "bindings/js/attachments.js": "f6642fd9876b0794fb52327d1f9862d0f3deef3575333b240aae46e171f0b18a",
     "bindings/js/session.js": "ce62656b341e97b8f1cf5a86c1f78ae49b42da72625c2deb11f24497ca347f78",
     "bindings/js/tidal.wasm": "35ae0591563aa6dedbb8a4e0580654388cd27a1eb4afe2b18eea358aa0e5eeef",
@@ -26,10 +26,10 @@
       "maxFps": 30,
       "keys": 96,
       "replacements": 12,
-      "p50ms": 33.88,
-      "p95ms": 143.56,
-      "maxms": 180.74,
-      "ptyBytes": 8095551
+      "p50ms": 33.86,
+      "p95ms": 168.2,
+      "maxms": 227.51,
+      "ptyBytes": 8095749
     },
     {
       "round": 1,
@@ -37,43 +37,43 @@
       "maxFps": 30,
       "keys": 96,
       "replacements": 12,
-      "p50ms": 33.88,
-      "p95ms": 35.71,
-      "maxms": 46.66,
-      "ptyBytes": 1405970
+      "p50ms": 34.01,
+      "p95ms": 35.37,
+      "maxms": 40.41,
+      "ptyBytes": 1405904
     },
     {
       "round": 1,
-      "previewMax": "480x360",
-      "maxFps": 120,
-      "keys": 96,
-      "replacements": 12,
-      "p50ms": 8.73,
-      "p95ms": 14.02,
-      "maxms": 27.59,
-      "ptyBytes": 1406234
-    },
-    {
-      "round": 2,
-      "previewMax": "480x360",
-      "maxFps": 30,
-      "keys": 96,
-      "replacements": 12,
-      "p50ms": 33.81,
-      "p95ms": 35.08,
-      "maxms": 40.72,
-      "ptyBytes": 1405970
-    },
-    {
-      "round": 2,
       "previewMax": "480x360",
       "maxFps": 120,
       "keys": 96,
       "replacements": 12,
       "p50ms": 8.89,
-      "p95ms": 11.73,
-      "maxms": 17.92,
-      "ptyBytes": 1406330
+      "p95ms": 12.65,
+      "maxms": 26.89,
+      "ptyBytes": 1406282
+    },
+    {
+      "round": 2,
+      "previewMax": "480x360",
+      "maxFps": 30,
+      "keys": 96,
+      "replacements": 12,
+      "p50ms": 33.97,
+      "p95ms": 37.55,
+      "maxms": 39.84,
+      "ptyBytes": 1405904
+    },
+    {
+      "round": 2,
+      "previewMax": "480x360",
+      "maxFps": 120,
+      "keys": 96,
+      "replacements": 12,
+      "p50ms": 8.9,
+      "p95ms": 11.44,
+      "maxms": 19.8,
+      "ptyBytes": 1406282
     },
     {
       "round": 2,
@@ -81,10 +81,10 @@
       "maxFps": 30,
       "keys": 96,
       "replacements": 12,
-      "p50ms": 33.9,
-      "p95ms": 132.26,
-      "maxms": 179.6,
-      "ptyBytes": 8095617
+      "p50ms": 33.96,
+      "p95ms": 153.48,
+      "maxms": 173.15,
+      "ptyBytes": 8095551
     },
     {
       "round": 3,
@@ -92,10 +92,10 @@
       "maxFps": 120,
       "keys": 96,
       "replacements": 12,
-      "p50ms": 8.96,
-      "p95ms": 13.82,
-      "maxms": 25.81,
-      "ptyBytes": 1406234
+      "p50ms": 8.84,
+      "p95ms": 10.37,
+      "maxms": 16.3,
+      "ptyBytes": 1406330
     },
     {
       "round": 3,
@@ -103,10 +103,10 @@
       "maxFps": 30,
       "keys": 96,
       "replacements": 12,
-      "p50ms": 33.93,
-      "p95ms": 135.67,
-      "maxms": 148.9,
-      "ptyBytes": 8095683
+      "p50ms": 33.96,
+      "p95ms": 145.12,
+      "maxms": 160.6,
+      "ptyBytes": 8095749
     },
     {
       "round": 3,
@@ -114,10 +114,10 @@
       "maxFps": 30,
       "keys": 96,
       "replacements": 12,
-      "p50ms": 33.89,
-      "p95ms": 36.4,
-      "maxms": 39.17,
-      "ptyBytes": 1406036
+      "p50ms": 34.0,
+      "p95ms": 36.31,
+      "maxms": 50.88,
+      "ptyBytes": 1405904
     }
   ]
 }
