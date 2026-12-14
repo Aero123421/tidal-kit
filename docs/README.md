@@ -33,6 +33,7 @@ The Zig source examples and tests run offline. Rust and Go can use a [standalone
 | Keep field labels and check asynchronous replies | [Form rows](FORM-ROWS.md) · [日本語](FORM-ROWS.ja.md) | [Layout tests](../src/form_test.zig) · [Async Python example](../bindings/python/README.md) |
 | Highlight a row without overwriting the next column | [Clipped drawing](CANVAS.md) · [日本語](CANVAS.ja.md) | [Dialog in C](../examples/queue.c) · [Compare all bindings](../tests/interaction_parity.py) |
 | Move a pointer over a large static image | [Cell layers](LAYERS.md) · [日本語](LAYERS.ja.md) | [Measure replay cost](../bench/layers.zig) |
+| Choose a theme and test it on a 256-color terminal | [Palette](PALETTE.md) · [日本語](PALETTE.ja.md) | [Interactive wheel](../examples/palette_wheel.zig) · [Use the export in seven languages](../tests/palette_clients.py) |
 | Select files across searches and pipe the original paths | [Choose](CHOOSE.md) · [日本語](CHOOSE.ja.md) · [Terminal I/O](TERMINAL.md) | [NUL-delimited filenames and filters](../examples/choose.zig) |
 | Let people discover and run actions | [Command palette](COMMANDS.md) | [Command dashboard](../examples/commands.zig) |
 | Fit shortcuts to a changing window | [One-row keyboard hints](HINTS.md) · [日本語](HINTS.ja.md) | [Clickable export](../examples/ease_paint.zig) · [Checked counts](../src/multi_picker.zig) |

@@ -11,6 +11,7 @@ zig build apps -Doptimize=ReleaseSafe
 zig-out/bin/inspect
 zig-out/bin/sheet
 zig-out/bin/logs
+zig-out/bin/palette
 ```
 
 | Program and options | What to do at 96 × 24 | What to check at 57 × 16 |
@@ -19,6 +20,9 @@ zig-out/bin/logs
 | Inspect with help | Press **h** at the initial position for [the keyboard panel](inspect-help.png). | Leave the panel open and resize back. Check that the map outside the panel matches the original. |
 | `inspect --images=cells` | [Portable map](inspect-cells.png) with terminal lettering | Zoom, then use **0** to fit. |
 | [Sheet](SHEET.md) | The [initial selection](sheet.png) is Reykjavík in April. Move Right to May. | [Month and hours](sheet-narrow.png) move to the top line. The frozen city and May stay in view. |
+| [Palette](PALETTE.md) | Open [the editor](palette.png) and press **h** to raise the minimum to 7∶1. | The [accent in the preview](palette-narrow.png) changes to `#FFBB9D`. The input remains `#FF9364`. |
+| `palette --images=cells --bg f0f1ef --fg 18231f --accent 09634a --format rust` | Start with [a green accent](palette-cells.png), then press **v**. | Check [the xterm index](palette-indexed.png) for the accent, 23. |
+| `palette --mono --format python` | [Braille wheel](palette-mono.png) with a reversed cursor. Press **x**. | The three controls for input, cancel and apply remain available. |
 | `sheet --images=cells` | Shift+Right, Shift+Down. Inspect [statistics over four values](sheet-cells.png). | The range and active cell survive. |
 | `sheet --mono` | Shift+Down, Shift+Right. Check [selection without color](sheet-mono.png). | The cursor and selection remain distinct. |
 | [Logs](LOGS.md) | Press Ctrl+F, type `s19` and press Enter. The [first result](logs.png) crosses a change of text style. | [The file list moves](logs-narrow.png). The same line and match stay selected. |

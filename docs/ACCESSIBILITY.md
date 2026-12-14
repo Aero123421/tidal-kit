@@ -114,6 +114,8 @@ These checks cover the named colors before effects such as modal dimming. Actual
 
 ### Start with your own colors
 
+Run [Palette](PALETTE.md) to edit the background, text and accent together. The preview shows the lower contrast ratio on the normal and selected backgrounds. Export the result as a theme expression, CSS or JSON.
+
 Suppose your project uses orange `#ee7400` on warm paper `#faf3e8`. The logo color is hard to read as a small label. Give Tidal the paper, preferred text and accent colors once when loading settings. It keeps the paper and adjusts the inks where needed. The [same inputs](../tests/interaction_parity.py) produce the same six colors across hosts. Pass the result to every component in the pane.
 
 | Host | Standard contrast | High contrast |
