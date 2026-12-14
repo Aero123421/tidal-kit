@@ -242,6 +242,48 @@ toggles a row, and Shift+Up or Shift+Down extends the range. Use
 read `indices, err := picker.Checked()`.
 `Selected()` tracks the preview row separately. `Reset()` clears all checks.
 
+### Style an embedded picker
+
+**Checkout only.** Use this checkout's Go package, header and runtime together. The v2.0.0 download supports `Draw`. The new `DrawStyled` method works with both `NewPicker` and `NewMultiPicker`. Start with `tidal.DesignSystem{}` for Harbor, or pass the same system you use to draw the surrounding panel.
+
+This example keeps an earlier check while the user searches for a different file. Save it as `choices.go` outside the package directory and run `go run -tags tidal_static /path/to/choices.go` from `bindings/go` after building `native-static`.
+
+```go
+package main
+
+import (
+    "fmt"
+    "log"
+
+    tidal "github.com/Aero123421/tidal-kit/bindings/go/v2"
+)
+
+func main() {
+    s, err := tidal.New(36, 5)
+    if err != nil { log.Fatal(err) }
+    defer s.Close()
+    p, err := tidal.NewMultiPicker([]string{"docs", "build", "tests"})
+    if err != nil { log.Fatal(err) }
+    defer p.Close()
+
+    paper, err := tidal.ThemePreset(tidal.PresetPaper)
+    if err != nil { log.Fatal(err) }
+    sys := tidal.DesignSystem{Theme: &paper, Styles: map[tidal.DesignPart]tidal.StylePatch{
+        tidal.PartFooter: {Add: tidal.Bold},
+    }}
+    if err := p.SetChecked(0, true); err != nil { log.Fatal(err) }
+    if _, err := p.Handle(tidal.Event{Kind: tidal.Key, Rune: 'b'}); err != nil { log.Fatal(err) }
+    if err := p.DrawStyled(s, s.Area(), tidal.StateFocused, sys); err != nil { log.Fatal(err) }
+    text, err := s.Snapshot()
+    if err != nil { log.Fatal(err) }
+    fmt.Println(text)
+}
+```
+
+The preview shows `build` and `1 checked  1 hidden`. Use `PartField` for the filter, `PartMarker` for the pointer, `PartRow` for the row background and `PartBody` for the label. Set `Opacity: 255` when replacing a color. Spacing overrides do not change picker hit regions.
+
+Draw each frame with an absolute rectangle. Its right and bottom edges must be at most 8192 before clipping. A single picker click moves the selection. Enter confirms. A checklist click toggles a check. Pass zero for idle, `StateFocused` for keyboard focus or `StateDisabled` to dim the control. Other state flags are invalid. **Disabled wins over focus and affects drawing only.** Exclude disabled pickers from input routing, including mouse and paste events.
+
 ## Restore the terminal on shutdown
 
 Use `tidal.RunCLI(app, opts)` in a standalone command. Go cancels

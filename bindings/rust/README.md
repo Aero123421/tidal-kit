@@ -454,6 +454,39 @@ To embed a checklist in an app, keep a `MultiPicker`. Call `draw` each frame and
 
 `selected()` tracks the highlighted row. Check marks survive filtering, even on duplicate labels. On `MultiPickResult::Confirmed`, use `checked()?` to read all checked indices. Enter checks the highlighted row if nothing was checked. For a reusable buffer, `checked_into(&mut [u32])?` returns the required count and writes only if the full result fits. `reset()` clears both checks and filter.
 
+### Style an embedded picker
+
+**Checkout only.** Use the crate and native library from this checkout together. The v2.0.0 download supports `draw`. Both `Picker` and `MultiPicker` now offer `draw_styled`. Pass `&DesignSystem::default()` for Harbor or share a system with the surrounding panel.
+
+Save this as `examples/choices.rs` in a [generated Rust project](#keep-retry-and-quit-visible-on-a-small-screen) and run `cargo run --offline --example choices`. The filter shows `build` while the footer reports `1 checked  1 hidden` for the earlier selection.
+
+```rust
+use tidal_kit::{
+    Attrs, DesignPart, DesignState, DesignSystem, Event, Key, MultiPicker, Result,
+    StylePatch, Theme, ThemePreset, Tidal,
+};
+
+fn main() -> Result<()> {
+    let mut ui = Tidal::new(36, 5)?;
+    let mut picker = MultiPicker::new(&["docs", "build", "tests"])?;
+    let system = DesignSystem {
+        theme: Some(Theme::preset(ThemePreset::Paper)?),
+        styles: &[(DesignPart::Footer, StylePatch { add: Attrs::BOLD, ..Default::default() })],
+        ..Default::default()
+    };
+    picker.set_checked(0, true)?;
+    picker.handle(Event::Key { key: Key::Character('b'), mods: Default::default() });
+    let area = ui.area();
+    picker.draw_styled(&mut ui, area, DesignState::FOCUSED, &system)?;
+    println!("{}", ui.snapshot()?);
+    Ok(())
+}
+```
+
+Use `DesignPart::Field` for the filter, `Marker` for the pointer, `Row` for the row background and `Body` for the label. Spacing overrides leave picker hit regions unchanged. Draw each frame with an absolute rectangle whose right and bottom edges are at most 8192 before clipping. In a single picker, a click moves the selection and Enter confirms it. In a checklist, a click toggles a check.
+
+Use `DesignState::default()` for idle. Only `FOCUSED` and `DISABLED` flags are valid. **Disabled takes precedence over focus and affects drawing only.** Exclude disabled pickers from input routing, including mouse and paste events.
+
 ## Grow a draft as you type
 
 Enable soft wrapping once, then call `height_for_width` on each draw with the current pane width and an optional row limit. This example leaves room for the caret after a completely filled row.

@@ -9,8 +9,8 @@ from unittest.mock import patch
 
 import tidal
 from tidal import (
-    Action, App, Choice, Focus, KeyEvent, MouseEvent, MultiPicker, PasteEvent, Picker, Region,
-    TestScreen, Tidal, pick, pick_many,
+    Action, App, Attr, Choice, DesignSystem, Focus, KeyEvent, MouseEvent, MultiPicker, PartPatch,
+    PasteEvent, Picker, Region, TestScreen, Theme, Tidal, pick, pick_many,
 )
 
 from .support import legacy_app_api
@@ -148,6 +148,65 @@ if result is not None:
 
 
 class TestMultiPicker(unittest.TestCase):
+    def test_system_parts_focus_and_rejection_for_both_pickers(self):
+        system = DesignSystem(styles=(PartPatch("marker", fg=0xFF9E7D),
+                                      PartPatch("body", fg=0xC7DCEA),
+                                      PartPatch("field", bg=0x223344),
+                                      PartPatch("warning", fg=0xF29F34)))
+        for widget in (Picker, MultiPicker):
+            with self.subTest(widget=widget), widget(["Tokyo", "京都"]) as p, Tidal(40, 7) as ui:
+                ui.text(0, 1, "*")
+                if widget is MultiPicker:
+                    p.set_checked(1)
+                for focused in (True, False, True):
+                    p.draw(ui, 1, 1, 36, 5, system=system, focused=focused)
+                    self.assertEqual(ui.cell_at(0, 1).text, "*")
+                    self.assertEqual(ui.cell_at(1, 1).bg, 0x223344)
+                    marker = ui.cell_at(1, 2)
+                    self.assertEqual(marker.fg, 0xFF9E7D)
+                    self.assertEqual(bool(marker.attrs & Attr.REVERSE), focused)
+                    column = ui.snapshot().splitlines()[2].index("Tokyo")
+                    self.assertEqual(ui.cell_at(column, 2).fg, 0xC7DCEA)
+                self.assertEqual(p.handle(PasteEvent(b"bad", truncated=True)), Choice.REJECTED)
+                p.draw(ui, 1, 1, 36, 5, system=system)
+                self.assertEqual(ui.cell_at(1, 1).fg, 0xF29F34)
+                self.assertIn("Input rejected", ui.snapshot())
+                self.assertNotEqual(p.handle(KeyEvent("enter")), Choice.CHOSEN)
+                if widget is MultiPicker:
+                    self.assertEqual(p.checked, (1,))
+
+    def test_disabled_is_paint_only_and_wins_over_focus(self):
+        for widget in (Picker, MultiPicker):
+            with self.subTest(widget=widget), widget(["海", "船"]) as p, Tidal(28, 5, mode="mono") as ui:
+                p.draw(ui, disabled=True)
+                marker = ui.cell_at(0, 1)
+                self.assertTrue(marker.attrs & Attr.DIM)
+                self.assertFalse(marker.attrs & Attr.REVERSE)
+                p.draw(ui, system=DesignSystem(), focused=False, disabled=True)
+                self.assertEqual(ui.cell_at(0, 1), marker)
+                p.draw(ui, theme=Theme.HIGH_CONTRAST_LIGHT, disabled=True)
+                self.assertTrue(ui.cell_at(0, 1).attrs & Attr.ITALIC)
+                self.assertEqual(p.handle(KeyEvent("down")), Choice.CHANGED)
+                self.assertEqual(p.selected, 1)
+                p.draw(ui, system=DesignSystem())
+                self.assertEqual(p.handle(KeyEvent("enter")), Choice.CHOSEN)
+
+    def test_styled_picker_validation_and_legacy_draw(self):
+        with Picker(["a", "b"]) as p, Tidal(16, 4) as ui:
+            p.draw(ui, theme=Theme.DUSK)
+            before = ui.snapshot()
+            for options in (dict(theme=Theme(), system=DesignSystem()), dict(system=Theme()),
+                            dict(disabled=1), dict(system=DesignSystem(), focused=1),
+                            dict(disabled=True, theme=1), dict(system=DesignSystem(), x=8193)):
+                with self.assertRaises((ValueError, TypeError)):
+                    p.draw(ui, **options)
+            self.assertEqual(ui.snapshot(), before)
+            with patch.object(p._api, "draw_styled", side_effect=NotImplementedError):
+                p.draw(ui, theme=Theme.DUSK)
+                self.assertEqual(ui.snapshot(), before)
+                with self.assertRaises(NotImplementedError):
+                    p.draw(ui, system=DesignSystem())
+
     def test_builtin_picker_rows_need_a_readable_caption(self):
         enter = KeyEvent("enter")
         for widget in (Picker, MultiPicker):

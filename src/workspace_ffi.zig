@@ -21,7 +21,7 @@ const Patch = extern struct {
     remove: u32 = 0,
 };
 
-const System = extern struct {
+pub const System = extern struct {
     density: u32 = 0,
     flags: u32 = 0,
     theme: draw.Theme = std.mem.zeroes(draw.Theme),
@@ -30,7 +30,7 @@ const System = extern struct {
     styles: ?[*]const Patch = null,
     count: u32 = 0,
 
-    fn read(raw: ?*const System) ?design.System {
+    pub fn read(raw: ?*const System) ?design.System {
         var system = design.System{};
         const config = raw orelse return system;
         if (config.flags > 7 or config.count > std.meta.fields(design.Part).len) return null;
@@ -103,7 +103,7 @@ const Options = extern struct {
 
 const Layout = extern struct { list: Rect, detail: Rect, has_detail: u32 };
 
-fn bounds(raw: ?*const Rect) ?core.Rect {
+pub fn bounds(raw: ?*const Rect) ?core.Rect {
     const r = (raw orelse return null).area();
     if (r.x +| r.w > max_axis or r.y +| r.h > max_axis) return null;
     return r;

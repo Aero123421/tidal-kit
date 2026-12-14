@@ -215,6 +215,131 @@ fn rejected_paste_is_atomic_and_large_lists_have_stable_indices() -> Result<()> 
 }
 
 #[test]
+fn styled_picker_keeps_hit_geometry_and_query() -> Result<()> {
+    use tidal_kit::{Attrs, DesignPart, DesignState, DesignSystem, StylePatch, ThemePreset};
+    let mut ui = Tidal::new(40, 8)?;
+    let area = Rect::new(3, 1, 32, 6);
+    let mut p = Picker::new(&["hidden", "東京", "東京 docs"])?;
+    let sys = DesignSystem {
+        theme: Some(Theme::preset(ThemePreset::Paper)?),
+        styles: &[
+            (
+                DesignPart::Field,
+                StylePatch {
+                    fg: Some(0x203785),
+                    ..Default::default()
+                },
+            ),
+            (
+                DesignPart::Row,
+                StylePatch {
+                    bg: Some(0xeceeff),
+                    ..Default::default()
+                },
+            ),
+            (
+                DesignPart::Body,
+                StylePatch {
+                    add: Attrs::ITALIC,
+                    ..Default::default()
+                },
+            ),
+        ],
+        ..Default::default()
+    };
+    p.handle(key(Key::Character('東')));
+    p.draw_styled(&mut ui, area, DesignState::FOCUSED, &sys)?;
+    let mut marker = sys.style(
+        DesignPart::Marker,
+        DesignState::SELECTED | DesignState::FOCUSED,
+    )?;
+    marker.bg = 0xeceeff;
+    assert_eq!(ui.cell_at(3, 1).unwrap().style.fg, 0x203785);
+    assert_eq!(ui.cell_at(3, 2).unwrap().style, marker);
+    let label = ui.cell_at(5, 2).unwrap();
+    assert_eq!(label.text(), "東");
+    assert!(label.style.attrs.contains(Attrs::ITALIC));
+    assert_eq!(ui.cell_at(33, 2).unwrap().style.bg, marker.bg);
+    assert!(ui.text_cursor().is_some());
+    let before = ui.snapshot()?;
+    for state in [
+        DesignState::SELECTED,
+        DesignState::HOVERED,
+        DesignState::PRESSED,
+    ] {
+        assert!(p
+            .draw_styled(&mut ui, Rect::new(0, 0, 10, 4), state, &sys)
+            .is_err());
+    }
+    assert!(p
+        .draw_styled(
+            &mut ui,
+            Rect::new(8192, 0, 1, 1),
+            DesignState::default(),
+            &sys
+        )
+        .is_err());
+    assert_eq!(ui.snapshot()?, before);
+    assert_eq!(
+        p.handle(Event::Mouse {
+            button: Button::Left,
+            kind: MouseKind::Press,
+            x: 5,
+            y: 3,
+            mods: Modifiers::default(),
+        }),
+        PickResult::Changed
+    );
+    assert_eq!(p.handle(key(Key::Enter)), PickResult::Chosen(2));
+    p.draw(&mut ui, area, true, Theme::default())?;
+    assert_eq!(p.query(), "東");
+    Ok(())
+}
+
+#[test]
+fn styled_checklist_disabled_paint_preserves_checks_and_does_not_block_input() -> Result<()> {
+    use tidal_kit::{DesignPart, DesignState, DesignSystem, StylePatch};
+    let mut ui = Tidal::new(30, 6)?;
+    let area = Rect::new(0, 0, 50, 8);
+    let mut p = MultiPicker::new(&["docs", "build", "build"])?;
+    p.set_checked(0, true)?;
+    p.handle(key(Key::Character('b')));
+    let sys = DesignSystem {
+        styles: &[(
+            DesignPart::Footer,
+            StylePatch {
+                fg: Some(0x203785),
+                ..Default::default()
+            },
+        )],
+        ..Default::default()
+    };
+    p.draw_styled(
+        &mut ui,
+        area,
+        DesignState::FOCUSED | DesignState::DISABLED,
+        &sys,
+    )?;
+    assert!(ui.text_cursor().is_none());
+    assert_eq!(ui.cell_at(6, 1).unwrap().text(), "b");
+    assert_eq!(ui.cell_at(0, 5).unwrap().style.fg, 0x203785);
+    let disabled = ui.cell_at(0, 1);
+    p.draw_styled(&mut ui, area, DesignState::DISABLED, &sys)?;
+    assert_eq!(ui.cell_at(0, 1), disabled);
+    assert_eq!(p.checked()?, [0]);
+    assert_eq!(p.handle(key(Key::Function(2))), MultiPickResult::Changed);
+    assert_eq!(p.checked()?, [0, 1]);
+    p.draw_styled(
+        &mut ui,
+        area,
+        DesignState::FOCUSED,
+        &DesignSystem::default(),
+    )?;
+    assert!(ui.snapshot()?.contains("[x] build"));
+    Ok(())
+}
+
+#[test]
 fn checklist_keeps_original_indices_through_filtering() -> Result<()> {
     use MultiPickResult::*;
     let mut p = MultiPicker::new(&["海 1", "build", "海 1", "docs"])?;

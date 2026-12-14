@@ -794,6 +794,13 @@ extern "C" {
         focused: u32,
         theme: *const Theme,
     ) -> u32;
+    pub fn tidal_picker_draw_styled(
+        picker: Context,
+        ctx: Context,
+        area: *const Rect,
+        system: *const System,
+        state: u32,
+    ) -> u32;
     pub fn tidal_document_create(text: *const u8, len: u32, width: u32, wrap: u32) -> Context;
     pub fn tidal_document_destroy(doc: Context);
     pub fn tidal_document_data(doc: Context) -> *const u8;

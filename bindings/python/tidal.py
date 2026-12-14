@@ -4061,6 +4061,8 @@ def _widget_api(lib: C.CDLL, kind: str) -> SimpleNamespace:
         bind("text", u, p, p, u)
         bind("state", u, p, p)
     else:
+        if kind in ("picker", "multi_picker"):
+            bind("draw_styled", u, p, p, p, p, u, optional=True)
         if kind == "multi_picker":
             bind("create_multi", p, b, u, optional=True)
             bind("checked", u, p, p, u, optional=True)
@@ -6046,8 +6048,25 @@ class _Picker(_Filter):
 
     def draw(self, ui: Tidal, x: int = 0, y: int = 0, width: Optional[int] = None,
              height: Optional[int] = None, *, focused: bool = True,
-             theme: Optional[Theme] = None) -> None:
-        self._draw(ui, _area(ui, x, y, width, height), theme, _flag(focused))
+             theme: Optional[Theme] = None, system: Optional[DesignSystem] = None,
+             disabled: bool = False) -> None:
+        """Draw the picker using its classic theme or a shared design system.
+
+        Disabled overrides focused for painting only. Skip handle() while
+        disabled. Pass either theme or system, never both.
+        """
+        area = _area(ui, x, y, width, height)
+        if not _flag(disabled) and system is None:
+            self._draw(ui, area, theme, _flag(focused))
+            return
+        if theme is not None:
+            if system is not None:
+                raise ValueError("Pass either theme or system")
+            system = DesignSystem(theme=theme)
+        self._check_screen(ui)
+        state = _design_state(False, False, focused, False, disabled)
+        if not self._api.draw_styled(self._ctx, ui._ctx, _workspace_area(area), _system_arg(system), state):
+            raise ValueError("Tidal rejected styled picker")
 
 
 class Picker(_Picker):

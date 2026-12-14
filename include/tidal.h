@@ -1127,6 +1127,14 @@ uint32_t tidal_picker_event(tidal_picker *picker, const uint32_t words[6]);
 uint32_t tidal_picker_draw(tidal_picker *picker, tidal_ctx *ctx, const tidal_rect *area,
                            uint32_t focused, const tidal_theme *theme);
 
+/* Optional for single and multiple pickers. NULL system selects Harbor.
+ * Combine TIDAL_STATE_FOCUSED and TIDAL_STATE_DISABLED only. Disabled takes
+ * precedence and affects paint only; the host still routes input. Absolute
+ * area ends must be <= 8192 and are clipped to the canvas. Returns 1 on
+ * success or 0 on invalid input, without changing the picker or canvas. */
+uint32_t tidal_picker_draw_styled(tidal_picker *picker, tidal_ctx *ctx, const tidal_rect *area,
+                                  const tidal_system *system, uint32_t state);
+
 /* Multiple selection uses the same query, draw, reset, event and destroy
  * functions. Reset clears the query and all checks. Filtering keeps checks,
  * including those on hidden rows. F2 toggles the current row. Tab and

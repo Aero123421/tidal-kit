@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { Focus, Picker, Tidal, button, column, modal, view } from "tidal-kit";
+import { Attr, Focus, Picker, Tidal, button, column, modal, view } from "tidal-kit";
 
 const key = (code, mods) => ({ type: "key", code, ...mods });
 const ctrl = text => key("char", { text, ctrl: true });
@@ -204,4 +204,86 @@ test("older Wasm with no multi export keeps single selection available", async t
   const ui = await screen(t);
   assert.throws(() => ui.picker([], { multiple: true }), /matching/);
   assert.equal(ui.picker(["海"]).count, 1);
+});
+
+test("scoped picker parts reach both modes without changing input or clip geometry", async t => {
+  const ui = await screen(t), focus = new Focus();
+  const pane = ui.region({ x: 1, y: 1, width: 38, height: 6 });
+  const system = ui.designSystem({ styles: {
+    field: { bg: 0x091320 }, body: { fg: 0xf2eeed }, marker: { fg: 0x81f2da },
+    row: { bg: 0x112f50 }, footer: { fg: 0xffb587 }, warning: { fg: 0xff0088 },
+  } });
+  for (const multiple of [false, true]) {
+    const p = ui.picker(["Blue", "Red"], { multiple });
+    assert.ok(p.supportsStyled);
+    const calls = [];
+    const tree = view(p, { id: "color", onActivate() { calls.push(p.selected); } });
+    ui.fill(0, 0, 40, 8, ".");
+    pane.draw(tree, { focus, system });
+    assert.equal(ui.cellAt(0, 1).text, ".");
+    assert.equal(ui.cellAt(39, 1).text, ".");
+    assert.deepEqual(ui.textCursor, { x: 1, y: 1 });
+    assert.equal(ui.cellAt(3, 1).bg, 0x091320);
+    assert.equal(ui.cellAt(1, 2).fg, 0x81f2da);
+    assert.equal(ui.cellAt(13, 2).bg, 0x112f50);
+    assert.equal(ui.cellAt(multiple ? 7 : 3, 3).fg, 0xf2eeed);
+    if (multiple) assert.equal(ui.cellAt(1, 6).fg, 0xffb587);
+    assert.ok(focus.dispatch(click(10, 3)));
+    assert.equal(p.selected, 1);
+    focus.dispatch(key("enter"));
+    assert.deepEqual(calls, [1]);
+    focus.dispatch(paste("rejected", true));
+    pane.draw(tree, { focus, system });
+    assert.equal(ui.cellAt(1, 1).text, "!");
+    assert.equal(ui.cellAt(1, 1).fg, 0xff0088);
+    assert.equal(ui.textCursor, null);
+    focus.dispatch(key("enter"));
+    assert.deepEqual(calls, [1]);
+    p.destroy();
+    assert.equal(p.supportsStyled, false);
+  }
+});
+
+test("direct picker drawing preserves explicit disabled patches and validates options before drawing", async t => {
+  const ui = await screen(t), p = ui.picker(["Sea"]);
+  const system = ui.designSystem({ styles: { field: { bg: 7, add: Attr.italic, remove: Attr.dim } } });
+  p.draw(ui, { system: { styles: system.styles }, disabled: true });
+  assert.equal(ui.textCursor, null);
+  assert.equal(ui.cellAt(0, 0).bg, 7);
+  assert.equal(ui.cellAt(0, 0).attrs, Attr.italic);
+  const before = ui.cellAt(0, 0);
+  ui.draw(view(p, { id: "picker", disabled: true, system }), { focus: new Focus() });
+  assert.deepEqual(ui.cellAt(0, 0), before);
+  assert.throws(() => p.draw(ui, { theme: {}, system }), /either system or theme/);
+  assert.throws(() => p.draw(ui, { disabled: 1, system }), TypeError);
+  assert.throws(() => p.draw(ui, { system: { styles: { row: { fg: -1 } } } }), RangeError);
+  assert.deepEqual(ui.cellAt(0, 0), before);
+  ui.draw(view((screen, bounds) => p.draw(screen, bounds), { system }));
+  assert.equal(ui.cellAt(0, 0).bg, 7);
+  p.draw(ui, { system, focused: true });
+  assert.deepEqual(ui.textCursor, { x: 0, y: 0 });
+  p.draw(ui, { system, width: 2, height: 1 });
+  assert.equal(ui.textCursor, null);
+  assert.equal(ui.cellAt(0, 0).text, "↔");
+  assert.throws(() => p.draw(ui, { get system() { p.destroy(); return system; } }), /closed/);
+});
+
+test("older picker modules keep the system palette and legacy drawing without a styled export", async t => {
+  const instantiate = WebAssembly.instantiate;
+  t.mock.method(WebAssembly, "instantiate", async (...args) => {
+    const { exports } = await instantiate(...args);
+    return { exports: { ...exports, tidal_picker_draw_styled: undefined } };
+  });
+  const ui = await screen(t), p = ui.picker(["Sea"]), focus = new Focus();
+  const system = ui.designSystem({ theme: ui.themePreset("paper"), styles: { field: { bg: 3 } } });
+  assert.equal(p.supportsStyled, false);
+  p.draw(ui, { theme: system.theme });
+  const before = ui.cellAt(0, 1);
+  ui.render();
+  p.draw(ui, { system });
+  assert.equal(ui.render().length, 0);
+  ui.draw(view(p, { id: "find", system }), { focus });
+  assert.deepEqual(ui.cellAt(0, 1), before);
+  assert.equal(ui.cellAt(2, 0).bg, system.theme.surface);
+  assert.equal(focus.hit(0, 1), "find");
 });

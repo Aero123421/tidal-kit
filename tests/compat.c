@@ -355,6 +355,7 @@ API(tidal_picker_selected, U, const tidal_picker *);
 API(tidal_picker_query, U, const tidal_picker *, uint8_t *, U);
 API(tidal_picker_event, U, Picker, const U [6]);
 API(tidal_picker_draw, U, Picker, Grid, Area, U, Colors);
+API(tidal_picker_draw_styled, U, Picker, Grid, Area, const tidal_system *, U);
 VALUE(TIDAL_PICK_CONFIRMED, 131076);
 API(tidal_picker_create_multi, Picker, Bytes, U);
 API(tidal_picker_checked, U, const tidal_picker *, U *, U);

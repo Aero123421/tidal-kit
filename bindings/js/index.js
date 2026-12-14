@@ -416,18 +416,37 @@ export class Tidal {
           throw new TypeError(kind + " requires its original screen or a region of it");
         return cellRect(area, options);
       },
-      // TextArea and Picker share a native draw signature. The actual caret
-      // cell is known only after the editor has scrolled and clipped its text.
-      drawEditor(area, options, cursorToken, draw) {
+      // Both editors own a native scroll position and caret. Read user
+      // options before borrowing scratch for either ABI.
+      drawEditor(area, options, cursorToken, draw, drawStyled) {
         const { focused = true, theme } = options;
         if (typeof focused !== "boolean") throw new TypeError("Expected boolean focused");
-        const colors = this.theme(theme);
+        const requested = drawStyled && options.system;
+        const disabled = drawStyled && options.disabled;
+        if (disabled !== undefined && typeof disabled !== "boolean") throw new TypeError("Expected boolean disabled");
+        // ViewBounds passes both the resolved system and its own palette.
+        if (requested !== undefined && theme !== undefined &&
+            (!systemConfig.has(requested) || requested.theme !== theme))
+          throw new TypeError("Use either system or theme for a picker");
+        const system = requested === undefined ? undefined : this.ui.designSystem(requested);
+        const styled = system && this.wasm.tidal_picker_draw_styled;
+        const colors = styled ? undefined : this.theme(system?.theme ?? theme);
         const r = this.bounds(area, options);
-        const ptr = this.words([r.x, r.y, r.width, r.height,
-          colors.bg, colors.fg, colors.muted, colors.edge, colors.accent, colors.surface]);
-        this.ui._editorCursor(cursorToken);
-        if (!draw(ptr, Number(focused), ptr + 16)) throw new Error("Cannot draw " + kind);
-        const cursor = focused && this.ui.textCursor;
+        const active = focused && !disabled;
+        if (styled) {
+          const state = designState({ focused, disabled });
+          const frame = workspaceFrame(system, r);
+          this.ui._editorCursor(cursorToken);
+          if (!drawStyled(frame.box, frame.system, state)) throw new Error("Cannot draw styled picker");
+        } else {
+          const ptr = this.words([r.x, r.y, r.width, r.height,
+            colors.bg, colors.fg, colors.muted, colors.edge, colors.accent, colors.surface]);
+          this.ui._editorCursor(cursorToken);
+          if (!draw(ptr, Number(active), ptr + 16)) throw new Error("Cannot draw " + kind);
+          if (disabled && this.ui.supportsRestyle)
+            this.ui.restyle({ ...r, add: disabledAttrs(this.ui, colors) });
+        }
+        const cursor = active && this.ui.textCursor;
         if (cursor && cursor.x >= r.x && cursor.x < r.x + r.width && cursor.y >= r.y && cursor.y < r.y + r.height)
           this.ui._editorCursor(cursorToken, cursor.x, cursor.y);
       },
@@ -3843,10 +3862,10 @@ function paint(ui, rec, focused) {
     const painter = node.painter;
     const result = typeof painter === "function" ? painter(ui, bounds) : painter.draw(ui, bounds);
     syncResult(result, "A view painter");
-    // The built-in editors, picker and slider paint their own styles.
+    // Picker owns disabled styling, including the legacy Wasm fallback.
     // Custom views get disabled in their bounds and choose their own cue.
     if (rec.disabled && ui.supportsRestyle &&
-        (typeof painter.inputKey === "symbol" || painter instanceof Picker || painter instanceof Slider))
+        (typeof painter.inputKey === "symbol" || painter instanceof Slider))
       ui.restyle({ x, y, width: w, height: h, add: disabledAttrs(ui, theme) });
     // Apply only the requested patch. The editor owns caret and selection.
     const field = rec.system?.styles.field;

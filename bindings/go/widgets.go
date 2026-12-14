@@ -10,6 +10,13 @@ static uint32_t go_picker_event(void *handle, const uint32_t words[6]) {
     return tidal_picker_event(handle, words);
 }
 
+// Keep the pointer to the Go-owned, pointer-free patches on the C stack.
+static uint32_t go_picker_draw_styled(tidal_picker *picker, tidal_ctx *ctx, tidal_rect area,
+        tidal_system sys, const tidal_part_patch *styles, uint32_t state) {
+    sys.styles = styles;
+    return tidal_picker_draw_styled(picker, ctx, &area, &sys, state);
+}
+
 // Pass only values through cgo. All placement storage stays on the stack.
 typedef struct { tidal_popup popup; uint32_t ok; } go_popup_result;
 static go_popup_result go_place_popup(tidal_rect bounds, tidal_rect anchor, tidal_popup_options opts) {
@@ -941,6 +948,31 @@ func (p *Picker) Draw(s *Surface, area Rect, focused bool, theme Theme) error {
 	if !area.valid() || !theme.valid() {
 		return ErrRange
 	}
+	return p.paint(s, func(picker *C.tidal_picker, ctx *C.tidal_ctx) C.uint32_t {
+		r, t := area.native(), theme.native()
+		return C.tidal_picker_draw(picker, ctx, &r, flag(focused), &t)
+	})
+}
+
+// DrawStyled paints a single or multiple picker with a DesignSystem and
+// updates the absolute mouse hit area. The zero system selects Harbor.
+// Use zero, StateFocused or StateDisabled. Disabled wins over focus and
+// only affects drawing. Stop forwarding events to a disabled picker.
+// Both area ends must be at most MaxAxis. Invalid input returns ErrRange.
+func (p *Picker) DrawStyled(s *Surface, area Rect, state DesignState, system DesignSystem) error {
+	if !area.valid() {
+		return ErrRange
+	}
+	sys, patches, err := system.native()
+	if err != nil {
+		return err
+	}
+	return p.paint(s, func(picker *C.tidal_picker, ctx *C.tidal_ctx) C.uint32_t {
+		return C.go_picker_draw_styled(picker, ctx, area.native(), sys, patches, C.uint32_t(state))
+	})
+}
+
+func (p *Picker) paint(s *Surface, draw func(*C.tidal_picker, *C.tidal_ctx) C.uint32_t) error {
 	// Always acquire picker first, surface second. Neither lock crosses a
 	// caller-supplied callback.
 	ps, err := p.acquire()
@@ -953,8 +985,7 @@ func (p *Picker) Draw(s *Surface, area Rect, focused bool, theme Theme) error {
 		return err
 	}
 	defer st.mu.Unlock()
-	r, t := area.native(), theme.native()
-	if C.tidal_picker_draw(ps.ptr, st.ptr, &r, flag(focused), &t) != 1 {
+	if draw(ps.ptr, st.ptr) != 1 {
 		return ErrRange
 	}
 	return nil

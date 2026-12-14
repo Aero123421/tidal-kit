@@ -42,6 +42,10 @@ impl DesignState {
     pub const FOCUSED: Self = Self(4);
     pub const PRESSED: Self = Self(8);
     pub const DISABLED: Self = Self(16);
+
+    pub(crate) fn bits(self) -> u32 {
+        self.0
+    }
 }
 
 impl BitOr for DesignState {
@@ -224,7 +228,7 @@ pub struct RowLayout {
 impl DesignSystem<'_> {
     // Keep the converted patches on the stack and their pointers local to
     // the synchronous call. No Rust enum, Option or bool crosses the ABI.
-    fn with_system<T>(&self, call: impl FnOnce(&ffi::System) -> Result<T>) -> Result<T> {
+    pub(crate) fn with_system<T>(&self, call: impl FnOnce(&ffi::System) -> Result<T>) -> Result<T> {
         check_abi()?;
         let mut patches = [ffi::PartPatch::default(); DesignPart::Footer as usize + 1];
         if self.styles.len() > patches.len() {

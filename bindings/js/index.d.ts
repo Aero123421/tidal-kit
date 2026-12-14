@@ -952,13 +952,21 @@ export interface PickerOptions {
   /** Enable independent checks, retained when filtering. Default false. */
   multiple?: boolean;
 }
-export type PickerDrawOptions = TextAreaDrawOptions;
+export interface PickerDrawOptions extends TextAreaDrawOptions {
+  /** Use a design system instead of theme. Older workspace modules fall
+   * back to system.theme without part patches. See picker.supportsStyled. */
+  system?: DesignSystem | DesignSystemOptions;
+  /** A disabled picker has no caret. The host still routes events. */
+  disabled?: boolean;
+}
 export type PickerEffect =
   | { type: "ignored" | "changed" | "cancelled" | "rejected" }
   | { type: "chosen"; index: number }
   | { type: "confirmed"; indices: number[] };
 /** Searchable list with zero-based source indices. Checks require multiple: true. */
 export declare class Picker {
+  /** True when this picker can apply individual design system parts. */
+  readonly supportsStyled: boolean;
   private constructor();
   readonly multiple: boolean;
   /** Number of current matches. */

@@ -1,5 +1,8 @@
 //! Native layout and embeddable cell components.
-use super::{check_abi, ffi, size, Axis, Error, Event, Rect, Result, Style, Tidal, Wrap};
+use super::{
+    check_abi, ffi, size, Axis, DesignState, DesignSystem, Error, Event, Rect, Result, Style,
+    Tidal, Wrap,
+};
 use std::{ffi::c_void, marker::PhantomData, ptr::NonNull, rc::Rc};
 
 /// Fixed cells take precedence over percentages of the gap-free extent.
@@ -598,6 +601,33 @@ impl Picker {
         })
     }
 
+    /// Paint with a scoped system and update the absolute mouse hit area.
+    /// Only [DesignState::FOCUSED] and [DesignState::DISABLED] are accepted.
+    /// Disabled overrides focus and affects painting only. The host must
+    /// stop forwarding input to disabled pickers. Both area ends must be
+    /// at most 8192 before clipping.
+    pub fn draw_styled(
+        &mut self,
+        ui: &mut Tidal,
+        area: Rect,
+        state: DesignState,
+        system: &DesignSystem<'_>,
+    ) -> Result<()> {
+        system.with_system(|raw| {
+            // SAFETY: both native handles are exclusively borrowed and the
+            // system and patches stay live for this synchronous draw.
+            drawn(unsafe {
+                ffi::tidal_picker_draw_styled(
+                    self.handle.as_ptr(),
+                    ui.ctx.as_ptr(),
+                    &area,
+                    raw,
+                    state.bits(),
+                )
+            })
+        })
+    }
+
     /// Selected index in the original labels, or None if no entry matches.
     pub fn selected(&self) -> Option<usize> {
         // SAFETY: this reads a live picker; zero is the native no-selection sentinel.
@@ -686,6 +716,18 @@ impl MultiPicker {
     /// Clear the area, draw visible rows and update the mouse hit area.
     pub fn draw(&mut self, ui: &mut Tidal, area: Rect, focused: bool, theme: Theme) -> Result<()> {
         self.picker.draw(ui, area, focused, theme)
+    }
+
+    /// Paint the checklist and its status with the same options as
+    /// [Picker::draw_styled]. Disabled changes appearance only.
+    pub fn draw_styled(
+        &mut self,
+        ui: &mut Tidal,
+        area: Rect,
+        state: DesignState,
+        system: &DesignSystem<'_>,
+    ) -> Result<()> {
+        self.picker.draw_styled(ui, area, state, system)
     }
 
     /// Original index of the highlighted row, independent of its check mark.

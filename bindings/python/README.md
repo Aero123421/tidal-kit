@@ -806,6 +806,26 @@ Use `with` to own a native control. Call `control.draw(ui, x, y, width, height)`
 
 Check for `Choice.CHOSEN` before acting on `selected` or, for `MultiPicker`, `checked`. A highlighted, disabled or rejected choice never authorizes an action. Queries are limited to 1,024 UTF-8 bytes. After `Choice.REJECTED`, redraw the control and edit, navigate or reset it before confirming. `TextArea.handle` returns `Edit.EDITED`, `MOVED`, `IGNORED` or `REJECTED`. Truncated pastes and rejected edits leave the document intact. The maximum document size is 1 MiB. Use `focused=False` when drawing an inactive picker or editor.
 
+### Share a picker style with a panel
+
+With the Python module and native library from **this checkout** (after v2.0.0), pass the same `system` to the panel and to `Picker.draw` or `MultiPicker.draw`. This example highlights the current row marker and keeps a check on Tokyo while Kyoto has keyboard focus.
+
+```python
+from tidal import DesignSystem, KeyEvent, MultiPicker, PartPatch, Tidal
+
+system = DesignSystem(styles=(PartPatch("marker", fg=0xFFCC88),))
+with Tidal(36, 7) as ui, MultiPicker(["Tokyo", "Kyoto", "Osaka"]) as places:
+    area = ui.workspace_panel(0, 0, 36, 7, "Stops", system=system)
+    places.set_checked(0)
+    places.draw(ui, *area, system=system)
+    places.handle(KeyEvent("down"))
+    places.draw(ui, *area, system=system)
+    assert places.selected == 1 and places.checked == (0,)
+    print(ui.snapshot())
+```
+
+Pass either `theme=` or `system=`. Omitting both keeps the classic picker. Use `system=DesignSystem()` for Harbor. Set `focused=False` when another control owns keyboard input. **`disabled=True` affects paint only** and takes precedence over focus. It uses Harbor unless you supply a theme or system. Also disable the corresponding `Region` and skip `handle` for that picker. Older libraries still support classic drawing and raise `NotImplementedError` if you request the new rendering.
+
 ### Edit Unicode text
 
 `Field` and `TextArea` use Unicode 17 extended grapheme clusters for Left, Right, Backspace, Delete and selection. An Indic conjunct such as `क्षि`, a letter with a spacing vowel sign such as `का`, and a base with five combining marks each take one editing step. In `TextArea`, CRLF also counts as one step.

@@ -867,3 +867,18 @@ test("blur through events or frames cannot move confirmation to a different butt
   dispatch({ ...press, kind: "release" });
   assert.deepEqual(actions, ["cancel", "cancel", "delete"]);
 });
+
+test("a Solid picker repaints scoped system parts without replacing its checks or focus", async t => {
+  const { ui, attach } = await surface(t);
+  const picker = ui.picker(["sea", "field"], { multiple: true });
+  const [ink, change] = createSignal(0x77aabb);
+  const root = attach(() => () => column({ system: { styles: { marker: { fg: ink() } } } },
+    view(picker, { id: "search" })));
+  assert.equal(ui.cellAt(0, 1).fg, 0x77aabb);
+  root.dispatch(key("f2"));
+  change(0x88ccdd);
+  root.draw();
+  assert.equal(ui.cellAt(0, 1).fg, 0x88ccdd);
+  assert.deepEqual(picker.checked, [0]);
+  assert.equal(root.focus.id, "search");
+});

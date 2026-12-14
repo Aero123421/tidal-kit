@@ -5,6 +5,7 @@ const allocator = if (builtin.target.cpu.arch.isWasm()) std.heap.wasm_allocator 
 const failed = std.math.maxInt(u32);
 const Context = @import("ffi.zig").Context;
 const draw = @import("abi_draw.zig");
+const workspace = @import("workspace_ffi.zig");
 const Rect = draw.Rect;
 const Theme = draw.Theme;
 const theme = draw.theme;
@@ -124,6 +125,19 @@ export fn tidal_picker_draw(handle: ?*OwnedPicker, ctx: ?*Context, area: ?*const
     return 1;
 }
 
+export fn tidal_picker_draw_styled(handle: ?*OwnedPicker, ctx: ?*Context, area: ?*const Rect, sys: ?*const workspace.System, bits: u32) u32 {
+    const self = handle orelse return 0;
+    const state = draw.checkedState(bits) orelse return 0;
+    if (state.hovered or state.selected or state.pressed) return 0;
+    const rect = workspace.bounds(area) orelse return 0;
+    const c = (ctx orelse return 0).renderer.canvas().view(rect);
+    const system = workspace.System.read(sys) orelse return 0;
+    switch (self.value) {
+        inline else => |*p| p.drawStyled(c, &system, state),
+    }
+    return 1;
+}
+
 export fn tidal_picker_checked(handle: ?*const OwnedPicker, out: ?[*]u32, capacity: u32) u32 {
     const self = handle orelse return failed;
     if (self.value != .multi) return failed;
@@ -227,4 +241,36 @@ test "multi selection copies complete, ordered results to a sufficient destinati
     try t.expectEqual(confirmed, dispatch(p, .{ 1, 1, 0, 0, 0, 0 }));
     try t.expectEqual(1, tidal_picker_checked(p, &out, out.len));
     try t.expectEqual(0, out[0]);
+}
+
+test "styled picker validates system, state and bounds before changing cells or input" {
+    const t = std.testing;
+    var ctx = Context{ .renderer = try @import("renderer.zig").Renderer.init(t.allocator, 20, 6), .output = std.ArrayList(u8).init(t.allocator) };
+    defer ctx.renderer.deinit();
+    const c = ctx.renderer.canvas();
+    const labels = "one\x00two\x00";
+    const area = Rect{ .x = 2, .y = 1, .w = 32, .h = 4 };
+    for ([_]bool{ false, true }) |multiple| {
+        const p = create(labels, labels.len, multiple).?;
+        defer tidal_picker_destroy(p);
+        try t.expectEqual(1, tidal_picker_draw_styled(p, &ctx, &area, null, 4));
+        const before = p.picker().area;
+        try t.expect(c.get(2, 2).style.attrs.reverse and c.grid.text_cursor != null);
+        const invalid = Rect{ .x = 8192, .y = 0, .w = 1, .h = 1 };
+        try t.expectEqual(0, tidal_picker_draw_styled(p, &ctx, &invalid, null, 0));
+        try t.expectEqual(0, tidal_picker_draw_styled(p, &ctx, null, null, 0));
+        try t.expectEqual(0, tidal_picker_draw_styled(p, null, &area, null, 0));
+        try t.expectEqual(0, tidal_picker_draw_styled(null, &ctx, &area, null, 0));
+        for ([_]u32{ 1, 2, 8, 32, failed }) |bits|
+            try t.expectEqual(0, tidal_picker_draw_styled(p, &ctx, &area, null, bits));
+        for ([_]workspace.System{ .{ .flags = 8 }, .{ .count = 1 }, .{ .count = failed } }) |bad|
+            try t.expectEqual(0, tidal_picker_draw_styled(p, &ctx, &area, &bad, 0));
+        try t.expectEqual(before, p.picker().area);
+        try t.expect(c.get(2, 2).style.attrs.reverse and c.grid.text_cursor != null);
+        try t.expectEqual(1, tidal_picker_draw_styled(p, &ctx, &area, &.{}, 4 | 16));
+        try t.expect(!c.get(2, 2).style.attrs.reverse and c.grid.text_cursor == null);
+        try t.expectEqual(before, p.picker().area);
+        try t.expectEqual(1, dispatch(p, .{ 2, 0, 0, 0, 4, 3 }));
+        try t.expectEqual(2, tidal_picker_selected(p));
+    }
 }

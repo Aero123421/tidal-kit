@@ -83,6 +83,9 @@ export class Picker {
     return this.#owner;
   }
 
+  get supportsStyled() {
+    return !!(this.#owner?.ui.supportsWorkspace && this.#owner.wasm.tidal_picker_draw_styled);
+  }
   get multiple() { return this.#multiple; }
   get count() { return this.#open().wasm.tidal_picker_count(this.#ptr); }
   get selected() {
@@ -184,8 +187,9 @@ export class Picker {
   draw(area, options = {}) {
     const owner = this.#open();
     if (this.#revision !== undefined && this.#revision !== owner.revision()) this.cancelPointer();
-    owner.drawEditor(area, options, this.#cursor, (rect, focused, colors) =>
-      this.#open().wasm.tidal_picker_draw(this.#ptr, owner.ctx, rect, focused, colors));
+    owner.drawEditor(area, options, this.#cursor,
+      (rect, focused, colors) => this.#open().wasm.tidal_picker_draw(this.#ptr, owner.ctx, rect, focused, colors),
+      (rect, system, state) => this.#open().wasm.tidal_picker_draw_styled(this.#ptr, owner.ctx, rect, system, state));
     this.#revision = owner.revision();
   }
 }

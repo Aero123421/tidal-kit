@@ -957,3 +957,17 @@ test("blur through events or frames cannot move confirmation to a different butt
   dispatch({ ...press, kind: "release" });
   assert.deepEqual(actions, ["cancel", "cancel", "delete"]);
 });
+
+test("a scoped system reaches a React picker without replacing its query or focus", async t => {
+  const { ui, root } = await harness(t);
+  const picker = ui.picker(["sea", "field"]);
+  const tree = fg => h(Column, { system: { styles: { marker: { fg } } } },
+    h(View, { id: "search", painter: picker }));
+  root.render(tree(0x77aabb));
+  assert.equal(ui.cellAt(0, 1).fg, 0x77aabb);
+  root.dispatch({ ...key("char"), text: "s" });
+  root.render(tree(0x88ccdd));
+  assert.equal(ui.cellAt(0, 1).fg, 0x88ccdd);
+  assert.equal(picker.query, "s");
+  assert.equal(root.focus.id, "search");
+});

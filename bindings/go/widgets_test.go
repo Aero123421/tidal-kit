@@ -209,6 +209,110 @@ func TestComponentValidation(t *testing.T) {
 	}
 }
 
+func TestPickerDrawStyled(t *testing.T) {
+	s := surface(t)
+	area := Rect{3, 1, 32, 6}
+	paper, err := ThemePreset(PresetPaper)
+	check(t, err)
+	fg, bg := Color(0x203785), Color(0xeceeff)
+	sys := DesignSystem{Theme: &paper, Styles: map[DesignPart]StylePatch{
+		PartField:  {FG: &fg, Opacity: 255},
+		PartRow:    {BG: &bg, Opacity: 255},
+		PartBody:   {Add: Italic},
+		PartFooter: {FG: &fg, Opacity: 255},
+	}}
+	cell := func(x, y int) Cell {
+		t.Helper()
+		c, ok, err := s.CellAt(area.X+x, area.Y+y)
+		check(t, err)
+		if !ok {
+			t.Fatal(x, y)
+		}
+		return c
+	}
+	for _, multi := range []bool{false, true} {
+		makePicker, x := NewPicker, 2
+		if multi {
+			makePicker, x = NewMultiPicker, 6
+		}
+		p, err := makePicker([]string{"hidden", "東京", "東京 docs"})
+		check(t, err)
+		defer p.Close()
+		if multi {
+			check(t, p.SetChecked(0, true))
+		}
+		sendEvent(t, p, Event{Kind: Key, Rune: '東'})
+		check(t, p.DrawStyled(s, area, StateFocused, sys))
+		marker, err := sys.Style(PartMarker, StateFocused|StateSelected)
+		check(t, err)
+		marker.BG = bg
+		if cell(0, 0).Style.FG != fg || cell(0, 1).Style != marker || cell(30, 1).Style.BG != bg || cell(x, 1).Text() != "東" || cell(x, 1).Style.Attrs&Italic == 0 {
+			t.Fatal(multi, cell(0, 0), cell(0, 1), cell(30, 1), cell(x, 1))
+		}
+		if multi && cell(0, 5).Style.FG != fg {
+			t.Fatal("missing footer style")
+		}
+		if _, _, ok, err := s.TextCursor(); err != nil || !ok {
+			t.Fatal(ok, err)
+		}
+		check(t, s.Clear(0))
+		check(t, p.DrawStyled(s, area, StateFocused|StateDisabled, sys))
+		if _, _, ok, err := s.TextCursor(); err != nil || ok {
+			t.Fatal(ok, err)
+		}
+		disabled := cell(0, 1)
+		check(t, p.DrawStyled(s, area, StateDisabled, sys))
+		if cell(0, 1) != disabled {
+			t.Fatal("focus overrode disabled")
+		}
+		// Invalid paints cannot change the screen or the last mouse region.
+		before, err := s.Snapshot()
+		check(t, err)
+		for _, state := range []DesignState{StateHovered, StateSelected, StatePressed, StateFocused | 32} {
+			if err := p.DrawStyled(s, s.Area(), state, sys); err != ErrRange {
+				t.Fatal(err)
+			}
+		}
+		if err := p.DrawStyled(s, Rect{MaxAxis, 0, 1, 1}, 0, sys); err != ErrRange {
+			t.Fatal(err)
+		}
+		if text, err := s.Snapshot(); err != nil || text != before {
+			t.Fatal(err, text)
+		}
+		// The host can still send input after a disabled paint.
+		r := sendEvent(t, p, Event{Kind: Mouse, Button: MouseLeft, Action: Press, X: area.X + 2, Y: area.Y + 2})
+		if r.Kind != PickChanged {
+			t.Fatal(r)
+		}
+		if multi {
+			if got, err := p.Checked(); err != nil || !reflect.DeepEqual(got, []uint32{0, 2}) {
+				t.Fatal(got, err)
+			}
+		} else if r := sendEvent(t, p, Event{Kind: Key, Code: Enter}); r.Kind != PickChosen || r.Index != 2 {
+			t.Fatal(r)
+		}
+		check(t, p.Draw(s, area, true, DefaultTheme()))
+		if query, err := p.Query(); err != nil || query != "東" {
+			t.Fatal(query, err)
+		}
+	}
+}
+
+func TestPickerDrawStyledLifetime(t *testing.T) {
+	p, s := newTestPicker(t, []string{"build"}), surface(t)
+	area := s.Area()
+	sys := DesignSystem{}
+	check(t, p.DrawStyled(s, area, 0, sys))
+	check(t, s.Close())
+	if err := p.DrawStyled(s, area, 0, sys); err != ErrClosed {
+		t.Fatal(err)
+	}
+	check(t, p.Close())
+	if err := p.DrawStyled(s, area, 0, sys); err != ErrPickerClosed {
+		t.Fatal(err)
+	}
+}
+
 func TestMultiPicker(t *testing.T) {
 	p, err := NewMultiPicker([]string{"build", "海", "build", "a b"})
 	check(t, err)
