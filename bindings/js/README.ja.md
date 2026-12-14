@@ -1196,6 +1196,39 @@ try {
 
 命令数と曲線の分割後の頂点数は、それぞれ 1,024 までです。`tolerance`（パスの座標単位で既定 0.2、範囲 0.001～4,096）を小さくすると拡大時の細部を保てます。パスは作成元の描画面の Wasm インスタンス専用です。図形を差し替えるときは `pin.destroy()` で解放してください。描画面を破棄すると残りのパスも解放されます。
 
+### 複数の図形に同じグラデーションを使う
+
+上下 2 色をつなぐには `pixels.gradient` を使います。色数や方向を指定するには `Gradient` を作ります。作成後は内容が固定され、複数の描画面で共有できます。`fillPath` と `strokePath` には `gradient` か `color` のどちらかを指定します。
+
+```js
+import { Gradient, PixelSurface } from "tidal-kit/pixels";
+
+const gradient = new Gradient({
+  from: [0, 0], to: [96, 0],
+  stops: [
+    { offset: 0, color: 0x82ebc5 },
+    { offset: 0.5, color: 0x81adff },
+    { offset: 1, color: 0xbf91fa, opacity: 0.6 },
+  ],
+});
+const pixels = await PixelSurface.create(96, 32);
+try {
+  const line = pixels.path([["move", 4, 26], ["line", 92, 26]]);
+  pixels.clear(0x0d1526)
+    .paintRect(0, 0, 96, 16, { gradient, radius: 8 })
+    .strokePath(line, { gradient, thickness: 5 });
+  console.log(pixels.sampleGradient(gradient, 48, 8));
+} finally {
+  pixels.destroy();
+}
+```
+
+色は 2～16 個指定し、位置を示す `offset`（0～1）の小さい順に並べます。同じ位置を繰り返すと色がくっきり切り替わり、その位置では最後の色が使われます。色の補間には、不透明度を乗じた OKLab を使います。各色と図形全体の不透明度はそれぞれ 0～1 で指定します。
+
+既定では `from` から `to` へ直線状に色が変わります。`kind: "radial"` ではこの 2 点が中心と円周上の点を表し、`"sweep"` では時計回りに一周する際の開始方向を表します。既定の `spread: "pad"` では範囲外に両端の色を延ばします。`"repeat"` で繰り返し、`"reflect"` で交互に折り返せます。
+
+グラデーションは描画面の座標に固定され、クリッピングやパスの変換に影響されません。`sampleGradient` は図形の被覆率や全体の不透明度を適用する前の色と不透明度を返します。画素 (x, y) の中心を調べるには (x + 0.5, y + 0.5) を渡します。
+
 ### セルの実測とセル内のマウス位置
 
 既定の `runApp` はセルの寸法やマウスの画素座標を問い合わせません。`measureCells: true` を指定すると、起動時とサイズ変更時にセルの寸法を問い合わせます。高解像度表示では最大 16 ミリ秒だけ応答を待ち、届かなければ推定値で描画します。SIGWINCH で通知されるフォント変更も対象です。応答があれば、文字表示でも `frame.cellPixels` の `width` と `height` で 1 セルの画素数を取得できます。サイズ変更時に実測値を破棄するため、毎フレーム確認してください。

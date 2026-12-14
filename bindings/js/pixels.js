@@ -104,6 +104,54 @@ function encodePath(commands) {
   return new Uint8Array(data.buffer);
 }
 
+// tidal_gradient has a 28-byte header and 16 fixed-size stop slots.
+const gradientSize = 28 + 16 * 12;
+function gradientPoint(point) {
+  if (!Array.isArray(point) || point.length !== 2) throw new TypeError("Expected [x, y]");
+  return Object.freeze([pos(point[0]), pos(point[1])]);
+}
+let gradientBytes;
+export class Gradient {
+  #bytes = new Uint8Array(gradientSize);
+  static {
+    gradientBytes = gradient => {
+      if (!gradient || typeof gradient !== "object" || !(#bytes in gradient))
+        throw new TypeError("Expected a Gradient");
+      return gradient.#bytes;
+    };
+  }
+
+  constructor({ kind = "linear", spread = "pad", from, to, stops }) {
+    const mode = ["linear", "radial", "sweep"].indexOf(kind);
+    const wrap = ["pad", "repeat", "reflect"].indexOf(spread);
+    if (mode < 0) throw new RangeError("Expected linear, radial or sweep gradient");
+    if (wrap < 0) throw new RangeError("Expected pad, repeat or reflect spread");
+    from = gradientPoint(from);
+    to = gradientPoint(to);
+    if (Math.fround(from[0]) === Math.fround(to[0]) && Math.fround(from[1]) === Math.fround(to[1]))
+      throw new RangeError("Gradient endpoints must differ at float32 precision");
+    if (!Array.isArray(stops)) throw new TypeError("Expected gradient stops");
+    const count = integer(stops.length, "gradient stop count", 2, 16);
+    const view = new DataView(this.#bytes.buffer);
+    view.setUint32(0, mode, true);
+    view.setUint32(4, wrap, true);
+    view.setUint32(8, count, true);
+    [...from, ...to].forEach((v, i) => view.setFloat32(12 + i * 4, v, true));
+    const copy = [];
+    for (let i = 0; i < count; i++) {
+      const { offset, color, opacity = 1 } = stops[i];
+      const base = 28 + i * 12;
+      view.setFloat32(base, real(offset, "stop offset", 0, 1), true);
+      if (i && offset < copy[i - 1].offset) throw new RangeError("Gradient stops must be nondecreasing");
+      view.setUint32(base + 4, rgb(color), true);
+      view.setUint32(base + 8, alpha(opacity), true);
+      copy.push(Object.freeze({ offset, color, opacity }));
+    }
+    Object.assign(this, { kind, spread, from, to, stops: Object.freeze(copy) });
+    Object.freeze(this);
+  }
+}
+
 let transformBytes, releasePath, queryPath, measurePath;
 export class Transform {
   #bytes = new Uint8Array(24);
@@ -418,6 +466,34 @@ export class PixelSurface {
     return this.#draw("tidal_pixels_gradient", pos(x), pos(y), length(w), length(h),
       length(radius), rgb(top), rgb(bottom), alpha(opacity));
   }
+  #gradientInput(op, gradient, transform) {
+    this.#open();
+    if (typeof this.#api[op] !== "function") throw new Error("Gradients require a matching pixel.wasm");
+    const bytes = gradientBytes(gradient);
+    const matrix = transform === undefined ? null : transformBytes(transform);
+    // A second #input call could overwrite the paint. Stage it alongside
+    // a 24-byte transform or sample output in one allocation.
+    const input = this.#input(gradientSize + 24);
+    input.set(bytes);
+    if (matrix) input.set(matrix, gradientSize);
+    return input.byteOffset;
+  }
+  sampleGradient(gradient, x, y) {
+    pos(x);
+    pos(y);
+    const op = "tidal_pixels_sample_gradient";
+    const paint = this.#gradientInput(op, gradient);
+    const out = paint + gradientSize;
+    if (!this.#api[op](paint, x, y, out)) throw new Error("Could not sample gradient");
+    const sample = new DataView(this.#api.memory.buffer, out, 8);
+    return { color: sample.getUint32(0, true), opacity: sample.getUint32(4, true) / 255 };
+  }
+  paintRect(x, y, w, h, { gradient, radius = 0, opacity = 1 }) {
+    const op = "tidal_pixels_paint_rect";
+    const amount = alpha(opacity);
+    return this.#draw(op, pos(x), pos(y), length(w), length(h), length(radius),
+      this.#gradientInput(op, gradient), amount);
+  }
   shadow(x, y, w, h, { radius = 0, blur = 12, color = 0, opacity = 0.45 } = {}) {
     return this.#draw("tidal_pixels_shadow", pos(x), pos(y), length(w), length(h),
       length(radius), real(blur,"blur",0,256), rgb(color), alpha(opacity));
@@ -502,13 +578,24 @@ export class PixelSurface {
     input.set(bytes);
     return input.byteOffset;
   }
-  fillPath(path, { transform, rule = "evenodd", color = 0xffffff, opacity = 1 } = {}) {
-    return this.#draw("tidal_pixels_fill_path", this.#path(path), this.#transform(transform),
-      fillRule(rule), rgb(color), alpha(opacity));
+  #paintPath(path, transform, stroke, style, color, gradient, opacity) {
+    const ptr = this.#path(path);
+    const amount = alpha(opacity);
+    if (gradient === undefined) {
+      const solid = rgb(color === undefined ? 0xffffff : color);
+      return this.#draw(stroke ? "tidal_pixels_stroke_path" : "tidal_pixels_fill_path",
+        ptr, this.#transform(transform), style, solid, amount);
+    }
+    if (color !== undefined) throw new TypeError("Choose color or gradient");
+    const op = stroke ? "tidal_pixels_stroke_gradient" : "tidal_pixels_fill_gradient";
+    const paint = this.#gradientInput(op, gradient, transform);
+    return this.#draw(op, ptr, transform === undefined ? 0 : paint + gradientSize, style, paint, amount);
   }
-  strokePath(path, { transform, thickness = 1, color = 0xffffff, opacity = 1 } = {}) {
-    return this.#draw("tidal_pixels_stroke_path", this.#path(path), this.#transform(transform),
-      strokeWidth(thickness), rgb(color), alpha(opacity));
+  fillPath(path, { transform, rule = "evenodd", color, gradient, opacity = 1 } = {}) {
+    return this.#paintPath(path, transform, false, fillRule(rule), color, gradient, opacity);
+  }
+  strokePath(path, { transform, thickness = 1, color, gradient, opacity = 1 } = {}) {
+    return this.#paintPath(path, transform, true, strokeWidth(thickness), color, gradient, opacity);
   }
   clip(x, y, w, h, draw) {
     if (typeof draw !== "function") throw new TypeError("Expected a synchronous drawing callback");

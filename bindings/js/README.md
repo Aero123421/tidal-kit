@@ -1013,6 +1013,39 @@ Filter candidates with `pin.bounds(stroke)`, then call `pin.nearest(x, y, { tran
 
 The limit is 1,024 commands and 1,024 flattened vertices. A smaller `tolerance` (default 0.2 path units, range 0.001–4,096) preserves detail under enlargement. A path belongs to its creating surface's Wasm instance. Call `pin.destroy()` to release it early, especially when replacing a shape. Destroying the surface releases all its paths.
 
+### Share a gradient across shapes
+
+Use `pixels.gradient` for a vertical blend between two colors. For more stops or a different direction, create an immutable `Gradient`. You can reuse it on any surface. Both `fillPath` and `strokePath` accept either `gradient` or `color`.
+
+```js
+import { Gradient, PixelSurface } from "tidal-kit/pixels";
+
+const gradient = new Gradient({
+  from: [0, 0], to: [96, 0],
+  stops: [
+    { offset: 0, color: 0x82ebc5 },
+    { offset: 0.5, color: 0x81adff },
+    { offset: 1, color: 0xbf91fa, opacity: 0.6 },
+  ],
+});
+const pixels = await PixelSurface.create(96, 32);
+try {
+  const line = pixels.path([["move", 4, 26], ["line", 92, 26]]);
+  pixels.clear(0x0d1526)
+    .paintRect(0, 0, 96, 16, { gradient, radius: 8 })
+    .strokePath(line, { gradient, thickness: 5 });
+  console.log(pixels.sampleGradient(gradient, 48, 8));
+} finally {
+  pixels.destroy();
+}
+```
+
+Set 2–16 stops in order of increasing `offset` from 0 to 1. Repeat an offset for a sharp edge. The last stop at that offset wins. Colors blend in premultiplied OKLab. Stop opacity and overall opacity each range from 0 to 1.
+
+For the default linear gradient, `from` and `to` mark the start and end of the color axis. With `kind: "radial"`, these points mark the center and a point on the outer circle. With `"sweep"`, they define the starting ray for one clockwise turn. The default `spread: "pad"` extends the end colors. Use `"repeat"` to tile the gradient or `"reflect"` to reverse every other tile.
+
+Clipping and path transforms leave the gradient fixed in surface coordinates. `sampleGradient` reads the exact point before coverage and overall opacity. To sample pixel (x, y), pass (x + 0.5, y + 0.5).
+
 ### Zoom, pan and inspect a source pixel
 
 Use an `ImageViewport` to keep a marker attached to the same source pixel as the picture moves. The example zooms around a point, drags the picture right and up, then draws a marker on the projected pixel center.

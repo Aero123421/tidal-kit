@@ -4,6 +4,38 @@ import type { RGBPlacement, Tidal, TraceExtent } from "./index.js";
 export interface Paint { color?: number; opacity?: number }
 export interface RoundPaint extends Paint { radius?: number }
 export interface StrokePaint extends Paint { thickness?: number }
+export type GradientKind = "linear" | "radial" | "sweep";
+export type GradientSpread = "pad" | "repeat" | "reflect";
+export interface GradientStop {
+  offset: number;
+  color: number;
+  /** 0..1, default 1. Rounded to the nearest byte before interpolation. */
+  opacity?: number;
+}
+export interface GradientOptions {
+  /** Default "linear". */
+  kind?: GradientKind;
+  /** Default "pad". */
+  spread?: GradientSpread;
+  /** Start or center in absolute surface pixels. */
+  from: readonly [number, number];
+  /** End, radius point or clockwise sweep's starting ray. */
+  to: readonly [number, number];
+  /** 2..16 stops in nondecreasing order from 0 to 1. Equal offsets make a hard edge. */
+  stops: readonly GradientStop[];
+}
+/** Immutable paint. Can be shared by different surfaces. */
+export declare class Gradient {
+  private readonly _brand: never;
+  readonly kind: GradientKind;
+  readonly spread: GradientSpread;
+  readonly from: readonly [number, number];
+  readonly to: readonly [number, number];
+  readonly stops: readonly Readonly<Required<GradientStop>>[];
+  constructor(options: GradientOptions);
+}
+export type PathPaint = (Paint & { gradient?: never }) |
+  { gradient: Gradient; opacity?: number; color?: never };
 export interface PixelTraceOptions extends StrokePaint {
   /** Finite min <= max. Equal bounds center the trace. */
   extent: TraceExtent;
@@ -154,6 +186,11 @@ export declare class PixelSurface {
   border(x: number, y: number, w: number, h: number, style?: RoundPaint & StrokePaint): this;
   gradient(x: number, y: number, w: number, h: number,
     style: { top: number; bottom: number; opacity?: number; radius?: number }): this;
+  /** Continuous device coordinates, before coverage and global opacity. */
+  sampleGradient(gradient: Gradient, x: number, y: number): { color: number; opacity: number };
+  /** Sample the gradient at pixel centers (x + 0.5, y + 0.5). */
+  paintRect(x: number, y: number, w: number, h: number,
+    style: { gradient: Gradient; radius?: number; opacity?: number }): this;
   shadow(x: number, y: number, w: number, h: number, style?: RoundPaint & { blur?: number }): this;
   /** Blur the backdrop, then tint it. Blur is an integer from 0 to 256. */
   glass(x: number, y: number, w: number, h: number,
@@ -168,9 +205,9 @@ export declare class PixelSurface {
    * Tolerance in path units defaults to 0.2 (0.001..4096). */
   path(commands: readonly PathCommand[], options?: { tolerance?: number }): VectorPath;
   /** Fills close open contours and default to the evenodd rule. */
-  fillPath(path: VectorPath, style?: Paint & PathFill): this;
+  fillPath(path: VectorPath, style?: PathPaint & PathFill): this;
   /** Round caps and joins. Thickness in device pixels, default 1, range (0, 16384]. */
-  strokePath(path: VectorPath, style?: Paint & PathStroke): this;
+  strokePath(path: VectorPath, style?: PathPaint & PathStroke): this;
   /** Exclusive synchronous callback, coordinates stay absolute. */
   clip(x: number, y: number, w: number, h: number, draw: (surface: this) => void): this;
   measure(value: string, style?: FontStyle): number;

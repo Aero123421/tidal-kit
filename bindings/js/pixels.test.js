@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { Tidal } from "./index.js";
-import { ImageViewport, KittyPresenter, PixelSurface, PixelTrace, Transform, VectorPath } from "./pixels.js";
+import { Gradient, ImageViewport, KittyPresenter, PixelSurface, PixelTrace, Transform, VectorPath } from "./pixels.js";
 
 async function surface(t, w = 96, h = 48) {
   const ui = await PixelSurface.create(w, h);
@@ -381,6 +381,125 @@ test("path validation and surface ownership prevent stale or foreign handles", a
   assert.throws(() => replacement.containsStroke(1, 1), /closed/);
   replacement.destroy();
   assert.throws(() => p.path(commands), /closed/);
+});
+
+test("a gradient owns its coordinates and stops and rejects invalid descriptors", () => {
+  const from = [1, 0], to = [9, 0];
+  const stops = [{ offset: 0, color: 0 }, { offset: 1, color: 0xffffff, opacity: 0.5 }];
+  const gradient = new Gradient({ from, to, stops });
+  from[0] = 20;
+  to[0] = 30;
+  stops[0].color = 42;
+  stops.pop();
+  assert.equal(gradient.kind, "linear");
+  assert.equal(gradient.spread, "pad");
+  assert.deepEqual(gradient.from, [1, 0]);
+  assert.deepEqual(gradient.to, [9, 0]);
+  assert.deepEqual(gradient.stops, [{ offset: 0, color: 0, opacity: 1 }, { offset: 1, color: 0xffffff, opacity: 0.5 }]);
+  for (const item of [gradient, gradient.from, gradient.to, gradient.stops, ...gradient.stops])
+    assert.ok(Object.isFrozen(item));
+  const [start, end] = gradient.stops;
+  for (const change of [
+    { kind: "other" }, { spread: "tile" }, { from: [NaN, 1] }, { to: [1048577, 1] },
+    { to: [1 + Number.EPSILON, 0] }, { stops: [start] }, { stops: Array(17).fill(start) },
+    { stops: [end, start] }, { stops: [{ ...start, offset: -1 }, end] },
+    { stops: [start, { ...end, offset: 1.1 }] }, { stops: [start, { ...end, color: 0x1000000 }] },
+    { stops: [start, { ...end, opacity: null }] },
+  ]) assert.throws(() => new Gradient({ ...gradient, ...change }), RangeError);
+  assert.throws(() => new Gradient({ ...gradient, from: [1] }), TypeError);
+  assert.throws(() => new Gradient({ ...gradient, stops: null }), TypeError);
+});
+
+test("gradient samples use continuous device coordinates, spread, hard edges and stop opacity", async t => {
+  const p = await surface(t, 1, 1);
+  const from = [2, 1], to = [10, 1];
+  const stops = [
+    { offset: 0, color: 0xff0000 },
+    { offset: 0.5, color: 0x00ff00 },
+    { offset: 0.5, color: 0x0000ff, opacity: 0.5 },
+    { offset: 1, color: 0xff0000, opacity: 0 },
+  ];
+  const sample = (x, y, options) => p.sampleGradient(new Gradient({ from, to, stops, ...options }), x, y);
+  assert.deepEqual(sample(-8, 4), { color: 0xff0000, opacity: 1 });
+  assert.deepEqual(sample(6, 1), { color: 0x0000ff, opacity: 128 / 255 });
+  assert.deepEqual(sample(8, 1), { color: 0x0000ff, opacity: 64 / 255 });
+  assert.deepEqual(sample(2, -3, { kind: "radial" }), sample(6, 1));
+  assert.deepEqual(sample(2, 5, { kind: "sweep" }), sample(4, 1));
+  assert.deepEqual(sample(2, 1, { kind: "sweep" }), sample(2, 1));
+  assert.deepEqual(sample(0, 1, { spread: "repeat" }), sample(8, 1));
+  assert.deepEqual(sample(0, 1, { spread: "reflect" }), sample(4, 1));
+  assert.deepEqual(p.rgb(), new Uint8Array(3));
+});
+
+test("gradient rectangles and transformed paths sample the same pixels through a clip", async t => {
+  const p = await surface(t, 32, 24), other = await surface(t, 2, 2);
+  const gradient = new Gradient({
+    from: [0, 0], to: [32, 24],
+    stops: Array.from({ length: 16 }, (_, i) => ({ offset: i / 15, color: 0x102030 + i * 0x0a0709 })),
+  });
+  const box = p.path([["move", 0, 0], ["line", 8, 0], ["line", 8, 8], ["line", 0, 8], ["close"]]);
+  const transform = new Transform().scale(2).translate(8, 4);
+  assert.equal(p.paintRect(8, 4, 16, 16, { gradient, radius: 6 }), p);
+  assert.equal(p.colorAt(8, 4), 0);
+  const point = p.sampleGradient(gradient, 17.5, 9.5);
+  assert.equal(p.colorAt(17, 9), point.color);
+  assert.deepEqual(other.sampleGradient(gradient, 17.5, 9.5), point);
+  p.clear().clip(16, 0, 16, 24, ui => ui.fillPath(box, { gradient, transform, rule: "nonzero" }));
+  assert.equal(p.colorAt(15, 9), 0);
+  assert.equal(p.colorAt(17, 9), point.color);
+  p.clear().strokePath(box, { gradient, transform, thickness: 4 });
+  assert.equal(p.colorAt(17, 4), p.sampleGradient(gradient, 17.5, 4.5).color);
+  assert.equal(p.colorAt(17, 9), 0);
+  p.clear().paintRect(0, 0, 32, 24, { gradient, opacity: 0.5 });
+  const dim = p.colorAt(17, 9);
+  assert.notEqual(dim, point.color);
+  p.clear().fillPath(box, { transform, gradient, opacity: 0.5 });
+  assert.equal(p.colorAt(17, 9), dim);
+  assert.throws(() => p.sampleGradient(gradient, Infinity, 0), RangeError);
+  assert.throws(() => p.sampleGradient({ ...gradient }, 0, 0), /Expected a Gradient/);
+  assert.throws(() => p.paintRect(0, 0, 1, 1, { gradient, radius: -1 }), RangeError);
+  assert.throws(() => p.fillPath(box, { gradient, color: 0 }), /color or gradient/);
+  assert.throws(() => p.strokePath(box, { gradient, transform: {} }), TypeError);
+  assert.throws(() => other.fillPath(box, { gradient }), /another/);
+  assert.throws(() => p.strokePath(box, { get gradient() { box.destroy(); return gradient; } }), /closed/);
+  p.destroy();
+  assert.throws(() => p.sampleGradient(gradient, 0, 0), /closed/);
+});
+
+test("gradient samples survive memory growth and older modules retain solid paths", async t => {
+  const instantiate = WebAssembly.instantiate;
+  t.mock.method(WebAssembly, "instantiate", async (...args) => {
+    const { exports: api } = await instantiate(...args);
+    return { exports: {
+      ...api,
+      tidal_pixels_sample_gradient(...args) {
+        const status = api.tidal_pixels_sample_gradient(...args);
+        api.memory.grow(1);
+        return status;
+      },
+    } };
+  });
+  const p = await surface(t, 8, 8);
+  const gradient = new Gradient({
+    from: [0, 0], to: [8, 0], stops: [{ offset: 0, color: 0xabcdef }, { offset: 1, color: 0 }],
+  });
+  assert.deepEqual(p.sampleGradient(gradient, 0, 0), { color: 0xabcdef, opacity: 1 });
+  t.mock.restoreAll();
+  t.mock.method(WebAssembly, "instantiate", async (...args) => {
+    const { exports: api } = await instantiate(...args);
+    return { exports: {
+      ...api, tidal_pixels_sample_gradient: undefined, tidal_pixels_paint_rect: undefined,
+      tidal_pixels_fill_gradient: undefined, tidal_pixels_stroke_gradient: undefined,
+    } };
+  });
+  const older = await surface(t, 8, 8);
+  const tri = older.path([["move", 0, 0], ["line", 8, 0], ["line", 8, 8]]);
+  assert.throws(() => older.sampleGradient(gradient, 0, 0), /matching pixel.wasm/);
+  assert.throws(() => older.paintRect(0, 0, 8, 8, { gradient }), /matching pixel.wasm/);
+  assert.throws(() => older.fillPath(tri, { gradient }), /matching pixel.wasm/);
+  assert.throws(() => older.strokePath(tri, { gradient }), /matching pixel.wasm/);
+  older.gradient(0, 0, 8, 8, { top: 0, bottom: 1 }).fillPath(tri);
+  assert.equal(older.colorAt(6, 1), 0xffffff);
 });
 
 test("path buffers survive memory growth, release once and tolerate older pixel modules", async t => {
