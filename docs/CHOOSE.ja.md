@@ -107,3 +107,31 @@ test "pick two distinct files with the same label" {
 | [Python](../bindings/python/README.md) | `MultiPicker(labels)` | `picker.checked` |
 | [JavaScript and TypeScript](../bindings/js/README.md) | `ui.picker(labels, {multiple: true})` | `picker.checked` |
 | [C](../include/tidal.h) | `tidal_picker_create_multi(bytes, len)` | `tidal_picker_checked(p, out, capacity)` |
+
+### Enter で確定できない理由を調べる
+
+開発版では、キー案内を描くときや別のボタンを押したときに、素の Enter で何が起きるかを照会できます。検索語、選択位置、チェックは変わりません。Enter を実際に受けたら選択部品に渡してください。フォーカスや操作の有効・無効はアプリで管理します。
+
+| 言語 | 確定対象と理由 | 確定できるか |
+| --- | --- | --- |
+| Zig | `picker.confirmation()` | `state.canConfirm()` |
+| Rust | `picker.confirmation()` | `picker.can_confirm()` |
+| Go | `state, err := picker.Confirmation()` | `err == nil && state.CanConfirm()` |
+| Python | `picker.confirmation` | `picker.can_confirm` |
+| JavaScript・TypeScript | `picker.confirmation` | `picker.canConfirm` |
+| C | `uint32_t state = tidal_picker_confirmation(p);` | `state == TIDAL_CONFIRM_CURRENT \|\| state == TIDAL_CONFIRM_CHECKED` |
+
+たとえば「東京」が 2 件並ぶ一覧を 1 行で表示すると、↓ を押した直後は画面の文字が同じでも、元の候補の番号が変わります。新しい選択を描画するまでは Enter で確定できません。描画結果の差分が 0 バイトでも、描画すれば確定できます。
+
+| Zig の値 | 状況と次の操作 |
+| --- | --- |
+| `current` | 現在の項目を確定します。複数選択でチェックが 0 件なら、Enter でこの項目にチェックが付きます。 |
+| `checked` | 表示されていない項目も含め、チェック済みの全件を確定します。検索結果が 0 件でも有効です。 |
+| `pending_paste` | 貼り付けの終了を待ちます。 |
+| `rejected` | 入力が拒否されました。編集、クリア、候補の移動で選び直せます。 |
+| `too_small` | 選択部品の表示領域を広げます。 |
+| `stale` | 以前の行をクリックした場合やプレビューの切り替え直後に、候補を再描画します。 |
+| `no_matches` | 検索語を変えるか、候補を追加します。 |
+| `unreadable` | 名前が読める幅を確保するか、表示できる名前を付けます。 |
+
+v2.0.0 にはこの関数がありません。開発版と同じソースからビルドしたライブラリや Wasm を使います。旧版を使う場合は [Zig 0.17.1 アダプター](../bindings/zig17/README.md#search-projects-and-pipe-a-choice)も参照してください。[各言語での比較テスト](../tests/picker_parity.py)で、同名の候補の挙動を確認できます。

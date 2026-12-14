@@ -5,7 +5,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "tests"), str(ROOT / "bindings/python")]
 from control_clients import compare
-from tidal import Choice, KeyEvent, MultiPicker, Tidal
+from tidal import Choice, KeyEvent, MultiPicker, PickConfirmation, Tidal
 
 FRAMES = ("filter", "toggle", "extend", "grow", "shrink", "hide", "confirm")
 RECORDS = [f"{event} {kind}" for event in FRAMES for kind in ("state", "snapshot", "ANSI")]
@@ -32,6 +32,7 @@ def python_client(library):
             effect = p.handle(event)
             assert effect == (Choice.CHOSEN if confirm else Choice.CHANGED), (event, effect)
             p.draw(ui, 3, 1, 55, 8)
+            assert p.confirmation == PickConfirmation.CHECKED and p.can_confirm
             state = (p.count, p.selected, *p.checked)
             assert state == expected, (event, state)
             yield ",".join(map(str, state)).encode()
@@ -45,6 +46,18 @@ def python_client(library):
             ansi = ui.render()
             assert (not ansi) if confirm else ansi.startswith(b"\x1b[")
             yield ansi
+
+        # Identical labels in a one-line preview. Only the source index
+        # changes, and inspecting the result must never add a check.
+        p.reset()
+        p.handle(KeyEvent("char", "東"))
+        p.draw(ui, 3, 1, 32, 1)
+        before = ui.snapshot()
+        p.handle(KeyEvent("down"))
+        assert p.selected == 3 and p.confirmation == PickConfirmation.STALE
+        p.draw(ui, 3, 1, 32, 1)
+        assert p.confirmation == PickConfirmation.CURRENT and not p.checked
+        assert ui.snapshot() == before
 
 
 if __name__ == "__main__":

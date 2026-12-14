@@ -1,5 +1,7 @@
 use std::io::{self, Write};
-use tidal_kit::{Event, Key, Modifiers, MultiPickResult, MultiPicker, Rect, Tidal};
+use tidal_kit::{
+    Event, Key, Modifiers, MultiPickResult, MultiPicker, PickConfirmation, Rect, Tidal,
+};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut out = io::stdout().lock();
@@ -27,6 +29,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         };
         assert_eq!(p.handle(Event::Key { key, mods }), expected);
         p.draw(&mut ui, area, true, Default::default())?;
+        assert_eq!(p.confirmation(), PickConfirmation::Checked);
         write!(out, "{},{}", p.count(), p.selected().unwrap())?;
         for index in p.checked()? {
             write!(out, ",{index}")?;
@@ -35,5 +38,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         out.write_all(ui.render()?)?;
         out.write_all(&[0])?;
     }
+    p.reset();
+    let compact = Rect::new(3, 1, 32, 1);
+    let plain = |key| Event::Key {
+        key,
+        mods: Modifiers::default(),
+    };
+    p.handle(plain(Key::Character('東')));
+    p.draw(&mut ui, compact, true, Default::default())?;
+    p.handle(plain(Key::Down));
+    assert_eq!(p.selected(), Some(3));
+    assert_eq!(p.confirmation(), PickConfirmation::Stale);
+    p.draw(&mut ui, compact, true, Default::default())?;
+    assert_eq!(p.confirmation(), PickConfirmation::Current);
+    assert!(p.checked()?.is_empty());
     Ok(())
 }

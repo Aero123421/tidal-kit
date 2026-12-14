@@ -42,6 +42,9 @@ func main() {
 			panic("unexpected picker result")
 		}
 		check(p.Draw(screen, area, true, ui.DefaultTheme()))
+		if must(p.Confirmation()) != ui.ConfirmChecked {
+			panic("missing checked set")
+		}
 		index, ok, err := p.Selected()
 		check(err)
 		if !ok {
@@ -52,5 +55,19 @@ func main() {
 			fmt.Printf(",%d", id)
 		}
 		fmt.Printf("\x00%s\x00%s\x00", must(screen.Snapshot()), must(screen.Render()))
+	}
+	check(p.Reset())
+	compact := ui.Rect{X: 3, Y: 1, Width: 32, Height: 1}
+	must(p.Handle(ui.Event{Kind: ui.Key, Code: ui.Char, Rune: '東'}))
+	check(p.Draw(screen, compact, true, ui.DefaultTheme()))
+	must(p.Handle(ui.Event{Kind: ui.Key, Code: ui.Down}))
+	index, ok, err := p.Selected()
+	check(err)
+	if !ok || index != 3 || must(p.Confirmation()) != ui.ConfirmStale {
+		panic("compact preview must wait for repaint")
+	}
+	check(p.Draw(screen, compact, true, ui.DefaultTheme()))
+	if must(p.Confirmation()) != ui.ConfirmCurrent || len(must(p.Checked())) != 0 {
+		panic("confirmation must not toggle a check")
 	}
 }

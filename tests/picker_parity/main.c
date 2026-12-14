@@ -35,6 +35,7 @@ int main(void) {
         uint32_t expected = steps[i][1] == TIDAL_KEY_ENTER ? TIDAL_PICK_CONFIRMED : TIDAL_PICK_CHANGED;
         CHECK(tidal_picker_event(p, words) == expected);
         CHECK(tidal_picker_draw(p, ui, &area, 1, NULL));
+        CHECK(tidal_picker_confirmation(p) == TIDAL_CONFIRM_CHECKED);
         uint32_t count = tidal_picker_checked(p, checked, 6);
         CHECK(count <= 6 && tidal_picker_selected(p));
         CHECK(printf("%u,%u", tidal_picker_count(p), tidal_picker_selected(p) - 1) > 0);
@@ -48,6 +49,19 @@ int main(void) {
         if (n) CHECK(fwrite(tidal_output(ui), 1, n, stdout) == n);
         CHECK(putchar(0) != EOF);
     }
+    tidal_picker_reset(p);
+    const tidal_rect compact = {3, 1, 32, 1};
+    const uint32_t filter[] = {TIDAL_KEY, TIDAL_KEY_CHAR, 0x6771, 0, 0, 0};
+    const uint32_t down[] = {TIDAL_KEY, TIDAL_KEY_DOWN, 0, 0, 0, 0};
+    uint32_t words[6];
+    for (int j = 0; j < 6; ++j) words[j] = tidal_read_word(&filter[j]);
+    CHECK(tidal_picker_event(p, words) == TIDAL_PICK_CHANGED);
+    CHECK(tidal_picker_draw(p, ui, &compact, 1, NULL));
+    for (int j = 0; j < 6; ++j) words[j] = tidal_read_word(&down[j]);
+    CHECK(tidal_picker_event(p, words) == TIDAL_PICK_CHANGED);
+    CHECK(tidal_picker_confirmation(p) == TIDAL_CONFIRM_STALE && tidal_picker_selected(p) == 4);
+    CHECK(tidal_picker_draw(p, ui, &compact, 1, NULL));
+    CHECK(tidal_picker_confirmation(p) == TIDAL_CONFIRM_CURRENT && !tidal_picker_checked(p, NULL, 0));
     tidal_picker_destroy(p);
     tidal_destroy(ui);
     return fflush(stdout) == 0 ? 0 : 1;

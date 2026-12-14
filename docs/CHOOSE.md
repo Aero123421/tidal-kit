@@ -123,3 +123,31 @@ All indices below refer to the original list and start at zero. Read the checked
 | [Python](../bindings/python/README.md) | `MultiPicker(labels)` | `picker.checked` |
 | [JavaScript and TypeScript](../bindings/js/README.md) | `ui.picker(labels, {multiple: true})` | `picker.checked` |
 | [C](../include/tidal.h) | `tidal_picker_create_multi(bytes, len)` | `tidal_picker_checked(p, out, capacity)` |
+
+### Explain why Enter is unavailable
+
+In this checkout, ask the picker before painting a confirmation hint. Read it again when handling a separate button. The query, selection and checks stay unchanged. The actual Enter event still goes to the picker. Your app decides which control has focus and whether the action is enabled.
+
+| Host | Inspect plain Enter | Can accept |
+| --- | --- | --- |
+| Zig | `picker.confirmation()` | `state.canConfirm()` |
+| Rust | `picker.confirmation()` | `picker.can_confirm()` |
+| Go | `state, err := picker.Confirmation()` | `err == nil && state.CanConfirm()` |
+| Python | `picker.confirmation` | `picker.can_confirm` |
+| JavaScript and TypeScript | `picker.confirmation` | `picker.canConfirm` |
+| C | `uint32_t state = tidal_picker_confirmation(p);` | `state == TIDAL_CONFIRM_CURRENT \|\| state == TIDAL_CONFIRM_CHECKED` |
+
+Suppose two jobs have the same title. On one line, Down changes the source index. The text can be identical before and after the next paint. An immediate Enter waits for the new preview. A zero-byte terminal diff still counts as a repaint.
+
+| Zig value | Meaning for the user |
+| --- | --- |
+| `current` | Accept the highlighted item. A multi-picker with no checks adds this item on Enter. |
+| `checked` | Accept the checked set, including hidden items. The visible list can be empty. |
+| `pending_paste` | Wait for the end of the paste. |
+| `rejected` | The last edit failed. Edit, clear or navigate to choose again. |
+| `too_small` | Give the picker more room. |
+| `stale` | Redraw the results after a preview change or a click on an old row. |
+| `no_matches` | Change the filter or supply items. |
+| `unreadable` | Make room for a legible label or supply a visible name. |
+
+Use a matching native library or Wasm from the checkout. v2.0.0 predates this function. See the [Zig 0.17.1 adapter](../bindings/zig17/README.md#search-projects-and-pipe-a-choice) for older SDKs and [the cross-language test](../tests/picker_parity.py) for the duplicate-label case.

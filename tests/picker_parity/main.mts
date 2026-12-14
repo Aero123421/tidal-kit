@@ -22,9 +22,19 @@ export async function run(wasm = new Uint8Array()) {
     if (effect.type !== (i === steps.length - 1 ? "confirmed" : "changed"))
       throw new Error("Unexpected picker effect");
     p.draw(area, { theme });
+    if (p.confirmation !== "checked" || !p.canConfirm) throw new Error("Missing checked set");
     const indices = effect.type === "confirmed" ? effect.indices : p.checked;
     return [[p.count, p.selected, ...indices].join(","), ui.snapshot(), ui.render().slice()];
   });
+  p.reset();
+  const compact = ui.region({ x: 3, y: 1, width: 32, height: 1 });
+  p.handle({ ...mods, type: "key", code: "char", text: "東" });
+  p.draw(compact, { theme });
+  p.handle({ ...mods, type: "key", code: "down" });
+  const status = () => p.confirmation;
+  if (p.selected !== 3 || status() !== "stale") throw new Error("Expected a stale compact preview");
+  p.draw(compact, { theme });
+  if (status() !== "current" || p.checked.length) throw new Error("Expected the current row");
   p.destroy();
   ui.destroy();
   return frames;

@@ -23,6 +23,7 @@ pub fn main() !void {
         const expected: t.MultiPicker.Result = if (key.code == .enter) .confirmed else .changed;
         if (p.handle(.{ .key = key }) != expected) return error.BadResult;
         p.draw(area, .{});
+        if (p.confirmation() != .checked) return error.MissingChecks;
         try out.print("{d},{d}", .{ p.picker.count, p.picker.selected().? });
         var it = p.checked();
         while (it.next()) |index| try out.print(",{d}", .{index});
@@ -32,4 +33,12 @@ pub fn main() !void {
         _ = try ui.present(out);
         try out.writeByte(0);
     }
+    p.reset();
+    const compact = ui.canvas().view(.{ .x = 3, .y = 1, .w = 32, .h = 1 });
+    _ = p.handle(.{ .key = .{ .code = .char, .cp = '東' } });
+    p.draw(compact, .{});
+    _ = p.handle(.{ .key = .{ .code = .down } });
+    if (p.confirmation() != .stale or p.picker.selected() != 3) return error.StalePreview;
+    p.draw(compact, .{});
+    if (p.confirmation() != .current or p.total != 0) return error.MissingPreview;
 }

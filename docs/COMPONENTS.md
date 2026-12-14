@@ -34,7 +34,7 @@ This is the first frame at 60 × 17. The upper right shows your position among m
 
 Below 60 columns, the next step moves under the queue. At 56 × 16 all six projects fit. At 36 × 8 or 30 × 9, one result, the full task and its action stay visible. A smaller window suspends the dialog. Enter does nothing until the controls reappear, and Esc still cancels.
 
-The button and clickable footer wait for release inside the target. Test a pointer action with `try screen.clickId(&model.footer, .enter);` after drawing. Projects also sets [`.focused_input = true`](TERMINAL.md#ignore-input-while-the-terminal-is-unfocused) to ignore stray keystrokes when the terminal reports that it lost focus.
+The button and clickable footer wait for release inside the target. Test a pointer action with `try screen.clickId(&model.footer, .enter);` after drawing. If Enter has no effect, [inspect the confirmation state](CHOOSE.md#explain-why-enter-is-unavailable). Projects also sets [`.focused_input = true`](TERMINAL.md#ignore-input-while-the-terminal-is-unfocused) to ignore stray keystrokes when the terminal reports that it lost focus.
 
 ## Start with a form
 
