@@ -6,6 +6,8 @@ const attached = new WeakMap();
 // A host can detach in beforeinput and immediately reuse the same element.
 // Remember only that an unfinished input must not reach the next editor.
 const interrupted = new WeakSet();
+// A synchronous remount may happen inside compositionend itself.
+const remountEcho = new WeakMap();
 const keys = new Map(Object.entries({
   Enter: "enter", Backspace: "backspace", Delete: "delete", Escape: "escape",
   ArrowLeft: "left", ArrowRight: "right", ArrowUp: "up", ArrowDown: "down",
@@ -27,7 +29,9 @@ export function bindTextInput(target, focus, redraw, { maxPasteBytes = 65536, cl
 
   if (!Array.isArray(clipboard)) throw new TypeError("Expected an array of clipboard editors");
   const allowed = new WeakSet(clipboard);
-  let started, preedit, echo, confirming = false, blurred = false;
+  let started, preedit, confirming = false, blurred = false;
+  let echo = remountEcho.get(target);
+  remountEcho.delete(target);
   let pending = interrupted.delete(target) ? null : undefined;
   function send(event, start) {
     const tag = start === undefined ? undefined : tagInput(event, start);
@@ -173,9 +177,12 @@ export function bindTextInput(target, focus, redraw, { maxPasteBytes = 65536, cl
       const complete = preedit === e.data;
       preedit = undefined;
       const id = focus.id, modal = focus.modalId;
+      // Install the guard before onEdit can detach and bind a different
+      // editor. Only the same binding can accept an unkeyed repeat.
+      const candidate = echo = e.data && { text: e.data, after: 0 };
       const committed = !blocked() && start !== undefined && paste(e.data, start);
-      const repeat = committed && complete && id === focus.id && modal === focus.modalId;
-      echo = e.data && { text: e.data, after: repeat ? committed : 0 };
+      if (committed && complete && attached.get(target) === handlers &&
+          id === focus.id && modal === focus.modalId) candidate.after = committed;
     },
   };
   if (clipboard.length) handlers.copy = handlers.cut = copy;
@@ -185,6 +192,13 @@ export function bindTextInput(target, focus, redraw, { maxPasteBytes = 65536, cl
     if (attached.get(target) !== handlers) return;
     attached.delete(target);
     if (pending !== undefined || started !== undefined) interrupted.add(target);
+    if (echo) {
+      // Carry only a one-shot duplicate guard, never the previous owner's
+      // permission to repeat. Retain no candidate on an unbound element.
+      remountEcho.set(target, { text: echo.text, after: 0 });
+      queueMicrotask(() => remountEcho.delete(target));
+      echo = undefined;
+    }
     for (const [type, handle] of Object.entries(handlers)) target.removeEventListener(type, handle);
     target.value = "";
   };

@@ -428,3 +428,36 @@ test("editor callbacks can synchronously unmount without a late redraw", async t
     assert.equal(draws, 0);
   }
 });
+
+test("synchronous remounts suppress a late IME echo without swallowing independent edits", async t => {
+  const ui = await Tidal.create(24, 2);
+  t.after(() => ui.destroy());
+  for (const next of ["echo", "physical", "other", "composition", "later"]) {
+    const entry = new Target(), first = new LineEditor(), second = new LineEditor();
+    let detach;
+    function mount(editor, onEdit) {
+      const focus = new Focus();
+      const paint = () => ui.draw(view(editor, { id: "input", onEdit }), { focus });
+      paint();
+      detach = bindTextInput(entry, focus, paint);
+    }
+    mount(first, () => { detach(); if (next !== "later") mount(second); });
+    entry.emit("compositionstart");
+    entry.insert(next === "echo" ? "とう" : "東京", "insertCompositionText", { isComposing: true });
+    entry.emit("compositionend", { data: "東京" });
+    assert.equal(first.value, "東京");
+    await new Promise(resolve => setImmediate(resolve));
+    if (next === "later") mount(second);
+    if (next === "physical") entry.key("東");
+    if (next === "composition") {
+      entry.emit("compositionstart");
+      entry.emit("compositionend", { data: "東京" });
+    } else entry.insert(next === "other" ? "大阪" : "東京");
+    assert.equal(second.value, next === "echo" ? "" : next === "other" ? "大阪" : "東京");
+    if (next === "echo") {
+      entry.insert("東京");
+      assert.equal(second.value, "東京");
+    }
+    detach();
+  }
+});
