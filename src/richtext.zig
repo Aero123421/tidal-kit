@@ -450,7 +450,7 @@ const Flow = struct {
     fn divider(f: *Flow, top: bool, label: Text) void {
         f.begin(0, 0, true);
         if (f.current()) |r| {
-            const bar = Style{ .fg = core.mix(f.theme.accent, f.theme.code_bg, 0.55), .bg = f.theme.code_bg };
+            const bar = Style{ .fg = palette.divider(f.theme.code_bg, f.theme.accent), .bg = f.theme.code_bg };
             r.fill(r.bounds(), '─', bar);
             r.put(0, 0, if (top) '╭' else '╰', bar);
             if (top and label.len > 0 and r.w > 4) {
@@ -548,7 +548,7 @@ fn lineBlock(f: *Flow, s: Text) void {
     var style = t.normal();
     if (std.mem.eql(u8, s, "---") or std.mem.eql(u8, s, "***") or std.mem.eql(u8, s, "___")) {
         f.begin(0, 0, false);
-        if (f.current()) |r| r.fill(r.bounds(), '─', .{ .fg = core.mix(t.bg, t.muted, 0.45), .bg = t.bg });
+        if (f.current()) |r| r.fill(r.bounds(), '─', .{ .fg = palette.divider(t.bg, t.muted), .bg = t.bg });
         return;
     }
     var level: usize = 0;

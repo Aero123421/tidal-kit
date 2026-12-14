@@ -423,6 +423,27 @@ pub const Theme = struct {
         };
     }
 
+    const Tints = struct { header: core.Color, added: core.Color, removed: core.Color };
+
+    // A strong accent can push the line-number gutter over an xterm
+    // quantization boundary. Try lighter tints, then the original paper.
+    fn tint(base: widgets.Theme, ink: core.Color, minimum: f64) core.Color {
+        for ([_]f32{ 0.085, 0.055, 0.025 }) |weight| {
+            const bg = core.mix(base.bg, ink, weight);
+            if (palette.score(ink, &.{bg}) >= minimum and palette.score(base.muted, &.{bg}) >= minimum) return bg;
+        }
+        return base.bg;
+    }
+
+    fn tints(self: Theme) Tints {
+        const minimum = palette.textMinimum(self.base);
+        return .{
+            .header = tint(self.base, self.base.accent, minimum),
+            .added = tint(self.base, self.added, minimum),
+            .removed = tint(self.base, self.removed, minimum),
+        };
+    }
+
     pub const dusk = Theme{
         .base = widgets.Theme.dusk,
         .added = 0x72e5bc,
@@ -768,6 +789,7 @@ pub const View = struct {
                 }
             } else widgets.label(space, path, .left, style);
         }
+        const tints = if (theme.code == null) theme.tints() else Theme.Tints{ .header = base.bg, .added = base.bg, .removed = base.bg };
         for (first..self.end(), 0..) |index, y| {
             const c = canvas.view(.{ .y = y + title, .w = canvas.w, .h = 1 });
             const pair = self.pairAt(index);
@@ -783,14 +805,14 @@ pub const View = struct {
                 const right = tail(c, pane_width + 1);
                 c.put(pane_width, 0, '│', .{ .fg = base.edge, .bg = base.bg });
                 if (row.kind != .added) {
-                    self.paintRow(left, theme, pair.first, active, .old, changes);
+                    self.paintRow(left, theme, tints, pair.first, active, .old, changes);
                 } else if (theme.code != null) gap(left, base);
                 if (pair.added != Pair.none) {
-                    self.paintRow(right, theme, pair.added, active, .new, edits.new.slice());
+                    self.paintRow(right, theme, tints, pair.added, active, .new, edits.new.slice());
                 } else if (row.kind != .removed) {
-                    self.paintRow(right, theme, pair.first, active, .new, changes);
+                    self.paintRow(right, theme, tints, pair.first, active, .new, changes);
                 } else if (theme.code != null) gap(right, base);
-            } else self.paintRow(c, theme, pair.first, active, columns.gutter, changes);
+            } else self.paintRow(c, theme, tints, pair.first, active, columns.gutter, changes);
         }
     }
 
@@ -808,7 +830,7 @@ pub const View = struct {
         c.put(3, 0, '·', .{ .fg = base.edge, .bg = base.bg });
     }
 
-    fn paintRow(self: *const View, c: core.Canvas, theme: Theme, index: usize, selected: bool, numbers: Gutter, changes: []const spans.Span) void {
+    fn paintRow(self: *const View, c: core.Canvas, theme: Theme, tints: Theme.Tints, index: usize, selected: bool, numbers: Gutter, changes: []const spans.Span) void {
         const row = self.patch.rows[index];
         const active = selected and (self.match == null or self.match.?.row == index);
         const base = theme.base;
@@ -828,7 +850,9 @@ pub const View = struct {
         else if (active)
             base.selected
         else switch (row.kind) {
-            .header, .added, .removed => core.mix(base.bg, fg, 0.085),
+            .header => tints.header,
+            .added => tints.added,
+            .removed => tints.removed,
             else => base.bg,
         };
         const header = row.kind == .header;

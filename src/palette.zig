@@ -39,6 +39,11 @@ pub fn adjust(ink: Color, surfaces: []const Color, minimum: f64) ?Color {
     return null;
 }
 
+/// Keep a divider secondary, but visible after palette quantization.
+pub fn divider(bg: Color, ink: Color) Color {
+    return adjust(core.mix(bg, ink, 0.45), &.{bg}, 3) orelse ink;
+}
+
 /// Prefer the original dark-theme ink when readable. The other color is
 /// designed for light backgrounds, preserving hue and visual hierarchy.
 /// For conflicting custom surfaces keep the best of the two alternatives.
@@ -114,13 +119,14 @@ fn expectReadable(grid: *core.Grid, minimum: f64) !void {
     var count: usize = 0;
     for (grid.cells) |cell| {
         // Dividers convey structure rather than text.
-        switch (cell.cp) {
-            0, ' ', '│', '─', '╭', '╰' => continue,
-            else => {},
-        }
+        const bound: f64 = switch (cell.cp) {
+            0, ' ' => continue,
+            '│', '─', '╭', '╰' => 3,
+            else => minimum,
+        };
         const s = cell.style;
         const contrast = score(s.fg, &.{s.bg});
-        if (contrast < minimum) {
+        if (contrast < bound) {
             std.debug.print("U+{X} foreground #{x:0>6} background #{x:0>6} contrast {d:.2}\n", .{ cell.cp, s.fg, s.bg, contrast });
             return error.InsufficientContrast;
         }
@@ -138,7 +144,13 @@ test "high contrast includes text on code, change and selection surfaces" {
     var patch = try diff.Patch.parse(std.testing.allocator, "--- a/task.rs\n+++ b/task.rs\n@@ -1,2 +1,2 @@\n ready\n-old task\n+new task\n", .{});
     defer patch.deinit();
     var view = try patch.splitView();
-    for ([_]widgets.Theme{ widgets.Theme.highContrastLight, widgets.Theme.highContrastDark }) |base| {
+    for ([_]widgets.Theme{
+        widgets.Theme.highContrastLight,
+        widgets.Theme.highContrastDark,
+        try widgets.Theme.fromColors(0xfaf3e8, 0x414b60, 0xee7400, .high),
+        try widgets.Theme.fromColors(0x101820, 0x414b60, 0xf0cf00, .high),
+        try widgets.Theme.fromColors(0x101820, 0xe4e9fa, 0x1f7af2, .high),
+    }) |base| {
         const article = richtext.Theme.fromBase(base);
         _ = richtext.markdown(c, "# Plan\n## Details\n> Read [this](doc) or `help`\n```rust\nlet count = foo(42, \"海\"); // note\n```", article);
         try std.testing.expect(c.get(0, 1).cp == 'D' and c.get(2, 4).cp == 'l');
@@ -209,4 +221,20 @@ test "a successful derived palette meets the advertised bounds after quantizatio
         }
     }
     try std.testing.expect(successes[0] > 900 and successes[1] > 200);
+}
+
+test "tinting a diff row does not hide the sign or the line number" {
+    const diff = @import("diff.zig");
+    var prng = std.Random.DefaultPrng.init(0x622f);
+    const rng = prng.random();
+    var grid = try core.Grid.init(std.testing.allocator, 36, 6);
+    defer grid.deinit();
+    var patch = try diff.Patch.parse(std.testing.allocator, "@@ -1 +1 @@\n-previous name\n+updated name\n", .{});
+    defer patch.deinit();
+    var view = try patch.splitView();
+    for (0..128) |_| {
+        const base = derive(rng.int(u24), rng.int(u24), rng.int(u24), rng.boolean()) catch continue;
+        view.draw(grid.canvas(), diff.Theme.fromBase(base));
+        try expectReadable(&grid, textMinimum(base));
+    }
 }
