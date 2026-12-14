@@ -70,6 +70,14 @@ class Batch(unittest.TestCase):
             self.assertEqual((result.returncode, result.stdout), (1, b""), result.stderr)
             self.assertIn(b"missing glyphs", result.stderr)
 
+    def test_all_modes_reject_controls_before_entering_the_editor(self):
+        for args, text in (((), "San\u200bJosé"), (("--check",), "A\u2028B"),
+                           (("--snapshot", "42", "9"), "a\u2066b"), (("--png",), "x\ufeffy")):
+            with self.subTest(args=args, text=text):
+                result = cli(*args, text)
+                self.assertEqual((result.returncode, result.stdout), (2, b""), result.stderr)
+                self.assertIn(b"Label 1", result.stderr)
+
     def test_input_is_bounded_and_keeps_spaces_and_duplicates(self):
         with tempfile.TemporaryDirectory() as tmp:
             file = Path(tmp) / "labels.txt"

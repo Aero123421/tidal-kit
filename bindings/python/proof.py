@@ -16,8 +16,8 @@ MAX_WIDTH = 2048
 
 
 def valid(text):
-    return (bool(text.strip()) and len(text.encode("utf-8")) <= MAX_LABEL_BYTES
-            and not re.search(r"[\x00-\x1f\x7f-\x9f]", text))
+    """The Field enforces single-line UTF-8 and length. Labels also need visible text."""
+    return bool(text.strip())
 
 
 @dataclass(frozen=True)
@@ -128,9 +128,15 @@ def options(argv):
         args.labels = DEFAULTS
     if not 1 <= len(args.labels) <= 128:
         cli.error("Supply 1..128 labels")
-    for i, label in enumerate(args.labels, 1):
-        if not valid(label):
-            cli.error(f"Label {i} must be nonblank text, at most {MAX_LABEL_BYTES} UTF-8 bytes, without controls")
+    # Share the editor's Unicode rules in every mode, including --check.
+    with Field(max_bytes=MAX_LABEL_BYTES) as field:
+        for i, label in enumerate(args.labels, 1):
+            try:
+                field.text = label
+            except ValueError:
+                cli.error(f"Label {i} must be a single line of at most {MAX_LABEL_BYTES} UTF-8 bytes without controls")
+            if not valid(label):
+                cli.error(f"Label {i} must be nonblank")
     if args.png and (len(args.labels) != 1 or sys.stdout.isatty()):
         cli.error("For --png, supply one label and redirect stdout to a file or pipe")
     return args

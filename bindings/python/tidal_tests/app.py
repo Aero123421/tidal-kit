@@ -41,6 +41,13 @@ class TestApp(unittest.TestCase):
                 # Python keeps signal ownership. Do not request native signal handlers.
                 bind.return_value.tidal_app_open_ex.assert_called_once_with(0, 0, 0x40, 0)
 
+    def test_interrupt_paste_is_independent_of_signal_handlers(self):
+        with self.assertRaises(TypeError):
+            App(interrupt_paste=1)
+        with legacy_app_api() as bind, App(interrupt_paste=True) as app:
+            self.assertIsNone(app._signals)
+            bind.return_value.tidal_app_open_ex.assert_called_once_with(0, 0, 0x40, 0)
+
     def test_native_open_owns_handles_even_on_interrupted_return(self):
         for interrupted in (False, True):
             closed = []
@@ -310,6 +317,32 @@ def stalled(mode):
     return seen
 assert stalled("cli") == []
 assert stalled(True) == [PasteEvent(b"partial\x03")]
+
+import signal
+from tidal import AsyncUI, run_async
+
+async def worker():
+    signals = signal.SIGTERM, signal.SIGHUP, signal.SIGWINCH
+    handlers = list(map(signal.getsignal, signals))
+    seen = []
+    closed = []
+    def build(stack):
+        stack.callback(closed.append, True)
+        def draw(ui):
+            os.write(master, b"\x1b[200~\x03\x1b[201~\x1b[200~partial")
+        return AsyncUI(draw, seen.append, on_update=lambda item: None)
+    async def updates():
+        await asyncio.sleep(0.7)
+        assert list(map(signal.getsignal, signals)) == handlers
+        os.write(master, b"\x03")
+        yield None
+    await asyncio.wait_for(run_async(build, updates(), interrupt_paste=True,
+                                     quit_on_ctrl_c=False), 3)
+    assert closed == [True] and seen == [paste]
+    assert termios.tcgetattr(slave) == before
+    assert list(map(signal.getsignal, signals)) == handlers
+
+asyncio.run(worker())
 """
         flag = "-I" if sys.flags.isolated else "-E"
         subprocess.run([sys.executable, flag, "-c", script], cwd=Path(tidal.__file__).parent,

@@ -30,7 +30,7 @@ def build(resources):
 
 async def dashboard(readings):
     """Display disk readings until the user quits."""
-    await run_async(build, readings)
+    await run_async(build, readings, interrupt_paste=True)
 
 
 def disk_space():

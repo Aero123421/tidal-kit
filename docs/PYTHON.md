@@ -282,7 +282,9 @@ if app.termination_signal is not None:
 
 ### asyncio でデータを受け取る
 
-端末で `python3 bindings/python/async_dashboard.py` を実行し、**q** または **Esc** で終了します。パイプではディスク使用状況を 1 回だけ出力します。[この例](../bindings/python/async_dashboard.py) は asyncio のイベントループで `await run_async(build, readings)` を呼びます。
+端末で `python3 bindings/python/async_dashboard.py` を実行し、**q** または **Esc** で終了します。パイプではディスク使用状況を 1 回だけ出力します。[この例](../bindings/python/async_dashboard.py) は asyncio のイベントループで `await run_async(build, readings, interrupt_paste=True)` を呼びます。
+
+`App` または `run_async` に `interrupt_paste=True` を渡すと、シグナルハンドラーを変更せずに貼り付け中断の操作を有効にできます。貼り付け中に 500 ミリ秒以上入力が途切れた後、Ctrl+C だけを押すと `quit_on_ctrl_c=False` でも終了します。遅い貼り付けの内容をすべて保持したい場合は既定のままにします。このオプションには同梱のネイティブライブラリが必要です。`handle_signals="cli"` では自動で有効になります。
 
 - 端末を開く前に、UI 専用スレッドで `build(resources)` が呼ばれます。ウィジェットはこの中で `field = resources.enter_context(Field())` のように作成します。起動に失敗しても、引数の `ExitStack` が同じスレッドで後始末をします。戻り値は `AsyncUI(draw, on_event, on_update=receive)` です。コールバックはすべて同期関数にします。`App` のオプションは `run_async` に渡し、`tick_ms` は `AsyncUI(..., on_tick=tick)` と組み合わせます。`handle_signals` は無効のままにします。
 - 端末が開くと、呼び出し側のループが非同期イテラブルから 1 件ずつ取り出し、`receive(item)` が戻ってから次を要求します。変更されない値を渡してください。戻り値は `on_event` と同じです。フォーカスが外れていても値は順に届きます。再描画は 1 回にまとまることがあります。データが尽きても操作は続けられます。キー操作だけならイテラブルと `on_update` を両方省略できます。

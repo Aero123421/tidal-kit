@@ -2833,12 +2833,14 @@ class App:
     Windows signal policy unchanged. On all platforms "cli" also ends an
     unfinished bracketed paste and exits when Ctrl+C arrives alone after
     500 ms of silence, even with quit_on_ctrl_c=False. Use the matching
-    native library. Leave it off in embedded hosts and asyncio.
+    native library. For embedded hosts and asyncio, leave handle_signals
+    off and use interrupt_paste=True to enable just this gesture.
     """
 
     def __init__(self, *, mouse: bool = False, hover: bool = False, mouse_pixels: _MousePixels = "off",
                  mode: Optional[_Mode] = None, tick_ms: int = 0, max_paste_bytes: int = 65536,
-                 quit_on_ctrl_c: bool = True, controlling_tty: bool = False, inline_rows: int = 0,
+                 quit_on_ctrl_c: bool = True, interrupt_paste: bool = False,
+                 controlling_tty: bool = False, inline_rows: int = 0,
                  images: _Images = "cells", sixel_cell: Optional[tuple[int, int]] = None,
                  handle_signals: Union[bool, Literal["cli"]] = False, library: _Library = None) -> None:
         if type(mouse) is not bool or type(hover) is not bool or type(controlling_tty) is not bool:
@@ -2873,6 +2875,7 @@ class App:
         self._tty = int(controlling_tty)
         self._quit_on_ctrl_c = _flag(quit_on_ctrl_c)
         self._cli = type(handle_signals) is str and handle_signals == "cli"
+        self._interrupt_paste = _flag(interrupt_paste) or self._cli
         signals = os.name == "posix" if self._cli else _flag(handle_signals)
         self._signals = ExitStack() if signals else None
         self._termination_signal: Optional[int] = None
@@ -2988,8 +2991,8 @@ class App:
             flags = self._tty | (0x100 if self._hover else 0) | self._mouse_pixels
             if not self._quit_on_ctrl_c:
                 flags |= 0x10  # TIDAL_HANDLE_CTRL_C
-            if self._cli:
-                flags |= 0x40  # TIDAL_INTERRUPT_PASTE. Python owns signal handling.
+            if self._interrupt_paste:
+                flags |= 0x40  # TIDAL_INTERRUPT_PASTE. No native signal handlers.
             args = (self._mouse, self._tick_ms, flags, self._rows)
             open_into = getattr(self._lib, "tidal_app_open_into", None)
             if open_into is not None:
@@ -3206,11 +3209,14 @@ async def run_async(factory: Callable[[ExitStack], AsyncUI[_Update]],
                     updates: Optional[AsyncIterable[_Update]] = None, *,
                     mouse: bool = False, hover: bool = False, mouse_pixels: _MousePixels = "off",
                     mode: Optional[_Mode] = None, tick_ms: int = 0, max_paste_bytes: int = 65536,
-                    quit_on_ctrl_c: bool = True, controlling_tty: bool = False, inline_rows: int = 0,
+                    quit_on_ctrl_c: bool = True, interrupt_paste: bool = False,
+                    controlling_tty: bool = False, inline_rows: int = 0,
                     images: _Images = "cells", sixel_cell: Optional[tuple[int, int]] = None,
                     handle_signals: Literal[False] = False, library: _Library = None) -> None:
     """Run a terminal on a dedicated thread. Pass App options as keywords.
 
+    With interrupt_paste=True an isolated Ctrl+C after 500 ms of silence
+    exits an unfinished paste and the UI without touching signal handlers.
     factory(resources) returns AsyncUI. Use resources.enter_context for widgets.
     An optional async iterable runs on the caller loop after terminal startup.
     Each item waits for on_update to return before requesting the next one.
@@ -3224,7 +3230,7 @@ async def run_async(factory: Callable[[ExitStack], AsyncUI[_Update]],
 
     _sync_callback("factory", factory)
     app = App(mouse=mouse, hover=hover, mouse_pixels=mouse_pixels, mode=mode, tick_ms=tick_ms,
-              max_paste_bytes=max_paste_bytes, quit_on_ctrl_c=quit_on_ctrl_c,
+              max_paste_bytes=max_paste_bytes, quit_on_ctrl_c=quit_on_ctrl_c, interrupt_paste=interrupt_paste,
               controlling_tty=controlling_tty, inline_rows=inline_rows, images=images,
               sixel_cell=sixel_cell, handle_signals=handle_signals, library=library)
     if handle_signals is not False:
