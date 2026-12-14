@@ -85,27 +85,6 @@ def geometry(fd, w, h):
     fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", h, w, w * 8, h * 16))
 
 
-def interrupt(lib, app, ctx):
-    # Replace only the output descriptor for one present. A nonblocking pipe
-    # with no consumer accepts a prefix then fails in the middle of a transfer.
-    saved = os.dup(1)
-    reader, writer = os.pipe()
-    try:
-        os.set_blocking(writer, False)
-        os.dup2(writer, 1)
-        os.close(writer)
-        try:
-            assert lib.tidal_app_present(app, ctx) == 0
-        finally:
-            os.dup2(saved, 1)
-        with os.fdopen(reader, "rb", closefd=False) as stream:
-            partial = stream.read()
-        assert START in partial and APC + b"a=T" in partial and END not in partial
-    finally:
-        os.close(reader)
-        os.close(saved)
-
-
 def worker(path, case):
     lib = api(path)
     inline = 4 if case == "inline" else 0
@@ -243,8 +222,12 @@ def worker(path, case):
             draw()
             image(0, b"\xaa" * (512 * 240 * 3), 64, 15, 512, 240)
             cover(*MENU)
-            interrupt(lib, app, ctx)
-            # Retry the same DRAW after replacing its failed sink.
+            # The parent leaves our real PTY full until present reports
+            # the embedded session's no-progress timeout. Release the parent
+            # via a different stream, then retry the same DRAW.
+            assert lib.tidal_app_present(app, ctx) == 0
+            os.write(2, b"!")
+            os.write(1, FRAME)
             assert lib.tidal_app_images(app, ctx, KITTY)
             lib.tidal_clear(ctx, 0)
             image()
@@ -373,9 +356,16 @@ class Panes(unittest.TestCase):
             wire = bytearray()
             deadline = time.monotonic() + 10
             try:
+                stall = case == "interrupted"
                 while not wire.endswith(DONE):
                     if select.select([master], [], [], .1)[0]:
                         wire.extend(os.read(master, 65536))
+                        if stall and APC + b"a=T" in wire:
+                            # Stop reading mid-transfer. A private terminal
+                            # writer would bypass a redirected stdout pipe.
+                            stall = False
+                            self.assertTrue(select.select([child.stderr], [], [], 6)[0], "write did not time out")
+                            self.assertEqual(child.stderr.read(1), b"!")
                     elif child.poll() is not None:
                         self.fail(child.stderr.read().decode() or f"worker exit {child.returncode}")
                     self.assertLess(len(wire), 2 << 20)
@@ -582,7 +572,10 @@ class Panes(unittest.TestCase):
         self.assertNotIn(APC, render)
 
     def test_interrupted(self):
-        (retry,), cleanup = self.frames("interrupted")
+        (partial, retry), cleanup = self.frames("interrupted")
+        self.assertIn(START, partial)
+        self.assertIn(APC + b"a=T", partial)
+        self.assertNotIn(END, partial)
         self.assertTrue(retry.startswith(b"\x1b\\" + END))
         self.assertEqual(retry.count(START), 1)
         self.assertEqual(retry.count(END), 2)
