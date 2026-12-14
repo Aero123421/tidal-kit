@@ -1,0 +1,130 @@
+# Design a shortcut bar
+
+[日本語](HINT_BARS.ja.md) · [Inspect source](../examples/inspect_view.zig) · [One-row hints](HINTS.md) · [Keyboard access](ACCESSIBILITY.md)
+
+In [Inspect](INSPECT.md), the arrows beneath the map echo the arrows on its divider. That first phrase gets the accent color. Every other key uses ordinary terminal lettering. Keeping the guide to one row leaves the rest of the window for the map.
+
+Keep **? Help** and **q Quit** at the right edge. As the pane shrinks, remove whole hints in order of importance. Zoom still works when its hint has moved into Help. When Help is open, the row shows only **Esc Close** and **q Quit**.
+
+Try editing the layout before writing code. Open this checkout's [TidalKit.html](../TidalKit.html) locally, choose **Shortcut bar** and focus the preview. Use **Space**, **→** and **0**, or click their labels. Change the width and copy the Node example for that configuration. This guide describes the source checkout. The v2.0.0 download predates these APIs.
+
+## Keep a click attached to its command
+
+This test draws a file picker's last row twice. At 40 columns all three entries fit. At 12, `Enter Open ?` uses the entire row. A click on **Open** must invoke the same command in both layouts.
+
+```zig
+const std = @import("std");
+const ui = @import("tidal");
+
+const Command = enum { open, help };
+const Footer = ui.hints.Controller(Command);
+const actions = [_]Footer.Action{
+    .{ .key = "↑↓", .label = "Move" },
+    .{ .id = .open, .key = "Enter", .label = "Open", .priority = 2 },
+    .{ .id = .help, .key = "?", .label = "Help", .compact = "", .priority = 1 },
+};
+const options = ui.hints.BarOptions{
+    .theme = ui.design.preset(.harbor),
+    .primary = 1,
+    .trailing = 2,
+    .padding = 1,
+};
+
+test "an action moves with its label" {
+    var grid = try ui.Grid.init(std.testing.allocator, 40, 6);
+    defer grid.deinit();
+    var footer: Footer = .{};
+    for ([_]usize{ 40, 12 }) |width| {
+        const row = grid.canvas().view(.{ .y = 5, .w = width, .h = 1 });
+        const bar = try footer.draw(row, &actions, options);
+        const open = bar.slots[1].label;
+        const x = row.ox + open.x;
+        const y = row.oy + open.y;
+        const down = footer.handle(.{ .mouse = .{
+            .kind = .press,
+            .button = .left,
+            .x = x,
+            .y = y,
+        } });
+        try std.testing.expect(down.consumed and down.activated == null);
+        const up = footer.handle(.{ .mouse = .{
+            .kind = .release,
+            .button = .none,
+            .x = x,
+            .y = y,
+        } });
+        try std.testing.expect(up.activated == .open);
+    }
+}
+```
+
+Keep `footer` in the application model. Call `draw` each frame. Pass each event to `footer.handle` before routing it to the pane underneath.
+
+- Dispatch `activated` through the same code as the keyboard command. Honor `consumed` to avoid handling a click twice. Request a frame on `redraw`, including when a drag leaves a target.
+- The displayed key is text. Bind Enter and **?** yourself, taking account of focused editors, paste and open dialogs. Omit `id` for a legend like **↑↓ Move**. It has no pointer action.
+- Call `invalidate()` when hiding the bar or replacing its commands. Forward resize and focus changes. A press alone never executes a command.
+- For a [composed screen](COMPONENTS.md), use `V.hintBar(&options, &actions)` with `V = ui.view.UI(Command)`. The view routes pointer release. Your editor keeps keyboard focus.
+
+## Pick a layout
+
+Keep a toggle under the pointer. For `P Play` and `P Pause` in the first position, set `.reserve = &.{7}`. Both captions then leave the next command in the same column. The spare cell after Play stays outside its hit area. Give preferred widths in cells, before padding, in item order. Zero and omitted entries use their natural size. The whole group of reservations yields when needed to fit the text.
+
+| `variant` | Useful for | Space to reserve |
+| --- | --- | --- |
+| `.minimal` (default) | A continuous line beneath a document or map | One row |
+| `.keycaps` | Distinguishing keys from translated labels | One row |
+| `.segmented` | Separating modes on a shared background | One row, with `│` between commands when it fits |
+| `.floating` | A local group inside a larger pane | At least three rows and three columns for a border |
+| `.toolbar` | Short labels below their keys | Two rows per line |
+
+Set `.wrap = true` to use more of the supplied rows. A toolbar shorter than two rows or a floating group without room for its border uses keycaps. Read `bar.variant` and `bar.frame.h` for the result. The painter fills the width of those rows. Clear the old area if the bar shrinks or disappears.
+
+- **Order.** `primary` accents one command. `trailing` starts a right-aligned group. Both refer to original zero-based indices. Without `trailing`, use `alignment` for the whole group.
+- **Fit.** Higher `priority` wins, then source order. Omit `compact` to require the full caption, supply a shorter one, or use `""` to allow only the key. Whole items disappear when they cannot fit. Leave a way to find hidden commands.
+- **Spacing.** `padding` belongs to the clickable item. `gap` and `separator` sit between items and ignore clicks. Spacing shrinks before labels. An empty separator suppresses the divider. For variable-width text measure terminal cells, including wide characters.
+- **Appearance.** Start with `ui.design.preset(.harbor)`, `.paper` or a [high-contrast theme](ACCESSIBILITY.md#choose-a-palette). Override `key`, `label`, `surface` and `divider` with complete styles. Use `selected` for a persistent mode, `focused` for keyboard location and `pressed` for the duration of a press. Disable unavailable actions with `.disabled = true`. Test with `NO_COLOR=1`.
+
+## Change the colors without changing input
+
+Add this to the same Zig file. Keep the controller and action IDs. Explicit key and label styles keep their ink even on the primary action, which uses bold type. The same click still works on the caption. See [Inspect](../examples/inspect_view.zig) for one accent on a continuous background.
+
+```zig
+test "give keys their own background" {
+    var grid = try ui.Grid.init(std.testing.allocator, 48, 1);
+    defer grid.deinit();
+    var footer: Footer = .{};
+    var look = options;
+    const paper = ui.design.preset(.paper);
+    look.theme = paper;
+    look.variant = .keycaps;
+    look.key = .{ .fg = paper.bg, .bg = paper.accent, .attrs = .{ .bold = true } };
+    look.label = .{ .fg = paper.fg, .bg = paper.bg };
+    look.gap = 3;
+
+    const row = grid.canvas();
+    const bar = try footer.draw(row, &actions, look);
+    const enter = bar.slots[1];
+    try std.testing.expect(row.get(enter.key.x, 0).style.bg == paper.accent);
+    try std.testing.expect(bar.hit(enter.label.x, 0) == 1);
+}
+```
+
+## Own the painting or routing
+
+For a custom event loop, call `ui.hints.measureBar(width, height, items, options)` or paint with `ui.hints.bar(canvas, items, options)`. Both take `ui.hints.Item` values. The returned `BarLayout` owns its geometry. `slots[i]` gives the bounds, key, label, keycap and separator for original item `i`. Hidden items have empty bounds. `bar.hit(x, y)` expects **local cells** and skips disabled items. An informational entry has no ID at this level, so the host decides which hits are actionable.
+
+To add antialiased type on a graphics terminal, keep a `ui.hint_pixels.Painter` in your app. In the draw callback call `painter.presentActions(allocator, frame, row, &footer, &actions, options)` instead of `footer.draw`. Plain items use `painter.present`. Call `painter.deinit(allocator)` at shutdown. The painter draws text cells first and uses their geometry for the optional image. A missing glyph, a tiny font, an unavailable image protocol or a failed image allocation leaves the cells usable. For an existing RGB canvas, `ui.hint_pixels.bar` returns a layout with pixel hit testing. See [font fallback](LABELS.md).
+
+Call the painter on every frame, even when only the content above it moves. It reuses the last image of an unchanged bar while updating text cells and hit areas. If you provide a glyph callback, it reads the masks again on each frame so in-place edits appear immediately.
+
+## Port the same layout
+
+| Host | Measure and draw |
+| --- | --- |
+| [C](../tests/bar_terminal/main.c) | [`tidal_hint_bar`](../include/tidal.h), [`tidal_pixels_hint_bar`](../include/tidal_pixels.h) |
+| [Rust](../bindings/rust/README.md#wrap-shortcuts-across-rows) | `measure_hint_bar`, `Tidal::hint_bar` |
+| [Go](../bindings/go/README.md#wrap-shortcuts-across-rows) | `MeasureHintBar`, `Canvas.HintBar` |
+| [Python](../bindings/python/README.md#style-and-wrap-shortcuts) | `measure_hint_bar`, `ui.hint_bar` |
+| [JavaScript and TypeScript](../bindings/js/README.md#wrap-shortcuts-across-rows) | `measureHintBar`, `ui.hintBar` |
+
+Use up to 64 items and 8,192 cells per axis. In C, zero-initialize `tidal_hint_bar_options`. Optional indices and explicit padding are stored as the value **plus one**. Pass a null context to measure. Placements are local to the area. The C interface accepts up to 1 MiB of UTF-8 including the separator and returns `UINT32_MAX` on invalid input. Use bindings and libraries from the same checkout. [Interaction tests](../tests/interaction_parity.py) exercise one layout across all hosts.

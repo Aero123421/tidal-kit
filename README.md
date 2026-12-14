@@ -11,6 +11,8 @@ Tidal Kit is a **Zig framework for terminal user interfaces**. Draw a map beneat
 
 **Rerouting the trail changed 16,735 pixels.** [Inspect](docs/INSPECT.md) draws [two versions of this map](examples/inspect_map.zig) in memory and compares them at full resolution. Drag the divider, press **d** to [see the difference](docs/inspect-difference.png), then **]** to jump to a changed pixel. Zoom with **+**, open [help](docs/inspect-help.png) with **?** or quit with **q**.
 
+The last row is a [customizable shortcut bar](docs/HINT_BARS.md). In this checkout, click **d Changes** or **Space A/B** without taking keyboard focus away from the map. At [57 columns](docs/inspect-narrow.png), Help and Quit stay on the right. Try other layouts in the local [playground](TidalKit.html). The v2.0.0 binaries below have the earlier keyboard guide.
+
 ## Run Inspect
 
 The [full SDK](https://github.com/Aero123421/tidal-kit/releases/download/v2.0.0/TidalKit-2.0.0.zip) includes 24 prebuilt examples. On **Linux x86-64**, the primary target, run this in an empty directory to download the SDK, verify its [SHA-256 checksum](https://github.com/Aero123421/tidal-kit/releases/download/v2.0.0/TidalKit-2.0.0.zip.sha256) and open the map.

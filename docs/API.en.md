@@ -37,6 +37,8 @@ Each row links to the operation and a runnable client or comparison. For backgro
 
 For example, compare the same [editing sequence in Zig](../tests/editor_parity/main.zig), [Rust](../tests/editor_parity/main.rs), [Go](../tests/editor_parity/main.go), [C](../tests/editor_parity/main.c), [Python](../tests/editor_parity.py) and [TypeScript](../tests/editor_parity/main.mts). The test drives real clients through the public API. A mismatch identifies the client, operation, record and byte offset.
 
+See [shortcut bars](HINT_BARS.md) for the same footer in all seven languages. Compare [live terminal clients](../tests/bar_terminal) for cell and image rendering.
+
 ## What changes when you switch hosts?
 
 - **Pipelines.** In a POSIX shell, the [native picker](CHOOSE.md) can use the controlling terminal while stdin supplies records. For a Node.js [CLI prompt](../bindings/js/README.md#add-a-prompt-to-a-typescript-cli), reserve stdin for keys and stderr for the UI. Supply the choices separately. Let one component read terminal input.

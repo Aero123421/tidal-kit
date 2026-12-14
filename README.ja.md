@@ -11,6 +11,8 @@ Tidal Kit は **Zig 製のターミナル UI フレームワーク**です。地
 
 **遊歩道のルートを変えると、16,735 ピクセルの色が変わりました。** [Inspect](docs/INSPECT.ja.md) は[新旧の地図](examples/inspect_map.zig)をメモリ上に描き、元の解像度で比較します。境界線をドラッグしてみてください。**d** で[差分を表示](docs/inspect-difference.png)し、**]** で次の変更箇所に移動します。**+** で拡大、**?** で[ヘルプ](docs/inspect-help.png)、**q** で終了です。
 
+最下段は[カスタマイズできるキーガイド](docs/HINT_BARS.ja.md)です。ソース版では **d Changes** や **Space A/B** をクリックしても、地図にキーボードフォーカスが残ります。[57 列に縮めた画面](docs/inspect-narrow.png)でも Help と Quit は右端です。ほかの配置は手元で [TidalKit.html](TidalKit.html) を開いて試せます。以下の v2.0.0 配布版には従来のキーガイドが入っています。
+
 ## Inspect を起動する
 
 [SDK 一式](https://github.com/Aero123421/tidal-kit/releases/download/v2.0.0/TidalKit-2.0.0.zip)にはビルド済みの作例が 24 本入っています。主な動作対象の **Linux x86-64** では空のディレクトリで次のコマンドを実行すると、SDK をダウンロードし、[SHA-256 チェックサム](https://github.com/Aero123421/tidal-kit/releases/download/v2.0.0/TidalKit-2.0.0.zip.sha256)を照合してから地図を開きます。

@@ -25,8 +25,12 @@ With the full SDK, use `sh demo.sh inspect before.png after.png` or call the bin
 | Inspect a source coordinate | **Arrows** outside Wipe. **Shift** moves ten pixels. | Drag to pan outside Wipe. |
 | Find the next or previous changed block | **]** or **[** | |
 | Zoom, then return to fit | **+**, **−**, **0** or **Home** | Scroll at the point of interest. Double-click to zoom to 2× or return to fit. |
-| Show shortcuts | **?**, then **Esc** to dismiss | Click to dismiss. |
-| Quit | **q** or **Esc** | |
+| Show shortcuts | **?**, then **Esc** to dismiss | Click **? Help**, then **Esc Close**. |
+| Quit | **q**, or **Esc** outside help | Click **q Quit**. |
+
+The [bottom row](HINT_BARS.md) in the source build accepts clicks on **d Changes** or **w Wipe**, **Space A/B**, Help and Quit when visible. Press and release on the same command to run it. Drag off to cancel. Arrows, brackets and zoom pairs show key bindings only.
+
+Try the [57-column view](inspect-narrow.png) in Kitty. Point at **Pine Hill** and scroll up one step to read its elevation (386 m). Press **0** to fit the map again. Zoom still works when its hint is hidden. **?** lists every shortcut.
 
 Add `--hover` to inspect colors without clicking. In a local Kitty session, move slowly within a letter's width. The sample point can change several times in that one cell. On a cell terminal the sample follows the cell center. Use the arrow keys in Before, After or Changes to address individual source pixels on either kind of terminal. [Pointer setup and fallbacks](TERMINAL.md#pointer-precision) apply to dragging and wheel zoom too.
 

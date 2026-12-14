@@ -1,5 +1,10 @@
 # Changes
 
+## Unreleased
+
+- [Shortcut bars](docs/HINT_BARS.md) share measurements, styles and hit areas across Zig, C, Rust, Go, Python, JavaScript and TypeScript. Group actions on the right, wrap them, or render an optional high-resolution layer over text cells.
+- [Inspect](docs/INSPECT.md) keeps a one-row legend with clickable commands. Its help panel shows only Close and Quit in the footer. The [offline playground](TidalKit.html) lets you change the layout and copy the matching Node example.
+
 ## 2.0.0
 
 [Tidal Kit 2.0.0](https://github.com/Aero123421/tidal-kit/releases/tag/v2.0.0) includes a Zig framework, native and WebAssembly libraries, and [starters](docs/STARTERS.md) for Zig, Rust, Go, C, Python, JavaScript and TypeScript. See [platform validation](docs/VALIDATION.md) before deploying. Linux x86-64 is the primary runtime target. Linux ARM64, macOS ARM64 and Windows x64 builds are previews.

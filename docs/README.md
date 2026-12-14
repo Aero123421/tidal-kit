@@ -56,6 +56,7 @@ The Zig source examples and tests run offline. Rust and Go can use a [standalone
 | Select files across searches and pipe the original paths | [Choose](CHOOSE.md) · [日本語](CHOOSE.ja.md) · [Terminal I/O](TERMINAL.md) | [NUL-delimited filenames and filters](../examples/choose.zig) |
 | Let people discover and run actions | [Command palette](COMMANDS.md) | [Command dashboard](../examples/commands.zig) |
 | Fit shortcuts to a changing window | [One-row keyboard hints](HINTS.md) · [日本語](HINTS.ja.md) | [Clickable export](../examples/ease_paint.zig) · [Checked counts](../src/multi_picker.zig) |
+| Style and route a shortcut bar | [Spacing, priority and hit areas](HINT_BARS.md) · [日本語](HINT_BARS.ja.md) | [Inspect](../examples/inspect_view.zig) · [Offline playground](../TidalKit.html) |
 | Edit a message with undo and paste | [Multiline drafts](TEXTAREA.md) | [Compose](../examples/compose.zig) |
 | Browse a large queue or tree | [Virtual lists](JOBS.md) · [Tables, trees and logs](DATA.md) | [Jobs](../examples/jobs.zig) |
 | Keep the UI responsive as data arrives | [Streaming](STREAMING.md) · [Wake an idle loop](WORKERS.md) | [Build log](../examples/stream.zig) · [File hash](../examples/worker.zig) |

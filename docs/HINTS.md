@@ -1,6 +1,6 @@
 # Fit keyboard hints on one row
 
-[日本語](HINTS.ja.md) · [Wrapping buttons](FLOW.md) · [Key handling](ACCESSIBILITY.md) · [Working example](../examples/ease_paint.zig)
+[日本語](HINTS.ja.md) · [Custom shortcut bars](HINT_BARS.md) · [Wrapping buttons](FLOW.md) · [Key handling](ACCESSIBILITY.md) · [Working example](../examples/ease_paint.zig)
 
 A footer inside a split pane may have only ten columns. The last thing someone needs is a clipped shortcut such as `Ctrl+`. Give each action a key, a label and an optional shorter label. Tidal fits complete actions in the available cells.
 

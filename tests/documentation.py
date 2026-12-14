@@ -140,12 +140,12 @@ test "documentation controls receive real input" {
     (data,) = blocks("docs/DATA.md", "zig")
     (work / "data.zig").write_text(data, encoding="utf-8")
     translated = ("LOGS", "SHEET", "DATA-GRID", "POPOVERS", "VECTOR", "VECTOR-QUERIES", "PAINTS", "VIEWPORT",
-                  "DOCUMENT", "TRACE", "CHOOSE", "MOTION", "SLIDER", "CANVAS", "HINTS", "LAYERS",
+                  "DOCUMENT", "TRACE", "CHOOSE", "MOTION", "SLIDER", "CANVAS", "HINTS", "HINT_BARS", "LAYERS",
                   "FORM-ROWS", "PALETTE", "GESTURES", "NAVIGATION", "TILES", "SCALES", "ARRANGE", "LABELS", "LIVE")
     for name in ("JOBS", "TEST-SCREEN", "TEXT-WIDTH", "TEXT-SEARCH", "COMMANDS", "DIFF", "CHARTS",
                  "WORKERS", "GRAPHICS", "INSPECT", "PANES", "SPLIT", "FLOW", *translated):
         snippets = blocks(f"docs/{name}.md", "zig")
-        expected_count = 2 if name in ("DIFF", "TRACE") else 1
+        expected_count = 2 if name in ("DIFF", "TRACE", "HINT_BARS") else 1
         if len(snippets) != expected_count:
             raise ValueError(
                 f"docs/{name}.md: expected {expected_count} Zig blocks, got {len(snippets)}")

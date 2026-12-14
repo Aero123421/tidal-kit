@@ -48,6 +48,7 @@ function languages(){
       ["React","bindings/react/README.md"],["Solid","bindings/solid/README.md"]]],
     [t("Build an interface","画面を組み立てる"),[
       [t("Responsive layout","幅に合わせた配置"),"docs/ARRANGE.md"],
+      [t("Shortcut bars","キーガイド"),"docs/HINT_BARS.md"],
       [t("Forms","フォーム"),"docs/FORM-ROWS.md"],
       [t("Text editing","テキスト編集"),"docs/TEXTAREA.md"],
       [t("Data grids","表とセル選択"),"docs/DATA-GRID.md"],

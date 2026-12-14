@@ -1,6 +1,6 @@
 # 操作案内を一行に収める
 
-[English](HINTS.md) · [ボタンの折り返し](FLOW.md) · [キー操作](ACCESSIBILITY.md) · [実際の使用例](../examples/ease_paint.zig)
+[English](HINTS.md) · [キーガイドの設計](HINT_BARS.ja.md) · [ボタンの折り返し](FLOW.md) · [キー操作](ACCESSIBILITY.md) · [実際の使用例](../examples/ease_paint.zig)
 
 分割した画面では、下端の案内に 10 列しか使えないことがあります。`Ctrl+` のように途中で切れると、何を押せばいいのか伝わりません。キーと操作名を一組にして、必要なら短い表示名を渡します。収まる項目だけが元の順序で表示されます。
 

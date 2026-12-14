@@ -39,6 +39,8 @@ Standalone [data views](DATA.md) rely on the app to route input. Tables and tree
 
 ### Allow a click to be cancelled
 
+In a [shortcut bar](HINT_BARS.md), keep the key and caption in one hit area. Let a user drag off the label to cancel. Keep help reachable when lower-priority items disappear, and check that a click leaves the text caret in the editor.
+
 A control can keep its focus while a resize hides its caption. In Zig's `ui.view` a button or labeled checkbox needs at least one visible non-space glyph before activation. The view reports the ID in `rejected` if the caption does not fit. For a destructive action, require enough room for the **whole** name and show which record will change. When you draw and route controls separately, enforce that rule in the handler as well as the layout. Terminal settings may suppress italic or dim. Explain unavailable actions in words.
 
 For a button that changes data, let the user press, drag away and release to cancel. Dragging back before release should restore the held feedback. Always offer a keyboard action and a visible way to back out. Confirm the record identity at the point of use.

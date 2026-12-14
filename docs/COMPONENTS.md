@@ -1,5 +1,7 @@
 # Compose a terminal app in Zig
 
+For a [shortcut bar](HINT_BARS.md), use `V.hintBar(&options, &actions)`. Give a command an `id` to activate it on pointer release. A legend without an ID leaves input to the pane.
+
 Run `zig build projects` to try the [project review queue](../examples/projects.zig). Type to filter, move with ↑ and ↓, then press Enter to review a project. Use [Right](NAVIGATION.md) or Tab to reach Cancel. Esc dismisses the dialog. Esc clears a filter before quitting. Ctrl+Q quits immediately. If you used uppercase Q to quit in an earlier version, switch to Ctrl+Q while filtering. The filter now accepts Q as text. Changes last for the session.
 
 Use a [wrapping action bar](FLOW.md) to fit translated buttons on narrow screens. For a one-row footer, give [keyboard hints](HINTS.md) priorities and short labels. A [scrolling column](SCROLL-FORMS.md) keeps fields below the bottom edge reachable. To let people drag the boundary between views, use a [resizable split](SPLIT.md).
