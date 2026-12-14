@@ -48,7 +48,7 @@ class Doctor(unittest.TestCase):
             self.addCleanup(mock.stop)
         for name in ("build.zig", "src/root.zig", "src/ffi.zig", "starter/build.zig", "tools/new.zig", "examples/projects.zig", "LICENSE",
                      "starter/build.zig.zon", "starter/README.md", "starter/main.zig", "bench/main.zig", "examples/review/model.zig",
-                     "src/fonts/ui-400.bin", "src/fonts/ui-600.bin", "include/tidal_app.h",
+                     "src/fonts/ui-400.bin", "src/fonts/ui-600.bin", "include/tidal_app.h", "examples/session.ms",
                      "NOTICE", "skills/tidal-kit/SKILL.md", "tools/new.py", "tools/native_artifacts.py", "tools/verify.py", "tools/versions.py",
                      "include/tidal.h", "include/tidal_pixels.h", "src/fonts/LICENSE-Inter.txt",
                      "bindings/rust/examples/projects.rs", "bindings/rust/examples/pixels.rs",
@@ -120,7 +120,7 @@ class Doctor(unittest.TestCase):
     def test_zig_needs_the_vendored_starter_even_for_projects(self):
         for name in ("starter/build.zig.zon", "starter/README.md", "starter/main.zig",
                      "src/fonts/LICENSE-Inter.txt", "src/fonts/ui-400.bin", "src/fonts/ui-600.bin",
-                     "include/tidal_app.h", "bench/main.zig", "examples/review/model.zig"):
+                     "include/tidal_app.h", "bench/main.zig", "examples/review/model.zig", "examples/session.ms"):
             with self.subTest(name=name):
                 (self.root / name).unlink()
                 self.blocked("zig", name)
