@@ -4,11 +4,13 @@ The 2.0.0 candidate passed the following checks under QEMU user-mode on Linux x8
 
 ## Packaged applications
 
-The [runner](../tests/arm64.py) executed ten ReleaseSafe binaries directly from `dist/linux-arm64/bin`.
+The [runner](../tests/arm64.py) ran all 24 ReleaseSafe binaries from `dist/linux-arm64/bin`. Every command printed the same help for `-h` and `--help` on redirected streams. The [SDK checks](../tools/verify.py) covered 18 programs with actual inputs or exports. The [terminal suite](../tests/integration.py), [Git tests](../tests/git_review.py) and additional fixtures exercised the remaining programs.
 
 | Binary | Observed result |
 | --- | --- |
-| `demo` | Two sizes of [Horizon](horizon.svg), [Orbit](orbit.svg) and [Type](type.svg) matched all four README exports byte for byte. |
+| `demo` | Two sizes of [Horizon](horizon.svg), [Orbit](orbit.svg) and [Type](type.svg) matched all four reference exports byte for byte. The PTY test exercised the probe, drag rotation and glyph inspector. |
+| `editor`, `gallery`, `hybrid` | Saved a draft with a UTF-8 BOM and CRLF line endings, edited a file named `--help`, reached row 1,000,000 in the gallery and kept the wind setting after resizing the cell view. |
+| `tidal-review` | Eleven cases used temporary repositories with the host's Git executable. They included staged and unstaged changes, unusual paths, binary files, the file map and interactive navigation. The test verified that leaving the review preserved the index and working files. |
 | `projects` | Text and SVG exports passed at thirteen sizes from 1×1 through 120×36. The default SVG matched [projects.svg](projects.svg) byte for byte. The 60×17 snapshot matched [the published frame](COMPONENTS.md) after trimming trailing spaces. Invalid arguments failed without writing to stdout. |
 | `compose` | A 60 × 12 UTF-8 draft showed the expected two lines, Japanese text and submit hint without any terminal escapes. |
 | `jobs`, `commands`, `worker` | The virtual queue, command dashboard and initial file hash prompt produced their expected snapshots. Jobs accepted a UTF-8 row and reported the bad ID on line 2 without opening the terminal. |
@@ -16,27 +18,30 @@ The [runner](../tests/arm64.py) executed ten ReleaseSafe binaries directly from 
 | `logs` | `--once` reported the warning, first error and missing file without echoing log text. |
 | `stream` | `--once` reported three lines, one error, one clipped line and one repaired line for mixed CRLF, long and invalid UTF-8 input. |
 | `choose` | Typing `京` and Enter on the controlling terminal selected `東京` from piped input. stdout preserved both surrounding spaces and the newline. The process restored the terminal settings. |
+| `studio`, `inspect`, `contact-sheet` | Checked a 400 × 280 RGB frame, compared a PNG with itself and rendered two thumbnails with labels. |
+| `sheet`, `plot`, `timings` | Verified the selected CSV record after sorting, a logarithmic chart with a missing sample and the summary of a selected time range. |
+| `palette`, `easing`, `meter`, `scroll-form` | Exported a high-contrast theme and a CSS timing curve, copied arbitrary bytes while reporting progress separately, and tested settings, cancellation and saving. |
 
 ## Programs built from source
 
 | AArch64 program | Observed result |
 | --- | --- |
-| Zig Debug core tests | 323 passed |
-| Three C11 clients of the packaged shared libraries | 106 ABI references linked, both version calls passed, grid and pixel smoke tests passed |
-| Go 1.24.4 with cgo | 43 binding tests and 7 Jobs tests passed for each of the shared and static builds |
-| Rust 1.74.0 on `aarch64-unknown-linux-gnu` | 34 integration tests, 5 Jobs tests and 9 PTY cases per link mode. Projects and Compose snapshots matched their Linux x86-64 Rust equivalents. Cross-target doctests were skipped. |
+| Zig Debug core tests | 843 passed |
+| Three C11 clients of the packaged shared libraries | 299 ABI references linked, both version calls passed, grid and pixel smoke tests passed |
+| Go 1.24.4 with cgo | 219 binding tests and examples plus 8 Jobs tests passed in each link mode |
+| Rust 1.74.0 on `aarch64-unknown-linux-gnu` | With `pixels` enabled, 2 unit tests, 230 integration tests and 26 example tests passed in each link mode. Standalone clients passed 13 PTY cases per mode. Projects and Compose snapshots matched their Linux x86-64 Rust equivalents. Cross-target doctests were skipped. |
 | Static C11 client | The grid smoke test ran on QEMU with no shared library search path set |
 | `hello` | The terminal stream contained `こんにちは、世界！`. Escape left the alternate screen and the process restored the terminal settings. |
 
-The [Zig 0.17.1 adapter test](../tests/zig17.py) also ran the Linux ARM64 examples under QEMU.
+The [Zig 0.17.1 adapter test](../tests/zig17.py) also ran the Linux ARM64 examples under QEMU. Set `QEMU_AARCH64` to the emulator path and `QEMU_LD_PREFIX` to the guest sysroot to include this check.
 
-The Rust run used a separate cross-toolchain. With a matching AArch64 Rust standard library, a cross linker and a QEMU runner configured for Cargo, set `TIDAL_LIB_DIR` to the absolute path of `dist/linux-arm64/lib`. Make the shared libraries available to the guest loader. From `bindings/rust`, run `cargo test --locked --offline --target aarch64-unknown-linux-gnu` and repeat with `--features static`. Pass the same target and feature options to `cargo run --example compose -- --snapshot` and `cargo run --example projects -- --snapshot`, before the `--` separator. The Rust tests below the ABI boundary and the separate PTY cases use different harnesses. The Python runner below covers the Zig, C and Go checks.
+The Rust run used a separate cross-toolchain. With a matching AArch64 Rust standard library, a cross linker and a QEMU runner configured for Cargo, set `TIDAL_LIB_DIR` to the absolute path of `dist/linux-arm64/lib`. Make the shared libraries available to the guest loader. From `bindings/rust`, run `cargo test --locked --offline --target aarch64-unknown-linux-gnu --features pixels` and repeat with `--features static,pixels`. Add `--examples` in each mode to test the examples. Pass the same target and feature options to `cargo run --example compose -- --snapshot` and `cargo run --example projects -- --snapshot`, before the `--` separator. The Rust tests below the ABI boundary and the separate PTY cases use different harnesses. The Python runner below covers the Zig, C and Go checks.
 
 ## Reproduce from the source tree
 
 The run used Zig 0.14.1, Python 3.12.14, Debian 13's `qemu-user` 1:10.0.13+ds-0+deb13u1 and `libc6-arm64-cross` 2.41-11cross1. Put `zig` and `qemu-aarch64` on PATH. The default sysroot is `/usr/aarch64-linux-gnu`. For locally extracted packages, pass the directory containing `lib/ld-linux-aarch64.so.1` via `--sysroot`.
 
-Run the full checks against a staged distribution with the following command.
+Run the checks against a staged distribution with the following command. Install Git on the host to include repository tests. The runner skips those tests if it cannot find Git.
 
 ```sh
 python3 tests/arm64.py --prefix dist/linux-arm64 --apps --go

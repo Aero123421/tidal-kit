@@ -29,6 +29,9 @@ def paste(text):
 
 
 class TerminalTest(unittest.TestCase):
+    bin_dir = BIN
+    launcher = ROOT / "demo.sh"
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory(prefix="tidal integration ")
         self.addCleanup(tmp.cleanup)
@@ -46,14 +49,15 @@ class TerminalTest(unittest.TestCase):
 
     def start(self, name, first, minimum, *args, color=False):
         # Fail on missing release files instead of testing a fallback executable.
-        binary = BIN / name
+        binary = self.bin_dir / name
         self.assertTrue(binary.is_file() and os.access(binary, os.X_OK), str(binary))
         self.color = color
         env = dict(os.environ, TERM="xterm-256color", COLORTERM="truecolor",
                    NO_COLOR="" if color else "1", REDUCE_MOTION="0",
                    TIDAL_REDUCED_MOTION="0" if name == "demo" else "1")
+        command = ["sh", self.launcher, name] if self.launcher else [binary]
         self.proc = subprocess.Popen(
-            ["sh", str(ROOT / "demo.sh"), name, *args], cwd=self.cwd, env=env,
+            [*command, *args], cwd=self.cwd, env=env,
             stdin=self.slave, stdout=self.slave, stderr=self.slave,
         )
         self.addCleanup(self.reap)
@@ -185,6 +189,14 @@ class ReleaseTests(TerminalTest):
         self.expect("Trefoil knot")
         self.finish(b"\x03")
 
+    def test_hybrid_cell_controls(self):
+        self.start("hybrid", "60%", "Paper Tide", "--cells")
+        self.command(b"\033[C", "65%")
+        self.resize(92, 18)
+        self.expect("65%")
+        self.finish()
+        self.assertNotIn(b"\033_G", self.output)
+
     def test_gallery(self):
         self.start("gallery", "Twilight lake", "52 × 16")
         self.command(b"\t", "Rosette study")
@@ -204,7 +216,7 @@ class ReleaseTests(TerminalTest):
         self.resize(cols, rows)
         self.color = False
         self.proc = subprocess.Popen(
-            attached([BIN / "scroll-form"], fd=2), cwd=self.cwd, start_new_session=True,
+            attached([self.bin_dir / "scroll-form"], fd=2), cwd=self.cwd, start_new_session=True,
             env=dict(os.environ, TERM="xterm-256color", NO_COLOR="1"),
             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=self.slave,
         )
@@ -261,7 +273,7 @@ class ReleaseTests(TerminalTest):
     def test_logs_pipe(self):
         log = self.cwd / "job.log"
         log.write_bytes(b"WARNING\r\n\x1b[31merror private text\r\n")
-        output = subprocess.check_output([BIN / "logs", log, self.cwd / "absent"], timeout=TIMEOUT)
+        output = subprocess.check_output([self.bin_dir / "logs", log, self.cwd / "absent"], timeout=TIMEOUT)
         self.assertEqual(output, b"file=1 lines=2 error_lines=1 warn_lines=1 first_error=2\n"
                                  b"file=2 failure=FileNotFound\n")
 
@@ -269,7 +281,7 @@ class ReleaseTests(TerminalTest):
         path = self.cwd / "--help"
         path.write_bytes(b"LiteralFile")
         for args in (["--unknown"], ["a", "b"], ["--", "a", "b"]):
-            result = subprocess.run([BIN / "editor", *args], cwd=self.cwd,
+            result = subprocess.run([self.bin_dir / "editor", *args], cwd=self.cwd,
                                     stdin=subprocess.DEVNULL, capture_output=True, timeout=TIMEOUT)
             self.assertEqual(result.returncode, 2)
             self.assertFalse(result.stdout)

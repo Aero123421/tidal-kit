@@ -14,7 +14,7 @@ import unittest
 import changes
 import projects
 import showcase
-from integration import ROOT, TerminalTest
+from integration import ROOT, ReleaseTests, TerminalTest
 from link_clients import baseline
 from verify import check_applications
 
@@ -77,6 +77,24 @@ def packaged_tests(runner, work, apps):
     if palette.stderr or colors["accent"] != "#b2b2b2" or colors["bg"] != "#000000" or len(colors) != 6:
         raise AssertionError(("palette", palette.stdout, palette.stderr))
     print("PASS packaged logs, stream, sheet, timings, easing and palette exports", flush=True)
+
+    # The terminal tests open a private PTY per case. Keep separate launchers
+    # even for tests that invoke a binary directly, such as redirected logs.
+    for name in ("gallery", "editor", "hybrid", "logs", "scroll-form"):
+        launcher(name)
+
+    class Emulated(ReleaseTests):
+        bin_dir = work
+        launcher = None  # Bypass demo.sh, which selects the host architecture.
+
+    suite = unittest.defaultTestLoader.loadTestsFromTestCase(Emulated)
+    if not unittest.TextTestRunner(verbosity=2).run(suite).wasSuccessful():
+        raise SystemExit(1)
+    if shutil.which("git"):
+        subprocess.run([sys.executable, "-I", TESTS / "git_review.py", launcher("tidal-review")],
+                       cwd=work, check=True, timeout=180)
+    else:
+        print("SKIP tidal-review repository tests (Git is unavailable)", flush=True)
 
 
 def terminal_tests(runner, work, choose):
