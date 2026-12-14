@@ -3,12 +3,13 @@ import copy
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
+from unittest.mock import patch
 
 from tidal import (
     Action, Arrangement, Attr, Cell, Focus, FocusEvent, FormLayout, GridRect, Hint, HintLayout,
-    HintSpan, KeyEvent, MouseEvent, MousePixel, PasteEvent, Picker, Popup, Region, Slider,
-    SliderResult, Split, SplitLayout, TestScreen, TextArea, Theme, Tidal, Tiles, TrackSpec,
-    arrange, measure_form_row, measure_hints, place_popup,
+    HintBarOptions, HintSpan, KeyEvent, MouseEvent, MousePixel, PasteEvent, Picker, Popup, Region, Slider,
+    SliderResult, Split, SplitLayout, Style, TestScreen, TextArea, Theme, Tidal, Tiles, TrackSpec,
+    arrange, measure_form_row, measure_hint_bar, measure_hints, place_popup,
 )
 
 
@@ -477,6 +478,208 @@ class TestHints(unittest.TestCase):
                 measure_hints([], 8193)
             with self.assertRaises(TypeError):
                 measure_hints([], True)
+
+
+class TestHintBar(unittest.TestCase):
+    items = [Hint("F1", "Help", ""), Hint("👩‍💻", "日本語", "é", 10), Hint("q", "Quit")]
+
+    def test_presets_and_states(self):
+        for name, expected in (("default", Theme()), ("dusk", Theme.DUSK),
+                               ("high_contrast_dark", Theme.HIGH_CONTRAST_DARK),
+                               ("high_contrast_light", Theme.HIGH_CONTRAST_LIGHT)):
+            self.assertEqual(Theme.preset(name), expected)
+        for name in ("paper", "harbor"):
+            theme = replace(Theme.preset(name), accent=0xAABBCC)
+            self.assertEqual(theme.style("keycap"), Style(theme.accent, theme.selected, Attr.BOLD))
+            self.assertEqual(theme.style("progress"), Style(theme.accent, theme.edge))
+            self.assertTrue(theme.style("text", hovered=True).attrs & Attr.UNDERLINE)
+            self.assertEqual(theme.style("muted", selected=True), theme.style("selection"))
+            self.assertEqual(theme.style("control", focused=True, pressed=True),
+                             theme.style("control", pressed=True))
+            self.assertEqual(theme.style("border", disabled=True, pressed=True),
+                             theme.style("border", disabled=True))
+        with self.assertRaises(ValueError):
+            Theme.preset("missing")
+        with self.assertRaises(ValueError):
+            Theme().style("missing")
+        with self.assertRaises(TypeError):
+            Theme().style("surface", focused=1)
+
+    def test_optional_exports(self):
+        with patch("tidal._library", return_value=object()):
+            with self.assertRaises(NotImplementedError):
+                Theme.preset("harbor")
+            with self.assertRaises(NotImplementedError):
+                Theme().style("keycap")
+            with self.assertRaises(NotImplementedError):
+                measure_hint_bar([], 1, 1)
+
+    def test_canvas_measurement_and_local_hits(self):
+        with Tidal(42, 6) as ui:
+            pane = ui.view(1, 1, 40, 4)
+            for variant in ("minimal", "keycaps", "segmented", "floating", "toolbar"):
+                opts = HintBarOptions(variant=variant, wrap=True, align="center", disabled=iter([0]))
+                for width in (0, 1, 4, 9, 16, 39):
+                    for height in (1, 2, 4):
+                        ui.fill(0, 0, 42, 6, ".")
+                        layout = measure_hint_bar(self.items, width, height, opts)
+                        paint = replace(opts, pressed=0, selected=1, focused=2, hovered=1)
+                        self.assertEqual(pane.hint_bar(1, 0, width, height, iter(self.items), paint), layout)
+                        self.assertEqual(ui.cell_at(2, 1 + layout.frame.height).text, ".")
+                        self.assertEqual(len(layout.slots), 3)
+                        self.assertEqual(layout.shown, sum(bool(s.bounds.width) for s in layout.slots))
+                        for i, slot in enumerate(layout.slots):
+                            if slot.bounds.width:
+                                self.assertEqual(slot.disabled, i == 0)
+                                self.assertEqual(layout.hit(slot.key.x, slot.key.y), i or None)
+                                self.assertEqual(ui.cell_at(2 + slot.key.x, 1 + slot.key.y).text,
+                                                 self.items[i].key[0] if i != 1 else "👩‍💻")
+                            if slot.separator.width:
+                                self.assertIsNone(layout.hit(slot.separator.x, slot.separator.y))
+                self.assertEqual(pane.hint_bar(1, 0, 99, 99, self.items, opts),
+                                 measure_hint_bar(self.items, 39, 4, opts))
+                self.assertEqual(measure_hint_bar(self.items, 39, 4, opts).variant, variant)
+                if variant in ("floating", "toolbar"):
+                    self.assertEqual(measure_hint_bar(self.items, 39, 1, opts).variant, "keycaps")
+        with self.assertRaises(TypeError):
+            layout.hit(True, 0)
+
+    def test_wrap_compact_and_disabled_high_bits(self):
+        hints = [Hint("海", "Open", "")] * 64
+        opts = HintBarOptions(wrap=True, disabled=(0, 31, 32, 63))
+        layout = measure_hint_bar(hints, 2, 64, opts)
+        self.assertEqual(layout.shown, 64)
+        for i, slot in enumerate(layout.slots):
+            self.assertTrue(slot.compact)
+            self.assertEqual(slot.bounds, GridRect(0, i, 2, 1))
+            self.assertEqual(layout.hit(1, i), None if i in opts.disabled else i)
+        self.assertIsNone(layout.hit(0, -1))
+        self.assertIsNone(layout.hit(2, 1))
+        self.assertIsNone(layout.hit(0, 64))
+        self.assertEqual(measure_hint_bar([Hint("海", "Open")], 2, 1).shown, 0)
+        self.assertEqual(measure_hint_bar([], 0, 0).slots, ())
+
+    def test_absolute_pointer_regions_match_local_cells(self):
+        with Tidal(45, 6) as ui, Focus() as focus:
+            opts = HintBarOptions(variant="floating", disabled=[2])
+            layout = ui.hint_bar(3, 1, 40, 4, self.items, opts)
+            regions = [Region(1, 0, 0, 45, 1)]
+            for i, slot in enumerate(layout.slots):
+                x, y, w, h = slot.bounds
+                if w:
+                    regions.append(Region(i + 2, x + 3, y + 1, w, h, disabled=slot.disabled,
+                                          capture=True, pointer_only=True))
+            focus.sync(ui, regions)
+            for x in range(40):
+                for y in range(4):
+                    index = layout.hit(x, y)
+                    self.assertEqual(focus.hit(x + 3, y + 1), None if index is None else index + 2)
+            # The trailing cell of a double-width glyph belongs to the same shortcut.
+            key = layout.slots[1].key
+            for action in ("press", "release"):
+                focus.route(MouseEvent("left", action, key.x + 4, key.y + 1))
+            self.assertEqual(focus.confirmed, 3)
+            self.assertEqual(focus.current, 1)
+
+    def test_primary_and_trailing_group_with_outer_padding(self):
+        items = [Hint("S", "Save"), Hint("?", "Help"), Hint("Q", "Quit")]
+        theme = Theme.DUSK
+        with Tidal(48, 1) as ui:
+            for variant in ("minimal", "segmented"):
+                opts = HintBarOptions(variant=variant, align="center", theme=theme, padding=2,
+                                      primary=0, trailing=1, separator="|")
+                layout = ui.hint_bar(0, 0, 48, 1, items, opts)
+                self.assertEqual(layout, measure_hint_bar(items, 48, 1, opts))
+                self.assertEqual(layout.background, theme.bg if variant == "minimal" else theme.selected)
+                first, help_item, last = layout.slots
+                self.assertEqual(first.bounds, GridRect(0, 0, 10, 1))
+                self.assertEqual((first.key.x, first.label.x, first.cap.width), (2, 4, 1))
+                for x in (first.key.x, first.label.x):
+                    cell = ui.cell_at(x, 0)
+                    self.assertEqual(cell.fg, theme.accent)
+                    self.assertTrue(cell.attrs & Attr.BOLD)
+                self.assertEqual(layout.hit(9, 0), 0)
+                self.assertIsNone(layout.hit(10, 0))
+                self.assertEqual(help_item.separator.width, 0)
+                self.assertEqual(last.separator.width, 1)
+                self.assertEqual(layout.hit(47, 0), 2)
+                self.assertEqual(last.bounds.x + last.bounds.width, 48)
+
+    def test_interaction_colors_match_theme_without_moving_targets(self):
+        theme = Theme.preset("harbor")
+        opts = HintBarOptions(variant="keycaps", theme=theme)
+        items = [Hint("a"), Hint("b"), Hint("c"), Hint("d"), Hint("e")]
+        with Tidal(32, 1) as ui:
+            base = measure_hint_bar(items, 32, 1, opts)
+            layout = ui.hint_bar(0, 0, 32, 1, items, replace(opts, hovered=0, selected=1,
+                                                           focused=2, pressed=3, disabled=(4,)))
+            for i, state in enumerate(("hovered", "selected", "focused", "pressed", "disabled")):
+                slot = layout.slots[i]
+                self.assertEqual(slot.bounds, base.slots[i].bounds)
+                if state == "hovered":
+                    style = Style(theme.fg, theme.selected, Attr.BOLD | Attr.UNDERLINE)
+                else:
+                    style = theme.style("keycap", **{state: True})
+                self.assertEqual(ui.cell_at(slot.key.x, slot.key.y), Cell(items[i].key, 1, *style))
+            self.assertEqual(ui.cell_at(31, 0).bg, theme.bg)
+
+    def test_styles_and_separator(self):
+        opts = HintBarOptions(variant="segmented", padding=0, gap=4, separator="海",
+                              key=Style(1, 2, Attr.ITALIC), label=Style(3, 4),
+                              surface=Style(5, 6), divider=Style(7, 8, Attr.BOLD))
+        with Tidal(40, 1) as ui:
+            layout = ui.hint_bar(0, 0, 40, 1, self.items, opts)
+            self.assertEqual(layout.padding, 0)
+            self.assertEqual(ui.cell_at(39, 0).bg, 6)
+            slot = layout.slots[1]
+            self.assertEqual(ui.cell_at(slot.key.x, 0), Cell("👩‍💻", 2, 1, 2, Attr.ITALIC))
+            self.assertEqual(ui.cell_at(slot.label.x, 0), Cell("日", 2, 3, 4, 0))
+            self.assertEqual(ui.cell_at(slot.separator.x, 0), Cell("海", 2, 7, 8, Attr.BOLD))
+            for sep in (None, ""):
+                layout = ui.hint_bar(0, 0, 40, 1, self.items, replace(opts, separator=sep))
+                self.assertEqual(bool(layout.slots[1].separator.width), sep is None)
+
+    def test_reserved_widths_keep_starts_stable_and_space_inert(self):
+        widths = [4]
+        opts = HintBarOptions(reserve=widths)
+        widths[0] = 0
+        with Tidal(12, 1) as ui:
+            for key in ("x", "Esc"):
+                items = [Hint(key), Hint("q")]
+                bar = ui.hint_bar(0, 0, 12, 1, items, opts)
+                self.assertEqual(bar, measure_hint_bar(items, 12, 1, opts))
+                self.assertEqual(bar.slots[1].bounds.x, 6)
+                self.assertIsNone(bar.hit(3, 0))
+                self.assertEqual(bar.hit(6, 0), 1)
+        self.assertEqual(measure_hint_bar(items, 12, 1, replace(opts, reserve=(8192, 0))),
+                         measure_hint_bar(items, 12, 1))
+
+    def test_invalid_input_and_stale_canvas(self):
+        with Tidal(8, 1) as ui:
+            ui.text(0, 0, "original")
+            for kwargs in (dict(variant="unknown"), dict(align="start"), dict(gap=8193),
+                           dict(padding=8193), dict(padding=-1), dict(wrap=0), dict(separator=b""),
+                           dict(separator="é" * (1 << 19)), dict(disabled=[3]), dict(disabled=[False]),
+                           dict(pressed=True), dict(focused=-1), dict(selected=3), dict(hovered=64),
+                           dict(reserve=(0,) * 4), dict(reserve=(8193,)), dict(reserve=(-1,)),
+                           dict(reserve=(False,)), dict(reserve=(1.5,)), dict(reserve=b"x"),
+                           dict(primary=-1), dict(trailing=3), dict(primary=True), dict(trailing=False),
+                           dict(theme=Theme(bg=-1)), dict(key=Style(1 << 24, 0)),
+                           dict(label=Style(0, -1)), dict(surface=Style(0, 0, 64)), dict(divider=())):
+                with self.assertRaises((ValueError, TypeError)):
+                    ui.hint_bar(0, 0, 8, 1, self.items, HintBarOptions(**kwargs))
+            self.assertEqual(ui.snapshot(), "original")
+
+            def resize():
+                yield Hint("q")
+                ui.resize(10, 1)
+
+            with self.assertRaises(RuntimeError):
+                ui.view(0, 0, 8, 1).hint_bar(0, 0, 8, 1, resize())
+        with self.assertRaises(ValueError):
+            measure_hint_bar([], 1, 8193)
+        with self.assertRaises(ValueError):
+            measure_hint_bar([Hint("q")] * 65, 10, 1)
 
 
 class TestSlider(unittest.TestCase):

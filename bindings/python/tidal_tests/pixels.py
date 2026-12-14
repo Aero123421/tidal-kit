@@ -13,11 +13,11 @@ from unittest.mock import patch
 import tidal
 from tidal import (
     Attr, Choice, DataGrid, DiffView, Field, FillRule, FilterIndex, Focus, Gesture, Gradient,
-    GradientStop, Hint, ImageMetrics, ImageViewport, KeyEvent, Mode, MultiPicker, Oklch,
+    GradientStop, GridRect, Hint, HintBarOptions, ImageMetrics, ImageViewport, KeyEvent, Mode, MultiPicker, Oklch,
     PaneMap, PathBounds, PathCommand as P, PathNearest, Picker, PixelSurface, PngError,
-    PngStatus, Region, Sampling, Scale, Slider, Split, TextArea, TextMetrics, Theme, Tidal, TrackSpec,
+    PngStatus, Region, Sampling, Scale, Slider, Split, Style, TextArea, TextMetrics, Theme, Tidal, TrackSpec,
     Transform, VectorPath, arrange, contrast_ratio, graphemes, indexed_color, measure_form_row,
-    measure_hints,
+    measure_hint_bar, measure_hints,
 )
 
 
@@ -40,6 +40,178 @@ def atlas(scalar="海"):
 
 
 class TestPixels(unittest.TestCase):
+    def test_present_hint_bar_headless_and_expired_owners(self):
+        with PixelSurface(2, 2) as p, Tidal(16, 2) as ui:
+            p.clear(0x123456)
+            before = p.rgb()
+            items = [Hint("S", "保存")]
+            expected = measure_hint_bar(items, 16, 2)
+            self.assertEqual(p.present_hint_bar(ui, 0, 0, 16, 2, iter(items)), expected)
+            self.assertIn("S 保存", ui.snapshot())
+            self.assertEqual(p.rgb(), before)
+            with self.assertRaises(TypeError):
+                p.present_hint_bar(None, 0, 0, 16, 2, items)
+
+            def resize():
+                yield Hint("A")
+                ui.resize(17, 2)
+
+            with self.assertRaises(RuntimeError):
+                p.present_hint_bar(ui.view(0, 0, 16, 2), 0, 0, 16, 2, resize())
+
+            def close():
+                yield Hint("B")
+                p.close()
+
+            ui.clear()
+            with self.assertRaises(RuntimeError):
+                p.present_hint_bar(ui, 0, 0, 16, 2, close())
+            self.assertNotIn("B", ui.snapshot())
+
+    def test_present_hint_bar_stages_only_matching_geometry(self):
+        items = [Hint("S", "Save"), Hint("Q", "Quit")]
+        opts = HintBarOptions(variant="keycaps", theme=Theme.DUSK, primary=0, trailing=1,
+                              surface=Style(1, 0x456789))
+        expected = measure_hint_bar(items, 20, 3, opts)
+        staged = []
+
+        def size(ctx, area, metrics):
+            self.assertEqual(list(area), [3, 2, 20, 1])
+            metrics[:] = 200, 24, 10, 24
+            return 1
+
+        def submit(ctx, area, data, length, w, h, bg):
+            self.assertEqual(list(area), [3, 2, 20, 1])
+            self.assertEqual((w, h, length), (200, 24, 14400))
+            staged.append((ctypes.string_at(data, length), bg))
+            return 0  # Even a declined submission leaves the cell bar intact.
+
+        with PixelSurface(1, 1) as p, Tidal(25, 6) as ui, ExitStack() as stack:
+            canvas = ui.view(2, 1, 21, 4)
+            stack.enter_context(patch.object(ui._lib, "tidal_overlay_size", size, create=True))
+            stack.enter_context(patch.object(ui._lib, "tidal_overlay_rgb", submit, create=True))
+
+            def draw(rows=items, options=opts):
+                return p.present_hint_bar(canvas, 1, 1, 99, 99, iter(rows), options)
+
+            with p.clip(0, 0, 1, 1):
+                self.assertEqual(draw(), expected)
+            with patch.object(p._lib, "tidal_pixels_hint_bar", None):
+                self.assertEqual(draw(), expected)
+            with patch.object(p._lib, "tidal_pixels_resize", return_value=0):
+                self.assertEqual(draw(), expected)
+            self.assertEqual((p.width, p.height), (1, 1))
+            self.assertEqual(draw([], HintBarOptions()).shown, 0)
+            self.assertEqual(draw([Hint("S", "保存")], HintBarOptions()).shown, 1)
+            self.assertIn("保存", ui.snapshot())
+            with patch.object(ui._lib, "tidal_overlay_rgb", None):
+                self.assertEqual(draw(), expected)
+            paint = p._lib.tidal_pixels_hint_bar
+
+            def shifted(*args):
+                shown = paint(*args)
+                args[-2][0] += 1  # Simulate a pixel library that offsets the frame.
+                return shown
+
+            with patch.object(p._lib, "tidal_pixels_hint_bar", shifted):
+                self.assertEqual(draw(), expected)
+            self.assertEqual(staged, [])
+            self.assertEqual(draw(), expected)
+            self.assertEqual(staged, [(p.rgb(), 0x456789)])
+            self.assertIn("Save", ui.snapshot())
+            draw(options=HintBarOptions(theme=Theme.DUSK))
+            self.assertEqual(staged[-1][1], Theme.DUSK.bg)
+            reverse = draw(options=HintBarOptions(surface=Style(0x123456, 0xFFFFFF, Attr.REVERSE)))
+            self.assertEqual(reverse.background, 0x123456)
+            self.assertEqual(staged[-1][1], reverse.background)
+
+    def test_reserved_columns_are_inert_in_pixels(self):
+        items = [Hint("x"), Hint("q")]
+        opts = HintBarOptions(reserve=(4,))
+        with PixelSurface(120, 24) as p:
+            bar = p.hint_bar(0, 0, 120, 24, items, opts)
+            self.assertEqual(bar.cells, measure_hint_bar(items, 12, 1, opts))
+            self.assertIsNone(bar.hit(30, 0))
+            self.assertEqual(bar.hit(60, 0), 1)
+
+    def test_hint_bar_clip_and_pixel_hits(self):
+        items = [Hint("W", "Write"), Hint("Esc", "Close"), Hint("Q", "Quit", "")]
+        with PixelSurface(256, 128) as p:
+            for variant in ("minimal", "keycaps", "segmented", "floating", "toolbar"):
+                opts = HintBarOptions(variant=variant, wrap=True, disabled=(1,), focused=0)
+                p.clear(0xFF00FF)
+                with p.clip(12, 0, 230, 128):
+                    bar = p.hint_bar(5, 3, 247, 122, iter(items), opts)
+                self.assertEqual(bar.cells, measure_hint_bar(items, 24, 5, opts))
+                self.assertEqual(bar.area, GridRect(5, 3, 247, 122))
+                self.assertEqual(bar.clip, GridRect(12, 3, 230, 122))
+                self.assertEqual((bar.cell_width, bar.cell_height), (10, 24))
+                self.assertEqual(p.color_at(11, 3), 0xFF00FF)
+                self.assertNotEqual(p.color_at(12, 3), 0xFF00FF)
+                for i, slot in enumerate(bar.cells.slots):
+                    x, y, w, h = bar.rect(slot.bounds)
+                    if w:
+                        # A toolbar caption can end in the clipped part of
+                        # the last cell. Only its visible pixels are active.
+                        last = min(x + w, bar.clip.x + bar.clip.width) - 1
+                        self.assertEqual(bar.hit(last, y + h - 1), None if i == 1 else i)
+                        if last < x + w - 1:
+                            self.assertIsNone(bar.hit(last + 1, y + h - 1))
+                for x in (4, 5, 11, 12, 14, 15, 241, 242, 251, 252):
+                    for y in (2, 3, 26, 27, 124, 125):
+                        index = bar.cells.hit((x - 5) // 10, (y - 3) // 24)
+                        self.assertEqual(bar.hit(x, y), index if 12 <= x < 242 and 3 <= y < 125 else None)
+            with self.assertRaises(TypeError):
+                bar.hit(0, True)
+
+    def test_hint_bar_fallback_and_atlas(self):
+        with PixelSurface(240, 32) as p:
+            p.clear(0xABCDEF)
+            before = p.rgb()
+            self.assertIsNone(p.hint_bar(0, 0, 240, 32, [Hint("A"), Hint("B", "保存")]))
+            self.assertIsNone(p.hint_bar(0, 0, 240, 32, [Hint("A")], cell_height=4))
+            self.assertEqual(p.hint_bar(0, 0, 240, 32, []).cells.shown, 0)
+            self.assertEqual(p.rgb(), before)
+            p.set_atlas(atlas())
+            # This atlas contains a 16 px mask. At 10 × 19 the bar uses 16 px.
+            bar = p.hint_bar(0, 0, 240, 32, [Hint("A", "海")], cell_width=10, cell_height=19)
+            self.assertEqual(bar.cells.shown, 1)
+            self.assertEqual(bar.rect(bar.cells.slots[0].key), GridRect(0, 0, 10, 19))
+            self.assertNotEqual(p.rgb(), before)
+            p.clear_atlas()
+            self.assertIsNone(p.hint_bar(0, 0, 240, 32, [Hint("A", "海")]))
+
+    def test_hint_bar_validation_and_lifetime(self):
+        with PixelSurface(40, 24) as p:
+            p.clear(0x123456)
+            before = p.rgb()
+            with patch.object(p, "_lib", object()), self.assertRaises(NotImplementedError):
+                p.hint_bar(0, 0, 40, 24, [])
+            with patch.object(p._lib, "tidal_pixels_hint_bar", return_value=0xFFFFFFFF):
+                with self.assertRaises(ValueError):
+                    p.hint_bar(0, 0, 40, 24, [])
+            for kwargs in (dict(cell_width=0), dict(cell_height=8193), dict(cell_width=True),
+                           dict(options=HintBarOptions(pressed=1)), dict(options=HintBarOptions(gap=8193))):
+                with self.assertRaises((TypeError, ValueError)):
+                    p.hint_bar(0, 0, 40, 24, [Hint("A")], **kwargs)
+            for area in ((1, 0, 8192, 24), (0, 0, 1 << 32, 1), (0, 8192, 1, 1), (-1, 0, 1, 1)):
+                with self.assertRaises(ValueError):
+                    p.hint_bar(*area, [Hint("A")])
+            with self.assertRaises(ValueError):
+                p.hint_bar(0, 0, 40, 24, [Hint("A", "é" * (1 << 19))])
+            self.assertEqual(p.rgb(), before)
+            layout = p.hint_bar(0, 0, 8192, 8192, [Hint("A")] * 64)
+            self.assertEqual(layout.cells.shown, 64)
+            self.assertIsNone(layout.hit(60, 0))
+
+            def close():
+                yield Hint("A")
+                p.close()
+
+            with self.assertRaises(RuntimeError):
+                p.hint_bar(0, 0, 40, 24, close())
+        self.assertEqual(layout.hit(0, 0), 0)
+
     def test_rgb_lifetime_and_resize(self):
         with PixelSurface(2, 1) as p:
             self.assertEqual(p.rgb(), bytes(6))

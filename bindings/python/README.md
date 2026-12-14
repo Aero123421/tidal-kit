@@ -6,7 +6,7 @@ Draw a terminal grid, capture plain text for tests, or send ANSI updates through
 
 - **Start** · [Generate an app](#generate-a-local-app) · [Install offline](#install-offline) · [Add a picker to a script](#pick-one-or-more-rows-in-a-script)
 - **Run and test** · [Show progress](#show-progress-on-stderr) · [Handle input](#run-an-interactive-app) · [Use asyncio](#use-an-asyncio-data-source) · [Test without a terminal](#test-the-same-callbacks-without-a-terminal)
-- **Build a view** · [Edit text](#edit-unicode-text) · [Filter records](#filter-records-and-compose-a-draft) · [Lay out panes](#keep-the-main-pane-visible-on-resize) · [Route focus](#route-focus-and-modal-input)
+- **Build a view** · [Style shortcuts](#style-and-wrap-shortcuts) · [Edit text](#edit-unicode-text) · [Filter records](#filter-records-and-compose-a-draft) · [Lay out panes](#keep-the-main-pane-visible-on-resize) · [Route focus](#route-focus-and-modal-input)
 - **Draw** · [Export SVG](#export-a-frame-as-svg) · [Show images](#draw-images-alongside-text) · [Plot measurements](#plot-irregular-measurements) · [Draw paths](#draw-and-hit-test-reusable-paths)
 
 ## Generate a local app
@@ -297,6 +297,59 @@ with Field("sea") as search, Focus() as focus, Tidal(16, 2) as ui:
 ```
 
 Pointer-only regions participate in `hit()` and `bounds()`. They skip Tab navigation, reject `focus.set()` and never receive keyboard activation. Set `capture=True` for held feedback and release-inside confirmation. A change of keyboard owner, a modal switch or motion with no button down cancels the gesture.
+
+## Style and wrap shortcuts
+
+```python
+from tidal import Hint, HintBarOptions, Theme, Tidal, measure_hint_bar
+
+items = [Hint("↵", "開く", "", 10), Hint("?", "Help"), Hint("q", "Quit", "")]
+theme = Theme.preset("harbor")
+options = HintBarOptions(variant="floating", primary=0, trailing=2, wrap=True,
+                         theme=theme, key=theme.style("keycap"), disabled=(1,))
+with Tidal(34, 6) as ui:
+    bar = ui.hint_bar(1, 1, 32, 4, items, options)
+    assert bar == measure_hint_bar(items, 32, 4, options)
+    key = bar.slots[0].key
+    assert bar.hit(key.x, key.y) == 0
+    print(ui.snapshot())
+```
+
+Here `primary=0` accents the first key and label without selecting them. `trailing=2` starts a right-aligned group at Quit, keeping earlier items on the left. It overrides `align`. Both indices are zero-based.
+
+To keep the next shortcut in place as `P Play` changes to `P Pause`, use `HintBarOptions(reserve=(7,))`. Each entry sets a preferred content width in cells before padding, in original item order. Supply at most one integer from 0 to 8192 per item. Zero and omitted entries use the natural width. The extra space is outside the click target. When space is tight, the bar drops all reservations together to keep actions and captions visible.
+
+Choose `minimal`, `keycaps`, `segmented`, `floating` or `toolbar`. The last two need at least three and two rows respectively, falling back to keycaps when short on space. Read `bar.variant`, `bar.gap`, `bar.padding` and `bar.frame` for the actual layout. `bar.background` is the resolved 0xRRGGBB underlay. Padding surrounds the item. Keycaps also pad the key before its label. Set `padding=0` to remove it or `separator=""` to remove dividers. The separator counts toward the shared 1 MiB text limit.
+
+Use `bar.hit(event.x - origin_x, event.y - origin_y)` with the absolute origin of the area passed to `hint_bar`. It skips gaps, hidden items and disabled items. Each slot has local `bounds` for clicks, a `cap` including any key padding, text rectangles `key` and `label`, and a preceding `separator`. Add the origin to visible bounds when building absolute `Region` values. Pass original zero-based indices for `hovered`, `selected`, `focused` and `pressed`. Update options with `dataclasses.replace` to change feedback without moving targets.
+
+`Theme.preset` accepts `default`, `dusk`, `high_contrast_dark`, `high_contrast_light`, `paper` or `harbor`. Use `theme.style("control", focused=True)` for custom controls. Override a bar's `key`, `label`, `surface` or `divider` with a role style or a complete `Style(fg, bg, attrs)`. These helpers and bars require a matching native library. Older builds still support the original one-row API.
+
+### Present live shortcuts
+
+Keep a dedicated `PixelSurface(1, 1)` open across frames with `App(images="auto")`. In the draw callback, use `bar = pixels.present_hint_bar(ui, 0, 0, ui.width, 3, items, options)`. Pass a screen or a canvas. The call draws ordinary cells first and returns their `HintBarLayout`. Use the same local cell coordinates for clicks on either rendering.
+
+The surface is resized and reused for an optional high-resolution overlay. Cell-only terminals, missing glyphs, an active pixel clip or later edits that conflict with the overlay keep the readable shortcuts. Headless snapshots always contain the text.
+
+### Draw a pixel bar with a cell fallback
+
+```python
+from tidal import Hint, HintBarOptions, PixelSurface, Tidal
+
+items = [Hint("S", "保存"), Hint("Q", "Quit")]
+options = HintBarOptions(variant="keycaps")
+with PixelSurface(240, 24) as pixels, Tidal(24, 1) as ui:
+    bar = pixels.hint_bar(0, 0, 240, 24, items, options)
+    if bar is None:
+        ui.hint_bar(0, 0, 24, 1, items, options)
+        print(ui.snapshot())
+    else:
+        print(bar.rect(bar.cells.slots[0].bounds))
+```
+
+A missing glyph or text too small to draw returns `None` and leaves every pixel intact. Use a list or tuple so you can draw the same shortcuts again. A successful layout with `bar.cells.shown == 0` has no visible shortcuts. For other scales, pass `cell_width` and `cell_height` (defaults 10 and 24) and divide each pixel dimension by its cell size, rounding down for the fallback.
+
+`bar.cells` holds the same local geometry as the cell version. `bar.rect(local)` projects a rectangle into absolute surface pixels before clipping. Use `bar.hit(x, y)` with absolute pixels for input. It respects the clip in effect when you drew the bar, even after you exit `with pixels.clip(...)`.
 
 ### Navigate a toolbar with arrow keys
 

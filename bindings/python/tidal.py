@@ -30,10 +30,11 @@ __all__ = ["Tidal", "Canvas", "Layer", "Cell", "Attr", "Mode", "Batch", "Decoder
            "color_scale", "contrast_ratio", "ink", "graphemes", "wrapped_height", "live_size",
            "Oklch", "IndexedColor", "indexed_color",
            "Hint", "HintSpan", "HintLayout", "measure_hints",
+           "Style", "HintVariant", "HintPlacement", "HintBarOptions", "HintBarLayout", "measure_hint_bar",
            "FormLayout", "measure_form_row",
            "Event", "KeyEvent", "MouseEvent", "MousePixel", "FocusEvent", "PasteEvent",
            "Gesture", "GestureResult",
-           "PixelSurface", "TextMetrics", "ImageViewport", "Sampling", "PngError", "PngStatus",
+           "PixelSurface", "PixelHintBarLayout", "TextMetrics", "ImageViewport", "Sampling", "PngError", "PngStatus",
            "App", "Action", "AsyncUI", "run_async",
            "VectorPath", "PathCommand", "PathBounds", "PathNearest", "Transform", "FillRule",
            "Gradient", "GradientStop",
@@ -151,6 +152,15 @@ def _load(path: Path) -> C.CDLL:
         bind("markdown", u, p, p, b, u, u, p)
     if hasattr(lib, "tidal_hints"):
         bind("hints", u, p, p, p, u, p, p)
+    if hasattr(lib, "tidal_hint_bar"):
+        bind("hint_bar", u, p, p, p, u, p, p, p, p)
+    if hasattr(lib, "tidal_overlay_size") and hasattr(lib, "tidal_overlay_rgb"):
+        bind("overlay_size", u, p, p, p)
+        bind("overlay_rgb", u, p, p, p, u, u, u, u)
+    if hasattr(lib, "tidal_theme_preset"):
+        bind("theme_preset", u, u, p)
+    if hasattr(lib, "tidal_design_style"):
+        bind("design_style", u, p, u, u, p)
     if hasattr(lib, "tidal_form_row"):
         bind("form_row", u, p, p, b, u, b, u, p, p, p)
     if hasattr(lib, "tidal_draw_rgb"):
@@ -701,13 +711,12 @@ class _HintData(C.Structure):
                 ("compact", C.c_char_p), ("compact_len", C.c_uint32), ("priority", C.c_uint32)]
 
 
-def _hint_items(items: Iterable[Hint]) -> C.Array[_HintData]:
+def _hint_items(items: Iterable[Hint], remaining: int = _MAX) -> C.Array[_HintData]:
     if isinstance(items, (str, bytes)):
         raise TypeError("Expected an iterable of hints")
     chosen = tuple(islice(items, 65))
     if len(chosen) > 64:
         raise ValueError("Expected at most 64 hints")
-    remaining = _MAX
 
     def encode(value: str) -> bytes:
         nonlocal remaining
@@ -762,6 +771,211 @@ def measure_hints(items: Iterable[Hint], width: int, *, gap: int = 2,
     """Lay out a row in at most 8192 cells without a screen."""
     rect = (C.c_uint32 * 4)(0, 0, _uint(width, 8192), 1)
     return _hint_layout(_library(library), None, rect, _hint_items(items), gap, align)
+
+
+class Style(NamedTuple):
+    """Complete terminal style with two 0xRRGGBB colors and optional Attr flags."""
+    fg: int
+    bg: int
+    attrs: int = 0
+
+
+HintVariant = Literal["minimal", "keycaps", "segmented", "floating", "toolbar"]
+_HINT_VARIANTS: tuple[HintVariant, ...] = ("minimal", "keycaps", "segmented", "floating", "toolbar")
+
+
+@dataclass(frozen=True)
+class HintBarOptions:
+    """Reusable options for measuring and drawing. State indices are zero-based.
+
+    Primary accents one key and label. Trailing starts a right-aligned group,
+    keeping earlier items on the left. Padding surrounds the item.
+    Keycaps also pad the key before a label. Reserve sets preferred content
+    widths by original item index. Extra space is outside click targets.
+    None selects automatic padding or separator. Zero or "" turn them off.
+    """
+    variant: HintVariant = "minimal"
+    align: Literal["left", "center", "right"] = "left"
+    gap: int = 2
+    padding: Optional[int] = None
+    wrap: bool = False
+    separator: Optional[str] = None
+    hovered: Optional[int] = None
+    selected: Optional[int] = None
+    focused: Optional[int] = None
+    pressed: Optional[int] = None
+    disabled: Iterable[int] = ()
+    theme: Optional["Theme"] = None
+    key: Optional[Style] = None
+    label: Optional[Style] = None
+    surface: Optional[Style] = None
+    divider: Optional[Style] = None
+    primary: Optional[int] = None
+    trailing: Optional[int] = None
+    reserve: Sequence[int] = ()
+
+    def __post_init__(self) -> None:
+        # Snapshot generators so measurement and drawing see the same state.
+        if isinstance(self.disabled, (str, bytes)):
+            raise TypeError("Expected an iterable of disabled indices")
+        indices = tuple(islice(self.disabled, 65))
+        if len(indices) > 64:
+            raise ValueError("Expected at most 64 disabled indices")
+        object.__setattr__(self, "disabled", indices)
+        if isinstance(self.reserve, (str, bytes)):
+            raise TypeError("Expected a sequence of reserved widths")
+        widths = tuple(islice(self.reserve, 65))
+        if len(widths) > 64:
+            raise ValueError("Expected at most 64 reserved widths")
+        object.__setattr__(self, "reserve", widths)
+
+
+class HintPlacement(NamedTuple):
+    """Local cell rectangles. Hidden items have empty bounds."""
+    bounds: "GridRect"
+    cap: "GridRect"
+    key: "GridRect"
+    label: "GridRect"
+    separator: "GridRect"
+    compact: bool
+    disabled: bool
+
+
+class HintBarLayout(NamedTuple):
+    """Actual frame and geometry in original item order, relative to the bar area."""
+    frame: "GridRect"
+    variant: HintVariant
+    gap: int
+    padding: int
+    shown: int
+    slots: tuple[HintPlacement, ...]
+    background: int
+
+    def hit(self, x: int, y: int) -> Optional[int]:
+        """Return the original index of an enabled item at this local cell."""
+        if type(x) is not int or type(y) is not int:
+            raise TypeError("Expected integer coordinates")
+        for index, slot in enumerate(self.slots):
+            left, top, width, height = slot.bounds
+            if not slot.disabled and left <= x < left + width and top <= y < top + height:
+                return index
+        return None
+
+
+class _BarOptions(C.Structure):
+    _fields_ = [("variant", C.c_uint32), ("alignment", C.c_uint32),
+                ("gap", C.c_uint32), ("padding", C.c_uint32), ("wrap", C.c_uint32),
+                ("hovered", C.c_uint32), ("selected", C.c_uint32),
+                ("focused", C.c_uint32), ("pressed", C.c_uint32),
+                ("disabled_lo", C.c_uint32), ("disabled_hi", C.c_uint32),
+                ("overrides", C.c_uint32), ("styles", (C.c_uint32 * 3) * 4),
+                ("primary", C.c_uint32), ("trailing", C.c_uint32),
+                ("separator", C.c_char_p), ("separator_len", C.c_uint32),
+                ("reserve", C.POINTER(C.c_uint32)), ("reserve_len", C.c_uint32)]
+
+
+class _BarPlacement(C.Structure):
+    _fields_ = [("bounds", C.c_uint32 * 4), ("cap", C.c_uint32 * 4),
+                ("key", C.c_uint32 * 4), ("label", C.c_uint32 * 4),
+                ("separator", C.c_uint32 * 4), ("compact", C.c_uint32), ("disabled", C.c_uint32)]
+
+    def placement(self) -> HintPlacement:
+        return HintPlacement(GridRect(*self.bounds), GridRect(*self.cap), GridRect(*self.key),
+                             GridRect(*self.label), GridRect(*self.separator),
+                             bool(self.compact), bool(self.disabled))
+
+
+def _choice(value: str, names: tuple[str, ...]) -> int:
+    if type(value) is not str or value not in names:
+        raise ValueError("Expected one of " + ", ".join(names))
+    return names.index(value)
+
+
+class _BarCall(NamedTuple):
+    """Shared argument tail for both bar ABIs. Retain all buffers until the call returns."""
+    rows: C.Array[_HintData]
+    options: _BarOptions
+    colors: Optional[_Words]
+    slots: C.Array[_BarPlacement]
+    out: _Words
+
+    def native(self) -> tuple[C.Array[_HintData], int, _ByRef, Optional[_Words], C.Array[_BarPlacement], _Words]:
+        return self.rows, len(self.rows), C.byref(self.options), self.colors, self.slots, self.out
+
+    def layout(self, shown: int) -> HintBarLayout:
+        if shown == 0xFFFFFFFF:
+            raise ValueError("Tidal rejected shortcut bar")
+        out = self.out
+        return HintBarLayout(GridRect(*out[:4]), _HINT_VARIANTS[out[4]], out[5], out[6], shown,
+                             tuple(slot.placement() for slot in self.slots), out[7])
+
+
+def _bar_call(items: Iterable[Hint], options: HintBarOptions) -> _BarCall:
+    if not isinstance(options, HintBarOptions):
+        raise TypeError("Expected HintBarOptions")
+    data = _BarOptions()
+    data.variant = _choice(options.variant, _HINT_VARIANTS)
+    data.alignment = _choice(options.align, _ALIGNMENTS)
+    data.gap = _uint(options.gap, 8192)
+    padding, text = options.padding, options.separator
+    data.padding = 0 if padding is None else _uint(padding, 8192) + 1
+    data.wrap = _flag(options.wrap)
+    if text is not None:
+        if type(text) is not str:
+            raise TypeError("Expected a string separator")
+        separator = _encode(text)
+        data.separator, data.separator_len = separator, len(separator)
+    rows = _hint_items(items, _MAX - data.separator_len)
+    if options.reserve:
+        if len(options.reserve) > len(rows):
+            raise ValueError("More reserved widths than hints")
+        data.reserve_len = len(options.reserve)
+        data.reserve = (C.c_uint32 * data.reserve_len)(*(_uint(w, 8192) for w in options.reserve))
+
+    def state(index: Optional[int]) -> int:
+        return 0 if index is None else _uint(index, len(rows) - 1) + 1
+
+    data.primary, data.trailing = state(options.primary), state(options.trailing)
+    data.hovered, data.selected = state(options.hovered), state(options.selected)
+    data.focused, data.pressed = state(options.focused), state(options.pressed)
+    disabled = 0
+    for index in options.disabled:
+        disabled |= 1 << _uint(index, len(rows) - 1)
+    data.disabled_lo, data.disabled_hi = disabled & 0xFFFFFFFF, disabled >> 32
+    for bit, style in enumerate((options.key, options.label, options.surface, options.divider)):
+        if style is not None:
+            if not isinstance(style, Style):
+                raise TypeError("Expected a Style")
+            data.overrides |= 1 << bit
+            data.styles[bit][:] = _rgb(style.fg), _rgb(style.bg), _attrs(style.attrs)
+    return _BarCall(rows, data, _colors(options.theme),
+                    (_BarPlacement * len(rows))(), (C.c_uint32 * 8)())
+
+
+def _hint_bar(lib: C.CDLL, ui: Optional["_Controls"], x: int, y: int, width: int, height: int,
+              items: Iterable[Hint], options: HintBarOptions,
+              pixels: Optional["PixelSurface"] = None) -> HintBarLayout:
+    if not hasattr(lib, "tidal_hint_bar"):
+        raise NotImplementedError("Rebuild Tidal for shortcut bars")
+    args = _bar_call(items, options)
+    # Resolve canvas bounds after consuming user iterators, which may resize the screen.
+    if ui is None:
+        rect = (C.c_uint32 * 4)(0, 0, _uint(width, 8192), _uint(height, 8192))
+    else:
+        rect = ui._rect(x, y, width, height)
+    if pixels is not None:
+        pixels._ctx
+    layout = args.layout(lib.tidal_hint_bar(None if ui is None else ui._ctx, rect, *args.native()))
+    if pixels is not None and ui is not None and layout.shown:
+        rect[3] = layout.frame.height
+        pixels._overlay_bar(ui, rect, args, layout)
+    return layout
+
+
+def measure_hint_bar(items: Iterable[Hint], width: int, height: int,
+                     options: HintBarOptions = HintBarOptions(), *, library: _Library = None) -> HintBarLayout:
+    """Fit up to 64 shortcuts without drawing. Each dimension is at most 8192 cells."""
+    return _hint_bar(_library(library), None, 0, 0, width, height, items, options)
 
 
 _FormStatus = Literal["normal", "pending", "valid", "invalid"]
@@ -978,6 +1192,12 @@ class _Controls:
                             fg if key_fg is None else key_fg, bg if key_bg is None else key_bg,
                             key_attrs, muted if label_fg is None else label_fg,
                             bg if label_bg is None else label_bg, label_attrs)
+
+    def hint_bar(self, x: int, y: int, width: int, height: int, items: Iterable[Hint],
+                 options: HintBarOptions = HintBarOptions()) -> HintBarLayout:
+        """Paint a responsive bar and return cell geometry local to its clipped area."""
+        self._ctx
+        return _hint_bar(self._lib, self, x, y, width, height, items, options)
 
     def markdown(self, x: int, y: int, width: int, height: int, text: _Text, *,
                  offset: int = 0, theme: Optional["Theme"] = None) -> int:
@@ -1701,6 +1921,8 @@ def _load_pixels(path: Path) -> C.CDLL:
     bind("composite", u, p, p, u, u, u, f, f, f, f, f, u)
     bind("mask", u, p, b, u, u, u, i, i, u, u)
     bind("measure", f, b, u, f, u, f)
+    if hasattr(lib, "tidal_pixels_hint_bar"):
+        bind("hint_bar", u, p, p, u, u, p, u, p, p, p, p, p)
     if hasattr(lib, "tidal_pixels_metrics"):
         bind("metrics", u, p, b, u, f, u, f, C.POINTER(_TextMetricsData))
     if hasattr(lib, "tidal_pixels_set_atlas"):
@@ -2391,6 +2613,31 @@ class ImageViewport:
         return out[0], out[1]
 
 
+class PixelHintBarLayout(NamedTuple):
+    """Local cell geometry with its absolute pixel area and effective drawing clip."""
+    cells: HintBarLayout
+    area: "GridRect"
+    clip: "GridRect"
+    cell_width: int
+    cell_height: int
+
+    def rect(self, local: "GridRect") -> "GridRect":
+        """Project a local cell rectangle to absolute pixels before clipping."""
+        return GridRect(self.area.x + local.x * self.cell_width,
+                        self.area.y + local.y * self.cell_height,
+                        local.width * self.cell_width, local.height * self.cell_height)
+
+    def hit(self, x: int, y: int) -> Optional[int]:
+        """Return the enabled item at an absolute pixel inside the clip, or None."""
+        if type(x) is not int or type(y) is not int:
+            raise TypeError("Expected integer pixel coordinates")
+        left, top, width, height = self.clip
+        if left <= x < left + width and top <= y < top + height:
+            return self.cells.hit((x - self.area.x) // self.cell_width,
+                                  (y - self.area.y) // self.cell_height)
+        return None
+
+
 class PixelSurface(_Owned):
     """Owned RGB24 image. Coordinates are absolute pixels, colors are 0xRRGGBB.
 
@@ -2705,6 +2952,66 @@ class PixelSurface(_Owned):
         data = C.string_at(address, size) if source is self else address
         self._draw(self._lib.tidal_pixels_composite, data, size, w, h,
                    *box, radius, alpha)
+
+    def hint_bar(self, x: int, y: int, width: int, height: int, items: Iterable[Hint],
+                 options: HintBarOptions = HintBarOptions(), *, cell_width: int = 10,
+                 cell_height: int = 24) -> Optional[PixelHintBarLayout]:
+        """Paint within the current clip. Missing or too-small glyphs leave pixels intact
+        and return None. Then draw with ui.hint_bar using width // cell_width columns
+        and height // cell_height rows. Reuse a sequence of hints for that fallback.
+        """
+        self._ctx
+        paint = getattr(self._lib, "tidal_pixels_hint_bar", None)
+        if paint is None:
+            raise NotImplementedError("Rebuild Tidal Pixels for shortcut bars")
+        x, y = _uint(x, 8192), _uint(y, 8192)
+        area = GridRect(x, y, _uint(width, 8192 - x), _uint(height, 8192 - y))
+        cw, ch = _integer(cell_width, 1, 8192), _integer(cell_height, 1, 8192)
+        args = _bar_call(items, options)
+        clip = (C.c_uint32 * 4)()
+        shown = paint(self._ctx, (C.c_uint32 * 4)(*area), cw, ch, *args.native(), clip)
+        if shown == 0xFFFFFFFE:
+            return None
+        return PixelHintBarLayout(args.layout(shown), area, GridRect(*clip), cw, ch)
+
+    def present_hint_bar(self, ui: Union[Tidal, Canvas], x: int, y: int, width: int, height: int,
+                         items: Iterable[Hint], options: HintBarOptions = HintBarOptions()) -> HintBarLayout:
+        """Draw readable shortcuts and optionally queue an RGB overlay in a live App.
+
+        Coordinates and the result are in cells. Dedicate this surface to the bar:
+        eligible frames resize and overwrite it. A clipped pixel surface, missing
+        glyphs or an unavailable overlay leave the ordinary cell bar in use.
+        """
+        if not isinstance(ui, (Tidal, Canvas)):
+            raise TypeError("Expected a Tidal screen or Canvas")
+        self._ctx
+        ui._ctx
+        return _hint_bar(ui._lib, ui, x, y, width, height, items, options, self)
+
+    def _overlay_bar(self, ui: _Controls, rect: _Words, args: _BarCall, layout: HintBarLayout) -> None:
+        paint = getattr(self._lib, "tidal_pixels_hint_bar", None)
+        size = getattr(ui._lib, "tidal_overlay_size", None)
+        submit = getattr(ui._lib, "tidal_overlay_rgb", None)
+        if self._depth or paint is None or size is None or submit is None:
+            return
+        metrics = (C.c_uint32 * 4)()
+        if not size(ui._ctx, rect, metrics):
+            return
+        w, h, cw, ch = metrics
+        try:
+            self.resize(w, h)
+        except (ValueError, MemoryError):
+            return
+        # The cell layout is an immutable copy. Reuse the same UTF-8 inputs and
+        # output buffers, then verify placement before staging the whole image.
+        area = (C.c_uint32 * 4)(0, 0, w, h)
+        shown = paint(self._ctx, area, cw, ch, *args.native(), None)
+        if shown != layout.shown or args.layout(shown) != layout:
+            return
+        ctx = ui._ctx
+        address, actual_w, actual_h = self._buffer()
+        if (actual_w, actual_h) == (w, h):
+            submit(ctx, rect, address, 3 * w * h, w, h, layout.background)
 
     def _set_atlas(self, data: Optional[bytes]) -> None:
         ctx = self._ctx
@@ -3433,6 +3740,37 @@ class Theme:
     DUSK: ClassVar["Theme"]
     HIGH_CONTRAST_DARK: ClassVar["Theme"]
     HIGH_CONTRAST_LIGHT: ClassVar["Theme"]
+
+    @classmethod
+    def preset(cls, name: Literal["default", "dusk", "high_contrast_dark", "high_contrast_light",
+                                  "paper", "harbor"], *, library: _Library = None) -> "Theme":
+        """Load one of the built-in palettes. Customize it with dataclasses.replace."""
+        index = _choice(name, ("default", "dusk", "high_contrast_dark", "high_contrast_light",
+                               "paper", "harbor"))
+        lib = _library(library)
+        if not hasattr(lib, "tidal_theme_preset"):
+            raise NotImplementedError("Rebuild Tidal for Theme.preset")
+        out = (C.c_uint32 * 6)()
+        if not lib.tidal_theme_preset(index, out):
+            raise ValueError("Tidal rejected theme preset")
+        return cls(*out)
+
+    def style(self, role: Literal["text", "muted", "accent", "border", "surface", "control",
+                                  "keycap", "selection", "progress"], *, hovered: bool = False,
+              selected: bool = False, focused: bool = False, pressed: bool = False,
+              disabled: bool = False, library: _Library = None) -> Style:
+        """Resolve a role and state flags. Disabled takes precedence over pressed and focused."""
+        index = _choice(role, ("text", "muted", "accent", "border", "surface", "control",
+                               "keycap", "selection", "progress"))
+        state = sum(_flag(value) << bit for bit, value in
+                    enumerate((hovered, selected, focused, pressed, disabled)))
+        lib = _library(library)
+        if not hasattr(lib, "tidal_design_style"):
+            raise NotImplementedError("Rebuild Tidal for Theme.style")
+        out = (C.c_uint32 * 3)()
+        if not lib.tidal_design_style(_colors(self), index, state, out):
+            raise ValueError("Tidal rejected design style")
+        return Style(out[0], out[1], Attr(out[2]))
 
     @classmethod
     def from_colors(cls, bg: int, fg: int, accent: int, *, high_contrast: bool = False,
