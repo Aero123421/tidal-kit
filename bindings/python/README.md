@@ -1055,20 +1055,28 @@ from tidal import PixelSurface, Scale
 
 time = Scale(0, 60, 8, 248)
 counts = Scale(1, 1000, 88, 8, kind="log")
-xs = time.project_many(array("d", [0, 2, 5, 19, 31, 60]))
-ys = counts.project_many([12, 50, 820, math.nan, 92, 3])
+seconds = array("d", [0, 2, 5, 19, 31, 60])
+readings = [12, 50, 820, math.nan, 92, 3]
 with PixelSurface(256, 96) as image:
     image.clear(0x0B0E18)
     for tick in counts.ticks(4):
         row = counts.project(tick)
         if row is not None:
             image.line(8, row, 248, row, 0x374353)
-    for x, y in zip(xs, ys):
-        if math.isfinite(x) and math.isfinite(y):
-            image.circle(x, y, 3, 0x6BEBD2)
+    previous = None
+    for point in time.points(counts, seconds, readings):
+        if previous is not None and not point.move:
+            image.line(previous.x, previous.y, point.x, point.y, 0x6BEBD2)
+        image.circle(point.x, point.y, 3, 0x6BEBD2)
+        previous = point
     rgb = image.rgb()
 assert time.invert(128) == 30  # Pointer at pixel 128.
+assert time.nearest(seconds, 128) == 4  # Source row at 31 seconds.
 ```
+
+Pass finite, nondecreasing times to `points` and `nearest`. Repeated times are fine. Each call copies and validates up to 1,048,576 rows. `nearest` returns the closest visible x in screen space as a source index, choosing the earliest tie even if its reading is missing. It returns `None` outside the axis or with no visible times.
+
+`points` requires equal lengths. Each rounded x column keeps at most four samples in source order (first, minimum, maximum and last). Use `point.index` to look up a label. Missing, nonfinite or out-of-domain readings break the stroke, so always respect `point.move`. A short run inside a dense column may disappear.
 
 Both intervals need distinct finite endpoints and either may descend. Log domains must be positive. `ticks(capacity=6)` returns up to 256 domain values in axis order. `project` and `invert` return `None` for nonfinite or out-of-bounds input.
 
@@ -1100,6 +1108,16 @@ with Tidal(32, 8) as ui, PixelSurface(256, 96) as image:
 - `image.trace(values, x, y, width, height, *, extent=(low, high))` strokes existing pixels inside the rectangle and active clip. Use a nonempty integer rectangle within 8,192 pixels on each axis. Bounds must be finite with `low <= high`. Equal bounds center the line. Defaults are `color=0x69E1E5`, `thickness=1.75` (positive, at most 16) and `alpha=255`. Translucent segments blend separately where they overlap.
 - `columns=0` draws a standalone trace. For a shared time axis, pass the cell plot's width and allow at least two pixels per column. The immutable `PixelTrace` holds only geometry. Give `point(index, value)` the original reading to get its absolute pixel center before clipping, or `None` for a missing or out-of-range point.
 - Both methods accept up to 1,048,576 float32 readings. NaN and infinities mark gaps. Keep `array("f")` values unchanged during drawing so the renderer can borrow them. The pixel method raises `NotImplementedError` on older libraries without trace support.
+
+For a live rolling window, hold the displayed samples steady while `brush.dragging`. Changing the sample count or plot area cancels the preview. When dropping old samples from a fixed-length window, shift the selection too. Preserve its active end so Shift+Arrow keeps extending in the same direction.
+
+```python
+def rebase(brush, dropped):
+    selected = brush.range
+    if selected is not None:
+        brush.set(max(0, selected.first - dropped), max(0, selected.end - dropped),
+                  reverse=brush.cursor == selected.first)
+```
 
 ### Zoom in on an image
 

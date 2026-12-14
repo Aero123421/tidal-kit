@@ -23,7 +23,7 @@ from tidal import (Action, App, Attr, Batch, Cell, Decoder, FocusEvent, ImageMet
                    Hint, HintSpan, HintLayout, measure_hints,
                    FormLayout, measure_form_row,
                    DataGrid, GridEffect, GridRect, GridSpan, Tiles,
-                   Scale, TracePlot, PixelTrace, SampleRange, Brush, BrushResult,
+                   Scale, SeriesPoint, TracePlot, PixelTrace, SampleRange, Brush, BrushResult,
                    Document, DocumentRange, DocumentRow, DocumentHit, DocumentPosition, DocumentSpan,
                    Field, FieldResult, FieldState, FilterIndex, find,
                    MouseEvent, MousePixel, PasteEvent, PixelSurface, ImageViewport, Sampling,
@@ -2737,6 +2737,79 @@ class TestScale(unittest.TestCase):
             self.assertEqual(list(axis.project_many([start, end])), [0, 1])
             self.assertEqual(list(axis.invert_many([0, 1])), [start, end])
 
+    def test_nearest_uses_visible_screen_distance_and_first_tie(self):
+        axis = Scale(1, 100, 20, 0, kind="log")
+        xs = array("d", [0, 1, 10, 10, 100, 101])
+        self.assertEqual(axis.nearest(xs, 20), 1)
+        self.assertEqual(axis.nearest(memoryview(xs), 4), 4)
+        self.assertEqual(axis.nearest(iter(xs), 6), 2)
+        self.assertEqual(axis.nearest(xs, 10), 2)
+        self.assertEqual(Scale(0, 4, 0, 4).nearest([1, 3], 2), 0)
+        for pos in (-1, 21, math.nan, math.inf):
+            self.assertIsNone(axis.nearest(xs, pos))
+        self.assertIsNone(axis.nearest([], 5))
+        self.assertIsNone(axis.nearest([0, 101], 5))
+
+    def test_points_keep_extrema_source_indices_and_gaps(self):
+        x, y = Scale(0, 10, 1, 0), Scale(0, 10, 10, 0)
+        xs = array("d", [-1, 0, 1, 2, 3, 4, 6, 7, 8, 9, 10, 11])
+        ys = [1, 3, 9, 4, 1, 4, math.nan, 7, 11, 2, math.inf, 0]
+        points = x.points(y, memoryview(xs), iter(ys))
+        self.assertEqual([p.index for p in points], [1, 2, 4, 5, 7, 9])
+        self.assertEqual([p.move for p in points], [True, False, False, False, True, True])
+        for p in points:
+            self.assertIsInstance(p, SeriesPoint)
+            self.assertEqual((p.x, p.y), (x.project(xs[p.index]), y.project(ys[p.index])))
+        self.assertEqual(x.points(y, [], []), [])
+        self.assertEqual(x.points(y, [1, 1], [math.nan, 11]), [])
+
+        # A very wide plot exceeds the initial output buffer and needs a retry.
+        axis = Scale(0, 20000, 0, 20000)
+        result = axis.points(axis, range(20001), range(20001))
+        self.assertEqual(len(result), 20001)
+        self.assertEqual(result[-1], SeriesPoint(20000, 20000, 20000, False))
+
+    def test_legacy_axes_and_brush_still_work(self):
+        lib = tidal._library(None)
+
+        class Legacy:
+            def __getattr__(self, name):
+                if name in ("tidal_series_points", "tidal_series_nearest", "tidal_brush_set_directional"):
+                    raise AttributeError(name)
+                return getattr(lib, name)
+
+        with patch("tidal._library", return_value=Legacy()):
+            axis = Scale(0, 1, 0, 10)
+            brush = Brush()
+            brush.sync((0, 0, 5, 2), 10)
+            brush.set(2, 6)
+            self.assertEqual((axis.project(1), brush.cursor), (10, 5))
+            with self.assertRaises(NotImplementedError):
+                axis.points(axis, [], [])
+            with self.assertRaises(NotImplementedError):
+                axis.nearest([], 0)
+            with self.assertRaises(NotImplementedError):
+                brush.set(2, 6, reverse=True)
+            self.assertEqual(brush.cursor, 5)
+
+    def test_series_invalid_inputs(self):
+        axis = Scale(0, 1, 0, 1)
+        for xs in ([1, 0], [math.nan, 1], [0, math.inf], [-math.inf, 0]):
+            with self.assertRaises(ValueError):
+                axis.nearest(xs, 1)
+            with self.assertRaises(ValueError):
+                axis.points(axis, xs, [1, 1])
+        with self.assertRaises(ValueError):
+            axis.points(axis, [0], [])
+        with self.assertRaises(TypeError):
+            axis.points(None, [], [])
+        with self.assertRaises(TypeError):
+            axis.points(axis, [0], [True])
+        with self.assertRaises(TypeError):
+            axis.nearest([0], False)
+        with self.assertRaises(ValueError):
+            axis.nearest(array("d", [0]) * (2**20 + 1), 0)
+
     def test_owned_batch_results_preserve_gaps(self):
         axis = Scale(1, 100, 40, 0, kind="log")
         values = array("d", [1, 10, math.inf, math.nan, 0, 100, 101])
@@ -3052,6 +3125,26 @@ class TestTrace(unittest.TestCase):
             self.assertEqual(brush.range, (1, 9))
             brush.set(2, 2)
             self.assertIsNone(brush.range)
+
+    def test_reverse_brush_preserves_active_end_on_sliding_window(self):
+        brush = Brush()
+        brush.sync((0, 0, 5, 2), 10)
+        brush.set(6, 7)
+        left = KeyEvent("left", shift=True)
+        brush.handle(left)
+        brush.handle(left)
+        first, end = brush.range
+        self.assertEqual((first, end, brush.cursor), (4, 7, 4))
+        brush.set(first - 1, end - 1, reverse=brush.cursor == first)
+        brush.handle(left)
+        self.assertEqual((brush.range, brush.cursor), ((2, 6), 2))
+        with self.assertRaises(TypeError):
+            brush.set(1, 2, reverse=1)
+        self.assertEqual(brush.cursor, 2)
+        brush.set(8, 20, reverse=True)
+        self.assertEqual((brush.range, brush.cursor), ((8, 10), 8))
+        brush.set(8, 8, reverse=True)
+        self.assertIsNone(brush.cursor)
 
     def test_invalid_brush_input(self):
         brush = Brush()

@@ -36,7 +36,7 @@ __all__ = ["Tidal", "Canvas", "Layer", "Cell", "Attr", "Mode", "Batch", "Decoder
            "VectorPath", "PathCommand", "PathBounds", "PathNearest", "Transform", "FillRule",
            "Document", "DocumentRange", "DocumentRow", "DocumentPosition", "DocumentHit", "DocumentSpan",
            "DiffView", "DiffInfo",
-           "Scale", "TracePlot", "PixelTrace", "SampleRange", "Brush", "BrushResult",
+           "Scale", "SeriesPoint", "TracePlot", "PixelTrace", "SampleRange", "Brush", "BrushResult",
            "Bezier", "Transition", "TransitionSample", "FrameInfo",
            "Field", "FieldResult", "FieldState", "FilterIndex", "find",
            "TextArea", "TextAreaState", "Edit", "Picker", "MultiPicker", "Choice", "Command",
@@ -3170,7 +3170,12 @@ def _widget_api(lib, kind):
         bind("dot", u, p, u, C.c_float, p)
         bind("value", u, p, u, u, p)
         return api
+    if kind == "series":
+        bind("nearest", u, p, p, u, C.c_double, optional=True)
+        bind("points", u, p, p, p, p, u, p, u, optional=True)
+        return api
     if kind == "brush":
+        bind("set_directional", u, p, u, u, u, optional=True)
         bind("sync", u, p, p, u)
         bind("set", u, p, u, u)
         bind("cancel", u, p)
@@ -3732,6 +3737,24 @@ def _scale_sample(value: float) -> float:
         return math.nan  # An integer outside the finite double range.
 
 
+def _scale_buffer(samples: _Doubles):
+    return C.byref(C.c_double.from_buffer(samples)) if samples else None
+
+
+class _SeriesPoint(C.Structure):
+    _fields_ = [("x", C.c_double), ("y", C.c_double),
+                ("index", C.c_uint32), ("move", C.c_uint32)]
+
+
+@dataclass(frozen=True)
+class SeriesPoint:
+    """Projected coordinates and source row. Start a new stroke when move is true."""
+    x: float
+    y: float
+    index: int
+    move: bool
+
+
 class Scale:
     """Map a bounded domain to screen positions. Either interval can descend.
 
@@ -3785,8 +3808,9 @@ class Scale:
             raise RuntimeError("Tidal rejected the scale tick request")
         return out[:count]
 
-    def _many(self, values: Iterable[float], inverse: bool) -> _Doubles:
-        # Snapshot into the result and transform it in place. No caller-owned
+    @staticmethod
+    def _samples(values: Iterable[float]) -> _Doubles:
+        # Snapshot before mapping or validating order. No caller-owned
         # buffer reaches the native call, which releases the GIL.
         if isinstance(values, memoryview) or (type(values) is array and values.typecode == "d"):
             with memoryview(values) as view:
@@ -3800,8 +3824,12 @@ class Scale:
                 raise TypeError("Expected an iterable of numeric scale samples")
             out = array("d", map(_scale_sample, islice(values, _MAX + 1)))
             _uint(len(out), _MAX)
+        return out
+
+    def _many(self, values: Iterable[float], inverse: bool) -> _Doubles:
+        out = self._samples(values)
         if out:
-            ptr = C.byref(C.c_double.from_buffer(out))
+            ptr = _scale_buffer(out)
             if not self._lib.tidal_scale_map(C.byref(self._data), ptr, ptr, len(out), int(inverse)):
                 raise RuntimeError("Tidal rejected the scale samples")
         return out
@@ -3813,6 +3841,40 @@ class Scale:
     def invert_many(self, positions: Iterable[float]) -> _Doubles:
         """Recover domain values for up to 1,048,576 positions."""
         return self._many(positions, True)
+
+    def nearest(self, xs: Iterable[float], position: float) -> Optional[int]:
+        """Closest visible source index in screen space. Ties favor earlier rows."""
+        fn = _widget_api(self._lib, "series").nearest
+        x = self._samples(xs)
+        index = fn(C.byref(self._data), _scale_buffer(x), len(x), _scale_sample(position))
+        if index > len(x):
+            raise ValueError("Expected finite nondecreasing x values")
+        return index if index < len(x) else None
+
+    def points(self, yscale: "Scale", xs: Iterable[float], ys: Iterable[float]) -> list[SeriesPoint]:
+        """Project ordered pairs, keeping first, min, max and last per rounded x column.
+
+        Return points in source order. A missing or out-of-domain y breaks the line.
+        """
+        if not isinstance(yscale, Scale):
+            raise TypeError("Expected a Scale for the y axis")
+        fn = _widget_api(self._lib, "series").points
+        x, y = self._samples(xs), self._samples(ys)
+        if len(x) != len(y):
+            raise ValueError("Expected equal numbers of x and y values")
+        args = C.byref(self._data), C.byref(yscale._data), _scale_buffer(x), _scale_buffer(y), len(x)
+        # Size for a typical plot. Retry once for exceptionally wide ranges.
+        span = abs(self._data.range_end - self._data.range_start)
+        capacity = min(len(x), 4 * (2 + int(min(span, 4094))))
+        out = (_SeriesPoint * capacity)()
+        count = fn(*args, out, capacity)
+        if count > len(x):
+            raise ValueError("Expected finite nondecreasing x values")
+        if count > capacity:
+            out = (_SeriesPoint * count)()
+            if fn(*args, out, count) != count:
+                raise RuntimeError("Inconsistent series point count")
+        return [SeriesPoint(pt.x, pt.y, pt.index, bool(pt.move)) for pt in islice(out, count)]
 
 
 class SampleRange(NamedTuple):
@@ -4033,9 +4095,11 @@ class Brush:
             raise ValueError("Invalid brush area or sample count")
         return self.range
 
-    def set(self, first: int, end: int) -> None:
-        """Set [first, end), clamped to the current source. Equal endpoints clear."""
-        if not self._api.set(self._state, *_sample_range(first, end)):
+    def set(self, first: int, end: int, *, reverse: bool = False) -> None:
+        """Clamp [first, end) to the source. Equal endpoints clear. Reverse puts the cursor first."""
+        args = self._state, *_sample_range(first, end)
+        ok = self._api.set_directional(*args, 1) if _flag(reverse) else self._api.set(*args)
+        if not ok:
             raise ValueError("Invalid brush selection")
 
     def cancel(self) -> BrushResult:
