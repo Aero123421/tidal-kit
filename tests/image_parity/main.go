@@ -117,6 +117,14 @@ func pathScene() {
 		check(p.FillGradient(path, m, t.NonZero, radial, 183))
 		return p.StrokeGradient(path, m, 2.25, sweep, 229)
 	}))
+	arcs, err := t.NewVectorPath([]t.PathCommand{
+		t.Arc(39, 23, 6, 6, 0, -math.Pi/2), t.LineTo(39, 23), t.ClosePath(),
+		t.Arc(35, 27, 10, 3, 0.25, 4.25), t.ClosePath(),
+	}, 0.125)
+	check(err)
+	defer arcs.Close()
+	check(p.FillGradient(arcs, t.Transform{}, t.EvenOdd, sweep, 199))
+	check(p.StrokePath(arcs, t.Transform{}, 1.25, 0xffda86, 231))
 	emit(p.RGB())
 }
 

@@ -5,6 +5,7 @@ link archives. Python still loads shared libraries. No network or TTY required.
 """
 import argparse
 from hashlib import sha256
+import math
 import os
 from pathlib import Path
 import shutil
@@ -26,7 +27,7 @@ VIEW_LEN = 50 * 26 * 3
 TRACE_HASH = "c937f5ec68523fa9d8f8fe1a00db3650afc02d2c54e6e1fc8bcdd10a504282d8"
 VIEW_HASH = "616000cddaff8a4ce1f09e950e481f2d22b90935c6b8a4985d65cf853f64e0eb"
 PATH_HASH = "094569f334080fb6902f19cc2ab855c3368dbd0306baf267a2c2772b52e0436f"
-GRADIENT_HASH = "2a67a437e86ab97e5aaa6aa8a840d728f92276d7f0367115a1d397c5684fd29c"
+GRADIENT_HASH = "eacede2ee5aba60398d1d375f588f91744b3b399bc5cc654ffabce2e275fc4ec"
 # Exact RGBA samples, in order of the five device coordinates in gradient_scene.
 GRADIENT_SAMPLES = bytes.fromhex(
     "123456ff 34dda0f0 6a4664e0 123456ff 6a4664e0 "  # repeat, including negative projection
@@ -62,6 +63,18 @@ def gradient_scene(p, path, transform, library):
     assert p.color_at(9, 12) == background != p.color_at(10, 12)
     assert p.color_at(20, 22) == background != p.color_at(20, 21)
     assert p.color_at(35, 4) == background
+
+    # A negative quarter turn runs upward from the right. After closing
+    # the sector the off-axis ellipse must start its own contour.
+    commands = [P.arc(39, 23, 6, 6, 0, -math.pi / 2), P.line(39, 23), P.close(),
+                P.arc(35, 27, 10, 3, 0.25, 4.25), P.close()]
+    with VectorPath(commands, tolerance=0.125, library=library) as arcs:
+        assert arcs.bounds() == (25, 17, 45, 30)
+        assert arcs.contains(41, 20) and not arcs.contains(41, 26)
+        assert arcs.contains(35, 27) and not arcs.contains(37, 20)
+        p.fill_gradient(arcs, paints[2], alpha=199)
+        p.stroke_path(arcs, 0xffda86, width=1.25, alpha=231)
+        assert p.color_at(41, 20) != background and p.color_at(35, 27) != background
     return {"gradient samples": bytes(samples), "gradient RGB": p.rgb()}
 
 
@@ -323,7 +336,7 @@ def main():
     wasm = "JS + strict TS" if args.typescript else "JS"
     print(f"PASS Zig, C, C++, {wasm}/Wasm, Python, Go and Rust ({'static' if args.static else 'shared'}): "
           f"48x32 paths ({PATH_LEN:,} RGB bytes), fills, hits, snapping and inverse transforms, {VIEW_LEN:,} viewport bytes, "
-          "15 gradient samples, gradient RGB, trace points, brush hits, trace and raster RGB, 12 snapshots, ANSI and idle redraws")
+          "15 gradient samples, gradient and arc RGB, trace points, brush hits, trace and raster RGB, 12 snapshots, ANSI and idle redraws")
 
 
 if __name__ == "__main__":

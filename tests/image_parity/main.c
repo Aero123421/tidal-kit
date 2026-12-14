@@ -99,6 +99,17 @@ static int path_scene(void) {
     CHECK(tidal_pixels_fill_gradient(p, path, &t, TIDAL_NON_ZERO, &radial, 183));
     CHECK(tidal_pixels_stroke_gradient(p, path, &t, 2.25f, &sweep, 229));
     CHECK(tidal_pixels_pop_clip(p));
+    const tidal_path_command curves[] = {
+        {TIDAL_PATH_ARC, 39, 23, 6, 6, 0, -1.57079632679f},
+        {TIDAL_PATH_LINE, 39, 23, 0, 0, 0, 0},
+        {TIDAL_PATH_CLOSE, 0, 0, 0, 0, 0, 0},
+        {TIDAL_PATH_ARC, 35, 27, 10, 3, 0.25f, 4.25f},
+        {TIDAL_PATH_CLOSE, 0, 0, 0, 0, 0, 0}
+    };
+    tidal_pixels_path *arcs = tidal_pixels_path_create(curves, 5, 0.125f);
+    CHECK(arcs && tidal_pixels_fill_gradient(p, arcs, NULL, TIDAL_EVEN_ODD, &sweep, 199));
+    CHECK(tidal_pixels_stroke_path(p, arcs, NULL, 1.25f, 0xffda86, 231));
+    tidal_pixels_path_destroy(arcs);
     CHECK(fwrite(tidal_pixels_data(p), 48 * 32 * 3, 1, stdout) == 1);
     tidal_pixels_path_destroy(path);
     tidal_pixels_destroy(p);

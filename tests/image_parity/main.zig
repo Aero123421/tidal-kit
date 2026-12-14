@@ -82,6 +82,14 @@ fn pathScene(out: anytype) !void {
     layer.paintRect(.{ .x = 2, .y = 4, .w = 34, .h = 23 }, 7, &linear, 205);
     try path.fill(layer, .{ .transform = m, .rule = .non_zero, .gradient = &radial, .alpha = 183 });
     try path.stroke(layer, .{ .transform = m, .width = 2.25, .gradient = &sweep, .alpha = 229 });
+    path.reset();
+    try path.arc(39, 23, 6, 6, 0, -std.math.pi / 2.0);
+    try path.lineTo(39, 23);
+    try path.close();
+    try path.arc(35, 27, 10, 3, 0.25, 4.25);
+    try path.close();
+    try path.fill(p, .{ .gradient = &sweep, .alpha = 199 });
+    try path.stroke(p, .{ .width = 1.25, .color = 0xffda86, .alpha = 231 });
     try out.writeAll(&rgb);
 }
 

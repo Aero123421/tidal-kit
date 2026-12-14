@@ -93,6 +93,16 @@ fn path_scene(out: &mut impl Write) -> Result<(), Box<dyn std::error::Error>> {
         c.fill_gradient(&path, t, NonZero, &radial, 183)?;
         c.stroke_gradient(&path, t, 2.25, &sweep, 229)
     })?;
+    let curves = [
+        P::arc(39., 23., 6., 6., 0., -std::f32::consts::FRAC_PI_2),
+        P::line_to(39., 23.),
+        P::close(),
+        P::arc(35., 27., 10., 3., 0.25, 4.25),
+        P::close(),
+    ];
+    let arcs = VectorPath::with_tolerance(&curves, 0.125)?;
+    p.fill_gradient(&arcs, Transform::IDENTITY, EvenOdd, &sweep, 199)?;
+    p.stroke_path(&arcs, Transform::IDENTITY, 1.25, 0xffda86, 231)?;
     out.write_all(image.rgb())?;
     Ok(())
 }

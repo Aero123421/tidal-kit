@@ -31,6 +31,16 @@ export async function gradientScene(wasm = new Uint8Array()) {
         .fillPath(path, { gradient: radial, transform, rule: "nonzero", opacity: 183 / 255 })
         .strokePath(path, { gradient: sweep, transform, thickness: 2.25, opacity: 229 / 255 });
     });
+    const arcs = p.path([
+      ["arc", 39, 23, 6, 6, 0, -Math.PI / 2], ["line", 39, 23], ["close"],
+      ["arc", 35, 27, 10, 3, 0.25, 4.25], ["close"],
+    ], { tolerance: 0.125 });
+    try {
+      p.fillPath(arcs, { gradient: sweep, rule: "evenodd", opacity: 199 / 255 })
+        .strokePath(arcs, { thickness: 1.25, color: 0xffda86, opacity: 231 / 255 });
+    } finally {
+      arcs.destroy();
+    }
     return new Uint8Array([...samples, ...p.rgb()]);
   } finally {
     path.destroy();
