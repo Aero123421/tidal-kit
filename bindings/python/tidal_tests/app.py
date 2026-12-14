@@ -130,11 +130,12 @@ class TestApp(unittest.TestCase):
                     screen.send(FocusEvent(True))
                     screen.feed(b"123\x1b[201~")
                     self.assertEqual(editor.text, "saved")
-                    if cls is tidal.Field:
-                        self.assertFalse(editor.can_submit)
+                    self.assertFalse(editor.can_submit)
+                    self.assertIsNone(editor.submission())
                     screen.feed(b"\x1b[200~ok\x1b[201~")
                     self.assertIn("ok", editor.text)
                     self.assertNotIn("abc", editor.text)
+                    self.assertEqual(editor.submission(), editor.text)
 
     def test_raw_paste_remains_intact_and_background_paste_is_silent(self):
         for guard in (False, True):

@@ -13,7 +13,7 @@ if __name__ == "__main__" and sys.flags.isolated:
 from tidal_tests.app import TestApp, TestMotion
 from tidal_tests.charts import TestScale, TestTrace, TestPixelTrace, TestPaneMap, TestGesture
 from tidal_tests.documents import TestDocument, TestReview, TestSearch, TestDataGrid
-from tidal_tests.editing import TestGraphemes, TestField, TestTextAreaWrap
+from tidal_tests.editing import TestGraphemes, TestField, TestTextAreaSubmission, TestTextAreaWrap
 from tidal_tests.focus import TestFocus
 from tidal_tests.layout import (
     TestArrange, TestDesignSystem, TestSplit, TestTiles, TestPopup, TestFormRow, TestHints, TestHintBar, TestSlider,

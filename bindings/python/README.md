@@ -583,7 +583,7 @@ with TestScreen(20, 2, lambda ui: None, seen.append, focused_input=True) as scre
 
 The loop drops keys, mouse events and pasted input between the terminal's focus reports. Both focus events and worker notifications still arrive. Cancel local drag previews on focus loss. Held motion and releases require a matching button press since the last focus loss or unheld mouse movement. Terminal support for focus reporting varies.
 
-On Windows a console can report focus loss partway through a paste. With `focused_input=True`, the blur then has `event.paste_interrupted` set. No partial text reaches your handler. Pass the blur to the active picker or field with `control.handle(event)` so a following Enter cannot confirm the previous value. Move to another choice or edit the field to recover. You can reproduce this with `screen.feed(b"\x1b[200~ber")`, `screen.send(FocusEvent(False))`, `screen.send(FocusEvent(True))` and `screen.feed(b"ry\x1b[201~\r")`. An escape sequence inside the text itself stays part of the paste.
+On Windows a console can report focus loss partway through a paste. With `focused_input=True`, the blur then has `event.paste_interrupted` set. No partial text reaches your handler. Pass the blur to the active picker, field or text area with `control.handle(event)` so a following Enter cannot confirm the previous value. Move to another choice or edit the field to recover. You can reproduce this with `screen.feed(b"\x1b[200~ber")`, `screen.send(FocusEvent(False))`, `screen.send(FocusEvent(True))` and `screen.feed(b"ry\x1b[201~\r")`. An escape sequence inside the text itself stays part of the paste.
 
 The built-in Ctrl+C exit still works. With `quit_on_ctrl_c=False`, Ctrl+C follows the same rule as other keys. The [stalled paste gesture](#exit-a-standalone-cli-on-posix-signals) remains independent. For a change of dialog or document within the same terminal, use [`focus.invalidate()`](#route-focus-and-modal-input).
 
@@ -802,7 +802,7 @@ Forward keys to the focused slider and capture pointer moves and releases, even 
 
 ## Filter records and compose a draft
 
-Run [snippets.py](snippets.py) in a terminal. Type to filter the list, use arrows or click to select a snippet, then press **Enter** to insert it at the cursor. **Tab** switches focus. **Ctrl+S** closes the session and prints the draft. **Esc** cancels. Nothing is sent or saved. With either stream redirected, the default is a plain UTF-8 snapshot. Add `-i` to edit on the attached terminal and write only the submitted UTF-8 draft to stdout. Cancellation writes nothing.
+Run [snippets.py](snippets.py) in a terminal. Type to filter the list, use arrows or click to select a snippet, then press **Enter** to insert it at the cursor. **Tab** switches focus. **Ctrl+S** closes the session and prints the draft. After a rejected edit, correct the draft or review it and press **F2** to keep it unchanged. Wait for the warning to clear, then use **Ctrl+S** or **Print**. **Esc** cancels. Nothing is sent or saved. With either stream redirected, the default is a plain UTF-8 snapshot. Add `-i` to edit on the attached terminal and write only the submitted UTF-8 draft to stdout. Cancellation writes nothing.
 
 ```sh
 python3 bindings/python/snippets.py
@@ -919,6 +919,32 @@ with TextArea("one blue", wrap="word") as editor, Tidal(6, 4) as ui:
 - Redraw after changing mode or width before handling pointer input. Up, Down, Page Up and Page Down use the visual rows from the last draw. Home, End, `move_to` and `state` use logical lines. Selection offsets remain UTF-8 bytes. The `wrap` argument to `find` controls search only.
 - These options require a native library with editor wrapping support. Older builds still support the default editor and raise `NotImplementedError` on the new calls.
 
+### Submit a draft after review
+
+Use `editor.can_submit` to enable a button. Read `editor.submission()` again when the shortcut or button fires, even before repaint. It returns the current string (including `""`) or `None` when blocked. Use `editor.text` for an unconditional snapshot such as a recovery journal.
+
+```python
+from tidal import Edit, PasteEvent, SubmissionState, TextArea
+
+with TextArea("draft") as editor:
+    assert editor.handle(PasteEvent(b"partial", truncated=True)) is Edit.REJECTED
+    assert editor.submission_state is SubmissionState.REJECTED
+    assert editor.submission() is None
+
+    # Separate action after reviewing the unchanged document.
+    assert editor.acknowledge_rejection()
+    assert editor.submission_state is SubmissionState.READY
+
+    # On a later Print command
+    text = editor.submission()
+    if text is not None:
+        print(text)
+```
+
+A successful edit or assignment clears a rejection. Moving the caret, changing focus or calling `mark_saved()` keeps it blocked. Acknowledgment returns `True` only when it clears a rejection. It leaves the text, history and revision intact. During `SubmissionState.PENDING_PASTE`, wait for the native paste to finish. Python normally delivers a whole `PasteEvent` at once.
+
+These four submission APIs require the module and native library from **this checkout**. They raise `NotImplementedError` with the v2.0.0 library. The snippets example tracks its own rejected edits on that version.
+
 ### Search a draft and track unsaved edits
 
 `editor.find(query)` selects the next exact match after the selection and wraps once. Pass `backward=True` to search before the selection and leave the caret on the left, `wrap=False` to stop at the edge, or `ignore_case=True` for Unicode simple case folding. A match selects whole graphemes, ends a drag and returns `True`. A miss or empty query returns `False` without changing the editor. Queries must be valid UTF-8 up to 512 bytes.
@@ -1017,7 +1043,7 @@ with Field() as query, Focus() as focus:
 - Both `Field` and `TextArea` expose `selected_text`. To select the first case-insensitive match in a field, use `hit = find(field.text, query)`, then `field.select_bytes(*hit)` only when `hit is not None` and the text has not changed. This expands a match to whole graphemes. A single offset places the caret. Out-of-bounds offsets and offsets inside a UTF-8 code point raise `ValueError` without moving the selection.
 - On Enter, submit only on `FieldResult.SUBMITTED`. For a Save button or shortcut, read `value = field.submission()` and proceed only if `value is not None`. An empty string is valid. An unresolved rejection or pending native paste blocks both submission paths. Show a warning while `state.rejected` is true. A successful edit, assignment or Esc (`CANCELLED`) clears rejection. Cursor movement returns `MOVED`. Forward `IGNORED` events such as Up/Down to the list.
 - A truncated `PasteEvent`, overflow, malformed UTF-8, terminal control or directional override rejects the entire pasted edit. Failed assignment raises `ValueError`. Unbracketed input, including IME commits, arrives one key at a time. The decoder replaces malformed bytes with `�`. With one byte free, typing `海a` rejects `海` then accepts `a`, clearing the warning. If partial input matters, remember each `REJECTED` result until the user reviews the value.
-- `Field.cancel_paste()` rejects an unfinished native paste. `TextArea.cancel_paste()` abandons one without changing text, history or selection. Both are harmless when idle. Python delivers completed paste events, so these methods cannot cancel bytes still buffering in the decoder. Use `Focus.route` to prevent delivery to another control during a focus change.
+- `Field.cancel_paste()` and `TextArea.cancel_paste()` reject an unfinished native paste without changing text, history or selection. Both are harmless when idle. Python delivers completed paste events, so these methods cannot cancel bytes still buffering in the decoder. Use `Focus.route` to prevent delivery to another control during a focus change.
 - `index.filter(query)` returns an independent `array('I')` of zero-based indices in source order, including duplicates. An empty query matches all rows. `len(index)` counts all labels. `append(label)` returns the new row number. Use `rebuild(labels)` after sorting or replacing records, or `clear()` to release the buffers. Keep the index on its creating thread. It needs no `close()`.
 - Both search functions take `str` or `bytes`. Queries must be valid UTF-8 up to 512 bytes. Labels can include NUL and newlines. A malformed byte breaks a match. The limit is 64 MiB per `find` label or per entire index, with up to 1,048,576 rows. `find` returns the first half-open byte range or `None`. Unicode 17.0.0 simple case folding matches `Kſ` with `ks` and `σ` with `ς`. It leaves `ß` distinct from `ss` and performs no normalization.
 

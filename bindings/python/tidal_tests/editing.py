@@ -5,7 +5,7 @@ from unittest.mock import patch
 import tidal
 from tidal import (
     Attr, Decoder, Edit, Field, FieldResult, FieldState, KeyEvent, MouseEvent, PasteEvent,
-    Picker, TextArea, TextAreaState, Theme, Tidal, graphemes,
+    Picker, SubmissionState, TextArea, TextAreaState, Theme, Tidal, graphemes,
 )
 
 
@@ -191,6 +191,9 @@ class TestField(unittest.TestCase):
                 widget._dispatch(tidal._EVENT.pack(5, 0, ord("x"), 0, 0, 0))
             self.assertFalse(field.state.rejected)
             self.assertIsNone(field.submission())
+            self.assertIs(area.submission_state, SubmissionState.PENDING_PASTE)
+            self.assertFalse(area.acknowledge_rejection())
+            self.assertIsNone(area.submission())
             before = area.state, area.revision
             for widget in (field, area):
                 widget.cancel_paste()
@@ -200,6 +203,8 @@ class TestField(unittest.TestCase):
             self.assertFalse(field.can_submit)
             self.assertEqual((area.state, area.revision), before)
             self.assertEqual(area.text, "old!")
+            self.assertIs(area.submission_state, SubmissionState.REJECTED)
+            self.assertIsNone(area.submission())
             area.handle(KeyEvent("char", "z", ctrl=True))
             self.assertEqual(area.text, "old")
 
@@ -282,6 +287,65 @@ class TestField(unittest.TestCase):
         for size in (0, 65537):
             with self.assertRaises(ValueError):
                 Field(max_bytes=size)
+
+
+class TestTextAreaSubmission(unittest.TestCase):
+    def test_rejection_survives_navigation_and_save_until_review(self):
+        with TextArea("海\n", max_bytes=5) as editor:
+            self.assertIs(editor.submission_state, SubmissionState.READY)
+            self.assertTrue(editor.can_submit)
+            self.assertFalse(editor.acknowledge_rejection())
+            token = editor.revision
+            self.assertIs(editor.handle(PasteEvent(b"xx")), Edit.REJECTED)
+            self.assertIs(editor.submission_state, SubmissionState.REJECTED)
+            self.assertFalse(editor.can_submit)
+            self.assertIsNone(editor.submission())
+            editor.handle(KeyEvent("left"))
+            editor.insert("")
+            editor.mark_saved()
+            self.assertEqual(editor.text, "海\n")
+            self.assertIsNone(editor.submission())
+            self.assertTrue(editor.acknowledge_rejection())
+            self.assertFalse(editor.acknowledge_rejection())
+            self.assertEqual(editor.revision, token)
+            self.assertEqual(editor.submission(), "海\n")
+        with self.assertRaises(RuntimeError):
+            editor.submission()
+
+    def test_edit_and_reset_restore_submission(self):
+        with TextArea(max_bytes=1) as editor:
+            self.assertEqual(editor.submission(), "")
+            with self.assertRaises(ValueError):
+                editor.insert("too long")
+            self.assertTrue(editor.can_submit)
+            editor.handle(PasteEvent(b"", truncated=True))
+            self.assertIsNone(editor.submission())
+            editor.insert("x")
+            self.assertEqual(editor.submission(), "x")
+            self.assertIs(editor.handle(KeyEvent("char", "y")), Edit.REJECTED)
+            with self.assertRaises(ValueError):
+                editor.text = "xy"
+            self.assertIsNone(editor.submission())
+            editor.text = ""
+            self.assertEqual(editor.submission(), "")
+
+    def test_optional_on_legacy_library(self):
+        lib = tidal._library(None)
+
+        class Legacy:
+            def __getattr__(self, name):
+                if name in ("tidal_textarea_submission", "tidal_textarea_submission_state",
+                            "tidal_textarea_acknowledge_rejection"):
+                    raise AttributeError(name)
+                return getattr(lib, name)
+
+        with patch("tidal._library", return_value=Legacy()), TextArea() as editor:
+            editor.insert("old")
+            self.assertEqual(editor.text, "old")
+            for call in (lambda: editor.can_submit, lambda: editor.submission_state,
+                         editor.submission, editor.acknowledge_rejection):
+                with self.assertRaisesRegex(NotImplementedError, "Rebuild Tidal.*textarea"):
+                    call()
 
 
 class TestTextAreaWrap(unittest.TestCase):

@@ -4081,6 +4081,9 @@ def _widget_api(lib: C.CDLL, kind: str) -> SimpleNamespace:
         if kind == "field":
             bind("can_submit", u, p, optional=True)
         else:
+            bind("submission_state", u, p, optional=True)
+            bind("submission", u, p, p, u, optional=True)
+            bind("acknowledge_rejection", u, p, optional=True)
             bind("set_wrap", u, p, u, optional=True)
             bind("wrap", u, p, optional=True)
             bind("height", u, p, u, u, optional=True)
@@ -5436,8 +5439,9 @@ class _Widget(_Owned):
             raise ValueError(f"Cannot create {kind}: invalid input or insufficient memory")
         self._adopt(handle, self._api.destroy)
 
-    def _read(self, fn: Callable[..., int]) -> str:
-        n = fn(self._ctx, None, 0)
+    def _read(self, fn: Callable[..., int], n: Optional[int] = None) -> str:
+        if n is None:
+            n = fn(self._ctx, None, 0)
         if n > _MAX:
             raise RuntimeError("Invalid widget text length")
         if not n:
@@ -5764,7 +5768,7 @@ class FieldState:
 
 class _Editable(_Widget):
     def cancel_paste(self) -> None:
-        """Abandon a pending native paste. A Field then rejects submission until corrected."""
+        """Abandon a pending native paste. Submission stays blocked until corrected."""
         self._api.cancel_paste(self._ctx)
 
     @property
@@ -5861,6 +5865,13 @@ class Edit(Enum):
     REJECTED = 3
 
 
+class SubmissionState(Enum):
+    """Whether the current TextArea document is safe to submit."""
+    READY = 1
+    PENDING_PASTE = 2
+    REJECTED = 3
+
+
 @dataclass(frozen=True)
 class TextAreaState:
     """Logical row and cell column, zero-based. Selection is a half-open UTF-8 byte range."""
@@ -5928,6 +5939,30 @@ class TextArea(_Editable):
         data = _encode(value)
         if not self._api.set(self._ctx, data, len(data)):
             raise ValueError("Text area rejected the document")
+
+    @property
+    def submission_state(self) -> SubmissionState:
+        """Check the current document even before the next draw."""
+        value = self._api.submission_state(self._ctx)
+        try:
+            return SubmissionState(value)
+        except ValueError as err:
+            raise RuntimeError(f"Invalid editor submission state {value}") from err
+
+    @property
+    def can_submit(self) -> bool:
+        """Whether submission() would return a string, including an empty one."""
+        return self.submission_state is SubmissionState.READY
+
+    def submission(self) -> Optional[str]:
+        """Read the document for submission, or None for pending or rejected input."""
+        read = self._api.submission
+        n = read(self._ctx, None, 0)
+        return None if n == 0xFFFFFFFF else self._read(read, n)
+
+    def acknowledge_rejection(self) -> bool:
+        """Clear a rejection after review. Return whether it cleared, without submitting."""
+        return bool(self._api.acknowledge_rejection(self._ctx))
 
     @property
     def revision(self) -> int:

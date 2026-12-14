@@ -6,6 +6,44 @@ from tidal import Action, Focus, FocusEvent, Picker, TestScreen, TextArea
 
 
 class ComposerTest(unittest.TestCase):
+    def test_rejected_draft_needs_review_then_a_separate_print(self) -> None:
+        with Picker(["one"]) as picker, TextArea("old", max_bytes=3) as draft, Focus(6) as focus:
+            editor = Composer(picker, draft, focus)
+            with TestScreen(48, 6, editor.draw, editor.on_event) as screen:
+                screen.feed(b"\t\x1b[200~x\x1b[201~\x1bOQ\x13")  # F2 before the warning
+                screen.feed(b"\x1b[D\t\t\r")
+                self.assertIn("Edit rejected. F2 keep draft", screen.snapshot())
+                self.assertFalse(screen.done)
+                self.assertFalse(editor.saved)
+                screen.feed(b"\x1bOQ\x13")  # F2 and Ctrl+S before redraw
+                self.assertFalse(screen.done)
+                self.assertNotIn("Edit rejected", screen.snapshot())
+                self.assertEqual(screen.feed(b"\r"), Action.QUIT)
+                self.assertEqual(editor.output, "old")
+
+    def test_snippet_overflow_recovery_and_empty_submission(self) -> None:
+        with Picker(["one"]) as picker, TextArea(max_bytes=1) as draft, Focus(6) as focus:
+            editor = Composer(picker, draft, focus)
+            with TestScreen(64, 8, editor.draw, editor.on_event) as screen:
+                screen.feed(b"\r\x13")
+                self.assertFalse(screen.done)
+                self.assertIn("Edit rejected", screen.snapshot())
+                self.assertEqual(screen.feed(b"a\x7f\x13"), Action.QUIT)
+                self.assertEqual(editor.output, "")
+
+    def test_interrupted_paste_blocks_print_after_foreground_draw(self) -> None:
+        with Picker(["one"]) as picker, TextArea("notes") as draft, Focus(6) as focus:
+            editor = Composer(picker, draft, focus)
+            with TestScreen(64, 8, editor.draw, editor.on_event, focused_input=True) as screen:
+                screen.feed(b"\t\x1b[200~old")
+                screen.send(FocusEvent(False))
+                screen.send(FocusEvent(True))
+                screen.feed(b"tail\x1b[201~\x13")
+                self.assertFalse(screen.done)
+                self.assertIn("Edit rejected", screen.snapshot())
+                self.assertEqual(screen.feed(b"\x1b[200~new\x1b[201~\x13"), Action.QUIT)
+                self.assertEqual(editor.output, "notesnew")
+
     def test_modal_transition_retires_buttons_and_guards_shortcuts(self) -> None:
         titles = [title for title, _ in SNIPPETS]
         with Picker(titles) as picker, TextArea("unsaved") as draft, Focus(6) as focus:

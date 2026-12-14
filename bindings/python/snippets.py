@@ -4,7 +4,7 @@ from typing import Optional, Union
 
 from tidal import _example_cli, _example_tty, _example_write
 from tidal import (Action, App, Attr, Choice, Edit, Event, Focus, FocusEvent, KeyEvent,
-                   PasteEvent, Picker, Region, TestScreen, TextArea, Theme, Tidal)
+                   PasteEvent, Picker, Region, SubmissionState, TestScreen, TextArea, Theme, Tidal)
 
 SNIPPETS = (
     ("Project update", "Completed:\nNext steps:\nBlockers:\n"),
@@ -25,11 +25,44 @@ class Composer:
         self.theme = theme or Theme()
         self.hint_color = theme.accent if theme else 0x6BEBD2
         self.divider_color = theme.edge if theme else 0x46576B
-        self.saved = self.confirming = self.pending = False
+        self.output: Optional[str] = None
+        self.confirming = self.pending = False
+        # v2.0.0 receives whole paste events but lacks the submission API.
+        self.legacy_state: Optional[SubmissionState] = None
+        try:
+            _ = draft.submission_state
+        except NotImplementedError:
+            self.legacy_state = SubmissionState.READY
+        self.review_available = False
         self.window_focused = True
         self.reset_regions = False
         self.suspended: Optional[int] = None
-        self.message = ""
+
+    @property
+    def saved(self) -> bool:
+        return self.output is not None
+
+    @property
+    def submission_state(self) -> SubmissionState:
+        return self.legacy_state or self.draft.submission_state
+
+    def edit(self, event: Event) -> Edit:
+        result = self.draft.handle(event)
+        if result in (Edit.REJECTED, Edit.EDITED):
+            self.review_available = False
+        if self.legacy_state is not None:
+            if result is Edit.REJECTED:
+                self.legacy_state = SubmissionState.REJECTED
+            elif result is Edit.EDITED:
+                self.legacy_state = SubmissionState.READY
+        return result
+
+    def submit(self) -> Action:
+        if self.legacy_state is None:
+            self.output = self.draft.submission()
+        elif self.legacy_state is SubmissionState.READY:
+            self.output = self.draft.text
+        return Action.QUIT if self.saved else Action.REDRAW
 
     def draw(self, ui: Tidal) -> None:
         theme = self.theme
@@ -40,6 +73,7 @@ class Composer:
             ui.text(x, y, value, fg=fg, bg=theme.bg, attrs=attrs, max_width=max_width)
 
         self.pending = False
+        self.review_available = False
         if self.reset_regions:
             # On libraries predating invalidate(), retire the paste owner
             # before restoring the same control IDs.
@@ -102,7 +136,13 @@ class Composer:
         action = {FILTER: "Enter insert", DRAFT: "Ctrl+S print",
                   CLEAR: "Enter clear", PRINT: "Enter print"}[active]
         hint = action + ("   Tab switch   Esc cancel" if w >= 57 else "  Tab  Esc cancel")
-        text(0, h - 1, self.message or hint, fg=self.hint_color, max_width=w - 19)
+        status = self.submission_state
+        if status is SubmissionState.REJECTED:
+            self.review_available = True
+            hint = "Edit rejected. F2 keep draft"
+        elif status is SubmissionState.PENDING_PASTE:
+            hint = "Waiting for paste"
+        text(0, h - 1, hint, fg=self.hint_color, max_width=w - 19)
         button(clear, "Clear")
         button(output, "Print")
 
@@ -111,7 +151,6 @@ class Composer:
             # Esc can dismiss the dialog while all regions are hidden.
             self.suspended = CLEAR
         self.confirming = opened
-        self.message = ""
         return self.retire()
 
     def retire(self) -> Action:
@@ -131,7 +170,10 @@ class Composer:
             self.window_focused = event.focused
             if not event.focused:
                 self.focus.route(event)  # Cancel held buttons on older libraries too.
-                self.draft.handle(event)
+                if self.focus.current == FILTER:
+                    self.picker.handle(event)
+                else:
+                    self.edit(event)
             # A resize can repaint an inactive window. Wait for a fresh
             # foreground frame before accepting shortcuts or routed input.
             return self.retire()
@@ -140,8 +182,14 @@ class Composer:
         if event == KeyEvent("escape"):
             return self.dialog(False) if self.confirming else Action.QUIT
         if not self.confirming and event == KeyEvent("char", "s", ctrl=True):
-            self.saved = True
-            return Action.QUIT
+            return self.submit()
+        if self.review_available and event == KeyEvent("f2"):
+            if self.legacy_state is SubmissionState.REJECTED:
+                self.legacy_state = SubmissionState.READY
+            elif self.legacy_state is not None or not self.draft.acknowledge_rejection():
+                return None
+            # Show the reviewed draft again before accepting a print command.
+            return self.retire()
 
         old, held = self.focus.current, self.focus.pressed
         route = self.focus.route(event)
@@ -153,31 +201,25 @@ class Composer:
         if target == FILTER:
             result = self.picker.handle(event)
             if result == Choice.CHOSEN:
-                try:
-                    selected = self.picker.selected
-                    assert selected is not None  # Choice.CHOSEN identifies an original row.
-                    self.draft.insert(SNIPPETS[selected][1])
-                    self.focus.set(DRAFT)
-                except ValueError:
-                    self.message = "Draft full"
-                    return Action.REDRAW
+                selected = self.picker.selected
+                assert selected is not None  # Choice.CHOSEN identifies an original row.
+                # A snippet is one user edit, including when it exceeds capacity.
+                result = self.edit(PasteEvent(SNIPPETS[selected][1].encode()))
+                self.focus.set(DRAFT)
         elif target == DRAFT:
-            result = self.draft.handle(event)
-            if result == Edit.REJECTED:
-                self.message = "Edit rejected. Size or input."
-                return Action.REDRAW
+            result = self.edit(event)
         else:
             if confirmed == PRINT:
-                self.saved = True
-                return Action.QUIT
+                return self.submit()
             if confirmed in (CLEAR, KEEP, DISCARD):
                 if confirmed == DISCARD:
                     self.draft.text = ""
+                    if self.legacy_state is not None:
+                        self.legacy_state = SubmissionState.READY
                 return self.dialog(confirmed == CLEAR)
             result = None
         if (old != route.focused or held != self.focus.pressed
                 or result not in (None, Choice.IGNORED, Edit.IGNORED)):
-            self.message = ""
             return Action.REDRAW
         return None
 
@@ -206,12 +248,13 @@ def main() -> None:
             with TestScreen(76, 10, composer.draw, composer.on_event) as scene:
                 emit(scene.snapshot())
             return
-        with App(mouse=True, controlling_tty=redirected, handle_signals="cli") as app:
+        with App(mouse=True, controlling_tty=redirected, handle_signals="cli",
+                 focused_input=composer.legacy_state is None) as app:
             app.run(composer.draw, composer.on_event)
         if app.termination_signal is not None:
             raise SystemExit(128 + app.termination_signal)
-        if composer.saved:
-            emit(draft.text)
+        if composer.output is not None:
+            emit(composer.output)
 
 
 if __name__ == "__main__":
