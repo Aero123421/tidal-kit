@@ -238,6 +238,7 @@ jobs:
           python -I tests/search_parity.py --prefix zig-out --static
           npm ci --prefix bindings/react --ignore-scripts
           export TSC="$PWD/bindings/react/node_modules/.bin/tsc"
+          (cd bindings/js && "$TSC" --strict --noEmit --module nodenext --target es2022 view.types.mts typescript-starter.mts)
           python tests/image_parity.py --prefix zig-out --typescript
           python tests/image_parity.py --prefix zig-out --static
           python -I tests/grid_parity.py --prefix zig-out
