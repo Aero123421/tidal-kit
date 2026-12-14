@@ -52,18 +52,57 @@ inline fn encode(cells: []const core.Cell, dest: ?[]u8) usize {
 
 /// Stream bounded chunks instead of calling the writer per scalar.
 pub fn write(grid: *const core.Grid, writer: anytype) !void {
+    return writeRows(grid, writer, false);
+}
+
+/// Plain CLI output. Retain leading indentation, empty rows and combining
+/// marks on spaces. Trim only unadorned trailing ASCII spaces. End every row.
+pub fn writeLines(grid: *const core.Grid, writer: anytype) !void {
+    return writeRows(grid, writer, true);
+}
+
+fn writeRows(grid: *const core.Grid, writer: anytype, comptime lines: bool) !void {
     const chunk = 64;
     var buffer: [chunk * max_cell_bytes]u8 = undefined;
     for (0..grid.h) |y| {
-        if (y != 0) try writer.writeByte('\n');
+        if (!lines and y != 0) try writer.writeAll("\n");
         var row = grid.cells[y * grid.w ..][0..grid.w];
+        if (lines) while (row.len > 0) {
+            const cell = row[row.len - 1];
+            if (cell.cp != ' ' or cell.tail.a != 0) break;
+            row = row[0 .. row.len - 1];
+        };
         while (row.len > 0) {
             const count = @min(chunk, row.len);
             const n = encode(row[0..count], &buffer);
             try writer.writeAll(buffer[0..n]);
             row = row[count..];
         }
+        if (lines) try writer.writeAll("\n");
     }
+}
+
+/// Stream one unstyled record, replacing controls as in Canvas.text.
+/// No line terminator is added. The input need not fit on a single grid row.
+pub fn writeRecord(value: []const u8, writer: anytype) !void {
+    var buffer: [4096]u8 = undefined;
+    var n: usize = 0;
+    var rest = value;
+    while (unicode.next(rest)) |g| {
+        if (n + max_cell_bytes > buffer.len) {
+            try writer.writeAll(buffer[0..n]);
+            n = 0;
+        }
+        n += scalar(buffer[n..], g.cp);
+        for (g.extra) |token| {
+            if (token == 0) break;
+            for (unicode.expand(token)) |extra| {
+                if (extra != 0) n += scalar(buffer[n..], extra);
+            }
+        }
+        rest = rest[g.len..];
+    }
+    if (n != 0) try writer.writeAll(buffer[0..n]);
 }
 
 /// Exact destination length for write(). Neither operation consumes a diff.

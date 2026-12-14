@@ -160,6 +160,24 @@ uint32_t tidal_render(tidal_ctx *ctx);
  * column). Switching to or from absolute output forces a full repaint.
  * On a failed write restore the row before invalidating and retrying. */
 uint32_t tidal_render_inline(tidal_ctx *ctx);
+/* Output-only CLI status. Same return and borrowed output as tidal_render.
+ * Start at column one on a fresh line. Own everything below it. With plain=0,
+ * use a VT terminal and leave at least one spare column for auto-wrap. Fit
+ * the grid within the terminal height. No terminal modes or input are used.
+ * UPDATE draws a transient block, LOG appends one sanitized line above it,
+ * FINISH keeps the latest grid and advances past it, CLEAR erases the block.
+ * With plain=1 only LOG and FINISH emit output (UTF-8 lines ending in LF,
+ * FINISH trims trailing ASCII spaces). Plain output does not consume a diff.
+ * Only LOG accepts text. Use at most 1 MiB, disjoint from tidal_output.
+ * Embedded controls are data, including CR and LF. Clear or finish before
+ * switching output methods. On partial writes reestablish the starting row
+ * and invalidate. TIDAL_RENDER_ERROR indicates bad input or render failure. */
+enum tidal_live_action {
+    TIDAL_LIVE_UPDATE = 0, TIDAL_LIVE_LOG = 1,
+    TIDAL_LIVE_FINISH = 2, TIDAL_LIVE_CLEAR = 3
+};
+uint32_t tidal_render_live(tidal_ctx *ctx, uint32_t action, uint32_t plain,
+                           const char *text, uint32_t len);
 const uint8_t *tidal_output(tidal_ctx *ctx);
 /* Plain UTF-8 grid, LF between rows, spaces retained, no final LF or NUL.
  * Returns required length, or TIDAL_RENDER_ERROR. Query with NULL,0.

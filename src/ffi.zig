@@ -407,6 +407,60 @@ export fn tidal_render_inline(handle: ?*Context) u32 {
     return renderFrame(handle, true);
 }
 
+export fn tidal_render_live(handle: ?*Context, action: u32, plain: u32, text: ?[*]const u8, len: u32) u32 {
+    const ctx = handle orelse return failed;
+    if (plain > 1 or len > max_text or (len != 0 and (text == null or action != 1))) return failed;
+    const op: @import("renderer.zig").LiveAction = switch (action) {
+        0 => .update,
+        1 => .{ .log = if (text) |ptr| ptr[0..len] else "" },
+        2 => .finish,
+        3 => .clear,
+        else => return failed,
+    };
+    switch (op) {
+        .update => if (plain == 0) ctx.resolve(),
+        .log => if (plain == 0 and ctx.renderer.live_active) ctx.resolve(),
+        .finish => ctx.resolve(),
+        .clear => {},
+    }
+    ctx.output.clearRetainingCapacity();
+    if (plain == 0 and ctx.terminal_frame != 0) {
+        ctx.terminal_frame = 0;
+        ctx.renderer.invalidate();
+    }
+    ctx.renderer.presentLive(ctx.output.writer(), op, if (plain != 0) .plain else .tty) catch {
+        ctx.output.clearRetainingCapacity();
+        return failed;
+    };
+    return @intCast(ctx.output.items.len);
+}
+
+test "live CLI validates the whole request before committing status output" {
+    const t = std.testing;
+    const ctx = tidal_create(5, 2).?;
+    defer tidal_destroy(ctx);
+    try t.expectEqual(failed, tidal_render_live(null, 0, 0, null, 0));
+    _ = tidal_text(ctx, 0, 0, 5, "one", 3, 0xffffff, 0, 0);
+    const n = tidal_render_live(ctx, 0, 0, null, 0);
+    try t.expect(0 < n and n != failed);
+    const borrowed = tidal_output(ctx);
+    try t.expectEqual(failed, tidal_render_live(ctx, 4, 0, null, 0));
+    try t.expectEqual(failed, tidal_render_live(ctx, 3, 2, null, 0));
+    try t.expectEqual(failed, tidal_render_live(ctx, 3, 0, "a", 1));
+    try t.expectEqual(failed, tidal_render_live(ctx, 1, 1, "a", max_text + 1));
+    try t.expectEqual(failed, tidal_render_live(ctx, 1, 0, null, 1));
+    try t.expectEqual(borrowed, tidal_output(ctx));
+    try t.expectEqual(0, tidal_render_live(ctx, 0, 0, null, 0));
+    try t.expectEqual(5, tidal_render_live(ctx, 2, 1, null, 0));
+    try t.expectEqualStrings("one\n\n", tidal_output(ctx).?[0..5]);
+    try t.expectEqual(0, tidal_render_live(ctx, 0, 0, null, 0));
+    try t.expectEqual(1, tidal_resize(ctx, 4, 3));
+    try t.expectEqual(8, tidal_render_live(ctx, 3, 0, null, 0));
+    try t.expectEqual(0, tidal_render_live(ctx, 3, 0, null, 0));
+    try t.expectEqual(1, tidal_render_live(ctx, 1, 1, null, 0));
+    try t.expectEqualStrings("\n", tidal_output(ctx).?[0..1]);
+}
+
 fn renderFrame(handle: ?*Context, comptime relative: bool) u32 {
     const ctx = handle orelse return failed;
     ctx.resolve();

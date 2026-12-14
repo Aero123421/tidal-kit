@@ -21,6 +21,8 @@ pub const terminal = @import("terminal.zig");
 pub const Terminal = terminal.Terminal;
 pub const renderer = @import("renderer.zig");
 pub const Renderer = renderer.Renderer;
+pub const LiveAction = renderer.LiveAction;
+pub const LiveOutput = renderer.LiveOutput;
 pub const widgets = @import("widgets.zig");
 pub const hints = @import("hints.zig");
 pub const form = @import("form.zig");
@@ -33,6 +35,7 @@ test {
     _ = terminal;
     _ = app;
     _ = renderer;
+    _ = @import("live_test.zig");
     _ = widgets;
     _ = hints;
     _ = form;

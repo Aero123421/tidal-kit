@@ -248,16 +248,81 @@ def width_changes(lib, prefix, inline):
     print("PASS width changes", "inline" if inline else "fullscreen", len(terms), "glyphs")
 
 
+def live_output(lib, prefix):
+    """Default wrap on. Interleave permanent records and transient rows at the bottom."""
+    sys.path.insert(0, str(ROOT / "bindings/python"))
+    from tidal import Tidal
+
+    rows, cols = 6, 16
+    with ExitStack() as stack:
+        term = lib.vterm_new(rows, cols)
+        if not term:
+            raise MemoryError("vterm_new failed")
+        stack.callback(lib.vterm_free, term)
+        lib.vterm_set_utf8(term, 1)
+        screen = lib.vterm_obtain_screen(term)
+        if not screen:
+            raise MemoryError("vterm_obtain_screen failed")
+        lib.vterm_screen_reset(screen, 1)
+        state = lib.vterm_obtain_state(term)
+        ui = stack.enter_context(Tidal(cols - 1, 2, library=prefix / "lib/libtidal.so"))
+
+        def send(data):
+            if b"\x1b[?" in data or lib.vterm_input_write(term, data, len(data)) != len(data):
+                raise AssertionError(f"unexpected live output {data!r}")
+
+        def check(lines, y, x=0):
+            buf = c.create_string_buffer(256)
+            actual = []
+            for row in range(rows):
+                n = lib.vterm_screen_get_text(screen, buf, len(buf), Rect(row, row + 1, 0, cols))
+                actual.append(buf.raw[:n].decode().rstrip())
+            position = Position()
+            lib.vterm_state_get_cursorpos(state, c.byref(position))
+            cursor = position.row, position.col
+            if actual != lines or cursor != (y, x):
+                raise AssertionError(f"live output expected {lines!r} at {(y,x)}, got {actual!r} at {cursor}")
+
+        send(b"earlier\r\n" * 4 + b"command\r\n")
+        ui.text(0, 0, "海辺")
+        ui.text(0, 1, "-" * (cols - 1))
+        send(ui.render_live())
+        check(["earlier"] * 3 + ["command", "海辺", "-" * 15], 4)
+        ui.text(0, 1, "5")
+        send(ui.render_live())
+        check(["earlier"] * 3 + ["command", "海辺", "5" + "-" * 14], 4)
+        for n in range(12):
+            send(ui.render_live("log", f"record {n}"))
+        check([f"record {n}" for n in range(8, 12)] + ["海辺", "5" + "-" * 14], 4)
+        ui.resize(cols - 1, 1)
+        ui.text(1, 0, "done")
+        send(ui.render_live("finish"))
+        send(b"$ ")
+        check([f"record {n}" for n in range(8, 12)] + [" done", "$"], 5, 2)
+
+        send(b"next\r\n")
+        ui.resize(10, 3)
+        ui.text(3, 2, "pending")
+        send(ui.render_live())
+        send(ui.render_live("clear"))
+        send(b"after")
+        check(["record 11", " done", "$ next", "after", "", ""], 3, 5)
+    print("PASS live CLI bottom scroll, partial edit, 12 log records, shrink, finish and clear")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--prefix", type=Path, default=ROOT / "zig-out", help="directory containing bin/")
     parser.add_argument("--library", type=Path, help="path to the libvterm shared library")
+    parser.add_argument("--live", action="store_true", help="also verify output-only CLI status and scrollback")
     parser.add_argument("--width", action="store_true", help="also compare full and sparse frames using libtidal.so")
     args = parser.parse_args()
     try:
         lib = library(str(args.library.resolve()) if args.library else None)
     except (OSError, AttributeError) as exc:
         parser.error(f"cannot load libvterm ({exc}). See docs/VTERM.md or use --library.")
+    if args.live:
+        live_output(lib, args.prefix.resolve())
     if args.width:
         for inline in (False, True):
             width_changes(lib, args.prefix.resolve(), inline)

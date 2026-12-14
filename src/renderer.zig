@@ -3,8 +3,12 @@ const std = @import("std");
 const core = @import("core.zig");
 const uni = @import("unicode.zig");
 const Cell = core.Cell;
+const snapshot = @import("snapshot.zig");
+const erase_block = "\r\x1b[0m\x1b[J";
 pub const Stats = struct { bytes: usize = 0, compared: usize = 0, glyphs: usize = 0, moves: usize = 0 };
 pub const Mode = enum { rgb, indexed, mono };
+pub const LiveAction = union(enum) { update, log: []const u8, finish, clear };
+pub const LiveOutput = enum { tty, plain };
 pub const Renderer = struct {
     grid: core.Grid,
     previous: []Cell,
@@ -13,6 +17,7 @@ pub const Renderer = struct {
     /// cells under inline graphics) on a full paint or width repair.
     repainted: bool = false,
     inline_frame: bool = false,
+    live_active: bool = false,
     mode: Mode = .rgb,
     last_cursor: ?core.Grid.TextCursor = null,
     pub fn init(a: std.mem.Allocator, w: usize, h: usize) !Renderer {
@@ -30,6 +35,7 @@ pub const Renderer = struct {
         if (w == r.grid.w and h == r.grid.h) return;
         var next = try init(r.grid.allocator, w, h);
         next.mode = r.mode;
+        next.live_active = r.live_active;
         r.deinit();
         r.* = next;
     }
@@ -46,6 +52,7 @@ pub const Renderer = struct {
         }
     }
     pub fn present(r: *Renderer, writer: anytype) !Stats {
+        r.leaveLive();
         return r.paint(writer, false);
     }
 
@@ -53,7 +60,64 @@ pub const Renderer = struct {
     /// the first owned row, at a requested input column or column one.
     /// No position queries or saved cursor slots are needed.
     pub fn presentInline(r: *Renderer, writer: anytype) !Stats {
+        r.leaveLive();
         return r.paint(writer, true);
+    }
+
+    fn leaveLive(r: *Renderer) void {
+        if (r.live_active) r.invalidate();
+        r.live_active = false;
+    }
+
+    /// Output-only CLI status. No raw mode, queries or cursor-visibility
+    /// changes. For .tty use a fresh line, leave at least one column spare
+    /// for auto-wrap, and own the remaining display below the initial row.
+    /// Restore a fresh line after a partial write. The caller handles flushing.
+    /// Plain output is independent of the live diff and never emits VT.
+    pub fn presentLive(r: *Renderer, writer: anytype, action: LiveAction, output: LiveOutput) !void {
+        if (output == .plain) {
+            switch (action) {
+                .update, .clear => {},
+                .log => |text| {
+                    try snapshot.writeRecord(text, writer);
+                    try writer.writeAll("\n");
+                },
+                .finish => try snapshot.writeLines(&r.grid, writer),
+            }
+            return;
+        }
+
+        errdefer r.invalidate();
+        switch (action) {
+            .clear => {
+                if (r.live_active) try writer.writeAll(erase_block);
+                r.leaveLive();
+                return;
+            },
+            .log => |text| {
+                if (r.live_active) try writer.writeAll(erase_block);
+                try snapshot.writeRecord(text, writer);
+                try writer.writeAll("\r\n");
+                r.invalidate();
+                if (!r.live_active) return;
+            },
+            .update, .finish => if (!r.live_active) r.invalidate(),
+        }
+        _ = try r.paint(writer, true);
+        r.live_active = true;
+        if (action == .finish) {
+            // Inline paint returns to the first row. LF at the last row
+            // scrolls the completed block naturally into terminal history.
+            try writer.writeAll("\r");
+            var remaining = r.grid.h;
+            const lines = "\n" ** 128;
+            while (remaining > 0) {
+                const n = @min(remaining, lines.len);
+                try writer.writeAll(lines[0..n]);
+                remaining -= n;
+            }
+            r.leaveLive();
+        }
     }
 
     fn textCursor(r: *const Renderer, comptime relative: bool) ?core.Grid.TextCursor {
@@ -86,7 +150,7 @@ pub const Renderer = struct {
         var stats: Stats = .{};
         var style: ?core.Style = null;
         var row: usize = 0;
-        if (relative and r.full) buf.str("\r\x1b[0m\x1b[J");
+        if (relative and r.full) buf.str(erase_block);
         for (r.grid.dirty[first..last], first..) |*d, y| {
             const start = if (r.full) 0 else d.lo;
             const end = if (r.full) r.grid.w else d.hi;

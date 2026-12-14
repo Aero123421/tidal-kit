@@ -9,6 +9,10 @@
 VALUE(TIDAL_ABI_VERSION, 1);
 VALUE(TIDAL_PIXELS_ABI_VERSION, 1);
 VALUE(TIDAL_RENDER_ERROR, UINT32_MAX);
+VALUE(TIDAL_LIVE_UPDATE, 0);
+VALUE(TIDAL_LIVE_LOG, 1);
+VALUE(TIDAL_LIVE_FINISH, 2);
+VALUE(TIDAL_LIVE_CLEAR, 3);
 VALUE(TIDAL_KEEP_COLOR, UINT32_MAX);
 VALUE(TIDAL_BOLD, 1);
 VALUE(TIDAL_DIM, 2);
@@ -504,6 +508,7 @@ API(tidal_draw_rgb, U, Grid, U, U, U, U, Bytes, U, U, U, U, U, U);
 API(tidal_invalidate, void, Grid);
 API(tidal_render, U, Grid);
 API(tidal_render_inline, U, Grid);
+API(tidal_render_live, U, Grid, U, U, Text, U);
 API(tidal_output, Bytes, Grid);
 API(tidal_snapshot, U, Grid, uint8_t *, U);
 API(tidal_parser_size, U, void);
