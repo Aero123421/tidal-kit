@@ -24,18 +24,18 @@ fn main() {
             target == "x86_64-pc-windows-msvc",
             "Windows static linking requires x86_64-pc-windows-msvc."
         );
-        // Each Zig archive includes compiler_rt.obj. Rust 1.74 can request
-        // /WHOLEARCHIVE for the crate's own test harness, linking it twice.
+        // One COFF archive, separate members. Avoid Rust 1.74's
+        // /WHOLEARCHIVE for tests so unused pixel code stays out.
         (
             "static:-whole-archive",
             ("tidal_static", "tidal_static.lib"),
-            ("tidal_pixels_static", "tidal_pixels_static.lib"),
+            None,
         )
     } else if use_static {
         (
             "static",
             ("tidal_static", "libtidal_static.a"),
-            ("tidal_pixels_static", "libtidal_pixels_static.a"),
+            Some(("tidal_pixels_static", "libtidal_pixels_static.a")),
         )
     } else {
         let (core, pixels) = match env::var("CARGO_CFG_TARGET_OS").unwrap().as_str() {
@@ -43,12 +43,12 @@ fn main() {
             "windows" => ("tidal.lib", "tidal_pixels.lib"),
             _ => ("libtidal.so", "libtidal_pixels.so"),
         };
-        ("dylib", ("tidal", core), ("tidal_pixels", pixels))
+        ("dylib", ("tidal", core), Some(("tidal_pixels", pixels)))
     };
 
     let mut libraries = vec![core];
     if env::var_os("CARGO_FEATURE_PIXELS").is_some() {
-        libraries.push(pixels);
+        libraries.extend(pixels);
     }
     // Keep both libraries in one matching SDK directory.
     let complete =

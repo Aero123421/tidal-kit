@@ -18,6 +18,7 @@ package tidal
 #cgo !tidal_static LDFLAGS: -ltidal
 #cgo tidal_static LDFLAGS: -ltidal_static
 #cgo tidal_pixels,!tidal_static LDFLAGS: -ltidal_pixels
-#cgo tidal_pixels,tidal_static LDFLAGS: -ltidal_pixels_static
+#cgo !windows,tidal_pixels,tidal_static LDFLAGS: -ltidal_pixels_static
+#cgo windows,tidal_static LDFLAGS: -lntdll
 */
 import "C"

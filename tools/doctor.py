@@ -36,7 +36,7 @@ PIXEL_LIB = "libtidal_pixels_static.a"
 
 def archive_names(target):
     if target == "windows-x64":
-        return "tidal_static.lib", "tidal_pixels_static.lib"
+        return ("tidal_static.lib",)
     return LIB, PIXEL_LIB
 
 
@@ -114,8 +114,10 @@ def archive(path, target) -> bytes:
         "windows-x64": b"\x64\x86.{18}\x2etext\x00",
         "macos-arm64": b"\xcf\xfa\xed\xfe\x0c\x00\x00\x01",
     }[target]
-    header = "tidal_pixels.h" if path.name == archive_names(target)[1] else "tidal.h"
-    missing = missing_symbols(data, require_file(ROOT / "include" / header))
+    headers = ("tidal.h", "tidal_pixels.h") if target == "windows-x64" else (
+        "tidal_pixels.h" if path.name == PIXEL_LIB else "tidal.h",)
+    missing = [name for header in headers
+               for name in missing_symbols(data, require_file(ROOT / "include" / header))]
     if not (data.startswith(b"!<arch>\n") and not missing
             and re.search(marker, data, re.S)):
         reason = f" Missing {missing[0]}." if missing else ""
@@ -124,7 +126,7 @@ def archive(path, target) -> bytes:
 
 
 def native_files(prefix, target, *, app_header=False):
-    """Check both archives and matching headers before generating a dependency."""
+    """Check the static libraries and matching headers before generating a dependency."""
     files = {}
     for lib in archive_names(target):
         files[lib] = archive(require_file(prefix / "lib" / lib), target)
@@ -145,7 +147,7 @@ def c_commands(target, template):
     def build(name):
         if target == "windows-x64":
             return (f"cl /nologo /std:c11 /utf-8 /W4 /Isdk/include {name}.c "
-                    f"{archive} kernel32.lib /Fe:{name}.exe", f".\\{name}.exe")
+                    f"{archive} kernel32.lib ntdll.lib /Fe:{name}.exe", f".\\{name}.exe")
         return (f"cc -std=c11 -Wall -Wextra -Isdk/include {name}.c {archive} -o {name}", "./" + name)
 
     compile_app, binary = build(template)
@@ -208,7 +210,8 @@ def starter_inputs(language, prefix, target):
 
 def native(language, details, commands, host, prefix=None):
     target, go_target, rust_target = host
-    core, pixels = archive_names(target)
+    archives = archive_names(target)
+    core = archives[0]
     details.append(target)
     shared = language == "python"
     if shared:
@@ -239,7 +242,7 @@ def native(language, details, commands, host, prefix=None):
             details.append(tag)
             details.extend(str(prefix / primary.parent / Path(name).name) for name in files)
         else:
-            details.extend(str(prefix / "lib" / lib) for lib in (core, pixels))
+            details.extend(str(prefix / "lib" / lib) for lib in archives)
     else:
         details.append("No host library. Build from source or use the full SDK ZIP.")
         if not (ROOT / "build.zig").is_file() or not (ROOT / "src/ffi.zig").is_file():

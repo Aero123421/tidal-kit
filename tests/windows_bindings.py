@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def check(prefix, cc):
     lib = prefix / "lib"
-    names = ("tidal_static.lib", "tidal_pixels_static.lib", "tidal.lib", "tidal_pixels.lib")
+    names = ("tidal_static.lib", "tidal.lib", "tidal_pixels.lib")
     for name in names:
         if not (lib / name).is_file():
             raise FileNotFoundError(lib / name)

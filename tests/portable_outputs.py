@@ -13,8 +13,10 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 from image_parity import ATLAS
 from link_clients import LIBRARIES, ROOT, TARGETS, TESTS, host
+from doctor import archive_names
 
 CASES = ("document", "editor", "interaction", "live", "picker", "scale", "svg", "trace", "image")
 
@@ -57,15 +59,12 @@ def check(prefix, target, runner, static):
     zig = [sys.executable, "-m", "ziglang"] if find_spec("ziglang") else ["zig"]
     triple, shared = TARGETS[target]
     windows = target == "windows-x64"
-    libraries = []
-    for name in LIBRARIES:
-        if static:
-            file = name + "_static.lib" if windows else "lib" + name + "_static.a"
-            libraries.append(prefix / "lib" / file)
-        elif windows:
-            libraries.append(prefix / "lib" / (name + ".lib"))
-        else:
-            libraries.append(prefix / shared.format(name))
+    if static:
+        libraries = [prefix / "lib" / name for name in archive_names(target)]
+    elif windows:
+        libraries = [prefix / "lib" / (name + ".lib") for name in LIBRARIES]
+    else:
+        libraries = [prefix / shared.format(name) for name in LIBRARIES]
 
     env = os.environ.copy()
     for key in ("LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH", "LD_PRELOAD", "DYLD_INSERT_LIBRARIES"):

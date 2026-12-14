@@ -7,7 +7,8 @@ import sys
 from tempfile import TemporaryDirectory
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from link_clients import HEADERS, ROOT, TARGETS, TESTS, LIBRARIES, baseline
+from link_clients import HEADERS, ROOT, TARGETS, TESTS, baseline
+from doctor import archive_names
 from verify import STATIC_TARGETS, host
 
 
@@ -22,20 +23,21 @@ def check(target, execute, zig):
             if data != (ROOT / name).read_bytes():
                 raise ValueError(f"Stale header {prefix / name}")
             (scratch / Path(name).name).write_bytes(data)
-        for lib in LIBRARIES:
-            archive = prefix / "lib" / (lib + "_static.lib" if windows else "lib" + lib + "_static.a")
+        for lib in archive_names(target):
+            archive = prefix / "lib" / lib
             (scratch / archive.name).write_bytes(archive.read_bytes())
             archives.append(archive.name)
             members = subprocess.check_output([*zig, "ar", "t", archive.name],
                                               cwd=scratch, text=True, timeout=60).splitlines()
-            suffix = ".obj" if windows else ".o"
-            if sorted(members) != ["compiler_rt" + suffix, archive.name + suffix]:
+            expected = (["compiler_rt.obj", "tidal_pixels.obj", "tidal_static.lib.obj"]
+                        if windows else ["compiler_rt.o", archive.name + ".o"])
+            if sorted(members) != expected:
                 raise ValueError(f"Unexpected archive members in {archive}: {members!r}")
 
         baseline(scratch / "abi.c")
         # Separate links catch accidental dependencies between the two libraries.
         # The combined link exercises every exported function signature.
-        for source, inputs in (("smoke.c", archives[:1]), ("pixel_smoke.c", archives[1:]),
+        for source, inputs in (("smoke.c", archives[:1]), ("pixel_smoke.c", archives[-1:]),
                                ("abi.c", archives)):
             if source != "abi.c":
                 (scratch / source).write_bytes((TESTS / source).read_bytes())

@@ -12,9 +12,7 @@ for pair in x86_64-linux-gnu:linux-x64 aarch64-linux-gnu:linux-arm64 aarch64-mac
     run_zig build apps native pixels native-static -Doptimize=ReleaseSafe "-Dtarget=${pair%:*}" --prefix "dist/${pair#*:}" -j3 --summary all
     case "$pair" in
         *windows*)
-            for library in tidal tidal_pixels; do
-                python3 tools/normalize_archive.py "dist/windows-x64/lib/${library}_static.lib"
-            done ;;
+            python3 tools/normalize_archive.py dist/windows-x64/lib/tidal_static.lib ;;
         *linux*)
             for library in tidal tidal_pixels; do
                 python3 tools/normalize_archive.py "dist/${pair#*:}/lib/lib${library}_static.a"

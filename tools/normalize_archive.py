@@ -19,7 +19,10 @@ def normalize(archive):
     extension = ".obj" if windows else ".o"
     signature = b"\x64\x86" if windows else b"\x7fELF"
     names = [Path(line).name for line in ar("t", archive).decode().splitlines()]
-    if sorted(names) != ["compiler_rt" + extension, archive.name + extension]:
+    expected = ["compiler_rt" + extension, archive.name + extension]
+    if windows:
+        expected.append("tidal_pixels.obj")
+    if sorted(names) != sorted(expected):
         raise ValueError(f"Unexpected archive members in {archive}: {names}")
     with TemporaryDirectory(dir=archive.parent) as folder:
         tmp = Path(folder)

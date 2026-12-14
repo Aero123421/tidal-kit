@@ -37,24 +37,7 @@ pub fn build(b: *std.Build) void {
     const native = b.addInstallArtifact(lib, .{});
     b.getInstallStep().dependOn(&native.step);
     b.step("native", "Build shared library and C header").dependOn(&native.step);
-    // Keep the rasterizer, PNG decoder and font data out of cell-only binaries.
-    const static = b.step("native-static", "Build separate terminal and pixel archives with C headers");
-    inline for (.{ .{ "tidal", "ffi" }, .{ "tidal_pixels", "pixel_ffi" } }) |library| {
-        const archive = b.addStaticLibrary(.{
-            .name = library[0] ++ "_static",
-            .root_source_file = b.path("src/" ++ library[1] ++ ".zig"),
-            .target = target,
-            .optimize = opt,
-            .strip = opt != .Debug,
-            .pic = true,
-        });
-        archive.bundle_compiler_rt = true;
-        if (macos) archive.linkLibC();
-        if (windows) archive.linkSystemLibrary("kernel32");
-        archive.installHeader(b.path("include/" ++ library[0] ++ ".h"), library[0] ++ ".h");
-        if (comptime std.mem.eql(u8, library[0], "tidal")) archive.installHeader(b.path("include/tidal_app.h"), "tidal_app.h");
-        static.dependOn(&b.addInstallArtifact(archive, .{}).step);
-    }
+    staticLibraries(b, target, opt);
     const wasm = b.addExecutable(.{ .name = "tidal", .root_source_file = b.path("src/ffi.zig"), .target = b.resolveTargetQuery(.{ .cpu_arch = .wasm32, .os_tag = .freestanding }), .optimize = .ReleaseSafe, .strip = true });
     wasm.entry = .disabled;
     wasm.rdynamic = true;
@@ -139,4 +122,48 @@ pub fn build(b: *std.Build) void {
         if (b.args) |args| run.addArgs(args);
         b.step(entry[0], entry[3]).dependOn(&run.step);
     }
+}
+
+fn staticLibraries(b: *std.Build, target: std.Build.ResolvedTarget, opt: std.builtin.OptimizeMode) void {
+    const static = b.step("native-static", "Build static terminal and pixel libraries with C headers");
+    const core = b.addStaticLibrary(.{
+        .name = "tidal_static",
+        .root_module = staticModule(b, target, opt, "src/ffi.zig"),
+    });
+    core.bundle_compiler_rt = true;
+    core.installHeader(b.path("include/tidal.h"), "tidal.h");
+    core.installHeader(b.path("include/tidal_app.h"), "tidal_app.h");
+
+    // Keep the rasterizer and fonts out of cell-only binaries.
+    const pixels = staticModule(b, target, opt, "src/pixel_ffi.zig");
+    if (target.result.os.tag == .windows) {
+        // MinGW's GNU linker loads both copies of compiler_rt.obj when linking
+        // two Zig archives. Keep separate object members in one COFF archive
+        // so MSVC and MinGW can link either API with one copy of the runtime.
+        const raster = b.addObject(.{ .name = "tidal_pixels", .root_module = pixels });
+        raster.bundle_compiler_rt = false;
+        core.addObject(raster);
+        core.linkSystemLibrary("kernel32");
+        core.installHeader(b.path("include/tidal_pixels.h"), "tidal_pixels.h");
+    } else {
+        const raster = b.addStaticLibrary(.{ .name = "tidal_pixels_static", .root_module = pixels });
+        raster.bundle_compiler_rt = true;
+        if (target.result.os.tag == .macos) {
+            core.linkLibC();
+            raster.linkLibC();
+        }
+        raster.installHeader(b.path("include/tidal_pixels.h"), "tidal_pixels.h");
+        static.dependOn(&b.addInstallArtifact(raster, .{}).step);
+    }
+    static.dependOn(&b.addInstallArtifact(core, .{}).step);
+}
+
+fn staticModule(b: *std.Build, target: std.Build.ResolvedTarget, opt: std.builtin.OptimizeMode, path: []const u8) *std.Build.Module {
+    return b.createModule(.{
+        .root_source_file = b.path(path),
+        .target = target,
+        .optimize = opt,
+        .strip = opt != .Debug,
+        .pic = true,
+    });
 }

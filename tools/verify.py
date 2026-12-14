@@ -27,11 +27,12 @@ def native_outputs():
             yield f"{root}/bin/{app}" + (".exe" if windows else "")
         for header in ("tidal.h", "tidal_app.h", "tidal_pixels.h"):
             yield f"{root}/include/{header}"
+        if windows:
+            yield f"{root}/lib/tidal_static.lib"
         for library in ("tidal", "tidal_pixels"):
             if windows:
                 yield f"{root}/bin/{library}.dll"
                 yield f"{root}/lib/{library}.lib"
-                yield f"{root}/lib/{library}_static.lib"
             else:
                 extension = "dylib" if target.startswith("macos-") else "so"
                 yield f"{root}/lib/lib{library}.{extension}"
