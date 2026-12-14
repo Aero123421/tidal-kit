@@ -41,10 +41,11 @@ Return to the SDK root for the direct build below.
 
 ## Run the queue
 
-From the repository root on Linux x86-64, link the static archive. Select `dist/linux-arm64` or `dist/macos-arm64` for those systems. To build the native SDK locally, run `zig build native native-static -Doptimize=ReleaseSafe` with Zig 0.14.1 and set `sdk=zig-out` instead.
+Build the queue in this checkout with Zig 0.14.1 and a C11 compiler. It uses `TIDAL_FOCUSED_INPUT`, added after v2.0.0. If you have the released SDK, use the queue source and build commands supplied with that SDK.
 
 ```sh
-sdk=dist/linux-x64
+zig build native native-static -Doptimize=ReleaseSafe
+sdk=zig-out
 cc -std=c11 -Wall -Wextra -I"$sdk/include" examples/queue.c "$sdk/lib/libtidal_static.a" -o queue
 ./queue --snapshot 72 14
 ./queue
@@ -117,6 +118,8 @@ Use `tidal_pick_with_waker(labels, length, mode, flags, inline_rows, cancel)` in
 If a selection and cancellation race, the selection may finish first. The return value is the one-based index in the original list, zero for cancellation or `UINT32_MAX` for failure. Join the worker and let the picker return before destroying the waker. Never use this function as a signal handler.
 
 ## Route input to controls
+
+The queue combines `TIDAL_STANDALONE | TIDAL_FOCUSED_INPUT` in the program flags. If a terminal reports focus loss, a stray Tab and Enter can no longer release a job. Both focus events still reach the callback, so pass them to `tidal_focus_event` to cancel a press in progress. [Focus handling](TERMINAL.md#ignore-input-while-the-terminal-is-unfocused) also covers hosts that poll the C API directly.
 
 For actions that change data, let the user drag away before committing. [queue.c](../examples/queue.c) registers both dialog buttons with `TIDAL_FOCUS_CAPTURE | TIDAL_FOCUS_MODAL`. After `tidal_focus_event` succeeds, it checks `tidal_focus_confirmed(focus) == APPLY`. Plain Enter and Space confirm the focused control. A pointer must press and release over the same exposed button. Moving off the button disarms it. Moving back before release arms it again.
 

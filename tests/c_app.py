@@ -185,7 +185,7 @@ int main(void) {
     for (unsigned i = 0; i < sizeof signals / sizeof *signals; ++i)
         assert(!sigaction(signals[i], &action, NULL));
     assert(!tidal_app_open_ex(1, 0, TIDAL_STANDALONE, 5));
-    assert(!tidal_app_open_ex(0, 0, TIDAL_STANDALONE | 0x80, 0));
+    assert(!tidal_app_open_ex(0, 0, TIDAL_STANDALONE | 0x80000000u, 0));
     assert(tidal_pick_ex((const uint8_t *)"a", 2, 0, TIDAL_HANDLE_CTRL_C, 0) == UINT32_MAX);
     check_handlers();
     int copied = 0;
@@ -479,6 +479,18 @@ class Queue(TerminalTest):
         self.command(b"\033[<0;5;5M\033[<0;5;5m", "96 sheets")
         self.command(b"\r", "Release job?")
         self.command(b"\033[<0;46;8M\033[<0;46;8m", "Ready for print")
+        self.finish(b"\033")
+
+    def test_hidden_input_cannot_release_a_print_job(self):
+        self.resize(72, 14)
+        self.launch()
+        self.expect("Esc clear/quit")
+        self.command(b"\r", "Release job?")
+        self.command(b"\033[O\t\r\033[<0;46;8M\033[I\033[<0;46;8m", "Release job?")
+        self.command(b"\r", "Esc clear/quit")
+        self.assertNotIn(b"Ready for print", self.output)
+        self.command(b"\r", "Release job?")
+        self.command(b"\t\r", "Ready for print")
         self.finish(b"\033")
 
     def test_drag_off_apply_cancels_only_the_press(self):

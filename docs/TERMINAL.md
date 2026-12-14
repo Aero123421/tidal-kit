@@ -171,6 +171,25 @@ int main(void) {
 
 Each label ends in a NUL, including the implicit terminator of the C string. The picker returns the original one-based index after filtering. Cancellation produces no stdout in this example. A pull-loop host must call `tidal_app_close` exactly once for every successful open, including after a failed frame.
 
+## Ignore input while the terminal is unfocused
+
+If your app saves a file, submits a form or changes a queue, decide what happens when the user switches windows. The following options are available in this checkout after v2.0.0. Build the bindings and native library from the same source.
+
+| Host | Enable the policy |
+| --- | --- |
+| Zig | Pass `.focused_input = true` to `ui.run` or `ui.testing.init`. For hybrid and pane apps the option belongs in `.app`. |
+| C | Include `TIDAL_FOCUSED_INPUT` in the flags of `tidal_program`, `tidal_app_open_ex` or `tidal_app_open_into`. |
+| [Rust](../bindings/rust/README.md) | Implement `fn focused_input(&self) -> bool { true }` in `App`. |
+| [Go](../bindings/go/README.md) | Implement `func (*model) FocusedInput() bool { return true }`. |
+| [Python](../bindings/python/README.md) | Pass `focused_input=True` to `App`, `run_async` or `TestScreen`. |
+| [JavaScript and TypeScript](../bindings/js/README.md) | Set `focusedInput: true` in `runApp` or `TestScreen.create`. |
+
+The event loop asks for focus reports and starts focused. From focus loss to regain it discards keys, pointer input and pastes, even if both reports arrive in a single read. It still delivers focus events and worker notifications. The built-in Ctrl+C exit stays available. When your program handles Ctrl+C itself, the same filtering applies to that key.
+
+Forward **both** focus events to controls. On focus loss cancel any local press or partial paste. A release without a new press cannot finish an old action. A terminal that sends no focus reports cannot provide this protection. Keep confirmation dialogs and checks on the data being saved. A byte sequence that resembles a focus event inside bracketed paste remains part of the pasted text.
+
+Raw host callbacks keep their original behavior unless you opt in. The standalone single and multiple selection prompts in C, Go, Rust and Python already apply this policy. Drawing a picker by hand leaves input routing to your app.
+
 ## Keyboard input across reads
 
 When the native loop detects a resize, it discards presses already buffered
