@@ -236,6 +236,55 @@ test("custom hosts fit the clipped rectangle like Wasm, including one-sample axe
   }
 });
 
+test("standalone transforms use the same point, vector and inverse precision as paths", () => {
+  const m = new Transform(0, -2, 4, 0, 7, -3);
+  assert.deepEqual(m.point(3, 2), { x: 15, y: -9 });
+  assert.deepEqual(m.vector(3, 2), { x: 8, y: -6 });
+  assert.deepEqual(m.inverse().point(15, -9), { x: 3, y: 2 });
+  assert.deepEqual(m.inverse().vector(8, -6), { x: 3, y: 2 });
+  const cancel = new Transform(1000.5, 0, -1000);
+  assert.equal(cancel.point(100.3, 100.3).x, 50.15625);
+  assert.equal(cancel.vector(100.3, 100.3).x, Math.fround(50.15));
+  assert.equal(new Transform().scale(2 ** -20).inverse().a, 1048576);
+  assert.throws(() => m.point(NaN, 1), RangeError);
+  assert.throws(() => m.vector(1, Infinity), RangeError);
+  assert.throws(() => m.point(0, 262144), RangeError);
+  assert.throws(() => m.vector(0, 262145), RangeError);
+  assert.throws(() => new Transform().scale(2 ** -21).inverse(), RangeError);
+  assert.throws(() => new Transform(1, 1, 1, 1 + 2 ** -30).inverse(), /Singular/);
+  // Distinct f32 inputs whose inverse rounds both pairs of coefficients to equal magnitudes.
+  assert.throws(() => new Transform(17, 17, 9, 9 + 2 ** -20).inverse(), /rank/);
+});
+
+test("bounds and nearest use device geometry, explicit closing edges and stable ties", async t => {
+  const p = await surface(t);
+  const move = p.path([["move", 100, 100]]);
+  assert.equal(move.bounds({ thickness: 1 }), null);
+  assert.equal(move.nearest(0, 0), null);
+  const commands = [["move", 0, 0], ["line", 2, 0], ["line", 2, 2]];
+  const transform = new Transform(2, 0, 0, 1, -1, 3);
+  const open = p.path(commands);
+  assert.deepEqual(open.nearest(1, 4, { transform }), { x: 1, y: 3, distance: 1, segment: 0, t: 0.5 });
+  const closed = p.path([...commands, ["close"], ["move", 4, -1], ["line", 4, -1]]);
+  const bounds = closed.bounds({ transform, thickness: 1.5 });
+  assert.deepEqual([bounds.minX, bounds.minY, bounds.maxX, bounds.maxY], [-1.75, 1.25, 7.75, 5.75]);
+  assert.equal(closed.bounds().contains(4, -1), true);
+  assert.equal(closed.nearest(3, 3, { transform }).segment, 0);
+  assert.deepEqual(closed.nearest(7, 1, { transform }), { x: 7, y: 2, distance: 1, t: 0, segment: 3 });
+  p.clip(20, 20, 4, 4, () => {
+    const hit = closed.nearest(0, 4, { transform });
+    assert.equal(hit.segment, 2);
+    assert.equal(hit.t, 0.7);
+    assert.ok(Math.abs(hit.distance - Math.sqrt(0.2)) < 1e-14);
+    assert.equal(hit.x, Math.fround(0.2));
+    assert.equal(hit.y, Math.fround(3.6));
+  });
+  p.destroy();
+  assert.equal(bounds.contains(-1.75, 5.75), true);
+  assert.equal(bounds.contains(7.751, 3), false);
+  assert.throws(() => closed.nearest(1, 2), /closed/);
+});
+
 test("reusable paths share geometry between transformed fills, strokes and hit tests", async t => {
   const p = await surface(t, 48, 32);
   const commands = [
@@ -313,12 +362,19 @@ test("path validation and surface ownership prevent stale or foreign handles", a
   const overflow = { transform: new Transform().scale(1048576) };
   assert.throws(() => p.fillPath(path, overflow), /rejected/);
   assert.throws(() => path.contains(1, 1, overflow), RangeError);
+  assert.throws(() => path.bounds(overflow), RangeError);
+  assert.throws(() => path.nearest(0, 0, overflow), RangeError);
+  assert.throws(() => path.nearest(1048577, 0), RangeError);
+  assert.throws(() => path.bounds({ transform: {} }), TypeError);
+  for (const thickness of [-1, 1e-100, NaN, 16385])
+    assert.throws(() => path.bounds({ thickness }), RangeError);
   assert.throws(() => other.fillPath(path), /another/);
   assert.deepEqual(p.rgb(), initial);
   path.destroy();
   path.destroy();
   const replacement = p.path(commands);
   assert.throws(() => path.contains(1, 1), /closed/);
+  assert.throws(() => path.bounds(), /closed/);
   assert.throws(() => p.strokePath(path), /closed/);
   p.fillPath(replacement);
   p.destroy();
@@ -345,6 +401,11 @@ test("path buffers survive memory growth, release once and tolerate older pixel 
         api.memory.grow(1);
         return ptr;
       },
+      tidal_pixels_path_bounds(...args) {
+        const result = api.tidal_pixels_path_bounds(...args);
+        api.memory.grow(1);
+        return result;
+      },
       tidal_pixels_path_destroy(ptr) {
         released++;
         api.tidal_pixels_path_destroy(ptr);
@@ -359,12 +420,22 @@ test("path buffers survive memory growth, release once and tolerate older pixel 
   for (let i = 0; i < 3; i++) {
     p.fillPath(second, { transform });
     assert.equal(second.contains(26, 7, { transform }), true);
+    assert.equal(second.bounds({ transform }).minY, 5);
   }
   assert.equal(created, 2);
   assert.equal(released, 1);
   p.destroy();
   second.destroy();
   assert.equal(released, 2);
+  t.mock.restoreAll();
+  t.mock.method(WebAssembly, "instantiate", async (...args) => {
+    const { exports: api } = await instantiate(...args);
+    return { exports: { ...api, tidal_pixels_path_bounds: undefined, tidal_pixels_path_nearest: undefined } };
+  });
+  const previous = (await surface(t)).path(commands);
+  assert.equal(previous.contains(6, 2), true);
+  assert.throws(() => previous.bounds(), /matching pixel.wasm/);
+  assert.throws(() => previous.nearest(0, 0), /matching pixel.wasm/);
   t.mock.restoreAll();
   t.mock.method(WebAssembly, "instantiate", async (...args) => {
     const { exports: api } = await instantiate(...args);

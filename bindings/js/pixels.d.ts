@@ -43,10 +43,32 @@ export declare class Transform {
   translate(x: number, y: number): Transform;
   scale(x: number, y?: number): Transform;
   rotate(radians: number): Transform;
+  /** Device position with the same float32 rounding as path vertices. */
+  point(x: number, y: number): ImagePoint;
+  /** Map a displacement without translation. */
+  vector(dx: number, dy: number): ImagePoint;
+  /** Throws RangeError for singular or out-of-range inverses, including float32 rank loss. */
+  inverse(): Transform;
 }
 
 export interface PathFill { transform?: Transform; rule?: FillRule }
 export interface PathStroke { transform?: Transform; thickness?: number }
+export interface PathBounds {
+  readonly minX: number;
+  readonly minY: number;
+  readonly maxX: number;
+  readonly maxY: number;
+  /** Inclusive rectangle test in device pixels. */
+  contains(x: number, y: number): boolean;
+}
+export interface PathNearest extends ImagePoint {
+  /** Device pixels before rounding the returned point to float32. */
+  distance: number;
+  /** Position along the segment from 0 to 1. Zero for a collapsed segment. */
+  t: number;
+  /** Zero-based flattened segment across contours. First wins ties. */
+  segment: number;
+}
 /** Compiled contours owned by one PixelSurface. Hit tests use device pixel
  * coordinates and ignore clips and opacity. */
 export declare class VectorPath {
@@ -54,6 +76,12 @@ export declare class VectorPath {
   private readonly _brand: never;
   contains(x: number, y: number, options?: PathFill): boolean;
   containsStroke(x: number, y: number, options?: PathStroke): boolean;
+  /** Flattened device bounds, or null without segments. Thickness defaults
+   * to zero. A positive thickness adds half the device width on every side. */
+  bounds(options?: PathStroke): PathBounds | null;
+  /** Nearest point on the transformed centerline, or null without segments.
+   * Includes explicit closing edges. Ignores stroke width, clip and opacity. */
+  nearest(x: number, y: number, options?: { transform?: Transform }): PathNearest | null;
   /** Release early. Also released when the surface is destroyed. */
   destroy(): void;
 }

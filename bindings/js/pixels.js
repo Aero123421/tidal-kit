@@ -104,7 +104,7 @@ function encodePath(commands) {
   return new Uint8Array(data.buffer);
 }
 
-let transformBytes, releasePath, queryPath;
+let transformBytes, releasePath, queryPath, measurePath;
 export class Transform {
   #bytes = new Uint8Array(24);
   static { transformBytes = transform => transform.#bytes; }
@@ -130,6 +130,39 @@ export class Transform {
     const c = Math.cos(real(radians, "angle")), s = Math.sin(radians);
     return this.followedBy(new Transform(c, s, -s, c));
   }
+  // Use the same f32 coefficients as the staged matrix, without needing
+  // a pixel surface. Keep the public composition API in JS precision.
+  #coefficients() {
+    return [this.a, this.b, this.c, this.d, this.tx, this.ty].map(Math.fround);
+  }
+  point(x, y) {
+    const [a, b, c, d, tx, ty] = this.#coefficients();
+    const f = Math.fround;
+    x = f(pos(x));
+    y = f(pos(y));
+    // Path vertices round each operation. Displacements and inverse
+    // coefficients below accumulate in double precision instead.
+    const px = f(f(a * x) + f(c * y)), py = f(f(b * x) + f(d * y));
+    return { x: pos(f(px + tx)), y: pos(f(py + ty)) };
+  }
+  vector(dx, dy) {
+    const [a, b, c, d] = this.#coefficients();
+    dx = Math.fround(pos(dx));
+    dy = Math.fround(pos(dy));
+    return { x: pos(Math.fround(a * dx + c * dy)), y: pos(Math.fround(b * dx + d * dy)) };
+  }
+  inverse() {
+    const [a, b, c, d, tx, ty] = this.#coefficients();
+    const det = a * d - b * c;
+    if (det === 0) throw new RangeError("Singular transform");
+    const inverse = new Transform(...[
+      d / det, -b / det, -c / det, a / det,
+      (c * ty - d * tx) / det, (b * tx - a * ty) / det,
+    ].map(Math.fround));
+    if (inverse.a * inverse.d === inverse.b * inverse.c)
+      throw new RangeError("Inverse loses rank in float32");
+    return inverse;
+  }
 }
 
 export class VectorPath {
@@ -147,6 +180,27 @@ export class VectorPath {
   }
   containsStroke(x, y, { transform, thickness = 1 } = {}) {
     return queryPath(this.#surface, this, "tidal_pixels_path_contains_stroke", transform, strokeWidth(thickness), pos(x), pos(y));
+  }
+  bounds({ transform, thickness = 0 } = {}) {
+    const out = measurePath(this.#surface, this, "tidal_pixels_path_bounds", transform,
+      thickness === 0 ? 0 : strokeWidth(thickness));
+    if (!out) return null;
+    return Object.freeze({
+      minX: out.getFloat64(0, true), minY: out.getFloat64(8, true),
+      maxX: out.getFloat64(16, true), maxY: out.getFloat64(24, true),
+      contains(x, y) {
+        return Number.isFinite(x) && Number.isFinite(y) &&
+          this.minX <= x && x <= this.maxX && this.minY <= y && y <= this.maxY;
+      },
+    });
+  }
+  nearest(x, y, { transform } = {}) {
+    const out = measurePath(this.#surface, this, "tidal_pixels_path_nearest", transform, pos(x), pos(y));
+    if (!out) return null;
+    return {
+      x: out.getFloat32(0, true), y: out.getFloat32(4, true),
+      distance: out.getFloat64(8, true), t: out.getFloat64(16, true), segment: out.getUint32(24, true),
+    };
   }
 }
 
@@ -257,7 +311,7 @@ export class PixelSurface {
   static {
     prepareGeometry = (surface, bytes) => {
       const input = surface.#input(56);
-      input.set(bytes);
+      if (bytes) input.set(bytes);
       return { api: surface.#api, ptr: input.byteOffset };
     };
     releasePath = (surface, path) => {
@@ -273,6 +327,21 @@ export class PixelSurface {
       const hit = surface.#api[op](ptr, surface.#transform(transform), style, x, y);
       if (hit < 0) throw new RangeError("Invalid transformed path geometry");
       return hit === 1;
+    };
+    measurePath = (surface, path, op, transform, ...args) => {
+      if (!surface) throw new Error("Path is closed");
+      const ptr = surface.#path(path);
+      const api = surface.#api;
+      if (typeof api[op] !== "function") throw new Error("Path measurements require a matching pixel.wasm");
+      // One allocation for the optional 24-byte matrix and 32-byte output.
+      // Reacquire memory after the call, which may grow it.
+      const matrix = transform === undefined ? null : transformBytes(transform);
+      const { ptr: scratch } = prepareGeometry(surface, matrix);
+      const out = scratch + 24;
+      const status = api[op](ptr, matrix ? scratch : 0, ...args, out);
+      if (status === 0) return null;
+      if (status !== 1) throw new RangeError("Invalid transformed path geometry");
+      return new DataView(api.memory.buffer, out, 32);
     };
     readSurface = surface => ({
       width: surface.#width, height: surface.#height, bytes: surface.#view(),
