@@ -818,6 +818,10 @@ export declare class DataGrid {
   readonly state: DataGridState;
   /** Call after replacing or reordering records, even when the count stays the same. */
   setRows(rows: number): void;
+  /** Add rows at the end, preserving selection, drags and old pointer targets until redraw. */
+  appendRows(additional: number): void;
+  /** Roll back an active drag without changing a committed selection. True if a redraw is needed. */
+  cancelDrag(): boolean;
   freeze(columns: number): void;
   /** Zero-based. Pass true to extend the current selection. */
   select(row: number, column: number, extend?: boolean): void;

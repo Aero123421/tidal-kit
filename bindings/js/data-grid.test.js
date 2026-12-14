@@ -349,3 +349,65 @@ test("a warm frame crosses Wasm twice and each grid is released once before its 
   assert.deepEqual(calls.filter(name => name.endsWith("destroy")),
     ["tidal_grid_destroy", "tidal_grid_destroy", "tidal_destroy"]);
 });
+
+test("streamed rows retain published hits, committed selections and cancellable previews", async t => {
+  const ui = await screen(t, 30, 6);
+  const grid = ui.dataGrid({ rows: 2, widths: [6, 8] });
+  const draw = () => grid.draw(ui, { cell });
+  draw();
+  grid.appendRows(3);
+  assert.equal(grid.state.rows, 5);
+  grid.handle(mouse(9, 2));
+  grid.handle(mouse(9, 2, "release"));
+  assert.equal(grid.state.row, 1);
+  assert.equal(grid.state.column, 1);
+  grid.handle(mouse(1, 4)); // row 3 has not been painted yet
+  grid.handle(mouse(1, 4, "release"));
+  assert.equal(grid.state.row, 1);
+  draw();
+  grid.handle(mouse(1, 4));
+  grid.handle(mouse(1, 4, "release"));
+  assert.equal(grid.state.row, 3);
+  grid.select(1, 1, true);
+  const saved = grid.state;
+  grid.handle(mouse(6, 0));
+  grid.handle(mouse(10, 0, "move"));
+  grid.appendRows(1);
+  assert.equal(grid.state.dragging, true);
+  assert.equal(grid.width(0), 10);
+  assert.equal(grid.cancelDrag(), true);
+  assert.equal(grid.width(0), 6);
+  assert.equal(grid.cancelDrag(), false);
+  assert.deepEqual(grid.state, { ...saved, rows: 6 });
+  assert.notEqual(grid.handle(mouse(10, 0, "release")).type, "resized");
+});
+
+test("row append limits, ownership and old grid cancellation fallback", async t => {
+  const ui = await screen(t);
+  const grid = ui.dataGrid({ rows: 0xfffffffe, widths: [6] });
+  grid.appendRows(1);
+  grid.appendRows(0);
+  for (const n of [-1, 1, 1.5, 0x100000000]) assert.throws(() => grid.appendRows(n), RangeError);
+  assert.equal(grid.state.rows, 0xffffffff);
+  grid.withLayout(ui, () => {
+    assert.throws(() => grid.appendRows(1), /during a draw/);
+    assert.throws(() => grid.cancelDrag(), /during a draw/);
+  });
+  grid.destroy();
+  assert.throws(() => grid.appendRows(0), /closed/);
+  assert.throws(() => grid.cancelDrag(), /closed/);
+  const instantiate = WebAssembly.instantiate;
+  t.mock.method(WebAssembly, "instantiate", async (...args) => {
+    const { exports } = await instantiate(...args);
+    return { exports: { ...exports, tidal_grid_append_rows: undefined, tidal_grid_cancel_drag: undefined } };
+  });
+  const legacy = await screen(t), old = legacy.dataGrid({ rows: 2, widths: [6, 8] });
+  assert.throws(() => old.appendRows(1), /matching/);
+  old.draw(legacy, { cell });
+  old.handle(mouse(6, 0));
+  old.handle(mouse(8, 0, "move"));
+  assert.equal(old.width(0), 8);
+  assert.equal(old.cancelDrag(), true);
+  assert.equal(old.width(0), 6);
+  assert.equal(old.cancelDrag(), false);
+});

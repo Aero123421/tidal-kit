@@ -87,9 +87,11 @@ export class DataGrid {
 
   #change(method, ...args) {
     const { wasm } = this.#open(true);
+    if (!wasm[method]) throw new Error("DataGrid operation requires a matching tidal.wasm");
     if (!wasm[method](this.#ptr, ...args)) throw new RangeError("Invalid grid operation");
   }
   setRows(rows) { this.#change("tidal_grid_set_rows", gridUint(rows, "rows")); }
+  appendRows(additional) { this.#change("tidal_grid_append_rows", gridUint(additional, "additional")); }
   freeze(columns) { this.#change("tidal_grid_freeze", gridUint(columns, "frozen", this.#columns)); }
   select(row, column, extend = false) {
     this.#change("tidal_grid_select", gridUint(row, "row"), gridUint(column, "column"), gridFlag(extend));
@@ -109,18 +111,20 @@ export class DataGrid {
     return width;
   }
 
-  cancelPointer() {
-    this.#dispatch(undefined, true);
-  }
+  cancelPointer() { this.cancelDrag(); }
+  cancelDrag() { return this.#dispatch(undefined, true).type === "changed"; }
 
   handle(event) {
     return this.#dispatch(event, event.type === "mouse" && event.cancelled);
   }
 
   #dispatch(event, cancel) {
-    // Escape rolls back a drag, but would collapse a committed selection if
-    // sent when idle or after a resize had already invalidated the old drag.
     if (cancel) {
+      const { wasm } = this.#open(true);
+      if (wasm.tidal_grid_cancel_drag)
+        return { type: wasm.tidal_grid_cancel_drag(this.#ptr) ? "changed" : "ignored" };
+      // On older modules send Escape only during a drag. An idle Escape
+      // would also collapse a committed selection.
       if (!this.state.dragging) return { type: "ignored" };
       event = { type: "key", code: "escape" };
     }
