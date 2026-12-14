@@ -635,6 +635,13 @@ extern "C" {
         tab_stop: u32,
         colors: u32,
     ) -> u32;
+    pub fn tidal_theme_from_colors(
+        bg: u32,
+        fg: u32,
+        accent: u32,
+        high_contrast: u32,
+        out: *mut Theme,
+    ) -> u32;
     pub fn tidal_contrast_ratio(a: u32, b: u32, mode: u32) -> f64;
     pub fn tidal_color_ink(bg: u32, dark: u32, light: u32, mode: u32) -> u32;
     pub fn tidal_color_scale(stops: *const u32, count: u32, out: *mut u32, size: u32) -> u32;

@@ -355,6 +355,12 @@ fn main() -> tidal_kit::Result<()> {
 - **Sort.** Pressing `s` or clicking a header emits `GridEffect::Sort(sort)`. Save the active record ID, reorder your indices, call `grid.set_rows(order.len())?` even for a same-size replacement, then `grid.set_sort(Some(sort))?`. Restore the record at its new display position with `select(row, column, false)` and redraw. Clicks on an outdated layout cannot activate a replacement record.
 - **Customize.** Use `grid.with_layout(&mut ui, area, |ui, frame| { ... })?` to paint your own headers, cells and scrollbar. `frame.cell(row, column)` gives a clipped absolute rectangle or `None` when hidden. Only a successful callback publishes pointer targets.
 
+## Build a theme from your colors
+
+Call `Theme::from_colors(0xffffff, 0x333333, 0xffc18f, true)?` once at startup. Keep the returned theme and use its adjusted colors for both widgets and custom rows. The background stays fixed. Foreground, accent and muted text meet 7:1 against both the background and selected rows in RGB and xterm indexed output. Set the last argument to `false` for 4.5:1.
+
+Colors must fit in 24 bits. A background such as `0x808080` cannot support 7:1 text. On `Error::InvalidTheme`, choose another background or use `Theme::HIGH_CONTRAST_LIGHT` or `Theme::HIGH_CONTRAST_DARK`. Include a label or attribute so users can identify status in monochrome.
+
 ## Color a reading and scroll its details
 
 Build an OKLab scale once for a range of readings. Keep the value in the label so it is readable without color. Use `ui.mode()` to choose the foreground after accounting for indexed output. In monochrome `ink` takes the first candidate and `contrast_ratio` returns `None`.

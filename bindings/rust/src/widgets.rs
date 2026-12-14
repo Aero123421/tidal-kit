@@ -56,6 +56,39 @@ pub struct Theme {
     pub selected: u32,
 }
 impl Theme {
+    /// Build a palette once, preserving `bg` and adjusting `fg` and `accent`
+    /// as needed in both RGB and xterm indexed output. Foreground, accent
+    /// and muted text meet 4.5:1 on both background and selected rows.
+    /// Accent against edge meets 3:1. With `high_contrast`, text must meet
+    /// 7:1 and edge against background must also meet 3:1.
+    ///
+    /// Returns [Error::InvalidTheme] if a color exceeds 0xffffff or the
+    /// requested contrast cannot be achieved with this background.
+    ///
+    /// ```
+    /// use tidal_kit::{contrast_ratio, Mode, Theme};
+    /// let theme = Theme::from_colors(0xffffff, 0x333333, 0xffc18f, true)?;
+    /// assert_eq!(theme.bg, 0xffffff);
+    /// for mode in [Mode::Rgb, Mode::Indexed] {
+    ///     assert!(contrast_ratio(theme.accent, theme.selected, mode).unwrap() >= 7.0);
+    /// }
+    /// # Ok::<(), tidal_kit::Error>(())
+    /// ```
+    pub fn from_colors(bg: u32, fg: u32, accent: u32, high_contrast: bool) -> Result<Self> {
+        check_abi()?;
+        let mut theme = Self::default();
+        // SAFETY: the native function writes one repr(C) theme on success
+        // and does not retain the borrowed output pointer.
+        let ok = unsafe {
+            ffi::tidal_theme_from_colors(bg, fg, accent, high_contrast.into(), &mut theme)
+        };
+        if ok == 1 {
+            Ok(theme)
+        } else {
+            Err(Error::InvalidTheme)
+        }
+    }
+
     /// Match the Dusk diff pane and diverging bar charts.
     pub const DUSK: Self = Self {
         bg: 0x101321,

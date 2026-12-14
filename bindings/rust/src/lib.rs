@@ -113,6 +113,7 @@ pub enum Error {
     InvalidSize,
     InvalidCursor,
     InvalidColorScale,
+    InvalidTheme,
     InvalidWrapWidth,
     InvalidImage,
     Allocation,
@@ -158,6 +159,9 @@ impl fmt::Display for Error {
             Self::WrongAbi => "expected Tidal ABI 1",
             Self::InvalidSize => "expected axes of 1..8192 and at most 1,048,576 cells",
             Self::InvalidColorScale => "use 1..256 stops and 1..65536 samples",
+            Self::InvalidTheme => {
+                "expected 24-bit RGB colors and a background supporting the requested contrast"
+            }
             Self::InvalidWrapWidth => "wrap width must be 0..8192 cells",
             Self::InvalidCursor => "text cursor must be inside the grid",
             Self::InvalidImage => "invalid RGB24 image dimensions or byte count",
