@@ -556,7 +556,77 @@ export declare class Viewport {
   place(index: number, row: number): void;
   handle(event: InputEvent): boolean;
 }
+/** Immutable metadata for the most recent recorded draw. Indices are in
+ * declaration order, including clipped static children. Unbuilt virtual
+ * rows have no entries. Geometry is absolute even when drawing a Region. */
+export interface ViewRecord {
+  readonly index: number;
+  readonly parent: number | undefined;
+  readonly depth: number;
+  /** Nearest modal record, or undefined for the base layer. */
+  readonly scope: number | undefined;
+  readonly kind: Tree["kind"] | "unknown";
+  readonly id: string | undefined;
+  readonly outer: Readonly<Required<Bounds>>;
+  readonly content: Readonly<Required<Bounds>>;
+  /** Area contributed to the Focus hit map, including blocking paint. */
+  readonly clip?: Readonly<Required<Bounds>>;
+  /** Index of the eligible control behind this layer's cells, before later paint. */
+  readonly target?: number | undefined;
+  readonly constraints: Readonly<Pick<Grid, "width" | "height" | "basis" | "flex" | "gap" |
+    "padding" | "paddingX" | "paddingY" | "lineGap" | "lineSize" | "wrap" |
+    "columns" | "minColumnWidth" | "rowHeight">>;
+  /** Actual grid column count. */
+  readonly columns?: number;
+  /** A selected value of -1 means no selection. */
+  readonly virtual?: Readonly<{ first: number; rows: number; count: number; selected: number }>;
+  readonly part?: DesignPart;
+  /** Sampled from the final grid when supported. Never includes glyph text. */
+  readonly style?: Readonly<Required<Style>>;
+  readonly textCells?: number;
+  readonly caption?: "hidden" | "partial" | "full";
+  readonly reason?: "empty" | "track" | "padding" | "border" | "caption" | "text" | "covered";
+  readonly clipped: boolean;
+  readonly hidden: boolean;
+  readonly disabled: boolean;
+  readonly blocked: boolean;
+  readonly control: boolean;
+  readonly focusable: boolean;
+  readonly pointer: boolean;
+  readonly focused: boolean;
+  readonly captured: boolean;
+  readonly pressed: boolean;
+}
+
+export interface ViewStats {
+  readonly generation: number;
+  readonly seen: number;
+  readonly controls: number;
+  readonly clipped: number;
+  readonly disabled: number;
+  readonly failed: boolean;
+}
+
+/** Detached snapshots. Supply non-sensitive string IDs. No captions,
+ * event data, model objects or callbacks are stored. Queries return record
+ * indices, or undefined. Omitted draws and ui.inspect leave the frame intact. */
+export declare class ViewRecorder {
+  readonly records: readonly ViewRecord[];
+  readonly stats: ViewStats;
+  reset(): void;
+  find(id: string): number | undefined;
+  /** Recorded Focus target, ignoring capture. Without Focus there are no hits. */
+  hit(x: number, y: number): number | undefined;
+  /** Fall back to the topmost visible decoration. */
+  pick(x: number, y: number): number | undefined;
+  parent(index: number): number | undefined;
+  firstChild(index: number): number | undefined;
+  nextSibling(index: number): number | undefined;
+}
+
 export interface DrawOptions extends Bounds {
+  /** Record this draw only. Pass focus as well for exact pointer targets. */
+  recorder?: ViewRecorder;
   theme?: Theme;
   /** Optionally style the whole tree. Passing theme as well throws TypeError. */
   system?: DesignSystem | DesignSystemOptions;

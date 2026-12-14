@@ -2775,6 +2775,191 @@ function navigable(rec) {
     currentRow(rec);
 }
 
+// Only detached, immutable snapshots go in this map. Layout scratch, including
+// references to painters, stays local to the current paintTree call.
+const recordings = new WeakMap();
+const noRecords = Object.freeze([]);
+function emptyRecording(generation, failed = false) {
+  return { records: noRecords, stats: Object.freeze({ generation, seen: 0, controls: 0, clipped: 0, disabled: 0, failed }) };
+}
+
+function covers(box, x, y) {
+  return box && x >= box.x && x < box.x + box.width && y >= box.y && y < box.y + box.height;
+}
+
+/** Observe one draw without rerunning the tree or retaining its text or callbacks.
+ * The caller supplies stable, non-sensitive string IDs. All queries return
+ * indices into records for the last recorded draw, independent of later input. */
+export class ViewRecorder {
+  constructor() { recordings.set(this, emptyRecording(0)); }
+  get records() { return recordings.get(this).records; }
+  get stats() { return recordings.get(this).stats; }
+  reset() { recordings.set(this, emptyRecording(this.stats.generation)); }
+
+  find(id) {
+    if (typeof id !== "string") return;
+    const records = this.records;
+    const active = records.find(r => r.id === id && !r.blocked && !r.hidden);
+    return (active ?? records.find(r => r.id === id))?.index;
+  }
+
+  hit(x, y) {
+    if (!Number.isInteger(x) || !Number.isInteger(y)) return;
+    const records = this.records;
+    // The first covering layer wins, even if it intentionally blocks input.
+    for (let i = records.length - 1; i >= 0; i--) {
+      const r = records[i];
+      if (covers(r.clip, x, y)) return r.target;
+    }
+  }
+
+  pick(x, y) {
+    if (!Number.isInteger(x) || !Number.isInteger(y)) return;
+    const target = this.hit(x, y);
+    if (target !== undefined) return target;
+    const records = this.records;
+    for (let i = records.length - 1; i >= 0; i--) {
+      const r = records[i];
+      if (!r.blocked && !r.hidden && covers(r.outer, x, y)) return i;
+    }
+  }
+
+  parent(i) { return this.records[i]?.parent; }
+  firstChild(i) {
+    if (Number.isInteger(i) && this.records[i + 1]?.parent === i) return i + 1;
+  }
+  nextSibling(i) {
+    const records = this.records;
+    if (!Number.isInteger(i) || !records[i]) return;
+    for (let j = i + 1; j < records.length; j++) {
+      if (records[j].depth <= records[i].depth)
+        return records[j].parent === records[i].parent ? j : undefined;
+    }
+  }
+}
+
+function beginRecording(ui, recorder) {
+  const previous = recordings.get(recorder);
+  if (!previous) throw new TypeError("Expected a ViewRecorder");
+  // Fail closed before any application code. A throw, resize, disposal,
+  // nested draw or explicit reset cannot publish a partial or stale tree.
+  const attempt = emptyRecording(previous.stats.generation + 1, true);
+  recordings.set(recorder, attempt);
+  return { recorder, attempt, revision: inputRevision(ui), records: [], path: [], byNode: new Map() };
+}
+
+const recordedKinds = new Set(["box", "column", "row", "grid", "stack", "modal", "virtual",
+  "text", "progress", "button", "view", "spacer"]);
+const constraintNames = ["width", "height", "basis", "flex", "gap", "padding", "paddingX", "paddingY",
+  "lineGap", "lineSize", "columns", "minColumnWidth", "rowHeight"];
+
+// Read optional metadata without executing additional application getters.
+function ownValue(o, name) { return Object.getOwnPropertyDescriptor(o, name)?.value; }
+function snapshotRect({ x, y, w, h }) { return Object.freeze({ x, y, width: w, height: h }); }
+const noCells = snapshotRect({ x: 0, y: 0, w: 0, h: 0 });
+
+function recordNode(ctx, node, depth, disabled, rec) {
+  const { records, path, byNode } = ctx.recording;
+  const kind = ownValue(node, "kind"), o = ownValue(node, "options");
+  const index = records.length, parent = path[depth - 1];
+  path[depth] = index;
+  const ancestor = records[parent];
+  const outer = rec ? snapshotRect(rec) : noCells;
+  const constraints = {};
+  const id = o && ownValue(o, "id");
+  const control = kind === "button" || !!(o && (ownValue(o, "focusable") ||
+    (kind === "view" && ownValue(o, "pointerOnly")) || (kind === "virtual" && ownValue(o, "pointer"))));
+  if (o) {
+    for (const key of constraintNames) {
+      const v = ownValue(o, key);
+      if (Number.isFinite(v)) constraints[key] = v;
+    }
+    if (typeof ownValue(o, "wrap") === "boolean") constraints.wrap = ownValue(o, "wrap");
+  }
+  const item = {
+    index, parent, depth, scope: kind === "modal" ? index : ancestor?.scope,
+    kind: recordedKinds.has(kind) ? kind : "unknown", id: typeof id === "string" ? id : undefined,
+    outer, content: outer, constraints: Object.freeze(constraints),
+    hidden: !outer.width || !outer.height, disabled: !!disabled, control,
+    focused: false, captured: false, pressed: false, pointer: false,
+    focusable: control && !(o && ownValue(o, "pointerOnly")) && (kind !== "virtual" || !!ownValue(o, "focusable")),
+  };
+  records.push(item);
+  if (rec) byNode.set(rec, item);
+  if (kind === "button" && ctx.records) item.caption = "hidden";
+  if (item.hidden) {
+    item.reason = ancestor && (!ancestor.content.width || !ancestor.content.height) ?
+      ancestor.reason : ancestor ? "track" : "empty";
+    return;
+  }
+  if (rec.system) {
+    if (kind === "text") {
+      const part = o && ownValue(o, "part");
+      item.part = typeof part === "string" ? part : "body";
+    }
+    else if (kind === "button") item.part = "button";
+    else if (kind === "box" || kind === "modal") item.part = "rule";
+    else if (kind !== "view" && kind !== "progress") item.part = "body";
+  }
+  if (constraints.width > rec.w || constraints.height > rec.h) item.reason = "track";
+  const label = ownValue(node, "value");
+  if ((kind === "button" || kind === "text") && typeof label === "string") {
+    item.textCells = ctx.ui.measure(label);
+    if (item.textCells > rec.w) item.reason = kind === "button" ? "caption" : "text";
+  }
+  if (item.part === "rule" && rec.w >= 7 && rec.h >= 2 && o) {
+    const title = ownValue(o, "title");
+    if (typeof title === "string" && title.length) {
+      item.part = "title";
+      item.textCells = ctx.ui.measure(title);
+      if (item.textCells > rec.w - 6) item.reason = "text";
+    }
+  }
+}
+
+function recordContent(ctx, rec, x, y, w, h) {
+  const item = ctx.recording.byNode.get(rec);
+  item.content = snapshotRect({ x: Math.min(x, rec.x + rec.w), y: Math.min(y, rec.y + rec.h),
+    w: Math.max(0, w), h: Math.max(0, h) });
+  if (w <= 0 || h <= 0)
+    item.reason = (item.kind === "box" || item.kind === "modal") && (rec.w <= 2 || rec.h <= 2)
+      ? "border" : "padding";
+}
+
+function finishRecording(ctx, focus) {
+  const { ui, recording } = ctx;
+  const { recorder, attempt, byNode, records, revision } = recording;
+  if (!inputCore(ui) || revision !== inputRevision(ui)) return;
+  const stats = { ...attempt.stats, seen: records.length, failed: false };
+  const scope = byNode.get(ctx.front)?.index;
+  if (focus) recordTargets(focus, ctx);
+  const sample = inputCore(ui).tidal_cell_at;
+  for (const [rec, item] of byNode) {
+    if (!sample || item.hidden || item.scope !== scope) continue;
+    const x = rec.label?.x ?? rec.x + (item.part === "title" ? 3 : 0);
+    const y = rec.label?.y ?? rec.y;
+    if (x >= rec.x + rec.w) continue;
+    const cell = ui.cellAt(x, y);
+    if (cell) {
+      const { fg, bg, attrs } = cell;
+      if (Number.isInteger(fg) && Number.isInteger(bg) && Number.isInteger(attrs))
+        item.style = Object.freeze({ fg, bg, attrs });
+    }
+  }
+  for (const item of records) {
+    item.blocked = item.scope !== scope;
+    item.clipped = item.reason !== undefined;
+    if (item.clipped) stats.clipped++;
+    if (item.disabled) stats.disabled++;
+    if (item.control) stats.controls++;
+    Object.freeze(item);
+  }
+  if (recordings.get(recorder) === attempt && inputCore(ui) && revision === inputRevision(ui))
+    recordings.set(recorder, { records: Object.freeze(records), stats: Object.freeze(stats) });
+}
+
+let recordTargets;
+
 /** Keyboard and mouse dispatch for one tree. Active dialogs isolate input. */
 export class Focus {
   #layout;
@@ -2795,6 +2980,34 @@ export class Focus {
   #views = false;
   #capture;
   #cancelled = false;
+  static {
+    // Copy target indices only. Snapshot the same owner and blocker order
+    // used by #cells, without a second allocation proportional to grid area.
+    recordTargets = (focus, ctx) => {
+      const { byNode } = ctx.recording;
+      if (focus.#layout !== ctx.layout || focus.#pending || focus.#stale()) return;
+      for (const [rec, item] of byNode) {
+        const target = focus.#targets[rec.target - 1];
+        if (!target) continue;
+        if (!target.unreadable && !staleArea(target)) item.target = byNode.get(target)?.index;
+        if (rec !== target) continue;
+        item.focused = rec === focus.#active;
+        item.captured = rec === focus.#capture?.target;
+        item.pressed = item.captured && !!rec.armed;
+        item.control = true;
+        item.pointer = !!rec.visible && item.target !== undefined;
+        if (!rec.visible) {
+          item.hidden = true;
+          item.reason = "covered";
+        }
+        if (item.kind === "button") {
+          if (rec.visible && !rec.unreadable && rec.label?.w) item.caption = focus.#paintedCaption(rec);
+          if (rec.unreadable) item.reason ??= "caption";
+          if (item.caption === "partial") item.reason ??= "covered";
+        }
+      }
+    };
+  }
   #stale() {
     return this.#layout && (!this.#layout.painted || !layoutLive(this.#layout));
   }
@@ -2897,6 +3110,10 @@ export class Focus {
         rec.node.kind !== "button" || rec.node.options.disabled ||
         rec.node.options.id !== id || rec.node.value !== rec.label.value)
       return "hidden";
+    return this.#paintedCaption(rec);
+  }
+
+  #paintedCaption(rec) {
     const { x, y, w, truncated } = rec.label;
     if (truncated) return "partial";
     for (let col = x; col < x + w; col++)
@@ -3240,7 +3457,7 @@ export class Focus {
 
   // A stack may keep several sibling dialogs mounted. Remember each open
   // scope's last control, including the base layer, but never a closed dialog.
-  _sync(records, ui, frame, clippedIds) {
+  _sync(records, ui, frame, clippedIds, recording) {
     const previousLayout = this.#layout;
     this.#layout = frame?.layout;
     let dialog, open;
@@ -3313,6 +3530,7 @@ export class Focus {
       for (const rec of records) {
         const rect = hitRect(ui, rec);
         if (!rect) continue;
+        if (recording) recording.byNode.get(rec).clip = snapshotRect(rect);
         for (let y = rect.y; y < rect.y + rect.h; y++) {
           const start = (y - root.y) * stride + rect.x - root.x;
           cells.fill(rec.target ?? 0, start, start + rect.w);
@@ -3439,8 +3657,10 @@ function checkPalette(options) {
     throw new TypeError("Use either system or theme at each level");
 }
 
-function paintTree(ui, node, { x = 0, y = 0, width = ui.width, height = ui.height,
-                              theme, system, focus } = {}, trace) {
+function paintTree(ui, node, options, trace) {
+  const recorder = trace ? undefined : options.recorder;
+  const recording = recorder === undefined ? undefined : beginRecording(ui, recorder);
+  let { x = 0, y = 0, width = ui.width, height = ui.height, theme, system, focus } = options;
   uint(x,"x"); uint(y,"y"); uint(width,"width"); uint(height,"height");
   const w = Math.min(width, ui.width - x), h = Math.min(height, ui.height - y);
   if (system !== undefined) {
@@ -3452,6 +3672,7 @@ function paintTree(ui, node, { x = 0, y = 0, width = ui.width, height = ui.heigh
   // Focus needs one deferred pass to select a visible control after layout.
   // Plain paint and inspection can resolve anchors without a second traversal.
   const ctx = { ui, trace, records: focus && !trace ? [] : null };
+  if (recording) ctx.recording = recording;
   if (ctx.records) ctx.layout = layoutFrame(ui);
   const parent = { style: base, theme: base, edge: theme === defaultTheme ? undefined : theme?.edge };
   if (system) {
@@ -3474,11 +3695,12 @@ function paintTree(ui, node, { x = 0, y = 0, width = ui.width, height = ui.heigh
     const selected = focus._sync(ctx.records, ui, {
       ui, revision: inputRevision(ui), bounds: { x, y, width: w, height: h }, parent,
       layout: ctx.layout,
-    }, ctx.clippedIds);
+    }, ctx.clippedIds, recording);
     for (const rec of ctx.records) if (rec.w && rec.h) paint(ui, rec, rec === selected);
   }
   // Even a later sibling's painter may fail after all rows were laid out.
   if (ctx.layout) ctx.layout.painted = inputSequence();
+  if (recording) finishRecording(ctx, focus);
 }
 
 function disabledAttrs(ui, { bg, surface, muted }) {
@@ -3616,6 +3838,7 @@ function clipped(ctx, node, parent, depth, disabled = parent.disabled) {
     if (!scopes.has(dialog)) scopes.set(dialog, new Set());
     scopes.get(dialog).add(node.options.id);
   }
+  if (ctx.recording) recordNode(ctx, node, depth, disabled, node.kind === "modal" ? parent : undefined);
   if (node.children) for (const child of node.children) clipped(ctx, child, parent, depth + 1, disabled);
 }
 
@@ -3633,7 +3856,10 @@ function visit(ctx, node, x, y, w, h, parent, depth) {
   if (o.height !== undefined) h = Math.min(h, uint(o.height,"height"));
   if (!w || !h) return clipped(ctx, node, parent, depth);
   if (ctx.trace) ctx.trace.push({ kind: node.kind, id: o.id, depth, x, y, width: w, height: h });
-  if (node.kind === "spacer") return;
+  if (node.kind === "spacer") {
+    if (ctx.recording) recordNode(ctx, node, depth, parent.disabled, { x, y, w, h });
+    return;
+  }
   checkPalette(o);
   let system;
   if (o.system !== undefined)
@@ -3670,6 +3896,7 @@ function visit(ctx, node, x, y, w, h, parent, depth) {
     if (o.system !== undefined) rec.fill = true;
   }
   if (node.kind === "modal") registerDialog(ctx, rec);
+  if (ctx.recording) recordNode(ctx, node, depth, disabled, rec);
   const records = ctx.records ?? ctx.layers;
   if (records) {
     const control = interactiveNode(node) || (node.kind === "virtual" && o.pointer);
@@ -3685,6 +3912,7 @@ function visit(ctx, node, x, y, w, h, parent, depth) {
   const px = uint(o.paddingX ?? o.padding ?? 0, "paddingX");
   const py = uint(o.paddingY ?? o.padding ?? 0, "paddingY");
   x += px; y += py; w -= px * 2; h -= py * 2;
+  if (ctx.recording) recordContent(ctx, rec, x, y, w, h);
   // Flex and grid can stop placing children as soon as they run out of
   // room. Keep any dialogs in that unplaced suffix, in the same order.
   let placed = 0;
@@ -3757,6 +3985,7 @@ function visit(ctx, node, x, y, w, h, parent, depth) {
           if (pointer) rec.rowList = rec.list = list;
         }
       }
+      if (ctx.recording) ctx.recording.byNode.get(rec).virtual = Object.freeze({ first, rows, count, selected });
       for (let i = 0; i < rows; i++)
         place(syncResult(node.item(first + i, first + i === selected, w), "virtualList item"), 0, i, w, 1);
       break;
@@ -3766,6 +3995,7 @@ function visit(ctx, node, x, y, w, h, parent, depth) {
       const max = uint(o.columns ?? (o.minColumnWidth === undefined ? 1 : 8192), "columns", 8192);
       if (!min || !max) throw new RangeError("Grid sizes must be positive");
       const cols = Math.min(max, Math.max(1, Math.floor((w + gap) / (min + gap))));
+      if (ctx.recording) ctx.recording.byNode.get(rec).columns = cols;
       const rows = Math.ceil(node.children.length / cols);
       if (!rows) break;
       const freeW = w - (cols - 1) * gap;

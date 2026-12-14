@@ -233,9 +233,15 @@ export function prepareSystem(options, defaultColors) {
     const { fg, bg, opacity = 255, add = 0, remove = 0 } = record(patch, "part patch");
     patches.push(part, fg === undefined ? automatic : rgb(fg), bg === undefined ? automatic : rgb(bg),
       uint(opacity, "opacity", 255), flags(add), flags(remove));
-    copy[name] = Object.freeze({ fg, bg, opacity, add, remove });
+    const normalized = { opacity, add, remove };
+    if (fg !== undefined) normalized.fg = fg;
+    if (bg !== undefined) normalized.bg = bg;
+    copy[name] = Object.freeze(normalized);
   }
-  return { header, patches, values: { theme: resolved, density, insetCells, gapCells, styles: Object.freeze(copy) } };
+  const values = { theme: resolved, density, styles: Object.freeze(copy) };
+  if (insetCells !== undefined) values.insetCells = insetCells;
+  if (gapCells !== undefined) values.gapCells = gapCells;
+  return { header, patches, values };
 }
 
 export function workspaceBounds(area) {

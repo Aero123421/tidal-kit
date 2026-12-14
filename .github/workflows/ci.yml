@@ -259,7 +259,7 @@ jobs:
           python tests/rust_session.py --prefix zig-out --static -v
           npm ci --prefix bindings/react --ignore-scripts
           export TSC="$PWD/bindings/react/node_modules/.bin/tsc"
-          (cd bindings/js && "$TSC" --strict --noEmit --module nodenext --target es2022 view.types.mts typescript-starter.mts)
+          (cd bindings/js && "$TSC" --strict --exactOptionalPropertyTypes --noUncheckedIndexedAccess --noEmit --module nodenext --target es2022 *.types.mts typescript-starter.mts)
           python -I tests/coverage_atlas.py
           python -I tests/cross_language.py --prefix zig-out
           python tests/bar_terminal.py

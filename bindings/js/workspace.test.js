@@ -19,6 +19,8 @@ test("systems are immutable snapshots that can be copied to another screen", asy
   assert.equal(system, ui.designSystem(system));
   assert.equal(ui.designSystem(), ui.designSystem());
   assert.deepEqual(ui.designSystem().theme, ui.themePreset("harbor"));
+  assert.equal("insetCells" in ui.designSystem(), false);
+  assert.equal("bg" in system.styles.title, false);
   assert.deepEqual(ui.designSystem().spacing(96), { inset: 1, gap: 2 });
   assert.deepEqual(system.spacing(1), { inset: 0, gap: 0 });
   assert.deepEqual(system.spacing(96), { inset: 0, gap: 3 });

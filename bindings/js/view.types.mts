@@ -83,12 +83,13 @@ ui.arrange(ui.region(), "vertical", 1, tracks);
 import type { HintBarLayout, HintBarOptions, HintItem, HintPlacement, Style } from "tidal-kit";
 const shortcuts: readonly HintItem[] = [{ key: "↑↓", label: "Move" }, { key: "Q" }];
 const footer = ui.region({ y: 1 });
-const bar: HintBarOptions = {
+const bar = {
   primary: 0, trailing: 1, align: "center", reserve: [11] as const,
   theme: footer.themePreset("harbor"), variant: "floating", disabled: new Set([1]), wrap: true,
-};
+} satisfies HintBarOptions;
 const planned: HintBarLayout = footer.measureHintBar(40, 3, shortcuts, bar);
-const slot: HintPlacement = ui.hintBar(shortcuts, { ...bar, hovered: planned.hit(2, 1), width: 40 }).slots[0];
+const slot: HintPlacement | undefined = ui.hintBar(shortcuts, { ...bar, hovered: planned.hit(2, 1), width: 40 }).slots[0];
+if (!slot) throw new Error("Expected one placement for the first action");
 const cap: Required<Style> = footer.designStyle("keycap", { theme: bar.theme, disabled: slot.disabled });
 footer.hintBar(shortcuts, { key: cap, surface: { bg: planned.background } });
 // @ts-expect-error A one-shot iterator loses disabled state on redraw.
@@ -106,7 +107,7 @@ import type { PixelHintBarLayout, PixelHintBarOptions, PixelSurface } from "tida
 declare const surface: PixelSurface;
 const pixelOptions: PixelHintBarOptions = { ...bar, x: 5, width: 400, cellWidth: 10, cellHeight: 24 };
 const drawn: PixelHintBarLayout | null = surface.hintBar(shortcuts, pixelOptions);
-if (drawn) {
+if (drawn?.cells.slots[0]) {
   const box = drawn.rect(drawn.cells.slots[0].cap);
   const index: number | null = drawn.hit(box.x, box.y);
 }
