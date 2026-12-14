@@ -848,3 +848,59 @@ test("whitespace and clipped wide halves never identify a button, but an empty t
   focus.dispatch(press(2, 0));
   assert.equal(clicks, 1);
 });
+
+test("clipping a preferred dialog action suspends confirmation until it returns or navigation is explicit", async t => {
+  const { ui, focus, draw } = await setup(t, 16, 4);
+  const fired = [];
+  const action = id => button(id, { id, height: 1, onActivate: () => fired.push(id) });
+  const tree = () => stack({}, modal({ id: "confirm" }, action("Delete"), action("Cancel")));
+  draw(tree());
+  focus.focus("Cancel");
+  ui.resize(16, 3);
+  draw(tree());
+  assert.equal(focus.id, undefined);
+  assert.equal(focus.bounds("Cancel"), undefined);
+  assert.equal(focus.hit(2, 1), "Delete");
+  assert.equal(focus.modalId, "confirm");
+  assert.ok(focus.dispatch(key("enter")));
+  draw(tree());
+  assert.ok(focus.dispatch(key("char", " ")));
+  assert.deepEqual(fired, []);
+  ui.resize(16, 4);
+  draw(tree());
+  assert.equal(focus.id, "Cancel");
+  focus.dispatch(key("enter"));
+  assert.deepEqual(fired, ["Cancel"]);
+  for (const choose of [() => focus.dispatch(key("tab")), () => focus.focus("Delete"), () => focus.dispatch(press(2, 1))]) {
+    focus.focus("Cancel");
+    ui.resize(16, 3);
+    draw(tree());
+    assert.equal(focus.id, undefined);
+    assert.ok(choose());
+    ui.resize(16, 4);
+    draw(tree());
+    assert.equal(focus.id, "Delete");
+  }
+  assert.deepEqual(fired, ["Cancel", "Delete"]);
+});
+
+test("clipped base focus distinguishes enabled descendants from disabled or unmounted ones", async t => {
+  const { focus, draw } = await setup(t);
+  const controls = (width, disabled = false, removed = false) => column({}, button("A", { id: "a" }),
+    button("B", { id: "b" }), column({ width, disabled }, ...(removed ? [] : [button("C", { id: "c" })])));
+  for (const choose of [
+    () => { focus.dispatch({ ...key("tab"), shift: true }); return "b"; },
+    () => { draw(controls(0, true)); return "a"; },
+    () => { draw(controls(0, false, true)); return "a"; },
+  ]) {
+    draw(controls(10));
+    assert.ok(focus.focus("c"));
+    draw(controls(0));
+    assert.equal(focus.id, undefined);
+    assert.ok(focus.dispatch(key("enter")));
+    const next = choose();
+    assert.equal(focus.id, next);
+    draw(controls(10));
+    assert.equal(focus.id, next);
+  }
+});

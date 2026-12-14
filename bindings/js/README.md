@@ -468,6 +468,8 @@ Use `focus.bounds()` to position a popup beside the focused control or `focus.bo
 
 Buttons activate on left press by default. For a consequential action, use `button("Publish", { id: "publish", activateOn: "release", onActivate: publish })`. Keep a `Focus` across draws and forward events to `focus.dispatch(event)`. Enable `mouse: true` and `focus: true`. Plain Enter and Space still activate immediately.
 
+If a resize completely clips the focused control, its ID is remembered and `focus.id` becomes `undefined`. Enter and Space cannot activate a neighbor. Expand to restore focus, or choose another control with Tab, a click or `focus.focus(id)`. Removing or disabling a control still allows normal fallback.
+
 If a resize or overlap leaves only the button background visible, focus stays on the button. This prevents Enter from activating a neighbor. Until a complete non-space glyph is visible, clicks, activation and the button’s `onEvent` are blocked, and `focus.hit` omits it. Tab still moves focus. For compatibility, an empty string keeps the rectangular target. For a custom button, prefer a `view` painter with a visible label.
 
 A release button captures the pointer automatically. Dragging out removes the underline and clears `focus.pressedId`. Dragging back in restores both. Releasing outside the button or over a covering control cancels the click. A key, paste, lost focus, resize, changed label or position, modal switch or `focus.invalidate()` ends the gesture. Use a new ID when the action changes. Returning true from `onEvent` consumes the press or release before activation.

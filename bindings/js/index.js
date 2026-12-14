@@ -2266,7 +2266,7 @@ export class Focus {
   next(reverse = false) {
     const n = this.#nodes.length;
     if (!n) return false;
-    const i = this.#nodes.indexOf(this.#active);
+    const i = this.#active ? this.#nodes.indexOf(this.#active) : reverse ? 0 : -1;
     return this.#select(this.#nodes[(i + (reverse ? n - 1 : 1)) % n]);
   }
 
@@ -2326,6 +2326,7 @@ export class Focus {
         this.#cancelPointer();
         if (preview && event.code === "escape") return true;
       }
+      if (!this.#active && this.#nodes.length && (event.code === "enter" || (event.code === "char" && event.text === " "))) return true;
       if (event.code === "tab") return this.next(event.shift) || !!this.#dialog;
       if (event.code === "escape") dismiss = this.#dialog;
     }
@@ -2458,7 +2459,7 @@ export class Focus {
 
   // A stack may keep several sibling dialogs mounted. Remember each open
   // scope's last control, including the base layer, but never a closed dialog.
-  _sync(records, ui, frame) {
+  _sync(records, ui, frame, clippedIds) {
     let dialog, open;
     this.#views = false;
     for (const rec of records) {
@@ -2548,7 +2549,12 @@ export class Focus {
     this.#stalePick = false;
     const prior = this.#active;
     const before = prior?.node;
-    this.#active = this.#nodes.find(rec => rec.node.options.id === goal) ?? this.#nodes[0];
+    // Losing the last row of a dialog must not turn Cancel into Delete.
+    // Only layout clipping suspends a mounted target. Removal, disabling
+    // and an intentional overlay keep their normal fallback behavior.
+    const suspended = goal !== undefined && !seen.has(goal) && !!clippedIds?.get(dialog)?.has(goal);
+    this.#active = suspended ? undefined :
+      this.#nodes.find(rec => rec.node.options.id === goal) ?? this.#nodes[0];
     const after = this.#active?.node;
     const sameOwner = sameScope && prior?.inputKey === this.#active?.inputKey &&
       prior?.inputFrame?.ui === this.#active?.inputFrame?.ui && (before === after || (before && after &&
@@ -2658,7 +2664,7 @@ function paintTree(ui, node, { x = 0, y = 0, width = ui.width, height = ui.heigh
   if (ctx.records) {
     const selected = focus._sync(ctx.records, ui, {
       ui, revision: inputRevision(ui), bounds: { x, y, width: w, height: h }, parent,
-    });
+    }, ctx.clippedIds);
     for (const rec of ctx.records) if (rec.w && rec.h) paint(ui, rec, rec === selected);
   }
   // Even a later sibling's painter may fail after all rows were laid out.
@@ -2742,6 +2748,12 @@ function clipped(ctx, node, parent, depth, disabled = parent.disabled) {
       parentDialog: parent.node?.kind === "modal" ? parent : parent.parentDialog };
     registerDialog(ctx, parent);
     ctx.records?.push(parent);
+  } else if (ctx.records && !ctx.probe && !disabled && node.options.id &&
+             (node.kind === "button" || node.options.focusable)) {
+    const dialog = parent.node?.kind === "modal" ? parent : parent.parentDialog;
+    const scopes = ctx.clippedIds ??= new Map();
+    if (!scopes.has(dialog)) scopes.set(dialog, new Set());
+    scopes.get(dialog).add(node.options.id);
   }
   if (node.children) for (const child of node.children) clipped(ctx, child, parent, depth + 1, disabled);
 }
