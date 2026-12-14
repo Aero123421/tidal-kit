@@ -697,6 +697,8 @@ Nest another split inside `second` or `ui.region(bounds)`. Save and restore `spl
 
 ### Keep typing while the screen catches up
 
+Check imported values with `LineEditor.isValid(text, maxBytes)` before assignment. The default limit is 8,192 UTF-8 bytes. Invalid text throws on assignment and blocks submission without replacing the selection or history. Typing and paste reject a whole edit on invalid controls, bidi overrides, noncharacters or a detached U+200C. Persian and Arabic half-spaces are accepted after a supported Arabic letter and up to two combining marks. Line breaks and tabs in pastes become spaces. Emoji with ZWJ are accepted. The editor uses `Intl.Segmenter` for movement. The bounded cell renderer can split long clusters or replace orphan marks and joiners. It does not perform bidi reordering.
+
 For async suggestions, save `const revision = query.revision` before the request and apply its result only if `query.revision === revision` on the same `LineEditor`. This bigint changes on each accepted edit, assignment, undo or redo, even if the text is identical. Movement, selection and rejected edits leave it unchanged. Check `query.canSubmit` before confirming a result.
 
 Several keystrokes can arrive in one read. Keep the editor and its ID stable. A `LineEditor` calls `onEdit` when its value changes and `onSubmit` on plain Enter. A rejected edit or truncated paste blocks submission until recovery. A `TextArea` reports accepted edits with `onEdit` and inserts a new line on Enter. Read the editor directly in these synchronous callbacks.

@@ -356,7 +356,7 @@ test("rejected queries preserve the previous search and leave the editor usable"
   const view = new SessionView();
   view.transcript.push({ text: "対象" });
   assert.ok(view.find("対象"));
-  for (const invalid of ["x".repeat(1025), "字".repeat(342), "\r\n", "\u2028", "\ud800"]) {
+  for (const invalid of ["x".repeat(1025), "字".repeat(342), "\r\n", "\u2028", "\ud800", "a\u200c", "b\u202ec"]) {
     assert.throws(() => view.find(invalid), RangeError);
     assert.equal(view.query, "対象");
   }

@@ -12,7 +12,6 @@ const themes = {
   dark: { paper:0x161917, ink:0xe3e4de, muted:0xa4aaa1, rule:0x464a44, selected:0x242923,
     accent:0xff9a6e, code:0x9fc9df, added:0x92dca7, removed:0xffac94, addBg:0x203828, delBg:0x412826, mark:0xe8bd76 },
 };
-const encoder = new TextEncoder();
 const normal = text => text.normalize("NFC").toLowerCase();
 const bodySource = entry => normal(entry.text.replace(/\t/g," "));
 const bounded = (n, lo, hi) => Math.max(lo, Math.min(n,hi));
@@ -227,9 +226,7 @@ export class SessionView {
   }
   find(query, direction=1, repeat=false) {
     if (typeof query !== "string") throw new TypeError("query");
-    if (query.length>1024 || /[\x00-\x1f\x7f-\x9f\u2028\u2029]/.test(query) || !query.isWellFormed())
-      throw new RangeError("Expected a single line");
-    if (encoder.encode(query).length>1024) throw new RangeError("query");
+    if (!LineEditor.isValid(query,1024)) throw new RangeError("Expected a single line");
     if (direction!==1 && direction!==-1) throw new RangeError("search range");
     const previous=repeat && query===this.#term ? this.#matchFor(this.selected) : undefined;
     const hit=search(this.#log,this.index,normal(query),direction,previous);

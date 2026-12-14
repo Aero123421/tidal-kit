@@ -48,7 +48,10 @@ function draw(changeImage=true) {
   const entry=view.selected;
   if (changeImage && entry?.image) show(entry.image);
   $("#position").textContent=cols+" × "+(rows+3)+"   /   Zig + Wasm";
-  $("#readerStatus").textContent=labels.value && log.find(labels.value)<0 ? language("該当なし","No matches") :
+  const valid=LineEditor.isValid(labels.value,1024);
+  labels.setAttribute("aria-invalid",String(!valid));
+  $("#readerStatus").textContent=!valid ? language("検索できない文字があります","Invalid search text") :
+    labels.value && log.find(labels.value)<0 ? language("該当なし","No matches") :
     (view.following?language("末尾を追従中","Following"):language("選択中","Selected"))+"   "+(view.index+1)+" / "+log.length;
   $("#fold").textContent=entry && view.collapsed(entry)?language("開く","Expand"):language("折りたたむ","Collapse");
   $("#accessible").textContent=entry?[entry.agent,entry.title,entry.text].join(" "):"";
@@ -130,6 +133,7 @@ for(const [id,key] of Object.entries({prev:"up",next:"down",fold:"enter",end:"en
 function search(repeat=false) {
   const safe=labels.value.toWellFormed().replace(/[\x00-\x1f\x7f-\x9f\u2028\u2029]/g," ");
   if (safe!==labels.value) labels.value=safe;
+  if (!LineEditor.isValid(safe,1024)) { draw(false); return; }
   if (safe) view.find(safe,1,repeat);
   else {view.find("");view.follow();}
   draw();

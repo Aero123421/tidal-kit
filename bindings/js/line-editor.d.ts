@@ -28,13 +28,16 @@ export interface LineEditorView extends Colors {
 
 /** Single line, with UTF-16 offsets snapped to grapheme boundaries. */
 export declare class LineEditor {
+  /** Check a committed line with the same Unicode rules as assignment.
+   * maxBytes defaults to 8192 and must be in 1..65536. */
+  static isValid(text: string, maxBytes?: number): boolean;
   constructor(options?: LineEditorOptions);
   /** Replaced when setting value. Stable across edits, undo and redo. */
   readonly inputKey: symbol;
   /** Compare only on this editor. Changes on assignment, accepted edits,
    * undo and redo. Moving, selecting and rejected edits keep it stable. */
   readonly revision: bigint;
-  /** Setting value resets the selection, cursor and undo history. Invalid input throws. */
+  /** Setting value resets the selection, cursor and undo history. Invalid text throws and blocks submission. */
   value: string;
   readonly cursor: number;
   readonly anchor: number;

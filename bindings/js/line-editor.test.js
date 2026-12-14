@@ -115,7 +115,7 @@ test("event ownership, word editing, extension and selection collapse", () => {
 
 test("word movement snaps outward and replacing the selection commits a new history branch", () => {
   // A prepended sign belongs to the grapheme, even if the word starts later.
-  const unit = "\u0600海";
+  const unit = "\u0d4e海";
   const ed = new LineEditor({ value: unit });
   ed.handle(key("left", { ctrl: true, shift: true }));
   assert.equal(ed.selectedText, unit);
@@ -478,4 +478,90 @@ test("revision retires stale suggestions across accepted edits, assignment, undo
   line.clearHistory();
   assert.equal(line.revision, assigned);
   assert.equal(line.canSubmit, false);
+});
+
+test("the generated single-line policy matches the checked-in Unicode source", async t => {
+  const { existsSync } = await import("node:fs");
+  if (!existsSync(new URL("../../src/unicode.zig", import.meta.url))) return t.skip("source checkout only");
+  const { execFileSync } = await import("node:child_process");
+  const { fileURLToPath } = await import("node:url");
+  execFileSync(process.execPath, [fileURLToPath(new URL("./line-editor-unicode.mjs", import.meta.url)), "--check"]);
+});
+
+test("invisible controls and detached half-spaces reject atomically through every line input path", async t => {
+  const ui = await Tidal.create(30, 2);
+  t.after(() => ui.destroy());
+  const focus = new Focus(), line = new LineEditor({ value: "keep" });
+  const submitted = [];
+  function paint() {
+    ui.draw(view(line, { id: "query", onSubmit: () => submitted.push(line.value) }), { focus });
+  }
+  const z = "\u200c";
+  for (const text of [
+    "x\u202ey", "\u200e", "\u2066", "\u061c", "\u0600", "\u200b", "\ufeff",
+    "\u00ad", "\ufffb", "\ufdd0", "\u{1fffe}", "\u{10ffff}", "\u{e0061}",
+    z, "a" + z, "ی" + z + z, "ب" + "\u064e".repeat(3) + z, "١" + z, "ـ" + z,
+  ]) {
+    assert.equal(LineEditor.isValid(text), false);
+    assert.throws(() => new LineEditor({ value: text }), RangeError);
+    for (const reject of [
+      () => assert.throws(() => { line.value = text; }, RangeError),
+      () => assert.equal(line.insert(text), false),
+      () => focus.dispatch(key("char", { text })),
+      () => focus.dispatch(paste(text)),
+    ]) {
+      line.value = "keep";
+      line.select(3, 1);
+      const revision = line.revision;
+      paint();
+      reject();
+      assert.equal(line.lastError, "control");
+      assert.equal(line.canSubmit, false);
+      assert.deepEqual([line.value, line.anchor, line.cursor, line.revision], ["keep", 3, 1, revision]);
+      assert.equal(line.undo(), false);
+      focus.dispatch(key("right"));
+      paint();
+      assert.ok(focus.dispatch(key("enter")));
+      assert.equal(line.canSubmit, false);
+    }
+  }
+  assert.deepEqual(submitted, []);
+  line.selectAll();
+  focus.dispatch(paste("می\u200cخواهم"));
+  focus.dispatch(key("enter"));
+  assert.deepEqual(submitted, ["می\u200cخواهم"]);
+});
+
+test("a leading ZWNJ uses retained text, including non-BMP marks and reversed selections", () => {
+  const z = "\u200c";
+  for (const prefix of ["ی", "ب\u0651\u064e", "ب\u{e0100}\u{e0101}"]) {
+    const line = new LineEditor({ value: prefix + "xx" });
+    line.select(line.value.length, prefix.length);
+    assert.ok(line.insert(z));
+    assert.equal(line.value, prefix + z);
+    assert.ok(line.undo());
+    assert.equal(line.selectedText, "xx");
+    line.handle(paste(z + "👩‍💻"));
+    assert.equal(line.value, prefix + z + "👩‍💻");
+  }
+  assert.ok(LineEditor.isValid("👩‍💻"));
+  assert.ok(LineEditor.isValid("海", 3));
+  assert.equal(LineEditor.isValid("海", 2), false);
+  assert.throws(() => LineEditor.isValid("ok", 0), RangeError);
+});
+
+test("JS and Wasm agree on Arabic attachment, control ranges and exceptional marks", async t => {
+  const ui = await Tidal.create(1, 1);
+  t.after(() => ui.destroy());
+  const area = ui.textArea();
+  function compare(text) {
+    let valid = true;
+    try { area.value = text; }
+    catch (e) { assert.ok(e instanceof RangeError); valid = false; }
+    assert.equal(LineEditor.isValid(text), valid, JSON.stringify(text));
+  }
+  for (let cp = 0x600; cp < 0x900; cp++) compare(String.fromCodePoint(cp) + "\u200c");
+  for (let cp = 0x2000; cp <= 0x2070; cp++) compare(String.fromCodePoint(cp));
+  for (const cp of [0x897, 0x1acf, 0x1171e, 0x11f5a, 0x1e6e6, 0x1e944, 0xe0100])
+    compare("ی" + String.fromCodePoint(cp) + "\u200c");
 });
