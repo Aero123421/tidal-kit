@@ -1770,7 +1770,16 @@ class MouseEvent:
 
 @dataclass(frozen=True)
 class FocusEvent:
+    """A blur during a foreground-only paste carries no text.
+
+    Pass it to the active input so it can reject the unfinished edit.
+    """
     focused: bool
+    paste_interrupted: bool = False
+
+    def __post_init__(self) -> None:
+        if type(self.paste_interrupted) is not bool or (self.paste_interrupted and self.focused):
+            raise ValueError("Only a focus loss can interrupt a paste")
 
 
 @dataclass(frozen=True)
@@ -1823,6 +1832,14 @@ class _Events:
         self.truncated = False
         self.started: Optional[int] = None
 
+    def interrupt(self, event: FocusEvent) -> FocusEvent:
+        # Win32 focus records can arrive between the start and end of a
+        # paste. The native gate drops the suffix, including the delimiter.
+        if not event.focused and self.started is not None:
+            self.reset()
+            return FocusEvent(False, paste_interrupted=True)
+        return event
+
     def decode(self, words: Union[C.Array[C.c_char], _Words],
                read_pixel: Optional[Callable[[], Optional[MousePixel]]] = None) -> Optional[Event]:
         kind, code, cp, flags, x, y = _EVENT.unpack_from(words)
@@ -1838,6 +1855,9 @@ class _Events:
         if kind == 4:
             self.reset()
             self.started = next(_input_order)
+        elif kind in (5, 6) and self.started is None:
+            # A manual decoder or a legacy prompt can still see the suffix.
+            return None
         elif kind == 5:
             if len(self.paste) < self.limit:
                 self.paste.append(cp)
@@ -3608,6 +3628,8 @@ class App:
                 event = self._events.decode(words, read_pixel)
                 if event is None:
                     continue
+                if self._focused_input and isinstance(event, FocusEvent):
+                    event = self._events.interrupt(event)
                 action = on_event(event)
             elif step == 2:
                 if on_tick is None:
@@ -5438,6 +5460,15 @@ class _Widget(_Owned):
             raise RuntimeError("Widget input failed")
         return result
 
+    def _edit_event(self, event: Event) -> Event:
+        # Python assembles complete pastes, so the native control has never
+        # seen PasteBegin. Cancel pointer capture, then use its normal
+        # truncated-paste path to block Enter on the old value.
+        if isinstance(event, FocusEvent) and event.paste_interrupted:
+            self._dispatch(_event_words(event))
+            return PasteEvent(b"", truncated=True)
+        return event
+
 
 @dataclass(frozen=True)
 class DiffInfo:
@@ -5806,6 +5837,7 @@ class Field(_Editable):
         return FieldResult(self._api.insert(self._ctx, data, len(data)))
 
     def handle(self, event: Event) -> FieldResult:
+        event = self._edit_event(event)
         if isinstance(event, PasteEvent):
             if type(event.data) is not bytes:
                 raise TypeError("Expected pasted bytes")
@@ -5960,6 +5992,7 @@ class TextArea(_Editable):
             raise ValueError("Text area rejected the insertion")
 
     def handle(self, event: Event) -> Edit:
+        event = self._edit_event(event)
         if not isinstance(event, PasteEvent):
             return Edit(self._dispatch(_event_words(event)))
         if type(event.data) is not bytes:
@@ -6022,6 +6055,7 @@ class _Filter(_Widget):
         self._api.reset(self._ctx)
 
     def handle(self, event: Event) -> Choice:
+        event = self._edit_event(event)
         if isinstance(event, PasteEvent):
             if type(event.data) is not bytes:
                 raise TypeError("Expected pasted bytes")
@@ -6161,32 +6195,34 @@ class _FocusedInput:
         self._paste_cutoff = -1
         self._buttons: set[str] = set()
 
-    def accept(self, event: Event) -> bool:
+    def filter(self, event: Event, events: _Events) -> Optional[Event]:
         if isinstance(event, FocusEvent):
             if self._focused != event.focused:
                 # A typed focus change can interrupt a raw paste between
-                # feed() calls. Do not deliver its tail after refocus.
+                # feed() calls. Only reject one started while focused.
+                if events.started is not None and events.started >= self._paste_cutoff:
+                    event = events.interrupt(event)
                 self._paste_cutoff = next(_input_order)
                 self._buttons.clear()
             self._focused = event.focused
-            return True
+            return event
         if not self._focused:
-            return False
-        if isinstance(event, PasteEvent):
-            return bool(getattr(event, "_started", self._paste_cutoff) >= self._paste_cutoff)
+            return None
+        if isinstance(event, PasteEvent) and getattr(event, "_started", self._paste_cutoff) < self._paste_cutoff:
+            return None
         if isinstance(event, MouseEvent):
             if event.button in ("left", "middle", "right"):
                 if event.kind == "press":
                     self._buttons.add(event.button)
                 elif event.button not in self._buttons:
-                    return False
+                    return None
                 elif event.kind == "release":
                     self._buttons.remove(event.button)
             elif event.button == "none" and event.kind in ("move", "release"):
                 if event.kind == "release" and not self._buttons:
-                    return False
+                    return None
                 self._buttons.clear()
-        return True
+        return event
 
 
 def _run_pick(picker: _Picker, controlling_tty: bool, inline_rows: int, mode: Optional[_Mode],
@@ -6198,8 +6234,10 @@ def _run_pick(picker: _Picker, controlling_tty: bool, inline_rows: int, mode: Op
 
     def update(event: Event) -> Action:
         nonlocal chosen
-        if not foreground.accept(event):
+        received = foreground.filter(event, app._events)
+        if received is None:
             return Action.IGNORE
+        event = received
         # Allow one copied line, including its terminator. Pass invalid input
         # through to the widget so Enter cannot confirm a stale selection.
         if isinstance(event, PasteEvent) and event.data.endswith((b"\r", b"\n")):
@@ -6907,8 +6945,11 @@ class TestScreen:
         for event in events:
             if self._quit_on_ctrl_c and event == interrupt:
                 return self._apply(Action.QUIT)
-            if self._foreground is not None and not self._foreground.accept(event):
-                continue
+            if self._foreground is not None:
+                received = self._foreground.filter(event, self._decoder._events)
+                if received is None:
+                    continue
+                event = received
             if isinstance(event, FocusEvent):
                 self._focused = event.focused
                 if self._focused:

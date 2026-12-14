@@ -85,7 +85,7 @@ class TestApp(unittest.TestCase):
             screen.send(blur)
             screen.send(resume)
             screen.feed(b"\x1b[201~")
-            self.assertEqual(seen[-2:], [blur, resume])
+            self.assertEqual(seen[-2:], [FocusEvent(False, paste_interrupted=True), resume])
             self.assertEqual(screen.feed(b"\x1b[O\x03"), Action.QUIT)
             self.assertEqual(seen[-1], blur)
         for opt in (True, False):
@@ -95,6 +95,62 @@ class TestApp(unittest.TestCase):
                 screen.feed(b"\x1b[O\x03\x1b[I\x03")
                 ctrl_c = KeyEvent("char", "c", ctrl=True)
                 self.assertEqual(seen, [blur, resume, ctrl_c] if opt else [blur, ctrl_c, resume, ctrl_c])
+
+    def test_blur_during_paste_cannot_confirm_an_old_choice(self):
+        # A Windows FOCUS_EVENT is a separate record, even inside a VT paste.
+        for cls in (tidal.Picker, tidal.MultiPicker):
+            with self.subTest(cls=cls), cls(["apple", "berry"]) as picker:
+                results = []
+                with TestScreen(24, 6, picker.draw, lambda e: results.append(picker.handle(e)),
+                                focused_input=True) as screen:
+                    screen.snapshot()
+                    screen.feed(b"\x1b[200~ber")
+                    screen.send(FocusEvent(False))
+                    screen.send(FocusEvent(True))
+                    screen.feed(b"ry\x1b[201~\r")
+                    self.assertEqual(picker.confirmation, tidal.PickConfirmation.REJECTED)
+                    self.assertEqual(results[-1], tidal.Choice.REJECTED)
+                    self.assertNotIn(tidal.Choice.CHOSEN, results)
+                    self.assertEqual(picker.query, "")
+                    screen.feed(b"\x1b[B\r")
+                    self.assertEqual(results[-1], tidal.Choice.CHOSEN)
+                    self.assertEqual(picker.selected, 1)
+
+    def test_an_interrupted_paste_leaves_editors_unchanged_and_allows_a_new_paste(self):
+        with self.assertRaises(ValueError):
+            FocusEvent(True, paste_interrupted=True)
+        for cls, rejected in ((tidal.Field, tidal.FieldResult.REJECTED), (tidal.TextArea, tidal.Edit.REJECTED)):
+            with self.subTest(cls=cls), cls("saved") as editor:
+                results = []
+                with TestScreen(24, 6, editor.draw, lambda e: results.append(editor.handle(e)),
+                                focused_input=True) as screen:
+                    screen.feed(b"\x1b[200~abc")
+                    screen.send(FocusEvent(False))
+                    self.assertEqual(results[-1], rejected)
+                    screen.send(FocusEvent(True))
+                    screen.feed(b"123\x1b[201~")
+                    self.assertEqual(editor.text, "saved")
+                    if cls is tidal.Field:
+                        self.assertFalse(editor.can_submit)
+                    screen.feed(b"\x1b[200~ok\x1b[201~")
+                    self.assertIn("ok", editor.text)
+                    self.assertNotIn("abc", editor.text)
+
+    def test_raw_paste_remains_intact_and_background_paste_is_silent(self):
+        for guard in (False, True):
+            events = []
+            with TestScreen(24, 6, lambda ui: None, events.append, focused_input=guard) as screen:
+                if guard:
+                    screen.send(FocusEvent(False))
+                screen.feed(b"\x1b[200~abc")
+                if guard:
+                    screen.send(FocusEvent(True))
+                screen.send(FocusEvent(False))
+                screen.send(FocusEvent(True))
+                screen.feed(b"123\x1b[201~")
+                self.assertEqual(events, ([FocusEvent(False), FocusEvent(True)] if guard else []) +
+                                 [FocusEvent(False), FocusEvent(True)] +
+                                 ([] if guard else [PasteEvent(b"abc123")]))
 
     def test_focused_input_matches_each_button_and_resets_on_blur(self):
         seen = []

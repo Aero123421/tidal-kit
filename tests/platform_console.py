@@ -384,10 +384,10 @@ def windows_worker(exe, queue_preview=False):
         require(any(tag == 1 and down and unit == ord("x") for tag, down, _, _, _, unit, _ in events),
                 "Console typeahead was lost")
 
-    def check_paste_recovery(gesture):
-        def vt(data):
-            return b"".join(key(unit) for unit in data)
+    def vt(data):
+        return b"".join(key(unit) for unit in data)
 
+    def check_paste_recovery(gesture):
         def quiet():
             count = DWORD()
             end = time.monotonic() + TIMEOUT
@@ -532,7 +532,7 @@ def windows_worker(exe, queue_preview=False):
         check_pipeline(choose, lines, select_second, "東京\n".encode())
         check_pipeline(choose, lines, key(27, vk=27), b"")
         # Background filtering, check-all and Enter must not change the result.
-        hidden = b"".join(key(unit) for unit in b"\x1b[200~alpha\x1b[201~") + shortcut("T") + key(13, vk=13)
+        hidden = vt(b"\x1b[200~alpha\x1b[201~") + shortcut("T") + key(13, vk=13)
         check_pipeline(choose + ["--multi"], lines,
                        focus_event(False) + hidden + focus_event(True) + select_second, "東京\n".encode())
         # Files reads the console with both standard streams redirected.
@@ -569,6 +569,18 @@ def windows_worker(exe, queue_preview=False):
             check_pipeline([str(exe.with_name("worker.exe"))], source, key(13, vk=13), digest)
         if dll.is_file():
             check_private_handles(library)
+            # Win32 focus reports can split a forwarded paste. The Python
+            # host assembles whole pastes and must still reject the first
+            # Enter. A deliberate Down and Enter chooses the second item.
+            interrupted = (vt(b"\x1b[200~ber") + focus_event(False) + focus_event(True) +
+                           vt(b"ry\x1b[201~") + key(13, vk=13))
+            picker = (
+                "import sys; sys.path.insert(0, sys.argv[1]); import tidal; "
+                "result = tidal.pick_many(['apple', 'berry'], controlling_tty=True, library=sys.argv[2]); "
+                "sys.stdout.buffer.write(str(result).encode('ascii'))"
+            )
+            check_pipeline([sys.executable, "-I", "-B", "-c", picker, str(ROOT / "bindings/python"), str(dll)],
+                           None, interrupted + select_second, b"(1,)", mouse=True)
     finally:
         for fd in handles:
             os.close(fd)

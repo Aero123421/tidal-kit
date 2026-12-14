@@ -583,6 +583,8 @@ with TestScreen(20, 2, lambda ui: None, seen.append, focused_input=True) as scre
 
 The loop drops keys, mouse events and pasted input between the terminal's focus reports. Both focus events and worker notifications still arrive. Cancel local drag previews on focus loss. Held motion and releases require a matching button press since the last focus loss or unheld mouse movement. Terminal support for focus reporting varies.
 
+On Windows a console can report focus loss partway through a paste. With `focused_input=True`, the blur then has `event.paste_interrupted` set. No partial text reaches your handler. Pass the blur to the active picker or field with `control.handle(event)` so a following Enter cannot confirm the previous value. Move to another choice or edit the field to recover. You can reproduce this with `screen.feed(b"\x1b[200~ber")`, `screen.send(FocusEvent(False))`, `screen.send(FocusEvent(True))` and `screen.feed(b"ry\x1b[201~\r")`. An escape sequence inside the text itself stays part of the paste.
+
 The built-in Ctrl+C exit still works. With `quit_on_ctrl_c=False`, Ctrl+C follows the same rule as other keys. The [stalled paste gesture](#exit-a-standalone-cli-on-posix-signals) remains independent. For a change of dialog or document within the same terminal, use [`focus.invalidate()`](#route-focus-and-modal-input).
 
 ### Request a frame while a value is changing

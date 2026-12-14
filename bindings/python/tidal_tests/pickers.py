@@ -43,6 +43,34 @@ class TestPick(unittest.TestCase):
                 self.assertEqual(prompt(["one", "two"]), expected)
                 bind.return_value.tidal_app_open_ex.assert_called_once_with(1, 0, 0, 0)
 
+    def test_native_blur_interrupts_a_partial_paste_in_both_prompt_hosts(self):
+        # A Win32 focus record can occur within a bracketed paste. Older
+        # libraries still supply the tail. The guarded App never receives it.
+        for prompt, expected in ((pick, 1), (pick_many, (1,)), (None, 1)):
+            with self.subTest(prompt=prompt), legacy_app_api() as bind:
+                start = [(4,), (5, 0, ord("b")), (3, 0, 0), (3, 0, 1)]
+                tail = [(5, 0, ord("e")), (6,)] if prompt else []
+                actions = [(1, 1), (1, 6), (1, 1)]  # Enter, Down, Enter
+                steps = iter([(32, 6), *start, *tail, *actions])
+
+                def poll(session, redraw, words, waker, timeout):
+                    record = next(steps)
+                    words[:] = (*record, *(0,) * (6 - len(record)))
+                    return 3 if record[0] == 32 else 1
+
+                bind.return_value.tidal_app_poll.side_effect = poll
+                if prompt:
+                    actual = prompt(["apple", "berry"])
+                else:
+                    with Picker(["apple", "berry"]) as picker, App(focused_input=True) as app:
+                        def update(event):
+                            if picker.handle(event) is Choice.CHOSEN:
+                                return Action.QUIT
+                        app.run(picker.draw, update)
+                        actual = picker.selected
+                self.assertEqual(actual, expected)
+                self.assertEqual(list(steps), [])
+
     def test_eof_and_terminal_errors(self):
         for prompt in (pick, pick_many):
             with self.subTest(prompt=prompt), legacy_app_api() as bind:
