@@ -146,11 +146,12 @@ let draft, result;
 await runApp({
   terminal: "stderr", mouse: true, focus: true,
   draw(ui, frame) {
-    draft ??= ui.textArea({ maxBytes: 65536 });
+    draft ??= ui.textArea({ maxBytes: 65536, wrap: "word" });
     ui.clear();
     const y = ui.height > 1 ? 1 : 0;
     if (y) ui.text(0, 0, !draft.canSubmit ? "Input rejected · edit or Esc" : "Ctrl+D save · Esc cancel");
-    draft.draw(ui, { y, focused: frame.focused });
+    const height = draft.heightForWidth(ui.width, ui.height - y);
+    draft.draw(ui, { y, height, focused: frame.focused });
   },
   onEvent(event, { stop }) {
     if (event.type === "key" && event.code === "escape") return stop();
@@ -168,6 +169,10 @@ if (result !== undefined) process.stdout.write(result);
 ```
 
 Create the editor once on its own screen. The screen releases it on shutdown. Call `draft.destroy()` earlier when removing an editor permanently. To put it in a focusable layout, use `view(draft, { id: "body" })` and route events through `focus.dispatch(event)`. Tab then moves focus. In direct use, Tab inserts a tab. Mouse events use absolute screen cells even when drawing in a region.
+
+The note grows up to the available height. `draft.heightForWidth(width, maxRows)` counts editable rows at a width of 0–8,192 cells without changing the viewport. Omit the cap for the full count. A zero width or cap returns zero. At positive widths an empty note needs one row, and an exactly full final row needs another row for the caret.
+
+Set `draft.wrap` to `"word"` to prefer breaks after ASCII spaces and tabs, or `"glyph"` to break at grapheme boundaries. Both preserve whitespace, tabs and original line endings. Tabs restart every four cells on each visual row. An oversized cluster appears as `…`. The default `null` scrolls horizontally. The mode persists across `value` assignments. Switching modes preserves selection, history and revision and ends a drag. Redraw before using the mouse. Up, Down and Page keys follow the displayed rows. Home, End, `state` and `moveTo` use logical lines.
 
 - Arrows, Shift selection, Backspace and Delete operate on whole Unicode 17 extended grapheme clusters. For example, one Backspace removes `क्षि` or a letter with five combining marks. CRLF also moves and deletes as one unit.
 - `draft.state` reports zero-based `row` and terminal-cell `column`, plus `lineCount`. The half-open `selectionStart` and `selectionEnd` count UTF-8 bytes. Read `draft.selectedText` to get the selected string.
@@ -1196,7 +1201,7 @@ import { CanvasRenderer } from "./canvas.js";
 import { bindCanvasPointer, bindTextInput } from "./browser-input.js";
 
 const ui = await Tidal.create(40, 4);
-const note = ui.textArea(), focus = new Focus();
+const note = ui.textArea({ wrap: "word" }), focus = new Focus();
 const canvas = document.querySelector("#preview");
 const screen = new CanvasRenderer(canvas.getContext("2d"));
 const entry = document.querySelector("#entry");

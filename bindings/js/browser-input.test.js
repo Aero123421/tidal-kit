@@ -366,3 +366,27 @@ test("clipboard ignores IME, private editors, stale layouts and failed transfers
   assert.equal(entry.transfer("cut"), undefined);
   assert.equal(line.value, "new");
 });
+
+test("reflow keeps IME and beforeinput attached to the same logical selection", async t => {
+  const { focus, note, paint, target } = await setup(t);
+  note.value = "abc defg";
+  note.selectBytes(4, 8);
+  paint();
+  focus.focus("note");
+  target.emit("compositionstart");
+  target.insert("とう", "insertCompositionText", { isComposing: true });
+  note.wrap = "word";
+  paint();
+  target.emit("compositionend", { data: "東京" });
+  target.insert("東京");
+  assert.equal(note.value, "abc 東京");
+  for (const move of [false, true]) {
+    const edit = { inputType: "insertText", data: "!" };
+    target.emit("beforeinput", edit);
+    note.wrap = move ? null : "glyph";
+    if (move) note.moveTo(0, 0);
+    paint();
+    target.emit("input", edit);
+    assert.equal(note.value, "abc 東京!");
+  }
+});

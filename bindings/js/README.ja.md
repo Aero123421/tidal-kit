@@ -114,11 +114,12 @@ let draft, result;
 await runApp({
   terminal: "stderr", mouse: true, focus: true,
   draw(ui, frame) {
-    draft ??= ui.textArea({ maxBytes: 65536 });
+    draft ??= ui.textArea({ maxBytes: 65536, wrap: "word" });
     ui.clear();
     const y = ui.height > 1 ? 1 : 0;
     if (y) ui.text(0, 0, !draft.canSubmit ? "Input rejected · edit or Esc" : "Ctrl+D save · Esc cancel");
-    draft.draw(ui, { y, focused: frame.focused });
+    const height = draft.heightForWidth(ui.width, ui.height - y);
+    draft.draw(ui, { y, height, focused: frame.focused });
   },
   onEvent(event, { stop }) {
     if (event.type === "key" && event.code === "escape") return stop();
@@ -136,6 +137,10 @@ if (result !== undefined) process.stdout.write(result);
 ```
 
 エディターは画面ごとに一度だけ作ります。画面を破棄すると自動で解放されます。先に取り除く場合は `draft.destroy()` を呼びます。レイアウトに組み込むには `view(draft, { id: "body" })` を配置し、入力を `focus.dispatch(event)` に渡します。この場合 Tab でフォーカスが移動します。直接入力を渡す場合は Tab でタブ文字を挿入します。領域内に描画してもマウスの座標は画面左上を基準とするセル単位です。
+
+このメモ欄は入力に合わせて画面の下端まで広がります。`draft.heightForWidth(width, maxRows)` は表示位置を動かさず、指定した幅（0～8,192 セル）で編集に必要な表示行数を返します。上限を省くと全行を数え、幅か上限が 0 なら 0 を返します。幅がある場合、空のメモにも 1 行、末尾が行幅ぴったりならカーソル用にさらに 1 行が必要です。
+
+`draft.wrap` に `"word"` を指定すると半角空白やタブの直後を優先し、`"glyph"` では書記素クラスタの境界で折り返します。どちらも空白、タブ、元の改行を保持します。タブ位置は表示行の先頭から 4 セルごとです。幅に収まらないクラスタは `…` と表示します。既定の `null` では横スクロールします。`value` を代入しても折り返し設定は変わりません。設定を切り替えると選択範囲、履歴、リビジョンを保ったままドラッグを終了します。マウス操作の前に再描画してください。上下矢印と Page Up・Page Down は表示行、Home・End と `state`、`moveTo` は元の論理行を基準にします。
 
 - 矢印、Shift での選択、Backspace、Delete は Unicode 17 の拡張書記素クラスタ単位です。たとえば `क्षि` や結合記号が 5 個付いた文字は Backspace 1 回で削除できます。CRLF も一度に移動、削除します。
 - `draft.state` の `row` と `column` は 0 起点の行と端末のセル列、`lineCount` は総行数です。選択範囲の `selectionStart` と `selectionEnd` は UTF-8 のバイト位置で、終端を含みません。選択した文字列は `draft.selectedText` で取得できます。
@@ -1094,7 +1099,7 @@ import { CanvasRenderer } from "./canvas.js";
 import { bindCanvasPointer, bindTextInput } from "./browser-input.js";
 
 const ui = await Tidal.create(40, 4);
-const note = ui.textArea(), focus = new Focus();
+const note = ui.textArea({ wrap: "word" }), focus = new Focus();
 const canvas = document.querySelector("#preview");
 const screen = new CanvasRenderer(canvas.getContext("2d"));
 const entry = document.querySelector("#entry");

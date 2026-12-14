@@ -1,6 +1,10 @@
 // A Wasm editor lives on its creating screen. The screen's scratch buffer
 // may be relocated on any call, so retain neither pointers nor borrowed views.
 const areaToken = Symbol("TextArea");
+const areaWraps = ["word", "glyph", null];
+// Pointer geometry can expire without changing the document or invalidating
+// the selection targeted by an in-flight paste or browser composition.
+export const areaLayout = Symbol("TextArea layout");
 const areaEncoder = new TextEncoder();
 const areaDecoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 const areaEffects = ["ignored", "moved", "edited", "rejected"];
@@ -28,11 +32,13 @@ export class TextArea {
   #ptr;
   #limit;
   #screenRevision;
+  #layout = 0;
+  get [areaLayout]() { return this.#layout; }
   #pasteBarrier = 0;
   #rejected = false;
   #cursor = Symbol();
 
-  constructor(token, owner, { value = "", maxBytes = 65536 } = {}) {
+  constructor(token, owner, { value = "", maxBytes = 65536, wrap = null } = {}) {
     if (token !== areaToken) throw new TypeError("Use ui.textArea({ value })");
     if (!Number.isInteger(maxBytes) || maxBytes < 1 || maxBytes > areaLimit)
       throw new RangeError("maxBytes must be an integer in 1..1048576");
@@ -44,7 +50,13 @@ export class TextArea {
     if (!this.#ptr) throw new RangeError("Could not create TextArea. Check text, byte limit and memory.");
     this.#owner = owner;
     this.#limit = maxBytes;
-    owner.owned.add(this.#release);
+    try {
+      if (wrap !== null) this.wrap = wrap;
+      owner.owned.add(this.#release);
+    } catch (error) {
+      this.#release();
+      throw error;
+    }
   }
 
   #release = () => {
@@ -63,6 +75,39 @@ export class TextArea {
   #open() {
     if (!this.#owner) throw new Error("TextArea is closed");
     return this.#owner;
+  }
+
+  get wrap() {
+    const { wasm } = this.#open();
+    if (!wasm.tidal_textarea_wrap) throw new Error("TextArea wrap requires a matching tidal.wasm");
+    const mode = areaWraps[wasm.tidal_textarea_wrap(this.#ptr)];
+    if (mode === undefined) throw new Error("Cannot read TextArea wrap");
+    return mode;
+  }
+
+  set wrap(value) {
+    const { wasm, ui } = this.#open();
+    const mode = areaWraps.indexOf(value);
+    if (mode < 0) throw new RangeError("Expected word, glyph or null for TextArea wrap");
+    if (!wasm.tidal_textarea_set_wrap) throw new Error("TextArea wrap requires a matching tidal.wasm");
+    if (this.wrap === value) return;
+    if (wasm.tidal_textarea_set_wrap(this.#ptr, mode) !== 1)
+      throw new Error("Cannot set TextArea wrap. Check available memory.");
+    this.#layout++;
+    this.#screenRevision = undefined;
+    ui._editorCursor(this.#cursor);
+  }
+
+  heightForWidth(width, maxRows = 0xffffffff) {
+    const { wasm } = this.#open();
+    if (!wasm.tidal_textarea_height) throw new Error("heightForWidth requires a matching tidal.wasm");
+    if (!Number.isInteger(width) || width < 0 || width > 8192)
+      throw new RangeError("Expected width in 0..8192");
+    if (!Number.isInteger(maxRows) || maxRows < 0 || maxRows > 0xffffffff)
+      throw new RangeError("Expected maxRows in 0..4294967295");
+    const rows = wasm.tidal_textarea_height(this.#ptr, width, maxRows);
+    if (rows < 0 || rows === 0xffffffff) throw new Error("Cannot measure TextArea height");
+    return rows;
   }
 
   get state() {

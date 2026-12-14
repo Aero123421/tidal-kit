@@ -226,7 +226,8 @@ test("older editors still accept input without the optional cursor operations", 
     const { exports: api } = await instantiate(...args);
     return { exports: { ...api, tidal_textarea_select: undefined, tidal_textarea_selected: undefined,
       tidal_textarea_move_to: undefined, tidal_textarea_revision: undefined, tidal_textarea_modified: undefined,
-      tidal_textarea_mark_saved: undefined, tidal_textarea_find: undefined, tidal_textarea_cancel_paste: undefined } };
+      tidal_textarea_mark_saved: undefined, tidal_textarea_find: undefined, tidal_textarea_cancel_paste: undefined,
+      tidal_textarea_wrap: undefined, tidal_textarea_set_wrap: undefined, tidal_textarea_height: undefined } };
   });
   const ui = await screen(t);
   const area = ui.textArea({ value: "old" });
@@ -239,6 +240,10 @@ test("older editors still accept input without the optional cursor operations", 
   assert.throws(() => area.modified, /matching/);
   assert.throws(() => area.markSaved(1n), /matching/);
   assert.throws(() => area.find("old"), /matching/);
+  assert.throws(() => ui.textArea({ wrap: "word" }), /matching/);
+  assert.throws(() => area.wrap, /matching/);
+  assert.throws(() => { area.wrap = "glyph"; }, /matching/);
+  assert.throws(() => area.heightForWidth(1), /matching/);
   assert.equal(area.value, "old!");
 });
 
@@ -454,11 +459,178 @@ test("a delayed terminal paste cannot replace a newer search selection or docume
     assert.equal(area.revision, revision);
     assert.deepEqual(area.state, state);
   }
+  // Publish the replacement document before beginning a fresh paste.
+  ui.draw(view(area, { id: "draft" }), { focus });
   begin();
   assert.equal(area.find("abc"), false);
   assert.throws(() => area.find("\udfff"), RangeError);
   area.markSaved();
+  area.wrap = "word";
+  ui.draw(view(area, { id: "draft" }), { focus });
   finish();
   assert.equal(area.value, "defx");
   assert.equal(area.modified, true);
+});
+
+test("soft wrap measures editable rows without changing the logical document or hit map", async t => {
+  const ui = await screen(t, 6, 3);
+  const area = ui.textArea();
+  assert.equal(area.wrap, null);
+  assert.equal(area.heightForWidth(1), 1);
+  area.value = "abc defg";
+  const { revision, inputKey, state } = area;
+  assert.equal(area.heightForWidth(6), 1);
+  area.wrap = "word";
+  assert.equal(area.heightForWidth(0), 0);
+  assert.equal(area.heightForWidth(6, 0), 0);
+  assert.equal(area.heightForWidth(6, 1), 1);
+  assert.equal(area.heightForWidth(6), 2);
+  assert.equal(area.heightForWidth(8192, 0xffffffff), 1);
+  area.draw(ui);
+  assert.equal(ui.cellAt(0, 1).text, "d");
+  assert.deepEqual(ui.textCursor, { x: 4, y: 1 });
+  assert.deepEqual(area.state, state);
+  assert.equal(area.revision, revision);
+  assert.equal(area.inputKey, inputKey);
+  assert.equal(area.modified, false);
+  area.handle(mouse(0, 0));
+  area.wrap = "word";
+  assert.equal(area.heightForWidth(2, 3), 3);
+  assert.equal(area.handle(mouse(0, 1, "move")), "moved");
+  assert.equal(area.selectedText, "abc ");
+  area.wrap = "glyph";
+  assert.equal(ui.textCursor, null);
+  assert.equal(area.handle(mouse(1, 0, "release")), "ignored");
+  assert.equal(area.handle(mouse(1, 0)), "ignored");
+  assert.equal(area.selectedText, "abc ");
+  area.draw(ui);
+  assert.equal(ui.cellAt(0, 1).text, "f");
+  area.handle(mouse(0, 1));
+  assert.equal(area.state.selectionStart, 6);
+  area.value = "abcdef";
+  assert.equal(area.wrap, "glyph");
+  assert.equal(area.heightForWidth(3), 3);
+  area.value = "A海B";
+  assert.equal(area.heightForWidth(3), 2);
+  area.moveTo(0, 0);
+  area.draw(ui, { width: 1 });
+  assert.equal(ui.cellAt(0, 1).text, "…");
+});
+
+test("wrap toggles preserve source bytes, rejection, clipboard and edit history", async t => {
+  const ui = await screen(t), value = "  a\t海 \r\ne\u0301🍊 ";
+  const area = ui.textArea({ value, wrap: "glyph" });
+  assert.equal(area.wrap, "glyph");
+  area.selectBytes(4, 7);
+  const { state, revision } = area;
+  assert.equal(area.handle(ctrl("x")), "edited");
+  assert.equal(area.handle(paste("", true)), "rejected");
+  area.wrap = "word";
+  assert.equal(area.modified, true);
+  assert.equal(area.canSubmit, false);
+  assert.equal(area.handle(ctrl("z")), "edited");
+  assert.equal(area.value, value);
+  assert.equal(area.revision, revision);
+  assert.equal(area.modified, false);
+  assert.deepEqual(area.state, state);
+  area.wrap = null;
+  assert.equal(area.wrap, null);
+  assert.equal(area.handle(ctrl("y")), "edited");
+  assert.equal(area.handle(ctrl("v")), "edited");
+  assert.equal(area.value, value);
+  assert.equal(area.heightForWidth(2), 2);
+});
+
+test("a growing wrapped view keeps logical positions, routes visual arrows and cancels stale capture", async t => {
+  let area, edits = 0, cancellations = 0, clicks = 0;
+  const focus = new Focus();
+  const app = await TestScreen.create({
+    width: 6, height: 4,
+    draw(ui) {
+      area ??= ui.textArea({ wrap: "word", value: "abc defg" });
+      const height = area.heightForWidth(ui.width, ui.height - 1);
+      ui.draw(column({}, view(area, {
+        id: "body", height, onEdit() { edits++; }, onPointerCancel() { cancellations++; },
+        onEvent(e) { if (e.type === "mouse") clicks++; },
+      }), button("OK", { id: "ok" })), { focus });
+    },
+    onEvent(event) { focus.dispatch(event); },
+  });
+  t.after(() => app.close());
+  assert.deepEqual((await app.render()).rows.slice(0, 2).map(s => s.trim()), ["abc", "defg"]);
+  assert.equal(focus.bounds("ok").y, 2);
+  area.moveTo(0, 0);
+  app.press("down", { shift: true });
+  assert.equal(area.selectedText, "abc ");
+  assert.equal(area.state.row, 0);
+  assert.equal(area.state.column, 4);
+  app.dispatch(mouse(0, 0));
+  assert.equal(focus.capturedId, "body");
+  area.wrap = "glyph";
+  assert.equal(focus.capturedId, undefined);
+  assert.equal(focus.hit(0, 0), undefined);
+  await app.render();
+  assert.equal(cancellations, 1);
+  app.dispatch(mouse(0, 1, "release"));
+  assert.equal(area.state.selectionStart, 0);
+  app.dispatch(mouse(0, 1));
+  assert.equal(area.state.column, 6);
+  area.wrap = "word";
+  app.dispatch(mouse(0, 0));
+  assert.equal(clicks, 2);
+  assert.equal(cancellations, 2);
+  const state = area.state;
+  app.resize(10, 3);
+  await app.render();
+  assert.deepEqual(area.state, state);
+  assert.equal(focus.bounds("ok").y, 1);
+  assert.equal(edits, 0);
+  app.paste("海");
+  assert.equal(edits, 1);
+  assert.equal(area.value, "abc de海fg");
+});
+
+test("invalid wrap and height arguments leave a live editor intact", async t => {
+  const ui = await screen(t), area = ui.textArea({ wrap: null });
+  for (const wrap of [false, 0, "none", "WORD", {}, ["word"]]) {
+    assert.throws(() => ui.textArea({ wrap }), RangeError);
+    assert.throws(() => { area.wrap = wrap; }, RangeError);
+  }
+  assert.throws(() => { area.wrap = undefined; }, RangeError);
+  for (const n of [null, -1, 1.5, 2 ** 32, NaN, Infinity, false, "2"]) {
+    assert.throws(() => area.heightForWidth(n), RangeError);
+    assert.throws(() => area.heightForWidth(1, n), RangeError);
+  }
+  assert.throws(() => area.heightForWidth(8193), RangeError);
+  assert.equal(area.wrap, null);
+  area.destroy();
+  assert.throws(() => area.wrap, /closed/);
+  assert.throws(() => { area.wrap = null; }, /closed/);
+  assert.throws(() => area.heightForWidth(6), /closed/);
+});
+
+test("wrap allocation failure releases a new editor once and leaves an existing editor usable", async t => {
+  const instantiate = WebAssembly.instantiate;
+  let releases = 0, mode = 2;
+  t.mock.method(WebAssembly, "instantiate", async (...args) => {
+    const { exports: api } = await instantiate(...args);
+    return { exports: { ...api, tidal_textarea_wrap: () => mode, tidal_textarea_set_wrap: () => 0,
+      tidal_textarea_height: () => -1, tidal_textarea_destroy(ptr) {
+        releases++;
+        api.tidal_textarea_destroy(ptr);
+      } } };
+  });
+  const ui = await screen(t);
+  assert.throws(() => ui.textArea({ wrap: "word" }), /memory/);
+  assert.equal(releases, 1);
+  const area = ui.textArea({ value: "ok" });
+  area.draw(ui);
+  assert.throws(() => { area.wrap = "glyph"; }, /memory/);
+  assert.equal(area.wrap, null);
+  assert.equal(area.handle(mouse(1, 0)), "moved");
+  assert.throws(() => area.heightForWidth(4), /measure/);
+  mode = -1;
+  assert.throws(() => area.wrap, /Cannot read/);
+  ui.destroy();
+  assert.equal(releases, 2);
 });

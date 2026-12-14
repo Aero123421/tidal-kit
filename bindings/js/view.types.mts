@@ -37,3 +37,12 @@ detach();
 declare const canvas: HTMLCanvasElement;
 const renderer = new CanvasRenderer(canvas.getContext("2d")!);
 bindCanvasPointer(canvas, renderer, focus, () => {}, { hover: true })();
+
+const draft = ui.textArea({ wrap: "word" });
+const rows: number = draft.heightForWidth(ui.width, ui.height);
+draft.wrap = "glyph";
+draft.wrap = null;
+// @ts-expect-error Disable soft wrapping with null.
+draft.wrap = "none";
+// @ts-expect-error The read-only wrapper always has a wrap mode.
+ui.wrappedHeight("abc", 3, { wrap: null });

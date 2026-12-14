@@ -693,6 +693,8 @@ export interface TextAreaOptions {
   value?: string;
   /** UTF-8 byte limit, 1..1,048,576. Default 65,536. */
   maxBytes?: number;
+  /** Soft wrapping without added line breaks. Default null scrolls horizontally. */
+  wrap?: Wrap | null;
 }
 export interface TextAreaFindOptions {
   /** Search before the selection and put the caret at the left. */
@@ -708,7 +710,7 @@ export interface TextAreaDrawOptions extends Bounds {
   theme?: Theme;
 }
 export interface TextAreaState {
-  /** Zero-based line and terminal cell column. */
+  /** Zero-based logical line and terminal cell column, independent of soft wrapping. */
   row: number;
   column: number;
   lineCount: number;
@@ -724,6 +726,12 @@ export declare class TextArea {
   readonly inputKey: symbol | undefined;
   /** Assignment resets history, selection and the editor's private clipboard. */
   value: string;
+  /** "word" prefers breaks after ASCII spaces and tabs. "glyph" wraps by
+   * grapheme. Set null to scroll horizontally. Redraw before pointer input. */
+  wrap: Wrap | null;
+  /** Editable rows including space for the caret, without moving the viewport.
+   * Width 0..8192 cells. Optional maxRows 0..4294967295. */
+  heightForWidth(width: number, maxRows?: number): number;
   readonly state: TextAreaState;
   /** Content token local to this editor. Undo and redo restore previous tokens. */
   readonly revision: bigint;
@@ -744,7 +752,7 @@ export declare class TextArea {
   /** UTF-8 byte offsets, like a search match. Expands to whole grapheme clusters in either direction.
    * A single offset places the caret on the left. Invalid offsets throw without changing selection. */
   selectBytes(anchor: number, cursor?: number): void;
-  /** Zero-based row and display column, clamped to the document. Pass true to retain the anchor. */
+  /** Zero-based logical row and cell column, clamped to the document. Pass true to retain the anchor. */
   moveTo(row: number, column: number, extend?: boolean): void;
   /** Replace the selection or insert at the cursor. Invalid edits throw without changing the text. */
   insert(text: string): void;

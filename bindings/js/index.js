@@ -1,7 +1,7 @@
 import { codes, buttons, kinds, syncResult, rowLimit, inputSequence, inputStarts, clipboardEditor, pointerFrame, pointerOwner } from "./input.js";
 import { submitBatch } from "./batch.js";
 import { DataGrid, createDataGrid } from "./data-grid.js";
-import { TextArea, createTextArea } from "./text-area.js";
+import { TextArea, createTextArea, areaLayout } from "./text-area.js";
 import { Picker, createPicker } from "./picker.js";
 export { DataGrid, Picker, TextArea };
 // The same ABIv1 drawing core is used by the Zig and native clients.
@@ -2521,10 +2521,14 @@ function handleView(node, event) {
   return result;
 }
 
-function liveInput(rec) {
+function staleArea(rec) {
+  return rec.areaLayout !== undefined && rec.node.painter[areaLayout] !== rec.areaLayout;
+}
+
+function liveInput(rec, pointer = false) {
   const { ui, revision } = rec.inputFrame;
   return inputCore(ui) && inputRevision(ui) === revision &&
-    rec.node.painter.inputKey === rec.inputKey;
+    rec.node.painter.inputKey === rec.inputKey && (!pointer || !staleArea(rec));
 }
 
 // Recheck the pending layout without painting, reserving images, changing
@@ -2583,7 +2587,10 @@ export class Focus {
   #stale() {
     return this.#layout && (!this.#layout.painted || !layoutLive(this.#layout));
   }
-  get capturedId() { return this.#layout && !layoutLive(this.#layout) ? undefined : this.#capture?.target.node.options.id; }
+  get capturedId() {
+    const rec = this.#capture?.target;
+    if (rec && !staleArea(rec) && (!this.#layout || layoutLive(this.#layout))) return rec.node.options.id;
+  }
   get pressedId() {
     const rec = this.#capture?.target;
     return rec?.armed && liveButton(rec) ? rec.release.id : undefined;
@@ -2667,7 +2674,7 @@ export class Focus {
   hit(x, y) {
     if (this.#pending || this.#stale() || !Number.isInteger(x) || !Number.isInteger(y)) return;
     const target = this.#targets[this.#cell(x, y) - 1];
-    if (!target?.unreadable) return target?.node.options.id;
+    if (target && !target.unreadable && !staleArea(target)) return target.node.options.id;
   }
 
   // Reuse the whole-glyph check from routing. Only a full caption needs
@@ -2816,7 +2823,7 @@ export class Focus {
     const held = this.#capture?.target;
     // Buttonless motion ends a lost hold, then hit-tests as ordinary hover.
     // A release with no button is instead a valid end to a left drag.
-    if (held && event.type === "mouse" && event.kind === "move" && event.button === "none")
+    if (held && (staleArea(held) || (event.type === "mouse" && event.kind === "move" && event.button === "none")))
       this.#cancelPointer();
     else if (held?.pointerFrame && (!livePointer(held) || (this.#active?.inputKey && !liveInput(this.#active))))
       this.#cancelPointer();
@@ -2906,7 +2913,7 @@ export class Focus {
       }
       // Replacing a document retires its callbacks and hit boxes. A bare
       // editor can still receive fresh programmatic keys and complete pastes.
-      if (current.inputKey && !liveInput(current) && (mouse || o.onEvent || o.onEdit ||
+      if (current.inputKey && !liveInput(current, mouse) && (mouse || o.onEvent || o.onEdit ||
           o.onActivate || o.onSubmit || !current.node.painter.inputKey || !inputCore(current.inputFrame.ui))) {
         if (clicked) this.#cancelled = true;
         this.#cancelPointer();
@@ -2947,7 +2954,7 @@ export class Focus {
       if (syncResult(o.onEvent?.(event), "onEvent") === true || this.#pending || targets !== this.#targets ||
           this.#stale() ||
           (current.pointerFrame && ownerSequence !== this.#changed) ||
-          (o.onEvent && current.inputKey && !liveInput(current))) {
+          (o.onEvent && current.inputKey && !liveInput(current, mouse))) {
         if (this.#stale()) this.#cancelPointer();
         if (owner && released) syncResult(current.node.painter?.cancelPointer?.(), "cancelPointer");
         return true;
@@ -3062,6 +3069,7 @@ export class Focus {
         if (rec.node.kind === "view" && typeof rec.node.painter.handle === "function" &&
             typeof rec.node.painter.inputKey === "symbol") {
           rec.inputKey = rec.node.painter.inputKey;
+          if (rec.node.painter instanceof TextArea) rec.areaLayout = rec.node.painter[areaLayout];
           rec.inputFrame = frame;
         }
         if (o.pointerOnly && (rec.node.kind === "button" || rec.node.kind === "view")) rec.pointerFrame = frame;
@@ -3126,7 +3134,7 @@ export class Focus {
             rec.pointerFrame.ui === old.pointerFrame.ui && livePointer(old) && sameBounds(old, rec))
         : this.#active;
       if (sameOwner && next && !next.unreadable && previousLayout.revision === frame.revision &&
-          old.node.options.capturePointer === next.node.options.capturePointer &&
+          old.areaLayout === next.areaLayout && old.node.options.capturePointer === next.node.options.capturePointer &&
           (!(next.node.painter instanceof Slider) || (next.node.painter.dragging && sameBounds(old, next))) &&
           (old.release ? this.#remapButton(next) : !next.release))
         this.#capture.target = next;
