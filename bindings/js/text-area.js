@@ -209,9 +209,13 @@ export class TextArea {
       }
       result = this.#event(owner.eventWords(input));
     }
-    if (!areaEffects[result]) throw new RangeError("Invalid TextArea event");
-    if (tag && areaEffects[result] === "edited") tag.committed = owner.inputSequence();
-    return areaEffects[result];
+    const effect = areaEffects[result];
+    if (!effect) throw new RangeError("Invalid TextArea event");
+    // Routed keys and clicks can also move a pending paste or IME edit
+    // to a new selection. A fresh edit may follow this exact commit.
+    if (effect === "moved" || effect === "edited") this.#pasteBarrier = owner.inputSequence();
+    if (tag && effect === "edited") tag.committed = this.#pasteBarrier;
+    return effect;
   }
 
   draw(area, options = {}) {

@@ -441,6 +441,9 @@ test("a delayed terminal paste cannot replace a newer search selection or docume
     () => area.selectBytes(0, 1),
     () => area.cancelPaste(),
     () => area.moveTo(0, 2),
+    () => focus.dispatch(key("left", { shift: true })),
+    () => focus.dispatch(key("char", { text: "q" })),
+    () => focus.dispatch(ctrl("z")),
     () => { area.value = "def"; },
   ]) {
     begin();

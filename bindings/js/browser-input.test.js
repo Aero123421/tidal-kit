@@ -220,3 +220,41 @@ test("composition echoes follow input order across turns and the next physical E
   target.insert("日");
   assert.equal(note.value, "日");
 });
+
+test("routed edits and pointer selection cancel older multiline IME and beforeinput events", async t => {
+  const { note, focus, target, paint } = await setup(t);
+  const mouse = (kind, x) => focus.dispatch({ type: "mouse", button: "left", kind, x, y: 1 });
+  for (const composing of [false, true]) {
+    for (const change of [
+      () => focus.dispatch({ type: "key", code: "home" }),
+      () => focus.dispatch({ type: "key", code: "char", text: "q" }),
+      () => { mouse("press", 1); mouse("release", 2); },
+    ]) {
+      note.value = "abc";
+      paint();
+      focus.focus("note");
+      paint();
+      const data = "日", edit = { inputType: "insertText", data };
+      if (composing) {
+        target.emit("compositionstart");
+        target.insert(data, "insertCompositionText", { isComposing: true });
+      } else target.emit("beforeinput", edit);
+      change();
+      paint();
+      const revision = note.revision, selection = note.selectedText;
+      if (composing) {
+        target.emit("compositionend", { data });
+        target.insert(data); // late echo
+      } else target.emit("input", edit);
+      assert.equal(note.revision, revision);
+      assert.equal(note.selectedText, selection);
+    }
+  }
+  // The next independent composition and a fresh repeated input still work.
+  assert.equal(note.selectedText, "b");
+  target.emit("compositionstart");
+  target.insert("京", "insertCompositionText", { isComposing: true });
+  target.emit("compositionend", { data: "京" });
+  target.insert("京");
+  assert.equal(note.value, "a京京c");
+});
