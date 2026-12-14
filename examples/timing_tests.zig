@@ -113,6 +113,11 @@ test "every shortcut fits at minimum size and closing help never exports hidden 
     try screen.expectContains("Selected #17–23");
     try screen.resize(23, 5);
     _ = screen.step(0);
+    try screen.expectContains("24 × 6 minimum  q quit");
+    try screen.resize(16, 4);
+    _ = screen.step(0);
+    try screen.expectContains("24 × 6 minimum");
+    try screen.expectContains("q quit");
     _ = screen.press(.enter);
     try t.expect(!screen.finished());
     try screen.resize(24, 6);

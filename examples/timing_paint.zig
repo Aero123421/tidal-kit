@@ -365,7 +365,13 @@ pub const shortcuts = [_]Text{
 pub fn notice(self: *View, c: Canvas) void {
     c.clear(style(ink, paper, false));
     if (!self.visible) {
-        _ = c.text(0, 0, "24 × 6 minimum  q quit", style(ink, paper, true));
+        const message = "24 × 6 minimum  q quit";
+        const bold = style(ink, paper, true);
+        if (c.w >= ui.width(message)) {
+            _ = c.text(0, 0, message, bold);
+        } else {
+            @import("size_notice.zig").draw(c, bold, &.{ "24 × 6 minimum", "24 × 6 min", "24 × 6", "24×6" }, bold, &.{ "q quit", "q" });
+        }
         return;
     }
     const cols: usize = if (c.w >= 52 and c.h < shortcuts.len + 2) 2 else 1;

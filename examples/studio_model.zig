@@ -366,7 +366,12 @@ pub const Studio = struct {
         const hot = ui.Style{ .fg = accent, .bg = bg, .attrs = .{ .bold = true } };
         c.clear(ink);
         if (c.w < 36 or c.h < 13) {
-            _ = c.text(0, 0, "Tidal Studio   36 x 13   q quit", hot);
+            const message = "Tidal Studio   36 x 13   q quit";
+            if (c.w >= message.len) {
+                _ = c.text(0, 0, message, hot);
+            } else {
+                @import("size_notice.zig").draw(c, hot, &.{ "Tidal Studio   36 x 13 min", "36 x 13 minimum", "36 x 13 min", "36 x 13", "36x13" }, ink, &.{ "q quit", "q" });
+            }
             return;
         }
         const w: usize = @min(c.w, 256);
@@ -395,6 +400,22 @@ pub const Studio = struct {
         }
     }
 };
+
+test "compact cell mode keeps the minimum size and exit visible with the panel open" {
+    var studio = Studio{};
+    var screen = try ui.testing.init(std.testing.allocator, &studio, 26, 6, .{ .reduced_motion = true });
+    defer screen.deinit();
+    screen.feed("a");
+    _ = screen.step(0);
+    try screen.expectContains("Tidal Studio   36 x 13 min");
+    try screen.expectContains("q quit");
+    try screen.resize(16, 4);
+    _ = screen.step(0);
+    try screen.expectContains("36 x 13 minimum");
+    try screen.expectContains("q quit");
+    screen.feed("q");
+    try std.testing.expect(screen.finished());
+}
 
 test "terminal hover cancels capture while browser moves still drag" {
     const t = std.testing;

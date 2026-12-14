@@ -221,8 +221,12 @@ pub const Demo = struct {
             d.grab = null;
             d.lab.changed();
             d.tab_y = screen.h;
-            _ = screen.text(1, 1, "Tidal Kit  /  36 × 12 min", style(colors[0]));
-            _ = screen.text(1, 3, "Ctrl+C  exit", style(muted));
+            if (screen.w >= 26 and screen.h >= 4) {
+                _ = screen.text(1, 1, "Tidal Kit  /  36 × 12 min", style(colors[0]));
+                _ = screen.text(1, 3, "Ctrl+C  exit", style(muted));
+            } else {
+                @import("size_notice.zig").draw(screen, style(colors[0]), &.{ "36 × 12 minimum", "36 × 12 min", "36 × 12", "36×12" }, style(muted), &.{ "Ctrl+C  exit", "Ctrl+C", "^C" });
+            }
             return;
         }
         // Give up outer margins before taking space from the drawing.
@@ -466,6 +470,10 @@ test "all three scenes remain interactive across compact pane breakpoints" {
     defer screen.deinit();
     _ = screen.step(0);
     try screen.expectContains("36 × 12");
+    try screen.resize(16, 4);
+    _ = screen.step(0);
+    try screen.expectContains("36 × 12 minimum");
+    try screen.expectContains("Ctrl+C  exit");
     for ([_]usize{ 36, 40, 47, 48, 49, 50, 53, 54 }) |width| {
         for ([_]usize{ 12, 13, 14, 15, 16, 17, 21, 24 }) |height| {
             try screen.resize(width, height);

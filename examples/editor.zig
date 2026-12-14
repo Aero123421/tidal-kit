@@ -479,13 +479,20 @@ const App = struct {
         if (a.small) {
             a.doc.model.cancelDrag();
             if (a.paste.active) a.paste.displaced = true;
-            _ = c.text(0, 0, "Editor  /  28 x 7 minimum", style(accent, bg));
+            const save_hint = "Esc cancel  /  Resize to save";
+            const keys: []const Bytes = switch (a.mode) {
+                .confirm => &.{ save_hint, "Esc cancel", "Esc" },
+                .help => &.{ "Esc then Ctrl+Q to exit", "Esc then ^Q quit", "Esc back", "Esc" },
+                else => &.{ "Ctrl+Q  exit", "Ctrl+Q", "^Q" },
+            };
+            @import("size_notice.zig").draw(c, style(accent, bg), &.{ "Editor  /  28 x 7 minimum", "28 x 7 minimum", "28 x 7 min", "28 x 7", "28x7" }, style(muted, bg), keys);
             if (a.mode == .confirm) {
-                _ = c.text(0, 1, "Esc cancel  /  Resize to save", style(muted, bg));
                 const discard = "D discard";
                 if (c.w >= discard.len)
                     a.discard_visible = c.text(0, 2, discard, style(coral, bg)) == discard.len;
-            } else _ = c.text(0, 1, "Ctrl+Q  exit", style(muted, bg));
+                if (c.w < save_hint.len and c.w >= "Resize to save".len)
+                    _ = c.text(0, 3, "Resize to save", style(muted, bg));
+            }
             return;
         }
         a.header(c);
@@ -598,6 +605,33 @@ test "save preserves original UTF-8 BOM and CRLF and resets save point" {
     defer std.testing.allocator.free(disk);
     try std.testing.expectEqualStrings(utf8_bom ++ "\r\nab\r\n猫", disk);
     try std.testing.expect(d.model.undo() and d.model.modified());
+}
+
+test "the compact editor shows how to return from help, quit and keep unsaved changes" {
+    const t = std.testing;
+    var d = try Document.open(t.allocator, std.fs.cwd(), null);
+    defer d.deinit();
+    try d.model.insert("a");
+    var query: [cap * 2]u8 = undefined;
+    var app = App{ .doc = &d, .query = ui.Field.init(&query), .paste = .{ .storage = &.{} }, .mode = .help };
+    var screen = try ui.testing.init(t.allocator, &app, 16, 4, .{});
+    defer screen.deinit();
+    _ = screen.step(0);
+    try screen.expectContains("Esc then ^Q quit");
+    _ = screen.press(.escape);
+    _ = screen.step(0);
+    try screen.expectContains("28 x 7 minimum");
+    try screen.expectContains("Ctrl+Q  exit");
+    screen.feed("\x11");
+    _ = screen.step(0);
+    try screen.expectContains("Esc cancel");
+    try screen.expectContains("D discard");
+    try screen.expectContains("Resize to save");
+    _ = screen.press(.escape);
+    try screen.resize(26, 6);
+    _ = screen.step(0);
+    try screen.expectContains("Editor  /  28 x 7 minimum");
+    try t.expect(!screen.finished() and d.model.modified());
 }
 
 test "repeated quit never discards changes, even in tiny windows" {
