@@ -1045,16 +1045,24 @@ test("paste follows an uninterrupted focus owner across asynchronous chunks and 
 });
 
 test("startup and resize paste typeahead respects preceding Tab and subsequent focus changes", async t => {
-  const host = terminal(), ui = await screen(t), focus = new Focus();
+  const host = terminal(), ui = await screen(t), focus = new Focus(), clock = frameClock(t);
   const first = ui.textArea(), second = ui.textArea();
   const send = data => host.stdin.emit("data", Buffer.from(data));
   const session = runSession(ui, await core(), {
     draw(grid) {
       grid.draw(column({}, view(first, { id: "a" }), view(second, { id: "b" })), { focus });
     },
-    onEvent(e) { focus.dispatch(e); },
+    onEvent(e) {
+      focus.dispatch(e);
+      // Force startup across the 8 ms input budget, then keep the resize
+      // path in one turn. A busy host can take either path in practice.
+      if (e.code === "tab" && focus.id === "b") clock.advance(12);
+    },
   }, host);
   send("\t\x1b[200~start\x1b[201~\x1b[200~more");
+  await tick();
+  assert.equal(focus.id, "b");
+  assert.equal(second.value, "");
   await tick();
   assert.equal(second.value, "start");
   send("\x1b[201~");
@@ -1071,6 +1079,7 @@ test("startup and resize paste typeahead respects preceding Tab and subsequent f
   assert.equal(second.value, "startmore");
   send("\x03");
   await session;
+  clock.idle();
 });
 
 const pointer = (kind, x = 1, y = 0, button = "left") => ({ type: "mouse", kind, x, y, button });
@@ -1287,9 +1296,13 @@ test("resize cancels a visible grid width preview in a fixed captured pane", asy
     onEvent(e) { received.push(e); focus.dispatch(e); },
   }, host);
   await tick();
-  stdin.emit("data", Buffer.from("\x1b[<0;6;1M\x1b[<32;9;1M"));
+  // A slow press can exhaust the input budget and paint before motion.
+  // Request both frames explicitly so resize always cancels a visible drag.
+  stdin.emit("data", Buffer.from("\x1b[<0;6;1M"));
   await tick();
-  assert.deepEqual(paints, [5, 8]);
+  stdin.emit("data", Buffer.from("\x1b[<32;9;1M"));
+  await tick();
+  assert.deepEqual(paints, [5, 5, 8]);
   assert.equal(focus.capturedId, "data");
   assert.ok(table.state.dragging);
   stdout.columns = 30;
@@ -1308,6 +1321,7 @@ test("resize cancels a visible grid width preview in a fixed captured pane", asy
   assert.equal(received[3].code, "enter");
   assert.deepEqual(commits, []);
   stdin.emit("data", Buffer.from("\x1b[<0;6;1M\x1b[<0;8;1m"));
+  await tick();
   assert.deepEqual(commits, [7]);
   stdin.emit("data", Buffer.of(3));
   await session;
@@ -1545,11 +1559,15 @@ test("cell and mouse probes are opt-in and partial legacy modules never probe au
 test("measurement alone handles a split reply, preserves paste and rechecks an unchanged grid", async t => {
   const wasm = await core(), ui = await screen(t), host = terminal();
   const { stdout, stdin } = host;
-  const events = [], frames = [];
+  const events = [], frames = [], clock = frameClock(t);
   const session = runSession(ui, wasm, {
     measureCells: true,
     draw(_, frame) { frames.push(frame); },
-    onEvent(e) { events.push(e); wasm.memory.grow(1); },
+    onEvent(e) {
+      events.push(e);
+      wasm.memory.grow(1);
+      if (e.type === "paste") clock.advance(12); // Yield before parsing the size reply.
+    },
   }, host);
   await tick();
   assert.equal(frames.length, 1);
@@ -1557,9 +1575,11 @@ test("measurement alone handles a split reply, preserves paste and rechecks an u
   assert.match(outputText(stdout), /\x1b\[16t/);
   const payload = "\x1b[6;9;9t\x1b[?1016;2$y";
   stdin.emit("data", Buffer.from("\x1b[200~" + payload + "\x1b[201~A\x1b[6;21;"));
+  assert.deepEqual(events.map(e => e.text), [payload]);
   stdin.emit("data", Buffer.from("10t海"));
   await tick();
   assert.deepEqual(events.map(e => e.text), [payload, "A", "海"]);
+  await tick(); // Poll and repaint after the input continuation.
   assert.deepEqual(frames.at(-1).cellPixels, { width: 10, height: 21 });
   assert.ok(Object.isFrozen(frames.at(-1).cellPixels));
   host.emit("SIGWINCH");
@@ -1570,6 +1590,7 @@ test("measurement alone handles a split reply, preserves paste and rechecks an u
   assert.deepEqual(frames.at(-1).cellPixels, { width: 12, height: 23 });
   stdin.emit("data", Buffer.of(3));
   await session;
+  clock.idle();
   assert.equal(outputText(stdout).match(/\x1b\[16t/g)?.length, 2);
   assert.doesNotMatch(outputText(stdout), /1016/);
   assert.deepEqual(host.eventNames(), []);
