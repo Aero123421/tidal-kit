@@ -228,7 +228,9 @@ class Choose(unittest.TestCase):
             for keys, expected in [("京\r".encode(), " 東京 \n".encode()), (b"\x1b[B" * 2 + b"\r", b"alpha\n"),
                                    (b"char\r", b"charlie\n"), (b"\x1b", b""), (b"\x03", b"")]:
                 with self.subTest(client=name, keys=keys):
-                    self.exercise(exe, LINES, keys, expected)
+                    raw = self.exercise(exe, LINES, keys, expected)
+                    for hint in (b"Filter", b"Enter", b"select", b"Esc", b"cancel"):
+                        self.assertIn(hint, raw)
 
     def test_unreadable_result_does_not_submit(self):
         # At 52 columns the second record has no visible text. A queued

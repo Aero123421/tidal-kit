@@ -6,6 +6,8 @@ The [Zig chooser](../examples/choose.zig) reads candidates from stdin, searches 
 
 The picker takes six lines in a Linux or macOS foreground terminal. In an attached Windows console it uses the full screen. See the [cmd.exe example](TERMINAL.md) for file redirection. Use a byte-preserving pipe when forwarding raw filenames.
 
+With one selection, the empty filter shows **↑↓**, **Enter** and **Esc** as space allows. Type to use the entire line for your query. The shortcuts leave all five result rows available in a six-line prompt. In a Zig app, call `picker.drawPrompt(canvas, theme)` for this layout or `picker.draw(canvas, theme)` to supply your own hints.
+
 ## Find the last commit touching one file
 
 From a Git worktree on Linux or macOS, build with Zig 0.14.1. Run the following in Bash.
