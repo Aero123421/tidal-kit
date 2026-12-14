@@ -23,6 +23,7 @@ The Zig source examples and tests run offline. Rust and Go can use a [standalone
 | I want to… | Read | Try or inspect |
 | --- | --- | --- |
 | Compare two screenshots and report changed pixels in CI | [Inspect](INSPECT.md) · [Combine images and cells](PANES.md) | [Image viewport](../examples/inspect_view.zig) · [CLI](../examples/inspect.zig) |
+| Pick PNG files from a responsive grid | [Contact sheet and tile layout](TILES.md) · [日本語](TILES.ja.md) | [Browser](../examples/contact.zig) · [Binding tests](../tests/tiles_parity.py) |
 | Browse CSV or pipe a rectangle into another command | [Sheet](SHEET.md) · [Virtual data grids](DATA-GRID.md) | [CSV reader](../src/delimited.zig) · [Interactive heatmap](../examples/sheet_paint.zig) |
 | Search a long document and follow clickable text after a resize | [Indexed documents](DOCUMENT.md) | [Offline API browser](../examples/reference.mjs) · [Interaction tests](../tests/reference.test.mjs) |
 | Find a slow frame and export a selected interval | [Trace and range selection](TRACE.md) | [Timings](../examples/timings.zig) · [Session recorder](../bench/session.mjs) |

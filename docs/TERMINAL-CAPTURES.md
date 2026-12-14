@@ -14,6 +14,9 @@ zig-out/bin/logs
 zig-out/bin/palette
 zig-out/bin/easing
 zig-out/bin/timings
+zig-out/bin/contact-sheet docs/inspect.png docs/easing.png docs/palette.png \
+  docs/timings.png docs/sheet.png docs/logs.png docs/inspect-help.png \
+  docs/inspect-difference.png
 ```
 
 | Program and options | What to do at 96 × 24 | What to check at 57 × 16 |
@@ -23,6 +26,8 @@ zig-out/bin/timings
 | `inspect --images=cells` | [Portable map](inspect-cells.png) with terminal lettering | Zoom, then use **0** to fit. |
 | [Easing](MOTION.md) | Compare the [curve](easing.png) with [`--images=cells`](easing-cells.png). Press **b**, then **Left**. | [Point B](easing-narrow.png) moves to 0.660. Press **Enter** to print the CSS value on exit. |
 | [Timings](TRACE.md) | In the [recorded session](timings.png), press **2** to jump to frame 129, then **+** three times. | The [55-frame window](timings-narrow.png) still shows the selected peak at 75.16 ms. |
+| [Contact sheet](TILES.md) | Run the eight-file command above. Press **Right**, **Space**, **Right**. Check the [six previews](contact-sheet.png). | [Palette](contact-sheet-narrow.png) moves to the lower left. Easing keeps its plus sign. |
+| Contact sheet with `--images=cells` or `--mono` | Use the same keys. Compare the [cell previews](contact-sheet-cells.png) with RGB. | In [monochrome](contact-sheet-mono.png), the marker and selected filename remain legible. |
 | [Sheet](SHEET.md) | The [initial selection](sheet.png) is Reykjavík in April. Move Right to May. | [Month and hours](sheet-narrow.png) move to the top line. The frozen city and May stay in view. |
 | [Palette](PALETTE.md) | Open [the editor](palette.png) and press **h** to raise the minimum to 7∶1. | The [accent in the preview](palette-narrow.png) changes to `#FFBB9D`. The input remains `#FF9364`. |
 | `palette --images=cells --bg f0f1ef --fg 18231f --accent 09634a --format rust` | Start with [a green accent](palette-cells.png), then press **v**. | Check [the xterm index](palette-indexed.png) for the accent, 23. |
