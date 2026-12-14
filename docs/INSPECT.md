@@ -24,7 +24,7 @@ With the full SDK, use `sh demo.sh inspect before.png after.png` or call the bin
 | Compare one spot | **A** for Before, **B** for After. **Space** toggles. | Select either tab, then click a pixel. |
 | Inspect a source coordinate | **Arrows** outside Wipe. **Shift** moves ten pixels. | Drag to pan outside Wipe. |
 | Find the next or previous changed block | **]** or **[** | |
-| Zoom, then return to fit | **+**, **−**, **0** or **Home** | Scroll at the point of interest. |
+| Zoom, then return to fit | **+**, **−**, **0** or **Home** | Scroll at the point of interest. Double-click to zoom to 2× or return to fit. |
 | Show shortcuts | **?**, then **Esc** to dismiss | Click to dismiss. |
 | Quit | **q** or **Esc** | |
 

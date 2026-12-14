@@ -223,6 +223,9 @@ class Viewer(TerminalTest):
         self.expect("Wipe 50%")
         self.command(b"\x1b[C", "Wipe 51%")
         self.command(b"\x1b[<0;20;8M\x1b[<32;70;8M\x1b[<0;70;8m", "Wipe 70%")
+        click = b"\x1b[<0;50;8M\x1b[<0;50;8m"
+        self.command(click * 2, "Threshold 0   2x")
+        self.command(click * 2, "Threshold 0   1x")
         self.command(b"\x1b[<64;50;8M", "Threshold 0   2x")
         self.command(b"0]", "Threshold 0   4x")
         self.expect("7, 3")

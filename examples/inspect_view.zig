@@ -26,7 +26,10 @@ cursor: Point,
 marked: bool = false,
 hover: bool = false,
 canvas: ui.Rect = .{},
-drag: ?Viewport.Position = null,
+drag: ?Anchor = null,
+gesture: ui.Gesture = .{},
+focused: bool = true,
+clock: std.time.Timer,
 help: bool = false,
 help_scroll: ui.virtual.Viewport = .{},
 help_lines: usize = 0,
@@ -38,6 +41,7 @@ pub fn init(a: std.mem.Allocator, pair: ui.compare.Pair, mode: Mode, threshold: 
     const size = pair.size();
     var result = Viewer{
         .allocator = a,
+        .clock = try std.time.Timer.start(),
         .index = ui.compare.Index.init(pair, threshold),
         .view = try Viewport.init(size, .{ .w = 1, .h = 1 }),
         .mode = mode,
@@ -59,13 +63,30 @@ fn inside(rect: ui.Rect, x: usize, y: usize) bool {
     return x >= rect.x and y >= rect.y and x - rect.x < rect.w and y - rect.y < rect.h;
 }
 
-fn mouse(self: *Viewer, m: ui.input.Mouse) ui.app.Action {
-    if (m.kind == .release) {
-        self.drag = null;
-        return .ignore;
+const Anchor = struct {
+    at: Viewport.Position,
+    view: Viewport,
+    position: f64,
+    cursor: Point,
+    marked: bool,
+};
+
+fn rollback(self: *Viewer) void {
+    const start = self.drag orelse return;
+    self.view = start.view;
+    self.position = start.position;
+    self.cursor = start.cursor;
+    self.marked = start.marked;
+    self.drag = null;
+}
+
+fn mouse(self: *Viewer, m: ui.input.Mouse, now_ms: u64) ui.app.Action {
+    const effect = self.gesture.handle(.{ .mouse = m }, now_ms);
+    if (effect == .cancelled) {
+        self.rollback();
+        return .redraw;
     }
-    if (m.kind == .press and m.button == .left) {
-        self.drag = null;
+    if (m.kind == .press and m.button == .left and effect == .ignored) {
         for (self.tabs, modes) |rect, mode| {
             if (inside(rect, m.x, m.y)) {
                 self.mode = mode;
@@ -73,36 +94,62 @@ fn mouse(self: *Viewer, m: ui.input.Mouse) ui.app.Action {
             }
         }
     }
-    const c = self.canvas;
-    if (c.w == 0 or c.h == 0 or (!inside(c, m.x, m.y) and self.drag == null)) return .ignore;
-    const pane = ui.image.PaneMap.init(c, self.view.target) catch return .ignore;
+    const pane = ui.image.PaneMap.init(self.canvas, self.view.target) catch return .ignore;
     const local = pane.pointer(m, if (self.drag != null) .clamp else .inside) orelse return .ignore;
-    if (m.kind == .move and m.button == .none and self.drag == null) {
-        if (!self.hover) return .ignore;
-        const p = self.view.pixelAt(local) orelse return .ignore;
-        if (self.marked and std.meta.eql(self.cursor, p)) return .ignore;
-        self.cursor = p;
-        self.marked = true;
-        return .redraw;
-    }
-    if (m.kind == .press and (m.button == .wheel_up or m.button == .wheel_down)) {
-        self.view.zoomAt(self.view.zoom * (if (m.button == .wheel_up) @as(f64, 2) else 0.5), local);
-    } else if (m.button == .left or (m.kind == .move and self.drag != null)) {
-        if (m.kind == .move and self.drag == null) return .ignore;
-        if (self.mode == .wipe) {
-            self.position = local.x / f(self.view.target.w);
-        } else if (self.drag) |prev| {
-            self.view.drag(.{ .x = local.x - prev.x, .y = local.y - prev.y });
+    if (effect == .ignored) {
+        if (self.gesture.held) return .ignore;
+        if (self.hover and m.kind == .move and m.button == .none) {
+            const p = self.view.pixelAt(local) orelse return .ignore;
+            if (self.marked and std.meta.eql(self.cursor, p)) return .ignore;
+            self.cursor = p;
+            self.marked = true;
+            return .redraw;
         }
-        self.drag = local;
+        if (m.kind != .press or (m.button != .wheel_up and m.button != .wheel_down)) return .ignore;
+        self.view.zoomAt(self.view.zoom * (if (m.button == .wheel_up) @as(f64, 2) else 0.5), local);
+    } else {
+        if (effect == .pressed) self.drag = .{
+            .at = local,
+            .view = self.view,
+            .position = self.position,
+            .cursor = self.cursor,
+            .marked = self.marked,
+        };
+        const start = self.drag orelse return .ignore;
+        if (effect == .released or effect == .clicked) self.drag = null;
+        if (effect == .clicked and self.gesture.clicks == 2) {
+            // The next pair of clicks should be able to undo this zoom.
+            _ = self.gesture.cancel();
+            if (self.view.zoom > 1) {
+                self.view.reset();
+            } else self.view.zoomAt(2, local);
+        } else if (self.mode != .wipe and (effect == .dragged or effect == .released)) {
+            // Recompute from the press. Reversing direction after running
+            // into an image boundary cannot introduce cumulative pan drift.
+            self.view = start.view;
+            self.view.drag(.{ .x = local.x - start.at.x, .y = local.y - start.at.y });
+        }
+        if (self.mode == .wipe) self.position = local.x / f(self.view.target.w);
         self.marked = true;
-    } else return .ignore;
+    }
     if (self.view.pixelAt(local)) |p| self.cursor = p;
     return .redraw;
 }
 
 pub fn event(self: *Viewer, ev: ui.input.Event) ui.app.Action {
-    if (ev == .focus and !ev.focus) self.drag = null;
+    const now = if (ev == .mouse) self.clock.read() / std.time.ns_per_ms else 0;
+    return self.eventAt(ev, now);
+}
+
+fn eventAt(self: *Viewer, ev: ui.input.Event, now_ms: u64) ui.app.Action {
+    if (ev == .focus) self.focused = ev.focus;
+    if (!self.focused and ev != .focus) return .ignore;
+    if (ev != .mouse and self.gesture.handle(ev, now_ms) == .cancelled) {
+        self.rollback();
+        if (ev != .key or ev.key.code == .escape) return .redraw;
+        const action = self.keyEvent(ev.key);
+        return if (action == .ignore) .redraw else action;
+    }
     if (self.help) {
         if (self.help_scroll.handle(ev, self.help_lines, self.help_rows)) return .redraw;
         if (ev == .mouse and ev.mouse.kind == .press) {
@@ -114,10 +161,12 @@ pub fn event(self: *Viewer, ev: ui.input.Event) ui.app.Action {
         self.help = false;
         return .redraw;
     }
-    if (ev == .mouse) return self.mouse(ev.mouse);
+    if (ev == .mouse) return self.mouse(ev.mouse, now_ms);
     if (ev != .key) return .ignore;
-    self.drag = null;
-    const key = ev.key;
+    return self.keyEvent(ev.key);
+}
+
+fn keyEvent(self: *Viewer, key: ui.input.Key) ui.app.Action {
     switch (key.code) {
         .escape => return .quit,
         .left, .right, .up, .down => {
@@ -330,6 +379,10 @@ fn preview(self: *Viewer, c: Canvas, frame: ui.app.Frame) !void {
     const target = frame.measureImage(c) orelse return;
     const w = target.raster_w;
     const h = target.raster_h;
+    if (self.view.target.w != w or self.view.target.h != h) {
+        _ = self.gesture.cancel();
+        self.rollback();
+    }
     try self.view.resize(.{ .w = w, .h = h });
     const n = w * h * 3;
     try self.pixels.ensureTotalCapacityPrecise(self.allocator, n);
@@ -379,7 +432,7 @@ fn shortcuts(self: *Viewer, c: Canvas) void {
         "[ ]         Jump to a change",
         "0           Fit to window",
         "Drag        Slide or pan",
-        "Wheel       Zoom at pointer",
+        "Wheel / 2 clicks   Zoom",
         "Q  Quit     Esc  Close help",
     };
     const w = @min(c.w, 34);
@@ -400,7 +453,7 @@ fn shortcuts(self: *Viewer, c: Canvas) void {
             \\[ ] jump to a change
             \\0 fit to window
             \\Drag slide or pan
-            \\Wheel zoom at pointer
+            \\Wheel or 2 clicks to zoom
             \\Q quit
         ;
         const compact = ui.widgets.WrappedText{ .text = text };
@@ -426,17 +479,26 @@ fn shortcuts(self: *Viewer, c: Canvas) void {
 pub fn draw(self: *Viewer, c: Canvas, frame: ui.app.Frame) void {
     self.tabs = @splat(.{});
     c.clear(style(paper, ink, false));
-    if (c.w == 0 or c.h == 0) return;
+    self.focused = frame.focused;
+    if (c.w == 0 or c.h == 0) {
+        self.canvas = .{};
+        _ = self.gesture.sync(.{});
+        self.rollback();
+        return;
+    }
     const top: usize = if (c.h >= 8) 2 else 1;
     const bottom: usize = if (c.h >= 7) 2 else if (c.h >= 3) 1 else 0;
     const next = ui.Rect{ .x = c.ox, .y = c.oy + top, .w = c.w, .h = c.h - top - bottom };
-    if (!std.meta.eql(self.canvas, next)) self.drag = null;
+    if (self.gesture.sync(if (self.help or !frame.focused) .{} else next) == .cancelled) self.rollback();
     self.canvas = next;
     if (top == 2 or c.h == 1) self.title(c);
     if (c.h > 1) self.toolbar(c.view(.{ .y = top - 1, .w = c.w, .h = 1 }));
     if (next.h > 0) {
         const picture = c.view(.{ .y = top, .w = c.w, .h = next.h });
         self.preview(picture, frame) catch {
+            _ = self.gesture.sync(.{});
+            self.rollback();
+            self.canvas = .{};
             _ = picture.text(0, 0, "Preview unavailable", style(crimson, ink, true));
         };
     }
@@ -496,4 +558,91 @@ test "screen, pointer, jump, zoom, tabs, help and resize" {
     try screen.expectContains("Compare images");
     screen.feed("Q");
     try testing.expect(screen.finished());
+}
+
+fn timed(mouse_kind: ui.input.MouseKind, x: usize, y: usize) ui.input.Event {
+    return .{ .mouse = .{ .kind = mouse_kind, .button = .left, .x = x, .y = y } };
+}
+
+test "double click zooms at the sample without delaying the first click or panning on jitter" {
+    const pixels = [_]u8{0} ** (60 * 30 * 3);
+    const image = try ui.image.Image.init(60, 30, &pixels);
+    var viewer = try init(testing.allocator, .{ .before = image, .after = image }, .before, 0);
+    defer viewer.deinit();
+    var screen = try ui.testing.init(testing.allocator, &viewer, 80, 24, .{});
+    defer screen.deinit();
+    _ = screen.step(0);
+    const press = timed(.press, 45, 12);
+    const release = timed(.release, 45, 12);
+    _ = viewer.eventAt(press, 0);
+    _ = viewer.eventAt(release, 20);
+    try testing.expect(viewer.marked and viewer.view.zoom == 1);
+    const point = viewer.cursor;
+    _ = viewer.eventAt(press, 420);
+    _ = viewer.eventAt(release, 450);
+    try testing.expectEqual(2, viewer.view.zoom);
+    try testing.expectEqualDeep(point, viewer.cursor);
+    const near = viewer.view.center;
+    // A release in a different cell is a full drag even if no move arrived.
+    _ = viewer.eventAt(press, 490);
+    _ = viewer.eventAt(timed(.release, 40, 12), 505);
+    try testing.expect(viewer.view.center.x > near.x);
+    const shifted = viewer.view.center;
+    _ = viewer.eventAt(press, 510);
+    _ = viewer.eventAt(timed(.move, 15, 8), 525);
+    _ = viewer.eventAt(.{ .key = .{ .code = .escape } }, 550);
+    try testing.expectEqualDeep(shifted, viewer.view.center);
+    _ = viewer.eventAt(release, 555);
+    _ = viewer.eventAt(press, 570);
+    _ = viewer.eventAt(release, 600);
+    try testing.expectEqual(2, viewer.view.zoom);
+    _ = viewer.eventAt(press, 750);
+    _ = viewer.eventAt(release, 800);
+    try testing.expectEqual(1, viewer.view.zoom);
+}
+
+test "a stale release cannot move a divider after hover, scale loss, blur, resize or a popup" {
+    const bytes = [_]u8{0} ** (40 * 40 * 3);
+    const image = try ui.image.Image.init(40, 40, &bytes);
+    var viewer = try init(testing.allocator, .{ .before = image, .after = image }, .wipe, 0);
+    defer viewer.deinit();
+    var grid = try ui.Grid.init(testing.allocator, 96, 24);
+    defer grid.deinit();
+    const c = grid.canvas();
+    const frame = ui.app.Frame{ .seconds = 0, .focused = true, .last = .{} };
+    for (0..6) |case| {
+        viewer.draw(c, frame);
+        _ = viewer.eventAt(timed(.press, 30, 12), 1200);
+        _ = viewer.eventAt(timed(.move, 80, 12), 1250);
+        try testing.expect(viewer.position > 0.8 and viewer.gesture.dragging);
+        switch (case) {
+            0 => {
+                var hover = timed(.move, 81, 12);
+                hover.mouse.button = .none;
+                _ = viewer.eventAt(hover, 1290);
+            },
+            1 => {
+                var pixel = timed(.move, 80, 12);
+                pixel.mouse.pixel = .{ .x = 800, .y = 252, .cell_w = 10, .cell_h = 21 };
+                _ = viewer.eventAt(pixel, 1290);
+            },
+            2 => {
+                _ = viewer.eventAt(.{ .focus = false }, 1290);
+                _ = viewer.eventAt(.{ .key = .{ .code = .right } }, 1300);
+                _ = viewer.eventAt(.{ .focus = true }, 1350);
+            },
+            3 => viewer.draw(c.view(.{ .w = 40, .h = 11 }), frame),
+            4 => viewer.draw(c.view(.{}), frame),
+            5 => {
+                _ = viewer.eventAt(.{ .key = .{ .code = .char, .cp = '?' } }, 1290);
+                viewer.draw(c, frame);
+                try testing.expect(viewer.help);
+                _ = viewer.eventAt(.{ .key = .{ .code = .escape } }, 1350);
+            },
+            else => unreachable,
+        }
+        _ = viewer.eventAt(timed(.release, 0, 0), 1500);
+        try testing.expect(!viewer.gesture.held and viewer.drag == null);
+        try testing.expectEqual(0.5, viewer.position);
+    }
 }
