@@ -149,7 +149,7 @@ class Library(unittest.TestCase):
         shutil.rmtree(self.sdk)
         run(dep, self.env, "cargo", "package", "--offline", "--features", "pixels")
         package = self.work / "target/package" / ("tidal-kit-" + VERSION)
-        for name in ("tidal-target.txt", "tidal.h", "tidal_pixels.h", "LICENSE", "NOTICE",
+        for name in (".gitignore", "tidal-target.txt", "tidal.h", "tidal_pixels.h", "LICENSE", "NOTICE",
                      "LICENSE-Inter.txt", ARCHIVE, "libtidal_pixels_static.a"):
             self.assertEqual((package / name).read_bytes(), (dep / name).read_bytes(), name)
         app = self.work / "relocated 日本語"
@@ -176,6 +176,15 @@ fn main() -> tidal_kit::Result<()> {
 }
 """
         (app / "src/main.rs").write_text(source, encoding="utf-8")
+        if git := shutil.which("git"):
+            # The crate's nested ignore rules must survive Cargo packaging so
+            # a clean Git checkout still contains both static libraries.
+            (app / ".gitignore").write_text("*.a\n*.lib\n", encoding="ascii")
+            run(app, self.env, git, "init", "-q")
+            run(app, self.env, git, "add", ".")
+            checkout = self.work / "fresh checkout 日本語"
+            run(app, self.env, git, "checkout-index", "--all", f"--prefix={checkout}/")
+            app = checkout
         env = dict(self.env, CARGO_TARGET_DIR=str(app / "fresh"))
         run(app, env, "cargo", "build", "--offline")
         data = subprocess.check_output([app / "fresh/debug/offline"], env={}, cwd=app, timeout=15)

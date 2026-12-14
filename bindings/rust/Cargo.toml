@@ -11,6 +11,8 @@ keywords = ["tui", "terminal", "zig"]
 categories = ["command-line-interface", "api-bindings"]
 include = [
     "build.rs", "src/**", "examples/**", "tests/**", "README.md", "LICENSE", "NOTICE",
+    # Preserve the bundled archive exceptions when the unpacked crate enters Git.
+    "/.gitignore",
     # Generated --library dependencies bundle one target's SDK files.
     "/tidal-target.txt", "/tidal.h", "/tidal_pixels.h", "/LICENSE-Inter.txt",
     "/libtidal_static.a", "/libtidal_pixels_static.a",

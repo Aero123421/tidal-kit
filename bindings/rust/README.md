@@ -783,6 +783,8 @@ Open `target/doc/tidal_kit/index.html` for the local API guide. Use `tidal_kit` 
 
 **Package the dependency for offline use.** From a clean `--library` directory on the matching target, run `cargo package --offline`. Add `--features pixels` to verify pixel support too. Both commands include the target marker, both static libraries, headers and licenses. The default output is `target/package/tidal-kit-2.0.0.crate`. Keep each target's file separate because Cargo uses the same filename for every platform. Unpack it with `tar -xzf tidal-kit-2.0.0.crate` and point the path dependency at the extracted directory. The full SDK's `bindings/rust` directory by itself lacks the bundled libraries.
 
+Keep the extracted dependency's `.gitignore`. It lets Git track the bundled archives even if the project ignores `*.a` or `*.lib`. If Git ignores an entire parent directory such as `vendor/`, use a tracked location such as `third_party/tidal` instead. Check that `git ls-files third_party/tidal` lists both archives before sharing the project.
+
 Registry publication is disabled. Packaging your **app** with `cargo package` does not bundle its path dependencies. Cargo rejects a versionless path dependency and strips the path from a versioned one, which then requires a registry crate.
 
 **Direct SDK path.** If you keep the full SDK alongside your app and point Cargo directly at `bindings/rust`, the default is shared linking. For static linking use this dependency entry instead.
