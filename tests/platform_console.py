@@ -308,6 +308,9 @@ def windows_worker(exe, queue_preview=False):
     def shortcut(letter):
         return key(ord(letter) - 64, vk=ord(letter), ctrl=True)
 
+    def focus_event(active):
+        return struct.pack("<H2xI12x", 16, active)
+
     def scroll_jobs():
         # INPUT_RECORD coordinates are absolute within the screen buffer.
         screen = Screen()
@@ -320,7 +323,7 @@ def windows_worker(exe, queue_preview=False):
 
         # Lose a half step on blur. Then six quarters plus two whole steps
         # must move three times before the following Enter, leaving half unused.
-        focus = b"".join(struct.pack("<H2xI12x", 16, state) for state in (0, 1))
+        focus = focus_event(False) + focus_event(True)
         return wheel(-60) + focus + wheel(-30) * 6 + wheel(-240) + key(13, vk=13)
 
     def deliver(proc, data, mouse=True):
@@ -405,7 +408,7 @@ def windows_worker(exe, queue_preview=False):
             quiet()
             # The old split terminator can no longer resume input. Discard
             # these shortcuts until a fresh end marker or a second gesture.
-            deliver(proc, vt(b"1~") + shortcut("Q") + vt(b"d") + shortcut("S"))
+            deliver(proc, vt(b"1~") + shortcut("Q") + vt(b"d") + shortcut("S") + focus_event(False))
             quiet()
             require(proc.poll() is None and path.read_bytes() == START.encode(),
                     "An incomplete paste invoked a shortcut")
@@ -414,7 +417,9 @@ def windows_worker(exe, queue_preview=False):
                 quiet()
             else:
                 deliver(proc, vt(b"\x1b[201~"))
-            deliver(proc, vt(b"!") + shortcut("S") + shortcut("Q"))
+            # A native blur during quarantine must still gate later edits.
+            deliver(proc, vt(b"hidden") + shortcut("S") + focus_event(True) +
+                    vt(b"!") + shortcut("S") + shortcut("Q"))
             require(proc.wait(timeout=TIMEOUT) == 0, "Editor failed after paste recovery")
             require(path.read_bytes() == b"x!" + START.encode(), "Paste recovery lost the draft")
         require(before == state(), "Paste recovery changed console settings")
@@ -526,6 +531,10 @@ def windows_worker(exe, queue_preview=False):
         select_second = key(0, vk=0x28) + key(13, vk=13)
         check_pipeline(choose, lines, select_second, "東京\n".encode())
         check_pipeline(choose, lines, key(27, vk=27), b"")
+        # Background filtering, check-all and Enter must not change the result.
+        hidden = b"".join(key(unit) for unit in b"\x1b[200~alpha\x1b[201~") + shortcut("T") + key(13, vk=13)
+        check_pipeline(choose + ["--multi"], lines,
+                       focus_event(False) + hidden + focus_event(True) + select_second, "東京\n".encode())
         # Files reads the console with both standard streams redirected.
         # CP437 cannot represent this filename, including its surrogate pair.
         with TemporaryDirectory(prefix="tidal files ") as folder:

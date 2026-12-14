@@ -470,7 +470,9 @@ const Decoder = struct {
         // Complete Win32 mouse records are independent of any partial VT
         // packet still in the parser. Only forwarded SGR uses that prefix.
         defer self.wire_mouse = false;
-        if (!self.discarding) {
+        // Native FOCUS_EVENT records are independent of the paste stream.
+        // Losing one here leaves the host with stale focus after recovery.
+        if (!self.discarding or ev == .focus) {
             if (ev == .mouse and !self.wire_mouse)
                 return self.boundary.pointer(ev.mouse, self.boundary.buffered != .current and ev.mouse.kind == .press);
             return self.boundary.deliver(ev);
@@ -834,6 +836,8 @@ test "Windows interrupted paste quarantines shortcuts and permits either recover
         try t.expect(d.key(keyRecord(0xe7, 0xd83c, 0)) == null);
         try t.expect(d.interrupt() == error.PasteInterrupted);
         try t.expect(!d.needsTimeout());
+        try t.expect(try d.deliver(.{ .focus = false }));
+        try t.expect(try d.deliver(.{ .focus = true }));
         for ("1~\x11\x13q") |c| {
             const e = d.key(keyRecord(0xe7, c, 0)).?;
             try t.expect(e.paste_byte == c and !try d.deliver(e));
