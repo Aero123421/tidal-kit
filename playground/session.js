@@ -50,11 +50,17 @@ function draw(changeImage=true) {
   $("#position").textContent=cols+" × "+(rows+3)+"   /   Zig + Wasm";
   const valid=LineEditor.isValid(labels.value,1024);
   labels.setAttribute("aria-invalid",String(!valid));
-  $("#readerStatus").textContent=!valid ? language("検索できない文字があります","Invalid search text") :
-    labels.value && log.find(labels.value)<0 ? language("該当なし","No matches") :
+  const failure=!valid ? language("検索できない文字があります","Invalid search text") :
+    labels.value && log.find(labels.value)<0 ? language("該当なし","No matches") : "";
+  $("#readerStatus").textContent=failure ||
     (view.following?language("末尾を追従中","Following"):language("選択中","Selected"))+"   "+(view.index+1)+" / "+log.length;
   $("#fold").textContent=entry && view.collapsed(entry)?language("開く","Expand"):language("折りたたむ","Collapse");
-  $("#accessible").textContent=entry?[entry.agent,entry.title,entry.text].join(" "):"";
+  // Failed searches keep the previous selection. While typing, announce
+  // the outcome once instead of reading that selection for every character.
+  const live=$("#accessible");
+  const message=failure && document.activeElement===labels ? failure :
+    entry?[entry.agent,entry.title,entry.text].join(" "):"";
+  if(live.textContent!==message)live.textContent=message;
 }
 function size() {
   const box=$("#session").getBoundingClientRect();
@@ -149,10 +155,17 @@ function search(repeat=false) {
 }
 labels.oninput=e=>{if(!e.isComposing)search();};
 labels.oncompositionend=()=>search();
+let searchSource;
+labels.onblur=()=>{searchSource=null;};
 labels.onkeydown=e=>{
-  if(e.isComposing)return;
+  // The first or last IME key can carry 229 outside isComposing.
+  if(e.isComposing||e.keyCode===229)return;
   if(e.key==="Enter"){e.preventDefault();search(true);}
-  if(e.key==="Escape"){labels.value="";labels.blur();search();}
+  if(e.key==="Escape"){
+    e.preventDefault();
+    labels.value="";search();
+    (searchSource||canvas).focus();
+  }
 };
 $("#license").onclick=()=>$("dialog").showModal();
 $("#close").onclick=()=>$("dialog").close();
@@ -160,7 +173,11 @@ document.addEventListener("keydown",e=>{
   if(e.ctrlKey||e.altKey||e.metaKey||e.target===labels||e.isComposing||$("dialog").open)return;
   if(e.key==="z" || (e.key==="Escape" && document.body.classList.contains("zoom"))){zoom();return;}
   if(document.body.classList.contains("zoom"))return;
-  if(e.key==="/"){e.preventDefault();labels.focus();labels.select();return;}
+  if(e.key==="/"){
+    e.preventDefault();
+    searchSource=document.activeElement===document.body?canvas:document.activeElement;
+    labels.focus();labels.select();return;
+  }
   if(e.key==="1"||e.key==="2"){show(+e.key);return;}
   if(e.target.closest("button") && ["Enter"," "].includes(e.key))return;
   const key=({ArrowDown:"down",ArrowUp:"up",Home:"home",End:"end",Enter:"enter",PageDown:"page_down",
