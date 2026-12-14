@@ -1593,7 +1593,7 @@ pub fn UI(comptime Id: type) type {
                 const slot = self.controls[@intCast(r.id)].slot;
                 if (slot.column != group_id or r.hidden or r.disabled) continue;
                 overflow = overflow or slot.offscreen;
-                if (found and next == null) next = r.id;
+                if (found and next == null and r.focusable) next = r.id;
                 if (r.id == anchor) found = true;
             }
             return overflow and s.focus(next orelse return false);
@@ -3589,4 +3589,24 @@ test "view design system footer patch is scoped to the bar and preserves targets
     try std.testing.expect(v.hit(bounds.x, bounds.y) == .save);
     try std.testing.expect(c.get(bounds.x, bounds.y).style.bg == 0x142634);
     try std.testing.expect(c.get(0, 1).style.bg != 0x142634);
+}
+
+test "wheel focus skips pointer-only controls in both directions" {
+    const V = TestUI;
+    var grid = try core.Grid.init(std.testing.allocator, 20, 2);
+    defer grid.deinit();
+    var v = V{};
+    var m = struct {}{};
+    var scroll = Scroll{};
+    const root = V.scrollColumn(&scroll, .{}, &.{
+        V.button(.save, "First"), V.button(.menu, "Mouse").pointerOnly(), V.button(.done, "Last"),
+    });
+    try v.tryDraw(&m, grid.canvas(), root, null);
+    try std.testing.expect(v.focused() == .save and v.bounds(.done) == null);
+    _ = v.handle(&m, mouseEvent(0, 0, .wheel_down));
+    try std.testing.expect(v.focused() == .done);
+    try v.tryDraw(&m, grid.canvas(), root, null);
+    try std.testing.expect(v.hit(0, 0) == .menu);
+    _ = v.handle(&m, mouseEvent(0, 0, .wheel_up));
+    try std.testing.expect(v.focused() == .save);
 }
