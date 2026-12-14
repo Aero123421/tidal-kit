@@ -1444,6 +1444,8 @@ Draw menus and labels after the image. A partly covered pane can keep its visibl
 
 Let the app loop present the frame. Calling `Snapshot` or standalone `Render` resolves pending panes to cells for that frame. `TestScreen` always uses cells.
 
+Test screens start in RGB regardless of `NO_COLOR`. Call `screen.SetMode(tidal.Mono)` before `screen.Step(0)` to check the ASCII fallback in a snapshot. Switching back to `tidal.RGB` or `tidal.Indexed` requests another draw.
+
 ### Size a chart to the visible pane
 
 Call `size, ok, err := s.MeasureImage(area)` in `Draw` after choosing the color mode. This core method works without build tags. It measures the intersection with the current grid. Check the error, then skip the image when `ok` is false. Measuring leaves the frame unchanged.

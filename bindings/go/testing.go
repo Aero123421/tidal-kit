@@ -238,6 +238,20 @@ func (s *TestScreen) Resize(width, height int) error {
 	return nil
 }
 
+// SetMode selects the output mode and requests a draw on the next Step.
+// Test screens start in RGB regardless of the environment. Use Mono to
+// exercise the same cell image fallback as a terminal with NO_COLOR.
+func (s *TestScreen) SetMode(mode Mode) error {
+	if s.closed() {
+		return ErrClosed
+	}
+	if err := s.ui.SetMode(mode); err != nil {
+		return err
+	}
+	s.redraw = true
+	return nil
+}
+
 // SetReducedMotion changes the next draw's preference and requests a redraw
 // when it changes. Test screens start with motion enabled, independent of
 // environment variables.

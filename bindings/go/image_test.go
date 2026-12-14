@@ -135,6 +135,29 @@ func (a *imageApp) Draw(s *Surface) error {
 	return s.DrawRGB(s.Area(), []byte{255, 255, 255, 0, 0, 0}, 1, 2, ImageOptions{Mode: ImageHalf})
 }
 
+func TestScreenImageMode(t *testing.T) {
+	t.Setenv("NO_COLOR", "1")
+	screen, err := NewTestScreen(&imageApp{}, 1, 1, Options{})
+	check(t, err)
+	defer screen.Close()
+	wantStep(t, screen, 0, true, true)
+	wantGrid(t, screen, "▀")
+	check(t, screen.SetMode(Mono))
+	wantStep(t, screen, 0, true, true)
+	wantGrid(t, screen, "=")
+	if err := screen.SetMode(Mode(42)); err != ErrRange {
+		t.Fatal(err)
+	}
+	wantStep(t, screen, 0, false, false)
+	check(t, screen.SetMode(Indexed))
+	wantStep(t, screen, 0, true, true)
+	wantGrid(t, screen, "▀")
+	check(t, screen.Close())
+	if err := screen.SetMode(RGB); err != ErrClosed {
+		t.Fatal(err)
+	}
+}
+
 func TestImageProtocol(t *testing.T) {
 	if got, err := (TerminalOptions{}).imageSettings(noopApp{}); err != nil || got.protocol != ImagesCells {
 		t.Fatal("missing hook", got, err)
