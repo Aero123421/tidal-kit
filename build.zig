@@ -137,9 +137,23 @@ fn staticLibraries(b: *std.Build, target: std.Build.ResolvedTarget, opt: std.bui
     // Keep the rasterizer and fonts out of cell-only binaries.
     const pixels = staticModule(b, target, opt, "src/pixel_ffi.zig");
     if (target.result.os.tag == .windows) {
-        // MinGW's GNU linker loads both copies of compiler_rt.obj when linking
-        // two Zig archives. Keep separate object members in one COFF archive
-        // so MSVC and MinGW can link either API with one copy of the runtime.
+        // Zig 0.14.1's bundled compiler_rt has keyless .xdata COMDATs
+        // rejected by MSVC (LNK1143). Compile the same runtime as one
+        // ordinary object without per-function sections. Keep only one
+        // copy in the archive for MinGW clients using both APIs.
+        const rt_path = b.graph.zig_lib_directory.join(b.allocator, &.{"compiler_rt.zig"}) catch @panic("OOM");
+        const runtime = b.addObject(.{
+            .name = "compiler_rt",
+            .root_module = b.createModule(.{
+                .root_source_file = .{ .cwd_relative = rt_path },
+                .target = target,
+                .optimize = .ReleaseSmall,
+                .strip = true,
+            }),
+        });
+        runtime.bundle_compiler_rt = false;
+        core.bundle_compiler_rt = false;
+        core.addObject(runtime);
         const raster = b.addObject(.{ .name = "tidal_pixels", .root_module = pixels });
         raster.bundle_compiler_rt = false;
         core.addObject(raster);

@@ -319,6 +319,7 @@ jobs:
           python tests/link_clients.py --run
           python tools/package.py
           (cd release && sha256sum -c *.zip.sha256 *.tar.gz.sha256)
+          cat release/*.sha256
           python -I tests/native_library.py --archives release -v
       - uses: actions/upload-artifact@v4
         with:
@@ -366,6 +367,15 @@ jobs:
           python -I tools/host_check.py --require-all --out ../host.json || { cat ../host.json; exit 1; }
           cat ../host.json
           python -c "import json; assert json.load(open('../host.json'))['target'] == '${{ matrix.target }}'"
+      - name: Link both C starters against the shipped Windows archive with MSVC
+        if: runner.os == 'Windows'
+        shell: cmd
+        working-directory: tidal-kit
+        run: |
+          for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VSROOT=%%i"
+          if not defined VSROOT exit /b 1
+          call "%VSROOT%\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
+          python -I tests/c_starters.py --prefix dist/windows-x64
       - uses: actions/upload-artifact@v4
         if: always()
         with:
