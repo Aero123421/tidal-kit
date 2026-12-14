@@ -36,6 +36,7 @@ The Zig source examples and tests run offline. Rust and Go can use a [standalone
 | Separate double-clicks from drags without delaying the first click | [Gestures](GESTURES.md) · [日本語](GESTURES.ja.md) | [Inspect](../examples/inspect_view.zig) · [Timed events in every language](../tests/gesture_parity.py) |
 | Follow a changing layout with arrow keys | [Directional focus](NAVIGATION.md) · [日本語](NAVIGATION.ja.md) | [Confirmation dialog](../examples/projects.zig) · [Binding tests](../tests/navigation_parity.py) |
 | Add search, details and a confirmation step | [Forms, focus and layouts](COMPONENTS.md) | [Project review](../examples/projects.zig) |
+| Keep primary actions visible as a window narrows | [Responsive tracks](ARRANGE.md) · [日本語](ARRANGE.ja.md) | [Settings form](../examples/scroll_form.zig) |
 | Keep field labels and check asynchronous replies | [Form rows](FORM-ROWS.md) · [日本語](FORM-ROWS.ja.md) | [Layout tests](../src/form_test.zig) · [Async Python example](../bindings/python/README.md) |
 | Highlight a row without overwriting the next column | [Clipped drawing](CANVAS.md) · [日本語](CANVAS.ja.md) | [Dialog in C](../examples/queue.c) · [Compare all bindings](../tests/interaction_parity.py) |
 | Move a pointer over a large static image | [Cell layers](LAYERS.md) · [日本語](LAYERS.ja.md) | [Measure replay cost](../bench/layers.zig) |

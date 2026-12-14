@@ -24,7 +24,7 @@ const fields = V.scrollColumn(&self.window, .{ .gap = 1 }, &.{
     V.field(.city, "City").shortcut('c'),
     V.checkbox(.alerts, "Send alerts"),
 });
-const actions = V.row(.{ .gap = 1 }, &.{
+const actions = V.row(.{ .gap = 1, .tracks = &.{ .{ .min = 4 }, .{ .min = 6 } } }, &.{
     V.button(.save, "Save"),
     V.button(.cancel, "Cancel"),
 });
@@ -34,7 +34,7 @@ self.screen.draw(self, canvas, V.column(.{}, &.{
 }));
 ```
 
-Initialize `window` with `.{}`. The view borrows it during draw. The outer column reserves one row for the actions when there are at least two rows. With one row, the example hides both buttons and keeps Ctrl+S and Esc in its event handler. Reserve fixed space for any other pinned siblings in the same way.
+Initialize `window` with `.{}`. The view borrows it during draw. The outer column reserves one row for the actions when there are at least two rows. The [track minima](ARRANGE.md) keep both labels readable down to ten columns. At smaller widths or with only one row, the example hides both buttons and keeps Ctrl+S and Esc in its event handler.
 
 After each draw, `window.first` is the first direct child in the window and `window.end` is one past the last. These are child indices, including labels and spacers. Moving between two fields inside a single group can change what you see without changing these indices. The example paints the range in a `V.custom` footer **after** the column. Reading the range before `screen.draw` would give the previous frame.
 

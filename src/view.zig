@@ -26,6 +26,10 @@ pub const Box = struct {
     gap: usize = 0,
     /// A row becomes a column below this many available columns.
     stack_below: usize = 0,
+    /// One bounded track per child, in declaration order. Supersedes
+    /// per-child sizing on this axis. A row that stacks uses the
+    /// children's ordinary height settings. Borrowed only for this draw.
+    tracks: ?[]const layout.TrackSpec = null,
 };
 
 pub const FlowOptions = struct {
@@ -321,10 +325,27 @@ pub fn UI(comptime Id: type) type {
                 return if (width_cells < group.options.stack_below) .vertical else group.axis;
             }
 
+            fn arranged(node: *const Node, c: Canvas, specs: []const layout.TrackSpec) DrawError!layout.Arrangement {
+                const group = node.content.group;
+                if (specs.len != group.children.len) return error.InvalidControl;
+                return layout.arrange(c.bounds(), group.axis, group.options.gap, specs) catch error.InvalidControl;
+            }
+
             // Fitting and painting must agree on widths at every breakpoint.
             fn placeGroup(node: *const Node, c: Canvas, sizes: []layout.Track, views: []Canvas, sizing: *Sizing) DrawError!void {
                 const axis = node.groupAxis(c.w);
                 const group = node.content.group;
+                if (group.options.tracks) |specs| {
+                    // Validate even on the stacked side of a breakpoint.
+                    const plan = try node.arranged(c, specs);
+                    if (axis == group.axis) {
+                        for (plan.items(), sizes, views) |rect, *size, *view| {
+                            size.* = .{ .fixed = if (axis == .horizontal) rect.w else rect.h };
+                            view.* = c.view(rect);
+                        }
+                        return;
+                    }
+                }
                 for (group.children, sizes) |*child, *size_spec| size_spec.* = try child.track(axis, c, false, sizing);
                 const gap = layout.compactGap(if (axis == .horizontal) c.w else c.h, group.options.gap, sizes);
                 _ = layout.splitInto(c, axis, gap, sizes, views) catch unreachable;
@@ -406,6 +427,14 @@ pub fn UI(comptime Id: type) type {
                 const group = node.content.group;
                 const children = group.children;
                 const gap = group.options.gap;
+                if (group.axis == .vertical) if (group.options.tracks) |specs| {
+                    const plan = try node.arranged(c, specs);
+                    var rows = plan.gap * (plan.shown -| 1);
+                    for (plan.items(), specs) |r, spec| {
+                        if (r.h != 0) rows += @max(1, spec.min);
+                    }
+                    return rows;
+                };
                 if (node.groupAxis(c.w) == .vertical) {
                     var rows = gap *| (children.len -| 1);
                     for (children) |*child| {
@@ -3100,4 +3129,67 @@ test "split VT reports track typed targets independently from repaint and resize
     wire.painted(&tty, &grid);
     try t.expect(tty.read("M\x1b[<0;1;1m") == null);
     try t.expect(tty.read("\x1b[<0;1;1M").? == .mouse);
+}
+
+test "bounded row suspends a collapsed action, respects origins and stacks by height" {
+    const V = TestUI;
+    const t = std.testing;
+    var grid = try core.Grid.init(t.allocator, 80, 10);
+    defer grid.deinit();
+    var m = struct {}{};
+    var ui = V{};
+    const tree = V.row(.{ .gap = 2, .stack_below = 12, .tracks = &.{
+        .{ .min = 6, .max = 6, .priority = 1 }, .{ .min = 12 },
+    } }, &.{
+        V.button(.cancel, "Cancel").height(.{ .fixed = 2 }),
+        V.button(.save, "Save").height(.{ .fixed = 1 }),
+    });
+    const c = grid.canvas();
+    const wide = c.view(.{ .x = 8, .y = 4, .w = 21, .h = 5 });
+    try ui.tryDraw(&m, wide, tree, null);
+    try t.expect(ui.focus(.cancel));
+    try t.expectEqual(core.Rect{ .x = 16, .y = 4, .w = 13, .h = 5 }, ui.bounds(.save).?);
+    const small = wide.view(.{ .w = 14, .h = 5 });
+    try ui.tryDraw(&m, small, tree, null);
+    try t.expect(ui.bounds(.cancel) == null and ui.focused() == null);
+    try t.expect(ui.handle(&m, keyEvent(.enter)).activated == null);
+    try t.expectEqual(core.Rect{ .x = 8, .y = 4, .w = 14, .h = 5 }, ui.bounds(.save).?);
+    try ui.tryDraw(&m, wide, tree, null);
+    try t.expect(ui.focused() == .cancel);
+    try t.expect(ui.handle(&m, mouseEvent(17, 5, .left)).activated == .save);
+    try ui.tryDraw(&m, wide.view(.{ .w = 11, .h = 5 }), tree, null);
+    try t.expectEqual(core.Rect{ .x = 8, .y = 4, .w = 11, .h = 2 }, ui.bounds(.cancel).?);
+    try t.expectEqual(core.Rect{ .x = 8, .y = 8, .w = 11, .h = 1 }, ui.bounds(.save).?);
+    try t.expect(ui.focused() == .save);
+}
+
+test "bounded columns fit to admitted minima and validate even when stacked" {
+    const V = TestUI;
+    const t = std.testing;
+    var grid = try core.Grid.init(t.allocator, 20, 20);
+    defer grid.deinit();
+    const c = grid.canvas();
+    var m = struct {}{};
+    var ui = V{};
+    const tree = V.column(.{}, &.{
+        V.column(.{ .gap = 1, .tracks = &.{ .{ .min = 3, .priority = 4 }, .{ .min = 2 } } }, &.{
+            V.button(.query, "Edit"),
+            V.button(.cancel, "Cancel"),
+        }).fit(),
+        V.button(.save, "Save").flex(1),
+    });
+    try ui.tryDraw(&m, c, tree, null);
+    try t.expectEqual(3, ui.bounds(.query).?.h);
+    try t.expectEqual(4, ui.bounds(.cancel).?.y);
+    try t.expectEqual(6, ui.bounds(.save).?.y);
+    try t.expectEqual(14, ui.bounds(.save).?.h);
+    try ui.tryDraw(&m, c.view(.{ .w = 20, .h = 4 }), tree, null);
+    try t.expect(ui.bounds(.query) == null);
+    try t.expectEqual(2, ui.bounds(.cancel).?.h);
+    try t.expectEqual(2, ui.bounds(.save).?.h);
+    const missing = V.row(.{ .tracks = &.{.{}}, .stack_below = 32 }, &.{ V.button(.save, "Save"), V.text("Name") });
+    try t.expectError(error.InvalidControl, ui.tryDraw(&m, c, missing, null));
+    try t.expect(ui.bounds(.save) == null);
+    const invalid = V.column(.{ .tracks = &.{.{ .min = 6, .max = 5 }} }, &.{V.button(.save, "Save")});
+    try t.expectError(error.InvalidControl, ui.tryDraw(&m, c, invalid, null));
 }

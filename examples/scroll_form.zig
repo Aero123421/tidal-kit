@@ -47,8 +47,14 @@ const Preferences = struct {
         });
         // Keep the actions outside the scrolling area. With only one row,
         // give it to the fields. Ctrl+S and Escape still work.
-        const actions = V.row(.{ .gap = 1 }, &.{
-            V.custom(null, &self.window, range).fixed(if (c.w >= 20) 5 else 0),
+        // Let the range disappear before either action loses its name.
+        // Ctrl+S and Esc work even below the minimum for both labels.
+        const actions = V.row(.{ .gap = 1, .tracks = &.{
+            .{ .min = 5, .max = 5, .priority = 1 },
+            .{ .min = if (c.w >= 32) 12 else 4 },
+            .{ .min = if (c.w >= 32) 11 else 6 },
+        } }, &.{
+            V.custom(null, &self.window, range),
             V.button(.save, if (c.w >= 32) "Save  Ctrl+S" else "Save"),
             V.button(.cancel, if (c.w >= 32) "Cancel  Esc" else "Cancel"),
         });
@@ -125,4 +131,26 @@ test "one row still supports keyboard editing and cancellation" {
     _ = screen.step(0);
     try screen.expectContains("[x] Weekly digest");
     try t.expect(screen.press(.escape) == .quit and !model.saved);
+}
+
+test "footer keeps both labels intact down to ten columns" {
+    const t = std.testing;
+    var model = Preferences{};
+    var grid = try ui.Grid.init(t.allocator, 48, 3);
+    defer grid.deinit();
+    for (1..49) |width| {
+        const c = grid.canvas().view(.{ .w = width, .h = 3 });
+        model.draw(c, .{ .seconds = 0, .focused = true, .last = .{} });
+        try t.expect(model.screen.last_error == null);
+        if (width < 10) {
+            try t.expect(model.screen.bounds(.save) == null and model.screen.bounds(.cancel) == null);
+            continue;
+        }
+        const save = model.screen.bounds(.save).?;
+        const cancel = model.screen.bounds(.cancel).?;
+        try t.expect(save.w >= 4 and cancel.w >= 6);
+        try t.expect(save.x + save.w <= cancel.x and cancel.x + cancel.w == width);
+        try t.expectEqual(width >= 15, save.x >= 5);
+        if (width == 10) for ("SaveCancel", 0..) |ch, x| try t.expectEqual(ch, c.get(x, 2).cp);
+    }
 }
