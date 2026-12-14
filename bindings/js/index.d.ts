@@ -33,6 +33,31 @@ export interface AnsiLineOptions extends Style {
   colors?: "all" | "foreground" | "plain";
 }
 export interface Bounds { x?: number; y?: number; width?: number; height?: number }
+export type FormStatus = "normal" | "pending" | "valid" | "invalid";
+export interface FormOptions {
+  message?: string;
+  status?: FormStatus;
+  /** Minimum label column in cells, to align a group of fields. */
+  labelWidth?: number;
+  /** Stack when fewer input cells remain. Zero or omitted selects 12. */
+  minInput?: number;
+  /** Keep room for the status marker and message across updates. */
+  reserveMessage?: boolean;
+  theme?: Theme;
+}
+export interface FormRowOptions extends FormOptions, Bounds {}
+/** Rectangles are local to the row. A hidden part has zero width. */
+export interface FormLayout {
+  label: Required<Bounds>;
+  input: Required<Bounds>;
+  message: Required<Bounds>;
+  marker: Required<Bounds>;
+  /** Desired rows at this width, even when less height is available. */
+  height: number;
+  stacked: boolean;
+  labelClipped: boolean;
+  messageClipped: boolean;
+}
 export interface HintItem {
   key: string;
   label?: string;
@@ -330,6 +355,10 @@ export declare class Tidal {
   readonly sizeRevision: number | undefined;
   /** False for older Wasm builds without the RGB drawing extension. */
   readonly supportsDrawRGB: boolean;
+  /** Paint a label, marker and message around an untouched input rectangle. */
+  formRow(label: string, options?: FormRowOptions): FormLayout;
+  /** Measure without painting. Dimensions in 0..8192. Use height 0 for desired height alone. */
+  measureFormRow(width: number, height: number, label: string, options?: FormOptions): FormLayout;
   /** Replace the first row of a clipped local rectangle. At most 64 items and 1 MiB of text. */
   hints(items: readonly HintItem[], options?: HintOptions): HintLayout;
   /** Plan the row at a given width (0..8192) without touching the screen. */
@@ -457,7 +486,7 @@ export declare class Region {
 export interface Region extends Pick<Tidal,
   "width" | "height" | "supportsDrawRGB" | "supportsRestyle" | "restyle" | "region" | "measure" | "fittedWidth" | "find" | "clear" |
   "supportsLayers" | "captureLayer" | "drawLayer" |
-  "hints" | "measureHints" | "wrappedHeight" | "wrappedText" | "trace" |
+  "formRow" | "measureFormRow" | "hints" | "measureHints" | "wrappedHeight" | "wrappedText" | "trace" |
   "colorScale" | "themeFromColors" | "contrastRatio" | "ink" |
   "ansiLine" | "ansiWidth" | "cellAt" | "textCursor" | "setTextCursor" | "clearTextCursor" |
   "fill" | "text" | "panel" | "progress" | "line" | "drawRGB" | "measureImage" | "paneMap" | "draw" | "inspect"> {}

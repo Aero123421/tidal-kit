@@ -79,10 +79,11 @@ async function instantiateCore(wasm) {
   return exports;
 }
 
-let inputCore, inputContext, inputRevision, screenMode, screenScratch, regionScreen, regionHints;
+let inputCore, inputContext, inputRevision, screenMode, screenScratch, regionScreen, regionHints, regionForm;
 export class Tidal {
   static {
     inputCore = ui => ui.#wasm;
+    regionForm = (ui, area, label, options) => ui.#formRow(area, label, options);
     regionHints = (ui, area, items, options) => ui.#hints(area, items, options);
     screenMode = ui => ui.#mode;
     inputContext = ui => ui.#ptr;
@@ -456,6 +457,56 @@ export class Tidal {
     this.#open();
     this.#wasm.tidal_clear(this.#ptr, rgb(bg));
     this.#editorCursor = undefined;
+  }
+
+  formRow(label, options) { return this.#formRow(this, label, options); }
+  measureFormRow(width, height, label, options) {
+    return this.#formRow(null, label, options,
+      { x: 0, y: 0, width: uint(width, "width", 8192), height: uint(height, "height", 8192) });
+  }
+
+  #formRow(area, label, options = {}, measured) {
+    if (!options || typeof options !== "object" || Array.isArray(options)) throw new TypeError("Expected form options");
+    const { message = "", labelWidth = 0, minInput = 0, status = "normal", reserveMessage = false, theme } = options;
+    if (typeof label !== "string" || typeof message !== "string") throw new TypeError("Expected label and message strings");
+    const units = label.length + message.length;
+    if (units > MAX) throw new RangeError("Form text exceeds 1 MiB");
+    if (/[\ud800-\udfff]/u.test(label) || /[\ud800-\udfff]/u.test(message)) throw new RangeError("Invalid Unicode form text");
+    if (typeof reserveMessage !== "boolean") throw new TypeError("Expected boolean reserveMessage");
+    if (theme !== undefined && (!theme || typeof theme !== "object" || Array.isArray(theme)))
+      throw new TypeError("Expected a form theme");
+    const colors = theme && palette(defaultTheme, theme);
+    const config = [uint(labelWidth, "labelWidth", 0xffffffff), uint(minInput, "minInput", 0xffffffff),
+      popupEnum(status, ["normal", "pending", "valid", "invalid"]), Number(reserveMessage)];
+    const r = measured ?? cellRect(area, options);
+    this.#open();
+    const wasm = this.#wasm;
+    if (!wasm.tidal_form_row) throw new Error("formRow requires a matching tidal.wasm");
+
+    // One scratch allocation: area, options, theme, layout and both strings.
+    const capacity = Math.min(MAX, units * 3);
+    const rect = this.#words(4 + 4 + 6 + 20 + Math.ceil(capacity / 4));
+    const opts = rect + 16, style = opts + 16, out = style + 24, text = out + 80;
+    const data = new DataView(wasm.memory.buffer);
+    writeWords(data, rect, [r.x, r.y, r.width, r.height]);
+    writeWords(data, opts, config);
+    if (colors) writeWords(data, style, [colors.bg, colors.fg, colors.muted, colors.edge, colors.accent, colors.surface]);
+    const pool = new Uint8Array(wasm.memory.buffer, text, capacity);
+    const a = encoder.encodeInto(label, pool), b = encoder.encodeInto(message, pool.subarray(a.written));
+    if (a.read + b.read !== units) throw new RangeError("UTF-8 form text exceeds 1 MiB");
+    if (!wasm.tidal_form_row(area ? this.#ptr : 0, rect, text, a.written, text + a.written, b.written,
+        opts, colors ? style : 0, out)) throw new Error("Tidal form layout failed");
+    const result = new DataView(wasm.memory.buffer, out, 80);
+    const input = readRect(result, 16), help = readRect(result, 32);
+    const stacked = !!result.getUint32(68, true);
+    if (area && input.width) {
+      // The native painter clears the prefix and any separate help row.
+      this.#coverEditor(r.x, r.y, stacked ? r.width : input.x, 1);
+      if (help.y) this.#coverEditor(r.x, r.y + help.y, r.width, 1);
+    }
+    return { label: readRect(result), input, message: help, marker: readRect(result, 48),
+      height: result.getUint32(64, true), stacked, labelClipped: !!result.getUint32(72, true),
+      messageClipped: !!result.getUint32(76, true) };
   }
 
   hints(items, options) { return this.#hints(this, items, options); }
@@ -870,6 +921,8 @@ export class Region {
   get supportsLayers() { return this.#ui.supportsLayers; }
   captureLayer(bounds) { return this.#ui.captureLayer(cellRect(this, bounds)); }
   drawLayer(layer, options) { paintLayer(layer, this, options); }
+  formRow(label, options) { return regionForm(this.#ui, this, label, options); }
+  measureFormRow(width, height, label, options) { return this.#ui.measureFormRow(width, height, label, options); }
   hints(items, options) { return regionHints(this.#ui, this, items, options); }
   measureHints(width, items, options) { return this.#ui.measureHints(width, items, options); }
   restyle(options) { restyleCells(this.#ui, this, options); }
@@ -1654,9 +1707,9 @@ function drawTrace(ui, area, values, { x, y, width, height, extent = null, style
   return new TracePlot(key, ui, ptr + 124);
 }
 
-function traceRect(data) {
-  return { x: data.getUint32(0, true), y: data.getUint32(4, true),
-    width: data.getUint32(8, true), height: data.getUint32(12, true) };
+function readRect(data, offset = 0) {
+  return { x: data.getUint32(offset, true), y: data.getUint32(offset + 4, true),
+    width: data.getUint32(offset + 8, true), height: data.getUint32(offset + 12, true) };
 }
 
 /** Geometry only. Samples can be reused as soon as trace() returns. */
@@ -1668,7 +1721,7 @@ export class TracePlot {
     this.#screen = ui;
     this.#state = new Uint8Array(inputCore(ui).memory.buffer, ptr, 32).slice();
     const data = new DataView(this.#state.buffer);
-    this.area = Object.freeze(traceRect(data));
+    this.area = Object.freeze(readRect(data));
     this.count = data.getUint32(16, true);
     this.extent = data.getUint32(20, true)
       ? Object.freeze({ min: data.getFloat32(24, true), max: data.getFloat32(28, true) }) : null;
@@ -1680,7 +1733,7 @@ export class TracePlot {
     if (!w["tidal_trace_" + op](ptr, ...args, ptr + 32)) return null;
     const data = new DataView(w.memory.buffer, ptr + 32, 16);
     if (op === "value") return data.getFloat32(0, true);
-    if (op === "band") return traceRect(data);
+    if (op === "band") return readRect(data);
     const a = data.getUint32(0, true), b = data.getUint32(4, true);
     return op === "hit" ? { first: a, end: b } : { x: a, y: b };
   }

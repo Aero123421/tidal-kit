@@ -559,6 +559,40 @@ console.log(ui.inspect(chips, { width: 16 }));  // 端末を専有していな�
 - theme には fg、bg、attrs、accent、surface、muted、edge を指定できます。子の theme は一部だけ変更できます。個別の fg、bg、attrs が最優先です。
 - ui.inspect はレイアウトを計算して、表示される各ノードの kind、id、depth、x、y、width、height を返します。描画内容やフォーカス位置を変えません。ただし仮想リストの行コールバックは呼び出すため、副作用を持たせないでください。
 
+### ラベル付き入力欄を揃える
+
+`name.mjs` として保存し、`node name.mjs` で実行します。入力欄をクリックするとカーソルが移動します。空白以外を入力して Enter で確定、Esc で中止します。幅を狭めるとラベルが入力欄の上に移ります。
+
+```js
+import { Focus, runApp, view } from "tidal-kit";
+import { LineEditor } from "tidal-kit/line-editor";
+
+const focus = new Focus(), name = new LineEditor();
+await runApp({
+  mouse: true, focus: true,
+  draw(ui, { stop }) {
+    ui.clear();
+    const pane = ui.region({ x: 2, y: 1, height: 3 });
+    const row = pane.formRow("名前", {
+      labelWidth: 8, minInput: 10, reserveMessage: true,
+      status: !name.canSubmit ? "invalid" : name.value.trim() ? "valid" : "normal",
+      message: name.canSubmit ? "Enter で確定 · Esc で中止" : "入力を修正してください",
+    });
+    pane.region(row.input).draw(view(name, {
+      id: "name", onSubmit() { if (name.value.trim()) stop(); },
+    }), { focus });
+  },
+  onEvent(event, { stop }) {
+    if (event.type === "key" && event.code === "escape") stop();
+    else focus.dispatch(event);
+  },
+});
+```
+
+複数行で `labelWidth` の最小幅を揃えると入力開始位置が揃います。`minInput` の既定は 12 セルです。`reserveMessage` を指定すると `normal`、`pending` (~)、`valid` (+)、`invalid` (!) の状態が変わっても入力欄が動きません。同じ配色にするには両方の描画に `theme` を渡します。
+
+`pane.measureFormRow(pane.width, 0, "名前", options).height` で描画せずに必要な高さを取得できます。実際の配置を求めるには使用可能な高さを渡します。狭い画面では `stacked`、`labelClipped`、`messageClipped` を確認します。4 個の矩形（`label`、`input`、`message`、`marker`）は、`x` と `y` を指定した場合も行の左上を原点とします。描くのは入力欄の周囲だけです。ポインターの絶対座標はそのまま `Focus` に渡します。ラベルとメッセージは各 1 行、合計で UTF-8 の 1 MiB までです。
+
 ### ショートカットを 1 行に収める
 
 `draw` 内で領域の先頭行を置き換えます。`ui.hints` に領域内の座標と寸法を渡すこともできます。優先度の高い項目から場所を確保し、同じ優先度なら先の項目を優先します。表示順は元の配列と同じです。

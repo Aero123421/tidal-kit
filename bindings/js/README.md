@@ -507,6 +507,40 @@ await runApp({
 - For custom layers use `ui.placePopup(bounds, anchor, { width, height, side, align, gap, policy })`. Pass a region or a full rectangle as bounds and an absolute point or rectangle as anchor. This pure calculation returns `{ area, side }` in absolute cells, or `null`. Paint with `ui.region(area)`. The preferred side defaults to `"below"`, with `"above"`, `"right"` and `"left"` also available. The default `"flip"` policy tries the opposite side too. `"around"` tries all four and `"fixed"` tries just the preferred side. The largest visible area wins, preserving `gap` (default 0). Align with `"start"` (default), `"center"` or `"end"`.
 - `focus.hit(x, y)` returns the control ID at an absolute cell without changing focus, even during pointer capture. It returns `undefined` for covered, disabled or out-of-scope controls and while the hit map is invalidated.
 
+### Align labelled inputs
+
+Save this as `name.mjs` and run `node name.mjs`. Click in the field to position the caret. Enter accepts a nonblank name and Esc cancels. Resize to see the label move above the input.
+
+```js
+import { Focus, runApp, view } from "tidal-kit";
+import { LineEditor } from "tidal-kit/line-editor";
+
+const focus = new Focus(), name = new LineEditor();
+await runApp({
+  mouse: true, focus: true,
+  draw(ui, { stop }) {
+    ui.clear();
+    const pane = ui.region({ x: 2, y: 1, height: 3 });
+    const row = pane.formRow("Name", {
+      labelWidth: 8, minInput: 10, reserveMessage: true,
+      status: !name.canSubmit ? "invalid" : name.value.trim() ? "valid" : "normal",
+      message: name.canSubmit ? "Enter to accept · Esc to cancel" : "Edit the rejected input",
+    });
+    pane.region(row.input).draw(view(name, {
+      id: "name", onSubmit() { if (name.value.trim()) stop(); },
+    }), { focus });
+  },
+  onEvent(event, { stop }) {
+    if (event.type === "key" && event.code === "escape") stop();
+    else focus.dispatch(event);
+  },
+});
+```
+
+Use the same `labelWidth` minimum across rows to align fields. The default `minInput` is 12 cells. `reserveMessage` keeps the field in place as status changes between `normal`, `pending` (~), `valid` (+) and `invalid` (!). Pass `theme` to both calls for matching colors.
+
+`pane.measureFormRow(pane.width, 0, "Name", options).height` gives the requested height without painting. Supply the available height for actual geometry. Check `stacked`, `labelClipped` and `messageClipped` on tight layouts. The four rectangles (`label`, `input`, `message`, `marker`) start at the row’s origin, even with explicit `x` and `y`. Only the surroundings are painted. Forward absolute pointer coordinates unchanged to `Focus`. Label and message are single lines limited to 1 MiB of UTF-8 combined.
+
 ### Fit shortcuts on one row
 
 In `draw`, replace the first row of a region or pass local bounds to `ui.hints`. Higher priorities fit first. Ties favor earlier items. The visible shortcuts stay in their original order.
