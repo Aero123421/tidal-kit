@@ -298,6 +298,25 @@ def live_output(lib, prefix):
             if actual != lines or cursor != (y, x):
                 raise AssertionError(f"live output expected {lines!r} at {(y,x)}, got {actual!r} at {cursor}")
 
+        # A terminal can print the two pictographs separately. Do not let
+        # an expanding sequence wrap and leave a stale line above the block.
+        send(b"prev\r\n")
+        for glyph in ("👩‍💻", "👩‍👩‍👧‍👦", "👨🏽‍🤝‍👨🏿", "海", "🌊"):
+            ui.clear()
+            ui.text(0, 0, "Status")
+            ui.text(cols - 3, 0, glyph)
+            ui.text(0, 1, "speed")
+            send(ui.render_live())
+            shown = glyph if glyph in ("海", "🌊") else "?"
+            check(["prev", "Status       " + shown, "speed", "", "", ""], 1)
+            plain = ui.render_live("finish", plain=True)
+            if plain != ("Status       " + glyph + "\nspeed\n").encode():
+                raise AssertionError(f"original text lost for {glyph!r}: {plain!r}")
+            if ui.render_live():
+                raise AssertionError(f"nonempty idle diff for {glyph!r}")
+            send(ui.render_live("clear"))
+            check(["prev", "", "", "", "", ""], 1)
+        ui.clear()
         send(b"earlier\r\n" * 4 + b"command\r\n")
         ui.text(0, 0, "海辺")
         ui.text(0, 1, "-" * (cols - 1))
@@ -322,7 +341,7 @@ def live_output(lib, prefix):
         send(ui.render_live("clear"))
         send(b"after")
         check(["record 11", " done", "$ next", "after", "", ""], 3, 5)
-    print("PASS live CLI bottom scroll, partial edit, 12 log records, shrink, finish and clear")
+    print("PASS live CLI width at right edge, bottom scroll, partial edit, 12 log records, shrink, finish and clear")
 
 
 def main():

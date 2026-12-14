@@ -37,6 +37,10 @@ Draw in a normal cell grid. Serialize every status write to the same destination
 
 A log record uses the single-line [cell text policy](TEXT-WIDTH.md). It can wrap naturally at the terminal edge. CR, LF and escape codes become visible replacements. Split multiline messages into records first. Plain output leaves a pending VT diff untouched. Monochrome still uses cursor controls. Select plain output for a pipe, a log reader or a terminal without VT support.
 
+In a live status row, a terminal can split a joined emoji into several wide glyphs. If the sequence could reach the reserved wrap column, the renderer displays `?` in its allotted space. This keeps the next line and the eventual cleanup anchored. Plain output, logs and [snapshots](SNAPSHOTS.md) keep the original text. Leave a little space after an emoji label when you can.
+
+For a binary pipeline on Windows, invoke `meter.exe` directly with file redirection from `cmd.exe`. Older PowerShell versions and script wrappers may convert native output to text before forwarding it.
+
 ## Write a status block in Zig
 
 Save as `live.zig` at the repository root. The test checks exactly what CI receives. In a real build, replace the two draws with your task's progress callbacks.

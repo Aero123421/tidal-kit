@@ -41,7 +41,7 @@ both with and without `NO_COLOR=1`.
 
 Add `--stream` for two checks of a pipe reader with a separate controlling terminal. The test writes the UTF-8 bytes for a wave emoji across two writes, an embedded terminal title sequence and a final unterminated line. It compares the three visible rows, including the replacement characters. The [pipe test](../tests/streaming.py) separately checks that partial records are withheld and no title command reaches the terminal.
 
-Use `python3 tests/vterm.py --live` with a matching Linux native library to exercise [live CLI progress](LIVE.md). This additional case starts on the bottom row with normal wrapping, inserts twelve permanent log records above a two-row status, shrinks it, commits the result and confirms that the next shell prompt starts on a fresh line. It then expands a new block and erases it, checking that earlier output stays in place.
+Use `python3 tests/vterm.py --live` with a matching Linux native library to exercise [live CLI progress](LIVE.md). It checks the cursor and the surrounding text when a joined emoji at the right edge could wrap. The test also starts a progress display at the bottom of the screen, inserts twelve permanent log records, shrinks the display, commits the result and checks that the next prompt starts on a fresh line. It then expands a new block and erases it, checking that earlier output stays in place.
 
 The comparisons cover visible characters and spaces, including trailing
 blank cells. Colors, other styles, cursor appearance and font rendering are
