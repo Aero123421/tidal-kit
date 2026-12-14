@@ -18,7 +18,7 @@ import tidal
 
 from tidal import (Action, App, Attr, Batch, Cell, Decoder, FocusEvent, ImageMetrics, KeyEvent, Mode,
                    Bezier, Transition, TransitionSample, FrameInfo,
-                   color_scale, contrast_ratio, ink, wrapped_height, Popup, place_popup,
+                   color_scale, contrast_ratio, ink, graphemes, wrapped_height, Popup, place_popup,
                    Oklch, IndexedColor, indexed_color,
                    Hint, HintSpan, HintLayout, measure_hints,
                    FormLayout, measure_form_row,
@@ -2490,6 +2490,7 @@ class TestCellImages(unittest.TestCase):
                             "tidal_field_can_submit", "tidal_field_revision",
                             "tidal_field_cancel_paste", "tidal_textarea_cancel_paste",
                             "tidal_label_style", "tidal_checkbox", "tidal_button_ex", "tidal_fitted_width",
+                            "tidal_grapheme_ends",
                             "tidal_restyle", "tidal_theme_from_colors", "tidal_markdown", "tidal_hints",
                             "tidal_oklch_from_rgb", "tidal_indexed_color",
                             "tidal_diff_find", "tidal_diff_draw_dusk", "tidal_layer_capture", "tidal_form_row",
@@ -2523,6 +2524,8 @@ class TestCellImages(unittest.TestCase):
                 Oklch.from_rgb(0)
             with self.assertRaisesRegex(NotImplementedError, "indexed colors"):
                 indexed_color(0)
+            with self.assertRaisesRegex(NotImplementedError, "Unicode graphemes"):
+                graphemes("a")
             with self.assertRaisesRegex(NotImplementedError, "chart scales"):
                 Scale(1, 2, 0, 1)
             with DiffView("") as diff, Tidal(16, 1) as ui:
@@ -4497,6 +4500,76 @@ class TestSearch(unittest.TestCase):
             rows.draw(ui, lambda i: str(matches[i]))
             self.assertEqual(rows.visible, range(998, 1000))
             self.assertIn("> 99999", ui.snapshot())
+
+
+class TestGraphemes(unittest.TestCase):
+    def test_unicode_boundaries_and_utf8(self):
+        parts = ["क्षि", "का", "e" + "\u0301" * 5, "\r\n", "각", "👩🏾‍💻", "🇦🇧", "🇨", "\0", "海"]
+        text = "".join(parts)
+        self.assertEqual(graphemes(text), parts)
+        self.assertEqual(graphemes(text.encode(), library=tidal._library(None)._name), parts)
+        self.assertEqual(graphemes(""), [])
+        self.assertEqual(graphemes("क्\u200cष"), ["क्\u200c", "ष"])
+        # Malformed bytes stand alone, even immediately before a combining mark.
+        self.assertEqual(graphemes(b"\xf0\x9f" + "\u0301�\u0301".encode()), ["�", "�", "\u0301", "�\u0301"])
+
+    def test_byte_limit(self):
+        one_cluster = "é" + "\u0301" * ((1 << 19) - 1)
+        self.assertEqual(graphemes(one_cluster), [one_cluster])
+        for invalid in (one_cluster + "x", b"x" * (2**20 + 1)):
+            with self.assertRaises(ValueError):
+                graphemes(invalid)
+        with self.assertRaises(TypeError):
+            graphemes(None)
+
+    def test_edit_at_cluster_boundaries(self):
+        for kind in Field, TextArea:
+            for part in ("क्षि", "का", "e" + "\u0301" * 5, "👩🏾‍💻", "각", "\r\n"):
+                if kind is Field and part == "\r\n":
+                    continue
+                with self.subTest(kind=kind, part=part), kind("A" + part + "B") as editor:
+                    end = 1 + len(part.encode())
+                    editor.select_bytes(1)
+                    editor.handle(KeyEvent("right", shift=True))
+                    self.assertEqual(editor.selected_text, part)
+                    self.assertEqual(editor.state.selection_end, end)
+                    editor.select_bytes(end)
+                    editor.handle(KeyEvent("left"))
+                    self.assertEqual(editor.state.selection_start, 1)
+                    inside = 1 + len(part[0].encode())
+                    editor.select_bytes(inside, end)
+                    self.assertEqual(editor.selected_text, part)
+                    editor.select_bytes(inside)
+                    self.assertEqual(editor.state.selection_start, 1)
+                    editor.handle(KeyEvent("delete"))
+                    self.assertEqual(editor.text, "AB")
+                    editor.handle(PasteEvent(part.encode()))
+                    self.assertEqual(editor.text, "A" + part + "B")
+                    editor.handle(KeyEvent("backspace"))
+                    self.assertEqual(editor.text, "AB")
+
+    def test_pointer_inside_typed_conjunct(self):
+        for kind in Field, TextArea:
+            with kind() as editor, Tidal(16, 1) as ui:
+                for char in "Aक्षिB":
+                    editor.handle(KeyEvent("char", char))
+                self.assertEqual(editor.text, "Aक्षिB")
+                editor.draw(ui)
+                for x in range(1, 1 + ui.measure("क्षि")):
+                    editor.handle(MouseEvent("left", "press", x, 0))
+                    editor.handle(MouseEvent("left", "release", x, 0))
+                    self.assertEqual(editor.state.selection_start, 1)
+                editor.handle(KeyEvent("right", shift=True))
+                self.assertEqual(editor.selected_text, "क्षि")
+
+    def test_match_inside_cluster(self):
+        with TextArea("Aक्षिB") as editor:
+            self.assertTrue(editor.find("ष"))
+            self.assertEqual(editor.selected_text, "क्षि")
+            editor.insert("X")
+            self.assertEqual(editor.text, "AXB")
+            editor.handle(KeyEvent("char", "z", ctrl=True))
+            self.assertEqual(editor.selected_text, "क्षि")
 
 
 class TestField(unittest.TestCase):

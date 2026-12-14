@@ -26,7 +26,7 @@ from typing import (TYPE_CHECKING, Any, AsyncIterable, Callable, ClassVar, Conte
 
 __version__ = "2.0.0"
 __all__ = ["Tidal", "Canvas", "Layer", "Cell", "Attr", "Mode", "Batch", "Decoder",
-           "color_scale", "contrast_ratio", "ink", "wrapped_height",
+           "color_scale", "contrast_ratio", "ink", "graphemes", "wrapped_height",
            "Oklch", "IndexedColor", "indexed_color",
            "Hint", "HintSpan", "HintLayout", "measure_hints",
            "FormLayout", "measure_form_row",
@@ -155,6 +155,8 @@ def _load(path):
     bind("fill", None, p, u, u, u, u, u, u, u, u)
     bind("text", u, p, u, u, u, b, u, u, u, u)
     bind("width", u, b, u)
+    if hasattr(lib, "tidal_grapheme_ends"):
+        bind("grapheme_ends", u, b, u, p, u)
     if hasattr(lib, "tidal_fitted_width"):
         bind("fitted_width", u, b, u, u)
     bind("panel", None, p, u, u, u, u, u, u)
@@ -517,6 +519,28 @@ def indexed_color(rgb: int, *, library: _Library = None) -> IndexedColor:
     if not _oklch_api(_library(library)).tidal_indexed_color(_rgb(rgb), out):
         raise ValueError("Tidal rejected RGB color")
     return IndexedColor(out[0], out[1])
+
+
+def graphemes(text: _Text, *, library: _Library = None) -> list[str]:
+    """Split up to 1 MiB into Unicode 17 extended grapheme clusters.
+
+    Return one replacement character per malformed UTF-8 byte. Use
+    ui.measure() for terminal cell widths, which differ from editing units.
+    """
+    data = _encode(text)
+    lib = _library(library)
+    if not hasattr(lib, "tidal_grapheme_ends"):
+        raise NotImplementedError("Rebuild Tidal for Unicode graphemes")
+    ends = (C.c_uint32 * len(data))()
+    count = lib.tidal_grapheme_ends(data, len(data), ends, len(ends))
+    if count > len(ends):
+        raise RuntimeError("Tidal rejected the grapheme request")
+    result = []
+    start = 0
+    for end in islice(ends, count):
+        result.append(data[start:end].decode("utf-8", "replace"))
+        start = end
+    return result
 
 
 def _wrap(wrap):
@@ -4695,7 +4719,7 @@ class _Editable(_Widget):
         return self._read(self._api.selected)
 
     def select_bytes(self, anchor: int, cursor: Optional[int] = None) -> None:
-        """Select UTF-8 bytes in either direction, expanding to whole glyphs.
+        """Select UTF-8 bytes in either direction, expanding to whole graphemes.
 
         One offset sets a left-biased caret. A byte inside a code point
         or beyond the text raises ValueError without moving the cursor.
@@ -4839,7 +4863,7 @@ class TextArea(_Editable):
 
     def find(self, query: _Text, *, backward: bool = False, ignore_case: bool = False,
              wrap: bool = True) -> bool:
-        """Select the next match as whole glyphs. Leave the editor untouched on a miss.
+        """Select the next match as whole graphemes. Leave the editor untouched on a miss.
 
         Start after the selection, or before it for backward search. By default
         wrap once. ignore_case uses Unicode simple case folding.

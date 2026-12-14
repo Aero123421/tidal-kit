@@ -572,9 +572,24 @@ Use `with` to own a native control. Call `control.draw(ui, x, y, width, height)`
 
 Check for `Choice.CHOSEN` before acting on `selected` or, for `MultiPicker`, `checked`. A highlighted, disabled or rejected choice never authorizes an action. Queries are limited to 1,024 UTF-8 bytes. After `Choice.REJECTED`, redraw the control and edit, navigate or reset it before confirming. `TextArea.handle` returns `Edit.EDITED`, `MOVED`, `IGNORED` or `REJECTED`. Truncated pastes and rejected edits leave the document intact. The maximum document size is 1 MiB. Use `focused=False` when drawing an inactive picker or editor.
 
+### Edit Unicode text
+
+`Field` and `TextArea` use Unicode 17 extended grapheme clusters for Left, Right, Backspace, Delete and selection. An Indic conjunct such as `क्षि`, a letter with a spacing vowel sign such as `का`, and a base with five combining marks each take one editing step. In `TextArea`, CRLF also counts as one step.
+
+```python
+from tidal import Field, KeyEvent, graphemes
+
+assert graphemes("क्षि\r\n海") == ["क्षि", "\r\n", "海"]
+with Field("Aक्षि") as field:
+    field.handle(KeyEvent("backspace"))
+    assert field.text == "A"
+```
+
+`graphemes(text)` splits up to 1 MiB of UTF-8 without normalization. Pass a string or bytes. Each malformed byte becomes a separate `�`. Use `ui.measure(text)` for terminal columns. One editing step can span multiple cells or rendered glyphs, and editor selections use UTF-8 byte offsets.
+
 ### Search a draft and track unsaved edits
 
-`editor.find(query)` selects the next exact match after the selection and wraps once. Pass `backward=True` to search before the selection and leave the caret on the left, `wrap=False` to stop at the edge, or `ignore_case=True` for Unicode simple case folding. A match selects whole glyphs and CRLF, ends a drag and returns `True`. A miss or empty query returns `False` without changing the editor. Queries must be valid UTF-8 up to 512 bytes.
+`editor.find(query)` selects the next exact match after the selection and wraps once. Pass `backward=True` to search before the selection and leave the caret on the left, `wrap=False` to stop at the edge, or `ignore_case=True` for Unicode simple case folding. A match selects whole graphemes, ends a drag and returns `True`. A miss or empty query returns `False` without changing the editor. Queries must be valid UTF-8 up to 512 bytes.
 
 Capture `revision` and `text` together on the UI thread. After a successful write, call `mark_saved(revision)` on that same thread. Later edits stay marked as modified. Undo and redo restore their original revisions.
 
@@ -667,7 +682,7 @@ with Field() as query, Focus() as focus:
 - Use `rows.selected` to inspect the cursor and `rows.activation_index` for Enter or other actions. Check `query.can_submit` at activation time, even after focus moves to the results. Draw the list with zero height when hidden. An empty list, hidden viewport or failed draw gives no activation index.
 - Call `set_length` on every filter or reorder, including same-size changes. Keyboard navigation and Enter still work before repaint in a previously visible list. Forward left presses to `rows.handle` even if the selection stays put. A click inside the list after a data change could target an old row, so it blocks activation until the next successful draw. Request that redraw even when `handle` returns `False`.
 - `Field(text="", max_bytes=512)` accepts 1–65,536 bytes of capacity. It draws one row with optional `placeholder` text. Route the entire `PasteEvent` to the focused field. `insert(value)` replaces the selection atomically. Assign `text` to replace the whole value. Read `state.cursor`, `state.selection_start` and `state.selection_end` as UTF-8 byte offsets.
-- Both `Field` and `TextArea` expose `selected_text`. To select the first case-insensitive match in a field, use `hit = find(field.text, query)`, then `field.select_bytes(*hit)` only when `hit is not None` and the text has not changed. This expands a match to whole display glyphs and CRLF. A single offset places the caret. Out-of-bounds offsets and offsets inside a UTF-8 code point raise `ValueError` without moving the selection.
+- Both `Field` and `TextArea` expose `selected_text`. To select the first case-insensitive match in a field, use `hit = find(field.text, query)`, then `field.select_bytes(*hit)` only when `hit is not None` and the text has not changed. This expands a match to whole graphemes. A single offset places the caret. Out-of-bounds offsets and offsets inside a UTF-8 code point raise `ValueError` without moving the selection.
 - On Enter, submit only on `FieldResult.SUBMITTED`. For a Save button or shortcut, read `value = field.submission()` and proceed only if `value is not None`. An empty string is valid. An unresolved rejection or pending native paste blocks both submission paths. Show a warning while `state.rejected` is true. A successful edit, assignment or Esc (`CANCELLED`) clears rejection. Cursor movement returns `MOVED`. Forward `IGNORED` events such as Up/Down to the list.
 - A truncated `PasteEvent`, overflow, malformed UTF-8, terminal control or directional override rejects the entire pasted edit. Failed assignment raises `ValueError`. Unbracketed input, including IME commits, arrives one key at a time. The decoder replaces malformed bytes with `�`. With one byte free, typing `海a` rejects `海` then accepts `a`, clearing the warning. If partial input matters, remember each `REJECTED` result until the user reviews the value.
 - `Field.cancel_paste()` rejects an unfinished native paste. `TextArea.cancel_paste()` abandons one without changing text, history or selection. Both are harmless when idle. Python delivers completed paste events, so these methods cannot cancel bytes still buffering in the decoder. Use `Focus.route` to prevent delivery to another control during a focus change.
