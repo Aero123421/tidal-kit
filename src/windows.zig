@@ -495,6 +495,13 @@ const Decoder = struct {
         return self.drain();
     }
 
+    // Keep malformed UTF-16 distinct from literal U+FFFD inside a paste.
+    // An invalid UTF-8 byte lets the editor reject the whole transaction.
+    // Feed the parser so a partial end delimiter still drains in order.
+    fn malformedUnit(self: *Decoder) ?Event {
+        return if (self.paste) self.parser.feed(0xff) else self.byteStream(0xfffd);
+    }
+
     fn needsTimeout(self: *const Decoder) bool {
         return self.high != null or self.parser.needsTimeout();
     }
@@ -509,7 +516,7 @@ const Decoder = struct {
         if (self.parser.timeout()) |ev| return ev;
         if (self.high != null) {
             self.high = null;
-            return self.byteStream(0xfffd);
+            return self.malformedUnit();
         }
         return null;
     }
@@ -542,14 +549,17 @@ const Decoder = struct {
             self.high = null;
             if (!isLow(k.unit)) {
                 self.retry = k;
-                return self.byteStream(0xfffd);
+                return self.malformedUnit();
             }
             cp = 0x10000 + (@as(u21, hi - 0xd800) << 10) + (k.unit - 0xdc00);
         } else if (isHigh(k.unit)) {
             self.high = k.unit;
             self.high_repeats = k.repeats;
             return null;
-        } else if (isLow(k.unit)) cp = 0xfffd;
+        } else if (isLow(k.unit)) {
+            if (self.paste) return self.malformedUnit();
+            cp = 0xfffd;
+        }
 
         // A physical Escape is a complete key. A forwarded ESC without
         // a scan code can still introduce CSI, SS3 or a paste delimiter.
@@ -688,6 +698,63 @@ test "Windows UTF-16 surrogates, invalid pairs, ESC timeout and VT packets" {
     for ("\x1b[1;5") |c| try std.testing.expect(d.key(keyRecord(0, c, 0)) == null);
     const k = d.key(keyRecord(0, 'A', 0)).?.key;
     try std.testing.expect(k.code == .up and k.mods.ctrl);
+}
+
+test "Windows malformed UTF-16 rejects the whole pasted field and blocks Enter" {
+    const t = std.testing;
+    const Field = @import("field.zig");
+    const Harness = struct {
+        decoder: Decoder = .{},
+        field: Field,
+
+        fn send(self: *@This(), unit: ?u16) Field.Result {
+            const d = &self.decoder;
+            var event = if (unit) |u| d.key(keyRecord(0xe7, u, 0)) else d.timeout();
+            var result: Field.Result = .ignored;
+            while (event) |ev| : (event = d.drain()) result = self.field.handle(ev);
+            return result;
+        }
+
+        fn ascii(self: *@This(), s: []const u8) Field.Result {
+            var result: Field.Result = .ignored;
+            for (s) |c| result = self.send(c);
+            return result;
+        }
+    };
+    var storage: [64]u8 = undefined;
+    var h = Harness{ .field = Field.init(&storage) };
+    try t.expect(h.field.set("old"));
+    for ([_][]const ?u16{
+        &.{0xdc00}, // lone low
+        &.{0xd800}, // end delimiter follows the high
+        &.{ 0xd800, null }, // timed out
+        &.{ 0xd800, 'x' },
+        &.{ 0xd800, 0xd83c, 0xdf0a },
+    }) |units| {
+        _ = h.ascii("\x1b[200~new");
+        for (units) |u| _ = h.send(u);
+        try t.expectEqual(Field.Result.rejected, h.ascii("\x1b[201~"));
+        try t.expectEqual(Field.Result.rejected, h.send('\r'));
+        try t.expectEqualStrings("old", h.field.value());
+    }
+    // A real replacement character and a supplementary scalar remain valid.
+    _ = h.ascii("\x1b[200~");
+    for ([_]u16{ 0xfffd, 0xd83c, 0xdf0a }) |u| _ = h.send(u);
+    try t.expectEqual(Field.Result.edited, h.ascii("\x1b[201~"));
+    try t.expectEqual(Field.Result.submitted, h.send('\r'));
+    try t.expectEqualStrings("old�🌊", h.field.submission().?);
+}
+
+test "Windows malformed paste preserves a false delimiter and retries the real one" {
+    const t = std.testing;
+    var d = Decoder{};
+    for ("\x1b[200~\x1b[201") |c| _ = d.key(keyRecord(0xe7, c, 0));
+    try t.expect(d.key(keyRecord(0xe7, 0xd800, 0)) == null);
+    try t.expectEqual(27, d.key(keyRecord(0xe7, 27, 0)).?.paste_byte);
+    for ("[201\xff") |b| try t.expectEqual(b, d.drain().?.paste_byte);
+    try t.expect(d.drain() == null);
+    for ("[201") |c| try t.expect(d.key(keyRecord(0xe7, c, 0)) == null);
+    try t.expect(d.key(keyRecord(0xe7, '~', 0)).? == .paste_end);
 }
 
 test "Windows physical Escape is independent of the next native key and keeps modifiers" {
