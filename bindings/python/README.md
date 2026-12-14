@@ -5,7 +5,7 @@
 Draw a terminal grid, capture plain text for tests, or send ANSI updates through your own output loop. The `tidal` module uses standard-library `ctypes`. Use `App` for a native terminal loop or `Tidal` for a grid with no terminal I/O.
 
 - **Start** · [Generate an app](#generate-a-local-app) · [Install offline](#install-offline) · [Add a picker to a script](#pick-one-or-more-rows-in-a-script)
-- **Run and test** · [Handle input](#run-an-interactive-app) · [Use asyncio](#use-an-asyncio-data-source) · [Test without a terminal](#test-the-same-callbacks-without-a-terminal)
+- **Run and test** · [Show progress](#show-progress-on-stderr) · [Handle input](#run-an-interactive-app) · [Use asyncio](#use-an-asyncio-data-source) · [Test without a terminal](#test-the-same-callbacks-without-a-terminal)
 - **Build a view** · [Edit text](#edit-unicode-text) · [Filter records](#filter-records-and-compose-a-draft) · [Lay out panes](#keep-the-main-pane-visible-on-resize) · [Route focus](#route-focus-and-modal-input)
 - **Draw** · [Show images](#draw-images-alongside-text) · [Plot measurements](#plot-irregular-measurements) · [Draw paths](#draw-and-hit-test-reusable-paths)
 
@@ -125,6 +125,40 @@ with Tidal(26, 2) as ui:
 `measure()` counts terminal columns. The label takes 11 columns. Coordinates start at zero. [Text width](../../docs/TEXT-WIDTH.md) describes combining marks, emoji and terminal differences.
 
 `snapshot()` preserves spaces and separates rows with LF. It leaves the next frame pending. `render()` commits the frame and returns an independent copy of the ANSI and UTF-8 bytes. For live output, write each frame in order to a terminal you control and flush it. Call `ui.invalidate()` after a dropped frame to force a full repaint.
+
+## Show progress on stderr
+
+`render_live()` returns owned bytes. The caller writes them to one stream, leaving stdin and stdout available for a pipeline. On a VT terminal, this example updates one row in place. When stderr is redirected or `TERM=dumb`, it prints just `Saved a.txt` and `Copy 2/2` on separate lines.
+
+```python
+import os
+import sys
+from tidal import Mode, Tidal
+
+out = sys.stderr.buffer
+plain = not out.isatty() or os.environ.get("TERM") == "dumb"
+if not plain:
+    try:
+        cols, rows = os.get_terminal_size(out.fileno())
+        plain = cols <= 12 or rows < 1
+    except OSError:
+        plain = True
+
+with Tidal(12, 1, mode=Mode.detect()) as ui:
+    ui.text(0, 0, "Copy 1/2")
+    out.write(ui.render_live(plain=plain))
+    out.flush()
+    out.write(ui.render_live("log", "Saved a.txt", plain=plain))
+    ui.text(0, 0, "Copy 2/2")
+    out.write(ui.render_live("finish", plain=plain))
+    out.flush()
+```
+
+- Start at the beginning of a fresh line and reserve everything below it. Fit the grid within the available rows and leave at least one spare column to avoid wrapping. Use `plain=True` if VT output is unavailable.
+- `"update"` draws changes and returns `b""` for an unchanged frame. `"log"` writes one line above the block and repaints it. Only a log accepts text, up to 1 MiB of UTF-8. Embedded terminal controls and line breaks become visible replacement characters.
+- `"finish"` leaves the latest grid in history and advances to a fresh line. `"clear"` removes the active block. Use either before switching renderers. If a write fails partway through, establish a fresh line and call `ui.invalidate()` before repainting.
+- Plain output leaves the terminal diff untouched. Updates and clears return `b""`. Logs end in LF. Finish trims trailing ASCII spaces and adds LF to every row, including empty ones.
+- An older native library without `tidal_render_live` raises `NotImplementedError` on this call. You can still use `snapshot()` to print a final result.
 
 ## Clip a custom control
 

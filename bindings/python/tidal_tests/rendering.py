@@ -77,6 +77,67 @@ class TestTidal(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             ui.render_inline()
 
+    def test_live_updates_logs_and_reuse(self):
+        with Tidal(12, 2) as ui:
+            self.assertEqual(ui.render_live("clear"), b"")
+            ui.text(0, 0, "Build")
+            ui.text(0, 1, "10%")
+            first = ui.render_live()
+            self.assertEqual(ui.render_live(), b"")
+            ui.text(0, 1, "20%")
+            self.assertIn(b"2", ui.render_live("update"))
+            logged = ui.render_live("log", "Step 海")
+            self.assertLess(logged.index("Step 海".encode()), logged.index(b"Build"))
+            self.assertEqual(ui.render_live(), b"")
+            self.assertTrue(ui.render_live("clear"))
+            self.assertEqual(ui.render_live("clear"), b"")
+            self.assertIn(b"Build", ui.render_live("finish"))
+            self.assertEqual(ui.render_live("clear"), b"")
+            self.assertIn(b"Build", ui.render_live())
+            self.assertTrue(ui.render_live("finish"))
+        self.assertIn(b"10%", first)
+        with self.assertRaisesRegex(RuntimeError, "closed"):
+            ui.render_live()
+
+    def test_live_plain_preserves_terminal_diff(self):
+        with Tidal(8, 3) as ui:
+            ui.text(0, 0, "  Ready")
+            ui.text(0, 2, "海")
+            self.assertEqual(ui.render_live(plain=True), b"")
+            self.assertEqual(ui.render_live("finish", plain=True), "  Ready\n\n海\n".encode())
+            self.assertIn(b"Ready", ui.render_live())
+            self.assertEqual(ui.render_live("clear", plain=True), b"")
+            self.assertEqual(ui.render_live("log", b"done", plain=True), b"done\n")
+            self.assertEqual(ui.render_live("log", plain=True), b"\n")
+            self.assertEqual(ui.render_live(), b"")
+            ui.text(0, 2, "月")
+            self.assertEqual(ui.render_live("finish", plain=True), "  Ready\n\n月\n".encode())
+            self.assertIn("月".encode(), ui.render_live())
+            self.assertTrue(ui.render_live("clear"))
+
+    def test_live_log_sanitizes_controls_and_checks_arguments(self):
+        with Tidal(8, 1) as ui:
+            hostile = b"a\x1b[2J\r\n\0b"
+            line = ui.render_live("log", hostile, plain=True)
+            self.assertTrue(line.endswith(b"b\n"))
+            self.assertEqual(line.count(b"\n"), 1)
+            for control in (b"\x1b", b"\r", b"\0"):
+                self.assertNotIn(control, line)
+            self.assertNotIn(b"\x1b[2J", ui.render_live("log", hostile))
+            self.assertEqual(ui.render_live("clear"), b"")
+            for action in ("update", "finish", "clear", "unknown"):
+                with self.assertRaises(ValueError):
+                    ui.render_live(action, "unexpected")
+            with self.assertRaises(ValueError):
+                ui.render_live("log", b"x" * (2**20 + 1))
+            with self.assertRaises(TypeError):
+                ui.render_live("log", None)
+            with self.assertRaises(TypeError):
+                ui.render_live(plain=1)
+            with patch.object(ui._lib, "tidal_render_live", return_value=0xFFFFFFFF):
+                with self.assertRaisesRegex(RuntimeError, "rendering failed"):
+                    ui.render_live()
+
     def test_frame_lifetime(self):
         with Tidal(40, 8) as ui:
             ui.clear()

@@ -74,6 +74,44 @@ ARM64 binaries as well, set `QEMU_AARCH64` to the path to `qemu-aarch64`
 and `QEMU_LD_PREFIX` to a sysroot containing `lib/ld-linux-aarch64.so.1`.
 The macOS check inspects executable headers without running the binaries.
 
+## Write progress to stderr
+
+Use `Canvas.renderLive` for output-only progress. This example assumes a VT
+terminal with at least 13 columns and one available row. Use `.plain` for
+smaller terminals, redirected stderr and `TERM=dumb`. Try it as `main.zig`
+in a copy of this adapter.
+
+```zig
+const std = @import("std");
+const t = @import("tidal");
+
+pub fn main(init: std.process.Init) !void {
+    const out = std.Io.File.stderr();
+    const term = init.environ_map.get("TERM") orelse "";
+    const tty = try out.isTty(init.io) and !std.mem.eql(u8, term, "dumb");
+    const mode: t.LiveOutput = if (tty) .tty else .plain;
+    const canvas = try t.Canvas.init(12, 1);
+    defer canvas.deinit();
+    try canvas.setMode(.auto);
+    _ = try canvas.text(0, 0, "Copy 1/2", .{});
+    try out.writeStreamingAll(init.io, try canvas.renderLive(.update, mode));
+    try out.writeStreamingAll(init.io, try canvas.renderLive(.{ .log = "Saved a.txt" }, mode));
+    _ = try canvas.text(0, 0, "Copy 2/2", .{});
+    try out.writeStreamingAll(init.io, try canvas.renderLive(.finish, mode));
+}
+```
+
+Start at column one on a fresh line and reserve the rows below. Write each
+borrowed slice in order before the next render, resize or deinit. Supply
+separate log text of up to 1 MiB. The renderer replaces embedded controls
+and writes a single line above the active block. Use `.finish` to keep the
+latest grid or `.clear` to erase it before switching renderers. After a
+partial write, reestablish a fresh line and call `canvas.invalidate()`.
+
+In `.plain` mode, only logs and the final grid produce output. Each row
+ends in LF, including blank rows. The final grid omits trailing ASCII
+spaces. Plain output leaves the terminal diff unchanged.
+
 ## Search projects and pipe a choice
 
 [Projects](projects.zig) filters UTF-8 labels with the native picker. From

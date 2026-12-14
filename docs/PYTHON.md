@@ -125,6 +125,40 @@ with Tidal(48, 6, mode=Mode.RGB) as ui:
 - `line` の座標だけは点字 1 セルを横 2、縦 4 に分割した点単位です。`progress` の値は 0〜1 の範囲に収めます。
 - Tidal と Decoder は作成したスレッドで使用します。Tidal は with を使うか、明示的に close してください。
 
+## 標準エラー出力に進捗を表示する
+
+`render_live()` は独立したバイト列を返します。呼び出し側で出力先を 1 つに決めると、標準入力と標準出力をパイプに使えます。次の例では VT 対応端末で 1 行の進捗を更新します。標準エラー出力をリダイレクトした場合や `TERM=dumb` の場合は、`Saved a.txt` と `Copy 2/2` だけを 1 行ずつ出力します。
+
+```python
+import os
+import sys
+from tidal import Mode, Tidal
+
+out = sys.stderr.buffer
+plain = not out.isatty() or os.environ.get("TERM") == "dumb"
+if not plain:
+    try:
+        cols, rows = os.get_terminal_size(out.fileno())
+        plain = cols <= 12 or rows < 1
+    except OSError:
+        plain = True
+
+with Tidal(12, 1, mode=Mode.detect()) as ui:
+    ui.text(0, 0, "Copy 1/2")
+    out.write(ui.render_live(plain=plain))
+    out.flush()
+    out.write(ui.render_live("log", "Saved a.txt", plain=plain))
+    ui.text(0, 0, "Copy 2/2")
+    out.write(ui.render_live("finish", plain=plain))
+    out.flush()
+```
+
+- 新しい行の先頭から始め、そこから下を専有します。端末の行数に収め、自動折り返しを避けるため右端に 1 列以上空けます。VT を使えない場合は `plain=True` にします。
+- `"update"` は変更箇所を描画し、変更がなければ `b""` を返します。`"log"` は進捗の上に 1 行追加して進捗を描き直します。文字列を渡せるのはログだけで、UTF-8 で 1 MiB 以内です。端末の制御文字や改行は代替文字に置き換えます。
+- `"finish"` は最新の表示を残して次の行へ移り、`"clear"` は進捗を消します。別の描画方法に切り替える前にどちらかを使います。書き込みが途中で失敗したら、新しい行の先頭に移動して `ui.invalidate()` を呼び、再描画します。
+- プレーン出力は端末用の差分を消費しません。更新と消去は `b""` を返し、ログの末尾には LF が付きます。終了時には各行末の ASCII スペースを除き、空行を含めて 1 行ごとに LF を付けます。
+- `tidal_render_live` を持たない旧ライブラリでは、この呼び出しで `NotImplementedError` が発生します。最終結果の出力には `snapshot()` を使えます。
+
 ## 数値に色を付けて詳細をスクロールする
 
 ```python

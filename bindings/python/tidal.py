@@ -77,6 +77,8 @@ _Fit = Literal["contain", "stretch", "cover"]
 _ImageMode = Literal["quadrants", "half", "mono"]
 _MousePixels = Literal["off", "auto", "zero_based", "one_based"]
 _Images = Literal["cells", "auto", "kitty", "sixel"]
+_LiveAction = Literal["update", "log", "finish", "clear"]
+_LIVE_ACTIONS = ("update", "log", "finish", "clear")
 _IMAGE_PROTOCOLS = {"cells": 0, "auto": 1, "kitty": 2, "sixel": 3}
 _ALIGNMENTS = ("left", "center", "right")
 
@@ -169,6 +171,8 @@ def _load(path):
     bind("render", u, p)
     if hasattr(lib, "tidal_render_inline"):
         bind("render_inline", u, p)
+    if hasattr(lib, "tidal_render_live"):
+        bind("render_live", u, p, u, u, b, u)
     bind("output", p, p)
     if hasattr(lib, "tidal_snapshot"):
         bind("snapshot", u, p, p, u)
@@ -1236,9 +1240,28 @@ class Tidal(_Owned, _Controls):
             raise RuntimeError("Rebuild Tidal for inline rendering")
         return self._render(self._lib.tidal_render_inline)
 
-    def _render(self, render) -> bytes:
+    def render_live(self, action: _LiveAction = "update", text: _Text = "", *,
+                    plain: bool = False) -> bytes:
+        """Return owned progress bytes for a single ordered output stream.
+
+        Start on a fresh line and reserve the rows below it. Only log takes
+        text. Finish leaves the grid in history and clear erases the block.
+        For pipes, plain emits only logs and the final grid, without ANSI or
+        changes to terminal rendering state.
+        """
+        if type(action) is not str or action not in _LIVE_ACTIONS:
+            raise ValueError("Expected update, log, finish or clear")
+        data = _encode(text)
+        if data and action != "log":
+            raise ValueError("Only log accepts text")
+        render = getattr(self._lib, "tidal_render_live", None)
+        if render is None:
+            raise NotImplementedError("Rebuild Tidal for live rendering")
+        return self._render(render, _LIVE_ACTIONS.index(action), _flag(plain), data, len(data))
+
+    def _render(self, render: Callable[..., int], *args: object) -> bytes:
         ctx = self._ctx
-        n = render(ctx)
+        n = render(ctx, *args)
         if n == 0xFFFFFFFF:
             raise RuntimeError("Tidal rendering failed")
         if not n:

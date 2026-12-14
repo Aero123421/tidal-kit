@@ -5,6 +5,8 @@ const std = @import("std");
 pub const c = @import("c");
 
 pub const Mode = enum { auto, rgb, indexed, mono };
+pub const LiveAction = union(enum) { update, log: []const u8, finish, clear };
+pub const LiveOutput = enum { tty, plain };
 
 /// An owned canvas from init must be deinitialized once. Copies, including
 /// the argument to draw, borrow the handle. Only the owner may resize it.
@@ -66,17 +68,33 @@ pub const Canvas = struct {
     /// Commits an ANSI diff for a custom output stream. The slice is borrowed
     /// until the next render, resize or deinit. Invalidate if output is lost.
     pub fn render(self: Canvas) ![]const u8 {
-        return self.frame(false);
+        return self.frame(c.tidal_render(self.ctx));
     }
 
     /// Borrow relative VT output for an inline prompt. Begin on a fresh
     /// line with wrap disabled and reserve the display from that line down.
     pub fn renderInline(self: Canvas) ![]const u8 {
-        return self.frame(true);
+        return self.frame(c.tidal_render_inline(self.ctx));
     }
 
-    fn frame(self: Canvas, relative: bool) ![]const u8 {
-        const n = if (relative) c.tidal_render_inline(self.ctx) else c.tidal_render(self.ctx);
+    /// Borrow progress output until the next render, resize or deinit.
+    /// Use one ordered stream. Start .tty on a fresh line and reserve the
+    /// rows below it. For pipes, .plain emits only logs and the final grid.
+    /// Keep log text separate from the canvas's borrowed render buffer.
+    pub fn renderLive(self: Canvas, action: LiveAction, output: LiveOutput) ![]const u8 {
+        const kind: u32 = switch (action) {
+            .update => c.TIDAL_LIVE_UPDATE,
+            .log => c.TIDAL_LIVE_LOG,
+            .finish => c.TIDAL_LIVE_FINISH,
+            .clear => c.TIDAL_LIVE_CLEAR,
+        };
+        const text_bytes = if (action == .log) action.log else "";
+        if (text_bytes.len > 1 << 20) return error.TextTooLong;
+        const plain = @intFromBool(output == .plain);
+        return self.frame(c.tidal_render_live(self.ctx, kind, plain, text_bytes.ptr, @intCast(text_bytes.len)));
+    }
+
+    fn frame(self: Canvas, n: u32) ![]const u8 {
         if (n == std.math.maxInt(u32)) return error.RenderFailed;
         if (n == 0) return "";
         return c.tidal_output(self.ctx)[0..n];

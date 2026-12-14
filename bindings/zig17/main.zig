@@ -80,6 +80,35 @@ test "counter canvas" {
     try std.testing.expect((try canvas.render()).len > 0);
 }
 
+test "plain progress leaves terminal frames pending and preserves blank lines" {
+    const canvas = try t.Canvas.init(10, 2);
+    defer canvas.deinit();
+    _ = try canvas.text(0, 0, "Build 海", .{});
+    try std.testing.expectEqualStrings("", try canvas.renderLive(.update, .plain));
+    try std.testing.expectEqualStrings("Build 海\n\n", try canvas.renderLive(.finish, .plain));
+    try std.testing.expect((try canvas.renderLive(.update, .tty)).len > 0);
+    try std.testing.expectEqualStrings("", try canvas.renderLive(.clear, .plain));
+    try std.testing.expectEqualStrings("ok\n", try canvas.renderLive(.{ .log = "ok" }, .plain));
+    try std.testing.expectEqualStrings("", try canvas.renderLive(.update, .tty));
+    const logged = try canvas.renderLive(.{ .log = "Step 1" }, .tty);
+    try std.testing.expect(std.mem.indexOf(u8, logged, "Step 1") != null);
+    try std.testing.expect(std.mem.indexOf(u8, logged, "Build") != null);
+    try std.testing.expect((try canvas.renderLive(.clear, .tty)).len > 0);
+    try std.testing.expectEqualStrings("", try canvas.renderLive(.clear, .tty));
+    try std.testing.expect((try canvas.renderLive(.finish, .tty)).len > 0);
+}
+
+test "live log accepts only one line and bounds the input" {
+    const canvas = try t.Canvas.init(1, 1);
+    defer canvas.deinit();
+    const line = try canvas.renderLive(.{ .log = "a\r\n\x1b[2J" }, .plain);
+    try std.testing.expectEqual(1, std.mem.count(u8, line, "\n"));
+    try std.testing.expect(std.mem.indexOf(u8, line, "\x1b") == null);
+    const large = try std.testing.allocator.alloc(u8, (1 << 20) + 1);
+    defer std.testing.allocator.free(large);
+    try std.testing.expectError(error.TextTooLong, canvas.renderLive(.{ .log = large }, .plain));
+}
+
 test "offscreen defaults and explicit terminal color modes" {
     const options: t.App.Options = .{};
     try std.testing.expect(!options.standalone and options.mode == .auto);
