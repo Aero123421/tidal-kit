@@ -3214,6 +3214,8 @@ def _widget_api(lib, kind):
     if kind == "grid":
         bind("create", p, u, p, u, u)
         bind("set_rows", u, p, u)
+        bind("append_rows", u, p, u, optional=True)
+        bind("cancel_drag", u, p, optional=True)
         bind("freeze", u, p, u)
         bind("select", u, p, u, u, u)
         bind("set_sort", u, p, u, u)
@@ -3230,6 +3232,7 @@ def _widget_api(lib, kind):
         bind("sync", u, p, p, p, u, u)
         bind("invalidate", None, p, optional=True)
         bind("current", u, p)
+        bind("captured", u, p, optional=True)
         bind("pressed", u, p, optional=True)
         bind("confirmed", u, p, optional=True)
         bind("button_caption", u, p, u, b, u, optional=True)
@@ -4221,6 +4224,11 @@ class Focus(_Owned):
     @property
     def current(self) -> Optional[int]:
         return self._api.current(self._ctx) or None
+
+    @property
+    def captured(self) -> Optional[int]:
+        """Pointer capture owner even outside its region, or None after capture ends."""
+        return self._api.captured(self._ctx) or None
 
     @property
     def pressed(self) -> Optional[int]:
@@ -5299,6 +5307,15 @@ class DataGrid(_Owned):
         """Invalidate pointer targets after replacing records, even at the same size."""
         if not self._api.set_rows(self._idle(), _uint(rows, 0xFFFFFFFF)):
             raise ValueError("Invalid grid row count")
+
+    def append_rows(self, additional: int) -> None:
+        """Grow a stable row prefix without interrupting selection or drags. Redraw for new rows."""
+        if not self._api.append_rows(self._idle(), _uint(additional, 0xFFFFFFFF)):
+            raise ValueError("Grid row count would exceed 4294967295")
+
+    def cancel_drag(self) -> bool:
+        """Roll back an active drag on lost pointer capture. True requests a redraw."""
+        return bool(self._api.cancel_drag(self._idle()))
 
     def freeze(self, columns: int) -> None:
         if not self._api.freeze(self._idle(), _uint(columns, self._columns)):

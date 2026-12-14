@@ -2496,6 +2496,7 @@ class TestCellImages(unittest.TestCase):
                             "tidal_tiles_layout", "tidal_scale_init",
                             "tidal_find", "tidal_filter", "tidal_grid_create",
                             "tidal_focus_invalidate", "tidal_focus_neighbor", "tidal_focus_button_caption",
+                            "tidal_focus_captured",
                             "tidal_picker_create_multi", "tidal_picker_checked",
                             "tidal_picker_is_checked", "tidal_picker_set_checked",
                             "tidal_textarea_revision", "tidal_textarea_modified",
@@ -2557,6 +2558,8 @@ class TestCellImages(unittest.TestCase):
                 with self.assertRaises(NotImplementedError):
                     ui.view(0, 0, 2, 1).restyle(0, 0, 1, 1, add=Attr.BOLD)
                 focus.sync(ui, [Region(1, 0, 0, 8, 1)])
+                with self.assertRaisesRegex(NotImplementedError, "focus.captured"):
+                    _ = focus.captured
                 with self.assertRaisesRegex(NotImplementedError, "focus.invalidate"):
                     focus.invalidate()
                 with self.assertRaisesRegex(NotImplementedError, "focus.neighbor"):
@@ -4791,6 +4794,72 @@ class TestDataGrid(unittest.TestCase):
             draw(False)
             self.assertTrue(ui.cell_at(9, 3).attrs & Attr.UNDERLINE)
 
+    def test_streaming_rows_and_routed_drag(self):
+        with DataGrid(3, [6, 6]) as grid, Tidal(24, 7) as ui, Focus(1) as focus:
+            region = Region(1, 1, 1, 18, 4, capture=True)
+
+            def draw():
+                focus.sync(ui, [region])
+                return grid.draw(ui, ["A", "B"], lambda r, c: str(r), *region.area)
+
+            def send(kind, x, y):
+                event = MouseEvent("left", kind, x, y)
+                route = focus.route(event)
+                effect = grid.handle(event) if route.target == region.id else None
+                # A release clears capture but must reach the grid first.
+                if grid.state.dragging and focus.captured != region.id:
+                    grid.cancel_drag()
+                return effect
+
+            frame = draw()
+            sep, top = frame.spans[0].separator, frame.header.y
+            send("press", sep, top)
+            grid.append_rows(4)
+            send("move", sep + 2, top + region.height)
+            self.assertEqual((grid.state.rows, grid.width(0)), (7, 8))
+            self.assertTrue(grid.state.dragging)
+            self.assertIsNone(focus.pressed)
+            self.assertEqual(focus.captured, region.id)
+            draw()
+            self.assertEqual(focus.captured, region.id)
+            effect = send("release", sep + 2, top + region.height)
+            self.assertEqual(effect, GridEffect("resized", column=0, width=8))
+            self.assertIsNone(focus.captured)
+            self.assertFalse(grid.cancel_drag())
+            self.assertEqual(grid.width(0), 8)
+
+            sep = draw().spans[0].separator
+            send("press", sep, top)
+            send("move", sep - 2, top)
+            self.assertEqual(grid.width(0), 6)
+            focus.sync(ui, [])
+            self.assertIsNone(focus.captured)
+            self.assertTrue(grid.state.dragging)
+            self.assertTrue(grid.cancel_drag())
+            self.assertEqual(grid.width(0), 8)
+            self.assertFalse(grid.state.dragging)
+            self.assertIsNone(send("release", sep - 2, top))
+
+    def test_append_keeps_visible_rows_and_selection(self):
+        with DataGrid(2, [6]) as grid, Tidal(10, 6) as ui:
+            grid.draw(ui, ["A"], lambda *_: "")
+            grid.select(1, 0, extend=True)
+            old = grid.state
+            grid.append_rows(0)
+            self.assertEqual(grid.state, old)
+            grid.append_rows(1)
+            self.assertEqual(grid.state, replace(old, rows=3))
+            self.assertEqual(grid.handle(MouseEvent("left", "press", 1, 3)).kind, "ignored")
+            self.assertEqual(grid.handle(KeyEvent("enter")).row, 1)
+            grid.draw(ui, ["A"], lambda *_: "")
+            grid.handle(MouseEvent("left", "press", 1, 3))
+            self.assertEqual(grid.state.row, 2)
+            grid.append_rows(0xffffffff - 3)
+            for bad in (1, -1, 1 << 32, False):
+                with self.assertRaises((TypeError, ValueError)):
+                    grid.append_rows(bad)
+            self.assertEqual(grid.state.rows, 0xffffffff)
+
     def test_custom_paint_mouse_and_stale_press(self):
         with DataGrid(40, [6, 6]) as grid, Tidal(22, 7) as ui:
             with grid.layout(ui, 3, 1, 16, 5) as frame:
@@ -4860,7 +4929,8 @@ class TestDataGrid(unittest.TestCase):
             self.assertEqual(ui.snapshot(), before)
             press = MouseEvent("left", "press", 1, 2)
             self.assertEqual(grid.handle(press).kind, "ignored")
-            for mutate in (grid.close, lambda: grid.set_rows(3), lambda: grid.draw(ui, headers, broken)):
+            for mutate in (grid.close, lambda: grid.set_rows(3), grid.cancel_drag,
+                           lambda: grid.append_rows(1), lambda: grid.draw(ui, headers, broken)):
                 with self.assertRaisesRegex(RuntimeError, "during drawing"):
                     grid.draw(ui, headers, lambda *_: mutate())
             with self.assertRaisesRegex(ValueError, "abort"):
