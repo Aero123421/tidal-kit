@@ -478,6 +478,26 @@ assert pane.project(4, 8) == (2.5, 3.5)
 
 `pointer(event)` uses the reported device pixel center when available and the cell center otherwise. Its default `mode="inside"` returns `None` outside the pane. `unproject(x, y)` takes absolute fractional cells and defaults to `mode="free"`, extending beyond the pane. Both accept `mode="clamp"` to keep a captured drag within the raster.
 
+### Distinguish clicks from drags
+
+Keep one `Gesture` per target. Each draw, call `sync(*pane.bounds)` with the absolute clipped rectangle. Changed bounds cancel a hold and clear the click count. Sync an empty rectangle to disable the target.
+
+```python
+from tidal import Gesture, GestureResult, MouseEvent
+
+row = Gesture(repeat_ms=400, slop_px=3)
+row.sync(2, 1, 20, 1)
+for time_ms in (100, 320):
+    row.handle(MouseEvent("left", "press", 4, 1), time_ms)
+    result = row.handle(MouseEvent("left", "release", 4, 1), time_ms + 50)
+    assert result is GestureResult.CLICKED
+assert row.clicks == 2  # Select on the first click, open on the second.
+```
+
+In a live app with mouse input, call `row.handle(event, time.monotonic_ns() // 1_000_000)` for every event, including releases outside. Clicks arrive immediately and group up to three times. Set `repeat_ms=0` to disable grouping.
+
+Save the anchor on `PRESSED`. Moving to another cell or beyond the pixel tolerance on either axis starts a drag. Use the final coordinates on both `CLICKED` and `RELEASED` since a drag can end without a prior move. Call `cancel()` on capture loss. Keep routing keys and pastes even when they return `CANCELLED`.
+
 ### Preview and commit a slider
 
 ```python

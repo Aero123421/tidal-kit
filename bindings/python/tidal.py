@@ -31,6 +31,7 @@ __all__ = ["Tidal", "Canvas", "Layer", "Cell", "Attr", "Mode", "Batch", "Decoder
            "Hint", "HintSpan", "HintLayout", "measure_hints",
            "FormLayout", "measure_form_row",
            "Event", "KeyEvent", "MouseEvent", "MousePixel", "FocusEvent", "PasteEvent",
+           "Gesture", "GestureResult",
            "PixelSurface", "ImageViewport", "Sampling", "PngError", "PngStatus", "App", "Action", "AsyncUI", "run_async",
            "VectorPath", "PathCommand", "Transform", "FillRule",
            "Document", "DocumentRange", "DocumentRow", "DocumentPosition", "DocumentHit", "DocumentSpan",
@@ -3025,6 +3026,12 @@ def _widget_api(lib, kind):
         bind("unproject", u, p, C.c_double, C.c_double, u, p)
         bind("pointer", u, p, p, p, u, p)
         return api
+    if kind == "gesture":
+        bind("init", u, p, u, u)
+        bind("sync", u, p, p)
+        bind("cancel", u, p)
+        bind("event", u, p, p, p, C.c_uint64)
+        return api
     if kind == "slider":
         bind("init", u, p, u, u, u)
         bind("set", u, p, u)
@@ -3330,6 +3337,73 @@ class PaneMap:
         if not isinstance(event, MouseEvent):
             raise TypeError("Expected a MouseEvent")
         return self._to_raster(self._api.pointer, mode, *_pixel_event(event))
+
+
+class GestureResult(Enum):
+    IGNORED = 0
+    PRESSED = 1
+    DRAGGED = 2
+    CLICKED = 3
+    RELEASED = 4
+    CANCELLED = 5
+
+
+class Gesture:
+    """Classify primary clicks and drags for one target on the creating thread.
+
+    Use a fresh monotonic millisecond timestamp per event. Forward movement
+    and release even outside the target. No timers or close() are needed.
+    """
+    __slots__ = ("_owner", "_api", "_storage")
+
+    def __init__(self, repeat_ms: int = 400, slop_px: int = 3, *, library: _Library = None) -> None:
+        self._owner = threading.current_thread()
+        self._api = _widget_api(_library(library), "gesture")
+        self._storage = (C.c_uint32 * 20)()
+        if not self._api.init(self._storage, _uint(repeat_ms, 0xFFFFFFFF), _uint(slop_px, 65535)):
+            raise ValueError("Invalid gesture options")
+
+    def __reduce_ex__(self, protocol):
+        raise TypeError("Use a separate Gesture for each target")
+
+    @property
+    def _state(self):
+        if threading.current_thread() is not self._owner:
+            raise RuntimeError("Use Gesture only on its creating thread")
+        return self._storage
+
+    @property
+    def held(self) -> bool:
+        return bool(self._state[6])
+
+    @property
+    def dragging(self) -> bool:
+        return bool(self._state[7])
+
+    @property
+    def clicks(self) -> int:
+        """Click count (1..3), prospective while held and zero after a drag or cancellation."""
+        return self._state[8]
+
+    def sync(self, x: int, y: int, width: int, height: int) -> GestureResult:
+        """Publish the clipped absolute cell rectangle. A geometry change resets the sequence."""
+        area = _layout_rect("area", (x, y, width, height))
+        result = self._api.sync(self._state, area)
+        if result == 0xFFFFFFFF:
+            raise ValueError("Invalid gesture area")
+        return GestureResult(result)
+
+    def cancel(self) -> GestureResult:
+        """Forget a held gesture and any completed click sequence."""
+        return GestureResult(self._api.cancel(self._state))
+
+    def handle(self, event: Event, now_ms: int) -> GestureResult:
+        """Classify one event. Use final pointer coordinates for CLICKED and RELEASED."""
+        words, pixel = _pixel_event(event)
+        result = self._api.event(self._state, words, pixel, _uint(now_ms, 0xFFFFFFFFFFFFFFFF))
+        if result == 0xFFFFFFFF:
+            raise ValueError("Invalid gesture event")
+        return GestureResult(result)
 
 
 class SliderResult(Enum):

@@ -31,7 +31,7 @@ from tidal import (Action, App, Attr, Batch, Cell, Decoder, FocusEvent, ImageMet
                    VectorPath, PathCommand as P, Transform, FillRule,
                    TextArea, TextAreaState, Picker, MultiPicker, CommandPalette, Command, Edit,
                    Choice, VirtualList, TestScreen, Theme, Focus, Region, Route, Split, SplitLayout,
-                   PaneMap, Slider, SliderResult)
+                   PaneMap, Gesture, GestureResult, Slider, SliderResult)
 
 
 class TestLayer(unittest.TestCase):
@@ -2304,7 +2304,7 @@ class TestCellImages(unittest.TestCase):
                     raise AttributeError(name)
                 if name in ("tidal_draw_rgb", "tidal_measure_image", "tidal_pixels_load_png_status",
                             "tidal_pixels_color_at",
-                            "tidal_split_layout", "tidal_slider_init", "tidal_pane_project",
+                            "tidal_split_layout", "tidal_gesture_init", "tidal_slider_init", "tidal_pane_project",
                             "tidal_cell_at", "tidal_text_cursor",
                             "tidal_set_text_cursor", "tidal_ansi_line", "tidal_ansi_width",
                             "tidal_field_can_submit", "tidal_field_revision",
@@ -2414,6 +2414,8 @@ class TestCellImages(unittest.TestCase):
                     ui.ansi_line(0, 0, "X")
                 with self.assertRaisesRegex(RuntimeError, "Rebuild Tidal for split"):
                     Split()
+                with self.assertRaisesRegex(RuntimeError, "Rebuild Tidal for gesture"):
+                    Gesture()
                 with self.assertRaisesRegex(RuntimeError, "Rebuild Tidal for slider"):
                     Slider(10)
                 with self.assertRaisesRegex(RuntimeError, "Rebuild Tidal for pane"):
@@ -2837,6 +2839,95 @@ class TestPaneMap(unittest.TestCase):
                 invalid()
         with self.assertRaises(TypeError):
             pane.pointer(KeyEvent("enter"))
+
+
+class TestGesture(unittest.TestCase):
+    press = MouseEvent("left", "press", 2, 2)
+    release = MouseEvent("none", "release", 2, 2)
+
+    def test_repeat_window_counts_from_release_in_full_milliseconds(self):
+        g = Gesture()
+        self.assertIs(g.handle(self.press, 0), GestureResult.IGNORED)
+        self.assertIs(g.sync(1, 2, 8, 1), GestureResult.IGNORED)
+        now = 2**32 - 501
+        for delay, count in ((0, 1), (400, 2), (1, 3), (0, 1), (2**32, 1), (-1, 1)):
+            now += delay
+            self.assertIs(g.handle(self.press, now), GestureResult.PRESSED)
+            self.assertEqual((g.held, g.dragging, g.clicks), (True, False, count))
+            self.assertIs(g.sync(1, 2, 8, 1), GestureResult.IGNORED)
+            now += 500
+            self.assertIs(g.handle(self.release, now), GestureResult.CLICKED)
+            self.assertEqual((g.held, g.dragging, g.clicks), (False, False, count))
+        self.assertIs(g.handle(replace(self.press, shift=True), now), GestureResult.PRESSED)
+        self.assertEqual(g.clicks, 1)
+        self.assertIs(g.cancel(), GestureResult.CANCELLED)
+        self.assertEqual(g.clicks, 0)
+
+    def test_pixel_slop_latched_drag_and_final_position(self):
+        g = Gesture(slop_px=3)
+        g.sync(1, 2, 8, 1)
+        start = replace(self.press, pixel=MousePixel(16, 32, 8, 16))
+        near = replace(start, kind="move", pixel=MousePixel(19, 35, 8, 16))
+        far = replace(near, pixel=MousePixel(20, 32, 8, 16))
+        self.assertIs(g.handle(start, 1), GestureResult.PRESSED)
+        self.assertIs(g.handle(near, 2), GestureResult.IGNORED)
+        self.assertIs(g.handle(far, 3), GestureResult.DRAGGED)
+        self.assertEqual((g.held, g.dragging, g.clicks), (True, True, 0))
+        self.assertIs(g.handle(near, 4), GestureResult.DRAGGED)
+        self.assertIs(g.handle(replace(near, kind="release"), 5), GestureResult.RELEASED)
+        self.assertEqual((g.held, g.dragging, g.clicks), (False, False, 0))
+        self.assertIs(g.handle(start, 6), GestureResult.PRESSED)
+        self.assertIs(g.handle(replace(near, kind="release"), 7), GestureResult.CLICKED)
+        self.assertIs(g.handle(self.press, 8), GestureResult.PRESSED)
+        self.assertEqual(g.clicks, 1)
+        self.assertIs(g.handle(replace(self.release, x=20), 9), GestureResult.RELEASED)
+
+    def test_interruptions_and_geometry(self):
+        g = Gesture(repeat_ms=0)
+        g.sync(1, 2, 8, 1)
+        for event in (KeyEvent("enter"), PasteEvent(b"text"), FocusEvent(False), self.press,
+                      replace(self.release, kind="move"), replace(self.release, pixel=MousePixel(16, 32, 8, 16))):
+            self.assertIs(g.handle(self.press, 1), GestureResult.PRESSED)
+            self.assertIs(g.handle(FocusEvent(True), 2), GestureResult.IGNORED)
+            self.assertIs(g.handle(replace(self.press, button="right"), 3), GestureResult.IGNORED)
+            self.assertIs(g.handle(event, 4), GestureResult.CANCELLED)
+            self.assertEqual((g.held, g.clicks), (False, 0))
+            self.assertIs(g.handle(self.release, 5), GestureResult.IGNORED)
+        for _ in range(2):
+            g.handle(self.press, 6)
+            self.assertIs(g.handle(self.release, 6), GestureResult.CLICKED)
+            self.assertEqual(g.clicks, 1)
+        g.handle(self.press, 7)
+        self.assertIs(g.sync(1, 2, 7, 1), GestureResult.CANCELLED)
+        self.assertIs(g.handle(self.release, 8), GestureResult.IGNORED)
+        self.assertIs(g.sync(1, 2, 0, 1), GestureResult.IGNORED)
+        self.assertIs(g.handle(self.press, 9), GestureResult.IGNORED)
+
+    def test_validation_preserves_hold(self):
+        for options in (dict(repeat_ms=-1), dict(repeat_ms=2**32), dict(slop_px=65536)):
+            with self.assertRaises(ValueError):
+                Gesture(**options)
+        with self.assertRaises(TypeError):
+            Gesture(slop_px=True)
+        g = Gesture(2**32 - 1, 65535)
+        g.sync(1, 2, 8, 1)
+        g.handle(self.press, 0)
+        with self.assertRaises(TypeError):
+            copy.copy(g)
+        with ThreadPoolExecutor(1) as pool, self.assertRaises(RuntimeError):
+            pool.submit(g.cancel).result()
+        with self.assertRaises(ValueError):
+            g.sync(1, 2, 8193, 1)
+        with self.assertRaises(ValueError):
+            g.sync(1, 2, 8192, 1)  # Valid dimensions, but extends beyond the native grid.
+        with self.assertRaises(TypeError):
+            g.handle(self.release, False)
+        for now in (-1, 2**64):
+            with self.assertRaises(ValueError):
+                g.handle(self.release, now)
+        with self.assertRaises(ValueError):
+            g.handle(MouseEvent("left", "move", 0, 0, pixel=MousePixel(0, 0, 65536, 16)), 2)
+        self.assertIs(g.handle(self.release, 2**64 - 1), GestureResult.CLICKED)
 
 
 class TestSlider(unittest.TestCase):
