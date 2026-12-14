@@ -246,17 +246,20 @@ fn hints(self: *View, c: Canvas) void {
     const action = if (self.options.emit) "Enter export" else "Enter inspect";
     var tmp: [144]u8 = undefined;
     const wide = fmt(&tmp, "Arrows move   Shift range   g go to   s sort   +/- width   {s}   ? help   q quit", .{action});
-    for ([_]Text{
+    const rows = [_]Text{
         wide,
         if (self.options.emit) "Shift range   g go to   s sort   Enter export   ? help   q quit" else "Shift range   g go to   s sort   Enter inspect   ? help   q quit",
         if (self.options.emit) "Shift range   s sort   Enter export   ? help   q quit" else "Shift range   s sort   Enter inspect   ? help   q quit",
         if (self.options.emit) "Enter export  ? help  q quit" else "Enter inspect  ? help  q quit",
-        "? help  q quit",
-        "q quit",
-        "q",
-    }) |s| {
-        if (s.len > c.w) continue;
-        return label(c, s, .left, style(muted, bg, false));
+    };
+    // Enter and Go to require a row in a settled display order.
+    const columns = [_]Text{ "←→ column   +/- width   ? help   q quit", "+/- width  ? help  q quit" };
+    const options: []const Text = if (self.grid.rows == 0 or self.pending != null) &columns else &rows;
+    for (options) |s| {
+        if (ui.width(s) <= c.w) return label(c, s, .left, style(muted, bg, false));
+    }
+    for ([_]Text{ "? help  q quit", "q quit", "q" }) |s| {
+        if (s.len <= c.w) return label(c, s, .left, style(muted, bg, false));
     }
 }
 

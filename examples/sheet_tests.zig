@@ -61,6 +61,33 @@ test "short prompts keep errors through movement and preview controls without ch
     try t.expectEqualStrings("東\r\n京\t45", table.value(0, 1, &storage.cell).?);
 }
 
+test "header-only input offers column controls without advertising row actions" {
+    var table = try Table.init(t.allocator, "name,val\n", ',', true, null);
+    defer table.deinit();
+    var storage = View.Storage{};
+    var v = try View.init(t.allocator, &table, &storage, null, .{});
+    defer v.deinit();
+    var screen = try ui.testing.init(t.allocator, &v, 57, 16, .{});
+    defer screen.deinit();
+    for ([_]usize{ 57, 27, 96, 16 }) |w| {
+        try screen.resize(w, 16);
+        _ = screen.step(0);
+        try screen.expectContains("Header only");
+        try screen.expectContains("? help");
+        if (w >= 27) try screen.expectContains("+/- width");
+        const text = try screen.text(t.allocator);
+        defer t.allocator.free(text);
+        for ([_][]const u8{ "Enter", "Shift range", "g go to" }) |hint|
+            try t.expect(std.mem.indexOf(u8, text, hint) == null);
+        v.options.emit = !v.options.emit;
+    }
+    _ = screen.press(.right);
+    const old = v.grid.width(1).?;
+    screen.feed("+g\r");
+    try t.expectEqual(old + 1, v.grid.width(1).?);
+    try t.expect(v.mode == .grid and !screen.finished());
+}
+
 test "superseded sorts release their orders and the current result follows the live cursor" {
     const Worker = @import("sheet_worker.zig");
     var table = try Table.init(t.allocator, "id,amount\nb,8\na,10\nc,9", ',', true, null);
@@ -77,6 +104,9 @@ test "superseded sorts release their orders and the current result follows the l
     _ = screen.step(0);
     screen.feed("s");
     const a = v.pending.?;
+    _ = screen.step(0);
+    try screen.expectContains("Esc cancels");
+    try screen.expectContains("+/- width");
     screen.feed("\x1b[Cs\x1b[B\r");
     const b = v.pending.?;
     try t.expect(!v.accepted and !screen.finished());
