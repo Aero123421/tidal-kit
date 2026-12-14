@@ -1,9 +1,19 @@
-//! Semantic styles shared by controls and custom painters. Resolve once per
-//! control, then reuse the complete style for both clearing and drawing.
+//! Shared styles for controls and custom painters.
+//! Resolve a style once per control and reuse it.
 const std = @import("std");
 const core = @import("core.zig");
 const Theme = @import("widgets.zig").Theme;
 const Style = core.Style;
+
+const system = @import("system.zig");
+pub const System = system.System;
+pub const Density = system.Density;
+pub const Part = system.Part;
+pub const Styles = system.Styles;
+
+test {
+    _ = system;
+}
 
 // Keep the order in sync with tidal_preset and tidal_role.
 pub const Preset = enum(u32) {

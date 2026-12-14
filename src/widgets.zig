@@ -181,10 +181,14 @@ fn clippedName(c: Canvas, filename: Text, cells: usize, known_start: bool, style
 
 /// Clear the view, draw a titled rounded border and return the inside canvas.
 pub fn panel(c: Canvas, title: Text, theme: Theme) Canvas {
-    c.clear(theme.normal());
+    return panelStyled(c, title, theme.normal(), design.style(theme, .border, .{}), theme.bright());
+}
+
+/// Paint the standard one-cell frame with separately resolved styles.
+pub fn panelStyled(c: Canvas, title: Text, surface: Style, border: Style, heading: Style) Canvas {
+    c.clear(surface);
     const inside = c.view(c.bounds().inset(1, 1));
     if (c.w < 2 or c.h < 2) return inside;
-    const border = design.style(theme, .border, .{});
     for ([_]usize{ 0, c.h - 1 }) |y| c.fill(.{ .x = 1, .y = y, .w = c.w - 2, .h = 1 }, '─', border);
     for ([_]usize{ 0, c.w - 1 }) |x| c.fill(.{ .x = x, .y = 1, .w = 1, .h = c.h - 2 }, '│', border);
     c.put(0, 0, '╭', border);
@@ -196,7 +200,7 @@ pub fn panel(c: Canvas, title: Text, theme: Theme) Canvas {
         const span = prefix(title, n, false);
         const used = if (span.bytes < title.len) n else span.cells;
         c.put(2, 0, ' ', border);
-        label(row(c, 0, 3, used), title, .left, theme.bright());
+        label(row(c, 0, 3, used), title, .left, heading);
         c.put(3 + used, 0, ' ', border);
     }
     return inside;
@@ -312,8 +316,12 @@ test "an action needs more than leading spaces at every display width" {
 /// Pressed and disabled states remain distinct without color. Reserve
 /// exactly the same area and label position while the button is held.
 pub fn buttonState(c: Canvas, str: Text, state: ButtonState, theme: Theme) void {
+    buttonStyled(c, str, design.style(theme, .control, state.interaction()));
+}
+
+/// Keep the standard action caption and position with a resolved style.
+pub fn buttonStyled(c: Canvas, str: Text, style: Style) void {
     if (c.w == 0 or c.h == 0) return;
-    const style = design.style(theme, .control, state.interaction());
     c.clear(style);
     label(row(c, (c.h - 1) / 2, 0, c.w), actionCaption(str, c.w) orelse str, .center, style);
 }
@@ -326,9 +334,13 @@ pub fn checkboxLabelStart(str: Text, width: usize) usize {
 /// Paint a single row. Reserve the mark before fitting the caption. In one
 /// or two cells, show the value itself so checked and unchecked stay distinct.
 pub fn checkbox(c: Canvas, str: Text, checked: bool, state: ButtonState, theme: Theme) void {
+    checkboxStyled(c, str, checked, design.style(theme, .text, state.interaction()));
+}
+
+/// Preserve the compact value marker when only one cell fits.
+pub fn checkboxStyled(c: Canvas, str: Text, checked: bool, mark: Style) void {
     if (c.w == 0 or c.h == 0) return;
     const line = row(c, 0, 0, c.w);
-    const mark = design.style(theme, .text, state.interaction());
     line.clear(mark);
     const start = checkboxLabelStart(str, line.w);
     if (start == 2) {
@@ -482,20 +494,44 @@ pub fn listLabelWidth(columns: usize, overflow: bool) usize {
 
 /// Keep the selected item identifiable while keyboard focus moves elsewhere.
 pub fn listFocused(c: Canvas, names: []const Text, selection: *Selection, theme: Theme, focused: bool) void {
+    const selected = theme.selectionStyle(focused);
+    listStyled(c, names, selection, theme, .{
+        .surface = theme.normal(),
+        .label = theme.normal(),
+        .selected_surface = selected,
+        .selected_label = selected,
+        .marker = selected,
+    });
+}
+
+pub const ListStyles = struct {
+    surface: Style,
+    label: Style,
+    selected_surface: Style,
+    selected_label: Style,
+    marker: Style,
+    /// Replacement for the selected caption when there is no marker cell.
+    compact_label: ?Style = null,
+};
+
+/// Resolve row styles once, retaining the same scroll window, label
+/// widths and activation targets. Theme supplies the scrollbar colors.
+pub fn listStyled(c: Canvas, names: []const Text, selection: *Selection, theme: Theme, styles: ListStyles) void {
     selection.fit(names.len, c.h);
-    c.clear(theme.normal());
+    c.clear(styles.surface);
     if (c.w == 0 or c.h == 0) return;
     const scroll = names.len > c.h and c.w >= 3;
     const w = c.w - @as(usize, @intFromBool(scroll));
     const width = listLabelWidth(c.w, scroll);
     const pad = w - width;
+    const selected_label = if (pad == 0) styles.compact_label orelse styles.selected_label else styles.selected_label;
     for (0..@min(c.h, names.len)) |y| {
         const i = y + selection.first;
         const selected = i == selection.index;
-        const style = if (selected) theme.selectionStyle(focused) else theme.normal();
+        const style = if (selected) selected_label else styles.label;
         if (selected) {
-            row(c, y, 0, w).clear(style);
-            if (pad > 0) c.put(0, y, '›', style);
+            row(c, y, 0, w).clear(styles.selected_surface);
+            if (pad > 0) c.put(0, y, '›', styles.marker);
         }
         label(row(c, y, pad, width), actionCaption(names[i], width) orelse names[i], .left, style);
     }

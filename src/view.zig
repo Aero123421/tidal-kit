@@ -5,6 +5,8 @@ const core = @import("core.zig");
 const hints = @import("hints.zig");
 const PreparedBar = @import("hint_controller.zig").Prepared;
 const widgets = @import("widgets.zig");
+const design = @import("design.zig");
+const System = design.System;
 const unicode = @import("unicode.zig");
 const scene = @import("scene.zig");
 const layout = @import("layout.zig");
@@ -81,6 +83,38 @@ const Control = struct {
     readable_end: usize = 0,
 };
 
+const Appearance = struct {
+    theme: Theme,
+    system: ?*const System = null,
+
+    fn surface(self: Appearance) core.Style {
+        return if (self.system) |sys| sys.style(.body, .{}) else self.theme.normal();
+    }
+};
+
+fn listStyles(sys: *const System, focused: bool, disabled: bool) widgets.ListStyles {
+    const normal = design.State{ .disabled = disabled };
+    const selected = design.State{ .disabled = disabled, .selected = true, .focused = focused };
+    const surface = sys.style(.row, normal);
+    const selected_surface = sys.style(.row, selected);
+    var label = sys.style(.body, normal);
+    var selected_label = sys.style(.body, selected);
+    var marker = sys.style(.marker, selected);
+    if (sys.styles.body.bg == null) {
+        label.bg = surface.bg;
+        selected_label.bg = selected_surface.bg;
+    }
+    if (sys.styles.marker.bg == null) marker.bg = selected_surface.bg;
+    return .{
+        .surface = surface,
+        .label = label,
+        .selected_surface = selected_surface,
+        .selected_label = selected_label,
+        .compact_label = if (focused) marker else null,
+        .marker = marker,
+    };
+}
+
 const Custom = struct {
     ctx: *anyopaque,
     paint: *const fn (*anyopaque, Canvas, Theme, bool) void,
@@ -105,6 +139,11 @@ pub fn UI(comptime Id: type) type {
     return struct {
         const Self = @This();
         theme: Theme = .{},
+        /// Optional caller-owned design system. Keep it valid during draws.
+        /// Its theme supersedes theme above. Gap and padding remain explicit
+        /// so changing styles never moves a control or its pointer target.
+        system: ?*const System = null,
+
         last_error: ?DrawError = null,
         regions: [Index.count]scene.Region = undefined,
         controls: [Index.count]Control = undefined,
@@ -123,6 +162,10 @@ pub fn UI(comptime Id: type) type {
         guard_release: bool = false,
         drag_state: ?struct { thumb_offset: ?usize = null, bounds: core.Rect } = null,
         paste_owner: ?struct { id: Id, kind: Kind, lost: bool = false } = null,
+
+        fn appearance(self: *const Self) Appearance {
+            return .{ .theme = if (self.system) |sys| sys.theme else self.theme, .system = self.system };
+        }
 
         pub const Result = struct {
             action: Action = .ignore,
@@ -224,6 +267,8 @@ pub fn UI(comptime Id: type) type {
             vertical: ?layout.Track = null,
             intrinsic: bool = false,
             palette: ?Theme = null,
+            system: ?*const System = null,
+            part: ?design.Part = null,
             pad_x: usize = 0,
             pad_y: usize = 0,
             inactive: bool = false,
@@ -275,11 +320,13 @@ pub fn UI(comptime Id: type) type {
             }
             pub fn accent(node: Node) Node {
                 var out = node;
+                out.part = null;
                 out.tone = .accent;
                 return out;
             }
             pub fn muted(node: Node) Node {
                 var out = node;
+                out.part = null;
                 out.tone = .muted;
                 return out;
             }
@@ -288,8 +335,25 @@ pub fn UI(comptime Id: type) type {
                 out.alignment = alignment;
                 return out;
             }
+            /// Use an inherited system part for text or a paragraph. With
+            /// no system, retain the ordinary normal, muted or accent tone.
+            pub fn semantic(node: Node, part: design.Part) Node {
+                var out = node;
+                out.part = part;
+                return out;
+            }
+            /// Borrow a system for this subtree through draw. The last
+            /// withSystem or themed modifier wins. Siblings are unaffected.
+            pub fn withSystem(node: Node, system: *const System) Node {
+                var out = node;
+                out.palette = null;
+                out.system = system;
+                return out;
+            }
+            /// Use the original widget styles for this subtree.
             pub fn themed(node: Node, palette: Theme) Node {
                 var out = node;
+                out.system = null;
                 out.palette = palette;
                 return out;
             }
@@ -806,8 +870,8 @@ pub fn UI(comptime Id: type) type {
         /// A non-null dialog traps focus and pointer events until removed.
         pub fn drawModal(self: *Self, model: anytype, c: Canvas, root: Node, dialog: ?Dialog) void {
             self.tryDraw(model, c, root, dialog) catch |err| {
-                c.clear(self.theme.normal());
-                widgets.label(c, @errorName(err), .left, self.theme.normal());
+                c.clear(self.appearance().surface());
+                widgets.label(c, @errorName(err), .left, self.appearance().surface());
             };
         }
 
@@ -867,18 +931,18 @@ pub fn UI(comptime Id: type) type {
             self.dialog_frame = null;
             self.dismiss_outside = false;
 
-            c.clear(self.theme.normal());
+            c.clear(self.appearance().surface());
             const anchor = pass.anchor;
             pass = .{ .s = &s, .painting = true, .reveal = reveal, .path = &path };
-            try self.walk(model, &pass, c, &root, self.theme, false, 1);
+            try self.walk(model, &pass, c, &root, self.appearance(), false, 1);
             if (dialog) |d| {
                 pass.scope = 1;
-                const overlay = scene.modal(c, d.title, d.options(self.theme, anchor));
+                const overlay = scene.modal(c, d.title, d.options(self.appearance().theme, anchor));
                 const f = overlay.frame;
                 if (f.w != 0 and f.h != 0)
                     self.dialog_frame = .{ .x = f.ox, .y = f.oy, .w = f.w, .h = f.h };
                 self.dismiss_outside = d.dismiss_outside;
-                try self.walk(model, &pass, overlay.body, &d.body, self.theme, false, 1);
+                try self.walk(model, &pass, overlay.body, &d.body, self.appearance(), false, 1);
             }
             // A split VT opener belongs to this view and keyboard owner.
             // Geometry can change independently while the owner survives.
@@ -915,7 +979,7 @@ pub fn UI(comptime Id: type) type {
         };
 
         fn measure(self: *Self, model: anytype, pass: *Pass, c: Canvas, root: *const Node, dialog: ?Dialog) DrawError!void {
-            try self.walk(model, pass, c, root, self.theme, false, 1);
+            try self.walk(model, pass, c, root, self.appearance(), false, 1);
             if (dialog) |d| {
                 pass.scope = 1;
                 if (d.anchor) |target| pass.anchor = switch (target) {
@@ -931,39 +995,55 @@ pub fn UI(comptime Id: type) type {
                     .area => |r| r,
                     .point => |p| core.Rect{ .x = p.x, .y = p.y, .w = 1, .h = 1 },
                 };
-                const overlay = scene.measureModal(c, d.options(self.theme, pass.anchor));
-                try self.walk(model, pass, overlay.body, &d.body, self.theme, false, 1);
+                const overlay = scene.measureModal(c, d.options(self.appearance().theme, pass.anchor));
+                try self.walk(model, pass, overlay.body, &d.body, self.appearance(), false, 1);
             }
             pass.s.endFrame();
         }
 
-        fn walk(self: *Self, model: anytype, pass: *Pass, canvas: Canvas, node: *const Node, inherited: Theme, disabled: bool, depth: usize) DrawError!void {
+        fn walk(self: *Self, model: anytype, pass: *Pass, canvas: Canvas, node: *const Node, inherited: Appearance, disabled: bool, depth: usize) DrawError!void {
             if (depth > max_depth) return error.TooDeep;
             if (pass.remaining == 0) return error.TooManyNodes;
             if ((node.release or node.pointer_only) and node.content != .button and node.content != .checkbox) return error.InvalidControl;
             pass.remaining -= 1;
             const inactive = disabled or node.inactive;
-            var t = node.palette orelse inherited;
+            var look = if (node.palette) |theme|
+                Appearance{ .theme = theme }
+            else if (node.system) |sys|
+                Appearance{ .theme = sys.theme, .system = sys }
+            else
+                inherited;
+            var t = look.theme;
             if (inactive) {
                 t.fg = t.muted;
                 t.accent = t.muted;
             }
+            look.theme = t;
             var c = canvas;
-            if (pass.painting and node.palette != null) c.clear(t.normal());
+            if (pass.painting and (node.palette != null or node.system != null)) c.clear(look.surface());
             if (node.content == .group) {
                 if (node.content.group.title) |title| {
-                    c = if (pass.painting) widgets.panel(c, title, t) else c.view(c.bounds().inset(1, 1));
+                    c = if (!pass.painting)
+                        c.view(c.bounds().inset(1, 1))
+                    else if (look.system) |sys|
+                        widgets.panelStyled(c, title, look.surface(), sys.style(.rule, .{}), sys.style(.title, .{ .disabled = inactive }))
+                    else
+                        widgets.panel(c, title, t);
                 }
             }
             c = c.view(c.bounds().inset(node.pad_x, node.pad_y));
             if (node.content == .hint_bar) {
                 if (node.id != null or node.key != null) return error.InvalidControl;
-                return self.walkHints(pass, c, node.content.hint_bar, t, inactive);
+                try self.walkHints(pass, c, node.content.hint_bar, t, inactive);
+                if (pass.painting) {
+                    if (look.system) |sys| c.restyle(sys.styles.footer);
+                }
+                return;
             }
             if (node.content == .form_row) {
                 const entry = node.content.form_row;
                 const parts = if (pass.painting) entry.row.draw(c, t) else entry.row.layout(c.w, c.h);
-                return self.walk(model, pass, c.view(parts.input), entry.control, t, inactive, depth + 1);
+                return self.walk(model, pass, c.view(parts.input), entry.control, look, inactive, depth + 1);
             }
             if (node.content == .group or node.content == .scroll_column or node.content == .flow) {
                 const scrolling = node.content == .scroll_column;
@@ -1021,7 +1101,7 @@ pub fn UI(comptime Id: type) type {
                     pass.slot = if (scrolling) .{ .column = pass.columns, .child = @intCast(i) } else parent_slot;
                     pass.slot.offscreen = offscreen;
                     pass.branch = if (branch != null and branch.?[level].child == i) branch else null;
-                    try self.walk(model, pass, area, child, t, inactive, depth + 1);
+                    try self.walk(model, pass, area, child, look, inactive, depth + 1);
                 }
                 if (pass.painting and scrolling) {
                     node.content.scroll_column.column.state.* = .{ .first = range.first, .end = range.end, .nested = branch.?.* };
@@ -1045,10 +1125,17 @@ pub fn UI(comptime Id: type) type {
                     }
                 }
             }
-            try self.paint(model, node, c, t, active, inactive);
+            try self.paint(model, node, c, look, active, inactive);
             if (inactive and node.id != null) switch (node.content) {
                 .button, .checkbox, .custom => {},
+                .list, .tabs => if (look.system == null) c.restyle(.{ .add = t.disabledAttrs() }),
                 else => c.restyle(.{ .add = t.disabledAttrs() }),
+            };
+            // Preserve editor-owned caret, selection and placeholder cues.
+            // Only explicit field patches override them.
+            if (look.system) |sys| switch (node.content) {
+                .field, .text_area => c.restyle(sys.styles.field),
+                else => {},
             };
         }
 
@@ -1185,30 +1272,36 @@ pub fn UI(comptime Id: type) type {
             return c.view(.{ .x = x, .w = (i + 1) * c.w / count - x, .h = 1 });
         }
 
-        fn paint(self: *Self, model: anytype, node: *const Node, c: Canvas, palette: Theme, active: bool, inactive: bool) DrawError!void {
-            const t = palette;
-            const style = switch (node.tone) {
-                .normal => t.normal(),
-                .muted => core.Style{ .fg = t.muted, .bg = t.bg },
-                .accent => core.Style{ .fg = t.accent, .bg = t.bg, .attrs = .{ .bold = true } },
-            };
+        fn paint(self: *Self, model: anytype, node: *const Node, c: Canvas, look: Appearance, active: bool, inactive: bool) DrawError!void {
+            const t = look.theme;
             switch (node.content) {
                 .group, .scroll_column, .flow, .form_row, .hint_bar => unreachable,
                 .spacer => {},
-                .label => |label| widgets.label(c, label, node.alignment, style),
-                .paragraph => |label| _ = widgets.paragraph(c, label, style),
+                .label, .paragraph => |label| {
+                    const style = if (look.system) |sys| sys.style(node.part orelse switch (node.tone) {
+                        .normal => .body,
+                        .muted => .secondary,
+                        .accent => .accent,
+                    }, .{ .disabled = inactive }) else design.style(t, switch (node.tone) {
+                        .normal => .text,
+                        .muted => .muted,
+                        .accent => .accent,
+                    }, .{});
+                    if (node.content == .label) widgets.label(c, label, node.alignment, style) else _ = widgets.paragraph(c, label, style);
+                },
                 .progress => |value| widgets.progress(c, value, t),
                 .sparkline => |values| widgets.sparkline(c, values, t),
-                .button => |label| widgets.buttonState(c, label, if (inactive)
-                    .disabled
-                else if (self.pressed() == node.id)
-                    .pressed
-                else if (active) .focused else .normal, t),
-                .checkbox => |label| widgets.checkbox(c, label, (try binding(bool, model, node.id.?)).*, if (inactive)
-                    .disabled
-                else if (self.pressed() == node.id)
-                    .pressed
-                else if (active) .focused else .normal, t),
+                .button, .checkbox => |label| {
+                    const checked = if (node.content == .checkbox) (try binding(bool, model, node.id.?)).* else null;
+                    const pressed_now = self.pressed() == node.id;
+                    if (look.system) |sys| {
+                        const mark = sys.style(.button, .{ .disabled = inactive, .pressed = pressed_now, .focused = active });
+                        if (checked) |value| widgets.checkboxStyled(c, label, value, mark) else widgets.buttonStyled(c, label, mark);
+                    } else {
+                        const state: widgets.ButtonState = if (inactive) .disabled else if (pressed_now) .pressed else if (active) .focused else .normal;
+                        if (checked) |value| widgets.checkbox(c, label, value, state, t) else widgets.buttonState(c, label, state, t);
+                    }
+                },
                 .text_area => (try binding(TextArea, model, node.id.?)).draw(c, active, t),
                 .slider => |axis| _ = (try binding(Slider, model, node.id.?)).draw(c, axis, active, t),
                 .field => |label| {
@@ -1229,18 +1322,26 @@ pub fn UI(comptime Id: type) type {
                     const sel = try binding(widgets.Selection, model, node.id.?);
                     const control = &self.controls[Index.indexOf(node.id.?)];
                     if (control.kind == .list) {
-                        widgets.listFocused(c, labels, sel, t, active);
+                        if (look.system) |sys| {
+                            widgets.listStyled(c, labels, sel, t, listStyles(sys, active, inactive));
+                        } else widgets.listFocused(c, labels, sel, t, active);
                     } else {
                         sel.fit(labels.len, control.visible);
+                        const selected = if (look.system) |sys|
+                            sys.style(.tab, .{ .selected = true, .focused = active, .disabled = inactive })
+                        else if (active) t.focusStyle() else t.selectionStyle(false);
+                        const normal = if (look.system) |sys|
+                            sys.style(.tab, .{ .disabled = inactive })
+                        else
+                            design.style(t, .muted, .{});
                         for (0..control.visible) |i| {
                             const tab = tabArea(c, i, control.visible);
                             const caption = labels[sel.first + i];
                             const label = widgets.actionCaption(caption, tab.w) orelse caption;
-                            if (sel.first + i == sel.index) {
-                                const mark = if (active) t.focusStyle() else t.selectionStyle(false);
-                                tab.clear(mark);
-                                widgets.label(tab, label, .center, mark);
-                            } else widgets.label(tab, label, .center, .{ .fg = t.muted, .bg = t.bg });
+                            const current = sel.first + i == sel.index;
+                            const mark = if (current) selected else normal;
+                            if (current or look.system != null) tab.clear(mark);
+                            widgets.label(tab, label, .center, mark);
                         }
                     }
                     if (active and labels.len == 0) c.put(0, 0, ' ', t.focusStyle());
@@ -3037,8 +3138,8 @@ test "covering only the button caption blocks activation and interrupts a held c
     var pass = V.Pass{ .s = &s };
     for ([_]bool{ false, true }) |painting| {
         pass.painting = painting;
-        try v.walk(&m, &pass, c, &button, v.theme, false, 1);
-        try v.walk(&m, &pass, middle, &cover, v.theme, false, 1);
+        try v.walk(&m, &pass, c, &button, v.appearance(), false, 1);
+        try v.walk(&m, &pass, middle, &cover, v.appearance(), false, 1);
         if (!painting) {
             s.endFrame();
             v.save(&s);
@@ -3382,4 +3483,110 @@ test "held hint actions cancel on command changes, disabled ancestors and modal 
     try std.testing.expectError(error.InvalidControl, v.tryDraw(&m, c, V.hintBar(&.{ .focused = 0 }, &.{}), null));
     const many = [_]V.HintAction{.{ .key = "x" }} ** (hints.max_items + 1);
     try std.testing.expectError(error.TooManyChildren, v.tryDraw(&m, c, V.hintBar(&.{}, &many), null));
+}
+
+test "view design system inherits through panels and restores siblings after explicit overrides" {
+    const V = TestUI;
+    const expect = std.testing.expect;
+    var grid = try core.Grid.init(std.testing.allocator, 20, 7);
+    defer grid.deinit();
+    const sys = System{ .styles = .{
+        .rule = .{ .fg = 0x456789 },
+        .title = .{ .fg = 0xabcdef },
+        .button = .{ .fg = 0x123456 },
+    } };
+    const paper = System{ .theme = design.preset(.paper) };
+    var v = V{ .system = &sys };
+    var m = struct {}{};
+    const root = V.panel("Heading", &.{
+        V.text("Title").semantic(.title),
+        V.column(.{}, &.{V.text("Alternate").muted()}).withSystem(&paper).fixed(1),
+        V.paragraph("Legacy").withSystem(&paper).themed(Theme.dusk).fixed(1),
+        V.button(.save, "Save").onRelease(),
+        V.button(.done, "Done").disabled(true),
+    });
+    try v.tryDraw(&m, grid.canvas(), root, null);
+    try expect(grid.cells[0].style.eql(sys.style(.rule, .{})));
+    try expect(grid.cells[3].style.eql(sys.style(.title, .{})));
+    try expect(grid.cells[21].style.eql(sys.style(.title, .{})));
+    try expect(grid.cells[41].style.eql(paper.style(.secondary, .{})));
+    try expect(grid.cells[61].style.eql(Theme.dusk.normal()));
+    try expect(grid.cells[81].style.eql(sys.style(.button, .{ .focused = true })));
+    try expect(grid.cells[101].style.eql(sys.style(.button, .{ .disabled = true })));
+    _ = v.handle(&m, mouseEvent(1, 4, .left));
+    try v.tryDraw(&m, grid.canvas(), root, null);
+    try expect(grid.cells[81].style.eql(sys.style(.button, .{ .pressed = true })));
+    v.system = null;
+    try v.tryDraw(&m, grid.canvas(), root, null);
+    try expect(grid.cells[21].style.eql(v.theme.normal()));
+    try expect(v.hit(1, 4) == .save and v.pressed() == .save);
+}
+
+test "view design system uses separate list marker and label cues with stable hit targets" {
+    const V = TestUI;
+    const expect = std.testing.expect;
+    var grid = try core.Grid.init(std.testing.allocator, 12, 5);
+    defer grid.deinit();
+    const sys = System{ .styles = .{
+        .field = .{ .bg = 0x234567 },
+        .tab = .{ .fg = 0x56789a },
+        .row = .{ .fg = 0x112233 },
+    } };
+    var v = V{};
+    var bytes: [32]u8 = undefined;
+    var m = struct { query: Field, group: widgets.Selection = .{}, menu: widgets.Selection = .{} }{ .query = Field.init(&bytes) };
+    const labels = &.{ "One", "Two", "Three" };
+    const root = V.column(.{}, &.{
+        V.list(.menu, labels).fixed(3), V.tabs(.group, labels), V.field(.query, "Search"),
+    }).withSystem(&sys);
+    try v.tryDraw(&m, grid.canvas(), root, null);
+    const selected = design.State{ .selected = true, .focused = true };
+    try expect(grid.cells[0].style.eql(sys.style(.marker, selected)));
+    try expect(grid.cells[1].style.eql(sys.style(.row, selected)));
+    try expect(grid.cells[2].style.eql(sys.style(.body, selected)));
+    try expect(grid.cells[36].style.eql(sys.style(.tab, .{ .selected = true })));
+    try expect(grid.cells[48].style.bg == 0x234567);
+    try v.tryDraw(&m, grid.canvas().view(.{ .w = 4, .h = 5 }), root, null);
+    try expect(grid.cells[0].cp == 'O' and grid.cells[0].style.attrs.reverse);
+    _ = v.handle(&m, mouseEvent(1, 2, .left));
+    try expect(m.menu.index == 2);
+    try v.tryDraw(&m, grid.canvas(), root, null);
+    try expect(grid.cells[24].style.eql(sys.style(.marker, selected)));
+}
+
+test "view design system list inherits blended row backgrounds unless explicitly overridden" {
+    var grid = try core.Grid.init(std.testing.allocator, 8, 2);
+    defer grid.deinit();
+    var sys = System{ .styles = .{ .row = .{ .bg = 0xabcdef, .opacity = 0.5 } } };
+    var v = TestUI{ .system = &sys };
+    var m = struct { menu: widgets.Selection = .{} }{};
+    const root = TestUI.list(.menu, &.{ "One", "Two" });
+    try v.tryDraw(&m, grid.canvas(), root, null);
+    const selected = sys.style(.row, .{ .selected = true, .focused = true }).bg;
+    for (grid.cells[0..8]) |cell| try std.testing.expectEqual(selected, cell.style.bg);
+    for (grid.cells[8..16]) |cell| try std.testing.expectEqual(sys.style(.row, .{}).bg, cell.style.bg);
+    sys.styles.body.bg = 0x123456;
+    sys.styles.marker.bg = 0xfedcba;
+    try v.tryDraw(&m, grid.canvas(), root, null);
+    try std.testing.expectEqual(0xfedcba, grid.cells[0].style.bg);
+    try std.testing.expectEqual(selected, grid.cells[1].style.bg);
+    try std.testing.expectEqual(0x123456, grid.cells[2].style.bg);
+    try std.testing.expectEqual(0x123456, grid.cells[10].style.bg);
+}
+
+test "view design system footer patch is scoped to the bar and preserves targets" {
+    const V = TestUI;
+    const sys = System{ .styles = .{ .footer = .{ .bg = 0x142634 } } };
+    var grid = try core.Grid.init(std.testing.allocator, 30, 2);
+    defer grid.deinit();
+    const c = grid.canvas();
+    var v = V{};
+    var m = struct {}{};
+    const bar = V.hintBar(&.{}, &.{.{ .id = .save, .key = "s", .label = "Save" }});
+    const root = V.column(.{}, &.{ bar.withSystem(&sys), V.button(.cancel, "Cancel") });
+    try v.tryDraw(&m, c, root, null);
+    const bounds = v.bounds(.save).?;
+    try std.testing.expect(v.hit(bounds.x, bounds.y) == .save);
+    try std.testing.expect(c.get(bounds.x, bounds.y).style.bg == 0x142634);
+    try std.testing.expect(c.get(0, 1).style.bg != 0x142634);
 }
