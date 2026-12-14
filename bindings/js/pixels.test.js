@@ -340,6 +340,43 @@ test("open paths close only for fill, round strokes keep device width after rota
   assert.equal(frame[3 * (p.width * 15 + 21)], 0);
 });
 
+test("elliptical arcs start contours and share transformed geometry for gradients and hits", async t => {
+  const p = await surface(t, 40, 32);
+  const ring = p.path([
+    ["arc", 8, 8, 6, 4, 0, 2 * Math.PI], ["close"],
+    ["arc", 8, 8, 2, 1.5, 0, -2 * Math.PI], ["close"],
+  ]);
+  const transform = new Transform().scale(2).translate(4, 3);
+  const gradient = new Gradient({
+    from: [0, 0], to: [40, 0], stops: [{ offset: 0, color: 0x00ffff }, { offset: 1, color: 0xffffff }],
+  });
+  const paint = { gradient, transform, rule: "nonzero" };
+  const b = ring.bounds({ transform });
+  assert.deepEqual([b.minX, b.minY, b.maxX, b.maxY], [8, 11, 32, 27]);
+  assert.equal(ring.nearest(20, 11, { transform }).distance, 0);
+  assert.equal(ring.contains(20, 19, paint), false);
+  assert.equal(ring.contains(27, 19, paint), true);
+  p.fillPath(ring, paint);
+  assert.equal(p.colorAt(20, 19), 0);
+  assert.equal(p.colorAt(27, 19), p.sampleGradient(gradient, 27.5, 19.5).color);
+});
+
+test("arc sweeps run clockwise, connect open contours and honor zero sweep", async t => {
+  const p = await surface(t);
+  const half = p.path([["arc", 24, 24, 18, 18, Math.PI, Math.PI]]);
+  assert.equal(half.containsStroke(24, 6), true);
+  assert.equal(half.containsStroke(24, 42), false);
+  assert.equal(half.containsStroke(24, 24), false);
+  const link = p.path([["move", 0, 8], ["arc", 8, 8, 4, 2, 0, 0]]);
+  assert.equal(link.containsStroke(6, 8), true);
+  assert.equal(link.bounds().maxX, 12);
+  assert.equal(p.path([["arc", 8, 8, 4, 2, 0, 0]]).bounds(), null);
+  for (const [rx, ry, sweep] of [[0, 1, 1], [2, -1, 1], [1e-100, 1, 1], [1, 1, 6.3], [1, 1, -6.3]])
+    assert.throws(() => p.path([["arc", 2, 2, rx, ry, 0, sweep]]), RangeError);
+  assert.throws(() => p.path([["arc", 1, 2, 3, 4, 5]]), TypeError);
+  assert.throws(() => p.path([["arc", 1048576, 0, 1, 1, 0, 1]]), /compile path/);
+});
+
 test("path validation and surface ownership prevent stale or foreign handles", async t => {
   const p = await surface(t), other = await surface(t);
   const commands = [["move", 10, 0], ["line", 10, 10], ["line", 0, 10], ["close"]];

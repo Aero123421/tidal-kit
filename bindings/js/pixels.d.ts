@@ -57,6 +57,8 @@ export type PathCommand =
   | readonly ["move" | "line", x: number, y: number]
   | readonly ["quadratic", cx: number, cy: number, x: number, y: number]
   | readonly ["cubic", cx1: number, cy1: number, cx2: number, cy2: number, x: number, y: number]
+  /** Elliptical arc. Radians from the right, clockwise positive, at most one turn. */
+  | readonly ["arc", cx: number, cy: number, rx: number, ry: number, start: number, sweep: number]
   | readonly ["close"];
 export type FillRule = "evenodd" | "nonzero";
 
@@ -201,7 +203,8 @@ export declare class PixelSurface {
   /** Stroke up to 1,048,576 float32 samples over existing pixels. Nonfinite
    * samples leave gaps. Thickness in (0, 16], default 1.75. Color defaults to 0x69e1e5. */
   trace(values: Float32Array | readonly number[], options: PixelTraceOptions): PixelTrace;
-  /** Compile 1..1024 commands, starting each contour with "move".
+  /** Compile 1..1024 commands. Start with "move" or "arc", including after "close".
+   * An arc in an open contour connects to its start with a line.
    * Tolerance in path units defaults to 0.2 (0.001..4096). */
   path(commands: readonly PathCommand[], options?: { tolerance?: number }): VectorPath;
   /** Fills close open contours and default to the evenodd rule. */

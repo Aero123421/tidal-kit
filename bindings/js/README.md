@@ -1005,7 +1005,9 @@ try {
 }
 ```
 
-Each contour starts with `"move"`. A quadratic takes one control point, a cubic takes two, and both end with the destination. Fills close open contours and use `rule: "evenodd"` by default. Use `"nonzero"` for winding-based fills. Strokes have round caps and joins. The thickness stays in output pixels even when scaled.
+Start a path with `"move"` or `"arc"`. The same rule applies after `"close"`. A quadratic takes one control point, a cubic takes two, and both end with the destination. Fills close open contours and use `rule: "evenodd"` by default. Use `"nonzero"` for winding-based fills. Strokes have round caps and joins. The thickness stays in output pixels even when scaled.
+
+`["arc", cx, cy, rx, ry, start, sweep]` draws an ellipse segment using a center and two positive radii. Angles are in radians. Zero points right, positive angles run clockwise and the sweep can span at most one turn. For example, `pixels.path([["arc", 24, 24, 18, 18, Math.PI, Math.PI]])` traces the top half of a circle. In an open contour a line connects the current point to the start of the arc. A zero sweep only moves or connects to that start.
 
 Transforms are immutable and run in call order. Use `.rotate(radians)` for clockwise rotation on screen or `new Transform(a, b, c, d, tx, ty)` for an affine matrix. Hit tests take surface pixel coordinates and ignore clipping and opacity.
 

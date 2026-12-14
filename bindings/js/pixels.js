@@ -75,8 +75,8 @@ async function defaultModule() {
   return WebAssembly.compile(await response.arrayBuffer());
 }
 
-const pathKinds = ["move", "line", "quadratic", "cubic", "close"];
-const pathSizes = [2, 2, 4, 6, 0];
+const pathKinds = ["move", "line", "quadratic", "cubic", "close", "arc"];
+const pathSizes = [2, 2, 4, 6, 0, 6];
 const pathOps = ["path_create", "path_destroy", "fill_path", "stroke_path", "path_contains", "path_contains_stroke"];
 const strokeWidth = v => {
   if (Math.fround(real(v, "thickness", 0, 16384)) === 0) throw new RangeError("Expected positive thickness");
@@ -97,9 +97,17 @@ function encodePath(commands) {
     const kind = Array.isArray(command) ? pathKinds.indexOf(command[0]) : -1;
     if (kind < 0 || command.length !== pathSizes[kind] + 1)
       throw new TypeError(`Invalid path command at index ${i}`);
-    data.setUint32(i * 28, kind, true);
+    const base = i * 28;
+    data.setUint32(base, kind, true);
     for (let j = 1; j <= pathSizes[kind]; j++)
-      data.setFloat32(i * 28 + j * 4, pos(command[j]), true);
+      data.setFloat32(base + j * 4, pos(command[j]), true);
+    if (pathKinds[kind] === "arc") {
+      // Validate what Wasm sees, including radii that round to zero.
+      if (data.getFloat32(base + 12, true) <= 0 || data.getFloat32(base + 16, true) <= 0)
+        throw new RangeError("Arc radii must be positive");
+      if (Math.abs(data.getFloat32(base + 24, true)) > Math.fround(2 * Math.PI))
+        throw new RangeError("Arc sweep cannot exceed one full turn");
+    }
   }
   return new Uint8Array(data.buffer);
 }
