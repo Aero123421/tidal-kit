@@ -247,6 +247,7 @@ test("event-driven session coalesces redraws, respects backpressure and restores
 test("hover is opt-in and preserves event order while output is blocked", async t => {
   const ui = await screen(t);
   const host = terminal(), wasm = await core();
+  t.mock.method(performance, "now", () => 0); // Keep this burst within one callback budget.
   const { stdin, stdout } = host;
   const events = [];
   let draws = 0;
@@ -2064,4 +2065,147 @@ test("Node forwards lost-release hover and blur without a stale drag tail or sec
   assert.deepEqual(seen.slice(5), ["press", "move", "press", "move", "release"]);
   send("\x03");
   await session;
+});
+
+test("input batches yield by callback time and count, retaining raw byte order across turns", async t => {
+  const host = terminal(), ui = await screen(t), clock = frameClock(t);
+  const { stdin } = host, seen = [], frames = [];
+  const session = runSession(ui, await core(), {
+    draw() { frames.push(seen.length); },
+    onEvent(e) {
+      seen.push(e.type === "focus" ? e.focused : e.text || e.code);
+      if (seen.length <= 2) clock.advance(4);
+    },
+  }, host);
+  await tick();
+  const send = data => stdin.emit("data", Buffer.from(data));
+  send("ab" + "x".repeat(1024) + "海\x1b[O\x1b[200~q\x03\x1b[201~\x1b[I\x1b[");
+  assert.deepEqual(seen, ["a", "b"]);
+  assert.equal(stdin.readableFlowing, false);
+  clock.idle(); // No expiry while bytes in the same read remain.
+  send("Az");
+  await tick();
+  assert.equal(seen.length, 1026);
+  assert.deepEqual(frames, [0, 2]);
+  clock.idle();
+  await tick();
+  assert.equal(stdin.readableFlowing, true);
+  assert.equal(seen.slice(2, 1026).join(""), "x".repeat(1024));
+  assert.deepEqual(seen.slice(1026), ["海", false, "q\x03", true, "up", "z"]);
+  send("\x03");
+  await session;
+  clock.idle();
+});
+
+test("slow typeahead survives a second resize and claims the paste only after Tab", async t => {
+  const host = terminal(), ui = await screen(t), clock = frameClock(t), focus = new Focus();
+  const a = ui.textArea(), observed = [], pastes = [];
+  const b = { draw() {}, handle(e) { if (e.type === "paste") pastes.push(e.text); } };
+  const send = data => host.stdin.emit("data", Buffer.from(data));
+  const session = runSession(ui, await core(), {
+    interruptPaste: true,
+    draw(grid) { grid.draw(column({}, view(a, { id: "a" }), view(b, { id: "b" })), { focus }); },
+    onEvent(e) {
+      observed.push([ui.width, e.code ?? e.type]);
+      if (e.code === "char") clock.advance(510);
+      else focus.dispatch(e);
+    },
+  }, host);
+  send("xy\t\x1b[200~word");
+  await tick();
+  assert.deepEqual(observed, [[20, "char"]]);
+  host.stdout.columns = 30;
+  host.stdout.emit("resize");
+  for (let i = 0; i < 5 && !host.stdin.readableFlowing; i++) await tick();
+  assert.equal(focus.id, "b");
+  send("\x03"); // UI work took over 500 ms. The paste transfer didn't stall.
+  send("\x1b[201~");
+  assert.deepEqual(observed, [[20, "char"], [30, "char"], [30, "tab"], [30, "paste"]]);
+  assert.deepEqual(pastes, ["word\x03"]);
+  send("\x03");
+  await session;
+  clock.idle();
+});
+
+test("expiry while replaying typeahead gives stdin a poll turn except for lone Escape", async t => {
+  const clock = frameClock(t);
+  for (const [start, rest, expected] of [
+    [[0xe6], [0xb5, 0xb7], ["海"]],
+    [[27, 91], [65], ["up"]],
+    [[27], [65], ["escape", "A"]],
+  ]) {
+    const host = terminal(), ui = await screen(t), seen = [];
+    const session = runSession(ui, await core(), {
+      draw() {},
+      onEvent(e) {
+        seen.push(e.text || e.code);
+        if (e.text === "x") clock.advance(8);
+      },
+    }, host);
+    host.stdin.emit("data", Buffer.from([120, 120, 120, ...start]));
+    await tick();
+    assert.deepEqual(seen, ["x"]);
+    clock.fire(start[0] >= 128 ? 500 : 35);
+    for (let i = 0; i < 5 && !host.stdin.readableFlowing; i++) await tick();
+    host.stdin.emit("data", Buffer.from(rest));
+    assert.deepEqual(seen, ["x", "x", "x", ...expected]);
+    host.stdin.emit("end");
+    await session;
+    clock.idle();
+  }
+});
+
+test("a deferred click cannot activate a replacement but captured drags keep their release", async t => {
+  const clock = frameClock(t), host = terminal(), ui = await screen(t), seen = [];
+  const send = data => host.stdin.emit("data", Buffer.from(data));
+  const down = "\x1b[<0;2;1M", up = "\x1b[<0;4;1m";
+  const session = runSession(ui, await core(), {
+    mouse: true,
+    draw(grid) { grid.text(0, 0, String(seen.length)); },
+    onEvent(e) {
+      seen.push(e.kind ?? e.code);
+      if (e.text === "x" || e.kind === "press") clock.advance(8);
+    },
+  }, host);
+  await tick();
+  send("x" + down + up + "\r");
+  await tick();
+  assert.deepEqual(seen, ["char"]);
+  send("\r" + down + "\x1b[<32;3;1M" + up);
+  await tick();
+  assert.deepEqual(seen, ["char", "enter", "press", "move", "release"]);
+  send("\x03");
+  await session;
+});
+
+test("aborting or failing mid-read releases the stream and cancels pending work", async t => {
+  const clock = frameClock(t);
+  for (const how of ["abort", "signal", "throw"]) {
+    const host = terminal(), ui = await screen(t), controller = new AbortController();
+    const { stdin, stdout } = host, seen = [];
+    stdin.readableFlowing = how === "signal";
+    const session = runSession(ui, await core(), {
+      signal: controller.signal, draw() {},
+      onEvent(e) {
+        seen.push(e.text);
+        if (e.text === "b") throw Error("second callback");
+        clock.advance(8);
+      },
+    }, host);
+    await tick();
+    stdout.writableNeedDrain = true;
+    stdin.emit("data", Buffer.from("abc"));
+    assert.equal(stdin.readableFlowing, false);
+    if (how === "signal") host.emit("SIGTERM");
+    if (how === "abort") controller.abort();
+    if (how === "throw") await assert.rejects(session, /second callback/);
+    else await session;
+    await tick();
+    assert.deepEqual(seen, how === "throw" ? ["a", "b"] : ["a"]);
+    assert.equal(stdin.isRaw, false);
+    assert.equal(stdin.readableFlowing, how === "signal");
+    assert.equal(host.eventNames().length + stdout.eventNames().length + stdin.eventNames().length, 0);
+    assert.match(stdout.output.at(-1), /\x1b\[\?1049l/);
+    clock.idle();
+  }
 });

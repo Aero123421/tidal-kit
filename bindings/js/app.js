@@ -80,6 +80,17 @@ export function decoder(wasm, emit, limit, probe, notify, waitingForLayout) {
     }
     return true;
   }
+  // A byte and all its recovery events are indivisible. The session may
+  // yield between bytes, while standalone decoder.feed remains synchronous.
+  function feedPart(chunk, offset, exhausted) {
+    if (!(chunk instanceof Uint8Array)) throw new TypeError("Input must be a byte stream");
+    while (offset < chunk.length) {
+      step(chunk[offset++]);
+      while (step(256)) { /* drain false paste delimiters and UTF-8 recovery */ }
+      if (exhausted?.()) break;
+    }
+    return offset;
+  }
   return {
     get touched() { return touched; },
     resize(cols, rows) {
@@ -96,13 +107,8 @@ export function decoder(wasm, emit, limit, probe, notify, waitingForLayout) {
       return { delay, cellPixels: width && height ? Object.freeze({ width, height }) : undefined,
         wire: n ? new Uint8Array(view.buffer, out + 20, n).slice() : undefined };
     },
-    feed(chunk) {
-      if (!(chunk instanceof Uint8Array)) throw new TypeError("Input must be a byte stream");
-      for (const byte of chunk) {
-        step(byte);
-        while (step(256)) { /* drain false paste delimiters and UTF-8 recovery */ }
-      }
-    },
+    feed(chunk) { feedPart(chunk, 0); },
+    feedPart,
     get pasting() { return pasting; },
     // Typeahead begins on the first usable layout, after earlier keys like
     // Tab have run. Only a still-open paste needs a claim for future chunks.
@@ -249,7 +255,7 @@ export async function runSession(ui, wasm, {
   // for input. Keep decoding so Ctrl+C and paste framing remain responsive.
   // At a stable size the hit map can change before its ANSI diff drains.
   // Guard only new left clicks while that write is outstanding.
-  let writingGrid = false;
+  let writingGrid = false, writes = 0;
   let layout = 0, painted = -1, stalePress = false, discardDrag, held;
   let queued = [], pasteUnits = 0;
   // A resize can reflow the prompt even when both heights exceed the cap.
@@ -285,10 +291,13 @@ export async function runSession(ui, wasm, {
     if (painted === layout && wrongSize()) resize();
     if (done) return;
     if (event.type === "mouse") {
+      const staleLayout = painted !== layout || reads[0]?.layout !== layout;
       // Never reinterpret an old coordinate on a new control. In particular
       // do not let a stale click followed by Enter submit its replacement.
       if (event.kind === "press" && event.button === "left") {
-        stalePress = painted !== layout || writingGrid;
+        // A read may span several turns. A press from its tail must not
+        // activate a replacement drawn while earlier keys were running.
+        stalePress = staleLayout || writingGrid || reads[0]?.visible !== writes;
         discardDrag = stalePress ? "unseen" : undefined;
         // A new press may replace a hold whose release was lost.
         if (discardDrag) cancelHold();
@@ -300,7 +309,7 @@ export async function runSession(ui, wasm, {
         stalePress = true;
         discardDrag = "cancelled";
       }
-      if (painted !== layout || (discardDrag && (event.button === "left" || release))) return;
+      if (staleLayout || (discardDrag && (event.button === "left" || release))) return;
       if (release) held = undefined;
       else if (event.button === "left" && (event.kind === "press" || held)) held = event;
     }
@@ -317,23 +326,20 @@ export async function runSession(ui, wasm, {
       if (queued.length >= 4096 || pasteUnits > 1048576)
         throw new RangeError("Too much input waiting for the terminal to repaint");
       queued.push(event);
-    } else sync(onEvent?.(event, controls));
+    } else {
+      if (!count) deadline = performance.now() + 8;
+      sync(onEvent(event, controls));
+      spent = ++count >= 1024 || performance.now() >= deadline;
+    }
     redraw();
   }
   function publish(revision) {
     if (done || revision !== layout) return;
     if (wrongSize()) return resize();
-    stalePress = false;
+    if (!reads[0]?.offset) stalePress = false;
     if (painted === layout) return;
     painted = revision;
-    const events = queued;
-    queued = [];
-    pasteUnits = 0;
-    for (const event of events) {
-      if (done) break;
-      deliver(event);
-    }
-    if (painted === layout) parser.claimPaste();
+    pump();
   }
 
   function render() {
@@ -394,6 +400,7 @@ export async function runSession(ui, wasm, {
       last = now;
       const bytes = inlineRows ? ui.renderInline() : ui.render();
       if (bytes.length) {
+        writes++;
         writingGrid = true;
         try { await write(bytes); }
         finally { writingGrid = false; }
@@ -428,10 +435,19 @@ export async function runSession(ui, wasm, {
     deliver(event);
   }, maxPasteBytes, probe, notify, () => painted !== layout);
 
-  let lastChunk = 0, expiry;
-  function expireInput() {
+  // Keep a single ordered path for typeahead and live input. As in the
+  // native loop, start charging callback time with the first delivery.
+  const reads = [];
+  let lastChunk = 0, expiry, expired = false, pollOnResume = false;
+  let count, deadline, spent, continuation, pumping = false, paused = false;
+  const exhausted = () => done || spent;
+  function expireInput(loneEscape = false) {
     if (done) return;
-    try { parser.timeout(); } catch (err) { fail(err); }
+    // During replay a UTF-8 or CSI continuation may still be in stdin.
+    // Only a lone Escape is a complete key at its original deadline.
+    if (paused && !loneEscape) { pollOnResume = true; return; }
+    expired = true;
+    pump();
   }
   function pollBeforeExpiry() {
     // A synchronous draw can keep libuv from reading an already queued
@@ -442,24 +458,62 @@ export async function runSession(ui, wasm, {
     if (done) return;
     clearTimeout(idle);
     clearImmediate(expiry);
+    pollOnResume = false;
+    reads.push({ chunk, offset: 0, layout: painted, visible: writingGrid ? -1 : writes });
+    pump();
+  }
+  function pump() {
+    if (done || pumping || continuation) return;
+    pumping = true;
+    count = 0;
+    spent = false;
     try {
-      const now = performance.now();
-      if (interruptPaste && quitOnCtrlC && parser.pasting &&
-          now-lastChunk >= 500 && chunk.length===1 && chunk[0]===3) {
-        stop();
-        return;
+      // Replay only after publication. A second resize can put the tail
+      // behind another layout. Claim an open paste after earlier Tabs.
+      let i = 0;
+      while (i < queued.length && painted === layout && !exhausted()) {
+        if (wrongSize()) { resize(); break; }
+        const event = queued[i++];
+        if (event.type === "paste") pasteUnits -= event.text.length;
+        deliver(event);
       }
-      lastChunk = now;
-      parser.feed(chunk);
-      // A discarded release can arrive after the write. Suppress Enter
-      // in that same read, then accept fresh keyboard input.
-      if (!writingGrid && painted === layout) stalePress = false;
-      if (done || parser.pasting) return;
-      // A lone Escape is a complete key. Resolve it on time so a later
-      // key queued during a slow draw isn't interpreted as an Alt chord.
-      const last = chunk.at(-1);
-      idle = setTimeout(last === 0x1b ? expireInput : pollBeforeExpiry, last >= 0x80 ? 500 : 35);
+      if (i) queued.splice(0, i);
+      if (!queued.length && painted === layout) parser.claimPaste();
+      if (expired && !exhausted()) {
+        expired = false;
+        parser.timeout();
+      }
+      while (reads.length && !exhausted()) {
+        const read = reads[0], { chunk } = read;
+        if (!read.offset && !paused && interruptPaste && quitOnCtrlC && parser.pasting &&
+            performance.now() - lastChunk >= 500 && chunk.length === 1 && chunk[0] === 3) return stop();
+        read.offset = parser.feedPart(chunk, read.offset, exhausted);
+        if (read.offset < chunk.length) break;
+        reads.shift();
+        lastChunk = performance.now();
+        // Suppress Enter after a discarded click for the whole read.
+        if (!writingGrid && painted === layout) stalePress = false;
+        if (!reads.length && !done && !parser.pasting) {
+          const last = chunk.at(-1);
+          idle = last === 0x1b ? setTimeout(() => expireInput(true), 35)
+            : setTimeout(pollBeforeExpiry, last >= 0x80 ? 500 : 35);
+        }
+      }
+      if (done) return;
+      if (spent) {
+        if (!paused) stdin.pause();
+        paused = true;
+        continuation = setImmediate(() => { continuation = undefined; pump(); });
+      } else if (paused) {
+        paused = false;
+        // A busy callback isn't evidence of a stalled paste transfer.
+        if (parser.pasting) lastChunk = performance.now();
+        if (pollOnResume) { pollOnResume = false; pollBeforeExpiry(); }
+        pumping = false;
+        stdin.resume();
+      }
     } catch (err) { fail(err); }
+    finally { pumping = false; }
   }
 
   try {
@@ -492,6 +546,7 @@ export async function runSession(ui, wasm, {
     clearTimeout(timer);
     clearTimeout(idle);
     clearImmediate(expiry);
+    clearImmediate(continuation);
     clearTimeout(probeTimer);
     clearImmediate(next);
     clearTimeout(gate);
@@ -531,6 +586,7 @@ export async function runSession(ui, wasm, {
       parser.destroy();
       if (entered) {
         if (!wasFlowing) stdin.pause();
+        else if (paused) stdin.resume();
         try { stdin.setRawMode(wasRaw); }
         finally {
           if (!stdout.destroyed && stdout.writable) {
