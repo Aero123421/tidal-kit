@@ -224,7 +224,10 @@ pub fn draw(m: *Model, c: Canvas, frame: ui.app.Frame) void {
     }
     var layout = Model.Layout{};
     const spacious = c.h >= 17;
-    const cols = @min(m.src.count, @max(1, c.w / 15));
+    // Reserve " 1 2856 K 5.67e-5% " even at the peak. Moving the cursor
+    // must not wrap the legend or shift the graph under the pointer.
+    const slot: usize = if (m.src.spectrum) 19 else 15;
+    const cols = @min(m.src.count, @max(1, c.w / slot));
     const legend_h = (m.src.count + cols - 1) / cols;
     const top = if (spacious) @as(usize, 2) else 1;
     const start = top + legend_h + @intFromBool(spacious);

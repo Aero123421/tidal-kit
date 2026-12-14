@@ -149,6 +149,27 @@ test "log view distinguishes missing data, and closing help disarms stale Enter"
     try t.expect(screen.finished());
 }
 
+test "spectra keep temperatures and graph geometry across the full readout range" {
+    const spectrum = Spectrum.init();
+    const src = Axes.Source.planck(&spectrum);
+    var m = try Model.init(t.allocator, src, .log, .linear);
+    defer m.deinit();
+    var screen = try ui.testing.init(t.allocator, &m, 57, 16, .{});
+    defer screen.deinit();
+    for ([_]usize{ 28, 30, 33, 37, 38, 45, 50, 56, 57, 96 }) |w| {
+        try screen.resize(w, 16);
+        _ = screen.step(16);
+        const graph = m.layout.graph.?.area;
+        for ([_]ui.input.Code{ .home, .end }) |key| {
+            _ = screen.press(key);
+            _ = screen.step(16);
+            for (Spectrum.names[1..]) |name| try screen.expectContains(name);
+            try t.expectEqual(graph, m.layout.graph.?.area);
+        }
+        if (w == 57) try t.expectEqual(m.layout.legend[0].y, m.layout.legend[2].y);
+    }
+}
+
 test "cell and high resolution plots with different origins pick the same physical wavelength" {
     const spectrum = Spectrum.init();
     const src = Axes.Source.planck(&spectrum);
