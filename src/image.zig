@@ -298,29 +298,40 @@ const Quadrants = struct {
         const top: usize = @intCast(y0 / m.h);
         const right: usize = @intCast((x1 + m.w - 1) / m.w);
         const bottom: usize = @intCast((y1 + m.h - 1) / m.h);
+        if (right == left + 1 and bottom == top + 1) {
+            const rgb = im.bytes[(top * im.w + left) * 3 ..][0..3];
+            return .{ rgb[0], rgb[1], rgb[2] };
+        }
+        // Only the outer columns can have partial coverage. With just one
+        // column, first accounts for both edges and last goes unused.
+        const columns = right - left;
+        const first = @min(x1, (left + 1) * m.w) - x0;
+        const last = x1 - (right - 1) * m.w;
         var sums: [3]u64 = @splat(0);
         var moment: u64 = 0;
         var lo: u32 = 65536;
         var hi: u32 = 0;
-        var dark: usize = 0;
-        var light: usize = 0;
+        var dark = im.bytes[0..3];
+        var light = dark;
         for (top..bottom) |j| {
             const dy = @min(y1, (j + 1) * m.h) - @max(y0, j * m.h);
-            for (left..right) |i| {
-                const dx = @min(x1, (i + 1) * m.w) - @max(x0, i * m.w);
-                const pos = (j * im.w + i) * 3;
-                const rgb = im.bytes[pos..][0..3];
-                const weight = dx * dy;
-                inline for (0..3) |c| sums[c] += weight * rgb[c];
+            const pos = (j * im.w + left) * 3;
+            const pixels = std.mem.bytesAsSlice([3]u8, im.bytes[pos..][0 .. columns * 3]);
+            for (pixels, 0..) |*rgb, i| {
+                const dx = if (i == 0) first else if (i + 1 == columns) last else m.w;
+                // Weight is at most im.w * im.h (2^24), and luma is
+                // at most 65280. Widen before accumulating either product.
+                const weight: u32 = @intCast(dx * dy);
+                inline for (0..3) |c| sums[c] += @as(u64, weight) * rgb[c];
                 const luma = @as(u32, rgb[0]) * 54 + @as(u32, rgb[1]) * 183 + @as(u32, rgb[2]) * 19;
-                moment += weight * luma * luma;
+                moment += @as(u64, weight) * (luma * luma);
                 if (luma < lo) {
                     lo = luma;
-                    dark = pos;
+                    dark = rgb;
                 }
                 if (luma > hi) {
                     hi = luma;
-                    light = pos;
+                    light = rgb;
                 }
             }
         }
@@ -337,7 +348,7 @@ const Quadrants = struct {
             const gain = @min(0.16, @abs(bias) * sigma * 0.65 / range);
             inline for (0..3) |c| {
                 const avg = float(sums[c]) / float(area);
-                result[c] = @intFromFloat(avg + (float(im.bytes[edge + c]) - avg) * gain + 0.5);
+                result[c] = @intFromFloat(avg + (float(edge[c]) - avg) * gain + 0.5);
             }
         } else {
             inline for (0..3) |c| result[c] = @intCast((sums[c] + area / 2) / area);
@@ -361,7 +372,8 @@ const Quadrants = struct {
         var mask: u4 = 0;
         var fg: u32 = 0;
         var bg: u32 = 0;
-        for ([_]u4{ 1, 2, 4, 8, 3, 5, 9 }, 0..) |bits, i| {
+        // Specialize the channel indices and divisors for each partition.
+        inline for ([_]u4{ 1, 2, 4, 8, 3, 5, 9 }, 0..) |bits, i| {
             const single = i < 4;
             const j = if (single) i else i - 3;
             const n: i32 = if (single) 1 else 2;
@@ -375,11 +387,12 @@ const Quadrants = struct {
                 variance += d * d;
             }
             const score = variance * (if (single) @as(i32, 4) else 3);
-            if (score <= best) continue;
-            best = score;
-            mask = bits;
-            fg = average(front, n);
-            bg = average(back, 4 - n);
+            if (score > best) {
+                best = score;
+                mask = bits;
+                fg = average(front, n);
+                bg = average(back, 4 - n);
+            }
         }
         if (mask == 0) {
             fg = average(sum, 4);
@@ -427,6 +440,48 @@ test "quadrants integrate fractional edges, reduce checkerboards and crop at cen
     checker.drawQuadrants(g.canvas(), .stretch, 0);
     try std.testing.expectEqual(0x808080, g.canvas().get(0, 0).style.bg);
     try std.testing.expectEqual(' ', g.canvas().get(0, 0).cp);
+}
+
+test "quadrant weights match counting individual subunits across scales" {
+    // Limit contrast to isolate area averaging from the fine-stroke boost.
+    var pixels: [7 * 5 * 3]u8 = undefined;
+    for (&pixels, 0..) |*v, i| v.* = @intCast(122 + (i * 11) % 23);
+    const im = try Image.init(7, 5, &pixels);
+    for (1..12) |w| {
+        for (1..10) |h| {
+            const m = Quadrants.Mapping{ .w = w, .h = h, .dx = 0, .dy = 0 };
+            for (0..w) |x| {
+                for (0..h) |y| {
+                    var sum: Quadrants.Color = @splat(0);
+                    for (0..im.h) |dy| {
+                        const row = (y * im.h + dy) / h;
+                        for (0..im.w) |dx| {
+                            const col = (x * im.w + dx) / w;
+                            inline for (0..3) |k| sum[k] += pixels[(row * im.w + col) * 3 + k];
+                        }
+                    }
+                    const area: i32 = @intCast(im.w * im.h);
+                    for (&sum) |*v| v.* = @divTrunc(v.* + @divTrunc(area, 2), area);
+                    try std.testing.expectEqual(sum, Quadrants.sample(im, m, @intCast(x), @intCast(y), 0));
+                }
+            }
+        }
+    }
+}
+
+test "quadrants retain the first contrasting edge and partition on ties" {
+    // 61 * 54 == 18 * 183. Both dark pixels have identical luma.
+    var pixels = [_]u8{ 61, 0, 0, 0, 18, 0 } ++ [_]u8{255} ** 18;
+    const im = try Image.init(4, 2, &pixels);
+    const m = Quadrants.Mapping{ .w = 1, .h = 1, .dx = 0, .dy = 0 };
+    try std.testing.expectEqual(Quadrants.Color{ 179, 166, 164 }, Quadrants.sample(im, m, 0, 0, 0));
+    for (&pixels) |*v| v.* = 255 - v.*;
+    try std.testing.expectEqual(Quadrants.Color{ 76, 89, 91 }, Quadrants.sample(im, m, 0, 0, 0));
+
+    const cell = Quadrants.choose(.{ .{ 255, 0, 0 }, .{ 0, 255, 0 }, .{ 0, 0, 255 }, .{ 0, 0, 0 } }, 0);
+    try std.testing.expectEqual('▘', cell.cp);
+    try std.testing.expectEqual(0xff0000, cell.style.fg);
+    try std.testing.expectEqual(0x005555, cell.style.bg);
 }
 
 test "quadrants honor empty and nested views and extreme aspect ratios" {
