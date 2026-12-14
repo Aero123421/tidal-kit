@@ -7,16 +7,27 @@ import { spawn } from "node:child_process";
 const root = dirname(fileURLToPath(import.meta.url));
 const pkg = JSON.parse(await readFile(join(root, "package.json"), "utf8"));
 const initUsage = "tidal init PROJECT [--typescript | --pixels | --agent | --session | --embed] [--local PATH]";
-const usage = `tidal-kit ${pkg.version}
-  tidal doctor                         Check Node, TTY, Wasm and text width
-  ${initUsage}   Create an offline starter
-  tidal inspect [COLS ROWS]             Inspect the starter geometry as JSON
-  tidal bench                           Time in-memory Wasm rendering
-  tidal dev [FILE]                      Restart a trusted JS app on file changes
-  tidal review [--cells|--kitty|--sixel WxH] [--compare] [--html OUTPUT.html] [--events LOG.jsonl] [IMAGE.png ...]
-  tidal session [--events LOG.jsonl] [--live-images] [--preview-max WxH] [--max-fps N] [--dark|--light] [--clipboard] [--cells|--kitty|--sixel WxH] [IMAGE.png ...]
-  tidal demo                            Run the interactive signal lab
-  tidal --version`;
+const commands = {
+  doctor: "tidal doctor                         Check Node, TTY, Wasm and text width",
+  init: initUsage + "   Create an offline starter",
+  inspect: "tidal inspect [COLS ROWS]            Inspect the starter geometry as JSON",
+  bench: "tidal bench                          Time in-memory Wasm rendering",
+  dev: "tidal dev [FILE]                     Restart a trusted JS app on file changes",
+  review: "tidal review [--cells|--kitty|--sixel WxH] [--compare] [--snapshot|--html OUTPUT.html] [--events LOG.jsonl] [--] [IMAGE.png ...]",
+  session: "tidal session [--snapshot] [--events LOG.jsonl] [--live-images] [--preview-max WxH] [--max-fps N] [--dark|--light] [--clipboard] [--cells|--kitty|--sixel WxH] [--] [IMAGE.png ...]",
+  demo: "tidal demo                           Run the interactive signal lab",
+  help: "tidal help [COMMAND]                 Also available as tidal COMMAND --help",
+  version: "tidal --version",
+};
+const usage = `tidal-kit ${pkg.version}\n  ${Object.values(commands).join("\n  ")}`;
+
+function help(command) {
+  if (command === undefined) return console.log(usage);
+  if (!Object.hasOwn(commands, command)) throw new Error(usage);
+  console.log(commands[command]);
+  if (command === "session" || command === "review")
+    console.log("--snapshot writes one ANSI frame without a terminal. Use -- before filenames that begin with a dash.");
+}
 
 function integer(value, fallback) {
   if (value === undefined) return fallback;
@@ -114,7 +125,7 @@ async function init(args) {
   const embed = args[1] === "--embed";
   const typescript = args[1] === "--typescript";
   if (pixels || agent || session || embed || typescript) args = [args[0], ...args.slice(2)];
-  if (!args[0] || args[0].startsWith("--") ||
+  if (!args[0] || args[0].startsWith("-") ||
       !(args.length === 1 || args.length === 3 && args[1] === "--local" && args[2]))
     throw new Error("Usage: " + initUsage);
   const target = resolve(args[0]);
@@ -250,14 +261,29 @@ function bench(ui) {
 }
 
 async function main([command, ...args]) {
+  // Only a standalone help request bypasses validation. Keep arguments
+  // after an option terminator literal, including a file named --help.
+  if (args.length === 1 && (args[0] === "--help" || args[0] === "-h")) return help(command);
+  if ((command === "init" || command === "dev") && args[0] === "--") {
+    if (args.length !== 2 || !args[1]) throw new Error("Usage: " + commands[command]);
+    args = [resolve(args[1])];
+  }
   switch (command) {
-    case undefined: case "-h": case "--help": console.log(usage); return;
-    case "version": case "-v": case "--version": console.log(pkg.version); return;
+    case undefined: case "help": case "-h": case "--help":
+      if (args.length > 1) throw new Error(usage);
+      return help(args[0]);
+    case "version": case "-v": case "--version":
+      if (args.length) throw new Error(usage);
+      return console.log(pkg.version);
     case "init": return init(args);
     case "session": return (await import("./session-starter.js")).start(args);
     case "review": return (await import("./agent-starter.js")).start(args);
-    case "demo": return import("./demo.js");
-    case "dev": return dev(args[0]);
+    case "demo":
+      if (args.length) throw new Error("Usage: tidal demo");
+      return import("./demo.js");
+    case "dev":
+      if (args.length > 1 || args[0]?.startsWith("-")) throw new Error("Usage: tidal dev [FILE]");
+      return dev(args[0]);
     case "inspect": case "doctor": case "bench": break;
     default: throw new Error(usage);
   }

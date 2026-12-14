@@ -12,9 +12,13 @@ export async function start(argv = process.argv.slice(2)) {
   let events, cell, liveImages = false, snapshot = false, mode = "auto", clipboard = false, theme = "light";
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
+    if (arg === "--") {
+      paths.push(...argv.slice(i + 1));
+      break;
+    }
     if (arg === "--events") {
       events = argv[++i];
-      if (!events) throw new Error("Provide a JSONL file after --events");
+      if (!events || events.startsWith("-")) throw new Error("Provide a JSONL file after --events");
     } else if (arg === "--max-fps") {
       const value = argv[++i];
       if (!/^[1-9]\d{0,2}$/.test(value) || Number(value) > 240)

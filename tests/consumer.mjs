@@ -3,6 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { readFile, stat } from "node:fs/promises";
 import { Tidal, Focus, stack, button } from "tidal-kit";
 import { SessionView, Transcript } from "tidal-kit/session";
 import { CaptureStore } from "tidal-kit/captures";
@@ -19,6 +20,20 @@ function draw(ui, view) {
   ui.render();
   return ui.snapshot();
 }
+
+test("relative links in both core READMEs resolve inside the installed package", async () => {
+  const base = new URL(".", import.meta.resolve("tidal-kit"));
+  for (const guide of ["README.md", "README.ja.md"]) {
+    const source = await readFile(new URL(guide, base), "utf8");
+    const text = source.replace(/^`{3}.*?^`{3}/gms, "").replace(/`[^`\n]*`/g, "");
+    for (const [, link] of text.matchAll(/\]\(([^#)\s]+)(?:#[^)\s]*)?\)/g)) {
+      if (/^[a-z][a-z0-9+.-]*:/i.test(link)) continue;
+      const file = new URL(link, base);
+      assert.ok(file.href.startsWith(base.href), guide + " points outside the package: " + link);
+      assert.ok((await stat(file)).isFile(), guide + " links to " + link);
+    }
+  }
+});
 
 test("01 a disabled foreground button blocks both click and Enter", async t => {
   const ui = await screen(t, 36, 8), focus = new Focus();

@@ -6,6 +6,17 @@
 
 Zig 製の描画エンジンを WebAssembly で呼び出す ESM パッケージです。実行時の npm 依存はありません。画面の配置をツリーで記述して、グラフや文字を座標で重ねられます。Node の画面管理と入力処理は `runApp` に任せることも、`Tidal` を直接組み込むこともできます。
 
+## プロジェクトにインストールする
+
+Node.js 20 以降を使います。完全版 SDK の `dist/npm/` から `tidal-kit-2.0.0.tgz` をアプリのフォルダにコピーし、そのフォルダで次のコマンドを実行します。
+
+```sh
+npm install --offline --ignore-scripts --no-audit --no-fund ./tidal-kit-2.0.0.tgz
+npx --no-install tidal doctor
+```
+
+`doctor` は端末の状態や Wasm の動作を JSON で報告します。対話端末では `npx --no-install tidal demo` で波形のデモも試せます。終了は **q** です。
+
 ## TypeScript でカラーピッカーを作る
 
 SDK をインストールしたプロジェクトで次のコマンドを実行します。初期化時に外部からのダウンロードは行いません。
@@ -219,7 +230,9 @@ if (files.length) await runApp({
 if (choice !== undefined) console.log(JSON.stringify(choice));
 ```
 
-Linux と macOS では、空行の先頭から下を描画用に空けておきます。`inlineRows` は端末の高さを上限として 1〜8192 行を指定できます。終了時に先頭行から画面下端までを消去します。マウスや画像の重ね描きは使えません。`images: "auto"` はセル描画になります。Windows では `0`（既定値）で全画面にします。ホストが端末を管理する場合は [`ui.renderInline()` の利用条件](../../docs/TERMINAL.md#inline-drawing)も確認してください。
+Linux と macOS では、空行の先頭から下を描画用に空けておきます。`inlineRows` は端末の高さを上限として 1〜8192 行を指定できます。終了時に先頭行から画面下端までを消去します。マウスや画像の重ね描きは使えません。`images: "auto"` はセル描画になります。Windows では `0`（既定値）で全画面にします。
+
+アプリ側で端末を管理する場合は、自動折り返しを無効にしてプロンプトの先頭行で `ui.renderInline()` を呼びます。各フレームを最後まで出力すると、カーソルは先頭行に戻ります。ログは別の出力先に送り、終了時には端末の設定を復元してください。書き込みが途中で止まった場合は、カーソルを先頭行に戻し、`ui.invalidate()` を呼んでから再試行します。
 
 ## 標準出力に選択結果だけを返す
 
@@ -314,9 +327,9 @@ const ui = await Tidal.create(40, 6);
 const ports = ui.picker(["北港", "South", "北港"], { multiple: true });
 ports.setChecked(1);
 ports.handle({ type: "paste", text: "北", truncated: false });
-ports.handle({ type: "key", code: "char", text: "t", ctrl: true });
+ports.handle({ type: "key", code: "char", text: "t", ctrl: true, alt: false, shift: false });
 ports.draw(ui);
-const result = ports.handle({ type: "key", code: "enter" });
+const result = ports.handle({ type: "key", code: "enter", text: "", ctrl: false, alt: false, shift: false });
 if (result.type === "confirmed") console.log(result.indices); // [0, 1, 2]
 ui.destroy();
 ```
@@ -338,7 +351,7 @@ const records = [
   ["West", "8", "Queued"],
   ["East", "55", "Ready"],
 ];
-let table, picked;
+let table, picked = [];
 
 await runApp({
   mouse: true, focus: true,
@@ -373,7 +386,7 @@ await runApp({
     }
   },
 });
-if (picked) console.log(picked.join("\t"));
+if (picked.length) console.log(picked.join("\t"));
 ```
 
 `ui.dataGrid` でこの画面専用のコントローラーを作り、各フレームで再利用します。終了時に画面が自動で解放します。途中で表を削除する場合は `table.destroy()` で解放できます。TypeScript では `import type { DataGrid } from "tidal-kit"` を使い、`let table: DataGrid | undefined` と宣言します。
@@ -479,7 +492,9 @@ npm start
 | `tidal demo` | 波形のデモを実行 |
 | `tidal dev main.js` | 信頼するローカルアプリを Node の watch モードで再起動 |
 
-上の表の tidal はインストールされたパッケージのコマンド名です。標準の JavaScript テンプレートでは `npm run dev` で変更を監視できます。再起動するとアプリ内の状態は初期化されます。アプリ終了後、監視のみが続いている場合は Ctrl+C で停止します。
+上の表の `tidal` はインストールされたパッケージのコマンド名です。`tidal help` で一覧、`tidal session --help` で個別の使い方を確認できます。`session` と `review` では `--snapshot` を指定すると端末を開かずに 1 フレーム分の ANSI を出力します。画像ファイル名がハイフンで始まる場合は、画像の一覧の前に `--` を置きます。
+
+標準の JavaScript テンプレートでは `npm run dev` で変更を監視できます。再起動するとアプリ内の状態は初期化されます。アプリ終了後、監視のみが続いている場合は Ctrl+C で停止します。
 
 ## 画像とログを一緒に表示する
 
@@ -562,7 +577,7 @@ await runApp({
 
 操作対象ごとに `const g = ui.gesture({ repeatMs: 400, slopPx: 3 })` を一度作ります。描画時に毎回 `g.sync(region)`、入力時に `g.handle(event, Math.floor(performance.now()))` を呼びます。描画が長時間止まるアプリでも正しく判定するため、時刻は入力を受け取ったときに読みます。
 
-`"pressed"` で開始位置を保存し、`"dragged"` でプレビューを更新します。移動通知を省略する端末もあるので、`"released"` の座標を使って確定します。`"clicked"` のときは `g.clicks` で 1〜3 回のクリックを区別でき、1 回目は待たずに処理できます。`"cancelled"` なら開始時の値を復元してください。`sync` もキャンセルを返すことがあります。同じ位置に別の操作対象を置く前には `g.cancel()` を呼びます。[テスト例](interaction.test.js)
+`"pressed"` で開始位置を保存し、`"dragged"` でプレビューを更新します。移動通知を省略する端末もあるので、`"released"` の座標を使って確定します。`"clicked"` のときは `g.clicks` で 1〜3 回のクリックを区別でき、1 回目は待たずに処理できます。`"cancelled"` なら開始時の値を復元してください。`sync` もキャンセルを返すことがあります。同じ位置に別の操作対象を置く前には `g.cancel()` を呼びます。完全版 SDK の `bindings/js/interaction.test.js` に操作例があります。
 
 ## 連続描画を必要な時間だけ動かす
 
@@ -651,16 +666,22 @@ if (plan.fits) {
 ## 可変幅のレイアウトとテーマ
 
 ```js
-import { grid, row, box, text } from "tidal-kit";
+import { Tidal, grid, row, box, text } from "tidal-kit";
 
 const status = name => box({ paddingX: 1 }, text(name));
 const board = grid({ columns: 3, minColumnWidth: 18, rowHeight: 3, gap: 1 },
   status("待機"), status("処理中"), status("完了"));
-ui.draw(board, { theme: { fg: 0xe4edff, bg: 0x101421, accent: 0x94fbd8 } });
-
 const chips = row({ wrap: true, gap: 2, lineGap: 0 },
   ...["Zig", "日本語", "Node", "TypeScript"].map(s => text(s)));
-console.log(ui.inspect(chips, { width: 16 }));  // 端末を専有していないときだけ
+
+const ui = await Tidal.create(60, 4);
+try {
+  ui.draw(board, { theme: { fg: 0xe4edff, bg: 0x101421, accent: 0x94fbd8 } });
+  console.log(ui.snapshot());
+  console.log(ui.inspect(chips, { width: 16 }));
+} finally {
+  ui.destroy();
+}
 ```
 
 - grid は列数の上限を columns で指定し、minColumnWidth で収まる列数に減らします。rowHeight の省略時は行の高さを均等に分けます。領域に収まらない行は描画しません。
@@ -1147,7 +1168,7 @@ const ui = await Tidal.create(ms.length + 4, 4);
 const screen = new CanvasRenderer(canvas.getContext("2d"));
 const bg = 0x131a29;
 function select(index) {
-  slider.value = index;
+  slider.valueAsNumber = index;
   const reading = `#${index + 1}   ${ms[index]} ms`;
   slider.setAttribute("aria-valuetext", reading);
   ui.clear(bg);
@@ -1160,7 +1181,7 @@ function select(index) {
   ui.text(index + 2, 3, "▔", { fg: 0xffffff, bg });
   screen.present(ui);
 }
-slider.max = ms.length - 1;
+slider.max = String(ms.length - 1);
 slider.oninput = () => select(slider.valueAsNumber);
 canvas.onclick = event => {
   const rect = canvas.getBoundingClientRect();
@@ -1193,21 +1214,23 @@ import { Tidal, Focus, view } from "./index.js";
 import { CanvasRenderer } from "./canvas.js";
 import { bindCanvasPointer, bindTextInput } from "./browser-input.js";
 
-const ui = await Tidal.create(40, 4);
-const note = ui.textArea({ wrap: "word" }), focus = new Focus();
 const canvas = document.querySelector("#preview");
-const screen = new CanvasRenderer(canvas.getContext("2d"));
 const entry = document.querySelector("#entry");
 const mirror = document.querySelector("#committed");
-function redraw() {
+if (!(canvas instanceof HTMLCanvasElement) || !(entry instanceof HTMLTextAreaElement) ||
+    !(mirror instanceof HTMLTextAreaElement)) throw new Error("Check the note controls");
+const screen = new CanvasRenderer(canvas.getContext("2d"));
+const ui = await Tidal.create(40, 4);
+const note = ui.textArea({ wrap: "word" }), focus = new Focus();
+const redraw = () => {
   ui.draw(view(note, { id: "note" }), { focus });
   screen.present(ui);
   mirror.value = note.value;
-}
-function focusNote(event) {
+};
+const focusNote = event => {
   if (event.isPrimary && event.button === 0 && focus.capturedId === "note" &&
       canvas.hasPointerCapture(event.pointerId)) entry.focus({ preventScroll: true });
-}
+};
 let detach, detachPointer;
 function dispose() {
   canvas.removeEventListener("pointerdown", focusNote);
@@ -1389,7 +1412,7 @@ const focus = new Focus();
 const gain = ui.slider(100, 35); // 最大値、初期値、ページ幅（省略可）
 const track = view(gain, { id: "gain", height: 1 });
 ui.draw(track, { focus });
-focus.dispatch({ type: "key", code: "right", shift: true });
+focus.dispatch({ type: "key", code: "right", text: "", ctrl: false, alt: false, shift: true });
 ui.draw(track, { focus });
 console.log(gain.value); // 45
 ui.destroy();

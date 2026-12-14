@@ -17,6 +17,28 @@ function linkVendor(cwd) {
   symlinkSync(join(cwd, "vendor", "tidal-kit"), join(cwd, "node_modules", "tidal-kit"), "junction");
 }
 
+test("command help is headless and rejects mixed or unknown options", () => {
+  const overview = run("help");
+  assert.equal(overview, run("--help"));
+  assert.equal(overview, run("-h"));
+  for (const name of ["review", "session"]) {
+    const usage = run(name, "--help");
+    assert.match(usage, /--snapshot/);
+    assert.ok(overview.includes(usage.split("\n")[0]));
+    assert.equal(run("help", name), usage);
+  }
+  assert.match(run("init", "--help"), /--typescript/);
+  assert.match(run("dev", "-h"), /tidal dev/);
+  assert.match(run("demo", "--help"), /tidal demo/);
+  for (const args of [
+    ["help", "missing"], ["help", "session", "extra"], ["missing", "--help"],
+    ["review", "--bad", "--help"], ["session", "--events", "--help"],
+    ["demo", "--help", "--bad"], ["dev", "file.js", "--bad"], ["--version", "extra"],
+  ]) {
+    assert.throws(() => run(...args), error => error.status === 1 && !error.stdout, args.join(" "));
+  }
+});
+
 test("session redraw ceilings validate before opening a terminal and preserve snapshots", () => {
   const expected = run("session", "--snapshot");
   assert.ok(expected.trim().length > 0);
@@ -165,6 +187,13 @@ test("offline review preserves original PNGs, excludes logs and refuses to overw
     assert.throws(() => run("review", "--html", out, image), /EEXIST/);
     assert.equal(readFileSync(out, "utf8"), page);
     assert.throws(() => run("review", "--html", join(scratch, "bad.html"), log), /PNG/);
+    writeFileSync(join(scratch, "--help"), Buffer.from(png, "base64"));
+    for (const name of ["review", "session"]) {
+      const frame = execFileSync(process.execPath, [cli, name, "--snapshot", "--", "--help"],
+        { cwd: scratch, encoding: "utf8", stdio: "pipe" });
+      assert.match(frame, /\x1b\[/);
+      assert.match(frame, /--help/);
+    }
   } finally { rmSync(scratch, { recursive:true, force:true }); }
 });
 

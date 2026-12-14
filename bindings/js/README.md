@@ -252,7 +252,9 @@ if (files.length) await runApp({
 if (choice !== undefined) console.log(JSON.stringify(choice));
 ```
 
-On Linux and macOS, start on a fresh line and reserve the space below. `inlineRows` takes 1 to 8192 rows, capped at the terminal height. Exit clears from the first prompt line to the bottom of the display. Mouse tracking and overlays are unavailable. `images: "auto"` uses cells. On Windows use the full screen with `0`, the default. When your own host manages the terminal, see the [`ui.renderInline()` contract](../../docs/TERMINAL.md#inline-drawing).
+On Linux and macOS, start on a fresh line and reserve the space below. `inlineRows` takes 1 to 8192 rows, capped at the terminal height. Exit clears from the first prompt line to the bottom of the display. Mouse tracking and overlays are unavailable. `images: "auto"` uses cells. On Windows use the full screen with `0`, the default.
+
+If your host manages the terminal, disable line wrapping and call `ui.renderInline()` on the first line of the prompt. Write each frame completely before the next one. The cursor returns to that line after each frame. Send logs elsewhere and restore terminal modes on exit. If a write stops partway through, restore the starting line and call `ui.invalidate()` before retrying.
 
 ## Keep stdout clean for pipelines
 
@@ -349,9 +351,9 @@ const ui = await Tidal.create(40, 6);
 const ports = ui.picker(["北港", "South", "北港"], { multiple: true });
 ports.setChecked(1);
 ports.handle({ type: "paste", text: "北", truncated: false });
-ports.handle({ type: "key", code: "char", text: "t", ctrl: true });
+ports.handle({ type: "key", code: "char", text: "t", ctrl: true, alt: false, shift: false });
 ports.draw(ui);
-const result = ports.handle({ type: "key", code: "enter" });
+const result = ports.handle({ type: "key", code: "enter", text: "", ctrl: false, alt: false, shift: false });
 if (result.type === "confirmed") console.log(result.indices); // [0, 1, 2]
 ui.destroy();
 ```
@@ -373,7 +375,7 @@ const records = [
   ["West", "8", "Queued"],
   ["East", "55", "Ready"],
 ];
-let table, picked;
+let table, picked = [];
 
 await runApp({
   mouse: true, focus: true,
@@ -408,7 +410,7 @@ await runApp({
     }
   },
 });
-if (picked) console.log(picked.join("\t"));
+if (picked.length) console.log(picked.join("\t"));
 ```
 
 `ui.dataGrid` creates a controller on this screen. Keep it across frames. The screen destroys it when the session ends. Call `table.destroy()` sooner if you remove the table. In TypeScript, use `import type { DataGrid } from "tidal-kit"` and declare `let table: DataGrid | undefined`.
@@ -449,7 +451,7 @@ When embedding `SessionView`, read `session.draftTarget` during composition or i
 | `tidal bench` | Time in-memory rendering without terminal I/O. |
 | `tidal dev main.js` | Restart trusted local code on changes. Application state resets on restart. |
 
-Run local commands with `npx --no-install tidal` when the project’s `node_modules/.bin` directory is outside your shell’s search path.
+Run local commands with `npx --no-install tidal` when the project’s `node_modules/.bin` directory is outside your shell’s search path. Use `tidal help` for the command list or `tidal session --help` for one command. Both `session` and `review` accept `--snapshot` for one ANSI frame without a terminal. Place `--` before image filenames that start with a dash.
 
 The default JS starter opens its own source. Run `node main.js FILE` to inspect a local regular file up to 4 GiB. It reads visible rows on demand. A narrower terminal shows eight or four bytes per row and keeps the selected offset in view. The built-in `npm test` browses a million rows using a generated data source and checks how many rows were read, including in monochrome.
 
@@ -590,7 +592,7 @@ The immutable snapshot stays tied to its open screen. It retains its original ge
 
 Create `const g = ui.gesture({ repeatMs: 400, slopPx: 3 })` once per interactive region. During each draw call `g.sync(region)`. In your event handler call `g.handle(event, Math.floor(performance.now()))`. Use the event clock for this, since an idle app may go minutes between draws.
 
-On `"pressed"` save the origin. On `"dragged"` preview the move. Commit the final pointer position on `"released"` even if the terminal skipped intermediate moves. A `"clicked"` result gives you `g.clicks` from one to three without delaying the first click. On `"cancelled"` restore your original value. `sync` can also report cancellation. Use `g.cancel()` when replacing a target inside the same rectangle. [Test cases](interaction.test.js)
+On `"pressed"` save the origin. On `"dragged"` preview the move. Commit the final pointer position on `"released"` even if the terminal skipped intermediate moves. A `"clicked"` result gives you `g.clicks` from one to three without delaying the first click. On `"cancelled"` restore your original value. `sync` can also report cancellation. Use `g.cancel()` when replacing a target inside the same rectangle. The full SDK includes gesture examples in `bindings/js/interaction.test.js`.
 
 ### Let users drag away to cancel a click
 
@@ -1189,7 +1191,7 @@ const focus = new Focus();
 const gain = ui.slider(100, 35); // maximum, value, optional page
 const track = view(gain, { id: "gain", height: 1 });
 ui.draw(track, { focus });
-focus.dispatch({ type: "key", code: "right", shift: true });
+focus.dispatch({ type: "key", code: "right", text: "", ctrl: false, alt: false, shift: true });
 ui.draw(track, { focus });
 console.log(gain.value); // 45
 ui.destroy();
@@ -1335,7 +1337,7 @@ const ui = await Tidal.create(ms.length + 4, 4);
 const screen = new CanvasRenderer(canvas.getContext("2d"));
 const bg = 0x131a29;
 function select(index) {
-  slider.value = index;
+  slider.valueAsNumber = index;
   const reading = `#${index + 1}   ${ms[index]} ms`;
   slider.setAttribute("aria-valuetext", reading);
   ui.clear(bg);
@@ -1348,7 +1350,7 @@ function select(index) {
   ui.text(index + 2, 3, "▔", { fg: 0xffffff, bg });
   screen.present(ui);
 }
-slider.max = ms.length - 1;
+slider.max = String(ms.length - 1);
 slider.oninput = () => select(slider.valueAsNumber);
 canvas.onclick = event => {
   const rect = canvas.getBoundingClientRect();
@@ -1381,21 +1383,23 @@ import { Tidal, Focus, view } from "./index.js";
 import { CanvasRenderer } from "./canvas.js";
 import { bindCanvasPointer, bindTextInput } from "./browser-input.js";
 
-const ui = await Tidal.create(40, 4);
-const note = ui.textArea({ wrap: "word" }), focus = new Focus();
 const canvas = document.querySelector("#preview");
-const screen = new CanvasRenderer(canvas.getContext("2d"));
 const entry = document.querySelector("#entry");
 const mirror = document.querySelector("#committed");
-function redraw() {
+if (!(canvas instanceof HTMLCanvasElement) || !(entry instanceof HTMLTextAreaElement) ||
+    !(mirror instanceof HTMLTextAreaElement)) throw new Error("Check the note controls");
+const screen = new CanvasRenderer(canvas.getContext("2d"));
+const ui = await Tidal.create(40, 4);
+const note = ui.textArea({ wrap: "word" }), focus = new Focus();
+const redraw = () => {
   ui.draw(view(note, { id: "note" }), { focus });
   screen.present(ui);
   mirror.value = note.value;
-}
-function focusNote(event) {
+};
+const focusNote = event => {
   if (event.isPrimary && event.button === 0 && focus.capturedId === "note" &&
       canvas.hasPointerCapture(event.pointerId)) entry.focus({ preventScroll: true });
-}
+};
 let detach, detachPointer;
 function dispose() {
   canvas.removeEventListener("pointerdown", focusNote);

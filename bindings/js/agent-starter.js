@@ -23,9 +23,13 @@ export async function start(argv = process.argv.slice(2)) {
   const paths = [];
   let events, html, cell, snapshot = false, compare = false, mode = "auto";
   for (let i = 0; i < argv.length; i++) {
+    if (argv[i] === "--") {
+      paths.push(...argv.slice(i + 1));
+      break;
+    }
     if (argv[i] === "--events") {
       events = argv[++i];
-      if (!events) throw new Error("Provide a JSONL log after --events");
+      if (!events || events.startsWith("-")) throw new Error("Provide a JSONL log after --events");
     } else if (argv[i] === "--html") {
       html = argv[++i];
       if (!html || !/\.html?$/i.test(html)) throw new Error("Use --html OUTPUT.html");
