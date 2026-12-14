@@ -354,22 +354,17 @@ def live_output(lib, prefix):
 
 def resize_form(s):
     """Keep the checked item in view and verify the two published frames."""
-    s.resize((44, 5))
-    s.expect("Notifications", keys=b"\x1b[I")
+    s.expect("Notifications", size=(44, 5))
     wide = s.expect("[x] Weekly digest", "4-6/6", keys=b"\t" * 5 + b" ")
-    s.resize((16, 4))
-    small = s.expect("Ctrl+S save", "5-6 Save", "Cancel", keys=b"\x1b[I")
+    small = s.expect("Ctrl+S save", "5-6 Save", "Cancel", size=(16, 4))
     for guide in ("ARRANGE.md", "ARRANGE.ja.md"):
         doc = (ROOT / "docs" / guide).read_text(encoding="utf-8")
         for screen in (wide, small):
             if "\n".join(row.rstrip() for row in screen.splitlines()) not in doc:
                 raise AssertionError(f"{guide} differs from the terminal\n{screen}")
-    s.resize((4, 2))
-    s.expect("x W", "Esc", keys=b"\x1b[I")
-    s.resize((24, 1))
-    s.expect("[x] Weekly digest", keys=b"\x1b[I")
-    s.resize((44, 5))
-    s.expect(exact=wide, keys=b"\x1b[I")
+    s.expect("x W", "Esc", size=(4, 2))
+    s.expect("[x] Weekly digest", size=(24, 1))
+    s.expect(exact=wide, size=(44, 5))
 
 
 def resize_screens(lib, prefix, env, mode):
@@ -432,9 +427,9 @@ def resize_screens(lib, prefix, env, mode):
                                 args=args, records=records.get(name))
                     initial = s.expect(ready)
                     for size in ((72, 17), (26, 6), (16, 4), (4, 2), (1, 1), (96, 24), (40, 10)):
-                        s.resize(size)
                         labels = compact if size == (16, 4) else ()
-                        s.expect(*labels, keys=b"\x1b[I", exact=initial if size == (40, 10) else None)
+                        # Focus-in forces a repaint. Wait for the resize itself.
+                        s.expect(*labels, size=size, exact=initial if size == (40, 10) else None)
                     if name == "scroll-form":
                         resize_form(s)
                     s.finish(b"\x03", b"" if name == "compose" else None)

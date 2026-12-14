@@ -2,7 +2,7 @@
 
 This optional Linux check runs Projects and Compose in private pseudo-terminals.
 It feeds their output to libvterm and compares the resulting rows with the
-programs' plain text snapshots. It needs Python 3.8+ and the libvterm shared
+programs' plain text snapshots. Use Python 3.9+ and the libvterm shared
 library. The check was tested with libvterm 0.3.3 on Linux x86-64.
 
 Run from the source tree with the system library installed. Skip the build
@@ -43,9 +43,11 @@ For a full resize pass, install Git and run `python3 tests/vterm.py --resize`.
 The test drives all 23 interactive applications in both color modes, adding
 46 cases. Each application stays open as the terminal changes size. It starts
 at 40×10, visits 72×17, 26×6, 16×4, 4×2, 1×1 and 96×24, then returns to
-40×10. The test checks compact labels at 16×4 and compares every visible
-character with the original frame after the last resize. The review runs on
-a staged file in a temporary repository. Stream reads a pipe that stays open.
+40×10. The test waits for each resize to trigger a redraw on its own,
+without sending focus events or keystrokes. It checks compact labels at
+16×4 and compares every visible character with the original frame after
+the last resize. The review runs on a staged file in a temporary repository.
+Stream reads a pipe that stays open.
 Animations use reduced motion so time does not change the reference screen.
 Meter is an output-only command, covered separately by the progress checks.
 
