@@ -22,6 +22,8 @@ On a single row the picker shares space between the query and the selected label
 
 When **Review** is visible, click it or press Tab then Enter. In the dialog, Tab switches between **Print** and **Cancel**. Esc returns focus to Review. Try resizing the window with the dialog open. Run `cargo test --offline --features static --example projects` to check these interactions without a terminal.
 
+If the focused **Review** button no longer fits, Enter and Space pause until you choose another target. Press Tab to focus the filter, or enlarge the window to restore Review. When the filter already has focus, Enter still prints the visible selection.
+
 ### Windows x64 preview
 
 Use the `x86_64-pc-windows-msvc` Rust toolchain with Visual Studio C++ Build Tools and the Windows SDK. Open PowerShell in `bindings/rust` and use the commands above. The full SDK supplies `dist/windows-x64/lib/tidal_static.lib` and `tidal_pixels_static.lib`. The `static` feature embeds the Tidal code so you can run without Tidal DLLs. Windows system and C runtime dependencies still apply.

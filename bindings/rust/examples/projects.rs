@@ -243,7 +243,9 @@ impl App for Projects {
             }
             (list, review, Some(footer))
         };
-        let enabled = review.w > 0 && self.picker.selected().is_some() && !self.rejected;
+        // A missing or rejected selection disables Review. If only space is
+        // missing, keep the empty region enabled so focus can resume there.
+        let enabled = self.picker.selected().is_some() && !self.rejected;
         if !self.modal_visible {
             let button = FocusRegion::new(REVIEW, review).capture();
             self.focus.sync(
@@ -257,7 +259,7 @@ impl App for Projects {
         }
         let focused = self.focus.current().filter(|_| !self.modal_visible);
         self.picker.draw(ui, list, focused == Some(SEARCH), theme)?;
-        if enabled {
+        if enabled && review.w > 0 {
             let state = if self.modal_visible {
                 ButtonState::Disabled
             } else {
@@ -268,6 +270,7 @@ impl App for Projects {
         if let Some(footer) = footer {
             let keys = match footer.w {
                 _ if self.modal_visible => "Tab Swap   Esc Cancel",
+                _ if focused.is_none() => "Tab Filter  Esc Quit",
                 _ if focused == Some(REVIEW) => "Enter Review  Tab Back",
                 0..=33 => "Enter Print  Esc Quit",
                 34..=50 => "↑↓ Select   Enter Print   Esc Quit",
@@ -419,7 +422,7 @@ mod tests {
     }
 
     #[test]
-    fn compact_picker_accepts_a_painted_preview() -> Result<()> {
+    fn compact_picker_waits_for_tab_when_review_loses_space() -> Result<()> {
         for (width, height) in [(40, 1), (24, 10)] {
             let mut app = Projects::new()?;
             let mut screen = TestScreen::new(&mut app, 80, 12, Options::default())?;
@@ -428,6 +431,20 @@ mod tests {
             screen.step(Duration::ZERO)?;
             assert_eq!(screen.app().focus.current(), Some(REVIEW));
             screen.resize(width, height)?;
+            screen.step(Duration::ZERO)?;
+            assert_eq!(screen.app().focus.current(), None);
+            let suspended = screen.snapshot()?;
+            assert!(!suspended.contains("Enter Print"));
+            if height > 1 {
+                assert!(suspended.contains("Tab Filter"));
+            }
+            screen.feed(b"\r \r");
+            screen.step(Duration::ZERO)?;
+            assert!(!screen.finished());
+            assert_eq!(screen.app().choice, None);
+            assert_eq!(screen.app().focus.current(), None);
+
+            screen.feed(b"\t");
             screen.step(Duration::ZERO)?;
             assert_eq!(screen.app().focus.current(), Some(SEARCH));
             assert_eq!(screen.app().focus.bounds(SEARCH).unwrap().h, 1);
@@ -439,6 +456,41 @@ mod tests {
             screen.feed(b"\r");
             assert_eq!(screen.app().choice, Some(2));
         }
+        Ok(())
+    }
+
+    #[test]
+    fn review_resumes_after_resize_without_turning_enter_into_print() -> Result<()> {
+        let mut app = Projects::new()?;
+        let mut screen = TestScreen::new(&mut app, 80, 12, Options::default())?;
+        screen.step(Duration::ZERO)?;
+        screen.feed(b"\t");
+        screen.step(Duration::ZERO)?;
+        screen.resize(24, 10)?;
+        screen.step(Duration::ZERO)?;
+        screen.feed(b"\r");
+        screen.resize(80, 12)?;
+        screen.step(Duration::ZERO)?;
+        assert_eq!(screen.app().focus.current(), Some(REVIEW));
+        assert!(screen.snapshot()?.contains("Enter Review"));
+        screen.feed(b"\r");
+        assert_eq!(screen.app().reviewing, Some(0));
+        assert!(!screen.finished());
+        Ok(())
+    }
+
+    #[test]
+    fn compact_picker_keeps_an_already_focused_search() -> Result<()> {
+        let mut app = Projects::new()?;
+        let mut screen = TestScreen::new(&mut app, 80, 12, Options::default())?;
+        screen.step(Duration::ZERO)?;
+        screen.feed(b"release");
+        screen.resize(24, 10)?;
+        screen.step(Duration::ZERO)?;
+        assert_eq!(screen.app().focus.current(), Some(SEARCH));
+        assert!(screen.snapshot()?.contains("Enter Print"));
+        screen.feed(b"\r");
+        assert_eq!(screen.app().choice, Some(2));
         Ok(())
     }
 
@@ -512,6 +564,10 @@ mod tests {
         screen.timeout();
         screen.step(Duration::ZERO)?;
         assert!(!screen.finished());
+        assert_eq!(screen.app().focus.current(), None);
+        screen.feed(b"\r");
+        assert!(!screen.finished());
+        screen.feed(b"\t");
         assert_eq!(screen.app().focus.current(), Some(SEARCH));
         Ok(())
     }
