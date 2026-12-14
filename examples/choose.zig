@@ -112,6 +112,7 @@ fn choose(opts: Options) !u8 {
             .{ .single = base } };
         if (opts.multi) model.picker.multi.tab_hint = true;
         try ui.run(allocator, &model, .{
+            .focused_input = true,
             .terminal = .{
                 .controlling_tty = true,
                 .inline_rows = if (@import("builtin").os.tag == .windows) 0 else 6,
@@ -158,4 +159,34 @@ pub fn main() u8 {
         std.debug.print("choose: {s}\n", .{message});
         return if (opts.filter != null) 2 else 1;
     };
+}
+
+test "a background paste or check-all cannot change the accepted records" {
+    const t = std.testing;
+    const labels = &.{ "apple", "banana", "cherry" };
+    for ([_]bool{ false, true }) |multi| {
+        var storage = ui.MultiPicker.Storage(3, 32){};
+        var model = Model{ .picker = if (multi)
+            .{ .multi = try storage.init(labels) }
+        else
+            .{ .single = try storage.base.init(labels) } };
+        var s = try ui.testing.init(t.allocator, &model, 50, 6, .{ .focused_input = true });
+        defer s.deinit();
+        _ = s.step(0);
+        s.feed("\x1b[O");
+        s.paste("cherry");
+        s.feed("\x14\t\r");
+        try t.expect(!s.finished() and !model.accepted);
+        try s.resize(24, 4);
+        _ = s.step(0);
+        s.feed("\x1b[I\x1b[B\r");
+        try t.expect(s.finished() and model.accepted);
+        switch (model.picker) {
+            .single => |*p| try t.expectEqual(1, p.selected().?),
+            .multi => |*p| {
+                var indices: [3]usize = undefined;
+                try t.expectEqualSlices(usize, &.{1}, try p.collect(&indices));
+            },
+        }
+    }
 }

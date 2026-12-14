@@ -110,7 +110,7 @@ test "superseded sorts release their orders and the current result follows the l
     var storage = View.Storage{};
     var v = try View.init(t.allocator, &table, &storage, &worker, .{ .emit = true });
     defer v.deinit();
-    var screen = try ui.testing.init(t.allocator, &v, 42, 12, .{});
+    var screen = try ui.testing.init(t.allocator, &v, 42, 12, .{ .focused_input = true });
     defer screen.deinit();
     _ = screen.step(0);
     screen.feed("s");
@@ -127,13 +127,18 @@ test "superseded sorts release their orders and the current result follows the l
             return false;
         }
     }.check;
+    // A result can arrive in the background. Keep its record stable
+    // until the user returns, even if keys arrive during the sort.
+    screen.feed("\x1b[O\x1b[A");
     for ([_]Worker.Request{ a, b }) |req| {
         const order = try Table.Order.build(t.allocator, &table.data, true, req.sort, {}, noop);
-        v.receive(.{ .request = req, .order = order });
+        try worker.job.sender.send(.{ .request = req, .order = order });
+        try t.expect(screen.wake() == .redraw);
         try t.expectEqual(2, table.order.source(v.grid.cursor.row));
         try t.expectEqual(req.id == a.id, v.pending != null);
     }
     try t.expectEqual(2, v.grid.cursor.row);
+    screen.feed("\x1b[I");
     screen.click(1, 2);
     screen.feed("\r");
     try t.expect(!v.accepted and !screen.finished());

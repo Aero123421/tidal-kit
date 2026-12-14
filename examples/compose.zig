@@ -126,12 +126,15 @@ pub fn main() !void {
         try ui.snapshot.write(&screen.renderer.grid, buf.writer());
         return buf.flush();
     }
-    try ui.run(a, &app, .{ .terminal = .{
-        .standalone = true,
-        .controlling_tty = !out.isTty() or !std.io.getStdIn().isTty(),
-        .mouse = true,
-        .focus = true,
-    } });
+    try ui.run(a, &app, .{
+        .focused_input = true,
+        .terminal = .{
+            .standalone = true,
+            .controlling_tty = !out.isTty() or !std.io.getStdIn().isTty(),
+            .mouse = true,
+            .focus = true,
+        },
+    });
     if (app.failed) return error.OutOfMemory;
     if (app.submitted) try ui.terminal.writeUtf8(out, app.draft.text());
 }
@@ -140,10 +143,15 @@ test "a paste cannot submit, Enter edits and Ctrl+S submits" {
     const t = std.testing;
     var app = Compose{ .draft = try ui.TextArea.init(t.allocator, "", 64) };
     defer app.draft.deinit();
-    var screen = try ui.testing.init(t.allocator, &app, 42, 9, .{});
+    var screen = try ui.testing.init(t.allocator, &app, 42, 9, .{ .focused_input = true });
     defer screen.deinit();
     _ = screen.step(0);
     try screen.expectContains("Compose");
+    screen.feed("\x1b[O");
+    screen.paste("not the draft");
+    screen.feed("x\x13\x1b[I");
+    try t.expect(!screen.finished() and !app.submitted);
+    try t.expectEqualStrings("", app.draft.text());
     _ = app.event(.paste_begin);
     for ("bad\x13") |b| _ = app.event(.{ .paste_byte = b });
     _ = app.event(.paste_end);
@@ -178,4 +186,26 @@ test "only an edit or an explicit F2 acknowledgment unblocks submission" {
     _ = screen.dispatch(.paste_begin);
     screen.feed("\x13");
     try t.expect(!app.submitted);
+}
+
+test "a paste interrupted by blur cannot submit the old draft on return" {
+    const t = std.testing;
+    var app = Compose{ .draft = try ui.TextArea.init(t.allocator, "ready", 32) };
+    defer app.draft.deinit();
+    var screen = try ui.testing.init(t.allocator, &app, 42, 9, .{ .focused_input = true });
+    defer screen.deinit();
+    _ = screen.step(0);
+    _ = screen.dispatch(.paste_begin);
+    _ = screen.dispatch(.{ .paste_byte = 'X' });
+    _ = screen.dispatch(.{ .focus = false });
+    try screen.resize(26, 3);
+    _ = screen.step(0);
+    _ = screen.dispatch(.{ .focus = true });
+    _ = screen.dispatch(.paste_end);
+    screen.feed("\x13");
+    try t.expect(!screen.finished() and app.rejected and !app.draft.paste.active);
+    try t.expectEqualStrings("ready", app.draft.text());
+    _ = screen.press(.f2);
+    screen.feed("\x13");
+    try t.expect(screen.finished() and app.submitted);
 }

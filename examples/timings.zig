@@ -133,6 +133,7 @@ fn run(a: Allocator, config: Config, line: *usize) !void {
         .protocol = config.images.protocol,
         .sixel_cell = config.images.cell,
         .app = .{
+            .focused_input = true,
             .terminal = .{
                 .standalone = true,
                 .focus = true,

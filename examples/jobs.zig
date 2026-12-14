@@ -203,12 +203,15 @@ fn run(bad_row: *usize) !void {
         return ui.terminal.writeUtf8(out, snapshot);
     }
 
-    try ui.run(allocator, &app, .{ .terminal = .{
-        .controlling_tty = true,
-        .standalone = true,
-        .mouse = true,
-        .focus = true,
-    } });
+    try ui.run(allocator, &app, .{
+        .focused_input = true,
+        .terminal = .{
+            .controlling_tty = true,
+            .standalone = true,
+            .mouse = true,
+            .focus = true,
+        },
+    });
     if (app.choice) |i| {
         var scratch: [7]u8 = undefined;
         try out.writer().print("{s}\n", .{app.get(i, &scratch).id});
@@ -262,10 +265,13 @@ test "job input preserves order, spacing and IDs while rejecting malformed rows"
 test "page, resize and select an ID from the last three jobs" {
     const t = std.testing;
     var app = Jobs{};
-    var screen = try ui.testing.init(t.allocator, &app, 80, 12, .{});
+    var screen = try ui.testing.init(t.allocator, &app, 80, 12, .{ .focused_input = true });
     defer screen.deinit();
     _ = screen.step(0);
     try screen.expectContains("> #000001 Build API");
+    screen.feed("\x1b[O\x1b[<65;3;3M\x1b[B\r\x1b[I");
+    _ = screen.step(0);
+    try t.expect(!screen.finished() and app.list.selected() == 0);
     screen.paste("\r\x1b[F");
     try t.expect(screen.step(0) == null);
     try screen.resize(1, 1);

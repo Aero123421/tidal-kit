@@ -58,7 +58,7 @@ test "a dense odd-width pixel gesture previews, cancels on resize or blur and co
     const saved = try Data.parseRange("10:20");
     var v = View.init(t.allocator, d, .log, saved, "Inputs");
     defer v.deinit();
-    var screen = try ui.testing.init(t.allocator, &v, 96, 24, .{});
+    var screen = try ui.testing.init(t.allocator, &v, 96, 24, .{ .focused_input = true });
     defer screen.deinit();
     _ = screen.step(0);
     const a = v.brush.plot.dotAt(32, 20).?;
@@ -77,7 +77,12 @@ test "a dense odd-width pixel gesture previews, cancels on resize or blur and co
                 _ = screen.step(0);
                 try screen.resize(96, 24);
             },
-            1 => _ = screen.dispatch(.{ .focus = false }),
+            1 => {
+                _ = screen.dispatch(.{ .focus = false });
+                _ = screen.dispatch(mouse(.release, 16, 0));
+                screen.feed("\x1b[<64;20;6M\x1b[F\r");
+                try t.expect(!screen.finished() and !v.accepted);
+            },
             else => _ = screen.dispatch(mouse(.release, 16, 0)),
         }
         _ = screen.step(0);

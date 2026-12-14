@@ -166,6 +166,7 @@ fn run(a: std.mem.Allocator, config: Config) !void {
         .protocol = config.images.protocol,
         .sixel_cell = config.images.cell,
         .app = .{
+            .focused_input = true,
             .terminal = .{ .standalone = true, .focus = true, .mouse = true, .hover = true, .controlling_tty = config.mode == .tty },
             .mode = mode,
             .waker = if (background) &wake else null,

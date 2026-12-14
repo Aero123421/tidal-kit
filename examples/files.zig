@@ -537,7 +537,7 @@ fn run(a: std.mem.Allocator, opts: cli.Options) !void {
         return writer.flush();
     }
     var out = try ui.records.Output.init(stdout, if (opts.print0) .nul else .lines);
-    try ui.run(a, &model, .{ .terminal = .{
+    try ui.run(a, &model, .{ .focused_input = true, .terminal = .{
         .controlling_tty = true,
         .focus = true,
         .standalone = true,

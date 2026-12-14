@@ -566,7 +566,11 @@ pub fn main() !u8 {
     var query: [cap * 2]u8 = undefined;
     var paste: [64 * 1024]u8 = undefined;
     var app = App{ .doc = &doc, .query = ui.Field.init(&query), .paste = .{ .storage = &paste } };
-    try ui.run(alloc, &app, .{ .quit_on_ctrl_c = false, .terminal = .{ .standalone = true, .mouse = true, .focus = true } });
+    try ui.run(alloc, &app, .{
+        .focused_input = true,
+        .quit_on_ctrl_c = false,
+        .terminal = .{ .standalone = true, .mouse = true, .focus = true },
+    });
     return 0;
 }
 
@@ -614,7 +618,7 @@ test "the compact editor shows how to return from help, quit and keep unsaved ch
     try d.model.insert("a");
     var query: [cap * 2]u8 = undefined;
     var app = App{ .doc = &d, .query = ui.Field.init(&query), .paste = .{ .storage = &.{} }, .mode = .help };
-    var screen = try ui.testing.init(t.allocator, &app, 16, 4, .{});
+    var screen = try ui.testing.init(t.allocator, &app, 16, 4, .{ .focused_input = true });
     defer screen.deinit();
     _ = screen.step(0);
     try screen.expectContains("Esc then ^Q quit");
@@ -627,6 +631,8 @@ test "the compact editor shows how to return from help, quit and keep unsaved ch
     try screen.expectContains("Esc cancel");
     try screen.expectContains("D discard");
     try screen.expectContains("Resize to save");
+    screen.feed("\x1b[Od\x1b[I");
+    try t.expect(!screen.finished() and app.mode == .confirm);
     _ = screen.press(.escape);
     try screen.resize(26, 6);
     _ = screen.step(0);
@@ -766,5 +772,28 @@ test "a rejected prompt edit blocks Enter through navigation until corrected or 
     _ = app.keyboard(.{ .code = .backspace });
     _ = app.keyboard(.{ .code = .char, .cp = '2' });
     _ = app.keyboard(enter);
+    try t.expect(app.mode == .editor and d.model.cursor().row == 1);
+}
+
+test "an interrupted prompt paste rejects the old value and accepts a fresh edit" {
+    const t = std.testing;
+    var d = try Document.open(t.allocator, std.fs.cwd(), null);
+    defer d.deinit();
+    var query: [cap * 2]u8 = undefined;
+    var paste: [16]u8 = undefined;
+    var app = App{ .doc = &d, .query = ui.Field.init(&query), .paste = .{ .storage = &paste } };
+    var s = try ui.testing.init(t.allocator, &app, 60, 14, .{ .focused_input = true, .quit_on_ctrl_c = false });
+    defer s.deinit();
+    _ = s.step(0);
+    s.feed("\x0c1");
+    _ = s.dispatch(.paste_begin);
+    _ = s.dispatch(.{ .paste_byte = '0' });
+    _ = s.dispatch(.{ .focus = false });
+    _ = s.dispatch(.paste_end);
+    _ = s.dispatch(.{ .focus = true });
+    _ = s.press(.enter);
+    try t.expect(app.mode == .go_to and app.warn and !app.paste.active);
+    try t.expectEqualStrings("1", app.query.value());
+    s.feed("\x152\r");
     try t.expect(app.mode == .editor and d.model.cursor().row == 1);
 }

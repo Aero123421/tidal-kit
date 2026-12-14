@@ -94,6 +94,7 @@ pub fn main() !void {
     }
 
     try ui.run(allocator, &model, .{
+        .focused_input = true,
         .terminal = .{
             .standalone = true,
             // Keep redirected stdout for JSON. The UI uses /dev/tty on Linux
@@ -138,7 +139,7 @@ test "a held save or cancel can be abandoned even across a resize" {
     const t = std.testing;
     for ([_]bool{ true, false }) |saving| {
         var model = Preferences{};
-        var s = try ui.testing.init(t.allocator, &model, 44, 5, .{});
+        var s = try ui.testing.init(t.allocator, &model, 44, 5, .{ .focused_input = true });
         defer s.deinit();
         _ = s.step(0);
         const down = if (saving) "\x1b[<0;11;5M" else "\x1b[<0;33;5M";
@@ -148,6 +149,13 @@ test "a held save or cancel can be abandoned even across a resize" {
         try t.expect(!s.finished() and !model.saved);
         s.feed("\x1b[<32;5;1M\x1b[<0;5;1m");
         _ = s.step(0);
+        try t.expect(!s.finished() and !model.saved);
+        s.feed(down);
+        _ = s.step(0);
+        s.feed("\x1b[O \x13");
+        try t.expect(!s.finished() and !model.saved and model.settings.mentions);
+        s.feed("\x1b[I");
+        s.feed(up);
         try t.expect(!s.finished() and !model.saved);
         s.feed(down);
         _ = s.step(0);
