@@ -112,11 +112,20 @@ function advance() {
   if (index===sample.length) stop();
   else timer=setTimeout(advance,item.kind==="diff"?2350:1400);
 }
+let zoomSource;
 function zoom(){
+  const stage=$("#stage"), source=document.activeElement;
   const on=document.body.classList.toggle("zoom");
   controls();
-  $("#stage").scrollTo(0,0);
-  if(!on)size();
+  stage.scrollTo(0,0);
+  if(on){
+    // The log is hidden in this view. Keep native arrow-key panning available.
+    zoomSource=source;
+    stage.focus();
+  }else{
+    size();
+    if(source===stage)zoomSource.focus();
+  }
 }
 $("#stage").onclick=$("#zoom").onclick=zoom;
 $("#desktop").onclick=()=>show(1); $("#mobile").onclick=()=>show(2);

@@ -73,6 +73,15 @@ def check(browser, locale):
         page.locator("#desktop").click()
         expect(page.locator("#file")).to_have_text("desktop.png")
         print("PASS", w, h, "search, diff, fold, original image, theme")
+    # At phone width the full-resolution desktop image needs horizontal panning.
+    for selector, key in (("canvas", "z"), ("#zoom", "Enter")):
+        source_control = page.locator(selector)
+        source_control.press(key)
+        expect(page.locator("#stage")).to_be_focused()
+        page.keyboard.press("ArrowRight")
+        expect(page.locator("#stage")).not_to_have_js_property("scrollLeft", 0)
+        page.keyboard.press("Escape")
+        expect(source_control).to_be_focused()
     page.locator("#reset").click()
     page.locator("#play").click()
     expect(page.locator("#readerStatus")).to_contain_text("2 / 2")
