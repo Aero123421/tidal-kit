@@ -172,6 +172,23 @@ func Ink(bg, dark, light Color, mode Mode) (Color, error) {
 // Theme holds the six RGB colors used by native components.
 type Theme struct{ BG, FG, Muted, Edge, Accent, Selected Color }
 
+// ThemeFromColors builds a palette for RGB and xterm indexed output. It keeps
+// bg and adjusts fg and accent as needed. FG, Accent and Muted have at least
+// 4.5:1 contrast against BG and Selected. Accent has at least 3:1 against Edge.
+// With highContrast, the text minimum rises to 7:1 and Edge must reach 3:1
+// against BG. ErrRange means invalid RGB or no suitable palette for this bg.
+// Build once when the colors change and reuse the result across frames.
+func ThemeFromColors(bg, fg, accent Color, highContrast bool) (Theme, error) {
+	var t C.tidal_theme
+	if C.tidal_theme_from_colors(C.uint32_t(bg), C.uint32_t(fg), C.uint32_t(accent), flag(highContrast), &t) != 1 {
+		return Theme{}, ErrRange
+	}
+	return Theme{
+		BG: Color(t.bg), FG: Color(t.fg), Muted: Color(t.muted),
+		Edge: Color(t.edge), Accent: Color(t.accent), Selected: Color(t.selected),
+	}, nil
+}
+
 // DefaultTheme returns an independent copy of the standard palette.
 func DefaultTheme() Theme {
 	return Theme{BG: 0x0b0e18, FG: 0xf2f1fc, Muted: 0x959fbc, Edge: 0x303a55, Accent: 0x69e1e5, Selected: 0x24223d}

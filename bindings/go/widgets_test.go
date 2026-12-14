@@ -724,3 +724,97 @@ func TestFormControlValidation(t *testing.T) {
 		t.Fatal("closed surface accepted a form control")
 	}
 }
+
+func requireContrast(t *testing.T, fg, bg Color, minimum float64) {
+	t.Helper()
+	for _, mode := range []Mode{RGB, Indexed} {
+		ratio, known, err := ContrastRatio(fg, bg, mode)
+		if err != nil || !known || ratio < minimum {
+			t.Fatalf("#%06x on #%06x in mode %d: %.4f, want >= %.1f (known=%t, err=%v)", fg, bg, mode, ratio, minimum, known, err)
+		}
+	}
+}
+
+func TestThemeFromColors(t *testing.T) {
+	s := surface(t)
+	for _, tc := range []struct {
+		bg, fg, accent Color
+		high           bool
+	}{
+		{0x101820, 0x101820, 0x101820, false},
+		{0, 0xffffff, 0x7cfff6, true},
+		{0xffffff, 0x333333, 0x007acc, true},
+	} {
+		th, err := ThemeFromColors(tc.bg, tc.fg, tc.accent, tc.high)
+		check(t, err)
+		if th.BG != tc.bg {
+			t.Fatalf("changed background %#x to %#x", tc.bg, th.BG)
+		}
+		minimum := 4.5
+		if tc.high {
+			minimum = 7
+			requireContrast(t, th.Edge, th.BG, 3)
+			check(t, s.ButtonState(Rect{Width: 5, Height: 1}, "x", ButtonDisabled, th))
+			c, ok, err := s.CellAt(2, 0)
+			if err != nil || !ok || c.Text() != "x" || c.Style.Attrs&Dim != 0 {
+				t.Fatal("disabled high-contrast text", c, err)
+			}
+		}
+		for _, fg := range []Color{th.FG, th.Accent, th.Muted} {
+			requireContrast(t, fg, th.BG, minimum)
+			requireContrast(t, fg, th.Selected, minimum)
+		}
+		requireContrast(t, th.Accent, th.Edge, 3)
+	}
+	for _, colors := range [][3]Color{
+		{1 << 24, 0, 0}, {0, 1 << 24, 0}, {0, 0, 1 << 24}, {0x808080, 0, 0xffffff},
+	} {
+		if th, err := ThemeFromColors(colors[0], colors[1], colors[2], true); err != ErrRange || th != (Theme{}) {
+			t.Fatal(colors, th, err)
+		}
+	}
+}
+
+func TestLightThemeMarkdownAndDiff(t *testing.T) {
+	s := surface(t)
+	check(t, s.Resize(80, 8))
+	theme := HighContrastLight()
+	// Inspect real cells, including syntax inks and selected change rows.
+	verify := func(words ...string) {
+		t.Helper()
+		snap, err := s.Snapshot()
+		check(t, err)
+		for _, word := range words {
+			if !strings.Contains(snap, word) {
+				t.Fatalf("missing %q in %q", word, snap)
+			}
+		}
+		w, h := s.Size()
+		for y := 0; y < h; y++ {
+			for x := 0; x < w; x++ {
+				cell, ok, err := s.CellAt(x, y)
+				check(t, err)
+				r := cell.Runes[0]
+				// The sample is ASCII. Skip spaces and decorative dividers.
+				if ok && r >= '!' && r <= '~' {
+					requireContrast(t, cell.Style.FG, cell.Style.BG, 7)
+				}
+			}
+		}
+	}
+	_, err := s.Markdown(s.Area(), "# Build\n## Tasks\n> Read [help](docs) or `logs`\n```go\nfunc run() { log(42, \"ok\") } // note\n```", 0, theme)
+	check(t, err)
+	verify("Tasks", "logs", "run", "note")
+	v, err := NewDiffView("--- a/main.go\n+++ b/main.go\n@@ -1 +1 @@\n-old\n+new\n")
+	check(t, err)
+	defer v.Close()
+	for _, split := range []bool{false, true} {
+		check(t, s.Clear(theme.BG))
+		check(t, v.SetSplit(split))
+		if ok, err := v.SelectRow(2); err != nil || !ok {
+			t.Fatal(ok, err)
+		}
+		check(t, v.Draw(s, s.Area(), theme))
+		verify("old", "new")
+	}
+}

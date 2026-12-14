@@ -712,6 +712,25 @@ func main() {
   painting to enable clicks. The callback can read state and draw on
   the surface. Nested draws on the same grid return `ErrGridBusy`.
 
+## Build a theme from three colors
+
+Call `ThemeFromColors` when the palette changes. It keeps the background
+and adjusts the foreground and accent as needed for RGB and xterm indexed
+output. Pass the resulting theme to controls, Markdown and `DiffView.Draw`.
+
+```go
+theme, err := tidal.ThemeFromColors(0xffffff, 0x333333, 0x007acc, true)
+if err != nil { return err }
+_, err = s.Markdown(s.Area(), "# Status\nBuild complete", 0, theme)
+return err
+```
+
+The last argument requests high contrast. It raises the text minimum from
+4.5:1 to 7:1 on both ordinary and selected backgrounds. Invalid RGB values
+and impossible combinations such as high contrast on `0x808080` return
+`tidal.ErrRange`. Use `tidal.HighContrastLight()` or `tidal.HighContrastDark()`
+for a ready-made fallback.
+
 ## Color a reading and scroll its details
 
 Build a palette once with `scale, err := tidal.ColorScale([]tidal.Color{0x183454, 0xffcd68}, 101)`.
