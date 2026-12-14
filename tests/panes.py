@@ -71,6 +71,7 @@ def api(path):
     bind("measure_image", u, ptr, u, u, u, u, ptr)
     bind("draw_rgb", u, ptr, u, u, u, u, ptr, u, u, u, u, u, u)
     bind("snapshot", u, ptr, ptr, u)
+    bind("snapshot_svg", u, ptr, u, ptr, u)
     bind("render", u, ptr)
     bind("output", ptr, ptr)
     bind("app_open_ex", ptr, u, u, u, u)
@@ -247,9 +248,15 @@ def worker(path, case):
                 cover(10, 2, b"ABC", 1)
                 if method == "snapshot":
                     size = lib.tidal_snapshot(ctx, None, 0)
+                    assert 0 < size < 65536
                     buf = c.create_string_buffer(size)
                     assert lib.tidal_snapshot(ctx, buf, size) == size
                     out = buf.raw
+                    svg_size = lib.tidal_snapshot_svg(ctx, 1, None, 0)
+                    assert 0 < svg_size < 1024 * 1024
+                    svg = c.create_string_buffer(svg_size)
+                    assert lib.tidal_snapshot_svg(ctx, 1, svg, svg_size) == svg_size
+                    assert b"<svg" in svg.raw and b"ABC" in svg.raw and APC not in svg.raw
                 else:
                     size = lib.tidal_render(ctx)
                     assert 0 < size < 65536
@@ -563,13 +570,26 @@ class Panes(unittest.TestCase):
         self.assertEqual((square, thin, fractional), (b"", b"", b""))
 
     def test_limits_and_headless(self):
-        (full, snapshot, render), _ = self.frames("limits")
+        (full, snapshot, render), cleanup = self.frames("limits")
         sent, _ = decode(full)
         self.assertEqual(len(sent), 8)
         self.assertEqual(full.count(BLOCK), 8)
-        self.assertCountEqual(decode(snapshot)[1], sent)
-        self.assertIn(BLOCK, snapshot)
-        self.assertNotIn(APC, render)
+        # Size queries and both exports preview cells without consuming the
+        # queued images. The real terminal still gets their original pixels.
+        clips = {}
+        uploads, removed = decode(snapshot, clips)
+        self.assertCountEqual(removed, sent)
+        self.assertNotIn(BLOCK, snapshot)
+        icon, left, right = uploads
+        self.assertEqual(uploads[icon], (2, 1, 4, 2, 2, 2, ICON))
+        for ident, start in ((left, 0), (right, 112)):
+            self.assertEqual(uploads[ident][-1], crop(RGB, 224, start, 0, 112, 64))
+        self.assert_visible({left: uploads[left], right: uploads[right]}, clips,
+                            cells(8, 1, 28, 4) - cells(10, 2, 3, 1))
+        # Committing an ANSI render does consume the pending pictures.
+        self.assertEqual(decode(render), ({}, list(uploads)))
+        self.assertIn(BLOCK, render)
+        self.assertNotIn(APC, cleanup)
 
     def test_interrupted(self):
         (partial, retry), cleanup = self.frames("interrupted")

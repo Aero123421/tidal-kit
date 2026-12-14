@@ -191,7 +191,9 @@ def image_panes():
               ui.drawRGB(1, 1, Uint8Array.of(17, 34, 51),
                 { ...box, x: ui.width - 8, width: state === "w" ? 4 : 6 });
               if (state === "m") ui.text(3, 3, "Menu");
-              if (state === "s" && !ui.snapshot().includes("▀")) throw Error("missing cell fallback");
+              if (state === "s" && (!ui.snapshot().includes("▀") ||
+                  !ui.snapshotSvg({ vectorDots: true }).includes("<svg")))
+                throw Error("missing cell fallback");
               ui.text(0, 0, state);
             },
             onEvent(e) { if (e.type === "key") state = e.text; },
@@ -238,10 +240,14 @@ def image_panes():
         frame(1, 1)
         size(72, 20)
         assert b"\x1b[3;65H" + TRANSMIT in frame(2, 2)
+        # Both snapshots retain pending graphics. Only the right pane
+        # changes width from 4 to 6, so only that upload should be replaced.
         send(b"s")
-        frame(0, 2)
+        exported = frame(1, 1)
+        assert b"\x1b[3;65H" + TRANSMIT in exported and "▀".encode() not in exported
         send(b"r")
-        frame(2, 0)
+        unchanged = wait(b"mr")
+        assert TRANSMIT not in unchanged and DELETE not in unchanged
         send(b"\x03")
         frame(0, 2)
 

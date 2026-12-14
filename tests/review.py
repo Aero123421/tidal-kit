@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import pty
+import re
 import select
 import struct
 import subprocess
@@ -16,6 +17,13 @@ ROOT = Path(__file__).resolve().parents[1]
 APC = b"\x1b_G"
 END = b"\x1b[?2026l"
 TINY = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAAEUlEQVR4nGPgFlP8z8nJyQAABw0BXVapxQQAAAAASUVORK5CYII=")
+
+
+def tile_ids(frame, *, delete=False):
+    action = b"a=d,d=I" if delete else b"a=T"
+    ids = re.findall(re.escape(APC + action) + rb",[^;]*?\bi=(\d+),", frame)
+    assert len(set(ids)) == len(ids) == frame.count(APC + action)
+    return set(ids)
 
 
 def exercise(mode, path):
@@ -56,7 +64,8 @@ def exercise(mode, path):
         assert (b"Kitty graphics" if kitty else b"Cell preview") in first
         assert b"Image 1" not in first and b"Image 2" not in first
         if kitty:
-            assert first.count(APC + b"a=T") == 24 and b"o=z" in first
+            single = tile_ids(first)
+            assert len(single) == 24 and b"o=z" in first
         else:
             assert APC not in first
         # A split record, an oversized line and a malformed record must not
@@ -72,27 +81,40 @@ def exercise(mode, path):
         changed = capture(END if kitty else b"second")
         assert (APC + b"a=T" in changed) == kitty
         if kitty:
-            assert changed.count(APC + b"a=d") == 24
+            # Both sources are composited into the same pane. Replacing its
+            # RGB pixels reuses the placements until the layout changes.
+            assert tile_ids(changed) == single and APC + b"a=d" not in changed
         os.write(master, b"\x1b[D")
         pinned = capture(END if kitty else b"Pinned")
         assert b"Pinned" in pinned
+        if kitty:
+            assert tile_ids(pinned) == single
         append("staying", 2)
         assert APC not in capture(b"staying")
         os.write(master, b"f")
         resumed = capture(END if kitty else b"Following")
         assert b"Following" in resumed
+        if kitty:
+            assert tile_ids(resumed) == single
         os.write(master, b"c")
         pair = capture(END if kitty else b"signal")
         if kitty:
-            assert pair.count(APC + b"a=T") >= 2
+            assert tile_ids(pair, delete=True) == single
+            both = tile_ids(pair)
+            assert len(both) >= 2
         os.write(master, b"z")
         if kitty:
-            assert APC + b"a=d" in capture(END)
+            zoom = capture(END)
+            assert tile_ids(zoom, delete=True) == both
+            visible = tile_ids(zoom)
+            assert visible
         else:
             assert APC not in capture(b"\x1b[")
         os.write(master, b"q")
         tail = capture(b"\x1b[?1049l")
         assert (APC + b"a=d" in tail) == kitty
+        if kitty:
+            assert tile_ids(tail, delete=True) == visible
         assert proc.wait(timeout=4) == 0
         assert termios.tcgetattr(slave) == before
         print("PASS review", mode, "stream, image switching, pin, zoom and cleanup")
