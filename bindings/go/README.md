@@ -404,6 +404,37 @@ the previous text but blocks submission until a successful edit, a successful
 tidal.AlignLeft, tidal.Style{FG: theme.Accent, BG: theme.BG, Attrs: tidal.Bold})`
 to keep emphasis and a glyph-aware ellipsis.
 
+## Fit shortcuts on one row
+
+Give essential actions a higher priority (0–255). Each hint stays whole.
+A nil `Compact` requires the full label. A pointer to an empty string
+allows the key alone. At 14 columns this example shows `Enter Save Esc`.
+
+```go
+func drawFooter(s *tidal.Surface, area tidal.Rect, held *int) (tidal.HintSpans, error) {
+    save, bare := "Save", ""
+    items := []tidal.Hint{
+        {Key: "F1", Label: "Help"},
+        {Key: "Enter", Label: "Save changes", Compact: &save, Priority: 10},
+        {Key: "Esc", Label: "Quit", Compact: &bare, Priority: 9},
+    }
+    style := tidal.DuskTheme().HintStyle()
+    style.Pressed = held
+    return s.Hints(area, items, style)
+}
+```
+
+`Surface.Hints` and `Canvas.Hints` replace the first clipped row.
+`tidal.MeasureHints(width, items, style)` computes the same layout without
+drawing. Each returns one span per input in declaration order. Hidden hints
+have zero width. Use up to 64 hints and 1 MiB of UTF-8 in total.
+
+On the footer row, call `index, ok := spans.Hit(mouseX - area.X)` with the
+absolute left edge of the row. Gaps have no target. `Pressed` takes an
+optional zero-based input index and changes only the appearance. Handle
+keys and clicks in the app, redrawing and cancelling stale presses when
+the layout or actions change.
+
 ## Anchor a popup
 
 Compute the anchor from **this draw's layout**, including after a resize.
