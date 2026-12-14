@@ -25,11 +25,97 @@ from tidal import (Action, App, Attr, Batch, Cell, Decoder, FocusEvent, ImageMet
                    Document, DocumentRange, DocumentRow, DocumentHit, DocumentPosition, DocumentSpan,
                    Field, FieldResult, FieldState, FilterIndex, find,
                    MouseEvent, MousePixel, PasteEvent, PixelSurface, ImageViewport, Sampling,
-                   PngError, PngStatus, Tidal, Canvas, DiffView, DiffInfo,
+                   PngError, PngStatus, Tidal, Canvas, Layer, DiffView, DiffInfo,
                    VectorPath, PathCommand as P, Transform, FillRule,
                    TextArea, TextAreaState, Picker, MultiPicker, CommandPalette, Command, Edit,
                    Choice, VirtualList, TestScreen, Theme, Focus, Region, Route, Split, SplitLayout,
                    PaneMap, Slider, SliderResult)
+
+
+class TestLayer(unittest.TestCase):
+    def test_nested_capture_outlives_frame_and_screen(self):
+        layers = []
+        views = []
+
+        def draw(ui):
+            ui.text(2, 1, "Sea 🌊", attrs=Attr.BOLD)
+            pane = ui.view(0, 0, 9, 3).inset(1, 1)
+            views.append(pane)
+            layers.append(pane.capture_layer(1, 0, 100, 10))
+            ui.clear()
+
+        with TestScreen(10, 3, draw, lambda event: None):
+            with self.assertRaises(RuntimeError):
+                views[0].capture_layer()
+        with layers[0] as layer, Tidal(12, 3) as ui:
+            self.assertIsInstance(layer, Layer)
+            self.assertEqual(layer.bounds, (2, 1, 6, 1))
+            self.assertEqual((layer.width, layer.height), (6, 1))
+            ui.set_text_cursor(7, 2)
+            ui.view(1, 0, 10, 3).inset(1, 1).draw_layer(layer, 1)
+            self.assertEqual(ui.snapshot().splitlines()[1], "   Sea 🌊   ")
+            self.assertEqual(ui.cell_at(7, 1).attrs, Attr.BOLD)
+            self.assertEqual(ui.text_cursor, (7, 2))
+
+    def test_cropped_wide_edges_and_styled_spaces(self):
+        with Tidal(8, 2) as ui:
+            ui.text(0, 1, "海A  \u0301🌊X", fg=1, bg=2)
+            with ui.capture_layer(1, 1, 5, 1) as clipped, ui.capture_layer() as layer:
+                ui.fill(0, 0, 8, 2, ".")
+                # Both captured edges are partial wide glyphs.
+                ui.draw_layer(clipped, skip_spaces=True)
+                self.assertEqual(ui.snapshot().splitlines()[0], ".A. \u0301....")
+                self.assertEqual(ui.cell_at(3, 0).bg, 2)
+                self.assertNotEqual(ui.cell_at(2, 0).bg, 2)
+                ui.draw_layer(layer, 2, 1, width=5, source_x=1, source_y=1)
+                self.assertEqual(ui.snapshot().splitlines()[1], "...A  \u0301..")
+                self.assertEqual(ui.cell_at(4, 1).bg, 2)
+                ui.render()
+                ui.draw_layer(layer, source_y=layer.height)
+                ui.draw_layer(layer, source_x=0xffffffff)
+                ui.draw_layer(layer, width=0)
+                with ui.view(2, 0, 4, 1).capture_layer(10) as empty:
+                    self.assertEqual(empty.bounds, (6, 0, 0, 1))
+                    ui.draw_layer(empty)
+                self.assertEqual(ui.render(), b"")
+
+    def test_cached_large_cell_image_matches_fresh_draw(self):
+        with Tidal(160, 63) as source:
+            source.draw_rgb(bytes(range(256)) * (1024 * 768 * 3 // 256), 1024, 768, fit="stretch")
+            layer = source.capture_layer()
+            expected = source.render()
+            source.resize(1, 1)
+        with layer, Tidal(160, 63) as target:
+            target.draw_layer(layer)
+            self.assertEqual(target.render(), expected)
+            target.draw_layer(layer)
+            self.assertEqual(target.render(), b"")
+            target.text(42, 17, "hover")
+            target.draw_layer(layer)
+            self.assertEqual(target.render(), b"")
+
+    def test_invalid_use(self):
+        with self.assertRaises(TypeError):
+            Layer()
+        with Tidal(4, 1) as ui:
+            with ui.capture_layer() as layer:
+                with self.assertRaises(AttributeError):
+                    layer.width = 9
+                with self.assertRaises(TypeError):
+                    copy.copy(layer)
+                with patch.object(layer, "_lib", MagicMock(_handle=-1)), self.assertRaises(ValueError):
+                    ui.view(0, 0, 4, 1).draw_layer(layer)
+                for options in (dict(source_x=True), dict(source_y=-1), dict(skip_spaces=1), dict(width=-1)):
+                    with self.assertRaises((TypeError, ValueError)):
+                        ui.draw_layer(layer, **options)
+                with ThreadPoolExecutor(1) as pool, self.assertRaises(RuntimeError):
+                    pool.submit(layer.close).result()
+
+            layer.close()
+            with self.assertRaises(RuntimeError):
+                ui.draw_layer(layer)
+            with self.assertRaises(RuntimeError):
+                _ = layer.bounds
 
 
 class TestHints(unittest.TestCase):
@@ -1186,12 +1272,22 @@ class TestApp(unittest.TestCase):
             closed = []
 
             def build(stack):
-                stack.callback(closed.append, threading.current_thread())
+                with Tidal(8, 1) as source:
+                    source.text(0, 0, "Loading")
+                    layer = source.capture_layer()
+
+                def after_close():
+                    with self.assertRaisesRegex(RuntimeError, "closed"):
+                        _ = layer.bounds
+                    closed.append(threading.current_thread())
+
+                stack.callback(after_close)
+                stack.enter_context(layer)
                 loop.call_soon_threadsafe(started.set)
                 self.assertTrue(release.wait(5))
                 if fail:
                     raise LookupError("startup")
-                return tidal.AsyncUI(lambda ui: None, lambda event: None)
+                return tidal.AsyncUI(lambda ui: ui.draw_layer(layer), lambda event: None)
 
             task = asyncio.create_task(tidal.run_async(build))
             await started.wait()
@@ -2078,7 +2174,7 @@ class TestCellImages(unittest.TestCase):
                             "tidal_field_can_submit", "tidal_field_cancel_paste", "tidal_textarea_cancel_paste",
                             "tidal_label_style", "tidal_checkbox", "tidal_button_ex", "tidal_fitted_width",
                             "tidal_restyle", "tidal_theme_from_colors", "tidal_markdown", "tidal_hints",
-                            "tidal_diff_find", "tidal_diff_draw_dusk",
+                            "tidal_diff_find", "tidal_diff_draw_dusk", "tidal_layer_capture",
                             "tidal_find", "tidal_filter", "tidal_grid_create",
                             "tidal_focus_invalidate", "tidal_picker_create_multi", "tidal_picker_checked",
                             "tidal_picker_is_checked", "tidal_picker_set_checked",
@@ -2096,6 +2192,8 @@ class TestCellImages(unittest.TestCase):
                 Theme.from_colors(0, 0xffffff, 0xffff00)
             self.assertEqual(contrast_ratio(0, 0xffffff), 21)
             with DiffView("") as diff, Tidal(16, 1) as ui:
+                with self.assertRaisesRegex(RuntimeError, "Rebuild Tidal for layer"):
+                    ui.capture_layer()
                 with self.assertRaisesRegex(NotImplementedError, "shortcut hints"):
                     ui.hints(0, 0, 16, [])
                 with self.assertRaisesRegex(NotImplementedError, "shortcut hints"):

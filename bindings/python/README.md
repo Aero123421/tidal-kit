@@ -103,6 +103,31 @@ with Tidal(12, 3) as ui:
 - On a view or the full screen, `restyle(x, y, width, height, *, fg=None, bg=None, opacity=255, add=0, remove=0)` skips partial glyphs and pending image cells. It preserves the text cursor. Omitted colors stay unchanged. Opacity from 0 to 255 affects colors only. Attributes are removed before adding. Repaint the base before repeating a translucent overlay.
 - Recreate views after resizing. A view expires when its screen closes or its `App` or `TestScreen` draw callback returns. Keep the `bounds` tuple if you need coordinates later. Accessing an expired view raises `RuntimeError`.
 
+## Cache a cell background
+
+Capture expensive cell drawing once, then restore it before each overlay. This example reuses a static chart after its source screen closes.
+
+```python
+from tidal import Tidal
+
+with Tidal(24, 3) as chart:
+    chart.label(0, 0, 24, 1, "Latency")
+    chart.progress(0, 1, 24, 0.75)
+    base = chart.capture_layer()
+
+with base, Tidal(26, 5) as ui:
+    plot = ui.view(1, 1, 24, 3)
+    for x in (8, 16):
+        plot.draw_layer(base)
+        plot.text(x, 1, "│")  # Move the cursor without leaving a trail.
+    assert plot.cell_at(8, 1).text != "│"
+    print(ui.snapshot())
+```
+
+- Both screens and canvases support `capture_layer(x=0, y=0, width=None, height=None)`. The immutable copy owns its cells, so it can outlive a draw callback. `layer.bounds` records the clipped absolute source rectangle. `layer.width` and `layer.height` are its dimensions.
+- `draw_layer(layer, x=0, y=0, width=None, height=None, *, source_x=0, source_y=0, skip_spaces=False)` draws without scaling. Destination coordinates are local to the screen or canvas. Source offsets start at the layer’s top left. Partial wide glyphs are skipped. `skip_spaces=True` preserves the destination under plain spaces, even colored ones. Spaces with combining marks still draw. The input cursor stays in place.
+- Rebuild the layer when the size, content or theme changes. Pending high-resolution image cells cannot be captured. Cache the cell rendering on a separate `Tidal` screen if needed. Use and close each layer on its creating thread with the same native library. In `run_async`, register it with `stack.enter_context(chart.capture_layer())` in the UI factory.
+
 ## Fit keyboard shortcuts in one row
 
 ```python

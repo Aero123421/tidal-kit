@@ -25,7 +25,7 @@ from typing import (TYPE_CHECKING, Any, AsyncIterable, Callable, ClassVar, Conte
                     Iterable, Iterator, Literal, NamedTuple, Optional, Sequence, TypeVar, Union, overload)
 
 __version__ = "2.0.0"
-__all__ = ["Tidal", "Canvas", "Cell", "Attr", "Mode", "Batch", "Decoder",
+__all__ = ["Tidal", "Canvas", "Layer", "Cell", "Attr", "Mode", "Batch", "Decoder",
            "color_scale", "contrast_ratio", "ink", "wrapped_height",
            "Hint", "HintSpan", "HintLayout", "measure_hints",
            "Event", "KeyEvent", "MouseEvent", "MousePixel", "FocusEvent", "PasteEvent",
@@ -588,6 +588,40 @@ class _Controls:
     def _rect(self, x, y, width, height):
         return (C.c_uint32 * 4)(*_clip(self.bounds, x, y, width, height))
 
+    def _layer_rect(self, x, y, width, height):
+        bounds = self.bounds
+        w = bounds[2] if width is None else width
+        h = bounds[3] if height is None else height
+        return (C.c_uint32 * 4)(*_clip(bounds, x, y, w, h))
+
+    def capture_layer(self, x: int = 0, y: int = 0, width: Optional[int] = None,
+                      height: Optional[int] = None) -> "Layer":
+        """Copy a clipped rectangle of cells. The returned layer owns its storage."""
+        rect = self._layer_rect(x, y, width, height)
+        api = _widget_api(self._lib, "layer")
+        out = (C.c_uint32 * 4)()
+        layer = Layer.__new__(Layer)
+        layer._lib = self._lib
+        handle = api.capture(self._ctx, rect, out)
+        if not handle:
+            raise RuntimeError("Cannot capture layer: pending image or insufficient memory")
+        layer._adopt(handle, api.destroy)
+        layer._bounds = out[0], out[1], out[2], out[3]
+        return layer
+
+    def draw_layer(self, layer: "Layer", x: int = 0, y: int = 0,
+                   width: Optional[int] = None, height: Optional[int] = None, *,
+                   source_x: int = 0, source_y: int = 0, skip_spaces: bool = False) -> None:
+        """Copy whole glyphs from a layer-local offset, without scaling or moving the text cursor."""
+        if not isinstance(layer, Layer):
+            raise TypeError("Expected a Layer")
+        layer._check_screen(self._ui if isinstance(self, Canvas) else self)
+        rect = self._layer_rect(x, y, width, height)
+        sx, sy = _uint(source_x, 0xFFFFFFFF), _uint(source_y, 0xFFFFFFFF)
+        draw = _widget_api(self._lib, "layer").draw
+        if not draw(layer._ctx, self._ctx, rect, sx, sy, _flag(skip_spaces)):
+            raise RuntimeError("Cannot draw layer")
+
     def restyle(self, x: int, y: int, width: int, height: int, *,
                 fg: Optional[int] = None, bg: Optional[int] = None, opacity: int = 255,
                 add: int = 0, remove: int = 0) -> None:
@@ -673,6 +707,29 @@ class _Controls:
         colors = _colors(theme)
         if not self._lib.tidal_checkbox(self._ctx, rect, data, len(data), _flag(checked), state, colors):
             raise ValueError("Tidal rejected checkbox")
+
+
+class Layer(_Owned):
+    """Immutable cell copy from capture_layer(). Close on the creating thread."""
+    __slots__ = ("_bounds",)
+    _bounds: tuple[int, int, int, int]
+
+    def __init__(self) -> None:
+        raise TypeError("Create a Layer with capture_layer()")
+
+    @property
+    def bounds(self) -> tuple[int, int, int, int]:
+        """Absolute clipped rectangle on the original screen."""
+        self._ctx
+        return self._bounds
+
+    @property
+    def width(self) -> int:
+        return self.bounds[2]
+
+    @property
+    def height(self) -> int:
+        return self.bounds[3]
 
 
 class Tidal(_Owned, _Controls):
@@ -2864,6 +2921,10 @@ def _widget_api(lib, kind):
         bind("event", u, p, p, p)
         return api
     bind("destroy", None, p)
+    if kind == "layer":
+        bind("capture", p, p, p, p)
+        bind("draw", u, p, p, p, u, u, u)
+        return api
     if kind == "diff":
         bind("create", p, b, u)
         bind("set_split", u, p, u)
