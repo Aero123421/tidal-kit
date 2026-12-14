@@ -692,3 +692,102 @@ fn captured_button_shows_press_without_changing_the_label() -> Result<()> {
     assert_eq!(focus.button_state(1), Disabled);
     Ok(())
 }
+
+#[test]
+fn caption_counts_whole_glyphs_through_clipping_and_overlays() -> Result<()> {
+    use tidal_kit::Caption::*;
+    let ui = Tidal::new(8, 2)?;
+    let mut focus = FocusRouter::new(2)?;
+    let region = |x, w| FocusRegion::new(1, Rect::new(x, 0, w, 1));
+    assert_eq!(focus.button_caption(1, "削除"), Hidden);
+    for (x, width, expected) in [
+        (4, 4, Full),
+        (5, 4, Partial), // the last glyph crosses the edge
+        (7, 4, Hidden),  // only half of the first glyph fits
+        (0, 2, Partial), // the button itself truncates the label
+        (0, 1, Hidden),  // only an ellipsis fits
+    ] {
+        focus.sync(&ui, &[region(x, width)], false)?;
+        assert_eq!(focus.button_caption(1, "削除"), expected);
+    }
+    let cover = FocusRegion::new(2, Rect::new(0, 0, 1, 1)).disabled();
+    focus.sync(&ui, &[region(0, 4), cover], false)?;
+    assert_eq!(focus.button_caption(1, "削除"), Partial);
+    assert_eq!(focus.button_caption(2, "x"), Hidden);
+    focus.sync(&ui, &[region(0, 2), cover], false)?;
+    assert_eq!(focus.button_caption(1, "海"), Hidden); // continuation alone
+    assert_eq!(focus.button_caption(0, "x"), Hidden);
+    assert_eq!(focus.button_caption(1, "  "), Hidden);
+    focus.sync(&ui, &[region(0, 8)], false)?;
+    assert_eq!(focus.button_caption(1, "👩‍💻"), Full);
+    assert_eq!(
+        focus.button_caption(1, &"A".repeat(tidal_kit::MAX_TEXT_BYTES + 1)),
+        Hidden
+    );
+    focus.invalidate();
+    assert_eq!(focus.button_caption(1, "削除"), Hidden);
+    Ok(())
+}
+
+#[test]
+fn exposed_padding_can_confirm_but_cannot_make_an_action_readable() -> Result<()> {
+    use tidal_kit::Caption::*;
+    let ui = Tidal::new(10, 1)?;
+    let mut focus = FocusRouter::new(2)?;
+    let button = FocusRegion::new(1, Rect::new(0, 0, 10, 1)).capture();
+    let overlay = FocusRegion::new(2, Rect::new(2, 0, 6, 1)).disabled();
+    focus.sync(&ui, &[button, overlay], false)?;
+    assert_eq!(focus.hit(0, 0), Some(1));
+    focus.route(mouse(MouseKind::Press, 0, 0)).unwrap();
+    focus.route(mouse(MouseKind::Release, 0, 0)).unwrap();
+    assert_eq!(focus.confirmed(), Some(1));
+    assert_eq!(focus.button_caption(1, "Delete"), Hidden);
+    focus.sync(&ui, &[overlay, button], false)?;
+    focus.route(key(Key::Enter)).unwrap();
+    assert_eq!(focus.button_caption(1, "Delete"), Full);
+    assert_eq!(focus.confirmed(), Some(1));
+    Ok(())
+}
+
+#[test]
+fn a_press_belongs_to_one_surface_and_one_size_generation() -> Result<()> {
+    use tidal_kit::Caption::*;
+    let mut a = Tidal::new(8, 2)?;
+    let b = Tidal::new(8, 2)?;
+    let mut focus = FocusRouter::new(1)?;
+    let regions = [FocusRegion::new(1, Rect::new(0, 0, 8, 1)).capture()];
+    let press = mouse(MouseKind::Press, 3, 0);
+    let release = mouse(MouseKind::Release, 3, 0);
+    focus.sync(&a, &regions, false)?;
+    focus.route(press).unwrap();
+    a.resize(8, 2)?; // same size keeps capture
+    assert_eq!(focus.pressed(), Some(1));
+    a.resize(8, 3)?;
+    a.resize(8, 2)?;
+    assert_eq!(focus.pressed(), None);
+    assert_eq!(focus.button_caption(1, "Delete"), Hidden);
+    focus.sync(&a, &regions, false)?;
+    let late = focus.route(release).unwrap();
+    assert!(late.consumed && late.target.is_none());
+    assert_eq!(focus.confirmed(), None);
+
+    focus.route(press).unwrap();
+    assert_eq!(focus.pressed(), Some(1));
+    focus.sync(&b, &regions, false)?;
+    assert_eq!(focus.button_caption(1, "Delete"), Full);
+    assert_eq!(focus.pressed(), None);
+    let late = focus.route(release).unwrap();
+    assert!(late.consumed && late.target.is_none());
+    assert_eq!(focus.confirmed(), None);
+    focus.route(press).unwrap();
+    focus.route(release).unwrap();
+    assert_eq!(focus.confirmed(), Some(1));
+    drop(b);
+    assert_eq!(focus.confirmed(), None);
+    assert_eq!(focus.button_caption(1, "Delete"), Hidden);
+    let stale = focus.route(key(Key::Enter)).unwrap();
+    assert!(stale.consumed && stale.target.is_none());
+    focus.sync(&a, &regions, false)?;
+    assert_eq!(focus.button_caption(1, "Delete"), Full);
+    Ok(())
+}

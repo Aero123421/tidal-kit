@@ -336,6 +336,12 @@ extern "C" {
     pub fn tidal_focus_current(router: Context) -> u32;
     pub fn tidal_focus_pressed(router: Context) -> u32;
     pub fn tidal_focus_confirmed(router: Context) -> u32;
+    pub fn tidal_focus_button_caption(
+        router: *const c_void,
+        id: u32,
+        text: *const u8,
+        len: u32,
+    ) -> u32;
     pub fn tidal_focus_neighbor(router: *const c_void, code: u32) -> u32;
     pub fn tidal_focus_set(router: Context, id: u32) -> u32;
     pub fn tidal_focus_bounds(router: Context, id: u32, out: *mut Rect) -> u32;

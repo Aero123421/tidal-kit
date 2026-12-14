@@ -68,7 +68,7 @@ pub use document::{
 pub use field::{Field, FieldResult, FieldState};
 pub use filter::{find, FilterIndex};
 pub use focus::{
-    place_popup, FocusRegion, FocusResult, FocusRouter, Popup, PopupAlign, PopupOptions,
+    place_popup, Caption, FocusRegion, FocusResult, FocusRouter, Popup, PopupAlign, PopupOptions,
     PopupPolicy, PopupSide,
 };
 pub use form::{layout_form_row, FormLayout, FormRow, FormStatus};

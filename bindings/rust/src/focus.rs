@@ -223,12 +223,23 @@ fn id(raw: u32) -> Option<u32> {
     (raw != 0).then_some(raw)
 }
 
+/// Visibility of a centered button label after clipping and registered overlays.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Caption {
+    /// No complete non-space glyph remains, or the target is unavailable.
+    Hidden,
+    /// At least one complete non-space glyph remains, but some text is missing.
+    Partial,
+    /// The entire label is exposed.
+    Full,
+}
+
 /// Keyboard traversal, pointer hit testing and modal focus restoration.
 /// Keep one router in your [crate::App]. Use the same rectangles for [Self::sync]
 /// and painting. Sync again after resizing or changing the visible controls.
 ///
 /// ```
-/// use tidal_kit::{Button, Event, FocusRegion, FocusRouter, Key, MouseKind, Rect, Tidal};
+/// use tidal_kit::{Button, Caption, Event, FocusRegion, FocusRouter, Key, MouseKind, Rect, Tidal};
 /// let ui = Tidal::new(30, 3)?;
 /// let mut focus = FocusRouter::new(2)?;
 /// focus.sync(&ui, &[
@@ -247,6 +258,7 @@ fn id(raw: u32) -> Option<u32> {
 /// assert_eq!(focus.confirmed(), None);
 /// focus.route(mouse(MouseKind::Release)).unwrap();
 /// assert_eq!(focus.confirmed(), Some(2));
+/// assert_eq!(focus.button_caption(2, "Delete"), Caption::Full);
 /// # Ok::<(), tidal_kit::Error>(())
 /// ```
 pub struct FocusRouter {
@@ -278,11 +290,15 @@ impl FocusRouter {
     /// marked with [FocusRegion::modal], even if none are visible. Closing it
     /// restores the previous focus if possible. Omit all modal regions
     /// when `modal` is false. Invalid input clears routing.
+    ///
+    /// Resizing to a different size or dropping the surface retires its
+    /// targets until the next sync. A press cannot carry over to another
+    /// surface, even with matching IDs and rectangles.
     pub fn sync(&mut self, ui: &Tidal, regions: &[FocusRegion], modal: bool) -> Result<()> {
         // Pass oversized inputs through so the native router also drops stale hits.
         let count = u32::try_from(regions.len()).unwrap_or(u32::MAX);
-        // SAFETY: the native call only reads screen dimensions and copies the
-        // bounded, repr(C) regions. Neither pointer is retained.
+        // SAFETY: native code copies the repr(C) regions and retains its own
+        // surface lifetime token. No Rust borrow survives this call.
         let ok = unsafe {
             ffi::tidal_focus_sync(
                 self.handle.as_ptr(),
@@ -353,6 +369,28 @@ impl FocusRouter {
     pub fn confirmed(&self) -> Option<u32> {
         // SAFETY: read-only query of a live router.
         id(unsafe { ffi::tidal_focus_confirmed(self.handle.as_ptr()) })
+    }
+
+    /// Check visibility using the original label passed to [Tidal::button_state].
+    /// This uses geometry only. Register every covering region in paint order
+    /// with [Self::sync]. Padding or a truncation mark alone, disabled or stale
+    /// targets and labels over 1 MiB all yield [Caption::Hidden].
+    ///
+    /// For irreversible actions require both [Self::confirmed] for the right
+    /// ID and [Caption::Full] immediately after routing the event.
+    pub fn button_caption(&self, id: u32, label: &str) -> Caption {
+        let Ok(len) = crate::size(label) else {
+            return Caption::Hidden;
+        };
+        // SAFETY: read-only query. Native code borrows the checked UTF-8 slice
+        // only for the duration of this call.
+        match unsafe {
+            ffi::tidal_focus_button_caption(self.handle.as_ptr(), id, label.as_ptr(), len)
+        } {
+            1 => Caption::Partial,
+            2 => Caption::Full,
+            _ => Caption::Hidden,
+        }
     }
 
     /// Topmost active control at an absolute cell. A disabled region
