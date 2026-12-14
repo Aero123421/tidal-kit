@@ -45,9 +45,9 @@ static go_brush go_brush_sync(tidal_brush b, tidal_rect area, uint32_t count) {
     r.status = tidal_brush_sync(&r.state, &area, count);
     return r;
 }
-static go_brush go_brush_set(tidal_brush b, uint32_t first, uint32_t end) {
+static go_brush go_brush_set(tidal_brush b, uint32_t first, uint32_t end, uint32_t reverse) {
     go_brush r = {b, 0};
-    r.status = tidal_brush_set(&r.state, first, end);
+    r.status = tidal_brush_set_directional(&r.state, first, end, reverse);
     return r;
 }
 typedef struct { uint32_t words[6], pixel[4]; } go_brush_input;
@@ -241,10 +241,17 @@ func (b *Brush) Sync(area Rect, count int) error {
 // Set replaces the selection with [first, end) clipped to the synced count.
 // Use Set(0, 0) to clear.
 func (b *Brush) Set(first, end int) error {
+	return b.SetDirectional(first, end, false)
+}
+
+// SetDirectional is like Set but places the moving cursor on the first
+// selected sample when reverse is true. Use it to preserve which end of
+// a selection Shift+Arrow extends after rebasing a window of samples.
+func (b *Brush) SetDirectional(first, end int, reverse bool) error {
 	if b == nil || !validSampleRange(first, end) {
 		return ErrRange
 	}
-	r := C.go_brush_set(b.state, C.uint32_t(first), C.uint32_t(end))
+	r := C.go_brush_set(b.state, C.uint32_t(first), C.uint32_t(end), flag(reverse))
 	if r.status != 1 {
 		return ErrRange
 	}

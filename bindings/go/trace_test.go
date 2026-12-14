@@ -297,3 +297,24 @@ func BenchmarkTrace(b *testing.B) {
 		_, _ = brush.Handle(Event{Kind: Key, Code: Right})
 	}
 }
+
+func TestBrushSetDirectional(t *testing.T) {
+	var b Brush
+	check(t, b.Sync(Rect{Width: 10, Height: 1}, 10))
+	check(t, b.SetDirectional(3, 7, true))
+	expectBrush(t, &b, 3, 7, 3, false)
+	if got, err := b.Handle(Event{Kind: Key, Code: Left, Mods: Shift}); err != nil || got != BrushChanged {
+		t.Fatal(got, err)
+	}
+	expectBrush(t, &b, 2, 7, 2, false)
+	if b.SetDirectional(8, 2, false) != ErrRange {
+		t.Fatal("reversed bounds accepted")
+	}
+	expectBrush(t, &b, 2, 7, 2, false)
+	check(t, b.SetDirectional(3, 17, false))
+	expectBrush(t, &b, 3, 10, 9, false)
+	check(t, b.SetDirectional(0, 0, true))
+	if _, ok := b.Cursor(); ok {
+		t.Fatal("still selected")
+	}
+}

@@ -180,3 +180,106 @@ func BenchmarkScaleProjectInto(b *testing.B) {
 		}
 	}
 }
+
+func TestScaleNearest(t *testing.T) {
+	x := mustScale(t, ScaleLog, 1, 100, 100, 0)
+	xs := []float64{0, 1, 1, 100, 200}
+	for _, tc := range []struct {
+		pos   float64
+		index int
+		ok    bool
+	}{
+		{100, 1, true}, {50, 1, true}, {49, 3, true}, {0, 3, true}, {101, 0, false}, {math.NaN(), 0, false},
+	} {
+		i, ok, err := x.Nearest(xs, tc.pos)
+		if err != nil || ok != tc.ok || i != tc.index {
+			t.Errorf("nearest %v = %d, %t, %v", tc.pos, i, ok, err)
+		}
+	}
+	for _, off := range [][]float64{nil, {0}, {200}} {
+		if _, ok, err := x.Nearest(off, 50); ok || err != nil {
+			t.Errorf("off-screen: %t, %v", ok, err)
+		}
+	}
+}
+
+func TestScaleSeriesPoints(t *testing.T) {
+	x := mustScale(t, ScaleLinear, 4, 0, 0, 4)
+	y := mustScale(t, ScaleLinear, 0, 10, 10, 0)
+	xs := []float64{-1, 0, 0, 0, 0, 0, 0, 1, 2, 3, 4, 5}
+	ys := []float64{0, 4, 6, 10, math.NaN(), 0, 8, 3, 11, 2, math.Inf(1), 5}
+	// The maximum comes before the minimum. Keep source order and do
+	// not reconnect the two sides of a gap within a column.
+	want := []SeriesPoint{
+		{4, 6, 1, true}, {4, 0, 3, false}, {4, 10, 5, true}, {4, 2, 6, false}, {3, 7, 7, false}, {1, 8, 9, true},
+	}
+	got, err := x.Points(y, xs, ys)
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("points: %+v %v", got, err)
+	}
+	var buf SeriesBuffer
+	all := make([]float64, 2049)
+	for i := range all {
+		all[i] = float64(i)
+	}
+	axis := mustScale(t, ScaleLinear, 0, 2048, 0, 2048)
+	dense, err := axis.PointsInto(axis, all, all, &buf)
+	if err != nil || len(dense) != len(all) {
+		t.Fatalf("retry: %d %v", len(dense), err)
+	}
+	for i, p := range dense {
+		if p != (SeriesPoint{float64(i), float64(i), i, i == 0}) {
+			t.Fatalf("row %d: %+v", i, p)
+		}
+	}
+	fewer, err := x.PointsInto(y, xs, ys, &buf)
+	if err != nil || !reflect.DeepEqual(fewer, want) {
+		t.Fatalf("reuse: %+v %v", fewer, err)
+	}
+	if none, err := x.PointsInto(y, nil, nil, &buf); err != nil || len(none) != 0 {
+		t.Fatal(none, err)
+	}
+}
+
+func TestScaleSeriesInvalid(t *testing.T) {
+	axis := mustScale(t, ScaleLinear, 0, 1, 0, 1)
+	for _, xs := range [][]float64{{2, 1}, {0, math.NaN()}, {math.Inf(-1)}, make([]float64, MaxScaleSamples+1)} {
+		if _, _, err := axis.Nearest(xs, 0); err != ErrRange {
+			t.Errorf("bad x in nearest: %v", err)
+		}
+		if _, err := axis.Points(axis, xs, xs); err != ErrRange {
+			t.Errorf("bad x in points: %v", err)
+		}
+	}
+	if _, err := axis.Points(Scale{}, nil, nil); err != ErrRange {
+		t.Errorf("invalid y: %v", err)
+	}
+	if _, err := axis.Points(axis, []float64{1}, nil); err != ErrRange {
+		t.Errorf("mismatched lengths: %v", err)
+	}
+	if _, err := axis.PointsInto(axis, nil, nil, nil); err != ErrRange {
+		t.Errorf("nil buffer: %v", err)
+	}
+}
+
+func BenchmarkScalePointsInto(b *testing.B) {
+	x := mustScale(b, ScaleLinear, 0, MaxScaleSamples, 0, 159)
+	y := mustScale(b, ScaleLinear, 0, 127, 63, 0)
+	xs, ys := make([]float64, MaxScaleSamples), make([]float64, MaxScaleSamples)
+	for i := range xs {
+		xs[i] = float64(i)
+		ys[i] = float64(i % 128)
+	}
+	var buf SeriesBuffer
+	points, err := x.PointsInto(y, xs, ys, &buf)
+	if err != nil || len(points) < 160 || len(points) > 640 {
+		b.Fatal(len(points), err)
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if _, err := x.PointsInto(y, xs, ys, &buf); err != nil {
+			b.Fatal(err)
+		}
+	}
+}

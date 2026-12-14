@@ -1405,6 +1405,34 @@ samples. Use `ticks, err := x.Ticks(6)` and `px, ok := x.Project(tick)` for
 axis labels. For a pointer at pixel index `i`, recover its frequency with
 `freq, ok := x.Invert(float64(i) + 0.5)`.
 
+### Draw a dense series without joining gaps
+
+For sorted, finite frequencies, use `x.Points(y, hz, db)` with the scales
+above. Each rounded x column keeps up to four original samples, including
+its extremes, in input order. A missing or out-of-range reading starts a
+gap. Some short runs within a column can disappear.
+
+```go
+points, err := x.Points(y, hz, db)
+if err != nil { return err }
+for i, point := range points {
+    if point.Move { continue } // First sample or a new stroke.
+    prev := points[i-1]
+    if err := p.Line(float32(prev.X), float32(prev.Y), float32(point.X),
+        float32(point.Y), 1.5, 0x69e1e5, 255); err != nil { return err }
+}
+```
+
+For a live plot, keep a `tidal.SeriesBuffer` and use
+`x.PointsInto(y, hz, db, &buf)`. Its output lasts until the next use of
+`buf`. The original index is `point.Index`. For a pointer at raster x
+position `px`, `i, ok, err := x.Nearest(hz, px)` checks all x values,
+including rows with missing y. Ties favor the earliest row.
+
+For a regular trace, `brush.SetDirectional(first, end, reverse)` restores
+a half-open sample range after moving a data window. Pass `true` when the
+active end is the first sample, so Shift+Arrow keeps moving that end.
+
 ### Zoom and pan an image
 
 Keep a source `PixelSurface` and a separate destination for the preview.

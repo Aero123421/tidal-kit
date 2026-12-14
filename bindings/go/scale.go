@@ -27,6 +27,13 @@ static uint32_t go_scale_map(tidal_scale scale, const double *src, double *dst,
                              uint32_t count, uint32_t inverse) {
     return tidal_scale_map(&scale, src, dst, count, inverse);
 }
+static uint32_t go_series_nearest(tidal_scale x, const double *xs, uint32_t count, double position) {
+    return tidal_series_nearest(&x, xs, count, position);
+}
+static uint32_t go_series_points(tidal_scale x, tidal_scale y, const double *xs, const double *ys,
+                                 uint32_t count, tidal_series_point *out, uint32_t capacity) {
+    return tidal_series_points(&x, &y, xs, ys, count, out, capacity);
+}
 */
 import "C"
 
@@ -151,4 +158,97 @@ func (s Scale) mapInto(src, dst []float64, inverse bool) error {
 		return ErrRange
 	}
 	return nil
+}
+
+// Nearest returns the original index closest to position in display space.
+// xs must contain at most MaxScaleSamples finite, nondecreasing values.
+// Ties favor the lowest index. A position outside the range or a domain
+// with no samples returns ok=false. This does not depend on y values.
+func (x Scale) Nearest(xs []float64, position float64) (index int, ok bool, err error) {
+	if len(xs) > MaxScaleSamples {
+		return 0, false, ErrRange
+	}
+	count := C.uint32_t(len(xs))
+	i := C.go_series_nearest(x.state, scaleData(xs), count, C.double(position))
+	if i > count {
+		return 0, false, ErrRange
+	}
+	if i == count {
+		return 0, false, nil
+	}
+	return int(i), true, nil
+}
+
+// SeriesPoint is a projected sample from the original input at Index.
+// Move starts a new stroke. Never connect it to the previous point.
+type SeriesPoint struct {
+	X, Y  float64
+	Index int
+	Move  bool
+}
+
+// Points reduces an irregular series to visible strokes in input order.
+// xs must be finite and nondecreasing. Both slices must have the same
+// length, up to MaxScaleSamples. Each rounded x column keeps its first,
+// minimum, maximum and last visible samples without duplicates. Nonfinite
+// or out-of-domain y values break the line. Short runs within one column
+// can disappear. Use Nearest with the original xs to inspect samples.
+func (x Scale) Points(y Scale, xs, ys []float64) ([]SeriesPoint, error) {
+	var buf SeriesBuffer
+	return x.PointsInto(y, xs, ys, &buf)
+}
+
+// SeriesBuffer reuses native and Go point storage between frames.
+// Its zero value is ready. Use from one goroutine and do not copy after use.
+type SeriesBuffer struct {
+	raw    []C.tidal_series_point
+	points []SeriesPoint
+}
+
+// PointsInto is like Points, borrowing the returned slice from buf until
+// its next use. Inputs are borrowed only for the duration of this call.
+func (x Scale) PointsInto(y Scale, xs, ys []float64, buf *SeriesBuffer) ([]SeriesPoint, error) {
+	if buf == nil || len(xs) != len(ys) || len(xs) > MaxScaleSamples {
+		return nil, ErrRange
+	}
+	// Start small even for a million rows. The native pass reports the
+	// full count so a dense or wide display needs at most one retry.
+	if len(buf.raw) == 0 && len(xs) != 0 {
+		size := len(xs)
+		if size > 1024 {
+			size = 1024
+		}
+		buf.raw = make([]C.tidal_series_point, size)
+	}
+	count := C.uint32_t(len(xs))
+	project := func() C.uint32_t {
+		return C.go_series_points(x.state, y.state, scaleData(xs), scaleData(ys), count,
+			unsafe.SliceData(buf.raw), C.uint32_t(len(buf.raw)))
+	}
+	n := project()
+	if n > count {
+		return nil, ErrRange
+	}
+	if int(n) > len(buf.raw) {
+		// Leave room for appends and small changes in the viewport.
+		size := len(buf.raw) * 2
+		if size < int(n) {
+			size = int(n)
+		}
+		if size > MaxScaleSamples {
+			size = MaxScaleSamples
+		}
+		buf.raw = make([]C.tidal_series_point, size)
+		if project() != n {
+			return nil, ErrABI
+		}
+	}
+	if int(n) > cap(buf.points) {
+		buf.points = make([]SeriesPoint, n, len(buf.raw))
+	}
+	buf.points = buf.points[:n]
+	for i, p := range buf.raw[:n] {
+		buf.points[i] = SeriesPoint{X: float64(p.x), Y: float64(p.y), Index: int(p.index), Move: p.move != 0}
+	}
+	return buf.points, nil
 }
