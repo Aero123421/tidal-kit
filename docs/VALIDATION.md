@@ -70,6 +70,22 @@ We [rebuilt from a Git archive](../CONTRIBUTING.md#compare-a-clean-build-with-th
 
 An earlier check found that seven executables could differ across builds with the same compiler. We traced it to a change in LLVM inlining and specified inlining at the Unicode call sites. Five clean compilations of each affected example then agreed. Different toolchains can still produce different bytes.
 
+## Runtime dependencies
+
+We inspected the executable headers of all 24 programs and both shared
+libraries on each target. The table lists their direct library imports.
+
+| Target | Imports | Check an example |
+| --- | --- | --- |
+| Linux x86-64 and arm64 | No ELF interpreter or `DT_NEEDED` entries | `readelf -Wld dist/linux-x64/bin/inspect` |
+| macOS arm64 | `/usr/lib/libSystem.B.dylib`. The minimum deployment version is macOS 13. | `otool -l dist/macos-arm64/bin/inspect` |
+| Windows x64 | `KERNEL32.dll` and `ntdll.dll`. Editor also imports `ADVAPI32.dll`. | `objdump -p dist/windows-x64/bin/editor.exe` |
+
+These checks cover the packaged binaries. Your host application can have
+additional dependencies. For example, the Python wheel needs a matching
+Python interpreter and [Git review](GIT-REVIEW.md) runs the `git` command.
+Inspect your own final executable after linking.
+
 ## Preview targets
 
 - [Linux arm64](ARM64.md) ran under QEMU with the Linux host kernel. All 24 packaged applications, 844 Zig core tests, C clients, 290 Python 3.13.5 wheel tests and the Rust and Go checks passed. Nine C clients in each link mode matched the x86-64 host’s JS/Wasm output byte for byte.

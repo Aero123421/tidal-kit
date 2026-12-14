@@ -2,6 +2,18 @@
 
 このページの対象は Zig の `ui.Terminal` と `ui.run` です。Node.js の `runApp` は Node.js 側で端末を管理します。C ABI の描画関数、Wasm、Python の描画ラッパーは端末設定を変更しません。
 
+## 配布バイナリの実行時依存
+
+2.0.0 候補の 4 対象で、各 24 アプリと 2 共有ライブラリのヘッダーを[検査](VALIDATION.md#runtime-dependencies)しました。
+
+| 対象 | 直接参照する共有ライブラリ |
+| --- | --- |
+| Linux x64・arm64 | ELF インタープリターと `DT_NEEDED` の指定なし |
+| macOS arm64 | `/usr/lib/libSystem.B.dylib`。最小対象は macOS 13 |
+| Windows x64 | `KERNEL32.dll` と `ntdll.dll`。Editor は `ADVAPI32.dll` も参照 |
+
+組み込むアプリの依存関係は別に確認してください。たとえば Python から使う場合は Python の実行環境が必要です。[Git レビュー](GIT-REVIEW.md) は外部コマンドの `git` を使います。
+
 ## 対応状況
 
 以下は過去のリリースを含む実装・試験範囲です。2.0.0 候補の試験結果は [検証記録](VERIFICATION.md) を参照してください。
