@@ -100,6 +100,7 @@ pub fn build(b: *std.Build) void {
         .{ "sheet", "examples/sheet.zig", true, "Browse and select CSV or TSV ranges" },
         .{ "timings", "examples/timings.zig", true, "Find slow frames and inspect a selected time range" },
         .{ "plot", "examples/plot.zig", true, "Plot irregular CSV measurements and export a zoomed range" },
+        .{ "meter", "examples/meter.zig", true, "Copy a pipeline unchanged and meter progress on stderr" },
         .{ "easing", "examples/easing.zig", true, "Drag timing curve handles, preview motion and export CSS" },
         .{ "palette", "examples/palette.zig", true, "Edit and export a theme with RGB and xterm contrast checks" },
         .{ "changes", "examples/changes.zig", true, "Review a unified patch from a pipe or a sample" },

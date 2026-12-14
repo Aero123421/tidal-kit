@@ -55,6 +55,7 @@ jobs:
       - run: python tests/sheet.py --prefix zig-out -v
       - run: python tests/timings.py --prefix zig-out -v
       - run: python tests/plot.py --prefix zig-out -v
+      - run: python -I tests/meter.py --prefix zig-out -v
       - run: python tests/easing.py --prefix zig-out -v
       - run: python tests/palette.py --prefix zig-out -v
       - run: python tests/contact_sheet.py --prefix zig-out -v

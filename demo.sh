@@ -2,7 +2,7 @@
 set -eu
 root=$(CDPATH= cd "$(dirname "$0")" && pwd)
 name=${1:-demo}
-apps='projects commands jobs worker review changes compose stream choose logs editor gallery demo studio hybrid inspect scroll-form sheet timings plot easing palette contact-sheet'
+apps='projects commands jobs worker review changes compose stream choose logs editor gallery demo studio hybrid inspect scroll-form sheet timings plot easing palette contact-sheet meter'
 found=false
 for app in $apps; do
   if [ "$name" = "$app" ]; then found=true; break; fi

@@ -30,6 +30,23 @@ pub fn writeUtf8(file: std.fs.File, text: []const u8) !void {
 
 pub const Size = struct { w: usize, h: usize };
 
+/// Maximum grid for output-only progress on a fresh line. Reserve a
+/// column for normal wrapping. Never change device modes or query stdin.
+/// Return null for files, pipes, TERM=dumb, unknown dimensions and Win32
+/// consoles without VT processing. Check again before drawing after a resize.
+pub fn liveSize(file: std.fs.File) ?Size {
+    var term: [128]u8 = undefined;
+    if (std.ascii.eqlIgnoreCase(@import("environment.zig").get("TERM", &term), "dumb")) return null;
+    const screen: Size = if (builtin.os.tag == .windows)
+        windows_backend.outputSize(file) orelse return null
+    else size: {
+        const ws = PosixTerminal.windowFor(file.handle) catch return null;
+        break :size .{ .w = ws.col, .h = ws.row };
+    };
+    if (screen.w < 2 or screen.h == 0) return null;
+    return .{ .w = screen.w - 1, .h = screen.h };
+}
+
 pub const Options = struct {
     alt_screen: bool = true,
     /// Use /dev/tty in a foreground Linux or macOS process, or CONIN$ and
@@ -597,12 +614,16 @@ const PosixTerminal = struct {
 
     fn windowInfo(self: *const Self) !posix.winsize {
         if (!self.active) return error.TerminalClosed;
+        return windowFor(self.outputFd());
+    }
+
+    fn windowFor(fd: posix.fd_t) !posix.winsize {
         var ws: posix.winsize = undefined;
         while (true) {
             const rc = if (builtin.os.tag == .linux and !builtin.link_libc)
-                std.os.linux.ioctl(self.outputFd(), posix.T.IOCGWINSZ, @intFromPtr(&ws))
+                std.os.linux.ioctl(fd, posix.T.IOCGWINSZ, @intFromPtr(&ws))
             else
-                std.c.ioctl(self.outputFd(), posix.T.IOCGWINSZ, &ws);
+                std.c.ioctl(fd, posix.T.IOCGWINSZ, &ws);
             switch (posix.errno(rc)) {
                 .SUCCESS => return ws,
                 .INTR => continue,

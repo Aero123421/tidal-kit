@@ -77,6 +77,16 @@ fn consoleChunk(bytes: []const u8, dest: *[1024]u16) !struct { bytes: usize, uni
     return .{ .bytes = end, .units = try std.unicode.utf8ToUtf16Le(dest, bytes[0..end]) };
 }
 
+/// Status output must work without changing another program's console mode.
+pub fn outputSize(file: std.fs.File) ?io.Size {
+    var mode: u32 = undefined;
+    const required = Flag.processed | win.ENABLE_VIRTUAL_TERMINAL_PROCESSING;
+    if (k32.GetConsoleMode(file.handle, &mode) == 0 or mode & required != required) return null;
+    var screen: win.CONSOLE_SCREEN_BUFFER_INFO = undefined;
+    if (k32.GetConsoleScreenBufferInfo(file.handle, &screen) == 0) return null;
+    return windowSize(screen.srWindow);
+}
+
 /// Print a result without depending on the caller's console code page.
 pub fn writeUtf8(file: std.fs.File, text: []const u8) !void {
     var mode: u32 = undefined;

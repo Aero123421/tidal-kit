@@ -11,7 +11,7 @@ from tempfile import TemporaryDirectory
 
 BASE = Path(__file__).resolve().parents[1]
 APPS = ("demo", "studio", "hybrid", "inspect", "scroll-form", "gallery", "editor", "logs", "sheet", "timings", "plot",
-        "easing", "palette", "contact-sheet", "projects", "commands", "jobs", "worker", "stream", "choose", "changes", "compose", "tidal-review")
+        "easing", "palette", "contact-sheet", "projects", "commands", "jobs", "worker", "stream", "choose", "changes", "compose", "tidal-review", "meter")
 POSIX_TARGETS = ("linux-x64", "linux-arm64", "macos-arm64")
 STATIC_TARGETS = (*POSIX_TARGETS, "windows-x64")
 
@@ -191,6 +191,13 @@ def smoke(build=None, expect=None):
         if result.stderr or any(s not in result.stdout for s in (b"time", b"volts", b"Log Y")):
             raise ValueError(f"Unexpected plot snapshot: {result!r}")
         print(f"PASS {name} plot --log-y")
+        binary = dist / "bin" / ("meter.exe" if sys.platform == "win32" else "meter")
+        sample = bytes(range(256)) * 257
+        result = subprocess.run([str(binary), "--total", str(len(sample))], input=sample,
+                                capture_output=True, cwd=tmp, timeout=10, check=True)
+        if result.stdout != sample or result.stderr != b"Transfer  65792 bytes\n":
+            raise ValueError(f"Unexpected meter byte count {len(result.stdout)} or status {result.stderr!r}")
+        print(f"PASS {name} meter binary stdout and plain stderr")
         binary = dist / "bin" / ("easing.exe" if sys.platform == "win32" else "easing")
         result = subprocess.run([str(binary), "--curve", ".42, 0, .58, 1", "--duration", "275", "--css"],
                                 capture_output=True, cwd=tmp, timeout=10, check=True)
