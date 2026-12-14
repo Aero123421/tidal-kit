@@ -253,3 +253,192 @@ func BenchmarkSliderAndPaneMap(b *testing.B) {
 		s.Cancel()
 	}
 }
+
+func gestureStep(t *testing.T, g *Gesture, e Event, ms uint64, want GestureResult, p ...MousePixels) {
+	t.Helper()
+	if got, err := g.Handle(e, ms, p...); err != nil || got != want {
+		t.Fatalf("event %+v at %d ms: got %d, %v, want %d", e, ms, got, err, want)
+	}
+}
+
+func TestGestureClicks(t *testing.T) {
+	var g Gesture
+	area := Rect{2, 3, 8, 1}
+	press := Event{Kind: Mouse, Button: MouseLeft, Action: Press, X: 2, Y: 3}
+	release := press
+	release.Action, release.Button = Release, MouseNone
+	gestureStep(t, &g, press, 0, GestureIgnored)
+	if result, err := g.Sync(area); err != nil || result != GestureIgnored {
+		t.Fatal(result, err)
+	}
+	click := func(ms uint64, want int) {
+		t.Helper()
+		gestureStep(t, &g, press, ms, GesturePressed)
+		if !g.Held() || g.Dragging() || g.Clicks() != want {
+			t.Fatal(g)
+		}
+		if result, err := g.Sync(area); err != nil || result != GestureIgnored {
+			t.Fatal(result, err)
+		}
+		gestureStep(t, &g, release, ms+10, GestureClicked)
+		if g.Held() || g.Dragging() || g.Clicks() != want {
+			t.Fatal(g)
+		}
+	}
+	click(0, 1)
+	click(410, 2) // Exactly 400 ms since the previous release.
+	click(420, 3)
+	click(430, 1)
+	click(841, 1)
+	click(840, 1) // The clock moved backwards.
+	press.Mods = Shift
+	click(855, 1)
+	click(870, 2)
+	press.X, release.X = 3, 3
+	click(885, 1)
+	if g.Cancel() != GestureIgnored || g.Clicks() != 0 {
+		t.Fatal(g)
+	}
+	click(900, 1)
+
+	g = NewGesture(0, 0)
+	_, err := g.Sync(area)
+	check(t, err)
+	click(10, 1)
+	click(20, 1) // Even an immediate repeat is a new sequence.
+
+	g = NewGesture(math.MaxUint32, math.MaxUint16)
+	_, err = g.Sync(area)
+	check(t, err)
+	click(math.MaxUint64-math.MaxUint32-20, 1)
+	click(math.MaxUint64-10, 2)
+	click(0, 1)
+}
+
+func TestGestureDragAndPixels(t *testing.T) {
+	var g Gesture
+	_, err := g.Sync(Rect{2, 3, 1, 1})
+	check(t, err)
+	press := Event{Kind: Mouse, Button: MouseLeft, Action: Press, X: 2, Y: 3}
+	move, release := press, press
+	move.Action, release.Action = Move, Release
+	start, near, far := MousePixels{17, 50, 8, 16}, MousePixels{20, 53, 8, 16}, MousePixels{21, 50, 8, 16}
+	gestureStep(t, &g, press, 0, GesturePressed, start)
+	gestureStep(t, &g, move, 1, GestureIgnored, near)
+	gestureStep(t, &g, release, 2, GestureClicked, near)
+	gestureStep(t, &g, press, 3, GesturePressed, far)
+	if g.Clicks() != 1 {
+		t.Fatal("repeat measured from release instead of press")
+	}
+	gestureStep(t, &g, move, 4, GestureDragged, start)
+	gestureStep(t, &g, move, 5, GestureDragged, far)
+	if !g.Held() || !g.Dragging() || g.Clicks() != 0 {
+		t.Fatal(g)
+	}
+	gestureStep(t, &g, release, 6, GestureReleased, far)
+	if g.Held() || g.Dragging() || g.Clicks() != 0 {
+		t.Fatal(g)
+	}
+	gestureStep(t, &g, press, 7, GesturePressed)
+	release.X++ // The only movement arrives on release, outside the target.
+	gestureStep(t, &g, release, 8, GestureReleased)
+
+	g = NewGesture(100, 0)
+	_, err = g.Sync(Rect{2, 3, 1, 1})
+	check(t, err)
+	gestureStep(t, &g, press, 10, GesturePressed, start)
+	gestureStep(t, &g, move, 11, GestureDragged, MousePixels{17, 51, 8, 16})
+	if g.Cancel() != GestureCancelled || g.Held() || g.Dragging() {
+		t.Fatal(g)
+	}
+}
+
+func TestGestureInterruptions(t *testing.T) {
+	var g Gesture
+	area := Rect{2, 3, 8, 1}
+	_, err := g.Sync(area)
+	check(t, err)
+	press := Event{Kind: Mouse, Button: MouseLeft, Action: Press, X: 2, Y: 3}
+	pixels := MousePixels{17, 50, 8, 16}
+	gestureStep(t, &g, press, 1, GesturePressed, pixels)
+	gestureStep(t, &g, Event{Kind: Focus, Focused: true}, 2, GestureIgnored)
+	gestureStep(t, &g, Event{Kind: Mouse, Button: MouseRight, Action: Release}, 3, GestureIgnored)
+	if !g.Held() {
+		t.Fatal(g)
+	}
+	release := press
+	release.Action = Release
+	for _, e := range []Event{
+		{Kind: Key, Code: Left}, {Kind: Focus}, {Kind: PasteBegin}, press, release,
+		{Kind: Mouse, Button: MouseNone, Action: Move},
+	} {
+		clone := g
+		gestureStep(t, &clone, e, 4, GestureCancelled)
+		if clone.Held() || clone.Dragging() || clone.Clicks() != 0 {
+			t.Fatal(clone)
+		}
+		gestureStep(t, &clone, release, 5, GestureIgnored, pixels)
+	}
+	changed := g
+	gestureStep(t, &changed, release, 6, GestureCancelled, MousePixels{34, 50, 16, 16})
+	if result, err := g.Sync(Rect{}); err != nil || result != GestureCancelled || g.Held() {
+		t.Fatal(result, err)
+	}
+	gestureStep(t, &g, press, 7, GestureIgnored, pixels)
+}
+
+func TestGestureValidation(t *testing.T) {
+	var g Gesture
+	_, err := g.Sync(Rect{0, 0, 4, 1})
+	check(t, err)
+	e := Event{Kind: Mouse, Action: Press, Button: MouseLeft}
+	gestureStep(t, &g, e, 0, GesturePressed)
+	before := g
+	for _, area := range []Rect{{X: -1}, {MaxAxis, 0, 1, 1}, {0, 0, 1025, 1024}} {
+		if got, err := g.Sync(area); err != ErrRange || got != GestureIgnored {
+			t.Fatal(got, err)
+		}
+	}
+	for _, pixels := range [][]MousePixels{{{}, {}}, {{9, 0, 8, 16}}, {{0, 0, 65536, 16}}} {
+		if got, err := g.Handle(e, 0, pixels...); err != ErrRange || got != GestureIgnored {
+			t.Fatal(got, err)
+		}
+	}
+	if _, err := g.Handle(Event{}, 0); err != ErrRange {
+		t.Fatal(err)
+	}
+	if g != before {
+		t.Fatal("invalid input changed gesture")
+	}
+	var absent *Gesture
+	if _, err := absent.Handle(e, 0); err != ErrRange {
+		t.Fatal(err)
+	}
+	if _, err := absent.Sync(Rect{}); err != ErrRange {
+		t.Fatal(err)
+	}
+	if absent.Held() || absent.Dragging() || absent.Clicks() != 0 || absent.Cancel() != GestureIgnored {
+		t.Fatal("nil gesture")
+	}
+}
+
+func BenchmarkGesture(b *testing.B) {
+	var g Gesture
+	area := Rect{1, 0, 8, 1}
+	e := Event{Kind: Mouse, Action: Press, Button: MouseLeft, X: 1}
+	p := MousePixels{9, 0, 8, 16}
+	b.ReportAllocs()
+	for i := 0; i < b.N; i++ {
+		if _, err := g.Sync(area); err != nil {
+			b.Fatal(err)
+		}
+		e.Action = Press
+		if _, err := g.Handle(e, uint64(i), p); err != nil {
+			b.Fatal(err)
+		}
+		e.Action = Release
+		if _, err := g.Handle(e, uint64(i), p); err != nil {
+			b.Fatal(err)
+		}
+	}
+}

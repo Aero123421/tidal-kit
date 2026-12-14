@@ -25,6 +25,29 @@ static go_pane_point go_pane_pointer(tidal_pane_map m, go_pointer_input e, uint3
     return r;
 }
 
+typedef struct { tidal_gesture state; uint32_t status; } go_gesture;
+static tidal_gesture go_gesture_init(uint32_t repeat_ms, uint16_t slop_px) {
+    tidal_gesture state = {0};
+    // The slop type enforces the full native input range.
+    tidal_gesture_init(&state, repeat_ms, slop_px);
+    return state;
+}
+static go_gesture go_gesture_sync(tidal_gesture s, tidal_rect area) {
+    go_gesture r = {s, 0};
+    r.status = tidal_gesture_sync(&r.state, &area);
+    return r;
+}
+static go_gesture go_gesture_event(tidal_gesture s, go_pointer_input e, uint64_t now_ms) {
+    go_gesture r = {s, 0};
+    r.status = tidal_gesture_event(&r.state, e.words, e.pixel[2] ? e.pixel : NULL, now_ms);
+    return r;
+}
+static go_gesture go_gesture_cancel(tidal_gesture s) {
+    go_gesture r = {s, 0};
+    r.status = tidal_gesture_cancel(&r.state);
+    return r;
+}
+
 typedef struct { tidal_slider state; uint32_t status; } go_slider;
 static go_slider go_slider_init(uint32_t maximum, uint32_t value, uint32_t page) {
     go_slider r = {0};
@@ -142,6 +165,98 @@ func encodePointerEvent(e Event, pixels []MousePixels) (C.go_pointer_input, erro
 		input.pixel = [4]C.uint32_t{C.uint32_t(p.X), C.uint32_t(p.Y), C.uint32_t(p.CellWidth), C.uint32_t(p.CellHeight)}
 	}
 	return input, nil
+}
+
+// GestureResult describes the effect of one event or layout change.
+type GestureResult uint32
+
+const (
+	GestureIgnored   GestureResult = C.TIDAL_GESTURE_IGNORED
+	GesturePressed   GestureResult = C.TIDAL_GESTURE_PRESSED   // Save the original position if needed.
+	GestureDragged   GestureResult = C.TIDAL_GESTURE_DRAGGED   // Drag started or continued.
+	GestureClicked   GestureResult = C.TIDAL_GESTURE_CLICKED   // Clicks is now 1, 2 or 3.
+	GestureReleased  GestureResult = C.TIDAL_GESTURE_RELEASED  // Drag ended, possibly without a move event.
+	GestureCancelled GestureResult = C.TIDAL_GESTURE_CANCELLED // Discard the active gesture.
+)
+
+// Gesture recognizes primary-button clicks and drags for one target. Its
+// zero value uses a 400 ms repeat window and 3 pixels of tolerance. Call
+// Sync with the painted area before routing events. Copies are independent.
+// Keep the gesture on the UI goroutine. No timer or cleanup is needed.
+type Gesture struct {
+	state       C.tidal_gesture
+	initialized bool
+}
+
+// NewGesture sets the maximum delay from release to the next press and
+// the permitted pixel movement per axis within one cell. Set repeatMS to
+// zero to disable grouped clicks or slopPX to zero for exact pixel matches.
+func NewGesture(repeatMS uint32, slopPX uint16) Gesture {
+	return Gesture{state: C.go_gesture_init(C.uint32_t(repeatMS), C.uint16_t(slopPX)), initialized: true}
+}
+
+func (g *Gesture) native() C.tidal_gesture {
+	if !g.initialized {
+		return C.go_gesture_init(400, 3)
+	}
+	return g.state
+}
+
+// Held reports whether to keep routing moves and releases outside the target.
+func (g *Gesture) Held() bool { return g != nil && g.state.held != 0 }
+
+// Dragging stays true after crossing the movement threshold until release or cancellation.
+func (g *Gesture) Dragging() bool { return g != nil && g.state.dragging != 0 }
+
+// Clicks returns the prospective or completed click count. It cycles from
+// one to three, and is zero during a drag or after cancellation.
+func (g *Gesture) Clicks() int {
+	if g == nil {
+		return 0
+	}
+	return int(g.state.clicks)
+}
+
+func (g *Gesture) apply(r C.go_gesture) (GestureResult, error) {
+	if r.status > C.TIDAL_GESTURE_CANCELLED {
+		return GestureIgnored, ErrRange
+	}
+	g.state, g.initialized = r.state, true
+	return GestureResult(r.status), nil
+}
+
+// Sync sets the target's absolute, clipped cell rectangle. A change cancels
+// any hold and clears the click count. An empty rectangle disables the target.
+func (g *Gesture) Sync(area Rect) (GestureResult, error) {
+	if g == nil || !area.valid() {
+		return GestureIgnored, ErrRange
+	}
+	return g.apply(C.go_gesture_sync(g.native(), area.native()))
+}
+
+// Handle takes an absolute event, its monotonic timestamp in milliseconds
+// and at most one matching pixel sample. Forward the final position on both
+// GestureClicked and GestureReleased. A key, blur or paste start can cancel
+// a hold. Continue routing the original event to its intended handler.
+func (g *Gesture) Handle(e Event, nowMS uint64, pixels ...MousePixels) (GestureResult, error) {
+	if g == nil {
+		return GestureIgnored, ErrRange
+	}
+	input, err := encodePointerEvent(e, pixels)
+	if err != nil {
+		return GestureIgnored, err
+	}
+	return g.apply(C.go_gesture_event(g.native(), input, C.uint64_t(nowMS)))
+}
+
+// Cancel clears the click sequence and returns GestureCancelled if held.
+// Call it when a target changes meaning without changing its rectangle.
+func (g *Gesture) Cancel() GestureResult {
+	if g == nil || !g.initialized {
+		return GestureIgnored
+	}
+	result, _ := g.apply(C.go_gesture_cancel(g.state))
+	return result
 }
 
 // SliderResult reports when to redraw or commit a slider value.

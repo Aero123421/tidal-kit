@@ -261,6 +261,45 @@ When present, `MouseEvent` receives each mouse event **instead of** `Event`, inc
 - The app loop reads `MouseOptions` once. Mouse tracking requires a full screen. Nonzero settings without `Options.Mouse`, or a pixel request without `MouseEvent`, return `ErrRange`. Omit the optional methods to keep the default behavior.
 - For headless tests, `TestScreen.DispatchMouse(e, sample)` accepts a pixel sample inside the specified cell. Use `Dispatch(e)` or `Feed` to exercise cell fallback.
 
+## Distinguish clicks and drags
+
+Keep a zero-value `tidal.Gesture` per target. When drawing, call
+`result, err := m.gesture.Sync(view.Bounds())` with the painted, absolute
+cell rectangle. Discard any drag preview on `tidal.GestureCancelled`.
+Call `Cancel()` if the target changes identity in the same rectangle.
+
+Set `m.started = time.Now()` once. Feed each event at arrival, including moves
+and releases outside the target. Pass the sample from `MouseEvent` or
+`tidal.MousePixels{}` from `Event`. Keep routing keys, paste and focus events
+to their handlers even when they cancel a drag.
+
+```go
+func (m *model) track(e tidal.Event, p tidal.MousePixels) error {
+    ms := uint64(time.Since(m.started).Milliseconds())
+    result, err := m.gesture.Handle(e, ms, p)
+    if err != nil {
+        return err
+    }
+    switch result {
+    case tidal.GesturePressed:
+        m.startX, m.startY = e.MousePosition(p)
+    case tidal.GestureClicked:
+        m.selectAt(e.X, e.Y, m.gesture.Clicks())
+    case tidal.GestureDragged, tidal.GestureReleased:
+        x, y := e.MousePosition(p)
+        m.dragTo(x, y, result == tidal.GestureReleased)
+    case tidal.GestureCancelled:
+        m.discardPreview()
+    }
+    return nil
+}
+```
+
+The first click arrives immediately. Repeated clicks count up to three with
+a 400 ms window from release to next press. Moving to another cell or more
+than three pixels on either axis starts a drag, even on release alone.
+Use `tidal.NewGesture(0, 0)` for single clicks and exact pixel matching.
+
 ## Animate only while a value changes
 
 Keep a `tidal.Transition` in `m.level` and change `m.target` on input,
