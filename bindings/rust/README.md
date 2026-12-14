@@ -911,6 +911,8 @@ fn main() -> Result<()> {
 
 Use `image.rgb()` to borrow pixels and `image.rgb_mut()` to edit them directly. The canvas borrows the image exclusively. Its `with_clip` method restores the previous clip after success, an error or panic unwinding. All drawing coordinates stay absolute.
 
+To export the whole image as a lossless RGB8 PNG, pass `image.encode_png()?` directly to a writer. This borrows the same output buffer as Kitty. Use `.to_vec()` for a snapshot that survives further painting. Large exports can exceed the decoder's 16 MiB input limit.
+
 To open a thumbnail from memory, call `PixelSurface::from_png(&bytes, PngOptions::default())?`. The default fits within 1280 × 960 on white. Use `image.load_png(&bytes, options)?` to replace the image only on success. Match `Error::Pixels(PixelError::PngTooLarge)` to report an oversized file or source image separately from malformed data. The decoder accepts static non-interlaced 8-bit PNGs up to 16 MiB and 16,777,216 source pixels.
 
 When managing terminal output yourself on a known Kitty Graphics terminal, `image.kitty(id, cols, rows)?` returns borrowed bytes for placement at the cursor. Allocate a unique nonzero ID and send `image.remove_kitty(id)?` to delete it. The host controls output. Copy with `.to_vec()` if the bytes must outlive the borrow.
@@ -932,7 +934,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let m = image.metrics(label, font)?;
     let x = ((128. - m.left - m.right) / 2.).round();
     let advance = image.canvas().text(x, 22. - m.baseline, label, font, 0xffffff, 255)?;
-    println!("advance={advance:.2} fallback={} missing={}", m.fallback, m.missing);
+    let png = image.encode_png()?;
+    println!("advance={advance:.2} fallback={} missing={} PNG bytes={}",
+             m.fallback, m.missing, png.len());
     Ok(())
 }
 ```

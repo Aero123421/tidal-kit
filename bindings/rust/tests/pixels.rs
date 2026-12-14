@@ -234,6 +234,28 @@ fn metrics_observe_byte_limits_and_separate_ink_from_advance() -> Result<()> {
 }
 
 #[test]
+fn png_export_round_trips_and_can_be_kept_across_output_reuse() -> Result<()> {
+    let rgb = [255, 0, 7, 0, 255, 15, 19, 0, 255, 41, 42, 43];
+    let mut image = PixelSurface::new(2, 2)?;
+    image.rgb_mut().copy_from_slice(&rgb);
+    let snapshot = image.encode_png()?.to_vec();
+    assert!(snapshot.starts_with(b"\x89PNG\r\n\x1a\n"));
+    assert_eq!(&snapshot[24..29], &[8, 2, 0, 0, 0]); // RGB8, non-interlaced
+    assert_eq!(image.rgb(), rgb);
+    image.kitty(1, 1, 1)?;
+    assert_eq!(image.encode_png()?, snapshot);
+    image.resize(1, 1)?;
+    assert_ne!(image.encode_png()?, snapshot);
+    drop(image);
+
+    let mut decoded = PixelSurface::new(1, 1)?;
+    decoded.load_png_exact(&snapshot, 0)?;
+    assert_eq!((decoded.width(), decoded.height()), (2, 2));
+    assert_eq!(decoded.rgb(), rgb);
+    Ok(())
+}
+
+#[test]
 fn kitty_encodes_exact_bytes_without_implicit_io() -> Result<()> {
     let mut image = PixelSurface::new(1, 1)?;
     image.rgb_mut().copy_from_slice(&[1, 2, 3]);

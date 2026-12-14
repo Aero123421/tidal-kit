@@ -359,6 +359,47 @@ func TestPixelLoadPNG(t *testing.T) {
 	}
 }
 
+func TestPixelEncodePNG(t *testing.T) {
+	p := pixels(t, 2, 2)
+	rgb := []byte{255, 0, 7, 0, 255, 15, 19, 0, 255, 41, 42, 43}
+	check(t, p.WriteRGB(rgb))
+	var snapshot []byte
+	check(t, p.Clip(PixelRect{Width: 1, Height: 1}, func() error {
+		var err error
+		snapshot, err = p.EncodePNG()
+		return err
+	}))
+	again, err := p.EncodePNG()
+	check(t, err)
+	if !bytes.Equal(again, snapshot) {
+		t.Fatal("clip changed PNG export")
+	}
+	again[0] = 0 // A caller owns each returned slice.
+	assertRGB(t, p, 2, 2, rgb)
+	_, err = p.Kitty(1, 1, 1)
+	check(t, err)
+	check(t, p.Resize(1, 1))
+	check(t, p.Close())
+	if _, err := p.EncodePNG(); err != ErrClosed {
+		t.Fatal(err)
+	}
+
+	decoded := pixels(t, 1, 1)
+	check(t, decoded.LoadPNGExact(snapshot, 0))
+	assertRGB(t, decoded, 2, 2, rgb)
+	img, err := png.Decode(bytes.NewReader(snapshot))
+	check(t, err)
+	if img.Bounds() != image.Rect(0, 0, 2, 2) {
+		t.Fatal(img.Bounds())
+	}
+	for i := 0; i < 4; i++ {
+		r, g, b, a := img.At(i%2, i/2).RGBA()
+		if byte(r>>8) != rgb[3*i] || byte(g>>8) != rgb[3*i+1] || byte(b>>8) != rgb[3*i+2] || a != 65535 {
+			t.Fatal(i, r, g, b, a)
+		}
+	}
+}
+
 func TestPixelKitty(t *testing.T) {
 	p := pixels(t, 1, 1)
 	check(t, p.Clear(0x010203))

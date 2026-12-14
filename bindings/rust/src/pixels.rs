@@ -18,6 +18,7 @@ pub enum PixelError {
     Text,
     Atlas,
     Kitty,
+    PngEncode,
     PngInvalidOptions,
     PngInvalid,
     PngUnsupported,
@@ -45,6 +46,7 @@ impl fmt::Display for PixelError {
             Self::Kitty => {
                 "Kitty encoding failed (check nonzero ID, placement and available memory)"
             }
+            Self::PngEncode => "PNG encoding failed",
             Self::PngInvalidOptions => "invalid PNG output bounds or background color",
             Self::PngInvalid => "invalid PNG data",
             Self::PngUnsupported => "unsupported PNG format (expected non-interlaced 8-bit PNG)",
@@ -598,6 +600,23 @@ impl PixelSurface {
         ui.draw_rgb(area, self.rgb(), self.width(), self.height(), options)
     }
 
+    /// Encode the whole surface as a lossless, non-interlaced RGB8 PNG.
+    /// The bytes borrow the surface's output buffer. Use `.to_vec()` to
+    /// keep them while drawing or encoding another image. Large exports
+    /// can exceed the 16 MiB input limit of [Self::load_png_exact].
+    ///
+    /// ```compile_fail
+    /// let mut image = tidal_kit::PixelSurface::new(1, 1).unwrap();
+    /// let png = image.encode_png().unwrap();
+    /// image.kitty(1, 1, 1).unwrap();
+    /// println!("{png:?}");
+    /// ```
+    pub fn encode_png(&mut self) -> Result<&[u8]> {
+        // SAFETY: exclusive live handle. The output borrow prevents reuse.
+        let len = unsafe { ffi::tidal_pixels_encode_png(self.ctx.as_ptr()) };
+        self.output(len, PixelError::PngEncode)
+    }
+
     /// Encode at the cursor, with placement in cells and a unique nonzero ID.
     /// Send only to a known Kitty Graphics terminal. Use `.to_vec()` to keep
     /// the bytes while painting another frame.
@@ -611,19 +630,19 @@ impl PixelSurface {
     pub fn kitty(&mut self, id: u32, cols: u32, rows: u32) -> Result<&[u8]> {
         // SAFETY: exclusive live handle. The encoder validates the placement.
         let len = unsafe { ffi::tidal_pixels_kitty(self.ctx.as_ptr(), id, cols, rows) };
-        self.output(len)
+        self.output(len, PixelError::Kitty)
     }
 
     /// Encode deletion of the Kitty image with this nonzero ID.
     pub fn remove_kitty(&mut self, id: u32) -> Result<&[u8]> {
         // SAFETY: exclusive live handle. The encoder validates the ID.
         let len = unsafe { ffi::tidal_pixels_remove_kitty(self.ctx.as_ptr(), id) };
-        self.output(len)
+        self.output(len, PixelError::Kitty)
     }
 
-    fn output(&mut self, len: u32) -> Result<&[u8]> {
+    fn output(&mut self, len: u32, failure: PixelError) -> Result<&[u8]> {
         if len == 0 {
-            return Err(Error::Pixels(PixelError::Kitty));
+            return Err(Error::Pixels(failure));
         }
         // SAFETY: called immediately after a successful encoding of len
         // bytes. The exclusive borrow prevents the next encode or resize.

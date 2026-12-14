@@ -319,6 +319,7 @@ extern "C" {
         rgb: u32,
         alpha: u32,
     ) -> f32;
+    pub fn tidal_pixels_encode_png(ctx: Context) -> u32;
     pub fn tidal_pixels_kitty(ctx: Context, id: u32, cols: u32, rows: u32) -> u32;
     pub fn tidal_pixels_remove_kitty(ctx: Context, id: u32) -> u32;
     pub fn tidal_pixels_output(ctx: Context) -> *const u8;

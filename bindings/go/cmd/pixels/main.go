@@ -6,8 +6,6 @@ package main
 import (
 	"flag"
 	"fmt"
-	"image"
-	"image/png"
 	"io"
 	"log"
 	"math"
@@ -268,17 +266,15 @@ func (c *chart) paintExport() error {
 }
 
 func writePNG(p *tidal.PixelSurface, w io.Writer) error {
-	rgb, err := p.RGB()
+	data, err := p.EncodePNG()
 	if err != nil {
 		return err
 	}
-	width, height := p.Size()
-	img := image.NewRGBA(image.Rect(0, 0, width, height))
-	for i, j := 0, 0; i < len(rgb); i, j = i+3, j+4 {
-		copy(img.Pix[j:j+3], rgb[i:i+3])
-		img.Pix[j+3] = 255
+	n, err := w.Write(data)
+	if err == nil && n != len(data) {
+		return io.ErrShortWrite
 	}
-	return png.Encode(w, img)
+	return err
 }
 
 // Only implement SixelCell for an explicit override. Plain --images=sixel

@@ -1474,6 +1474,7 @@ For repeated draws, keep `p` on your model, load only when the source changes, t
 - **Drawing.** Pixel surfaces hold up to 8,388,608 pixels with axes of 1–8192. Use `PixelRect` for geometry, `Color` for 0xRRGGBB and alpha 0–255. `PixelSurface.Metrics` and `Text` share the same advance. For host-shaped text, pass an 8-bit coverage bitmap to `Mask`.
 - **Clipping.** Call `p.Clip(area, func() error { return p.Clear(0x101321) })`. Coordinates stay absolute. Clips intersect, nest up to 32 levels and unwind even on error or panic. Use one goroutine for the full callback. Finish clipping before resizing or loading a PNG.
 - **Transfer.** `RGB` returns an independent copy. `CopyRGB` reuses a caller buffer. `WriteRGB` replaces all pixels, bypassing the clip. `Composite` scales a packed RGB source into a rectangle.
+- **PNG export.** `p.EncodePNG()` returns a Go-owned copy of the whole image as a lossless RGB8 PNG, even inside a clip. Keep the bytes after resizing or closing the surface. Large exports can exceed the decoder's 16 MiB input limit. See the [tide chart](cmd/pixels/main.go) for saving a new file.
 - **Kitty graphics.** `p.Kitty(id, cols, rows)` and `p.RemoveKitty(id)` return Go-owned command bytes without writing to a terminal. Reserve a unique nonzero image ID. Only send the bytes to a terminal known to support the protocol. Use `DrawTo` for app-managed graphics and cell fallback.
 
 ### Measure localized pixel labels
@@ -1509,7 +1510,10 @@ func main() {
     x := float32(math.Round(float64(128-m.Left-m.Right) / 2))
     advance, err := p.Text(x, 22-m.Baseline, label, font, 0xffffff, 255)
     if err != nil { panic(err) }
-    fmt.Printf("advance=%.2f fallback=%d missing=%d\n", advance, m.Fallback, m.Missing)
+    data, err := p.EncodePNG()
+    if err != nil { panic(err) }
+    fmt.Printf("advance=%.2f fallback=%d missing=%d PNG bytes=%d\n",
+        advance, m.Fallback, m.Missing, len(data))
 }
 ```
 

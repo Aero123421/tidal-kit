@@ -38,7 +38,7 @@ import (
 
 const (
 	MaxPixels     = 8 << 20  // Maximum area of an RGB surface in pixels.
-	MaxPNGBytes   = 16 << 20 // Maximum encoded PNG length.
+	MaxPNGBytes   = 16 << 20 // Maximum PNG input length for LoadPNG and LoadPNGExact.
 	MaxAtlasBytes = 16 << 20 // Maximum packed fallback atlas length.
 )
 
@@ -622,6 +622,18 @@ func (s *PixelSurface) loadPNG(data []byte, opts PNGOptions, exact bool) error {
 	}
 	st.w, st.h = int(C.tidal_pixels_width(st.ptr)), int(C.tidal_pixels_height(st.ptr))
 	return nil
+}
+
+// EncodePNG returns an owned copy of the entire image as a lossless,
+// non-interlaced RGB8 PNG, independent of the active clip. Large exports
+// may exceed the MaxPNGBytes input limit of LoadPNG and LoadPNGExact.
+func (s *PixelSurface) EncodePNG() ([]byte, error) {
+	st, err := s.acquire()
+	if err != nil {
+		return nil, err
+	}
+	defer st.mu.Unlock()
+	return st.output(C.tidal_pixels_encode_png(st.ptr))
 }
 
 // Kitty returns an owned full-image Kitty command for placement at the cursor.
