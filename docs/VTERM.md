@@ -49,6 +49,11 @@ a staged file in a temporary repository. Stream reads a pipe that stays open.
 Animations use reduced motion so time does not change the reference screen.
 Meter is an output-only command, covered separately by the progress checks.
 
+The settings test also toggles the last checkbox and compares the 44×5 and
+16×4 screens with both [layout guides](ARRANGE.md#keep-the-active-field-when-space-runs-out).
+It shrinks the form to 4×2 and 24×1, then checks that the original fields
+and the edit reappear together at 44×5.
+
 Add `--stream` for two checks of a pipe reader with a separate controlling terminal. The test writes the UTF-8 bytes for a wave emoji across two writes, an embedded terminal title sequence and a final unterminated line. It compares the three visible rows, including the replacement characters. The [pipe test](../tests/streaming.py) separately checks that partial records are withheld and no title command reaches the terminal.
 
 Use `python3 tests/vterm.py --live` with a matching Linux native library to exercise [live CLI progress](LIVE.md). It checks the cursor and the surrounding text when a joined emoji at the right edge could wrap. The test also starts a progress display at the bottom of the screen, inserts twelve permanent log records, shrinks the display, commits the result and checks that the next prompt starts on a fresh line. It then expands a new block and erases it, checking that earlier output stays in place.

@@ -84,3 +84,26 @@ Zig の `V.row` と `V.column` は描画中だけ子の数と同じ長さの指�
 | C | `tidal_arrange(&area, TIDAL_COLUMNS, 2, tracks, count, rects, &out)` | [C ヘッダー](../include/tidal.h) |
 
 縦に並べると、最下行に操作を置いたり、[編集中の文章の高さ](TEXTAREA.md#grow-a-draft-as-you-type)に合わせて入力欄を広げたりできます。カードの一覧には[タイル](TILES.ja.md)、ボタンの折り返しには[フロー](FLOW.md)、ドラッグできる境界には[分割ペイン](SPLIT.md)が使えます。[比較テスト](../tests/arrange_parity.py)で8種類のクライアントの結果を照合します。
+
+## 画面を縮めても編集中の項目を見失わないようにする
+
+`zig build scroll-form` を実行し、**Tab** を 5 回押して **Space** で週次レポートを有効にします。44 列 × 5 行の[設定画面](../examples/scroll_form.zig)には最後の 3 項目が並び、左下に全 6 項目のうち 4〜6 番目を表示中と出ます。
+
+```text
+Notifications   Tab move   Space toggle
+[x] Failed builds
+[ ] New releases
+[x] Weekly digest
+4-6/6    Save  Ctrl+S        Cancel  Esc
+```
+
+16 列 × 4 行に縮めると、保存とキャンセルのキーが最上行に移ります。左下の総数を省くと、表示範囲と **Save** の間に 1 列の余白を残せます。項目名の末尾は省略しても、チェックの有無は先頭で読めます。
+
+```text
+Ctrl+S save  Esc
+[ ] New releases
+[x] Weekly dige…
+5-6 Save  Cancel
+```
+
+24 列 × 1 行では `[x] Weekly digest` だけが残ります。**Ctrl+S** で設定を JSON として出力し、**Esc** で何も出力せず終了できます。フォームは項目の ID と設定値を保持し、編集中の項目が見えるようにスクロール位置を決めてから表示範囲を描きます。[リサイズ試験](VTERM.md)では各サイズの表示と、追加のキー操作なしで元の画面に戻ることを検証します。

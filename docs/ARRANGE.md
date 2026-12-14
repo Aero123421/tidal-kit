@@ -84,3 +84,34 @@ In Zig, `V.row` and `V.column` borrow one track per child for a draw. The list g
 | C | `tidal_arrange(&area, TIDAL_COLUMNS, 2, tracks, count, rects, &out)` | [C header](../include/tidal.h) |
 
 Use rows to pin a footer or reserve the [measured height of a draft](TEXTAREA.md#grow-a-draft-as-you-type). Use [tiles](TILES.md) for repeated cards, [flow](FLOW.md) to wrap controls and a [split](SPLIT.md) for a draggable divider. The [parity suite](../tests/arrange_parity.py) exercises identical layouts across eight clients.
+
+## Keep the active field when space runs out
+
+Run `zig build scroll-form`, press **Tab** five times and press **Space**.
+At 44×5 the [settings form](../examples/scroll_form.zig) shows the last
+three settings. The footer reports which settings are in view.
+
+```text
+Notifications   Tab move   Space toggle
+[x] Failed builds
+[ ] New releases
+[x] Weekly digest
+4-6/6    Save  Ctrl+S        Cancel  Esc
+```
+
+Shrink the window to 16×4. The shortcuts move to the top. Dropping the total
+count leaves a space between the range and **Save**. The check mark stays
+visible even when the label needs an ellipsis.
+
+```text
+Ctrl+S save  Esc
+[ ] New releases
+[x] Weekly dige…
+5-6 Save  Cancel
+```
+
+At 24×1 the whole screen reads `[x] Weekly digest`. **Ctrl+S** still writes
+the settings as JSON and **Esc** exits without writing. The form keeps the
+field ID and setting in its model. It positions the scroll window around
+that field before drawing the range. The [resize test](VTERM.md) checks
+these frames and restores the original window without another keypress.

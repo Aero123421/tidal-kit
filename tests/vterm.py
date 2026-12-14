@@ -352,6 +352,26 @@ def live_output(lib, prefix):
     print("PASS live CLI width at right edge, bottom scroll, partial edit, 12 log records, shrink, finish and clear")
 
 
+def resize_form(s):
+    """Keep the checked item in view and verify the two published frames."""
+    s.resize((44, 5))
+    s.expect("Notifications", keys=b"\x1b[I")
+    wide = s.expect("[x] Weekly digest", "4-6/6", keys=b"\t" * 5 + b" ")
+    s.resize((16, 4))
+    small = s.expect("Ctrl+S save", "5-6 Save", "Cancel", keys=b"\x1b[I")
+    for guide in ("ARRANGE.md", "ARRANGE.ja.md"):
+        doc = (ROOT / "docs" / guide).read_text(encoding="utf-8")
+        for screen in (wide, small):
+            if "\n".join(row.rstrip() for row in screen.splitlines()) not in doc:
+                raise AssertionError(f"{guide} differs from the terminal\n{screen}")
+    s.resize((4, 2))
+    s.expect("x W", "Esc", keys=b"\x1b[I")
+    s.resize((24, 1))
+    s.expect("[x] Weekly digest", keys=b"\x1b[I")
+    s.resize((44, 5))
+    s.expect(exact=wide, keys=b"\x1b[I")
+
+
 def resize_screens(lib, prefix, env, mode):
     """Shrink live interfaces past their minimum size and restore all cells."""
     sys.path.insert(0, str(ROOT / "tools"))
@@ -415,6 +435,8 @@ def resize_screens(lib, prefix, env, mode):
                         s.resize(size)
                         labels = compact if size == (16, 4) else ()
                         s.expect(*labels, keys=b"\x1b[I", exact=initial if size == (40, 10) else None)
+                    if name == "scroll-form":
+                        resize_form(s)
                     s.finish(b"\x03", b"" if name == "compose" else None)
             except (AssertionError, OSError, subprocess.TimeoutExpired) as exc:
                 raise SystemExit(f"FAIL resize {name} {mode} {size}: {exc}") from exc
