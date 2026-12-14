@@ -48,6 +48,37 @@ The local [wheel builder](build_wheels.py) uses `dist/<host>` if the host's shar
 
 Wheels and generated projects include `py.typed`. Type an event handler as `def update(event: Event) -> Optional[Action]` with `Event` and `Action` from `tidal` and `Optional` from `typing`. Narrow with `isinstance(event, KeyEvent)` before reading keyboard fields. See the [external type-checking example](../../tests/python_consumer.py).
 
+## Pick one or more rows in a script
+
+Save this as `choose.py` and run `python3 choose.py > job.txt` from a terminal. Type to filter, move with the arrows or click a row, then press Enter. The script prints only the selected job ID.
+
+```python
+from tidal import pick
+
+jobs = [("build", "Build"), ("unit", "Unit tests"), ("smoke", "Smoke tests")]
+labels = [label for _, label in jobs]
+index = pick(labels, controlling_tty=True, handle_signals="cli")
+if index is not None:
+    print(jobs[index][0])
+```
+
+For a checklist, keep `jobs` and `labels` and replace the call and output with the following.
+
+```python
+from tidal import pick_many
+
+indices = pick_many(labels, controlling_tty=True, handle_signals="cli")
+if indices is not None:
+    for index in indices:
+        print(jobs[index][0])
+```
+
+- Results are original zero-based indices, even for duplicate labels. Check `is not None` because zero is a valid answer. Esc, Ctrl+C or EOF returns `None` and discards any checks.
+- In `pick_many`, Tab toggles and advances, F2 or a click toggles in place, Ctrl+T toggles all matches and Space filters. Enter returns a tuple of checked indices in input order, including hidden checks. With nothing checked, Enter selects the current row.
+- Pass 1–131,072 strings, at most 16 MiB of UTF-8 including a separator per label. An empty iterable or embedded NUL raises `ValueError` before terminal entry. The query fits 1,024 UTF-8 bytes. A pasted line may end in CR, LF or CRLF. After rejected input, edit or move before confirming.
+- Both helpers open and restore their own `App`. By default stdin and stdout must both be terminals. Use `controlling_tty=True` for pipes. A missing or busy terminal or failed restoration raises `OSError`. On Linux and macOS `inline_rows=4` reserves four rows and turns off the mouse.
+- Signals belong to the host by default. For a standalone command on the main thread, `handle_signals="cli"` uses [App's signal handling](#exit-a-standalone-cli-on-posix-signals). On handled SIGTERM or SIGHUP the helpers raise `SystemExit(128 + signum)` after cleanup. Windows leaves signals unchanged. Inside an existing app, use [Picker or MultiPicker](#filter-records-and-compose-a-draft) directly.
+
 ## Render a status line
 
 Save this as `status.py` and run `.venv/bin/python status.py`. It prints a plain snapshot and checks that rendering an unchanged grid produces no extra output. It works without a terminal.

@@ -29,7 +29,7 @@ from tidal import (Action, App, Attr, Batch, Cell, Decoder, FocusEvent, ImageMet
                    MouseEvent, MousePixel, PasteEvent, PixelSurface, ImageViewport, Sampling,
                    PngError, PngStatus, Tidal, Canvas, Layer, DiffView, DiffInfo,
                    VectorPath, PathCommand as P, PathBounds, PathNearest, Transform, FillRule,
-                   TextArea, TextAreaState, Picker, MultiPicker, CommandPalette, Command, Edit,
+                   TextArea, TextAreaState, Picker, MultiPicker, pick, pick_many, CommandPalette, Command, Edit,
                    Choice, VirtualList, TestScreen, Theme, Focus, Region, Route, Split, SplitLayout,
                    PaneMap, Gesture, GestureResult, Slider, SliderResult)
 
@@ -5043,6 +5043,125 @@ class TestDataGrid(unittest.TestCase):
         grid.close()
         with self.assertRaisesRegex(RuntimeError, "closed"):
             grid.width(0)
+
+
+class TestPick(unittest.TestCase):
+    def test_validation_before_terminal_entry(self):
+        for prompt in (pick, pick_many):
+            with self.subTest(prompt=prompt), patch.object(App, "__enter__") as enter:
+                for labels, error in [(iter(()), ValueError), (["a\0b"], ValueError),
+                                      ("abc", TypeError), (["a", 1], TypeError)]:
+                    with self.assertRaises(error):
+                        prompt(labels)
+                with self.assertRaises(TypeError):
+                    prompt(["one"], controlling_tty=1)
+                with self.assertRaises(ValueError):
+                    prompt(["one"], inline_rows=8193)
+                enter.assert_not_called()
+
+    def test_eof_and_terminal_errors(self):
+        for prompt in (pick, pick_many):
+            with self.subTest(prompt=prompt), legacy_app_api() as bind:
+                api = bind.return_value
+                api.tidal_app_open_ex.return_value = None
+                with self.assertRaisesRegex(OSError, "exclusive TTY"):
+                    prompt(["one"])
+                api.tidal_app_open_ex.return_value = 1
+                api.tidal_app_poll.return_value = 0
+                self.assertIsNone(prompt(["one"]))
+                api.tidal_app_close.return_value = 0
+                with patch.object(App, "run", side_effect=lambda draw, update: update(KeyEvent("enter"))):
+                    with self.assertRaisesRegex(OSError, "restore the terminal"):
+                        prompt(["one"])
+
+    def test_resize_and_rejected_paste_block_confirmation(self):
+        def run(draw, update):
+            with TestScreen(4, 1, draw, update) as screen:
+                screen.assert_snapshot("Grow")
+                self.assertIs(screen.feed(b"\r"), Action.IGNORE)
+                screen.resize(40, 6)
+                for data in (b"\n", b"a\nb\r\n", b"\xff", b"x" * 1025):
+                    screen.send(PasteEvent(data))
+                    self.assertIs(screen.feed(b"\r"), Action.REDRAW)
+                    self.assertIn("Input rejected", screen.snapshot())
+                    screen.feed(b"\x15")  # Ctrl+U
+                screen.send(PasteEvent(b"one\n", truncated=True))
+                self.assertIs(screen.feed(b"\r"), Action.REDRAW)
+                self.assertIs(screen.feed(b"\x15\x1b[B\r"), Action.QUIT)
+
+        with legacy_app_api(), patch.object(App, "run", side_effect=run):
+            self.assertEqual(pick(["one", "two"]), 1)
+            self.assertEqual(pick_many(["one", "two"]), (1,))
+
+
+@unittest.skipUnless(sys.platform == "linux", "Requires a Linux controlling PTY")
+class TestPickTerminal(unittest.TestCase):
+    def prompt(self, name, keys, expected, *, cli=True, redirected=True, rows=0):
+        import fcntl
+        import select
+        import signal
+        import subprocess
+        import termios
+        import time
+        from pathlib import Path
+
+        with ExitStack() as stack:
+            master, slave = os.openpty()
+            stack.callback(os.close, master)
+            stack.callback(os.close, slave)
+            fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 8, 60, 0, 0))
+            before = termios.tcgetattr(slave)
+            script = f"""
+import fcntl, sys, termios
+from tidal import {name}
+fcntl.ioctl({slave}, termios.TIOCSCTTY, 0)
+labels = sys.stdin.readline().split() if {redirected} else ["Build", "Test", "Test"]
+result = {name}(iter(labels), controlling_tty={redirected}, inline_rows={rows},
+                mode="mono", handle_signals={("cli" if cli else False)!r})
+if result is not None:
+    print(result, file=sys.stdout if {redirected} else sys.stderr)
+"""
+            flag = "-I" if sys.flags.isolated else "-E"
+            pipe = subprocess.PIPE if redirected else slave
+            child = stack.enter_context(subprocess.Popen(
+                [sys.executable, flag, "-c", script], cwd=Path(tidal.__file__).parent,
+                stdin=pipe, stdout=pipe, stderr=subprocess.PIPE, pass_fds=(slave,), start_new_session=True))
+            stack.callback(child.kill)
+            if redirected:
+                child.stdin.write(b"Build Test Test\n")
+                child.stdin.flush()
+            # Wait for the first frame, never race input against raw-mode setup.
+            frame = bytearray()
+            deadline = time.monotonic() + 5
+            while b"Build" not in frame and child.poll() is None:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    self.fail(f"No prompt in {frame!r}")
+                if select.select([master], [], [], min(remaining, 0.1))[0]:
+                    frame.extend(os.read(master, 4096))
+            if keys is None:
+                child.send_signal(signal.SIGTERM)
+            else:
+                os.write(master, keys)
+            out, err = child.communicate(timeout=5)
+            self.assertEqual(child.returncode, 128 + signal.SIGTERM if keys is None else 0, err)
+            self.assertIn(b"Build", frame)
+            self.assertEqual((out, err), (expected, b"") if redirected else (None, expected))
+            self.assertEqual(termios.tcgetattr(slave), before)
+
+    def test_keyboard_mouse_and_pipeline(self):
+        self.prompt("pick", b"\r", b"0\n")
+        self.prompt("pick", b"\x1b[200~Test\r\n\x1b[201~\x1b[B\r", b"2\n")
+        self.prompt("pick", b"\x1b[<0;3;3M\x1b[<0;3;3m\r", b"1\n")
+        self.prompt("pick_many", b"\x1b[B\x1b[B\tBuild\t\r", b"(0, 2)\n")
+        self.prompt("pick_many", b"\r", b"(0,)\n", rows=3)
+
+    def test_cancellation(self):
+        self.prompt("pick", b"\x03", b"", cli=False, redirected=False)
+        self.prompt("pick_many", b"\t\x03", b"")
+        self.prompt("pick_many", b"\t\x1b", b"")
+        self.prompt("pick_many", b"\t\x1b[200~bad\nline\x1b[201~\r\x03", b"")
+        self.prompt("pick", None, b"")
 
 
 class TestMultiPicker(unittest.TestCase):

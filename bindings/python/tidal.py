@@ -39,7 +39,7 @@ __all__ = ["Tidal", "Canvas", "Layer", "Cell", "Attr", "Mode", "Batch", "Decoder
            "Scale", "SeriesPoint", "TracePlot", "PixelTrace", "SampleRange", "Brush", "BrushResult",
            "Bezier", "Transition", "TransitionSample", "FrameInfo",
            "Field", "FieldResult", "FieldState", "FilterIndex", "find",
-           "TextArea", "TextAreaState", "Edit", "Picker", "MultiPicker", "Choice", "Command",
+           "TextArea", "TextAreaState", "Edit", "Picker", "MultiPicker", "pick", "pick_many", "Choice", "Command",
            "CommandPalette", "VirtualList", "Theme", "TestScreen", "Focus", "Region", "Route",
            "DataGrid", "GridState", "GridEffect", "GridRect", "GridSpan", "GridFrame", "Tiles",
            "Split", "SplitLayout", "Slider", "SliderResult", "Popup", "place_popup", "ImageMetrics", "PaneMap"]
@@ -4925,6 +4925,9 @@ class Choice(Enum):
     DISABLED = 5
 
 
+_QUERY_BYTES = 1024
+
+
 class _Filter(_Widget):
     @property
     def query(self) -> str:
@@ -4950,7 +4953,7 @@ class _Filter(_Widget):
                 raise TypeError("Expected pasted bytes")
             # Force the native rejection latch for truncated/oversized input.
             # A following Enter must never accept the previous selection.
-            data = b"\xff" if _flag(event.truncated) or len(event.data) > 1024 else event.data
+            data = b"\xff" if _flag(event.truncated) or len(event.data) > _QUERY_BYTES else event.data
             self._dispatch(_EVENT.pack(4, 0, 0, 0, 0, 0))
             for byte in data:
                 self._dispatch(_EVENT.pack(5, 0, byte, 0, 0, 0))
@@ -5040,6 +5043,66 @@ class MultiPicker(_Picker):
         """Check or uncheck one original label without moving the cursor."""
         if not self._api.set_checked(self._ctx, _uint(index, 0xFFFFFFFF), _flag(checked)):
             raise ValueError("Index outside picker labels")
+
+
+def _run_pick(picker: _Picker, controlling_tty: bool, inline_rows: int, mode: Optional[_Mode],
+              handle_signals: Union[bool, Literal["cli"]], library: _Library) -> bool:
+    if not picker.count:
+        raise ValueError("Expected at least one label")
+    chosen = False
+
+    def update(event: Event) -> Action:
+        nonlocal chosen
+        # Allow one copied line, including its terminator. Pass invalid input
+        # through to the widget so Enter cannot confirm a stale selection.
+        if isinstance(event, PasteEvent) and event.data.endswith((b"\r", b"\n")):
+            line = event.data[:-2] if event.data.endswith(b"\r\n") else event.data[:-1]
+            if line:
+                event = PasteEvent(line, event.truncated)
+        result = picker.handle(event)
+        if result in (Choice.CHOSEN, Choice.CANCELLED):
+            chosen = result is Choice.CHOSEN
+            return Action.QUIT
+        return Action.IGNORE if result is Choice.IGNORED else Action.REDRAW
+
+    with App(mouse=inline_rows == 0, controlling_tty=controlling_tty, inline_rows=inline_rows,
+             mode=mode, max_paste_bytes=_QUERY_BYTES + 2, handle_signals=handle_signals, library=library) as app:
+        app.run(picker.draw, update)
+    if app.termination_signal is not None:
+        raise SystemExit(128 + app.termination_signal)
+    return chosen
+
+
+def pick(labels: Iterable[str], *, controlling_tty: bool = False, inline_rows: int = 0,
+         mode: Optional[_Mode] = None, handle_signals: Union[bool, Literal["cli"]] = False,
+         library: _Library = None) -> Optional[int]:
+    """Search a nonempty list and return the original zero-based index.
+
+    Enter confirms. Esc, Ctrl+C or EOF returns None. Terminal failures raise
+    OSError. Set controlling_tty=True to leave stdin and stdout free for pipes.
+    Inline rows disable the mouse and require Linux or macOS. Signal handling
+    follows App. With True or "cli", handled SIGTERM and SIGHUP raise
+    SystemExit(128 + signum) after terminal restoration.
+    """
+    with Picker(labels, library=library) as picker:
+        if _run_pick(picker, controlling_tty, inline_rows, mode, handle_signals, library):
+            return picker.selected
+        return None
+
+
+def pick_many(labels: Iterable[str], *, controlling_tty: bool = False, inline_rows: int = 0,
+              mode: Optional[_Mode] = None, handle_signals: Union[bool, Literal["cli"]] = False,
+              library: _Library = None) -> Optional[tuple[int, ...]]:
+    """Return checked zero-based indices in input order, or None on cancellation.
+
+    Tab toggles and advances. Enter confirms all checks, including hidden
+    ones, or selects the current row if none are checked. Input, terminal
+    options and signal handling are the same as for pick().
+    """
+    with MultiPicker(labels, library=library) as picker:
+        if _run_pick(picker, controlling_tty, inline_rows, mode, handle_signals, library):
+            return picker.checked
+        return None
 
 
 @dataclass(frozen=True)

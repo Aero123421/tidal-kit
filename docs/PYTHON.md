@@ -55,6 +55,37 @@ wheel と生成したプロジェクトには `py.typed` を含めています�
 
 画像用ライブラリは最初に `PixelSurface`、[画像の表示や色の選択に使う `ImageViewport`](VIEWPORT.ja.md) または `VectorPath` を作成したときに読み込みます。通常は Python ファイルの隣のライブラリを使います。ソースツリーの場合のみ zig-out、対応 OS の dist の順にも探します。独自のライブラリを指定する場合は、信頼できるファイルのパスを `Tidal(..., library=path)`、`App(library=path)`、`Decoder(library=path)` または `PixelSurface(..., library=path)` に渡します。
 
+## スクリプトで候補を 1 件または複数選ぶ
+
+次の例を `choose.py` に保存し、端末で `python3 choose.py > job.txt` を実行します。文字を入力して絞り込み、矢印キーかクリックで行を選び、Enter で確定します。ファイルにはジョブの ID だけが入ります。
+
+```python
+from tidal import pick
+
+jobs = [("build", "Build"), ("unit", "Unit tests"), ("smoke", "Smoke tests")]
+labels = [label for _, label in jobs]
+index = pick(labels, controlling_tty=True, handle_signals="cli")
+if index is not None:
+    print(jobs[index][0])
+```
+
+複数選択には `jobs` と `labels` を残し、呼び出しと出力を次のように置き換えます。
+
+```python
+from tidal import pick_many
+
+indices = pick_many(labels, controlling_tty=True, handle_signals="cli")
+if indices is not None:
+    for index in indices:
+        print(jobs[index][0])
+```
+
+- 同じラベルが複数あっても、元の順序に基づく 0 始まりのインデックスが返ります。先頭の 0 も有効なので `is not None` で判定します。Esc、Ctrl+C、EOF ではチェックを含めて選択を破棄し、`None` を返します。
+- `pick_many` では Tab でチェックを切り替えて次へ進み、F2 やクリックでその行を切り替えます。Ctrl+T は一致する全行の切り替え、Space は検索文字の入力です。Enter で非表示のチェックを含むインデックスを元の順序でタプルにして返します。チェックが 0 件なら現在の行を選びます。
+- ラベルは 1～131,072 件で、各ラベルの区切りを含め UTF-8 で合計 16 MiB 以内です。候補が空の場合や NUL を含む場合は端末を開く前に `ValueError` が発生します。検索文字列は UTF-8 で 1,024 バイト以内です。貼り付け時には末尾の改行 1 つ（CR、LF、CRLF）を取り除きます。入力が拒否されたら、編集するか選択を移動してから確定します。
+- いずれも `App` で端末を開き、復元してから結果を返します。既定では標準入力と標準出力の両方に端末が必要です。パイプを使う場合は `controlling_tty=True` を指定します。端末を確保または復元できない場合は `OSError` が発生します。Linux と macOS では `inline_rows=4` で 4 行を確保し、マウス入力を無効にできます。
+- シグナルは既定で呼び出し元が管理します。単独の CLI ではメインスレッドで `handle_signals="cli"` を指定すると、`App` が処理した SIGTERM または SIGHUP に対し、復元後に `SystemExit(128 + signum)` が発生します。Windows のシグナル処理は変わりません。既存のアプリには `Picker` または `MultiPicker` を組み込みます。
+
 ## 既存のアプリに描画を追加する
 
 ```python
