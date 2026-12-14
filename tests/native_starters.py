@@ -89,6 +89,24 @@ class NativeStarters(unittest.TestCase):
             env.pop(key, None)
         return subprocess.check_output(cmd, cwd=app, env=env, stdin=subprocess.DEVNULL, timeout=30)
 
+    def check_options(self, exe):
+        for flag in ("--help", "-h"):
+            help_text = self.launch(exe, flag)
+            self.assertEqual(help_text.returncode, 0)
+            self.assertIn(b"--snapshot", help_text.stdout)
+            self.assertEqual(help_text.stderr, b"")
+        for args in (("--typo",), ("--snapshot", "extra"), ("-h", "--snapshot")):
+            invalid = self.launch(exe, *args)
+            self.assertNotEqual(invalid.returncode, 0)
+            self.assertEqual(invalid.stdout, b"")
+            self.assertIn(b"usage:", invalid.stderr)
+
+    def launch(self, exe, *args):
+        env = self.env.copy()
+        env.pop("LD_LIBRARY_PATH", None)
+        return subprocess.run([exe, *args], cwd=self.work, env=env, stdin=subprocess.DEVNULL,
+                              capture_output=True, timeout=15)
+
     def test_c_starters(self):
         for template in ("counter", "queue"):
             with self.subTest(template=template):
@@ -103,6 +121,7 @@ class NativeStarters(unittest.TestCase):
                 frame = self.invoke(self.work, binary, "--snapshot")
                 self.assertNotIn(b"\x1b", frame)
                 if template == "counter":
+                    self.check_options(binary)
                     self.assertEqual([line.rstrip() for line in frame.splitlines()],
                                      [b"Count   0", b"Enter / click  +1       Esc  quit"])
                 else:
@@ -188,30 +207,15 @@ class NativeStarters(unittest.TestCase):
 
         exe = binary.rename(self.work / f"{language}-{template}")
         shutil.rmtree(app)
-        env = self.env.copy()
-        env.pop("LD_LIBRARY_PATH", None)
-
-        def launch(*args):
-            return subprocess.run([exe, *args], cwd=self.work, env=env, stdin=subprocess.DEVNULL,
-                                  capture_output=True, timeout=15)
-
-        run = launch("--snapshot")
+        run = self.launch(exe, "--snapshot")
         self.assertEqual(run.returncode, 0, run.stderr)
         self.assertEqual(run.stderr, b"")
+        if template in ("counter", "projects"):
+            self.check_options(exe)
         if template == "counter":
             self.assertEqual(run.stdout, COUNTER_FRAME)
-            for flag in ("--help", "-h"):
-                help_text = launch(flag)
-                self.assertEqual(help_text.returncode, 0)
-                self.assertIn(b"--snapshot", help_text.stdout)
-                self.assertEqual(help_text.stderr, b"")
-            for args in (("--typo",), ("--snapshot", "extra"), ("-h", "--snapshot")):
-                invalid = launch(*args)
-                self.assertNotEqual(invalid.returncode, 0)
-                self.assertEqual(invalid.stdout, b"")
-                self.assertIn(b"usage:", invalid.stderr)
             # Redirected I/O must reach the app's TTY check, even without the SDK.
-            interactive = launch()
+            interactive = self.launch(exe)
             self.assertEqual(interactive.returncode, 1, interactive)
             self.assertIn(b"terminal", interactive.stderr.lower())
             self.assertEqual(interactive.stdout, b"")

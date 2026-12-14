@@ -57,6 +57,10 @@ class Zig17(TerminalTest):
 
         sdk = stage("linux-x64")
         build(binding, "test", "install")
+        preview = subprocess.check_output(
+            [zig, "build", "-j1", "--system", packages, "run", "--", "--snapshot"],
+            cwd=binding, env=env, stdin=subprocess.DEVNULL, timeout=60)
+        self.assertEqual(preview, b"Count 0      \n+ add  q quit")
         snapshot = self.exercise_apps(binding / "zig-out/bin", env)
         unsupported = subprocess.run(
             [zig, "build", "--system", packages, "-Dtarget=x86_64-windows"],
@@ -108,6 +112,18 @@ class Zig17(TerminalTest):
                     self.assertEqual(self.exercise_apps(binaries, env, (qemu,)), snapshot)
 
     def exercise_apps(self, binaries, env, runner=()):
+        for args in [("--help",), ("-h",), ("--typo",), ("--snapshot", "extra"), ("-h", "--snapshot")]:
+            result = subprocess.run([*runner, binaries / "counter", *args], cwd=self.cwd, env=env,
+                                    stdin=subprocess.DEVNULL, capture_output=True, timeout=TIMEOUT)
+            if args in [("--help",), ("-h",)]:
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn(b"--snapshot", result.stdout)
+                self.assertEqual(result.stderr, b"")
+            else:
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(result.stdout, b"")
+                self.assertIn(b"usage: counter", result.stderr)
+
         def counter():
             self.output.clear()
             self.cursor = 0

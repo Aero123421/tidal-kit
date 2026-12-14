@@ -288,9 +288,10 @@ impl App for Projects {
 }
 
 fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
-    let mut app = Projects::new()?;
+    const USAGE: &str = "usage: projects [--snapshot]";
     match env::args_os().skip(1).collect::<Vec<_>>().as_slice() {
         [] => {
+            let mut app = Projects::new()?;
             run_standalone(
                 &mut app,
                 Options {
@@ -310,10 +311,22 @@ fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
             let mut ui = Tidal::new(80, 12)?;
             // A text snapshot has no background color for partial downward bars.
             ui.set_mode(tidal_kit::Mode::Mono)?;
-            app.draw(&mut ui)?;
-            write!(io::stdout().lock(), "{}", ui.snapshot()?)?;
+            Projects::new()?.draw(&mut ui)?;
+            let mut out = io::stdout().lock();
+            write!(out, "{}", ui.snapshot()?)?;
+            out.flush()?;
         }
-        _ => return Err("usage: projects [--snapshot]".into()),
+        [arg] if arg == "--help" || arg == "-h" => {
+            writeln!(
+                io::stdout().lock(),
+                "{USAGE}\nType to filter. Use the arrows to select. Enter prints the label. Esc quits.\n\
+                 --snapshot  Print an 80 x 12 preview without opening a terminal."
+            )?;
+        }
+        _ => {
+            eprintln!("{USAGE}");
+            std::process::exit(1);
+        }
     }
     Ok(())
 }

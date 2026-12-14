@@ -7,7 +7,8 @@ typedef struct { uint64_t count; } Counter;
 
 static int draw(void *model, tidal_ctx *ctx, tidal_rect screen) {
     const Counter *c = model;
-    const char help[] = "Enter / click  +1       Esc  quit";
+    const char *hint = screen.w >= 33 ? "Enter / click  +1       Esc  quit"
+                      : screen.w >= 12 ? "Enter +1 Esc" : "Esc";
     const uint32_t bg = 0x0b0e18;
     char line[32];
     int n = snprintf(line, sizeof line, "Count   %" PRIu64, c->count);
@@ -17,7 +18,7 @@ static int draw(void *model, tidal_ctx *ctx, tidal_rect screen) {
     tidal_clear(ctx, bg);
     tidal_text(ctx, 0, 0, screen.w, line, (uint32_t)n, 0x69e1e5, bg, TIDAL_BOLD);
     if (screen.h > 1)
-        tidal_text(ctx, 0, 1, screen.w, help, sizeof help - 1, 0xf2f1fc, bg, 0);
+        tidal_text(ctx, 0, 1, screen.w, hint, (uint32_t)strlen(hint), 0xf2f1fc, bg, 0);
     return 1;
 }
 
@@ -45,13 +46,18 @@ static int snapshot(Counter *c) {
 }
 
 int main(int argc, char **argv) {
+    const char usage[] = "usage: counter [--snapshot]";
     Counter c = {0};
     const tidal_program app = {.draw = draw, .update = update, .mouse = 1, .flags = TIDAL_STANDALONE};
     const char *error;
     if (argc == 1) error = tidal_run(&app, &c);
     else if (argc == 2 && !strcmp(argv[1], "--snapshot"))
         error = snapshot(&c) ? NULL : "Cannot export counter";
-    else error = "Usage: counter [--snapshot]";
+    else if (argc == 2 && (!strcmp(argv[1], "--help") || !strcmp(argv[1], "-h"))) {
+        int n = printf("%s\nPress Enter or click to count. Esc quits.\n"
+                       "--snapshot  Print a plain preview without opening a terminal.\n", usage);
+        error = n >= 0 && fflush(stdout) == 0 ? NULL : "Cannot print help";
+    } else error = usage;
     if (error) fprintf(stderr, "%s\n", error);
     return error != NULL;
 }

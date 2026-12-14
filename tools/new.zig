@@ -49,7 +49,8 @@ fn guide(template: Template) []const u8 {
         \\
     ;
     return switch (template) {
-        .counter => "# Counter\n\nPress Enter or click to increment. Esc quits.\n\n" ++ body,
+        .counter => "# Counter\n\nPress Enter or click to increment. Esc quits. Preview without a terminal\n" ++
+            "with `zig build run -- --snapshot`.\n\n" ++ body,
         .projects => "# Projects\n\nType `invoice` and press Enter to review. Press Enter again to mark the\n" ++
             "item complete. Ctrl+Q quits and discards the changes. Preview without a\n" ++
             "terminal with `zig build run -- --snapshot 60 17` or export an SVG with\n" ++

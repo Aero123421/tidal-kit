@@ -50,7 +50,7 @@ pub fn build(b: *std.Build) void {
         test_step.dependOn(&b.addRunArtifact(tests).step);
         const run = b.addRunArtifact(exe);
         run.stdio = .inherit;
-        if (!std.mem.eql(u8, example.step, "run")) run.addPassthruArgs();
+        run.addPassthruArgs();
         const step = b.step(example.step, example.help);
         step.dependOn(&run.step);
     }

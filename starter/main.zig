@@ -13,14 +13,48 @@ const Counter = struct {
     }
     pub fn draw(self: *Counter, c: ui.Canvas, _: ui.app.Frame) void {
         c.clear(.{ .bg = 0x0b0e18 });
-        const v = ui.widgets.panel(ui.layout.center(c, 42, 7), "Tidal Kit", .{});
-        _ = v.print(2, 1, "カウント   {d}", .{self.count}, .{ .fg = 0x69e1e5, .bg = 0x0b0e18 });
-        _ = v.text(2, 3, "Enter / click  +1       Esc  quit", .{ .bg = 0x0b0e18 });
+        var v = c;
+        if (c.w >= 42 and c.h >= 7) {
+            const panel = ui.widgets.panel(ui.layout.center(c, 42, 7), "Tidal Kit", .{});
+            v = panel.view(panel.bounds().inset(2, 1));
+        }
+        const label = "カウント   ";
+        const fits = ui.unicode.width(label) + std.fmt.count("{d}", .{self.count}) <= v.w;
+        _ = v.print(0, 0, "{s}{d}", .{ if (fits) label else "", self.count }, .{ .fg = 0x69e1e5, .bg = 0x0b0e18 });
+        if (v.h > 1) {
+            const hint = switch (v.w) {
+                0...11 => "Esc",
+                12...32 => "Enter +1 Esc",
+                else => "Enter / click  +1       Esc  quit",
+            };
+            _ = v.text(0, @min(v.h - 1, 2), hint, .{ .bg = 0x0b0e18 });
+        }
     }
 };
 pub fn main() !void {
+    const usage = "usage: counter [--snapshot]\n" ++
+        "Press Enter or click to count. Esc quits.\n" ++
+        "--snapshot  Print a plain preview without opening a terminal.\n";
+    const a = std.heap.page_allocator;
+    var args = try std.process.argsWithAllocator(a);
+    defer args.deinit();
+    _ = args.skip();
     var model = Counter{};
-    try ui.run(std.heap.page_allocator, &model, .{ .terminal = .{ .standalone = true, .mouse = true } });
+    const arg = args.next() orelse return ui.run(a, &model, .{ .terminal = .{ .standalone = true, .mouse = true } });
+    const out = std.io.getStdOut();
+    if (args.next() == null) {
+        if (std.mem.eql(u8, arg, "--help") or std.mem.eql(u8, arg, "-h")) return out.writeAll(usage);
+        if (std.mem.eql(u8, arg, "--snapshot")) {
+            var screen = try ui.testing.init(a, &model, 42, 7, .{});
+            defer screen.deinit();
+            _ = screen.step(0);
+            const text = try screen.text(a);
+            defer a.free(text);
+            return ui.terminal.writeUtf8(out, text);
+        }
+    }
+    std.debug.print("{s}", .{usage});
+    std.process.exit(1);
 }
 
 test "the interactive model also works without a terminal" {
@@ -33,5 +67,11 @@ test "the interactive model also works without a terminal" {
     try std.testing.expect(screen.step(0).?.bytes > 0);
     try screen.expectContains("カウント   1");
     try std.testing.expect(screen.step(1000) == null);
+    try screen.resize(12, 2);
+    _ = screen.step(0);
+    try screen.expectContains("カウント   1\nEnter +1 Esc");
+    try screen.resize(1, 1);
+    _ = screen.step(0);
+    try screen.expectContains("1");
     try std.testing.expect(screen.press(.escape) == .quit);
 }

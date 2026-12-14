@@ -3,7 +3,6 @@ package main
 
 import (
 	"fmt"
-	"log"
 	"os"
 
 	ui "github.com/Aero123421/tidal-kit/bindings/go/v2"
@@ -409,11 +408,22 @@ func run(snapshot bool) error {
 }
 
 func main() {
-	snapshot := len(os.Args) == 2 && os.Args[1] == "--snapshot"
-	if len(os.Args) > 1 && !snapshot {
-		log.Fatal("usage: projects [--snapshot]")
+	const usage = "usage: projects [--snapshot]"
+	var err error
+	switch {
+	case len(os.Args) == 1:
+		err = run(false)
+	case len(os.Args) == 2 && os.Args[1] == "--snapshot":
+		err = run(true)
+	case len(os.Args) == 2 && (os.Args[1] == "--help" || os.Args[1] == "-h"):
+		_, err = fmt.Println(usage + "\nType to filter. Use the arrows to select. Enter prints the label. Esc quits.\n" +
+			"--snapshot  Print an 80 x 12 preview without opening a terminal.")
+	default:
+		fmt.Fprintln(os.Stderr, usage)
+		os.Exit(1)
 	}
-	if err := run(snapshot); err != nil {
-		log.Fatal(err)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
 	}
 }

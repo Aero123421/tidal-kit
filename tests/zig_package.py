@@ -121,8 +121,21 @@ with TemporaryDirectory(prefix="tidal downstream ") as temp:
             return subprocess.run(argv, cwd=moved, check=True, stdin=subprocess.DEVNULL,
                                   stdout=subprocess.PIPE, timeout=180).stdout
 
+        if binary == "counter":
+            preview = output([exe, "--snapshot"])
+            if "カウント   0".encode() not in preview or b"\x1b" in preview:
+                raise RuntimeError(f"Invalid counter preview: {preview!r}")
+            for flag in ("--help", "-h"):
+                if b"--snapshot" not in output([exe, flag]):
+                    raise RuntimeError(f"Missing counter preview option in {flag}")
+            for args in [("--typo",), ("--snapshot", "extra"), ("-h", "--snapshot")]:
+                result = subprocess.run([exe, *args], cwd=moved, stdin=subprocess.DEVNULL,
+                                        capture_output=True, timeout=15)
+                if result.returncode == 0 or result.stdout or b"usage: counter" not in result.stderr:
+                    raise RuntimeError(f"Invalid counter invocation: {result!r}")
+
         previews = {
-            "counter": (),
+            "counter": (["--snapshot"],),
             "projects": (["--snapshot", "60", "17"], ["--svg", "84", "20"]),
             "compose": (["--snapshot"],),
             "jobs": (["--snapshot"],),

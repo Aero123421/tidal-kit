@@ -19,6 +19,7 @@ Run these commands from the extracted release with Zig 0.17.1 on PATH.
 ```sh
 cd bindings/zig17
 zig build test
+zig build run -- --snapshot
 zig build run
 ```
 

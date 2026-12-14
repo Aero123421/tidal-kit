@@ -493,6 +493,17 @@ class Queue(TerminalTest):
         self.assertNotIn(b"Ready for print", self.output)
         self.finish(b"\033")
 
+    def test_starter_compact(self):
+        self.resize(12, 2)
+        self.launch("starter")
+        self.expect("Enter +1 Esc")
+        self.resize(4, 2)
+        self.expect("Esc")
+        self.resize(1, 1)
+        self.expect("m0")
+        self.command(b"\r", "m1")
+        self.finish(b"\033")
+
     def test_starter_sigterm(self):
         # The session leader forwards SIGTERM and checks termios before it
         # exits, while the controlling PTY is still available on Darwin.

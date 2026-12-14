@@ -22,15 +22,45 @@ const Counter = struct {
     pub fn draw(self: Counter, canvas: t.Canvas) !void {
         canvas.clear(0);
         var buf: [40]u8 = undefined;
-        const title = try std.fmt.bufPrint(&buf, "Count {d}", .{self.count});
+        var title = try std.fmt.bufPrint(&buf, "Count {d}", .{self.count});
+        if (title.len > canvas.w) title = try std.fmt.bufPrint(&buf, "{d}", .{self.count});
         _ = try canvas.text(0, 0, title, .{ .fg = 0x80ffff, .attrs = t.c.TIDAL_BOLD });
-        _ = try canvas.text(0, 1, "+ add  q quit", .{});
+        if (canvas.h > 1) {
+            const hint = if (canvas.w >= 13) "+ add  q quit" else if (canvas.w >= 6) "q quit" else "q";
+            _ = try canvas.text(0, 1, hint, .{});
+        }
     }
 };
 
-pub fn main() !void {
+pub fn main(init: std.process.Init) !void {
+    const usage = "usage: counter [--snapshot]\n" ++
+        "Press + to count. Press q to quit.\n" ++
+        "--snapshot  Print a plain preview without opening a terminal.\n";
+    var args = init.minimal.args.iterate();
+    _ = args.skip();
     var counter: Counter = .{};
-    try t.App.run(.{ .standalone = true }, &counter);
+    const arg = args.next() orelse return t.App.run(.{ .standalone = true }, &counter);
+    const out = std.Io.File.stdout();
+    if (args.next() == null) {
+        if (std.mem.eql(u8, arg, "--help") or std.mem.eql(u8, arg, "-h"))
+            return out.writeStreamingAll(init.io, usage);
+        if (std.mem.eql(u8, arg, "--snapshot")) {
+            const canvas = try t.Canvas.init(13, 2);
+            defer canvas.deinit();
+            try counter.draw(canvas);
+            var buf: [64]u8 = undefined;
+            return out.writeStreamingAll(init.io, try canvas.snapshot(&buf));
+        }
+    }
+    std.process.fatal("{s}", .{usage});
+}
+
+test "counter on a single row" {
+    const canvas = try t.Canvas.init(2, 1);
+    defer canvas.deinit();
+    try (Counter{ .count = 42 }).draw(canvas);
+    var buf: [2]u8 = undefined;
+    try std.testing.expectEqualStrings("42", try canvas.snapshot(&buf));
 }
 
 test "counter canvas" {
