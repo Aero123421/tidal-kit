@@ -216,7 +216,7 @@ pub fn choose(session: *Session, allocator: std.mem.Allocator, packed_labels: []
             },
             .draw => |size| {
                 try r.resize(size.w, size.h);
-                if (multi) |*m| m.draw(r.canvas(), .{}) else picker.draw(r.canvas(), .{});
+                if (multi) |*m| m.draw(r.canvas(), .{}) else picker.drawPrompt(r.canvas(), .{});
                 try session.present(&r);
             },
         }

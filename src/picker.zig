@@ -5,7 +5,9 @@ const core = @import("core.zig");
 const input = @import("input.zig");
 const Query = @import("casefold.zig").Query;
 const widgets = @import("widgets.zig");
+const hints = @import("hints.zig");
 const Paste = @import("interaction.zig").Paste;
+const filter_placeholder = "Filter";
 
 pub const Picker = struct {
     labels: []const []const u8,
@@ -318,6 +320,25 @@ pub const Picker = struct {
         self.drawFocused(c, theme, true);
     }
 
+    /// A standalone prompt can use the empty part of its filter for shortcuts.
+    /// Keep every result row and give the full field back to the first edit.
+    pub fn drawPrompt(self: *Picker, c: core.Canvas, theme: widgets.Theme) void {
+        self.draw(c, theme);
+        if (c.h < 2 or self.query().len != 0 or self.rejected or self.paste.active) return;
+        const start = 2 + filter_placeholder.len + 2;
+        if (c.w < start + "Esc".len + 1) return;
+        const bar = c.view(.{ .x = start, .w = c.w - start - 1, .h = 1 });
+        var options = hints.Options.themed(theme);
+        options.alignment = .right;
+        options.key.bg = theme.selected;
+        options.label.bg = theme.selected;
+        _ = hints.draw(bar, &.{
+            .{ .key = if (self.count > 1) "↑↓" else "" },
+            .{ .key = if (self.confirmable() != null) "Enter" else "", .label = "select", .compact = "", .priority = 1 },
+            .{ .key = "Esc", .label = "cancel", .compact = "", .priority = 2 },
+        }, options) catch unreachable;
+    }
+
     /// Share the picker with other focusable controls. Keep the selection
     /// visible when another control owns the keyboard.
     pub fn drawFocused(self: *Picker, c: core.Canvas, theme: widgets.Theme, focused: bool) void {
@@ -414,7 +435,7 @@ pub const Picker = struct {
         if (self.rejected) {
             const text: []const u8 = if (field.w >= 32) "! Input rejected   Edit or move" else if (field.w >= 16) "! Edit or move" else "! Retry";
             widgets.label(field, text, .left, .{ .fg = theme.accent, .bg = theme.bg, .attrs = .{ .bold = true } });
-        } else widgets.field(field, &self.editor, "Filter", focused, theme);
+        } else widgets.field(field, &self.editor, filter_placeholder, focused, theme);
         const list = if (compact) blk: {
             c.put(query_width, 0, '│', .{ .fg = theme.muted, .bg = theme.bg });
             break :blk c.view(.{ .x = query_width + 1, .w = c.w - query_width - 1, .h = 1 });
@@ -507,6 +528,32 @@ fn feedPaste(picker: *Picker, bytes: []const u8) Picker.Result {
     _ = picker.handle(.paste_begin);
     for (bytes) |b| _ = picker.handle(.{ .paste_byte = b });
     return picker.handle(.paste_end);
+}
+
+test "prompt hints keep five rows, make way for the query and leave one-line previews intact" {
+    const t = std.testing;
+    var storage: Picker.Storage(5, 64) = undefined;
+    var p = try storage.init(&.{ "alpha", "beta", "delta", "omega", "Tokyo" });
+    var grid = try core.Grid.init(t.allocator, 40, 6);
+    defer grid.deinit();
+    const c = grid.canvas();
+    p.drawPrompt(c, .{});
+    try t.expectEqual(5, p.rows);
+    try t.expectEqual('T', c.get(2, 5).cp);
+    try t.expectEqual('l', c.get(38, 0).cp);
+    const compact = c.view(.{ .w = 16, .h = 4 });
+    p.drawPrompt(compact, .{});
+    try t.expectEqual('F', compact.get(2, 0).cp);
+    try t.expectEqual('E', compact.get(12, 0).cp);
+    try t.expectEqual('c', compact.get(14, 0).cp);
+    _ = p.handle(.{ .key = .{ .code = .char, .cp = 'T' } });
+    p.drawPrompt(compact, .{});
+    try t.expectEqual('T', compact.get(0, 0).cp);
+    try t.expectEqual(' ', compact.get(12, 0).cp);
+    p.reset();
+    p.drawPrompt(c.view(.{ .h = 1, .w = c.w }), .{});
+    try t.expectEqual('│', c.get(13, 0).cp);
+    try t.expectEqual('a', c.get(16, 0).cp);
 }
 
 test "line prompts accept one clipboard line ending up to the full query limit" {

@@ -20,7 +20,8 @@ const Model = struct {
 
     pub fn draw(self: *Model, canvas: ui.Canvas, _: ui.app.Frame) void {
         switch (self.picker) {
-            inline else => |*p| p.draw(canvas, .{}),
+            .single => |*p| p.drawPrompt(canvas, .{}),
+            .multi => |*p| p.draw(canvas, .{}),
         }
     }
 };
