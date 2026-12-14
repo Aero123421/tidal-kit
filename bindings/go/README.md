@@ -435,6 +435,36 @@ optional zero-based input index and changes only the appearance. Handle
 keys and clicks in the app, redrawing and cancelling stale presses when
 the layout or actions change.
 
+### Make a hint clickable without moving focus
+
+Set `PointerOnly` for actions that already have a keyboard shortcut. For
+example, register Help alongside an input. Use the current clipped
+one-row `footer` rectangle and stable nonzero IDs.
+
+```go
+items := []tidal.Hint{{Key: "F1", Label: "Help"}}
+style := tidal.HintStyle{}
+spans, err := tidal.MeasureHints(footer.Width, items, style)
+if err != nil { return err }
+help := footer
+help.X += spans[0].X
+help.Width = spans[0].Width
+_, err = focus.Sync(s, []tidal.FocusRegion{
+    {ID: inputID, Area: input},
+    {ID: helpID, Area: help, PointerOnly: true, Capture: true},
+}, false)
+if err != nil { return err }
+_, err = s.Hints(footer, items, style)
+return err
+```
+
+In the event handler, check `focus.Confirmed()` immediately after
+`r, err := focus.Handle(e)`. Show help when the confirmed ID is `helpID`
+or when `!r.Consumed && e.Kind == tidal.Key && e.Code == tidal.F1 && e.Mods == 0`.
+Keep F1 available even when Help no longer fits. Tab skips the hint,
+and clicking it leaves typing and paste with the input. A change of keyboard
+owner, a modal switch or a lost mouse button cancels the held click.
+
 ## Anchor a popup
 
 Compute the anchor from **this draw's layout**, including after a resize.

@@ -23,11 +23,12 @@ type FocusID uint32
 
 // FocusRegion is an absolute cell rectangle in paint and tab order.
 type FocusRegion struct {
-	ID       FocusID
-	Area     Rect
-	Disabled bool // Block clicks through this region and skip it in traversal.
-	Capture  bool // Route motion and release after a left press, even outside.
-	Modal    bool // Participate in the dialog instead of the underlying screen.
+	ID          FocusID
+	Area        Rect
+	Disabled    bool // Block clicks through this region and skip it in traversal.
+	Capture     bool // Route motion and release after a left press, even outside.
+	Modal       bool // Participate in the dialog instead of the underlying screen.
+	PointerOnly bool // Receive pointer events without taking keyboard focus. Use Capture for release confirmation.
 }
 
 // FocusResult describes one routed event. Deliver the original Event to
@@ -125,8 +126,9 @@ func (st *focusState) rejectLayout() {
 // With modal true, only regions marked Modal can receive events, even if
 // none qualify. Sync with modal false and omit those regions to restore the
 // prior focus when available. Otherwise the first eligible control wins.
-// A frame with no eligible controls returns zero and remembers the prior
-// ID for the next nonempty frame in that layer.
+// A frame with no keyboard targets returns zero and remembers the prior
+// ID for the next eligible frame in that layer. PointerOnly regions can
+// still receive mouse input and capture while keyboard focus is zero.
 func (r *FocusRouter) Sync(s *Surface, regions []FocusRegion, modal bool) (FocusID, error) {
 	st, err := r.acquire()
 	if err != nil {
@@ -157,6 +159,9 @@ func (r *FocusRouter) Sync(s *Surface, regions []FocusRegion, modal bool) (Focus
 		}
 		if region.Modal {
 			flags |= C.TIDAL_FOCUS_MODAL
+		}
+		if region.PointerOnly {
+			flags |= C.TIDAL_FOCUS_POINTER_ONLY
 		}
 		st.regions[i] = C.tidal_focus_region{id: C.uint32_t(region.ID), area: region.Area.native(), flags: flags}
 	}
@@ -193,7 +198,8 @@ func (r *FocusRouter) Pressed() (FocusID, error) {
 // or Set. Reading it does not consume it. Plain Enter and Space confirm the
 // focused control. A left release confirms a Capture region only when the
 // same control is topmost at press and release. Use Activated instead for
-// actions that should run on press.
+// actions that should run on press. PointerOnly regions can confirm only
+// by release. Provide a keyboard shortcut for the same action.
 func (r *FocusRouter) Confirmed() (FocusID, error) {
 	st, err := r.acquire()
 	if err != nil {
@@ -219,6 +225,7 @@ func (r *FocusRouter) Hit(x, y int) (FocusID, error) {
 }
 
 // Set focuses a visible, enabled control in the active layer.
+// A PointerOnly region returns ErrRange and leaves focus unchanged.
 func (r *FocusRouter) Set(id FocusID) error {
 	st, err := r.acquire()
 	if err != nil {
@@ -231,7 +238,8 @@ func (r *FocusRouter) Set(id FocusID) error {
 	return nil
 }
 
-// Bounds returns the clipped area of an eligible control, or ok=false.
+// Bounds returns the clipped area of an eligible control, including a
+// PointerOnly region, or ok=false.
 func (r *FocusRouter) Bounds(id FocusID) (area Rect, ok bool, err error) {
 	st, err := r.acquire()
 	if err != nil {

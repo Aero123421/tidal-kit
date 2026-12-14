@@ -403,3 +403,143 @@ func TestFocusConfirmation(t *testing.T) {
 	mouse(Release, 2)
 	expect(0, 0)
 }
+
+func TestFocusPointerOnly(t *testing.T) {
+	r, s := newRouter(t, 3), surface(t)
+	hint := FocusRegion{ID: 2, Area: Rect{38, 2, 10, 1}, PointerOnly: true, Capture: true}
+	regions := []FocusRegion{hint, {ID: 1, Area: Rect{0, 0, 8, 1}}, {ID: 3, Area: Rect{0, 1, 8, 1}}}
+	press := Event{Kind: Mouse, Button: MouseLeft, Action: Press, X: 39, Y: 2}
+	release := press
+	release.Action = Release
+	for _, tc := range []struct {
+		layout      []FocusRegion
+		owner, next FocusID
+	}{{regions, 1, 3}, {regions[:1], 0, 0}} {
+		owner := tc.owner
+		syncLayout := func() {
+			t.Helper()
+			if id, err := r.Sync(s, tc.layout, false); err != nil || id != owner {
+				t.Fatal(id, err)
+			}
+		}
+		syncLayout()
+		if id, err := r.Hit(39, 2); id != 2 || err != nil {
+			t.Fatal(id, err)
+		}
+		if area, ok, err := r.Bounds(2); err != nil || !ok || area != (Rect{38, 2, 2, 1}) {
+			t.Fatal(area, ok, err)
+		}
+		if err := r.Set(2); err != ErrRange {
+			t.Fatal(err)
+		}
+		if got := route(t, r, press); got.Target != 2 || got.Captured != 2 || got.Focused != owner || got.Activated != 2 || got.X != 1 {
+			t.Fatal(got)
+		}
+		syncLayout()
+		if id, err := r.Pressed(); err != nil || id != 2 {
+			t.Fatal(id, err)
+		}
+		drag := Event{Kind: Mouse, Button: MouseLeft, Action: Move}
+		if got := route(t, r, drag); got.Target != 2 || got.Inside || got.Captured != 2 {
+			t.Fatal(got)
+		}
+		drag.X, drag.Y = 38, 2
+		route(t, r, drag)
+		if got := route(t, r, release); got.Target != 2 || got.Captured != 0 || got.Focused != owner {
+			t.Fatal(got)
+		}
+		if id, err := r.Confirmed(); id != 2 || err != nil {
+			t.Fatal(id, err)
+		}
+		for _, e := range []Event{
+			{Kind: Key, Rune: 'x'}, {Kind: Key, Code: Enter}, {Kind: Key, Rune: ' '},
+			{Kind: PasteBegin}, {Kind: PasteByte, Byte: 'x'}, {Kind: PasteEnd},
+		} {
+			if got := route(t, r, e); got.Target != owner || got.Focused != owner || got.Activated == 2 {
+				t.Fatal(got)
+			}
+			if id, err := r.Confirmed(); err != nil || id == 2 {
+				t.Fatal(id, err)
+			}
+		}
+		for _, mods := range []Modifiers{0, Shift} {
+			for _, want := range []FocusID{tc.next, owner} {
+				if got := route(t, r, Event{Kind: Key, Code: Tab, Mods: mods}); got.Focused != want {
+					t.Fatal(got)
+				}
+			}
+		}
+	}
+	regions[0].Capture = false
+	if id, err := r.Sync(s, regions, false); err != nil || id != 1 {
+		t.Fatal(id, err)
+	}
+	if got := route(t, r, press); got.Captured != 0 || got.Focused != 1 || got.Target != 2 {
+		t.Fatal(got)
+	}
+	route(t, r, release)
+	if id, err := r.Confirmed(); err != nil || id != 0 {
+		t.Fatal(id, err)
+	}
+}
+
+func TestFocusPointerOnlyCaptureLoss(t *testing.T) {
+	r, s := newRouter(t, 4), surface(t)
+	regions := []FocusRegion{
+		{ID: 1, Area: Rect{0, 0, 8, 1}},
+		{ID: 2, Area: Rect{0, 1, 8, 1}, Capture: true, PointerOnly: true},
+		{ID: 3, Area: Rect{0, 2, 8, 1}},
+	}
+	press := Event{Kind: Mouse, Button: MouseLeft, Action: Press, Y: 1}
+	release := press
+	release.Action = Release
+	begin := func() {
+		t.Helper()
+		_, err := r.Sync(s, regions, false)
+		check(t, err)
+		check(t, r.Set(1))
+		if got := route(t, r, press); got.Captured != 2 {
+			t.Fatal(got)
+		}
+	}
+	cancelled := func() FocusResult {
+		t.Helper()
+		if id, err := r.Pressed(); err != nil || id != 0 {
+			t.Fatal(id, err)
+		}
+		got := route(t, r, release)
+		if got.Captured != 0 {
+			t.Fatal(got)
+		}
+		if id, err := r.Confirmed(); err != nil || id != 0 {
+			t.Fatal(id, err)
+		}
+		return got
+	}
+
+	begin()
+	if got := route(t, r, Event{Kind: Mouse, Button: MouseNone, Action: Move}); got.Target != 1 || got.Captured != 0 || !got.Inside {
+		t.Fatal("lost button should resume hover", got)
+	}
+	if got := cancelled(); !got.Consumed || got.Target != 0 {
+		t.Fatalf("late release after lost button: %+v", got)
+	}
+
+	begin()
+	check(t, r.Set(3))
+	check(t, r.Set(1))
+	cancelled()
+
+	begin()
+	if id, err := r.Sync(s, regions[1:], false); id != 3 || err != nil {
+		t.Fatal(id, err)
+	}
+	cancelled()
+
+	begin()
+	dialog := append(regions, FocusRegion{ID: 4, Area: regions[1].Area, Modal: true, Capture: true})
+	if id, err := r.Sync(s, dialog, true); id != 4 || err != nil {
+		t.Fatal(id, err)
+	}
+	cancelled()
+}
