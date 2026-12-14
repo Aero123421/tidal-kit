@@ -13,7 +13,7 @@ def build(output, version):
     if not re.fullmatch(r"\d+\.\d+\.\d+", version) or f'.version = "{version}"' not in zon:
         raise ValueError("Unexpected Zig package version")
     names = {"build.zig", "build.zig.zon", "LICENSE", "NOTICE", "tools/new.zig",
-             "starter/README.md", "skills/tidal-kit/SKILL.md"}
+             "starter/README.md", "skills/tidal-kit/SKILL.md", "examples/session.ms"}
     for pattern in ("src/**/*.zig", "src/fonts/*.bin", "src/fonts/*.txt",
                     "examples/*.zig", "examples/review/*.zig", "bench/*.zig",
                     "include/*.h", "starter/*.zig",

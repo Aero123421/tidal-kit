@@ -11,6 +11,7 @@ const sdk_files = [_][]const u8{
     "NOTICE",
     "src/fonts/LICENSE-Inter.txt",
     "tools/new.zig",
+    "examples/session.ms",
     "starter/build.zig",
     "starter/main.zig",
     "starter/build.zig.zon",
@@ -38,6 +39,7 @@ const gitignore =
     \\!/vendor/tidal/**/*.zig.zon
     \\!/vendor/tidal/**/*.md
     \\!/vendor/tidal/include/*.h
+    \\!/vendor/tidal/examples/session.ms
     \\!/vendor/tidal/src/fonts/ui-400.bin
     \\!/vendor/tidal/src/fonts/ui-600.bin
     \\!/vendor/tidal/src/fonts/LICENSE-Inter.txt

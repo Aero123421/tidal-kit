@@ -31,7 +31,7 @@ def check_distribution(work, app):
         repo.mkdir()
         original = repo / app.name
         app.rename(original)
-        (repo / ".gitignore").write_text("vendor/\n**/vendor/**\n*.bin\n*.h\nbench/\nexamples/\n", encoding="ascii")
+        (repo / ".gitignore").write_text("vendor/\n**/vendor/**\n*.bin\n*.h\n*.ms\nbench/\nexamples/\n", encoding="ascii")
         (original / "vendor/tidal/src/fonts/private.bin").write_bytes(b"ignored")
         cache = original / "vendor/tidal/.zig-cache"
         cache.mkdir()
@@ -69,7 +69,7 @@ with TemporaryDirectory(prefix="tidal downstream ") as temp:
     modules = {p.relative_to(root) for p in (root / review).glob("*.zig")}
     if not modules or {p for p in expected if review in p.parents} != modules:
         raise RuntimeError("Unexpected review modules in the Zig SDK")
-    for path in modules | {review.with_suffix(".zig")}:
+    for path in modules | {review.with_suffix(".zig"), Path("examples/session.ms")}:
         if (dep / path).read_bytes() != (root / path).read_bytes():
             raise RuntimeError(f"Outdated source in the Zig SDK: {path}")
 
@@ -98,7 +98,7 @@ with TemporaryDirectory(prefix="tidal downstream ") as temp:
         raise RuntimeError("Generator modified an existing empty directory")
     incomplete = work / "Incomplete"
     for path in ("starter/README.md", "starter/build.zig.zon", "examples/projects.zig",
-                 "src/fonts/ui-400.bin", "src/fonts/LICENSE-Inter.txt"):
+                 "src/fonts/ui-400.bin", "src/fonts/LICENSE-Inter.txt", "examples/session.ms"):
         (dep / path).rename(work / "held")
         try:
             message = generate(incomplete, "--template", "projects", success=False)
