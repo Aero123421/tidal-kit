@@ -15,6 +15,8 @@ Use Go 1.20+, `CGO_ENABLED=1` and a C compiler for your target. Keep the Go pack
 | Standalone Go archive, generated app or `--library` dependency | Always static, including in vendor mode. Use plain Go commands. The `tidal_static` tag is optional. |
 | Full SDK or checkout’s `bindings/go` | Shared by default. Add `-tags tidal_static` to build, run and test with the static archive. |
 
+**After v2.0.0**, try the [responsive build queue](#keep-retry-and-quit-visible-on-a-small-screen) from this checkout. It shows how a detail pane and shortcuts adapt to a narrow screen.
+
 ## Start an app
 
 With Python 3.9+ at the SDK root, choose a new directory for your app. The check reports prerequisites without installing anything. In a checkout with both `dist/` and a fresh local build, append `--prefix zig-out` to both Python commands to use the local build.
@@ -697,6 +699,69 @@ optional zero-based input index and changes only the appearance. Handle
 keys and clicks in the app, redrawing and cancelling stale presses when
 the layout or actions change.
 
+### Keep Retry and Quit visible on a small screen
+
+**Checkout only.** The v2.0.0 downloads lack the workspace and responsive shortcut bar APIs in this section and the next. Build the native library and generate a fresh project from this checkout with Zig 0.14.1 and Python 3.9+ at the repository root.
+
+```sh
+zig build native-static -Doptimize=ReleaseSafe
+python3 tools/new.py go queue-go --prefix zig-out
+cd queue-go
+```
+
+Create `cmd/queue`, save the code as `cmd/queue/main.go` and run `go run ./cmd/queue`. It prints two previews without opening a terminal.
+
+```go
+package main
+
+import (
+    "fmt"
+    "log"
+
+    tidal "github.com/Aero123421/tidal-kit/bindings/go/v2"
+)
+
+func preview(width int) error {
+    s, err := tidal.New(width, 2)
+    if err != nil { return err }
+    defer s.Close()
+
+    theme, err := tidal.ThemePreset(tidal.PresetHarbor)
+    if err != nil { return err }
+    sys := tidal.DesignSystem{Theme: &theme}
+    body := tidal.Rect{Width: width, Height: 1}
+    panes, err := sys.Split(body, tidal.WorkspaceOptions{})
+    if err != nil { return err }
+    job := tidal.WorkspaceRow{Label: "Build 42", Meta: "Failed", State: tidal.StateSelected}
+    if _, err := s.WorkspaceRow(panes.List, job, sys); err != nil { return err }
+    if panes.HasDetail {
+        reason := tidal.WorkspaceHeading{Title: "Unit test timeout"}
+        if err := s.WorkspaceHeading(panes.Detail, reason, sys); err != nil { return err }
+    }
+
+    footer := tidal.Rect{Y: 1, Width: width, Height: 1}
+    keys := []tidal.Hint{
+        {Key: "R", Label: "Retry", Priority: 2},
+        {Key: "F1", Label: "Help"},
+        {Key: "Q", Label: "Quit", Priority: 1},
+    }
+    bar, err := s.HintBar(footer, keys, tidal.HintBarOptions{Theme: &theme, KeepGap: true})
+    if err != nil { return err }
+    text, err := s.Snapshot()
+    if err != nil { return err }
+    fmt.Printf("%d columns, %d shortcuts\n%s\n", width, bar.Shown, text)
+    return nil
+}
+
+func main() {
+    for _, width := range []int{80, 23} {
+        if err := preview(width); err != nil { log.Fatal(err) }
+    }
+}
+```
+
+At 80 columns the detail pane explains why Build 42 failed. At 23 columns the list keeps the status and the detail pane disappears. The three captions need 20 cells plus two gaps. With `KeepGap: true`, each gap needs at least two cells, so the lower-priority Help command drops out. Change 23 to 24 to bring Help back while keeping the single pane. This example only draws the commands.
+
 ### Wrap shortcuts across rows
 
 Use the same `[]tidal.Hint` with `Surface.HintBar` or `Canvas.HintBar`. For
@@ -710,7 +775,7 @@ func shortcuts(s *tidal.Surface, area tidal.Rect, saving bool) (tidal.HintBarLay
     save, quit := 1, 2
     opts := tidal.HintBarOptions{
         Variant: tidal.HintFloating, Primary: &save, Trailing: &quit,
-        Theme: &theme, Wrap: true,
+        Theme: &theme, Wrap: true, KeepGap: true,
     }
     if saving { opts.Disabled = []int{quit} }
     bare := ""
@@ -730,6 +795,10 @@ to `HintKeycaps` in shorter areas. Other choices include `HintMinimal`
 also pad the key before the label. Set `Padding: &zero`
 to remove padding. An empty `Separator` string suppresses the default
 separator. The separator counts toward the 1 MiB limit.
+
+In this checkout, `KeepGap: true` keeps at least two cells between commands
+on the same row. Set `Gap: 3` to require three. The bar can shorten labels,
+wrap or omit lower-priority commands. By default the gap can shrink to one.
 
 `Primary` accents Save's key and label without changing its fitting priority.
 `Trailing` starts a right-aligned group at Quit and keeps earlier items on

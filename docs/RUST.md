@@ -4,6 +4,8 @@
 
 Rust 単体のアーカイブを使う場合は [既存の CLI に追加する](#既存の-cli-に追加する) に進んでください。以下の Projects は完全版 SDK のサンプルです。
 
+このチェックアウトでは、[画面幅に合わせて詳細や操作名を表示する例](#画面が狭くても再試行と終了を残す)も試せます。これは v2.0.0 より後に追加した機能です。
+
 ## 静的リンクで最初の画面を作る
 
 完全版 SDK の ZIP には Linux x86-64、Linux ARM64、macOS 13 以降の ARM64、Windows x64 MSVC 用の静的ライブラリが入っています。展開先のルートで次を実行します。ソースから試すときは先に Zig 0.14.1 で `zig build native-static -Doptimize=ReleaseSafe` を実行します。別の SDK 用に `TIDAL_LIB_DIR` を設定していたら解除します。Linux ARM64 版、macOS 版、Windows 版はプレビューです。
@@ -268,6 +270,56 @@ fn main() -> Result<(), tidal_kit::Error> {
 [CPU 使用率の例](../bindings/rust/README.md#color-a-reading-and-scroll-its-details) では、描画ループの前に `color_scale(&[0x14233a, 0xfaca62], 101)?` で 0〜100% に対応する配色を作ります。`ink(bg, 0, 0xffffff, ui.mode())` は端末の色モードに合わせて黒と白のうち背景とのコントラストが高い方を選びます。モノクロでは `contrast_ratio` は `None` を返すので、数値も文字で表示します。
 
 `wrapped_height(text, width, None, Wrap::Word)?` は折り返し後の行数を返します。コードの字下げを残す場合は `Wrap::Glyph` を使います。`ui.wrapped_text(area, text, first, wrap, style)?` の `first` は 0 始まりの表示開始行です。文字がない位置は描き替えないので、古い表示は先に消してください。
+
+## 画面が狭くても再試行と終了を残す
+
+**このチェックアウトで使える例です。** v2.0.0 の配布物には、この例のペイン分割とショートカットバーの API は含まれません。Zig 0.14.1 と Python 3.9 以上を使い、リポジトリのルートで実行します。
+
+```sh
+zig build native-static -Doptimize=ReleaseSafe
+python3 tools/new.py rust queue-rust --prefix zig-out
+cd queue-rust
+```
+
+`examples` ディレクトリを作り、次のコードを `examples/queue.rs` に保存して `cargo run --offline --example queue` を実行します。対話画面を開かずに、幅の違う 2 つの表示を比較できます。
+
+```rust
+use tidal_kit::{
+    DesignState, DesignSystem, Hint, HintBarOptions, Rect, Result, Theme, ThemePreset, Tidal,
+    WorkspaceHeading, WorkspaceOptions, WorkspaceRow,
+};
+
+fn main() -> Result<()> {
+    let theme = Theme::preset(ThemePreset::Harbor)?;
+    let sys = DesignSystem { theme: Some(theme), ..Default::default() };
+    let mut keys = [Hint::new("R", "Retry"), Hint::new("F1", "Help"), Hint::new("Q", "Quit")];
+    keys[0].priority = 2;
+    keys[2].priority = 1;
+    let options = HintBarOptions { theme, keep_gap: true, ..Default::default() };
+
+    for width in [80, 23] {
+        let mut ui = Tidal::new(width, 2)?;
+        let panes = sys.split(Rect::new(0, 0, width, 1), WorkspaceOptions::default())?;
+        let job = WorkspaceRow {
+            label: "Build 42",
+            meta: "Failed",
+            state: DesignState::SELECTED,
+            ..Default::default()
+        };
+        ui.workspace_row(panes.list, &job, &sys)?;
+        if let Some(detail) = panes.detail {
+            let reason = WorkspaceHeading { title: "Unit test timeout", ..Default::default() };
+            ui.workspace_heading(detail, &reason, &sys)?;
+        }
+
+        let bar = ui.hint_bar(Rect::new(0, 1, width, 1), &keys, options)?;
+        println!("{width} columns, {} shortcuts\n{}", bar.shown, ui.snapshot()?);
+    }
+    Ok(())
+}
+```
+
+80 列では、ビルド 42 が失敗した理由が右側に表示されます。23 列では詳細が消え、一覧に `Failed` が残ります。3 つの操作名とキーで 20 セルを使います。`keep_gap: true` を指定すると操作の間に最低 2 セルずつ必要になるため、優先度の低い Help が消えます。23 を 24 に変えると、一覧のまま Help が戻ります。この例では表示だけを確認し、キー入力は処理しません。
 
 ## 表示内容を文字列で確認する
 

@@ -6,6 +6,8 @@ The Rust crate in [Tidal Kit 2.0.0](https://github.com/Aero123421/tidal-kit/rele
 
 If you have the standalone Rust tarball, [add it to your CLI](#add-tidal-to-an-existing-cli). The Projects example uses the full SDK.
 
+**After v2.0.0**, try the [responsive build queue](#keep-retry-and-quit-visible-on-a-small-screen) from this checkout. It shows how a detail pane and shortcuts adapt to a narrow screen.
+
 ## Try a screen without opening a terminal
 
 Start in the crate directory, `bindings/rust` in the full SDK. Unset `TIDAL_LIB_DIR` if it points to an older SDK. If you copied `bindings/rust` out of the SDK by hand, set `TIDAL_LIB_DIR` to the absolute directory containing the matching target’s `libtidal_static.a` or `tidal_static.lib` from the same SDK version.
@@ -283,6 +285,56 @@ fn main() -> Result<()> {
 
 Keep the returned layout for pointer events. Check the row and use `x.checked_sub(bar.x).and_then(|column| layout.hit(column))` with the absolute bar origin. Padding and gaps return `None`. Both `Tidal::hints` and `Canvas::hints` replace only the first row. Set `style.pressed` to the original item index for held feedback. Handle keys and clicks in your app, and cancel any pending click when a resize or data change moves its target.
 
+### Keep Retry and Quit visible on a small screen
+
+**Checkout only.** The v2.0.0 downloads lack the workspace and responsive shortcut bar APIs in this section and the next. Build the native library and generate a fresh project from this checkout with Zig 0.14.1 and Python 3.9+ at the repository root.
+
+```sh
+zig build native-static -Doptimize=ReleaseSafe
+python3 tools/new.py rust queue-rust --prefix zig-out
+cd queue-rust
+```
+
+Create `examples`, save the code as `examples/queue.rs` and run `cargo run --offline --example queue`. It prints two previews without opening a terminal.
+
+```rust
+use tidal_kit::{
+    DesignState, DesignSystem, Hint, HintBarOptions, Rect, Result, Theme, ThemePreset, Tidal,
+    WorkspaceHeading, WorkspaceOptions, WorkspaceRow,
+};
+
+fn main() -> Result<()> {
+    let theme = Theme::preset(ThemePreset::Harbor)?;
+    let sys = DesignSystem { theme: Some(theme), ..Default::default() };
+    let mut keys = [Hint::new("R", "Retry"), Hint::new("F1", "Help"), Hint::new("Q", "Quit")];
+    keys[0].priority = 2;
+    keys[2].priority = 1;
+    let options = HintBarOptions { theme, keep_gap: true, ..Default::default() };
+
+    for width in [80, 23] {
+        let mut ui = Tidal::new(width, 2)?;
+        let panes = sys.split(Rect::new(0, 0, width, 1), WorkspaceOptions::default())?;
+        let job = WorkspaceRow {
+            label: "Build 42",
+            meta: "Failed",
+            state: DesignState::SELECTED,
+            ..Default::default()
+        };
+        ui.workspace_row(panes.list, &job, &sys)?;
+        if let Some(detail) = panes.detail {
+            let reason = WorkspaceHeading { title: "Unit test timeout", ..Default::default() };
+            ui.workspace_heading(detail, &reason, &sys)?;
+        }
+
+        let bar = ui.hint_bar(Rect::new(0, 1, width, 1), &keys, options)?;
+        println!("{width} columns, {} shortcuts\n{}", bar.shown, ui.snapshot()?);
+    }
+    Ok(())
+}
+```
+
+At 80 columns the detail pane explains why Build 42 failed. At 23 columns the list keeps the status and the detail pane disappears. The three captions need 20 cells plus two gaps. With `keep_gap: true`, each gap needs at least two cells, so the lower-priority Help command drops out. Change 23 to 24 to bring Help back while keeping the single pane. This example only draws the commands.
+
 ### Wrap shortcuts across rows
 
 Use `Tidal::hint_bar` or `Canvas::hint_bar` for two-dimensional targets. Choose `Minimal`, `Keycaps`, `Segmented`, `Floating` or `Toolbar`. A floating frame needs three rows and a toolbar needs two. Check `layout.variant` for fallback to keycaps.
@@ -302,6 +354,7 @@ fn main() -> Result<()> {
         theme: Theme::preset(ThemePreset::Harbor)?,
         variant: HintVariant::Floating,
         wrap: true,
+        keep_gap: true,
         primary: Some(0),
         trailing: Some(2),
         disabled: &[1],
@@ -314,6 +367,8 @@ fn main() -> Result<()> {
     Ok(())
 }
 ```
+
+In this checkout, `keep_gap: true` keeps at least two cells between commands on the same row. Set `gap: 3` to require three. The bar can shorten labels, wrap or omit lower-priority commands. By default the gap can shrink to one.
 
 Here `primary` accents the Save key and label without selecting them. `trailing` starts a right-aligned group at Esc and keeps earlier items on the left. Both indices start at zero. `layout.background` gives the resolved RGB background.
 

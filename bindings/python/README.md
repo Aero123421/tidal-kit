@@ -6,7 +6,7 @@ Draw a terminal grid, capture plain text for tests, or send ANSI updates through
 
 - **Start** · [Generate an app](#generate-a-local-app) · [Install offline](#install-offline) · [Add a picker to a script](#pick-one-or-more-rows-in-a-script)
 - **Run and test** · [Show progress](#show-progress-on-stderr) · [Handle input](#run-an-interactive-app) · [Use asyncio](#use-an-asyncio-data-source) · [Test without a terminal](#test-the-same-callbacks-without-a-terminal)
-- **Build a view** · [Style shortcuts](#style-and-wrap-shortcuts) · [Edit text](#edit-unicode-text) · [Filter records](#filter-records-and-compose-a-draft) · [Lay out panes](#keep-the-main-pane-visible-on-resize) · [Route focus](#route-focus-and-modal-input)
+- **Build a view** · [Split a list and preview](#split-a-list-and-preview) · [Style shortcuts](#style-and-wrap-shortcuts) · [Edit text](#edit-unicode-text) · [Filter records](#filter-records-and-compose-a-draft) · [Lay out panes](#keep-the-main-pane-visible-on-resize) · [Route focus](#route-focus-and-modal-input)
 - **Draw** · [Export SVG](#export-a-frame-as-svg) · [Show images](#draw-images-alongside-text) · [Plot measurements](#plot-irregular-measurements) · [Draw paths](#draw-and-hit-test-reusable-paths)
 
 ## Generate a local app
@@ -298,7 +298,54 @@ with Field("sea") as search, Focus() as focus, Tidal(16, 2) as ui:
 
 Pointer-only regions participate in `hit()` and `bounds()`. They skip Tab navigation, reject `focus.set()` and never receive keyboard activation. Set `capture=True` for held feedback and release-inside confirmation. A change of keyboard owner, a modal switch or motion with no button down cancels the gesture.
 
+## Split a list and preview
+
+**Source checkout after v2.0.0.** The released wheels lack `DesignSystem`, the workspace controls and `HintBarOptions`. [Build the Python module and native libraries together](#install-directly-from-a-checkout). The example prints two frames without opening a terminal. Hill stays selected when the preview disappears below 80 columns. Save the code as `routes.py` at the repository root. After building, run `PYTHONPATH=bindings/python python3 routes.py` in a POSIX shell. In Windows Command Prompt run `set PYTHONPATH=bindings\python` and then `python routes.py`.
+
+```python
+from tidal import Attr, DesignSystem, Hint, HintBarLayout, HintBarOptions, PartPatch, Theme, Tidal
+
+theme = Theme.preset("harbor")
+system = DesignSystem(theme=theme, styles=(PartPatch("title", add=Attr.ITALIC),))
+items = [Hint("Enter", "Open", "", 10), Hint("?", "Help"), Hint("q", "Quit", "", 9)]
+options = HintBarOptions(theme=theme, primary=0, trailing=1, gap=2, keep_gap=True)
+
+
+def draw(ui: Tidal, selected: int) -> HintBarLayout:
+    stops = (("Bay", "D5", 26), ("Hill", "A2", 18), ("Port", "B2", 33))
+    ui.clear(theme.bg)
+    bottom = ui.height - 1
+    panes = system.split((0, 0, ui.width, bottom))
+    body = ui.workspace_panel(*panes.list, "Routes", system=system)
+    routes = ui.view(*body)
+    for y, (name, gate, minutes) in enumerate(stops):
+        active = y == selected
+        routes.workspace_row(0, y, body.width, 1, name, meta=gate if active else "",
+                             selected=active, focused=active, system=system)
+    if panes.detail is not None:
+        name, gate, minutes = stops[selected]
+        preview = ui.workspace_panel(*panes.detail, name, system=system)
+        ui.workspace_heading(*preview, f"Gate {gate}", meta=f"{minutes} min", system=system)
+    return ui.hint_bar(0, bottom, ui.width, 1, items, options)
+
+
+for width in (80, 36):
+    with Tidal(width, 6) as ui:
+        bar = draw(ui, selected=1)
+        assert "A2" in ui.snapshot()
+        assert ("Gate A2" in ui.snapshot()) == (width >= 80)
+        key = bar.slots[0].key
+        assert bar.hit(key.x, key.y) == 0
+        print(ui.snapshot())
+```
+
+`workspace_panel` returns the inner rectangle in screen coordinates. Use `ui.view(*body)` on the root screen, then draw rows with local coordinates. For the opposite narrow view, pass `detail_only=True` to `split` and skip drawing the list when `panes.list.width == 0`. Keep the selection in your app. To focus the preview, clear the selected row's `focused` flag and leave `selected` set.
+
+The shortcuts describe actions. In a live app, route keyboard input and clicks yourself. For a click on the bottom row use `bar.hit(event.x, 0)`. It returns the original item index or `None`. Refresh the layout on resize.
+
 ## Style and wrap shortcuts
+
+These bar APIs require this checkout. With a **v2.0.0 wheel**, use [single-row hints](#fit-keyboard-shortcuts-in-one-row).
 
 ```python
 from tidal import Hint, HintBarOptions, Theme, Tidal, measure_hint_bar
@@ -316,6 +363,8 @@ with Tidal(34, 6) as ui:
 ```
 
 Here `primary=0` accents the first key and label without selecting them. `trailing=2` starts a right-aligned group at Quit, keeping earlier items on the left. It overrides `align`. Both indices are zero-based.
+
+By default the gap can shrink to one cell. Use `HintBarOptions(gap=2, keep_gap=True)` to keep at least two cells between shortcuts on the same line. At three columns, `[Hint("x"), Hint("q", priority=10)]` then shows only `q`. At four columns both fit. Captions may shorten or lower-priority items may disappear. A wider separator can use more space if it fits. A zero gap requests the default two cells. The same options work for cell and pixel bars.
 
 To keep the next shortcut in place as `P Play` changes to `P Pause`, use `HintBarOptions(reserve=(7,))`. Each entry sets a preferred content width in cells before padding, in original item order. Supply at most one integer from 0 to 8192 per item. Zero and omitted entries use the natural width. The extra space is outside the click target. When space is tight, the bar drops all reservations together to keep actions and captions visible.
 

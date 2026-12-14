@@ -155,6 +155,53 @@ Path("queue.svg").write_text(svg, encoding="utf-8")
 
 1 セルは SVG 上で幅 10、高さ 20 です。文字の表示には閲覧環境のフォントを使います。点字でグラフを描くときは `vector_dots=True` で各点を円に変換できます。点字の文章には既定値を使います。出力の上限は 64 MiB です。`tidal_snapshot_svg` のない旧ライブラリで呼び出すと `NotImplementedError` が発生します。
 
+## 一覧と詳細を画面幅に合わせて切り替える
+
+**v2.0.0 公開後の開発版向けです。** 配布済みの wheel には `DesignSystem`、ワークスペースの部品、`HintBarOptions` は含まれません。v2.0.0 では [1 行の操作案内](../bindings/python/README.md#fit-keyboard-shortcuts-in-one-row) に `ui.hints` を使えます。[ソースツリーで試す](#ソースツリーで試す)の手順で同じ版の Python モジュールと共有ライブラリを使ってください。次の例は対話用の端末を開かずに 2 つの画面を出力します。幅が 80 桁を下回ると詳細が隠れ、一覧の Hill は選択したままです。コードをリポジトリ直下の `routes.py` に保存し、ビルド後に POSIX シェルで `PYTHONPATH=bindings/python python3 routes.py` を実行します。Windows のコマンドプロンプトでは `set PYTHONPATH=bindings\python` に続けて `python routes.py` を実行します。
+
+```python
+from tidal import Attr, DesignSystem, Hint, HintBarLayout, HintBarOptions, PartPatch, Theme, Tidal
+
+theme = Theme.preset("harbor")
+system = DesignSystem(theme=theme, styles=(PartPatch("title", add=Attr.ITALIC),))
+items = [Hint("Enter", "Open", "", 10), Hint("?", "Help"), Hint("q", "Quit", "", 9)]
+options = HintBarOptions(theme=theme, primary=0, trailing=1, gap=2, keep_gap=True)
+
+
+def draw(ui: Tidal, selected: int) -> HintBarLayout:
+    stops = (("Bay", "D5", 26), ("Hill", "A2", 18), ("Port", "B2", 33))
+    ui.clear(theme.bg)
+    bottom = ui.height - 1
+    panes = system.split((0, 0, ui.width, bottom))
+    body = ui.workspace_panel(*panes.list, "Routes", system=system)
+    routes = ui.view(*body)
+    for y, (name, gate, minutes) in enumerate(stops):
+        active = y == selected
+        routes.workspace_row(0, y, body.width, 1, name, meta=gate if active else "",
+                             selected=active, focused=active, system=system)
+    if panes.detail is not None:
+        name, gate, minutes = stops[selected]
+        preview = ui.workspace_panel(*panes.detail, name, system=system)
+        ui.workspace_heading(*preview, f"Gate {gate}", meta=f"{minutes} min", system=system)
+    return ui.hint_bar(0, bottom, ui.width, 1, items, options)
+
+
+for width in (80, 36):
+    with Tidal(width, 6) as ui:
+        bar = draw(ui, selected=1)
+        assert "A2" in ui.snapshot()
+        assert ("Gate A2" in ui.snapshot()) == (width >= 80)
+        key = bar.slots[0].key
+        assert bar.hit(key.x, key.y) == 0
+        print(ui.snapshot())
+```
+
+`workspace_panel` は枠の内側を画面全体の座標で返します。ルート画面の `ui.view(*body)` で切り出してから、内側の左上を基準に各行を描きます。狭い画面で詳細だけを表示するには、`split` に `detail_only=True` を渡し、`panes.list.width == 0` なら一覧の描画を省きます。選択位置はアプリ側に保持します。詳細にフォーカスを移すときは選択行の `selected` を保ち、`focused` だけを外します。
+
+通常は操作案内の間隔が 1 桁まで縮みます。`HintBarOptions(gap=2, keep_gap=True)` なら同じ行に並ぶ項目間に最低 2 桁を確保し、必要に応じて説明を短くしたり優先度の低い項目を隠したりします。`[Hint("x"), Hint("q", priority=10)]` の場合、幅 3 桁では `q` だけ、4 桁なら両方が表示されます。`gap=0` は既定の 2 桁を指定する意味です。区切り文字が広いときは、収まる範囲で間隔を広げます。ピクセル描画にも同じ設定を使えます。
+
+キー入力とクリックはアプリで処理します。最下行のクリックを `bar.hit(event.x, 0)` に渡すと、元の項目の添字または `None` が返ります。画面サイズが変わったら描き直し、最新の座標を使います。[操作案内の設定と描画](../bindings/python/README.md#style-and-wrap-shortcuts)も参照してください。
+
 ## 標準エラー出力に進捗を表示する
 
 `render_live()` は独立したバイト列を返します。次の例を `progress.py` に保存して VT 対応端末で `.venv/bin/python progress.py` を実行すると、1 行の進捗を更新します。標準入力と標準出力はパイプに使えます。`.venv/bin/python progress.py 2> progress.txt` で標準エラー出力を保存すると、`Saved a.txt` と `Copy 2/2` だけが 1 行ずつ書き込まれます。端末の幅が 13 列未満の場合も同じです。

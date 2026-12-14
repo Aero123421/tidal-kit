@@ -4,6 +4,8 @@ Go 1.20 以上の cgo で、同梱の Tidal Kit C ABI を直接呼び出しま�
 
 [GitHub の v2.0.0 リリース](https://github.com/Aero123421/tidal-kit/releases/tag/v2.0.0)のフル SDK ZIP には Linux x86-64、Linux ARM64、macOS 13 以降の ARM64、Windows x64 用の静的・共有ライブラリがあります。主な対象は Linux x86-64 です。Linux ARM64（[QEMU で一部を確認](ARM64.md)）、macOS ARM64、Windows x64 はプレビュー版です。Go 単体の配布パッケージとフル SDK では Zig のインストールは不要です。ソースから静的ライブラリを作る場合は、ルートで Zig 0.14.1 を使って `zig build native-static -Doptimize=ReleaseSafe` を実行します。
 
+このチェックアウトでは、[画面幅に合わせて詳細や操作名を表示する例](#画面が狭くても再試行と終了を残す)も試せます。これは v2.0.0 より後に追加した機能です。
+
 ## 新しいアプリを作る
 
 Python 3.9 以上を使い、SDK のルートで実行します。作成先にはまだ存在しないディレクトリを指定します。
@@ -203,6 +205,69 @@ func main() {
 [負荷と詳細を表示する例](../bindings/go/README.md#color-a-reading-and-scroll-its-details) では、`ColorScale` であらかじめ配色を作り、`Ink` で背景に対して読みやすい文字色を選びます。`Mono` では `ContrastRatio` の第 2 戻り値が `false` になり、`Ink` は最初の候補を返します。詳細の行数は表示幅に合わせて `WrappedHeight` で測り、`WrappedText` に折り返し後の開始行を 0 始まりで渡します。コードの字下げを残すには両方に `WrapGlyph` を指定します。
 
 [ANSI 付きのログを 1 行表示する例](../bindings/go/README.md#display-a-log-line-and-inspect-cells) では、`ANSILine` で描画し、`tidal.ANSIWidth` でスクロール前の幅を測ります。リンク先や端末操作の制御列は破棄されますが、色の指定で文字を隠せます。信頼できない入力には `tidal.ANSIPlain` と読みやすい配色を指定してください。
+
+## 画面が狭くても再試行と終了を残す
+
+**このチェックアウトで使える例です。** v2.0.0 の配布物には、この例のペイン分割とショートカットバーの API は含まれません。Zig 0.14.1 と Python 3.9 以上を使い、リポジトリのルートで実行します。
+
+```sh
+zig build native-static -Doptimize=ReleaseSafe
+python3 tools/new.py go queue-go --prefix zig-out
+cd queue-go
+```
+
+`cmd/queue` ディレクトリを作り、次のコードを `cmd/queue/main.go` に保存して `go run ./cmd/queue` を実行します。対話画面を開かずに、幅の違う 2 つの表示を比較できます。
+
+```go
+package main
+
+import (
+    "fmt"
+    "log"
+
+    tidal "github.com/Aero123421/tidal-kit/bindings/go/v2"
+)
+
+func preview(width int) error {
+    s, err := tidal.New(width, 2)
+    if err != nil { return err }
+    defer s.Close()
+
+    theme, err := tidal.ThemePreset(tidal.PresetHarbor)
+    if err != nil { return err }
+    sys := tidal.DesignSystem{Theme: &theme}
+    body := tidal.Rect{Width: width, Height: 1}
+    panes, err := sys.Split(body, tidal.WorkspaceOptions{})
+    if err != nil { return err }
+    job := tidal.WorkspaceRow{Label: "Build 42", Meta: "Failed", State: tidal.StateSelected}
+    if _, err := s.WorkspaceRow(panes.List, job, sys); err != nil { return err }
+    if panes.HasDetail {
+        reason := tidal.WorkspaceHeading{Title: "Unit test timeout"}
+        if err := s.WorkspaceHeading(panes.Detail, reason, sys); err != nil { return err }
+    }
+
+    footer := tidal.Rect{Y: 1, Width: width, Height: 1}
+    keys := []tidal.Hint{
+        {Key: "R", Label: "Retry", Priority: 2},
+        {Key: "F1", Label: "Help"},
+        {Key: "Q", Label: "Quit", Priority: 1},
+    }
+    bar, err := s.HintBar(footer, keys, tidal.HintBarOptions{Theme: &theme, KeepGap: true})
+    if err != nil { return err }
+    text, err := s.Snapshot()
+    if err != nil { return err }
+    fmt.Printf("%d columns, %d shortcuts\n%s\n", width, bar.Shown, text)
+    return nil
+}
+
+func main() {
+    for _, width := range []int{80, 23} {
+        if err := preview(width); err != nil { log.Fatal(err) }
+    }
+}
+```
+
+80 列では、ビルド 42 が失敗した理由が右側に表示されます。23 列では詳細が消え、一覧に `Failed` が残ります。3 つの操作名とキーで 20 セルを使います。`KeepGap: true` を指定すると操作の間に最低 2 セルずつ必要になるため、優先度の低い Help が消えます。23 を 24 に変えると、一覧のまま Help が戻ります。この例では表示だけを確認し、キー入力は処理しません。
 
 ## 画像とメニューを重ねる
 
