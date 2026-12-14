@@ -251,7 +251,8 @@ def setUpModule():
     links = [lib / "libtidal_static.a"] if static else ["-L", lib, "-ltidal"]
     if not static:
         env["DYLD_LIBRARY_PATH" if sys.platform == "darwin" else "LD_LIBRARY_PATH"] = str(lib)
-    flags = ["-I", include, "-Wall", "-Wextra", "-Werror", "-pedantic"]
+    # The test clients use assert for both API calls and postconditions.
+    flags = ["-I", include, "-UNDEBUG", "-Wall", "-Wextra", "-Werror", "-pedantic"]
     probe = work / "probe.c"
     probe.write_text(PROBE)
     pointer = work / "pointer.c"

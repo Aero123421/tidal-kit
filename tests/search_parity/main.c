@@ -1,3 +1,4 @@
+#undef NDEBUG /* The test exercises API calls inside assert even in optimized builds. */
 #include <assert.h>
 #include <stdio.h>
 #include <tidal.h>

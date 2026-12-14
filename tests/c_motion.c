@@ -1,5 +1,6 @@
 /* C11 client for tests/c_app.py. The parent sends focus reports on a PTY. */
 #include <tidal_app.h>
+#undef NDEBUG /* The test exercises API calls inside assert even in optimized builds. */
 #include <assert.h>
 #include <math.h>
 #include <string.h>

@@ -1,5 +1,6 @@
 /* C11 consumer. Exercise frame-local input with no renderer or terminal. */
 #include <tidal.h>
+#undef NDEBUG /* The test exercises API calls inside assert even in optimized builds. */
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>

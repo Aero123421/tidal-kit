@@ -1,5 +1,6 @@
 /* Exercise the installed C API with a real context, picker and text area. */
 #include <tidal.h>
+#undef NDEBUG /* The test exercises API calls inside assert even in optimized builds. */
 #include <assert.h>
 #include <stddef.h>
 #include <stdio.h>
