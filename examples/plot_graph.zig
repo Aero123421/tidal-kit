@@ -21,7 +21,7 @@ axes: Axes,
 cw: f64,
 ch: f64,
 x_ticks: [16]f64 = undefined,
-y_ticks: [12]f64 = undefined,
+y_ticks: RowTicks = undefined,
 nx: usize = 0,
 ny: usize = 0,
 
@@ -37,6 +37,14 @@ fn dot(v: f64) i32 {
     return @intFromFloat(@floor(v));
 }
 
+pub const RowTicks = [12]f64;
+
+/// The left margin depends on the values, never on the current cursor.
+pub fn rowTicks(axes: Axes, height: usize, buf: *RowTicks) []const f64 {
+    const y = axes.y orelse return &.{};
+    return y.ticks(buf[0..@min(buf.len, 1 + height / 2)]);
+}
+
 pub fn init(c: ui.Canvas, axes: Axes, w: usize, h: usize) Graph {
     const area = ui.Rect{ .x = c.ox, .y = c.oy, .w = c.w, .h = c.h };
     const cw = f(w) / f(c.w);
@@ -48,7 +56,7 @@ pub fn init(c: ui.Canvas, axes: Axes, w: usize, h: usize) Graph {
         .ch = ch,
     };
     g.nx = g.axes.x.ticks(g.x_ticks[0..@min(g.x_ticks.len, 1 + c.w / 8)]).len;
-    if (g.axes.y) |y| g.ny = y.ticks(g.y_ticks[0..@min(g.y_ticks.len, 1 + c.h / 2)]).len;
+    g.ny = rowTicks(g.axes, c.h, &g.y_ticks).len;
     return g;
 }
 

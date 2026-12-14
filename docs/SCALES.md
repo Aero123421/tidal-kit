@@ -34,6 +34,9 @@ test "irregular samples in a Braille plot" {
     try std.testing.expectEqual(@as(f64, 100), time.invert(101).?);
     var labels: [4]f64 = undefined;
     try std.testing.expectEqualSlices(f64, &.{ 1, 10, 100, 1000 }, latency.ticks(&labels));
+    const reading = ui.Scale.Label.fit(3.302, 5).?;
+    try std.testing.expectEqualStrings("3.302", reading.text());
+    try std.testing.expect(!reading.rounded);
 }
 
 test "retain column extrema, lift at gaps, pick a hidden sample" {
@@ -63,6 +66,8 @@ test "retain column extrema, lift at gaps, pick a hidden sample" {
 ```
 
 `project` maps values to positions and `invert` turns positions back into values. Keep both coordinates in the same space. For a click on a terminal cell inside a plot, its horizontal center is `2 * column + 0.5` in Braille dot coordinates. For an RGB plot, convert the pointer into local image coordinates with a [pane map](PANES.md#size-a-drawing-surface) first.
+
+**Check the final label.** [`Scale.Label.fit(value, columns)`](../src/scale_label.zig) in Zig returns a small value that owns up to 24 ASCII bytes. Keep it alive while reading `text()`. It tries an exact decimal or exponent first. `rounded` signals a loss of precision. A width of 24 fits all finite `f64` values with either sign. Zero has a single spelling. A non-finite value or insufficient room returns `null`. Suppress adjacent duplicates after rounding and skip overlapping labels. [Plot](../examples/plot_paint.zig) reserves more room for the vertical scale when the data requires it.
 
 ## Pick a scale
 

@@ -11,6 +11,7 @@ const panel = 0x19212e;
 const gray = 0xa1afc2;
 const aqua = 0x66efd4;
 const label = ui.widgets.label;
+const Number = ui.Scale.Label;
 pub const Paths = Graph.Paths;
 
 fn style(fg: u32, bg: u32, bold: bool) ui.Style {
@@ -25,17 +26,15 @@ fn area(c: Canvas) ui.Rect {
     return .{ .x = c.ox, .y = c.oy, .w = c.w, .h = c.h };
 }
 
-fn number(buf: *[32]u8, x: f64, limit: usize) Text {
-    if (!std.math.isFinite(x)) return "gap";
+// The example spectra are percentages. Reserve two decimal places even
+// in a wide window. Real data uses the full available precision instead.
+fn percent(buf: *[32]u8, x: f64) Text {
     if (x == 0) return "0";
-    if (@abs(x) >= 0.01 and @abs(x) < 1e15) {
+    if (x >= 0.01) {
         const s = std.fmt.bufPrint(buf, "{d:.2}", .{x}) catch unreachable;
-        const trimmed = std.mem.trimRight(u8, std.mem.trimRight(u8, s, "0"), ".");
-        if (trimmed.len <= limit) return trimmed;
+        return std.mem.trimRight(u8, std.mem.trimRight(u8, s, "0"), ".");
     }
-    const s = std.fmt.bufPrint(buf, "{e:.2}", .{x}) catch unreachable;
-    if (s.len <= limit) return s;
-    return std.fmt.bufPrint(buf, "{e:.0}", .{x}) catch unreachable;
+    return std.fmt.bufPrint(buf, "{e:.2}", .{x}) catch unreachable;
 }
 
 fn heading(m: *const Model, c: Canvas) void {
@@ -44,12 +43,11 @@ fn heading(m: *const Model, c: Canvas) void {
         return;
     }
     var buf: [64]u8 = undefined;
-    var nbuf: [32]u8 = undefined;
-    const sample = number(&nbuf, m.src.xs[m.cursor], 16);
+    const sample = Number.fit(m.src.xs[m.cursor], Number.capacity).?;
     const readout = if (m.src.spectrum)
-        std.fmt.bufPrint(&buf, "{s} nm", .{sample}) catch unreachable
+        std.fmt.bufPrint(&buf, "{s} nm", .{sample.text()}) catch unreachable
     else
-        sample;
+        sample.text();
     const size = readout.len;
     const x = c.w - size - 1;
     _ = c.text(x, 0, readout, style(ink, paper, true));
@@ -85,7 +83,15 @@ fn legend(m: *const Model, c: Canvas, columns: usize, layout: *Model.Layout) voi
         const v = m.src.ys[i][m.cursor];
         const suffix: Text = if (m.src.spectrum) "%" else "";
         var num: [32]u8 = undefined;
-        const value: Text = if (active) number(&num, v, cell.w -| 8) else "off";
+        const fitted = if (active and !m.src.spectrum) Number.fit(v, cell.w -| (left + inset + 3)) else null;
+        const value: Text = if (!active) "off" else if (m.src.spectrum)
+            percent(&num, v)
+        else if (fitted) |*n|
+            n.text()
+        else if (!std.math.isFinite(v))
+            "gap"
+        else
+            "?";
         const unit: Text = if (active) suffix else "";
         const size = value.len + unit.len;
         const room = cell.w >= size + left + inset + 3;
@@ -95,26 +101,38 @@ fn legend(m: *const Model, c: Canvas, columns: usize, layout: *Model.Layout) voi
     }
 }
 
+fn margin(m: *const Model, width: usize, height: usize) usize {
+    var result: usize = if (width >= 65) 9 else 6;
+    var values: Graph.RowTicks = undefined;
+    for (Graph.rowTicks(m.axes.?, height, &values)) |v| {
+        const n = Number.fit(v, Number.capacity).?;
+        result = @max(result, @as(usize, n.len) + 1);
+    }
+    return @min(result, width / 3);
+}
+
 fn ticks(c: Canvas, graph: Canvas, g: *const Graph) void {
-    var buf: [32]u8 = undefined;
     const sx = graph.ox - c.ox;
     const sy = graph.oy - c.oy;
     const s = style(gray, paper, false);
     var last_y: ?usize = null;
+    var previous: Number = .{};
     for (g.y_ticks[0..g.ny]) |value| {
         const y = sy + g.row(value);
         if (last_y == y) continue;
+        const name = Number.fit(value, sx - 1) orelse continue;
+        if (std.mem.eql(u8, previous.text(), name.text())) continue;
+        label(line(c, 0, y, sx - 1), name.text(), .right, s);
+        previous = name;
         last_y = y;
-        const name = number(&buf, value, sx - 1);
-        if (name.len < sx) label(line(c, 0, y, sx - 1), name, .right, s);
     }
     var next: usize = 0;
     for (g.x_ticks[0..g.nx]) |value| {
-        const name = number(&buf, value, 10);
+        const name = Number.fit(value, Number.capacity).?;
         const at = sx + g.column(value);
         const start = @min(at -| name.len / 2, c.w - name.len);
         if (start < next) continue;
-        _ = c.text(start, sy + graph.h, name, s);
+        _ = c.text(start, sy + graph.h, name.text(), s);
         next = start + name.len + 1;
     }
 }
@@ -232,8 +250,9 @@ pub fn draw(m: *Model, c: Canvas, frame: ui.app.Frame) void {
     const top = if (spacious) @as(usize, 2) else 1;
     const start = top + legend_h + @intFromBool(spacious);
     const bottom: usize = if (spacious) 5 else 2;
-    const gutter: usize = if (c.w >= 65) 9 else 6;
-    const chart = c.view(.{ .x = gutter, .y = start, .w = c.w - gutter - 1, .h = c.h - start - bottom });
+    const height = c.h - start - bottom;
+    const gutter = margin(m, c.w, height);
+    const chart = c.view(.{ .x = gutter, .y = start, .w = c.w - gutter - 1, .h = height });
     const image = surface(m, chart, frame);
     const g = if (image) |s| Graph.init(chart, m.axes.?, s.w, s.h) else Graph.init(chart, m.axes.?, chart.w * 2, chart.h * 4);
     layout.graph = g.map;

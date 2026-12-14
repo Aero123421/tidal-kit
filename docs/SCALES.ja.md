@@ -34,6 +34,9 @@ test "irregular samples in a Braille plot" {
     try std.testing.expectEqual(@as(f64, 100), time.invert(101).?);
     var labels: [4]f64 = undefined;
     try std.testing.expectEqualSlices(f64, &.{ 1, 10, 100, 1000 }, latency.ticks(&labels));
+    const reading = ui.Scale.Label.fit(3.302, 5).?;
+    try std.testing.expectEqualStrings("3.302", reading.text());
+    try std.testing.expect(!reading.rounded);
 }
 
 test "retain column extrema, lift at gaps, pick a hidden sample" {
@@ -65,6 +68,8 @@ test "retain column extrema, lift at gaps, pick a hidden sample" {
 `project` は値を描画位置に、`invert` は描画位置を値に変換します。単位をそろえてください。点字グラフ内でクリックしたセルの水平中心は、左端からの列番号を使って `2 * column + 0.5` になります。RGB 描画なら[画像内の座標](PANES.ja.md)に変換してから使います。
 
 ## 読み取りと目盛り
+
+Zig の [`Scale.Label.fit(value, columns)`](../src/scale_label.zig) は最大 24 バイトの ASCII ラベルを返します。`text()` はラベル内のデータを参照します。元の数に戻せる十進表記や指数表記を優先し、桁を丸めた場合は `rounded` が立ちます。24 列あれば、すべての有限な `f64` の値が符号込みで収まります。ゼロは符号を区別しません。非有限値や幅不足には `null` を返します。[Plot](../examples/plot_paint.zig) では縦軸の幅を値に応じて広げ、丸めて同じ表記になる目盛りや、隣と重なるラベルを省きます。
 
 - データの範囲と画面上の範囲には、それぞれ異なる有限の端点を指定します。どちらも降順を使えます。対数軸ではデータ側を正の範囲にします。リサイズや拡大のたびに描画範囲を更新し、幅が 1 ピクセル以下なら描画を省くか数値だけを示します。
 - 範囲外の値や非有限値には対応する位置がありません。[言語ごとの一括変換](SCALES.md#pick-a-scale)では、最大 1,048,576 個の入力を同じ長さのまま変換し、無効な位置に `NaN` を残します。選択中の行番号と結果がずれません。欠測箇所では線を途切れさせ、画面の外をまたぐ連続した線は端で切ってから変換します。

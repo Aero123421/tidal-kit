@@ -14,6 +14,8 @@ The [built-in data](../examples/plot_spectrum.zig) comes from Planck’s law at 
 
 ## Use your own data
 
+For readings of 3.300 to 3.304 volts, the cursor can show `3.302` in five columns. On the time axis, long labels such as `1700000002000` skip neighbors that would overlap. A crowded legend can round a value or display `?` if it cannot fit. A blank field reads `gap`. Press **e** with stdout piped to recover the exact source row.
+
 The example below feeds five measurements into Plot. A blank reading at 4 seconds creates a gap. To keep the range you see, press **Enter**. To keep one row, press **e**. Then inspect the result with the last command.
 
 ```sh

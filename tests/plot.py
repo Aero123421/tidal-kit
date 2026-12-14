@@ -57,6 +57,21 @@ class Exports(unittest.TestCase):
         values = self.cli("--print", "--tsv")
         self.assertEqual(self.cli(), self.cli("--tsv", "-", data=values))
 
+    def test_neighboring_millivolts_and_unix_milliseconds_remain_distinct(self):
+        stamps = [1700000000000 + i * 1000 for i in range(5)]
+        raw = "ms,V\n" + "".join(f"{x},3.30{i}\n" for i, x in enumerate(stamps))
+        for width in (57, 96):
+            lines = self.cli("--snapshot", "--width", str(width), "--height", "16", "-",
+                             data=raw.encode()).decode().splitlines()
+            self.assertEqual(lines[0].split()[-1], "1700000002000")
+            self.assertEqual(lines[1].split()[-1], "3.302")
+            labels = [s.split()[0] for s in lines[2:-2] if s.lstrip().startswith("3.")]
+            self.assertEqual(labels, ["3.304", "3.303", "3.302", "3.301", "3.3"])
+            ticks = [int(s) for s in lines[-2].split()]
+            self.assertGreaterEqual(len(ticks), 2)
+            self.assertEqual(ticks, sorted(set(ticks)))
+            self.assertTrue(all(stamps[0] <= x <= stamps[-1] for x in ticks))
+
     def test_small_views_extreme_values_and_safe_labels(self):
         raw = b'"X","<A> & B\x1b]9;raw\x07",b,c,d\n1,-1.7976931348623157e308,,4,\n1,0,,,5e-324'
         self.assertEqual(self.cli("--print", "-", data=raw), raw + b"\n")

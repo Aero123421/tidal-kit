@@ -14,7 +14,12 @@ const math = std.math;
 const Scale = @This();
 
 pub const Kind = enum(u32) { linear, log };
+pub const Label = @import("scale_label.zig");
 pub const max_ticks = 256;
+
+test {
+    _ = Label;
+}
 
 kind: Kind,
 domain_start: f64,
