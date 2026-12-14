@@ -95,6 +95,23 @@ class Doctor(unittest.TestCase):
         self.blocked("rust", "Expected a Tidal")
         self.blocked("go", "Expected a Tidal")
 
+    def test_matching_old_headers_and_archives_must_also_fit_the_binding(self):
+        self.sdk()
+        for prefix in ("include", "dist/linux-x64/include"):
+            self.write(prefix + "/tidal.h", HEADERS["tidal.h"] + b"/* tidal_new() TIDAL_NEW */")
+        for language, source, compatible, newer in (
+            ("rust", "src/ffi.rs", b"    pub fn tidal_cell_at();", b"    pub fn tidal_new();"),
+            ("rust", "src/pixel_ffi.rs", b"pub fn tidal_pixels_path_contains();", b"pub fn tidal_new();"),
+            ("go", "app.go", b"C.tidal_cell_at()", b"C.TIDAL_NEW"),
+            ("go", "hints.go", b"/* return tidal_local(); */", b"/* return tidal_new(); */"),
+        ):
+            with self.subTest(source=source):
+                path = f"bindings/{language}/{source}"
+                self.write(path, newer)
+                self.blocked(language, path)
+                self.write(path, compatible)
+                self.assertEqual(doctor.check(language)["status"], "ready")
+
     def test_macos_symbols_have_leading_underscores(self):
         self.sdk("dist/macos-arm64")
         prefix = self.root / "dist/macos-arm64"
@@ -431,6 +448,23 @@ class Command(unittest.TestCase):
                     self.assertIn(name, result["details"][-1])
                     self.assertEqual(result["commands"], [])
                 shutil.copyfile(source / name, package / name)
+            # A valid module can still lack functions used by the selected starter.
+            core = (source / "tidal.wasm").read_bytes()
+            for fn in ("tidal_system_spacing", "tidal_hint_bar", "tidal_theme_preset"):
+                (package / "tidal.wasm").write_bytes(core.replace(fn.encode(), b"X" + fn[1:].encode()))
+                for lang in ("js", "ts"):
+                    result = doctor.check(lang)
+                    if lang == "js" and fn == "tidal_system_spacing":
+                        self.assertEqual(result["status"], "ready", result)
+                        continue
+                    self.assertEqual(result["status"], "blocked", result)
+                    self.assertIn(fn, result["details"][-1])
+                    self.assertIn("matching tidal-kit", result["details"][-1])
+                    self.assertEqual(result["commands"], [])
+            for template in ("agent", "session", "pixels", "embed"):
+                result = doctor.check("js", template)
+                self.assertEqual(result["status"], "ready", result)
+            (package / "tidal.wasm").write_bytes(core)
             manifest["files"].remove("starter.js")
             path.write_text(json.dumps(manifest), encoding="utf-8")
             self.assertEqual(doctor.check("js")["status"], "blocked")

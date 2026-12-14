@@ -19,7 +19,7 @@ Keep one target’s static dependency with your source. Build and move your proj
 | macOS 13+ on ARM64 | `tidal-kit-rust-2.0.0-macos-arm64.tar.gz` | `tidal-kit-go-2.0.0-macos-arm64.tar.gz` |
 | Windows x64 | `tidal-kit-rust-2.0.0-windows-x64.tar.gz` | `tidal-kit-go-2.0.0-windows-x64.tar.gz` |
 
-**Full SDK or source checkout.** Generate the same dependency with Python 3.9+ and `tools/new.py --library`. From a checkout, first run `zig build native-static -Doptimize=ReleaseSafe` with Zig 0.14.1 at the SDK root. The examples assume the app and `tidal-kit` share a parent directory. See [platform coverage](#platform-coverage) for preview targets.
+**Full SDK or source checkout.** Generate the same dependency with Python 3.9+ and `tools/new.py --library`. From a checkout, first run `zig build native-static -Doptimize=ReleaseSafe` with Zig 0.14.1 at the SDK root. The examples assume the app and `tidal-kit` share a parent directory. To select that build from the app root, append `--prefix ../tidal-kit/zig-out` to the `--library` commands below. See [platform coverage](#platform-coverage) for preview targets.
 
 For a standalone archive, place the matching tarball and its `.sha256` file in the app root. Check the checksum against an independently trusted copy. For example, on Linux x86-64, use the following with `language=rust` or `language=go`.
 
@@ -119,7 +119,7 @@ For Rust use `rust` in place of `go`. Point your manifest to `third_party/tidal-
 
 ## Generate a movable app
 
-Use Python 3.9+ at the SDK root and either Rust 1.74+ with Cargo and a native linker or Go 1.20+ with cgo and a C compiler. The full SDK ZIP supplies the target libraries. From a checkout, run `zig build native-static -Doptimize=ReleaseSafe` first. Choose the commands for your language.
+Use Python 3.9+ at the SDK root and either Rust 1.74+ with Cargo and a native linker or Go 1.20+ with cgo and a C compiler. The full SDK ZIP supplies the target libraries. From a checkout, run `zig build native-static -Doptimize=ReleaseSafe` first and append `--prefix zig-out` to both the `doctor.py` and `new.py` commands below. This selects your build even if `dist/` contains an older SDK. Keep the root `include/` directory and bindings from the same checkout.
 
 **Linux or macOS**
 

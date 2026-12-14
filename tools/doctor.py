@@ -172,8 +172,37 @@ def native_host():
     return host
 
 
+def check_binding_headers(language):
+    """A matching pair of headers and archives can still predate the binding."""
+    if language not in BINDING_FILES:
+        return
+    headers = b"\n".join(require_file(ROOT / "include" / name).read_bytes()
+                         for name in ("tidal.h", "tidal_pixels.h"))
+    headers = re.sub(rb"/\*.*?\*/|//[^\n]*", b" ", headers, flags=re.S)
+    available = set(re.findall(rb"\b(?:tidal|TIDAL)_\w+\b", headers))
+    for name in BINDING_FILES[language]:
+        if not name.endswith((".go", "ffi.rs")):
+            continue
+        path = require_file(ROOT / "bindings" / language / name)
+        source = path.read_bytes()
+        if language == "rust":
+            required = set(re.findall(rb"(?m)^\s*pub fn (tidal_\w+)\s*\(", source))
+        else:
+            # Include calls inside cgo's C preambles as well as Go selectors.
+            source = re.sub(rb'//[^\n]*|"(?:[^"\\]|\\.)*"|`[^`]*`', b" ", source)
+            required = set(re.findall(rb"\bC\.((?:tidal|TIDAL)_\w+)\b", source))
+            required.update(re.findall(rb"\b(tidal_\w+)\s*\(", source))
+            required.difference_update(re.findall(rb"\bstatic\s+\w+\s+(tidal_\w+)\s*\(", source))
+        missing = required - available
+        if missing:
+            raise ValueError(f"Missing {min(missing).decode()} in include/ headers required by "
+                             f"{path.relative_to(ROOT).as_posix()}. Restore the headers and bindings from the same SDK.")
+
+
 def starter_inputs(language, prefix, target):
     """Check one SDK as a unit and suggest a verified local alternative."""
+    check_binding_headers(language)
+
     def read(folder):
         if language == "python":
             return python_libraries(ROOT, folder, target)
@@ -244,6 +273,7 @@ def native(language, details, commands, host, prefix=None):
         else:
             details.extend(str(prefix / "lib" / lib) for lib in archives)
     else:
+        check_binding_headers(language)
         details.append("No host library. Build from source or use the full SDK ZIP.")
         if not (ROOT / "build.zig").is_file() or not (ROOT / "src/ffi.zig").is_file():
             raise ValueError("Missing native sources. Restore the SDK files.")
@@ -307,6 +337,11 @@ def native(language, details, commands, host, prefix=None):
     return "build" if build else "ready"
 
 
+# Match bindings/js/cli.js, including the palette's designSystem requirements.
+DASHBOARD_EXPORTS = ("theme_preset", "hint_bar")
+PALETTE_EXPORTS = (*DASHBOARD_EXPORTS, "system_style", "system_spacing",
+                   "workspace_split", "workspace_panel", "workspace_heading", "workspace_row")
+
 # Inspect the two binaries using only Node built-ins. In particular, do not
 # import any JS from the package or instantiate a module to call its exports.
 WASM_CHECK = """
@@ -318,9 +353,13 @@ for (const name of ["tidal.wasm", "pixel.wasm"]) {
     const pixels = name === "pixel.wasm";
     const prefix = pixels ? "tidal_pixels_" : "tidal_";
     const required = ["version", "create", "destroy", "clear",
-      ...(pixels ? ["data", "input"] : ["alloc", "free", "text", "width", "render"])];
-    if (!WebAssembly.Module.imports(module).length && entries.get("memory") === "memory" &&
-        required.every(fn => entries.get(prefix + fn) === "function")) continue;
+      ...(pixels ? ["data", "input"] : ["alloc", "free", "text", "width", "render", ...process.argv.slice(1)])];
+    const missing = required.find(fn => entries.get(prefix + fn) !== "function");
+    if (missing) {
+      console.log(name + ". Missing function " + prefix + missing);
+      process.exit(0);
+    }
+    if (!WebAssembly.Module.imports(module).length && entries.get("memory") === "memory") continue;
   } catch {}
   console.log(name);
   process.exit(0);
@@ -361,9 +400,10 @@ def node_project(language, template, details, commands):
         if path.suffix == ".wasm" and path.read_bytes()[:8] != b"\0asm\1\0\0\0":
             raise ValueError(f"Invalid WebAssembly file {path}. Restore the matching package.")
     details.append("Node.js " + minimum("Node.js", query("node", "--version").lstrip("v"), "20.0"))
-    invalid = query("node", "--input-type=commonjs", "-e", WASM_CHECK)
+    exports = {"dashboard": DASHBOARD_EXPORTS, "palette": PALETTE_EXPORTS}.get(template, ())
+    invalid = query("node", "--input-type=commonjs", "-e", WASM_CHECK, *exports)
     if invalid != "ok":
-        raise ValueError(f"Invalid WebAssembly module or incompatible exports in {invalid}. Restore the matching package.")
+        raise ValueError(f"Invalid WebAssembly module or incompatible exports in {invalid}. Reinstall the matching tidal-kit package.")
     if not shutil.which("npm"):
         raise ValueError("Put npm on PATH to install the vendored package offline.")
     if language == "ts":

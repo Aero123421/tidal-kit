@@ -121,6 +121,16 @@ class Library(unittest.TestCase):
         self.generate("rust", dest, reject=True)
         self.assertEqual(marker.read_bytes(), b"keep")
 
+    def test_stale_headers_in_both_locations_leave_no_dependency(self):
+        for root in (self.sdk, self.prefix):
+            path = root / "include/tidal.h"
+            path.write_bytes(re.sub(rb"(?m)^uint32_t tidal_theme_preset\(.*$", b"", path.read_bytes()))
+        dest = self.work / "dependency"
+        for lang in ("go", "rust"):
+            result = self.generate(lang, dest, reject=True)
+            self.assertIn(b"tidal_theme_preset", result.stderr)
+            self.assertFalse(dest.exists())
+
     def test_incomplete_sdk_leaves_no_dependency(self):
         dest = self.work / "dependency"
         for lang, name in (("rust", "tools/doctor.py"), ("go", "tools/verify.py"),

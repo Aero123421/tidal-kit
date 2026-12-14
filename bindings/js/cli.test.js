@@ -136,6 +136,28 @@ test("init checks installed and local Wasm before writing, without importing loc
     }
     writeFileSync(path, original);
   }
+
+  // Rename one export without changing the module layout or validity.
+  const path = join(sdk, "tidal.wasm"), original = readFileSync(path), installed = join(sdk, "cli.js");
+  for (const fn of ["tidal_workspace_row", "tidal_hint_bar", "tidal_theme_preset"]) {
+    const bytes = Buffer.from(original);
+    assert.ok(bytes.indexOf(fn) >= 0);
+    bytes.write("X", bytes.indexOf(fn));
+    writeFileSync(path, bytes);
+    const commands = [[cli, "init", project, "--typescript", "--local", sdk], [installed, "init", project, "--typescript"]];
+    if (fn === "tidal_workspace_row") {
+      run("init", join(scratch, "dashboard"), "--local", sdk);
+    } else {
+      commands.push([cli, "init", project, "--local", sdk], [installed, "init", project], [installed, "doctor"]);
+    }
+    for (const args of commands) {
+      assert.throws(() => execFileSync(process.execPath, args, { stdio: "pipe" }),
+        err => err.status === 1 && err.stderr.includes(fn) && err.stderr.includes("matching tidal-kit"));
+      assert.equal(existsSync(project), false);
+    }
+  }
+  for (const name of ["agent", "session", "pixels", "embed"])
+    run("init", join(scratch, name), "--" + name, "--local", sdk);
 });
 
 test("init catches missing dependencies before writing and never replaces an existing path", () => {

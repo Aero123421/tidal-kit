@@ -37,9 +37,15 @@ function integer(value, fallback) {
 
 const install = "npm install --offline --ignore-scripts --no-audit --no-fund";
 
+// Keep these starter requirements in sync with tools/doctor.py.
+// The palette uses designSystem(), which requires the full supportsWorkspace set.
+const dashboardExports = ["theme_preset", "hint_bar"];
+const paletteExports = [...dashboardExports, "system_style", "system_spacing",
+  "workspace_split", "workspace_panel", "workspace_heading", "workspace_row"];
+
 // Check the exact bytes we are about to copy. Never instantiate a module
 // from --local, where even its start function is outside the CLI's control.
-function checkWasm(name, bytes, path = join(root, name)) {
+function checkWasm(name, bytes, starterExports, path = join(root, name)) {
   const pixels = name === "pixel.wasm";
   if (!pixels && name !== "tidal.wasm") return;
   let module;
@@ -48,9 +54,11 @@ function checkWasm(name, bytes, path = join(root, name)) {
   const entries = new Map(WebAssembly.Module.exports(module).map(({ name, kind }) => [name, kind]));
   const prefix = pixels ? "tidal_pixels_" : "tidal_";
   const required = ["version", "create", "destroy", "clear",
-    ...(pixels ? ["data", "input"] : ["alloc", "free", "text", "width", "render"])];
-  if (WebAssembly.Module.imports(module).length || entries.get("memory") !== "memory" ||
-      required.some(fn => entries.get(prefix + fn) !== "function"))
+    ...(pixels ? ["data", "input"] : ["alloc", "free", "text", "width", "render", ...starterExports])];
+  const missing = required.find(fn => entries.get(prefix + fn) !== "function");
+  if (missing)
+    throw new Error(`Incompatible WebAssembly file ${path}. Missing function ${prefix + missing}. Reinstall the matching tidal-kit package.`);
+  if (WebAssembly.Module.imports(module).length || entries.get("memory") !== "memory")
     throw new Error(`Incompatible WebAssembly file ${path}. Restore the matching package.`);
   return module;
 }
@@ -64,7 +72,7 @@ async function asset(name) {
   return bytes;
 }
 
-async function localDependency(source, target, required) {
+async function localDependency(source, target, required, starterExports) {
   const info = await stat(source).catch(err => {
     throw new Error(`Cannot access --local ${source} (${err.code}). Choose a package directory or .tgz.`);
   });
@@ -81,7 +89,7 @@ async function localDependency(source, target, required) {
       const entry = await stat(path).catch(() => null);
       if (!entry?.isFile() || !entry.size)
         throw new Error(`Missing or empty ${path}. Point --local at a complete tidal-kit package.`);
-      if (file.endsWith(".wasm")) checkWasm(file, await readFile(path), path);
+      if (file.endsWith(".wasm")) checkWasm(file, await readFile(path), starterExports, path);
     }
   } else if (!info.isFile() || !info.size || extname(source) !== ".tgz") {
     throw new Error("Expected a local package directory or nonempty .tgz");
@@ -131,13 +139,14 @@ async function init(args) {
   const target = resolve(args[0]);
   const dashboard = !pixels && !agent && !session && !embed && !typescript;
   const files = new Map();
+  const starterExports = typescript ? paletteExports : dashboard ? dashboardExports : [];
   const required = dashboard || typescript ? ["testing.js"] : ["pixel.wasm", "pixels.js"];
   if (typescript) required.push("line-editor.js", "index.d.ts", "line-editor.d.ts", "batch.d.ts");
   if (agent || session || embed) required.push("attachments.js");
   if (session || embed) required.push("session.js", "line-editor.js", "captures.js", "transcript.js", "session-wrap.js");
   if (embed) required.push("testing.js");
   const dependency = args[2]
-    ? await localDependency(resolve(args[2]), target, required)
+    ? await localDependency(resolve(args[2]), target, required, starterExports)
     : "file:./vendor/tidal-kit";
   if (!args[2]) {
     if (pkg.name !== "tidal-kit" || !Array.isArray(pkg.files) ||
@@ -150,7 +159,7 @@ async function init(args) {
     }
     for (const file of new Set(["package.json", "LICENSE", ...pkg.files])) {
       const bytes = await asset(file);
-      if (file.endsWith(".wasm")) checkWasm(file, bytes);
+      if (file.endsWith(".wasm")) checkWasm(file, bytes, starterExports);
       files.set(join("vendor", pkg.name, file), bytes);
     }
   }
@@ -294,7 +303,7 @@ async function main([command, ...args]) {
   const w = integer(args[0], 120), h = integer(args[1], 40);
   if (command !== "inspect" && args.length || args.length > 2) throw new Error(usage);
   const [core, pixel] = command === "doctor"
-    ? await Promise.all(["tidal.wasm", "pixel.wasm"].map(async name => checkWasm(name, await asset(name))))
+    ? await Promise.all(["tidal.wasm", "pixel.wasm"].map(async name => checkWasm(name, await asset(name), dashboardExports)))
     : [];
   const { Tidal } = await import("./index.js");
   const ui = await Tidal.create(w, h, core);
