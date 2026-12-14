@@ -1199,7 +1199,8 @@ export interface AppOptions {
    * space below available for clearing. No mouse tracking or overlays.
    * Automatic images use cells. Only the first row supports the IME cursor. */
   inlineRows?: number;
-  /** Auto tries nonblocking Linux TTY output. Use stream for a wrapped terminal stream. */
+  /** Auto tries nonblocking Linux TTY output. For a wrapped Node Writable,
+   * use stream and forward write callbacks. A reset timeout rejects runApp. */
   terminalOutput?: "auto" | "stream";
   /** Standalone Linux foreground CLI only. Restore before an external SIGTSTP
    * and repaint after foreground resume. Requires exclusive direct terminal

@@ -1,5 +1,5 @@
 import { kittyDecks, localGraphics, localKitty } from "./fit-kitty.js";
-import { jobTerminal, ttyOutput } from "./tty-output.js";
+import { jobTerminal, streamOutput, ttyOutput } from "./tty-output.js";
 // Single-owner Node session. Keyboard, pointer and paste use Zig's streaming decoder.
 import { codes, buttons, kinds, syncResult, drawFrame, rowLimit, inputSequence, inputStarts, tagInput } from "./input.js";
 const mods = m => ({ ctrl: !!(m & 1), alt: !!(m & 2), shift: !!(m & 4) });
@@ -244,10 +244,15 @@ export async function runSession(ui, wasm, {
     // (including the synchronous-return check) before reporting success.
     queueMicrotask(resolve);
   };
-  const fail = error => { done = true; reject(error); };
+  const fail = error => {
+    // A user stop may have settled finish before a queued stream write fails.
+    if (done && stream) closeError ??= error;
+    done = true;
+    reject(error);
+  };
   // An overlay owns one or more reserved image regions. Serialize text and
   // graphics, while continuing to dispatch input and coalescing redraw requests.
-  let drawing, closed = false, blocked, closing = false, output;
+  let drawing, closed = false, blocked, closing = false, output, stream;
   const endDrain = () => { blocked?.(); blocked = undefined; };
   const abortOutput = () => { closed = true; endDrain(); };
   function waitWritable() {
@@ -258,6 +263,7 @@ export async function runSession(ui, wasm, {
     if (stdout.writableNeedDrain && !closing) await waitWritable();
     if (closed || stdout.destroyed || !stdout.writable) throw new Error("Terminal output closed");
     if (output) await output.write(chunk);
+    else if (stream) await stream.write(chunk);
     else if (!stdout.write(chunk) && !closing) await waitWritable();
     if (closed) throw new Error("Terminal output closed");
   }
@@ -664,6 +670,7 @@ export async function runSession(ui, wasm, {
     host.on("SIGWINCH", resize);
     output = ttyOutput(host, terminalOutput, stdout);
     if (job && !output) throw new Error("jobControl requires managed Linux terminal output");
+    if (!output) stream = streamOutput(stdout);
     if (job) host.on("SIGTSTP", suspend);
     signal?.addEventListener("abort",stop,{once:true});
     host.on("SIGINT", stop).on("SIGTERM", stop).on("SIGHUP", stop);
@@ -671,8 +678,9 @@ export async function runSession(ui, wasm, {
     enterInput();
     if (done) return await finish; // setRawMode may emit an error synchronously.
     entered = true;
-    if (output) {
-      drawing = output.write(setup);
+    const writer = output ?? stream;
+    if (writer) {
+      drawing = writer.write(setup);
       drawing.then(() => { drawing = undefined; redraw(); }, fail);
     } else stdout.write(setup);
     stdin.on("data", input);
@@ -709,7 +717,7 @@ export async function runSession(ui, wasm, {
         })]);
       } catch (error) {
         if (error?.code === "TIDAL_DRAIN_TIMEOUT") abortOutput();
-        else closeError = error;
+        else closeError ??= error;
       } finally { clearTimeout(deadline); }
     }
     const interrupted = closed;
@@ -730,7 +738,10 @@ export async function runSession(ui, wasm, {
             // SIXEL DCS. Cancel it and leave synchronized output first.
             const repair = interrupted && panes ? "\x18\x1b\\\x1b[?2026l"
               : interrupted && output ? "\x18\x1b\\" : "";
-            if (!output) stdout.write(repair + reset());
+            if (stream) {
+              try { await stream.write(repair + reset(), true); }
+              catch (error) { closeError ??= error; }
+            } else if (!output) stdout.write(repair + reset());
             else {
               try { await output.write(repair + reset(), true); }
               catch (error) {
@@ -746,6 +757,7 @@ export async function runSession(ui, wasm, {
       stdout.off("error", fail);
       panes?.abandon?.();
       output?.close();
+      stream?.close();
     }
   }
   if (closeError) throw closeError;

@@ -2,9 +2,52 @@
 // backpressure flag. On Linux reopen the exact tty from procfs. A separate
 // open file description keeps the parent's descriptor flags unchanged.
 import { constants as C, fstatSync, closeSync, openSync, readFileSync, readSync, writeSync } from "node:fs";
+import { Writable } from "node:stream";
 import { setImmediate as yieldToInput, setTimeout as sleep } from "node:timers/promises";
 import { ReadStream } from "node:tty";
 import { isMainThread } from "node:worker_threads";
+
+// Node calls the failed write's callback before emitting 'error'. Destruction
+// can defer that event past the session's cleanup, even after a timeout.
+// Cover only that emission, without retaining the session or ending the stream.
+function guardWriteError(stream) {
+  if (!stream.errored || stream.destroyed) return;
+  const release = () => stream.off("error", release).off("close", release);
+  stream.once("error", release).once("close", release);
+}
+
+// A true return from write() only means the buffer has room. A wrapped
+// terminal may still be flushing the frame when the user asks to stop.
+export function streamOutput(stream) {
+  if (!(stream instanceof Writable)) return;
+  const pending = new Set();
+  let timer;
+  return {
+    write(chunk, restore = false) {
+      return new Promise((resolve, reject) => {
+        pending.add(reject);
+        if (restore) timer = setTimeout(() => reject(new Error("Terminal stream reset timed out")), 350);
+        try {
+          stream.write(chunk, error => {
+            pending.delete(reject);
+            if (!error) return resolve();
+            guardWriteError(stream);
+            reject(error);
+          });
+        } catch (error) {
+          pending.delete(reject);
+          reject(error);
+        }
+      });
+    },
+    close() {
+      clearTimeout(timer);
+      // Release any abandoned frame or overlay even if its callback never runs.
+      for (const reject of pending) reject(new Error("Terminal output closed"));
+      pending.clear();
+    },
+  };
+}
 
 // Node has no tcgetpgrp. Linux reports the controlling tty and its current
 // foreground group in the same /proc record as our process group.

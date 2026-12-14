@@ -318,7 +318,9 @@ Run the last command in a foreground POSIX shell with a controlling terminal. Or
 
 Keep logs off the selected terminal while drawing and keep stderr separate from stdout. With stderr, `images: "auto"` stays in cells. Only force `"kitty"` or `"sixel"` after verifying support on the selected terminal.
 
-On Linux, `runApp` tries a separate nonblocking descriptor for either TTY output. If a reader stalls, shutdown restores keyboard mode but the last screen reset might never reach the terminal. Use `terminalOutput: "stream"` for wrapped streams. Normal Node stream writes can block on some platforms.
+On Linux, `runApp` tries a separate nonblocking descriptor for either TTY output. If a reader stalls, shutdown restores keyboard mode but the last screen reset might never reach the terminal.
+
+For a wrapped Node `Writable`, use `terminalOutput: "stream"` and forward the callback in `write(chunk, callback)`. `runApp` waits for the terminal reset before handing the stream back. It rejects on write failure or if the reset callback takes longer than 350 ms. After a successful return, your CLI can keep using the stream. Synchronous writes can still block on some platforms.
 
 Node gives timers, redraws and shutdown requests a turn after about 8 ms of input callbacks or 1,024 events, including typeahead held during resize. A callback and the decoder's recovery for one byte finish together. Move expensive computation to a worker thread if a single synchronous callback takes too long.
 

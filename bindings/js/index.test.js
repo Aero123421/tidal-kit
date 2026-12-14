@@ -114,6 +114,7 @@ test("reject unsupported dimensions and values before coercion", async t => {
 });
 
 import { EventEmitter } from "node:events";
+import { Writable } from "node:stream";
 import { setImmediate as tick } from "node:timers/promises";
 import { decoder, runSession } from "./app.js";
 
@@ -377,6 +378,105 @@ test("stderr owns frames, overlays, and cleanup while stdout remains untouched",
     assert.ok(host.stderr.output.at(-1).includes("\x1b[?1049l"));
   }
   assert.match(Buffer.concat(host.stderr.output.map(chunk => Buffer.from(chunk))).toString(), /ready.*paneremove/s);
+});
+
+function wrappedTTY(write, options) {
+  return Object.assign(new Writable({ write, ...options }), { columns: 20, rows: 6, isTTY: true });
+}
+
+test("a borrowed Writable acknowledges frames, overlays and reset before handoff", async t => {
+  const host = terminal(), wasm = await core();
+  const writes = [];
+  const out = host.stderr = wrappedTTY((chunk, encoding, callback) => {
+    // Delay past the first scheduled render, even with room in the buffer.
+    setImmediate(() => setImmediate(() => { writes.push(chunk.toString()); callback(); }));
+  });
+  for (let i = 0; i < 3; i++) {
+    let finish;
+    await runSession(await screen(t), wasm, {
+      terminalOutput: "stream",
+      draw(grid, { stop }) {
+        assert.match(writes.at(-1), /\x1b\[\?1049h/);
+        grid.text(0, 0, "frame");
+        finish = stop;
+      },
+      overlay: {
+        async present(write) {
+          assert.match(writes.at(-1), /frame/);
+          await write(Buffer.from("pane"));
+          assert.equal(writes.at(-1), "pane");
+          finish();
+        },
+        async close(write) {
+          await write(Buffer.from("remove"));
+          assert.equal(writes.at(-1), "remove");
+        },
+      },
+    }, host, undefined, out);
+    assert.match(writes.at(-1), /\x1b\[\?1049l/);
+    assert.equal(writes.length, 5);
+    writes.length = 0;
+    assert.equal(out.writableLength, 0);
+    assert.ok(out.writable);
+    assert.equal(host.stdin.isRaw, false);
+    assert.deepEqual(host.stdout.output, []);
+    assert.deepEqual(out.eventNames(), []);
+  }
+});
+
+test("late Writable failures reject a stopped session and preserve a prior application error", async t => {
+  const wasm = await core();
+  for (const phase of ["setup", "frame", "reset", "draw", "input"]) {
+    const host = terminal(), original = new Error(phase);
+    const appFailure = phase === "draw" || phase === "input";
+    const outputPhase = appFailure ? "reset" : phase;
+    const outputError = appFailure ? new Error("reset failed") : original;
+    const out = host.stdout = wrappedTTY((chunk, encoding, callback) => {
+      const stage = chunk.includes("\x1b[?1049h") ? "setup" : chunk.includes("\x1b[?1049l") ? "reset" : "frame";
+      setImmediate(() => callback(stage === outputPhase ? outputError : null));
+    }, {
+      // An error event may follow its write callback by another turn.
+      destroy(error, callback) { setImmediate(() => callback(error)); },
+    });
+    const closed = new Promise(resolve => out.once("close", resolve));
+    const session = runSession(await screen(t), wasm, {
+      terminalOutput: "stream",
+      draw(grid, { stop }) {
+        if (phase === "draw") throw original;
+        grid.text(0, 0, "frame");
+        if (phase === "input") setImmediate(() => host.stdin.emit("data", Buffer.from("x")));
+        else stop();
+      },
+      onEvent() { throw original; },
+    }, host);
+    await assert.rejects(session, error => error === original);
+    await closed;
+    assert.equal(host.stdin.isRaw, false);
+    assert.deepEqual(out.eventNames(), []);
+  }
+});
+
+test("a stalled Writable releases the TTY and contains a late error", { timeout: 4000 }, async t => {
+  for (const stall of ["\x1b[?1049h", "frame", "\x1b[?1049l"]) {
+    const host = terminal();
+    let delayed;
+    const out = host.stdout = wrappedTTY((chunk, encoding, callback) => {
+      if (chunk.includes(stall)) delayed = callback;
+      else callback();
+    }, { highWaterMark: 1 });
+    const session = runSession(await screen(t), await core(), {
+      terminalOutput: "stream", draw(grid, { stop }) { grid.text(0, 0, "frame"); stop(); },
+    }, host);
+    if (stall === "\x1b[?1049h") host.emit("SIGINT");
+    await assert.rejects(session, /stream reset timed out/);
+    assert.equal(host.stdin.isRaw, false);
+    assert.ok(out.writable);
+    assert.deepEqual(out.eventNames(), []);
+    const closed = new Promise(resolve => out.once("close", resolve));
+    delayed(new Error("late failure"));
+    await closed;
+    assert.deepEqual(out.eventNames(), []);
+  }
 });
 
 test("session suspends idle animation and allows explicit Ctrl+C ownership", async t => {
