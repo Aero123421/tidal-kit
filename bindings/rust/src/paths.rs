@@ -1,5 +1,5 @@
 //! Owned, reusable vector contours for the RGB canvas.
-use crate::{pixel_ffi as ffi, pixels, Error, PixelCanvas, PixelError, Result};
+use crate::{pixel_ffi as ffi, pixels, Error, Gradient, PixelCanvas, PixelError, Result};
 use std::{ffi::c_void, ptr::NonNull};
 
 /// One path instruction in local coordinates. Each contour starts with
@@ -387,6 +387,51 @@ impl PixelCanvas<'_> {
                 &transform,
                 width,
                 rgb,
+                alpha.into(),
+            )
+        })
+    }
+
+    /// Fill as in [Self::fill_path]. The transform moves only the path.
+    pub fn fill_gradient(
+        &mut self,
+        path: &VectorPath,
+        transform: Transform,
+        rule: FillRule,
+        paint: &Gradient,
+        alpha: u8,
+    ) -> Result<()> {
+        // SAFETY: the live exclusive canvas is disjoint from the borrowed
+        // immutable path, transform and paint. No pointer is retained.
+        pixels::drawn(unsafe {
+            ffi::tidal_pixels_fill_gradient(
+                self.ctx(),
+                path.handle.as_ptr(),
+                &transform,
+                rule as u32,
+                paint,
+                alpha.into(),
+            )
+        })
+    }
+
+    /// Stroke as in [Self::stroke_path]. The transform moves only the path.
+    pub fn stroke_gradient(
+        &mut self,
+        path: &VectorPath,
+        transform: Transform,
+        width: f32,
+        paint: &Gradient,
+        alpha: u8,
+    ) -> Result<()> {
+        // SAFETY: exclusive canvas and read-only geometry, as for fill_gradient.
+        pixels::drawn(unsafe {
+            ffi::tidal_pixels_stroke_gradient(
+                self.ctx(),
+                path.handle.as_ptr(),
+                &transform,
+                width,
+                paint,
                 alpha.into(),
             )
         })

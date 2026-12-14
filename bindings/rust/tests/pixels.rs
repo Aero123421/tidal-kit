@@ -223,3 +223,132 @@ fn png_preserves_image_on_error_and_replaces_on_success() -> Result<()> {
     assert_eq!(image.rgb(), &[255, 0, 0, 0, 17, 34]);
     Ok(())
 }
+
+#[test]
+fn gradient_stops_and_sampling() -> Result<()> {
+    use tidal_kit::{Gradient, GradientKind::*, GradientSpread::*, GradientStop};
+    let a = GradientStop {
+        offset: 0.,
+        color: 0xff0000,
+        alpha: 0,
+    };
+    let b = GradientStop {
+        offset: 1.,
+        color: 0x00ff00,
+        alpha: 255,
+    };
+    let make = |end, stops: &[GradientStop]| Gradient::new(Linear, Pad, (0., 0.), end, stops);
+    assert_eq!(
+        make((0., 0.), &[a, b]),
+        Err(Error::Pixels(PixelError::Draw))
+    );
+    for invalid in [
+        &[a][..],
+        &[a; 17],
+        &[b, a],
+        &[
+            GradientStop {
+                color: 1 << 24,
+                ..a
+            },
+            b,
+        ],
+        &[
+            GradientStop {
+                offset: f32::NAN,
+                ..a
+            },
+            b,
+        ],
+    ] {
+        assert_eq!(
+            make((1., 0.), invalid),
+            Err(Error::Pixels(PixelError::Draw))
+        );
+    }
+    for (kind, spread, x, y) in [
+        (Linear, Repeat, -1., 0.),
+        (Radial, Reflect, 0., 3.),
+        (Sweep, Pad, -1., 0.),
+    ] {
+        let fade = Gradient::new(kind, spread, (0., 0.), (2., 0.), &[a, b])?;
+        assert_eq!(fade.sample(x, y)?, (0x00ff00, 128));
+        assert_eq!(
+            fade.sample(f32::NAN, y),
+            Err(Error::Pixels(PixelError::Draw))
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn gradient_is_fixed_across_clipping_and_path_transforms() -> Result<()> {
+    use tidal_kit::{
+        FillRule, Gradient, GradientKind, GradientSpread, GradientStop, PathCommand as P,
+        Transform, VectorPath,
+    };
+    let red = GradientStop {
+        offset: 0.,
+        color: 0xff0000,
+        alpha: 255,
+    };
+    let blue = GradientStop {
+        offset: 1.,
+        color: 0x0000ff,
+        alpha: 255,
+    };
+    let paint = Gradient::new(
+        GradientKind::Linear,
+        GradientSpread::Pad,
+        (0.5, 0.),
+        (4.5, 0.),
+        &[
+            red,
+            GradientStop { offset: 0.5, ..red },
+            GradientStop {
+                offset: 0.5,
+                ..blue
+            },
+            blue,
+        ],
+    )?;
+    assert_eq!(paint.sample(2.5, 1.5)?, (blue.color, 255));
+    let mut image = PixelSurface::new(6, 6)?;
+    let r = PixelRect::new(0., 0., 6., 6.).rounded(1.);
+    image
+        .canvas()
+        .with_clip(PixelRect::new(1., 0., 5., 6.), |c| {
+            c.paint_rect(r, &paint, 255)
+        })?;
+    assert_eq!(image.color_at(0, 2), Some(0));
+    assert_eq!(image.color_at(1, 2), Some(red.color));
+    assert_eq!(image.color_at(2, 2), Some(blue.color));
+    let path = VectorPath::new(&[
+        P::move_to(0., 0.),
+        P::line_to(4., 0.),
+        P::line_to(4., 4.),
+        P::line_to(0., 4.),
+        P::close(),
+    ])?;
+    let m = Transform::IDENTITY.translate(1., 1.);
+    image.canvas().clear(0)?;
+    image
+        .canvas()
+        .fill_gradient(&path, m, FillRule::EvenOdd, &paint, 255)?;
+    assert_eq!(image.color_at(2, 2), Some(blue.color));
+    image.canvas().clear(0)?;
+    image.canvas().stroke_gradient(&path, m, 2., &paint, 255)?;
+    assert_eq!(image.color_at(2, 1), Some(blue.color));
+    assert_eq!(image.color_at(2, 2), Some(0));
+    let before = image.rgb().to_vec();
+    assert_eq!(
+        image.canvas().stroke_gradient(&path, m, 0., &paint, 255),
+        Err(Error::Pixels(PixelError::Draw))
+    );
+    assert_eq!(
+        image.canvas().paint_rect(r.rounded(-1.), &paint, 255),
+        Err(Error::Pixels(PixelError::Draw))
+    );
+    assert_eq!(image.rgb(), before);
+    Ok(())
+}

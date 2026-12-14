@@ -155,6 +155,105 @@ impl PixelRect {
     }
 }
 
+/// How the two device-space points define the gradient.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u32)]
+pub enum GradientKind {
+    /// Project onto the vector from start to end.
+    Linear = 0,
+    /// Divide the distance from start by the vector length.
+    Radial = 1,
+    /// Measure clockwise turns from the vector, with zero at the center.
+    Sweep = 2,
+}
+
+/// Treatment of positions beyond the gradient.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u32)]
+pub enum GradientSpread {
+    /// Clamp to the endpoints.
+    Pad = 0,
+    /// Wrap every interval.
+    Repeat = 1,
+    /// Alternate direction on successive intervals.
+    Reflect = 2,
+}
+
+/// One RGB24 color and opacity at an offset in 0..=1.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct GradientStop {
+    pub offset: f32,
+    pub color: u32,
+    pub alpha: u8,
+}
+
+#[repr(C)]
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
+struct NativeStop {
+    offset: f32,
+    rgb: u32,
+    alpha: u32,
+}
+
+/// An immutable paint shared by rectangles, path fills and strokes.
+/// Stops interpolate in premultiplied OKLab. A clip or path transform
+/// leaves the paint fixed in device space. Coordinates, including sample
+/// points, must have magnitude at most 1,048,576.
+#[repr(C)]
+#[derive(Debug, Clone, PartialEq)]
+pub struct Gradient {
+    kind: GradientKind,
+    spread: GradientSpread,
+    count: u32,
+    start: [f32; 2],
+    end: [f32; 2],
+    stops: [NativeStop; 16],
+}
+
+impl Gradient {
+    /// Copy 2..=16 stops in nondecreasing order. At equal offsets the
+    /// last stop wins. Start and end must be distinct, finite points.
+    pub fn new(
+        kind: GradientKind,
+        spread: GradientSpread,
+        start: (f32, f32),
+        end: (f32, f32),
+        stops: &[GradientStop],
+    ) -> Result<Self> {
+        if !(2..=16).contains(&stops.len()) {
+            return Err(Error::Pixels(PixelError::Draw));
+        }
+        check_abi()?;
+        let mut paint = Self {
+            kind,
+            spread,
+            count: stops.len() as u32,
+            start: start.into(),
+            end: end.into(),
+            stops: [NativeStop::default(); 16],
+        };
+        for (dest, stop) in paint.stops.iter_mut().zip(stops) {
+            *dest = NativeStop {
+                offset: stop.offset,
+                rgb: stop.color,
+                alpha: stop.alpha.into(),
+            };
+        }
+        // Sampling validates the whole descriptor with the renderer's rules.
+        paint.sample(start.0, start.1)?;
+        Ok(paint)
+    }
+
+    /// Return (RGB24, alpha) before coverage and overall opacity.
+    /// Use (x + 0.5, y + 0.5) for the center of pixel (x, y).
+    pub fn sample(&self, x: f32, y: f32) -> Result<(u32, u8)> {
+        let mut out = [0; 2];
+        // SAFETY: the C-layout paint and exclusive output live through the call.
+        drawn(unsafe { ffi::tidal_pixels_sample_gradient(self, x, y, &mut out) })?;
+        Ok((out[0], out[1] as u8))
+    }
+}
+
 /// Built-in typeface. Use [PixelCanvas::mask] for externally shaped glyphs.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PixelFont {
@@ -558,6 +657,23 @@ impl PixelCanvas<'_> {
                 r.radius,
                 top,
                 bottom,
+                alpha.into(),
+            )
+        })
+    }
+
+    /// Fill an optionally rounded rectangle. Overall alpha multiplies stop opacity.
+    pub fn paint_rect(&mut self, r: PixelRect, paint: &Gradient, alpha: u8) -> Result<()> {
+        // SAFETY: exclusive canvas and an immutable paint borrowed for this call.
+        drawn(unsafe {
+            ffi::tidal_pixels_paint_rect(
+                self.ctx(),
+                r.x,
+                r.y,
+                r.w,
+                r.h,
+                r.radius,
+                paint,
                 alpha.into(),
             )
         })

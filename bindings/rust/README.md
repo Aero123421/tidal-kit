@@ -879,6 +879,39 @@ To open a thumbnail from memory, call `PixelSurface::from_png(&bytes, PngOptions
 
 When managing terminal output yourself on a known Kitty Graphics terminal, `image.kitty(id, cols, rows)?` returns borrowed bytes for placement at the cursor. Allocate a unique nonzero ID and send `image.remove_kitty(id)?` to delete it. The host controls output. Copy with `.to_vec()` if the bytes must outlive the borrow.
 
+### Paint a color scale
+
+Use `Gradient` for linear, radial or clockwise sweep gradients. With
+the `pixels` feature, this example draws a rounded scale and checks
+the color at its center.
+
+```rust
+use tidal_kit::{
+    Gradient, GradientKind, GradientSpread, GradientStop, PixelRect, PixelSurface, Result,
+};
+
+fn main() -> Result<()> {
+    let mut image = PixelSurface::new(241, 24)?;
+    let stops = [
+        GradientStop { offset: 0., color: 0x173c65, alpha: 255 },
+        GradientStop { offset: 0.5, color: 0x70f4ce, alpha: 255 },
+        GradientStop { offset: 1., color: 0xffdb95, alpha: 255 },
+    ];
+    let g = Gradient::new(GradientKind::Linear, GradientSpread::Pad,
+                          (0.5, 0.), (240.5, 0.), &stops)?;
+    let bar = PixelRect::new(0., 0., 241., 24.).rounded(8.);
+    image.canvas().paint_rect(bar, &g, 255)?;
+    assert_eq!(image.color_at(120, 12), Some(0x70f4ce));
+    assert_eq!(g.sample(120.5, 12.5)?, (0x70f4ce, 255));
+    Ok(())
+}
+```
+
+Use 2–16 stops in order. Equal offsets create a sharp edge. Reuse `&g`
+with `fill_gradient` and `stroke_gradient` to keep the scale aligned across
+transformed paths. Sampling returns color and alpha at the exact point
+before coverage and overall opacity.
+
 ### Align an RGB trace with a terminal brush
 
 Draw the cell lane with `brush.draw(&mut ui, lane, &samples, Default::default())?`. Its `TracePlot` supplies both the clipped width and the vertical scale. If `plot.extent()` returns `Some(extent)`, set `PixelTraceOptions { columns: plot.area.w, ..Default::default() }` and call `image.canvas().trace(pixel_area, &samples, extent, options)?`. Use an integer `Rect` in absolute pixels. The stroke respects the active clip and leaves the background intact. Nonfinite samples break the line.

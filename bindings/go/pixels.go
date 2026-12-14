@@ -4,6 +4,18 @@ package tidal
 
 /*
 #include <tidal_pixels.h>
+
+// Pass immutable paint by value to avoid a Go allocation on each sample or draw.
+typedef struct { uint32_t rgba[2], ok; } go_gradient_sample;
+static go_gradient_sample go_sample_gradient(tidal_gradient paint, float x, float y) {
+    go_gradient_sample out = {0};
+    out.ok = tidal_pixels_sample_gradient(&paint, x, y, out.rgba);
+    return out;
+}
+static uint32_t go_paint_rect(void *surface, float x, float y, float w, float h,
+                              float radius, tidal_gradient paint, uint32_t alpha) {
+    return tidal_pixels_paint_rect(surface, x, y, w, h, radius, &paint, alpha);
+}
 */
 import "C"
 
@@ -21,6 +33,75 @@ const (
 
 // PixelRect is an absolute rectangle in pixels. Width and Height are nonnegative.
 type PixelRect struct{ X, Y, Width, Height float32 }
+
+// GradientKind sets how points in device pixels map to gradient offsets.
+type GradientKind uint32
+
+const (
+	GradientLinear GradientKind = C.TIDAL_GRADIENT_LINEAR // Projection onto the start-to-end vector.
+	GradientRadial GradientKind = C.TIDAL_GRADIENT_RADIAL // Distance from start divided by vector length.
+	GradientSweep  GradientKind = C.TIDAL_GRADIENT_SWEEP  // Clockwise turns from the vector, zero at center.
+)
+
+// GradientSpread sets how offsets outside [0,1] map into the gradient.
+type GradientSpread uint32
+
+const (
+	GradientPad     GradientSpread = C.TIDAL_GRADIENT_PAD     // Clamp to the endpoints.
+	GradientRepeat  GradientSpread = C.TIDAL_GRADIENT_REPEAT  // Wrap every interval.
+	GradientReflect GradientSpread = C.TIDAL_GRADIENT_REFLECT // Alternate direction.
+)
+
+// GradientStop gives an RGB24 color and opacity at an offset in [0,1].
+type GradientStop struct {
+	Offset float32
+	Color  Color
+	Alpha  uint8
+}
+
+// Gradient is an immutable paint for rectangles, path fills and strokes.
+// Interpolation uses premultiplied OKLab. Clipping and path transforms
+// leave the paint fixed in device pixels. Coordinates, including sample
+// points, must have magnitude <= 1,048,576. Use NewGradient to create one.
+type Gradient struct{ paint C.tidal_gradient }
+
+// NewGradient copies 2..16 stops in nondecreasing order. The last stop at
+// an exact offset wins. The start and end points must be finite and distinct.
+func NewGradient(kind GradientKind, spread GradientSpread, x0, y0, x1, y1 float32, stops []GradientStop) (Gradient, error) {
+	if len(stops) < 2 || len(stops) > C.TIDAL_GRADIENT_MAX_STOPS {
+		return Gradient{}, ErrRange
+	}
+	if C.tidal_pixels_version() != C.TIDAL_PIXELS_ABI_VERSION {
+		return Gradient{}, ErrABI
+	}
+	g := Gradient{paint: C.tidal_gradient{
+		kind: C.uint32_t(kind), spread: C.uint32_t(spread), count: C.uint32_t(len(stops)),
+		x0: C.float(x0), y0: C.float(y0), x1: C.float(x1), y1: C.float(y1),
+	}}
+	for i, stop := range stops {
+		g.paint.stops[i] = C.tidal_gradient_stop{
+			offset: C.float(stop.Offset), rgb: C.uint32_t(stop.Color), alpha: C.uint32_t(stop.Alpha),
+		}
+	}
+	// Sampling validates the entire paint with the renderer's own rules.
+	if _, _, err := g.Sample(x0, y0); err != nil {
+		return Gradient{}, err
+	}
+	return g, nil
+}
+
+// Sample returns RGB24 and alpha before coverage and overall opacity.
+// Use (x+0.5, y+0.5) for the center of pixel (x, y).
+func (g Gradient) Sample(x, y float32) (Color, uint8, error) {
+	if g.paint.count == 0 {
+		return 0, 0, ErrRange
+	}
+	out := C.go_sample_gradient(g.paint, C.float(x), C.float(y))
+	if out.ok == 0 {
+		return 0, 0, ErrRange
+	}
+	return Color(out.rgba[0]), uint8(out.rgba[1]), nil
+}
 
 // PixelSurface owns an RGB24 image. Build with -tags tidal_pixels. Copies
 // share one lifetime and mutex. Individual operations are serialized. Keep
@@ -256,6 +337,14 @@ func (s *PixelSurface) Gradient(r PixelRect, radius float32, top, bottom Color, 
 	return s.draw(func(p *C.tidal_pixels_ctx) C.uint32_t {
 		return C.tidal_pixels_gradient(p, C.float(r.X), C.float(r.Y), C.float(r.Width), C.float(r.Height),
 			C.float(radius), C.uint32_t(top), C.uint32_t(bottom), C.uint32_t(alpha))
+	})
+}
+
+// PaintRect fills an optionally rounded rectangle. Alpha multiplies stop opacity.
+func (s *PixelSurface) PaintRect(r PixelRect, radius float32, g Gradient, alpha uint8) error {
+	return s.draw(func(p *C.tidal_pixels_ctx) C.uint32_t {
+		return C.go_paint_rect(unsafe.Pointer(p), C.float(r.X), C.float(r.Y), C.float(r.Width), C.float(r.Height),
+			C.float(radius), g.paint, C.uint32_t(alpha))
 	})
 }
 

@@ -317,3 +317,109 @@ func TestPixelDrawTo(t *testing.T) {
 		t.Fatal("closed source")
 	}
 }
+
+func TestGradient(t *testing.T) {
+	const red, blue = 0xff0000, 0x0000ff
+	stops := []GradientStop{{0, red, 255}, {.5, red, 255}, {.5, blue, 255}, {1, blue, 255}}
+	paint, err := NewGradient(GradientLinear, GradientPad, .5, 0, 4.5, 0, stops)
+	check(t, err)
+	stops[2].Color = red
+	if c, a, err := paint.Sample(2.5, 1.5); err != nil || c != blue || a != 255 {
+		t.Fatal("stop copy or hard edge", c, a, err)
+	}
+	if _, _, err := paint.Sample(float32(math.NaN()), 0); err != ErrRange {
+		t.Fatal(err)
+	}
+	p := pixels(t, 6, 6)
+	r := PixelRect{0, 0, 6, 6}
+	check(t, p.Clip(PixelRect{1, 0, 5, 6}, func() error { return p.PaintRect(r, 1, paint, 255) }))
+	pixel := func(x, y int, want Color) {
+		t.Helper()
+		if c, err := p.ColorAt(x, y); err != nil || c != want {
+			t.Fatalf("pixel (%d,%d) = %06x, want %06x, err %v", x, y, c, want, err)
+		}
+	}
+	pixel(0, 2, 0)
+	pixel(1, 2, red)
+	pixel(2, 2, blue)
+	path, err := NewVectorPath([]PathCommand{MoveTo(0, 0), LineTo(4, 0), LineTo(4, 4), LineTo(0, 4), ClosePath()}, 0)
+	check(t, err)
+	defer path.Close()
+	m := Transform{}.Translate(1, 1)
+	check(t, p.Clear(0))
+	check(t, p.FillGradient(path, m, EvenOdd, paint, 255))
+	pixel(2, 2, blue)
+	check(t, p.Clear(0))
+	check(t, p.StrokeGradient(path, m, 2, paint, 255))
+	pixel(2, 1, blue)
+	pixel(2, 2, 0)
+	if p.StrokeGradient(path, m, 0, paint, 255) != ErrRange ||
+		p.FillGradient(path, m, EvenOdd, Gradient{}, 255) != ErrRange ||
+		p.PaintRect(r, 0, Gradient{}, 255) != ErrRange {
+		t.Fatal("invalid gradient draw accepted")
+	}
+	pixel(2, 2, 0)
+	check(t, path.Close())
+	if p.FillGradient(path, m, NonZero, paint, 255) != ErrPathClosed {
+		t.Fatal("closed path accepted")
+	}
+}
+
+func TestGradientStops(t *testing.T) {
+	fade := []GradientStop{{0, 0xff0000, 0}, {1, 0x00ff00, 255}}
+	for _, stops := range [][]GradientStop{
+		nil, fade[:1], make([]GradientStop, 17), {fade[1], fade[0]},
+		{{0, 1 << 24, 255}, fade[1]}, {{float32(math.NaN()), 0, 255}, fade[1]},
+	} {
+		if _, err := NewGradient(GradientLinear, GradientPad, 0, 0, 1, 0, stops); err != ErrRange {
+			t.Fatal(stops, err)
+		}
+	}
+	if _, err := NewGradient(GradientLinear, GradientPad, 0, 0, 0, 0, fade); err != ErrRange {
+		t.Fatal("coincident points", err)
+	}
+	if _, _, err := (Gradient{}).Sample(0, 0); err != ErrRange {
+		t.Fatal("zero value", err)
+	}
+	if _, err := NewGradient(99, GradientPad, 0, 0, 1, 0, fade); err != ErrRange {
+		t.Fatal("bad kind", err)
+	}
+	for _, tc := range []struct {
+		kind   GradientKind
+		spread GradientSpread
+		x, y   float32
+	}{
+		{GradientLinear, GradientRepeat, -1, 0},
+		{GradientRadial, GradientReflect, 0, 3},
+		{GradientSweep, GradientPad, -1, 0},
+	} {
+		g, err := NewGradient(tc.kind, tc.spread, 0, 0, 2, 0, fade)
+		check(t, err)
+		if c, a, err := g.Sample(tc.x, tc.y); err != nil || c != 0x00ff00 || a != 128 {
+			t.Fatal(tc, c, a, err)
+		}
+	}
+}
+
+func BenchmarkGradient(b *testing.B) {
+	g, err := NewGradient(GradientLinear, GradientPad, 0, 0, 8, 0, []GradientStop{{0, 0, 255}, {1, 0xffffff, 255}})
+	if err != nil {
+		b.Fatal(err)
+	}
+	p, err := NewPixelSurface(8, 8)
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer p.Close()
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		_, a, err := g.Sample(.5, .5)
+		if err != nil {
+			b.Fatal(err)
+		}
+		if err := p.PaintRect(PixelRect{0, 0, 8, 8}, 0, g, a); err != nil {
+			b.Fatal(err)
+		}
+	}
+}

@@ -1386,8 +1386,8 @@ to identify a source pixel.
 Add the `tidal_pixels` build tag to use [PixelSurface](pixels.go). From the full SDK or checkout’s `bindings/go` directory, try the [simulated tide chart](cmd/pixels/main.go). The first two commands work without a terminal.
 
 Upgrade the Go binding, `tidal_pixels.h` and the native pixel library together.
-With `tidal_pixels` enabled, cgo links the viewport functions even when your
-app only uses earlier drawing APIs.
+With `tidal_pixels` enabled, cgo links the viewport and gradient functions
+even when your app only uses earlier drawing APIs.
 
 ```sh
 go run -tags tidal_static,tidal_pixels ./cmd/pixels --snapshot
@@ -1426,6 +1426,45 @@ For repeated draws, keep `p` on your model, load only when the source changes, t
 - **Clipping.** Call `p.Clip(area, func() error { return p.Clear(0x101321) })`. Coordinates stay absolute. Clips intersect, nest up to 32 levels and unwind even on error or panic. Use one goroutine for the full callback. Finish clipping before resizing or loading a PNG.
 - **Transfer.** `RGB` returns an independent copy. `CopyRGB` reuses a caller buffer. `WriteRGB` replaces all pixels, bypassing the clip. `Composite` scales a packed RGB source into a rectangle.
 - **Kitty graphics.** `p.Kitty(id, cols, rows)` and `p.RemoveKitty(id)` return Go-owned command bytes without writing to a terminal. Reserve a unique nonzero image ID. Only send the bytes to a terminal known to support the protocol. Use `DrawTo` for app-managed graphics and cell fallback.
+
+### Paint a color scale
+
+Use `NewGradient` for linear, radial or clockwise sweep gradients. With
+`-tags tidal_pixels`, this example draws a rounded scale and prints the
+color at its center. Set each stop’s alpha to 255 for opaque colors.
+
+```go
+package main
+
+import (
+    "fmt"
+    tidal "github.com/Aero123421/tidal-kit/bindings/go/v2"
+)
+
+func main() {
+    p, err := tidal.NewPixelSurface(241, 24)
+    if err != nil { panic(err) }
+    defer p.Close()
+    g, err := tidal.NewGradient(tidal.GradientLinear, tidal.GradientPad,
+        0.5, 0, 240.5, 0, []tidal.GradientStop{
+            {Offset: 0, Color: 0x173c65, Alpha: 255},
+            {Offset: 0.5, Color: 0x70f4ce, Alpha: 255},
+            {Offset: 1, Color: 0xffdb95, Alpha: 255},
+        })
+    if err != nil { panic(err) }
+    if err := p.PaintRect(tidal.PixelRect{Width: 241, Height: 24}, 8, g, 255); err != nil {
+        panic(err)
+    }
+    color, err := p.ColorAt(120, 12)
+    if err != nil { panic(err) }
+    fmt.Printf("#%06x\n", color)
+}
+```
+
+Use 2–16 stops in order. Equal offsets create a sharp edge. Reuse `g`
+with `FillGradient` and `StrokeGradient` to keep the scale aligned across
+transformed paths. `g.Sample(120.5, 12.5)` gives the paint color and alpha
+at the same pixel center before coverage and overall opacity.
 
 ### Draw a signal and mark a sample
 

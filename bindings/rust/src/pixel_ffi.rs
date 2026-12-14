@@ -1,6 +1,6 @@
 //! Private native declarations for include/tidal_pixels.h (ABI 1).
 //! Rust passes slices directly and uses the detailed PNG status entry point.
-use crate::{ImageViewport, PathBounds, PathCommand, PixelTrace, Transform};
+use crate::{Gradient, ImageViewport, PathBounds, PathCommand, PixelTrace, Transform};
 use std::ffi::c_void;
 
 type Context = *mut c_void;
@@ -170,6 +170,38 @@ extern "C" {
         radius: f32,
         top: u32,
         bottom: u32,
+        alpha: u32,
+    ) -> u32;
+    pub fn tidal_pixels_sample_gradient(
+        paint: *const Gradient,
+        x: f32,
+        y: f32,
+        out: *mut [u32; 2],
+    ) -> u32;
+    pub fn tidal_pixels_paint_rect(
+        ctx: Context,
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        radius: f32,
+        paint: *const Gradient,
+        alpha: u32,
+    ) -> u32;
+    pub fn tidal_pixels_fill_gradient(
+        ctx: Context,
+        path: *const c_void,
+        transform: *const Transform,
+        rule: u32,
+        paint: *const Gradient,
+        alpha: u32,
+    ) -> u32;
+    pub fn tidal_pixels_stroke_gradient(
+        ctx: Context,
+        path: *const c_void,
+        transform: *const Transform,
+        width: f32,
+        paint: *const Gradient,
         alpha: u32,
     ) -> u32;
     pub fn tidal_pixels_shadow(

@@ -85,8 +85,8 @@ pub use palette::{Command, CommandPalette, CommandResult};
 pub use paths::{FillRule, PathBounds, PathCommand, PathNearest, Transform, VectorPath};
 #[cfg(feature = "pixels")]
 pub use pixels::{
-    PixelCanvas, PixelError, PixelFont, PixelRect, PixelSurface, PixelTrace, PixelTraceOptions,
-    PngOptions,
+    Gradient, GradientKind, GradientSpread, GradientStop, PixelCanvas, PixelError, PixelFont,
+    PixelRect, PixelSurface, PixelTrace, PixelTraceOptions, PngOptions,
 };
 pub use scale::{Scale, SeriesPoint};
 pub use session::{DrawFrame, Session, SessionOptions, SessionStep, StopHandle};

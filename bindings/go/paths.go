@@ -15,6 +15,14 @@ static uint32_t go_stroke_path(void *surface, const void *path, tidal_transform 
                                float width, uint32_t rgb, uint32_t alpha) {
     return tidal_pixels_stroke_path(surface, path, &m, width, rgb, alpha);
 }
+static uint32_t go_fill_gradient(void *surface, const void *path, tidal_transform m,
+                                 uint32_t rule, tidal_gradient paint, uint32_t alpha) {
+    return tidal_pixels_fill_gradient(surface, path, &m, rule, &paint, alpha);
+}
+static uint32_t go_stroke_gradient(void *surface, const void *path, tidal_transform m,
+                                   float width, tidal_gradient paint, uint32_t alpha) {
+    return tidal_pixels_stroke_gradient(surface, path, &m, width, &paint, alpha);
+}
 static int32_t go_contains(const void *path, tidal_transform m, uint32_t rule, float x, float y) {
     return tidal_pixels_path_contains(path, &m, rule, x, y);
 }
@@ -253,6 +261,33 @@ func (s *PixelSurface) StrokePath(path *VectorPath, m Transform, width float32, 
 	defer st.mu.Unlock()
 	return s.draw(func(ctx *C.tidal_pixels_ctx) C.uint32_t {
 		return C.go_stroke_path(unsafe.Pointer(ctx), unsafe.Pointer(st.ptr), m.native(), C.float(width), C.uint32_t(rgb), C.uint32_t(alpha))
+	})
+}
+
+// FillGradient fills contours like FillPath. The transform moves only the path.
+func (s *PixelSurface) FillGradient(path *VectorPath, m Transform, rule FillRule, g Gradient, alpha uint8) error {
+	if rule > NonZero {
+		return ErrRange
+	}
+	st, err := path.acquire()
+	if err != nil {
+		return err
+	}
+	defer st.mu.Unlock()
+	return s.draw(func(ctx *C.tidal_pixels_ctx) C.uint32_t {
+		return C.go_fill_gradient(unsafe.Pointer(ctx), unsafe.Pointer(st.ptr), m.native(), C.uint32_t(rule), g.paint, C.uint32_t(alpha))
+	})
+}
+
+// StrokeGradient outlines contours like StrokePath, leaving the gradient fixed.
+func (s *PixelSurface) StrokeGradient(path *VectorPath, m Transform, width float32, g Gradient, alpha uint8) error {
+	st, err := path.acquire()
+	if err != nil {
+		return err
+	}
+	defer st.mu.Unlock()
+	return s.draw(func(ctx *C.tidal_pixels_ctx) C.uint32_t {
+		return C.go_stroke_gradient(unsafe.Pointer(ctx), unsafe.Pointer(st.ptr), m.native(), C.float(width), g.paint, C.uint32_t(alpha))
 	})
 }
 
