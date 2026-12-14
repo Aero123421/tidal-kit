@@ -8,7 +8,7 @@ import struct
 import sys
 from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 SCRIPT = Path(__file__).resolve().parents[1] / "src/fonts/coverage.py"
 spec = importlib.util.spec_from_file_location("tidal_coverage", SCRIPT)
@@ -149,6 +149,55 @@ class Atlas(unittest.TestCase):
         with patch.dict(sys.modules, {"PIL": None}):
             self.reject("Install Pillow", "--chars", "海")
         self.assertFalse(self.out.exists())
+
+    @patch.object(coverage, "load_font", return_value=Face())
+    def test_strict_checks_one_cmap_before_rendering(self, load):
+        ttlib = MagicMock()
+        font = ttlib.TTFont.return_value.__enter__.return_value
+        with patch.dict(sys.modules, {"fontTools.ttLib": ttlib}):
+            font.getBestCmap.return_value = {ord("海"): "ocean", ord("月"): ".notdef"}
+            self.reject("U+6708, U+1F30A", "--strict", "--chars", "海月🌊月")
+            font.getBestCmap.return_value = None
+            self.reject("No usable Unicode cmap", "--strict", "--chars", "海")
+            ttlib.TTFont.side_effect = ValueError("invalid collection index")
+            self.reject("Cannot read Unicode cmap", "--strict", "--index", "99", "--chars", "海")
+            load.assert_not_called()
+            self.assertFalse(self.out.exists())
+            ttlib.reset_mock(side_effect=True)
+            font.getBestCmap.return_value = {ord("海"): "ocean", 160: "space"}
+            self.generate("--strict", "--index", "2", "--size", "16", "--size", "24",
+                          "--chars", "A海\u00a0")
+            ttlib.TTFont.assert_called_once_with(self.font, fontNumber=2, lazy=True)
+            font.getBestCmap.assert_called_once_with()
+            self.assertEqual(load.call_count, 2)
+
+    @patch.object(coverage, "load_font", return_value=Face())
+    def test_fonttools_only_required_for_strict(self, load):
+        self.out = self.out.with_suffix(".zig")
+        with patch.dict(sys.modules, {"fontTools.ttLib": None}):
+            self.reject("Install fontTools", "--strict", "--chars", "海")
+            load.assert_not_called()
+            self.assertEqual(list(self.root.iterdir()), [])
+            self.generate("--chars", "海")
+            self.assertEqual(self.out.with_suffix(".bin").read_bytes(), INK)
+
+    def test_strict_noto_collection_if_available(self):
+        try:
+            from fontTools.ttLib import TTFont
+            from PIL import ImageFont
+            font = ImageFont.truetype("NotoSansCJK-Regular.ttc", 16, index=1)
+        except (ImportError, OSError):
+            self.skipTest("Optional integration needs fontTools, Pillow and Noto Sans CJK")
+        if not hasattr(font, "getlength") or not hasattr(TTFont, "getBestCmap"):
+            self.skipTest("Optional integration needs Pillow 8+ and Unicode cmap support")
+        self.font = Path(font.path)
+        self.reject("U+10FFFF", "--strict", "--index", "1", "--chars", "海\U0010ffff")
+        args = ("--index", "1", "--size", "16", "--size", "24", "--chars", "海月")
+        self.generate("--strict", *args)
+        data = self.out.read_bytes()
+        self.out = self.root / "plain.tka"
+        self.generate(*args)
+        self.assertEqual(self.out.read_bytes(), data)
 
     def test_pillow_if_available(self):
         try:

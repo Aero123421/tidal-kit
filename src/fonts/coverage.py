@@ -50,6 +50,28 @@ def scalars(args, sizes):
     return sorted(chars)
 
 
+def check_coverage(path, index, cps):
+    try:
+        from fontTools.ttLib import TTFont
+    except ImportError as error:
+        raise ValueError("Install fontTools to use --strict") from error
+    face = f"{path} (face {index})"
+    try:
+        with TTFont(path, fontNumber=index, lazy=True) as font:
+            cmap = font.getBestCmap()
+    except Exception as error:
+        # Table decoders can raise format-specific exceptions outside TTLibError.
+        raise ValueError(f"Cannot read Unicode cmap for {face}: {error}") from error
+    if not cmap:
+        raise ValueError(f"No usable Unicode cmap for {face}")
+    missing = [cp for cp in cps if cmap.get(cp) in (None, ".notdef")]
+    if missing:
+        names = ", ".join(f"U+{cp:04X}" for cp in missing[:8])
+        if len(missing) > 8:
+            names += f" and {len(missing) - 8} more"
+        raise ValueError(f"{face} lacks glyphs for {names}")
+
+
 def bake(args, sizes, cps, portable):
     count = len(cps) * len(sizes)
     if portable:
@@ -110,6 +132,8 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--font", required=True, type=Path, help="path to a TTF, OTF or TTC file")
     parser.add_argument("--index", type=int, default=0, help="face number in a font collection")
+    parser.add_argument("--strict", action="store_true",
+                        help="require a Unicode cmap entry for every character baked (needs fontTools)")
     parser.add_argument("--size", type=int, action="append",
                         help="pixels per em (default 20), repeat for multiple sizes in a .tka")
     parser.add_argument("--out", required=True, type=Path, help="new labels.tka or labels.zig + labels.bin")
@@ -132,6 +156,8 @@ def main(argv=None):
             if path.exists() or path.is_symlink():
                 raise ValueError(f"Choose a new output path. {path} already exists")
         cps = scalars(args, sizes)
+        if args.strict:
+            check_coverage(args.font, args.index, cps)
         outputs, mask_bytes = bake(args, sizes, cps, portable)
         write_new(outputs)
     except (OSError, ValueError, OverflowError) as error:
