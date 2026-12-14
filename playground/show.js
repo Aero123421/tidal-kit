@@ -136,7 +136,8 @@ const scenes = [
   { sketch: bars, title: "Progress Bars", meter: "MAX LOAD", label: ["最大負荷", "Maximum load"], desc: ["各地域の通信負荷と応答時間のシミュレーション", "Simulated network load and response times by region"] },
 ];
 let mode = 0, palette = 0, time = 0, prev = 0, stats = 0, animation = 0;
-let customTitle = false, paused = matchMedia("(prefers-reduced-motion: reduce)").matches;
+const motion = matchMedia("(prefers-reduced-motion: reduce)");
+let customTitle = false, paused = motion.matches;
 let settings;
 
 // Stringify the title as data, including directional controls that could
@@ -293,6 +294,12 @@ function size() {
 }
 window.addEventListener("resize", size);
 document.addEventListener("visibilitychange", playback);
+motion.addEventListener("change", () => {
+  if (motion.matches && !paused) {
+    paused = true;
+    playback();
+  }
+});
 size();
 sync();
 }
