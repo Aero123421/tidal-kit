@@ -107,10 +107,15 @@ pub const Demo = struct {
         return !d.paused and d.page != 2;
     }
     fn pointer(d: *Demo, m: ui.input.Mouse) bool {
-        if (m.kind != .move) d.grab = null;
-        if (m.button != .left or m.kind == .release) return false;
+        if (m.button != .left and m.button != .none) return false;
+        if (m.kind == .release or (m.kind == .move and m.button == .none)) {
+            d.grab = null;
+            return false;
+        }
+        if (m.button != .left) return false;
         const r = if (d.page == 0) d.scene else d.body_rect;
         if (m.kind == .press) {
+            d.grab = null;
             if (m.y == d.tab_y and m.x >= d.tab_x and m.x < d.tab_x + 36) {
                 d.page = (m.x - d.tab_x) / 12;
                 return true;
@@ -126,7 +131,7 @@ pub const Demo = struct {
         }
         const prev = d.grab orelse return false;
         // Capture only a drag that began in the drawing. Motion reports can
-        // continue past the pane until the terminal sends a release.
+        // continue past the pane until release or buttonless hover.
         var next = m;
         next.x = std.math.clamp(m.x, r.x, r.x + r.w - 1);
         next.y = std.math.clamp(m.y, r.y, r.y + r.h - 1);
@@ -496,6 +501,15 @@ test "capture scene drags, stop on release or resize, and rotate without changin
     screen.feed("\x1b[<0;23;12M\x1b[<32;200;90M\x1b[<0;200;90m\x1b[<32;3;12M");
     _ = screen.step(0);
     try screen.expectContains("Column 096");
+    // A right release leaves a left drag alone. Hover ends it even if
+    // the left release never arrived. An anonymous release also ends it.
+    screen.feed("\x1b[<0;23;12M\x1b[<2;35;12m\x1b[<32;47;12M");
+    try std.testing.expect(demo.grab != null and demo.grab.?.x == 46);
+    const probe = demo.probe;
+    screen.feed("\x1b[<35;50;12M\x1b[<32;80;12M");
+    try std.testing.expect(demo.grab == null and demo.probe == probe);
+    screen.feed("\x1b[<0;23;12M\x1b[<3;23;12m");
+    try std.testing.expect(demo.grab == null);
     try std.testing.expect(!demo.paused);
     screen.feed("2");
     _ = screen.step(0);

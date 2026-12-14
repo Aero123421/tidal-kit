@@ -22,6 +22,7 @@ const Tide = struct {
     reduced: bool = false,
     can_switch: bool = false,
     group: Group = .{},
+    pointer_space: [4]usize = @splat(0),
     pub fn modeChanged(m: *Tide, _: ui.hybrid.Mode) void {
         m.group = .{};
     }
@@ -81,6 +82,10 @@ const Tide = struct {
     }
     fn interact(m: *Tide, mouse: ui.input.Mouse, pixel: ?ui.hybrid.Pointer) ui.app.Action {
         if (mouse.button != .left and !(mouse.button == .none and mouse.kind != .press)) return .ignore;
+        // A hover can be the first evidence of a missed release. Clear
+        // capture before hit testing so it cannot seek the held slider.
+        if (mouse.kind == .move and mouse.button == .none and m.group.held != null)
+            _ = m.group.pointer(.cancel, 0, 0);
         const phase: ctl.Phase = switch (mouse.kind) {
             .press => .down,
             .move => .move,
@@ -94,9 +99,16 @@ const Tide = struct {
         return .redraw;
     }
 
+    fn begin(m: *Tide, cells: ui.terminal.Size, w: usize, h: usize) void {
+        // Both the terminal grid and the raster affect pointer mapping.
+        const space = [4]usize{ cells.w, cells.h, w, h };
+        if (!std.meta.eql(m.pointer_space, space)) _ = m.group.pointer(.cancel, 0, 0);
+        m.pointer_space = space;
+        m.group.begin();
+    }
     pub fn draw(m: *Tide, c: ui.Canvas, frame: ui.app.Frame) void {
         m.tick(frame);
-        m.group.begin();
+        m.begin(.{ .w = c.w, .h = c.h }, 0, 0);
         defer m.group.end();
         const ink = ui.Style{ .fg = mint, .bg = 0x081529 };
         c.clear(ink);
@@ -138,7 +150,7 @@ const Tide = struct {
 
     pub fn drawPixels(m: *Tide, c: ui.raster.Canvas, frame: ui.hybrid.Frame) !void {
         m.tick(frame.clock);
-        m.group.begin();
+        m.begin(frame.cells, c.surface.w, c.surface.h);
         defer m.group.end();
         const w = f(c.surface.w);
         const h = f(c.surface.h);
@@ -219,6 +231,27 @@ test "wind reaches both cell endpoints and keeps its last value through reflow" 
     _ = screen.step(0);
     _ = screen.dispatch(.{ .mouse = .{ .x = 23, .y = 7, .kind = .release, .button = .left } });
     try std.testing.expectEqual(0.5, m.wind);
+}
+
+test "buttonless motion restores hover without seeking or clicking" {
+    const t = std.testing;
+    var m = Tide{};
+    var screen = try ui.testing.init(t.allocator, &m, 38, 10, .{});
+    defer screen.deinit();
+    _ = screen.step(0);
+    screen.feed("\x1b[<0;24;8M\x1b[<35;2;8M\x1b[<32;31;8M");
+    try t.expect(m.group.held == null and m.wind == 0.5);
+    screen.feed("\x1b[<0;2;8M\x1b[<35;2;8M\x1b[<3;2;8m");
+    try t.expect(!m.paused and m.group.hover == .play);
+    screen.feed("\x1b[<0;2;8M\x1b[<2;2;8m");
+    try t.expect(!m.paused and m.group.held == .play);
+    screen.feed("\x1b[<3;2;8m");
+    try t.expect(m.paused);
+    screen.feed("\x1b[<0;2;8M");
+    try screen.resize(50, 10);
+    _ = screen.step(0);
+    screen.feed("\x1b[<0;2;8m");
+    try t.expect(m.paused and m.group.held == null);
 }
 
 pub fn main() !void {

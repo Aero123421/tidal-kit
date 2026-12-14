@@ -71,6 +71,7 @@ pub const Studio = struct {
     hidden: bool = false,
     lift: ui.motion.Spring = .{ .frequency = 19 },
     controls: Group = .{},
+    pointer_space: [4]usize = @splat(0),
     thumbs: [3][144 * 90 * 3]u8 = undefined,
     prepared: bool = false,
     panel_rect: R = box(0, 0, 0, 0),
@@ -198,12 +199,17 @@ pub const Studio = struct {
         return phase != .move or old != m.controls.hover or m.controls.held != null;
     }
     pub fn pointer(m: *Studio, p: ui.hybrid.Pointer) ui.app.Action {
-        if (p.mouse.kind == .press and p.mouse.button != .left) return .ignore;
-        return if (m.interact(switch (p.mouse.kind) {
+        const mouse = p.mouse;
+        if (mouse.button != .left and !(mouse.button == .none and mouse.kind != .press)) return .ignore;
+        // Only terminal reports distinguish hover from a captured move.
+        // The browser calls interact directly with its own cancel phase.
+        const cancel = mouse.kind == .move and mouse.button == .none and m.controls.held != null;
+        if (cancel) _ = m.controls.pointer(.cancel, 0, 0);
+        return if (m.interact(switch (mouse.kind) {
             .press => .down,
             .release => .up,
             .move => .move,
-        }, p.x, p.y)) .redraw else .ignore;
+        }, p.x, p.y) or cancel) .redraw else .ignore;
     }
     fn target(m: *Studio, c: C, id: Button, r: R, round: f32) !bool {
         try m.controls.add(id, r, .button);
@@ -226,6 +232,9 @@ pub const Studio = struct {
             try c.composite(prior.image(), full, 0, @intFromFloat((1 - ui.graphics.ease(.smooth, m.fade)) * 255));
         }
         if (m.brightness < 1) c.rect(full, 0, 0, @intFromFloat((1 - m.brightness) * 255));
+        const space = [4]usize{ frame.cells.w, frame.cells.h, surf.w, surf.h };
+        if (!std.meta.eql(m.pointer_space, space)) _ = m.controls.pointer(.cancel, 0, 0);
+        m.pointer_space = space;
         m.controls.begin();
         defer m.controls.end();
         if (m.hidden or w < 260 or h < 184) return;
@@ -387,6 +396,42 @@ pub const Studio = struct {
     }
 };
 
+test "terminal hover cancels capture while browser moves still drag" {
+    const t = std.testing;
+    var m = Studio{};
+    try m.controls.add(.play, box(0, 0, 10, 10), .button);
+    try m.controls.add(.speed, box(10, 0, 100, 10), .slider);
+    var p = ui.hybrid.Pointer{ .x = 10, .y = 5, .mouse = .{ .x = 0, .y = 0, .button = .left, .kind = .press } };
+    _ = m.pointer(p);
+    try t.expectEqual(0.25, m.speed);
+    p.x = 110;
+    p.mouse.kind = .move;
+    p.mouse.button = .right;
+    try t.expectEqual(.ignore, m.pointer(p));
+    try t.expectEqual(0.25, m.speed);
+    p.mouse.button = .none;
+    try t.expectEqual(.redraw, m.pointer(p));
+    try t.expect(m.controls.held == null and m.speed == 0.25);
+    p.x = 5;
+    p.mouse.kind = .press;
+    p.mouse.button = .left;
+    _ = m.pointer(p);
+    p.mouse.kind = .release;
+    p.mouse.button = .middle;
+    try t.expectEqual(.ignore, m.pointer(p));
+    try t.expect(!m.paused and m.controls.held == .play);
+    p.mouse.button = .none;
+    _ = m.pointer(p);
+    try t.expect(m.paused and m.controls.held == null);
+
+    _ = m.interact(.down, 10, 5);
+    _ = m.interact(.move, 110, 5);
+    try t.expectEqual(2, m.speed);
+    _ = m.event(.{ .focus = false });
+    _ = m.interact(.up, 10, 5);
+    try t.expect(m.speed == 2 and m.controls.held == null);
+}
+
 test "pause, reduced motion, scene choice and pointer release" {
     var m = Studio{};
     const t = std.testing;
@@ -400,12 +445,16 @@ test "pause, reduced motion, scene choice and pointer release" {
         _ = try buffers.resize(t.allocator, sz.w, sz.h);
         try m.drawPixels(buffers.surface().canvas(), .{ .clock = .{ .seconds = 2, .focused = true, .last = .{}, .reduced_motion = true }, .cells = sz, .scratch = buffers.scratch() });
         try t.expect(!m.animating());
+        try t.expect(m.controls.held == null);
         if (sz.w > 260) {
             const track = m.controls.targets[m.controls.len - 1];
             try t.expect(track.id == .speed);
             _ = m.interact(.down, track.r.x + 2, track.r.y + 2);
             _ = m.interact(.up, track.r.x + track.r.w + 100, 0);
             try t.expectEqual(2, m.speed);
+            const button = m.controls.targets[0];
+            _ = m.interact(.down, button.r.x + 1, button.r.y + 1);
+            try t.expect(m.controls.held == button.id);
         } else try t.expectEqual(0, m.controls.len);
     }
 }
