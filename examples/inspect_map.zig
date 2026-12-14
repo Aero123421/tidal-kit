@@ -95,10 +95,30 @@ fn peak(x: f32, y: f32, cx: f32, cy: f32, w: f32, h: f32) f32 {
 }
 
 fn relief(rgb: []u8) void {
+    const stride = width * 3;
+    if (@import("builtin").single_threaded) return reliefBand(rgb, 0);
+    const max_workers = 4;
+    const count = std.math.clamp(std.Thread.getCpuCount() catch 1, 1, max_workers);
+    var workers: [max_workers - 1]std.Thread = undefined;
+    var started: usize = 0;
+    defer for (workers[0..started]) |worker| worker.join();
+    var start: usize = 0;
+    for (1..count) |part| {
+        const end = height * part / count;
+        workers[started] = std.Thread.spawn(.{ .stack_size = 128 * 1024 }, reliefBand, .{ rgb[start * stride .. end * stride], start }) catch break;
+        started += 1;
+        start = end;
+    }
+    // The caller handles the last band, including any failed spawns.
+    reliefBand(rgb[start * stride ..], start);
+}
+
+fn reliefBand(rgb: []u8, first_row: usize) void {
     // Warp a few ridges into one height field. Contours, depth lines,
-    // shoreline and illumination all follow the same field.
+    // shoreline and illumination all follow the same field. Recompute
+    // one preceding row per band so shading is continuous at the join.
     var above: [width]f32 = @splat(0);
-    for (0..height) |row| {
+    for (first_row -| 1..first_row + rgb.len / (3 * width)) |row| {
         const y: f32 = @floatFromInt(row);
         var left: f32 = 0;
         for (0..width) |col| {
@@ -108,11 +128,18 @@ fn relief(rgb: []u8) void {
             const coast = 354 - x * 0.14 - v + 40 * @sin(u * 0.014) + 39 * @sin(u * 0.006) +
                 118 * peak(x, y, 487, 380, 147, 120) + 107 * peak(x, y, 700, 258, 180, 100) -
                 30 * peak(x, y, 1227, 204, 102, 142);
-            const hills = 201 * peak(u, v, 325, 90, 168, 140) + 102 * peak(u, v, 810, 80, 111, 153) +
-                137 * peak(u, v, 56, 77, 172, 196) + 89 * peak(u, v, 1040, 28, 172, 183);
-            const ground = coast * 0.51 + @min(1, @max(0, coast * 0.012)) * hills;
+            var ground = coast * 0.51;
+            if (coast > 0) {
+                const hills = 201 * peak(u, v, 325, 90, 168, 140) + 102 * peak(u, v, 810, 80, 111, 153) +
+                    137 * peak(u, v, 56, 77, 172, 196) + 89 * peak(u, v, 1040, 28, 172, 183);
+                ground += @min(1, coast * 0.012) * hills;
+            }
             const islet = 50 - 0.62 * @sqrt((x - 1169) * (x - 1169) + 2.9 * (v - 390) * (v - 390));
             const z = @max(ground, islet);
+            if (row < first_row) {
+                above[col] = z;
+                continue;
+            }
             if (row == 0) above[col] = z;
             if (col == 0) left = z;
             const slope = @max(0.30, @abs(z - left) + @abs(z - above[col]));
@@ -133,10 +160,20 @@ fn relief(rgb: []u8) void {
                 color = ui.mix(color, 0x204b42, (if (major) @as(f32, 0.57) else 0.32) * std.math.clamp((if (major) @as(f32, 1.45) else 1.0) - d / slope, 0, 1));
             }
             color = ui.mix(color, paper, 2.1 - @abs(z) / slope);
-            const i = 3 * (row * width + col);
+            const i = 3 * ((row - first_row) * width + col);
             rgb[i..][0..3].* = .{ @truncate(color >> 16), @truncate(color >> 8), @truncate(color) };
         }
     }
+}
+
+test "terrain lighting at a band boundary matches a continuous pass" {
+    const stride = width * 3;
+    var whole: [6 * stride]u8 = undefined;
+    var split: [6 * stride]u8 = undefined;
+    reliefBand(&whole, 0);
+    reliefBand(split[0 .. 3 * stride], 0);
+    reliefBand(split[3 * stride ..], 3);
+    try std.testing.expectEqualSlices(u8, &whole, &split);
 }
 
 /// On small displays, typeset labels directly in terminal cells instead of
