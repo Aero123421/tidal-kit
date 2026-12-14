@@ -2,6 +2,18 @@
 
 配布用 ZIP とソースからのビルドを別々に検査できます。以下のコマンドは `tidal-kit` ディレクトリで実行します。検証結果を外部へ送信する処理はありません。
 
+## MSVC で静的ライブラリを確認する
+
+Visual Studio の x64 Developer Command Prompt で、展開した SDK のルートから実行します。
+
+```bat
+python -I tests/c_starters.py --prefix dist/windows-x64
+```
+
+Counter と Queue を一時ディレクトリに生成し、各 README と同じ `cl` コマンドでビルドします。テスト、UTF-8 の出力、Queue のコンソール表示を検査します。[Windows Server 2025 での実行記録](https://github.com/Aero123421/tidal-kit/actions/runs/49320317437)
+
+Zig 0.14.1 が自動で同梱する `compiler_rt.obj` の例外処理用セクションに、MSVC が必要とする COMDAT のシンボルがなく、リンクが `LNK1143` で停止するケースがありました。2.0.0 の Windows 版は同じ Zig のランタイムを関数単位のセクション分割なしでビルドし、`tidal_static.lib` に 1 度だけ収めています。古い静的ライブラリをコピーしたプロジェクトでは、SDK 内のファイルと照合してください。
+
 ## 標準入出力をリダイレクトする場合
 
 Windows で `controlling_tty = true` を指定すると、すでに接続されているコンソールの `CONIN$` と `CONOUT$` を専用ハンドルで開きます。標準ハンドルの差し替えやコンソールの新規作成は行いません。コンソールに接続していない場合は `NotATerminal` になります。Windows の `inline_rows` は引き続き非対応です。代替画面の全画面表示を使ってください。

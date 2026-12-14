@@ -112,7 +112,7 @@ Start on a fresh line and reserve the display below it. Use one writer and send 
 
 ## Windows x64 preview
 
-Use 64-bit Go with cgo and a Windows GNU C compiler. The commands below use Zig 0.14.1 as the C compiler. The preview was cross-built with Go 1.24.4. Tests under Wine covered headless rendering plus Compose, Jobs, Projects, Choose and Worker in an isolated Win32 console. Testing on a native Windows host is still pending.
+Use 64-bit Go with cgo and a Windows GNU C compiler. The commands below use Zig 0.14.1 as the C compiler. The preview was cross-built with Go 1.24.4. Tests under Wine covered headless rendering plus Compose, Jobs, Projects, Choose and Worker in an isolated Win32 console. The [Windows Server 2025 job](https://github.com/Aero123421/tidal-kit/actions/runs/49320317437/job/151761530516) ran both static and shared cgo tests and built the vendored starter offline.
 
 Start in the full SDK root in PowerShell. In a source checkout first run `zig build native pixels native-static -Doptimize=ReleaseSafe` from the root.
 

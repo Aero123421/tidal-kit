@@ -2,7 +2,11 @@
 
 ## 2.0.0 の検証範囲
 
-2026 年 12 月 12 日から 14 日に Linux x86-64 上で実施しました。[公開判断の基準](V2.md) · [再現手順](../CONTRIBUTING.ja.md) · [English summary](VALIDATION.md)。以下はローカルでの実測です。以前の [`cac9117` の CI](https://github.com/Aero123421/tidal-kit/actions/runs/49112924977) では macOS arm64、Windows x64、Linux 2 環境を含む全 8 ジョブが通過しました。この実行は [GitHub の v2.0.0 リリース](https://github.com/Aero123421/tidal-kit/releases/tag/v2.0.0)のタグに対する検証ではありません。[最新の実行結果](https://github.com/Aero123421/tidal-kit/actions/workflows/ci.yml)も確認できます。
+2026 年 12 月 12 日から 14 日に Linux x86-64 上で実施しました。[公開判断の基準](V2.md) · [再現手順](../CONTRIBUTING.ja.md) · [English summary](VALIDATION.md)。
+
+[`632a5b5` の配布リハーサル](https://github.com/Aero123421/tidal-kit/actions/runs/49320317437)では、Linux x64・Linux arm64・macOS arm64・Windows x64 の GitHub ランナーで同じ SDK の ZIP を展開しました。4 環境ともマニフェスト、ネイティブ API、専用コンソール、互換性、Node セッションの検査に合格。Windows では ZIP に含まれる静的ライブラリに MSVC で C のひな形 2 本をリンクし、動作も確認しました。ZIP と Rust・Go 用の 8 アーカイブはローカルでのビルド結果とバイト単位で一致しました。
+
+[公開版の検証記録](https://github.com/Aero123421/tidal-kit/releases/download/v2.0.0/TidalKit-2.0.0-validation.zip)の `revision.txt` でコミットを確認できます。[4 環境のレポートの照合方法](HOST-CHECK.md)も参照してください。以下の表は Linux での個別の試験です。Wine 上の静的リンク試験は Windows 用ランタイムの構成変更前に行いました。
 
 | 対象 | 今回確認したこと |
 | --- | --- |

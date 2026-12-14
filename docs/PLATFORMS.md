@@ -21,9 +21,9 @@
 | 対象 | 実装 | 確認した範囲 |
 | --- | --- | --- |
 | Linux x86-64 | POSIX termios、poll、端末サイズ取得 | デモ起動、リサイズ、キー、マウス、色、貼り付けの中断、通常終了・シグナル受信・標準出力切断・画像出力停止時の入力設定の復帰を擬似端末で確認。Kitty はヘッドレスの実パーサーも使用 |
-| Linux arm64 | POSIX termios、poll、端末サイズ取得 | [QEMU 上](ARM64.md) でコア、配布アプリの表示・集計、UTF-8 とパイプ選択、C 共有ライブラリと Go を確認。ARM 実機は未確認 |
-| macOS arm64 | POSIX、libc の ioctl | アプリ、静的・共有ライブラリのクロスビルドと C クライアントのリンク。実機未確認 |
-| Windows x86-64 | Win32 コンソール入力と VT 出力 | [Wine](WINDOWS-QA.md) で出力と DLL を使う C クライアントを実行。専用コンソールで日本語と絵文字の入力、保存、画面バッファ、コードページの復元を検査。Windows 実機未確認 |
+| Linux arm64 | POSIX termios、poll、端末サイズ取得 | [QEMU 上](ARM64.md) でコア、配布アプリの表示・集計、UTF-8 とパイプ選択、C 共有ライブラリと Go を確認。GitHub の arm64 ランナーでも配布 ZIP を検査 |
+| macOS arm64 | POSIX、libc の ioctl | macOS 15 ランナーで配布 ZIP、擬似端末の入出力、C クライアントを確認。デスクトップ上の IME は未確認 |
+| Windows x86-64 | Win32 コンソール入力と VT 出力 | [Wine](WINDOWS-QA.md) で出力と DLL を使う C クライアントを実行。専用コンソールで日本語と絵文字の入力、保存、画面バッファ、コードページの復元を検査。Windows Server 2025 ランナーで配布 ZIP と MSVC による C の静的リンクを確認 |
 
 Zig 0.14.1 でライブラリをビルドします。直接組み込む場合、macOS では libc をリンクしてください。Linux と Windows でデモをビルドする際に libc は不要です。
 

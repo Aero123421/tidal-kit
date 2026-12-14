@@ -31,7 +31,7 @@ Projects では、**Print** の上でマウスの左ボタンを押すとラベ�
 
 Rust の `x86_64-pc-windows-msvc` ツールチェーン、Visual Studio の C++ ビルドツール、Windows SDK を用意し、PowerShell で上記の Cargo コマンドを実行します。`static` を指定すると、完全版 SDK の `dist/windows-x64/lib/tidal_static.lib` をリンクします。`pixels` も指定すると同じアーカイブの画像用オブジェクトを利用できます。実行時に Tidal の DLL は不要です。Windows のシステムライブラリと C ランタイムは使用します。
 
-両ライブラリをまとめて試すには `bindings/rust` で `cargo test --locked --offline --features static,pixels --all-targets` を実行します。Rust 1.74 でクロスビルドし、Wine 上で画面の描画とコンソール操作の一部を確認しました。Windows 実機での MSVC リンクと対話操作は別途確認が必要です。
+両ライブラリをまとめて試すには `bindings/rust` で `cargo test --locked --offline --features static,pixels --all-targets` を実行します。Rust 1.74 でクロスビルドし、Wine 上で画面の描画とコンソール操作の一部を確認しました。[Windows Server 2025 の CI](https://github.com/Aero123421/tidal-kit/actions/runs/49320317437/job/151761530516) で MSVC による静的・共有リンクとひな形の起動も確認しました。デスクトップ端末上の IME は未確認です。
 
 ## 新しいアプリを作る
 

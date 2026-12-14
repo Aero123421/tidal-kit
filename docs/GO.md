@@ -32,7 +32,7 @@ go run . --snapshot
 
 ## Windows x64 プレビュー
 
-Go 1.24.4 と Zig 0.14.1 の C コンパイラで Windows x64 向けにクロスビルドし、Wine 上で端末を使わない描画テストを実行しました。独立した Win32 コンソールでは Compose、Jobs、Projects、Choose、Worker の操作と終了時の復元を確認しました。Windows 実機での検証は残っています。
+Go 1.24.4 と Zig 0.14.1 の C コンパイラで Windows x64 向けにクロスビルドし、Wine 上で端末を使わない描画テストを実行しました。独立した Win32 コンソールでは Compose、Jobs、Projects、Choose、Worker の操作と終了時の復元を確認しました。[Windows Server 2025 の CI](https://github.com/Aero123421/tidal-kit/actions/runs/49320317437/job/151761530516) では静的・共有の両方でテストし、依存先を同梱したひな形をオフラインでビルドしました。
 
 64 ビット版の Go を使い、フル SDK のルートから PowerShell で実行します。ソースから試す場合は、その前にルートで `zig build native pixels native-static -Doptimize=ReleaseSafe` を実行してください。
 

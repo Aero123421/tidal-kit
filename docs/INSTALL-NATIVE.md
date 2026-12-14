@@ -288,6 +288,8 @@ Go can reuse an existing executable when only the native library changes. Use `g
 | `dist/macos-arm64` | Static and shared | Cross-built preview for macOS 13+ |
 | `dist/windows-x64` | Static and shared | [Rust MSVC](../bindings/rust/README.md#windows-x64-preview) and [Go cgo](../bindings/go/README.md#windows-x64-preview) preview, cross-built and tested headlessly under Wine |
 
+The [Windows Server 2025 runner](https://github.com/Aero123421/tidal-kit/actions/runs/49320317437/job/151761530516) tested Rust MSVC and Go cgo clients in both link modes. It also built the Rust and Go starters offline and compared their snapshots. See the [SDK checks for all four targets](VALIDATION.md).
+
 ## Select the native library
 
 Generated apps and standalone dependencies select their local static archives. For the original bindings in a checkout or full SDK, these rules apply.

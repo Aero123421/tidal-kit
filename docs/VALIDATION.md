@@ -1,6 +1,16 @@
 # Tidal Kit 2.0.0 validation
 
-[Tidal Kit 2.0.0](https://github.com/Aero123421/tidal-kit/releases/tag/v2.0.0) targets **Linux x86-64** for interactive cell applications and headless rendering. Linux arm64, macOS arm64 and Windows x64 builds are previews. The SDK is unsigned. These results cover local tests of development builds on Linux through 14 December 2026. Separately, [the hosted run for `cac9117`](https://github.com/Aero123421/tidal-kit/actions/runs/49112924977) passed all eight jobs, including macOS arm64, Windows x64 and both Linux targets. That run predates many of the changes below and does not verify the release tag. See the [latest checks](https://github.com/Aero123421/tidal-kit/actions/workflows/ci.yml) for newer commits.
+[Tidal Kit 2.0.0](https://github.com/Aero123421/tidal-kit/releases/tag/v2.0.0) targets **Linux x86-64** for interactive cell applications and headless rendering. Linux arm64, macOS arm64 and Windows x64 builds are previews. The SDK is unsigned.
+
+In the [release rehearsal for `632a5b5`](https://github.com/Aero123421/tidal-kit/actions/runs/49320317437), four GitHub runners extracted the same SDK ZIP. All four passed the manifest, native API, private console, compatibility and Node session checks. Windows also built and ran the C starters from the ZIP with MSVC. The full SDK and eight Rust and Go archives matched the local build byte for byte. The measurements below come from separate development runs on Linux through 14 December 2026.
+
+For the published build, download the [validation archive](https://github.com/Aero123421/tidal-kit/releases/download/v2.0.0/TidalKit-2.0.0-validation.zip) and check `revision.txt` against the release commit. Extract its files into a directory named `validation` beside the unpacked `tidal-kit` directory. Run this from `tidal-kit` to compare the four reports with your SDK's manifest.
+
+```sh
+python3 -I tools/host_check.py --compare ../validation/linux-x64.json ../validation/linux-arm64.json ../validation/macos-arm64.json ../validation/windows-x64.json --require-all
+```
+
+This checks the recorded results. To exercise your own terminal, follow [Check a downloaded SDK](#check-a-downloaded-sdk).
 
 ## Compatibility in 2.x
 
@@ -102,9 +112,11 @@ Inspect your own final executable after linking.
 
 ## Preview targets
 
+These local checks supplement the hosted runner results. Wine tests of static clients predate the change to the Windows compiler runtime archive. The MSVC starter check above uses the updated archive.
+
 - [Linux arm64](ARM64.md) ran under QEMU with the Linux host kernel. All 24 packaged applications, 844 Zig core tests, C clients, 290 Python 3.13.5 wheel tests and the Rust and Go checks passed. Nine C clients in each link mode matched the x86-64 host’s JS/Wasm output byte for byte.
 - [Windows x64](WINDOWS-QA.md) ran under Wine 10. We checked 24 help screens, 18 exports and private Win32 consoles. We ran 25 C programs and both C starter tests. The Rust suite passed 258 cases per link mode. Go passed 279 top-level cases per mode (282 including the three Compose subtests) with both Zig cc and MinGW-w64 GCC 14. The installed Windows wheel passed 282 tests in a virtual environment and skipped eight POSIX cases. Console tests exercise input, redirection and settings restoration. Wine displayed replacement characters for some emoji. Testing on Windows with a desktop terminal and IME remains open.
-- The packaged macOS arm64 binaries require macOS 13 or later. We cross-built the apps and libraries, then linked the Rust suite and [nine C clients](../tests/portable_outputs.py) in both modes. The Go package compiled to an archive with cgo in each mode. Final linking needed Apple SDK libraries and frameworks unavailable here. Running the current build on a Mac remains open.
+- The packaged macOS arm64 binaries require macOS 13 or later. We cross-built the apps and libraries, then linked the Rust suite and [nine C clients](../tests/portable_outputs.py) in both modes. The Go package compiled to an archive with cgo in each mode. Final linking needed Apple SDK libraries and frameworks unavailable here. The hosted macOS 15 runner exercised the packaged build on Apple silicon. Desktop terminal and IME testing remain open.
 
 These checks do not cover a physical keyboard, other input methods, all font stacks, a physical display or a remote SSH service. The terminal can disagree with a grid about cell widths. Keep a text fallback. The [full verification log](VERIFICATION.md) gives individual counts and caveats in Japanese.
 

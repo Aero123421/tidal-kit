@@ -30,7 +30,7 @@ If the focused **Review** button no longer fits, Enter and Space pause until you
 
 Use the `x86_64-pc-windows-msvc` Rust toolchain with Visual Studio C++ Build Tools and the Windows SDK. Open PowerShell in `bindings/rust` and use the commands above. The full SDK supplies `dist/windows-x64/lib/tidal_static.lib` with separate core and pixel objects. The `static` feature embeds the Tidal code so you can run without Tidal DLLs. Windows system and C runtime dependencies still apply.
 
-To exercise both libraries, run `cargo test --locked --offline --features static,pixels --all-targets`. The preview has been cross-built with Rust 1.74. Tests under Wine cover headless rendering and selected console interactions. Native Windows linking and console behavior need separate validation.
+To exercise both libraries, run `cargo test --locked --offline --features static,pixels --all-targets`. The preview has been cross-built with Rust 1.74. Tests under Wine cover headless rendering and selected console interactions. The [Windows Server 2025 job](https://github.com/Aero123421/tidal-kit/actions/runs/49320317437/job/151761530516) linked the static and shared builds with MSVC and tested the standalone starter. Desktop terminal and IME behavior still need manual checks.
 
 To pipe input and capture the selected value in PowerShell, run these commands in an attached console. Press Down and Enter to select `beta`.
 

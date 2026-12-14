@@ -14,6 +14,16 @@ python -I tools/host_check.py --out ../tidal-host.json
 
 [検査スクリプト](../tools/host_check.py) はインストール、ダウンロード、結果の送信を行いません。コンパイルと編集操作には一時ディレクトリを使います。検査のために展開先への書き込み権限を与える必要はありません。
 
+## 公開版の結果と照合する
+
+[検証記録の ZIP](https://github.com/Aero123421/tidal-kit/releases/download/v2.0.0/TidalKit-2.0.0-validation.zip) を `tidal-kit` と同じ階層の `validation` に展開します。`tidal-kit` から次を実行すると、手元のマニフェストに対して 4 環境の報告がそろい、全項目に合格しているか判定できます。
+
+```sh
+python -I tools/host_check.py --compare ../validation/linux-x64.json ../validation/linux-arm64.json ../validation/macos-arm64.json ../validation/windows-x64.json --require-all
+```
+
+`revision.txt` にコミット、`sdk.sha256` に配布アーカイブのハッシュ、`rebuild.json` にビルド結果との照合、`runtime-libraries.json` に実行ファイルと共有ライブラリの直接の依存先を記録しています。
+
 ## 何を試すか
 
 | 項目 | 検査内容 | 必要なもの |
