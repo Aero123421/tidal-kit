@@ -21,6 +21,7 @@ Zig 0.14.1、Node 20 以降と Python を用意します。以下の手順は現
 zig build test test-apps native apps wasm pixels -Doptimize=ReleaseSafe --summary all
 python tools/verify.py --build zig-out
 python tests/compat.py
+python tests/portable_outputs.py
 python tests/link_clients.py --prefix zig-out --run
 python tests/compat_wheel.py
 python tests/platform_console.py
@@ -33,6 +34,8 @@ python tests/platform_console.py
 [ABI 1 の基準](../tests/compat.c) では関数の型、引数の数、引数の符号や const、公開定数と列挙値を C11 で検査します。既存の定義を固定し、関数の追加は許容します。新しい関数の呼び出しを既存のアプリに要求しません。
 
 [テスト](../tests/compat.py) は配布ヘッダーとソースを照合し、ネイティブの公開関数と ABI 番号を調べます。[C11 ランナー](C.ja.md)を含む 3 つのヘッダーで、インライン関数とコールバックの型も検査します。さらに同じ C コードを Wasm クライアントに変換し、二つの Wasm モジュールが公開する実際の関数を [直接リンク](../tests/compat.mjs) します。例えば float が整数に変わったときは Wasm のリンク段階で失敗します。ネイティブのバイナリ自体から全引数の型を復元する試験ではありません。ESM の公開メソッドも確認します。TypeScript の利用例は別途 `sh tests/packages.sh` で検査します。
+
+[出力の比較](../tests/portable_outputs.py) では、各 OS で C 版と Node 上の Wasm 版を実行します。文章編集、マウス操作、SVG、RGB、PNG など 9 分野の結果をバイト単位で照合します。npm や端末は不要です。静的リンクの検査には `--prefix dist/linux-x64 --static` のように配布版のディレクトリを指定します。
 
 [C クライアント](../tests/link_clients.py) は[基準ファイル](../tests/compat.c)にある全公開関数をリンクします。`--run` を付けると [TextArea](TEXTAREA.md) の実装を呼び、日本語の選択と置換、不正な UTF-8 や容量超過の拒否、貼り付け、繰り返し読み出し、描画を確認します。
 

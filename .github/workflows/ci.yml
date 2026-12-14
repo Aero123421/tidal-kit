@@ -49,6 +49,8 @@ jobs:
       - run: python -m ziglang build test test-apps native native-static apps wasm pixels studio-web demo-web -Doptimize=ReleaseSafe --summary all
       - run: python tools/verify.py --build zig-out --expect-host ${{ matrix.target }}
       - run: python tests/compat.py
+      - name: Compare native output with Wasm on this host
+        run: python tests/portable_outputs.py
       - run: python tests/projects.py
       - run: python tests/inspect_cli.py --prefix zig-out -v
       - run: python tests/logs.py --prefix zig-out -v
@@ -288,6 +290,7 @@ jobs:
           git diff --exit-code -- bindings/js/*.wasm TidalDemo.html TidalKit.html TidalSession.html TidalStudio.html
           python tests/link_clients.py --all-targets
           python tests/static_clients.py
+          python tests/portable_outputs.py --prefix dist/linux-x64 --static
           python tests/image_parity.py --prefix dist/linux-x64 --static
           python tests/link_clients.py --run
           python tools/package.py

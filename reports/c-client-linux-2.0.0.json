@@ -7,7 +7,7 @@
   "checks": [
     {
       "target": "linux-x64",
-      "abi_symbols": 106,
+      "abi_symbols": 299,
       "linked": [
         "abi",
         "grid",
@@ -15,10 +15,11 @@
       ],
       "execution": "native",
       "sha256": {
-        "include/tidal.h": "10d37a52563653e4bdab95fbda82ec6fa537218a8b24acf669a6cfc7c2eb1aaf",
-        "include/tidal_pixels.h": "27af48b75a7bc83a9d1ad2b20eff30b02e577b6788f0dd9b4046ef127d35b423",
-        "lib/libtidal.so": "67733ed920c570c308b1ffd38c4326bc0f0029004a74e7359d7b48412a8ae793",
-        "lib/libtidal_pixels.so": "865c9f7e54d0b862015bb1a24c28c0f0b02051a4ab41c9ec6e8589a173b1e385"
+        "include/tidal.h": "0e52f664f4f0db5d3097b6e5ec9f326721875eb30f72bc59cd6c17e4e95d9a4d",
+        "include/tidal_app.h": "342ec9cfbd293a365bceefa63de9c0e592791630a9fd3d3f0e08160afdd36405",
+        "include/tidal_pixels.h": "e0328b941b2138e4f1db766858e60698121bfede1341a8484dea8435681d0122",
+        "lib/libtidal.so": "38a67c3e30a46e00eb70f73c0287de3a322942eb2b21433b8cc4f0e2f12a456c",
+        "lib/libtidal_pixels.so": "fe3b648827b67a29d71ff5c9ddaf3ef20a3a2a1541b49f1caf26dbbf5d0367c0"
       }
     }
   ]
