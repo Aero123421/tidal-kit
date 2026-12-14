@@ -2364,3 +2364,103 @@ test("an invalid UTF-8 paste cannot replace a selection or submit a changed comm
   assert.deepEqual(pastes.pop(), { type: "paste", text: "a�b", truncated: false });
   assert.deepEqual(submits, ["a�b"]);
 });
+
+test("split left reports belong to the frame at ESC across startup, resize and replacement", async t => {
+  const ui = await screen(t), host = terminal(), focus = new Focus(), actions = [], events = [];
+  const down = "\x1b[<0;1;1M", up = "\x1b[<0;1;1m";
+  const send = data => host.stdin.emit("data", Buffer.from(data));
+  let name = "first", redraw;
+  const session = runSession(ui, await core(), {
+    mouse: true,
+    draw(grid, frame) {
+      redraw = frame.redraw;
+      const id = name;
+      grid.draw(button(id, { id, onActivate() { actions.push(id); } }), { focus });
+    },
+    onEvent(event) { events.push(event.kind || event.code); focus.dispatch(event); },
+  }, host);
+  try {
+    for (let i = 1; i < down.length; i++) {
+      send(down.slice(0, i));
+      if (i > 1) {
+        name = "next" + i;
+        if (i % 2) {
+          host.stdout.columns++;
+          host.stdout.emit("resize");
+        } else {
+          focus.invalidate();
+          redraw();
+        }
+      }
+      await tick();
+      send(down.slice(i) + up + "\r");
+      assert.deepEqual(events, []);
+      assert.deepEqual(actions, []);
+    }
+    // Same layout and same pixels across a redraw accept a split report.
+    send(down.slice(0, -1));
+    redraw();
+    await tick();
+    send("M" + up.slice(0, -1));
+    send("m");
+    assert.deepEqual(events, ["press", "release"]);
+    assert.deepEqual(actions, [name]);
+  } finally {
+    host.emit("SIGTERM");
+    await session;
+  }
+  assert.equal(host.stdin.listenerCount("data"), 0);
+  assert.equal(host.stdin.isRaw, false);
+});
+
+test("split paste openers retain selection ownership and claims after queued Tab", async t => {
+  const ui = await screen(t), host = terminal(), focus = new Focus(), events = [];
+  const first = ui.textArea(), second = ui.textArea();
+  const send = data => host.stdin.emit("data", Buffer.from(data));
+  const begin = "\x1b[200~", end = "\x1b[201~";
+  const session = runSession(ui, await core(), {
+    draw(grid) {
+      grid.draw(column({}, view(first, { id: "a" }), view(second, { id: "b" })), { focus });
+    },
+    onEvent(event) {
+      if (event.type === "paste") events.push(event.text);
+      focus.dispatch(event);
+    },
+  }, host);
+  try {
+    send("\t\x1b[200");
+    await tick();
+    send("~ok" + end);
+    assert.equal(second.value, "ok");
+    for (let i = 1; i < begin.length; i++) {
+      send(begin.slice(0, i));
+      if (i % 2) focus.next();
+      else first.moveTo(0, 0);
+      send(begin.slice(i) + "old" + end.slice(0, -1));
+      assert.equal(events.length, i);
+      send("~");
+      assert.equal(events.length, i + 1);
+      assert.equal(events.at(-1), "old");
+      assert.equal(first.value, "");
+      assert.equal(second.value, "ok");
+      focus.focus("a");
+    }
+    host.stdout.columns++;
+    host.stdout.emit("resize");
+    send("\t\x1b[20");
+    await tick();
+    assert.equal(focus.id, "b");
+    focus.next();
+    send("0~late" + end);
+    assert.equal(first.value, "");
+    assert.equal(second.value, "ok");
+    send(begin + "partial");
+  } finally {
+    host.emit("SIGTERM");
+    await session;
+  }
+  assert.equal(first.value, "");
+  assert.equal(events.length, begin.length + 1);
+  assert.equal(host.stdin.listenerCount("data"), 0);
+  assert.equal(host.stdin.isRaw, false);
+});

@@ -27,7 +27,7 @@ export function decoder(wasm, emit, limit, probe, notify, waitingForLayout) {
   const out = ptr + size;
   const advance = active ? wasm._tidal_host_step : wasm.tidal_parser_step;
   let view, bytes, used, truncated, started, pasting = false;
-  let touched = false;
+  let touched = false, reportLayout, reportWrite;
   // A leading U+FEFF belongs to the pasted text.
   const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
   // Rendering in an event handler may have grown memory.
@@ -56,13 +56,12 @@ export function decoder(wasm, emit, limit, probe, notify, waitingForLayout) {
           x: view.getUint32(24, true), y: view.getUint32(28, true),
           cellWidth: view.getUint32(32, true), cellHeight: view.getUint32(36, true),
         };
-        emit(event);
+        emit(event, reportLayout, reportWrite);
         break;
       }
       case 3: emit({ type: "focus", focused: !!cp }); break;
       case 4:
         pasting = true;
-        started = waitingForLayout?.() ? undefined : inputSequence();
         bytes ??= new Uint8Array(limit);
         used = 0;
         truncated = false;
@@ -76,7 +75,8 @@ export function decoder(wasm, emit, limit, probe, notify, waitingForLayout) {
         try { text = utf8.decode(bytes.subarray(0, used)); }
         catch { truncated = true; }
         const event = { type: "paste", text, truncated };
-        if (started !== undefined) tagInput(event, started);
+        if (started != null) tagInput(event, started);
+        started = undefined;
         emit(event);
         break;
       }
@@ -87,10 +87,19 @@ export function decoder(wasm, emit, limit, probe, notify, waitingForLayout) {
   }
   // A byte and all its recovery events are indivisible. The session may
   // yield between bytes, while standalone decoder.feed remains synchronous.
-  function feedPart(chunk, offset, exhausted) {
+  function feedPart(chunk, offset, exhausted, source) {
     if (!(chunk instanceof Uint8Array)) throw new TypeError("Input must be a byte stream");
     while (offset < chunk.length) {
-      step(chunk[offset++]);
+      const byte = chunk[offset++];
+      // Zig decides which report (if any) this introduces. Remember only
+      // the ownership and display epochs of its first byte, not the read.
+      // ESCs in a paste, including false terminators, are literal data.
+      if (byte === 27 && !pasting) {
+        started = waitingForLayout?.() ? null : inputSequence();
+        reportLayout = source?.layout;
+        reportWrite = source?.visible;
+      }
+      step(byte);
       while (step(256)) { /* drain false paste delimiters and UTF-8 recovery */ }
       if (exhausted?.()) break;
     }
@@ -116,8 +125,8 @@ export function decoder(wasm, emit, limit, probe, notify, waitingForLayout) {
     feedPart,
     get pasting() { return pasting; },
     // Typeahead begins on the first usable layout, after earlier keys like
-    // Tab have run. Only a still-open paste needs a claim for future chunks.
-    claimPaste() { if (pasting) started ??= inputSequence(); },
+    // Tab have run. The opening delimiter itself may still be incomplete.
+    claimPaste() { if (started === null) started = inputSequence(); },
     timeout() { step(257); },
     destroy() { wasm.tidal_free(ptr, len); },
   };
@@ -313,19 +322,19 @@ export async function runSession(ui, wasm, {
     }
     invalidate();
   }
-  function deliver(event) {
+  function deliver(event, reportLayout, reportWrite) {
     if (inlineRows && event.type === "mouse") return; // Coordinates are window-relative.
     if (!onEvent) return redraw();
     if (painted === layout && wrongSize()) resize();
     if (done) return;
     if (event.type === "mouse") {
-      const staleLayout = painted !== layout || reads[0]?.layout !== layout;
+      const staleLayout = painted !== layout || reportLayout !== layout;
       // Never reinterpret an old coordinate on a new control. In particular
       // do not let a stale click followed by Enter submit its replacement.
       if (event.kind === "press" && event.button === "left") {
         // A read may span several turns. A press from its tail must not
         // activate a replacement drawn while earlier keys were running.
-        stalePress = staleLayout || writingGrid || reads[0]?.visible !== writes;
+        stalePress = staleLayout || writingGrid || reportWrite !== writes;
         discardDrag = stalePress ? "unseen" : undefined;
         // A new press may replace a hold whose release was lost.
         if (discardDrag) cancelHold();
@@ -450,7 +459,7 @@ export async function runSession(ui, wasm, {
     }
   }
 
-  const createParser = () => decoder(wasm, event => {
+  const createParser = () => decoder(wasm, (event, reportLayout, reportWrite) => {
     if (done) return;
     if (event.type === "focus") {
       focused = event.focused;
@@ -460,7 +469,7 @@ export async function runSession(ui, wasm, {
       stop();
       return;
     }
-    deliver(event);
+    deliver(event, reportLayout, reportWrite);
   }, maxPasteBytes, probe, notify, () => painted !== layout);
   let parser = createParser();
 
@@ -516,7 +525,7 @@ export async function runSession(ui, wasm, {
         const read = reads[0], { chunk } = read;
         if (!read.offset && !paused && interruptPaste && quitOnCtrlC && parser.pasting &&
             performance.now() - lastChunk >= 500 && chunk.length === 1 && chunk[0] === 3) return stop();
-        read.offset = parser.feedPart(chunk, read.offset, exhausted);
+        read.offset = parser.feedPart(chunk, read.offset, exhausted, read);
         if (read.offset < chunk.length) break;
         reads.shift();
         lastChunk = performance.now();
