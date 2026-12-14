@@ -11,6 +11,20 @@ import (
 	"github.com/Aero123421/tidal-kit/bindings/go/v2"
 )
 
+func TestParseImageProtocol(t *testing.T) {
+	for name, want := range map[string]tidal.ImageProtocol{
+		"auto": tidal.ImagesAuto, "cells": tidal.ImagesCells,
+		"kitty": tidal.ImagesKitty, "sixel": tidal.ImagesSixel,
+	} {
+		if got, err := parseImageProtocol(name); err != nil || got != want {
+			t.Fatalf("--images=%s: got %d, %v, want %d", name, got, err, want)
+		}
+	}
+	if _, err := parseImageProtocol("unknown"); err == nil {
+		t.Fatal("unknown protocol accepted")
+	}
+}
+
 func TestTideChart(t *testing.T) {
 	var c chart
 	defer c.close()

@@ -98,7 +98,7 @@ func TestImageProtocol(t *testing.T) {
 	if got, err := (TerminalOptions{}).imageProtocol(noopApp{}); err != nil || got != ImagesCells {
 		t.Fatal("missing hook", got, err)
 	}
-	for _, protocol := range []ImageProtocol{ImagesCells, ImagesAuto, ImagesKitty} {
+	for _, protocol := range []ImageProtocol{ImagesCells, ImagesAuto, ImagesKitty, ImagesSixel} {
 		app := &imageApp{protocol: protocol}
 		s, err := NewTestScreen(app, 1, 1, Options{})
 		check(t, err)
@@ -124,20 +124,22 @@ func TestImageProtocol(t *testing.T) {
 }
 
 func TestImageProtocolValidation(t *testing.T) {
-	for _, term := range []TerminalOptions{{InlineRows: 1}, {ControllingTTY: true}, {}} {
+	reject := func(protocol ImageProtocol, term TerminalOptions) {
+		t.Helper()
+		app := &imageApp{protocol: protocol}
 		options := Options{Terminal: term}
-		app := &imageApp{protocol: ImagesKitty}
-		if term == (TerminalOptions{}) {
-			app.protocol = ImagesKitty + 1
-		}
 		if err := Run(app, options); err != ErrRange {
-			t.Fatalf("Run with %+v: %v", term, err)
+			t.Fatalf("Run with protocol %d and %+v: %v", protocol, term, err)
 		}
 		if _, err := NewTestScreen(app, 4, 2, options); err != ErrRange {
-			t.Fatalf("NewTestScreen with %+v: %v", term, err)
+			t.Fatalf("NewTestScreen with protocol %d and %+v: %v", protocol, term, err)
 		}
-		app.protocol = ImagesAuto
-		s, err := NewTestScreen(app, 4, 2, options)
+	}
+	reject(ImagesSixel+1, TerminalOptions{})
+	for _, term := range []TerminalOptions{{InlineRows: 1}, {ControllingTTY: true}} {
+		reject(ImagesKitty, term)
+		reject(ImagesSixel, term)
+		s, err := NewTestScreen(&imageApp{protocol: ImagesAuto}, 4, 2, Options{Terminal: term})
 		check(t, err)
 		check(t, s.Close())
 	}

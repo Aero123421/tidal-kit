@@ -280,11 +280,26 @@ func writePNG(p *tidal.PixelSurface, w io.Writer) error {
 	return png.Encode(w, img)
 }
 
+func parseImageProtocol(name string) (tidal.ImageProtocol, error) {
+	switch name {
+	case "auto":
+		return tidal.ImagesAuto, nil
+	case "cells":
+		return tidal.ImagesCells, nil
+	case "kitty":
+		return tidal.ImagesKitty, nil
+	case "sixel":
+		return tidal.ImagesSixel, nil
+	default:
+		return tidal.ImagesCells, fmt.Errorf("--images must be auto, cells, kitty or sixel")
+	}
+}
+
 func run() error {
 	snapshot := flag.Bool("snapshot", false, "print a plain-text preview")
 	path := flag.String("png", "", "save a new PNG file")
 	kitty := flag.Bool("kitty", false, "emit a Kitty image at the cursor (compatible terminals only)")
-	images := flag.String("images", "auto", "interactive protocol: auto, cells or kitty (compatible terminals only)")
+	images := flag.String("images", "auto", "interactive protocol: auto, cells, kitty or sixel (compatible terminals only)")
 	mono := flag.Bool("mono", false, "use monochrome terminal cells")
 	flag.Parse()
 	if flag.NArg() != 0 || (*snapshot && (*path != "" || *kitty)) || (*kitty && *path != "") {
@@ -293,15 +308,9 @@ func run() error {
 	if (*images != "auto" || *mono) && (*path != "" || *kitty || *snapshot) {
 		return fmt.Errorf("--images and --mono apply only to the interactive chart")
 	}
-	protocol := tidal.ImagesAuto
-	switch *images {
-	case "auto":
-	case "cells":
-		protocol = tidal.ImagesCells
-	case "kitty":
-		protocol = tidal.ImagesKitty
-	default:
-		return fmt.Errorf("--images must be auto, cells or kitty")
+	protocol, err := parseImageProtocol(*images)
+	if err != nil {
+		return err
 	}
 	c := chart{hour: 9, images: protocol, mono: *mono}
 	defer c.close()

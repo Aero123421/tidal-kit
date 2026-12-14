@@ -124,6 +124,79 @@ func TestCtrlCPTY(t *testing.T) {
 	}
 }
 
+type imageSession struct {
+	imageApp
+	mode    string
+	metrics ImageMetrics
+}
+
+func (p *imageSession) Event(e Event) Action {
+	if e.Kind == Key {
+		return Quit
+	}
+	return Ignore
+}
+
+func (p *imageSession) Draw(s *Surface) error {
+	if p.mode == "mono" {
+		if err := s.SetMode(Mono); err != nil {
+			return err
+		}
+	}
+	area := Rect{X: 1, Y: 1, Width: 5, Height: 3}
+	if p.mode == "bottom" {
+		area.Y = s.Area().Height - area.Height
+	}
+	m, _, err := s.MeasureImage(area)
+	if err != nil {
+		return err
+	}
+	p.metrics = m
+	if err := s.DrawRGB(area, []byte{255, 255, 255}, 1, 1, ImageOptions{Fit: ImageStretch}); err != nil {
+		return err
+	}
+	_, err = s.Text(0, 0, "ready", Style{})
+	return err
+}
+
+func TestImageProtocolPTY(t *testing.T) {
+	if len(os.Args) >= 2 && os.Args[len(os.Args)-2] == "--images-pty" {
+		p := &imageSession{mode: os.Args[len(os.Args)-1]}
+		p.protocol = ImagesSixel
+		if p.mode == "auto" {
+			p.protocol = ImagesAuto
+		}
+		check(t, Run(p, Options{}))
+		want := ImageMetrics{40, 48, 40, 48, PaneMeasured}
+		if p.mode == "mono" || p.mode == "bottom" {
+			want = ImageMetrics{40, 48, 20, 24, PaneCells}
+		}
+		if p.calls != 1 || p.metrics != want {
+			t.Fatal(p.calls, p.metrics)
+		}
+		return
+	}
+	// The PTY advertises Kitty and reports 8×16 pixels per cell. Explicit
+	// SIXEL must override auto detection. Leave space below the pane.
+	for _, mode := range []string{"sixel", "auto", "mono", "bottom"} {
+		t.Run(mode, func(t *testing.T) {
+			sent := false
+			out := runPTY(t, "TestImageProtocolPTY", "--images-pty", mode, func(_ *os.Process, out string) string {
+				if !sent && strings.Contains(out, "ready") {
+					sent = true
+					return "q"
+				}
+				return ""
+			})
+			sixel := strings.Contains(out, "\x1bP") && strings.Contains(out, "q\"1;1;40;48")
+			kitty := strings.Contains(out, "\x1b_G")
+			if !sent || sixel != (mode == "sixel") || kitty != (mode == "auto") {
+				t.Fatalf("unexpected graphics protocol: %q", out)
+			}
+		})
+	}
+}
+
 func runPTY(t *testing.T, name, tag, mode string, respond func(*os.Process, string) string) string {
 	t.Helper()
 	master, err := os.OpenFile("/dev/ptmx", os.O_RDWR|syscall.O_NOCTTY, 0)

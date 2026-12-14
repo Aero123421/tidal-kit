@@ -70,7 +70,9 @@ type ImageMetrics struct {
 // this frame. Call after setting the color mode, just before drawing. An
 // empty or fully clipped area returns ok=false and no error. Measuring
 // changes no pixels or placements. A complex overlay or presentation limit
-// can still cause a pixel target to fall back to cells.
+// can still cause a pixel target to fall back to cells. ImagesSixel needs
+// measured, whole pixels per cell and at least six pixels below the pane
+// to avoid scrolling. It never uses an estimated pixel target.
 func (s *Surface) MeasureImage(area Rect) (metrics ImageMetrics, ok bool, err error) {
 	if !area.valid() {
 		return ImageMetrics{}, false, ErrRange
@@ -95,9 +97,9 @@ func (s *Surface) MeasureImage(area Rect) (metrics ImageMetrics, ok bool, err er
 // DrawRGB fits a tightly packed RGB24 image into area after clipping to the
 // grid. Source dimensions are 1..8192 each with at most 16,777,216 pixels.
 // The call borrows exactly 3*width*height bytes in R,G,B row order. It needs
-// only the core library. In Run with ImagesAuto or ImagesKitty, draw the
-// image again each frame before painting labels or menus. A partly covered
-// pane can keep pixels in up to 16 visible rectangles if each cell spans
+// only the core library. For embedded graphics, draw the image again each
+// frame before painting labels or menus. A partly covered pane can
+// keep pixels in up to 16 visible rectangles if each cell spans
 // whole pixels on both axes of the transferred bitmap. Other partial
 // overlaps, monochrome output and headless screens use cells.
 func (s *Surface) DrawRGB(area Rect, src []byte, width, height int, opts ImageOptions) error {

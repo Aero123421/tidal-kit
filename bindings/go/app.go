@@ -69,13 +69,16 @@ type App interface {
 
 // ImageProtocol controls how Run presents images drawn with Surface.DrawRGB.
 // An optional ImageProtocol() ImageProtocol method on the App selects the
-// protocol once at startup. The default is ImagesCells.
+// protocol once at startup. The default is ImagesCells. ImagesKitty and
+// ImagesSixel require full-screen standard input and output. Use them
+// only when the terminal supports the chosen protocol.
 type ImageProtocol uint32
 
 const (
 	ImagesCells ImageProtocol = C.TIDAL_IMAGES_CELLS // Always use terminal cells.
 	ImagesAuto  ImageProtocol = C.TIDAL_IMAGES_AUTO  // Allow graphics on a local Kitty or Ghostty terminal.
-	ImagesKitty ImageProtocol = C.TIDAL_IMAGES_KITTY // Force the protocol on a known compatible terminal.
+	ImagesKitty ImageProtocol = C.TIDAL_IMAGES_KITTY // Request Kitty graphics explicitly.
+	ImagesSixel ImageProtocol = C.TIDAL_IMAGES_SIXEL // Request SIXEL on an exact Linux or macOS pixel grid.
 )
 
 // MousePixelMode controls optional subcell input. All modes preserve
@@ -185,7 +188,8 @@ func (o TerminalOptions) imageProtocol(app App) (ImageProtocol, error) {
 		return ImagesCells, nil
 	}
 	protocol := source.ImageProtocol()
-	if protocol > ImagesKitty || (protocol == ImagesKitty && (o.InlineRows != 0 || o.ControllingTTY)) {
+	forced := protocol == ImagesKitty || protocol == ImagesSixel
+	if protocol > ImagesSixel || forced && (o.InlineRows != 0 || o.ControllingTTY) {
 		return ImagesCells, ErrRange
 	}
 	return protocol, nil

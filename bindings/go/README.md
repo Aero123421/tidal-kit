@@ -1211,11 +1211,17 @@ func (*model) ImageProtocol() tidal.ImageProtocol {
 }
 ```
 
-The app loop reads this setting once at startup. `ImagesAuto` uses the Kitty graphics protocol on recognized local Kitty and Ghostty terminals. It falls back to cells over SSH, in multiplexers, on unknown terminals, in inline sessions and with `ControllingTTY`. To always use cells, omit the method or return `ImagesCells`. Choose `ImagesKitty` only when you know the terminal supports it. That setting with inline rows or `ControllingTTY` returns `ErrRange` before opening the terminal.
+The app loop reads this setting once at startup. `ImagesAuto` uses the Kitty graphics protocol on recognized local Kitty and Ghostty terminals. It falls back to cells over SSH, in multiplexers, on unknown terminals, in inline sessions and with `ControllingTTY`. To always use cells, omit the method or return `ImagesCells`.
+
+To request a protocol explicitly, return `ImagesKitty` or `ImagesSixel` only on a known compatible terminal. Both require full-screen standard input and output. Using either with inline rows or `ControllingTTY` returns `ErrRange` before opening the terminal.
+
+**SIXEL is opt-in.** `ImagesAuto` never selects it. Use a terminal with private color registers, cursor-relative graphics and text erasure. On Linux and macOS, the runtime uses the pixel size from `TIOCGWINSZ`. If dimensions are missing or each cell does not span a whole number of pixels from 1 to 256 on both axes, it uses cells. Windows uses cells for this setting.
+
+Leave at least six pixels between the bottom of a SIXEL pane and the bottom of the terminal to avoid scrolling. A row of labels usually provides enough room. Panes too close to the bottom, larger than 4,096 pixels on either axis or over 1,048,576 pixels total use cells.
 
 Draw each image on every frame you want it visible. The runtime manages up to eight pixel panes, copies borrowed inputs during the draw call and removes retired images. Extra images and monochrome output use cells.
 
-Draw menus and labels after the image. A partly covered pane can keep its visible pixels if the runtime can divide the exposed area into at most 16 rectangles. Each cell must span a whole number of pixels on both axes of the transferred bitmap. Otherwise the exposed area uses cells. Moving a menu alone can update placements without uploading cached RGB tiles again.
+Draw menus and labels after the image. A partly covered pane can keep its visible pixels if the runtime can divide the exposed area into at most 16 rectangles. Each cell must span a whole number of pixels on both axes of the transferred bitmap. Otherwise the exposed area uses cells. With Kitty, moving a menu alone can update placements without uploading cached RGB tiles again.
 
 Let the app loop present the frame. Calling `Snapshot` or standalone `Render` resolves pending panes to cells for that frame. `TestScreen` always uses cells.
 
@@ -1270,7 +1276,7 @@ go test -tags tidal_static,tidal_pixels ./...
 
 The snapshot is plain text. The PNG command creates a new file and refuses to overwrite an existing one. In the interactive app, use ← and → to change the selected hour and Esc to quit.
 
-- The interactive chart defaults to `--images=auto`. Use `--images=cells` for a portable color preview or `--mono` for a luminance plot. Use `--images=kitty` only on a known compatible terminal.
+- The interactive chart defaults to `--images=auto`. Use `--images=cells` for a portable color preview or `--mono` for a luminance plot. On a compatible terminal, try `--images=kitty` or `--images=sixel`. The chart’s bottom axis leaves room for SIXEL. When the axis disappears on a small screen, the chart extends to the bottom and falls back to cells in SIXEL mode.
 - For a single image at the cursor outside the app loop, use `--kitty` on a compatible terminal with space for 80 columns and 16 rows.
 
 For a standalone or generated Go dependency, use `go build -tags tidal_pixels ./...` in your app. It already links statically. For shared builds in a checkout, run `zig build native pixels -Doptimize=ReleaseSafe` at the root and make both shared libraries available at runtime. Use `-tags tidal_pixels` without `tidal_static`.
