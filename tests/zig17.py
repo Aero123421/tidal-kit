@@ -73,19 +73,46 @@ class Zig17(TerminalTest):
         app.mkdir()
         subprocess.run([zig, "init", "--minimal"], cwd=app, env=env, check=True, timeout=30)
         guide = (binding / "README.md").read_text(encoding="utf-8")
-        dep, script, main = re.findall(r"^```zig\n(.*?)^```$", guide, re.M | re.S)
+
+        def snippets(heading):
+            section = guide.split(f"\n## {heading}\n", 1)
+            self.assertEqual(len(section), 2, f"Missing adapter guide section: {heading}")
+            return re.findall(r"^```zig\n(.*?)^```$", section[1].split("\n## ", 1)[0], re.M | re.S)
+
+        dep, script, main = snippets("Add the module to an app")
         zon = app / "build.zig.zon"
         zon.write_text(zon.read_text().replace(".{", ".{\n" + dep, 1))
         (app / "build.zig").write_text(script)
-        (app / "main.zig").write_text(main, encoding="utf-8")
         (app / "vendor").mkdir()
         shutil.copytree(binding, app / "vendor/tidal",
                         ignore=shutil.ignore_patterns(".zig-cache", "zig-out"))
         sdk.rename(app / "vendor/sdk")
-        build(app, "-Doptimize=ReleaseSmall")
-        standalone = app / "zig-out/bin/hello"
-        subprocess.run([standalone], cwd=self.cwd, env=env, check=True, timeout=TIMEOUT,
-                       stdin=subprocess.DEVNULL, start_new_session=True)
+
+        def example(source, *, stderr=b""):
+            (app / "main.zig").write_text(source, encoding="utf-8")
+            build(app, "-Doptimize=ReleaseSmall")
+            result = subprocess.run([app / "zig-out/bin/hello"], cwd=self.cwd, env=env,
+                                    check=True, timeout=TIMEOUT, capture_output=True,
+                                    stdin=subprocess.DEVNULL, start_new_session=True)
+            self.assertEqual((result.stdout, result.stderr), (b"", stderr))
+
+        example(main)
+        progress, = snippets("Write progress to stderr")
+        example(progress, stderr=b"Saved a.txt\nCopy 2/2\n")
+        export, = snippets("Export a frame as SVG")
+        example("""
+const std = @import("std");
+const t = @import("tidal");
+pub fn main() !void {
+    const allocator = std.heap.page_allocator;
+    const canvas = try t.Canvas.init(6, 1);
+    defer canvas.deinit();
+    _ = try canvas.text(0, 0, "海 OK", .{});
+""" + export + """
+    try std.testing.expect(std.mem.indexOf(u8, svg, "海") != null);
+    try std.testing.expect(std.mem.indexOf(u8, svg, "0 0 60 20") != null);
+}
+""")
 
         # A source checkout may stage just one SDK. A full SDK includes both.
         for platform, target in (("linux-arm64", "aarch64-linux-gnu"),
