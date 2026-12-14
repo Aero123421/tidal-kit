@@ -57,7 +57,7 @@ fn bar(c: Canvas, y: usize) Canvas {
     return c.view(.{ .y = y, .w = c.w, .h = 1 });
 }
 
-fn heading(m: *const Model, c: Canvas) void {
+fn heading(m: *Model, c: Canvas) void {
     c.clear(style(white, black, false));
     var buf: [64]u8 = undefined;
     const curve = m.curve.css(&buf);
@@ -71,21 +71,36 @@ fn heading(m: *const Model, c: Canvas) void {
         _ = c.text(x, 0, curve, style(white, black, true));
     } else {
         _ = c.print(0, 0, " Easing   {d}ms", .{m.settings().duration}, style(white, black, true));
-        if (c.w >= 34) _ = c.text(c.w - 14, 0, "Enter  export", style(accent_light, black, true));
     }
     const hint = "Enter  export CSS";
-    if (c.w >= x + value.len + 4 + hint.len) _ = c.text(c.w - 2 - hint.len, 0, hint, style(accent_light, black, true));
+    if (m.layout.plot == null or c.w < x + value.len + 4 + hint.len) return;
+    const target = c.view(.{ .x = c.w - hint.len - 2, .w = hint.len, .h = 1 });
+    m.layout.shortcuts.set(.css, box(target));
+    _ = target.text(0, 0, hint, style(accent_light, black, true));
+    if (m.pressed == .css) target.restyle(.{ .add = .{ .underline = true, .reverse = true } });
 }
 
-fn footer(c: Canvas) void {
+fn footer(m: *Model, c: Canvas) void {
     c.clear(style(white, black, false));
-    const items = [_][2]Text{ .{ "Tab", "focus" }, .{ "Space", "play" }, .{ "?", "keys" }, .{ "q", "quit" }, .{ "1-6", "preset" }, .{ "u/U", "undo/redo" }, .{ "r", "reset" } };
-    var x: usize = 1;
-    for (items) |item| {
-        if (x + item[0].len + 1 + item[1].len > c.w) break;
-        x += c.text(x, 0, item[0], style(white, black, true));
-        x += 1 + c.text(x + 1, 0, item[1], style(muted, black, false));
-        x += if (c.w >= 92) @as(usize, 3) else 2;
+    const row = c.view(c.bounds().inset(1, 0));
+    const items = std.EnumArray(Model.Shortcut, ui.hints.Item).init(.{
+        .tab = .{ .key = "Tab", .label = "focus", .priority = 3 },
+        .play = .{ .key = "Space", .label = if (m.playing) "pause" else "play", .priority = 2 },
+        .css = .{ .key = if (m.layout.shortcuts.get(.css).w == 0) "Enter" else "", .label = "CSS", .priority = 4 },
+        .help = .{ .key = "?", .label = "keys", .compact = "", .priority = 3 },
+        .quit = .{ .key = "q", .label = "quit", .priority = 3 },
+        .presets = .{ .key = "1-6", .label = "preset" },
+        .history = .{ .key = "u/U", .label = "undo/redo" },
+        .reset = .{ .key = "r", .label = "reset" },
+    });
+    const layout = ui.hints.draw(row, &items.values, .{
+        .key = style(white, black, true),
+        .label = style(muted, black, false),
+        .gap = if (c.w >= 92) 3 else 2,
+        .pressed = if (m.pressed) |item| @intFromEnum(item) else null,
+    }) catch unreachable;
+    for (std.enums.values(Model.Shortcut), layout.spans()) |item, span| {
+        if (span.w != 0) m.layout.shortcuts.set(item, box(row.view(.{ .x = span.x, .w = span.w, .h = 1 })));
     }
 }
 
@@ -268,6 +283,8 @@ pub fn draw(m: *Model, c: Canvas, frame: ui.app.Frame) void {
     else
         c.view(.{ .y = c.h - 3, .w = width, .h = 2 });
     var layout = measure(side, track, wide);
+    layout.bounds = box(c);
+    layout.playing = m.playing;
     rgb(m, graph, layout, frame) catch {
         const plot = Plot.init(graph, .{ .w = 2 * graph.w, .h = 4 * graph.h }, false) catch {
             m.sync(.{});
@@ -282,5 +299,5 @@ pub fn draw(m: *Model, c: Canvas, frame: ui.app.Frame) void {
     heading(m, bar(c, 0));
     _ = m.duration.draw(region(c, layout.duration), .horizontal, m.focus == .duration, theme);
     _ = m.time.draw(region(c, layout.time), .horizontal, m.focus == .time, theme);
-    footer(bar(c, c.h - 1));
+    footer(m, bar(c, c.h - 1));
 }

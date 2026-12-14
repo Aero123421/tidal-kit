@@ -127,6 +127,19 @@ class Edit(TerminalTest):
         self.assertEqual(out, (expected + "\n").encode() if expected else b"")
         self.assertNotIn(b"\x1b_G", self.output)
 
+    def test_click_export_in_header_or_compact_footer(self):
+        self.launch()
+        self.expect("Enter  export CSS")
+        # Leaving the heading cancels even if released over the original key.
+        self.command(b"\x1b[<0;78;1M\x1b[<32;72;1M\x1b[<0;78;1m", EASE)
+        self.resize(34, 10)
+        self.expect("Enter")
+        self.result(b"\x1b[<0;13;10M\x1b[<0;21;10m")
+
+    def test_click_header_export(self):
+        self.launch()
+        self.result(b"\x1b[<0;78;1M\x1b[<0;94;1m")
+
     def test_keyboard_precision_history_and_duration(self):
         self.launch()
         # Shift+Right, Alt+Down, Tab to B, Left, duration PageUp, undo.

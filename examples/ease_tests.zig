@@ -173,3 +173,110 @@ test "RGB and Braille share transforms and keep both movement extremes hittable"
         }
     }
 }
+
+test "every usable width offers export once, focus, help and quit" {
+    var model = Model.init(t.allocator, .{});
+    defer model.deinit();
+    var screen = try ui.testing.init(t.allocator, &model, 96, 10, .{});
+    defer screen.deinit();
+    for (33..118) |w| {
+        try screen.resize(w, 10);
+        _ = screen.step(0);
+        const text = try screen.text(t.allocator);
+        defer t.allocator.free(text);
+        if (w == 33) {
+            try t.expect(std.mem.indexOf(u8, text, "Enter") == null);
+            continue;
+        }
+        try t.expectEqual(1, std.mem.count(u8, text, "Enter"));
+        const css = model.layout.shortcuts.get(.css);
+        const label = if (css.y == 0) "Enter  export CSS" else "Enter CSS";
+        try t.expectEqual(label.len, css.w);
+        try screen.expectContains(label);
+        try screen.expectContains("Tab focus");
+        try screen.expectContains("?");
+        try screen.expectContains("q quit");
+    }
+    try screen.resize(96, 9);
+    _ = screen.step(0);
+    const text = try screen.text(t.allocator);
+    defer t.allocator.free(text);
+    try t.expect(std.mem.indexOf(u8, text, "Enter") == null);
+}
+
+test "export only on same-target release, with an offset and interruptions" {
+    for ([_]usize{ 34, 96 }) |width| {
+        var model = Model.init(t.allocator, .{});
+        defer model.deinit();
+        var grid = try ui.Grid.init(t.allocator, 110, 24);
+        defer grid.deinit();
+        const root = grid.canvas();
+        const pane = root.view(.{ .x = 3, .y = 2, .w = width, .h = 14 });
+        model.draw(pane, frame);
+        const css = model.layout.shortcuts.get(.css);
+        try checkBounds(css, pane);
+        const press = mouse(css.x, css.y, .press);
+        const release = mouse(css.x + css.w - 1, css.y, .release);
+        // A keyboard edit can change hint positions inside an input batch.
+        _ = model.event(.{ .key = .{ .code = .right } });
+        try t.expect(model.event(press) == .ignore and model.event(release) == .ignore);
+        var blurred = frame;
+        blurred.focused = false;
+        model.draw(pane, blurred);
+        try t.expect(model.event(press) == .ignore and model.event(release) == .ignore);
+        const interruptions = [_]ui.input.Event{
+            mouse(css.x - 1, css.y, .move),
+            mouse(css.x - 1, css.y, .release),
+            .{ .key = .{ .code = .escape } },
+            .{ .key = .{ .code = .tab } },
+            .{ .focus = false },
+            .paste_begin,
+        };
+        for (interruptions) |cancel| {
+            model.draw(pane, frame);
+            try t.expect(model.event(press) == .redraw);
+            model.draw(pane, frame);
+            try t.expect(root.get(css.x, css.y).style.attrs.underline);
+            try t.expect(model.event(cancel) == .redraw);
+            try t.expect(model.event(release) == .ignore);
+            try t.expect(model.pressed == null and !model.accepted);
+        }
+        model.draw(pane, frame);
+        _ = model.event(press);
+        model.draw(root, frame);
+        try t.expect(model.event(release) == .ignore and !model.accepted);
+        model.draw(pane, frame);
+        _ = model.event(press);
+        model.draw(pane, frame);
+        try t.expect(model.event(release) == .quit and model.accepted);
+    }
+}
+
+test "single footer actions reuse keyboard behavior and grouped reminders stay inert" {
+    var model = Model.init(t.allocator, .{});
+    defer model.deinit();
+    var screen = try ui.testing.init(t.allocator, &model, 96, 24, .{});
+    defer screen.deinit();
+    _ = screen.step(0);
+    for ([_]Model.Shortcut{ .presets, .history }) |item| {
+        const r = model.layout.shortcuts.get(item);
+        try t.expect(r.w > 0);
+        try t.expect(screen.dispatch(mouse(r.x, r.y, .press)) == .ignore);
+        try t.expect(screen.dispatch(mouse(r.x, r.y, .release)) == .ignore);
+    }
+    const tab = model.layout.shortcuts.get(.tab);
+    _ = screen.dispatch(mouse(tab.x, tab.y, .press));
+    _ = screen.dispatch(mouse(tab.x, tab.y, .release));
+    try t.expect(model.focus == .b);
+    _ = screen.step(0);
+    const play = model.layout.shortcuts.get(.play);
+    _ = screen.dispatch(mouse(play.x, play.y, .press));
+    _ = screen.dispatch(mouse(play.x, play.y, .release));
+    _ = screen.step(0);
+    try screen.expectContains("Space pause");
+    _ = screen.dispatch(mouse(play.x, play.y, .press));
+    _ = screen.step(3000);
+    try screen.expectContains("Space play");
+    try t.expect(screen.dispatch(mouse(play.x, play.y, .release)) == .ignore);
+    try t.expect(!model.playing);
+}

@@ -26,6 +26,8 @@ Use the editor for a disclosure panel, a moving selection or a web transition. T
 | Compare | `1`–`6` change presets. `u` undoes a change, `U` redoes it. `r` restores the starting curve and duration. |
 | Finish | Enter prints the value after restoring the terminal. `q` exits without printing. `?` opens help. |
 
+Click **Enter  export CSS** in the heading or **Enter CSS** in the footer. Press and release on the same hint. Moving off it cancels the click. The other single-key hints in the footer work the same way. Use the keyboard for grouped reminders such as `1-6` and `u/U`.
+
 A drag is a single undo step. Esc, focus loss or a change to the captured control's geometry cancels the preview. Use Tab and Shift+Tab to switch among both handles and both rails. At less than 34 columns or 10 rows, edits and export wait for more space.
 
 The editor accepts durations from 50 to 2,500 ms and coordinates with up to three decimal places. Horizontal coordinates range from 0 to 1. Vertical coordinates range from −0.5 to 1.5 in the editor. Both a bare list and `cubic-bezier(x1, y1, x2, y2)` work. Choose `--samples N` for 2 to 10,001 equally spaced times including the endpoints.

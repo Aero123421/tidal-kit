@@ -38,7 +38,33 @@ const Drag = struct {
     control: Focus,
     scale: ?[2]u16,
 };
+pub const Shortcut = enum {
+    tab,
+    play,
+    css,
+    help,
+    quit,
+    presets,
+    history,
+    reset,
+
+    fn key(self: Shortcut) ?ui.input.Key {
+        return switch (self) {
+            .tab => .{ .code = .tab },
+            .play => .{ .code = .char, .cp = ' ' },
+            .help => .{ .code = .char, .cp = '?' },
+            .quit => .{ .code = .char, .cp = 'q' },
+            .reset => .{ .code = .char, .cp = 'r' },
+            .css => .{ .code = .enter },
+            .presets, .history => null, // Reminders for several keys.
+        };
+    }
+};
+
 pub const Layout = struct {
+    bounds: ui.Rect = .{},
+    shortcuts: std.EnumArray(Shortcut, ui.Rect) = .initFill(.{}),
+    playing: bool = false,
     plot: ?Plot = null,
     choices: [Curve.presets.len]ui.Rect = @splat(.{}),
     handles: [2]ui.Rect = @splat(.{}),
@@ -58,6 +84,7 @@ focus: Focus = .a,
 past: History = .{},
 future: History = .{},
 drag: ?Drag = null,
+pressed: ?Shortcut = null,
 before_slider: ?Settings = null,
 playing: bool = false,
 playback: ?Transition = null,
@@ -143,6 +170,7 @@ fn interrupt(m: *Model) bool {
 /// Call after measurement, before paint. A capture cannot outlive its
 /// transform. Resizing a rail also cancels the gesture without an undo.
 pub fn sync(m: *Model, layout: Layout) void {
+    if (!std.meta.eql(layout.bounds, m.layout.bounds) or layout.playing != m.layout.playing) m.pressed = null;
     if (m.drag != null and !std.meta.eql(layout.plot, m.layout.plot)) _ = m.interrupt();
     if (m.duration.sync(layout.duration, .horizontal) == .cancelled) m.before_slider = null;
     _ = m.time.sync(layout.time, .horizontal);
@@ -207,6 +235,7 @@ fn adjust(m: *Model, control: Focus, ev: ui.input.Event) Action {
 fn pointer(m: *Model, mouse: Mouse) Action {
     // A new left press after a missed release starts a fresh gesture.
     const cancelled = mouse.kind == .press and mouse.button == .left and m.interrupt();
+    if (cancelled) m.layout.shortcuts = .initFill(.{});
     const action = m.route(mouse);
     return if (cancelled and action == .ignore) .redraw else action;
 }
@@ -219,6 +248,12 @@ fn route(m: *Model, mouse: Mouse) Action {
     if (hit(m.layout.time, mouse)) return m.adjust(.time, .{ .mouse = mouse });
     if (hit(m.layout.duration, mouse)) return m.adjust(.duration, .{ .mouse = mouse });
     if (mouse.button != .left) return .ignore;
+    for (std.enums.values(Shortcut)) |item| {
+        if (hit(m.layout.shortcuts.get(item), mouse) and item.key() != null) {
+            m.pressed = item;
+            return .redraw;
+        }
+    }
     for (m.layout.choices, 0..) |r, i| if (hit(r, mouse)) {
         m.preset(i);
         return .redraw;
@@ -330,20 +365,44 @@ fn keyEvent(m: *Model, key: ui.input.Key) Action {
 }
 
 pub fn event(m: *Model, ev: ui.input.Event) Action {
-    switch (ev) {
-        .key => |k| return m.keyEvent(k),
-        .mouse => |mouse| if (!m.help) return m.pointer(mouse),
-        .focus => |focused| if (!focused) {
+    const action = m.dispatch(ev);
+    // An edit may relocate Enter between header and footer before repaint.
+    if (action == .redraw and m.pressed == null) m.layout.shortcuts = .initFill(.{});
+    return action;
+}
+
+fn dispatch(m: *Model, ev: ui.input.Event) Action {
+    // A click must end on the same visible action. Leaving it cancels
+    // permanently, even if the pointer crosses back before release.
+    const pending = m.pressed;
+    if (pending) |item| {
+        m.pressed = null;
+        if (ev == .mouse) {
+            const mouse = ev.mouse;
+            if (hit(m.layout.shortcuts.get(item), mouse)) {
+                if (mouse.kind == .move and mouse.button == .left) m.pressed = item;
+                if (mouse.kind == .release and (mouse.button == .left or mouse.button == .none))
+                    return m.keyEvent(item.key().?);
+            }
+            return .redraw;
+        }
+        if (ev == .key and ev.key.code == .escape) return .redraw;
+    }
+    const result: Action = switch (ev) {
+        .key => |k| m.keyEvent(k),
+        .mouse => |mouse| if (!m.help) m.pointer(mouse) else .ignore,
+        .focus => |focused| if (!focused) blk: {
             m.stop();
             _ = m.interrupt();
-            return .redraw;
-        },
-        else => {},
-    }
-    return .ignore;
+            break :blk .redraw;
+        } else .ignore,
+        else => .ignore,
+    };
+    return if (pending != null and result == .ignore) .redraw else result;
 }
 
 pub fn draw(m: *Model, c: ui.Canvas, frame: ui.app.Frame) void {
+    if (!frame.focused) m.pressed = null;
     if (!paint.fits(c)) m.stop();
     if (m.playing) {
         if (m.playback == null) {
@@ -357,4 +416,5 @@ pub fn draw(m: *Model, c: ui.Canvas, frame: ui.app.Frame) void {
         } else m.stop();
     }
     paint.draw(m, c, frame);
+    if (!frame.focused) m.layout.shortcuts = .initFill(.{});
 }
