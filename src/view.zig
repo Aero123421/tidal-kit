@@ -7,6 +7,8 @@ const PreparedBar = @import("hint_controller.zig").Prepared;
 const widgets = @import("widgets.zig");
 const design = @import("design.zig");
 const System = design.System;
+const inspection = @import("inspection.zig");
+const areaOf = @import("data.zig").area;
 const unicode = @import("unicode.zig");
 const scene = @import("scene.zig");
 const layout = @import("layout.zig");
@@ -143,6 +145,8 @@ pub fn UI(comptime Id: type) type {
         /// Its theme supersedes theme above. Gap and padding remain explicit
         /// so changing styles never moves a control or its pointer target.
         system: ?*const System = null,
+        /// Opt in to frame metadata. Borrow a stable sink until detached.
+        inspector: ?*inspection.Sink = null,
 
         last_error: ?DrawError = null,
         regions: [Index.count]scene.Region = undefined,
@@ -786,6 +790,7 @@ pub fn UI(comptime Id: type) type {
         /// Blocks control events until the next draw, retaining the preferred
         /// focus ID. Return its action from the app's event or tick handler.
         pub fn invalidate(self: *Self) Action {
+            if (self.inspector) |sink| sink.reset(false);
             self.input_epoch +%= 1;
             self.len = 0;
             self.dialog_frame = null;
@@ -878,9 +883,11 @@ pub fn UI(comptime Id: type) type {
         /// Validate the tree before touching the canvas. Failure clears old
         /// hit regions and focus. A subsequent valid frame recovers normally.
         pub fn tryDraw(self: *Self, model: anytype, c: Canvas, root: Node, dialog: ?Dialog) DrawError!void {
+            if (self.inspector) |sink| sink.reset(true);
             errdefer |err| {
                 self.last_error = err;
                 _ = self.invalidate();
+                if (self.inspector) |sink| sink.stats.error_name = @errorName(err);
                 _ = self.reconcileSlider(model, true);
                 self.depth = 0;
                 self.focus_id = null;
@@ -893,7 +900,7 @@ pub fn UI(comptime Id: type) type {
             // The first pass discovers the complete Tab order, including
             // keyboard-only rows. Only a newly hidden focus needs a second
             // geometry pass. Both are paint-free, even for custom controls.
-            var pass = Pass{ .s = &s };
+            var pass = Pass{ .s = &s, .inspector = self.inspector };
             try self.measure(model, &pass, c, &root, dialog);
             var reveal = Slot{};
             var path: forms.Path = @splat(.{});
@@ -905,7 +912,8 @@ pub fn UI(comptime Id: type) type {
                     const found = surface.findPath(Index.keyForIndex(@intCast(focused_id)), &path, 0);
                     std.debug.assert(found);
                     s.beginFrame();
-                    pass = .{ .s = &s, .reveal = reveal, .path = &path };
+                    if (self.inspector) |sink| sink.reset(false);
+                    pass = .{ .s = &s, .reveal = reveal, .path = &path, .inspector = self.inspector };
                     try self.measure(model, &pass, c, &root, dialog);
                 }
             }
@@ -944,6 +952,7 @@ pub fn UI(comptime Id: type) type {
                 self.dismiss_outside = d.dismiss_outside;
                 try self.walk(model, &pass, overlay.body, &d.body, self.appearance(), false, 1);
             }
+            if (self.inspector) |sink| sink.finish(c, &s, @as([]const Control, &self.controls), self.captured_id, self.press.pressed());
             // A split VT opener belongs to this view and keyboard owner.
             // Geometry can change independently while the owner survives.
             const targets = &c.grid.input_targets;
@@ -966,6 +975,9 @@ pub fn UI(comptime Id: type) type {
         const Pass = struct {
             s: *scene.Scene,
             painting: bool = false,
+            // Only the final measurement sees the whole tree, including
+            // virtual scroll children. Painting never appends records.
+            inspector: ?*inspection.Sink = null,
             scope: scene.Id = 0,
             remaining: usize = max_nodes,
             anchor: ?core.Rect = null,
@@ -1001,6 +1013,70 @@ pub fn UI(comptime Id: type) type {
             pass.s.endFrame();
         }
 
+        noinline fn inspectNode(sink: *inspection.Sink, pass: *const Pass, node: *const Node, outer: Canvas, c: Canvas, styled: bool, inactive: bool, depth: usize) void {
+            const kind: inspection.Kind = switch (node.content) {
+                .group => |group| if (group.title != null) .panel else if (group.axis == .horizontal) .row else .column,
+                inline else => |_, tag| @field(inspection.Kind, @tagName(tag)),
+            };
+            const r = sink.append(.{
+                .kind = kind,
+                .depth = depth - 1,
+                .scope = pass.scope,
+                .outer = areaOf(outer),
+                .content = areaOf(c),
+                .offscreen = pass.slot.offscreen,
+                .blocked = pass.scope != pass.s.activeScope(),
+                .disabled = inactive,
+            }) orelse return;
+            if (styled) r.part = switch (node.content) {
+                .group => |g| if (g.title != null) .title else .body,
+                .label, .paragraph => node.part orelse switch (node.tone) {
+                    .normal => .body,
+                    .muted => .secondary,
+                    .accent => .accent,
+                },
+                .field, .text_area => .field,
+                .button, .checkbox => .button,
+                .list => .row,
+                .tabs => .tab,
+                .hint_bar => .footer,
+                else => null,
+            };
+            switch (node.content) {
+                .group => |g| {
+                    if (g.title) |title| {
+                        const has_title = title.len > 0 and outer.w >= 7;
+                        if (styled and !has_title) r.part = .rule;
+                        r.sample_x = if (has_title) 3 else 0;
+                        r.sample_y = 0;
+                    }
+                    r.axis = node.groupAxis(c.w);
+                    r.stacked = r.axis.? != g.axis;
+                    r.stack_below = g.options.stack_below;
+                    r.gap = g.options.gap;
+                },
+                .scroll_column => |col| {
+                    r.axis = .vertical;
+                    r.gap = col.column.options.gap;
+                },
+                .flow => |flow_spec| r.gap = flow_spec.options.gap,
+                .slider => |axis| r.axis = axis,
+                .label, .button, .checkbox => |label| {
+                    const width = unicode.width(label);
+                    r.text_cells = width;
+                    if (kind == .label and width != 0) r.sample_x += widgets.fitLabel(label, c.w, node.alignment).x;
+                    if (kind == .button) r.sample_y += (c.h -| 1) / 2;
+                    const reserve = if (kind == .checkbox) widgets.checkboxLabelStart(label, c.w) else 0;
+                    if (!r.offscreen and r.reason == null and width > c.w -| reserve) {
+                        r.reason = if (node.pad_x != 0 and width <= outer.w -| reserve)
+                            .padding
+                        else if (kind == .label) .text else .caption;
+                    }
+                },
+                else => {},
+            }
+        }
+
         fn walk(self: *Self, model: anytype, pass: *Pass, canvas: Canvas, node: *const Node, inherited: Appearance, disabled: bool, depth: usize) DrawError!void {
             if (depth > max_depth) return error.TooDeep;
             if (pass.remaining == 0) return error.TooManyNodes;
@@ -1032,9 +1108,11 @@ pub fn UI(comptime Id: type) type {
                 }
             }
             c = c.view(c.bounds().inset(node.pad_x, node.pad_y));
+            if (node.content == .field or node.content == .checkbox or node.content == .tabs) c.h = @min(c.h, 1);
+            if (pass.inspector) |sink| inspectNode(sink, pass, node, canvas, c, look.system != null, inactive, depth);
             if (node.content == .hint_bar) {
                 if (node.id != null or node.key != null) return error.InvalidControl;
-                try self.walkHints(pass, c, node.content.hint_bar, t, inactive);
+                try self.walkHints(pass, c, node.content.hint_bar, t, inactive, depth);
                 if (pass.painting) {
                     if (look.system) |sys| c.restyle(sys.styles.footer);
                 }
@@ -1101,6 +1179,13 @@ pub fn UI(comptime Id: type) type {
                     pass.slot = if (scrolling) .{ .column = pass.columns, .child = @intCast(i) } else parent_slot;
                     pass.slot.offscreen = offscreen;
                     pass.branch = if (branch != null and branch.?[level].child == i) branch else null;
+                    if (pass.inspector) |sink| {
+                        if (node.content == .flow) {
+                            sink.next_track = child.horizontal orelse child.size;
+                        } else if (node.content == .group and node.content.group.options.tracks != null and node.groupAxis(c.w) == node.content.group.axis) {
+                            sink.next_spec = node.content.group.options.tracks.?[i];
+                        } else sink.next_track = sizes[i];
+                    }
                     try self.walk(model, pass, area, child, look, inactive, depth + 1);
                 }
                 if (pass.painting and scrolling) {
@@ -1108,7 +1193,6 @@ pub fn UI(comptime Id: type) type {
                 }
                 return;
             }
-            if (node.content == .field or node.content == .checkbox or node.content == .tabs) c.h = @min(c.h, 1);
             if (!pass.painting) return self.register(model, pass, node, c, inactive);
             if (c.w == 0 or c.h == 0) return;
             const active = if (node.id) |id| pass.s.isFocused(Index.indexOf(id)) else false;
@@ -1139,7 +1223,7 @@ pub fn UI(comptime Id: type) type {
             };
         }
 
-        noinline fn walkHints(self: *Self, pass: *Pass, c: Canvas, spec: HintBar, theme: Theme, inactive: bool) DrawError!void {
+        noinline fn walkHints(self: *Self, pass: *Pass, c: Canvas, spec: HintBar, theme: Theme, inactive: bool, depth: usize) DrawError!void {
             var plan = try spec.prepare(c, theme, inactive);
             if (pass.painting) {
                 if (self.pressed()) |held| {
@@ -1152,7 +1236,20 @@ pub fn UI(comptime Id: type) type {
             // Register hidden IDs too, for duplicate detection.
             for (spec.actions, plan.layout.placements(), 0..) |action, *slot, i| {
                 const id = action.id orelse continue;
-                try self.addControl(pass, Index.indexOf(id), c.view(slot.bounds), .{
+                const area = c.view(slot.bounds);
+                if (pass.inspector) |sink| {
+                    _ = sink.append(.{
+                        .kind = .hint,
+                        .depth = depth,
+                        .scope = pass.scope,
+                        .outer = areaOf(area),
+                        .content = areaOf(area),
+                        .offscreen = pass.slot.offscreen,
+                        .blocked = pass.scope != pass.s.activeScope(),
+                        .disabled = slot.disabled,
+                    });
+                }
+                try self.addControl(pass, Index.indexOf(id), area, .{
                     .kind = .button,
                     .slot = pass.slot,
                     .release = true,
@@ -1254,6 +1351,13 @@ pub fn UI(comptime Id: type) type {
                 .pointer = !pass.slot.offscreen,
                 .capture = control.release or control.kind == .custom or control.kind == .text_area,
             }) catch return error.DuplicateId;
+            if (pass.inspector) |sink| {
+                if (sink.stats.omitted == 0) {
+                    const record = &sink.storage[sink.stats.seen - 1];
+                    record.id = @tagName(Index.keyForIndex(index));
+                    if (!control.caption_visible and !record.offscreen and record.reason == null) record.reason = .caption;
+                }
+            }
             if (pass.s.captured_id == index) {
                 const previous = self.controls[index];
                 if (control.kind != previous.kind or control.release != previous.release or

@@ -26,6 +26,7 @@ pub const LiveOutput = renderer.LiveOutput;
 pub const widgets = @import("widgets.zig");
 pub const design = @import("design.zig");
 pub const workspace = @import("workspace.zig");
+pub const inspection = @import("inspection.zig");
 pub const hints = @import("hints.zig");
 pub const form = @import("form.zig");
 pub const graphics = @import("graphics.zig");
@@ -41,6 +42,7 @@ test {
     _ = widgets;
     _ = design;
     _ = workspace;
+    _ = inspection;
     _ = hints;
     _ = form;
     _ = graphics;
