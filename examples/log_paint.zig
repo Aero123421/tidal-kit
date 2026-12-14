@@ -308,13 +308,20 @@ fn fileHints(v: *const View, room: usize) Text {
 
 fn footer(v: *View, c: Canvas) void {
     c.clear(style(dim, sea, false));
+    const room = c.w -| 2;
+    if (v.split.dragging()) {
+        const full = if (v.focus == .divider) "Drag to resize   Enter reset   Esc cancel" else "Drag to resize   Esc cancel";
+        const tip = best(room, &.{ full, "Drag   Esc cancel", "Esc cancel", "Esc" });
+        _ = c.text(1, 0, tip, style(white, sea, false));
+        return;
+    }
     if (v.finding) return findBar(v, c);
     if (v.query.len > 0 and v.focus == .lines) return results(v, c);
-    const room = c.w -| 2;
     // Keep F1 discoverable even when the longer hotkey descriptions fit exactly.
     const available = if (room >= 13) room - 4 else room;
+    const resize = if (v.split.options.axis == .vertical) "↑↓ resize Esc" else "←→ resize Esc";
     const tips = if (v.focus == .divider)
-        best(room, &.{ "Arrows resize   Shift fast   Enter reset   Esc done", "Arrows resize   Esc done", "↔ resize  Esc", "Esc done", "Esc" })
+        best(room, &.{ "Arrows resize   Shift fast   Enter reset   Esc done", "Arrows resize   Esc done", resize, "Esc done", "Esc" })
     else if (v.focus == .files or v.selected == null)
         fileHints(v, available)
     else if (v.document == null)
@@ -372,7 +379,6 @@ pub fn screen(v: *View, c: Canvas) void {
     c.clear(graph.normal());
     const head: usize = @intFromBool(c.h >= 3);
     const tail: usize = @intFromBool(c.h >= 5 or v.finding or (v.query.len > 0 and c.h >= 2 and v.focus == .lines));
-    if (head != 0) header(v, row(c, 0));
     const body = c.view(.{ .y = head, .w = c.w, .h = c.h -| head -| tail });
     const horizontal = c.w >= 62;
     const first = v.focus == .files or (v.focus == .divider and v.before_divider == .files);
@@ -387,6 +393,8 @@ pub fn screen(v: *View, c: Canvas) void {
     if (!v.has_divider and v.focus == .divider) v.focus = v.before_divider;
     files(v, pair.first);
     detail(v, pair.second);
+    // Search can adjust the horizontal offset when laying out the lines.
+    if (head != 0) header(v, row(c, 0));
     if (v.has_divider) {
         const active = v.focus == .divider or v.split.dragging();
         const divider = pair.divider;

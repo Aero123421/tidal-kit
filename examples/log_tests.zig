@@ -154,6 +154,70 @@ test "marker navigation, histogram clicks, divider reset and return to a file bo
     try t.expectEqual(6, view.list.selected().?);
 }
 
+test "divider drag cannot print a file or survive a modal" {
+    var storage = Model.Storage{};
+    var view = try sample(&storage);
+    defer view.deinit();
+    var screen = try ui.testing.init(t.allocator, &view, 20, 18, .{});
+    defer screen.deinit();
+    _ = screen.step(0);
+    _ = screen.press(.f4);
+    _ = screen.step(0);
+    try screen.expectContains("↑↓ resize");
+    _ = screen.press(.down);
+    try t.expect(view.split.position != 0);
+
+    try screen.resize(57, 16);
+    _ = screen.step(0);
+    try screen.expectContains("Enter reset");
+    const Case = enum { reset, enter, help, find };
+    for ([_]Case{ .reset, .enter, .help, .find }) |case| {
+        const y = view.files_area.y + view.files_area.h;
+        _ = screen.dispatch(.{ .mouse = .{ .kind = .press, .button = .left, .x = 30, .y = y } });
+        _ = screen.dispatch(.{ .mouse = .{ .kind = .move, .button = .left, .x = 30, .y = y + 1 } });
+        _ = screen.step(0);
+        try t.expect(view.split.dragging() and view.split.position != 0);
+        try screen.expectContains(if (case == .reset) "Enter reset   Esc cancel" else "Drag to resize   Esc cancel");
+        switch (case) {
+            .reset, .enter => _ = screen.press(.enter),
+            .help => _ = screen.press(.f1),
+            .find => screen.feed("\x06"),
+        }
+        try t.expect(!screen.finished() and view.choice == null);
+        try t.expect(!view.split.dragging() and view.split.position == 0);
+        _ = screen.dispatch(.{ .mouse = .{ .kind = .release, .button = .left, .x = 30, .y = y + 1 } });
+        if (case == .help) try t.expect(view.help);
+        if (case == .find) try t.expect(view.finding);
+        if (case != .enter) _ = screen.press(.escape);
+        _ = screen.step(0);
+    }
+}
+
+test "first search frame shows the current pan and widening restores line context" {
+    var storage = Model.Storage{};
+    var view = try sample(&storage);
+    defer view.deinit();
+    var screen = try ui.testing.init(t.allocator, &view, 32, 15, .{});
+    defer screen.deinit();
+    _ = screen.step(0);
+    screen.feed("\x06S19\rn");
+    _ = screen.step(0);
+    try t.expect(view.scroll > 0);
+    var buf: [32]u8 = undefined;
+    try screen.expectContains(try std.fmt.bufPrint(&buf, "L23 +{d}", .{view.scroll}));
+    try screen.expectContains("S18 → S19");
+    const narrow = try screen.text(t.allocator);
+    defer t.allocator.free(narrow);
+    try screen.resize(96, 24);
+    _ = screen.step(0);
+    try t.expectEqual(0, view.scroll);
+    try screen.expectContains("L23/43");
+    try screen.expectContains("08:47:01  WARN  Skipped segment S18 → S19");
+    try screen.resize(32, 15);
+    _ = screen.step(0);
+    try screen.expectText(narrow);
+}
+
 test "a match beyond a narrow viewport remains visible after widening" {
     var storage = Model.Storage{};
     var view = try sample(&storage);

@@ -214,10 +214,11 @@ pub fn fitSearch(self: *View, width: usize) void {
     const line = self.document.?.lines.line(i).?;
     const hit = hits.range(i, line) orelse return;
     self.reveal_match = false;
-    if (hit.start < self.scroll or hit.end > self.scroll + width) {
-        const margin = @min(8, (width -| (hit.end - hit.start)) / 2);
-        self.scroll = hit.start -| margin;
-    }
+    // A resize must give the same context as finding this row at the
+    // new width. Leave the start visible whenever the match fits there.
+    const margin = @min(8, (width -| (hit.end - hit.start)) / 2);
+    const offset = if (hit.end <= width) 0 else hit.start -| margin;
+    self.scroll = if (offset == 0) 0 else ui.ansi.widthAtMost(line, 4, offset + width) -| width;
 }
 
 fn navigated(self: *View) void {
@@ -274,6 +275,19 @@ fn fileEvent(self: *View, ev: Event) Action {
 }
 
 pub fn event(self: *View, ev: Event) Action {
+    // A key can open help or Find before the pointer is released. Roll
+    // back the preview now so a release under an overlay cannot strand it.
+    const dragging = self.split.dragging();
+    if (dragging and ev == .key and ev.key.code != .escape) {
+        self.split.cancel();
+        // Only the focused divider gets Enter (reset), never the file.
+        if (ev.key.code == .enter and self.focus != .divider) return .redraw;
+    }
+    const action = self.route(ev);
+    return if (dragging and !self.split.dragging() and action == .ignore) .redraw else action;
+}
+
+fn route(self: *View, ev: Event) Action {
     if (self.finding) return self.searchEvent(ev);
     if (self.help) {
         if (ev == .key or (ev == .mouse and ev.mouse.kind == .press)) {
