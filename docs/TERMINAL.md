@@ -200,6 +200,13 @@ first gesture. Windows requires a native Ctrl+C key record. A forwarded
 packet containing byte 3 stays paste data. An idle interval alone never
 turns pasted text into commands.
 
+Hosts that manage their own signals can opt into that same gesture. Use
+`.interrupt_paste = true` in Zig, `TIDAL_INTERRUPT_PASTE` for a C session
+or picker, and `interruptPaste: true` in Node. The C session returns
+`TIDAL_DONE`. The form of Ctrl+C outside a paste is independent. Go
+`RunCLI` and Python `handle_signals="cli"` include recovery. Leave recovery
+off to accept every byte of a slow, arbitrarily chunked paste as data.
+
 ## Rapid resizes
 
 A window can shrink and grow back between size queries. The final dimensions may match the previous frame even though the terminal discarded some of its contents.
@@ -218,7 +225,7 @@ The default native and Zig loops leave process signal handlers alone. Raw Ctrl+C
 
 For a foreground program that owns its POSIX signals, choose [Zig standalone mode](PLATFORMS.md) or the [C `TIDAL_STANDALONE` flag](C.md). Both restore input settings during a cooperative exit on SIGINT, SIGTERM or SIGHUP. Keep the C library loaded for the life of the process. A [Python standalone app](../bindings/python/README.md) can opt in to SIGTERM and SIGHUP with `handle_signals="cli"` outside a running asyncio loop. Check `app.termination_signal` after the context exits to choose your exit status. Python leaves SIGINT to the host. A blocked callback can delay shutdown. No cleanup code runs on SIGKILL.
 
-If Ctrl+C should copy a selection, dismiss a search or cancel a task, opt in when starting the app. Provide another exit key. Bracketed paste delivers byte 3 as data in both modes.
+If Ctrl+C should copy a selection, dismiss a search or cancel a task, opt in when starting the app. Provide another exit key. Bracketed paste delivers byte 3 as data except for the isolated recovery gesture above.
 
 | Host | Receive Ctrl+C in the application |
 | --- | --- |

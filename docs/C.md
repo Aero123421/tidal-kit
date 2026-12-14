@@ -91,6 +91,8 @@ On Linux and macOS the session temporarily handles SIGINT, SIGTERM, SIGHUP and S
 
 Windows keeps its console signal policy. On all three platforms, standalone mode also lets the user abandon an unfinished bracketed paste. After at least 500 ms without input, pressing Ctrl+C alone ends the session. Windows requires a native Ctrl+C key record. Discard any partial paste on exit. This gesture also applies when `TIDAL_HANDLE_CTRL_C` routes ordinary Ctrl+C keys to your callback.
 
+If your runtime manages signals, set `TIDAL_INTERRUPT_PASTE` to opt into just that gesture. It requests `TIDAL_DONE` from the app loop or returns zero from a picker. Leave both recovery flags off if even an isolated byte 3 in a slow transfer should always count as data.
+
 ### Cancel a picker from another thread
 
 Use `tidal_pick_with_waker(labels, length, mode, flags, inline_rows, cancel)` in a host that already handles signals or timeouts. Create a dedicated `tidal_waker` before starting the worker. On cancellation the worker calls `tidal_waker_notify(cancel)`. The picker consumes the notification even when unfocused, restores the terminal and returns zero. With no worker, pass NULL or use `tidal_pick_ex`.
@@ -168,7 +170,7 @@ The helpers return the center of a reported pixel in cell units. On a cell-only 
 
 ## Let the app handle Ctrl+C
 
-The default loop exits on Ctrl+C. Use `.flags = TIDAL_HANDLE_CTRL_C` in a `tidal_program` to receive that key in the event callback. This lets an editor copy its selection or a search cancel its current request. Provide a separate exit such as Esc. Bytes inside a bracketed paste remain paste data. This flag alone changes terminal input only. Combine it with `TIDAL_STANDALONE` using `|` for the foreground CLI behavior above.
+The default loop exits on Ctrl+C. Use `.flags = TIDAL_HANDLE_CTRL_C` in a `tidal_program` to receive that key in the event callback. This lets an editor copy its selection or a search cancel its current request. Provide a separate exit such as Esc. This flag alone leaves bytes inside a bracketed paste as data. Combine it with `TIDAL_STANDALONE` using `|` for the foreground CLI behavior above.
 
 ## Schedule work without a busy loop
 

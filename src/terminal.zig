@@ -61,11 +61,19 @@ pub const Options = struct {
     /// SIGWINCH also invalidates the next viewport, even at the same size.
     /// Yield to the shell on SIGTSTP and repaint in the foreground on SIGCONT.
     standalone: bool = false,
+    /// Recognize an isolated Ctrl+C after 500 ms of silence inside a
+    /// bracketed paste without taking ownership of process signals.
+    /// Also enabled by standalone. Leave off for byte-exact pastes.
+    interrupt_paste: bool = false,
     /// Standalone viewers where Q and Ctrl+C always quit. Inspect bounded
     /// input while a stalled frame waits for room, without calling the model.
     /// Only on a full queue, adjacent moves with the same button and
     /// modifiers share a slot and keep their most recent position.
     quit_during_output: bool = false,
+
+    pub fn canInterruptPaste(self: Options) bool {
+        return self.standalone or self.interrupt_paste;
+    }
 };
 
 const windows_backend = @import("windows.zig");
@@ -638,7 +646,7 @@ const PosixTerminal = struct {
 
     /// One event, null on timeout (or early standalone resize wakeup
     /// during a finite wait), or error.EndOfStream on disconnect or
-    /// standalone shutdown. In standalone mode error.PasteInterrupted starts
+    /// standalone shutdown. With recovery enabled error.PasteInterrupted starts
     /// quarantine, error.PasteResumed ends it without committing the paste.
     /// Zero polls without blocking, a negative timeout waits indefinitely.
     /// Sequence deadlines persist across frames so a short frame timeout
@@ -736,7 +744,7 @@ const PosixTerminal = struct {
             self.cursor = 0;
             if (self.used == 0) return error.EndOfStream;
             self.input_generation +%= 1;
-            if (self.guard != null and self.parser.inPaste() and self.used == 1 and
+            if (self.options.canInterruptPaste() and self.parser.inPaste() and self.used == 1 and
                 self.bytes[0] == 3 and self.clock.read() -| self.last_input >= 500 * ms)
             {
                 self.cursor = self.used;

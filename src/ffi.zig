@@ -925,7 +925,7 @@ fn openAppOptions(mouse: u32, tick_ms: u32, flags: u32, inline_rows: u32) callco
 
 fn openSession(mouse: u32, tick_ms: u32, flags: u32, inline_rows: u32, cancel: ?*Waker) ?*Session {
     if (inline_rows > 8192 or (inline_rows != 0 and mouse != 0)) return null;
-    if (flags & ~@as(u32, 0xf31) != 0 or (flags & 0xf00 != 0 and mouse == 0)) return null;
+    if (flags & ~@as(u32, 0xf71) != 0 or (flags & 0xf00 != 0 and mouse == 0)) return null;
     const pixels: @import("terminal.zig").MousePixels = switch (flags & 0xe00) {
         0 => .off,
         0x200 => .auto,
@@ -945,6 +945,7 @@ fn openSession(mouse: u32, tick_ms: u32, flags: u32, inline_rows: u32, cancel: ?
         .mouse_pixels = pixels,
         .controlling_tty = flags & 1 != 0,
         .standalone = flags & 0x20 != 0,
+        .interrupt_paste = flags & 0x40 != 0,
         .inline_rows = @intCast(inline_rows),
     }, tick_ms, flags & 0x10 == 0, cancel) catch {
         allocator.destroy(session);

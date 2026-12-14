@@ -1249,6 +1249,12 @@ tidal_app *tidal_app_open(uint32_t mouse, uint32_t tick_ms);
  * not install signal handlers. On all platforms an isolated Ctrl+C after
  * a stalled paste requests DONE. Pickers return zero for these requests. */
 #define TIDAL_STANDALONE 0x20u
+/* For CLIs whose host handles signals. After at least 500 ms of silence
+ * during bracketed paste, an isolated Ctrl+C requests DONE (zero for
+ * pickers), even with TIDAL_HANDLE_CTRL_C. Does not install signal handlers.
+ * TIDAL_STANDALONE already includes this behavior. Leave both off if an
+ * isolated Ctrl+C inside a slow paste must always be treated as data. */
+#define TIDAL_INTERRUPT_PASTE 0x40u
 /* Additional flags for tidal_app_open_ex with mouse=1. Hover requests
  * unpressed moves (TIDAL_MOUSE_NONE). Select at most one pixel flag.
  * AUTO probes local Kitty only. ZERO and ONE select a known wire origin
@@ -1354,7 +1360,8 @@ uint32_t tidal_app_close(tidal_app *app);
  * original index plus one, zero on cancellation, or UINT32_MAX on failure. */
 uint32_t tidal_pick(const uint8_t *labels, uint32_t length, uint32_t mode);
 /* Same return values as tidal_pick. Inline pickers disable mouse tracking.
- * TIDAL_STANDALONE and TIDAL_CONTROLLING_TTY are independent here too.
+ * TIDAL_STANDALONE, TIDAL_INTERRUPT_PASTE and TIDAL_CONTROLLING_TTY
+ * are independent here too.
  * TIDAL_HANDLE_CTRL_C is invalid, as the picker has no event callback. */
 uint32_t tidal_pick_ex(const uint8_t *labels, uint32_t length, uint32_t mode,
                        uint32_t flags, uint32_t inline_rows);

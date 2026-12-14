@@ -151,6 +151,7 @@ static void check_handlers(void) {
 }
 static int draw(void *model, tidal_ctx *ctx, tidal_rect screen) {
     const uint8_t rgb[] = {80, 180, 240};
+    if (getenv("TEST_INTERRUPT")) check_handlers();
     tidal_text(ctx, 0, 0, screen.w, *(int *)model ? "COPIED" : "active", 6, 0xffffff, 0, 0);
     return tidal_draw_rgb(ctx, 0, 2, 2, 2, rgb, sizeof rgb, 1, 1, TIDAL_IMAGE_STRETCH, 0, 0);
 }
@@ -180,6 +181,10 @@ int main(void) {
     int copied = 0;
     tidal_program app = {.draw = draw, .update = update,
         .flags = TIDAL_STANDALONE | TIDAL_HANDLE_CTRL_C, .images = TIDAL_IMAGES_KITTY};
+    if (getenv("TEST_INTERRUPT")) {
+        app.flags = TIDAL_INTERRUPT_PASTE | TIDAL_HANDLE_CTRL_C;
+        app.mouse = 1;
+    }
     if (getenv("TEST_SIXEL")) {
         app.sixel_cell_width = 9;
         app.sixel_cell_height = 17;
@@ -336,6 +341,17 @@ class Queue(TerminalTest):
         self.expect("Esc clear/quit")
         os.write(self.master, b"\033[200~draft")
         time.sleep(.65)  # A lone Ctrl+C after 500 ms is a recovery gesture.
+        self.finish(b"\x03")
+
+    def test_interrupt_paste_with_host_signal_handlers(self):
+        self.launch("standalone", TEST_INTERRUPT="1")
+        self.expect("active")
+        # A complete paste with byte 3 is data. The next Ctrl+C is a
+        # regular shortcut. The C fixture checks signal ownership on both draws.
+        os.write(self.master, paste("\x03") + b"\x03")
+        self.expect("COPIED")
+        os.write(self.master, b"\033[200~draft")
+        time.sleep(.65)
         self.finish(b"\x03")
 
     def test_standalone_blocked_writer(self):

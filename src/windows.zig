@@ -292,7 +292,7 @@ pub const Terminal = struct {
                 switch (rec.tag) {
                     1 => {
                         const k = &rec.data.key;
-                        if (self.options.standalone and self.decoder.paste and
+                        if (self.options.canInterruptPaste() and self.decoder.paste and
                             recoveryKey(k.*, self.clock.read() -| self.last_input) and self.isolated())
                         {
                             self.cursor += 1;

@@ -73,7 +73,9 @@ try ui.run(allocator, &model, .{
 
 単独実行モードでは入力が **500 ms 以上** 止まった後、Ctrl+C を単独で押すと、未完の貼り付けを中止します。デモは終了します。エディタは入力済みの編集内容を保持し、途中まで受け取った貼り付けを捨てます。終了通知が届くまで後続の入力を無視します。通知が届かないときは、転送が停止したことを確認し、もう一度 500 ms 以上待って Ctrl+C を単独で押してください。`Input resumed` が表示されたら編集を続けられます。
 
-この判定は読み取り 1 回分が Ctrl+C の 1 バイトだけの場合に働きます。転送の切れ目で同じ 1 バイトが届いた場合、本人の操作と区別できません。無入力時間だけで通常キーに戻ることはありません。`ui.input.Parser` 単体は従来どおり貼り付けをバイト列として扱います。
+ホストがシグナルを管理する場合は、Zig の `.terminal.interrupt_paste = true`、C の `TIDAL_INTERRUPT_PASTE`、Node.js の `interruptPaste: true` で中止操作を有効にできます。Go の `RunCLI` と Python の `handle_signals="cli"` にもこの操作が含まれます。
+
+Linux と macOS では読み取り 1 回分が Ctrl+C の 1 バイトだけの場合に判定します。転送の切れ目で同じ 1 バイトが届くと、本人の操作と区別できません。転送データを必ずそのまま受け取るには両方の設定を無効にします。Windows ではネイティブの Ctrl+C キー入力が必要です。無入力時間だけで通常キーに戻ることはありません。`ui.input.Parser` 単体は従来どおり貼り付けをバイト列として扱います。
 
 独自のモデルで編集内容を保持するには `pub fn pasteRecovery(self: *Model, discarding: bool) void` を実装します。`true` で貼り付け用バッファを破棄し、`false` で再開を表示します。未実装の場合、標準ループは中止操作で終了します。`Terminal.next` を直接使う場合は `error.PasteInterrupted` と `error.PasteResumed` を処理してください。
 
