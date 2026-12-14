@@ -21,6 +21,35 @@ static int32_t go_contains(const void *path, tidal_transform m, uint32_t rule, f
 static int32_t go_contains_stroke(const void *path, tidal_transform m, float width, float x, float y) {
     return tidal_pixels_path_contains_stroke(path, &m, width, x, y);
 }
+typedef struct { tidal_transform matrix; uint32_t ok; } go_inverse;
+static go_inverse go_transform_inverse(tidal_transform m) {
+    go_inverse out = {0};
+    out.ok = tidal_pixels_transform_inverse(&m, &out.matrix);
+    return out;
+}
+typedef struct { float xy[2]; uint32_t ok; } go_xy;
+static go_xy go_transform_point(tidal_transform m, float x, float y) {
+    go_xy out = {0};
+    out.ok = tidal_pixels_transform_point(&m, x, y, out.xy);
+    return out;
+}
+static go_xy go_transform_vector(tidal_transform m, float dx, float dy) {
+    go_xy out = {0};
+    out.ok = tidal_pixels_transform_vector(&m, dx, dy, out.xy);
+    return out;
+}
+typedef struct { tidal_path_bounds bounds; int32_t status; } go_bounds;
+static go_bounds go_path_bounds(const void *path, tidal_transform m, float width) {
+    go_bounds out = {0};
+    out.status = tidal_pixels_path_bounds(path, &m, width, &out.bounds);
+    return out;
+}
+typedef struct { tidal_path_nearest hit; int32_t status; } go_nearest;
+static go_nearest go_path_nearest(const void *path, tidal_transform m, float x, float y) {
+    go_nearest out = {0};
+    out.status = tidal_pixels_path_nearest(path, &m, x, y, &out.hit);
+    return out;
+}
 */
 import "C"
 
@@ -99,6 +128,36 @@ func (t Transform) Scale(x, y float32) Transform { return t.Then(Affine(x, 0, 0,
 func (t Transform) Rotate(radians float64) Transform {
 	s, c := math.Sincos(radians)
 	return t.Then(Affine(float32(c), float32(s), float32(-s), float32(c), 0, 0))
+}
+
+// Inverse reverses the mapping. It returns ErrRange for a singular matrix,
+// an inverse that becomes singular at float32 precision, or nonfinite or
+// out-of-range coefficients. The supported range is ±1,048,576.
+func (t Transform) Inverse() (Transform, error) {
+	out := C.go_transform_inverse(t.native())
+	if out.ok != 1 {
+		return Transform{}, ErrRange
+	}
+	return Transform{matrix: out.matrix, set: true}, nil
+}
+
+func transformXY(out C.go_xy) (float32, float32, error) {
+	if out.ok != 1 {
+		return 0, 0, ErrRange
+	}
+	return float32(out.xy[0]), float32(out.xy[1]), nil
+}
+
+// Point maps a position, including translation. Matrix coefficients,
+// inputs and outputs must be finite and within ±1,048,576.
+func (t Transform) Point(x, y float32) (float32, float32, error) {
+	return transformXY(C.go_transform_point(t.native(), C.float(x), C.float(y)))
+}
+
+// Vector maps a displacement, ignoring translation. The same range limits
+// apply as for Point. Use this for drag deltas.
+func (t Transform) Vector(dx, dy float32) (float32, float32, error) {
+	return transformXY(C.go_transform_vector(t.native(), C.float(dx), C.float(dy)))
 }
 
 // FillRule determines the interior of overlapping contours.
@@ -227,4 +286,54 @@ func (p *VectorPath) ContainsStroke(m Transform, width, x, y float32) (bool, err
 	}
 	defer st.mu.Unlock()
 	return pathHit(C.go_contains_stroke(unsafe.Pointer(st.ptr), m.native(), C.float(width), C.float(x), C.float(y)))
+}
+
+// PathBounds is an inclusive box in device pixels. A point or a line can
+// have zero span. A point inside the box may still miss the path.
+type PathBounds struct {
+	MinX, MinY, MaxX, MaxY float64
+}
+
+// Contains reports whether (x, y) lies inside the box or on its edges.
+func (b PathBounds) Contains(x, y float64) bool {
+	return b.MinX <= x && x <= b.MaxX && b.MinY <= y && y <= b.MaxY
+}
+
+// Bounds encloses the transformed, flattened segments. Use strokeWidth
+// zero for the centerline or a positive width up to 16384 device pixels
+// for a round stroke. Clips, opacity and isolated moves have no effect.
+// A path with no segments returns ok=false and no error.
+func (p *VectorPath) Bounds(m Transform, strokeWidth float32) (bounds PathBounds, ok bool, err error) {
+	st, err := p.acquire()
+	if err != nil {
+		return PathBounds{}, false, err
+	}
+	defer st.mu.Unlock()
+	out := C.go_path_bounds(unsafe.Pointer(st.ptr), m.native(), C.float(strokeWidth))
+	ok, err = pathHit(out.status)
+	b := out.bounds
+	return PathBounds{float64(b.min_x), float64(b.min_y), float64(b.max_x), float64(b.max_y)}, ok, err
+}
+
+// PathNearest identifies a point on a flattened segment in device pixels.
+type PathNearest struct {
+	X, Y     float32
+	Distance float64 // Euclidean distance before rounding X and Y to float32.
+	T        float64 // Fraction along the segment in [0, 1], zero for a collapsed segment.
+	Segment  int     // Zero-based across contours, counting explicit closing segments.
+}
+
+// Nearest projects (x, y) onto the transformed centerline, ignoring stroke
+// width, clips and opacity. The first segment wins ties. Open contours
+// stay open. A path with no segments returns ok=false and no error.
+func (p *VectorPath) Nearest(m Transform, x, y float32) (hit PathNearest, ok bool, err error) {
+	st, err := p.acquire()
+	if err != nil {
+		return PathNearest{}, false, err
+	}
+	defer st.mu.Unlock()
+	out := C.go_path_nearest(unsafe.Pointer(st.ptr), m.native(), C.float(x), C.float(y))
+	ok, err = pathHit(out.status)
+	n := out.hit
+	return PathNearest{float32(n.x), float32(n.y), float64(n.distance), float64(n.t), int(n.segment)}, ok, err
 }

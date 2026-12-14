@@ -188,6 +188,12 @@ func TestVectorPathClose(t *testing.T) {
 	go func() {
 		defer wg.Done()
 		for i := 0; i < 100; i++ {
+			if _, _, err := alias.Bounds(Transform{}, 0); err != nil && err != ErrPathClosed {
+				t.Error(err)
+			}
+			if _, _, err := alias.Nearest(Transform{}, 1, 1); err != nil && err != ErrPathClosed {
+				t.Error(err)
+			}
 			if err := s.StrokePath(&alias, Transform{}, 1, 0xffffff, 255); err != nil && err != ErrPathClosed {
 				t.Error(err)
 			}
@@ -197,6 +203,12 @@ func TestVectorPathClose(t *testing.T) {
 	wg.Wait()
 	for _, closed := range []*VectorPath{p, &alias, {}, nil} {
 		check(t, closed.Close())
+		if _, ok, err := closed.Bounds(Transform{}, 1); ok || err != ErrPathClosed {
+			t.Fatal(ok, err)
+		}
+		if _, ok, err := closed.Nearest(Transform{}, 1, 1); ok || err != ErrPathClosed {
+			t.Fatal(ok, err)
+		}
 		if _, err := closed.Contains(Transform{}, EvenOdd, 1, 1); err != ErrPathClosed {
 			t.Fatal(err)
 		}
@@ -231,6 +243,142 @@ func BenchmarkVectorPathReuse(b *testing.B) {
 			b.Fatal(err)
 		}
 		if _, err := p.ContainsStroke(m, 1.75, 5, 5); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+func TestTransformQueries(t *testing.T) {
+	var identity Transform
+	if x, y, err := identity.Point(-1<<20, 1<<20); err != nil || x != -1<<20 || y != 1<<20 {
+		t.Fatal(x, y, err)
+	}
+	m := Affine(2, 1, 0, -2, 7, -5)
+	x, y, err := m.Point(3, 2)
+	if err != nil || x != 13 || y != -6 {
+		t.Fatal(x, y, err)
+	}
+	dx, dy, err := m.Vector(3, 2)
+	if err != nil || dx != 6 || dy != -1 {
+		t.Fatal(dx, dy, err)
+	}
+	inverse, err := m.Inverse()
+	check(t, err)
+	if x, y, err := inverse.Point(x, y); err != nil || x != 3 || y != 2 {
+		t.Fatal(x, y, err)
+	}
+	if x, y, err := inverse.Vector(dx, dy); err != nil || x != 3 || y != 2 {
+		t.Fatal(x, y, err)
+	}
+
+	nan := float32(math.NaN())
+	for _, bad := range []Transform{
+		Affine(2, 4, 3, 6, 0, 0), identity.Scale(0, 0), identity.Scale(1e-7, 1),
+		identity.Translate(1<<21, 0), identity.Translate(nan, 0),
+	} {
+		if _, err := bad.Inverse(); err != ErrRange {
+			t.Fatal(bad, err)
+		}
+	}
+	for _, bad := range []float32{nan, float32(math.Inf(1)), 1<<20 + 1, -1<<20 - 1} {
+		if _, _, err := identity.Point(0, bad); err != ErrRange {
+			t.Fatal(bad, err)
+		}
+		if _, _, err := identity.Translate(bad, 0).Vector(0, 0); err != ErrRange {
+			t.Fatal(bad, err)
+		}
+	}
+	if _, _, err := m.Vector(1<<20, 0); err != ErrRange {
+		t.Fatal("overflowing output", err)
+	}
+}
+
+func TestVectorPathQueries(t *testing.T) {
+	cmds := []PathCommand{MoveTo(-20, 300), MoveTo(0, 0), LineTo(4, 0), LineTo(4, 4)}
+	p, err := NewVectorPath(cmds, 0)
+	check(t, err)
+	defer p.Close()
+	m := Transform{}.Scale(2, 1).Translate(2, 3)
+	b, ok, err := p.Bounds(m, 0)
+	if err != nil || !ok || b != (PathBounds{2, 3, 10, 7}) {
+		t.Fatal(b, ok, err)
+	}
+	b, ok, err = p.Bounds(m, 1.5)
+	if err != nil || !ok || b != (PathBounds{1.25, 2.25, 10.75, 7.75}) ||
+		!b.Contains(1.25, 7.75) || !b.Contains(10.75, 2.25) || b.Contains(10.76, 3) || b.Contains(math.NaN(), 4) {
+		t.Fatal(b, ok, err)
+	}
+	nearest := func(p *VectorPath, x, y float32, want PathNearest) {
+		t.Helper()
+		if got, ok, err := p.Nearest(m, x, y); err != nil || !ok || got != want {
+			t.Fatal(got, ok, err, want)
+		}
+	}
+	nearest(p, 6, 5, PathNearest{X: 6, Y: 3, Distance: 2, T: .5})
+	nearest(p, 10, 3, PathNearest{X: 10, Y: 3, T: 1}) // First segment wins a tie.
+	closed, err := NewVectorPath(append(cmds, ClosePath(), MoveTo(8, 0), LineTo(8, 0)), 0)
+	check(t, err)
+	defer closed.Close()
+	nearest(closed, 6, 5, PathNearest{X: 6, Y: 5, T: .5, Segment: 2})
+	nearest(closed, 18, 4, PathNearest{X: 18, Y: 3, Distance: 1, Segment: 3})
+	hit, ok, err := closed.Nearest(m, 5, 5)
+	if err != nil || !ok || hit.X != 5.2 || hit.Y != 4.6 || hit.Segment != 2 ||
+		math.Abs(hit.T-.6) > 1e-14 || math.Abs(hit.Distance-math.Sqrt(.2)) > 1e-14 {
+		t.Fatal("device-space projection", hit, ok, err)
+	}
+}
+
+func TestVectorPathEmptyAndInvalidQueries(t *testing.T) {
+	p, err := NewVectorPath([]PathCommand{MoveTo(1, 2), ClosePath(), MoveTo(5, 7)}, 0)
+	check(t, err)
+	defer p.Close()
+	var m Transform
+	for _, width := range []float32{0, 16384} {
+		if b, ok, err := p.Bounds(m, width); err != nil || ok || b != (PathBounds{}) {
+			t.Fatal(b, ok, err)
+		}
+	}
+	if hit, ok, err := p.Nearest(m, 0, 0); err != nil || ok || hit != (PathNearest{}) {
+		t.Fatal(hit, ok, err)
+	}
+	for _, width := range []float32{-1, 16385, float32(math.NaN())} {
+		if _, ok, err := p.Bounds(m, width); err != ErrRange || ok {
+			t.Fatal(width, ok, err)
+		}
+	}
+	if _, ok, err := p.Bounds(m.Scale(1<<20, 1), 0); err != ErrRange || ok {
+		t.Fatal("overflowing path", ok, err)
+	}
+	if _, ok, err := p.Nearest(m, 1, float32(math.NaN())); err != ErrRange || ok {
+		t.Fatal("invalid query", ok, err)
+	}
+}
+
+func BenchmarkVectorPathQueries(b *testing.B) {
+	p, err := NewVectorPath([]PathCommand{MoveTo(2, 2), QuadraticTo(15, 12, 6, 18), ClosePath()}, 0)
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer p.Close()
+	m := Transform{}.Scale(2, 1).Translate(7, 9)
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if _, ok, err := p.Bounds(m, 4); err != nil || !ok {
+			b.Fatal(err)
+		}
+		hit, ok, err := p.Nearest(m, float32(i%10), 14)
+		if err != nil || !ok {
+			b.Fatal(err)
+		}
+		inv, err := m.Inverse()
+		if err != nil {
+			b.Fatal(err)
+		}
+		if _, _, err := inv.Point(hit.X, hit.Y); err != nil {
+			b.Fatal(err)
+		}
+		if _, _, err := inv.Vector(1, 0); err != nil {
 			b.Fatal(err)
 		}
 	}

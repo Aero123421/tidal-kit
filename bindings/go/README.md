@@ -1416,6 +1416,33 @@ of direction. `NonZero` uses winding direction. Paths accept 1–1,024 commands
 and up to 1,024 flattened vertices. Tolerance zero selects 0.2 path units.
 A smaller value preserves detail when enlarging and can use more vertices.
 
+### Snap a pointer to an outline
+
+Use `Bounds` to skip distant paths, then `Nearest` to find the closest
+point on the transformed centerline. This example allows four pixels on
+either side of the outline, so the bounding stroke is eight pixels wide.
+
+```go
+func snap(pin *tidal.VectorPath, m tidal.Transform, x, y float32) (tidal.PathNearest, bool, error) {
+    box, ok, err := pin.Bounds(m, 8)
+    if err != nil || !ok || !box.Contains(float64(x), float64(y)) {
+        return tidal.PathNearest{}, false, err
+    }
+    hit, ok, err := pin.Nearest(m, x, y)
+    return hit, ok && hit.Distance <= 4, err
+}
+```
+
+Draw the snap marker at `hit.X, hit.Y`. The zero-based `hit.Segment` counts
+flattened segments across contours, including explicit closes. The first
+segment wins ties. `hit.T` is the fraction along it. Use `Bounds(m, 0)` for
+the unpadded box. Both queries return `ok == false` for a moves-only path.
+
+To edit in path coordinates, call `inv, err := m.Inverse()` and check for
+`tidal.ErrRange` before using it. A singular or out-of-range transform
+cannot be inverted. Map the pointer with `px, py, err := inv.Point(x, y)`.
+For drag deltas use `vx, vy, err := inv.Vector(dx, dy)` to omit translation.
+
 ## Draw a clickable bar chart
 
 Use `plot, err := s.DivergingBars(area, bars, tidal.BarOptions{})` with a slice of `tidal.Bar` values. Each bar has unsigned `Up` and `Down` magnitudes and a `Muted` flag. For example, use `tidal.Bar{Up: 24, Down: 7}` for 24 additions and seven deletions. Set `Selected: &i` to highlight a zero-based source index. Use `Logarithmic: true` for large differences in scale or `Monochrome: true` to choose glyphs that indicate direction without color. A monochrome renderer selects these glyphs automatically and suppresses color escapes. Use `tidal.DuskTheme()` for widgets beside the chart.
