@@ -161,9 +161,10 @@ function sample({ title, sketch, colors, speed, amount, meter }) {
     paintScene.toString(),
     '',
     'await runApp({',
-    '  fps: 30,',
-    '  draw(ui, { time }) {',
-    '    paintScene(ui, settings, time * settings.speed, false);',
+    '  draw(ui, { time, reducedMotion, requestFrame }) {',
+    '    const t = reducedMotion ? 0 : time * settings.speed;',
+    '    paintScene(ui, settings, t, reducedMotion);',
+    '    requestFrame(30);',
     '  },',
     '});',
   ].join("\n");

@@ -62,6 +62,7 @@ def check(browser, locale):
             assert page.inner_text("#amount") == label
             sample = page.text_content("#code")
             assert api in sample and "await runApp(" in sample
+            assert "requestFrame(30)" in sample and "reducedMotion" in sample
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
             before = fingerprint(page)
             images.add(before)
@@ -104,6 +105,7 @@ def check(browser, locale):
 
     page = open_page(browser, errors, "no-preference", locale)
     assert page.inner_text("#status") == "LIVE"
+    sample = page.text_content("#code")
     previous = fingerprint(page)
     page.wait_for_timeout(200)
     assert previous != fingerprint(page)
@@ -117,14 +119,21 @@ def check(browser, locale):
     page.emulate_media(reduced_motion="reduce")
     expect(page.locator("#status")).to_have_text("PAUSED")
     expect(page.locator("#pause")).to_have_text("再生" if ja else "Play")
+    assert page.text_content("#code") == sample
     previous = fingerprint(page)
     page.wait_for_timeout(150)
     assert previous == fingerprint(page)
+    page.click("#step")
+    assert previous != fingerprint(page)
+    previous = fingerprint(page)
     page.emulate_media(reduced_motion="no-preference")
     page.wait_for_timeout(150)
     assert previous == fingerprint(page)
     page.click("#pause")
     expect(page.locator("#status")).to_have_text("LIVE")
+    assert page.text_content("#code") == sample
+    page.wait_for_timeout(200)
+    assert previous != fingerprint(page)
     page.close()
     assert not errors, errors
     print("Offline playground OK · 3 scenes · 5 widths · motion, controls, copy and attribution")
