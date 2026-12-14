@@ -58,19 +58,20 @@ function scene(ui, time, mode, paused) {
     row({ gap: 3 }, meter("Level", envelope, fg), meter("Rate", speed / 2.5, mint),
       meter("Phase", (phase / tau) % 1, 0xbb97ff)),
   ), { x: 2, y: h - 7, width: w - 4, height: 5 });
-  ui.draw(text("1 2 3  mode     space  pause     q  quit", { bg, fg: dim }),
+  ui.draw(text(`1 2 3  mode     space  ${paused ? "play" : "pause"}     q  quit`, { bg, fg: dim }),
     { x: 2, y: h - 1, width: w - 4, height: 1 });
 }
 
 
-let mode = 0, paused = false, time = 0;
+let mode = 0, time = 0, paused;
 await runApp({
-    interruptPaste: true,
+  interruptPaste: true,
   fps: 30,
   focus: true,
   animating: () => !paused,
   mouse: true,
-  draw(ui, { delta }) {
+  draw(ui, { delta, reducedMotion }) {
+    paused ??= reducedMotion;
     if (!paused) time += delta;
     scene(ui, time, mode, paused);
   },

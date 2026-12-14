@@ -22,8 +22,9 @@ export function paint(s, seconds, theme = 0) {
 
 export async function start() {
   const s = await PixelSurface.create(640, 360);
-  let theme = 0, time = 0, paused = /^(1|on|true)$/i.test(process.env.TIDAL_REDUCED_MOTION ?? "");
-  function draw(ui, { delta, focused }) {
+  let theme = 0, time = 0, paused;
+  function draw(ui, { delta, focused, reducedMotion = false }) {
+    paused ??= reducedMotion;
     if (focused && !paused) time += Math.min(delta, 0.1);
     paint(s, time, theme);
     ui.clear(0x071226);

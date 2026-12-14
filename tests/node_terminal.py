@@ -313,6 +313,32 @@ def measured_pointer():
     print("PASS measured Node image panes, pixel pointer, zoom, resize and reset")
 
 
+def reduced_motion():
+    """Either preference sets initial playback. Space overrides it."""
+    from session_view import session
+
+    pixels = ["--input-type=module", "-e",
+              'import { start } from "./bindings/js/pixel-starter.js"; await start();']
+    # The changed footer can reuse the common p of play and pause.
+    for script, primary, alias, initial, toggled in (
+        (pixels, "YeS", "", b"Space play", b"ause"),
+        (pixels, "", "1", b"Space play", b"ause"),
+        (pixels, "0", "", b"Space pause", b"lay"),
+        (["bindings/js/demo.js"], "", "on", b"HOLD", b"LIVE"),
+        (["bindings/js/demo.js"], "", "", b"LIVE", b"HOLD"),
+    ):
+        def run(size, wait, send, append, output):
+            first = wait(b"quit")
+            assert initial in first, (script, primary, alias, first[-180:])
+            send(b" ")
+            wait(toggled)
+            send(b"q")
+
+        session(None, ["env", f"TIDAL_REDUCED_MOTION={primary}", f"REDUCE_MOTION={alias}",
+                       "KITTY_WINDOW_ID=", "TERM_PROGRAM=", "node", *script], run)
+    print("PASS Node demo and pixel starter honor reduced motion and allow playback")
+
+
 def data_grid():
     """Run the guide's grid, sort by the second column and select the next record."""
     from session_view import session
@@ -724,6 +750,7 @@ if __name__ == "__main__":
         typing_during_upload()
         image_panes()
         measured_pointer()
+        reduced_motion()
         data_grid()
         failed_command()
         failed_session_callback()
