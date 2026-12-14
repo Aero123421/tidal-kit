@@ -28,6 +28,9 @@ func TestCompose(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer screen.Close()
+			if err := screen.Feed([]byte("\x1b[Ostray\x13\x1b[I")); err != nil || screen.Finished() {
+				t.Fatal("unfocused submit", err)
+			}
 			if err := screen.Feed([]byte("a\r海\x1b[200~\x13\x1b[201~")); err != nil {
 				t.Fatal(err)
 			}

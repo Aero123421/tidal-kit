@@ -295,6 +295,12 @@ class Cases:
         self.expect("開発")
         self.finish_with_output(b"\033")
 
+    def test_pick_discards_inactive_input_before_confirmation(self):
+        self.start_client("pick")
+        self.expect("開発")
+        self.command(b"\033[O" + paste("検") + b"\r", "開発")
+        self.finish_with_output(b"\r", "開発\r\n".encode())
+
     def test_tick_error_and_reopen(self):
         self.start_client("probe")
         for _ in range(2):

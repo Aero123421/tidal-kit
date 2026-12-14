@@ -130,6 +130,29 @@ A worker panic does not close the UI by itself. For a worker whose exit should a
 
 Sessions and pickers use `Mode::detect()`. A nonempty `NO_COLOR` or `TERM=dumb` selects monochrome. Truecolor hints and Windows Terminal take priority over a `-256color` suffix. Offscreen surfaces start in RGB. Use `ui.set_mode(Mode::detect())?` to preview the terminal palette.
 
+## Ignore input while the terminal is unfocused
+
+The `compose` starter protects drafts from stray edits and Ctrl+S when the
+terminal reports focus loss. To opt in, add `fn focused_input(&self) -> bool { true }` to your
+`impl App`. If you own the event loop, call
+`session_options.open_with_focused_input(true)?` instead of
+`session_options.open()?`.
+
+This checkout requires a matching native build for this option. The v2.0.0
+library rejects the flag. Apps default to off. The runtime and `TestScreen`
+read the setting once at startup. On this checkout, standalone picker
+prompts such as `pick` and `pick_many` enable it automatically.
+
+Both focus events and wake notifications still arrive. While unfocused,
+keys, mouse input and paste are discarded. The built-in Ctrl+C exit still
+works. If your app handles Ctrl+C as a key, that key is discarded too.
+Process signals and stalled-paste recovery keep their usual behavior.
+
+Cancel any in-progress gesture on focus loss. After focus returns, a drag
+needs a new press and paste needs a new start. Focus escape sequences inside
+bracketed paste remain literal data. Terminals without focus reporting
+cannot provide this protection.
+
 ## Handle Ctrl+C in your app
 
 Ctrl+C normally closes the session before `App::event`. To handle it as a key, add `fn quit_on_ctrl_c(&self) -> bool { false }` to your `impl App`. In `event`, match `Event::Key { key: Key::Character('c'), mods }` with `mods.ctrl && !mods.alt && !mods.shift`. Provide another exit key such as Esc that returns `Action::Quit`.

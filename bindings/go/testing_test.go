@@ -286,3 +286,91 @@ func TestScreenCtrlCPolicy(t *testing.T) {
 		}
 	}
 }
+
+type focusProbe struct {
+	ctrlCProbe
+	reads, wakes int
+}
+
+func (p *focusProbe) FocusedInput() bool { p.reads++; return true }
+func (p *focusProbe) Wake() Action       { p.wakes++; return Redraw }
+
+func TestScreenFocusedInput(t *testing.T) {
+	plain := new(screenProbe)
+	legacy := newProbe(t, plain, 0)
+	check(t, legacy.Feed([]byte("\x1b[Ox")))
+	if len(plain.events) != 2 || plain.events[1].Rune != 'x' {
+		t.Fatal(plain.events)
+	}
+
+	for _, quit := range []bool{false, true} {
+		p := &focusProbe{ctrlCProbe: ctrlCProbe{quit: quit}}
+		s, err := NewTestScreen(p, 10, 2, Options{})
+		check(t, err)
+		defer s.Close()
+		check(t, s.Feed([]byte("\x1b[Ox\x1b[<0;1;1M\x1b[200~!\x03\x1b[201~")))
+		action, err := s.Wake()
+		check(t, err)
+		if action != Redraw || p.wakes != 1 {
+			t.Fatal(action, p)
+		}
+		check(t, s.Feed([]byte("\x03")))
+		if s.Finished() != quit || !reflect.DeepEqual(p.events, []Event{{Kind: Focus}}) || p.reads != 1 {
+			t.Fatal(quit, p)
+		}
+		if !quit {
+			check(t, s.Feed([]byte("\x1b[I\x03")))
+			want := []Event{{Kind: Focus}, {Kind: Focus, Focused: true}, {Kind: Key, Code: Char, Rune: 'c', Mods: Ctrl}}
+			if !reflect.DeepEqual(p.events, want) || p.reads != 1 {
+				t.Fatal(p)
+			}
+		}
+	}
+}
+
+func TestScreenFocusCancelsGestures(t *testing.T) {
+	p := new(focusProbe)
+	s, err := NewTestScreen(p, 10, 2, Options{})
+	check(t, err)
+	defer s.Close()
+	mouse := func(b MouseButton, a MouseAction) Event { return Event{Kind: Mouse, Button: b, Action: a} }
+	press := mouse(MouseLeft, Press)
+	drag := mouse(MouseLeft, Move)
+	release := mouse(MouseLeft, Release)
+	up := mouse(MouseNone, Release)
+	hover := mouse(MouseNone, Move)
+	wheel := mouse(WheelUp, Press)
+	right := mouse(MouseRight, Press)
+	begin := Event{Kind: PasteBegin}
+	lost, back := Event{Kind: Focus}, Event{Kind: Focus, Focused: true}
+	send := func(events ...Event) {
+		t.Helper()
+		for _, e := range events {
+			_, err := s.Dispatch(e)
+			check(t, err)
+		}
+	}
+	send(press, begin, lost, right, begin, back)
+	send(Event{Kind: PasteByte, Byte: '!'}, Event{Kind: PasteEnd}, drag, release, mouse(MouseRight, Release))
+	if !reflect.DeepEqual(p.events, []Event{press, begin, lost, back}) {
+		t.Fatal(p.events)
+	}
+
+	// Hover drops all buttons. A specific release drops only its own button.
+	p.events = nil
+	send(press, hover, release, wheel, press, right, drag, release, release, up, up, press)
+	check(t, s.Resize(8, 1))
+	_, err = s.DispatchMouse(release, MousePixels{})
+	check(t, err)
+	if !reflect.DeepEqual(p.events, []Event{press, hover, wheel, press, right, drag, release, up, press, release}) {
+		t.Fatal(p.events)
+	}
+
+	// A focus sequence inside pasted text remains literal.
+	p.events = nil
+	check(t, s.Feed([]byte("\x1b[200~\x1b[O\x1b[201~")))
+	want := []Event{begin, {Kind: PasteByte, Byte: 27}, {Kind: PasteByte, Byte: '['}, {Kind: PasteByte, Byte: 'O'}, {Kind: PasteEnd}}
+	if !reflect.DeepEqual(p.events, want) {
+		t.Fatal(p.events)
+	}
+}

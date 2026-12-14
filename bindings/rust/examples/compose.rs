@@ -28,6 +28,11 @@ impl Compose {
 }
 
 impl App for Compose {
+    // Ignore stray edits and Ctrl+S while the terminal reports lost focus.
+    fn focused_input(&self) -> bool {
+        true
+    }
+
     fn event(&mut self, event: Event) -> Action {
         if let Event::Focus(focused) = event {
             self.focused = focused;
@@ -212,6 +217,8 @@ mod tests {
         for exit in [0x13, 0x1b, 0x03] {
             let mut app = Compose::new()?;
             let mut screen = TestScreen::new(&mut app, 40, 8, Options::default())?;
+            screen.feed(b"\x1b[Ostray\x13\x1b[I");
+            assert!(!screen.finished());
             screen.paste(b"bad\x13\x1b\x03");
             assert!(!screen.finished());
             screen.feed("abc\r日".as_bytes());

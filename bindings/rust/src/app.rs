@@ -153,6 +153,14 @@ pub trait App {
         true
     }
 
+    /// Return true to suppress input between terminal focus loss and regain.
+    /// Read once at startup. Focus reports, wakes and the default Ctrl+C exit
+    /// still work. Cancel pending gestures on focus loss. Terminals without
+    /// focus reports cannot gate input.
+    fn focused_input(&self) -> bool {
+        false
+    }
+
     /// Choose extra mouse reports once at startup. If either option is
     /// enabled, set [Options::mouse] to true and use a full-screen session.
     fn mouse_options(&self) -> MouseOptions {
@@ -318,7 +326,7 @@ fn drive(
         standalone,
         waker: waker.cloned(),
     }
-    .open()?;
+    .open_with_focused_input(app.focused_input())?;
     loop {
         let action = match session.advance(None, Some(app))? {
             SessionStep::Done => break,

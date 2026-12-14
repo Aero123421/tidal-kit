@@ -70,6 +70,11 @@ const (
 // By default Ctrl+C quits before Event. Implement QuitOnCtrlC() bool and
 // return false to receive it as a key. Provide another way to quit. Run,
 // RunContext and NewTestScreen read this setting once per session.
+//
+// Return true from an optional FocusedInput() bool method to suppress input
+// between terminal focus loss and regain. The setting is read once at startup.
+// Focus events, Wake and the default Ctrl+C exit still work. Cancel pending
+// gestures on focus loss. Terminals without focus reports cannot gate input.
 type App interface {
 	Draw(*Surface) error
 	Event(Event) Action
@@ -237,6 +242,11 @@ type Options struct {
 	Wake <-chan struct{}
 }
 
+func focusedInput(app App) bool {
+	source, ok := app.(interface{ FocusedInput() bool })
+	return ok && source.FocusedInput()
+}
+
 func quitOnCtrlC(app App) bool {
 	source, ok := app.(interface{ QuitOnCtrlC() bool })
 	return !ok || source.QuitOnCtrlC()
@@ -387,6 +397,9 @@ func runContext(ctx context.Context, app App, options Options, flags C.uint32_t)
 		return err
 	}
 	flags |= term.flags() | input.flags
+	if focusedInput(app) {
+		flags |= C.TIDAL_FOCUSED_INPUT
+	}
 	if !quitOnCtrlC(app) {
 		flags |= C.TIDAL_HANDLE_CTRL_C
 	}

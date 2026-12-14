@@ -346,6 +346,26 @@ use a background context.
 
 `Run` and `Pick` use `tidal.TerminalMode()`. A nonempty `NO_COLOR` or `TERM=dumb` selects monochrome. Truecolor hints and Windows Terminal take priority over a `-256color` suffix. Offscreen surfaces start in RGB. Use `s.SetMode(tidal.TerminalMode())` to preview the terminal palette.
 
+## Ignore input while the terminal is unfocused
+
+The `compose` starter protects drafts from stray edits and Ctrl+S when the
+terminal reports focus loss. To opt in, add `func (*model) FocusedInput() bool { return true }` to your app.
+
+This checkout requires a matching native build for this option. The v2.0.0
+library rejects the flag. Apps default to off. The runtime and `TestScreen`
+read the setting once at startup. On this checkout, standalone picker
+prompts such as `Pick` and `PickMany` enable it automatically.
+
+Both focus events and wake notifications still arrive. While unfocused,
+keys, mouse input and paste are discarded. The built-in Ctrl+C exit still
+works. If your app handles Ctrl+C as a key, that key is discarded too.
+Process signals and stalled-paste recovery keep their usual behavior.
+
+Cancel any in-progress gesture on focus loss. After focus returns, a drag
+needs a new press and paste needs a new start. Focus escape sequences inside
+bracketed paste remain literal data. Terminals without focus reporting
+cannot provide this protection.
+
 ## Handle Ctrl+C in your app
 
 By default Ctrl+C quits before `Event` runs. To use it for a shortcut,

@@ -16,6 +16,9 @@ type compose struct {
 	err      error
 }
 
+// Ignore stray edits and Ctrl+S while the terminal reports lost focus.
+func (*compose) FocusedInput() bool { return true }
+
 func (c *compose) Event(e ui.Event) ui.Action {
 	if e.Kind == ui.Key {
 		switch {
@@ -54,8 +57,10 @@ func (c *compose) Draw(s *ui.Surface) error {
 		return err
 	}
 	area := s.Area()
+	frame, live := s.FrameInfo()
+	focused := !live || frame.Focused
 	if area.Height == 1 && !c.rejected {
-		return c.editor.Draw(s, area, true, theme)
+		return c.editor.Draw(s, area, focused, theme)
 	}
 	rows, err := s.Rows(area, 0, ui.Flex(1), ui.Fixed(1))
 	if err != nil {
@@ -68,7 +73,7 @@ func (c *compose) Draw(s *ui.Surface) error {
 			return err
 		}
 	}
-	if err := c.editor.Draw(s, inside, true, theme); err != nil {
+	if err := c.editor.Draw(s, inside, focused, theme); err != nil {
 		return err
 	}
 	return s.Label(rows[1], footerHint(rows[1].Width, c.rejected), ui.AlignCenter, theme)

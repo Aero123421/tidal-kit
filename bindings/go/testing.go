@@ -30,6 +30,8 @@ type testSession struct {
 	inlineRows, physicalHeight int
 	focused, redraw, finished  bool
 	quitOnCtrlC                bool
+	focusedInput, pasting      bool
+	pressed                    uint8
 }
 
 // NewTestScreen uses physical terminal dimensions. InlineRows caps the grid
@@ -50,6 +52,7 @@ func NewTestScreen(app App, width, height int, options Options) (*TestScreen, er
 		return nil, err
 	}
 	quit := quitOnCtrlC(app)
+	focusedOnly := focusedInput(app)
 	ui, err := New(width, testHeight(height, rows))
 	if err != nil {
 		return nil, err
@@ -57,7 +60,7 @@ func NewTestScreen(app App, width, height int, options Options) (*TestScreen, er
 	return &TestScreen{&testSession{
 		app: app, ui: ui, mouse: mouse, ticker: ticker, waker: waker, interval: time.Duration(ms) * time.Millisecond,
 		inlineRows: rows, physicalHeight: height,
-		focused: true, redraw: true, quitOnCtrlC: quit,
+		focused: true, redraw: true, quitOnCtrlC: quit, focusedInput: focusedOnly,
 	}}, nil
 }
 
@@ -104,7 +107,8 @@ func (s *TestScreen) accept(action Action) error {
 }
 
 // Dispatch delivers one normalized event. By default Ctrl+C quits before App.Event.
-// Mouse events delivered by Dispatch and Feed use cell coordinates only.
+// With FocusedInput enabled, unowned drag and paste continuations are
+// ignored as in Run. Dispatch and Feed use cell coordinates only.
 func (s *TestScreen) Dispatch(e Event) (Action, error) {
 	return s.dispatch(e, MousePixels{})
 }
@@ -125,6 +129,44 @@ func (s *TestScreen) DispatchMouse(e Event, p MousePixels) (Action, error) {
 	return s.dispatch(e, p)
 }
 
+// Mirror the live session for manually interleaved reports. A focus loss
+// cancels incomplete gestures, even if their last events arrive after regain.
+func (s *TestScreen) acceptsInput(e Event) bool {
+	if !s.focused {
+		return false
+	}
+	switch e.Kind {
+	case PasteBegin:
+		s.pasting = true
+	case PasteByte:
+		return s.pasting
+	case PasteEnd:
+		wasPasting := s.pasting
+		s.pasting = false
+		return wasPasting
+	case Mouse:
+		if e.Button == MouseNone && (e.Action == Release || e.Action == Move) {
+			held := s.pressed != 0
+			s.pressed = 0
+			return e.Action == Move || held
+		}
+		if e.Button <= MouseRight {
+			bit := uint8(1) << e.Button
+			switch e.Action {
+			case Press:
+				s.pressed |= bit
+			case Release:
+				held := s.pressed&bit != 0
+				s.pressed &^= bit
+				return held
+			case Move:
+				return s.pressed&bit != 0
+			}
+		}
+	}
+	return true
+}
+
 func (s *TestScreen) dispatch(e Event, p MousePixels) (Action, error) {
 	if s.closed() {
 		return Quit, ErrClosed
@@ -140,10 +182,13 @@ func (s *TestScreen) dispatch(e Event, p MousePixels) (Action, error) {
 		s.focused, s.redraw = e.Focused, true
 		if !e.Focused {
 			s.remaining = 0
+			s.pasting, s.pressed = false, 0
 		} else if err := s.ui.Invalidate(); err != nil {
 			s.finished = true
 			return Quit, err
 		}
+	} else if s.focusedInput && !s.acceptsInput(e) {
+		return Ignore, nil
 	}
 	action := s.mouse.dispatch(s.app, e, p)
 	if err := s.accept(action); err != nil {

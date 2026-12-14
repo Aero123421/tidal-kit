@@ -48,6 +48,146 @@ class TestApp(unittest.TestCase):
             self.assertIsNone(app._signals)
             bind.return_value.tidal_app_open_ex.assert_called_once_with(0, 0, 0x40, 0)
 
+    def test_focused_input_flag_and_unsupported_open(self):
+        import asyncio
+
+        with self.assertRaises(TypeError):
+            App(focused_input=1)
+        with self.assertRaises(TypeError):
+            TestScreen(1, 1, lambda ui: None, lambda e: None, focused_input=1)
+        with legacy_app_api() as bind:
+            api = bind.return_value
+            api.tidal_app_open_ex.return_value = None
+            with self.assertRaisesRegex(OSError, "focused_input=True"):
+                with App(focused_input=True, controlling_tty=True, interrupt_paste=True):
+                    self.fail("Unsupported flag silently ignored")
+            api.tidal_app_open_ex.assert_called_once_with(0, 0, 0xC1, 0)
+            api.tidal_waker_destroy.assert_called_once()
+        with legacy_app_api() as bind:
+            bind.return_value.tidal_app_poll.return_value = 0
+            asyncio.run(tidal.run_async(lambda stack: tidal.AsyncUI(lambda ui: None, lambda e: None),
+                                        focused_input=True, quit_on_ctrl_c=False))
+            bind.return_value.tidal_app_open_ex.assert_called_once_with(0, 0, 0x90, 0)
+
+    def test_focused_input_headless_bursts_wakes_and_ctrl_c(self):
+        blur, resume = FocusEvent(False), FocusEvent(True)
+        seen = []
+        with TestScreen(8, 2, lambda ui: None, seen.append, focused_input=True,
+                        on_wake=lambda: seen.append("wake")) as screen:
+            screen.feed(b"\x1b[O\t\x1b[<0;2;2M\x1b[200~old\x1b[201~")
+            screen.send(PasteEvent(b"ignored"))
+            screen.send(KeyEvent("enter"))
+            screen.wake()
+            screen.resize(12, 2)
+            screen.feed(b"\x1b[I\x1b[200~new\x1b[201~q")
+            self.assertEqual(seen, [blur, "wake", resume, PasteEvent(b"new"), KeyEvent("char", "q")])
+            screen.feed(b"\x1b[200~old")
+            screen.send(blur)
+            screen.send(resume)
+            screen.feed(b"\x1b[201~")
+            self.assertEqual(seen[-2:], [blur, resume])
+            self.assertEqual(screen.feed(b"\x1b[O\x03"), Action.QUIT)
+            self.assertEqual(seen[-1], blur)
+        for opt in (True, False):
+            seen.clear()
+            with TestScreen(8, 2, lambda ui: None, seen.append, focused_input=opt,
+                            quit_on_ctrl_c=False) as screen:
+                screen.feed(b"\x1b[O\x03\x1b[I\x03")
+                ctrl_c = KeyEvent("char", "c", ctrl=True)
+                self.assertEqual(seen, [blur, resume, ctrl_c] if opt else [blur, ctrl_c, resume, ctrl_c])
+
+    def test_focused_input_matches_each_button_and_resets_on_blur(self):
+        seen = []
+        with TestScreen(8, 2, lambda ui: None, seen.append, focused_input=True) as screen:
+            def mouse(button, kind, accept):
+                event = MouseEvent(button, kind, 1, 0)
+                screen.send(event)
+                self.assertEqual(seen, [event] if accept else [])
+                seen.clear()
+
+            mouse("left", "release", False)
+            mouse("right", "move", False)
+            mouse("left", "press", True)
+            screen.send(FocusEvent(False))
+            seen.clear()
+            mouse("middle", "press", False)
+            mouse("none", "move", False)
+            screen.send(FocusEvent(True))
+            seen.clear()
+            mouse("none", "move", True)
+            mouse("wheel_down", "press", True)
+            mouse("left", "move", False)
+            mouse("middle", "release", False)
+            mouse("right", "press", True)
+            mouse("left", "release", False)
+            mouse("right", "move", True)
+            mouse("middle", "press", True)
+            mouse("right", "release", True)
+            mouse("right", "release", False)
+            mouse("middle", "move", True)
+            mouse("left", "press", True)
+            mouse("none", "release", True)
+            mouse("middle", "release", False)
+            mouse("left", "move", False)
+            mouse("none", "release", False)
+            mouse("middle", "press", True)
+            screen.resize(16, 2)
+            mouse("middle", "release", True)
+            mouse("left", "press", True)
+            mouse("none", "move", True)
+            mouse("left", "release", False)
+
+    @unittest.skipUnless(sys.platform in ("linux", "darwin"), "Requires a POSIX PTY")
+    def test_focused_input_terminal(self):
+        import subprocess
+        from pathlib import Path
+
+        script = r"""
+import fcntl, os, struct, termios
+from tidal import Action, App, FocusEvent, KeyEvent, MouseEvent, PasteEvent
+
+master, slave = os.openpty()
+fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 4, 20, 0, 0))
+os.dup2(slave, 0)
+os.dup2(slave, 1)
+before = termios.tcgetattr(slave)
+
+def session(quit_on_ctrl_c):
+    seen = []
+    sent = False
+    def draw(ui):
+        nonlocal sent
+        if not sent:
+            sent = True
+            os.write(master, b"\x1b[O\t\x1b[<0;2;2M\x1b[200~old\x1b[201~")
+    def receive(event):
+        seen.append(event)
+        if event == FocusEvent(False):
+            assert app.notify()
+        if event == KeyEvent("char", "q"):
+            return Action.QUIT
+    def wake():
+        seen.append("wake")
+        os.write(master, b"\x03")
+        if not quit_on_ctrl_c:
+            os.write(master, b"\x1b[I\x1b[<32;2;2M\x1b[<0;2;2m\x1b[<0;3;1M\x1b[<0;3;1m"
+                             b"\x1b[200~new\x1b[201~q")
+    with App(mouse=True, focused_input=True, quit_on_ctrl_c=quit_on_ctrl_c) as app:
+        app.run(draw, receive, on_wake=wake)
+    assert termios.tcgetattr(slave) == before
+    return seen
+
+expected = [FocusEvent(False), "wake"]
+assert session(True) == expected
+events = session(False)
+assert events == expected + [FocusEvent(True), MouseEvent("left", "press", 2, 0),
+                             MouseEvent("left", "release", 2, 0), PasteEvent(b"new"),
+                             KeyEvent("char", "q")], events
+"""
+        flag = "-I" if sys.flags.isolated else "-E"
+        subprocess.run([sys.executable, flag, "-c", script], cwd=Path(tidal.__file__).parent,
+                       check=True, timeout=10)
+
     def test_native_open_owns_handles_even_on_interrupted_return(self):
         for interrupted in (False, True):
             closed = []

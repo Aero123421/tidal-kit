@@ -42,12 +42,21 @@ pub struct SessionOptions {
 impl SessionOptions {
     /// Open the terminal using these settings. Only one session may be live.
     pub fn open(self) -> Result<Session> {
+        self.open_with_focused_input(false)
+    }
+
+    /// Open with the same input policy as [crate::App::focused_input].
+    /// Pass true to suppress input while the terminal reports lost focus.
+    pub fn open_with_focused_input(self, focused_input: bool) -> Result<Session> {
         let term = self.options.terminal;
         term.validate(self.options.mouse, self.image_protocol)?;
         let mut flags =
             term.flags(self.standalone) | self.mouse_options.flags(self.options.mouse)?;
         if self.handle_ctrl_c {
             flags |= 0x10; // TIDAL_HANDLE_CTRL_C
+        }
+        if focused_input {
+            flags |= 0x80; // TIDAL_FOCUSED_INPUT
         }
         let interval = self.options.tick_ms()?;
         let mut ui = Tidal::new(1, 1)?;

@@ -107,6 +107,7 @@ if indices is not None:
 - Results are original zero-based indices, even for duplicate labels. Check `is not None` because zero is a valid answer. Esc, Ctrl+C or EOF returns `None` and discards any checks. If a paste stalls in `"cli"` mode, wait at least 500 ms without input, then press Ctrl+C alone to cancel.
 - In `pick_many`, Tab toggles and advances, F2 or a click toggles in place, Ctrl+T toggles all matches and Space filters. Enter returns a tuple of checked indices in input order, including hidden checks. With nothing checked, Enter selects the current row.
 - Pass 1–131,072 strings, at most 16 MiB of UTF-8 including a separator per label. An empty iterable or embedded NUL raises `ValueError` before terminal entry. The query fits 1,024 UTF-8 bytes. A pasted line may end in CR, LF or CRLF. After rejected input, edit or move before confirming.
+- In this checkout, both helpers automatically [ignore background input](#ignore-input-while-another-window-is-active). An Enter sent between focus loss and regain cannot accept the current item. This also works with older native libraries that report focus events.
 - Both helpers open and restore their own `App`. By default stdin and stdout must both be terminals. Use `controlling_tty=True` for pipes. A missing or busy terminal or failed restoration raises `OSError`. On Linux and macOS `inline_rows=4` reserves four rows and turns off the mouse.
 - Signals belong to the host by default. For a standalone command on the main thread, `handle_signals="cli"` uses [App's signal handling](#exit-a-standalone-cli-on-posix-signals). On handled SIGTERM or SIGHUP the helpers raise `SystemExit(128 + signum)` after cleanup. Windows leaves signals unchanged. Inside an existing app, use [Picker or MultiPicker](#filter-records-and-compose-a-draft) directly.
 
@@ -563,6 +564,26 @@ else:
 - `Mode.detect()` reads the default color hints. Nonempty `NO_COLOR` or `TERM=dumb` selects mono. Truecolor `COLORTERM` or nonempty `WT_SESSION` takes precedence over a `-256color` TERM suffix. Otherwise the default is RGB. Pass `mode="mono"`, `"indexed"` or `"rgb"` to override.
 - By default `App()` requires interactive stdin and stdout. Use `App(controlling_tty=True)` to keep both streams free for pipes. It opens the foreground `/dev/tty` on Linux and macOS or the process’s existing `CONIN$` and `CONOUT$` on Windows. A detached process gets `OSError`. Tidal never allocates a new console.
 - Only Linux and macOS support `inline_rows=1..8192`. This reserves rows below the prompt and requires mouse input off. On Windows, leave `inline_rows=0` for full-screen operation.
+
+### Ignore input while another window is active
+
+With the Python module and native library from **this checkout** (after v2.0.0), pass `focused_input=True` to `App`, `run_async` or `TestScreen`. These default to `False`. The standalone `pick` and `pick_many` helpers always filter in Python and need no extra option. If an older native library rejects the option, opening the session raises `OSError`.
+
+```python
+from tidal import Event, FocusEvent, KeyEvent, TestScreen
+
+seen: list[Event] = []
+with TestScreen(20, 2, lambda ui: None, seen.append, focused_input=True) as screen:
+    screen.send(FocusEvent(False))
+    screen.send(KeyEvent("enter"))
+    screen.send(FocusEvent(True))
+    screen.send(KeyEvent("down"))
+    assert seen == [FocusEvent(False), FocusEvent(True), KeyEvent("down")]
+```
+
+The loop drops keys, mouse events and pasted input between the terminal's focus reports. Both focus events and worker notifications still arrive. Cancel local drag previews on focus loss. Held motion and releases require a matching button press since the last focus loss or unheld mouse movement. Terminal support for focus reporting varies.
+
+The built-in Ctrl+C exit still works. With `quit_on_ctrl_c=False`, Ctrl+C follows the same rule as other keys. The [stalled paste gesture](#exit-a-standalone-cli-on-posix-signals) remains independent. For a change of dialog or document within the same terminal, use [`focus.invalidate()`](#route-focus-and-modal-input).
 
 ### Request a frame while a value is changing
 

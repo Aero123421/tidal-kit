@@ -1,7 +1,7 @@
 //! Manual turns for an App, using the native input parser and renderer.
 use super::{
-    check_size, Action, App, Cell, Error, Event, FrameInfo, ImageProtocol, Key, Mode,
-    MousePixelMode, MousePixels, Options, Parser, Result, SvgOptions, Tidal,
+    check_size, Action, App, Button, Cell, Error, Event, FrameInfo, ImageProtocol, Key, Mode,
+    MouseKind, MousePixelMode, MousePixels, Options, Parser, Result, SvgOptions, Tidal,
 };
 use std::{rc::Rc, time::Duration};
 
@@ -39,6 +39,9 @@ struct Session<'a, A> {
     redraw: bool,
     finished: bool,
     quit_on_ctrl_c: bool,
+    focused_input: bool,
+    pasting: bool,
+    pressed: u8,
 }
 
 impl<A: App> Session<'_, A> {
@@ -48,6 +51,45 @@ impl<A: App> Session<'_, A> {
             Action::Redraw => self.redraw = true,
             Action::Quit => self.finished = true,
         }
+    }
+
+    // A manually interleaved blur cancels the whole gesture, even if its
+    // remaining events arrive after focus returns.
+    fn accepts_input(&mut self, event: Event) -> bool {
+        if !self.focused {
+            return false;
+        }
+        match event {
+            Event::PasteBegin => self.pasting = true,
+            Event::PasteByte(_) => return self.pasting,
+            Event::PasteEnd => return std::mem::take(&mut self.pasting),
+            Event::Mouse {
+                button: Button::None,
+                kind: kind @ (MouseKind::Release | MouseKind::Move),
+                ..
+            } => {
+                let held = std::mem::take(&mut self.pressed) != 0;
+                return kind == MouseKind::Move || held;
+            }
+            Event::Mouse {
+                button: button @ (Button::Left | Button::Middle | Button::Right),
+                kind,
+                ..
+            } => {
+                let bit = 1 << button as u32;
+                let held = self.pressed & bit != 0;
+                match kind {
+                    MouseKind::Press => self.pressed |= bit,
+                    MouseKind::Move => return held,
+                    MouseKind::Release => {
+                        self.pressed &= !bit;
+                        return held;
+                    }
+                }
+            }
+            _ => {}
+        }
+        true
     }
 
     fn dispatch(&mut self, event: Event, pixels: Option<MousePixels>) -> Action {
@@ -69,8 +111,11 @@ impl<A: App> Session<'_, A> {
                     self.ui.invalidate();
                 } else {
                     self.remaining = Duration::ZERO;
+                    self.pasting = false;
+                    self.pressed = 0;
                 }
             }
+            _ if self.focused_input && !self.accepts_input(event) => return Action::Ignore,
             _ => {}
         }
         let action = match event {
@@ -112,6 +157,9 @@ impl<'a, A: App> TestScreen<'a, A> {
             pixels_enabled: mouse.pixels != MousePixelMode::Off,
             session: Session {
                 quit_on_ctrl_c: app.quit_on_ctrl_c(),
+                focused_input: app.focused_input(),
+                pasting: false,
+                pressed: 0,
                 app,
                 images,
                 ui: Tidal::new(width, viewport_height(height, inline_rows)?)?,
@@ -179,6 +227,8 @@ impl<'a, A: App> TestScreen<'a, A> {
     }
 
     /// Send a normalized event. Ctrl+C follows [App::quit_on_ctrl_c].
+    /// [App::focused_input] filters events as in a live session, including
+    /// drag and paste continuations without a matching start.
     pub fn dispatch(&mut self, event: Event) -> Action {
         self.session.dispatch(event, None)
     }

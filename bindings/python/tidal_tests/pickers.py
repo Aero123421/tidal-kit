@@ -30,6 +30,19 @@ class TestPick(unittest.TestCase):
                     prompt(["one"], inline_rows=8193)
                 enter.assert_not_called()
 
+    def test_background_input_filtered_with_legacy_session_flags(self):
+        def run(draw, update):
+            with TestScreen(32, 5, draw, update) as screen:
+                screen.feed(b"\x1b[O\x1b[200~one\x1b[201~\r")
+                self.assertFalse(screen.done)
+                screen.feed(b"\x1b[I\x1b[B\r")
+                self.assertTrue(screen.done)
+
+        for prompt, expected in ((pick, 1), (pick_many, (1,))):
+            with self.subTest(prompt=prompt), legacy_app_api() as bind, patch.object(App, "run", side_effect=run):
+                self.assertEqual(prompt(["one", "two"]), expected)
+                bind.return_value.tidal_app_open_ex.assert_called_once_with(1, 0, 0, 0)
+
     def test_eof_and_terminal_errors(self):
         for prompt in (pick, pick_many):
             with self.subTest(prompt=prompt), legacy_app_api() as bind:
@@ -135,6 +148,11 @@ if result is not None:
         self.prompt("pick", b"\x1b[<0;3;3M\x1b[<0;3;3m\r", b"1\n")
         self.prompt("pick_many", b"\x1b[B\x1b[B\tBuild\t\r", b"(0, 2)\n")
         self.prompt("pick_many", b"\r", b"(0,)\n", rows=3)
+
+    def test_background_enter_cannot_accept_a_picker(self):
+        keys = b"\x1b[O\x1b[200~Build\x1b[201~\r\x1b[I\x1b[B\r"
+        self.prompt("pick", keys, b"1\n")
+        self.prompt("pick_many", keys, b"(1,)\n")
 
     def test_cancellation(self):
         self.prompt("pick", b"\x03", b"", cli=False, redirected=False)

@@ -3265,6 +3265,9 @@ class App:
     pixels if the terminal cannot report the exact cell size.
     With mouse=True, hover=True also reports motion without a button.
     mouse_pixels="auto" requests subcell input on supported local terminals.
+    Set focused_input=True to drop keys, pointer input and pastes while
+    the terminal reports focus loss. Focus events, wakes and the default
+    Ctrl+C exit still work. Requires a matching native library.
     Set quit_on_ctrl_c=False to receive Ctrl+C in on_event. Provide another exit key.
     On the POSIX main thread, handle_signals=True temporarily takes over
     SIGTERM, SIGHUP and SIGWINCH. For a standalone command, "cli" also
@@ -3279,7 +3282,7 @@ class App:
     def __init__(self, *, mouse: bool = False, hover: bool = False, mouse_pixels: _MousePixels = "off",
                  mode: Optional[_Mode] = None, tick_ms: int = 0, max_paste_bytes: int = 65536,
                  quit_on_ctrl_c: bool = True, interrupt_paste: bool = False,
-                 controlling_tty: bool = False, inline_rows: int = 0,
+                 focused_input: bool = False, controlling_tty: bool = False, inline_rows: int = 0,
                  images: _Images = "cells", sixel_cell: Optional[tuple[int, int]] = None,
                  handle_signals: Union[bool, Literal["cli"]] = False, library: _Library = None) -> None:
         if type(mouse) is not bool or type(hover) is not bool or type(controlling_tty) is not bool:
@@ -3313,6 +3316,7 @@ class App:
         self._mouse_pixels = _MOUSE_PIXELS[mouse_pixels]
         self._tty = int(controlling_tty)
         self._quit_on_ctrl_c = _flag(quit_on_ctrl_c)
+        self._focused_input = _flag(focused_input)
         self._cli = type(handle_signals) is str and handle_signals == "cli"
         self._interrupt_paste = _flag(interrupt_paste) or self._cli
         signals = os.name == "posix" if self._cli else _flag(handle_signals)
@@ -3432,6 +3436,8 @@ class App:
                 flags |= 0x10  # TIDAL_HANDLE_CTRL_C
             if self._interrupt_paste:
                 flags |= 0x40  # TIDAL_INTERRUPT_PASTE. No native signal handlers.
+            if self._focused_input:
+                flags |= 0x80  # TIDAL_FOCUSED_INPUT
             args = (self._mouse, self._tick_ms, flags, self._rows)
             open_into = getattr(self._lib, "tidal_app_open_into", None)
             if open_into is not None:
@@ -3449,6 +3455,9 @@ class App:
                 self._session = self._lib.tidal_app_open_ex(*args)
                 opened = bool(self._session)
             if not opened:
+                if self._focused_input:
+                    raise OSError("Could not open an exclusive TTY with focused_input=True. "
+                                  "Use a foreground terminal and a matching native library")
                 if self._tty:
                     raise OSError("Could not open an exclusive TTY. Run in a foreground terminal "
                                   "or an attached Windows console")
@@ -3653,7 +3662,7 @@ async def run_async(factory: Callable[[ExitStack], AsyncUI[_Update]],
                     mouse: bool = False, hover: bool = False, mouse_pixels: _MousePixels = "off",
                     mode: Optional[_Mode] = None, tick_ms: int = 0, max_paste_bytes: int = 65536,
                     quit_on_ctrl_c: bool = True, interrupt_paste: bool = False,
-                    controlling_tty: bool = False, inline_rows: int = 0,
+                    focused_input: bool = False, controlling_tty: bool = False, inline_rows: int = 0,
                     images: _Images = "cells", sixel_cell: Optional[tuple[int, int]] = None,
                     handle_signals: Literal[False] = False, library: _Library = None) -> None:
     """Run a terminal on a dedicated thread. Pass App options as keywords.
@@ -3674,7 +3683,7 @@ async def run_async(factory: Callable[[ExitStack], AsyncUI[_Update]],
     _sync_callback("factory", factory)
     app = App(mouse=mouse, hover=hover, mouse_pixels=mouse_pixels, mode=mode, tick_ms=tick_ms,
               max_paste_bytes=max_paste_bytes, quit_on_ctrl_c=quit_on_ctrl_c, interrupt_paste=interrupt_paste,
-              controlling_tty=controlling_tty, inline_rows=inline_rows, images=images,
+              focused_input=focused_input, controlling_tty=controlling_tty, inline_rows=inline_rows, images=images,
               sixel_cell=sixel_cell, handle_signals=handle_signals, library=library)
     if handle_signals is not False:
         raise ValueError("Leave handle_signals off with run_async")
@@ -6114,14 +6123,53 @@ class MultiPicker(_Picker):
             raise ValueError("Index outside picker labels")
 
 
+class _FocusedInput:
+    """Mirror the native filter in tests and protect prompts on older libraries."""
+
+    def __init__(self) -> None:
+        self._focused = True
+        self._paste_cutoff = -1
+        self._buttons: set[str] = set()
+
+    def accept(self, event: Event) -> bool:
+        if isinstance(event, FocusEvent):
+            if self._focused != event.focused:
+                # A typed focus change can interrupt a raw paste between
+                # feed() calls. Do not deliver its tail after refocus.
+                self._paste_cutoff = next(_input_order)
+                self._buttons.clear()
+            self._focused = event.focused
+            return True
+        if not self._focused:
+            return False
+        if isinstance(event, PasteEvent):
+            return bool(getattr(event, "_started", self._paste_cutoff) >= self._paste_cutoff)
+        if isinstance(event, MouseEvent):
+            if event.button in ("left", "middle", "right"):
+                if event.kind == "press":
+                    self._buttons.add(event.button)
+                elif event.button not in self._buttons:
+                    return False
+                elif event.kind == "release":
+                    self._buttons.remove(event.button)
+            elif event.button == "none" and event.kind in ("move", "release"):
+                if event.kind == "release" and not self._buttons:
+                    return False
+                self._buttons.clear()
+        return True
+
+
 def _run_pick(picker: _Picker, controlling_tty: bool, inline_rows: int, mode: Optional[_Mode],
               handle_signals: Union[bool, Literal["cli"]], library: _Library) -> bool:
     if not picker.count:
         raise ValueError("Expected at least one label")
     chosen = False
+    foreground = _FocusedInput()
 
     def update(event: Event) -> Action:
         nonlocal chosen
+        if not foreground.accept(event):
+            return Action.IGNORE
         # Allow one copied line, including its terminator. Pass invalid input
         # through to the widget so Enter cannot confirm a stale selection.
         if isinstance(event, PasteEvent) and event.data.endswith((b"\r", b"\n")):
@@ -6149,6 +6197,7 @@ def pick(labels: Iterable[str], *, controlling_tty: bool = False, inline_rows: i
 
     Enter confirms. Esc, Ctrl+C or EOF returns None. Terminal failures raise
     OSError. Set controlling_tty=True to leave stdin and stdout free for pipes.
+    Input is ignored between reported focus loss and regain. Ctrl+C still exits.
     Inline rows disable the mouse and require Linux or macOS. Signal handling
     follows App. In "cli" mode an isolated Ctrl+C after 500 ms of silence
     in an unfinished paste also cancels. With True or "cli", handled SIGTERM
@@ -6731,12 +6780,13 @@ class TestScreen:
     def __init__(self, width: int, height: int, draw: _Draw, on_event: _OnEvent, *,
                  on_tick: Optional[_Callback] = None, on_wake: Optional[_Callback] = None,
                  mode: _Mode = Mode.RGB, max_paste_bytes: int = 65536, quit_on_ctrl_c: bool = True,
-                 reduced_motion: bool = False, library: _Library = None) -> None:
+                 focused_input: bool = False, reduced_motion: bool = False, library: _Library = None) -> None:
         _callbacks(draw, on_event, on_tick, on_wake)
         self._reduced = bool(_flag(reduced_motion))
         self._clock_ns = self._due_ns = 0
         self._fps: Optional[int] = None
         self._quit_on_ctrl_c = _flag(quit_on_ctrl_c)
+        self._foreground = _FocusedInput() if _flag(focused_input) else None
         self._draw, self._event, self._tick, self._wake = draw, on_event, on_tick, on_wake
         self._decoder = Decoder(max_paste_bytes=max_paste_bytes, library=library)
         self._ui = Tidal(width, height, mode=mode, library=library)
@@ -6827,6 +6877,8 @@ class TestScreen:
         for event in events:
             if self._quit_on_ctrl_c and event == interrupt:
                 return self._apply(Action.QUIT)
+            if self._foreground is not None and not self._foreground.accept(event):
+                continue
             if isinstance(event, FocusEvent):
                 self._focused = event.focused
                 if self._focused:

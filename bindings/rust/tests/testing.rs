@@ -348,3 +348,154 @@ fn synthetic_pixels_follow_the_native_wire_limits() -> Result<()> {
     assert!(ordinary.app().events.is_empty());
     Ok(())
 }
+
+#[derive(Default)]
+struct FocusProbe {
+    sampled: std::cell::Cell<bool>,
+    quit: bool,
+    wakes: usize,
+    probe: Probe,
+}
+
+impl App for FocusProbe {
+    fn focused_input(&self) -> bool {
+        assert!(!self.sampled.replace(true));
+        true
+    }
+
+    fn quit_on_ctrl_c(&self) -> bool {
+        self.quit
+    }
+    fn wake(&mut self) -> Action {
+        self.wakes += 1;
+        Action::Redraw
+    }
+    fn event(&mut self, event: Event) -> Action {
+        self.probe.event(event)
+    }
+    fn draw(&mut self, ui: &mut Tidal) -> Result<()> {
+        self.probe.draw(ui)
+    }
+}
+
+#[test]
+fn focused_input_keeps_wakes_focus_and_builtin_exit() -> Result<()> {
+    let mut plain = Probe::default();
+    let mut legacy = TestScreen::new(&mut plain, 10, 2, Options::default())?;
+    legacy.feed(b"\x1b[Ox");
+    assert_eq!(
+        legacy.app().events,
+        [
+            Event::Focus(false),
+            Event::Key {
+                key: Key::Character('x'),
+                mods: Modifiers::default()
+            }
+        ]
+    );
+    for quit in [true, false] {
+        let mut app = FocusProbe {
+            quit,
+            ..Default::default()
+        };
+        let mut s = TestScreen::new(&mut app, 10, 2, Options::default())?;
+        assert!(s.app().sampled.get());
+        s.feed(b"\x1b[Ox\x1b[<0;1;1M\x1b[200~!\x03\x1b[201~");
+        assert_eq!(s.dispatch(Event::Unknown([0; 6])), Action::Ignore);
+        assert_eq!(s.wake(), Action::Redraw);
+        assert_eq!(s.app().wakes, 1);
+        s.feed(b"\x03");
+        assert_eq!(s.finished(), quit);
+        assert_eq!(s.app().probe.events, [Event::Focus(false)]);
+        if !quit {
+            s.feed(b"\x1b[I\x03");
+            assert_eq!(
+                s.app().probe.events,
+                [
+                    Event::Focus(false),
+                    Event::Focus(true),
+                    Event::Key {
+                        key: Key::Character('c'),
+                        mods: Modifiers {
+                            ctrl: true,
+                            ..Default::default()
+                        }
+                    }
+                ]
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn focus_loss_cancels_gestures() -> Result<()> {
+    use tidal_kit::{Button, MouseKind::*};
+    use Event::{Focus, PasteBegin, PasteByte, PasteEnd};
+    let mut app = FocusProbe::default();
+    let mut s = TestScreen::new(&mut app, 10, 2, Options::default())?;
+    let mouse = |button, kind| Event::Mouse {
+        button,
+        kind,
+        x: 0,
+        y: 0,
+        mods: Modifiers::default(),
+    };
+    let press = mouse(Button::Left, Press);
+    let drag = mouse(Button::Left, Move);
+    let release = mouse(Button::Left, Release);
+    let up = mouse(Button::None, Release);
+    let hover = mouse(Button::None, Move);
+    let wheel = mouse(Button::WheelUp, Press);
+    let right = mouse(Button::Right, Press);
+    s.dispatch(press);
+    s.dispatch(PasteBegin);
+    s.dispatch(Focus(false));
+    s.dispatch(right);
+    s.dispatch(PasteBegin);
+    s.dispatch(Focus(true));
+    for e in [
+        PasteByte(b'!'),
+        PasteEnd,
+        drag,
+        release,
+        mouse(Button::Right, Release),
+    ] {
+        assert_eq!(s.dispatch(e), Action::Ignore);
+    }
+    assert_eq!(
+        s.app().probe.events,
+        [press, PasteBegin, Focus(false), Focus(true)]
+    );
+
+    // Hover drops all buttons. A specific release drops only its own button.
+    for (event, expected) in [
+        (press, Action::Redraw),
+        (hover, Action::Redraw),
+        (release, Action::Ignore),
+        (wheel, Action::Redraw),
+        (press, Action::Redraw),
+        (right, Action::Redraw),
+        (drag, Action::Redraw),
+        (release, Action::Redraw),
+        (release, Action::Ignore),
+        (up, Action::Redraw),
+        (up, Action::Ignore),
+    ] {
+        assert_eq!(s.dispatch(event), expected, "{event:?}");
+    }
+    s.dispatch(press);
+    s.resize(8, 1)?;
+    assert_eq!(s.dispatch_mouse(release, None)?, Action::Redraw);
+
+    // A focus sequence inside pasted text remains literal.
+    s.feed(b"\x1b[200~\x1b[O\x1b[201~");
+    assert!(s.app().probe.events.ends_with(&[
+        PasteBegin,
+        PasteByte(27),
+        PasteByte(b'['),
+        PasteByte(b'O'),
+        PasteEnd
+    ]));
+    Ok(())
+}
