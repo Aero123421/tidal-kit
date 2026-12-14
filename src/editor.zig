@@ -694,7 +694,6 @@ pub const Editor = struct {
                 const has_caret = view.focused and at == e.current.cursor;
                 if (at >= r.start and at < r.end) style = highlight;
                 const x = gutter + (col -| left);
-                if (has_caret) c.setTextCursor(x, y);
                 if (data[offset] == '\t') {
                     c.fill(.{ .x = x, .y = y, .w = @min(end, next) - @max(col, left), .h = 1 }, ' ', style);
                     if (has_caret) c.put(x, y, ' ', caret);
@@ -702,6 +701,7 @@ pub const Editor = struct {
                     if (has_caret) style = caret;
                     _ = c.text(x, y, data[offset..][0..s.len], style);
                 } else if (has_caret) c.put(x, y, ' ', caret);
+                if (has_caret) c.setEditorCursor(x, y);
             }
             col = next;
             offset += s.len;
@@ -714,7 +714,7 @@ pub const Editor = struct {
             const x = gutter + col - left;
             if (view.focused and at == e.current.cursor) {
                 c.put(x, y, ' ', caret);
-                c.setTextCursor(x, y);
+                c.setEditorCursor(x, y);
             } else if (at >= r.start and at < r.end) c.put(x, y, ' ', highlight);
         }
     }
@@ -740,6 +740,21 @@ const eq = testing.expectEqualStrings;
 fn ctrl(cp: u21) input.Key {
     return .{ .code = .char, .cp = cp, .mods = .{ .ctrl = true } };
 }
+test "editor cursor is anchored after painting a tab, wide glyph or end of line" {
+    var e = try Editor.init(testing.allocator, "\t海", .{});
+    defer e.deinit();
+    var grid = try core.Grid.init(testing.allocator, 9, 2);
+    defer grid.deinit();
+    const c = grid.canvas();
+    for ([_]usize{ 0, 4, 6 }) |x| {
+        e.moveTo(.{ .row = 0, .column = x }, false);
+        e.draw(c, .{ .focused = true, .numbers = false });
+        try expect(grid.text_cursor.?.x == x);
+        c.put(if (x == 4) x + 1 else x, 0, 'x', .{});
+        try expect(grid.text_cursor == null);
+    }
+}
+
 test "editor indexes CRLF and navigates tabs, wide glyphs and combining marks" {
     var e = try Editor.init(testing.allocator, "a\t海e\u{301}\r\nb\n\ta愛\n", .{});
     defer e.deinit();

@@ -114,6 +114,9 @@ pub const Grid = struct {
     /// Requested input position in grid coordinates. The rendered caret is
     /// still part of the cells, independent of terminal cursor visibility.
     text_cursor: ?TextCursor = null,
+    // Zero for explicit input positions. Track both cells of a painted
+    // editor caret so even a write to its continuation releases the anchor.
+    editor_cursor_width: u2 = 0,
 
     pub const TextCursor = struct { x: u16, y: u16 };
 
@@ -138,6 +141,20 @@ pub const Grid = struct {
 
     pub fn canvas(self: *Grid) Canvas {
         return .{ .grid = self, .w = self.w, .h = self.h };
+    }
+
+    fn releaseCursor(self: *Grid) void {
+        self.text_cursor = null;
+        self.editor_cursor_width = 0;
+    }
+
+    // Check once per written run or fill, independent of dirty tracking.
+    // A later painter can cover a caret even with identical cell contents.
+    inline fn coverEditor(self: *Grid, left: usize, right: usize, top: usize, bottom: usize) void {
+        if (self.editor_cursor_width == 0) return;
+        const pos = self.text_cursor orelse return;
+        if (top <= pos.y and pos.y < bottom and left < right and
+            pos.x < right and left < pos.x + self.editor_cursor_width) self.releaseCursor();
     }
 
     pub fn markAll(self: *Grid) void {
@@ -196,6 +213,7 @@ pub const Layer = struct {
         const row = grid.cells[y * grid.w ..][0..grid.w];
         const dirty = &grid.dirty[y];
         const end = x + cells.len;
+        grid.coverEditor(x, end, y, y + 1);
         // Most apps clear before a draw. Skip the comparison for a span
         // the renderer already needs to inspect.
         if (x < dirty.lo or end > dirty.hi) {
@@ -210,7 +228,7 @@ pub const Layer = struct {
 
     /// Paint a crop into the view without scaling. A glyph clipped by
     /// capture, source offset or destination bounds is skipped as a unit.
-    /// The destination keeps its own input cursor.
+    /// Keep explicit input cursors. Covering an editor caret releases it.
     pub fn draw(self: Layer, c: Canvas, options: Options) void {
         const w = @min(c.w, self.w -| options.source_x);
         const h = @min(c.h, self.h -| options.source_y);
@@ -264,13 +282,25 @@ pub const Canvas = struct {
     pub fn setTextCursor(self: Canvas, x: usize, y: usize) void {
         if (x >= self.w or y >= self.h) return;
         self.grid.text_cursor = .{ .x = @intCast(self.ox + x), .y = @intCast(self.oy + y) };
+        self.grid.editor_cursor_width = 0;
+    }
+
+    /// Anchor to the leading cell of a caret after painting it. A subsequent
+    /// write over any part of this glyph releases the anchor. Restyling does
+    /// not. Use setTextCursor for positions independent of painted content.
+    pub fn setEditorCursor(self: Canvas, x: usize, y: usize) void {
+        if (x >= self.w or y >= self.h) return;
+        const cell = self.get(x, y);
+        if (cell.cp == 0) return;
+        self.setTextCursor(x, y);
+        self.grid.editor_cursor_width = if (cell.tail.wide) 2 else 1;
     }
 
     /// Release a cursor in this view without changing any text or colors.
     pub fn clearTextCursor(self: Canvas) void {
         const pos = self.grid.text_cursor orelse return;
         if (pos.x >= self.ox and pos.x - self.ox < self.w and pos.y >= self.oy and pos.y - self.oy < self.h)
-            self.grid.text_cursor = null;
+            self.grid.releaseCursor();
     }
 
     /// Mark a replacement span and repair any old wide glyph crossing an edge.
@@ -306,6 +336,7 @@ pub const Canvas = struct {
         const start = gy * self.grid.w;
         const row = self.grid.cells[start..][0..self.grid.w];
         if (self.grid.dirty[gy].hi == 0) self.grid.rows.include(gy, gy + 1);
+        self.grid.coverEditor(self.ox + x, self.ox + x + 1 + @as(usize, @intFromBool(wide)), gy, gy + 1);
         draw(row, &self.grid.dirty[gy], self.ox + x, .{ .cp = safe, .style = style, .tail = .{ .wide = wide } });
     }
 
@@ -320,6 +351,7 @@ pub const Canvas = struct {
         const left = self.ox + r.x;
         const right = left + r.w;
         const top = self.oy + r.y;
+        self.grid.coverEditor(left, right, top, top + r.h);
         self.grid.rows.include(top, top + r.h);
         if (!wide and r.w == self.grid.w) {
             @memset(self.grid.cells[top * r.w .. (top + r.h) * r.w], cell);
@@ -408,6 +440,7 @@ pub const Canvas = struct {
             bytes = bytes[g.len..];
             pos += g.width;
         }
+        self.grid.coverEditor(start, pos, gy, gy + 1);
         return pos - start;
     }
 
@@ -456,6 +489,41 @@ pub const Canvas = struct {
 
 test {
     _ = @import("layer_test.zig");
+}
+
+test "editor cursor follows only completed glyph writes and explicit anchors survive repaint" {
+    const t = std.testing;
+    var grid = try Grid.init(t.allocator, 9, 4);
+    defer grid.deinit();
+    const c = grid.canvas();
+    const v = c.view(.{ .x = 3, .y = 1, .w = 3, .h = 2 });
+    v.setEditorCursor(2, 1);
+    v.put(2, 1, '海', .{}); // Clipped before writing.
+    try t.expectEqual(2, v.text(0, 1, "ab海", .{}));
+    v.fill(.{ .w = 3, .h = 1 }, ' ', .{});
+    v.restyle(.{ .add = .{ .bold = true } });
+    try t.expectEqual(Grid.TextCursor{ .x = 5, .y = 2 }, grid.text_cursor.?);
+    _ = c.text(4, 2, "海", .{});
+    try t.expect(grid.text_cursor == null);
+    v.setEditorCursor(1, 1);
+    v.setEditorCursor(2, 1); // A continuation cannot take ownership.
+    v.put(0, 1, 'x', .{});
+    try t.expectEqual(4, grid.text_cursor.?.x);
+    try t.expectEqual(0, v.text(2, 1, "海", .{}));
+    try t.expect(grid.text_cursor != null);
+    v.view(.{ .x = 2, .y = 1, .w = 1, .h = 1 }).fill(.{ .w = 1, .h = 1 }, 'x', .{});
+    try t.expect(grid.text_cursor == null and v.get(1, 1).cp == ' ');
+    v.setEditorCursor(0, 0);
+    c.fill(.{ .y = 1, .w = c.w, .h = 2 }, ' ', .{});
+    try t.expect(grid.text_cursor == null);
+    v.setEditorCursor(0, 0);
+    v.setTextCursor(0, 0);
+    c.fill(c.bounds(), '_', .{});
+    v.put(0, 0, '海', .{});
+    _ = v.text(0, 0, "123", .{});
+    try t.expectEqual(Grid.TextCursor{ .x = 3, .y = 1 }, grid.text_cursor.?);
+    v.clear(.{});
+    try t.expect(grid.text_cursor == null);
 }
 
 test "invalid dimensions and partial allocation cleanup" {

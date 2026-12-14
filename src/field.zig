@@ -299,6 +299,10 @@ test "nested canvas caret, wide glyph clipping and absolute Shift drag" {
     try t.expectEqual(0, f.editor.cursor);
     f.draw(c, "", true, .{});
     try t.expect(c.get(0, 0).style.attrs.reverse and c.get(1, 0).style.attrs.reverse);
+    try t.expect(grid.text_cursor != null);
+    c.put(1, 0, '!', .{});
+    try t.expect(grid.text_cursor == null);
+    f.draw(c, "", true, .{});
     var drag = input.Mouse{ .x = 6, .y = 2, .button = .left, .kind = .move };
     try t.expectEqual(Result.moved, f.handle(.{ .mouse = drag }));
     try t.expectEqualStrings("海e\u{301}", f.editor.selected());

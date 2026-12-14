@@ -669,6 +669,7 @@ test "ABI snapshots are independent of ANSI output and reject short buffers atom
 // Process each slot once, then release the batch before committing the ANSI diff.
 comptime {
     if (builtin.target.cpu.arch.isWasm()) {
+        @export(&setEditorCursor, .{ .name = "_tidal_set_editor_cursor" });
         @export(&beginImages, .{ .name = "_tidal_images_begin" });
         @export(&beginExactImages, .{ .name = "_tidal_images_begin_exact" });
         @export(&imagesRepainted, .{ .name = "_tidal_images_repainted" });
@@ -681,6 +682,15 @@ comptime {
         @export(&hostStep, .{ .name = "_tidal_host_step" });
         @export(&hostPoll, .{ .name = "_tidal_host_poll" });
     }
+}
+
+fn setEditorCursor(handle: ?*Context, x: u32, y: u32, visible: u32) callconv(.c) u32 {
+    if (visible != 1) return tidal_set_text_cursor(handle, x, y, visible);
+    const ctx = handle orelse return 0;
+    const c = ctx.renderer.canvas();
+    if (x >= c.w or y >= c.h or c.get(x, y).cp == 0) return 0;
+    c.setEditorCursor(x, y);
+    return 1;
 }
 
 // Optional Node input channel. Keep the ABI 1 six-word parser unchanged.
@@ -1172,6 +1182,24 @@ test "extended ABI rejects unsupported settings without taking terminal ownershi
     try t.expectEqual(failed, pickMany("a\x00", 2, 2, 0, 0, null, null, 1));
     try t.expectEqual(777, result[0]);
     try t.expect(!active_session.load(.acquire));
+}
+
+test "private editor cursor bridge validates leading cells and tracks occlusion" {
+    const t = std.testing;
+    const ctx = tidal_create(4, 1).?;
+    defer tidal_destroy(ctx);
+    var pos: [2]u32 = undefined;
+    try t.expectEqual(2, tidal_text(ctx, 1, 0, 2, "海", "海".len, 1, 2, 0));
+    try t.expectEqual(1, setEditorCursor(ctx, 1, 0, 1));
+    try t.expectEqual(0, setEditorCursor(ctx, 2, 0, 1));
+    try t.expectEqual(0, setEditorCursor(ctx, 4, 0, 1));
+    try t.expectEqual(0, setEditorCursor(ctx, 0, 0, 2));
+    try t.expectEqual(1, tidal_text_cursor(ctx, &pos));
+    try t.expectEqual(1, tidal_text(ctx, 2, 0, 1, "x", 1, 1, 2, 0));
+    try t.expectEqual(0, tidal_text_cursor(ctx, &pos));
+    try t.expectEqual(1, setEditorCursor(ctx, 0, 0, 1));
+    try t.expectEqual(1, setEditorCursor(ctx, 0, 0, 0));
+    try t.expectEqual(0, tidal_text_cursor(ctx, &pos));
 }
 
 test "cell inspection expands all ten scalars and leaves output, cursor and image staging alone" {

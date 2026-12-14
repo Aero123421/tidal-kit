@@ -749,7 +749,7 @@ pub fn field(c: Canvas, editor: *Editor, placeholder: Text, focused: bool, theme
         label(row(c, 0, x, c.w - x), placeholder, .left, .{ .fg = theme.muted, .bg = style.bg });
         if (focused) {
             c.put(0, 0, ' ', caret);
-            c.setTextCursor(0, 0);
+            c.setEditorCursor(0, 0);
         }
         return;
     }
@@ -780,7 +780,7 @@ pub fn field(c: Canvas, editor: *Editor, placeholder: Text, focused: bool, theme
     if (glyph != null and needed <= c.w) {
         _ = c.text(x, 0, str[editor.cursor..][0..glyph.?.len], caret);
     } else c.put(x, 0, ' ', caret);
-    c.setTextCursor(x, 0);
+    c.setEditorCursor(x, 0);
 }
 
 const expect = std.testing.expect;

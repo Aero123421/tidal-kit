@@ -20,6 +20,28 @@ fn capture() !core.Layer {
     return layer;
 }
 
+test "layer covers editor cursor only in copied runs, even when cells compare equal" {
+    var layer = try capture();
+    defer layer.deinit();
+    var dst = try core.Grid.init(t.allocator, 10, 2);
+    defer dst.deinit();
+    const c = dst.canvas().view(.{ .x = 1, .y = 1, .w = 8, .h = 1 });
+    layer.draw(c, .{});
+    dst.markClean();
+    c.setEditorCursor(3, 0);
+    layer.draw(c, .{ .skip_spaces = true });
+    try t.expectEqual(4, dst.text_cursor.?.x);
+    layer.draw(c, .{});
+    try t.expect(dst.text_cursor == null and dst.rows.lo > dst.rows.hi);
+    c.setEditorCursor(0, 0);
+    const tiny = c.view(.{ .w = 1, .h = 1 });
+    layer.draw(tiny, .{ .source_x = 1 }); // Incomplete wide glyph.
+    layer.draw(tiny, .{ .source_x = 2 }); // Continuation.
+    try t.expect(dst.text_cursor != null);
+    layer.draw(tiny, .{ .skip_spaces = true });
+    try t.expect(dst.text_cursor == null);
+}
+
 test "a cell layer owns its crop after source destruction without moving the destination caret" {
     var layer = try capture();
     defer layer.deinit();
