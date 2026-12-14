@@ -199,3 +199,177 @@ test "slider ABI rejects corrupt or inconsistent state, including mid-drag" {
         try t.expectEqualDeep(unchanged, invalid);
     }
 }
+
+const Gesture = @import("gesture.zig");
+
+const GestureState = extern struct {
+    area: draw.Rect,
+    repeat_ms: u32,
+    slop_px: u32,
+    held: u32,
+    dragging: u32,
+    clicks: u32,
+    // Eleven reserved words. Keep four-byte alignment even on 64-bit hosts.
+    x: u32 = 0,
+    y: u32 = 0,
+    mods: u32 = 0,
+    pixel: [4]u32 = @splat(0),
+    released_lo: u32 = 0,
+    released_hi: u32 = 0,
+    padding: [2]u32 = @splat(0),
+
+    fn decode(s: GestureState) ?Gesture {
+        if (!validRect(s.area) or s.slop_px > 65535 or s.held > 1 or s.dragging > 1 or
+            s.clicks > 3 or s.padding[0] != 0 or s.padding[1] != 0) return null;
+        var g = Gesture{
+            .area = s.area.area(),
+            .repeat_ms = s.repeat_ms,
+            .slop_px = @intCast(s.slop_px),
+            .held = s.held == 1,
+            .dragging = s.dragging == 1,
+            .clicks = s.clicks,
+            .released_ms = (@as(u64, s.released_hi) << 32) | s.released_lo,
+        };
+        const cell_only = std.mem.allEqual(u32, &s.pixel, 0);
+        if (g.dragging != (g.held and g.clicks == 0)) return null;
+        if (!g.held and g.clicks == 0) {
+            if (!cell_only or s.x != 0 or s.y != 0 or s.mods != 0 or g.released_ms != 0) return null;
+            return g;
+        }
+        if (g.held and g.released_ms != 0) return null;
+        if (s.x < s.area.x or s.x - s.area.x >= s.area.w or s.y < s.area.y or s.y - s.area.y >= s.area.h) return null;
+        const press = eventWords(.{ 2, 0, 0, s.mods, s.x, s.y });
+        g.origin = (event(&press, if (cell_only) null else &s.pixel) orelse return null).mouse;
+        return g;
+    }
+
+    fn encode(g: Gesture) GestureState {
+        const m = g.origin;
+        const mods = m.mods;
+        return .{
+            .area = draw.Rect.fromRect(g.area),
+            .repeat_ms = g.repeat_ms,
+            .slop_px = g.slop_px,
+            .held = @intFromBool(g.held),
+            .dragging = @intFromBool(g.dragging),
+            .clicks = g.clicks,
+            .x = @intCast(m.x),
+            .y = @intCast(m.y),
+            .mods = @as(u32, @intFromBool(mods.ctrl)) | (@as(u32, @intFromBool(mods.alt)) << 1) | (@as(u32, @intFromBool(mods.shift)) << 2),
+            .pixel = if (m.pixel) |p| .{ p.x, p.y, p.cell_w, p.cell_h } else @splat(0),
+            .released_lo = @truncate(g.released_ms),
+            .released_hi = @intCast(g.released_ms >> 32),
+        };
+    }
+};
+
+comptime {
+    std.debug.assert(@sizeOf(GestureState) == 80 and @alignOf(GestureState) == 4);
+}
+
+export fn tidal_gesture_init(state: ?*GestureState, repeat_ms: u32, slop_px: u32) u32 {
+    if (slop_px > 65535) return 0;
+    (state orelse return 0).* = GestureState.encode(.{ .repeat_ms = repeat_ms, .slop_px = @intCast(slop_px) });
+    return 1;
+}
+
+export fn tidal_gesture_sync(state: ?*GestureState, raw: ?*const draw.Rect) u32 {
+    const target = state orelse return failed;
+    const area = raw orelse return failed;
+    if (!validRect(area.*)) return failed;
+    var g = target.decode() orelse return failed;
+    const r = g.sync(area.area());
+    target.* = GestureState.encode(g);
+    return @intFromEnum(r);
+}
+
+export fn tidal_gesture_cancel(state: ?*GestureState) u32 {
+    const target = state orelse return failed;
+    var g = target.decode() orelse return failed;
+    const r = g.cancel();
+    target.* = GestureState.encode(g);
+    return @intFromEnum(r);
+}
+
+export fn tidal_gesture_event(state: ?*GestureState, words: ?*const [6]u32, pixel: ?*const [4]u32, now_ms: u64) u32 {
+    const target = state orelse return failed;
+    const ev = event(words, pixel) orelse return failed;
+    var g = target.decode() orelse return failed;
+    const r = g.handle(ev, now_ms);
+    target.* = GestureState.encode(g);
+    return @intFromEnum(r);
+}
+
+test "gesture ABI preserves exact timestamps across words and rejects wraparound" {
+    const t = std.testing;
+    const area = draw.Rect{ .x = 5, .y = 2, .w = 1, .h = 1 };
+    const down = eventWords(.{ 2, 0, 0, 7, 5, 2 });
+    const up = eventWords(.{ 2, 3, 1, 0, 5, 2 });
+    const px = [4]u32{ 55, 44, 10, 20 };
+    const end = std.math.maxInt(u64);
+    var s: GestureState = undefined;
+    try t.expectEqual(1, tidal_gesture_init(&s, std.math.maxInt(u32), 65535));
+    try t.expectEqual(0, tidal_gesture_sync(&s, &area));
+    const initial = s;
+    const cases = [_]struct { press: u64, release: u64, count: u32 }{
+        .{ .press = 0, .release = 1, .count = 1 },
+        .{ .press = 0x100000000, .release = 0x100000000, .count = 2 }, // exactly UINT32_MAX later
+        .{ .press = 0x200000000, .release = end, .count = 1 }, // one beyond the window
+        .{ .press = end, .release = end, .count = 2 },
+        .{ .press = 0, .release = 1, .count = 1 }, // clock moved backwards
+    };
+    for (cases) |case| {
+        try t.expectEqual(1, tidal_gesture_event(&s, &down, &px, case.press));
+        try t.expectEqual(case.count, s.clicks);
+        try t.expectEqual(3, tidal_gesture_event(&s, &up, &px, case.release));
+        try t.expectEqual(case.release, s.decode().?.released_ms);
+    }
+    try t.expectEqual(1, tidal_gesture_event(&s, &down, &px, 2));
+    const drag = eventWords(.{ 2, 0, 2, 0, 7, 2 });
+    const outside = [4]u32{ 75, 44, 10, 20 };
+    try t.expectEqual(2, tidal_gesture_event(&s, &drag, &outside, 3));
+    try t.expect(s.dragging == 1 and s.held == 1 and s.clicks == 0);
+    try t.expectEqual(4, tidal_gesture_event(&s, &up, &px, 4));
+    try t.expectEqualDeep(initial, s);
+    try t.expectEqual(1, tidal_gesture_event(&s, &down, null, 5));
+    try t.expectEqual(5, tidal_gesture_cancel(&s));
+    try t.expectEqualDeep(initial, s);
+}
+
+test "gesture ABI rejects invalid events, geometry and unused state without mutation" {
+    const t = std.testing;
+    var s: GestureState = undefined;
+    const down = eventWords(.{ 2, 0, 0, 0, 5, 2 });
+    const area = draw.Rect{ .x = 5, .y = 2, .w = 1, .h = 1 };
+    try t.expectEqual(0, tidal_gesture_init(null, 0, 0));
+    try t.expectEqual(1, tidal_gesture_init(&s, 400, 0));
+    try t.expectEqual(0, tidal_gesture_sync(&s, &area));
+    const initial = s;
+    s.mods = 1;
+    try t.expectEqual(failed, tidal_gesture_cancel(&s));
+    s = initial;
+    try t.expectEqual(1, tidal_gesture_event(&s, &down, &.{ 55, 44, 10, 20 }, 0));
+    const held = s;
+    try t.expectEqual(0, tidal_gesture_init(&s, 400, 65536));
+    try t.expectEqual(failed, tidal_gesture_sync(&s, null));
+    try t.expectEqual(failed, tidal_gesture_sync(&s, &.{ .x = failed, .y = 2, .w = 1, .h = 1 }));
+    try t.expectEqual(failed, tidal_gesture_event(&s, null, null, 0));
+    try t.expectEqual(failed, tidal_gesture_event(&s, &eventWords(.{ 2, 0, 1, 8, 5, 2 }), null, 0));
+    try t.expectEqual(failed, tidal_gesture_event(&s, &down, &.{ 45, 44, 10, 20 }, 0));
+    try t.expectEqualDeep(held, s);
+    inline for (.{ "slop_px", "held", "dragging", "clicks", "mods", "x", "y", "released_hi", "released_lo" }) |name| {
+        var invalid = held;
+        @field(invalid, name) = failed;
+        const unchanged = invalid;
+        try t.expectEqual(failed, tidal_gesture_cancel(&invalid));
+        try t.expectEqualDeep(unchanged, invalid);
+    }
+    s.pixel[2] = 0;
+    try t.expectEqual(failed, tidal_gesture_cancel(&s));
+    s = held;
+    s.dragging = 1;
+    try t.expectEqual(failed, tidal_gesture_cancel(&s));
+    s = held;
+    s.padding[1] = 1;
+    try t.expectEqual(failed, tidal_gesture_cancel(&s));
+}

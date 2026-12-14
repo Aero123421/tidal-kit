@@ -678,6 +678,31 @@ uint32_t tidal_pane_unproject(const tidal_pane_map *map, double x, double y, uin
 uint32_t tidal_pane_pointer(const tidal_pane_map *map, const uint32_t words[6], const uint32_t pixel[4],
                             uint32_t mode, double out[2]);
 
+/* Primary-button gestures for one target. Init returns 1 on success, 0 on
+ * failure. Suggested repeat_ms 400 (0 disables grouping), slop_px 3 (0..65535
+ * per axis within a cell). Sync the absolute clipped hit area after layout.
+ * Feed all events including out-of-area releases, with monotonic milliseconds
+ * and optional pixel coordinates as for sliders. Keep your own press anchor.
+ * Read held, dragging and clicks (1..3 on press and click, 0 on drag).
+ * CLICKED is immediate. RELEASED ends a drag, possibly with no prior motion.
+ * Use the final coordinates in both cases. Cancel on capture loss. Resizing
+ * the area, blur, keys and paste begin also reset the sequence. Continue
+ * routing unrelated events even if they cancel a hold. Sync, cancel and
+ * event return a tidal_gesture_result or UINT32_MAX on invalid input with
+ * state unchanged. Treat reserved words as opaque. */
+typedef struct tidal_gesture {
+    tidal_rect area;
+    uint32_t repeat_ms, slop_px, held, dragging, clicks, reserved[11];
+} tidal_gesture;
+enum tidal_gesture_result {
+    TIDAL_GESTURE_IGNORED = 0, TIDAL_GESTURE_PRESSED, TIDAL_GESTURE_DRAGGED,
+    TIDAL_GESTURE_CLICKED, TIDAL_GESTURE_RELEASED, TIDAL_GESTURE_CANCELLED
+};
+uint32_t tidal_gesture_init(tidal_gesture *state, uint32_t repeat_ms, uint32_t slop_px);
+uint32_t tidal_gesture_sync(tidal_gesture *state, const tidal_rect *area);
+uint32_t tidal_gesture_cancel(tidal_gesture *state);
+uint32_t tidal_gesture_event(tidal_gesture *state, const uint32_t words[6], const uint32_t pixel[4], uint64_t now_ms);
+
 /* Step slider. Init before use. Read value, maximum, page and dragging.
  * All other fields are private. Maximum is 1..2147483647, value 0..maximum,
  * page 1..maximum (0 on init selects ceil(maximum/10)). Init and set return
