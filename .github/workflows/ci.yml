@@ -55,6 +55,7 @@ jobs:
       - run: python tests/sheet.py --prefix zig-out -v
       - run: python tests/timings.py --prefix zig-out -v
       - run: python tests/easing.py --prefix zig-out -v
+      - run: python tests/palette.py --prefix zig-out -v
       - run: python tests/platform_console.py
       - name: Install a typed Python wheel and check an external application
         if: runner.os == 'Linux'
@@ -244,6 +245,10 @@ jobs:
           python -I tests/picker_parity.py --prefix zig-out --static
           python -I tests/interaction_parity.py --prefix zig-out
           python -I tests/interaction_parity.py --prefix zig-out --static
+          python tests/color_parity.py --prefix zig-out
+          python tests/color_parity.py --prefix zig-out --static
+          python tests/palette_clients.py --prefix zig-out
+          python tests/palette_clients.py --prefix zig-out --static
           python -I tests/document_parity.py --prefix zig-out
           python -I tests/document_parity.py --prefix zig-out --static
           python -I tests/trace_parity.py --prefix zig-out

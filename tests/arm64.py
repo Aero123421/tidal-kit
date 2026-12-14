@@ -75,7 +75,12 @@ def packaged_tests(runner, work, apps):
                          cwd=work, capture_output=True, check=True, timeout=10)
     if css.stderr or css.stdout != b"200ms cubic-bezier(0.42, 0, 1, 1)\n":
         raise AssertionError(("easing", css.stdout, css.stderr))
-    print("PASS packaged logs, stream, sheet, timings and easing exports", flush=True)
+    palette = subprocess.run([*runner, apps / "palette", "--high", "--print", "--bg", "000", "--accent", "444"],
+                             cwd=work, capture_output=True, check=True, timeout=10)
+    colors = json.loads(palette.stdout)
+    if palette.stderr or colors["accent"] != "#b2b2b2" or colors["bg"] != "#000000" or len(colors) != 6:
+        raise AssertionError(("palette", palette.stdout, palette.stderr))
+    print("PASS packaged logs, stream, sheet, timings, easing and palette exports", flush=True)
 
 
 def terminal_tests(runner, work, choose):

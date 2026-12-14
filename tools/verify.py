@@ -12,7 +12,7 @@ from tempfile import TemporaryDirectory
 
 BASE = Path(__file__).resolve().parents[1]
 APPS = ("demo", "studio", "hybrid", "inspect", "scroll-form", "gallery", "editor", "logs", "sheet", "timings",
-        "easing", "projects", "commands", "jobs", "worker", "stream", "choose", "changes", "compose", "tidal-review")
+        "easing", "palette", "projects", "commands", "jobs", "worker", "stream", "choose", "changes", "compose", "tidal-review")
 POSIX_TARGETS = ("linux-x64", "linux-arm64", "macos-arm64")
 STATIC_TARGETS = (*POSIX_TARGETS, "windows-x64")
 
@@ -188,6 +188,14 @@ def smoke(build=None, expect=None):
         if result.stderr or result.stdout != b"275ms cubic-bezier(0.42, 0, 0.58, 1)\n":
             raise ValueError(f"Unexpected timing curve: {result!r}")
         print(f"PASS {name} easing --css")
+        binary = dist / "bin" / ("palette.exe" if sys.platform == "win32" else "palette")
+        result = subprocess.run([str(binary), "--bg", "000", "--accent", "444", "--high"],
+                                input=b"", capture_output=True, cwd=tmp, timeout=10, check=True)
+        if result.stderr or json.loads(result.stdout) != {
+                "bg": "#000000", "fg": "#f5f1e7", "muted": "#a9a7a1", "edge": "#5c5c5c",
+                "accent": "#b2b2b2", "selected": "#161616"}:
+            raise ValueError(f"Unexpected theme from palette: {result!r}")
+        print(f"PASS {name} palette --high")
         binary = dist / "bin" / ("stream.exe" if sys.platform == "win32" else "stream")
         summary = subprocess.check_output([str(binary), "--once"], input="海\r\nERROR\nend".encode(),
                                           stderr=subprocess.PIPE, cwd=tmp, timeout=10)
