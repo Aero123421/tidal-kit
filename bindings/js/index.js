@@ -638,6 +638,25 @@ export class Tidal {
     this.#coverEditor(x, y, width, 1);
   }
 
+  tiles({ x, y, width, height }, count, { minWidth, minHeight, gapX = 0, gapY = 0,
+    maxColumns = 0, maxRows = 0, first = 0, reveal = 0xffffffff }) {
+    this.#open();
+    const w = this.#wasm;
+    if (!w.tidal_tiles_layout || !w.tidal_tiles_rect || !w.tidal_tiles_hit || !w.tidal_tiles_step)
+      throw new Error("Tiles requires a matching tidal.wasm");
+    uint(count, "count", 0xffffffff);
+    uint(first, "first", 0xffffffff);
+    uint(reveal, "reveal", 0xffffffff);
+    const args = [x, y, width, height, minWidth, minHeight, gapX, gapY, maxColumns, maxRows];
+    for (const n of args) uint(n, "tile dimension", 8192);
+    // Four bounds words, six options and the eleven-word layout snapshot.
+    const ptr = this.#words(21);
+    writeWords(new DataView(w.memory.buffer, ptr, 40), 0, args);
+    if (!w.tidal_tiles_layout(ptr, count, ptr + 16, first, reveal, ptr + 40))
+      throw new RangeError("Tiles require positive minima and bounds ending within 8192 cells");
+    return new Tiles(key, this, ptr + 40);
+  }
+
   placePopup(bounds, anchor, { width, height, side = "below", align = "start",
     gap = 0, policy = "flip" }) {
     this.#open();
@@ -1840,6 +1859,44 @@ function drawTrace(ui, area, values, { x, y, width, height, extent = null, style
 function readRect(data, offset = 0) {
   return { x: data.getUint32(offset, true), y: data.getUint32(offset + 4, true),
     width: data.getUint32(offset + 8, true), height: data.getUint32(offset + 12, true) };
+}
+
+/** Absolute geometry of one page. Retain no view into shared Wasm scratch. */
+export class Tiles {
+  #screen;
+  #state;
+  constructor(token, ui, ptr) {
+    if (token !== key) throw new TypeError("Use ui.tiles(area, count, options)");
+    this.#screen = ui;
+    this.#state = new Uint8Array(inputCore(ui).memory.buffer, ptr, 44).slice();
+    const data = new DataView(this.#state.buffer);
+    this.area = Object.freeze(readRect(data));
+    this.count = data.getUint32(16, true);
+    this.first = data.getUint32(20, true);
+    this.end = data.getUint32(24, true);
+    this.columns = data.getUint32(28, true);
+    this.rows = data.getUint32(32, true);
+    this.gapX = data.getUint32(36, true);
+    this.gapY = data.getUint32(40, true);
+    Object.freeze(this);
+  }
+
+  #query(op, a, b) {
+    const ptr = screenScratch(this.#screen, 15), w = inputCore(this.#screen);
+    if (!Number.isInteger(a) || a < 0 || a > 0xffffffff ||
+        !Number.isInteger(b) || b < 0 || b > 0xffffffff) return null;
+    new Uint8Array(w.memory.buffer, ptr, 44).set(this.#state);
+    if (op === "rect") {
+      if (!w.tidal_tiles_rect(ptr, a, ptr + 44)) return null;
+      return readRect(new DataView(w.memory.buffer, ptr + 44, 16));
+    }
+    const index = (op === "hit" ? w.tidal_tiles_hit(ptr, a, b) : w.tidal_tiles_step(ptr, a, b)) >>> 0;
+    return index === 0xffffffff ? null : index;
+  }
+
+  rect(index) { return this.#query("rect", index, 0); }
+  hit(x, y) { return this.#query("hit", x, y); }
+  step(index, code) { return this.#query("step", index, codes.indexOf(code)); }
 }
 
 /** Geometry only. Samples can be reused as soon as trace() returns. */

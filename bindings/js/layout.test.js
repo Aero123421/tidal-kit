@@ -426,3 +426,85 @@ test("focused picks use painted rows across keyboard scrolling and retire blocke
   focus.reset();
   assert.equal(viewport.activationIndex, null);
 });
+
+test("tiles round uneven cells into an absolute grid with gutters and a ragged last row", async t => {
+  const ui = await screen(t);
+  const area = ui.region({ x: 5, y: 1, width: 18, height: 8 });
+  const opts = { minWidth: 5, minHeight: 3, gapX: 1, gapY: 1, first: 5 };
+  const p = ui.tiles(area, 11, opts);
+  assert.deepEqual(p.area, { x: 5, y: 1, width: 18, height: 8 });
+  assert.deepEqual([p.count, p.columns, p.rows, p.gapX, p.gapY, p.first, p.end], [11, 3, 2, 1, 1, 3, 9]);
+  assert.deepEqual(p.rect(3), { x: 5, y: 1, width: 5, height: 3 });
+  assert.deepEqual(p.rect(8), { x: 17, y: 5, width: 6, height: 4 });
+  assert.equal(p.rect(2), null);
+  assert.equal(p.rect(9), null);
+  const last = ui.tiles(area, 11, { ...opts, reveal: 10 });
+  assert.deepEqual([last.first, last.end], [6, 11]);
+  assert.equal(ui.tiles(area, 11, { ...opts, first: 10, reveal: 2 }).first, 0);
+  // Cross-check every hit, including both gaps, the unused slot and margins.
+  const painted = new Map();
+  for (let i = last.first; i < last.end; i++) {
+    const rect = last.rect(i);
+    for (let y = rect.y; y < rect.y + rect.height; y++)
+      for (let x = rect.x; x < rect.x + rect.width; x++) painted.set(y * ui.width + x, i);
+  }
+  for (let y = 0; y < ui.height; y++)
+    for (let x = 0; x < ui.width; x++) assert.equal(last.hit(x, y), painted.get(y * ui.width + x) ?? null);
+  assert.equal(p.hit(5, 1), 3);
+  for (const [index, code, to] of [[0, "left", null], [2, "right", null], [6, "up", 3],
+    [0, "page_down", 6], [10, "page_up", 4], [8, "down", 10], [8, "page_down", 10],
+    [0, "end", 10], [10, "home", 0], [1, "right", 2], [1, "left", 0],
+    [10, "end", null], [11, "home", null], [0, "enter", null]])
+    assert.equal(p.step(index, code), to, index + " " + code);
+});
+
+test("tiles keep capacity for empty data, shrink into tiny areas and navigate full u32 counts", async t => {
+  const ui = await screen(t);
+  const opts = { minWidth: 1, minHeight: 1 };
+  const area = { x: 8188, y: 8190, width: 4, height: 2 };
+  const empty = ui.tiles(area, 0, { ...opts, maxColumns: 2, maxRows: 1 });
+  assert.deepEqual([empty.columns, empty.rows, empty.first, empty.end], [2, 1, 0, 0]);
+  assert.equal(empty.rect(0), null);
+  assert.equal(empty.hit(area.x, area.y), null);
+  assert.equal(empty.step(0, "right"), null);
+  for (const dim of ["width", "height"]) {
+    const hidden = ui.tiles({ ...area, [dim]: 0 }, 10, opts);
+    assert.deepEqual([hidden.columns, hidden.rows, hidden.first, hidden.end], [0, 0, 0, 0]);
+    assert.equal(hidden.step(0, "end"), null);
+  }
+  const one = ui.tiles(area, 11, { minWidth: 99, minHeight: 20, gapX: 8192, reveal: 40 });
+  assert.deepEqual(one.rect(10), area);
+  const max = 0xffffffff;
+  const p = ui.tiles(area, max, { ...opts, first: max });
+  assert.deepEqual([p.first, p.end, p.hit(8190, 8191), p.hit(8191, 8191)], [max - 7, max, max - 1, null]);
+  assert.equal(p.step(0, "end"), max - 1);
+  assert.equal(p.step(max - 4, "down"), max - 1);
+  assert.deepEqual(p.rect(max - 1), { x: 8190, y: 8191, width: 1, height: 1 });
+  assert.equal(p.rect(-2), null);
+  assert.equal(p.hit(8190 + 2 ** 32, 8191), null);
+  assert.equal(p.step(0.5, "end"), null);
+});
+
+test("tile snapshots validate inputs and survive reentry, scratch reuse and resize until disposal", async t => {
+  const ui = await screen(t);
+  const area = { x: 3, y: 4, width: 10, height: 3 };
+  const opts = { minWidth: 4, minHeight: 2 };
+  for (const bad of [{ minWidth: 0 }, { minHeight: -1 }, { first: 1.1 }, { gapX: 8193 },
+    { maxRows: 1.5 }, { reveal: 2 ** 32 }]) assert.throws(() => ui.tiles(area, 1, { ...opts, ...bad }), RangeError);
+  assert.throws(() => ui.tiles(area, 2 ** 32, opts), RangeError);
+  assert.throws(() => ui.tiles({ ...area, x: 8190 }, 1, opts), RangeError);
+  const p = ui.tiles(area, 8, { ...opts, get first() { return ui.tiles(area, 3, opts).end; } });
+  assert.ok(Object.isFrozen(p) && Object.isFrozen(p.area));
+  area.x = 1;
+  p.rect(2).x = 100;
+  ui.measure("x".repeat(240000));
+  ui.resize(1, 1);
+  assert.equal(p.area.x, 3);
+  assert.equal(p.hit(3, 4), 2);
+  assert.equal(p.rect(2).x, 3);
+  assert.equal(p.step(2, "page_down"), 4);
+  assert.throws(() => ui.tiles(area, 1, { ...opts, get gapY() { ui.destroy(); return 1; } }), /closed/);
+  assert.throws(() => p.rect(2), /closed/);
+  assert.throws(() => p.hit(3, 4), /closed/);
+  assert.throws(() => p.step(2, "up"), /closed/);
+});

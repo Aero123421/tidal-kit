@@ -133,6 +133,39 @@ export interface PopupPlacement {
 }
 export interface PopupOptions extends PopupPlacement { width: number; height: number }
 export interface Popup { area: Required<Bounds>; side: PopupSide }
+export interface TileOptions {
+  /** Positive cell sizes. A single tile may shrink to fit the available area. */
+  minWidth: number;
+  minHeight: number;
+  gapX?: number;
+  gapY?: number;
+  /** Zero (default) removes the cap on that axis. */
+  maxColumns?: number;
+  maxRows?: number;
+  /** Preferred first item. Aligned to a row and clamped to the last page. */
+  first?: number;
+  /** Scroll as little as possible to include this item. */
+  reveal?: number;
+}
+/** Immutable page geometry. Query while the screen is open. Recompute after resize. */
+export declare class Tiles {
+  private constructor();
+  readonly area: Readonly<Required<Bounds>>;
+  readonly count: number;
+  readonly first: number;
+  /** Exclusive upper bound of the visible indices. */
+  readonly end: number;
+  readonly columns: number;
+  readonly rows: number;
+  readonly gapX: number;
+  readonly gapY: number;
+  /** Absolute cells, or null for an item outside this page. */
+  rect(index: number): Required<Bounds> | null;
+  /** Absolute cells. Gutters and unused slots miss. */
+  hit(x: number, y: number): number | null;
+  /** Arrow, page, home or end navigation across pages. Null for no move. */
+  step(index: number, code: KeyCode): number | null;
+}
 export type Wrap = "word" | "glyph";
 export interface WrappedTextOptions extends Bounds, Style {
   /** First wrapped row to display, zero-based. */
@@ -436,6 +469,8 @@ export declare class Tidal {
   resize(width: number, height: number): void;
   /** Borrow a clipped drawing area with local coordinates and no frame ownership. */
   region(bounds?: Bounds): Region;
+  /** Lay out up to 2^32−1 items in absolute cells with constant storage. */
+  tiles(area: Required<Bounds>, count: number, options: TileOptions): Tiles;
   /** Absolute geometry only. Pass a Region as bounds or provide an explicit rectangle.
    * Returns null when the anchor is outside or no cells fit. */
   placePopup(bounds: Required<Bounds>, anchor: PopupAnchor, options: PopupOptions): Popup | null;

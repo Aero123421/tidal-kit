@@ -464,6 +464,50 @@ For a custom overlay, keep `begin`, `prepare` and `invalidate` synchronous. On e
 
 Use `focus.bounds()` to position a popup beside the focused control or `focus.bounds("save")` to locate a button in a test. Both read the last draw without running layout again. The result is a copy of the clipped layout rectangle in absolute cells. Hidden, disabled and out-of-scope controls return `undefined`. For partially covered controls, only the uncovered cells accept presses.
 
+### Browse a virtual grid of cards
+
+For a launcher or contact sheet, keep the selected index and paint only `[page.first, page.end)`. This example supports arrow keys, Page Up/Down, Home, End and clicks. Escape exits.
+
+```js
+import { Attr, runApp } from "tidal-kit";
+
+let selected = 0;
+/** @type {import("tidal-kit").Tiles | undefined} */
+let page;
+await runApp({
+  mouse: true,
+  draw(ui) {
+    ui.clear();
+    page = ui.tiles(ui.region(), 100_000, {
+      minWidth: 14, minHeight: 3, gapX: 1, gapY: 1,
+      first: page?.first, reveal: selected,
+    });
+    for (let i = page.first; i < page.end; i++) {
+      const rect = page.rect(i);
+      if (!rect) continue;
+      const card = ui.region(rect);
+      const active = i === selected;
+      const bg = active ? 0x15535e : 0x202638;
+      card.clear(bg);
+      card.text(0, Math.floor(card.height / 2), (active ? "> " : "  ") + "Run " + (i + 1),
+        { bg, attrs: active ? Attr.bold : 0 });
+    }
+  },
+  onEvent(event, { stop }) {
+    if (event.type === "key") {
+      if (event.code === "escape") return stop();
+      selected = page?.step(selected, event.code) ?? selected;
+    } else if (event.type === "mouse" && event.kind === "press" && event.button === "left") {
+      selected = page?.hit(event.x, event.y) ?? selected;
+    }
+  },
+});
+```
+
+Pass a region or an absolute cell rectangle to `ui.tiles`. Set `maxColumns` or `maxRows` to cap capacity. A single tile shrinks to fit a narrow pane. Empty panes yield no items. `rect` and `hit` use absolute cells. Gutters and unused slots return `null` from `hit`. `step` can leave the page and returns `null` when no move is possible. Arrows never wrap.
+
+The immutable snapshot stays tied to its open screen. It retains its original geometry across resizes. Replace it on each layout and discard it when changing the data so a stale click cannot select a different record. If the pane can collapse, keep the last nonempty page’s `first` separately.
+
 ### Separate clicks from drags
 
 Create `const g = ui.gesture({ repeatMs: 400, slopPx: 3 })` once per interactive region. During each draw call `g.sync(region)`. In your event handler call `g.handle(event, Math.floor(performance.now()))`. Use the event clock for this, since an idle app may go minutes between draws.
