@@ -3,6 +3,10 @@
 const std = @import("std");
 const Dir = std.fs.Dir;
 
+// Match files created with writeFile, including the caller's umask. The
+// source SDK may be installed in a read-only package store.
+const copy_options: Dir.CopyFileOptions = .{ .override_mode = std.fs.File.default_mode };
+
 const sdk_files = [_][]const u8{
     "skills/tidal-kit/SKILL.md",
     "build.zig",
@@ -71,7 +75,7 @@ fn copySources(dest: Dir, path: []const u8, ext: []const u8) !void {
     var it = source.iterate();
     while (try it.next()) |entry| {
         if (entry.kind == .file and std.mem.endsWith(u8, entry.name, ext))
-            try source.copyFile(entry.name, target, entry.name, .{});
+            try source.copyFile(entry.name, target, entry.name, copy_options);
     }
 }
 
@@ -191,7 +195,7 @@ pub fn main() !void {
     };
     var project = try root.openDir(dest, .{});
     defer project.close();
-    try root.copyFile(source, project, "main.zig", .{});
+    try root.copyFile(source, project, "main.zig", copy_options);
     try project.writeFile(.{ .sub_path = "README.md", .data = guide(template) });
     try project.writeFile(.{ .sub_path = "build.zig", .data = script });
     try project.writeFile(.{ .sub_path = "build.zig.zon", .data = manifest });
@@ -209,7 +213,7 @@ pub fn main() !void {
     try sdk.makeDir("starter");
     try sdk.makeDir("tools");
     try sdk.makePath("skills/tidal-kit");
-    for (sdk_files) |file| try root.copyFile(file, sdk, file, .{});
-    try root.copyFile("starter/README.md", sdk, "README.md", .{});
+    for (sdk_files) |file| try root.copyFile(file, sdk, file, copy_options);
+    try root.copyFile("starter/README.md", sdk, "README.md", copy_options);
     std.debug.print("Created {s} in {s}. From that directory run zig build test, then zig build run. Edit main.zig to customize the app.\n", .{ @tagName(template), dest });
 }

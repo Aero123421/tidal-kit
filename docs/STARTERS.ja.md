@@ -32,6 +32,18 @@ zig build new -- my-app --template projects
 
 [Projects](../examples/projects.zig) を自分のデータで使うときは、名前と選択リストの作業領域を実行中ずっと保持します。プレビューには `self.search.selected()` を使います。`Projects.event` で `self.search.confirmable()` を呼ぶと、確定できる場合に元の配列の添字が得られます。貼り付けが拒否された直後や更新前の検索結果をクリックした場合は `null` になることがあります。
 
+### 読み取り専用の SDK を使う
+
+SDK が共有ディレクトリにある場合は、Zig のローカルキャッシュとプロジェクトを自分の作業場所に置きます。SDK のルートから、まだ存在しないプロジェクト名を指定してください。
+
+```sh
+zig build --cache-dir "$HOME/.cache/tidal-new" new -- "$HOME/my-app" --template projects
+cd "$HOME/my-app"
+zig build test
+```
+
+`main.zig` とアプリに同梱する Tidal のソースには、通常のファイル作成時と同じ権限が適用されます。共有 SDK を変更せずにアプリを編集できます。
+
 ### ほかの Zig のひな形を選ぶ
 
 | SDK のルートで実行するコマンド | 試す操作 |

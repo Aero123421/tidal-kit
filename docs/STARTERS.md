@@ -32,6 +32,21 @@ Try resizing below 60 columns. Details move below the list and the activity char
 
 When adapting [Projects](../examples/projects.zig), keep the names and picker storage alive. Use `self.search.selected()` for the preview. In `Projects.event`, `self.search.confirmable()` gives the original array index when the selection is safe to act on. It can return `null` after a rejected paste or a click on stale results.
 
+### Use a read-only SDK
+
+If the SDK is installed in a shared directory, put Zig's local cache and
+the new project in your own workspace. Run this from the SDK root with an
+unused project name.
+
+```sh
+zig build --cache-dir "$HOME/.cache/tidal-new" new -- "$HOME/my-app" --template projects
+cd "$HOME/my-app"
+zig build test
+```
+
+The generator uses your normal file creation permissions for `main.zig`
+and the local copy of Tidal. You can edit the app without modifying the SDK.
+
 ### Choose another Zig template
 
 | From the SDK root | What to try |

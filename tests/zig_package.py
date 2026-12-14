@@ -106,6 +106,11 @@ with TemporaryDirectory(prefix="tidal downstream ") as temp:
                 raise RuntimeError(f"Missing {path} should be diagnosed before creating a project: {message!r}")
         finally:
             (work / "held").rename(dep / path)
+    # A system-wide SDK can be read-only. Its permissions must not propagate
+    # to the user's editable app, including files copied into the vendor tree.
+    if os.name == "posix":
+        for path in ("examples/projects.zig", "src/root.zig", "tools/new.zig", "starter/README.md"):
+            (dep / path).chmod(0o400)
     generate("--template", "projects", "Before")
     if (dep / "Before/main.zig").read_bytes() != (dep / "examples/projects.zig").read_bytes():
         raise RuntimeError("Template before destination selected the wrong source")
@@ -135,6 +140,10 @@ with TemporaryDirectory(prefix="tidal downstream ") as temp:
             raise RuntimeError("Project generator did not preserve an existing directory")
         # The generator must neither omit files nor pull in local caches.
         sdk = app / "vendor/tidal"
+        if os.name == "posix":
+            for path in (main, sdk / "src/root.zig", sdk / "tools/new.zig", sdk / "README.md"):
+                if not path.stat().st_mode & 0o200:
+                    raise RuntimeError(f"Generated a read-only file: {path}")
         actual = file_set(sdk)
         if expected != actual:
             raise RuntimeError(f"Generated SDK differs from tarball: {expected ^ actual}")
