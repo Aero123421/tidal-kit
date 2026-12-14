@@ -26,6 +26,8 @@ class Composer:
         self.hint_color = theme.accent if theme else 0x6BEBD2
         self.divider_color = theme.edge if theme else 0x46576B
         self.saved = self.confirming = self.pending = False
+        self.window_focused = True
+        self.reset_regions = False
         self.suspended: Optional[int] = None
         self.message = ""
 
@@ -38,6 +40,12 @@ class Composer:
             ui.text(x, y, value, fg=fg, bg=theme.bg, attrs=attrs, max_width=max_width)
 
         self.pending = False
+        if self.reset_regions:
+            # On libraries predating invalidate(), retire the paste owner
+            # before restoring the same control IDs.
+            self.suspended = self.focus.current or self.suspended
+            self.focus.sync(ui, [], modal=self.confirming)
+            self.reset_regions = False
         w, h = ui.width, ui.height
         if w < 48 or h < 6:
             self.suspended = self.focus.current or self.suspended
@@ -103,18 +111,31 @@ class Composer:
             # Esc can dismiss the dialog while all regions are hidden.
             self.suspended = CLEAR
         self.confirming = opened
+        self.message = ""
+        return self.retire()
+
+    def retire(self) -> Action:
         # Retire the old buttons now. Esc and Ctrl+S bypass the router,
         # so also guard the handler until the next draw.
         self.pending = True
         try:
             self.focus.invalidate()
         except NotImplementedError:
-            pass  # Older libraries rely on the handler guard alone.
-        self.message = ""
+            self.reset_regions = True
         return Action.REDRAW
 
     def on_event(self, event: Event) -> Optional[Action]:
-        if self.pending:
+        if isinstance(event, FocusEvent):
+            if self.window_focused == event.focused:
+                return None
+            self.window_focused = event.focused
+            if not event.focused:
+                self.focus.route(event)  # Cancel held buttons on older libraries too.
+                self.draft.handle(event)
+            # A resize can repaint an inactive window. Wait for a fresh
+            # foreground frame before accepting shortcuts or routed input.
+            return self.retire()
+        if not self.window_focused or self.pending:
             return None
         if event == KeyEvent("escape"):
             return self.dialog(False) if self.confirming else Action.QUIT

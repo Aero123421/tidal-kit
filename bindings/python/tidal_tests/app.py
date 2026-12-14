@@ -261,6 +261,46 @@ class TestApp(unittest.TestCase):
                 bind.return_value.tidal_app_open_ex.assert_called_once_with(1, 0, 0x111, 0)
 
     @unittest.skipUnless(sys.platform in ("linux", "darwin"), "Requires a POSIX PTY")
+    def test_terminal_focus_out_never_edits_or_prints(self) -> None:
+        import subprocess
+        from pathlib import Path
+
+        script = r"""
+import fcntl, os, struct, termios, tidal
+if hasattr(tidal, "__path__"):
+    from tidal.examples.snippets import Composer
+else:
+    from snippets import Composer
+from tidal import App, Focus, Picker, TextArea
+
+master, slave = os.openpty()
+fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 8, 64, 0, 0))
+os.dup2(slave, 0)
+os.dup2(slave, 1)
+before = termios.tcgetattr(slave)
+phase = 0
+def draw(ui):
+    global phase
+    editor.draw(ui)
+    if phase == 0:
+        phase = 1
+        os.write(master, b"\x1b[O\t\x1b[200~old\x1b[201~\t\t\r\x13\x1b[I")
+    elif phase == 1 and editor.window_focused:
+        phase = 2
+        os.write(master, b"\t\x1b[200~new\x1b[201~\x13")
+
+with Picker(["one"]) as picker, TextArea("notes") as draft, Focus(6) as focus:
+    editor = Composer(picker, draft, focus)
+    with App(mode="mono") as app:
+        app.run(draw, editor.on_event)
+    assert phase == 2 and editor.saved and draft.text == "notesnew", (phase, editor.saved, draft.text)
+assert termios.tcgetattr(slave) == before
+"""
+        flag = "-I" if sys.flags.isolated else "-E"
+        subprocess.run([sys.executable, flag, "-c", script], cwd=Path(tidal.__file__).parent,
+                       check=True, timeout=10)
+
+    @unittest.skipUnless(sys.platform in ("linux", "darwin"), "Requires a POSIX PTY")
     def test_ctrl_c_terminal(self):
         import subprocess
         from pathlib import Path
