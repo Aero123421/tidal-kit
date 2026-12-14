@@ -485,6 +485,37 @@ Windows のコマンドプロンプトでは SDK のルートで次のコマン�
 
 検索部品では `Choice.CHOSEN` を確認してから `selected` に対応する処理を実行します。検索語は UTF-8 で 1,024 バイト以内です。`Choice.REJECTED` の場合は再描画し、検索語の編集、選択の移動、初期化のいずれかを行ってから確定します。`TextArea.handle` の戻り値は `Edit.EDITED`、`MOVED`、`IGNORED`、`REJECTED` です。途中で切れた貼り付けや拒否された編集は文書を変更しません。文書の上限は 1 MiB です。入力先ではない Picker や TextArea には描画時に `focused=False` を渡します。
 
+### Enter で何が確定するかをボタンに表示する
+
+`Picker` と `MultiPicker` の描画後に、読み取り専用の `can_confirm` でボタンの有効・無効を、`confirmation` で表示する文言を決められます。どちらも**このチェックアウト**の Python モジュールと共有ライブラリが必要です。共有ライブラリが v2.0.0 の場合、従来の描画や入力は使えますが、どちらのプロパティを読んでも `NotImplementedError` が発生します。
+
+次の例では絞り込み後に Kyoto だけが見えます。Tokyo のチェックが残っているため、Enter で確定するのは Tokyo です。
+
+```python
+from tidal import Choice, KeyEvent, MultiPicker, PasteEvent, PickConfirmation, Tidal
+
+with Tidal(36, 6) as ui, MultiPicker(["Tokyo", "Kyoto"]) as stops:
+    stops.set_checked(0)
+    stops.handle(PasteEvent(b"Kyoto"))
+    stops.draw(ui, height=5)
+    assert stops.selected == 1
+    state: PickConfirmation = stops.confirmation
+    enabled: bool = stops.can_confirm
+    label = "Apply checks" if state is PickConfirmation.CHECKED else "Apply row"
+    ui.button(0, 5, 18, 1, label, disabled=not enabled)
+    if enabled and stops.handle(KeyEvent("enter")) is Choice.CHOSEN:
+        assert stops.checked == (0,)
+```
+
+プロパティを読んでもチェックや選択は変わりません。`PickConfirmation` のうち、Enter で確定できるのは次の 2 通りです。
+
+- `CURRENT` はカーソルのある行を確定します。`MultiPicker` でチェックが 1 件もない場合、Enter でその行にチェックが付きます。
+- `CHECKED` はチェックした全項目を確定します。絞り込みで全件が隠れた場合も同じです。
+
+`STALE` なら再描画してから読み直します。`TOO_SMALL` や `UNREADABLE` なら描画領域を広げるか、読めるラベルを用意します。`NO_MATCHES` なら検索語を変えます。`PENDING_PASTE` なら貼り付けの完了を待ち、`REJECTED` なら検索語の編集、選択の移動、初期化のいずれかを行います。
+
+判定は読み取った時点で修飾キーなしの Enter を渡した場合のものです。フォーカス、無効状態、入力値の検証はアプリ側で管理し、`handle` が `Choice.CHOSEN` を返したときだけ結果を反映します。
+
 ### 狭い領域に合わせて下書きを折り返す
 
 描画前に `height_for_width` で必要な高さを求めます。次の例では下矢印キーで表示上の 2 行目にある「blue」の先頭に移動します。文書は 1 行のままです。

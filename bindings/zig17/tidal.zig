@@ -274,6 +274,22 @@ pub const Picker = struct {
 
     pub const Result = union(enum) { ignored, changed, rejected, cancelled, chosen: usize };
 
+    /// Plain Enter inside a picker. Values match tidal_pick_confirmation.
+    pub const Confirmation = enum(u32) {
+        current = 1,
+        checked = 2,
+        pending_paste = 3,
+        rejected = 4,
+        too_small = 5,
+        stale = 6,
+        no_matches = 7,
+        unreadable = 8,
+
+        pub fn canConfirm(self: Confirmation) bool {
+            return self == .current or self == .checked;
+        }
+    };
+
     /// The allocator is used only to pack the UTF-8 labels for the native copy.
     pub fn init(allocator: std.mem.Allocator, labels: []const []const u8) !Picker {
         try checkAbi();
@@ -314,6 +330,13 @@ pub const Picker = struct {
     pub fn selected(self: Picker) ?usize {
         const n = c.tidal_picker_selected(self.handle);
         return if (n == 0) null else n - 1;
+    }
+
+    /// Read without sending an event. Null means an older SDK or an unknown
+    /// status. The host still owns focus, routing and validation.
+    pub fn confirmation(self: Picker) ?Confirmation {
+        if (!@hasDecl(c, "tidal_picker_confirmation")) return null;
+        return std.enums.fromInt(Confirmation, c.tidal_picker_confirmation(self.handle));
     }
 
     /// Route every event of a paste, including its boundaries, in order.

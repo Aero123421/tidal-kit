@@ -117,8 +117,8 @@ pub use viewport::{ImageViewport, Sampling};
 pub use virtual_list::{TileOptions, Tiles, VirtualList};
 pub use widgets::{
     arrange, Align, Arrangement, Bar, BarOptions, ButtonState, EditResult, MultiPickResult,
-    MultiPicker, PickResult, Picker, Plot, SearchOptions, TextArea, TextAreaState, Theme, Track,
-    TrackSpec,
+    MultiPicker, PickConfirmation, PickResult, Picker, Plot, SearchOptions, TextArea,
+    TextAreaState, Theme, Track, TrackSpec,
 };
 
 pub const MAX_TEXT_BYTES: usize = 1 << 20;

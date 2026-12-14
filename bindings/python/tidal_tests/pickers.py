@@ -10,7 +10,7 @@ from unittest.mock import patch
 import tidal
 from tidal import (
     Action, App, Attr, Choice, DesignSystem, Focus, KeyEvent, MouseEvent, MultiPicker, PartPatch,
-    PasteEvent, Picker, Region, TestScreen, Theme, Tidal, pick, pick_many,
+    PasteEvent, PickConfirmation, Picker, Region, TestScreen, Theme, Tidal, pick, pick_many,
 )
 
 from .support import legacy_app_api
@@ -166,6 +166,78 @@ if result is not None:
 
 
 class TestMultiPicker(unittest.TestCase):
+    def test_confirmation_follows_live_picker_and_last_draw(self):
+        for kind in (Picker, MultiPicker):
+            with self.subTest(kind=kind), kind(["Tokyo", "Kyoto"]) as p, Tidal(36, 5) as ui:
+                p.draw(ui, width=4, height=1)
+                self.assertIs(p.confirmation, PickConfirmation.TOO_SMALL)
+                self.assertFalse(p.can_confirm)
+                p.draw(ui, height=1)
+                self.assertIs(p.confirmation, PickConfirmation.CURRENT)
+                p.handle(KeyEvent("down"))
+                self.assertIs(p.confirmation, PickConfirmation.STALE)
+                self.assertFalse(p.can_confirm)
+                p.draw(ui, height=1, disabled=True)
+                self.assertTrue(p.can_confirm)  # Host controls routing even when painted disabled.
+                self.assertIs(p.confirmation, PickConfirmation.CURRENT)
+                self.assertEqual(p.selected, 1)
+                if kind is MultiPicker:
+                    self.assertEqual(p.checked, ())
+                self.assertIs(p.handle(KeyEvent("enter")), Choice.CHOSEN)
+                if kind is MultiPicker:
+                    self.assertEqual(p.checked, (1,))
+                for name in ("confirmation", "can_confirm"):
+                    with self.assertRaises(AttributeError):
+                        setattr(p, name, None)
+                for invalid in (0, 99):
+                    with patch.object(p._api, "confirmation", return_value=invalid), self.assertRaises(RuntimeError):
+                        _ = p.can_confirm
+            with self.assertRaises(RuntimeError):
+                _ = p.confirmation
+
+    def test_confirmation_paste_and_hidden_checks(self):
+        for kind in (Picker, MultiPicker):
+            with self.subTest(kind=kind), kind(["Tokyo", "Kyoto"]) as p, Tidal(36, 5) as ui:
+                # Observe the native begin marker inside an otherwise atomic PasteEvent.
+                p._dispatch(tidal._EVENT.pack(4, 0, 0, 0, 0, 0))
+                self.assertIs(p.confirmation, PickConfirmation.PENDING_PASTE)
+                self.assertFalse(p.can_confirm)
+                p.reset()
+                p.handle(PasteEvent(b"missing"))
+                p.draw(ui)
+                self.assertIsNone(p.selected)
+                self.assertIs(p.confirmation, PickConfirmation.NO_MATCHES)
+                self.assertFalse(p.can_confirm)
+                if kind is MultiPicker:
+                    p.set_checked(0)
+                    self.assertIs(p.confirmation, PickConfirmation.CHECKED)
+                    self.assertTrue(p.can_confirm)
+                    self.assertIs(p.handle(KeyEvent("enter")), Choice.CHOSEN)
+                    self.assertEqual(p.checked, (0,))
+                p.handle(PasteEvent(b"bad", truncated=True))
+                p.draw(ui)
+                self.assertIs(p.confirmation, PickConfirmation.REJECTED)
+                self.assertFalse(p.can_confirm)
+                self.assertIs(p.handle(KeyEvent("enter")), Choice.REJECTED)
+
+    def test_confirmation_is_optional_on_older_libraries(self):
+        lib = tidal._library(None)
+
+        class Legacy:
+            def __getattr__(self, name):
+                if name == "tidal_picker_confirmation":
+                    raise AttributeError(name)
+                return getattr(lib, name)
+
+        with patch("tidal._library", return_value=Legacy()), Tidal(36, 5) as ui:
+            for kind in (Picker, MultiPicker):
+                with self.subTest(kind=kind), kind(["Tokyo"]) as p:
+                    p.draw(ui)
+                    for name in ("confirmation", "can_confirm"):
+                        with self.assertRaisesRegex(NotImplementedError, "Rebuild Tidal.*confirmation"):
+                            getattr(p, name)
+                    self.assertIs(p.handle(KeyEvent("enter")), Choice.CHOSEN)
+
     def test_system_parts_focus_and_rejection_for_both_pickers(self):
         system = DesignSystem(styles=(PartPatch("marker", fg=0xFF9E7D),
                                       PartPatch("body", fg=0xC7DCEA),
@@ -232,6 +304,8 @@ class TestMultiPicker(unittest.TestCase):
                 p.draw(ui)
                 p.handle(MouseEvent("left", "press", 1, 2))
                 self.assertEqual(p.selected, 1)
+                self.assertIs(p.confirmation, PickConfirmation.UNREADABLE)
+                self.assertFalse(p.can_confirm)
                 self.assertEqual(p.handle(enter), Choice.IGNORED)
                 p.handle(KeyEvent("down"))
                 self.assertEqual(p.handle(enter), Choice.IGNORED)

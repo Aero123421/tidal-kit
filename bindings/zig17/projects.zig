@@ -13,7 +13,8 @@ const Projects = struct {
             .event => |e| e,
         };
         switch (try self.picker.update(event)) {
-            .ignored => return .keep,
+            // Paste boundaries can change the hint without editing the query.
+            .ignored => return if (event.kind == t.c.TIDAL_PASTE_BEGIN or event.kind == t.c.TIDAL_PASTE_END) .redraw else .keep,
             .changed, .rejected => return .redraw,
             .cancelled => return .quit,
             .chosen => |i| {
@@ -34,12 +35,16 @@ const Projects = struct {
         };
         canvas.clear(theme.bg);
         const header: u32 = @intFromBool(canvas.h >= 4);
+        try self.picker.draw(canvas, .{ .x = 0, .y = header, .w = canvas.w, .h = canvas.h - header }, true, &theme);
         if (header != 0) {
+            // A resize can change which labels fit. Check the painted picker.
+            const ready = if (self.picker.confirmation()) |state| state.canConfirm() else false;
             var buf: [128]u8 = undefined;
-            const title = try std.fmt.bufPrint(&buf, "Projects ({d})   Enter print   Esc cancel", .{self.picker.count()});
+            const title = try std.fmt.bufPrint(&buf, "Projects ({d}){s}   Esc cancel", .{
+                self.picker.count(), if (ready) "   Enter print" else "",
+            });
             _ = try canvas.text(0, 0, title, .{ .fg = theme.accent, .bg = theme.bg, .attrs = t.c.TIDAL_BOLD });
         }
-        try self.picker.draw(canvas, .{ .x = 0, .y = header, .w = canvas.w, .h = canvas.h - header }, true, &theme);
     }
 };
 
@@ -74,6 +79,51 @@ pub fn main(init: std.process.Init) !void {
     }
 }
 
+const has_confirmation = @hasDecl(t.c, "tidal_picker_confirmation");
+
+fn expectHint(screen: *t.TestScreen(Projects), expected: t.Picker.Confirmation) !void {
+    const state: ?t.Picker.Confirmation = screen.model.picker.confirmation();
+    try std.testing.expectEqual(if (has_confirmation) expected else null, state);
+    var buf: [4096]u8 = undefined;
+    const grid = try screen.snapshot(&buf);
+    try std.testing.expectEqual(has_confirmation and expected == .current, std.mem.find(u8, grid, "Enter print") != null);
+    try std.testing.expect(std.mem.find(u8, grid, "Esc cancel") != null);
+}
+
+test "print hint follows paste boundaries, rejected input and no matches" {
+    const expect = std.testing.expect;
+    var model = Projects{ .picker = try t.Picker.init(std.testing.allocator, &labels) };
+    defer model.picker.deinit();
+    var screen = try t.TestScreen(Projects).init(&model, 60, 8);
+    defer screen.deinit();
+    try expect(try screen.step());
+    try expectHint(&screen, .current);
+    try screen.feed("\x1b[200~");
+    try expect(try screen.step());
+    try expectHint(&screen, .pending_paste);
+    try screen.feed("\x1b[201~");
+    try expect(try screen.step());
+    try expectHint(&screen, .current);
+    try screen.feed("\x1b[200~bad\ninput\x1b[201~");
+    try expect(try screen.step());
+    try expectHint(&screen, .rejected);
+    try expect(model.picker.selected() == 0);
+    try screen.feed("zzz");
+    try expect(try screen.step());
+    try expectHint(&screen, .no_matches);
+    try screen.feed("\r");
+    try expect(!screen.finished and model.choice == null);
+}
+
+test "unreadable highlighted labels do not advertise printing" {
+    var model = Projects{ .picker = try t.Picker.init(std.testing.allocator, &.{" "}) };
+    defer model.picker.deinit();
+    var screen = try t.TestScreen(Projects).init(&model, 60, 8);
+    defer screen.deinit();
+    _ = try screen.step();
+    try expectHint(&screen, .unreadable);
+}
+
 test "split UTF-8 paste filters projects and prints the original label" {
     var model = Projects{ .picker = try t.Picker.init(std.testing.allocator, &labels) };
     defer model.picker.deinit();
@@ -92,6 +142,7 @@ test "split UTF-8 paste filters projects and prints the original label" {
     try std.testing.expectEqual(1, model.picker.selected().?);
     try screen.resize(1, 1);
     try std.testing.expect(try screen.step());
+    try std.testing.expectEqual(if (has_confirmation) t.Picker.Confirmation.too_small else null, model.picker.confirmation());
     // The selection is preserved, but Enter must never pick an invisible label.
     try screen.feed("\r");
     try std.testing.expect(!screen.finished and model.choice == null);
@@ -101,6 +152,20 @@ test "split UTF-8 paste filters projects and prints the original label" {
     try screen.feed("\r");
     try std.testing.expect(screen.finished);
     try std.testing.expectEqual(1, model.choice.?);
+}
+
+test "compact preview needs repaint before confirming a new selection" {
+    var model = Projects{ .picker = try t.Picker.init(std.testing.allocator, &labels) };
+    defer model.picker.deinit();
+    var screen = try t.TestScreen(Projects).init(&model, 40, 1);
+    defer screen.deinit();
+    _ = try screen.step();
+    try screen.feed("\x1b[B");
+    try std.testing.expectEqual(if (has_confirmation) t.Picker.Confirmation.stale else null, model.picker.confirmation());
+    try std.testing.expect(model.picker.selected() == 1 and model.choice == null);
+    try screen.resize(60, 8);
+    _ = try screen.step();
+    try expectHint(&screen, .current);
 }
 
 test "rejected paste blocks Enter and lone Escape cancels" {

@@ -242,6 +242,31 @@ toggles a row, and Shift+Up or Shift+Down extends the range. Use
 read `indices, err := picker.Checked()`.
 `Selected()` tracks the preview row separately. `Reset()` clears all checks.
 
+### Check what Enter would accept
+
+**Checkout only.** Use this Go package with the matching header and native library. The v2.0.0 downloads lack this API.
+
+Call `p.CanConfirm()` after drawing to decide whether to show an Enter hint. It returns `(bool, error)`. To explain the action, use `p.Confirmation()` instead. Both work with `NewPicker` and `NewMultiPicker` without changing the selection or any checks.
+
+```go
+func enterHint(p *tidal.Picker) (string, error) {
+    status, err := p.Confirmation()
+    if err != nil { return "", err }
+    switch status {
+    case tidal.ConfirmCurrent:
+        return "Enter Select row", nil
+    case tidal.ConfirmChecked:
+        return "Enter Accept checked", nil
+    default:
+        return "", nil
+    }
+}
+```
+
+Only those two states allow plain Enter. A checklist accepts all checks, including hidden rows, even with zero matches. Without checks it accepts and checks the current row. If you see `ConfirmStale`, redraw before retrying. On a single line, moving between identical labels can require a redraw even with no visible change. Your app still owns focus, disabled state and validation. Send the actual key to `Handle` and commit only on `PickChosen` or `PickConfirmed`.
+
+**日本語**　この機能は開発版の Go パッケージ、ヘッダー、ネイティブライブラリを組み合わせて使います。v2.0.0 配布版では使えません。`CanConfirm()` は Enter で確定できるかを、`Confirmation()` はその理由を、状態を変えずに返します。`ConfirmCurrent` は現在の行、`ConfirmChecked` は検索で隠れた項目を含むチェック済みの全件が対象です。1 行表示では同名の行に移動しただけでも `ConfirmStale` になるため、再描画してください。実際の確定には `Handle` の結果を使います。
+
 ### Style an embedded picker
 
 **Checkout only.** Use this checkout's Go package, header and runtime together. The v2.0.0 download supports `Draw`. The new `DrawStyled` method works with both `NewPicker` and `NewMultiPicker`. Start with `tidal.DesignSystem{}` for Harbor, or pass the same system you use to draw the surrounding panel.

@@ -663,3 +663,83 @@ fn checkbox_reserves_mark_and_leaves_other_rows_intact() -> Result<()> {
     assert!(ui.snapshot()?.contains("Next"));
     Ok(())
 }
+
+#[test]
+fn confirmation_explains_identical_previews_without_sending_enter() -> Result<()> {
+    use tidal_kit::PickConfirmation::*;
+    let mut p = Picker::new(&["Release", "Release"])?;
+    assert_eq!(p.confirmation(), Current); // Headless use.
+    let mut ui = Tidal::new(18, 1)?;
+    let area = ui.area();
+    p.draw(&mut ui, area, true, Theme::default())?;
+    let before = ui.snapshot()?;
+    p.handle(key(Key::Down));
+    assert_eq!(p.confirmation(), Stale);
+    assert!(!p.can_confirm());
+    assert_eq!(p.handle(key(Key::Enter)), PickResult::Ignored);
+    p.draw(&mut ui, area, true, Theme::default())?;
+    assert_eq!(ui.snapshot()?, before);
+    assert_eq!(p.confirmation(), Current);
+    assert!(p.can_confirm());
+    assert_eq!(p.handle(key(Key::Enter)), PickResult::Chosen(1));
+
+    p.handle(Event::PasteBegin);
+    p.handle(Event::PasteByte(b'z'));
+    assert_eq!(p.confirmation(), PendingPaste);
+    assert!(!p.can_confirm());
+    p.handle(Event::PasteEnd);
+    assert_eq!(p.confirmation(), NoMatches);
+    p.handle(Event::PasteBegin);
+    p.handle(Event::PasteByte(0));
+    p.handle(Event::PasteEnd);
+    assert_eq!(p.confirmation(), Rejected);
+
+    let mut wide = Picker::new(&["海"])?;
+    wide.draw(&mut ui, Rect::new(0, 0, 5, 1), true, Theme::default())?;
+    assert_eq!(wide.confirmation(), TooSmall);
+    ui.resize(1, 3)?;
+    wide.draw(&mut ui, Rect::new(0, 0, 1, 3), true, Theme::default())?;
+    assert_eq!(wide.confirmation(), Unreadable);
+    for reason in [
+        Invalid,
+        PendingPaste,
+        Rejected,
+        TooSmall,
+        Stale,
+        NoMatches,
+        Unreadable,
+    ] {
+        assert!(!reason.can_confirm());
+    }
+    Ok(())
+}
+
+#[test]
+fn checklist_confirmation_includes_hidden_checks_without_toggling() -> Result<()> {
+    use tidal_kit::{DesignState, DesignSystem, PickConfirmation::*};
+    let mut p = MultiPicker::new(&["docs", "build"])?;
+    assert_eq!(p.confirmation(), Current);
+    assert!(p.can_confirm());
+    assert!(p.checked()?.is_empty());
+    p.set_checked(0, true)?;
+    p.handle(key(Key::Character('z')));
+    let mut ui = Tidal::new(24, 4)?;
+    let area = ui.area();
+    p.draw_styled(
+        &mut ui,
+        area,
+        DesignState::DISABLED,
+        &DesignSystem::default(),
+    )?;
+    assert_eq!(p.selected(), None);
+    assert_eq!(p.confirmation(), Checked); // Disabled is paint-only.
+    assert!(p.can_confirm());
+    p.handle(Event::PasteBegin);
+    assert_eq!(p.confirmation(), PendingPaste);
+    assert!(!p.can_confirm());
+    p.handle(Event::PasteEnd);
+    assert_eq!(p.confirmation(), Checked);
+    assert_eq!(p.handle(key(Key::Enter)), MultiPickResult::Confirmed);
+    assert_eq!(p.checked()?, [0]);
+    Ok(())
+}

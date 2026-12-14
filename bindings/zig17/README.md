@@ -152,6 +152,11 @@ The inline example reserves up to eight rows below the prompt.
   bytes. A rejected paste blocks Enter until an edit, navigation or reset.
   `.chosen` carries the original zero-based index. Handle `.cancelled`
   separately from `.ignored`. Use `count()` and `selected()` for previews.
+  With a current SDK, call `picker.confirmation()` after drawing to
+  [check the Enter action](../../docs/CHOOSE.md#explain-why-enter-is-unavailable)
+  without consuming input. The optional result is `null` for an older SDK
+  such as v2.0.0 or an unknown status. The example keeps the Enter key
+  active but omits the print hint when the status is unknown.
   The last `draw` determines mouse hit testing. Pass `null` for the default
   theme. For other native widgets, `event.words()` encodes the six
   little-endian words expected by the SDK.

@@ -827,6 +827,37 @@ Use `with` to own a native control. Call `control.draw(ui, x, y, width, height)`
 
 Check for `Choice.CHOSEN` before acting on `selected` or, for `MultiPicker`, `checked`. A highlighted, disabled or rejected choice never authorizes an action. Queries are limited to 1,024 UTF-8 bytes. After `Choice.REJECTED`, redraw the control and edit, navigate or reset it before confirming. `TextArea.handle` returns `Edit.EDITED`, `MOVED`, `IGNORED` or `REJECTED`. Truncated pastes and rejected edits leave the document intact. The maximum document size is 1 MiB. Use `focused=False` when drawing an inactive picker or editor.
 
+### Show what Enter will accept
+
+After drawing a `Picker` or `MultiPicker`, use the read-only `can_confirm` to enable an action and `confirmation` to label it. Both require the Python module and native library from **this checkout**. With the v2.0.0 native library, reading either property raises `NotImplementedError`. Existing drawing and input calls still work.
+
+Here the filter shows Kyoto, but Enter accepts Tokyo because its check survives filtering.
+
+```python
+from tidal import Choice, KeyEvent, MultiPicker, PasteEvent, PickConfirmation, Tidal
+
+with Tidal(36, 6) as ui, MultiPicker(["Tokyo", "Kyoto"]) as stops:
+    stops.set_checked(0)
+    stops.handle(PasteEvent(b"Kyoto"))
+    stops.draw(ui, height=5)
+    assert stops.selected == 1
+    state: PickConfirmation = stops.confirmation
+    enabled: bool = stops.can_confirm
+    label = "Apply checks" if state is PickConfirmation.CHECKED else "Apply row"
+    ui.button(0, 5, 18, 1, label, disabled=not enabled)
+    if enabled and stops.handle(KeyEvent("enter")) is Choice.CHOSEN:
+        assert stops.checked == (0,)
+```
+
+Reading either property leaves the picker unchanged. Only two `PickConfirmation` values enable Enter.
+
+- `CURRENT` accepts the highlighted row. With no existing checks, Enter also checks that row in a multi-picker.
+- `CHECKED` accepts all checked rows, even when the filter hides every one of them.
+
+For `STALE`, redraw before checking again. For `TOO_SMALL` or `UNREADABLE`, give the picker more room or use a readable label. For `NO_MATCHES`, change the filter. Wait for `PENDING_PASTE` to finish. After `REJECTED`, edit the query, move the selection or reset the picker.
+
+These properties describe plain Enter at the time of the read. Your app still controls focus, disabled state and validation. Apply the result only when `handle` returns `Choice.CHOSEN`.
+
 ### Share a picker style with a panel
 
 With the Python module and native library from **this checkout** (after v2.0.0), pass the same `system` to the panel and to `Picker.draw` or `MultiPicker.draw`. This example highlights the current row marker and keeps a check on Tokyo while Kyoto has keyboard focus.

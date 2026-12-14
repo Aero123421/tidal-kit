@@ -763,8 +763,8 @@ func (p *Picker) Count() (int, error) {
 	return int(C.tidal_picker_count(st.ptr)), nil
 }
 
-// Selected reports a zero-based index in the original slice. If there are no
-// matches, ok is false.
+// Selected reports a zero-based preview index in the original slice. If there
+// are no matches, ok is false. Use Confirmation to check what Enter would do.
 func (p *Picker) Selected() (index int, ok bool, err error) {
 	st, err := p.acquire()
 	if err != nil {
@@ -779,6 +779,49 @@ func (p *Picker) Selected() (index int, ok bool, err error) {
 		return 0, false, ErrABI
 	}
 	return int(n) - 1, true, nil
+}
+
+// PickConfirmation describes plain Enter on an embedded picker right now.
+type PickConfirmation uint32
+
+const (
+	ConfirmInvalid      PickConfirmation = C.TIDAL_CONFIRM_INVALID       // No valid result.
+	ConfirmCurrent      PickConfirmation = C.TIDAL_CONFIRM_CURRENT       // Accept the highlighted row, checking it in a multi picker.
+	ConfirmChecked      PickConfirmation = C.TIDAL_CONFIRM_CHECKED       // Accept all checks, including filtered-out rows.
+	ConfirmPendingPaste PickConfirmation = C.TIDAL_CONFIRM_PENDING_PASTE // Wait for the paste to finish.
+	ConfirmRejected     PickConfirmation = C.TIDAL_CONFIRM_REJECTED      // Input was rejected. Edit, move or reset.
+	ConfirmTooSmall     PickConfirmation = C.TIDAL_CONFIRM_TOO_SMALL     // Give the picker more space.
+	ConfirmStale        PickConfirmation = C.TIDAL_CONFIRM_STALE         // Redraw the changed preview or result list.
+	ConfirmNoMatches    PickConfirmation = C.TIDAL_CONFIRM_NO_MATCHES    // No matching row or checked set.
+	ConfirmUnreadable   PickConfirmation = C.TIDAL_CONFIRM_UNREADABLE    // The highlighted label cannot fit.
+)
+
+// CanConfirm reports whether this result permits confirmation.
+func (c PickConfirmation) CanConfirm() bool {
+	return c == ConfirmCurrent || c == ConfirmChecked
+}
+
+// Confirmation checks plain Enter without sending a key, changing checks or
+// consuming a pending paste. The app still controls focus, disabled state and
+// validation. Forward the actual key to Handle and use its result to commit.
+func (p *Picker) Confirmation() (PickConfirmation, error) {
+	st, err := p.acquire()
+	if err != nil {
+		return ConfirmInvalid, err
+	}
+	defer st.mu.Unlock()
+	result := PickConfirmation(C.tidal_picker_confirmation(st.ptr))
+	if result < ConfirmCurrent || result > ConfirmUnreadable {
+		return ConfirmInvalid, ErrABI
+	}
+	return result, nil
+}
+
+// CanConfirm checks whether plain Enter would accept the current row or
+// the checked set. Use Confirmation for the reason when blocked.
+func (p *Picker) CanConfirm() (bool, error) {
+	result, err := p.Confirmation()
+	return result.CanConfirm(), err
 }
 
 // Checked returns a snapshot of all checked zero-based indices in original

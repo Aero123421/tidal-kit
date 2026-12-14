@@ -988,3 +988,93 @@ func TestLightThemeMarkdownAndDiff(t *testing.T) {
 		verify("old", "new")
 	}
 }
+
+func wantConfirmation(t *testing.T, p *Picker, want PickConfirmation) {
+	t.Helper()
+	got, err := p.Confirmation()
+	check(t, err)
+	can, err := p.CanConfirm()
+	check(t, err)
+	ready := want == ConfirmCurrent || want == ConfirmChecked
+	if got != want || can != ready || got.CanConfirm() != ready {
+		t.Fatalf("confirmation=%d enabled=%t, want %d enabled=%t", got, can, want, ready)
+	}
+}
+
+func TestPickerConfirmation(t *testing.T) {
+	s := surface(t)
+	p := newTestPicker(t, []string{"Release", "Release"})
+	wantConfirmation(t, p, ConfirmCurrent) // Headless use before the first draw.
+	area := Rect{Width: 18, Height: 1}
+	draw := func() { t.Helper(); check(t, p.Draw(s, area, true, DefaultTheme())) }
+	draw()
+	before, err := s.Snapshot()
+	check(t, err)
+	sendEvent(t, p, Event{Kind: Key, Code: Down})
+	wantConfirmation(t, p, ConfirmStale)
+	enter := Event{Kind: Key, Code: Enter}
+	if r := sendEvent(t, p, enter); r.Kind != PickIgnored {
+		t.Fatal(r)
+	}
+	draw()
+	after, err := s.Snapshot()
+	check(t, err)
+	if before != after {
+		t.Fatal("duplicate labels should look identical")
+	}
+	wantConfirmation(t, p, ConfirmCurrent)
+	if r := sendEvent(t, p, enter); r.Kind != PickChosen || r.Index != 1 {
+		t.Fatal(r)
+	}
+
+	sendEvent(t, p, Event{Kind: PasteBegin})
+	sendEvent(t, p, Event{Kind: PasteByte, Byte: 'z'})
+	wantConfirmation(t, p, ConfirmPendingPaste)
+	sendEvent(t, p, Event{Kind: PasteEnd})
+	wantConfirmation(t, p, ConfirmNoMatches)
+	sendEvent(t, p, Event{Kind: PasteBegin})
+	sendEvent(t, p, Event{Kind: PasteByte, Byte: 0})
+	sendEvent(t, p, Event{Kind: PasteEnd})
+	wantConfirmation(t, p, ConfirmRejected)
+
+	wide := newTestPicker(t, []string{"海"})
+	check(t, wide.Draw(s, Rect{Width: 1, Height: 3}, true, DefaultTheme()))
+	wantConfirmation(t, wide, ConfirmUnreadable)
+	check(t, wide.Draw(s, Rect{Width: 5, Height: 1}, true, DefaultTheme()))
+	wantConfirmation(t, wide, ConfirmTooSmall)
+	check(t, p.Close())
+	if result, err := p.Confirmation(); err != ErrPickerClosed || result != ConfirmInvalid || result.CanConfirm() {
+		t.Fatal(result, err)
+	}
+	if can, err := p.CanConfirm(); err != ErrPickerClosed || can {
+		t.Fatal(can, err)
+	}
+}
+
+func TestMultiPickerConfirmation(t *testing.T) {
+	s := surface(t)
+	p, err := NewMultiPicker([]string{"docs", "build"})
+	check(t, err)
+	defer p.Close()
+	wantConfirmation(t, p, ConfirmCurrent)
+	if indices, err := p.Checked(); err != nil || len(indices) != 0 {
+		t.Fatal(indices, err)
+	}
+	check(t, p.SetChecked(0, true))
+	sendEvent(t, p, Event{Kind: Key, Rune: 'z'})
+	check(t, p.DrawStyled(s, s.Area(), StateDisabled, DesignSystem{}))
+	if _, ok, err := p.Selected(); err != nil || ok {
+		t.Fatal(ok, err)
+	}
+	wantConfirmation(t, p, ConfirmChecked) // Disabled is paint-only.
+	sendEvent(t, p, Event{Kind: PasteBegin})
+	wantConfirmation(t, p, ConfirmPendingPaste)
+	sendEvent(t, p, Event{Kind: PasteEnd})
+	wantConfirmation(t, p, ConfirmChecked)
+	if r := sendEvent(t, p, Event{Kind: Key, Code: Enter}); r.Kind != PickConfirmed {
+		t.Fatal(r)
+	}
+	if indices, err := p.Checked(); err != nil || !reflect.DeepEqual(indices, []uint32{0}) {
+		t.Fatal(indices, err)
+	}
+}

@@ -516,6 +516,37 @@ pub enum PickResult {
     Chosen(usize),
 }
 
+/// What plain Enter would do in an embedded picker right now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum PickConfirmation {
+    /// Accept the highlighted row, checking it in a checklist.
+    Current,
+    /// Accept all checks, including filtered-out rows.
+    Checked,
+    /// Wait for the paste to finish.
+    PendingPaste,
+    /// Input was rejected. Edit, move or reset.
+    Rejected,
+    /// Give the picker more space.
+    TooSmall,
+    /// Redraw the changed preview or result list.
+    Stale,
+    /// No matching row or checked set.
+    NoMatches,
+    /// The highlighted label cannot fit.
+    Unreadable,
+    /// Invalid or unknown native status.
+    Invalid,
+}
+
+impl PickConfirmation {
+    /// Whether this result permits confirmation.
+    pub fn can_confirm(self) -> bool {
+        matches!(self, Self::Current | Self::Checked)
+    }
+}
+
 /// A searchable list that lives inside a larger screen. Has no terminal I/O.
 ///
 /// ```
@@ -628,7 +659,31 @@ impl Picker {
         })
     }
 
-    /// Selected index in the original labels, or None if no entry matches.
+    /// Check plain Enter without sending a key or consuming a pending paste.
+    /// The host still controls focus, disabled state and validation. Use
+    /// [Self::handle] to process the actual key and commit its result.
+    pub fn confirmation(&self) -> PickConfirmation {
+        // SAFETY: the query only reads the live picker.
+        match unsafe { ffi::tidal_picker_confirmation(self.handle.as_ptr()) } {
+            1 => PickConfirmation::Current,
+            2 => PickConfirmation::Checked,
+            3 => PickConfirmation::PendingPaste,
+            4 => PickConfirmation::Rejected,
+            5 => PickConfirmation::TooSmall,
+            6 => PickConfirmation::Stale,
+            7 => PickConfirmation::NoMatches,
+            8 => PickConfirmation::Unreadable,
+            _ => PickConfirmation::Invalid,
+        }
+    }
+
+    /// Whether plain Enter would accept the preview. See [Self::confirmation].
+    pub fn can_confirm(&self) -> bool {
+        self.confirmation().can_confirm()
+    }
+
+    /// Preview index in the original labels, or None if no entry matches.
+    /// Use [Self::confirmation] to check what Enter would do.
     pub fn selected(&self) -> Option<usize> {
         // SAFETY: this reads a live picker; zero is the native no-selection sentinel.
         let index = unsafe { ffi::tidal_picker_selected(self.handle.as_ptr()) };
@@ -728,6 +783,18 @@ impl MultiPicker {
         system: &DesignSystem<'_>,
     ) -> Result<()> {
         self.picker.draw_styled(ui, area, state, system)
+    }
+
+    /// Check plain Enter without changing checks or consuming a pending paste.
+    /// [PickConfirmation::Checked] includes hidden checks even with no matches.
+    /// The app still controls focus, disabled state and validation.
+    pub fn confirmation(&self) -> PickConfirmation {
+        self.picker.confirmation()
+    }
+
+    /// Whether plain Enter would accept the checked set or highlighted row.
+    pub fn can_confirm(&self) -> bool {
+        self.confirmation().can_confirm()
     }
 
     /// Original index of the highlighted row, independent of its check mark.

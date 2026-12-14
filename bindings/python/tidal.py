@@ -44,8 +44,8 @@ __all__ = ["Tidal", "Canvas", "Layer", "Cell", "Attr", "Mode", "Batch", "Decoder
            "Scale", "SeriesPoint", "TracePlot", "PixelTrace", "SampleRange", "Brush", "BrushResult",
            "Bezier", "Transition", "TransitionSample", "FrameInfo",
            "Field", "FieldResult", "FieldState", "FilterIndex", "find",
-           "TextArea", "TextAreaState", "Edit", "Picker", "MultiPicker", "pick", "pick_many", "Choice", "Command",
-           "CommandPalette", "VirtualList", "Theme", "TestScreen", "Focus", "Region", "Route",
+           "TextArea", "TextAreaState", "Edit", "Picker", "MultiPicker", "pick", "pick_many", "Choice", "PickConfirmation",
+           "Command", "CommandPalette", "VirtualList", "Theme", "TestScreen", "Focus", "Region", "Route",
            "DataGrid", "GridState", "GridEffect", "GridRect", "GridSpan", "GridFrame", "Tiles",
            "TrackSpec", "Arrangement", "arrange",
            "Split", "SplitLayout", "Slider", "SliderResult", "Popup", "place_popup", "ImageMetrics", "PaneMap"]
@@ -4071,6 +4071,7 @@ def _widget_api(lib: C.CDLL, kind: str) -> SimpleNamespace:
         bind("state", u, p, p)
     else:
         if kind in ("picker", "multi_picker"):
+            bind("confirmation", u, p, optional=True)
             bind("draw_styled", u, p, p, p, p, u, optional=True)
         if kind == "multi_picker":
             bind("create_multi", p, b, u, optional=True)
@@ -5986,6 +5987,18 @@ class Choice(Enum):
     DISABLED = 5
 
 
+class PickConfirmation(Enum):
+    """What plain Enter would do now, before host focus and validation checks."""
+    CURRENT = 1
+    CHECKED = 2
+    PENDING_PASTE = 3
+    REJECTED = 4
+    TOO_SMALL = 5
+    STALE = 6
+    NO_MATCHES = 7
+    UNREADABLE = 8
+
+
 _QUERY_BYTES = 1024
 
 
@@ -6054,6 +6067,23 @@ class _Picker(_Filter):
                 raise ValueError("Too many labels")
             _field(data, label, 16 * _MAX)
         self._open(library, self._kind, bytes(data))
+
+    @property
+    def confirmation(self) -> PickConfirmation:
+        """Return the Enter target or reason it is blocked, without changing checks.
+
+        Requires a native library with tidal_picker_confirmation.
+        """
+        value = self._api.confirmation(self._ctx)
+        try:
+            return PickConfirmation(value)
+        except ValueError as err:
+            raise RuntimeError(f"Invalid picker confirmation state {value}") from err
+
+    @property
+    def can_confirm(self) -> bool:
+        """Whether plain Enter would accept the current row or existing checks."""
+        return self.confirmation in (PickConfirmation.CURRENT, PickConfirmation.CHECKED)
 
     def draw(self, ui: Tidal, x: int = 0, y: int = 0, width: Optional[int] = None,
              height: Optional[int] = None, *, focused: bool = True,

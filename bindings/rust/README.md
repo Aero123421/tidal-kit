@@ -477,6 +477,28 @@ To embed a checklist in an app, keep a `MultiPicker`. Call `draw` each frame and
 
 `selected()` tracks the highlighted row. Check marks survive filtering, even on duplicate labels. On `MultiPickResult::Confirmed`, use `checked()?` to read all checked indices. Enter checks the highlighted row if nothing was checked. For a reusable buffer, `checked_into(&mut [u32])?` returns the required count and writes only if the full result fits. `reset()` clears both checks and filter.
 
+### Check what Enter would accept
+
+**Checkout only.** Use the crate and native library from this checkout together. The v2.0.0 downloads lack this API.
+
+Call `picker.can_confirm()` after drawing to decide whether to show an Enter hint. To explain the action, use `picker.confirmation()` instead. Both work with `Picker` and `MultiPicker` without changing the selection or any checks.
+
+```rust
+use tidal_kit::PickConfirmation;
+
+fn enter_hint(status: PickConfirmation) -> &'static str {
+    match status {
+        PickConfirmation::Current => "Enter Select row",
+        PickConfirmation::Checked => "Enter Accept checked",
+        _ => "",
+    }
+}
+```
+
+Only those two states allow plain Enter. A checklist accepts all checks, including hidden rows, even with zero matches. Without checks it accepts and checks the current row. If you see `PickConfirmation::Stale`, redraw before retrying. On a single line, moving between identical labels can require a redraw even with no visible change. Your app still owns focus, disabled state and validation. Send the actual key to `handle` and commit only on `PickResult::Chosen` or `MultiPickResult::Confirmed`.
+
+**日本語**　この機能は開発版のクレートとネイティブライブラリを組み合わせて使います。v2.0.0 配布版では使えません。`can_confirm()` は Enter で確定できるかを、`confirmation()` はその理由を、状態を変えずに返します。`Current` は現在の行、`Checked` は検索で隠れた項目を含むチェック済みの全件が対象です。1 行表示では同名の行に移動しただけでも `Stale` になるため、再描画してください。実際の確定には `handle` の結果を使います。
+
 ### Style an embedded picker
 
 **Checkout only.** Use the crate and native library from this checkout together. The v2.0.0 download supports `draw`. Both `Picker` and `MultiPicker` now offer `draw_styled`. Pass `&DesignSystem::default()` for Harbor or share a system with the surrounding panel.

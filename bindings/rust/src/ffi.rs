@@ -785,6 +785,7 @@ extern "C" {
     pub fn tidal_picker_reset(picker: Context);
     pub fn tidal_picker_count(picker: Context) -> u32;
     pub fn tidal_picker_selected(picker: Context) -> u32;
+    pub fn tidal_picker_confirmation(picker: Context) -> u32;
     pub fn tidal_picker_query(picker: Context, out: *mut u8, capacity: u32) -> u32;
     pub fn tidal_picker_event(picker: Context, words: *const u32) -> u32;
     pub fn tidal_picker_draw(
