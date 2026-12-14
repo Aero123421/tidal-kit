@@ -17,6 +17,8 @@ if sys.platform in ("linux", "darwin"):
     import pty
     import struct
     import termios
+    if __name__ == "__main__":
+        sys.path.insert(0, str(Path(__file__).resolve().parent))  # python -I
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -104,6 +106,9 @@ class TerminalTest(unittest.TestCase):
         self.expect("\033[?1049l")
         self.assertEqual(self.proc.wait(timeout=TIMEOUT), 0)
         self.assertEqual(termios.tcgetattr(self.slave), self.before)
+        self.assert_terminal_modes()
+
+    def assert_terminal_modes(self):
         for mode, on, off in [(1049, "h", "l"), (25, "l", "h"), (7, "l", "h"),
                               (2004, "h", "l"), (1004, "h", "l"),
                               (1006, "h", "l"), (1002, "h", "l")]:

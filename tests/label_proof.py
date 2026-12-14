@@ -2,7 +2,6 @@
 import json
 import os
 from pathlib import Path
-import signal
 import struct
 import subprocess
 import sys
@@ -10,7 +9,7 @@ import tempfile
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from integration import ROOT, TerminalTest, paste
+from integration import ROOT, TIMEOUT, TerminalTest, paste
 from png_reference import decode_rgb
 
 PY = ROOT / "bindings/python"
@@ -211,17 +210,12 @@ class View(unittest.TestCase):
 @unittest.skipUnless(sys.platform in ("linux", "darwin"), "requires a controlling PTY")
 class Interactive(TerminalTest):
     def launch(self, color):
+        from tty_session import attached
         self.color = color
         self.resize(88, 21)
-        attach = """import fcntl, os, sys, termios
-fd = int(sys.argv[1])
-fcntl.ioctl(fd, termios.TIOCSCTTY, 0)
-os.close(fd)
-os.execv(sys.argv[2], sys.argv[2:])
-"""
+        cmd = [sys.executable, str(PY / "proof.py"), "--images=cells", "--width", "220", "London", "Paris"]
         self.proc = subprocess.Popen(
-            [sys.executable, "-I", "-c", attach, str(self.slave), sys.executable, str(PY / "proof.py"),
-             "--images=cells", "--width", "220", "London", "Paris"],
+            attached(cmd, self.slave),
             env=dict(os.environ, TERM="xterm-256color", COLORTERM="truecolor", NO_COLOR="" if color else "1"),
             cwd=self.cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=self.slave,
             start_new_session=True, pass_fds=(self.slave,))
@@ -229,25 +223,30 @@ os.execv(sys.argv[2], sys.argv[2:])
         self.addCleanup(self.reap)
         self.expect("Label proof")
 
+    def result(self, keys):
+        self.assertEqual(os.write(self.master, keys), len(keys))
+        self.expect("\x1b[?1049l")
+        # The session leader checks termios before Darwin revokes the slave.
+        out, _ = self.proc.communicate(timeout=TIMEOUT)
+        self.assertEqual(self.proc.returncode, 0, bytes(self.output[-320:]))
+        self.assert_terminal_modes()
+        return out
+
     def test_resize_and_edit_before_export(self):
         self.launch(True)
         self.command(b"\x1b[Be", "Edit label")
         self.resize(18, 3)
-        self.proc.send_signal(signal.SIGWINCH)
         self.expect("Resize")
         self.resize(96, 24)
-        self.proc.send_signal(signal.SIGWINCH)
         self.expect("Edit label")
-        self.finish(paste("Zürich") + b"\rbf\r")
-        result = json.loads(self.proc.stdout.read())
+        result = json.loads(self.result(paste("Zürich") + b"\rbf\r"))
         self.assertTrue(result["bold"])
         self.assertEqual([row["text"] for row in result["labels"]], ["London", "Zürich"])
         self.assertEqual(result["width"], max(row["required"] for row in result["labels"]))
 
     def test_cancel_after_edit_has_empty_stdout_in_mono(self):
         self.launch(False)
-        self.finish(b"e" + paste("q") + b"\rq")
-        self.assertEqual(self.proc.stdout.read(), b"")
+        self.assertEqual(self.result(b"e" + paste("q") + b"\rq"), b"")
 
 
 if __name__ == "__main__":
