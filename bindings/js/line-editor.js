@@ -1,7 +1,7 @@
 // Single-line text, selection and bounded history. No filesystem, terminal
 // ownership or clipboard side effects. Offsets are always UTF-16 boundaries.
 import { Attr, Region, defaultTheme } from "./index.js";
-import { inputSequence, pasteStarts } from "./input.js";
+import { inputSequence, inputStarts } from "./input.js";
 
 const utf8 = new TextEncoder();
 const MAX_LINE = 65536;
@@ -276,15 +276,19 @@ export class LineEditor {
 
   handle(event) {
     if (event.type === "mouse") return this.#mouse(event);
-    // A terminal paste may span a document, selection or history change.
-    if (event.type === "paste" && (pasteStarts.get(event) ?? Infinity) < this.#pasteBarrier) return true;
+    // A browser edit or terminal paste may span a selection or history change.
+    const tag = inputStarts.get(event);
+    if (tag?.start < this.#pasteBarrier) return true;
     this.cancelPointer();
     if (event.type === "focus") return false;
     this.#error = null;
     if (event.type === "paste") {
       if (event.truncated) this.#reject("truncated");
       else if (event.text.length > 2 * this.#max) this.#reject("too_long");
-      else if (event.text) this.insert(event.text.replace(/\r\n|[\r\n\t\u2028\u2029]/g, " "));
+      else if (event.text) {
+        const inserted = this.insert(event.text.replace(/\r\n|[\r\n\t\u2028\u2029]/g, " "));
+        if (inserted && tag) tag.committed = inputSequence();
+      }
       return true;
     }
     if (event.type !== "key") return false;

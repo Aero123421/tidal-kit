@@ -327,9 +327,13 @@ export declare function grid(options: Grid, ...children: Tree[]): Tree;
 export declare function stack(options: Container, ...children: Tree[]): Tree;
 export declare function modal(options: Modal, ...children: Tree[]): Tree;
 export declare function button(value: string, options: Button): Tree;
-/** Controllers with handle() default to focusable and need a unique id. */
-export declare function view(painter: ViewController, options?: ViewLayout): Tree;
-export declare function view(painter: Painter, options?: ViewLayout): Tree;
+type PassiveView = ViewLayout & ({ id: string } | { focusable?: false; pointerOnly?: false });
+type ControllerView = ViewLayout & ({ id: string } | { focusable: false; pointerOnly?: false });
+/** Use an id for interactive views. For display alone pass focusable: false. */
+export declare function view(painter: ViewController & { handle?: never }, options?: PassiveView): Tree;
+export declare function view(painter: (ui: Tidal, bounds: ViewBounds) => void, options?: PassiveView): Tree;
+export declare function view(painter: ViewController, options: ControllerView): Tree;
+export declare function view(painter: Painter, options: ControllerView): Tree;
 export declare function virtualList(options: Virtual, item: Item): Tree;
 export declare class Focus {
   readonly id: string | undefined;
@@ -1023,6 +1027,7 @@ export interface MouseEvent extends Modifiers {
   pixel?: { x: number; y: number; cellWidth: number; cellHeight: number };
 }
 export interface FocusEvent { type: "focus"; focused: boolean }
+/** Reject the entire paste if truncated. Node flags malformed UTF-8 this way too. */
 export interface PasteEvent { type: "paste"; text: string; truncated: boolean }
 export type InputEvent = KeyEvent | MouseEvent | FocusEvent | PasteEvent;
 export interface Controls { stop(): void; redraw(): void }

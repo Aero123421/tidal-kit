@@ -2330,3 +2330,31 @@ test("interrupted SIXEL streaming cancels a partial DCS and exits synchronized o
   assert.ok(stdout.output.at(-1).startsWith("\x18\x1b\\\x1b[?2026l"));
   assert.ok(stdout.output.at(-1).endsWith("\x1b[?1049l"));
 });
+
+test("an invalid UTF-8 paste cannot replace a selection or submit a changed command", async t => {
+  const { LineEditor } = await import("./line-editor.js");
+  const ui = await screen(t), focus = new Focus(), editor = new LineEditor({ value: "draft" });
+  const submits = [], pastes = [];
+  ui.draw(view(editor, { id: "command", onSubmit() { submits.push(editor.value); } }), { focus });
+  editor.selectAll();
+  const input = decoder(await core(), event => {
+    if (event.type === "paste") pastes.push(event);
+    focus.dispatch(event);
+  }, 5);
+  t.after(() => input.destroy());
+  function paste(bytes) {
+    input.feed(Buffer.from("\x1b[200~"));
+    for (const byte of bytes) input.feed(Buffer.of(byte));
+    input.feed(Buffer.from("\x1b[201~\r"));
+  }
+  for (const bytes of [[97, 255, 98], [0xc0, 0xaf], [0xe2, 0x82], Buffer.from("東京")]) {
+    paste(bytes);
+    assert.deepEqual(pastes.pop(), { type: "paste", text: "", truncated: true });
+    assert.equal(editor.canSubmit, false);
+    assert.equal(editor.selectedText, "draft");
+    assert.deepEqual(submits, []);
+  }
+  paste(Buffer.from("a�b"));
+  assert.deepEqual(pastes.pop(), { type: "paste", text: "a�b", truncated: false });
+  assert.deepEqual(submits, ["a�b"]);
+});

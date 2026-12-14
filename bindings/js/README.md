@@ -457,7 +457,7 @@ For side-by-side review, use `tidal review --compare before.png after.png`. The 
 - For a picker, use `virtualList({ id: "results", count, viewport, pointer: true }, renderRow)` with `Focus` and `mouse: true`. A press selects the row before `onActivate`, and the wheel works over the list. Keyboard focus stays in the filter. For a list with its own keyboard focus, use `focusable: true, onEvent: e => viewport.handle(e)`. This enables pointer routing by default. Set `pointer: false` for custom gestures.
 - Use `viewport.selected` for navigation and `viewport.activationIndex` for Enter. Check for `null` and check the filter’s `canSubmit`. Empty, clipped, resized and incompletely painted lists cannot activate. Keep the list mounted at zero height when hidden.
 - When replacing rows, call `viewport.fit(count, viewport.rows)` even if the count is unchanged. A press on stale rows then blocks activation and subsequent Enter until repaint. For changes to the whole control tree, use `focus.invalidate()`.
-- `view` embeds a synchronous painter or a controller with `draw` and optional `handle`. Keep drawing within the supplied bounds.
+- `view` embeds a synchronous painter or a controller with `draw` and optional `handle`. Give controllers with `handle` a unique `id`, or pass `focusable: false` for display alone. Pointer-only views always need an `id`. Keep drawing within the supplied bounds.
 - Coordinates start at zero. Colors use `0xRRGGBB`. Measure terminal columns with `ui.measure`. Emoji and combined characters can occupy different widths across terminals. Send untrusted text through `text` or `ui.text` and avoid writing raw escape sequences.
 - `draw` and `onEvent` are synchronous. Store `frame.redraw` from `draw(ui, frame)` and call it after asynchronous state changes. The default is event-driven. `fps` requests periodic frames and `maxRedrawFps` caps redraws while continuing to deliver events.
 - During `draw`, call `frame.requestFrame(30)` while a transition is active. It asks for one more draw at 30 fps. The fastest request wins (integer 1–240, default 60). An earlier redraw replaces it. `maxRedrawFps` and output backpressure still apply. A saved request function returns `false` after this draw.
@@ -472,7 +472,7 @@ For side-by-side review, use `tidal review --compare before.png after.png`. The 
 
 For a custom overlay, keep `begin`, `prepare` and `invalidate` synchronous. On exit, `runApp` waits up to 350 ms for an in-flight frame. If that finishes, it allows up to 350 ms for `overlay.close`. A stalled close revokes the writer and rejects the session after terminal restoration. Keep slow work, such as saving files, outside that callback.
 
-Use `focus.bounds()` to position a popup beside the focused control or `focus.bounds("save")` to locate a button in a test. Both read the last draw without running layout again. The result is a copy of the clipped layout rectangle in absolute cells. Hidden, disabled and out-of-scope controls return `undefined`. For partially covered controls, only the uncovered cells accept presses.
+Use `focus.bounds()` to position a popup beside the focused control or `focus.bounds("save")` to locate a button in a test. Both read the last draw without running layout again. The result is a copy of the clipped layout rectangle in absolute cells. Hidden, disabled and out-of-scope controls return `undefined`. For partially covered controls, only the uncovered cells accept presses. After resizing or destroying a screen, `Focus` remembers its preferred ID but ignores old hit boxes and actions until the next draw.
 
 ### Browse a virtual grid of cards
 
@@ -844,7 +844,7 @@ Use `focus.invalidate()` without arguments when changing documents or replacing 
 
 ### Drag across controls
 
-Pass the original event to `focus.dispatch(event)`. If the focused control or modal changes during a bracketed paste, `Focus` consumes the paste without inserting it, even when focus returns. A raw `onEvent` still receives the complete event. Manually created or copied paste events target the current control.
+Reject a paste marked `truncated` as a whole. Node also sets this flag and sends empty text for malformed UTF-8. Pass the original event to `focus.dispatch(event)`. If the focused control or modal changes during a bracketed paste, `Focus` consumes the paste without inserting it, even when focus returns. A raw `onEvent` still receives the complete event. Manually created or copied paste events target the current control.
 
 When drawing a `LineEditor` or `SessionView` directly in a region, use local draw coordinates and absolute screen cells for mouse events. Pass `focused: false` when inactive so the focused pane keeps the caret.
 
@@ -1006,7 +1006,7 @@ For **Kitty**, up to eight panes use high-resolution graphics. Set `measureCells
 
 For **SIXEL**, use `runApp({ images: "sixel", sixelCell: { width: 10, height: 20 }, draw })` only if each terminal cell is 10 × 20 pixels. Supply the actual integer dimensions (1–256 per axis). The session exposes them as `frame.cellPixels` and never probes for SIXEL. The terminal must erase images when text overwrites them. Restart after changing the font or zoom. Incorrect dimensions can cause overlap or scrolling. Use full screen without `overlay`, `measureCells`, `mousePixels` or `jobControl`.
 
-SIXEL sends up to eight opaque panes with up to 256 colors each. Leave at least six pixels below each pane before the bottom of the terminal. Panes use cells if they extend into that margin, exceed 4,096 pixels per axis or 1,048,576 pixels total, or are even partially covered by later drawing. Monochrome mode uses cells. A terminal exceeding 65,535 pixels on either axis uses cells throughout. Updating a label outside the pane usually sends only text. Moving or removing a pane restores the grid and repaints remaining images.
+SIXEL sends up to eight opaque panes with up to 256 colors each. Leave at least six pixels below each pane before the bottom of the terminal. Panes use cells if they extend into that margin or exceed 4,096 pixels per axis or 1,048,576 pixels total. A partly covered pane can show up to 16 disjoint rectangles using one shared palette. More complex coverage uses cells. Moving a menu may repaint the screen and send new crops. Monochrome mode uses cells. A terminal exceeding 65,535 pixels on either axis uses cells throughout. Updating a label outside the pane usually sends only text. Moving or removing a pane restores the grid and repaints remaining images.
 
 `ui.snapshot()` inside a draw resolves pending images to text cells. Standalone rendering and `TestScreen` keep the cell path. For a custom transport, `KittyPresenter.presentRGB(width, height, bytes, placement, write)` accepts RGB24 directly. Await each call before sending the next frame, then `await presenter.close(write)`.
 
@@ -1142,7 +1142,7 @@ function dispose() {
 
 Call `dispose()` on unmount. The page owns DOM focus and Tab order. For multiple editors, set `focus.focus(id)` and redraw when the user selects one. Keep the input box visible near the editor. IME candidates follow its browser caret. To position it near the canvas caret, map `ui.textCursor` from cells to CSS pixels after drawing. Canvas draws individual glyphs in logical order and cannot shape joined Arabic text or reorder bidi runs. Use a native DOM editor when accessible selection, shaping or bidi navigation is essential.
 
-The bridge sends an IME commit once as a paste. Enter during composition stays with the IME. Moving focus or changing the document cancels a pending commit. Plain text paste and compositions default to 65,536 UTF-8 bytes. Override with a fourth argument `{ maxPasteBytes: 1048576 }`. Oversize edits are rejected whole. Arrow keys, Shift selection and Ctrl/Cmd+A and Z act on the Tidal editor. Copy from the read-only mirror. The bridge does not implement cutting, copying or app shortcuts. Avoid a second text or Enter handler on the target.
+The bridge sends an IME commit once as a paste. Enter during composition stays with the IME. Changing focus, the document or the selection during composition or between `beforeinput` and `input` cancels the pending edit. If the browser omits the final candidate before `compositionend`, the bridge treats one matching `insertText` without a new keydown as a duplicate. Plain text paste and compositions default to 65,536 UTF-8 bytes. Override with a fourth argument `{ maxPasteBytes: 1048576 }`. Oversize edits are rejected whole. Arrow keys, Shift selection and Ctrl/Cmd+A and Z act on the Tidal editor. Copy from the read-only mirror. The bridge does not implement cutting, copying or app shortcuts. Avoid a second text or Enter handler on the target.
 
 ### Limits to plan around
 

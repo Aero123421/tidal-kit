@@ -270,3 +270,24 @@ test("restyle preserves a pending Kitty pane and does not trigger a repeat uploa
     assert.equal((await screen.render()).imageBytes, 0);
   } finally { await screen.close(); }
 });
+
+test("a manually resized TestScreen cannot confirm a stale focused button before render", async t => {
+  const focus = new Focus();
+  let actions = 0;
+  const screen = await TestScreen.create({
+    width: 12, height: 2,
+    draw(ui) { ui.draw(button("Save", { id: "save", onActivate() { actions++; } }), { focus }); },
+    onEvent(event) { focus.dispatch(event); },
+  });
+  t.after(() => screen.close());
+  await screen.render();
+  screen.resize(8, 1);
+  screen.press("enter");
+  assert.equal(actions, 0);
+  await screen.render();
+  screen.press("enter");
+  assert.equal(actions, 1);
+  await screen.close();
+  focus.dispatch({ type: "key", code: "enter" });
+  assert.equal(actions, 1);
+});

@@ -1141,3 +1141,64 @@ test("directional focus waits for a complete current frame and live editor and r
   ui.destroy();
   none();
 });
+
+test("resize or close retires ordinary actions and hits, even across borrowed hosts", async t => {
+  const { ui, focus, draw } = await setup(t, 20, 4);
+  const other = await Tidal.create(20, 4);
+  t.after(() => other.destroy());
+  let actions = 0;
+  const tree = column({}, button("Save", { id: "save", height: 2, onActivate: assert.fail }),
+    button("Delete", { id: "delete", height: 2, onActivate() { actions++; } }));
+  draw(tree);
+  focus.focus("delete");
+  assert.equal(focus.hit(9, 3), "delete");
+  function stale() {
+    assert.equal(focus.hit(9, 3), undefined);
+    assert.equal(focus.bounds(), undefined);
+    assert.equal(focus.next(), false);
+    assert.equal(focus.focus("save"), false);
+    for (const event of [press(9, 3), key("enter"), key("char", " "), key("tab")])
+      assert.equal(focus.dispatch(event), true);
+    assert.equal(actions, 0);
+  }
+  ui.resize(1, 1);
+  stale();
+  ui.resize(20, 4);
+  stale();
+  draw(tree);
+  assert.equal(focus.id, "delete");
+  ui.destroy();
+  stale();
+  other.region().draw(tree, { focus });
+  assert.equal(focus.hit(9, 3), "delete");
+  focus.dispatch(key("enter"));
+  assert.equal(actions, 1);
+});
+
+test("stale drags cancel once on dispatch or rebind and a resizing handler cannot activate", async t => {
+  const { ui, focus, draw } = await setup(t, 10, 3);
+  const other = await Tidal.create(10, 3);
+  t.after(() => other.destroy());
+  let cancels = 0;
+  const tree = button("Move", { id: "move", capturePointer: true,
+    onEvent(e) { assert.notEqual(e.kind, "release"); },
+    onPointerCancel() { cancels++; } });
+  draw(tree);
+  focus.dispatch(press(1, 1));
+  ui.resize(11, 3);
+  focus.dispatch(move(2, 1));
+  draw(tree);
+  focus.dispatch(release(2, 1));
+  assert.equal(cancels, 1);
+  focus.dispatch(press(1, 1));
+  ui.resize(10, 3);
+  draw(tree);
+  focus.dispatch(release(1, 1));
+  assert.equal(cancels, 2);
+  focus.dispatch(press(1, 1));
+  other.draw(tree, { focus });
+  focus.dispatch(release(1, 1));
+  assert.equal(cancels, 3);
+  draw(button("Delete", { id: "delete", onEvent() { ui.resize(1, 1); }, onActivate: assert.fail }));
+  assert.ok(focus.dispatch(key("enter")));
+});

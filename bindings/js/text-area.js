@@ -191,11 +191,10 @@ export class TextArea {
   #handle(event) {
     const input = { ...event };
     const owner = this.#open();
+    const tag = owner.inputStarts.get(event);
+    if (tag?.start < this.#pasteBarrier) return "ignored";
     let result;
     if (input.type === "paste") {
-      // The Node decoder buffers a whole paste outside the native editor.
-      // Discard one that began before we changed its destination.
-      if ((owner.pasteStarts.get(event) ?? Infinity) < this.#pasteBarrier) return "ignored";
       const data = input.truncated ? undefined : areaInput(owner, input.text, this.#limit);
       result = owner.wasm.tidal_textarea_paste(this.#ptr, ...(data ?? [0, 0]), Number(!data));
     } else {
@@ -211,6 +210,7 @@ export class TextArea {
       result = this.#event(owner.eventWords(input));
     }
     if (!areaEffects[result]) throw new RangeError("Invalid TextArea event");
+    if (tag && areaEffects[result] === "edited") tag.committed = owner.inputSequence();
     return areaEffects[result];
   }
 

@@ -1,6 +1,6 @@
 // A dedicated textarea holds only the browser's current composition. The
 // editor owns committed text, selection and history. No DOM work at import.
-import { inputSequence, pasteStarts } from "./input.js";
+import { inputSequence, tagInput } from "./input.js";
 
 const attached = new WeakMap();
 const keys = new Map(Object.entries({
@@ -22,23 +22,20 @@ export function bindTextInput(target, focus, redraw, { maxPasteBytes = 65536 } =
   if (!Number.isInteger(maxPasteBytes) || maxPasteBytes < 0 || maxPasteBytes > 1048576)
     throw new RangeError("maxPasteBytes must be 0..1048576");
 
-  let started, echo, timer, blurred = false;
-  function send(event) {
-    if (focus.dispatch(event)) redraw();
+  let started, preedit, echo, pending, confirming = false, blurred = false;
+  function send(event, start) {
+    const tag = start === undefined ? undefined : tagInput(event, start);
+    if (!focus.dispatch(event)) return false;
+    redraw();
+    return tag?.committed;
   }
   function paste(text, start) {
     if (!text) return;
     const truncated = text.length > maxPasteBytes || new TextEncoder().encode(text).length > maxPasteBytes;
-    const event = { type: "paste", text: truncated ? "" : text, truncated };
-    pasteStarts.set(event, start);
-    send(event);
+    return send({ type: "paste", text: truncated ? "" : text, truncated }, start);
   }
-  function key(code, text = "", ctrl = false, alt = false, shift = false) {
-    send({ type: "key", code, text, ctrl, alt, shift });
-  }
-  function clearEcho() {
-    clearTimeout(timer);
-    echo = timer = undefined;
+  function key(code, text = "", start, { ctrl = false, alt = false, shift = false } = {}) {
+    send({ type: "key", code, text, ctrl, alt, shift }, start);
   }
   function composing(e) {
     return started !== undefined || e.isComposing || e.keyCode === 229;
@@ -50,62 +47,102 @@ export function bindTextInput(target, focus, redraw, { maxPasteBytes = 65536 } =
   function keydown(e) {
     if (blurred || e.defaultPrevented) return;
     // Let the native IME use Enter and arrows without bubbling to app shortcuts.
-    if (composing(e)) { e.stopPropagation(); return; }
-    if (echo !== undefined && e.key === "Enter") { command(e); return; }
-    clearEcho();
+    if (composing(e)) {
+      if (e.key === "Enter") confirming = true;
+      e.stopPropagation();
+      return;
+    }
+    if (confirming && e.key === "Enter") { command(e); return; }
+    confirming = false;
+    pending = echo = undefined;
     const ctrl = e.ctrlKey || e.metaKey;
     if (ctrl && !e.altKey && /^[azy]$/i.test(e.key)) {
       command(e);
-      key("char", e.key.toLowerCase(), true, false, e.shiftKey);
+      key("char", e.key.toLowerCase(), undefined, { ctrl: true, shift: e.shiftKey });
     } else if (keys.has(e.key)) {
       command(e);
-      key(keys.get(e.key), "", ctrl, e.altKey, e.shiftKey);
+      key(keys.get(e.key), "", undefined, { ctrl, alt: e.altKey, shift: e.shiftKey });
     }
   }
   function input(e) {
-    const type = e.inputType;
-    if (started !== undefined) return;
+    const type = e.inputType, before = e.type === "beforeinput";
     const text = e.data ?? target.value;
-    if (e.type === "input") target.value = "";
-    if (blurred || e.defaultPrevented || e.isComposing) return;
+    if (started !== undefined) {
+      if (!before && type === "insertCompositionText") preedit = text;
+      return;
+    }
+    // A modal or selection can change between beforeinput and input.
+    // Keep normal single-character key semantics, including on mobile.
+    let start = before ? inputSequence() : pending;
+    pending = undefined;
+    if (!before) target.value = "";
+    if (blurred || start === null || e.defaultPrevented || e.isComposing) return;
     const edit = edits.get(type);
-    // Only compositionend commits preedit text. Some engines follow it
-    // with a final insertText, others deliver input before compositionend.
     if (type === "insertCompositionText" || type === "insertFromComposition" ||
-        (echo !== undefined && (edit === "enter" || (type === "insertText" && text === echo)))) {
+        (confirming && edit === "enter")) {
       if (e.cancelable) e.preventDefault();
       return;
     }
-    // Virtual keyboards may send editing commands without a keydown.
+    // If the browser delivers the final candidate after compositionend,
+    // consume one matching unkeyed echo even across event loop turns.
+    if (echo && type === "insertText" && text === echo.text) {
+      if (!echo.after) {
+        if (e.cancelable) e.preventDefault();
+        if (!before || e.cancelable) echo = undefined;
+        return;
+      }
+      // Even in engines that sent the complete preedit, do not let an
+      // ambiguous unkeyed repeat land in a newly selected field.
+      start = echo.after;
+    }
+    echo = undefined;
+    if (before && (!edit || !e.cancelable)) {
+      pending = start;
+      return;
+    }
     if (edit) {
-      if (e.type === "beforeinput" && !e.cancelable) return;
       command(e);
-      if (edit.length === 1) key("char", edit, true);
-      else key(edit);
-    } else if (e.type === "input" && text) {
+      if (edit.length === 1) key("char", edit, start, { ctrl: true });
+      else key(edit, "", start);
+    } else if (text) {
       if (type === "insertText" && text.length === (text.codePointAt(0) > 65535 ? 2 : 1))
-        key("char", text);
-      else paste(text, inputSequence());
+        key("char", text, start);
+      else paste(text, start);
     }
   }
   const handlers = {
     keydown, beforeinput: input, input,
+    keyup(e) { if (e.key === "Enter") confirming = false; },
     focus() { blurred = false; },
-    blur() { blurred = true; started = undefined; target.value = ""; },
+    blur() {
+      blurred = true;
+      confirming = false;
+      if (pending !== undefined) pending = null;
+      started = preedit = undefined;
+      target.value = "";
+    },
     paste(e) {
       if (blurred || e.defaultPrevented || !e.clipboardData) return;
       command(e);
+      echo = pending = undefined;
       if (!composing(e)) paste(e.clipboardData.getData("text/plain"), inputSequence());
     },
-    compositionstart() { clearEcho(); started = inputSequence(); },
+    compositionstart() {
+      echo = pending = preedit = undefined;
+      started = inputSequence();
+    },
     compositionend(e) {
       const start = started;
       started = undefined;
       target.value = "";
-      clearEcho();
-      echo = e.data;
-      timer = setTimeout(clearEcho, 0);
-      if (!blurred && start !== undefined) paste(e.data, start);
+      // Chromium already delivered the final preedit. A subsequent
+      // identical insertText there is a legitimate new edit.
+      const complete = preedit === e.data;
+      preedit = undefined;
+      const id = focus.id, modal = focus.modalId;
+      const committed = !blurred && start !== undefined && paste(e.data, start);
+      const repeat = committed && complete && id === focus.id && modal === focus.modalId;
+      echo = e.data && { text: e.data, after: repeat ? committed : 0 };
     },
   };
   attached.set(target, handlers);
@@ -114,7 +151,6 @@ export function bindTextInput(target, focus, redraw, { maxPasteBytes = 65536 } =
     if (attached.get(target) !== handlers) return;
     attached.delete(target);
     for (const [type, handle] of Object.entries(handlers)) target.removeEventListener(type, handle);
-    clearEcho();
     target.value = "";
   };
 }

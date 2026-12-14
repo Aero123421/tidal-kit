@@ -140,3 +140,83 @@ test("the target is dedicated, reusable after unbinding and free from late clean
   target.insert("y");
   assert.equal(line.value, "x");
 });
+
+test("ordinary beforeinput belongs to the original field, document and selection", async t => {
+  const { ui, line, note, focus, paint, target } = await setup(t);
+  for (const change of [
+    () => focus.focus("note"),
+    () => { focus.focus("note"); focus.focus("line"); },
+    () => ui.draw(stack({}, modal({ id: "d" }, view(line, { id: "line" }))), { focus }),
+    () => { line.value = "new"; },
+    () => line.selectAll(),
+    () => { target.emit("blur"); target.emit("focus"); },
+    () => { focus.focus("note"); note.moveTo(0, 0); },
+  ]) {
+    for (const data of ["x", "🦀", "Cat"]) {
+      line.value = "draft";
+      paint();
+      focus.focus("line");
+      const event = { inputType: "insertText", data };
+      assert.equal(target.emit("beforeinput", event), false);
+      change();
+      const before = [line.value, note.value];
+      target.value = data;
+      target.emit("input", event);
+      assert.equal(target.value, "");
+      assert.deepEqual([line.value, note.value], before);
+    }
+  }
+  focus.focus("note");
+  target.emit("beforeinput", { inputType: "insertText", data: "x" });
+  note.moveTo(0, 0);
+  target.emit("input", { inputType: "insertText", data: "x" });
+  assert.equal(note.value, "");
+  target.insert("x");
+  assert.equal(note.value, "x");
+});
+
+test("a cancelled full preedit cannot resume as a plain insertion", async t => {
+  const { line, note, focus, target } = await setup(t);
+  line.value = "keep";
+  for (const change of [() => line.selectAll(), () => focus.focus("note")]) {
+    target.emit("compositionstart");
+    target.insert("日", "insertCompositionText", { isComposing: true });
+    change();
+    target.emit("compositionend", { data: "日" });
+    target.insert("日");
+    assert.equal(line.value, "keep");
+    assert.equal(note.value, "");
+  }
+});
+
+test("composition echoes follow input order across turns and the next physical Enter stays usable", async t => {
+  const { line, note, focus, target, submissions } = await setup(t);
+  target.emit("compositionstart");
+  target.insert("とう", "insertCompositionText", { isComposing: true });
+  target.key("Enter", { isComposing: true });
+  target.emit("compositionend", { data: "東京" });
+  focus.focus("note");
+  await new Promise(resolve => setImmediate(resolve));
+  target.insert("東京");
+  assert.equal(note.value, "");
+  target.emit("keyup", { key: "Enter" });
+  focus.focus("line");
+  target.key("Enter");
+  assert.deepEqual(submissions, ["東京"]);
+  // Chromium delivers the final candidate before compositionend. A new
+  // unkeyed insertion in that same textarea must still be accepted.
+  target.emit("compositionstart");
+  target.insert("Ａ", "insertCompositionText", { isComposing: true });
+  target.emit("compositionend", { data: "Ａ" });
+  target.insert("Ａ");
+  assert.equal(line.value, "東京ＡＡ");
+  target.emit("compositionstart");
+  target.insert("日", "insertCompositionText", { isComposing: true });
+  target.emit("compositionend", { data: "日" });
+  focus.focus("note");
+  target.insert("日");
+  assert.equal(note.value, "");
+  target.key("日");
+  target.insert("日");
+  assert.equal(note.value, "日");
+});

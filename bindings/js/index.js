@@ -1,4 +1,4 @@
-import { codes, buttons, kinds, syncResult, rowLimit, inputSequence, pasteStarts } from "./input.js";
+import { codes, buttons, kinds, syncResult, rowLimit, inputSequence, inputStarts } from "./input.js";
 import { submitBatch } from "./batch.js";
 import { DataGrid, createDataGrid } from "./data-grid.js";
 import { TextArea, createTextArea } from "./text-area.js";
@@ -371,7 +371,7 @@ export class Tidal {
     return {
       ui: this,
       wasm: this.#wasm, ctx: this.#ptr, owned: this.#owned, eventWords, syncResult,
-      inputSequence, pasteStarts,
+      inputSequence, inputStarts,
       revision: () => this.#revision,
       words: values => {
         this.#open();
@@ -2399,7 +2399,10 @@ export class Focus {
   #views = false;
   #capture;
   #cancelled = false;
-  get capturedId() { return this.#capture?.target.node.options.id; }
+  #stale() {
+    return this.#layout && (!this.#layout.painted || !layoutLive(this.#layout));
+  }
+  get capturedId() { return this.#layout && !layoutLive(this.#layout) ? undefined : this.#capture?.target.node.options.id; }
   get pressedId() {
     const rec = this.#capture?.target;
     return rec?.armed && liveButton(rec) ? rec.release.id : undefined;
@@ -2453,6 +2456,7 @@ export class Focus {
 
   /** Clipped layout rectangle of a visible control from the last draw. */
   bounds(id = this.id) {
+    if (this.#layout && !layoutLive(this.#layout)) return;
     const rec = id === this.id ? this.#active : this.#targets.find(it => it.visible && it.node.options.id === id);
     if (rec) return { x: rec.x, y: rec.y, width: rec.w, height: rec.h };
   }
@@ -2464,7 +2468,7 @@ export class Focus {
   }
 
   hit(x, y) {
-    if (this.#pending || !Number.isInteger(x) || !Number.isInteger(y)) return;
+    if (this.#pending || this.#stale() || !Number.isInteger(x) || !Number.isInteger(y)) return;
     const target = this.#targets[this.#cell(x, y) - 1];
     if (!target?.unreadable) return target?.node.options.id;
   }
@@ -2527,7 +2531,7 @@ export class Focus {
   }
 
   #select(item) {
-    if (!item) return false;
+    if (!item || this.#stale()) return false;
     if (this.#active !== item) {
       this.#changed = inputSequence();
       this.#pendingTree = undefined;
@@ -2544,8 +2548,8 @@ export class Focus {
   #neighbor(code) {
     const horizontal = code === "left" || code === "right";
     if (!horizontal && code !== "up" && code !== "down") return;
-    const src = this.#active, frame = this.#layout;
-    if (this.#pending || !frame?.painted || !layoutLive(frame) || !navigable(src)) return;
+    const src = this.#active;
+    if (this.#pending || this.#stale() || !navigable(src)) return;
 
     // Project rectangles onto the direction of travel and the cross axis.
     const forward = code === "right" || code === "down";
@@ -2585,6 +2589,15 @@ export class Focus {
 
   /** Returns true when handled. A modal consumes even unmatched keys. */
   dispatch(event) {
+    // A borrowed host may dispatch after resize or destruction, before a
+    // new tree exists. Keep the preferred ID, never run old actions.
+    if (this.#stale()) {
+      if (event.type === "focus" && !event.focused) this.#changed = inputSequence();
+      if (event.type === "mouse" && event.kind === "press" && event.button === "left")
+        this.#cancelled = true;
+      this.#cancelPointer();
+      return event.type !== "focus";
+    }
     // A button requires one uninterrupted left-button gesture. Custom
     // controllers retain their own policies for keys and other buttons.
     const held = this.#capture?.target;
@@ -2598,9 +2611,9 @@ export class Focus {
         (event.type === "mouse" && event.button !== "left" &&
           !(event.kind === "release" && event.button === "none"))))
       this.#cancelPointer();
-    // A bracketed paste can span many redraws. Never hand it to a different
-    // editor or through a modal, even after focus has moved away and back.
-    if (event.type === "paste" && (pasteStarts.get(event) ?? Infinity) < this.#changed) return true;
+    // Terminal pastes and browser edits can span redraws. Reject even a
+    // temporary change of owner between the start and the final input.
+    if (inputStarts.get(event)?.start < this.#changed) return true;
     if (event.type === "focus" && !event.focused) this.#changed = inputSequence();
     const mouse = event.type === "mouse";
     const clicked = mouse && event.kind === "press" && event.button === "left";
@@ -2615,6 +2628,7 @@ export class Focus {
     const dragging = released || (mouse && event.kind === "move" && event.button === "left");
     if (clicked || (event.type === "focus" && !event.focused) || (released && this.#pending))
       this.#cancelPointer();
+    if (this.#stale()) return event.type !== "focus";
     if (clicked) this.#cancelled = false;
     if (dragging && this.#cancelled) {
       if (released) this.#cancelled = false;
@@ -2718,8 +2732,10 @@ export class Focus {
       const targets = this.#targets, ownerSequence = this.#changed;
       const selected = wheel && list.view.selected;
       if (syncResult(o.onEvent?.(event), "onEvent") === true || this.#pending || targets !== this.#targets ||
+          this.#stale() ||
           (current.pointerFrame && ownerSequence !== this.#changed) ||
           (o.onEvent && current.inputKey && !liveInput(current))) {
+        if (this.#stale()) this.#cancelPointer();
         if (owner && released) syncResult(current.node.painter?.cancelPointer?.(), "cancelPointer");
         return true;
       }
@@ -2757,6 +2773,7 @@ export class Focus {
         } finally {
           if (!handled && tentative && this.#capture === tentative) this.#capture = undefined;
         }
+        if (this.#stale()) { this.#cancelPointer(); return true; }
         if (handled || this.#pending || targets !== this.#targets) return true;
       }
       // A footer action owns its pointer gesture, never the keyboard.
@@ -2788,6 +2805,7 @@ export class Focus {
   // A stack may keep several sibling dialogs mounted. Remember each open
   // scope's last control, including the base layer, but never a closed dialog.
   _sync(records, ui, frame, clippedIds) {
+    const previousLayout = this.#layout;
     this.#layout = frame?.layout;
     let dialog, open;
     this.#views = false;
@@ -2884,7 +2902,7 @@ export class Focus {
     const suspended = goal !== undefined && !seen.has(goal) && !!clippedIds?.get(dialog)?.has(goal);
     this.#active = suspended ? undefined :
       this.#nodes.find(rec => rec.node.options.id === goal) ?? this.#nodes[0];
-    const sameOwner = sameScope && sameControl(prior, this.#active);
+    const sameOwner = sameScope && previousLayout?.screen.deref() === ui && sameControl(prior, this.#active);
     if (!sameOwner) this.#changed = inputSequence();
     if (this.#capture) {
       const old = this.#capture.target;
@@ -2894,7 +2912,7 @@ export class Focus {
         ? targets.find(rec => rec.visible && rec.pointerFrame && sameControl(old, rec) &&
             rec.pointerFrame.ui === old.pointerFrame.ui && livePointer(old) && sameBounds(old, rec))
         : this.#active;
-      if (sameOwner && next && !next.unreadable &&
+      if (sameOwner && next && !next.unreadable && previousLayout.revision === frame.revision &&
           old.node.options.capturePointer === next.node.options.capturePointer &&
           (!(next.node.painter instanceof Slider) || (next.node.painter.dragging && sameBounds(old, next))) &&
           (old.release ? this.#remapButton(next) : !next.release))

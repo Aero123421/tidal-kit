@@ -22,8 +22,13 @@ export function rowLimit(inlineRows = 0, options) {
 // public event shape unchanged and retain neither events nor their targets.
 let sequence = 0;
 export function inputSequence() { return ++sequence; }
-export const pasteStarts = new WeakMap();
-
+// Private ownership tags for terminal paste, browser composition and beforeinput.
+export const inputStarts = new WeakMap();
+export function tagInput(event, start) {
+  const tag = { start, committed: 0 };
+  inputStarts.set(event, tag);
+  return tag;
+}
 // Observe a rejected promise before throwing through the host's synchronous
 // error path. Otherwise the orphan rejection can interrupt terminal cleanup.
 export function syncResult(value, callback) {

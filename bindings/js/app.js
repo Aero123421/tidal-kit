@@ -1,7 +1,7 @@
 import { kittyDecks, localGraphics, localKitty } from "./fit-kitty.js";
 import { jobTerminal, ttyOutput } from "./tty-output.js";
 // Single-owner Node session. Keyboard, pointer and paste use Zig's streaming decoder.
-import { codes, buttons, kinds, syncResult, drawFrame, rowLimit, inputSequence, pasteStarts } from "./input.js";
+import { codes, buttons, kinds, syncResult, drawFrame, rowLimit, inputSequence, tagInput } from "./input.js";
 const mods = m => ({ ctrl: !!(m & 1), alt: !!(m & 2), shift: !!(m & 4) });
 
 function probeMode(wasm, stdout, env, measure, mousePixels) {
@@ -29,7 +29,7 @@ export function decoder(wasm, emit, limit, probe, notify, waitingForLayout) {
   let view, bytes, used, truncated, started, pasting = false;
   let touched = false;
   // A leading U+FEFF belongs to the pasted text.
-  const utf8 = new TextDecoder("utf-8", { ignoreBOM: true });
+  const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
   // Rendering in an event handler may have grown memory.
   function refresh() {
     if (!view || view.buffer !== wasm.memory.buffer)
@@ -70,8 +70,13 @@ export function decoder(wasm, emit, limit, probe, notify, waitingForLayout) {
       case 6: {
         pasting = false;
         // Even when full, consume through the terminator before handling keys.
-        const event = { type: "paste", text: utf8.decode(bytes.subarray(0, used)), truncated };
-        if (started !== undefined) pasteStarts.set(event, started);
+        // Malformed bytes or a limit inside a scalar must never silently
+        // change the command. Reuse the incomplete-paste rejection path.
+        let text = "";
+        try { text = utf8.decode(bytes.subarray(0, used)); }
+        catch { truncated = true; }
+        const event = { type: "paste", text, truncated };
+        if (started !== undefined) tagInput(event, started);
         emit(event);
         break;
       }
