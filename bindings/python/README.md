@@ -128,33 +128,36 @@ with Tidal(26, 2) as ui:
 
 ## Show progress on stderr
 
-`render_live()` returns owned bytes. The caller writes them to one stream, leaving stdin and stdout available for a pipeline. On a VT terminal, this example updates one row in place. When stderr is redirected or `TERM=dumb`, it prints just `Saved a.txt` and `Copy 2/2` on separate lines.
+`render_live()` returns owned bytes. Save this as `progress.py` and run `.venv/bin/python progress.py` on a VT terminal to update one row in place. The example leaves stdin and stdout available for a pipeline. Try `.venv/bin/python progress.py 2> progress.txt` to capture just `Saved a.txt` and `Copy 2/2` on separate lines. A window narrower than 13 columns gets the same plain text.
 
 ```python
-import os
 import sys
-from tidal import Mode, Tidal
+from tidal import Mode, Tidal, live_size
 
-out = sys.stderr.buffer
-plain = not out.isatty() or os.environ.get("TERM") == "dumb"
-if not plain:
-    try:
-        cols, rows = os.get_terminal_size(out.fileno())
-        plain = cols <= 12 or rows < 1
-    except OSError:
-        plain = True
+err = sys.stderr
+out = getattr(err, "buffer", None)
+tty = err is sys.__stderr__ and err.isatty() and out is not None
+size = live_size() if tty else None
+plain = size is None or size[0] < 12 or size[1] < 1
+
+def emit(data):
+    if out is None:
+        err.write(data.decode("utf-8"))
+    else:
+        out.write(data)
+    err.flush()
 
 with Tidal(12, 1, mode=Mode.detect()) as ui:
     ui.text(0, 0, "Copy 1/2")
-    out.write(ui.render_live(plain=plain))
-    out.flush()
-    out.write(ui.render_live("log", "Saved a.txt", plain=plain))
+    emit(ui.render_live(plain=plain))
+    emit(ui.render_live("log", "Saved a.txt", plain=plain))
     ui.text(0, 0, "Copy 2/2")
-    out.write(ui.render_live("finish", plain=plain))
-    out.flush()
+    emit(ui.render_live("finish", plain=plain))
 ```
 
-- Start at the beginning of a fresh line and reserve everything below it. Fit the grid within the available rows and leave at least one spare column to avoid wrapping. Use `plain=True` if VT output is unavailable.
+- `live_size()` checks the process's stderr. Use `live_size("stdout")` for stdout. Both work with piped stdin and return usable `(columns, rows)` with one column already reserved for wrapping. Redirected output, `TERM=dumb`, an unknown size, a Windows console without VT processing or an older library without the query give `None`.
+- Replacing `sys.stderr` in Python leaves the process descriptor unchanged. The example checks the stream itself and uses plain output for replacements such as `io.StringIO`.
+- Start on a fresh line and reserve everything below it. For a long-running job, recheck the size before each refresh. Fit the grid to the available space and grid limits. Clear an active block before switching to plain output.
 - `"update"` draws changes and returns `b""` for an unchanged frame. `"log"` writes one line above the block and repaints it. Only a log accepts text, up to 1 MiB of UTF-8. Embedded terminal controls and line breaks become visible replacement characters.
 - `"finish"` leaves the latest grid in history and advances to a fresh line. `"clear"` removes the active block. Use either before switching renderers. If a write fails partway through, establish a fresh line and call `ui.invalidate()` before repainting.
 - Plain output leaves the terminal diff untouched. Updates and clears return `b""`. Logs end in LF. Finish trims trailing ASCII spaces and adds LF to every row, including empty ones.

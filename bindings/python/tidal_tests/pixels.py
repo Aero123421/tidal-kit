@@ -736,7 +736,8 @@ class TestCellImages(unittest.TestCase):
             def __getattr__(self, name):
                 if name == "tidal_field_create" and not self.has_field:
                     raise AttributeError(name)
-                if name in ("tidal_render_live", "tidal_draw_rgb", "tidal_measure_image", "tidal_pixels_load_png_status",
+                if name in ("tidal_render_live", "tidal_live_size",
+                            "tidal_draw_rgb", "tidal_measure_image", "tidal_pixels_load_png_status",
                             "tidal_pixels_set_atlas", "tidal_pixels_metrics", "tidal_pixels_encode_png",
                             "tidal_pixels_color_at", "tidal_pixels_path_bounds", "tidal_pixels_transform_point",
                             "tidal_pixels_sample_gradient", "tidal_pixels_paint_rect",
@@ -868,6 +869,7 @@ class TestCellImages(unittest.TestCase):
                 ui.text(0, 0, "OK")
                 with self.assertRaisesRegex(NotImplementedError, "live rendering"):
                     ui.render_live()
+                self.assertIsNone(tidal.live_size())
                 self.assertIn(b"OK", ui.render_inline())
                 self.assertEqual(p.measure("AV"), p.text(0, 0, "AV"))
                 with self.assertRaisesRegex(NotImplementedError, "metrics"):

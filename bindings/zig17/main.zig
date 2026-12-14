@@ -80,6 +80,14 @@ test "counter canvas" {
     try std.testing.expect((try canvas.render()).len > 0);
 }
 
+test "a usable output stream has space for at least one cell" {
+    for ([_]t.LiveStream{ .stdout, .stderr }) |stream| {
+        if (t.liveSize(stream)) |size| {
+            try std.testing.expect(size.width > 0 and size.height > 0);
+        }
+    }
+}
+
 test "plain progress leaves terminal frames pending and preserves blank lines" {
     const canvas = try t.Canvas.init(10, 2);
     defer canvas.deinit();

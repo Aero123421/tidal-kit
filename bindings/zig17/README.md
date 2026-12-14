@@ -76,10 +76,11 @@ The macOS check inspects executable headers without running the binaries.
 
 ## Write progress to stderr
 
-Use `Canvas.renderLive` for output-only progress. This example assumes a VT
-terminal with at least 13 columns and one available row. Use `.plain` for
-smaller terminals, redirected stderr and `TERM=dumb`. Try it as `main.zig`
-in a copy of this adapter.
+Use `Canvas.renderLive` for output-only progress. Try this as `main.zig`
+in a copy of the adapter. Run the counter executable directly on a terminal
+to update one row in place, then use `./zig-out/bin/counter 2> progress.txt`
+for a plain log and final row. A window narrower than 13 columns also gets
+plain text.
 
 ```zig
 const std = @import("std");
@@ -87,12 +88,12 @@ const t = @import("tidal");
 
 pub fn main(init: std.process.Init) !void {
     const out = std.Io.File.stderr();
-    const term = init.environ_map.get("TERM") orelse "";
-    const tty = try out.isTty(init.io) and !std.mem.eql(u8, term, "dumb");
-    const mode: t.LiveOutput = if (tty) .tty else .plain;
     const canvas = try t.Canvas.init(12, 1);
     defer canvas.deinit();
     try canvas.setMode(.auto);
+    const size = t.liveSize(.stderr);
+    const fits = if (size) |s| s.width >= canvas.w and s.height >= canvas.h else false;
+    const mode: t.LiveOutput = if (fits) .tty else .plain;
     _ = try canvas.text(0, 0, "Copy 1/2", .{});
     try out.writeStreamingAll(init.io, try canvas.renderLive(.update, mode));
     try out.writeStreamingAll(init.io, try canvas.renderLive(.{ .log = "Saved a.txt" }, mode));
@@ -100,6 +101,11 @@ pub fn main(init: std.process.Init) !void {
     try out.writeStreamingAll(init.io, try canvas.renderLive(.finish, mode));
 }
 ```
+
+Use `t.liveSize(.stderr)` or `t.liveSize(.stdout)` to check the destination
+before each refresh, even when stdin is piped. The width already reserves
+one column for wrapping. Redirected output, `TERM=dumb` and unavailable
+sizes give `null`. Clear an active block before switching to plain output.
 
 Start at column one on a fresh line and reserve the rows below. Write each
 borrowed slice in order before the next render, resize or deinit. Supply

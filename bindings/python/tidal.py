@@ -26,7 +26,7 @@ from typing import (TYPE_CHECKING, Any, AsyncIterable, Callable, ClassVar, Conte
 
 __version__ = "2.0.0"
 __all__ = ["Tidal", "Canvas", "Layer", "Cell", "Attr", "Mode", "Batch", "Decoder",
-           "color_scale", "contrast_ratio", "ink", "graphemes", "wrapped_height",
+           "color_scale", "contrast_ratio", "ink", "graphemes", "wrapped_height", "live_size",
            "Oklch", "IndexedColor", "indexed_color",
            "Hint", "HintSpan", "HintLayout", "measure_hints",
            "FormLayout", "measure_form_row",
@@ -173,6 +173,8 @@ def _load(path):
         bind("render_inline", u, p)
     if hasattr(lib, "tidal_render_live"):
         bind("render_live", u, p, u, u, b, u)
+    if hasattr(lib, "tidal_live_size"):
+        bind("live_size", u, u, p)
     bind("output", p, p)
     if hasattr(lib, "tidal_snapshot"):
         bind("snapshot", u, p, p, u)
@@ -210,6 +212,25 @@ def _library(path, *, pixels=False):
             return load(candidate)
     step = "pixels" if pixels else "native"
     raise FileNotFoundError(f"Build {name} with zig build {step} or pass library=path")
+
+
+def live_size(stream: Literal["stdout", "stderr"] = "stderr", *,
+              library: _Library = None) -> Optional[tuple[int, int]]:
+    """Return usable (columns, rows) for live output, or None for plain text.
+
+    Query the process output descriptor, independent of stdin and Python
+    stream replacements. The width already reserves one column for wrapping.
+    Recheck before each refresh. Older libraries return None.
+    """
+    if type(stream) is not str or stream not in ("stdout", "stderr"):
+        raise ValueError("Expected stdout or stderr")
+    query = getattr(_library(library), "tidal_live_size", None)
+    if query is None:
+        return None
+    size = (C.c_uint32 * 2)()
+    if not query(1 if stream == "stdout" else 2, size):
+        return None
+    return size[0], size[1]
 
 
 def _uint(n, maximum=0x7FFFFFFF):

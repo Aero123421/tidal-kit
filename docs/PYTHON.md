@@ -127,33 +127,36 @@ with Tidal(48, 6, mode=Mode.RGB) as ui:
 
 ## 標準エラー出力に進捗を表示する
 
-`render_live()` は独立したバイト列を返します。呼び出し側で出力先を 1 つに決めると、標準入力と標準出力をパイプに使えます。次の例では VT 対応端末で 1 行の進捗を更新します。標準エラー出力をリダイレクトした場合や `TERM=dumb` の場合は、`Saved a.txt` と `Copy 2/2` だけを 1 行ずつ出力します。
+`render_live()` は独立したバイト列を返します。次の例を `progress.py` に保存して VT 対応端末で `.venv/bin/python progress.py` を実行すると、1 行の進捗を更新します。標準入力と標準出力はパイプに使えます。`.venv/bin/python progress.py 2> progress.txt` で標準エラー出力を保存すると、`Saved a.txt` と `Copy 2/2` だけが 1 行ずつ書き込まれます。端末の幅が 13 列未満の場合も同じです。
 
 ```python
-import os
 import sys
-from tidal import Mode, Tidal
+from tidal import Mode, Tidal, live_size
 
-out = sys.stderr.buffer
-plain = not out.isatty() or os.environ.get("TERM") == "dumb"
-if not plain:
-    try:
-        cols, rows = os.get_terminal_size(out.fileno())
-        plain = cols <= 12 or rows < 1
-    except OSError:
-        plain = True
+err = sys.stderr
+out = getattr(err, "buffer", None)
+tty = err is sys.__stderr__ and err.isatty() and out is not None
+size = live_size() if tty else None
+plain = size is None or size[0] < 12 or size[1] < 1
+
+def emit(data):
+    if out is None:
+        err.write(data.decode("utf-8"))
+    else:
+        out.write(data)
+    err.flush()
 
 with Tidal(12, 1, mode=Mode.detect()) as ui:
     ui.text(0, 0, "Copy 1/2")
-    out.write(ui.render_live(plain=plain))
-    out.flush()
-    out.write(ui.render_live("log", "Saved a.txt", plain=plain))
+    emit(ui.render_live(plain=plain))
+    emit(ui.render_live("log", "Saved a.txt", plain=plain))
     ui.text(0, 0, "Copy 2/2")
-    out.write(ui.render_live("finish", plain=plain))
-    out.flush()
+    emit(ui.render_live("finish", plain=plain))
 ```
 
-- 新しい行の先頭から始め、そこから下を専有します。端末の行数に収め、自動折り返しを避けるため右端に 1 列以上空けます。VT を使えない場合は `plain=True` にします。
+- `live_size()` はプロセスの標準エラー出力、`live_size("stdout")` は標準出力を調べます。標準入力がパイプでも使えます。戻り値は使用可能な列数と行数の組で、折り返しを防ぐため右端の 1 列をすでに差し引いています。出力がリダイレクトされた場合、`TERM=dumb` の場合、寸法が不明な場合、Windows で VT 処理が無効な場合、問い合わせに対応していない旧ライブラリでは `None` を返します。
+- Python で `sys.stderr` を差し替えてもプロセスの出力先は変わりません。例ではストリーム自体を確認し、`io.StringIO` などに差し替えた場合はプレーンテキストを使います。
+- 新しい行の先頭から始め、そこから下を専有します。長時間の処理では更新のたびに寸法を確認し、端末とグリッドの上限に収めます。途中でプレーン出力に切り替える前に進捗を消します。
 - `"update"` は変更箇所を描画し、変更がなければ `b""` を返します。`"log"` は進捗の上に 1 行追加して進捗を描き直します。文字列を渡せるのはログだけで、UTF-8 で 1 MiB 以内です。端末の制御文字や改行は代替文字に置き換えます。
 - `"finish"` は最新の表示を残して次の行へ移り、`"clear"` は進捗を消します。別の描画方法に切り替える前にどちらかを使います。書き込みが途中で失敗したら、新しい行の先頭に移動して `ui.invalidate()` を呼び、再描画します。
 - プレーン出力は端末用の差分を消費しません。更新と消去は `b""` を返し、ログの末尾には LF が付きます。終了時には各行末の ASCII スペースを除き、空行を含めて 1 行ごとに LF を付けます。

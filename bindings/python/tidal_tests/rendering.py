@@ -1,15 +1,17 @@
 """Cell rendering, composition and styling."""
 import copy
 import math
+import sys
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import astuple, replace
 from unittest.mock import MagicMock, patch
 
+import tidal
 from tidal import (
     Action, Attr, Batch, Canvas, Cell, Decoder, Focus, FocusEvent, IndexedColor, KeyEvent,
     Layer, Mode, MouseEvent, Oklch, PasteEvent, Picker, Region, TestScreen, TextArea, Theme,
-    Tidal, VirtualList, color_scale, contrast_ratio, indexed_color, ink, wrapped_height,
+    Tidal, VirtualList, color_scale, contrast_ratio, indexed_color, ink, live_size, wrapped_height,
 )
 
 
@@ -76,6 +78,50 @@ class TestTidal(unittest.TestCase):
         self.assertIn("海".encode(), full)
         with self.assertRaises(RuntimeError):
             ui.render_inline()
+
+    def test_live_size_validates_output_stream(self):
+        for stream in ("stdin", "STDOUT", 1, None):
+            with self.assertRaises(ValueError):
+                live_size(stream)
+
+    @unittest.skipUnless(sys.platform in ("linux", "darwin"), "Requires a POSIX PTY")
+    def test_live_size_uses_process_outputs_with_piped_input(self):
+        import subprocess
+        from pathlib import Path
+
+        # Leave the runner's descriptors alone while exercising both outputs.
+        script = r"""
+import contextlib, fcntl, io, os, struct, termios
+from tidal import live_size
+os.environ["TERM"] = "xterm-256color"
+assert live_size() is None and live_size("stdout") is None
+master, slave = os.openpty()
+before = termios.tcgetattr(slave)
+def resize(cols, rows):
+    fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
+resize(24, 3)
+os.dup2(slave, 1)
+assert live_size("stdout") == (23, 3) and live_size() is None
+resize(2, 1)
+assert live_size("stdout") == (1, 1)
+resize(1, 1)
+assert live_size("stdout") is None
+resize(24, 3)
+saved = os.dup(2)
+try:
+    os.dup2(slave, 2)
+    with contextlib.redirect_stderr(io.StringIO()):
+        assert live_size() == live_size("stderr") == (23, 3)
+    os.environ["TERM"] = "dumb"
+    assert live_size() is None and live_size("stdout") is None
+finally:
+    os.dup2(saved, 2)
+assert termios.tcgetattr(slave) == before
+"""
+        flag = "-I" if sys.flags.isolated else "-E"
+        child = subprocess.run([sys.executable, flag, "-c", script], cwd=Path(tidal.__file__).parent,
+                               input=b"", capture_output=True, timeout=10)
+        self.assertEqual(child.returncode, 0, child.stderr)
 
     def test_live_updates_logs_and_reuse(self):
         with Tidal(12, 2) as ui:

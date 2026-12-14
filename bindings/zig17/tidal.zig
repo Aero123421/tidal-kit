@@ -7,6 +7,21 @@ pub const c = @import("c");
 pub const Mode = enum { auto, rgb, indexed, mono };
 pub const LiveAction = union(enum) { update, log: []const u8, finish, clear };
 pub const LiveOutput = enum { tty, plain };
+pub const LiveStream = enum { stdout, stderr };
+pub const LiveSize = struct { width: u32, height: u32 };
+
+/// Usable VT dimensions for a process output stream, independent of stdin.
+/// Width already leaves a column for wrapping. Use .plain when unavailable.
+pub fn liveSize(stream: LiveStream) ?LiveSize {
+    if (!@hasDecl(c, "tidal_live_size")) return null;
+    const which: u32 = switch (stream) {
+        .stdout => c.TIDAL_LIVE_STDOUT,
+        .stderr => c.TIDAL_LIVE_STDERR,
+    };
+    var size: [2]u32 = undefined;
+    if (c.tidal_live_size(which, &size) == 0) return null;
+    return .{ .width = size[0], .height = size[1] };
+}
 
 /// An owned canvas from init must be deinitialized once. Copies, including
 /// the argument to draw, borrow the handle. Only the owner may resize it.
