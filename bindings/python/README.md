@@ -24,7 +24,7 @@ To install a wheel instead, return to the SDK root.
 
 ## Install offline
 
-Use 64-bit Python 3.9 or later with `ctypes`. The full SDK ZIP includes wheels for Linux x86-64 and arm64, macOS 13+ on Apple silicon, and Windows x64. Each wheel bundles both native libraries. The pixel library loads when you first create a `PixelSurface`, `VectorPath` or `ImageViewport`. You can use it without Zig.
+Use 64-bit Python 3.9 or later with `ctypes`. The full SDK ZIP includes wheels for Linux x86-64 and arm64, macOS 13+ on Apple silicon, and Windows x64. Each wheel bundles both native libraries. The pixel library loads when you first create a `PixelSurface`, `VectorPath` or `ImageViewport`, or query a `Transform`. You can use it without Zig.
 
 From the extracted SDK root, run the following on Linux or macOS.
 
@@ -1120,6 +1120,29 @@ with VectorPath(pin) as path, PixelSurface(72, 36) as image:
 - `Transform()` starts at identity. Chain `scale`, `rotate(radians)`, `translate` or `then(other)` in the order to apply them. Stroke width stays in device pixels (0 < width ≤ 16,384). Hit tests ignore the surface clip, antialiasing and opacity.
 - `VectorPath(commands, tolerance=0.2)` accepts 1–1,024 commands and up to 1,024 flattened vertices. Reduce tolerance (0.001–4,096 path units) for detail at large scales. Coordinates, transformed points and matrix coefficients must be finite with magnitude ≤ 1,048,576.
 - Use the same pixel library and creating thread for paths and surfaces. A path owns its points and survives surface resize or closure. Use `with` or `path.close()` to release it. Older pixel libraries without path support raise `NotImplementedError` on path construction.
+
+### Snap a pointer to a path
+
+Use the stroke bounds to skip distant shapes. For nearby shapes, test the actual distance in pixels and map the snapped point back to local coordinates.
+
+```python
+from tidal import PathCommand as P, Transform, VectorPath
+
+t = Transform().scale(2).translate(4, 8)
+pointer = (14, 9)
+with VectorPath([P.move(0, 0), P.line(10, 0), P.line(10, 10)]) as path:
+    box = path.bounds(transform=t, stroke_width=4)
+    if box and box.contains(*pointer):
+        snap = path.nearest(*pointer, transform=t)
+        if snap and snap.distance <= 2:
+            local = t.inverse().point(snap.x, snap.y)
+            assert local == (5, 0)
+            assert snap.segment == 0 and snap.t == 0.5
+```
+
+`bounds()` includes the edges of the flattened path. A positive `stroke_width` expands the box by half that width on each side. `nearest()` uses the centerline, including explicit closes. Segments are numbered from zero across contours. The first wins ties and a collapsed segment has `t=0`. Both queries ignore clipping and opacity and return `None` for paths without segments.
+
+Use `t.point(x, y)` for a position and `t.vector(dx, dy)` for a drag delta without translation. `inverse()` raises `ValueError` for singular or out-of-range results. Older pixel libraries without these queries raise `NotImplementedError` when you call them.
 
 ## Build from a source checkout
 

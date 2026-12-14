@@ -28,7 +28,7 @@ from tidal import (Action, App, Attr, Batch, Cell, Decoder, FocusEvent, ImageMet
                    Field, FieldResult, FieldState, FilterIndex, find,
                    MouseEvent, MousePixel, PasteEvent, PixelSurface, ImageViewport, Sampling,
                    PngError, PngStatus, Tidal, Canvas, Layer, DiffView, DiffInfo,
-                   VectorPath, PathCommand as P, Transform, FillRule,
+                   VectorPath, PathCommand as P, PathBounds, PathNearest, Transform, FillRule,
                    TextArea, TextAreaState, Picker, MultiPicker, CommandPalette, Command, Edit,
                    Choice, VirtualList, TestScreen, Theme, Focus, Region, Route, Split, SplitLayout,
                    PaneMap, Gesture, GestureResult, Slider, SliderResult)
@@ -2014,6 +2014,73 @@ for cols, expected in ((255, "measured"), (256, "cells")):
 
 
 class TestVectorPath(unittest.TestCase):
+    def test_transform_positions_displacements_and_inverse(self):
+        t = Transform(0, 2, -4, 0, 7, -3)
+        self.assertEqual(t.point(4, 2), (-1, 5))
+        self.assertEqual(t.vector(4, 2), (-8, 8))
+        back = t.inverse()
+        self.assertEqual(back.point(-1, 5), (4, 2))
+        self.assertEqual(back.vector(-8, 8), (4, 2))
+        self.assertEqual(Transform().scale(2**-20).inverse(), Transform().scale(2**20))
+        for invalid in (Transform().scale(0), Transform(1, 1, 1, 1 + 2**-30),
+                        Transform().scale(2**-21), Transform(a=0.5, tx=2**20)):
+            with self.assertRaises(ValueError):
+                invalid.inverse()
+        for call in (lambda: t.point(math.nan, 1), lambda: t.point(0, -2**18),
+                     lambda: t.vector(0, 2**20), lambda: t.vector(0, math.inf)):
+            with self.assertRaises(ValueError):
+                call()
+        with self.assertRaises(TypeError):
+            t.point(True, 0)
+
+    def test_nearest_uses_device_distance_and_explicit_close(self):
+        t = Transform(a=2, tx=-1, ty=3)
+        ops = [P.move(100, 100), P.move(0, 0), P.line(2, 0), P.line(2, 2)]
+        with VectorPath(ops) as path:
+            self.assertEqual(path.bounds(transform=t), PathBounds(-1, 3, 3, 5))
+            self.assertEqual(path.nearest(1, 4, transform=t), PathNearest(1, 3, 1, 0.5, 0))
+        with VectorPath(ops + [P.close(), P.move(4, -1), P.line(4, -1)]) as path:
+            self.assertEqual(path.nearest(1, 4, transform=t), PathNearest(1, 4, 0, 0.5, 2))
+            self.assertEqual(path.nearest(3, 3, transform=t).segment, 0)  # Shared endpoint.
+            self.assertEqual(path.nearest(7, 1, transform=t), PathNearest(7, 2, 1, 0, 3))
+            nearest = path.nearest(0, 4, transform=t)
+            self.assertAlmostEqual(nearest.t, 0.7, places=14)
+            self.assertAlmostEqual(nearest.distance, math.sqrt(0.2), places=14)
+            self.assertEqual(path.nearest(3, 4, transform=Transform().scale(0)), PathNearest(0, 0, 5, 0, 0))
+            box = path.bounds(transform=t, stroke_width=1.5)
+        self.assertEqual(box, PathBounds(-1.75, 1.25, 7.75, 5.75))
+        self.assertTrue(box.contains(box.max_x, box.min_y))
+        self.assertFalse(box.contains(box.min_x, box.max_y + 0.001))
+        with self.assertRaises(RuntimeError):
+            path.nearest(0, 0)
+        with self.assertRaises(RuntimeError):
+            path.bounds()
+
+    def test_bounds_precision_empty_paths_and_rejected_queries(self):
+        with VectorPath([P.move(30, 40), P.close()]) as empty:
+            self.assertIsNone(empty.nearest(30, 40))
+            self.assertIsNone(empty.bounds())
+            self.assertIsNone(empty.bounds(stroke_width=16384))
+        with VectorPath([P.move(0, 0), P.line(2**20, 0)]) as path:
+            box = path.bounds(stroke_width=1/32)
+            self.assertEqual(box.max_x, 2**20 + 1/64)  # Lost if narrowed to float32.
+            self.assertTrue(box.contains(box.max_x, 0))
+            for width in (-1, 1e-50, 16385, math.inf, math.nan):
+                with self.assertRaises(ValueError):
+                    path.bounds(stroke_width=width)
+            for call in (lambda: path.bounds(transform=Transform(tx=1)),
+                         lambda: path.nearest(0, 0, transform=Transform(tx=1)),
+                         lambda: path.nearest(0, 2**21)):
+                with self.assertRaises(ValueError):
+                    call()
+            with self.assertRaises(TypeError):
+                path.bounds(stroke_width=False)
+            with self.assertRaises(TypeError):
+                path.nearest(0, 0, transform=1)
+            with ThreadPoolExecutor(1) as pool, self.assertRaises(RuntimeError):
+                pool.submit(path.bounds).result()
+            self.assertEqual(path.bounds(), PathBounds(0, 0, 2**20, 0))
+
     def test_curves_holes_and_reuse(self):
         ops = [P.move(3, 3), P.line(17, 3), P.quadratic(23, 4, 19, 13),
                P.cubic(17, 18, 2, 19, 3, 3), P.close(),
@@ -2025,6 +2092,9 @@ class TestVectorPath(unittest.TestCase):
             self.assertFalse(path.contains(17, 12, transform=t))
             self.assertTrue(path.contains(17, 12, transform=t, rule=FillRule.NON_ZERO))
             self.assertTrue(path.contains_stroke(9, 6, transform=t, width=1.75))
+            snap = path.nearest(32, 17, transform=t)
+            self.assertTrue(path.bounds(transform=t).contains(snap.x, snap.y))
+            self.assertTrue(path.contains_stroke(snap.x, snap.y, transform=t, width=0.5))
             with PixelSurface(48, 32) as image:
                 image.clear(0x172330)
                 image.fill_path(path, 0x64CED3, transform=t, alpha=178)
@@ -2057,6 +2127,8 @@ class TestVectorPath(unittest.TestCase):
                 image.fill_path(path, 0xFFFFFF, transform=t)
                 image.stroke_path(path, 0xFFFFFF, transform=t)
                 self.assertTrue(path.contains(8, 7, transform=t))
+                self.assertEqual(path.nearest(10, 5, transform=t).distance, 0)
+                self.assertTrue(path.bounds(transform=t).contains(10, 5))
             image.fill_path(path, 0xFFFFFF, transform=t, alpha=0)
             self.assertEqual(image.rgb(), bytes(12 * 12 * 3))
             image.fill_path(path, 0xFFFFFF, transform=t)
@@ -2411,7 +2483,7 @@ class TestCellImages(unittest.TestCase):
                 if name == "tidal_field_create" and not self.has_field:
                     raise AttributeError(name)
                 if name in ("tidal_draw_rgb", "tidal_measure_image", "tidal_pixels_load_png_status",
-                            "tidal_pixels_color_at",
+                            "tidal_pixels_color_at", "tidal_pixels_path_bounds", "tidal_pixels_transform_point",
                             "tidal_split_layout", "tidal_gesture_init", "tidal_slider_init", "tidal_pane_project",
                             "tidal_cell_at", "tidal_text_cursor",
                             "tidal_set_text_cursor", "tidal_ansi_line", "tidal_ansi_width",
@@ -2436,6 +2508,13 @@ class TestCellImages(unittest.TestCase):
             stack.enter_context(patch("tidal.C.CDLL", Legacy))
             stack.enter_context(patch("tidal._load", tidal._load.__wrapped__))
             stack.enter_context(patch("tidal._load_pixels", tidal._load_pixels.__wrapped__))
+            stack.enter_context(patch("tidal._path_queries", tidal._path_queries.__wrapped__))
+            with VectorPath([P.move(0, 0), P.line(2, 0)]) as path:
+                self.assertTrue(path.contains_stroke(1, 0))
+                with self.assertRaisesRegex(NotImplementedError, "vector queries"):
+                    path.bounds()
+                with self.assertRaisesRegex(NotImplementedError, "vector queries"):
+                    Transform().translate(5, 5).point(0, 0)
             with self.assertRaisesRegex(NotImplementedError, "Theme.from_colors"):
                 Theme.from_colors(0, 0xffffff, 0xffff00)
             self.assertEqual(contrast_ratio(0, 0xffffff), 21)

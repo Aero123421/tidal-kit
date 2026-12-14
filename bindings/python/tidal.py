@@ -33,7 +33,7 @@ __all__ = ["Tidal", "Canvas", "Layer", "Cell", "Attr", "Mode", "Batch", "Decoder
            "Event", "KeyEvent", "MouseEvent", "MousePixel", "FocusEvent", "PasteEvent",
            "Gesture", "GestureResult",
            "PixelSurface", "ImageViewport", "Sampling", "PngError", "PngStatus", "App", "Action", "AsyncUI", "run_async",
-           "VectorPath", "PathCommand", "Transform", "FillRule",
+           "VectorPath", "PathCommand", "PathBounds", "PathNearest", "Transform", "FillRule",
            "Document", "DocumentRange", "DocumentRow", "DocumentPosition", "DocumentHit", "DocumentSpan",
            "DiffView", "DiffInfo",
            "TracePlot", "PixelTrace", "SampleRange", "Brush", "BrushResult",
@@ -1723,6 +1723,52 @@ def _path_api(lib):
     return lib
 
 
+@lru_cache(maxsize=4)
+def _path_queries(lib):
+    if lib is None:
+        lib = _library(None, pixels=True)
+    u, i, p, f = C.c_uint32, C.c_int32, C.c_void_p, C.c_float
+    bind = _pixels_binder(lib)
+    try:
+        bind("path_bounds", i, p, p, f, p)
+        bind("path_nearest", i, p, p, f, f, p)
+        bind("transform_inverse", u, p, p)
+        bind("transform_point", u, p, f, f, p)
+        bind("transform_vector", u, p, f, f, p)
+    except AttributeError as err:
+        raise NotImplementedError("Rebuild Tidal Pixels for vector queries") from err
+    return lib
+
+
+def _transform_queries(library):
+    return _path_queries(None if library is None else _library(library, pixels=True))
+
+
+class _Nearest(C.Structure):
+    _fields_ = [("x", C.c_float), ("y", C.c_float), ("distance", C.c_double),
+                ("t", C.c_double), ("segment", C.c_uint32), ("reserved", C.c_uint32)]
+
+
+class PathBounds(NamedTuple):
+    """Inclusive extents in device pixels."""
+    min_x: float
+    min_y: float
+    max_x: float
+    max_y: float
+
+    def contains(self, x: float, y: float) -> bool:
+        return self.min_x <= x <= self.max_x and self.min_y <= y <= self.max_y
+
+
+class PathNearest(NamedTuple):
+    """Closest point and distance in device pixels, with fraction t along segment."""
+    x: float
+    y: float
+    distance: float
+    t: float
+    segment: int
+
+
 class FillRule(IntEnum):
     EVEN_ODD = 0
     NON_ZERO = 1
@@ -1790,6 +1836,27 @@ class Transform:
         c, s = math.cos(angle), math.sin(angle)
         return self.then(Transform(c, s, -s, c))
 
+    def inverse(self, *, library: _Library = None) -> "Transform":
+        """Reverse the mapping. Singular or unrepresentable inverses raise ValueError."""
+        out = (C.c_float * 6)()
+        if not _transform_queries(library).tidal_pixels_transform_inverse(_matrix(self), out):
+            raise ValueError("Transform is singular or its inverse is out of range")
+        return Transform(*out)
+
+    def _map(self, fn, x, y) -> tuple[float, float]:
+        out = (C.c_float * 2)()
+        if not fn(_matrix(self), _number(x), _number(y), out):
+            raise ValueError("Transformed coordinates out of range")
+        return out[0], out[1]
+
+    def point(self, x: float, y: float, *, library: _Library = None) -> tuple[float, float]:
+        """Map a position, including translation."""
+        return self._map(_transform_queries(library).tidal_pixels_transform_point, x, y)
+
+    def vector(self, dx: float, dy: float, *, library: _Library = None) -> tuple[float, float]:
+        """Map a displacement, ignoring translation."""
+        return self._map(_transform_queries(library).tidal_pixels_transform_vector, dx, dy)
+
 
 def _matrix(t):
     if t is None:
@@ -1853,6 +1920,28 @@ class VectorPath(_Owned):
                         width: float = 1) -> bool:
         """Test the stroke in device pixels, independent of clips and alpha."""
         return self._hit(self._lib.tidal_pixels_path_contains_stroke, transform, _stroke_width(width), x, y)
+
+    def bounds(self, *, transform: Optional[Transform] = None, stroke_width: float = 0) -> Optional[PathBounds]:
+        """Bound transformed segments, optionally including a round stroke. Return None for moves alone."""
+        width = _number(stroke_width, 0, 16384)
+        if width and not C.c_float(width).value:
+            raise ValueError("Stroke width is too small for float32")
+        matrix = _matrix(transform)
+        out = (C.c_double * 4)()
+        result = _path_queries(self._lib).tidal_pixels_path_bounds(self._ctx, matrix, width, out)
+        if result < 0:
+            raise ValueError("Invalid transformed path or stroke width")
+        return PathBounds(*out) if result else None
+
+    def nearest(self, x: float, y: float, *, transform: Optional[Transform] = None) -> Optional[PathNearest]:
+        """Closest point on the transformed centerline, or None without segments. First tie wins."""
+        matrix = _matrix(transform)
+        out = _Nearest()
+        result = _path_queries(self._lib).tidal_pixels_path_nearest(
+            self._ctx, matrix, _number(x), _number(y), C.byref(out))
+        if result < 0:
+            raise ValueError("Invalid transformed path or query point")
+        return PathNearest(out.x, out.y, out.distance, out.t, out.segment) if result else None
 
 
 class Sampling(IntEnum):
