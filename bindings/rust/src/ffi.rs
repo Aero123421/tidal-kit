@@ -519,6 +519,7 @@ extern "C" {
     pub fn tidal_field_selected(field: *const c_void, out: *mut u8, capacity: u32) -> u32;
     pub fn tidal_field_text(field: *const c_void, out: *mut u8, capacity: u32) -> u32;
     pub fn tidal_field_can_submit(field: *const c_void) -> u32;
+    pub fn tidal_field_revision(field: *const c_void) -> u64;
     pub fn tidal_field_cancel_paste(field: Context);
     pub fn tidal_field_state(field: *const c_void, out: *mut [u32; 4]) -> u32;
     pub fn tidal_field_event(field: Context, words: *const [u32; 6]) -> u32;

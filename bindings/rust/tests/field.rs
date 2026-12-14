@@ -64,8 +64,36 @@ fn single_line_edits_preserve_selection_on_rejection() -> Result<()> {
 }
 
 #[test]
+fn validation_is_stale_after_equal_length_replacement_and_reverting() -> Result<()> {
+    let mut field = Field::new("a海", 4)?;
+    let original = field.revision();
+    let current = |field: &Field| field.revision() == original && field.can_submit();
+    assert_eq!(field.handle(key(Key::Left))?, Moved);
+    field.select_bytes(1, 4)?;
+    assert!(current(&field));
+
+    assert_eq!(field.insert("long")?, Rejected);
+    assert_eq!(field.set("bad\n"), Err(Error::Field));
+    assert_eq!(field.revision(), original);
+    assert!(!current(&field));
+    field.handle(key(Key::Escape))?;
+    assert!(current(&field));
+
+    assert_eq!(field.insert("岸")?, Edited);
+    let replacement = field.revision();
+    assert_ne!(replacement, original);
+    assert_eq!(field.text()?, "a岸");
+    field.set("a海")?;
+    assert_ne!(field.revision(), replacement);
+    assert_ne!(field.revision(), original);
+    assert!(!current(&field));
+    Ok(())
+}
+
+#[test]
 fn paste_is_atomic_and_focus_loss_discards_partial_bytes() -> Result<()> {
     let mut field = Field::new("a", 5)?;
+    let original = field.revision();
     for bad in [&b"b\r\nc"[..], b"12345", b"b\xff"] {
         field.handle(Event::PasteBegin)?;
         for &byte in bad {
@@ -73,6 +101,7 @@ fn paste_is_atomic_and_focus_loss_discards_partial_bytes() -> Result<()> {
         }
         assert_eq!(field.text()?, "a");
         assert_eq!(field.handle(Event::PasteEnd)?, Rejected);
+        assert_eq!(field.revision(), original);
     }
     for event in [
         Event::PasteBegin,
@@ -84,11 +113,18 @@ fn paste_is_atomic_and_focus_loss_discards_partial_bytes() -> Result<()> {
     }
     assert_eq!(field.handle(Event::PasteEnd)?, Rejected);
     assert_eq!(field.text()?, "a");
+    assert_eq!(field.revision(), original);
+    field.handle(key(Key::Escape))?;
+    assert!(field.can_submit());
     field.handle(Event::PasteBegin)?;
     for byte in "海".bytes() {
         field.handle(Event::PasteByte(byte))?;
+        assert_eq!(field.revision(), original);
+        assert!(!field.can_submit());
     }
     assert_eq!(field.handle(Event::PasteEnd)?, Edited);
+    assert_ne!(field.revision(), original);
+    assert!(field.can_submit());
     assert_eq!(field.text()?, "a海");
     let mut buffer = [42; 6];
     assert_eq!(field.text_into(&mut buffer[..3]), Err(Error::Field));

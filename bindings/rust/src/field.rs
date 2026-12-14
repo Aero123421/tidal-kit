@@ -171,6 +171,34 @@ impl Field {
         unsafe { ffi::tidal_field_can_submit(self.handle.as_ptr()) == 1 }
     }
 
+    /// Edit token local to this live field. Successful edits and assignments
+    /// advance it, even when returning to an earlier value. Movement, selection
+    /// and rejected edits leave it unchanged.
+    ///
+    /// Keep the field on the UI thread. Send a worker the token and owned
+    /// value. Before using its reply, also check [Self::can_submit] because
+    /// a pending paste or rejection can block submission at the same revision.
+    ///
+    /// ```
+    /// use tidal_kit::Field;
+    /// fn validate(token: u64, value: String) -> (u64, bool) {
+    ///     (token, value.ends_with(".csv"))
+    /// }
+    /// let mut file = Field::new("a.csv", 64)?;
+    /// if let Some(value) = file.submission()? {
+    ///     let token = file.revision();
+    ///     file.set("a.txt")?; // User edits while validation is running.
+    ///     let (checked, valid) = validate(token, value); // Delayed reply.
+    ///     let status = (file.revision() == checked && file.can_submit()).then_some(valid);
+    ///     assert_eq!(status, None);
+    /// }
+    /// # Ok::<(), tidal_kit::Error>(())
+    /// ```
+    pub fn revision(&self) -> u64 {
+        // SAFETY: the native query only reads this live field.
+        unsafe { ffi::tidal_field_revision(self.handle.as_ptr()) }
+    }
+
     /// Read the accepted value for an external action such as Save.
     /// An accepted empty value is `Some(String::new())`. Returns `None` if
     /// submission is blocked. This never sends a key or changes the editor.
