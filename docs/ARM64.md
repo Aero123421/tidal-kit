@@ -27,7 +27,7 @@ The [runner](../tests/arm64.py) ran all 24 ReleaseSafe binaries from `dist/linux
 
 | AArch64 program | Observed result |
 | --- | --- |
-| Zig Debug core tests | 843 passed |
+| Zig Debug core tests | 844 passed |
 | Three C11 clients of the packaged shared libraries | 299 ABI references linked, both version calls passed, grid and pixel smoke tests passed |
 | [C and Wasm](../tests/portable_outputs.py) | Nine C programs ran under QEMU in both link modes. Each set produced 60,015 bytes identical to the host Node/Wasm output, including editor, SVG, RGB and PNG results |
 | [Generated C apps](C.md) | Counter and Queue tests passed. Help text and snapshots matched Linux x86-64 |
