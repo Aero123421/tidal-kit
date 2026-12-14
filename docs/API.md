@@ -1,32 +1,53 @@
 # API ガイド
 
-[Zig で始める](ZIG.md) · [2.x の互換性方針](V2.md) · [全体の設計](ARCHITECTURE.md) · [文字とピクセルの同時利用](HYBRID.md) · [外部 API](PIXELS.md)
-
-[導入とテスト](ADOPTION.md) · [移行](MIGRATION.md) · [独自ビュー](TREE.md) · [画像付き履歴](CAPTURES.md)
+[English](API.en.md) · [言語別の導入](STARTERS.ja.md) · [Zig で始める](ZIG.md) · [全体の設計](ARCHITECTURE.md) · [2.x の互換性方針](V2.md) · [移行](MIGRATION.md)
 
 ## どの層から使うか
 
-| 目的 | Zig | JavaScript / TypeScript | [Rust](RUST.md) / [Go](GO.md) | Python / C |
-| --- | --- | --- | --- | --- |
-| 入力と画面をまとめて管理 | ui.run | runApp | `run` / `Run` | ホスト管理 / `tidal_app_*` |
-| 定期更新 | [tickIntervalMs / onTick](ZIG.md) | ホストのタイマーと redraw | `tick` / `Tick` | ホスト管理 / `TIDAL_TICK` |
-| ワーカーとの受け渡し | [Worker と Mailbox](STREAMING.md) | ホスト管理 | ホストのチャネル | ホスト管理 |
-| 候補を検索・選択 | [Picker](../src/picker.zig) | Tree / LineEditor で構成 | `Picker`、`pick` / `Pick` | ホスト管理 / `tidal_picker_*`、`tidal_pick` |
-| [複数行のテキスト編集](TEXTAREA.md) | `ui.TextArea` | ホスト側で構成 | `TextArea` | ホスト管理 / `tidal_textarea_*` |
-| 時刻と入力を再現 | [ui.testing](../src/testing.zig) | tidal-kit/testing | [TestScreen](TEST-SCREEN.md) | snapshot で確認 |
-| 描画だけ組み込み | Renderer.present | Tidal.render | `Tidal` / `Surface` | Tidal.render / tidal_render |
-| 入力だけデコード | input.Parser | runApp の onEvent | `Parser` | Decoder / tidal_parser_step |
-| レイアウト | [ui.view.UI](COMPONENTS.md)、layout.split、gridViews、Wrap | row, column, box, grid, stack | [rows / columns](RUST-COMPONENTS.md)、[Rows / Columns](GO-COMPONENTS.md) | 座標を指定 / tidal_layout_split |
-| パイプから選択 | [choose](TERMINAL.md) | 入出力はホスト管理 | pick_with_options / PickWithOptions | ホスト管理 / tidal_pick_ex |
-| 大きな表・ツリー・ログ | [ui.data](DATA.md) | virtual、Transcript | アプリで構成 | ホストで構成 |
-| 文字幅 | ui.width | ui.measure | `measure` / `Width` | ui.measure / tidal_width |
-| セル上の図形 | graphics.Pixels | ui.line, fill | `line`、`fill` / `Line`、`Fill` | line, fill |
-| RGB 画像 | raster.Surface、vector.Path、typeface | PixelSurface | 専用ラッパーなし | C の tidal_pixels_ctx |
-| [PNG と添付画像](ATTACHMENTS.md) | ui.png.decode、Presenter | PixelSurface.loadPNG、ImageDeck | 専用ラッパーなし | C の tidal_pixels_load_png |
-| [履歴・検索・差分](SESSION.md) | richtext、editor、[ui.diff](DIFF.md) | Transcript、SessionView、MarkdownStream、LineEditor | Markdown と Picker | ホスト側で構成 |
-| 端末の表示切り替え | ui.hybrid.run | ホストが選択 | ホストが選択 | ホストが選択 |
+既存のアプリに組み込むなら、いまデータを扱っている言語から始められます。たとえば [Inspect](INSPECT.ja.md) で使う RGB 画像の表示、表示領域の計算、クリックした位置から元の画素を求める処理は、7 言語に共通しています。
 
-Zig が最も広い API を持ちます。外部言語の ABI 1 は単行文字、塗り、角丸パネル、点字の線、進捗バー、一括描画、色モード、差分出力、入力デコードを公開します。Zig の全ウィジェットを外部言語へ移植した段階ではありません。
+入力、再描画、終了時の端末復元を任せる場合は「アプリの起動」の列を見てください。すでにイベントループがあれば「メモリ上に描画」の API だけでも使えます。[画面テスト](TEST-SCREEN.md)では、端末を開かずにキー操作やサイズ変更を再現できます。
+
+| 言語 | アプリの起動 | メモリ上に描画 | 画面テスト・検査 |
+| --- | --- | --- | --- |
+| [Zig 0.14.1](ZIG.md) | `ui.run` | `ui.Grid`、`ui.Renderer` | `ui.testing.init` |
+| [Rust](RUST.md) | `run` | `Tidal` | `TestScreen` |
+| [Go](GO.md) | `Run` | `Surface` | `NewTestScreen` |
+| [C11](C.ja.md) | [tidal_app.h](../include/tidal_app.h) の `tidal_run` | `tidal_create` | `tidal_cell_at`、`tidal_snapshot` |
+| [Python](PYTHON.md) | `App.run`、`run_async` | `Tidal` | `TestScreen` |
+| [JavaScript・TypeScript](../bindings/js/README.md) | Node.js の `runApp` | `Tidal` | `tidal-kit/testing` の `TestScreen` |
+
+[Zig 0.17.1 アダプター](../bindings/zig17/README.md)は配布用の静的ライブラリを使い、`App.run`、`Canvas`、`TestScreen` などを提供します。[型付きビュー](COMPONENTS.md)を含むソース版のフレームワークには Zig 0.14.1 が必要です。TypeScript は JavaScript と同じ実装に、同梱の型宣言を組み合わせて使います。
+
+## 別の言語に移すとき
+
+| 目的 | 各言語で試せること | コードを見比べる |
+| --- | --- | --- |
+| [候補を選ぶ](CHOOSE.ja.md) | 絞り込みや複数選択の後も元の行番号を保持する | [Picker](../tests/picker_parity.py) |
+| [本文を編集する](TEXTAREA.md) | 改行を保持し、貼り付けを取り消し、表示幅に合わせて折り返す | [TextArea](../tests/editor_parity.py) |
+| [画面に収める](ARRANGE.ja.md) | 優先度、最小幅、最大幅、重みで領域を割り当てる | [17 通りの配置](../tests/arrange_parity.py) |
+| [表を移動する](DATA-GRID.md) | 表示中の行を描画し、セルの選択を保ちながらスクロールする | [DataGrid](../tests/grid_parity.py) |
+| [ドラッグを追う](GESTURES.ja.md) | 押した位置と移動量を使って操作を判定する | [Gesture](../tests/gesture_parity.py) |
+| [グラデーションを描く](PAINTS.ja.md) | 色を補間し、曲線を描き、パスを塗りつぶす | [画素の比較](../tests/image_parity.py) |
+| [グラフを調べる](SCALES.ja.md) | 値と座標を変換し、欠損区間を保ち、元の観測点を探す | [Scale と Series](../tests/scale_parity.py) |
+| [進捗を表示する](LIVE.ja.md) | ログの下に進捗を表示し、完了時に表示領域を片付ける | [Live](../tests/live_parity.py) |
+| [SVG を保存する](SNAPSHOTS.ja.md) | 端末へ送る次の差分を保ったまま画面を書き出す | [SVG](../tests/svg_parity.py) |
+
+編集操作なら [Zig](../tests/editor_parity/main.zig)、[Rust](../tests/editor_parity/main.rs)、[Go](../tests/editor_parity/main.go)、[C](../tests/editor_parity/main.c)、[Python](../tests/editor_parity.py)、[TypeScript](../tests/editor_parity/main.mts) の比較用プログラムに同じ入力例が載っています。同じファイルを JavaScript として直接実行し、TypeScript としてコンパイルしたコードと出力を照合します。
+
+- **パイプ**　POSIX では制御端末を使うと、標準入力からデータを読みながらキーで候補を選べます。[Node.js の CLI](../bindings/js/README.md#add-a-prompt-to-a-typescript-cli) で `terminal: "stderr"` を使うときは、標準入力をキー入力用に空け、選択肢を引数などから渡します。
+- **画像**　手元の RGB データは[画像ペイン](PANES.md)で文字と一緒に表示できます。画像を生成するには Zig の `raster.Surface`、[C の画素 API](../include/tidal_pixels.h)、各言語の `PixelSurface` を使います。Rust は `pixels` フィーチャー、Go は `tidal_pixels` ビルドタグを有効にします。
+- **位置**　端末の列、元画像の画素、UTF-8 のバイト位置を区別します。端末のサイズが変わったら、実際に画像が収まる矩形を取り直してから入力位置を変換します。[文字幅の扱い](TEXT-WIDTH.md)も参照してください。
+
+Linux x86-64 では、[開発環境](../CONTRIBUTING.ja.md)を用意して次のコマンドで確認できます。`tsc` の場所は環境変数 `TSC` でも指定できます。
+
+```sh
+zig build native native-static pixels wasm -Doptimize=ReleaseSafe
+python3 -I tests/cross_language.py --list
+python3 -I tests/cross_language.py --only editor --link shared
+```
+
+`--only` と `--link` を省くと全分野を共有・静的リンクの両方で検査します。Python は常に共有ライブラリを、JavaScript と TypeScript は Wasm を使います。
 
 ## 描画の基本
 
@@ -88,7 +109,7 @@ input.Event は key、mouse、focus、paste_begin、paste_byte、paste_end に�
 
 `ui.snapshot.write(&grid, writer)` と `ui.snapshot.length(&grid)` は差分を確定せず、行末の空白を残し、行と行の間だけに LF を入れます。幅 2 の文字は 1 回だけ出力します。色や別レイヤーの画像は含まれません。JavaScript と Python は `snapshot()`、Rust は `snapshot()?`、Go は `Snapshot()` で取得できます。
 
-C は `tidal_snapshot(ctx, NULL, 0)` で必要なバイト数を確認し、同じフレームに対して出力先と容量を渡します。末尾の NUL は付きません。[C の例](../tests/smoke.c) と [ヘッダー](../include/tidal.h) を参照してください。1.2.0 の新しい関数は `tidal_snapshot` と `tidal_pixels_load_png_status` です。
+C は `tidal_snapshot(ctx, NULL, 0)` で必要なバイト数を確認し、同じフレームに対して出力先と容量を渡します。末尾の NUL は付きません。[C の例](../tests/smoke.c) と [ヘッダー](../include/tidal.h) を参照してください。1.2.0 で追加したこの関数と、2.0.0 で追加した `tidal_snapshot_svg` は、送信待ちの画像をセルに変換したプレビューを返します。書き出し後でも、元の画像を端末へ送れます。
 
 `ui.snapshot.writeSvg(&grid, writer)` は文字とスタイルを 1 セル 10 × 20 ピクセルで出力します。画像レイヤーは含みません。端末と SVG のフォントにより字形は変わります。[出力例](projects.svg) は `zig build projects -- --svg 84 20` で作成できます。[7 言語の書き出し例](SNAPSHOTS.ja.md)には C の `tidal_snapshot_svg` と、画像を表示する前後の違いも載せています。
 
@@ -96,7 +117,7 @@ C は `tidal_snapshot(ctx, NULL, 0)` で必要なバイト数を確認し、同�
 
 [互換性試験](COMPATIBILITY.md)の `API` は C と Wasm で共通、`NATIVE_API` はネイティブ専用、`INLINE_API` はヘッダー内の関数です。[TextArea](TEXTAREA.md) は Wasm からも使えます。`tidal_textarea_state` のカーソル列はセル単位、選択範囲の両端は UTF-8 のバイト単位です。`tidal_textarea_text` は内容を保持したまま何度でも読み出せます。
 
-ウィジェット、レイアウト、テーマ、埋め込み用の候補リストは [ヘッダー](../include/tidal.h) のネイティブ専用部分を参照してください。`tidal_app_open` で端末を開き、`tidal_app_next` から入力・定期更新・描画要求を受け取ります。描画要求には指定された大きさの画面で `tidal_app_present` を呼び、終了時にはエラー経路も含め `tidal_app_close` を 1 回呼びます。`tidal_pick` は単独で端末を使い、検索結果の元の位置に 1 を足した値を返します。[Rust](RUST.md) と [Go](GO.md) では 0 始まりに変換します。`tidal_app_open_ex` と `tidal_pick_ex` は制御端末とインライン表示を選べます。Wasm の公開関数は従来通りです。
+候補リスト、表、テーマ、画像描画は Wasm からも使えます。端末の制御やワーカー通知はネイティブ専用です。[ヘッダー](../include/tidal.h)の端末 API を直接使う場合は、次の順で操作します。`tidal_app_open` で端末を開き、`tidal_app_next` から入力・定期更新・描画要求を受け取ります。描画要求には指定された大きさの画面で `tidal_app_present` を呼び、終了時にはエラー経路も含め `tidal_app_close` を 1 回呼びます。`tidal_pick` は単独で端末を使い、検索結果の元の位置に 1 を足した値を返します。[Rust](RUST.md) と [Go](GO.md) では 0 始まりに変換します。`tidal_app_open_ex` と `tidal_pick_ex` は制御端末とインライン表示を選べます。
 
 [Dusk テーマ](DIFF.md#make-changes-stand-out)には `tidal_diff_draw_dusk` を使います。クリック位置を `tidal_diff_select_at` に渡すと、変更箇所のグラフや左右のペインから行を選択できます。[上下に伸びる棒グラフ](CHARTS.md)は `tidal_diverging_bars` で描き、`tidal_plot_at` でセルから元データの範囲、`tidal_plot_band` でデータの位置からセルの矩形を取得します。
 

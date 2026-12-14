@@ -21,7 +21,7 @@ zig build inspect -Doptimize=ReleaseSafe
 
 ## 使いたい言語から始める
 
-[スターター](docs/STARTERS.ja.md)からテスト付きのアプリを生成できます。既存のプロジェクトに組み込む場合は、言語ごとのガイドを参照してください。ネイティブ版は [C ABI](include/tidal.h) を通して Zig コアを使います。JavaScript パッケージには WebAssembly を同梱しています。別の OS でビルドする前に[開発環境を確認](docs/DOCTOR.md)できます。
+[スターター](docs/STARTERS.ja.md)からテスト付きのアプリを生成できます。既存のプロジェクトに組み込む場合は[言語別の API 比較](docs/API.md)から同じ操作の実装を見比べられます。ネイティブ版は [C ABI](include/tidal.h) を通して Zig コアを使います。JavaScript パッケージには WebAssembly を同梱しています。別の OS でビルドする前に[開発環境を確認](docs/DOCTOR.md)できます。
 
 | 言語 | 最初のアプリ | 次に読むもの |
 | --- | --- | --- |

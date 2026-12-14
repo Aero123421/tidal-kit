@@ -8,7 +8,7 @@ Search this SDK offline with `node tools/help.mjs`. The [manual](MANUAL.md) open
 
 ## Choose your entry point
 
-[Who owns the terminal?](ARCHITECTURE.en.md) Follow a keypress through a real app, or keep your existing event loop and use the renderer on its own.
+[Who owns the terminal?](ARCHITECTURE.en.md) Follow a keypress through a real app, or keep your existing event loop and use the renderer on its own. [Compare APIs](API.en.md) to find equivalent calls and working examples in another language.
 
 | Host | What it provides | Begin here |
 | --- | --- | --- |

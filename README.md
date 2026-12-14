@@ -21,7 +21,7 @@ The [image pane](docs/PANES.md) uses Kitty graphics on a compatible local termin
 
 ## Start with your language
 
-Choose a [starter](docs/STARTERS.md) to generate a local app with tests, or follow a binding guide to add Tidal to an existing project. The native bindings use the Zig core through a [C ABI](include/tidal.h). The JavaScript package includes WebAssembly. [Check your setup](docs/DOCTOR.md) before building for a new target.
+Generate an app with tests from a [starter](docs/STARTERS.md), or [compare APIs across languages](docs/API.en.md) to add Tidal to an existing project. The native bindings use the Zig core through a [C ABI](include/tidal.h). The JavaScript package includes WebAssembly. [Check your setup](docs/DOCTOR.md) before building for a new target.
 
 | Language | First project | Where to look next |
 | --- | --- | --- |
