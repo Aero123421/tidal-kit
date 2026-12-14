@@ -290,19 +290,22 @@ fn results(v: *const View, c: Canvas) void {
 }
 
 fn fileHints(v: *const View, room: usize) Text {
-    if (v.selected == null) return best(room, &.{ "Ctrl+U clear filter   Esc quit", "Ctrl+U clear filter", "Ctrl+U clear", "Ctrl+U" });
+    if (v.selected == null) return best(room, &.{ "Ctrl+U clear filter   Esc quit", "Ctrl+U clear   Esc quit", "Ctrl+U clear  Esc", "Ctrl+U Esc", "Ctrl+U", "Esc" });
     if (v.picker.rejected) return best(room, &.{ "Edit filter   Ctrl+U clear", "Ctrl+U clear", "Ctrl+U" });
     // Esc still clears a search when the file pane hides the results.
     if (v.query.len > 0) return best(room, &.{ "Type to filter   Tab results   Enter print   Esc clear search", "Tab results  Esc clear search", "Tab  Esc clear", "Esc clear", "Esc" });
-    if (v.pending) return best(room, &.{ "Type to filter   Tab lines   Esc quit", "Tab lines   Esc quit", "Tab lines", "Tab" });
+    if (v.pending) return best(room, &.{ "Type to filter   Tab lines   Esc quit", "Tab lines   Esc quit", "Tab lines  Esc", "Tab Esc", "Esc" });
     if (v.document == null) return best(room, &.{ "Tab lines  Enter print  Esc quit", "Enter print  Esc quit", "Esc quit", "Esc" });
     return best(room, &.{
         "Type to filter  Tab lines  Ctrl+F find  Enter print  Esc quit",
         "Tab lines   Ctrl+F find   Enter print   Esc quit",
         "Tab lines  Enter print  Esc quit",
-        "Tab lines  Ctrl+F find",
-        "Tab lines",
-        "Tab",
+        "Tab lines  Ctrl+F find  Esc",
+        "Tab  Enter print  Esc",
+        "Tab lines Enter Esc",
+        "Tab Enter Esc",
+        "Tab Esc",
+        "Esc",
     });
 }
 
@@ -325,9 +328,9 @@ fn footer(v: *View, c: Canvas) void {
     else if (v.focus == .files or v.selected == null)
         fileHints(v, available)
     else if (v.document == null)
-        best(available, &.{ "Tab files   Esc quit", "Tab files", "Tab" })
+        best(available, &.{ "Tab files   Esc quit", "Tab files Esc", "Tab Esc", "Esc" })
     else
-        best(available, &.{ "↑↓ line   / find   [ ] jump   e/w level   Tab files", "/ find   [ ] jump   Tab files", "/ find   Tab files", "/ find", "/" });
+        best(available, &.{ "↑↓ line   / find   [ ] jump   e/w level   Tab files   Esc quit", "/ find   [ ] jump   Tab files   Esc quit", "/ find  [ ] jump  Tab  Esc", "/ find  Tab  Esc", "/ Tab Esc", "Tab Esc", "Esc" });
     _ = c.text(1, 0, tips, style(white, sea, false));
     const space = room -| ui.width(tips) -| 2;
     const suffix = if (v.focus == .divider) @as(Text, "") else if (v.selected == null)
@@ -378,7 +381,7 @@ fn shortcuts(v: *View, c: Canvas) void {
 pub fn screen(v: *View, c: Canvas) void {
     c.clear(graph.normal());
     const head: usize = @intFromBool(c.h >= 3);
-    const tail: usize = @intFromBool(c.h >= 5 or v.finding or (v.query.len > 0 and c.h >= 2 and v.focus == .lines));
+    const tail: usize = @intFromBool(c.h >= 4 or v.finding or (v.query.len > 0 and c.h >= 2 and v.focus == .lines));
     const body = c.view(.{ .y = head, .w = c.w, .h = c.h -| head -| tail });
     const horizontal = c.w >= 62;
     const first = v.focus == .files or (v.focus == .divider and v.before_divider == .files);

@@ -25,6 +25,18 @@ test "compact file hints follow search, filter and pointer selection" {
     _ = screen.step(0);
     try screen.expectContains("F1");
     try screen.expectContains("Ctrl+F find");
+    for ([_][2]usize{ .{ 26, 6 }, .{ 16, 4 } }) |dims| {
+        try screen.resize(dims[0], dims[1]);
+        for (0..2) |_| {
+            _ = screen.step(0);
+            try screen.expectContains("Tab");
+            try screen.expectContains("Esc");
+            try screen.expectContains("F1");
+            _ = screen.press(.tab);
+        }
+    }
+    try screen.resize(35, 9);
+    _ = screen.step(0);
     screen.feed("\x06S19\r\t");
     _ = screen.step(0);
     try screen.expectContains("Esc clear search");
