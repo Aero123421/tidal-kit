@@ -9,13 +9,14 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "tests"), str(ROOT / "bindings/python")]
 from control_clients import compare
-from tidal import Attr, Edit, KeyEvent, MouseEvent, PasteEvent, TextArea, Tidal, find, graphemes
+from tidal import Attr, Edit, KeyEvent, MouseEvent, PasteEvent, SubmissionState, TextArea, Tidal, find, graphemes
 
 FRAMES = ("select", "paste", "undo", "redo", "narrow click", "search", "extend by cells",
           "previous match", "edit during save", "undo to saved", "word wrap", "visual up",
           "glyph wrap", "visual down", "widen", "select cluster", "delete cluster",
           "prose selection", "prose reflow")
-RECORDS = [f"{frame} {kind}" for frame in FRAMES for kind in ("state", "document", "snapshot", "ANSI")]
+RECORDS = [f"{frame} {kind}" for frame in FRAMES for kind in ("submission", "state", "document", "snapshot", "ANSI")]
+RECORDS.extend(["reject", "move", "empty paste", "keep", "empty draft"])
 RECORDS.extend(["ASCII", "CRLF", "Unicode 17 emoji", "Indic conjunct"])
 
 
@@ -25,7 +26,15 @@ def python_client(library):
     with Tidal(16, 5, library=library) as screen, TextArea(original, max_bytes=64, library=library) as editor:
         box = (2, 1, 12, 3)
 
-        def frame(state, document):
+        def submission(expected):
+            value = editor.submission()
+            assert value == expected, (value, expected)
+            assert editor.submission_state is (SubmissionState.REJECTED if value is None else SubmissionState.READY)
+            return b"blocked" if value is None else b"ready:" + value.encode()
+
+        def frame(state, document, *, rejected=False):
+            # A shortcut may arrive before the next draw.
+            yield submission(None if rejected else document)
             editor.draw(screen, *box)
             s = editor.state
             actual = (s.row, s.column, s.line_count, s.selection_start, s.selection_end, *screen.text_cursor)
@@ -44,7 +53,7 @@ def python_client(library):
         editor.handle(KeyEvent("left", ctrl=True, shift=True))
         if editor.handle(PasteEvent(b"bad", True)) != Edit.REJECTED:
             raise AssertionError("Truncated paste accepted")
-        yield from frame((1, 6, 2, 15, 21, 8, 2), original)
+        yield from frame((1, 6, 2, 15, 21, 8, 2), original, rejected=True)
         if editor.handle(PasteEvent("🚢\re\u0301\t42\r\nFin".encode())) != Edit.EDITED:
             raise AssertionError("Complete paste failed")
         yield from frame((3, 3, 4, 31, 31, 5, 3), pasted)
@@ -145,6 +154,21 @@ def python_client(library):
         assert editor.height_for_width(4) == 3
         assert screen.cell_at(4, 1).text == "。" and screen.cell_at(2, 2).text == "明"
 
+        revision = editor.revision
+        if editor.handle(PasteEvent(b"bad", True)) != Edit.REJECTED:
+            raise AssertionError("Truncated paste accepted")
+        yield submission(None)
+        editor.move_to(0, 0)
+        yield submission(None)
+        editor.handle(PasteEvent(b""))
+        yield submission(None)
+        if not editor.acknowledge_rejection() or editor.acknowledge_rejection():
+            raise AssertionError("Keep must clear a rejection exactly once")
+        assert editor.revision == revision and editor.text == "海。明日" and editor.modified
+        yield submission("海。明日")
+        editor.text = ""
+        yield submission("")
+
         clusters = graphemes(text, library=library)
         assert clusters == parts
         for cluster in clusters:
@@ -153,4 +177,4 @@ def python_client(library):
 
 if __name__ == "__main__":
     compare(ROOT / "tests/editor_parity", python_client, RECORDS, cpp=True)
-    print(f"PASS Zig, C, C++, Rust, Go, Python, JS and compiled TS: {len(FRAMES)} matching editor states, text, ANSI and graphemes")
+    print(f"PASS Zig, C, C++, Rust, Go, Python, JS and compiled TS: {len(FRAMES)} matching editor states, submissions, text, ANSI and graphemes")

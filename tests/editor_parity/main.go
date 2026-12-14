@@ -24,7 +24,21 @@ func main() {
 	defer editor.Close()
 	area := ui.Rect{X: 2, Y: 1, Width: 12, Height: 3}
 	draw := func() { check(editor.Draw(screen, area, true, ui.DefaultTheme())) }
+	submission := func() {
+		text, ok, err := editor.Submission()
+		check(err)
+		state := must(editor.SubmissionState())
+		if ok && state == ui.SubmitReady {
+			_, err = fmt.Printf("ready:%s\x00", text)
+		} else if !ok && state == ui.SubmitRejected && text == "" {
+			_, err = fmt.Print("blocked\x00")
+		} else {
+			panic("inconsistent submission state")
+		}
+		check(err)
+	}
 	frame := func() {
+		submission()
 		draw()
 		s := must(editor.State())
 		x, y, ok, err := screen.TextCursor()
@@ -152,6 +166,23 @@ func main() {
 	frame()
 	must(editor.Handle(ui.Event{Kind: ui.Key, Code: ui.Delete}))
 	frame()
+
+	revision := must(editor.Revision())
+	if must(editor.Paste([]byte("bad"), true)) != ui.EditRejected {
+		panic("truncated paste accepted")
+	}
+	submission()
+	check(editor.MoveTo(0, 0, false))
+	submission()
+	must(editor.Paste(nil, false))
+	submission()
+	if !must(editor.AcknowledgeRejection()) || must(editor.AcknowledgeRejection()) ||
+		must(editor.Revision()) != revision || !must(editor.Modified()) {
+		panic("Keep did not preserve the draft")
+	}
+	submission()
+	check(editor.Set(""))
+	submission()
 
 	for _, cluster := range must(ui.Graphemes(text)) {
 		_, err := fmt.Printf("%s\x00", cluster)

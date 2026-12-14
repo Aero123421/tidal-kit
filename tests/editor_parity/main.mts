@@ -6,13 +6,20 @@ export async function run(wasm = new Uint8Array()) {
   const editor = screen.textArea({ value: "a海\r\n東京　大阪", maxBytes: 64 });
   // Match widgets.Theme.selected. The historical JS surface color differs.
   const box = { x: 2, y: 1, width: 12, height: 3, theme: { surface: 0x24223d } };
+  function submission() {
+    const value = editor.submission();
+    if (editor.submissionState !== (value === null ? "rejected" : "ready"))
+      throw new Error("Inconsistent submission state");
+    return value === null ? "blocked" : "ready:" + value;
+  }
   function frame() {
+    const accepted = submission();
     editor.draw(screen, box);
     const s = editor.state;
     const cursor = screen.textCursor;
     if (!cursor) throw new Error("Missing text cursor");
     const state = [s.row, s.column, s.lineCount, s.selectionStart, s.selectionEnd, cursor.x, cursor.y];
-    const frame = [state.join(","), editor.value, screen.snapshot(), screen.render().slice()];
+    const frame = [accepted, state.join(","), editor.value, screen.snapshot(), screen.render().slice()];
     if (screen.render().length) throw new Error("Unchanged frame produced output");
     return frame;
   }
@@ -105,6 +112,21 @@ export async function run(wasm = new Uint8Array()) {
   result.push(...frame());
   editor.handle({ type: "key", code: "delete", text: "", ctrl: false, shift: false, alt: false });
   result.push(...frame());
+
+  const revision = editor.revision;
+  if (editor.handle({ type: "paste", text: "bad", truncated: true }) !== "rejected")
+    throw new Error("Truncated paste accepted");
+  result.push(submission());
+  editor.moveTo(0, 0, false);
+  result.push(submission());
+  editor.handle({ type: "paste", text: "", truncated: false });
+  result.push(submission());
+  if (!editor.acknowledgeRejection() || editor.acknowledgeRejection() ||
+      editor.revision !== revision || !editor.modified)
+    throw new Error("Keep did not preserve the draft");
+  result.push(submission());
+  editor.value = "";
+  result.push(submission());
 
   result.push(...screen.graphemes(text));
   screen.destroy();

@@ -103,7 +103,9 @@ Use `field.value()` for a live preview. Use `field.submission()` when a button o
 
 A disabled button gives feedback on the next draw. A paste and Alt+g can arrive in one batch while the previous button is still enabled. The handler checks the same rule again, focuses the invalid field and shows the reason on the status line. For several fields, check in form order and focus the first one that fails. A [scroll column](SCROLL-FORMS.md) reveals it on the next draw.
 
-For a multiline draft, add `.body` to the enum and `body: ui.TextArea` to the form. Initialize it with `.body = try ui.TextArea.init(allocator, "", 4096)` and call `defer form.body.deinit();` after constructing the form. Add `V.textArea(.body)` to the column to share the remaining height, or use `.fixed(4)` for four rows. Enter inserts a newline. Tab and Shift+Tab move focus. Read `form.body.text()` when the user activates a separate Save button. See [TextArea](TEXTAREA.md) for editing shortcuts and storage limits.
+For a multiline draft, add `.body` to the enum and `body: ui.TextArea` to the form. Initialize it with `.body = try ui.TextArea.init(allocator, "", 4096)` and call `defer form.body.deinit();` after constructing the form. Add `V.textArea(.body)` to the column to share the remaining height, or use `.fixed(4)` for four rows. Enter inserts a newline. Tab and Shift+Tab move focus.
+
+Read `form.body.text()` for a preview. Disable Save while `form.body.submission() == null` and check the result again in the Save handler. Use `form.body.submissionState()` to distinguish an unfinished paste from a rejected edit. Keep the draft visible and name the affected field in your status line. [Compose](TEXTAREA.md#accept-a-draft) offers F2 to keep the previous text after a rejection. In a form with several editors, bind that action to the focused editor.
 
 ## Build a layout
 

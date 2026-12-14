@@ -1037,6 +1037,8 @@ export interface TextAreaState {
 }
 export type TextAreaEffect = "ignored" | "moved" | "edited" | "rejected";
 /** Multiline editing follows Unicode 17 extended grapheme clusters. */
+export type TextAreaSubmissionState = "ready" | "rejected";
+
 export declare class TextArea {
   private constructor();
   /** Replaced on value assignment. Undefined after destruction. */
@@ -1061,10 +1063,14 @@ export declare class TextArea {
   /** Select the next literal match as whole grapheme clusters, including CRLF. Limit 512 UTF-8 bytes.
    * Returns false on a miss or empty query, preserving the selection. */
   find(query: string, options?: TextAreaFindOptions): boolean;
-  /** False after a rejected input or truncated paste, including via view().
-   * Only a successful edit, undo, redo or value assignment clears rejection.
-   * Always false after destroy(). Check again in the submit callback. */
+  /** JS delivers whole pastes. A rejected key or paste blocks submission even via view(). */
+  readonly submissionState: TextAreaSubmissionState;
+  /** True when ready. Always false after destroy(). */
   readonly canSubmit: boolean;
+  /** Read in the submit callback. Returns null after rejection. An empty string is valid. */
+  submission(): string | null;
+  /** Clear a rejection without editing or saving. Returns true only when one was cleared. */
+  acknowledgeRejection(): boolean;
   /** Selected text in document order, or an empty string at a caret. */
   readonly selectedText: string;
   /** UTF-8 byte offsets, like a search match. Expands to whole grapheme clusters in either direction.

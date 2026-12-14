@@ -1,7 +1,19 @@
 const std = @import("std");
 const t = @import("tidal");
 
+fn submission(area: *t.TextArea) !void {
+    const out = std.io.getStdOut().writer();
+    if (area.submission()) |text| {
+        try std.testing.expect(area.submissionState() == .ready);
+        try out.print("ready:{s}\x00", .{text});
+    } else {
+        try std.testing.expect(area.submissionState() == .rejected);
+        try out.writeAll("blocked\x00");
+    }
+}
+
 fn frame(area: *t.TextArea, renderer: *t.Renderer, rect: t.Rect) !void {
+    try submission(area);
     area.draw(renderer.canvas().view(rect), true, .{});
     const s = area.state();
     const caret = renderer.grid.text_cursor orelse return error.MissingCaret;
@@ -103,6 +115,19 @@ pub fn main() !void {
     try frame(&area, &renderer, prose);
     _ = try area.handle(.{ .key = .{ .code = .delete } });
     try frame(&area, &renderer, prose);
+
+    const revision = area.revision();
+    if (try area.pasteBytes("bad", true) != .rejected) return error.ExpectedRejection;
+    try submission(&area);
+    area.moveTo(.{ .row = 0, .column = 0 }, false);
+    try submission(&area);
+    _ = try area.pasteBytes("", false);
+    try submission(&area);
+    try std.testing.expect(area.acknowledgeRejection() and !area.acknowledgeRejection());
+    try std.testing.expect(area.revision() == revision and area.modified());
+    try submission(&area);
+    try area.set("");
+    try submission(&area);
 
     const out = std.io.getStdOut().writer();
     var rest: []const u8 = text;

@@ -227,6 +227,8 @@ test("older editors still accept input without the optional cursor operations", 
     return { exports: { ...api, tidal_textarea_select: undefined, tidal_textarea_selected: undefined,
       tidal_textarea_move_to: undefined, tidal_textarea_revision: undefined, tidal_textarea_modified: undefined,
       tidal_textarea_mark_saved: undefined, tidal_textarea_find: undefined, tidal_textarea_cancel_paste: undefined,
+      tidal_textarea_submission_state: undefined, tidal_textarea_submission: undefined,
+      tidal_textarea_acknowledge_rejection: undefined,
       tidal_textarea_wrap: undefined, tidal_textarea_set_wrap: undefined, tidal_textarea_height: undefined } };
   });
   const ui = await screen(t);
@@ -245,6 +247,10 @@ test("older editors still accept input without the optional cursor operations", 
   assert.throws(() => { area.wrap = "glyph"; }, /matching/);
   assert.throws(() => area.heightForWidth(1), /matching/);
   assert.equal(area.value, "old!");
+  area.handle(paste("", true));
+  assert.equal(area.submission(), null);
+  assert.equal(area.acknowledgeRejection(), true);
+  assert.equal(area.submission(), "old!");
 });
 
 test("select a search result by UTF-8 bytes, extend in display cells and undo a replacement", async t => {
@@ -291,13 +297,18 @@ test("view exposes rejected edits to a Save handler even before the next frame",
   const ui = await screen(t), focus = new Focus(), saved = [];
   const draft = ui.textArea({ value: "old", maxBytes: 4 });
   const draw = () => ui.draw(column({}, view(draft, { id: "draft", height: 3 }),
-    button("Save", { id: "save", onActivate() { if (draft.canSubmit) saved.push(draft.value); } })), { focus });
+    button("Save", { id: "save", onActivate() {
+      const text = draft.submission();
+      if (text !== null) saved.push(text);
+    } })), { focus });
   draw();
   assert.equal(draft.canSubmit, true);
   for (const bad of [paste("partial", true), paste("rejected"), key("char", { text: "\ud800" })]) {
     draft.value = "old";
     focus.focus("draft");
     assert.ok(focus.dispatch(bad));
+    assert.equal(draft.submissionState, "rejected");
+    assert.equal(draft.submission(), null);
     assert.equal(draft.canSubmit, false);
     focus.dispatch(key("left"));
     focus.dispatch(key("tab"));
@@ -328,6 +339,44 @@ test("view exposes rejected edits to a Save handler even before the next frame",
   assert.equal(draft.canSubmit, true);
   draft.destroy();
   assert.equal(draft.canSubmit, false);
+  assert.throws(() => draft.submissionState, /closed/);
+  assert.throws(() => draft.submission(), /closed/);
+  assert.throws(() => draft.acknowledgeRejection(), /closed/);
+});
+
+test("acknowledging rejected input keeps the draft, selection, revision and history", async t => {
+  const draft = (await screen(t)).textArea({ maxBytes: 4 });
+  assert.equal(draft.submission(), "");
+  assert.equal(draft.acknowledgeRejection(), false);
+  assert.throws(() => draft.insert("large"), RangeError);
+  assert.equal(draft.submissionState, "ready");
+  draft.insert("海");
+  draft.handle(ctrl("a"));
+  const { revision, state } = draft;
+  for (const bad of [paste("large"), key("char", { text: "ab" })]) {
+    assert.equal(draft.handle(bad), "rejected");
+    draft.insert("");
+    draft.handle(paste(""));
+    draft.handle(ctrl("c"));
+    assert.throws(() => { draft.value = "large"; }, RangeError);
+    assert.equal(draft.submission(), null);
+    assert.equal(draft.value, "海");
+    assert.equal(draft.acknowledgeRejection(), true);
+    assert.equal(draft.acknowledgeRejection(), false);
+    assert.equal(draft.canSubmit, true);
+    assert.equal(draft.submissionState, "ready");
+    assert.equal(draft.submission(), "海");
+    assert.deepEqual(draft.state, state);
+    assert.equal(draft.revision, revision);
+    assert.equal(draft.modified, true);
+  }
+  assert.equal(draft.handle(ctrl("z")), "edited");
+  assert.equal(draft.submission(), "");
+  draft.handle(paste("", true));
+  assert.equal(draft.markSaved(), true);
+  assert.equal(draft.submission(), null);
+  draft.value = "";
+  assert.equal(draft.submission(), "");
 });
 
 test("an async save marks the written revision even after edits, undo and redo", async t => {

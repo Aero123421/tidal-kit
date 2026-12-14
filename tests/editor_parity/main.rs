@@ -1,11 +1,24 @@
 use std::io::{self, Write};
 use tidal_kit::{
-    Button, EditResult, Event, Key, Modifiers, MouseKind, Rect, TextArea, Theme, Tidal, Wrap,
+    Button, EditResult, Event, Key, Modifiers, MouseKind, Rect, SubmissionState, TextArea, Theme,
+    Tidal, Wrap,
 };
 
 type Result = std::result::Result<(), Box<dyn std::error::Error>>;
 
+fn submission(out: &mut impl Write, draft: &TextArea) -> Result {
+    if let Some(text) = draft.submission()? {
+        assert_eq!(draft.submission_state(), SubmissionState::Ready);
+        write!(out, "ready:{text}\0")?;
+    } else {
+        assert_eq!(draft.submission_state(), SubmissionState::Rejected);
+        out.write_all(b"blocked\0")?;
+    }
+    Ok(())
+}
+
 fn frame(out: &mut impl Write, ui: &mut Tidal, draft: &mut TextArea, area: Rect) -> Result {
+    submission(out, draft)?;
     draft.draw(ui, area, true, Theme::default())?;
     let s = draft.state()?;
     let (x, y) = ui.text_cursor().expect("focused editor has a caret");
@@ -162,6 +175,19 @@ fn main() -> Result {
         mods: Modifiers::default(),
     })?;
     frame(&mut out, &mut ui, &mut draft, prose)?;
+
+    let revision = draft.revision()?;
+    assert_eq!(draft.paste("bad", true)?, EditResult::Rejected);
+    submission(&mut out, &draft)?;
+    draft.move_to(0, 0, false)?;
+    submission(&mut out, &draft)?;
+    assert_eq!(draft.paste("", false)?, EditResult::Ignored);
+    submission(&mut out, &draft)?;
+    assert!(draft.acknowledge_rejection() && !draft.acknowledge_rejection());
+    assert!(draft.revision()? == revision && draft.modified()?);
+    submission(&mut out, &draft)?;
+    draft.set("")?;
+    submission(&mut out, &draft)?;
 
     for cluster in tidal_kit::graphemes(text)? {
         write!(out, "{cluster}\0")?;

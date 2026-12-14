@@ -199,8 +199,9 @@ await runApp({
   onEvent(event, { stop }) {
     if (event.type === "key" && event.code === "escape") return stop();
     if (event.type === "key" && event.ctrl && event.text === "d") {
-      if (draft.canSubmit) {
-        result = draft.value;
+      const text = draft.submission();
+      if (text !== null) {
+        result = text;
         stop();
       }
       return;
@@ -223,7 +224,11 @@ Set `draft.wrap` to `"word"` to prefer breaks after ASCII spaces and tabs, `"pro
 - For an external search result use `draft.selectBytes(hit.start, hit.end)`. Nonempty ranges expand to whole grapheme clusters. Reverse the offsets to move the caret to the start. An invalid offset throws and keeps the previous selection. Apply the match to the same revision you searched.
 - `draft.moveTo(row, column)` clamps to the document. Pass `true` as the third argument to extend a selection. Inside a tab or a cluster spanning multiple cells, the caret stops at the left edge. Redraw to show it.
 - Setting `draft.value` resets history and puts the cursor at the end. `draft.insert(text)` replaces a selection or inserts at the cursor. Both throw on invalid input. Use plain text with tabs, LF or CRLF. The UTF-8 limit defaults to 65,536 bytes and can be set from 1 to 1,048,576.
-- `handle` returns `"ignored"`, `"moved"`, `"edited"` or `"rejected"`. Forward a paste as one event. Bare carriage returns become line breaks. Truncated, oversized or invalid pastes leave the note and selection intact. Check `draft.canSubmit` in the Save handler even when using `view(draft, …)`. After a rejection it stays false across navigation, Tab and redraws until a successful edit, undo, redo or assignment to `value`.
+- `handle` returns `"ignored"`, `"moved"`, `"edited"` or `"rejected"`. Forward a paste as one event. Bare carriage returns become line breaks. Truncated, oversized or invalid pastes leave the note and selection intact.
+
+Call `draft.submission()` in the Save handler, including when using `view(draft, …)`. It returns `null` immediately after rejected input, even before the next redraw. An empty string is valid. For autosaving drafts, `draft.value` remains available at any time.
+
+JavaScript receives whole pastes, so `draft.submissionState` is either `"ready"` or `"rejected"`. After rejection, `draft.canSubmit` stays false across navigation and Tab until a successful edit, undo, redo or assignment to `value`. If the user explicitly chooses to keep the existing text, call `draft.acknowledgeRejection()`. It returns `true` only when it clears a rejection and never edits or saves the note.
 
 Use `draft.modified` for an unsaved indicator. Undo and redo restore the original `bigint` revision. Each token belongs to one editor. Assigning `value` starts a clean document and invalidates older tokens.
 

@@ -139,12 +139,26 @@ export class TextArea {
   }
   get value() { return this.#read("tidal_textarea_text"); }
   get selectedText() { return this.#read("tidal_textarea_selected"); }
-  get canSubmit() { return !!this.#owner && !this.#rejected; }
   set value(text) {
     this.#change("tidal_textarea_set", text);
     this.#inputKey = Symbol();
   }
   insert(text) { this.#change("tidal_textarea_insert", text); }
+
+  // JS delivers whole pastes and can reject keys before calling Wasm.
+  // Track those same edit effects even on older binaries.
+  get submissionState() {
+    this.#open();
+    return this.#rejected ? "rejected" : "ready";
+  }
+  get canSubmit() { return !!this.#owner && !this.#rejected; }
+  submission() { return this.submissionState === "ready" ? this.value : null; }
+  acknowledgeRejection() {
+    this.#open();
+    const rejected = this.#rejected;
+    this.#rejected = false;
+    return rejected;
+  }
 
   get revision() {
     const { wasm } = this.#open();

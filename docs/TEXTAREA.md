@@ -44,6 +44,27 @@ Draw into the available area on every frame. Request a redraw for a move or edit
 
 Mouse events use absolute terminal coordinates from the last draw. Forward a left drag through release, including events outside the view. Drag past an edge to scroll the selection. A stationary click places the cursor even if the active line scrolls horizontally between press and release. Shift+click extends the selection. Underlining marks the selection. Reverse video marks the caret, including when it follows the last selected character. A reversed, underlined cursor means the character under it is selected. A key, paste, wheel scroll, changed bounds or loss of focus ends the drag.
 
+## Accept a draft
+
+The preview and recovery copy can always use the current text. For Send, Save or Print, read the draft **in the action handler** using the guarded call below. Test for the blocked result explicitly. An empty document is a valid submission.
+
+| Host | Read a complete draft | Blocked result | Keep the previous text |
+| --- | --- | --- | --- |
+| Zig 0.14.1 | `draft.submission()` | `null` | `draft.acknowledgeRejection()` |
+| Rust | `draft.submission()?` | `None` | `draft.acknowledge_rejection()` |
+| Go | `text, ok, err := draft.Submission()` | `!ok` after checking `err` | `draft.AcknowledgeRejection()` |
+| Python | `draft.submission()` | `None` | `draft.acknowledge_rejection()` |
+| JS and TypeScript | `draft.submission()` | `null` | `draft.acknowledgeRejection()` |
+| C | `tidal_textarea_submission(draft, out, capacity)` | `UINT32_MAX` | `tidal_textarea_acknowledge_rejection(draft)` |
+
+The Zig slice is borrowed until the next edit. Check errors in Go. In C, first query the byte length with `NULL, 0`. Check for `UINT32_MAX` before allocating. Keep the editor unchanged until the copy returns. A short buffer stays untouched, and a successful copy has no terminator.
+
+- While a streamed paste is in progress, pressing Save or Keep leaves the paste alone. Python and JavaScript normally receive a single complete paste event.
+- A rejected user edit or interrupted paste blocks submission. A successful edit, including undo or redo, loading a document with `set`, or an explicit Keep action restores it. Moving the cursor, resizing, an empty paste and marking a revision saved leave a rejection in place.
+- Keep only acknowledges the warning. It preserves the selection, text, undo history and saved revision. The user can then choose whether to submit. Handle errors from programmatic `set` and `insert` directly. Pass user paste data through the paste API to record rejection.
+
+Build the bindings and native library from the same checkout. The [Zig 0.17 adapter](../bindings/zig17/README.md) also supports older libraries and reports when guarded reads are unavailable.
+
 ## Grow a draft as you type
 
 For a message box above a conversation, turn on wrapping once. During layout, measure at the **inner width** after borders and padding. Limit the height to the smaller of the space left and six rows. Draw into a rectangle of that height, anchored at the bottom. A longer draft scrolls inside the box. Measuring at another width leaves the last drawn mouse targets in place.
@@ -129,12 +150,20 @@ test "multiline paste and undo preserve the draft" {
     defer draft.deinit();
 
     _ = try draft.handle(.paste_begin);
+    try std.testing.expect(draft.submissionState() == .pending_paste);
+    try std.testing.expect(draft.submission() == null);
     for ("\nhello") |byte| _ = try draft.handle(.{ .paste_byte = byte });
     try std.testing.expect(try draft.handle(.paste_end) == .edited);
-    try std.testing.expectEqualStrings("海\nhello", draft.text());
+    try std.testing.expectEqualStrings("海\nhello", draft.submission().?);
     try std.testing.expectEqual(@as(usize, 1), draft.state().row);
 
     const writing = draft.revision();
+    try std.testing.expect(try draft.pasteBytes("truncated", true) == .rejected);
+    try std.testing.expect(draft.submission() == null);
+    try std.testing.expectEqualStrings("海\nhello", draft.text());
+    try std.testing.expect(draft.acknowledgeRejection());
+    try std.testing.expectEqualStrings("海\nhello", draft.submission().?);
+    try std.testing.expectEqual(writing, draft.revision());
     try draft.setWrap(.word);
     try std.testing.expectEqual(@as(usize, 3), draft.heightForWidth(3, 6));
     try std.testing.expectEqual(@as(usize, 2), draft.heightForWidth(6, 6));

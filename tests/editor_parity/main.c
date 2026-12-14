@@ -85,9 +85,23 @@ static void record(const uint8_t *bytes, uint32_t n) {
     CHECK(bytes && fwrite(bytes, 1, n, stdout) == n && putchar(0) != EOF);
 }
 
+static void submission(tidal_textarea *editor) {
+    uint8_t bytes[64];
+    const uint32_t n = tidal_textarea_submission(editor, bytes, sizeof bytes);
+    if (n == UINT32_MAX) {
+        CHECK(tidal_textarea_submission_state(editor) == TIDAL_SUBMIT_REJECTED);
+        record((const uint8_t *)"blocked", 7);
+    } else {
+        CHECK(n <= sizeof bytes && tidal_textarea_submission_state(editor) == TIDAL_SUBMIT_READY);
+        CHECK(fputs("ready:", stdout) >= 0);
+        record(bytes, n);
+    }
+}
+
 static void frame(tidal_textarea *editor, tidal_ctx *ui, const tidal_rect *area) {
     uint32_t state[5], caret[2];
     uint8_t bytes[256];
+    submission(editor);
     CHECK(tidal_textarea_draw(editor, ui, area, 1, NULL));
     CHECK(tidal_textarea_state(editor, state));
     CHECK(tidal_text_cursor(ui, caret));
@@ -203,6 +217,19 @@ int main(void) {
     frame(editor, ui, &prose);
     CHECK(event(editor, TIDAL_KEY, TIDAL_KEY_DELETE, 0, 0, 0, 0) == TIDAL_EDIT_EDITED);
     frame(editor, ui, &prose);
+
+    const uint64_t revision = tidal_textarea_revision(editor);
+    CHECK(tidal_textarea_paste(editor, bad, sizeof bad - 1, 1) == TIDAL_EDIT_REJECTED);
+    submission(editor);
+    CHECK(tidal_textarea_move_to(editor, 0, 0, 0));
+    submission(editor);
+    CHECK(tidal_textarea_paste(editor, NULL, 0, 0) == TIDAL_EDIT_IGNORED);
+    submission(editor);
+    CHECK(tidal_textarea_acknowledge_rejection(editor) == 1 && !tidal_textarea_acknowledge_rejection(editor));
+    CHECK(tidal_textarea_revision(editor) == revision && tidal_textarea_modified(editor) == 1);
+    submission(editor);
+    CHECK(tidal_textarea_set(editor, NULL, 0));
+    submission(editor);
 
     uint32_t ends[4], start = 0;
     CHECK(tidal_grapheme_ends(text, sizeof text - 1, ends, 4) == 4);

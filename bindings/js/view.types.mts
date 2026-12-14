@@ -1,7 +1,7 @@
 // Compile with --strict --noEmit. Focus requires stable IDs for input routing.
 import { Focus, view, type Arrangement, type Tidal, type TrackSpec, type ViewController } from "tidal-kit";
 import { LineEditor } from "tidal-kit/line-editor";
-import type { LiveAction, LiveOptions, SnapshotSvgOptions } from "tidal-kit";
+import type { LiveAction, LiveOptions, SnapshotSvgOptions, TextAreaSubmissionState } from "tidal-kit";
 import type { TestScreen } from "tidal-kit/testing";
 
 import { bindCanvasPointer, bindTextInput } from "tidal-kit/browser-input";
@@ -58,6 +58,11 @@ const renderer = new CanvasRenderer(canvas.getContext("2d")!);
 bindCanvasPointer(canvas, renderer, focus, () => {}, { hover: true })();
 
 const draft = ui.textArea({ wrap: "word" });
+const submissionState: TextAreaSubmissionState = draft.submissionState;
+const submission: string | null = draft.submission();
+const acknowledged: boolean = draft.acknowledgeRejection();
+// @ts-expect-error A rejected edit blocks submission.
+const unchecked: string = draft.submission();
 const rows: number = draft.heightForWidth(ui.width, ui.height);
 draft.wrap = "glyph";
 draft.wrap = "prose";

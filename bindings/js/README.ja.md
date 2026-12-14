@@ -178,8 +178,9 @@ await runApp({
   onEvent(event, { stop }) {
     if (event.type === "key" && event.code === "escape") return stop();
     if (event.type === "key" && event.ctrl && event.text === "d") {
-      if (draft.canSubmit) {
-        result = draft.value;
+      const text = draft.submission();
+      if (text !== null) {
+        result = text;
         stop();
       }
       return;
@@ -201,7 +202,11 @@ if (result !== undefined) process.stdout.write(result);
 - `draft.find("海")` は選択範囲の後ろから文字列を検索し、末尾で一度だけ先頭に戻ります。`{ backward: true, ignoreCase: true, wrap: false }` を渡すと、Unicode の単純ケースフォールドで大文字と小文字を区別せず、先頭まで逆方向に検索できます。一致すると拡張書記素クラスタや CRLF を分割せずに選択し、進行中のドラッグや端末からの貼り付けを取り消して `true` を返します。空文字列や一致なしの場合は選択を維持し、`false` を返します。不正な Unicode や UTF-8 で 512 バイトを超える検索語では例外を投げます。
 - `draft.selectBytes(start, end)` は UTF-8 のバイト位置で範囲を指定し、書記素クラスタ全体に広げます。`draft.moveTo(row, column)` は行とセル列で移動し、タブや複数セルにまたがるクラスタの途中なら左端に合わせます。
 - `draft.value` に代入すると履歴を消し、カーソルを末尾に移します。`draft.insert(text)` は選択範囲を置き換えるか、カーソル位置に挿入します。どちらも不正な入力では例外を投げます。タブ、LF、CRLF を含むプレーンテキストを使えます。UTF-8 の上限は既定で 65,536 バイト、1～1,048,576 バイトで指定できます。
-- `handle` の戻り値は `"ignored"`、`"moved"`、`"edited"`、`"rejected"` のいずれかです。貼り付けは 1 イベントとして渡します。単独の CR は改行になります。途中で切れた貼り付け、上限超過、不正な入力では内容と選択範囲を維持します。`view(draft, …)` を使う場合も保存時に `draft.canSubmit` を確認してください。入力拒否の後は、カーソル移動、Tab、再描画を行っても `false` のままです。編集、取り消し、やり直し、または `value` への代入に成功すると再び保存できます。
+- `handle` の戻り値は `"ignored"`、`"moved"`、`"edited"`、`"rejected"` のいずれかです。貼り付けは 1 イベントとして渡します。単独の CR は改行になります。途中で切れた貼り付け、上限超過、不正な入力では内容と選択範囲を維持します。
+
+保存ボタンでは `draft.submission()` を呼びます。`view(draft, …)` 経由でも、入力が拒否されると再描画を待たずに `null` を返します。空文字列は保存できます。下書きの自動保存にはいつでも `draft.value` を使えます。
+
+JavaScript では貼り付けをまとめて受け取るため、`draft.submissionState` は `"ready"` または `"rejected"` です。入力拒否後はカーソル移動や Tab でフォーカスを移しても `draft.canSubmit` は `false` のままです。編集、取り消し、やり直し、または `value` への代入に成功すると再び保存できます。利用者が現在の内容を確認してそのまま使うと決めた場合は、`draft.acknowledgeRejection()` で拒否状態を解除できます。解除したときだけ `true` を返し、編集や保存は行いません。
 
 未保存の変更は `draft.modified` で確認できます。取り消しとやり直しで、元の `bigint` 型のリビジョンに戻ります。リビジョンはそのエディター内でのみ有効です。`value` に代入すると保存済みの新しい文書になり、以前のリビジョンは無効になります。
 
