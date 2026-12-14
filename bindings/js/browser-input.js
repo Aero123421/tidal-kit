@@ -1,6 +1,6 @@
 // A dedicated textarea holds only the browser's current composition. The
 // editor owns committed text, selection and history. No DOM work at import.
-import { clipboardEditor, inputSequence, tagInput } from "./input.js";
+import { clipboardEditor, inputSequence, pointerFrame, pointerOwner, tagInput } from "./input.js";
 
 const attached = new WeakMap();
 const keys = new Map(Object.entries({
@@ -181,5 +181,131 @@ export function bindTextInput(target, focus, redraw, { maxPasteBytes = 65536, cl
     attached.delete(target);
     for (const [type, handle] of Object.entries(handlers)) target.removeEventListener(type, handle);
     target.value = "";
+  };
+}
+
+// CSSOM exposes the transformed border box but untransformed padding,
+// borders and used size. Scale each axis independently back to content.
+function contentBox(canvas, host) {
+  const rect = canvas.getBoundingClientRect();
+  const css = host.getComputedStyle(canvas);
+  const px = key => parseFloat(css[key]) || 0;
+  const inset = side => px("border" + side + "Width") + px("padding" + side);
+  const x = inset("Left"), y = inset("Top");
+  const dx = x + inset("Right"), dy = y + inset("Bottom");
+  const border = css.boxSizing === "border-box";
+  const sx = dx ? rect.width / (px("width") + (border ? 0 : dx)) : 1;
+  const sy = dy ? rect.height / (px("height") + (border ? 0 : dy)) : 1;
+  return { left: rect.left + sx * x, top: rect.top + sy * y,
+    width: rect.width - sx * dx, height: rect.height - sy * dy };
+}
+
+export function bindCanvasPointer(canvas, renderer, focus, redraw, { hover = false } = {}) {
+  const host = canvas?.ownerDocument?.defaultView;
+  if (!host || canvas.localName !== "canvas" || attached.has(canvas) ||
+      typeof canvas.setPointerCapture !== "function")
+    throw new TypeError("Expected a dedicated HTML canvas with no existing binding");
+  if (typeof renderer?.[pointerFrame] !== "function" || typeof focus?.[pointerFrame] !== "function" ||
+      typeof redraw !== "function") throw new TypeError("Expected a CanvasRenderer, Focus and redraw callback");
+  if (typeof hover !== "boolean") throw new TypeError("Expected boolean hover");
+  const frame = () => renderer[pointerFrame](canvas, focus);
+  frame(); // Check the renderer's target even when attaching before the first paint.
+  let held;
+
+  function release() {
+    const { id } = held;
+    held = undefined;
+    if (canvas.hasPointerCapture(id)) canvas.releasePointerCapture(id);
+  }
+  function cancel(paint = true) {
+    if (!held) return;
+    const { owner } = held;
+    release();
+    if (owner === focus[pointerOwner] && focus.cancelPointer() && paint && frame()) redraw();
+  }
+  function route(e, kind, button) {
+    const token = frame();
+    if (!token || e.defaultPrevented || canvas.getAttribute("aria-disabled") === "true" ||
+        (held && (held.token !== token || held.owner !== focus[pointerOwner]))) {
+      cancel();
+      return;
+    }
+    const box = contentBox(canvas, host);
+    if (!(box.width > 0 && box.height > 0) ||
+        (held && (box.width !== held.width || box.height !== held.height))) {
+      cancel();
+      return;
+    }
+    let x = (e.clientX - box.left) * canvas.width / box.width;
+    let y = (e.clientY - box.top) * canvas.height / box.height;
+    if (held && button === "left" && kind === "move") {
+      x = Math.max(0, Math.min(x, canvas.width - 1));
+      y = Math.max(0, Math.min(y, canvas.height - 1));
+    }
+    const point = renderer.point(x, y);
+    if (!point) {
+      if (kind === "release") cancel();
+      return;
+    }
+    if (kind === "release") release();
+    const handled = focus.dispatch({ type: "mouse", kind, button, ...point,
+      ctrl: !!(e.ctrlKey || e.metaKey), alt: !!e.altKey, shift: !!e.shiftKey });
+    if (!handled || attached.get(canvas) !== handlers) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (kind === "press" && button === "left" && focus[pointerOwner]) {
+      const id = e.pointerId;
+      held = { id, owner: focus[pointerOwner], token, width: box.width, height: box.height };
+      try {
+        canvas.setPointerCapture(id);
+      } catch {
+        cancel();
+        return;
+      }
+    }
+    redraw();
+  }
+  function lost(e) {
+    if (held && held.id === e.pointerId) cancel();
+  }
+  const blur = () => cancel();
+  const handlers = {
+    pointerdown(e) {
+      if (!e.isPrimary || e.button !== 0) return;
+      // A fresh press can follow a release lost while the host was hidden.
+      if (held?.id === e.pointerId) cancel();
+      if (!held && attached.get(canvas) === handlers) route(e, "press", "left");
+    },
+    pointermove(e) {
+      if (held) {
+        if (e.pointerId !== held.id) return;
+        if (!(e.buttons & 1)) cancel();
+        else route(e, "move", "left");
+      } else if (hover && e.isPrimary && !e.buttons) route(e, "move", "none");
+    },
+    pointerup(e) {
+      if (!held || held.id !== e.pointerId) return;
+      if (e.button !== 0) cancel();
+      else route(e, "release", "left");
+    },
+    pointercancel: lost, lostpointercapture: lost, blur,
+    contextlost() { cancel(false); },
+    wheel(e) {
+      if (e.ctrlKey || e.metaKey || (!e.deltaX && !e.deltaY)) return;
+      const horizontal = Math.abs(e.deltaX) > Math.abs(e.deltaY);
+      route(e, "press", horizontal ? (e.deltaX > 0 ? "wheel_right" : "wheel_left")
+                                  : (e.deltaY > 0 ? "wheel_down" : "wheel_up"));
+    },
+  };
+  attached.set(canvas, handlers);
+  for (const [type, handle] of Object.entries(handlers))
+    canvas.addEventListener(type, handle, type === "wheel" ? { passive: false } : false);
+  host.addEventListener("blur", blur);
+  return function detach() {
+    if (attached.get(canvas) !== handlers) return;
+    attached.delete(canvas);
+    host.removeEventListener("blur", blur);
+    for (const [type, handle] of Object.entries(handlers)) canvas.removeEventListener(type, handle);
+    cancel(false);
   };
 }

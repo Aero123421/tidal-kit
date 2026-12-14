@@ -27,6 +27,10 @@ export const inputStarts = new WeakMap();
 // Internal route for a browser clipboard event. A control ID alone does
 // not distinguish different documents or modal scopes.
 export const clipboardEditor = Symbol("clipboardEditor");
+// The browser bridge must match a canvas, its last presentation and the
+// exact gesture still held by Focus. IDs can survive a cancelled drag.
+export const pointerFrame = Symbol("pointerFrame");
+export const pointerOwner = Symbol("pointerOwner");
 export function tagInput(event, start) {
   const tag = { start, committed: 0 };
   inputStarts.set(event, tag);

@@ -1,6 +1,9 @@
 // Compile with --strict --noEmit. Focus requires stable IDs for input routing.
-import { view, type Tidal, type ViewController } from "tidal-kit";
+import { Focus, view, type Tidal, type ViewController } from "tidal-kit";
 import { LineEditor } from "tidal-kit/line-editor";
+
+import { bindCanvasPointer, bindTextInput } from "tidal-kit/browser-input";
+import { CanvasRenderer } from "tidal-kit/canvas";
 
 declare const ui: Tidal;
 declare const custom: ViewController;
@@ -25,11 +28,12 @@ view(() => {}, { pointerOnly: true, focusable: false });
 // @ts-expect-error A keyboard target needs an ID.
 view(() => {}, { focusable: true });
 
-import { Focus } from "tidal-kit";
-import { bindTextInput } from "tidal-kit/browser-input";
 declare const entry: HTMLTextAreaElement;
 const focus = new Focus();
 const detach = bindTextInput(entry, focus, () => {}, { clipboard: [new LineEditor(), ui.textArea()] });
 // @ts-expect-error A control id can refer to a different editor after redraw.
 bindTextInput(entry, focus, () => {}, { clipboard: ["id"] });
 detach();
+declare const canvas: HTMLCanvasElement;
+const renderer = new CanvasRenderer(canvas.getContext("2d")!);
+bindCanvasPointer(canvas, renderer, focus, () => {}, { hover: true })();

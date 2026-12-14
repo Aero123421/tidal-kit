@@ -1091,11 +1091,12 @@ select(0);
 ```js
 import { Tidal, Focus, view } from "./index.js";
 import { CanvasRenderer } from "./canvas.js";
-import { bindTextInput } from "./browser-input.js";
+import { bindCanvasPointer, bindTextInput } from "./browser-input.js";
 
 const ui = await Tidal.create(40, 4);
 const note = ui.textArea(), focus = new Focus();
-const screen = new CanvasRenderer(document.querySelector("#preview").getContext("2d"));
+const canvas = document.querySelector("#preview");
+const screen = new CanvasRenderer(canvas.getContext("2d"));
 const entry = document.querySelector("#entry");
 const mirror = document.querySelector("#committed");
 function redraw() {
@@ -1105,12 +1106,18 @@ function redraw() {
 }
 redraw();
 const detach = bindTextInput(entry, focus, redraw, { clipboard: [note] });
+const detachPointer = bindCanvasPointer(canvas, screen, focus, redraw);
 function dispose() {
+  detachPointer();
   detach();
   screen.invalidate();
   ui.destroy();
 }
 ```
+
+`bindCanvasPointer` は主ボタンの押下、ドラッグ、ホイール操作を同じ `Focus` に渡します。押していないときの移動も受け取るには第 5 引数に `{ hover: true }` を指定します。ドラッグで範囲を選択しても入力欄の DOM フォーカスは維持されます。指で描く操作を優先する場合は対象のキャンバスにだけ `touch-action: none` を指定します。Ctrl/Cmd とホイールの組み合わせはブラウザに任せます。
+
+キャンバスには既定の `object-fit` を使います。CSS のサイズ変更、縦横の拡大縮小、余白、枠線、高 DPI に対応します。外側へドラッグすると端までプレビューし、外で離すと操作を中止します。キャプチャの喪失、ウィンドウからのフォーカス移動、サイズ変更でも中止します。配置が変わったら見た目が同じでも入力を受け付ける前に `present` を呼んでください。
 
 終了時に `dispose()` を呼びます。DOM のフォーカスと Tab の移動順はページ側で管理します。複数のエディターを切り替えるときは `focus.focus(id)` を呼び、再描画します。変換候補はブラウザのキャレットの近くに表示されるため、入力欄を隠さず編集箇所の近くに置きます。キャンバスのカーソルに合わせるには描画後の `ui.textCursor` のセル座標を CSS ピクセルに変換します。キャンバスは論理順に字形を個別に描き、アラビア文字の連結や双方向テキストの並べ替えは行いません。こうした表示や左右混在の移動、支援技術による選択が必要なら DOM の標準エディターを使ってください。
 

@@ -1193,11 +1193,12 @@ For a bundle, import `bindTextInput` from `tidal-kit/browser-input`. For direct 
 ```js
 import { Tidal, Focus, view } from "./index.js";
 import { CanvasRenderer } from "./canvas.js";
-import { bindTextInput } from "./browser-input.js";
+import { bindCanvasPointer, bindTextInput } from "./browser-input.js";
 
 const ui = await Tidal.create(40, 4);
 const note = ui.textArea(), focus = new Focus();
-const screen = new CanvasRenderer(document.querySelector("#preview").getContext("2d"));
+const canvas = document.querySelector("#preview");
+const screen = new CanvasRenderer(canvas.getContext("2d"));
 const entry = document.querySelector("#entry");
 const mirror = document.querySelector("#committed");
 function redraw() {
@@ -1207,12 +1208,18 @@ function redraw() {
 }
 redraw();
 const detach = bindTextInput(entry, focus, redraw, { clipboard: [note] });
+const detachPointer = bindCanvasPointer(canvas, screen, focus, redraw);
 function dispose() {
+  detachPointer();
   detach();
   screen.invalidate();
   ui.destroy();
 }
 ```
+
+`bindCanvasPointer` sends primary presses, captured drags and wheel steps through the same `Focus`. Pass `{ hover: true }` as its fifth argument for unpressed motion. It leaves DOM focus in the entry box when you drag a selection. For touch drawing, use `touch-action: none` only on a canvas that should own those gestures. Ctrl/Cmd+wheel stays with the browser.
+
+Use the default canvas image fit. CSS resizing, positive axis-aligned scaling, padding, borders and high-DPI bitmaps are supported. During a drag, the preview follows the edge. Releasing outside the content box, losing capture, window blur or resizing cancels the gesture. Present every new layout, including visually identical ones, before accepting input.
 
 Call `dispose()` on unmount. The page owns DOM focus and Tab order. For multiple editors, set `focus.focus(id)` and redraw when the user selects one. Keep the input box visible near the editor. IME candidates follow its browser caret. To position it near the canvas caret, map `ui.textCursor` from cells to CSS pixels after drawing. Canvas draws individual glyphs in logical order and cannot shape joined Arabic text or reorder bidi runs. Use a native DOM editor when accessible selection, shaping or bidi navigation is essential.
 

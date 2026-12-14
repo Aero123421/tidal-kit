@@ -1,4 +1,4 @@
-import { codes, buttons, kinds, syncResult, rowLimit, inputSequence, inputStarts, clipboardEditor } from "./input.js";
+import { codes, buttons, kinds, syncResult, rowLimit, inputSequence, inputStarts, clipboardEditor, pointerFrame, pointerOwner } from "./input.js";
 import { submitBatch } from "./batch.js";
 import { DataGrid, createDataGrid } from "./data-grid.js";
 import { TextArea, createTextArea } from "./text-area.js";
@@ -2635,6 +2635,16 @@ export class Focus {
   get id() { return this.#active?.node.options.id; }
   get modalId() { return this.#dialog?.node.options.id; }
 
+  [pointerFrame](ui, presented) {
+    const frame = this.#layout;
+    return !this.#pending && frame?.screen.deref() === ui &&
+      frame.painted && frame.painted <= presented && layoutLive(frame);
+  }
+
+  get [pointerOwner]() {
+    if (this.#capture) return this.#capture.token ??= Symbol();
+  }
+
   [clipboardEditor]() {
     const rec = this.#active;
     if (rec?.inputKey && !this.#pending && !this.#stale() && navigable(rec))
@@ -3223,7 +3233,7 @@ function paintTree(ui, node, { x = 0, y = 0, width = ui.width, height = ui.heigh
     for (const rec of ctx.records) if (rec.w && rec.h) paint(ui, rec, rec === selected);
   }
   // Even a later sibling's painter may fail after all rows were laid out.
-  if (ctx.layout) ctx.layout.painted = true;
+  if (ctx.layout) ctx.layout.painted = inputSequence();
 }
 
 function disabledAttrs(ui, { bg, surface, muted }) {

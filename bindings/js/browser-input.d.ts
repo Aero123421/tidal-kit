@@ -16,3 +16,13 @@ export declare function bindTextInput(
     clipboard?: readonly (LineEditor | TextArea)[];
   },
 ): () => void;
+
+/** Bind the renderer's HTML canvas to a Focus tree. The host controls DOM
+ * focus, touch-action and backing size. Detach cancels a held drag. */
+export declare function bindCanvasPointer(
+  canvas: HTMLCanvasElement,
+  renderer: import("./canvas.js").CanvasRenderer,
+  focus: Focus,
+  redraw: () => void,
+  options?: { /** Also send unpressed pointer motion. Default false. */ hover?: boolean },
+): () => void;

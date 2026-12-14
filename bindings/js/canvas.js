@@ -1,6 +1,7 @@
 // Canvas host for Tidal's own incremental output. Full-screen frames use
 // absolute cursor positions, style changes and UTF-8. No terminal emulation.
 import { Attr, Tidal } from "./index.js";
+import { inputSequence, pointerFrame } from "./input.js";
 
 const decoder = new TextDecoder("utf-8", { fatal: true });
 const attributes = [0, Attr.bold, Attr.dim, Attr.italic, Attr.underline, 0, 0, Attr.reverse, 0, Attr.strike];
@@ -206,6 +207,7 @@ export class CanvasRenderer {
   #options;
   #frame;
   #token = Symbol();
+  #presented;
   #busy = false;
 
   constructor(context, { fontFamily = 'ui-monospace, "DejaVu Sans Mono", monospace',
@@ -244,6 +246,8 @@ export class CanvasRenderer {
     const token = this.#token;
     this.#busy = true;
     try {
+      // A new tree can have identical pixels but different pointer targets.
+      this.#presented = inputSequence();
       const bytes = ui.render(token);
       if (!bytes.length) return 0;
       const frame = { ui, revision, columns, rows, width, height };
@@ -264,6 +268,12 @@ export class CanvasRenderer {
     } finally {
       this.#busy = false;
     }
+  }
+
+  [pointerFrame](canvas, focus) {
+    if (canvas !== this.#ctx.canvas) throw new TypeError("Expected the renderer’s own canvas");
+    if (this.#frame && focus[pointerFrame](this.#frame.ui, this.#presented) && this.point(0, 0))
+      return this.#token;
   }
 
   /** Map backing pixels in the last successful frame to a Tidal mouse point. */
