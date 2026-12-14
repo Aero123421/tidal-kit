@@ -32,52 +32,79 @@ type Command struct {
 	Style         Style
 }
 
-func encodeBatch(records []Command) ([]byte, []byte, error) {
-	if len(records) > 16384 {
-		return nil, nil, ErrRange
+// Per-surface staging, protected by state.mu. Never keep commands or their
+// strings, and wipe both text and encoded fill characters before unlocking.
+type batchBuffers struct {
+	table, text []byte
+}
+
+func (b *batchBuffers) reset() {
+	for i := range b.table {
+		b.table[i] = 0
 	}
-	table := make([]byte, len(records)*36)
-	var strings []byte
+	for i := range b.text {
+		b.text[i] = 0
+	}
+	b.table, b.text = b.table[:0], b.text[:0]
+}
+
+func (b *batchBuffers) encode(records []Command) error {
+	const maxRecords, recordSize = 16384, 36
+	if len(records) > maxRecords {
+		return ErrRange
+	}
+	size := len(records) * recordSize
+	b.table = growBounded(b.table, size, maxRecords*recordSize)[:size]
+	textLen := 0
 	for i, r := range records {
 		if !r.Style.valid() || !valid(r.X, r.Y) {
-			return nil, nil, ErrRange
+			return ErrRange
 		}
 		var width, height, value int
 		switch r.Op {
 		case OpFill:
 			if !valid(r.Width, r.Height) || !utf8.ValidRune(r.Ch) {
-				return nil, nil, ErrRange
+				return ErrRange
 			}
 			width, height, value = r.Width, r.Height, int(r.Ch)
 		case OpText:
-			if !valid(r.Width) || len(r.Text) > MaxText-len(strings) {
-				return nil, nil, ErrRange
+			if !valid(r.Width) || len(r.Text) > MaxText-textLen {
+				return ErrRange
 			}
-			width, height, value = r.Width, len(r.Text), len(strings)
+			width, height, value = r.Width, len(r.Text), textLen
 			if width == 0 {
 				width = MaxAxis
 			}
-			strings = append(strings, r.Text...)
+			textLen += len(r.Text)
 		case OpLine:
 			if !valid(r.X1, r.Y1) {
-				return nil, nil, ErrRange
+				return ErrRange
 			}
 			width, height = r.X1, r.Y1
 		case OpProgress:
 			if !valid(r.Width) || math.IsNaN(r.Value) || r.Value < 0 || r.Value > 1 {
-				return nil, nil, ErrRange
+				return ErrRange
 			}
 			width, value = r.Width, int(math.Round(r.Value*1000))
 		default:
-			return nil, nil, ErrRange
+			return ErrRange
 		}
 		words := [...]uint32{
 			uint32(r.Op), uint32(r.X), uint32(r.Y), uint32(width), uint32(height),
 			uint32(value), uint32(r.Style.FG), uint32(r.Style.BG), uint32(r.Style.Attrs),
 		}
 		for j, word := range words {
-			binary.LittleEndian.PutUint32(table[36*i+4*j:], word)
+			binary.LittleEndian.PutUint32(b.table[recordSize*i+4*j:], word)
 		}
 	}
-	return table, strings, nil
+	// Pack only after validation so even the first large batch needs one text buffer.
+	if textLen > 0 {
+		b.text = growBounded(b.text, textLen, MaxText)
+		for i := range records {
+			if records[i].Op == OpText {
+				b.text = append(b.text, records[i].Text...)
+			}
+		}
+	}
+	return nil
 }

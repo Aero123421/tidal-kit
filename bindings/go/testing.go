@@ -315,12 +315,12 @@ func (s *TestScreen) Step(elapsed time.Duration) (bytes int, drew bool, err erro
 		s.finished = true
 		return 0, false, err
 	}
-	frame, err := s.ui.Render()
+	n, err := s.ui.commit(false, nil)
 	if err != nil {
 		s.finished = true
 		return 0, false, err
 	}
-	return len(frame), true, nil
+	return n, true, nil
 }
 
 // Snapshot returns the current grid as plain text, including trailing spaces.

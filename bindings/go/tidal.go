@@ -7,6 +7,20 @@ package tidal
 
 /*
 #include <tidal.h>
+#include <stddef.h>
+
+// Keep the opaque handle unboxed on Go 1.20. A frame borrows the native
+// buffer under state.mu and requires only one cgo call, even on repaint.
+static uint32_t go_batch(void *ctx, const uint8_t *records, uint32_t count,
+                         const uint8_t *text, uint32_t len) {
+    return tidal_batch(ctx, records, count, text, len);
+}
+typedef struct { const uint8_t *data; uint32_t len; } go_render_result;
+static go_render_result go_render(void *ctx, int relative) {
+    uint32_t n = relative ? tidal_render_inline(ctx) : tidal_render(ctx);
+    go_render_result frame = { n && n != TIDAL_RENDER_ERROR ? tidal_output(ctx) : NULL, n };
+    return frame;
+}
 */
 import "C"
 
@@ -89,6 +103,7 @@ type Surface struct {
 
 type state struct {
 	mu        sync.Mutex
+	batch     batchBuffers
 	ptr       *C.tidal_ctx
 	w, h      int
 	resizeID  uint64     // Invalidate layouts even after a resize back to the original size.
@@ -128,6 +143,7 @@ func (s *Surface) Close() error {
 	st, err := s.acquire()
 	if err == nil {
 		C.tidal_destroy(st.ptr)
+		st.batch = batchBuffers{}
 		st.ptr = nil
 		st.mu.Unlock()
 	}
@@ -371,30 +387,35 @@ func (s *Surface) RenderInline() ([]byte, error) {
 }
 
 func (s *Surface) render(inline bool) ([]byte, error) {
+	var frame []byte
+	_, err := s.commit(inline, &frame)
+	return frame, err
+}
+
+// commit copies the native output only if requested. TestScreen needs just
+// the byte count. Writers receive owned bytes after we release the lock.
+func (s *Surface) commit(inline bool, out *[]byte) (int, error) {
 	st, err := s.acquire()
 	if err != nil {
-		return nil, err
+		return 0, err
 	}
 	defer st.mu.Unlock()
-	var n C.uint32_t
+	var relative C.int
 	if inline {
-		n = C.tidal_render_inline(st.ptr)
-	} else {
-		n = C.tidal_render(st.ptr)
+		relative = 1
 	}
-	if n == 0 {
-		return nil, nil
+	frame := C.go_render(unsafe.Pointer(st.ptr), relative)
+	if frame.len == 0 {
+		return 0, nil
 	}
-	if uint32(n) > 0x7fffffff {
+	if frame.len > 0x7fffffff || frame.data == nil {
 		C.tidal_invalidate(st.ptr)
-		return nil, ErrRender
+		return 0, ErrRender
 	}
-	data := C.tidal_output(st.ptr)
-	if data == nil {
-		C.tidal_invalidate(st.ptr)
-		return nil, ErrRender
+	if out != nil {
+		*out = C.GoBytes(unsafe.Pointer(frame.data), C.int(frame.len))
 	}
-	return C.GoBytes(unsafe.Pointer(data), C.int(n)), nil
+	return int(frame.len), nil
 }
 
 // Present writes one frame to w. On error or short write the next call will
@@ -424,8 +445,9 @@ func (s *Surface) present(w io.Writer, inline bool) error {
 	return err
 }
 
-// Batch submits at most 16,384 commands in one cgo call. The native core
-// rejects excessive work before drawing. Small edits can use direct methods.
+// Batch submits up to 16,384 commands and MaxText bytes of text in one cgo
+// call. The surface reuses bounded buffers and wipes them before returning.
+// Invalid or excessive batches draw nothing. Use direct methods for small edits.
 func (s *Surface) Batch(records []Command) error {
 	st, err := s.acquire()
 	if err != nil {
@@ -435,13 +457,14 @@ func (s *Surface) Batch(records []Command) error {
 	if len(records) == 0 {
 		return nil
 	}
-	table, strings, err := encodeBatch(records)
-	if err != nil {
+	defer st.batch.reset()
+	if err := st.batch.encode(records); err != nil {
 		return err
 	}
-	ok := C.tidal_batch(st.ptr, (*C.uint8_t)(unsafe.Pointer(unsafe.SliceData(table))),
-		C.uint32_t(len(records)), (*C.uint8_t)(unsafe.Pointer(unsafe.SliceData(strings))),
-		C.uint32_t(len(strings)))
+	table, text := st.batch.table, st.batch.text
+	ok := C.go_batch(unsafe.Pointer(st.ptr), (*C.uint8_t)(unsafe.Pointer(unsafe.SliceData(table))),
+		C.uint32_t(len(records)), (*C.uint8_t)(unsafe.Pointer(unsafe.SliceData(text))),
+		C.uint32_t(len(text)))
 	if ok == 0 {
 		return ErrRange
 	}

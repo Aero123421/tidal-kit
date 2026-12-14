@@ -77,6 +77,33 @@ func wantGrid(t *testing.T, s *TestScreen, want string) {
 	}
 }
 
+type repaintProbe struct{ fill Command }
+
+func (p *repaintProbe) Event(Event) Action { return Ignore }
+func (p *repaintProbe) Tick() Action       { p.fill.Ch ^= 1; return Redraw }
+func (p *repaintProbe) Draw(s *Surface) error {
+	return s.Batch([]Command{p.fill})
+}
+
+func BenchmarkScreenRepaint(b *testing.B) {
+	p := &repaintProbe{fill: Command{Op: OpFill, Width: 160, Height: 48, Ch: 'X'}}
+	s, err := NewTestScreen(p, 160, 48, Options{TickInterval: time.Millisecond})
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer s.Close()
+	if _, _, err := s.Step(0); err != nil {
+		b.Fatal(err)
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if n, drew, err := s.Step(time.Millisecond); err != nil || !drew || n < 160*48 {
+			b.Fatal(n, drew, err)
+		}
+	}
+}
+
 func TestScreenClockFocusResize(t *testing.T) {
 	p := new(screenProbe)
 	s := newProbe(t, p, time.Nanosecond)

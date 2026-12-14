@@ -11,6 +11,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unsafe"
 )
 
 func surface(t *testing.T) *Surface {
@@ -123,6 +124,59 @@ func TestBatch(t *testing.T) {
 	}
 }
 
+func TestBatchReuse(t *testing.T) {
+	s := surface(t)
+	alias := *s
+	cmd := []Command{{Op: OpText, Text: "secret"}, {Op: OpFill, Ch: '雪', Width: 2, Height: 1}}
+	check(t, s.Batch(cmd))
+	b := &s.state.batch
+	table, text := b.table[:cap(b.table)], b.text[:cap(b.text)]
+	checkReset := func() {
+		t.Helper()
+		if len(b.text) != 0 || len(b.table) != 0 ||
+			unsafe.SliceData(b.text) != unsafe.SliceData(text) || unsafe.SliceData(b.table) != unsafe.SliceData(table) {
+			t.Fatal("batch buffers replaced or left in use")
+		}
+		if len(bytes.Trim(table, "\x00"))+len(bytes.Trim(text, "\x00")) != 0 {
+			t.Fatal("batch buffers retained command data")
+		}
+	}
+	checkReset()
+	check(t, alias.Batch(cmd[:1]))
+	checkReset()
+	cmd[1] = Command{Op: OpText, Text: strings.Repeat("X", MaxText)}
+	if s.Batch(cmd) != ErrRange || s.Batch(make([]Command, 16385)) != ErrRange {
+		t.Fatal("accepted oversized batch")
+	}
+	checkReset()
+	check(t, alias.Close())
+	if b.table != nil || b.text != nil {
+		t.Fatal("closed surface retained batch storage")
+	}
+}
+
+func BenchmarkBatch(b *testing.B) {
+	s, err := New(160, 48)
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer s.Close()
+	cmd := make([]Command, 480)
+	for i := range cmd {
+		cmd[i] = Command{Op: OpText, X: i % 10 * 16, Y: i / 10, Width: 16, Text: "潮位 3.24 m"}
+	}
+	if err := s.Batch(cmd); err != nil {
+		b.Fatal(err)
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if err := s.Batch(cmd); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
 type shortSink struct{}
 
 func (shortSink) Write(p []byte) (int, error) { return len(p) - 1, nil }
@@ -159,6 +213,7 @@ func TestConcurrentAliases(t *testing.T) {
 				_, _ = a.Render()
 				_, _ = a.Snapshot()
 				_, _ = a.Text(0, 0, "Hello", Style{})
+				_ = a.Batch([]Command{{Op: OpText, Text: "波"}})
 			}
 			_ = a.Close()
 		}(*s)
