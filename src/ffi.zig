@@ -819,6 +819,7 @@ fn advanceDraw() void {
 comptime {
     _ = @import("split_ffi.zig");
     _ = @import("trace_ffi.zig");
+    _ = @import("scale_ffi.zig");
     _ = @import("interaction_ffi.zig");
     _ = @import("motion_ffi.zig");
     _ = @import("grid_ffi.zig");

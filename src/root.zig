@@ -114,6 +114,7 @@ pub const testing = @import("testing.zig");
 pub const view = @import("view.zig");
 pub const data = @import("data.zig");
 pub const charts = @import("charts.zig");
+pub const Scale = @import("scale.zig");
 pub const trace = @import("trace.zig");
 pub const CommandPalette = @import("commands.zig").CommandPalette;
 pub const DataGrid = @import("data_grid.zig");
@@ -126,6 +127,7 @@ test {
     _ = view;
     _ = data;
     _ = charts;
+    _ = Scale;
     _ = trace;
     _ = CommandPalette;
     _ = DataGrid;

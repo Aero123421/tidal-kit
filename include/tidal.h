@@ -306,6 +306,31 @@ uint32_t tidal_tiles_hit(const tidal_tiles *tiles, uint32_t x, uint32_t y);
  * item. Returns TIDAL_TILE_NONE for no change, no items or invalid input. */
 uint32_t tidal_tiles_step(const tidal_tiles *tiles, uint32_t index, uint32_t code);
 
+/* Numbers in the domain are data, numbers in the range are positions.
+ * Both intervals have distinct finite endpoints and can descend. A log
+ * domain must be positive. Pass native doubles. No pointers are retained.
+ * init, project, invert and map return 1 on success, 0 without writing on
+ * error. Project and invert reject inputs outside the closed interval. */
+enum tidal_scale_kind { TIDAL_SCALE_LINEAR = 0, TIDAL_SCALE_LOG = 1 };
+typedef struct tidal_scale {
+    double domain_start, domain_end, range_start, range_end;
+    uint32_t kind, reserved; /* reserved must be 0 */
+} tidal_scale;
+uint32_t tidal_scale_init(tidal_scale *scale, uint32_t kind, double domain_start,
+                          double domain_end, double range_start, double range_end);
+uint32_t tidal_scale_project(const tidal_scale *scale, double value, double *out);
+uint32_t tidal_scale_invert(const tidal_scale *scale, double position, double *out);
+/* Return up to min(capacity, 256) distinct domain values in axis order.
+ * One slot gives the start. With two or more, fall back to the endpoints
+ * when there are too few useful steps. UINT32_MAX on invalid input.
+ * Capacity 0 permits NULL out and returns 0 for a valid scale. */
+uint32_t tidal_scale_ticks(const tidal_scale *scale, double *out, uint32_t capacity);
+/* Map up to 1048576 values in one call. Project with inverse=0, invert
+ * with inverse=1. Out-of-range and nonfinite samples produce NaN gaps.
+ * Arrays may be identical or disjoint. NULL arrays require count=0. */
+uint32_t tidal_scale_map(const tidal_scale *scale, const double *values,
+                         double *out, uint32_t count, uint32_t inverse);
+
 /* Portable colors. Mode 0 RGB, 1 standard xterm indexed, 2 monochrome.
  * Contrast is a ratio from 1 to 21, or 0 for an unknown or monochrome mode.
  * Ink returns the more legible input foreground. Ties and monochrome use

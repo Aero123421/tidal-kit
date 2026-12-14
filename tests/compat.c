@@ -162,6 +162,15 @@ API(tidal_tiles_layout, U, const tidal_rect *, U, const tidal_tile_options *, U,
 API(tidal_tiles_rect, U, const tidal_tiles *, U, tidal_rect *);
 API(tidal_tiles_hit, U, const tidal_tiles *, U, U);
 API(tidal_tiles_step, U, const tidal_tiles *, U, U);
+VALUE(TIDAL_SCALE_LINEAR, 0);
+VALUE(TIDAL_SCALE_LOG, 1);
+VALUE(sizeof(tidal_scale), 40);
+VALUE(offsetof(tidal_scale, kind), 32);
+API(tidal_scale_init, U, tidal_scale *, U, double, double, double, double);
+API(tidal_scale_project, U, const tidal_scale *, double, double *);
+API(tidal_scale_invert, U, const tidal_scale *, double, double *);
+API(tidal_scale_ticks, U, const tidal_scale *, double *, U);
+API(tidal_scale_map, U, const tidal_scale *, const double *, double *, U, U);
 VALUE(sizeof(tidal_split), 48);
 API(tidal_split_layout, U, tidal_split *, const tidal_rect *, U, U, U, U, U, tidal_rect [3]);
 API(tidal_split_event, U, tidal_split *, const U [6], U);
