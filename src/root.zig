@@ -74,9 +74,11 @@ test {
 }
 pub const png = @import("png.zig");
 pub const image = @import("image.zig");
+pub const sixel = @import("sixel.zig");
 test {
     _ = png;
     _ = image;
+    _ = sixel;
 }
 pub const scene = @import("scene.zig");
 test {

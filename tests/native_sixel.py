@@ -172,6 +172,32 @@ class Sixel(TerminalTest):
     def test_fractional_cells(self):
         self.cells(pixels=(253, 98))
 
+    def test_explicit_cell_with_window_border(self):
+        self.launch("contact-sheet", "first.png", "second.png",
+                    protocol="sixel:4x7", pixels=(256, 102))
+        self.image()
+        self.image()
+        self.send(b"\033[C")
+        self.expect("second.png")
+        self.check_images((2, 2, FIRST), (2, 33, SECOND))
+
+    def test_explicit_cell_without_measurement(self):
+        self.launch("inspect", "--mode", "before", "first.png", "second.png",
+                    protocol="sixel:4x7", cols=30, pixels=(0, 0))
+        self.image()
+        self.check_images((3, 1, FIRST))
+
+    def test_oversized_grid_with_explicit_cell(self):
+        self.cells(protocol="sixel:256x7", cols=256)
+
+    def test_invalid_cell_rejected_before_terminal_setup(self):
+        for value in ("0x20", "4x257", "4x7x9", "2_0x9", "12", "12x", "x7"):
+            with self.subTest(value=value):
+                proc = subprocess.run([prefix / "bin" / "inspect", "--images=sixel:" + value],
+                                      stdin=self.slave, capture_output=True, timeout=5)
+                self.assertNotEqual(proc.returncode, 0)
+                self.assertNotIn(b"\033", proc.stderr + proc.stdout)
+
     def test_cell_height_limit(self):
         self.cells(pixels=(252, 14 * 257))
 

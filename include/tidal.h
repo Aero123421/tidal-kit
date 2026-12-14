@@ -1169,16 +1169,24 @@ uint32_t tidal_app_poll(tidal_app *app, uint32_t redraw, uint32_t out[6], tidal_
                         uint32_t timeout_ms);
 /* Optional embedded graphics. Call once per DRAW, after resizing ctx and
  * before drawing. Under AUTO, a local Kitty-compatible terminal may display
- * tidal_draw_rgb as pixels. KITTY explicitly selects that protocol. Forced
- * Kitty is invalid with inline or controlling TTY sessions. Mono output,
- * limited memory or a ninth placement uses cells instead. A partial overlay
+ * tidal_draw_rgb as pixels. KITTY explicitly selects that protocol. SIXEL
+ * requires a known-compatible terminal with private color registers,
+ * cursor-relative graphics, text erasure and whole-pixel cell sizes.
+ * Measurement is available on Linux and macOS. A host can declare a
+ * known size explicitly. SIXEL is never selected automatically. Unknown
+ * geometry, oversized panes and panes less than six pixels from the bottom
+ * use cells. Forced graphics are invalid in inline or controlling TTY sessions.
+ * Mono output, limited memory or a ninth placement uses cells instead.
+ * A partial overlay on SIXEL uses cells for that pane. On Kitty it
  * keeps pixels if the transferred bitmap has whole pixels per cell on both
  * axes and the remaining image fits in 16 visible rectangles. More complex
  * cuts use cells for that pane.
  * Reissue pictures on every DRAW. Present removes retired placements. Direct
  * tidal_render or snapshot resolves pending images as ordinary cells. No
  * input pointer is retained. Returns 1 on success (including fallback). */
-enum tidal_image_protocol { TIDAL_IMAGES_CELLS = 0, TIDAL_IMAGES_AUTO = 1, TIDAL_IMAGES_KITTY = 2 };
+enum tidal_image_protocol {
+    TIDAL_IMAGES_CELLS = 0, TIDAL_IMAGES_AUTO = 1, TIDAL_IMAGES_KITTY = 2, TIDAL_IMAGES_SIXEL = 3
+};
 uint32_t tidal_app_images(tidal_app *app, tidal_ctx *ctx, uint32_t protocol);
 /* After DRAW, call prepare_frame once before drawing into ctx. It checks
  * dimensions and prepares image output exactly like tidal_app_images,
@@ -1188,6 +1196,12 @@ uint32_t tidal_app_images(tidal_app *app, tidal_ctx *ctx, uint32_t protocol);
  * The older tidal_app_images remains supported. */
 typedef struct tidal_frame { double seconds; uint32_t focused, reduced_motion; } tidal_frame;
 uint32_t tidal_app_prepare_frame(tidal_app *app, tidal_ctx *ctx, uint32_t protocol);
+/* Instead of prepare_frame, select SIXEL with explicit cell dimensions
+ * in pixels (1..256, excluding borders). Supply the correct dimensions
+ * on every DRAW. Successful sizing reports TIDAL_PANE_MEASURED. A screen
+ * exceeding 65535 pixels on either axis falls back to cells. */
+uint32_t tidal_app_prepare_sixel_frame(tidal_app *app, tidal_ctx *ctx,
+                                       uint32_t cell_width, uint32_t cell_height);
 /* Returns 1 during a prepared draw, 0 otherwise (out untouched). */
 uint32_t tidal_frame_info(const tidal_ctx *ctx, tidal_frame *out);
 /* Request just one further draw at 1..240 fps. For multiple requests

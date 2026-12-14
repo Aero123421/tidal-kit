@@ -1,6 +1,7 @@
 //! Design a terminal theme and export its six resolved colors.
 const std = @import("std");
 const ui = @import("tidal");
+const ImageMode = @import("image_mode.zig");
 const Model = @import("palette_model.zig");
 const Value = @import("palette_value.zig");
 const Export = @import("palette_export.zig");
@@ -22,7 +23,7 @@ const help =
     \\  --tty                Edit on the controlling terminal, even in a pipeline
     \\  --snapshot | --svg   Print the portable terminal frame instead
     \\  --width W --height H Set snapshot dimensions (default 96 by 24)
-    \\  --images=MODE        auto, cells or kitty
+    \\  --images=MODE        auto, cells, kitty, sixel or sixel:12x24
     \\  --mono               Use monochrome cells
     \\  -h, --help           Show this text
     \\
@@ -36,7 +37,7 @@ const Config = struct {
     width: u32 = 96,
     height: u32 = 24,
     mono: bool = false,
-    images: ui.panes.Protocol = .auto,
+    images: ImageMode = .{},
 
     fn parse(args: []const Text) !Config {
         var options = Config{};
@@ -51,7 +52,7 @@ const Config = struct {
             } else if (eq(u8, flag, "--high")) {
                 options.high = true;
             } else if (std.mem.startsWith(u8, flag, "--images=")) {
-                options.images = std.meta.stringToEnum(ui.panes.Protocol, flag["--images=".len..]) orelse return error.InvalidProtocol;
+                options.images = ImageMode.parse(flag["--images=".len..]) orelse return error.InvalidProtocol;
             } else if (eq(u8, flag, "--print") or eq(u8, flag, "--tty") or eq(u8, flag, "--snapshot") or eq(u8, flag, "--svg")) {
                 if (options.mode != .auto) return error.ConflictingModes;
                 options.mode = std.meta.stringToEnum(@TypeOf(options.mode), flag[2..]).?;
@@ -109,7 +110,8 @@ fn run(a: std.mem.Allocator, options: Config) !void {
         return ui.terminal.writeUtf8(out, text);
     }
     try ui.panes.run(a, &model, .{
-        .protocol = options.images,
+        .protocol = options.images.protocol,
+        .sixel_cell = options.images.cell,
         .app = .{
             .terminal = .{
                 .standalone = true,

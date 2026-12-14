@@ -1,6 +1,7 @@
 //! Browse PNG files and return paths to a shell pipeline.
 const std = @import("std");
 const ui = @import("tidal");
+const ImageMode = @import("image_mode.zig");
 const View = @import("contact_view.zig");
 const Loader = @import("contact_load.zig");
 const eq = std.mem.eql;
@@ -20,7 +21,7 @@ const help =
     \\  --print0              Print original paths to redirected stdout with NULs
     \\  --start N             Select image N, starting at 1
     \\  --preview             Open a single large thumbnail
-    \\  --images=auto|cells|kitty
+    \\  --images=auto|cells|kitty|sixel|sixel:12x24
     \\                        Use cell images with --tty or --read0
     \\  --mono                Use monochrome text and images
     \\  --snapshot COLS ROWS  Print a cell preview without opening a terminal
@@ -39,7 +40,7 @@ fn positive(s: Text) !usize {
 
 const Config = struct {
     paths: []const Text = &.{},
-    images: ui.panes.Protocol = .auto,
+    images: ImageMode = .{},
     read0: bool = false,
     print0: bool = false,
     tty: bool = false,
@@ -69,7 +70,7 @@ const Config = struct {
             } else if (eq(u8, arg, "--preview")) {
                 c.preview = true;
             } else if (std.mem.startsWith(u8, arg, "--images=")) {
-                c.images = std.meta.stringToEnum(ui.panes.Protocol, arg[9..]) orelse return error.Usage;
+                c.images = ImageMode.parse(arg[9..]) orelse return error.Usage;
             } else if (eq(u8, arg, "--start") and i + 1 < args.len) {
                 c.start = try positive(args[i + 1]) - 1;
                 i += 1;
@@ -83,9 +84,9 @@ const Config = struct {
         }
         c.paths = args[i..];
         if (c.read0 != (c.paths.len == 0)) return error.Usage;
-        if (c.snapshot != null and (c.tty or c.print0 or c.images == .kitty)) return error.Usage;
+        if (c.snapshot != null and (c.tty or c.print0 or c.images.protocol == .kitty or c.images.protocol == .sixel)) return error.Usage;
         if (c.read0 and c.snapshot == null) c.tty = true;
-        if (c.images == .kitty and (c.tty or c.mono)) return error.Usage;
+        if ((c.images.protocol == .kitty or c.images.protocol == .sixel) and (c.tty or c.mono)) return error.Usage;
         return c;
     }
 
@@ -132,7 +133,8 @@ fn run(a: Allocator, c: Config) !void {
     defer loader.deinit();
     view.worker = &loader;
     try ui.panes.run(a, &view, .{
-        .protocol = c.images,
+        .protocol = c.images.protocol,
+        .sixel_cell = c.images.cell,
         .app = .{
             .terminal = .{ .standalone = true, .mouse = true, .focus = true, .controlling_tty = c.tty },
             .mode = if (c.mono) .mono else null,

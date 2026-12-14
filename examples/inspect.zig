@@ -1,6 +1,7 @@
 //! Compare screenshots in the terminal, in CI, or as an exported difference mask.
 const std = @import("std");
 const ui = @import("tidal");
+const ImageMode = @import("image_mode.zig");
 const Viewer = @import("inspect_view.zig");
 const map = @import("inspect_map.zig");
 const eq = std.mem.eql;
@@ -16,7 +17,7 @@ const help =
     \\  --diff-png              Write a full-size difference mask to redirected stdout
     \\  --threshold N           Allow channel differences up to N (0..255, default 0)
     \\  --mode MODE             Start in wipe, difference, before or after
-    \\  --images=auto|cells|kitty
+    \\  --images=auto|cells|kitty|sixel|sixel:12x24
     \\                          Select terminal image transport (default auto)
     \\  --hover                 Follow the pointer without pressing a button
     \\  --mono                  Use monochrome text only
@@ -33,7 +34,7 @@ const help =
 const Config = struct {
     paths: [2][]const u8 = .{ "", "" },
     sample: bool = true,
-    images: ui.panes.Protocol = .auto,
+    images: ImageMode = .{},
     mono: bool = false,
     hover: bool = false,
     output: enum { auto, check, diff_png, snapshot, svg, help } = .auto,
@@ -63,7 +64,7 @@ const Config = struct {
             } else if (eq(u8, arg, "--mono")) {
                 result.mono = true;
             } else if (std.mem.startsWith(u8, arg, "--images=")) {
-                result.images = std.meta.stringToEnum(ui.panes.Protocol, arg[9..]) orelse return error.Usage;
+                result.images = ImageMode.parse(arg[9..]) orelse return error.Usage;
             } else if (eq(u8, arg, "--threshold") or eq(u8, arg, "--mode") or eq(u8, arg, "--width") or eq(u8, arg, "--height")) {
                 i += 1;
                 if (i == args.len) return error.Usage;
@@ -155,7 +156,7 @@ fn run(a: Allocator, config: Config) !u8 {
     };
     const interactive = config.output == .auto and stdout.isTty() and std.io.getStdIn().isTty();
     const portable = config.output == .snapshot or config.output == .svg or
-        (interactive and !try ui.panes.enabled(config.images, options.terminal, options.mode orelse ui.app.Capabilities.detect().mode));
+        (interactive and !try ui.panes.enabled(config.images.protocol, options.terminal, options.mode orelse ui.app.Capabilities.detect().mode));
     if (config.sample) {
         map.draw(
             try ui.raster.Surface.init(map.width, map.height, before.rgb),
@@ -182,7 +183,7 @@ fn run(a: Allocator, config: Config) !u8 {
     view.map_legend = config.sample and portable;
     if (!config.sample) view.names = .{ std.fs.path.basename(config.paths[0]), std.fs.path.basename(config.paths[1]) };
     if (config.output == .auto) {
-        try ui.panes.run(a, &view, .{ .protocol = config.images, .app = options });
+        try ui.panes.run(a, &view, .{ .protocol = config.images.protocol, .sixel_cell = config.images.cell, .app = options });
     } else {
         var screen = try ui.testing.init(a, &view, config.w, config.h, options);
         defer screen.deinit();

@@ -618,6 +618,8 @@ test "ABI snapshots are independent of ANSI output and reject short buffers atom
 comptime {
     if (builtin.target.cpu.arch.isWasm()) {
         @export(&beginImages, .{ .name = "_tidal_images_begin" });
+        @export(&beginExactImages, .{ .name = "_tidal_images_begin_exact" });
+        @export(&imagesRepainted, .{ .name = "_tidal_images_repainted" });
         @export(&takeImage, .{ .name = "_tidal_images_at" });
         @export(&takeVisibleImage, .{ .name = "_tidal_images_visible" });
         @export(&endImages, .{ .name = "_tidal_images_end" });
@@ -696,6 +698,18 @@ fn beginImages(handle: ?*Context, w: u32, h: u32) callconv(.c) u32 {
     if ((w == 0) != (h == 0) or w > 65535 or h > 65535) return 0;
     _ = ctx.prepare(if (w == 0) null else .{ .w = w, .h = h }) orelse return 0;
     return 1;
+}
+
+fn beginExactImages(handle: ?*Context, w: u32, h: u32) callconv(.c) u32 {
+    const ctx = handle orelse return 0;
+    if (w == 0 or h == 0 or w > 65535 or h > 65535) return 0;
+    const q = ctx.prepare(.{ .w = w, .h = h }) orelse return 0;
+    q.exact = true;
+    return 1;
+}
+
+fn imagesRepainted(handle: ?*const Context) callconv(.c) u32 {
+    return @intFromBool((handle orelse return 0).renderer.repainted);
 }
 
 fn takeImage(handle: ?*Context, index: u32, out: ?*[6]u32) callconv(.c) ?[*]const u8 {
@@ -787,6 +801,7 @@ comptime {
         @export(&destroyWaker, .{ .name = "tidal_waker_destroy" });
         @export(&appImages, .{ .name = "tidal_app_images" });
         @export(&prepareAppFrame, .{ .name = "tidal_app_prepare_frame" });
+        @export(&prepareSixelFrame, .{ .name = "tidal_app_prepare_sixel_frame" });
         @export(&appFrameInfo, .{ .name = "tidal_frame_info" });
         @export(&requestFrame, .{ .name = "tidal_request_frame" });
         @export(&presentApp, .{ .name = "tidal_app_present" });
@@ -930,9 +945,13 @@ fn mousePixels(handle: ?*Session, out: ?*[4]u32) callconv(.c) u32 {
 }
 
 fn appImages(handle: ?*Session, surface: ?*Context, protocol: u32) callconv(.c) u32 {
+    return appImagesAt(handle, surface, protocol, null);
+}
+
+fn appImagesAt(handle: ?*Session, surface: ?*Context, protocol: u32, manual: ?terminal.Size) u32 {
     const session = handle orelse return 0;
     const ctx = surface orelse return 0;
-    if (protocol > @intFromEnum(panes.Protocol.kitty) or !session.drawing(&ctx.renderer)) return 0;
+    if (protocol > @intFromEnum(panes.Protocol.sixel) or !session.drawing(&ctx.renderer)) return 0;
     ctx.resolve();
     // Hosts select a color mode inside the draw callback, after this call.
     // Test the current mode in draw_rgb and present, never the previous one.
@@ -945,8 +964,8 @@ fn appImages(handle: ?*Session, surface: ?*Context, protocol: u32) callconv(.c) 
         out.* = .{};
         session.pictures = out;
     }
-    const size = @import("presenter.zig").pixelSize(ctx.renderer.grid.w, ctx.renderer.grid.h);
-    const q = ctx.prepare(if (size) |s| .{ .w = s.w, .h = s.h } else null) orelse return 1;
+    const q = ctx.prepare(panes.extent(&ctx.renderer, manual)) orelse return 1;
+    q.exact = protocol == @intFromEnum(panes.Protocol.sixel);
     q.ticket = draw_ticket.load(.monotonic);
     return 1;
 }
@@ -956,7 +975,17 @@ fn frameActive(ctx: *const Context) bool {
 }
 
 fn prepareAppFrame(handle: ?*Session, surface: ?*Context, protocol: u32) callconv(.c) u32 {
-    if (appImages(handle, surface, protocol) != 1) return 0;
+    return prepareFrameAt(handle, surface, protocol, null);
+}
+
+fn prepareSixelFrame(handle: ?*Session, surface: ?*Context, cell_width: u32, cell_height: u32) callconv(.c) u32 {
+    const cell = terminal.Size{ .w = cell_width, .h = cell_height };
+    if (!panes.validCell(cell)) return 0;
+    return prepareFrameAt(handle, surface, @intFromEnum(panes.Protocol.sixel), cell);
+}
+
+fn prepareFrameAt(handle: ?*Session, surface: ?*Context, protocol: u32, manual: ?terminal.Size) u32 {
+    if (appImagesAt(handle, surface, protocol, manual) != 1) return 0;
     const session = handle.?;
     const ctx = surface.?;
     if (!frameActive(ctx)) ctx.requested_fps = 0;
@@ -1029,7 +1058,7 @@ fn closeApp(handle: ?*Session) callconv(.c) u32 {
             out.close(terminal.frameWriter(&session.tty)) catch |err| {
                 if (!session.tty.options.standalone or @as(anyerror, err) != error.WouldBlock) ok = 0;
             };
-        }
+        } else out.sixel.deinit();
         allocator.destroy(out);
     }
     session.tty.restore() catch return 0;

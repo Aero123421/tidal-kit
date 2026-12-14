@@ -9,6 +9,9 @@ pub const Renderer = struct {
     grid: core.Grid,
     previous: []Cell,
     full: bool = true,
+    /// The latest ANSI pass rewrote unchanged cells (including any blank
+    /// cells under inline graphics) on a full paint or joiner repair.
+    repainted: bool = false,
     inline_frame: bool = false,
     mode: Mode = .rgb,
     last_cursor: ?core.Grid.TextCursor = null,
@@ -66,6 +69,7 @@ pub const Renderer = struct {
             r.inline_frame = relative;
             r.invalidate();
         }
+        r.repainted = r.full;
         const first = if (r.full) 0 else r.grid.rows.lo;
         const last = if (r.full) r.grid.h else r.grid.rows.hi;
         if (first >= last) {
@@ -132,6 +136,7 @@ pub const Renderer = struct {
                         // Each of three continuation tokens can carry a
                         // further double-width pictograph.
                         repair_to = @min(r.grid.w, next + 6);
+                        r.repainted = true;
                         next = r.grid.w;
                     }
                 }

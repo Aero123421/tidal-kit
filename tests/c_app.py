@@ -136,6 +136,7 @@ STANDALONE = r"""
 #include <tidal_app.h>
 #include <assert.h>
 #include <signal.h>
+#include <stdlib.h>
 
 static volatile sig_atomic_t previous;
 static void handler(int sig) { previous = sig; }
@@ -177,8 +178,19 @@ int main(void) {
     assert(tidal_pick_ex((const uint8_t *)"a", 2, 0, TIDAL_HANDLE_CTRL_C, 0) == UINT32_MAX);
     check_handlers();
     int copied = 0;
-    const tidal_program app = {.draw = draw, .update = update,
+    tidal_program app = {.draw = draw, .update = update,
         .flags = TIDAL_STANDALONE | TIDAL_HANDLE_CTRL_C, .images = TIDAL_IMAGES_KITTY};
+    if (getenv("TEST_SIXEL")) {
+        app.sixel_cell_width = 9;
+        app.sixel_cell_height = 17;
+        assert(tidal_run(&app, &copied));
+        app.images = TIDAL_IMAGES_SIXEL;
+        app.sixel_cell_width = 0;
+        assert(tidal_run(&app, &copied));
+        app.sixel_cell_width = 257;
+        assert(tidal_run(&app, &copied));
+        app.sixel_cell_width = 9;
+    }
     assert(!tidal_run(&app, &copied));
     check_handlers();
     assert(!previous && !raise(SIGTERM) && previous == SIGTERM);
@@ -303,6 +315,21 @@ class Queue(TerminalTest):
         self.expect("\033[?1049l")
         self.assertEqual(self.proc.wait(timeout=TIMEOUT), 0)
         self.assertEqual(termios.tcgetattr(self.slave), self.before)
+
+    def test_standalone_sixel(self):
+        self.launch("standalone", no_color="", TEST_SIXEL="1")
+        self.expect("active")
+        self.expect('\033[3;1H\033P7;1;0q"1;1;18;34')
+        self.expect("\033[?2026l")
+        os.write(self.master, b"\x03")
+        self.expect("COPIED")
+        os.write(self.master, b"q")
+        self.expect("\033[?1049l")
+        self.assertEqual(self.proc.wait(timeout=TIMEOUT), 0)
+        self.assertEqual(termios.tcgetattr(self.slave), self.before)
+        self.assertEqual(self.output.count(b"\033[?1049h"), 1)
+        self.assertEqual(self.output.count(b"\033P"), 1)
+        self.assertNotIn(b"\033_G", self.output)
 
     def test_standalone_interrupts_unfinished_paste(self):
         self.launch()

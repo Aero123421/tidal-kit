@@ -1,6 +1,7 @@
 //! Read-only CSV and TSV selection from a file, a pipeline or a solar model.
 const std = @import("std");
 const ui = @import("tidal");
+const ImageMode = @import("image_mode.zig");
 const Table = @import("sheet_table.zig");
 const View = @import("sheet_view.zig");
 const Worker = @import("sheet_worker.zig");
@@ -19,7 +20,7 @@ const usage =
     \\  --snapshot | --svg      Export one frame, including visible file contents
     \\  --width N --height N    Export dimensions, default 96 by 24
     \\  --mono                  Use monochrome cells
-    \\  --images=auto|cells|kitty   Sun path rendering on an interactive terminal
+    \\  --images=auto|cells|kitty|sixel|sixel:12x24
     \\  Arrows move, Shift extends, g selects an address, s sorts, ? shows keys.
     \\  Input limits: 16 MiB, 1M records, 256 columns, 8M fields, 64 KiB per field.
     \\
@@ -32,7 +33,7 @@ const Config = struct {
     header: bool = true,
     area: ?Table.Area = null,
     sort: ?ui.DataGrid.Sort = null,
-    images: ui.panes.Protocol = .auto,
+    images: ImageMode = .{},
     mono: bool = false,
     width: usize = 96,
     height: usize = 24,
@@ -74,7 +75,7 @@ const Config = struct {
                 if (eq(u8, arg, "--width")) o.width = n else o.height = n;
                 sized = true;
             } else if (std.mem.startsWith(u8, arg, "--images=")) {
-                o.images = std.meta.stringToEnum(ui.panes.Protocol, arg["--images=".len..]) orelse return error.UnknownProtocol;
+                o.images = ImageMode.parse(arg["--images=".len..]) orelse return error.UnknownProtocol;
             } else {
                 if (o.mode != .auto) return error.ConflictingOptions;
                 if (eq(u8, arg, "--tty")) o.mode = .tty else if (eq(u8, arg, "--print")) o.mode = .print else if (eq(u8, arg, "--once")) o.mode = .once else if (eq(u8, arg, "--snapshot")) o.mode = .snapshot else if (eq(u8, arg, "--svg")) o.mode = .svg else return error.UnknownOption;
@@ -174,7 +175,8 @@ fn run(a: std.mem.Allocator, config: Config) !void {
         wake.deinit();
     };
     try ui.panes.run(a, &view, .{
-        .protocol = config.images,
+        .protocol = config.images.protocol,
+        .sixel_cell = config.images.cell,
         .app = .{
             .terminal = .{ .standalone = true, .focus = true, .mouse = true, .controlling_tty = config.mode == .tty },
             .mode = mode,

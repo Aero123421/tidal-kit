@@ -10,27 +10,46 @@ const presenter = @import("presenter.zig");
 const images = @import("image_queue.zig");
 const input = @import("input.zig");
 
-pub const Protocol = enum(u32) { cells, auto, kitty };
+pub const Protocol = enum(u32) { cells, auto, kitty, sixel };
 pub const Options = struct {
     protocol: Protocol = .auto,
+    /// Exact width and height of one character in pixels, 1..256. Supply
+    /// only for SIXEL and update on font changes. Null uses the host size.
+    sixel_cell: ?terminal.Size = null,
     app: app.Options = .{},
 };
+
+pub fn validCell(cell: terminal.Size) bool {
+    return cell.w > 0 and cell.w <= 256 and cell.h > 0 and cell.h <= 256;
+}
+
+/// The host size can include window borders. A manual measurement takes
+/// precedence and must describe just the area occupied by the grid.
+pub fn extent(r: *const render.Renderer, manual: ?terminal.Size) ?images.Size {
+    if (manual) |cell| {
+        if (!validCell(cell)) return null;
+        const w = r.grid.w * cell.w;
+        const h = r.grid.h * cell.h;
+        return if (w <= 65535 and h <= 65535) .{ .w = w, .h = h } else null;
+    }
+    const s = presenter.pixelSize(r.grid.w, r.grid.h) orelse return null;
+    return .{ .w = s.w, .h = s.h };
+}
 
 /// Inline output cannot use absolute positions. A controlling TTY can differ
 /// from stdout, which is the only endpoint tested by the automatic policy.
 pub fn enabled(protocol: Protocol, options: terminal.Options, mode: render.Mode) !bool {
     if (protocol == .cells) return false;
     if (options.inline_rows != 0 or options.controlling_tty or !options.alt_screen) {
-        if (protocol == .kitty) return error.UnsupportedImageSession;
+        if (protocol == .kitty or protocol == .sixel) return error.UnsupportedImageSession;
         return false;
     }
     if (mode == .mono) return false;
-    return protocol == .kitty or presenter.autoKitty();
+    return protocol != .auto or presenter.autoKitty();
 }
 
 pub fn begin(q: *images.Queue, r: *render.Renderer) void {
-    const actual = presenter.pixelSize(r.grid.w, r.grid.h);
-    q.begin(&r.grid, if (actual) |s| .{ .w = s.w, .h = s.h } else null);
+    q.begin(&r.grid, extent(r, null));
 }
 
 const sync_begin = "\x1b[?2026h";
@@ -65,6 +84,7 @@ fn Sync(comptime Writer: type) type {
 /// One Output belongs to exactly one session, including across surface swaps.
 pub const Output = struct {
     slots: [images.capacity]presenter.Presenter = @splat(.{}),
+    sixel: @import("sixel_panes.zig") = .{},
     repair: bool = false,
 
     fn fail(self: *Output, r: *render.Renderer) void {
@@ -84,11 +104,26 @@ pub const Output = struct {
     }
 
     pub fn close(self: *Output, writer: anytype) !void {
+        defer self.sixel.deinit();
         try self.recover(writer);
         for (&self.slots) |*p| try p.close(writer);
     }
 
     pub fn present(self: *Output, r: *render.Renderer, batch: ?*images.Queue, writer: anytype) !render.Stats {
+        if (batch) |q| if (q.exact) {
+            errdefer self.fail(r);
+            try self.recover(writer);
+            for (&self.slots) |*p| if (p.active != null) {
+                r.invalidate();
+                try p.close(writer);
+            };
+            var sync = Sync(@TypeOf(writer)){ .inner = writer };
+            var stats = try self.sixel.present(r, q, &sync);
+            try sync.end();
+            stats.bytes = sync.bytes;
+            return stats;
+        };
+        self.sixel.retire(r);
         var placements: [images.capacity]?images.Placement = @splat(null);
         if (batch) |q| {
             for (&placements, 0..) |*slot, i| slot.* = q.takeVisible(&r.grid, i, r.mode != .mono);
@@ -141,6 +176,8 @@ const Backend = struct {
     cells: runtime.CellBackend,
     queue: images.Queue,
     output: Output = .{},
+    exact: bool = false,
+    manual: ?terminal.Size = null,
 
     pub fn resize(self: *Backend, w: usize, h: usize) !bool {
         return self.cells.resize(w, h);
@@ -156,7 +193,8 @@ const Backend = struct {
 
     pub fn draw(self: *Backend, model: anytype, frame: app.Frame, tty: *terminal.Terminal) !render.Stats {
         const r = self.cells.r;
-        begin(&self.queue, r);
+        self.queue.begin(&r.grid, extent(r, self.manual));
+        self.queue.exact = self.exact;
         var current = frame;
         current.pictures = &self.queue;
         model.draw(r.canvas(), current);
@@ -165,8 +203,12 @@ const Backend = struct {
 };
 
 /// The same model and input contract as ui.run(). Use .cells to force a
-/// portable rendering or .kitty only with a known-compatible terminal.
+/// portable rendering. Request .kitty or .sixel only on a known-compatible
+/// terminal. SIXEL needs a measured, integral cell size from the host.
 pub fn run(allocator: std.mem.Allocator, model: anytype, options: Options) !void {
+    if (options.sixel_cell) |cell| {
+        if (options.protocol != .sixel or !validCell(cell)) return error.InvalidSixelCell;
+    }
     const hints = app.Capabilities.detect();
     const opt = options.app;
     const mode = opt.mode orelse hints.mode;
@@ -177,7 +219,12 @@ pub fn run(allocator: std.mem.Allocator, model: anytype, options: Options) !void
     var r = try render.Renderer.init(allocator, 1, 1);
     defer r.deinit();
     r.setMode(mode);
-    var backend = Backend{ .cells = .{ .r = &r }, .queue = .{ .allocator = allocator } };
+    var backend = Backend{
+        .cells = .{ .r = &r },
+        .queue = .{ .allocator = allocator },
+        .exact = options.protocol == .sixel,
+        .manual = options.sixel_cell,
+    };
     defer backend.queue.deinit();
     const outcome = app.drive(&tty, model, opt, hints, &backend);
     terminal.beginCleanup(&tty);
@@ -203,7 +250,7 @@ test "a pane, an editable text cursor and two dirty tiles share one terminal upd
     const area = c.view(.{ .x = 2, .y = 1, .w = 30, .h = 8 });
     var pixels = [_]u8{0} ** (30 * 8 * 3);
     const im = try image.Image.init(30, 8, &pixels);
-    const extent = images.Size{ .w = 36, .h = 12 };
+    const size_px = images.Size{ .w = 36, .h = 12 };
     c.setTextCursor(4, 10);
     for (0..3) |step| {
         wire.clearRetainingCapacity();
@@ -211,7 +258,7 @@ test "a pane, an editable text cursor and two dirty tiles share one terminal upd
             pixels[0] = 0x77;
             pixels[pixels.len - 1] = 0x55;
         }
-        q.begin(&r.grid, extent);
+        q.begin(&r.grid, size_px);
         q.draw(area, im, .{ .fit = .stretch });
         _ = c.text(2, 10, "検索", .{});
         const stats = try output.present(&r, &q, wire.writer());
@@ -229,7 +276,7 @@ test "a pane, an editable text cursor and two dirty tiles share one terminal upd
     }
 
     wire.clearRetainingCapacity();
-    q.begin(&r.grid, extent);
+    q.begin(&r.grid, size_px);
     q.draw(area, im, .{ .fit = .stretch });
     _ = area.text(8, 3, "Confirm?", .{});
     _ = try output.present(&r, &q, wire.writer());
@@ -242,12 +289,12 @@ test "a pane, an editable text cursor and two dirty tiles share one terminal upd
     try t.expect(std.mem.indexOf(u8, wire.items, "Confirm?") != null);
     try t.expectEqual(0, std.mem.count(u8, wire.items, "_Ga=T"));
     wire.clearRetainingCapacity();
-    q.begin(&r.grid, extent);
+    q.begin(&r.grid, size_px);
     q.draw(area, im, .{ .fit = .stretch });
     _ = area.text(8, 3, "Confirm?", .{});
     _ = try output.present(&r, &q, wire.writer());
     try t.expectEqual(0, wire.items.len);
-    q.begin(&r.grid, extent);
+    q.begin(&r.grid, size_px);
     q.draw(area, im, .{ .fit = .stretch });
     _ = try output.present(&r, &q, wire.writer());
     try t.expectEqual(2, std.mem.count(u8, wire.items, "_Ga=p,"));
@@ -297,4 +344,94 @@ test "headless and inline apps stay portable" {
     frame.image(g.canvas(), try image.Image.init(2, 1, &.{ 0, 0, 0, 255, 255, 255 }), .{ .fit = .stretch });
     try t.expectEqual(' ', g.cells[0].cp);
     try t.expectEqual('@', g.cells[1].cp);
+}
+
+test "SIXEL reserves pixels only for compatible terminals and manual cells" {
+    try t.expect(!try enabled(.sixel, .{}, .mono));
+    try t.expect(try enabled(.sixel, .{}, .indexed));
+    try t.expectError(error.UnsupportedImageSession, enabled(.sixel, .{ .inline_rows = 2 }, .rgb));
+    try t.expectError(error.UnsupportedImageSession, enabled(.sixel, .{ .controlling_tty = true }, .rgb));
+    var r = try render.Renderer.init(t.allocator, 256, 2);
+    defer r.deinit();
+    try t.expect(extent(&r, .{ .w = 0, .h = 1 }) == null);
+    try t.expect(extent(&r, .{ .w = 1, .h = 257 }) == null);
+    try t.expect(extent(&r, .{ .w = 256, .h = 12 }) == null);
+    try t.expectEqual(images.Size{ .w = 65280, .h = 512 }, extent(&r, .{ .w = 255, .h = 256 }).?);
+}
+
+test "SIXEL repaints retired and covered panes but skips label changes" {
+    var r = try render.Renderer.init(t.allocator, 16, 6);
+    defer r.deinit();
+    var q = images.Queue{ .allocator = t.allocator };
+    defer q.deinit();
+    var output: Output = .{};
+    var wire = std.ArrayList(u8).init(t.allocator);
+    defer wire.deinit();
+    defer output.close(std.io.null_writer) catch unreachable;
+    const c = r.canvas();
+    const pane = c.view(.{ .x = 2, .y = 1, .w = 6, .h = 4 });
+    c.setTextCursor(1, 5);
+    var data = [_]u8{ 255, 10, 5 };
+    const im = try image.Image.init(1, 1, &data);
+    const Step = enum { start, idle, label, image_edit, invalidate, overlay, remove_overlay, cells, restore, empty };
+    const dcs = "\x1b[2;3H\x1bP7;1;0q\"1;1;36;48";
+    for (std.enums.values(Step)) |step| {
+        wire.clearRetainingCapacity();
+        q.begin(&r.grid, extent(&r, .{ .w = 6, .h = 12 }));
+        q.exact = step != .cells;
+        if (step == .image_edit) data[0] = 0;
+        if (step == .invalidate) r.invalidate();
+        if (step != .empty and step != .cells) q.draw(pane, im, .{ .fit = .stretch });
+        if (step == .overlay) _ = pane.text(1, 1, "YES?", .{});
+        if (step == .label) _ = c.text(0, 5, "page two", .{});
+        const stats = try output.present(&r, &q, wire.writer());
+        try t.expectEqual(stats.bytes, wire.items.len);
+        try t.expectEqual(0, std.mem.count(u8, wire.items, "\x1b_G"));
+        switch (step) {
+            .idle => try t.expectEqual(0, stats.bytes),
+            .label, .overlay, .cells, .empty => {
+                try t.expectEqual(0, std.mem.count(u8, wire.items, "\x1bP"));
+                try t.expect(stats.bytes > 0);
+                try t.expectEqual(step != .label, r.repainted);
+                if (step == .overlay) try t.expect(std.mem.indexOf(u8, wire.items, "YES?") != null);
+            },
+            else => {
+                try t.expectEqual(1, std.mem.count(u8, wire.items, dcs));
+                try t.expect(std.mem.endsWith(u8, wire.items, "\x1b\\\x1b[6;2H" ++ sync_end));
+            },
+        }
+    }
+}
+
+test "a truncated SIXEL packet closes before a full retry" {
+    var r = try render.Renderer.init(t.allocator, 8, 4);
+    defer r.deinit();
+    var q = images.Queue{ .allocator = t.allocator };
+    defer q.deinit();
+    var output: Output = .{};
+    defer output.close(std.io.null_writer) catch unreachable;
+    const pane = r.canvas().view(.{ .w = 8, .h = 3 });
+    const im = try image.Image.init(1, 1, &.{ 52, 221, 160 });
+    const size = extent(&r, .{ .w = 8, .h = 16 });
+    var bytes: [1024]u8 = undefined;
+    var stream = std.io.fixedBufferStream(&bytes);
+    q.begin(&r.grid, size);
+    q.exact = true;
+    q.draw(pane, im, .{});
+    _ = try output.present(&r, &q, stream.writer());
+    const cut = std.mem.indexOf(u8, stream.getWritten(), "\x1bP").? + 20;
+    r.invalidate();
+    var short = std.io.fixedBufferStream(bytes[0..cut]);
+    q.begin(&r.grid, size);
+    q.exact = true;
+    q.draw(pane, im, .{});
+    try t.expectError(error.NoSpaceLeft, output.present(&r, &q, short.writer()));
+    try t.expect(r.full);
+    stream.reset();
+    q.begin(&r.grid, size);
+    q.exact = true;
+    q.draw(pane, im, .{});
+    _ = try output.present(&r, &q, stream.writer());
+    try t.expect(std.mem.startsWith(u8, stream.getWritten(), "\x1b\\" ++ sync_end ++ sync_begin));
+    try t.expectEqual(1, std.mem.count(u8, stream.getWritten(), "\x1bP"));
 }

@@ -1,6 +1,7 @@
 //! Find a slow interval in a sequence of frame or request durations.
 const std = @import("std");
 const ui = @import("tidal");
+const ImageMode = @import("image_mode.zig");
 const Data = @import("timing_data.zig");
 const View = @import("timing_view.zig");
 const Allocator = std.mem.Allocator;
@@ -18,7 +19,7 @@ const help =
     \\  --snapshot | --svg    Write a portable terminal frame instead of opening a UI
     \\  --width N --height N  Export dimensions, default 96 by 24
     \\  --linear              Use a linear axis instead of log2(1 + milliseconds)
-    \\  --images=auto|cells|kitty
+    \\  --images=auto|cells|kitty|sixel|sixel:12x24
     \\  --mono                Use monochrome cells
     \\
     \\  Drag or Shift+arrows to select. z zooms, 0 resets, ? shows keys, q cancels.
@@ -31,7 +32,7 @@ const Config = struct {
     path: ?Text = null,
     budget: f32 = Data.default_budget,
     range: ?ui.trace.Range = null,
-    images: ui.panes.Protocol = .auto,
+    images: ImageMode = .{},
     scale: Data.Scale = .log,
     mono: bool = false,
     width: usize = 96,
@@ -57,7 +58,7 @@ const Config = struct {
             } else if (eq(u8, arg, "--linear")) {
                 o.scale = .linear;
             } else if (std.mem.startsWith(u8, arg, "--images=")) {
-                o.images = std.meta.stringToEnum(ui.panes.Protocol, arg["--images=".len..]) orelse return error.UnknownProtocol;
+                o.images = ImageMode.parse(arg["--images=".len..]) orelse return error.UnknownProtocol;
             } else if (eq(u8, arg, "--range") or eq(u8, arg, "--budget")) {
                 index += 1;
                 if (index == args.len) return error.MissingValue;
@@ -142,7 +143,8 @@ fn run(a: Allocator, config: Config, line: *usize) !void {
     }
 
     try ui.panes.run(a, &view, .{
-        .protocol = config.images,
+        .protocol = config.images.protocol,
+        .sixel_cell = config.images.cell,
         .app = .{
             .terminal = .{
                 .standalone = true,

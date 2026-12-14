@@ -82,6 +82,8 @@ typedef struct tidal_program {
     uint32_t mouse, tick_ms, flags, inline_rows, images;
     uint32_t poll_ms; /* positive enables TIDAL_IDLE on timeout */
     tidal_waker *waker; /* borrowed for the duration of tidal_run */
+    /* Only for SIXEL. Zero for both uses host measurement. */
+    uint32_t sixel_cell_width, sixel_cell_height;
 } tidal_program;
 
 /* Check just NO_COLOR. For all environment hints use tidal_terminal_mode. */
@@ -98,8 +100,11 @@ static inline int tidal_no_color(void) {
 /* NULL on success, otherwise a static diagnostic. Report it after returning,
  * when the session has closed. Callbacks must return normally for cleanup. */
 static inline const char *tidal_run(const tidal_program *p, void *model) {
-    if (!p || !p->draw || !p->update || p->images > TIDAL_IMAGES_KITTY ||
-        (p->images == TIDAL_IMAGES_KITTY && ((p->flags & TIDAL_CONTROLLING_TTY) || p->inline_rows)) ||
+    if (!p || !p->draw || !p->update || p->images > TIDAL_IMAGES_SIXEL ||
+        (p->images >= TIDAL_IMAGES_KITTY && ((p->flags & TIDAL_CONTROLLING_TTY) || p->inline_rows)) ||
+        ((p->sixel_cell_width || p->sixel_cell_height) &&
+         (p->images != TIDAL_IMAGES_SIXEL || !p->sixel_cell_width || !p->sixel_cell_height ||
+          p->sixel_cell_width > 256 || p->sixel_cell_height > 256)) ||
         (p->mouse && p->inline_rows))
         return "Invalid Tidal program or terminal options";
     tidal_app *app = tidal_app_open_ex(p->mouse, p->tick_ms, p->flags, p->inline_rows);
@@ -129,7 +134,9 @@ static inline const char *tidal_run(const tidal_program *p, void *model) {
                 break;
             }
             if (!ctx) error = "Cannot create drawing surface";
-            else if (!tidal_app_prepare_frame(app, ctx, p->images)) error = "Cannot prepare frame";
+            else if (!(p->sixel_cell_width
+                       ? tidal_app_prepare_sixel_frame(app, ctx, p->sixel_cell_width, p->sixel_cell_height)
+                       : tidal_app_prepare_frame(app, ctx, p->images))) error = "Cannot prepare frame";
             else if (!p->draw(model, ctx, screen)) error = "Draw callback failed";
             else if (!tidal_app_present(app, ctx)) error = "Cannot present frame";
             if (error) break;

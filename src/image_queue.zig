@@ -55,6 +55,9 @@ pub const Queue = struct {
     grid_id: usize = 0,
     active: bool = false,
     measured: bool = false,
+    /// The transport cannot scale pictures. Stage only exact, whole-cell
+    /// pixel rectangles and keep the last SIXEL band off the scroll edge.
+    exact: bool = false,
     // Used only by the native pull API to discard unfinished draws when
     // an application closes a session and later reuses its surface.
     ticket: u64 = 0,
@@ -71,6 +74,7 @@ pub const Queue = struct {
         q.finish(grid);
         q.grid_id = @intFromPtr(grid);
         q.measured = extent != null;
+        q.exact = false;
         q.screen = extent orelse .{ .w = grid.w * 8, .h = grid.h * 16 };
         q.active = true;
     }
@@ -81,7 +85,16 @@ pub const Queue = struct {
     }
 
     fn eligible(q: *const Queue, c: core.Canvas) bool {
-        return q.active and q.grid_id == @intFromPtr(c.grid) and q.used < capacity;
+        if (!q.active or q.grid_id != @intFromPtr(c.grid) or q.used >= capacity) return false;
+        if (!q.exact) return true;
+        if (!q.measured or q.screen.w % c.grid.w != 0 or q.screen.h % c.grid.h != 0) return false;
+        const cw = q.screen.w / c.grid.w;
+        const ch = q.screen.h / c.grid.h;
+        if (cw == 0 or cw > 256 or ch == 0 or ch > 256) return false;
+        if ((c.grid.h - c.oy - c.h) * ch < 6) return false;
+        const w = cw * c.w;
+        const h = ch * c.h;
+        return w <= max_axis and h <= max_axis and w * h <= max_pixels;
     }
 
     pub fn draw(q: *Queue, c: core.Canvas, im: image.Image, options: image.Options) void {
@@ -92,7 +105,7 @@ pub const Queue = struct {
 
     fn stage(q: *Queue, c: core.Canvas, im: image.Image, options: image.Options) bool {
         const native = q.pixels(c.grid, c.w, c.h);
-        const size = transferSize(native, im, options.fit);
+        const size = if (q.exact) native else transferSize(native, im, options.fit);
         const e = &q.entries[q.used];
         if (q.used == q.initialized) {
             e.storage = .empty;
@@ -172,14 +185,17 @@ pub const Queue = struct {
         if (c.w != e.area.w or c.h != e.area.h) return null;
         const im = image.Image{ .w = e.size.w, .h = e.size.h, .bytes = e.storage.items };
         if (allow_pixels) {
+            // The exact transport writes every pixel itself. Keep the cell
+            // underlay stable across changes of the host's matte color.
+            const bg = if (q.exact) 0 else e.marker.style.bg;
             if (uncovered(c, e.marker)) {
-                c.fill(c.bounds(), ' ', .{ .bg = e.marker.style.bg });
+                c.fill(c.bounds(), ' ', .{ .bg = bg });
                 return .{ .area = e.area, .source = im };
             }
             if (crop and im.w % c.w == 0 and im.h % c.h == 0) {
                 if (visibility.split(c, e.marker, &e.regions)) |regions| {
                     if (regions.len == 0) return null;
-                    for (regions) |r| c.fill(r, ' ', .{ .bg = e.marker.style.bg });
+                    for (regions) |r| c.fill(r, ' ', .{ .bg = bg });
                     return .{ .area = e.area, .source = im, .visible = regions };
                 }
             }
@@ -481,4 +497,47 @@ test "skip stale panes instead of sampling an old preview into another grid" {
         q.finish(&grid);
         for (grid.cells) |cell| try t.expect(cell.eql(.{}));
     }
+}
+
+test "exact panes require measured cells, one spare band and a full-size transfer" {
+    var g = try core.Grid.init(t.allocator, 16, 12);
+    defer g.deinit();
+    var q = Queue{ .allocator = t.allocator };
+    defer q.deinit();
+    const im = try image.Image.init(2, 1, &red_blue);
+    const c = g.canvas().view(.{ .x = 4, .y = 9, .w = 4, .h = 2 });
+    for ([_]?Size{
+        null, // no measurement
+        .{ .w = 159, .h = 72 }, // fractional cell
+        .{ .w = 160, .h = 60 }, // five spare pixels
+        .{ .w = 16 * 257, .h = 72 }, // implausible cell width
+        .{ .w = 160, .h = 12 * 257 },
+        .{ .w = 0, .h = 72 },
+    }) |screen| {
+        q.begin(&g, screen);
+        q.exact = true;
+        try t.expectEqual(.cells, measure(&q, c, false).?.kind);
+        q.draw(c, im, .{ .fit = .stretch, .mode = .half });
+        try t.expectEqual(0, q.used);
+        try t.expectEqual('▀', c.get(0, 0).cp);
+    }
+    q.begin(&g, .{ .w = 160, .h = 72 });
+    q.exact = true;
+    const size = measure(&q, c, false).?;
+    try t.expectEqual(.measured, size.kind);
+    try t.expectEqual(40, size.raster_w);
+    try t.expectEqual(12, size.raster_h);
+    q.draw(c, im, .{ .fit = .stretch });
+    const pixels = q.take(&g, 0, true).?.source;
+    try t.expectEqual(size.raster_w, pixels.w);
+    try t.expectEqual(size.raster_h, pixels.h);
+    try t.expectEqualSlices(u8, red_blue[0..3], pixels.bytes[0..3]);
+    try t.expectEqualSlices(u8, red_blue[3..6], pixels.bytes[pixels.bytes.len - 3 ..]);
+
+    // An ordinary frame on the same surface can send the small source
+    // unscaled again, even when it touches the bottom row.
+    q.begin(&g, null);
+    try t.expect(!q.exact);
+    q.draw(g.canvas(), im, .{ .fit = .stretch });
+    try t.expectEqualSlices(u8, &red_blue, q.take(&g, 0, true).?.source.bytes);
 }
