@@ -24,6 +24,7 @@ The Zig source examples and tests run offline. Rust and Go can use a [standalone
 
 | I want to… | Read | Try or inspect |
 | --- | --- | --- |
+| Show progress without taking over stdin | [Live output](LIVE.md) · [日本語](LIVE.ja.md) | [Transfer meter](../examples/meter.zig) · [Pipeline tests](../tests/meter.py) |
 | Build a searchable help viewer | [Manual](MANUAL.md) · [日本語](MANUAL.ja.md) | [Search and navigation](../tools/manual/reader.mjs) · [Clickable spans](../tools/manual/article.mjs) |
 | Drag a time range across midnight and pass it to a CLI | [Quiet hours](QUIET-HOURS.md) · [日本語](QUIET-HOURS.ja.md) | [Node.js controller](../examples/quiet-hours/picker.mjs) · [Try the cell display](quiet-hours-cells.png) |
 | Measure translated labels and export a PNG | [Label proof](LABELS.md) · [日本語](LABELS.ja.md) | [Python CLI](../bindings/python/proof.py) · [Font atlas generator](../src/fonts/coverage.py) |

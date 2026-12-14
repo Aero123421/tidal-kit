@@ -2,6 +2,8 @@
 
 A command can read candidates from a pipe, draw a picker on the user's terminal and return selected records to its caller. The defaults require both stdin and stdout to be terminals.
 
+For a command that only reports progress, use [live output on stderr](LIVE.md). It leaves stdin and stdout free for data and never changes terminal modes.
+
 ## Try a six-row picker
 
 From the project root in a foreground Linux or macOS terminal, build the [Zig](../examples/choose.zig), [Rust](../bindings/rust/examples/choose.rs) and [Go](../bindings/go/cmd/choose/main.go) examples. The Rust and Go commands use the matching shared library.

@@ -39,6 +39,8 @@ both with and without `NO_COLOR=1`.
   empty draft, across a wide character and after each resize.
 - Every case checks the exit status, empty stderr and restored terminal settings.
 
+Use `python3 tests/vterm.py --live` with a matching Linux native library to exercise [live CLI progress](LIVE.md). This additional case starts on the bottom row with normal wrapping, inserts twelve permanent log records above a two-row status, shrinks it, commits the result and confirms that the next shell prompt starts on a fresh line. It then expands a new block and erases it, checking that earlier output stays in place.
+
 The comparisons cover visible characters and spaces, including trailing
 blank cells. Colors, other styles, cursor appearance and font rendering are
 outside the scope of this check.
