@@ -659,7 +659,7 @@ The default uses Unicode quadrant blocks and preserves the image’s aspect rati
 
 Call `ui.measure_image(area)` just before drawing. The core API returns `None` for an empty or fully clipped pane. Otherwise, `ImageMetrics` describes its visible size for this frame.
 
-- `width` and `height` are target pixels. `PaneKind::Measured` uses terminal dimensions. `Estimated` and `Cells` use 8 × 16 pixels per cell.
+- `width` and `height` are target pixels. `PaneKind::Measured` uses reported terminal dimensions or an explicit Sixel cell size. `Estimated` and `Cells` use 8 × 16 pixels per cell.
 - Allocate the bitmap using `raster_width` and `raster_height`. They preserve the aspect ratio within 4,096 pixels per axis and 1,048,576 pixels total. Cell rendering starts with four by eight samples per cell.
 
 The [tide chart](examples/pixels.rs) reuses its `PixelSurface`, resizes only when the raster dimensions change and uses `ImageFit::Stretch` to cover the pane. Resizing a window changes the plot’s proportions while the marker stays round. A target size does not guarantee graphics output. Complex overlays or allocation failures can still trigger cell fallback.
@@ -752,7 +752,11 @@ impl App for Preview {
 
 Request `ImageProtocol::Kitty` or `ImageProtocol::Sixel` only on a known compatible terminal. Both require full-screen standard I/O. Combining either with inline or controlling TTY options returns `Error::InvalidTerminalOptions` before opening the terminal.
 
-For Sixel, check that your terminal has private color registers, positions graphics at the cursor and erases them when text covers them. The runtime needs Linux or macOS and exact pixel dimensions from `TIOCGWINSZ`. The reported window must divide evenly into cells measuring 1–256 pixels on each axis. Reserve at least six pixels of space below the pane, typically one footer row as above. A pane wider or taller than 4,096 pixels or larger than 1,048,576 pixels uses cells. Missing measurements, insufficient space and other platforms also give cell output.
+For Sixel, check that your terminal has private color registers, positions graphics at the cursor and erases them when text covers them. Reserve at least six pixels below the pane, typically one footer row as above. A partly covered pane, insufficient space, or an image wider or taller than 4,096 pixels or larger than 1,048,576 pixels gives cell output.
+
+By default, Sixel uses `TIOCGWINSZ` on Linux and macOS. If the reported window does not divide evenly into cells or measurement is unavailable, the runtime draws cells. Some terminals include borders in the measurement. If you know the exact cell size excluding borders, implement `fn sixel_cell(&self) -> Option<(u16, u16)> { Some((12, 24)) }` on your `App` or call `session.set_sixel_cell(Some((12, 24)))?` before the first poll. This overrides measurement even on Windows, where you must verify terminal support first. Both dimensions must be 1–256 pixels, width first. A screen exceeding 65,535 pixels on either axis uses cells.
+
+Update the size whenever the font or zoom changes. The app loop checks it before every draw, so request a redraw after updating your model. The session setter schedules a redraw itself. Pass `None` to restore automatic measurement.
 
 Reissue each image inside every `App::draw`. The runtime manages up to eight pixel panes and removes retired placements. Extra images and panes that exceed memory limits use cells.
 
@@ -771,7 +775,7 @@ cargo test --offline --features static,pixels
 cargo doc --offline --features static,pixels --no-deps
 ```
 
-The first command prints a monochrome chart without opening a terminal. In the interactive chart, press Left or Right to inspect the next reading and q to quit. The interactive example uses `--images=auto` by default. Append `-- --images=cells` for portable output. On a known compatible terminal append `-- --images=kitty` or `-- --images=sixel`. Try `NO_COLOR=1 cargo run --offline --features static,pixels --example pixels` to inspect the monochrome fallback.
+The first command prints a monochrome chart without opening a terminal. In the interactive chart, press Left or Right to inspect the next reading and q to quit. The interactive example uses `--images=auto` by default. Append `-- --images=cells` for portable output. On a known compatible terminal append `-- --images=kitty` or `-- --images=sixel`. For known 12×24 pixel cells, use `-- --images=sixel:12x24` and restart the example with the new size after a font change. Try `NO_COLOR=1 cargo run --offline --features static,pixels --example pixels` to inspect the monochrome fallback.
 
 Keep both static archives together. Linux and macOS use `libtidal_static.a` and `libtidal_pixels_static.a`. Windows x64 MSVC uses `tidal_static.lib` and `tidal_pixels_static.lib`. Bundled dependencies with `tidal-target.txt` select static linking automatically, so use `features = ["pixels"]` in your path dependency. With a shared SDK, use `pixels` alone and make both `tidal` and `tidal_pixels` available to the loader. To build both shared libraries from source, run `zig build native pixels -Doptimize=ReleaseSafe` at the repository root.
 

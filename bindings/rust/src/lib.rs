@@ -314,7 +314,7 @@ pub enum PaneKind {
     Cells,
     /// A graphics pane estimated at 8 × 16 pixels per cell.
     Estimated,
-    /// A graphics pane sized from the terminal's reported pixel dimensions.
+    /// A graphics pane sized from reported cell dimensions or a Sixel override.
     Measured,
 }
 

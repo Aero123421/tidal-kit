@@ -1,7 +1,7 @@
 //! Manual turns for an App, using the native input parser and renderer.
 use super::{
-    check_size, Action, App, Cell, Error, Event, FrameInfo, Key, Mode, MousePixelMode, MousePixels,
-    Options, Parser, Result, Tidal,
+    check_size, Action, App, Cell, Error, Event, FrameInfo, ImageProtocol, Key, Mode,
+    MousePixelMode, MousePixels, Options, Parser, Result, Tidal,
 };
 use std::{rc::Rc, time::Duration};
 
@@ -28,6 +28,7 @@ pub(super) struct ManualFrame {
 struct Session<'a, A> {
     app: &'a mut A,
     ui: Tidal,
+    images: ImageProtocol,
     interval: Duration,
     remaining: Duration,
     now: Duration,
@@ -98,9 +99,9 @@ impl<'a, A: App> TestScreen<'a, A> {
     /// [crate::run], explicit Kitty or Sixel requires full-screen standard I/O.
     /// The harness validates these choices, then draws only cells on every host.
     pub fn new(app: &'a mut A, width: u32, height: u32, options: Options) -> Result<Self> {
-        options
-            .terminal
-            .validate_session(options.mouse, app.image_protocol())?;
+        let images = app.image_protocol();
+        options.terminal.validate_session(options.mouse, images)?;
+        images.validate_sixel_cell(app.sixel_cell())?;
         let mouse = app.mouse_options();
         mouse.flags(options.mouse)?;
         let inline_rows = u32::from(options.terminal.inline_rows);
@@ -112,6 +113,7 @@ impl<'a, A: App> TestScreen<'a, A> {
             session: Session {
                 quit_on_ctrl_c: app.quit_on_ctrl_c(),
                 app,
+                images,
                 ui: Tidal::new(width, viewport_height(height, inline_rows)?)?,
                 interval,
                 remaining: Duration::ZERO,
@@ -291,7 +293,10 @@ impl<'a, A: App> TestScreen<'a, A> {
             fps: 0,
         }));
         s.ui.manual_clock = Some(s.clock.clone());
-        let draw = s.app.draw(&mut s.ui);
+        let draw = s
+            .images
+            .validate_sixel_cell(s.app.sixel_cell())
+            .and_then(|()| s.app.draw(&mut s.ui));
         let presented =
             s.ui.manual_clock
                 .take()

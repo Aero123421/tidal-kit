@@ -67,6 +67,7 @@ impl SessionOptions {
             handle: Some(handle),
             ui,
             images: self.image_protocol,
+            sixel_cell: None,
             pixels: self.mouse_options.pixels != MousePixelMode::Off,
             waker: self.waker,
             stop: None,
@@ -184,6 +185,7 @@ pub struct Session {
     handle: Option<NonNull<c_void>>,
     ui: Tidal,
     images: ImageProtocol,
+    sixel_cell: Option<(u16, u16)>,
     pixels: bool,
     waker: Option<Waker>,
     stop: Option<StopHandle>,
@@ -255,19 +257,46 @@ impl Session {
         self.redraw = true;
     }
 
+    /// Supply a known Sixel terminal's exact cell size in pixels before the
+    /// first poll and after font changes. A change schedules a fresh draw.
+    /// Pass None to return to measured dimensions or the cell fallback.
+    /// Only [ImageProtocol::Sixel] accepts a size, with both axes in 1..=256.
+    ///
+    /// ```no_run
+    /// use tidal_kit::{ImageProtocol, SessionOptions};
+    /// let mut session = SessionOptions {
+    ///     image_protocol: ImageProtocol::Sixel,
+    ///     ..Default::default()
+    /// }.open()?;
+    /// session.set_sixel_cell(Some((12, 24)))?;
+    /// # Ok::<(), tidal_kit::Error>(())
+    /// ```
+    pub fn set_sixel_cell(&mut self, cell: Option<(u16, u16)>) -> Result<()> {
+        self.images.validate_sixel_cell(cell)?;
+        if self.sixel_cell != cell {
+            self.sixel_cell = cell;
+            self.request_redraw();
+        }
+        Ok(())
+    }
+
     /// Wait for at most the requested input timeout. Zero never waits for
     /// input. Positive durations round up to milliseconds (up to u32::MAX).
     /// An idle turn neither forces a draw nor flushes a partial key sequence.
     pub fn poll(&mut self, timeout: Duration) -> Result<SessionStep> {
-        self.advance(Some(timeout))
+        self.advance(Some(timeout), None)
     }
 
     /// Block until input, a wake, a tick, a draw or shutdown.
     pub fn wait(&mut self) -> Result<SessionStep> {
-        self.advance(None)
+        self.advance(None, None)
     }
 
-    fn advance(&mut self, timeout: Option<Duration>) -> Result<SessionStep> {
+    pub(crate) fn advance(
+        &mut self,
+        timeout: Option<Duration>,
+        app: Option<&dyn crate::App>,
+    ) -> Result<SessionStep> {
         let Some(ptr) = self.handle else {
             return Ok(SessionStep::Done);
         };
@@ -307,7 +336,10 @@ impl Session {
                 Ok(SessionStep::Event { event, pixels })
             }
             2 => Ok(SessionStep::Tick),
-            3 => self.prepare(ptr, u32::from_le(words[0]), u32::from_le(words[1])),
+            3 => {
+                let cell = app.map_or(self.sixel_cell, |a| a.sixel_cell());
+                self.prepare(ptr, u32::from_le(words[0]), u32::from_le(words[1]), cell)
+            }
             4 => Ok(SessionStep::Wake),
             5 => Ok(SessionStep::Idle),
             _ => Err(Error::TerminalIo),
@@ -333,13 +365,26 @@ impl Session {
         })
     }
 
-    fn prepare(&mut self, ptr: NonNull<c_void>, width: u32, height: u32) -> Result<SessionStep> {
+    fn prepare(
+        &mut self,
+        ptr: NonNull<c_void>,
+        width: u32,
+        height: u32,
+        cell: Option<(u16, u16)>,
+    ) -> Result<SessionStep> {
+        self.images.validate_sixel_cell(cell)?;
         self.ui.resize(width, height)?;
         // SAFETY: both handles are live and exclusive, with matching dimensions.
-        if unsafe {
-            ffi::tidal_app_prepare_frame(ptr.as_ptr(), self.ui.ctx.as_ptr(), self.images as u32)
-        } != 1
-        {
+        let ctx = self.ui.ctx.as_ptr();
+        let ok = unsafe {
+            match cell {
+                Some((w, h)) => {
+                    ffi::tidal_app_prepare_sixel_frame(ptr.as_ptr(), ctx, w.into(), h.into())
+                }
+                None => ffi::tidal_app_prepare_frame(ptr.as_ptr(), ctx, self.images as u32),
+            }
+        };
+        if ok != 1 {
             return Err(Error::InvalidTerminalOptions);
         }
         self.phase = Phase::Draw;

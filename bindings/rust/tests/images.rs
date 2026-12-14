@@ -128,15 +128,20 @@ fn mono_screen_overrides_image_mode_and_fits_after_clipping() -> Result<()> {
     Ok(())
 }
 
-struct Preview(ImageProtocol);
+struct Preview(ImageProtocol, Option<(u16, u16)>);
 
 impl App for Preview {
     fn image_protocol(&self) -> ImageProtocol {
         self.0
     }
 
+    fn sixel_cell(&self) -> Option<(u16, u16)> {
+        self.1
+    }
+
     fn event(&mut self, _: Event) -> Action {
-        Action::Ignore
+        self.1 = Some((12, 0));
+        Action::Redraw
     }
 
     fn draw(&mut self, ui: &mut Tidal) -> Result<()> {
@@ -159,7 +164,7 @@ fn headless_images_always_render_cells() -> Result<()> {
         (ImageProtocol::Sixel, 3),
     ] {
         assert_eq!(protocol as u32, wire);
-        let mut app = Preview(protocol);
+        let mut app = Preview(protocol, None);
         let mut screen = TestScreen::new(&mut app, 1, 1, Options::default())?;
         assert!(screen.step(Duration::ZERO)?.is_some());
         assert_eq!(screen.snapshot()?, "▀");
@@ -185,15 +190,56 @@ fn explicit_graphics_reject_unsupported_sessions_before_opening_terminal() {
         };
         for protocol in [ImageProtocol::Kitty, ImageProtocol::Sixel] {
             assert_eq!(
-                run(&mut Preview(protocol), options),
+                run(&mut Preview(protocol, None), options),
                 Err(Error::InvalidTerminalOptions)
             );
             assert!(matches!(
-                TestScreen::new(&mut Preview(protocol), 1, 1, options),
+                TestScreen::new(&mut Preview(protocol, None), 1, 1, options),
                 Err(Error::InvalidTerminalOptions)
             ));
         }
         // Auto still allows a portable cell fallback in both sessions.
-        assert!(TestScreen::new(&mut Preview(ImageProtocol::Auto), 1, 1, options).is_ok());
+        assert!(TestScreen::new(&mut Preview(ImageProtocol::Auto, None), 1, 1, options).is_ok());
     }
+}
+
+#[test]
+fn explicit_cells_require_sixel_and_valid_dimensions_before_open() {
+    use ImageProtocol::*;
+    for (protocol, cell) in [
+        (Auto, (12, 24)),
+        (Kitty, (12, 24)),
+        (Cells, (12, 24)),
+        (Sixel, (0, 1)),
+        (Sixel, (1, 0)),
+        (Sixel, (257, 1)),
+        (Sixel, (1, u16::MAX)),
+    ] {
+        let mut app = Preview(protocol, Some(cell));
+        assert_eq!(
+            run(&mut app, Options::default()),
+            Err(Error::InvalidTerminalOptions)
+        );
+        assert!(matches!(
+            TestScreen::new(&mut app, 1, 1, Options::default()),
+            Err(Error::InvalidTerminalOptions)
+        ));
+    }
+}
+
+#[test]
+fn sixel_cell_size_is_checked_again_before_drawing() -> Result<()> {
+    for cell in [(1, 256), (256, 1), (12, 24)] {
+        let mut app = Preview(ImageProtocol::Sixel, Some(cell));
+        let mut screen = TestScreen::new(&mut app, 1, 1, Options::default())?;
+        assert!(screen.step(Duration::ZERO)?.is_some());
+        assert_eq!(screen.snapshot()?, "▀");
+        screen.feed(b"x");
+        assert_eq!(
+            screen.step(Duration::ZERO),
+            Err(Error::InvalidTerminalOptions)
+        );
+        assert!(screen.step(Duration::ZERO)?.is_none());
+    }
+    Ok(())
 }

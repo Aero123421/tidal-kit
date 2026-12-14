@@ -87,11 +87,21 @@ pub enum ImageProtocol {
     Kitty = 2,
     /// Request Sixel on full-screen standard I/O. Use only with private color
     /// registers, cursor-relative graphics and text erasure. Inline and
-    /// controlling TTY sessions reject this option. Linux and macOS require
-    /// exact cell dimensions (1–256 pixels per axis) and at least six pixels
-    /// below the pane. Panes beyond 4,096 pixels per axis or 1,048,576 total,
-    /// monochrome sessions and other platforms use cells.
+    /// controlling TTY sessions reject this option. Requires exact cell sizes
+    /// measured on Linux or macOS or supplied by [App::sixel_cell]. Leave at
+    /// least six pixels below the pane. Panes beyond 4,096 pixels per axis or
+    /// 1,048,576 total and monochrome sessions use cells.
     Sixel = 3,
+}
+
+impl ImageProtocol {
+    pub(crate) fn validate_sixel_cell(self, cell: Option<(u16, u16)>) -> Result<()> {
+        match cell {
+            None => Ok(()),
+            Some((1..=256, 1..=256)) if self == Self::Sixel => Ok(()),
+            _ => Err(Error::InvalidTerminalOptions),
+        }
+    }
 }
 
 /// How to request subcell input on Linux and macOS. All modes retain cell
@@ -169,6 +179,15 @@ pub trait App {
     /// a pane to use cells. [crate::TestScreen] always draws cells.
     fn image_protocol(&self) -> ImageProtocol {
         ImageProtocol::Cells
+    }
+
+    /// Override Sixel cell measurements with exact (width, height) in pixels.
+    /// Only valid with [ImageProtocol::Sixel], with each axis in 1..=256.
+    /// Read at startup and before each draw. Update after a font change and
+    /// request a redraw. Use only with a known compatible terminal, including
+    /// on Windows. The default uses measured dimensions or falls back to cells.
+    fn sixel_cell(&self) -> Option<(u16, u16)> {
+        None
     }
 
     /// Paint the entire surface at its current size. The runtime presents it.
@@ -289,9 +308,11 @@ fn drive(
     waker: Option<&Waker>,
     standalone: bool,
 ) -> Result<()> {
+    let image_protocol = app.image_protocol();
+    image_protocol.validate_sixel_cell(app.sixel_cell())?;
     let mut session = SessionOptions {
         options,
-        image_protocol: app.image_protocol(),
+        image_protocol,
         mouse_options: app.mouse_options(),
         handle_ctrl_c: !app.quit_on_ctrl_c(),
         standalone,
@@ -299,7 +320,7 @@ fn drive(
     }
     .open()?;
     loop {
-        let action = match session.wait()? {
+        let action = match session.advance(None, Some(app))? {
             SessionStep::Done => break,
             SessionStep::Event {
                 event: event @ Event::Mouse { .. },

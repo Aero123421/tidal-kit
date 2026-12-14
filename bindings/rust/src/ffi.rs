@@ -725,6 +725,12 @@ extern "C" {
         out: *mut f64,
     ) -> u32;
     pub fn tidal_app_prepare_frame(app: *mut c_void, ctx: Context, protocol: u32) -> u32;
+    pub fn tidal_app_prepare_sixel_frame(
+        app: *mut c_void,
+        ctx: Context,
+        cell_width: u32,
+        cell_height: u32,
+    ) -> u32;
     pub fn tidal_frame_info(ctx: *const c_void, out: *mut Frame) -> u32;
     pub fn tidal_request_frame(ctx: Context, fps: u32) -> u32;
     pub fn tidal_app_present(app: *mut c_void, ctx: Context) -> u32;

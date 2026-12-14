@@ -22,6 +22,7 @@ struct Tides {
     label: String,
     selected: usize,
     images: ImageProtocol,
+    cell: Option<(u16, u16)>,
     hover: bool,
     pane: Option<PaneMap>,
     inset: f64,
@@ -34,10 +35,31 @@ impl Tides {
             label: String::with_capacity(28),
             selected: 8,
             images: ImageProtocol::Auto,
+            cell: None,
             hover: false,
             pane: None,
             inset: 0.,
         }
+    }
+
+    fn set_images(&mut self, value: &str) -> Option<()> {
+        fn axis(s: &str) -> Option<u16> {
+            if !s.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+            s.parse().ok().filter(|n| (1..=256).contains(n))
+        }
+        (self.images, self.cell) = match value {
+            "cells" => (ImageProtocol::Cells, None),
+            "auto" => (ImageProtocol::Auto, None),
+            "kitty" => (ImageProtocol::Kitty, None),
+            "sixel" => (ImageProtocol::Sixel, None),
+            _ => {
+                let (w, h) = value.strip_prefix("sixel:")?.split_once('x')?;
+                (ImageProtocol::Sixel, Some((axis(w)?, axis(h)?)))
+            }
+        };
+        Some(())
     }
 
     fn plot(&mut self, ui: &mut Tidal, area: Rect) -> Result<()> {
@@ -135,6 +157,10 @@ impl App for Tides {
         self.images
     }
 
+    fn sixel_cell(&self) -> Option<(u16, u16)> {
+        self.cell
+    }
+
     fn event(&mut self, event: Event) -> Action {
         let Event::Key { key, .. } = event else {
             return Action::Ignore;
@@ -185,14 +211,9 @@ fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
         match arg.as_str() {
             "--snapshot" => snapshot = true,
             "--hover" => app.hover = true,
-            "--images=auto" => app.images = ImageProtocol::Auto,
-            "--images=cells" => app.images = ImageProtocol::Cells,
-            "--images=kitty" => app.images = ImageProtocol::Kitty,
-            "--images=sixel" => app.images = ImageProtocol::Sixel,
             _ => {
-                return Err(
-                    "usage: pixels [--images=auto|cells|kitty|sixel] [--hover] [--snapshot]".into(),
-                )
+                arg.strip_prefix("--images=").and_then(|mode| app.set_images(mode))
+                    .ok_or("usage: pixels [--images=auto|cells|kitty|sixel[:WxH]] [--hover] [--snapshot]")?;
             }
         }
     }
@@ -290,4 +311,28 @@ fn hover_selects_the_nearest_reading() -> Result<()> {
         assert!(screen.step(Duration::ZERO)?.is_some());
     }
     Ok(())
+}
+
+#[test]
+fn explicit_cell_size_syntax() {
+    let mut app = Tides::new();
+    app.set_images("sixel:12x24").unwrap();
+    assert_eq!(app.image_protocol(), ImageProtocol::Sixel);
+    assert_eq!(app.sixel_cell(), Some((12, 24)));
+    for mode in ["sixel", "auto", "kitty", "cells"] {
+        app.set_images("sixel:1x256").unwrap();
+        app.set_images(mode).unwrap();
+        assert_eq!(app.sixel_cell(), None);
+    }
+    for mode in [
+        "sixel:",
+        "sixel:12",
+        "sixel:0x16",
+        "sixel:10x257",
+        "sixel:+1x1",
+        "sixel:12x3x4",
+        "kitty:12x24",
+    ] {
+        assert!(app.set_images(mode).is_none());
+    }
 }
