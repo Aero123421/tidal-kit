@@ -166,6 +166,10 @@ fn eventAt(self: *Viewer, ev: ui.input.Event, now_ms: u64) ui.app.Action {
     return self.keyEvent(ev.key);
 }
 
+fn dividerX(self: *const Viewer) f64 {
+    return @round(self.position * f(self.view.target.w));
+}
+
 fn keyEvent(self: *Viewer, key: ui.input.Key) ui.app.Action {
     switch (key.code) {
         .escape => return .quit,
@@ -173,8 +177,10 @@ fn keyEvent(self: *Viewer, key: ui.input.Key) ui.app.Action {
             if (self.mode == .wipe and (key.code == .left or key.code == .right)) {
                 const step = if (key.mods.shift) 0.1 else 1.0 / f(@max(self.canvas.w, 1));
                 self.position = std.math.clamp(self.position + if (key.code == .left) -step else step, 0, 1);
-                const p = self.view.project(.{ .x = f(self.cursor.x) + 0.5, .y = f(self.cursor.y) + 0.5 });
-                if (self.view.pixelAt(.{ .x = self.position * f(self.view.target.w), .y = p.y })) |pixel| self.cursor.x = pixel.x;
+                // Hit-test the same pixel boundary we paint. Floating-point
+                // drift after Right then Left must not select its neighbour.
+                const x = @min(self.dividerX(), f(self.view.target.w) - 0.5);
+                if (self.view.pixelAt(.{ .x = x, .y = self.project().y })) |pixel| self.cursor.x = pixel.x;
             } else {
                 const amount: usize = if (key.mods.shift) 10 else 1;
                 switch (key.code) {
@@ -388,7 +394,7 @@ fn preview(self: *Viewer, c: Canvas, frame: ui.app.Frame) !void {
     try self.pixels.ensureTotalCapacityPrecise(self.allocator, n);
     self.pixels.items.len = n;
     const surface = try ui.raster.Surface.init(w, h, self.pixels.items);
-    const divider: usize = @intFromFloat(@round(self.position * f(w)));
+    const divider: usize = @intFromFloat(self.dividerX());
     try ui.compare.paint(&self.index, self.view, surface, .{ .mode = self.mode, .divider = divider });
     const layer = surface.canvas();
     if (self.mode == .wipe) {
@@ -508,6 +514,25 @@ pub fn draw(self: *Viewer, c: Canvas, frame: ui.app.Frame) void {
 }
 
 const testing = std.testing;
+test "reversing the wipe returns to the same source pixel" {
+    const bytes = [_]u8{0} ** (128 * 54 * 3);
+    const image = try ui.image.Image.init(128, 54, &bytes);
+    var view = try init(testing.allocator, .{ .before = image, .after = image }, .wipe, 0);
+    defer view.deinit();
+    var screen = try ui.testing.init(testing.allocator, &view, 96, 24, .{});
+    defer screen.deinit();
+    for ([_]usize{ 96, 57, 80, 103 }) |width| {
+        try screen.resize(width, 24);
+        _ = screen.step(0);
+        _ = screen.press(.home);
+        const start = view.cursor;
+        for (0..7) |_| _ = screen.press(.right);
+        try testing.expect(view.cursor.x > start.x);
+        for (0..7) |_| _ = screen.press(.left);
+        try testing.expectEqual(start, view.cursor);
+    }
+}
+
 test "screen, pointer, jump, zoom, tabs, help and resize" {
     const a = [_]u8{0} ** (40 * 40 * 3);
     var b = a;
