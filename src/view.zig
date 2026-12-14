@@ -1060,6 +1060,7 @@ pub fn UI(comptime Id: type) type {
             if (depth > max_depth) return error.TooDeep;
             if (pass.remaining == 0) return error.TooManyNodes;
             if ((node.release or node.pointer_only) and node.content != .button and node.content != .checkbox) return error.InvalidControl;
+            if (node.key != null and node.id == null) return error.InvalidControl;
             pass.remaining -= 1;
             const inactive = disabled or node.inactive;
             var look = if (node.palette) |theme|
@@ -1517,6 +1518,13 @@ pub fn UI(comptime Id: type) type {
         }
 
         fn outsidePress(self: *Self, m: input.Mouse) ?Result {
+            // Some hosts forward clicks while another window owns the keyboard.
+            // Stop them before dispatch can move focus or dismiss a dialog.
+            // A release can arrive after focus has already returned.
+            if (!self.window_focused and ((m.kind == .press and m.button == .left) or dragTail(m))) {
+                self.guard_release = m.kind != .release;
+                return .{};
+            }
             if (self.guard_release) {
                 if (dragTail(m)) {
                     if (m.kind == .release) self.guard_release = false;
@@ -1627,9 +1635,7 @@ pub fn UI(comptime Id: type) type {
             const route = if (result.routed) |msg| msg.current else null;
             const release = if (route) |id| self.controls[@intCast(id)].release else false;
             if (release or self.press.hold != null) {
-                // A host may still forward mouse reports while another
-                // window owns the keyboard. Do not start a new hold then.
-                self.press.update(&s, ev, if (release and self.window_focused) route else null);
+                self.press.update(&s, ev, if (release) route else null);
                 if (self.press.pressed() != held) result.action = .redraw;
                 if (release and ev == .mouse and self.press.hold == null and s.captured_id == route) s.release();
             }
@@ -1995,6 +2001,29 @@ fn pasteInto(v: *TestUI, model: anytype, bytes: Text) TestUI.Result {
     _ = v.handle(model, .paste_begin);
     for (bytes) |b| _ = v.handle(model, .{ .paste_byte = b });
     return v.handle(model, .paste_end);
+}
+
+test "shortcuts require a control and remain active inside a form row" {
+    const V = TestUI;
+    const t = std.testing;
+    var grid = try core.Grid.init(t.allocator, 40, 6);
+    defer grid.deinit();
+    const c = grid.canvas();
+    var v = V{};
+    var bytes: [20]u8 = undefined;
+    var m = struct { query: Field }{ .query = Field.init(&bytes) };
+    const name = V.field(.query, "Name");
+    const misplaced = V.formRow(.{ .label = "Name" }, &name).shortcut('n');
+    const alt_n = input.Event{ .key = .{ .code = .char, .cp = 'n', .mods = .{ .alt = true } } };
+    const good = V.formRow(.{ .label = "Name" }, &name.shortcut('n'));
+    try v.tryDraw(&m, c, V.column(.{}, &.{ V.button(.cancel, "Back"), good }), null);
+    try t.expect(v.focused() == .cancel and v.handle(&m, alt_n).target == .query);
+    try t.expect(v.focused() == .query);
+    try t.expectError(error.InvalidControl, v.tryDraw(&m, c, V.column(.{}, &.{
+        V.button(.save, "Remove").shortcut('n'), misplaced,
+    }), null));
+    try t.expect(v.handle(&m, alt_n).activated == null);
+    try t.expectError(error.InvalidControl, v.tryDraw(&m, c, V.text("Name").shortcut('n'), null));
 }
 
 test "view traps modal shortcuts, clicks and Tab, and restores focus by ID" {
@@ -2497,6 +2526,7 @@ test "picker thumb uses result rows only and loses capture on blur" {
     drag.mouse.y = 0;
     try expect(v.handle(&m, drag).changed == null and m.other.selected() == 11);
     try expect(v.handle(&m, mouseEvent(19, 1, .wheel_up)).changed == .other and m.other.selected() == 8);
+    _ = v.handle(&m, .{ .focus = true });
     _ = v.handle(&m, mouseEvent(19, 5, .left));
     try expect(v.captured_id != null);
     try expect(v.handle(&m, .{ .key = .{ .code = .char, .cp = 'r' } }).changed == .other);
@@ -2704,6 +2734,7 @@ test "field drag uses the painted origin and replaces a selection atomically" {
     drag.mouse.x = 3;
     _ = v.handle(&m, drag);
     try t.expectEqualStrings("5X", m.query.editor.selected());
+    _ = v.handle(&m, .{ .focus = true });
     _ = v.handle(&m, .paste_begin);
     _ = v.handle(&m, .{ .paste_byte = 'Y' });
     _ = v.handle(&m, mouseEvent(3, 2, .left));
@@ -3000,6 +3031,47 @@ test "button release feedback, disabled attributes and checkbox activation use t
     try t.expect(v.handle(&m, event).changed == .done and m.done);
     try t.expect(v.handle(&m, keyEvent(.enter)).changed == .done and !m.done);
     try t.expectError(error.InvalidControl, v.tryDraw(&m, c, V.text("Info").onRelease(), null));
+}
+
+test "blurred presses cannot retarget Enter, edit or dismiss a dialog" {
+    const V = TestUI;
+    const expect = std.testing.expect;
+    var grid = try core.Grid.init(std.testing.allocator, 40, 10);
+    defer grid.deinit();
+    const c = grid.canvas();
+    const root = V.button(.other, "Options");
+    const dialog = V.Dialog{ .width = 26, .height = 7, .dismiss_outside = true, .body = V.column(.{}, &.{
+        V.button(.cancel, "Cancel"), V.button(.save, "Delete").onRelease(), V.checkbox(.done, "Send"),
+    }) };
+    var v = V{};
+    var m = struct { done: bool = false }{};
+    v.drawModal(&m, c, root, dialog);
+    try expect(v.focused() == .cancel);
+    const save = v.bounds(.save).?;
+    const press = mouseEvent(save.x, save.y, .left);
+    _ = v.handle(&m, .{ .focus = false });
+    try expect(v.handle(&m, press).target == null and v.focused() == .cancel);
+    try expect(v.pressed() == null and v.captured() == null);
+    _ = v.handle(&m, .{ .focus = true });
+    v.drawModal(&m, c.view(.{ .w = 38, .h = 10 }), root, dialog);
+    var tail = press;
+    tail.mouse.kind = .move;
+    try expect(v.handle(&m, tail).target == null);
+    tail.mouse.kind = .release;
+    tail.mouse.button = .none;
+    try expect(v.handle(&m, tail).target == null);
+    try expect(v.handle(&m, keyEvent(.enter)).activated == .cancel);
+
+    _ = v.handle(&m, .{ .focus = false });
+    const done = v.bounds(.done).?;
+    const cancel = v.bounds(.cancel).?;
+    try expect(v.handle(&m, mouseEvent(done.x, done.y, .left)).changed == null and !m.done);
+    try expect(v.handle(&m, mouseEvent(cancel.x, cancel.y, .left)).activated == null);
+    try expect(!v.handle(&m, mouseEvent(0, 0, .left)).cancelled and v.modalActive());
+    // A new press still works even if the previous release was lost.
+    _ = v.handle(&m, .{ .focus = true });
+    try expect(v.handle(&m, press).target == .save and v.pressed() == .save);
+    try expect(v.handle(&m, tail).activated == .save);
 }
 
 test "a released pointer cannot confirm a different control, label, frame or gesture" {
@@ -3406,6 +3478,7 @@ test "custom capture belongs to the focused control at its original clipped boun
         v.draw(&m, c, root);
         try t.expect(v.handle(&m, up).target == null);
         // The first fresh press and its release outside still work.
+        if (case == 3) _ = v.handle(&m, .{ .focus = true });
         try t.expect(v.handle(&m, press).target == .status);
         try t.expect(v.handle(&m, up).route(.status).?.local == null);
         try t.expect(v.captured() == null);
