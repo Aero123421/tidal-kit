@@ -100,24 +100,49 @@ jobs:
         working-directory: starter
       - run: python -m ziglang build bench bench-data bench-layers -Doptimize=ReleaseSafe
       - run: python -m ziglang build soak -Doptimize=ReleaseSafe -- 15
-      - name: POSIX terminal, native, Python and Wasm parity
+      - name: POSIX bindings and snapshot parity
+        timeout-minutes: 6
         if: runner.os != 'Windows'
         run: |
           sh tests/check.sh
           sh tests/pixel_smoke.sh
+      - name: Terminal review, sessions and images
+        if: runner.os != 'Windows'
+        timeout-minutes: 5
+        run: |
           python tests/review.py
           python tests/session_view.py
           python tests/studio.py zig-out/bin/studio -v
           python tests/platform_images.py
+      - name: Terminal I/O and interrupted output
+        if: runner.os != 'Windows'
+        timeout-minutes: 5
+        run: |
           python tests/terminal_io.py --prefix zig-out -v
+      - name: Python application and CLI controls
+        if: runner.os != 'Windows'
+        timeout-minutes: 5
+        run: |
           python tests/python_app.py --prefix zig-out -v
           python tests/python_widgets.py --prefix zig-out -v
           python tests/python_cli.py --prefix zig-out -v
+      - name: Image panes, pointer and resize input
+        if: runner.os != 'Windows'
+        timeout-minutes: 5
+        run: |
           python tests/panes.py --prefix zig-out -v
           python tests/pointer.py --prefix zig-out -v
           python tests/resize_input.py --prefix zig-out -v
+      - name: C application loop with shared and static libraries
+        if: runner.os != 'Windows'
+        timeout-minutes: 5
+        run: |
           python tests/c_app.py --prefix zig-out -v
           python tests/c_app.py --prefix zig-out --static -v
+      - name: Streaming and Git review on a PTY
+        if: runner.os != 'Windows'
+        timeout-minutes: 5
+        run: |
           python -I tests/streaming.py zig-out/bin/stream
           python -I tests/changes.py zig-out/bin/changes
           sh demo.sh review --help
