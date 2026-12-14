@@ -15,7 +15,7 @@ zig build contact-sheet -- docs/inspect.png docs/easing.png docs/palette.png \
   docs/inspect-difference.png
 ```
 
-**→** で `easing.png` に移ります。サムネイルが見えたら **Space** を押してプラス印を確認します。もう一度 **→** を押すとカーソルと寸法表示は `palette.png` に移ります。端末の幅を狭めると、3 番目の画像が左下に移ります。この状態で **Enter** を押すと、出力は `docs/easing.png` の 1 件です。
+**→** で `easing.png` に移ります。サムネイルが見えたら **Space** を押してプラス印を確認します。`palette.png` に移るには **→** を押します。2 列なら **←** の後に **↓** を押します。端末の幅を変えると画像が並び直されます。寸法表示は `palette.png` のまま、**Enter** の出力は `docs/easing.png` の 1 件です。
 
 表示済みの画像なら矢印キーに続けてすぐ **Space** を押せます。ページを移った直後や読み込み中にキーを押すと **Mark skipped** と画像番号が表示されます。**Enter** を押すと、出力する前にその画像へ戻って確認できます。画像が表示されたら **Space** で印を付けます。
 

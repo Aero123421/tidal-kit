@@ -340,6 +340,8 @@ def terminal_checks(dist):
     commands = [("projects.py", ["--prefix", dist]), ("platform_console.py", ["--prefix", dist])]
     if sys.platform in ("linux", "darwin"):
         commands.extend([("terminal_io.py", ["--prefix", dist]),
+                         ("inspect_cli.py", ["--prefix", dist]),
+                         ("contact_sheet.py", ["--prefix", dist]),
                          ("streaming.py", [dist / "bin/stream"]),
                          ("changes.py", [dist / "bin/changes"]),
                          ("commands.py", [dist / "bin/commands"]),
