@@ -12,11 +12,47 @@ const Event = ui.input.Event;
 const Action = ui.app.Action;
 const Text = []const u8;
 
+pub const Command = enum {
+    enter,
+    inspect,
+    go,
+    sort,
+    restore,
+    freeze,
+    help,
+    quit,
+    back,
+    toggle,
+
+    // Use the same guards and actions for a released hint and its key.
+    fn event(self: Command) Event {
+        return .{ .key = switch (self) {
+            .enter => .{ .code = .enter },
+            .back => .{ .code = .escape },
+            .toggle => .{ .code = .tab },
+            else => .{ .code = .char, .cp = switch (self) {
+                .inspect => ' ',
+                .go => 'g',
+                .sort => 's',
+                .restore => 'r',
+                .freeze => 'f',
+                .help => '?',
+                .quit => 'q',
+                else => unreachable,
+            } },
+        } };
+    }
+};
+pub const Footer = ui.hints.Controller(Command);
+
 pub const Storage = struct {
     cell: [Table.field_limit]u8 = undefined,
     // One preview row plus odd-width centering and ellipsis detection.
     preview: [(paint.max_width + 2) * ui.unicode.max_glyph_bytes]u8 = undefined,
     address: [128]u8 = undefined,
+    prompt_error: [48]u8 = undefined,
+    // More than 64 columns cannot all fit in the 172-cell working area.
+    tracks: [64]ui.layout.TrackSpec = undefined,
 };
 pub const Options = struct {
     sample: bool = false,
@@ -45,21 +81,50 @@ unseen: bool = false,
 manual: bool = false,
 fitted: usize = 0,
 accepted: bool = false,
+footer: Footer = .{},
+alignments: [Grid.max_columns]ui.widgets.Align,
+viewport: ui.Rect = .{},
+detail_bounds: ui.Rect = .{},
 
 pub fn init(a: std.mem.Allocator, table: *Table, storage: *Storage, worker: ?*Worker, options: Options) !View {
     const n = table.data.column_count;
     var widths: [Grid.max_columns]u32 = @splat(5);
-    if (!options.sample) {
-        // Sample only a bounded prefix. Long fields stay available through
-        // Space, with their actual decoded and quoted representations.
+    var alignments: [Grid.max_columns]ui.widgets.Align = @splat(.left);
+    if (options.sample) {
+        widths[0] = 15;
+    } else {
+        // Measure once. Sorting and resizing must not undo a manual width.
         for (widths[0..n], 0..) |*w, j| {
-            w.* = @max(5, visibleWidth(table.heading(j, &storage.cell)) + 2);
-            for (0..@min(32, table.order.len())) |i| {
+            const name = table.heading(j, &storage.cell);
+            const head = visibleWidth(name) + 1;
+            var numeric = !identifier(name);
+            var seen = false;
+            var largest: u32 = 0;
+            var second: u32 = 0;
+            for (0..@min(64, table.order.len())) |i| {
                 const text = table.value(i, j, &storage.cell) orelse continue;
-                w.* = @max(w.*, visibleWidth(text));
+                const width = visibleWidth(text);
+                second = @max(second, @min(largest, width));
+                largest = @max(largest, width);
+                if (!numeric) continue;
+                const value = std.mem.trim(u8, text, &std.ascii.whitespace);
+                if (value.len == 0) continue;
+                seen = true;
+                // Preserve leading zeros on identifiers. Width sampling never
+                // affects the full-column sort or the numeric range summary.
+                numeric = value.len <= 128 and !(value.len > 1 and value[0] == '0' and std.ascii.isDigit(value[1])) and
+                    Table.Order.number(value) != null;
             }
+            if (numeric and seen) alignments[j] = .right;
+            // A single long note gets a preview, not the entire viewport.
+            const limit = @min(24, @max(10, second + 3));
+            w.* = @max(4, @min(16, head), @min(largest, limit));
+            if (n <= storage.tracks.len) storage.tracks[j] = .{
+                .min = w.*,
+                .max = @max(w.*, head, largest),
+            };
         }
-    } else widths[0] = 15;
+    }
     var grid = try Grid.init(table.order.len(), widths[0..n], @intFromBool(n > 1));
     _ = grid.setSort(options.sort);
     if (options.area) |area| {
@@ -69,6 +134,7 @@ pub fn init(a: std.mem.Allocator, table: *Table, storage: *Storage, worker: ?*Wo
     }
     return .{
         .grid = grid,
+        .alignments = alignments,
         .storage = storage,
         .table = table,
         .options = options,
@@ -78,12 +144,21 @@ pub fn init(a: std.mem.Allocator, table: *Table, storage: *Storage, worker: ?*Wo
     };
 }
 
+fn identifier(name: Text) bool {
+    const field = std.mem.trim(u8, name, &std.ascii.whitespace);
+    const start = if (std.mem.lastIndexOfAny(u8, field, " _-")) |i| i + 1 else 0;
+    for ([_]Text{ "id", "code", "zip", "sku" }) |suffix| {
+        if (std.ascii.eqlIgnoreCase(field[start..], suffix)) return true;
+    }
+    return false;
+}
+
 fn visibleWidth(text: Text) u32 {
     var tail = text;
     var cells: u32 = 0;
     while (ui.unicode.next(tail)) |glyph| {
         cells += glyph.width;
-        if (cells >= 26) return 26;
+        if (cells >= paint.max_width) return paint.max_width;
         tail = tail[glyph.len..];
     }
     return cells;
@@ -100,6 +175,7 @@ fn never(_: void) bool {
 fn request(self: *View, sort: ?Grid.Sort) void {
     self.generation +%= 1;
     const req = Worker.Request{ .sort = sort, .id = self.generation };
+    self.footer.invalidate();
     self.pending = req;
     self.notice = "";
     if (self.worker) |worker| return worker.submit(req);
@@ -116,6 +192,7 @@ pub fn receive(self: *View, result: Worker.Result) void {
         Worker.Result.dispose({}, result);
         return;
     }
+    self.footer.invalidate();
     self.pending = null;
     self.unseen = true;
     const next = result.order orelse {
@@ -140,17 +217,31 @@ pub fn onWake(self: *View) Action {
     return .redraw;
 }
 
+fn unknownColumn(self: *View) ?Text {
+    // Keep the editor intact so the user can repair either endpoint.
+    var parts = std.mem.splitScalar(u8, std.mem.trim(u8, self.prompt.value(), " \t"), ':');
+    while (parts.next()) |part| {
+        var n: usize = 0;
+        while (n < part.len and std.ascii.isAlphabetic(part[n])) n += 1;
+        if (n == 0 or n > 2) continue;
+        const column = Table.parseColumn(part[0..n]) catch Grid.max_columns;
+        if (column >= self.grid.columns)
+            return std.fmt.bufPrint(&self.storage.prompt_error, "Unknown column {s}", .{part[0..n]}) catch unreachable;
+    }
+    return null;
+}
+
 fn promptEvent(self: *View, ev: Event) Action {
     switch (self.prompt.handle(ev)) {
         .ignored => return .ignore,
         .rejected => self.notice = "Invalid input",
         .submitted => {
             const area = Table.parseArea(self.prompt.value()) catch {
-                self.notice = "Use B2 or B2:D8";
+                self.notice = self.unknownColumn() orelse "Use B2 or B2:D8";
                 return .redraw;
             };
             area.apply(&self.grid) catch {
-                self.notice = "Outside this table";
+                self.notice = self.unknownColumn() orelse std.fmt.bufPrint(&self.storage.prompt_error, "Use rows 1 to {d}", .{self.grid.rows}) catch unreachable;
                 return .redraw;
             };
             self.close();
@@ -171,9 +262,14 @@ fn close(self: *View) void {
 }
 
 fn modalEvent(self: *View, ev: Event) Action {
+    if (ev == .mouse) {
+        const m = ev.mouse;
+        const pane = self.detail_bounds;
+        if (m.x < pane.x or m.x >= pane.x + pane.w or m.y < pane.y or m.y >= pane.y + pane.h) return .ignore;
+    }
     if (self.scroll.handle(ev, self.line_count, self.screen_rows)) return .redraw;
-    if (ev != .key and !(ev == .mouse and ev.mouse.kind == .press)) return .ignore;
-    if (self.mode == .details and ev == .key and ev.key.code == .tab) {
+    if (ev != .key) return .ignore;
+    if (self.mode == .details and ev.key.code == .tab) {
         self.raw = !self.raw;
         self.scroll = .{};
     } else self.close();
@@ -187,6 +283,25 @@ fn showDetails(self: *View) void {
 }
 
 pub fn event(self: *View, ev: Event) Action {
+    // A drag that began in the grid belongs there, even over a footer key.
+    const before = self.mode;
+    defer if (self.mode != before) {
+        self.footer.invalidate();
+        _ = self.grid.cancelDrag();
+    };
+    if (ev == .mouse and !self.footer.focused) return .ignore;
+    if (ev == .mouse and self.grid.dragging()) return self.dispatch(ev);
+    const result = self.footer.handle(ev);
+    if (result.activated) |id| {
+        const action = self.dispatch(id.event());
+        return if (action == .quit) .quit else .redraw;
+    }
+    if (result.consumed) return if (result.redraw) .redraw else .ignore;
+    const action = self.dispatch(ev);
+    return if (action == .ignore and result.redraw) .redraw else action;
+}
+
+fn dispatch(self: *View, ev: Event) Action {
     switch (self.mode) {
         .location => return self.promptEvent(ev),
         .help, .details => return self.modalEvent(ev),
@@ -194,6 +309,21 @@ pub fn event(self: *View, ev: Event) Action {
     }
     if (ev == .key and ev.key.code == .char and ev.key.cp == 'q' and !ev.key.mods.alt and !ev.key.mods.ctrl) return .quit;
     if (self.unseen and ev == .mouse) return .ignore;
+    if (ev == .key and self.grid.dragging() and
+        (ev.key.code == .f1 or ev.key.code == .enter or
+            (ev.key.code == .char and (ev.key.cp == '?' or ev.key.cp == 'g' or ev.key.cp == ' '))))
+    {
+        _ = self.grid.cancelDrag();
+        if (ev.key.code == .enter) return .redraw;
+    }
+    // A pending sort owns Esc even if the user extended a selection.
+    if (ev == .key and ev.key.code == .escape and self.pending != null and !self.grid.dragging()) {
+        self.footer.invalidate();
+        self.pending = null;
+        if (self.worker) |w| w.submit(.{ .id = self.generation, .sort = null });
+        self.notice = "Sort cancelled";
+        return .redraw;
+    }
     if (ev == .key or (ev == .mouse and ev.mouse.kind == .press)) self.notice = "";
     switch (self.grid.handle(ev)) {
         .handled => return .ignore,
@@ -211,13 +341,7 @@ pub fn event(self: *View, ev: Event) Action {
         .ignored => {
             if (ev != .key or ev.key.mods.alt or ev.key.mods.ctrl) return .ignore;
             switch (ev.key.code) {
-                .escape => {
-                    if (self.pending != null) {
-                        self.pending = null;
-                        if (self.worker) |w| w.submit(.{ .id = self.generation, .sort = null });
-                        self.notice = "Sort cancelled";
-                    } else return .quit;
-                },
+                .escape => return .quit,
                 .f1 => self.mode = .help,
                 .char => switch (ev.key.cp) {
                     '?' => self.mode = .help,
@@ -244,6 +368,12 @@ pub fn event(self: *View, ev: Event) Action {
 }
 
 pub fn draw(self: *View, c: ui.Canvas, frame: ui.app.Frame) void {
+    const bounds = ui.data.area(c);
+    if (!std.meta.eql(self.viewport, bounds)) {
+        self.footer.invalidate();
+        _ = self.grid.cancelDrag();
+        self.viewport = bounds;
+    }
     paint.draw(self, c, frame);
     if (self.mode == .grid) self.unseen = false;
 }

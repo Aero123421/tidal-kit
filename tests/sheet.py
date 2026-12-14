@@ -4,6 +4,7 @@ import csv
 import io
 import os
 from pathlib import Path
+import random
 import subprocess
 import sys
 import tempfile
@@ -51,6 +52,30 @@ class Files(unittest.TestCase):
         for text in (b"9 cells", b"sum 69.60", b"mean 7.73"):
             self.assertIn(text, totals)
 
+    def test_range_summary_and_raw_fields(self):
+        data = 'id,minutes,note,gate\n01,26,"",D5\n02,18,NULL,A2\n03,120\n04,-2,'.encode() + "海".encode() * 240 + b',D6'
+        narrow = self.cli("--snapshot", "--width", "56", "--height", "10", "--range", "C1", "-", data=data).decode()
+        for item in ('""', "(empty)", "NULL", "—", "gate", "D6", "海海", "…"):
+            self.assertIn(item, narrow)
+        missing = self.cli("--snapshot", "--width", "36", "--range", "C3", "-", data=data).decode()
+        self.assertIn("C3  note  (missing)", missing)
+        area = ["--range", "D4:B1", "-"]
+        summary = self.cli("--snapshot", *area, data=data).decode()
+        for item in ("D4:B1", "12 cells", "4 numbers", "1 empty", "2 missing", "5 text",
+                     "sum 162.00", "mean 40.50", "min -2.00", "max 120.00"):
+            self.assertIn(item, summary)
+        self.assertEqual(self.cli("--print", *area, data=data),
+                         b'26,"",D5\n18,NULL,A2\n120,,\n-2,' + "海".encode() * 240 + b',D6\n')
+
+    def test_range_totals_are_never_partial_or_false_zero(self):
+        huge = b"n\n" + 4097 * b"1\n"
+        frame = self.cli("--snapshot", "--range", "A1:A4097", "-", data=huge)
+        self.assertIn(b"4097 cells", frame)
+        self.assertIn(b"Totals unavailable", frame)
+        self.assertNotIn(b"sum", frame)
+        frame = self.cli("--snapshot", "--range", "A1:A2", "-", data=b"n\n1e-8\n2e-8")
+        self.assertIn(b"sum 3.000e-8", frame)
+
     def test_numeric_sort_and_slice_after_sort(self):
         # Independent stable order, with equivalent numbers, blanks and
         # CRLF inside fields. Quoting survives output, row endings become LF.
@@ -65,6 +90,38 @@ class Files(unittest.TestCase):
             self.assertEqual(self.cli("--print", *opts, "-", data=data), quoted(ordered))
             part = self.cli("--print", *opts, "--range", "C8:B2", "-", data=data)
             self.assertEqual(part, quoted([r[1:] for r in ordered[1:8]]))
+
+    def test_adjacent_nanoseconds_sort_before_range(self):
+        data = b"timestamp,event\n1712345678123456789,later\n1712345678123456788,first\n"
+        options = ["--print", "--sort", "A", "--range", "A1:B1"]
+        self.assertEqual(self.cli(*options, "-", data=data), b"1712345678123456788,first\n")
+        self.assertEqual(self.cli(*options, "--desc", "-", data=data), b"1712345678123456789,later\n")
+
+    def test_exact_integer_order_matches_python_across_signs_lengths_and_ties(self):
+        rng = random.Random(918)
+        keys = ["", " ", "0", "+0", "-000", "-0001", "  +1 ", "0002", "2", "9" * 400,
+                "-" + "9" * 401, "1" + "0" * 400, str(2**53), str(2**53 + 1)]
+        for _ in range(800):
+            digits = str(rng.getrandbits(rng.choice([1, 8, 64, 160, 2048])))
+            keys.append(rng.choice(["", "+", "-"]) + "0" * rng.randrange(7) + digits)
+        rng.shuffle(keys)
+        # Exercise the compact and arbitrary-length comparisons independently.
+        compact = [key for key in keys if len(key.strip()) <= 18]
+        for group in (compact, keys):
+            rows = [[str(i), value] for i, value in enumerate(group)]
+            data = quoted([["id", "key"], *rows])
+            filled = [row for row in rows if row[1].strip()]
+            blanks = [row for row in rows if not row[1].strip()]
+            for desc in (False, True):
+                opts = ["--sort", "B"] + (["--desc"] if desc else [])
+                expected = sorted(filled, key=lambda row: int(row[1]), reverse=desc) + blanks
+                self.assertEqual(self.cli("--print", *opts, "-", data=data), quoted(expected))
+
+    def test_integer_order_up_to_decoded_field_limit(self):
+        prefix = b"7" * 65535
+        data = b"n\n" + prefix + b"2\n" + prefix + b"1\n" + b"9" * 65535 + b"\n"
+        self.assertEqual(self.cli("--print", "--sort", "A", "-", data=data),
+                         b"9" * 65535 + b"\n" + prefix + b"1\n" + prefix + b"2\n")
 
     def test_ragged_tsv_and_literal_filename(self):
         path = self.folder / "-移動 & trips.TsV"
@@ -121,6 +178,8 @@ class Files(unittest.TestCase):
 
 @unittest.skipUnless(sys.platform in ("linux", "darwin"), "requires POSIX PTY")
 class Browse(TerminalTest):
+    mouse_mode = 1003
+
     def launch_pipe(self, *args, data=b""):
         from tty_session import attached
         self.proc = subprocess.Popen(
@@ -132,7 +191,8 @@ class Browse(TerminalTest):
         self.proc.stdin.write(data)
         self.proc.stdin.close()
         self.proc.stdin = None
-        self.expect("Enter export")
+        self.expect("Enter")
+        self.expect("Export")
 
     def exported(self, expected, keys=b"\r"):
         # tty_session also checks termios before Darwin revokes the slave.
@@ -145,7 +205,7 @@ class Browse(TerminalTest):
     def test_address_and_resize(self):
         self.launch_pipe()
         self.command(b"g", "Go to")
-        self.command(b"Z1\r", "Outside this table")
+        self.command(b"Z1\r", "Unknown column Z")
         self.command(b"\x15" + paste("B2:D4") + b"\r", "9 cells")
         self.resize(57, 16)
         self.expect("B2:D4")
@@ -160,12 +220,14 @@ class Browse(TerminalTest):
                                      stdin=self.slave, stdout=self.slave, stderr=self.slave,
                                      env=dict(os.environ, TERM="xterm-256color", NO_COLOR="1"))
         self.addCleanup(self.reap)
-        self.expect("Enter inspect")
+        self.expect("Enter")
+        self.expect("Inspect")
         self.command(b"\x1b[B\x1b[C\r", "Value")
         self.expect('nested "quotes"')
         self.command(b"\t", "CSV spelling")
         self.expect('"nested ""quotes"""')
-        self.command(b"\x1b", "Enter inspect")
+        self.command(b"\x1b", "Enter")
+        self.expect("Inspect")
         self.finish()
         self.assertEqual(path.read_bytes(), data)
 
@@ -173,7 +235,8 @@ class Browse(TerminalTest):
         # Exceed the asynchronous threshold. The second row in the input
         # becomes the penultimate row when sorted by its numeric score.
         rows = 2048
-        data = b"id,points\n" + b"".join(f"job{i},{rows-i}\n".encode() for i in range(rows))
+        start = 1712345678123456789
+        data = b"id,points\n" + b"".join(f"job{i},{start-i}\n".encode() for i in range(rows))
         path = self.cwd / "scores.csv"
         path.write_bytes(data)
         # Derive the SGR mouse position from the header, using single-width cells.
@@ -187,7 +250,22 @@ class Browse(TerminalTest):
         self.command(b"", "B2047")
         self.expect("record 3")
         self.command(b"\x1b[1;2D\x1b[1;2B", "4 cells")
-        self.exported(b"job1,2047\njob0,2048\n")
+        self.exported(f"job1,{start-1}\njob0,{start}\n".encode())
+
+    def test_export_click_requires_matching_release(self):
+        # At 120 columns the primary action spans the left edge of the last row.
+        self.launch_pipe("--range", "B1:B2", "-", data=b'id,note\n1,"one, two"\n2,"three"\n')
+        self.expect("Quit")
+        down = b"\x1b[<0;4;36M"
+        up = b"\x1b[<0;4;36m"
+        # Releasing above the bar must neither finish nor select a new row.
+        self.command(down + b"\x1b[<32;4;8M\x1b[<0;4;8m", "B1:B2")
+        self.command(b" ", "Value")
+        self.expect("three")
+        self.command(b"\x1b", "Export")
+        self.command(down, "Export")
+        self.assertIsNone(self.proc.poll())
+        self.exported(b'"one, two"\n"three"\n', up)
 
     def test_pipeline_both_directions(self):
         self.launch_pipe("--range", "B1", "-", data=b'id,note\n2,"z,b"\n1,other\n')

@@ -476,7 +476,7 @@ def resize_screens(lib, prefix, env, mode):
             "plot": ((), "Blackbody", ("28 × 9", "q Quit")),
             "projects": ((), "Project review", ("30×14", "quit")),
             "scroll-form": ((), "Notifications", ("Ctrl+S save", "Esc", "Save", "Cancel")),
-            "sheet": ((), "Reykjavík", ("E3", "q quit")),
+            "sheet": ((), "Reykjavík", ("E3", "q Quit")),
             "stream": ((), "first line", ("Space", "Esc")),
             "studio": (("--cells", "--still"), "Tidal Studio", ("36 x 13 minimum", "q quit")),
             "tidal-review": (("--repo", repo, "--staged"), "notes.txt", ("@@", "q quit", "? keys")),

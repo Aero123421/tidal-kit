@@ -59,7 +59,8 @@ fn preview(self: *View, text: Text) Text {
 
 fn textCell(self: *View, row: ?usize, col: usize) Text {
     const scratch = &self.storage.cell;
-    const value = if (row) |i| self.table.value(i, col, scratch) orelse "" else self.table.heading(col, scratch);
+    const value = if (row) |i| self.table.value(i, col, scratch) orelse return "—" else self.table.heading(col, scratch);
+    if (value.len == 0) return "\"\"";
     return preview(self, value);
 }
 
@@ -104,9 +105,10 @@ fn heatmap(self: *View, c: Canvas, frame: ui.app.Frame) void {
             var st = style(if (current or sorted) amber else paper, band, true);
             st.attrs.underline = current;
             const pad: usize = @intFromBool(location and span.width > 5) * @as(usize, 2);
-            const width = span.width -| (pad + @as(usize, @intFromBool(sorted)));
-            label(slot.view(.{ .x = pad, .w = width, .h = 1 }), if (location) "Location" else sun.months[col - 1], if (location) .left else .center, st);
-            if (sorted) slot.put(span.width - 1, 0, if (g.sort.?.descending) '↓' else '↑', st);
+            const name = if (location) "Location" else sun.months[col - 1];
+            const alignment: ui.widgets.Align = if (location) .left else .center;
+            const heading = line(slot, pad, 0);
+            if (sorted) sortedHeading(heading, name, alignment, g.sort.?.descending, st) else label(heading, name, alignment, st);
             if (span.separator) |at| c.put(at - c.ox, 0, '│', style(0x637692, band, false));
         }
         for (f.first..f.end) |i| {
@@ -184,43 +186,123 @@ fn solar(self: *View, c: Canvas, frame: ui.app.Frame) void {
     label(axis, if (axis.w >= 36) "solar noon" else "12", .center, st);
 }
 
+fn sortedHeading(cell: Canvas, text: Text, alignment: ui.widgets.Align, descending: bool, st: ui.Style) void {
+    if (cell.w == 0) return;
+    const run = ui.widgets.fitLabel(text, cell.w - 1, alignment);
+    _ = cell.text(run.x, 0, run.text, st);
+    const x = run.x + run.cells;
+    if (run.clipped) cell.put(x, 0, '…', st);
+    cell.put(x + @as(usize, @intFromBool(run.clipped)), 0, if (descending) '↓' else '↑', st);
+}
+
+fn records(self: *View, c: Canvas) void {
+    const g = &self.grid;
+    // Give long names spare cells only after reserving every column.
+    // If they cannot all fit, let DataGrid pan at the sampled minima.
+    const bar = c.w >= 3 and g.rows > @max(1, c.h -| 1);
+    const available = c.w - @as(usize, @intFromBool(bar));
+    if (!self.manual and !g.dragging() and self.fitted != available and g.columns <= self.storage.tracks.len) {
+        const tracks = self.storage.tracks[0..g.columns];
+        const plan = ui.layout.arrange(.{ .w = available, .h = 1 }, .horizontal, 1, tracks) catch unreachable;
+        for (tracks, plan.items(), 0..) |track, rect, j| {
+            const width = if (plan.fits) rect.w else track.min;
+            if (g.width(j).? != width) _ = g.setWidth(j, width);
+        }
+        self.fitted = available;
+    }
+    const f = g.draw(c, .{
+        .theme = theme,
+        .focused = self.mode == .grid,
+        .alignments = &self.alignments,
+    }, self, textCell);
+    // Past the last visible record the table has no pointer targets.
+    const used = f.header.h + f.end - f.first;
+    c.view(.{ .y = used, .w = c.w, .h = c.h - used }).clear(theme.normal());
+    // Keep the arrow next to its heading, even after a manual resize.
+    if (g.sort) |order| {
+        if (f.header.h == 0) return;
+        for (f.spans) |span| {
+            if (span.column != order.column) continue;
+            const cell = c.view(.{ .x = span.x - c.ox, .w = span.width, .h = 1 });
+            var st = style(amber, band, true);
+            st.attrs.underline = self.mode == .grid and g.cursor.column == order.column;
+            cell.clear(st);
+            sortedHeading(cell, textCell(self, null, order.column), self.alignments[order.column], order.descending, st);
+        }
+    }
+}
+
 fn title(self: *View, c: Canvas) void {
     var tmp: [96]u8 = undefined;
     const args = .{ if (self.table.delimiter == ',') "CSV" else "TSV", self.grid.rows, self.grid.columns };
-    const prefix = fmt(&tmp, " {s}   {d} rows   {d} columns    ", args);
-    if (prefix.len > c.w) return label(c, fmt(&tmp, "{s}  {d} × {d}", args), .left, keyStyle());
-    const start = c.text(0, 0, prefix, keyStyle());
-    label(line(c, start, 0), self.options.name, .left, style(muted, bg, false));
+    const full = fmt(&tmp, "{s}   {d} rows   {d} columns", args);
+    const shape = if (full.len + 16 <= c.w) full else fmt(&tmp, "{s}  {d} × {d}", args);
+    const source = if (std.mem.eql(u8, self.options.name, "-")) "stdin" else self.options.name;
+    if (source.len == 0) return label(c, shape, .left, keyStyle());
+    const room = if (shape.len + 8 <= c.w) c.w - shape.len - 3 else c.w;
+    ui.workspace.middle(c.view(.{ .w = room, .h = 1 }), source, style(paper, bg, true));
+    if (room != c.w) label(c, shape, .right, style(muted, bg, false));
 }
 
-fn status(self: *View, c: Canvas) void {
+fn countCells(range: ui.DataGrid.Selection) usize {
+    return (range.row_end - range.row_start) * (range.column_end - range.column_start);
+}
+
+fn rangeTitle(self: *View, c: Canvas, count: usize, stats: ?Table.Stats) void {
+    var a: [16]u8 = undefined;
+    var b: [16]u8 = undefined;
+    var tmp: [96]u8 = undefined;
+    const address = fmt(&tmp, "{s}:{s}", .{ Table.address(self.grid.anchor, &a), Table.address(self.grid.cursor, &b) });
+    if (address.len > c.w) return label(c, address, .left, keyStyle());
+    var x = c.text(0, 0, address, keyStyle());
+    const cells = fmt(&tmp, "   {d} cells", .{count});
+    if (cells.len + x > c.w) return;
+    x += c.text(x, 0, cells, keyStyle());
+    const st = stats orelse return;
+    const counts = [_]usize{ st.count, st.empty, st.missing, count - st.count - st.empty - st.missing };
+    for (counts, [_]Text{ "numbers", "empty", "missing", "text" }) |n, category| {
+        if (n == 0) continue;
+        const word = if (n == 1 and std.mem.eql(u8, category, "numbers")) "number" else category;
+        const item = fmt(&tmp, "   {d} {s}", .{ n, word });
+        if (x + item.len > c.w) break;
+        x += c.text(x, 0, item, style(muted, bg, false));
+    }
+}
+
+fn statistic(buf: []u8, value: f64) Text {
+    // Avoid turning a tiny nonzero measurement into a displayed zero.
+    return if (@abs(value) >= 1e10 or (value != 0 and @abs(value) < 0.01))
+        fmt(buf, "{e:.3}", .{value})
+    else
+        fmt(buf, "{d:.2}", .{value});
+}
+
+fn summary(c: Canvas, stats: ?Table.Stats) void {
+    const st = stats orelse return label(c, "Totals unavailable", .left, style(muted, bg, false));
+    if (st.count == 0) return label(c, "No numeric values", .left, style(muted, bg, false));
+    const values = [_]f64{ st.sum, st.sum / @as(f64, @floatFromInt(st.count)), st.low, st.high };
+    var x: usize = 0;
+    for ([_]Text{ "sum", "mean", "min", "max" }, values) |name, number| {
+        var tmp: [32]u8 = undefined;
+        const value = statistic(&tmp, number);
+        if (x + name.len + 1 + value.len > c.w) {
+            if (x == 0) label(c, value, .left, keyStyle());
+            break;
+        }
+        x += c.text(x, 0, name, style(muted, bg, false)) + 1;
+        x += c.text(x, 0, value, style(mint, bg, true)) + 2;
+    }
+}
+
+fn status(self: *View, c: Canvas, range: bool, stats: ?Table.Stats) void {
     const g = &self.grid;
-    var tmp: [160]u8 = undefined;
+    var tmp: [96]u8 = undefined;
     if (self.notice.len != 0) return label(c, self.notice, .left, keyStyle());
     if (self.pending != null) return label(c, "Sorting…   Esc cancels", .left, keyStyle());
     if (g.rows == 0) return label(c, "Header only", .left, keyStyle());
-    const selection = g.selection();
-    const count = (selection.row_end - selection.row_start) * (selection.column_end - selection.column_start);
-    var a: [16]u8 = undefined;
+    if (range) return summary(c, stats);
     var b: [16]u8 = undefined;
-    const start = Table.address(g.anchor, &a);
     const end = Table.address(g.cursor, &b);
-    if (count > 1) {
-        const range = fmt(&tmp, "{s}:{s}   {d} cells", .{ start, end, count });
-        if (range.len > c.w) return label(c, fmt(&tmp, "{s}:{s}", .{ start, end }), .left, keyStyle());
-        const x = c.text(0, 0, range, keyStyle()) + 3;
-        if (self.table.stats(selection)) |st| {
-            if (st.count != 0) {
-                const avg = st.sum / @as(f64, @floatFromInt(st.count));
-                const room = c.w -| x;
-                var stats = fmt(&tmp, "{d} numbers   sum {d:.2}   mean {d:.2}   min {d:.2}   max {d:.2}", .{ st.count, st.sum, avg, st.low, st.high });
-                if (stats.len > room) stats = fmt(&tmp, "sum {d:.2}  mean {d:.2}", .{ st.sum, avg });
-                if (stats.len > room) stats = fmt(&tmp, "sum {d:.2}", .{st.sum});
-                if (stats.len <= room) label(line(c, x, 0), stats, .left, style(mint, bg, false));
-            }
-        }
-        return;
-    }
     if (self.options.sample) {
         const description = if (c.w >= end.len + "   Day length in hours".len) "   Day length in hours" else if (c.w >= end.len + 7) "  Hours" else "";
         _ = c.text(0, 0, fmt(&tmp, "{s}{s}", .{ end, description }), keyStyle());
@@ -236,38 +318,110 @@ fn status(self: *View, c: Canvas) void {
         }
         return;
     }
-    const prefix = fmt(&tmp, "{s}   record {d}   ", .{ end, self.table.order.source(g.cursor.row) + 1 });
-    const x = if (prefix.len + 4 <= c.w) c.text(0, 0, prefix, keyStyle()) else c.text(0, 0, end, keyStyle()) + 2;
+    var x = c.text(0, 0, end, keyStyle()) + 2;
+    // Leave room for both the field name and a useful value on narrow screens.
+    if (c.w >= x + 11) {
+        const name = textCell(self, null, g.cursor.column);
+        const run = ui.widgets.fitLabel(name, @min(30, (c.w - x) / 3), .left);
+        const span = run.cells + @as(usize, @intFromBool(run.clipped));
+        label(c.view(.{ .x = x, .w = span, .h = 1 }), name, .left, style(muted, bg, false));
+        x += span + 2;
+    }
     const value = self.table.value(g.cursor.row, g.cursor.column, &self.storage.cell);
-    label(line(c, x, 0), if (value) |s| if (s.len != 0) preview(self, s) else "(empty)" else "(missing)", .left, style(paper, bg, false));
+    const text = if (value) |s| if (s.len != 0) preview(self, s) else "(empty)" else "(missing)";
+    const record = fmt(&tmp, "record {d}", .{self.table.order.source(g.cursor.row) + 1});
+    const available = c.w -| x;
+    const run = ui.widgets.fitLabel(text, available, .left);
+    const show_record = available >= record.len + 3 + (if (run.clipped) @as(usize, 32) else run.cells);
+    const room = if (show_record) available - record.len - 3 else available;
+    label(c.view(.{ .x = x, .w = room, .h = 1 }), text, .left, style(paper, bg, true));
+    if (show_record) label(c, record, .right, style(muted, bg, false));
 }
 
-fn footer(self: *View, c: Canvas) void {
-    // On one line, leave two thirds for the address and value preview.
-    const shared = c.h == 1;
-    const room = if (shared) (c.w + 2) / 3 else c.w;
-    const action = if (self.options.emit) "Enter export" else "Enter inspect";
-    var tmp: [144]u8 = undefined;
-    const wide = fmt(&tmp, "Arrows move   Shift range   g go to   s sort   +/- width   {s}   ? help   q quit", .{action});
-    const rows = [_]Text{
-        wide,
-        if (self.options.emit) "Shift range   g go to   s sort   Enter export   ? help   q quit" else "Shift range   g go to   s sort   Enter inspect   ? help   q quit",
-        if (self.options.emit) "Shift range   s sort   Enter export   ? help   q quit" else "Shift range   s sort   Enter inspect   ? help   q quit",
-        if (self.options.emit) "Enter export  ? help  q quit" else "Enter inspect  ? help  q quit",
-    };
-    // Enter and Go to require a row in a settled display order.
-    const columns = [_]Text{ "←→ column   +/- width   ? help   q quit", "+/- width  ? help  q quit" };
-    const options: []const Text = if (self.grid.rows == 0 or self.pending != null) &columns else &rows;
-    const keys: Text = for (options) |s| {
-        if (ui.width(s) <= room) break s;
-    } else if (room >= 14) "? help  q quit" else if (room >= 6) "q quit" else "q";
-    const x = if (shared) c.w - ui.width(keys) else 0;
+fn legend(self: *View, c: Canvas) void {
+    const Action = View.Footer.Action;
+    var items: [12]Action = undefined;
+    var n: usize = 0;
+    const modal_view = self.mode == .details or self.mode == .help;
+    if (modal_view) {
+        items[n] = .{ .id = .back, .key = "Esc", .label = "Close", .compact = "", .priority = 10 };
+        n += 1;
+        if (self.mode == .details) {
+            items[n] = .{ .id = .toggle, .key = "Tab", .label = if (self.raw) "Value" else "Raw", .priority = 9 };
+            n += 1;
+        }
+        if (self.line_count > self.screen_rows) {
+            items[n] = .{ .key = "↑↓", .label = "Scroll" };
+            items[n + 1] = .{ .key = "PgUp/PgDn", .label = "Page" };
+            n += 2;
+        }
+    } else {
+        if (self.grid.rows != 0 and self.pending == null and c.w >= 21) {
+            items[n] = .{ .id = .enter, .key = "Enter", .label = if (self.options.emit) "Export" else "Inspect", .priority = 9 };
+            n += 1;
+            if (c.w >= 66) {
+                items[n] = .{ .key = "Shift", .label = "Range", .priority = 4 };
+                n += 1;
+            }
+            items[n] = .{ .id = .go, .key = "g", .label = "Go to", .priority = 6 };
+            items[n + 1] = .{ .id = .sort, .key = "s", .label = "Sort", .priority = 5 };
+            n += 2;
+            if (self.options.emit) {
+                items[n] = .{ .id = .inspect, .key = "Space", .label = "Inspect", .priority = 7 };
+                n += 1;
+            }
+            if (self.grid.sort != null) {
+                items[n] = .{ .id = .restore, .key = "r", .label = "Restore", .priority = 3 };
+                n += 1;
+            }
+        } else if (self.pending != null) {
+            items[n] = .{ .id = .back, .key = "Esc", .label = "Cancel", .compact = "", .priority = 9 };
+            n += 1;
+        }
+        if (c.w >= 70 or self.grid.rows == 0 or self.pending != null) {
+            items[n] = .{ .key = "+/-", .label = "Width", .priority = 2 };
+            n += 1;
+            if (self.grid.columns > 1 and c.w >= 44) {
+                items[n] = .{ .id = .freeze, .key = "f", .label = if (self.grid.frozen == 0) "Pin" else "Unpin" };
+                n += 1;
+            }
+        }
+    }
+    const trailing = n;
+    if (!modal_view) {
+        if (c.w >= 8) {
+            items[n] = .{ .id = .help, .key = "?", .label = "Help", .compact = if (c.w < 40) "" else null, .priority = 8 };
+            n += 1;
+        }
+        items[n] = .{ .id = .quit, .key = "q", .label = "Quit", .compact = if (c.w < 6) "" else null, .priority = 10 };
+        n += 1;
+    }
+    _ = self.footer.draw(c, items[0..n], .{
+        .theme = theme,
+        .primary = if (trailing != 0) 0 else null,
+        .trailing = if (modal_view) null else trailing,
+        .padding = if (c.w < 30) 0 else 1,
+        .gap = if (c.w < 48) 2 else 1,
+    }) catch unreachable;
+}
+
+fn footer(self: *View, c: Canvas, count: usize, stats: ?Table.Stats, top: usize, bottom: usize) void {
+    const shared = bottom == 1;
+    const room = if (shared) @min(c.w, if (c.w < 12) @as(usize, 1) else @max(6, (c.w + 2) / 3)) else c.w;
+    const x = c.w - room;
     const width = if (shared) x -| 1 else c.w;
-    if (width != 0) status(self, c.view(.{ .w = width, .h = 1 }));
-    label(line(c, x, c.h - 1), keys, .left, style(muted, bg, false));
+    if (width != 0) {
+        // Keep totals next to the data on short sheets. Leave the shortcut
+        // bar at the bottom and the grid's drag geometry undisturbed.
+        const last = c.h - bottom;
+        const y = if (!shared and count > 1) @min(last, top + 1 + self.grid.rows) else last;
+        const info = c.view(.{ .y = y, .w = width, .h = 1 });
+        if (count > 1 and top == 0) rangeTitle(self, info, count, stats) else status(self, info, count > 1, stats);
+    }
+    legend(self, line(c, x, c.h - 1));
 }
 
-const help =
+const help_keys =
     \\Arrows             Move one cell
     \\Shift + arrows     Extend the selection
     \\Home / End         First / last row
@@ -279,46 +433,83 @@ const help =
     \\r                  Restore file order
     \\f                  Toggle the first pinned column
     \\- / +              Narrow / widen the column
-    \\Space              Inspect the cell
     \\Esc                Cancel, then quit
     \\q                  Quit without output
     \\
     \\Click a heading to sort. Drag its divider to resize.
     \\Drag through cells to select. Esc cancels a drag.
-    \\Numbers use finite decimals. Blank fields sort last.
+    \\Integer columns sort exactly. Blanks sort last.
+    \\Range statistics use 64-bit floating point.
     \\The first data cell is A1. A header has no row number.
-    \\The sample estimates daylight on a level horizon.
+    \\"" means an empty field. A dash — marks a missing field.
 ;
+
+fn detailTitle(self: *View, c: Canvas) void {
+    const current = self.grid.cursor;
+    var tmp: [96]u8 = undefined;
+    var addr: [16]u8 = undefined;
+    const address = Table.address(current, &addr);
+    const spelling = if (self.table.delimiter == ',') "CSV spelling" else "TSV spelling";
+    const secondary = style(muted, bg, false);
+    if (self.options.sample and current.column != 0) {
+        // The generated table has a known row key, even after a sort.
+        const city = textCell(self, current.row, 0);
+        const month = sun.months[current.column - 1];
+        const name = fmt(&tmp, "{s}  {s}  {s}", .{ address, city, month });
+        const width = ui.width(name);
+        if (width <= c.w) {
+            label(c, name, .left, keyStyle());
+            if (self.raw and c.w >= width + 5)
+                label(line(c, width + 2, 0), if (c.w >= width + 2 + spelling.len) spelling else "Raw", .left, secondary);
+        } else {
+            label(c, fmt(&tmp, "{s} {s} {s}", .{ address, month, city }), .left, keyStyle());
+        }
+        return;
+    }
+    // Arbitrary CSV files need not have a unique first column. Prefer the
+    // source record number when the field name leaves enough room.
+    const heading = fmt(&tmp, "{s}  {s}", .{ address, if (self.raw) spelling else "Value" });
+    label(c, heading, .left, keyStyle());
+    const field = line(c, heading.len + 3, 0);
+    const name = textCell(self, null, current.column);
+    label(field, name, .left, secondary);
+    if (!self.options.sample and field.w >= 11) {
+        const record = fmt(&tmp, "record {d}", .{self.table.order.source(current.row) + 1});
+        if (!ui.widgets.fitLabel(name, field.w -| (record.len + 2), .left).clipped)
+            label(field, record, .right, secondary);
+    }
+}
 
 fn modal(self: *View, c: Canvas) void {
     const help_visible = self.mode == .help;
     const current = self.grid.cursor;
-    var tmp: [96]u8 = undefined;
-    var addr: [16]u8 = undefined;
     const source = if (help_visible) null else self.table.data.cell(self.table.order.source(current.row), current.column);
-    const heading = if (help_visible) "Sheet controls" else if (c.w >= 48)
-        fmt(&tmp, "{s}    {s}    Tab switches view", .{ Table.address(current, &addr), if (self.raw) "CSV spelling" else "Value" })
-    else
-        fmt(&tmp, "{s}  {s}", .{ Table.address(current, &addr), if (self.raw) "Raw  Tab value" else "Value  Tab raw" });
-    const text = if (help_visible) help else if (source) |field| blk: {
-        const bytes = if (self.raw) field.raw() else field.value(&self.storage.cell) catch unreachable;
-        break :blk if (bytes.len == 0) "(empty)" else bytes;
-    } else "(missing)";
+    const inspect_key = "Enter              Inspect the cell\n";
+    const export_key = "Enter              Export the selection\n";
+    const space_key = "Space              Inspect the cell\n";
     const frame = c.view(.{ .x = (c.w -| 82) / 2, .w = @min(82, c.w), .h = c.h });
     const header: usize = @intFromBool(c.h >= 2);
     const foot: usize = @intFromBool(c.h >= 3);
-    if (header != 0) label(line(frame, 0, 0), heading, .left, keyStyle());
+    if (header != 0) {
+        if (help_visible) label(line(frame, 0, 0), "Sheet controls", .left, keyStyle()) else detailTitle(self, line(frame, 0, 0));
+    }
+    const text = if (help_visible) (if (self.options.emit) export_key ++ space_key ++ help_keys else inspect_key ++ space_key ++ help_keys) else if (source) |field| blk: {
+        const bytes = if (self.raw) field.raw() else field.value(&self.storage.cell) catch unreachable;
+        break :blk if (bytes.len == 0) "(empty)" else bytes;
+    } else "(missing)";
     const pane = frame.view(.{ .y = header, .w = frame.w - @as(usize, @intFromBool(frame.w >= 4)), .h = c.h - header - foot });
+    self.detail_bounds = ui.data.area(pane);
     const body = ui.widgets.WrappedText{ .text = text, .wrap = if (help_visible) .word else .glyph };
     self.line_count = body.height(pane.w, std.math.maxInt(usize));
     self.screen_rows = pane.h;
     self.scroll.fit(self.line_count, pane.h);
     _ = body.draw(pane, self.scroll.first, theme.normal());
-    if (frame.w >= 4) ui.widgets.scrollbar(frame.view(.{ .w = frame.w, .h = pane.h, .y = header }), self.line_count, self.scroll.first, theme);
-    if (foot != 0) {
-        const hint = if (frame.w >= 39) "Esc back    ↑↓ scroll    PgUp/PgDn page" else if (frame.w >= 19) "Esc back  ↑↓ scroll" else "Esc  ↑↓";
-        label(line(frame, 0, frame.h - 1), hint, .left, style(muted, bg, false));
+    if (!help_visible and self.options.sample and current.column != 0 and !self.raw and pane.w >= text.len + 2) {
+        const units = if (pane.w >= text.len + 6) "hours" else "h";
+        label(line(pane, text.len + 1, 0), units, .left, style(muted, bg, false));
     }
+    if (frame.w >= 4) ui.widgets.scrollbar(frame.view(.{ .w = frame.w, .h = pane.h, .y = header }), self.line_count, self.scroll.first, theme);
+    if (foot != 0) legend(self, line(frame, 0, frame.h - 1)) else self.footer.invalidate();
 }
 
 pub fn draw(self: *View, c: Canvas, frame: ui.app.Frame) void {
@@ -329,17 +520,25 @@ pub fn draw(self: *View, c: Canvas, frame: ui.app.Frame) void {
     const margin: usize = @intFromBool(c.w >= 24);
     const inner = c.view(c.bounds().inset(@max(margin, (c.w -| max_width) / 2), 0));
     const bottom: usize = if (c.h >= 6) 2 else @intFromBool(c.h >= 2);
-    const top: usize = if (self.options.sample and !narrow and c.h >= 16) 6 else @intFromBool(c.h >= 5);
+    const count = countCells(self.grid.selection());
+    const stats = if (count > 1) self.table.stats(self.grid.selection()) else null;
+    // Keep the grid stationary for the lifetime of a pointer drag. Once
+    // released, a range replaces the single-day chart with its summary.
+    const chart = if (self.grid.dragging()) self.grid.published.y == inner.oy + 6 else count <= 1;
+    const top: usize = if (self.options.sample and chart and !narrow and c.h >= 16) 6 else @intFromBool(c.h >= 5);
     const mid = inner.view(.{ .y = top, .w = inner.w, .h = c.h - top - bottom });
     if (top != 0) {
         const area = inner.view(.{ .w = inner.w, .h = top });
-        if (self.options.sample) solar(self, area, frame) else title(self, area);
+        if (count > 1) {
+            rangeTitle(self, area, count, stats);
+        } else if (self.options.sample) solar(self, area, frame) else title(self, area);
     }
     if (self.options.sample) {
         heatmap(self, mid, frame);
     } else {
-        _ = self.grid.draw(mid, .{ .theme = theme, .focused = self.mode == .grid }, self, textCell);
+        records(self, mid);
     }
+    if (self.mode == .location or bottom == 0) self.footer.invalidate();
     if (self.mode == .location) {
         if (self.notice.len != 0 and c.h >= 2) {
             const message = line(inner, 0, c.h - 2);
@@ -351,5 +550,5 @@ pub fn draw(self: *View, c: Canvas, frame: ui.app.Frame) void {
         if (self.notice.len != 0 and c.h == 1) return label(prompt, self.notice, .left, keyStyle());
         const x = if (inner.w > 15) prompt.text(0, 0, "Go to  ", keyStyle()) else 0;
         self.prompt.draw(line(prompt, x, 0), "B2 or B2:D8", true, theme);
-    } else if (bottom != 0) footer(self, inner.view(.{ .y = c.h - bottom, .w = inner.w, .h = bottom }));
+    } else if (bottom != 0) footer(self, inner, count, stats, top, bottom);
 }

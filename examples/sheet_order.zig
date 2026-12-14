@@ -69,6 +69,38 @@ pub fn build(
     errdefer a.free(ids);
     result.ids = ids;
 
+    // Pick one comparison rule for the whole column. Pairwise fallback
+    // would make mixed integer and rounded decimal ties non-transitive.
+    integers: {
+        // Keep the common case (including nanosecond timestamps) to one
+        // machine comparison per key. Retry with digit spans on overflow.
+        compact: {
+            const values = try a.alloc(i64, n);
+            defer a.free(values);
+            for (values, first..) |*key, r| {
+                if (cancelled(context)) return error.Cancelled;
+                const field = d.cell(r, sort.column);
+                const s = if (field) |f| f.value(&.{}) catch break :integers else "";
+                key.* = CompactIntegers.parse(trim(s)) catch |err| switch (err) {
+                    error.Invalid => break :integers,
+                    error.Overflow => break :compact,
+                };
+            }
+            try merge(a, ids, CompactIntegers{ .values = values }, sort.descending, context, cancelled);
+            return result;
+        }
+        const keys = try a.alloc(Integer, n);
+        defer a.free(keys);
+        for (keys, first..) |*key, r| {
+            if (cancelled(context)) return error.Cancelled;
+            const field = d.cell(r, sort.column);
+            const s = if (field) |f| f.value(&.{}) catch break :integers else "";
+            key.* = Integer.parse(d.bytes, trim(s)) orelse break :integers;
+        }
+        try merge(a, ids, Integers{ .bytes = d.bytes, .keys = keys }, sort.descending, context, cancelled);
+        return result;
+    }
+
     // A doubled quote cannot be numeric. Stop parsing at the first text
     // value and release numeric keys before building the text index.
     numeric: {
@@ -110,6 +142,77 @@ pub fn build(
     try merge(a, ids, Strings{ .bytes = bytes, .offsets = offsets }, sort.descending, context, cancelled);
     return result;
 }
+
+const CompactIntegers = struct {
+    values: []const i64,
+    const blank = std.math.minInt(i64);
+
+    fn parse(s: Text) error{ Invalid, Overflow }!i64 {
+        if (s.len == 0) return blank;
+        const digits = s[@intFromBool(s[0] == '-' or s[0] == '+')..];
+        if (digits.len == 0) return error.Invalid;
+        // Every 19-digit magnitude fits u64. Larger keys, including the
+        // reserved sentinel, use the exact variable-length comparison.
+        if (digits.len > 19) return error.Overflow;
+        var n: u64 = 0;
+        for (digits) |ch| {
+            if (!std.ascii.isDigit(ch)) return error.Invalid;
+            n = n * 10 + (ch - '0');
+        }
+        if (n > std.math.maxInt(i64)) return error.Overflow;
+        const magnitude: i64 = @intCast(n);
+        return if (s[0] == '-') -magnitude else magnitude;
+    }
+
+    fn left(self: CompactIntegers, i: usize, j: usize, desc: bool) bool {
+        const a = self.values[i];
+        const b = self.values[j];
+        if (b == blank) return true;
+        if (a == blank) return false;
+        return if (desc) a >= b else a <= b;
+    }
+};
+
+// Integer fields borrow their digits directly from the input. Signed digit
+// counts order different magnitudes without converting to a fixed-width type.
+// Keep one digit for zero (even -000) and reserve a count of zero for blanks.
+const Integer = struct {
+    offset: u32,
+    count: i32,
+
+    fn parse(bytes: Text, s: Text) ?Integer {
+        if (s.len == 0) return .{ .offset = 0, .count = 0 };
+        const start: usize = @intFromBool(s[0] == '-' or s[0] == '+');
+        if (start == s.len) return null;
+        var digits = s[start..];
+        for (digits) |ch| if (!std.ascii.isDigit(ch)) return null;
+        while (digits.len > 1 and digits[0] == '0') digits = digits[1..];
+        const n: i32 = @intCast(digits.len);
+        return .{
+            .offset = @intCast(@intFromPtr(digits.ptr) - @intFromPtr(bytes.ptr)),
+            .count = if (s[0] == '-' and digits[0] != '0') -n else n,
+        };
+    }
+
+    fn digitsOf(self: Integer, bytes: Text) Text {
+        return bytes[self.offset..][0..@abs(self.count)];
+    }
+};
+
+const Integers = struct {
+    bytes: Text,
+    keys: []const Integer,
+
+    fn left(self: Integers, i: usize, j: usize, desc: bool) bool {
+        const a = self.keys[i];
+        const b = self.keys[j];
+        if (b.count == 0) return true;
+        if (a.count == 0) return false;
+        if (a.count != b.count) return if (desc) a.count > b.count else a.count < b.count;
+        const cmp = std.mem.order(u8, a.digitsOf(self.bytes), b.digitsOf(self.bytes));
+        return if (desc != (a.count < 0)) cmp != .lt else cmp != .gt;
+    }
+};
 
 const Numbers = struct {
     values: []const f64,
@@ -233,6 +336,42 @@ test "numeric values and blanks stay stable in both directions" {
     }
 }
 
+test "signed integers keep equal spellings and absent fields in file order" {
+    const data = "id,n\na,-0010\nb,\nc,-2\nd,+09\ne, -0 \nf,-09\ng,000\nh\ni,09\nj,  \nk,-10\nl,2";
+    var d = try Table.init(t.allocator, data, .{});
+    defer d.deinit();
+    for ([_]bool{ false, true }) |desc| {
+        const o = try build(t.allocator, &d, true, .{ .column = 1, .descending = desc }, {}, never);
+        defer o.deinit();
+        try expectRows(o, if (desc) &.{ 4, 9, 12, 5, 7, 3, 6, 1, 11, 2, 8, 10 } else &.{ 1, 11, 6, 3, 5, 7, 12, 4, 9, 2, 8, 10 });
+    }
+}
+
+test "signed limits are distinct from blanks and survive a switch to digit comparison" {
+    const data = "9223372036854775807\n\n-9223372036854775808\n9223372036854775808\n-9223372036854775809\n-00009223372036854775808";
+    var d = try Table.init(t.allocator, data, .{});
+    defer d.deinit();
+    for ([_]bool{ false, true }) |desc| {
+        const o = try build(t.allocator, &d, false, .{ .column = 0, .descending = desc }, {}, never);
+        defer o.deinit();
+        try expectRows(o, if (desc) &.{ 3, 0, 2, 5, 4, 1 } else &.{ 4, 2, 5, 0, 3, 1 });
+    }
+}
+
+test "a decimal or exponent switches every key to the same finite float order" {
+    for ([_]Text{ ".0", "e0" }) |suffix| {
+        const data = try std.mem.concat(t.allocator, u8, &.{ "9007199254740993\n9007199254740992\n9007199254740992", suffix, "\n2" });
+        defer t.allocator.free(data);
+        var d = try Table.init(t.allocator, data, .{});
+        defer d.deinit();
+        for ([_]bool{ false, true }) |desc| {
+            const o = try build(t.allocator, &d, false, .{ .column = 0, .descending = desc }, {}, never);
+            defer o.deinit();
+            try expectRows(o, if (desc) &.{ 0, 1, 2, 3 } else &.{ 3, 0, 1, 2 });
+        }
+    }
+}
+
 test "a nonnumeric value switches the whole column to decoded ordinal text" {
     var d = try Table.init(t.allocator, "2\n10\n\n海\n\"2\"\n\"a\"\"b\"\n\"a\r\nb\"\na\n", .{});
     defer d.deinit();
@@ -257,7 +396,7 @@ test "allocation failure and cancellation release all partial orders" {
             defer o.deinit();
         }
     };
-    for ([_]Text{ "3\n1\n2\n0\n4", "1\n2\n3\n4\nx" }) |input| {
+    for ([_]Text{ "3\n1\n2\n0\n4", "3\n1\n2\n0\n9223372036854775808", "3\n1\n2\n0\n4.5", "1\n2\n3\n4\nx" }) |input| {
         var d = try Table.init(t.allocator, input, .{});
         defer d.deinit();
         try t.checkAllAllocationFailures(t.allocator, Trial.run, .{&d});

@@ -2,14 +2,16 @@
 
 [日本語](SHEET.ja.md) · [Grid API](DATA-GRID.md) · [Application](../examples/sheet.zig) · [Terminal tests](../tests/sheet.py)
 
-Run `zig build sheet` with Zig 0.14.1, or run `sheet` from the SDK's `bin` directory. With no file, the app opens a table of daylight hours. Move between cities and months. The graph follows the active cell. Hold Shift and move to calculate statistics over a rectangle.
+Run `zig build sheet` with Zig 0.14.1, or run `sheet` from the **v2.0.0 SDK**'s `bin` directory. Both support keyboard navigation, sorting, inspection and range export. Build **this checkout** for the [clickable shortcuts](HINT_BARS.md), revised column widths, empty and missing field markers, and range breakdown shown below.
+
+With no file, the app opens a table of daylight hours. Move between cities and months. The graph follows the active cell. Hold Shift and move to calculate statistics over a rectangle.
 
 <picture>
   <source media="(max-width: 700px)" srcset="sheet-narrow.png">
   <img src="sheet.png" alt="A heatmap of daylight hours by city and month, with Reykjavík selected.">
 </picture>
 
-In Reykjavík, daylight increases from 14 h 47 min on April 15 to 18 h 03 min on May 15. Press **Right** once to move from April to May, as in the [narrow capture](sheet-narrow.png). Press **g**, type `E3:F4` and press **Enter** to include both months and Stockholm. The four displayed values average 15.95 hours. Narrow windows show only the statistics that fit.
+In Reykjavík, daylight increases from 14 h 47 min on April 15 to 18 h 03 min on May 15. Press **Right** once to move from April to May, as in the [narrow capture](sheet-narrow.png). Press **g**, type `E3:F4` and press **Enter** to include both months and Stockholm. The [four selected values](sheet-range.png) average 15.95 hours. Narrow windows show only the statistics that fit. In this checkout, selecting a range replaces the solar chart with the range address and counts. Press **Space** to inspect F4, Stockholm in May (16.7 hours). **Tab** shows the original field `16.7`. Press **Esc** to return to the range, then move without Shift to see a single cell and its chart.
 
 The sample uses the 15th of each month in a non-leap year. The [model](../examples/sheet_sun.zig) approximates solar declination with a sine wave and a 23.44° tilt. The center of the sun crosses a level horizon at the two highlighted points. Times use **local solar noon**, without time zones, terrain or atmospheric refraction. Table cells show hours rounded to one decimal. Range statistics use the displayed data. The chart uses the unrounded model.
 
@@ -37,10 +39,30 @@ zig-out/bin/sheet routes.csv
 
 Sheet opens the source for reading. The first row supplies the headings. Use `--no-header` to include it in the data. `A1` is always the first **displayed data** cell. `IV` is column 256. Range endpoints are inclusive and can be entered in either direction. The overview shows the corresponding 1-based source record number, including the header, when space permits. A quoted multiline field still belongs to one record. In the grid, **↵** marks a line break and **⇥** marks a tab. These markers have no effect on the exported bytes.
 
+### Check which stops lack a note · current checkout
+
+```sh
+cat > stops.csv <<'CSV'
+route,minutes,change,notes,gate
+Bay,26,-2,Closed,D5
+Hill,18,1,,A2
+Harbor,33,0,NULL,B2
+East,120,3
+North,12,-3,Delayed by construction near the main entrance,D6
+CSV
+zig-out/bin/sheet --range D2:D4 stops.csv
+```
+
+1. At 56 columns all five headings fit. The selection reads `1 empty   1 missing   1 text`. Hill has an empty field (`""`), East ends before the notes column (`—`), and Harbor contains the literal text `NULL`. Only numeric cells contribute to the sum, mean, minimum and maximum.
+2. Press **g**, type `D5` and press **Enter**. North's note ends in an ellipsis in the grid. Press **Space** to read through “main entrance”, then **Esc** to return.
+3. Use **g** again to select `B1:C4`. Even at 36 columns, the summary shows the sum **199.00** and mean **24.88**. **Space** opens the active end, C4. The inspector identifies the `change` column and source record 5. **Esc** returns to the same range.
+
+Sheet samples up to 64 data rows for column widths and alignment. It right-aligns numeric columns and keeps identifiers with leading zeros left-aligned. A single long note uses spare space when available. After you drag a separator or adjust a width with **+** or **-**, resizing the window preserves your widths.
+
 ## Use it in a script
 
 ```sh
-zig-out/bin/sheet --print --sort B --range A1:B2 routes.csv
+zig-out/bin/sheet --print --sort B --range A1:B2 routes.csv | cat
 ```
 
 ```text
@@ -48,7 +70,22 @@ Hill,18
 "Bay, north",26
 ```
 
-`--sort` takes a column letter or pair of letters. Add `--desc` to reverse. Sorting runs before `--range`. A column sorts numerically when every nonblank value is a finite decimal, parsed as a 64-bit float. Other columns use decoded UTF-8 byte order. Equal keys retain file order. Empty, missing and ASCII-whitespace-only fields come last in both directions. An interactive sort follows the current source record and collapses the selection. Larger sorts run on a [cancellable worker](../examples/sheet_worker.zig).
+`--sort` takes a column letter or pair of letters. Add `--desc` to reverse. Sorting runs before `--range`. Equal keys retain file order. Empty, missing and ASCII-whitespace-only fields come last in both directions. An interactive sort follows the current source record and collapses the selection. Larger sorts run on a [cancellable worker](../examples/sheet_worker.zig).
+
+**Integer sorting in this checkout.** These events are one nanosecond apart. The command returns `1712345678123456788,first`. The v2.0.0 SDK converts both timestamps to the same 64-bit float and keeps the later event first.
+
+```sh
+printf 'timestamp,event\n1712345678123456789,later\n1712345678123456788,first\n' |
+  zig-out/bin/sheet --print --sort A --range A1:B1 - | cat
+```
+
+The interactive and command-line sorts choose one comparison rule for the whole column.
+
+1. If every nonblank field contains only ASCII digits with an optional leading `+` or `-` after trimming ASCII whitespace, Sheet compares integers exactly up to the field size limit. Leading zeros do not change the value. `-0`, `0` and `+00` tie.
+2. Otherwise, if every nonblank field is a decimal literal that converts to a finite 64-bit float, the entire column uses 64-bit floating-point comparison. Even one decimal point or exponent, such as `2.0` or `2e0`, can cause distinct large integers to tie.
+3. All other columns use decoded UTF-8 byte order, preserving whitespace in nonblank fields.
+
+Range statistics still use 64-bit floating point. Large integers can round, and fields outside the finite range are counted as text. Export the original fields if you need exact totals.
 
 To pick the range interactively, keep both pipeline streams separate from the terminal.
 
@@ -56,7 +93,7 @@ To pick the range interactively, keep both pipeline streams separate from the te
 cat routes.csv | zig-out/bin/sheet --tty - > chosen.csv
 ```
 
-Press **g**, type `A1:B2`, press Enter to select the range and press Enter again after the view updates to export it. The app restores the terminal before writing. With a terminal on stdout, Enter inspects the cell. With redirected stdout and `--tty`, Enter writes data rows in display order. A cancelled selection produces no output. Use a foreground controlling terminal on Linux or macOS, or an attached console on Windows.
+Press **g**, type `A1:B2`, press Enter to select the range and press Enter again after the view updates to export it. The app restores the terminal before writing. With a terminal on stdout, Enter inspects the cell. With redirected stdout and `--tty`, Enter writes data rows in display order. **Space** always inspects without exporting. In this checkout, you can also press and release on **Enter Export**. Releasing outside the shortcut or dragging a selection over it leaves the app open. A cancelled selection produces no output. Use a foreground controlling terminal on Linux or macOS, or an attached console on Windows.
 
 - `-` reads stdin. Select tab-separated data with `--tsv` or a `.tsv` extension. `--csv` overrides the extension.
 - `--print` requires redirected stdout. With no range it writes every data row. Original field bytes, quoting and embedded newlines survive. Record endings become LF. Missing fields are padded with empty cells. The file BOM and headings are omitted.

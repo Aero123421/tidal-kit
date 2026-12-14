@@ -22,6 +22,7 @@ const usage =
     \\  --mono                  Use monochrome cells
     \\  --images=auto|cells|kitty|sixel|sixel:12x24
     \\  Arrows move, Shift extends, g selects an address, s sorts, ? shows keys.
+    \\  Enter inspects or exports to a --tty pipe. Space always inspects.
     \\  Input limits: 16 MiB, 1M records, 256 columns, 8M fields, 64 KiB per field.
     \\
 ;
@@ -165,7 +166,7 @@ fn run(a: std.mem.Allocator, config: Config) !void {
         .protocol = config.images.protocol,
         .sixel_cell = config.images.cell,
         .app = .{
-            .terminal = .{ .standalone = true, .focus = true, .mouse = true, .controlling_tty = config.mode == .tty },
+            .terminal = .{ .standalone = true, .focus = true, .mouse = true, .hover = true, .controlling_tty = config.mode == .tty },
             .mode = mode,
             .waker = if (background) &wake else null,
             .max_redraw_fps = 60,

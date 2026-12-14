@@ -76,6 +76,8 @@ pub fn write(self: *const Table, range: Grid.Selection, writer: anytype) !void {
 }
 
 pub const Stats = struct {
+    empty: usize = 0,
+    missing: usize = 0,
     count: usize = 0,
     sum: f64 = 0,
     low: f64 = std.math.inf(f64),
@@ -91,10 +93,17 @@ pub fn stats(self: *const Table, range: Grid.Selection) ?Stats {
     var budget: usize = 128 * 1024;
     for (range.row_start..range.row_end) |i| {
         for (range.column_start..range.column_end) |j| {
-            const field = self.data.cell(self.order.source(i), j) orelse continue;
+            const field = self.data.cell(self.order.source(i), j) orelse {
+                result.missing += 1;
+                continue;
+            };
             if (field.raw().len > budget) return null;
             budget -= field.raw().len;
             const raw = field.value(&.{}) catch continue;
+            if (raw.len == 0) {
+                result.empty += 1;
+                continue;
+            }
             const x = Order.number(raw) orelse continue;
             result.low = @min(result.low, x);
             result.high = @max(result.high, x);
