@@ -28,6 +28,8 @@ The [runner](../tests/arm64.py) ran all 24 ReleaseSafe binaries from `dist/linux
 | --- | --- |
 | Zig Debug core tests | 843 passed |
 | Three C11 clients of the packaged shared libraries | 299 ABI references linked, both version calls passed, grid and pixel smoke tests passed |
+| [C and Wasm](../tests/portable_outputs.py) | Nine C programs ran under QEMU in both link modes. Each set produced 60,015 bytes identical to the host Node/Wasm output, including editor, SVG, RGB and PNG results |
+| [Generated C apps](C.md) | Counter and Queue tests passed. Help text and snapshots matched Linux x86-64 |
 | Go 1.24.4 with cgo | 219 binding tests and examples plus 8 Jobs tests passed in each link mode |
 | Rust 1.74.0 on `aarch64-unknown-linux-gnu` | With `pixels` enabled, 2 unit tests, 230 integration tests and 26 example tests passed in each link mode. Standalone clients passed 13 PTY cases per mode. Projects and Compose snapshots matched their Linux x86-64 Rust equivalents. Cross-target doctests were skipped. |
 | Static C11 client | The grid smoke test ran on QEMU with no shared library search path set |
@@ -45,6 +47,8 @@ Run the checks against a staged distribution with the following command. Install
 
 ```sh
 python3 tests/arm64.py --prefix dist/linux-arm64 --apps --go
+python3 tests/portable_outputs.py --prefix dist/linux-arm64 --qemu-sysroot /usr/aarch64-linux-gnu
+python3 tests/portable_outputs.py --prefix dist/linux-arm64 --qemu-sysroot /usr/aarch64-linux-gnu --static
 ```
 
 The C and Go clients use the supplied headers and shared libraries. When the SDK includes `libtidal_static.a`, the runner also links and executes a C client and the Go suite with the archive. The runner checks the packaged applications whenever the prefix contains a `bin` directory. Use `--apps` to require them even if the directory is missing.

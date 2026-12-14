@@ -48,7 +48,20 @@ DLL の検査には `bin/tidal.dll` が必要です。Wine 10 では `GetProcess
 
 ## 2.0.0 候補で確認した範囲
 
-2.0.0 候補の検証で、Linux 上の Wine 10 で Win32 コンソールを 39 回起動しました。内訳は [同梱の検査](../tests/platform_console.py) 3 件、アプリの操作 24 件、Compose の単語選択 12 件です。Windows 実機、物理キーボード、IME での試験は残っています。
+配布版の Windows x64 バイナリを Linux 上の Wine 10 で起動しました。Windows 実機、物理キーボード、IME での確認は残っています。各テストは [Windows Terminal での確認](#windows-terminal-で手動確認する) と組み合わせてください。
+
+| 対象 | 確認した範囲 |
+| --- | --- |
+| コマンド | [検査ツール](../tools/verify.py)で全 24 本の `-h` と `--help`、非対話出力 18 件を確認。別に Windows 版 Python 3.12.10 でログ、CSV、画像、曲線、配色などの非対話試験 42 件に合格。POSIX 端末が必要な試験は除外 |
+| C11 | インポートライブラリ、DLL 直接リンク、静的リンクの 25 本を実行。うち [9 分野](../tests/portable_outputs.py)の描画と編集の出力は共有・静的の各 60,015 バイトが Linux x64 と一致。追加で [Queue](../examples/test_queue.c) と [Counter](../examples/test_counter.c) の操作試験が通り、ヘルプとスナップショットも改行コードを揃えると一致 |
+| Rust 1.74.0 | `pixels` 有効。DLL 版と静的版のそれぞれで 42 本の実行ファイル、258 件に合格 |
+| Go 1.24.4 | `tidal_pixels` 有効。DLL 版と静的版のそれぞれでバインディング 248 件、6 作例 31 件に合格。Compose 内のサブテスト 3 件を別に数えると 282 件 |
+
+これらは Linux でのクロスビルドです。C と cgo は Zig 0.14.1 の `zig cc`、Rust は `x86_64-pc-windows-msvc` の標準ライブラリと `rust-lld`、テスト用の CRT とインポートライブラリを使いました。Visual Studio でのビルドと実行は別に確認が必要です。
+
+### コンソールと入力の検証履歴
+
+開発中の検証では Win32 コンソールを 39 回起動しました。内訳は [同梱の検査](../tests/platform_console.py) 3 件、アプリの操作 24 件、Compose の単語選択 12 件です。
 
 [Jobs](JOBS.md) の TSV 入力診断を変更した後、コードページ 437 と 65001 でそれぞれ End・Enter による `#100000` の出力、Esc による取り消しと端末復元を再検査しました。通常・UTF-8・10 万行の 3 種類のスナップショットと、入力エラーの 12 件で終了コード、標準出力、標準エラーが Linux x64 と一致しました。10 万行目の ID や名前と状態の不正な UTF-8 を含めて確認しています。
 
@@ -94,22 +107,23 @@ python tests/link_clients.py --target windows-x64 --run --report windows-c-clien
 
 | クライアント | 使用するファイル | 確認内容 |
 | --- | --- | --- |
-| `abi` | 両方の `.lib` | [ABI 1 の型と定数](../tests/compat.c)、106 関数への参照、両 ABI 番号 |
+| `abi` | 両方の `.lib` | [ABI 1 の型と定数](../tests/compat.c)、299 関数への参照、両 ABI 番号 |
 | `grid` | `tidal.lib` | 日本語の表示幅、再描画、サイズ変更 |
 | `pixels` | `tidal_pixels.lib` | マスク合成、テキスト描画、RGB バッファ |
 | `direct` | 両方の `.dll` | DLL のエクスポートに直接リンクし、`.lib` だけに残った関数を検出 |
 
-106 関数の参照が解決することと、各関数があらゆる引数で正しく動作することは別の検査です。ここで実行する操作は上表の範囲です。
+299 関数の参照が解決することと、各関数があらゆる引数で正しく動作することは別の検査です。ここで実行する操作は上表の範囲です。
 
 ## Windows x64 でソースから確認する
 
 ```powershell
-zig build apps native pixels -Doptimize=ReleaseSafe
+zig build apps native pixels wasm -Doptimize=ReleaseSafe
 python tools/verify.py --build zig-out --expect-host windows-x64 --terminal
 python tests/link_clients.py --target windows-x64 --prefix zig-out --run --report build-c-clients.json
+python tests/portable_outputs.py --prefix zig-out
 ```
 
-`--build` はビルド先を直接検査します。配布用 ZIP のチェックサム照合は行いません。Python パッケージ版 Zig では最初のコマンドの `zig` を `python -m ziglang` に置き換えます。
+`--build` はビルド先を直接検査します。配布用 ZIP のチェックサム照合は行いません。Python パッケージ版 Zig では最初のコマンドの `zig` を `python -m ziglang` に置き換えます。 出力比較には Node.js 20 以降も使います。
 
 ## 他の OS から 4 ターゲットを検査する
 
