@@ -390,3 +390,41 @@ test("reflow keeps IME and beforeinput attached to the same logical selection", 
     assert.equal(note.value, "abc 東京!");
   }
 });
+
+test("a detached beforeinput cannot cross a textarea remount or erase a new selection", async t => {
+  const { target, detach, line } = await setup(t);
+  const edit = { inputType: "insertText", data: "old" };
+  target.emit("beforeinput", edit);
+  detach();
+  const ui = await Tidal.create(24, 3), focus = new Focus(), next = ui.textArea({ value: "new" });
+  next.selectBytes(0, 3);
+  const paint = () => ui.draw(view(next, { id: "line" }), { focus });
+  paint();
+  const unbind = bindTextInput(target, focus, paint);
+  t.after(() => { unbind(); ui.destroy(); });
+  target.value = edit.data;
+  target.emit("input", edit);
+  assert.equal(target.value, "");
+  assert.equal(line.value, "");
+  assert.equal(next.selectedText, "new");
+  target.insert("fresh");
+  assert.equal(next.value, "fresh");
+});
+
+test("editor callbacks can synchronously unmount without a late redraw", async t => {
+  for (const name of ["onSubmit", "onEdit"]) {
+    const { ui, line, focus, target, detach } = await setup(t);
+    detach();
+    let draws = 0, closed = false;
+    const unbind = bindTextInput(target, focus, () => { draws++; });
+    ui.draw(view(line, { id: "field", [name]() {
+      unbind();
+      ui.destroy();
+      closed = true;
+    } }), { focus });
+    if (name === "onSubmit") target.key("Enter");
+    else target.insert("x");
+    assert.ok(closed);
+    assert.equal(draws, 0);
+  }
+});

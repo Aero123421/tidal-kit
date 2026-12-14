@@ -3,6 +3,9 @@
 import { clipboardEditor, inputSequence, pointerFrame, pointerOwner, tagInput } from "./input.js";
 
 const attached = new WeakMap();
+// A host can detach in beforeinput and immediately reuse the same element.
+// Remember only that an unfinished input must not reach the next editor.
+const interrupted = new WeakSet();
 const keys = new Map(Object.entries({
   Enter: "enter", Backspace: "backspace", Delete: "delete", Escape: "escape",
   ArrowLeft: "left", ArrowRight: "right", ArrowUp: "up", ArrowDown: "down",
@@ -24,11 +27,13 @@ export function bindTextInput(target, focus, redraw, { maxPasteBytes = 65536, cl
 
   if (!Array.isArray(clipboard)) throw new TypeError("Expected an array of clipboard editors");
   const allowed = new WeakSet(clipboard);
-  let started, preedit, echo, pending, confirming = false, blurred = false;
+  let started, preedit, echo, confirming = false, blurred = false;
+  let pending = interrupted.delete(target) ? null : undefined;
   function send(event, start) {
     const tag = start === undefined ? undefined : tagInput(event, start);
     if (!focus.dispatch(event)) return false;
-    redraw();
+    // onSubmit and onEdit can synchronously remove or replace this app.
+    if (attached.get(target) === handlers) redraw();
     return tag?.committed;
   }
   function paste(text, start) {
@@ -179,6 +184,7 @@ export function bindTextInput(target, focus, redraw, { maxPasteBytes = 65536, cl
   return function detach() {
     if (attached.get(target) !== handlers) return;
     attached.delete(target);
+    if (pending !== undefined || started !== undefined) interrupted.add(target);
     for (const [type, handle] of Object.entries(handlers)) target.removeEventListener(type, handle);
     target.value = "";
   };
