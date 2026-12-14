@@ -110,6 +110,7 @@ pub fn build(b: *std.Build) void {
         .{ "demo", "examples/demo.zig", true, "Try animation and text input" },
         .{ "studio", "examples/studio.zig", true, "Adjust a live animated landscape" },
         .{ "inspect", "examples/inspect.zig", true, "Compare PNG screenshots, zoom into changes and export a difference mask" },
+        .{ "contact-sheet", "examples/contact.zig", true, "Browse PNG thumbnails and print selected paths" },
         .{ "hybrid", "examples/hybrid.zig", true, "Switch between cell and pixel rendering" },
         .{ "film", "examples/studio_film.zig", false, "Export landscape frames" },
         .{ "bench", "bench/main.zig", false, "Measure cell renderer performance" },

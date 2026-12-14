@@ -12,7 +12,7 @@ from tempfile import TemporaryDirectory
 
 BASE = Path(__file__).resolve().parents[1]
 APPS = ("demo", "studio", "hybrid", "inspect", "scroll-form", "gallery", "editor", "logs", "sheet", "timings",
-        "easing", "palette", "projects", "commands", "jobs", "worker", "stream", "choose", "changes", "compose", "tidal-review")
+        "easing", "palette", "contact-sheet", "projects", "commands", "jobs", "worker", "stream", "choose", "changes", "compose", "tidal-review")
 POSIX_TARGETS = ("linux-x64", "linux-arm64", "macos-arm64")
 STATIC_TARGETS = (*POSIX_TARGETS, "windows-x64")
 
