@@ -2262,6 +2262,9 @@ async function sixelSession(t) {
 
 test("runSession sends exact SIXEL pane sizes, preserves the editor cursor and clears on resize and exit", async t => {
   const { ui, host, stdout, wasm, ctx } = await sixelSession(t);
+  // Force the encoder to yield between SIXEL bands, even on a fast host.
+  let now = 0;
+  t.mock.method(performance, "now", () => now += 6);
   const sixelCell = { width: 7, height: 9 };
   const dims = [];
   let redraw, frames = 0, title = "A";
@@ -2270,6 +2273,10 @@ test("runSession sends exact SIXEL pane sizes, preserves the editor cursor and c
     return wasm._tidal_images_begin_exact(ptr, w, h);
   } }, {
     images: "sixel", sixelCell,
+    // This callback runs after presentation, including any asynchronous
+    // SIXEL writes. Returning false keeps redraws under test control.
+    fps: 60,
+    animating() { frames++; return false; },
     draw(grid, frame) {
       redraw = frame.redraw;
       assert.deepEqual(frame.cellPixels, { width: 7, height: 9 });
@@ -2279,7 +2286,6 @@ test("runSession sends exact SIXEL pane sizes, preserves the editor cursor and c
       const pane = grid.region({ x: 1, y: 1, width: grid.width - 2, height: 2 });
       assert.equal(pane.measureImage().kind, "measured");
       pane.drawRGB(1, 1, Uint8Array.of(255, 255, 255), { fit: "stretch" });
-      frames++;
     },
   }, host, ctx);
   async function wire(n) {
