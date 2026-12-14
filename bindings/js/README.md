@@ -554,6 +554,15 @@ Pass a theme to `ui.draw`, `region.draw` or a subtree such as `column({ theme: t
 
 The two high-contrast presets provide at least 7:1 for text and 3:1 for borders and progress bars in RGB and the standard xterm 256-color palette. Disabled buttons, editors, pickers and sliders use italics in these presets to preserve contrast. Other presets and monochrome use dim text. Custom views receive `bounds.disabled` and choose their own cue. Recheck contrast after overriding colors. Setting `edge` colors panel borders and the progress track, with `accent` for the fill. Buttons and selections use `surface`. A `LineEditor` in `view(editor, { id: "query" })` inherits the theme. In monochrome, focused buttons and carets use reverse video and selected text stays underlined. `SessionView` keeps its own `"light"` and `"dark"` themes.
 
+To use your own colors, create a theme once per palette change on a screen or region.
+
+```js
+const theme = ui.themeFromColors({ bg: 0xfffaf5, fg: 0x393334, accent: 0xdd6143, highContrast: true });
+ui.draw(tree, { theme, focus });
+```
+
+The frozen theme keeps `bg` and adjusts `fg` and `accent` when needed. Text colors meet 4.5:1 against both `bg` and `surface` in RGB and xterm indexed color. Progress fill meets 3:1 against its track. With `highContrast: true`, text meets 7:1 and borders meet 3:1 against `bg`. If the background cannot support the requested contrast, the method throws `RangeError`. Try a lighter or darker background.
+
 ### Color a reading and scroll its details
 
 Build the scale once per palette. This example uses a live screen `ui`, whole percentages from 0 to 100 and a nonnegative row offset.

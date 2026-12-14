@@ -78,6 +78,13 @@ export interface RGBPlacement extends Bounds {
   /** Letterbox color, default black. */
   background?: Color;
 }
+export interface ThemeColors {
+  bg: Color;
+  fg: Color;
+  accent: Color;
+  /** Require 7:1 text contrast and 3:1 borders. Defaults to 4.5:1 text. */
+  highContrast?: boolean;
+}
 export interface Theme extends Style {
   accent?: Color;
   muted?: Color;
@@ -284,6 +291,9 @@ export declare class Tidal {
   wrappedText(value: string, options?: WrappedTextOptions): number;
   /** Sample 1..256 evenly spaced OKLab stops into an independent 1..65536 color palette. */
   colorScale(stops: readonly Color[] | Uint32Array, size: number): Uint32Array;
+  /** Keep the background and adjust inks for RGB and xterm indexed color.
+   * Throws RangeError if the requested contrast cannot be met. */
+  themeFromColors(colors: ThemeColors): Readonly<Required<Theme>>;
   /** Contrast from 1 to 21 in the current or supplied mode. Null in monochrome. */
   contrastRatio(a: Color, b: Color, mode?: Mode): number | null;
   /** Pick a foreground in the current or supplied mode. Defaults to black and white.
@@ -379,7 +389,7 @@ export declare class Region {
 }
 export interface Region extends Pick<Tidal,
   "width" | "height" | "supportsDrawRGB" | "supportsRestyle" | "restyle" | "region" | "measure" | "fittedWidth" | "find" | "clear" |
-  "wrappedHeight" | "wrappedText" | "trace" | "colorScale" | "contrastRatio" | "ink" |
+  "wrappedHeight" | "wrappedText" | "trace" | "colorScale" | "themeFromColors" | "contrastRatio" | "ink" |
   "ansiLine" | "ansiWidth" | "cellAt" | "textCursor" | "setTextCursor" | "clearTextCursor" |
   "fill" | "text" | "panel" | "progress" | "line" | "drawRGB" | "measureImage" | "paneMap" | "draw" | "inspect"> {}
 

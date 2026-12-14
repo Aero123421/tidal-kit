@@ -166,3 +166,83 @@ test("disabled controls stay distinct from unfocused fields in nested themes and
     }
   }
 });
+
+test("custom disabled styles require contrast on both backgrounds in both modes", async t => {
+  const ui = await Tidal.create(10, 1);
+  t.after(() => ui.destroy());
+  const off = button("Off", { id: "off", disabled: true });
+  const attrs = theme => {
+    ui.draw(off, { theme });
+    return ui.cellAt(4, 0).attrs;
+  };
+  const base = { bg: 0, surface: 0, muted: 0xdddddd };
+  assert.equal(attrs(base), Attr.italic);
+  assert.equal(attrs({ ...base, surface: 0x777777 }), Attr.dim);
+  assert.equal(attrs({ ...base, bg: 0x777777 }), Attr.dim);
+  // This gray reaches 7:1 against black in RGB but misses it on xterm.
+  assert.equal(attrs({ ...base, muted: 0x959595 }), Attr.dim);
+  ui.setMode("mono");
+  assert.equal(attrs(base), Attr.dim);
+});
+
+test("legacy modules keep preset disabled cues without palette or contrast exports", async t => {
+  const instantiate = WebAssembly.instantiate;
+  t.mock.method(WebAssembly, "instantiate", async (...args) => {
+    const { exports } = await instantiate(...args);
+    return { exports: { ...exports, tidal_theme_from_colors: undefined, tidal_contrast_ratio: undefined } };
+  });
+  const ui = await Tidal.create(12, 1);
+  t.after(() => ui.destroy());
+  const off = button("Off", { id: "off", disabled: true });
+  assert.throws(() => ui.themeFromColors({ bg: 0, fg: 1, accent: 2 }), /matching/);
+  ui.draw(off, { theme: themes.highContrastLight });
+  assert.equal(ui.cellAt(5, 0).attrs, Attr.italic);
+  ui.draw(off);
+  assert.equal(ui.cellAt(5, 0).attrs, Attr.dim);
+});
+
+test("themeFromColors keeps light and dark backgrounds and makes controls readable", async t => {
+  const ui = await Tidal.create(16, 3), pane = ui.region({ x: 2, width: 12 });
+  t.after(() => ui.destroy());
+  for (const bg of [0x101820, 0xfffaf5]) for (const highContrast of [false, true]) {
+    // Both requested inks are intentionally invisible.
+    const options = { bg, fg: bg, accent: bg, highContrast };
+    const theme = ui.themeFromColors(options);
+    assert.deepEqual(pane.themeFromColors(options), theme);
+    assert.ok(Object.isFrozen(theme));
+    assert.equal(theme.bg, bg);
+    assert.equal(theme.attrs, 0);
+    for (const mode of ["rgb", "indexed"]) {
+      for (const ink of [theme.fg, theme.accent, theme.muted])
+        for (const paper of [bg, theme.surface])
+          assert.ok(ui.contrastRatio(ink, paper, mode) >= (highContrast ? 7 : 4.5));
+      assert.ok(ui.contrastRatio(theme.accent, theme.edge, mode) >= 3);
+      if (highContrast) assert.ok(ui.contrastRatio(theme.edge, bg, mode) >= 3);
+      ui.setMode(mode);
+      pane.draw(column({}, text("Body"), button("Off", { id: "off", disabled: true }), progress(0.5)),
+        { theme: { ...theme } });
+      assert.equal(pane.cellAt(0, 0).fg, theme.fg);
+      assert.equal(pane.cellAt(5, 1).bg, theme.surface);
+      if (highContrast) assert.equal(pane.cellAt(5, 1).attrs, Attr.italic);
+      assert.equal(pane.cellAt(0, 2).bg, theme.edge);
+    }
+  }
+});
+
+test("palette validation leaves the diff intact and returns independent styles", async t => {
+  const ui = await Tidal.create(8, 1);
+  t.after(() => ui.destroy());
+  ui.text(0, 0, "stable");
+  ui.render();
+  const colors = { bg: 0, fg: 0xffffff, accent: 0x51e3c2 };
+  const theme = ui.themeFromColors(colors);
+  assert.deepEqual(theme, ui.themeFromColors({ ...colors, highContrast: false }));
+  const saved = { ...theme };
+  for (const bad of [{ bg: -1 }, { fg: 0x1000000 }, { accent: 1.5 }, { bg: 0x808080, highContrast: true }])
+    assert.throws(() => ui.themeFromColors({ ...colors, ...bad }), RangeError);
+  assert.throws(() => ui.themeFromColors({ ...colors, highContrast: 1 }), TypeError);
+  ui.measure("a".repeat(1 << 20));
+  assert.deepEqual(theme, saved);
+  assert.equal(ui.render().length, 0);
+  assert.throws(() => ui.region().themeFromColors({ ...colors, get accent() { ui.destroy(); return 0; } }), /closed/);
+});

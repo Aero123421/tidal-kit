@@ -611,6 +611,22 @@ export class Tidal {
     return true;
   }
 
+  themeFromColors({ bg, fg, accent, highContrast = false }) {
+    this.#open();
+    const w = this.#wasm;
+    if (!w.tidal_theme_from_colors) throw new Error("themeFromColors requires a matching tidal.wasm");
+    if (typeof highContrast !== "boolean") throw new TypeError("Expected boolean highContrast");
+    const ptr = this.#words(6);
+    if (!w.tidal_theme_from_colors(rgb(bg), rgb(fg), rgb(accent), Number(highContrast), ptr))
+      throw new RangeError("Cannot meet the requested contrast with this background in RGB and indexed color");
+    const out = new DataView(w.memory.buffer, ptr, 24);
+    return Object.freeze({
+      bg: out.getUint32(0, true), fg: out.getUint32(4, true), muted: out.getUint32(8, true),
+      edge: out.getUint32(12, true), accent: out.getUint32(16, true), surface: out.getUint32(20, true),
+      attrs: 0,
+    });
+  }
+
   contrastRatio(a, b, mode = this.#mode) {
     this.#open();
     if (!this.#wasm.tidal_contrast_ratio) throw new Error("contrastRatio requires a matching tidal.wasm");
@@ -763,6 +779,7 @@ export class Region {
   paneMap(width, height, bounds) { return this.#ui.paneMap(width, height, cellRect(this, imageBounds(bounds))); }
   trace(values, options) { return drawTrace(this.#ui, this, values, options); }
   colorScale(stops, size) { return this.#ui.colorScale(stops, size); }
+  themeFromColors(options) { return this.#ui.themeFromColors(options); }
   contrastRatio(a, b, mode) { return this.#ui.contrastRatio(a, b, mode); }
   ink(bg, dark, light, mode) { return this.#ui.ink(bg, dark, light, mode); }
   wrappedHeight(value, width = this.width, options) { return this.#ui.wrappedHeight(value, width, options); }
@@ -2488,11 +2505,19 @@ function paintTree(ui, node, { x = 0, y = 0, width = ui.width, height = ui.heigh
   if (ctx.listFrame) ctx.listFrame.painted = true;
 }
 
-function disabledAttrs(ui, theme) {
-  // High-contrast text must retain the palette's contrast after rendering.
-  const contrast = (theme.bg === themes.highContrastDark.bg && theme.muted === themes.highContrastDark.muted) ||
-    (theme.bg === themes.highContrastLight.bg && theme.muted === themes.highContrastLight.muted);
-  return contrast && screenMode(ui) !== "mono" ? Attr.italic : Attr.dim;
+function disabledAttrs(ui, { bg, surface, muted }) {
+  if (screenMode(ui) === "mono") return Attr.dim;
+  // Preserve contrast even if a caller copied a generated theme. The
+  // built-in high-contrast palettes also work on older Wasm.
+  if (!inputCore(ui).tidal_contrast_ratio) {
+    const high = (bg === themes.highContrastDark.bg && muted === themes.highContrastDark.muted) ||
+      (bg === themes.highContrastLight.bg && muted === themes.highContrastLight.muted);
+    return high ? Attr.italic : Attr.dim;
+  }
+  for (const mode of ["rgb", "indexed"]) {
+    if (ui.contrastRatio(muted, bg, mode) < 7 || ui.contrastRatio(muted, surface, mode) < 7) return Attr.dim;
+  }
+  return Attr.italic;
 }
 
 function paint(ui, rec, focused) {
