@@ -68,7 +68,8 @@ class TestPixels(unittest.TestCase):
         self.assertEqual(saved, b"\0abcde")
         self.assertEqual(data, saved)
         p.close()
-        for operation in (p.rgb, p.clear, lambda: p.width, lambda: p.measure("a"), lambda: p.color_at(0, 0)):
+        for operation in (p.rgb, p.clear, p.encode_png, lambda: p.width,
+                          lambda: p.measure("a"), lambda: p.color_at(0, 0)):
             with self.assertRaises(RuntimeError):
                 operation()
 
@@ -77,7 +78,7 @@ class TestPixels(unittest.TestCase):
             for fn in (copy.copy, copy.deepcopy, pickle.dumps):
                 with self.assertRaises(TypeError):
                     fn(p)
-            for fn in (p.rgb, p.close, lambda: p.pixel(1, 0, 1)):
+            for fn in (p.rgb, p.close, p.encode_png, lambda: p.pixel(1, 0, 1)):
                 with self.assertRaises(RuntimeError):
                     pool.submit(fn).result()
             self.assertEqual(p.rgb(), bytes(6))
@@ -278,6 +279,32 @@ class TestPixels(unittest.TestCase):
             self.assertEqual(p.rgb(), saved)
             p.load_png(tall, allow_tall=True, max_height=3)
             self.assertEqual((p.width, p.height, p.rgb()), (1, 3, b"\xff" * 9))
+
+    def test_png_owned_bytes_and_exact_round_trip(self):
+        rgb = bytes(range(18))
+        with PixelSurface(3, 2) as p:
+            p.write_rgb(rgb)
+            with p.clip(1, 0, 1, 1):
+                png = p.encode_png()
+            self.assertIsInstance(png, bytes)
+            self.assertEqual(png, p.encode_png())
+            self.assertEqual(p.rgb(), rgb)
+            p.clear()
+            self.assertNotEqual(png, p.encode_png())
+            p.kitty(1, 3, 2)
+            p.resize(1, 1)
+        self.assertTrue(png.startswith(b"\x89PNG\r\n\x1a\n"))
+        self.assertEqual(struct.unpack_from(">IIBBBBB", png, 16), (3, 2, 8, 2, 0, 0, 0))
+        with PixelSurface(1, 1) as decoded:
+            decoded.load_png_exact(png)
+            self.assertEqual((decoded.width, decoded.height, decoded.rgb()), (3, 2, rgb))
+
+    def test_png_encoding_failure_never_returns_old_bytes(self):
+        with PixelSurface(1, 1) as p:
+            p.encode_png()
+            with patch.object(p._lib, "tidal_pixels_encode_png", return_value=0):
+                with self.assertRaisesRegex(RuntimeError, "PNG encoding failed"):
+                    p.encode_png()
 
     def test_kitty_owned_bytes(self):
         with PixelSurface(1, 1) as p:
@@ -710,7 +737,7 @@ class TestCellImages(unittest.TestCase):
                 if name == "tidal_field_create" and not self.has_field:
                     raise AttributeError(name)
                 if name in ("tidal_draw_rgb", "tidal_measure_image", "tidal_pixels_load_png_status",
-                            "tidal_pixels_set_atlas", "tidal_pixels_metrics",
+                            "tidal_pixels_set_atlas", "tidal_pixels_metrics", "tidal_pixels_encode_png",
                             "tidal_pixels_color_at", "tidal_pixels_path_bounds", "tidal_pixels_transform_point",
                             "tidal_pixels_sample_gradient", "tidal_pixels_paint_rect",
                             "tidal_pixels_fill_gradient", "tidal_pixels_stroke_gradient",
@@ -855,6 +882,8 @@ class TestCellImages(unittest.TestCase):
                 png = rgba_png(1, 1, b"abc\xff")
                 p.load_png(png)
                 self.assertEqual(p.rgb(), b"abc")
+                with self.assertRaisesRegex(NotImplementedError, "PNG encoding"):
+                    p.encode_png()
                 with self.assertRaisesRegex(RuntimeError, "Rebuild"):
                     p.load_png_exact(png)
                 self.assertEqual(p.color_at(0, 0), 0x616263)

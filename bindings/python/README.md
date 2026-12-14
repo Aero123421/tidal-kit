@@ -1159,6 +1159,24 @@ If you already have packed RGB24 data, use `ui.draw_rgb(data, src_width, src_hei
 - `load_png(data, max_width=1280, max_height=960, background=0xFFFFFF)` fits a static 8-bit non-interlaced PNG without enlargement, flattens alpha and updates `width` and `height`. Limit input to 16 MiB and 16,777,216 pixels. Axes are at most 8,192, or up to 32,768 high with `allow_tall=True`. The output bounds must fit the surface limits. Decode failures preserve the image. Catch `PngError` and check its `status` against `PngStatus`.
 - For a known Kitty Graphics terminal, `kitty(image_id, cols, rows)` and `remove_kitty(image_id)` return independent command bytes. Use a unique nonzero 32-bit ID you own. The library sends nothing and never probes the terminal.
 
+### Save a PNG
+
+`encode_png()` returns independent `bytes`. This example closes the image before writing the file. Choose a new filename so `"xb"` can create it.
+
+```python
+from tidal import PixelSurface
+
+with PixelSurface(144, 32) as image:
+    image.clear(0x101935)
+    image.text(8, 6, "Backup  72%", 0x69E1E5, bold=True)
+    png = image.encode_png()
+
+with open("status.png", "xb") as output:
+    output.write(png)
+```
+
+The lossless, non-interlaced RGB PNG covers the entire surface even inside `clip()`. Only pixels are saved. Large exports can exceed the 16 MiB input limit of `load_png()` and `load_png_exact()`. Older pixel libraries without the encoder raise `NotImplementedError`.
+
 ### Center a pixel label and check glyph coverage
 
 This example centers the ink horizontally with the baseline at pixel 24. It uses the English label when the Japanese glyph is missing. Try it first without an atlas.

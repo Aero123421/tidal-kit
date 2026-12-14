@@ -61,6 +61,7 @@ def check() -> None:
         assert_type(lane, PixelTrace)
         assert_type(lane.point(1, 8), Optional[tuple[float, float]])
         assert_type(pixels.color_at(0, 0), int)
+        assert_type(pixels.encode_png(), bytes)
 
 
 if __name__ == "__main__":

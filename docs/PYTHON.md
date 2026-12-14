@@ -676,6 +676,24 @@ with Tidal(40, 11) as ui:
 - `load_png(data, max_width=1280, max_height=960, background=0xFFFFFF)` は 8 ビット、非インターレースの静止 PNG を読み込みます。縦横比を保ち、必要な場合だけ縮小し、透過部分を背景色と合成して寸法を更新します。入力は 16 MiB、16,777,216 画素以内で各辺 8,192 以下です。`allow_tall=True` では入力の高さだけ 32,768 まで許可します。出力の上限には画像の寸法制限が適用されます。失敗時は元の画像が残ります。`PngError` の `status` を `PngStatus` と比較して原因を判定できます。
 - `kitty(image_id, cols, rows)` と `remove_kitty(image_id)` は Kitty Graphics 用の独立したバイト列を返します。対応を確認済みの端末だけに送り、アプリが所有する重複しない 1〜4,294,967,295 の ID を使います。自動送信や端末の検出は行いません。
 
+### PNG を保存する
+
+`encode_png()` は独立した `bytes` を返します。この例では画像を閉じてからファイルに書き込みます。`"xb"` は新規作成用なので、未使用のファイル名を指定します。
+
+```python
+from tidal import PixelSurface
+
+with PixelSurface(144, 32) as image:
+    image.clear(0x101935)
+    image.text(8, 6, "Backup  72%", 0x69E1E5, bold=True)
+    png = image.encode_png()
+
+with open("status.png", "xb") as output:
+    output.write(png)
+```
+
+`clip()` の中でも画像全体を 8 ビット RGB の非インターレース PNG として可逆圧縮します。保存するのは画素だけです。大きな画像では `load_png()` と `load_png_exact()` の入力上限 16 MiB を超えることがあります。エンコーダーのない旧ライブラリでは `NotImplementedError` が発生します。
+
 ### ラベルを中央に置き、足りない文字を確認する
 
 字形の範囲を使って左右の中央に配置し、ベースラインを上から 24 画素の位置にそろえます。「海」の字形がなければ英語のラベルを使います。まずはアトラスなしで試せます。

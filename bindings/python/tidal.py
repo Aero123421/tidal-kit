@@ -1586,6 +1586,8 @@ def _load_pixels(path):
     bind("kitty", u, p, u, u, u)
     bind("remove_kitty", u, p, u)
     bind("output", p, p)
+    if hasattr(lib, "tidal_pixels_encode_png"):
+        bind("encode_png", u, p)
     if hasattr(lib, "tidal_pixels_load_png_status"):
         bind("load_png_status", u, p, b, u, u, u, u, u)
     elif hasattr(lib, "tidal_pixels_load_png"):
@@ -2351,6 +2353,24 @@ class PixelSurface(_Owned):
             source = data if type(data) is bytes else view.tobytes()
             C.memmove(target, source, view.nbytes)
 
+    def _encoded(self, count: int, kind: str) -> bytes:
+        # PNG and Kitty encodings share a native buffer. Copy before returning.
+        data = self._lib.tidal_pixels_output(self._ctx) if count else None
+        if not data:
+            raise RuntimeError(f"{kind} encoding failed")
+        return C.string_at(data, count)
+
+    def encode_png(self) -> bytes:
+        """Return an owned RGB PNG of the full surface, ignoring the active clip.
+
+        Large images may exceed the PNG decoder's 16 MiB input limit.
+        """
+        ctx = self._ctx
+        encode = getattr(self._lib, "tidal_pixels_encode_png", None)
+        if encode is None:
+            raise NotImplementedError("Rebuild Tidal Pixels for PNG encoding")
+        return self._encoded(encode(ctx), "PNG")
+
     def load_png(self, data: _Buffer, *, max_width: int = 1280, max_height: int = 960,
                  background: int = 0xFFFFFF, allow_tall: bool = False) -> None:
         """Replace from PNG bytes, fitting within the bounds without enlargement."""
@@ -2638,10 +2658,7 @@ class PixelSurface(_Owned):
     def _kitty(self, fn, image_id, *placement):
         if not _uint(image_id, 0xFFFFFFFF):
             raise ValueError("Kitty image IDs must be nonzero")
-        n = fn(self._ctx, image_id, *placement)
-        if not n:
-            raise RuntimeError("Kitty command encoding failed")
-        return C.string_at(self._lib.tidal_pixels_output(self._ctx), n)
+        return self._encoded(fn(self._ctx, image_id, *placement), "Kitty command")
 
     def kitty(self, image_id: int, cols: int, rows: int) -> bytes:
         """Encode a full Kitty image at the cursor without performing I/O."""
