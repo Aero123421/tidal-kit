@@ -23,6 +23,8 @@ For a pipeline, try `zig-out/bin/compose | wc -c`. The editor stays on the [cont
 
 ## Embed the editor
 
+After cancelling a streamed paste, discard the remaining bytes through its end marker. Passing those events to the editor returns a rejection. A fresh begin followed by an immediate end is an empty paste and returns ignored. Both leave text, selection and revision unchanged.
+
 | Host | Create a 64 KiB draft | Example |
 | --- | --- | --- |
 | Zig 0.14.1 | `try ui.TextArea.init(allocator, "", 65536)`, then defer `deinit()` | [Compose](../examples/compose.zig) · [Form controls](COMPONENTS.md) |

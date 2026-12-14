@@ -29,13 +29,14 @@ def main():
     headers = prefix / "include"
     declared = set()
     inline = set()
-    for name in ("tidal.h", "tidal_pixels.h"):
+    for name in ("tidal.h", "tidal_pixels.h", "tidal_app.h"):
         data = (headers / name).read_bytes()
         if (ROOT / "include" / name).read_bytes() != data:
             raise ValueError(f"Stale installed header {headers / name}")
         code = re.sub(r"/\*.*?\*/|//[^\n]*", "", data.decode("utf-8"), flags=re.S)
-        declared.update(re.findall(r"\b(tidal_\w+)\s*\(", code))
-        inline.update(re.findall(r"\bstatic\s+inline\s+\w+\s+(tidal_\w+)\s*\(", code))
+        # Skip the action return type in the runner's function pointer.
+        declared.update(re.findall(r"\b(tidal_\w+)\s*\((?!\s*\*)", code))
+        inline.update(re.findall(r"\bstatic\s+inline\s+[\w\s*]+?\b(tidal_\w+)\s*\(", code))
     baseline = CLIENT.read_text(encoding="utf-8")
     names = re.findall(r"^API\((tidal_\w+),", baseline, re.M)
     extra = re.findall(r"^NATIVE_API\((tidal_\w+),", baseline, re.M)
@@ -44,7 +45,7 @@ def main():
         raise ValueError(f"Header-only API mismatch: {sorted(inline)} vs {sorted(helpers)}")
     declared -= inline
     checked = set(names + extra)
-    if len(names) < 160 or len(checked) < 227 or len(names + extra) != len(checked):
+    if len(names) < 215 or len(checked) < 298 or len(names + extra) != len(checked):
         raise ValueError("Invalid ABI 1 baseline")
     if checked != declared:
         raise ValueError(f"Unverified declarations: {sorted(declared - checked)}, "

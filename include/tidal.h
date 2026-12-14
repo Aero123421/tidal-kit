@@ -737,7 +737,9 @@ uint32_t tidal_textarea_text(const tidal_textarea *editor, uint8_t *out, uint32_
 uint32_t tidal_textarea_state(const tidal_textarea *editor, uint32_t out[5]);
 uint32_t tidal_textarea_event(tidal_textarea *editor, const uint32_t words[6]);
 /* Abandon only an unfinished paste, for example when removing a field
- * during an input batch. Preserves text, revision, history and selection. */
+ * during an input batch. Preserves text, revision, history and selection.
+ * A paste byte or end without an active paste returns TIDAL_EDIT_REJECTED.
+ * A complete empty paste (begin followed by end) is TIDAL_EDIT_IGNORED. */
 void tidal_textarea_cancel_paste(tidal_textarea *editor);
 uint32_t tidal_textarea_draw(tidal_textarea *editor, tidal_ctx *ctx, const tidal_rect *area,
                              uint32_t focused, const tidal_theme *theme);

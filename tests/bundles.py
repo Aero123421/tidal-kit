@@ -96,6 +96,8 @@ def evidence(version):
     # A locally rebuilt SDK may have valid binaries with different hashes.
     # Only request this comparison for the exact build under review.
     reports = ROOT / "reports"
+    baseline = (ROOT / "tests/compat.c").read_text(encoding="utf-8")
+    abi_symbols = len(re.findall(r"^(?:NATIVE_)?API\(tidal_\w+,", baseline, re.M))
     targets = {*POSIX_TARGETS, "windows-x64"}
     for name, expected in (("c-client-links", targets), ("c-client-linux", {"linux-x64"})):
         report = json.loads((reports / f"{name}-{version}.json").read_bytes())
@@ -105,7 +107,7 @@ def evidence(version):
         for item in checks:
             target = item["target"]
             clients = {"abi", "grid", "pixels"}
-            paths = {"include/tidal.h", "include/tidal_pixels.h"}
+            paths = {"include/tidal.h", "include/tidal_app.h", "include/tidal_pixels.h"}
             if target == "windows-x64":
                 clients.add("direct")
                 paths.update({"bin/tidal.dll", "bin/tidal_pixels.dll", "lib/tidal.lib", "lib/tidal_pixels.lib"})
@@ -113,7 +115,7 @@ def evidence(version):
                 ext = "dylib" if target.startswith("macos") else "so"
                 paths.update({f"lib/libtidal.{ext}", f"lib/libtidal_pixels.{ext}"})
             if (set(item["linked"]) != clients or set(item["sha256"]) != paths
-                    or item["abi_symbols"] < 106
+                    or item["abi_symbols"] != abi_symbols
                     or (name == "c-client-linux" and item["execution"] != "native")):
                 raise ValueError(f"Incomplete {target} client checks in {name}")
             for path, digest in item["sha256"].items():

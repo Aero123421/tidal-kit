@@ -336,6 +336,22 @@ API(tidal_transition_retarget, U, tidal_transition *, double, double, double, co
 API(tidal_transition_sample, U, tidal_transition *, double, U, double *);
 
 #if !defined(__wasm__)
+#include <tidal_app.h>
+VALUE(TIDAL_IGNORE, 0);
+VALUE(TIDAL_REDRAW, 1);
+VALUE(TIDAL_QUIT, 2);
+VALUE(TIDAL_FAIL, 3);
+INLINE_API(tidal_read_word, U, const U *);
+INLINE_API(tidal_decode_event, tidal_event, const U *);
+INLINE_API(tidal_mouse_center_x, double, const tidal_event *);
+INLINE_API(tidal_mouse_center_y, double, const tidal_event *);
+INLINE_API(tidal_no_color, int, void);
+INLINE_API(tidal_run, const char *, const tidal_program *, void *);
+_Static_assert(_Generic(((tidal_program *)0)->draw,
+    int (*)(void *, tidal_ctx *, tidal_rect): 1, default: 0), "tidal_program.draw");
+_Static_assert(_Generic(((tidal_program *)0)->update,
+    enum tidal_action (*)(void *, enum tidal_step, const tidal_event *): 1, default: 0),
+    "tidal_program.update");
 VALUE(TIDAL_LIVE_STDOUT, 1);
 VALUE(TIDAL_LIVE_STDERR, 2);
 VALUE(TIDAL_DONE, 0);
@@ -729,7 +745,18 @@ int check_textarea(void) {
     }
     CHECK(tidal_textarea_event(editor, (U[6]){TIDAL_PASTE_BEGIN}) == TIDAL_EDIT_IGNORED);
     CHECK(tidal_textarea_event(editor, (U[6]){TIDAL_PASTE_BYTE, 0, 'X'}) == TIDAL_EDIT_IGNORED);
+    const uint64_t prior = tidal_textarea_revision(editor);
+    U before[5];
+    uint8_t preserved[3];
+    CHECK(tidal_textarea_state(editor, before));
     tidal_textarea_cancel_paste(editor);
+    CHECK(tidal_textarea_event(editor, (U[6]){TIDAL_PASTE_BYTE, 0, 'Y'}) == TIDAL_EDIT_REJECTED);
+    CHECK(tidal_textarea_event(editor, (U[6]){TIDAL_PASTE_END}) == TIDAL_EDIT_REJECTED);
+    CHECK(tidal_textarea_revision(editor) == prior);
+    CHECK(tidal_textarea_state(editor, state) && !memcmp(state, before, sizeof state));
+    CHECK(tidal_textarea_text(editor, preserved, sizeof preserved) == 3 && !memcmp(preserved, "A\nB", 3));
+    /* A new, empty paste is valid. Its end has no edit to commit. */
+    CHECK(tidal_textarea_event(editor, (U[6]){TIDAL_PASTE_BEGIN}) == TIDAL_EDIT_IGNORED);
     CHECK(tidal_textarea_event(editor, (U[6]){TIDAL_PASTE_END}) == TIDAL_EDIT_IGNORED);
     CHECK(tidal_textarea_event(editor, (U[6]){TIDAL_PASTE_BEGIN}) == TIDAL_EDIT_IGNORED);
     for (U i = 0; i < sizeof paste - 1; i++)
