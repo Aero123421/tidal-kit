@@ -4,8 +4,11 @@ import type {
   Focus, KeyEvent, Layout, Painter, TextLayout, Tidal, ViewBounds, ViewController, ViewLayout,
 } from "tidal-kit";
 export { Attr, defaultTheme, themes } from "tidal-kit";
-export type { DesignPart, DesignState, DesignSystem, DesignSystemOptions, PartPatch, Theme } from "tidal-kit";
+export type { Theme } from "tidal-kit";
 export type { InputEvent, KeyEvent, MouseEvent, FocusEvent, PasteEvent, Painter, ViewBounds, ViewController } from "tidal-kit";
+// The optional recorder is available only when the installed core supports it.
+type Recording = Pick<DrawOptions, "recorder" & keyof DrawOptions>;
+
 export type BoxProps = BoxLayout & { children?: ReactNode };
 export type ContainerProps = Container & { children?: ReactNode };
 type Inline = string | number | bigint | null | boolean | undefined;
@@ -49,7 +52,7 @@ export function Progress(props: ProgressProps): ReactElement;
 export function Spacer(props: { flex?: number }): ReactElement;
 export function Spinner(props: SpinnerProps): ReactElement;
 export function VirtualList(props: VirtualListProps): ReactElement;
-export type RenderOptions = Omit<AppOptions, "draw" | "onEvent"> & Pick<DrawOptions, "recorder">;
+export type RenderOptions = Omit<AppOptions, "draw" | "onEvent"> & Recording;
 export interface Time extends Partial<Pick<Frame, "cellPixels" | "reducedMotion" | "requestFrame">> { readonly time: number; readonly delta: number; readonly focused?: boolean }
 export interface Size { readonly width: number; readonly height: number }
 export interface Session extends Controls {
@@ -80,7 +83,7 @@ export interface Root {
   /** Releases the React tree. Does not destroy the caller's Tidal instance. */
   unmount(): void;
 }
-export function createRoot(ui: Tidal, controls?: Partial<Controls> & Pick<DrawOptions, "recorder">): Root;
+export function createRoot(ui: Tidal, controls?: Partial<Controls> & Recording): Root;
 /** Node TTY. Auto-animates only when a frame hook is active unless fps is explicit. */
 export function render(element: ReactNode, options?: RenderOptions): Promise<void>;
 export const App: Readonly<{ render: typeof render }>;

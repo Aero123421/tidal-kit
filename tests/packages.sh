@@ -131,6 +131,21 @@ cp "$root/tests/adapter-forms.tsx" "$root/tests/adapter-hosts.mjs" .
 node_modules/.bin/tsc adapter-forms.tsx react-draft.tsx solid-draft.tsx --strict --exactOptionalPropertyTypes \
   --noUncheckedIndexedAccess --module NodeNext --target ES2022 --jsx react-jsx --lib ES2022,DOM --types react
 node --test adapter-hosts.mjs
+# Check the same packed adapters against the first supported peer when
+# history is available. Never fetch Git objects or require them in an SDK.
+peer=7928495c5b28f91a6332783d4a16f5ebc4cf3c80 # v2.0.0
+if [ -z "${1:-}" ] && GIT_NO_LAZY_FETCH=1 git -C "$root" cat-file -e "$peer:bindings/js" 2>/dev/null; then
+  (
+    mkdir -p peer/node_modules/tidal-kit
+    cp -R node_modules/tidal-kit-react node_modules/tidal-kit-solid peer/node_modules/
+    cp react-draft.tsx solid-draft.tsx adapter-hosts.mjs peer/
+    cd peer
+    GIT_NO_LAZY_FETCH=1 git -C "$root" archive "$peer:bindings/js" | tar -xf - -C node_modules/tidal-kit
+    ../node_modules/.bin/tsc react-draft.tsx solid-draft.tsx --strict --exactOptionalPropertyTypes \
+      --noUncheckedIndexedAccess --module NodeNext --target ES2022 --jsx react-jsx --lib ES2022,DOM --types react
+    node --test adapter-hosts.mjs
+  )
+fi
 # Compile the shipped CLI recipe without browser globals, then run it headlessly.
 awk '/^```ts$/ { recipe=1; next } recipe && /^```$/ { exit } recipe' node_modules/tidal-kit/README.md > query.mts
 test -s query.mts

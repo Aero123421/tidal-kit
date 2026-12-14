@@ -7,7 +7,10 @@ export {
   Attr, Viewport, box, button, column, defaultTheme, grid, modal, progress, row, spacer, stack, text, themes, view, virtualList,
 } from "tidal-kit";
 
-export type { DesignPart, DesignState, DesignSystem, DesignSystemOptions, PartPatch, Painter, Theme, ViewBounds, ViewController } from "tidal-kit";
+export type { Painter, Theme, ViewBounds, ViewController } from "tidal-kit";
+
+// The optional recorder is available only when the installed core supports it.
+type Recording = Pick<DrawOptions, "recorder" & keyof DrawOptions>;
 
 export interface Clock extends Partial<Pick<Frame, "cellPixels" | "reducedMotion" | "requestFrame">> {
   time: number;
@@ -34,5 +37,5 @@ export interface Root {
   /** Idempotent. Releases the Solid owner but leaves the surface usable. */
   dispose(): void;
 }
-export declare function mount(ui: Tidal, setup: Setup, controls?: Partial<Controls> & Pick<DrawOptions, "recorder">, initialFrame?: Clock): Root;
-export declare function render(setup: Setup, options?: Omit<AppOptions, "onEvent" | "draw"> & Pick<DrawOptions, "recorder">): Promise<void>;
+export declare function mount(ui: Tidal, setup: Setup, controls?: Partial<Controls> & Recording, initialFrame?: Clock): Root;
+export declare function render(setup: Setup, options?: Omit<AppOptions, "onEvent" | "draw"> & Recording): Promise<void>;

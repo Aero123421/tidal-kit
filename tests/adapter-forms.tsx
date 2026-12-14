@@ -1,9 +1,9 @@
 // Consumer checks for the packed adapters under strict, exact optionals.
-import type { Tidal } from "tidal-kit";
+import type { DesignSystem, DesignSystemOptions, Tidal, ViewRecorder } from "tidal-kit";
 import { LineEditor } from "tidal-kit/line-editor";
 import { TestScreen } from "tidal-kit/testing";
-import { Box, Text, View, useApp, type DesignSystem } from "tidal-kit-react";
-import { box, text, view, type DesignSystemOptions, type Setup } from "tidal-kit-solid";
+import { Box, Text, View, useApp, createRoot, render as react } from "tidal-kit-react";
+import { box, text, view, mount, render as solid, type Setup } from "tidal-kit-solid";
 
 declare const ui: Tidal;
 const line = new LineEditor();
@@ -49,3 +49,11 @@ ui.draw(text("Ready", { part: "success" }), { system });
 <Text part="notAPart">Unknown</Text>;
 // @ts-expect-error A system does not make an interactive editor anonymous.
 view(line, { system });
+
+declare const recorder: ViewRecorder;
+createRoot(ui, { recorder });
+mount(ui, setup, { recorder });
+void react(<Field />, { recorder });
+void solid(setup, { recorder });
+// @ts-expect-error The recorder must match the core's draw options.
+mount(ui, setup, { recorder: true });
