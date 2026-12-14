@@ -17,6 +17,8 @@ Monochrome still emits terminal controls for positioning and emphasis. Offer a p
 
 ## Follow focus without a mouse
 
+Use [directional focus](NAVIGATION.md) for a group of buttons or cards. Reserve arrow keys for the current editor when entering text.
+
 Resize a confirmation dialog until **Cancel** no longer fits but **Delete** does. If **Cancel** had focus and is still registered, focus pauses. Enter and Space cannot confirm **Delete**. Expand the dialog to restore **Cancel**, or use Tab, Shift+Tab or a click to pick a visible control. In a native app, keep registering the same enabled ID with a zero-sized rectangle through the resize.
 
 Removing, disabling or covering the control with another target can transfer focus to the first eligible control. An empty scope keeps the preferred ID without an active keyboard target. Use stable IDs, invalidate a replaced record and check the selected record again in the action handler.

@@ -1,6 +1,6 @@
 # Compose a terminal app in Zig
 
-Run `zig build projects` to try the [project review queue](../examples/projects.zig). Type to filter, move with ↑ and ↓, then press Enter to review a project. Tab to Cancel or press Esc to dismiss the dialog. Esc clears a filter before quitting. Uppercase Q quits immediately. Changes last for the session.
+Run `zig build projects` to try the [project review queue](../examples/projects.zig). Type to filter, move with ↑ and ↓, then press Enter to review a project. Use [Right](NAVIGATION.md) or Tab to reach Cancel. Esc dismisses the dialog. Esc clears a filter before quitting. Uppercase Q quits immediately. Changes last for the session.
 
 Use a [wrapping action bar](FLOW.md) to fit translated buttons on narrow screens. For a one-row footer, give [keyboard hints](HINTS.md) priorities and short labels. A [scrolling column](SCROLL-FORMS.md) keeps fields below the bottom edge reachable. To let people drag the boundary between views, use a [resizable split](SPLIT.md).
 

@@ -136,7 +136,7 @@ test "documentation controls receive real input" {
     (work / "data.zig").write_text(data, encoding="utf-8")
     translated = ("LOGS", "SHEET", "DATA-GRID", "POPOVERS", "VECTOR", "VIEWPORT",
                   "DOCUMENT", "TRACE", "CHOOSE", "MOTION", "SLIDER", "CANVAS", "HINTS", "LAYERS",
-                  "FORM-ROWS", "PALETTE", "GESTURES")
+                  "FORM-ROWS", "PALETTE", "GESTURES", "NAVIGATION")
     for name in ("JOBS", "TEST-SCREEN", "TEXT-WIDTH", "TEXT-SEARCH", "COMMANDS", "DIFF", "CHARTS",
                  "WORKERS", "GRAPHICS", "INSPECT", "PANES", "SPLIT", "FLOW", *translated):
         snippets = blocks(f"docs/{name}.md", "zig")
