@@ -698,9 +698,9 @@ export async function runSession(ui, wasm, {
         try { stdin.setRawMode(wasRaw); }
         finally {
           if (!stdout.destroyed && stdout.writable) {
-            // A stalled receiver may have only a partial DCS. Cancel it
-            // and leave synchronized output before restoring terminal modes.
-            const repair = interrupted && fixedCell && panes ? "\x18\x1b\\\x1b[?2026l"
+            // A stalled receiver may have only a partial Kitty APC or
+            // SIXEL DCS. Cancel it and leave synchronized output first.
+            const repair = interrupted && panes ? "\x18\x1b\\\x1b[?2026l"
               : interrupted && output ? "\x18\x1b\\" : "";
             if (!output) stdout.write(repair + reset());
             else {
