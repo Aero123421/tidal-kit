@@ -2,7 +2,7 @@
 import { fileURLToPath } from "node:url";
 import { mkdir, open, readFile, rmdir, stat, unlink } from "node:fs/promises";
 import { resolve, relative, join, dirname, extname, sep } from "node:path";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 
 const root = dirname(fileURLToPath(import.meta.url));
 const pkg = JSON.parse(await readFile(join(root, "package.json"), "utf8"));
@@ -72,29 +72,52 @@ async function asset(name) {
   return bytes;
 }
 
+// npm pack puts all members under package/. Only read the inventory, the
+// manifest and Wasm bytes. Never unpack the archive into the user's tree.
+function packageArchive(source) {
+  function tar(name) {
+    const args = name ? ["-xzOf", source, name] : ["-tzf", source];
+    const result = spawnSync("tar", args, { timeout: 10000, maxBuffer: 8 << 20, windowsHide: true });
+    if (!name && result.error?.code === "ENOENT") return null;
+    if (result.status !== 0)
+      throw new Error(`Cannot read ${name ?? "npm archive"} from ${source}. Point --local at a complete tidal-kit package.`);
+    return result.stdout;
+  }
+  const listing = tar();
+  if (!listing) return null;
+  const names = new Set(listing.toString().split(/\r?\n/));
+  const root = names.has("./package/package.json") ? "./package/" : "package/";
+  return { has: name => names.has(root + name), read: name => tar(root + name) };
+}
+
 async function localDependency(source, target, required, starterExports) {
   const info = await stat(source).catch(err => {
     throw new Error(`Cannot access --local ${source} (${err.code}). Choose a package directory or .tgz.`);
   });
-  if (info.isDirectory()) {
-    let local;
-    try { local = JSON.parse(await readFile(join(source, "package.json"), "utf8")); }
-    catch { throw new Error(`Expected a readable package.json in ${source}.`); }
-    if (local?.name !== pkg.name) throw new Error(`Expected a local tidal-kit package in ${source}.`);
-    // Check declared runtime files without importing or executing local code.
-    const localFiles = new Set(Array.isArray(local.files) ? local.files : []);
-    const declared = pkg.files.filter(f => /\.(js|wasm|d\.ts)$/.test(f) && localFiles.has(f));
-    for (const file of new Set(["index.js", "app.js", "tidal.wasm", ...required, ...declared])) {
-      const path = join(source, file);
-      const entry = await stat(path).catch(() => null);
-      if (!entry?.isFile() || !entry.size)
-        throw new Error(`Missing or empty ${path}. Point --local at a complete tidal-kit package.`);
-      if (file.endsWith(".wasm")) checkWasm(file, await readFile(path), starterExports, path);
-    }
-  } else if (!info.isFile() || !info.size || extname(source) !== ".tgz") {
+  if (!info.isDirectory() && (!info.isFile() || !info.size || extname(source) !== ".tgz"))
     throw new Error("Expected a local package directory or nonempty .tgz");
+  const dependency = "file:" + relative(target, source).split(sep).join("/");
+  const archive = info.isFile() ? packageArchive(source) : null;
+  if (info.isFile() && !archive) {
+    console.warn("tar is unavailable. Check the package with npm test after installing, or pass an unpacked directory to --local.");
+    return dependency;
   }
-  return "file:" + relative(target, source).split(sep).join("/");
+  const read = name => archive ? archive.read(name) : readFile(join(source, name));
+  let local;
+  try { local = JSON.parse(await read("package.json")); }
+  catch { throw new Error(`Expected a readable package.json in ${source}.`); }
+  if (local?.name !== pkg.name) throw new Error(`Expected a local tidal-kit package in ${source}.`);
+  // Check declared runtime files without importing or executing local code.
+  const localFiles = new Set(Array.isArray(local.files) ? local.files : []);
+  const declared = pkg.files.filter(f => /\.(js|wasm|d\.ts)$/.test(f) && localFiles.has(f));
+  for (const file of new Set(["index.js", "app.js", "tidal.wasm", ...required, ...declared])) {
+    const path = archive ? `${file} in ${source}` : join(source, file);
+    const found = archive ? archive.has(file) : await stat(path).then(entry => entry.isFile() && entry.size, () => false);
+    if (!found)
+      throw new Error(`Missing or empty ${path}. Point --local at a complete tidal-kit package.`);
+    if (file.endsWith(".wasm")) checkWasm(file, await read(file), starterExports, path);
+  }
+  return dependency;
 }
 
 // Read the whole starter before creating the destination. If a write fails,

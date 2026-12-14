@@ -458,6 +458,8 @@ When embedding `SessionView`, read `session.draftTarget` during composition or i
 
 `init` creates a new directory and copies the package into `vendor/tidal-kit`. It refuses to overwrite an existing directory. Pass `--local PATH` after the starter option to reference a trusted package directory or tarball instead.
 
+Use the CLI and package from the same build. Before creating a project, `init` checks the Wasm exports used by the selected starter. For `--local file.tgz` it reads the archive with the system `tar` command. If `tar` is unavailable, it prints a warning and leaves the check to `npm test` after installation. To run the check up front on that machine, use an unpacked package directory.
+
 | CLI command | What to try |
 | --- | --- |
 | `tidal init bytes` | Browse a file in hex and ASCII. Select a row with the mouse or jump to the end with End. |

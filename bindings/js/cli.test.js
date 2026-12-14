@@ -3,7 +3,7 @@ import { strict as assert } from "node:assert";
 import { execFileSync, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { join } from "node:path";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 
 const cli = fileURLToPath(new URL("./cli.js", import.meta.url));
@@ -158,6 +158,32 @@ test("init checks installed and local Wasm before writing, without importing loc
   }
   for (const name of ["agent", "session", "pixels", "embed"])
     run("init", join(scratch, name), "--" + name, "--local", sdk);
+});
+
+test("init checks an npm archive before creating a project, even with spaces in the path", t => {
+  if (spawnSync("tar", ["--version"]).error?.code === "ENOENT") return t.skip("No system tar");
+  const scratch = mkdtempSync(join(tmpdir(), "tidal archive "));
+  t.after(() => rmSync(scratch, { recursive: true, force: true }));
+  const copy = join(scratch, "copy"), sdk = join(scratch, "package");
+  const archive = join(scratch, "local package.tgz"), project = join(scratch, "project");
+  run("init", copy);
+  renameSync(join(copy, "vendor", "tidal-kit"), sdk);
+  writeFileSync(join(sdk, "index.js"), "throw Error('Do not import')");
+  const pack = () => execFileSync("tar", ["-czf", archive, "package"], { cwd: scratch });
+  pack();
+  run("init", join(scratch, "palette"), "--typescript", "--local", archive);
+  const core = join(sdk, "tidal.wasm"), bytes = readFileSync(core);
+  const offset = bytes.indexOf("tidal_theme_preset");
+  assert.ok(offset >= 0);
+  bytes.write("X", offset);
+  writeFileSync(core, bytes);
+  pack();
+  assert.throws(() => run("init", project, "--local", archive), /tidal_theme_preset/);
+  assert.equal(existsSync(project), false);
+  run("init", join(scratch, "pixels"), "--pixels", "--local", archive);
+  writeFileSync(archive, "not an npm archive");
+  assert.throws(() => run("init", project, "--local", archive), /npm archive/);
+  assert.equal(existsSync(project), false);
 });
 
 test("init catches missing dependencies before writing and never replaces an existing path", () => {
