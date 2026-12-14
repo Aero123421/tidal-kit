@@ -83,6 +83,8 @@ With `controlling_tty`, the driver leaves standard streams alone and never falls
 
 ## Pointer precision
 
+For a custom control, use [Gesture](GESTURES.md) to distinguish primary clicks, multiple clicks and drags. A buttonless move cancels a stuck drag after the terminal loses a release. An actual release with no button name can still complete the drag.
+
 Use integer cells to hit-test controls. For a crosshair, zoom anchor or drawing surface, use the center of the reported pixel when available. [Inspect](INSPECT.md) demonstrates both in one screen. Run `zig build inspect -- --hover` and move over the map. Its redraw limit is 60 frames per second. Input can arrive much faster.
 
 ```zig

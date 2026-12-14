@@ -57,6 +57,7 @@ Call `split.handle(event, divider_focused)` before handling the event in the con
 | --- | --- |
 | Left press and drag | Move the divider, respecting both minima. Release commits. |
 | Esc during a drag | Restore the previous position. |
+| Movement with no button held | Restore the previous position if a release went missing. An explicit release without a button name still commits. |
 | Focus loss or start of paste | Roll back the drag. The event continues to other controls. Redraw if the indicator was active. |
 | Left and Right, or Up and Down | With focus, move one cell along the split axis. Hold Shift to move five. |
 | Home or End | With focus, jump to the nearest permitted edge in that direction. |
