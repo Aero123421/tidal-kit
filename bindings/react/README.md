@@ -165,7 +165,7 @@ A `View` painter can be a synchronous function or a persistent object with `draw
 
 `useApp()` provides the borrowed screen `ui` and `focus`. The same editor setup works in Node with `render`. Component cleanup runs before `onDispose(ui)` and before the host destroys the screen.
 
-In a browser, pass an existing `Tidal`, a sized canvas and a dedicated empty textarea. Route both IME and pointer events through `root.focus`.
+In a browser, pass an existing `Tidal`, a sized canvas and a dedicated empty textarea. Route both IME and pointer events through `root.focus`. Use a separate textarea for each canvas. Register `focusDraft` after `bindCanvasPointer` so clicking a draft returns keyboard input to its textarea.
 
 ```tsx
 import { bindCanvasPointer, bindTextInput } from "tidal-kit/browser-input";
@@ -196,17 +196,31 @@ export function attachDraft(ui: Tidal, canvas: HTMLCanvasElement, input: HTMLTex
     });
   }
   const root = createRoot(ui, { redraw });
-  root.render(<Draft />);
-  screen.present(ui);
-  const keyboard = bindTextInput(input, root.focus, redraw);
-  const pointer = bindCanvasPointer(canvas, screen, root.focus, redraw);
-  input.focus();
-  return () => {
-    keyboard();
-    pointer();
-    root.unmount();
+  let keyboard: (() => void) | undefined, pointer: (() => void) | undefined;
+  function focusDraft(event: PointerEvent) {
+    if (event.isPrimary && event.button === 0 && root.focus.capturedId === "draft" &&
+        canvas.hasPointerCapture(event.pointerId)) input.focus({ preventScroll: true });
+  }
+  function dispose() {
+    canvas.removeEventListener("pointerdown", focusDraft);
     if (pending !== undefined) cancelAnimationFrame(pending);
-  };
+    pending = undefined;
+    keyboard?.();
+    try { pointer?.(); }
+    finally { root.unmount(); }
+  }
+  try {
+    root.render(<Draft />);
+    screen.present(ui);
+    keyboard = bindTextInput(input, root.focus, redraw);
+    pointer = bindCanvasPointer(canvas, screen, root.focus, redraw);
+    canvas.addEventListener("pointerdown", focusDraft);
+    input.focus();
+    return dispose;
+  } catch (error) {
+    dispose();
+    throw error;
+  }
 }
 ```
 

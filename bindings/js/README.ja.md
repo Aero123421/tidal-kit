@@ -1134,16 +1134,29 @@ function redraw() {
   screen.present(ui);
   mirror.value = note.value;
 }
-redraw();
-const detach = bindTextInput(entry, focus, redraw, { clipboard: [note] });
-const detachPointer = bindCanvasPointer(canvas, screen, focus, redraw);
+function focusNote(event) {
+  if (event.isPrimary && event.button === 0 && focus.capturedId === "note" &&
+      canvas.hasPointerCapture(event.pointerId)) entry.focus({ preventScroll: true });
+}
+let detach, detachPointer;
 function dispose() {
-  detachPointer();
-  detach();
-  screen.invalidate();
-  ui.destroy();
+  canvas.removeEventListener("pointerdown", focusNote);
+  detach?.();
+  try { detachPointer?.(); }
+  finally { screen.invalidate(); ui.destroy(); }
+}
+try {
+  redraw();
+  detach = bindTextInput(entry, focus, redraw, { clipboard: [note] });
+  detachPointer = bindCanvasPointer(canvas, screen, focus, redraw);
+  canvas.addEventListener("pointerdown", focusNote);
+} catch (error) {
+  dispose();
+  throw error;
 }
 ```
+
+同じページに複数のエディターがある場合は、キャンバスごとに専用の入力欄を使います。`focusNote` をポインターのバインド後に登録すると、選択を開始したエディターに対応する入力欄へフォーカスが戻ります。
 
 `bindCanvasPointer` は主ボタンの押下、ドラッグ、ホイール操作を同じ `Focus` に渡します。押していないときの移動も受け取るには第 5 引数に `{ hover: true }` を指定します。ドラッグで範囲を選択しても入力欄の DOM フォーカスは維持されます。指で描く操作を優先する場合は対象のキャンバスにだけ `touch-action: none` を指定します。Ctrl/Cmd とホイールの組み合わせはブラウザに任せます。
 

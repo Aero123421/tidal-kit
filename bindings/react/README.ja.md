@@ -182,7 +182,7 @@ try {
 
 `useApp()` から画面 `ui` と `focus` を取得できます。Node の `render` でも、エディターを一度だけ作って終了処理で解放できます。終了処理は `onDispose(ui)` と画面の破棄より先に実行されます。
 
-ブラウザーでは、作成済みの `Tidal`、描画用の canvas、文字入力専用の空の textarea を渡します。IME とポインターの入力先には同じ `root.focus` を使います。
+ブラウザーでは、作成済みの `Tidal`、描画用の canvas、文字入力専用の空の textarea を渡します。IME とポインターの入力先には同じ `root.focus` を使います。各キャンバスに専用の入力欄を用意し、`bindCanvasPointer` の後に `focusDraft` を登録します。これで入力欄をクリックすると、そのキャンバスに対応する textarea にフォーカスが戻ります。
 
 ```tsx
 import { bindCanvasPointer, bindTextInput } from "tidal-kit/browser-input";
@@ -213,17 +213,31 @@ export function attachDraft(ui: Tidal, canvas: HTMLCanvasElement, input: HTMLTex
     });
   }
   const root = createRoot(ui, { redraw });
-  root.render(<Draft />);
-  screen.present(ui);
-  const keyboard = bindTextInput(input, root.focus, redraw);
-  const pointer = bindCanvasPointer(canvas, screen, root.focus, redraw);
-  input.focus();
-  return () => {
-    keyboard();
-    pointer();
-    root.unmount();
+  let keyboard: (() => void) | undefined, pointer: (() => void) | undefined;
+  function focusDraft(event: PointerEvent) {
+    if (event.isPrimary && event.button === 0 && root.focus.capturedId === "draft" &&
+        canvas.hasPointerCapture(event.pointerId)) input.focus({ preventScroll: true });
+  }
+  function dispose() {
+    canvas.removeEventListener("pointerdown", focusDraft);
     if (pending !== undefined) cancelAnimationFrame(pending);
-  };
+    pending = undefined;
+    keyboard?.();
+    try { pointer?.(); }
+    finally { root.unmount(); }
+  }
+  try {
+    root.render(<Draft />);
+    screen.present(ui);
+    keyboard = bindTextInput(input, root.focus, redraw);
+    pointer = bindCanvasPointer(canvas, screen, root.focus, redraw);
+    canvas.addEventListener("pointerdown", focusDraft);
+    input.focus();
+    return dispose;
+  } catch (error) {
+    dispose();
+    throw error;
+  }
 }
 ```
 

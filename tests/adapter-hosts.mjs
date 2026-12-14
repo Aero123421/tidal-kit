@@ -1,6 +1,6 @@
 // Run both published browser examples and both Node renderers from installed packages.
 import assert from "node:assert/strict";
-import { EventEmitter } from "node:events";
+import { EventEmitter, getEventListeners } from "node:events";
 import test from "node:test";
 import { createElement, useLayoutEffect } from "react";
 import { Tidal } from "tidal-kit";
@@ -22,22 +22,33 @@ class Canvas extends EventTarget {
   setPointerCapture(id) { this.held = id; }
   hasPointerCapture(id) { return this.held === id; }
   releasePointerCapture() { this.held = undefined; }
-  press() {
-    const event = Object.assign(new Event("pointerdown", { cancelable: true }), {
-      pointerId: 4, clientX: 1, clientY: 3, isPrimary: true, button: 0, buttons: 1,
+  pointer(type, clientX = 1) {
+    const event = Object.assign(new Event(type, { cancelable: true }), {
+      pointerId: 4, clientX, clientY: 3, isPrimary: true, button: 0, buttons: type === "pointerdown" ? 1 : 0,
     });
     this.dispatchEvent(event);
     return event.defaultPrevented;
   }
 }
 
-test("one canvas and input can switch between the two shipped draft examples", async () => {
+test("packed drafts restore DOM focus independently, detach and reuse the same canvas", async () => {
   const ui = await Tidal.create(32, 4);
   const canvas = new Canvas();
-  const input = Object.assign(new EventTarget(), { localName: "textarea", value: "", focus() {} });
+  let active;
+  class Input extends EventTarget {
+    localName = "textarea";
+    value = "";
+    focus() {
+      if (active === this) return;
+      active?.dispatchEvent(new Event("blur"));
+      active = this;
+      this.dispatchEvent(new Event("focus"));
+    }
+  }
+  const input = new Input();
   const compose = data => {
-    input.dispatchEvent(new Event("compositionstart"));
-    input.dispatchEvent(Object.assign(new Event("compositionend"), { data }));
+    active.dispatchEvent(new Event("compositionstart"));
+    active.dispatchEvent(Object.assign(new Event("compositionend"), { data }));
   };
   let frame;
   globalThis.Path2D = class { rect() {} };
@@ -48,24 +59,52 @@ test("one canvas and input can switch between the two shipped draft examples", a
     frame = undefined;
     run();
   }
+  const other = await Tidal.create(32, 4);
   try {
+    const right = new Canvas(), second = new Input();
+    const leftOff = reactDraft(ui, canvas, input), rightOff = solidDraft(other, right, second);
+    assert.equal(active, second);
+    for (const [target, expected, text] of [[canvas, input, "海"], [right, second, "星"]]) {
+      // An unhandled press outside the bitmap keeps the previous DOM owner.
+      const previous = active;
+      assert.equal(target.pointer("pointerdown", -1), false);
+      assert.equal(active, previous);
+      assert.equal(target.pointer("pointerdown"), true);
+      target.pointer("pointerup");
+      step();
+      assert.equal(active, expected);
+      compose(text);
+      step();
+    }
+    assert.equal(ui.snapshot().trim(), "海");
+    assert.equal(other.snapshot().trim(), "星");
+    leftOff();
+    rightOff();
+
     for (const attach of [reactDraft, solidDraft]) {
+      // A failed second binding must release the already attached keyboard.
+      const invalid = new Canvas();
+      invalid.setPointerCapture = undefined;
+      assert.throws(() => attach(ui, invalid, input), /dedicated HTML canvas/);
+      assert.equal(getEventListeners(input, "compositionend").length, 0);
       const detach = attach(ui, canvas, input);
       assert.equal(ui.snapshot().trim(), "");
       compose("海");
       step();
       assert.equal(ui.snapshot().trim(), "海");
-      assert.equal(canvas.press(), true);
+      assert.equal(canvas.pointer("pointerdown"), true);
       assert.equal(canvas.held, 4);
-      step();
       detach();
+      detach();
+      assert.equal(getEventListeners(canvas, "pointerdown").length, 0);
       assert.equal(canvas.held, undefined);
-      assert.equal(canvas.press(), false);
+      assert.equal(canvas.pointer("pointerdown"), false);
       compose("遅");
       assert.equal(frame, undefined);
     }
   } finally {
     ui.destroy();
+    other.destroy();
     delete globalThis.Path2D;
     delete globalThis.requestAnimationFrame;
     delete globalThis.cancelAnimationFrame;

@@ -1322,16 +1322,29 @@ function redraw() {
   screen.present(ui);
   mirror.value = note.value;
 }
-redraw();
-const detach = bindTextInput(entry, focus, redraw, { clipboard: [note] });
-const detachPointer = bindCanvasPointer(canvas, screen, focus, redraw);
+function focusNote(event) {
+  if (event.isPrimary && event.button === 0 && focus.capturedId === "note" &&
+      canvas.hasPointerCapture(event.pointerId)) entry.focus({ preventScroll: true });
+}
+let detach, detachPointer;
 function dispose() {
-  detachPointer();
-  detach();
-  screen.invalidate();
-  ui.destroy();
+  canvas.removeEventListener("pointerdown", focusNote);
+  detach?.();
+  try { detachPointer?.(); }
+  finally { screen.invalidate(); ui.destroy(); }
+}
+try {
+  redraw();
+  detach = bindTextInput(entry, focus, redraw, { clipboard: [note] });
+  detachPointer = bindCanvasPointer(canvas, screen, focus, redraw);
+  canvas.addEventListener("pointerdown", focusNote);
+} catch (error) {
+  dispose();
+  throw error;
 }
 ```
+
+Give each canvas its own input. Register `focusNote` after binding pointer events so a press that starts a selection also focuses the matching entry box.
 
 `bindCanvasPointer` sends primary presses, captured drags and wheel steps through the same `Focus`. Pass `{ hover: true }` as its fifth argument for unpressed motion. It leaves DOM focus in the entry box when you drag a selection. For touch drawing, use `touch-action: none` only on a canvas that should own those gestures. Ctrl/Cmd+wheel stays with the browser.
 
